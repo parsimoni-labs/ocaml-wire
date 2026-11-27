@@ -1,0 +1,28 @@
+;; The DER validator against EverParse's ASN.1 specification (docs/asn1.md,
+;; Proofs): F* checks that the code of a BOOLEAN's length and contents reads
+;; inside its window and accepts what ASN1.Spec accepts, and refuses the
+;; code rejecting the lengths of four octets. Checking it needs
+;; EverParse and an EverParse source tree for the specification
+;; (EVERPARSE_SRC), so the @prove alias runs only with BUILD_EVERPARSE=1, as
+;; the other EverParse lanes do.
+
+(rule
+ (alias prove)
+ (enabled_if
+  (= %{env:BUILD_EVERPARSE=} "1"))
+ (deps
+  (sandbox none)
+  prove.sh
+  ../../scripts/fstar-gen/prove.exe
+  (glob_files *.fst)
+  ../fstar/Plan.Word.fst
+  ../fstar-gen/lib/WireGen.Lib.fst
+  ../fstar-gen/lib/WireGen.OCaml.fst
+  (env_var EVERPARSE)
+  (env_var EVERPARSE_SRC)
+  (env_var WIRE_ASN1_CACHE)
+  (env_var WIRE_PROVE_TIMEOUT))
+ (action
+  (progn
+   (run sh prove.sh WireDer.Boolean.fst WireDer.BooleanProof.fst)
+   (run sh prove.sh refused "s/P.gt c 0x84 then None/P.gt c 0x83 then None/"))))
