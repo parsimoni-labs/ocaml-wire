@@ -8,6 +8,12 @@ type entry = {
   window : string * string;
   spec : string option;
   bound : int;
+  answers : bool;
+      (* the entry answers accept or reject with no SMT specification to
+         compare: another proof states the answer the specification's *)
+  checks_in : string option;
+      (* the file whose checks are classified, when not every one the walk
+         meets *)
   misuse : bool;
   contracts : (string * string) list;
       (* functions proved as entries of their own, with their precondition:
@@ -370,6 +376,12 @@ let bounds_jobs q obligations raised =
         raised
     else raised
   in
+  (* A call of a rejecting function is the answer reject, not a raise. *)
+  let raised =
+    List.filter
+      (fun (_, msg) -> not (String.starts_with ~prefix:"reject:" msg))
+      raised
+  in
   let satisfiable =
     bounds_job q ~witness:true ~property:"the precondition holds of some input"
       Smt.True
@@ -508,6 +520,7 @@ let classify ~z3 ~timeout ~jobs ~walk (entry : entry) (check : Symex.check) =
   let answer =
     match entry.spec with
     | Some _ -> Some answer_of
+    | None when entry.answers -> Some answer_of
     | None when entry.misuse && check.check_kind = Argument -> Some misuse_of
     | None -> None
   in

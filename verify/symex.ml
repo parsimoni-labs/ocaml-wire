@@ -35,6 +35,8 @@ type value =
   | Mutable of int (* an OxCaml [let mutable], whose value is in the store *)
   | Opaque (* A value the walk does not track: it may only be passed on. *)
   | Exn of string
+  | Record of (string * value) list
+  | Tuple of value list
   | Closure of closure
   | Prim of prim * (Asttypes.arg_label * value) list
 
@@ -44,6 +46,9 @@ and closure = {
   body : expression;
   locals : value SMap.t;
   scope : string list;
+  self : (string * int) option;
+      (* a [let rec] function: the name its body calls it by, and how many
+         calls deep this one is *)
 }
 
 and prim = {
@@ -77,6 +82,10 @@ and ctx = {
       (* each load by its offset, width and byte order: the buffer does not
          change, so two loads of the same bytes are one value *)
   mutable checks : check list; (* the checks the walk met, latest first *)
+  mutable rejects : string list;
+      (* the functions whose call is the answer reject, whatever their
+         arguments: the DER validator's parse errors *)
+  mutable fuel : int; (* how many calls deep a [let rec] function goes *)
   mutable disabled : string option;
   mutable contracts : (string * expression) list;
       (* functions proved on their own under a precondition: a call checks
@@ -86,7 +95,13 @@ and ctx = {
 
 (* A check of the generated code: a condition that sends it to a rejection,
    or a load that checks its own bounds. *)
-and check = { id : string; text : string; check_kind : check_kind }
+and check = {
+  id : string;
+  text : string;
+  check_kind : check_kind;
+  check_file : string; (* the file the check is in *)
+}
+
 and check_kind = Branch | Argument | Checked_load
 
 and obligation = {
@@ -141,6 +156,8 @@ let type_name = function
   | Mutable _ -> "a mutable variable"
   | Opaque -> "a value the walk does not track"
   | Exn e -> e
+  | Record _ -> "a record"
+  | Tuple _ -> "a tuple"
   | Closure c -> Fmt.str "the function %s" c.cname
   | Prim (p, _) -> Fmt.str "the primitive %s" p.pname
 
@@ -210,11 +227,16 @@ let check_id (loc : Location.t) =
   Fmt.str "%d:%d" loc.loc_start.pos_lnum
     (loc.loc_start.pos_cnum - loc.loc_start.pos_bol)
 
-(* Records the check at [loc] and tells whether the walk disables it. *)
+(* Records the check at [loc] and tells whether the walk disables it. A
+   check of a module the walked one calls is named by its file too. *)
 let meet ctx loc check_kind text =
-  let id = check_id loc in
+  let check_file = loc.Location.loc_start.pos_fname in
+  let id =
+    if String.equal check_file ctx.file then check_id loc
+    else Filename.basename check_file ^ ":" ^ check_id loc
+  in
   if not (List.exists (fun c -> String.equal c.id id) ctx.checks) then
-    ctx.checks <- { id; text; check_kind } :: ctx.checks;
+    ctx.checks <- { id; text; check_kind; check_file } :: ctx.checks;
   match ctx.disabled with Some d -> String.equal d id | None -> false
 
 (* {1 Buffer reads} *)
@@ -529,6 +551,16 @@ let runtime_prims =
       | _ -> assert false);
   ]
 
+(* What the DER validator calls besides: [Bytes.get] raises outside the
+   buffer, so its read is an obligation, which shows that it never does. *)
+let der_prims =
+  [
+    unchecked "Bytes.get" 1 Be `U;
+    unary "Char.code" (fun loc a -> Int (int loc a));
+    int_op "max" (fun a b -> Smt.ite (Smt.sge a b) a b);
+    int_op "min" (fun a b -> Smt.ite (Smt.sle a b) a b);
+  ]
+
 let prims =
   let l =
     step_continuations @ ref_prims @ conversion_prims @ runtime_prims
@@ -562,7 +594,7 @@ let prims =
         raising "raise";
         length "Bytes.length";
       ]
-    @ int64_prims "Int64"
+    @ der_prims @ int64_prims "Int64"
     @ int64_prims "Wire_runtime.Target.Int64_u"
     @ int64_prims "Stdlib_upstream_compatible.Int64_u"
     @ loads "Wire_runtime.Unchecked" ~at:false
@@ -662,6 +694,11 @@ let rec bind_pattern p v locals =
   | Ppat_var { txt; _ } -> SMap.add txt v locals
   | Ppat_any -> locals
   | Ppat_constraint (p, _) -> bind_pattern p v locals
+  | Ppat_tuple (ps, _) -> (
+      match v with
+      | Tuple vs when List.length vs = List.length ps ->
+          List.fold_left2 (fun l (_, p) v -> bind_pattern p v l) locals ps vs
+      | v -> fail_unsupported p.ppat_loc "a tuple bound to %s" (type_name v))
   | Ppat_construct ({ txt = Lident "()"; _ }, None) -> (
       match v with
       | Unit -> locals
@@ -706,7 +743,15 @@ let closure cname env e =
                 fail_unsupported p.pparam_loc "locally abstract type parameter")
           params
       in
-      Closure { cname; params; body; locals = env.locals; scope = env.scope }
+      Closure
+        {
+          cname;
+          params;
+          body;
+          locals = env.locals;
+          scope = env.scope;
+          self = None;
+        }
   | Pexp_function (_, _, Pfunction_cases _) ->
       fail_unsupported e.pexp_loc "function with cases"
   | _ -> assert false
@@ -843,9 +888,20 @@ let havoc_store ctx path assigned =
       | _ -> IMap.add id Opaque store)
     path.store assigned
 
-(* Whether [e] rejects: it applies a rejecting continuation, fails, or is
-   the [refused] or [false] answer of a check. *)
-let is_rejection e =
+(* The name [e] applies, if it applies one of [rejects]. *)
+let rejecting rejects e =
+  match e.pexp_desc with
+  | Pexp_apply ({ pexp_desc = Pexp_ident { txt; _ }; _ }, _) ->
+      let name = String.concat "." (Longident.flatten txt) in
+      if List.mem name rejects then Some name else None
+  | _ -> None
+
+(* Whether [e] rejects: it applies a rejecting continuation, fails, is
+   the [refused] or [false] answer of a check, or applies one of
+   [rejects]. *)
+let is_rejection rejects e =
+  Option.is_some (rejecting rejects e)
+  ||
   match e.pexp_desc with
   | Pexp_ident { txt = Lident "refused"; _ } -> true
   | Pexp_construct ({ txt = Lident "false"; _ }, None) -> true
@@ -975,6 +1031,13 @@ and eval ctx env path e k =
   | Pexp_let (Nonrecursive, vbs, body) ->
       bind_all ctx env path vbs env.locals (fun path locals ->
           eval ctx { env with locals } path body k)
+  | Pexp_let (Recursive, [ vb ], body) -> let_rec ctx env path loc vb body k
+  | Pexp_record (fields, None) -> record ctx env path fields k
+  | Pexp_field (r, { txt; _ }) -> field ctx env path loc r txt k
+  | Pexp_tuple es -> tuple ctx env path es k
+  | Pexp_apply _ when Option.is_some (rejecting ctx.rejects e) ->
+      (* The answer reject: its arguments only say where and why. *)
+      raise_ ctx path ("reject: " ^ Option.get (rejecting ctx.rejects e))
   | Pexp_function _ -> k path (closure "fun" env e)
   | Pexp_apply
       ( { pexp_desc = Pexp_ident { txt = Lident (("&&" | "||") as op); _ }; _ },
@@ -994,7 +1057,7 @@ and eval ctx env path e k =
       let otherwise path =
         match e_opt with Some e -> eval ctx env path e k | None -> k path Unit
       in
-      if is_rejection t then
+      if is_rejection ctx.rejects t then
         (* Each disjunct of a condition that rejects is a check. *)
         let kind = if is_misuse t then Argument else Branch in
         let kept =
@@ -1026,6 +1089,46 @@ and eval ctx env path e k =
           eval ctx env path hi (fun path vhi ->
               for_loop ctx env path pat (int loc vlo) (int loc vhi) body k))
   | _ -> fail_unsupported loc "%s" (describe_expression e)
+
+(* A local [let rec] of a function, which sees itself (see [apply]). *)
+and let_rec ctx env path loc vb body k =
+  match vb.pvb_expr.pexp_desc with
+  | Pexp_function _ -> (
+      let name = pattern_name vb.pvb_pat in
+      match closure name env vb.pvb_expr with
+      | Closure c ->
+          let self = Closure { c with self = Some (name, 0) } in
+          eval ctx
+            { env with locals = SMap.add name self env.locals }
+            path body k
+      | _ -> assert false)
+  | _ -> fail_unsupported loc "let rec of a value"
+
+and record ctx env path fields k =
+  let rec go path acc = function
+    | [] -> k path (Record (List.rev acc))
+    | ({ Location.txt; _ }, e) :: rest ->
+        eval ctx env path e (fun path v ->
+            go path ((Longident.last txt, v) :: acc) rest)
+  in
+  go path [] fields
+
+and field ctx env path loc r txt k =
+  eval ctx env path r (fun path v ->
+      match v with
+      | Record fields -> (
+          match List.assoc_opt (Longident.last txt) fields with
+          | Some v -> k path v
+          | None -> fail_unsupported loc "no field %s" (Longident.last txt))
+      | v -> fail_unsupported loc "a field of %s" (type_name v))
+
+and tuple ctx env path es k =
+  let rec go path acc = function
+    | [] -> k path (Tuple (List.rev acc))
+    | (_, e) :: rest ->
+        eval ctx env path e (fun path v -> go path (v :: acc) rest)
+  in
+  go path [] es
 
 and bind_all ctx env path vbs locals k =
   match vbs with
@@ -1117,6 +1220,17 @@ and apply ctx path loc f args k =
         match params with
         | [] -> (
             match List.assoc_opt c.cname ctx.contracts with
+            | None when Option.is_some c.self ->
+                (* A [let rec] function sees itself one call deeper. *)
+                let name, depth = Option.get c.self in
+                if depth >= ctx.fuel then
+                  raise_ ctx path
+                    (Fmt.str "%s: more than %d calls deep" name ctx.fuel)
+                else
+                  let self = Closure { c with self = Some (name, depth + 1) } in
+                  let locals = SMap.add name self locals in
+                  eval ctx { locals; scope = c.scope } path c.body
+                    (fun path v -> apply ctx path loc v args k)
             | Some pre ->
                 (* The callee's answer is not tracked. The precondition is
                    a statement, not code that runs: a load it states makes
@@ -1509,6 +1623,8 @@ let v ?disabled ~file src =
       checks = [];
       disabled;
       contracts = [];
+      rejects = [];
+      fuel = 0;
     }
   in
   load_structure ctx [] (parse_implementation ctx ~file src);
@@ -1518,6 +1634,11 @@ let v ?disabled ~file src =
    an entry with the same entry of another module. *)
 let load_reference ctx ~file src =
   load_structure ctx [ "Ref" ] (parse_implementation ctx ~file src)
+
+(* [load_module ctx ~name ~file src] adds the module [src] as [name], which
+   the module under walk calls. *)
+let load_module ctx ~name ~file src =
+  load_structure ctx [ name ] (parse_implementation ctx ~file src)
 
 (* {1 Entries} *)
 
@@ -1566,6 +1687,8 @@ let defs ctx = List.rev ctx.defs
 let declared ctx = List.rev ctx.declared
 let checks ctx = List.rev ctx.checks
 let set_disabled ctx d = ctx.disabled <- d
+let set_rejects ctx names = ctx.rejects <- names
+let set_fuel ctx n = ctx.fuel <- n
 
 let add_contract ctx name pre =
   ctx.contracts <- (name, parse_expression pre) :: ctx.contracts

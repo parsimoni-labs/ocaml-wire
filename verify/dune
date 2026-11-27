@@ -369,3 +369,71 @@
     safety,semantics
     .
     stack_step_ox.gen:step-ox/34:Stack.WireEthernetStack:128))))
+
+; The DER validator (docs/asn1.md, Proofs): Der.header, read from lib/der.ml
+; itself, and the check of a BOOLEAN as Asn1 composes it from Der
+; (der/boolean.der), on windows of up to 16 bytes. Every read is proved in
+; the buffer and in the window, and no input raises but by rejecting. Each
+; check is then taken out in turn and must be needed for safety or for
+; semantics: the code with every check answers as EverParse's ASN.1
+; specification by the F* proof of proofs/asn1, so an answer that changes is
+; a wrong one. The checks of Der are classified with Der.header, whose answer
+; is the identifier and the contents it finds, those of der/boolean.der with
+; the BOOLEAN's check. It takes minutes: BUILD_EVERPARSE=1 dune build
+; @verify/der.
+
+(rule
+ (alias der)
+ (enabled_if
+  (and
+   (= %{env:BUILD_EVERPARSE=} "1")
+   %{bin-available:z3}))
+ (deps %{project_root}/lib/der.ml der/boolean.der)
+ (action
+  (progn
+   (run
+    ./main.exe
+    --bounds-only
+    .
+    der/boolean.der:der:%{project_root}/lib/der.ml:16)
+   (run
+    ./main.exe
+    --classify-checks
+    --expect
+    safety,semantics
+    .
+    der/boolean.der:der:%{project_root}/lib/der.ml:16))))
+
+; The classifier finds a check planted in the BOOLEAN's check that no input
+; needs: that the contents start before they end, which Der.header ensures.
+
+(rule
+ (enabled_if
+  (= %{env:BUILD_EVERPARSE=} "1"))
+ (action
+  (with-stdout-to
+   redundant_check.mutant
+   (run
+    sed
+    "s/  let h = expect buf pos lim in/  let h = expect buf pos lim in if h.cstart > h.cend then Der.rule_broken ~at:pos;/"
+    %{dep:der/boolean.der}))))
+
+(rule
+ (alias der)
+ (enabled_if
+  (and
+   (= %{env:BUILD_EVERPARSE=} "1")
+   %{bin-available:z3}))
+ (deps %{project_root}/lib/der.ml redundant_check.mutant)
+ (action
+  (run
+   ./main.exe
+   --classify-checks
+   --only
+   check
+   --check
+   "h.cstart > h.cend"
+   --expect
+   redundant
+   .
+   redundant_check.mutant:der:%{project_root}/lib/der.ml:16)))

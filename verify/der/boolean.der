@@ -1,0 +1,25 @@
+(* The DER check of a BOOLEAN as Asn1 composes it from Der, copied from
+   lib/asn1.ml: [expect] (asn1.ml:883-887) for the tag of a BOOLEAN,
+   UNIVERSAL 1 primitive, as [id_matches] (asn1.ml:873-876) tests it; the
+   BOOLEAN branch of [check_prim] (asn1.ml:924-931); and the [check] of
+   [tagged] (asn1.ml:1071-1075). The walk reads lib/der.ml itself as Der. *)
+
+let expect buf pos lim =
+  let h = Der.header buf pos lim in
+  if
+    not
+      (h.hid.id0 lsr 6 = 0
+      && (not (Der.constructed_of h.hid.id0))
+      && Int64.equal h.hid.number 1L)
+  then Types.raise_invalid_tag ~at:pos (Int64.to_int h.hid.number);
+  h
+
+let check_content buf cs ce =
+  let n = ce - cs in
+  if not (n = 1 && (Der.byte buf cs = 0 || Der.byte buf cs = 0xFF)) then
+    Der.rule_broken ~at:cs
+
+let check buf pos lim =
+  let h = expect buf pos lim in
+  check_content buf h.cstart h.cend;
+  h.cend

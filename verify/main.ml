@@ -24,7 +24,15 @@
    specification answers accept or reject, and the frame loop with any
    arguments answers whether it raises, for its argument checks only.
    --expect C1,C2 fails unless some check is classified and every one is of
-   those classes. *)
+   those classes.
+
+   FILE:der:DER:BOUND walks the DER validator instead: FILE calls lib/der.ml,
+   given as DER, as Der, and its entries answer accept or reject, a call of
+   one of [der_rejects] being the answer reject. The answer has no SMT
+   specification: the F* proofs of proofs/asn1 state it the one of
+   EverParse's ASN.1 specification. So the walk proves the reads in bounds
+   and classifies the checks, comparing the code without a check with the
+   code with it, on windows of up to BOUND bytes. *)
 
 let read file = In_channel.with_open_bin file In_channel.input_all
 
@@ -58,9 +66,21 @@ open Symex
 let buf = Buffer_input "buf"
 let b = Buffer_input "b"
 
-let entry ?(pre = "true") ?spec ?(misuse = false) ?(contracts = []) ~bound
-    ~inputs ~window name expr =
-  { Check.name; inputs; pre; expr; window; spec; bound; misuse; contracts }
+let entry ?(pre = "true") ?spec ?(misuse = false) ?(contracts = [])
+    ?(answers = false) ?checks_in ~bound ~inputs ~window name expr =
+  {
+    Check.name;
+    inputs;
+    pre;
+    expr;
+    window;
+    spec;
+    bound;
+    misuse;
+    contracts;
+    answers;
+    checks_in;
+  }
 
 (* The parameters of the top-level function [name]; none when the module
    has no such function, whose entry then fails as it is walked. *)
@@ -241,11 +261,65 @@ let scanner ~ox ~spec ~bound ~min_stride ctx =
         (Fmt.str "%s ~buf %s %s %s" record (at "base") (at "stop") record_args);
     ]
 
+(* The functions whose call is the DER validator's answer reject: the parse
+   errors of lib/der.ml and of Types. *)
+let der_rejects =
+  [
+    "rule_broken";
+    "eof";
+    "trailing";
+    "Der.rule_broken";
+    "Der.eof";
+    "Der.trailing";
+    "Types.raise_error";
+    "Types.raise_eof";
+    "Types.raise_invalid_tag";
+  ]
+
+(* The entries of a DER module: [Der.header], whose answer is the
+   identifier and the bounds of the contents it finds, and the module's
+   [check], whose answer is where the value ends. A window holds at most
+   [bound] bytes, so that a [let rec] goes at most [bound + 1] calls deep;
+   the checks of [check] that are classified are those of [file], those of
+   Der being classified with [Der.header]. *)
+let der ~file ~bound _ctx =
+  let pre =
+    Fmt.str
+      "0 <= pos && pos <= lim && lim <= Bytes.length buf && lim - pos <= %d"
+      bound
+  and window = ("pos", "lim - pos")
+  and inputs extra = [ buf; Int_input "pos"; Int_input "lim" ] @ extra in
+  [
+    entry ~answers:true ~pre ~bound ~window
+      ~inputs:
+        (inputs
+           [
+             Int_input "id0";
+             I64_input "number";
+             Int_input "next";
+             Int_input "cstart";
+             Int_input "cend";
+           ])
+      "Der.header"
+      "let h = Der.header buf pos lim in h.hid.id0 = id0 && Int64.equal \
+       h.hid.number number && h.hid.next = next && h.cstart = cstart && h.cend \
+       = cend";
+    entry ~answers:true ~checks_in:file ~pre ~bound ~window
+      ~inputs:(inputs [ Int_input "stop" ])
+      "check" "check buf pos lim = stop";
+  ]
+
 type target = {
   file : string;
-  three_d : string;
+  three_d : string option;
   entries : ctx -> Check.entry list;
+  setup : ctx -> unit; (* the modules and settings the walk needs *)
 }
+
+let ctx_of t src =
+  let ctx = Symex.v ~file:t.file src in
+  t.setup ctx;
+  ctx
 
 let pp_verdict ppf = function
   | Check.Proved -> Fmt.string ppf "proved"
@@ -276,24 +350,30 @@ type options = {
 (* The results of the entries of [t]; an entry outside the subset is a
    result that is not proved. *)
 let check_target ~z3 ~threed ~specs o t =
-  let raw = spec_prelude ~threed (Filename.concat specs t.three_d) in
-  (* Both encodings by default; WIRE_VERIFY_ENCODING=bv or int keeps one. *)
   let encodings =
-    match Sys.getenv_opt "WIRE_VERIFY_ENCODING" with
-    | Some "bv" -> [ Spec.bitvectors raw ]
-    | Some "int" -> [ Spec.integers raw ]
-    | _ -> [ Spec.bitvectors raw; Spec.integers raw ]
+    match t.three_d with
+    | None -> []
+    | Some three_d -> (
+        let raw =
+          spec_prelude ~threed:(threed ()) (Filename.concat specs three_d)
+        in
+        (* Both encodings by default; WIRE_VERIFY_ENCODING=bv or int keeps
+           one. *)
+        match Sys.getenv_opt "WIRE_VERIFY_ENCODING" with
+        | Some "bv" -> [ Spec.bitvectors raw ]
+        | Some "int" -> [ Spec.integers raw ]
+        | _ -> [ Spec.bitvectors raw; Spec.integers raw ])
   in
   let entries =
     List.filter
       (fun (e : Check.entry) ->
         match o.only with None -> true | Some n -> String.equal n e.name)
-      (t.entries (Symex.v ~file:t.file (read t.file)))
+      (t.entries (ctx_of t (read t.file)))
   in
   List.concat_map
     (fun (e : Check.entry) ->
       Fmt.pr "%s: %s@." (Filename.basename t.file) e.name;
-      let ctx = Symex.v ~file:t.file (read t.file) in
+      let ctx = ctx_of t (read t.file) in
       let stop =
         Option.map (fun p property _ -> contains p property) o.expect_refuted
       in
@@ -342,13 +422,19 @@ let selected o (e : Check.entry) =
 let classify_target ~z3 o t =
   let src = read t.file in
   let classify (e : Check.entry) =
-    let ctx = Symex.v ~file:t.file src in
+    let ctx = ctx_of t src in
     ignore (Check.walk ctx e);
     (* An entry that takes any arguments answers its argument checks only:
-       the others are those of the entries it calls, classified there. *)
+       the others are those of the entries it calls, classified there. So
+       does an entry whose checks are those of one file. *)
     let all =
       List.filter
-        (fun (c : Symex.check) -> (not e.misuse) || c.check_kind = Argument)
+        (fun (c : Symex.check) ->
+          ((not e.misuse) || c.check_kind = Argument)
+          &&
+          match e.checks_in with
+          | Some f -> String.equal f c.check_file
+          | None -> true)
         (Symex.checks ctx)
     in
     Fmt.pr "%s: %s, %d checks: %s@." (Filename.basename t.file) e.name
@@ -360,7 +446,7 @@ let classify_target ~z3 o t =
         | Some id when not (String.equal id c.id || String.equal id c.text) ->
             None
         | _ ->
-            let walk () = Symex.v ~file:t.file src in
+            let walk () = ctx_of t src in
             let t0 = Unix.gettimeofday () in
             let cl =
               Check.classify ~z3 ~timeout:o.timeout ~jobs:o.jobs ~walk e c
@@ -373,23 +459,39 @@ let classify_target ~z3 o t =
   (* An entry with neither a specification nor any arguments has no answer
      to compare: its argument checks are dead under its precondition, and
      its other checks are those of the entries it calls. *)
-  let answers (e : Check.entry) = Option.is_some e.spec || e.misuse in
+  let answers (e : Check.entry) =
+    Option.is_some e.spec || e.misuse || e.answers
+  in
   List.concat_map
     (fun e -> if selected o e && answers e then classify e else [])
-    (t.entries (Symex.v ~file:t.file src))
+    (t.entries (ctx_of t src))
 
 (* The entry's expression on the reference module: its first function
    [Ref.]-qualified. *)
 let reference_expr (e : Check.entry) = "Ref." ^ e.expr
+let no_setup _ = ()
 
 let target_of_arg arg =
   (* FILE:KIND:SPEC:BOUND, KIND being record, or step/MIN_STRIDE or
-     step-ox/MIN_STRIDE for the OxCaml target. *)
+     step-ox/MIN_STRIDE for the OxCaml target; FILE:der:DER:BOUND. *)
   match String.split_on_char ':' arg with
   | [ file; "record"; spec; bound ] ->
       let three_d = List.hd (String.split_on_char '.' spec) ^ ".3d" in
       let bound = int_of_string bound in
-      { file; three_d; entries = record ~spec ~bound }
+      {
+        file;
+        three_d = Some three_d;
+        entries = record ~spec ~bound;
+        setup = no_setup;
+      }
+  | [ file; "der"; der_ml; bound ] ->
+      let bound = int_of_string bound in
+      let setup ctx =
+        Symex.load_module ctx ~name:"Der" ~file:der_ml (read der_ml);
+        Symex.set_rejects ctx der_rejects;
+        Symex.set_fuel ctx (bound + 1)
+      in
+      { file; three_d = None; entries = der ~file ~bound; setup }
   | [ file; kind; spec; bound ] -> (
       match String.split_on_char '/' kind with
       | [ (("step" | "step-ox") as k); stride ] ->
@@ -398,7 +500,7 @@ let target_of_arg arg =
           let three_d = List.hd (String.split_on_char '.' spec) ^ ".3d" in
           let bound = int_of_string bound in
           let entries = scanner ~ox ~spec ~bound ~min_stride in
-          { file; three_d; entries }
+          { file; three_d = Some three_d; entries; setup = no_setup }
       | _ -> Fmt.invalid_arg "bad target %S" arg)
   | _ -> Fmt.invalid_arg "bad target %S" arg
 
@@ -420,7 +522,7 @@ let usage () =
     "usage: main.exe [--keep] [--only ENTRY] [--jobs N] [--timeout SECONDS] \
      [--bounds-only] [--any-size] [--classify-checks [--check LINE:COL] \
      [--expect CLASS[,CLASS]...]] [--expect-refuted PROPERTY] SPECS \
-     FILE:(record|step/N|step-ox/N):SPEC:BOUND...";
+     FILE:(record|step/N|step-ox/N):SPEC:BOUND... | FILE:der:DER:BOUND...";
   exit 2
 
 (* With [--expect-refuted P], the run succeeds when a property whose name
@@ -460,7 +562,8 @@ let () =
   in
   let z3 =
     match locate "z3" with Some z -> z | None -> failwith "z3 is not in PATH"
-  and threed =
+  (* Only a target with a 3D specification needs the 3D compiler. *)
+  and threed () =
     match Wire_3d.locate_3d_exe () with
     | Some t -> t
     | None ->
@@ -480,7 +583,7 @@ let () =
                 (not (selected o e))
                 || Option.is_none e.spec
                 ||
-                let ctx = Symex.v ~file:t.file (read t.file) in
+                let ctx = ctx_of t (read t.file) in
                 Symex.load_reference ctx ~file:reference (read reference);
                 let rexpr = reference_expr e in
                 Fmt.pr "%s: %s against %s@." (Filename.basename t.file) e.name
@@ -496,7 +599,7 @@ let () =
                 List.for_all
                   (fun (r : Check.result) -> r.verdict = Check.Proved)
                   results)
-              (t.entries (Symex.v ~file:t.file (read t.file))))
+              (t.entries (ctx_of t (read t.file))))
           targets
       in
       if not ok then exit 1
