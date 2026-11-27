@@ -415,6 +415,14 @@ All 14 checks are needed: the identifier's, the length's, the tag's and the
 contents', so `Der.header` and the BOOLEAN make no check they could do
 without.
 
+The classes and the control were run with `main.exe` by hand, before
+`eval` and `prims` in verify/symex.ml were split into smaller functions
+for merlint, a change that keeps the walk the same. Through dune,
+`BUILD_EVERPARSE=1 dune build @verify/der` was run once after that change:
+its bounds rule passed (916 properties proved, none refuted), and the run
+was stopped during the classes when the lane was paused for the 2.0.0
+release, so the alias has not been seen to pass end to end.
+
 ### The plan, per check
 
 Each row is an F* module of code, rendered from the OCaml it names, and one
