@@ -3,11 +3,6 @@
 open Wire
 open Wire.Private.Everparse.Raw
 
-(* A case that shells out to EverParse skips when [3d.exe] is absent, as in
-   [Test_wire_3d]. *)
-let needs_3d_exe () =
-  if Option.is_none (Wire_3d.locate_3d_exe ()) then Alcotest.skip ()
-
 (* Binary mode: on Windows a text channel drops each CR, so it yields fewer
    bytes than [in_channel_length] counts. *)
 let read_file path = In_channel.with_open_bin path In_channel.input_all
@@ -210,7 +205,7 @@ let test_field_optional_byte_array () =
    extraction here: rendering alone would not catch an invalid casetype or
    dependent repeat in the generated F*. *)
 let test_optional_length_prefixed_group_projects () =
-  needs_3d_exe ();
+  Gate.needs_3d_exe ();
   begin
     let f_ext_len = Field.v "ext_items_len" uint8 in
     let extensions =
@@ -241,8 +236,8 @@ let test_optional_length_prefixed_group_projects () =
     in
     let dir = Filename.temp_dir "wire_3d_optional_group" "" in
     let schema = Everparse.project ~mode:`Ffi codec in
-    Wire_3d.generate_3d ~outdir:dir [ schema ];
-    Wire_3d.generate_c ~outdir:dir [ schema ];
+    Wire_3d.Private.generate_3d ~outdir:dir [ schema ];
+    Wire_3d.Private.generate_c ~outdir:dir [ schema ];
     Alcotest.(check bool)
       "C generated for conditional group" true
       (Sys.file_exists (Filename.concat dir "ProjectedTransferSegment.c"))
@@ -253,7 +248,7 @@ let test_optional_length_prefixed_group_projects () =
    and raises if EverParse rejects the module, so this pins the shape rather
    than only its rendering. *)
 let test_bare_uint64_projects () =
-  needs_3d_exe ();
+  Gate.needs_3d_exe ();
   begin
     let codec =
       Codec.v "BareUint64"
@@ -262,8 +257,8 @@ let test_bare_uint64_projects () =
     in
     let dir = Filename.temp_dir "wire_3d_bare_uint64" "" in
     let schema = Everparse.project ~mode:`Ffi codec in
-    Wire_3d.generate_3d ~outdir:dir [ schema ];
-    Wire_3d.generate_c ~outdir:dir [ schema ];
+    Wire_3d.Private.generate_3d ~outdir:dir [ schema ];
+    Wire_3d.Private.generate_c ~outdir:dir [ schema ];
     Alcotest.(check bool)
       "C generated for bare uint64" true
       (Sys.file_exists (Filename.concat dir "BareUint64.c"))
@@ -276,7 +271,7 @@ let test_bare_uint64_projects () =
    [generate_c] runs [3d.exe] and raises if the .3d is rejected, so this is the
    regression guard. *)
 let test_nested_field_projects () =
-  needs_3d_exe ();
+  Gate.needs_3d_exe ();
   begin
     let inner =
       Codec.v "NInner"
@@ -297,9 +292,9 @@ let test_nested_field_projects () =
     in
     let dir = Filename.temp_dir "wire_3d_nested" "" in
     let s = Everparse.project ~mode:`Ffi codec in
-    Wire_3d.generate_3d ~outdir:dir [ s ];
+    Wire_3d.Private.generate_3d ~outdir:dir [ s ];
     (* Runs 3d.exe; raises if EverParse rejects the generated .3d. *)
-    Wire_3d.generate_c ~outdir:dir [ s ];
+    Wire_3d.Private.generate_c ~outdir:dir [ s ];
     Alcotest.(check bool)
       "C generated for nested fields" true
       (Sys.file_exists (Filename.concat dir "NestedProj.c"))
@@ -307,31 +302,46 @@ let test_nested_field_projects () =
 
 (* Each half of a codec mixing binary and DER is checked by its own backend:
    EverParse verifies the 3D of the binary record holding DER, whose DER value
-   is a byte region of its declared size, and of the binary codec a DER value
-   holds under a containing. *)
+   is a byte region of its declared size, under an optional too, and of the
+   binary codec a DER value holds under a containing. *)
 let test_der_regions_project () =
-  needs_3d_exe ();
+  Gate.needs_3d_exe ();
   let framed = Asn1_modules.framed in
-  (match Wire_3d.batch_check [ Everparse.project framed ] with
+  (match Wire_3d.Private.batch_check [ Everparse.project framed ] with
   | Ok () -> ()
   | Error e -> Alcotest.failf "standalone Framed: %s" e);
+  (match
+     Wire_3d.Private.batch_check [ Everparse.project Asn1_modules.opt_framed ]
+   with
+  | Ok () -> ()
+  | Error e -> Alcotest.failf "standalone OptFramed: %s" e);
   (let (Asn1_modules.Packed t) = Asn1_modules.wrapped in
-   match Wire_3d.batch_check (Asn1.contained (Asn1.codec t)) with
+   match Wire_3d.Private.batch_check (Asn1.contained (Asn1.codec t)) with
    | Ok () -> ()
    | Error e -> Alcotest.failf "the binary Wrapped holds: %s" e);
-  let dir = Filename.temp_dir "wire_3d_der" "" in
-  Fun.protect
-    ~finally:(fun () -> Wire_3d.rm_rf dir)
-    (fun () ->
-      Wire_3d.run ~outdir:dir [ Everparse.project ~mode:`Ffi framed ];
-      let compile file =
-        Fmt.kstr Sys.command "cc %s -I %s -c %s -o %s > %s 2>&1"
-          Wire_3d.strict_cc_flags (Filename.quote dir)
-          (Filename.quote (Filename.concat dir file))
-          Filename.null Filename.null
-      in
-      Alcotest.(check int) "the validator compiles" 0 (compile "Framed.c");
-      Alcotest.(check int) "the visitor compiles" 0 (compile "Framed_Fields.c"))
+  let ffi name codec =
+    let dir = Filename.temp_dir "wire_3d_der" "" in
+    Fun.protect
+      ~finally:(fun () -> Wire_3d.Private.rm_rf dir)
+      (fun () ->
+        Wire_3d.run ~outdir:dir [ Everparse.project ~mode:`Ffi codec ];
+        let compile file =
+          Fmt.kstr Sys.command "cc %s -I %s -c %s -o %s > %s 2>&1"
+            Wire_3d.Private.strict_cc_flags (Filename.quote dir)
+            (Filename.quote (Filename.concat dir file))
+            Filename.null Filename.null
+        in
+        Alcotest.(check int)
+          (name ^ ": the validator compiles")
+          0
+          (compile (name ^ ".c"));
+        Alcotest.(check int)
+          (name ^ ": the visitor compiles")
+          0
+          (compile (name ^ "_Fields.c")))
+  in
+  ffi "Framed" framed;
+  ffi "OptFramed" Asn1_modules.opt_framed
 
 let test_keyword_field_escaped () =
   let s =
@@ -376,12 +386,12 @@ let test_extern_names_wrapped () =
   let fields_impl header =
     let dir = Filename.temp_dir "wire_3d_extern" "" in
     Fun.protect
-      ~finally:(fun () -> Wire_3d.rm_rf dir)
+      ~finally:(fun () -> Wire_3d.Private.rm_rf dir)
       (fun () ->
         Out_channel.with_open_bin
           (Filename.concat dir (base ^ "_ExternalAPI.h"))
           (fun oc -> Out_channel.output_string oc header);
-        Wire_3d.write_fields ~outdir:dir [ schema ];
+        Wire_3d.Private.write_fields ~outdir:dir [ schema ];
         read_file (Filename.concat dir (base ^ "_Fields.c")))
   in
   Alcotest.(check bool)
@@ -426,12 +436,12 @@ let test_extern_names_by_name () =
   let dir = Filename.temp_dir "wire_3d_order" "" in
   let impl =
     Fun.protect
-      ~finally:(fun () -> Wire_3d.rm_rf dir)
+      ~finally:(fun () -> Wire_3d.Private.rm_rf dir)
       (fun () ->
         Out_channel.with_open_bin
           (Filename.concat dir "Order_by_name_ExternalAPI.h") (fun oc ->
             Out_channel.output_string oc header);
-        Wire_3d.write_fields ~outdir:dir [ schema ];
+        Wire_3d.Private.write_fields ~outdir:dir [ schema ];
         read_file (Filename.concat dir "Order_by_name_Fields.c"))
   in
   List.iter
@@ -444,6 +454,94 @@ let test_extern_names_by_name () =
               c_type)))
     setters
 
+(* Since v2026.11, the [_ExternalAPI.h] EverParse writes only includes the
+   module's header, which F* writes and which declares the extern setters. Each
+   setter takes its name from the header the include names. *)
+let test_extern_names_through_include () =
+  let schema =
+    Wire.Private.Everparse.Raw.project_struct ~mode:`Ffi
+      (struct_ "Included" [ field "f0" uint16be; field "f1" uint8 ])
+  in
+  let setters = Wire.Private.Everparse.visitor_setters schema in
+  Alcotest.(check int) "two setters to pair" 2 (List.length setters);
+  let module_header =
+    String.concat ""
+      (List.map
+         (fun (name, c_type) ->
+           Fmt.str "extern void %s(WIRECTX *, uint32_t, %s);\n" name c_type)
+         setters)
+  in
+  let dir = Filename.temp_dir "wire_3d_include" "" in
+  let impl =
+    Fun.protect
+      ~finally:(fun () -> Wire_3d.Private.rm_rf dir)
+      (fun () ->
+        let write name text =
+          Out_channel.with_open_bin (Filename.concat dir name) (fun oc ->
+              Out_channel.output_string oc text)
+        in
+        write "Included_ExternalAPI.h" "#include \"Included.h\"\n";
+        write "Included.h" module_header;
+        Wire_3d.Private.write_fields ~outdir:dir [ schema ];
+        read_file (Filename.concat dir "Included_Fields.c"))
+  in
+  List.iter
+    (fun (name, c_type) ->
+      Alcotest.(check bool)
+        (Fmt.str "%s takes %s" name c_type)
+        true
+        (contains impl
+           (Fmt.str "void %s(WIRECTX *ctx, uint32_t idx, %s v)" name c_type)))
+    setters
+
+(* EverParse v2026.10 lowercases the run after a digit in a setter's C name
+   ([RenamedSetU16be]) and v2026.11 keeps the 3D name ([RenamedSetU16BE]).
+   [_Fields.h] maps each 3D name the C does not use to the C name, so a visitor
+   written with the 3D names builds against the C of either release. *)
+let test_fields_header_aliases () =
+  let schema =
+    Wire.Private.Everparse.Raw.project_struct ~mode:`Ffi
+      (struct_ "Renamed" [ field "f0" uint16be; field "f1" uint8 ])
+  in
+  let setters = Wire.Private.Everparse.visitor_setters schema in
+  Alcotest.(check (list string))
+    "the 3D names"
+    [ "RenamedSetU16BE"; "RenamedSetU8" ]
+    (List.sort String.compare (List.map fst setters));
+  let fields_header c_name =
+    let dir = Filename.temp_dir "wire_3d_alias" "" in
+    Fun.protect
+      ~finally:(fun () -> Wire_3d.Private.rm_rf dir)
+      (fun () ->
+        let header =
+          String.concat ""
+            (List.map
+               (fun (name, c_type) ->
+                 Fmt.str "extern void %s(WIRECTX *, uint32_t, %s);\n"
+                   (c_name name) c_type)
+               setters)
+        in
+        Out_channel.with_open_bin (Filename.concat dir "Renamed_ExternalAPI.h")
+          (fun oc -> Out_channel.output_string oc header);
+        Wire_3d.Private.write_fields ~outdir:dir [ schema ];
+        read_file (Filename.concat dir "Renamed_Fields.h"))
+  in
+  let v2026_10 name =
+    if String.ends_with ~suffix:"BE" name then
+      String.sub name 0 (String.length name - 2) ^ "be"
+    else name
+  in
+  let older = fields_header v2026_10 in
+  Alcotest.(check bool)
+    "the renamed setter is aliased" true
+    (contains older "#define RenamedSetU16BE RenamedSetU16be");
+  Alcotest.(check bool)
+    "a setter of one name is not" false
+    (contains older "#define RenamedSetU8");
+  Alcotest.(check bool)
+    "no alias when the C keeps the 3D names" false
+    (contains (fields_header Fun.id) "#define RenamedSet")
+
 (* The default visitor of a schema, written next to a stand-in for the
    [_ExternalAPI.h] 3d.exe would emit, which declares each setter under its
    own name. *)
@@ -453,7 +551,7 @@ let visitor_of fields =
   in
   let dir = Filename.temp_dir "wire_3d_visitor" "" in
   Fun.protect
-    ~finally:(fun () -> Wire_3d.rm_rf dir)
+    ~finally:(fun () -> Wire_3d.Private.rm_rf dir)
     (fun () ->
       let api =
         String.concat ""
@@ -465,7 +563,7 @@ let visitor_of fields =
       in
       Out_channel.with_open_bin (Filename.concat dir "Kw_ExternalAPI.h")
         (fun oc -> Out_channel.output_string oc api);
-      Wire_3d.write_fields ~outdir:dir [ schema ];
+      Wire_3d.Private.write_fields ~outdir:dir [ schema ];
       let header = read_file (Filename.concat dir "Kw_Fields.h") in
       let source name text =
         let path = Filename.concat dir name in
@@ -534,7 +632,7 @@ let test_visitor_names () =
    constraint reads it, and [typeof] reaches the C, where GNU C and C23 read
    it as a keyword; both validate and compile once escaped. *)
 let test_keyword_fields_e2e () =
-  needs_3d_exe ();
+  Gate.needs_3d_exe ();
   let f_end = field "end" uint8 in
   let s =
     struct_ "KwEnd"
@@ -553,7 +651,7 @@ let test_keyword_fields_e2e () =
       Wire_3d.run ~outdir:dir [ schema ];
       let compile file =
         Fmt.kstr Sys.command "cc %s -I %s -c %s -o %s > %s 2>&1"
-          Wire_3d.strict_cc_flags (Filename.quote dir)
+          Wire_3d.Private.strict_cc_flags (Filename.quote dir)
           (Filename.quote (Filename.concat dir file))
           Filename.null Filename.null
       in
@@ -567,6 +665,10 @@ let suite =
         test_extern_names_wrapped;
       Alcotest.test_case "extern names paired by name, not order" `Quick
         test_extern_names_by_name;
+      Alcotest.test_case "extern names through the module header" `Quick
+        test_extern_names_through_include;
+      Alcotest.test_case "_Fields.h aliases the 3D setter names" `Quick
+        test_fields_header_aliases;
       Alcotest.test_case "projection: var inlines into uses" `Quick
         test_var_inlines;
       Alcotest.test_case "projection: var scoping inside if" `Quick
