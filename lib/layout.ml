@@ -9,20 +9,64 @@ open Dsl
    that names a sibling field through [field], which the codec holding the
    value supplies from the record being encoded. *)
 
+(* The nodes of a size expression that only the context, the record or the
+   buffer can answer. A conditional is one node: the value never settles it. *)
+let rec size_leaves (e : int expr) : int expr list =
+  match e with
+  | Int _ -> []
+  | Ref _ | Param_ref _ | Sizeof _ | Sizeof_this | Field_pos | If_then_else _ ->
+      [ e ]
+  | Add (a, b)
+  | Sub (a, b)
+  | Mul (a, b)
+  | Div (a, b)
+  | Mod (a, b)
+  | Land (a, b)
+  | Lor (a, b)
+  | Lxor (a, b)
+  | Lsl (a, b)
+  | Lsr (a, b) ->
+      size_leaves a @ size_leaves b
+  | Lnot a | Cast (_, a) -> size_leaves a
+
 (* A field whose byte extent neither the context nor the record resolves cannot
    be measured from the value alone. Returning 0 would under-report the whole
    field, and a caller sizing a buffer from that answer writes past it, so
-   refuse instead. *)
-let unsized_field what =
-  Fmt.invalid_arg
-    "Codec.size: the %s field's size is an input parameter; pass ?env so it \
-     can be resolved."
-    what
+   refuse instead, naming the first leaf that does not answer. When every leaf
+   answers, the arithmetic left the int range. *)
+let unresolved_size ~field ctx size what =
+  let leaves = size_leaves size in
+  let unbound = function
+    | Param_ref p as e when Option.is_none (size_in_ctx ctx e) -> Some p.name
+    | _ -> None
+  and unread = function
+    | Ref (_, name) when Option.is_none (field name) -> Some name
+    | _ -> None
+  and answers = function Ref _ | Param_ref _ -> true | _ -> false in
+  match (List.find_map unbound leaves, List.find_map unread leaves) with
+  | Some p, _ ->
+      Fmt.invalid_arg
+        "Codec.size: the %s field's size reads the input parameter %s, which \
+         is unbound; pass ?env with it bound."
+        what p
+  | None, Some f ->
+      Fmt.invalid_arg
+        "Codec.size: the %s field's size reads the field %s, which has no \
+         integer value where the size is measured."
+        what f
+  | None, None when List.for_all answers leaves ->
+      Fmt.invalid_arg "Codec.size: the %s field's size does not fit an int."
+        what
+  | None, None ->
+      Fmt.invalid_arg
+        "Codec.size: the %s field's size reads a position, a type's size or a \
+         condition, which the value alone does not settle."
+        what
 
-let resolved_size ?field ctx size what =
-  match size_in_ctx ?field ctx size with
+let resolved_size ?(field = fun _ -> None) ctx size what =
+  match size_in_ctx ~field ctx size with
   | Some n -> n
-  | None -> unsized_field what
+  | None -> unresolved_size ~field ctx size what
 
 let rec size_of_typ_value : type a.
     ?field:(string -> int option) -> eval_ctx -> a typ -> a -> int =
@@ -94,10 +138,10 @@ let rec size_of_typ_value : type a.
       |> List.fold_left (fun total (_, size) -> total + size) 0
   | Repeat { size; elem; seq = Seq_map s } -> (
       (* The budget is what the description declares the region to be; when the
-         context resolves it, encode is held to it here as it is for a literal.
-         A budget naming a sibling field does not resolve from a value, so the
-         elements' own extent is the answer, which is what encode writes. *)
-      match size_in_ctx ctx size with
+         context or the record resolves it, encode is held to it here as it is
+         for a literal. A repeat measured apart from its record has only the
+         elements' own extent to answer with. *)
+      match size_in_ctx ?field ctx size with
       | Some expected ->
           exact_repeat_elements (Seq_map s) ~expected
             ~size_of:(size_of_typ_value ctx elem)
@@ -113,7 +157,7 @@ let rec size_of_typ_value : type a.
            (fun total value -> total + size_of_typ_value ctx elem value)
            0
   | Array { len; elem; seq = Seq_map s } -> (
-      match size_in_ctx ctx len with
+      match size_in_ctx ?field ctx len with
       | Some expected ->
           exact_array_elements (Seq_map s) ~expected v
           |> List.fold_left
@@ -163,10 +207,13 @@ let rec size_of_typ_value : type a.
 
 (* Whether measuring a value of [typ] reads a size that is not a literal, so
    that [size_of_typ_value] may need the record's fields to resolve it: the
-   branches above that pass [field] on, down to a [resolved_size]. *)
+   branches above that pass [field] on, down to a [resolved_size] or to the
+   bound of a repeat or an array. *)
 let rec sized_by_field : type a. a typ -> bool = function
   | Zeroterm_at_most { size = Int _ } | Uint_var { size = Int _; _ } -> false
   | Zeroterm_at_most _ | Uint_var _ -> true
+  | Repeat { size = Int _; _ } | Array { len = Int _; _ } -> false
+  | Repeat _ | Array _ -> true
   | Single_elem { size = Int _; elem; _ } -> sized_by_field elem
   | Single_elem _ -> true
   | Map { inner; _ } -> sized_by_field inner

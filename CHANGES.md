@@ -215,6 +215,11 @@
 
 ### Fixed
 
+- `Codec.size` holds a repeat to the budget its length field declares and
+  refuses the record `encode` refuses, where it answered the elements' extent;
+  a size it cannot resolve names the parameter or field it reads, where it
+  blamed an input parameter (#PR, @samoht)
+
 - `decode` and `validate` report a field after a variable-size one at its own
   offset, not at the record's (#560, @samoht)
 
