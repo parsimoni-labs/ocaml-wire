@@ -257,9 +257,8 @@ val skipped : skipped Codec.t
 type huge = UInt8.t * Bytesrw.Bytes.Slice.t * UInt8.t
 
 val huge : huge Codec.t
-(** [huge] is a byte [Flag], a byte slice of a fixed size close to
-    [Sys.max_string_length], then a byte [Tail]. The three fields are one
-    prefix. *)
+(** [huge] is a byte [Flag], a byte slice of [0xFFFF_FFFF - 8] bytes, then a
+    byte [Tail]. The three fields are one prefix. *)
 
 type deep = { inner : deep option; big : Bytesrw.Bytes.Slice.t }
 type deep_top = { body : deep; tail : UInt8.t }
