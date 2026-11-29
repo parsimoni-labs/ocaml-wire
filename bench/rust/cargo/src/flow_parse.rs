@@ -1,8 +1,8 @@
 //! `wire-bench-flow-parse FILE RUNS [ROW | --list]`: the parsers of the flow
 //! classifier of `flow.rs` without its table, each handing the keys it reads
-//! to a fold of a few instructions, so that a row of `wire-bench-rust flow`
-//! splits into its parse and its table. A binary of its own, so that no row
-//! of `wire-bench-rust` calls a crate function with more callers than it has
+//! to a fold of a few instructions, so that a row of `wire-bench-flow` splits
+//! into its parse and its table. A binary of its own, so that no row of
+//! `wire-bench-flow` calls a crate function with more callers than it has
 //! there.
 
 // The flow rows use `timing::measure_state` only.

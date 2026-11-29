@@ -11,8 +11,8 @@
    everparse.exe flow FILE RUNS [ROW | --list]
 
    times the verified C validator of Packet_stack.capture in the flow
-   classifier, on the pcap file FILE, as bench.exe flow and wire-bench-rust
-   flow time theirs: its loop and flow table are in stack_c.c too. *)
+   classifier, on the pcap file FILE, as bench.exe flow and wire-bench-flow
+   time theirs: its loop and flow table are in stack_c.c too. *)
 
 external flow_row : unit -> string = "ep_flow_row"
 external flow_run : string -> bytes -> int -> unit = "ep_flow_run"

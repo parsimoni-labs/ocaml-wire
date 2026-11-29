@@ -645,11 +645,19 @@ the same result, and the table row the result of `mawi`.
 The OCaml rows that hand their keys to a sink are written once, in
 `flow_rows.ml`, and copied by dune for the other sinks, so that every
 compiler calls the sink directly (a functor over the sink would call it
-through a closure on OCaml without flambda). The Rust parse rows run in a
-binary of their own, `wire-bench-flow-parse`: a binary that builds a row for
-two sinks gives a crate function, `Ipv6Packet::get_source` for one, two
-callers, and LLVM then leaves it out of line, which costs `pnet_packet` 28
-instructions per packet in its row of `mawi`.
+through a closure on OCaml without flambda). The Rust rows run in binaries
+of their own, the classifier in `wire-bench-flow` and the parse in
+`wire-bench-flow-parse`, apart from the packet-stack rows of
+`wire-bench-rust`: a binary that builds a row for two sinks gives a crate
+function, `Ipv6Packet::get_source` for one, two callers, and LLVM then
+leaves it out of line, which costs `pnet_packet` 28 instructions per packet
+in its row of `mawi`. Built into `wire-bench-rust`, the classifier gave
+smoltcp's `Ipv4Packet::next_header` a second caller there, and the smoltcp
+row of `make bench-rust` spent 94.4 instructions per packet on
+`fixed64-random` instead of 82.1. The smoltcp rows on `mawi` and `mawi
+swap` below were measured in that binary, which at commit `aefb62a9` left
+`next_header` out of line in them too; `wire-bench-flow-parse` inlines it
+in the parse-only rows.
 
 ### Results
 
@@ -696,6 +704,7 @@ the capture, the recording of the keys and the warm-up pass:
 
 ```
 sh bench/count.sh 1000000 ROW HARNESS flow _build/bench-flow/mawi.pcap RUNS ROW
+sh bench/count.sh 1000000 ROW wire-bench-flow _build/bench-flow/mawi.pcap RUNS ROW
 sh bench/count.sh 1000000 ROW wire-bench-flow-parse _build/bench-flow/mawi.pcap RUNS ROW
 ```
 

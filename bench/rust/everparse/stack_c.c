@@ -179,8 +179,8 @@ CAMLprim value ep_stack_run(value v_row, value v_corpus, value v_buf,
   CAMLreturn(Val_unit);
 }
 
-/* The flow classifier on a capture, as bench.exe flow and wire-bench-rust
-   flow run it: the validator of Packet_stack.capture once per frame, bounded
+/* The flow classifier on a capture, as bench.exe flow and wire-bench-flow
+   run it: the validator of Packet_stack.capture once per frame, bounded
    by its captured length, the 5-tuple and IP length read from the default
    CapturedStack_Fields visitor, zeroed per frame, and counted in a flow table of
    the layout and hash of bench/rust/flow_table.std.ml and cargo/src/flow.rs. The

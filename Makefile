@@ -220,7 +220,7 @@ endef
 bench-flow: $(BENCH_FLOW_TRACE)
 	$(bench_flow_prepare)
 	rm -f $(BENCH_FLOW)/*.txt
-	sh bench/rows.sh bench/rust/cargo/target/release/wire-bench-rust flow \
+	sh bench/rows.sh bench/rust/cargo/target/release/wire-bench-flow \
 	  $(BENCH_FLOW_PCAP) $(BENCH_FLOW_RUNS) >> $(BENCH_FLOW)/rust.txt
 	sh bench/rows.sh bench/rust/cargo/target/release/wire-bench-flow-parse \
 	  $(BENCH_FLOW_PCAP) $(BENCH_FLOW_RUNS) >> $(BENCH_FLOW)/rust.txt
@@ -260,7 +260,7 @@ bench-flow-swap: $(BENCH_FLOW_TRACE)
 	$(bench_flow_prepare)
 	@mkdir -p $(BENCH_FLOW_SWAP)
 	rm -f $(BENCH_FLOW_SWAP)/*.txt $(BENCH_FLOW_SWAP)/counts.tsv
-	@$(call bench_flow_swap_each,bench/rust/cargo/target/release/wire-bench-rust flow,rust ,$(BENCH_FLOW_SWAP)/rust.txt)
+	@$(call bench_flow_swap_each,bench/rust/cargo/target/release/wire-bench-flow,rust ,$(BENCH_FLOW_SWAP)/rust.txt)
 	@$(call bench_flow_swap_each,bench/rust/cargo/target/release/wire-bench-flow-parse,rust ,$(BENCH_FLOW_SWAP)/rust.txt)
 	@$(call bench_flow_swap_each,_build/default/bench/rust/bench.exe flow,ocaml ,$(BENCH_FLOW_SWAP)/ocaml.txt)
 	@$(call on_switches,bench/rust/bench.exe,$(call bench_flow_swap_each,$$h flow,$$n ,$(BENCH_FLOW_SWAP)/$$n.txt))
