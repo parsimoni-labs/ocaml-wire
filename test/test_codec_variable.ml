@@ -818,6 +818,56 @@ let test_error_order () =
     ]
     (answers c (Bytes.of_string "\001\255"))
 
+let refusal what f =
+  match f () with
+  | _ -> Alcotest.failf "%s accepted the record" what
+  | exception Invalid_argument msg -> msg
+
+(* [Codec.size] holds a repeat to the byte budget its length field declares, as
+   [Codec.encode] does. Summing the elements instead answers a size for a record
+   that encode refuses, and a caller allocates for bytes never written. *)
+let budget_repeat_codec =
+  let f_len = Field.v "len" uint8 in
+  let f_items = Field.repeat "items" ~size:(Field.ref f_len) uint8 in
+  Codec.v "BudgetRepeat"
+    (fun len items -> (len, items))
+    Codec.[ f_len $ fst; f_items $ snd ]
+
+let test_size_holds_repeat_budget () =
+  let items = [ UInt8.v 1; UInt8.v 2; UInt8.v 3 ] in
+  let v = (UInt8.v 1, items) in
+  let encoded =
+    refusal "encode" (fun () ->
+        Codec.encode budget_repeat_codec v (Bytes.create 64) ~off:0)
+  in
+  let sized = refusal "size" (fun () -> Codec.size budget_repeat_codec v) in
+  Alcotest.(check string) "size refuses as encode does" encoded sized;
+  Alcotest.(check int)
+    "a record within its budget" 4
+    (Codec.size budget_repeat_codec (UInt8.v 3, items))
+
+(* A typ measured apart from the record whose field sizes it names that field:
+   the codec has no input parameter to blame. *)
+let field_sized_nested_codec =
+  let f_n = Field.v "n" uint8 in
+  let inner = zeroterm_at_most ~size:(Field.ref f_n) in
+  Codec.v "FieldSizedNested"
+    (fun n s -> (n, s))
+    Codec.[ f_n $ fst; Field.v "s" (nested ~size:(Field.ref f_n) inner) $ snd ]
+
+let test_field_sized_refusal_names_the_field () =
+  let msg =
+    refusal "encode" (fun () ->
+        Codec.encode field_sized_nested_codec
+          (UInt8.v 3, "a")
+          (Bytes.create 8) ~off:0)
+  in
+  Alcotest.(check bool) "names the field" true (contains ~sub:"field n" msg);
+  Alcotest.(check bool)
+    "blames no input parameter" false
+    (contains ~sub:"input parameter" msg);
+  Alcotest.(check bool) "names Codec.size" true (contains ~sub:"Codec.size" msg)
+
 let suite =
   ( "codec_variable",
     [
@@ -868,4 +918,8 @@ let suite =
         test_spans_past_max_int;
       Alcotest.test_case "errors: fields in order, then where" `Quick
         test_error_order;
+      Alcotest.test_case "size: a repeat held to its length field" `Quick
+        test_size_holds_repeat_budget;
+      Alcotest.test_case "size: a field-sized refusal names the field" `Quick
+        test_field_sized_refusal_names_the_field;
     ] )

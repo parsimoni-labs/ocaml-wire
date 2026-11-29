@@ -997,7 +997,10 @@ let test_size_of_value_resolves_param_sizes () =
   | n -> Alcotest.failf "expected a refusal without ?env, got %d" n
   | exception Invalid_argument msg ->
       Alcotest.(check bool)
-        "the refusal names the remedy" true (contains ~sub:"?env" msg));
+        "the refusal names the remedy" true (contains ~sub:"?env" msg);
+      Alcotest.(check bool)
+        "the refusal names Codec.size" true
+        (contains ~sub:"Codec.size:" msg));
   (* And the record really is the width the parameter names. *)
   let env = Param.bind_by_name "n" 2 (Codec.env c) in
   let buf = Bytes.create 2 in
