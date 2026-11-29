@@ -259,7 +259,7 @@ let containing =
     ("word", Cbor.containing uint32be)
 
 let keep_bytes = Cbor.keep_bytes members
-let mapped = Cbor.map ~decode:UInt64.to_int ~encode:UInt64.of_int Cbor.uint
+let mapped = Cbor.map ~decode:UInt64.to_int64 ~encode:UInt64.of_int64 Cbor.uint
 
 (* Names to sanitise and make unique: a record named after a prelude type,
    two different tuples of one name, names that are no CDDL name, and two
