@@ -232,6 +232,12 @@
   with the last field it reads, as 3D does, so a later field's failed check no
   longer hides it, whatever the length of the input (#PR, @samoht)
 
+- The generated OCaml and Rust report a failed check of a field that fits in a
+  record cut short, where they reported the end of input: after a span, in a
+  region or in a record holding it, as `decode` and 3D do. An optional record of
+  fixed size, which 3D reads as an array of its size, reports the end of input
+  before any check of its fields (#PR, @samoht)
+
 - A byte span, a DER or CBOR region, an array, a repeat or a casetype of an
   embedded codec has a member in the `Ffi` visitor, where it had none, and its
   setter, as one of the entrypoint's, is passed its position in the input

@@ -565,6 +565,13 @@ let[@inline never] fail at field kind =
 let[@inline] eof_if c at expected got field =
   if c then fail at field (Wire_runtime.Error.Unexpected_eof { expected; got })
 
+let short_input exn =
+  Wire_runtime.Errors.is_error exn
+  &&
+  match (Wire_runtime.Errors.error_of exn).kind with
+  | Wire_runtime.Error.Unexpected_eof _ -> true
+  | _ -> false
+
 let[@inline] field_unless c at field v =
   if not c then
     fail at field
@@ -805,20 +812,7 @@ module Stack_tcp = struct
 
   let size r = encode_at ~write:false r Bytes.empty 0
 
-  let check_pass ~all:_all buf length p0 path =
-    if p0 + 14 <= length then begin
-      let f5_data_offset =
-        (Bytes.get_uint16_be buf (p0 + 12) lsr 12) land 0xf
-      in
-      field_unless
-        ((f5_data_offset : int) >= 5)
-        (p0 + 12) (path @ [ "data_offset" ]) f5_data_offset
-    end;
-    ()
-
-  let[@inline never] error_at buf length p0 path =
-    check_pass ~all:false buf length p0 path;
-    eof_if (p0 > length - 20) p0 20 (max 0 (length - p0)) path;
+  let[@inline never] error_at'walk buf length p0 path =
     eof_if (p0 + 0 > length - 2) (p0 + 0) 2 (length - (p0 + 0)) path;
     eof_if (p0 + 2 > length - 2) (p0 + 2) 2 (length - (p0 + 2)) path;
     eof_if (p0 + 4 > length - 4) (p0 + 4) 4 (length - (p0 + 4)) path;
@@ -842,6 +836,14 @@ module Stack_tcp = struct
     eof_if (q3 < 0 || q3 > length - q1) q1 (max 0 q3) (length - q1) path;
     let q2 = q1 + q3 in
     q2
+
+  let[@inline never] error_at buf length p0 path =
+    if p0 > length - 20 then begin
+      (try ignore (error_at'walk buf length p0 path : int)
+       with exn when short_input exn -> ());
+      eof_if true p0 20 (max 0 (length - p0)) path
+    end;
+    error_at'walk buf length p0 path
 end
 
 module Stack_udp = struct
@@ -970,18 +972,7 @@ module Stack_udp = struct
 
   let size r = encode_at ~write:false r Bytes.empty 0
 
-  let check_pass ~all buf length p0 path =
-    if all && p0 + 6 <= length then begin
-      let f3_length = Bytes.get_uint16_be buf (p0 + 4) in
-      field_unless
-        ((f3_length : int) >= 8)
-        (p0 + 4) (path @ [ "length" ]) f3_length
-    end;
-    ()
-
-  let[@inline never] error_at buf length p0 path =
-    check_pass ~all:false buf length p0 path;
-    eof_if (p0 > length - 8) p0 8 (max 0 (length - p0)) path;
+  let[@inline never] error_at'walk buf length p0 path =
     eof_if (p0 + 0 > length - 2) (p0 + 0) 2 (length - (p0 + 0)) path;
     eof_if (p0 + 2 > length - 2) (p0 + 2) 2 (length - (p0 + 2)) path;
     eof_if
@@ -999,6 +990,14 @@ module Stack_udp = struct
     eof_if (q3 < 0 || q3 > length - q1) q1 (max 0 q3) (length - q1) path;
     let q2 = q1 + q3 in
     q2
+
+  let[@inline never] error_at buf length p0 path =
+    if p0 > length - 8 then begin
+      (try ignore (error_at'walk buf length p0 path : int)
+       with exn when short_input exn -> ());
+      eof_if true p0 8 (max 0 (length - p0)) path
+    end;
+    error_at'walk buf length p0 path
 end
 
 module Stack_ipv4 = struct
@@ -1519,28 +1518,6 @@ module Stack_ipv4 = struct
 
   let size r = encode_at ~write:false r Bytes.empty 0
 
-  let check_pass ~all buf length p0 path =
-    if p0 + 1 <= length then begin
-      let f1_version = (Bytes.get_uint8 buf (p0 + 0) lsr 4) land 0xf in
-      field_unless
-        ((f1_version : int) = 4)
-        (p0 + 0) (path @ [ "version" ]) f1_version
-    end;
-    if p0 + 1 <= length then begin
-      let f2_ihl = (Bytes.get_uint8 buf (p0 + 0) lsr 0) land 0xf in
-      field_unless ((f2_ihl : int) >= 5) (p0 + 0) (path @ [ "ihl" ]) f2_ihl
-    end;
-    if all && p0 + 4 <= length then begin
-      let f2_ihl = (Bytes.get_uint8 buf (p0 + 0) lsr 0) land 0xf in
-      let f5_total_length = Bytes.get_uint16_be buf (p0 + 2) in
-      field_unless
-        ((f5_total_length : int) >= f2_ihl lsl 2)
-        (p0 + 2)
-        (path @ [ "total_length" ])
-        f5_total_length
-    end;
-    ()
-
   let[@inline never] error_at'q10 buf length _p0 path q2 f2_ihl f5_total_length
       f7_flags f8_fragment_offset f10_protocol =
     if
@@ -1598,9 +1575,7 @@ module Stack_ipv4 = struct
       q19)
     else q11
 
-  let[@inline never] error_at buf length p0 path =
-    check_pass ~all:false buf length p0 path;
-    eof_if (p0 > length - 20) p0 20 (max 0 (length - p0)) path;
+  let[@inline never] error_at'walk buf length p0 path =
     eof_if
       (p0 + 0 > length - 1)
       (p0 + 0) 1
@@ -1660,6 +1635,14 @@ module Stack_ipv4 = struct
         f8_fragment_offset f10_protocol
     in
     q18
+
+  let[@inline never] error_at buf length p0 path =
+    if p0 > length - 20 then begin
+      (try ignore (error_at'walk buf length p0 path : int)
+       with exn when short_input exn -> ());
+      eof_if true p0 20 (max 0 (length - p0)) path
+    end;
+    error_at'walk buf length p0 path
 end
 
 let failed = Invalid_argument "EthernetStack.get: the check failed"
@@ -1799,24 +1782,13 @@ let encode_at ~write (r : t) buf p =
 
 let size r = encode_at ~write:false r Bytes.empty 0
 
-let check_pass ~all buf length p0 path =
-  if p0 + 14 <= length then begin
-    let f3_ether_type = Bytes.get_uint16_be buf (p0 + 12) in
-    if (f3_ether_type : int) = 2048 then begin
-      Stack_ipv4.check_pass ~all buf length (p0 + 14) (path @ [ "ipv4" ])
-    end
-  end;
-  ()
-
 let[@inline never] error_at'q4 buf length _p0 path q1 f3_ether_type =
   if (f3_ether_type : int) = 2048 then
     let q3 = Stack_ipv4.error_at buf length q1 (path @ [ "ipv4" ]) in
     q3
   else q1
 
-let[@inline never] error_at buf length p0 path =
-  check_pass ~all:true buf length p0 path;
-  eof_if (p0 > length - 14) p0 14 (max 0 (length - p0)) path;
+let[@inline never] error_at'walk buf length p0 path =
   eof_if (p0 + 0 > length - 6) (p0 + 0) 6 (length - (p0 + 0)) path;
   eof_if (p0 + 6 > length - 6) (p0 + 6) 6 (length - (p0 + 6)) path;
   eof_if (p0 + 12 > length - 2) (p0 + 12) 2 (length - (p0 + 12)) path;
@@ -1824,6 +1796,14 @@ let[@inline never] error_at buf length p0 path =
   let q1 = p0 + 14 in
   let q2 = error_at'q4 buf length p0 path q1 f3_ether_type in
   q2
+
+let[@inline never] error_at buf length p0 path =
+  if p0 > length - 14 then begin
+    (try ignore (error_at'walk buf length p0 path : int)
+     with exn when short_input exn -> ());
+    eof_if true p0 14 (max 0 (length - p0)) path
+  end;
+  error_at'walk buf length p0 path
 
 let min_size = 14
 

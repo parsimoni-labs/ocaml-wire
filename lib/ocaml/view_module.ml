@@ -71,12 +71,12 @@ let helper_names =
     "encode_at";
     "error_at";
     "first_error";
-    "check_pass";
     "refuse";
     "refuse_if";
     "fail";
     "fail_unless";
     "eof_if";
+    "short_input";
     "field_unless";
     "window_error";
     "window_ok";
