@@ -304,6 +304,11 @@
 - `examples/space`: the CLCW has its spare bits where CCSDS 232.0 puts them
   (#490, @samoht)
 
+- `Wire_3d` jobs no longer leak temporary directories: the pool removes a job's
+  directory with everything under it, and forked jobs no longer draw the same
+  temporary names, so a leftover one no longer fails a later job with
+  `File exists` (#PR, @samoht)
+
 ## 1.3.0
 
 ### Added

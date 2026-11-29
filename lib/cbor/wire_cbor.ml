@@ -51,29 +51,11 @@ let spawn ~log exe args =
   | Unix.WEXITED n -> n
   | Unix.WSIGNALED n | Unix.WSTOPPED n -> 128 + n
 
-(* [path] and everything under it. *)
-let rec remove path =
-  if Sys.is_directory path then begin
-    Array.iter (fun f -> remove (Filename.concat path f)) (Sys.readdir path);
-    Sys.rmdir path
-  end
-  else Sys.remove path
-
-(* The subdirectories evercddl writes in [dir], its --tmpdir and internal/:
-   the pool removes a flat directory only, and a job directory it cannot
-   remove keeps its name from the next jobs. *)
-let remove_subdirs dir =
-  Array.iter
-    (fun f ->
-      let p = Filename.concat dir f in
-      if Sys.is_directory p then remove p)
-    (Sys.readdir dir)
-
 (* One schema in a {!Wire_3d.Private.pool} job, in [dir], a directory of its
    own, with no --admit: F* checks every proof of the module. The job copies
    the C into [outdir], and the tool's output, its verdict last, as
    [<name>.log], which outlives a failed run. *)
-let run_job ~exe ~postlude ~outdir s dir =
+let job ~exe ~postlude ~outdir s dir =
   let cddl = Wire.Cbor.filename s in
   let file = Filename.concat dir cddl in
   copy_file ~src:(Filename.concat outdir cddl) ~dst:file;
@@ -109,11 +91,6 @@ let run_job ~exe ~postlude ~outdir s dir =
         ~src:(Filename.concat dir (m ^ ext))
         ~dst:(Filename.concat outdir (m ^ ext)))
     [ ".c"; ".h" ]
-
-let job ~exe ~postlude ~outdir s dir =
-  Fun.protect
-    ~finally:(fun () -> remove_subdirs dir)
-    (fun () -> run_job ~exe ~postlude ~outdir s dir)
 
 let run_everparse ?(quiet = true) ~outdir ss =
   let exe = match tool () with Some e -> e | None -> failwith not_found in
