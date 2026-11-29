@@ -36,6 +36,21 @@
   (run ./gen.exe %{targets})))
 
 (rule
+ (targets g_cut_plain.ml g_cut_plain.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets g_cut_gated.ml g_cut_gated.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets g_cut_region.ml g_cut_region.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
  (targets g_mixed.ml g_mixed.mli)
  (action
   (run ./gen.exe %{targets})))
@@ -155,6 +170,9 @@
   g_mixed_record
   g_checked
   g_where_bits
+  g_cut_plain
+  g_cut_gated
+  g_cut_region
   g_mixed
   g_small
   g_eth

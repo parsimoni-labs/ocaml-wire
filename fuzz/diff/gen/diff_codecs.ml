@@ -326,6 +326,22 @@ let packet_corpus () =
             (if tcp then [ 0; 4; 5; 6; 15 ] else [ 0; 7; 8; 30; 70 ]))
         [ 5; 6; 15 ])
     [ false; true ];
+  (* A UDP header the IPv4 total length cuts at each of its fields, with a
+     length that breaks its constraint and one that keeps it. *)
+  List.iter
+    (fun ihl ->
+      List.iter
+        (fun words ->
+          List.iter
+            (fun k ->
+              cases :=
+                edge ~tcp:false ~ihl ~words ~fragment:0
+                  ~total:((ihl * 4) + k)
+                  128
+                :: !cases)
+            [ 1; 2; 4; 5; 6; 7 ])
+        [ 0; 8 ])
+    [ 5; 7; 15 ];
   List.rev !cases
 
 (* Long frames reuse the packet fixture of the scalar lanes, with the IPv4 and

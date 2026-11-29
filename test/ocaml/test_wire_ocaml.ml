@@ -862,6 +862,45 @@ let test_where_bits () =
       ("\x0f\x00\x00", "B@0: field constraint violated (value 15)");
     ]
 
+(* A record cut short reports a check that fails on a field it holds where
+   that field fits, as 3D checks a struct field by field, whether the record
+   follows a span or fills a region; an optional record of fixed size is an
+   array of its size to 3D, which reports the end of input first. *)
+let test_cut_subs () =
+  let error = function
+    | Ok _ -> "ok"
+    | Error (e : Error.t) -> Fmt.str "%a" Error.pp e
+  in
+  let run name codec decode validate cases =
+    List.iter
+      (fun (s, expected) ->
+        let buf = Bytes.of_string s in
+        let check what got =
+          Alcotest.(check string) (Fmt.str "%s %s %S" name what s) expected got
+        in
+        check "codec decode" (error (Codec.decode codec buf ~off:0));
+        check "codec validate" (error (Codec.validate codec buf ~off:0));
+        check "generated decode" (error (decode buf ~off:0));
+        check "generated validate" (error (validate buf ~off:0)))
+      cases
+  in
+  let bad = "\x00\x00\x01\x00\x07" and good = "\x00\x00\x01\x00\x08" in
+  run "plain" Schemas.cut_plain G_cut_plain.decode G_cut_plain.validate
+    [
+      (bad, "X.B@3: field constraint violated (value 7)");
+      (good, "@0: unexpected EOF: expected 7 bytes, got 5");
+    ];
+  run "gated" Schemas.cut_gated G_cut_gated.decode G_cut_gated.validate
+    [
+      (bad, "X@1: unexpected EOF: expected 6 bytes, got 4");
+      (good, "X@1: unexpected EOF: expected 6 bytes, got 4");
+    ];
+  run "region" Schemas.cut_region G_cut_region.decode G_cut_region.validate
+    [
+      (bad, "X.B@3: field constraint violated (value 7)");
+      (good, "X@1: unexpected EOF: expected 6 bytes, got 4");
+    ]
+
 (* The OxCaml target checks the hot paths for allocation, marks the cold ones
    as raising, takes each buffer it does not keep [local], and holds a 32-bit
    or 64-bit value unboxed. The stock compiler cannot build it; the OxCaml
@@ -1693,6 +1732,7 @@ let suite =
       Alcotest.test_case "faults before the end of input" `Quick
         test_short_faults;
       Alcotest.test_case "where over a bitfield" `Quick test_where_bits;
+      Alcotest.test_case "a record cut short" `Quick test_cut_subs;
       Alcotest.test_case "scanned arithmetic past the native int" `Quick
         test_scan_overflow;
       Alcotest.test_case "wide arithmetic in a condition the facts decide"

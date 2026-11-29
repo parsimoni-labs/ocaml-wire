@@ -46,6 +46,20 @@ val where_bits : where_bits Codec.t
 (** [where_bits] has a [where] clause over its first bitfield and a constraint
     on the second bitfield of the same word. *)
 
+type cut_sub = UInt16.t * UInt16.t * UInt16.t
+type 'a cut = UInt8.t * string * 'a
+
+val cut_plain : cut_sub cut Codec.t
+(** [cut_plain] is a length [N], [N] bytes, then a record of three [uint16be]
+    whose second is at least 8. *)
+
+val cut_gated : cut_sub option cut Codec.t
+(** [cut_gated] is {!cut_plain} with the record present when [N] is 0. *)
+
+val cut_region : cut_sub cut Codec.t
+(** [cut_region] is {!cut_plain} with the record in a region of at most [N + 4]
+    bytes. *)
+
 type mixed =
   UInt16.t * SInt16.t * SInt8.t * SInt16.t * UInt32.t * SInt32.t * int * int
 
