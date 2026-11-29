@@ -1047,6 +1047,34 @@ let test_ffi_byte_span_after_bitfields () =
   let sub = "SpanBitsSetBytes(ctx, (UINT32) 2, (UINT32) 1)" in
   Alcotest.(check bool) sub true (contains ~sub out)
 
+(* A byte span after a field of variable size has no static offset: its setter
+   is passed the position 3D reads it at, through a variable no field of the
+   struct names. *)
+let test_ffi_byte_span_position () =
+  let f_n = Field.v "n" uint8 in
+  let c =
+    Codec.v "SpanPos"
+      (fun n pos d -> (n, pos, d))
+      Codec.
+        [
+          (f_n $ fun (n, _, _) -> n);
+          (Field.v "pos" (byte_array ~size:(Field.ref f_n)) $ fun (_, p, _) -> p);
+          (Field.v "d" (byte_array ~size:(int 2)) $ fun (_, _, d) -> d);
+        ]
+  in
+  let out =
+    flatten
+      (to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi c)))
+  in
+  let sub =
+    "UINT8 d[:byte-size 2] {:on-success var pos_ = field_pos_32; \
+     SpanPosSetBytes(ctx, (UINT32) 2, pos_); return true; };"
+  in
+  Alcotest.(check bool) sub true (contains ~sub out);
+  Alcotest.(check bool)
+    "no byte span is handed a constant offset" false
+    (contains ~sub:"SetBytes(ctx, (UINT32) 2, (UINT32)" out)
+
 let test_ffi_nested_name_clash () =
   let inner =
     Codec.v "ClashIn"
@@ -1554,6 +1582,8 @@ let suite =
         test_ffi_nested_byte_span;
       Alcotest.test_case "ffi: a byte span after packed bitfields" `Quick
         test_ffi_byte_span_after_bitfields;
+      Alcotest.test_case "ffi: a byte span after a variable-size field" `Quick
+        test_ffi_byte_span_position;
       Alcotest.test_case "ffi: nested name clash" `Quick
         test_ffi_nested_name_clash;
       Alcotest.test_case "ffi: nested shared codec" `Quick

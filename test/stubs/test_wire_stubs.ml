@@ -1189,6 +1189,10 @@ int main(void) {
       (capture (Filename.concat dir "wide_test"))
   end
 
+let hex s =
+  String.concat ""
+    (List.map (fun c -> Fmt.str "%02x" (Char.code c)) (List.of_seq s))
+
 (* A byte span of an embedded codec reaches the default visitor as its offset
    in the record: the bytes the C reads there, over the length the visitor
    holds, are the ones the codec decodes. *)
@@ -1213,11 +1217,7 @@ let test_e2e_nested_bytes () =
     let frame = Bytes.of_string "\007\000\003\xab\xcd\xef" in
     let expected =
       match Codec.decode codec frame ~off:0 with
-      | Ok (_, (_, key)) ->
-          String.concat ""
-            (List.map
-               (fun c -> Fmt.str "%02x" (Char.code c))
-               (List.of_seq (String.to_seq key)))
+      | Ok (_, (_, key)) -> hex (String.to_seq key)
       | Error e -> Alcotest.failf "decode: %a" Error.pp e
     in
     let dir = Filename.temp_dir "wire_e2e_span" "" in
@@ -1261,6 +1261,94 @@ int main(void) {
     Alcotest.(check (option string))
       "i_key, as the codec decodes it" (Some expected)
       (capture (Filename.concat dir "span_test"))
+  end
+
+(* A byte span after a field of variable size, at the top of the record and one
+   codec down, reaches the default visitor as the position the validator read
+   it at: the C reads the bytes the codec decodes there, in a buffer whose
+   record starts past two bytes of another one. *)
+let test_e2e_bytes_after_variable () =
+  if not has_3d then ()
+  else begin
+    let f_len = Field.v "len" uint16be in
+    let inner =
+      Codec.v "VarIn"
+        (fun len key -> (len, key))
+        Codec.
+          [
+            f_len $ fst;
+            Field.v "key" (byte_array ~size:(Field.ref f_len)) $ snd;
+          ]
+    in
+    let f_n = Field.v "n" uint8 in
+    let codec =
+      Codec.v "VarTop"
+        (fun n pre i tail -> (n, pre, i, tail))
+        Codec.
+          [
+            (f_n $ fun (n, _, _, _) -> n);
+            ( Field.v "pre" (byte_array ~size:(Field.ref f_n))
+            $ fun (_, p, _, _) -> p );
+            (Field.v "i" (codec inner) $ fun (_, _, i, _) -> i);
+            (Field.v "tail" (byte_array ~size:(int 2)) $ fun (_, _, _, t) -> t);
+          ]
+    in
+    let buf =
+      Bytes.of_string "\xee\xee\003\xaa\xbb\xcc\000\002\x11\x22\x33\x44"
+    in
+    let expected =
+      match Codec.decode codec buf ~off:2 with
+      | Ok (_, _, (_, key), tail) ->
+          hex (String.to_seq key) ^ " " ^ hex (String.to_seq tail)
+      | Error e -> Alcotest.failf "decode: %a" Error.pp e
+    in
+    let dir = Filename.temp_dir "wire_e2e_var" "" in
+    let schema = Everparse.project ~mode:`Ffi codec in
+    Wire_3d.Private.generate_3d ~outdir:dir [ schema ];
+    Wire_3d.Private.run_everparse ~outdir:dir [ schema ];
+    Wire_3d.Private.write_external_typedefs ~outdir:dir [ schema ];
+    Wire_3d.Private.write_fields ~outdir:dir [ schema ];
+    let driver =
+      Fmt.str
+        {c|#include "VarTop.h"
+#include "VarTop_Fields.h"
+#include <string.h>
+#include <stdio.h>
+
+static void eh(EVERPARSE_STRING t, EVERPARSE_STRING f, EVERPARSE_STRING r,
+               uint64_t c, uint8_t *ct, uint8_t *in, uint64_t p) {
+  (void)t; (void)f; (void)r; (void)c; (void)ct; (void)in; (void)p;
+}
+
+static void span(const uint8_t *buf, uint64_t size, uint64_t at, uint64_t n) {
+  if (at + n > size) { printf("out of bounds"); return; }
+  for (uint64_t k = 0; k < n; k++) printf("%%02x", buf[at + k]);
+}
+
+int main(void) {
+  uint8_t buf[] = {%a};
+  %s f; memset(&f, 0, sizeof f);
+  if (!EverParseIsSuccess(%s((WIRECTX *) &f, NULL, eh, buf, sizeof buf, 2)))
+    return 1;
+  span(buf, sizeof buf, f.i_key, f.i_len);
+  printf(" ");
+  span(buf, sizeof buf, f.tail, 2);
+  printf("\n");
+  return 0;
+}
+|c}
+        Fmt.(list ~sep:comma int)
+        (List.init (Bytes.length buf) (Bytes.get_uint8 buf))
+        (Wire_3d.Private.everparse_name "VarTop" ^ "Fields")
+        (Wire_3d.Private.validator_name "VarTop")
+    in
+    write_file (Filename.concat dir "var.c") driver;
+    Fmt.kstr run
+      "cd %s && cc %s -I . $(ls *.c | grep -v Wrapper) -o var_test 2>&1" dir
+      Wire_3d.Private.strict_cc_flags;
+    Alcotest.(check (option string))
+      "i_key and tail, as the codec decodes them" (Some expected)
+      (capture (Filename.concat dir "var_test"))
   end
 
 (* -- Suite -- *)
@@ -1325,6 +1413,8 @@ let suite =
         test_e2e_nested_wide;
       Alcotest.test_case "e2e: a nested byte span (visitor vs codec)" `Slow
         test_e2e_nested_bytes;
+      Alcotest.test_case "e2e: byte spans after a variable-size field" `Slow
+        test_e2e_bytes_after_variable;
       Alcotest.test_case "e2e: GC stress under the debug runtime" `Slow
         test_e2e_gc_stress;
       Alcotest.test_case "e2e: a stub answers the codec's error" `Slow
