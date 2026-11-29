@@ -177,7 +177,7 @@ handed over as a byte region, which each backend checks for its part:
   ```
 
   and everparse-asn1 the module of `SubjectPublicKeyInfo`. In the `` `Ffi ``
-  mode the visitor receives the region's offset, from which a caller runs
+  mode the visitor receives the region's position, from which a caller runs
   `validate_T(slice, &off) && off == e`, the full-consumption idiom of
   [`share/everparse/tests/asn1/tool/small_test.c:139-143`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/share/everparse/tests/asn1/tool/small_test.c#L139-L143). Under
   `Field.optional` the region sits behind the optional's gate, as in

@@ -736,8 +736,8 @@ let test_3d_static_optional_transparent () =
          (Everparse.project ~mode:`Ffi (opt (byte_array ~size:(int 4)))))
   in
   Alcotest.(check bool)
-    "byte-span optional uses an offset setter" true
-    (contains ~sub:"(UINT32) 0, (UINT32) 0" out_ba);
+    "byte-span optional uses a position setter" true
+    (contains ~sub:"OptSetBytes(ctx, (UINT32) 0, pos)" out_ba);
   let baw =
     byte_array_where ~size:(int 4) ~per_byte:(fun b -> Expr.(b < int 10))
   in
@@ -993,9 +993,8 @@ let test_ffi_nested_optional_scalar () =
       "Some_i_o(ctx) o[:byte-size";
     ]
 
-(* A byte span of an embedded codec has a member, as one of the entrypoint has:
-   its setter is passed the span's offset in the record, past the two
-   bitfields packed in one byte. *)
+(* A byte span of an embedded codec has a member, as one of the entrypoint has,
+   and its setter is passed the span's position. *)
 let test_ffi_nested_byte_span () =
   let f_len = Field.v "len" uint16be in
   let inner =
@@ -1022,29 +1021,9 @@ let test_ffi_nested_byte_span () =
     (visitor_names s);
   let out = flatten (to_3d (Wire.Private.Everparse.module_ s)) in
   let sub =
-    "UINT8 key[:byte-size len] {:on-success SpanTopSetBytes(ctx, (UINT32) 5, \
-     (UINT32) 4); return true; };"
+    "UINT8 key[:byte-size len] {:on-success var pos = field_pos_32; \
+     SpanTopSetBytes(ctx, (UINT32) 5, pos); return true; };"
   in
-  Alcotest.(check bool) sub true (contains ~sub out)
-
-(* Bitfields packed in one word take its bytes once, so a byte span after them
-   is passed its offset past that word. *)
-let test_ffi_byte_span_after_bitfields () =
-  let c =
-    Codec.v "SpanBits"
-      (fun hi lo d -> (hi, lo, d))
-      Codec.
-        [
-          (Field.v "hi" (bits ~width:4 U8) $ fun (h, _, _) -> h);
-          (Field.v "lo" (bits ~width:4 U8) $ fun (_, l, _) -> l);
-          (Field.v "d" (byte_array ~size:(int 2)) $ fun (_, _, d) -> d);
-        ]
-  in
-  let out =
-    flatten
-      (to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi c)))
-  in
-  let sub = "SpanBitsSetBytes(ctx, (UINT32) 2, (UINT32) 1)" in
   Alcotest.(check bool) sub true (contains ~sub out)
 
 (* A byte span after a field of variable size has no static offset: its setter
@@ -1580,8 +1559,6 @@ let suite =
         test_ffi_nested_optional_scalar;
       Alcotest.test_case "ffi: a byte span of an embedded codec" `Quick
         test_ffi_nested_byte_span;
-      Alcotest.test_case "ffi: a byte span after packed bitfields" `Quick
-        test_ffi_byte_span_after_bitfields;
       Alcotest.test_case "ffi: a byte span after a variable-size field" `Quick
         test_ffi_byte_span_position;
       Alcotest.test_case "ffi: nested name clash" `Quick

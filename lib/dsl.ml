@@ -458,6 +458,9 @@ and action_stmt =
   | Abort
   | If of bool expr * action_stmt list * action_stmt list option
   | Var of string * int expr
+  | Field_pos_32 of string
+(* [Field_pos_32 v] emits [var v = field_pos_32;]: [v] is the position in
+       the input of the field the action is on. *)
 
 type param_env = {
   codec_id : int;

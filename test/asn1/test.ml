@@ -342,7 +342,7 @@ entrypoint
 typedef struct WireFramed(mutable WireCtx *ctx)
 {
    UINT16BE len {:on-success FramedSetU16BE(ctx, (UINT32) 0, len); return true; };
-   UINT8 key[:byte-size len] {:on-success FramedSetBytes(ctx, (UINT32) 1, (UINT32) 2); return true; };
+   UINT8 key[:byte-size len] {:on-success var pos = field_pos_32; FramedSetBytes(ctx, (UINT32) 1, pos); return true; };
 } Framed;
 
 |}
@@ -360,7 +360,7 @@ let test_framed_3d () =
     (to_3d ~mode:`Ffi Asn1_modules.framed)
 
 (* The same region one codec down: flattened into the visitor, it is still
-   passed its offset in the record. *)
+   passed its position. *)
 let outer_framed_3d_ffi =
   {|extern typedef struct WireWireCtx WireCtx
 
@@ -373,14 +373,14 @@ extern unit OuterSetU16BE(mutable WireCtx *ctx, UINT32 idx, UINT16BE v)
 typedef struct WireFramed(mutable WireCtx *ctx)
 {
    UINT16BE len {:on-success OuterSetU16BE(ctx, (UINT32) 2, len); return true; };
-   UINT8 key[:byte-size len] {:on-success OuterSetBytes(ctx, (UINT32) 3, (UINT32) 3); return true; };
+   UINT8 key[:byte-size len] {:on-success var pos = field_pos_32; OuterSetBytes(ctx, (UINT32) 3, pos); return true; };
 } Framed;
 
 entrypoint
 typedef struct WireOuter(mutable WireCtx *ctx)
 {
    UINT8 tag {:on-success OuterSetU8(ctx, (UINT32) 0, tag); return true; };
-   Framed(ctx) inner {:on-success OuterSetBytes(ctx, (UINT32) 1, (UINT32) 1); return true; };
+   Framed(ctx) inner {:on-success var pos = field_pos_32; OuterSetBytes(ctx, (UINT32) 1, pos); return true; };
 } Outer;
 
 |}

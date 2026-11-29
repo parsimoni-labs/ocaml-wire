@@ -947,7 +947,7 @@ let rec compile_stmt (cc : compile_ctx) (s : Types.action_stmt) :
         match Hashtbl.find_opt cc.param_slots p.Types.name with
         | Some slot -> set_int_slot arr slot v
         | None -> Fmt.invalid_arg "Codec: unbound parameter %S" p.Types.name)
-  | Field_assign (_, _, _) | Extern_call (_, _) -> fun _ -> ()
+  | Field_assign (_, _, _) | Extern_call (_, _) | Field_pos_32 _ -> fun _ -> ()
   | Return e ->
       let fe = compile_bool_arr cc e in
       fun arr ->

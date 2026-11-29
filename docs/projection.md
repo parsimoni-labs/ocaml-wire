@@ -150,8 +150,10 @@ the setters with its own indices. An optional integer or float of an
 embedded codec has a member after its flag, also under `map` or `enum`. A
 sub-codec the visitor flattens has no member of its own; every other field of
 an embedded codec has one, as a field of the entrypoint does, and a byte span,
-a DER or CBOR region, an array, a repeat or a casetype holds its offset in the
-record (`inner_key`). A sub-codec inside an array, a repeat or a
+a DER or CBOR region, an array, a repeat or a casetype holds its position
+(`inner_key`). A position is 3D's `field_pos_32`, where the field starts in
+the buffer the validator is given, so a caller reads the field at `buf + pos`
+whatever position it starts the validator at. A sub-codec inside an array, a repeat or a
 casetype body is validated but not flattened.
 
 The validator writes a member only for what it parses. A presence flag is

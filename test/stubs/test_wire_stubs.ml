@@ -1193,9 +1193,9 @@ let hex s =
   String.concat ""
     (List.map (fun c -> Fmt.str "%02x" (Char.code c)) (List.of_seq s))
 
-(* A byte span of an embedded codec reaches the default visitor as its offset
-   in the record: the bytes the C reads there, over the length the visitor
-   holds, are the ones the codec decodes. *)
+(* A byte span of an embedded codec reaches the default visitor as its
+   position: the bytes the C reads there, over the length the visitor holds,
+   are the ones the codec decodes. *)
 let test_e2e_nested_bytes () =
   if not has_3d then ()
   else begin
