@@ -287,8 +287,9 @@ version that wrote the C.
 `Wire_stubs.generate` binds the validator to OCaml: its `parse` answers the
 record or the `Error.t` that `Codec.validate` answers for the same bytes.
 [docs/projection.md](docs/projection.md) describes
-[the visitor](docs/projection.md#the-ffi-visitor) and
-[the C archive](docs/projection.md#generated-c) of the
+[the visitor](docs/projection.md#the-ffi-visitor),
+[custom visitors](docs/projection.md#custom-visitors) that keep fewer fields,
+and [the C archive](docs/projection.md#generated-c) of the
 ``~mode:`Standalone` `` parser, which has no visitor.
 
 ## Features

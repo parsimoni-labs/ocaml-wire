@@ -160,6 +160,78 @@ module hands them as `None`. A
 caller that reuses a visitor without zeroing it reads them only when their
 flag is 1.
 
+## Custom visitors
+
+The default visitor stores every field. When profiling shows those stores, a
+visitor of your own keeps only the fields the application reads. The
+validator calls one setter per type family its fields use
+(`SpacePacketSetU16BE` for the space packet header of the README, whose
+fields all sit in big-endian 16-bit words; a byte field adds
+`SpacePacketSetU8`), with the index of the field, the
+`SPACEPACKET_IDX_<FIELD>` macros of `SpacePacket_Fields.h`. A custom visitor
+defines every setter the validator calls, so trimming one deletes `case`s,
+not functions.
+
+Name each setter by its 3D name. EverParse releases spell some setters
+differently in C: v2026.10.27 writes `SpacePacketSetU16be`, v2026.11.13
+`SpacePacketSetU16BE`. `<Name>_Fields.h` `#define`s each 3D name the C
+spells otherwise to the C name, so a visitor written with the 3D names builds
+against the C of either release.
+
+The plain custom visitor is a trimmed copy of `SpacePacket_Fields.c`,
+compiled and linked in its place:
+
+```c
+/* my_visitor.c: SpacePacket_Fields.c trimmed to the APID */
+#include <stdint.h>
+#include "SpacePacket_Fields.h"
+#include "SpacePacket_ExternalTypedefs.h"
+#include "SpacePacket_ExternalAPI.h"
+
+void SpacePacketSetU16BE(WIRECTX *ctx, uint32_t idx, uint16_t v) {
+  SpacePacketFields *f = (SpacePacketFields *)ctx;
+  switch (idx) {
+  case SPACEPACKET_IDX_APID: f->APID = v; break;
+  default: break;
+  }
+}
+```
+
+The caller is unchanged: it passes a `SpacePacketFields`, whose other members
+now keep their initial value. A setter missing from the copy leaves the
+validator's call to it undefined, and the link fails.
+
+Compiled in the validator's own translation unit, the setters are inlined
+into the validator, and the visitor can bring a `WIRECTX` of its own:
+`SpacePacket_ExternalTypedefs.h` defines `WIRECTX` as `SpacePacketFields`
+only when `WIRECTX_DEFINED` is not set.
+
+```c
+/* apid.c: the validator, with a visitor that keeps the APID */
+#include <stdint.h>
+#include "SpacePacket_Fields.h"
+
+#define WIRECTX_DEFINED
+typedef struct { uint16_t apid; } WIRECTX;
+
+static void SpacePacketSetU16BE(WIRECTX *ctx, uint32_t idx, uint16_t v) {
+  if (idx == SPACEPACKET_IDX_APID) ctx->apid = v;
+}
+
+#include "SpacePacket.c"
+```
+
+`apid.c` takes the place of both `SpacePacket.c` and `SpacePacket_Fields.c`,
+and a caller declares the same `WIRECTX` before it includes `SpacePacket.h`.
+A setter that the validator does not call, misnamed or of the wrong family,
+is then an unused `static` function, and the validator calls an external
+setter instead: the link fails, or, where the default visitor is linked as
+well, that visitor writes a whole `SpacePacketFields` into the smaller
+`WIRECTX`. Compile such a file with `-Werror=unused-function`, as
+`bench/rust/everparse/dune` does for `stack_inline.c`, and declare the
+setters `static` rather than `static inline`: GCC does not report an unused
+inline function.
+
 ## Generated C
 
 The standalone archive (`lib<name>.a`, from the `dune.inc` of
