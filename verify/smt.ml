@@ -156,7 +156,6 @@ let cmp op a b =
       | "bvsgt" -> bool (Int64.compare sx sy > 0)
       | "bvsge" -> bool (Int64.compare sx sy >= 0)
       | "bvult" -> bool (Int64.unsigned_compare x y < 0)
-      | "bvule" -> bool (Int64.unsigned_compare x y <= 0)
       | _ -> app op [ a; b ] Bool)
   | _ -> app op [ a; b ] Bool
 
@@ -174,7 +173,6 @@ let sle = cmp "bvsle"
 let sgt = cmp "bvsgt"
 let sge = cmp "bvsge"
 let ult = cmp "bvult"
-let ule = cmp "bvule"
 
 let not_ = function
   | True -> False
@@ -236,4 +234,3 @@ let resize w a =
   else sign_extend (w - v) a
 
 let select arr idx = app "select" [ arr; idx ] (Bv 8)
-let bv2nat a = app "bv2nat" [ a ] Int

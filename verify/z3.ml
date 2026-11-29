@@ -118,7 +118,6 @@ type proof = {
 type pool = {
   z3 : string;
   timeout : int;
-  jobs : int;
   keep : bool;
   results : (answer * string * float * int) array;
   decided : bool array;
@@ -236,7 +235,6 @@ let check_all ?(stop = fun _ _ -> false) ~z3 ~timeout ~jobs ~keep groups =
     {
       z3;
       timeout;
-      jobs;
       keep;
       results = Array.make n (Unknown "not run", "", 0., 0);
       decided = Array.make n false;
