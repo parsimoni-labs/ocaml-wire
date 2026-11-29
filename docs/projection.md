@@ -147,9 +147,12 @@ the fold of a `Wire_ocaml` module gives the same paths; a path that spells anoth
 name is refused when the codec is projected. A sub-codec reached at two
 paths is declared once per path (`Leaf_a`, `Leaf_b`), since each copy calls
 the setters with its own indices. An optional integer or float of an
-embedded codec has a member after its flag, also under `map` or `enum`. An
-embedded byte span has no member, and a sub-codec inside an array, a repeat
-or a casetype body is validated but not flattened.
+embedded codec has a member after its flag, also under `map` or `enum`. A
+sub-codec the visitor flattens has no member of its own; every other field of
+an embedded codec has one, as a field of the entrypoint does, and a byte span,
+a DER or CBOR region, an array, a repeat or a casetype holds its offset in the
+record (`inner_key`). A sub-codec inside an array, a repeat or a
+casetype body is validated but not flattened.
 
 The validator writes a member only for what it parses. A presence flag is
 written on every successful validation, 1 or 0; the fields under an absent

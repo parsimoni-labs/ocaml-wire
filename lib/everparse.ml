@@ -207,8 +207,11 @@ let bytes_setter schema_name : setter_info =
    entrypoint's own fields do. A codec reached inside an array, a repeat or a
    casetype body is not flattened: it keeps its own scope and is validated, its
    fields are not extracted. An optional integer or float of an embedded codec,
-   under [map] or [enum] or bare, has a slot after its flag. An embedded byte
-   span has no slot.
+   under [map] or [enum] or bare, has a slot after its flag. A sub-codec the
+   visitor flattens has no slot of its own; every other field of an embedded
+   codec has one, as a field of the entrypoint does, and a byte span, a DER or
+   CBOR region, an array, a repeat or a casetype holds its offset in the
+   record.
 
    The validator writes a slot only for what it parses: a presence flag is
    written on every validation, 1 or 0, but the fields under an absent optional
@@ -243,7 +246,7 @@ let new_slot w name typ ~bytes =
   i
 
 (* How many fields a struct has in 3D: consecutive bitfields packed into one
-   word are one, as in [coalesced_wire_size]. *)
+   word are one, as in [field_offsets]. *)
 let projected_field_count fields =
   let count, _ =
     List.fold_left
@@ -261,6 +264,40 @@ let projected_field_count fields =
       (0, None) fields
   in
   count
+
+(* The offset of each of [fields] from [start], and the offset past the last;
+   [None] from the first field of variable size on. Consecutive bitfields of
+   one base and bit order pack into one word while their widths fit in it, as
+   in [projected_field_count], and take its bytes once. *)
+let field_offsets start fields =
+  let add n = Option.map (fun o -> o + n) in
+  let next, _, offsets =
+    List.fold_left
+      (fun (off, group, acc) (Types.Field f) ->
+        match Types.unwrap_bits f.field_typ with
+        | Some (base, order, width) -> (
+            match group with
+            | Some (b, o, used)
+              when Bitfield.equal b base
+                   && Types.equal_bit_order o order
+                   && used + width <= Bitfield.total_bits base ->
+                ( off,
+                  Some (b, o, used + width),
+                  add (-Bitfield.byte_size b) off :: acc )
+            | _ ->
+                ( add (Bitfield.byte_size base) off,
+                  Some (base, order, width),
+                  off :: acc ))
+        | None ->
+            let next =
+              match (off, Types.field_wire_size f.field_typ) with
+              | Some o, Some n -> Some (o + n)
+              | _ -> None
+            in
+            (next, None, off :: acc))
+      (start, None, []) fields
+  in
+  (List.rev offsets, next)
 
 (* EverParse reads a struct of one field as that field, and then refuses a
    field of that struct's type that carries an action when the struct's field
@@ -367,6 +404,10 @@ let boxed : type a. walk -> path:string -> a Types.typ -> a Types.typ =
       codec_ref = Codec.embed_ref c;
     }
 
+let boxes : type a. a Types.typ -> bool = function
+  | Types.Optional { inner; _ } -> boxable inner
+  | _ -> false
+
 let box_optional : type a.
     walk -> path:string -> a Types.typ -> a Types.typ option =
  fun w ~path -> function
@@ -374,50 +415,74 @@ let box_optional : type a.
       Some (Types.Optional { o with inner = boxed w ~path inner })
   | _ -> None
 
-(* One field of the entrypoint ([top]) or of an embedded codec at [prefix]: its
-   own slot (an embedded byte span has none), its presence flag, then the
-   slot of the scalar an embedded optional holds, or the slots of the codecs
+(* A field of an embedded codec has no slot of its own where other slots stand
+   for it: those of the codec it flattens, or of the scalar its optional
+   holds. *)
+let own_slot : type a.
+    walk ->
+    top:bool ->
+    acted:bool ->
+    path:string ->
+    name:string ->
+    int option ->
+    a Types.typ ->
+    Types.action_stmt list =
+ fun w ~top ~acted ~path ~name byte_off t ->
+  let bytes = is_byte_field t in
+  let stood_for =
+    (not top) && bytes && (embeds ~direct_ok:(not acted) t || boxes t)
+  in
+  if stood_for then []
+  else
+    let idx = new_slot w path (Types.Pack_typ t) ~bytes in
+    [ setter_call w.schema t name idx byte_off ]
+
+let presence_slot : type a.
+    walk -> nested:bool -> path:string -> a Types.typ -> Types.action_stmt list
+    =
+ fun w ~nested ~path -> function
+  | Types.Optional { present = Types.Bool false; _ } -> []
+  | Types.Optional { present; _ } when nested ->
+      let idx =
+        new_slot w (path ^ "_present") (Types.Pack_typ Types.Uint8) ~bytes:false
+      in
+      [ presence_call w idx present ]
+  | _ -> []
+
+(* One field of the entrypoint ([top]) or of an embedded codec at [prefix],
+   starting at [byte_off] in the record: its own slot, its presence flag, then
+   the slot of the scalar an embedded optional holds, or the slots of the codecs
    it embeds, threaded through its type. *)
 let rec flatten_field w ~top ~nested ~prefix byte_off (Types.Field f as field) =
   match f.field_name with
   | None -> field
   | Some name ->
-      let bytes = is_byte_field f.field_typ in
+      let path = prefix ^ name in
       let own =
-        if top || not bytes then
-          let idx =
-            new_slot w (prefix ^ name) (Types.Pack_typ f.field_typ) ~bytes
-          in
-          [ setter_call w.schema f.field_typ name idx byte_off ]
-        else []
+        own_slot w ~top ~acted:(Option.is_some f.action) ~path ~name byte_off
+          f.field_typ
       in
-      let presence =
-        match f.field_typ with
-        | Types.Optional { present = Types.Bool false; _ } -> []
-        | Types.Optional { present; _ } when nested ->
-            let idx =
-              new_slot w
-                (prefix ^ name ^ "_present")
-                (Types.Pack_typ Types.Uint8) ~bytes:false
-            in
-            [ presence_call w idx present ]
-        | _ -> []
-      in
+      let presence = presence_slot w ~nested ~path f.field_typ in
       let calls = own @ presence in
       let direct_ok = calls = [] && Option.is_none f.action in
-      let path = prefix ^ name in
       let field_typ =
         match if own = [] then box_optional w ~path f.field_typ else None with
         | Some t -> t
-        | None when nested -> thread w ~direct_ok ~path f.field_typ
+        | None when nested ->
+            thread w ~direct_ok ~path ~start:byte_off f.field_typ
         | None -> f.field_typ
       in
       let field = Types.Field { f with field_typ } in
       if calls = [] then field else with_setter_calls field calls
 
 and thread : type a.
-    walk -> direct_ok:bool -> path:string -> a Types.typ -> a Types.typ =
- fun w ~direct_ok ~path typ ->
+    walk ->
+    direct_ok:bool ->
+    path:string ->
+    start:int option ->
+    a Types.typ ->
+    a Types.typ =
+ fun w ~direct_ok ~path ~start typ ->
   match typ with
   | Types.Codec c
     when Option.is_none (Types.backend c.codec_struct)
@@ -427,10 +492,11 @@ and thread : type a.
         else c.codec_name ^ "_" ^ path
       in
       let s = c.codec_struct in
+      let offsets, _ = field_offsets start s.fields in
       let fields =
-        List.map
-          (flatten_field w ~top:false ~nested:true ~prefix:(path ^ "_") None)
-          s.fields
+        List.map2
+          (flatten_field w ~top:false ~nested:true ~prefix:(path ^ "_"))
+          offsets s.fields
       in
       let codec_struct =
         { s with name = codec_name; params = s.params @ [ ctx_param ]; fields }
@@ -438,19 +504,21 @@ and thread : type a.
       Types.Codec { c with codec_name; codec_struct }
   | Types.Optional ({ present = Types.Bool false; _ } as o) -> Types.Optional o
   | Types.Optional o ->
-      Types.Optional { o with inner = thread w ~direct_ok:true ~path o.inner }
+      Types.Optional
+        { o with inner = thread w ~direct_ok:true ~path ~start o.inner }
   | Types.Single_elem e ->
-      Types.Single_elem { e with elem = thread w ~direct_ok:true ~path e.elem }
+      Types.Single_elem
+        { e with elem = thread w ~direct_ok:true ~path ~start e.elem }
   | Types.Map m ->
-      Types.Map { m with inner = thread w ~direct_ok ~path m.inner }
+      Types.Map { m with inner = thread w ~direct_ok ~path ~start m.inner }
   | Types.Where x ->
-      Types.Where { x with inner = thread w ~direct_ok ~path x.inner }
+      Types.Where { x with inner = thread w ~direct_ok ~path ~start x.inner }
   | t -> t
 
 (* The entrypoint's fields with their setter calls, and the visitor's slots in
    index order. Byte offsets are static while every field before them has a
-   fixed size, as before. Every named field of the entrypoint has a setter,
-   so a codec directly in one flattens only if [flattens] allows it. *)
+   fixed size ([field_offsets]). Every named field of the entrypoint has a
+   setter, so a codec directly in one flattens only if [flattens] allows it. *)
 let flatten schema (s : Types.struct_) =
   let nested =
     List.exists
@@ -461,17 +529,9 @@ let flatten schema (s : Types.struct_) =
   let uses = Hashtbl.create 8 in
   List.iter (fun (Types.Field f) -> count_codecs uses f.field_typ) s.fields;
   let w = { schema; next = ref 0; slots = ref []; uses } in
-  let off = ref (Some 0) in
+  let offsets, _ = field_offsets (Some 0) s.fields in
   let fields =
-    List.map
-      (fun (Types.Field f as field) ->
-        let field' = flatten_field w ~top:true ~nested ~prefix:"" !off field in
-        (off :=
-           match (!off, Types.field_wire_size f.field_typ) with
-           | Some o, Some n -> Some (o + n)
-           | _ -> None);
-        field')
-      s.fields
+    List.map2 (flatten_field w ~top:true ~nested ~prefix:"") offsets s.fields
   in
   let slots = List.rev !(w.slots) in
   (* A path can spell a field's own name ([ip_src] beside [ip.src]): refuse it,
@@ -603,42 +663,9 @@ let standalone_decls ?doc (s : Types.struct_) : Types.decl list =
   in
   refined_byte_typedefs s @ [ Types.typedef ?doc ~entrypoint:true parse_struct ]
 
-(* Byte size of a struct after bitfield coalescing, mirroring Codec.compile_bits'
-   logic: consecutive same-base, same-bit_order bitfields pack into one base
-   word if their widths sum within the word; they roll over to a new base word
-   otherwise. Matches what EverParse's validator actually consumes. Returns
-   [None] for schemas with variable-size fields. *)
-let coalesced_wire_size fields =
-  let exception Bail in
-  let close_bit_group total = function
-    | None -> total
-    | Some base -> total + Bitfield.byte_size base
-  in
-  try
-    let total, open_base, _, _ =
-      List.fold_left
-        (fun (total, open_base, bits_used, bit_order) (Types.Field f) ->
-          match Types.unwrap_bits f.field_typ with
-          | Some (base, order, width) -> (
-              match open_base with
-              | Some b
-                when Bitfield.equal b base
-                     && Option.equal Types.equal_bit_order bit_order
-                          (Some order)
-                     && bits_used + width <= Bitfield.total_bits base ->
-                  (total, open_base, bits_used + width, bit_order)
-              | _ ->
-                  let total' = close_bit_group total open_base in
-                  (total', Some base, width, Some order))
-          | None -> (
-              let total' = close_bit_group total open_base in
-              match Types.field_wire_size f.field_typ with
-              | Some n -> (total' + n, None, 0, None)
-              | None -> raise Bail))
-        (0, None, 0, None) fields
-    in
-    Some (close_bit_group total open_base)
-  with Bail -> None
+(* Byte size of a struct after bitfield coalescing, what EverParse's validator
+   consumes, or [None] for a struct with a field of variable size. *)
+let coalesced_wire_size fields = snd (field_offsets (Some 0) fields)
 
 let ffi_of_struct (s : Types.struct_) : t =
   (* Split string-tagged casetype fields up-front so [source] and

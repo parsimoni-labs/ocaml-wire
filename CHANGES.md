@@ -232,6 +232,11 @@
   with the last field it reads, as 3D does, so a later field's failed check no
   longer hides it, whatever the length of the input (#PR, @samoht)
 
+- The `Ffi` visitor holds the offset of a byte span, a DER or CBOR region, an
+  array, a repeat or a casetype of an embedded codec, which had no member, and
+  the offset of a byte span after packed bitfields counts their word once
+  (#PR, @samoht)
+
 - `decode` and `validate` report a field after a variable-size one at its own
   offset, not at the record's (#560, @samoht)
 
