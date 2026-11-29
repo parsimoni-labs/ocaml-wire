@@ -91,7 +91,7 @@ val write :
 (** [write buf ~off ~controlwordtype ~clcwversion ~statusfield ~copineffect
      ~vcid ~spare ~norf ~nobitlock ~lockout ~wait ~retransmit ~farmbcounter
      ~spare2 ~reportvalue] writes the record of these fields at [off] in [buf].
-    Raises [Invalid_argument] if it does not fit, if a value does not fit its
+    Raises [Invalid_argument] if it does not fit, or if a value does not fit its
     field. *)
 
 (** {1:views Views} *)

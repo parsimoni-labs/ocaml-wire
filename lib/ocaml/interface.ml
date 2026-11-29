@@ -242,18 +242,24 @@ let pp_writes ppf r b =
   let label f t = f.label ^ ":" ^ t in
   let typed = List.map (fun f -> label f (typed ~maps:r.maps f)) r.fields in
   let ranged =
-    if
-      List.exists
-        (fun f ->
-          match (f.map, f.store) with
-          | None, Int _ -> Option.is_some f.enum
-          | _ -> true)
-        r.fields
-    then ", if a value does not fit its field"
-    else ""
+    List.exists
+      (fun f ->
+        match (f.map, f.store) with
+        | None, Int _ -> Option.is_some f.enum
+        | _ -> true)
+      r.fields
   in
-  let rejected =
-    if has_checks r.plan then ", or if the record breaks a constraint" else ""
+  let clauses =
+    List.map (( ^ ) "if ")
+      ("it does not fit"
+       :: (if ranged then [ "a value does not fit its field" ] else [])
+      @ if has_checks r.plan then [ "the record breaks a constraint" ] else [])
+  in
+  let raises =
+    match List.rev clauses with
+    | last :: (_ :: _ as rest) ->
+        String.concat ", " (List.rev rest) ^ ", or " ^ last
+    | _ -> String.concat "" clauses
   in
   pp_val ~portable:checked target ppf "encode"
     (arrows [ "t"; buf b; "off:int"; "unit" ])
@@ -263,8 +269,8 @@ let pp_writes ppf r b =
     (arrows ([ buf b; "off:int" ] @ typed @ [ "unit" ]))
     (Fmt.str
        "[write buf ~off%s] writes the record of these fields at [off] in \
-        [buf]. Raises [Invalid_argument] if it does not fit%s%s."
-       a ranged rejected)
+        [buf]. Raises [Invalid_argument] %s."
+       a raises)
 
 (* The views of a module with no walk: [check], [is_ok], [get] and the
    accessor [accessor f] of each field [f]. *)

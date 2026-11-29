@@ -763,7 +763,7 @@ let parse_3d ?(batch = false) ~outdir file =
 
 let emit_sanity_check ppf ~name ~validator ~ctx_arg wire_size =
   let pr fmt = Fmt.pf ppf fmt in
-  (* Sanity: the OCaml codec's wire_size must match what the EverParse
+  (* Sanity: the OCaml codec's fixed size must match what the EverParse
      validator consumes. A mismatch means the .3d projection of the codec
      packs to a different size than the codec declares -- almost always a
      bug in the codec's bitfield declarations. Later checks are meaningless
@@ -772,10 +772,10 @@ let emit_sanity_check ppf ~name ~validator ~ctx_arg wire_size =
     ctx_arg wire_size;
   pr "    if (!EverParseIsSuccess(r) || r != %d) {\n" wire_size;
   pr "      fprintf(stderr,\n";
-  pr "        \"FATAL: %s wire_size mismatch -- codec declared %d bytes, \"\n"
+  pr "        \"FATAL: %s size mismatch -- Codec.fixed_size is %d bytes, \"\n"
     name wire_size;
   pr "        \"EverParse validator returned %%llu. Fix the OCaml codec's \"\n";
-  pr "        \"wire_size or the .3d projection.\\n\",\n";
+  pr "        \"fields or the .3d projection.\\n\",\n";
   pr "        (unsigned long long) r);\n";
   pr "      return 2;\n";
   pr "    }\n"
