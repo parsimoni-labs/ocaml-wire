@@ -433,8 +433,8 @@ let write_fields_header ~outdir s names =
   pr "#ifndef %s@\n" guard;
   pr "#define %s@\n" guard;
   pr "#include <stdint.h>@\n@\n";
-  pr "/* Field indices -- use with the schema's WireSet* callbacks in a@\n";
-  pr "   custom [WIRECTX] if you only want to capture a subset. */@\n";
+  pr "/* Field indices, the [idx] the validator passes to each setter:@\n";
+  pr "   a custom visitor switches on them to keep a subset. */@\n";
   List.iter
     (fun f ->
       pr "#define %s %d@\n" (index_macro s f.Wire.Private.Everparse.name) f.idx)
