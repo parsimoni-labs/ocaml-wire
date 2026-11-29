@@ -8,8 +8,9 @@
 
 val tool : unit -> string option
 (** [tool ()] is the path of [everparse-asn1.exe], found as [everparse-3d.exe]
-    is ({!Wire_3d.locate_3d_exe}): in [PATH], then in [~/.local/everparse/bin].
-    [None] when it is in neither. *)
+    is ({!Wire_3d.locate_3d_exe}): the first one in the directories of [PATH],
+    else the one in [.local/everparse/bin] under [HOME], then under
+    [USERPROFILE]. [None] when it is in none of them. *)
 
 val c_name : string -> string
 (** [c_name t] is the C identifier everparse-asn1 gives the ASN.1 type [t]:
