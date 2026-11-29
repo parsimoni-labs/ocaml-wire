@@ -1,7 +1,3 @@
-(* The pipeline docs/asn1.md designs. [tool], [run_everparse] and [run] run
-   everparse-asn1; the rest raises until it is implemented. *)
-
-let todo name = Fmt.invalid_arg "Wire_asn1.%s: not implemented" name
 let tool () = Wire_3d.Private.tool "everparse-asn1.exe"
 
 let not_found =
@@ -133,12 +129,3 @@ let run_everparse ?(quiet = true) ~outdir ss =
 let run ?quiet ~outdir ss =
   Wire.Asn1.write ~outdir ss;
   run_everparse ?quiet ~outdir ss
-
-let c_name _ = todo "c_name"
-let generate_dune ~outdir:_ ~package:_ _ = todo "generate_dune"
-
-type packed = unit
-
-let pack _ = todo "pack"
-let generate_corpus ?count:_ _ _ = todo "generate_corpus"
-let generate_agree ?name:_ ~outdir:_ ~package:_ _ = todo "generate_agree"

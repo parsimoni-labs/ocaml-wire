@@ -107,8 +107,9 @@ cannot nest in a wire codec would contradict the rule. `'a Asn1.t` stays a
 type of its own because tagging, OPTIONAL and CHOICE need the tag set of their
 argument, which an arbitrary `typ` (`uint16be`) does not have: the type rules
 that out statically. `wire.asn1` (`Wire_asn1`) is to `everparse-asn1.exe`
-what `wire.3d` is to `everparse-3d.exe`: it runs the tool and writes the dune
-rules and C harnesses, so it will link `unix`, which `wire` does not.
+what `wire.3d` is to `everparse-3d.exe`: it runs the tool, so it links
+`unix`, which `wire` does not. The dune rules and C harnesses it will write are
+planned for after 2.0.
 
 Names are asn1-combinators' (`asn.mli:80-342`: `required`, `optional`,
 `sequence`, `set`, `sequence_of`, `set_of`, `choice`, `implicit`, `explicit`,
@@ -240,9 +241,9 @@ named-bit type until that is settled (Q6).
 
 ## The C API the stubs bind
 
-Not generated yet: `Wire_asn1` runs everparse-asn1 and leaves its C
-uncompiled; `c_name`, `generate_dune`, `pack`, `generate_corpus` and
-`generate_agree` raise. The design they follow:
+`Wire_asn1` runs everparse-asn1 and leaves its C uncompiled. The stubs, the
+dune rules that compile the C, and the corpus and C program of the
+differential oracle below are planned for after 2.0. The design they follow:
 
 Per root `T` (`README:83-126`): `validate_T(slice, &off)` succeeds exactly
 when the spec parser does; `parse_T` copies nothing; `write_T(x, out, &pos)`
@@ -257,8 +258,8 @@ README). Lists: `L_iter_start`, `L_iter_next`, `L_length`, `L_nth`
 ## The differential oracle
 
 Three readers of one input: wire's interpreted codec, the everparse-asn1 C
-(through `Wire_asn1.generate_agree`) and asn1-combinators' `der` codec over
-the ocaml-x509 grammar. Wire and the C must agree exactly: verdict, consumed
+(through a generated C program) and asn1-combinators' `der` codec over the
+ocaml-x509 grammar. Wire and the C must agree exactly: verdict, consumed
 length, value, and the bytes of re-encoding. Wire and asn1-combinators must
 agree on every input both accept; a reject only asn1-combinators misses is
 allowed in the classes the table above marks (BOOLEAN, BIT STRING padding,
@@ -270,7 +271,7 @@ never come from a parser (`src/ASN1/difftest/README.md:16-26`).
 
 Today wire's codec alone reads them: `test/test_asn1.ml` runs all 325 of
 EverParse's vectors and two of ocaml-x509's certificates. The C and
-asn1-combinators readers wait for `generate_agree`.
+asn1-combinators readers are planned for after 2.0.
 
 ## Refused when built
 
