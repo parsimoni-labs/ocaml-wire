@@ -25,6 +25,7 @@ let () =
         v ~name:"g_checked"
           ~fold:[ "version"; "ihl"; "length"; "ttl"; "proto" ]
           Schemas.checked;
+        v ~name:"g_where_bits" Schemas.where_bits;
         v ~name:"g_mixed" Schemas.mixed;
         v ~name:"g_small" Schemas.small;
         v ~name:"g_eth" Schemas.eth;

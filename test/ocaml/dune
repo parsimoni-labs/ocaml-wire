@@ -31,6 +31,11 @@
   (run ./gen.exe %{targets})))
 
 (rule
+ (targets g_where_bits.ml g_where_bits.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
  (targets g_mixed.ml g_mixed.mli)
  (action
   (run ./gen.exe %{targets})))
@@ -149,6 +154,7 @@
   g_ipv4_record
   g_mixed_record
   g_checked
+  g_where_bits
   g_mixed
   g_small
   g_eth

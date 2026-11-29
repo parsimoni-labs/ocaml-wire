@@ -40,6 +40,12 @@ val checked : checked Codec.t
 (** [checked] has bitfields, field constraints, a closed enum and a [where]
     clause. *)
 
+type where_bits = int * int * UInt16.t
+
+val where_bits : where_bits Codec.t
+(** [where_bits] has a [where] clause over its first bitfield and a constraint
+    on the second bitfield of the same word. *)
+
 type mixed =
   UInt16.t * SInt16.t * SInt8.t * SInt16.t * UInt32.t * SInt32.t * int * int
 

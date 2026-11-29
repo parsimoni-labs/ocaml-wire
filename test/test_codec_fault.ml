@@ -184,6 +184,47 @@ let test_where_field () =
   check where_field "\x0b\x00" "@0 where";
   check where_field "\x01\x00" "eof"
 
+(* The [where] clause is the refinement of [w], so a later field's own
+   constraint is not reached when it fails, whatever the length of the input. *)
+let where_then_field =
+  Codec.v "WhereThenField"
+    ~where:Expr.(Field.ref f_w <= int 10)
+    (fun w x y -> (w, x, y))
+    Codec.
+      [
+        (f_w $ fun (w, _, _) -> w);
+        (Field.v "x" ~self_constraint:le10 uint8 $ fun (_, x, _) -> x);
+        (Field.v "y" uint32be $ fun (_, _, y) -> y);
+      ]
+
+let test_where_then_field () =
+  check where_then_field "\x0b\x0b\x00\x00\x00" "@0 where";
+  check where_then_field "\x0b\x0b\x00\x00\x00\x00" "@0 where";
+  check where_then_field "\x01\x0b\x00\x00\x00\x00" "x@1 field"
+
+let f_wa = Field.v "a" (bits ~width:4 U8)
+
+(* A [where] clause over a bitfield comes before the constraint of a later
+   bitfield of the same word. *)
+let where_bits =
+  Codec.v "WhereBits"
+    ~where:Expr.(Field.ref f_wa <= int 3)
+    (fun a b c -> (a, b, c))
+    Codec.
+      [
+        (f_wa $ fun (a, _, _) -> a);
+        ( Field.v "b"
+            ~self_constraint:(fun s -> Expr.(s <= int 3))
+            (bits ~width:4 U8)
+        $ fun (_, b, _) -> b );
+        (Field.v "c" uint16be $ fun (_, _, c) -> c);
+      ]
+
+let test_where_bits () =
+  check where_bits "\xff" "@0 where";
+  check where_bits "\xff\x00\x00" "@0 where";
+  check where_bits "\x0f\x00\x00" "b@0 field"
+
 let p_on = Param.input "on" uint8
 
 let where_param =
@@ -293,6 +334,9 @@ let suite =
       Alcotest.test_case "optional" `Quick test_optional;
       Alcotest.test_case "where over a field" `Quick test_where_field;
       Alcotest.test_case "where over a param" `Quick test_where_param;
+      Alcotest.test_case "where before a later field" `Quick
+        test_where_then_field;
+      Alcotest.test_case "where before a later bitfield" `Quick test_where_bits;
       Alcotest.test_case "region" `Quick test_region;
       Alcotest.test_case "after a span" `Quick test_after_span;
       Alcotest.test_case "after a span, at an offset" `Quick

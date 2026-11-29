@@ -78,6 +78,22 @@ let checked =
         checked_proto;
       ]
 
+type where_bits = int * int * UInt16.t
+
+let where_bits =
+  let a = Field.v "A" (bits ~width:4 U8) in
+  Codec.v "WhereBits"
+    ~where:Expr.(Field.ref a <= int 3)
+    (fun a b c -> (a, b, c))
+    Codec.
+      [
+        (a $ fun (x, _, _) -> x);
+        ( Field.v "B" (bits ~width:4 U8) ~self_constraint:(fun self ->
+              Expr.(self <= int 3))
+        $ fun (_, x, _) -> x );
+        (Field.v "C" uint16be $ fun (_, _, x) -> x);
+      ]
+
 let mixed_make a b c d e f g h = (a, b, c, d, e, f, g, h)
 let mixed_b = Codec.(Field.v "B" int16 $ fun (_, x, _, _, _, _, _, _) -> x)
 let mixed_e = Codec.(Field.v "E" uint32 $ fun (_, _, _, _, x, _, _, _) -> x)

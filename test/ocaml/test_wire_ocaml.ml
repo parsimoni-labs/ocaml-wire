@@ -834,6 +834,32 @@ let test_short_faults () =
       ("\x45\x00\x00\x00", "@0: where clause violated");
       ("\x45\x00\x50\x00", "TTL@3: field constraint violated (value 0)");
       ("\x45\x00\x50\x01", "@0: unexpected EOF: expected 5 bytes, got 4");
+      ("\x45\x00\x00\x00\x00", "@0: where clause violated");
+    ]
+
+(* A [where] clause over a bitfield is checked with it, before the constraint
+   of a later bitfield of the same word, whether the record fits or not. *)
+let test_where_bits () =
+  let error = function
+    | Ok _ -> "ok"
+    | Error (e : Error.t) -> Fmt.str "%a" Error.pp e
+  in
+  List.iter
+    (fun (s, expected) ->
+      let buf = Bytes.of_string s in
+      let check name got =
+        Alcotest.(check string) (Fmt.str "%s %S" name s) expected got
+      in
+      check "codec decode" (error (Codec.decode Schemas.where_bits buf ~off:0));
+      check "codec validate"
+        (error (Codec.validate Schemas.where_bits buf ~off:0));
+      check "generated decode" (error (G_where_bits.decode buf ~off:0));
+      check "generated validate" (error (G_where_bits.validate buf ~off:0)))
+    [
+      ("\xff", "@0: where clause violated");
+      ("\xff\x00\x00", "@0: where clause violated");
+      ("\x0f", "B@0: field constraint violated (value 15)");
+      ("\x0f\x00\x00", "B@0: field constraint violated (value 15)");
     ]
 
 (* The OxCaml target checks the hot paths for allocation, marks the cold ones
@@ -1666,6 +1692,7 @@ let suite =
     [
       Alcotest.test_case "faults before the end of input" `Quick
         test_short_faults;
+      Alcotest.test_case "where over a bitfield" `Quick test_where_bits;
       Alcotest.test_case "scanned arithmetic past the native int" `Quick
         test_scan_overflow;
       Alcotest.test_case "wide arithmetic in a condition the facts decide"
