@@ -622,3 +622,8 @@ the result by content.
   cannot be written, because `Asn1.project` cannot read a CBOR codec while
   `Cbor` reads DER codecs through `Asn1`. Settled by one walk of a codec
   over both backends that each projection calls, outside both modules.
+  That walk exists: `lib/containing.ml` holds the handover both
+  `containing` combinators read and write through and the walk both
+  projections find their types with, each backend giving its root detector
+  and its names. DER inside CBOR stays refused for 2.0 and uses that walk
+  after it.

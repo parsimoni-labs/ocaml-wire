@@ -23,6 +23,7 @@
   codec_struct
   codec_words
   scan_outputs
+  containing
   der
   cbor_cddl)
  (flags

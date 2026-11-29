@@ -50,23 +50,9 @@ val pp_typ : Format.formatter -> typ -> unit
 (** [pp_typ] prints a type as the CDDL of a rule's right-hand side, naming no
     rule: a tuple or a record is its name. *)
 
-val held_in :
-  whole:(string -> Types.struct_ -> (string * typ) list option) ->
-  string ->
-  'a Types.typ ->
-  (string * typ) list
-(** [held_in ~whole path t] is the CDDL types the binary type [t] holds, each
-    with the name it takes if it has none of its own: [whole p s] for a codec of
-    struct [s] at path [p] that is not binary, and those the fields of a binary
-    codec hold, named by their path. *)
-
-val held :
-  whole:(string -> Types.struct_ -> (string * typ) list option) ->
-  base:string ->
-  Types.struct_ ->
-  (string * typ) list
-(** [held ~whole ~base s] is [held_in ~whole base] of the codec of struct [s].
-*)
+val field_name : string -> string -> string
+(** [field_name s f] is the rule name of the type field [f] of struct [s] holds
+    if that type has no name of its own. *)
 
 type schema
 (** The type for CDDL modules. *)

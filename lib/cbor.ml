@@ -716,53 +716,6 @@ let is_literal buf s e l =
   | e' -> e' = e
   | exception exn when Types.is_parse_error exn -> false
 
-(* The bytes of a binary or DER codec, for [containing]: its own check, read
-   and write, on exactly the content of the byte string. *)
-type 'a contents = {
-  validate : Input_end.t -> bytes -> int -> unit;
-  decode : Input_end.t -> bytes -> int -> 'a;
-  measure : Input_end.t -> bytes -> int -> int;
-  encode : 'a -> bytes -> int -> int;
-  encoded_size : 'a -> int;
-}
-
-let contents : type a. a Types.typ -> a contents = function
-  | Types.Codec c ->
-      let ctx = Types.unbound_eval_ctx in
-      {
-        validate = c.codec_validate ctx;
-        decode = c.codec_decode ctx;
-        measure = c.codec_size_of ctx;
-        encode = (fun v buf off -> c.codec_encode v ctx buf off);
-        encoded_size = c.codec_size_of_value ctx;
-      }
-  | typ ->
-      let c =
-        Codec.v "content" Fun.id Codec.[ Field.v "content" typ $ Fun.id ]
-      in
-      let ctx = Types.unbound_eval_ctx in
-      let size =
-        match Codec.wire_size_info_ctx c with
-        | `Fixed n -> fun _ _ _ -> n
-        | `Variable f -> f ctx
-      in
-      {
-        validate = Codec.embed_validate_ctx c ctx;
-        decode = Codec.embed_decode_ctx c ctx;
-        measure = size;
-        encode = (fun v buf off -> Codec.embed_encode_ctx c v ctx buf off);
-        encoded_size = Codec.encoded_size_ctx c ctx;
-      }
-
-let within buf ce = Input_end.narrow (Input_end.of_bytes buf) ce
-
-(* The content [cs] to [ce] is exactly one value of [c]. *)
-let check_contents c buf cs ce =
-  let ie = within buf ce in
-  c.validate ie buf cs;
-  let e = cs + c.measure ie buf cs in
-  if e <> ce then Types.raise_error ~at:e (Trailing_bytes (ce - e))
-
 (* Where the members of a tuple or a record lie, by entry: absent, the value
    at [s] to [e], member [j] of an [exclusive] at [s] to [e], or the entries
    a [keep_unknown] keeps, each a key at [ks] and a value from [ke] to
@@ -848,7 +801,7 @@ let rec check : type a. a t -> bytes -> int -> int -> int =
   | Containing typ ->
       let h = head_of 2 buf s lim in
       let ce = string_end buf h lim in
-      check_contents (contents typ) buf h.next ce;
+      Containing.(check (contents typ)) buf h.next ce;
       ce
   | Keep_bytes t -> check t buf s lim
   | Map { inner; _ } -> check inner buf s lim
@@ -1060,7 +1013,7 @@ let rec read : type a. a t -> bytes -> int -> int -> a * int =
   | Containing typ ->
       let h = head buf s lim in
       let ce = string_end buf h lim in
-      ((contents typ).decode (within buf ce) buf h.next, ce)
+      (Containing.(read (contents typ)) buf h.next ce, ce)
   | Keep_bytes t ->
       let v, e = read t buf s lim in
       ((v, Bytes.sub_string buf s (e - s)), e)
@@ -1202,15 +1155,14 @@ let rec write_item : type a. Buffer.t -> a t -> a -> unit =
       | Some x -> write_item b t x)
   | Encoded t -> write_string b 2 (to_string t v)
   | Containing typ ->
-      let c = contents typ in
-      let buf = Bytes.create (c.encoded_size v) in
-      let e = c.encode v buf 0 in
-      (match check_contents c buf 0 e with
-      | () -> ()
-      | exception exn when Types.is_parse_error exn ->
-          cannot_write "the containing value is refused by its codec (%a)"
-            Error.pp (Types.parse_error_of exn));
-      write_string b 2 (Bytes.sub_string buf 0 e)
+      let s =
+        match Containing.(write (contents typ)) v with
+        | Ok s -> s
+        | Error e ->
+            cannot_write "the containing value is refused by its codec (%a)"
+              Error.pp e
+      in
+      write_string b 2 s
   | Keep_bytes t -> write_item b t (fst v)
   | Map { inner; encode; _ } -> write_item b inner (encode v)
 
@@ -1451,10 +1403,11 @@ let rec whole path (s : Types.struct_) =
   | None ->
       Option.map
         (List.concat_map (fun (p, Asn1.Binary t) ->
-             Cbor_cddl.held_in ~whole p t))
+             Containing.held ~whole ~field:Cbor_cddl.field_name p t))
         (Asn1.contents ~path s)
 
-let types_of ~base c = Cbor_cddl.held ~whole ~base (Codec.to_struct c)
+let types_of ~base c =
+  Containing.codec_held ~whole ~field:Cbor_cddl.field_name base c
 
 type schema = Cbor_cddl.schema
 

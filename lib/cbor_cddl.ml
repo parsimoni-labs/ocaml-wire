@@ -249,53 +249,7 @@ let root p ~base t =
       let body = snd (ty p t) in
       assign p ~base body
 
-(* The CDDL types of a binary type, each with the path of the field that
-   holds it, and those [whole] finds in a codec of another backend. *)
-let rec held_in : type a.
-    whole:(string -> Types.struct_ -> (string * typ) list option) ->
-    string ->
-    a Types.typ ->
-    (string * typ) list =
- fun ~whole path -> function
-  | Types.Codec { codec_struct; _ } -> (
-      match whole path codec_struct with
-      | Some ts -> ts
-      | None -> struct_held ~whole codec_struct)
-  | Types.Map { inner; _ } -> held_in ~whole path inner
-  | Types.Where { inner; _ } -> held_in ~whole path inner
-  | Types.Optional { inner; _ } -> held_in ~whole path inner
-  | Types.Optional_or { inner; _ } -> held_in ~whole path inner
-  | Types.Enum { base; _ } -> held_in ~whole path base
-  | Types.Apply { typ; _ } -> held_in ~whole path typ
-  | Types.Array { elem; _ } -> held_in ~whole path elem
-  | Types.Repeat { elem; _ } -> held_in ~whole path elem
-  | Types.Single_elem { elem; _ } -> held_in ~whole path elem
-  | Types.Casetype { tag; cases; _ } ->
-      held_in ~whole path tag @ cases_held ~whole path cases
-  | Types.Union { tag; cases; _ } ->
-      held_in ~whole path tag @ cases_held ~whole path cases
-  | Types.Struct s -> struct_held ~whole s
-  | _ -> []
-
-and cases_held : type a k.
-    whole:(string -> Types.struct_ -> (string * typ) list option) ->
-    string ->
-    (a, k) Types.case_branch list ->
-    (string * typ) list =
- fun ~whole path cases ->
-  List.concat_map
-    (fun (Types.Case_branch { cb_inner; _ }) -> held_in ~whole path cb_inner)
-    cases
-
-and struct_held ~whole (s : Types.struct_) =
-  List.concat_map
-    (fun (Types.Field f) ->
-      let field = Option.value f.field_name ~default:"field" in
-      held_in ~whole (under (ident s.name) field) f.field_typ)
-    s.fields
-
-let held ~whole ~base s =
-  match whole base s with Some ts -> ts | None -> struct_held ~whole s
+let field_name s f = under (ident s) f
 
 type schema = { name : string; text : string }
 
