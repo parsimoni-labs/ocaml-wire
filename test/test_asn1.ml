@@ -139,6 +139,17 @@ let test_rule_length () =
   refuses octets "\x04\x82\x00\x02\xab\xcd";
   refuses octets "\x24\x80\x04\x01\xaa\x00\x00"
 
+(* A broken DER rule is an [Encoding_rule] error naming the rule, and [pp]
+   prints it. *)
+let test_rule_error () =
+  match Codec.decode octets (Bytes.of_string "\x04\x81\x02\xab\xcd") ~off:0 with
+  | Error ({ at = 1; kind = Encoding_rule "length not minimal"; _ } as e) ->
+      Alcotest.(check string)
+        "pp" "@1: encoding rule violated: length not minimal"
+        (Fmt.str "%a" Error.pp e)
+  | Error e -> Alcotest.failf "non-minimal length: %a" Error.pp e
+  | Ok _ -> Alcotest.fail "non-minimal length accepted"
+
 (* X.690 8.1.2.4.2 c: a tag number in the fewest octets, the long form only
    from 31. *)
 let test_rule_tag () =
@@ -1023,6 +1034,7 @@ let suite =
     [
       Alcotest.test_case "der: definite minimal length (X.690 10.1)" `Quick
         test_rule_length;
+      Alcotest.test_case "der: a broken rule is named" `Quick test_rule_error;
       Alcotest.test_case "der: minimal tag number (X.690 8.1.2)" `Quick
         test_rule_tag;
       Alcotest.test_case "der: primitive strings (X.690 10.2)" `Quick
