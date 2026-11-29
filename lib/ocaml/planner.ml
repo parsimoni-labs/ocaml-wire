@@ -63,9 +63,10 @@ let mask width =
    never stands for an outer field of the same name. *)
 
 (* What a failed check raises, as the codec does: a violated constraint
-   (carrying the field's value), a value no case of a closed enum has, or an
-   index past the cases of a lookup. *)
-type kind = Constraint | Enum of int list | Tag
+   (carrying the field's value), a value no case of a closed enum has, an
+   index past the cases of a lookup, or the record's where clause, which
+   {!where_placed} makes a check of the last field it reads. *)
+type kind = Constraint | Enum of int list | Tag | Where
 type check = { cond : bool T.expr; kind : kind }
 
 type output = {
@@ -642,6 +643,55 @@ let slots nodes =
       nodes
   in
   go 0 nodes
+
+(* The nodes as 3D checks them: a where clause is the refinement of the last
+   field it reads, checked after that field's own checks and before the next
+   field's, even one of the same word; a clause that reads no field is checked
+   first. *)
+let where_placed nodes =
+  let attach e before =
+    let refs = T.collect_refs e in
+    let rec go = function
+      | [] -> None
+      | Prefix (fields, n) :: rest -> (
+          match
+            List.find_opt (fun f -> List.mem f.id refs) (List.rev fields)
+          with
+          | Some target ->
+              let fields =
+                List.map
+                  (fun f ->
+                    if f == target then
+                      {
+                        f with
+                        checks = f.checks @ [ { cond = e; kind = Where } ];
+                      }
+                    else f)
+                  fields
+              in
+              Some (Prefix (fields, n) :: rest)
+          | None ->
+              Option.map (fun rest -> Prefix (fields, n) :: rest) (go rest))
+      | node :: rest -> Option.map (fun rest -> node :: rest) (go rest)
+    in
+    go before
+  in
+  let rec placed before = function
+    | [] -> List.rev before
+    | Test e :: rest -> (
+        match attach e before with
+        | Some before -> placed before rest
+        | None -> Test e :: placed before rest)
+    | Gate (c, o, os, body) :: rest ->
+        placed (Gate (c, o, os, placed [] body) :: before) rest
+    | Region (n, at_most, body) :: rest ->
+        placed (Region (n, at_most, placed [] body) :: before) rest
+    | ((Prefix _ | Span _) as node) :: rest -> placed (node :: before) rest
+  in
+  placed [] nodes
+
+(* Whether a field has checks of its own, the record's where clause aside. *)
+let checked f = List.exists (fun c -> c.kind <> Where) f.checks
 
 (* The variables the checks, sizes and conditions read. *)
 let rec references nodes =

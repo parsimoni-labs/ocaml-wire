@@ -228,6 +228,10 @@
   the reason when an `array` length is not a literal, where it failed with
   `add_field: unsupported variable-size field type` (#PR, @samoht)
 
+- `decode`, `validate` and the generated OCaml and Rust check a `where` clause
+  with the last field it reads, as 3D does, so a later field's failed check no
+  longer hides it, whatever the length of the input (#PR, @samoht)
+
 - `decode` and `validate` report a field after a variable-size one at its own
   offset, not at the record's (#560, @samoht)
 

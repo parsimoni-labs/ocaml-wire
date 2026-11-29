@@ -766,7 +766,8 @@ let test_spans_past_max_int () =
 
 (* A record with two faults reports the first in check order, the same from
    the walk [decode] runs and from the general path: its fields in order, each
-   against its own bounds, then its [where] clause. *)
+   against its own bounds, with its [where] clause after the last field it
+   reads, as 3D checks it. *)
 let test_error_order () =
   let len = Field.v "len" uint8 in
   let c =
@@ -796,7 +797,9 @@ let test_error_order () =
       (answers (Private.Testing.general c) buf)
   in
   check "span past the end, where fails" (Bytes.of_string "\003a")
-    "@1: unexpected EOF: expected 3 bytes, got 1";
+    "@0: where clause violated";
+  check "span past the end" (Bytes.of_string "\002a")
+    "@1: unexpected EOF: expected 2 bytes, got 1";
   check "where fails" (Bytes.of_string "\003abc") "@0: where clause violated";
   (* A scalar in a region too short for it is measured before it is read: its
      read has no bounds check of its own. *)

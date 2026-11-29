@@ -349,8 +349,9 @@ val fstar :
 *)
 module Plan : sig
   (** What a failed check raises: a violated constraint, a value no case of a
-      closed enum has, an index past the cases of a lookup. *)
-  type kind = Constraint | Enum of int list | Tag
+      closed enum has, an index past the cases of a lookup, the record's where
+      clause, which only {!where_placed} makes a check of a field. *)
+  type kind = Constraint | Enum of int list | Tag | Where
 
   type check = { cond : bool Wire.Private.Types.expr; kind : kind }
   (** A check: what must hold, and what its failure raises. *)
@@ -410,6 +411,16 @@ module Plan : sig
 
   val nodes : t -> node list
   (** [nodes t] is the nodes of [t], in the order the codec checks them. *)
+
+  val where_placed : node list -> node list
+  (** [where_placed nodes] is [nodes] in the order 3D checks them, which names
+      the error of a record that fails: each where clause is a {!Where} check of
+      the last field it reads, after that field's own checks, and one that reads
+      no field comes first. *)
+
+  val checked : field -> bool
+  (** [checked f] is [true] when [f] has a check of its own, a {!Where} check
+      aside. *)
 
   (** {2:decisions Decisions}
 

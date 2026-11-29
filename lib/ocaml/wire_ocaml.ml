@@ -224,7 +224,7 @@ end
 (* {1 The plan, for other backends} *)
 
 module Plan = struct
-  type nonrec kind = kind = Constraint | Enum of int list | Tag
+  type nonrec kind = kind = Constraint | Enum of int list | Tag | Where
   type nonrec check = check = { cond : bool T.expr; kind : kind }
 
   type nonrec output = output = {
@@ -270,6 +270,8 @@ module Plan = struct
     | exception Unsupported why -> invalid_arg why
 
   let nodes t = t.nodes
+  let where_placed = where_placed
+  let checked = checked
   let outputs t = t.outputs
 
   type nonrec pos = pos = { var : string option; at : int }

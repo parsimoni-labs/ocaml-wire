@@ -493,9 +493,11 @@ let pp_encode ppf t (r : V.record) =
 (* {2 The codec's error}
 
    [error_at buf length p path] walks the record at [p] as the codec does and
-   raises the first error it finds, as the codec names it: the record's
-   fixed bytes, then each field in order, its bytes and then its checks, then
-   the where clause. It answers where the record ends when it finds none. *)
+   raises the first error it finds, as the codec names it: the record's fixed
+   bytes, then each field in order, its bytes and then its checks, the where
+   clause after the checks of the last field it reads
+   ({!Planner.where_placed}). It answers where the record ends when it finds
+   none. *)
 
 (* The helpers the values' code raises through, one call each, those [uses]
    names. [fail] serves the others. *)
@@ -555,10 +557,18 @@ let check_kind (f : field) (c : check) =
       Fmt.str "%s.Invalid_enum { value = %s; valid = [%s] }" error f.id
         (String.concat "; " (List.map int_lit valid))
   | Tag -> Fmt.str "%s.Invalid_tag %s" error f.id
+  | Where ->
+      Fmt.str "%s.Constraint_failed { which = %s.Where; value = None }" error
+        error
 
-let fail_check cond ~at ~field (f : field) (c : check) =
+(* The failure of the check [c] of [f] at [at], named [field]; the record's
+   where clause names the record, [record] its start and path. *)
+let fail_check cond ~at ~field ~record (f : field) (c : check) =
   match c.kind with
   | Constraint -> Fmt.str "field_unless %s %s %s %s" cond at field f.id
+  | Where ->
+      let at, path = record in
+      Fmt.str "fail_unless %s %s %s (%s)" cond at path (check_kind f c)
   | Enum _ | Tag ->
       Fmt.str "fail_unless %s %s %s (%s)" cond at field (check_kind f c)
 
@@ -664,7 +674,7 @@ let pp_pass_field ppf e known ~at (f : field) =
         Fmt.pf ppf "%s;@\n"
           (fail_check (text e.er c.cond)
              ~at:(Fmt.str "(p0 + %d)" (at + f.offset))
-             ~field:(path_text "path" f.name) f c))
+             ~field:(path_text "path" f.name) ~record:("p0", "path") f c))
       f.checks;
     Fmt.pf ppf "end;@\n"
   end
@@ -700,7 +710,7 @@ let pp_check_pass ppf e =
     | Test _ :: rest -> go known at rest
     | _ -> ()
   in
-  go [] 0 e.er.plan.nodes
+  go [] 0 (where_placed e.er.plan.nodes)
 
 (* A field of a prefix: its bytes, then its checks. The codec names a field
    it finds short only when it checks it, and inside a region the region. *)
@@ -714,7 +724,7 @@ let pp_error_field ?short ppf e ~p ~path (f : field) =
        ~field:
          (match short with
          | Some region -> region
-         | None -> if f.checks = [] then path else field)
+         | None -> if checked f then field else path)
        "%s > length - %d" at w);
   match f.store with
   | Bytes _ -> ()
@@ -722,7 +732,8 @@ let pp_error_field ?short ppf e ~p ~path (f : field) =
       Fmt.pf ppf "let %s = %s in@\n" f.id (read f ~at);
       List.iter
         (fun (c : check) ->
-          Fmt.pf ppf "%s;@\n" (fail_check (text e.er c.cond) ~at ~field f c))
+          Fmt.pf ppf "%s;@\n"
+            (fail_check (text e.er c.cond) ~at ~field ~record:("p0", path) f c))
         f.checks
 
 (* An optional field is a function of its own, which takes the position it
@@ -847,7 +858,7 @@ let pp_error_at ppf t (r : V.record) =
   let b = Buffer.create 1024 in
   let bppf = Format.formatter_of_buffer b in
   let e = { er = r; et = t; efresh = counter (); edefs = Buffer.create 256 } in
-  let q = pp_errors bppf e ~p:"p0" ~path:"path" r.plan.nodes in
+  let q = pp_errors bppf e ~p:"p0" ~path:"path" (where_placed r.plan.nodes) in
   Format.pp_print_flush bppf ();
   let pass =
     let b = Buffer.create 256 in

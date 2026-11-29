@@ -147,7 +147,7 @@ let describe ~name ~maps f =
     List.filter_map
       (fun c ->
         match c.kind with
-        | Enum _ -> None
+        | Enum _ | Where -> None
         | Constraint | Tag -> Fmt.kstr Option.some "[%a]" (pp_expr name) c.cond)
       f.checks
   in

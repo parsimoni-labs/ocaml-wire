@@ -183,8 +183,8 @@ val record :
   ('r Types.walk * (string * (Types.cursor -> int)) list) option
 (** [record ~n_params ~min_size ~prefix ~where ~fail ~unfit make w] is the walk
     of a sealed record of at least [min_size] bytes, built by [make] from the
-    fields [w] reads: its frame, the checks of its fixed-offset fields, each
-    field in order, then its [where] clause. Its [wvalue] and [wskip] raise
+    fields [w] reads: its frame, the checks of its fixed-offset fields, its
+    [where] clause, then each field in order. Its [wvalue] and [wskip] raise
     {!Types.Unwalked} at the first check that fails; its [wnames] raises that
     check's error, which for a check of a fixed-offset field, or an expression
     that raises, [fail input_end buf off], the record's check pass, raises, and

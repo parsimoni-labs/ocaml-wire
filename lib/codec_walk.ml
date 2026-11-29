@@ -873,21 +873,23 @@ let stage : type mid result.
 
 (* {1 The walk of a record}
 
-   The frame, then the checks of the fixed-offset fields, then each field read
-   in order: in place, or by moving the cursor over it, which checks it as the
-   layout pass would, then the [where] clause. So the walk accepts what the
-   layout pass and the check pass it leaves accept, and reads each field where
-   the read pass would, with each size and gate evaluated once. A sub-codec's
-   walk builds its record before the walk of the record around it has finished
-   checking: a constructor can see a record the walk then rejects.
+   The frame, then the checks of the fixed-offset fields, then the [where]
+   clause, which reads only those, then each field read in order: in place, or
+   by moving the cursor over it, which checks it as the layout pass would. So
+   the walk accepts what the layout pass and the check pass it leaves accept,
+   and reads each field where the read pass would, with each size and gate
+   evaluated once. A sub-codec's walk builds its record before the walk of the
+   record around it has finished checking: a constructor can see a record the
+   walk then rejects.
 
    A [wnames] walk that does not accept raises the error the check pass
-   raises, in the same order: the frame against the input the record is given, its fields in
-   order, which all fixed-offset ones precede, and its [where] clause last. The
-   frame, a span, a region and the [where] clause raise their own; a check of a
-   fixed-offset field that fails leaves the error to the record's check pass
-   ([fail]), which finds the first field to fail, and a condition that raises
-   leaves the record to the general path. *)
+   raises, in the same order: the frame against the input the record is
+   given, then its fields in order, which all fixed-offset ones precede, with
+   its [where] clause after the last field it reads. The frame, a span, a
+   region and the [where] clause raise their own; a check of a fixed-offset
+   field that fails leaves the error to the record's check pass ([fail]),
+   which finds the first check to fail, and a condition that raises leaves the
+   record to the general path. *)
 
 (* The error of the record at [base], which the walk did not accept, from its
    check pass; [Unwalked] if that pass accepts it. *)
@@ -901,20 +903,20 @@ let[@inline never] unframed unfit c base =
   unfit c.wend c.wbuf base;
   unwalked ()
 
-(* The fields [body] walks, then the [where] clause of a frame of [size] bytes,
-   which reads the record at [wbase] as the fields leave it. Without one, the
-   walk of the record ends in a tail call. *)
+(* The [where] clause of a frame of [size] bytes, then the fields [body] walks.
+   The clause reads only fixed-offset fields, whose checks the walk has made,
+   and 3D checks it with the last of them, before any field [body] moves the
+   cursor over. *)
 let with_where ~errors ~size where body =
   match where with
   | None -> body
   | Some f ->
       let where = f ~size in
       fun c ->
-        let v = body c in
         if not (where c) then
           if errors then raise_constraint ~at:c.wbase ~which:Where ()
           else unwalked ();
-        v
+        body c
 
 (* The conditions of [checks], compiled for a frame of [size] bytes, as one
    test. *)

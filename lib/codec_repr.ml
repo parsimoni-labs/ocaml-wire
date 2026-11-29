@@ -356,6 +356,32 @@ let is_fallback runtime = runtime == fallback_runtime
 let extent_fallback_runtime = Types.eval_ctx (fun _ -> 0)
 let is_extent_fallback runtime = runtime == extent_fallback_runtime
 
+(* A codec with no parameters gets the constant context: with an empty slot
+   table the two lookups below can only answer 0 and drop the write, which is
+   what an unbound context already does, and an unbound context is an immediate
+   rather than two closures, a record and a block. The saving is per
+   [Codec.validate_exn] call, and a validate is what a server runs per packet. *)
+let validation_runtime param_slots arr =
+  if Hashtbl.length param_slots = 0 then no_runtime
+  else
+    Types.eval_ctx
+      ~set_param:(fun name value ->
+        match Hashtbl.find_opt param_slots name with
+        | Some idx -> arr.ints.(idx) <- value
+        | None -> ())
+      ~param64:(fun name ->
+        match Hashtbl.find_opt param_slots name with
+        | Some idx -> arr.int64s.(idx)
+        | None -> 0L)
+      ~set_param64:(fun name value ->
+        match Hashtbl.find_opt param_slots name with
+        | Some idx -> arr.int64s.(idx) <- value
+        | None -> ())
+      (fun name ->
+        match Hashtbl.find_opt param_slots name with
+        | Some idx -> arr.ints.(idx)
+        | None -> 0)
+
 (* The context of a read after the check pass: a sub-codec read through it
    builds its record and leaves the checks to the pass that ran them. *)
 let checked_runtime = Types.checked_eval_ctx no_runtime
@@ -1211,6 +1237,10 @@ type pass =
   | Steps of {
       steps : step array;
       where : (slots -> bool) option;
+      faults : runtime -> Input_end.t -> bytes -> int -> unit;
+          (** The record's checks in the order 3D runs them, the where clause
+              with the last field it reads: what names the error when a step
+              fails and the record has a where clause. *)
       scratch : (unit -> slots) option;
           (** [None] when no step reads or writes a slot. *)
       clear : slots -> unit;
@@ -1251,9 +1281,10 @@ type 'r compiled = {
   plain_pass : pass; (* [validate] for a codec without parameters. *)
   faults : runtime -> Input_end.t -> bytes -> int -> unit;
       (* The record's checks in field order, each field checked once it is
-         read within the input: raises the first that fails, or end of input
-         at the first field that does not fit. Run only on a record that does
-         not fit. *)
+         read within the input, the where clause with the last field it reads:
+         raises the first that fails, or end of input at the first field that
+         does not fit. Run on a record that does not fit, and on one with a
+         where clause whose check pass fails. *)
   validate_ctx : runtime -> Input_end.t -> bytes -> int -> unit;
       (* [validate] for a codec embedded in another: the same bounds check and
          the same field pass, with parameters resolved by name against the

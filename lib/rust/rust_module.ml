@@ -748,10 +748,13 @@ let pp_record ppf c =
    ({!flat_record}); any other encoder leaves it to the check of the bytes
    written, which names the codec's first error. *)
 
-(* The failure of the check [k] of [f] at [at], as the codec answers it. *)
-let fail_check c ~at ~field (f : P.field) (k : P.check) =
+(* The failure of the check [k] of [f] at [at], as the codec answers it; the
+   record's where clause names the record, [record] its start and path. *)
+let fail_check c ~at ~field ~record (f : P.field) (k : P.check) =
+  let at, field = match k.kind with Where -> record | _ -> (at, field) in
   let kind =
     match k.kind with
+    | Where -> "Kind::ConstraintFailed { which: Predicate::Where, value: None }"
     | Constraint ->
         Fmt.str
           "Kind::ConstraintFailed { which: Predicate::Field, value: Some(%s) }"
@@ -863,7 +866,7 @@ let pp_prefix e env ~p ~path fields n =
             pr e.eb "%s"
               (fail_check e.ec
                  ~at:(Fmt.str "%s + %d" p f.offset)
-                 ~field:(path_push path f.name) f k))
+                 ~field:(path_push path f.name) ~record:(p, path) f k))
           f.checks)
       fields;
   pr e.eb "}";
@@ -1001,12 +1004,13 @@ let pp_encode ppf c =
 (* {2 The codec's error}
 
    [error_at buf length p path] walks the record at [p] as the codec does and
-   answers the first error it finds, as the codec names it: the record's
-   fixed bytes, then each field in order, its bytes and then its checks, then
-   the where clause. It answers where the record ends when it finds none.
-   [check_pass] makes the checks of the fields at constant offsets whose bytes
-   lie in the buffer first, as the codec does: of every field for the record
-   it decodes, of the bitfields only for a record it enters. *)
+   answers the first error it finds, as the codec names it: the record's fixed
+   bytes, then each field in order, its bytes and then its checks, the where
+   clause after the checks of the last field it reads
+   ({!Wire_ocaml.Plan.where_placed}). It answers where the record ends when it
+   finds none. [check_pass] makes the checks of the fields at constant offsets
+   whose bytes lie in the buffer first, as the codec does: of every field for
+   the record it decodes, of the bitfields only for a record it enters. *)
 
 let read_all known ids =
   let fields =
@@ -1039,7 +1043,7 @@ let pp_check_pass b c =
           pr b "%s"
             (fail_check c
                ~at:(Fmt.str "p0 + %d" (at + f.offset))
-               ~field:(path_push "path" f.name) f k))
+               ~field:(path_push "path" f.name) ~record:("p0", "path") f k))
         f.checks;
       pr b "}"
     end
@@ -1068,7 +1072,7 @@ let pp_check_pass b c =
     | P.Test _ :: rest -> go known at rest
     | _ -> ()
   in
-  go [] 0 (P.nodes c.r.plan)
+  go [] 0 (P.where_placed (P.nodes c.r.plan))
 
 type err = { xc : ctx; xb : Buffer.t; xfresh : string -> string }
 
@@ -1107,14 +1111,15 @@ let pp_error_field ?short x ~p ~path (f : P.field) =
     ~field:
       (match short with
       | Some region -> region
-      | None -> if f.checks = [] then path else field)
+      | None -> if P.checked f then field else path)
     "%s > length - %d" at w;
   match f.store with
   | Bytes _ -> ()
   | _ ->
       bind_rd x.xb f ~at;
       List.iter
-        (fun k -> pr x.xb "%s" (fail_check x.xc ~at ~field f k))
+        (fun k ->
+          pr x.xb "%s" (fail_check x.xc ~at ~field ~record:("p0", path) f k))
         f.checks
 
 let rec pp_errors ?short x ~p ~path nodes =
@@ -1207,7 +1212,9 @@ let pp_error_at ppf c =
   let min = min_size c.r in
   eof b ~at:"p0" ~expected:(string_of_int min) ~got:"(length - p0)"
     ~field:"path" "p0 > length - %d" min;
-  let q = pp_errors x ~p:"p0" ~path:"path" (P.nodes c.r.plan) in
+  let q =
+    pp_errors x ~p:"p0" ~path:"path" (P.where_placed (P.nodes c.r.plan))
+  in
   Fmt.pf ppf
     "pub(crate) fn check_pass(all: bool, buf: &[u8], length: i64, p0: i64, \
      path: Path) -> Result<(), Error> {\n\
