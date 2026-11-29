@@ -62,6 +62,13 @@
 (rule
  (enabled_if
   (= %{ocaml-config:ox} true))
+ (targets g_where_bits.ml g_where_bits.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
  (targets g_mixed.ml g_mixed.mli)
  (action
   (run %{dep:../ocaml/gen.exe} %{targets})))
@@ -227,6 +234,7 @@
   g_ipv4_record
   g_mixed_record
   g_checked
+  g_where_bits
   g_mixed
   g_small
   g_eth
