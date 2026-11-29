@@ -259,23 +259,17 @@ let test_3d_nested_over_array () =
    a 3D scope of its own: an inner sized from a field of the enclosing struct
    named something the wrapper never declared, and EverParse rejected the schema
    with "Variable n not found". The wrapper takes the name as a formal and the
-   use site passes the field on. *)
+   use site passes the field on. A codec refuses this shape, which OCaml cannot
+   read, so it is built as a 3D struct. *)
 let test_3d_nested_inner_sized_by_a_field () =
-  let f_n = Field.v "n" uint8 in
-  let c =
-    Codec.v "NestRef"
-      (fun n a -> (n, a))
-      Codec.
-        [
-          (Field.v "n" uint8 $ fun (n, _) -> n);
-          ( Field.v "a" (nested ~size:(int 4) (byte_array ~size:(Field.ref f_n)))
-          $ fun (_, a) -> a );
-        ]
+  let n = field "n" uint8 in
+  let s =
+    struct_ "NestRef"
+      [ n; field "a" (nested ~size:(int 4) (byte_array ~size:(field_ref n))) ]
   in
   let check mode =
     let out =
-      flatten
-        (to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode c)))
+      flatten (to_3d (Wire.Private.Everparse.module_ (project_struct ~mode s)))
     in
     Alcotest.(check bool)
       "wrapper declares the field it is sized by" true
@@ -292,24 +286,20 @@ let test_3d_nested_inner_sized_by_a_field () =
    a repeat of the first and its field then validated against the first's
    length. *)
 let test_3d_nested_wrapper_per_shape () =
-  let f_n = Field.v "n" uint8 in
-  let f_m = Field.v "m" uint8 in
-  let c =
-    Codec.v "TwoNest"
-      (fun n m a b -> (n, m, a, b))
-      Codec.
-        [
-          (Field.v "n" uint8 $ fun (n, _, _, _) -> n);
-          (Field.v "m" uint8 $ fun (_, m, _, _) -> m);
-          ( Field.v "a" (nested ~size:(int 4) (byte_array ~size:(Field.ref f_n)))
-          $ fun (_, _, a, _) -> a );
-          ( Field.v "b" (nested ~size:(int 8) (byte_slice ~size:(Field.ref f_m)))
-          $ fun (_, _, _, b) -> b );
-        ]
+  let n = field "n" uint8 in
+  let m = field "m" uint8 in
+  let s =
+    struct_ "TwoNest"
+      [
+        n;
+        m;
+        field "a" (nested ~size:(int 4) (byte_array ~size:(field_ref n)));
+        field "b" (nested ~size:(int 8) (byte_slice ~size:(field_ref m)));
+      ]
   in
   let out =
     flatten
-      (to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi c)))
+      (to_3d (Wire.Private.Everparse.module_ (project_struct ~mode:`Ffi s)))
   in
   Alcotest.(check bool)
     "the first inner keeps its own length" true
