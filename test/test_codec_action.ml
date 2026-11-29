@@ -180,8 +180,8 @@ let test_embed_param_sized () =
     (decode_ok (Codec.decode ~env outer buf ~off:0))
 
 (* A fixed-width embedded codec can still depend on an input parameter through
-   its validation. A staged getter must preserve the outer environment when it
-   enters that codec, even though neither the field offset nor its size varies. *)
+   its validation. A reader must preserve the outer environment when it enters
+   that codec, even though neither the field offset nor its size varies. *)
 let test_check_embed_param_fixed () =
   let limit = Param.input "get_embed_limit" uint8 in
   let f_v = Field.v "v" uint8 in
@@ -601,7 +601,7 @@ let test_decode_two_envs_same_field () =
         uint8
       $ fun v -> v)
   in
-  let codec = Codec.v "TwoStaged" (fun v -> v) [ cf_v ] in
+  let codec = Codec.v "TwoEnvs" (fun v -> v) [ cf_v ] in
   let env1 = Codec.env codec in
   let env2 = Codec.env codec in
   let get env buf = ignore (decode_ok (Codec.decode ~env codec buf ~off:0)) in
@@ -774,34 +774,33 @@ let test_same_bitfield_two_codecs () =
   (* codec2: a is second-declared, so bottom 4 bits -> 3. *)
   Alcotest.(check int) "codec2 get a (bottom)" 3 ((reader codec2 cf_a) buf 0)
 
-let test_samefield_staged_before_secondseal () =
-  (* Stage get from codec1 BEFORE sealing codec2.
-     The staged function captures f_reader at staging time. If f_reader
-     is a mutable slot, the staged function sees the clobbered value
-     after codec2 seals. *)
+let test_samefield_reader_before_secondseal () =
+  (* Build a reader from codec1 BEFORE sealing codec2. The reader captures
+     f_reader when it is built. If f_reader is a mutable slot, the reader
+     sees the clobbered value after codec2 seals. *)
   let f_x = Field.v "x" uint8 in
   let cf_x = Codec.(f_x $ fun x -> x) in
   let codec1 =
     let open Codec in
-    v "StagedTwo1"
+    v "ReadTwo1"
       (fun x _y -> x)
       [ cf_x; (Field.v "y" uint8 $ fun _ -> UInt8.v 0) ]
   in
-  (* Stage get from codec1 *)
+  (* The reader of codec1 *)
   let get_x_1 = reader codec1 cf_x in
   (* Now seal codec2 -- this clobbers f_reader *)
   let _codec2 =
     let open Codec in
-    v "StagedTwo2"
+    v "ReadTwo2"
       (fun _pad x -> x)
       [ (Field.v "pad" uint8 $ fun _ -> UInt8.v 0); cf_x ]
   in
   let buf = Bytes.create 2 in
   Bytes.set_uint8 buf 0 0xAA;
   Bytes.set_uint8 buf 1 0xBB;
-  (* get_x_1 was staged before codec2 -- should still read offset 0 *)
+  (* get_x_1 was built before codec2 -- should still read offset 0 *)
   Alcotest.(check int)
-    "staged before second seal" 0xAA
+    "reader before second seal" 0xAA
     (UInt8.to_int (get_x_1 buf 0))
 
 let suite =
@@ -862,6 +861,6 @@ let suite =
         test_samefield_twocodecs_encode;
       Alcotest.test_case "shared: same bitfield two codecs" `Quick
         test_same_bitfield_two_codecs;
-      Alcotest.test_case "shared: staged before second seal" `Quick
-        test_samefield_staged_before_secondseal;
+      Alcotest.test_case "shared: reader before second seal" `Quick
+        test_samefield_reader_before_secondseal;
     ] )

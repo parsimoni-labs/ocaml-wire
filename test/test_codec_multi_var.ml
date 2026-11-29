@@ -190,7 +190,7 @@ let test_multi_var_roundtrip () =
   Alcotest.(check string) "dst roundtrip" original.dst decoded.dst
 
 let test_multi_var_get () =
-  (* Staged get must work on the second and third variable-size fields. *)
+  (* A reader must work on the second and third variable-size fields. *)
   let buf = Bytes.create 9 in
   Bytes.set_uint8 buf 0 1;
   Bytes.set_uint8 buf 1 2;
