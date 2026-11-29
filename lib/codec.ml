@@ -355,7 +355,7 @@ let encoded_size ?env:e (t : _ t) v =
      One that is absent is not an error: a caller legitimately asks for the size
      before it has a budget to bind, and every extent the value itself settles
      still answers. *)
-  (match e with None -> () | Some _ -> require_env ~op:"encoded_size" t e);
+  (match e with None -> () | Some _ -> require_env ~op:"size" t e);
   (compiled t).size_of_value (runtime ?env:e ()) v
 
 let raw_encode ?env:e t v buf off =
@@ -601,7 +601,7 @@ let encode_slow e t v buf off =
      of the value. Overrun is loud already. *)
   if actual < expected then
     Fmt.invalid_arg
-      "Codec.encode %s: encoded_size reported %d bytes but the encoded form \
+      "Codec.encode %s: Codec.size reported %d bytes but the encoded form \
        spans %d -- writer wrote fewer bytes than promised"
       t.name expected actual
 
