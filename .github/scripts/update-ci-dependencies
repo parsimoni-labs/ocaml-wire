@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -ne 2 ]]; then
-  echo "usage: $0 EVERPARSE_TAG BINARYEN_TAG" >&2
+if [[ $# -ne 3 ]]; then
+  echo "usage: $0 EVERPARSE_TAG EVERPARSE_ASN1_TAG BINARYEN_TAG" >&2
   exit 2
 fi
 
 everparse_version=$1
-binaryen_version=$2
-everparse_url="https://github.com/project-everest/everparse/releases/download/$everparse_version/everparse_${everparse_version}_Linux_x86_64.tar.gz"
+everparse_asn1_version=$2
+binaryen_version=$3
+everparse_url() {
+  echo "https://github.com/project-everest/everparse/releases/download/$1/everparse_${1}_Linux_x86_64.tar.gz"
+}
+everparse_url=$(everparse_url "$everparse_version")
+everparse_asn1_url=$(everparse_url "$everparse_asn1_version")
 binaryen_url="https://github.com/WebAssembly/binaryen/releases/download/$binaryen_version/binaryen-$binaryen_version-x86_64-linux.tar.gz"
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/wire-ci-update.XXXXXX")
 trap 'rm -rf -- "$tmpdir"' EXIT
@@ -25,20 +30,30 @@ digest() {
 }
 
 everparse_sha=$(digest "$everparse_url" "$tmpdir/everparse.tar.gz")
+everparse_asn1_sha=$(digest "$everparse_asn1_url" "$tmpdir/everparse-asn1.tar.gz")
 binaryen_sha=$(digest "$binaryen_url" "$tmpdir/binaryen.tar.gz")
 
 cat <<EOF
-# Immutable release archives used by CI. To update both versions and verified
+# Immutable release archives used by CI. To update the versions and verified
 # digests, run:
 #
-#   .github/scripts/update-ci-dependencies $everparse_version $binaryen_version \\
+#   .github/scripts/update-ci-dependencies \\
+#     $everparse_version $everparse_asn1_version $binaryen_version \\
 #     > .github/ci-dependencies.env
 #
-# Replace both tag arguments when updating either dependency, then review the
+# Replace all tag arguments when updating any dependency, then review the
 # version, URL, and digest changes together.
+#
+# The asn1 job installs EVERPARSE_ASN1, a release that ships
+# everparse-asn1.exe, which EVERPARSE does not; every other job installs
+# EVERPARSE.
 EVERPARSE_VERSION=$everparse_version
 EVERPARSE_LINUX_X86_64_URL=$everparse_url
 EVERPARSE_LINUX_X86_64_SHA256=$everparse_sha
+
+EVERPARSE_ASN1_VERSION=$everparse_asn1_version
+EVERPARSE_ASN1_LINUX_X86_64_URL=$everparse_asn1_url
+EVERPARSE_ASN1_LINUX_X86_64_SHA256=$everparse_asn1_sha
 
 BINARYEN_VERSION=$binaryen_version
 BINARYEN_LINUX_X86_64_URL=$binaryen_url
