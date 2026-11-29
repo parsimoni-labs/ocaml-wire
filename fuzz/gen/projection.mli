@@ -5,7 +5,7 @@ open Gen
 
 val everparse_cases : string -> 'a t -> Alcobar.test_case list
 (** [everparse_cases label g] projects [g]'s codec to a 3D schema and
-    pretty-prints it, asserting neither raises. *)
+    pretty-prints it once, asserting neither raises. *)
 
 val everparse_nested_cases : string -> int -> Alcobar.test_case list
 (** [everparse_nested_cases label depth] is {!everparse_cases} over a freshly

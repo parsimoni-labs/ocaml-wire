@@ -244,7 +244,7 @@ val afl_contract_cases :
 
 val everparse_cases : string -> 'a t -> Alcobar.test_case list
 (** [everparse_cases label g] projects [g]'s codec to a 3D schema and
-    pretty-prints it, asserting neither raises. Covers the projection and
+    pretty-prints it once, asserting neither raises. Covers the projection and
     code-generation path without invoking [3d.exe]. *)
 
 val everparse_nested_cases : string -> int -> Alcobar.test_case list

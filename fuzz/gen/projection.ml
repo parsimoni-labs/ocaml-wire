@@ -2,16 +2,14 @@ open Gen
 open Compose
 open Curated
 open File_input
+open Invariants
 
 (* Project a gen's codec to a 3D schema and pretty-print it: covers the whole
    projection + code-generation path without invoking 3d.exe. A projection that
    raises is a bug (every codec that builds must project). *)
 let everparse_cases label g =
   [
-    Alcobar.test_case
-      (label ^ " projects+prints")
-      Alcobar.[ Alcobar.const () ]
-      (fun () ->
+    once_case (label ^ " projects+prints") (fun () ->
         match Wire.Everparse.project ~mode:`Ffi g.codec with
         | s ->
             ignore
