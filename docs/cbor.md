@@ -27,7 +27,7 @@ are ocaml-cbor's `lib/`; `cose/` and `suit/` are ocaml-cose's and ocaml-suit's
 
 - A CBOR type `'a Cbor.t` describes the deterministic CBOR bytes of OCaml values `'a`, once, as a CDDL rule does.
 - A map record or an array record is a record: its members are `Field.t` values bound with `Codec.( $ )`, as in `Codec.v`, and `Cbor.codec` gives its `Codec.t`.
-- Values: `Codec.decode` and `Codec.encode` copy the whole value; bad bytes are an `Error`, never an exception. A well-formed but non-deterministic encoding is bad bytes.
+- Values: `Codec.decode` and `Codec.encode` copy the whole value; bad bytes are an `Error`, never an exception. A well-formed but non-deterministic encoding is bad bytes: its error is `Wire.Error.Encoding_rule`, naming the rule the bytes break ([Deterministic encoding](#deterministic-encoding-and-who-enforces-it)), as `"map keys out of order"`.
 - Views: `Codec.View.check` runs the CBOR validator once and never raises, then `is_ok` and `get`; a member is read in place with `View.read` of a field made once by `View.field`. Heads move every offset, so nothing is set in place.
 - One description, three backends: a CBOR part nests in a binary or DER codec, and a binary part in CBOR, as a byte region the other backend validates. A DER part in CBOR is refused in 2.0 (Backend selection).
 - A shape evercddl does not express is refused when it is built, with `Invalid_argument`.

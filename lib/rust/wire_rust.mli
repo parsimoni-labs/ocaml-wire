@@ -84,8 +84,9 @@
       records back to back.
     - [Error], the codec's error ({!Wire.Error.t}): [at], the absolute offset of
       the failing field; [field], the [Path] of field names to it; and [kind], a
-      [Kind] with a variant per {!Wire.Error.type-kind}. A decoder answers the
-      error the codec answers on the same bytes. An encoder refuses what the
+      [Kind] with a variant per {!Wire.Error.type-kind} but [Encoding_rule],
+      which only a DER or CBOR codec answers and {!v} refuses. A decoder answers
+      the error the codec answers on the same bytes. An encoder refuses what the
       codec's encoder refuses: a value its field cannot hold is
       [Kind::ValueOutOfRange], a size, a presence or a where clause the values
       break a failed constraint at the field, a buffer too short

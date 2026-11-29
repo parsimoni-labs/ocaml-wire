@@ -10,6 +10,7 @@ type kind =
   | Value_out_of_range of { value : int64 }
   | Zero_divisor
   | Constraint_failed of { which : predicate; value : int64 option }
+  | Encoding_rule of string
 
 type t = { at : int; field : string list; kind : kind }
 
@@ -62,6 +63,9 @@ let pp_kind ppf = function
           str ppf (Int64.to_string v);
           str ppf ")"
       | None -> ())
+  | Encoding_rule rule ->
+      str ppf "encoding rule violated: ";
+      str ppf rule
 
 let pp ppf { at; field; kind } =
   (match field with
@@ -87,6 +91,7 @@ let kind_rank = function
   | Value_out_of_range _ -> 6
   | Zero_divisor -> 7
   | Constraint_failed _ -> 8
+  | Encoding_rule _ -> 9
 
 let compare_kind a b =
   match (a, b) with
@@ -102,6 +107,7 @@ let compare_kind a b =
   | Constraint_failed a, Constraint_failed b ->
       let c = compare_predicate a.which b.which in
       if c <> 0 then c else Option.compare Int64.compare a.value b.value
+  | Encoding_rule a, Encoding_rule b -> String.compare a b
   | Missing_terminator, Missing_terminator
   | Non_zero_padding, Non_zero_padding
   | Zero_divisor, Zero_divisor ->

@@ -8,8 +8,13 @@
 
 (** {1:errors Errors} *)
 
-val rule_broken : at:int -> 'a
-(** [rule_broken ~at] stops at a DER rule the bytes at [at] break. *)
+val rule_broken : at:int -> string -> 'a
+(** [rule_broken ~at rule] stops at bytes at [at] that break the DER rule
+    [rule]. *)
+
+val constraint_failed : at:int -> 'a
+(** [constraint_failed ~at] stops at bytes at [at] that encode no value of the
+    type: a SIZE, a missing or repeated component, a key with no case. *)
 
 val trailing : at:int -> int -> 'a
 (** [trailing ~at n] stops at [n] bytes left over at [at]. *)

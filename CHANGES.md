@@ -20,6 +20,10 @@
   `pp_parse_error`, and a record for `parse_error` and `eof`. `Codec.validate`
   answers a `result`, as `decode` does, where it raised (#492, #566, @samoht)
 
+- `Wire.Error.kind` gains `Encoding_rule`, the error of DER and CBOR bytes that
+  break a rule of their encoding, naming the rule, as `"length not minimal"`;
+  they decoded to a field `Constraint_failed` (#PR, @samoht)
+
 - The sizes of `Wire.Codec` are `fixed_size` (was `wire_size_opt`), `min_size`
   (was `min_wire_size`), `size_at` (was `wire_size_at`) and `size` (was
   `size_of_value`). `size_at` answers `(int, Wire.Error.t) result`: a length

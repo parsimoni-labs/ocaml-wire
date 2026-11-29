@@ -649,7 +649,9 @@ let det_fail lim (e : Cbor_det.error) =
   | Trailing n -> Types.raise_error ~at:e.at (Trailing_bytes n)
   | Reserved | Indefinite | Not_shortest | Float | Simple | Utf8 | Unsorted
   | Duplicate ->
-      fail ~at:e.at
+      Fmt.kstr
+        (fun rule -> Types.raise_error ~at:e.at (Encoding_rule rule))
+        "%a" Cbor_det.pp_reason e.reason
 
 let det lim = function Ok x -> x | Error e -> det_fail lim e
 let head buf s lim = det lim (Cbor_det.head buf ~off:s ~limit:lim)

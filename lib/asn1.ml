@@ -77,12 +77,14 @@ let check_prim : type a. a prim -> bytes -> int -> int -> unit =
   | Bool ->
       (* X.690 11.1, spec/ASN1.Spec.Content.BOOLEAN.fst:13-22 *)
       if not (n = 1 && (byte buf cs = 0 || byte buf cs = 0xFF)) then
-        rule_broken ~at:cs
+        rule_broken ~at:cs "BOOLEAN not 00 or FF"
   | Integer ->
       (* X.690 8.3.2, spec/ASN1.Spec.Content.INTEGER.fst:682-692 *)
-      if not (integer_ok buf cs ce) then rule_broken ~at:cs
+      if not (integer_ok buf cs ce) then
+        rule_broken ~at:cs "INTEGER empty or not minimal"
   | Bounded_integer { min; max } -> (
-      if not (integer_ok buf cs ce) then rule_broken ~at:cs;
+      if not (integer_ok buf cs ce) then
+        rule_broken ~at:cs "INTEGER empty or not minimal";
       match int64_of_content buf cs ce with
       | Some v when Int64.compare v min >= 0 && Int64.compare v max <= 0 -> ()
       | Some v -> Types.raise_error ~at:cs (Value_out_of_range { value = v })
@@ -93,7 +95,8 @@ let check_prim : type a. a prim -> bytes -> int -> int -> unit =
           Types.raise_error ~at:cs (Value_out_of_range { value }))
   | Enumerated ns -> (
       (* X.690 8.4, spec/ASN1.Syntax.fst:250-253 *)
-      if not (integer_ok buf cs ce) then rule_broken ~at:cs;
+      if not (integer_ok buf cs ce) then
+        rule_broken ~at:cs "ENUMERATED empty or not minimal";
       let valid = List.map snd ns in
       match int64_of_content buf cs ce with
       | Some v when List.exists (fun k -> Int64.equal (Int64.of_int k) v) valid
@@ -103,27 +106,31 @@ let check_prim : type a. a prim -> bytes -> int -> int -> unit =
           Types.raise_error ~at:cs
             (Invalid_enum
                { value = Option.fold ~none:(-1) ~some:Int64.to_int v; valid }))
-  | Null -> if n <> 0 then rule_broken ~at:cs
+  | Null -> if n <> 0 then rule_broken ~at:cs "NULL with contents"
   | Oid -> check_subidentifiers buf cs ce
   | Relative_oid ->
       (* X.690 8.20.2, spec/ASN1.Spec.Content.OIDU32.fst:59-61 *)
       check_subidentifiers buf cs ce
   | Bit_string ->
       (* X.690 11.2.1, spec/ASN1.Spec.Content.BITSTRING.fst:13-24 *)
-      if n = 0 then rule_broken ~at:cs;
+      if n = 0 then rule_broken ~at:cs "BIT STRING with no unused-bits octet";
       let u = byte buf cs in
-      if u > 7 || (u > 0 && n < 2) then rule_broken ~at:cs;
+      if u > 7 || (u > 0 && n < 2) then
+        rule_broken ~at:cs "BIT STRING unused bits out of range";
       if u > 0 && byte buf (ce - 1) land ((1 lsl u) - 1) <> 0 then
         Types.raise_error ~at:(ce - 1) Non_zero_padding
   | Octet_string -> ()
   | Chars k ->
-      if not (chars_ok k (Bytes.sub_string buf cs n)) then rule_broken ~at:cs
+      if not (chars_ok k (Bytes.sub_string buf cs n)) then
+        rule_broken ~at:cs (prim_type p ^ " with an invalid character")
   | Time k ->
       (* X.690 8.26.2, 11.7, 11.8; spec/ASN1.Spec.Content.TIME.fst:11-25 *)
-      if not (time_ok k (Bytes.sub_string buf cs n)) then rule_broken ~at:cs
+      if not (time_ok k (Bytes.sub_string buf cs n)) then
+        rule_broken ~at:cs (time_keyword k ^ " not in its DER form")
   | Iri k ->
       (* X.690 8.21, 8.22; spec/ASN1.Spec.Content.IRI.fst:9-13 *)
-      if not (iri_ok k (Bytes.sub_string buf cs n)) then rule_broken ~at:cs
+      if not (iri_ok k (Bytes.sub_string buf cs n)) then
+        rule_broken ~at:cs (iri_keyword k ^ " with an invalid label")
 
 let read_oid buf cs ce =
   let first, p = subidentifier buf cs ce in
@@ -335,10 +342,10 @@ let list_node ~set ~non_empty n =
       if pos < ce then begin
         let e = n.check buf pos ce in
         if set && ps >= 0 && not (lex_le buf ps pe pos e) then
-          rule_broken ~at:pos;
+          rule_broken ~at:pos "SET OF elements out of order";
         go e (count + 1) pos e
       end
-      else if non_empty && count = 0 then rule_broken ~at:cs
+      else if non_empty && count = 0 then constraint_failed ~at:cs
     in
     go cs 0 (-1) (-1)
   in
@@ -462,6 +469,8 @@ let located n =
    OPTIONAL or DEFAULT absent there leaves it to the next
    (spec/ASN1.Spec.Sequence.fst:196-218). A DEFAULT component present with
    its default breaks X.690 11.5 (spec/ASN1.Spec.Sequence.fst:32-60). *)
+let default_rule = "component equal to its DEFAULT encoded"
+
 let locate_sequence ~check parts buf cs ce =
   let loc = located (Array.length parts) in
   let pos = ref cs in
@@ -470,7 +479,7 @@ let locate_sequence ~check parts buf cs ce =
     let s = !pos in
     let e = if check then b.bcheck buf s ce else (header buf s ce).cend in
     (match default with
-    | Some d when check && region_is buf s e d -> rule_broken ~at:s
+    | Some d when check && region_is buf s e d -> rule_broken ~at:s default_rule
     | _ -> ());
     loc.first.(i) <- s;
     loc.last.(i) <- e;
@@ -498,7 +507,7 @@ let locate_sequence ~check parts buf cs ce =
                   | None -> ())
               | None, Some (optional, b) ->
                   if (not optional) || present b then take i b ~default:None
-              | None, None -> rule_broken ~at:ks))
+              | None, None -> constraint_failed ~at:ks))
     parts;
   if !pos <> ce then trailing ~at:!pos (ce - !pos);
   loc
@@ -525,15 +534,17 @@ let locate_set ~check parts buf cs ce =
           let order = order_of id in
           if check then begin
             (match prev with
-            | Some o when not (tag_lt o order) -> rule_broken ~at:pos
+            | Some o when not (tag_lt o order) ->
+                rule_broken ~at:pos "SET components out of tag order"
             | _ -> ());
-            if loc.first.(i) >= 0 then rule_broken ~at:pos
+            if loc.first.(i) >= 0 then constraint_failed ~at:pos
           end;
           let e =
             if check then body.bcheck buf pos ce else (header buf pos ce).cend
           in
           (match default with
-          | Some d when check && region_is buf pos e d -> rule_broken ~at:pos
+          | Some d when check && region_is buf pos e d ->
+              rule_broken ~at:pos default_rule
           | _ -> ());
           loc.first.(i) <- pos;
           loc.last.(i) <- e;
@@ -545,7 +556,7 @@ let locate_set ~check parts buf cs ce =
     (fun i part ->
       match part with
       | Plain { mandatory = true; iname; _ } when loc.first.(i) < 0 ->
-          in_component iname (fun () -> rule_broken ~at:ce)
+          in_component iname (fun () -> constraint_failed ~at:ce)
       | Plain _ | By_key _ -> ())
     parts;
   loc
@@ -705,7 +716,7 @@ let size_node ~min ~max (inner : string t) n =
     ~check_content:(fun buf cs ce ->
       n.check_content buf cs ce;
       if not (in_range (Bytes.sub_string buf cs (ce - cs))) then
-        rule_broken ~at:cs)
+        constraint_failed ~at:cs)
     ~read_content:n.read_content
     ~content:(fun v ->
       if not (in_range v) then

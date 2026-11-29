@@ -17,7 +17,7 @@ ocaml-x509's `lib/`.
 
 - An ASN.1 type `'a Asn1.t` describes the DER bytes of OCaml values `'a`, once.
 - A SEQUENCE or SET is a record: its components are `Field.t` values bound with `Codec.( $ )`, as in `Codec.v`, and `Asn1.codec` gives its `Codec.t`.
-- Values: `Codec.decode` and `Codec.encode` copy the whole value; bad bytes are an `Error`, never an exception.
+- Values: `Codec.decode` and `Codec.encode` copy the whole value; bad bytes are an `Error`, never an exception. Bytes that break a DER rule ([DER rules](#der-rules-and-who-enforces-them)) are `Wire.Error.Encoding_rule`, naming the rule, as `"length not minimal"`.
 - Views: `Codec.View.check` runs the DER validator once and never raises (the everparse-asn1 C allocates nothing; the interpreted check allocates), then `is_ok` and `get`; a component is read in place with `View.read` of a field made once by `View.field`, a SEQUENCE OF folded with `Asn1.fold`. DER lengths move every offset, so nothing is set in place.
 - One description, two backends: a DER part nests in a binary codec, and a binary part in DER, as a byte region the other backend validates.
 - A shape no backend expresses is refused when it is built, with `Invalid_argument`.

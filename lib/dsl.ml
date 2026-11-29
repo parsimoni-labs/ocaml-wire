@@ -126,6 +126,7 @@ type error_kind = Error.kind =
   | Value_out_of_range of { value : int64 }
   | Zero_divisor
   | Constraint_failed of { which : predicate; value : int64 option }
+  | Encoding_rule of string
 
 (* [at] is the absolute byte offset of the failing field in the input; [field]
    is the root-to-leaf path of field names to it (e.g. ["header"; "vcid"]),

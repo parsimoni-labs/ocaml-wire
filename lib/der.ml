@@ -4,7 +4,9 @@
    at EverParse 49875441c, [spec/] below). A check raises the parse error of
    the first rule the bytes break. *)
 
-let rule_broken ~at =
+let rule_broken ~at rule = Types.raise_error ~at (Encoding_rule rule)
+
+let constraint_failed ~at =
   Types.raise_error ~at
     (Constraint_failed { which = (Field : Error.predicate); value = None })
 
@@ -40,14 +42,16 @@ let identifier buf pos lim =
     let rec go acc i p =
       if p >= lim then eof ~at:p ~expected:1 lim;
       let c = byte buf p in
-      if i = 0 && (c = 0x80 || c < 31) then rule_broken ~at:p;
+      if i = 0 && (c = 0x80 || c < 31) then
+        rule_broken ~at:p "tag number not minimal";
       let acc =
         Int64.logor (Int64.shift_left acc 7) (Int64.of_int (c land 0x7F))
       in
       if c < 0x80 then
-        if Int64.compare acc max_u32 > 0 then rule_broken ~at:p
+        if Int64.compare acc max_u32 > 0 then
+          rule_broken ~at:p "tag number above 2^32 - 1"
         else { id0; number = acc; next = p + 1 }
-      else if i = 4 then rule_broken ~at:p
+      else if i = 4 then rule_broken ~at:p "tag number above 2^32 - 1"
       else go acc (i + 1) (p + 1)
     in
     go 0L 0 (pos + 1)
@@ -65,11 +69,12 @@ let header buf pos lim =
   let c = byte buf p in
   let len, cstart =
     if c < 0x80 then (Int64.of_int c, p + 1)
-    else if c = 0x80 || c > 0x84 then rule_broken ~at:p
+    else if c = 0x80 then rule_broken ~at:p "indefinite length"
+    else if c > 0x84 then rule_broken ~at:p "length in more than four octets"
     else
       let n = c - 0x80 in
       if p + 1 + n > lim then eof ~at:(p + 1) ~expected:n lim;
-      if byte buf (p + 1) = 0 then rule_broken ~at:p;
+      if byte buf (p + 1) = 0 then rule_broken ~at:p "length not minimal";
       let rec go acc i =
         if i = n then acc
         else
@@ -79,7 +84,8 @@ let header buf pos lim =
             (i + 1)
       in
       let len = go 0L 0 in
-      if n = 1 && Int64.compare len 128L < 0 then rule_broken ~at:p;
+      if n = 1 && Int64.compare len 128L < 0 then
+        rule_broken ~at:p "length not minimal";
       (len, p + 1 + n)
   in
   if Int64.compare len (Int64.of_int (lim - cstart)) > 0 then
@@ -99,21 +105,23 @@ let order_of id = (id.id0 lsr 6, id.number)
    subidentifier breaks the rule, not the input's end. *)
 let subidentifier buf p ce =
   let rec go acc i p =
-    if p >= ce then rule_broken ~at:p;
+    if p >= ce then rule_broken ~at:p "subidentifier cut by the end of contents";
     let c = byte buf p in
-    if i = 0 && c = 0x80 then rule_broken ~at:p;
+    if i = 0 && c = 0x80 then rule_broken ~at:p "subidentifier not minimal";
     let acc =
       Int64.logor (Int64.shift_left acc 7) (Int64.of_int (c land 0x7F))
     in
     if c < 0x80 then
-      if Int64.compare acc max_u32 > 0 then rule_broken ~at:p else (acc, p + 1)
-    else if i = 4 then rule_broken ~at:p
+      if Int64.compare acc max_u32 > 0 then
+        rule_broken ~at:p "subidentifier above 2^32 - 1"
+      else (acc, p + 1)
+    else if i = 4 then rule_broken ~at:p "subidentifier above 2^32 - 1"
     else go acc (i + 1) (p + 1)
   in
   go 0L 0 p
 
 let check_subidentifiers buf cs ce =
-  if cs >= ce then rule_broken ~at:cs;
+  if cs >= ce then rule_broken ~at:cs "no subidentifier";
   let rec go p = if p < ce then go (snd (subidentifier buf p ce)) in
   go cs
 
@@ -382,7 +390,9 @@ let any_end buf pos lim =
     end
     else begin
       if h.hid.id0 lsr 6 = 0 && not (leaf_ok h.hid.number buf h.cstart h.cend)
-      then rule_broken ~at;
+      then
+        Fmt.kstr (rule_broken ~at) "contents of universal type %Ld invalid"
+          h.hid.number;
       p := h.cend
     end;
     let rec close () =
