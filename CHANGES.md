@@ -220,6 +220,11 @@
   a size it cannot resolve names the parameter or field it reads, where it
   blamed an input parameter (#PR, @samoht)
 
+- `Codec.v` refuses a `nested` element whose size is not a literal, which
+  `decode`, `encode` and `Codec.size` could not handle, and names the field and
+  the reason when an `array` length is not a literal, where it failed with
+  `add_field: unsupported variable-size field type` (#PR, @samoht)
+
 - `decode` and `validate` report a field after a variable-size one at its own
   offset, not at the record's (#560, @samoht)
 

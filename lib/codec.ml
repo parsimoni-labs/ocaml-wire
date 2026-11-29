@@ -157,6 +157,7 @@ let v : type f r.
   check_where_refs name scope where;
   let struct_fields = struct_fields flds in
   Shape.reject_invalid_codec_shape ?where name struct_fields;
+  Shape.reject_unread_sizes name struct_fields;
   let param_handles = collect_param_handles name struct_fields where in
   let compile name =
     let rec add : type g. (g, r) record -> (g, r) fields -> r compiled =

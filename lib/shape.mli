@@ -19,3 +19,10 @@ val reject_invalid_codec_shape :
     fields of the codec called [name] and its [where] clause, among them the
     constraints 3D refuses ({!Types.check_fields}). Raises [Invalid_argument] on
     the first one that fails. *)
+
+val reject_unread_sizes : string -> Types.field list -> unit
+(** [reject_unread_sizes name fields] refuses a field of the codec called [name]
+    holding a size the OCaml codec reads only as a literal, given as an
+    expression: the length of an [array], or the size of a [nested] element. 3D
+    projects both; OCaml has no reader or writer for them. Raises
+    [Invalid_argument] naming the field and the remedy. *)
