@@ -359,6 +359,44 @@ let test_framed_3d () =
     "ffi" framed_3d_ffi
     (to_3d ~mode:`Ffi Asn1_modules.framed)
 
+(* The same region one codec down: flattened into the visitor, it is still
+   passed its offset in the record. *)
+let outer_framed_3d_ffi =
+  {|extern typedef struct WireWireCtx WireCtx
+
+extern unit OuterSetU8(mutable WireCtx *ctx, UINT32 idx, UINT8 v)
+
+extern unit OuterSetBytes(mutable WireCtx *ctx, UINT32 idx, UINT32 v)
+
+extern unit OuterSetU16BE(mutable WireCtx *ctx, UINT32 idx, UINT16BE v)
+
+typedef struct WireFramed(mutable WireCtx *ctx)
+{
+   UINT16BE len {:on-success OuterSetU16BE(ctx, (UINT32) 2, len); return true; };
+   UINT8 key[:byte-size len] {:on-success OuterSetBytes(ctx, (UINT32) 3, (UINT32) 3); return true; };
+} Framed;
+
+entrypoint
+typedef struct WireOuter(mutable WireCtx *ctx)
+{
+   UINT8 tag {:on-success OuterSetU8(ctx, (UINT32) 0, tag); return true; };
+   Framed(ctx) inner {:on-success OuterSetBytes(ctx, (UINT32) 1, (UINT32) 1); return true; };
+} Outer;
+
+|}
+
+let test_outer_framed_3d () =
+  let c =
+    Codec.v "Outer"
+      (fun tag inner -> (tag, inner))
+      Codec.
+        [
+          Field.v "tag" uint8 $ fst;
+          Field.v "inner" (codec Asn1_modules.framed) $ snd;
+        ]
+  in
+  Alcotest.(check string) "ffi" outer_framed_3d_ffi (to_3d ~mode:`Ffi c)
+
 (* A [where true] between the region and the DER value constrains nothing, so
    the region projects as it does without one. *)
 let test_framed_where_3d () =
@@ -514,6 +552,8 @@ let suite =
         (check_module "Times" Asn1_modules.times ~roots:[ "Times" ] times_asn);
       Alcotest.test_case "DER in a binary codec" `Quick test_framed;
       Alcotest.test_case "DER in a binary codec: 3D" `Quick test_framed_3d;
+      Alcotest.test_case "DER in a nested binary codec: 3D" `Quick
+        test_outer_framed_3d;
       Alcotest.test_case "DER under a trivial where: 3D" `Quick
         test_framed_where_3d;
       Alcotest.test_case "DER under an optional" `Quick test_opt_framed;

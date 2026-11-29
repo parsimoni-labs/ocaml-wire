@@ -888,6 +888,7 @@ let test_ffi_nested_visitor_paths () =
       "ip_udp_present";
       "ip_udp_port";
       "ip_udp_len";
+      "ip_pad";
       "ip_pad_present";
     ]
     (visitor_names s);
@@ -917,7 +918,7 @@ let test_ffi_nested_visitor_paths () =
       "NestTopSetU16BE(ctx, (UINT32) 12, port)";
       "NestTopSetU8(ctx, (UINT32) 9, off)";
       "NestTopSetU8(ctx, (UINT32) 3, ((";
-      "NestTopSetU8(ctx, (UINT32) 14, ((";
+      "NestTopSetU8(ctx, (UINT32) 15, ((";
       "default: NestIp(ctx) v1;";
     ];
   Alcotest.(check bool)
@@ -991,6 +992,60 @@ let test_ffi_nested_optional_scalar () =
       "UINT16BE v {:on-success OptTopSetU16BE(ctx, (UINT32) 4, v);";
       "Some_i_o(ctx) o[:byte-size";
     ]
+
+(* A byte span of an embedded codec has a member, as one of the entrypoint has:
+   its setter is passed the span's offset in the record, past the two
+   bitfields packed in one byte. *)
+let test_ffi_nested_byte_span () =
+  let f_len = Field.v "len" uint16be in
+  let inner =
+    Codec.v "SpanIn"
+      (fun hi lo len key -> (hi, lo, len, key))
+      Codec.
+        [
+          (Field.v "hi" (bits ~width:4 U8) $ fun (h, _, _, _) -> h);
+          (Field.v "lo" (bits ~width:4 U8) $ fun (_, l, _, _) -> l);
+          (f_len $ fun (_, _, l, _) -> l);
+          ( Field.v "key" (byte_array ~size:(Field.ref f_len))
+          $ fun (_, _, _, k) -> k );
+        ]
+  in
+  let c =
+    Codec.v "SpanTop"
+      (fun t i -> (t, i))
+      Codec.[ Field.v "t" uint8 $ fst; Field.v "i" (codec inner) $ snd ]
+  in
+  let s = Everparse.project ~mode:`Ffi c in
+  Alcotest.(check (list string))
+    "members"
+    [ "t"; "i"; "i_hi"; "i_lo"; "i_len"; "i_key" ]
+    (visitor_names s);
+  let out = flatten (to_3d (Wire.Private.Everparse.module_ s)) in
+  let sub =
+    "UINT8 key[:byte-size len] {:on-success SpanTopSetBytes(ctx, (UINT32) 5, \
+     (UINT32) 4); return true; };"
+  in
+  Alcotest.(check bool) sub true (contains ~sub out)
+
+(* Bitfields packed in one word take its bytes once, so a byte span after them
+   is passed its offset past that word. *)
+let test_ffi_byte_span_after_bitfields () =
+  let c =
+    Codec.v "SpanBits"
+      (fun hi lo d -> (hi, lo, d))
+      Codec.
+        [
+          (Field.v "hi" (bits ~width:4 U8) $ fun (h, _, _) -> h);
+          (Field.v "lo" (bits ~width:4 U8) $ fun (_, l, _) -> l);
+          (Field.v "d" (byte_array ~size:(int 2)) $ fun (_, _, d) -> d);
+        ]
+  in
+  let out =
+    flatten
+      (to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi c)))
+  in
+  let sub = "SpanBitsSetBytes(ctx, (UINT32) 2, (UINT32) 1)" in
+  Alcotest.(check bool) sub true (contains ~sub out)
 
 let test_ffi_nested_name_clash () =
   let inner =
@@ -1495,6 +1550,10 @@ let suite =
         test_ffi_member_widths;
       Alcotest.test_case "ffi: an optional scalar of an embedded codec" `Quick
         test_ffi_nested_optional_scalar;
+      Alcotest.test_case "ffi: a byte span of an embedded codec" `Quick
+        test_ffi_nested_byte_span;
+      Alcotest.test_case "ffi: a byte span after packed bitfields" `Quick
+        test_ffi_byte_span_after_bitfields;
       Alcotest.test_case "ffi: nested name clash" `Quick
         test_ffi_nested_name_clash;
       Alcotest.test_case "ffi: nested shared codec" `Quick

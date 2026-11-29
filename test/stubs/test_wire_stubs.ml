@@ -1189,6 +1189,80 @@ int main(void) {
       (capture (Filename.concat dir "wide_test"))
   end
 
+(* A byte span of an embedded codec reaches the default visitor as its offset
+   in the record: the bytes the C reads there, over the length the visitor
+   holds, are the ones the codec decodes. *)
+let test_e2e_nested_bytes () =
+  if not has_3d then ()
+  else begin
+    let f_len = Field.v "len" uint16be in
+    let inner =
+      Codec.v "SpanIn"
+        (fun len key -> (len, key))
+        Codec.
+          [
+            f_len $ fst;
+            Field.v "key" (byte_array ~size:(Field.ref f_len)) $ snd;
+          ]
+    in
+    let codec =
+      Codec.v "SpanTop"
+        (fun t i -> (t, i))
+        Codec.[ Field.v "t" uint8 $ fst; Field.v "i" (codec inner) $ snd ]
+    in
+    let frame = Bytes.of_string "\007\000\003\xab\xcd\xef" in
+    let expected =
+      match Codec.decode codec frame ~off:0 with
+      | Ok (_, (_, key)) ->
+          String.concat ""
+            (List.map
+               (fun c -> Fmt.str "%02x" (Char.code c))
+               (List.of_seq (String.to_seq key)))
+      | Error e -> Alcotest.failf "decode: %a" Error.pp e
+    in
+    let dir = Filename.temp_dir "wire_e2e_span" "" in
+    let schema = Everparse.project ~mode:`Ffi codec in
+    Wire_3d.Private.generate_3d ~outdir:dir [ schema ];
+    Wire_3d.Private.run_everparse ~outdir:dir [ schema ];
+    Wire_3d.Private.write_external_typedefs ~outdir:dir [ schema ];
+    Wire_3d.Private.write_fields ~outdir:dir [ schema ];
+    let driver =
+      Fmt.str
+        {c|#include "SpanTop.h"
+#include "SpanTop_Fields.h"
+#include <string.h>
+#include <stdio.h>
+
+static void eh(EVERPARSE_STRING t, EVERPARSE_STRING f, EVERPARSE_STRING r,
+               uint64_t c, uint8_t *ct, uint8_t *in, uint64_t p) {
+  (void)t; (void)f; (void)r; (void)c; (void)ct; (void)in; (void)p;
+}
+
+int main(void) {
+  uint8_t frame[] = {%a};
+  %s f; memset(&f, 0, sizeof f);
+  if (!EverParseIsSuccess(%s((WIRECTX *) &f, NULL, eh, frame, sizeof frame, 0)))
+    return 1;
+  if ((uint64_t) f.i_key + f.i_len > sizeof frame) return 1;
+  for (uint32_t k = 0; k < f.i_len; k++) printf("%%02x", frame[f.i_key + k]);
+  printf("\n");
+  return 0;
+}
+|c}
+        Fmt.(list ~sep:comma int)
+        (List.init (Bytes.length frame) (Bytes.get_uint8 frame))
+        (Wire_3d.Private.everparse_name "SpanTop" ^ "Fields")
+        (Wire_3d.Private.validator_name "SpanTop")
+    in
+    write_file (Filename.concat dir "span.c") driver;
+    Fmt.kstr run
+      "cd %s && cc %s -I . $(ls *.c | grep -v Wrapper) -o span_test 2>&1" dir
+      Wire_3d.Private.strict_cc_flags;
+    Alcotest.(check (option string))
+      "i_key, as the codec decodes it" (Some expected)
+      (capture (Filename.concat dir "span_test"))
+  end
+
 (* -- Suite -- *)
 
 let suite =
@@ -1249,6 +1323,8 @@ let suite =
         test_e2e_full_stack;
       Alcotest.test_case "e2e: a nested 64-bit member (visitor vs codec)" `Slow
         test_e2e_nested_wide;
+      Alcotest.test_case "e2e: a nested byte span (visitor vs codec)" `Slow
+        test_e2e_nested_bytes;
       Alcotest.test_case "e2e: GC stress under the debug runtime" `Slow
         test_e2e_gc_stress;
       Alcotest.test_case "e2e: a stub answers the codec's error" `Slow
