@@ -30,6 +30,9 @@
   field the buffer cuts is an end-of-input error, not an exception (#568, #570,
   #585, @samoht)
 
+- The size field of a `Wire_diff.t` is `min_size` (was `wire_size`), the
+  `Wire.Codec.min_size` of its codec (#PR, @samoht)
+
 - `Wire.Codec` gains `View`, `layer`, `opt_layer`, `( / )`, `( // )`,
   `fixed_size`, `size`, `name` and `pp_value` (was `Wire.pp_value`), which
   shadow local names under `open Wire.Codec` or in `Codec.(...)`: rename or

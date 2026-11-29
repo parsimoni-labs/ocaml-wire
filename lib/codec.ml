@@ -308,14 +308,13 @@ let has_input_params (t : 'r t) =
 
 let check_env_owner ~op t (env : Param.env) =
   if env.codec_id <> t.id then
-    Fmt.invalid_arg "Codec.%s: env was not created by Codec.env for %S" op
-      t.name
+    Fmt.invalid_arg "%s: env was not created by Codec.env for %S" op t.name
 
 let require_env ~op t = function
   | None when t.n_params = 0 || not (has_input_params t) -> ()
   | None ->
       Fmt.invalid_arg
-        "Codec.%s: codec %s has input params; pass ?env (e.g. [Codec.env c |> \
+        "%s: codec %s has input params; pass ?env (e.g. [Codec.env c |> \
          Param.bind p N])."
         op t.name
   | Some env -> (
@@ -324,8 +323,8 @@ let require_env ~op t = function
       | [] -> ()
       | missing ->
           Fmt.invalid_arg
-            "Codec.%s: codec %s has unbound input params [%s]; bind every one \
-             before use."
+            "%s: codec %s has unbound input params [%s]; bind every one before \
+             use."
             op t.name
             (String.concat ", " missing))
 
@@ -337,7 +336,7 @@ let require_env ~op t = function
    answering. Bytes that hold no size are input, answered with their error; a
    negative offset is misuse. *)
 let size_at ?env:e (t : _ t) buf off =
-  require_env ~op:"size_at" t e;
+  require_env ~op:"Codec.size_at" t e;
   if off < 0 then Errors.negative_offset off
   else
     match (compiled t).wire_size with
@@ -356,11 +355,11 @@ let encoded_size ?env:e (t : _ t) v =
      One that is absent is not an error: a caller legitimately asks for the size
      before it has a budget to bind, and every extent the value itself settles
      still answers. *)
-  (match e with None -> () | Some _ -> require_env ~op:"size" t e);
+  (match e with None -> () | Some _ -> require_env ~op:"Codec.size" t e);
   (compiled t).size_of_value (runtime ?env:e ()) v
 
 let raw_encode ?env:e t v buf off =
-  require_env ~op:"encode" t e;
+  require_env ~op:"Codec.encode" t e;
   (compiled t).encode v (runtime ?env:e ()) buf off
 
 let embed_encode_ctx (t : 'r t) v runtime buf off =
@@ -542,7 +541,7 @@ let decode_slow consume e t (c : _ compiled) buf off =
      input param resolves a parametric size to 0, silently truncating the field
      and misaligning the rest of the record. This is a usage error, not malformed
      input, so it raises [Invalid_argument] rather than returning a parse error. *)
-  require_env ~op:"decode" t e;
+  require_env ~op:"Codec.decode" t e;
   match c.plain_decode with
   | Some decode ->
       (* No params: the plain decode checks before it reads, as [validate]
@@ -590,7 +589,7 @@ let decode ?consume ?env t buf off =
 let encode_slow e t v buf off =
   if off < 0 then
     Fmt.invalid_arg "Codec.encode %s: negative offset %d" t.name off;
-  require_env ~op:"encode" t e;
+  require_env ~op:"Codec.encode" t e;
   let c = compiled t in
   let rt = runtime ?env:e () in
   let expected =
@@ -652,7 +651,7 @@ let validate_exn ?env:e (t : _ t) buf off =
           else c.plain_validate buf off
       | None -> validate_first t buf off)
   | _ ->
-      require_env ~op:"validate" t e;
+      require_env ~op:"Codec.validate" t e;
       let env_slots = Option.map (fun (env : Param.env) -> env.slots) e in
       (compiled t).validate ?env_slots buf off
 
@@ -762,7 +761,8 @@ let action_reader ?env (codec : _ t) (c : _ compiled) rt access act read name =
 let component_get (codec : _ t) (c : _ components) (f : (_, _) field) =
   match c.find f with
   | None ->
-      Fmt.invalid_arg "Codec.get: field %S does not belong to codec %S" f.name
+      Fmt.invalid_arg
+        "Gen.with_field_reader: field %S does not belong to codec %S" f.name
         codec.name
   | Some read ->
       fun buf off ->
@@ -774,8 +774,9 @@ let[@inline] binary_get (type a r) ?env (codec : r t) (f : (a, r) field) :
      0, which places a reader on the bytes in front of the field rather than
      onto the field. That is the same silent misread [decode] refuses, so it is
      refused here on the same terms. *)
-  require_env ~op:"get" codec env;
-  let access = field_access ~op:"Codec.get" codec f in
+  let op = "Gen.with_field_reader" in
+  require_env ~op codec env;
+  let access = field_access ~op codec f in
   let read = build_staged_reader f.typ access in
   let name = f.name in
   (* The context no longer carries the buffer, so [env] resolves once here
@@ -931,7 +932,7 @@ module View = struct
   (* [stop] is the end of the window: [len] bytes from [off], or the end of
      the buffer. A window the buffer does not hold is refused. *)
   let[@inline never] check_slow env len (t : _ codec) buf off =
-    require_env ~op:"View.check" t env;
+    require_env ~op:"Codec.View.check" t env;
     let length = Bytes.length buf in
     let stop =
       match len with

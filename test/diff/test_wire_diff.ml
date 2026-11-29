@@ -142,7 +142,7 @@ let test_harness () =
       ~write:mock_c_write ~project:encode_simple ~equal:String.equal ()
   in
   Alcotest.(check string) "name" "Simple" s.Wire_diff.name;
-  Alcotest.(check int) "wire_size" 3 s.Wire_diff.wire_size;
+  Alcotest.(check int) "min_size" 3 s.Wire_diff.min_size;
   let buf = "\x01\x01\x00" in
   let result = s.Wire_diff.test_read buf in
   Alcotest.(check bool) "test_read" true (result = Wire_diff.Match)

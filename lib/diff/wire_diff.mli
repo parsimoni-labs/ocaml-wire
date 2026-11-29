@@ -13,7 +13,7 @@ type result =
 
 type t = {
   name : string;
-  wire_size : int;
+  min_size : int;
   test_read : string -> result;
   test_write : string -> result;
   test_roundtrip : string -> result;

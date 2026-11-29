@@ -227,8 +227,8 @@ module Private : sig
       EverParse through it. *)
 
   val rm_rf : string -> unit
-  (** [rm_rf dir] removes [dir] and its files (a flat output directory),
-      ignoring errors. *)
+  (** [rm_rf dir] removes [dir] and everything under it, not following symbolic
+      links, ignoring errors. *)
 
   val batch_check : Wire.Everparse.t list -> (unit, string) result
   (** [batch_check schemas] verifies every schema through EverParse (one [.3d]
