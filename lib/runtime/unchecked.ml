@@ -74,6 +74,36 @@ let[@inline] set_i64be buf off v =
   else if Sys.big_endian then set64 buf off v
   else set64 buf off (swap64 v)
 
+(* A word has a zero byte exactly when this is not zero (Mycroft's test):
+   the scans below step over 8 bytes that hold none with one load. *)
+let[@inline] holds_zero w =
+  not
+    (Int64.equal
+       (Int64.logand
+          (Int64.logand (Int64.sub w 0x0101010101010101L) (Int64.lognot w))
+          0x8080808080808080L)
+       0L)
+
+let rec zero_bytes buf i stop =
+  i >= stop || (u8 buf i = 0 && zero_bytes buf (i + 1) stop)
+
+let rec zero_words buf i stop =
+  if i > stop - 8 then zero_bytes buf i stop
+  else Int64.equal (i64le buf i) 0L && zero_words buf (i + 8) stop
+
+let zeros buf first n = zero_words buf first (first + n)
+
+let rec nul_byte buf first i stop =
+  if i >= stop then -1
+  else if u8 buf i = 0 then i + 1 - first
+  else nul_byte buf first (i + 1) stop
+
+let rec nul_word buf first i stop =
+  if i > stop - 8 || holds_zero (i64le buf i) then nul_byte buf first i stop
+  else nul_word buf first (i + 8) stop
+
+let nul_end buf first n = nul_word buf first first (first + n)
+
 let[@inline] blit_string s buf off =
   let len = String.length s in
   if Paranoid.enabled then Bytes.blit_string s 0 buf off len

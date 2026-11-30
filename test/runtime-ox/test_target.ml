@@ -157,11 +157,49 @@ let bad_stores () =
       done)
     writers
 
+(* The scans of a buffer that may be [local] answer what a loop over its
+   bytes answers, on every span of buffers of up to three words: zeros, bytes
+   with one zero among them and zeros with one byte that is not. *)
+let scans () =
+  let check b =
+    let len = Bytes.length b in
+    for first = 0 to len do
+      for n = 0 to len - first do
+        let rec zeros i =
+          i >= first + n || (Bytes.get_uint8 b i = 0 && zeros (i + 1))
+        in
+        let rec nul_end i =
+          if i >= first + n then -1
+          else if Bytes.get_uint8 b i = 0 then i + 1 - first
+          else nul_end (i + 1)
+        in
+        Alcotest.(check bool) "zeros" (zeros first) (L.zeros b first n);
+        Alcotest.(check int) "nul_end" (nul_end first) (L.nul_end b first n)
+      done
+    done
+  in
+  for len = 0 to 26 do
+    check (Bytes.make len '\000');
+    List.iter
+      (fun fill ->
+        check (Bytes.make len fill);
+        for at = 0 to len - 1 do
+          let b = Bytes.make len fill in
+          Bytes.set b at '\000';
+          check b;
+          let b = Bytes.make len '\000' in
+          Bytes.set b at fill;
+          check b
+        done)
+      [ '\x01'; '\x80'; '\xff'; '\x7f' ]
+  done
+
 let suite =
   ( "target",
     [
       Alcotest.test_case "word values and misaligned offsets" `Quick words;
       Alcotest.test_case "stores at misaligned offsets" `Quick stores;
+      Alcotest.test_case "scans of zeros and to a zero byte" `Quick scans;
     ]
     @
     if Unchecked.checked then

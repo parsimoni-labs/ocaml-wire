@@ -84,6 +84,15 @@ module Local : sig
   val[@zero_alloc] get_int64_be : bytes @ local -> int -> int64_u @@ portable
   val[@zero_alloc] get_int64_le : bytes @ local -> int -> int64_u @@ portable
 
+  val[@zero_alloc] zeros : bytes @ local -> int -> int -> bool @@ portable
+  (** [zeros b first n] is [true] iff each of the [n] bytes at [first] is zero,
+      with no bounds check. *)
+
+  val[@zero_alloc] nul_end : bytes @ local -> int -> int -> int @@ portable
+  (** [nul_end b first n] is how many of the [n] bytes at [first] the first zero
+      byte ends, that byte included, or [-1] when none of them is zero, with no
+      bounds check. *)
+
   val sub_string : bytes @ local -> int -> int -> string @@ portable
   (** [sub_string b off n] is a copy of the [n] bytes at [off]. *)
 

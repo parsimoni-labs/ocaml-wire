@@ -263,6 +263,36 @@ module Local = struct
     check b o 8;
     Int64_u.of_int64 (le64 (get64 b o))
 
+  (* A word has a zero byte exactly when this is not zero (Mycroft's test):
+     the scans below step over 8 bytes that hold none with one load. *)
+  let[@inline always] holds_zero w =
+    not
+      (Int64.equal
+         (Int64.logand
+            (Int64.logand (Int64.sub w 0x0101010101010101L) (Int64.lognot w))
+            0x8080808080808080L)
+         0L)
+
+  let rec zero_bytes (b @ local) i stop =
+    i >= stop || (u8 b i = 0 && zero_bytes b (i + 1) stop)
+
+  let rec zero_words (b @ local) i stop =
+    if i > stop - 8 then zero_bytes b i stop
+    else Int64.equal (g64 b i) 0L && zero_words b (i + 8) stop
+
+  let zeros b first n = zero_words b first (first + n)
+
+  let rec nul_byte (b @ local) first i stop =
+    if i >= stop then -1
+    else if u8 b i = 0 then i + 1 - first
+    else nul_byte b first (i + 1) stop
+
+  let rec nul_word (b @ local) first i stop =
+    if i > stop - 8 || holds_zero (g64 b i) then nul_byte b first i stop
+    else nul_word b first (i + 8) stop
+
+  let nul_end b first n = nul_word b first first (first + n)
+
   let sub_string b o n =
     if o < 0 || n < 0 || o > Bytes.length b - n then
       invalid_arg "String.sub / Bytes.sub";
