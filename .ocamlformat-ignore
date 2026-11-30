@@ -6,6 +6,7 @@ lib/runtime/buf.ox.mli
 lib/runtime/prims.ox.ml
 lib/runtime/prims.ox.mli
 lib/runtime/carrier.ox.mli
+lib/runtime/uInt63.ox.mli
 lib/runtime/vec.neon.ml
 lib/runtime/vec.neon.mli
 lib/runtime/vec.sse.ml
