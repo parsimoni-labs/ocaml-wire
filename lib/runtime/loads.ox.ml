@@ -178,6 +178,63 @@ module Local = struct
   let[@inline always] check b o n =
     if o < 0 || o > Bytes.length b - n then out_of_bounds ()
 
+  (* The same writes at an [int64_u] offset, as the [_at] reads: the store
+     adds a constant distance itself. The paranoid profile narrows the offset
+     and checks the write as the [int] writes do. *)
+  external set16_at : bytes @ local -> int64_u -> int -> unit @@ portable
+    = "%caml_bytes_set16u_indexed_by_int64#"
+
+  external set32_at : bytes @ local -> int64_u -> int32 -> unit @@ portable
+    = "%caml_bytes_set32u_indexed_by_int64#"
+
+  external set64_at : bytes @ local -> int64_u -> int64 -> unit @@ portable
+    = "%caml_bytes_set64u_indexed_by_int64#"
+
+  let[@inline always] set_u16be_at b o v =
+    if Paranoid.enabled then set_u16be b (offset o) v
+    else set16_at b o (be16 v)
+
+  let[@inline always] set_u16le_at b o v =
+    if Paranoid.enabled then set_u16le b (offset o) v
+    else set16_at b o (le16 v)
+
+  let[@inline always] set_i32be_at b o v =
+    if Paranoid.enabled then set_i32be b (offset o) v
+    else set32_at b o (be32 (Int32_u.to_int32 v))
+
+  let[@inline always] set_i32le_at b o v =
+    if Paranoid.enabled then set_i32le b (offset o) v
+    else set32_at b o (le32 (Int32_u.to_int32 v))
+
+  let[@inline always] set_u32be_at b o v =
+    if Paranoid.enabled then set_u32be b (offset o) v
+    else set32_at b o (w32 true v)
+
+  let[@inline always] set_u32le_at b o v =
+    if Paranoid.enabled then set_u32le b (offset o) v
+    else set32_at b o (w32 false v)
+
+  let[@inline always] set_i64be_at b o v =
+    if Paranoid.enabled then set_i64be b (offset o) v
+    else
+      let w = Int64_u.to_int64 v in
+      if Sys.big_endian then set64_at b o w
+      else begin
+        set32_at b o (be32 (Int64.to_int32 (Int64.shift_right_logical w 32)));
+        set32_at b (Int64_u.add o #4L) (be32 (Int64.to_int32 w))
+      end
+
+  let[@inline always] set_i64le_at b o v =
+    if Paranoid.enabled then set_i64le b (offset o) v
+    else
+      let w = Int64_u.to_int64 v in
+      if Sys.big_endian then set64_at b o (swap64 w)
+      else begin
+        set32_at b o (Int64.to_int32 w);
+        set32_at b (Int64_u.add o #4L)
+          (Int64.to_int32 (Int64.shift_right_logical w 32))
+      end
+
   let[@inline always] get_uint8 b o =
     check b o 1;
     Char.code (get8 b o)

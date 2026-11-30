@@ -61,6 +61,18 @@ module Local : sig
   val[@zero_alloc] set_i64be : bytes @ local -> int -> int64_u -> unit @@ portable
   val[@zero_alloc] set_i64le : bytes @ local -> int -> int64_u -> unit @@ portable
 
+  val[@zero_alloc] set_u16be_at : bytes @ local -> int64_u -> int -> unit @@ portable
+  (** [set_u16be_at] and the [_at] writes below write at an [int64_u] offset,
+      as the [_at] reads read. *)
+
+  val[@zero_alloc] set_u16le_at : bytes @ local -> int64_u -> int -> unit @@ portable
+  val[@zero_alloc] set_i32be_at : bytes @ local -> int64_u -> int32_u -> unit @@ portable
+  val[@zero_alloc] set_i32le_at : bytes @ local -> int64_u -> int32_u -> unit @@ portable
+  val[@zero_alloc] set_u32be_at : bytes @ local -> int64_u -> int64_u -> unit @@ portable
+  val[@zero_alloc] set_u32le_at : bytes @ local -> int64_u -> int64_u -> unit @@ portable
+  val[@zero_alloc] set_i64be_at : bytes @ local -> int64_u -> int64_u -> unit @@ portable
+  val[@zero_alloc] set_i64le_at : bytes @ local -> int64_u -> int64_u -> unit @@ portable
+
   val[@zero_alloc] get_uint8 : bytes @ local -> int -> int @@ portable
   (** [get_uint8] and the [get_] reads below check their bounds, as [Bytes]'
       do. *)

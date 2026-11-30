@@ -357,8 +357,16 @@ the TM frame and the CLCW of bench/apps are such records. The OxCaml
 routing loop goes from 50 instructions on the path of an accepted packet to
 44 (`objdump -d` of `Loops.routing`), and counts, by `sh bench/count.sh`
 as above, median of five runs, 44.1 instructions per packet against 49.9
-where it reads and 82.2 against 92.1 where it also writes each header. A
-record with a check keeps `check'` and `refused`.
+where it reads and 82.2 against 92.1 where it also writes each header. On
+OCaml 5.4.1 the same rows count 79.0 against 85.1 and 132.8 against 134.2.
+A record with a check keeps `check'` and `refused`.
+
+On OxCaml `write` stores each word of more than one byte at an `int64_u`
+distance from the offset it untags once (`set_u32be_at`,
+`Int64_u.add o #4L`), as the accessors load, so the second store of a record
+is the first one's address and a constant, where an `int` offset is added,
+then untagged, for each store (oxcaml/oxcaml#8171): 79.7 instructions per
+packet against 82.2 on the routing loop that writes.
 
 Each named integer field is an accessor named after
 it, each optional field that holds no record a presence `<name>_present`,

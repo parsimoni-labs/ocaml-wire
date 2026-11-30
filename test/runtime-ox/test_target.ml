@@ -87,10 +87,86 @@ let bad_indices () =
       done)
     readers
 
+(* The stores of the generated code at an [int64_u] position, each against
+   [Bytes]' own on a copy: the same bytes written, none beside them. *)
+let writers =
+  let v = 0x0123456789abcdefL in
+  [
+    ( 2,
+      (fun b o -> L.set_u16be_at b o 0xabcd),
+      fun b o -> Bytes.set_uint16_be b o 0xabcd );
+    ( 2,
+      (fun b o -> L.set_u16le_at b o 0xabcd),
+      fun b o -> Bytes.set_uint16_le b o 0xabcd );
+    ( 4,
+      (fun b o -> L.set_i32be_at b o (I32.of_int32 0x89abcdefl)),
+      fun b o -> Bytes.set_int32_be b o 0x89abcdefl );
+    ( 4,
+      (fun b o -> L.set_i32le_at b o (I32.of_int32 0x89abcdefl)),
+      fun b o -> Bytes.set_int32_le b o 0x89abcdefl );
+    ( 4,
+      (fun b o -> L.set_u32be_at b o (U.of_int64 v)),
+      fun b o -> Bytes.set_int32_be b o (Int64.to_int32 v) );
+    ( 4,
+      (fun b o -> L.set_u32le_at b o (U.of_int64 v)),
+      fun b o -> Bytes.set_int32_le b o (Int64.to_int32 v) );
+    ( 8,
+      (fun b o -> L.set_i64be_at b o (U.of_int64 v)),
+      fun b o -> Bytes.set_int64_be b o v );
+    ( 8,
+      (fun b o -> L.set_i64le_at b o (U.of_int64 v)),
+      fun b o -> Bytes.set_int64_le b o v );
+  ]
+
+let stores () =
+  List.iteri
+    (fun k (width, write, reference) ->
+      for len = width to 24 do
+        for off = 0 to len - width do
+          let b = Bytes.init len (fun i -> Char.chr (i * 73 land 255)) in
+          let expected = Bytes.copy b in
+          write b (U.of_int off);
+          reference expected off;
+          Alcotest.(check bytes)
+            (Fmt.str "writer %d, length %d, offset %d" k len off)
+            expected b
+        done
+      done)
+    writers
+
+let bad_stores () =
+  List.iteri
+    (fun k (width, write, _) ->
+      for len = 0 to 16 do
+        let b = Bytes.make len '\255' in
+        List.iter
+          (fun off ->
+            match write b (U.of_int64 off) with
+            | () ->
+                Alcotest.failf "writer %d accepted length=%d index=%Ld" k len
+                  off
+            | exception Invalid_argument _ -> ())
+          [
+            -1L;
+            Int64.min_int;
+            Int64.max_int;
+            0x4000000000000000L;
+            Int64.of_int (max 0 (len - width + 1));
+            Int64.of_int len;
+          ]
+      done)
+    writers
+
 let suite =
   ( "target",
-    [ Alcotest.test_case "word values and misaligned offsets" `Quick words ]
+    [
+      Alcotest.test_case "word values and misaligned offsets" `Quick words;
+      Alcotest.test_case "stores at misaligned offsets" `Quick stores;
+    ]
     @
     if Unchecked.checked then
-      [ Alcotest.test_case "full-width checked indices" `Quick bad_indices ]
+      [
+        Alcotest.test_case "full-width checked indices" `Quick bad_indices;
+        Alcotest.test_case "full-width checked stores" `Quick bad_stores;
+      ]
     else [] )

@@ -1034,6 +1034,11 @@ let test_oxcaml () =
       "let[@inline never] refused buf off =";
       "if c >= 0 then Ok { buf; off = c } else Error (refused buf off)";
     ];
+  (* A store of more than one byte takes its place as an [int64_u] distance
+     from the untagged offset, bound once. *)
+  List.iter
+    (fun s -> Alcotest.(check bool) s true (contains src s))
+    [ "let o = Int64_u.of_int off in"; "_at buf (Int64_u.add o #" ];
   (* A write checks what it wrote only where the record has checks. *)
   Alcotest.(check bool)
     "no validate_written without checks" false
@@ -1051,7 +1056,8 @@ let test_oxcaml () =
   let stock = ml Schemas.ipv4 in
   Alcotest.(check bool)
     "stock has no OxCaml syntax" false
-    (contains stock "exclave_" || contains stock "#{")
+    (contains stock "exclave_" || contains stock "#{"
+   || contains stock "_at buf")
 
 (* [~simd:true] gives a 4-byte record whose fields each sit in one byte an [X4]
    of NEON lanes, each field at its byte's bits of a little-endian lane, and

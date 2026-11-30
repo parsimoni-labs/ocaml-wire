@@ -526,6 +526,14 @@ let int_word ~n endian base ps =
   in
   Fmt.str "(%s)" (String.concat " lor " (List.map part ps))
 
+(* Where a store of more than one byte goes, and the suffix of the function
+   that takes it there. On OxCaml that is an [int64_u] distance from [o], the
+   untagged [off], which the store itself adds, where an [int] offset is
+   added, then untagged, for each store. *)
+let store_at ~ox ~src at =
+  if ox && src.unboxed then ("_at", Fmt.str "(Int64_u.add o #%dL)" at)
+  else ("", Fmt.str "(off + %d)" at)
+
 (* One store of the [n]-byte word the parts [ws] make. On OxCaml a 4-byte word
    of ints is built untagged in an [int64_u], where the untagging of each value
    folds into the shift that computed it, and stored from there with no [int32]
@@ -537,9 +545,10 @@ let merged ~ox ~src ppf ~m ~n p ws endian =
       (fun p -> match p.value with `Int _ | `Bits _ -> true | `I32 _ -> false)
       ws
   in
+  let sfx, pos = store_at ~ox ~src p.at in
   if ox && src.unboxed && n = 4 && all_int then
-    Fmt.pf ppf "    %s.set_u32%s buf (off + %d)@\n      %s;@\n" src.u
-      (endian_suffix endian) p.at
+    Fmt.pf ppf "    %s.set_u32%s%s buf %s@\n      %s;@\n" src.u
+      (endian_suffix endian) sfx pos
       (word ~split:true ~src ~m:(i64 src) ~n endian p.at ws)
   else
     let w =
@@ -547,8 +556,25 @@ let merged ~ox ~src ppf ~m ~n p ws endian =
         Fmt.str "(%s.of_int %s)" (i32 src) (int_word ~n endian p.at ws)
       else word ~src ~m ~n endian p.at ws
     in
-    Fmt.pf ppf "    %s.set_i%d%s buf (off + %d)@\n      %s;@\n" src.u (n * 8)
-      (endian_suffix endian) p.at w
+    Fmt.pf ppf "    %s.set_i%d%s%s buf %s@\n      %s;@\n" src.u (n * 8)
+      (endian_suffix endian) sfx pos w
+
+(* The store of one field that merges with no other. *)
+let single ~ox ~src ppf p =
+  let e = match p.endian with Some e -> endian_suffix e | None -> "be" in
+  let sfx, pos = store_at ~ox ~src p.at in
+  match (p.size, p.value) with
+  | 1, ((`Int _ | `Bits _) as v) ->
+      Fmt.pf ppf "    %s.set_u8 buf (off + %d) %s;@\n" src.u p.at (int_value v)
+  | 2, ((`Int _ | `Bits _) as v) ->
+      Fmt.pf ppf "    %s.set_u16%s%s buf %s %s;@\n" src.u e sfx pos
+        (int_value v)
+  | _, (`Int _ | `Bits _) when ox && src.unboxed ->
+      merged ~ox ~src ppf ~m:(i64 src) ~n:4 p [ p ] p.endian
+  | _, ((`Int _ | `Bits _) as v) ->
+      Fmt.pf ppf "    %s.set_i32%s%s buf %s (%s.of_int %s);@\n" src.u e sfx pos
+        (i32 src) (int_value v)
+  | _, `I32 v -> Fmt.pf ppf "    %s.set_i32%s%s buf %s %s;@\n" src.u e sfx pos v
 
 (* The store of the number [f], from its plain value: one store of a word or
    of a 32-bit float's bits, and for a [uint] the stores of 4, 2 and 1 bytes
@@ -580,26 +606,13 @@ let num_store ~src ppf f (kind : Layout.num) ~bytes endian =
         (uint_chunks ~bytes ~endian)
 
 (* Adjacent stores merge into one of 8 bytes, or of 4, so a record takes a few
-   wide stores instead of one per field. *)
+   wide stores instead of one per field. On OxCaml the stores of more than
+   one byte share [o], the untagged offset, bound when one reads it. *)
 let stores ?(ox = false) ~src ppf fields =
-  let e = function Some e -> endian_suffix e | None -> "be" in
-  let one p =
-    match (p.size, p.value) with
-    | 1, ((`Int _ | `Bits _) as v) ->
-        Fmt.pf ppf "    %s.set_u8 buf (off + %d) %s;@\n" src.u p.at
-          (int_value v)
-    | 2, ((`Int _ | `Bits _) as v) ->
-        Fmt.pf ppf "    %s.set_u16%s buf (off + %d) %s;@\n" src.u (e p.endian)
-          p.at (int_value v)
-    | _, (`Int _ | `Bits _) when ox && src.unboxed ->
-        merged ~ox ~src ppf ~m:(i64 src) ~n:4 p [ p ] p.endian
-    | _, ((`Int _ | `Bits _) as v) ->
-        Fmt.pf ppf "    %s.set_i32%s buf (off + %d) (%s.of_int %s);@\n" src.u
-          (e p.endian) p.at (i32 src) (int_value v)
-    | _, `I32 v ->
-        Fmt.pf ppf "    %s.set_i32%s buf (off + %d) %s;@\n" src.u (e p.endian)
-          p.at v
-  in
+  let out = ppf in
+  let text = Buffer.create 1024 in
+  let ppf = Format.formatter_of_buffer text in
+  let one = single ~ox ~src ppf in
   let rec go = function
     | [] -> ()
     | p :: rest as ps -> (
@@ -625,7 +638,12 @@ let stores ?(ox = false) ~src ppf fields =
             src.checked f.id f.offset n
       | Num { kind; bytes; endian } -> num_store ~src ppf f kind ~bytes endian
       | _ -> ())
-    fields
+    fields;
+  Format.pp_print_flush ppf ();
+  let text = Buffer.contents text in
+  if List.exists (Lines.reads "o") (String.split_on_char '\n' text) then
+    Fmt.pf out "    let o = Int64_u.of_int off in@\n";
+  Fmt.pf out "%s" text
 
 (* The checks and stores of a write, on the int values of [fields]; a field
    [in_range] says holds a value in range skips its range check. *)
