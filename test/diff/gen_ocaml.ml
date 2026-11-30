@@ -305,7 +305,9 @@ let fold_leaves target c selected =
     | Some paths ->
         List.filter (fun (l : Fold_paths.leaf) -> List.mem l.path paths) all
   in
-  Fold_paths.accepted (fun fold -> Wire_ocaml.v ~target ~fold c) wanted
+  Fold_paths.accepted
+    (fun paths -> Wire_ocaml.(v ~target ~folds:[ fold_paths paths ] c))
+    wanted
 
 (* The scanner modules over [c], each a suffix of its value's name, whether
    its backends read [c] and the expression of its backends: each module
@@ -317,9 +319,11 @@ let scanners ~codec c modules =
     (fun (m, t, selected) ->
       let ls = fold_leaves t c selected in
       let g =
-        Wire_ocaml.v ~target:t
-          ~fold:(List.map (fun (l : Fold_paths.leaf) -> l.path) ls)
-          c
+        Wire_ocaml.(
+          v ~target:t
+            ~folds:
+              [ fold_paths (List.map (fun (l : Fold_paths.leaf) -> l.path) ls) ]
+            c)
       in
       let pp ppf () =
         Fmt.pf ppf

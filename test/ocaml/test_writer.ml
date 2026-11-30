@@ -159,7 +159,9 @@ let test_accessors () =
 (* The module of [c] for the OCaml target, with no fold ([ml]) or with a
    fold of the fields [fold] ([scanner]). *)
 let ml c = Wire_ocaml.(to_ml (v ~target:`OCaml c))
-let scanner ~fold c = Wire_ocaml.(to_ml (v ~target:`OCaml ~fold c))
+
+let scanner ~fold:paths c =
+  Wire_ocaml.(to_ml (v ~target:`OCaml ~folds:[ fold_paths paths ] c))
 
 let pair n1 n2 =
   Codec.v "Pair"
@@ -180,9 +182,18 @@ let test_escaped () =
   Alcotest.(check bool)
     "is_ok_" true
     (contains src "let[@inline always] is_ok_ ");
-  match scanner ~fold:[ "is_ok" ] (pair "is_ok" "b") with
+  (match scanner ~fold:[ "is_ok" ] (pair "is_ok" "b") with
   | _ -> Alcotest.fail "a fold of the field is_ok named as such"
-  | exception Invalid_argument _ -> ()
+  | exception Invalid_argument _ -> ());
+  (* A fold of the field itself labels it by its accessor. *)
+  let size_f = Codec.(Field.v "size" uint8 $ fst) in
+  let c =
+    Codec.v "Pair" (fun a b -> (a, b)) Codec.[ size_f; Field.v "b" uint8 $ snd ]
+  in
+  let intf = Wire_ocaml.(to_mli (v ~folds:[ fold Codec.[ size_f ] ] c)) in
+  Alcotest.(check bool)
+    "the field size is ~size_" true
+    (contains intf "f:('acc -> size_:Wire_runtime.UInt8.t -> 'acc)")
 
 (* A record with views has no getters, so a field named as a getter's helper
    defines nothing twice. *)

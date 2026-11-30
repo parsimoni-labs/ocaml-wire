@@ -13,15 +13,18 @@ let write file s =
 let stacked target =
   let m =
     Wire_ocaml.v ~target
-      ~fold:
+      ~folds:
         [
-          "kind";
-          "flags";
-          "inner.version";
-          "inner.ihl";
-          "inner.length";
-          "inner.ttl";
-          "inner.proto";
+          Wire_ocaml.fold_paths
+            [
+              "kind";
+              "flags";
+              "inner.version";
+              "inner.ihl";
+              "inner.length";
+              "inner.ttl";
+              "inner.proto";
+            ];
         ]
       Schemas.stacked
   in

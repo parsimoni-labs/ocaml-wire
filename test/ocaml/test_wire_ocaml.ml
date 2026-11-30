@@ -48,11 +48,12 @@ let paths c =
 
 let scanner ?(target = `OCaml) ?fields c =
   let fold = match fields with Some f -> f | None -> paths c in
-  Wire_ocaml.(to_ml (v ~target ~fold c))
+  Wire_ocaml.to_ml
+    (Wire_ocaml.v ~target ~folds:[ Wire_ocaml.fold_paths fold ] c)
 
 let decided ?target ?fields c =
   let fold = match fields with Some f -> f | None -> paths c in
-  Wire_ocaml.Plan.decisions ?target ~fold c
+  Wire_ocaml.Plan.decisions ?target ~folds:[ Wire_ocaml.fold_paths fold ] c
 
 let rand = Random.State.make [| 7 |]
 let byte () = Char.chr (Random.State.int rand 256)
@@ -1352,7 +1353,7 @@ let test_scanner_refusals () =
     | exception Invalid_argument msg ->
         Alcotest.(check bool) (what ^ ": " ^ msg) true (contains msg needle)
   in
-  let fold c paths () = Wire_ocaml.(v ~fold:paths c) in
+  let fold c paths () = Wire_ocaml.(v ~folds:[ fold_paths paths ] c) in
   refused_path "an unknown field" (fold (pair "a" "b") [ "c" ]) "\"c\"";
   refused_path "through a byte" (fold (pair "a" "b") [ "a.b" ]) "\"a.b\"";
   refused_path "an empty path" (fold (pair "a" "b") [ "" ]) "\"\"";
@@ -1363,6 +1364,53 @@ let test_scanner_refusals () =
     (fold Packet_stack.capture [ "ipv4.tcp" ])
     "\"ipv4.tcp\"";
   refused_path "two paths of one label" (fold (pair "a" "b") [ "a"; "a" ]) "~a";
+  (* A fold's fields are those [Codec.View.fold] takes: one of another
+     codec, of bytes or holding a record is refused when the module is
+     declared, naming the field, and so are two that give one label. *)
+  let a = Field.v "a" uint8 and b = Field.v "b" uint8 in
+  let a_f = Codec.(a $ fst) and b_f = Codec.(b $ snd) in
+  let ab = Codec.v "Pair" (fun a b -> (a, b)) Codec.[ a_f; b_f ] in
+  let typed c fields () = Wire_ocaml.(v ~folds:[ fold fields ] c) in
+  refused_path "a field of another codec"
+    (typed (pair "a" "b") Codec.[ a_f ])
+    "does not belong";
+  refused_path "two fields of one label" (typed ab Codec.[ a_f; a_f ]) "~a";
+  let bytes_f = Codec.(Field.v "raw" (byte_array ~size:(int 2)) $ snd) in
+  let with_bytes =
+    Codec.v "Raw" (fun a r -> (a, r)) Codec.[ Codec.(a $ fst); bytes_f ]
+  in
+  refused_path "a field of bytes" (typed with_bytes Codec.[ bytes_f ]) "\"raw\"";
+  refused_path "a field holding a record"
+    (typed Packet_stack.capture Codec.[ Packet_stack.capture_ipv4 ])
+    "\"ipv4\"";
+  (* Each fold has a name of its own, a value name the module does not
+     define. *)
+  let named folds () = Wire_ocaml.(v ~folds ab) in
+  let f = Codec.[ a_f ] in
+  refused_path "two folds of one name"
+    Wire_ocaml.(named [ fold f; fold f ])
+    "\"fold\"";
+  refused_path "a fold named as a value of the module"
+    Wire_ocaml.(named [ fold ~name:"check" f ])
+    "\"check\"";
+  refused_path "a fold named as a keyword"
+    Wire_ocaml.(named [ fold ~name:"method" f ])
+    "\"method\"";
+  refused_path "a fold named as no value"
+    Wire_ocaml.(named [ fold ~name:"Fold" f ])
+    "\"Fold\"";
+  refused_path "a fold named as the walk of another"
+    Wire_ocaml.(named [ fold ~name:"count" f; fold ~name:"count_step" f ])
+    "count_step";
+  let src = Wire_ocaml.(to_ml (v ~folds:[ fold f; fold ~name:"count" f ] ab)) in
+  List.iter
+    (fun (what, needle) ->
+      Alcotest.(check bool) what true (contains src needle))
+    [
+      ("the fold", "let[@inline] fold (type a) ");
+      ("the fold count", "let[@inline] count (type a) ");
+      ("the walk of count", "count_step");
+    ];
   Alcotest.(check bool)
     "a fold of no field" true
     (contains (scanner ~fields:[] (pair "a" "b")) "let[@inline] fold ");
@@ -1415,7 +1463,9 @@ let test_scanner_outputs () =
     (Wire_ocaml.outputs outer);
   (* A field under a layer is an option, whether the layer is optional or
      not, as [Codec.( / )] types it. *)
-  let intf = Wire_ocaml.(to_mli (v ~fold:[ "tag"; "x.a"; "y.b" ] outer)) in
+  let intf =
+    Wire_ocaml.(to_mli (v ~folds:[ fold_paths [ "tag"; "x.a"; "y.b" ] ] outer))
+  in
   Alcotest.(check bool)
     "f takes the fields labelled by their paths" true
     (contains intf

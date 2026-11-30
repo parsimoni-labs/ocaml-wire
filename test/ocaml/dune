@@ -6,7 +6,7 @@
 (executable
  (name gen)
  (modules gen)
- (libraries schemas net wire.ocaml fmt))
+ (libraries schemas net wire wire.ocaml fmt))
 
 ; One rule per module under test, as Wire_ocaml.main reads its command line.
 

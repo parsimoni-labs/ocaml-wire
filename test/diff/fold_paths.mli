@@ -2,7 +2,7 @@
     differential fuzzer's backends. *)
 
 type leaf = {
-  path : string;  (** Its path, as [Wire_ocaml.v ~fold] names it. *)
+  path : string;  (** Its path, as [Wire_ocaml.fold_paths] names it. *)
   label : string;  (** The label the OCaml fold's [f] takes it with. *)
   output : string;  (** The output the references name it by. *)
   carrier : string option;

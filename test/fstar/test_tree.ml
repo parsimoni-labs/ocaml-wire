@@ -833,7 +833,8 @@ let texts c =
       let walks target ox =
         let file name = List.assoc_opt ("M." ^ ox ^ name ^ ".fst") files in
         {
-          ocaml = Wire_ocaml.(to_ml (v ~target ~fold:(paths c) c));
+          ocaml =
+            Wire_ocaml.(to_ml (v ~target ~folds:[ fold_paths (paths c) ] c));
           step = Option.get (file "Step");
           frames = Option.get (file "Frames");
           index = file "Index";
