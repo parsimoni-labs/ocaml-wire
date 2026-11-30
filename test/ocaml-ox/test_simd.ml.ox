@@ -12,17 +12,19 @@ let widths = [| 4; 4; 8; 3; 5; 6; 2 |]
 
 (* The fields of the record at [off] in [b], through its view: a record of
    [G] has no check, so one that fits passes. *)
-let per_record b off =
-  let v = G.get (G.check b (Buf.length b) ~off) in
-  [
-    G.a b v;
-    G.b b v;
-    Wire_runtime.UInt8.to_int (G.c b v);
-    G.d b v;
-    G.e b v;
-    G.f b v;
-    G.g b v;
-  ]
+let per_record buf off =
+  match G.check buf ~off with
+  | Ok v ->
+      [
+        G.a v;
+        G.b v;
+        Wire_runtime.UInt8.to_int (G.c v);
+        G.d v;
+        G.e v;
+        G.f v;
+        G.g v;
+      ]
+  | Error _ -> []
 
 let lanes w k =
   [
@@ -48,7 +50,7 @@ let test_read () =
     in
     let want =
       if off >= 0 && off + 16 <= len then
-        Some (List.init 4 (fun k -> per_record b (off + (4 * k))))
+        Some (List.init 4 (fun k -> per_record buf (off + (4 * k))))
       else None
     in
     Alcotest.(check (option (list (list int))))

@@ -3,7 +3,6 @@
    agreeing with the others and with the codec; the names they take. *)
 
 open Wire
-module Buf = Wire_runtime.Buf
 
 let contains s sub =
   let n = String.length sub in
@@ -58,34 +57,38 @@ let test_fixed () =
       | Ok [ outputs ] -> outputs
       | _ -> Alcotest.fail "fold: one answer for one record"
     in
-    match Buf.v buf with
-    | Buf.Any b ->
-        let c = G_checked.check b (Buf.length b) ~off in
-        Alcotest.(check bool) "check" valid (G_checked.is_ok c);
-        Alcotest.(check bool) "fold" valid (Option.is_some folded);
-        if valid then begin
-          let v = G_checked.get c in
-          let read =
-            [
-              G_checked.version b v;
-              G_checked.ihl b v;
-              UInt16.to_int (G_checked.length b v);
-              UInt8.to_int (G_checked.ttl b v);
-              UInt8.to_int (G_checked.proto b v);
-            ]
-          and get =
-            let r = ok (G_checked.decode buf ~off) in
-            [
-              r.version;
-              r.ihl;
-              UInt16.to_int r.length;
-              UInt8.to_int r.ttl;
-              UInt8.to_int r.proto;
-            ]
-          in
-          Alcotest.(check (list int)) "accessors" get read;
-          Alcotest.(check (option (list int))) "fold" (Some get) folded
-        end
+    Alcotest.(check bool) "fold" valid (Option.is_some folded);
+    match G_checked.check buf ~off with
+    | Error e ->
+        Alcotest.(check bool) "check" valid false;
+        Alcotest.(check (option int))
+          "where the codec's error is"
+          (match Codec.validate Schemas.checked buf ~off with
+          | Ok () -> None
+          | Error e -> Some e.at)
+          (Some e.at)
+    | Ok v ->
+        Alcotest.(check bool) "check" valid true;
+        let read =
+          [
+            G_checked.version v;
+            G_checked.ihl v;
+            UInt16.to_int (G_checked.length v);
+            UInt8.to_int (G_checked.ttl v);
+            UInt8.to_int (G_checked.proto v);
+          ]
+        and get =
+          let r = ok (G_checked.decode buf ~off) in
+          [
+            r.version;
+            r.ihl;
+            UInt16.to_int r.length;
+            UInt8.to_int r.ttl;
+            UInt8.to_int r.proto;
+          ]
+        in
+        Alcotest.(check (list int)) "accessors" get read;
+        Alcotest.(check (option (list int))) "fold" (Some get) folded
   done
 
 let outcome f =
@@ -130,31 +133,35 @@ let test_accessors () =
     ~get:(fun (_, _, _, _, frag, _, _, _, src, dst) ->
       [ u16 frag; i32 src; u32 dst ])
     ~read:(fun buf ->
-      ok (G_ipv4.validate buf ~off:0);
-      let (Buf.Any b) = Buf.v buf in
-      let v = G_ipv4.get (G_ipv4.check b (Buf.length b) ~off:0) in
-      [ u16 (G_ipv4.frag b v); i32 (G_ipv4.src b v); u32 (G_ipv4.dst b v) ]);
+      match G_ipv4.check buf ~off:0 with
+      | Ok v -> [ u16 (G_ipv4.frag v); i32 (G_ipv4.src v); u32 (G_ipv4.dst v) ]
+      | Error _ ->
+          ok (G_ipv4.validate buf ~off:0);
+          []);
   viewed ~fix:fix_checked Schemas.checked
     ~get:(fun (_, _, _, _, proto) -> [ string_of_int (UInt8.to_int proto) ])
     ~read:(fun buf ->
-      ok (G_checked.validate buf ~off:0);
-      let (Buf.Any b) = Buf.v buf in
-      let v = G_checked.get (G_checked.check b (Buf.length b) ~off:0) in
-      [ string_of_int (UInt8.to_int (G_checked.proto b v)) ]);
+      match G_checked.check buf ~off:0 with
+      | Ok v -> [ string_of_int (UInt8.to_int (G_checked.proto v)) ]
+      | Error _ ->
+          ok (G_checked.validate buf ~off:0);
+          []);
   viewed Schemas.mixed
     ~get:(fun (_, _, _, _, _, f, _, h) -> [ i32 f; string_of_int h ])
     ~read:(fun buf ->
-      ok (G_mixed.validate buf ~off:0);
-      let (Buf.Any b) = Buf.v buf in
-      let v = G_mixed.get (G_mixed.check b (Buf.length b) ~off:0) in
-      [ i32 (G_mixed.f b v); string_of_int (G_mixed.h b v) ]);
+      match G_mixed.check buf ~off:0 with
+      | Ok v -> [ i32 (G_mixed.f v); string_of_int (G_mixed.h v) ]
+      | Error _ ->
+          ok (G_mixed.validate buf ~off:0);
+          []);
   viewed Schemas.eth
     ~get:(fun (_, src, _) -> [ src ])
     ~read:(fun buf ->
-      ok (G_eth.validate buf ~off:0);
-      let (Buf.Any b) = Buf.v buf in
-      let v = G_eth.get (G_eth.check b (Buf.length b) ~off:0) in
-      [ G_eth.src b v ])
+      match G_eth.check buf ~off:0 with
+      | Ok v -> [ G_eth.src v ]
+      | Error _ ->
+          ok (G_eth.validate buf ~off:0);
+          [])
 
 (* The module of [c] for the OCaml target, with no fold ([ml]) or with a
    fold of the fields [fold] ([scanner]). *)
@@ -178,12 +185,12 @@ let test_escaped () =
         name true
         (contains src ("let[@inline always] " ^ name ^ " ")))
     [ "size_"; "size__" ];
-  let src = scanner ~fold:[ "is_ok_"; "b" ] (pair "is_ok" "b") in
+  let src = scanner ~fold:[ "check_"; "b" ] (pair "check" "b") in
   Alcotest.(check bool)
-    "is_ok_" true
-    (contains src "let[@inline always] is_ok_ ");
-  (match scanner ~fold:[ "is_ok" ] (pair "is_ok" "b") with
-  | _ -> Alcotest.fail "a fold of the field is_ok named as such"
+    "check_" true
+    (contains src "let[@inline always] check_ ");
+  (match scanner ~fold:[ "check" ] (pair "check" "b") with
+  | _ -> Alcotest.fail "a fold of the field check named as such"
   | exception Invalid_argument _ -> ());
   (* A fold of the field itself labels it by its accessor. *)
   let size_f = Codec.(Field.v "size" uint8 $ fst) in
@@ -199,18 +206,18 @@ let test_escaped () =
    defines nothing twice. *)
 let test_record_clash () =
   let src = ml (pair "cast" "b") in
-  Alcotest.(check bool) "views" true (contains src "let[@inline always] check ");
+  Alcotest.(check bool)
+    "views" true
+    (contains src "let[@inline] check (buf : bytes)");
   Alcotest.(check bool) "no getters" false (contains src "module Get")
 
-(* The fields of the record [v] in [b], read with no check of its
-   constraints. *)
-let fields b v =
+(* The fields of the record [v] that a setter writes. *)
+let fields v =
   [
-    G_checked.version b v;
-    G_checked.ihl b v;
-    UInt16.to_int (G_checked.length b v);
-    UInt8.to_int (G_checked.ttl b v);
-    UInt8.to_int (G_checked.proto b v);
+    UInt16.to_int (G_mixed.a v);
+    UInt32.to_int (G_mixed.e v);
+    G_mixed.g v;
+    G_mixed.h v;
   ]
 
 (* A setter writes its field in place and leaves the bytes of every other
@@ -218,39 +225,82 @@ let fields b v =
    bytes untouched. *)
 let test_setters () =
   for _ = 1 to 2000 do
-    let buf, off = input () in
-    match Buf.v buf with
-    | Buf.Any b ->
-        let c = G_checked.check b (Buf.length b) ~off in
-        if G_checked.is_ok c then begin
-          let v = G_checked.get c in
-          let before = fields b v in
-          let i = Random.State.int rand 5 in
-          let x = Random.State.int rand (if i < 2 then 16 else 256) in
-          (match i with
-          | 0 -> G_checked.set_version b v x
-          | 1 -> G_checked.set_ihl b v x
-          | 2 -> G_checked.set_length b v (UInt16.v (x * 251))
-          | 3 -> G_checked.set_ttl b v (UInt8.v x)
-          | _ -> G_checked.set_proto b v (UInt8.v x));
-          let want =
-            List.mapi
-              (fun j y -> if j = i then if i = 2 then x * 251 else x else y)
-              before
-          in
-          Alcotest.(check (list int)) "set" want (fields b v);
-          let copy = Bytes.copy buf in
-          (match G_checked.set_ihl b v 16 with
-          | () -> Alcotest.fail "set_ihl 16"
-          | exception Invalid_argument _ -> ());
-          Alcotest.(check bytes) "refused" copy buf
-        end
+    let buf = Bytes.init (Codec.min_size Schemas.mixed) (fun _ -> byte ()) in
+    match G_mixed.check buf ~off:0 with
+    | Error e -> Alcotest.failf "refused at %d" e.at
+    | Ok v ->
+        let before = fields v in
+        let i = Random.State.int rand 4 in
+        let x = Random.State.int rand (if i = 2 then 32 else 2048) in
+        (match i with
+        | 0 -> G_mixed.set_a v (UInt16.v (x * 31))
+        | 1 -> G_mixed.set_e v (UInt32.of_int (x * 1_000_003))
+        | 2 -> G_mixed.set_g v x
+        | _ -> G_mixed.set_h v x);
+        let want =
+          List.mapi
+            (fun j y ->
+              if j <> i then y
+              else if i = 0 then x * 31
+              else if i = 1 then x * 1_000_003
+              else x)
+            before
+        in
+        Alcotest.(check (list int)) "set" want (fields v);
+        let copy = Bytes.copy buf in
+        (match G_mixed.set_g v 32 with
+        | () -> Alcotest.fail "set_g 32"
+        | exception Invalid_argument _ -> ());
+        Alcotest.(check bytes) "refused" copy buf
   done
+
+(* A field that a constraint, an enum, a size, a presence or a where clause
+   reads has no setter: a store could make the record fail its check, which
+   [encode] keeps. *)
+let test_no_setter () =
+  let setters c =
+    let intf = Wire_ocaml.(to_mli (v ~target:`OCaml c)) in
+    List.filter_map
+      (fun l ->
+        let l = String.trim l in
+        if String.starts_with ~prefix:"val set_" l then
+          Some
+            (List.hd
+               (String.split_on_char ' ' (String.sub l 4 (String.length l - 4))))
+        else None)
+      (String.split_on_char '\n' intf)
+  in
+  Alcotest.(check (list string)) "checked" [] (setters Schemas.checked);
+  Alcotest.(check (list string))
+    "packet stack"
+    [
+      "set_src_port";
+      "set_dst_port";
+      "set_seq";
+      "set_ack";
+      "set_reserved";
+      "set_flags";
+      "set_window";
+      "set_checksum";
+      "set_urgent";
+      "set_src_port";
+      "set_dst_port";
+      "set_checksum";
+      "set_dscp";
+      "set_ecn";
+      "set_identification";
+      "set_ttl";
+      "set_checksum";
+      "set_src";
+      "set_dst";
+    ]
+    (setters Packet_stack.codec)
 
 let suite =
   ( "writer",
     [
       Alcotest.test_case "setters" `Quick test_setters;
+      Alcotest.test_case "no setter of a checked field" `Quick test_no_setter;
       Alcotest.test_case "a fixed record's views and folds" `Quick test_fixed;
       Alcotest.test_case "accessors" `Quick test_accessors;
       Alcotest.test_case "accessors named apart" `Quick test_escaped;

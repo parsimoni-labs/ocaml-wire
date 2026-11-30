@@ -19,13 +19,10 @@ let checked () =
   parse_error "checked: where" ~at:0
     (Constraint_failed { which = Where; value = None })
     (S_checked.validate (bytes_of [ 0x45; 0; 3; 64; 6 ]) ~off:0);
-  let buf = bytes_of [ 0x45; 0; 20; 64; 17 ] in
-  match Wire_runtime.Buf.v buf with
-  | Wire_runtime.Buf.Any b ->
-      let c = S_checked.check b (Wire_runtime.Buf.length b) ~off:0 in
-      let v = S_checked.get c in
-      check "checked: valid read"
-        ((S_checked.proto b v :> int) = 17 && S_checked.ihl b v = 5)
+  check "checked: valid read"
+    (match S_checked.check (bytes_of [ 0x45; 0; 20; 64; 17 ]) ~off:0 with
+    | Ok v -> (S_checked.proto v :> int) = 17 && S_checked.ihl v = 5
+    | Error _ -> false)
 
 let eth () =
   round_trip "eth" ~size:S_eth.min_size

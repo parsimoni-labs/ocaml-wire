@@ -5,8 +5,8 @@ open Wire
 open Rust_src
 
 (* The module of a plain header has the members of the OCaml module: its
-   fewest bytes, its check and view, an accessor and a setter per
-   field, its record, its values and the error of the codec, a field's
+   fewest bytes, its check and view, an accessor per field and a setter per
+   field no check reads, its record, its values and the error of the codec, a field's
    original name in its path. *)
 let test_shape () =
   let src = folded Schemas.checked in
@@ -16,7 +16,14 @@ let test_shape () =
   has "pub fn is_ok(&self) -> bool {";
   has "pub fn get(self) -> View<'a> {";
   has "pub fn ttl(&self) -> u8 {";
-  has "pub fn set_ttl(buf: &mut [u8], at: usize, x: u8) -> Result<(), Error>";
+  (* A field a check reads has no setter: [encode] writes it. *)
+  Alcotest.(check bool)
+    "no setter of a checked field" false
+    (contains src "pub fn set_ttl");
+  Alcotest.(check bool)
+    "a setter of a field no check reads" true
+    (contains (rs Schemas.ipv4)
+       "pub fn set_ttl(buf: &mut [u8], at: usize, x: u8) -> Result<(), Error>");
   has "pub struct Record {";
   has "    pub version: u8,";
   has "pub fn validate(buf: &[u8], off: usize) -> Result<(), Error>";
