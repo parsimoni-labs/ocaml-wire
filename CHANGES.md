@@ -4,7 +4,7 @@
 
 - `Wire.Codec.get`, `set`, `bitfield`, `load_word`, `extract`, `slice_offset`,
   `slice_length`, `field_ref` and `Wire.Staged` are removed: read and write a
-  field in place with `Codec.View`, and use `Field.ref f` for `field_ref f`
+  field in place with `Wire.View`, and use `Field.ref f` for `field_ref f`
   (#465, #525, #566, #569, #570, #585, @samoht)
 
 - `Wire.of_string`, `of_bytes`, `of_reader`, `to_string`, `to_bytes`,
@@ -12,13 +12,28 @@
   removed: decode a lone type as a codec of one field, and match on the result
   of `Codec.decode` (#566, #585, @samoht)
 
-- The offset of `Codec.decode`, `validate`, `encode` and `size_at` is labelled:
+- The offset of `Codec.decode`, `encode` and `size_at` is labelled:
   `Codec.decode c buf ~off` (#566, #585, @samoht)
 
 - The decode error is `Wire.Error.t`, with its constructors, `pp`, `pp_kind`,
   `equal` and `compare` in `Wire.Error`: write `Wire.Error.pp` for
-  `pp_parse_error`, and a record for `parse_error` and `eof`. `Codec.validate`
-  answers a `result`, as `decode` does, where it raised (#492, #566, @samoht)
+  `pp_parse_error`, and a record for `parse_error` and `eof` (#492, #566,
+  @samoht)
+
+- `Codec.validate` is removed: `View.check c buf ~off` answers the same error
+  for the same bytes, or the view of the record, and never raises on the
+  buffer, the offset or the window (#626, @samoht)
+
+- A constraint is the `~where` of the field it constrains, a function of that
+  field: write `Field.v n ~where:(fun f -> Expr.(Field.ref f <= int 9)) t` for
+  `~self_constraint`, `Field.int64 f` for `~self_int64`, and
+  `~where:(fun _ -> e)` for `~constraint_:e`. `Field.constraint_` is
+  `Field.where`. The type combinator `where e t` and `Codec.v ~where:e` are
+  removed: put `e` on the last field it reads, or on the first field for a
+  predicate over parameters alone, which is then checked as that field is read
+  and fails as that field's `Constraint_failed`. `Field.optional`,
+  `Field.repeat` and `Field.repeat_seq` take no constraint, which `Codec.v`
+  refused (#626, @samoht)
 
 - `Wire.Error.kind` gains `Encoding_rule`, the error of DER and CBOR bytes that
   break a rule of their encoding, naming the rule, as `"length not minimal"`;
@@ -33,7 +48,7 @@
 - The size field of a `Wire_diff.t` is `min_size` (was `wire_size`), the
   `Wire.Codec.min_size` of its codec (#615, @samoht)
 
-- `Wire.Codec` gains `View`, `layer`, `opt_layer`, `( / )`, `( // )`,
+- `Wire.Codec` gains `layer`, `opt_layer`, `( / )`, `( // )`,
   `fixed_size`, `size`, `name` and `pp_value` (was `Wire.pp_value`), which
   shadow local names under `open Wire.Codec` or in `Codec.(...)`: rename or
   qualify them (#435, #496, #525, #570, #585, @samoht)
@@ -47,7 +62,7 @@
   is the value that embeds a codec as a field type (#570, @samoht)
 
 - The stubs `Wire_stubs` generates answer `(record, Wire.Error.t) result`, with
-  the error `Codec.validate` answers, where a refused record, a buffer that cuts
+  the error `View.check` answers, where a refused record, a buffer that cuts
   it or an offset past the buffer raised. `<name>_parse` and `<name>_parse_k`
   are `parse` and `parse_k` of `Stubs.Name.Make (C)`, applied to the codec
   (#570, @samoht)
@@ -72,8 +87,8 @@
   build a value, so count or log after `decode` returns `Ok` (#496, @samoht)
 
 - `Wire.Codec.v` no longer compiles the codec, so some mistakes in a description
-  raise `Invalid_argument` at the first `decode`, `encode` or `validate`, not at
-  `v` (#435, @samoht)
+  raise `Invalid_argument` at the first `decode`, `encode` or `View.check`, not
+  at `v` (#435, @samoht)
 
 - A negative or too large literal size raises `Invalid_argument` when the type
   is built, not at decode (#435, @samoht)
@@ -128,15 +143,18 @@
   deterministic CBOR as CDDL rules beside binary and DER codecs, verified by
   evercddl through `Wire_cbor.run` (docs/cbor.md, #586, @samoht)
 
-- `Wire.Codec.View`: `check c b ~off` checks a record once and never raises,
-  `is_ok` and `get` make it a view, and `read` and `set` a field made once by
-  `field` (#435, #496, #525, #566, #585, @samoht)
+- `Wire.View`: `check c buf ~off` checks a record once and answers its error
+  or a view, which holds its buffer; `View.get v f` reads the field `f` bound
+  with `$` in place, and `View.set v f x` writes it and keeps the record one
+  that passes its check, putting the old bytes back and answering the error
+  where `x` breaks a constraint, an enum, a size or a presence (#435, #496,
+  #525, #566, #585, #626, @samoht)
 
 - `Codec.layer` and `opt_layer` make a field holding a record a layer, which
   `View.sub` enters with no second check, and `ipv4 // tcp / dst_port` names a
   nested field (#528, #585, @samoht)
 
-- `Codec.View.fold c fields buf ~init ~f` checks the records of a buffer, back
+- `View.fold c fields buf ~init ~f` checks the records of a buffer, back
   to back, in `~stride` slots or in `~offs ~lens` frames, and hands `f` the
   fields named (#585, @samoht)
 
@@ -155,7 +173,7 @@
   #566, #568, #571, #585, #618, @samoht)
 
 - `Wire_ocaml.v ~folds:[ fold Codec.[ ipv4 // tcp / dst_port ] ]` gives the
-  module a `fold` over the fields `Codec.View.fold` takes, which hands `f`
+  module a `fold` over the fields `View.fold` takes, which hands `f`
   those fields labelled (`~ipv4_tcp_dst_port`); `fold ~name` declares more
   folds in one module (#539, #566, #571, #585, #616, @samoht)
 
@@ -199,7 +217,7 @@
 
 ### Changed
 
-- `Wire.Codec.decode`, `encode` and `validate` are several times faster on
+- `Wire.Codec.decode`, `encode` and `View.check` are several times faster on
   fixed-size codecs, `encode` allocates nothing, and a per-byte condition is
   compiled once (#435, #445, #496, #512, #519, #521, @samoht)
 
@@ -233,11 +251,10 @@
 
 ### Fixed
 
-- `sizeof_this` in a `Codec.v ~where` clause, the `~present` of
-  `Field.optional` and `Field.optional_or`, and a casetype's tag is the
-  record's fixed prefix, 3D's `sizeof (this)`, where the codec read 0, so
-  `decode`, `validate` and `View.check` give the EverParse validator's verdict
-  on such a record (@samoht)
+- `sizeof_this` in a field's `~where`, the `~present` of `Field.optional`
+  and `Field.optional_or`, and a casetype's tag is the record's fixed prefix,
+  3D's `sizeof (this)`, where the codec read 0, so `decode` and `View.check`
+  give the EverParse validator's verdict on such a record (@samoht)
 
 - `Wire.Ascii.of_codec` draws a `bit` or `variants` bitfield as wide as its
   bits, where it drew the bytes of its base word (#615, @samoht)
@@ -252,7 +269,7 @@
   the reason when an `array` length is not a literal, where it failed with
   `add_field: unsupported variable-size field type` (#615, @samoht)
 
-- `decode`, `validate` and the generated OCaml and Rust check a `where` clause
+- `decode`, `View.check` and the generated OCaml and Rust check a `where` clause
   with the last field it reads, as 3D does, so a later field's failed check no
   longer hides it, whatever the length of the input (#615, @samoht)
 
@@ -279,13 +296,13 @@
   `Wire_runtime.Float32`) converts, and the code `Wire_ocaml` and `Wire_rust`
   generate reads and writes the bits the same way (#625, @samoht)
 
-- `decode` and `validate` report a field after a variable-size one at its own
-  offset, not at the record's (#560, @samoht)
+- `decode` and `View.check` report a field after a variable-size one at its
+  own offset, not at the record's (#560, @samoht)
 
 - `encode` and `size` measure a field sized by an earlier field of the record,
   where they raised, so a decoded record can be encoded back (#561, @samoht)
 
-- `decode`, `validate` and the generated OCaml and Rust report a field that
+- `decode`, `View.check` and the generated OCaml and Rust report a field that
   fails its check before the end of input, as 3D does, not `unexpected EOF`
   (#519, @samoht)
 
@@ -301,8 +318,8 @@
 
 - The generated C gives OCaml's answer for a left shift over a field, which
   wrapped, and for a signed field compared with a literal, now in
-  two's-complement form; on wasm_of_ocaml `validate` accepts a negative value a
-  signed interval allows (#521, #526, #527, @samoht)
+  two's-complement form; on wasm_of_ocaml `View.check` accepts a negative value
+  a signed interval allows (#521, #526, #527, @samoht)
 
 - Projections that 3d.exe or `Wire.Codec.v` refused now verify: action
   arithmetic and narrowing casts, `sizeof_this` in a narrow output, an `if` with
@@ -326,10 +343,10 @@
   (#453, @samoht)
 
 - `decode` reads a record of more than eight fields in field order and reports
-  the first failure `validate` reports, and `validate` checks every
+  the first failure `View.check` reports, and `View.check` checks every
   variable-size field and rejects a negative span size (#434, #435, @samoht)
 
-- `Codec.View.set` enforces per-byte refinements on a variable-length
+- `View.set` enforces per-byte refinements on a variable-length
   `byte_array_where` field and leaves the buffer untouched when it rejects
   (#466, @samoht)
 
