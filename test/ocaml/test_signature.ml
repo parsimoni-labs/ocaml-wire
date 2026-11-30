@@ -33,6 +33,9 @@ module _ : Wire_ocaml.FIXED = Clcw
 (* Records of variable size, and the records their fields hold. *)
 module _ : Wire_ocaml.VARIABLE = S_sized
 module _ : Wire_ocaml.VARIABLE = S_skipped
+module _ : Wire_ocaml.VARIABLE = S_tails
+module _ : Wire_ocaml.RECORD = S_tails.Tails_body
+module _ : Wire_ocaml.RECORD = S_tails.Tails_note
 module _ : Wire_ocaml.VARIABLE = S_nested
 module _ : Wire_ocaml.VARIABLE = S_capture
 module _ : Wire_ocaml.RECORD = S_capture.Captured_ipv4
@@ -72,6 +75,9 @@ module _ :
     with type 'acc visitor :=
       'acc -> n:U32.t -> x:U8.t -> a:U8.t option -> b:U8.t option -> 'acc =
   S_skipped
+
+module _ : FOLD with type 'acc visitor := 'acc -> tag:U8.t -> len:U8.t -> 'acc =
+  S_tails
 
 module _ :
   FOLD with type 'acc visitor := 'acc -> flag:U8.t -> tail:U8.t -> 'acc =

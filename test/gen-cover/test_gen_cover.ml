@@ -11,7 +11,6 @@
 type family =
   | Unnamed_map  (** a map [~maps] does not name: [bit], [variants], [lookup] *)
   | Byte_array_where
-  | Tail  (** [all_bytes], [all_zeros], [zeroterm], [zeroterm_at_most] *)
   | Optional_or
   | Union
   | Array
@@ -23,7 +22,6 @@ type family =
 let family_name = function
   | Unnamed_map -> "a map ~maps does not name"
   | Byte_array_where -> "byte_array_where"
-  | Tail -> "all_bytes, all_zeros and zeroterm"
   | Optional_or -> "optional_or"
   | Union -> "union"
   | Array -> "array"
@@ -46,14 +44,6 @@ let refused =
     ("lookup", Unnamed_map);
     ("byte_array_where(4)", Byte_array_where);
     ("nested(4,byte_array_where4)", Byte_array_where);
-    ("all_bytes", Tail);
-    ("all_zeros", Tail);
-    ("zeroterm", Tail);
-    ("zeroterm_at_most(1)", Tail);
-    ("zeroterm_at_most(8)", Tail);
-    ("optional_dyn_after_span", Tail);
-    ("nested(8,zeroterm_at_most8)", Tail);
-    ("subcodec_ztonly(zeroterm)", Tail);
     ("optional_or(uint8)", Optional_or);
     ("optional_or(false)", Optional_or);
     ("optional_or_dynamic", Optional_or);

@@ -8,6 +8,7 @@
 
 open Wire.Private
 module T = Types
+module P = Wire_ocaml.Plan
 
 let target =
   if Array.exists (String.equal "--oxcaml") Sys.argv then `OxCaml else `OCaml
@@ -226,15 +227,68 @@ and view_member ~m ~path = function
         | None -> ""
       in
       let fill = if Option.is_none presence then "min_int" else "0" in
-      Fmt.str "(match %s.%s v with Some v -> %s%s | None -> %s%s)" path name
+      (* A record of fields of bytes alone hands out nothing of its view. *)
+      let read =
+        List.exists
+          (function
+            | Wire_ocaml.Views.Bytes _ | Uint _ -> false
+            | Int _ | Num _ | Bool _ | Record _ -> true)
+          view.members
+      in
+      Fmt.str "(match %s.%s v with Some %s -> %s%s | None -> %s%s)" path name
+        (if read then "v" else "_")
         (presence_is 1)
         (view_outputs ~m ~path:sub view)
         (presence_is 0) (view_zeros ~fill view)
 
+(* The outputs the views of [r] hand out for its fields that take the rest of
+   their bytes or end at a zero byte, and for those of the records it holds,
+   named as {!Diff_ocaml.tail_outputs} names them: the names, and their
+   values from the view [v] in the module [path] of the scanner [m]. *)
+let rec view_tails ~m ~path ~all prefix (r : P.record) =
+  let global name = if prefix = "" then name else prefix ^ "_" ^ name in
+  let parts =
+    List.filter_map
+      (function
+        | P.Bytes { name; label; at = Sized (P.Tail _); _ } ->
+            let g = global label in
+            Some
+              ( [ g ^ "_len"; g ^ "_sum" ],
+                Fmt.str "Diff_ocaml.tail_outputs %S (%s.%s v)" g path name )
+        | P.Sub { name; sub; presence } -> (
+            let sr =
+              List.find (fun (r : P.record) -> r.id = sub.codec_id) all
+            in
+            let sub_path = m ^ "." ^ Option.get sr.module_name in
+            match
+              view_tails ~m ~path:sub_path ~all
+                (global (String.concat "_" (Option.get sub.path)))
+                sr
+            with
+            | [], _ -> None
+            | names, read ->
+                let fill = if Option.is_none presence then "min_int" else "0" in
+                Some
+                  ( names,
+                    Fmt.str "(match %s.%s v with Some v -> %s | None -> [%s])"
+                      path name read
+                      (String.concat "; "
+                         (List.map (fun n -> Fmt.str "(%S, %s)" n fill) names))
+                  ))
+        | _ -> None)
+      r.members
+  in
+  ( List.concat_map fst parts,
+    Fmt.str "(List.concat [%s])" (String.concat "; " (List.map snd parts)) )
+
 (* The backend of the views of the module [m], which hands out every output,
    checked against [m]'s fold of [ls] and against the codec [codec]. *)
 let pp_view_backend ppf ~m ~codec ~ls c =
-  let fields = Wire_ocaml.outputs c in
+  let records = P.records c in
+  let tails, read_tails =
+    view_tails ~m ~path:m ~all:records.records "" records.root
+  in
+  let fields = List.map fst (Wire_ocaml.outputs c) @ tails in
   let wrap, codec = codec in
   (* A codec of constant size is checked at an offset, as View.check checks
      it: on the frame's own bytes. *)
@@ -250,15 +304,20 @@ let pp_view_backend ppf ~m ~codec ~ls c =
     "%s Diff_ocaml.view_scan ~name:%S ~codec:%s ~fields:[%a] ~full:%a (fun b o \
      n -> %smatch %s with Ok %s -> Some %s | Error _ -> None));@\n"
     wrap (m ^ " views") codec
-    Fmt.(list ~sep:(any "; ") (fun ppf (n, _) -> pf ppf "%S" n))
+    Fmt.(list ~sep:(any "; ") (fun ppf n -> pf ppf "%S" n))
     fields (pp_full ~m) ls frame check
     (if
-       List.for_all
-         (function Wire_ocaml.Views.Bytes _ -> true | _ -> false)
-         (Wire_ocaml.Views.v c).members
+       tails = []
+       && List.for_all
+            (function Wire_ocaml.Views.Bytes _ -> true | _ -> false)
+            (Wire_ocaml.Views.v c).members
      then "_"
      else "v")
-    (view_outputs ~m ~path:m (Wire_ocaml.Views.v c))
+    (if tails = [] then view_outputs ~m ~path:m (Wire_ocaml.Views.v c)
+     else
+       Fmt.str "(%s @@ %s)"
+         (view_outputs ~m ~path:m (Wire_ocaml.Views.v c))
+         read_tails)
 
 (* Whether the module holds a fixed record's members, which the record
    glue reads: its [encode] is its [write]. Without them its values go through

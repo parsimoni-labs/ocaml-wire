@@ -131,6 +131,11 @@
   (run ./gen.exe %{targets})))
 
 (rule
+ (targets s_tails.ml s_tails.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
  (targets s_huge.ml s_huge.mli)
  (action
   (run ./gen.exe %{targets})))
@@ -187,6 +192,7 @@
   s_sized
   s_overflow
   s_skipped
+  s_tails
   s_huge
   s_nested
   s_capture)

@@ -107,6 +107,8 @@ and walk (fuel : Prims.int) (w : Plan_Scan.st) (lim : Prims.int) (disp : Prims.i
       (match tmp with
         | (d, implied, ends) -> ((ESpan ((decide s d fr (w).Plan_Scan.p))) :: (walk fuel1 (Plan_Scan.bind_span w implied n e s ends) lim disp fr r))
       ))
+    | ((Plan_Scan.Tail (tmp, k, n, e)) :: r) -> (let w1 = (Plan_Scan.bind_tail w k) in
+      (walk fuel1 (Plan_Scan.bind_span w1 false n e (Plan_Expr.V (k)) (Plan_Scan.end_range w1 (Plan_Scan.size_range w1 (Plan_Expr.V (k))) (w1).Plan_Scan.p)) lim disp fr r))
     | ((Plan_Scan.Test (c)) :: r) -> (walk fuel1 (Plan_Scan.refine w c) lim disp fr r)
     | ((Plan_Scan.Gate (sel, cs, d)) :: r) -> (let hoist = (match (Plan_Scan.hoisted cs d) with
           | (Some (s)) -> (if (FStar_List_Tot_Base.mem (s, (w).Plan_Scan.p) (w).Plan_Scan.bounded) then ([], w) else (let tmp = (span_decision w lim s [] false) in

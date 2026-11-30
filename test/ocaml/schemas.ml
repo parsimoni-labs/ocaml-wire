@@ -543,3 +543,57 @@ let stacked =
             (codec checked)
         $ fun (_, _, x) -> x );
       ]
+
+type tails_body = UInt8.t * string
+
+type tails = {
+  tag : UInt8.t;
+  size : UInt8.t;
+  name : string;
+  body : tails_body;
+  note : string option;
+  pad : string;
+}
+
+let tails_rest = Codec.(Field.v "rest" all_bytes $ snd)
+
+let tails_body =
+  Codec.v "TailsBody"
+    (fun kind rest -> (kind, rest))
+    Codec.[ Field.v "kind" uint8 $ fst; tails_rest ]
+
+let tails_text = Codec.(Field.v "text" zeroterm $ Fun.id)
+let tails_note = Codec.v "TailsNote" Fun.id Codec.[ tails_text ]
+
+let tails_name =
+  Codec.(Field.v "name" (zeroterm_at_most ~size:(int 4)) $ fun r -> r.name)
+
+let tails_pad = Codec.(Field.v "pad" all_zeros $ fun r -> r.pad)
+let tails_tag = Field.v "tag" uint8
+let tails_len = Field.v "len" uint8
+
+let tails_body_field =
+  Codec.(
+    Field.v "body" (Wire.nested ~size:(Field.ref tails_len) (codec tails_body))
+    $ fun r -> r.body)
+
+let tails_note_field =
+  Codec.(
+    Field.optional "note"
+      ~present:Expr.(Field.ref tails_tag land int 1 <> int 0)
+      (codec tails_note)
+    $ fun r -> r.note)
+
+let tails =
+  let tag = tails_tag and len = tails_len in
+  Codec.v "Tails"
+    (fun tag size name body note pad -> { tag; size; name; body; note; pad })
+    Codec.
+      [
+        (tag $ fun r -> r.tag);
+        (len $ fun r -> r.size);
+        tails_name;
+        tails_body_field;
+        tails_note_field;
+        tails_pad;
+      ]

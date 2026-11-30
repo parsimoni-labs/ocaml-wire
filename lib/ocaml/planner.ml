@@ -58,9 +58,10 @@ let mask width =
    bound check; a [Span] skips the number of bytes an expression gives; a
    [Gate] runs its nodes when its condition holds, as an optional field does; a
    [Region] runs its nodes in a sized window of their own, as a field with a
-   size does; a [Test] is a where clause. Expressions refer to the variables
-   the fields are bound to, unique across the plan, so a nested codec's field
-   never stands for an outer field of the same name. *)
+   size does; a [Test] is a where clause; a [Tail] takes the rest of the
+   window, or its bytes up to the first that is zero. Expressions refer to
+   the variables the fields are bound to, unique across the plan, so a nested
+   codec's field never stands for an outer field of the same name. *)
 
 (* What a failed check raises, as the codec does: a violated constraint
    (carrying the field's value), a value no case of a closed enum has, an
@@ -95,12 +96,18 @@ type field = {
   output : output option;
 }
 
+(* The bytes a field takes of what its window has left: all of them, all of
+   them when each is zero, or those up to the first that is zero, that one
+   included. *)
+type tail = All | Zeros | Nul
+
 type node =
   | Prefix of field list * int
   | Span of int T.expr
   | Gate of bool T.expr * output * output list * node list
   | Region of int T.expr * bool * node list
   | Test of bool T.expr
+  | Tail of tail * string
 
 type plan = {
   record : string;
@@ -591,6 +598,18 @@ let place st ~path ~env ~word ~off ~name ~own typ =
 let flush off prefix acc =
   if prefix = [] then acc else acc @ [ Prefix (List.rev prefix, off) ]
 
+(* The node of a field that takes the rest of its window, [kind] saying which
+   bytes: the variable of its size, which no window is too short for, and, in
+   a plan that keeps records apart, the node by the field's path. *)
+let tail st path ~name kind =
+  let var = fresh st "t" (Option.fold ~none:"anon" ~some:label name) in
+  st.ranges <- Smap.add var (0, beyond) st.ranges;
+  let node = Tail (kind, var) in
+  (match (st.subs, path) with
+  | Some _, Some p -> st.spans <- (p, node) :: st.spans
+  | _ -> ());
+  node
+
 let rec record st path (s : T.struct_) =
   if s.params <> [] then fail_unsupported "the codec has parameters";
   let outer = st.this in
@@ -688,6 +707,14 @@ and composite : type a.
       | Some _, Some p -> st.spans <- (p, span) :: st.spans
       | _ -> ());
       [ span ]
+  | T.All_bytes -> [ tail st path ~name All ]
+  | T.All_zeros -> [ tail st path ~name Zeros ]
+  | T.Zeroterm -> [ tail st path ~name Nul ]
+  | T.Zeroterm_at_most { size } ->
+      (* The bytes up to the first zero of a window of [size] bytes, which
+         may hold more after it: 3D's [zeroterm-byte-size-at-most]. *)
+      let size = bind st env size in
+      [ Region (size, true, [ tail st path ~name Nul ]) ]
   | T.Unit -> []
   | T.Optional_or _ -> fail_unsupported "an optional field with a default"
   | T.Repeat _ -> fail_unsupported "a repeated field"
@@ -746,6 +773,7 @@ let rec plan_wide ranges nodes =
             fields
       | Span e -> wide_expr ranges e
       | Test e -> wide_expr ranges e
+      | Tail _ -> false
       | Gate (e, _, _, body) -> wide_expr ranges e || plan_wide ranges body
       | Region (e, _, body) -> wide_expr ranges e || plan_wide ranges body)
     nodes
@@ -785,7 +813,7 @@ let rec fields_of nodes =
     (function
       | Prefix (fs, _) -> fs
       | Gate (_, _, _, b) | Region (_, _, b) -> fields_of b
-      | Span _ | Test _ -> [])
+      | Span _ | Test _ | Tail _ -> [])
     nodes
 
 (* Realistic codecs nest optional fields at most this deep, and up to it
@@ -802,7 +830,7 @@ let slots nodes =
             if depth >= slot_depth then present :: under
             else go (depth + 1) body
         | Region (_, _, body) -> go depth body
-        | Prefix _ | Span _ | Test _ -> [])
+        | Prefix _ | Span _ | Test _ | Tail _ -> [])
       nodes
   in
   go 0 nodes
@@ -849,7 +877,8 @@ let where_placed nodes =
         placed (Gate (c, o, os, placed [] body) :: before) rest
     | Region (n, at_most, body) :: rest ->
         placed (Region (n, at_most, placed [] body) :: before) rest
-    | ((Prefix _ | Span _) as node) :: rest -> placed (node :: before) rest
+    | ((Prefix _ | Span _ | Tail _) as node) :: rest ->
+        placed (node :: before) rest
   in
   placed [] nodes
 
@@ -866,6 +895,7 @@ let rec references nodes =
             fields
       | Span e -> T.collect_refs e
       | Test e -> T.collect_refs e
+      | Tail _ -> []
       | Gate (e, _, _, body) -> T.collect_refs e @ references body
       | Region (e, _, body) -> T.collect_refs e @ references body)
     nodes

@@ -658,6 +658,35 @@ let test_fold_rejects_nothing () =
   if not (contains src needle) then
     Alcotest.failf "%S is not in the module" needle
 
+(* A field that takes the rest of its bytes checks no bound: the walk scans
+   what its window has left, for a byte that is not zero or for the first
+   that is, and a field of at most [n] bytes scans a region of [n]. Its
+   accessor answers a string. A view of such a record holds the end of its
+   window, and the view of a record it holds ends where the region around
+   that record does; a view of any other record holds none. *)
+let test_tails () =
+  let has what src needle =
+    if not (contains src needle) then
+      Alcotest.failf "%s: %S is not in the module" what needle
+  in
+  let src = ml Schemas.tails in
+  has "a string a zero byte ends" src "(Wire_runtime.Unchecked.nul_end buf ";
+  has "zeros to the end" src "if not (Wire_runtime.Unchecked.zeros buf ";
+  has "a record in its region" src
+    "Some { Tails_body.buf = buf; off = (v + 6); stop = p2 }";
+  has "the end of a view's window" src "let len = v.stop in";
+  has "a view of its window" src
+    "type t = { buf : bytes; off : int; stop : int }";
+  has "a view of a record of constant size" (ml Schemas.ipv4)
+    "type t = { buf : bytes; off : int }";
+  let intf = mli Schemas.tails in
+  has "name" intf "val name : t -> string";
+  has "pad" intf "val pad : t -> string";
+  has "rest" intf "val rest : t -> string";
+  let ox = ml ~target:`OxCaml Schemas.tails in
+  has "OxCaml: a string a zero byte ends" ox "(L.nul_end buf (B.offset ";
+  has "OxCaml: zeros to the end" ox "if not (L.zeros buf (B.offset "
+
 (* Field names that spell one OCaml name twice, once lower-cased, escaped or
    suffixed, are refused naming both fields, as is a name the generated module
    uses for itself: a later definition would silently shadow the first. *)
@@ -1956,6 +1985,8 @@ let suite =
       Alcotest.test_case "quotients and sizeof" `Quick test_quotients;
       Alcotest.test_case "a fold that rejects no record" `Quick
         test_fold_rejects_nothing;
+      Alcotest.test_case "fields to the end and to a zero byte" `Quick
+        test_tails;
       Alcotest.test_case "unsupported codecs are refused" `Quick test_refused;
       Alcotest.test_case "clashing names are refused" `Quick test_clash;
       Alcotest.test_case "no literal needs more than 31 bits" `Quick

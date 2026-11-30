@@ -62,6 +62,29 @@ let test_variable () =
   has "pub fn decode(buf: &[u8], off: usize) -> Result<Record<'_>, Error>";
   has "    pub ipv4: Option<captured_ipv4::Record<'a>>,"
 
+(* A field that takes the rest of its bytes is what the walk's slice has
+   left, checked for what the field holds, and one that ends at a zero byte
+   ends at the first the slice has. Its accessor borrows the buffer, to its
+   end or to that of the region around the field; a record that ends where
+   its region does is decoded in that region. *)
+let test_tails () =
+  let src = rs Schemas.tails in
+  let has = has "tails" src in
+  has "pub fn name(&self) -> &'a [u8] {";
+  has "pub fn pad(&self) -> &'a [u8] {";
+  has "    pub name: &'a [u8],";
+  has "    pub rest: &'a [u8],";
+  let check = Rust_src.has "check_frame" (section src "fn check_frame") in
+  check ".iter().position(|&b| b == 0)? + 1..)?;";
+  check ".iter().all(|&b| b == 0) { return None; }";
+  (* A view borrows the bytes of its window, and the view of a record it
+     holds those of the region around that record. *)
+  has "at(&buf[..off + len], off as i64)";
+  has "Some((p, self.buf.get(..usize::try_from(e).ok()?)?))";
+  has "tails_body::of_view(v.body().0?)?";
+  has "Kind::MissingTerminator";
+  has "Kind::NonZeroPadding"
+
 (* A field name reaches the generated code as a Rust string literal, which
    OCaml's escapes are not. *)
 let test_literals () =
@@ -81,5 +104,7 @@ let suite =
     [
       Alcotest.test_case "module shape" `Quick test_shape;
       Alcotest.test_case "variable size" `Quick test_variable;
+      Alcotest.test_case "fields to the end and to a zero byte" `Quick
+        test_tails;
       Alcotest.test_case "string literals" `Quick test_literals;
     ] )

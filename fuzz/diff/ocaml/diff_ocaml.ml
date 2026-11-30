@@ -207,6 +207,14 @@ let registry_shapes =
     "uint_var(3,big_edges)";
     "uint_var(7,little_edges)";
     "uint_var(7,big_edges)";
+    "all_bytes";
+    "all_zeros";
+    "zeroterm";
+    "zeroterm_at_most(1)";
+    "zeroterm_at_most(8)";
+    "optional_dyn_after_span";
+    "nested(8,zeroterm_at_most8)";
+    "subcodec_ztonly(zeroterm)";
   ]
 
 let registry =
@@ -492,7 +500,12 @@ let of_sampled label (Fuzz_gen.Pack g) =
   let fields =
     List.filter_map
       (fun (T.Field f) ->
-        Option.bind f.field_name (fun name ->
+        (* Only an integer field is read: the codec stages no reader of a
+           field that takes the rest of its bytes. *)
+        let read = is_int f.field_typ || Option.is_some (num_int f.field_typ) in
+        Option.bind
+          (if read then f.field_name else None)
+          (fun name ->
             Option.join
               (Gen.with_field_reader c name
                  {
@@ -604,6 +617,8 @@ let values_scan ~name ~codec ~fields ~full v =
 (* The views, checked on each frame against [View.check] on the frame's
    bytes alone and against the outputs of the module's fold, each of which the
    views hand out too. *)
+let tail_outputs = Diff_codecs.tail_outputs
+
 let view_scan (type r) ~name ~(codec : r Wire.Codec.t) ~fields ~full view =
   let scan buf off len =
     let got = view buf off len in
@@ -922,9 +937,10 @@ let scan_corpus ?oracle (Diff_codecs.Scan c as case) backends =
 
 (* Written from the scanner's documentation: integers up to 64 bits (on a
    64-bit host), floats, [uint]s, bitfields, byte arrays and slices of any
-   size, nested codecs, optional fields and sized regions, with no parameter
-   and no action, whose expressions read the integer fields before them in
-   their own record. *)
+   size, fields that take the rest of their bytes or end at a zero byte,
+   nested codecs, optional fields and sized regions, with no parameter and no
+   action, whose expressions read the integer fields before them in their own
+   record. *)
 let rec scan_typ_ok : type a. string list -> a T.typ -> bool =
  fun scope t ->
   let e : type b. b T.expr -> bool =
@@ -938,6 +954,8 @@ let rec scan_typ_ok : type a. string list -> a T.typ -> bool =
   | T.Uint_var { size; _ } -> wide && e size
   | T.Byte_array { size } -> e size
   | T.Byte_slice { size } -> e size
+  | T.All_bytes | T.All_zeros | T.Zeroterm -> true
+  | T.Zeroterm_at_most { size } -> e size
   | T.Where { cond; inner } -> e cond && scan_typ_ok scope inner
   | T.Enum { base; _ } -> scan_typ_ok scope base
   | T.Codec { codec_struct; _ } -> struct_ok codec_struct

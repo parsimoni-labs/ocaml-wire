@@ -448,6 +448,29 @@ fold holds each of them as an `int64`, a float as its bits, and hands `f` the
 accessor's type. In Rust they are `u64`, `i64`, `f32` and `f64`, held in the
 walks as the `i64` of their bits.
 
+A field that takes the rest of its window (`all_bytes`, `all_zeros`) or ends
+at a zero byte (`zeroterm`, `zeroterm_at_most`) is a node of its own in the
+plan, a tail: the bytes its window has left, all of them, all of them when
+each is zero, or those up to the first that is zero. A `zeroterm_at_most` is
+such a tail in a region of its size, which it may leave some of, as 3D reads
+it. The walk checks no bound of a tail: the check before one is never left to
+the code after it, so its position lies in the window, and it takes no more
+than the window has left. Its bytes are scanned by `Wire_runtime.Unchecked`'s
+`zeros` and `nul_end`, 8 bytes a load where 8 are left: a word is zero, or
+holds a zero byte exactly when `(w - 0x01..01) land lnot w land 0x80..80` is
+not zero. Its accessor answers a `string`, as `View.get` does, a copy
+of the bytes up to the end of the view's window or of the region of its
+record around it, and `""` where a byte that must be zero is not, or none is.
+A view of a record that has such a field, or holds a record that has one,
+holds the end of its window beside its buffer and its offset: the `len`
+bytes `check` was given, and, for the view an accessor answers of a record a
+field holds, the end of the region around that record, or else the end its
+own view holds. No accessor reads a byte past that end, so a view reads what
+`decode` of its window gives, whatever bytes follow. A view of any other
+record holds its buffer and its offset alone. In Rust the view borrows the
+bytes of its window, the accessor answers a `&[u8]` of them, and the walk
+scans its slice with `position` and `all`.
+
 A codec the walk covers whose record is not one of named scalars at
 constant offsets has its values written beside the views (`Value_module`):
 each record its module holds has a record type and a printer, `of_view`,

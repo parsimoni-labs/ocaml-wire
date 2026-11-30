@@ -63,6 +63,7 @@ let () =
         v ~name:"s_skipped"
           ~folds:[ fold_paths [ "n"; "x"; "a"; "b" ] ]
           Schemas.skipped;
+        v ~name:"s_tails" ~folds:[ fold_paths [ "tag"; "len" ] ] Schemas.tails;
         v ~name:"s_huge" ~folds:[ fold_paths [ "flag"; "tail" ] ] Schemas.huge;
         v ~name:"s_nested"
           ~folds:[ fold_paths (nested_paths 12) ]

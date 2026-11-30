@@ -69,16 +69,25 @@ type scan_case =
     }
       -> scan_case
 
+val tail_outputs : string -> string -> (string * int) list
+(** [tail_outputs name s] is what the views of a field [name] that takes the
+    rest of its bytes, or ends at a zero byte, hand out for the bytes [s]: their
+    length as [name_len] and a sum of them as [name_sum], which the
+    {!scan_cases} state for such a field. Nothing for an absent one. *)
+
 val scan_cases : scan_case list
 (** The structured cases: regions, of a size a field gives or of a constant size
     holding a record, optional fields, tags, bitfield tests, the {!Packet_stack}
-    codecs of a whole packet and of a capture, and the arithmetic of constraints
-    and sizes. *)
+    codecs of a whole packet and of a capture, the arithmetic of constraints and
+    sizes, and fields that take the rest of their bytes or end at a zero byte.
+*)
 
 val hardware_cases : scan_case list
 (** [hardware_cases] is the {!scan_cases} the Hardcaml decoder is compared on:
     all but those whose expressions it does not write, a division, a remainder
-    by a field, a cast to 32 or 64 bits and [sizeof]. *)
+    by a field, a cast to 32 or 64 bits and [sizeof], and those of fields it
+    does not read, one that takes the rest of its bytes or ends at a zero byte.
+*)
 
 val packet_bounds : (string * bytes * bool) list
 (** [packet_bounds] is frames of {!Packet_stack.codec} at the edge of each bound

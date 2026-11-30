@@ -81,6 +81,11 @@ let rec walk (fuel:nat) (w:st) (lim:var) (disp:int) (fr:list around) (l:list nod
   | Span n e s :: r ->
     let (d, implied, ends) = span_decision w lim s r true in
     ESpan (decide s d fr w.p) :: walk fuel (bind_span w implied n e s ends) lim disp fr r
+  | Tail _ k n e :: r ->
+    (* A tail checks no bound: it decides nothing, and the walk after it
+       knows its end as a span's. *)
+    let w1 = bind_tail w k in
+    walk fuel (bind_span w1 false n e (V k) (end_range w1 (size_range w1 (V k)) w1.p)) lim disp fr r
   | Test c :: r -> walk fuel (refine w c) lim disp fr r
   | Gate sel cs d :: r ->
     let hoist : list event & st =

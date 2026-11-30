@@ -66,6 +66,22 @@ type case = {
    each read through the accessors into [res] by its index in [full]: an
    absent record reads 0 for each of its outputs, and a mandatory one whose
    check fails a value no reference states. *)
+let tail_names g = [ g ^ "_len"; g ^ "_sum" ]
+
+(* The outputs of the fields of [r], and of the records it holds, that take
+   the rest of their bytes or end at a zero byte. *)
+let rec tails (all : P.records) prefix (r : P.record) =
+  let global name = if prefix = "" then name else prefix ^ "_" ^ name in
+  List.concat_map
+    (function
+      | P.Bytes { label; at = Sized (P.Tail _); _ } -> tail_names (global label)
+      | P.Sub { sub; _ } ->
+          tails all
+            (global (String.concat "_" (Option.get sub.path)))
+            (List.find (fun (r : P.record) -> r.id = sub.codec_id) all.records)
+      | _ -> [])
+    r.members
+
 let view_glue (all : P.records) full =
   let b = Buffer.create 1024 in
   let pr fmt =
@@ -96,6 +112,8 @@ let view_glue (all : P.records) full =
         | P.Scalar { field; _ } ->
             [ global prefix (Option.get field.output).name ]
         | P.Present { presence; _ } -> [ global prefix presence.name ]
+        | P.Bytes { label; at = Sized (P.Tail _); _ } ->
+            tail_names (global prefix label)
         | P.Bytes _ -> []
         | P.Sub { sub; presence; _ } ->
             Option.fold ~none:[]
@@ -117,6 +135,15 @@ let view_glue (all : P.records) full =
             pr "res[%d] = %s.%s() as i64;"
               (idx (global prefix presence.name))
               var (accessor r m)
+        | P.Bytes { label; at = Sized (P.Tail _); _ } as m ->
+            (* What [Diff_ocaml.tail_outputs] states for its bytes. *)
+            let g = global prefix label in
+            pr "let t = %s.%s();" var (accessor r m);
+            pr "res[%d] = t.len() as i64;" (idx (g ^ "_len"));
+            pr
+              "res[%d] = t.iter().fold(0i64, |a, &b| (a * 31 + b as i64) & \
+               0x3fff_ffff);"
+              (idx (g ^ "_sum"))
         | P.Bytes _ -> ()
         | P.Sub { sub; presence; _ } as m ->
             let sr = record_of sub.codec_id in
@@ -161,7 +188,8 @@ let module_of ~name c ls =
 
 (* Each codec [Wire_rust.v] takes, as case [id], or its refusal. *)
 let case ~group ~structured ~id label c =
-  let outputs = List.map fst (Wire_ocaml.outputs c) in
+  let all = P.records c in
+  let outputs = List.map fst (Wire_ocaml.outputs c) @ tails all "" all.root in
   let leaves = Fold_paths.leaves c in
   let name = Fmt.str "c%d" id in
   let modules =
@@ -185,7 +213,6 @@ let case ~group ~structured ~id label c =
       modules
     |> Option.get
   in
-  let all = P.records c in
   let settable =
     List.map
       (fun (_, (f : P.field)) -> (ident f.name, "set_" ^ ident f.name))

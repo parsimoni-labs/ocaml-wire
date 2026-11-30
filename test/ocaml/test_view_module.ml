@@ -187,11 +187,173 @@ let test_views_moved_field () =
         "a tail past the buffer reads absent" 0
         (UInt8.to_int (S_sized.tail v))
 
+(* A {!Schemas.tails} record: the name [ab], a body of 3 bytes, the note
+   [hi] and 2 zeros. *)
+let tails_frame () = Bytes.of_string "\001\003ab\000\000\007xyhi\000\000\000"
+
+module T = S_tails
+
+(* What [View.get] answers for the field [f] of the record at 0 of [buf],
+   checked in its first [len] bytes. *)
+let interpreted ?len f buf =
+  View.get (Result.get_ok (View.check ?len Schemas.tails buf ~off:0)) f
+
+(* A field that takes the rest of its bytes, or ends at a zero byte, reads as
+   [View.get] reads it: up to the end of the view's window, or of the region
+   around it, the zero byte left out. *)
+let test_tails () =
+  let buf = tails_frame () in
+  match T.check buf ~off:0 with
+  | Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok v -> (
+      let str = Alcotest.string in
+      Alcotest.(check str) "name" "ab" (T.name v);
+      Alcotest.(check str)
+        "name"
+        (interpreted Schemas.tails_name buf)
+        (T.name v);
+      Alcotest.(check str) "pad" "\000\000" (T.pad v);
+      Alcotest.(check str) "pad" (interpreted Schemas.tails_pad buf) (T.pad v);
+      (match T.note v with
+      | None -> Alcotest.fail "no note"
+      | Some n -> Alcotest.(check str) "note" "hi" (T.Tails_note.text n));
+      match T.body v with
+      | None -> Alcotest.fail "no body"
+      | Some b ->
+          Alcotest.(check int) "kind" 7 (UInt8.to_int (T.Tails_body.kind b));
+          (* The view of the body ends where its region does. *)
+          Alcotest.(check str)
+            "rest, from a view of the body" "xy" (T.Tails_body.rest b))
+
+(* [decode] reads a record that ends where its region does in that region, as
+   the codec does, and [encode] writes it back. *)
+let test_tails_values () =
+  let buf = tails_frame () in
+  let want = Result.get_ok (Codec.decode Schemas.tails buf ~off:0) in
+  match T.decode buf ~off:0 with
+  | Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok r ->
+      let str = Alcotest.string in
+      Alcotest.(check str) "name" want.name r.name;
+      Alcotest.(check str) "rest" "xy" r.body.T.Tails_body.rest;
+      Alcotest.(check str) "rest" (snd want.body) r.body.T.Tails_body.rest;
+      Alcotest.(check (option str))
+        "note" want.note
+        (Option.map (fun (n : T.Tails_note.record) -> n.text) r.note);
+      Alcotest.(check str) "pad" want.pad r.pad;
+      Alcotest.(check int) "size" (Bytes.length buf) (T.size r);
+      let out = Bytes.make (Bytes.length buf) '\xaa' in
+      T.encode r out ~off:0;
+      Alcotest.(check str) "encode" (Bytes.to_string buf) (Bytes.to_string out);
+      let refused what r =
+        match T.encode r (Bytes.make 64 '\xaa') ~off:0 with
+        | () -> Alcotest.failf "%s: encoded" what
+        | exception Invalid_argument _ -> ()
+      in
+      refused "a pad that is not zeros" { r with pad = "\000\001" };
+      refused "a name with a zero byte" { r with name = "a\000" };
+      refused "a name that fills its bytes" { r with name = "abcd" };
+      refused "a note with a zero byte"
+        { r with note = Some { T.Tails_note.text = "h\000i" } }
+
+(* Bytes written after the check are read again: a field whose bytes are no
+   longer what it holds reads as empty, as [View.get] answers it, and
+   no read leaves the buffer. *)
+let test_tails_rewritten () =
+  let str = Alcotest.string in
+  let after what change read want =
+    let buf = tails_frame () in
+    match T.check buf ~off:0 with
+    | Error e -> Alcotest.failf "refused: %a" Error.pp e
+    | Ok v ->
+        change buf;
+        Alcotest.(check str) what want (read v)
+  in
+  after "a pad byte that is not zero"
+    (fun b -> Bytes.set b (Bytes.length b - 1) 'x')
+    T.pad "";
+  after "a name with no zero byte"
+    (fun b -> Bytes.blit_string "abcd" 0 b 2 4)
+    T.name "";
+  after "a shorter name" (fun b -> Bytes.set b 3 '\000') T.name "a";
+  after "a pad after a body past the buffer"
+    (fun b -> Bytes.set_uint8 b 1 200)
+    T.pad "";
+  (* A record checked in a window of its buffer: the view reads its last
+     field to the end of the window. *)
+  let buf = Bytes.cat (tails_frame ()) (Bytes.of_string "\000\000zz") in
+  let len = Bytes.length buf - 4 in
+  (match T.check buf ~off:0 ~len with
+  | Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok v ->
+      Alcotest.(check str)
+        "zeros then other bytes after the window"
+        (interpreted ~len Schemas.tails_pad buf)
+        (T.pad v));
+  let buf = Bytes.cat (tails_frame ()) (Bytes.make 3 '\000') in
+  let len = Bytes.length buf - 3 in
+  match T.check buf ~off:0 ~len with
+  | Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok v ->
+      Alcotest.(check str) "zeros after the window" "\000\000" (T.pad v);
+      Alcotest.(check str)
+        "zeros after the window"
+        (interpreted ~len Schemas.tails_pad buf)
+        (T.pad v)
+
+(* A record checked in a window of its buffer, bytes after it: no field
+   reads a byte after the window, nor a field of a record a region holds one
+   after the region. Each reads as [View.get] reads it, from the view
+   [View.sub] answers and through a path. *)
+let test_tails_window () =
+  let str = Alcotest.string in
+  let body = Codec.layer Schemas.tails_body_field in
+  let note = Codec.opt_layer Schemas.tails_note_field in
+  List.iter
+    (fun after ->
+      let frame = tails_frame () in
+      let len = Bytes.length frame in
+      let buf = Bytes.cat frame (Bytes.of_string after) in
+      match
+        (T.check buf ~off:0 ~len, View.check ~len Schemas.tails buf ~off:0)
+      with
+      | Error e, _ | _, Error e -> Alcotest.failf "refused: %a" Error.pp e
+      | Ok v, Ok i ->
+          let sub l f = Option.map (fun s -> View.get s f) (View.sub i l) in
+          let rest = Option.map T.Tails_body.rest (T.body v) in
+          Alcotest.(check (option str)) "rest, in its region" (Some "xy") rest;
+          let text = Option.map T.Tails_note.text (T.note v) in
+          Alcotest.(check (option str))
+            "rest, as View.sub"
+            (sub body Schemas.tails_rest)
+            rest;
+          Alcotest.(check (option str))
+            "rest, as a path"
+            (View.get i Codec.(body / Schemas.tails_rest))
+            rest;
+          Alcotest.(check (option str))
+            "text, as View.sub"
+            (sub note Schemas.tails_text)
+            text;
+          Alcotest.(check (option str))
+            "text, as a path"
+            (View.get i Codec.(note / Schemas.tails_text))
+            text;
+          Alcotest.(check str) "pad" (View.get i Schemas.tails_pad) (T.pad v))
+    [ ""; "zz"; "\000\000zz"; "\000\000\000" ]
+
 let suite =
   ( "view_module",
     [
       Alcotest.test_case "views of a capture" `Quick test_views;
+      Alcotest.test_case "tails of held records in a window" `Quick
+        test_tails_window;
       Alcotest.test_case "views of bytes written after the check" `Quick
         test_views_rewritten;
       Alcotest.test_case "a field placed again" `Quick test_views_moved_field;
+      Alcotest.test_case "fields to the end and to a zero byte" `Quick
+        test_tails;
+      Alcotest.test_case "values of fields to the end" `Quick test_tails_values;
+      Alcotest.test_case "fields to the end, written after the check" `Quick
+        test_tails_rewritten;
     ] )

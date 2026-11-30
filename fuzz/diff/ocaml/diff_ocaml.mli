@@ -96,6 +96,9 @@ type scan_ops = {
 }
 (** A generated module through its fold, its views or its values. *)
 
+val tail_outputs : string -> string -> (string * int) list
+(** [tail_outputs] is {!Diff_codecs.tail_outputs}, for the glue of a view. *)
+
 val view_scan :
   name:string ->
   codec:'r Wire.Codec.t ->

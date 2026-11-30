@@ -204,7 +204,7 @@ let readers c m =
                   Some (o.name, Diff_ocaml.reference c f.name)
               | _ -> None)
             fs
-      | Span _ | Gate _ | Region _ | Test _ -> [])
+      | Span _ | Gate _ | Region _ | Test _ | Tail _ -> [])
     (Wire_ocaml.Plan.nodes (Wire_ocaml.Plan.records c).root.plan)
 
 let reads_at label c m refs buf off =

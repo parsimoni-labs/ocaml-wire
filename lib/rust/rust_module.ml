@@ -43,7 +43,7 @@ let rec fields_of nodes =
     (function
       | P.Prefix (fs, _) -> fs
       | P.Gate (_, _, _, b) | P.Region (_, _, b) -> fields_of b
-      | P.Span _ | P.Test _ -> [])
+      | P.Span _ | P.Test _ | P.Tail _ -> [])
     nodes
 
 (* {2 The records} *)
@@ -97,6 +97,7 @@ let rec typ_borrows : type a. P.records -> a T.typ -> bool =
   | T.Byte_slice _ -> true
   | T.Byte_array { size = T.Int _ } -> false
   | T.Byte_array _ -> true
+  | T.All_bytes | T.All_zeros | T.Zeroterm | T.Zeroterm_at_most _ -> true
   | _ -> false
 
 and borrows all (r : P.record) =
@@ -139,6 +140,7 @@ let rec typ_text : type a. ctx -> a T.typ -> string =
   | T.Byte_slice _ -> "&'a [u8]"
   | T.Byte_array { size = T.Int n } -> Fmt.str "[u8; %d]" n
   | T.Byte_array _ -> "&'a [u8]"
+  | T.All_bytes | T.All_zeros | T.Zeroterm | T.Zeroterm_at_most _ -> "&'a [u8]"
   | T.Unit -> "()"
   | T.Bits { width; _ } -> bits_type width
   | T.Uint_var _ -> "u64"
@@ -246,13 +248,42 @@ let rec contains target node =
   | Field id, P.Prefix (fields, _) ->
       List.exists (fun (f : P.field) -> f.id = id) fields
   | Marker v, P.Span (T.Ref (T.I, x)) -> x = v
-  | Span_of n, (P.Span _ as m) -> n == m
+  | Span_of n, ((P.Span _ | P.Tail _) as m) -> n == m
   | Gate id, P.Gate (_, p, _, _) when p.id = id -> true
   | _, (P.Gate (_, _, _, body) | P.Region (_, _, body)) ->
       List.exists (contains target) body
   | _ -> false
 
-type loc = { c : ctx; b : Buffer.t; fresh : string -> string }
+(* Whether [nodes] hold a field that takes the rest of its window. *)
+let rec holds_tail nodes =
+  List.exists
+    (function
+      | P.Tail _ -> true
+      | P.Gate (_, _, _, body) | P.Region (_, _, body) -> holds_tail body
+      | P.Prefix _ | P.Span _ | P.Test _ -> false)
+    nodes
+
+(* A walk to a target: where its lines go, and where the window of its
+   position ends, the buffer's end or that of the region around it, which a
+   field that takes the rest of the window reads up to. With [windowed], the
+   walk finds where each region it enters ends, which only such a field, or
+   the caller, reads. *)
+type loc = {
+  c : ctx;
+  b : Buffer.t;
+  fresh : string -> string;
+  mutable limit : string;
+  windowed : bool;
+}
+
+let whole = "(buf.len() as i64)"
+
+let loc ?(windowed = false) c b =
+  { c; b; fresh = counter (); limit = whole; windowed }
+
+(* The bytes [p] has left in its window, or [None] where they are not in the
+   buffer. *)
+let rest l p = Fmt.str "span(buf, %s, %s - %s)" p l.limit p
 
 (* Binds each scalar of a prefix at [p], or answers [None] when its bytes
    are past the buffer. *)
@@ -280,6 +311,12 @@ let rec after l node p =
       bind_prefix l fields p;
       Fmt.str "(%s + %d)" p n
   | P.Test _ -> p
+  | P.Tail ((P.All | P.Zeros), _) -> l.limit
+  | P.Tail (P.Nul, _) ->
+      let q = l.fresh "p" in
+      pr l.b "let %s = %s + %s?.iter().position(|&b| b == 0)? as i64 + 1;" q p
+        (rest l p);
+      q
   | P.Span (T.Ref (T.I, v)) when Option.is_some (sub_of l.c v) -> (
       let s = Option.get (sub_of l.c v) in
       match s.fixed_size with
@@ -310,7 +347,12 @@ let rec find l target nodes p ~finish =
           match target with
           | Gate id when pres.id = id -> finish ~size:None p
           | _ -> find l target body p ~finish)
-      | P.Region (_, _, body) -> find l target body p ~finish
+      | P.Region (e, _, body) ->
+          if l.windowed || holds_tail body then begin
+            let s = size l e in
+            l.limit <- Fmt.str "(%s + %s)" p s
+          end;
+          find l target body p ~finish
       | P.Prefix (fields, _) ->
           bind_prefix l fields p;
           finish ~size:None p
@@ -320,7 +362,7 @@ let rec find l target nodes p ~finish =
               let s = size l e in
               finish ~size:(Some s) p
           | _ -> finish ~size:None p)
-      | P.Test _ -> finish ~size:None p)
+      | P.Test _ | P.Tail _ -> finish ~size:None p)
   | node :: rest ->
       let q = after l node p in
       let x = l.fresh "p" in
@@ -328,17 +370,32 @@ let rec find l target nodes p ~finish =
       find l target rest x ~finish
 
 (* The function [locate] of an accessor: the walk from the view at [v] in
-   [buf] to its target, returning [ret]. *)
-let locate c ~ret ~target ~finish =
+   [buf] to its target, returning [ret], [windowed] as {!type-loc} has it,
+   and [finish] the walk at its target. *)
+let locate_in ?windowed c ~ret ~target ~finish =
   let b = Buffer.create 256 in
-  let l = { c; b; fresh = counter () } in
+  let l = loc ?windowed c b in
   find l target (P.nodes c.r.plan) "v" ~finish:(fun ~size p ->
-      pr b "%s" (finish ~size p));
+      pr b "%s" (finish l ~size p));
   Fmt.str
     "        #[inline]\n\
     \        fn locate<'b>(buf: &'b [u8], v: i64) -> Option<%s> {\n\
      %s        }\n"
     ret (Buffer.contents b)
+
+let locate c ~ret ~target ~finish =
+  locate_in c ~ret ~target ~finish:(fun _ -> finish)
+
+(* What [locate] answers for a field that takes the rest of its window from
+   [p]: the bytes left there, when each is zero where its type says so, or
+   those before the first that is zero. *)
+let tail_bytes l kind p =
+  match kind with
+  | P.All -> rest l p
+  | P.Zeros -> Fmt.str "%s.filter(|s| s.iter().all(|&b| b == 0))" (rest l p)
+  | P.Nul ->
+      Fmt.str "let s = %s?;\ns.get(..s.iter().position(|&b| b == 0)?)"
+        (rest l p)
 
 (* The accessor [name] of a field of bytes. *)
 let pp_bytes_accessor ppf c ~name (m : P.member) =
@@ -374,6 +431,19 @@ let pp_bytes_accessor ppf c ~name (m : P.member) =
                  Fmt.str "get::<%d>(buf, %s + %d)" n p f.offset))
             n
       | _ -> ())
+  | P.Bytes { at = Sized (P.Tail (kind, _) as node); label; _ } ->
+      pf
+        "    /// The bytes of the field `%s`, to the end of the view's window \
+         or of\n\
+        \    /// the region around it, empty where they are not what the field \
+         holds.\n\
+        \    #[inline]\n\
+        \    pub fn %s(&self) -> &'a [u8] {\n\
+         %s        locate(self.buf, self.at as i64).unwrap_or(&[])\n\
+        \    }\n\n"
+        (doc_string label) name
+        (locate_in c ~ret:"&'b [u8]" ~target:(Span_of node)
+           ~finish:(fun l ~size:_ p -> tail_bytes l kind p))
   | P.Bytes { at = Sized node; label; uint = Some endian; _ } ->
       (* As the codec reads it: the low 63 bits of the integer its bytes
          hold. *)
@@ -402,6 +472,52 @@ let pp_bytes_accessor ppf c ~name (m : P.member) =
         (locate c ~ret:"&'b [u8]" ~target:(Span_of node) ~finish:(fun ~size p ->
              Fmt.str "span(buf, %s, %s)" p (Option.get size)))
   | P.Scalar _ | P.Present _ | P.Sub _ -> ()
+
+(* The accessor [name] of a field that holds the record [s]. *)
+let pp_sub_accessor ppf c ~name (s : P.sub) =
+  let pf fmt = Fmt.pf ppf fmt in
+  match s with
+  | _ when P.carries_stop c.all (record_of_id c.all s.codec_id) ->
+      (* The view of a record that reads to the end of its window borrows the
+         bytes before that end: those of the region around the record, or
+         else those this view borrows. *)
+      let m = sub_ref c s.codec_id in
+      pf
+        "    /// The record `%s`, as a check of [`%s`] that passes iff it is \
+         present.\n\
+        \    #[inline]\n\
+        \    pub fn %s(&self) -> %s::Check<'a> {\n\
+         %s        let window = locate(self.buf, self.at as i64).and_then(|(p, \
+         e)| {\n\
+        \            Some((p, self.buf.get(..usize::try_from(e).ok()?)?))\n\
+        \        });\n\
+        \        match window {\n\
+        \            Some((p, b)) => %s::at(b, p),\n\
+        \            None => %s::Check(None),\n\
+        \        }\n\
+        \    }\n\n"
+        (doc_string (Option.fold ~none:"" ~some:(String.concat ".") s.path))
+        m name m
+        (locate_in ~windowed:true c ~ret:"(i64, i64)" ~target:(Marker s.var)
+           ~finish:(fun l ~size:_ p -> Fmt.str "Some((%s, %s))" p l.limit))
+        m m
+  | _ ->
+      let m = sub_ref c s.codec_id in
+      pf
+        "    /// The record `%s`, as a check of [`%s`] that passes iff it is \
+         present.\n\
+        \    #[inline]\n\
+        \    pub fn %s(&self) -> %s::Check<'a> {\n\
+         %s        match locate(self.buf, self.at as i64) {\n\
+        \            Some(p) => %s::at(self.buf, p),\n\
+        \            None => %s::Check(None),\n\
+        \        }\n\
+        \    }\n\n"
+        (doc_string (Option.fold ~none:"" ~some:(String.concat ".") s.path))
+        m name m
+        (locate c ~ret:"i64" ~target:(Marker s.var) ~finish:(fun ~size:_ p ->
+             Fmt.str "Some(%s)" p))
+        m m
 
 let pp_accessor ppf c (m : P.member) =
   let name = acc c.r m in
@@ -440,23 +556,7 @@ let pp_accessor ppf c (m : P.member) =
         name
         (locate c ~ret:"()" ~target:(Gate presence.id) ~finish:(fun ~size:_ _ ->
              "Some(())"))
-  | P.Sub { sub = s; _ } ->
-      let m = sub_ref c s.codec_id in
-      pf
-        "    /// The record `%s`, as a check of [`%s`] that passes iff it is \
-         present.\n\
-        \    #[inline]\n\
-        \    pub fn %s(&self) -> %s::Check<'a> {\n\
-         %s        match locate(self.buf, self.at as i64) {\n\
-        \            Some(p) => %s::at(self.buf, p),\n\
-        \            None => %s::Check(None),\n\
-        \        }\n\
-        \    }\n\n"
-        (doc_string (Option.fold ~none:"" ~some:(String.concat ".") s.path))
-        m name m
-        (locate c ~ret:"i64" ~target:(Marker s.var) ~finish:(fun ~size:_ p ->
-             Fmt.str "Some(%s)" p))
-        m m
+  | P.Sub { sub; _ } -> pp_sub_accessor ppf c ~name sub
   | P.Bytes _ -> pp_bytes_accessor ppf c ~name m
 
 (* [set_<field>] writes a field at a constant offset inside the bytes a view
@@ -521,6 +621,15 @@ let pp_setter ppf (_, (f : P.field)) =
 
 (* {2 Values} *)
 
+(* The record the view [view] of the member [m] holds, read in the window
+   that view borrows. *)
+let sub_value ?id c m view =
+  match m with
+  | P.Sub { sub = s; _ } ->
+      let id = Option.value ~default:s.codec_id id in
+      Fmt.str "%s::of_view(%s)?" (sub_ref c id) view
+  | _ -> invalid_arg "Rust_module.sub_value: not a record"
+
 (* The value of the field [l] of type [typ] from the view [v]. *)
 let rec value : type a. ctx -> string -> a T.typ -> string =
  fun c l typ ->
@@ -528,12 +637,9 @@ let rec value : type a. ctx -> string -> a T.typ -> string =
   match typ with
   | T.Optional { inner; _ } -> (
       match sub c.r l with
-      | Some (P.Sub { sub = s; _ } as m) ->
-          let md = sub_ref c s.codec_id in
-          Fmt.str
-            "(match v.%s().0 { Some(s) => Some(%s::of_view(s)?), None => None \
-             })"
-            (acc c.r m) md
+      | Some (P.Sub _ as m) ->
+          Fmt.str "(match v.%s().0 { Some(s) => Some(%s), None => None })"
+            (acc c.r m) (sub_value c m "s")
       | _ -> (
           match present c.r l with
           | Some p ->
@@ -546,8 +652,7 @@ let rec value : type a. ctx -> string -> a T.typ -> string =
   | T.Unit -> "()"
   | T.Codec { codec_id; _ } -> (
       match sub c.r l with
-      | Some m ->
-          Fmt.str "%s::of_view(v.%s().0?)?" (sub_ref c codec_id) (acc c.r m)
+      | Some m -> sub_value ~id:codec_id c m (Fmt.str "v.%s().0?" (acc c.r m))
       | None -> missing ())
   | T.Byte_slice { size } | T.Byte_array { size } -> (
       let array = match typ with T.Byte_array _ -> true | _ -> false in
@@ -566,6 +671,19 @@ let rec value : type a. ctx -> string -> a T.typ -> string =
       | Some m, _ | None, Some m -> Fmt.str "v.%s()" (acc c.r m)
       | None, None -> missing ())
 
+(* [of_view], the record of a view, read through its accessors. *)
+let pp_of_view ppf c =
+  Fmt.pf ppf
+    "#[inline]\n\
+     pub(crate) fn of_view<'a>(v: View<'a>) -> Option<%s> {\n\
+    \    Some(Record {\n"
+    (record_type c.all c.r);
+  List.iter
+    (fun (l, n, T.Field f) ->
+      Fmt.pf ppf "        %s: %s,\n" (ident n) (value c l f.field_typ))
+    (named c.r.struct_);
+  Fmt.pf ppf "    })\n}\n\n"
+
 let pp_record ppf c =
   let rt = record_type c.all c.r in
   Fmt.pf ppf
@@ -581,16 +699,7 @@ let pp_record ppf c =
       Fmt.pf ppf "    pub %s: %s,\n" (ident n) (typ_text c f.field_typ))
     (named c.r.struct_);
   Fmt.pf ppf "}\n\n";
-  Fmt.pf ppf
-    "#[inline]\n\
-     pub(crate) fn of_view<'a>(v: View<'a>) -> Option<%s> {\n\
-    \    Some(Record {\n"
-    rt;
-  List.iter
-    (fun (l, n, T.Field f) ->
-      Fmt.pf ppf "        %s: %s,\n" (ident n) (value c l f.field_typ))
-    (named c.r.struct_);
-  Fmt.pf ppf "    })\n}\n\n"
+  pp_of_view ppf c
 
 (* {2 Encoding}
 
@@ -645,7 +754,7 @@ let flat_record (c : ctx) =
                  match f.store with Bytes _ -> f.checks = [] | _ -> true)
                fields
          | P.Test _ -> true
-         | P.Span _ | P.Gate _ | P.Region _ -> false)
+         | P.Span _ | P.Gate _ | P.Region _ | P.Tail _ -> false)
        (P.nodes c.r.plan)
 
 type enc = { ec : ctx; eb : Buffer.t; efresh : string -> string; flat : bool }
@@ -760,6 +869,40 @@ let pp_prefix e env ~p ~path fields n =
   pr e.eb "}";
   Fmt.str "(%s + %d)" p n
 
+(* A field that takes the rest of its window: the bytes of a named one, all
+   zero or with none that is, as its type has them, then the zero byte that
+   ends them; an anonymous one is empty. *)
+let pp_tail e env ~p ~path node kind =
+  let named =
+    List.find_map
+      (function
+        | P.Bytes { label; at = Sized n; _ } when n == node ->
+            Option.map
+              (fun x -> (x, path_push path (name_in e.ec.r label)))
+              (List.assoc_opt label env)
+        | _ -> None)
+      e.ec.r.members
+  in
+  match (kind, named) with
+  | P.All, Some (x, _) ->
+      pr e.eb "if write { put(buf, %s, &%s[..]); }" p x;
+      Fmt.str "(%s + %s.len() as i64)" p x
+  | P.Zeros, Some (x, field) ->
+      refuse_if e (Fmt.str "!%s.iter().all(|&b| b == 0)" x) ~at:p ~field "Field";
+      pr e.eb "if write { zeros(buf, %s, %s.len() as i64); }" p x;
+      Fmt.str "(%s + %s.len() as i64)" p x
+  | P.Nul, Some (x, field) ->
+      refuse_if e (Fmt.str "%s.contains(&0)" x) ~at:p ~field "Field";
+      pr e.eb
+        "if write { put(buf, %s, &%s[..]); put(buf, %s + %s.len() as i64, \
+         &[0]); }"
+        p x p x;
+      Fmt.str "(%s + %s.len() as i64 + 1)" p x
+  | (P.All | P.Zeros), None -> p
+  | P.Nul, None ->
+      pr e.eb "if write { put(buf, %s, &[0]); }" p;
+      Fmt.str "(%s + 1)" p
+
 let rec pp_nodes e env ~p ~path nodes =
   List.fold_left
     (fun p node ->
@@ -832,6 +975,7 @@ and pp_node e env ~p ~path node =
           pr e.eb "if write { put(buf, %s, &%s[..]); }" p x
       | None -> pr e.eb "if write { zeros(buf, %s, %s); }" p n);
       Fmt.str "(%s + %s)" p n
+  | P.Tail (kind, _) -> pp_tail e env ~p ~path node kind
   | P.Gate (cond, presence, _, body) ->
       pp_gate e env ~p ~path cond presence body
   | P.Region (size, at_most, body) ->
@@ -940,7 +1084,7 @@ let rec region_label c nodes =
           match sub_of c var with
           | Some { path = Some [ l ]; _ } -> Some l
           | _ -> None)
-      | P.Span _ as node ->
+      | (P.Span _ | P.Tail _) as node ->
           List.find_map
             (function
               | P.Bytes { label; at = Sized n; _ } when n == node -> Some label
@@ -1010,6 +1154,34 @@ and pp_error ?short x ~p ~path node =
         ~got:(Fmt.str "(length - %s)" p)
         ~field:path "%s < 0 || %s > length - %s" n n p;
       Fmt.str "(%s + %s)" p n
+  | P.Tail (kind, _) -> (
+      (* The codec names the field: the first of its bytes that is not zero,
+         or its start where no byte is zero. *)
+      let label =
+        List.find_map
+          (function
+            | P.Bytes { label; at = Sized n; _ } when n == node -> Some label
+            | _ -> None)
+          x.xc.r.members
+      in
+      let field =
+        path_push path (Option.fold ~none:"" ~some:(name_in x.xc.r) label)
+      in
+      let z = x.xfresh "z" in
+      match kind with
+      | P.All -> "length"
+      | P.Zeros ->
+          pr x.xb
+            "if let Some(%s) = (%s..length).find(|&i| rd::<1>(buf, i)[0] != 0) \
+             { return Err(fail(%s, %s, Kind::NonZeroPadding)); }"
+            z p z field;
+          "length"
+      | P.Nul ->
+          pr x.xb
+            "let Some(%s) = (%s..length).find(|&i| rd::<1>(buf, i)[0] == 0) \
+             else { return Err(fail(%s, %s, Kind::MissingTerminator)); };"
+            z p p field;
+          Fmt.str "(%s + 1)" z)
   | P.Gate (cond, _, _, body) ->
       let g = x.xfresh "g" in
       pr x.xb "let %s: i64 = if %s {" g (text cond);
@@ -1099,7 +1271,7 @@ let pp_error_at ppf c =
 (* [end_at buf p] is where the record at [p] ends, placed from its bytes. *)
 let pp_end_at ppf c =
   let b = Buffer.create 256 in
-  let l = { c; b; fresh = counter () } in
+  let l = loc c b in
   find l End (P.nodes c.r.plan) "p" ~finish:(fun ~size:_ p -> pr b "Some(%s)" p);
   Fmt.pf ppf
     "#[inline]\n\
@@ -1153,7 +1325,7 @@ let pp_record_module ppf c =
 (* {2 The root} *)
 
 (* The root's [check], and the call of it over the bytes from [off]. *)
-let root_check ~size =
+let root_check ~size ~stop =
   match size with
   | Some _ ->
       ( "/// The check of the record at `off` in `buf`, its bytes from there:\n\
@@ -1177,11 +1349,10 @@ let root_check ~size =
          #[inline]\n\
          pub fn check(buf: &[u8], off: usize, len: usize) -> Check<'_> {\n\
         \    match off.checked_add(len).and_then(|end| buf.get(off..end)) {\n\
-        \        Some(frame) if check_frame(frame).is_some() => at(buf, off as \
-         i64),\n\
-        \        _ => Check(None),\n\
-        \    }\n\
-         }\n\n",
+        \        Some(frame) if check_frame(frame).is_some() => "
+        ^ (if stop then "at(&buf[..off + len], off as i64),\n"
+           else "at(buf, off as i64),\n")
+        ^ "        _ => Check(None),\n    }\n}\n\n",
         "check(buf, off, buf.len().saturating_sub(off))" )
 
 (* The body of [encode]. A record of constant size is [size] bytes, so its
@@ -1244,7 +1415,7 @@ let written c ~size ~own_check =
 
 let pp_root ppf ~size c =
   let rt = if borrows c.all c.r then "Record<'_>" else "Record" in
-  let check, window = root_check ~size in
+  let check, window = root_check ~size ~stop:(P.carries_stop c.all c.r) in
   let own_check =
     match size with Some _ -> "check(buf, off)" | None -> "check(buf, off, n)"
   in
@@ -1312,7 +1483,7 @@ let rec placed around = function
           Option.map (fun (o : P.output) -> (o.name, (o, around))) f.output)
         fields
       @ placed around rest
-  | (P.Span _ | P.Test _) :: rest -> placed around rest
+  | (P.Span _ | P.Test _ | P.Tail _) :: rest -> placed around rest
 
 (* A step of a path names a member by its accessor, which [Wire_ocaml] may
    have suffixed with ['_'] for a name of its own module. *)

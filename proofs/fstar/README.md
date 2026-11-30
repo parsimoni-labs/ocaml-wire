@@ -129,6 +129,16 @@ built-in integer `*`, so an older one no longer checks them.
   region; where it runs past the window, its contents read nothing, so they
   reject or end at a constant position, and the check after the region
   rejects (`unread_reject`, `close_pending`).
+- Tails: a field that takes the rest of its window (`Tail`: `all_bytes`,
+  `all_zeros`, `zeroterm`, and `zeroterm_at_most` as one in a region) takes
+  what `tail_size` finds in the bytes the window has left, all of them, all
+  of them when each is zero, or those the first zero byte ends. No bound is
+  ever left to a tail (`checks_next` is false of one), so the room the code
+  computes is the window's and not negative; `tail_size_le` proves the tail
+  takes no more, so the code checks no bound of it, and its size binds as
+  that of a span whose bound holds. A tail reports no decision, so
+  `make plans` has none of its own to justify; the decisions after one are
+  justified from the state `bind_tail` leaves.
 - `Plan.Proof.region_start_ok` (b633f225): a region's start split into the
   term of its position's sum and a constant (`Plan.Scan.region_start`)
   gives a base and a displacement that add up to the region's window, so
@@ -254,7 +264,8 @@ O1 lane's branch at 114c5dc3; this branch starts before it.
 
 | Model | Code |
 | --- | --- |
-| `Plan.Scan.node`: `Prefix`, `Span`, `Test`, `Gate`, `Region`, `Join`, `Close` | `Planner` nodes `Prefix`, `Span`, `Test`, `Gate` runs and `Region`; `Join` marks where `Emitter.dispatch` joins, `Close` where a region's contents end |
+| `Plan.Scan.node`: `Prefix`, `Span`, `Test`, `Tail`, `Gate`, `Region`, `Join`, `Close` | `Planner` nodes `Prefix`, `Span`, `Test`, `Tail`, `Gate` runs and `Region`; `Join` marks where `Emitter.dispatch` joins, `Close` where a region's contents end |
+| `tail_size`, `zeros`, `nul_end`, `bind_tail` | `Emitter.tail`, `Wire_runtime.Unchecked.zeros` and `nul_end`, the range `Planner.tail` gives a tail's size |
 | `exec` | `Emitter.walk` / `step` |
 | `win`, `frame` | the walk's `base` and `limit`, and those `step`'s `Region` case restores |
 | `ahead`, the `Prefix` guard, `known` | `Emitter.ahead`, `Emitter.bound`, the `known` field |
@@ -312,6 +323,13 @@ O1 lane's branch at 114c5dc3; this branch starts before it.
 
 ## What is not covered
 
+- That the scans of the runtime are the model's: `tail_size` reads the bytes
+  a tail's window has left one at a time, where
+  `Wire_runtime.Unchecked.zeros` and `nul_end` read 8 a load while 8 are
+  left, a word that holds a zero byte being one where
+  `(w - 0x01..01) land lnot w land 0x80..80` is not zero. The tests of the
+  runtime compare them with a loop over the bytes, at every length and
+  alignment up to three words; no proof does.
 - That the walk's ranges name only variables it bound, the premise
   `join_correct` takes: `inv` does not carry it, so it is not proved of
   the state `exec` reaches before a dispatch.
@@ -479,6 +497,12 @@ The mutants `quot-range-ends` and `rem-zero-divisor` change the range of a
 quotient and of a remainder: each end of the dividend divided by the same
 end of the divisor, and a remainder bounded by a divisor that may be zero.
 Each makes `range_sound` fail. They are not past defects.
+
+The mutants `tail-bound-left` and `tail-past-room` are of a field that
+takes the rest of its window: a span's bound left to the tail after it,
+which checks none, makes `Plan.Proof` fail; a tail that takes a byte more
+than the first zero byte ends makes `tail_size_le` fail. They are not past
+defects.
 
 The mutants `o1-drop-negative`, `o1-drop-wrap` and `o1-drop-unchecked`
 remove one premise each of the O1 rule that leaves a span's bound to the

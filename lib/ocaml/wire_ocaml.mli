@@ -111,15 +111,14 @@ val v :
     Raises [Invalid_argument], naming the field and the reason, for a codec no
     module covers: parameters, actions, a field of a type it does not read (a
     repetition, an array, a tagged union, a {!Wire.byte_array_where}, an
-    optional field with a default, a field that takes the rest of its bytes or
-    ends at a zero byte), a map [maps] does not name, or a map of a 64-bit
-    integer, a float or a {!Wire.uint}; for a field of a fold that is not one of
-    [c]'s, a field of bytes, a {!Wire.uint_var} whose size the record gives or a
-    field that holds a record, and for two fields of a fold that give one label;
-    for two folds of one name, and a fold whose name is not a value name or is
-    one the module defines; for [~maps] or [~simd:true] on a codec the module
-    does not cover; for [~simd:true] with the [`OCaml] target; and naming both
-    fields when two of them would define the same OCaml name. *)
+    optional field with a default), a map [maps] does not name, or a map of a
+    64-bit integer, a float or a {!Wire.uint}; for a field of a fold that is not
+    one of [c]'s, a field of bytes, a {!Wire.uint_var} whose size the record
+    gives or a field that holds a record, and for two fields of a fold that give
+    one label; for two folds of one name, and a fold whose name is not a value
+    name or is one the module defines; for [~maps] or [~simd:true] on a codec
+    the module does not cover; for [~simd:true] with the [`OCaml] target; and
+    naming both fields when two of them would define the same OCaml name. *)
 
 val name : t -> string
 (** [name t] is the name of [t]'s module: its file is [name t ^ ".ml"]. *)
@@ -147,7 +146,16 @@ val main : t list -> unit
     - [<field> v], the accessor of each named field, returning its value as the
       codec decodes it: one load for a field at a constant place inside the
       bytes the check guarantees. A field that holds a record answers the view
-      of the record's submodule, [None] where the layer is absent.
+      of the record's submodule, [None] where the layer is absent. A field that
+      takes the rest of its bytes ({!Wire.all_bytes}, {!Wire.all_zeros}) or ends
+      at a zero byte ({!Wire.zeroterm}, {!Wire.zeroterm_at_most}) answers a
+      [string], as {!Wire.View.get} does: the bytes to the end of the view's
+      window, or of the region of its record that holds it, or those before the
+      first zero byte, and [""] where they are not what the field holds. A view
+      of a record with such a field, or that holds a record with one, holds the
+      end of its window, the [len] bytes [check] was given, and the view of a
+      record it holds the end of the region around that record; a view of any
+      other record holds its buffer and its offset alone.
     - [set_<field> v x] for each field at a constant place that no constraint,
       enum, size, presence or where clause reads, which writes [x] in place, so
       the record still passes its check, and raises [Invalid_argument] on a
@@ -399,6 +407,11 @@ module Plan : sig
     output : output option;
   }
 
+  (** The bytes a field takes of what its window has left: all of them, all of
+      them when each is zero, or those up to the first that is zero, that one
+      included. *)
+  type tail = All | Zeros | Nul
+
   type node =
     | Prefix of field list * int
         (** Fields at constant offsets, and the bytes they span. *)
@@ -409,6 +422,10 @@ module Plan : sig
     | Region of int Wire.Private.Types.expr * bool * node list
         (** A sized window, [true] when its nodes may use less of it. *)
     | Test of bool Wire.Private.Types.expr  (** A where clause. *)
+    | Tail of tail * string
+        (** A field that takes the rest of its window, and the variable of its
+            size in bytes: no check of a bound covers it, and none is left to
+            the code after it. *)
 
   type t
 
@@ -751,4 +768,15 @@ module Plan : sig
       accessor's name: an integer or a bitfield at a constant offset inside the
       bytes a view of [r] holds, which no constraint, enum, size, presence or
       where clause reads. *)
+
+  (** {2:windows Windows}
+
+      A {!Tail} reads up to the end of its window: that of the region around it,
+      or else that of its record, which the view of such a record holds. *)
+
+  val carries_stop : records -> record -> bool
+  (** [carries_stop t r] is [true] when a view of [r] holds the end of its
+      window: [r] has a {!Tail}, or holds a record whose views do. The view of a
+      record it holds ends where the region around that record does, or else
+      where its own does. *)
 end

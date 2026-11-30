@@ -1443,6 +1443,62 @@ let span ?(implied = false) w size p =
   let w = bind_span w ~implied ~n_range ~ends size p n e in
   ({ w with known = 0; depth = w.depth + 1 }, n, { var = Some e; at = 0 })
 
+(* A field that takes the rest of its window from [p], [kind] saying which
+   bytes: its size, bound to [v], and where it ends. No bound is left to a
+   tail ({!checks_next}), so [p] lies in the window, and the tail takes no
+   more than the window has left, so its end needs no check. [All] reads
+   nothing, [Zeros] rejects a byte that is not zero and [Nul] a window with
+   no zero byte left. *)
+let tail w kind v p =
+  if is_fstar w.m.num then
+    fail_unsupported
+      "the F* rendering of a field that takes the rest of its bytes";
+  let num = pos_num w.m.num in
+  let unboxed = rep num = Unboxed in
+  let int x = if unboxed then Fmt.str "(U.to_int %s)" x else x in
+  let room =
+    let held, room = room w p in
+    let room = if p.at = 0 then room else binop held "-" room (lit held p.at) in
+    (* A size is held as a position is: an [int] with [Boxed]. *)
+    if rep held = Boxed then Fmt.str "(%s.to_int %s)" (i64_ops held) room
+    else room
+  in
+  (* The scan [f] of the [n] bytes at [p]. *)
+  let scan w f n =
+    let w, o, at = address w p in
+    let first =
+      if not unboxed then addr Tagged o at
+      else if at = 0 then Fmt.str "(B.offset %s)" o
+      else Fmt.str "(B.offset %s + %d)" o at
+    in
+    (w, Fmt.str "(%s.%s buf %s %s)" w.m.src.u f first (int n))
+  in
+  let reject w test =
+    pf w "if %s then %s else@\n" test (w.m.fail Bounds);
+    { w with depth = w.depth + 1 }
+  in
+  let w =
+    match kind with
+    | All ->
+        pf w "let %s = %s in@\n" v room;
+        w
+    | Zeros ->
+        pf w "let %s = %s in@\n" v room;
+        let w, zeros = scan w "zeros" v in
+        reject w ("not " ^ zeros)
+    | Nul ->
+        let w, n = scan w "nul_end" room in
+        pf w "let %s = %s in@\n" v
+          (if unboxed then Fmt.str "(U.of_int %s)" n else n);
+        reject w (relation num "<" v (lit num 0))
+  in
+  let e = w.fresh "e" in
+  pf w "let %s = %s in@\n" e (binop num "+" (pos_expr num p) v);
+  let n_range = (0, beyond) in
+  let ends = end_range w n_range p in
+  let w = bind_span w ~implied:false ~n_range ~ends (T.Ref (T.I, v)) p v e in
+  ({ w with known = 0; ints = Sset.add v w.ints }, { var = Some e; at = 0 })
+
 (* The bytes a run of prefixes and tests from here needs, checked at once. *)
 let rec ahead = function
   | Prefix (_, n) :: rest -> extent n (ahead rest)
@@ -1516,7 +1572,7 @@ let rec copyable budget = function
   | [] -> budget >= 0
   | Gate _ :: _ -> false
   | Prefix (fields, _) :: rest -> copyable (budget - List.length fields) rest
-  | (Span _ | Test _) :: rest -> copyable (budget - 1) rest
+  | (Span _ | Test _ | Tail _) :: rest -> copyable (budget - 1) rest
   | Region (_, _, body) :: rest ->
       copyable (budget - 1) body && copyable (budget - 1) rest
 
@@ -1623,13 +1679,16 @@ let node_label w = function
   | Prefix (f :: _, _) -> field_label w f
   | Prefix ([], _) -> "prefix"
   | Span _ -> "span"
+  | Tail _ -> "tail"
   | Test _ -> "where"
   | Region _ -> "region"
   | Gate (_, o, _, _) -> case_label o ^ "_cases"
 
 (* The conditions a node opens in the function that writes it; a dispatch
    counts its own. *)
-let opens = function Prefix _ | Span _ | Test _ | Region _ -> 1 | Gate _ -> 0
+let opens = function
+  | Prefix _ | Span _ | Test _ | Region _ | Tail _ -> 1
+  | Gate _ -> 0
 
 (* The join [j] after [gates], whose body is [k], and the jump to it from a
    case that ran, or from none. *)
@@ -1678,7 +1737,7 @@ let checks_next w = function
   | Gate _ :: _ as nodes ->
       let gates, _, tree = dispatch_tree w nodes in
       Option.is_some (hoisted gates tree)
-  | Test _ :: _ | [] -> false
+  | (Test _ | Tail _) :: _ | [] -> false
 
 (* Where a region at [p] starts: a variable from the window's offset, and the
    distance from it. A start that is one term plus a positive constant, such
@@ -1712,7 +1771,7 @@ let reads_nothing m nodes =
       | Prefix (fields, _) ->
           List.for_all (fun f -> not (Sset.mem f.id m.live)) fields
       | Test _ -> true
-      | Span _ | Gate _ | Region _ -> false)
+      | Span _ | Gate _ | Region _ | Tail _ -> false)
     nodes
 
 (* Rejects a region whose contents, walked by [w''] up to [cp], did not end
@@ -1749,6 +1808,9 @@ and step w nodes p k =
   | Test cond :: rest ->
       let w = check w Where cond in
       walk (refine w [ cond ]) rest p k
+  | Tail (kind, v) :: rest ->
+      let w, p = tail w kind v p in
+      walk w rest p k
   | Region (size, at_most, body) :: rest ->
       let w', n, stop =
         span ~implied:(reads_nothing w.m body && checks_next w rest) w size p

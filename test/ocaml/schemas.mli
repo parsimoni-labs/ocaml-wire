@@ -321,3 +321,44 @@ val stacked : stacked Codec.t
 (** [stacked] is a kind and flags, then a {!val-checked} record when the kind is
     [0x0800], as Ethernet carries IPv4. One 64-bit word holds the kind and the
     fields of the record after it. *)
+
+type tails_body = UInt8.t * string
+(** A {!val-tails_body} record: its kind and the rest of its bytes. *)
+
+type tails = {
+  tag : UInt8.t;
+  size : UInt8.t;
+  name : string;
+  body : tails_body;
+  note : string option;
+  pad : string;
+}
+(** A {!val-tails} record. *)
+
+val tails_body : tails_body Codec.t
+(** [tails_body] is a byte, then every byte its window has left. *)
+
+val tails_name : (string, tails) Codec.field
+(** [tails_name] is the field {!field-name} of {!val-tails}. *)
+
+val tails_pad : (string, tails) Codec.field
+(** [tails_pad] is the field {!field-pad} of {!val-tails}. *)
+
+val tails_rest : (string, tails_body) Codec.field
+(** [tails_rest] is the last field of {!val-tails_body}. *)
+
+val tails_text : (string, string) Codec.field
+(** [tails_text] is the field of the record {!field-note} holds. *)
+
+val tails_body_field : (tails_body, tails) Codec.field
+(** [tails_body_field] is the field {!field-body} of {!val-tails}. *)
+
+val tails_note_field : (string option, tails) Codec.field
+(** [tails_note_field] is the field {!field-note} of {!val-tails}. *)
+
+val tails : tails Codec.t
+(** [tails] has the fields that take the rest of their bytes or end at a zero
+    byte: a name of at most 4 bytes that a zero byte ends, a region of [len]
+    bytes holding a {!val-tails_body}, whose last field takes what the region
+    has left, a string a zero byte ends when the low bit of {!field-tag} is set,
+    and zeros to the end. *)

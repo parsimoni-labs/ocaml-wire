@@ -382,6 +382,24 @@ let bind_span_ok (len:nat) (lim:var) (w:st) (en:env) (pending:bool) (implied:boo
     assert (sound_ranges w'.rg en')
 #pop-options
 
+(* Binding the size of a tail keeps the invariant: the size is no more
+   than a window holds. *)
+let bind_tail_ok (len:nat) (lim:var) (w:st) (en:env) (k:var) (j:int)
+  : Lemma (requires inv len lim w en false /\ not (w.sc k) /\ 0 <= j /\ j <= len)
+          (ensures (let w1 = bind_tail w k in
+                    let en1 = upd en k j in
+                    inv len lim w1 en1 false /\
+                    posval en1 w1.p == posval en w.p /\
+                    agrees w.sc w1.sc en en1))
+  = let w1 = bind_tail w k in
+    let en1 = upd en k j in
+    max_string_length_small ();
+    facts_upd w.sc en k j w.facts;
+    bounded_upd w.sc len en k j w.bounded;
+    sums_upd w en k j;
+    assert (sums_ok w1 en1);
+    assert (sound_ranges w1.rg en1)
+
 (* {1 Where clauses} *)
 
 let refine_ok (len:nat) (lim:var) (w:st) (en:env) (c:cond)
@@ -719,6 +737,31 @@ let rec exec_spec (o:opts) (rd:reader) (x:win) (w:st) (en:env) (pending:bool) (l
            | _ -> ())
         | None -> ()
       end
+    | Tail t k n e :: r ->
+      (* No bound is left to a tail, so the position is in the window and
+         the room the code computes is the window's; the tail takes no more
+         of it, so its size binds as a span's that fits. *)
+      room_value len lim w en pending;
+      pos_bound len lim w en pending;
+      (match w.p.pv with Some v -> assert (0 <= en v) | None -> ());
+      assert (0 <= pv /\ pv <= len);
+      let room : nat = len - pv in
+      tail_size_le t rd (x.wb + pv) room;
+      (match tail_size t rd (x.wb + pv) room with
+       | None -> ()
+       | Some j ->
+         let w1 = bind_tail w k in
+         let en1 = upd en k j in
+         bind_tail_ok len lim w en k j;
+         frames_agree w.sc w1.sc en en1 x.wb len x.frames;
+         let ends = end_range w1 (size_range w1 (V k)) w1.p in
+         bind_span_ok len lim w1 en1 false false n e (V k) j;
+         let w2 = bind_span w1 false n e (V k) ends in
+         let en2 = upd (upd en1 n j) e (pv + j) in
+         frames_agree w1.sc w2.sc en1 en2 x.wb len x.frames;
+         assert (w2.held == w.held);
+         assert (held_ok o rd x w2);
+         exec_spec o rd x w2 en2 false r)
     | Test c :: r ->
       (match holds en c with
        | Some true ->
@@ -871,6 +914,12 @@ let rec spec_no_fault (rd:reader) (wb len:int) (fr:list (int & int & int)) (en:e
       (match ev en s with
        | Some k -> if k < 0 || p + k > len then () else spec_no_fault rd wb len fr (upd (upd en n k) e (p + k)) (p + k) r
        | None -> ())
+    | Tail t k n e :: r ->
+      if p > len then ()
+      else
+        (match tail_size t rd (wb + p) (len - p) with
+         | None -> ()
+         | Some j -> spec_no_fault rd wb len fr (upd (upd (upd en k j) n j) e (p + j)) (p + j) r)
     | Test c :: r -> spec_no_fault rd wb len fr en p r
     | Gate sel cs d :: r ->
       chosen_size en sel cs d r;

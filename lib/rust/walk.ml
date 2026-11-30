@@ -510,6 +510,20 @@ let rec scan_walk s nodes rest k =
   | P.Test cond :: nodes ->
       scan_check s cond;
       scan_walk { s with scope = P.Scope.refine s.scope [ cond ] } nodes rest k
+  | P.Tail (kind, _) :: nodes ->
+      (* The window is a slice of exactly its bytes: what it has left is the
+         field's, checked where its type says what it holds, and the bytes
+         up to its first zero where it ends there. *)
+      let next = s.fresh "r" in
+      (match kind with
+      | P.All -> line s "let %s = &%s[%s.len()..];" next rest rest
+      | P.Zeros ->
+          line s "if !%s.iter().all(|&b| b == 0) { return None; }" rest;
+          line s "let %s = &%s[%s.len()..];" next rest rest
+      | P.Nul ->
+          line s "let %s = %s.get(%s.iter().position(|&b| b == 0)? + 1..)?;"
+            next rest rest);
+      scan_walk s nodes next k
   | P.Region (size, at_most, body) :: nodes ->
       let n = scan_size s size rest in
       let child = s.fresh "r" and next = s.fresh "r" in

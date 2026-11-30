@@ -362,7 +362,7 @@ let rec tested = function
   | [] -> []
   | Gate (e, _, _, body) :: rest -> T.collect_refs e @ tested body @ tested rest
   | Region (_, _, body) :: rest -> tested body @ tested rest
-  | (Prefix _ | Span _ | Test _) :: rest -> tested rest
+  | (Prefix _ | Span _ | Test _ | Tail _) :: rest -> tested rest
 
 (* The bytes {!read_ahead} loads for the field [f]. *)
 let loaded (f : field) =

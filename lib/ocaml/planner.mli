@@ -81,15 +81,22 @@ type field = {
     runs them, the closed enum the encoder checks it against, the map it goes
     through and, for a named scalar, the output it is. *)
 
+(** The bytes a field takes of what its window has left: all of them, all of
+    them when each is zero, or those up to the first that is zero, that one
+    included. *)
+type tail = All | Zeros | Nul
+
 (** A step of the plan: a run of fields at constant offsets and its size, a span
-    to skip, a gate over the nodes of an optional field, a sized region, or a
-    where clause. *)
+    to skip, a gate over the nodes of an optional field, a sized region, a where
+    clause, or a field that takes the rest of its window, with the variable of
+    its size. *)
 type node =
   | Prefix of field list * int
   | Span of int T.expr
   | Gate of bool T.expr * output * output list * node list
   | Region of int T.expr * bool * node list
   | Test of bool T.expr
+  | Tail of tail * string
 
 type plan = {
   record : string;
@@ -188,10 +195,10 @@ val plan_of : ?maps:maps -> T.struct_ -> plan
 val plan_apart : T.struct_ -> plan * sub list * (string list * node) list
 (** [plan_apart s] is the plan of the struct [s] in which each record a field
     holds is a {!Span} of the variable {!sub.var}, ranging over [[0, beyond]],
-    those records, in the order the plan reaches them, and the span of each
-    named field of bytes of variable size, with the field's path. Its outputs
-    are those of [s]'s own fields. Raises [Invalid_argument] as {!plan_of} does.
-*)
+    those records, in the order the plan reaches them, and the {!Span} or the
+    {!Tail} of each named field of bytes of variable size, with the field's
+    path. Its outputs are those of [s]'s own fields. Raises [Invalid_argument]
+    as {!plan_of} does. *)
 
 val beyond : int
 (** [beyond] is [Sys.max_string_length + 1], the extent of any offset past the

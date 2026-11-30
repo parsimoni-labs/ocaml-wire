@@ -64,6 +64,7 @@ let rec typ_text : type a. V.t -> a T.typ -> string =
   | T.Codec { codec_id; _ } -> sub_module t codec_id ^ ".record"
   | T.Byte_slice _ -> "Bytesrw.Bytes.Slice.t"
   | T.Byte_array _ -> "string"
+  | T.All_bytes | T.All_zeros | T.Zeroterm | T.Zeroterm_at_most _ -> "string"
   | T.Unit -> "unit"
   | T.Uint_var _ -> rt ^ ".UInt63.t"
   | typ -> (
@@ -110,19 +111,27 @@ let present r l =
 
 let name m = V.member_name m
 
+(* The record the view [s] of the member [m] holds, which reads it in the
+   window the view has. *)
+let sub_value ?id t m =
+  match m with
+  | V.Sub { sub; _ } ->
+      let id = Option.value ~default:sub.codec_id id in
+      Fmt.str "%s.of_view s" (sub_module t id)
+  | _ -> invalid_arg "Value_module.sub_value: not a record"
+
 (* The expression of the value of the field [l] of type [typ] in the record
    at the view [v] of [b], through its accessors. *)
 let rec value : type a. V.t -> V.record -> string -> a T.typ -> string =
  fun t r l typ ->
   let missing () = Fmt.invalid_arg "Value_module: no accessor for %s" l in
+  let read m = Fmt.str "(%s v')" (name m) in
   match typ with
   | T.Optional { inner; _ } -> (
       match sub r l with
-      | Some (V.Sub { name; sub; _ }) ->
-          let m = sub_module t sub.codec_id in
-          Fmt.str
-            "(match %s v' with Some s -> Some (%s.of_view s) | None -> None)"
-            name m
+      | Some (V.Sub { name; _ } as m) ->
+          Fmt.str "(match %s v' with Some s -> Some (%s) | None -> None)" name
+            (sub_value t m)
       | _ -> (
           match present r l with
           | Some p ->
@@ -136,11 +145,11 @@ let rec value : type a. V.t -> V.record -> string -> a T.typ -> string =
   | T.Codec { codec_id; _ } -> (
       match sub r l with
       | Some m ->
-          let md = sub_module t codec_id in
           Fmt.str
-            "(match %s v' with Some s -> %s.of_view s | None -> invalid_arg \
-             (codec_name ^ %S))"
-            (name m) md
+            "(match %s v' with Some s -> %s | None -> invalid_arg (codec_name \
+             ^ %S))"
+            (name m)
+            (sub_value ~id:codec_id t m)
             (Fmt.str ": the record %s moved" (name m))
       | None -> missing ())
   | T.Byte_slice _ | T.Byte_array _ -> (
@@ -149,7 +158,7 @@ let rec value : type a. V.t -> V.record -> string -> a T.typ -> string =
       | None -> missing ())
   | _ -> (
       match (scalar r l, bytes r l) with
-      | Some m, _ | None, Some m -> Fmt.str "(%s v')" (name m)
+      | Some m, _ | None, Some m -> read m
       | None, None -> missing ())
 
 (* The printer of a value of [typ], with [Format]'s primitives and the
@@ -170,7 +179,8 @@ let rec pp_text : type a. V.t -> a T.typ -> string =
   | T.Byte_slice _ ->
       "(fun ppf s -> Format.pp_print_string ppf (String.escaped \
        (Bytesrw.Bytes.Slice.to_string s)))"
-  | T.Byte_array _ ->
+  | T.Byte_array _ | T.All_bytes | T.All_zeros | T.Zeroterm
+  | T.Zeroterm_at_most _ ->
       "(fun ppf s -> Format.pp_print_string ppf (String.escaped s))"
   | T.Unit -> "(fun ppf () -> Format.pp_print_string ppf \"()\")"
   | T.Uint_var _ -> rt ^ ".UInt63.pp"
@@ -220,10 +230,10 @@ let pp_of_view ppf ~target t (r : V.record) =
                 (fun (l, T.Field f) -> l ^ " = " ^ value t r l f.field_typ)
                 fields))
   in
+  let view = if target = `OxCaml then "t @ local" else "t" in
   (* Primed, the view is named apart from every accessor. *)
-  Fmt.pf ppf "let of_view (%s : %s) : record =@\n%s@\n@\n"
-    (if Record_module.uses body "v'" then "v'" else "_")
-    (if target = `OxCaml then "t @ local" else "t")
+  let param body = if Record_module.uses body "v'" then "v'" else "_" in
+  Fmt.pf ppf "let of_view (%s : %s) : record =@\n%s@\n@\n" (param body) view
     body
 
 (* {2 Encoding}
@@ -405,6 +415,44 @@ let pp_span ppf e env ~p node size =
   | None -> Fmt.pf ppf "if write then Bytes.fill buf %s %s '\\000';@\n" p n);
   Fmt.str "(%s + %s)" p n
 
+(* A field that takes the rest of its window: the bytes of a named one, all
+   zero or with none that is, as its type has them, then the zero byte that
+   ends them; an anonymous one is empty. *)
+let pp_tail ppf e env ~p node kind =
+  let named =
+    List.find_map
+      (function
+        | V.Bytes { label; at = Sized n; _ } when n == node ->
+            env_value env label
+        | _ -> None)
+      e.r.members
+  in
+  let length x = Fmt.str "(String.length %s)" x in
+  match (kind, named) with
+  | All, Some x ->
+      Fmt.pf ppf "if write then %s@\n" (blit false x ~at:p ~n:(length x));
+      Fmt.str "(%s + %s)" p (length x)
+  | Zeros, Some x ->
+      Fmt.pf ppf "%s;@\n"
+        (refuse_if
+           (Fmt.str "String.exists (fun c -> c <> '\\000') %s" x)
+           "a field of zeros holds a byte that is not zero");
+      Fmt.pf ppf "if write then Bytes.fill buf %s %s '\\000';@\n" p (length x);
+      Fmt.str "(%s + %s)" p (length x)
+  | Nul, Some x ->
+      Fmt.pf ppf "%s;@\n"
+        (refuse_if
+           (Fmt.str "String.contains %s '\\000'" x)
+           "a field that ends at a zero byte holds one");
+      Fmt.pf ppf "if write then begin@\n%s@\n"
+        (blit false x ~at:p ~n:(length x));
+      Fmt.pf ppf "Bytes.set_uint8 buf (%s + %s) 0@\nend;@\n" p (length x);
+      Fmt.str "(%s + %s + 1)" p (length x)
+  | (All | Zeros), None -> p
+  | Nul, None ->
+      Fmt.pf ppf "if write then Bytes.set_uint8 buf %s 0;@\n" p;
+      Fmt.str "(%s + 1)" p
+
 (* An optional field of the record's own is a function of its own, which
    binds the values it reads again, so each function of the encoder stays
    small. Its name has a prime, which no accessor's has. *)
@@ -450,6 +498,7 @@ and pp_node ppf e env ~p node =
       | Some x -> Fmt.str "(%s.encode_at ~write %s buf %s)" m x p
       | None -> invalid_arg "Value_module: a record of no field")
   | Span size -> pp_span ppf e env ~p node size
+  | Tail (kind, _) -> pp_tail ppf e env ~p node kind
   | Gate (cond, presence, _, body) -> pp_gate e env ~p cond presence body
   | Region (size, at_most, body) ->
       let n = e.fresh () in
@@ -537,6 +586,22 @@ let pp_encode ppf t (r : V.record) =
    of input met at the first field that does not fit, in the record or in one
    it holds, gives way to the record's own. *)
 
+(* The scans the walk that finds an error names its field by: the first
+   zero byte from [i] before [stop], and the first byte that is not zero,
+   [-1] where there is none. *)
+let scans ~uses =
+  let scan name test =
+    if uses name then
+      Fmt.str
+        "let rec %s buf i stop =\n\
+         if i >= stop then (-1)\n\
+         else if Bytes.get_uint8 buf i %s 0 then i\n\
+         else %s buf (i + 1) stop\n\n"
+        name test name
+    else ""
+  in
+  scan "nul_from" "=" ^ scan "non_zero_from" "<>"
+
 (* The helpers the values' code raises through, one call each, those [uses]
    names. [fail] serves the others. *)
 let helpers ~uses =
@@ -573,6 +638,7 @@ let helpers ~uses =
             | _ -> false\n\n"
            errors errors error
        else "");
+      scans ~uses;
       (if field_unless then
          Fmt.str
            "let[@inline] field_unless c at field v =\n\
@@ -700,7 +766,7 @@ let rec region_label e nodes =
           match List.find_opt (fun (s : sub) -> s.var = var) e.er.subs with
           | Some { path = Some [ l ]; _ } -> Some l
           | _ -> None)
-      | Span _ as node ->
+      | (Span _ | Tail _) as node ->
           List.find_map
             (function
               | V.Bytes { label; at = Sized n; _ } when n == node -> Some label
@@ -803,6 +869,32 @@ and pp_error ?short ppf e ~p ~path node =
            ~got:(Fmt.str "(length - %s)" p)
            ~field:path "%s < 0 || %s > length - %s" n n p);
       Fmt.str "(%s + %s)" p n
+  | Tail (kind, _) -> (
+      (* The codec names the field: the first of its bytes that is not zero,
+         or its start where no byte is zero. *)
+      let label =
+        List.find_map
+          (function
+            | V.Bytes { label; at = Sized n; _ } when n == node -> Some label
+            | _ -> None)
+          e.er.members
+      in
+      let field =
+        path_text path (Option.fold ~none:"" ~some:(name_in e) label)
+      in
+      let z = e.efresh () in
+      match kind with
+      | All -> "length"
+      | Zeros ->
+          Fmt.pf ppf "let %s = non_zero_from buf %s length in@\n" z p;
+          Fmt.pf ppf "fail_unless (%s < 0) %s %s %s.Non_zero_padding;@\n" z z
+            field error;
+          "length"
+      | Nul ->
+          Fmt.pf ppf "let %s = nul_from buf %s length in@\n" z p;
+          Fmt.pf ppf "fail_unless (%s >= 0) %s %s %s.Missing_terminator;@\n" z p
+            field error;
+          Fmt.str "(%s + 1)" z)
   | Gate (cond, _, _, body) ->
       let b = Buffer.create 256 in
       let bppf = Format.formatter_of_buffer b in
@@ -945,7 +1037,7 @@ let ml_root ppf ~target t (r : V.record) =
      let decode buf ~off =@\n\
      if off < 0 then %s.negative_offset off;@\n\
      let c = %s in@\n\
-     if c >= 0 then Ok (of_view { buf; off = c }) else first_error buf off@\n\
+     if c >= 0 then Ok (of_view { buf; off = c%s }) else first_error buf off@\n\
      @\n\
      let validate buf ~off =@\n\
      if off < 0 then %s.negative_offset off;@\n\
@@ -955,6 +1047,7 @@ let ml_root ppf ~target t (r : V.record) =
     (root_check t ~stop:"Bytes.length buf")
     errors
     (root_check t ~stop:"Bytes.length buf")
+    (if V.carries_stop t r then "; stop = Bytes.length buf" else "")
     errors;
   pp_root_encode ppf t
 

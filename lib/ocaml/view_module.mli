@@ -24,7 +24,7 @@ type member =
       *)
 
 (** Where the bytes of a field are: at a constant offset in a prefix, or in a
-    span of the plan. *)
+    {!Planner.Span} or a {!Planner.Tail} of the plan. *)
 and bytes_at = Fixed of field | Sized of node
 
 type record = {
@@ -123,3 +123,17 @@ val settable : record -> (string * field) list
     its accessor's name: an integer or a bitfield at a constant offset inside
     the bytes a view of [r] holds, which no constraint, enum, size, presence or
     where clause reads. *)
+
+(** {1 Windows}
+
+    A field that takes the rest of its window reads up to the end of its buffer,
+    or of the region of its record around it. A record that ends where its
+    window does has a value only in a window, which a view does not hold: the
+    decoder of the values hands it the window's end. *)
+
+val carries_stop : t -> record -> bool
+(** [carries_stop t r] is [true] when a view of [r] holds the end of its window:
+    [r] has a field that takes the rest of its window or ends at a zero byte, or
+    holds a record whose views do. Its accessors read no byte past that end, and
+    the view of a record it holds ends where the region around that record does,
+    or else where its own does. *)

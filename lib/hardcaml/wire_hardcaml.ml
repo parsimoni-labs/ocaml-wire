@@ -372,6 +372,10 @@ and step c facts state limit = function
   | P.Test condition -> check c state condition
   | P.Prefix (fields, size) -> emit_prefix c facts state limit fields size
   | P.Span size -> emit_span c facts state limit size
+  | P.Tail _ ->
+      invalid_arg
+        "Wire_hardcaml: a field that takes the rest of its bytes or ends at a \
+         zero byte"
   | P.Region (size, at_most, body) ->
       emit_region c facts state limit size at_most body
   | P.Gate (predicate, present, children, body) ->

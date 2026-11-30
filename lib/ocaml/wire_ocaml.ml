@@ -296,12 +296,15 @@ module Plan = struct
     output : output option;
   }
 
+  type nonrec tail = tail = All | Zeros | Nul
+
   type nonrec node = node =
     | Prefix of field list * int
     | Span of int T.expr
     | Gate of bool T.expr * output * output list * node list
     | Region of int T.expr * bool * node list
     | Test of bool T.expr
+    | Tail of tail * string
 
   type t = plan
 
@@ -488,4 +491,5 @@ module Plan = struct
     | exception Unsupported why -> invalid_arg why
 
   let settable = View_module.settable
+  let carries_stop = View_module.carries_stop
 end

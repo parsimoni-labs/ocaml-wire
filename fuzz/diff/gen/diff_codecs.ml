@@ -1384,9 +1384,171 @@ let num_scan =
       corpus = num_corpus;
     }
 
+let tail_outputs name s =
+  [
+    (name ^ "_len", String.length s);
+    ( name ^ "_sum",
+      String.fold_left
+        (fun a c -> ((a * 31) + Char.code c) land 0x3fff_ffff)
+        0 s );
+  ]
+
+(* Fields that take the rest of their bytes, and fields that end at a zero
+   byte: a name of at most 4 bytes that a zero byte ends, a region of a size
+   a field gives that holds a record that holds a record whose last field
+   takes what the region has left, an optional record of a string a zero byte
+   ends, and an optional record that ends with zeros to the end. *)
+type tail_record = {
+  flags : Wire.UInt8.t;
+  size : Wire.UInt8.t;
+  name : string;
+  body : Wire.UInt8.t * (Wire.UInt8.t * string);
+  note : string option;
+  trailer : (Wire.UInt8.t * string) option;
+}
+
+let tail_codec =
+  let open Wire in
+  let rest =
+    Codec.v "ScanTailRest"
+      (fun level rest -> (level, rest))
+      Codec.[ Field.v "level" uint8 $ fst; Field.v "rest" all_bytes $ snd ]
+  in
+  let body =
+    Codec.v "ScanTailBody"
+      (fun kind inner -> (kind, inner))
+      Codec.[ Field.v "kind" uint8 $ fst; Field.v "inner" (codec rest) $ snd ]
+  in
+  let note =
+    Codec.v "ScanTailNote" Fun.id Codec.[ Field.v "text" zeroterm $ Fun.id ]
+  in
+  let trailer =
+    Codec.v "ScanTailTrailer"
+      (fun mark pad -> (mark, pad))
+      Codec.[ Field.v "mark" uint8 $ fst; Field.v "pad" all_zeros $ snd ]
+  in
+  let flags = Field.v "flags" uint8 and len = Field.v "size" uint8 in
+  let bit n = Expr.(Field.ref flags land int n <> int 0) in
+  Codec.v "ScanTail"
+    (fun flags size name body note trailer ->
+      { flags; size; name; body; note; trailer })
+    Codec.
+      [
+        (flags $ fun r -> r.flags);
+        (len $ fun r -> r.size);
+        (Field.v "name" (zeroterm_at_most ~size:(int 4)) $ fun r -> r.name);
+        ( Field.v "body" (nested ~size:(Field.ref len) (codec body)) $ fun r ->
+          r.body );
+        (Field.optional "note" ~present:(bit 1) (codec note) $ fun r -> r.note);
+        ( Field.optional "trailer" ~present:(bit 2) (codec trailer) $ fun r ->
+          r.trailer );
+      ]
+
+let tail_values r =
+  let open Wire in
+  [
+    ("flags", UInt8.to_int r.flags);
+    ("size", UInt8.to_int r.size);
+    ("body_kind", UInt8.to_int (fst r.body));
+    ("body_inner_level", UInt8.to_int (fst (snd r.body)));
+    ("note_present", Bool.to_int (Option.is_some r.note));
+    ("trailer_present", Bool.to_int (Option.is_some r.trailer));
+    ( "trailer_mark",
+      Option.fold ~none:0 ~some:(fun (m, _) -> UInt8.to_int m) r.trailer );
+  ]
+  @ tail_outputs "name" r.name
+  @ tail_outputs "body_inner_rest" (snd (snd r.body))
+  @ tail_outputs "note_text" (Option.value ~default:"" r.note)
+  @ tail_outputs "trailer_pad" (Option.fold ~none:"" ~some:snd r.trailer)
+
+(* The frame of {!tail_codec} of the name [name], a body of [size] bytes, a
+   note when [note] is given, and a trailer of [pad] zeros when it is; [raw]
+   fills its other bytes, none with a zero. *)
+let tail_frame ~raw ~name ~size ~note ~pad =
+  let byte k =
+    if Bytes.length raw = 0 then 0x5a
+    else Bytes.get_uint8 raw (k mod Bytes.length raw) lor 1
+  in
+  let text = Option.fold ~none:"" ~some:(fun s -> s ^ "\000") note in
+  let bit n x = if Option.is_some x then n else 0 in
+  let b = Buffer.create 32 in
+  Buffer.add_uint8 b (byte 0 land 0xfc lor bit 1 note lor bit 2 pad);
+  Buffer.add_uint8 b size;
+  Buffer.add_string b name;
+  Buffer.add_string b (String.make (4 - String.length name) '\000');
+  Buffer.add_string b (String.init size (fun k -> Char.chr (byte (k + 1))));
+  Buffer.add_string b text;
+  Option.iter
+    (fun pad ->
+      Buffer.add_uint8 b (byte 7);
+      Buffer.add_string b (String.make pad '\000'))
+    pad;
+  Buffer.to_bytes b
+
+(* [f], and [f] with each byte a check reads changed: no zero in its name, a
+   zero early in it, its size one more and one less, its note and its
+   trailer asked for and not, and a byte of its zeros that is not zero. *)
+let tail_variants f =
+  let changed at x =
+    let g = Bytes.copy f in
+    if at >= 0 && at < Bytes.length g then Bytes.set_uint8 g at x;
+    g
+  in
+  let n = Bytes.length f in
+  let at k = if k < n then Bytes.get_uint8 f k else 0 in
+  [
+    f;
+    Bytes.cat (Bytes.sub f 0 (min n 2)) (Bytes.make (max 0 (n - 2)) 'x');
+    changed 2 0;
+    changed 5 0x41;
+    changed 1 (at 1 + 1);
+    changed 1 (max 0 (at 1 - 1));
+    changed 1 0;
+    changed 1 255;
+    changed 0 (at 0 lxor 1);
+    changed 0 (at 0 lxor 2);
+    changed 0 (at 0 lxor 3);
+    changed (n - 1) 7;
+    changed (n - 2) 0x80;
+  ]
+
+let tail_frames raw =
+  List.concat_map
+    (fun (name, size, note, pad) ->
+      tail_variants (tail_frame ~raw ~name ~size ~note ~pad))
+    [
+      ("", 2, None, None);
+      ("", 1, None, Some 0);
+      ("abc", 2, None, Some 3);
+      ("ab", 4, Some "", None);
+      ("a", 9, Some "note", Some 9);
+      ("abc", 17, Some "a longer note than a word", Some 17);
+      ("", 3, None, Some 31);
+    ]
+
+(* Each frame cut at every length, and with a byte after it, zero and not. *)
+let tail_corpus () =
+  let cuts f =
+    Bytes.cat f (Bytes.make 1 '\000')
+    :: Bytes.cat f (Bytes.make 1 '\001')
+    :: List.init (Bytes.length f + 1) (fun n -> Bytes.sub f 0 n)
+  in
+  List.concat_map cuts
+    (tail_frames (Bytes.of_string "\x01\xfe\x80\x7f\x00\xff\x10\x33\x99"))
+
+let tail_scan =
+  Scan
+    {
+      label = "scan_tail";
+      codec = tail_codec;
+      project = tail_values;
+      inputs = (fun raw -> raw :: tail_frames raw);
+      corpus = tail_corpus;
+    }
+
 (* The structured cases whose expressions the Hardcaml decoder does not
-   write. *)
-let software_only = [ "scan_arith"; "scan_num" ]
+   write, and those of fields it does not read. *)
+let software_only = [ "scan_arith"; "scan_num"; "scan_tail" ]
 
 let scan_cases =
   (refined_size_scan :: bit_guard_scans)
@@ -1420,6 +1582,7 @@ let scan_cases =
         };
       arith_scan;
       num_scan;
+      tail_scan;
     ]
 
 let hardware_cases =

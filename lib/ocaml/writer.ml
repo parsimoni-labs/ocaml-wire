@@ -129,7 +129,7 @@ let rec placed around = function
           Option.map (fun (o : output) -> (o.name, (o, f, around))) f.output)
         fields
       @ placed around rest
-  | (Span _ | Test _) :: rest -> placed around rest
+  | (Span _ | Test _ | Tail _) :: rest -> placed around rest
 
 (* A step of a path matches a member by its accessor's name, or by the
    codec's name of its field. *)

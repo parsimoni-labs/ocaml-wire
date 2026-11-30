@@ -104,6 +104,9 @@ let field (f : P.field) =
         (fun s -> Some s)
         "{ id = %d; off = %d; width = %d }" (var f.id) f.offset w
 
+(* A tail as Plan.Scan names it. *)
+let tail = function P.All -> "TAll" | P.Zeros -> "TZeros" | P.Nul -> "TNul"
+
 let rec node = function
   | P.Prefix (fields, size) ->
       let fs = List.filter_map field fields in
@@ -121,6 +124,10 @@ let rec node = function
       let n = fresh () in
       let e' = fresh () in
       [ Fmt.str "Span %d %d (%s)" n e' (expr e) ]
+  | P.Tail (kind, v) ->
+      let n = fresh () in
+      let e' = fresh () in
+      [ Fmt.str "Tail %s %d %d %d" (tail kind) (var v) n e' ]
   | P.Test e -> [ Fmt.str "Test (Ge (%s) (Lit 0))" (expr e) ]
   | P.Gate (c, _, _, body) ->
       [
@@ -270,6 +277,17 @@ let rec dnode ~runs ~live = function
       let n = fresh () in
       let e' = fresh () in
       [ S.Span (z n, z e', value e) ]
+  | P.Tail (kind, v) ->
+      (* The model binds the tail's size, then a span of that size. *)
+      let n = fresh () in
+      let e' = fresh () in
+      let kind =
+        match kind with
+        | P.All -> S.TAll
+        | P.Zeros -> S.TZeros
+        | P.Nul -> S.TNul
+      in
+      [ S.Tail (kind, z (var v), z n, z e') ]
   | P.Test e -> tests e
   | P.Gate _ -> assert false
   | P.Region (e, at_most, body) ->
@@ -353,7 +371,7 @@ let rec plan_fields = function
   | P.Prefix (fs, _) :: r -> fs @ plan_fields r
   | (P.Gate (_, _, _, b) | P.Region (_, _, b)) :: r ->
       plan_fields b @ plan_fields r
-  | (P.Span _ | P.Test _) :: r -> plan_fields r
+  | (P.Span _ | P.Test _ | P.Tail _) :: r -> plan_fields r
 
 (* A Word_range of the fields [first] and [second] of the plan [p], as
    Plan.Decide.range_justified reads it: their layout in their word and

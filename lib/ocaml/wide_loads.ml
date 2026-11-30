@@ -114,7 +114,7 @@ let rec following live ~until at nodes =
         @ following live ~until (extent at n) rest
     | Test _ :: rest -> following live ~until at rest
     | Gate _ :: _ as gates -> starts live ~until at gates
-    | (Span _ | Region _) :: _ | [] -> []
+    | (Span _ | Region _ | Tail _) :: _ | [] -> []
 
 and starts live ~until at = function
   | Gate (_, _, _, body) :: rest ->

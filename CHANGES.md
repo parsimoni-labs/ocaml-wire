@@ -201,8 +201,11 @@
   division, `to_uint32`, `to_uint64`, `sizeof` and `sizeof_this`; and a field
   of 64 bits, a float, a `uint` and a `uint_var`, each read in the carrier the
   codec decodes it to, `UInt64.t`, `int64`, `float` and `Optint.Int63.t` (`u64`,
-  `i64`, `f32` and `f64` in Rust), with the constraints over its 64 bits (#585,
-  @samoht)
+  `i64`, `f32` and `f64` in Rust), with the constraints over its 64 bits; and a
+  field that takes the rest of its bytes or ends at a zero byte, `all_bytes`,
+  `all_zeros`, `zeroterm` and `zeroterm_at_most`, whose accessor answers a
+  `string` as `View.get` does (a `&[u8]` of the buffer in Rust) (#585,
+  #629, @samoht)
 
 - `wire_hardcaml` (`Wire_hardcaml`), experimental: a Hardcaml decoder for a
   bounded frame or an AXI4-Stream. It is built only with `BUILD_HARDCAML=1`

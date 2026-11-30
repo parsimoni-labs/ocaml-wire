@@ -68,6 +68,9 @@ module _ : FIXED_WALK = S_huge
 (* Records of variable size, and the records their fields hold. *)
 module _ : VARIABLE = S_sized
 module _ : VARIABLE = S_skipped
+module _ : VARIABLE = S_tails
+module _ : RECORD = S_tails.Tails_body
+module _ : RECORD = S_tails.Tails_note
 module _ : VARIABLE = S_nested
 module _ : VARIABLE = S_capture
 module _ : RECORD = S_capture.Captured_ipv4
@@ -103,6 +106,9 @@ module _ :
     with type 'acc visitor :=
       'acc -> n:U32.t -> x:U8.t -> a:U8.t option -> b:U8.t option -> 'acc =
   S_skipped
+
+module _ : FOLD with type 'acc visitor := 'acc -> tag:U8.t -> len:U8.t -> 'acc =
+  S_tails
 
 module _ :
   FOLD with type 'acc visitor := 'acc -> flag:U8.t -> tail:U8.t -> 'acc =
