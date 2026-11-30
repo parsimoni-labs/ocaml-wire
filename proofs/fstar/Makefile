@@ -49,7 +49,8 @@ MUTANTS = fields-after-span o1-drop-negative o1-drop-wrap o1-drop-unchecked \
   range-top-bits join-known sign-shift \
   word-past-check word-before-window held-leak \
   region-known-high region-end-unpinned region-start-off \
-  index-ahead-untested index-ahead-past index-known-short region-unread-loads
+  index-ahead-untested index-ahead-past index-known-short region-unread-loads \
+  quot-range-ends rem-zero-divisor
 
 .PHONY: verify defects plans extract check-extract clean $(DEFECTS:%=defect-%) $(MUTANTS:%=mutant-%)
 

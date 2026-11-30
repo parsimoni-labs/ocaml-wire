@@ -19,6 +19,9 @@ let rec ev_wrap (en:env) (e:expr) : int =
   | Sub a b -> wrap (ev_wrap en a - ev_wrap en b)
   | Mul a b -> wrap (ev_wrap en a * ev_wrap en b)
   | Shl a k -> wrap (ev_wrap en a * pow2 k)
+  | Div a b -> wrap (quot (ev_wrap en a) (ev_wrap en b))
+  | Rem a b -> wrap (rem (ev_wrap en a) (ev_wrap en b))
+  | Low a k -> wrap (low (ev_wrap en a) k)
 
 (* The codec's span check at offset [p] of [len] bytes. *)
 let span_accepts (len p:int) (en:env) (s:expr) : bool =

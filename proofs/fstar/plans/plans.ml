@@ -135,9 +135,12 @@ and nodes ns = Fmt.str "[ %s ]" (String.concat "; " (List.concat_map node ns))
 (* {1 The plan with its values, for the decisions}
 
    Here an expression keeps its value where the model's expressions can say
-   it: literals, variables, [+], [-], [*] and a shift left by a constant.
-   Any other expression is a variable of its own, one per distinct
-   expression, which the model knows nothing of, so it decides less. Field
+   it: literals, [sizeof] among them, which the planner writes as the
+   constant it is, variables, [+], [-], [*], a shift left by a constant, a
+   quotient, a remainder and a cast, that to 64 bits being the value it
+   casts, as Emitter.expr writes it. Any other expression is a variable of
+   its own, one per distinct expression, which the model knows nothing of
+   and no node binds, so its plan is not well formed. Field
    ranges and constraints are tests after the prefix, as the planner's
    ranges and Emitter.checks refine them. *)
 
@@ -186,6 +189,12 @@ let rec value (e : int T.expr) : M.expr =
   | T.Sub (a, b) -> M.Sub (value a, value b)
   | T.Mul (a, b) -> M.Mul (value a, value b)
   | T.Lsl (a, T.Int k) when k >= 0 -> M.Shl (value a, z k)
+  | T.Div (a, b) -> M.Div (value a, value b)
+  | T.Mod (a, b) -> M.Rem (value a, value b)
+  | T.Cast (`U8, a) -> M.Low (value a, z 8)
+  | T.Cast (`U16, a) -> M.Low (value a, z 16)
+  | T.Cast (`U32, a) -> M.Low (value a, z 32)
+  | T.Cast (`U64, a) -> value a
   | e -> M.V (z (var ("opaque " ^ key e)))
 
 let rec pp_value ppf (e : M.expr) =
@@ -196,6 +205,9 @@ let rec pp_value ppf (e : M.expr) =
   | M.Sub (a, b) -> Fmt.pf ppf "(%a - %a)" pp_value a pp_value b
   | M.Mul (a, b) -> Fmt.pf ppf "(%a * %a)" pp_value a pp_value b
   | M.Shl (a, k) -> Fmt.pf ppf "(%a lsl %s)" pp_value a (Prims.to_string k)
+  | M.Div (a, b) -> Fmt.pf ppf "(%a / %a)" pp_value a pp_value b
+  | M.Rem (a, b) -> Fmt.pf ppf "(%a mod %a)" pp_value a pp_value b
+  | M.Low (a, k) -> Fmt.pf ppf "(u%s %a)" (Prims.to_string k) pp_value a
 
 (* [e] when it is an integer expression. *)
 let as_int : type a. a T.expr -> int T.expr option = function
