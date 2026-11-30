@@ -17,8 +17,8 @@
 
     Steps 2 and 3 are the {e interpreted} form, [wire] alone: a view is a value
     that holds its buffer, its codec and its offset, and costs an allocation per
-    check. The generated form has the same steps with a check and a view that
-    are immediate integers.
+    check. The generated form has the same steps: its check answers a view that
+    holds its buffer too, and each field is a function named after it.
 
     Bad bytes are a value: a check, a decoder or a read answers an {!Error.t}
     for any input and never raises. [Invalid_argument] is a misuse by the
@@ -74,9 +74,9 @@ module Param : sig
   (** Formal parameters for codecs.
 
       A parameter lets a codec depend on a value that is not in the buffer. An
-      {e input} parameter is supplied by the caller before decoding -- use it in
+      {e input} parameter is supplied by the caller before decoding, for use in
       constraints or size expressions. An {e output} parameter is written by an
-      action during decoding -- read it back afterwards to extract a computed
+      action during decoding; read it back afterwards to extract a computed
       result.
 
       Both kinds carry a wire type (uint8 ... uint64, bool, enum) so the same
@@ -179,7 +179,7 @@ module Action : sig
   val assign : ('a, Param.output) Param.t -> int expr -> stmt
   (** [assign out e] assigns expression [e] to the mutable output parameter
       [out]. Only output parameters (created with {!val:Param.output}) can be
-      assigned to -- the type system prevents assigning to input parameters. *)
+      assigned to: the type system prevents assigning to input parameters. *)
 
   val return_bool : bool expr -> stmt
   (** Boolean return: [true] continues, [false] fails validation. *)
@@ -329,14 +329,14 @@ module Expr : sig
   (** Truncate to unsigned 32-bit range (mask [0xFFFFFFFF]). *)
 
   val to_uint64 : int expr -> int expr
-  (** 3D codegen cast. At runtime this is the identity -- OCaml integers cannot
-      represent the full unsigned 64-bit range. Use only for 3D output where
-      EverParse needs an explicit [(UINT64)] cast annotation. *)
+  (** 3D codegen cast. At runtime this is the identity, since OCaml integers
+      cannot represent the full unsigned 64-bit range. Use only for 3D output
+      where EverParse needs an explicit [(UINT64)] cast annotation. *)
 end
 
 (** {1 Fields}
 
-    A field is a named, typed piece of a wire layout -- the building block for
+    A field is a named, typed piece of a wire layout, the building block for
     everything else.
 
     Define each field once with {!Field.v}, then reuse it everywhere: bind it
@@ -351,8 +351,8 @@ end
     let f_data = Field.v "Data" (byte_slice ~size:(Field.ref f_length))
     ]}
 
-    Fields carry no buffer position -- that comes from the {!Codec} they are
-    bound into. The same field can appear in multiple codecs. *)
+    Fields carry no buffer position: that comes from the {!Codec} they are bound
+    into. The same field can appear in multiple codecs. *)
 
 module UInt64 = UInt64
 (** Unsigned 64-bit integers, the carrier of {!uint64} and {!uint64be}.
@@ -456,8 +456,8 @@ module Field : sig
       field it reads instead.
 
       Use {!optional} / {!optional_or} / {!repeat} for optional and repeating
-      payloads -- they only project to 3D as the top of a struct field, never as
-      a nested type. *)
+      payloads: they only project to 3D as the top of a struct field, never as a
+      nested type. *)
 
   (* No [?where]: EverParse refines no field whose presence the bytes decide.
      Constrain a field of [t] instead. *)
@@ -929,9 +929,9 @@ val enum : string -> (string * int) list -> 'a typ -> 'a typ
 (** [enum name cases base] validates that the decoded integer is one of the
     named values, on encode as well as on decode: encoding an unlisted value
     raises [Invalid_argument]. The result still decodes to whatever [base]
-    decodes to -- use {!variants} instead if you want proper OCaml values.
-    [enum] is mainly useful for 3D projection where the name and cases appear in
-    the generated [.3d] file.
+    decodes to; use {!variants} instead if you want proper OCaml values. [enum]
+    is mainly useful for 3D projection where the name and cases appear in the
+    generated [.3d] file.
 
     [base] may be any integer-valued description, whatever OCaml type carries
     the integer the case values name. A description with no integer reading
@@ -1187,9 +1187,10 @@ end
     hands the fields it names to a function.
 
     A view is a value of its own, allocated by its check. The module
-    [Wire_ocaml] generates from a codec has the same steps with a check and a
-    view that are immediate integers and a field that is a function named after
-    it: [Space_packet.apid b v] is [View.get v apid]. *)
+    [Wire_ocaml] generates from a codec has the same steps: its check answers a
+    view that holds its buffer, or the codec's error, and each field is a
+    function of the view named after it: [Space_packet.apid v] is
+    [View.get v apid]. *)
 
 module View : sig
   (** {1:checks Checks} *)
@@ -1319,14 +1320,14 @@ end
 (** {1 Nested Codec Combinators}
 
     These combinators extend the type language with structured sub-codecs,
-    optional fields, and repeated elements -- for protocols like CCSDS TM frames
+    optional fields, and repeated elements, for protocols like CCSDS TM frames
     where the layout depends on mission configuration. *)
 
 val codec : 'r Codec.t -> 'r typ
 (** [codec c] embeds a sub-codec as a field type. The sub-codec's decode and
     encode functions are called at the appropriate offset. *)
 
-(** Optional and repeated payloads are field decorations only -- see
+(** Optional and repeated payloads are field decorations only; see
     {!Field.optional} / {!Field.optional_or} / {!Field.repeat}. They are not
     exposed at the typ level because there is no 3D projection for them outside
     the top of a struct field (e.g. nested in [array] or [casetype] case
@@ -1390,7 +1391,7 @@ end
     {!Asn1.containing}. A codec projects to EverParse 3D where 3D expresses it
     and to everparse-asn1 where it does not; see docs/asn1.md.
 
-    [Asn1] is experimental: its API will certainly break in 2.1.0. *)
+    [Asn1] is experimental: its API might break in later releases. *)
 
 module Asn1 : sig
   type 'a t
@@ -1727,8 +1728,8 @@ end
 
 (** {1 Deterministic CBOR}
 
-    {b Experimental.} [Cbor] is an experimental part of 2.0.0: its API will
-    certainly break in 2.1.0.
+    {b Experimental.} [Cbor] is an experimental part of 2.0.0: its API might
+    break in later releases.
 
     CBOR types describe deterministic CBOR encodings (RFC 8949 section 4.2.1) as
     CDDL rules (RFC 8610) do, in the same description as binary and DER codecs:

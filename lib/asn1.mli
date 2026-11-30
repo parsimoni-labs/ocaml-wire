@@ -12,7 +12,7 @@
     raises [Invalid_argument] naming the shape and the reason. Bad bytes are a
     decode [Error], never an exception. See docs/asn1.md.
 
-    This module is experimental: its API will certainly break in 2.1.0. *)
+    This module is experimental: its API might break in later releases. *)
 
 type 'a t
 (** The type for ASN.1 types with OCaml values ['a]. *)

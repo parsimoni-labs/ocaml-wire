@@ -28,53 +28,57 @@ make clean              # dune clean
 `make bench` requires EverParse v2026.10.27 or later (`everparse-3d.exe` in
 PATH or `~/.local/everparse/bin/`).
 All bench/prof/memtrace targets use `--profile=bench`: the release profile
-with `-O3` on every unit, the libraries a benchmark links included
-(`dune-workspace`).
+with the flags `bench/flags.sexp` holds for the compiler that builds, on every
+unit, the libraries a benchmark links included (`dune-workspace`). `bench/dune`
+writes that file: `-inline 50` for OCaml, `-O2` for OCaml with flambda, and
+`-O4 -zero-alloc-check all` for OxCaml.
 The rules that keep tests portable to js_of_ocaml and wasm_of_ocaml
 (`make test-wasm`) are in [docs/projection.md](docs/projection.md#narrow-int-targets).
 
 ## Project structure
 
-- `lib/` -- core `wire` library: DSL types, Everparse codegen, Codec (parse/encode)
-- `lib/3d/` -- `wire.3d` sublibrary: EverParse pipeline (generate .3d, run everparse-3d.exe, generate C tests)
-- `lib/asn1/` -- `wire.asn1` sublibrary: everparse-asn1 pipeline (write .asn, run everparse-asn1.exe, generate C tests); the `Wire.Asn1` DSL itself is in `lib/`
-- `lib/cbor/` -- `wire.cbor` sublibrary: evercddl pipeline (write .cddl, run everparse-cddl.exe); the experimental `Wire.Cbor` DSL itself is in `lib/`
-- `lib/stubs/` -- `wire.stubs` sublibrary: generate OCaml/C FFI stubs for generated validators
-- `lib/runtime/` -- `wire.runtime` sublibrary: what a generated OCaml module links instead of `wire` (`Buf`, `Error`, the integer carriers)
-- `lib/ocaml/` -- `wire.ocaml` sublibrary: the generated form of a codec, an OCaml (or OxCaml) module with its check, views, values and fold
-- `lib/rust/` -- `wire.rust` sublibrary: the same module written out as dependency-free Rust
-- `lib/diff/` -- `wire.diff` sublibrary: differential test infrastructure
-- `test/stubs/` -- Wire_stubs test suite (compile + EverParse e2e tests)
-- `test/asn1/` -- the `.asn` modules of `Wire.Asn1` types: expect tests, and the everparse-asn1 check `make asn1` runs
-- `test/cbor/` -- the `.cddl` modules of `Wire.Cbor` types: expect tests, and the evercddl check `make cbor` runs
-- `examples/` -- protocol definitions as Wire DSL examples
-  - `examples/space/` -- space protocols (CLCW, SpacePacket, TMFrame, etc.)
-  - `examples/net/` -- TCP/IP headers (Ethernet, IPv4, TCP, UDP) with zero-copy `byte_slice` demo
-- `bench/` -- benchmarks using schemas from `examples/`
-  - `bench/demo/` -- field-level codec benchmark (EverParse C validation vs FFI vs OCaml `View.check`, then `View.get` or `View.set` of the field)
-  - `bench/clcw/` -- CLCW polling loop: `View.check` of each word, its fields read with `View.get`
-  - `bench/routing/` -- APID demux throughput
-  - `bench/gateway/` -- TM frame reassembly
-  - `bench/apps/` -- the routing, gateway and CLCW workloads in Wire.Codec, generated OCaml/OxCaml, generated Rust and crates
-  - `bench/gen_stubs.ml` -- generates C/OCaml stubs for EverParse comparison
-  - `bench/bench_lib.ml` -- shared benchmark framework (timing, tables, comparison)
-  - `bench/memtrace/` -- allocation profiling
-- `fuzz/` -- Alcobar fuzz tests (`fuzz_wire.ml`, `fuzz_param.ml`, `3d/`, `diff/`) covering all DSL combinators
-- `test/` -- Alcotest unit tests and differential tests (`test/diff/`)
-- `.github/workflows/ci.yml` -- CI workflow
+- `lib/`: core `wire` library: DSL types, Everparse codegen, Codec (parse/encode)
+- `lib/3d/`: `wire.3d` sublibrary: EverParse pipeline (generate .3d, run everparse-3d.exe, generate C tests)
+- `lib/asn1/`: `wire.asn1` sublibrary: everparse-asn1 pipeline (write .asn, run everparse-asn1.exe, generate C tests); the `Wire.Asn1` DSL itself is in `lib/`
+- `lib/cbor/`: `wire.cbor` sublibrary: evercddl pipeline (write .cddl, run everparse-cddl.exe); the experimental `Wire.Cbor` DSL itself is in `lib/`
+- `lib/stubs/`: `wire.stubs` sublibrary: generate OCaml/C FFI stubs for generated validators
+- `lib/runtime/`: `wire.runtime` sublibrary: what a generated OCaml module links instead of `wire` (`Buf`, `Error`, the integer carriers)
+- `lib/ocaml/`: `wire.ocaml` sublibrary: the generated form of a codec, an OCaml (or OxCaml) module with its check, views, values and fold
+- `lib/rust/`: `wire.rust` sublibrary: the same module written out as dependency-free Rust
+- `lib/diff/`: `wire.diff` sublibrary: differential test infrastructure
+- `test/stubs/`: Wire_stubs test suite (compile + EverParse e2e tests)
+- `test/asn1/`: the `.asn` modules of `Wire.Asn1` types: expect tests, and the everparse-asn1 check `make asn1` runs
+- `test/cbor/`: the `.cddl` modules of `Wire.Cbor` types: expect tests, and the evercddl check `make cbor` runs
+- `examples/`: protocol definitions as Wire DSL examples
+  - `examples/space/`: space protocols (CLCW, SpacePacket, TMFrame, etc.)
+  - `examples/net/`: TCP/IP headers (Ethernet, IPv4, TCP, UDP) with zero-copy `byte_slice` demo
+- `bench/`: benchmarks using schemas from `examples/`
+  - `bench/demo/`: field-level codec benchmark (EverParse C validation vs FFI vs OCaml `View.check`, then `View.get` or `View.set` of the field)
+  - `bench/clcw/`: CLCW polling loop: `View.check` of each word, its fields read with `View.get`
+  - `bench/routing/`: APID demux throughput
+  - `bench/gateway/`: TM frame reassembly
+  - `bench/apps/`: the routing, gateway and CLCW workloads in Wire.Codec, generated OCaml/OxCaml, generated Rust and crates
+  - `bench/gen_stubs.ml`: generates C/OCaml stubs for EverParse comparison
+  - `bench/bench_lib.ml`: shared benchmark framework (timing, tables, comparison)
+  - `bench/memtrace/`: allocation profiling
+- `fuzz/`: Alcobar fuzz tests (`fuzz_wire.ml`, `fuzz_param.ml`, `3d/`, `diff/`) covering all DSL combinators
+- `test/`: Alcotest unit tests and differential tests (`test/diff/`)
+- `.github/workflows/ci.yml`: CI workflow
 
 ## Feature shippability
 
 A feature ships when a verified parser backend expresses it and its
-projection is checked there. Today the backends are EverParse 3D and
-everparse-asn1. One wire description projects each codec to the
-backend that expresses it:
+projection is checked there. Today the backends are EverParse 3D,
+everparse-asn1 and evercddl (`wire.cbor`, experimental). One wire
+description projects each codec to the backend that expresses it:
 
 - a codec 3D can express projects to 3D and is checked there;
 - a codec that needs what only everparse-asn1 has (DER tags and
   lengths, OPTIONAL decided by peeking at a tag, SET OF ordering)
   projects to everparse-asn1 and is checked there;
-- a codec that nests codecs of both kinds projects each nested codec
+- a `Wire.Cbor` codec, deterministic CBOR, projects to a CDDL rule for
+  evercddl and is checked there;
+- a codec that nests codecs of several kinds projects each nested codec
   to its own backend, handed over as a byte region that backend's
   validator checks, and each is checked.
 
@@ -93,8 +97,9 @@ projects in that position (as a repeat element, not only standalone).
 
 The EverParse limits that decide what projects, and so what must be
 rejected, are listed in [docs/projection.md](docs/projection.md#what-3d-cannot-express)
-for 3D and in [docs/asn1.md](docs/asn1.md#refused-when-built) for
-everparse-asn1. The `Wire.Asn1` combinators mirror everparse-asn1's
+for 3D, in [docs/asn1.md](docs/asn1.md#refused-when-built) for
+everparse-asn1 and in [docs/cbor.md](docs/cbor.md#refused-when-built) for
+evercddl. The `Wire.Asn1` combinators mirror everparse-asn1's
 checks (recursion, an implicit tag on a CHOICE, tags a decoder cannot
 tell apart, DEFAULT on a constructed type) as the binary combinators
 mirror 3D's. The DER rules and the handover between backends are in
@@ -160,23 +165,23 @@ The measurements behind the API's shape are in
 ## Code generation pipeline
 
 All C code generation flows through `Wire.Everparse` (no duplication):
-1. `Everparse.project codec` -- project a codec to a 3D schema (with extern callbacks for field extraction)
-2. `Everparse.write ~outdir [ schema ]` -- write `.3d` files
-3. `Wire_3d.run ~outdir [ schema ]` -- invoke EverParse to produce C parsers
-4. `Wire_stubs.generate ~schema_dir ~outdir [ Wire_3d.pack codec ]` -- generate OCaml FFI bindings
+1. `Everparse.project codec`: project a codec to a 3D schema (with extern callbacks for field extraction)
+2. `Everparse.write ~outdir [ schema ]`: write `.3d` files
+3. `Wire_3d.run ~outdir [ schema ]`: invoke EverParse to produce C parsers
+4. `Wire_stubs.generate ~schema_dir ~outdir [ Wire_3d.pack codec ]`: generate OCaml FFI bindings
 
 How the standalone C archive builds in every dune context, and how many
 codecs share one library, is in [docs/projection.md](docs/projection.md#generated-c).
 
 ## Benchmarking principles
 
-The **only** goal of benchmarks is to compare these three tiers -- all derived
+The **only** goal of benchmarks is to compare these three tiers, all derived
 from the same Wire DSL definition:
 
-1. **Pure OCaml** -- `Wire.View`: `check` the record once, then `get`
+1. **Pure OCaml**: `Wire.View`: `check` the record once, then `get`
    or `set` a field in place (zero-copy field access)
-2. **EverParse C** -- EverParse-generated verified C validator in a C loop
-3. **OCaml->C FFI** -- OCaml calling the EverParse-generated C validator
+2. **EverParse C**: EverParse-generated verified C validator in a C loop
+3. **OCaml->C FFI**: OCaml calling the EverParse-generated C validator
 
 **Never use hand-written C parsers.** Field extraction in C benchmarks must go
 through EverParse-generated validators: stack-allocate the schema's default
@@ -205,8 +210,8 @@ does the same work with the codec's views, as a user would:
 `View.check` once per header, then `View.get` of each field, and
 `Codec.encode` of the record
 per header written. The generated rows run the same loop over the generated
-module (`check`, `is_ok`, `get`, an accessor per field, and `write` per
-header written).
+module (`check` matched on `Ok` and `Error`, an accessor per field, and
+`write` per header written, `bench/apps/loops.ml`).
 
 **Cross-language benchmark** (`bench/rust/`, `make bench-rust`) is the one
 exception to the three tiers: it measures the code generators against
@@ -249,5 +254,5 @@ the cargo layout are those of `bench/rust` (`Bench_lib.measure` and
 
 - Use `Fmt.pf` / `Fmt.pr` instead of `Printf.fprintf` / `Printf.printf`
 - Use `Alcotest.failf` instead of `Alcotest.fail (Fmt.str ...)`
-- Avoid `Fuzz_gen.` qualified names in fuzz tests -- use `open Fuzz_gen`
+- Avoid `Fuzz_gen.` qualified names in fuzz tests: use `open Fuzz_gen`
 - No `make_` prefix on data constructor functions (e.g., `minimal_data` not `make_minimal_data`)

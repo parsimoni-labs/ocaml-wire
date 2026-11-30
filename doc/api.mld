@@ -147,8 +147,9 @@ let routes buf =
 
 The generated [check] answers a view, of type [Space_packet.t], or the
 codec's error, as the interpreted check does; a view holds its buffer and its
-offset, and each field is a function of it. On OxCaml the view and the answer
-are on the caller's stack, so a check allocates nothing. Switching is a
+offset, and each field is a function of it. On OCaml a check that accepts a
+record allocates the view and its [Ok]. On OxCaml, where flambda2 inlines
+[check] at the match on its answer, the check builds neither. Switching is a
 one-to-one rename:
 
 {table

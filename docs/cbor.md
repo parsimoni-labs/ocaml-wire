@@ -1,7 +1,7 @@
 # Deterministic CBOR
 
 **Experimental in 2.0.0.** `Wire.Cbor` ships in 2.0.0 as an experimental
-module: its API will certainly break in 2.1.0. The module preamble and the
+module: its API might break in later releases. The module preamble and the
 CHANGES entry say so; no `[@@alert]` marks it.
 
 `wire` describes deterministic CBOR (RFC 8949 section 4.2.1) in the same

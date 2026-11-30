@@ -135,11 +135,11 @@
 
 ### Added
 
-- `Wire.Asn1`, experimental, its API will certainly break in 2.1.0: ASN.1 DER
-  types made codecs by `Asn1.codec` and verified by everparse-asn1 through
+- `Wire.Asn1`, experimental, its API might break in later releases: ASN.1
+  DER types made codecs by `Asn1.codec` and verified by everparse-asn1 through
   `Asn1.project` and `Wire_asn1.run` (#585, @samoht)
 
-- `Wire.Cbor`, experimental, its API will certainly break in 2.1.0:
+- `Wire.Cbor`, experimental, its API might break in later releases:
   deterministic CBOR as CDDL rules beside binary and DER codecs, verified by
   evercddl through `Wire_cbor.run` (docs/cbor.md, #586, @samoht)
 
@@ -178,12 +178,12 @@
   folds in one module (#539, #566, #571, #585, #616, @samoht)
 
 - A generated fold checks nested, optional and variable-size records without
-  building a value; `Wire_ocaml.Plan` and `Plan.decisions` give its plan as data
-  (#447, #473, #498, #501, #504, #509, #510, #513, #517, #519, #520, @samoht)
+  building a value (#447, #473, #498, #501, #504, #509, #510, #513, #517, #519, #520, @samoht)
 
-- `Wire_ocaml.fstar`: an F* proof that a generated scanner's fold accepts what
-  EverParse's parser accepts and hands its visitor the same values; `make prove`
-  checks it (#571, @samoht)
+- `make prove` checks an F* proof that a generated scanner's fold accepts what
+  EverParse's parser accepts and hands its visitor the same values. An internal
+  function of `wire.ocaml` writes the proof, and is not part of the API (#571,
+  @samoht)
 
 - On OxCaml, generated code takes `@ local` buffers and views, is `portable`,
   allocates nothing (`[@zero_alloc]`) where its check is inlined, keeps
@@ -191,8 +191,10 @@
   #501, #504, #618, @samoht)
 
 - `wire.rust`: `Wire_rust.v` and `main` write safe, `no_std` Rust under the
-  OCaml module's names, `Check::is_ok`, `Check::get` and a closure fold (#439,
-  #448, #509, #572, #585, @samoht)
+  OCaml module's names. Its `check` answers a `Check`, whose `is_ok` tests it
+  and whose `get` answers the view; each field is a method of the view, with
+  `set_<field>` beside it where a store keeps the record valid, and `fold`
+  takes a closure (#439, #448, #509, #572, #585, @samoht)
 
 - `Wire_ocaml` and `Wire_rust` generate every integer expression of a
   constraint, a size or a condition: a remainder, as `x mod int 2 = int 0`, a
@@ -202,9 +204,9 @@
   `i64`, `f32` and `f64` in Rust), with the constraints over its 64 bits (#585,
   @samoht)
 
-- `wire_hardcaml` (`Wire_hardcaml`), experimental and built only with
-  `BUILD_HARDCAML=1`: a Hardcaml decoder for a bounded frame or an AXI4-Stream
-  (#477, @samoht)
+- `wire_hardcaml` (`Wire_hardcaml`), experimental: a Hardcaml decoder for a
+  bounded frame or an AXI4-Stream. It is built only with `BUILD_HARDCAML=1`
+  and is not installed (#477, @samoht)
 
 - `wire` builds on OxCaml, and `wire.3d` and the fuzz suites run on Windows
   (#436, #443, @samoht)

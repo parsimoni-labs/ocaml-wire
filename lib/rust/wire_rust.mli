@@ -5,11 +5,11 @@
     constant, over [&[u8]] and [&mut [u8]], with nothing but [core] and no
     unsafe code, so the module builds under [#![no_std]]. No input makes the
     module panic: a decoder answers the codec's error as a value. The checks,
-    their order and their arithmetic are the plan's, {!Wire_ocaml.Plan}, which
-    the OCaml module is written from: a constraint's arithmetic that can leave
-    the 63-bit ints of the 64-bit host that runs the generator is computed on
-    [u64], as the codec computes it on 64 bits, so the module's fixed-width
-    integers compute it alike on every target.
+    their order and their arithmetic are those of the plan the OCaml module is
+    written from: a constraint's arithmetic that can leave the 63-bit ints of
+    the 64-bit host that runs the generator is computed on [u64], as the codec
+    computes it on 64 bits, so the module's fixed-width integers compute it
+    alike on every target.
 
     A generator executable declares the modules of its codecs with {!v} and
     hands them to {!main}, as with {!Wire_ocaml.v} and {!Wire_ocaml.main}:

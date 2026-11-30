@@ -1,7 +1,7 @@
 (** Deterministic CBOR descriptions.
 
-    {b Experimental.} This module is an experimental part of 2.0.0: its API will
-    certainly break in 2.1.0.
+    {b Experimental.} This module is an experimental part of 2.0.0: its API
+    might break in later releases.
 
     A CBOR type describes the deterministic encoding (RFC 8949 section 4.2.1) of
     OCaml values, as a CDDL rule (RFC 8610) does. Its combinators follow

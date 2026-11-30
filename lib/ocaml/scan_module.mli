@@ -16,7 +16,7 @@ val scan_plan : 'a Wire.Codec.t -> plan
 
 val scanner_fields : 'a Wire.Codec.t -> (string * bool) list
 (** [scanner_fields c] is the scalars a scanner of [c] hands out; see
-    {!Wire_ocaml.scanner_fields}. *)
+    {!Wire_ocaml.outputs}. *)
 
 type scan = {
   plan : plan;
