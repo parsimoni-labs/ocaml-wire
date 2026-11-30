@@ -29,7 +29,9 @@ let paths c =
 
 (* The decisions of the module of [c] with a fold of every integer field,
    whose walks are [fold_step], [fold_step_frames] and [fold_step_index]. *)
-let decisions ?target c = P.decisions ?target ~fold:(paths c) c
+let decisions ?target c =
+  P.decisions ?target ~folds:[ Wire_ocaml.fold_paths (paths c) ] c
+
 let ids : (string, int) Hashtbl.t = Hashtbl.create 64
 let next = ref 1
 

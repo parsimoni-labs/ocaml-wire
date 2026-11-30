@@ -11,6 +11,17 @@ let () =
       [
         v ~target Space.clcw_codec;
         v ~target ~name:"stack"
-          ~fold:[ "ipv4.protocol"; "ipv4.tcp.dst_port" ]
+          ~folds:
+            [
+              (let ipv4 = Wire.Codec.opt_layer Packet_stack.eth_ipv4 in
+               fold
+                 Wire.Codec.
+                   [
+                     ipv4 / Packet_stack.ipv4_protocol;
+                     ipv4
+                     // opt_layer Packet_stack.ipv4_tcp
+                     / Packet_stack.tcp_dst_port;
+                   ]);
+            ]
           Packet_stack.codec;
       ])

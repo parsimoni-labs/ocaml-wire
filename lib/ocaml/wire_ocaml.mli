@@ -4,9 +4,9 @@
     the concepts of the interpreted form, {!Wire.Codec.View}, under the same
     names. A check, its [is_ok] and [get], a view, and [decode], [validate] and
     [encode] are values of the module; each field is a function named after it,
-    its accessor, with [set_<field>] beside it; and the module has at most one
-    fold, its fields named when the module is generated. Switching from one form
-    to the other is a rename: [View.check packet b ~off] is
+    its accessor, with [set_<field>] beside it; and the module has the folds
+    named when it is generated, [fold] by default. Switching from one form to
+    the other is a rename: [View.check packet b ~off] is
     [Space_packet.check b len ~off], where [len] is [Wire.Buf.length b], read
     once per buffer; [View.read b v apid_f] is [Space_packet.apid b v].
     {{!modules}The generated module} gives the signatures every module meets.
@@ -33,7 +33,8 @@
     {!main}, which writes the files a dune rule's command line names:
     {v
     (* gen.ml *)
-    let () = Wire_ocaml.(main [ v ~fold:[ "apid" ] Space.packet_codec ])
+    let () =
+      Wire_ocaml.(main [ v ~folds:[ fold Codec.[ Space.apid ] ] Space.packet_codec ])
     v}
     {v
     (rule
@@ -61,6 +62,21 @@ val map : string -> typ:string -> 'a Wire.typ -> map
 
 (** {1:generating Generating} *)
 
+type 'r fold
+(** The type for the folds of the module of a codec of records ['r]. *)
+
+val fold : ?name:string -> ('f, 'k, 'r) Wire.Codec.fields -> 'r fold
+(** [fold ~name fields] is the fold [name] (defaults to ["fold"]) of the module,
+    which hands its [f] [fields], as {!Wire.Codec.View.fold} does: the same
+    list, a path ({!Wire.Codec.( / )}) naming a field under a layer. [f] takes
+    each field labelled by its path, the accessor names of its fields from the
+    codec down joined with ['_'] ([ipv4 // tcp / dst_port] is
+    [~ipv4_tcp_dst_port]), so two fields of one type cannot be swapped. Each is
+    an integer field, of the type its accessor answers, an option where the
+    field is optional; a field under a layer is one option more, as
+    {!Wire.Codec.( / )} types it, [None] where an optional layer of its path is
+    absent. *)
+
 type t
 (** The type for the module generated from a codec. *)
 
@@ -68,24 +84,15 @@ val v :
   ?name:string ->
   ?target:target ->
   ?simd:bool ->
-  ?fold:string list ->
+  ?folds:'r fold list ->
   ?maps:map list ->
   'r Wire.Codec.t ->
   t
-(** [v ~name ~target ~simd ~fold ~maps c] is the module of [c], named [name]
+(** [v ~name ~target ~simd ~folds ~maps c] is the module of [c], named [name]
     (defaults to the codec's name, split at its words and lower-cased:
     [CapturedIPv4] is [captured_ipv4]), for [target] (defaults to the compiler
-    the generator runs on). The module never refers to [c].
-
-    [fold] names the fields the module's [fold] hands its visitor, each by its
-    path: the accessor names from the codec down, joined with ['.'], as
-    ["ipv4.tcp.dst_port"]. The visitor takes each field labelled by its path,
-    the names joined with ['_'] ([~ipv4_tcp_dst_port]), so two fields of one
-    type cannot be swapped. Each is an integer field, of the type its accessor
-    answers, an option where the field is optional; a field under a layer is one
-    option more, as {!Wire.Codec.( / )} types it, [None] where an optional layer
-    of its path is absent. Without [fold] the module has no fold; two field sets
-    over one codec are two modules, each with its own [name].
+    the generator runs on), with a function for each of [folds] (defaults to
+    none). The module never refers to [c].
 
     A field under a {!Wire.map} is specialised when [maps] names the map: the
     record holds the map's OCaml type, and the module calls the map's functions
@@ -102,11 +109,12 @@ val v :
     repetition, a tagged union, a {!Wire.uint} or {!Wire.uint_var} integer, a
     {!Wire.byte_array_where}), an expression it does not write (a division, a
     remainder by anything but a positive literal), or a map [maps] does not
-    name; for a path of [fold] that names no field or a field no fold reads, and
-    for two paths of [fold] that give one label; for [~maps] or [~simd:true] on
-    a codec the module does not cover; for [~simd:true] with the [`OCaml]
-    target; and naming both fields when two of them would define the same OCaml
-    name. *)
+    name; for a field of a fold that is not one of [c]'s, a field of bytes or a
+    field that holds a record, and for two fields of a fold that give one label;
+    for two folds of one name, and a fold whose name is not a value name or is
+    one the module defines; for [~maps] or [~simd:true] on a codec the module
+    does not cover; for [~simd:true] with the [`OCaml] target; and naming both
+    fields when two of them would define the same OCaml name. *)
 
 val name : t -> string
 (** [name t] is the name of [t]'s module: its file is [name t ^ ".ml"]. *)
@@ -234,12 +242,12 @@ module type VARIABLE = sig
       is refused. *)
 end
 
-(** The fold of a module generated with [~fold]. *)
+(** The fold [fold] of a module generated with [~folds:[ fold fields ]]. *)
 module type FOLD = sig
   type 'acc visitor
   (** The type for the visitor: ['acc -> l1:x1 -> ... -> ln:xn -> 'acc], over
-      the fields the [~fold] of {!val-v} names, each labelled by its path. A
-      test substitutes it to ascribe a module:
+      the fields of the {!val-fold}, each labelled by its path. A test
+      substitutes it to ascribe a module:
       [module _ : FOLD with type 'acc visitor := 'acc -> apid:int -> 'acc =
        Space_packet]. *)
 
@@ -266,6 +274,13 @@ end
     The plan, the outputs and the views a module is written from, and the F*
     proof of its fold, for [wire.rust] and the Hardcaml backend. Not part of the
     API: it changes with them. *)
+
+val fold_paths : ?name:string -> string list -> 'r fold
+(** [fold_paths ~name paths] is {!val-fold} of the fields [paths] name, each by
+    the accessor names from the codec down joined with ['.']
+    (["ipv4.tcp.dst_port"]), for the tests and the fuzzers that pick fields of
+    codecs they build. Raises [Invalid_argument] where {!v} does, and for a path
+    that names no field. *)
 
 val outputs : 'r Wire.Codec.t -> (string * bool) list
 (** [outputs c] is the outputs a fold of [c] hands out, in declaration order:
@@ -544,8 +559,8 @@ module Plan : sig
       {!Wire.Private.Types.pp_expr} does. *)
 
   val decisions :
-    ?target:target -> ?fold:string list -> 'r Wire.Codec.t -> decision list
-  (** [decisions ~target ~fold c] is the decisions [to_ml (v ~target ~fold c)]
+    ?target:target -> ?folds:'r fold list -> 'r Wire.Codec.t -> decision list
+  (** [decisions ~target ~folds c] is the decisions [to_ml (v ~target ~folds c)]
       takes, in the order it writes them, each case of an optional field
       included, with [target] [`OCaml] and no fold by default. A [window] is the
       variable holding the window's length: the frame's, or a region's size.
@@ -555,8 +570,8 @@ module Plan : sig
   (** [outputs t] is the outputs of [t], in declaration order. *)
 
   val select : t -> string list option -> output list
-  (** [select t names] is the outputs of [t] that [names] names, as {!v}'s
-      [fold] does, in declaration order; all of them for [None]. Raises
+  (** [select t names] is the outputs of [t] that [names] names, as a fold of
+      {!v} does, in declaration order; all of them for [None]. Raises
       [Invalid_argument] naming a name that no output has. *)
 
   val slot_depth : int

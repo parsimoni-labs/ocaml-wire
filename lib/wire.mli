@@ -2403,6 +2403,11 @@ module Private : sig
     val to_struct : 'r Codec.t -> Types.struct_
     (** [to_struct t] is the description [t] is built from. *)
 
+    val paths : 'r Codec.t -> ('f, 'k, 'r) Codec.fields -> string list list
+    (** [paths t fields] is the path of each of [fields], the names of the
+        fields from [t] down. Raises [Invalid_argument] if a field is not one of
+        [t]'s, as {!Codec.View.field} does. *)
+
     val digest : 'r Codec.t -> string
     (** [digest t] names the shape of [t]: its fields, their types and
         constraints, every expression in full, and the version of what generated

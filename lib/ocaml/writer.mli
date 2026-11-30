@@ -14,19 +14,30 @@ type require = [ `Record | `Walk | `Any ]
 type t
 (** The module of a codec. *)
 
+type spec = {
+  name : string;  (** The name of the fold. *)
+  paths : path list;  (** The fields it hands out, by their paths. *)
+}
+(** A fold a module declares. *)
+
+(** A path: the names of the accessors from the codec down, joined with ['.'],
+    or the codec's names of the fields. *)
+and path = Accessors of string | Fields of string list
+
 val v :
   ?target:target ->
   ?simd:bool ->
   ?maps:(string * string * typ) list ->
-  ?fold:string list ->
+  ?folds:spec list ->
   require:require ->
   codec:string ->
   'a Wire.Codec.t ->
   t
-(** [v ?target ?simd ?maps ?fold ~require ~codec c] is the module of [c], with a
-    fold of the fields [fold] names by their paths; see {!Wire_ocaml.v}. A fold
-    needs the walk. Raises [Invalid_argument] naming the field and the reason
-    when [c] has no part [require] names, or for a path no fold reads. *)
+(** [v ?target ?simd ?maps ?folds ~require ~codec c] is the module of [c], with
+    [folds]; see {!Wire_ocaml.v}. A fold needs the walk. Raises
+    [Invalid_argument] naming the field and the reason when [c] has no part
+    [require] names, for a path no fold reads, and for a fold name a value of
+    the module or another fold defines. *)
 
 val ml : ?decide:(Decision.t -> unit) -> t -> string
 (** [ml ?decide t] is the source of [t]. [decide] is given each decision its

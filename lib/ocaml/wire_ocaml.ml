@@ -89,12 +89,35 @@ let fstar ?fields ~codec c =
 let building : target =
   match Sys.ocaml_release.extra with Some (_, "ox") -> `OxCaml | _ -> `OCaml
 
+type 'r fold = {
+  fold_name : string;
+  paths : 'r Wire.Codec.t -> Writer.path list;
+}
+
+let fold_paths ?(name = "fold") paths =
+  {
+    fold_name = name;
+    paths = (fun _ -> List.map (fun p -> Writer.Accessors p) paths);
+  }
+
+let fold ?(name = "fold") fields =
+  {
+    fold_name = name;
+    paths = (fun c -> List.map (fun p -> Writer.Fields p) (Gen.paths c fields));
+  }
+
+let spec ~codec c fold =
+  {
+    Writer.name = fold.fold_name;
+    paths = (try fold.paths c with Invalid_argument why -> refuse ~codec why);
+  }
+
 type t =
   | T : {
       name : string;
       target : target;
       simd : bool;
-      fold : string list option;
+      folds : 'r fold list;
       maps : map list option;
       codec : 'r Wire.Codec.t;
     }
@@ -103,13 +126,15 @@ type t =
 let writer (T t) =
   let require =
     if t.simd || Option.is_some t.maps then `Record
-    else if Option.is_some t.fold then `Walk
+    else if t.folds <> [] then `Walk
     else `Any
   in
-  Writer.v ~target:t.target ~simd:t.simd ?maps:(named t.maps) ?fold:t.fold
-    ~require ~codec:(Gen.to_struct t.codec).name t.codec
+  let codec = (Gen.to_struct t.codec).name in
+  Writer.v ~target:t.target ~simd:t.simd ?maps:(named t.maps)
+    ~folds:(List.map (spec ~codec t.codec) t.folds)
+    ~require ~codec t.codec
 
-let v ?name ?(target = building) ?(simd = false) ?fold ?maps codec =
+let v ?name ?(target = building) ?(simd = false) ?(folds = []) ?maps codec =
   let name =
     match name with
     | Some n -> n
@@ -117,7 +142,7 @@ let v ?name ?(target = building) ?(simd = false) ?fold ?maps codec =
         String.lowercase_ascii
           (View_module.module_of_codec (Gen.to_struct codec).name)
   in
-  let t = T { name; target; simd; fold; maps; codec } in
+  let t = T { name; target; simd; folds; maps; codec } in
   (* Refused when declared, not when printed. *)
   ignore (writer t : Writer.t);
   t
@@ -340,10 +365,10 @@ module Plan = struct
 
   let pp_decision = Decision.pp
 
-  let decisions ?(target = `OCaml) ?fold c =
+  let decisions ?(target = `OCaml) ?folds c =
     let acc = ref [] in
     let decide d = acc := d :: !acc in
-    ignore (Writer.ml ~decide (writer (declared ~target ?fold c)));
+    ignore (Writer.ml ~decide (writer (declared ~target ?folds c)));
     List.rev !acc
 
   let select t names =

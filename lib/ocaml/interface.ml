@@ -475,11 +475,13 @@ let scan_preamble ppf ~codec ~(plan : plan) =
      @\n"
     plan.record codec
 
-(* The fold, its [f] taking the fields [paths], of labelled types [types]. *)
-let pp_fold ppf ~target ~paths ~types =
-  pp_section ppf "folds" "Folds";
+let pp_folds_section ppf = pp_section ppf "folds" "Folds"
+
+(* The fold [name], its [f] taking the fields [paths], of labelled types
+   [types]. *)
+let pp_fold ppf ~target ~name ~paths ~types =
   let f = arrows (("'acc" :: types) @ [ "'acc" ]) in
-  pp_val ~portable:false target ppf "fold"
+  pp_val ~portable:false target ppf name
     (arrows
        [
          "?stride:int";
@@ -492,7 +494,7 @@ let pp_fold ppf ~target ~paths ~types =
          Fmt.str "('acc, %s * 'acc) result" parse_error;
        ])
     (Fmt.str
-       "[fold buf ~init ~f] checks each record of [buf], as {!val-check} does, \
+       "[%s buf ~init ~f] checks each record of [buf], as {!val-check} does, \
         and folds [f] over those that pass, from [init]: [f acc%s], the fields \
         %s of the record, read during its check and labelled by their paths, a \
         field under an optional layer [None] where the layer is absent. The \
@@ -509,6 +511,7 @@ let pp_fold ppf ~target ~paths ~types =
         [stride] is not positive, if [offs] and [lens] are not given together \
         or differ in length, if [stride] is given with [offs], and if \
         [invalid] is given with records back to back."
+       name
        (String.concat ""
           (List.map
              (fun p -> " ~" ^ String.concat "_" (String.split_on_char '.' p))

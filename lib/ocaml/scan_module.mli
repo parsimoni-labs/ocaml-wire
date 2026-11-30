@@ -54,34 +54,40 @@ val step : string
     names them: [fold_step], [fold_step_frames] and [fold_step_index]. *)
 
 type fold = {
+  name : string;  (** Its name. *)
   selected : output list;  (** The outputs its walk binds and hands out. *)
   args : arg list;  (** What it hands [f], in order. *)
 }
-(** The fold a module declares. *)
+(** A fold a module declares. *)
+
+val step_names : string -> string list
+(** [step_names name] is the names of the walks of the fold [name]: those of
+    [fold] are {!step} and its suffixes. *)
 
 val walks :
   ?decide:(Decision.t -> unit) ->
   target:[ `OCaml | `OxCaml ] ->
-  ?fold:fold ->
+  ?folds:fold list ->
   ?size:int ->
   taken:(string, unit) Hashtbl.t ->
   plan ->
   string
-(** [walks ?decide ~target ?fold ?size ~taken plan] is the walks of a module
-    over [plan]: with [fold], {!step}, its [_frames] and [_index], which take
-    [~f] and [~invalid] after [~init] and call [f] with the [args] of [fold] in
-    order where a record passes and [invalid] where it does not. Then [check]:
-    [check b length ~off ~len], or [check b length ~off] for a codec of constant
-    [size]. Each function it writes is named apart from [taken], which it adds
-    to. [decide] is given each decision the walks take, in the order it writes
-    them. *)
+(** [walks ?decide ~target ?folds ?size ~taken plan] is the walks of a module
+    over [plan]: for each of [folds], its walk, its [_frames] and [_index],
+    which take [~f] and [~invalid] after [~init] and call [f] with the [args] of
+    the fold in order where a record passes and [invalid] where it does not.
+    Then [check]: [check b length ~off ~len], or [check b length ~off] for a
+    codec of constant [size]. Each function it writes is named apart from
+    [taken], which it adds to. [decide] is given each decision the walks take,
+    in the order it writes them. *)
 
-val pp_fold : Format.formatter -> name:string -> size:int option -> unit
-(** [pp_fold ppf ~name ~size] writes [fold] of the module [name], whose records
-    take [size] bytes when constant, over the walks of {!walks}, and the
-    functions that find the error of the first record it refuses. It calls
-    [validate], [check], [is_ok] and [no_error], and [end_at] where [size] is
-    [None]. *)
+val pp_fold :
+  Format.formatter -> name:string -> size:int option -> fold list -> unit
+(** [pp_fold ppf ~name ~size folds] writes each of [folds] of the module [name],
+    whose records take [size] bytes when constant, over the walks of {!walks},
+    and the functions that find the error of the first record one refuses. It
+    calls [validate], [check], [is_ok] and [no_error], and [end_at] where [size]
+    is [None]. *)
 
 val without_dead_bindings : string -> string
 (** [without_dead_bindings text] is [text] without the bindings it never reads.

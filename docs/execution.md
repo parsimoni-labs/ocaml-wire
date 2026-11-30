@@ -181,8 +181,8 @@ spans whose size an expression gives, optional fields (gates), sized windows
 (regions) and where clauses, in the order the codec checks them, over
 variables unique in the plan. One walk over the plan writes every function
 that checks a record: `check`, `validate`, the decoders and the function
-that finds the codec's error, and the fold the module declares
-(`Wire_ocaml.v ~fold`), for a codec of any shape in scope. One writer
+that finds the codec's error, and the folds the module declares
+(`Wire_ocaml.fold`), for a codec of any shape in scope. One writer
 (`Writer`) puts them in one module per codec, whatever its shape: the walks,
 the check and the views of every codec the walk covers, and the members of a
 fixed record of named scalars (its record, decoder and labelled `write`)
@@ -194,18 +194,20 @@ bounds-checked load at its constant offset, through the map's decoder.
 `Wire_ocaml.v` declares the module, `Wire_ocaml.main` writes it, one dune
 rule per module.
 
-The fold takes its consumer as an argument, `~f`, and hands it the fields
-`Wire_ocaml.v ~fold` names, each labelled by its path and in its accessor's
-type, an option where the field may be absent. Its walks, `fold_step` for
-one record, `fold_step_frames` for slots and `fold_step_index` for an index
-of frames, are `[@inline always]` and `fold` itself `[@inline]`; they hold
-the fields as `int64` (`int64_u` on OxCaml) and convert each to its
-accessor's type only where they call `f`. OCaml without flambda never
-inlines a function passed as an argument, nor a function whose body defines
-a closure: on stock OCaml each record the fold accepts is one indirect call
-of `f`, and each present optional field a `Some` allocated for it. OxCaml
-inlines `f` where it inlines `fold`. The runtime's loads are inlined across
-units by the release profile.
+A fold takes its consumer as an argument, `~f`, and hands it the fields of
+its `Wire_ocaml.fold`, the list `Codec.View.fold` takes, each labelled by its
+path and in its accessor's type, an option where the field may be absent. A
+module declares as many folds as it names, `fold` by default and the others
+by `Wire_ocaml.fold ~name`. Its walks, `fold_step` for one record,
+`fold_step_frames` for slots and `fold_step_index` for an index of frames
+(`<name>_step` and so on for a fold named otherwise), are `[@inline always]`
+and `fold` itself `[@inline]`; they hold the fields as `int64` (`int64_u` on
+OxCaml) and convert each to its accessor's type only where they call `f`.
+OCaml without flambda never inlines a function passed as an argument, nor a
+function whose body defines a closure: on stock OCaml each record the fold
+accepts is one indirect call of `f`, and each present optional field a
+`Some` allocated for it. OxCaml inlines `f` where it inlines `fold`. The
+runtime's loads are inlined across units by the release profile.
 
 Taking `f` makes one fold API for both forms and both compilers, at a cost on
 stock OCaml only. Counted by `bench/count.sh` on the first 1,000,000 packets
@@ -227,7 +229,7 @@ fusion on both compilers, so `f` gets the fields.
 
 `f` takes them labelled by their paths, the accessor names joined with `_`
 (`~ipv4_protocol`, `~ipv4_tcp_dst_port`), and `Wire_ocaml.v` refuses two
-paths that give one label. Positional fields of one type swap silently, and
+fields that give one label. Positional fields of one type swap silently, and
 two of the three folds of examples/ and bench/ hand several fields of one
 type (`g_selected` in bench/rust 16 fields, `g_flow` 22, among them
 `UInt16.t option` and `UInt32.t option`). The labels cost nothing: on the row

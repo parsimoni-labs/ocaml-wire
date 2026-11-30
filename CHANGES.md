@@ -151,9 +151,10 @@
   `Codec.View`, and the codec's `validate`, `decode`, `encode` and errors (#436,
   #442, #492, #493, #562, #566, #568, #571, #585, @samoht)
 
-- `Wire_ocaml.v ~fold:[ "ipv4.tcp.dst_port" ]` gives the module a `fold`, which
-  hands `f` those fields labelled (`~ipv4_tcp_dst_port`) (#539, #566, #571,
-  #585, @samoht)
+- `Wire_ocaml.v ~folds:[ fold Codec.[ ipv4 // tcp / dst_port ] ]` gives the
+  module a `fold` over the fields `Codec.View.fold` takes, which hands `f`
+  those fields labelled (`~ipv4_tcp_dst_port`); `fold ~name` declares more
+  folds in one module (#539, #566, #571, #585, #616, @samoht)
 
 - A generated fold checks nested, optional and variable-size records without
   building a value; `Wire_ocaml.Plan` and `Plan.decisions` give its plan as data

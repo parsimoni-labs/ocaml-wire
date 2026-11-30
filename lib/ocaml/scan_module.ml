@@ -998,13 +998,21 @@ let selected (plan : plan) = function
 let without_dead_bindings text =
   String.concat "\n" (Lines.prune (String.split_on_char '\n' text))
 
-type fold = { selected : output list; args : arg list }
+type fold = { name : string; selected : output list; args : arg list }
+
+(* The walks of the fold [name]: those of [fold] are named [fold_step], as
+   the F* rendering names them, and those of any other after it. *)
+let step_of name = if name = "fold" then step else name ^ "_step"
+
+let step_names name =
+  let s = step_of name in
+  [ s; s ^ "_within"; s ^ "_index"; s ^ "_frames"; s ^ "_frames_short" ]
 
 (* The walks of a module: its [fold], which takes its consumer as arguments,
    on OCaml holding values as [int64], then [check]. The fold's functions are
    those of the visitor folds of the F* rendering, named [fold_step], with the
    arguments [f] and [invalid] where those call the visitor by name. *)
-let pp_body ?fold ?size s =
+let pp_body ~folds ?size s =
   let unboxed = s.m.num = Unboxed in
   if unboxed then
     Fmt.pf s.ppf
@@ -1012,13 +1020,13 @@ let pp_body ?fold ?size s =
        module B = Wire_runtime.Target@\n\
        module L = Wire_runtime.Target.Local@\n\
        @\n";
-  Option.iter
+  List.iter
     (fun f ->
       let num = if unboxed then Unboxed else Boxed in
       let s =
         {
           s with
-          fold = step;
+          fold = step_of f.name;
           selected = f.selected;
           m = scan_mode ~decide:s.m.decide s.plan ~num f.selected;
           args = Some f.args;
@@ -1026,11 +1034,11 @@ let pp_body ?fold ?size s =
       in
       pp_fold_step s "";
       pp_frames s ~visitor:"")
-    fold;
+    folds;
   Fmt.pf s.ppf "type 'b view = int@\ntype 'b check = int@\n@\n";
   pp_check ?size s
 
-let walks ?decide ~target ?fold ?size ~taken plan =
+let walks ?decide ~target ?(folds = []) ?size ~taken plan =
   let num = if target = `OxCaml then Unboxed else Tagged in
   let b = Buffer.create 4096 in
   let ppf = Format.formatter_of_buffer b in
@@ -1045,7 +1053,7 @@ let walks ?decide ~target ?fold ?size ~taken plan =
       args = None;
     }
   in
-  pp_body ?fold ?size s;
+  pp_body ~folds ?size s;
   Format.pp_print_flush ppf ();
   without_dead_bindings (Buffer.contents b)
 
@@ -1104,11 +1112,12 @@ let pp_fold_errors ppf ~size =
     | None -> "is_ok (check b (Wire_runtime.Buf.length b) ~off ~len)")
 
 (* The fold of records back to back: a record of constant size through the
-   frame loop over slots of that size, any other one at a time. *)
-let fold_back ~name ~size =
+   frame loop over slots of that size, any other one at a time. [fold] names
+   the fold and [step] its walks. *)
+let fold_back ~fold ~step ~size =
   match size with
   | Some 0 ->
-      Fmt.str "invalid_arg \"%s.fold: records of no bytes back to back\"" name
+      Fmt.str "invalid_arg \"%s: records of no bytes back to back\"" fold
   | Some n ->
       Fmt.str
         "let length = Bytes.length buf in@\n\
@@ -1135,21 +1144,21 @@ let fold_back ~name ~size =
          go 0 init"
         step
 
-let pp_fold ppf ~name ~size =
-  pp_fold_errors ppf ~size;
-  let back = fold_back ~name ~size in
+let pp_one_fold ppf ~name ~size (f : fold) =
+  let step = step_of f.name and fold = name ^ "." ^ f.name in
+  let back = fold_back ~fold ~step ~size in
   Fmt.pf ppf
-    "let[@inline] fold (type a) ?stride ?offs ?lens ?invalid buf ~(init : a) \
-     ~f : (a, Wire_runtime.Error.t * a) result =@\n\
+    "let[@inline] %s (type a) ?stride ?offs ?lens ?invalid buf ~(init : a) ~f \
+     : (a, Wire_runtime.Error.t * a) result =@\n\
      let exception Refused of a in@\n\
      let stop acc = raise_notrace (Refused acc) in@\n\
      match (stride, offs, lens) with@\n\
      | None, None, None -> (@\n\
      if Option.is_some invalid then@\n\
-     invalid_arg \"%s.fold: ~invalid with records back to back\";@\n\
+     invalid_arg \"%s: ~invalid with records back to back\";@\n\
      %s)@\n\
      | Some stride, None, None -> (@\n\
-     if stride <= 0 then invalid_arg \"%s.fold: ~stride is not positive\";@\n\
+     if stride <= 0 then invalid_arg \"%s: ~stride is not positive\";@\n\
      let len = Bytes.length buf / stride * stride in@\n\
      match invalid with@\n\
      | Some invalid -> Ok (%s_frames buf 0 len ~stride ~init ~f ~invalid)@\n\
@@ -1165,11 +1174,17 @@ let pp_fold ppf ~name ~size =
      | acc -> Ok acc@\n\
      | exception Refused acc -> Error (frame_error buf ~offs ~lens, acc)))@\n\
      | Some _, Some _, _ | Some _, _, Some _ ->@\n\
-     invalid_arg \"%s.fold: ~stride with ~offs and ~lens\"@\n\
+     invalid_arg \"%s: ~stride with ~offs and ~lens\"@\n\
      | None, Some _, None | None, None, Some _ ->@\n\
-     invalid_arg \"%s.fold: ~offs without ~lens\"@\n\
+     invalid_arg \"%s: ~offs without ~lens\"@\n\
      @\n"
-    name back name step step step step name name
+    f.name fold back fold step step step step fold fold
+
+let pp_fold ppf ~name ~size folds =
+  if folds <> [] then begin
+    pp_fold_errors ppf ~size;
+    List.iter (pp_one_fold ppf ~name ~size) folds
+  end
 
 (* {1 The F* rendering} *)
 

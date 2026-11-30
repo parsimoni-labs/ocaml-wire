@@ -234,13 +234,15 @@ module from the codec. In the generated module:
 You generate the module in three steps:
 
 1. `Wire_ocaml.v` describes the module. The module is named `space_packet`,
-   after the codec. `~fold` lists the fields that the generated fold reads.
+   after the codec. `Wire_ocaml.fold` declares a fold over the fields that
+   `View.fold` takes.
 2. A generator executable passes the description to `Wire_ocaml.main`.
    `Wire_ocaml.main` writes the files named on its command line.
 3. A dune rule runs the executable.
 
 ```ocaml
-let gen_ocaml () = Wire_ocaml.main [ Wire_ocaml.v ~fold:[ "apid" ] packet ]
+let gen_ocaml () =
+  Wire_ocaml.(main [ v ~folds:[ fold Codec.[ apid ] ] packet ])
 ```
 
 ```

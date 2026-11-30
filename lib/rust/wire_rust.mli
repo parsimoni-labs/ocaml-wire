@@ -102,8 +102,9 @@ type t
 val v : ?name:string -> ?fold:string list -> 'r Wire.Codec.t -> t
 (** [v ?name ?fold c] is the module of [c], named [name] (default: the name
     {!Wire_ocaml.v} gives it), with a fold of the fields [fold] names by their
-    paths, as {!Wire_ocaml.v} names them; without [fold] the module has none.
-    The module never refers to [c].
+    paths, the accessor names from the codec down joined with ['.']
+    (["ipv4.tcp.dst_port"]); without [fold] the module has none. The module
+    never refers to [c].
 
     Raises [Invalid_argument] with the message of {!Wire_ocaml.v} for what it
     refuses, ["Wire_rust"] in place of ["Wire_ocaml"]; and, naming the reason,
