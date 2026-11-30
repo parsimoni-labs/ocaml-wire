@@ -21,7 +21,6 @@ type family =
   | Casetype
   | Parameters
       (** [Param.input], [Param.output] and the actions that set one *)
-  | Expression  (** a division, [sizeof] *)
 
 let family_name = function
   | Wide_integer -> "a 64-bit integer or a float"
@@ -35,7 +34,6 @@ let family_name = function
   | Repeat -> "repeat"
   | Casetype -> "casetype"
   | Parameters -> "parameters and actions"
-  | Expression -> "a division or sizeof"
 
 (* The registry shapes the generators refuse today. *)
 let refused =
@@ -117,8 +115,6 @@ let refused =
     ("rest_bytes", Parameters);
     ("param_input", Parameters);
     ("param_size", Parameters);
-    ("expr_ops", Expression);
-    ("sizeof", Expression);
   ]
 
 (* What each generator answers for a codec: [None] for a module, the refusal

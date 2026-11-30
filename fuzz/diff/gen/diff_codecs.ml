@@ -1158,6 +1158,104 @@ let capture_corpus () =
   cases := version :: !cases;
   List.rev !cases
 
+(* Quotients, remainders, casts and [sizeof] in constraints and in sizes: a
+   quotient and a remainder each field must equal, a span of a quotient's
+   bytes, and one of a remainder's bytes plus a sum of sizes. *)
+let arith_codec =
+  let open Wire in
+  let a = Field.v "a" uint8 and b = Field.v "b" uint8 in
+  let quotient = Expr.(Field.ref a / (Field.ref b + int 1)) in
+  let q = Field.v "q" uint8 ~self_constraint:(fun q -> Expr.(q = quotient)) in
+  let r =
+    Field.v "r" uint8 ~self_constraint:(fun r ->
+        Expr.(Field.ref b = int 0 || r = Field.ref a mod Field.ref b))
+  in
+  let pad =
+    Expr.((to_uint32 (Field.ref a) mod int 3) + (sizeof_this + sizeof uint16be))
+  in
+  let tail =
+    Field.v "tail" uint8 ~self_constraint:(fun t ->
+        Expr.(to_uint64 t land int 1 = to_uint8 (Field.ref a) land int 1))
+  in
+  Codec.v "ScanArith"
+    (fun a b q r data pad tail -> (a, b, q, r, data, pad, tail))
+    Codec.
+      [
+        (a $ fun (x, _, _, _, _, _, _) -> x);
+        (b $ fun (_, x, _, _, _, _, _) -> x);
+        (q $ fun (_, _, x, _, _, _, _) -> x);
+        (r $ fun (_, _, _, x, _, _, _) -> x);
+        ( Field.v "data" (byte_array ~size:quotient)
+        $ fun (_, _, _, _, x, _, _) -> x );
+        (Field.v "pad" (byte_array ~size:pad) $ fun (_, _, _, _, _, x, _) -> x);
+        (tail $ fun (_, _, _, _, _, _, x) -> x);
+      ]
+
+let arith_values (a, b, q, r, _, _, tail) =
+  let open Wire in
+  [
+    ("a", UInt8.to_int a);
+    ("b", UInt8.to_int b);
+    ("q", UInt8.to_int q);
+    ("r", UInt8.to_int r);
+    ("tail", UInt8.to_int tail);
+  ]
+
+(* The frame {!arith_codec} accepts for [a] and [b]. *)
+let arith_frame a b =
+  let q = a / (b + 1) and r = if b = 0 then 7 else a mod b in
+  let pad = (a mod 3) + 6 in
+  let n = 4 + q + pad + 1 in
+  let f = Bytes.init n (fun i -> Char.chr (0x40 lor (i land 0x3e))) in
+  Bytes.set_uint8 f 0 a;
+  Bytes.set_uint8 f 1 b;
+  Bytes.set_uint8 f 2 q;
+  Bytes.set_uint8 f 3 r;
+  Bytes.set_uint8 f (n - 1) (a land 1);
+  f
+
+(* [f], and [f] with its quotient, its remainder and its last byte broken. *)
+let arith_variants f =
+  let broken at =
+    let g = Bytes.copy f in
+    Bytes.set_uint8 g at (Bytes.get_uint8 g at lxor 1);
+    g
+  in
+  [ f; broken 2; broken 3; broken (Bytes.length f - 1) ]
+
+(* Each frame cut at every length, and with a byte after it. *)
+let arith_corpus () =
+  let cuts f =
+    Bytes.cat f (Bytes.make 1 '\000')
+    :: List.init (Bytes.length f + 1) (fun n -> Bytes.sub f 0 n)
+  in
+  List.concat_map
+    (fun a ->
+      List.concat_map
+        (fun b -> List.concat_map cuts (arith_variants (arith_frame a b)))
+        [ 0; 1; 2; 3; 7; 254; 255 ])
+    [ 0; 1; 2; 3; 4; 9; 128; 254; 255 ]
+
+let arith_scan =
+  Scan
+    {
+      label = "scan_arith";
+      codec = arith_codec;
+      project = arith_values;
+      inputs =
+        (fun raw ->
+          let byte i =
+            if Bytes.length raw = 0 then 0
+            else Bytes.get_uint8 raw (i mod Bytes.length raw)
+          in
+          raw :: arith_variants (arith_frame (byte 0) (byte 1)));
+      corpus = arith_corpus;
+    }
+
+(* The structured cases whose expressions the Hardcaml decoder does not
+   write. *)
+let software_only = [ "scan_arith" ]
+
 let scan_cases =
   (refined_size_scan :: bit_guard_scans)
   @ [
@@ -1188,4 +1286,8 @@ let scan_cases =
           inputs = capture_inputs;
           corpus = capture_corpus;
         };
+      arith_scan;
     ]
+
+let hardware_cases =
+  List.filter (fun (Scan c) -> not (List.mem c.label software_only)) scan_cases

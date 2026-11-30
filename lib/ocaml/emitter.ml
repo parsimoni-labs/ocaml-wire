@@ -271,6 +271,7 @@ let as_int : type a. a T.expr -> int T.expr option = function
   | T.Add _ as e -> Some e
   | T.Sub _ as e -> Some e
   | T.Mul _ as e -> Some e
+  | T.Div _ as e -> Some e
   | T.Mod _ as e -> Some e
   | T.Land _ as e -> Some e
   | T.Lor _ as e -> Some e
@@ -291,6 +292,18 @@ let rec expr : type a. w -> a T.expr -> string =
   let p : type b. b T.expr -> string = fun x -> expr w x in
   let num = w.m.num in
   let arith_op sym a b = binop num sym (p a) (p b) in
+  (* A division or a remainder: by a divisor the ranges prove positive as
+     written, and by any other only where it is not zero. The codec refuses a
+     divisor that can be zero when its checks run in order, so the zero is
+     that of bytes changed after their check, and the quotient is then 0. *)
+  let divide sym a (b : int T.expr) =
+    if fst (range w.ranges b) > 0 then arith_op sym a b
+    else
+      Fmt.str "(let d' = %s in if %s then %s else %s)" (p b)
+        (relation num "=" "d'" (lit num 0))
+        (lit num 0)
+        (binop num sym (p a) "d'")
+  in
   (* A shift's distance is an [int]. With [Boxed], a literal is written as
      is. *)
   let distance (b : int T.expr) =
@@ -327,7 +340,8 @@ let rec expr : type a. w -> a T.expr -> string =
   | T.Add (a, b) -> arith_op "+" a b
   | T.Sub (a, b) -> arith_op "-" a b
   | T.Mul (a, b) -> arith_op "*" a b
-  | T.Mod (a, b) -> arith_op "mod" a b
+  | T.Div (a, b) -> divide "/" a b
+  | T.Mod (a, b) -> divide "mod" a b
   | (T.Lor _ | T.Lxor _ | T.Cast _) when is_fstar num ->
       fail_unsupported "the F* rendering of %a" T.pp_expr e
   | T.Land (a, b) -> binop num "land" (p a) (p b)
@@ -374,6 +388,8 @@ let rec expr : type a. w -> a T.expr -> string =
   | T.Not a -> Fmt.str "(not %s)" (p a)
   | T.Cast (`U8, a) -> binop num "land" (p a) (lit num 0xff)
   | T.Cast (`U16, a) -> binop num "land" (p a) (lit num 0xffff)
+  | T.Cast (`U32, a) -> binop num "land" (p a) (lit num ((1 lsl 32) - 1))
+  | T.Cast (`U64, a) -> p a
   | T.If_then_else (c, a, b) ->
       Fmt.str "(if %s then %s else %s)" (p c) (p a) (p b)
   | _ -> fail_unsupported "expression %a" T.pp_expr e
@@ -386,6 +402,13 @@ and wide w (e : int T.expr) =
     fail_unsupported "the F* rendering of arithmetic past the native int";
   let r = wide w in
   let op f a b = Fmt.str "(Int64.%s %s %s)" f (r a) (r b) in
+  let divide f a (b : int T.expr) =
+    if fst (range w.ranges b) > 0 then op f a b
+    else
+      Fmt.str
+        "(let d' = %s in if Int64.equal d' 0L then 0L else Int64.%s %s d')"
+        (r b) f (r a)
+  in
   let distance (b : int T.expr) =
     match (w.m.num, b) with
     | _, T.Int n -> string_of_int n
@@ -403,7 +426,8 @@ and wide w (e : int T.expr) =
   | T.Add (a, b) -> op "add" a b
   | T.Sub (a, b) -> op "sub" a b
   | T.Mul (a, b) -> op "mul" a b
-  | T.Mod (a, b) -> op "unsigned_rem" a b
+  | T.Div (a, b) -> divide "unsigned_div" a b
+  | T.Mod (a, b) -> divide "unsigned_rem" a b
   | T.Land (a, b) -> op "logand" a b
   | T.Lor (a, b) -> op "logor" a b
   | T.Lxor (a, b) -> op "logxor" a b
@@ -413,6 +437,8 @@ and wide w (e : int T.expr) =
       Fmt.str "(Int64.shift_right_logical %s %s)" (r a) (distance b)
   | T.Cast (`U8, a) -> Fmt.str "(Int64.logand %s 0xffL)" (r a)
   | T.Cast (`U16, a) -> Fmt.str "(Int64.logand %s 0xffffL)" (r a)
+  | T.Cast (`U32, a) -> Fmt.str "(Int64.logand %s 0xffffffffL)" (r a)
+  | T.Cast (`U64, a) -> r a
   | T.If_then_else (c, a, b) ->
       Fmt.str "(if %s then %s else %s)" (expr w c) (r a) (r b)
   | _ -> fail_unsupported "expression %a" T.pp_expr e

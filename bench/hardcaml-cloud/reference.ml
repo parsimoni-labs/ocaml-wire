@@ -87,7 +87,7 @@ let export label maximum slot input output =
   let (Diff_codecs.Scan c as case) =
     List.find
       (fun (Diff_codecs.Scan c) -> c.label = label)
-      Diff_codecs.scan_cases
+      Diff_codecs.hardware_cases
   in
   let names = List.map fst (Wire_ocaml.outputs c.codec) in
   let oracle = Diff_driver.oracle label in

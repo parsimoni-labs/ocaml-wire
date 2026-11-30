@@ -219,7 +219,7 @@ let cases =
         in
         List.iter bounded (c.corpus ());
         Some (c.label, fun raw -> List.iter bounded (c.inputs raw)))
-    Diff_codecs.scan_cases
+    Diff_codecs.hardware_cases
 
 let () =
   Fmt.epr

@@ -52,17 +52,18 @@ let rec show : type a. a T.typ -> (a -> string) option = function
    byte array without a constraint. *)
 
 let rec expr_ok : type a. a T.expr -> bool = function
-  | T.Int _ | T.Bool _ | T.Ref (T.I, _) -> true
+  | T.Int _ | T.Bool _ | T.Ref (T.I, _) | T.Sizeof _ | T.Sizeof_this -> true
   | T.Add (a, b)
   | T.Sub (a, b)
   | T.Mul (a, b)
+  | T.Div (a, b)
+  | T.Mod (a, b)
   | T.Land (a, b)
   | T.Lor (a, b)
   | T.Lxor (a, b)
   | T.Lsl (a, b)
   | T.Lsr (a, b) ->
       expr_ok a && expr_ok b
-  | T.Mod (a, T.Int n) -> n > 0 && expr_ok a
   | T.Lnot a -> expr_ok a
   | T.Eq (a, b) -> expr_ok a && expr_ok b
   | T.Ne (a, b) -> expr_ok a && expr_ok b
@@ -72,7 +73,7 @@ let rec expr_ok : type a. a T.expr -> bool = function
   | T.Ge (a, b) -> expr_ok a && expr_ok b
   | T.And (a, b) | T.Or (a, b) -> expr_ok a && expr_ok b
   | T.Not a -> expr_ok a
-  | T.Cast ((`U8 | `U16), a) -> expr_ok a
+  | T.Cast (_, a) -> expr_ok a
   | T.If_then_else (c, a, b) -> expr_ok c && expr_ok a && expr_ok b
   | _ -> false
 
@@ -141,8 +142,19 @@ let in_scope p =
 
 let sampled = List.filter (fun (_, p) -> in_scope p) Diff_codecs.candidates
 
+(* The shapes of {!Fuzz_gen.registry} the generators cover that no sample
+   draws, by their labels there: each family joins as the generators come to
+   cover it, so that the registry's own streams drive the comparison. *)
+let registry_shapes = [ "expr_ops"; "sizeof" ]
+
+let registry =
+  List.filter
+    (fun (label, _) -> List.mem label registry_shapes)
+    Fuzz_gen.registry
+
 let codecs =
   sampled
+  @ List.filter (fun (_, p) -> in_scope p && specialisable_packed p) registry
   @ List.filter
       (fun (label, p) ->
         (not (List.mem_assoc label sampled))
@@ -891,6 +903,7 @@ let scan_codecs =
   in
   sampled
   @ List.filter (fun (label, _) -> not (List.mem_assoc label sampled)) codecs
+  @ List.filter (fun (label, _) -> not (List.mem_assoc label codecs)) registry
 
 let scan_report name ~scanned refused =
   let total = List.length scan_codecs in

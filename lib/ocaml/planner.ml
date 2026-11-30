@@ -148,9 +148,16 @@ let rec range ranges (e : int T.expr) =
   | T.Add (a, b) -> arith T.checked_add a b
   | T.Sub (a, b) -> arith T.checked_sub a b
   | T.Mul (a, b) -> arith T.checked_mul a b
+  | T.Div (a, b) -> (
+      (* A divisor that can be zero gives 0, as the code computes it. *)
+      match (r a, r b) with
+      | (lo, hi), (lo', hi') when lo >= 0 && lo' > 0 -> (lo / hi', hi / lo')
+      | (lo, hi), (lo', _) when lo >= 0 && lo' >= 0 -> (0, hi)
+      | _ -> full)
   | T.Mod (a, b) -> (
       match (r a, r b) with
       | (lo, hi), (lo', hi') when lo >= 0 && lo' > 0 -> (0, min hi (hi' - 1))
+      | (lo, hi), (lo', _) when lo >= 0 && lo' >= 0 -> (0, hi)
       | _ -> full)
   | T.Land (a, b) -> (
       match (r a, r b) with
@@ -176,6 +183,8 @@ let rec range ranges (e : int T.expr) =
       if lo >= 0 then (lo lsr n, hi lsr n) else (0, max_int lsr (n - 1))
   | T.Cast (`U8, _) -> (0, 0xff)
   | T.Cast (`U16, _) -> (0, 0xffff)
+  | T.Cast (`U32, _) -> (0, (1 lsl 32) - 1)
+  | T.Cast (`U64, a) -> r a
   | T.If_then_else (_, a, b) ->
       let lo, hi = r a and lo', hi' = r b in
       (min lo lo', max hi hi')
@@ -195,7 +204,7 @@ let rec past_native ranges (e : int T.expr) =
   | T.Add (a, b) -> (not (fits ranges T.checked_add a b)) || p a || p b
   | T.Sub (a, b) -> (not (fits ranges T.checked_sub a b)) || p a || p b
   | T.Mul (a, b) -> (not (fits ranges T.checked_mul a b)) || p a || p b
-  | T.Mod (a, b) -> p a || p b
+  | T.Div (a, b) | T.Mod (a, b) -> p a || p b
   | T.Lsl (a, b) ->
       let k = shift b and lo, hi = range ranges a in
       k < 0
@@ -225,6 +234,7 @@ let rec wide_expr : type a. (int * int) Smap.t -> a T.expr -> bool =
   | T.Add (a, b) -> int e || w a || w b
   | T.Sub (a, b) -> int e || w a || w b
   | T.Mul (a, b) -> int e || w a || w b
+  | T.Div (a, b) -> int e || w a || w b
   | T.Mod (a, b) -> int e || w a || w b
   | T.Land (a, b) -> int e || w a || w b
   | T.Lor (a, b) -> int e || w a || w b
@@ -241,12 +251,15 @@ let rec wide_expr : type a. (int * int) Smap.t -> a T.expr -> bool =
   | T.And (a, b) -> w a || w b
   | T.Or (a, b) -> w a || w b
   | T.Not a -> w a
-  | T.Cast (_, a) -> w a
+  | T.Cast ((`U8 | `U16), a) -> w a
+  | T.Cast ((`U32 | `U64), a) -> int e || w a
   | T.If_then_else (c, a, b) -> w c || w a || w b
   | _ -> false
 
-(* The expressions the generated code can write. A remainder is by a positive
-   literal, so no input divides by zero. *)
+(* The expressions the generated code can write, once {!resolved}. The codec
+   refuses a divisor that can be zero where its checks run in order, and the
+   code divides by zero nowhere: a division or a remainder whose divisor is
+   zero, which only bytes changed after their check give, is 0. *)
 let rec supported : type a. a T.expr -> unit =
  fun e ->
   let both : type b. b T.expr -> b T.expr -> unit =
@@ -257,7 +270,7 @@ let rec supported : type a. a T.expr -> unit =
   match e with
   | T.Int _ | T.Bool _ | T.Ref (T.I, _) -> ()
   | T.Add (a, b) | T.Sub (a, b) | T.Mul (a, b) -> both a b
-  | T.Mod (a, T.Int n) when n > 0 -> supported a
+  | T.Div (a, b) | T.Mod (a, b) -> both a b
   | T.Land (a, b) | T.Lor (a, b) | T.Lxor (a, b) -> both a b
   | T.Lsl (a, b) | T.Lsr (a, b) -> both a b
   | T.Lnot a -> supported a
@@ -269,7 +282,7 @@ let rec supported : type a. a T.expr -> unit =
   | T.Ge (a, b) -> both a b
   | T.And (a, b) | T.Or (a, b) -> both a b
   | T.Not a -> supported a
-  | T.Cast ((`U8 | `U16), a) -> supported a
+  | T.Cast (_, a) -> supported a
   | T.If_then_else (c, a, b) ->
       supported c;
       both a b
@@ -343,6 +356,7 @@ type st = {
   mutable ranges : (int * int) Smap.t;
   mutable subs : sub list option;
   mutable spans : (string list * node) list;
+  mutable this : int;
 }
 
 let fresh st prefix name =
@@ -364,8 +378,64 @@ let output st path ~id ~is_bool store =
   if Option.is_some path then st.outs <- o :: st.outs;
   o
 
-(* [e] over the variables of [env], the scalars bound so far. *)
-let bind env e =
+(* The constant 3D gives [sizeof (this)] in the struct [s], as the codec
+   computes it: the bytes of its fields before the first one of variable
+   size, a bitfield counting its whole word. *)
+let sizeof_this (s : T.struct_) =
+  let rec typ : type a. _ -> _ -> _ -> a T.typ -> _ =
+   fun word off rest t ->
+    match t with
+    | T.Bits { width; base; bit_order } ->
+        let w, _, next = place_bits ~off ~word ~base ~order:bit_order ~width in
+        go (Some { w with used = w.used + width }) next rest
+    | T.Map { inner; _ } -> typ word off rest inner
+    | t -> (
+        match T.field_wire_size t with
+        | Some n -> go None (off + n) rest
+        | None -> off)
+  and go word off = function
+    | [] -> off
+    | T.Field f :: rest -> typ word off rest f.field_typ
+  in
+  go None 0 s.fields
+
+(* [e] with each [sizeof] as the constant it is, [this] for [sizeof (this)]. *)
+let rec resolved : type a. int -> a T.expr -> a T.expr =
+ fun this e ->
+  let r : type b. b T.expr -> b T.expr = fun e -> resolved this e in
+  match e with
+  | T.Sizeof t -> T.Int (Option.value ~default:0 (T.field_wire_size t))
+  | T.Sizeof_this -> T.Int this
+  | T.Add (a, b) -> T.Add (r a, r b)
+  | T.Sub (a, b) -> T.Sub (r a, r b)
+  | T.Mul (a, b) -> T.Mul (r a, r b)
+  | T.Div (a, b) -> T.Div (r a, r b)
+  | T.Mod (a, b) -> T.Mod (r a, r b)
+  | T.Land (a, b) -> T.Land (r a, r b)
+  | T.Lor (a, b) -> T.Lor (r a, r b)
+  | T.Lxor (a, b) -> T.Lxor (r a, r b)
+  | T.Lnot a -> T.Lnot (r a)
+  | T.Lsl (a, b) -> T.Lsl (r a, r b)
+  | T.Lsr (a, b) -> T.Lsr (r a, r b)
+  | T.Land64 (a, b) -> T.Land64 (r a, r b)
+  | T.Lsr64 (a, b) -> T.Lsr64 (r a, r b)
+  | T.Eq (a, b) -> T.Eq (r a, r b)
+  | T.Ne (a, b) -> T.Ne (r a, r b)
+  | T.Lt (a, b) -> T.Lt (r a, r b)
+  | T.Le (a, b) -> T.Le (r a, r b)
+  | T.Gt (a, b) -> T.Gt (r a, r b)
+  | T.Ge (a, b) -> T.Ge (r a, r b)
+  | T.And (a, b) -> T.And (r a, r b)
+  | T.Or (a, b) -> T.Or (r a, r b)
+  | T.Not a -> T.Not (r a)
+  | T.Cast (w, a) -> T.Cast (w, r a)
+  | T.If_then_else (c, a, b) -> T.If_then_else (r c, r a, r b)
+  | T.Int _ | T.Int64 _ | T.Bool _ | T.Ref _ | T.Param_ref _ | T.Field_pos -> e
+
+(* [e] over the variables of [env], the scalars bound so far, in the struct
+   [st] is reading. *)
+let bind st env e =
+  let e = resolved st.this e in
   supported e;
   let e = T.subst_expr (List.map (fun (n, v) -> (n, T.Ref (T.I, v))) env) e in
   List.iter
@@ -423,7 +493,7 @@ let place st ~path ~env ~word ~off ~name ~own typ =
   let env = if scalar then (self, id) :: env else env in
   let checks =
     List.map
-      (fun (cond, kind) -> { cond = bind env cond; kind })
+      (fun (cond, kind) -> { cond = bind st env cond; kind })
       (refine @ extra @ List.map (fun e -> (e, Constraint)) own)
   in
   if (not scalar) && checks <> [] then
@@ -445,10 +515,14 @@ let flush off prefix acc =
 
 let rec record st path (s : T.struct_) =
   if s.params <> [] then fail_unsupported "the codec has parameters";
+  let outer = st.this in
+  st.this <- sizeof_this s;
   let rec go env word off prefix acc = function
     | [] -> (
         let acc = flush off prefix acc in
-        match s.where with None -> acc | Some e -> acc @ [ Test (bind env e) ])
+        match s.where with
+        | None -> acc
+        | Some e -> acc @ [ Test (bind st env e) ])
     | T.Field f :: rest -> (
         let path =
           Option.bind path (fun p ->
@@ -479,7 +553,9 @@ let rec record st path (s : T.struct_) =
             go env word next (fld :: prefix) acc rest
         | `Nodes nodes -> go env None 0 [] (flush off prefix acc @ nodes) rest)
   in
-  go [] None 0 [] [] s.fields
+  let nodes = go [] None 0 [] [] s.fields in
+  st.this <- outer;
+  nodes
 
 and composite : type a.
     st ->
@@ -509,10 +585,10 @@ and composite : type a.
               :: subs);
           [ Span (T.Ref (T.I, var)) ])
   | T.Single_elem { size; elem; at_most } ->
-      let size = bind env size in
+      let size = bind st env size in
       [ Region (size, at_most, element st path ~name env elem) ]
   | T.Optional { present; inner } ->
-      let present = bind env present in
+      let present = bind st env present in
       let p =
         output st
           (Option.map (fun p -> p @ [ "present" ]) path)
@@ -528,7 +604,7 @@ and composite : type a.
       in
       [ Gate (present, p, added [] st.outs, body) ]
   | T.Byte_slice { size } | T.Byte_array { size } ->
-      let span = Span (bind env size) in
+      let span = Span (bind st env size) in
       (* A plan that keeps records apart names the span of each field. *)
       (match (st.subs, path) with
       | Some _, Some p -> st.spans <- (p, span) :: st.spans
@@ -597,7 +673,15 @@ let rec plan_wide ranges nodes =
 
 let plan_with ?(maps = no_maps) ~subs (s : T.struct_) =
   let st =
-    { maps; count = 0; outs = []; ranges = Smap.empty; subs; spans = [] }
+    {
+      maps;
+      count = 0;
+      outs = [];
+      ranges = Smap.empty;
+      subs;
+      spans = [];
+      this = 0;
+    }
   in
   let nodes = fuse (record st (Some []) s) in
   let outputs = List.rev st.outs in
@@ -728,6 +812,7 @@ let rec key : type a. a T.expr -> string =
   | T.Add (a, b) -> op "+" a b
   | T.Sub (a, b) -> op "-" a b
   | T.Mul (a, b) -> op "*" a b
+  | T.Div (a, b) -> op "/" a b
   | T.Mod (a, b) -> op "mod" a b
   | T.Land (a, b) -> op "land" a b
   | T.Lor (a, b) -> op "lor" a b
@@ -746,6 +831,8 @@ let rec key : type a. a T.expr -> string =
   | T.Not a -> Fmt.str "(not %s)" (key a)
   | T.Cast (`U8, a) -> Fmt.str "(u8 %s)" (key a)
   | T.Cast (`U16, a) -> Fmt.str "(u16 %s)" (key a)
+  | T.Cast (`U32, a) -> Fmt.str "(u32 %s)" (key a)
+  | T.Cast (`U64, a) -> Fmt.str "(u64 %s)" (key a)
   | T.If_then_else (c, a, b) ->
       Fmt.str "(if %s then %s else %s)" (key c) (key a) (key b)
   | _ -> fail_unsupported "expression %a" T.pp_expr e

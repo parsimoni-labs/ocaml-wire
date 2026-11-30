@@ -71,8 +71,14 @@ type scan_case =
 
 val scan_cases : scan_case list
 (** The structured cases: regions, of a size a field gives or of a constant size
-    holding a record, optional fields, tags, bitfield tests and the
-    {!Packet_stack} codecs of a whole packet and of a capture. *)
+    holding a record, optional fields, tags, bitfield tests, the {!Packet_stack}
+    codecs of a whole packet and of a capture, and the arithmetic of constraints
+    and sizes. *)
+
+val hardware_cases : scan_case list
+(** [hardware_cases] is the {!scan_cases} the Hardcaml decoder is compared on:
+    all but those whose expressions it does not write, a division, a remainder
+    by a field, a cast to 32 or 64 bits and [sizeof]. *)
 
 val packet_bounds : (string * bytes * bool) list
 (** [packet_bounds] is frames of {!Packet_stack.codec} at the edge of each bound

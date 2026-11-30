@@ -51,6 +51,7 @@ let as_int : type a. a T.expr -> int T.expr option = function
   | T.Add _ as e -> Some e
   | T.Sub _ as e -> Some e
   | T.Mul _ as e -> Some e
+  | T.Div _ as e -> Some e
   | T.Mod _ as e -> Some e
   | T.Land _ as e -> Some e
   | T.Lor _ as e -> Some e
@@ -74,6 +75,12 @@ let rec expr : type a. P.Scope.t -> a T.expr -> string =
     | _ -> op o a b
   in
   let range e = P.Scope.range scope e in
+  (* A divisor the ranges prove positive divides as written; any other
+     answers 0 where it is zero, as the OCaml module does. *)
+  let divide o f a (b : int T.expr) =
+    if fst (range b) > 0 then op o a b
+    else Fmt.str "%s.%s(%s).unwrap_or(0)" (r a) f (r b)
+  in
   match e with
   | T.Int n -> int_lit n
   | T.Bool b -> string_of_bool b
@@ -81,7 +88,8 @@ let rec expr : type a. P.Scope.t -> a T.expr -> string =
   | T.Add (a, b) -> op "+" a b
   | T.Sub (a, b) -> op "-" a b
   | T.Mul (a, b) -> op "*" a b
-  | T.Mod (a, b) -> op "%" a b
+  | T.Div (a, b) -> divide "/" "checked_div" a b
+  | T.Mod (a, b) -> divide "%" "checked_rem" a b
   | T.Land (a, b) -> op "&" a b
   | T.Lor (a, b) -> op "|" a b
   | T.Lxor (a, b) -> op "^" a b
@@ -107,6 +115,8 @@ let rec expr : type a. P.Scope.t -> a T.expr -> string =
   | T.Not a -> Fmt.str "(!%s)" (r a)
   | T.Cast (`U8, a) -> Fmt.str "(%s & 0xff)" (r a)
   | T.Cast (`U16, a) -> Fmt.str "(%s & 0xffff)" (r a)
+  | T.Cast (`U32, a) -> Fmt.str "(%s & 0xffff_ffff)" (r a)
+  | T.Cast (`U64, a) -> r a
   | T.If_then_else (c, a, b) ->
       Fmt.str "(if %s { %s } else { %s })" (r c) (r a) (r b)
   | _ -> fail_unsupported "expression %a" T.pp_expr e
@@ -121,13 +131,18 @@ and wide scope (e : int T.expr) =
     | T.Int n -> string_of_int n
     | _ -> Fmt.str "(%s as u32)" (expr scope b)
   in
+  let divide o f a (b : int T.expr) =
+    if fst (P.Scope.range scope b) > 0 then op o a b
+    else Fmt.str "%s.%s(%s).unwrap_or(0)" (r a) f (r b)
+  in
   match e with
   | T.Int n -> Fmt.str "%du64" n
   | T.Ref (T.I, v) -> Fmt.str "(%s as u64)" v
   | T.Add (a, b) -> op "+" a b
   | T.Sub (a, b) -> op "-" a b
   | T.Mul (a, b) -> op "*" a b
-  | T.Mod (a, b) -> op "%" a b
+  | T.Div (a, b) -> divide "/" "checked_div" a b
+  | T.Mod (a, b) -> divide "%" "checked_rem" a b
   | T.Land (a, b) -> op "&" a b
   | T.Lor (a, b) -> op "|" a b
   | T.Lxor (a, b) -> op "^" a b
@@ -136,6 +151,8 @@ and wide scope (e : int T.expr) =
   | T.Lsr (a, b) -> Fmt.str "(%s >> %s)" (r a) (distance b)
   | T.Cast (`U8, a) -> Fmt.str "(%s & 0xff)" (r a)
   | T.Cast (`U16, a) -> Fmt.str "(%s & 0xffff)" (r a)
+  | T.Cast (`U32, a) -> Fmt.str "(%s & 0xffff_ffff)" (r a)
+  | T.Cast (`U64, a) -> r a
   | T.If_then_else (c, a, b) ->
       Fmt.str "(if %s { %s } else { %s })" (expr scope c) (r a) (r b)
   | _ -> fail_unsupported "expression %a" T.pp_expr e

@@ -176,8 +176,10 @@
   OCaml module's names, `Check::is_ok`, `Check::get` and a closure fold (#439,
   #448, #509, #572, #585, @samoht)
 
-- `Wire_ocaml` and `Wire_rust` generate a constraint with a remainder by a
-  positive literal, as `x mod int 2 = int 0` (#585, @samoht)
+- `Wire_ocaml` and `Wire_rust` generate every integer expression of a
+  constraint, a size or a condition: a remainder, as `x mod int 2 = int 0`, a
+  division, `to_uint32`, `to_uint64`, `sizeof` and `sizeof_this` (#585,
+  @samoht)
 
 - `wire_hardcaml` (`Wire_hardcaml`), experimental and built only with
   `BUILD_HARDCAML=1`: a Hardcaml decoder for a bounded frame or an AXI4-Stream

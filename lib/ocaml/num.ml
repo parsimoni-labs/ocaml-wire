@@ -95,6 +95,7 @@ let unboxed_op = function
   | "+" -> "add"
   | "-" -> "sub"
   | "*" -> "mul"
+  | "/" -> "div"
   | "mod" -> "rem"
   | "land" -> "logand"
   | "lor" -> "logor"

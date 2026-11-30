@@ -7,7 +7,7 @@ let () =
           List.concat_map
             (fun (Diff_codecs.Scan c) ->
               if String.equal c.label "scan_packet" then c.corpus () else [])
-            Diff_codecs.scan_cases
+            Diff_codecs.hardware_cases
         in
         (file, prefixes)
     | _ -> invalid_arg "usage: corpus.exe [--all] OUTPUT.bin"

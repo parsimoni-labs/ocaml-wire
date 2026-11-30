@@ -537,8 +537,7 @@ let test_refused () =
 (* Shapes no module reads are refused, naming the field and the shape: an
    integer of [n] bytes, which holds an [Optint.Int63.t] that [wire.runtime]
    has no carrier for; a byte array whose bytes have a condition, which needs a
-   loop over its bytes; and a remainder by anything but a positive literal,
-   which an input could make divide by zero. *)
+   loop over its bytes. *)
 let test_refused_shapes () =
   let refused : type a. string -> a Field.t -> string list -> unit =
    fun what field needles ->
@@ -564,12 +563,34 @@ let test_refused_shapes () =
     (Field.v "x"
        (byte_array_where ~size:(int 3) ~per_byte:(fun b ->
             Expr.(b >= int 32 && b <= int 126))))
-    [ "field x"; "[:byte-size 3]"; ">= 32" ];
+    [ "field x"; "[:byte-size 3]"; ">= 32" ]
+
+(* A division and a remainder divide as written by a divisor the ranges prove
+   positive. By any other, which the codec accepts under a guard, the code
+   tests the divisor, so that bytes changed after their check divide nothing
+   by zero; [sizeof] is the constant of its struct. *)
+let test_quotients () =
   let n = Field.v "n" uint8 in
-  refused "a remainder by a field"
-    (Field.v "x" uint8 ~self_constraint:(fun self ->
-         Expr.(Field.ref n >= int 1 && self mod Field.ref n = int 0)))
-    [ "field x"; "expression"; "%" ]
+  let src x =
+    ml (Codec.v "Quotient" (fun n x -> (n, x)) Codec.[ n $ fst; x $ snd ])
+  in
+  let has what src needle =
+    if not (contains src needle) then
+      Alcotest.failf "%s: %S is not in the module" what needle
+  in
+  let field c = Field.v "x" uint8 ~self_constraint:c in
+  has "a quotient by a positive divisor"
+    (src (field (fun x -> Expr.(x / (Field.ref n + int 1) = int 0))))
+    "(f2_x / (f1_n + 1))";
+  let guarded =
+    src
+      (field (fun x -> Expr.(Field.ref n >= int 1 && x mod Field.ref n = int 0)))
+  in
+  has "a remainder by a field" guarded
+    "(let d' = f1_n in if ((d' : int) = 0) then 0 else (f2_x mod d'))";
+  has "sizeof"
+    (src (field (fun x -> Expr.(x = sizeof_this + sizeof uint16be))))
+    "((f2_x : int) = (2 + 2))"
 
 (* Field names that spell one OCaml name twice, once lower-cased, escaped or
    suffixed, are refused naming both fields, as is a name the generated module
@@ -1815,6 +1836,7 @@ let suite =
       Alcotest.test_case "overflowing arithmetic" `Quick test_overflow;
       Alcotest.test_case "remainders" `Quick test_remainder;
       Alcotest.test_case "refused shapes" `Quick test_refused_shapes;
+      Alcotest.test_case "quotients and sizeof" `Quick test_quotients;
       Alcotest.test_case "unsupported codecs are refused" `Quick test_refused;
       Alcotest.test_case "clashing names are refused" `Quick test_clash;
       Alcotest.test_case "no literal needs more than 31 bits" `Quick

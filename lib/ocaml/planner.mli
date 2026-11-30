@@ -135,10 +135,12 @@ type st = {
   mutable ranges : (int * int) Smap.t;
   mutable subs : sub list option;
   mutable spans : (string list * node) list;
+  mutable this : int;
 }
 (** The state of a plan under construction: the maps, a counter for fresh
-    variables, the outputs so far, the ranges of the variables bound and, in a
-    plan that keeps records apart, the records found so far. *)
+    variables, the outputs so far, the ranges of the variables bound, in a plan
+    that keeps records apart, the records found so far, and the constant of
+    [sizeof (this)] in the struct being read. *)
 
 val fresh : st -> string -> string -> string
 (** [fresh st prefix name] is a variable for [name] no other call returns. *)

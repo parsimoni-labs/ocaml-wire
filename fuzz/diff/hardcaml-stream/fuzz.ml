@@ -152,7 +152,7 @@ let cases =
   List.filter_map
     (fun (Diff_codecs.Scan c as s) ->
       if selected <> "all" && selected <> c.label then None else Some (case s))
-    Diff_codecs.scan_cases
+    Diff_codecs.hardware_cases
 
 let () =
   at_exit (fun () ->

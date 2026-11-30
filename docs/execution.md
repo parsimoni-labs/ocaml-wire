@@ -440,6 +440,12 @@ The invariants above hold for the generated code as follows.
   whose operands' ranges keep it inside the native int is written as plain
   arithmetic; any other is checked, and an overflow rejects the record, or
   in the error-finding function raises the codec's error at the same place.
+  The codec refuses a divisor that can be zero where its checks run in
+  order, so a division or a remainder divides as written when the ranges
+  prove its divisor positive, and otherwise tests it: a zero, which only
+  bytes changed after their check give an accessor, makes the quotient 0, and
+  no code divides by it. `sizeof` and `sizeof_this` are the constants 3D
+  gives them, in the plan.
   Code that holds a value of more than 31 bits refuses to load where ints
   have 32 bits or fewer; the rest runs on js_of_ocaml and wasm_of_ocaml as
   written.
