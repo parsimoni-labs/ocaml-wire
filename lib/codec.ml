@@ -1860,6 +1860,7 @@ module Testing = struct
     @ List.init 4 (fun i -> Fmt.str "encode.staged.%d" (i + 1))
     @ ([ "encode.staged.rows"; "encode.plain"; "encode.blit"; "read.scalar" ]
         : string list)
+    @ if Sys.int_size >= 63 then [ "encode.word" ] else []
 end
 
 module Gen = struct

@@ -125,12 +125,3 @@ val run_plain_pass :
     codec without parameters over the record at [off], whose frame the caller
     has checked, giving its sub-codecs [runtime] (default
     {!Codec_repr.no_runtime}). Raises [Parse_error] when a check fails. *)
-
-val encode_too_short : string -> int -> bytes -> int -> 'a
-(** [encode_too_short name n buf off] raises the [Invalid_argument] of encoding
-    codec [name], of [n] bytes, at [off] in a [buf] too short for it, or at a
-    negative [off]. *)
-
-val encode_rejected : string -> Types.parse_error -> 'a
-(** [encode_rejected name e] raises the [Invalid_argument] of an encode of codec
-    [name] whose result fails its own checks with [e]. *)

@@ -11,6 +11,7 @@ let () =
       Test_arith_3d.suite;
       Test_codec_bitfield.suite;
       Test_codec_encode.suite;
+      Test_codec_puts.suite;
       Test_codec_view.suite;
       Test_codec_action.suite;
       Test_codec_misuse.suite;

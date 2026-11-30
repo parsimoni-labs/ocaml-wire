@@ -590,6 +590,9 @@ type 'r put =
   | Put : { get : 'r -> 'a; scalar : 'a scalar } -> 'r put
   | Blit : { get : 'r -> string; at : int; len : int } -> 'r put
       (** A fixed byte array: copied in after a check of its length. *)
+  | Bits32 : { get : 'r -> int; at : int; shift : int; mask : int } -> 'r put
+      (** A bitfield of a big-endian 32-bit word, which no scalar reads: or-ed
+          into the word at [at]. *)
 
 let bits_of_mask mask =
   let rec go n = if mask lsr n = 0 then n else go (n + 1) in
@@ -630,6 +633,33 @@ let write_scalar : type a. a scalar -> bytes -> int -> a -> unit =
       if v < 0 || v > mask then bits_too_wide ~mask v;
       let p = base + off in
       Unchecked.set_u16be buf p (Unchecked.u16be buf p lor (v lsl shift))
+
+(* A bitfield of a big-endian 32-bit word whose word lies in the first
+   [min_wire_size] bytes, through [where] and [enum]: the proof its value is an
+   int, its word's offset, its shift and its mask. *)
+let rec bits32 : type a.
+    min_wire_size:int ->
+    field_access ->
+    a typ ->
+    ((a, int) Type.eq * int * int * int) option =
+ fun ~min_wire_size access typ ->
+  match (typ, access) with
+  | Where { inner; _ }, _ -> bits32 ~min_wire_size access inner
+  | Enum { base; _ }, _ -> bits32 ~min_wire_size access base
+  | Bits _, Bitfield { base = U32 Big; byte_off; shift; width }
+    when byte_off >= 0
+         && byte_off <= min_wire_size - 4
+         && width < Sys.int_size - 1 ->
+      Some (Type.Equal, byte_off, shift, (1 lsl width) - 1)
+  | _ -> None
+
+(* As [write_scalar] writes a bitfield of a 16-bit word. *)
+let write_bits32 buf base ~at ~shift ~mask v =
+  if v < 0 || v > mask then bits_too_wide ~mask v;
+  let p = base + at in
+  Unchecked.set_i32be buf p
+    (Int32.logor (Unchecked.i32be buf p)
+       (Int32.shift_left (Int32.of_int v) shift))
 
 (* The scalars whose value an int holds exactly, so a write converts it with no
    loss. *)

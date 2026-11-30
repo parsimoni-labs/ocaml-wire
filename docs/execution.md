@@ -47,7 +47,12 @@ a prefix of them.
    caller's values and each sub-codec checks itself where it is read.
 
 `validate` runs the frame and the checks. `encode` writes the fields and,
-when the codec has constraints, runs the checks on what it wrote.
+when the codec has constraints, runs the checks on what it wrote. On a
+target whose `int` holds 63 bits, a record of at most 7 bytes whose fields
+are all big-endian integers and bitfields is put together in one `int`, a
+getter call and a few operations a field with no dispatch, and stored once;
+a bitfield value too wide for its field is reported by the general encoder
+before any byte is written.
 
 `View.check` runs the frame and the checks, as `validate` does, and keeps
 the record's offset instead of its error. `View.field` resolves a field once,

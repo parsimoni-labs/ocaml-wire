@@ -338,6 +338,9 @@ type step =
 type 'r put =
   | Put : { get : 'r -> 'a; scalar : 'a scalar } -> 'r put
   | Blit : { get : 'r -> string; at : int; len : int } -> 'r put
+  | Bits32 : { get : 'r -> int; at : int; shift : int; mask : int } -> 'r put
+      (** A bitfield of a big-endian 32-bit word, which no scalar reads, or-ed
+          into the word at [at]. *)
 
 (** How a field adds to the record's extent, for the layout pass: a fixed width,
     a byte span whose size the data decides, the rest of the buffer, a field
@@ -622,6 +625,22 @@ val write_scalar : 'a scalar -> bytes -> int -> 'a -> unit
 (** [write_scalar s buf base v] writes [v] as the scalar [s] of the record at
     [base], with no bounds check. A bitfield is or-ed into its word, which the
     encoder has zeroed first. *)
+
+val bits32 :
+  min_wire_size:int ->
+  field_access ->
+  'a Types.typ ->
+  (('a, int) Type.eq * int * int * int) option
+(** [bits32 ~min_wire_size access typ] is, for a bitfield of a big-endian 32-bit
+    word inside the first [min_wire_size] bytes, under a refinement or an enum,
+    the proof its value is an [int], the word's offset, the field's shift and
+    its mask. *)
+
+val write_bits32 :
+  bytes -> int -> at:int -> shift:int -> mask:int -> int -> unit
+(** [write_bits32 buf base ~at ~shift ~mask v] or-s [v] into the big-endian
+    32-bit word at [base + at], with no bounds check, which the encoder has
+    zeroed first, and raises [Invalid_argument] when [v] does not fit [mask]. *)
 
 val field_scalar :
   min_wire_size:int -> field_access -> 'a Types.typ -> 'a scalar option
