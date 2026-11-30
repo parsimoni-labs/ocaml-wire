@@ -1195,11 +1195,13 @@ module Codec : sig
 
   (** Views of checked records, and folds over many.
 
-      A {e check} runs every check of a codec on one record of a buffer, once. A
-      {e view} is a record that passed: its fields are then read and written in
-      place, with no check of their own, through the codec's resolution of each
-      definition ({!field}). A {e fold} checks each record of a buffer and hands
-      the fields it names to a function.
+      A {e check} checks one record of a buffer once, against every bound and
+      constraint of the codec. A {e view} is a record that passed: {!View.read}
+      and {!View.set} then access its fields directly in the buffer, without
+      checking them again, through the codec's resolution of each definition
+      ({!field}). {!View.set} does not check the value it writes against the
+      codec's constraints either. A {e fold} checks each record of a buffer and
+      hands the fields it names to a function.
 
       The buffer is named by a type, ['b] ({!Buf}), which a check and a view
       carry: a view is read and written only in the buffer it was checked in. A

@@ -117,10 +117,14 @@ Error "@0: unexpected EOF: expected 6 bytes, got 4"
 ```
 
 A router that reads one field per packet should not copy the other six.
-`View.check` runs every check of the codec once and never raises. The view of
-a record that passed reads and writes its fields in place, with no check of
-their own. For a codec of constant size the check and the view are immediate
-integers, and neither allocates.
+`View.check` checks the whole record once, against every bound and constraint
+of the codec, and never raises. Once a record has passed, `View.read` and
+`View.set` access its fields directly in the buffer, without checking them
+again. `View.set` does not check the value it writes against the codec's
+constraints either, only that the field can hold it (an `apid` wider than 11
+bits raises `Invalid_argument`), so check the record again after a batch of
+writes. For a codec of constant size, the check result and the view are
+immediate integers, and neither allocates.
 
 ```ocaml
 module View = Codec.View
@@ -139,9 +143,8 @@ let reroute buf ~off ~from ~to_ =
 `View.field` resolves where a field lies in the codec: make it once per
 field, not once per record. `Buf.v` gives the buffer a type that the check
 and the view carry, so a view reads and writes only the buffer it was checked
-in. `View.set` checks none of the codec's constraints, so check the record
-again after a batch of writes. `Codec.validate` answers the `Error.t` of a
-record that `View.check` refused.
+in. `Codec.validate` answers the `Error.t` of a record that `View.check`
+refused.
 
 A fold checks each record of a buffer and hands the fields it names to a
 function. Records lie back to back by default; `~stride` places them in fixed
