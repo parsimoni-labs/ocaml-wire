@@ -211,6 +211,7 @@ let fold_arg ~codec (plan : plan) (views : View_module.t) path =
       Scan_module.label = String.concat "_" steps;
       value = o;
       typed = View_module.typed f;
+      word = Wire.Private.Layout.is_word f.store;
       own;
       layered;
       layer = innermost is_layer;

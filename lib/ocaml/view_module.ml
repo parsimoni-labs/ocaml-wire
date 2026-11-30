@@ -17,7 +17,13 @@ type member =
   | Scalar of { name : string; field : field }
   | Present of { name : string; presence : output }
   | Sub of { name : string; sub : sub; presence : output option }
-  | Bytes of { name : string; label : string; at : bytes_at; slice : bool }
+  | Bytes of {
+      name : string;
+      label : string;
+      at : bytes_at;
+      slice : bool;
+      uint : T.endian option;
+    }
 
 and bytes_at = Fixed of field | Sized of node
 
@@ -139,6 +145,9 @@ let path_name = function
   | Some (_ :: _ as p) -> Some (String.concat "_" p)
   | _ -> None
 
+(* A reading of a field's type. *)
+type 'b reading = { read : 'a. 'a T.typ -> 'b option }
+
 (* Whether the named field of bytes [label] of [s] is a slice, rather than a
    string: the type of the field of that label, through an optional field or
    a sized region. *)
@@ -150,18 +159,33 @@ let rec bytes_slice : type a. a T.typ -> bool option = function
   | T.Where { inner; _ } -> bytes_slice inner
   | _ -> None
 
-let slice_of (s : T.struct_) label =
+(* The byte order of the named field [label] of [s] when it is a [uint_var]
+   whose size the record gives: its bytes are read as an unsigned integer. *)
+let rec bytes_uint : type a. a T.typ -> T.endian option = function
+  | T.Uint_var { endian; _ } -> Some endian
+  | T.Optional { inner; _ } -> bytes_uint inner
+  | T.Single_elem { elem; _ } -> bytes_uint elem
+  | T.Where { inner; _ } -> bytes_uint inner
+  | _ -> None
+
+let typ_of (s : T.struct_) label read =
   List.find_map
     (fun (T.Field f) ->
       match f.field_name with
-      | Some n when Names.ocaml_label n = label -> bytes_slice f.field_typ
+      | Some n when Names.ocaml_label n = label -> read.read f.field_typ
       | _ -> None)
     s.fields
 
+let slice_of (s : T.struct_) label = typ_of s label { read = bytes_slice }
+let uint_of (s : T.struct_) label = typ_of s label { read = bytes_uint }
+
 let bytes_member s label at =
-  Option.map
-    (fun slice -> Bytes { name = label; label; at; slice })
-    (slice_of s label)
+  match (slice_of s label, uint_of s label) with
+  | Some slice, _ ->
+      Some (Bytes { name = label; label; at; slice; uint = None })
+  | None, (Some _ as uint) ->
+      Some (Bytes { name = label; label; at; slice = false; uint })
+  | None, None -> None
 
 let rec members_of s subs spans nodes =
   let members_of = members_of s subs spans in
@@ -837,14 +861,27 @@ let carrier (f : field) =
       Some
         ( (if signed then "Wire_runtime.SInt32" else "Wire_runtime.UInt32"),
           if signed then "sint32_eq" else "uint32_eq" )
-  | Int _ | Bits _ | Bytes _ -> None
+  | Int _ | Bits _ | Bytes _ | Num _ -> None
 
 let carrier_type f =
-  match carrier f with Some (m, _) -> m ^ ".t" | None -> "int"
+  match (f.store, carrier f) with
+  | Num { kind; _ }, _ -> kind_type kind
+  | _, Some (m, _) -> m ^ ".t"
+  | _, None -> "int"
 
-(* [x] in the carrier of [f]: the same [int], typed. *)
+(* A float, and an integer of 64 bits, is boxed where an accessor returns
+   it. *)
+let boxed (f : field) =
+  match f.store with Num { kind; _ } -> kind <> Uint | _ -> false
+
+(* The plain value of a field that is absent. *)
+let zero (f : field) = if is_word f.store then "0L" else "0"
+
+(* [x] in the carrier of [f]: the same [int], typed; for a field of 64 bits,
+   the [int64] of its word. *)
 let typed f x =
   match (carrier f, f.store) with
+  | _, Num { kind; bytes; _ } -> typed_num kind ~bytes x
   | Some (_, eq), Int { width = 32; _ } -> Fmt.str "(cast %s %s)" eq x
   | Some (m, _), _ -> Fmt.str "(%s.unsafe_of_int %s)" m x
   | None, _ -> x
@@ -852,13 +889,21 @@ let typed f x =
 (* The accessor of a field of bytes: a slice of the buffer, which keeps the
    buffer and so takes it global, or a copy, read as the mode reads a
    buffer. *)
-let bytes_accessor ppf ~target ~run ~name ~at ~slice =
+let bytes_accessor ppf ~target ~run ~name ~at ~slice ~uint =
   let make pos n =
-    if slice then
-      Fmt.str "Bytesrw.Bytes.Slice.make_or_eod buf ~first:%s ~length:%s" pos n
-    else Fmt.str "%s.sub_string buf %s %s" (mode target).src.checked pos n
+    match uint with
+    | Some endian ->
+        Fmt.str "Wire_runtime.UInt63.%s buf %s ~size:%s" (endian_suffix endian)
+          pos n
+    | None when slice ->
+        Fmt.str "Bytesrw.Bytes.Slice.make_or_eod buf ~first:%s ~length:%s" pos n
+    | None -> Fmt.str "%s.sub_string buf %s %s" (mode target).src.checked pos n
   in
-  let absent = if slice then "Bytesrw.Bytes.Slice.eod" else "\"\"" in
+  let absent =
+    match uint with
+    | Some _ -> "(Wire_runtime.UInt63.of_int 0)"
+    | None -> if slice then "Bytesrw.Bytes.Slice.eod" else "\"\""
+  in
   let bad = absent_where absent in
   (match at with
     | Fixed f ->
@@ -880,7 +925,22 @@ let bytes_accessor ppf ~target ~run ~name ~at ~slice =
                 emit w "%s"
                   (make (ptext p) (Fmt.str "(%s - %s)" (ptext q) (ptext p)))))
   |> pp_function ppf ~target ~name
-       ~ret:(if slice then " : Bytesrw.Bytes.Slice.t" else " : string")
+       ~ret:
+         (if Option.is_some uint then " : Wire_runtime.UInt63.t"
+          else if slice then " : Bytesrw.Bytes.Slice.t"
+          else " : string")
+
+(* The value of the field [f] at [at] from [p], typed, read by the mode [m]:
+   a 32-bit float is the float of the 32 bits loaded, with no [int] between. *)
+let loaded m (f : field) ~size ~lo ~words ~at p =
+  match f.store with
+  | Num { kind = Float; bytes = 4; endian } ->
+      let bits = load m ~o:p.var ~k:at ~bytes:4 ~endian in
+      Fmt.str "(Int32.float_of_bits %s)"
+        (if m.src.unboxed then Fmt.str "(Int32_u.to_int32 %s)" bits else bits)
+  | _ ->
+      let v = value m ~size ~lo ~o:p.var ~words ~k:p.at f in
+      typed f (if is_word f.store then word64 ~src:m.src v else v)
 
 let accessor ppf ~target ~t ~ends (r : record) member =
   let m = mode target in
@@ -891,10 +951,14 @@ let accessor ppf ~target ~t ~ends (r : record) member =
   in
   match member with
   | Scalar { name; field = f } ->
-      let absent = typed f "0" in
+      let absent = typed f (zero f) in
       let bad = absent_where absent in
       run ~absent ~bad ~target:(Field f.id) ~finish:(fun w _ p ->
-          if Sset.mem f.id w.bound then emit w "%s" (typed f (to_int w f.id))
+          if Sset.mem f.id w.bound then
+            emit w "%s"
+              (typed f
+                 (if is_word f.store then word64 ~num:w.m.num ~src:w.m.src f.id
+                  else to_int w f.id))
           else
             let size, lo = room w ~bad p (f.offset + width_bytes f.store) in
             (* An unsigned big-endian 32-bit field is the top half of the
@@ -903,8 +967,10 @@ let accessor ppf ~target ~t ~ends (r : record) member =
             let at = p.at + f.offset in
             let m = result_mode target in
             let words = result_words w m f ~at ~size ~lo p in
-            emit w "%s" (typed f (value m ~size ~lo ~o:p.var ~words ~k:p.at f)))
-      |> pp_function ~zero_alloc:true ppf ~target ~name
+            emit w "%s" (loaded m f ~size ~lo ~words ~at p))
+      |> pp_function
+           ~zero_alloc:(not (boxed f))
+           ppf ~target ~name
            ~ret:(" : " ^ carrier_type f)
   | Present { name; presence } ->
       run ~absent:"false" ~bad:(absent_where "false") ~target:(Gate presence.id)
@@ -924,8 +990,8 @@ let accessor ppf ~target ~t ~ends (r : record) member =
             emit w "if %s > len - %d then None else %s" (ptext p) sub_fixed
               (view p))
       |> pp_function ppf ~target ~name ~ret:(Fmt.str " : %s.t option" m)
-  | Bytes { name; at; slice; _ } ->
-      bytes_accessor ppf ~target ~run ~name ~at ~slice
+  | Bytes { name; at; slice; uint; _ } ->
+      bytes_accessor ppf ~target ~run ~name ~at ~slice ~uint
 
 (* [end_at buf len v] is where the record at [v] ends, or [-1]. *)
 let end_at ppf ~target ~t ~ends (r : record) =
@@ -991,7 +1057,7 @@ let settable (r : record) =
     (function
       | Scalar { name; field = f } when direct r f && free f -> (
           match f.store with
-          | Int _ | Bits _ -> Some (name, f)
+          | Int _ | Bits _ | Num _ -> Some (name, f)
           | Bytes _ -> None)
       | _ -> None)
     r.members
@@ -1067,6 +1133,12 @@ let setter ppf ~target (name, (f : field)) =
         (mask width) shift
         (Fmt.str "%s: the value does not fit in %d bits" (setter_name name)
            width)
+  | Num { kind = Uint; bytes; endian } ->
+      Fmt.pf ppf "Wire_runtime.UInt63.set_%s buf %s ~size:%d x@\n@\n"
+        (sfx endian) at bytes
+  | Num { kind; bytes; endian } ->
+      Fmt.pf ppf "%s.set_i%d%s buf %s %s@\n@\n" u (8 * bytes) (sfx endian) at
+        (plain_num ~unboxed:false kind ~bytes "x")
   | Bytes _ -> ()
 
 (* The words of the bitfields the setters of [t] write, once each. *)
@@ -1214,7 +1286,9 @@ let moved =
 let pp_member_val ~target ~t ppf (r : record) = function
   | Scalar { name; field = f } ->
       let gated = chain (Field f.id) r.plan.nodes <> [] in
-      pp_val ~zero_alloc:true ~target ppf name
+      pp_val
+        ~zero_alloc:(not (boxed f))
+        ~target ppf name
         (of_view ~target (carrier_type f))
         (Fmt.str "[%s v] is the field [%s] of the record [v]%s.%s" name name
            (if gated then ", [0] when it is absent" else "")
@@ -1236,6 +1310,13 @@ let pp_member_val ~target ~t ppf (r : record) = function
             buffer were written since, a read may return a value they break, \
             never a byte outside the buffer."
            name name)
+  | Bytes { name; uint = Some _; _ } ->
+      pp_val ~target ppf name
+        (of_view ~target "Wire_runtime.UInt63.t")
+        (Fmt.str
+           "[%s v] is the field [%s] of the record [v], the unsigned integer \
+            its bytes hold.%s"
+           name name moved)
   | Bytes { name; slice; _ } ->
       (* Bytesrw states no portability, so a slice's accessor has none. *)
       pp_val ~portable:(not slice) ~target ppf name
@@ -1257,7 +1338,10 @@ let pp_setter_val ~target ppf (name, (f : field)) =
        | Bits { width; _ } ->
            Fmt.str " Raises [Invalid_argument] if [x] does not fit in %s."
              (if width = 1 then "1 bit" else Fmt.str "%d bits" width)
-       | Int _ | Bytes _ -> ""))
+       | Num { kind = Uint; bytes; _ } ->
+           Fmt.str " Raises [Invalid_argument] if [x] does not fit in %s."
+             (if bytes = 1 then "1 byte" else Fmt.str "%d bytes" bytes)
+       | Int _ | Bytes _ | Num _ -> ""))
 
 let pp_check_val ~target ppf t =
   let result = Fmt.str "(t, %s.Error.t) result" rt in
@@ -1315,6 +1399,7 @@ let of_codec ?(reserved = []) c =
 let pp_member ppf = function
   | Scalar { name; field } -> Fmt.pf ppf "%s (at %d)" name field.offset
   | Present { name; _ } -> Fmt.pf ppf "%s (presence)" name
+  | Bytes { name; uint = Some _; _ } -> Fmt.pf ppf "%s (uint)" name
   | Bytes { name; slice; _ } ->
       Fmt.pf ppf "%s (%s)" name (if slice then "slice" else "string")
   | Sub { name; sub; presence } ->

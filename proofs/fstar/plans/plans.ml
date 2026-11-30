@@ -20,9 +20,10 @@ let paths c =
   let rec go prefix (view : Wire_ocaml.Views.t) =
     List.concat_map
       (function
-        | Wire_ocaml.Views.Int { name; _ } -> [ prefix ^ name ]
+        | Wire_ocaml.Views.Int { name; _ } | Num { name; _ } ->
+            [ prefix ^ name ]
         | Record { name; view; _ } -> go (prefix ^ name ^ ".") view
-        | Bool _ | Bytes _ -> [])
+        | Bool _ | Bytes _ | Uint _ -> [])
       view.members
   in
   go "" (Wire_ocaml.Views.v c)
@@ -93,6 +94,7 @@ let width (f : P.field) =
   | L.Bits { base = T.U16 _; _ } -> 2
   | L.Bits { base = T.U32 _; _ } -> 4
   | L.Bytes n -> min n 7
+  | L.Num { bytes; _ } -> min bytes 7
 
 let field (f : P.field) =
   match width f with

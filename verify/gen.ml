@@ -22,9 +22,10 @@ let () =
   let rec paths prefix (view : Wire_ocaml.Views.t) =
     List.concat_map
       (function
-        | Wire_ocaml.Views.Int { name; _ } -> [ prefix ^ name ]
+        | Wire_ocaml.Views.Int { name; _ } | Num { name; _ } ->
+            [ prefix ^ name ]
         | Record { name; view; _ } -> paths (prefix ^ name ^ ".") view
-        | Bool _ | Bytes _ -> [])
+        | Bool _ | Bytes _ | Uint _ -> [])
       view.members
   in
   let every = paths "" (Wire_ocaml.Views.v Packet_stack.codec) in

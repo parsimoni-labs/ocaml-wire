@@ -161,3 +161,59 @@ let normalise63 num v =
     fail_unsupported "the F* rendering of an int64 normalised to 63 bits";
   let u = i64_ops num in
   Fmt.str "(%s.shift_right (%s.shift_left %s 1) 1)" u u v
+
+(* {1 Numbers}
+
+   A 64-bit integer, a float and a [uint], which the codec decodes to a
+   carrier of their own ([Layout.Num]). *)
+
+module L = Wire.Private.Layout
+
+let rt = "Wire_runtime"
+
+(* The type of a number as the codec decodes it. *)
+let kind_type (kind : L.num) =
+  match kind with
+  | Uint -> rt ^ ".UInt63.t"
+  | Uint64 -> rt ^ ".UInt64.t"
+  | Sint64 -> "int64"
+  | Float -> "float"
+
+(* The value of a number as the codec decodes it, from its plain value [x]:
+   an [int] for a [uint] or the bits of a 32-bit float, the [int64] of the
+   word for a field of 64 bits. *)
+let typed_num (kind : L.num) ~bytes x =
+  match (kind, bytes) with
+  | Uint, _ -> Fmt.str "(%s.UInt63.of_int %s)" rt x
+  | Float, 4 -> Fmt.str "(Int32.float_of_bits (Int32.of_int %s))" x
+  | Float, _ -> Fmt.str "(Int64.float_of_bits %s)" x
+  | Uint64, _ -> Fmt.str "(%s.UInt64.of_int64 %s)" rt x
+  | Sint64, _ -> x
+
+(* The plain value a write stores for a number, from the value [x] the codec
+   decodes: an [int] for a [uint], the [int32] of a 32-bit float, the word of
+   a field of 64 bits, each [unboxed] where the buffer stores it so. *)
+let plain_num ~unboxed (kind : L.num) ~bytes x =
+  let word v = if unboxed then Fmt.str "(Int64_u.of_int64 %s)" v else v in
+  match (kind, bytes) with
+  | Uint, _ -> Fmt.str "(%s.UInt63.to_int %s)" rt x
+  | Float, 4 when unboxed ->
+      Fmt.str "(Int32_u.of_int32 (Int32.bits_of_float %s))" x
+  | Float, 4 -> Fmt.str "(Int32.bits_of_float %s)" x
+  | Float, _ -> Fmt.kstr word "(Int64.bits_of_float %s)" x
+  | Uint64, _ -> Fmt.kstr word "(%s.UInt64.to_int64 %s)" rt x
+  | Sint64, _ -> word x
+
+(* The loads of 4, 2 and 1 bytes that make an unsigned integer of [bytes]
+   bytes: the offset of each, its size and where its low bit goes. *)
+let uint_chunks ~bytes ~endian =
+  let rec go at left =
+    if left = 0 then []
+    else
+      let n = if left >= 4 then 4 else if left >= 2 then 2 else 1 in
+      let shift =
+        8 * match endian with T.Big -> bytes - at - n | T.Little -> at
+      in
+      (at, n, shift) :: go (at + n) (left - n)
+  in
+  go 0 bytes

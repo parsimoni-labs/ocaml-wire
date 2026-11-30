@@ -25,9 +25,23 @@ module Views = struct
 
   and member =
     | Int of { name : string; output : string; carrier : string option }
+    | Num of { name : string; output : string; bits : string }
     | Bool of { name : string; output : string }
     | Record of { name : string; presence : string option; view : t }
     | Bytes of { name : string; slice : bool }
+    | Uint of { name : string }
+
+  (* The function from the value of a number, as its accessor answers it, to
+     the [int64] a fold holds it as. *)
+  let bits_of (kind : Layout.num) ~bytes =
+    match (kind, bytes) with
+    | Uint, _ -> "(fun x -> Int64.of_int (Wire_runtime.UInt63.to_int x))"
+    | Uint64, _ -> "Wire_runtime.UInt64.to_int64"
+    | Sint64, _ -> "Fun.id"
+    | Float, 4 ->
+        "(fun x -> Int64.logand (Int64.of_int32 (Int32.bits_of_float x)) \
+         0xFFFF_FFFFL)"
+    | Float, _ -> "Int64.bits_of_float"
 
   (* The outputs of a record reached by the path [prefix] are named after it,
      with the field's name as the folds hand it out, unescaped. *)
@@ -45,6 +59,18 @@ module Views = struct
         members =
           List.map
             (function
+              | View_module.Scalar
+                  {
+                    name;
+                    field = { store = Num { kind; bytes; _ }; _ } as field;
+                  } ->
+                  let o = Option.get field.output in
+                  Num
+                    {
+                      name;
+                      output = global prefix o.name;
+                      bits = bits_of kind ~bytes;
+                    }
               | View_module.Scalar { name; field } ->
                   let o = Option.get field.output in
                   Int
@@ -53,6 +79,7 @@ module Views = struct
                       output = global prefix o.name;
                       carrier = Option.map fst (View_module.carrier field);
                     }
+              | View_module.Bytes { name; uint = Some _; _ } -> Uint { name }
               | View_module.Bytes { name; slice; _ } -> Bytes { name; slice }
               | Present { name; presence } ->
                   Bool { name; output = global prefix presence.name }
@@ -254,6 +281,7 @@ module Plan = struct
     is_bool : bool;
     wire_width : int;
     signed : bool;
+    num : Layout.num option;
   }
 
   type nonrec field = field = {
@@ -426,7 +454,13 @@ module Plan = struct
     | Scalar of { name : string; field : field }
     | Present of { name : string; presence : output }
     | Sub of { name : string; sub : sub; presence : output option }
-    | Bytes of { name : string; label : string; at : bytes_at; slice : bool }
+    | Bytes of {
+        name : string;
+        label : string;
+        at : bytes_at;
+        slice : bool;
+        uint : T.endian option;
+      }
 
   and bytes_at = View_module.bytes_at = Fixed of field | Sized of node
 

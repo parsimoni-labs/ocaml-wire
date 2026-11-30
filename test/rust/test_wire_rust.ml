@@ -45,9 +45,16 @@ let refused what ?fold c names =
 let test_refused () =
   refused "a map" Schemas.mapped
     [ "Wire_rust: cannot specialise"; "Len"; "a map" ];
-  refused "a 64-bit scalar"
-    (Codec.v "Wide" Fun.id Codec.[ Field.v "w" uint64be $ Fun.id ])
-    [ "Wire_rust: cannot specialise"; "UINT64" ];
+  refused "a byte array with a condition on its bytes"
+    (Codec.v "Cond" Fun.id
+       Codec.
+         [
+           Field.v "w"
+             (byte_array_where ~size:(int 3) ~per_byte:(fun b ->
+                  Expr.(b >= int 32)))
+           $ Fun.id;
+         ])
+    [ "Wire_rust: cannot specialise"; "field w" ];
   refused "an unknown field" ~fold:[ "nope" ] Packet_stack.codec [ "nope" ];
   refused "a field of bytes" ~fold:[ "dst" ] Packet_stack.codec [ "dst" ];
   refused "a field holding a record" ~fold:[ "ipv4" ] Packet_stack.codec

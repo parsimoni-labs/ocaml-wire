@@ -178,7 +178,10 @@
 
 - `Wire_ocaml` and `Wire_rust` generate every integer expression of a
   constraint, a size or a condition: a remainder, as `x mod int 2 = int 0`, a
-  division, `to_uint32`, `to_uint64`, `sizeof` and `sizeof_this` (#585,
+  division, `to_uint32`, `to_uint64`, `sizeof` and `sizeof_this`; and a field
+  of 64 bits, a float, a `uint` and a `uint_var`, each read in the carrier the
+  codec decodes it to, `UInt64.t`, `int64`, `float` and `Optint.Int63.t` (`u64`,
+  `i64`, `f32` and `f64` in Rust), with the constraints over its 64 bits (#585,
   @samoht)
 
 - `wire_hardcaml` (`Wire_hardcaml`), experimental and built only with

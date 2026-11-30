@@ -14,7 +14,8 @@ type t = {
 (* {1 Rendering}
 
    A field's value as both sides show it: an integer in decimal, a byte array
-   quoted. The generator writes the code that shows a generated getter's
+   quoted; a field of 64 bits and a float as the [int] of its bits, which the
+   backends hand over ([Int64.to_int]). The generator writes the code that shows a generated getter's
    value; [show] shows the value the codec's own reader returns. *)
 
 let rec show_code : type a. a T.typ -> string option = function
@@ -25,6 +26,17 @@ let rec show_code : type a. a T.typ -> string option = function
   | T.Uint32 _ -> Some "(fun v -> string_of_int (Wire.UInt32.to_int v))"
   | T.Int32 _ -> Some "(fun v -> string_of_int (Wire.SInt32.to_int v))"
   | T.Bits _ -> Some "string_of_int"
+  | T.Uint64 _ ->
+      Some "(fun v -> string_of_int (Int64.to_int (Wire.UInt64.to_int64 v)))"
+  | T.Int64 _ -> Some "(fun v -> string_of_int (Int64.to_int v))"
+  | T.Float32 _ ->
+      Some
+        "(fun v -> string_of_int (Int32.to_int (Int32.bits_of_float v) land \
+         0xFFFF_FFFF))"
+  | T.Float64 _ ->
+      Some "(fun v -> string_of_int (Int64.to_int (Int64.bits_of_float v)))"
+  | T.Uint_var { size = T.Int _; _ } ->
+      Some "(fun v -> string_of_int (Wire.Private.UInt63.to_int v))"
   | T.Byte_array _ -> Some "(fun v -> Fmt.str \"%S\" v)"
   | T.Where { inner; _ } -> show_code inner
   | T.Enum { base; _ } -> show_code base
@@ -38,6 +50,17 @@ let rec show : type a. a T.typ -> (a -> string) option = function
   | T.Uint32 _ -> Some (fun v -> string_of_int (Wire.UInt32.to_int v))
   | T.Int32 _ -> Some (fun v -> string_of_int (Wire.SInt32.to_int v))
   | T.Bits _ -> Some string_of_int
+  | T.Uint64 _ ->
+      Some (fun v -> string_of_int (Int64.to_int (Wire.UInt64.to_int64 v)))
+  | T.Int64 _ -> Some (fun v -> string_of_int (Int64.to_int v))
+  | T.Float32 _ ->
+      Some
+        (fun v ->
+          string_of_int (Int32.to_int (Int32.bits_of_float v) land 0xFFFF_FFFF))
+  | T.Float64 _ ->
+      Some (fun v -> string_of_int (Int64.to_int (Int64.bits_of_float v)))
+  | T.Uint_var { size = T.Int _; _ } ->
+      Some (fun v -> string_of_int (UInt63.to_int v))
   | T.Byte_array _ -> Some (fun v -> Fmt.str "%S" v)
   | T.Where { inner; _ } -> show inner
   | T.Enum { base; _ } -> show base
@@ -47,12 +70,15 @@ let rec show : type a. a T.typ -> (a -> string) option = function
 
    Written from its documentation rather than from its code: a fixed-size,
    parameter-free record of named, action-free fields, each an integer of up to
-   32 bits (an [int] that holds one), a bitfield or a constant-size byte array,
-   under closed or open enums and refinements over integer expressions, and a
-   byte array without a constraint. *)
+   64 bits, a float, a [uint], a bitfield or a constant-size byte array, under
+   closed or open enums and refinements over integer expressions, and a byte
+   array without a constraint. *)
 
 let rec expr_ok : type a. a T.expr -> bool = function
   | T.Int _ | T.Bool _ | T.Ref (T.I, _) | T.Sizeof _ | T.Sizeof_this -> true
+  | T.Int64 _ | T.Ref (T.I64, _) -> true
+  | T.Land64 (a, b) -> expr_ok a && expr_ok b
+  | T.Lsr64 (a, b) -> expr_ok a && expr_ok b
   | T.Add (a, b)
   | T.Sub (a, b)
   | T.Mul (a, b)
@@ -82,6 +108,8 @@ let wide = Sys.int_size > 32
 let rec integer : type a. a T.typ -> bool = function
   | T.Uint8 | T.Int8 | T.Uint16 _ | T.Int16 _ -> true
   | T.Uint32 _ | T.Int32 _ -> wide
+  | T.Uint64 _ | T.Int64 _ | T.Float32 _ | T.Float64 _ -> wide
+  | T.Uint_var { size = T.Int _; _ } -> wide
   | T.Where { cond; inner } -> expr_ok cond && integer inner
   | T.Enum { base; _ } -> integer base
   | _ -> false
@@ -145,7 +173,38 @@ let sampled = List.filter (fun (_, p) -> in_scope p) Diff_codecs.candidates
 (* The shapes of {!Fuzz_gen.registry} the generators cover that no sample
    draws, by their labels there: each family joins as the generators come to
    cover it, so that the registry's own streams drive the comparison. *)
-let registry_shapes = [ "expr_ops"; "sizeof" ]
+let registry_shapes =
+  [
+    "expr_ops";
+    "sizeof";
+    "uint64";
+    "uint64be";
+    "uint64(endian_edges)";
+    "uint64be(endian_edges)";
+    "int64";
+    "int64be";
+    "int64(endian_edges)";
+    "int64be(endian_edges)";
+    "float32";
+    "float32be";
+    "float64";
+    "float64be";
+    "self_int64";
+    "finite_float64";
+    "nan_float64";
+    "uint_var(1,little)";
+    "uint_var(2,little)";
+    "uint_var(3,little)";
+    "uint_var(3,big)";
+    "uint_var(5,little)";
+    "uint_var(5,big)";
+    "uint_var(7,little)";
+    "uint_var(7,big)";
+    "uint_var(3,little_edges)";
+    "uint_var(3,big_edges)";
+    "uint_var(7,little_edges)";
+    "uint_var(7,big_edges)";
+  ]
 
 let registry =
   List.filter
@@ -408,6 +467,19 @@ let rec is_int : type a. a T.typ -> bool = function
   | T.Enum { base; _ } -> is_int base
   | _ -> false
 
+(* The [int] a fold's output of a 64-bit integer, a float or a [uint] is
+   compared as: the low bits of the field's, as [Int64.to_int] keeps them. *)
+let rec num_int : type a. a T.typ -> (a -> int) option = function
+  | T.Uint64 _ -> Some (fun v -> Int64.to_int (Wire.UInt64.to_int64 v))
+  | T.Int64 _ -> Some Int64.to_int
+  | T.Float32 _ ->
+      Some (fun v -> Int32.to_int (Int32.bits_of_float v) land 0xFFFF_FFFF)
+  | T.Float64 _ -> Some (fun v -> Int64.to_int (Int64.bits_of_float v))
+  | T.Uint_var { size = T.Int _; _ } -> Some UInt63.to_int
+  | T.Where { inner; _ } -> num_int inner
+  | T.Enum { base; _ } -> num_int base
+  | _ -> None
+
 let of_sampled label (Fuzz_gen.Pack g) =
   let c = Fuzz_gen.codec g in
   let fields =
@@ -423,7 +495,12 @@ let of_sampled label (Fuzz_gen.Pack g) =
                          Some
                            ( Names.ocaml_label name,
                              fun b -> Eval.int_of_exn typ (ok (read b 0)) )
-                       else None);
+                       else
+                         Option.map
+                           (fun bits ->
+                             ( Names.ocaml_label name,
+                               fun b -> bits (ok (read b 0)) ))
+                           (num_int typ));
                  })))
       (Gen.to_struct c).fields
   in
@@ -842,10 +919,11 @@ let scan_corpus ?oracle (Diff_codecs.Scan c as case) backends =
 
    Every sampled codec, fixed or not, goes through the scanner as well. *)
 
-(* Written from the scanner's documentation: integers up to 32 bits (on a
-   64-bit host), bitfields, byte arrays and slices of any size, nested codecs,
-   optional fields and sized regions, with no parameter and no action, whose
-   expressions read the integer fields before them in their own record. *)
+(* Written from the scanner's documentation: integers up to 64 bits (on a
+   64-bit host), floats, [uint]s, bitfields, byte arrays and slices of any
+   size, nested codecs, optional fields and sized regions, with no parameter
+   and no action, whose expressions read the integer fields before them in
+   their own record. *)
 let rec scan_typ_ok : type a. string list -> a T.typ -> bool =
  fun scope t ->
   let e : type b. b T.expr -> bool =
@@ -855,6 +933,8 @@ let rec scan_typ_ok : type a. string list -> a T.typ -> bool =
   match t with
   | T.Uint8 | T.Int8 | T.Uint16 _ | T.Int16 _ | T.Bits _ -> true
   | T.Uint32 _ | T.Int32 _ -> wide
+  | T.Uint64 _ | T.Int64 _ | T.Float32 _ | T.Float64 _ -> wide
+  | T.Uint_var { size; _ } -> wide && e size
   | T.Byte_array { size } -> e size
   | T.Byte_slice { size } -> e size
   | T.Where { cond; inner } -> e cond && scan_typ_ok scope inner
@@ -875,7 +955,7 @@ and struct_ok (s : T.struct_) =
           s.where
     | T.Field f :: rest ->
         let self = Option.to_list f.field_name in
-        let leaf = is_int f.field_typ in
+        let leaf = is_int f.field_typ || Option.is_some (num_int f.field_typ) in
         let own = if leaf then self @ scope else scope in
         Option.is_none f.action
         && Option.fold ~none:true

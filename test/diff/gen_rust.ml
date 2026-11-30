@@ -110,7 +110,7 @@ let view_glue (all : P.records) full =
     List.iter
       (function
         | P.Scalar { field; _ } as m ->
-            pr "res[%d] = %s.%s() as i64;"
+            pr "res[%d] = Out::out(%s.%s());"
               (idx (global prefix (Option.get field.output).name))
               var (accessor r m)
         | P.Present { presence; _ } as m ->
@@ -273,6 +273,19 @@ out!(u8, u16, u32, u64, i8, i16, i32, i64);
 impl Out for bool {
     fn out(self) -> i64 {
         self as i64
+    }
+}
+
+// A float is its bits, as the references read it.
+impl Out for f32 {
+    fn out(self) -> i64 {
+        self.to_bits() as i64
+    }
+}
+
+impl Out for f64 {
+    fn out(self) -> i64 {
+        self.to_bits() as i64
     }
 }
 
@@ -512,7 +525,8 @@ let pp_case ppf c =
     (match List.rev c.settable with
     | (_, set) :: _ ->
         Fmt.str
-          "match m::%s(out, off, 0) { Ok(()) => 0, Err(e) => err(e, res, txt) }"
+          "match m::%s(out, off, Default::default()) { Ok(()) => 0, Err(e) => \
+           err(e, res, txt) }"
           set
     | [] -> "-5")
     check c.view;

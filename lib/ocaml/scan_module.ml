@@ -38,13 +38,15 @@ type scan = {
 }
 
 (* A field a fold hands its [f]: the label [f] takes it with, its output, the
-   text of its value in its carrier from an [int], the presence of the field
+   text of its value in its carrier from an [int], or from the [int64] of its
+   word when it is a field of 64 bits ([word]), the presence of the field
    itself when it is optional, and through a layer one option more, [None]
    where the innermost optional layer of [layer] is absent. *)
 and arg = {
   label : string;
   value : output;
   typed : string -> string;
+  word : bool;
   own : output option;
   layered : bool;
   layer : output option;
@@ -121,7 +123,7 @@ let opt w p v =
 
 (* The value of [a] as [f] takes it, labelled. *)
 let arg_text w a =
-  let v = a.typed (to_int w a.value) in
+  let v = a.typed (if a.word then to_int64 w a.value else to_int w a.value) in
   let v = if Option.is_some a.own then opt w a.own v else v in
   Fmt.str "~%s:%s" a.label (if a.layered then opt w a.layer v else v)
 

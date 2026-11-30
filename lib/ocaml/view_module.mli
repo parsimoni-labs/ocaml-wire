@@ -11,9 +11,17 @@ type member =
       (** The presence of an optional field that holds no record. *)
   | Sub of { name : string; sub : sub; presence : output option }
       (** A record a field holds, with its presence when optional. *)
-  | Bytes of { name : string; label : string; at : bytes_at; slice : bool }
-      (** A named field of bytes, its label, where its bytes are, and whether it
-          is a slice rather than a string. *)
+  | Bytes of {
+      name : string;
+      label : string;
+      at : bytes_at;
+      slice : bool;
+      uint : T.endian option;
+    }
+      (** A named field of bytes, its label, where its bytes are, whether it is
+          a slice rather than a string and, for a [uint_var] whose size the
+          record gives, the byte order of the unsigned integer its bytes hold.
+      *)
 
 (** Where the bytes of a field are: at a constant offset in a prefix, or in a
     span of the plan. *)

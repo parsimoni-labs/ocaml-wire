@@ -65,6 +65,8 @@ module Local : sig
   val[@zero_alloc] get_uint16_le : bytes @ local -> int -> int @@ portable
   val[@zero_alloc] get_int32_be : bytes @ local -> int -> int32_u @@ portable
   val[@zero_alloc] get_int32_le : bytes @ local -> int -> int32_u @@ portable
+  val[@zero_alloc] get_int64_be : bytes @ local -> int -> int64_u @@ portable
+  val[@zero_alloc] get_int64_le : bytes @ local -> int -> int64_u @@ portable
 
   val sub_string : bytes @ local -> int -> int -> string @@ portable
   (** [sub_string b off n] is a copy of the [n] bytes at [off]. *)

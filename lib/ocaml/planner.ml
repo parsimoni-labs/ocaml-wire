@@ -75,6 +75,7 @@ type output = {
   is_bool : bool;
   wire_width : int;
   signed : bool;
+  num : num option;
 }
 
 (* A field of a prefix: its variable, its codec name and the OCaml label its
@@ -118,12 +119,19 @@ type plan = {
 
 let full = (min_int, max_int)
 
+(* A field of 64 bits holds values no [int] does: its range is [full], which
+   no other variable of a plan has, and nothing narrows it. An expression
+   that reads one is computed on 64 bits ([past_native]). *)
 let store_range = function
   | Int { width; signed = true; _ } ->
       let n = 1 lsl (width - 1) in
       (-n, n - 1)
   | Int { width; _ } | Bits { width; _ } -> (0, (1 lsl width) - 1)
-  | Bytes _ -> full
+  | Num { bytes; _ } when bytes < 8 -> (0, (1 lsl (8 * bytes)) - 1)
+  | Num _ | Bytes _ -> full
+
+(* Whether [v] holds a field of 64 bits. *)
+let holds_word ranges v = Smap.find_opt v ranges = Some full
 
 let corners op (lo, hi) (lo', hi') =
   let apply a b =
@@ -216,6 +224,7 @@ let rec past_native ranges (e : int T.expr) =
   | T.Land (a, b) | T.Lor (a, b) | T.Lxor (a, b) -> p a || p b
   | T.Lnot a | T.Cast (_, a) -> p a
   | T.If_then_else (_, a, b) -> p a || p b
+  | T.Ref (T.I, v) -> holds_word ranges v
   | _ -> false
 
 (* Whether [e] holds a value, or shifts by an amount, that only an [int] of 63
@@ -269,6 +278,9 @@ let rec supported : type a. a T.expr -> unit =
   in
   match e with
   | T.Int _ | T.Bool _ | T.Ref (T.I, _) -> ()
+  | T.Int64 _ | T.Ref (T.I64, _) -> ()
+  | T.Land64 (a, b) -> both a b
+  | T.Lsr64 (a, T.Int n) when n >= 0 && n < 64 -> supported a
   | T.Add (a, b) | T.Sub (a, b) | T.Mul (a, b) -> both a b
   | T.Div (a, b) | T.Mod (a, b) -> both a b
   | T.Land (a, b) | T.Lor (a, b) | T.Lxor (a, b) -> both a b
@@ -373,8 +385,12 @@ let output st path ~id ~is_bool store =
     | Some (Int { width; signed; _ }) -> (width, signed)
     | Some (Bits { width; _ }) -> (width, false)
     | Some (Bytes n) -> (8 * n, false)
+    | Some (Num { bytes; kind; _ }) -> (8 * bytes, kind = Sint64)
   in
-  let o = { id; name; is_bool; wire_width; signed } in
+  let num =
+    match store with Some (Num { kind; _ }) -> Some kind | _ -> None
+  in
+  let o = { id; name; is_bool; wire_width; signed; num } in
   if Option.is_some path then st.outs <- o :: st.outs;
   o
 
@@ -399,11 +415,14 @@ let sizeof_this (s : T.struct_) =
   in
   go None 0 s.fields
 
-(* [e] with each [sizeof] as the constant it is, [this] for [sizeof (this)]. *)
-let rec resolved : type a. int -> a T.expr -> a T.expr =
- fun this e ->
-  let r : type b. b T.expr -> b T.expr = fun e -> resolved this e in
+(* [e] with each [sizeof] as the constant it is, [this] for [sizeof (this)],
+   and each field read at its 64 bits under the name [rename] gives it. *)
+let rec resolved : type a.
+    ?rename:(string -> string) -> int -> a T.expr -> a T.expr =
+ fun ?(rename = Fun.id) this e ->
+  let r : type b. b T.expr -> b T.expr = fun e -> resolved ~rename this e in
   match e with
+  | T.Ref (T.I64, n) -> T.Ref (T.I64, rename n)
   | T.Sizeof t -> T.Int (Option.value ~default:0 (T.field_wire_size t))
   | T.Sizeof_this -> T.Int this
   | T.Add (a, b) -> T.Add (r a, r b)
@@ -430,12 +449,20 @@ let rec resolved : type a. int -> a T.expr -> a T.expr =
   | T.Not a -> T.Not (r a)
   | T.Cast (w, a) -> T.Cast (w, r a)
   | T.If_then_else (c, a, b) -> T.If_then_else (r c, r a, r b)
-  | T.Int _ | T.Int64 _ | T.Bool _ | T.Ref _ | T.Param_ref _ | T.Field_pos -> e
+  | T.Int _ | T.Int64 _ | T.Bool _
+  | T.Ref (T.I, _)
+  | T.Param_ref _ | T.Field_pos ->
+      e
 
 (* [e] over the variables of [env], the scalars bound so far, in the struct
    [st] is reading. *)
 let bind st env e =
-  let e = resolved st.this e in
+  let rename n =
+    match List.assoc_opt n env with
+    | Some v -> v
+    | None -> fail_unsupported "a reference to %s" n
+  in
+  let e = resolved ~rename st.this e in
   supported e;
   let e = T.subst_expr (List.map (fun (n, v) -> (n, T.Ref (T.I, v))) env) e in
   List.iter
@@ -444,6 +471,16 @@ let bind st env e =
         fail_unsupported "a reference to %s" r)
     (T.collect_refs e);
   e
+
+(* The layout of a field under a map, whose functions take an [int], which
+   no number of a carrier of its own is. *)
+let mappable ((_, store, _, _, _, _) as placed) =
+  match store with
+  | Num _ ->
+      fail_unsupported
+        "a map of a 64-bit integer, a float or a uint, whose functions take no \
+         int"
+  | Int _ | Bits _ | Bytes _ -> placed
 
 (* One field of a prefix at [off], its value under its map when it has one,
    and the scope after it: a scalar is bound under its name. *)
@@ -485,7 +522,7 @@ let place st ~path ~env ~word ~off ~name ~own typ =
                    (fun n -> (T.(Lt (Ref (I, self), Int n)), Tag))
                    index_bound)
             in
-            (Some p, bound, layout inner))
+            (Some p, bound, mappable (layout inner)))
     | typ -> (None, [], layout typ)
   in
   let map, extra, (offset, store, refine, enum, word, next) = mapped typ in
@@ -603,7 +640,7 @@ and composite : type a.
         | [] -> acc
       in
       [ Gate (present, p, added [] st.outs, body) ]
-  | T.Byte_slice { size } | T.Byte_array { size } ->
+  | T.Byte_slice { size } | T.Byte_array { size } | T.Uint_var { size; _ } ->
       let span = Span (bind st env size) in
       (* A plan that keeps records apart names the span of each field. *)
       (match (st.subs, path) with
@@ -662,6 +699,7 @@ let rec plan_wide ranges nodes =
             (fun f ->
               (match f.store with
                 | Int { width = 32; _ } | Bits { base = T.U32 _; _ } -> true
+                | Num { bytes; _ } -> bytes >= 4 && bytes < 8
                 | Int _ | Bits _ | Bytes _ -> false)
               || List.exists (fun c -> wide_expr ranges c.cond) f.checks)
             fields
@@ -809,6 +847,10 @@ let rec key : type a. a T.expr -> string =
   | T.Int n -> string_of_int n
   | T.Bool b -> string_of_bool b
   | T.Ref (T.I, v) -> v
+  | T.Int64 n -> Fmt.str "%LdL" n
+  | T.Ref (T.I64, v) -> Fmt.str "(i64 %s)" v
+  | T.Land64 (a, b) -> op "land64" a b
+  | T.Lsr64 (a, b) -> op "lsr64" a b
   | T.Add (a, b) -> op "+" a b
   | T.Sub (a, b) -> op "-" a b
   | T.Mul (a, b) -> op "*" a b
@@ -889,6 +931,7 @@ let refined ranges facts conditions =
   let restrict ranges n lower upper =
     match Smap.find_opt n ranges with
     | None -> ranges
+    | Some r when r = full -> ranges
     | Some (lo, hi) -> Smap.add n (max lo lower, min hi upper) ranges
   in
   let rec go ranges : bool T.expr -> _ = function

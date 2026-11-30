@@ -46,15 +46,17 @@
       would start with a digit or be the lone [_], and suffixed with [_] where
       it is a Rust keyword of any edition, or one followed by underscores
       ([type] is [type_], [type_] is [type__]). An integer field returns its
-      value as the codec's own type, [u16] for a 16-bit integer and the
-      narrowest unsigned type for a bitfield, 0 where the field is absent; the
-      presence of an optional field is a [bool]; a field of bytes a [&[u8]] or a
-      [&[u8; N]] of the buffer; a field that holds a record a [Check] of that
-      record's module, which passes iff the record is present and its fixed
-      bytes lie in the buffer. Each codec a field holds has one module,
-      [captured_ipv4] for the OCaml [Captured_ipv4], with the same members. A
-      field at a constant offset inside the bytes a view holds is one load of an
-      array; any other is placed again from the bytes that place it.
+      value as the codec's own type, [u16] for a 16-bit integer, [u64] or [i64]
+      for one of 64 bits, [u64] for a {!Wire.uint} or a {!Wire.uint_var}, the
+      narrowest unsigned type for a bitfield, and a float [f32] or [f64], 0
+      where the field is absent; the presence of an optional field is a [bool];
+      a field of bytes a [&[u8]] or a [&[u8; N]] of the buffer; a field that
+      holds a record a [Check] of that record's module, which passes iff the
+      record is present and its fixed bytes lie in the buffer. Each codec a
+      field holds has one module, [captured_ipv4] for the OCaml [Captured_ipv4],
+      with the same members. A field at a constant offset inside the bytes a
+      view holds is one load of an array; any other is placed again from the
+      bytes that place it.
     - [set_<field>(buf, at, x)] writes an integer or a bitfield at a constant
       offset inside the bytes a view holds, which no constraint, enum, size,
       presence or where clause reads, in place, in the record at [at], the

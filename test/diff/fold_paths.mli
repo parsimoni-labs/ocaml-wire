@@ -5,8 +5,9 @@ type leaf = {
   path : string;  (** Its path, as [Wire_ocaml.fold_paths] names it. *)
   label : string;  (** The label the OCaml fold's [f] takes it with. *)
   output : string;  (** The output the references name it by. *)
-  carrier : string option;
-      (** The module of its OCaml type, [None] for [int]. *)
+  conv : string;
+      (** The OCaml function from its value to the [int] the references state:
+          the low bits of a field of 64 bits. *)
   own : string option;
       (** The output of its own presence, where the field is optional. *)
   layered : bool;  (** It lies under a layer, so its value is one option more. *)

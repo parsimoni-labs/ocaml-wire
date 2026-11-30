@@ -9,12 +9,20 @@ open Emitter
 (* What the cold walk raises, as the codec does: the frame, then each field's
    checks in field order, each in the order the codec runs them, the where
    clause with the last field it reads ({!Planner.where_placed}). *)
-let raise_check (f : field) c =
+let raise_check ~src (f : field) c =
   let at = Fmt.str "(off + %d)" f.offset in
   match c.kind with
   | Where -> errors ^ ".where_clause ~at:off"
+  | Constraint when is_word f.store ->
+      Fmt.str "%s.field_constraint64 ~at:%s ~field:%S %s" errors at f.name
+        (word64 ~src f.id)
   | Constraint ->
       Fmt.str "%s.field_constraint ~at:%s ~field:%S %s" errors at f.name f.id
+  | Enum valid when is_word f.store ->
+      Fmt.str "%s.invalid_enum64 ~at:%s ~field:[ %S ] ~value:%s ~valid:[%a]"
+        errors at f.name (word64 ~src f.id)
+        Fmt.(list ~sep:(any "; ") (using int_lit string))
+        valid
   | Enum valid ->
       Fmt.str "%s.invalid_enum ~at:%s ~field:[ %S ] ~value:%s ~valid:[%a]"
         errors at f.name f.id
@@ -52,7 +60,7 @@ let cold ~src ~live =
     fail =
       (function
       | Bounds -> "no_error ()"
-      | Check (f, c) -> raise_check f c
+      | Check (f, c) -> raise_check ~src f c
       | Where -> errors ^ ".where_clause ~at:off");
     decide = ignore;
     note = ignore;
@@ -108,6 +116,8 @@ let typed_value ~src f =
           Fmt.str "(%s.%s.of_int32 %s_raw)" rt
             (if signed then "SInt32" else "UInt32")
             f.id
+      | Num { kind; bytes; _ } ->
+          typed_num kind ~bytes (if bytes = 8 then word64 ~src f.id else f.id)
       | Bits _ | Bytes _ -> f.id)
 
 (* The attributes the OxCaml target adds: an allocation check on a hot path,
@@ -196,7 +206,7 @@ let short_cold ~src ~live ~size ~ends =
     fail =
       (function
       | Bounds -> "no_error ()"
-      | Check (f, c) -> fits (end_of f) (raise_check f c)
+      | Check (f, c) -> fits (end_of f) (raise_check ~src f c)
       | Where -> errors ^ ".where_clause ~at:off");
   }
 
@@ -265,6 +275,7 @@ let type_of f =
   | Int { signed = true; _ } -> t "SInt32"
   | Bits _ -> "int"
   | Bytes _ -> "string"
+  | Num { kind; _ } -> kind_type kind
 
 let pp_vars ppf fields = pp_list ppf (List.map (fun f -> f.id) fields)
 
@@ -293,6 +304,9 @@ let out_of_range f =
   | Int _ -> None
   | Bits { width; _ } -> Some (`Shift (width, x))
   | Bytes n -> Some (`Other (Fmt.str "(String.length %s lxor %d)" x n))
+  | Num { kind = Uint; bytes; _ } ->
+      Some (`Other (Fmt.str "(%s lsr %d)" x (8 * bytes)))
+  | Num _ -> None
 
 let out_of_range_test bad =
   let widths =
@@ -314,11 +328,18 @@ let out_of_range_test bad =
     widths
   @ List.filter_map (function `Other e -> Some e | `Shift _ -> None) bad
 
-let member f valid =
-  Fmt.str "(%a)"
-    Fmt.(
-      list ~sep:(any " || ") (fun ppf v -> pf ppf "%s = %s" f.id (int_lit v)))
-    valid
+let member ~src f valid =
+  if is_word f.store then
+    Fmt.str "(%a)"
+      Fmt.(
+        list ~sep:(any " || ") (fun ppf v ->
+            pf ppf "Int64.equal %s %dL" (word64 ~src f.id) v))
+      valid
+  else
+    Fmt.str "(%a)"
+      Fmt.(
+        list ~sep:(any " || ") (fun ppf v -> pf ppf "%s = %s" f.id (int_lit v)))
+      valid
 
 (* [first_error] raises what the codec raises for these values: converting each
    to its field's type, in field order; then the frame; then each bitfield's
@@ -329,6 +350,7 @@ let pp_first_error ~src ppf ~target fields =
   let param f =
     match (f.store, f.enum) with
     | Int { width = 32; _ }, None -> "_" ^ f.id
+    | Num { kind = Uint64 | Sint64 | Float; _ }, None -> "_" ^ f.id
     | _ -> f.id
   in
   Fmt.pf ppf "let%s first_error %s off %a =@\n" (cold_attr target) src.buf
@@ -350,12 +372,19 @@ let pp_first_error ~src ppf ~target fields =
           Fmt.pf ppf "  %s.check_unsigned ~bits:%d %s;@\n" errors width f.id
       | Bytes n ->
           Fmt.pf ppf "  %s.check_length ~expected:%d %s;@\n" errors n f.id
-      | Int _ -> ());
+      | Num { kind = Uint; bytes; _ } ->
+          Fmt.pf ppf
+            "  %s.UInt63.check_encode ~size:%d (%s.UInt63.of_int %s);@\n" rt
+            bytes rt f.id
+      | Int _ | Num _ -> ());
       match f.enum with
       | Some (name, valid) ->
-          Fmt.pf ppf "  %s.check_enum ~name:%S ~valid:[%a] %s;@\n" errors name
+          Fmt.pf ppf "  %s.check_enum%s ~name:%S ~valid:[%a] %s;@\n" errors
+            (if is_word f.store then "64" else "")
+            name
             Fmt.(list ~sep:(any "; ") (using int_lit string))
-            valid f.id
+            valid
+            (if is_word f.store then word64 ~src f.id else f.id)
       | None -> ())
     fields;
   Fmt.pf ppf "  no_error ()@\n@\n"
@@ -402,7 +431,7 @@ let int_part f =
       Some { at; size = 2; endian = Some endian; value = masked 16 signed }
   | Int { endian; _ } ->
       Some { at; size = 4; endian = Some endian; value = `I32 f.id }
-  | Bits _ | Bytes _ -> None
+  | Bits _ | Bytes _ | Num _ -> None
 
 (* The stores of a write, in offset order: each integer field and each
    bitfield word. *)
@@ -521,6 +550,35 @@ let merged ~ox ~src ppf ~m ~n p ws endian =
     Fmt.pf ppf "    %s.set_i%d%s buf (off + %d)@\n      %s;@\n" src.u (n * 8)
       (endian_suffix endian) p.at w
 
+(* The store of the number [f], from its plain value: one store of a word or
+   of a 32-bit float's bits, and for a [uint] the stores of 4, 2 and 1 bytes
+   that make it. *)
+let num_store ~src ppf f (kind : Layout.num) ~bytes endian =
+  let e = endian_suffix endian in
+  match (kind, bytes) with
+  | _, 8 ->
+      Fmt.pf ppf "    %s.set_i64%s buf (off + %d) %s;@\n" src.u e f.offset f.id
+  | Float, _ ->
+      Fmt.pf ppf "    %s.set_i32%s buf (off + %d) %s;@\n" src.u e f.offset f.id
+  | _ ->
+      List.iter
+        (fun (at, n, shift) ->
+          let v =
+            if shift = 0 then f.id else Fmt.str "(%s lsr %d)" f.id shift
+          in
+          let at = f.offset + at in
+          match n with
+          | 4 ->
+              Fmt.pf ppf "    %s.set_i32%s buf (off + %d) (%s.of_int %s);@\n"
+                src.u e at (i32 src) v
+          | 2 ->
+              Fmt.pf ppf "    %s.set_u16%s buf (off + %d) (%s land 0xffff);@\n"
+                src.u e at v
+          | _ ->
+              Fmt.pf ppf "    %s.set_u8 buf (off + %d) (%s land 0xff);@\n" src.u
+                at v)
+        (uint_chunks ~bytes ~endian)
+
 (* Adjacent stores merge into one of 8 bytes, or of 4, so a record takes a few
    wide stores instead of one per field. *)
 let stores ?(ox = false) ~src ppf fields =
@@ -565,6 +623,7 @@ let stores ?(ox = false) ~src ppf fields =
       | Bytes n ->
           Fmt.pf ppf "    %s.unsafe_blit_string %s 0 buf (off + %d) %d;@\n"
             src.checked f.id f.offset n
+      | Num { kind; bytes; endian } -> num_store ~src ppf f kind ~bytes endian
       | _ -> ())
     fields
 
@@ -584,7 +643,7 @@ let pp_stores ?ox ~src ppf ~plan ~in_range fields =
             Fmt.str "(%s) <> 0" (String.concat " lor " (out_of_range_test bad));
           ])
     @ List.filter_map
-        (fun f -> Option.map (fun (_, v) -> "not " ^ member f v) f.enum)
+        (fun f -> Option.map (fun (_, v) -> "not " ^ member ~src f v) f.enum)
         fields
   in
   (match guard with
@@ -616,6 +675,8 @@ let plain_value ~src f =
             (if signed then "SInt32" else "UInt32")
             f.id
       | Int _ -> Fmt.str "(%s : %s :> int)" f.id (type_of f)
+      | Num { kind; bytes; _ } ->
+          plain_num ~unboxed:src.unboxed kind ~bytes f.id
       | Bits _ | Bytes _ -> f.id)
 
 (* [write] takes the values a record holds. An integer field's carrier holds
@@ -626,6 +687,7 @@ let plain_value ~src f =
 let in_range f =
   match (f.map, f.store) with
   | None, Int _ -> true
+  | None, Num { kind; _ } -> kind <> Uint
   | None, (Bits _ | Bytes _) | Some _, _ -> false
 
 let pp_write ?(src = bytes_src) ppf ~target ~plan =
@@ -756,7 +818,11 @@ let pp_printer ppf fields =
         | Int { signed = false; _ } -> (base "UInt32", "")
         | Int { signed = true; _ } -> (base "SInt32", "")
         | Bits _ -> ("int", " :> int")
-        | Bytes _ -> ("string", " :> string"))
+        | Bytes _ -> ("string", " :> string")
+        | Num { kind = Uint; _ } -> (base "UInt63", "")
+        | Num { kind = Uint64; _ } -> (base "UInt64", "")
+        | Num { kind = Sint64; _ } -> ("int64", "")
+        | Num { kind = Float; _ } -> ("float", ""))
   in
   let has p = List.exists (fun f -> fst (printer f) = p) fields in
   Fmt.pf ppf
@@ -768,6 +834,10 @@ let pp_printer ppf fields =
     \    Format.pp_print_char ppf ';'@\n\
     \  in@\n";
   if has "int" then Fmt.pf ppf "  let int = Format.pp_print_int in@\n";
+  if has "int64" then
+    Fmt.pf ppf
+      "  let int64 ppf v = Format.pp_print_string ppf (Int64.to_string v) in@\n";
+  if has "float" then Fmt.pf ppf "  let float = Format.pp_print_float in@\n";
   if has "string" then
     Fmt.pf ppf
       "  let string ppf s = Format.pp_print_string ppf (String.escaped s) in@\n";
@@ -824,6 +894,19 @@ let checked_read ~src f =
       Fmt.str "((%s lsr %d) land %s)" word shift (mask width)
   | Bytes n ->
       Fmt.str "(%s.sub_string buf (off + %d) %d)" src.checked f.offset n
+  | Num { bytes = 8; endian; _ } ->
+      Fmt.str "(%s.get_int64_%s buf (off + %d))" src.checked
+        (endian_suffix endian) f.offset
+  | Num { bytes; endian; _ } ->
+      let piece (at, n, shift) =
+        let v = checked_load ~src ~off:(f.offset + at) ~bytes:n ~endian in
+        let v =
+          if n = 4 then Fmt.str "(%s.to_int %s land mask32)" (i32 src) v else v
+        in
+        if shift = 0 then v else Fmt.str "(%s lsl %d)" v shift
+      in
+      Fmt.str "(%s)"
+        (String.concat " lor " (List.map piece (uint_chunks ~bytes ~endian)))
 
 (* {2 Views}
 
@@ -924,7 +1007,7 @@ let lanes plan ~size =
 let lane_value (f, _) =
   match f.store with
   | Int _ -> Fmt.str "~%s:(Wire_runtime.UInt8.v %s)" f.label f.id
-  | Bits _ | Bytes _ -> Fmt.str "~%s:%s" f.label f.id
+  | Bits _ | Bytes _ | Num _ -> Fmt.str "~%s:%s" f.label f.id
 
 let pp_x4_sig ~src ppf fields =
   let v = "Wire_runtime.Vec.t" in

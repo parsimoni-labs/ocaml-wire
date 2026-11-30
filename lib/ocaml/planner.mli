@@ -59,9 +59,11 @@ type output = {
   is_bool : bool;
   wire_width : int;
   signed : bool;
+  num : Wire.Private.Layout.num option;
 }
 (** A named scalar a scan hands out: its variable, its name, whether it is a
-    boolean, its width on the wire and its sign. *)
+    boolean, its width on the wire, its sign and, for a 64-bit integer, a float
+    or a [uint], which it is. *)
 
 type field = {
   id : string;
@@ -110,6 +112,11 @@ val bits : int -> int
 val range : (int * int) Smap.t -> int T.expr -> int * int
 (** [range ranges e] is a range that holds every value [e] can take when its
     variables stay in [ranges]. *)
+
+val holds_word : (int * int) Smap.t -> string -> bool
+(** [holds_word ranges v] is [true] when [v] is the variable of a field of 64
+    bits, whose values no [int] holds: its range is the whole native int, which
+    no other variable has and no check narrows. *)
 
 val is_leaf : 'a T.typ -> bool
 (** [is_leaf typ] is [true] when [typ] is read at a constant offset, in a
@@ -245,9 +252,9 @@ val fits :
 
 val past_native : (int * int) Smap.t -> int T.expr -> bool
 (** [past_native ranges e] is [true] when [e] or one of its subexpressions can
-    take a value past [max_int] for values in [ranges], or shifts by
-    [Sys.int_size] or more. The code computes such an expression on 64 bits, as
-    unsigned integers, as {!Wire.Codec} and 3D do. *)
+    take a value past [max_int] for values in [ranges], reads a field of 64
+    bits, or shifts by [Sys.int_size] or more. The code computes such an
+    expression on 64 bits, as unsigned integers, as {!Wire.Codec} and 3D do. *)
 
 val refined :
   (int * int) Smap.t -> facts -> bool T.expr list -> (int * int) Smap.t * facts

@@ -70,6 +70,17 @@ let where f =
         (shift + width - 1)
         (word base) f.offset
   | Bytes n -> Fmt.str "%d bytes at offset %d" n f.offset
+  | Num { kind = Uint; bytes = 1; _ } ->
+      Fmt.str "unsigned integer of 1 byte at offset %d" f.offset
+  | Num { kind = Uint; bytes; endian = e } ->
+      Fmt.str "%s unsigned integer of %d bytes at offset %d" (endian e) bytes
+        f.offset
+  | Num { kind = Float; bytes; endian = e } ->
+      Fmt.str "%s %d-bit float at offset %d" (endian e) (8 * bytes) f.offset
+  | Num { kind = (Uint64 | Sint64) as kind; endian = e; _ } ->
+      Fmt.str "%s %s 64-bit integer at offset %d" (endian e)
+        (sign (kind = Sint64))
+        f.offset
 
 (* An expression of the codec in OCaml syntax, each variable under the name
    [name] gives it. *)
@@ -242,7 +253,8 @@ let pp_writes ppf r b =
     List.exists
       (fun f ->
         match (f.map, f.store) with
-        | None, Int _ -> Option.is_some f.enum
+        | None, (Int _ | Num { kind = Uint64 | Sint64 | Float; _ }) ->
+            Option.is_some f.enum
         | _ -> true)
       r.fields
   in

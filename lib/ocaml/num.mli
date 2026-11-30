@@ -70,3 +70,31 @@ val outside_range : t -> string -> lo:int -> hi:int -> string
 val normalise63 : t -> string -> string
 (** [normalise63 num v] is the [int64] or [int64_u] [v] holding the value of a
     63-bit [int] sign-extended. *)
+
+(** {1 Numbers}
+
+    A 64-bit integer, a float and a [uint], which the codec decodes to a carrier
+    of their own. *)
+
+val kind_type : Wire.Private.Layout.num -> string
+(** [kind_type kind] is the type of a number as the codec decodes it:
+    [Wire_runtime.UInt63.t] for a [uint], [Wire_runtime.UInt64.t], [int64] or
+    [float]. *)
+
+val typed_num : Wire.Private.Layout.num -> bytes:int -> string -> string
+(** [typed_num kind ~bytes x] is the value of a number of [bytes] bytes as the
+    codec decodes it, from its plain value [x]: an [int] for a [uint] or the
+    bits of a 32-bit float, the [int64] of the word for a field of 64 bits. *)
+
+val plain_num :
+  unboxed:bool -> Wire.Private.Layout.num -> bytes:int -> string -> string
+(** [plain_num ~unboxed kind ~bytes x] is the plain value a write stores for a
+    number, from the value [x] the codec decodes: an [int] for a [uint], the
+    [int32] of a 32-bit float, the word of a field of 64 bits, each [unboxed]
+    where the buffer stores it so. *)
+
+val uint_chunks :
+  bytes:int -> endian:Wire.Private.Types.endian -> (int * int * int) list
+(** [uint_chunks ~bytes ~endian] is the loads of 4, 2 and 1 bytes that make an
+    unsigned integer of [bytes] bytes: the offset of each, its size and where
+    its low bit goes. *)

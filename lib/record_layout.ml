@@ -1,9 +1,12 @@
 module T = Types
 
+type num = Uint | Uint64 | Sint64 | Float
+
 type store =
   | Int of { width : int; endian : T.endian; signed : bool }
   | Bits of { base : T.bitfield_base; shift : int; width : int }
   | Bytes of int
+  | Num of { bytes : int; endian : T.endian; kind : num }
 
 let leaf : type a. a T.typ -> store option = function
   | T.Uint8 -> Some (Int { width = 8; endian = T.Big; signed = false })
@@ -12,6 +15,12 @@ let leaf : type a. a T.typ -> store option = function
   | T.Int16 endian -> Some (Int { width = 16; endian; signed = true })
   | T.Uint32 endian -> Some (Int { width = 32; endian; signed = false })
   | T.Int32 endian -> Some (Int { width = 32; endian; signed = true })
+  | T.Uint64 endian -> Some (Num { bytes = 8; endian; kind = Uint64 })
+  | T.Int64 endian -> Some (Num { bytes = 8; endian; kind = Sint64 })
+  | T.Float32 endian -> Some (Num { bytes = 4; endian; kind = Float })
+  | T.Float64 endian -> Some (Num { bytes = 8; endian; kind = Float })
+  | T.Uint_var { size = T.Int bytes; endian } when bytes >= 1 && bytes <= 7 ->
+      Some (Num { bytes; endian; kind = Uint })
   | T.Byte_array { size = T.Int n } when n >= 0 -> Some (Bytes n)
   | _ -> None
 
@@ -19,6 +28,9 @@ let width_bytes = function
   | Int { width; _ } -> width / 8
   | Bits { base; _ } -> Bitfield.byte_size base
   | Bytes n -> n
+  | Num { bytes; _ } -> bytes
+
+let is_word = function Num { bytes = 8; _ } -> true | _ -> false
 
 type word = {
   base : T.bitfield_base;

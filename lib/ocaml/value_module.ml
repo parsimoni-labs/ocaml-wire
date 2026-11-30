@@ -45,6 +45,7 @@ let store_type = function
   | Int { signed; _ } -> Fmt.str "%s.%sInt32.t" rt (if signed then "S" else "U")
   | Bits _ -> "int"
   | Bytes _ -> "string"
+  | Num { kind; _ } -> Emitter.kind_type kind
 
 let sub_module (t : V.t) id =
   List.find_map
@@ -64,6 +65,7 @@ let rec typ_text : type a. V.t -> a T.typ -> string =
   | T.Byte_slice _ -> "Bytesrw.Bytes.Slice.t"
   | T.Byte_array _ -> "string"
   | T.Unit -> "unit"
+  | T.Uint_var _ -> rt ^ ".UInt63.t"
   | typ -> (
       match leaf typ with
       | Some s -> store_type s
@@ -146,9 +148,9 @@ let rec value : type a. V.t -> V.record -> string -> a T.typ -> string =
       | Some m -> Fmt.str "(%s v')" (name m)
       | None -> missing ())
   | _ -> (
-      match scalar r l with
-      | Some m -> Fmt.str "(%s v')" (name m)
-      | None -> missing ())
+      match (scalar r l, bytes r l) with
+      | Some m, _ | None, Some m -> Fmt.str "(%s v')" (name m)
+      | None, None -> missing ())
 
 (* The printer of a value of [typ], with [Format]'s primitives and the
    carriers' printers only. *)
@@ -171,9 +173,13 @@ let rec pp_text : type a. V.t -> a T.typ -> string =
   | T.Byte_array _ ->
       "(fun ppf s -> Format.pp_print_string ppf (String.escaped s))"
   | T.Unit -> "(fun ppf () -> Format.pp_print_string ppf \"()\")"
+  | T.Uint_var _ -> rt ^ ".UInt63.pp"
   | typ -> (
       match leaf typ with
       | Some (Bits _) | None -> "Format.pp_print_int"
+      | Some (Num { kind = Sint64; _ }) ->
+          "(fun ppf v -> Format.pp_print_string ppf (Int64.to_string v))"
+      | Some (Num { kind = Float; _ }) -> "Format.pp_print_float"
       | Some s ->
           let t = store_type s in
           String.sub t 0 (String.length t - 2) ^ ".pp")
@@ -228,12 +234,16 @@ let pp_of_view ppf ~target t (r : V.record) =
    A size, a presence or a where clause the values break is refused, as the
    codec's encoder refuses bytes its decoder would. *)
 
+(* The plain value of an absent field: the word of a field of 64 bits is an
+   [int64]. *)
+let zero store = if is_word store then "0L" else "0"
+
 let rec plain : type a. store -> string -> a T.typ -> string =
  fun store e typ ->
   match typ with
   | T.Optional { inner; _ } ->
-      Fmt.str "(match %s with Some x -> %s | None -> 0)" e
-        (plain store "x" inner)
+      Fmt.str "(match %s with Some x -> %s | None -> %s)" e
+        (plain store "x" inner) (zero store)
   | T.Single_elem { elem; _ } -> plain store e elem
   | T.Where { inner; _ } -> plain store e inner
   | T.Enum { base; _ } -> plain store e base
@@ -244,6 +254,10 @@ let rec plain : type a. store -> string -> a T.typ -> string =
       | Int { signed; _ } ->
           Fmt.str "(%s.%sInt32.to_int %s)" rt (if signed then "S" else "U") e
       | Bits _ -> e
+      | Num { kind = Float; bytes = 4; _ } ->
+          Fmt.str
+            "(Int32.to_int (Int32.bits_of_float %s) land %s.UInt32.mask32)" e rt
+      | Num { kind; bytes; _ } -> Emitter.plain_num ~unboxed:false kind ~bytes e
       | Bytes _ -> "0")
 
 (* Each scalar of the plan, bound to its plain value. *)
@@ -257,7 +271,7 @@ let pp_bindings ppf (r : V.record) =
           | Some (_, T.Field fd) when f.name <> "" ->
               Fmt.pf ppf "let %s = %s in@\n" f.id
                 (plain store ("r." ^ f.label) fd.field_typ)
-          | _ -> Fmt.pf ppf "let %s = 0 in@\n" f.id))
+          | _ -> Fmt.pf ppf "let %s = %s in@\n" f.id (zero store)))
     (fields_of r.plan.nodes)
 
 type enc = {
@@ -302,6 +316,20 @@ let pp_word ppf ~p (o, base) bits =
       Fmt.pf ppf "Bytes.set_int32_%s buf (%s + %d) (Int32.of_int (%s));@\n"
         (Emitter.endian_suffix e) p o v
 
+(* The store of the number [f] of a prefix at [p], from its plain value: a
+   [uint] is checked to fit its bytes. *)
+let pp_num ppf ~p (f : field) (kind : Layout.num) ~bytes e =
+  match (kind, bytes) with
+  | _, 8 ->
+      Fmt.pf ppf "Bytes.set_int64_%s buf (%s + %d) %s;@\n" e p f.offset f.id
+  | Float, _ ->
+      Fmt.pf ppf "Bytes.set_int32_%s buf (%s + %d) (Int32.of_int %s);@\n" e p
+        f.offset f.id
+  | _ ->
+      Fmt.pf ppf
+        "%s.UInt63.set_%s buf (%s + %d) ~size:%d (%s.UInt63.of_int %s);@\n" rt e
+        p f.offset bytes rt f.id
+
 let pp_prefix ppf e env ~p fields n =
   begin
     Fmt.pf ppf "if write then begin@\n";
@@ -320,6 +348,8 @@ let pp_prefix ppf e env ~p fields n =
             Fmt.pf ppf "Bytes.set_int32_%s buf (%s + %d) (Int32.of_int %s);@\n"
               (Emitter.endian_suffix endian)
               p f.offset f.id
+        | Num { kind; bytes; endian } ->
+            pp_num ppf ~p f kind ~bytes (Emitter.endian_suffix endian)
         | Bits { base; shift; width } ->
             Fmt.pf ppf "%s.check_unsigned ~bits:%d %s;@\n" errors width f.id;
             let k = (f.offset, base) in
@@ -353,8 +383,8 @@ let pp_span ppf e env ~p node size =
   let named =
     List.find_map
       (function
-        | V.Bytes { label; at = Sized n; slice; _ } when n == node ->
-            Option.map (fun x -> (x, slice)) (env_value env label)
+        | V.Bytes { label; at = Sized n; slice; uint; _ } when n == node ->
+            Option.map (fun x -> (x, slice, uint)) (env_value env label)
         | _ -> None)
       e.r.members
   in
@@ -362,7 +392,11 @@ let pp_span ppf e env ~p node size =
   Fmt.pf ppf "let %s = %s in@\n" n (text e.r size);
   Fmt.pf ppf "%s;@\n" (refuse_if (n ^ " < 0") "a negative size");
   (match named with
-  | Some (x, slice) ->
+  | Some (x, _, Some endian) ->
+      Fmt.pf ppf "if write then %s.UInt63.set_%s buf %s ~size:%s %s;@\n" rt
+        (Emitter.endian_suffix endian)
+        p n x
+  | Some (x, slice, None) ->
       Fmt.pf ppf "%s;@\n"
         (refuse_if
            (Fmt.str "%s <> %s" (bytes_length slice x) n)
@@ -561,6 +595,16 @@ let eof ~at ~expected ~got ~field fmt =
 
 let check_kind (f : field) (c : check) =
   match c.kind with
+  | Constraint when is_word f.store ->
+      Fmt.str "%s.Constraint_failed { which = %s.Field; value = Some %s }" error
+        error f.id
+  | Enum valid when is_word f.store ->
+      Fmt.str
+        "(match Int64.unsigned_to_int %s with Some value -> %s.Invalid_enum { \
+         value; valid = [%s] } | None -> %s.Value_out_of_range { value = %s })"
+        f.id error
+        (String.concat "; " (List.map int_lit valid))
+        error f.id
   | Constraint ->
       Fmt.str
         "%s.Constraint_failed { which = %s.Field; value = Some (Int64.of_int \
@@ -578,6 +622,8 @@ let check_kind (f : field) (c : check) =
    where clause names the record, [record] its start and path. *)
 let fail_check cond ~at ~field ~record (f : field) (c : check) =
   match c.kind with
+  | Constraint when is_word f.store ->
+      Fmt.str "fail_unless %s %s %s (%s)" cond at field (check_kind f c)
   | Constraint -> Fmt.str "field_unless %s %s %s %s" cond at field f.id
   | Where ->
       let at, path = record in
@@ -613,6 +659,26 @@ let read (f : field) ~at =
               (Emitter.endian_suffix e) at rt
       in
       Fmt.str "((%s) lsr %d) land %s" word shift (mask width)
+  | Num { bytes = 8; endian; _ } ->
+      Fmt.str "Bytes.get_int64_%s buf %s" (Emitter.endian_suffix endian) at
+  | Num { bytes; endian; _ } ->
+      let e = Emitter.endian_suffix endian in
+      let piece (k, n, shift) =
+        let at = if k = 0 then at else Fmt.str "(%s + %d)" at k in
+        let v =
+          match n with
+          | 4 ->
+              Fmt.str
+                "(Int32.to_int (Bytes.get_int32_%s buf %s) land \
+                 %s.UInt32.mask32)"
+                e at rt
+          | 2 -> Fmt.str "Bytes.get_uint16_%s buf %s" e at
+          | _ -> Fmt.str "Bytes.get_uint8 buf %s" at
+        in
+        if shift = 0 then Fmt.str "(%s)" v else Fmt.str "(%s lsl %d)" v shift
+      in
+      String.concat " lor "
+        (List.map piece (Emitter.uint_chunks ~bytes ~endian))
   | Bytes _ -> "0"
 
 type err = {
@@ -770,7 +836,7 @@ and pp_error_region ppf e ~p ~path size at_most body =
   in
   let scalar =
     match body with
-    | [ Prefix ([ { store = Int _ | Bits _; _ } ], w) ] -> Some w
+    | [ Prefix ([ { store = Int _ | Bits _ | Num _; _ } ], w) ] -> Some w
     | _ -> None
   in
   let n = e.efresh () in

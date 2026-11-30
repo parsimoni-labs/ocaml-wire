@@ -42,6 +42,15 @@ let rt = "Wire_runtime"
 let errors = rt ^ ".Errors"
 let error = rt ^ ".Error"
 
+(* The word [x] of a field of 64 bits as an [int64]. Code that holds
+   integers as [num] holds the word as its buffer loads it: an [int64], or an
+   [int64_u] where it holds integers unboxed or reads its buffer so. *)
+let word64 ?(num = Tagged) ~src x =
+  match num with
+  | Unboxed -> Fmt.str "(U.to_int64 %s)" x
+  | Tagged when src.unboxed -> Fmt.str "(Int64_u.to_int64 %s)" x
+  | _ -> x
+
 let bytes_src =
   {
     typ = "bytes";
@@ -283,11 +292,58 @@ let as_int : type a. a T.expr -> int T.expr option = function
   | T.If_then_else _ as e -> Some e
   | _ -> None
 
+(* [e] as an expression over the 64 bits of a field when it is one. *)
+let as_int64 : type a. a T.expr -> int64 T.expr option = function
+  | T.Int64 _ as e -> Some e
+  | T.Ref (T.I64, _) as e -> Some e
+  | T.Land64 _ as e -> Some e
+  | T.Lsr64 _ as e -> Some e
+  | _ -> None
+
+(* Whether the integer [e] reads a field of 64 bits, so that the codec
+   computes it on 64 bits ([Expr_compiler.wide_of]). *)
+let rec reads_word ranges (e : int T.expr) =
+  let r = reads_word ranges in
+  match e with
+  | T.Ref (T.I, v) -> holds_word ranges v
+  | T.Add (a, b) | T.Sub (a, b) | T.Mul (a, b) -> r a || r b
+  | T.Div (a, b) | T.Mod (a, b) -> r a || r b
+  | T.Land (a, b) | T.Lor (a, b) | T.Lxor (a, b) -> r a || r b
+  | T.Lsl (a, b) | T.Lsr (a, b) -> r a || r b
+  | T.Lnot a | T.Cast (_, a) -> r a
+  | T.If_then_else (_, a, b) -> r a || r b
+  | _ -> false
+
+(* The variable [v] of a field of 64 bits as an [int64]: the walk holds it
+   as the buffer loads it, an [int64], or an [int64_u] on OxCaml. *)
+let boxed w v =
+  if is_fstar w.m.num then
+    fail_unsupported "the F* rendering of a field of 64 bits";
+  match List.assoc_opt v w.settled with
+  | Some _ -> "0L"
+  | None ->
+      let v = if is_slot w.m v then slot_read w.m.num ~is_bool:false v else v in
+      word64 ~num:w.m.num ~src:w.m.src v
+
 (* [e] as OCaml over the variables bound so far. A comparison of an integer
    expression that can leave the native int ([past_native]) compares the two
-   sides on 64 bits, unsigned ([wide]); any other arithmetic stays inside the
-   native int. *)
+   sides on 64 bits, unsigned ([wide]), and so does one of the 64 bits of a
+   field ([wide64]); any other arithmetic stays inside the native int. An
+   integer that reads a field of 64 bits is computed on 64 bits and then
+   held as the walk holds integers: the codec accepts one only where 3D
+   proves it below [2^32]. *)
 let rec expr : type a. w -> a T.expr -> string =
+ fun w e ->
+  match as_int e with
+  | Some x when reads_word w.ranges x -> (
+      let v = wide w x in
+      match w.m.num with
+      | Tagged -> Fmt.str "(Int64.to_int %s)" v
+      | Unboxed -> Fmt.str "(U.of_int64 %s)" v
+      | _ -> v)
+  | _ -> narrow_expr w e
+
+and narrow_expr : type a. w -> a T.expr -> string =
  fun w e ->
   let p : type b. b T.expr -> string = fun x -> expr w x in
   let num = w.m.num in
@@ -323,9 +379,13 @@ let rec expr : type a. w -> a T.expr -> string =
       if is_fstar num then Fmt.str "(%s %s %s)" (p a) op (p b)
       else Fmt.str "((%s : bool) %s %s)" (p a) op (p b)
     else
-      match (as_int a, as_int b) with
-      | Some x, Some y when past_native w.ranges x || past_native w.ranges y ->
+      match (as_int a, as_int b, as_int64 a, as_int64 b) with
+      | Some x, Some y, _, _
+        when past_native w.ranges x || past_native w.ranges y ->
           Fmt.str "(Int64.unsigned_compare %s %s %s 0)" (wide w x) (wide w y) op
+      | _, _, Some x, Some y ->
+          Fmt.str "(Int64.unsigned_compare %s %s %s 0)" (wide64 w x)
+            (wide64 w y) op
       | _ -> relation num op (p a) (p b)
   in
   match e with
@@ -417,7 +477,8 @@ and wide w (e : int T.expr) =
         Fmt.str "(%s.to_int %s)" (i64_ops w.m.num) (expr w b)
   in
   match e with
-  | T.Int n -> Fmt.str "%dL" n
+  | T.Int n -> if n < 0 then Fmt.str "(%dL)" n else Fmt.str "%dL" n
+  | T.Ref (T.I, v) when holds_word w.ranges v -> boxed w v
   | T.Ref _ -> (
       match w.m.num with
       | Tagged | Fstar -> Fmt.str "(Int64.of_int %s)" (expr w e)
@@ -441,6 +502,16 @@ and wide w (e : int T.expr) =
   | T.Cast (`U64, a) -> r a
   | T.If_then_else (c, a, b) ->
       Fmt.str "(if %s then %s else %s)" (expr w c) (r a) (r b)
+  | _ -> fail_unsupported "expression %a" T.pp_expr e
+
+(* [e], an expression over the 64 bits of fields, as an [int64]. *)
+and wide64 w (e : int64 T.expr) =
+  match e with
+  | T.Int64 n -> if n < 0L then Fmt.str "(%LdL)" n else Fmt.str "%LdL" n
+  | T.Ref (T.I64, v) -> wide w (T.Ref (T.I, v))
+  | T.Land64 (a, b) -> Fmt.str "(Int64.logand %s %s)" (wide64 w a) (wide64 w b)
+  | T.Lsr64 (a, T.Int n) ->
+      Fmt.str "(Int64.shift_right_logical %s %d)" (wide64 w a) n
   | _ -> fail_unsupported "expression %a" T.pp_expr e
 
 (* {2 Loads} *)
@@ -475,7 +546,7 @@ let load m ~o ~k ~bytes ~endian =
       match bytes with
       | 2 -> Fmt.str "(%s.u16%s_at buf %s)" m.src.u e at
       | 4 -> Fmt.str "(%s.i32%s_at buf %s)" m.src.u e at
-      | _ -> Fmt.str "(%s.i64be_at buf %s)" m.src.u at)
+      | _ -> Fmt.str "(%s.i64%s_at buf %s)" m.src.u e at)
   | (Fstar | Fstar64), (2 | 4) when endian = T.Little ->
       fail_unsupported "the F* rendering of a little-endian load"
   | (Tagged | Boxed | Fstar | Fstar64), _ | (Unboxed | Fstar_u), 1 -> (
@@ -493,13 +564,13 @@ let load m ~o ~k ~bytes ~endian =
       | 1 -> Fmt.str "(%s.u8 buf %s)" m.src.u at
       | 2 -> Fmt.str "(%s.u16%s buf %s)" m.src.u e at
       | 4 -> Fmt.str "(%s.i32%s buf %s)" m.src.u e at
-      | _ -> Fmt.str "(%s.i64be buf %s)" m.src.u at)
+      | _ -> Fmt.str "(%s.i64%s buf %s)" m.src.u e at)
   | (Unboxed | Fstar_u), _ -> (
       let at = addr m.num o k in
       match bytes with
       | 2 -> Fmt.str "(%s.u16%s_at buf %s)" m.src.u e at
       | 4 -> Fmt.str "(%s.i32%s_at buf %s)" m.src.u e at
-      | _ -> Fmt.str "(%s.i64be_at buf %s)" m.src.u at)
+      | _ -> Fmt.str "(%s.i64%s_at buf %s)" m.src.u e at)
 
 (* A 16-bit field read through the 32-bit load that ends or starts on it, when
    that load stays in a prefix of [size] bytes: one load and one byte swap,
@@ -656,8 +727,24 @@ let unsigned m ?size ?(lo = 0) ?(raw = false) ~o ~words ~k ~bytes ~endian () =
       | None -> load m ~o ~k ~bytes ~endian)
   | Tagged, _ -> load m ~o ~k ~bytes ~endian
 
+(* The unsigned integer of [bytes] bytes at [k] from [o], 1 to 7 of them, as
+   the loads of 4, 2 and 1 bytes that make it. *)
+let uint m ~o ~k ~bytes ~endian =
+  let piece (at, n, shift) =
+    let v = unsigned m ~o ~words:[] ~k:(k + at) ~bytes:n ~endian () in
+    if shift = 0 then v
+    else
+      match rep m.num with
+      | Tagged -> Fmt.str "(%s lsl %d)" v shift
+      | _ -> Fmt.str "(%s.shift_left %s %d)" (i64_ops m.num) v shift
+  in
+  match List.map piece (uint_chunks ~bytes ~endian) with
+  | [] -> lit m.num 0
+  | v :: vs -> List.fold_left (fun acc v -> binop m.num "lor" acc v) v vs
+
 (* A field's plain value, at [k] from [o]: from the variable [bitword] of a
-   bitfield's word when it has one. *)
+   bitfield's word when it has one. A field of 64 bits is the word its load
+   gives, an [int64], or an [int64_u] on OxCaml. *)
 let value m ?size ?lo ?bitword ~o ~words ~k f =
   let sign v width =
     match m.num with
@@ -719,6 +806,11 @@ let value m ?size ?lo ?bitword ~o ~words ~k f =
           ~endian ()
       in
       if signed then sign v width else v
+  | Num _ when is_fstar m.num ->
+      fail_unsupported
+        "the F* rendering of a 64-bit integer, a float or a uint field"
+  | Num { bytes = 8; endian; _ } -> load m ~o ~k:(k + f.offset) ~bytes:8 ~endian
+  | Num { bytes; endian; _ } -> uint m ~o ~k:(k + f.offset) ~bytes ~endian
   | Bytes _ when is_fstar m.num ->
       fail_unsupported "the F* rendering of a byte string"
   | Bytes n ->
@@ -1117,7 +1209,7 @@ let field ?(checked = true) w ~o ~k ~size ~words ~bitwords f =
         Option.map
           (fun v -> Fmt.str "%s %s %d %d" (bits_of m.num) v shift width)
           (List.assoc_opt (f.offset, base) bitwords)
-    | Int _ | Bytes _ -> None
+    | Int _ | Bytes _ | Num _ -> None
   in
   let bind_field w v =
     if is_slot m f.id then begin

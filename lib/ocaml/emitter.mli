@@ -61,6 +61,25 @@ val errors : string
 val error : string
 (** [error] is the name of the runtime's module of the parse error type. *)
 
+val word64 : ?num:num -> src:src -> string -> string
+(** [word64 ~num ~src x] is the word [x] of a field of 64 bits as an [int64].
+    Code that holds integers as [num] (defaults to {!Tagged}) holds the word as
+    its buffer loads it: an [int64], or an [int64_u] where it holds integers
+    unboxed or reads [src] so. *)
+
+val kind_type : Wire.Private.Layout.num -> string
+(** [kind_type] is {!Num.kind_type}. *)
+
+val typed_num : Wire.Private.Layout.num -> bytes:int -> string -> string
+(** [typed_num] is {!Num.typed_num}. *)
+
+val plain_num :
+  unboxed:bool -> Wire.Private.Layout.num -> bytes:int -> string -> string
+(** [plain_num] is {!Num.plain_num}. *)
+
+val uint_chunks : bytes:int -> endian:T.endian -> (int * int * int) list
+(** [uint_chunks] is {!Num.uint_chunks}. *)
+
 val bytes_src : src
 (** [bytes_src] reads [bytes]. *)
 

@@ -177,6 +177,14 @@ module Local = struct
     check b o 4;
     Int32_u.of_int32 (le32 (get32 b o))
 
+  let[@inline always] get_int64_be b o =
+    check b o 8;
+    Int64_u.of_int64 (be64 (get64 b o))
+
+  let[@inline always] get_int64_le b o =
+    check b o 8;
+    Int64_u.of_int64 (le64 (get64 b o))
+
   let sub_string b o n =
     if o < 0 || n < 0 || o > Bytes.length b - n then
       invalid_arg "String.sub / Bytes.sub";

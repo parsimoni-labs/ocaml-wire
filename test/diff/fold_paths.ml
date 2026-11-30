@@ -2,7 +2,7 @@ type leaf = {
   path : string;
   label : string;
   output : string;
-  carrier : string option;
+  conv : string;
   own : string option;
   layered : bool;
 }
@@ -30,13 +30,28 @@ let leaves c =
                 path = String.concat "." steps;
                 label = String.concat "_" steps;
                 output;
-                carrier;
+                conv =
+                  (match carrier with
+                  | Some m -> m ^ ".to_int"
+                  | None -> "Fun.id");
+                own = presence view output;
+                layered = List.length steps > 1;
+              };
+            ]
+        | Num { name; output; bits } ->
+            let steps = steps @ [ name ] in
+            [
+              {
+                path = String.concat "." steps;
+                label = String.concat "_" steps;
+                output;
+                conv = "(fun x -> Int64.to_int (" ^ bits ^ " x))";
                 own = presence view output;
                 layered = List.length steps > 1;
               };
             ]
         | Record { name; view; _ } -> go (steps @ [ name ]) view
-        | Bool _ | Bytes _ -> [])
+        | Bool _ | Bytes _ | Uint _ -> [])
       view.members
   in
   go [] (Wire_ocaml.Views.v c)

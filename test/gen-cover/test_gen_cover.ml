@@ -9,8 +9,6 @@
 
 (* Why a shape is refused: the family of the DSL a generator does not read. *)
 type family =
-  | Wide_integer  (** [uint64], [int64], and a float, read as its bits *)
-  | Uint_var  (** [uint n] and [uint_var] *)
   | Unnamed_map  (** a map [~maps] does not name: [bit], [variants], [lookup] *)
   | Byte_array_where
   | Tail  (** [all_bytes], [all_zeros], [zeroterm], [zeroterm_at_most] *)
@@ -23,8 +21,6 @@ type family =
       (** [Param.input], [Param.output] and the actions that set one *)
 
 let family_name = function
-  | Wide_integer -> "a 64-bit integer or a float"
-  | Uint_var -> "uint n and uint_var"
   | Unnamed_map -> "a map ~maps does not name"
   | Byte_array_where -> "byte_array_where"
   | Tail -> "all_bytes, all_zeros and zeroterm"
@@ -38,33 +34,6 @@ let family_name = function
 (* The registry shapes the generators refuse today. *)
 let refused =
   [
-    ("uint64", Wide_integer);
-    ("uint64be", Wide_integer);
-    ("uint64(endian_edges)", Wide_integer);
-    ("uint64be(endian_edges)", Wide_integer);
-    ("int64", Wide_integer);
-    ("int64be", Wide_integer);
-    ("int64(endian_edges)", Wide_integer);
-    ("int64be(endian_edges)", Wide_integer);
-    ("float32", Wide_integer);
-    ("float32be", Wide_integer);
-    ("float64", Wide_integer);
-    ("float64be", Wide_integer);
-    ("self_int64", Wide_integer);
-    ("finite_float64", Wide_integer);
-    ("nan_float64", Wide_integer);
-    ("uint_var(1,little)", Uint_var);
-    ("uint_var(2,little)", Uint_var);
-    ("uint_var(3,little)", Uint_var);
-    ("uint_var(3,big)", Uint_var);
-    ("uint_var(5,little)", Uint_var);
-    ("uint_var(5,big)", Uint_var);
-    ("uint_var(7,little)", Uint_var);
-    ("uint_var(7,big)", Uint_var);
-    ("uint_var(3,little_edges)", Uint_var);
-    ("uint_var(3,big_edges)", Uint_var);
-    ("uint_var(7,little_edges)", Uint_var);
-    ("uint_var(7,big_edges)", Uint_var);
     ("bit(uint8)", Unnamed_map);
     ("bit(uint16)", Unnamed_map);
     ("bit(uint16be)", Unnamed_map);

@@ -298,6 +298,8 @@ let field c bits (f : P.field) =
       let raw = word c bits f.offset bytes endian in
       S.uresize (S.select raw (shift + width - 1) shift) integer_width
   | L.Bytes _ -> native_zero
+  | L.Num _ ->
+      invalid_arg "Wire_hardcaml: a 64-bit integer, a float or a uint field"
 
 let check c state condition =
   { state with ok = S.(state.ok &: checked_expr c state.env condition) }
@@ -307,7 +309,7 @@ let scalar_read_end fields =
     (fun last (f : P.field) ->
       let bytes =
         match f.store with
-        | L.Bytes _ -> 0
+        | L.Bytes _ | L.Num _ -> 0
         | L.Int { width; _ } -> width / 8
         | L.Bits { base; _ } -> (
             match base with T.U8 -> 1 | T.U16 _ -> 2 | T.U32 _ -> 4)

@@ -63,15 +63,53 @@ let as_int : type a. a T.expr -> int T.expr option = function
   | T.If_then_else _ as e -> Some e
   | _ -> None
 
+(* [e] as an expression over the 64 bits of a field when it is one. *)
+let as_int64 : type a. a T.expr -> int64 T.expr option = function
+  | T.Int64 _ as e -> Some e
+  | T.Ref (T.I64, _) as e -> Some e
+  | T.Land64 _ as e -> Some e
+  | T.Lsr64 _ as e -> Some e
+  | _ -> None
+
+(* Whether the integer [e] reads a field of 64 bits, which the walks hold as
+   the [i64] of its bits: the codec computes [e] on 64 bits. *)
+let rec reads_word scope (e : int T.expr) =
+  let r = reads_word scope in
+  match e with
+  | T.Ref (T.I, _) -> P.Scope.wide scope e
+  | T.Add (a, b) | T.Sub (a, b) | T.Mul (a, b) -> r a || r b
+  | T.Div (a, b) | T.Mod (a, b) -> r a || r b
+  | T.Land (a, b) | T.Lor (a, b) | T.Lxor (a, b) -> r a || r b
+  | T.Lsl (a, b) | T.Lsr (a, b) -> r a || r b
+  | T.Lnot a | T.Cast (_, a) -> r a
+  | T.If_then_else (_, a, b) -> r a || r b
+  | _ -> false
+
+(* [e], an expression over the 64 bits of fields, as a [u64]. *)
+let rec wide64 (e : int64 T.expr) =
+  match e with
+  | T.Int64 n -> Fmt.str "%Luu64" n
+  | T.Ref (T.I64, v) -> Fmt.str "(%s as u64)" v
+  | T.Land64 (a, b) -> Fmt.str "(%s & %s)" (wide64 a) (wide64 b)
+  | T.Lsr64 (a, T.Int n) -> Fmt.str "(%s >> %d)" (wide64 a) n
+  | _ -> fail_unsupported "expression %a" T.pp_expr e
+
 let rec expr : type a. P.Scope.t -> a T.expr -> string =
+ fun scope e ->
+  match as_int e with
+  | Some x when reads_word scope x -> Fmt.str "(%s as i64)" (wide scope x)
+  | _ -> narrow_expr scope e
+
+and narrow_expr : type a. P.Scope.t -> a T.expr -> string =
  fun scope e ->
   let r : type b. b T.expr -> string = fun e -> expr scope e in
   let op o a b = Fmt.str "(%s %s %s)" (r a) o (r b) in
   let cmp : type b. string -> b T.expr -> b T.expr -> string =
    fun o a b ->
-    match (as_int a, as_int b) with
-    | Some x, Some y when P.Scope.wide scope x || P.Scope.wide scope y ->
+    match (as_int a, as_int b, as_int64 a, as_int64 b) with
+    | Some x, Some y, _, _ when P.Scope.wide scope x || P.Scope.wide scope y ->
         Fmt.str "(%s %s %s)" (wide scope x) o (wide scope y)
+    | _, _, Some x, Some y -> Fmt.str "(%s %s %s)" (wide64 x) o (wide64 y)
     | _ -> op o a b
   in
   let range e = P.Scope.range scope e in
@@ -192,6 +230,12 @@ let store_type = function
   | Int { signed; _ } -> if signed then "i32" else "u32"
   | Bits { width; _ } -> bits_type width
   | Bytes n -> Fmt.str "[u8; %d]" n
+  | Num { kind = Uint | Uint64; _ } -> "u64"
+  | Num { kind = Sint64; _ } -> "i64"
+  | Num { kind = Float; bytes; _ } -> if bytes = 4 then "f32" else "f64"
+
+(* The value of a field that is absent. *)
+let store_zero = function Num { kind = Float; _ } -> "0.0" | _ -> "0"
 
 (* The [n] bytes at [k] of the array [b] as an array expression. *)
 let bytes_at b k n =
@@ -206,6 +250,15 @@ let load b k bytes endian ty =
       Fmt.str "%s::from_%s_bytes(%s)" ty (endian_suffix endian)
         (bytes_at b k bytes)
 
+(* The [n] bytes at [k] of the array [b], 1 to 7 of them, as the 8 bytes of
+   the unsigned integer they hold. *)
+let padded b k n endian =
+  let bytes = List.init n (fun i -> Fmt.str "%s[%d]" b (k + i)) in
+  let zeros = List.init (8 - n) (fun _ -> "0") in
+  Fmt.str "[%a]"
+    Fmt.(list ~sep:(any ", ") string)
+    (match endian with T.Big -> zeros @ bytes | T.Little -> bytes @ zeros)
+
 let mask width = Fmt.str "0x%x" ((1 lsl width) - 1)
 
 (* A bitfield's value out of its word [w]. *)
@@ -213,6 +266,15 @@ let of_word ~base ~shift ~width w =
   let v = Fmt.str "((%s >> %d) & %s)" w shift (mask width) in
   if base_type base = bits_type width then v
   else Fmt.str "(%s as %s)" v (bits_type width)
+
+(* A 32-bit float as the codec decodes it, to a 64-bit float and back: a
+   signalling NaN is read quiet, so that every form of the codec answers one
+   value. *)
+let quiet32 x =
+  Fmt.str
+    "{ let x = %s; if x.is_nan() { f32::from_bits(x.to_bits() | 0x0040_0000) } \
+     else { x } }"
+    x
 
 (* A field's value, in its Rust type, from the array [b] that holds its bytes
    from [k]. *)
@@ -227,6 +289,20 @@ let read_at b k (store : store) =
   | Bytes n ->
       Fmt.str "{ let mut a = [0u8; %d]; a.copy_from_slice(&%s[%d..%d]); a }" n b
         k (k + n)
+  | Num { kind = Uint; bytes; endian } ->
+      Fmt.str "u64::from_%s_bytes(%s)" (endian_suffix endian)
+        (padded b k bytes endian)
+  | Num { kind = Float; bytes = 4; endian } -> quiet32 (load b k 4 endian "f32")
+  | Num { bytes; endian; _ } -> load b k bytes endian (store_type store)
+
+(* A scalar's value as the [i64] the walks hold, from the array [b] that
+   holds its bytes from [k]: the bits of a float, and of a field of 64 bits. *)
+let bits_at b k (store : store) =
+  match store with
+  | Num { kind = Float; bytes; endian } ->
+      Fmt.str "(%s as i64)"
+        (load b k bytes endian (if bytes = 4 then "u32" else "u64"))
+  | _ -> Fmt.str "(%s as i64)" (read_at b k store)
 
 let pp_lines ppf l = List.iter (Fmt.pf ppf "%s@\n") l
 
@@ -272,7 +348,7 @@ let indent s = { s with depth = s.depth + 1 }
 let scan_check s cond = line s "if !(%s) { return None; }" (expr s.scope cond)
 
 let is_scalar (f : P.field) =
-  match f.store with Bytes _ -> false | Int _ | Bits _ -> true
+  match f.store with Bytes _ -> false | Int _ | Bits _ | Num _ -> true
 
 (* A field's value as an [i64], out of the prefix array [a], or out of the
    variable of its bitfield's word. *)
@@ -288,6 +364,7 @@ let scan_value a words (f : P.field) =
       if shift + width = 8 * Bitfield.byte_size base then
         Fmt.str "(%s >> %d)" w shift
       else Fmt.str "((%s >> %d) & %s)" w shift (mask width)
+  | Num _ -> bits_at a f.offset f.store
   | Bytes _ -> invalid_arg "Walk.scan_value: a byte array"
 
 (* Binds each word of the prefix array [a] that holds a live bitfield, once,
@@ -297,7 +374,7 @@ let scan_words s a live =
     (fun (f : P.field) ->
       match f.store with
       | Bits { base; _ } -> Some (f.offset, base)
-      | Int _ | Bytes _ -> None)
+      | Int _ | Bytes _ | Num _ -> None)
     live
   |> List.sort_uniq compare
   |> List.map (fun ((at, base) as key) ->
@@ -520,6 +597,11 @@ let scan_slots s slots =
 
 let output_type (o : P.output) =
   if o.is_bool then "bool"
+  else if Option.is_some o.num then
+    match o.num with
+    | Some Float -> if o.wire_width = 32 then "f32" else "f64"
+    | Some Sint64 -> "i64"
+    | _ -> "u64"
   else if o.signed then
     if o.wire_width <= 8 then "i8"
     else if o.wire_width <= 16 then "i16"
@@ -528,7 +610,13 @@ let output_type (o : P.output) =
 
 (* An output as its Rust type. *)
 let output_value (o : P.output) =
-  if o.is_bool then o.id else Fmt.str "%s as %s" o.id (output_type o)
+  if o.is_bool then o.id
+  else
+    match o.num with
+    | Some Float when o.wire_width = 32 ->
+        Fmt.kstr quiet32 "f32::from_bits(%s as u32)" o.id
+    | Some Float -> Fmt.str "f64::from_bits(%s as u64)" o.id
+    | _ -> Fmt.str "%s as %s" o.id (output_type o)
 
 let body ~depth plan outputs ~frame ~finish =
   let out = Buffer.create 8192 in

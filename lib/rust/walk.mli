@@ -61,6 +61,9 @@ val type_bits : int -> int
 val store_type : Wire.Private.Layout.store -> string
 (** [store_type s] is the Rust type of a field stored as [s]. *)
 
+val store_zero : Wire.Private.Layout.store -> string
+(** [store_zero s] is the value of a field stored as [s] that is absent. *)
+
 val load : string -> int -> int -> Wire.Private.Types.endian -> string -> string
 (** [load b k bytes endian ty] loads the [ty] of [bytes] bytes at [k] of the
     array [b]. *)
@@ -71,6 +74,11 @@ val mask : int -> string
 val read_at : string -> int -> Wire.Private.Layout.store -> string
 (** [read_at b k s] is the value of a field stored as [s] whose bytes start at
     [k] of the array [b], in its Rust type. *)
+
+val bits_at : string -> int -> Wire.Private.Layout.store -> string
+(** [bits_at b k s] is the value of a scalar stored as [s] whose bytes start at
+    [k] of the array [b], as the [i64] the walks hold: the bits of a float, and
+    of a field of 64 bits. *)
 
 val pp_lines : string list Fmt.t
 (** [pp_lines] prints each string on a line. *)

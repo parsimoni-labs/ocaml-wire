@@ -15,19 +15,23 @@
     The module states each offset as a constant, so the compiler sees
     straight-line loads and stores, and a field at a constant place is one load.
     Its code holds no integer literal wider than 31 bits, so js_of_ocaml and
-    wasm_of_ocaml compile it as written; a module that reads a 32-bit field into
-    an [int] raises [Invalid_argument] when it loads on a target whose ints have
-    32 bits or fewer. An expression in a constraint or a [where] clause that can
-    leave the native int is computed on 64 bits, as unsigned integers, as the
-    codec and 3D compute it.
+    wasm_of_ocaml compile it as written; a module that reads a 32-bit field, the
+    bits of a 32-bit float or a {!Wire.uint} of 4 bytes or more into an [int]
+    raises [Invalid_argument] when it loads on a target whose ints have 32 bits
+    or fewer. An expression in a constraint or a [where] clause that can leave
+    the native int, or that reads a field of 64 bits, is computed on 64 bits, as
+    unsigned integers, as the codec and 3D compute it.
 
     {b Runtime.} The module links [wire.runtime] only, not [wire], and needs no
     codec at run time. Its integer types are [Wire_runtime.UInt8.t] and the
-    like, which are {!Wire.UInt8.t} and the like where [wire] is linked, and it
-    answers [Wire_runtime.Error.t], which is {!Wire.Error.t}, with the value the
-    codec answers. The exceptions are a module generated with [~maps], whose
-    maps are [Wire] values, so it links [wire]; and a module whose codec holds a
-    byte slice, which it hands out as a [Bytesrw.Bytes.Slice.t] and so links
+    like, which are {!Wire.UInt8.t} and the like where [wire] is linked: a
+    {!Wire.uint64} is a [Wire_runtime.UInt64.t], a {!Wire.int64} an [int64], a
+    float a [float], and a {!Wire.uint} or a {!Wire.uint_var} a
+    [Wire_runtime.UInt63.t], which is [Optint.Int63.t]. It answers
+    [Wire_runtime.Error.t], which is {!Wire.Error.t}, with the value the codec
+    answers. The exceptions are a module generated with [~maps], whose maps are
+    [Wire] values, so it links [wire]; and a module whose codec holds a byte
+    slice, which it hands out as a [Bytesrw.Bytes.Slice.t] and so links
     [bytesrw].
 
     A generator executable declares its modules with {!v} and hands them to
@@ -73,8 +77,8 @@ val fold : ?name:string -> ('f, 'k, 'r) Wire.Codec.fields -> 'r fold
     each field labelled by its path, the accessor names of its fields from the
     codec down joined with ['_'] ([ipv4 // tcp / dst_port] is
     [~ipv4_tcp_dst_port]), so two fields of one type cannot be swapped. Each is
-    an integer field, of the type its accessor answers, an option where the
-    field is optional; a field under a layer is one option more, as
+    an integer or a float field, of the type its accessor answers, an option
+    where the field is optional; a field under a layer is one option more, as
     {!Wire.Codec.( / )} types it, [None] where an optional layer of its path is
     absent. *)
 
@@ -107,16 +111,16 @@ val v :
 
     Raises [Invalid_argument], naming the field and the reason, for a codec no
     module covers: parameters, actions, a field of a type it does not read (a
-    repetition, an array, a tagged union, a 64-bit integer or a float, a
-    {!Wire.uint} or {!Wire.uint_var} integer, a {!Wire.byte_array_where}, an
+    repetition, an array, a tagged union, a {!Wire.byte_array_where}, an
     optional field with a default, a field that takes the rest of its bytes or
-    ends at a zero byte), or a map [maps] does not name; for a field of a fold
-    that is not one of [c]'s, a field of bytes or a field that holds a record,
-    and for two fields of a fold that give one label; for two folds of one name,
-    and a fold whose name is not a value name or is one the module defines; for
-    [~maps] or [~simd:true] on a codec the module does not cover; for
-    [~simd:true] with the [`OCaml] target; and naming both fields when two of
-    them would define the same OCaml name. *)
+    ends at a zero byte), a map [maps] does not name, or a map of a 64-bit
+    integer, a float or a {!Wire.uint}; for a field of a fold that is not one of
+    [c]'s, a field of bytes, a {!Wire.uint_var} whose size the record gives or a
+    field that holds a record, and for two fields of a fold that give one label;
+    for two folds of one name, and a fold whose name is not a value name or is
+    one the module defines; for [~maps] or [~simd:true] on a codec the module
+    does not cover; for [~simd:true] with the [`OCaml] target; and naming both
+    fields when two of them would define the same OCaml name. *)
 
 val name : t -> string
 (** [name t] is the name of [t]'s module: its file is [name t ^ ".ml"]. *)
@@ -297,8 +301,15 @@ module Views : sig
   (** An accessor and the output of {!outputs} it reads. *)
   and member =
     | Int of { name : string; output : string; carrier : string option }
-        (** An integer field, and the module of its accessor's type when that is
-            not [int]: ["Wire_runtime.UInt16"] for a 16-bit integer. *)
+        (** An integer field of up to 32 bits, and the module of its accessor's
+            type when that is not [int]: ["Wire_runtime.UInt16"] for a 16-bit
+            integer. *)
+    | Num of { name : string; output : string; bits : string }
+        (** A 64-bit integer, a float or a [uint] field, whose accessor answers
+            a [Wire_runtime.UInt64.t], an [int64], a [float] or a
+            [Wire_runtime.UInt63.t]: [bits] is the OCaml function from that
+            value to the [int64] a fold holds the field as, its bits for a
+            float. *)
     | Bool of { name : string; output : string }
         (** The presence of an optional field that holds no record. *)
     | Record of { name : string; presence : string option; view : t }
@@ -307,6 +318,9 @@ module Views : sig
     | Bytes of { name : string; slice : bool }
         (** A named field of bytes, which no fold hands out: a
             [Bytesrw.Bytes.Slice.t] when [slice], a [string] otherwise. *)
+    | Uint of { name : string }
+        (** A [uint_var] whose size the record gives, which no fold hands out: a
+            [Wire_runtime.UInt63.t]. *)
 
   val v : 'r Wire.Codec.t -> t
   (** [v c] is the views the module of [c] has. Raises [Invalid_argument] for a
@@ -369,6 +383,9 @@ module Plan : sig
     is_bool : bool;  (** A presence. *)
     wire_width : int;  (** Its bits on the wire; 1 for a presence. *)
     signed : bool;
+    num : Wire.Private.Layout.num option;
+        (** What it is when its field is a 64-bit integer, a float or a [uint]:
+            its value is then the field's bits, of a float too. *)
   }
 
   type field = {
@@ -691,9 +708,17 @@ module Plan : sig
         (** The presence of an optional field that holds no record. *)
     | Sub of { name : string; sub : sub; presence : output option }
         (** A record a field holds, with its presence when optional. *)
-    | Bytes of { name : string; label : string; at : bytes_at; slice : bool }
-        (** A named field of bytes, its label, where its bytes are, and whether
-            it is a slice rather than a string. *)
+    | Bytes of {
+        name : string;
+        label : string;
+        at : bytes_at;
+        slice : bool;
+        uint : Wire.Private.Types.endian option;
+      }
+        (** A named field of bytes, its label, where its bytes are, whether it
+            is a slice rather than a string and, for a [uint_var] whose size the
+            record gives, the byte order of the unsigned integer its bytes hold.
+        *)
 
   (** Where the bytes of a field are: at a constant offset in a prefix, or in a
       span of the plan. *)

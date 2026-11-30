@@ -38,9 +38,10 @@ let paths c =
   let rec go prefix (view : Wire_ocaml.Views.t) =
     List.concat_map
       (function
-        | Wire_ocaml.Views.Int { name; _ } -> [ prefix ^ name ]
+        | Wire_ocaml.Views.Int { name; _ } | Num { name; _ } ->
+            [ prefix ^ name ]
         | Record { name; view; _ } -> go (prefix ^ name ^ ".") view
-        | Bool _ | Bytes _ -> [])
+        | Bool _ | Bytes _ | Uint _ -> [])
       view.members
   in
   go "" (Wire_ocaml.Views.v c)
@@ -523,21 +524,75 @@ let test_refused () =
   decorated "an optional field with a default"
     (Field.optional_or "xs"
        ~present:Expr.(Field.ref n <> int 0)
-       ~default:UInt8.zero uint8);
-  let wide =
-    Codec.v "Wide"
-      (fun n big -> (n, big))
-      Codec.[ Field.v "N" uint8 $ fst; Field.v "Big" uint64be $ snd ]
-  in
-  match ml wide with
-  | _ -> Alcotest.fail "a 64-bit field was generated"
-  | exception Invalid_argument m ->
-      Alcotest.(check bool) "names the field" true (contains m "Big")
+       ~default:UInt8.zero uint8)
 
-(* Shapes no module reads are refused, naming the field and the shape: an
-   integer of [n] bytes, which holds an [Optint.Int63.t] that [wire.runtime]
-   has no carrier for; a byte array whose bytes have a condition, which needs a
-   loop over its bytes. *)
+(* A 64-bit integer, a float and an integer of [n] bytes are read in the
+   carrier the codec decodes them to, which [wire.runtime] holds: one load for
+   a field of 8 bytes, the loads of 4, 2 and 1 bytes that make an integer of
+   [n] bytes. A constraint over a field of 64 bits is tested on its 64 bits,
+   unsigned. *)
+let test_numbers () =
+  let one : type a. string -> a typ -> string * string =
+   fun name typ ->
+    let c =
+      Codec.v name
+        (fun n x -> (n, x))
+        Codec.[ Field.v "n" uint8 $ fst; Field.v "x" typ $ snd ]
+    in
+    (ml c, mli c)
+  in
+  let has what src needle =
+    if not (contains src needle) then
+      Alcotest.failf "%s: %S is not in the module" what needle
+  in
+  let accessor what typ carrier load =
+    let src, intf = one what typ in
+    has (what ^ ": the record") src (Fmt.str "x : %s;" carrier);
+    has (what ^ ": the accessor") intf (Fmt.str "val x : t -> %s" carrier);
+    has (what ^ ": the setter") intf
+      (Fmt.str "val set_x : t -> %s -> unit" carrier);
+    has (what ^ ": the load") src load
+  in
+  accessor "uint64be" uint64be "Wire_runtime.UInt64.t"
+    "(Wire_runtime.UInt64.of_int64 (Wire_runtime.Unchecked.i64be buf (v + 1)))";
+  accessor "int64" int64 "int64" "(Wire_runtime.Unchecked.i64le buf (v + 1))";
+  accessor "float64be" float64be "float"
+    "(Int64.float_of_bits (Wire_runtime.Unchecked.i64be buf (v + 1)))";
+  accessor "float32" float32 "float"
+    "(Int32.float_of_bits (Wire_runtime.Unchecked.i32le buf (v + 1)))";
+  accessor "uint 3" (uint 3) "Wire_runtime.UInt63.t"
+    "(Wire_runtime.UInt63.of_int (((Wire_runtime.Unchecked.u16be buf (v + 1)) \
+     lsl 8) lor (Wire_runtime.Unchecked.u8 buf (v + 3))))";
+  accessor "uint 7, little-endian" (uint ~endian:Little 7)
+    "Wire_runtime.UInt63.t"
+    "(Wire_runtime.UInt63.of_int (((Int32.to_int (Wire_runtime.Unchecked.i32le \
+     buf (v + 1)) land mask32) lor ((Wire_runtime.Unchecked.u16le buf (v + 5)) \
+     lsl 32)) lor ((Wire_runtime.Unchecked.u8 buf (v + 7)) lsl 48)))";
+  let bounded =
+    Codec.v "Bounded"
+      (fun x -> x)
+      Codec.
+        [
+          ( Field.v "x" uint64be ~self_constraint:(fun x -> Expr.(x <= int 1000))
+          $ fun x -> x );
+        ]
+  in
+  has "a constraint over 64 bits" (ml bounded)
+    "(Int64.unsigned_compare f1_x 1000L <= 0)";
+  let sized =
+    Codec.v "Sized"
+      (fun n x -> (n, x))
+      Codec.
+        [
+          Field.v "n" uint8 $ fst;
+          Field.v "x" (uint_var (Field.ref (Field.v "n" uint8))) $ snd;
+        ]
+  in
+  has "a uint_var sized by a field" (mli sized)
+    "val x : t -> Wire_runtime.UInt63.t"
+
+(* A shape no module reads is refused, naming the field and the shape: a byte
+   array whose bytes have a condition, which needs a loop over its bytes. *)
 let test_refused_shapes () =
   let refused : type a. string -> a Field.t -> string list -> unit =
    fun what field needles ->
@@ -555,10 +610,6 @@ let test_refused_shapes () =
               Alcotest.failf "%s: %S does not name %S" what m needle)
           needles
   in
-  refused "a 3-byte integer" (Field.v "x" (uint 3)) [ "field x"; "UINTBE(3)" ];
-  refused "a 3-byte little-endian integer"
-    (Field.v "x" (uint ~endian:Little 3))
-    [ "field x"; "UINT(3)" ];
   refused "a byte array with a condition on its bytes"
     (Field.v "x"
        (byte_array_where ~size:(int 3) ~per_byte:(fun b ->
@@ -1836,6 +1887,7 @@ let suite =
       Alcotest.test_case "overflowing arithmetic" `Quick test_overflow;
       Alcotest.test_case "remainders" `Quick test_remainder;
       Alcotest.test_case "refused shapes" `Quick test_refused_shapes;
+      Alcotest.test_case "numbers" `Quick test_numbers;
       Alcotest.test_case "quotients and sizeof" `Quick test_quotients;
       Alcotest.test_case "unsupported codecs are refused" `Quick test_refused;
       Alcotest.test_case "clashing names are refused" `Quick test_clash;

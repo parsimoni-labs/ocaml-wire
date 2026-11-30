@@ -116,6 +116,7 @@ let test_leaf () =
         | Some (Layout.Int { width; signed; _ }) ->
             Fmt.pf ppf "int%d%s" width (if signed then "s" else "")
         | Some (Layout.Bytes n) -> Fmt.pf ppf "bytes%d" n
+        | Some (Layout.Num { bytes; _ }) -> Fmt.pf ppf "num%d" bytes
         | Some (Layout.Bits _) -> Fmt.string ppf "bits"
         | None -> Fmt.string ppf "none")
       ( = )

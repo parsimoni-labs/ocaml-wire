@@ -1252,9 +1252,140 @@ let arith_scan =
       corpus = arith_corpus;
     }
 
+(* Numbers no [int] of 32 bits carries: integers of 64 bits, floats and
+   integers of 3, 5 and a number of bytes a field gives. A 64-bit integer is
+   compared on its 64 bits, unsigned, a signed one with a literal, a float by
+   its bits; one decides an optional field of 64 bits, and the record's where
+   clause wants the last float finite. *)
+type num_record = {
+  n : Wire.UInt8.t;
+  u : Wire.UInt64.t;
+  i : int64;
+  f : float;
+  v : Wire.Private.UInt63.t;
+  w : Wire.Private.UInt63.t;
+  o : Wire.UInt64.t option;
+  d : Wire.Private.UInt63.t;
+  g : float;
+  tail : Wire.UInt8.t;
+}
+
+let num_codec =
+  let open Wire in
+  let n = Field.v "n" uint8 ~self_constraint:(fun n -> Expr.(n <= int 7)) in
+  let u = Field.v "u" uint64be ~self_constraint:(fun u -> Expr.(u >= int 2)) in
+  let i = Field.v "i" int64 ~self_constraint:(fun i -> Expr.(i <> int 7)) in
+  let f = Field.v "f" float32 ~self_constraint:(fun f -> Expr.(f <> int 0)) in
+  let g = Field.v "g" float64be in
+  Codec.v "ScanNum" ~where:(is_finite g)
+    (fun n u i f v w o d g tail -> { n; u; i; f; v; w; o; d; g; tail })
+    Codec.
+      [
+        (n $ fun r -> r.n);
+        (u $ fun r -> r.u);
+        (i $ fun r -> r.i);
+        (f $ fun r -> r.f);
+        (Field.v "v" (uint ~endian:Little 3) $ fun r -> r.v);
+        (Field.v "w" (uint 5) $ fun r -> r.w);
+        ( Field.optional "o" ~present:Expr.(Field.ref i = int 9) uint64
+        $ fun r -> r.o );
+        (Field.v "d" (uint_var (Field.ref n)) $ fun r -> r.d);
+        (g $ fun r -> r.g);
+        (Field.v "tail" uint8 $ fun r -> r.tail);
+      ]
+
+(* A fold holds a field of 64 bits, and a float's bits, as an [int64], which
+   the references state as [Int64.to_int] keeps it. *)
+let num_values r =
+  let open Wire in
+  let u64 x = Int64.to_int (UInt64.to_int64 x) in
+  [
+    ("n", UInt8.to_int r.n);
+    ("u", u64 r.u);
+    ("i", Int64.to_int r.i);
+    ("f", Int32.to_int (Int32.bits_of_float r.f) land 0xFFFF_FFFF);
+    ("v", Wire.Private.UInt63.to_int r.v);
+    ("w", Wire.Private.UInt63.to_int r.w);
+    ("o_present", Bool.to_int (Option.is_some r.o));
+    ("o", Option.fold ~none:0 ~some:u64 r.o);
+    ("g", Int64.to_int (Int64.bits_of_float r.g));
+    ("tail", UInt8.to_int r.tail);
+  ]
+
+(* The frame of {!num_codec} whose integer [d] takes [n] bytes, with [i] in its
+   second 64-bit field and [bits] the bits of its last float; [raw] fills the
+   others. *)
+let num_frame ~raw ~n ~i ~bits =
+  let byte k =
+    if Bytes.length raw = 0 then 0x5a
+    else Bytes.get_uint8 raw (k mod Bytes.length raw)
+  in
+  let o = if Int64.equal i 9L then 8 else 0 in
+  let len = 1 + 8 + 8 + 4 + 3 + 5 + o + n + 8 + 1 in
+  let b = Bytes.init len (fun k -> Char.chr (byte k)) in
+  Bytes.set_uint8 b 0 n;
+  Bytes.set_int64_le b 9 i;
+  Bytes.set_int64_be b (len - 9) bits;
+  b
+
+(* [f] and [f] with a byte of each checked field changed. *)
+let num_variants f =
+  let changed at x =
+    let g = Bytes.copy f in
+    if at < Bytes.length g then Bytes.set_uint8 g at x;
+    g
+  in
+  let zeroed at n =
+    let g = Bytes.copy f in
+    if at + n <= Bytes.length g then Bytes.fill g at n '\000';
+    g
+  in
+  [
+    f;
+    changed 0 8;
+    zeroed 1 8;
+    changed 1 0x80;
+    zeroed 9 8;
+    changed 9 7;
+    zeroed 17 4;
+    changed (Bytes.length f - 9) 0x7f;
+    changed (Bytes.length f - 8) 0xf0;
+  ]
+
+let num_frames raw =
+  List.concat_map
+    (fun (n, i, bits) -> num_variants (num_frame ~raw ~n ~i ~bits))
+    [
+      (0, 0L, 0L);
+      (1, 9L, 0x3ff0_0000_0000_0000L);
+      (3, 7L, 0x7ff0_0000_0000_0000L);
+      (7, 9L, 0xfff8_0000_0000_0001L);
+      (7, -1L, 0x8000_0000_0000_0000L);
+      (5, Int64.min_int, 0x7fef_ffff_ffff_ffffL);
+    ]
+
+(* Each frame cut at every length, and with a byte after it. *)
+let num_corpus () =
+  let cuts f =
+    Bytes.cat f (Bytes.make 1 '\000')
+    :: List.init (Bytes.length f + 1) (fun n -> Bytes.sub f 0 n)
+  in
+  List.concat_map cuts
+    (num_frames (Bytes.of_string "\x01\xfe\x80\x7f\x00\xff\x10\x33\x99"))
+
+let num_scan =
+  Scan
+    {
+      label = "scan_num";
+      codec = num_codec;
+      project = num_values;
+      inputs = (fun raw -> raw :: num_frames raw);
+      corpus = num_corpus;
+    }
+
 (* The structured cases whose expressions the Hardcaml decoder does not
    write. *)
-let software_only = [ "scan_arith" ]
+let software_only = [ "scan_arith"; "scan_num" ]
 
 let scan_cases =
   (refined_size_scan :: bit_guard_scans)
@@ -1287,6 +1418,7 @@ let scan_cases =
           corpus = capture_corpus;
         };
       arith_scan;
+      num_scan;
     ]
 
 let hardware_cases =

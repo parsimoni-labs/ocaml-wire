@@ -24,9 +24,11 @@ let accessors c =
   List.map
     (function
       | Wire_ocaml.Views.Int { name; _ }
+      | Num { name; _ }
       | Bool { name; _ }
       | Record { name; _ }
-      | Bytes { name; _ } ->
+      | Bytes { name; _ }
+      | Uint { name } ->
           name)
     (Wire_ocaml.Views.v c).members
 
@@ -128,9 +130,7 @@ let pp_case ppf (label, c, (src, intf)) =
 
 (* The value of [l], bound to [x], as the outputs it gives. *)
 let leaf_outputs (l : Fold_paths.leaf) x =
-  let conv =
-    match l.carrier with Some m -> m ^ ".to_int" | None -> "Fun.id"
-  in
+  let conv = l.conv in
   let some v = Fmt.str "(%S, %s %s)" l.output conv v
   and zero = Fmt.str "(%S, 0)" l.output in
   let present n = Option.map (fun p -> Fmt.str "(%S, %d)" p n) l.own in
@@ -188,9 +188,11 @@ let rec view_zeros ~fill (view : Wire_ocaml.Views.t) =
     (String.concat "; "
        (List.map
           (function
-            | Wire_ocaml.Views.Int { output; _ } | Bool { output; _ } ->
+            | Wire_ocaml.Views.Int { output; _ }
+            | Num { output; _ }
+            | Bool { output; _ } ->
                 Fmt.str "[ (%S, %s) ]" output fill
-            | Bytes _ -> "[]"
+            | Bytes _ | Uint _ -> "[]"
             | Record { presence; view; _ } ->
                 (match presence with
                   | Some p -> Fmt.str "[ (%S, %s) ]" p fill ^ " @ "
@@ -211,7 +213,9 @@ and view_member ~m ~path = function
       Fmt.str "[ (%S, %s (%s.%s v)) ]" output
         (match carrier with Some m -> m ^ ".to_int" | None -> "Fun.id")
         path name
-  | Bytes _ -> "[]"
+  | Num { name; output; bits } ->
+      Fmt.str "[ (%S, Int64.to_int (%s (%s.%s v))) ]" output bits path name
+  | Bytes _ | Uint _ -> "[]"
   | Bool { name; output } ->
       Fmt.str "[ (%S, Bool.to_int (%s.%s v)) ]" output path name
   | Record { name; presence; view } ->

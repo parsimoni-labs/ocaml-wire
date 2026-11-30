@@ -43,8 +43,17 @@ let[@inline never] field_constraint ~at ~field value =
     (Error.Constraint_failed
        { which = Field; value = Some (Int64.of_int value) })
 
+let[@inline never] field_constraint64 ~at ~field value =
+  raise_at ~at ~field:[ field ]
+    (Error.Constraint_failed { which = Field; value = Some value })
+
 let[@inline never] invalid_enum ~at ~field ~value ~valid =
   raise_at ~at ~field (Error.Invalid_enum { value; valid })
+
+let[@inline never] invalid_enum64 ~at ~field ~value ~valid =
+  match Int64.unsigned_to_int value with
+  | Some value -> invalid_enum ~at ~field ~value ~valid
+  | None -> raise_at ~at ~field (Error.Value_out_of_range { value })
 
 let[@inline never] invalid_tag ~at ~field tag =
   raise_at ~at ~field:[ field ] (Error.Invalid_tag tag)
@@ -123,3 +132,8 @@ let check_length ~expected s =
 
 let check_enum ~name ~valid v =
   if not (List.exists (Int.equal v) valid) then enum_encode ~name ~valid v
+
+let check_enum64 ~name ~valid v =
+  match Int64.unsigned_to_int v with
+  | Some v -> check_enum ~name ~valid v
+  | None -> raise_at ~at:0 ~field:[] (Error.Value_out_of_range { value = v })

@@ -382,6 +382,26 @@ that no constraint, enum, size, presence or where clause reads also has
 check reads the field, so the record still passes its check, which is the
 one-store case of `Codec.View.set`. Any other field is written by `encode`.
 
+A field of 64 bits, an integer or a float, is held as the word its load
+gives, an `int64` (`int64_u` on OxCaml), in every walk: the check's too, which
+holds its other values as `int`, since no `int` holds its values. A
+constraint, a condition or a where clause that reads one is computed on 64
+bits, as unsigned integers, as the codec computes it
+(`Expr_compiler.wide_of`): 3D proves it within 64 bits and types a size as a
+32-bit integer, so a size reads one only under a cast 3D proves, and the
+integer is then narrowed with no test. Its accessor answers the codec's
+carrier, `Wire_runtime.UInt64.t`, `int64` or `float`, which is boxed where it
+is returned: such an accessor is not `[@zero_alloc]`, and allocates nothing
+where flambda2 inlines it into code that reads the word. A 32-bit float is
+held as its bits, an `int`. A `uint` of 1 to 7 bytes is an `int` too, read by
+the loads of 4, 2 and 1 bytes that make it, and typed
+`Wire_runtime.UInt63.t`, which is `Optint.Int63.t`. A `uint_var` whose size
+the record gives is a span, read by `Wire_runtime.UInt63.be` or `le`, the loop
+the codec reads it with, so it answers what the codec answers for any size. A
+fold holds each of them as an `int64`, a float as its bits, and hands `f` the
+accessor's type. In Rust they are `u64`, `i64`, `f32` and `f64`, held in the
+walks as the `i64` of their bits.
+
 A codec the walk covers whose record is not one of named scalars at
 constant offsets has its values written beside the views (`Value_module`):
 each record its module holds has a record type and a printer, `of_view`,
