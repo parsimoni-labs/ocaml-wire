@@ -75,3 +75,8 @@ val word_encode :
     once, then calls [finish] on it unless [check] is [No_checks]. A bitfield
     value that does not fit its field hands [v] to [slow] before any byte is
     written. *)
+
+val span : 'a Types.typ -> (bytes -> int -> 'a -> unit) option
+(** [span t] writes a value of [t] as its bytes, for a span: a byte array, the
+    rest of the input or a slice, under any maps; [None] for any other type. The
+    width of the value is the caller's to test. *)

@@ -318,3 +318,19 @@ let word_encode name n words ~slow ~check ~finish =
             store_word n buf off w;
             finish buf off
           end
+
+(* A span put down as it is: its width was tested before. *)
+let rec span : type a. a Types.typ -> (bytes -> int -> a -> unit) option =
+  let string buf at v = Bytes.blit_string v 0 buf at (String.length v) in
+  function
+  | Byte_array _ -> Some string
+  | All_bytes -> Some string
+  | All_zeros -> Some string
+  | Byte_slice _ ->
+      let module Slice = Bytesrw.Bytes.Slice in
+      Some
+        (fun buf at v ->
+          Bytes.blit (Slice.bytes v) (Slice.first v) buf at (Slice.length v))
+  | Map { inner; encode; _ } ->
+      Option.map (fun b buf at v -> b buf at (encode v)) (span inner)
+  | _ -> None

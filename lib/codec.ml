@@ -870,6 +870,17 @@ let def_field : type a r. (a, r) def -> (a, r) field option = function
 
 let new_layer shape = { shape; lslot = Atomic.make None }
 
+let rec layer_path : type s r. (s, r) layer -> string list =
+ fun l ->
+  match l.shape with
+  | Layer f -> [ f.name ]
+  | Opt_layer f -> [ f.name ]
+  | Under (l, l') -> layer_path l @ layer_path l'
+
+let rec def_path : type a r. (a, r) def -> string list = function
+  | Def (f, _) -> [ f.name ]
+  | Path (l, d, _) -> layer_path l @ def_path d
+
 (* The codec a field of type [t] holds, when it holds one as a layer does. *)
 let rec held : type s. s typ -> s t option = function
   | Codec { codec_ref = Codec_ref c; _ } -> Some c
@@ -984,14 +995,12 @@ module View = struct
   (* The error [validate] answers for the record at [off] in the bytes of its
      window that [buf] holds, placed in [buf]. A window that does not start
      in [buf] is the end of input where the record starts. *)
+  let eof (t : _ codec) ~at ~got : Error.t =
+    { at; field = []; kind = Unexpected_eof { expected = min_size t; got } }
+
   let error env (t : _ codec) buf off len : Error.t =
     let length = Bytes.length buf in
-    if off < 0 || off > length then
-      {
-        at = off;
-        field = [];
-        kind = Unexpected_eof { expected = min_size t; got = 0 };
-      }
+    if off < 0 || off > length then eof t ~at:off ~got:0
     else
       let len = min (length - off) (max 0 len) in
       let result =
@@ -1018,19 +1027,8 @@ module View = struct
       | None -> length
       | Some len -> if len < 0 || len > length - off then -1 else off + len
     in
-    if off < 0 || off > length || stop < 0 then
-      Error
-        ({
-           at = off;
-           field = [];
-           kind =
-             Unexpected_eof
-               {
-                 expected = min_size t;
-                 got = (if off < 0 || off > length then 0 else length - off);
-               };
-         }
-          : Error.t)
+    if off < 0 || off > length then Error (eof t ~at:off ~got:0)
+    else if stop < 0 then Error (eof t ~at:off ~got:(length - off))
     else if accepts env t buf off stop then
       let ext =
         match (env, len) with None, None -> Whole | _ -> Ext { env; stop }
@@ -1270,22 +1268,13 @@ module View = struct
   (* The length a span of constant size requires of its value, which its type
      states whatever the bytes. *)
   let rec length_check : type a. string -> a typ -> (a -> unit) option =
-   fun name -> function
-    | Byte_array { size = Int n } ->
-        Some
-          (fun v ->
-            let got = String.length v in
-            if got <> n then wrong_length name ~expected:n ~got)
+   fun name typ ->
+    let exactly n got = if got <> n then wrong_length name ~expected:n ~got in
+    match typ with
+    | Byte_array { size = Int n } -> Some (fun v -> exactly n (String.length v))
     | Byte_array_where { size = Int n; _ } ->
-        Some
-          (fun v ->
-            let got = String.length v in
-            if got <> n then wrong_length name ~expected:n ~got)
-    | Byte_slice { size = Int n } ->
-        Some
-          (fun v ->
-            let got = Slice.length v in
-            if got <> n then wrong_length name ~expected:n ~got)
+        Some (fun v -> exactly n (String.length v))
+    | Byte_slice { size = Int n } -> Some (fun v -> exactly n (Slice.length v))
     | Map { inner; encode; _ } ->
         Option.map (fun c v -> c (encode v)) (length_check name inner)
     | _ -> None
@@ -1334,28 +1323,11 @@ module View = struct
     | Map { inner; encode; _ } -> value_width ~field rt inner (encode v)
     | _ -> Types.size_of_typ_value ~field rt typ v
 
-  (* The bytes of a span, put down as they are: its width, the record's, was
-     tested before. *)
-  let rec blit : type a. a typ -> (bytes -> int -> a -> unit) option = function
-    | Byte_array _ ->
-        Some (fun buf at v -> Bytes.blit_string v 0 buf at (String.length v))
-    | All_bytes ->
-        Some (fun buf at v -> Bytes.blit_string v 0 buf at (String.length v))
-    | All_zeros ->
-        Some (fun buf at v -> Bytes.blit_string v 0 buf at (String.length v))
-    | Byte_slice _ ->
-        Some
-          (fun buf at v ->
-            Bytes.blit (Slice.bytes v) (Slice.first v) buf at (Slice.length v))
-    | Map { inner; encode; _ } ->
-        Option.map (fun b buf at v -> b buf at (encode v)) (blit inner)
-    | _ -> None
-
   (* The write of a value whose width is the field's in the record: an
      optional field is present there exactly when the value is [Some]. *)
   let rec putter : type a. a typ -> runtime -> bytes -> int -> a -> unit =
    fun typ ->
-    match (blit typ, typ) with
+    match (Codec_puts.span typ, typ) with
     | Some blit, _ -> fun _ buf at x -> blit buf at x
     | None, Optional { inner; _ } -> (
         let put = putter (write_as inner) in
@@ -1376,9 +1348,6 @@ module View = struct
     | None, _ ->
         let encode = build_field_encoder_ctx typ in
         fun rt buf at x -> ignore (encode rt buf at x : int)
-
-  let size_mismatch ~at name ~expected ~got : (unit, Error.t) result =
-    Error { at; field = [ name ]; kind = Unexpected_eof { expected; got } }
 
   (* The write of a field that a check reads, or that lies where the record's
      bytes place it: the value is put down in the bytes the field takes, the
@@ -1457,7 +1426,13 @@ module View = struct
       with
       | exception exn when Types.is_parse_error exn ->
           Error (Types.parse_error_of exn)
-      | at, (w, got) when w <> got -> size_mismatch ~at f.name ~expected:w ~got
+      | at, (w, got) when w <> got ->
+          Error
+            {
+              at;
+              field = [ f.name ];
+              kind = Unexpected_eof { expected = w; got };
+            }
       | _, (0, _) -> Ok ()
       | at, (w, _) ->
           if at < 0 || at > Bytes.length buf - w then out_of_buffer f.name;
@@ -1491,9 +1466,8 @@ module View = struct
           Ok ()
     | None -> checked codec f access
 
-  (* The writer is made by the first write, so a read never fails on a field
-     that has none. Domains that make it at the same time store equal
-     writers. *)
+  (* Made by the first write, so a read never fails on a field with no writer;
+     domains that make it at once store equal writers. *)
   let writer codec f access =
     let cell = Atomic.make None in
     fun env stop buf r x ->
@@ -1948,245 +1922,6 @@ let named_field (type a r) (c : r t) name (typ : a Types.typ) :
         }
   | None -> None
 
-module Gen_core = struct
-  let to_struct = to_struct
-
-  (* An [int] as a type the proof says is [int]. *)
-  let[@inline] cast : type a. (a, int) Type.eq -> int -> a =
-   fun Type.Equal v -> v
-
-  let uint8 x = cast UInt8.int_eq x
-  let uint16 x = cast UInt16.int_eq x
-  let int8 x = cast SInt8.int_eq x
-  let int16 x = cast SInt16.int_eq x
-
-  (* A description of a codec that changes whenever anything the generated
-     code relies on changes: each integer's width, sign and byte order, each
-     bitfield's width, base word and bit order, each enum's cases, each
-     refinement and size, every expression spelled out to its last operator
-     and reference. A [map]'s functions cannot be compared; the generated code
-     checks each map it names by identity when it loads. [version] names the
-     format and what the generator assumes beyond it, such as how bitfields
-     pack and in which order checks run: bump it when either changes, so code
-     generated by an older Wire refuses to load. *)
-  let version = "wire-ocaml-1"
-  let endian = function Types.Little -> "le" | Types.Big -> "be"
-
-  let base = function
-    | Types.U8 -> "8"
-    | Types.U16 e -> "16" ^ endian e
-    | Types.U32 e -> "32" ^ endian e
-
-  let order = function Types.Msb_first -> "msb" | Types.Lsb_first -> "lsb"
-
-  let cast = function
-    | `U8 -> "u8"
-    | `U16 -> "u16"
-    | `U32 -> "u32"
-    | `U64 -> "u64"
-
-  let quoted = Fmt.(option ~none:(any "-") (fmt "%S"))
-
-  let rec describe_expr : type a. a Types.expr Fmt.t =
-   fun ppf e ->
-    let op1 tag a = Fmt.pf ppf "%s(%a)" tag describe_expr a in
-    let op2 : type x y. string -> x Types.expr -> y Types.expr -> unit =
-     fun tag a b -> Fmt.pf ppf "%s(%a,%a)" tag describe_expr a describe_expr b
-    in
-    match e with
-    | Types.Int n -> Fmt.pf ppf "%d" n
-    | Types.Int64 n -> Fmt.pf ppf "%LdL" n
-    | Types.Bool b -> Fmt.bool ppf b
-    | Types.Ref (Types.I, n) -> Fmt.pf ppf "ref(%S)" n
-    | Types.Ref (Types.I64, n) -> Fmt.pf ppf "ref64(%S)" n
-    | Types.Param_ref p -> Fmt.pf ppf "param(%S)" p.name
-    | Types.Sizeof t -> Fmt.pf ppf "sizeof(%a)" describe t
-    | Types.Sizeof_this -> Fmt.string ppf "sizeof_this"
-    | Types.Field_pos -> Fmt.string ppf "field_pos"
-    | Types.Add (a, b) -> op2 "add" a b
-    | Types.Sub (a, b) -> op2 "sub" a b
-    | Types.Mul (a, b) -> op2 "mul" a b
-    | Types.Div (a, b) -> op2 "div" a b
-    | Types.Mod (a, b) -> op2 "mod" a b
-    | Types.Land (a, b) -> op2 "land" a b
-    | Types.Lor (a, b) -> op2 "lor" a b
-    | Types.Lxor (a, b) -> op2 "lxor" a b
-    | Types.Lnot a -> op1 "lnot" a
-    | Types.Lsl (a, b) -> op2 "lsl" a b
-    | Types.Lsr (a, b) -> op2 "lsr" a b
-    | Types.Land64 (a, b) -> op2 "land64" a b
-    | Types.Lsr64 (a, b) -> op2 "lsr64" a b
-    | Types.Eq (a, b) -> op2 "eq" a b
-    | Types.Ne (a, b) -> op2 "ne" a b
-    | Types.Lt (a, b) -> op2 "lt" a b
-    | Types.Le (a, b) -> op2 "le" a b
-    | Types.Gt (a, b) -> op2 "gt" a b
-    | Types.Ge (a, b) -> op2 "ge" a b
-    | Types.And (a, b) -> op2 "and" a b
-    | Types.Or (a, b) -> op2 "or" a b
-    | Types.Not a -> op1 "not" a
-    | Types.Cast (c, a) -> op1 ("cast_" ^ cast c) a
-    | Types.If_then_else (c, a, b) ->
-        Fmt.pf ppf "if(%a,%a,%a)" describe_expr c describe_expr a describe_expr
-          b
-
-  (* The types the generator specialises, spelled out; any other is refused
-     before its code is written, so its tag alone is enough. *)
-  and describe : type a. a Types.typ Fmt.t =
-   fun ppf t ->
-    let expr = describe_expr in
-    match t with
-    | Types.Uint8 -> Fmt.string ppf "u8"
-    | Types.Int8 -> Fmt.string ppf "i8"
-    | Types.Uint16 e -> Fmt.pf ppf "u16%s" (endian e)
-    | Types.Int16 e -> Fmt.pf ppf "i16%s" (endian e)
-    | Types.Uint32 e -> Fmt.pf ppf "u32%s" (endian e)
-    | Types.Int32 e -> Fmt.pf ppf "i32%s" (endian e)
-    | Types.Uint64 e -> Fmt.pf ppf "u64%s" (endian e)
-    | Types.Int64 e -> Fmt.pf ppf "i64%s" (endian e)
-    | Types.Float32 e -> Fmt.pf ppf "f32%s" (endian e)
-    | Types.Float64 e -> Fmt.pf ppf "f64%s" (endian e)
-    | Types.Uint_var { size; endian = e } ->
-        Fmt.pf ppf "uvar%s(%a)" (endian e) expr size
-    | Types.Bits { width; base = w; bit_order } ->
-        Fmt.pf ppf "bits(%d,%s,%s)" width (base w) (order bit_order)
-    | Types.Where { cond; inner } ->
-        Fmt.pf ppf "where(%a,%a)" expr cond describe inner
-    | Types.Byte_array { size } -> Fmt.pf ppf "bytes(%a)" expr size
-    | Types.Byte_slice { size } -> Fmt.pf ppf "slice(%a)" expr size
-    | Types.Byte_array_where { size; elt_var; cond; _ } ->
-        Fmt.pf ppf "bytes_where(%a,%S,%a)" expr size elt_var expr cond
-    | Types.Enum { name; cases; base = inner; closed } ->
-        Fmt.pf ppf "enum(%S,%b,[%a],%a)" name closed
-          Fmt.(list ~sep:(any ";") (pair ~sep:(any "=") (fmt "%S") int))
-          cases describe inner
-    | Types.Map { inner; index_bound; _ } ->
-        Fmt.pf ppf "map(%a,%a)"
-          Fmt.(option ~none:(any "-") int)
-          index_bound describe inner
-    | Types.Optional { present; inner } ->
-        Fmt.pf ppf "optional(%a,%a)" expr present describe inner
-    | Types.Codec { codec_name; codec_struct; _ } ->
-        Fmt.pf ppf "codec(%S,%a)" codec_name describe_struct codec_struct
-    | _ -> Fmt.string ppf "other"
-
-  and describe_struct ppf (s : Types.struct_) =
-    Fmt.pf ppf "struct(%S,%d,%a)" s.name (List.length s.params)
-      Fmt.(option ~none:(any "-") describe_expr)
-      s.where;
-    List.iter
-      (fun (Types.Field f) ->
-        Fmt.pf ppf "[%a:%a:%a:%b]" quoted f.field_name describe f.field_typ
-          Fmt.(option ~none:(any "-") describe_expr)
-          f.constraint_ (Option.is_some f.action))
-      s.fields
-
-  let digest t =
-    Digest.to_hex
-      (Fmt.kstr Digest.string "%s:%a" version describe_struct (to_struct t))
-
-  let check t d =
-    if not (String.equal (digest t) d) then
-      Fmt.invalid_arg
-        "Wire: the generated code for %s is out of date with its codec; \
-         generate it again"
-        t.name
-
-  type 'b field_k = {
-    k : 'a. 'a Types.typ -> (bytes -> int -> ('a, Error.t) result) -> 'b;
-  }
-
-  (* The reader [Codec.get] makes for a field, found by its name. *)
-  let with_field_reader t name { k } =
-    List.find_map
-      (fun (Types.Field f) ->
-        if f.field_name <> Some name then None
-        else
-          let typ = f.field_typ in
-          Option.map (fun field -> k typ (get t field)) (named_field t name typ))
-      (to_struct t).fields
-
-  (* A map's functions, typed through its inner type: the wire value is read
-     as an [int] (or an [int32] for a 32-bit field), and [dec] decodes it as
-     the codec does, the index bound of a lookup checked and a failure placed at
-     [at]. *)
-  type ('w, 'a) map = {
-    dec : at:int -> 'w -> 'a;
-    get : at:int -> field:string -> 'w -> ('a, Error.t) result;
-    enc : 'a -> 'w;
-  }
-
-  let map_get decode ~at ~field x =
-    match decode ~at x with
-    | a -> Ok a
-    | exception exn when Types.is_parse_error exn ->
-        let e = Types.parse_error_of exn in
-        Error { e with field = field :: e.field }
-
-  type 'w view = { of_raw : int -> 'w; to_raw : 'w -> int }
-  type 'w view32 = { of_raw32 : int32 -> 'w; to_raw32 : 'w -> int32 }
-
-  let rec int_view : type w. w Types.typ -> w view option = function
-    | Types.Uint8 -> Some { of_raw = uint8; to_raw = UInt8.to_int }
-    | Types.Int8 -> Some { of_raw = int8; to_raw = SInt8.to_int }
-    | Types.Uint16 _ -> Some { of_raw = uint16; to_raw = UInt16.to_int }
-    | Types.Int16 _ -> Some { of_raw = int16; to_raw = SInt16.to_int }
-    | Types.Bits _ -> Some { of_raw = Fun.id; to_raw = Fun.id }
-    | Types.Where { inner; _ } -> int_view inner
-    | Types.Enum { base; _ } -> int_view base
-    | _ -> None
-
-  let rec int32_view : type w. w Types.typ -> w view32 option = function
-    | Types.Uint32 _ ->
-        Some { of_raw32 = UInt32.of_int32; to_raw32 = UInt32.to_int32 }
-    | Types.Int32 _ ->
-        Some { of_raw32 = SInt32.of_int32; to_raw32 = SInt32.to_int32 }
-    | Types.Where { inner; _ } -> int32_view inner
-    | Types.Enum { base; _ } -> int32_view base
-    | _ -> None
-
-  let not_a_map () = invalid_arg "Wire: not a map over an integer"
-
-  let map_int : type a. a Types.typ -> (int, a) map = function
-    | Types.Map { inner; decode; encode; index_bound; _ } -> (
-        match int_view inner with
-        | Some v ->
-            let decode = Types.map_decode ~index_bound decode in
-            let dec ~at x = decode ~at (v.of_raw x) in
-            { dec; get = map_get dec; enc = (fun a -> v.to_raw (encode a)) }
-        | None -> not_a_map ())
-    | _ -> not_a_map ()
-
-  let map_int32 : type a. a Types.typ -> (int32, a) map = function
-    | Types.Map { inner; decode; encode; index_bound; _ } -> (
-        match int32_view inner with
-        | Some v ->
-            let decode = Types.map_decode ~index_bound decode in
-            let dec ~at x = decode ~at (v.of_raw32 x) in
-            { dec; get = map_get dec; enc = (fun a -> v.to_raw32 (encode a)) }
-        | None -> not_a_map ())
-    | _ -> not_a_map ()
-
-  let map_id : type a. a Types.typ -> int option = function
-    | Types.Map { map_id; _ } -> Some map_id
-    | _ -> None
-
-  let check_map t name typ =
-    let holds =
-      List.exists
-        (fun (Types.Field f) ->
-          f.field_name = Some name
-          && Option.is_some (map_id typ)
-          && map_id f.field_typ = map_id typ)
-        (to_struct t).fields
-    in
-    if not holds then
-      Fmt.invalid_arg
-        "Wire: the generated code for %s names a map its field %s no longer \
-         has; generate it again"
-        t.name name
-end
-
 module Testing = struct
   (* Every fast path off: the compiled record of [t] with the plain entry
      points dropped, so each operation takes its general path. *)
@@ -2255,56 +1990,4 @@ module Testing = struct
     @ ([ "encode.staged.rows"; "encode.plain"; "encode.blit"; "read.scalar" ]
         : string list)
     @ if Sys.int_size >= 63 then [ "encode.word" ] else []
-end
-
-module Gen = struct
-  include Gen_core
-
-  let rec def_names : type a r. (a, r) def -> string list = function
-    | Def (f, _) -> [ f.name ]
-    | Path (l, d, _) -> layer_names l @ def_names d
-
-  and layer_names : type s r. (s, r) layer -> string list =
-   fun l ->
-    match l.shape with
-    | Layer f -> [ f.name ]
-    | Opt_layer f -> [ f.name ]
-    | Under (l, l') -> layer_names l @ layer_names l'
-
-  let paths (type k r) (c : r t) (fields : (_, k, r) Defs.t) =
-    let rec go : type f. (f, k, r) Defs.t -> string list list = function
-      | [] -> []
-      | d :: rest ->
-          ignore (View.field c d : (_, r) rfield);
-          def_names d :: go rest
-    in
-    go fields
-
-  let scan c =
-    let s = to_struct c in
-    ignore (Scan_outputs.names s : (string * bool) list);
-    fun buf off len ->
-      if off < 0 || len < 0 || len > Bytes.length buf - off then None
-      else
-        let frame = Bytes.sub buf off len in
-        match validate c frame 0 with
-        | Ok () -> Some (Scan_outputs.values (Scan_outputs.read s frame 0))
-        | Error _ -> None
-
-  let frames ~name buf off len ~stride ~init f =
-    if stride <= 0 || off < 0 || len < 0 || len > Bytes.length buf - off then
-      invalid_arg (name ^ ": invalid frame bounds or stride");
-    let rec go acc i =
-      if i = len / stride then acc
-      else go (f acc (off + (i * stride)) stride) (i + 1)
-    in
-    go init 0
-
-  let index ~name ~offs ~lens ~init f =
-    if Array.length offs <> Array.length lens then
-      invalid_arg (name ^ ": offs and lens differ in length");
-    let rec go acc i =
-      if i = Array.length offs then acc else go (f acc offs.(i) lens.(i)) (i + 1)
-    in
-    go init 0
 end
