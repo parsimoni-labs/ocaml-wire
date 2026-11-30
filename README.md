@@ -53,6 +53,7 @@ bytes in front of every packet that a spacecraft and the ground exchange. A
 ground station routes each packet by the header's 11-bit `apid` field, which
 names the application on board that the packet comes from or goes to.
 
+<!-- $MDX file=test/readme/readme.ml -->
 ```ocaml
 open Wire
 
@@ -201,51 +202,49 @@ module links `wire.runtime` and does not need `wire`.
 `Wire_ocaml.v` declares the module, named `space_packet` after the codec.
 `Wire_ocaml.fold` adds a fold over the fields that `View.fold` takes. In a
 generator executable, `Wire_ocaml.main` takes the declaration and writes the
-files named on its command line, and a dune rule runs that executable:
+files named on its command line:
 
+<!-- $MDX file=test/readme/gen.ml,part=main -->
 ```ocaml
-let gen_ocaml () =
-  Wire_ocaml.(main [ v ~folds:[ fold Codec.[ apid ] ] packet ])
+let () = Wire_ocaml.(main [ v ~folds:[ fold Codec.[ apid ] ] packet ])
 ```
+
+A dune rule runs that executable, and a library holds the module it writes:
 
 ```
 (rule
  (targets space_packet.ml space_packet.mli)
  (action (run ./gen.exe %{targets})))
+
+(library
+ (name space_packet)
+ (modules space_packet)
+ (libraries wire.runtime))
 ```
 
-`Space_packet.check` answers a view of type `Space_packet.t`, or the codec's
-error. Each field has a function named after it that reads the field from a
-view, and a field that no check reads also has a `set_<field>` that writes
-it. A generated module meets the signatures in `Wire_ocaml`, `FIXED` for a
-codec of constant size and `FOLD` for its fold. A test can pin the module
-down with `module _ : SPACE_PACKET = Space_packet`:
+`Space_packet.check buf ~off` answers a view of the record at `off`, or the
+codec's error. `Space_packet.apid v` reads the field from the view `v`, and
+`Space_packet.set_apid v x` writes it. Each field has such a function to read
+it, and each field that no check reads has one to write it.
+`Space_packet.fold` hands the fields of each record to a function as labelled
+arguments. Here is the router of the quick start over the generated
+module:
 
 ```ocaml
-module type SPACE_PACKET = sig
-  include Wire_ocaml.FIXED
-  include Wire_ocaml.FOLD with type 'acc visitor := 'acc -> apid:int -> 'acc
+let reroute buf ~off ~from ~to_ =
+  match Space_packet.check buf ~off with
+  | Ok v -> if Space_packet.apid v = from then Space_packet.set_apid v to_
+  | Error _ -> ()
 
-  val apid : t -> int
-  val set_apid : t -> int -> unit
-end
+let apids buf =
+  Space_packet.fold buf ~init:[] ~f:(fun acc ~apid -> apid :: acc)
 ```
 
-Here is the router of the quick start over the generated module, whose fold
-gives the function each field as a labelled argument. (The example takes the
-module as a functor argument because the test that type-checks this README
-has no generated module. Real code calls `Space_packet` directly.)
+The fold reads the `apid` that the quick start wrote, in two copies of `buf`:
 
 ```ocaml
-module Router (Space_packet : SPACE_PACKET) = struct
-  let reroute buf ~off ~from ~to_ =
-    match Space_packet.check buf ~off with
-    | Ok v -> if Space_packet.apid v = from then Space_packet.set_apid v to_
-    | Error _ -> ()
-
-  let apids buf =
-    Space_packet.fold buf ~init:[] ~f:(fun acc ~apid -> apid :: acc)
-end
+# apids (Bytes.cat buf buf);;
+- : (int list, Error.t * int list) result = Ok [66; 66]
 ```
 
 With ``~target:`OxCaml` ``, the default on an OxCaml compiler,
@@ -297,9 +296,9 @@ EverParse on that schema. A generator executable calls `Wire_3d.main`, whose
 command line writes the `.3d` files, the C files and the dune rules that keep
 them up to date:
 
+<!-- $MDX file=test/readme/gen_3d.ml,part=main -->
 ```ocaml
-let gen_3d () =
-  Wire_3d.main ~mode:`Ffi ~package:"space" [ Wire_3d.pack packet ]
+let () = Wire_3d.main ~mode:`Ffi ~package:"space" [ Wire_3d.pack packet ]
 ```
 
 Two C files come out. `SpacePacket.c` is the validator that EverParse

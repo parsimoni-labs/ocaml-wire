@@ -1,0 +1,32 @@
+; The code the README shows: readme.ml is its codec, the one source of the
+; block README.md includes, gen.ml and gen_3d.ml are its generators, and
+; space_packet.ml is the module Wire_ocaml generates from it, which the
+; README's "Generated code" section calls.
+
+(library
+ (name readme)
+ (modules readme)
+ (libraries wire))
+
+(executable
+ (name gen)
+ (modules gen)
+ (libraries readme wire wire.ocaml))
+
+(rule
+ (targets space_packet.ml space_packet.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+; gen_3d.exe needs everparse-3d.exe, which the default build does not have,
+; so no rule runs it: compiling it is the check of the README's block.
+
+(executable
+ (name gen_3d)
+ (modules gen_3d)
+ (libraries readme wire.3d))
+
+(library
+ (name space_packet)
+ (modules space_packet)
+ (libraries wire.runtime))
