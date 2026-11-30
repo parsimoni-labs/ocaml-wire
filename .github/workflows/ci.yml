@@ -598,7 +598,7 @@ jobs:
             "$HOME/.local"
           echo "$HOME/.local/everparse/bin" >> "$GITHUB_PATH"
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/wire-fstar
           key: fstar-${{ hashFiles('.github/ci-dependencies.env', 'proofs/fstar-gen/**', 'proofs/fstar/Plan.Word.fst', 'scripts/fstar-gen/**', 'bench/rust/headers.ml', 'lib/**', 'examples/**') }}
