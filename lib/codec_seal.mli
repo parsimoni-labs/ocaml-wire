@@ -39,14 +39,16 @@ val add_field : ('a -> 'f, 'r) record -> ('a, 'r) field -> ('f, 'r) record
 
 val compile_where_clause :
   ?used:(int, unit) Hashtbl.t ->
+  sizeof_this:int ref ->
   slot_typs:(int, Types.packed_typ) Hashtbl.t ->
   (string, int) Hashtbl.t ->
   (string option * 'a) list ->
   bool Types.expr option ->
   (slots -> bool) option
-(** [compile_where_clause ?used ~slot_typs param_slots field_readers where]
-    compiles a record's [where] clause onto the scratch, noting in [used] the
-    slots it reads. *)
+(** [compile_where_clause ?used ~sizeof_this ~slot_typs param_slots
+     field_readers where] compiles a record's [where] clause onto the scratch,
+    noting in [used] the slots it reads, with [sizeof_this] the record's
+    [fixed_prefix]. *)
 
 val build_validators :
   ?used:(int, 'a) Hashtbl.t ->

@@ -184,7 +184,7 @@ type field_reader =
     has no name: it keeps its place, and no reference reaches it. *)
 
 val compile_expr :
-  ?sizeof_this:(runtime -> Input_end.t -> bytes -> int -> int) ->
+  sizeof_this:int ref ->
   field_reader list ->
   int Types.expr ->
   runtime ->
@@ -192,8 +192,10 @@ val compile_expr :
   bytes ->
   int ->
   int
-(** [compile_expr env e runtime input_end buf base] evaluates [e] for the record
-    at [base], resolving field references through [env]. *)
+(** [compile_expr ~sizeof_this env e runtime input_end buf base] evaluates [e]
+    for the record at [base], resolving field references through [env] and
+    [Sizeof_this] to the value [sizeof_this] holds when [e] runs: the record's
+    fixed prefix, which 3D's [sizeof (this)] is. *)
 
 type typed_reader =
   string
@@ -214,7 +216,7 @@ val extend_typed :
     and any earlier field [name] hidden. *)
 
 val compile_bool_expr :
-  ?sizeof_this:(runtime -> Input_end.t -> bytes -> int -> int) ->
+  sizeof_this:int ref ->
   ?wide:typed_reader list ->
   field_reader list ->
   bool Types.expr ->
@@ -240,13 +242,15 @@ type compile_ctx = {
 (** What compiling an expression onto the scratch resolves names against. *)
 
 val mk_ctx :
-  ?sizeof_this:int ref ->
+  sizeof_this:int ref ->
   ?field_pos:int ->
   param_slots:(string, int) Hashtbl.t ->
   slot_typs:(int, Types.packed_typ) Hashtbl.t ->
   idx ->
   compile_ctx
-(** [mk_ctx ~param_slots ~slot_typs idx] is a compile context. *)
+(** [mk_ctx ~sizeof_this ~param_slots ~slot_typs idx] is a compile context whose
+    [Sizeof_this] is the value [sizeof_this] holds, the record's fixed prefix.
+*)
 
 val params_wide : Param.packed list -> bool array
 (** [params_wide handles] is, for each parameter, whether a native int cannot
@@ -512,6 +516,7 @@ type 'r compiled = {
   size_of_value : Types.eval_ctx -> 'r -> int;
   field_access : (string * (int * field_access)) list;
   field_readers : field_reader list;
+  fixed_prefix : int ref;
   field_actions : (string * compiled_action) list;
   decode : runtime -> Input_end.t -> bytes -> int -> 'r;
   read : runtime -> Input_end.t -> bytes -> int -> 'r;

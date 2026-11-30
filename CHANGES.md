@@ -230,6 +230,12 @@
 
 ### Fixed
 
+- `sizeof_this` in a `Codec.v ~where` clause, the `~present` of
+  `Field.optional` and `Field.optional_or`, and a casetype's tag is the
+  record's fixed prefix, 3D's `sizeof (this)`, where the codec read 0, so
+  `decode`, `validate` and `View.check` give the EverParse validator's verdict
+  on such a record (@samoht)
+
 - `Wire.Ascii.of_codec` draws a `bit` or `variants` bitfield as wide as its
   bits, where it drew the bytes of its base word (#615, @samoht)
 

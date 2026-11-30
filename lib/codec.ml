@@ -211,6 +211,7 @@ let opaque_compiled ~name ~min_size ~check ~read ~extent ~write ~size_of_value =
     size_of_value = (fun _ v -> size_of_value v);
     field_access = [];
     field_readers = [];
+    fixed_prefix = Stdlib.ref 0 (* no field, so no expression reads it *);
     field_actions = [];
     decode = checked;
     read = (fun _ input_end buf off -> read input_end buf off);
@@ -1239,7 +1240,10 @@ module View = struct
     | _ -> if has_input_params codec then parametric_layer codec.name f.name);
     {
       place;
-      present = Option.map (compile_bool_expr c.field_readers) present;
+      present =
+        Option.map
+          (compile_bool_expr ~sizeof_this:c.fixed_prefix c.field_readers)
+          present;
       sub_frame = frame_of (compiled held);
     }
 

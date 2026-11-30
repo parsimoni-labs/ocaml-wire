@@ -721,10 +721,8 @@ type field_reader =
 
 (* Closure access layer: reads leaves out of the buffer, resolving parameters
    through the operation's immutable evaluation context. *)
-let bytes_leaves
-    ?(sizeof_this : runtime -> Input_end.t -> bytes -> int -> int =
-      fun _ _ _ _ -> 0) ?(wide = []) (env : field_reader list) :
-    (runtime, Input_end.t, bytes, int) Expr_compiler.leaves =
+let bytes_leaves ~(sizeof_this : int ref) ?(wide = []) (env : field_reader list)
+    : (runtime, Input_end.t, bytes, int) Expr_compiler.leaves =
   let find name = List.find_opt (fun (n, _, _) -> String.equal n name) wide in
   let full name = Option.bind (find name) (fun (_, _, full) -> full) in
   {
@@ -754,7 +752,7 @@ let bytes_leaves
         match field_wire_size t with
         | Some n -> fun _ _ _ _ -> n
         | None -> invalid_arg "Codec: sizeof on variable-size type");
-    sizeof_this;
+    sizeof_this = (fun _ _ _ _ -> !sizeof_this);
     field_pos =
       (fun _ _ _ _ ->
         invalid_arg "Codec: [field_pos] only valid inside an action");
@@ -768,13 +766,13 @@ let eval_buffer_expr f runtime input_end buf base =
         raise_parse_error { e with at = base }
     | _ -> raise exn)
 
-let compile_expr ?sizeof_this env e =
-  let f = Expr_compiler.compile_int (bytes_leaves ?sizeof_this env) e in
+let compile_expr ~sizeof_this env e =
+  let f = Expr_compiler.compile_int (bytes_leaves ~sizeof_this env) e in
   fun runtime input_end buf base ->
     eval_buffer_expr f runtime input_end buf base
 
-let compile_bool_expr ?sizeof_this ?wide env e =
-  let f = Expr_compiler.compile_bool (bytes_leaves ?sizeof_this ?wide env) e in
+let compile_bool_expr ~sizeof_this ?wide env e =
+  let f = Expr_compiler.compile_bool (bytes_leaves ~sizeof_this ?wide env) e in
   fun runtime input_end buf base ->
     eval_buffer_expr f runtime input_end buf base
 
@@ -796,8 +794,7 @@ type compile_ctx = {
       (* Per-codec map from the slot of a [wide_kind] field to its kind. *)
 }
 
-let mk_ctx ?(sizeof_this = Stdlib.ref 0) ?(field_pos = 0) ~param_slots
-    ~slot_typs idx =
+let mk_ctx ~sizeof_this ?(field_pos = 0) ~param_slots ~slot_typs idx =
   { idx; sizeof_this; field_pos; param_slots; slot_typs }
 
 let slot_typ cc name =
@@ -1253,6 +1250,9 @@ type 'r compiled = {
   size_of_value : Types.eval_ctx -> 'r -> int;
   field_access : (string * (int * field_access)) list;
   field_readers : field_reader list;
+  fixed_prefix : int ref;
+      (* 3D's [sizeof (this)]: what [Sizeof_this] is in a presence condition
+         over [field_readers]. *)
   field_actions : (string * compiled_action) list;
   decode : runtime -> Input_end.t -> bytes -> int -> 'r;
   read : runtime -> Input_end.t -> bytes -> int -> 'r;

@@ -878,13 +878,13 @@ let lookup_reader_idx rev_readers name =
   in
   find 0 rev_readers
 
-let compile_where_clause ?(used = Hashtbl.create 0) ~slot_typs param_slots
-    field_readers where =
+let compile_where_clause ?(used = Hashtbl.create 0) ~sizeof_this ~slot_typs
+    param_slots field_readers where =
   match where with
   | None -> None
   | Some cond ->
       let idx = used_idx used (lookup_reader_idx (List.rev field_readers)) in
-      let cc = mk_ctx ~param_slots ~slot_typs idx in
+      let cc = mk_ctx ~sizeof_this ~param_slots ~slot_typs idx in
       Some (compile_bool_arr cc cond)
 
 (* A field whose size the data decides: its own bounds check refuses a size
@@ -1885,8 +1885,8 @@ let record_checks : type r.
     (slots -> bool) option * bool * Codec_fault.faults =
  fun ~struct_fields ~param_handles ~n_total ~param_base (Record r) ->
   let compiled_where =
-    compile_where_clause ~used:r.used_slots ~slot_typs:r.slot_typs r.param_slots
-      r.field_readers r.where
+    compile_where_clause ~used:r.used_slots ~sizeof_this:r.fixed_prefix
+      ~slot_typs:r.slot_typs r.param_slots r.field_readers r.where
   in
   let has_checks = has_validation_checks compiled_where struct_fields in
   let faults =
@@ -1947,6 +1947,7 @@ let seal : type r.
     size_of_value;
     field_access = List.rev r.field_access_rev;
     field_readers = List.rev r.field_readers;
+    fixed_prefix = r.fixed_prefix;
     field_actions = List.rev r.field_actions_rev;
     decode;
     read;

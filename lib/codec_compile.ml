@@ -83,8 +83,19 @@ let next_off_rel : next_off -> runtime -> Input_end.t -> bytes -> int -> int =
 
 let off_fn_of (ctx : layout_ctx) = next_off_rel ctx.next_off
 
-(* Byte offset used as [sizeof_this] when compiling constraints/actions: a
-   real static offset when known, the [-1] sentinel otherwise. *)
+(* An expression of the record that [ctx] lays out, its [sizeof_this] the
+   record's fixed prefix: one constant for the whole description, as 3D's
+   [sizeof (this)] is, read once the last field is in. *)
+let compile_ctx_expr (ctx : layout_ctx) e =
+  compile_expr ~sizeof_this:ctx.fixed_prefix ctx.field_readers e
+
+(* A presence condition, as {!compile_ctx_expr} an expression. *)
+let compile_presence (ctx : layout_ctx) e =
+  compile_bool_expr ~sizeof_this:ctx.fixed_prefix ~wide:ctx.typed_readers
+    ctx.field_readers e
+
+(* Byte offset a field's check step runs at: a real static offset when known,
+   the [-1] sentinel otherwise. *)
 let validator_off_of (ctx : layout_ctx) : int =
   match ctx.next_off with Static n -> n | Dynamic _ -> -1
 
@@ -731,13 +742,7 @@ let compile_repeat : type elt seq r.
      when a [Repeat] sits after a variable-size field, the running offset is
      [Dynamic] and is resolved at runtime rather than from a static offset. *)
   let off_fn, (field_access : field_access), validator_off =
-    let sizeof_this : runtime -> Input_end.t -> bytes -> int -> int =
-      (* One constant for the whole description, as 3D's [sizeof(this)] is,
-         resolved once the last field is in. *)
-      let cell = ctx.fixed_prefix in
-      fun _runtime _input_end _buf _base -> !cell
-    in
-    let size_fn = compile_expr ~sizeof_this ctx.field_readers size_expr in
+    let size_fn = compile_ctx_expr ctx size_expr in
     match ctx.next_off with
     | Static n ->
         ( (fun _runtime _input_end _buf _base -> n),
@@ -1123,11 +1128,7 @@ let compile_var_size_fn : type a.
         | Zeroterm_at_most { size } -> size
         | _ -> invalid_arg "add_field: unsupported variable-size field type"
       in
-      let sizeof_this : runtime -> Input_end.t -> bytes -> int -> int =
-        let cell = ctx.fixed_prefix in
-        fun _runtime _input_end _buf _base -> !cell
-      in
-      compile_expr ~sizeof_this ctx.field_readers size_expr
+      compile_ctx_expr ctx size_expr
 
 (* Prepend [name] to the field path of a parse error escaping [f], so a failure
    deep in a nested decode accumulates its root-to-leaf path as the exception
@@ -1352,7 +1353,7 @@ let compile_union : type a k r.
     (a, r) compiled_field =
  fun ctx fld tag on branches ->
   let off_fn = off_fn_of ctx in
-  let tag_fn = compile_expr ctx.field_readers on in
+  let tag_fn = compile_ctx_expr ctx on in
   let cases, select = union_dispatch tag branches in
   let off_abs runtime input_end buf base =
     base + off_fn runtime input_end buf base
@@ -1673,9 +1674,7 @@ and compile_optional : type a r.
         ~raw_writer:(fun _v _runtime _buf _base write_off -> write_off)
         ~size_delta:0 ~next_off:ctx.next_off ~populate:no_populate ()
   | _, Some fsize ->
-      let present_fn =
-        compile_bool_expr ~wide:ctx.typed_readers ctx.field_readers present
-      in
+      let present_fn = compile_presence ctx present in
       let readable = present_in_bounds ctx present_fn fsize in
       let inner_reader, inner_writer = inner_codec_accessors inner ctx in
       let inner_populate =
@@ -1713,9 +1712,7 @@ and compile_optional_variable : type a r.
     a typ ->
     (a option, r) compiled_field =
  fun ctx fld present inner ->
-  let present_fn =
-    compile_bool_expr ~wide:ctx.typed_readers ctx.field_readers present
-  in
+  let present_fn = compile_presence ctx present in
   let get = fld.get in
   let inner_fld =
     {
@@ -1781,9 +1778,7 @@ and compile_optional_or : type a r.
         ~populate ()
   | Bool false, _ -> absent_optional_or ctx inner default
   | _, Some fsize ->
-      let present_fn =
-        compile_bool_expr ~wide:ctx.typed_readers ctx.field_readers present
-      in
+      let present_fn = compile_presence ctx present in
       let readable = present_in_bounds ctx present_fn fsize in
       let inner_reader, inner_writer = inner_codec_accessors inner ctx in
       let get = fld.get in
@@ -1828,9 +1823,7 @@ and compile_optional_or_variable : type a r.
     a ->
     (a, r) compiled_field =
  fun ctx fld present inner default ->
-  let present_fn =
-    compile_bool_expr ~wide:ctx.typed_readers ctx.field_readers present
-  in
+  let present_fn = compile_presence ctx present in
   let inner_fld =
     {
       id = fld.id;

@@ -231,8 +231,8 @@ and v (s : Types.struct_) : t =
   fill_param_slots acc.param_slots param_base param_handles;
   let n_total = param_base + n_params in
   let compiled_where =
-    compile_where_clause ~slot_typs:acc.slot_typs acc.param_slots
-      acc.field_readers s.where
+    compile_where_clause ~sizeof_this:acc.fixed_prefix ~slot_typs:acc.slot_typs
+      acc.param_slots acc.field_readers s.where
   in
   (* The check pass consults the fault walk only for a [where] clause. *)
   let faults =
