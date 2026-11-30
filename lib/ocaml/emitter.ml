@@ -273,47 +273,6 @@ let pp_slots m ppf outputs =
 let output_value m (o : output) =
   if is_slot m o.id then slot_read m.num ~is_bool:o.is_bool o.id else o.id
 
-(* [e] as an [int] expression when it is one. *)
-let as_int : type a. a T.expr -> int T.expr option = function
-  | T.Int _ as e -> Some e
-  | T.Ref (T.I, _) as e -> Some e
-  | T.Add _ as e -> Some e
-  | T.Sub _ as e -> Some e
-  | T.Mul _ as e -> Some e
-  | T.Div _ as e -> Some e
-  | T.Mod _ as e -> Some e
-  | T.Land _ as e -> Some e
-  | T.Lor _ as e -> Some e
-  | T.Lxor _ as e -> Some e
-  | T.Lnot _ as e -> Some e
-  | T.Lsl _ as e -> Some e
-  | T.Lsr _ as e -> Some e
-  | T.Cast _ as e -> Some e
-  | T.If_then_else _ as e -> Some e
-  | _ -> None
-
-(* [e] as an expression over the 64 bits of a field when it is one. *)
-let as_int64 : type a. a T.expr -> int64 T.expr option = function
-  | T.Int64 _ as e -> Some e
-  | T.Ref (T.I64, _) as e -> Some e
-  | T.Land64 _ as e -> Some e
-  | T.Lsr64 _ as e -> Some e
-  | _ -> None
-
-(* Whether the integer [e] reads a field of 64 bits, so that the codec
-   computes it on 64 bits ([Expr_compiler.wide_of]). *)
-let rec reads_word ranges (e : int T.expr) =
-  let r = reads_word ranges in
-  match e with
-  | T.Ref (T.I, v) -> holds_word ranges v
-  | T.Add (a, b) | T.Sub (a, b) | T.Mul (a, b) -> r a || r b
-  | T.Div (a, b) | T.Mod (a, b) -> r a || r b
-  | T.Land (a, b) | T.Lor (a, b) | T.Lxor (a, b) -> r a || r b
-  | T.Lsl (a, b) | T.Lsr (a, b) -> r a || r b
-  | T.Lnot a | T.Cast (_, a) -> r a
-  | T.If_then_else (_, a, b) -> r a || r b
-  | _ -> false
-
 (* The variable [v] of a field of 64 bits as an [int64]: the walk holds it
    as the buffer loads it, an [int64], or an [int64_u] on OxCaml. *)
 let boxed w v =
@@ -906,27 +865,6 @@ let over w opens =
            || w.fn.chars > room c))
   | _ -> false
 
-(* The name of a function cut out under [label]: no more than four
-   underscores, which merlint allows a name. *)
-let function_name c label =
-  let underscores s =
-    String.fold_left (fun n ch -> if ch = '_' then n + 1 else n) 0 s
-  in
-  let label =
-    if underscores c.prefix + 1 + underscores label <= 4 then label
-    else String.concat "" (String.split_on_char '_' label)
-  in
-  let base = c.prefix ^ "_" ^ label in
-  let rec go i =
-    let name = if i = 1 then base else Fmt.str "%s%d" base i in
-    if Hashtbl.mem c.taken name then go (i + 1)
-    else begin
-      Hashtbl.replace c.taken name ();
-      name
-    end
-  in
-  go 1
-
 (* [body] written as the function [label], and a call of it in its place;
    in place in an F* walk. *)
 let cut w ~label body =
@@ -952,7 +890,7 @@ let cut w ~label body =
           w.scope
         |> List.rev
       in
-      let name = function_name c label in
+      let name = function_name ~prefix:c.prefix ~taken:c.taken label in
       w.m.decide (Cut { name; window = w.limit; known = w.known });
       let param (v, ty) =
         match ty with None -> "~" ^ v | Some t -> Fmt.str "~(%s : %s)" v t

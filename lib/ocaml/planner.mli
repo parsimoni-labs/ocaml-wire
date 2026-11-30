@@ -256,6 +256,16 @@ val past_native : (int * int) Smap.t -> int T.expr -> bool
     bits, or shifts by [Sys.int_size] or more. The code computes such an
     expression on 64 bits, as unsigned integers, as {!Wire.Codec} and 3D do. *)
 
+val as_int : 'a T.expr -> int T.expr option
+(** [as_int e] is [e] when it is an integer expression. *)
+
+val as_int64 : 'a T.expr -> int64 T.expr option
+(** [as_int64 e] is [e] when it is an expression over the 64 bits of a field. *)
+
+val reads_word : (int * int) Smap.t -> int T.expr -> bool
+(** [reads_word ranges e] is [true] when the integer [e] reads a field of 64
+    bits, so that the codec computes it on 64 bits. *)
+
 val refined :
   (int * int) Smap.t -> facts -> bool T.expr list -> (int * int) Smap.t * facts
 (** [refined ranges facts conditions] is the ranges and facts that hold once

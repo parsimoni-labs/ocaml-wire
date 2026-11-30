@@ -227,6 +227,47 @@ let rec past_native ranges (e : int T.expr) =
   | T.Ref (T.I, v) -> holds_word ranges v
   | _ -> false
 
+(* [e] as an [int] expression when it is one. *)
+let as_int : type a. a T.expr -> int T.expr option = function
+  | T.Int _ as e -> Some e
+  | T.Ref (T.I, _) as e -> Some e
+  | T.Add _ as e -> Some e
+  | T.Sub _ as e -> Some e
+  | T.Mul _ as e -> Some e
+  | T.Div _ as e -> Some e
+  | T.Mod _ as e -> Some e
+  | T.Land _ as e -> Some e
+  | T.Lor _ as e -> Some e
+  | T.Lxor _ as e -> Some e
+  | T.Lnot _ as e -> Some e
+  | T.Lsl _ as e -> Some e
+  | T.Lsr _ as e -> Some e
+  | T.Cast _ as e -> Some e
+  | T.If_then_else _ as e -> Some e
+  | _ -> None
+
+(* [e] as an expression over the 64 bits of a field when it is one. *)
+let as_int64 : type a. a T.expr -> int64 T.expr option = function
+  | T.Int64 _ as e -> Some e
+  | T.Ref (T.I64, _) as e -> Some e
+  | T.Land64 _ as e -> Some e
+  | T.Lsr64 _ as e -> Some e
+  | _ -> None
+
+(* Whether the integer [e] reads a field of 64 bits, so that the codec
+   computes it on 64 bits ([Expr_compiler.wide_of]). *)
+let rec reads_word ranges (e : int T.expr) =
+  let r = reads_word ranges in
+  match e with
+  | T.Ref (T.I, v) -> holds_word ranges v
+  | T.Add (a, b) | T.Sub (a, b) | T.Mul (a, b) -> r a || r b
+  | T.Div (a, b) | T.Mod (a, b) -> r a || r b
+  | T.Land (a, b) | T.Lor (a, b) | T.Lxor (a, b) -> r a || r b
+  | T.Lsl (a, b) | T.Lsr (a, b) -> r a || r b
+  | T.Lnot a | T.Cast (_, a) -> r a
+  | T.If_then_else (_, a, b) -> r a || r b
+  | _ -> false
+
 (* Whether [e] holds a value, or shifts by an amount, that only an [int] of 63
    bits gets right. *)
 let rec wide_expr : type a. (int * int) Smap.t -> a T.expr -> bool =
