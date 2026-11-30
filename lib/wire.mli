@@ -1991,7 +1991,13 @@ end
 (** {1:ascii Bit diagrams}
 
     RFC-style bit layout diagrams, 32 bits wide, following the conventions of
-    {{:https://www.rfc-editor.org/rfc/rfc791}RFC 791}. *)
+    {{:https://www.rfc-editor.org/rfc/rfc791}RFC 791}. A field name wider than
+    its box is drawn over up to three lines, as
+    {{:https://www.rfc-editor.org/rfc/rfc9293#section-3.1}RFC 9293} draws the
+    TCP header: broken at its words (CamelCase, [_], spaces), or one letter per
+    line in a 1-bit box. A name that does not fit in three lines is drawn as a
+    key ([a], [b], ...) and listed under the diagram as [a: Name]. Names are
+    never cut, and boxes keep the width of their bits. *)
 
 module Ascii : sig
   val of_codec : 'r Codec.t -> string

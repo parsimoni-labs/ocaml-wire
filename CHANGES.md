@@ -22,7 +22,7 @@
 
 - `Wire.Error.kind` gains `Encoding_rule`, the error of DER and CBOR bytes that
   break a rule of their encoding, naming the rule, as `"length not minimal"`;
-  they decoded to a field `Constraint_failed` (#PR, @samoht)
+  they decoded to a field `Constraint_failed` (#615, @samoht)
 
 - The sizes of `Wire.Codec` are `fixed_size` (was `wire_size_opt`), `min_size`
   (was `min_wire_size`), `size_at` (was `wire_size_at`) and `size` (was
@@ -31,7 +31,7 @@
   #585, @samoht)
 
 - The size field of a `Wire_diff.t` is `min_size` (was `wire_size`), the
-  `Wire.Codec.min_size` of its codec (#PR, @samoht)
+  `Wire.Codec.min_size` of its codec (#615, @samoht)
 
 - `Wire.Codec` gains `View`, `layer`, `opt_layer`, `( / )`, `( // )`,
   `fixed_size`, `size`, `name` and `pp_value` (was `Wire.pp_value`), which
@@ -216,33 +216,41 @@
 - On js_of_ocaml, a decoded float NaN may lose its payload: read the field as
   `uint64` or `uint32` to keep the bits (#523, @samoht)
 
+- `Wire.Ascii.of_codec` no longer cuts a name wider than its box. It draws the
+  name over up to three lines, as RFC 9293 does: broken at its words, or one
+  letter per line in a 1-bit box. A name that still does not fit is drawn as
+  a key (`a`, `b`, ...) explained in a legend under the diagram (#615, @samoht)
+
 ### Fixed
+
+- `Wire.Ascii.of_codec` draws a `bit` or `variants` bitfield as wide as its
+  bits, where it drew the bytes of its base word (#615, @samoht)
 
 - `Codec.size` holds a repeat to the budget its length field declares and
   refuses the record `encode` refuses, where it answered the elements' extent;
   a size it cannot resolve names the parameter or field it reads, where it
-  blamed an input parameter (#PR, @samoht)
+  blamed an input parameter (#615, @samoht)
 
 - `Codec.v` refuses a `nested` element whose size is not a literal, which
   `decode`, `encode` and `Codec.size` could not handle, and names the field and
   the reason when an `array` length is not a literal, where it failed with
-  `add_field: unsupported variable-size field type` (#PR, @samoht)
+  `add_field: unsupported variable-size field type` (#615, @samoht)
 
 - `decode`, `validate` and the generated OCaml and Rust check a `where` clause
   with the last field it reads, as 3D does, so a later field's failed check no
-  longer hides it, whatever the length of the input (#PR, @samoht)
+  longer hides it, whatever the length of the input (#615, @samoht)
 
 - The generated OCaml and Rust report a failed check of a field that fits in a
   record cut short, where they reported the end of input: after a span, in a
   region or in a record holding it, as `decode` and 3D do. An optional record of
   fixed size, which 3D reads as an array of its size, reports the end of input
-  before any check of its fields (#PR, @samoht)
+  before any check of its fields (#615, @samoht)
 
 - A byte span, a DER or CBOR region, an array, a repeat or a casetype of an
   embedded codec has a member in the `Ffi` visitor, where it had none, and its
   setter, as one of the entrypoint's, is passed its position in the input
   (3D's `field_pos_32`), where a span after a field of variable size was
-  passed 0 (#PR, @samoht)
+  passed 0 (#615, @samoht)
 
 - `decode` and `validate` report a field after a variable-size one at its own
   offset, not at the record's (#560, @samoht)
@@ -326,7 +334,7 @@
 - `Wire_3d` jobs no longer leak temporary directories: the pool removes a job's
   directory with everything under it, and forked jobs no longer draw the same
   temporary names, so a leftover one no longer fails a later job with
-  `File exists` (#PR, @samoht)
+  `File exists` (#615, @samoht)
 
 ## 1.3.0
 

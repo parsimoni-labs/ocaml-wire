@@ -107,17 +107,22 @@ Each field states its width on the wire:
 
 `Codec.( $ )` binds a field to the function that reads the field from the
 record. The `apid` field has a name of its own because a later example reads
-it. `Ascii.of_codec` draws the layout of the codec:
+it. `Ascii.of_codec` draws the layout of the codec, with a key under the
+diagram for each name too long for its box:
 
 ```ocaml
 # print_string (Ascii.of_codec packet);;
   0               1               2               3
   0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
  +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
- |Versi|T|S|        APID         |Seq|         SeqCount          |
+ |  a  |b|c|        APID         | d |         SeqCount          |
  +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
  |          DataLength           |
  +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+  a: Version
+  b: Type
+  c: SecHdrFlag
+  d: SeqFlags
 - : unit = ()
 ```
 
