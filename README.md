@@ -1,15 +1,16 @@
 # ocaml-wire
 
-One description of a binary format for OCaml, Rust and verified C.
+One description of a binary format for [OCaml](https://ocaml.org),
+[OxCaml](https://oxcaml.org), [Rust](https://www.rust-lang.org) and verified C
+from [EverParse](https://project-everest.github.io/everparse/).
 
 `wire` describes a binary format once, as an OCaml value called a codec. A
 codec decodes and encodes records, and its views check a record once and then
-read and write single fields in place. The same codec generates a standalone
-module in OCaml, OxCaml or Rust, and projects to an
-[EverParse](https://project-everest.github.io/everparse/) 3D schema, from
-which EverParse writes a C validator and proves it in F\*. `wire` is for
-code that parses packets and frames from untrusted input, where the code in
-each language must agree on every byte.
+read and write single fields in place. For C, the codec projects to a 3D
+schema, from which EverParse writes a validator and proves it in F\*; for the
+other languages, it generates a standalone module. `wire` is for code that
+parses packets and frames from untrusted input, where the code in each
+language must agree on every byte.
 
 A codec is a value built with functions, so no preprocessor runs and a codec
 can be built at run time. One codec serves both directions, and its encoder
