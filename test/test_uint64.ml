@@ -49,6 +49,16 @@ let test_bounds () =
     "max_int is all ones" (-1L)
     (UInt64.to_int64 UInt64.max_int)
 
+(* Past [Int64.max_int] the carrier is negative; the printer still spells the
+   unsigned value. *)
+let test_pp_unsigned () =
+  let pp v = Fmt.str "%a" UInt64.pp (UInt64.of_int64 v) in
+  Alcotest.(check string) "zero" "0" (pp 0L);
+  Alcotest.(check string) "max signed" "9223372036854775807" (pp Int64.max_int);
+  Alcotest.(check string) "2^63" "9223372036854775808" (pp Int64.min_int);
+  Alcotest.(check string) "max_int" "18446744073709551615" (pp (-1L));
+  Alcotest.(check string) "ends in zero" "18446744073709551610" (pp (-6L))
+
 (* [of_int] refuses a negative number instead of reinterpreting it as the large
    value its two's complement spells; [of_int64] is where a bit pattern is
    reinterpreted on purpose. *)
@@ -104,6 +114,7 @@ let suite =
       Alcotest.test_case "byte layout" `Quick test_byte_layout;
       Alcotest.test_case "boundaries" `Quick test_boundaries;
       Alcotest.test_case "bounds" `Quick test_bounds;
+      Alcotest.test_case "pp is unsigned" `Quick test_pp_unsigned;
       Alcotest.test_case "of_int refuses negative" `Quick
         test_of_int_refuses_negative;
       Alcotest.test_case "to_int_opt" `Quick test_to_int_opt;

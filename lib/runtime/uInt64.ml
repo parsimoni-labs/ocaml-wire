@@ -8,7 +8,16 @@ let compare = Int64.unsigned_compare
 let equal = Int64.equal
 let zero = 0L
 let max_int = -1L
-let pp ppf v = Format.fprintf ppf "%Lu" v
+
+(* Unsigned decimal: past [Int64.max_int] the carrier is negative, so the
+   last digit comes off with an unsigned division first. *)
+let to_string v =
+  if Int64.compare v 0L >= 0 then Int64.to_string v
+  else
+    Int64.to_string (Int64.unsigned_div v 10L)
+    ^ Int64.to_string (Int64.unsigned_rem v 10L)
+
+let pp ppf v = Format.pp_print_string ppf (to_string v)
 let le = Bytes.get_int64_le
 let be = Bytes.get_int64_be
 let set_le = Bytes.set_int64_le
