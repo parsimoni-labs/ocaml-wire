@@ -150,10 +150,9 @@ v}
 
 {@ocaml skip[
 let apid_of buf ~off =
-  let (Buf.Any b) = Buf.v buf in
-  let c = Space_packet.check b (Buf.length b) ~off in
-  if Space_packet.is_ok c then Some (Space_packet.apid b (Space_packet.get c))
-  else None
+  match Space_packet.check buf ~off with
+  | Ok v -> Some (Space_packet.apid v)
+  | Error _ -> None
 
 let routes buf =
   Space_packet.fold buf ~init:(Array.make 4 0) ~f:(fun counts ~apid ->
@@ -162,19 +161,20 @@ let routes buf =
       counts)
 ]}
 
-The generated [check] takes the buffer's length, which a loop reads once per
-buffer with {!Wire.Buf.val-length}: read in each check, it would cost nine
-instructions per record that ocamlopt does not hoist out of the loop.
-Otherwise switching is a one-to-one rename:
+The generated [check] answers a view, of type [Space_packet.t], or the
+codec's error, as the interpreted check does; a view holds its buffer and its
+offset, and each field is a function of it. On OxCaml the view and the answer
+are on the caller's stack, so a check allocates nothing. Switching is a
+one-to-one rename:
 
 {table
   {tr {th Interpreted ([wire])} {th Generated ([Space_packet])}}
   {tr {td [View.field packet apid]} {td none: the module has it built in}}
-  {tr {td [View.check packet b ~off]} {td [Space_packet.check b (Buf.length b) ~off]}}
-  {tr {td [View.is_ok c], [View.get c]}
-      {td [Space_packet.is_ok c], [Space_packet.get c]}}
-  {tr {td [View.read b v apid_f]} {td [Space_packet.apid b v]}}
-  {tr {td [View.set b v apid_f x]} {td [Space_packet.set_apid b v x]}}
+  {tr {td [View.check packet b ~off], [View.is_ok c], [View.get c]}
+      {td [Space_packet.check buf ~off], a [result]}}
+  {tr {td [View.read b v apid_f]} {td [Space_packet.apid v]}}
+  {tr {td [View.set b v apid_f x]}
+      {td [Space_packet.set_apid v x], for a field no check reads}}
   {tr {td [View.fold packet Codec.[ apid ] buf ~init ~f]}
       {td [Space_packet.fold buf ~init ~f], its [Codec.[ apid ]] in [gen.ml]}}
   {tr {td [~f:(fun acc apid -> ...)], positional}
@@ -198,30 +198,35 @@ interpreted fold's fields are a list, a value, and reach [f] positionally.
 
 A program can give the interpreted form the generated module's functions,
 with the same arguments and labels, so that one line switches between the
-two; its [check] takes the length the generated one takes and leaves it
-unread, as [View.check] reads it, and its fold labels the fields it hands
-[f], as the generated one does:
+two; its view holds the buffer it was checked in, as the generated one does,
+and its fold labels the fields it hands [f]:
 
 {@ocaml[
 module P = struct
+  type t = V : 'b Buf.t * ('b, packet) View.t -> t
+
   let apid_f = View.field packet apid
-  let check b (_ : _ Buf.length) ~off = View.check packet b ~off
-  let is_ok = View.is_ok
-  let get = View.get
+
+  let check buf ~off =
+    let (Buf.Any b) = Buf.v buf in
+    let c = View.check packet b ~off in
+    if View.is_ok c then Ok (V (b, View.get c))
+    else
+      match Codec.validate packet buf ~off with
+      | Error e -> Error e
+      | Ok () -> invalid_arg "P.check"
 
   let fold ?stride ?offs ?lens ?invalid buf ~init ~f =
     View.fold ?stride ?offs ?lens ?invalid packet Codec.[ apid ] buf ~init
       ~f:(fun acc apid -> f acc ~apid)
 
-  let apid b v = View.read b v apid_f
-  let set_apid b v x = View.set b v apid_f x
+  let apid (V (b, v)) = View.read b v apid_f
+  let set_apid (V (b, v)) x = View.set b v apid_f x
 end
 
 (* [module P = Space_packet] runs it on the generated form. *)
 let apid_of buf ~off =
-  let (Buf.Any b) = Buf.v buf in
-  let c = P.check b (Buf.length b) ~off in
-  if P.is_ok c then Some (P.apid b (P.get c)) else None
+  match P.check buf ~off with Ok v -> Some (P.apid v) | Error _ -> None
 ]}
 
 The resolution is data ({!Wire.Codec.View.val-field}), not a function: a reader
@@ -253,7 +258,8 @@ let dst_port = Packet_stack.tcp_dst_port
 
 One check validates the frame and every layer present in it. Reaching a
 layer gives that codec's check, whose [is_ok] says whether the layer is
-present, and makes no check again. {!Wire.Codec.View.val-layer} resolves a layer
+present, and makes no check again; in the generated module, it gives the
+layer's view, [None] where the layer is absent. {!Wire.Codec.View.val-layer} resolves a layer
 in its codec, as [View.field] resolves any other field.
 
 {@ocaml[
@@ -278,18 +284,18 @@ a field holds, named after the codec and written once however many fields
 hold it: [StackIPv4] is [Eth.Stack_ipv4].
 
 {@ocaml skip[
-let retag b ~off =
-  let length = Buf.length b in
-  let c = Eth.check b length ~off ~len:((length :> int) - off) in
-  if Eth.is_ok c then begin
-    let c4 = Eth.ipv4 b (Eth.get c) in
-    if Eth.Stack_ipv4.is_ok c4 then begin
-      let v4 = Eth.Stack_ipv4.get c4 in
-      if Eth.Stack_ipv4.protocol b v4 = UInt8.v 6 then
-        Eth.Stack_ipv4.set_protocol b v4 (UInt8.v 17)
-    end
-  end
+let ttl_of buf ~off =
+  match Eth.check buf ~off with
+  | Error _ -> None
+  | Ok v -> (
+      match Eth.ipv4 v with
+      | Some v4 -> Some (Eth.Stack_ipv4.ttl v4)
+      | None -> None)
 ]}
+
+The protocol has no setter there: the condition of the field [tcp] reads it,
+so a store could make the record fail its check. A field a check reads is
+written by [Eth.encode].
 
 A fold names a nested field by its path: [l / f] is the field [f] under the
 layer [l], and [l // l'] the layer [l'] under [l]. A field under an optional

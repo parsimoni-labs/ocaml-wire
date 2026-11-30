@@ -391,75 +391,70 @@ let codec_packet ~avail acc b o =
 
 (* {2 wire.ocaml: the generated view, then a read per field}
 
-   The buffer is named once ([Buf.v]) and its length read once; then
-   [check b len ~off] checks a header at [off] once and [get] turns the
-   answer into a proof that only [b]'s accessors accept, as wire.rust's
-   [Valid::at] does; each accessor [<field> b v] is then one load with no
-   bounds check, and the proof is an [int], so nothing is allocated. *)
+   [check buf ~off] checks a header at [off] once and answers its view, as
+   wire.rust's [check] does; each accessor [<field> v] is then one load with
+   no bounds check. On OxCaml the view is on the stack, so nothing is
+   allocated. *)
 
-let view_tcp base acc b len o ~payload =
-  let c = G_tcp.check b len ~off:o in
-  if not (G_tcp.is_ok c) then base
-  else
-    let t = G_tcp.get c in
-    let off = G_tcp.data_offset b t in
-    if off * 4 > payload then base
-    else
-      tcp_fields acc
-        ~sp:(UInt16.to_int (G_tcp.src_port b t))
-        ~dp:(UInt16.to_int (G_tcp.dst_port b t))
-        ~seq:(UInt32.to_int (G_tcp.seq b t))
-        ~ack:(UInt32.to_int (G_tcp.ack b t))
-        ~win:(UInt16.to_int (G_tcp.window b t))
-        ~flags:(G_tcp.flags b t) ~off
-
-let view_udp base acc b len o ~payload =
-  let c = G_udp.check b len ~off:o in
-  if not (G_udp.is_ok c) then base
-  else
-    let u = G_udp.get c in
-    let ulen = UInt16.to_int (G_udp.length b u) in
-    if ulen > payload then base
-    else
-      udp_fields acc
-        ~sp:(UInt16.to_int (G_udp.src_port b u))
-        ~dp:(UInt16.to_int (G_udp.dst_port b u))
-        ~len:ulen
-
-let view_ipv4 base acc b len o ~avail =
-  let c = G_ipv4.check b len ~off:o in
-  if not (G_ipv4.is_ok c) then base
-  else
-    let ip = G_ipv4.get c in
-    let hlen = (G_ipv4.ihl b ip :> int) * 4
-    and tlen = UInt16.to_int (G_ipv4.total_length b ip) in
-    if tlen < hlen || tlen > avail then base
-    else
-      let proto = UInt8.to_int (G_ipv4.protocol b ip) in
-      let acc =
-        ip_fields acc
-          ~src:(UInt32.to_int (G_ipv4.src_addr b ip))
-          ~dst:(UInt32.to_int (G_ipv4.dst_addr b ip))
-          ~ttl:(UInt8.to_int (G_ipv4.ttl b ip))
-          ~proto ~len:tlen
-      in
-      if G_ipv4.flags b ip land 1 <> 0 || G_ipv4.fragment_offset b ip <> 0 then
-        acc
+let view_tcp base acc buf o ~payload =
+  match G_tcp.check buf ~off:o with
+  | Error _ -> base
+  | Ok t ->
+      let off = G_tcp.data_offset t in
+      if off * 4 > payload then base
       else
-        let payload = tlen - hlen in
-        match proto with
-        | 6 -> view_tcp base acc b len (o + hlen) ~payload
-        | 17 -> view_udp base acc b len (o + hlen) ~payload
-        | _ -> acc
+        tcp_fields acc
+          ~sp:(UInt16.to_int (G_tcp.src_port t))
+          ~dp:(UInt16.to_int (G_tcp.dst_port t))
+          ~seq:(UInt32.to_int (G_tcp.seq t))
+          ~ack:(UInt32.to_int (G_tcp.ack t))
+          ~win:(UInt16.to_int (G_tcp.window t))
+          ~flags:(G_tcp.flags t) ~off
 
-let view_packet ~avail acc b len o =
-  let c = G_eth.check b len ~off:o in
-  if not (G_eth.is_ok c) then acc
-  else
-    let e = G_eth.get c in
-    let ty = UInt16.to_int (G_eth.ether_type b e) in
-    if ty = ipv4 then view_ipv4 acc (acc + ty) b len (o + 14) ~avail
-    else acc + ty
+let view_udp base acc buf o ~payload =
+  match G_udp.check buf ~off:o with
+  | Error _ -> base
+  | Ok u ->
+      let ulen = UInt16.to_int (G_udp.length u) in
+      if ulen > payload then base
+      else
+        udp_fields acc
+          ~sp:(UInt16.to_int (G_udp.src_port u))
+          ~dp:(UInt16.to_int (G_udp.dst_port u))
+          ~len:ulen
+
+let view_ipv4 base acc buf o ~avail =
+  match G_ipv4.check buf ~off:o with
+  | Error _ -> base
+  | Ok ip -> (
+      let hlen = (G_ipv4.ihl ip :> int) * 4
+      and tlen = UInt16.to_int (G_ipv4.total_length ip) in
+      if tlen < hlen || tlen > avail then base
+      else
+        let proto = UInt8.to_int (G_ipv4.protocol ip) in
+        let acc =
+          ip_fields acc
+            ~src:(UInt32.to_int (G_ipv4.src_addr ip))
+            ~dst:(UInt32.to_int (G_ipv4.dst_addr ip))
+            ~ttl:(UInt8.to_int (G_ipv4.ttl ip))
+            ~proto ~len:tlen
+        in
+        if G_ipv4.flags ip land 1 <> 0 || G_ipv4.fragment_offset ip <> 0 then
+          acc
+        else
+          let payload = tlen - hlen in
+          match proto with
+          | 6 -> view_tcp base acc buf (o + hlen) ~payload
+          | 17 -> view_udp base acc buf (o + hlen) ~payload
+          | _ -> acc)
+
+let view_packet ~avail acc buf o =
+  match G_eth.check buf ~off:o with
+  | Error _ -> acc
+  | Ok e ->
+      let ty = UInt16.to_int (G_eth.ether_type e) in
+      if ty = ipv4 then view_ipv4 acc (acc + ty) buf (o + 14) ~avail
+      else acc + ty
 
 let oxcaml =
   match Sys.ocaml_release.extra with Some (_, "ox") -> true | _ -> false
@@ -575,11 +570,9 @@ let codec_linked ~stride buf =
   !acc
 
 let view_linked ~stride buf =
-  let (Buf.Any b) = Buf.v buf in
-  let len = Buf.length b in
   let acc = ref 0 in
   for i = 0 to (Bytes.length buf / stride) - 1 do
-    acc := view_packet ~avail:(stride - 14) !acc b len (i * stride)
+    acc := view_packet ~avail:(stride - 14) !acc buf (i * stride)
   done;
   !acc
 

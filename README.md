@@ -251,9 +251,11 @@ let gen_ocaml () =
  (action (run ./gen.exe %{targets})))
 ```
 
-The generated module `Space_packet` has the `check`, `is_ok` and `get` of a
-view. For each field, the module has two functions. The function named after
-the field reads the field, and the `set_<field>` function writes it.
+The generated module `Space_packet` has a `check` function. It answers a
+view of type `Space_packet.t`, or the codec's error. For each field, the
+module has a function named after the field, which reads the field from a
+view. A field that no check reads also has a `set_<field>` function, which
+writes it.
 
 `Wire_ocaml` defines the signatures of a generated module: `FIXED` for a
 codec of constant size, and `FOLD` for its fold. A test can state them with
@@ -264,18 +266,14 @@ module type SPACE_PACKET = sig
   include Wire_ocaml.FIXED
   include Wire_ocaml.FOLD with type 'acc visitor := 'acc -> apid:int -> 'acc
 
-  val apid : 'b Buf.t -> 'b view -> int
-  val set_apid : 'b Buf.t -> 'b view -> int -> unit
+  val apid : t -> int
+  val set_apid : t -> int -> unit
 end
 ```
 
 Code that uses a view moves to the generated module by renaming its calls.
-Two calls also change:
-
-- The generated `check` takes the length of the buffer as one more argument.
-  A loop reads this length once per buffer, with `Buf.length`.
-- The function given to the generated fold takes each field as a labelled
-  argument.
+The function given to the generated fold also takes each field as a
+labelled argument.
 
 In the example below, a functor argument stands for the generated module.
 The test that type-checks this README has no generated module to use. Real
@@ -284,12 +282,9 @@ code calls `Space_packet` directly.
 ```ocaml
 module Router (Space_packet : SPACE_PACKET) = struct
   let reroute buf ~off ~from ~to_ =
-    let (Buf.Any b) = Buf.v buf in
-    let c = Space_packet.check b (Buf.length b) ~off in
-    if Space_packet.is_ok c then begin
-      let v = Space_packet.get c in
-      if Space_packet.apid b v = from then Space_packet.set_apid b v to_
-    end
+    match Space_packet.check buf ~off with
+    | Ok v -> if Space_packet.apid v = from then Space_packet.set_apid v to_
+    | Error _ -> ()
 
   let apids buf =
     Space_packet.fold buf ~init:[] ~f:(fun acc ~apid -> apid :: acc)
