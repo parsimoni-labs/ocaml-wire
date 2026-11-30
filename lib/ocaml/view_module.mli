@@ -66,12 +66,17 @@ val ml :
   target:target ->
   t ->
   string * bool
-(** [ml ?values ~ends ~target t] is the views of [t] but the root's [check],
-    which the walks write, and whether they read [mask32]. They read [Int32_u]
-    and [Int64_u] unbound. [values r] is written after the members of [r], in
-    its module. With [ends] (defaults to [false]), the root has
+(** [ml ?values ~ends ~target t] is the views of [t] but the root's [check]
+    ({!pp_check}), and whether they read [mask32]. They read [Int32_u] and
+    [Int64_u] unbound. [values r] is written after the members of [r], in its
+    module. With [ends] (defaults to [false]), the root has
     [end_at buf len off], where the record at [off] ends, which a fold of
     records back to back reads. *)
+
+val pp_check : Format.formatter -> t -> unit
+(** [pp_check ppf t] prints the root's [check], which makes the answer of the
+    walk's [check'] a view, or calls the out-of-line [refused] for the codec's
+    error, through the module's [validate], [min_size] and [no_error]. *)
 
 val typed : field -> string -> string
 (** [typed f x] is the text of the [int] [x] in the carrier of [f]'s value. *)
@@ -102,4 +107,5 @@ val member_name : member -> string
 val settable : record -> (string * field) list
 (** [settable r] is the fields of [r] a setter [set_<name>] writes, each with
     its accessor's name: an integer or a bitfield at a constant offset inside
-    the bytes a view of [r] holds. *)
+    the bytes a view of [r] holds, which no constraint, enum, size, presence or
+    where clause reads. *)

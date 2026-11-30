@@ -613,17 +613,16 @@ let pp_accessor ppf c (m : P.member) =
   | P.Bytes _ -> pp_bytes_accessor ppf c ~name m
 
 (* [set_<field>] writes a field at a constant offset inside the bytes a view
-   holds, in place, with no check of the record's constraints. *)
+   holds, which no check reads, in place: the record still passes its
+   check. *)
 let pp_setter ppf (_, (f : P.field)) =
   let name = ident f.name in
   let n = width_bytes f.store in
   let ty = store_type f.store in
   Fmt.pf ppf
-    "/// Writes `x` in place as [`View::%s`] reads it in the record at `at`, \
-     with\n\
-     /// no check of the record's constraints: check it again after a batch of\n\
-     /// writes. Refuses a value the field cannot hold, and a record past the\n\
-     /// end of `buf`.\n\
+    "/// Writes `x` in place as [`View::%s`] reads it in the record at `at`. No\n\
+     /// check reads the field, so the record still passes its check. Refuses a\n\
+     /// value the field cannot hold, and a record past the end of `buf`.\n\
      #[inline]\n\
      pub fn set_%s(buf: &mut [u8], at: usize, x: %s) -> Result<(), Error> {\n\
     \    let k = at.saturating_add(%d);\n\

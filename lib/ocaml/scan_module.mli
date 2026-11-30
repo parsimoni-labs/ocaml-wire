@@ -76,8 +76,9 @@ val walks :
     over [plan]: for each of [folds], its walk, its [_frames] and [_index],
     which take [~f] and [~invalid] after [~init] and call [f] with the [args] of
     the fold in order where a record passes and [invalid] where it does not.
-    Then [check]: [check b length ~off ~len], or [check b length ~off] for a
-    codec of constant [size]. Each function it writes is named apart from
+    Then [check']: [check' b length ~off ~len], or [check' b length ~off] for a
+    codec of constant [size], which answers [off] for a record it accepts and a
+    negative [int] otherwise. Each function it writes is named apart from
     [taken], which it adds to. [decide] is given each decision the walks take,
     in the order it writes them. *)
 
@@ -86,8 +87,8 @@ val pp_fold :
 (** [pp_fold ppf ~name ~size folds] writes each of [folds] of the module [name],
     whose records take [size] bytes when constant, over the walks of {!walks},
     and the functions that find the error of the first record one refuses. It
-    calls [validate], [check], [is_ok] and [no_error], and [end_at] where [size]
-    is [None]. *)
+    calls [validate], [check'] and [no_error], and [end_at] where [size] is
+    [None]. *)
 
 val without_dead_bindings : string -> string
 (** [without_dead_bindings text] is [text] without the bindings it never reads.

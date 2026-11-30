@@ -201,13 +201,10 @@ let main ts =
 
 module type RECORD = sig
   type t
-  type 'b check = private int
-  type 'b view = private int
+  type record
 
-  val is_ok : 'b check -> bool
-  val get : 'b check -> 'b view
-  val size : t -> int
-  val pp : Format.formatter -> t -> unit
+  val size : record -> int
+  val pp : Format.formatter -> record -> unit
 end
 
 module type S = sig
@@ -215,21 +212,20 @@ module type S = sig
 
   val min_size : int
   val validate : bytes -> off:int -> (unit, Wire.Error.t) result
-  val decode : bytes -> off:int -> (t, Wire.Error.t) result
-  val encode : t -> bytes -> off:int -> unit
+  val decode : bytes -> off:int -> (record, Wire.Error.t) result
+  val encode : record -> bytes -> off:int -> unit
 end
 
 module type FIXED = sig
   include S
 
-  val check : 'b Wire.Buf.t -> 'b Wire.Buf.length -> off:int -> 'b check
+  val check : bytes -> off:int -> (t, Wire.Error.t) result
 end
 
 module type VARIABLE = sig
   include S
 
-  val check :
-    'b Wire.Buf.t -> 'b Wire.Buf.length -> off:int -> len:int -> 'b check
+  val check : ?len:int -> bytes -> off:int -> (t, Wire.Error.t) result
 end
 
 module type FOLD = sig

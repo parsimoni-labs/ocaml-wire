@@ -29,7 +29,7 @@ val min_size : int
 
 (** {1:records Records} *)
 
-type t = {
+type record = {
   controlwordtype : int;
   clcwversion : int;
   statusfield : int;
@@ -47,10 +47,10 @@ type t = {
 }
 (** The type for CLCW records. *)
 
-val pp : Format.formatter -> t -> unit
+val pp : Format.formatter -> record -> unit
 (** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)
 
-val size : t -> int
+val size : record -> int
 (** [size r] is {!min_size}: every record takes 4 bytes. *)
 
 (** {1:checks Validating and decoding} *)
@@ -60,13 +60,13 @@ val validate : bytes -> off:int -> (unit, Wire_runtime.Error.t) result
     codec's checks, and the codec's error otherwise. Raises [Invalid_argument]
     if [off] is negative. *)
 
-val decode : bytes -> off:int -> (t, Wire_runtime.Error.t) result
+val decode : bytes -> off:int -> (record, Wire_runtime.Error.t) result
 (** [decode buf ~off] is the record at [off] in [buf], or the codec's error.
     Raises [Invalid_argument] if [off] is negative. *)
 
 (** {1:writes Writing} *)
 
-val encode : t -> bytes -> off:int -> unit
+val encode : record -> bytes -> off:int -> unit
 (** [encode r buf ~off] writes the record [r] at [off] in [buf]. Raises as
     {!write} does. *)
 
@@ -96,151 +96,138 @@ val write :
 
 (** {1:views Views} *)
 
-type 'b view = private int
-(** The type for the records of [CLCW] that passed a check in the buffer named
-    ['b]. *)
+type t
+(** The type for the views of the records of [CLCW] that passed their check: a
+    buffer and the offset of a record in it. *)
 
-type 'b check = private int
-(** The type for the answers of a check of a record of [CLCW] in the buffer
-    named ['b]. *)
+val check : bytes -> off:int -> (t, Wire_runtime.Error.t) result
+(** [check buf ~off] is the view of the record at [off] in [buf], whose 4 bytes
+    must lie in [buf], as [View.check] makes it, or the codec's error. It never
+    raises: a negative [off] or a record [buf] does not hold is an
+    [Unexpected_eof] at [off]. *)
 
-val check :
-  'b Wire_runtime.Buf.t -> 'b Wire_runtime.Buf.length -> off:int -> 'b check
-(** [check b length ~off] is the check of the record at [off], whose 4 bytes
-    must lie in [b], as [Wire.Codec.View.check] makes it, where [length] is
-    [Wire.Buf.length b], read once per buffer. It never raises and allocates
-    nothing: a negative [off] or a record [b] does not hold is refused. *)
+val controlwordtype : t -> int
+(** [controlwordtype v] is the field [controlwordtype] of the record [v]. *)
 
-val is_ok : 'b check -> bool
-(** [is_ok k] is [true] iff the check [k] passed. *)
+val clcwversion : t -> int
+(** [clcwversion v] is the field [clcwversion] of the record [v]. *)
 
-val get : 'b check -> 'b view
-(** [get k] is the view of the record the check [k] passed. Raises
-    [Invalid_argument] if [is_ok k] is [false]: a refused record is input, test
-    {!is_ok} first. *)
+val statusfield : t -> int
+(** [statusfield v] is the field [statusfield] of the record [v]. *)
 
-val controlwordtype : 'b Wire_runtime.Buf.t -> 'b view -> int
-(** [controlwordtype b v] is the field [controlwordtype] of the record [v]. *)
+val copineffect : t -> int
+(** [copineffect v] is the field [copineffect] of the record [v]. *)
 
-val clcwversion : 'b Wire_runtime.Buf.t -> 'b view -> int
-(** [clcwversion b v] is the field [clcwversion] of the record [v]. *)
+val vcid : t -> int
+(** [vcid v] is the field [vcid] of the record [v]. *)
 
-val statusfield : 'b Wire_runtime.Buf.t -> 'b view -> int
-(** [statusfield b v] is the field [statusfield] of the record [v]. *)
+val spare : t -> int
+(** [spare v] is the field [spare] of the record [v]. *)
 
-val copineffect : 'b Wire_runtime.Buf.t -> 'b view -> int
-(** [copineffect b v] is the field [copineffect] of the record [v]. *)
+val norf : t -> int
+(** [norf v] is the field [norf] of the record [v]. *)
 
-val vcid : 'b Wire_runtime.Buf.t -> 'b view -> int
-(** [vcid b v] is the field [vcid] of the record [v]. *)
+val nobitlock : t -> int
+(** [nobitlock v] is the field [nobitlock] of the record [v]. *)
 
-val spare : 'b Wire_runtime.Buf.t -> 'b view -> int
-(** [spare b v] is the field [spare] of the record [v]. *)
+val lockout : t -> int
+(** [lockout v] is the field [lockout] of the record [v]. *)
 
-val norf : 'b Wire_runtime.Buf.t -> 'b view -> int
-(** [norf b v] is the field [norf] of the record [v]. *)
+val wait : t -> int
+(** [wait v] is the field [wait] of the record [v]. *)
 
-val nobitlock : 'b Wire_runtime.Buf.t -> 'b view -> int
-(** [nobitlock b v] is the field [nobitlock] of the record [v]. *)
+val retransmit : t -> int
+(** [retransmit v] is the field [retransmit] of the record [v]. *)
 
-val lockout : 'b Wire_runtime.Buf.t -> 'b view -> int
-(** [lockout b v] is the field [lockout] of the record [v]. *)
+val farmbcounter : t -> int
+(** [farmbcounter v] is the field [farmbcounter] of the record [v]. *)
 
-val wait : 'b Wire_runtime.Buf.t -> 'b view -> int
-(** [wait b v] is the field [wait] of the record [v]. *)
+val spare2 : t -> int
+(** [spare2 v] is the field [spare2] of the record [v]. *)
 
-val retransmit : 'b Wire_runtime.Buf.t -> 'b view -> int
-(** [retransmit b v] is the field [retransmit] of the record [v]. *)
+val reportvalue : t -> int
+(** [reportvalue v] is the field [reportvalue] of the record [v]. *)
 
-val farmbcounter : 'b Wire_runtime.Buf.t -> 'b view -> int
-(** [farmbcounter b v] is the field [farmbcounter] of the record [v]. *)
-
-val spare2 : 'b Wire_runtime.Buf.t -> 'b view -> int
-(** [spare2 b v] is the field [spare2] of the record [v]. *)
-
-val reportvalue : 'b Wire_runtime.Buf.t -> 'b view -> int
-(** [reportvalue b v] is the field [reportvalue] of the record [v]. *)
-
-val set_controlwordtype : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-(** [set_controlwordtype b v x] writes [x] in place as the field
-    {!val-controlwordtype} reads in the record [v]. It checks none of the
-    record's constraints: check the record again after a batch of writes. Raises
+val set_controlwordtype : t -> int -> unit
+(** [set_controlwordtype v x] writes [x] in place as the field
+    {!val-controlwordtype} reads in the record [v]. No constraint, enum, size or
+    presence reads the field, so the record still passes its check. Raises
     [Invalid_argument] if [x] does not fit in 1 bit. *)
 
-val set_clcwversion : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-(** [set_clcwversion b v x] writes [x] in place as the field {!val-clcwversion}
-    reads in the record [v]. It checks none of the record's constraints: check
-    the record again after a batch of writes. Raises [Invalid_argument] if [x]
-    does not fit in 2 bits. *)
+val set_clcwversion : t -> int -> unit
+(** [set_clcwversion v x] writes [x] in place as the field {!val-clcwversion}
+    reads in the record [v]. No constraint, enum, size or presence reads the
+    field, so the record still passes its check. Raises [Invalid_argument] if
+    [x] does not fit in 2 bits. *)
 
-val set_statusfield : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-(** [set_statusfield b v x] writes [x] in place as the field {!val-statusfield}
-    reads in the record [v]. It checks none of the record's constraints: check
-    the record again after a batch of writes. Raises [Invalid_argument] if [x]
-    does not fit in 3 bits. *)
+val set_statusfield : t -> int -> unit
+(** [set_statusfield v x] writes [x] in place as the field {!val-statusfield}
+    reads in the record [v]. No constraint, enum, size or presence reads the
+    field, so the record still passes its check. Raises [Invalid_argument] if
+    [x] does not fit in 3 bits. *)
 
-val set_copineffect : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-(** [set_copineffect b v x] writes [x] in place as the field {!val-copineffect}
-    reads in the record [v]. It checks none of the record's constraints: check
-    the record again after a batch of writes. Raises [Invalid_argument] if [x]
-    does not fit in 2 bits. *)
+val set_copineffect : t -> int -> unit
+(** [set_copineffect v x] writes [x] in place as the field {!val-copineffect}
+    reads in the record [v]. No constraint, enum, size or presence reads the
+    field, so the record still passes its check. Raises [Invalid_argument] if
+    [x] does not fit in 2 bits. *)
 
-val set_vcid : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-(** [set_vcid b v x] writes [x] in place as the field {!val-vcid} reads in the
-    record [v]. It checks none of the record's constraints: check the record
-    again after a batch of writes. Raises [Invalid_argument] if [x] does not fit
+val set_vcid : t -> int -> unit
+(** [set_vcid v x] writes [x] in place as the field {!val-vcid} reads in the
+    record [v]. No constraint, enum, size or presence reads the field, so the
+    record still passes its check. Raises [Invalid_argument] if [x] does not fit
     in 6 bits. *)
 
-val set_spare : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-(** [set_spare b v x] writes [x] in place as the field {!val-spare} reads in the
-    record [v]. It checks none of the record's constraints: check the record
-    again after a batch of writes. Raises [Invalid_argument] if [x] does not fit
+val set_spare : t -> int -> unit
+(** [set_spare v x] writes [x] in place as the field {!val-spare} reads in the
+    record [v]. No constraint, enum, size or presence reads the field, so the
+    record still passes its check. Raises [Invalid_argument] if [x] does not fit
     in 2 bits. *)
 
-val set_norf : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-(** [set_norf b v x] writes [x] in place as the field {!val-norf} reads in the
-    record [v]. It checks none of the record's constraints: check the record
-    again after a batch of writes. Raises [Invalid_argument] if [x] does not fit
+val set_norf : t -> int -> unit
+(** [set_norf v x] writes [x] in place as the field {!val-norf} reads in the
+    record [v]. No constraint, enum, size or presence reads the field, so the
+    record still passes its check. Raises [Invalid_argument] if [x] does not fit
     in 1 bit. *)
 
-val set_nobitlock : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-(** [set_nobitlock b v x] writes [x] in place as the field {!val-nobitlock}
-    reads in the record [v]. It checks none of the record's constraints: check
-    the record again after a batch of writes. Raises [Invalid_argument] if [x]
-    does not fit in 1 bit. *)
+val set_nobitlock : t -> int -> unit
+(** [set_nobitlock v x] writes [x] in place as the field {!val-nobitlock} reads
+    in the record [v]. No constraint, enum, size or presence reads the field, so
+    the record still passes its check. Raises [Invalid_argument] if [x] does not
+    fit in 1 bit. *)
 
-val set_lockout : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-(** [set_lockout b v x] writes [x] in place as the field {!val-lockout} reads in
-    the record [v]. It checks none of the record's constraints: check the record
-    again after a batch of writes. Raises [Invalid_argument] if [x] does not fit
+val set_lockout : t -> int -> unit
+(** [set_lockout v x] writes [x] in place as the field {!val-lockout} reads in
+    the record [v]. No constraint, enum, size or presence reads the field, so
+    the record still passes its check. Raises [Invalid_argument] if [x] does not
+    fit in 1 bit. *)
+
+val set_wait : t -> int -> unit
+(** [set_wait v x] writes [x] in place as the field {!val-wait} reads in the
+    record [v]. No constraint, enum, size or presence reads the field, so the
+    record still passes its check. Raises [Invalid_argument] if [x] does not fit
     in 1 bit. *)
 
-val set_wait : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-(** [set_wait b v x] writes [x] in place as the field {!val-wait} reads in the
-    record [v]. It checks none of the record's constraints: check the record
-    again after a batch of writes. Raises [Invalid_argument] if [x] does not fit
+val set_retransmit : t -> int -> unit
+(** [set_retransmit v x] writes [x] in place as the field {!val-retransmit}
+    reads in the record [v]. No constraint, enum, size or presence reads the
+    field, so the record still passes its check. Raises [Invalid_argument] if
+    [x] does not fit in 1 bit. *)
+
+val set_farmbcounter : t -> int -> unit
+(** [set_farmbcounter v x] writes [x] in place as the field {!val-farmbcounter}
+    reads in the record [v]. No constraint, enum, size or presence reads the
+    field, so the record still passes its check. Raises [Invalid_argument] if
+    [x] does not fit in 2 bits. *)
+
+val set_spare2 : t -> int -> unit
+(** [set_spare2 v x] writes [x] in place as the field {!val-spare2} reads in the
+    record [v]. No constraint, enum, size or presence reads the field, so the
+    record still passes its check. Raises [Invalid_argument] if [x] does not fit
     in 1 bit. *)
 
-val set_retransmit : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-(** [set_retransmit b v x] writes [x] in place as the field {!val-retransmit}
-    reads in the record [v]. It checks none of the record's constraints: check
-    the record again after a batch of writes. Raises [Invalid_argument] if [x]
-    does not fit in 1 bit. *)
-
-val set_farmbcounter : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-(** [set_farmbcounter b v x] writes [x] in place as the field
-    {!val-farmbcounter} reads in the record [v]. It checks none of the record's
-    constraints: check the record again after a batch of writes. Raises
-    [Invalid_argument] if [x] does not fit in 2 bits. *)
-
-val set_spare2 : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-(** [set_spare2 b v x] writes [x] in place as the field {!val-spare2} reads in
-    the record [v]. It checks none of the record's constraints: check the record
-    again after a batch of writes. Raises [Invalid_argument] if [x] does not fit
-    in 1 bit. *)
-
-val set_reportvalue : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-(** [set_reportvalue b v x] writes [x] in place as the field {!val-reportvalue}
-    reads in the record [v]. It checks none of the record's constraints: check
-    the record again after a batch of writes. Raises [Invalid_argument] if [x]
-    does not fit in 8 bits. *)
+val set_reportvalue : t -> int -> unit
+(** [set_reportvalue v x] writes [x] in place as the field {!val-reportvalue}
+    reads in the record [v]. No constraint, enum, size or presence reads the
+    field, so the record still passes its check. Raises [Invalid_argument] if
+    [x] does not fit in 8 bits. *)

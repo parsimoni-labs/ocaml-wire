@@ -934,11 +934,12 @@ let pp_fold_step s m =
   pp_step_within s m;
   pp_fold_step_index s ~within:(within s) ~m
 
-(* [check b length ~off ~len], the walk of [fold] with no output, which
+(* [check' buf length ~off ~len], the walk of [fold] with no output, which
    answers [off] for a record it accepts and [-1] otherwise, in the length of
-   [b] its caller read once: ocamlopt does not hoist [Bytes.length] out of the
-   caller's loop. A codec of constant [size] takes no window:
-   [check b length ~off] walks the record over its [size] bytes, which the
+   [buf] its caller read once: ocamlopt does not hoist [Bytes.length] out of the
+   caller's loop. The module's [check] makes its answer a view
+   ([View_module.pp_check]). A codec of constant [size] takes no window:
+   [check' buf length ~off] walks the record over its [size] bytes, which the
    bounds fold into one test. *)
 let pp_check ?size s =
   let unboxed = s.m.num = Unboxed in
@@ -962,15 +963,10 @@ let pp_check ?size s =
     let body = Buffer.contents body in
     let reads = mentions "buf" body in
     Fmt.pf s.ppf
-      "let[@inline always] check (%s : 'b Wire_runtime.Buf.t%s) (length : 'b \
-       Wire_runtime.Buf.length) %s : 'b check =@\n"
-      (if reads then "b" else "_b")
+      "let[@inline always] check' (%s : bytes%s) (length : int) %s : int =@\n"
+      (if reads then "buf" else "_buf")
       (if unboxed then " @ local" else "")
       (if Option.is_some size then "~off" else "~off ~len");
-    if reads then
-      Fmt.pf s.ppf "let buf = (b : _ Wire_runtime.Buf.t :> bytes) in@\n";
-    Fmt.pf s.ppf
-      "let length = (length : _ Wire_runtime.Buf.length :> int) in@\n";
     Option.iter (Fmt.pf s.ppf "let len = %d in@\n") size;
     Fmt.pf s.ppf "%s@\n" body
   in
@@ -1035,7 +1031,6 @@ let pp_body ~folds ?size s =
       pp_fold_step s "";
       pp_frames s ~visitor:"")
     folds;
-  Fmt.pf s.ppf "type 'b view = int@\ntype 'b check = int@\n@\n";
   pp_check ?size s
 
 let walks ?decide ~target ?(folds = []) ?size ~taken plan =
@@ -1084,9 +1079,7 @@ let pp_fold_errors ppf ~size =
      @\n\
      let window_ok buf off len =@\n\
      off >= 0 && len >= 0 && len <= Bytes.length buf - off@\n\
-     &&@\n\
-     match Wire_runtime.Buf.v buf with@\n\
-     | Wire_runtime.Buf.Any b -> %s@\n\
+     && %s@\n\
      @\n\
      let[@inline never] slot_error buf ~stride =@\n\
      let n = Bytes.length buf / stride in@\n\
@@ -1106,10 +1099,8 @@ let pp_fold_errors ppf ~size =
      go 0@\n\
      @\n"
     (match size with
-    | Some n ->
-        Fmt.str "len >= %d && is_ok (check b (Wire_runtime.Buf.length b) ~off)"
-          n
-    | None -> "is_ok (check b (Wire_runtime.Buf.length b) ~off ~len)")
+    | Some n -> Fmt.str "len >= %d && check' buf (Bytes.length buf) ~off >= 0" n
+    | None -> "check' buf (Bytes.length buf) ~off ~len >= 0")
 
 (* The fold of records back to back: a record of constant size through the
    frame loop over slots of that size, any other one at a time. [fold] names

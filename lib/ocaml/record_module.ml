@@ -733,7 +733,7 @@ let record_type ~maps f =
   match f.map with Some path -> List.assoc path maps | None -> type_of f
 
 let pp_record ~maps ppf fields =
-  Fmt.pf ppf "type t = {@\n";
+  Fmt.pf ppf "type record = {@\n";
   List.iter
     (fun f -> Fmt.pf ppf "  %s : %s;@\n" f.label (record_type ~maps f))
     fields;
@@ -760,7 +760,7 @@ let pp_printer ppf fields =
   in
   let has p = List.exists (fun f -> fst (printer f) = p) fields in
   Fmt.pf ppf
-    "let pp ppf (r : t) =@\n\
+    "let pp ppf (r : record) =@\n\
     \  let field name pp_v v =@\n\
     \    Format.pp_print_space ppf ();@\n\
     \    Format.pp_print_string ppf (name ^ \" = \");@\n\
@@ -828,35 +828,33 @@ let checked_read ~src f =
 (* {2 Views}
 
    A module whose codec no walk covers, as one under a map, has the views of
-   any other: [check] is [is_valid] answering a view, and an accessor reads
+   any other: [check] is [is_valid] answering a view or the codec's error,
+   and an accessor reads
    its field with the load [decode] makes, through its map's [dec], which
    takes any value the check accepted. *)
 
-let pp_view_check ~src ppf ~name =
+let pp_view_check ppf ~target =
   Fmt.pf ppf
-    "type 'b view = int@\n\
-     type 'b check = int@\n\
+    "type t = { buf : bytes%s; off : int }@\n\
      @\n\
-     let[@inline always] check (b : 'b Wire_runtime.Buf.t%s) (_ : 'b \
-     Wire_runtime.Buf.length) ~off : 'b check =@\n\
-    \  if is_valid (b : _ Wire_runtime.Buf.t :> bytes) off then off else -1@\n\
+     let[@inline never] refused buf off =@\n\
+    \  if off < 0 then@\n\
+    \    { %s.Error.at = off; field = []; kind = %s.Error.Unexpected_eof { \
+     expected = min_size; got = 0 } }@\n\
+    \  else match error buf off with Error e -> e | Ok _ -> no_error ()@\n\
      @\n\
-     let failed = Invalid_argument %S@\n\
-     @\n\
-     let[@inline always] is_ok (c : 'b check) = c >= 0@\n\
-     @\n\
-     let[@inline always] get (c : 'b check) : 'b view =@\n\
-    \  if c >= 0 then c else raise failed@\n\
+     let[@inline] check (buf : bytes) ~off =@\n\
+    \  if is_valid buf off then Ok { buf; off } else Error (refused buf off)@\n\
      @\n"
-    (if src.unboxed then " @ local" else "")
-    (name ^ ".get: the check failed")
+    (if target = `OxCaml then " @@ global" else "")
+    rt rt
 
 (* The accessor of each field, named [accessor f]. *)
 let pp_view_accessor ~src ppf ~accessor f =
   Fmt.pf ppf
-    "let[@inline always] %s (b : 'b Wire_runtime.Buf.t%s) (v : 'b view) =@\n\
-    \  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in@\n\
-    \  let off = v in@\n"
+    "let[@inline always] %s (v : t%s) =@\n\
+    \  let buf = v.buf in@\n\
+    \  let off = v.off in@\n"
     (accessor f)
     (if src.unboxed then " @ local" else "");
   (match f.store with
@@ -1145,8 +1143,8 @@ let pp_codec ~src ?views ppf ~target ~plan ~size =
   pp_decode ~src ppf ~plan ~size;
   pp_write ~src ppf ~target ~plan;
   Option.iter
-    (fun (name, accessor) ->
-      pp_view_check ~src ppf ~name;
+    (fun accessor ->
+      pp_view_check ppf ~target;
       List.iter (pp_view_accessor ~src ppf ~accessor) (all_fields plan))
     views
 
@@ -1181,9 +1179,7 @@ let own_names =
     "error";
     "write";
     "check";
-    "is_ok";
-    "get";
-    "failed";
+    "refused";
     "encode";
     "min_size";
     "t";

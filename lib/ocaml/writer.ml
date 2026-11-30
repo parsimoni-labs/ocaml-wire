@@ -317,6 +317,14 @@ let record_accessors plan =
   let names = accessors ~reserved:View_module.root_names (all_fields plan) in
   fun (f : field) -> List.assoc f.label names
 
+(* The folds of the module, then its [check], which answers a view of the
+   walk's [check']. *)
+let fold_and_check t w =
+  text (fun ppf ->
+      Scan_module.pp_fold ppf ~name:t.name ~size:w.views.View_module.size
+        (List.map (fun f -> f.scan) w.folds);
+      View_module.pp_check ppf w.views)
+
 (* The walks, then the record's members and the views, then the fold: the
    walks' functions come first, as in the F* rendering they are compared
    with, and are named apart from every name the record defines; the fold
@@ -325,7 +333,9 @@ let body ?decide t =
   (* A record's [size] is a function of the record, as for any shape, bound
      last: the module's own code reads the constant. *)
   let size =
-    match t.record with Some _ -> "let size (_ : t) = min_size\n" | None -> ""
+    match t.record with
+    | Some _ -> "let size (_ : record) = min_size\n"
+    | None -> ""
   in
   let record =
     match t.record with
@@ -333,8 +343,7 @@ let body ?decide t =
     | Some (plan, size) ->
         let maps = List.map (fun (path, ocaml, _) -> (path, ocaml)) t.maps in
         let views =
-          if Option.is_some t.walk then None
-          else Some (t.name, record_accessors plan)
+          if Option.is_some t.walk then None else Some (record_accessors plan)
         in
         text (fun ppf ->
             pp_maps ppf (all_fields plan);
@@ -365,8 +374,8 @@ let body ?decide t =
               (fun (r : View_module.record) ->
                 text (fun ppf ->
                     if r.module_name = None then
-                      Value_module.ml_root ppf w.views r
-                    else Value_module.ml_record ppf w.views r))
+                      Value_module.ml_root ppf ~target:t.target w.views r
+                    else Value_module.ml_record ppf ~target:t.target w.views r))
         in
         let ends = w.folds <> [] && Option.is_none w.views.size in
         let views, _ = View_module.ml ?values ~ends ~target:t.target w.views in
@@ -375,11 +384,7 @@ let body ?decide t =
             Value_module.helpers ~uses:(uses views) ^ views
           else views
         in
-        let fold =
-          text (fun ppf ->
-              Scan_module.pp_fold ppf ~name:t.name ~size:w.views.size
-                (List.map (fun f -> f.scan) w.folds))
-        in
+        let fold = fold_and_check t w in
         (walk, Scan_module.without_dead_bindings views, fold)
   in
   walk ^ record ^ views ^ size ^ fold

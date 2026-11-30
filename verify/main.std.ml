@@ -83,35 +83,36 @@ let param_var (p : Parsetree.function_param) =
   | _ -> None
 
 (* The accessors of the views of a record module: its top-level functions of
-   a buffer [b] and a view [v], but its setters. *)
+   a view [v], but its setters. *)
 let accessors ctx =
   Hashtbl.fold
     (fun k _ acc ->
       if String.contains k '.' || String.starts_with ~prefix:"set_" k then acc
       else
         match List.map param_var (function_params ctx k) with
-        | [ Some "b"; Some "v" ] -> k :: acc
+        | [ Some ("v" | "_v") ] -> k :: acc
         | _ -> acc)
     ctx.globals []
   |> List.sort_uniq String.compare
 
-(* A record module: [is_valid buf off], [check b len ~off] and every
-   accessor behind a check, [len] the length of [b] as [Buf.length] reads
-   it. *)
+(* A record module: [is_valid buf off], the walk [check' b len ~off] of its
+   check and every accessor of the view it answers, [len] the length of
+   [b]. *)
 let record ~spec ~bound ctx =
   let viewed = [ b; Int_input "len"; Int_input "off" ] in
   let pre = "len = Bytes.length b" and window = ("off", "len - off") in
-  let checked = "check b len ~off" in
+  let checked = "check' b len ~off" in
   entry ~spec ~bound ~inputs:[ buf; Int_input "off" ]
     ~window:("off", "Bytes.length buf - off")
     "is_valid" "is_valid buf off"
   :: entry ~pre ~spec ~bound ~inputs:viewed ~window "check"
-       (Fmt.str "is_ok (%s)" checked)
+       (Fmt.str "%s >= 0" checked)
   :: List.map
        (fun v ->
          entry ~pre ~bound ~inputs:viewed ~window (v ^ " after check")
-           (Fmt.str "let c = %s in if is_ok c then %s b (get c) else 0" checked
-              v))
+           (Fmt.str
+              "let c = %s in if c >= 0 then %s { buf = b; off = c } else 0"
+              checked v))
        (accessors ctx)
 
 (* What fold_frames must establish of each frame it hands frames_record,

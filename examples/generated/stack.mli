@@ -13,118 +13,93 @@
 
 (** The views of the records of [StackTCP]. *)
 module Stack_tcp : sig
-  type 'b view = private int
-  (** The type for the records of [StackTCP] that passed a check in the buffer
-      named ['b]. *)
+  type t
+  (** The type for the views of the records of [StackTCP] that passed their
+      check: a buffer and the offset of a record in it. *)
 
-  type 'b check = private int
-  (** The type for the answers of a check of a record of [StackTCP] in the
-      buffer named ['b]. *)
+  val src_port : t -> Wire_runtime.UInt16.t
+  (** [src_port v] is the field [src_port] of the record [v]. *)
 
-  val is_ok : 'b check -> bool
-  (** [is_ok k] is [true] iff the check [k] passed. *)
+  val dst_port : t -> Wire_runtime.UInt16.t
+  (** [dst_port v] is the field [dst_port] of the record [v]. *)
 
-  val get : 'b check -> 'b view
-  (** [get k] is the view of the record the check [k] passed. Raises
-      [Invalid_argument] if [is_ok k] is [false]: a refused record is input,
-      test {!is_ok} first. *)
+  val seq : t -> Wire_runtime.UInt32.t
+  (** [seq v] is the field [seq] of the record [v]. *)
 
-  val src_port : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t
-  (** [src_port b v] is the field [src_port] of the record [v]. *)
+  val ack : t -> Wire_runtime.UInt32.t
+  (** [ack v] is the field [ack] of the record [v]. *)
 
-  val dst_port : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t
-  (** [dst_port b v] is the field [dst_port] of the record [v]. *)
+  val data_offset : t -> int
+  (** [data_offset v] is the field [data_offset] of the record [v]. *)
 
-  val seq : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt32.t
-  (** [seq b v] is the field [seq] of the record [v]. *)
+  val reserved : t -> int
+  (** [reserved v] is the field [reserved] of the record [v]. *)
 
-  val ack : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt32.t
-  (** [ack b v] is the field [ack] of the record [v]. *)
+  val flags : t -> int
+  (** [flags v] is the field [flags] of the record [v]. *)
 
-  val data_offset : 'b Wire_runtime.Buf.t -> 'b view -> int
-  (** [data_offset b v] is the field [data_offset] of the record [v]. *)
+  val window : t -> Wire_runtime.UInt16.t
+  (** [window v] is the field [window] of the record [v]. *)
 
-  val reserved : 'b Wire_runtime.Buf.t -> 'b view -> int
-  (** [reserved b v] is the field [reserved] of the record [v]. *)
+  val checksum : t -> Wire_runtime.UInt16.t
+  (** [checksum v] is the field [checksum] of the record [v]. *)
 
-  val flags : 'b Wire_runtime.Buf.t -> 'b view -> int
-  (** [flags b v] is the field [flags] of the record [v]. *)
+  val urgent : t -> Wire_runtime.UInt16.t
+  (** [urgent v] is the field [urgent] of the record [v]. *)
 
-  val window : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t
-  (** [window b v] is the field [window] of the record [v]. *)
+  val options : t -> Bytesrw.Bytes.Slice.t
+  (** [options v] is the field [options] of the record [v], a slice of its
+      buffer, with no byte copied. If bytes of its buffer written since the
+      check move it out of the buffer, it is read as absent. *)
 
-  val checksum : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t
-  (** [checksum b v] is the field [checksum] of the record [v]. *)
+  val set_src_port : t -> Wire_runtime.UInt16.t -> unit
+  (** [set_src_port v x] writes [x] in place as the field {!val-src_port} reads
+      in the record [v]. No constraint, enum, size or presence reads the field,
+      so the record still passes its check. *)
 
-  val urgent : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t
-  (** [urgent b v] is the field [urgent] of the record [v]. *)
+  val set_dst_port : t -> Wire_runtime.UInt16.t -> unit
+  (** [set_dst_port v x] writes [x] in place as the field {!val-dst_port} reads
+      in the record [v]. No constraint, enum, size or presence reads the field,
+      so the record still passes its check. *)
 
-  val options : 'b Wire_runtime.Buf.t -> 'b view -> Bytesrw.Bytes.Slice.t
-  (** [options b v] is the field [options] of the record [v], a slice of [b],
-      with no byte copied. If bytes of [b] written since the check move it out
-      of [b], it is read as absent. *)
+  val set_seq : t -> Wire_runtime.UInt32.t -> unit
+  (** [set_seq v x] writes [x] in place as the field {!val-seq} reads in the
+      record [v]. No constraint, enum, size or presence reads the field, so the
+      record still passes its check. *)
 
-  val set_src_port :
-    'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t -> unit
-  (** [set_src_port b v x] writes [x] in place as the field {!val-src_port}
-      reads in the record [v]. It checks none of the record's constraints: check
-      the record again after a batch of writes. *)
+  val set_ack : t -> Wire_runtime.UInt32.t -> unit
+  (** [set_ack v x] writes [x] in place as the field {!val-ack} reads in the
+      record [v]. No constraint, enum, size or presence reads the field, so the
+      record still passes its check. *)
 
-  val set_dst_port :
-    'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t -> unit
-  (** [set_dst_port b v x] writes [x] in place as the field {!val-dst_port}
-      reads in the record [v]. It checks none of the record's constraints: check
-      the record again after a batch of writes. *)
-
-  val set_seq :
-    'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt32.t -> unit
-  (** [set_seq b v x] writes [x] in place as the field {!val-seq} reads in the
-      record [v]. It checks none of the record's constraints: check the record
-      again after a batch of writes. *)
-
-  val set_ack :
-    'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt32.t -> unit
-  (** [set_ack b v x] writes [x] in place as the field {!val-ack} reads in the
-      record [v]. It checks none of the record's constraints: check the record
-      again after a batch of writes. *)
-
-  val set_data_offset : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-  (** [set_data_offset b v x] writes [x] in place as the field
-      {!val-data_offset} reads in the record [v]. It checks none of the record's
-      constraints: check the record again after a batch of writes. Raises
-      [Invalid_argument] if [x] does not fit in 4 bits. *)
-
-  val set_reserved : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-  (** [set_reserved b v x] writes [x] in place as the field {!val-reserved}
-      reads in the record [v]. It checks none of the record's constraints: check
-      the record again after a batch of writes. Raises [Invalid_argument] if [x]
+  val set_reserved : t -> int -> unit
+  (** [set_reserved v x] writes [x] in place as the field {!val-reserved} reads
+      in the record [v]. No constraint, enum, size or presence reads the field,
+      so the record still passes its check. Raises [Invalid_argument] if [x]
       does not fit in 3 bits. *)
 
-  val set_flags : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-  (** [set_flags b v x] writes [x] in place as the field {!val-flags} reads in
-      the record [v]. It checks none of the record's constraints: check the
-      record again after a batch of writes. Raises [Invalid_argument] if [x]
-      does not fit in 9 bits. *)
+  val set_flags : t -> int -> unit
+  (** [set_flags v x] writes [x] in place as the field {!val-flags} reads in the
+      record [v]. No constraint, enum, size or presence reads the field, so the
+      record still passes its check. Raises [Invalid_argument] if [x] does not
+      fit in 9 bits. *)
 
-  val set_window :
-    'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t -> unit
-  (** [set_window b v x] writes [x] in place as the field {!val-window} reads in
-      the record [v]. It checks none of the record's constraints: check the
-      record again after a batch of writes. *)
+  val set_window : t -> Wire_runtime.UInt16.t -> unit
+  (** [set_window v x] writes [x] in place as the field {!val-window} reads in
+      the record [v]. No constraint, enum, size or presence reads the field, so
+      the record still passes its check. *)
 
-  val set_checksum :
-    'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t -> unit
-  (** [set_checksum b v x] writes [x] in place as the field {!val-checksum}
-      reads in the record [v]. It checks none of the record's constraints: check
-      the record again after a batch of writes. *)
+  val set_checksum : t -> Wire_runtime.UInt16.t -> unit
+  (** [set_checksum v x] writes [x] in place as the field {!val-checksum} reads
+      in the record [v]. No constraint, enum, size or presence reads the field,
+      so the record still passes its check. *)
 
-  val set_urgent :
-    'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t -> unit
-  (** [set_urgent b v x] writes [x] in place as the field {!val-urgent} reads in
-      the record [v]. It checks none of the record's constraints: check the
-      record again after a batch of writes. *)
+  val set_urgent : t -> Wire_runtime.UInt16.t -> unit
+  (** [set_urgent v x] writes [x] in place as the field {!val-urgent} reads in
+      the record [v]. No constraint, enum, size or presence reads the field, so
+      the record still passes its check. *)
 
-  type t = {
+  type record = {
     src_port : Wire_runtime.UInt16.t;
     dst_port : Wire_runtime.UInt16.t;
     seq : Wire_runtime.UInt32.t;
@@ -141,73 +116,52 @@ module Stack_tcp : sig
       field of bytes a slice of the buffer it was decoded from or a string, a
       record a field holds its module's. *)
 
-  val pp : Format.formatter -> t -> unit
+  val pp : Format.formatter -> record -> unit
   (** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)
 
-  val size : t -> int
+  val size : record -> int
   (** [size r] is the number of bytes {!val-encode} writes for [r]. *)
 end
 
 (** The views of the records of [StackUDP]. *)
 module Stack_udp : sig
-  type 'b view = private int
-  (** The type for the records of [StackUDP] that passed a check in the buffer
-      named ['b]. *)
+  type t
+  (** The type for the views of the records of [StackUDP] that passed their
+      check: a buffer and the offset of a record in it. *)
 
-  type 'b check = private int
-  (** The type for the answers of a check of a record of [StackUDP] in the
-      buffer named ['b]. *)
+  val src_port : t -> Wire_runtime.UInt16.t
+  (** [src_port v] is the field [src_port] of the record [v]. *)
 
-  val is_ok : 'b check -> bool
-  (** [is_ok k] is [true] iff the check [k] passed. *)
+  val dst_port : t -> Wire_runtime.UInt16.t
+  (** [dst_port v] is the field [dst_port] of the record [v]. *)
 
-  val get : 'b check -> 'b view
-  (** [get k] is the view of the record the check [k] passed. Raises
-      [Invalid_argument] if [is_ok k] is [false]: a refused record is input,
-      test {!is_ok} first. *)
+  val length : t -> Wire_runtime.UInt16.t
+  (** [length v] is the field [length] of the record [v]. *)
 
-  val src_port : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t
-  (** [src_port b v] is the field [src_port] of the record [v]. *)
+  val checksum : t -> Wire_runtime.UInt16.t
+  (** [checksum v] is the field [checksum] of the record [v]. *)
 
-  val dst_port : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t
-  (** [dst_port b v] is the field [dst_port] of the record [v]. *)
+  val payload : t -> Bytesrw.Bytes.Slice.t
+  (** [payload v] is the field [payload] of the record [v], a slice of its
+      buffer, with no byte copied. If bytes of its buffer written since the
+      check move it out of the buffer, it is read as absent. *)
 
-  val length : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t
-  (** [length b v] is the field [length] of the record [v]. *)
+  val set_src_port : t -> Wire_runtime.UInt16.t -> unit
+  (** [set_src_port v x] writes [x] in place as the field {!val-src_port} reads
+      in the record [v]. No constraint, enum, size or presence reads the field,
+      so the record still passes its check. *)
 
-  val checksum : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t
-  (** [checksum b v] is the field [checksum] of the record [v]. *)
+  val set_dst_port : t -> Wire_runtime.UInt16.t -> unit
+  (** [set_dst_port v x] writes [x] in place as the field {!val-dst_port} reads
+      in the record [v]. No constraint, enum, size or presence reads the field,
+      so the record still passes its check. *)
 
-  val payload : 'b Wire_runtime.Buf.t -> 'b view -> Bytesrw.Bytes.Slice.t
-  (** [payload b v] is the field [payload] of the record [v], a slice of [b],
-      with no byte copied. If bytes of [b] written since the check move it out
-      of [b], it is read as absent. *)
+  val set_checksum : t -> Wire_runtime.UInt16.t -> unit
+  (** [set_checksum v x] writes [x] in place as the field {!val-checksum} reads
+      in the record [v]. No constraint, enum, size or presence reads the field,
+      so the record still passes its check. *)
 
-  val set_src_port :
-    'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t -> unit
-  (** [set_src_port b v x] writes [x] in place as the field {!val-src_port}
-      reads in the record [v]. It checks none of the record's constraints: check
-      the record again after a batch of writes. *)
-
-  val set_dst_port :
-    'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t -> unit
-  (** [set_dst_port b v x] writes [x] in place as the field {!val-dst_port}
-      reads in the record [v]. It checks none of the record's constraints: check
-      the record again after a batch of writes. *)
-
-  val set_length :
-    'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t -> unit
-  (** [set_length b v x] writes [x] in place as the field {!val-length} reads in
-      the record [v]. It checks none of the record's constraints: check the
-      record again after a batch of writes. *)
-
-  val set_checksum :
-    'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t -> unit
-  (** [set_checksum b v x] writes [x] in place as the field {!val-checksum}
-      reads in the record [v]. It checks none of the record's constraints: check
-      the record again after a batch of writes. *)
-
-  type t = {
+  type record = {
     src_port : Wire_runtime.UInt16.t;
     dst_port : Wire_runtime.UInt16.t;
     length : Wire_runtime.UInt16.t;
@@ -218,177 +172,125 @@ module Stack_udp : sig
       field of bytes a slice of the buffer it was decoded from or a string, a
       record a field holds its module's. *)
 
-  val pp : Format.formatter -> t -> unit
+  val pp : Format.formatter -> record -> unit
   (** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)
 
-  val size : t -> int
+  val size : record -> int
   (** [size r] is the number of bytes {!val-encode} writes for [r]. *)
 end
 
 (** The views of the records of [StackIPv4]. *)
 module Stack_ipv4 : sig
-  type 'b view = private int
-  (** The type for the records of [StackIPv4] that passed a check in the buffer
-      named ['b]. *)
+  type t
+  (** The type for the views of the records of [StackIPv4] that passed their
+      check: a buffer and the offset of a record in it. *)
 
-  type 'b check = private int
-  (** The type for the answers of a check of a record of [StackIPv4] in the
-      buffer named ['b]. *)
+  val version : t -> int
+  (** [version v] is the field [version] of the record [v]. *)
 
-  val is_ok : 'b check -> bool
-  (** [is_ok k] is [true] iff the check [k] passed. *)
+  val ihl : t -> int
+  (** [ihl v] is the field [ihl] of the record [v]. *)
 
-  val get : 'b check -> 'b view
-  (** [get k] is the view of the record the check [k] passed. Raises
-      [Invalid_argument] if [is_ok k] is [false]: a refused record is input,
-      test {!is_ok} first. *)
+  val dscp : t -> int
+  (** [dscp v] is the field [dscp] of the record [v]. *)
 
-  val version : 'b Wire_runtime.Buf.t -> 'b view -> int
-  (** [version b v] is the field [version] of the record [v]. *)
+  val ecn : t -> int
+  (** [ecn v] is the field [ecn] of the record [v]. *)
 
-  val ihl : 'b Wire_runtime.Buf.t -> 'b view -> int
-  (** [ihl b v] is the field [ihl] of the record [v]. *)
+  val total_length : t -> Wire_runtime.UInt16.t
+  (** [total_length v] is the field [total_length] of the record [v]. *)
 
-  val dscp : 'b Wire_runtime.Buf.t -> 'b view -> int
-  (** [dscp b v] is the field [dscp] of the record [v]. *)
+  val identification : t -> Wire_runtime.UInt16.t
+  (** [identification v] is the field [identification] of the record [v]. *)
 
-  val ecn : 'b Wire_runtime.Buf.t -> 'b view -> int
-  (** [ecn b v] is the field [ecn] of the record [v]. *)
+  val flags : t -> int
+  (** [flags v] is the field [flags] of the record [v]. *)
 
-  val total_length : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t
-  (** [total_length b v] is the field [total_length] of the record [v]. *)
+  val fragment_offset : t -> int
+  (** [fragment_offset v] is the field [fragment_offset] of the record [v]. *)
 
-  val identification : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t
-  (** [identification b v] is the field [identification] of the record [v]. *)
+  val ttl : t -> Wire_runtime.UInt8.t
+  (** [ttl v] is the field [ttl] of the record [v]. *)
 
-  val flags : 'b Wire_runtime.Buf.t -> 'b view -> int
-  (** [flags b v] is the field [flags] of the record [v]. *)
+  val protocol : t -> Wire_runtime.UInt8.t
+  (** [protocol v] is the field [protocol] of the record [v]. *)
 
-  val fragment_offset : 'b Wire_runtime.Buf.t -> 'b view -> int
-  (** [fragment_offset b v] is the field [fragment_offset] of the record [v]. *)
+  val checksum : t -> Wire_runtime.UInt16.t
+  (** [checksum v] is the field [checksum] of the record [v]. *)
 
-  val ttl : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt8.t
-  (** [ttl b v] is the field [ttl] of the record [v]. *)
+  val src : t -> Wire_runtime.UInt32.t
+  (** [src v] is the field [src] of the record [v]. *)
 
-  val protocol : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt8.t
-  (** [protocol b v] is the field [protocol] of the record [v]. *)
+  val dst : t -> Wire_runtime.UInt32.t
+  (** [dst v] is the field [dst] of the record [v]. *)
 
-  val checksum : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t
-  (** [checksum b v] is the field [checksum] of the record [v]. *)
+  val options : t -> Bytesrw.Bytes.Slice.t
+  (** [options v] is the field [options] of the record [v], a slice of its
+      buffer, with no byte copied. If bytes of its buffer written since the
+      check move it out of the buffer, it is read as absent. *)
 
-  val src : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt32.t
-  (** [src b v] is the field [src] of the record [v]. *)
+  val tcp : t -> Stack_tcp.t option
+  (** [tcp v] is the view of the record [tcp] of [v], [None] when it is absent
+      or its fixed bytes do not lie in the buffer. The check of [v] made the
+      record's checks and none runs again: if bytes of the buffer were written
+      since, a read may return a value they break, never a byte outside the
+      buffer. *)
 
-  val dst : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt32.t
-  (** [dst b v] is the field [dst] of the record [v]. *)
+  val udp : t -> Stack_udp.t option
+  (** [udp v] is the view of the record [udp] of [v], [None] when it is absent
+      or its fixed bytes do not lie in the buffer. The check of [v] made the
+      record's checks and none runs again: if bytes of the buffer were written
+      since, a read may return a value they break, never a byte outside the
+      buffer. *)
 
-  val options : 'b Wire_runtime.Buf.t -> 'b view -> Bytesrw.Bytes.Slice.t
-  (** [options b v] is the field [options] of the record [v], a slice of [b],
-      with no byte copied. If bytes of [b] written since the check move it out
-      of [b], it is read as absent. *)
+  val opaque_present : t -> bool
+  (** [opaque_present v] is [true] iff the optional field it names is present in
+      the record [v]. If bytes of its buffer written since the check move it out
+      of the buffer, it is read as absent. *)
 
-  val tcp : 'b Wire_runtime.Buf.t -> 'b view -> 'b Stack_tcp.check
-  (** [tcp b v] is the record [tcp] of [v] as a check of {!module-Stack_tcp},
-      which passes iff the record is present and its fixed bytes lie in [b]. The
-      check of [v] made the record's checks and none runs again: if bytes of [b]
-      were written since, a read may return a value they break, never a byte
-      outside [b]. *)
+  val opaque : t -> Bytesrw.Bytes.Slice.t
+  (** [opaque v] is the field [opaque] of the record [v], a slice of its buffer,
+      with no byte copied. If bytes of its buffer written since the check move
+      it out of the buffer, it is read as absent. *)
 
-  val udp : 'b Wire_runtime.Buf.t -> 'b view -> 'b Stack_udp.check
-  (** [udp b v] is the record [udp] of [v] as a check of {!module-Stack_udp},
-      which passes iff the record is present and its fixed bytes lie in [b]. The
-      check of [v] made the record's checks and none runs again: if bytes of [b]
-      were written since, a read may return a value they break, never a byte
-      outside [b]. *)
-
-  val opaque_present : 'b Wire_runtime.Buf.t -> 'b view -> bool
-  (** [opaque_present b v] is [true] iff the optional field it names is present
-      in the record [v]. If bytes of [b] written since the check move it out of
-      [b], it is read as absent. *)
-
-  val opaque : 'b Wire_runtime.Buf.t -> 'b view -> Bytesrw.Bytes.Slice.t
-  (** [opaque b v] is the field [opaque] of the record [v], a slice of [b], with
-      no byte copied. If bytes of [b] written since the check move it out of
-      [b], it is read as absent. *)
-
-  val set_version : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-  (** [set_version b v x] writes [x] in place as the field {!val-version} reads
-      in the record [v]. It checks none of the record's constraints: check the
-      record again after a batch of writes. Raises [Invalid_argument] if [x]
-      does not fit in 4 bits. *)
-
-  val set_ihl : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-  (** [set_ihl b v x] writes [x] in place as the field {!val-ihl} reads in the
-      record [v]. It checks none of the record's constraints: check the record
-      again after a batch of writes. Raises [Invalid_argument] if [x] does not
-      fit in 4 bits. *)
-
-  val set_dscp : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-  (** [set_dscp b v x] writes [x] in place as the field {!val-dscp} reads in the
-      record [v]. It checks none of the record's constraints: check the record
-      again after a batch of writes. Raises [Invalid_argument] if [x] does not
+  val set_dscp : t -> int -> unit
+  (** [set_dscp v x] writes [x] in place as the field {!val-dscp} reads in the
+      record [v]. No constraint, enum, size or presence reads the field, so the
+      record still passes its check. Raises [Invalid_argument] if [x] does not
       fit in 6 bits. *)
 
-  val set_ecn : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-  (** [set_ecn b v x] writes [x] in place as the field {!val-ecn} reads in the
-      record [v]. It checks none of the record's constraints: check the record
-      again after a batch of writes. Raises [Invalid_argument] if [x] does not
+  val set_ecn : t -> int -> unit
+  (** [set_ecn v x] writes [x] in place as the field {!val-ecn} reads in the
+      record [v]. No constraint, enum, size or presence reads the field, so the
+      record still passes its check. Raises [Invalid_argument] if [x] does not
       fit in 2 bits. *)
 
-  val set_total_length :
-    'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t -> unit
-  (** [set_total_length b v x] writes [x] in place as the field
-      {!val-total_length} reads in the record [v]. It checks none of the
-      record's constraints: check the record again after a batch of writes. *)
+  val set_identification : t -> Wire_runtime.UInt16.t -> unit
+  (** [set_identification v x] writes [x] in place as the field
+      {!val-identification} reads in the record [v]. No constraint, enum, size
+      or presence reads the field, so the record still passes its check. *)
 
-  val set_identification :
-    'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t -> unit
-  (** [set_identification b v x] writes [x] in place as the field
-      {!val-identification} reads in the record [v]. It checks none of the
-      record's constraints: check the record again after a batch of writes. *)
+  val set_ttl : t -> Wire_runtime.UInt8.t -> unit
+  (** [set_ttl v x] writes [x] in place as the field {!val-ttl} reads in the
+      record [v]. No constraint, enum, size or presence reads the field, so the
+      record still passes its check. *)
 
-  val set_flags : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-  (** [set_flags b v x] writes [x] in place as the field {!val-flags} reads in
-      the record [v]. It checks none of the record's constraints: check the
-      record again after a batch of writes. Raises [Invalid_argument] if [x]
-      does not fit in 3 bits. *)
+  val set_checksum : t -> Wire_runtime.UInt16.t -> unit
+  (** [set_checksum v x] writes [x] in place as the field {!val-checksum} reads
+      in the record [v]. No constraint, enum, size or presence reads the field,
+      so the record still passes its check. *)
 
-  val set_fragment_offset : 'b Wire_runtime.Buf.t -> 'b view -> int -> unit
-  (** [set_fragment_offset b v x] writes [x] in place as the field
-      {!val-fragment_offset} reads in the record [v]. It checks none of the
-      record's constraints: check the record again after a batch of writes.
-      Raises [Invalid_argument] if [x] does not fit in 13 bits. *)
+  val set_src : t -> Wire_runtime.UInt32.t -> unit
+  (** [set_src v x] writes [x] in place as the field {!val-src} reads in the
+      record [v]. No constraint, enum, size or presence reads the field, so the
+      record still passes its check. *)
 
-  val set_ttl : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt8.t -> unit
-  (** [set_ttl b v x] writes [x] in place as the field {!val-ttl} reads in the
-      record [v]. It checks none of the record's constraints: check the record
-      again after a batch of writes. *)
+  val set_dst : t -> Wire_runtime.UInt32.t -> unit
+  (** [set_dst v x] writes [x] in place as the field {!val-dst} reads in the
+      record [v]. No constraint, enum, size or presence reads the field, so the
+      record still passes its check. *)
 
-  val set_protocol :
-    'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt8.t -> unit
-  (** [set_protocol b v x] writes [x] in place as the field {!val-protocol}
-      reads in the record [v]. It checks none of the record's constraints: check
-      the record again after a batch of writes. *)
-
-  val set_checksum :
-    'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t -> unit
-  (** [set_checksum b v x] writes [x] in place as the field {!val-checksum}
-      reads in the record [v]. It checks none of the record's constraints: check
-      the record again after a batch of writes. *)
-
-  val set_src :
-    'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt32.t -> unit
-  (** [set_src b v x] writes [x] in place as the field {!val-src} reads in the
-      record [v]. It checks none of the record's constraints: check the record
-      again after a batch of writes. *)
-
-  val set_dst :
-    'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt32.t -> unit
-  (** [set_dst b v x] writes [x] in place as the field {!val-dst} reads in the
-      record [v]. It checks none of the record's constraints: check the record
-      again after a batch of writes. *)
-
-  type t = {
+  type record = {
     version : int;
     ihl : int;
     dscp : int;
@@ -403,88 +305,66 @@ module Stack_ipv4 : sig
     src : Wire_runtime.UInt32.t;
     dst : Wire_runtime.UInt32.t;
     options : Bytesrw.Bytes.Slice.t;
-    tcp : Stack_tcp.t option;
-    udp : Stack_udp.t option;
+    tcp : Stack_tcp.record option;
+    udp : Stack_udp.record option;
     opaque : Bytesrw.Bytes.Slice.t option;
   }
   (** The type for the records of [StackIPv4]: an optional field is an option, a
       field of bytes a slice of the buffer it was decoded from or a string, a
       record a field holds its module's. *)
 
-  val pp : Format.formatter -> t -> unit
+  val pp : Format.formatter -> record -> unit
   (** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)
 
-  val size : t -> int
+  val size : record -> int
   (** [size r] is the number of bytes {!val-encode} writes for [r]. *)
 end
 
-type 'b view = private int
-(** The type for the records of [EthernetStack] that passed a check in the
-    buffer named ['b]. *)
+type t
+(** The type for the views of the records of [EthernetStack] that passed their
+    check: a buffer and the offset of a record in it. *)
 
-type 'b check = private int
-(** The type for the answers of a check of a record of [EthernetStack] in the
-    buffer named ['b]. *)
+val check : ?len:int -> bytes -> off:int -> (t, Wire_runtime.Error.t) result
+(** [check ~len buf ~off] is the view of the record at [off] in the [len] bytes
+    there (defaults to the bytes from [off] to the end of [buf]), as
+    [View.check] makes it, or the codec's error on those bytes. It never raises:
+    a negative [off] or a window [buf] does not hold is an [Unexpected_eof] at
+    [off]. *)
 
-val check :
-  'b Wire_runtime.Buf.t ->
-  'b Wire_runtime.Buf.length ->
-  off:int ->
-  len:int ->
-  'b check
-(** [check b length ~off ~len] is the check of the record at [off] in the [len]
-    bytes there, as [Wire.Codec.View.check] makes it, where [length] is
-    [Wire.Buf.length b], read once per buffer. It never raises and allocates
-    nothing: a window [b] does not hold is refused. *)
+val dst : t -> Bytesrw.Bytes.Slice.t
+(** [dst v] is the field [dst] of the record [v], a slice of its buffer, with no
+    byte copied. If bytes of its buffer written since the check move it out of
+    the buffer, it is read as absent. *)
 
-val is_ok : 'b check -> bool
-(** [is_ok k] is [true] iff the check [k] passed. *)
+val src : t -> Bytesrw.Bytes.Slice.t
+(** [src v] is the field [src] of the record [v], a slice of its buffer, with no
+    byte copied. If bytes of its buffer written since the check move it out of
+    the buffer, it is read as absent. *)
 
-val get : 'b check -> 'b view
-(** [get k] is the view of the record the check [k] passed. Raises
-    [Invalid_argument] if [is_ok k] is [false]: a refused record is input, test
-    {!is_ok} first. *)
+val ether_type : t -> Wire_runtime.UInt16.t
+(** [ether_type v] is the field [ether_type] of the record [v]. *)
 
-val dst : 'b Wire_runtime.Buf.t -> 'b view -> Bytesrw.Bytes.Slice.t
-(** [dst b v] is the field [dst] of the record [v], a slice of [b], with no byte
-    copied. If bytes of [b] written since the check move it out of [b], it is
-    read as absent. *)
+val ipv4 : t -> Stack_ipv4.t option
+(** [ipv4 v] is the view of the record [ipv4] of [v], [None] when it is absent
+    or its fixed bytes do not lie in the buffer. The check of [v] made the
+    record's checks and none runs again: if bytes of the buffer were written
+    since, a read may return a value they break, never a byte outside the
+    buffer. *)
 
-val src : 'b Wire_runtime.Buf.t -> 'b view -> Bytesrw.Bytes.Slice.t
-(** [src b v] is the field [src] of the record [v], a slice of [b], with no byte
-    copied. If bytes of [b] written since the check move it out of [b], it is
-    read as absent. *)
-
-val ether_type : 'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t
-(** [ether_type b v] is the field [ether_type] of the record [v]. *)
-
-val ipv4 : 'b Wire_runtime.Buf.t -> 'b view -> 'b Stack_ipv4.check
-(** [ipv4 b v] is the record [ipv4] of [v] as a check of {!module-Stack_ipv4},
-    which passes iff the record is present and its fixed bytes lie in [b]. The
-    check of [v] made the record's checks and none runs again: if bytes of [b]
-    were written since, a read may return a value they break, never a byte
-    outside [b]. *)
-
-val set_ether_type :
-  'b Wire_runtime.Buf.t -> 'b view -> Wire_runtime.UInt16.t -> unit
-(** [set_ether_type b v x] writes [x] in place as the field {!val-ether_type}
-    reads in the record [v]. It checks none of the record's constraints: check
-    the record again after a batch of writes. *)
-
-type t = {
+type record = {
   dst : Bytesrw.Bytes.Slice.t;
   src : Bytesrw.Bytes.Slice.t;
   ether_type : Wire_runtime.UInt16.t;
-  ipv4 : Stack_ipv4.t option;
+  ipv4 : Stack_ipv4.record option;
 }
 (** The type for the records of [EthernetStack]: an optional field is an option,
     a field of bytes a slice of the buffer it was decoded from or a string, a
     record a field holds its module's. *)
 
-val pp : Format.formatter -> t -> unit
+val pp : Format.formatter -> record -> unit
 (** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)
 
-val size : t -> int
+val size : record -> int
 (** [size r] is the number of bytes {!val-encode} writes for [r]. *)
 
 val min_size : int
@@ -495,12 +375,12 @@ val validate : bytes -> off:int -> (unit, Wire_runtime.Error.t) result
     codec's checks, and the codec's error otherwise. Raises [Invalid_argument]
     if [off] is negative. *)
 
-val decode : bytes -> off:int -> (t, Wire_runtime.Error.t) result
+val decode : bytes -> off:int -> (record, Wire_runtime.Error.t) result
 (** [decode buf ~off] is the record at [off] in [buf], checked to the end of
     [buf] as {!val-check} checks it, or the codec's error. Raises
     [Invalid_argument] if [off] is negative. *)
 
-val encode : t -> bytes -> off:int -> unit
+val encode : record -> bytes -> off:int -> unit
 (** [encode r buf ~off] writes [r] at [off] in [buf]. Raises [Invalid_argument]
     if [r] does not fit, or if its values break a size, a presence or a check of
     the record, as the codec's encoder does; the bytes it wrote are then scrap.

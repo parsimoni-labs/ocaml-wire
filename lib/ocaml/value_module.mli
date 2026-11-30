@@ -9,13 +9,24 @@ val helpers : uses:(string -> bool) -> string
 (** [helpers ~uses] is the functions the values raise through that [uses] names,
     written once before the views. *)
 
-val ml_record : Format.formatter -> View_module.t -> View_module.record -> unit
-(** [ml_record ppf t r] writes, in the module of the record [r] a field holds,
-    its record type [t], [of_view], [encode_at], [size] and [error_at]. *)
+val ml_record :
+  Format.formatter ->
+  target:[ `OCaml | `OxCaml ] ->
+  View_module.t ->
+  View_module.record ->
+  unit
+(** [ml_record ppf ~target t r] writes, in the module of the record [r] a field
+    holds, its record type [record], [of_view], [encode_at], [size] and
+    [error_at]. *)
 
-val ml_root : Format.formatter -> View_module.t -> View_module.record -> unit
-(** [ml_root ppf t r] writes the same for the codec's own record [r], then
-    [min_size], [is_valid], [decode], [validate] and [encode]. *)
+val ml_root :
+  Format.formatter ->
+  target:[ `OCaml | `OxCaml ] ->
+  View_module.t ->
+  View_module.record ->
+  unit
+(** [ml_root ppf ~target t r] writes the same for the codec's own record [r],
+    then [min_size], [is_valid], [decode], [validate] and [encode]. *)
 
 val mli_record :
   Format.formatter ->

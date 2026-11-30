@@ -37,6 +37,8 @@ type value =
   | Exn of string
   | Closure of closure
   | Prim of prim * (Asttypes.arg_label * value) list
+  | Record of (string * value) list (* a view: its buffer and offset *)
+  | Option of value option (* the view of a record a field holds *)
 
 and closure = {
   cname : string;
@@ -143,6 +145,8 @@ let type_name = function
   | Exn e -> e
   | Closure c -> Fmt.str "the function %s" c.cname
   | Prim (p, _) -> Fmt.str "the primitive %s" p.pname
+  | Record _ -> "a record"
+  | Option _ -> "an option"
 
 let int loc = function
   | Int t -> t
@@ -1033,6 +1037,35 @@ and eval ctx env path e k =
       eval ctx env path lo (fun path vlo ->
           eval ctx env path hi (fun path vhi ->
               for_loop ctx env path pat (int loc vlo) (int loc vhi) body k))
+  | Pexp_record _ | Pexp_field _
+  | Pexp_construct ({ txt = Lident ("None" | "Some"); _ }, _) ->
+      eval_view ctx env path e k
+  | _ -> fail_unsupported loc "%s" (describe_expression e)
+
+(* A view, its buffer and offset, and the view or [None] of a record a field
+   holds. *)
+and eval_view ctx env path e k =
+  let loc = e.pexp_loc in
+  match e.pexp_desc with
+  | Pexp_record (fields, None) ->
+      let rec go path acc = function
+        | [] -> k path (Record (List.rev acc))
+        | ({ Location.txt = lid; _ }, e) :: rest ->
+            eval ctx env path e (fun path v ->
+                go path ((Longident.last lid, v) :: acc) rest)
+      in
+      go path [] fields
+  | Pexp_field (e, { txt = lid; _ }) ->
+      eval ctx env path e (fun path v ->
+          match v with
+          | Record fields -> (
+              match List.assoc_opt (Longident.last lid) fields with
+              | Some v -> k path v
+              | None -> fail_unsupported loc "no field %s" (Longident.last lid))
+          | v -> fail_unsupported loc "a field of %s" (type_name v))
+  | Pexp_construct ({ txt = Lident "None"; _ }, None) -> k path (Option None)
+  | Pexp_construct ({ txt = Lident "Some"; _ }, Some arg) ->
+      eval ctx env path arg (fun path v -> k path (Option (Some v)))
   | _ -> fail_unsupported loc "%s" (describe_expression e)
 
 and bind_all ctx env path vbs locals k =
