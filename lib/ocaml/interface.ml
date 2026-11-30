@@ -200,8 +200,6 @@ type record = {
   simd : bool;
 }
 
-let decoded _ = "t"
-
 (* What a read of [f] returns, from the record's start. *)
 let read_what f =
   match f.map with
@@ -210,20 +208,19 @@ let read_what f =
 
 let pp_record_type ppf r =
   pp_section ppf "records" "Records";
-  Fmt.pf ppf "type t = {@\n";
+  Fmt.pf ppf "type record = {@\n";
   List.iter
     (fun f -> Fmt.pf ppf "  %s : %s;@\n" f.label (typed ~maps:r.maps f))
     r.fields;
   Fmt.pf ppf "}@\n";
   pp_doc ppf (Fmt.str "The type for %s records." r.plan.record);
   Fmt.pf ppf "@\n";
-  pp_val r.target ppf "pp" "Format.formatter -> t -> unit"
+  pp_val r.target ppf "pp" "Format.formatter -> record -> unit"
     "[pp ppf r] prints an unspecified representation of [r] on [ppf]."
 
 (* [validate] and [decode], on the buffer [b]. *)
 let pp_checks ppf r b =
   let target = r.target in
-  let t = decoded r in
   pp_val target ppf "validate"
     (arrows [ buf b; "off:int"; Fmt.str "(unit, %s) result" parse_error ])
     "[validate buf ~off] is [Ok ()] if the record at [off] in [buf] passes the \
@@ -231,7 +228,7 @@ let pp_checks ppf r b =
      [Invalid_argument] if [off] is negative.";
   let portable = no_map r.fields in
   pp_val ~portable target ppf "decode"
-    (arrows [ buf b; "off:int"; Fmt.str "(%s, %s) result" t parse_error ])
+    (arrows [ buf b; "off:int"; Fmt.str "(record, %s) result" parse_error ])
     "[decode buf ~off] is the record at [off] in [buf], or the codec's error. \
      Raises [Invalid_argument] if [off] is negative."
 
@@ -262,7 +259,7 @@ let pp_writes ppf r b =
     | _ -> String.concat "" clauses
   in
   pp_val ~portable:checked target ppf "encode"
-    (arrows [ "t"; buf b; "off:int"; "unit" ])
+    (arrows [ "record"; buf b; "off:int"; "unit" ])
     "[encode r buf ~off] writes the record [r] at [off] in [buf]. Raises as \
      {!write} does.";
   pp_val ~zero_alloc:checked ~portable:checked target ppf "write"
@@ -272,40 +269,37 @@ let pp_writes ppf r b =
         [buf]. Raises [Invalid_argument] %s."
        a raises)
 
-(* The views of a module with no walk: [check], [is_ok], [get] and the
+(* The views of a module with no walk: its type [t], [check] and the
    accessor [accessor f] of each field [f]. *)
 let pp_views ppf r ~accessor =
   let target = r.target in
-  let b = bytes_buf target in
+  let ox = target = `OxCaml in
+  let view = if ox then "t @ local" else "t" in
   Fmt.pf ppf
-    "type 'b check = private int@\n\
-     (** The type for checks of a record of [%s] in the buffer named ['b]. *)@\n\
-     @\n\
-     type 'b view = private int@\n\
-     (** The type for records of [%s] that passed their check in the buffer \
-     named ['b]. *)@\n\
+    "type t@\n\
+     (** The type for the views of the records of [%s] that passed their \
+     check: a buffer and the offset of a record in it. *)@\n\
      @\n"
-    r.codec r.codec;
+    r.codec;
   pp_val target ppf "check"
-    (arrows [ named b; Fmt.str "'b %s.length" b.brand; "off:int"; "'b check" ])
+    (arrows [ "bytes"; "off:int"; Fmt.str "(t, %s) result" parse_error ])
     (Fmt.str
-       "[check b length ~off] is the check of the record at [off], whose %d \
-        bytes must lie in [b], where [length] is [Wire.Buf.length b], read \
-        once per buffer. It never raises and allocates nothing: a negative \
-        [off] or a record [b] does not hold is refused."
-       r.size);
-  pp_val target ppf "is_ok" "'b check -> bool"
-    "[is_ok k] is [true] iff the check [k] passed.";
-  pp_val target ppf "get" "'b check -> 'b view"
-    "[get k] is the view of the record the check [k] passed. Raises \
-     [Invalid_argument] if [is_ok k] is [false]: a refused record is input, \
-     test {!is_ok} first.";
+       "[check buf ~off] is the view of the record at [off] in [buf], whose %d \
+        bytes must lie in [buf], or the codec's error. It never raises: a \
+        negative [off] or a record [buf] does not hold is an [Unexpected_eof] \
+        at [off].%s"
+       r.size
+       (if ox then
+          " Inlined where its answer is matched, the check allocates nothing \
+           on the record it accepts. The error of a refused record is found \
+           out of line, on the heap."
+        else ""));
   List.iter
     (fun f ->
       let l = accessor f in
       pp_val ~portable:(Option.is_none f.map) target ppf l
-        (arrows [ named b; "'b view"; typed ~maps:r.maps f ])
-        (Fmt.str "[%s b v] is %s of the record [v]." l (read_what f)))
+        (arrows [ view; typed ~maps:r.maps f ])
+        (Fmt.str "[%s v] is %s of the record [v]." l (read_what f)))
     r.fields
 
 let pp_x4_writes ppf r lanes =
@@ -430,7 +424,7 @@ let pp_record ?accessor ppf r =
   pp_val r.target ppf "min_size" "int"
     (Fmt.str "[min_size] is the size of a record in bytes, [%d]." r.size);
   pp_record_type ppf r;
-  pp_val r.target ppf "size" "t -> int"
+  pp_val r.target ppf "size" "record -> int"
     (Fmt.str "[size r] is {!min_size}: every record takes %d bytes." r.size);
   pp_buffer ?accessor ppf r (bytes_buf r.target);
   if r.simd then
@@ -475,11 +469,13 @@ let scan_preamble ppf ~codec ~(plan : plan) =
      @\n"
     plan.record codec
 
-(* The fold, its [f] taking the fields [paths], of labelled types [types]. *)
-let pp_fold ppf ~target ~paths ~types =
-  pp_section ppf "folds" "Folds";
+let pp_folds_section ppf = pp_section ppf "folds" "Folds"
+
+(* The fold [name], its [f] taking the fields [paths], of labelled types
+   [types]. *)
+let pp_fold ppf ~target ~name ~paths ~types =
   let f = arrows (("'acc" :: types) @ [ "'acc" ]) in
-  pp_val ~portable:false target ppf "fold"
+  pp_val ~portable:false target ppf name
     (arrows
        [
          "?stride:int";
@@ -492,7 +488,7 @@ let pp_fold ppf ~target ~paths ~types =
          Fmt.str "('acc, %s * 'acc) result" parse_error;
        ])
     (Fmt.str
-       "[fold buf ~init ~f] checks each record of [buf], as {!val-check} does, \
+       "[%s buf ~init ~f] checks each record of [buf], as {!val-check} does, \
         and folds [f] over those that pass, from [init]: [f acc%s], the fields \
         %s of the record, read during its check and labelled by their paths, a \
         field under an optional layer [None] where the layer is absent. The \
@@ -509,6 +505,7 @@ let pp_fold ppf ~target ~paths ~types =
         [stride] is not positive, if [offs] and [lens] are not given together \
         or differ in length, if [stride] is given with [offs], and if \
         [invalid] is given with records back to back."
+       name
        (String.concat ""
           (List.map
              (fun p -> " ~" ^ String.concat "_" (String.split_on_char '.' p))

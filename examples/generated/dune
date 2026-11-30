@@ -9,7 +9,7 @@
 (executable
  (name gen)
  (modules gen)
- (libraries space net wire.ocaml))
+ (libraries space net wire wire.ocaml))
 
 (rule
  (targets clcw.ml.raw clcw.mli.raw)

@@ -107,17 +107,22 @@ Each field states its width on the wire:
 
 `Codec.( $ )` binds a field to the function that reads the field from the
 record. The `apid` field has a name of its own because a later example reads
-it. `Ascii.of_codec` draws the layout of the codec:
+it. `Ascii.of_codec` draws the layout of the codec, with a key under the
+diagram for each name too long for its box:
 
 ```ocaml
 # print_string (Ascii.of_codec packet);;
   0               1               2               3
   0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
  +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
- |Versi|T|S|        APID         |Seq|         SeqCount          |
+ |  a  |b|c|        APID         | d |         SeqCount          |
  +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
  |          DataLength           |
  +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+  a: Version
+  b: Type
+  c: SecHdrFlag
+  d: SeqFlags
 - : unit = ()
 ```
 
@@ -229,13 +234,15 @@ module from the codec. In the generated module:
 You generate the module in three steps:
 
 1. `Wire_ocaml.v` describes the module. The module is named `space_packet`,
-   after the codec. `~fold` lists the fields that the generated fold reads.
+   after the codec. `Wire_ocaml.fold` declares a fold over the fields that
+   `View.fold` takes.
 2. A generator executable passes the description to `Wire_ocaml.main`.
    `Wire_ocaml.main` writes the files named on its command line.
 3. A dune rule runs the executable.
 
 ```ocaml
-let gen_ocaml () = Wire_ocaml.main [ Wire_ocaml.v ~fold:[ "apid" ] packet ]
+let gen_ocaml () =
+  Wire_ocaml.(main [ v ~folds:[ fold Codec.[ apid ] ] packet ])
 ```
 
 ```
@@ -244,9 +251,11 @@ let gen_ocaml () = Wire_ocaml.main [ Wire_ocaml.v ~fold:[ "apid" ] packet ]
  (action (run ./gen.exe %{targets})))
 ```
 
-The generated module `Space_packet` has the `check`, `is_ok` and `get` of a
-view. For each field, the module has two functions. The function named after
-the field reads the field, and the `set_<field>` function writes it.
+The generated module `Space_packet` has a `check` function. It answers a
+view of type `Space_packet.t`, or the codec's error. For each field, the
+module has a function named after the field, which reads the field from a
+view. A field that no check reads also has a `set_<field>` function, which
+writes it.
 
 `Wire_ocaml` defines the signatures of a generated module: `FIXED` for a
 codec of constant size, and `FOLD` for its fold. A test can state them with
@@ -257,18 +266,14 @@ module type SPACE_PACKET = sig
   include Wire_ocaml.FIXED
   include Wire_ocaml.FOLD with type 'acc visitor := 'acc -> apid:int -> 'acc
 
-  val apid : 'b Buf.t -> 'b view -> int
-  val set_apid : 'b Buf.t -> 'b view -> int -> unit
+  val apid : t -> int
+  val set_apid : t -> int -> unit
 end
 ```
 
 Code that uses a view moves to the generated module by renaming its calls.
-Two calls also change:
-
-- The generated `check` takes the length of the buffer as one more argument.
-  A loop reads this length once per buffer, with `Buf.length`.
-- The function given to the generated fold takes each field as a labelled
-  argument.
+The function given to the generated fold also takes each field as a
+labelled argument.
 
 In the example below, a functor argument stands for the generated module.
 The test that type-checks this README has no generated module to use. Real
@@ -277,12 +282,9 @@ code calls `Space_packet` directly.
 ```ocaml
 module Router (Space_packet : SPACE_PACKET) = struct
   let reroute buf ~off ~from ~to_ =
-    let (Buf.Any b) = Buf.v buf in
-    let c = Space_packet.check b (Buf.length b) ~off in
-    if Space_packet.is_ok c then begin
-      let v = Space_packet.get c in
-      if Space_packet.apid b v = from then Space_packet.set_apid b v to_
-    end
+    match Space_packet.check buf ~off with
+    | Ok v -> if Space_packet.apid v = from then Space_packet.set_apid v to_
+    | Error _ -> ()
 
   let apids buf =
     Space_packet.fold buf ~init:[] ~f:(fun acc ~apid -> apid :: acc)

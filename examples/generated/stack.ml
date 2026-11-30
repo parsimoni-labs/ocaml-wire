@@ -480,9 +480,6 @@ let[@inline always] fold_step_frames buf off len ~stride ~init ~f ~invalid =
     done);
   !acc
 
-type 'b view = int
-type 'b check = int
-
 let[@inline always] check_opaque ~off = off
 
 let[@inline always] check_tcp ~buf ~base ~off ~f6_ipv4_ihl ~f9_ipv4_total_length
@@ -546,10 +543,7 @@ let[@inline always] check_record ~buf ~base ~stop ~off =
     if (f3_ether_type : int) = 2048 then check_ipv4 ~buf ~base ~stop ~off
     else off
 
-let[@inline always] check (b : 'b Wire_runtime.Buf.t)
-    (length : 'b Wire_runtime.Buf.length) ~off ~len : 'b check =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-  let length = (length : _ Wire_runtime.Buf.length :> int) in
+let[@inline always] check' (buf : bytes) (length : int) ~off ~len : int =
   if off < 0 || off > length - len then -1
   else
     let base = off in
@@ -578,86 +572,79 @@ let[@inline] field_unless c at field v =
       (Wire_runtime.Error.Constraint_failed
          { which = Wire_runtime.Error.Field; value = Some (Int64.of_int v) })
 
-let[@inline] set_bits'u8 (b : _ Wire_runtime.Buf.t) at ~mask ~shift x msg =
+let[@inline] set_bits'u8 (buf : bytes) at ~mask ~shift x msg =
   if x land lnot mask <> 0 then invalid_arg msg;
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
   let w = Wire_runtime.Unchecked.u8 buf at in
   Wire_runtime.Unchecked.set_u8 buf at
     (w land lnot (mask lsl shift) lor (x lsl shift))
 
-let[@inline] set_bits'u16be (b : _ Wire_runtime.Buf.t) at ~mask ~shift x msg =
+let[@inline] set_bits'u16be (buf : bytes) at ~mask ~shift x msg =
   if x land lnot mask <> 0 then invalid_arg msg;
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
   let w = Wire_runtime.Unchecked.u16be buf at in
   Wire_runtime.Unchecked.set_u16be buf at
     (w land lnot (mask lsl shift) lor (x lsl shift) land 0xffff)
 
 module Stack_tcp = struct
-  type 'b view = int
-  type 'b check = int
+  type t = { buf : bytes; off : int }
 
-  let failed = Invalid_argument "Stack_tcp.get: the check failed"
-  let[@inline always] is_ok (c : 'b check) = c >= 0
-
-  let[@inline always] get (c : 'b check) : 'b view =
-    if c >= 0 then c else raise failed
-
-  let[@inline always] src_port (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Wire_runtime.UInt16.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] src_port (v : t) : Wire_runtime.UInt16.t =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.UInt16.unsafe_of_int (Wire_runtime.Unchecked.u16be buf v)
 
-  let[@inline always] dst_port (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Wire_runtime.UInt16.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] dst_port (v : t) : Wire_runtime.UInt16.t =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.UInt16.unsafe_of_int (Wire_runtime.Unchecked.u16be buf (v + 2))
 
-  let[@inline always] seq (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Wire_runtime.UInt32.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] seq (v : t) : Wire_runtime.UInt32.t =
+    let buf = v.buf in
+    let v = v.off in
     let w4 = Wire_runtime.Unchecked.i64be buf (v + 4) in
     cast uint32_eq (Int64.to_int (Int64.shift_right_logical w4 32))
 
-  let[@inline always] ack (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Wire_runtime.UInt32.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] ack (v : t) : Wire_runtime.UInt32.t =
+    let buf = v.buf in
+    let v = v.off in
     let w8 = Wire_runtime.Unchecked.i64be buf (v + 8) in
     cast uint32_eq (Int64.to_int (Int64.shift_right_logical w8 32))
 
-  let[@inline always] data_offset (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      int =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] data_offset (v : t) : int =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.Unchecked.u16be buf (v + 12) lsr 12
 
-  let[@inline always] reserved (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] reserved (v : t) : int =
+    let buf = v.buf in
+    let v = v.off in
     (Wire_runtime.Unchecked.u16be buf (v + 12) lsr 9) land 0x7
 
-  let[@inline always] flags (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] flags (v : t) : int =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.Unchecked.u16be buf (v + 12) land 0x1ff
 
-  let[@inline always] window (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Wire_runtime.UInt16.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] window (v : t) : Wire_runtime.UInt16.t =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.UInt16.unsafe_of_int
       (Wire_runtime.Unchecked.u16be buf (v + 14))
 
-  let[@inline always] checksum (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Wire_runtime.UInt16.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] checksum (v : t) : Wire_runtime.UInt16.t =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.UInt16.unsafe_of_int
       (Wire_runtime.Unchecked.u16be buf (v + 16))
 
-  let[@inline always] urgent (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Wire_runtime.UInt16.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] urgent (v : t) : Wire_runtime.UInt16.t =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.UInt16.unsafe_of_int
       (Wire_runtime.Unchecked.u16be buf (v + 18))
 
-  let[@inline always] options (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Bytesrw.Bytes.Slice.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] options (v : t) : Bytesrw.Bytes.Slice.t =
+    let buf = v.buf in
+    let v = v.off in
     let len = Bytes.length buf in
     let bw1 = Wire_runtime.Unchecked.u16be buf (v + 12) in
     let f5_data_offset = bw1 lsr 12 in
@@ -667,54 +654,52 @@ module Stack_tcp = struct
       let p3 = v + 20 + s2 in
       Bytesrw.Bytes.Slice.make_or_eod buf ~first:(v + 20) ~length:(p3 - (v + 20))
 
-  let[@inline] set_src_port (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-    Wire_runtime.Unchecked.set_u16be buf (v + 0)
+  let[@inline] set_src_port (v : t) x =
+    let buf = v.buf in
+    Wire_runtime.Unchecked.set_u16be buf (v.off + 0)
       ((x : Wire_runtime.UInt16.t :> int) land 0xffff)
 
-  let[@inline] set_dst_port (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-    Wire_runtime.Unchecked.set_u16be buf (v + 2)
+  let[@inline] set_dst_port (v : t) x =
+    let buf = v.buf in
+    Wire_runtime.Unchecked.set_u16be buf (v.off + 2)
       ((x : Wire_runtime.UInt16.t :> int) land 0xffff)
 
-  let[@inline] set_seq (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-    Wire_runtime.Unchecked.set_i32be buf (v + 4)
+  let[@inline] set_seq (v : t) x =
+    let buf = v.buf in
+    Wire_runtime.Unchecked.set_i32be buf (v.off + 4)
       (Wire_runtime.UInt32.to_int32 x)
 
-  let[@inline] set_ack (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-    Wire_runtime.Unchecked.set_i32be buf (v + 8)
+  let[@inline] set_ack (v : t) x =
+    let buf = v.buf in
+    Wire_runtime.Unchecked.set_i32be buf (v.off + 8)
       (Wire_runtime.UInt32.to_int32 x)
 
-  let[@inline] set_data_offset (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    set_bits'u16be b (v + 12) ~mask:0xf ~shift:12 x
-      "set_data_offset: the value does not fit in 4 bits"
-
-  let[@inline] set_reserved (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    set_bits'u16be b (v + 12) ~mask:0x7 ~shift:9 x
+  let[@inline] set_reserved (v : t) x =
+    let buf = v.buf in
+    set_bits'u16be buf (v.off + 12) ~mask:0x7 ~shift:9 x
       "set_reserved: the value does not fit in 3 bits"
 
-  let[@inline] set_flags (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    set_bits'u16be b (v + 12) ~mask:0x1ff ~shift:0 x
+  let[@inline] set_flags (v : t) x =
+    let buf = v.buf in
+    set_bits'u16be buf (v.off + 12) ~mask:0x1ff ~shift:0 x
       "set_flags: the value does not fit in 9 bits"
 
-  let[@inline] set_window (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-    Wire_runtime.Unchecked.set_u16be buf (v + 14)
+  let[@inline] set_window (v : t) x =
+    let buf = v.buf in
+    Wire_runtime.Unchecked.set_u16be buf (v.off + 14)
       ((x : Wire_runtime.UInt16.t :> int) land 0xffff)
 
-  let[@inline] set_checksum (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-    Wire_runtime.Unchecked.set_u16be buf (v + 16)
+  let[@inline] set_checksum (v : t) x =
+    let buf = v.buf in
+    Wire_runtime.Unchecked.set_u16be buf (v.off + 16)
       ((x : Wire_runtime.UInt16.t :> int) land 0xffff)
 
-  let[@inline] set_urgent (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-    Wire_runtime.Unchecked.set_u16be buf (v + 18)
+  let[@inline] set_urgent (v : t) x =
+    let buf = v.buf in
+    Wire_runtime.Unchecked.set_u16be buf (v.off + 18)
       ((x : Wire_runtime.UInt16.t :> int) land 0xffff)
 
-  type t = {
+  type record = {
     src_port : Wire_runtime.UInt16.t;
     dst_port : Wire_runtime.UInt16.t;
     seq : Wire_runtime.UInt32.t;
@@ -728,7 +713,7 @@ module Stack_tcp = struct
     options : Bytesrw.Bytes.Slice.t;
   }
 
-  let pp ppf (r : t) =
+  let pp ppf (r : record) =
     let field name pp_v x =
       Format.pp_print_space ppf ();
       Format.pp_print_string ppf (name ^ " = ");
@@ -755,22 +740,22 @@ module Stack_tcp = struct
     Format.pp_print_string ppf " }";
     Format.pp_close_box ppf ()
 
-  let of_view (b' : 'b Wire_runtime.Buf.t) (v' : 'b view) : t =
+  let of_view (v' : t) : record =
     {
-      src_port = src_port b' v';
-      dst_port = dst_port b' v';
-      seq = seq b' v';
-      ack = ack b' v';
-      data_offset = data_offset b' v';
-      reserved = reserved b' v';
-      flags = flags b' v';
-      window = window b' v';
-      checksum = checksum b' v';
-      urgent = urgent b' v';
-      options = options b' v';
+      src_port = src_port v';
+      dst_port = dst_port v';
+      seq = seq v';
+      ack = ack v';
+      data_offset = data_offset v';
+      reserved = reserved v';
+      flags = flags v';
+      window = window v';
+      checksum = checksum v';
+      urgent = urgent v';
+      options = options v';
     }
 
-  let encode_at ~write (r : t) buf p =
+  let encode_at ~write (r : record) buf p =
     let f1_src_port = (r.src_port : Wire_runtime.UInt16.t :> int) in
     let f2_dst_port = (r.dst_port : Wire_runtime.UInt16.t :> int) in
     let f3_seq = Wire_runtime.UInt32.to_int r.seq in
@@ -847,38 +832,31 @@ module Stack_tcp = struct
 end
 
 module Stack_udp = struct
-  type 'b view = int
-  type 'b check = int
+  type t = { buf : bytes; off : int }
 
-  let failed = Invalid_argument "Stack_udp.get: the check failed"
-  let[@inline always] is_ok (c : 'b check) = c >= 0
-
-  let[@inline always] get (c : 'b check) : 'b view =
-    if c >= 0 then c else raise failed
-
-  let[@inline always] src_port (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Wire_runtime.UInt16.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] src_port (v : t) : Wire_runtime.UInt16.t =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.UInt16.unsafe_of_int (Wire_runtime.Unchecked.u16be buf v)
 
-  let[@inline always] dst_port (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Wire_runtime.UInt16.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] dst_port (v : t) : Wire_runtime.UInt16.t =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.UInt16.unsafe_of_int (Wire_runtime.Unchecked.u16be buf (v + 2))
 
-  let[@inline always] length (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Wire_runtime.UInt16.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] length (v : t) : Wire_runtime.UInt16.t =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.UInt16.unsafe_of_int (Wire_runtime.Unchecked.u16be buf (v + 4))
 
-  let[@inline always] checksum (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Wire_runtime.UInt16.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] checksum (v : t) : Wire_runtime.UInt16.t =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.UInt16.unsafe_of_int (Wire_runtime.Unchecked.u16be buf (v + 6))
 
-  let[@inline always] payload (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Bytesrw.Bytes.Slice.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] payload (v : t) : Bytesrw.Bytes.Slice.t =
+    let buf = v.buf in
+    let v = v.off in
     let len = Bytes.length buf in
     let f3_length = Wire_runtime.Unchecked.u16be buf (v + 4) in
     let s1 = f3_length - 8 in
@@ -887,27 +865,22 @@ module Stack_udp = struct
       let p2 = v + 8 + s1 in
       Bytesrw.Bytes.Slice.make_or_eod buf ~first:(v + 8) ~length:(p2 - (v + 8))
 
-  let[@inline] set_src_port (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-    Wire_runtime.Unchecked.set_u16be buf (v + 0)
+  let[@inline] set_src_port (v : t) x =
+    let buf = v.buf in
+    Wire_runtime.Unchecked.set_u16be buf (v.off + 0)
       ((x : Wire_runtime.UInt16.t :> int) land 0xffff)
 
-  let[@inline] set_dst_port (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-    Wire_runtime.Unchecked.set_u16be buf (v + 2)
+  let[@inline] set_dst_port (v : t) x =
+    let buf = v.buf in
+    Wire_runtime.Unchecked.set_u16be buf (v.off + 2)
       ((x : Wire_runtime.UInt16.t :> int) land 0xffff)
 
-  let[@inline] set_length (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-    Wire_runtime.Unchecked.set_u16be buf (v + 4)
+  let[@inline] set_checksum (v : t) x =
+    let buf = v.buf in
+    Wire_runtime.Unchecked.set_u16be buf (v.off + 6)
       ((x : Wire_runtime.UInt16.t :> int) land 0xffff)
 
-  let[@inline] set_checksum (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-    Wire_runtime.Unchecked.set_u16be buf (v + 6)
-      ((x : Wire_runtime.UInt16.t :> int) land 0xffff)
-
-  type t = {
+  type record = {
     src_port : Wire_runtime.UInt16.t;
     dst_port : Wire_runtime.UInt16.t;
     length : Wire_runtime.UInt16.t;
@@ -915,7 +888,7 @@ module Stack_udp = struct
     payload : Bytesrw.Bytes.Slice.t;
   }
 
-  let pp ppf (r : t) =
+  let pp ppf (r : record) =
     let field name pp_v x =
       Format.pp_print_space ppf ();
       Format.pp_print_string ppf (name ^ " = ");
@@ -936,16 +909,16 @@ module Stack_udp = struct
     Format.pp_print_string ppf " }";
     Format.pp_close_box ppf ()
 
-  let of_view (b' : 'b Wire_runtime.Buf.t) (v' : 'b view) : t =
+  let of_view (v' : t) : record =
     {
-      src_port = src_port b' v';
-      dst_port = dst_port b' v';
-      length = length b' v';
-      checksum = checksum b' v';
-      payload = payload b' v';
+      src_port = src_port v';
+      dst_port = dst_port v';
+      length = length v';
+      checksum = checksum v';
+      payload = payload v';
     }
 
-  let encode_at ~write (r : t) buf p =
+  let encode_at ~write (r : record) buf p =
     let f1_src_port = (r.src_port : Wire_runtime.UInt16.t :> int) in
     let f2_dst_port = (r.dst_port : Wire_runtime.UInt16.t :> int) in
     let f3_length = (r.length : Wire_runtime.UInt16.t :> int) in
@@ -1001,14 +974,7 @@ module Stack_udp = struct
 end
 
 module Stack_ipv4 = struct
-  type 'b view = int
-  type 'b check = int
-
-  let failed = Invalid_argument "Stack_ipv4.get: the check failed"
-  let[@inline always] is_ok (c : 'b check) = c >= 0
-
-  let[@inline always] get (c : 'b check) : 'b view =
-    if c >= 0 then c else raise failed
+  type t = { buf : bytes; off : int }
 
   let[@inline never] end_at (buf : bytes) (len : int) (v : int) =
     if v > len - 10 then -1
@@ -1063,72 +1029,77 @@ module Stack_ipv4 = struct
             in
             if p11 < 0 then -1 else p11
 
-  let[@inline always] version (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] version (v : t) : int =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.Unchecked.u8 buf v lsr 4
 
-  let[@inline always] ihl (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] ihl (v : t) : int =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.Unchecked.u8 buf v land 0xf
 
-  let[@inline always] dscp (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] dscp (v : t) : int =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.Unchecked.u8 buf (v + 1) lsr 2
 
-  let[@inline always] ecn (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] ecn (v : t) : int =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.Unchecked.u8 buf (v + 1) land 0x3
 
-  let[@inline always] total_length (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Wire_runtime.UInt16.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] total_length (v : t) : Wire_runtime.UInt16.t =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.UInt16.unsafe_of_int (Wire_runtime.Unchecked.u16be buf (v + 2))
 
-  let[@inline always] identification (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Wire_runtime.UInt16.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] identification (v : t) : Wire_runtime.UInt16.t =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.UInt16.unsafe_of_int (Wire_runtime.Unchecked.u16be buf (v + 4))
 
-  let[@inline always] flags (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] flags (v : t) : int =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.Unchecked.u16be buf (v + 6) lsr 13
 
-  let[@inline always] fragment_offset (b : 'b Wire_runtime.Buf.t) (v : 'b view)
-      : int =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] fragment_offset (v : t) : int =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.Unchecked.u16be buf (v + 6) land 0x1fff
 
-  let[@inline always] ttl (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Wire_runtime.UInt8.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] ttl (v : t) : Wire_runtime.UInt8.t =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.UInt8.unsafe_of_int (Wire_runtime.Unchecked.u8 buf (v + 8))
 
-  let[@inline always] protocol (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Wire_runtime.UInt8.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] protocol (v : t) : Wire_runtime.UInt8.t =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.UInt8.unsafe_of_int (Wire_runtime.Unchecked.u8 buf (v + 9))
 
-  let[@inline always] checksum (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Wire_runtime.UInt16.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] checksum (v : t) : Wire_runtime.UInt16.t =
+    let buf = v.buf in
+    let v = v.off in
     Wire_runtime.UInt16.unsafe_of_int
       (Wire_runtime.Unchecked.u16be buf (v + 10))
 
-  let[@inline always] src (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Wire_runtime.UInt32.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] src (v : t) : Wire_runtime.UInt32.t =
+    let buf = v.buf in
+    let v = v.off in
     let w12 = Wire_runtime.Unchecked.i64be buf (v + 12) in
     cast uint32_eq (Int64.to_int (Int64.shift_right_logical w12 32))
 
-  let[@inline always] dst (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Wire_runtime.UInt32.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] dst (v : t) : Wire_runtime.UInt32.t =
+    let buf = v.buf in
+    let v = v.off in
     let w12 = Wire_runtime.Unchecked.i64be buf (v + 12) in
     cast uint32_eq (Int64.to_int w12 land mask32)
 
-  let[@inline always] options (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Bytesrw.Bytes.Slice.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] options (v : t) : Bytesrw.Bytes.Slice.t =
+    let buf = v.buf in
+    let v = v.off in
     let len = Bytes.length buf in
     let bw1 = Wire_runtime.Unchecked.u8 buf v in
     let f2_ihl = bw1 land 0xf in
@@ -1138,52 +1109,52 @@ module Stack_ipv4 = struct
       let p3 = v + 20 + s2 in
       Bytesrw.Bytes.Slice.make_or_eod buf ~first:(v + 20) ~length:(p3 - (v + 20))
 
-  let[@inline always] tcp (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      'b Stack_tcp.check =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] tcp (v : t) : Stack_tcp.t option =
+    let buf = v.buf in
+    let v = v.off in
     let len = Bytes.length buf in
     let w0 = Wire_runtime.Unchecked.i64be buf v in
     let bw1 = Int64.to_int (Int64.shift_right_logical w0 56) in
     let f2_ihl = bw1 land 0xf in
     let bw2 = Int64.to_int w0 land 0xffff in
     let f10_protocol = Wire_runtime.Unchecked.u8 buf (v + 9) in
-    if not ((bw2 land 16383 : int) = 0 && (f10_protocol : int) = 6) then -1
+    if not ((bw2 land 16383 : int) = 0 && (f10_protocol : int) = 6) then None
     else
       let s3 = (f2_ihl lsl 2) - 20 in
-      if s3 < 0 || s3 > len - (v + 20) - 20 then -1
+      if s3 < 0 || s3 > len - (v + 20) - 20 then None
       else
         let p4 = v + 20 + s3 in
-        p4
+        Some { Stack_tcp.buf; off = p4 }
 
-  let[@inline always] udp (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      'b Stack_udp.check =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] udp (v : t) : Stack_udp.t option =
+    let buf = v.buf in
+    let v = v.off in
     let len = Bytes.length buf in
     let w0 = Wire_runtime.Unchecked.i64be buf v in
     let bw1 = Int64.to_int (Int64.shift_right_logical w0 56) in
     let f2_ihl = bw1 land 0xf in
     let bw2 = Int64.to_int w0 land 0xffff in
     let f10_protocol = Wire_runtime.Unchecked.u8 buf (v + 9) in
-    if not ((bw2 land 16383 : int) = 0 && (f10_protocol : int) = 17) then -1
+    if not ((bw2 land 16383 : int) = 0 && (f10_protocol : int) = 17) then None
     else
       let s3 = (f2_ihl lsl 2) - 20 in
-      if s3 < 0 || s3 > len - (v + 20) - 8 then -1
+      if s3 < 0 || s3 > len - (v + 20) - 8 then None
       else
         let p4 = v + 20 + s3 in
-        p4
+        Some { Stack_udp.buf; off = p4 }
 
-  let[@inline always] opaque_present (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      bool =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] opaque_present (v : t) : bool =
+    let buf = v.buf in
+    let v = v.off in
     let bw1 = Wire_runtime.Unchecked.u16be buf (v + 6) in
     let f10_protocol = Wire_runtime.Unchecked.u8 buf (v + 9) in
     not
       (((bw1 land 16383 : int) = 0 && (f10_protocol : int) = 6)
       || ((bw1 land 16383 : int) = 0 && (f10_protocol : int) = 17))
 
-  let[@inline always] opaque (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-      Bytesrw.Bytes.Slice.t =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+  let[@inline always] opaque (v : t) : Bytesrw.Bytes.Slice.t =
+    let buf = v.buf in
+    let v = v.off in
     let len = Bytes.length buf in
     let w0 = Wire_runtime.Unchecked.i64be buf v in
     let bw1 = Int64.to_int (Int64.shift_right_logical w0 56) in
@@ -1210,66 +1181,42 @@ module Stack_ipv4 = struct
           let p6 = p4 + s5 in
           Bytesrw.Bytes.Slice.make_or_eod buf ~first:p4 ~length:(p6 - p4)
 
-  let[@inline] set_version (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    set_bits'u8 b (v + 0) ~mask:0xf ~shift:4 x
-      "set_version: the value does not fit in 4 bits"
-
-  let[@inline] set_ihl (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    set_bits'u8 b (v + 0) ~mask:0xf ~shift:0 x
-      "set_ihl: the value does not fit in 4 bits"
-
-  let[@inline] set_dscp (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    set_bits'u8 b (v + 1) ~mask:0x3f ~shift:2 x
+  let[@inline] set_dscp (v : t) x =
+    let buf = v.buf in
+    set_bits'u8 buf (v.off + 1) ~mask:0x3f ~shift:2 x
       "set_dscp: the value does not fit in 6 bits"
 
-  let[@inline] set_ecn (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    set_bits'u8 b (v + 1) ~mask:0x3 ~shift:0 x
+  let[@inline] set_ecn (v : t) x =
+    let buf = v.buf in
+    set_bits'u8 buf (v.off + 1) ~mask:0x3 ~shift:0 x
       "set_ecn: the value does not fit in 2 bits"
 
-  let[@inline] set_total_length (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-    Wire_runtime.Unchecked.set_u16be buf (v + 2)
+  let[@inline] set_identification (v : t) x =
+    let buf = v.buf in
+    Wire_runtime.Unchecked.set_u16be buf (v.off + 4)
       ((x : Wire_runtime.UInt16.t :> int) land 0xffff)
 
-  let[@inline] set_identification (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-    Wire_runtime.Unchecked.set_u16be buf (v + 4)
-      ((x : Wire_runtime.UInt16.t :> int) land 0xffff)
-
-  let[@inline] set_flags (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    set_bits'u16be b (v + 6) ~mask:0x7 ~shift:13 x
-      "set_flags: the value does not fit in 3 bits"
-
-  let[@inline] set_fragment_offset (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    set_bits'u16be b (v + 6) ~mask:0x1fff ~shift:0 x
-      "set_fragment_offset: the value does not fit in 13 bits"
-
-  let[@inline] set_ttl (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-    Wire_runtime.Unchecked.set_u8 buf (v + 8)
+  let[@inline] set_ttl (v : t) x =
+    let buf = v.buf in
+    Wire_runtime.Unchecked.set_u8 buf (v.off + 8)
       ((x : Wire_runtime.UInt8.t :> int) land 0xff)
 
-  let[@inline] set_protocol (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-    Wire_runtime.Unchecked.set_u8 buf (v + 9)
-      ((x : Wire_runtime.UInt8.t :> int) land 0xff)
-
-  let[@inline] set_checksum (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-    Wire_runtime.Unchecked.set_u16be buf (v + 10)
+  let[@inline] set_checksum (v : t) x =
+    let buf = v.buf in
+    Wire_runtime.Unchecked.set_u16be buf (v.off + 10)
       ((x : Wire_runtime.UInt16.t :> int) land 0xffff)
 
-  let[@inline] set_src (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-    Wire_runtime.Unchecked.set_i32be buf (v + 12)
+  let[@inline] set_src (v : t) x =
+    let buf = v.buf in
+    Wire_runtime.Unchecked.set_i32be buf (v.off + 12)
       (Wire_runtime.UInt32.to_int32 x)
 
-  let[@inline] set_dst (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-    let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-    Wire_runtime.Unchecked.set_i32be buf (v + 16)
+  let[@inline] set_dst (v : t) x =
+    let buf = v.buf in
+    Wire_runtime.Unchecked.set_i32be buf (v.off + 16)
       (Wire_runtime.UInt32.to_int32 x)
 
-  type t = {
+  type record = {
     version : int;
     ihl : int;
     dscp : int;
@@ -1284,12 +1231,12 @@ module Stack_ipv4 = struct
     src : Wire_runtime.UInt32.t;
     dst : Wire_runtime.UInt32.t;
     options : Bytesrw.Bytes.Slice.t;
-    tcp : Stack_tcp.t option;
-    udp : Stack_udp.t option;
+    tcp : Stack_tcp.record option;
+    udp : Stack_udp.record option;
     opaque : Bytesrw.Bytes.Slice.t option;
   }
 
-  let pp ppf (r : t) =
+  let pp ppf (r : record) =
     let field name pp_v x =
       Format.pp_print_space ppf ();
       Format.pp_print_string ppf (name ^ " = ");
@@ -1346,34 +1293,34 @@ module Stack_ipv4 = struct
     Format.pp_print_string ppf " }";
     Format.pp_close_box ppf ()
 
-  let of_view (b' : 'b Wire_runtime.Buf.t) (v' : 'b view) : t =
+  let of_view (v' : t) : record =
     {
-      version = version b' v';
-      ihl = ihl b' v';
-      dscp = dscp b' v';
-      ecn = ecn b' v';
-      total_length = total_length b' v';
-      identification = identification b' v';
-      flags = flags b' v';
-      fragment_offset = fragment_offset b' v';
-      ttl = ttl b' v';
-      protocol = protocol b' v';
-      checksum = checksum b' v';
-      src = src b' v';
-      dst = dst b' v';
-      options = options b' v';
+      version = version v';
+      ihl = ihl v';
+      dscp = dscp v';
+      ecn = ecn v';
+      total_length = total_length v';
+      identification = identification v';
+      flags = flags v';
+      fragment_offset = fragment_offset v';
+      ttl = ttl v';
+      protocol = protocol v';
+      checksum = checksum v';
+      src = src v';
+      dst = dst v';
+      options = options v';
       tcp =
-        (let c = tcp b' v' in
-         if Stack_tcp.is_ok c then Some (Stack_tcp.of_view b' (Stack_tcp.get c))
-         else None);
+        (match tcp v' with
+        | Some s -> Some (Stack_tcp.of_view s)
+        | None -> None);
       udp =
-        (let c = udp b' v' in
-         if Stack_udp.is_ok c then Some (Stack_udp.of_view b' (Stack_udp.get c))
-         else None);
-      opaque = (if opaque_present b' v' then Some (opaque b' v') else None);
+        (match udp v' with
+        | Some s -> Some (Stack_udp.of_view s)
+        | None -> None);
+      opaque = (if opaque_present v' then Some (opaque v') else None);
     }
 
-  let encode_at'q9 ~write (r : t) buf q2 =
+  let encode_at'q9 ~write (r : record) buf q2 =
     let f2_ihl = r.ihl in
     let f5_total_length = (r.total_length : Wire_runtime.UInt16.t :> int) in
     let f7_flags = r.flags in
@@ -1400,7 +1347,7 @@ module Stack_ipv4 = struct
           "tcp is present where its condition fails";
         q2
 
-  let encode_at'q15 ~write (r : t) buf q4 =
+  let encode_at'q15 ~write (r : record) buf q4 =
     let f2_ihl = r.ihl in
     let f5_total_length = (r.total_length : Wire_runtime.UInt16.t :> int) in
     let f7_flags = r.flags in
@@ -1427,7 +1374,7 @@ module Stack_ipv4 = struct
           "udp is present where its condition fails";
         q4
 
-  let encode_at'q20 ~write (r : t) buf q10 =
+  let encode_at'q20 ~write (r : record) buf q10 =
     let f2_ihl = r.ihl in
     let f5_total_length = (r.total_length : Wire_runtime.UInt16.t :> int) in
     let f7_flags = r.flags in
@@ -1466,7 +1413,7 @@ module Stack_ipv4 = struct
           "opaque is present where its condition fails";
         q10
 
-  let encode_at ~write (r : t) buf p =
+  let encode_at ~write (r : record) buf p =
     let f1_version = r.version in
     let f2_ihl = r.ihl in
     let f3_dscp = r.dscp in
@@ -1645,11 +1592,7 @@ module Stack_ipv4 = struct
     error_at'walk buf length p0 path
 end
 
-let failed = Invalid_argument "EthernetStack.get: the check failed"
-let[@inline always] is_ok (c : 'b check) = c >= 0
-
-let[@inline always] get (c : 'b check) : 'b view =
-  if c >= 0 then c else raise failed
+type t = { buf : bytes; off : int }
 
 let[@inline never] end_at (buf : bytes) (len : int) (v : int) =
   if v > len - 14 then -1
@@ -1663,43 +1606,38 @@ let[@inline never] end_at (buf : bytes) (len : int) (v : int) =
     in
     if p1 < 0 then -1 else p1
 
-let[@inline always] dst (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-    Bytesrw.Bytes.Slice.t =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+let[@inline always] dst (v : t) : Bytesrw.Bytes.Slice.t =
+  let buf = v.buf in
+  let v = v.off in
   Bytesrw.Bytes.Slice.make_or_eod buf ~first:v ~length:6
 
-let[@inline always] src (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-    Bytesrw.Bytes.Slice.t =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+let[@inline always] src (v : t) : Bytesrw.Bytes.Slice.t =
+  let buf = v.buf in
+  let v = v.off in
   Bytesrw.Bytes.Slice.make_or_eod buf ~first:(v + 6) ~length:6
 
-let[@inline always] ether_type (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-    Wire_runtime.UInt16.t =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+let[@inline always] ether_type (v : t) : Wire_runtime.UInt16.t =
+  let buf = v.buf in
+  let v = v.off in
   Wire_runtime.UInt16.unsafe_of_int (Wire_runtime.Unchecked.u16be buf (v + 12))
 
-let[@inline always] ipv4 (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-    'b Stack_ipv4.check =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+let[@inline always] ipv4 (v : t) : Stack_ipv4.t option =
+  let buf = v.buf in
+  let v = v.off in
   let len = Bytes.length buf in
   let f3_ether_type = Wire_runtime.Unchecked.u16be buf (v + 12) in
-  if not ((f3_ether_type : int) = 2048) then -1
-  else if v + 14 > len - 20 then -1
-  else v + 14
+  if not ((f3_ether_type : int) = 2048) then None
+  else if v + 14 > len - 20 then None
+  else Some { Stack_ipv4.buf; off = v + 14 }
 
-let[@inline] set_ether_type (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
-  Wire_runtime.Unchecked.set_u16be buf (v + 12)
-    ((x : Wire_runtime.UInt16.t :> int) land 0xffff)
-
-type t = {
+type record = {
   dst : Bytesrw.Bytes.Slice.t;
   src : Bytesrw.Bytes.Slice.t;
   ether_type : Wire_runtime.UInt16.t;
-  ipv4 : Stack_ipv4.t option;
+  ipv4 : Stack_ipv4.record option;
 }
 
-let pp ppf (r : t) =
+let pp ppf (r : record) =
   let field name pp_v x =
     Format.pp_print_space ppf ();
     Format.pp_print_string ppf (name ^ " = ");
@@ -1730,19 +1668,18 @@ let pp ppf (r : t) =
   Format.pp_print_string ppf " }";
   Format.pp_close_box ppf ()
 
-let of_view (b' : 'b Wire_runtime.Buf.t) (v' : 'b view) : t =
+let of_view (v' : t) : record =
   {
-    dst = dst b' v';
-    src = src b' v';
-    ether_type = ether_type b' v';
+    dst = dst v';
+    src = src v';
+    ether_type = ether_type v';
     ipv4 =
-      (let c = ipv4 b' v' in
-       if Stack_ipv4.is_ok c then
-         Some (Stack_ipv4.of_view b' (Stack_ipv4.get c))
-       else None);
+      (match ipv4 v' with
+      | Some s -> Some (Stack_ipv4.of_view s)
+      | None -> None);
   }
 
-let encode_at'q5 ~write (r : t) buf q1 =
+let encode_at'q5 ~write (r : record) buf q1 =
   let f3_ether_type = (r.ether_type : Wire_runtime.UInt16.t :> int) in
   match r.ipv4 with
   | Some q3 ->
@@ -1757,7 +1694,7 @@ let encode_at'q5 ~write (r : t) buf q1 =
         "ipv4 is present where its condition fails";
       q1
 
-let encode_at ~write (r : t) buf p =
+let encode_at ~write (r : record) buf p =
   let f3_ether_type = (r.ether_type : Wire_runtime.UInt16.t :> int) in
   if write then begin
     if Bytesrw.Bytes.Slice.length r.dst <> 6 then
@@ -1815,33 +1752,22 @@ let[@inline never] first_error buf off =
 
 let is_valid buf off =
   off >= 0
-  &&
-  match Wire_runtime.Buf.v buf with
-  | Wire_runtime.Buf.Any b ->
-      is_ok
-        (check b (Wire_runtime.Buf.length b) ~off ~len:(Bytes.length buf - off))
+  && check' buf (Bytes.length buf) ~off ~len:(Bytes.length buf - off) >= 0
 
 let decode buf ~off =
   if off < 0 then Wire_runtime.Errors.negative_offset off;
-  match Wire_runtime.Buf.v buf with
-  | Wire_runtime.Buf.Any b ->
-      let c =
-        check b (Wire_runtime.Buf.length b) ~off ~len:(Bytes.length buf - off)
-      in
-      if is_ok c then Ok (of_view b (get c)) else first_error buf off
+  let c = check' buf (Bytes.length buf) ~off ~len:(Bytes.length buf - off) in
+  if c >= 0 then Ok (of_view { buf; off = c }) else first_error buf off
 
 let validate buf ~off =
   if off < 0 then Wire_runtime.Errors.negative_offset off;
   if is_valid buf off then Ok () else first_error buf off
 
-let encode (r : t) buf ~off =
+let encode (r : record) buf ~off =
   if off < 0 then Wire_runtime.Errors.negative_offset off;
   let stop = encode_at ~write:true r buf off in
-  match Wire_runtime.Buf.v buf with
-  | Wire_runtime.Buf.Any b ->
-      if
-        not (is_ok (check b (Wire_runtime.Buf.length b) ~off ~len:(stop - off)))
-      then invalid_arg (codec_name ^ ": the record does not pass its own checks")
+  if check' buf (Bytes.length buf) ~off ~len:(stop - off) < 0 then
+    invalid_arg (codec_name ^ ": the record does not pass its own checks")
 
 let[@inline never] window_error buf off len =
   let length = Bytes.length buf in
@@ -1859,10 +1785,7 @@ let[@inline never] window_error buf off len =
 let window_ok buf off len =
   off >= 0 && len >= 0
   && len <= Bytes.length buf - off
-  &&
-  match Wire_runtime.Buf.v buf with
-  | Wire_runtime.Buf.Any b ->
-      is_ok (check b (Wire_runtime.Buf.length b) ~off ~len)
+  && check' buf (Bytes.length buf) ~off ~len >= 0
 
 let[@inline never] slot_error buf ~stride =
   let n = Bytes.length buf / stride in
@@ -1923,3 +1846,29 @@ let[@inline] fold (type a) ?stride ?offs ?lens ?invalid buf ~(init : a) ~f :
       invalid_arg "EthernetStack.fold: ~stride with ~offs and ~lens"
   | None, Some _, None | None, None, Some _ ->
       invalid_arg "EthernetStack.fold: ~offs without ~lens"
+
+let[@inline never] refused buf off len =
+  let length = Bytes.length buf in
+  if off < 0 || len < 0 || off > length - len then
+    {
+      Wire_runtime.Error.at = off;
+      field = [];
+      kind =
+        Wire_runtime.Error.Unexpected_eof
+          {
+            expected = (if len < 0 then min_size else len);
+            got = (if off < 0 then 0 else max 0 (length - off));
+          };
+    }
+  else if len = length - off then
+    match validate buf ~off with Error e -> e | Ok () -> no_error ()
+  else
+    match validate (Bytes.sub buf off len) ~off:0 with
+    | Error e ->
+        { e with Wire_runtime.Error.at = e.Wire_runtime.Error.at + off }
+    | Ok () -> no_error ()
+
+let[@inline] check ?len (buf : bytes) ~off =
+  let len = match len with Some len -> len | None -> Bytes.length buf - off in
+  let c = check' buf (Bytes.length buf) ~off ~len in
+  if c >= 0 then Ok { buf; off = c } else Error (refused buf off len)

@@ -263,14 +263,20 @@ type udp_header = {
   checksum : UInt16.t;
 }
 
+let udp_header_src_port =
+  Codec.(Field.v "src_port" uint16be $ fun (r : udp_header) -> r.src_port)
+
+let udp_header_dst_port =
+  Codec.(Field.v "dst_port" uint16be $ fun (r : udp_header) -> r.dst_port)
+
 let udp_header =
   Codec.v "StackUDPHeader"
     (fun src_port dst_port length checksum ->
       { src_port; dst_port; length; checksum })
     Codec.
       [
-        (Field.v "src_port" uint16be $ fun (r : udp_header) -> r.src_port);
-        (Field.v "dst_port" uint16be $ fun (r : udp_header) -> r.dst_port);
+        udp_header_src_port;
+        udp_header_dst_port;
         (udp_length $ fun (r : udp_header) -> r.length);
         (Field.v "checksum" uint16be $ fun (r : udp_header) -> r.checksum);
       ]
@@ -293,6 +299,28 @@ type captured_ipv4 = {
   tcp : tcp option;
   udp : udp_header option;
 }
+
+let captured_ipv4_total_length =
+  Codec.(total_length $ fun (r : captured_ipv4) -> r.total_length)
+
+let captured_ipv4_protocol =
+  Codec.(protocol $ fun (r : captured_ipv4) -> r.protocol)
+
+let captured_ipv4_src =
+  Codec.(Field.v "src" uint32be $ fun (r : captured_ipv4) -> r.src)
+
+let captured_ipv4_dst =
+  Codec.(Field.v "dst" uint32be $ fun (r : captured_ipv4) -> r.dst)
+
+let captured_ipv4_tcp =
+  Codec.(
+    Field.optional "tcp" ~present:is_tcp (Wire.codec tcp)
+    $ fun (r : captured_ipv4) -> r.tcp)
+
+let captured_ipv4_udp =
+  Codec.(
+    Field.optional "udp" ~present:is_udp (Wire.codec udp_header)
+    $ fun (r : captured_ipv4) -> r.udp)
 
 let captured_ipv4 =
   Codec.v "CapturedIPv4"
@@ -324,23 +352,21 @@ let captured_ipv4 =
         (ihl $ fun (r : captured_ipv4) -> r.ihl);
         (Field.v "dscp" (bits ~width:6 U8) $ fun (r : captured_ipv4) -> r.dscp);
         (Field.v "ecn" (bits ~width:2 U8) $ fun (r : captured_ipv4) -> r.ecn);
-        (total_length $ fun (r : captured_ipv4) -> r.total_length);
+        captured_ipv4_total_length;
         ( Field.v "identification" uint16be $ fun (r : captured_ipv4) ->
           r.identification );
         (flags $ fun (r : captured_ipv4) -> r.flags);
         (fragment_offset $ fun (r : captured_ipv4) -> r.fragment_offset);
         (Field.v "ttl" uint8 $ fun (r : captured_ipv4) -> r.ttl);
-        (protocol $ fun (r : captured_ipv4) -> r.protocol);
+        captured_ipv4_protocol;
         (Field.v "checksum" uint16be $ fun (r : captured_ipv4) -> r.checksum);
-        (Field.v "src" uint32be $ fun (r : captured_ipv4) -> r.src);
-        (Field.v "dst" uint32be $ fun (r : captured_ipv4) -> r.dst);
+        captured_ipv4_src;
+        captured_ipv4_dst;
         ( Field.v "options"
             (byte_slice ~size:Expr.((Field.ref ihl lsl int 2) - int 20))
         $ fun (r : captured_ipv4) -> r.options );
-        ( Field.optional "tcp" ~present:is_tcp (Wire.codec tcp)
-        $ fun (r : captured_ipv4) -> r.tcp );
-        ( Field.optional "udp" ~present:is_udp (Wire.codec udp_header)
-        $ fun (r : captured_ipv4) -> r.udp );
+        captured_ipv4_tcp;
+        captured_ipv4_udp;
       ]
 
 (* The fixed header of nox-ip's [Ip.V6.Header.codec] (RFC 8200), with each
@@ -390,6 +416,33 @@ let ipv6_of_fields version traffic_class flow_label payload_length next_header
 let word label (of_ipv6 : ipv6 -> UInt32.t) =
   Codec.(Field.v label uint32be $ of_ipv6)
 
+let ipv6_payload_length =
+  Codec.(Field.v "payload_length" uint16be $ fun r -> r.payload_length)
+
+let ipv6_next_header = Codec.(next_header $ fun r -> r.next_header)
+let ipv6_src0 = word "src0" (fun r -> r.src0)
+let ipv6_src1 = word "src1" (fun r -> r.src1)
+let ipv6_src2 = word "src2" (fun r -> r.src2)
+let ipv6_src3 = word "src3" (fun r -> r.src3)
+let ipv6_dst0 = word "dst0" (fun r -> r.dst0)
+let ipv6_dst1 = word "dst1" (fun r -> r.dst1)
+let ipv6_dst2 = word "dst2" (fun r -> r.dst2)
+let ipv6_dst3 = word "dst3" (fun r -> r.dst3)
+
+let ipv6_tcp =
+  Codec.(
+    Field.optional "tcp"
+      ~present:Expr.(Field.ref next_header = int 6)
+      (Wire.codec tcp)
+    $ fun r -> r.tcp)
+
+let ipv6_udp =
+  Codec.(
+    Field.optional "udp"
+      ~present:Expr.(Field.ref next_header = int 17)
+      (Wire.codec udp_header)
+    $ fun r -> r.udp)
+
 let ipv6 =
   Codec.v "StackIPv6" ipv6_of_fields
     Codec.
@@ -400,25 +453,19 @@ let ipv6 =
         ( Field.v "traffic_class" (bits ~width:8 U32be) $ fun r ->
           r.traffic_class );
         (Field.v "flow_label" (bits ~width:20 U32be) $ fun r -> r.flow_label);
-        (Field.v "payload_length" uint16be $ fun r -> r.payload_length);
-        (next_header $ fun r -> r.next_header);
+        ipv6_payload_length;
+        ipv6_next_header;
         (Field.v "hop_limit" uint8 $ fun r -> r.hop_limit);
-        word "src0" (fun r -> r.src0);
-        word "src1" (fun r -> r.src1);
-        word "src2" (fun r -> r.src2);
-        word "src3" (fun r -> r.src3);
-        word "dst0" (fun r -> r.dst0);
-        word "dst1" (fun r -> r.dst1);
-        word "dst2" (fun r -> r.dst2);
-        word "dst3" (fun r -> r.dst3);
-        ( Field.optional "tcp"
-            ~present:Expr.(Field.ref next_header = int 6)
-            (Wire.codec tcp)
-        $ fun r -> r.tcp );
-        ( Field.optional "udp"
-            ~present:Expr.(Field.ref next_header = int 17)
-            (Wire.codec udp_header)
-        $ fun r -> r.udp );
+        ipv6_src0;
+        ipv6_src1;
+        ipv6_src2;
+        ipv6_src3;
+        ipv6_dst0;
+        ipv6_dst1;
+        ipv6_dst2;
+        ipv6_dst3;
+        ipv6_tcp;
+        ipv6_udp;
       ]
 
 type capture = {
@@ -429,6 +476,22 @@ type capture = {
   ipv6 : ipv6 option;
 }
 
+let capture_ether_type = Codec.(ether_type $ fun (r : capture) -> r.ether_type)
+
+let capture_ipv4 =
+  Codec.(
+    Field.optional "ipv4"
+      ~present:Expr.(Field.ref ether_type = int 0x0800)
+      (Wire.codec captured_ipv4)
+    $ fun (r : capture) -> r.ipv4)
+
+let capture_ipv6 =
+  Codec.(
+    Field.optional "ipv6"
+      ~present:Expr.(Field.ref ether_type = int 0x86dd)
+      (Wire.codec ipv6)
+    $ fun (r : capture) -> r.ipv6)
+
 let capture =
   Codec.v "CapturedStack"
     (fun dst src ether_type ipv4 ipv6 -> { dst; src; ether_type; ipv4; ipv6 })
@@ -436,13 +499,7 @@ let capture =
       [
         (Field.v "dst" (byte_slice ~size:(int 6)) $ fun (r : capture) -> r.dst);
         (Field.v "src" (byte_slice ~size:(int 6)) $ fun (r : capture) -> r.src);
-        (ether_type $ fun (r : capture) -> r.ether_type);
-        ( Field.optional "ipv4"
-            ~present:Expr.(Field.ref ether_type = int 0x0800)
-            (Wire.codec captured_ipv4)
-        $ fun (r : capture) -> r.ipv4 );
-        ( Field.optional "ipv6"
-            ~present:Expr.(Field.ref ether_type = int 0x86dd)
-            (Wire.codec ipv6)
-        $ fun (r : capture) -> r.ipv6 );
+        capture_ether_type;
+        capture_ipv4;
+        capture_ipv6;
       ]

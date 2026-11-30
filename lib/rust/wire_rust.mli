@@ -56,11 +56,12 @@
       field at a constant offset inside the bytes a view holds is one load of an
       array; any other is placed again from the bytes that place it.
     - [set_<field>(buf, at, x)] writes an integer or a bitfield at a constant
-      offset inside the bytes a view holds, in place, in the record at [at], the
+      offset inside the bytes a view holds, which no constraint, enum, size,
+      presence or where clause reads, in place, in the record at [at], the
       [offset(&v)] of a view: a view borrows its buffer, so a write takes the
-      buffer and the view's offset. It checks none of the record's constraints,
-      and refuses a value its field cannot hold and a record past the end of
-      [buf].
+      buffer and the view's offset. The record still passes its check; a value
+      its field cannot hold and a record past the end of [buf] are refused. Any
+      other field is written by [encode].
     - [MIN_SIZE], the fewest bytes a record takes; [validate(buf, off)], which
       answers the codec's error; [decode(buf, off)], the record as the module's
       [Record], a field of bytes borrowing [buf]; [encode(r, buf, off)]; and
@@ -102,8 +103,9 @@ type t
 val v : ?name:string -> ?fold:string list -> 'r Wire.Codec.t -> t
 (** [v ?name ?fold c] is the module of [c], named [name] (default: the name
     {!Wire_ocaml.v} gives it), with a fold of the fields [fold] names by their
-    paths, as {!Wire_ocaml.v} names them; without [fold] the module has none.
-    The module never refers to [c].
+    paths, the accessor names from the codec down joined with ['.']
+    (["ipv4.tcp.dst_port"]); without [fold] the module has none. The module
+    never refers to [c].
 
     Raises [Invalid_argument] with the message of {!Wire_ocaml.v} for what it
     refuses, ["Wire_rust"] in place of ["Wire_ocaml"]; and, naming the reason,

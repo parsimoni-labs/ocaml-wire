@@ -11,6 +11,19 @@
      +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
     v}
 
+    A name wider than its box is drawn over up to three lines, as RFC 9293
+    section 3.1 draws the TCP header: broken at its words, or one letter per
+    line in a 1-bit box. A name that does not fit in three lines is drawn as a
+    key, listed under the diagram:
+
+    {v
+     | Data  |     |N|C|E|U|A|P|R|S|F|                               |
+     |Offset |  a  |S|W|C|R|C|S|S|Y|I|            Window             |
+     |       |     | |R|E|G|K|H|T|N|N|                               |
+     +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+      a: Reserved
+    v}
+
     Variable-length fields are rendered as full-width rows with a dependent-size
     annotation:
 

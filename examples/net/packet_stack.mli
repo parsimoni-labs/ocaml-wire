@@ -206,3 +206,76 @@ type capture = {
 val capture : capture Codec.t
 (** Ethernet II with IPv4 or IPv6 selected by EtherType, each layer bounded by
     the bytes captured. Bytes after the transport header are accepted. *)
+
+(** {2 Capture fields}
+
+    The fields of the capture codecs, which name them to a fold. *)
+
+val udp_header_src_port : (UInt16.t, udp_header) Codec.field
+(** The UDP source port. *)
+
+val udp_header_dst_port : (UInt16.t, udp_header) Codec.field
+(** The UDP destination port. *)
+
+val captured_ipv4_total_length : (UInt16.t, captured_ipv4) Codec.field
+(** The IPv4 total length. *)
+
+val captured_ipv4_protocol : (UInt8.t, captured_ipv4) Codec.field
+(** The IPv4 protocol. *)
+
+val captured_ipv4_src : (UInt32.t, captured_ipv4) Codec.field
+(** The IPv4 source address. *)
+
+val captured_ipv4_dst : (UInt32.t, captured_ipv4) Codec.field
+(** The IPv4 destination address. *)
+
+val captured_ipv4_tcp : (tcp option, captured_ipv4) Codec.field
+(** The TCP header of an IPv4 packet that is not a fragment. *)
+
+val captured_ipv4_udp : (udp_header option, captured_ipv4) Codec.field
+(** The UDP header of an IPv4 packet that is not a fragment. *)
+
+val ipv6_payload_length : (UInt16.t, ipv6) Codec.field
+(** The IPv6 payload length. *)
+
+val ipv6_next_header : (UInt8.t, ipv6) Codec.field
+(** The IPv6 next header. *)
+
+val ipv6_src0 : (UInt32.t, ipv6) Codec.field
+(** The most significant word of the IPv6 source address. *)
+
+val ipv6_src1 : (UInt32.t, ipv6) Codec.field
+(** The second word of the IPv6 source address. *)
+
+val ipv6_src2 : (UInt32.t, ipv6) Codec.field
+(** The third word of the IPv6 source address. *)
+
+val ipv6_src3 : (UInt32.t, ipv6) Codec.field
+(** The least significant word of the IPv6 source address. *)
+
+val ipv6_dst0 : (UInt32.t, ipv6) Codec.field
+(** The most significant word of the IPv6 destination address. *)
+
+val ipv6_dst1 : (UInt32.t, ipv6) Codec.field
+(** The second word of the IPv6 destination address. *)
+
+val ipv6_dst2 : (UInt32.t, ipv6) Codec.field
+(** The third word of the IPv6 destination address. *)
+
+val ipv6_dst3 : (UInt32.t, ipv6) Codec.field
+(** The least significant word of the IPv6 destination address. *)
+
+val ipv6_tcp : (tcp option, ipv6) Codec.field
+(** The TCP header of an IPv6 packet. *)
+
+val ipv6_udp : (udp_header option, ipv6) Codec.field
+(** The UDP header of an IPv6 packet. *)
+
+val capture_ether_type : (UInt16.t, capture) Codec.field
+(** The EtherType. *)
+
+val capture_ipv4 : (captured_ipv4 option, capture) Codec.field
+(** The IPv4 layer, present when the EtherType is 0x0800. *)
+
+val capture_ipv6 : (ipv6 option, capture) Codec.field
+(** The IPv6 layer, present when the EtherType is 0x86dd. *)

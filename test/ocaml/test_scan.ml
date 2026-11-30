@@ -1,10 +1,12 @@
-(* The fold of the module generated from [Packet_stack.capture] hands its
+(* The folds of the module generated from [Packet_stack.capture] hand their
    [f] what the codec decodes, frame by frame, on a corpus of frames: in an
-   index, in slots and one frame at a time. *)
+   index, in slots and one frame at a time. [fold] and [classify] are two
+   folds of one module over the same fields, and both see what
+   [Codec.View.fold] sees. *)
 
 open Wire
 
-(* The fields the module's fold hands out, as the generator names them. *)
+(* The fields the module's folds hand out, as the generator names them. *)
 let show proto src dst tcp udp next dst3 =
   let o f = function Some x -> string_of_int (f x) | None -> "-" in
   String.concat " "
@@ -48,15 +50,66 @@ let f acc ~ipv4_protocol ~ipv4_src ~ipv4_dst ~ipv4_tcp_dst_port
     ipv6_next_header ipv6_dst3
   :: acc
 
-let index buf ~offs ~lens =
-  match S_capture_step.fold buf ~offs ~lens ~invalid ~init:[] ~f with
-  | Ok l -> List.rev l
-  | Error _ -> Alcotest.fail "index: an error with invalid"
+(* The folds over an index and over slots, each of them answering the frames
+   it saw in order. *)
+type folds = {
+  index : bytes -> offs:int array -> lens:int array -> string list;
+  slots : bytes -> stride:int -> string list;
+}
 
-let slots buf ~stride =
-  match S_capture_step.fold buf ~stride ~invalid ~init:[] ~f with
+let seen what = function
   | Ok l -> List.rev l
-  | Error _ -> Alcotest.fail "slots: an error with invalid"
+  | Error _ -> Alcotest.failf "%s: an error with invalid" what
+
+let fold =
+  {
+    index =
+      (fun buf ~offs ~lens ->
+        seen "index" (S_capture_step.fold buf ~offs ~lens ~invalid ~init:[] ~f));
+    slots =
+      (fun buf ~stride ->
+        seen "slots" (S_capture_step.fold buf ~stride ~invalid ~init:[] ~f));
+  }
+
+let classify =
+  {
+    index =
+      (fun buf ~offs ~lens ->
+        seen "index"
+          (S_capture_step.classify buf ~offs ~lens ~invalid ~init:[] ~f));
+    slots =
+      (fun buf ~stride ->
+        seen "slots" (S_capture_step.classify buf ~stride ~invalid ~init:[] ~f));
+  }
+
+(* [Codec.View.fold] of the same fields. *)
+let interpreted =
+  let open Packet_stack in
+  let ipv4 = Codec.opt_layer capture_ipv4
+  and ipv6 = Codec.opt_layer capture_ipv6 in
+  let fields =
+    Codec.
+      [
+        ipv4 / captured_ipv4_protocol;
+        ipv4 / captured_ipv4_src;
+        ipv4 / captured_ipv4_dst;
+        ipv4 // opt_layer captured_ipv4_tcp / tcp_dst_port;
+        ipv4 // opt_layer captured_ipv4_udp / udp_header_dst_port;
+        ipv6 / ipv6_next_header;
+        ipv6 / ipv6_dst3;
+      ]
+  in
+  let f acc a b c d e g h = show a b c d e g h :: acc in
+  {
+    index =
+      (fun buf ~offs ~lens ->
+        seen "index"
+          (Codec.View.fold ~offs ~lens ~invalid capture fields buf ~init:[] ~f));
+    slots =
+      (fun buf ~stride ->
+        seen "slots"
+          (Codec.View.fold ~stride ~invalid capture fields buf ~init:[] ~f));
+  }
 
 (* {1 The corpus} *)
 
@@ -120,24 +173,44 @@ let lens =
 
 let offs = Array.init n (fun i -> i * stride)
 
-let test_same () =
+let test_same folds () =
   let seen = Alcotest.(list string) in
   Alcotest.check seen "index"
     (List.init n (fun i -> decoded buf offs.(i) lens.(i)))
-    (index buf ~offs ~lens);
+    (folds.index buf ~offs ~lens);
   Alcotest.check seen "slots"
     (List.init n (fun i -> decoded buf (i * stride) stride))
-    (slots buf ~stride);
+    (folds.slots buf ~stride);
   List.iter
     (fun (off, len) ->
       Alcotest.check seen
         (Fmt.str "frame %d %d" off len)
         [ decoded buf off len ]
-        (index buf ~offs:[| off |] ~lens:[| len |]))
+        (folds.index buf ~offs:[| off |] ~lens:[| len |]))
     [ (0, 64); (-1, 64); (0, -1); (Bytes.length buf - 10, 20); (64, 0) ];
-  let valid = List.filter (( <> ) "invalid") (slots buf ~stride) in
+  let valid = List.filter (( <> ) "invalid") (folds.slots buf ~stride) in
   let kinds = List.length (List.sort_uniq String.compare valid) in
   if kinds < 8 then Alcotest.failf "only %d kinds of valid frames" kinds
 
+(* Without [invalid], each fold stops at the first frame it refuses, with
+   the error and the frames before it. *)
+let test_stops () =
+  let stopped = function
+    | Ok _ -> Alcotest.fail "no error"
+    | Error (e, acc) -> (Fmt.str "%a" Error.pp e, List.rev acc)
+  in
+  let pair = Alcotest.(pair string (list string)) in
+  Alcotest.check pair "classify and fold"
+    (stopped (S_capture_step.fold buf ~stride ~init:[] ~f))
+    (stopped (S_capture_step.classify buf ~stride ~init:[] ~f))
+
 let suite =
-  ("scan", [ Alcotest.test_case "the fold against the codec" `Quick test_same ])
+  ( "scan",
+    [
+      Alcotest.test_case "fold against the codec" `Quick (test_same fold);
+      Alcotest.test_case "a second fold against the codec" `Quick
+        (test_same classify);
+      Alcotest.test_case "View.fold against the codec" `Quick
+        (test_same interpreted);
+      Alcotest.test_case "two folds stop at one frame" `Quick test_stops;
+    ] )

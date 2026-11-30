@@ -41,11 +41,15 @@ val scan_preamble :
 (** [scan_preamble ppf ~codec ~plan] is the head of the interface of a module
     whose walk covers its codec. *)
 
+val pp_folds_section : Format.formatter -> unit
+(** [pp_folds_section ppf] opens the section of the folds. *)
+
 val pp_fold :
   Format.formatter ->
   target:target ->
+  name:string ->
   paths:string list ->
   types:string list ->
   unit
-(** [pp_fold ppf ~target ~paths ~types] states [fold], whose [f] takes the
-    fields [paths], of the OCaml types [types]. *)
+(** [pp_fold ppf ~target ~name ~paths ~types] states the fold [name], whose [f]
+    takes the fields [paths], of the OCaml types [types]. *)

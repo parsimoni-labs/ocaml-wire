@@ -10,7 +10,8 @@ type t =
 
 (* What [Wire_ocaml] refuses, refused with its message. *)
 let ocaml_refuses ?fold c =
-  match Wire_ocaml.v ~target:`OCaml ?fold c with
+  let folds = Option.map (fun paths -> [ Wire_ocaml.fold_paths paths ]) fold in
+  match Wire_ocaml.v ~target:`OCaml ?folds c with
   | m -> Wire_ocaml.name m
   | exception Invalid_argument msg ->
       let prefix = "Wire_ocaml:" in

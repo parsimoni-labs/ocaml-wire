@@ -12,14 +12,18 @@ open Record_module
 type target = [ `OCaml | `OxCaml ]
 type require = [ `Record | `Walk | `Any ]
 
-(* The fold: the paths it was declared with, and what its walk hands [f]. *)
+type spec = { name : string; paths : path list }
+and path = Accessors of string | Fields of string list
+
+(* A fold: how it was declared, and what its walk hands [f]. *)
 type fold = {
+  spec : spec;
   paths : string list;
   scan : Scan_module.fold;
   types : string list;
 }
 
-type walk = { plan : plan; fold : fold option; views : View_module.t }
+type walk = { plan : plan; folds : fold list; views : View_module.t }
 
 type t = {
   codec : string;
@@ -65,10 +69,45 @@ let clash ~codec (plan, _) =
 let record_values =
   List.filter (fun n -> n <> "t" && n = String.uncapitalize_ascii n) own_names
 
-(* The names the walks of a fold define, which no accessor takes. *)
-let fold_names =
-  let s = Scan_module.step in
-  [ s; s ^ "_within"; s ^ "_index"; s ^ "_frames"; s ^ "_frames_short" ]
+(* The names a fold defines, which no accessor takes: its own and those of
+   its walks. *)
+let fold_names (s : spec) = s.name :: Scan_module.step_names s.name
+
+(* The functions every fold calls to find the error of a refused record. *)
+let fold_helpers = [ "window_error"; "window_ok"; "slot_error"; "frame_error" ]
+
+(* Each fold has a name of its own, which no value of the module, no helper
+   and no walk of another fold takes. *)
+let check_names ~codec ~record specs =
+  let refuse fmt = Fmt.kstr (refuse ~codec) fmt in
+  let values =
+    List.filter (fun n -> n <> "fold") View_module.root_names
+    @ (if record then record_values else [])
+    @ fold_helpers
+  in
+  List.iter
+    (fun (s : spec) ->
+      if
+        (not (Names.is_identifier s.name))
+        || s.name <> String.uncapitalize_ascii s.name
+        || List.mem s.name Names.ocaml_keywords
+        || List.mem s.name Names.oxcaml_keywords
+      then refuse "the fold name %S is not an OCaml value name" s.name;
+      if List.mem s.name values then
+        refuse "the fold name %S is a value of the module" s.name)
+    specs;
+  let names =
+    List.concat
+      (List.mapi
+         (fun i (s : spec) ->
+           List.map (fun n -> ((i, s.name), n)) (fold_names s))
+         specs)
+  in
+  match Names.clash names with
+  | Some ((_, a), (_, b), n) when a = b -> refuse "two folds are named %S" n
+  | Some ((_, a), (_, b), n) ->
+      refuse "the folds %S and %S both define %s" a b n
+  | None -> ()
 
 (* {2 The fold's fields}
 
@@ -92,27 +131,41 @@ let rec placed around = function
       @ placed around rest
   | (Span _ | Test _) :: rest -> placed around rest
 
-(* The output a fold path names, and the presence outputs of the optional
-   layers it goes through, innermost first. *)
-let resolve_path ~codec (views : View_module.t) path steps =
+(* A step of a path matches a member by its accessor's name, or by the
+   codec's name of its field. *)
+let matches ~fields c m =
+  if not fields then View_module.member_name m = c
+  else
+    match m with
+    | View_module.Scalar { field; _ } -> field.name = c
+    | Sub { sub = { path = Some p; _ }; _ } ->
+        List.nth_opt (List.rev p) 0 = Some (Planner.label c)
+    | Present _ | Sub _ | Bytes _ -> false
+
+(* The output a fold path names, the presence outputs of the optional layers
+   it goes through, innermost first, and the accessors' names of its steps. *)
+let resolve_path ~codec ~fields (views : View_module.t) path steps =
   let refuse fmt = Fmt.kstr (refuse ~codec) fmt in
   let global prefix n = if prefix = "" then n else prefix ^ "_" ^ n in
   let member (r : View_module.record) c =
-    List.find_opt (fun m -> View_module.member_name m = c) r.members
+    List.find_opt (matches ~fields c) r.members
   in
-  let rec go prefix r layers = function
+  let rec go prefix r layers names = function
     | [] -> refuse "the fold path %S names no field" path
     | [ leaf ] -> (
         match member r leaf with
-        | Some (View_module.Scalar { field = { output = Some o; _ }; _ }) ->
-            (global prefix o.name, layers)
+        | Some (View_module.Scalar { field = { output = Some o; _ }; _ } as m)
+          ->
+            ( global prefix o.name,
+              layers,
+              List.rev (View_module.member_name m :: names) )
         | Some _ -> refuse "the fold path %S names a field no fold reads" path
         | None -> refuse "the fold path %S names no field %S" path leaf)
     | c :: rest -> (
         match member r c with
         | Some
-            (View_module.Sub { sub = { path = Some p; _ } as sub; presence; _ })
-          ->
+            (View_module.Sub { sub = { path = Some p; _ } as sub; presence; _ }
+             as m) ->
             let layer =
               Option.map (fun (o : output) -> global prefix o.name) presence
             in
@@ -120,18 +173,26 @@ let resolve_path ~codec (views : View_module.t) path steps =
               (global prefix (String.concat "_" p))
               (View_module.record_of_sub views sub)
               (Option.to_list layer @ layers)
+              (View_module.member_name m :: names)
               rest
         | Some _ ->
             refuse "the fold path %S goes through %S, which holds no record"
               path c
         | None -> refuse "the fold path %S names no field %S" path c)
   in
-  go "" views.root [] steps
+  go "" views.root [] [] steps
 
+(* The text of a path, its steps, and whether they are the codec's names. *)
+let path_steps = function
+  | Accessors p -> (p, String.split_on_char '.' p, false)
+  | Fields names -> (String.concat "." names, names, true)
+
+(* The argument of a fold for [path], its labelled type, and the path by its
+   accessors' names. *)
 let fold_arg ~codec (plan : plan) (views : View_module.t) path =
   let refuse fmt = Fmt.kstr (refuse ~codec) fmt in
-  let steps = String.split_on_char '.' path in
-  let name, layers = resolve_path ~codec views path steps in
+  let path, steps, fields = path_steps path in
+  let name, layers, steps = resolve_path ~codec ~fields views path steps in
   let o, f, around =
     match List.assoc_opt name (placed [] plan.nodes) with
     | Some x -> x
@@ -160,10 +221,11 @@ let fold_arg ~codec (plan : plan) (views : View_module.t) path =
     ^ (if Option.is_some own then " option" else "")
     ^ if layered then " option" else ""
   in
-  (arg, typ)
+  ((arg, typ), String.concat "." steps)
 
-let fold_of ~codec plan views paths =
-  let args = List.map (fold_arg ~codec plan views) paths in
+let fold_of ~codec plan views (spec : spec) =
+  let args = List.map (fold_arg ~codec plan views) spec.paths in
+  let paths = List.map snd args and args = List.map fst args in
   let rec distinct = function
     | [] -> ()
     | (p, (a : Scan_module.arg)) :: rest -> (
@@ -190,42 +252,45 @@ let fold_of ~codec plan views paths =
       plan.outputs
   in
   {
+    spec;
     paths;
-    scan = { selected; args = List.map fst args };
+    scan = { name = spec.name; selected; args = List.map fst args };
     types = List.map snd args;
   }
 
 (* The walk's fold and views. Accessors are named apart from the module's
    values and from the walks of its fold. *)
-let checked_walk ~codec ~record ~fold c = function
+let checked_walk ~codec ~record ~folds c = function
   | Error _ -> None
   | Ok plan ->
       let reserved =
         (if Option.is_none record then [] else record_values)
-        @ if Option.is_none fold then [] else fold_names
+        @ List.concat_map fold_names folds
       in
       let views =
         match View_module.of_codec ~reserved c with
         | views -> views
         | exception Unsupported reason -> refuse ~codec reason
       in
-      let fold = Option.map (fold_of ~codec plan views) fold in
-      Some { plan; fold; views }
+      let folds = List.map (fold_of ~codec plan views) folds in
+      Some { plan; folds; views }
 
-let v ?(target = `OCaml) ?(simd = false) ?(maps = []) ?fold ~require ~codec c =
+let v ?(target = `OCaml) ?(simd = false) ?(maps = []) ?(folds = []) ~require
+    ~codec c =
   let typs = List.map (fun (path, _, typ) -> (path, typ)) maps in
   let record = record_part ~maps:typs c in
   let walk = walk_part ~maps c in
-  let require = if Option.is_some fold then `Walk else require in
+  let require = if folds <> [] then `Walk else require in
   (match (require, record, walk) with
   | `Record, Error reason, _ | `Walk, _, Error reason -> refuse ~codec reason
   | `Any, Error _, Error reason -> refuse ~codec reason
   | _ -> ());
   let record = Result.to_option record in
   Option.iter (clash ~codec) record;
+  check_names ~codec ~record:(Option.is_some record) folds;
   if simd && target <> `OxCaml then
     refuse ~codec "~simd needs the OxCaml target";
-  let walk = checked_walk ~codec ~record ~fold c walk in
+  let walk = checked_walk ~codec ~record ~folds c walk in
   let plan =
     match (record, walk) with
     | Some (plan, _), _ -> plan
@@ -252,6 +317,14 @@ let record_accessors plan =
   let names = accessors ~reserved:View_module.root_names (all_fields plan) in
   fun (f : field) -> List.assoc f.label names
 
+(* The folds of the module, then its [check], which answers a view of the
+   walk's [check']. *)
+let fold_and_check t w =
+  text (fun ppf ->
+      Scan_module.pp_fold ppf ~name:t.name ~size:w.views.View_module.size
+        (List.map (fun f -> f.scan) w.folds);
+      View_module.pp_check ppf w.views)
+
 (* The walks, then the record's members and the views, then the fold: the
    walks' functions come first, as in the F* rendering they are compared
    with, and are named apart from every name the record defines; the fold
@@ -260,7 +333,9 @@ let body ?decide t =
   (* A record's [size] is a function of the record, as for any shape, bound
      last: the module's own code reads the constant. *)
   let size =
-    match t.record with Some _ -> "let size (_ : t) = min_size\n" | None -> ""
+    match t.record with
+    | Some _ -> "let size (_ : record) = min_size\n"
+    | None -> ""
   in
   let record =
     match t.record with
@@ -268,8 +343,7 @@ let body ?decide t =
     | Some (plan, size) ->
         let maps = List.map (fun (path, ocaml, _) -> (path, ocaml)) t.maps in
         let views =
-          if Option.is_some t.walk then None
-          else Some (t.name, record_accessors plan)
+          if Option.is_some t.walk then None else Some (record_accessors plan)
         in
         text (fun ppf ->
             pp_maps ppf (all_fields plan);
@@ -288,7 +362,7 @@ let body ?decide t =
           w.views.root.members;
         let walk =
           Scan_module.walks ?decide ~target:t.target
-            ?fold:(Option.map (fun f -> f.scan) w.fold)
+            ~folds:(List.map (fun f -> f.scan) w.folds)
             ?size:w.views.size ~taken w.plan
         in
         (* Without a record's members, the module decodes and encodes the
@@ -300,23 +374,17 @@ let body ?decide t =
               (fun (r : View_module.record) ->
                 text (fun ppf ->
                     if r.module_name = None then
-                      Value_module.ml_root ppf w.views r
-                    else Value_module.ml_record ppf w.views r))
+                      Value_module.ml_root ppf ~target:t.target w.views r
+                    else Value_module.ml_record ppf ~target:t.target w.views r))
         in
-        let ends = Option.is_some w.fold && Option.is_none w.views.size in
+        let ends = w.folds <> [] && Option.is_none w.views.size in
         let views, _ = View_module.ml ?values ~ends ~target:t.target w.views in
         let views =
           if Option.is_some values then
             Value_module.helpers ~uses:(uses views) ^ views
           else views
         in
-        let fold =
-          match w.fold with
-          | None -> ""
-          | Some _ ->
-              text (fun ppf ->
-                  Scan_module.pp_fold ppf ~name:t.name ~size:w.views.size)
-        in
+        let fold = fold_and_check t w in
         (walk, Scan_module.without_dead_bindings views, fold)
   in
   walk ^ record ^ views ^ size ^ fold
@@ -379,11 +447,12 @@ let mli t =
                   else Value_module.mli_record ppf ~target:t.target w.views r)
           in
           View_module.mli ?values ppf ~target:t.target w.views;
-          Option.iter
+          if w.folds <> [] then Interface.pp_folds_section ppf;
+          List.iter
             (fun f ->
-              Interface.pp_fold ppf ~target:t.target ~paths:f.paths
-                ~types:f.types)
-            w.fold)
+              Interface.pp_fold ppf ~target:t.target ~name:f.spec.name
+                ~paths:f.paths ~types:f.types)
+            w.folds)
         t.walk)
 
 let views t = Option.map (fun w -> w.views) t.walk

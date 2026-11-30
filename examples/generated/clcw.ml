@@ -13,15 +13,10 @@ let () =
 
 let mask32 = Int64.to_int 0xFFFF_FFFFL
 
-type 'b view = int
-type 'b check = int
-
 let[@inline always] check_record ~stop ~off =
   if (stop : int) < 4 then -1 else off
 
-let[@inline always] check (_b : 'b Wire_runtime.Buf.t)
-    (length : 'b Wire_runtime.Buf.length) ~off : 'b check =
-  let length = (length : _ Wire_runtime.Buf.length :> int) in
+let[@inline always] check' (_buf : bytes) (length : int) ~off : int =
   let len = 4 in
   if off > length - len then -1
   else
@@ -30,7 +25,7 @@ let[@inline always] check (_b : 'b Wire_runtime.Buf.t)
 
 let min_size = 4
 
-type t = {
+type record = {
   controlwordtype : int;
   clcwversion : int;
   statusfield : int;
@@ -47,7 +42,7 @@ type t = {
   reportvalue : int;
 }
 
-let pp ppf (r : t) =
+let pp ppf (r : record) =
   let field name pp_v v =
     Format.pp_print_space ppf ();
     Format.pp_print_string ppf (name ^ " = ");
@@ -207,9 +202,8 @@ let encode t buf ~off =
     ~wait:t.wait ~retransmit:t.retransmit ~farmbcounter:t.farmbcounter
     ~spare2:t.spare2 ~reportvalue:t.reportvalue
 
-let[@inline] set_bits'i32be (b : _ Wire_runtime.Buf.t) at ~mask ~shift x msg =
+let[@inline] set_bits'i32be (buf : bytes) at ~mask ~shift x msg =
   if x land lnot mask <> 0 then invalid_arg msg;
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
   let w = Wire_runtime.Unchecked.i32be buf at in
   Wire_runtime.Unchecked.set_i32be buf at
     (Int32.logor
@@ -217,128 +211,159 @@ let[@inline] set_bits'i32be (b : _ Wire_runtime.Buf.t) at ~mask ~shift x msg =
           (Int32.lognot (Int32.shift_left (Int32.of_int mask) shift)))
        (Int32.shift_left (Int32.of_int x) shift))
 
-let failed = Invalid_argument "CLCW.get: the check failed"
-let[@inline always] is_ok (c : 'b check) = c >= 0
+type t = { buf : bytes; off : int }
 
-let[@inline always] get (c : 'b check) : 'b view =
-  if c >= 0 then c else raise failed
-
-let[@inline always] controlwordtype (b : 'b Wire_runtime.Buf.t) (v : 'b view) :
-    int =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+let[@inline always] controlwordtype (v : t) : int =
+  let buf = v.buf in
+  let v = v.off in
   (Int32.to_int (Wire_runtime.Unchecked.i32be buf v) land mask32) lsr 31
 
-let[@inline always] clcwversion (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int
-    =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+let[@inline always] clcwversion (v : t) : int =
+  let buf = v.buf in
+  let v = v.off in
   (Int32.to_int (Wire_runtime.Unchecked.i32be buf v) lsr 29) land 0x3
 
-let[@inline always] statusfield (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int
-    =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+let[@inline always] statusfield (v : t) : int =
+  let buf = v.buf in
+  let v = v.off in
   (Int32.to_int (Wire_runtime.Unchecked.i32be buf v) lsr 26) land 0x7
 
-let[@inline always] copineffect (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int
-    =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+let[@inline always] copineffect (v : t) : int =
+  let buf = v.buf in
+  let v = v.off in
   (Int32.to_int (Wire_runtime.Unchecked.i32be buf v) lsr 24) land 0x3
 
-let[@inline always] vcid (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+let[@inline always] vcid (v : t) : int =
+  let buf = v.buf in
+  let v = v.off in
   (Int32.to_int (Wire_runtime.Unchecked.i32be buf v) lsr 18) land 0x3f
 
-let[@inline always] spare (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+let[@inline always] spare (v : t) : int =
+  let buf = v.buf in
+  let v = v.off in
   (Int32.to_int (Wire_runtime.Unchecked.i32be buf v) lsr 16) land 0x3
 
-let[@inline always] norf (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+let[@inline always] norf (v : t) : int =
+  let buf = v.buf in
+  let v = v.off in
   (Int32.to_int (Wire_runtime.Unchecked.i32be buf v) lsr 15) land 0x1
 
-let[@inline always] nobitlock (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+let[@inline always] nobitlock (v : t) : int =
+  let buf = v.buf in
+  let v = v.off in
   (Int32.to_int (Wire_runtime.Unchecked.i32be buf v) lsr 14) land 0x1
 
-let[@inline always] lockout (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+let[@inline always] lockout (v : t) : int =
+  let buf = v.buf in
+  let v = v.off in
   (Int32.to_int (Wire_runtime.Unchecked.i32be buf v) lsr 13) land 0x1
 
-let[@inline always] wait (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+let[@inline always] wait (v : t) : int =
+  let buf = v.buf in
+  let v = v.off in
   (Int32.to_int (Wire_runtime.Unchecked.i32be buf v) lsr 12) land 0x1
 
-let[@inline always] retransmit (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+let[@inline always] retransmit (v : t) : int =
+  let buf = v.buf in
+  let v = v.off in
   (Int32.to_int (Wire_runtime.Unchecked.i32be buf v) lsr 11) land 0x1
 
-let[@inline always] farmbcounter (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int
-    =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+let[@inline always] farmbcounter (v : t) : int =
+  let buf = v.buf in
+  let v = v.off in
   (Int32.to_int (Wire_runtime.Unchecked.i32be buf v) lsr 9) land 0x3
 
-let[@inline always] spare2 (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+let[@inline always] spare2 (v : t) : int =
+  let buf = v.buf in
+  let v = v.off in
   (Int32.to_int (Wire_runtime.Unchecked.i32be buf v) lsr 8) land 0x1
 
-let[@inline always] reportvalue (b : 'b Wire_runtime.Buf.t) (v : 'b view) : int
-    =
-  let buf = (b : _ Wire_runtime.Buf.t :> bytes) in
+let[@inline always] reportvalue (v : t) : int =
+  let buf = v.buf in
+  let v = v.off in
   Int32.to_int (Wire_runtime.Unchecked.i32be buf v) land 0xff
 
-let[@inline] set_controlwordtype (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-  set_bits'i32be b (v + 0) ~mask:0x1 ~shift:31 x
+let[@inline] set_controlwordtype (v : t) x =
+  let buf = v.buf in
+  set_bits'i32be buf (v.off + 0) ~mask:0x1 ~shift:31 x
     "set_controlwordtype: the value does not fit in 1 bits"
 
-let[@inline] set_clcwversion (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-  set_bits'i32be b (v + 0) ~mask:0x3 ~shift:29 x
+let[@inline] set_clcwversion (v : t) x =
+  let buf = v.buf in
+  set_bits'i32be buf (v.off + 0) ~mask:0x3 ~shift:29 x
     "set_clcwversion: the value does not fit in 2 bits"
 
-let[@inline] set_statusfield (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-  set_bits'i32be b (v + 0) ~mask:0x7 ~shift:26 x
+let[@inline] set_statusfield (v : t) x =
+  let buf = v.buf in
+  set_bits'i32be buf (v.off + 0) ~mask:0x7 ~shift:26 x
     "set_statusfield: the value does not fit in 3 bits"
 
-let[@inline] set_copineffect (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-  set_bits'i32be b (v + 0) ~mask:0x3 ~shift:24 x
+let[@inline] set_copineffect (v : t) x =
+  let buf = v.buf in
+  set_bits'i32be buf (v.off + 0) ~mask:0x3 ~shift:24 x
     "set_copineffect: the value does not fit in 2 bits"
 
-let[@inline] set_vcid (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-  set_bits'i32be b (v + 0) ~mask:0x3f ~shift:18 x
+let[@inline] set_vcid (v : t) x =
+  let buf = v.buf in
+  set_bits'i32be buf (v.off + 0) ~mask:0x3f ~shift:18 x
     "set_vcid: the value does not fit in 6 bits"
 
-let[@inline] set_spare (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-  set_bits'i32be b (v + 0) ~mask:0x3 ~shift:16 x
+let[@inline] set_spare (v : t) x =
+  let buf = v.buf in
+  set_bits'i32be buf (v.off + 0) ~mask:0x3 ~shift:16 x
     "set_spare: the value does not fit in 2 bits"
 
-let[@inline] set_norf (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-  set_bits'i32be b (v + 0) ~mask:0x1 ~shift:15 x
+let[@inline] set_norf (v : t) x =
+  let buf = v.buf in
+  set_bits'i32be buf (v.off + 0) ~mask:0x1 ~shift:15 x
     "set_norf: the value does not fit in 1 bits"
 
-let[@inline] set_nobitlock (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-  set_bits'i32be b (v + 0) ~mask:0x1 ~shift:14 x
+let[@inline] set_nobitlock (v : t) x =
+  let buf = v.buf in
+  set_bits'i32be buf (v.off + 0) ~mask:0x1 ~shift:14 x
     "set_nobitlock: the value does not fit in 1 bits"
 
-let[@inline] set_lockout (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-  set_bits'i32be b (v + 0) ~mask:0x1 ~shift:13 x
+let[@inline] set_lockout (v : t) x =
+  let buf = v.buf in
+  set_bits'i32be buf (v.off + 0) ~mask:0x1 ~shift:13 x
     "set_lockout: the value does not fit in 1 bits"
 
-let[@inline] set_wait (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-  set_bits'i32be b (v + 0) ~mask:0x1 ~shift:12 x
+let[@inline] set_wait (v : t) x =
+  let buf = v.buf in
+  set_bits'i32be buf (v.off + 0) ~mask:0x1 ~shift:12 x
     "set_wait: the value does not fit in 1 bits"
 
-let[@inline] set_retransmit (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-  set_bits'i32be b (v + 0) ~mask:0x1 ~shift:11 x
+let[@inline] set_retransmit (v : t) x =
+  let buf = v.buf in
+  set_bits'i32be buf (v.off + 0) ~mask:0x1 ~shift:11 x
     "set_retransmit: the value does not fit in 1 bits"
 
-let[@inline] set_farmbcounter (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-  set_bits'i32be b (v + 0) ~mask:0x3 ~shift:9 x
+let[@inline] set_farmbcounter (v : t) x =
+  let buf = v.buf in
+  set_bits'i32be buf (v.off + 0) ~mask:0x3 ~shift:9 x
     "set_farmbcounter: the value does not fit in 2 bits"
 
-let[@inline] set_spare2 (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-  set_bits'i32be b (v + 0) ~mask:0x1 ~shift:8 x
+let[@inline] set_spare2 (v : t) x =
+  let buf = v.buf in
+  set_bits'i32be buf (v.off + 0) ~mask:0x1 ~shift:8 x
     "set_spare2: the value does not fit in 1 bits"
 
-let[@inline] set_reportvalue (b : 'b Wire_runtime.Buf.t) (v : 'b view) x =
-  set_bits'i32be b (v + 0) ~mask:0xff ~shift:0 x
+let[@inline] set_reportvalue (v : t) x =
+  let buf = v.buf in
+  set_bits'i32be buf (v.off + 0) ~mask:0xff ~shift:0 x
     "set_reportvalue: the value does not fit in 8 bits"
 
-let size (_ : t) = min_size
+let size (_ : record) = min_size
+
+let[@inline never] refused buf off =
+  if off < 0 then
+    {
+      Wire_runtime.Error.at = off;
+      field = [];
+      kind = Wire_runtime.Error.Unexpected_eof { expected = 4; got = 0 };
+    }
+  else match validate buf ~off with Error e -> e | Ok () -> no_error ()
+
+let[@inline] check (buf : bytes) ~off =
+  let c = check' buf (Bytes.length buf) ~off in
+  if c >= 0 then Ok { buf; off = c } else Error (refused buf off)

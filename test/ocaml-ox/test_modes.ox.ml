@@ -1,8 +1,8 @@
 (* The modes of the code Wire_ocaml generates for OxCaml: the decoder and
    encoder of a record take their buffer [local], so the buffer may be on the
-   caller's stack; a view reads its buffer, which [Buf.v] names, with no
-   allocation; and every function is [portable], so a parallel task may call
-   it. Only an OxCaml compiler builds this file. *)
+   caller's stack; a check answers its view on the caller's stack, so it reads
+   its buffer with no allocation; and every function is [portable], so a
+   parallel task may call it. Only an OxCaml compiler builds this file. *)
 
 let packet =
   "\x45\x00\x00\x3c\x1c\x46\x40\x00\x40\x06\xb1\xe6\xc0\xa8\x00\x68\xc0\xa8\x00\x01"
@@ -10,7 +10,7 @@ let packet =
 let size = String.length packet
 
 (* What a decoded header holds, folded into one [int]. *)
-let[@inline] record (r : G_ipv4_record.t @ local) =
+let[@inline] record (r : G_ipv4_record.record @ local) =
   (r.versionihl :> int) + (r.length :> int) + (r.ttl :> int)
   + (r.frag :> int) + (r.sum :> int)
 
@@ -28,19 +28,17 @@ let stack_decoded () =
 let test_stack_reads () =
   Alcotest.(check int) "same fields" (record (decoded ())) (stack_decoded ())
 
-(* The header the views read: a view names its buffer with [Buf.v], which
-   takes it global, so the buffer is on the heap, written once. *)
+(* The header the views read: a view holds its buffer global, so the
+   buffer is on the heap, written once. *)
 let heap = Bytes.of_string packet
 
 (* A view of the header: one check, then reads with none of their own. *)
 let view () =
-  let (Wire_runtime.Buf.Any n) = Wire_runtime.Buf.v heap in
-  let c = G_ipv4.check n (Wire_runtime.Buf.length n) ~off:0 in
-  if G_ipv4.is_ok c then
-    let v = G_ipv4.get c in
-    Wire_runtime.UInt8.to_int (G_ipv4.ttl n v)
-    + Wire_runtime.SInt32.to_int (G_ipv4.src n v)
-  else -1
+  match G_ipv4.check heap ~off:0 with
+  | Ok v ->
+      Wire_runtime.UInt8.to_int (G_ipv4.ttl v)
+      + Wire_runtime.SInt32.to_int (G_ipv4.src v)
+  | Error _ -> -1
 
 let test_view () =
   let r = decoded () in
@@ -53,29 +51,27 @@ let test_view () =
    folds it, or [-1] for a header its check refuses. *)
 let[@inline] folded b =
   let module G = G_ipv4_record in
-  let (Wire_runtime.Buf.Any n) = Wire_runtime.Buf.v b in
-  let c = G.check n (Wire_runtime.Buf.length n) ~off:0 in
-  if G.is_ok c then
-    let v = G.get c in
-    (G.versionihl n v :> int)
-    + (G.length n v :> int)
-    + (G.ttl n v :> int)
-    + (G.frag n v :> int)
-    + (G.sum n v :> int)
-  else -1
+  match G.check b ~off:0 with
+  | Ok v ->
+      (G.versionihl v :> int)
+      + (G.length v :> int)
+      + (G.ttl v :> int)
+      + (G.frag v :> int)
+      + (G.sum v :> int)
+  | Error _ -> -1
 
 (* A view read by a function that closes over a local value. *)
 let local_closure () =
   let local_ bias = ref 1 in
-  let (Wire_runtime.Buf.Any n) = Wire_runtime.Buf.v heap in
-  let c = G_ipv4.check n (Wire_runtime.Buf.length n) ~off:0 in
-  let read v =
+  let read (v @ local) =
     !bias
-    + (G_ipv4.versionihl n v :> int)
-    + (G_ipv4.length n v :> int)
-    + (G_ipv4.ttl n v :> int)
+    + (G_ipv4.versionihl v :> int)
+    + (G_ipv4.length v :> int)
+    + (G_ipv4.ttl v :> int)
   in
-  let with_ = if G_ipv4.is_ok c then read (G_ipv4.get c) else -1 in
+  let with_ =
+    match G_ipv4.check heap ~off:0 with Ok v -> read v | Error _ -> -1
+  in
   with_ + folded heap
 
 let test_local_closure () =
@@ -131,9 +127,10 @@ let test_portable () =
     + Int32.to_int (Bytes.get_int32_be b 16))
     (portable_runtime b)
 
-(* Neither the reads of a view nor the closure above allocate on the heap,
-   32-bit fields included, in any profile: the dev one, which inlines nothing
-   across modules, too. *)
+(* The reads of a view checked once allocate nothing on the heap, 32-bit
+   fields included, in any profile: the dev one, which inlines nothing across
+   modules, too. A check builds no view where it is inlined (the release and
+   bench profiles); the dev one calls it, and then it allocates its view. *)
 let words f =
   let before = Gc.minor_words () in
   for _ = 1 to 1_000 do
@@ -141,10 +138,28 @@ let words f =
   done;
   Gc.minor_words () -. before
 
+let checked = match G_ipv4.check heap ~off:0 with Ok v -> v | Error _ -> assert false
+
+let reads () =
+  Wire_runtime.UInt8.to_int (G_ipv4.ttl checked)
+  + Wire_runtime.SInt32.to_int (G_ipv4.src checked)
+  + (G_ipv4.versionihl checked :> int)
+
 let test_no_allocation () =
   let base = words (fun () -> 0) in
-  Alcotest.(check (float 0.)) "reads" base (words view);
-  Alcotest.(check (float 0.)) "local closure" base (words local_closure)
+  Alcotest.(check (float 0.)) "reads" base (words reads)
+
+(* The error of a refused record is a value of the heap, as on OCaml: it is
+   printed, returned and kept past the check. *)
+let error buf =
+  match G_ipv4.check buf ~off:0 with Ok _ -> None | Error e -> Some e
+
+let test_error () =
+  let e = error (Bytes.make 3 '\xff') in
+  Alcotest.(check (option string))
+    "kept and printed"
+    (Some "@0: unexpected EOF: expected 20 bytes, got 3")
+    (Option.map (Format.asprintf "%a" Wire_runtime.Error.pp) e)
 
 let suite =
   ( "modes",
@@ -156,4 +171,5 @@ let suite =
       Alcotest.test_case "writes a buffer on the stack" `Quick test_stack_write;
       Alcotest.test_case "portable" `Quick test_portable;
       Alcotest.test_case "no allocation" `Quick test_no_allocation;
+      Alcotest.test_case "a global error" `Quick test_error;
     ] )

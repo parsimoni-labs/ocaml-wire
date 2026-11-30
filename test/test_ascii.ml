@@ -92,6 +92,158 @@ let test_non_aligned () =
 
 let test_empty () = check "empty" (struct_ "E" []) ""
 
+(* -- Labels over several lines --
+
+   RFC 9293 section 3.1 draws a name that does not fit its box over several
+   lines: "Data" over "Offset", and one letter per line for the 1-bit flags. *)
+
+let test_label_fits () =
+  check "fitting names stay on one line"
+    (struct_ "P" [ field "PacketType" uint8; field "Len" uint8 ])
+    (ruler
+   ^ " +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n\
+     \ |  PacketType   |      Len      |\n\
+     \ +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n")
+
+let test_label_wrapped () =
+  check "CamelCase name over two lines"
+    (struct_ "W"
+       [
+         field "DataOffset" (bits ~width:4 U8); field "rest" (bits ~width:4 U8);
+       ])
+    (ruler
+   ^ " +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n\
+     \ | Data  | rest  |\n\
+     \ |Offset |       |\n\
+     \ +-+-+-+-+-+-+-+-+\n");
+  check "snake_case name over two lines"
+    (struct_ "S" [ field "source_port_number" uint8; field "x" uint8 ])
+    (ruler
+   ^ " +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n\
+     \ |  source_port  |       x       |\n\
+     \ |    number     |               |\n\
+     \ +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n")
+
+let test_label_vertical () =
+  check "1-bit flags written vertically"
+    (struct_ "F"
+       [
+         field "URG" (bits ~width:1 U8);
+         field "ACK" (bits ~width:1 U8);
+         field "NS" (bits ~width:1 U8);
+         field "rest" (bits ~width:5 U8);
+       ])
+    (ruler
+   ^ " +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n\
+     \ |U|A|N|         |\n\
+     \ |R|C|S|  rest   |\n\
+     \ |G|K| |         |\n\
+     \ +-+-+-+-+-+-+-+-+\n");
+  check "a flag taller than three lines takes a key"
+    (struct_ "Q"
+       [
+         field "SecHdrFlag" (bits ~width:1 U8);
+         field "SeqFlags" (bits ~width:2 U8);
+         field "x" (bits ~width:5 U8);
+       ])
+    (ruler
+   ^ " +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n\
+     \ |a| b |    x    |\n\
+     \ +-+-+-+-+-+-+-+-+\n\
+     \  a: SecHdrFlag\n\
+     \  b: SeqFlags\n")
+
+let test_label_key () =
+  check "a word wider than its box takes a key"
+    (struct_ "X"
+       [
+         field "Extraordinary" (bits ~width:4 U8);
+         field "Big_Extraordinary" (bits ~width:4 U8);
+       ])
+    (ruler
+   ^ " +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n\
+     \ |   a   |   b   |\n\
+     \ +-+-+-+-+-+-+-+-+\n\
+     \  a: Extraordinary\n\
+     \  b: Big_Extraordinary\n");
+  check "a name wrapped over more than three lines takes a key"
+    (struct_ "L"
+       [
+         field "one_two_three_four_five_six_seven_eight_nine" uint8;
+         field "one_two_three_four_five_six_seven" uint8;
+       ])
+    (ruler
+   ^ " +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n\
+     \ |               | one_two_three |\n\
+     \ |       a       | four_five_six |\n\
+     \ |               |     seven     |\n\
+     \ +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n\
+     \  a: one_two_three_four_five_six_seven_eight_nine\n");
+  let f_len = field "len" uint16be in
+  let name = String.concat "_" (List.init 12 (fun _ -> "payload")) in
+  let output =
+    Private.Ascii.of_struct
+      (struct_ "V" [ f_len; field name (byte_array ~size:(field_ref f_len)) ])
+  in
+  let lines = String.split_on_char '\n' output in
+  Alcotest.(check bool)
+    "variable row drawn as its key" true
+    (List.mem (" | a" ^ String.make 61 ' ' ^ "|") lines);
+  Alcotest.(check bool)
+    "variable row in the legend" true
+    (List.mem (Fmt.str "  a: %s (len bytes)" name) lines)
+
+(* No row of a diagram is taller than three text lines, however long its
+   names. *)
+let test_label_height () =
+  let long = "Extraordinarily_Long_Field_Name_With_Many_Words" in
+  let s =
+    struct_ "H"
+      [
+        field long (bits ~width:1 U16be);
+        field long (bits ~width:2 U16be);
+        field long (bits ~width:3 U16be);
+        field long (bits ~width:10 U16be);
+        field long uint16be;
+        field long uint32be;
+      ]
+  in
+  let tallest =
+    String.split_on_char '\n' (Private.Ascii.of_struct s)
+    |> List.fold_left
+         (fun (cur, best) line ->
+           if String.length line > 1 && line.[1] = '|' then
+             (cur + 1, max best (cur + 1))
+           else (0, best))
+         (0, 0)
+    |> snd
+  in
+  Alcotest.(check bool) "at most three lines" true (tallest <= 3)
+
+(* The TCP header of examples/net against RFC 9293 section 3.1, where the
+   flags are drawn one letter per line; "Reserved", one word wider than its
+   3-bit box, takes a key where the RFC abbreviates it "Rsrvd". *)
+let test_tcp () =
+  let output = Ascii.of_codec Net.tcp_codec in
+  let expected =
+    ruler
+    ^ " +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n\
+      \ |            SrcPort            |            DstPort            |\n\
+      \ +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n\
+      \ |                            SeqNum                             |\n\
+      \ +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n\
+      \ |                            AckNum                             |\n\
+      \ +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n\
+      \ | Data  |     |N|C|E|U|A|P|R|S|F|                               |\n\
+      \ |Offset |  a  |S|W|C|R|C|S|S|Y|I|            Window             |\n\
+      \ |       |     | |R|E|G|K|H|T|N|N|                               |\n\
+      \ +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n\
+      \ |           Checksum            |           UrgentPtr           |\n\
+      \ +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+\n\
+      \  a: Reserved\n"
+  in
+  Alcotest.(check string) "TCP header" expected output
+
 (* -- Variable-length fields -- *)
 
 let test_variable () =
@@ -231,6 +383,12 @@ let suite =
       Alcotest.test_case "single bit" `Quick test_single_bit;
       Alcotest.test_case "non-aligned" `Quick test_non_aligned;
       Alcotest.test_case "empty" `Quick test_empty;
+      Alcotest.test_case "label fits" `Quick test_label_fits;
+      Alcotest.test_case "label wrapped" `Quick test_label_wrapped;
+      Alcotest.test_case "label vertical" `Quick test_label_vertical;
+      Alcotest.test_case "label key" `Quick test_label_key;
+      Alcotest.test_case "label height" `Quick test_label_height;
+      Alcotest.test_case "TCP header" `Quick test_tcp;
       Alcotest.test_case "variable length" `Quick test_variable;
       Alcotest.test_case "expression operators" `Quick test_expr_operators;
       Alcotest.test_case "parameter reference" `Quick test_param_ref;

@@ -49,11 +49,11 @@ let fields c =
       { name; plain; acc })
     (Gen.to_struct c).fields
 
-(* A read of the view [v] of [bb] through the module's accessor of [f]. *)
-let pp_access ppf f = Fmt.pf ppf "%s (M.%s bb v)" f.plain f.acc
+(* A read of the view [v] through the module's accessor of [f]. *)
+let pp_access ppf f = Fmt.pf ppf "%s (M.%s v)" f.plain f.acc
 
 (* The glue over [M]: its decoder, validator and encoder, and its views,
-   [check], [is_ok], [get] and an accessor per field. *)
+   [check] and an accessor per field. *)
 let pp_ops ppf fields =
   Fmt.pf ppf
     "{@\n\
@@ -73,30 +73,24 @@ let pp_ops ppf fields =
     \      valid =@\n\
     \        (fun b ->@\n\
     \          Result.map (fun () ->@\n\
-    \              match Wire_runtime.Buf.v b with@\n\
-    \              | Wire_runtime.Buf.Any bb ->@\n\
-    \                  let v = M.get (M.check bb (Wire_runtime.Buf.length bb) \
-     ~off:0) in@\n\
-    \                  [ %a ])@\n\
+    \              match M.check b ~off:0 with@\n\
+    \              | Ok v -> [ %a ]@\n\
+    \              | Error _ -> failwith \"check refused what validate \
+     accepted\")@\n\
     \            (M.validate b ~off:0));@\n\
     \      view =@\n\
     \        (fun b o ->@\n\
     \          Result.map (fun () ->@\n\
-    \              match Wire_runtime.Buf.v b with@\n\
-    \              | Wire_runtime.Buf.Any bb ->@\n\
-    \                  let v = M.get (M.check bb (Wire_runtime.Buf.length bb) \
-     ~off:o) in@\n\
-    \                  [ %a ])@\n\
+    \              match M.check b ~off:o with@\n\
+    \              | Ok v -> [ %a ]@\n\
+    \              | Error _ -> failwith \"check refused what validate \
+     accepted\")@\n\
     \            (M.validate b ~off:o));@\n\
     \      checked =@\n\
     \        (fun b o ->@\n\
-    \          match Wire_runtime.Buf.v b with@\n\
-    \          | Wire_runtime.Buf.Any bb ->@\n\
-    \              let c = M.check bb (Wire_runtime.Buf.length bb) ~off:o in@\n\
-    \              if M.is_ok c then@\n\
-    \                let v = M.get c in@\n\
-    \                (true, [ %a ])@\n\
-    \              else (false, []));@\n\
+    \          match M.check b ~off:o with@\n\
+    \          | Ok v -> (true, [ %a ])@\n\
+    \          | Error _ -> (false, []));@\n\
     \    }"
     Fmt.(list ~sep:(any "; ") (fun ppf f -> pf ppf "%S" f.name))
     fields
@@ -205,21 +199,21 @@ let rec view_zeros ~fill (view : Wire_ocaml.Views.t) =
           view.members))
 
 (* The outputs the views of [view] hand out, in the module [path] of the
-   scanner [m], from the view [v] of [bb]: a record that is absent hands out
-   0 for each of its outputs, and a mandatory one whose check fails
-   [min_int], which no reference states. *)
+   scanner [m], from the view [v]: a record that is absent hands out 0 for
+   each of its outputs, and a mandatory one that is not placed [min_int],
+   which no reference states. *)
 let rec view_outputs ~m ~path (view : Wire_ocaml.Views.t) =
   Fmt.str "(List.concat [%s])"
     (String.concat "; " (List.map (view_member ~m ~path) view.members))
 
 and view_member ~m ~path = function
   | Wire_ocaml.Views.Int { name; output; carrier } ->
-      Fmt.str "[ (%S, %s (%s.%s bb v)) ]" output
+      Fmt.str "[ (%S, %s (%s.%s v)) ]" output
         (match carrier with Some m -> m ^ ".to_int" | None -> "Fun.id")
         path name
   | Bytes _ -> "[]"
   | Bool { name; output } ->
-      Fmt.str "[ (%S, Bool.to_int (%s.%s bb v)) ]" output path name
+      Fmt.str "[ (%S, Bool.to_int (%s.%s v)) ]" output path name
   | Record { name; presence; view } ->
       let sub = m ^ "." ^ Option.get view.module_name in
       let presence_is n =
@@ -228,10 +222,8 @@ and view_member ~m ~path = function
         | None -> ""
       in
       let fill = if Option.is_none presence then "min_int" else "0" in
-      Fmt.str
-        "(let k = %s.%s bb v in if %s.is_ok k then (let v = %s.get k in %s%s) \
-         else %s%s)"
-        path name sub sub (presence_is 1)
+      Fmt.str "(match %s.%s v with Some v -> %s%s | None -> %s%s)" path name
+        (presence_is 1)
         (view_outputs ~m ~path:sub view)
         (presence_is 0) (view_zeros ~fill view)
 
@@ -244,27 +236,24 @@ let pp_view_backend ppf ~m ~codec ~ls c =
      it: on the frame's own bytes. *)
   let frame, check =
     match Wire.Codec.fixed_size c with
-    | None ->
-        ("", Fmt.str "%s.check bb (Wire_runtime.Buf.length bb) ~off:o ~len:n" m)
+    | None -> ("", Fmt.str "%s.check b ~off:o ~len:n" m)
     | Some _ ->
         ( "if o < 0 || n < 0 || n > Bytes.length b - o then None else let b = \
            Bytes.sub b o n in ",
-          Fmt.str "%s.check bb (Wire_runtime.Buf.length bb) ~off:0" m )
+          Fmt.str "%s.check b ~off:0" m )
   in
   Fmt.pf ppf
     "%s Diff_ocaml.view_scan ~name:%S ~codec:%s ~fields:[%a] ~full:%a (fun b o \
-     n -> %smatch Wire_runtime.Buf.v b with Wire_runtime.Buf.Any bb -> let c = \
-     %s in if %s.is_ok c then (let %s = %s.get c in Some %s) else None));@\n"
+     n -> %smatch %s with Ok %s -> Some %s | Error _ -> None));@\n"
     wrap (m ^ " views") codec
     Fmt.(list ~sep:(any "; ") (fun ppf (n, _) -> pf ppf "%S" n))
-    fields (pp_full ~m) ls frame check m
+    fields (pp_full ~m) ls frame check
     (if
        List.for_all
          (function Wire_ocaml.Views.Bytes _ -> true | _ -> false)
          (Wire_ocaml.Views.v c).members
      then "_"
      else "v")
-    m
     (view_outputs ~m ~path:m (Wire_ocaml.Views.v c))
 
 (* Whether the module holds a fixed record's members, which the record
@@ -305,7 +294,9 @@ let fold_leaves target c selected =
     | Some paths ->
         List.filter (fun (l : Fold_paths.leaf) -> List.mem l.path paths) all
   in
-  Fold_paths.accepted (fun fold -> Wire_ocaml.v ~target ~fold c) wanted
+  Fold_paths.accepted
+    (fun paths -> Wire_ocaml.(v ~target ~folds:[ fold_paths paths ] c))
+    wanted
 
 (* The scanner modules over [c], each a suffix of its value's name, whether
    its backends read [c] and the expression of its backends: each module
@@ -317,9 +308,11 @@ let scanners ~codec c modules =
     (fun (m, t, selected) ->
       let ls = fold_leaves t c selected in
       let g =
-        Wire_ocaml.v ~target:t
-          ~fold:(List.map (fun (l : Fold_paths.leaf) -> l.path) ls)
-          c
+        Wire_ocaml.(
+          v ~target:t
+            ~folds:
+              [ fold_paths (List.map (fun (l : Fold_paths.leaf) -> l.path) ls) ]
+            c)
       in
       let pp ppf () =
         Fmt.pf ppf

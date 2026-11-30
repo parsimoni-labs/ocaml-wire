@@ -1,12 +1,12 @@
 (* Every module Wire_ocaml writes for the OxCaml target meets the signatures
-   of [Wire_ocaml] with its buffers [local]: a function of a [local] buffer is
+   of [Wire_ocaml] with the modes it takes: a function of a [local] value is
    no function of a global one, so the signatures, which hold for the OCaml
-   target (test/ocaml/test_signature.ml), are copied here with each buffer
-   argument as the OxCaml target takes it. A check and an accessor take their
-   buffer [local], and so do the validator, decoder and encoder of a module
-   that holds a record of constant size; those of a module that walks its
-   record, the fold, the setters and a slice take it global. The ascriptions
-   are checked when this file compiles, on an OxCaml compiler only. *)
+   target (test/ocaml/test_signature.ml), are copied here with each mode the
+   OxCaml target gives. A check answers its view and its error on the
+   caller's stack; the validator, decoder and encoder of a module that holds
+   a record of constant size take their buffer [local], those of a module
+   that walks its record and the fold take it global. The ascriptions are
+   checked when this file compiles, on an OxCaml compiler only. *)
 
 module U8 = Wire.UInt8
 module U16 = Wire.UInt16
@@ -21,24 +21,22 @@ module type S_LOCAL = sig
 
   val min_size : int
   val validate : bytes @ local -> off:int -> (unit, Wire.Error.t) result
-  val decode : bytes @ local -> off:int -> (t, Wire.Error.t) result
-  val encode : t -> bytes @ local -> off:int -> unit
+  val decode : bytes @ local -> off:int -> (record, Wire.Error.t) result
+  val encode : record -> bytes @ local -> off:int -> unit
 end
 
 (* A module of a codec of constant size that holds its record. *)
 module type FIXED = sig
   include S_LOCAL
 
-  val check :
-    'b Wire.Buf.t @ local -> 'b Wire.Buf.length -> off:int -> 'b check
+  val check : bytes -> off:int -> (t, Wire.Error.t) result
 end
 
 (* A module of a codec of constant size that walks its record. *)
 module type FIXED_WALK = sig
   include Wire_ocaml.S
 
-  val check :
-    'b Wire.Buf.t @ local -> 'b Wire.Buf.length -> off:int -> 'b check
+  val check : bytes -> off:int -> (t, Wire.Error.t) result
 end
 
 (* A module of a codec of variable size. *)
@@ -46,11 +44,7 @@ module type VARIABLE = sig
   include Wire_ocaml.S
 
   val check :
-    'b Wire.Buf.t @ local ->
-    'b Wire.Buf.length ->
-    off:int ->
-    len:int ->
-    'b check
+    ?len:int -> bytes -> off:int -> (t, Wire.Error.t) result
 end
 
 (* Records of constant size. *)

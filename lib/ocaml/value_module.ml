@@ -60,7 +60,7 @@ let rec typ_text : type a. V.t -> a T.typ -> string =
   | T.Single_elem { elem; _ } -> typ_text t elem
   | T.Where { inner; _ } -> typ_text t inner
   | T.Enum { base; _ } -> typ_text t base
-  | T.Codec { codec_id; _ } -> sub_module t codec_id ^ ".t"
+  | T.Codec { codec_id; _ } -> sub_module t codec_id ^ ".record"
   | T.Byte_slice _ -> "Bytesrw.Bytes.Slice.t"
   | T.Byte_array _ -> "string"
   | T.Unit -> "unit"
@@ -82,9 +82,9 @@ let named (s : T.struct_) =
 
 let pp_type ppf (t : V.t) (r : V.record) =
   match named r.struct_ with
-  | [] -> Fmt.pf ppf "type t = unit@\n@\n"
+  | [] -> Fmt.pf ppf "type record = unit@\n@\n"
   | fields ->
-      Fmt.pf ppf "type t = {@\n";
+      Fmt.pf ppf "type record = {@\n";
       List.iter
         (fun (l, T.Field f) ->
           Fmt.pf ppf "  %s : %s;@\n" l (typ_text t f.field_typ))
@@ -119,13 +119,12 @@ let rec value : type a. V.t -> V.record -> string -> a T.typ -> string =
       | Some (V.Sub { name; sub; _ }) ->
           let m = sub_module t sub.codec_id in
           Fmt.str
-            "(let c = %s b' v' in if %s.is_ok c then Some (%s.of_view b' \
-             (%s.get c)) else None)"
-            name m m m
+            "(match %s v' with Some s -> Some (%s.of_view s) | None -> None)"
+            name m
       | _ -> (
           match present r l with
           | Some p ->
-              Fmt.str "(if %s b' v' then Some %s else None)" (name p)
+              Fmt.str "(if %s v' then Some %s else None)" (name p)
                 (value t r l inner)
           | None -> missing ()))
   | T.Single_elem { elem; _ } -> value t r l elem
@@ -136,15 +135,19 @@ let rec value : type a. V.t -> V.record -> string -> a T.typ -> string =
       match sub r l with
       | Some m ->
           let md = sub_module t codec_id in
-          Fmt.str "(%s.of_view b' (%s.get (%s b' v')))" md md (name m)
+          Fmt.str
+            "(match %s v' with Some s -> %s.of_view s | None -> invalid_arg \
+             (codec_name ^ %S))"
+            (name m) md
+            (Fmt.str ": the record %s moved" (name m))
       | None -> missing ())
   | T.Byte_slice _ | T.Byte_array _ -> (
       match bytes r l with
-      | Some m -> Fmt.str "(%s b' v')" (name m)
+      | Some m -> Fmt.str "(%s v')" (name m)
       | None -> missing ())
   | _ -> (
       match scalar r l with
-      | Some m -> Fmt.str "(%s b' v')" (name m)
+      | Some m -> Fmt.str "(%s v')" (name m)
       | None -> missing ())
 
 (* The printer of a value of [typ], with [Format]'s primitives and the
@@ -181,7 +184,7 @@ let pp_printer ppf t (r : V.record) =
   | [] -> Fmt.pf ppf "let pp ppf () = Format.pp_print_string ppf \"()\"@\n@\n"
   | fields ->
       Fmt.pf ppf
-        "let pp ppf (r : t) =@\n\
+        "let pp ppf (r : record) =@\n\
          let field name pp_v x =@\n\
          Format.pp_print_space ppf ();@\n\
          Format.pp_print_string ppf (name ^ \" = \");@\n\
@@ -197,9 +200,9 @@ let pp_printer ppf t (r : V.record) =
       Fmt.pf ppf
         "Format.pp_print_string ppf \" }\";@\nFormat.pp_close_box ppf ()@\n@\n"
 
-(* [of_view b v] is the record at the view [v], read through the
-   accessors: only after a check that passed. *)
-let pp_of_view ppf t (r : V.record) =
+(* [of_view v] is the record at the view [v], read through the accessors:
+   only after a check that passed. On OxCaml the view may be [local]. *)
+let pp_of_view ppf ~target t (r : V.record) =
   let fields = named r.struct_ in
   let body =
     match fields with
@@ -211,12 +214,10 @@ let pp_of_view ppf t (r : V.record) =
                 (fun (l, T.Field f) -> l ^ " = " ^ value t r l f.field_typ)
                 fields))
   in
-  (* Primed, the parameters are named apart from every accessor. *)
-  let uses x = Record_module.uses body x in
-  Fmt.pf ppf
-    "let of_view (%s : 'b Wire_runtime.Buf.t) (%s : 'b view) : t =@\n%s@\n@\n"
-    (if uses "b'" then "b'" else "_")
-    (if uses "v'" then "v'" else "_")
+  (* Primed, the view is named apart from every accessor. *)
+  Fmt.pf ppf "let of_view (%s : %s) : record =@\n%s@\n@\n"
+    (if Record_module.uses body "v'" then "v'" else "_")
+    (if target = `OxCaml then "t @ local" else "t")
     body
 
 (* {2 Encoding}
@@ -384,7 +385,7 @@ let cut e ~p gate =
   let param x = if Record_module.uses body x then x else "_" ^ x in
   Fmt.pf
     (Format.formatter_of_buffer e.defs)
-    "let %s ~%s (r : t) %s %s =@\n%s@\n@\n%!" f
+    "let %s ~%s (r : record) %s %s =@\n%s@\n@\n%!" f
     (if Record_module.uses body "write" then "write" else "write:_")
     (param "buf") p body;
   Fmt.str "(%s ~write r buf %s)" f p
@@ -486,7 +487,7 @@ let pp_encode ppf t (r : V.record) =
   let param x = if Record_module.uses body x then x else "_" ^ x in
   Fmt.pf ppf "%slet encode_at ~%s %s %s p =@\n%s@\n@\n" (Buffer.contents defs)
     (if Record_module.uses body "write" then "write" else "write:_")
-    (if Record_module.uses body "r" then "(r : t)" else "(_ : t)")
+    (if Record_module.uses body "r" then "(r : record)" else "(_ : record)")
     (param "buf") body;
   Fmt.pf ppf "let size r = encode_at ~write:false r Bytes.empty 0@\n@\n"
 
@@ -831,10 +832,10 @@ let pp_error_at ppf t (r : V.record) =
 (* {2 The members} *)
 
 (* The members of the record of a sub-record's module. *)
-let ml_record ppf t r =
+let ml_record ppf ~target t r =
   pp_type ppf t r;
   pp_printer ppf t r;
-  pp_of_view ppf t r;
+  pp_of_view ppf ~target t r;
   pp_encode ppf t r;
   pp_error_at ppf t r
 
@@ -842,20 +843,17 @@ let ml_record ppf t r =
    bytes for a codec of constant size. *)
 let root_check t ~stop =
   match t.V.size with
-  | Some _ -> "check b (Wire_runtime.Buf.length b) ~off"
-  | None ->
-      Fmt.str "check b (Wire_runtime.Buf.length b) ~off ~len:(%s - off)" stop
+  | Some _ -> "check' buf (Bytes.length buf) ~off"
+  | None -> Fmt.str "check' buf (Bytes.length buf) ~off ~len:(%s - off)" stop
 
 (* [encode], which checks what it wrote: to its end, or over the record's
    own bytes for a codec of constant size, whose end is not bound. *)
 let pp_root_encode ppf t =
   Fmt.pf ppf
-    "let encode (r : t) buf ~off =@\n\
+    "let encode (r : record) buf ~off =@\n\
      if off < 0 then %s.negative_offset off;@\n\
      %s@\n\
-     match Wire_runtime.Buf.v buf with@\n\
-     | Wire_runtime.Buf.Any b ->@\n\
-     if not (is_ok (%s)) then@\n\
+     if %s < 0 then@\n\
      invalid_arg (codec_name ^ \": the record does not pass its own checks\")@\n\
      @\n"
     errors
@@ -866,8 +864,8 @@ let pp_root_encode ppf t =
 
 (* The codec's own: its record, then [decode], [validate] and [encode] over
    a buffer, from its offset to its end. *)
-let ml_root ppf t (r : V.record) =
-  ml_record ppf t r;
+let ml_root ppf ~target t (r : V.record) =
+  ml_record ppf ~target t r;
   Fmt.pf ppf
     "let min_size = %d@\n\
      @\n\
@@ -876,17 +874,12 @@ let ml_root ppf t (r : V.record) =
      | _ -> no_error ()@\n\
      | exception exn when %s.is_error exn -> Error (%s.error_of exn)@\n\
      @\n\
-     let is_valid buf off =@\n\
-     off >= 0 &&@\n\
-     match Wire_runtime.Buf.v buf with@\n\
-     | Wire_runtime.Buf.Any b -> is_ok (%s)@\n\
+     let is_valid buf off = off >= 0 && %s >= 0@\n\
      @\n\
      let decode buf ~off =@\n\
      if off < 0 then %s.negative_offset off;@\n\
-     match Wire_runtime.Buf.v buf with@\n\
-     | Wire_runtime.Buf.Any b ->@\n\
      let c = %s in@\n\
-     if is_ok c then Ok (of_view b (get c)) else first_error buf off@\n\
+     if c >= 0 then Ok (of_view { buf; off = c }) else first_error buf off@\n\
      @\n\
      let validate buf ~off =@\n\
      if off < 0 then %s.negative_offset off;@\n\
@@ -908,9 +901,9 @@ let pp_val ~target:_ ppf name typ doc =
 
 let mli_type ppf t (r : V.record) =
   (match named r.struct_ with
-  | [] -> Fmt.pf ppf "type t = unit@\n"
+  | [] -> Fmt.pf ppf "type record = unit@\n"
   | fields ->
-      Fmt.pf ppf "type t = {@\n";
+      Fmt.pf ppf "type record = {@\n";
       List.iter
         (fun (l, T.Field f) ->
           Fmt.pf ppf "  %s : %s;@\n" l (typ_text t f.field_typ))
@@ -925,9 +918,9 @@ let mli_type ppf t (r : V.record) =
 
 let mli_record ppf ~target t r =
   mli_type ppf t r;
-  pp_val ~target ppf "pp" "Format.formatter -> t -> unit"
+  pp_val ~target ppf "pp" "Format.formatter -> record -> unit"
     "[pp ppf r] prints an unspecified representation of [r] on [ppf].";
-  pp_val ~target ppf "size" "t -> int"
+  pp_val ~target ppf "size" "record -> int"
     "[size r] is the number of bytes {!val-encode} writes for [r]."
 
 let parse_error = rt ^ ".Error.t"
@@ -942,11 +935,11 @@ let mli_root ppf ~target t (r : V.record) =
      codec's checks, and the codec's error otherwise. Raises \
      [Invalid_argument] if [off] is negative.";
   pp_val ~target ppf "decode"
-    (Fmt.str "bytes -> off:int -> (t, %s) result" parse_error)
+    (Fmt.str "bytes -> off:int -> (record, %s) result" parse_error)
     "[decode buf ~off] is the record at [off] in [buf], checked to the end of \
      [buf] as {!val-check} checks it, or the codec's error. Raises \
      [Invalid_argument] if [off] is negative.";
-  pp_val ~target ppf "encode" "t -> bytes -> off:int -> unit"
+  pp_val ~target ppf "encode" "record -> bytes -> off:int -> unit"
     "[encode r buf ~off] writes [r] at [off] in [buf]. Raises \
      [Invalid_argument] if [r] does not fit, or if its values break a size, a \
      presence or a check of the record, as the codec's encoder does; the bytes \

@@ -68,83 +68,79 @@ let flow_codec buf (offs : int array) _ =
 (* wire.ocaml, linked headers: the record modules of the fixed headers, and
    the harness making the checks that link them, the bounds against the
    capture ending at [cap] included. *)
-let view_ports b len ~cap o proto =
+let view_ports buf ~cap o proto =
   if proto = 6 then
-    let c = G_tcp.check b len ~off:o in
-    if not (G_tcp.is_ok c) then -1
-    else
-      let t = G_tcp.get c in
-      if o + (G_tcp.data_offset b t * 4) > cap then -1
-      else
-        (UInt16.to_int (G_tcp.src_port b t) lsl 16)
-        lor UInt16.to_int (G_tcp.dst_port b t)
+    match G_tcp.check buf ~off:o with
+    | Error _ -> -1
+    | Ok t ->
+        if o + (G_tcp.data_offset t * 4) > cap then -1
+        else
+          (UInt16.to_int (G_tcp.src_port t) lsl 16)
+          lor UInt16.to_int (G_tcp.dst_port t)
   else if proto = 17 then
     if o + 8 > cap then -1
     else
-      let c = G_udp.check b len ~off:o in
-      if not (G_udp.is_ok c) then -1
-      else
-        let u = G_udp.get c in
-        (UInt16.to_int (G_udp.src_port b u) lsl 16)
-        lor UInt16.to_int (G_udp.dst_port b u)
+      match G_udp.check buf ~off:o with
+      | Error _ -> -1
+      | Ok u ->
+          (UInt16.to_int (G_udp.src_port u) lsl 16)
+          lor UInt16.to_int (G_udp.dst_port u)
   else 0
 
-let view_ipv4 b len ~cap o =
+let view_ipv4 buf ~cap o =
   if o + 20 <= cap then
-    let c = G_ipv4.check b len ~off:o in
-    if G_ipv4.is_ok c then
-      let ip = G_ipv4.get c in
-      let hlen = (G_ipv4.ihl b ip :> int) * 4
-      and total = UInt16.to_int (G_ipv4.total_length b ip) in
-      if total >= hlen && o + hlen <= cap then
-        let proto = UInt8.to_int (G_ipv4.protocol b ip) in
-        let ports =
-          if G_ipv4.flags b ip land 1 <> 0 || G_ipv4.fragment_offset b ip <> 0
-          then 0
-          else view_ports b len ~cap (o + hlen) proto
-        in
-        if ports >= 0 then
-          Flow_table.add4
-            ~src:(UInt32.to_int (G_ipv4.src_addr b ip))
-            ~dst:(UInt32.to_int (G_ipv4.dst_addr b ip))
-            ~proto ~ports ~bytes:total
+    match G_ipv4.check buf ~off:o with
+    | Error _ -> ()
+    | Ok ip ->
+        let hlen = (G_ipv4.ihl ip :> int) * 4
+        and total = UInt16.to_int (G_ipv4.total_length ip) in
+        if total >= hlen && o + hlen <= cap then
+          let proto = UInt8.to_int (G_ipv4.protocol ip) in
+          let ports =
+            if G_ipv4.flags ip land 1 <> 0 || G_ipv4.fragment_offset ip <> 0
+            then 0
+            else view_ports buf ~cap (o + hlen) proto
+          in
+          if ports >= 0 then
+            Flow_table.add4
+              ~src:(UInt32.to_int (G_ipv4.src_addr ip))
+              ~dst:(UInt32.to_int (G_ipv4.dst_addr ip))
+              ~proto ~ports ~bytes:total
 
-let view_ipv6 b len ~cap o =
+let view_ipv6 buf ~cap o =
   if o + 40 <= cap then
-    let c = G_ipv6.check b len ~off:o in
-    if G_ipv6.is_ok c then
-      let ip = G_ipv6.get c in
-      let proto = UInt8.to_int (G_ipv6.next_header b ip) in
-      let ports = view_ports b len ~cap (o + 40) proto in
-      if ports >= 0 then
-        Flow_table.add6
-          ~s0:(UInt32.to_int (G_ipv6.src0 b ip))
-          ~s1:(UInt32.to_int (G_ipv6.src1 b ip))
-          ~s2:(UInt32.to_int (G_ipv6.src2 b ip))
-          ~s3:(UInt32.to_int (G_ipv6.src3 b ip))
-          ~d0:(UInt32.to_int (G_ipv6.dst0 b ip))
-          ~d1:(UInt32.to_int (G_ipv6.dst1 b ip))
-          ~d2:(UInt32.to_int (G_ipv6.dst2 b ip))
-          ~d3:(UInt32.to_int (G_ipv6.dst3 b ip))
-          ~proto ~ports
-          ~bytes:(40 + UInt16.to_int (G_ipv6.payload_length b ip))
+    match G_ipv6.check buf ~off:o with
+    | Error _ -> ()
+    | Ok ip ->
+        let proto = UInt8.to_int (G_ipv6.next_header ip) in
+        let ports = view_ports buf ~cap (o + 40) proto in
+        if ports >= 0 then
+          Flow_table.add6
+            ~s0:(UInt32.to_int (G_ipv6.src0 ip))
+            ~s1:(UInt32.to_int (G_ipv6.src1 ip))
+            ~s2:(UInt32.to_int (G_ipv6.src2 ip))
+            ~s3:(UInt32.to_int (G_ipv6.src3 ip))
+            ~d0:(UInt32.to_int (G_ipv6.dst0 ip))
+            ~d1:(UInt32.to_int (G_ipv6.dst1 ip))
+            ~d2:(UInt32.to_int (G_ipv6.dst2 ip))
+            ~d3:(UInt32.to_int (G_ipv6.dst3 ip))
+            ~proto ~ports
+            ~bytes:(40 + UInt16.to_int (G_ipv6.payload_length ip))
 
-let view_frame b len o caplen =
+let view_frame buf o caplen =
   let cap = o + caplen in
   if caplen >= 14 then
-    let c = G_eth.check b len ~off:o in
-    if G_eth.is_ok c then
-      let ty = UInt16.to_int (G_eth.ether_type b (G_eth.get c)) in
-      if ty = 0x0800 then view_ipv4 b len ~cap (o + 14)
-      else if ty = 0x86dd then view_ipv6 b len ~cap (o + 14)
+    match G_eth.check buf ~off:o with
+    | Error _ -> ()
+    | Ok e ->
+        let ty = UInt16.to_int (G_eth.ether_type e) in
+        if ty = 0x0800 then view_ipv4 buf ~cap (o + 14)
+        else if ty = 0x86dd then view_ipv6 buf ~cap (o + 14)
 
 let flow_view buf (offs : int array) (lens : int array) =
-  match Wire_runtime.Buf.v buf with
-  | Wire_runtime.Buf.Any b ->
-      let len = Wire_runtime.Buf.length b in
-      for i = 0 to Array.length offs - 1 do
-        view_frame b len offs.(i) lens.(i)
-      done
+  for i = 0 to Array.length offs - 1 do
+    view_frame buf offs.(i) lens.(i)
+  done
 
 (* wire.ocaml check/view: the views the scanner of [Packet_stack.capture]
    writes. [check] makes every check of the frame once; each sub-record is
@@ -152,73 +148,64 @@ let flow_view buf (offs : int array) (lens : int array) =
    and places it again, and each field read by its accessor. *)
 module S = G_capture
 
-let check_ipv4 b ip =
+let check_ipv4 ip =
   let ports =
-    let t = S.Captured_ipv4.tcp b ip in
-    if S.Stack_tcp.is_ok t then
-      let t = S.Stack_tcp.get t in
-      ((S.Stack_tcp.src_port b t :> int) lsl 16)
-      lor (S.Stack_tcp.dst_port b t :> int)
-    else
-      let u = S.Captured_ipv4.udp b ip in
-      if S.Stack_udp_header.is_ok u then
-        let u = S.Stack_udp_header.get u in
-        ((S.Stack_udp_header.src_port b u :> int) lsl 16)
-        lor (S.Stack_udp_header.dst_port b u :> int)
-      else 0
+    match S.Captured_ipv4.tcp ip with
+    | Some t ->
+        ((S.Stack_tcp.src_port t :> int) lsl 16)
+        lor (S.Stack_tcp.dst_port t :> int)
+    | None -> (
+        match S.Captured_ipv4.udp ip with
+        | Some u ->
+            ((S.Stack_udp_header.src_port u :> int) lsl 16)
+            lor (S.Stack_udp_header.dst_port u :> int)
+        | None -> 0)
   in
   Flow_table.add4
-    ~src:(UInt32.to_int (S.Captured_ipv4.src b ip))
-    ~dst:(UInt32.to_int (S.Captured_ipv4.dst b ip))
-    ~proto:(S.Captured_ipv4.protocol b ip :> int)
+    ~src:(UInt32.to_int (S.Captured_ipv4.src ip))
+    ~dst:(UInt32.to_int (S.Captured_ipv4.dst ip))
+    ~proto:(S.Captured_ipv4.protocol ip :> int)
     ~ports
-    ~bytes:(S.Captured_ipv4.total_length b ip :> int)
+    ~bytes:(S.Captured_ipv4.total_length ip :> int)
 
-let check_ipv6 b ip =
+let check_ipv6 ip =
   let ports =
-    let t = S.Stack_ipv6.tcp b ip in
-    if S.Stack_tcp.is_ok t then
-      let t = S.Stack_tcp.get t in
-      ((S.Stack_tcp.src_port b t :> int) lsl 16)
-      lor (S.Stack_tcp.dst_port b t :> int)
-    else
-      let u = S.Stack_ipv6.udp b ip in
-      if S.Stack_udp_header.is_ok u then
-        let u = S.Stack_udp_header.get u in
-        ((S.Stack_udp_header.src_port b u :> int) lsl 16)
-        lor (S.Stack_udp_header.dst_port b u :> int)
-      else 0
+    match S.Stack_ipv6.tcp ip with
+    | Some t ->
+        ((S.Stack_tcp.src_port t :> int) lsl 16)
+        lor (S.Stack_tcp.dst_port t :> int)
+    | None -> (
+        match S.Stack_ipv6.udp ip with
+        | Some u ->
+            ((S.Stack_udp_header.src_port u :> int) lsl 16)
+            lor (S.Stack_udp_header.dst_port u :> int)
+        | None -> 0)
   in
   Flow_table.add6
-    ~s0:(UInt32.to_int (S.Stack_ipv6.src0 b ip))
-    ~s1:(UInt32.to_int (S.Stack_ipv6.src1 b ip))
-    ~s2:(UInt32.to_int (S.Stack_ipv6.src2 b ip))
-    ~s3:(UInt32.to_int (S.Stack_ipv6.src3 b ip))
-    ~d0:(UInt32.to_int (S.Stack_ipv6.dst0 b ip))
-    ~d1:(UInt32.to_int (S.Stack_ipv6.dst1 b ip))
-    ~d2:(UInt32.to_int (S.Stack_ipv6.dst2 b ip))
-    ~d3:(UInt32.to_int (S.Stack_ipv6.dst3 b ip))
-    ~proto:(S.Stack_ipv6.next_header b ip :> int)
+    ~s0:(UInt32.to_int (S.Stack_ipv6.src0 ip))
+    ~s1:(UInt32.to_int (S.Stack_ipv6.src1 ip))
+    ~s2:(UInt32.to_int (S.Stack_ipv6.src2 ip))
+    ~s3:(UInt32.to_int (S.Stack_ipv6.src3 ip))
+    ~d0:(UInt32.to_int (S.Stack_ipv6.dst0 ip))
+    ~d1:(UInt32.to_int (S.Stack_ipv6.dst1 ip))
+    ~d2:(UInt32.to_int (S.Stack_ipv6.dst2 ip))
+    ~d3:(UInt32.to_int (S.Stack_ipv6.dst3 ip))
+    ~proto:(S.Stack_ipv6.next_header ip :> int)
     ~ports
-    ~bytes:(40 + (S.Stack_ipv6.payload_length b ip :> int))
+    ~bytes:(40 + (S.Stack_ipv6.payload_length ip :> int))
 
-let check_frame b len o caplen =
-  let c = S.check b len ~off:o ~len:caplen in
-  if S.is_ok c then
-    let v = S.get c in
-    let k4 = S.ipv4 b v in
-    if S.Captured_ipv4.is_ok k4 then check_ipv4 b (S.Captured_ipv4.get k4)
-    else
-      let k6 = S.ipv6 b v in
-      if S.Stack_ipv6.is_ok k6 then check_ipv6 b (S.Stack_ipv6.get k6)
+let check_frame buf o caplen =
+  match S.check buf ~off:o ~len:caplen with
+  | Error _ -> ()
+  | Ok v -> (
+      match S.ipv4 v with
+      | Some ip -> check_ipv4 ip
+      | None -> ( match S.ipv6 v with Some ip -> check_ipv6 ip | None -> ()))
 
 let flow_check buf (offs : int array) (lens : int array) =
-  match Wire_runtime.Buf.v buf with
-  | Wire_runtime.Buf.Any b ->
-      let len = Wire_runtime.Buf.length b in
-      for i = 0 to Array.length offs - 1 do
-        check_frame b len offs.(i) lens.(i)
-      done
+  for i = 0 to Array.length offs - 1 do
+    check_frame buf offs.(i) lens.(i)
+  done
 
 (* wire.ocaml fold: the fold of [Packet_stack.capture] over the frames of the
    index, its [f] given the classifier's fields, each under a layer an

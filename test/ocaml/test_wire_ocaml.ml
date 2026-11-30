@@ -3,7 +3,6 @@
    error, and write stores the same bytes or raises the same error. *)
 
 open Wire
-module Buf = Wire_runtime.Buf
 
 let contains s sub =
   let n = String.length sub in
@@ -48,11 +47,12 @@ let paths c =
 
 let scanner ?(target = `OCaml) ?fields c =
   let fold = match fields with Some f -> f | None -> paths c in
-  Wire_ocaml.(to_ml (v ~target ~fold c))
+  Wire_ocaml.to_ml
+    (Wire_ocaml.v ~target ~folds:[ Wire_ocaml.fold_paths fold ] c)
 
 let decided ?target ?fields c =
   let fold = match fields with Some f -> f | None -> paths c in
-  Wire_ocaml.Plan.decisions ?target ~fold c
+  Wire_ocaml.Plan.decisions ?target ~folds:[ Wire_ocaml.fold_paths fold ] c
 
 let rand = Random.State.make [| 7 |]
 let byte () = Char.chr (Random.State.int rand 256)
@@ -713,11 +713,11 @@ let test_mapped () =
   | () -> Alcotest.fail "a different map of the same shape was accepted"
   | exception Invalid_argument _ -> ()
 
-(* In the buffer named [b], [check b len ~off] passes exactly when
-   [Codec.validate] accepts the record at [off], and each accessor
-   [<field> b v] of the view [get] makes then reads what [Codec.decode]
-   reads at [off]: in a module with views and in one with fields under
-   maps, which has no walk. *)
+(* [check buf ~off] answers a view exactly when [Codec.validate] accepts the
+   record at [off], and the codec's error otherwise, and each accessor
+   [<field> v] of the view then reads what [Codec.decode] reads at [off]: in
+   a module with views and in one with fields under maps, which has no
+   walk. *)
 let viewed ?(fix = fun _ _ -> ()) codec ~expect ~check =
   let size = Codec.min_size codec in
   for _ = 1 to 2000 do
@@ -731,10 +731,12 @@ let viewed ?(fix = fun _ _ -> ()) codec ~expect ~check =
     let got =
       outcome (fun () ->
           match check buf off with
-          | Some s -> s
-          | None ->
-              ok (Codec.validate codec buf ~off);
-              "accepted by the codec")
+          | Ok s -> s
+          | Error at -> (
+              match Codec.validate codec buf ~off with
+              | Ok () -> "accepted by the codec"
+              | Error e when e.at = at -> Wire_runtime.Errors.fail e
+              | Error e -> Fmt.str "refused at %d, the codec %a" at Error.pp e))
     in
     Alcotest.(check string) "view" expected got
   done
@@ -746,52 +748,48 @@ let test_view () =
     ~expect:(fun (_, _, _, _, frag, _, _, _, src, _) ->
       u16 frag ^ "," ^ i32 src)
     ~check:(fun buf off ->
-      let (Buf.Any b) = Buf.v buf in
-      let c = G_ipv4.check b (Buf.length b) ~off in
-      if G_ipv4.is_ok c then
-        let v = G_ipv4.get c in
-        Some (u16 (G_ipv4.frag b v) ^ "," ^ i32 (G_ipv4.src b v))
-      else None);
+      match G_ipv4.check buf ~off with
+      | Ok v -> Ok (u16 (G_ipv4.frag v) ^ "," ^ i32 (G_ipv4.src v))
+      | Error e -> Error e.at);
   viewed ~fix:fix_checked Schemas.checked
     ~expect:(fun (_, _, _, _, proto) -> string_of_int (UInt8.to_int proto))
     ~check:(fun buf off ->
-      let (Buf.Any b) = Buf.v buf in
-      let c = G_checked.check b (Buf.length b) ~off in
-      if G_checked.is_ok c then
-        Some
-          (string_of_int (UInt8.to_int (G_checked.proto b (G_checked.get c))))
-      else None);
+      match G_checked.check buf ~off with
+      | Ok v -> Ok (string_of_int (UInt8.to_int (G_checked.proto v)))
+      | Error e -> Error e.at);
   let proto = function `Icmp -> "icmp" | `Tcp -> "tcp" | `Udp -> "udp" in
   viewed Schemas.mapped
     ~expect:(fun (len, addr, p, flag, rest) ->
       Fmt.str "%d %ld %s %b %d" len addr (proto p) flag rest)
     ~check:(fun buf off ->
-      let (Buf.Any b) = Buf.v buf in
-      let c = G_mapped.check b (Buf.length b) ~off in
-      if G_mapped.is_ok c then
-        let v = G_mapped.get c in
-        Fmt.kstr Option.some "%d %ld %s %b %d" (G_mapped.len b v)
-          (G_mapped.addr b v)
-          (proto (G_mapped.proto b v))
-          (G_mapped.flag b v) (G_mapped.rest b v)
-      else None)
+      match G_mapped.check buf ~off with
+      | Ok v ->
+          Fmt.kstr Result.ok "%d %ld %s %b %d" (G_mapped.len v)
+            (G_mapped.addr v)
+            (proto (G_mapped.proto v))
+            (G_mapped.flag v) (G_mapped.rest v)
+      | Error e -> Error e.at)
 
-(* A check that failed gives no view: [get] refuses it. *)
+(* A check that fails gives no view but the codec's error, and never
+   raises: a negative offset or a record past the buffer is the end of input
+   at that offset. *)
 let test_failed_views () =
+  let eof = function
+    | Ok _ -> None
+    | Error (e : Error.t) -> (
+        match e.kind with Unexpected_eof _ -> Some e.at | _ -> Some (-2))
+  in
   let short = Bytes.make 3 '\xff' in
-  let (Buf.Any b) = Buf.v short in
-  let c = G_ipv4.check b (Buf.length b) ~off:0 in
-  Alcotest.(check bool) "failed" false (G_ipv4.is_ok c);
-  Alcotest.(check bool)
-    "get refuses" true
-    (match G_ipv4.get c with
-    | _ -> false
-    | exception Invalid_argument _ -> true);
+  Alcotest.(check (option int))
+    "short" (Some 0)
+    (eof (G_ipv4.check short ~off:0));
   let off_end = Bytes.make 40 '\x45' in
-  let (Buf.Any b) = Buf.v off_end in
-  let at off = G_ipv4.check b (Buf.length b) ~off in
-  Alcotest.(check bool) "negative offset" false (G_ipv4.is_ok (at (-1)));
-  Alcotest.(check bool) "past the end" false (G_ipv4.is_ok (at 21));
+  Alcotest.(check (option int))
+    "negative offset" (Some (-1))
+    (eof (G_ipv4.check off_end ~off:(-1)));
+  Alcotest.(check (option int))
+    "past the end" (Some 21)
+    (eof (G_ipv4.check off_end ~off:21));
   (* A record with no check of its own (Eth, 14 bytes) tests no sign of its
      own: its answer to a negative offset is refused all the same. *)
   List.iter
@@ -799,7 +797,7 @@ let test_failed_views () =
       Alcotest.(check bool)
         (Fmt.str "no check, at %d" off)
         ok
-        (G_eth.is_ok (G_eth.check b (Buf.length b) ~off)))
+        (match G_eth.check off_end ~off with Ok _ -> true | Error _ -> false))
     [
       (min_int, false);
       (-14, false);
@@ -911,10 +909,10 @@ let test_oxcaml () =
     (fun s -> Alcotest.(check bool) s true (contains src s))
     [
       "let[@inline][@zero_alloc] is_valid";
-      "let[@inline always] check (_b : 'b Wire_runtime.Buf.t @ local) (length \
-       : 'b Wire_runtime.Buf.length) ~off";
-      "let[@inline always] src (b : 'b Wire_runtime.Buf.t @ local) (v : 'b \
-       view)";
+      "let[@inline always] check' (_buf : bytes @ local) (length : int) ~off";
+      "let[@inline] check (buf : bytes) ~off =";
+      "let[@inline never] refused buf off =";
+      "let[@inline always][@zero_alloc] src (v : t @ local)";
       "[@zero_alloc assume error] fail";
       "let[@inline][@zero_alloc] write (buf @ local) ~off";
       "module Int32_u = Wire_runtime.Target.Int32_u";
@@ -1137,9 +1135,9 @@ let nested_budget target n =
   | `OxCaml -> ((132 * n) + 72, (1380 * n) + 250)
 
 (* The scanner's text before its views, and its views, which start with the
-   type of a view. A level of [gated] or [nested] costs the views a module
-   of some 133 lines and 860 words, on either target: its types, [is_ok], [get],
-   an accessor per field, each of which tests the presence again and places
+   walk of the check. A level of [gated] or [nested] costs the views a module
+   of some 133 lines and 860 words, on either target: its type, an accessor
+   per field, each of which tests the presence again and places
    the field after the optional one, a setter per field at a constant offset,
    the function that finds where the record ends, and its values: the record
    type and its printer, [of_view], [encode_at], [size], and the checks and
@@ -1157,7 +1155,7 @@ let scan_and_views src =
     go from
   in
   let i =
-    match find "type 'b view = int" with
+    match find "let[@inline always] check" with
     | Some i -> i
     | None -> Alcotest.failf "no views in the scanner"
   in
@@ -1352,7 +1350,7 @@ let test_scanner_refusals () =
     | exception Invalid_argument msg ->
         Alcotest.(check bool) (what ^ ": " ^ msg) true (contains msg needle)
   in
-  let fold c paths () = Wire_ocaml.(v ~fold:paths c) in
+  let fold c paths () = Wire_ocaml.(v ~folds:[ fold_paths paths ] c) in
   refused_path "an unknown field" (fold (pair "a" "b") [ "c" ]) "\"c\"";
   refused_path "through a byte" (fold (pair "a" "b") [ "a.b" ]) "\"a.b\"";
   refused_path "an empty path" (fold (pair "a" "b") [ "" ]) "\"\"";
@@ -1363,6 +1361,53 @@ let test_scanner_refusals () =
     (fold Packet_stack.capture [ "ipv4.tcp" ])
     "\"ipv4.tcp\"";
   refused_path "two paths of one label" (fold (pair "a" "b") [ "a"; "a" ]) "~a";
+  (* A fold's fields are those [Codec.View.fold] takes: one of another
+     codec, of bytes or holding a record is refused when the module is
+     declared, naming the field, and so are two that give one label. *)
+  let a = Field.v "a" uint8 and b = Field.v "b" uint8 in
+  let a_f = Codec.(a $ fst) and b_f = Codec.(b $ snd) in
+  let ab = Codec.v "Pair" (fun a b -> (a, b)) Codec.[ a_f; b_f ] in
+  let typed c fields () = Wire_ocaml.(v ~folds:[ fold fields ] c) in
+  refused_path "a field of another codec"
+    (typed (pair "a" "b") Codec.[ a_f ])
+    "does not belong";
+  refused_path "two fields of one label" (typed ab Codec.[ a_f; a_f ]) "~a";
+  let bytes_f = Codec.(Field.v "raw" (byte_array ~size:(int 2)) $ snd) in
+  let with_bytes =
+    Codec.v "Raw" (fun a r -> (a, r)) Codec.[ Codec.(a $ fst); bytes_f ]
+  in
+  refused_path "a field of bytes" (typed with_bytes Codec.[ bytes_f ]) "\"raw\"";
+  refused_path "a field holding a record"
+    (typed Packet_stack.capture Codec.[ Packet_stack.capture_ipv4 ])
+    "\"ipv4\"";
+  (* Each fold has a name of its own, a value name the module does not
+     define. *)
+  let named folds () = Wire_ocaml.(v ~folds ab) in
+  let f = Codec.[ a_f ] in
+  refused_path "two folds of one name"
+    Wire_ocaml.(named [ fold f; fold f ])
+    "\"fold\"";
+  refused_path "a fold named as a value of the module"
+    Wire_ocaml.(named [ fold ~name:"check" f ])
+    "\"check\"";
+  refused_path "a fold named as a keyword"
+    Wire_ocaml.(named [ fold ~name:"method" f ])
+    "\"method\"";
+  refused_path "a fold named as no value"
+    Wire_ocaml.(named [ fold ~name:"Fold" f ])
+    "\"Fold\"";
+  refused_path "a fold named as the walk of another"
+    Wire_ocaml.(named [ fold ~name:"count" f; fold ~name:"count_step" f ])
+    "count_step";
+  let src = Wire_ocaml.(to_ml (v ~folds:[ fold f; fold ~name:"count" f ] ab)) in
+  List.iter
+    (fun (what, needle) ->
+      Alcotest.(check bool) what true (contains src needle))
+    [
+      ("the fold", "let[@inline] fold (type a) ");
+      ("the fold count", "let[@inline] count (type a) ");
+      ("the walk of count", "count_step");
+    ];
   Alcotest.(check bool)
     "a fold of no field" true
     (contains (scanner ~fields:[] (pair "a" "b")) "let[@inline] fold ");
@@ -1415,7 +1460,9 @@ let test_scanner_outputs () =
     (Wire_ocaml.outputs outer);
   (* A field under a layer is an option, whether the layer is optional or
      not, as [Codec.( / )] types it. *)
-  let intf = Wire_ocaml.(to_mli (v ~fold:[ "tag"; "x.a"; "y.b" ] outer)) in
+  let intf =
+    Wire_ocaml.(to_mli (v ~folds:[ fold_paths [ "tag"; "x.a"; "y.b" ] ] outer))
+  in
   Alcotest.(check bool)
     "f takes the fields labelled by their paths" true
     (contains intf
@@ -1716,10 +1763,7 @@ let test_interfaces () =
   Alcotest.(check bool) "stock: no check" false (contains stock "zero_alloc");
   List.iter
     (fun s -> Alcotest.(check bool) s true (contains ox s))
-    [
-      "val pp : Format.formatter -> t -> unit @@ portable";
-      "'b Wire_runtime.Buf.t @ local";
-    ];
+    [ "val pp : Format.formatter -> record -> unit @@ portable"; "t @ local" ];
   (* The constraints of the codec are documented with its fields. *)
   Alcotest.(check bool) "constraint" true (contains stock "where [");
   match mli Schemas.mapped with

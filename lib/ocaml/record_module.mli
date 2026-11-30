@@ -73,7 +73,7 @@ val pp_maps : Format.formatter -> field list -> unit
 
 val pp_body :
   ?simd:bool ->
-  ?views:string * (field -> string) ->
+  ?views:(field -> string) ->
   maps:(string * string) list ->
   Format.formatter ->
   target:[ `OCaml | `OxCaml ] ->
@@ -83,8 +83,8 @@ val pp_body :
 (** [pp_body ?simd ?views ~maps ppf ~target ~plan ~size] writes the record's
     members for a record of [size] bytes; see {!Wire_ocaml.v}. A field under a
     map holds the OCaml type [maps] gives its path. With [views], a module that
-    has no walk, named [fst views], it writes the views: [check], [is_ok],
-    [get], and the accessor [snd views f] of each field [f]. *)
+    has no walk, it writes the views: the view type [t], [check], and the
+    accessor [views f] of each field [f]. *)
 
 val ident : string -> string
 (** [ident name] is the OCaml label of the field [name]. *)

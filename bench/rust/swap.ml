@@ -1,19 +1,31 @@
 (* The header modules of the swap rows: the modules Wire_ocaml generates from
    the codecs of [Headers], or the interpreted form over the same codecs,
    given the generated modules' names as doc/api.mld shows: the same check,
-   which leaves the length it takes unread, [is_ok], [get] and accessors,
-   each field resolved once, when first read, so that the program starts
-   where the interpreted views are not yet implemented. *)
+   which answers a view or the codec's error, and accessors of the view, each
+   field resolved once, when first read, so that the program starts where the
+   interpreted views are not yet implemented. *)
 
 module V = Wire.Codec.View
 
 module Interpreted = struct
+  (* A view of the interpreted form with the buffer it was checked in. *)
+  type 'r view = View : 'b Wire.Buf.t * ('b, 'r) V.t -> 'r view
+
+  let check c buf ~off =
+    let (Wire.Buf.Any b) = Wire.Buf.v buf in
+    let k = V.check c b ~off in
+    if V.is_ok k then Ok (View (b, V.get k))
+    else
+      match Wire.Codec.validate c buf ~off with
+      | Error e -> Error e
+      | Ok () -> invalid_arg "Swap: the check refused what validate accepts"
+
+  let read f (View (b, v)) = V.read b v (Lazy.force f)
+
   module Eth = struct
     let type_ = lazy (V.field Headers.eth Headers.eth_type)
-    let check b (_ : _ Wire.Buf.length) ~off = V.check Headers.eth b ~off
-    let is_ok = V.is_ok
-    let get = V.get
-    let ether_type b v = V.read b v (Lazy.force type_)
+    let check buf ~off = check Headers.eth buf ~off
+    let ether_type v = read type_ v
   end
 
   module Ipv4 = struct
@@ -27,38 +39,32 @@ module Interpreted = struct
     let protocol_ = lazy (V.field Headers.ipv4 Headers.ipv4_protocol)
     let src_ = lazy (V.field Headers.ipv4 Headers.ipv4_src)
     let dst_ = lazy (V.field Headers.ipv4 Headers.ipv4_dst)
-    let check b (_ : _ Wire.Buf.length) ~off = V.check Headers.ipv4 b ~off
-    let is_ok = V.is_ok
-    let get = V.get
-    let ihl b v = V.read b v (Lazy.force ihl_)
-    let flags b v = V.read b v (Lazy.force flags_)
-    let fragment_offset b v = V.read b v (Lazy.force fragment_offset_)
-    let total_length b v = V.read b v (Lazy.force total_length_)
-    let protocol b v = V.read b v (Lazy.force protocol_)
-    let src_addr b v = V.read b v (Lazy.force src_)
-    let dst_addr b v = V.read b v (Lazy.force dst_)
+    let check buf ~off = check Headers.ipv4 buf ~off
+    let ihl v = read ihl_ v
+    let flags v = read flags_ v
+    let fragment_offset v = read fragment_offset_ v
+    let total_length v = read total_length_ v
+    let protocol v = read protocol_ v
+    let src_addr v = read src_ v
+    let dst_addr v = read dst_ v
   end
 
   module Tcp = struct
     let data_offset_ = lazy (V.field Headers.tcp Headers.tcp_data_offset)
     let src_port_ = lazy (V.field Headers.tcp Headers.tcp_src_port)
     let dst_port_ = lazy (V.field Headers.tcp Headers.tcp_dst_port)
-    let check b (_ : _ Wire.Buf.length) ~off = V.check Headers.tcp b ~off
-    let is_ok = V.is_ok
-    let get = V.get
-    let data_offset b v = V.read b v (Lazy.force data_offset_)
-    let src_port b v = V.read b v (Lazy.force src_port_)
-    let dst_port b v = V.read b v (Lazy.force dst_port_)
+    let check buf ~off = check Headers.tcp buf ~off
+    let data_offset v = read data_offset_ v
+    let src_port v = read src_port_ v
+    let dst_port v = read dst_port_ v
   end
 
   module Udp = struct
     let src_port_ = lazy (V.field Headers.udp Headers.udp_src_port)
     let dst_port_ = lazy (V.field Headers.udp Headers.udp_dst_port)
-    let check b (_ : _ Wire.Buf.length) ~off = V.check Headers.udp b ~off
-    let is_ok = V.is_ok
-    let get = V.get
-    let src_port b v = V.read b v (Lazy.force src_port_)
-    let dst_port b v = V.read b v (Lazy.force dst_port_)
+    let check buf ~off = check Headers.udp buf ~off
+    let src_port v = read src_port_ v
+    let dst_port v = read dst_port_ v
   end
 end
 

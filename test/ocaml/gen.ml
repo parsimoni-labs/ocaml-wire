@@ -1,8 +1,9 @@
 (* The modules under test, as {!Wire_ocaml.main} reads its command line, for
    the compiler that builds this generator: one dune rule writes each. With
    [WIRE_SIMD=1] in the environment, which the OxCaml rule sets on arm64 or
-   amd64, g_lanes has the SIMD lanes of its records. A module with a fold
-   names its fields by their paths. *)
+   amd64, g_lanes has the SIMD lanes of its records. The folds of
+   s_capture_step name their fields as [Codec.View.fold] does; the others by
+   their paths. *)
 
 (* Every field of [Schemas.nested n]: its tag and the field after its inner
    record, at each level. *)
@@ -14,6 +15,22 @@ let nested_paths n =
   in
   level "" n
 
+(* The fields of the folds of s_capture_step. *)
+let capture =
+  let open Packet_stack in
+  let ipv4 = Wire.Codec.opt_layer capture_ipv4
+  and ipv6 = Wire.Codec.opt_layer capture_ipv6 in
+  Wire.Codec.
+    [
+      ipv4 / captured_ipv4_protocol;
+      ipv4 / captured_ipv4_src;
+      ipv4 / captured_ipv4_dst;
+      ipv4 // opt_layer captured_ipv4_tcp / tcp_dst_port;
+      ipv4 // opt_layer captured_ipv4_udp / udp_header_dst_port;
+      ipv6 / ipv6_next_header;
+      ipv6 / ipv6_dst3;
+    ]
+
 let () =
   let simd = Sys.getenv_opt "WIRE_SIMD" = Some "1" in
   Wire_ocaml.(
@@ -23,7 +40,7 @@ let () =
         v ~name:"g_ipv4_record" Schemas.ipv4;
         v ~name:"g_mixed_record" Schemas.mixed;
         v ~name:"g_checked"
-          ~fold:[ "version"; "ihl"; "length"; "ttl"; "proto" ]
+          ~folds:[ fold_paths [ "version"; "ihl"; "length"; "ttl"; "proto" ] ]
           Schemas.checked;
         v ~name:"g_where_bits" Schemas.where_bits;
         v ~name:"g_cut_plain" Schemas.cut_plain;
@@ -39,25 +56,20 @@ let () =
         v ~name:"g_overflow" Schemas.overflow;
         v ~name:"g_remainder" Schemas.remainder;
         v ~name:"g_lanes" ~simd Schemas.lanes;
-        v ~name:"s_sized" ~fold:[ "n"; "tail" ] Schemas.sized;
+        v ~name:"s_sized" ~folds:[ fold_paths [ "n"; "tail" ] ] Schemas.sized;
         v ~name:"s_overflow"
-          ~fold:[ "a"; "hi"; "lo"; "b"; "c" ]
+          ~folds:[ fold_paths [ "a"; "hi"; "lo"; "b"; "c" ] ]
           Schemas.overflow;
-        v ~name:"s_skipped" ~fold:[ "n"; "x"; "a"; "b" ] Schemas.skipped;
-        v ~name:"s_huge" ~fold:[ "flag"; "tail" ] Schemas.huge;
-        v ~name:"s_nested" ~fold:(nested_paths 12) (Schemas.nested 12);
+        v ~name:"s_skipped"
+          ~folds:[ fold_paths [ "n"; "x"; "a"; "b" ] ]
+          Schemas.skipped;
+        v ~name:"s_huge" ~folds:[ fold_paths [ "flag"; "tail" ] ] Schemas.huge;
+        v ~name:"s_nested"
+          ~folds:[ fold_paths (nested_paths 12) ]
+          (Schemas.nested 12);
         v ~name:"s_capture" Packet_stack.capture;
         v ~name:"s_capture_step"
-          ~fold:
-            [
-              "ipv4.protocol";
-              "ipv4.src";
-              "ipv4.dst";
-              "ipv4.tcp.dst_port";
-              "ipv4.udp.dst_port";
-              "ipv6.next_header";
-              "ipv6.dst3";
-            ]
+          ~folds:[ fold capture; fold ~name:"classify" capture ]
           Packet_stack.capture;
         v ~name:"g_mapped" Schemas.mapped
           ~maps:

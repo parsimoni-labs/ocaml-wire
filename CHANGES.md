@@ -22,7 +22,7 @@
 
 - `Wire.Error.kind` gains `Encoding_rule`, the error of DER and CBOR bytes that
   break a rule of their encoding, naming the rule, as `"length not minimal"`;
-  they decoded to a field `Constraint_failed` (#PR, @samoht)
+  they decoded to a field `Constraint_failed` (#615, @samoht)
 
 - The sizes of `Wire.Codec` are `fixed_size` (was `wire_size_opt`), `min_size`
   (was `min_wire_size`), `size_at` (was `wire_size_at`) and `size` (was
@@ -31,7 +31,7 @@
   #585, @samoht)
 
 - The size field of a `Wire_diff.t` is `min_size` (was `wire_size`), the
-  `Wire.Codec.min_size` of its codec (#PR, @samoht)
+  `Wire.Codec.min_size` of its codec (#615, @samoht)
 
 - `Wire.Codec` gains `View`, `layer`, `opt_layer`, `( / )`, `( // )`,
   `fixed_size`, `size`, `name` and `pp_value` (was `Wire.pp_value`), which
@@ -147,13 +147,17 @@
   interface, on `wire.runtime` alone, for OCaml, js_of_ocaml, wasm_of_ocaml and
   OxCaml (#436, #459, #488, #492, #501, #503, #504, #562, #566, @samoht)
 
-- A generated module meets `Wire_ocaml.FIXED` or `VARIABLE`: the names of
-  `Codec.View`, and the codec's `validate`, `decode`, `encode` and errors (#436,
-  #442, #492, #493, #562, #566, #568, #571, #585, @samoht)
+- A generated module meets `Wire_ocaml.FIXED` or `VARIABLE`: `check buf ~off`
+  answers a view of the record or the codec's error, each field is a function
+  of the view, a layer answers its view or `None`, `set_<field>` writes a field
+  that no check reads, and the codec's `validate`, `decode`, `encode` and
+  errors come with its record type `record` (#436, #442, #492, #493, #562,
+  #566, #568, #571, #585, #618, @samoht)
 
-- `Wire_ocaml.v ~fold:[ "ipv4.tcp.dst_port" ]` gives the module a `fold`, which
-  hands `f` those fields labelled (`~ipv4_tcp_dst_port`) (#539, #566, #571,
-  #585, @samoht)
+- `Wire_ocaml.v ~folds:[ fold Codec.[ ipv4 // tcp / dst_port ] ]` gives the
+  module a `fold` over the fields `Codec.View.fold` takes, which hands `f`
+  those fields labelled (`~ipv4_tcp_dst_port`); `fold ~name` declares more
+  folds in one module (#539, #566, #571, #585, #616, @samoht)
 
 - A generated fold checks nested, optional and variable-size records without
   building a value; `Wire_ocaml.Plan` and `Plan.decisions` give its plan as data
@@ -163,9 +167,10 @@
   EverParse's parser accepts and hands its visitor the same values; `make prove`
   checks it (#571, @samoht)
 
-- On OxCaml, generated code takes `@ local` buffers, is `portable`, allocates
-  nothing (`[@zero_alloc]`), keeps integers unboxed and with `~simd:true` uses
-  NEON or SSE (#492, #493, #498, #501, #504, @samoht)
+- On OxCaml, generated code takes `@ local` buffers and views, is `portable`,
+  allocates nothing (`[@zero_alloc]`) where its check is inlined, keeps
+  integers unboxed and with `~simd:true` uses NEON or SSE (#492, #493, #498,
+  #501, #504, #618, @samoht)
 
 - `wire.rust`: `Wire_rust.v` and `main` write safe, `no_std` Rust under the
   OCaml module's names, `Check::is_ok`, `Check::get` and a closure fold (#439,
@@ -216,33 +221,41 @@
 - On js_of_ocaml, a decoded float NaN may lose its payload: read the field as
   `uint64` or `uint32` to keep the bits (#523, @samoht)
 
+- `Wire.Ascii.of_codec` no longer cuts a name wider than its box. It draws the
+  name over up to three lines, as RFC 9293 does: broken at its words, or one
+  letter per line in a 1-bit box. A name that still does not fit is drawn as
+  a key (`a`, `b`, ...) explained in a legend under the diagram (#615, @samoht)
+
 ### Fixed
+
+- `Wire.Ascii.of_codec` draws a `bit` or `variants` bitfield as wide as its
+  bits, where it drew the bytes of its base word (#615, @samoht)
 
 - `Codec.size` holds a repeat to the budget its length field declares and
   refuses the record `encode` refuses, where it answered the elements' extent;
   a size it cannot resolve names the parameter or field it reads, where it
-  blamed an input parameter (#PR, @samoht)
+  blamed an input parameter (#615, @samoht)
 
 - `Codec.v` refuses a `nested` element whose size is not a literal, which
   `decode`, `encode` and `Codec.size` could not handle, and names the field and
   the reason when an `array` length is not a literal, where it failed with
-  `add_field: unsupported variable-size field type` (#PR, @samoht)
+  `add_field: unsupported variable-size field type` (#615, @samoht)
 
 - `decode`, `validate` and the generated OCaml and Rust check a `where` clause
   with the last field it reads, as 3D does, so a later field's failed check no
-  longer hides it, whatever the length of the input (#PR, @samoht)
+  longer hides it, whatever the length of the input (#615, @samoht)
 
 - The generated OCaml and Rust report a failed check of a field that fits in a
   record cut short, where they reported the end of input: after a span, in a
   region or in a record holding it, as `decode` and 3D do. An optional record of
   fixed size, which 3D reads as an array of its size, reports the end of input
-  before any check of its fields (#PR, @samoht)
+  before any check of its fields (#615, @samoht)
 
 - A byte span, a DER or CBOR region, an array, a repeat or a casetype of an
   embedded codec has a member in the `Ffi` visitor, where it had none, and its
   setter, as one of the entrypoint's, is passed its position in the input
   (3D's `field_pos_32`), where a span after a field of variable size was
-  passed 0 (#PR, @samoht)
+  passed 0 (#615, @samoht)
 
 - `decode` and `validate` report a field after a variable-size one at its own
   offset, not at the record's (#560, @samoht)
@@ -326,7 +339,7 @@
 - `Wire_3d` jobs no longer leak temporary directories: the pool removes a job's
   directory with everything under it, and forked jobs no longer draw the same
   temporary names, so a leftover one no longer fails a later job with
-  `File exists` (#PR, @samoht)
+  `File exists` (#615, @samoht)
 
 ## 1.3.0
 

@@ -36,6 +36,8 @@ type value =
   | Exn of string
   | Closure of closure
   | Prim of prim * (Asttypes.arg_label * value) list
+  | Record of (string * value) list  (** A view: its buffer and offset. *)
+  | Option of value option  (** The view of a record a field holds. *)
 
 and closure
 (** A function and the environment it closes over. *)

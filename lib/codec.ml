@@ -1861,6 +1861,24 @@ end
 module Gen = struct
   include Gen_core
 
+  let rec def_names : type a r. (a, r) def -> string list = function
+    | Def f -> [ f.name ]
+    | Path (l, d) -> layer_names l @ def_names d
+
+  and layer_names : type s r. (s, r) layer -> string list = function
+    | Layer f -> [ f.name ]
+    | Opt_layer f -> [ f.name ]
+    | Under (l, l') -> layer_names l @ layer_names l'
+
+  let paths (type k r) (c : r t) (fields : (_, k, r) Defs.t) =
+    let rec go : type f. (f, k, r) Defs.t -> string list list = function
+      | [] -> []
+      | d :: rest ->
+          ignore (View.field c d : (_, r) View.rfield);
+          def_names d :: go rest
+    in
+    go fields
+
   let scan c =
     let s = to_struct c in
     ignore (Scan_outputs.names s : (string * bool) list);
