@@ -509,6 +509,121 @@ let test_codec_sizeof_this () =
   (* sizeof_this at field c = 1 (uint8) + 2 (uint16be) = 3 *)
   Alcotest.(check int) "sizeof_this at c" 4 (UInt32.to_int (Param.get env out))
 
+(* [sizeof_this] read by a [where] clause and by each kind of presence
+   condition, with the answer 3d.exe gives: the C of [SzWhere] tests
+   [2U == a], and the C of [SzOptFixed] and [SzOptVar] tests [1U == a], the
+   byte before the optional field. An [optional_or] projects as a plain field,
+   so 3D has no gate to compare; its [sizeof (this)] is the type's size, 3 for
+   [SzOptOrFixed] and 1, the byte before the sized field, for [SzOptOrVar]. *)
+let sz_a = Field.v "a" uint8
+
+let sz_where =
+  Codec.v "SzWhere"
+    ~where:Expr.(sizeof_this = Field.ref sz_a)
+    (fun a b -> (a, b))
+    Codec.[ sz_a $ fst; Field.v "b" uint8 $ snd ]
+
+let sz_record name c =
+  Codec.v name
+    (fun a c d -> (a, c, d))
+    Codec.
+      [
+        (sz_a $ fun (x, _, _) -> x);
+        (c $ fun (_, x, _) -> x);
+        (Field.v "d" uint8 $ fun (_, _, x) -> x);
+      ]
+
+let sz_present = Expr.(sizeof_this = Field.ref sz_a)
+
+let sz_opt_fixed =
+  sz_record "SzOptFixed" (Field.optional "c" ~present:sz_present uint8)
+
+let sz_opt_var =
+  sz_record "SzOptVar"
+    (Field.optional "c" ~present:sz_present (byte_array ~size:(Field.ref sz_a)))
+
+let sz_opt_or_fixed =
+  sz_record "SzOptOrFixed"
+    (Field.optional_or "c" ~present:sz_present ~default:UInt8.zero uint8)
+
+let sz_opt_or_var =
+  sz_record "SzOptOrVar"
+    (Field.optional_or "c" ~present:sz_present ~default:""
+       (byte_array ~size:(Field.ref sz_a)))
+
+(* [Codec.decode] and [View.check] give [s] one verdict, the decoded value when
+   they accept it. *)
+let sz_decode c s =
+  let buf = Bytes.of_string s in
+  let decoded = Codec.decode c buf ~off:0 in
+  Alcotest.(check bool)
+    (Fmt.str "%s %S: View.check agrees with decode" (Codec.name c) s)
+    (Result.is_ok decoded) (accepts c buf 0);
+  Result.to_option decoded
+
+let u8 = UInt8.v
+let u8_triple = Alcotest.(triple (of_pp UInt8.pp) (option int) (of_pp UInt8.pp))
+
+let test_sizeof_this_where () =
+  let verdict s = Option.is_some (sz_decode sz_where s) in
+  Alcotest.(check bool) "[2; 2] accepted" true (verdict "\x02\x02");
+  Alcotest.(check bool) "[3; 2] refused" false (verdict "\x03\x02")
+
+let test_sizeof_this_optional_fixed () =
+  let get s = sz_decode sz_opt_fixed s in
+  let int_c (a, c, d) = (a, Option.map UInt8.to_int c, d) in
+  Alcotest.(check (option u8_triple))
+    "a = 1: present"
+    (Some (u8 1, Some 7, u8 9))
+    (Option.map int_c (get "\x01\x07\x09"));
+  Alcotest.(check (option u8_triple))
+    "a = 1: present, d missing" None
+    (Option.map int_c (get "\x01\x07"));
+  Alcotest.(check (option u8_triple))
+    "a = 0: absent"
+    (Some (u8 0, None, u8 7))
+    (Option.map int_c (get "\x00\x07"))
+
+let test_sizeof_this_optional_var () =
+  let s3 =
+    Alcotest.(triple (of_pp UInt8.pp) (option string) (of_pp UInt8.pp))
+  in
+  Alcotest.(check (option s3))
+    "a = 1: present"
+    (Some (u8 1, Some "x", u8 9))
+    (sz_decode sz_opt_var "\x01x\x09");
+  Alcotest.(check (option s3))
+    "a = 1: present, d missing" None
+    (sz_decode sz_opt_var "\x01\x09");
+  Alcotest.(check (option s3))
+    "a = 0: absent"
+    (Some (u8 0, None, u8 9))
+    (sz_decode sz_opt_var "\x00\x09")
+
+let test_sizeof_this_optional_or_fixed () =
+  let t =
+    Alcotest.(triple (of_pp UInt8.pp) (of_pp UInt8.pp) (of_pp UInt8.pp))
+  in
+  Alcotest.(check (option t))
+    "a = 3: present"
+    (Some (u8 3, u8 7, u8 9))
+    (sz_decode sz_opt_or_fixed "\x03\x07\x09");
+  Alcotest.(check (option t))
+    "a = 0: default"
+    (Some (u8 0, u8 0, u8 9))
+    (sz_decode sz_opt_or_fixed "\x00\x07\x09")
+
+let test_sizeof_this_optional_or_var () =
+  let t = Alcotest.(triple (of_pp UInt8.pp) string (of_pp UInt8.pp)) in
+  Alcotest.(check (option t))
+    "a = 1: present"
+    (Some (u8 1, "x", u8 9))
+    (sz_decode sz_opt_or_var "\x01x\x09");
+  Alcotest.(check (option t))
+    "a = 2: default"
+    (Some (u8 2, "", u8 9))
+    (sz_decode sz_opt_or_var "\x02xy\x09")
+
 let test_codec_field_pos () =
   (* 3D reads the field position only into a [var], which the projection does
      not write: an action assigning it is refused. *)
@@ -610,6 +725,16 @@ let suite =
       Alcotest.test_case "dep: trailer struct_of_codec" `Quick
         test_struct_of_dep_trailer;
       Alcotest.test_case "codec: sizeof_this" `Quick test_codec_sizeof_this;
+      Alcotest.test_case "codec: sizeof_this in a where clause" `Quick
+        test_sizeof_this_where;
+      Alcotest.test_case "codec: sizeof_this gates a fixed optional" `Quick
+        test_sizeof_this_optional_fixed;
+      Alcotest.test_case "codec: sizeof_this gates a sized optional" `Quick
+        test_sizeof_this_optional_var;
+      Alcotest.test_case "codec: sizeof_this gates a fixed optional_or" `Quick
+        test_sizeof_this_optional_or_fixed;
+      Alcotest.test_case "codec: sizeof_this gates a sized optional_or" `Quick
+        test_sizeof_this_optional_or_var;
       Alcotest.test_case "codec: field_pos in an action refused" `Quick
         test_codec_field_pos;
       Alcotest.test_case "constraint: int64 signed-magnitude domain" `Quick

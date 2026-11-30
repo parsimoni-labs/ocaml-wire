@@ -299,6 +299,79 @@ let test_optional_region () =
          ])
     [ Wire_3d.pack opt_region_codec; Wire_3d.pack opt_map_codec ]
 
+(* [sizeof_this] read by a [where] clause and by the gate of an optional field,
+   fixed and sized: 3D resolves it to the bytes before the first field of
+   variable size, 2 for [SzWhere] and 1 for the others, and the codec gives each
+   input the C's verdict. An [optional_or] projects as a plain field, so its
+   gate only picks the value and both verdicts are the plain field's. *)
+let sz_a = Field.v "a" uint8
+
+let sz_record name c =
+  Codec.v name
+    (fun a c d -> (a, c, d))
+    Codec.
+      [
+        (sz_a $ fun (x, _, _) -> x);
+        (c $ fun (_, x, _) -> x);
+        (Field.v "d" uint8 $ fun (_, _, x) -> x);
+      ]
+
+let sz_present = Expr.(sizeof_this = Field.ref sz_a)
+
+let test_sizeof_this_gates () =
+  Gate.needs_3d_exe ();
+  let where =
+    Codec.v "SzWhere"
+      ~where:Expr.(sizeof_this = Field.ref sz_a)
+      (fun a b -> (a, b))
+      Codec.[ sz_a $ fst; Field.v "b" uint8 $ snd ]
+  in
+  let opt_fixed =
+    sz_record "SzOptFixed" (Field.optional "c" ~present:sz_present uint8)
+  in
+  let opt_var =
+    sz_record "SzOptVar"
+      (Field.optional "c" ~present:sz_present
+         (byte_array ~size:(Field.ref sz_a)))
+  in
+  let opt_or_fixed =
+    sz_record "SzOptOrFixed"
+      (Field.optional_or "c" ~present:sz_present ~default:UInt8.zero uint8)
+  in
+  let opt_or_var =
+    sz_record "SzOptOrVar"
+      (Field.optional_or "c" ~present:sz_present ~default:""
+         (byte_array ~size:(Field.ref sz_a)))
+  in
+  let lines name c cases =
+    List.map (fun (hex, ok) -> Agree.corpus_line name c hex ok) cases
+  in
+  Agree.differential_ok ~name:"sizeofgates" ~package:"sizeof-gates"
+    ~corpus:
+      (`Lines
+         (lines "SzWhere" where
+            [ ("0202", true); ("0302", false); ("0102", false) ]
+         @ lines "SzOptFixed" opt_fixed
+             [
+               ("010709", true);
+               ("0107", false);
+               ("0007", true);
+               ("000709", false);
+             ]
+         @ lines "SzOptVar" opt_var
+             [ ("017809", true); ("0109", false); ("0009", true) ]
+         @ lines "SzOptOrFixed" opt_or_fixed
+             [ ("030709", true); ("000709", true) ]
+         @ lines "SzOptOrVar" opt_or_var
+             [ ("017809", true); ("02787909", true) ]))
+    [
+      Wire_3d.pack where;
+      Wire_3d.pack opt_fixed;
+      Wire_3d.pack opt_var;
+      Wire_3d.pack opt_or_fixed;
+      Wire_3d.pack opt_or_var;
+    ]
+
 let suite =
   ( "wire_3d_arith",
     [
@@ -308,6 +381,8 @@ let suite =
         test_wide_outputs;
       Alcotest.test_case "sizeof this into a narrow output (needs 3d.exe)"
         `Quick test_sizeof_this;
+      Alcotest.test_case "sizeof this in a where and a gate (needs 3d.exe)"
+        `Quick test_sizeof_this_gates;
       Alcotest.test_case "an if in a bitfield action (needs 3d.exe)" `Quick
         test_bits_act;
       Alcotest.test_case
