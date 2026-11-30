@@ -1,22 +1,39 @@
 # ocaml-wire
 
-One description of a binary format for OCaml, Rust and verified C.
+One description of a binary format for [OCaml](https://ocaml.org),
+[OxCaml](https://oxcaml.org), [Rust](https://www.rust-lang.org) and verified C
+from [EverParse](https://project-everest.github.io/everparse/).
 
-`wire` describes a binary format once, as an OCaml value called a codec. A
-codec decodes and encodes records, and its views check a record once and then
-read and write single fields in place. The same codec generates a standalone
-module in OCaml, OxCaml or Rust, and projects to an
-[EverParse](https://project-everest.github.io/everparse/) 3D schema, from
-which EverParse writes a C validator and proves it in F\*. `wire` is for
-code that parses packets and frames from untrusted input, where the code in
-each language must agree on every byte.
+`wire` is for code that parses packets and frames from untrusted input. You
+describe a binary format once, as an OCaml value. The code in each language
+comes from this one description, so every language reads the same bytes the
+same way.
 
-A codec is a value built with functions, so no preprocessor runs and a codec
-can be built at run time. One codec serves both directions, and its encoder
-refuses a record its decoder would refuse. No input makes a decoder or a
-check raise. Bad bytes are an `Error.t` or a refused check, and
-`Invalid_argument` means a misuse by the caller, such as a negative offset. A
-layout that 3D cannot express is refused when the codec is built.
+`wire` works in four steps:
+
+1. **Describe.** A *codec* is the layout of one record: its fields, their
+   widths on the wire and their constraints. A codec is bound to an OCaml
+   record type.
+2. **Check.** The codec checks the bytes of one record, once. A check that
+   passes gives a *view* of the record. A check that fails gives no view, and
+   the codec reports the error.
+3. **Use.** A view reads and writes single fields in the buffer, with no more
+   checks. To copy a whole record instead, decode or encode it. To visit many
+   records, use a *fold*.
+4. **Generate.** The same codec generates an OCaml, OxCaml or Rust module.
+   With EverParse, the codec also gives verified C.
+
+Some rules hold for every codec:
+
+- A codec is an OCaml value built with functions. No preprocessor runs, and
+  a codec can be built at run time.
+- One codec decodes and encodes. The encoder raises `Invalid_argument` for a
+  record that the decoder would not accept.
+- Bad bytes never make a decoder or a check raise. Bad bytes give an
+  `Error.t` or a failed check. `Invalid_argument` means a mistake by the
+  caller, such as a negative offset.
+- EverParse reads a schema language called 3D. A layout that 3D cannot
+  express raises `Invalid_argument` when the codec is built.
 
 - [Install](#install)
 - [Quick start](#quick-start)
@@ -34,20 +51,23 @@ opam install wire
 
 `wire` needs OCaml 5.3 or later. The package holds several libraries:
 
-- `wire`: codecs, values, views, folds and the projection to 3D
+- `wire`: codecs, views, folds and the translation to 3D
 - `wire.ocaml` and `wire.rust`: the generators of OCaml, OxCaml and Rust
   modules
-- `wire.runtime`: what a generated OCaml module links
+- `wire.runtime`: the library that a generated OCaml module links with
 - `wire.3d` and `wire.stubs`: run EverParse on a codec, and bind its C to
   OCaml
 
 The package builds without EverParse. `wire.3d` looks for `everparse-3d.exe`
-when it runs, in the `PATH` and then in `~/.local/everparse/bin`.
+when it runs. It looks in the `PATH` first, then in `~/.local/everparse/bin`.
 
 ## Quick start
 
-The running example is the CCSDS space packet primary header, six bytes that
-a ground station routes by its `apid`.
+### Describing a record
+
+The example is the primary header of a CCSDS space packet. The header is six
+bytes long. A ground station routes each packet by the `apid` field of the
+header.
 
 ```ocaml
 open Wire
@@ -80,11 +100,14 @@ let packet =
       ]
 ```
 
-A field states its width on the wire (`uint16be` is two bytes,
-`bits ~width:11 U16be` eleven bits of a big-endian 16-bit word) and
-`Codec.( $ )` binds it to the record. `apid` has a name of its own because
-the view below reads it. `Ascii.of_codec` draws the layout the codec
-describes:
+Each field states its width on the wire:
+
+- `uint16be` is two bytes, big-endian.
+- `bits ~width:11 U16be` is eleven bits of a big-endian 16-bit word.
+
+`Codec.( $ )` binds a field to the function that reads the field from the
+record. The `apid` field has a name of its own because a later example reads
+it. `Ascii.of_codec` draws the layout of the codec:
 
 ```ocaml
 # print_string (Ascii.of_codec packet);;
@@ -98,8 +121,13 @@ describes:
 - : unit = ()
 ```
 
-`Codec.to_bytes` encodes a record into fresh bytes (`Codec.encode` into a
-buffer you own) and `Codec.decode` reads one back. Both copy the whole record:
+### Decoding and encoding a record
+
+Three functions copy a whole record:
+
+- `Codec.to_bytes` encodes a record into new bytes.
+- `Codec.encode` encodes a record into a buffer that you provide.
+- `Codec.decode` checks the bytes and returns the record, or an error.
 
 ```ocaml
 # let buf =
@@ -115,11 +143,19 @@ val buf : bytes = Bytes.of_string "\t#\192*\000\005"
 Error "@0: unexpected EOF: expected 6 bytes, got 4"
 ```
 
-A router that reads one field per packet should not copy the other six.
-`View.check` runs every check of the codec once and never raises. The view of
-a record that passed reads and writes its fields in place, with no check of
-their own. For a codec of constant size the check and the view are immediate
-integers, and neither allocates.
+### Views
+
+A router reads one field per packet and should not copy the other six. A
+view avoids the copy. You get a view in three calls:
+
+- `View.check` checks the whole record once, against every bound and
+  constraint of the codec. It does not raise on bad bytes, a bad offset or a
+  bad length.
+- `View.is_ok` says whether the check passed.
+- `View.get` gives the view of a record whose check passed.
+
+`View.read` reads one field of a view, and `View.set` writes one. Neither
+checks the record again.
 
 ```ocaml
 module View = Codec.View
@@ -135,16 +171,38 @@ let reroute buf ~off ~from ~to_ =
   end
 ```
 
-`View.field` resolves where a field lies in the codec: make it once per
-field, not once per record. `Buf.v` gives the buffer a type that the check
-and the view carry, so a view reads and writes only the buffer it was checked
-in. `View.set` checks none of the codec's constraints, so check the record
-again after a batch of writes. `Codec.validate` answers the `Error.t` of a
-record that `View.check` refused.
+The example uses two more functions:
 
-A fold checks each record of a buffer and hands the fields it names to a
-function. Records lie back to back by default; `~stride` places them in fixed
-slots and `~offs ~lens` takes an index of frames.
+- `View.field packet apid` finds where the field `apid` lies in the codec
+  `packet`. Call it once per field, not once per record.
+- `Buf.v buf` gives `buf` a type `'b` that no other buffer has. The pattern
+  `Buf.Any b` binds the typed buffer to `b`. The types of the check and of
+  the view contain `'b`, so the compiler rejects a view that is used with
+  another buffer.
+
+`View.set` checks only that the field can hold the new value. For example,
+an `apid` wider than 11 bits raises `Invalid_argument`. `View.set` does not
+check the constraints of the codec, so check the record again after a group
+of writes.
+
+`Codec.validate` returns the `Error.t` of a record whose check failed.
+
+A check and a view are immediate integers, so `View.is_ok` and `View.get`
+allocate nothing. `View.check` allocates nothing for a codec of constant
+size.
+
+### Folds
+
+A fold checks each record of a buffer. For each record that passes, the fold
+calls your function with the fields that you list. By default, each record
+starts where the record before it ends, and a record that fails stops the
+fold. Two options place the records differently:
+
+- `~stride` puts the records in slots of a fixed size.
+- `~offs` and `~lens` give the offset and the length of each record.
+
+The example below changes the `apid` of `buf` from `0x123` to `0x42`, which
+is 66. The fold then reads the `apid` of two copies of `buf`.
 
 ```ocaml
 # reroute buf ~off:0 ~from:0x123 ~to_:0x42;;
@@ -154,21 +212,27 @@ slots and `~offs ~lens` takes an index of frames.
 - : (int list, Error.t * int list) result = Ok [66; 66]
 ```
 
-[doc/api.mld](doc/api.mld) walks through the whole API on this example,
-nested codecs and layers included.
+[doc/api.mld](doc/api.mld) shows the whole API on this example, including a
+codec nested in a field of another codec.
 
 ## Generated code
 
-All of the above is the interpreted form: `wire` alone, with nothing
-generated. `Wire_ocaml` writes the generated form of a codec, an OCaml module
-in which each field is a function. The module states each offset as a
-constant, so a field at a constant place is one load, and it links
-`wire.runtime` without `wire`.
+The quick start uses the codec directly. `wire` interprets the codec at run
+time, and nothing is generated. `Wire_ocaml` instead generates an OCaml
+module from the codec. In the generated module:
 
-`Wire_ocaml.v` describes the module, named `space_packet` after the codec,
-and `~fold` names the fields its fold reads. A generator executable passes it
-to `Wire_ocaml.main`, which writes the files its command line names, and a
-dune rule runs it:
+- Each field is a function.
+- Each offset is a constant, so reading a field at a constant offset is one
+  load.
+- The module links with `wire.runtime` and does not need `wire`.
+
+You generate the module in three steps:
+
+1. `Wire_ocaml.v` describes the module. The module is named `space_packet`,
+   after the codec. `~fold` lists the fields that the generated fold reads.
+2. A generator executable passes the description to `Wire_ocaml.main`.
+   `Wire_ocaml.main` writes the files named on its command line.
+3. A dune rule runs the executable.
 
 ```ocaml
 let gen_ocaml () = Wire_ocaml.main [ Wire_ocaml.v ~fold:[ "apid" ] packet ]
@@ -180,10 +244,13 @@ let gen_ocaml () = Wire_ocaml.main [ Wire_ocaml.v ~fold:[ "apid" ] packet ]
  (action (run ./gen.exe %{targets})))
 ```
 
-`Space_packet` has the `check`, `is_ok` and `get` of a view, an accessor
-named after each field and a `set_<field>` beside it. It meets the signatures
-`Wire_ocaml` defines (`FIXED` for a codec of constant size, `FOLD` for its
-fold), which a test states with `module _ : SPACE_PACKET = Space_packet`:
+The generated module `Space_packet` has the `check`, `is_ok` and `get` of a
+view. For each field, the module has two functions. The function named after
+the field reads the field, and the `set_<field>` function writes it.
+
+`Wire_ocaml` defines the signatures of a generated module: `FIXED` for a
+codec of constant size, and `FOLD` for its fold. A test can state them with
+`module _ : SPACE_PACKET = Space_packet`:
 
 ```ocaml
 module type SPACE_PACKET = sig
@@ -195,11 +262,17 @@ module type SPACE_PACKET = sig
 end
 ```
 
-Switching from the interpreted form is a rename. The generated `check` also
-takes the buffer's length, which a loop reads once per buffer, and the
-visitor of the generated fold takes each field under a label. The functor
-below stands for the generated module, so that the test of this README
-type-checks its body. Real code calls `Space_packet` directly.
+Code that uses a view moves to the generated module by renaming its calls.
+Two calls also change:
+
+- The generated `check` takes the length of the buffer as one more argument.
+  A loop reads this length once per buffer, with `Buf.length`.
+- The function given to the generated fold takes each field as a labelled
+  argument.
+
+In the example below, a functor argument stands for the generated module.
+The test that type-checks this README has no generated module to use. Real
+code calls `Space_packet` directly.
 
 ```ocaml
 module Router (Space_packet : SPACE_PACKET) = struct
@@ -216,10 +289,12 @@ module Router (Space_packet : SPACE_PACKET) = struct
 end
 ```
 
-With ``~target:`OxCaml` ``, the default on an OxCaml compiler, `Wire_ocaml.v`
-writes the module for OxCaml. `Wire_rust.v` writes it as one Rust file,
-`space_packet.rs`, that uses nothing but `core`, holds no unsafe code and
-builds under `#![no_std]` ([lib/rust/wire_rust.mli](lib/rust/wire_rust.mli)):
+`Wire_ocaml.v` writes the module for OxCaml with ``~target:`OxCaml` ``. This
+target is the default on an OxCaml compiler.
+
+`Wire_rust.v` writes the module as one Rust file, `space_packet.rs`. The Rust
+file uses only `core` and builds under `#![no_std]`. It holds no unsafe code
+([lib/rust/wire_rust.mli](lib/rust/wire_rust.mli)).
 
 ```rust
 mod space_packet;
@@ -230,30 +305,46 @@ fn apid(buf: &[u8], off: usize) -> Option<u16> {
 }
 ```
 
-Differential tests check that the interpreted form and the generated modules
-answer the same on the same bytes. [bench/README.md](bench/README.md)
-measures them against EverParse C and released Rust crates. Its `routing`
-workload reads the APID and the data length of each space packet and counts
-a route. On ARM64 with OCaml 5.4.1 that costs 100 instructions per packet in
-the interpreted form and 56 in the generated module. The generated module
-takes 44 on OxCaml, the generated Rust 26 and the `spacepackets` crate 27.
+Differential tests run the interpreted codec and the generated modules on
+the same bytes, and check that they give the same answers.
+
+[bench/README.md](bench/README.md) measures the interpreted codec and the
+generated modules against EverParse C and released Rust crates. Its
+`routing` workload reads the APID and the data length of each space packet
+and counts a route. The table gives the cost of one packet on ARM64.
+
+| Implementation | Instructions per packet |
+|---|---|
+| Interpreted codec, OCaml 5.4.1 | 100 |
+| Generated module, OCaml 5.4.1 | 56 |
+| Generated module, OxCaml | 44 |
+| Generated Rust | 26 |
+| `spacepackets` crate | 27 |
 
 ## Verified C with EverParse
 
-`Everparse.project` turns a codec into an EverParse 3D schema, and `Wire_3d`
-runs EverParse on it. A generator executable calls `Wire_3d.main`, whose
-command line writes the `.3d` files, the C and the dune rules that keep them
-current:
+EverParse writes a C validator from a 3D schema and proves it in F\*. A
+validator is a C function that checks the bytes of a record.
+`Everparse.project` translates a codec to a 3D schema, and `Wire_3d` runs
+EverParse on the schema.
+
+A generator executable calls `Wire_3d.main`. The command line of this
+executable writes the `.3d` files, the C files and the dune rules that keep
+them up to date:
 
 ```ocaml
 let gen_3d () =
   Wire_3d.main ~mode:`Ffi ~package:"space" [ Wire_3d.pack packet ]
 ```
 
-The output holds the validator EverParse writes, `SpacePacket.c`, and a
-default visitor that `wire` writes, `SpacePacket_Fields.c`, which stores each
-field into a `SpacePacketFields` struct as the validator reads it. The two
-files compile with the headers beside them and link no library:
+The output holds two C files:
+
+- `SpacePacket.c` is the validator that EverParse writes.
+- `SpacePacket_Fields.c` is a visitor that `wire` writes. As the validator
+  reads each field, the visitor stores the field in a `SpacePacketFields`
+  struct.
+
+The two files compile with the headers next to them and link no library:
 
 ```c
 #include "SpacePacket.h"
@@ -270,32 +361,38 @@ int apid(uint8_t *buf, uint64_t len) {
 }
 ```
 
-The validator answers the position after the header, here 6, or an error
-code. It accepts a header that more bytes follow, as `Codec.decode` does by
-default.
+The validator returns the position after the header, here 6, or an error
+code. The validator accepts a header followed by more bytes, as
+`Codec.decode` does by default.
 
-The F\* proof covers `SpacePacket.c` against the schema `SpacePacket.3d`, and
-the [EverParse documentation](https://project-everest.github.io/everparse/)
-states what it guarantees. The proof stops at the schema. `wire` writes the
-schema from the codec, the visitor and the OCaml stubs, and none of that code
-is proved. Differential tests and fuzzers check it instead: they feed the
-same bytes to the OCaml codec and to the C validator, and compare which
-inputs the two accept and the fields they read.
-`SpacePacket.provenance` records a hash of the schema and the EverParse
-version that wrote the C.
+The F\* proof covers `SpacePacket.c` against the schema `SpacePacket.3d`. The
+[EverParse documentation](https://project-everest.github.io/everparse/)
+states what the proof guarantees. The proof does not cover the code that
+`wire` writes: the schema, the visitor and the OCaml stubs.
 
-`Wire_stubs.generate` binds the validator to OCaml: its `parse` answers the
-record or the `Error.t` that `Codec.validate` answers for the same bytes.
-[docs/projection.md](docs/projection.md) describes
-[the visitor](docs/projection.md#the-ffi-visitor),
-[custom visitors](docs/projection.md#custom-visitors) that keep fewer fields,
-and [the C archive](docs/projection.md#generated-c) of the
-``~mode:`Standalone` `` parser, which has no visitor.
+Differential tests and fuzzers check this unproved code. They give the same
+bytes to the OCaml codec and to the C validator. They then compare which
+inputs each one accepts and which fields each one reads.
+
+`SpacePacket.provenance` records a hash of the schema and the version of
+EverParse that wrote the C.
+
+`Wire_stubs.generate` binds the validator to OCaml. The generated `parse`
+function returns the record, or the `Error.t` that `Codec.validate` returns
+for the same bytes.
+
+[docs/projection.md](docs/projection.md) describes:
+
+- [the visitor](docs/projection.md#the-ffi-visitor)
+- [custom visitors](docs/projection.md#custom-visitors), which keep fewer
+  fields
+- [the C archive](docs/projection.md#generated-c) of the
+  ``~mode:`Standalone` `` parser, which has no visitor
 
 ## Features
 
-A binary codec is built from the constructs below, and each projects to
-EverParse 3D.
+A binary codec is built from the constructs below. 3D can express each of
+them.
 
 | Construct | Combinators |
 |---|---|
@@ -308,21 +405,27 @@ EverParse 3D.
 | Constraints on a field or on the record, and actions | `where`, `Field.v ~constraint_`, `Codec.v ~where`, `Action` |
 | Parameters a caller passes to the codec | `Param` |
 
-A shape that cannot project is refused when the codec is built, with an
-`Invalid_argument` that names the field and the reason.
+Building a codec with a shape that 3D cannot express raises
+`Invalid_argument`. The message names the field and the reason.
 [docs/projection.md](docs/projection.md#what-3d-cannot-express) lists the
 limits.
 
 ## ASN.1 DER and CBOR (experimental)
 
-`Wire.Asn1` describes ASN.1 DER types (X.690) and `Wire.Cbor` deterministic
-CBOR (RFC 8949) as CDDL rules (RFC 8610). `Asn1.codec` and `Cbor.codec` make
-each a codec that decodes, encodes and checks views. A DER or CBOR value
-nests in a binary codec, and a binary codec nests in either. `Wire_asn1`
-(`wire.asn1`) runs everparse-asn1 on a DER codec and `Wire_cbor`
-(`wire.cbor`) runs evercddl on a CBOR one. Both modules are experimental in
-2.0.0, and their API will break in 2.1.0. [docs/asn1.md](docs/asn1.md) and
-[docs/cbor.md](docs/cbor.md) describe them.
+`Wire.Asn1` describes ASN.1 DER types (X.690). `Wire.Cbor` describes
+deterministic CBOR (RFC 8949) as CDDL rules (RFC 8610). `Asn1.codec` and
+`Cbor.codec` turn a description into a codec. This codec decodes, encodes
+and gives views.
+
+A DER or CBOR value can be nested in a binary codec. A binary codec can be
+nested in a DER or CBOR value.
+
+`Wire_asn1` (`wire.asn1`) runs everparse-asn1 on a DER codec. `Wire_cbor`
+(`wire.cbor`) runs evercddl on a CBOR codec.
+
+`Wire.Asn1` and `Wire.Cbor` are experimental in 2.0.0, and their API might
+break in later releases. [docs/asn1.md](docs/asn1.md) and [docs/cbor.md](docs/cbor.md)
+describe them.
 
 ## Documentation
 
@@ -330,8 +433,8 @@ nests in a binary codec, and a binary codec nests in either. `Wire_asn1`
 - [doc/api.mld](doc/api.mld), the API on one running example
 - [docs/execution.md](docs/execution.md), how a codec runs and why its reads
   are safe
-- [docs/projection.md](docs/projection.md), what projects to 3D and the C
-  that comes out
+- [docs/projection.md](docs/projection.md), what 3D can express and the
+  generated C
 - [examples/](examples), codecs of space and TCP/IP protocols
 - [bench/README.md](bench/README.md), the benchmarks and how to run them
 - [Describing Binary Formats in OCaml](https://gazagnaire.org/blog/2026-03-31-ocaml-wire.html),

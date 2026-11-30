@@ -10,9 +10,10 @@
       valid; nothing is written back, so the output parameters an action assigns
       are not observable.
 
-    - {!View} checks a record once and reads and writes its fields in place. Use
-      it for untrusted input: a field is read only from a record that passed, in
-      the buffer it passed in. *)
+    - {!View} checks a record once, against every bound and constraint of the
+      codec, and then reads and writes its fields directly in the buffer,
+      without checking them again. Use it for untrusted input: a field is read
+      only from a record that passed, in the buffer it passed in. *)
 
 type ('a, 'r) field
 (** A field bound to a record projection. The binding retains the identity of
@@ -274,7 +275,8 @@ val fields_of_defs : ('f, 'r, 'r) Defs.t -> ('f, 'r) fields
 (** {2:views Checked views} *)
 
 (** Checked views: the implementation of [Wire.Codec.View]. A check and a view
-    are the offset of the record, a refused check [-1]. *)
+    are the offset of the record, a refused check [-1]. A view reads and writes
+    its fields directly in the buffer, without checking them again. *)
 module View : sig
   type 'r codec := 'r t
   type ('b, 'r) check = int
@@ -309,7 +311,8 @@ module View : sig
       it lies outside [b]. *)
 
   val set : 'b Buf.t -> ('b, 'r) t -> ('a, 'r) rfield -> 'a -> unit
-  (** [set b v f x] writes [x] as the field [f] of the record [v] of [b]. *)
+  (** [set b v f x] writes [x] as the field [f] of the record [v] of [b],
+      without checking it against the codec's constraints. *)
 
   val offset : ('b, 'r) t -> int
   (** [offset v] is where the record of the view [v] starts in its buffer. *)

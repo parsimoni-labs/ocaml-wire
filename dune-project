@@ -16,7 +16,8 @@
 
 (package
  (name wire)
- (synopsis "One description of a binary format for OCaml, Rust and verified C")
+ (synopsis
+  "One description of a binary format for OCaml, OxCaml, Rust and verified C")
  (description
   "Wire describes a binary format once, as an OCaml value, and derives from \
    that single description everything that reads and writes the bytes: an \

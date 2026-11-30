@@ -2,7 +2,9 @@
 
 [wire] describes a binary format once, as an OCaml value, and derives from it
 a decoder and an encoder, in-place views of untrusted buffers, folds over many
-records, generated OCaml and Rust, and a verified C validator.
+records, generated {{:https://ocaml.org}OCaml}, {{:https://oxcaml.org}OxCaml}
+and {{:https://www.rust-lang.org}Rust}, and a C validator verified by
+{{:https://project-everest.github.io/everparse/}EverParse}.
 
 {1 Pages}
 
