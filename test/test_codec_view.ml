@@ -768,6 +768,36 @@ let test_read_32 () =
   Alcotest.(check int) "int32be" (-2) (SInt32.to_int (read cc));
   Alcotest.(check int) "int32" (-2) (SInt32.to_int (read d))
 
+(* A field of a record of 4 to 7 bytes reads from the 8 bytes at the record's
+   offset, and from a 4-byte word where those run past the buffer: both answer
+   what decode answers, the record at the end of the buffer included. *)
+let test_read_small_frame () =
+  let open Codec in
+  let a = Field.v "a" (bits ~width:3 U32be) $ fun (a, _, _) -> a in
+  let b = Field.v "b" (bits ~width:29 U32be) $ fun (_, b, _) -> b in
+  let c = Field.v "c" uint16be $ fun (_, _, c) -> c in
+  let codec = v "Small" (fun a b c -> (a, b, c)) [ a; b; c ] in
+  let n = 3 in
+  let buf = Bytes.make (6 * n) '\x00' in
+  let value i = (i + 5, 0x1234567 + i, UInt16.v (0xFEDC - i)) in
+  for i = 0 to n - 1 do
+    Codec.encode codec (value i) buf ~off:(6 * i)
+  done;
+  let (Buf.Any bb) = Buf.v buf in
+  let fa = View.field codec a
+  and fb = View.field codec b
+  and fc = View.field codec c in
+  for i = 0 to n - 1 do
+    let v = View.get (View.check codec bb ~off:(6 * i)) in
+    let a, b, c = value i in
+    Alcotest.(check int) (Fmt.str "a of record %d" i) a (View.read bb v fa);
+    Alcotest.(check int) (Fmt.str "b of record %d" i) b (View.read bb v fb);
+    Alcotest.(check int)
+      (Fmt.str "c of record %d" i)
+      (UInt16.to_int c)
+      (UInt16.to_int (View.read bb v fc))
+  done
+
 let suite =
   ( "codec_view",
     [
@@ -809,6 +839,8 @@ let suite =
         test_read_after_variable;
       Alcotest.test_case "read: map" `Quick test_read_map;
       Alcotest.test_case "read: 32-bit scalars" `Quick test_read_32;
+      Alcotest.test_case "read: a small record near the end of the buffer"
+        `Quick test_read_small_frame;
       Alcotest.test_case "field: path" `Quick test_field_path;
       Alcotest.test_case "layer: sub" `Quick test_layer_sub;
       Alcotest.test_case "layer: refused" `Quick test_layer_refused;

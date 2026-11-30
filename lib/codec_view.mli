@@ -2,15 +2,22 @@
     to {!Codec}. *)
 
 (** How a view reads a field: from an 8-byte word of the record, shifted and
-    masked ({!constructor-Word}); the same from a 4-byte word
-    ({!constructor-Word32}); as a slice of constant size ({!constructor-Bytes});
-    as a scalar in the record's frame ({!constructor-Scalar}), [stop] bytes past
-    the record's offset; or by a call ({!constructor-Get}). Every read tests
-    that its bytes lie in the buffer, and answers the field's zero where they do
-    not. *)
+    masked ({!constructor-Word}), and where that word runs past the buffer from
+    the 4-byte word at [q4] shifted by [s4], none when [q4] is negative; as a
+    slice of constant size ({!constructor-Bytes}); as a scalar in the record's
+    frame ({!constructor-Scalar}), [stop] bytes past the record's offset; or by
+    a call ({!constructor-Get}). Every read tests that its bytes lie in the
+    buffer, and answers the field's zero where they do not. *)
 type 'a read =
-  | Word : { q : int; s : int; m : int; eq : ('a, int) Type.eq } -> 'a read
-  | Word32 : { q : int; s : int; m : int; eq : ('a, int) Type.eq } -> 'a read
+  | Word : {
+      q : int;
+      s : int;
+      m : int;
+      eq : ('a, int) Type.eq;
+      q4 : int;
+      s4 : int;
+    }
+      -> 'a read
   | Bytes : { off : int; length : int } -> Bytesrw.Bytes.Slice.t read
   | Scalar : { s : 'a Codec_repr.scalar; stop : int; zero : 'a } -> 'a read
   | Get : (bytes -> int -> 'a) -> 'a read
@@ -36,6 +43,8 @@ val bits_of_scalar : 'a Codec_repr.scalar -> 'a bits option
 val word_field : size:int -> 'a bits -> 'a read option
 (** [word_field ~size b] is how a view reads [b] from a word of a record of
     [size] bytes, on a target whose [int] holds 63 bits: the 8-byte word
-    {!Codec_words.word} picks in a frame of at least 8 bytes, else the 4-byte
-    word at the field's bytes or, near the end of the frame, its last 4 bytes.
-    [None] on a narrower target or a frame of fewer than 4 bytes. *)
+    {!Codec_words.word} picks in a frame of at least 8 bytes, else the 8 bytes
+    from the record's offset, which run past the frame, with the 4-byte word at
+    the field's bytes or, near the end of the frame, its last 4 bytes, where
+    those 8 bytes run past the buffer. [None] on a narrower target or a frame of
+    fewer than 4 bytes. *)

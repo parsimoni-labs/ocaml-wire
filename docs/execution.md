@@ -55,9 +55,11 @@ as data: where its bytes lie in the record and how to read them
 (`Codec_view.read`). A read of a view tests that the field's bytes lie in the
 buffer and answers the field's zero where they do not, so it never leaves the
 buffer. On a target whose `int` holds 63 bits, an unsigned big-endian
-integer or bitfield in a frame of at least 8 bytes is read inline, one test,
-one 8-byte load, a shift and a mask; in a frame of 4 to 7 bytes it is read
-from a 4-byte word by one call. Any other field is one call.
+integer or bitfield in a frame of at least 4 bytes is read inline, one test,
+one 8-byte load, a shift and a mask. In a frame of 4 to 7 bytes the 8 bytes
+are those from the record's offset, which run past the frame into the
+buffer; for a record whose 8 bytes run past the buffer, near its end, the
+field is read from a 4-byte word by one call. Any other field is one call.
 
 A field and a view are indexed by their record type, not by their codec, so
 a field resolved in one codec is accepted with a view of another codec of
