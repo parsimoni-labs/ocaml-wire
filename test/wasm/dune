@@ -27,6 +27,7 @@
   wire
   wire.runtime
   test_helpers
+  net
   rfc5280
   rfc9052
   asn1_vectors
