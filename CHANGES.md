@@ -265,6 +265,10 @@
   (3D's `field_pos_32`), where a span after a field of variable size was
   passed 0 (#615, @samoht)
 
+- A constraint or a `where` clause over a `float32` or `float64` field reads
+  the field's own bytes: it read those at the start of the record, so a float
+  after another field was checked on the wrong bits (#625, @samoht)
+
 - `decode` and `validate` report a field after a variable-size one at its own
   offset, not at the record's (#560, @samoht)
 

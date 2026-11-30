@@ -225,6 +225,36 @@ let test_finite_rejects_inf () =
   | Error { Error.kind = Constraint_failed _; _ } -> ()
   | _ -> Alcotest.fail "is_finite should have rejected +inf"
 
+(* A float's constraint reads the bits of its own bytes, wherever the field
+   lies in the record. *)
+let test_float_constraint_offset () =
+  let codec typ =
+    Codec.v "At"
+      (fun n f -> (n, f))
+      Codec.
+        [
+          Field.v "n" uint8 $ fst;
+          Field.v "f" typ ~self_constraint:(fun f -> Expr.(f <> int 0)) $ snd;
+        ]
+  in
+  let check name typ size =
+    let buf = Bytes.make (1 + size) '\000' in
+    Bytes.set_uint8 buf 0 1;
+    (match Codec.validate (codec typ) buf ~off:0 with
+    | Error { Error.kind = Constraint_failed _; at = 1; _ } -> ()
+    | Ok () -> Alcotest.failf "%s: a zero float passes [f <> 0]" name
+    | Error e -> Alcotest.failf "%s: wrong error: %a" name Error.pp e);
+    Bytes.set_uint8 buf 0 0;
+    Bytes.set_uint8 buf size 1;
+    match Codec.validate (codec typ) buf ~off:0 with
+    | Ok () -> ()
+    | Error e -> Alcotest.failf "%s: %a" name Error.pp e
+  in
+  check "float32" float32 4;
+  check "float32be" float32be 4;
+  check "float64" float64 8;
+  check "float64be" float64be 8
+
 let test_rest_of_buffer_codec () =
   (* "Header then rest-of-buffer payload" idiom -- both formulations
      should work in a Codec field and round-trip OCaml decode/encode. *)
@@ -1291,6 +1321,8 @@ let suite =
       Alcotest.test_case "is_finite: rejects nan" `Quick test_finite_rejects_nan;
       Alcotest.test_case "is_finite: accepts finite" `Quick test_finite_accepts;
       Alcotest.test_case "is_finite: rejects inf" `Quick test_finite_rejects_inf;
+      Alcotest.test_case "float: a constraint reads its own bytes" `Quick
+        test_float_constraint_offset;
       Alcotest.test_case "codec: rest-of-buffer payload" `Quick
         test_rest_of_buffer_codec;
       Alcotest.test_case "codec: all_bytes as field" `Quick
