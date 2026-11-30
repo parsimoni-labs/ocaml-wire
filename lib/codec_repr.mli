@@ -33,7 +33,6 @@ val raise_field_constraint : field_idx:int -> at:int -> slots -> 'a
     at [at] carrying the value in slot [field_idx]. *)
 
 val build_populate :
-  ?at:(runtime -> Input_end.t -> bytes -> int -> int) ->
   'a Types.typ ->
   int ->
   (runtime -> Input_end.t -> bytes -> int -> 'a) ->
@@ -43,11 +42,9 @@ val build_populate :
   bytes ->
   int ->
   unit
-(** [build_populate ~at t idx reader arr runtime input_end buf base] stores the
+(** [build_populate t idx reader arr runtime input_end buf base] stores the
     value [reader] reads at [base] into slot [idx] of [arr], or runs [reader]
-    for its checks when [t] has no int slot. [at] is the field's offset from
-    [base], where the caller knows it: a float's slot then holds the bits of its
-    own bytes, and otherwise those of the [float] [reader] answers. *)
+    for its checks when [t] has no int slot. *)
 
 val no_runtime : Types.eval_ctx
 (** The context with no parameter bindings. *)

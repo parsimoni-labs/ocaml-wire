@@ -255,8 +255,8 @@ let rec plain : type a. store -> string -> a T.typ -> string =
           Fmt.str "(%s.%sInt32.to_int %s)" rt (if signed then "S" else "U") e
       | Bits _ -> e
       | Num { kind = Float; bytes = 4; _ } ->
-          Fmt.str
-            "(Int32.to_int (Int32.bits_of_float %s) land %s.UInt32.mask32)" e rt
+          Fmt.str "(Int32.to_int (%s.Float32.to_bits %s) land %s.UInt32.mask32)"
+            rt e rt
       | Num { kind; bytes; _ } -> Emitter.plain_num ~unboxed:false kind ~bytes e
       | Bytes _ -> "0")
 

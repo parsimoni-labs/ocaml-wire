@@ -195,11 +195,11 @@ let bits_field_encoder ~width ~base ~bit_order buf off v =
 (* Each endianness gets its own writer so the bits go straight to the
    primitive: passed through an unknown setter they would be boxed. *)
 let float32_le_encoder buf off v =
-  Bytes.set_int32_le buf off (Int32.bits_of_float v);
+  Bytes.set_int32_le buf off (Float32.to_bits v);
   off + 4
 
 let float32_be_encoder buf off v =
-  Bytes.set_int32_be buf off (Int32.bits_of_float v);
+  Bytes.set_int32_be buf off (Float32.to_bits v);
   off + 4
 
 let float64_le_encoder buf off v =
@@ -450,10 +450,10 @@ let rec build_field_reader_ctx : type a.
         Bytes.get_int64_be buf (base + field_off)
   | Float32 Little ->
       fun _runtime _input_end buf base ->
-        Int32.float_of_bits (Bytes.get_int32_le buf (base + field_off))
+        Float32.of_bits (Bytes.get_int32_le buf (base + field_off))
   | Float32 Big ->
       fun _runtime _input_end buf base ->
-        Int32.float_of_bits (Bytes.get_int32_be buf (base + field_off))
+        Float32.of_bits (Bytes.get_int32_be buf (base + field_off))
   | Float64 Little ->
       fun _runtime _input_end buf base ->
         Int64.float_of_bits (Bytes.get_int64_le buf (base + field_off))
@@ -569,11 +569,9 @@ let rec build_immediate_reader : type a.
   | Int64 Little -> Some (fun buf base -> Bytes.get_int64_le buf (at base))
   | Int64 Big -> Some (fun buf base -> Bytes.get_int64_be buf (at base))
   | Float32 Little ->
-      Some
-        (fun buf base -> Int32.float_of_bits (Bytes.get_int32_le buf (at base)))
+      Some (fun buf base -> Float32.of_bits (Bytes.get_int32_le buf (at base)))
   | Float32 Big ->
-      Some
-        (fun buf base -> Int32.float_of_bits (Bytes.get_int32_be buf (at base)))
+      Some (fun buf base -> Float32.of_bits (Bytes.get_int32_be buf (at base)))
   | Float64 Little ->
       Some
         (fun buf base -> Int64.float_of_bits (Bytes.get_int64_le buf (at base)))
@@ -747,14 +745,14 @@ let float_reader : type a. name:string -> a typ -> int -> a get option =
         (fun buf base ->
           if base < 0 || base > Bytes.length buf - stop then
             short_field name ~base ~at:(base + off) ~width:4 buf
-          else Ok (Int32.float_of_bits (Bytes.get_int32_le buf (base + off))))
+          else Ok (Float32.of_bits (Bytes.get_int32_le buf (base + off))))
   | Float32 Big ->
       let stop = off + 4 in
       Some
         (fun buf base ->
           if base < 0 || base > Bytes.length buf - stop then
             short_field name ~base ~at:(base + off) ~width:4 buf
-          else Ok (Int32.float_of_bits (Bytes.get_int32_be buf (base + off))))
+          else Ok (Float32.of_bits (Bytes.get_int32_be buf (base + off))))
   | Float64 Little ->
       let stop = off + 8 in
       Some

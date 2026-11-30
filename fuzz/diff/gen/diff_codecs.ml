@@ -1303,7 +1303,7 @@ let num_values r =
     ("n", UInt8.to_int r.n);
     ("u", u64 r.u);
     ("i", Int64.to_int r.i);
-    ("f", Int32.to_int (Int32.bits_of_float r.f) land 0xFFFF_FFFF);
+    ("f", Int32.to_int (Float32.to_bits r.f) land 0xFFFF_FFFF);
     ("v", Wire.Private.UInt63.to_int r.v);
     ("w", Wire.Private.UInt63.to_int r.w);
     ("o_present", Bool.to_int (Option.is_some r.o));

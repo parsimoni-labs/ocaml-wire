@@ -936,7 +936,7 @@ let loaded m (f : field) ~size ~lo ~words ~at p =
   match f.store with
   | Num { kind = Float; bytes = 4; endian } ->
       let bits = load m ~o:p.var ~k:at ~bytes:4 ~endian in
-      Fmt.str "(Int32.float_of_bits %s)"
+      Fmt.str "(Wire_runtime.Float32.of_bits %s)"
         (if m.src.unboxed then Fmt.str "(Int32_u.to_int32 %s)" bits else bits)
   | _ ->
       let v = value m ~size ~lo ~o:p.var ~words ~k:p.at f in

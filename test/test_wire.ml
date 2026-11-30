@@ -195,6 +195,46 @@ let test_float64_nan_roundtrip () =
   let v = decode_ok (decode_typ float64be s) in
   Alcotest.(check bool) "nan preserved" true (Float.is_nan v)
 
+(* A float32 encodes back to the bytes it was decoded from, a signalling NaN
+   too, which [Int32.float_of_bits] reads quiet. A JS number keeps no NaN's
+   payload. *)
+let test_float32_bits_roundtrip () =
+  let nan_kept =
+    match Sys.backend_type with
+    | Sys.Other "js_of_ocaml" -> false
+    | Sys.Native | Sys.Bytecode | Sys.Other _ -> true
+  in
+  List.iter
+    (fun (name, typ, set) ->
+      List.iter
+        (fun bits ->
+          let b = Bytes.create 4 in
+          set b 0 bits;
+          let s = Bytes.to_string b in
+          let v = decode_ok (decode_typ typ s) in
+          if nan_kept || not (Float.is_nan v) then begin
+            Alcotest.(check int32)
+              (Fmt.str "%s %08lx: the value's bits" name bits)
+              bits (Float32.to_bits v);
+            Alcotest.(check string)
+              (Fmt.str "%s %08lx: encoded back" name bits)
+              s (encode_typ typ v)
+          end)
+        [
+          0x7F9C_0019l;
+          0xFF80_0001l;
+          0x7FA0_0000l;
+          0x7FC1_2345l;
+          0x7F80_0000l;
+          0x3FC0_0000l;
+          0x0000_0001l;
+          0x8000_0000l;
+        ])
+    [
+      ("float32", float32, Bytes.set_int32_le);
+      ("float32be", float32be, Bytes.set_int32_be);
+    ]
+
 let finite_field name typ =
   let template = Field.v name typ in
   Field.v name ~constraint_:(is_finite template) typ
@@ -1318,6 +1358,8 @@ let suite =
       Alcotest.test_case "parse: float64le roundtrip" `Quick
         test_float64le_roundtrip;
       Alcotest.test_case "parse: float64 nan" `Quick test_float64_nan_roundtrip;
+      Alcotest.test_case "parse: float32 keeps its bits" `Quick
+        test_float32_bits_roundtrip;
       Alcotest.test_case "is_finite: rejects nan" `Quick test_finite_rejects_nan;
       Alcotest.test_case "is_finite: accepts finite" `Quick test_finite_accepts;
       Alcotest.test_case "is_finite: rejects inf" `Quick test_finite_rejects_inf;

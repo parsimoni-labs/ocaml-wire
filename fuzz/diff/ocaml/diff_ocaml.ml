@@ -31,7 +31,7 @@ let rec show_code : type a. a T.typ -> string option = function
   | T.Int64 _ -> Some "(fun v -> string_of_int (Int64.to_int v))"
   | T.Float32 _ ->
       Some
-        "(fun v -> string_of_int (Int32.to_int (Int32.bits_of_float v) land \
+        "(fun v -> string_of_int (Int32.to_int (Wire.Float32.to_bits v) land \
          0xFFFF_FFFF))"
   | T.Float64 _ ->
       Some "(fun v -> string_of_int (Int64.to_int (Int64.bits_of_float v)))"
@@ -56,7 +56,7 @@ let rec show : type a. a T.typ -> (a -> string) option = function
   | T.Float32 _ ->
       Some
         (fun v ->
-          string_of_int (Int32.to_int (Int32.bits_of_float v) land 0xFFFF_FFFF))
+          string_of_int (Int32.to_int (Wire.Float32.to_bits v) land 0xFFFF_FFFF))
   | T.Float64 _ ->
       Some (fun v -> string_of_int (Int64.to_int (Int64.bits_of_float v)))
   | T.Uint_var { size = T.Int _; _ } ->
@@ -473,7 +473,7 @@ let rec num_int : type a. a T.typ -> (a -> int) option = function
   | T.Uint64 _ -> Some (fun v -> Int64.to_int (Wire.UInt64.to_int64 v))
   | T.Int64 _ -> Some Int64.to_int
   | T.Float32 _ ->
-      Some (fun v -> Int32.to_int (Int32.bits_of_float v) land 0xFFFF_FFFF)
+      Some (fun v -> Int32.to_int (Wire.Float32.to_bits v) land 0xFFFF_FFFF)
   | T.Float64 _ -> Some (fun v -> Int64.to_int (Int64.bits_of_float v))
   | T.Uint_var { size = T.Int _; _ } -> Some UInt63.to_int
   | T.Where { inner; _ } -> num_int inner

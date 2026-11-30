@@ -1,1 +1,3 @@
-let () = Alcotest.run "wire.runtime" [ Test_errors.suite; Test_arith.suite ]
+let () =
+  Alcotest.run "wire.runtime"
+    [ Test_errors.suite; Test_arith.suite; Test_float32.suite ]

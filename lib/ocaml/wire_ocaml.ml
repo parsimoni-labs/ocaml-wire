@@ -39,8 +39,8 @@ module Views = struct
     | Uint64, _ -> "Wire_runtime.UInt64.to_int64"
     | Sint64, _ -> "Fun.id"
     | Float, 4 ->
-        "(fun x -> Int64.logand (Int64.of_int32 (Int32.bits_of_float x)) \
-         0xFFFF_FFFFL)"
+        "(fun x -> Int64.logand (Int64.of_int32 (Wire_runtime.Float32.to_bits \
+         x)) 0xFFFF_FFFFL)"
     | Float, _ -> "Int64.bits_of_float"
 
   (* The outputs of a record reached by the path [prefix] are named after it,

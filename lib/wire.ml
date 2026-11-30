@@ -208,6 +208,7 @@ module SInt16 = SInt16
 module UInt8 = UInt8
 module Buf = Buf
 module UInt16 = UInt16
+module Float32 = Float32
 module Asn1 = Asn1
 module Cbor = Cbor
 module Ascii = Ascii

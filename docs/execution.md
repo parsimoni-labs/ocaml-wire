@@ -393,7 +393,8 @@ integer is then narrowed with no test. Its accessor answers the codec's
 carrier, `Wire_runtime.UInt64.t`, `int64` or `float`, which is boxed where it
 is returned: such an accessor is not `[@zero_alloc]`, and allocates nothing
 where flambda2 inlines it into code that reads the word. A 32-bit float is
-held as its bits, an `int`. A `uint` of 1 to 7 bytes is an `int` too, read by
+held as its bits, an `int`, and made a `float` and back by
+`Wire_runtime.Float32`, as the codec does, so a signalling NaN keeps its bits. A `uint` of 1 to 7 bytes is an `int` too, read by
 the loads of 4, 2 and 1 bytes that make it, and typed
 `Wire_runtime.UInt63.t`, which is `Optint.Int63.t`. A `uint_var` whose size
 the record gives is a span, read by `Wire_runtime.UInt63.be` or `le`, the loop

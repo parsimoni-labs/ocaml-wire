@@ -393,6 +393,13 @@ module UInt16 = UInt16
     a value reads as the [int] it is, only building one names the range, and
     [UInt16.v 70000] is refused there rather than at the encoder. *)
 
+module Float32 = Float32
+(** The bits of a binary32 float, the carrier of {!float32} and {!float32be}
+    being an OCaml [float].
+
+    [Int32.bits_of_float] sets the quiet bit of a signalling NaN; the
+    conversions here keep the four bytes a decoded field was read from. *)
+
 module Buf = Buf
 (** Buffers named by a type.
 
@@ -676,9 +683,11 @@ val int64be : int64 typ
 (** Signed 64-bit big-endian integer. *)
 
 val float32 : float typ
-(** [float32] is an IEEE 754 binary32 little-endian, widened to OCaml [float].
-    The 3D projection emits [UINT32] (no native float in 3D); float predicates
-    compile to bit-pattern refinements over the unsigned width. *)
+(** [float32] is an IEEE 754 binary32 little-endian, widened to OCaml [float] by
+    {!Float32.of_bits}, so a signalling NaN stays signalling and encodes back to
+    its four bytes; {!Float32.to_bits} gives them. The 3D projection emits
+    [UINT32] (no native float in 3D); float predicates compile to bit-pattern
+    refinements over the unsigned width. *)
 
 val float32be : float typ
 (** [float32be] is an IEEE 754 binary32 big-endian. *)

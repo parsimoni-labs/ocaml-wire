@@ -267,15 +267,6 @@ let of_word ~base ~shift ~width w =
   if base_type base = bits_type width then v
   else Fmt.str "(%s as %s)" v (bits_type width)
 
-(* A 32-bit float as the codec decodes it, to a 64-bit float and back: a
-   signalling NaN is read quiet, so that every form of the codec answers one
-   value. *)
-let quiet32 x =
-  Fmt.str
-    "{ let x = %s; if x.is_nan() { f32::from_bits(x.to_bits() | 0x0040_0000) } \
-     else { x } }"
-    x
-
 (* A field's value, in its Rust type, from the array [b] that holds its bytes
    from [k]. *)
 let read_at b k (store : store) =
@@ -292,7 +283,6 @@ let read_at b k (store : store) =
   | Num { kind = Uint; bytes; endian } ->
       Fmt.str "u64::from_%s_bytes(%s)" (endian_suffix endian)
         (padded b k bytes endian)
-  | Num { kind = Float; bytes = 4; endian } -> quiet32 (load b k 4 endian "f32")
   | Num { bytes; endian; _ } -> load b k bytes endian (store_type store)
 
 (* A scalar's value as the [i64] the walks hold, from the array [b] that
@@ -614,7 +604,7 @@ let output_value (o : P.output) =
   else
     match o.num with
     | Some Float when o.wire_width = 32 ->
-        Fmt.kstr quiet32 "f32::from_bits(%s as u32)" o.id
+        Fmt.str "f32::from_bits(%s as u32)" o.id
     | Some Float -> Fmt.str "f64::from_bits(%s as u64)" o.id
     | _ -> Fmt.str "%s as %s" o.id (output_type o)
 

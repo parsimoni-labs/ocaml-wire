@@ -1453,7 +1453,7 @@ let compile_scalar_or_var : type a r.
             ~size_fn:(fun _runtime _input_end _buf _base -> fsize)
         with
         | Some p -> p
-        | None -> build_populate ~at:field_off_fn typ ctx.n_fields raw_reader
+        | None -> build_populate typ ctx.n_fields raw_reader
       in
       {
         raw_reader;

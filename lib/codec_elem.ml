@@ -508,8 +508,8 @@ let rec read_elem : type a. a typ -> runtime -> Input_end.t -> bytes -> int -> a
   | Int32 Big -> SInt32.be buf off
   | Int64 Little -> Bytes.get_int64_le buf off
   | Int64 Big -> Bytes.get_int64_be buf off
-  | Float32 Little -> Int32.float_of_bits (Bytes.get_int32_le buf off)
-  | Float32 Big -> Int32.float_of_bits (Bytes.get_int32_be buf off)
+  | Float32 Little -> Float32.of_bits (Bytes.get_int32_le buf off)
+  | Float32 Big -> Float32.of_bits (Bytes.get_int32_be buf off)
   | Float64 Little -> Int64.float_of_bits (Bytes.get_int64_le buf off)
   | Float64 Big -> Int64.float_of_bits (Bytes.get_int64_be buf off)
   | Uint_var { size = Int n; endian } -> Uint_var.read endian buf off n
@@ -630,8 +630,8 @@ let rec write_elem : type a. a typ -> runtime -> bytes -> int -> a -> unit =
   | Int32 Big -> Types.set_int32_be buf off v
   | Int64 Little -> Bytes.set_int64_le buf off v
   | Int64 Big -> Bytes.set_int64_be buf off v
-  | Float32 Little -> Bytes.set_int32_le buf off (Int32.bits_of_float v)
-  | Float32 Big -> Bytes.set_int32_be buf off (Int32.bits_of_float v)
+  | Float32 Little -> Bytes.set_int32_le buf off (Float32.to_bits v)
+  | Float32 Big -> Bytes.set_int32_be buf off (Float32.to_bits v)
   | Float64 Little -> Bytes.set_int64_le buf off (Int64.bits_of_float v)
   | Float64 Big -> Bytes.set_int64_be buf off (Int64.bits_of_float v)
   | Uint_var { size = Int n; endian } -> Uint_var.write endian buf off n v

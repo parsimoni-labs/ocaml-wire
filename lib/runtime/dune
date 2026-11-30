@@ -32,7 +32,8 @@
     sInt16
     uInt32
     sInt32
-    uInt64)))
+    uInt64
+    float32)))
  (foreign_stubs
   (language c)
   (names vec_stubs))

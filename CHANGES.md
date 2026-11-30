@@ -272,6 +272,13 @@
   the field's own bytes: it read those at the start of the record, so a float
   after another field was checked on the wrong bits (#625, @samoht)
 
+- A `float32` or `float32be` field holding a signalling NaN decodes to a
+  `float` that keeps its bits, and encodes back to the same four bytes:
+  `Int32.float_of_bits` set its quiet bit, so the value differed from the one
+  EverParse's visitor and every fold hand out. `Wire.Float32` (also
+  `Wire_runtime.Float32`) converts, and the code `Wire_ocaml` and `Wire_rust`
+  generate reads and writes the bits the same way (#625, @samoht)
+
 - `decode` and `validate` report a field after a variable-size one at its own
   offset, not at the record's (#560, @samoht)
 

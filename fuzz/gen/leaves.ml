@@ -142,14 +142,14 @@ let float64_bits_equal =
   float_equal (fun a b ->
       Int64.equal (Int64.bits_of_float a) (Int64.bits_of_float b))
 
-(* Float32 encodes through Int32 bits, which truncates a 64-bit float's
+(* Float32 encodes through its 32 bits, which truncates a 64-bit float's
    mantissa. Round-trip equality has to compare the value as it would
    look after that truncation. *)
 let float32_bits_equal =
   float_equal (fun a b ->
-      Int32.equal (Int32.bits_of_float a) (Int32.bits_of_float b))
+      Int32.equal (Wire.Float32.to_bits a) (Wire.Float32.to_bits b))
 
-let float32_truncate x = Int32.float_of_bits (Int32.bits_of_float x)
+let float32_truncate x = Wire.Float32.of_bits (Wire.Float32.to_bits x)
 let float32_value_gen = Alcobar.map Alcobar.[ Alcobar.float ] float32_truncate
 
 let float32 =

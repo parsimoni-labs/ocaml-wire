@@ -559,7 +559,7 @@ let test_numbers () =
   accessor "float64be" float64be "float"
     "(Int64.float_of_bits (Wire_runtime.Unchecked.i64be buf (v + 1)))";
   accessor "float32" float32 "float"
-    "(Int32.float_of_bits (Wire_runtime.Unchecked.i32le buf (v + 1)))";
+    "(Wire_runtime.Float32.of_bits (Wire_runtime.Unchecked.i32le buf (v + 1)))";
   accessor "uint 3" (uint 3) "Wire_runtime.UInt63.t"
     "(Wire_runtime.UInt63.of_int (((Wire_runtime.Unchecked.u16be buf (v + 1)) \
      lsl 8) lor (Wire_runtime.Unchecked.u8 buf (v + 3))))";

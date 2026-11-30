@@ -120,7 +120,7 @@ let rec wide_of : type a. a typ -> (Expr_compiler.wide * (a -> int64)) option =
           fun v ->
             Int64.logand (Int64.of_int32 (UInt32.to_int32 v)) 0xFFFF_FFFFL )
   | Float32 _ when Sys.int_size <= 32 ->
-      Some (Unsigned, fun v -> float32_bits (Int32.bits_of_float v))
+      Some (Unsigned, fun v -> float32_bits (Float32.to_bits v))
   | Int32 _ when Sys.int_size <= 32 ->
       Some (Signed, fun v -> Int64.of_int32 (SInt32.to_int32 v))
   | Uint_var _ when Sys.int_size < 63 -> Some (Unsigned, Optint.Int63.to_int64)
@@ -249,37 +249,22 @@ let populate_uint16 idx reader slots runtime input_end buf base =
 (* Floats store their IEEE 754 bit pattern, as an unsigned number, so
    [Ref name] in a constraint sees the value the 3D side sees; a float64 fills
    the int64 slot with it, which its predicates read. The bits are those of
-   the field's own bytes, [at] from the record, where the caller knows where
-   the field lies: the [float] the reader answers has lost the payload of a
-   32-bit signalling NaN. Elsewhere they are that float's. *)
+   the float [reader] answers at the field's offset, which {!Float32.of_bits}
+   reads with every bit of the wire's, a signalling NaN's too. *)
 
-let populate_float32 idx read ~at reader =
-  let bits =
-    match at with
-    | Some at ->
-        fun runtime input_end buf base ->
-          read buf (base + at runtime input_end buf base)
-    | None ->
-        fun runtime input_end buf base ->
-          Int32.bits_of_float (reader runtime input_end buf base)
+let populate_float32 idx reader =
+  let bits runtime input_end buf base =
+    Float32.to_bits (reader runtime input_end buf base)
   in
   if Sys.int_size > 32 then fun slots runtime input_end buf base ->
     set_int_slot slots idx
       (Int32.to_int (bits runtime input_end buf base) land UInt32.mask32)
   else populate_wide idx Unsigned float32_bits bits
 
-let populate_float64 idx read ~at reader =
-  populate_wide idx Unsigned Fun.id
-    (match at with
-    | Some at ->
-        fun runtime input_end buf base ->
-          read buf (base + at runtime input_end buf base)
-    | None ->
-        fun runtime input_end buf base ->
-          Int64.bits_of_float (reader runtime input_end buf base))
+let populate_float64 idx reader =
+  populate_wide idx Unsigned Int64.bits_of_float reader
 
 let rec build_populate : type a.
-    ?at:(runtime -> Input_end.t -> bytes -> int -> int) ->
     a typ ->
     int ->
     (runtime -> Input_end.t -> bytes -> int -> a) ->
@@ -289,7 +274,7 @@ let rec build_populate : type a.
     bytes ->
     int ->
     unit =
- fun ?at typ idx reader ->
+ fun typ idx reader ->
   match typ with
   | Uint8 -> populate_uint8 idx reader
   | Uint16 _ -> populate_uint16 idx reader
@@ -301,11 +286,9 @@ let rec build_populate : type a.
   | Uint32 _ -> populate_uint32 idx reader
   | Uint64 _ -> populate_wide idx Unsigned UInt64.to_int64 reader
   | Int64 _ -> populate_wide idx Signed Fun.id reader
-  | Float32 Little -> populate_float32 idx Bytes.get_int32_le ~at reader
-  | Float32 Big -> populate_float32 idx Bytes.get_int32_be ~at reader
-  | Float64 Little -> populate_float64 idx Bytes.get_int64_le ~at reader
-  | Float64 Big -> populate_float64 idx Bytes.get_int64_be ~at reader
-  | Where { inner; _ } -> build_populate ?at inner idx reader
+  | Float32 _ -> populate_float32 idx reader
+  | Float64 _ -> populate_float64 idx reader
+  | Where { inner; _ } -> build_populate inner idx reader
   | Enum { base; cases; closed; _ } ->
       let check =
         enum_check ~base ~to_int:(Types.int_of_exn base) cases closed

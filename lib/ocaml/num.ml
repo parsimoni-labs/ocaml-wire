@@ -185,7 +185,7 @@ let kind_type (kind : L.num) =
 let typed_num (kind : L.num) ~bytes x =
   match (kind, bytes) with
   | Uint, _ -> Fmt.str "(%s.UInt63.of_int %s)" rt x
-  | Float, 4 -> Fmt.str "(Int32.float_of_bits (Int32.of_int %s))" x
+  | Float, 4 -> Fmt.str "(%s.Float32.of_bits (Int32.of_int %s))" rt x
   | Float, _ -> Fmt.str "(Int64.float_of_bits %s)" x
   | Uint64, _ -> Fmt.str "(%s.UInt64.of_int64 %s)" rt x
   | Sint64, _ -> x
@@ -198,8 +198,8 @@ let plain_num ~unboxed (kind : L.num) ~bytes x =
   match (kind, bytes) with
   | Uint, _ -> Fmt.str "(%s.UInt63.to_int %s)" rt x
   | Float, 4 when unboxed ->
-      Fmt.str "(Int32_u.of_int32 (Int32.bits_of_float %s))" x
-  | Float, 4 -> Fmt.str "(Int32.bits_of_float %s)" x
+      Fmt.str "(Int32_u.of_int32 (%s.Float32.to_bits %s))" rt x
+  | Float, 4 -> Fmt.str "(%s.Float32.to_bits %s)" rt x
   | Float, _ -> Fmt.kstr word "(Int64.bits_of_float %s)" x
   | Uint64, _ -> Fmt.kstr word "(%s.UInt64.to_int64 %s)" rt x
   | Sint64, _ -> word x

@@ -8,6 +8,7 @@ module UInt64 = UInt64
 module SInt8 = SInt8
 module SInt16 = SInt16
 module SInt32 = SInt32
+module Float32 = Float32
 module Vec = Vec
 module Unchecked = Unchecked
 module Errors = Errors
