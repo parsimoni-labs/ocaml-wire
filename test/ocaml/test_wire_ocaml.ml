@@ -644,6 +644,20 @@ let test_quotients () =
     (src (field (fun x -> Expr.(x = sizeof_this + sizeof uint16be))))
     "((f2_x : int) = (2 + 2))"
 
+(* The walk of a record no check rejects never calls [invalid], so the loop
+   of its fold over slots, which rejects no frame either, does not name it:
+   an unused variable would not compile under the warnings of dune's dev
+   profile. *)
+let test_fold_rejects_nothing () =
+  let c =
+    Codec.v "Nothing" Fun.id
+      Codec.[ Field.v "x" (byte_array ~size:(int 0)) $ Fun.id ]
+  in
+  let src = Wire_ocaml.(to_ml (v ~target:`OCaml ~folds:[ fold_paths [] ] c)) in
+  let needle = "fold_step_frames buf off len ~stride ~init ~f ~invalid:_ =" in
+  if not (contains src needle) then
+    Alcotest.failf "%S is not in the module" needle
+
 (* Field names that spell one OCaml name twice, once lower-cased, escaped or
    suffixed, are refused naming both fields, as is a name the generated module
    uses for itself: a later definition would silently shadow the first. *)
@@ -1940,6 +1954,8 @@ let suite =
       Alcotest.test_case "refused shapes" `Quick test_refused_shapes;
       Alcotest.test_case "numbers" `Quick test_numbers;
       Alcotest.test_case "quotients and sizeof" `Quick test_quotients;
+      Alcotest.test_case "a fold that rejects no record" `Quick
+        test_fold_rejects_nothing;
       Alcotest.test_case "unsupported codecs are refused" `Quick test_refused;
       Alcotest.test_case "clashing names are refused" `Quick test_clash;
       Alcotest.test_case "no literal needs more than 31 bits" `Quick

@@ -275,6 +275,11 @@
 - `Wire.Ascii.of_codec` draws a `bit` or `variants` bitfield as wide as its
   bits, where it drew the bytes of its base word (#615, @samoht)
 
+- The module `Wire_ocaml` generates with a fold of a record that no check
+  rejects, such as an empty one, compiles under dune's dev profile: its fold
+  over slots named an `invalid` it never calls, an unused variable (#629,
+  @samoht)
+
 - `Codec.size` holds a repeat to the budget its length field declares and
   refuses the record `encode` refuses, where it answered the elements' extent;
   a size it cannot resolve names the parameter or field it reads, where it

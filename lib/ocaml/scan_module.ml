@@ -510,11 +510,13 @@ let pp_frames_apart s name =
 (* The start of the frame loop [name]: its parameters, the check of its
    bounds and stride, and its accumulator, cursor and last offset. With
    [len] not negative, [len > Bytes.length buf - off] rejects an [off] past
-   the buffer. *)
-let pp_frames_head s ~name =
+   the buffer. A loop whose walk rejects no frame, as that of an empty
+   record, does not read [invalid]. *)
+let pp_frames_head ?(rejects = true) s ~name =
   let ppf = s.ppf and native = s.m.num = Unboxed in
   Fmt.pf ppf "let[@inline always] %s %s off len ~stride ~init%s =@\n" name
-    s.m.src.buf (consumer s);
+    s.m.src.buf
+    (if rejects || Option.is_none s.args then consumer s else " ~f ~invalid:_");
   Fmt.pf ppf
     "if stride <= 0 || off < 0 || len < 0 || len > Bytes.length buf - off then@\n\
      invalid_arg \"%s: invalid frame bounds or stride\";@\n"
@@ -562,8 +564,12 @@ let pp_frames s ~visitor =
   in
   s.m.decide (frame_loop s ~name ~need ~apart);
   with_cuts s name (fun s cuts ->
+      (* The loops are written aside, so that the head knows whether they
+         read [invalid]. *)
+      let loops = Buffer.create 4096 in
+      let head = s in
+      let s = { s with ppf = Format.formatter_of_buffer loops } in
       let ppf = s.ppf in
-      pp_frames_head s ~name;
       let loop ~unrolled known =
         let ahead =
           if unrolled && Option.is_some cuts then
@@ -584,7 +590,11 @@ let pp_frames s ~visitor =
         Fmt.pf ppf ")"
       end
       else loop ~unrolled:true 0;
-      Fmt.pf ppf ";@\n%sacc@\n@\n" read)
+      Fmt.pf ppf ";@\n%sacc@\n@\n" read;
+      Format.pp_print_flush ppf ();
+      let loops = Buffer.contents loops in
+      pp_frames_head ~rejects:(mentions "invalid" loops) head ~name;
+      Fmt.pf head.ppf "%s" loops)
 
 (* The length of [buf] as the [_within] walk of a visitor's fold takes it:
    an [int64_u] where values are. *)
