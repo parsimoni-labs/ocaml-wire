@@ -1,6 +1,9 @@
 open Wire.Private
 module T = Types
 
+(* [View.check], its view dropped: the answer a generated [validate] gives. *)
+let view_check c buf ~off = Result.map ignore (Wire.View.check c buf ~off)
+
 type t = {
   decode : bytes -> int -> (string, Wire.Error.t) result;
   validate : bytes -> int -> (unit, Wire.Error.t) result;
@@ -259,25 +262,28 @@ type case = {
   refs : (string * (bytes -> int -> string)) list;
 }
 
-(* [validate] then the accessors, and [check] at [off], against
-   [Codec.validate] and each field's reader there. *)
+(* [validate] then the accessors, and [check] at [off], against [View.check]
+   and each field's reader there. *)
 let views_at case c ~what m buf off =
   let expected =
     outcome (fun () ->
-        ok (Wire.Codec.validate c buf ~off);
+        ok (view_check c buf ~off);
         String.concat ","
           (List.map (fun name -> List.assoc name case.refs buf off) m.reads))
   in
-  same case.label
-    (what "validate then each view read")
-    expected
-    (outcome (fun () -> String.concat "," (ok (m.view buf off))));
+  (* The generated [validate] raises at a negative offset, where its [check]
+     and [View.check] answer an error. *)
+  if off >= 0 then
+    same case.label
+      (what "validate then each view read")
+      expected
+      (outcome (fun () -> String.concat "," (ok (m.view buf off))));
   let checked =
     outcome (fun () ->
         match m.checked buf off with
         | true, reads -> String.concat "," reads
         | false, _ ->
-            ok (Wire.Codec.validate c buf ~off);
+            ok (view_check c buf ~off);
             "")
   in
   same case.label (what "check then each read") expected checked
@@ -291,17 +297,18 @@ let reads_at case (Fuzz_gen.Pack g) buf off =
   in
   let validated =
     outcome (fun () ->
-        ok (Wire.Codec.validate c buf ~off);
+        ok (view_check c buf ~off);
         "")
   in
   let m = case.m in
   let what w = Fmt.str "%s at offset %d" w off in
   same case.label (what "decode") decoded
     (outcome (fun () -> ok (m.decode buf off)));
-  same case.label (what "validate") validated
-    (outcome (fun () ->
-         ok (m.validate buf off);
-         ""));
+  if off >= 0 then
+    same case.label (what "validate") validated
+      (outcome (fun () ->
+           ok (m.validate buf off);
+           ""));
   views_at case c ~what m buf off
 
 (* The record [buf] holds at [off], when it decodes, encoded into buffers
@@ -335,13 +342,13 @@ let encodes_at case (Fuzz_gen.Pack g) buf off =
           (size, -1);
         ]
 
-(* [check] at offset 0 and each accessor, against [Codec.validate] and each
-   field's reader there. *)
+(* [check] at offset 0 and each accessor, against [View.check] and each field's
+   reader there. *)
 let valid case (Fuzz_gen.Pack g) buf =
   let c = Fuzz_gen.codec g in
   let expected =
     outcome (fun () ->
-        ok (Wire.Codec.validate c buf ~off:0);
+        ok (view_check c buf ~off:0);
         String.concat ","
           (List.map (fun name -> List.assoc name case.refs buf 0) case.m.reads))
   in
@@ -576,8 +583,7 @@ let check_decoded ~name codec frame got =
    with the codec's. *)
 let check_values ~name codec v frame =
   check_decoded ~name codec frame (v.decode frame 0);
-  let want = Wire.Codec.validate codec frame ~off:0
-  and got = v.validate frame 0 in
+  let want = view_check codec frame ~off:0 and got = v.validate frame 0 in
   if not (same_result (fun () () -> true) want got) then
     Alcobar.failf "%s: on %S the codec validates %a, the module %a" name
       (Bytes.to_string frame) (pp_result Fmt.nop) want (pp_result Fmt.nop) got
@@ -595,7 +601,7 @@ let values_scan ~name ~codec ~fields ~full v =
     scan_index = None;
   }
 
-(* The views, checked on each frame against [Codec.View.check] on the frame's
+(* The views, checked on each frame against [View.check] on the frame's
    bytes alone and against the outputs of the module's fold, each of which the
    views hand out too. *)
 let view_scan (type r) ~name ~(codec : r Wire.Codec.t) ~fields ~full view =
@@ -604,14 +610,10 @@ let view_scan (type r) ~name ~(codec : r Wire.Codec.t) ~fields ~full view =
     let accepted =
       match scan_frame buf off len with
       | None -> false
-      | Some frame -> (
-          match Wire_runtime.Buf.v frame with
-          | Wire_runtime.Buf.Any b ->
-              Wire.Codec.View.is_ok (Wire.Codec.View.check codec b ~off:0))
+      | Some frame -> Result.is_ok (Wire.View.check codec frame ~off:0)
     in
     if accepted <> Option.is_some got then
-      Alcobar.failf "%s: Codec.View.check %s the frame, the generated check %s"
-        name
+      Alcobar.failf "%s: View.check %s the frame, the generated check %s" name
         (if accepted then "accepts" else "rejects")
         (if accepted then "rejects" else "accepts");
     let want = full buf off len in
@@ -801,17 +803,16 @@ let index_frames n =
   ]
 
 (* The codec's answer on a frame through its general path, and through
-   [validate], which must agree with [decode]. *)
+   [View.check], which must agree with [decode]. *)
 let codec_agrees (Reference r) ~general bounded value =
   let slow = Option.bind bounded general in
   scan_same r.label "the general decoder" show_snapshot value slow;
   let validated =
     Option.fold ~none:false
-      ~some:(fun b -> Result.is_ok (Wire.Codec.validate r.codec b ~off:0))
+      ~some:(fun b -> Result.is_ok (view_check r.codec b ~off:0))
       bounded
   in
-  scan_same r.label "Codec.validate" string_of_bool (Option.is_some value)
-    validated
+  scan_same r.label "View.check" string_of_bool (Option.is_some value) validated
 
 let check_scan ?oracle ?strides ?(expand = true) (Reference r as ref_) backends
     =

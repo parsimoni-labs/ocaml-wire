@@ -219,12 +219,15 @@ let test_codec_embed_tail () =
     [
       answer (fun () -> show (ok (Codec.decode framed_tail b ~off:0)));
       answer (fun () ->
-          ok (Codec.validate framed_tail b ~off:0) |> fun () -> "");
+          ok (Result.map ignore (View.check framed_tail b ~off:0)) |> fun () ->
+          "");
       answer (fun () ->
           match ok (Codec.decode gated_tail b ~off:0) with
           | _, Some t -> show t
           | _, None -> "none");
-      answer (fun () -> ok (Codec.validate gated_tail b ~off:0) |> fun () -> "");
+      answer (fun () ->
+          ok (Result.map ignore (View.check gated_tail b ~off:0)) |> fun () ->
+          "");
     ]
   in
   let check n want =
@@ -255,8 +258,8 @@ let test_sub_codec_field_out_of_scope () =
   let x8 = Field.v "x8" uint8 in
   let sub = Codec.v "SubX8" Fun.id Codec.[ x8 $ Fun.id ] in
   let mid = Codec.v "MidX8" Fun.id Codec.[ Field.v "s" (codec sub) $ Fun.id ] in
-  let with_sub ?where sub last =
-    Codec.v "Outer" ?where
+  let with_sub sub last =
+    Codec.v "Outer"
       (fun h y -> (h, y))
       Codec.[ Field.v "h" (codec sub) $ fst; last $ snd ]
   in
@@ -269,14 +272,15 @@ let test_sub_codec_field_out_of_scope () =
   in
   refused "constraint" (fun () ->
       with_sub sub
-        (Field.v "y" uint8 ~self_constraint:(fun y -> Expr.(Field.ref x8 = y))));
+        (Field.v "y" uint8 ~where:(fun y -> Expr.(Field.ref x8 = Field.ref y))));
   refused "size" (fun () ->
       with_sub sub (Field.v "y" (byte_array ~size:(Field.ref x8))));
   refused "present" (fun () ->
       with_sub sub
         (Field.optional "y" ~present:Expr.(Field.ref x8 = int 1) uint8));
   refused "where" (fun () ->
-      with_sub sub ~where:Expr.(Field.ref x8 = int 5) (Field.v "y" uint8));
+      with_sub sub
+        (Field.v "y" uint8 ~where:(fun _ -> Expr.(Field.ref x8 = int 5))));
   refused "two levels" (fun () ->
       with_sub mid (Field.v "y" (byte_array ~size:(Field.ref x8))));
   let len = Field.v "len" (bits ~width:4 U8) in

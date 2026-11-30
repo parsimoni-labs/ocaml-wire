@@ -175,8 +175,9 @@ val map : decode:('w -> 'a) -> encode:('a -> 'w) -> 'w t -> 'a t
 
 val codec : 'a t -> 'a Codec.t
 (** [codec t] is the codec of the deterministic CBOR encoding of [t]. A view of
-    it reads each member through {!Codec.View.field}, and sets none in place: a
-    CBOR head moves every later offset. *)
+    it reads each member with [Wire.View.get], and sets none in place:
+    [Wire.View.set] raises [Invalid_argument], since a CBOR head moves every
+    later offset. *)
 
 (** {1:projection Projection to evercddl} *)
 

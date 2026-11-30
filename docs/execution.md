@@ -46,18 +46,19 @@ a prefix of them.
    before every field that reads one. In any other order the read keeps the
    caller's values and each sub-codec checks itself where it is read.
 
-`validate` runs the frame and the checks. `encode` writes the fields and,
-when the codec has constraints, runs the checks on what it wrote. On a
-target whose `int` holds 63 bits, a record of at most 7 bytes whose fields
-are all big-endian integers and bitfields is put together in one `int`, a
-getter call and a few operations a field with no dispatch, and stored once;
-a bitfield value too wide for its field is reported by the general encoder
-before any byte is written.
+`View.check` runs the frame and the checks and answers the error `decode`
+answers for the same bytes, or the view of the record: its buffer, codec,
+offset and parameters. `encode` writes the fields and, when the codec has
+constraints, runs the checks on what it wrote. On a target whose `int` holds
+63 bits, a record of at most 7 bytes whose fields are all big-endian
+integers and bitfields is put together in one `int`, a getter call and a few
+operations a field with no dispatch, and stored once; a bitfield value too
+wide for its field is reported by the general encoder before any byte is
+written.
 
-`View.check` runs the frame and the checks, as `validate` does, and keeps
-the record's offset instead of its error. `View.field` resolves a field once,
-as data: where its bytes lie in the record and how to read them
-(`Codec_view.read`). A read of a view tests that the field's bytes lie in the
+`View.get` finds a field in the view's codec by the definition it binds:
+where its bytes lie in the record and how to read them. A read of a view
+tests that the field's bytes lie in the
 buffer and answers the field's zero where they do not, so it never leaves the
 buffer. On a target whose `int` holds 63 bits, an unsigned big-endian
 integer or bitfield in a frame of at least 4 bytes is read inline, one test,
@@ -67,14 +68,13 @@ buffer; for a record whose 8 bytes run past the buffer, near its end, the
 field is read from a 4-byte word by one call. Any other field is one call.
 
 A field and a view are indexed by their record type, not by their codec, so
-a field resolved in one codec is accepted with a view of another codec of
-the same record type. The bound test of each read keeps that misuse in the
-buffer, where it answers a wrong value, as `View.field` documents. Catching
-it would take either the codec's id packed into the view beside its offset
-and one compare per read, which narrows the buffers a view can address where
-ints have 31 bits (js_of_ocaml, wasm_of_ocaml), or a type-level brand per
-codec, `('c, 'r) Codec.t`, which makes every codec be named before its views
-are used. The case arises in tests only: read from the 279 `.cmt` files of
+a field bound in one codec is accepted with a view of another codec of the
+same record type. The view finds the field in its own codec by the
+definition it binds, so the field reads its place in this codec, and a field
+the codec does not hold raises `Invalid_argument`. A type-level brand per
+codec, `('c, 'r) Codec.t`, would refuse the misuse when the program is
+compiled, and makes every codec be named before its views are used. The case
+arises in tests only: read from the 279 `.cmt` files of
 `dune build` at `ed6be0fc`, 488 of the 821 applications of `Codec.v` fall in
 65 groups of two or more codecs of one record type, all in test/ and fuzz/
 or sharing a tuple type with a test (scripts/fstar-gen/proved.ml,
@@ -130,8 +130,7 @@ codec is built, so no input can break it.
   created only for a field whose offset and width are constants of the
   schema, with `0 <= offset` and `offset + width <= min_size` at the point
   the field is added (`Codec_repr.field_read`), and a view is made only of
-  a record whose frame lies in the buffer (`Codec.View.check`,
-  `Codec.View.sub`).
+  a record whose frame lies in the buffer (`View.check`, `View.sub`).
 - **The frame only grows.** `min_size` never decreases as fields are added,
   and never exceeds `Sys.max_string_length`, so the frame check cannot
   overflow (`Codec_seal.add_min_size`). A codec whose fields, sub-codecs
@@ -148,14 +147,15 @@ codec is built, so no input can break it.
   rejects it. A span is tested as `first > len - size`, which cannot
   overflow.
 - **Input never raises `Invalid_argument`.** Bad bytes give a parse error;
-  `Invalid_argument` is for misuse of the API (a negative offset, a missing
-  `env`). A check takes its record's offset from the caller and refuses a
-  negative offset and a record the buffer cuts (`Codec.View.check`, the
-  generated `check`); `validate` and `decode` answer a buffer that cuts the
-  record with the end of input of the first field cut, and raise only on a
-  negative offset.
+  `Invalid_argument` is for misuse of the API (a negative offset to
+  `decode`, a missing `env`, a field the codec does not hold). A check takes its record's offset from the caller and
+  refuses a negative offset and a record the buffer cuts (`View.check`, the
+  generated `check`); `View.check` and `decode` answer a buffer that cuts the
+  record with the end of input of the first field cut. `View.check` answers
+  a negative offset with the end of input at that offset, and `decode` raises
+  on it.
 - **Bytes rewritten after a check are input.** A read of a checked record
-  (a view's accessor, `Codec.View.read`) reads its bytes again with no check
+  (a view's accessor, `View.get`) reads its bytes again with no check
   of their own, and never raises on them but for a field under a map whose
   decoder refuses the value they now hold, such as a lookup index past its
   table: no value is made up for it, since a map's type has no absent value,
@@ -163,9 +163,9 @@ codec is built, so no input can break it.
   A field those bytes move out of the buffer, placed again after a span,
   reads as absent, as an optional field they turn off does: 0 for an
   integer, `false` for a presence, an empty slice or string for bytes. The
-  accessor keeps its type, in the generated views and through `Codec.View`
+  accessor keeps its type, in the generated views and through `View`
   alike, so a generated view still reads it with no allocation.
-  `Codec.View.sub`, and the accessor of a field that holds a record, refuse a
+  `View.sub`, and the accessor of a field that holds a record, refuse a
   sub-record those bytes move.
 - **Field order.** Reads and checks run in declaration order, so the error
   names the first bad field. The walk `decode` runs on a record without
@@ -173,7 +173,7 @@ codec is built, so no input can break it.
   then the fields in order, then the `where` clause, and leaves a failed
   constraint of a fixed-offset field to the record's check pass, which names
   the first one.
-- **One answer.** `decode` fails exactly when `validate` does, and both agree
+- **One answer.** `decode` fails exactly when `View.check` does, and both agree
   with the EverParse C validator; the differential fuzzer checks this.
 
 The `paranoid` build profile swaps the unchecked reads for checked ones, so
@@ -202,7 +202,7 @@ bounds-checked load at its constant offset, through the map's decoder.
 rule per module.
 
 A fold takes its consumer as an argument, `~f`, and hands it the fields of
-its `Wire_ocaml.fold`, the list `Codec.View.fold` takes, each labelled by its
+its `Wire_ocaml.fold`, the list `View.fold` takes, each labelled by its
 path and in its accessor's type, an option where the field may be absent. A
 module declares as many folds as it names, `fold` by default and the others
 by `Wire_ocaml.fold ~name`. Its walks, `fold_step` for one record,
@@ -250,8 +250,8 @@ fold's fields are a list, a value, which cannot carry labels; the Rust
 closure takes them positionally, as Rust has no labels.
 
 The interpreted form has the same concepts under the same names, so code
-written against a generated module's views runs on `Codec.View` once a
-module gives `Codec.View` those names, as [doc/api.mld](../doc/api.mld)
+written against a generated module's views runs on `View` once a
+module gives `View` those names, as [doc/api.mld](../doc/api.mld)
 shows; `bench/rust/swap.ml` does so for the headers of the flow benchmark
 (`make bench-flow-swap`).
 
@@ -286,7 +286,7 @@ of the index or of the frame.
 
 The module also has the views of its codec. `check buf ~off` answers `Ok`
 of a view, the record's buffer and offset, for a record it accepts, and the
-codec's error otherwise, as `Codec.View.check` does. Its walk, `check'`, is
+codec's error otherwise, as `View.check` does. Its walk, `check'`, is
 the walk of the fold with no output: it answers `off` for a record it
 accepts and a negative `int` otherwise, so the check accepts exactly what
 the fold accepts. A codec of variable size checks a record in a window,
@@ -300,7 +300,7 @@ inside the module, with the buffer's length an argument, as `fold`,
 module.
 
 The view holds its buffer, so a program checks a record and reads its
-fields with one value, as with `Codec.View`, where the view of the walk is
+fields with one value, as with `View`, where the view of the walk is
 an `int` that every accessor takes with its buffer. The answer is a global
 `result` on both targets, so a program prints, returns or keeps the error on
 OxCaml as on OCaml. The error is found by `refused`, out of line, from the
@@ -357,7 +357,7 @@ the check that gave the view made. Bytes written after the check are input
 the accessors read again, and no accessor raises on them: a sub-record they
 move is refused, an optional field they turn off is absent (0), and a field
 they move out of the buffer reads as absent too (0, `false`, an empty slice
-or string). No read leaves the buffer, and `Codec.View.read` answers the
+or string). No read leaves the buffer, and `View.get` answers the
 same.
 The conditions read their bitfields through the bitfield's word, so that
 tests of bits of one word are one masked test, as in the check; fields that
@@ -380,7 +380,7 @@ slice of the buffer or a copy. An integer or a bitfield in the leading prefix
 that no constraint, enum, size, presence or where clause reads also has
 `set_<field>`, one store, or a load and a store of a bitfield's word: no
 check reads the field, so the record still passes its check, which is the
-one-store case of `Codec.View.set`. Any other field is written by `encode`.
+one-store case of `View.set`. Any other field is written by `encode`.
 
 A field of 64 bits, an integer or a float, is held as the word its load
 gives, an `int64` (`int64_u` on OxCaml), in every walk: the check's too, which

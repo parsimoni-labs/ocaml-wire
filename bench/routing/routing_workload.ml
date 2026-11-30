@@ -1,9 +1,8 @@
 (* APID demux: the packet stream and the routing loop, each header checked by
-   Wire's [Codec.View.check] and its fields read from the view with
-   [Codec.View.read]. *)
+   Wire's [View.check] and its fields read from the view with [View.get]. *)
 
 module C = Wire.Codec
-module V = C.View
+module V = Wire.View
 
 let cf_sp_apid = Space.bf_sp_apid
 let cf_sp_data_len = Space.bf_sp_data_len
@@ -81,25 +80,19 @@ let hdr = Wire.Codec.min_size Space.packet_codec
 
 (* A header is checked once, then its APID and data length read from its
    view. *)
-let p_apid = V.field Space.packet_codec cf_sp_apid
-let p_dlen = V.field Space.packet_codec cf_sp_data_len
-
 type state = { off : int ref; handler_counts : int array }
 
 let step ~buf ~total_bytes state () =
   if !(state.off) + hdr > total_bytes then state.off := 0;
   let o = !(state.off) in
-  let (Wire.Buf.Any b) = Wire.Buf.v buf in
-  let k = V.check Space.packet_codec b ~off:o in
-  if V.is_ok k then begin
-    let v = V.get k in
-    let apid = V.read b v p_apid in
-    let dlen = V.read b v p_dlen in
-    let route = route_of_apid apid in
-    state.handler_counts.(route) <- state.handler_counts.(route) + 1;
-    state.off := o + hdr + Wire.UInt16.to_int dlen + 1
-  end
-  else state.off := 0
+  match V.check Space.packet_codec buf ~off:o with
+  | Ok v ->
+      let apid = V.get v cf_sp_apid in
+      let dlen = V.get v cf_sp_data_len in
+      let route = route_of_apid apid in
+      state.handler_counts.(route) <- state.handler_counts.(route) + 1;
+      state.off := o + hdr + Wire.UInt16.to_int dlen + 1
+  | Error _ -> state.off := 0
 
 let state () = { off = ref 0; handler_counts = Array.make n_routes 0 }
 
@@ -133,17 +126,14 @@ let restamp ~buf ~total_bytes ~out n =
   for _ = 1 to n do
     if !off + hdr > total_bytes then off := 0;
     let o = !off in
-    let (Wire.Buf.Any b) = Wire.Buf.v buf in
-    let k = V.check Space.packet_codec b ~off:o in
-    if V.is_ok k then begin
-      let v = V.get k in
-      let apid = V.read b v p_apid in
-      let dlen = V.read b v p_dlen in
-      let route = route_of_apid apid in
-      let seq = seqs.(route) in
-      seqs.(route) <- (seq + 1) land 0x3FFF;
-      stamp out o ~apid ~seq ~dlen;
-      off := o + hdr + Wire.UInt16.to_int dlen + 1
-    end
-    else off := 0
+    match V.check Space.packet_codec buf ~off:o with
+    | Ok v ->
+        let apid = V.get v cf_sp_apid in
+        let dlen = V.get v cf_sp_data_len in
+        let route = route_of_apid apid in
+        let seq = seqs.(route) in
+        seqs.(route) <- (seq + 1) land 0x3FFF;
+        stamp out o ~apid ~seq ~dlen;
+        off := o + hdr + Wire.UInt16.to_int dlen + 1
+    | Error _ -> off := 0
   done

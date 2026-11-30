@@ -68,13 +68,13 @@ let test_3d_bitorder_constraint_collapse () =
   let f_b_placeholder = Field.v "b" (bits ~width:4 U8) in
   let f_a =
     Field.v "a"
-      ~constraint_:Expr.(Field.ref f_a_placeholder <= int 5)
+      ~where:(fun _ -> Expr.(Field.ref f_a_placeholder <= int 5))
       (bits ~width:4 U8)
   in
   let f_b =
     Field.v "b"
-      ~constraint_:
-        Expr.(Field.ref f_a_placeholder + Field.ref f_b_placeholder <= int 10)
+      ~where:(fun _ ->
+        Expr.(Field.ref f_a_placeholder + Field.ref f_b_placeholder <= int 10))
       (bits ~width:4 U8)
   in
   let codec =
@@ -132,11 +132,11 @@ let msb_group (name, base, bits_word) =
       Codec.
         [
           Field.v "a"
-            ~self_constraint:(fun r -> Expr.(r <= int 5))
+            ~where:(fun r -> Expr.(Field.ref r <= int 5))
             (bits ~width:3 base)
           $ fst;
           Field.v "b"
-            ~self_constraint:(fun r -> Expr.(r <= int 20))
+            ~where:(fun r -> Expr.(Field.ref r <= int 20))
             (bits ~width:5 base)
           $ snd;
         ] )

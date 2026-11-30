@@ -48,17 +48,17 @@ let ep_direct_safety label kind adversarial =
             (Fmt.str "%s %s" label name)
             ("direct " ^ kind) (Lazy.force a) g bs))
 
-let ep_validate label =
+let ep_check label =
   Alcobar.dynamic_bind registry_pick (fun (Pack g) ->
       Alcobar.map
         Alcobar.[ g.positive ]
         (fun (_value, bs) () ->
           let env = positive_env g in
-          match Wire.Codec.validate ?env g.codec bs ~off:0 with
-          | Ok () -> ()
-          | Error _ -> Alcobar.failf "%s validate rejected a positive" label
+          match Wire.View.check ?env g.codec bs ~off:0 with
+          | Ok _ -> ()
+          | Error _ -> Alcobar.failf "%s View.check rejected a positive" label
           | exception Invalid_argument _ ->
-              Alcobar.failf "%s validate crashed on a positive" label))
+              Alcobar.failf "%s View.check crashed on a positive" label))
 
 let entry_point_cases label =
   [
@@ -72,7 +72,7 @@ let entry_point_cases label =
       (label ^ " direct adversarial")
       Alcobar.[ ep_direct_safety label "adversarial" true ]
       (fun run -> run ());
-    Alcobar.test_case (label ^ " validate")
-      Alcobar.[ ep_validate label ]
+    Alcobar.test_case (label ^ " check")
+      Alcobar.[ ep_check label ]
       (fun run -> run ());
   ]

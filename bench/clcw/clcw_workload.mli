@@ -1,7 +1,7 @@
 (** CLCW polling: a COP-1 receiver counting the anomalies in a stream of CLCW
-    words, each word checked by Wire's {!Wire.Codec.View.check} and its fields
-    read with {!Wire.Codec.View.read}. The OCaml rows of [bench/clcw] and
-    [bench/apps] run it. *)
+    words, each word checked by Wire's {!Wire.View.check} and its fields read
+    with {!Wire.View.get}. The OCaml rows of [bench/clcw] and [bench/apps] run
+    it. *)
 
 val word_size : int
 (** [word_size] is the size of a CLCW word, 4 bytes. *)

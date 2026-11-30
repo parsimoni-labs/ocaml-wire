@@ -62,18 +62,19 @@ let checked_proto =
 
 let checked =
   let ihl = Field.v "IHL" (bits ~width:4 U8) in
-  let len = Field.v "Length" uint16be in
-  Codec.v "Checked"
-    ~where:Expr.(Field.ref len >= Field.ref ihl lsl int 2)
-    checked_make
+  let len =
+    Field.v "Length" uint16be ~where:(fun len ->
+        Expr.(Field.ref len >= Field.ref ihl lsl int 2))
+  in
+  Codec.v "Checked" checked_make
     Codec.
       [
-        ( Field.v "Version" (bits ~width:4 U8) ~self_constraint:(fun self ->
-              Expr.(self = int 4))
+        ( Field.v "Version" (bits ~width:4 U8) ~where:(fun self ->
+              Expr.(Field.ref self = int 4))
         $ fun (x, _, _, _, _) -> x );
         (ihl $ fun (_, x, _, _, _) -> x);
         (len $ fun (_, _, x, _, _) -> x);
-        ( Field.v "TTL" uint8 ~self_constraint:(fun self -> Expr.(self > int 0))
+        ( Field.v "TTL" uint8 ~where:(fun self -> Expr.(Field.ref self > int 0))
         $ fun (_, _, _, x, _) -> x );
         checked_proto;
       ]
@@ -81,15 +82,16 @@ let checked =
 type where_bits = int * int * UInt16.t
 
 let where_bits =
-  let a = Field.v "A" (bits ~width:4 U8) in
+  let a =
+    Field.v "A" (bits ~width:4 U8) ~where:(fun a -> Expr.(Field.ref a <= int 3))
+  in
   Codec.v "WhereBits"
-    ~where:Expr.(Field.ref a <= int 3)
     (fun a b c -> (a, b, c))
     Codec.
       [
         (a $ fun (x, _, _) -> x);
-        ( Field.v "B" (bits ~width:4 U8) ~self_constraint:(fun self ->
-              Expr.(self <= int 3))
+        ( Field.v "B" (bits ~width:4 U8) ~where:(fun self ->
+              Expr.(Field.ref self <= int 3))
         $ fun (_, x, _) -> x );
         (Field.v "C" uint16be $ fun (_, _, x) -> x);
       ]
@@ -102,8 +104,8 @@ let cut_sub =
     Codec.
       [
         (Field.v "A" uint16be $ fun (x, _, _) -> x);
-        ( Field.v "B" uint16be ~self_constraint:(fun self ->
-              Expr.(self >= int 8))
+        ( Field.v "B" uint16be ~where:(fun self ->
+              Expr.(Field.ref self >= int 8))
         $ fun (_, x, _) -> x );
         (Field.v "C" uint16be $ fun (_, _, x) -> x);
       ]
@@ -266,10 +268,10 @@ let signed =
   Codec.v "Signed" signed_make
     Codec.
       [
-        Field.v "S" int8 ~self_constraint:(fun self -> Expr.(self >= int (-5)))
+        Field.v "S" int8 ~where:(fun self -> Expr.(Field.ref self >= int (-5)))
         $ fst;
-        Field.v "T" int16be ~self_constraint:(fun self ->
-            Expr.(self <> int (-1)))
+        Field.v "T" int16be ~where:(fun self ->
+            Expr.(Field.ref self <> int (-1)))
         $ snd;
       ]
 
@@ -313,28 +315,24 @@ type refined = int * int * UInt8.t * UInt8.t
 let refined_make hi lo kind code = (hi, lo, kind, code)
 
 (* Checks that can fail together, so the error says which the codec runs
-   first: a refinement over an enum, an enum over a refinement, and a bitfield
-   after the first of its word. *)
+   first: an enum and a refinement of one field, and a bitfield after the first
+   of its word. *)
 let refined =
-  let kind = Field.v "Kind" uint8 in
-  let code = Field.v "Code" uint8 in
   Codec.v "Refined" refined_make
     Codec.
       [
         (Field.v "Hi" (bits ~width:4 U8) $ fun (x, _, _, _) -> x);
-        ( Field.v "Lo" (bits ~width:4 U8) ~self_constraint:(fun self ->
-              Expr.(self <> int 0))
+        ( Field.v "Lo" (bits ~width:4 U8) ~where:(fun self ->
+              Expr.(Field.ref self <> int 0))
         $ fun (_, x, _, _) -> x );
         ( Field.v "Kind"
-            (where
-               Expr.(Field.ref kind < int 3)
-               (enum "K" [ ("a", 1); ("b", 2); ("e", 5) ] uint8))
-            ~self_constraint:(fun self -> Expr.(self <> int 1))
+            (enum "K" [ ("a", 1); ("b", 2); ("e", 5) ] uint8)
+            ~where:(fun self ->
+              Expr.(Field.ref self < int 3 && Field.ref self <> int 1))
         $ fun (_, _, x, _) -> x );
         ( Field.v "Code"
-            (enum "C"
-               [ ("x", 10); ("y", 20); ("z", 30) ]
-               (where Expr.(Field.ref code > int 15) uint8))
+            (enum "C" [ ("x", 10); ("y", 20); ("z", 30) ] uint8)
+            ~where:(fun self -> Expr.(Field.ref self > int 15))
         $ fun (_, _, _, x) -> x );
       ]
 
@@ -353,10 +351,11 @@ let overflow =
   Codec.v "Overflow" overflow_make
     Codec.
       [
-        ( Field.v "A" uint32be ~self_constraint:overflows
+        ( Field.v "A" uint32be ~where:(fun f -> overflows (Field.ref f))
         $ fun (x, _, _, _, _) -> x );
         (Field.v "Hi" (bits ~width:4 U8) $ fun (_, x, _, _, _) -> x);
-        ( Field.v "Lo" (bits ~width:4 U8) ~self_constraint:overflows
+        ( Field.v "Lo" (bits ~width:4 U8) ~where:(fun f ->
+              overflows (Field.ref f))
         $ fun (_, _, x, _, _) -> x );
         (b $ fun (_, _, _, x, _) -> x);
         (c $ fun (_, _, _, _, x) -> x);
@@ -374,15 +373,16 @@ let remainder =
   Codec.v "Remainder" remainder_make
     Codec.
       [
-        ( Field.v "Even" uint16be ~self_constraint:(fun self ->
-              Expr.(self mod int 2 = int 0))
+        ( Field.v "Even" uint16be ~where:(fun self ->
+              Expr.(Field.ref self mod int 2 = int 0))
         $ fun (x, _, _, _) -> x );
-        ( Field.v "Word" uint32be ~self_constraint:(fun self ->
-              Expr.((self + int near_max) mod int 7 <> int 3))
+        ( Field.v "Word" uint32be ~where:(fun self ->
+              Expr.((Field.ref self + int near_max) mod int 7 <> int 3))
         $ fun (_, x, _, _) -> x );
         (lo $ fun (_, _, x, _) -> x);
-        ( Field.v "Hi" (bits ~width:4 U8) ~self_constraint:(fun self ->
-              Expr.(((Field.ref lo * int 3) + self) mod int 5 <> int 4))
+        ( Field.v "Hi" (bits ~width:4 U8) ~where:(fun self ->
+              Expr.(
+                ((Field.ref lo * int 3) + Field.ref self) mod int 5 <> int 4))
         $ fun (_, _, _, x) -> x );
       ]
 

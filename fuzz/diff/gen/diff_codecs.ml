@@ -795,7 +795,7 @@ let refined_size_corpus =
 let refined_size_scan =
   let open Wire in
   let checked =
-    Field.v "size" uint8 ~self_constraint:(fun x -> Expr.(x >= int 5))
+    Field.v "size" uint8 ~where:(fun x -> Expr.(Field.ref x >= int 5))
   in
   let inner =
     Codec.v "ScanRefinedSizeInner"
@@ -1165,17 +1165,18 @@ let arith_codec =
   let open Wire in
   let a = Field.v "a" uint8 and b = Field.v "b" uint8 in
   let quotient = Expr.(Field.ref a / (Field.ref b + int 1)) in
-  let q = Field.v "q" uint8 ~self_constraint:(fun q -> Expr.(q = quotient)) in
+  let q = Field.v "q" uint8 ~where:(fun q -> Expr.(Field.ref q = quotient)) in
   let r =
-    Field.v "r" uint8 ~self_constraint:(fun r ->
-        Expr.(Field.ref b = int 0 || r = Field.ref a mod Field.ref b))
+    Field.v "r" uint8 ~where:(fun r ->
+        Expr.(Field.ref b = int 0 || Field.ref r = Field.ref a mod Field.ref b))
   in
   let pad =
     Expr.((to_uint32 (Field.ref a) mod int 3) + (sizeof_this + sizeof uint16be))
   in
   let tail =
-    Field.v "tail" uint8 ~self_constraint:(fun t ->
-        Expr.(to_uint64 t land int 1 = to_uint8 (Field.ref a) land int 1))
+    Field.v "tail" uint8 ~where:(fun t ->
+        Expr.(
+          to_uint64 (Field.ref t) land int 1 = to_uint8 (Field.ref a) land int 1))
   in
   Codec.v "ScanArith"
     (fun a b q r data pad tail -> (a, b, q, r, data, pad, tail))
@@ -1272,12 +1273,12 @@ type num_record = {
 
 let num_codec =
   let open Wire in
-  let n = Field.v "n" uint8 ~self_constraint:(fun n -> Expr.(n <= int 7)) in
-  let u = Field.v "u" uint64be ~self_constraint:(fun u -> Expr.(u >= int 2)) in
-  let i = Field.v "i" int64 ~self_constraint:(fun i -> Expr.(i <> int 7)) in
-  let f = Field.v "f" float32 ~self_constraint:(fun f -> Expr.(f <> int 0)) in
-  let g = Field.v "g" float64be in
-  Codec.v "ScanNum" ~where:(is_finite g)
+  let n = Field.v "n" uint8 ~where:(fun n -> Expr.(Field.ref n <= int 7)) in
+  let u = Field.v "u" uint64be ~where:(fun u -> Expr.(Field.ref u >= int 2)) in
+  let i = Field.v "i" int64 ~where:(fun i -> Expr.(Field.ref i <> int 7)) in
+  let f = Field.v "f" float32 ~where:(fun f -> Expr.(Field.ref f <> int 0)) in
+  let g = Field.v "g" float64be ~where:(fun g -> is_finite g) in
+  Codec.v "ScanNum"
     (fun n u i f v w o d g tail -> { n; u; i; f; v; w; o; d; g; tail })
     Codec.
       [

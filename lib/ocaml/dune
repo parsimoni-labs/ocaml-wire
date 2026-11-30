@@ -15,4 +15,4 @@
   view_module
   fstar_module
   interface)
- (libraries wire fmt))
+ (libraries wire wire.runtime fmt))

@@ -236,7 +236,7 @@ and view_member ~m ~path = function
 let pp_view_backend ppf ~m ~codec ~ls c =
   let fields = Wire_ocaml.outputs c in
   let wrap, codec = codec in
-  (* A codec of constant size is checked at an offset, as Codec.View checks
+  (* A codec of constant size is checked at an offset, as View.check checks
      it: on the frame's own bytes. *)
   let frame, check =
     match Wire.Codec.fixed_size c with

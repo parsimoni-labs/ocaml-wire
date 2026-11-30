@@ -776,7 +776,7 @@ let mode target =
 
 (* What an accessor answers where the bytes written after the check move its
    field out of the buffer: the field's value when it is absent, [absent]. A
-   view never raises, as [Codec.View.enter] refuses a record those bytes move
+   view never raises, as [View.enter] refuses a record those bytes move
    out of the buffer rather than raise. *)
 let absent_where absent ~at:_ ~need:_ = absent
 

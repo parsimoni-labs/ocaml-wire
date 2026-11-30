@@ -37,7 +37,7 @@ let test_fixed () =
   for _ = 1 to 2000 do
     let buf, off = input () in
     let len = Bytes.length buf - off in
-    let valid = Result.is_ok (Codec.validate Schemas.checked buf ~off) in
+    let valid = Result.is_ok (View.check Schemas.checked buf ~off) in
     let folded =
       match
         G_checked.fold buf ~offs:[| off |] ~lens:[| len |]
@@ -63,8 +63,8 @@ let test_fixed () =
         Alcotest.(check bool) "check" valid false;
         Alcotest.(check (option int))
           "where the codec's error is"
-          (match Codec.validate Schemas.checked buf ~off with
-          | Ok () -> None
+          (match View.check Schemas.checked buf ~off with
+          | Ok _ -> None
           | Error e -> Some e.at)
           (Some e.at)
     | Ok v ->
@@ -109,7 +109,7 @@ let fix_checked buf off =
     (List.nth [ 1; 6; 17 ] (Random.State.int rand 3))
 
 (* The accessors of a record checked at offset 0 read what [Codec.decode]
-   reads, where [Codec.validate] accepts the record; [read buf] raises the
+   reads, where [View.check] accepts the record; [read buf] raises the
    codec's error otherwise. *)
 let viewed ?(fix = fun _ _ -> ()) codec ~read ~get =
   let size = Codec.min_size codec in

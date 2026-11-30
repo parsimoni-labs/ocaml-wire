@@ -48,7 +48,7 @@ let test_arithmetic () =
     (src (gated uint8 (fun x -> Expr.(x * x >= int 0))))
     "(f1_x * f1_x)";
   let x =
-    Field.v "x" uint32be ~self_constraint:(fun x -> Expr.(x <= int 1000))
+    Field.v "x" uint32be ~where:(fun x -> Expr.(Field.ref x <= int 1000))
   in
   let refined =
     Codec.v "Refined"

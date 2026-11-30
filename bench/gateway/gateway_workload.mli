@@ -1,7 +1,7 @@
 (** TM frame reassembly: a downlink processor walking the space packets each TM
-    transfer frame carries, each header checked by Wire's
-    {!Wire.Codec.View.check} and its fields read with {!Wire.Codec.View.read}.
-    The OCaml rows of [bench/gateway] and [bench/apps] run it. *)
+    transfer frame carries, each header checked by Wire's {!Wire.View.check} and
+    its fields read with {!Wire.View.get}. The OCaml rows of [bench/gateway] and
+    [bench/apps] run it. *)
 
 val cadu_size : int
 (** [cadu_size] is the size of a frame, 1115 bytes. *)

@@ -13,18 +13,14 @@ val check_positive : string -> 'a t -> 'a * bytes -> unit
 (** [check_positive label g (v, bs)] checks a positive: decode, size, the env
     requirement and encode all agree with [(v, bs)]. *)
 
-val validate_one :
-  ?env:Wire.Param.env -> 'a t -> bytes -> [> `Crash | `Ok | `Reject ]
-(** [validate_one ?env g bs] is the verdict of {!Wire.Codec.validate} on [bs].
+val check_view_positive : string -> 'a t -> bytes -> unit
+(** [check_view_positive label g bs] requires {!Wire.View.check} to accept [bs].
 *)
 
-val check_validate_positive : string -> 'a t -> bytes -> unit
-(** [check_validate_positive label g bs] requires validate to accept [bs]. *)
-
-val check_validate_safety :
+val check_view_safety :
   string -> string -> ?env:Wire.Param.env -> 'a t -> bytes -> unit
-(** [check_validate_safety label kind ?env g bs] requires validate not to crash
-    on [bs]. *)
+(** [check_view_safety label kind ?env g bs] requires {!Wire.View.check} not to
+    crash on [bs]. *)
 
 val check_decode_safety :
   string -> string -> ?env:Wire.Param.env -> 'a t -> bytes -> unit
@@ -35,10 +31,10 @@ val check_encode_safety : string -> ?env:Wire.Param.env -> 'a t -> 'a -> unit
 (** [check_encode_safety label ?env g v] requires encode to refuse the hostile
     value [v] or to write bytes that decode back to it. *)
 
-val check_decode_validate_agree :
+val check_decode_view_agree :
   string -> string -> ?env:Wire.Param.env -> 'a t -> bytes -> unit
-(** [check_decode_validate_agree label kind ?env g bs] requires validate to
-    answer [Error] exactly when decode does, for the same reason. *)
+(** [check_decode_view_agree label kind ?env g bs] requires {!Wire.View.check}
+    to answer [Error] exactly when decode does, with the same error. *)
 
 val hostile_value_stream : 'a t -> 'a option Alcobar.gen
 (** [hostile_value_stream g] is [g]'s hostile values, or [None] samples for a
@@ -78,8 +74,8 @@ val stage_get :
   ('b, 'a) Wire.Codec.field ->
   (bytes -> int -> ('b, Wire.Error.t) result) option
 (** [stage_get ?env a field] reads [field] through the view of the record at an
-    offset, or answers the error of a record its check refuses. [None] where
-    {!Wire.Codec.View.field} refuses the field. *)
+    offset, or answers the error of a record its check refuses. [None] for the
+    one-field wrapper of a leaf whose input params the env does not bind. *)
 
 val check_fields :
   string -> 'a addressed -> 'a t -> 'a * Bytes.t -> 'a -> 'a option -> unit
@@ -95,13 +91,15 @@ val check_field_reads :
   bytes ->
   unit
 (** [check_field_reads label kind ?env a g bs] requires every view read to be
-    safe on bytes validate accepts and to agree with decode where it accepts. *)
+    safe on bytes {!Wire.View.check} accepts and to agree with decode where it
+    accepts. *)
 
 val check_window :
   string -> string -> ?env:Wire.Param.env -> 'a addressed -> bytes -> unit
-(** [check_window label kind ?env a bs] requires [View.check ~len] to agree with
-    [validate] of the window, for the windows the record declares, a byte less
-    and the whole buffer. *)
+(** [check_window label kind ?env a bs] requires [View.check ~len] to answer
+    what [View.check] answers on a copy of the window, for the windows the
+    record declares, a byte less and the whole buffer, and an [Unexpected_eof]
+    at the offset for a window or an offset [bs] does not hold. *)
 
 val check_fold : string -> 'a addressed -> bytes -> copies:int -> unit
 (** [check_fold label a bs ~copies] requires [View.fold] over [copies] records
@@ -189,8 +187,8 @@ val check_mutated_fast_general :
   bytes ->
   unit
 (** [check_mutated_fast_general label ?env c g noise buf] checks [decode] and
-    [validate] against the general path on copies of [buf] with one byte changed
-    each, at positions and by masks [noise] picks. *)
+    [View.check] against the general path on copies of [buf] with one byte
+    changed each, at positions and by masks [noise] picks. *)
 
 val check_cold_warm :
   string ->
@@ -223,5 +221,5 @@ val check_fast_general_core :
   bytes ->
   unit
 (** [check_fast_general_core label what ?env g general buf] checks [decode] and
-    [validate] of the warm codec of [g] on [buf] against the codec [general],
+    [View.check] of the warm codec of [g] on [buf] against the codec [general],
     whose fast paths are off. *)

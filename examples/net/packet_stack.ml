@@ -17,8 +17,8 @@ type tcp = {
 }
 
 let data_offset =
-  Field.v "data_offset" (bits ~width:4 U16be) ~self_constraint:(fun x ->
-      Expr.(x >= int 5))
+  Field.v "data_offset" (bits ~width:4 U16be) ~where:(fun x ->
+      Expr.(Field.ref x >= int 5))
 
 let tcp_src_port = Codec.(Field.v "src_port" uint16be $ fun r -> r.src_port)
 let tcp_dst_port = Codec.(Field.v "dst_port" uint16be $ fun r -> r.dst_port)
@@ -71,7 +71,7 @@ type udp = {
 }
 
 let udp_length =
-  Field.v "length" uint16be ~self_constraint:(fun x -> Expr.(x >= int 8))
+  Field.v "length" uint16be ~where:(fun x -> Expr.(Field.ref x >= int 8))
 
 let udp_src_port = Codec.(Field.v "src_port" uint16be $ fun r -> r.src_port)
 let udp_dst_port = Codec.(Field.v "dst_port" uint16be $ fun r -> r.dst_port)
@@ -113,11 +113,11 @@ type ipv4 = {
 }
 
 let ihl =
-  Field.v "ihl" (bits ~width:4 U8) ~self_constraint:(fun x -> Expr.(x >= int 5))
+  Field.v "ihl" (bits ~width:4 U8) ~where:(fun x -> Expr.(Field.ref x >= int 5))
 
 let total_length =
-  Field.v "total_length" uint16be ~self_constraint:(fun x ->
-      Expr.(x >= Field.ref ihl lsl int 2))
+  Field.v "total_length" uint16be ~where:(fun x ->
+      Expr.(Field.ref x >= Field.ref ihl lsl int 2))
 
 let flags = Field.v "flags" (bits ~width:3 U16be)
 let fragment_offset = Field.v "fragment_offset" (bits ~width:13 U16be)
@@ -174,8 +174,8 @@ let ipv4 =
   Codec.v "StackIPv4" ipv4_of_fields
     Codec.
       [
-        ( Field.v "version" (bits ~width:4 U8) ~self_constraint:(fun x ->
-              Expr.(x = int 4))
+        ( Field.v "version" (bits ~width:4 U8) ~where:(fun x ->
+              Expr.(Field.ref x = int 4))
         $ fun r -> r.version );
         (ihl $ fun r -> r.ihl);
         (Field.v "dscp" (bits ~width:6 U8) $ fun r -> r.dscp);
@@ -346,8 +346,8 @@ let captured_ipv4 =
       })
     Codec.
       [
-        ( Field.v "version" (bits ~width:4 U8) ~self_constraint:(fun x ->
-              Expr.(x = int 4))
+        ( Field.v "version" (bits ~width:4 U8) ~where:(fun x ->
+              Expr.(Field.ref x = int 4))
         $ fun (r : captured_ipv4) -> r.version );
         (ihl $ fun (r : captured_ipv4) -> r.ihl);
         (Field.v "dscp" (bits ~width:6 U8) $ fun (r : captured_ipv4) -> r.dscp);
@@ -447,8 +447,8 @@ let ipv6 =
   Codec.v "StackIPv6" ipv6_of_fields
     Codec.
       [
-        ( Field.v "version" (bits ~width:4 U32be) ~self_constraint:(fun x ->
-              Expr.(x = int 6))
+        ( Field.v "version" (bits ~width:4 U32be) ~where:(fun x ->
+              Expr.(Field.ref x = int 6))
         $ fun r -> r.version );
         ( Field.v "traffic_class" (bits ~width:8 U32be) $ fun r ->
           r.traffic_class );

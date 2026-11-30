@@ -1425,7 +1425,7 @@ let bind (f : 'a Field.t) get =
     id = Field.id f;
     name = Field.name f;
     typ = Field.typ f;
-    constraint_ = Field.constraint_ f;
+    constraint_ = Field.where f;
     action = Field.action f;
     doc = Field.doc f;
     get;

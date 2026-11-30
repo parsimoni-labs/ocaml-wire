@@ -70,7 +70,7 @@ let flow_paths =
     "ipv6.udp.dst_port";
   ]
 
-(* The same fields, as a fold of [Codec.View] takes them. *)
+(* The same fields, as a fold of [View] takes them. *)
 let checksum =
   let open Packet_stack in
   let ipv4 = Wire.Codec.opt_layer eth_ipv4 in

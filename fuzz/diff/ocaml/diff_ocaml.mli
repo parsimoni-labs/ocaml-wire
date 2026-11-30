@@ -66,8 +66,8 @@ val check : string -> Fuzz_gen.packed -> t -> bytes -> unit
     codec on [buf] at several offsets: decode and validate give the same value
     or the same error, encode writes the same bytes or raises the same error
     into buffers around the record, and [check] with its accessors agrees with
-    {!Wire.Codec.validate} then the decoder's reader. Fails with
-    {!Alcobar.failf}. *)
+    {!Wire.View.check} then the decoder's reader. Fails with {!Alcobar.failf}.
+*)
 
 val report : string -> (string * Fuzz_gen.packed * string) list -> bool
 (** [report name refused] prints how many of the sampled {!codecs}, and of the
@@ -107,9 +107,9 @@ val view_scan :
     scanner of [codec]: [view buf off len] checks the record at [off] in the
     [len] bytes there and reads each of [fields] through the accessors, an
     absent one as 0. Each answer is compared, before {!check_scan} compares it
-    with the reference, with [Wire.Codec.View.check] on the frame's bytes alone
-    and with [full], the outputs of the module's fold of every field, on each
-    output [full] hands out. Fails with {!Alcobar.failf}. *)
+    with the reference, with [Wire.View.check] on the frame's bytes alone and
+    with [full], the outputs of the module's fold of every field, on each output
+    [full] hands out. Fails with {!Alcobar.failf}. *)
 
 type values = {
   decode : bytes -> int -> (string, Wire.Error.t) result;
@@ -132,8 +132,8 @@ val values_scan :
     module of [codec]: on each frame, the bytes alone, [v]'s decode gives what
     {!Wire.Codec.decode} gives, written back by the generated and the codec's
     encoders alike, or the same error, and its validate agrees with
-    {!Wire.Codec.validate}; it then hands out [full], the outputs of the
-    module's fold. Fails with {!Alcobar.failf}. *)
+    {!Wire.View.check}; it then hands out [full], the outputs of the module's
+    fold. Fails with {!Alcobar.failf}. *)
 
 (** What a scanner is compared with: the codec, and the outputs it states for a
     frame it decodes ([known], or all of them when [None]). *)
@@ -165,7 +165,7 @@ val check_scan :
 (** [check_scan ?oracle r backends buf] compares each scanner with [r]'s codec
     on frames of [buf] at several offsets, bounds past the buffer included: the
     outputs, acceptance against {!Wire.Codec.decode}, its general path and
-    {!Wire.Codec.validate}, the fold over slots at several strides, and, with
+    {!Wire.View.check}, the fold over slots at several strides, and, with
     [oracle], the acceptance and consumed prefix of the EverParse C validators
     of the standalone and FFI projections, and the visitor scalars of the FFI
     one. A read must not change [buf]. Fails with {!Alcobar.failf}. *)

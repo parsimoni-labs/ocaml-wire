@@ -1087,13 +1087,14 @@ let variants_u16be =
     adversarial_value = None;
   }
 
-(* Single-field record holding a [Wire.uint8] constrained via the field's
-   [~self_constraint]. Positives are in-range values; adversarials are
+(* Single-field record holding a [Wire.uint8] constrained via the field.s
+   [~where]. Positives are in-range values; adversarials are
    boundary samples on both sides of the range. *)
 let bounded_u8 ~min ~max =
   let f =
-    Wire.Field.v "v" Wire.uint8 ~self_constraint:(fun r ->
-        Wire.Expr.(r >= Wire.int min && r <= Wire.int max))
+    Wire.Field.v "v" Wire.uint8 ~where:(fun r ->
+        Wire.Expr.(
+          Wire.Field.ref r >= Wire.int min && Wire.Field.ref r <= Wire.int max))
   in
   let codec =
     (* Named by its range: two ranges are two shapes, and a projection keys
@@ -1134,7 +1135,7 @@ let bounded_u8 ~min ~max =
     adversarial = boundary_bytes;
     equal = Wire.UInt8.equal;
     env = None;
-    (* Out-of-range on both sides of the field's [~self_constraint]. *)
+    (* Out-of-range on both sides of the field's [~where]. *)
     fields = [];
     adversarial_value =
       Some
@@ -1147,13 +1148,14 @@ let bounded_u8 ~min ~max =
   }
 
 (* [bounded_u8] generalised to any unsigned integer [inner_typ] of [size] bytes
-   with a range [self_constraint]. [set] writes a boundary value as raw bytes and
+   with a range [~where]. [set] writes a boundary value as raw bytes and
    [max_val] is the type's maximum (so out-of-type boundary samples are dropped).
    Covers the constraint path on wider and big-endian scalars, not just uint8. *)
 let bounded_int ~inner_typ ~size ~set ~max_val ~min ~max ~of_int ~equal =
   let f =
-    Wire.Field.v "v" inner_typ ~self_constraint:(fun r ->
-        Wire.Expr.(r >= Wire.int min && r <= Wire.int max))
+    Wire.Field.v "v" inner_typ ~where:(fun r ->
+        Wire.Expr.(
+          Wire.Field.ref r >= Wire.int min && Wire.Field.ref r <= Wire.int max))
   in
   let codec =
     Wire.Codec.v
@@ -1206,15 +1208,18 @@ let bounded_u32be =
     ~max_val:(Int64.to_int (Int64.min 0xFFFF_FFFFL (Int64.of_int max_int)))
     ~min:1000 ~max:1_000_000 ~of_int:Wire.UInt32.of_int ~equal:Wire.UInt32.equal
 
-(* Two-uint8 record with [Codec.v ~where:(a < b)]. Positives keep a < b;
-   adversarials sit at the boundary (a = b, a = b+1) so the where clause
-   fires exactly when crossing the comparison. *)
+(* Two-uint8 record whose second field carries [~where:(a < b)], the
+   constraint over two fields on the last of them. Positives keep a < b;
+   adversarials sit at the boundary (a = b, a = b+1) so the constraint fires
+   exactly when crossing the comparison. *)
 let codec_where =
   let f_a = Wire.Field.v "a" Wire.uint8 in
-  let f_b = Wire.Field.v "b" Wire.uint8 in
+  let f_b =
+    Wire.Field.v "b" Wire.uint8 ~where:(fun b ->
+        Wire.Expr.(Wire.Field.ref f_a < Wire.Field.ref b))
+  in
   let codec =
     Wire.Codec.v "_lt_pair"
-      ~where:Wire.Expr.(Wire.Field.ref f_a < Wire.Field.ref f_b)
       (fun a b -> (a, b))
       Wire.Codec.[ (f_a $ fun (a, _) -> a); (f_b $ fun (_, b) -> b) ]
   in
@@ -1248,7 +1253,7 @@ let codec_where =
     adversarial = boundary;
     equal = ( = );
     env = None;
-    (* [a = b] fails the codec-level [~where] [a < b]. *)
+    (* [a = b] fails the [~where] [a < b] of [b]. *)
     fields = pair_fields ("a", f_a) ("b", f_b);
     adversarial_value =
       Some
@@ -1295,30 +1300,12 @@ let u8_pair_record name f_a f_b ~positive ~adversarial =
     adversarial_value = Some (u8_pair_hostile adversarial_bytes);
   }
 
-(* A field whose typ carries a [Wire.where] cond ([d : where (len < 2) uint8]).
-   The cond reaches the 3D refinement, so the EverParse validator rejects
-   [len >= 2]; the OCaml side must reject it too. Unlike [codec_where] (a
-   codec-level [~where]) this exercises the typ-level [Wire.where] path, which
-   was projected but not enforced before. Adversarials sit at and above the
-   boundary so the differential catches a cond that reaches 3D but not OCaml. *)
-let typ_where =
-  let f_len = Wire.Field.v "len" Wire.uint8 in
-  let f_d =
-    Wire.Field.v "d"
-      (Wire.where Wire.Expr.(Wire.Field.ref f_len < Wire.int 2) Wire.uint8)
-  in
-  u8_pair_record "_typ_where" f_len f_d
-    ~positive:Alcobar.[ Alcobar.range ~min:0 2; Alcobar.range ~min:0 0x100 ]
-    ~adversarial:
-      Alcobar.[ Alcobar.range ~min:2 0x100; Alcobar.range ~min:0 0x100 ]
-
-(* [Field.v ~constraint_] is distinct from [~self_constraint] and codec-level
-   [~where]: it is attached to one field but may reference earlier fields. *)
+(* A field's [~where] may read an earlier field and not the field itself. *)
 let field_constraint =
   let f_a = Wire.Field.v "a" Wire.uint8 in
   let f_b =
-    Wire.Field.v "b" Wire.uint8
-      ~constraint_:Wire.Expr.(Wire.Field.ref f_a < Wire.int 4)
+    Wire.Field.v "b" Wire.uint8 ~where:(fun _ ->
+        Wire.Expr.(Wire.Field.ref f_a < Wire.int 4))
   in
   u8_pair_record "_field_constraint" f_a f_b
     ~positive:Alcobar.[ Alcobar.range ~min:0 4; Alcobar.uint8 ]
@@ -1329,19 +1316,20 @@ let field_constraint =
 let field_int =
   let f_a = Wire.Field.v "a" Wire.uint8 in
   let f_b =
-    Wire.Field.v "b" Wire.uint8 ~self_constraint:(fun b ->
-        Wire.Expr.(Wire.Field.int f_a + b < Wire.int 10))
+    Wire.Field.v "b" Wire.uint8 ~where:(fun b ->
+        Wire.Expr.(Wire.Field.int f_a + Wire.Field.ref b < Wire.int 10))
   in
   u8_pair_record "_field_int" f_a f_b
     ~positive:Alcobar.[ Alcobar.range ~min:0 5; Alcobar.range ~min:0 5 ]
     ~adversarial:Alcobar.[ Alcobar.range ~min:10 0xF6; Alcobar.uint8 ]
 
-(* Full-width int64 self constraints use [Field.v ~self_int64] and
-   [Field.int64], separate from native-int [~self_constraint]. *)
+(* A full-width int64 constraint reads the field through [Field.int64], not
+   the native-int [Field.ref]. *)
 let self_int64 =
   let f =
-    Wire.Field.v "v" Wire.uint64be ~self_int64:(fun v ->
-        Wire.Expr.(v >= int64 0L && v <= int64 1000L))
+    Wire.Field.v "v" Wire.uint64be ~where:(fun v ->
+        Wire.Expr.(
+          Wire.Field.int64 v >= int64 0L && Wire.Field.int64 v <= int64 1000L))
   in
   let codec =
     Wire.Codec.v "_self_int64" (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ]

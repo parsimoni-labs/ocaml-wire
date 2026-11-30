@@ -70,36 +70,21 @@ A router that reads one field per packet should not copy the other six. A
 view reads the field where it lies.
 
 {@ocaml[
-module View = Codec.View
-
-let apid_f = View.field packet apid
-
 let apid_of buf ~off =
-  let (Buf.Any b) = Buf.v buf in
-  let c = View.check packet b ~off in
-  if View.is_ok c then Some (View.read b (View.get c) apid_f) else None
+  match View.check packet buf ~off with
+  | Ok v -> Some (View.get v apid)
+  | Error _ -> None
 ]}
 
-The definition [apid] says what the field is and exists before the codec,
-since {!Wire.Codec.v} takes it. The field [apid_f] says where it lies in
-[packet], which only [Codec.v] can compute: [Codec.v] resolves each
-definition it receives (a constant offset or how to compute one, and the
-field's reader and writer), and {!Wire.Codec.View.val-field} hands that out,
-plain data read with no lookup. A definition in two codecs is resolved in
-each, and a field that is only decoded or encoded needs just the definition.
-
-{!Wire.Codec.View.val-check} runs every check of the codec once. It never raises,
-and for a codec of constant size allocates nothing: its answer is an immediate
-integer, and so is the view; a codec of variable size allocates the state of
-its walk.
-{!Wire.Codec.View.is_ok} says whether the record passed and
-{!Wire.Codec.View.get} makes the answer a view, as [Result.is_ok] and
-[Option.get] do; [get] of a refused check raises [Invalid_argument], since
-[is_ok] said so. A view reads a field with no check of its own, and
-[View.set b v apid_f x] writes it in place. {!Wire.Buf.v} names the buffer
-with a type ['b], which the check and the view carry, so a view is read and
-written only in the buffer it was checked in. Why a record was refused is out
-of line: [Codec.validate packet buf ~off] answers its [Error].
+{!Wire.View.val-check} runs every check of the codec once and never raises. It
+answers the view of the record, or the [Error] that {!Wire.Codec.decode}
+answers for the same bytes. The view holds its buffer, its codec, its offset
+and its parameters. {!Wire.View.val-get} reads a field with no check of its
+own, taking the field [apid] bound with [Codec.( $ )], the value
+{!Wire.Codec.v} takes: the view finds it in its own codec, so a definition
+bound in two codecs reads its place in each. [View.set v apid x] writes it in
+place and keeps the record one that passes its check: a write that breaks a
+constraint leaves the bytes as they were and answers the check's [Error].
 
 {1:folds Folds: views over many records}
 
@@ -118,8 +103,8 @@ let routes buf =
 
 A fold checks each record of [buf], as [check] does, and hands the fields it
 names to its visitor [f], positionally and in the order of the list, as
-[Codec.v] hands them to the constructor. It resolves the definitions once,
-when it is applied, and reads the fields during the check. By default the
+[Codec.v] hands them to the constructor. It reads the fields during the
+check. By default the
 records lie back to back; [~stride] places them in fixed slots and
 [~offs ~lens] takes an index of frames, as a capture file lists them. Back to
 back, a refused record stops the fold with [Error (e, acc)], since its length
@@ -130,8 +115,7 @@ stops there too.
 {1:forms Two forms, same concepts}
 
 Everything so far is the {e interpreted} form: [wire] alone, nothing
-generated, fields addressed by the codec's resolution of the definitions it
-was built from. It is for scripts, the toplevel, codecs built at run time and
+generated, fields addressed by the definitions the codec was built from. It is for scripts, the toplevel, codecs built at run time and
 the reference oracle. The {e generated} form is a module [Wire_ocaml] (OCaml
 or OxCaml) or [Wire_rust] writes from the same codec, in which a field is a
 function named after it. It is for hot loops and other languages, and the
@@ -169,17 +153,16 @@ one-to-one rename:
 
 {table
   {tr {th Interpreted ([wire])} {th Generated ([Space_packet])}}
-  {tr {td [View.field packet apid]} {td none: the module has it built in}}
-  {tr {td [View.check packet b ~off], [View.is_ok c], [View.get c]}
-      {td [Space_packet.check buf ~off], a [result]}}
-  {tr {td [View.read b v apid_f]} {td [Space_packet.apid v]}}
-  {tr {td [View.set b v apid_f x]}
+  {tr {td [View.check packet buf ~off]}
+      {td [Space_packet.check buf ~off]}}
+  {tr {td [View.get v apid]} {td [Space_packet.apid v]}}
+  {tr {td [View.set v apid x], a [result]}
       {td [Space_packet.set_apid v x], for a field no check reads}}
   {tr {td [View.fold packet Codec.[ apid ] buf ~init ~f]}
       {td [Space_packet.fold buf ~init ~f], its [Codec.[ apid ]] in [gen.ml]}}
   {tr {td [~f:(fun acc apid -> ...)], positional}
       {td [~f:(fun acc ~apid -> ...)], labelled by path}}
-  {tr {td [Codec.decode packet buf ~off], [Codec.validate packet buf ~off]}
+  {tr {td [Codec.decode packet buf ~off], the [Error] of [View.check]}
       {td [Space_packet.decode buf ~off], [Space_packet.validate buf ~off]}}
 }
 
@@ -198,30 +181,18 @@ interpreted fold's fields are a list, a value, and reach [f] positionally.
 
 A program can give the interpreted form the generated module's functions,
 with the same arguments and labels, so that one line switches between the
-two; its view holds the buffer it was checked in, as the generated one does,
-and its fold labels the fields it hands [f]:
+two. Each function delegates to the interpreted one, and the fold labels the
+fields it hands [f]:
 
 {@ocaml[
 module P = struct
-  type t = V : 'b Buf.t * ('b, packet) View.t -> t
-
-  let apid_f = View.field packet apid
-
-  let check buf ~off =
-    let (Buf.Any b) = Buf.v buf in
-    let c = View.check packet b ~off in
-    if View.is_ok c then Ok (V (b, View.get c))
-    else
-      match Codec.validate packet buf ~off with
-      | Error e -> Error e
-      | Ok () -> invalid_arg "P.check"
+  let check buf ~off = View.check packet buf ~off
 
   let fold ?stride ?offs ?lens ?invalid buf ~init ~f =
     View.fold ?stride ?offs ?lens ?invalid packet Codec.[ apid ] buf ~init
       ~f:(fun acc apid -> f acc ~apid)
 
-  let apid (V (b, v)) = View.read b v apid_f
-  let set_apid (V (b, v)) x = View.set b v apid_f x
+  let apid v = View.get v apid
 end
 
 (* [module P = Space_packet] runs it on the generated form. *)
@@ -229,12 +200,8 @@ let apid_of buf ~off =
   match P.check buf ~off with Ok v -> Some (P.apid v) | Error _ -> None
 ]}
 
-The resolution is data ({!Wire.Codec.View.val-field}), not a function: a reader
-made by partial application falls under the value restriction, its buffer
-brand ['b] becomes weak, and each [Buf.Any] unpacking has a fresh ['b]. The
-eta-expanded functions keep ['b] polymorphic and only interpret the field
-resolved once. [wire] does not generate such a module, since the interpreted
-form needs no generation.
+[wire] does not generate such a module, since the interpreted form needs no
+generation.
 
 {1:nested A nested codec}
 
@@ -256,27 +223,21 @@ let tcp = Packet_stack.ipv4_tcp
 let dst_port = Packet_stack.tcp_dst_port
 ]}
 
-One check validates the frame and every layer present in it. Reaching a
-layer gives that codec's check, whose [is_ok] says whether the layer is
-present, and makes no check again; in the generated module, it gives the
-layer's view, [None] where the layer is absent. {!Wire.Codec.View.val-layer} resolves a layer
-in its codec, as [View.field] resolves any other field.
+One check validates the frame and every layer present in it.
+{!Wire.View.val-sub} reaches a layer, [None] where it is absent, and makes no
+check again; so does the generated module.
 
 {@ocaml[
 let ipv4_l = Codec.opt_layer ipv4
-let ipv4_f = View.layer eth ipv4_l
-let protocol_f = View.field stack_ipv4 protocol
 
-let retag b ~off =
-  let c = View.check eth b ~off in
-  if View.is_ok c then begin
-    let c4 = View.sub b (View.get c) ipv4_f in
-    if View.is_ok c4 then begin
-      let v4 = View.get c4 in
-      if View.read b v4 protocol_f = UInt8.v 6 then
-        View.set b v4 protocol_f (UInt8.v 17)
-    end
-  end
+let retag buf ~off =
+  match View.check eth buf ~off with
+  | Error e -> Error e
+  | Ok v -> (
+      match View.sub v ipv4_l with
+      | Some v4 when View.get v4 protocol = UInt8.v 6 ->
+          View.set v4 protocol (UInt8.v 17)
+      | _ -> Ok ())
 ]}
 
 The module [Wire_ocaml.v ~name:"eth" eth] writes has one submodule per codec
@@ -333,5 +294,5 @@ v}
 
 This writes [SpacePacket.3d], runs EverParse on it for a verified C
 validator, and [Wire_stubs] binds that validator to OCaml. On a refusal the C
-tier answers the [Error] {!Wire.Codec.validate} answers, so every tier gives
+tier answers the [Error] {!Wire.View.val-check} answers, so every tier gives
 one error for the same bytes.

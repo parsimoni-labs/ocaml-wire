@@ -8,6 +8,9 @@ type case = {
   flat : bool;
 }
 
+(* [View.check], its view dropped: the answer a generated [validate] gives. *)
+let view_check c buf ~off = Result.map ignore (Wire.View.check c buf ~off)
+
 (* The operations of [wire_rs_call], numbered as test/diff/gen_rust.ml
    numbers them, and its folds. *)
 let op_validate = 0
@@ -206,14 +209,16 @@ let readers c m =
 
 let reads_at label c m refs buf off =
   let what w = Fmt.str "%s at offset %d" w off in
-  same_result label (what "validate") Fmt.nop
-    (Wire.Codec.validate c buf ~off)
-    (validate m buf off);
+  (* [View.check] answers a negative offset with an error, where the
+     generated [validate] raises: the generated module keeps its own shape. *)
+  if off >= 0 then
+    same_result label (what "validate") Fmt.nop (view_check c buf ~off)
+      (validate m buf off);
   same_result label (what "decode") Fmt.Dump.string
     (Result.map (Wire.Codec.to_string c) (Wire.Codec.decode c buf ~off))
     (decode m buf off);
   let expected =
-    match Wire.Codec.validate c buf ~off with
+    match view_check c buf ~off with
     | Error _ -> None
     | Ok () ->
         Some

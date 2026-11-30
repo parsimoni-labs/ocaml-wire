@@ -109,10 +109,9 @@ let rec eval_set_param64 ctx name value =
    [predicate] constructors are reached only through a [predicate]-typed
    context (a [~which] argument or an annotated match). *)
 
-(* Which predicate a [Constraint_failed] came from: a field [~self_constraint]
-   or [~constraint_] ([Field]), a codec/typ [~where] ([Where]), a field
-   [~action] ([Action]), or a [byte_array_where] per-byte refinement
-   ([Per_byte]). *)
+(* Which predicate a [Constraint_failed] came from: a field [~where]
+   ([Field]), a struct's [where] clause ([Where]), a field [~action]
+   ([Action]), or a [byte_array_where] per-byte refinement ([Per_byte]). *)
 type predicate = Error.predicate = Where | Field | Action | Per_byte
 type consumption = [ `Prefix | `All ]
 

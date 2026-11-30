@@ -38,7 +38,7 @@ let test_input_binding () =
   let p = Param.input "limit" uint8 in
   let f_x = Field.v "x" uint8 in
   let cf_x =
-    Field.v "x" ~constraint_:Expr.(Field.ref f_x <= Param.expr p) uint8
+    Field.v "x" ~where:(fun _ -> Expr.(Field.ref f_x <= Param.expr p)) uint8
   in
   let c = Codec.v "InputBinding" (fun x -> x) Codec.[ (cf_x $ fun r -> r) ] in
   let env = Codec.env c |> Param.bind p (UInt8.v 42) in
@@ -46,13 +46,10 @@ let test_input_binding () =
 
 let test_wide_input_binding_error () =
   let p = Param.input "wide_limit" uint32 in
-  let f_x = Field.v "x" uint8 in
-  let c =
-    Codec.v "WideInputBinding"
-      ~where:Expr.(Field.ref f_x <= Param.expr p)
-      (fun x -> x)
-      Codec.[ f_x $ Fun.id ]
+  let f_x =
+    Field.v "x" uint8 ~where:(fun x -> Expr.(Field.ref x <= Param.expr p))
   in
+  let c = Codec.v "WideInputBinding" (fun x -> x) Codec.[ f_x $ Fun.id ] in
   let high = Wire.Private.UInt32.be (Bytes.of_string "\x80\x00\x00\x00") 0 in
   if Sys.int_size > 32 then begin
     let env = Codec.env c |> Param.bind p high in
@@ -71,13 +68,10 @@ let test_wide_input_binding_error () =
 let test_int64_input_binding_range () =
   let check typ values =
     let p = Param.input "wide_limit" typ in
-    let field = Field.v "value" uint8 in
-    let codec =
-      Codec.v "WideLimit"
-        ~where:Expr.(Param.expr p >= int 0)
-        Fun.id
-        Codec.[ field $ Fun.id ]
+    let field =
+      Field.v "value" uint8 ~where:(fun _ -> Expr.(Param.expr p >= int 0))
     in
+    let codec = Codec.v "WideLimit" Fun.id Codec.[ field $ Fun.id ] in
     List.iter
       (fun (value, expected) ->
         match expected with
@@ -118,13 +112,10 @@ let test_int64_input_binding_range () =
 
 let test_signed32_input_binding_range () =
   let p = Param.input "signed_limit" int32be in
-  let field = Field.v "value" uint8 in
-  let codec =
-    Codec.v "SignedLimit"
-      ~where:Expr.(Param.expr p >= int 0)
-      Fun.id
-      Codec.[ field $ Fun.id ]
+  let field =
+    Field.v "value" uint8 ~where:(fun _ -> Expr.(Param.expr p >= int 0))
   in
+  let codec = Codec.v "SignedLimit" Fun.id Codec.[ field $ Fun.id ] in
   List.iter
     (fun value ->
       if Sys.int_size >= 32 || SInt32.equal value SInt32.zero then begin
@@ -167,7 +158,7 @@ let test_input_param_constraint () =
   let limit = Param.input "limit" uint8 in
   let f_x = Field.v "x" uint8 in
   let cf_x =
-    Field.v "x" ~constraint_:Expr.(Field.ref f_x <= Param.expr limit) uint8
+    Field.v "x" ~where:(fun _ -> Expr.(Field.ref f_x <= Param.expr limit)) uint8
   in
   let c = Codec.v "Bounded" (fun x -> { x }) Codec.[ (cf_x $ fun r -> r.x) ] in
   (* limit=10, x=5: passes *)
@@ -210,17 +201,18 @@ let test_output_param_computed () =
   ignore (decode_ok (Codec.decode ~env c buf ~off:0));
   Alcotest.(check int) "out" 42 (UInt16.to_int (Param.get env out))
 
-(* -- Where clause with params (via Codec) -- *)
+(* -- A field constraint over a parameter (via Codec) -- *)
 
 type bounded_value = { bv_value : UInt16.t }
 
 let test_where_clause_pass () =
   let max_val = Param.input "max_val" uint16be in
-  let f_value = Field.v "value" uint16be in
-  let cf_value = Field.v "value" uint16be in
+  let cf_value =
+    Field.v "value" uint16be ~where:(fun v ->
+        Expr.(Field.ref v <= Param.expr max_val))
+  in
   let c =
     Codec.v "Bounded"
-      ~where:Expr.(Field.ref f_value <= Param.expr max_val)
       (fun value -> { bv_value = value })
       Codec.[ (cf_value $ fun r -> r.bv_value) ]
   in
@@ -232,32 +224,34 @@ let test_where_clause_pass () =
 
 let test_where_clause_fail () =
   let max_val = Param.input "max_val" uint16be in
-  let f_value = Field.v "value" uint16be in
-  let cf_value = Field.v "value" uint16be in
+  let cf_value =
+    Field.v "value" uint16be ~where:(fun v ->
+        Expr.(Field.ref v <= Param.expr max_val))
+  in
   let c =
     Codec.v "Bounded"
-      ~where:Expr.(Field.ref f_value <= Param.expr max_val)
       (fun value -> { bv_value = value })
       Codec.[ (cf_value $ fun r -> r.bv_value) ]
   in
-  (* max_val=10, value=50: where clause fails *)
+  (* max_val=10, value=50: the constraint fails *)
   let buf = Bytes.of_string "\x00\x32" in
   let env = Codec.env c |> Param.bind max_val (UInt16.v 10) in
   match Codec.decode ~env c buf ~off:0 with
   | Ok _ -> Alcotest.fail "expected where failure"
-  | Error { Error.kind = Constraint_failed { which = Where; _ }; _ } -> ()
+  | Error { Error.kind = Constraint_failed { which = Field; _ }; _ } -> ()
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
 
 let test_bind_by_name () =
   (* [bind_by_name] binds an input param by name, without the typed handle, and
-     drives the where clause exactly as the typed [bind] does. Used by the
+     drives the field constraint exactly as the typed [bind] does. Used by the
      differential harness, which has the codec but not the param handles. *)
   let max_val = Param.input "max_val" uint16be in
-  let f_value = Field.v "value" uint16be in
-  let cf_value = Field.v "value" uint16be in
+  let cf_value =
+    Field.v "value" uint16be ~where:(fun v ->
+        Expr.(Field.ref v <= Param.expr max_val))
+  in
   let c =
     Codec.v "Bounded"
-      ~where:Expr.(Field.ref f_value <= Param.expr max_val)
       (fun value -> { bv_value = value })
       Codec.[ (cf_value $ fun r -> r.bv_value) ]
   in
@@ -267,11 +261,11 @@ let test_bind_by_name () =
   Alcotest.(check int)
     "value" 50
     (UInt16.to_int (decode_ok (Codec.decode ~env c buf ~off:0)).bv_value);
-  (* max_val=10 (< 50): the where clause fails *)
+  (* max_val=10 (< 50): the constraint fails *)
   let env = Codec.env c |> Param.bind_by_name "max_val" 10 in
   (match Codec.decode ~env c buf ~off:0 with
   | Ok _ -> Alcotest.fail "expected where failure"
-  | Error { Error.kind = Constraint_failed { which = Where; _ }; _ } -> ()
+  | Error { Error.kind = Constraint_failed { which = Field; _ }; _ } -> ()
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e);
   (* an unreferenced name is a no-op, not an error *)
   let env =
@@ -299,6 +293,7 @@ let test_mixed_params () =
   in
   let cf_b =
     Field.v "b"
+      ~where:(fun b -> Expr.(Field.ref f_a + Field.ref b <= Param.expr max_val))
       ~action:
         (Action.on_success
            [ Action.assign out_sum Expr.(Field.ref f_a + Field.ref f_b) ])
@@ -306,7 +301,6 @@ let test_mixed_params () =
   in
   let c =
     Codec.v "Mixed"
-      ~where:Expr.(Field.ref f_a + Field.ref f_b <= Param.expr max_val)
       (fun a b -> { a; b })
       Codec.[ (cf_a $ fun r -> r.a); (cf_b $ fun r -> r.b) ]
   in
@@ -329,14 +323,12 @@ let test_codec_param_decode () =
   let f_x = Field.v "x" uint8 in
   let cf_x =
     Field.v "x"
+      ~where:(fun x -> Expr.(Field.ref x <= Param.expr limit))
       ~action:(Action.on_success [ Action.assign outx (Field.ref f_x) ])
       uint8
   in
   let c =
-    Codec.v "ParamCodec"
-      ~where:Expr.(Field.ref f_x <= Param.expr limit)
-      (fun x -> { x })
-      Codec.[ (cf_x $ fun r -> r.x) ]
+    Codec.v "ParamCodec" (fun x -> { x }) Codec.[ (cf_x $ fun r -> r.x) ]
   in
   let buf = Bytes.of_string "\x05" in
   let env = Codec.env c |> Param.bind limit (UInt8.v 10) in
@@ -349,19 +341,17 @@ let test_codec_param_where_fail () =
   let f_x = Field.v "x" uint8 in
   let cf_x =
     Field.v "x"
+      ~where:(fun x -> Expr.(Field.ref x <= Param.expr limit))
       ~action:(Action.on_success [ Action.assign outx (Field.ref f_x) ])
       uint8
   in
   let c =
-    Codec.v "ParamCodecFail"
-      ~where:Expr.(Field.ref f_x <= Param.expr limit)
-      (fun x -> { x })
-      Codec.[ (cf_x $ fun r -> r.x) ]
+    Codec.v "ParamCodecFail" (fun x -> { x }) Codec.[ (cf_x $ fun r -> r.x) ]
   in
   let buf = Bytes.of_string "\x05" in
   let env = Codec.env c |> Param.bind limit (UInt8.v 3) in
   match Codec.decode ~env c buf ~off:0 with
-  | Error { Error.kind = Constraint_failed { which = Where; _ }; _ } -> ()
+  | Error { Error.kind = Constraint_failed { which = Field; _ }; _ } -> ()
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
   | Ok _ -> Alcotest.fail "expected decode failure"
 
@@ -594,13 +584,12 @@ let test_param_through_typ_wrappers () =
   (* Fixed-size_p typ wrappers use the scalar fast path. That path must carry the
      outer context through to an embedded codec's parameterized constraint. *)
   let limit = Param.input "wrapped_limit" uint8 in
-  let value = Field.v "value" uint8 in
-  let inner =
-    Codec.v "ParamWrappedBody" Fun.id
-      ~where:Expr.(Field.ref value <= Param.expr limit)
-      Codec.[ value $ Fun.id ]
+  let value =
+    Field.v "value" uint8 ~where:(fun v ->
+        Expr.(Field.ref v <= Param.expr limit))
   in
-  let wrapped = where Expr.true_ (codec inner) in
+  let inner = Codec.v "ParamWrappedBody" Fun.id Codec.[ value $ Fun.id ] in
+  let wrapped = map ~decode:Fun.id ~encode:Fun.id (codec inner) in
   let field = Field.optional "body" ~present:Expr.true_ wrapped in
   let outer = Codec.v "ParamWrappedOuter" Fun.id Codec.[ field $ Fun.id ] in
   let env = Codec.env outer |> Param.bind limit (UInt8.v 100) in
@@ -652,12 +641,12 @@ let test_multi_domain_decode () =
   let f_b = Field.v "b" synchronized_uint8 in
   let checked_b =
     Field.v "b" synchronized_uint8
-      ~constraint_:Expr.(Field.ref f_b = Field.ref f_a)
+      ~where:(fun b ->
+        Expr.(Field.ref b = Field.ref f_a && Field.ref b <= Param.expr limit))
       ~action:(Action.on_success [ Action.assign observed (Field.ref f_b) ])
   in
   let codec =
     Codec.v "ConcurrentParams"
-      ~where:Expr.(Field.ref f_b <= Param.expr limit)
       (fun a b -> (a, b))
       Codec.[ f_a $ fst; checked_b $ snd ]
   in
@@ -689,14 +678,13 @@ let test_slice_navigation_requires_parameters () =
     Codec.(Field.v "body" (byte_slice ~size:(Param.expr size_p)) $ Fun.id)
   in
   let codec = Codec.v "ParamSlice" Fun.id [ field ] in
-  let (Buf.Any b) = Buf.v (Bytes.of_string "abc") in
-  match Codec.View.check codec b ~off:0 with
+  match View.check codec (Bytes.of_string "abc") ~off:0 with
   | _ -> Alcotest.fail "a check without its input parameter"
   | exception Invalid_argument _ -> ()
 
-(* A slice an input parameter places and sizes is read by [decode] with its
-   env; a view, which carries no env, refuses it, and a check refuses an env
-   that does not bind the parameter or belongs to another codec. *)
+(* A slice an input parameter places and sizes is read by [decode] and by a
+   view checked with its env, and a check refuses an env that does not bind
+   the parameter or belongs to another codec. *)
 let test_slice_navigation_with_parameters () =
   let size_p = Param.input "size" uint8 in
   let prefix = Field.v "prefix" (byte_array ~size:(Param.expr size_p)) in
@@ -714,9 +702,10 @@ let test_slice_navigation_with_parameters () =
   Alcotest.(check int) "absolute offset" 4 (Bytesrw.Bytes.Slice.first slice);
   Alcotest.(check int) "length" 3 (Bytesrw.Bytes.Slice.length slice);
   Alcotest.(check bool) "check with env" true (accepts ~env codec buf 1);
-  (match Codec.View.field codec body with
-  | _ -> Alcotest.fail "a view read a param-placed slice"
-  | exception Invalid_argument _ -> ());
+  let v = decode_ok (View.check ~env codec buf ~off:1) in
+  let slice = View.get v body in
+  Alcotest.(check int) "view offset" 4 (Bytesrw.Bytes.Slice.first slice);
+  Alcotest.(check int) "view length" 3 (Bytesrw.Bytes.Slice.length slice);
   List.iter
     (fun env ->
       match accepts ~env codec buf 1 with

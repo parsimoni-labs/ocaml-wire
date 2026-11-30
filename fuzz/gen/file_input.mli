@@ -26,8 +26,8 @@ val afl_contract_cases :
     hands it to [check] with the parsed input. *)
 
 val afl_cases : ?max_len:int -> string -> Alcobar.test_case list
-(** [afl_cases label] checks decode / validate crash-safety of a registry codec
-    picked per AFL input. *)
+(** [afl_cases label] checks decode / [View.check] crash-safety of a registry
+    codec picked per AFL input. *)
 
 val afl_env_cases : ?max_len:int -> string -> Alcobar.test_case list
 (** [afl_env_cases label] is {!afl_cases} restricted to registry codecs that

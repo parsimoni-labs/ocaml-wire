@@ -64,7 +64,7 @@ val enum8_group : (string * int) list -> group_mk
     its cases as a set. *)
 
 val where8_group : group_mk
-(** [where8_group] is a [uint8] under a [where]. *)
+(** [where8_group] is a [uint8] whose field carries a [~where] that holds. *)
 
 val map8_group : group_mk
 (** [map8_group] is a [uint8] under a [map]. *)

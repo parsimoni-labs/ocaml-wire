@@ -1,6 +1,6 @@
 (* The application logic over the generated OCaml, as a user of the
    generated modules writes it, on OCaml and on OxCaml alike: each record
-   checked once ([check], at its offset, as [Codec.View.check] takes one) and
+   checked once ([check], at its offset, as [View.check] takes one) and
    then read through the accessors of its view, plain checked indexing, and
    a record that fails its check ends the loop, as the Rust rows' [break]
    does. A record is written by [write], which takes its fields' values and

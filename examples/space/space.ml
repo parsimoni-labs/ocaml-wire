@@ -81,7 +81,10 @@ type full_packet = {
 }
 
 let fp_header_size = 6
-let f_fp_frame_len = Field.v "FrameLength" uint16be
+
+let f_fp_frame_len =
+  Field.v "FrameLength" uint16be ~where:(fun len ->
+      Expr.(Field.ref len >= int fp_header_size))
 
 let full_packet_codec =
   Codec.v "FullPacket"
@@ -93,10 +96,7 @@ let full_packet_codec =
           p.version );
         (Field.v "Type" (bits ~width:1 U16be) $ fun (p : full_packet) -> p.type_);
         (Field.v "APID" (bits ~width:12 U16be) $ fun (p : full_packet) -> p.apid);
-        ( Field.v "FrameLength"
-            ~constraint_:Expr.(Field.ref f_fp_frame_len >= int fp_header_size)
-            uint16be
-        $ fun (p : full_packet) -> p.frame_len );
+        (f_fp_frame_len $ fun (p : full_packet) -> p.frame_len);
         ( Field.v "Data"
             (byte_array
                ~size:Expr.(Field.ref f_fp_frame_len - int fp_header_size))

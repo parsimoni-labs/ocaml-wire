@@ -77,7 +77,8 @@ let test_roundtrip () =
         decode_ok (Codec.decode packet_codec (Bytes.of_string s) ~off:0)
       in
       Alcotest.(check bool) "value" true (r = p);
-      decode_ok (Codec.validate packet_codec (Bytes.of_string s) ~off:0))
+      decode_ok
+        (Result.map ignore (View.check packet_codec (Bytes.of_string s) ~off:0)))
     [
       (packet 1 (`Ping (UInt16.v 0x1234)), "\x01\xde\xad\xbe\xef\x12\x34\x7e");
       ( packet 2 (`Data (UInt32.of_int 7)),
@@ -127,10 +128,10 @@ let test_unknown_tag () =
       Alcotest.(check (list string)) "field" [ "V" ] field
   | Error e -> Alcotest.failf "expected Invalid_tag, got %a" Error.pp e
   | Ok _ -> Alcotest.fail "decoded an unclaimed tag");
-  match Codec.validate closed_codec buf ~off:0 with
+  match View.check closed_codec buf ~off:0 with
   | Error { Error.kind = Invalid_tag 99; _ } -> ()
   | Error e -> Alcotest.failf "expected Invalid_tag, got %a" Error.pp e
-  | Ok () -> Alcotest.fail "validated an unclaimed tag"
+  | Ok _ -> Alcotest.fail "validated an unclaimed tag"
 
 let test_truncated () =
   expect_kind
@@ -224,17 +225,20 @@ let test_projection () =
     [ "casetype _UnionBody"; "UINT8 tag"; "UnionBody(Kind) Body" ]
 
 (* Dispatch is a table lookup and a call: decoding the union allocates only
-   what its value does, validating it nothing. *)
+   what its value does, checking it only the view it answers. *)
 let test_validate_no_alloc () =
   skip_unless_gc_counters ();
+  let words c buf =
+    ignore (decode_ok (View.check c buf ~off:0));
+    let before = Gc.minor_words () in
+    for _ = 1 to 1000 do
+      ignore (decode_ok (View.check c buf ~off:0))
+    done;
+    Gc.minor_words () -. before
+  in
+  let one = Codec.v "One" Fun.id Codec.[ Field.v "x" uint8 $ Fun.id ] in
   let buf = Bytes.of_string "\x02\xde\xad\xbe\xef\x00\x00\x01\x00\x7e" in
-  decode_ok (Codec.validate packet_codec buf ~off:0);
-  let before = Gc.minor_words () in
-  for _ = 1 to 1000 do
-    decode_ok (Codec.validate packet_codec buf ~off:0)
-  done;
-  let after = Gc.minor_words () in
-  Alcotest.(check (float 0.)) "words" 0. (after -. before)
+  Alcotest.(check (float 0.)) "words" (words one buf) (words packet_codec buf)
 
 let suite =
   ( "codec_union",

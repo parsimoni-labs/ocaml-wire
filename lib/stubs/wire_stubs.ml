@@ -290,8 +290,7 @@ let pp_ml_sig ppf kinds =
     Fmt.pf ppf
       "  (** [parse_k k buf off] applies [k] to the fields of the record at \
        [off]@\n\
-      \      in [buf], or answers the error [Wire.Codec.validate] answers for \
-       the@\n\
+      \      in [buf], or answers the error [Wire.View.check] answers for the@\n\
       \      codec, [buf] and [off]. Raises [Invalid_argument] if [off] is@\n\
       \      negative. *)@\n\
        @\n";
@@ -303,15 +302,14 @@ let pp_ml_sig ppf kinds =
     Fmt.pf ppf
       "  (** [parse buf off] checks the record at [off] in [buf], or answers \
        the@\n\
-      \      error [Wire.Codec.validate] answers for the codec, [buf] and \
-       [off].@\n\
+      \      error [Wire.View.check] answers for the codec, [buf] and [off].@\n\
       \      Raises [Invalid_argument] if [off] is negative. *)@\n"
   end;
   Fmt.pf ppf "end@\n"
 
 (* The stubs of a codec. The C entry point only accepts or refuses, which is
    the verified fast path; the error of a refused record is the one
-   [Wire.Codec.validate] answers for the codec the functor takes, computed out
+   [Wire.View.check] answers for the codec the functor takes, computed out
    of line. [digest], when the codec is known, checks once, when the functor is
    applied, that the codec is the one the stubs come from. *)
 let pp_ml_body ppf ~digest s kinds =
@@ -340,9 +338,9 @@ let pp_ml_body ppf ~digest s kinds =
      as a [~where] that fails. *)
   Fmt.pf ppf
     "  let[@@inline never] error buf off =@\n\
-    \    match Wire.Codec.validate C.codec buf ~off with@\n\
+    \    match Wire.View.check C.codec buf ~off with@\n\
     \    | Error e -> e@\n\
-    \    | Ok () ->@\n\
+    \    | Ok _ ->@\n\
     \        {@\n\
     \          Wire.Error.at = off;@\n\
     \          field = [];@\n\

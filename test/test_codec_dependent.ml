@@ -185,11 +185,10 @@ let test_dep_trailer_set_checksum () =
   Bytes.set_uint8 buf 3 0x22;
   Bytes.set_uint8 buf 4 0x33;
   Bytes.set_uint16_be buf 5 0x0000;
-  (* After a span the checksum has no constant place: a set refuses it. *)
-  (match setter trailer_codec cf_tr_checksum buf 0 (UInt16.v 0xCAFE) with
-  | () -> Alcotest.fail "set wrote a field with no constant place"
-  | exception Invalid_argument _ -> ());
-  Alcotest.(check int) "checksum untouched" 0 (Bytes.get_uint16_be buf 5)
+  (* After a span the checksum is written where the record places it. *)
+  setter trailer_codec cf_tr_checksum buf 0 (UInt16.v 0xCAFE);
+  Alcotest.(check int) "checksum written" 0xCAFE (Bytes.get_uint16_be buf 5);
+  Alcotest.(check int) "payload untouched" 0x33 (Bytes.get_uint8 buf 4)
 
 let test_dep_trailer_decode () =
   let buf = Bytes.create 7 in
@@ -345,16 +344,16 @@ let test_dep_size_arithmetic_overflow () =
       ("modulo zero", span_codec "ModZero" (fun n -> Expr.(int 8 mod n)));
     ]
 
-(* A [where] that adds a literal near [max_int] to two fields passes OCaml's
+(* A [~where] that adds a literal near [max_int] to two fields passes OCaml's
    native int: it is computed on 64 bits, as the C computes it. *)
 let test_where_arithmetic_overflow_offset () =
   let f_a = Field.v "a" uint8 in
-  let f_b = Field.v "b" uint8 in
+  let f_b =
+    Field.v "b" uint8 ~where:(fun b ->
+        Expr.(int max_int + Field.ref b + Field.ref f_a > int max_int))
+  in
   let c =
-    Codec.v "WhereOverflow"
-      ~where:Expr.(int max_int + Field.ref f_b + Field.ref f_a > int max_int)
-      (fun a b -> (a, b))
-      Codec.[ f_a $ fst; f_b $ snd ]
+    Codec.v "WhereOverflow" (fun a b -> (a, b)) Codec.[ f_a $ fst; f_b $ snd ]
   in
   let ok s = Result.is_ok (Codec.decode c (Bytes.of_string s) ~off:0) in
   Alcotest.(check bool) "a + b = 0" false (ok "\000\000");
@@ -382,8 +381,10 @@ let test_dep_ref_size_eval () =
 
 let signed_magnitude_seek_codec =
   let f_seek =
-    Field.v "Seek" uint64be ~self_int64:(fun self ->
-        Expr.(self <= int64 Int64.max_int || self > int64 Int64.min_int))
+    Field.v "Seek" uint64be ~where:(fun self ->
+        Expr.(
+          Field.int64 self <= int64 Int64.max_int
+          || Field.int64 self > int64 Int64.min_int))
   in
   Codec.v "SignedMagnitudeSeek" Fun.id Codec.[ f_seek $ Fun.id ]
 
@@ -415,9 +416,9 @@ let test_int64_field_constraint_rejects_negative_zero () =
 let mask_seek_codec =
   let f_seek =
     Field.v "Seek" (map ~decode:Fun.id ~encode:Fun.id uint64be)
-      ~self_int64:(fun self ->
+      ~where:(fun self ->
         Expr.(
-          land64 self (int64 0x7FFF_FFFF_FFFF_FFFFL)
+          land64 (Field.int64 self) (int64 0x7FFF_FFFF_FFFF_FFFFL)
           <= int64 (Int64.of_int max_int)))
   in
   Codec.v "MaskSeek" Fun.id Codec.[ f_seek $ Fun.id ]
@@ -440,12 +441,12 @@ let test_int64_mask_constraint_over_map () =
   (* magnitude too big: bit 62 set, and all-ones *)
   List.iter reject [ 0x4000_0000_0000_0000L; Int64.max_int ]
 
-(* A plain int-kind [self_constraint] on a uint64 field must still read the
+(* A plain int-kind [~where] on a uint64 field must still read the
    field value, not an unpopulated zero slot: an out-of-range value has to be
    rejected, or the bound is silently vacuous. *)
 let test_uint64_int_ref_constraint_enforced () =
   let f =
-    Field.v "Len" uint64be ~self_constraint:(fun self -> Expr.(self <= int 10))
+    Field.v "Len" uint64be ~where:(fun self -> Expr.(Field.ref self <= int 10))
   in
   let codec = Codec.v "U64IntRef" Fun.id Codec.[ f $ Fun.id ] in
   let buf v =
@@ -518,10 +519,12 @@ let test_codec_sizeof_this () =
 let sz_a = Field.v "a" uint8
 
 let sz_where =
+  let a =
+    Field.v "a" uint8 ~where:(fun a -> Expr.(sizeof_this = Field.ref a))
+  in
   Codec.v "SzWhere"
-    ~where:Expr.(sizeof_this = Field.ref sz_a)
     (fun a b -> (a, b))
-    Codec.[ sz_a $ fst; Field.v "b" uint8 $ snd ]
+    Codec.[ a $ fst; Field.v "b" uint8 $ snd ]
 
 let sz_record name c =
   Codec.v name

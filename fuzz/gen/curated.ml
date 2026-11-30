@@ -145,13 +145,6 @@ let registry_casetype_lookup_tag =
        (Wire.lookup [ 0; 1; 2 ] Wire.uint8))
     Fun.id tagged_cases
 
-let registry_casetype_where_tag =
-  casetype_tagged "RegWhereTag"
-    (Wire.enum "RegWhereTagKind"
-       [ ("A", 1); ("B", 2) ]
-       (Wire.where Wire.Expr.(Wire.int 0 = Wire.int 0) Wire.uint8))
-    Wire.UInt8.v tagged_cases
-
 let registry_casetype_u64_tag =
   casetype_tagged "RegU64Tag"
     (Wire.enum "RegU64TagKind" [ ("A", 1); ("B", 2) ] Wire.uint64)
@@ -342,7 +335,6 @@ let wrapper_gens =
     ("bounded_u8", Pack (bounded_u8 ~min:10 ~max:100));
     ("bounded_u16be", Pack bounded_u16be);
     ("bounded_u32be", Pack bounded_u32be);
-    ("where(uint8)", Pack (where uint8));
     ("lookup", Pack (lookup [ 'a'; 'b'; 'c'; 'd' ] uint8));
     ("optional(uint8)", Pack (optional uint8));
     ("optional(false)", Pack (optional ~present:false uint8));
@@ -406,7 +398,6 @@ let composite_gens =
     ("casetype_u16be_default", Pack casetype_u16be_default);
     ("casetype_enum_tag", Pack registry_casetype_enum_tag);
     ("casetype_lookup_tag", Pack registry_casetype_lookup_tag);
-    ("casetype_where_tag", Pack registry_casetype_where_tag);
     ("casetype_u64_tag", Pack registry_casetype_u64_tag);
     ("casetype_keyword_tag", Pack registry_casetype_keyword_tag);
     ("field_anon", Pack field_anon);
@@ -419,7 +410,6 @@ let param_action_gens =
     ("expr_ops", Pack expr_ops);
     ("sizeof", Pack sizeof);
     ("codec_where", Pack codec_where);
-    ("typ_where", Pack typ_where);
     ("field_constraint", Pack field_constraint);
     ("field_int", Pack field_int);
     ("self_int64", Pack self_int64);

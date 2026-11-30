@@ -3,7 +3,7 @@
 All benchmarks derive from the same Wire DSL definition. The field-level
 demo benchmark (`bench/demo/`) compares three tiers:
 
-1. **Pure OCaml** -- `Wire.Codec.View`: a check of the record, then a read or
+1. **Pure OCaml** -- `Wire.View`: a check of the record, then a read or
    a write of the field in place (zero-copy field access)
 2. **EverParse C** -- EverParse-generated verified C validator with field extraction in a tight C loop
 3. **OCaml->C FFI** -- calling the EverParse C validator from OCaml
@@ -15,8 +15,8 @@ compare the OCaml, OxCaml and Rust code generators across languages.
 Metrics: ns/op, allocation (words), ratio vs C, throughput.
 
 The C validator checks the schema as it extracts fields, and so does the OCaml
-row: `Codec.View.check` runs every check of the record once, then
-`Codec.View.read` reads the requested field from the view with no check of its
+row: `View.check` runs every check of the record once, then
+`View.get` reads the requested field from the view with no check of its
 own.
 
 ## Rules
@@ -41,7 +41,7 @@ Per-field read/write performance across all Wire DSL constructs:
 
 - Integer types: uint8, uint16be, uint32be, uint64be
 - Bitfields: bf_uint8, bf_uint16be, bf_uint32be
-- Type combinators: `bit`, `map`, `lookup`, `enum`, `where`
+- Type combinators: `bit`, `map`, `lookup`, `enum`, and a field's `~where`
 - Nested protocols: 3-layer Ethernet->IPv4->TCP traversal
 - Real protocols: CLCW (CCSDS), TCP/IP
 
@@ -53,8 +53,7 @@ make bench-demo           # requires EverParse (everparse-3d.exe in PATH)
 
 Throughput on realistic workloads. The C loop calls the EverParse validator for
 field extraction, then runs application logic. The OCaml loop does the same
-work with `Codec.View.check`, `is_ok` and `get` per header and
-`Codec.View.read` per field, and writes each header with `Codec.encode`.
+work with `View.check` per header and `View.get` per field, and writes each header with `Codec.encode`.
 
 | Target | Scenario | Protocols |
 |---|---|---|
@@ -84,7 +83,7 @@ relay does to produce it:
 
 | Row | Implementation | API |
 |---|---|---|
-| `Wire.Codec` | the OCaml workload (OCaml 5, OxCaml) | `Codec.View.check`, `is_ok` and `get` per header, then `Codec.View.read` of a `Codec.View.field` per field, for CLCW too. Writing: `Codec.encode` of the default header with the fields that vary, one call per header |
+| `Wire.Codec` | the OCaml workload (OCaml 5, OxCaml) | `View.check` per header, then `View.get` per field, for CLCW too. Writing: `Codec.encode` of the default header with the fields that vary, one call per header |
 | `wire.ocaml` | generated OCaml, the module `Wire_ocaml.v` declares for `Space.packet_codec`, `Space.tm_frame_codec`, `Space.clcw_codec`: default target on OCaml 5, ``~target:`OxCaml`` on OxCaml | `check b len off` per header, the check of a codec of constant size, which takes no window, then an accessor per field. Writing: `write`, which takes the fields' values and tests each bitfield's range, per header |
 | `wire.rust` | generated Rust, the module `Wire_rust.v` declares for the same codecs | `check(buf, off)` and `get` per header, then an accessor per field, for CLCW too. Writing: `encode` of a `Record` literal per header |
 | `spacepackets` 0.19 (routing, gateway packets) | hand-written, zerocopy-based | `SpHeader::from_be_bytes`, then `apid()`, `data_len()`, `seq_count()`. Writing: `SpHeader::new_from_fields`, then `write_to_slice` |
@@ -321,8 +320,8 @@ pick for exactly this work:
 | Row | Implementation | API |
 |---|---|---|
 | `Wire.Codec stack decode` | interpreted codec (OCaml 5, OxCaml) | `Codec.decode` of one bounded stack codec |
-| `Wire.Codec stack check/sub/read` | interpreted codec (OCaml 5, OxCaml) | `View.check` of the same bounded stack codec, which builds nothing, then `View.sub` of each layer present (a `View.layer` of `Codec.layer` or `Codec.opt_layer` per sub-codec field) and a `View.read` of a `View.field` per field |
-| `Wire.Codec check/read, linked headers` | interpreted codecs of the fixed headers (OCaml 5, OxCaml) | `View.check`/`View.is_ok`/`View.get` per header, then a `View.read` of a `View.field` per field; the harness links the layers |
+| `Wire.Codec stack check/sub/read` | interpreted codec (OCaml 5, OxCaml) | `View.check` of the same bounded stack codec, which builds nothing, then `View.sub` of each layer present (`Codec.layer` or `Codec.opt_layer` of each sub-codec field) and a `View.get` per field |
+| `Wire.Codec check/read, linked headers` | interpreted codecs of the fixed headers (OCaml 5, OxCaml) | `View.check` per header, then a `View.get` per field; the harness links the layers |
 | `wire.ocaml fused stack`, `selected outputs` | generated OCaml, default target on OCaml 5, ``~target:`OxCaml`` on OxCaml | the fold `checksum` of the stack and `checksum_frames` (batch), which call the checksum visitor by name; `selected outputs` hands out only the checksum's fields |
 | `wire.ocaml View.check/view, linked headers` | generated OCaml record modules of the fixed headers | `check b len off`/`ok`/`get` per fixed header, then an accessor `<field> b v` per field; the harness links the layers, as the `wire.rust, linked headers` row does |
 | `wire.rust fused stack`, `selected outputs` | generated Rust, `Wire_rust.v` of the stack | the fold `checksum_frames` (batch), handing the outputs to the checksum visitor `gen.exe` writes; `selected outputs` hands out only the checksum's fields |
@@ -1025,7 +1024,7 @@ The NEON lanes rows, on OxCaml, count 10.4 / 1.0 (clcw) and 7.1 / 1.2
 ### One loop, interpreted or generated (`make bench-flow-swap`)
 
 Code written against a generated module's views runs on the interpreted
-form once a module gives `Codec.View` the generated module's names, as
+form once a module gives `View` the generated module's names, as
 doc/api.mld shows. `bench/rust/flow_swap.ml` is one flow counter written
 so: its header modules are those of `swap.ml`, and its one line
 `module H = Swap.Generated` picks them; the dune rules build the interpreted
@@ -1034,8 +1033,7 @@ rows from the same file with that line replaced by
 the sink. On the generated side each header is one line,
 `module Ipv4 = G_ipv4`; on the interpreted side a module of `check`,
 `is_ok`, `get` and the same accessors (`ihl`, `src_addr`, ...), each a
-`Codec.View.read` of a field resolved once, reading the types the codec
-declares.
+`View.get` of its field, reading the types the codec declares.
 
 Per frame the loop checks Ethernet, IPv4 (its options skipped by IHL) and
 TCP or UDP with the checks of the classifier above, and hands the IPv4

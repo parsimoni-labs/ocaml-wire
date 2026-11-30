@@ -90,14 +90,16 @@ let reads ?(fix = fun _ _ -> ()) codec ~decode ~validate =
       "decode"
       (outcome (fun () -> enc (ok (Codec.decode codec buf ~off))))
       (outcome (fun () -> decode buf ~off));
-    Alcotest.(check string)
-      "validate"
-      (outcome (fun () ->
-           ok (Codec.validate codec buf ~off);
-           ""))
-      (outcome (fun () ->
-           ok (validate buf ~off);
-           ""))
+    (* [View.check] answers a negative offset, a generated module raises. *)
+    if off >= 0 then
+      Alcotest.(check string)
+        "validate"
+        (outcome (fun () ->
+             ignore (ok (View.check codec buf ~off));
+             ""))
+        (outcome (fun () ->
+             ok (validate buf ~off);
+             ""))
   done
 
 (* [write v] builds the field carriers of [v], then writes them. A value a
@@ -334,11 +336,10 @@ let test_digest () =
   differ "bit order" (bits Msb_first) (bits Lsb_first);
   (* Operators and references the 3D printer spells alike. *)
   let two x y where =
-    let x = Field.v "x" x and y = Field.v "y" y in
+    let x = Field.v "x" x in
+    let y = Field.v "y" y ~where:(fun y -> where x y) in
     Wire.Private.Gen.digest
-      (Codec.v "D" ~where:(where x y)
-         (fun a b -> (a, b))
-         Codec.[ x $ fst; y $ snd ])
+      (Codec.v "D" (fun a b -> (a, b)) Codec.[ x $ fst; y $ snd ])
   in
   differ "lsr and lsr64"
     (two uint64 uint64 (fun x y ->
@@ -573,7 +574,7 @@ let test_numbers () =
       (fun x -> x)
       Codec.
         [
-          ( Field.v "x" uint64be ~self_constraint:(fun x -> Expr.(x <= int 1000))
+          ( Field.v "x" uint64be ~where:(fun x -> Expr.(Field.ref x <= int 1000))
           $ fun x -> x );
         ]
   in
@@ -629,7 +630,7 @@ let test_quotients () =
     if not (contains src needle) then
       Alcotest.failf "%s: %S is not in the module" what needle
   in
-  let field c = Field.v "x" uint8 ~self_constraint:c in
+  let field c = Field.v "x" uint8 ~where:(fun x -> c (Field.ref x)) in
   has "a quotient by a positive divisor"
     (src (field (fun x -> Expr.(x / (Field.ref n + int 1) = int 0))))
     "(f2_x / (f1_n + 1))";
@@ -785,7 +786,7 @@ let test_mapped () =
   | () -> Alcotest.fail "a different map of the same shape was accepted"
   | exception Invalid_argument _ -> ()
 
-(* [check buf ~off] answers a view exactly when [Codec.validate] accepts the
+(* [check buf ~off] answers a view exactly when [View.check] accepts the
    record at [off], and the codec's error otherwise, and each accessor
    [<field> v] of the view then reads what [Codec.decode] reads at [off]: in
    a module with views and in one with fields under maps, which has no
@@ -798,15 +799,17 @@ let viewed ?(fix = fun _ _ -> ()) codec ~expect ~check =
     let off = Random.State.int rand (len - size + 3) - 1 in
     if Random.State.bool rand && off >= 0 && off + size <= len then fix buf off;
     let expected =
-      outcome (fun () -> expect (ok (Codec.decode codec buf ~off)))
+      outcome (fun () ->
+          ignore (ok (View.check codec buf ~off));
+          expect (ok (Codec.decode codec buf ~off)))
     in
     let got =
       outcome (fun () ->
           match check buf off with
           | Ok s -> s
           | Error at -> (
-              match Codec.validate codec buf ~off with
-              | Ok () -> "accepted by the codec"
+              match View.check codec buf ~off with
+              | Ok _ -> "accepted by the codec"
               | Error e when e.at = at -> Wire_runtime.Errors.fail e
               | Error e -> Fmt.str "refused at %d, the codec %a" at Error.pp e))
     in
@@ -882,8 +885,8 @@ let test_failed_views () =
 
 (* A record that does not fit reports the first field in order that fails a
    check where it fits, before the end of input, as the validator 3d.exe
-   generates does: [Checked]'s where clause is checked with [Length], the last
-   field it reads. The generated module answers what the codec does. *)
+   generates does: the constraint of [Checked]'s [Length], which reads [IHL],
+   is checked with [Length]. The generated module answers what the codec does. *)
 let test_short_faults () =
   let error = function
     | Ok _ -> "ok"
@@ -896,19 +899,19 @@ let test_short_faults () =
         Alcotest.(check string) (Fmt.str "%s %S" name s) expected got
       in
       check "codec decode" (error (Codec.decode Schemas.checked buf ~off:0));
-      check "codec validate" (error (Codec.validate Schemas.checked buf ~off:0));
+      check "codec validate" (error (View.check Schemas.checked buf ~off:0));
       check "generated decode" (error (G_checked.decode buf ~off:0));
       check "generated validate" (error (G_checked.validate buf ~off:0)))
     [
       ("\x55", "Version@0: field constraint violated (value 5)");
-      ("\x45\x00\x00\x00", "@0: where clause violated");
+      ("\x45\x00\x00\x00", "Length@1: field constraint violated (value 0)");
       ("\x45\x00\x50\x00", "TTL@3: field constraint violated (value 0)");
       ("\x45\x00\x50\x01", "@0: unexpected EOF: expected 5 bytes, got 4");
-      ("\x45\x00\x00\x00\x00", "@0: where clause violated");
+      ("\x45\x00\x00\x00\x00", "Length@1: field constraint violated (value 0)");
     ]
 
-(* A [where] clause over a bitfield is checked with it, before the constraint
-   of a later bitfield of the same word, whether the record fits or not. *)
+(* The constraint of a bitfield is checked with it, before the constraint of a
+   later bitfield of the same word, whether the record fits or not. *)
 let test_where_bits () =
   let error = function
     | Ok _ -> "ok"
@@ -921,13 +924,12 @@ let test_where_bits () =
         Alcotest.(check string) (Fmt.str "%s %S" name s) expected got
       in
       check "codec decode" (error (Codec.decode Schemas.where_bits buf ~off:0));
-      check "codec validate"
-        (error (Codec.validate Schemas.where_bits buf ~off:0));
+      check "codec validate" (error (View.check Schemas.where_bits buf ~off:0));
       check "generated decode" (error (G_where_bits.decode buf ~off:0));
       check "generated validate" (error (G_where_bits.validate buf ~off:0)))
     [
-      ("\xff", "@0: where clause violated");
-      ("\xff\x00\x00", "@0: where clause violated");
+      ("\xff", "A@0: field constraint violated (value 15)");
+      ("\xff\x00\x00", "A@0: field constraint violated (value 15)");
       ("\x0f", "B@0: field constraint violated (value 15)");
       ("\x0f\x00\x00", "B@0: field constraint violated (value 15)");
     ]
@@ -949,7 +951,7 @@ let test_cut_subs () =
           Alcotest.(check string) (Fmt.str "%s %s %S" name what s) expected got
         in
         check "codec decode" (error (Codec.decode codec buf ~off:0));
-        check "codec validate" (error (Codec.validate codec buf ~off:0));
+        check "codec validate" (error (View.check codec buf ~off:0));
         check "generated decode" (error (decode buf ~off:0));
         check "generated validate" (error (validate buf ~off:0)))
       cases
@@ -1561,8 +1563,8 @@ let test_portable () =
     Codec.v "One" Fun.id
       Codec.
         [
-          Field.v "x" t ~self_constraint:(fun x ->
-              Expr.(x + int 0x3FFF_FF00 >= int 0))
+          Field.v "x" t ~where:(fun x ->
+              Expr.(Field.ref x + int 0x3FFF_FF00 >= int 0))
           $ Fun.id;
         ]
   in
@@ -1793,7 +1795,7 @@ let test_region_left_to_next () =
 let test_plan_signed_output () =
   let open Wire in
   let negative =
-    Field.v "negative" int8 ~self_constraint:(fun x -> Expr.(x < int 0))
+    Field.v "negative" int8 ~where:(fun x -> Expr.(Field.ref x < int 0))
   in
   let codec = Codec.v "NegativeOutput" Fun.id Codec.[ negative $ Fun.id ] in
   let output =

@@ -93,11 +93,11 @@ val setter :
   unit
 (** [setter ?env c f buf off x] writes [x] as the field [f] of the view of the
     record of [c] at [off] in [buf], failing the test when the check refuses the
-    record. *)
+    record or {!View.set} refuses the write. *)
 
 val accepts : ?env:Param.env -> 'r Codec.t -> bytes -> int -> bool
-(** [accepts ?env c buf off] is [true] iff {!Codec.View.check} passes the record
-    of [c] at [off] in [buf]. *)
+(** [accepts ?env c buf off] is [true] iff {!View.check} passes the record of
+    [c] at [off] in [buf]. *)
 
 val codec_of_typ : 'a typ -> 'a Codec.t
 (** [codec_of_typ t] is the codec of one field of type [t]. *)
@@ -163,8 +163,8 @@ val projection_f_x : UInt8.t Field.t
 (** [projection_f_x] is the field {!projection_codec}'s checks refer to. *)
 
 val projection_codec : meta_record Codec.t
-(** [projection_codec] is a one-field record carrying a where clause, a
-    constraint and an action over parameters. *)
+(** [projection_codec] is a one-field record whose field carries a constraint
+    over a parameter and an action assigning an output parameter. *)
 
 val skip_unless_gc_counters : unit -> unit
 (** [skip_unless_gc_counters ()] skips the current test unless the runtime

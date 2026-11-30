@@ -10,8 +10,8 @@
     [t], the type [CODEC] of the codec value and a functor [Make] over it, whose
     [parse] answers [(t, Wire.Error.t) result]. The validator only accepts or
     refuses, and a refused record is input: its error is the one
-    {!Wire.Codec.validate} answers for the codec, the bytes and the offset,
-    computed in OCaml out of the validator's path. Where [Wire.Codec.validate]
+    {!Wire.View.val-check} answers for the codec, the bytes and the offset,
+    computed in OCaml out of the validator's path. Where [Wire.View.check]
     accepts a record the validator refused, the two disagree, a defect of one of
     them, and [parse] answers that the record fails as a whole: a
     [Constraint_failed { which = Where; value = None }] at the offset, with no

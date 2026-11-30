@@ -12,7 +12,9 @@ let assign_codec =
   let next = Param.output "next" uint8 in
   let size_p = Param.output "size" uint32be in
   let wide = Param.output "wide" uint16be in
-  let x = Field.v "x" uint16be ~self_constraint:Expr.(fun x -> x <= int 200) in
+  let x =
+    Field.v "x" uint16be ~where:(fun x -> Expr.(Field.ref x <= int 200))
+  in
   let y = Field.v "y" uint8 in
   Codec.v "AssignNarrow"
     (fun x y -> (x, y))
@@ -321,10 +323,12 @@ let sz_present = Expr.(sizeof_this = Field.ref sz_a)
 let test_sizeof_this_gates () =
   Gate.needs_3d_exe ();
   let where =
+    let a =
+      Field.v "a" uint8 ~where:(fun a -> Expr.(sizeof_this = Field.ref a))
+    in
     Codec.v "SzWhere"
-      ~where:Expr.(sizeof_this = Field.ref sz_a)
       (fun a b -> (a, b))
-      Codec.[ sz_a $ fst; Field.v "b" uint8 $ snd ]
+      Codec.[ a $ fst; Field.v "b" uint8 $ snd ]
   in
   let opt_fixed =
     sz_record "SzOptFixed" (Field.optional "c" ~present:sz_present uint8)

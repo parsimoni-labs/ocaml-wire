@@ -2,18 +2,16 @@
 
     {2 Access model}
 
-    - {!decode} constructs a full record. It checks field constraints,
-      [where]-clauses, and fires field actions, and allocates the record value.
+    - {!decode} constructs a full record. It checks field constraints, fires
+      field actions, and allocates the record value.
 
     - {!validate} checks a record without constructing it and answers its error.
       Field [~action]s fire, so {!validate} and {!decode} agree on what is
       valid; nothing is written back, so the output parameters an action assigns
       are not observable.
 
-    - {!View} checks a record once, against every bound and constraint of the
-      codec, and then reads and writes its fields directly in the buffer,
-      without checking them again. Use it for untrusted input: a field is read
-      only from a record that passed, in the buffer it passed in. *)
+    - {!View} checks a record once and reads and writes its fields in place,
+      each write keeping the record one that passes its check. *)
 
 type ('a, 'r) field
 (** A field bound to a record projection. The binding retains the identity of
@@ -44,13 +42,7 @@ val field_proj : ('a, 'r) field -> 'r -> 'a
 (** [field_proj f r] is the value of [f] in the record [r], by the projection
     [f] was bound with. *)
 
-val v :
-  string ->
-  ?where:bool Types.expr ->
-  ?doc:string ->
-  'f ->
-  ('f, 'r) fields ->
-  'r t
+val v : string -> ?doc:string -> 'f -> ('f, 'r) fields -> 'r t
 (** [v name constructor fields] seals a codec from a field list. [?doc] attaches
     a free-text note (e.g. an RFC citation) that the documentation projection
     renders as a [/*++ ... --*/] comment on the codec's 3D typedef; see
@@ -67,9 +59,9 @@ val v :
     Raises [Invalid_argument] if two fields have the same name, if distinct
     parameter handles referenced by the codec have the same name, if the field
     list has a shape EverParse 3D cannot validate (such as a field that consumes
-    the rest of the buffer followed by more fields), or if a field constraint, a
-    field action or [?where] refers to a field it cannot see: a constraint or an
-    action sees the fields before it and its own, and [?where] sees them all.
+    the rest of the buffer followed by more fields), or if a field constraint or
+    a field action refers to a field it cannot see: the fields before it and its
+    own.
 
     The first operation on the codec raises [Invalid_argument] for what only the
     compile finds, and raises it again on every later call: a size expression
@@ -180,10 +172,9 @@ val encode : ?env:Param.env -> 'r t -> 'r -> bytes -> int -> unit
 
     Also raises [Invalid_argument] on a record {!decode} would reject: a closed
     enum field carrying an unlisted value, an [all_zeros] field carrying a
-    non-zero byte, a [byte_array_where] byte failing its refinement, or a
-    [where] clause or field [~constraint_] that does not hold for the values
-    given. Encode never emits bytes its own decoder refuses. Field [~action]s
-    are not run by encode.
+    non-zero byte, a [byte_array_where] byte failing its refinement, or a field
+    [~where] that does not hold for the values given. Encode never emits bytes
+    its own decoder refuses. Field [~action]s are not run by encode.
 
     Encode is not all-or-nothing: it writes the record field by field and checks
     the result, so after any of those raises the bytes from [off] on hold a
@@ -233,20 +224,20 @@ val get :
 
 (** {2:defs Definitions, layers and paths} *)
 
-(** The definitions of the public API: a field bound to a record
-    ({!constructor-Def}), or the field of the record a layer holds
-    ({!constructor-Path}). *)
-type ('a, 'r) def =
-  | Def : ('a, 'r) field -> ('a, 'r) def
-  | Path : ('s, 'r) layer * ('a, 's) def -> ('a option, 'r) def
+type ('a, 'r) def
+(** The type for the fields of the public API: a field bound to a record, or the
+    field of the record a layer holds (a path). Each keeps how the last codec
+    that read it resolved it. *)
 
-(** The fields that hold a record: present ({!constructor-Layer}), optional
-    ({!constructor-Opt_layer}), or held by the record of another layer
-    ({!constructor-Under}). *)
-and ('s, 'r) layer =
-  | Layer : ('s, 'r) field -> ('s, 'r) layer
-  | Opt_layer : ('s option, 'r) field -> ('s, 'r) layer
-  | Under : ('s, 'r) layer * ('t, 's) layer -> ('t, 'r) layer
+type ('s, 'r) layer
+(** The type for the fields that hold a record: present, optional, or held by
+    the record of another layer. *)
+
+val def : ('a, 'r) field -> ('a, 'r) def
+(** [def f] is the field [f] of the public API. *)
+
+val def_field : ('a, 'r) def -> ('a, 'r) field option
+(** [def_field d] is the field [d] binds, [None] for a path. *)
 
 val layer : ('s, 'r) def -> ('s, 'r) layer
 (** [layer f] is [f] as a layer. Raises [Invalid_argument] unless [f] holds a
@@ -274,57 +265,39 @@ val fields_of_defs : ('f, 'r, 'r) Defs.t -> ('f, 'r) fields
 
 (** {2:views Checked views} *)
 
-(** Checked views: the implementation of [Wire.Codec.View]. A check and a view
-    are the offset of the record, a refused check [-1]. A view reads and writes
-    its fields directly in the buffer, without checking them again. *)
+(** Checked views: the implementation of [Wire.View]. *)
 module View : sig
   type 'r codec := 'r t
-  type ('b, 'r) check = int
-  type ('b, 'r) t = int
+
+  type 'r t
+  (** The type for records ['r] that passed their check. *)
 
   val check :
     ?env:Param.env ->
     ?len:int ->
     'r codec ->
-    'b Buf.t ->
+    bytes ->
     off:int ->
-    ('b, 'r) check
-  (** [check c b ~off] is [off] if the record of [c] at [off] passes {!validate}
-      in the [len] bytes there, and [-1] otherwise. Raises [Invalid_argument]
-      only on [env]. *)
+    ('r t, Error.t) result
+  (** [check c buf ~off] is [Wire.View.check]. *)
 
-  val is_ok : ('b, 'r) check -> bool
-  (** [is_ok k] is [k >= 0]. *)
+  val get : 'r t -> ('a, 'r) def -> 'a
+  (** [get v f] is [Wire.View.get]. *)
 
-  val get : ('b, 'r) check -> ('b, 'r) t
-  (** [get k] is [k]. Raises [Invalid_argument] if [k] is refused. *)
+  val set : 'r t -> ('a, 'r) def -> 'a -> (unit, Error.t) result
+  (** [set v f x] is [Wire.View.set]. *)
 
-  type ('a, 'r) rfield
-  (** The type for fields resolved in a codec. *)
+  val sub : 'r t -> ('s, 'r) layer -> 's t option
+  (** [sub v l] is [Wire.View.sub]. *)
 
-  val field : 'r codec -> ('a, 'r) def -> ('a, 'r) rfield
-  (** [field c f] is [f] resolved in [c]. Raises [Invalid_argument] if [f] is
-      not one of [c]'s, and for a field an input parameter of [c] places. *)
+  val codec : 'r t -> 'r codec
+  (** [codec v] is the codec [v] was checked with. *)
 
-  val read : 'b Buf.t -> ('b, 'r) t -> ('a, 'r) rfield -> 'a
-  (** [read b v f] is the field [f] of the record [v] of [b], or its zero where
-      it lies outside [b]. *)
+  val buf : 'r t -> bytes
+  (** [buf v] is the buffer of [v]. *)
 
-  val set : 'b Buf.t -> ('b, 'r) t -> ('a, 'r) rfield -> 'a -> unit
-  (** [set b v f x] writes [x] as the field [f] of the record [v] of [b],
-      without checking it against the codec's constraints. *)
-
-  val offset : ('b, 'r) t -> int
-  (** [offset v] is where the record of the view [v] starts in its buffer. *)
-
-  type ('s, 'r) sub_layer
-  (** The type for layers resolved in a codec. *)
-
-  val layer : 'r codec -> ('s, 'r) layer -> ('s, 'r) sub_layer
-  (** [layer c l] is [l] resolved in [c]. *)
-
-  val sub : 'b Buf.t -> ('b, 'r) t -> ('s, 'r) sub_layer -> ('b, 's) check
-  (** [sub b v l] is the check of the record [l] holds in the record [v]. *)
+  val offset : 'r t -> int
+  (** [offset v] is where the record of [v] starts in its buffer. *)
 
   val fold :
     ?env:Param.env ->
@@ -338,7 +311,7 @@ module View : sig
     init:'acc ->
     f:('acc -> 'f) ->
     ('acc, Error.t * 'acc) result
-  (** [fold c fields buf ~init ~f] is [Wire.Codec.View.fold]. *)
+  (** [fold c fields buf ~init ~f] is [Wire.View.fold]. *)
 end
 
 val zeroterm_nul_pos : bytes -> first:int -> limit:int -> int
@@ -428,7 +401,7 @@ val opaque :
     a record [check] accepted, [extent] is where the record at an offset ends,
     [write] writes a value and returns where it ends, raising [Invalid_argument]
     on a value [check] would refuse, [size_of_value] is how many bytes [write]
-    writes, and [components] reads its fields for {!get} and {!View.field}.
+    writes, and [components] reads its fields for {!get} and {!View.get}.
     Internal use. *)
 
 val wire_size_info : 'r t -> [ `Fixed of int | `Variable of bytes -> int -> int ]
@@ -522,7 +495,7 @@ module Gen : sig
 
   val paths : 'r t -> ('f, 'k, 'r) Defs.t -> string list list
   (** [paths t fields] is the path of each of [fields], the names of the fields
-      from [t] down. Raises [Invalid_argument] as {!View.field} does. *)
+      from [t] down. Raises [Invalid_argument] as {!View.get} does. *)
 
   val digest : 'r t -> string
   (** [digest t] names the shape of [t]: its fields, their types and

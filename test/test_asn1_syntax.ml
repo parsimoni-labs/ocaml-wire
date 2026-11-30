@@ -710,7 +710,7 @@ let test_sequence_repeated_name () =
 let test_field_refined_component () =
   let a = Asn1.required "a" Asn1.bool in
   rejects ~msg:"is an ASN.1 component, which takes no constraint" (fun () ->
-      Field.v "a" ~constraint_:(Expr.bool true) (Field.typ a))
+      Field.v "a" ~where:(fun _ -> Expr.bool true) (Field.typ a))
 
 let suite =
   ( "asn1_syntax",

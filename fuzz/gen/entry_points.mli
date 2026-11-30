@@ -1,5 +1,5 @@
 (** The alternate entry points ([Codec.to_string], [Codec.to_bytes], a codec
-    embedded as a field, and [validate]) over the whole registry. *)
+    embedded as a field, and [View.check]) over the whole registry. *)
 
 val entry_point_cases : string -> Alcobar.test_case list
 (** [entry_point_cases label] round-trips the alternate entry points over a

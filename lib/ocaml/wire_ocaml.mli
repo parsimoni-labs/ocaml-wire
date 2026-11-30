@@ -1,13 +1,13 @@
 (** OCaml code generated from a codec.
 
     [Wire_ocaml] writes the {e generated} form of a codec: an OCaml module with
-    the concepts of the interpreted form, the views of {!Wire.Codec.View}, under
-    the same names. [check], which answers a view of type [t] or the codec's
-    error, and [decode], [validate] and [encode] are values of the module; each
-    field is a function of a view named after it, its accessor, with
-    [set_<field>] beside it where a store keeps the record valid; and the module
-    has the folds named when it is generated, [fold] by default. Switching from
-    one form to the other is a rename: [View.check packet buf ~off] is
+    the concepts of the interpreted form, the views of {!Wire.View}, under the
+    same names. [check], which answers a view of type [t] or the codec's error,
+    and [decode], [validate] and [encode] are values of the module; each field
+    is a function of a view named after it, its accessor, with [set_<field>]
+    beside it where a store keeps the record valid; and the module has the folds
+    named when it is generated, [fold] by default. Switching from one form to
+    the other is a rename: [View.check packet buf ~off] is
     [Space_packet.check buf ~off], and [View.get v apid] is
     [Space_packet.apid v]. {{!modules}The generated module} gives the signatures
     every module meets.
@@ -72,15 +72,14 @@ type 'r fold
 
 val fold : ?name:string -> ('f, 'k, 'r) Wire.Codec.fields -> 'r fold
 (** [fold ~name fields] is the fold [name] (defaults to ["fold"]) of the module,
-    which hands its [f] [fields], as {!Wire.Codec.View.fold} does: the same
-    list, a path ({!Wire.Codec.( / )}) naming a field under a layer. [f] takes
-    each field labelled by its path, the accessor names of its fields from the
-    codec down joined with ['_'] ([ipv4 // tcp / dst_port] is
-    [~ipv4_tcp_dst_port]), so two fields of one type cannot be swapped. Each is
-    an integer or a float field, of the type its accessor answers, an option
-    where the field is optional; a field under a layer is one option more, as
-    {!Wire.Codec.( / )} types it, [None] where an optional layer of its path is
-    absent. *)
+    which hands its [f] [fields], as {!Wire.View.fold} does: the same list, a
+    path ({!Wire.Codec.( / )}) naming a field under a layer. [f] takes each
+    field labelled by its path, the accessor names of its fields from the codec
+    down joined with ['_'] ([ipv4 // tcp / dst_port] is [~ipv4_tcp_dst_port]),
+    so two fields of one type cannot be swapped. Each is an integer or a float
+    field, of the type its accessor answers, an option where the field is
+    optional; a field under a layer is one option more, as {!Wire.Codec.( / )}
+    types it, [None] where an optional layer of its path is absent. *)
 
 type t
 (** The type for the module generated from a codec. *)
@@ -220,8 +219,8 @@ module type FIXED = sig
 
   val check : bytes -> off:int -> (t, Wire.Error.t) result
   (** [check buf ~off] is the view of the record at [off] in [buf], as
-      {!Wire.Codec.View.check} makes it, or the codec's error. It never raises:
-      a negative [off] or a record [buf] does not hold is an
+      {!Wire.View.check} makes it, or the codec's error. It never raises: a
+      negative [off] or a record [buf] does not hold is an
       {!Wire.Error.constructor-Unexpected_eof} at [off]. *)
 end
 
@@ -256,11 +255,11 @@ module type FOLD = sig
     init:'acc ->
     f:'acc visitor ->
     ('acc, Wire.Error.t * 'acc) result
-  (** [fold buf ~init ~f] is {!Wire.Codec.View.fold} of the module's codec and
-      fields: the records lie back to back from offset [0], in slots of [stride]
-      bytes, or in the frames of [lens.(i)] bytes at [offs.(i)]; a refused
-      record stops the fold with [Error (e, acc)], or in slots or frames is
-      [invalid acc]. Raises [Invalid_argument] as that fold does. *)
+  (** [fold buf ~init ~f] is {!Wire.View.fold} of the module's codec and fields:
+      the records lie back to back from offset [0], in slots of [stride] bytes,
+      or in the frames of [lens.(i)] bytes at [offs.(i)]; a refused record stops
+      the fold with [Error (e, acc)], or in slots or frames is [invalid acc].
+      Raises [Invalid_argument] as that fold does. *)
 end
 
 (**/**)

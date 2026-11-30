@@ -1,9 +1,8 @@
 (* CLCW polling: the word stream and the anomaly check, each word checked by
-   Wire's [Codec.View.check] and its fields read from the view with
-   [Codec.View.read]. *)
+   Wire's [View.check] and its fields read from the view with [View.get]. *)
 
 module C = Wire.Codec
-module V = C.View
+module V = Wire.View
 
 let word_size = Wire.Codec.min_size Space.clcw_codec
 let cf_report = Space.bf_cw_report
@@ -53,21 +52,15 @@ type state = {
 
 let state buf =
   let n_words = Bytes.length buf / word_size in
-  let w_lockout = V.field Space.clcw_codec cf_lockout in
-  let w_wait = V.field Space.clcw_codec cf_wait in
-  let w_retransmit = V.field Space.clcw_codec cf_retransmit in
-  let w_report = V.field Space.clcw_codec cf_report in
   let anomalies = ref 0 in
   let expected_seq = ref 0 in
   let process_word buf off =
-    let (Wire.Buf.Any b) = Wire.Buf.v buf in
-    let k = V.check Space.clcw_codec b ~off in
-    if V.is_ok k then
-      let v = V.get k in
-      detect_anomaly ~lockout:(V.read b v w_lockout) ~wait:(V.read b v w_wait)
-        ~retransmit:(V.read b v w_retransmit) ~report:(V.read b v w_report)
-        anomalies expected_seq
-    else incr anomalies
+    match V.check Space.clcw_codec buf ~off with
+    | Ok v ->
+        detect_anomaly ~lockout:(V.get v cf_lockout) ~wait:(V.get v cf_wait)
+          ~retransmit:(V.get v cf_retransmit) ~report:(V.get v cf_report)
+          anomalies expected_seq
+    | Error _ -> incr anomalies
   in
   let step_once, reset_cycle =
     Bench_lib.cycling ~data:buf ~n_items:n_words ~size:word_size process_word

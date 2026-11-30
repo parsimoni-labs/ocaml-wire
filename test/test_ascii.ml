@@ -320,8 +320,12 @@ let test_param_ref () =
   in
   renders "rest_bytes" s "total - sizeof(this)"
 
-let wide self_int64 =
-  struct_ "Wide" [ Wire.Private.Named (Field.v "mask" ~self_int64 uint64be) ]
+let wide pred =
+  struct_ "Wide"
+    [
+      Wire.Private.Named
+        (Field.v "mask" ~where:(fun f -> pred (Field.int64 f)) uint64be);
+    ]
 
 let test_int64_operators () =
   renders "land64"

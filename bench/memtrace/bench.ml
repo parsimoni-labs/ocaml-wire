@@ -336,55 +336,51 @@ let cf_lockout = Space.bf_cw_lockout
 let cf_wait = Space.bf_cw_wait
 let cf_retransmit = Space.bf_cw_retransmit
 
-module V = Wire.Codec.View
+module V = Wire.View
 
 (* The view of a CLCW word the bench wrote itself. *)
 let clcw_view b off =
-  let k = V.check clcw_codec b ~off in
-  if V.is_ok k then V.get k
-  else Fmt.failwith "CLCW: the check refused the word at %d" off
+  match V.check clcw_codec b ~off with
+  | Ok v -> v
+  | Error e -> Fmt.failwith "CLCW at %d: %a" off Wire.Error.pp e
+
+let set v f x =
+  match V.set v f x with
+  | Ok () -> ()
+  | Error e -> Fmt.failwith "CLCW: %a" Wire.Error.pp e
 
 let run_zero_copy () =
   let data = clcw_data n_values in
-  let report = V.field clcw_codec cf_report in
   Fmt.pr "  CLCW zero-copy get...\n%!";
   for _ = 1 to iterations do
     for i = 0 to Array.length data - 1 do
-      let (Wire.Buf.Any b) = Wire.Buf.v data.(i) in
-      ignore (V.read b (clcw_view b 0) report)
+      ignore (V.get (clcw_view data.(i) 0) cf_report)
     done
   done;
   Fmt.pr "  CLCW zero-copy set...\n%!";
   for _ = 1 to iterations do
     for i = 0 to Array.length data - 1 do
-      let (Wire.Buf.Any b) = Wire.Buf.v data.(i) in
-      V.set b (clcw_view b 0) report 42
+      set (clcw_view data.(i) 0) cf_report 42
     done
   done;
   Fmt.pr "  CLCW zero-copy roundtrip...\n%!";
   for _ = 1 to iterations do
     for i = 0 to Array.length data - 1 do
-      let (Wire.Buf.Any b) = Wire.Buf.v data.(i) in
-      let v = clcw_view b 0 in
-      V.set b v report (V.read b v report)
+      let v = clcw_view data.(i) 0 in
+      set v cf_report (V.get v cf_report)
     done
   done
 
 let run_clcw_polling () =
   let data = clcw_data n_values in
-  let lockout = V.field clcw_codec cf_lockout in
-  let wait = V.field clcw_codec cf_wait in
-  let retransmit = V.field clcw_codec cf_retransmit in
-  let report = V.field clcw_codec cf_report in
   Fmt.pr "  CLCW polling (4 bitfield reads per word)...\n%!";
   for _ = 1 to iterations do
     for i = 0 to Array.length data - 1 do
-      let (Wire.Buf.Any b) = Wire.Buf.v data.(i) in
-      let v = clcw_view b 0 in
-      let lockout = V.read b v lockout in
-      let wait = V.read b v wait in
-      let retransmit = V.read b v retransmit in
-      let report = V.read b v report in
+      let v = clcw_view data.(i) 0 in
+      let lockout = V.get v cf_lockout in
+      let wait = V.get v cf_wait in
+      let retransmit = V.get v cf_retransmit in
+      let report = V.get v cf_report in
       ignore (Sys.opaque_identity (lockout + wait + retransmit + report))
     done
   done

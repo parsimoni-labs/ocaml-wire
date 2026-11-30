@@ -3,8 +3,8 @@
     Compares three tiers for accessing fields in binary protocol headers, all
     derived from the same Wire DSL definition: 1. EverParse C -- verified C
     validator in a tight C loop 2. OCaml->C FFI -- calling EverParse from OCaml
-    3. Pure OCaml -- Wire.Codec.View: check, then read or set (zero-copy field
-    access) *)
+    3. Pure OCaml -- Wire.View: check, then read or set (zero-copy field access)
+*)
 
 open Bench_lib
 open Demo_bench_cases
@@ -49,7 +49,7 @@ let () =
   Fmt.pr "All three tiers validate the same record sequence.\n";
   Fmt.pr "  C        = EverParse validate+extract selected field in C\n";
   Fmt.pr "  FFI      = same EverParse projection, called from OCaml\n";
-  Fmt.pr "  OCaml    = Wire Codec.View check and read of the same field\n";
+  Fmt.pr "  OCaml    = Wire View.check and read of the same field\n";
 
   run_table ~title:"Read: projected field access (ns/op)" ~n
     (List.map read_row read_benchmark_cases);

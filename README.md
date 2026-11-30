@@ -133,39 +133,25 @@ Error "@0: unexpected EOF: expected 6 bytes, got 4"
 ### Views
 
 A router reads one field of each packet, so copying the other six fields is
-wasted work. A view lets it read the field where it lies. `View.check` checks the whole record once,
-against every bound and constraint of the codec, and never raises on bad
-bytes, a bad offset or a bad length. `View.is_ok` tells whether the check
-passed, and `View.get` turns a check that passed into a view. `View.read`
-then reads one field of the view and `View.set` writes one, and neither
-checks the record again.
+wasted work. A view lets it read the field where it lies. `View.check` checks
+the whole record once, against every bound and constraint of the codec, and
+returns the view of the record or the `Error.t` that `Codec.decode` returns
+for the same bytes. It never raises on bad bytes, a bad offset or a bad
+length. `View.get` then reads one field of the view and `View.set` writes
+one, each taking the field bound with `Codec.( $ )`, and neither checks the
+record again to read it.
 
 ```ocaml
-module View = Codec.View
-
-let apid_f = View.field packet apid
-
 let reroute buf ~off ~from ~to_ =
-  let (Buf.Any b) = Buf.v buf in
-  let c = View.check packet b ~off in
-  if View.is_ok c then begin
-    let v = View.get c in
-    if View.read b v apid_f = from then View.set b v apid_f to_
-  end
+  match View.check packet buf ~off with
+  | Error e -> Error e
+  | Ok v -> if View.get v apid = from then View.set v apid to_ else Ok ()
 ```
 
-`View.field packet apid` finds where the field lies in the codec, so it runs
-once per field and not once per record. `Buf.v buf` gives the buffer a type
-`'b` that no other buffer shares, and the pattern `Buf.Any b` binds the typed
-buffer to `b`. The check and the view carry `'b` in their types, so the
-compiler rejects a view used on another buffer.
-
-`View.set` checks only that the new value fits its field: an `apid` wider
-than 11 bits raises `Invalid_argument`. It does not check the constraints of
-the codec, so check the record again after a group of writes. When a check
-fails, `Codec.validate` gives its `Error.t`. A check and a view are immediate
-integers, so `View.is_ok` and `View.get` allocate nothing, and `View.check`
-allocates nothing for a codec of constant size.
+`View.set` keeps the record valid. When the new value breaks a constraint of
+the codec, it puts the old bytes back and returns the error. A value that the
+field can never hold raises `Invalid_argument`: an `apid` wider than 11 bits,
+for example.
 
 ### Folds
 
@@ -181,7 +167,7 @@ Below, `reroute` changes the `apid` of `buf` from `0x123` to `0x42`, which is
 
 ```ocaml
 # reroute buf ~off:0 ~from:0x123 ~to_:0x42;;
-- : unit = ()
+- : (unit, Error.t) result = Ok ()
 # View.fold packet Codec.[ apid ] (Bytes.cat buf buf) ~init:[]
     ~f:(fun acc apid -> apid :: acc);;
 - : (int list, Error.t * int list) result = Ok [66; 66]
@@ -336,7 +322,7 @@ which inputs each accepts and which fields each reads.
 EverParse that wrote the C.
 
 `Wire_stubs.generate` binds the validator to OCaml. The stubs it writes have
-a `parse` that returns the record, or the `Error.t` that `Codec.validate`
+a `parse` that returns the record, or the `Error.t` that `View.check`
 returns for the same bytes. [docs/projection.md](docs/projection.md)
 describes [the visitor](docs/projection.md#the-ffi-visitor) and
 [custom visitors](docs/projection.md#custom-visitors) that keep fewer fields.
@@ -356,7 +342,7 @@ express each of them.
 | Bytes of a constant size, of a size an earlier field gives, or up to a zero byte, copied or as a slice of the buffer | `byte_array`, `byte_slice`, `zeroterm` |
 | Arrays, byte-budgeted lists and nested codecs | `array`, `Field.repeat`, `nested`, `codec` |
 | Optional fields and tagged unions | `Field.optional`, `casetype`, `Field.union` |
-| Constraints on a field or on the record, and actions | `where`, `Field.v ~constraint_`, `Codec.v ~where`, `Action` |
+| Constraints on a field, and actions | `Field.v ~where`, `Action` |
 | Parameters a caller passes to the codec | `Param` |
 
 Building a codec with a shape that 3D cannot express raises

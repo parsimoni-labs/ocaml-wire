@@ -168,10 +168,9 @@ let test_visitor_member_c_types () =
   check "map uint64" "uint64_t" (member_c_type (plain (id uint64)));
   check "enum uint8" "uint8_t" (member_c_type (plain (enum "E" ev uint8)));
   check "enum uint16" "uint16_t" (member_c_type (plain (enum "E" ev uint16be)));
-  check "where uint16" "uint16_t"
-    (member_c_type (plain (where Expr.true_ uint16)));
-  check "where uint64" "uint64_t"
-    (member_c_type (plain (where Expr.true_ uint64)));
+  let refined t _ = Field.v "a" ~where:(fun _ -> Expr.true_) t in
+  check "where uint16" "uint16_t" (member_c_type (refined uint16));
+  check "where uint64" "uint64_t" (member_c_type (refined uint64));
   check "static optional uint8" "uint8_t" (member_c_type (static uint8));
   check "static optional uint16" "uint16_t" (member_c_type (static uint16));
   check "static optional uint64" "uint64_t" (member_c_type (static uint64));

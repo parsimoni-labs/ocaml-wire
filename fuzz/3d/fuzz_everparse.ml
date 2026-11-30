@@ -253,7 +253,7 @@ let c_compile_cases =
 
    The replay is written out here rather than reusing [Wire_3d]'s own verdict,
    so the check does not lean on the code it is checking. It answers the same
-   question: does the record decode, validate, and span exactly the bytes on the
+   question: does the record decode, pass its check, and span exactly the bytes on the
    line, under that line's parameters. *)
 
 let corpus_count = 24
@@ -338,9 +338,9 @@ let record_spans codec env b =
   match Wire.Codec.decode ?env codec b ~off:0 with
   | Error _ -> false
   | Ok _ -> (
-      match Wire.Codec.validate ?env codec b ~off:0 with
+      match Wire.View.check ?env codec b ~off:0 with
       | Error _ -> false
-      | Ok () -> Wire.Codec.size_at ?env codec b ~off:0 = Ok (Bytes.length b))
+      | Ok _ -> Wire.Codec.size_at ?env codec b ~off:0 = Ok (Bytes.length b))
 
 (* Shapes whose accepting side the seeder cannot construct, so
    [generate_corpus] refuses rather than emit a corpus that says the same thing

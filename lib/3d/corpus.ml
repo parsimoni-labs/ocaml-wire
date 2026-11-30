@@ -19,9 +19,9 @@ let codec_verdict ?env c buf =
   match Wire.Codec.decode ?env c buf ~off:0 with
   | Error e -> `Reject e
   | Ok _ -> (
-      match Wire.Codec.validate ?env c buf ~off:0 with
+      match Wire.View.check ?env c buf ~off:0 with
       | Error e -> `Reject e
-      | Ok () -> (
+      | Ok _ -> (
           match Wire.Codec.size_at ?env c buf ~off:0 with
           | Error e -> `Reject e
           | Ok n -> if n = Bytes.length buf then `Accept else `Resize n))

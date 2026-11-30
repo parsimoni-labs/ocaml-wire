@@ -13,24 +13,6 @@ let lookup table inner =
          (fun i -> List.nth table (i mod n)))
     ~random:inner.random ~adversarial:inner.adversarial
 
-let where inner =
-  let typ = Wire.where Wire.Expr.true_ inner.typ in
-  let codec = codec_of_typ typ in
-  let positive = inner.positive in
-  {
-    codec;
-    typ;
-    positive;
-    random = inner.random;
-    adversarial = inner.adversarial;
-    equal = inner.equal;
-    env = None;
-    (* The cond is [true_], so [where] narrows nothing: whatever the inner typ
-       refuses it must still refuse through the wrapper. *)
-    fields = [];
-    adversarial_value = inner.adversarial_value;
-  }
-
 let bits ?bit_order ~width base =
   let typ = Wire.bits ?bit_order ~width base in
   let base_size =
@@ -245,7 +227,7 @@ let repeat_seq ?(name = "_rep_seq") ~bytes inner =
       Wire.Field.repeat_seq "_items" ~seq:Wire.seq_list ~size typ)
     ~bytes inner
 
-(* Two-uint8 record where the second field's [~constraint_] references
+(* Two-uint8 record where the second field's [~where] references
    the first via [Field.anon]. Exercises the anon constructor. *)
 let field_anon =
   let f_a = Wire.Field.v "a" Wire.uint8 in
@@ -287,12 +269,12 @@ let field_anon =
    constraint without spilling state. *)
 let param_input =
   let limit = Wire.Param.input "limit" Wire.uint8 in
-  let f_v = Wire.Field.v "v" Wire.uint8 in
+  let f_v =
+    Wire.Field.v "v" Wire.uint8 ~where:(fun v ->
+        Wire.Expr.(Wire.Field.ref v <= Wire.Param.expr limit))
+  in
   let codec =
-    Wire.Codec.v "_param_in"
-      ~where:Wire.Expr.(Wire.Field.ref f_v <= Wire.Param.expr limit)
-      (fun v -> v)
-      Wire.Codec.[ (f_v $ fun v -> v) ]
+    Wire.Codec.v "_param_in" (fun v -> v) Wire.Codec.[ (f_v $ fun v -> v) ]
   in
   let typ = Wire.codec codec in
   let strategy =
@@ -404,14 +386,12 @@ let action_on_act =
          Wire.Action.return_bool Wire.Expr.true_;
        ])
 
-(* Single-float codec whose [~where] is [Wire.is_nan f]. Positives are
+(* Single-float codec whose field carries [~where:is_nan]. Positives are
    NaN bit patterns; non-NaN bytes are rejected. *)
 let nan_float64 =
-  let f = Wire.Field.v "v" Wire.float64 in
+  let f = Wire.Field.v "v" ~where:Wire.is_nan Wire.float64 in
   let codec =
-    Wire.Codec.v "_nan" ~where:(Wire.is_nan f)
-      (fun v -> v)
-      Wire.Codec.[ (f $ fun v -> v) ]
+    Wire.Codec.v "_nan" (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ]
   in
   let typ = Wire.codec codec in
   let nan_bit_patterns =
@@ -451,14 +431,12 @@ let nan_float64 =
     adversarial_value = None;
   }
 
-(* Single-field float codec with [~self_constraint:is_finite]. Adversarial
+(* Single-field float codec whose field carries [~where:is_finite]. Adversarial
    bytes include NaN and infinity bit patterns. *)
 let finite_float64 =
-  let f = Wire.Field.v "v" Wire.float64 in
+  let f = Wire.Field.v "v" ~where:Wire.is_finite Wire.float64 in
   let codec =
-    Wire.Codec.v "_finite" ~where:(Wire.is_finite f)
-      (fun v -> v)
-      Wire.Codec.[ (f $ fun v -> v) ]
+    Wire.Codec.v "_finite" (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ]
   in
   let typ = Wire.codec codec in
   let positive =
@@ -529,10 +507,12 @@ let build_expr_ops_pred a b =
 
 let expr_ops =
   let f_a = Wire.Field.v "a" Wire.uint8 in
-  let f_b = Wire.Field.v "b" Wire.uint8 in
+  let f_b =
+    Wire.Field.v "b" Wire.uint8 ~where:(fun b ->
+        build_expr_ops_pred (Wire.Field.ref f_a) (Wire.Field.ref b))
+  in
   let codec =
     Wire.Codec.v "_expr_ops"
-      ~where:(build_expr_ops_pred (Wire.Field.ref f_a) (Wire.Field.ref f_b))
       (fun a b -> (a, b))
       Wire.Codec.[ (f_a $ fun (a, _) -> a); (f_b $ fun (_, b) -> b) ]
   in
@@ -701,14 +681,14 @@ let if_then_else =
     adversarial_value = None;
   }
 
-(* Two-field codec whose second field's [~self_constraint] references
+(* Two-field codec whose second field's [~where] references
    [Wire.sizeof_this] and [Wire.sizeof]. [sizeof_this] is the description's
    fixed prefix, so it is 2 here (both fields) wherever it is read, not the
    offset of the field reading it. *)
 let sizeof =
   let f_a = Wire.Field.v "a" Wire.uint8 in
   let f_b =
-    Wire.Field.v "b" Wire.uint8 ~self_constraint:(fun _ ->
+    Wire.Field.v "b" Wire.uint8 ~where:(fun _ ->
         Wire.Expr.(
           Wire.sizeof_this = Wire.int 2 && Wire.sizeof Wire.uint8 = Wire.int 1))
   in
@@ -864,7 +844,7 @@ let optional_dyn_after_span =
   in
   (* Every slot of the shape #262 lived in: a span at a runtime size, an
      optional at a runtime offset behind it, and a greedy tail. Addressing them
-     one at a time is what turns [View.read] loose on an attacker-supplied
+     one at a time is what turns [View.get] loose on an attacker-supplied
      [len] and [View.set] loose next to a neighbour whose offset moves. *)
   let fields =
     [

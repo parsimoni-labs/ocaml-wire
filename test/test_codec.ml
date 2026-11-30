@@ -112,11 +112,10 @@ let meta_f_x = Field.v "x" uint8
 let meta_codec =
   let open Codec in
   v "MetaRecord"
-    ~where:Expr.(Field.ref meta_f_x = int 8)
     (fun x -> { x })
     [
       ( Field.v "x"
-          ~constraint_:Expr.(Field.ref meta_f_x <= int 10)
+          ~where:(fun x -> Expr.(Field.ref x <= int 10))
           ~action:
             (Action.on_success
                [
@@ -162,46 +161,41 @@ let test_metadata_where_fail () =
   in
   let buf = Bytes.of_string "\x08" in
   match Codec.decode ~env projection_codec buf ~off:0 with
-  | Error { Error.kind = Constraint_failed { which = Where; _ }; _ } -> ()
+  | Error { Error.kind = Constraint_failed { which = Field; _ }; _ } -> ()
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
   | Ok _ -> Alcotest.fail "expected decode failure"
-
-let validate_f_x = Field.v "x" uint8
 
 let validate_codec, validate_cf_x =
   let open Codec in
   let cf_x =
-    Field.v "x" ~constraint_:Expr.(Field.ref validate_f_x <= int 10) uint8
+    Field.v "x"
+      ~where:(fun x -> Expr.(Field.ref x <= int 10 && Field.ref x = int 8))
+      uint8
     $ fun r -> r.x
   in
-  let codec =
-    v "ValidateTest"
-      ~where:Expr.(Field.ref validate_f_x = int 8)
-      (fun x -> { x })
-      [ cf_x ]
-  in
+  let codec = v "ValidateTest" (fun x -> { x }) [ cf_x ] in
   (codec, cf_x)
 
 let test_validate_rejects_bad_where () =
   (* where requires x = 8, set x = 7 *)
   let buf = Bytes.of_string "\x07" in
   Alcotest.(check bool) "check refuses" false (accepts validate_codec buf 0);
-  expect_constraint_fail (Codec.validate validate_codec buf ~off:0)
+  expect_constraint_fail (View.check validate_codec buf ~off:0)
 
 let test_validate_rejects_bad_constraint () =
   (* constraint requires x <= 10, set x = 11 *)
   let buf = Bytes.of_string "\x0B" in
   Alcotest.(check bool) "check refuses" false (accepts validate_codec buf 0);
-  expect_constraint_fail (Codec.validate validate_codec buf ~off:0)
+  expect_constraint_fail (View.check validate_codec buf ~off:0)
 
 let test_validate_then_get () =
   (* x = 8 satisfies both where (= 8) and constraint (<= 10) *)
   let buf = Bytes.of_string "\x08" in
-  decode_ok (Codec.validate validate_codec buf ~off:0);
+  decode_ok (Result.map ignore (View.check validate_codec buf ~off:0));
   let get_x = reader validate_codec validate_cf_x in
   Alcotest.(check int) "validate then get" 8 (UInt8.to_int (get_x buf 0))
 
-(* [Codec.validate] is the safety gate before a zero-copy [get] on untrusted
+(* [View.check] is the safety gate before a zero-copy [get] on untrusted
    input, so it must run decode's structural bounds check even for a codec with
    no constraints (whose constraint validator is a no-op). A short buffer must be
    rejected, not silently accepted. *)
@@ -211,15 +205,15 @@ let test_validate_bounds_constraint_free () =
       (fun a b -> (a, b))
       Codec.[ Field.v "a" uint32be $ fst; Field.v "b" uint32be $ snd ]
   in
-  (match Codec.validate c (Bytes.make 2 '\000') ~off:0 with
+  (match View.check c (Bytes.make 2 '\000') ~off:0 with
   | Error { Error.kind = Unexpected_eof _; _ } -> ()
   | Error _ ->
       Alcotest.fail "validate failed with the wrong error on a short buffer"
-  | Ok () -> Alcotest.fail "validate accepted a buffer too short for the codec");
+  | Ok _ -> Alcotest.fail "validate accepted a buffer too short for the codec");
   (* A full buffer still validates. *)
-  decode_ok (Codec.validate c (Bytes.make 8 '\000') ~off:0)
+  decode_ok (Result.map ignore (View.check c (Bytes.make 8 '\000') ~off:0))
 
-(* [all_zeros] padding must read as all-zero. Decode enforces it; [Codec.validate]
+(* [all_zeros] padding must read as all-zero. Decode enforces it; [View.check]
    must too, or validate-then-get silently accepts tampered padding bytes. *)
 let test_validate_all_zeros () =
   let c =
@@ -227,18 +221,20 @@ let test_validate_all_zeros () =
       (fun tag pad -> (tag, pad))
       Codec.[ Field.v "tag" uint8 $ fst; Field.v "pad" all_zeros $ snd ]
   in
-  decode_ok (Codec.validate c (Bytes.of_string "\x01\x00\x00\x00") ~off:0);
+  decode_ok
+    (Result.map ignore
+       (View.check c (Bytes.of_string "\x01\x00\x00\x00") ~off:0));
   let tampered = Bytes.of_string "\x01\x00\x05\x00" in
   (match Codec.decode c tampered ~off:0 with
   | Error { Error.kind = Non_zero_padding; _ } -> ()
   | Ok _ -> Alcotest.fail "decode accepted non-zero all_zeros padding"
   | Error _ -> Alcotest.fail "decode failed with the wrong error");
-  match Codec.validate c tampered ~off:0 with
+  match View.check c tampered ~off:0 with
   | Error { Error.kind = Non_zero_padding; _ } -> ()
-  | Ok () -> Alcotest.fail "validate accepted non-zero all_zeros padding"
+  | Ok _ -> Alcotest.fail "validate accepted non-zero all_zeros padding"
   | Error _ -> Alcotest.fail "validate failed with the wrong error"
 
-(* A field [~self_constraint] violation reports which predicate failed and the
+(* A field [~where] violation reports which predicate failed and the
    offending field value, so a demux can route on it (e.g. a version field that
    failed [self = 2] hands back [value = Some 1L]). *)
 let test_self_constraint_reports_value () =
@@ -247,7 +243,7 @@ let test_self_constraint_reports_value () =
       (fun v rest -> (v, rest))
       Codec.
         [
-          Field.v "version" uint8 ~self_constraint:(fun s -> Expr.(s = int 2))
+          Field.v "version" uint8 ~where:(fun s -> Expr.(Field.ref s = int 2))
           $ fst;
           Field.v "rest" uint8 $ snd;
         ]
@@ -283,7 +279,7 @@ let test_field_path_nested () =
     Codec.v "Inner" Fun.id
       Codec.
         [
-          Field.v "leaf" uint8 ~self_constraint:(fun s -> Expr.(s = int 2))
+          Field.v "leaf" uint8 ~where:(fun s -> Expr.(Field.ref s = int 2))
           $ Fun.id;
         ]
   in
@@ -309,7 +305,7 @@ let shadow_inner =
     (fun x y -> (x, y))
     Codec.[ Field.v "x" uint8 $ fst; Field.v "y" uint8 $ snd ]
 
-(* [Codec.validate], and the validator built from [s], the same layout as a
+(* [View.check], and the validator built from [s], the same layout as a
    struct, read the codec's own [x]: they accept [own], where it holds the
    value the codec needs, and refuse [sub], where only the sub-codec's [x]
    does. *)
@@ -323,17 +319,19 @@ let check_validates_own_x c s ~own ~sub =
         (what ^ " ignores the sub-codec's x")
         false (accepts f sub))
     [
-      ("validate", fun buf off -> Codec.validate c buf ~off);
+      ("validate", fun buf off -> Result.map ignore (View.check c buf ~off));
       ("validate_struct", Wire.Private.validate_struct v);
     ]
 
 let test_own_field_shadows_where () =
-  let f_x = Field.v "x" uint8 in
   let outer =
     Codec.v "ShadowWhere"
-      ~where:Expr.(Field.ref f_x = int 7)
       (fun s x -> (s, x))
-      Codec.[ Field.v "s" (codec shadow_inner) $ fst; f_x $ snd ]
+      Codec.
+        [
+          Field.v "s" (codec shadow_inner) $ fst;
+          Field.v "x" uint8 ~where:(fun x -> Expr.(Field.ref x = int 7)) $ snd;
+        ]
   in
   (* the sub-codec's x is 1, the codec's own x is 7 *)
   let s =
@@ -427,9 +425,7 @@ let test_validate_negative_span () =
     match Codec.decode c buf ~off:0 with Ok _ -> "ok" | Error _ -> "refused"
   in
   let validated =
-    match Codec.validate c buf ~off:0 with
-    | Ok () -> "ok"
-    | Error _ -> "refused"
+    match View.check c buf ~off:0 with Ok _ -> "ok" | Error _ -> "refused"
   in
   Alcotest.(check string) "decode" "refused" decoded;
   Alcotest.(check string) "validate agrees" decoded validated
@@ -456,8 +452,8 @@ let test_validate_gated_optional () =
   (match Codec.decode c buf ~off:0 with
   | Ok _ -> Alcotest.fail "decode accepted a missing payload"
   | Error _ -> ());
-  match Codec.validate c buf ~off:0 with
-  | Ok () -> Alcotest.fail "validate accepted a missing payload"
+  match View.check c buf ~off:0 with
+  | Ok _ -> Alcotest.fail "validate accepted a missing payload"
   | Error _ -> ()
 
 (* An overlong span left in a record whose last span takes the rest: the
@@ -480,13 +476,13 @@ let test_overlong_span () =
   (match Codec.decode c buf ~off:0 with
   | Ok _ -> Alcotest.fail "decode accepted an overlong span"
   | Error _ -> ());
-  match Codec.validate c buf ~off:0 with
-  | Ok () -> Alcotest.fail "validate accepted an overlong span"
+  match View.check c buf ~off:0 with
+  | Ok _ -> Alcotest.fail "validate accepted an overlong span"
   | Error _ -> ()
 
 (* A field's own decode-side check (enum membership, lookup bound, a bounded
    embedded element) lives in its reader, not in a user constraint, so
-   [Codec.validate] must run the validator pass for every codec or it would
+   [View.check] must run the validator pass for every codec or it would
    accept inputs [decode] rejects. Each case feeds bytes both reject. *)
 let test_validate_matches_decode_rejections () =
   let rejects what c bytes =
@@ -494,9 +490,9 @@ let test_validate_matches_decode_rejections () =
     (match Codec.decode c buf ~off:0 with
     | Error _ -> ()
     | Ok _ -> Alcotest.failf "%s: decode accepted a bad input" what);
-    match Codec.validate c buf ~off:0 with
+    match View.check c buf ~off:0 with
     | Error _ -> ()
-    | Ok () -> Alcotest.failf "%s: validate accepted what decode rejects" what
+    | Ok _ -> Alcotest.failf "%s: validate accepted what decode rejects" what
   in
   let enum_c =
     Codec.v "E" Fun.id
@@ -512,7 +508,7 @@ let test_validate_matches_decode_rejections () =
     Codec.v "Bnd" Fun.id
       Codec.
         [
-          Field.v "v" uint8 ~self_constraint:(fun r -> Expr.(r <= int 10))
+          Field.v "v" uint8 ~where:(fun r -> Expr.(Field.ref r <= int 10))
           $ Fun.id;
         ]
   in
@@ -522,7 +518,7 @@ let test_validate_matches_decode_rejections () =
   in
   rejects "array element constraint" arr_c "\x01\x63"
 
-(* [Codec.validate] is the gate [codec.mli] tells a caller to run on untrusted
+(* [View.check] is the gate [codec.mli] tells a caller to run on untrusted
    input before reading fields zero-copy, so a sub-codec used as a field has to
    be checked where it sits. EverParse compiles that field to a call to the
    nested struct's validator, which enforces everything the struct declares, so
@@ -542,16 +538,16 @@ let sub_codec_check_cases =
     Codec.v "SubConstraint" Fun.id
       Codec.
         [
-          Field.v "v" uint8 ~self_constraint:(fun v -> Expr.(v >= int 10))
+          Field.v "v" uint8 ~where:(fun v -> Expr.(Field.ref v >= int 10))
           $ Fun.id;
         ]
   in
   let where_inner =
-    let f_a = Field.v "a" uint8 and f_b = Field.v "b" uint8 in
-    Codec.v "SubWhere"
-      ~where:Expr.(Field.ref f_a < Field.ref f_b)
-      (fun a b -> (a, b))
-      Codec.[ f_a $ fst; f_b $ snd ]
+    let f_a = Field.v "a" uint8 in
+    let f_b =
+      Field.v "b" uint8 ~where:(fun b -> Expr.(Field.ref f_a < Field.ref b))
+    in
+    Codec.v "SubWhere" (fun a b -> (a, b)) Codec.[ f_a $ fst; f_b $ snd ]
   in
   let enum_inner =
     Codec.v "SubEnum" Fun.id
@@ -579,7 +575,7 @@ let sub_codec_check_cases =
   in
   let variable_inner =
     let f_len =
-      Field.v "len" uint8 ~self_constraint:(fun v -> Expr.(v <= int 2))
+      Field.v "len" uint8 ~where:(fun v -> Expr.(Field.ref v <= int 2))
     in
     let f_data = Field.v "data" (byte_array ~size:(Field.ref f_len)) in
     Codec.v "SubVariable"
@@ -617,8 +613,8 @@ let test_validate_runs_sub_codec_checks () =
         | Ok _ -> Alcotest.failf "%s: decode accepted a bad sub-codec" what
         | Error e -> e
       in
-      match Codec.validate c buf ~off:0 with
-      | Ok () ->
+      match View.check c buf ~off:0 with
+      | Ok _ ->
           Alcotest.failf "%s: validate accepted what decode rejects (%a)" what
             Error.pp decoded
       | Error e ->
@@ -632,14 +628,16 @@ let test_validate_runs_sub_codec_checks () =
               what Error.pp e Error.pp decoded)
     sub_codec_check_cases
 
-(* A [Wire.where] cond carried in a field's typ ([where (len < 2) uint8]) must be
-   enforced by both decode and validate, not only projected to 3D. The cond
+(* A field's [~where] over an earlier field ([len < 2] on [d]) must be enforced
+   by both decode and [View.check], not only projected to 3D. The predicate
    reaches the EverParse refinement, so leaving it unchecked on the OCaml side
    would accept inputs the verified C validator rejects. *)
 let typ_where_codec =
   let open Codec in
   let f_len = Field.v "len" uint8 in
-  let f_d = Field.v "d" (where Expr.(Field.ref f_len < int 2) uint8) in
+  let f_d =
+    Field.v "d" ~where:(fun _ -> Expr.(Field.ref f_len < int 2)) uint8
+  in
   v "TypWhere" (fun len d -> (len, d)) [ f_len $ fst; f_d $ snd ]
 
 let test_decode_enforces_typ_where () =
@@ -652,11 +650,13 @@ let test_decode_enforces_typ_where () =
   | Error _ -> Alcotest.fail "decode rejected a valid input"
 
 let test_validate_enforces_typ_where () =
-  (match Codec.validate typ_where_codec (Bytes.of_string "\006\000") ~off:0 with
-  | Ok () -> Alcotest.fail "validate accepted a Wire.where violation"
+  (match View.check typ_where_codec (Bytes.of_string "\006\000") ~off:0 with
+  | Ok _ -> Alcotest.fail "validate accepted a Wire.where violation"
   | Error { Error.kind = Constraint_failed _; _ } -> ()
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e);
-  decode_ok (Codec.validate typ_where_codec (Bytes.of_string "\001\000") ~off:0)
+  decode_ok
+    (Result.map ignore
+       (View.check typ_where_codec (Bytes.of_string "\001\000") ~off:0))
 
 (* decode runs field actions; validate must run the same ones, or the two paths
    disagree on a codec whose action can fail (here [return_bool (x < 128)]). *)
@@ -678,74 +678,18 @@ let test_validate_runs_field_action () =
   | Error { Error.kind = Constraint_failed _; _ } -> ()
   | _ -> Alcotest.fail "decode did not reject the action violation");
   (match
-     Codec.validate action_validate_codec (Bytes.of_string "\200\000") ~off:0
+     View.check action_validate_codec (Bytes.of_string "\200\000") ~off:0
    with
-  | Ok () -> Alcotest.fail "validate skipped the field action decode enforces"
+  | Ok _ -> Alcotest.fail "validate skipped the field action decode enforces"
   | Error { Error.kind = Constraint_failed _; _ } -> ()
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e);
   decode_ok
-    (Codec.validate action_validate_codec (Bytes.of_string "\100\000") ~off:0)
-
-(* A [Wire.where] inside a container element has no 3D projection (EverParse
-   rejects the emitted refined element), so it is rejected at construction rather
-   than shipping a codec whose [.3d] does not compile and whose OCaml decode
-   silently ignores the constraint. A top-level field [where] stays valid. *)
-let test_reject_nested_where () =
-  let reject what make =
-    match make () with
-    | _ ->
-        Alcotest.failf "%s: expected construction to reject a nested where" what
-    | exception Invalid_argument _ -> ()
-  in
-  reject "array element" (fun () ->
-      let limit = Field.v "limit" uint8 in
-      Codec.v "ArrW"
-        (fun l v -> (l, v))
-        [
-          Codec.(limit $ fst);
-          Codec.(
-            Field.v "v"
-              (array ~len:(int 2) (where Expr.(Field.ref limit = int 1) uint8))
-            $ snd);
-        ]);
-  reject "optional inner" (fun () ->
-      let limit = Field.v "limit" uint8 in
-      Codec.v "OptW"
-        (fun l v -> (l, v))
-        [
-          Codec.(limit $ fst);
-          Codec.(
-            Field.optional "o"
-              ~present:Expr.(Field.ref limit <> int 0)
-              (where Expr.(Field.ref limit < int 9) uint8)
-            $ snd);
-        ]);
-  reject "casetype case body" (fun () ->
-      Codec.v "CtW"
-        (fun t v -> (t, v))
-        [
-          Codec.(Field.v "tag" uint8 $ fst);
-          Codec.(
-            Field.v "body"
-              (casetype "BodyW" uint8
-                 [
-                   case ~index:(UInt8.v 1)
-                     (where Expr.(int 1 = int 1) uint8)
-                     ~inject:(fun s -> s)
-                     ~project:Option.some;
-                 ])
-            $ snd);
-        ]);
-  (* A top-level field where is still accepted (it projects and is enforced). *)
-  ignore
-    (Codec.v "TopW"
-       (fun g -> g)
-       [ Codec.(Field.v "g" (where Expr.(int 1 = int 1) uint8) $ fun g -> g) ])
+    (Result.map ignore
+       (View.check action_validate_codec (Bytes.of_string "\100\000") ~off:0))
 
 let test_struct_of_codec_metadata () =
   let output = render_3d projection_codec in
-  (* The struct-level [where] referencing the field [x] is lowered onto the
-     field as a [{ ... }] constraint -- 3D's [where] only sees params. *)
+  (* The constraint over the parameter is the field's [{ ... }] refinement. *)
   Alcotest.(check bool)
     "contains lowered where expression" true
     (contains ~sub:"x <= limit" output);
@@ -971,8 +915,8 @@ let test_out_of_range_offset_follows_the_frame () =
     | Error e -> e.at
   in
   let validated_at base b =
-    match Codec.validate c b ~off:base with
-    | Ok () -> Alcotest.fail "expected validate to refuse the wide value"
+    match View.check c b ~off:base with
+    | Ok _ -> Alcotest.fail "expected validate to refuse the wide value"
     | Error e -> e.at
   in
   let wide = Bytes.make 8 '\xff' in
@@ -1006,11 +950,10 @@ let test_size_of_value_resolves_param_sizes () =
   let buf = Bytes.create 2 in
   Codec.encode ~env c (UInt16.v 7) buf ~off:0
 
-(* A field whose offset sits behind a param-sized one cannot be located without
-   the parameter, which a view does not carry: an unbound one reads 0 and puts
-   the read on the padding, and the write on a field the caller never named.
-   [View.field] refuses it, where [decode] with its env reads it. *)
-let test_view_refuses_a_param_placed_field () =
+(* A field whose offset sits behind a param-sized one is located with the
+   parameter, which the view keeps from its check: it reads what [decode]
+   with the same env reads. *)
+let test_view_reads_a_param_placed_field () =
   let p = Param.input "n" uint8 in
   let f_pad = Codec.(Field.v "pad" (byte_array ~size:(Param.expr p)) $ fst) in
   let f_v = Codec.(Field.v "v" uint16be $ snd) in
@@ -1019,9 +962,10 @@ let test_view_refuses_a_param_placed_field () =
   let env = Param.bind_by_name "n" 4 (Codec.env c) in
   let _, v = decode_ok (Codec.decode ~env c buf ~off:0) in
   Alcotest.(check int) "decode reads it" 0x1234 (UInt16.to_int v);
-  match Codec.View.field c f_v with
-  | _ -> Alcotest.fail "expected View.field to refuse a param-placed field"
-  | exception Invalid_argument _ -> ()
+  let view = decode_ok (View.check ~env c buf ~off:0) in
+  Alcotest.(check int)
+    "the view reads it" 0x1234
+    (UInt16.to_int (View.get view f_v))
 
 (* A literal byte budget is the region size the description declares, and since
    1.2.0 encode holds the values to it too. A caller who does not know that size
@@ -1258,8 +1202,8 @@ let test_dynamic_length_field_stays_in_region () =
    [Error.t] promises: the field's own offset. *)
 let test_bitfield_error_offset () =
   let field name width =
-    Field.v name (bits ~width U16be) ~self_constraint:(fun self ->
-        Expr.(self <= int 2))
+    Field.v name (bits ~width U16be) ~where:(fun self ->
+        Expr.(Field.ref self <= int 2))
   in
   let c =
     Codec.v "BitfieldErrorOffset"
@@ -1269,7 +1213,7 @@ let test_bitfield_error_offset () =
           (field "a" 3 $ fun (x, _, _, _) -> x);
           (field "b" 5 $ fun (_, x, _, _) -> x);
           (field "c" 8 $ fun (_, _, x, _) -> x);
-          ( Field.v "d" uint8 ~self_constraint:(fun self -> Expr.(self <= int 2))
+          ( Field.v "d" uint8 ~where:(fun self -> Expr.(Field.ref self <= int 2))
           $ fun (_, _, _, x) -> x );
         ]
   in
@@ -1283,7 +1227,7 @@ let test_bitfield_error_offset () =
             Alcotest.(check int) (what ^ ": offset of " ^ field) at e.at
         | Ok _ -> Alcotest.failf "%s: accepted a bad %s" what field
       in
-      check "validate" (Codec.validate c buf ~off:1);
+      check "validate" (View.check c buf ~off:1);
       check "decode" (Codec.decode c buf ~off:1))
     [
       ("\x00\xe0\x00\x00\x00", "a", 1);
@@ -1294,20 +1238,19 @@ let test_bitfield_error_offset () =
 
 let test_set_dependent_byte_refinement () =
   let check codec field initial expected =
-    let field = Codec.View.field codec field in
     let buf = Bytes.of_string initial in
-    let (Buf.Any b) = Buf.v buf in
-    let v = Codec.View.get (Codec.View.check codec b ~off:0) in
-    let set x = Codec.View.set b v field x in
+    let v = decode_ok (View.check codec buf ~off:0) in
+    let set x = View.set v field x in
     (match set "A\xff" with
-    | () -> Alcotest.fail "set accepted a byte the field refinement rejects"
-    | exception Invalid_argument _ -> ());
+    | Ok () -> Alcotest.fail "set accepted a byte the field refinement rejects"
+    | Error { Error.kind = Constraint_failed _; _ } -> ()
+    | Error e -> Alcotest.failf "wrong error: %a" Error.pp e);
     Alcotest.(check bytes)
       "rejected set leaves the buffer untouched" (Bytes.of_string initial) buf;
-    set "XY";
+    decode_ok (set "XY");
     Alcotest.(check bytes)
       "valid set writes its own field" (Bytes.of_string expected) buf;
-    decode_ok (Codec.validate codec buf ~off:0)
+    decode_ok (Result.map ignore (View.check codec buf ~off:0))
   in
   let len = Field.v "len" uint8 in
   let data =
@@ -1334,19 +1277,8 @@ let test_set_dependent_byte_refinement () =
           dynamic_data;
         ]
   in
-  (* After a span the field has no constant place: a set refuses it and
-     leaves the buffer as it was. *)
-  let buf = Bytes.of_string "\x02abAB" in
-  let (Buf.Any b) = Buf.v buf in
-  let v = Codec.View.get (Codec.View.check dynamic_codec b ~off:0) in
-  let field = Codec.View.field dynamic_codec dynamic_data in
-  (match Codec.View.set b v field "XY" with
-  | () -> Alcotest.fail "set wrote a field with no constant place"
-  | exception Invalid_argument _ -> ());
-  Alcotest.(check bytes)
-    "refused set leaves the buffer untouched"
-    (Bytes.of_string "\x02abAB")
-    buf
+  (* After a span the field is written where the record places it. *)
+  check dynamic_codec dynamic_data "\x02abAB" "\x02abXY"
 
 (* -- Records read as words -- *)
 
@@ -1472,8 +1404,8 @@ let test_decode_words () =
 let suite =
   ( "codec",
     [
-      Alcotest.test_case "view: refuses a param-placed field" `Quick
-        test_view_refuses_a_param_placed_field;
+      Alcotest.test_case "view: reads a param-placed field" `Quick
+        test_view_reads_a_param_placed_field;
       Alcotest.test_case "set: dependent byte refinement" `Quick
         test_set_dependent_byte_refinement;
       Alcotest.test_case "rename: projection name" `Quick test_rename_projection;
@@ -1511,7 +1443,7 @@ let suite =
         `Quick test_validate_bounds_constraint_free;
       Alcotest.test_case "validate: enforces all_zeros padding" `Quick
         test_validate_all_zeros;
-      Alcotest.test_case "error: self_constraint reports the offending value"
+      Alcotest.test_case "error: a field's ~where reports the offending value"
         `Quick test_self_constraint_reports_value;
       Alcotest.test_case "error: all_zeros offset on the struct path" `Quick
         test_all_zeros_offset_on_struct_path;
@@ -1541,8 +1473,6 @@ let suite =
         test_validate_enforces_typ_where;
       Alcotest.test_case "validate: runs field action" `Quick
         test_validate_runs_field_action;
-      Alcotest.test_case "where: nested in container rejected" `Quick
-        test_reject_nested_where;
       Alcotest.test_case "record: with_multi" `Quick test_record_with_multi;
       Alcotest.test_case "record: byte_array roundtrip" `Quick
         test_record_byte_array_roundtrip;

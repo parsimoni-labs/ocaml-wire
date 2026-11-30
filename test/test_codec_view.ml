@@ -1,15 +1,9 @@
-(* Tests of Codec.View: checks, views, fields, layers and folds. *)
+(* Tests of View: checks, views, fields, layers and folds. *)
 
 open Wire
 open Test_helpers
-module View = Codec.View
 
-(* [set c f buf off x] writes [x] as the field [f] of the view of the record
-   of [c] at [off] in [buf]. *)
-let set c f buf off x =
-  let f = View.field c f in
-  let (Buf.Any b) = Buf.v buf in
-  View.set b (View.get (View.check c b ~off)) f x
+let set = setter
 
 (* -- Zero-copy view tests -- *)
 
@@ -422,9 +416,10 @@ let test_raw_with_offset () =
 
 type hdr = { kind : int; len : UInt16.t }
 
-let f_kind = Field.v "kind" ~self_constraint:Expr.(fun k -> k <= int 3) uint8
+let f_kind = Field.v "kind" ~where:(fun k -> Expr.(Field.ref k <= int 3)) uint8
 let hdr_kind = Codec.(f_kind $ fun h -> UInt8.v h.kind)
-let hdr_len = Codec.(Field.v "len" uint16be $ fun h -> h.len)
+let f_len = Field.v "len" uint16be
+let hdr_len = Codec.(f_len $ fun h -> h.len)
 
 let hdr =
   Codec.v "Hdr"
@@ -432,20 +427,34 @@ let hdr =
     Codec.[ hdr_kind; hdr_len ]
 
 let lookalike_len = Codec.(Field.v "len" uint16be $ fun h -> h.len)
+let check_at ?len c buf off = Result.is_ok (View.check ?len c buf ~off)
+let validates c buf off = check_at c buf off
 
-let check_at ?len c buf off =
-  let (Buf.Any b) = Buf.v buf in
-  View.is_ok (View.check ?len c b ~off)
-
-let validates c buf off = Result.is_ok (Codec.validate c buf ~off)
-
+(* The check answers the error [Codec.decode] answers for the same bytes, and
+   an offset outside the buffer is an [Unexpected_eof] at that offset. *)
 let test_check_agrees () =
   let buf = Bytes.of_string "\x01\x00\x0c\x07\x00\x01\x02" in
-  for off = -2 to Bytes.length buf + 1 do
-    Alcotest.(check bool)
-      (Fmt.str "off %d" off)
-      (off >= 0 && validates hdr buf off)
-      (check_at hdr buf off)
+  let n = Bytes.length buf in
+  for off = -2 to n + 1 do
+    let name = Fmt.str "off %d" off in
+    match View.check hdr buf ~off with
+    | exception Invalid_argument msg -> Alcotest.failf "%s: raised %s" name msg
+    | r when off < 0 || off > n -> (
+        match r with
+        | Error { Error.kind = Unexpected_eof _; at; _ } ->
+            Alcotest.(check int) name off at
+        | Error e -> Alcotest.failf "%s: %a" name Error.pp e
+        | Ok _ -> Alcotest.failf "%s: a record outside the buffer" name)
+    | Ok _ -> (
+        match Codec.decode hdr buf ~off with
+        | Ok _ -> ()
+        | Error e -> Alcotest.failf "%s: decode refuses: %a" name Error.pp e)
+    | Error e -> (
+        match Codec.decode hdr buf ~off with
+        | Ok _ -> Alcotest.failf "%s: decode accepts" name
+        | Error e' ->
+            Alcotest.(check string)
+              name (Fmt.str "%a" Error.pp e') (Fmt.str "%a" Error.pp e))
   done
 
 let test_check_window () =
@@ -487,26 +496,54 @@ let test_check_window_variable () =
     done
   done
 
-let test_get_refused () =
-  let (Buf.Any b) = Buf.v (Bytes.of_string "\x09\x00\x00") in
-  let k = View.check hdr b ~off:0 in
-  Alcotest.(check bool) "refused" false (View.is_ok k);
-  match View.get k with
-  | _ -> Alcotest.fail "a view of a refused record"
-  | exception Invalid_argument _ -> ()
+(* A refused record has no view: the check answers the error of the field
+   whose constraint fails. *)
+let test_check_refused () =
+  match View.check hdr (Bytes.of_string "\x09\x00\x00") ~off:0 with
+  | Error { Error.kind = Constraint_failed { which = Field; _ }; at = 0; _ } ->
+      ()
+  | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
+  | Ok _ -> Alcotest.fail "a view of a refused record"
+
+(* The check never raises on its window. *)
+let test_check_bad_window () =
+  let buf = Bytes.of_string "\x01\x00\x0c" in
+  List.iter
+    (fun (off, len) ->
+      match View.check ?len hdr buf ~off with
+      | Error { Error.kind = Unexpected_eof _; at; _ } ->
+          Alcotest.(check int) "at" off at
+      | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
+      | Ok _ -> Alcotest.fail "a record outside its window"
+      | exception Invalid_argument msg -> Alcotest.failf "raised %s" msg)
+    [
+      (-1, None);
+      (min_int, None);
+      (4, None);
+      (max_int, None);
+      (0, Some (-1));
+      (0, Some 4);
+      (2, Some max_int);
+      (-1, Some 3);
+    ]
 
 (* -- Fields -- *)
 
+let hdr_view s = decode_ok (View.check hdr (Bytes.of_string s) ~off:0)
+
 let test_field_of_another_codec () =
-  match View.field hdr lookalike_len with
-  | _ -> Alcotest.fail "a field of another codec resolved"
+  let v = hdr_view "\x01\x00\x0c" in
+  (match View.get v lookalike_len with
+  | _ -> Alcotest.fail "a read of a field of another codec"
+  | exception Invalid_argument _ -> ());
+  match View.set v lookalike_len (UInt16.v 1) with
+  | _ -> Alcotest.fail "a write of a field of another codec"
   | exception Invalid_argument _ -> ()
 
-(* A field of another codec of the same record type reads the place it has
-   there, and the zero of its type where that place lies outside the
-   buffer; a write there is refused. *)
+(* A field bound in another codec of the same record type reads and writes
+   the place its [Field.t] has in the codec of the view. *)
 let test_field_same_record_type () =
-  let far_len = Codec.(Field.v "len" uint16be $ fun h -> h.len) in
+  let far_len = Codec.(f_len $ fun h -> h.len) in
   let far =
     Codec.v "Far"
       (fun _ len -> { kind = 0; len })
@@ -517,13 +554,12 @@ let test_field_same_record_type () =
           far_len;
         ]
   in
-  let far_len = View.field far far_len in
-  let (Buf.Any b) = Buf.v (Bytes.of_string "\x01\x00\x0c") in
-  let v = View.get (View.check hdr b ~off:0) in
-  Alcotest.(check int) "zero" 0 (UInt16.to_int (View.read b v far_len));
-  match View.set b v far_len (UInt16.v 1) with
-  | () -> Alcotest.fail "a write outside the buffer"
-  | exception Invalid_argument _ -> ()
+  ignore far;
+  let buf = Bytes.of_string "\x01\x00\x0c" in
+  let v = decode_ok (View.check hdr buf ~off:0) in
+  Alcotest.(check int) "read" 0x0c (UInt16.to_int (View.get v far_len));
+  decode_ok (View.set v far_len (UInt16.v 0x1234));
+  Alcotest.(check string) "written" "\x01\x12\x34" (Bytes.to_string buf)
 
 let test_set_refuses () =
   let buf = Bytes.of_string "\x12" in
@@ -533,15 +569,14 @@ let test_set_refuses () =
       (fun n m -> (n, m))
       Codec.[ nibble; Field.v "m" (bits ~width:4 U8) $ snd ]
   in
-  let (Buf.Any b) = Buf.v buf in
-  let v = View.get (View.check c b ~off:0) in
-  (match View.set b v (View.field c nibble) 0x1F with
-  | () -> Alcotest.fail "a value wider than its field"
+  let v = decode_ok (View.check c buf ~off:0) in
+  (match View.set v nibble 0x1F with
+  | _ -> Alcotest.fail "a value wider than its field"
   | exception Invalid_argument _ -> ());
   Alcotest.(check string) "unchanged" "\x12" (Bytes.to_string buf)
 
-(* A field after one of variable size reads where the record places it, and
-   has no constant place to write. *)
+(* A field after one of variable size reads and writes where the record
+   places it. *)
 let test_read_after_variable () =
   let trailer = Codec.(Field.v "trailer" uint8 $ snd) in
   let c =
@@ -549,13 +584,11 @@ let test_read_after_variable () =
       (fun t trailer -> (t, trailer))
       Codec.[ Field.v "tlv" (codec tlv) $ fst; trailer ]
   in
-  let trailer_f = View.field c trailer in
-  let (Buf.Any b) = Buf.v (Bytes.of_string "\x07\x03abc\x2a") in
-  let v = View.get (View.check c b ~off:0) in
-  Alcotest.(check int) "trailer" 0x2a (UInt8.to_int (View.read b v trailer_f));
-  match View.set b v trailer_f (UInt8.v 1) with
-  | () -> Alcotest.fail "a write of a field with no constant place"
-  | exception Invalid_argument _ -> ()
+  let buf = Bytes.of_string "\x07\x03abc\x2a" in
+  let v = decode_ok (View.check c buf ~off:0) in
+  Alcotest.(check int) "trailer" 0x2a (UInt8.to_int (View.get v trailer));
+  decode_ok (View.set v trailer (UInt8.v 1));
+  Alcotest.(check string) "written" "\x07\x03abc\x01" (Bytes.to_string buf)
 
 let test_read_map () =
   let colour =
@@ -569,9 +602,8 @@ let test_read_map () =
       (fun c n -> (c, n))
       Codec.[ colour; Field.v "n" uint8 $ snd ]
   in
-  let (Buf.Any b) = Buf.v (Bytes.of_string "\x01\x05") in
-  let v = View.get (View.check c b ~off:0) in
-  Alcotest.(check bool) "blue" true (View.read b v (View.field c colour) = `Blue)
+  let v = decode_ok (View.check c (Bytes.of_string "\x01\x05") ~off:0) in
+  Alcotest.(check bool) "blue" true (View.get v colour = `Blue)
 
 (* -- Layers -- *)
 
@@ -601,15 +633,17 @@ let present = "\x01\x07\x12\x34\x09"
 let absent = "\x00\x09"
 
 let test_layer_sub () =
-  let l = View.layer gated (Codec.opt_layer gated_inner) in
+  let l = Codec.opt_layer gated_inner in
   let sub s =
-    let (Buf.Any b) = Buf.v (Bytes.of_string s) in
-    let k = View.check gated b ~off:0 in
-    Alcotest.(check bool) "checked" true (View.is_ok k);
-    View.is_ok (View.sub b (View.get k) l)
+    View.sub (decode_ok (View.check gated (Bytes.of_string s) ~off:0)) l
   in
-  Alcotest.(check bool) "present" true (sub present);
-  Alcotest.(check bool) "absent" false (sub absent)
+  (match sub present with
+  | Some v ->
+      Alcotest.(check int)
+        "inner value" 0x1234
+        (UInt16.to_int (View.get v inner_value))
+  | None -> Alcotest.fail "present layer is None");
+  Alcotest.(check bool) "absent" true (Option.is_none (sub absent))
 
 let test_layer_refused () =
   match Codec.layer Codec.(Field.v "n" uint8 $ Fun.id) with
@@ -617,10 +651,9 @@ let test_layer_refused () =
   | exception Invalid_argument _ -> ()
 
 let test_field_path () =
-  let path = View.field gated Codec.(opt_layer gated_inner / inner_value) in
+  let path = Codec.(opt_layer gated_inner / inner_value) in
   let read s =
-    let (Buf.Any b) = Buf.v (Bytes.of_string s) in
-    View.read b (View.get (View.check gated b ~off:0)) path
+    View.get (decode_ok (View.check gated (Bytes.of_string s) ~off:0)) path
     |> Option.map UInt16.to_int
   in
   Alcotest.(check (option int)) "present" (Some 0x1234) (read present);
@@ -760,9 +793,8 @@ let test_read_32 () =
     Bytes.of_string
       "\xfe\xdc\xba\x98\x98\xba\xdc\xfe\xff\xff\xff\xfe\xfe\xff\xff\xff"
   in
-  let (Buf.Any bb) = Buf.v buf in
-  let v = View.get (View.check c bb ~off:0) in
-  let read f = View.read bb v (View.field c f) in
+  let v = decode_ok (View.check c buf ~off:0) in
+  let read f = View.get v f in
   Alcotest.(check int32) "uint32be" 0xfedcba98l (UInt32.to_int32 (read a));
   Alcotest.(check int32) "uint32" 0xfedcba98l (UInt32.to_int32 (read b));
   Alcotest.(check int) "int32be" (-2) (SInt32.to_int (read cc));
@@ -783,19 +815,15 @@ let test_read_small_frame () =
   for i = 0 to n - 1 do
     Codec.encode codec (value i) buf ~off:(6 * i)
   done;
-  let (Buf.Any bb) = Buf.v buf in
-  let fa = View.field codec a
-  and fb = View.field codec b
-  and fc = View.field codec c in
   for i = 0 to n - 1 do
-    let v = View.get (View.check codec bb ~off:(6 * i)) in
-    let a, b, c = value i in
-    Alcotest.(check int) (Fmt.str "a of record %d" i) a (View.read bb v fa);
-    Alcotest.(check int) (Fmt.str "b of record %d" i) b (View.read bb v fb);
+    let v = decode_ok (View.check codec buf ~off:(6 * i)) in
+    let va, vb, vc = value i in
+    Alcotest.(check int) (Fmt.str "a of record %d" i) va (View.get v a);
+    Alcotest.(check int) (Fmt.str "b of record %d" i) vb (View.get v b);
     Alcotest.(check int)
       (Fmt.str "c of record %d" i)
-      (UInt16.to_int c)
-      (UInt16.to_int (View.read bb v fc))
+      (UInt16.to_int vc)
+      (UInt16.to_int (View.get v c))
   done
 
 let suite =
@@ -825,11 +853,12 @@ let suite =
       Alcotest.test_case "raw: sub nested" `Quick test_raw_sub_nested;
       Alcotest.test_case "raw: sub 3 layers" `Quick test_raw_sub_three_layers;
       Alcotest.test_case "raw: with offset" `Quick test_raw_with_offset;
-      Alcotest.test_case "check: agrees with validate" `Quick test_check_agrees;
+      Alcotest.test_case "check: agrees with decode" `Quick test_check_agrees;
+      Alcotest.test_case "check: bad window" `Quick test_check_bad_window;
       Alcotest.test_case "check: window" `Quick test_check_window;
       Alcotest.test_case "check: window of a variable record" `Quick
         test_check_window_variable;
-      Alcotest.test_case "get: refused" `Quick test_get_refused;
+      Alcotest.test_case "check: refused" `Quick test_check_refused;
       Alcotest.test_case "field: of another codec" `Quick
         test_field_of_another_codec;
       Alcotest.test_case "field: same record type" `Quick

@@ -579,7 +579,7 @@ let () =
     ()
 
 (* A record the validator refuses is input, so a stub answers its error, the
-   one [Codec.validate] answers, and never raises on the bytes: a constraint
+   one [View.check] answers, and never raises on the bytes: a constraint
    that fails, a buffer that cuts the record, an offset past its end. The
    functor refuses a codec other than the one the stubs come from. *)
 let test_e2e_refused_is_error () =
@@ -682,7 +682,7 @@ let () =
 
 (* -- The stub's error is the codec's --
 
-   A stub and [Codec.validate] read the same bytes with the same codec, so
+   A stub and [View.check] read the same bytes with the same codec, so
    they accept the same records and refuse the others with one error: its
    kind, its field path and its offset. The codecs of [Stub_codecs] cover the
    refusals the validator makes; the bytes are random, drawn from values near
@@ -743,7 +743,7 @@ let compare name codec stub =
     let b = random_bytes () in
     let len = Bytes.length b in
     let off = match Random.int 8 with 0 -> len | 1 -> len + 1 | 2 -> 1 | _ -> 0 in
-    let ocaml = Wire.Codec.validate codec b off in
+    let ocaml = Result.map ignore (Wire.View.check codec b ~off) in
     let stub = stub b off in
     incr runs;
     if Result.is_error ocaml then incr refused;
@@ -937,10 +937,7 @@ let byte_array_codec =
     [ (f_tag $ fun (t, _) -> t); (f_payload $ fun (_, p) -> p) ]
 
 let constrained_codec =
-  let f_x_ref = Field.v "x" uint8 in
-  let f_x =
-    Field.v "x" ~constraint_:Expr.(Field.ref f_x_ref <= int 100) uint8
-  in
+  let f_x = Field.v "x" ~where:(fun x -> Expr.(Field.ref x <= int 100)) uint8 in
   let open Codec in
   v "ConstrainedOut" (fun x -> x) [ (f_x $ fun x -> x) ]
 

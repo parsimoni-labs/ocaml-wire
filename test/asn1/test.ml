@@ -397,22 +397,6 @@ let test_outer_framed_3d () =
   in
   Alcotest.(check string) "ffi" outer_framed_3d_ffi (to_3d ~mode:`Ffi c)
 
-(* A [where true] between the region and the DER value constrains nothing, so
-   the region projects as it does without one. *)
-let test_framed_where_3d () =
-  let (Asn1_modules.Packed spki) = Asn1_modules.spki in
-  let len = Field.v "len" uint16be in
-  let key =
-    Field.v "key"
-      (nested ~size:(Field.ref len)
-         (where Expr.(bool true) (codec (Asn1.codec spki))))
-  in
-  let c =
-    Codec.v "Framed" (fun len key -> (len, key)) Codec.[ len $ fst; key $ snd ]
-  in
-  Alcotest.(check string) "standalone" framed_3d (to_3d ~mode:`Standalone c);
-  Alcotest.(check string) "ffi" framed_3d_ffi (to_3d ~mode:`Ffi c)
-
 (* A DER value under an optional is the same byte region, behind the gate
    the optional's condition sets; its ASN.1 half is the module of the DER it
    holds. *)
@@ -554,8 +538,6 @@ let suite =
       Alcotest.test_case "DER in a binary codec: 3D" `Quick test_framed_3d;
       Alcotest.test_case "DER in a nested binary codec: 3D" `Quick
         test_outer_framed_3d;
-      Alcotest.test_case "DER under a trivial where: 3D" `Quick
-        test_framed_where_3d;
       Alcotest.test_case "DER under an optional" `Quick test_opt_framed;
       Alcotest.test_case "DER under a containing" `Quick
         (check_module "Wrapped" Asn1_modules.wrapped ~roots:[ "Wrapped" ]

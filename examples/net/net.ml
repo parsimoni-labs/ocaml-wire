@@ -4,7 +4,7 @@
     (20B) or UDP (8B)
 
     All payload fields use [byte_slice] for zero-copy sub-slicing. Individual
-    header fields are read in place through [Codec.View] without allocating
+    header fields are read in place through [View] without allocating
     intermediate records. *)
 
 open Wire

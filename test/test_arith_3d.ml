@@ -26,7 +26,8 @@ let constrained typ f () =
     Codec.
       [
         a $ fst;
-        Field.v "l" uint16be ~self_constraint:(fun l -> f (Field.ref a) l) $ snd;
+        Field.v "l" uint16be ~where:(fun l -> f (Field.ref a) (Field.ref l))
+        $ snd;
       ]
 
 (* An IPv4-like first byte, then [Length] constrained by [f ihl]. *)
@@ -38,8 +39,8 @@ let header f =
       [
         (Field.v "Version" (bits ~width:4 U8) $ fun (v, _, _) -> v);
         (ihl $ fun (_, i, _) -> i);
-        ( Field.v "Length" uint16be ~self_constraint:(fun l ->
-              f (Field.ref ihl) l)
+        ( Field.v "Length" uint16be ~where:(fun l ->
+              f (Field.ref ihl) (Field.ref l))
         $ fun (_, _, l) -> l );
       ]
 
@@ -136,7 +137,7 @@ let test_arith_refused () =
         Codec.
           [
             f $ fst;
-            Field.v "v" uint8 ~self_constraint:(fun v -> Expr.(Field.ref f < v))
+            Field.v "v" uint8 ~where:(fun v -> Expr.(Field.ref f < Field.ref v))
             $ snd;
           ]);
   check_refused "a float compared for equality from another field" false
@@ -146,9 +147,7 @@ let test_arith_refused () =
         Codec.
           [
             f $ fst;
-            Field.v "v" uint8 ~self_constraint:(fun _ ->
-                Expr.(Field.ref f = int 0))
-            $ snd;
+            Field.v "v" uint8 ~where:(fun _ -> Expr.(Field.ref f = int 0)) $ snd;
           ])
 
 (* 3D reads a signed field as its unsigned bit pattern in a presence condition
@@ -357,7 +356,7 @@ let test_arith_assignments () =
   in
   let x16 = Field.v "x" uint16be in
   let bounded =
-    Field.v "x" uint16be ~self_constraint:Expr.(fun x -> x <= int 200)
+    Field.v "x" uint16be ~where:(fun x -> Expr.(Field.ref x <= int 200))
   in
   let x8 = Field.v "x" uint8 in
   check_refused "a uint16 field into a uint8 output" true

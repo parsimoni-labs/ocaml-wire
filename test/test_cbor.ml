@@ -480,7 +480,7 @@ let test_member_in_binary_record () =
 let test_member_refined () =
   let a = Cbor.elem "a" Cbor.uint in
   rejects ~msg:"is a CBOR member, which takes no constraint" (fun () ->
-      Field.v "a" ~constraint_:(Expr.bool true) (Field.typ a))
+      Field.v "a" ~where:(fun _ -> Expr.bool true) (Field.typ a))
 
 (* -- The codec -- *)
 
@@ -496,21 +496,19 @@ let to_hex s =
        (List.of_seq (String.to_seq s)))
 
 (* The verdict of [c] on the whole of [s]: [decode] of exactly [s] answers
-   it, and [validate] and [View.check] answer the same on bytes [decode]
-   consumes in full. Nothing raises. *)
+   it, and [View.check] answers the same on bytes [decode] consumes in full.
+   Nothing raises. *)
 let verdict (type a) (c : a Codec.t) s =
   let b = Bytes.of_string s in
   let decoded = Codec.decode ~consume:`All c b ~off:0 in
-  let (Buf.Any vb) = Buf.v b in
-  let checked = Codec.View.is_ok (Codec.View.check c vb ~off:0) in
-  let validated = Result.is_ok (Codec.validate c b ~off:0) in
+  let checked = Result.is_ok (View.check c b ~off:0) in
   let consumed =
     match Codec.size_at c b ~off:0 with
     | Ok n -> n = String.length s
     | Error _ -> false
   in
-  if consumed && (Result.is_ok decoded <> validated || validated <> checked)
-  then Alcotest.failf "%s: decode, validate and View.check disagree" (to_hex s);
+  if consumed && Result.is_ok decoded <> checked then
+    Alcotest.failf "%s: decode and View.check disagree" (to_hex s);
   decoded
 
 (* [c] accepts [hex], and writes the value it reads back as [hex]. *)
@@ -780,27 +778,27 @@ let test_codec_views () =
             Codec.[ f_kid $ fst; f_n $ snd ]))
   in
   let bytes = Bytes.of_string (of_hex "c6a20441aa616e05") in
-  let (Buf.Any b) = Buf.v bytes in
-  let k = Codec.View.check c b ~off:0 in
-  Alcotest.(check bool) "checked" true (Codec.View.is_ok k);
-  let v = Codec.View.get k in
-  let kid = Codec.View.field c Codec.(f_kid $ fst) in
-  let n = Codec.View.field c Codec.(f_n $ snd) in
-  Alcotest.(check (option string)) "kid" (Some "\xaa") (Codec.View.read b v kid);
-  Alcotest.(check int64) "n" 5L (UInt64.to_int64 (Codec.View.read b v n));
-  rejects ~msg:"has no constant place" (fun () ->
-      Codec.View.set b v n (UInt64.of_int64 6L));
+  let v =
+    match View.check c bytes ~off:0 with
+    | Ok v -> v
+    | Error e -> Alcotest.failf "refused: %a" Error.pp e
+  in
+  let kid = Codec.(f_kid $ fst) in
+  let n = Codec.(f_n $ snd) in
+  Alcotest.(check (option string)) "kid" (Some "\xaa") (View.get v kid);
+  Alcotest.(check int64) "n" 5L (UInt64.to_int64 (View.get v n));
+  rejects ~msg:"has no bytes of its own" (fun () ->
+      View.set v n (UInt64.of_int64 6L));
   let other = Cbor.mem "other" (`Int 9) Cbor.uint in
-  rejects ~msg:"does not belong to codec" (fun () ->
-      Codec.View.field c Codec.(other $ snd));
+  rejects ~msg:"has no field" (fun () -> View.get v Codec.(other $ snd));
   (* bytes written after the check that no longer decode are misuse *)
   Bytes.set bytes 7 '\x18';
-  rejects ~msg:"no longer decodes" (fun () -> Codec.View.read b v n);
+  rejects ~msg:"no longer decodes" (fun () -> View.get v n);
   (* a refused check *)
   let bad = Bytes.of_string (of_hex "c6a2616e050441aa") in
-  let (Buf.Any b) = Buf.v bad in
-  let k = Codec.View.check c b ~off:0 in
-  Alcotest.(check bool) "unsorted refused" false (Codec.View.is_ok k)
+  Alcotest.(check bool)
+    "unsorted refused" false
+    (Result.is_ok (View.check c bad ~off:0))
 
 (* -- Nesting -- *)
 
@@ -819,13 +817,13 @@ let test_cbor_in_binary () =
   | Error e -> Alcotest.failf "framed: %a" Error.pp e);
   Alcotest.(check bool)
     "region not consumed" true
-    (Result.is_error (Codec.validate c (frame "0482010200") ~off:0));
+    (Result.is_error (View.check c (frame "0482010200") ~off:0));
   Alcotest.(check bool)
     "region cut" true
-    (Result.is_error (Codec.validate c (frame "02820102") ~off:0));
+    (Result.is_error (View.check c (frame "02820102") ~off:0));
   Alcotest.(check bool)
     "not deterministic" true
-    (Result.is_error (Codec.validate c (frame "0482181702") ~off:0))
+    (Result.is_error (View.check c (frame "0482181702") ~off:0))
 
 (* The binary half of the same codec projects to 3D, the CBOR value a byte
    region of its declared size: 3D checks the framing, evercddl the CBOR held
@@ -849,14 +847,9 @@ let framed_3d_of body =
   Private.Everparse.Raw.to_3d
     (Private.Everparse.module_ (Everparse.project ~mode:`Standalone c))
 
-(* A [where true] between the region and the CBOR value constrains nothing,
-   so the region projects as it does without one. *)
 let test_cbor_in_binary_3d () =
   let cbor = codec (Cbor.codec (Cbor.array Cbor.uint)) in
-  Alcotest.(check string) "3D" framed_3d (framed_3d_of cbor);
-  Alcotest.(check string)
-    "3D, where true" framed_3d
-    (framed_3d_of (where (bool true) cbor))
+  Alcotest.(check string) "3D" framed_3d (framed_3d_of cbor)
 
 let test_cbor_outside_nested () =
   let cbor = codec (Cbor.codec Cbor.bool) in
@@ -878,9 +871,7 @@ let test_containing_der () =
   rejects ~msg:"a DER codec in a byte string has no projection" (fun () ->
       Cbor.containing der);
   rejects ~msg:"a DER codec in a byte string has no projection" (fun () ->
-      Cbor.containing (map ~decode:not ~encode:not der));
-  rejects ~msg:"a DER codec in a byte string has no projection" (fun () ->
-      Cbor.containing (where (bool true) der))
+      Cbor.containing (map ~decode:not ~encode:not der))
 
 let test_containing_cbor () =
   rejects ~msg:"Cbor.encoded is the byte string evercddl checks" (fun () ->
@@ -890,7 +881,7 @@ let test_containing_cbor () =
    full. *)
 let test_binary_in_cbor () =
   let version =
-    Field.v "version" ~self_constraint:Expr.(fun v -> v = int 1) uint8
+    Field.v "version" ~where:(fun v -> Expr.(Field.ref v = int 1)) uint8
   in
   let length = Field.v "length" uint16be in
   let hdr =

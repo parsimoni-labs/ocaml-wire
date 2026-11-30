@@ -5,21 +5,25 @@
 open Wire
 open Alcobar
 
-(* Arbitrary bytes never make decode, validate or a view check raise, and the
-   three agree on bytes decode reads in full; bytes decode accepts are the
-   bytes its value writes, DER having one encoding per value. *)
+(* Arbitrary bytes never make decode or a view check raise, and the two answer
+   the same error; bytes decode reads in full are bytes the check accepts and
+   the bytes its value writes, DER having one encoding per value. *)
 let check_bytes (type a) name (c : a Codec.t) s =
   let b = Bytes.of_string s in
-  let validated = Result.is_ok (Codec.validate c b ~off:0) in
-  let (Buf.Any vb) = Buf.v b in
-  let checked = Codec.View.is_ok (Codec.View.check c vb ~off:0) in
-  if validated <> checked then
-    failf "%s: validate %b, View.check %b" name validated checked;
+  let checked = View.check c b ~off:0 in
+  (match
+     (Result.map ignore (Codec.decode c b ~off:0), Result.map ignore checked)
+   with
+  | Ok _, Ok _ -> ()
+  | Error d, Error e when Error.equal d e -> ()
+  | d, e ->
+      let pp = Fmt.result ~ok:(Fmt.any "accepts") ~error:Error.pp in
+      failf "%s: decode %a, View.check %a" name pp d pp e);
   match Codec.decode ~consume:`All c b ~off:0 with
   | Error _ -> ()
   | Ok v ->
-      if not validated then
-        failf "%s: decode accepts what validate refuses" name;
+      if Result.is_error checked then
+        failf "%s: decode accepts what View.check refuses" name;
       let s' = Codec.to_string c v in
       if not (String.equal s s') then failf "%s: %S writes back as %S" name s s'
 

@@ -1009,7 +1009,8 @@ module Raw = struct
     | `Standalone -> standalone_of_struct s
 
   let field name ?constraint_ ?action typ =
-    Field.Named (Field.v name ?constraint_ ?action typ)
+    let where = Option.map (fun c _ -> c) constraint_ in
+    Field.Named (Field.v name ?where ?action typ)
 
   let anon_field typ = Field.Anon (Field.anon typ)
 

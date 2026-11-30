@@ -434,16 +434,11 @@ let test_array_scalar_element_projects () =
   | Ok d -> Alcotest.(check (list (float 0.0))) "float array" v d
   | Error e -> Alcotest.failf "decode: %a" Error.pp e
 
-(* An [array] over a [where] / [map] wrapping a byte span projects to a verified
-   3D schema: [is_array_element] looks through the transparent wrapper to accept
+(* An [array] over a [map] wrapping a byte span projects to a verified 3D
+   schema: [is_array_element] looks through the transparent wrapper to accept
    it, and [inner_wire_size_expr] recurses through the wrapper to find the span's
    size. *)
 let test_array_wrapped_byte_span_projects () =
-  Alcotest.(check bool)
-    "array over where(byte_slice) projects" true
-    (projects
-       (arr_field
-          (array ~len:(int 2) (where Expr.true_ (byte_slice ~size:(int 4))))));
   Alcotest.(check bool)
     "array over map(byte_array) projects" true
     (projects
@@ -702,7 +697,8 @@ let test_casetype_reject_unprojectable_tag () =
    equality does. Each refusal comes when the codec is built. *)
 let test_wide_constraint_rejected () =
   let one typ f () =
-    Codec.v "Wide" Fun.id Codec.[ Field.v "v" ~self_constraint:f typ $ Fun.id ]
+    Codec.v "Wide" Fun.id
+      Codec.[ Field.v "v" ~where:(fun x -> f (Field.ref x)) typ $ Fun.id ]
   in
   let check what want f = Alcotest.(check bool) what want (raises_invalid f) in
   check "uint64 v + 1 refused" true
@@ -719,18 +715,17 @@ let test_wide_constraint_rejected () =
         Codec.
           [
             a $ fst;
-            Field.v "v" uint64be ~self_constraint:(fun v ->
-                Expr.(v + Field.ref a <= int 5))
+            Field.v "v" uint64be ~where:(fun v ->
+                Expr.(Field.ref v + Field.ref a <= int 5))
             $ snd;
           ]);
   check "int64 v < 5 refused" true (one int64be Expr.(fun v -> v < int 5));
   check "int64 v = 5 accepted" false (one int64be Expr.(fun v -> v = int 5));
-  let s = Field.v "s" int64be in
   check "int64 ordering in where refused" true (fun () ->
-      Codec.v "WideWhere"
-        ~where:Expr.(Field.ref s >= int 0)
-        Fun.id
-        Codec.[ s $ Fun.id ])
+      let s =
+        Field.v "s" int64be ~where:(fun s -> Expr.(Field.ref s >= int 0))
+      in
+      Codec.v "WideWhere" Fun.id Codec.[ s $ Fun.id ])
 
 (* 3D reads a signed field as its unsigned bit pattern, whichever field's
    constraint names it: [a < v] with [a = -1] holds in OCaml and fails in the
@@ -745,7 +740,8 @@ let test_signed_cross_constraint () =
       Codec.
         [
           a $ fst;
-          Field.v "v" uint8 ~self_constraint:(fun v -> f (Field.ref a) v) $ snd;
+          Field.v "v" uint8 ~where:(fun v -> f (Field.ref a) (Field.ref v))
+          $ snd;
         ]
   in
   let check what want f = Alcotest.(check bool) what want (raises_invalid f) in
@@ -759,12 +755,12 @@ let test_signed_cross_constraint () =
   check "int64 a < 5 refused" true (cross int64be Expr.(fun a _ -> a < int 5));
   check "int64 a = 5 accepted" false (cross int64be Expr.(fun a _ -> a = int 5));
   check "int8 a < 5 accepted" false (cross int8 Expr.(fun a _ -> a < int 5));
-  let a = Field.v "a" int8 and b = Field.v "b" uint8 in
   check "int8 ordering against a field in where refused" true (fun () ->
-      Codec.v "SignedWhere"
-        ~where:Expr.(Field.ref a < Field.ref b)
-        (fun a b -> (a, b))
-        Codec.[ a $ fst; b $ snd ]);
+      let a = Field.v "a" int8 in
+      let b =
+        Field.v "b" uint8 ~where:(fun b -> Expr.(Field.ref a < Field.ref b))
+      in
+      Codec.v "SignedWhere" (fun a b -> (a, b)) Codec.[ a $ fst; b $ snd ]);
   let c = cross int8 Expr.(fun a _ -> a < int 5) () in
   let frame a =
     let b = Bytes.make 2 '\000' in
@@ -818,7 +814,7 @@ let test_wide_size_rejected () =
 let test_field_sub_mul_rejected () =
   let one typ f () =
     Codec.v "SubMul" Fun.id
-      Codec.[ Field.v "v" ~self_constraint:f typ $ Fun.id ]
+      Codec.[ Field.v "v" ~where:(fun x -> f (Field.ref x)) typ $ Fun.id ]
   in
   let check what want f = Alcotest.(check bool) what want (raises_invalid f) in
   check "uint8 v - 1 refused" true
@@ -831,17 +827,10 @@ let test_field_sub_mul_rejected () =
     (one uint64be Expr.(fun v -> v * int 2 <= int 5));
   check "constant product accepted" false
     (one uint8 Expr.(fun v -> v < int 10 * int 5));
-  let a = Field.v "a" uint8 in
-  check "field product in where accepted" false (fun () ->
-      Codec.v "SubMulWhere"
-        ~where:Expr.(Field.ref a * int 4 >= int 20)
-        Fun.id
-        Codec.[ a $ Fun.id ]);
-  check "field subtraction in where refused" true (fun () ->
-      Codec.v "SubWhere"
-        ~where:Expr.(Field.ref a - int 4 >= int 20)
-        Fun.id
-        Codec.[ a $ Fun.id ])
+  check "field product in where accepted" false
+    (one uint8 Expr.(fun a -> a * int 4 >= int 20));
+  check "field subtraction in where refused" true
+    (one uint8 Expr.(fun a -> a - int 4 >= int 20))
 
 let suite =
   ( "codec_projection",

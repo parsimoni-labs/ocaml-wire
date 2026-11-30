@@ -10,10 +10,10 @@ every row must agree on.
 - `Wire.Codec stack decode`: `Codec.decode` of `Packet_stack.codec` (in
   `examples/net`) inside a frame of one slot, then a read of the decoded
   record.
-- `Wire.Codec stack check/sub/read`: `Codec.View.check` of the same frame,
-  `View.sub` into each layer present and a `View.read` per field.
+- `Wire.Codec stack check/sub/read`: `View.check` of the same frame,
+  `View.sub` into each layer present and a `View.get` per field.
 - `Wire.Codec check/read, linked headers`: `View.check` of each fixed header
-  codec of `headers.ml` and a `View.read` per field; the harness links the
+  codec of `headers.ml` and a `View.get` per field; the harness links the
   layers.
 - `wire.ocaml View.check/view, linked headers`: the modules `Wire_ocaml`
   writes from the same fixed header codecs (`g_eth`, `g_ipv4`, `g_tcp`,

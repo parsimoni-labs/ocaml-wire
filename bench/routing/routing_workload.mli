@@ -1,7 +1,7 @@
 (** APID demux: a SpaceWire CCSDS Packet Transfer Protocol router counting the
-    packets of each route, each header checked by Wire's
-    {!Wire.Codec.View.check} and its fields read with {!Wire.Codec.View.read}.
-    The OCaml rows of [bench/routing] and [bench/apps] run it. *)
+    packets of each route, each header checked by Wire's {!Wire.View.check} and
+    its fields read with {!Wire.View.get}. The OCaml rows of [bench/routing] and
+    [bench/apps] run it. *)
 
 val generate_stream : int -> bytes * int * int
 (** [generate_stream n] is [(buf, total, payload)]: space packets of variable

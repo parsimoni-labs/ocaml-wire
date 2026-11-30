@@ -99,7 +99,6 @@ let sampler_refined_leaves : any list =
     Any { g = uint_var ~endian:Wire.Little 3; size = Some 3; label = "uv3le" };
     Any { g = bounded_u16be; size = Some 2; label = "bnd16" };
     Any { g = bounded_u32be; size = Some 4; label = "bnd32" };
-    Any { g = typ_where; size = Some 2; label = "twhere" };
     Any { g = field_constraint; size = Some 2; label = "fconstraint" };
   ]
 

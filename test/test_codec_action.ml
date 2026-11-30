@@ -58,7 +58,7 @@ let test_action_validate_does_not_writeback () =
   let codec = Codec.v "ActionValidate" (fun v -> v) [ cf_v2 ] in
   let env = Codec.env codec in
   let buf = Bytes.of_string "\x42" in
-  decode_ok (Codec.validate ~env codec buf ~off:0);
+  decode_ok (Result.map ignore (View.check ~env codec buf ~off:0));
   Alcotest.(check int)
     "action output not written back by validate" 0
     (UInt8.to_int (Param.get env action_out2))
@@ -184,13 +184,10 @@ let test_embed_param_sized () =
    that codec, even though neither the field offset nor its size varies. *)
 let test_check_embed_param_fixed () =
   let limit = Param.input "get_embed_limit" uint8 in
-  let f_v = Field.v "v" uint8 in
-  let sub =
-    Codec.v "GetEmbedSub"
-      ~where:Expr.(Field.ref f_v <= Param.expr limit)
-      Fun.id
-      Codec.[ f_v $ Fun.id ]
+  let f_v =
+    Field.v "v" uint8 ~where:(fun v -> Expr.(Field.ref v <= Param.expr limit))
   in
+  let sub = Codec.v "GetEmbedSub" Fun.id Codec.[ f_v $ Fun.id ] in
   let f_sub = Field.v "sub" (codec sub) in
   let cf_sub = Codec.(f_sub $ Fun.id) in
   let outer = Codec.v "GetEmbedOuter" Fun.id Codec.[ cf_sub ] in
@@ -218,16 +215,11 @@ let test_embed_param_requires_env () =
     "encode without env rejected" true
     (raises_invalid (fun () -> Codec.encode outer "ab" (Bytes.create 8) ~off:0))
 
-(* A sub-codec's [where] is enforced when the sub is embedded, matching its
+(* A sub-codec's constraint is enforced when the sub is embedded, matching its
    standalone behaviour. *)
 let test_embed_where_enforced () =
-  let f_v = Field.v "v" uint8 in
-  let sub =
-    Codec.v "WSub"
-      ~where:Expr.(Field.ref f_v <= int 10)
-      (fun v -> v)
-      Codec.[ f_v $ Fun.id ]
-  in
+  let f_v = Field.v "v" uint8 ~where:(fun v -> Expr.(Field.ref v <= int 10)) in
+  let sub = Codec.v "WSub" (fun v -> v) Codec.[ f_v $ Fun.id ] in
   let outer =
     Codec.v "WOuter" (fun s -> s) Codec.[ Field.v "s" (codec sub) $ Fun.id ]
   in
@@ -325,13 +317,10 @@ let test_output_wide () =
    forwarded through the repeat (the shape that first exposed the gap). *)
 let test_embed_param_repeat () =
   let rlim = Param.input "rlim" uint8 in
-  let f_v = Field.v "v" uint8 in
-  let sub =
-    Codec.v "RSub"
-      ~where:Expr.(Field.ref f_v <= Param.expr rlim)
-      (fun v -> v)
-      Codec.[ f_v $ Fun.id ]
+  let f_v =
+    Field.v "v" uint8 ~where:(fun v -> Expr.(Field.ref v <= Param.expr rlim))
   in
+  let sub = Codec.v "RSub" (fun v -> v) Codec.[ f_v $ Fun.id ] in
   let f_n = Field.v "n" uint8 in
   let f_items = Field.repeat "items" ~size:(Field.ref f_n) (codec sub) in
   let outer =
@@ -421,32 +410,26 @@ let test_decode_action_crossfield_ref () =
     (UInt16.to_int (Param.get env out))
 
 let test_validate_constraint_only () =
-  (* Codec with constraint but no where clause *)
-  let f_x = Field.v "x" uint8 in
   let cf_x =
     Codec.(
-      Field.v "x" ~constraint_:Expr.(Field.ref f_x <= int 10) uint8 $ fun v -> v)
+      Field.v "x" ~where:(fun x -> Expr.(Field.ref x <= int 10)) uint8
+      $ fun v -> v)
   in
   let codec = Codec.v "ConstOnly" (fun v -> v) [ cf_x ] in
   let good = Bytes.of_string "\x05" in
   let bad = Bytes.of_string "\x0B" in
-  decode_ok (Codec.validate codec good ~off:0);
-  expect_constraint_fail (Codec.validate codec bad ~off:0)
+  decode_ok (Result.map ignore (View.check codec good ~off:0));
+  expect_constraint_fail (View.check codec bad ~off:0)
 
 let test_validate_where_only () =
-  (* Codec with where clause but no field constraints *)
-  let f_x = Field.v "x" uint8 in
+  (* A constraint on the only field, held by the field's binding *)
+  let f_x = Field.v "x" uint8 ~where:(fun v -> Expr.(Field.ref v = int 42)) in
   let cf_x = Codec.(f_x $ fun v -> v) in
-  let codec =
-    Codec.v "WhereOnly"
-      ~where:Expr.(Field.ref f_x = int 42)
-      (fun v -> v)
-      [ cf_x ]
-  in
+  let codec = Codec.v "WhereOnly" (fun v -> v) [ cf_x ] in
   let good = Bytes.of_string "\x2A" in
   let bad = Bytes.of_string "\x00" in
-  decode_ok (Codec.validate codec good ~off:0);
-  expect_constraint_fail (Codec.validate codec bad ~off:0)
+  decode_ok (Result.map ignore (View.check codec good ~off:0));
+  expect_constraint_fail (View.check codec bad ~off:0)
 
 (* -- a field that sizes a later one and sets an output -- *)
 
@@ -455,11 +438,10 @@ let sized_slot = Param.input "sized_slot" uint8
 let sized_limit = 9
 
 let sized_sub =
-  let f_v = Field.v "v" uint8 in
-  Codec.v "SizedSub"
-    ~where:Expr.(Field.ref f_v <= int sized_limit)
-    Fun.id
-    Codec.[ f_v $ Fun.id ]
+  let f_v =
+    Field.v "v" uint8 ~where:(fun v -> Expr.(Field.ref v <= int sized_limit))
+  in
+  Codec.v "SizedSub" Fun.id Codec.[ f_v $ Fun.id ]
 
 let sized_f_n = Field.v "n" uint8
 
@@ -477,7 +459,7 @@ let sized_pad =
 
 let sized_last typ = Codec.(Field.v "s" typ $ fun (_, _, s) -> s)
 
-(* [n] sizes [pad] and sets the output, then a sub-codec with a [where]. *)
+(* [n] sizes [pad] and sets the output, then a sub-codec with a constraint. *)
 let sized_then_sub =
   Codec.v "SizedThenSub"
     (fun n p s -> (n, p, s))
@@ -485,10 +467,9 @@ let sized_then_sub =
 
 (* The same with a constrained field of the record itself. *)
 let sized_then_own =
-  let f_s = Field.v "s" uint8 in
   let own =
     Codec.(
-      Field.v "s" ~constraint_:Expr.(Field.ref f_s <= int sized_limit) uint8
+      Field.v "s" ~where:(fun s -> Expr.(Field.ref s <= int sized_limit)) uint8
       $ fun (_, _, s) -> s)
   in
   Codec.v "SizedThenOwn" (fun n p s -> (n, p, s)) [ sized_n; sized_pad; own ]
@@ -512,25 +493,29 @@ let sized_entries name c =
     let shifted = Bytes.cat (Bytes.of_string "\xee\xee") input in
     [
       ( "plain",
-        (fun () -> Codec.validate c input ~off:0),
+        (fun () -> Result.map ignore (View.check c input ~off:0)),
         fun () -> Codec.decode c input ~off:0 );
       ( "env",
-        (fun () -> Codec.validate ~env:(Codec.env c) c input ~off:0),
+        (fun () ->
+          Result.map ignore (View.check ~env:(Codec.env c) c input ~off:0)),
         fun () -> Codec.decode ~env:(Codec.env c) c input ~off:0 );
       ( "shifted",
-        (fun () -> Codec.validate c shifted ~off:2),
+        (fun () -> Result.map ignore (View.check c shifted ~off:2)),
         fun () -> Codec.decode c shifted ~off:2 );
       ( "field",
-        (fun () -> Codec.validate frame input ~off:0),
+        (fun () -> Result.map ignore (View.check frame input ~off:0)),
         fun () -> Codec.decode frame input ~off:0 );
       ( "field, env",
-        (fun () -> Codec.validate ~env:(Codec.env frame) frame input ~off:0),
+        (fun () ->
+          Result.map ignore
+            (View.check ~env:(Codec.env frame) frame input ~off:0)),
         fun () -> Codec.decode ~env:(Codec.env frame) frame input ~off:0 );
       ( "region",
-        (fun () -> Codec.validate fixed input ~off:0),
+        (fun () -> Result.map ignore (View.check fixed input ~off:0)),
         fun () -> Codec.decode fixed input ~off:0 );
       ( "param region",
-        (fun () -> Codec.validate ~env:(slot ()) sized input ~off:0),
+        (fun () ->
+          Result.map ignore (View.check ~env:(slot ()) sized input ~off:0)),
         fun () -> Codec.decode ~env:(slot ()) sized input ~off:0 );
     ]
 
@@ -684,11 +669,7 @@ let test_samefield_twocodecs_set () =
       [ (Field.v "pad" uint8 $ fun _ -> UInt8.v 0); cf_v ]
   in
   let buf = Bytes.make 2 '\x00' in
-  let set c buf x =
-    let (Buf.Any b) = Buf.v buf in
-    let v = Codec.View.get (Codec.View.check c b ~off:0) in
-    Codec.View.set b v (Codec.View.field c cf_v) x
-  in
+  let set c buf x = setter c cf_v buf 0 x in
   (* set via codec1 should write to offset 0 *)
   set codec1 buf (UInt8.v 0xAA);
   Alcotest.(check int) "codec1 set -> byte 0" 0xAA (Bytes.get_uint8 buf 0);

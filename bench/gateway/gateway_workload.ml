@@ -1,9 +1,9 @@
 (* TM frame reassembly: the frame stream and the walk over the packets each
-   frame carries, each header checked by Wire's [Codec.View.check] and its
-   fields read from the view with [Codec.View.read]. *)
+   frame carries, each header checked by Wire's [View.check] and its fields
+   read from the view with [View.get]. *)
 
 module C = Wire.Codec
-module V = C.View
+module V = Wire.View
 
 let cadu_size = 1115
 let hdr = Wire.Codec.min_size Space.tm_frame_codec
@@ -68,27 +68,19 @@ let generate_frames n =
 
 (* Each header is checked once, then the fields the walk needs read from its
    view. *)
-let p_vcid = V.field Space.tm_frame_codec cf_tf_vcid
-let p_fhp = V.field Space.tm_frame_codec cf_tf_first_hdr
-let p_apid = V.field Space.packet_codec cf_sp_apid
-let p_seq = V.field Space.packet_codec cf_sp_seq_count
-
 (* The packets of the frame at [base], whose first header pointer is [fhp]. *)
 let walk_packets buf base ~fhp on_packet =
   let data_start = base + hdr in
   let off = ref (data_start + fhp) in
   let data_end = data_start + data_field_size in
-  let (Wire.Buf.Any b) = Wire.Buf.v buf in
   while !off + pkt_size <= data_end do
-    let k = V.check Space.packet_codec b ~off:!off in
-    if V.is_ok k then begin
-      let v = V.get k in
-      let apid = V.read b v p_apid in
-      let seq = V.read b v p_seq in
-      on_packet apid seq;
-      off := !off + pkt_size
-    end
-    else off := data_end
+    match V.check Space.packet_codec buf ~off:!off with
+    | Ok v ->
+        let apid = V.get v cf_sp_apid in
+        let seq = V.get v cf_sp_seq_count in
+        on_packet apid seq;
+        off := !off + pkt_size
+    | Error _ -> off := data_end
   done
 
 type state = {
@@ -101,15 +93,13 @@ type state = {
 let state buf =
   let n_frames = Bytes.length buf / cadu_size in
   let scan_frame buf base =
-    let (Wire.Buf.Any b) = Wire.Buf.v buf in
-    let k = V.check Space.tm_frame_codec b ~off:base in
-    if V.is_ok k then begin
-      let v = V.get k in
-      let vcid = V.read b v p_vcid in
-      let fhp = V.read b v p_fhp in
-      ignore (Sys.opaque_identity vcid);
-      walk_packets buf base ~fhp (fun _apid _seq -> ())
-    end
+    match V.check Space.tm_frame_codec buf ~off:base with
+    | Ok v ->
+        let vcid = V.get v cf_tf_vcid in
+        let fhp = V.get v cf_tf_first_hdr in
+        ignore (Sys.opaque_identity vcid);
+        walk_packets buf base ~fhp (fun _apid _seq -> ())
+    | Error _ -> ()
   in
   let scan_once, reset_cycle =
     Bench_lib.cycling ~data:buf ~n_items:n_frames ~size:cadu_size scan_frame
@@ -121,37 +111,33 @@ let step state () = state.scan_once ()
 
 (* The packets of the data field of a frame, from [off] up to [data_end],
    hashed into [checksum]. *)
-let frame_packets b checksum ~off ~data_end =
+let frame_packets buf checksum ~off ~data_end =
   let off = ref off in
   while !off + pkt_size <= data_end do
     let o = !off in
-    let k = V.check Space.packet_codec b ~off:o in
-    if V.is_ok k then begin
-      let v = V.get k in
-      let apid = V.read b v p_apid in
-      let seq = V.read b v p_seq in
-      checksum := hash_int (hash_int !checksum apid) seq;
-      off := o + pkt_size
-    end
-    else off := data_end
+    match V.check Space.packet_codec buf ~off:o with
+    | Ok v ->
+        let apid = V.get v cf_sp_apid in
+        let seq = V.get v cf_sp_seq_count in
+        checksum := hash_int (hash_int !checksum apid) seq;
+        off := o + pkt_size
+    | Error _ -> off := data_end
   done
 
 (* The packet loop of each frame, written out as the generated rows write
    theirs, with the hash in a local. *)
 let checksum state =
-  let (Wire.Buf.Any b) = Wire.Buf.v state.buf in
   let checksum = ref checksum_init in
   for frame = 0 to state.n_frames - 1 do
     let base = frame * cadu_size in
-    let k = V.check Space.tm_frame_codec b ~off:base in
-    if V.is_ok k then begin
-      let v = V.get k in
-      let fhp = V.read b v p_fhp in
-      checksum := hash_int (hash_int !checksum (V.read b v p_vcid)) fhp;
-      frame_packets b checksum
-        ~off:(base + hdr + fhp)
-        ~data_end:(base + hdr + data_field_size)
-    end
+    match V.check Space.tm_frame_codec state.buf ~off:base with
+    | Ok v ->
+        let fhp = V.get v cf_tf_first_hdr in
+        checksum := hash_int (hash_int !checksum (V.get v cf_tf_vcid)) fhp;
+        frame_packets state.buf checksum
+          ~off:(base + hdr + fhp)
+          ~data_end:(base + hdr + data_field_size)
+    | Error _ -> ()
   done;
   !checksum
 

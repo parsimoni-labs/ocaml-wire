@@ -1,6 +1,6 @@
 Field decorations -- [optional], [optional_or], [repeat], [repeat_seq]
 -- are not exposed at the typ level. Anything that would project to
-invalid 3D (nested decoration in [array], [where], [casetype], ...)
+invalid 3D (nested decoration in [array], [casetype], ...)
 is therefore unreachable: the names simply do not exist as functions
 returning a typ.
 
@@ -25,7 +25,7 @@ returning a typ.
 
   $ cat > probe.ml << 'EOF'
   > open Wire
-  > let _ = where Expr.true_ (Wire.optional_or Expr.true_ ~default:0 uint8)
+  > let _ = array ~len:(int 2) (Wire.optional_or Expr.true_ ~default:0 uint8)
   > EOF
   $ dune build probe.exe 2>&1 | grep 'Unbound value' | tr -d '"'
   Error: Unbound value Wire.optional_or

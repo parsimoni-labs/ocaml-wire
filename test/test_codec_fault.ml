@@ -27,7 +27,7 @@ let check ?env codec bytes expected =
     (result (Codec.decode ?env codec buf ~off:0));
   Alcotest.(check string)
     (name ^ " validate") expected
-    (result (Codec.validate ?env codec buf ~off:0))
+    (result (View.check ?env codec buf ~off:0))
 
 let le10 s = Expr.(s <= int 10)
 
@@ -36,7 +36,8 @@ let first =
     (fun x y z -> (x, y, z))
     Codec.
       [
-        (Field.v "x" ~self_constraint:le10 uint8 $ fun (x, _, _) -> x);
+        ( Field.v "x" ~where:(fun f -> le10 (Field.ref f)) uint8
+        $ fun (x, _, _) -> x );
         (Field.v "y" uint8 $ fun (_, y, _) -> y);
         (Field.v "z" uint16be $ fun (_, _, z) -> z);
       ]
@@ -53,7 +54,8 @@ let middle =
     Codec.
       [
         (Field.v "y" uint16be $ fun (y, _, _) -> y);
-        (Field.v "x" ~self_constraint:le10 uint8 $ fun (_, x, _) -> x);
+        ( Field.v "x" ~where:(fun f -> le10 (Field.ref f)) uint8
+        $ fun (_, x, _) -> x );
         (Field.v "w" uint32be $ fun (_, _, w) -> w);
       ]
 
@@ -71,7 +73,7 @@ let dependent =
     Codec.
       [
         (f_a $ fun (a, _, _) -> a);
-        ( Field.v "b" ~self_constraint:(fun s -> Expr.(s <= Field.ref f_a)) uint8
+        ( Field.v "b" ~where:(fun s -> Expr.(Field.ref s <= Field.ref f_a)) uint8
         $ fun (_, b, _) -> b );
         (Field.v "c" uint32be $ fun (_, _, c) -> c);
       ]
@@ -84,7 +86,7 @@ let bitfields =
     Codec.
       [
         ( Field.v "a"
-            ~self_constraint:(fun s -> Expr.(s <= int 3))
+            ~where:(fun s -> Expr.(Field.ref s <= int 3))
             (bits ~width:4 U8)
         $ fun (a, _, _) -> a );
         (Field.v "b" (bits ~width:4 U8) $ fun (_, b, _) -> b);
@@ -113,7 +115,8 @@ let before_span =
     Codec.
       [
         (f_len $ fun (l, _, _) -> l);
-        (Field.v "x" ~self_constraint:le10 uint8 $ fun (_, x, _) -> x);
+        ( Field.v "x" ~where:(fun f -> le10 (Field.ref f)) uint8
+        $ fun (_, x, _) -> x );
         (Field.v "b" (byte_array ~size:(Field.ref f_len)) $ fun (_, _, b) -> b);
       ]
 
@@ -122,7 +125,7 @@ let test_before_span () =
   check before_span "\x05\x0b\x00" "x@1 field";
   check before_span "\x05\x01\x00" "eof"
 
-let f_size = Field.v "len" ~self_constraint:le10 uint8
+let f_size = Field.v "len" ~where:(fun f -> le10 (Field.ref f)) uint8
 
 let sized =
   Codec.v "Sized"
@@ -169,75 +172,78 @@ let test_optional () =
   check gated "\x01\x0b" "eof";
   check gated "\x01\x0b\x00\x00\x00" "o.x@1 field"
 
-let f_w = Field.v "w" uint8
+let f_w = Field.v "w" ~where:(fun w -> le10 (Field.ref w)) uint8
 
 let where_field =
   Codec.v "WhereField"
-    ~where:Expr.(Field.ref f_w <= int 10)
     (fun w y -> (w, y))
     Codec.[ f_w $ fst; Field.v "y" uint32be $ snd ]
 
-(* A [where] clause over fields is checked as a refinement of the last field
-   it reads. *)
+(* A predicate over fields is the refinement of the last field it reads. *)
 let test_where_field () =
-  check where_field "\x0b" "@0 where";
-  check where_field "\x0b\x00" "@0 where";
+  check where_field "\x0b" "w@0 field";
+  check where_field "\x0b\x00" "w@0 field";
   check where_field "\x01\x00" "eof"
 
-(* The [where] clause is the refinement of [w], so a later field's own
-   constraint is not reached when it fails, whatever the length of the input. *)
+(* The predicate is the refinement of [w], so a later field's own constraint
+   is not reached when it fails, whatever the length of the input. *)
 let where_then_field =
   Codec.v "WhereThenField"
-    ~where:Expr.(Field.ref f_w <= int 10)
     (fun w x y -> (w, x, y))
     Codec.
       [
         (f_w $ fun (w, _, _) -> w);
-        (Field.v "x" ~self_constraint:le10 uint8 $ fun (_, x, _) -> x);
+        ( Field.v "x" ~where:(fun f -> le10 (Field.ref f)) uint8
+        $ fun (_, x, _) -> x );
         (Field.v "y" uint32be $ fun (_, _, y) -> y);
       ]
 
 let test_where_then_field () =
-  check where_then_field "\x0b\x0b\x00\x00\x00" "@0 where";
-  check where_then_field "\x0b\x0b\x00\x00\x00\x00" "@0 where";
+  check where_then_field "\x0b\x0b\x00\x00\x00" "w@0 field";
+  check where_then_field "\x0b\x0b\x00\x00\x00\x00" "w@0 field";
   check where_then_field "\x01\x0b\x00\x00\x00\x00" "x@1 field"
 
-let f_wa = Field.v "a" (bits ~width:4 U8)
+let f_wa =
+  Field.v "a" ~where:(fun a -> Expr.(Field.ref a <= int 3)) (bits ~width:4 U8)
 
-(* A [where] clause over a bitfield comes before the constraint of a later
+(* The refinement of a bitfield comes before the constraint of a later
    bitfield of the same word. *)
 let where_bits =
   Codec.v "WhereBits"
-    ~where:Expr.(Field.ref f_wa <= int 3)
     (fun a b c -> (a, b, c))
     Codec.
       [
         (f_wa $ fun (a, _, _) -> a);
         ( Field.v "b"
-            ~self_constraint:(fun s -> Expr.(s <= int 3))
+            ~where:(fun s -> Expr.(Field.ref s <= int 3))
             (bits ~width:4 U8)
         $ fun (_, b, _) -> b );
         (Field.v "c" uint16be $ fun (_, _, c) -> c);
       ]
 
 let test_where_bits () =
-  check where_bits "\xff" "@0 where";
-  check where_bits "\xff\x00\x00" "@0 where";
+  check where_bits "\xff" "a@0 field";
+  check where_bits "\xff\x00\x00" "a@0 field";
   check where_bits "\x0f\x00\x00" "b@0 field"
 
 let p_on = Param.input "on" uint8
 
 let where_param =
   Codec.v "WhereParam"
-    ~where:Expr.(Param.expr p_on <> int 0)
     (fun x -> x)
-    Codec.[ (Field.v "x" uint32be $ fun x -> x) ]
+    Codec.
+      [
+        ( Field.v "x" ~where:(fun _ -> Expr.(Param.expr p_on <> int 0)) uint32be
+        $ fun x -> x );
+      ]
 
-(* A [where] clause over parameters only is checked before any field. *)
+(* A predicate over parameters only is the refinement of the first field: the
+   field must fit before it is checked. *)
 let test_where_param () =
   let env = Codec.env where_param |> Param.bind p_on (UInt8.v 0) in
-  check ~env where_param "" "@0 where";
-  check ~env where_param "\x00\x00" "@0 where";
+  check ~env where_param "" "eof";
+  check ~env where_param "\x00\x00" "eof";
+  check ~env where_param "\x00\x00\x00\x00" "x@0 field";
   let env = Codec.env where_param |> Param.bind p_on (UInt8.v 1) in
   check ~env where_param "\x00\x00" "eof"
 
@@ -263,7 +269,7 @@ let test_region () =
 (* A field after a variable-size one sits at an offset read from the input. Its
    error names that offset, as a field at a fixed offset does, whichever check
    refuses it. *)
-let f_sa = Field.v "a" ~self_constraint:(fun s -> Expr.(s = int 1)) uint8
+let f_sa = Field.v "a" ~where:(fun s -> Expr.(Field.ref s = int 1)) uint8
 let f_slen = Field.v "len" uint8
 
 let after_span =
@@ -275,7 +281,7 @@ let after_span =
         (f_slen $ fun (_, l, _, _) -> l);
         ( Field.v "data" (byte_slice ~size:(Field.ref f_slen))
         $ fun (_, _, d, _) -> d );
-        ( Field.v "t" ~self_constraint:(fun s -> Expr.(s = int 2)) uint8
+        ( Field.v "t" ~where:(fun s -> Expr.(Field.ref s = int 2)) uint8
         $ fun (_, _, _, t) -> t );
       ]
 
@@ -301,11 +307,13 @@ let test_after_span () =
   check (span_then v) "\001a\007" "v@2 enum";
   let l = Field.v "l" (lookup [ `A; `B ] uint8) in
   check (span_then l) "\001a\007" "l@2 invalid tag: 7";
-  let w = Field.v "w" (where Expr.false_ uint16be) in
+  let w = Field.v "w" ~where:(fun _ -> Expr.false_) uint16be in
   check (span_then w) "\001a\000\000" "w@2 field";
-  let c = Field.v "c" ~constraint_:Expr.(Field.ref f_slen = int 5) uint8 in
+  let c = Field.v "c" ~where:(fun _ -> Expr.(Field.ref f_slen = int 5)) uint8 in
   check (span_then c) "\001a\000" "c@2 field";
-  let u = Field.v "u" ~self_int64:(fun s -> Expr.(s = int64 5L)) uint64 in
+  let u =
+    Field.v "u" ~where:(fun s -> Expr.(Field.int64 s = int64 5L)) uint64
+  in
   check (span_then u) "\001a\000\000\000\000\000\000\000\000" "u@2 field";
   let x = Field.v "x" ~action:(Action.on_success [ Action.abort ]) uint8 in
   check (span_then x) "\001a\000" "x@2 other"
@@ -318,7 +326,7 @@ let test_after_span_base () =
     (result (Codec.decode after_span buf ~off:2));
   Alcotest.(check string)
     "validate" "t@5 field"
-    (result (Codec.validate after_span buf ~off:2))
+    (result (View.check after_span buf ~off:2))
 
 let suite =
   ( "codec_fault",

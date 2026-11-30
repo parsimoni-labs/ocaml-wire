@@ -537,7 +537,7 @@ let diff_enum_codec =
 let diff_range_codec =
   let open Wire in
   let fn =
-    Field.v "n" uint8 ~self_constraint:(fun self -> Expr.(self < int 100))
+    Field.v "n" uint8 ~where:(fun self -> Expr.(Field.ref self < int 100))
   in
   let fm = Field.v "m" uint8 in
   Codec.v "RangeMsg"
@@ -547,8 +547,8 @@ let diff_range_codec =
 let diff_bits_codec =
   let open Wire in
   let fa =
-    Field.v "a" (bits ~width:3 U8) ~self_constraint:(fun self ->
-        Expr.(self < int 5))
+    Field.v "a" (bits ~width:3 U8) ~where:(fun self ->
+        Expr.(Field.ref self < int 5))
   in
   let fb = Field.v "b" (bits ~width:5 U8) in
   Codec.v "BitMsg"
@@ -581,10 +581,12 @@ let diff_repeat_exact_codec =
 let diff_param_codec =
   let open Wire in
   let max_len = Param.input "max_len" uint8 in
-  let f_length = Field.v "Length" uint8 in
+  let f_length =
+    Field.v "Length" uint8 ~where:(fun self ->
+        Expr.(Field.ref self <= Param.expr max_len))
+  in
   let f_data = Field.v "Data" (byte_array ~size:(Field.ref f_length)) in
   Codec.v "Bounded"
-    ~where:Expr.(Field.ref f_length <= Param.expr max_len)
     (fun len data -> (len, data))
     [ Codec.( $ ) f_length fst; Codec.( $ ) f_data snd ]
 
@@ -635,11 +637,11 @@ let diff_msb_inner base name =
     Codec.
       [
         Field.v "a"
-          ~self_constraint:(fun r -> Expr.(r <= int 5))
+          ~where:(fun r -> Expr.(Field.ref r <= int 5))
           (bits ~width:3 base)
         $ fst;
         Field.v "b"
-          ~self_constraint:(fun r -> Expr.(r <= int 20))
+          ~where:(fun r -> Expr.(Field.ref r <= int 20))
           (bits ~width:5 base)
         $ snd;
       ]
@@ -846,7 +848,7 @@ let test_archive_hides_raw_validators () =
 let diff_signed_codec =
   let open Wire in
   let f =
-    Field.v "x" int8 ~self_constraint:(fun self -> Expr.(self < int 100))
+    Field.v "x" int8 ~where:(fun self -> Expr.(Field.ref self < int 100))
   in
   Codec.v "SignedMsg" (fun v -> v) [ Codec.( $ ) f (fun v -> v) ]
 
@@ -996,11 +998,11 @@ let diff_wrapped_param_codec =
   let limit =
     Param.input "limit" (map ~decode:Fun.id ~encode:Fun.id uint64be)
   in
-  let f_v = Field.v "v" uint64be in
-  Codec.v "Limited"
-    ~where:Expr.(Field.ref f_v <= Param.expr limit)
-    (fun v -> v)
-    [ Codec.( $ ) f_v (fun v -> v) ]
+  let f_v =
+    Field.v "v" uint64be ~where:(fun self ->
+        Expr.(Field.ref self <= Param.expr limit))
+  in
+  Codec.v "Limited" (fun v -> v) [ Codec.( $ ) f_v (fun v -> v) ]
 
 let test_doc_differential_wrapped_param () =
   Gate.needs_3d_exe ();
@@ -1143,8 +1145,8 @@ let e2e_underflow_codec =
 let e2e_underflow_padded_codec =
   let open Wire in
   let f_len =
-    Field.v "Length" uint16be ~self_constraint:(fun self ->
-        Expr.(self >= int 7))
+    Field.v "Length" uint16be ~where:(fun self ->
+        Expr.(Field.ref self >= int 7))
   in
   let f_pad = Field.v "Pad" (byte_array ~size:(int 2)) in
   let f_data =
@@ -1599,11 +1601,10 @@ let u32_pack_codec =
       (f3 $ fun (_, _, c) -> c);
     ]
 
-(* Bitfield wrapped in Where (constraint). Must still coalesce. *)
+(* A constrained bitfield must still coalesce. *)
 let where_wrapped_codec =
-  let f1_ref = Field.v "a" (bits ~width:4 U8) in
   let f1 =
-    Field.v "a" (bits ~width:4 U8) ~constraint_:Expr.(Field.ref f1_ref <= int 5)
+    Field.v "a" (bits ~width:4 U8) ~where:(fun a -> Expr.(Field.ref a <= int 5))
   in
   let f2 = Field.v "b" (bits ~width:4 U8) in
   let open Codec in
@@ -1620,7 +1621,7 @@ let test_projection_sizes () =
   check_size ~name:"BrokenByScalar" ~expected:3 broken_by_scalar_codec;
   (* 8+16+8 = 32 bits, one U32be. *)
   check_size ~name:"U32Pack" ~expected:4 u32_pack_codec;
-  (* 4+4 = 8 bits, one U8, Where wrapping the first field. *)
+  (* 4+4 = 8 bits, one U8, the first field constrained. *)
   check_size ~name:"WhereWrapped" ~expected:1 where_wrapped_codec
 
 (* Filenames must match what EverParse actually produces from the [.3d]
@@ -1699,8 +1700,8 @@ let arith_codecs =
       Codec.
         [
           a $ fst;
-          Field.v "l" uint16be ~self_constraint:(fun l ->
-              Expr.(l >= Field.ref a lsl int 2))
+          Field.v "l" uint16be ~where:(fun l ->
+              Expr.(Field.ref l >= Field.ref a lsl int 2))
           $ snd;
         ]
   in
@@ -1712,8 +1713,8 @@ let arith_codecs =
         [
           (Field.v "Version" (bits ~width:4 U8) $ fun (v, _, _) -> v);
           (ihl $ fun (_, i, _) -> i);
-          ( Field.v "Length" uint16be ~self_constraint:(fun l ->
-                Expr.(l >= Field.ref ihl * int 4))
+          ( Field.v "Length" uint16be ~where:(fun l ->
+                Expr.(Field.ref l >= Field.ref ihl * int 4))
           $ fun (_, _, l) -> l );
         ]
   in
@@ -1744,8 +1745,8 @@ let arith_codecs =
       Codec.
         [
           w $ fst;
-          Field.v "l" uint8 ~self_constraint:(fun l ->
-              Expr.(Field.ref w >= int 1 && l >= Field.ref w - int 1))
+          Field.v "l" uint8 ~where:(fun l ->
+              Expr.(Field.ref w >= int 1 && Field.ref l >= Field.ref w - int 1))
           $ snd;
         ]
   in
@@ -1755,7 +1756,8 @@ let arith_codecs =
   let k = max_int - 5 in
   let wide name cond =
     Codec.v name Fun.id
-      Codec.[ Field.v "a" uint32be ~self_constraint:cond $ Fun.id ]
+      Codec.
+        [ Field.v "a" uint32be ~where:(fun f -> cond (Field.ref f)) $ Fun.id ]
   in
   let near62 = wide "ArithNear62" Expr.(fun a -> a + int k >= int max_int) in
   let near63 =
@@ -1773,8 +1775,8 @@ let arith_codecs =
         (fun i -> Char.chr (int_of_string ("0x" ^ String.sub hex (2 * i) 2)))
     in
     let ok =
-      match Codec.validate c buf ~off:0 with
-      | Ok () -> Codec.size_at c buf ~off:0 = Ok (Bytes.length buf)
+      match View.check c buf ~off:0 with
+      | Ok _ -> Codec.size_at c buf ~off:0 = Ok (Bytes.length buf)
       | Error _ -> false
       | exception Invalid_argument _ -> false
     in

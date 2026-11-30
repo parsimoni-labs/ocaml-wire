@@ -45,14 +45,14 @@ let test_typ () =
   ()
 
 let test_constraint () =
-  let f = Field.v "Y" ~constraint_:(Types.Bool true) Types.uint8 in
-  match Field.constraint_ f with
+  let f = Field.v "Y" ~where:(fun _ -> Types.Bool true) Types.uint8 in
+  match Field.where f with
   | Some _ -> ()
   | None -> Alcotest.fail "expected constraint"
 
 let test_no_constraint () =
   let f = Field.v "Z" Types.uint8 in
-  match Field.constraint_ f with
+  match Field.where f with
   | None -> ()
   | Some _ -> Alcotest.fail "expected no constraint"
 
@@ -107,10 +107,10 @@ let test_int64_rejects_field_without_int64_slot () =
   in
   check_invalid "mapped field" (fun () ->
       ignore (Field.int64 mapped : int64 Types.expr));
-  check_invalid "self_int64 on uint8" (fun () ->
+  check_invalid "Field.int64 on uint8" (fun () ->
       ignore
-        (Field.v "Tiny" Types.uint8 ~self_int64:(fun self ->
-             Types.Expr.(self = int64 0L))
+        (Field.v "Tiny" Types.uint8 ~where:(fun self ->
+             Types.Expr.(Field.int64 self = int64 0L))
           : Wire.UInt8.t Field.t))
 
 let test_int64_accepts_map_over_uint64 () =
@@ -124,8 +124,8 @@ let test_int64_accepts_map_over_uint64 () =
       Types.uint64be
   in
   ignore
-    (Field.v "Seek" mapped ~self_int64:(fun self ->
-         Types.Expr.(self <= int64 0L))
+    (Field.v "Seek" mapped ~where:(fun self ->
+         Types.Expr.(Field.int64 self <= int64 0L))
       : int64 Field.t);
   ignore (Field.int64 (Field.v "Seek2" mapped) : int64 Types.expr)
 

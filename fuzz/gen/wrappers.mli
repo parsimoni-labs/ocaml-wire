@@ -7,9 +7,6 @@ open Gen
 val lookup : 'a list -> 'b t -> 'a t
 (** [lookup table inner] generates for [Wire.lookup table inner.typ]. *)
 
-val where : 'a t -> 'a t
-(** [where inner] generates for [Wire.where Wire.Expr.true_ inner.typ]. *)
-
 val bits : ?bit_order:Wire.bit_order -> width:int -> Wire.bitfield -> int t
 (** [bits ?bit_order ~width base] generates for
     [Wire.bits ?bit_order ~width base]. *)
@@ -87,11 +84,10 @@ val action_on_act : Wire.UInt8.t t
 (** [action_on_act] mirrors {!action} using [Action.on_act]. *)
 
 val nan_float64 : float t
-(** [nan_float64] is a single-float codec with [~where:(is_nan f)]. *)
+(** [nan_float64] is a single-float codec with [~where:is_nan]. *)
 
 val finite_float64 : float t
-(** [finite_float64] is a single-float codec with [~self_constraint:is_finite].
-*)
+(** [finite_float64] is a single-float codec with [~where:is_finite]. *)
 
 val expr_ops : (Wire.UInt8.t * Wire.UInt8.t) t
 (** [expr_ops] is a codec whose [~where] uses every integer [Wire.Expr]
@@ -110,8 +106,8 @@ val if_then_else : (Wire.UInt8.t * string) t
     length byte selects. *)
 
 val sizeof : (Wire.UInt8.t * Wire.UInt8.t) t
-(** [sizeof] is a two-uint8 codec whose second field's [~self_constraint]
-    references [Wire.sizeof_this] / [Wire.field_pos] / [Wire.sizeof]. *)
+(** [sizeof] is a two-uint8 codec whose second field's [~where] references
+    [Wire.sizeof_this] / [Wire.field_pos] / [Wire.sizeof]. *)
 
 val optional_dynamic : (Wire.UInt8.t * Wire.UInt16.t option) t
 (** [optional_dynamic] is a codec with

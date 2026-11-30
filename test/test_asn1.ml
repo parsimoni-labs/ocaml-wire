@@ -90,21 +90,19 @@ let to_hex s =
        (List.of_seq (String.to_seq s)))
 
 (* The verdict of [c] on the whole of [s]: [decode] of exactly [s] answers
-   it, and [validate] and [View.check] answer the same on bytes [decode]
-   consumes in full. Nothing raises. *)
+   it, and [View.check] answers the same on bytes [decode] consumes in full.
+   Nothing raises. *)
 let verdict (type a) (c : a Codec.t) s =
   let b = Bytes.of_string s in
   let decoded = Codec.decode ~consume:`All c b ~off:0 in
-  let (Buf.Any vb) = Buf.v b in
-  let checked = Codec.View.is_ok (Codec.View.check c vb ~off:0) in
-  let validated = Result.is_ok (Codec.validate c b ~off:0) in
+  let checked = Result.is_ok (View.check c b ~off:0) in
   let consumed =
     match Codec.size_at c b ~off:0 with
     | Ok n -> n = String.length s
     | Error _ -> false
   in
-  if consumed && (Result.is_ok decoded <> validated || validated <> checked)
-  then Alcotest.failf "%s: decode, validate and View.check disagree" (to_hex s);
+  if consumed && Result.is_ok decoded <> checked then
+    Alcotest.failf "%s: decode and View.check disagree" (to_hex s);
   decoded
 
 (* [c] accepts [s], and writes the value it reads back as [s]. *)
@@ -648,8 +646,8 @@ let test_truncations () =
     Bytes.set flipped i (Char.chr (Char.code (Bytes.get b i) lxor 0xFF));
     (match Codec.decode Rfc5280.certificate_codec flipped ~off:0 with
     | Ok _ | Error _ -> ());
-    match Codec.validate Rfc5280.certificate_codec flipped ~off:0 with
-    | Ok () | Error _ -> ()
+    match View.check Rfc5280.certificate_codec flipped ~off:0 with
+    | Ok _ | Error _ -> ()
   done
 
 (* -- fold -- *)
@@ -670,44 +668,42 @@ let ints_record =
 
 let ints = (true, [ "\x01"; "\x02"; "\x03" ], [ "\x05"; "\x04" ], [ "m" ])
 
-(* A component read in place through its view: a check, then View.read of a
-   field made once by View.field. *)
+(* A component read in place through its view. *)
 let test_view_field () =
   let c, a, l, s, m = ints_record in
   let bytes = Bytes.of_string (Codec.to_string c ints) in
-  let (Buf.Any b) = Buf.v bytes in
-  let k = Codec.View.check c b ~off:0 in
-  Alcotest.(check bool) "checked" true (Codec.View.is_ok k);
-  let v = Codec.View.get k in
-  let read f = Codec.View.read b v (Codec.View.field c f) in
+  let v =
+    match View.check c bytes ~off:0 with
+    | Ok v -> v
+    | Error e -> Alcotest.failf "refused: %a" Error.pp e
+  in
+  let read f = View.get v f in
   Alcotest.(check bool) "read a" true (read a);
   Alcotest.(check (list string)) "read s" [ "\x04"; "\x05" ] (read s);
   Alcotest.(check (list string)) "read m" [ "m" ] (read m);
-  let field_l = Codec.View.field c l in
-  Alcotest.(check int) "read l" 3 (List.length (Codec.View.read b v field_l));
+  Alcotest.(check int) "read l" 3 (List.length (read l));
   (* A DER length moves every later offset: no component is set in place. *)
-  rejects ~msg:"has no constant place" (fun () ->
-      Codec.View.set b v (Codec.View.field c a) false);
+  rejects ~msg:"has no bytes of its own" (fun () -> View.set v a false);
   let other = Asn1.required "other" Asn1.bool in
-  rejects ~msg:"does not belong to codec" (fun () ->
-      Codec.View.field c Codec.(other $ fun _ -> true));
+  rejects ~msg:"has no field" (fun () ->
+      View.get v Codec.(other $ fun _ -> true));
   (* Bytes written after the check that no longer decode are misuse. *)
   Bytes.set bytes 4 '\x02';
-  rejects ~msg:"no longer decodes" (fun () -> Codec.View.read b v field_l)
+  rejects ~msg:"no longer decodes" (fun () -> View.get v l)
 
 let test_fold () =
   let c, _, l, s, m = ints_record in
-  let (Buf.Any b) = Buf.v (Bytes.of_string (Codec.to_string c ints)) in
-  let k = Codec.View.check c b ~off:0 in
-  Alcotest.(check bool) "checked" true (Codec.View.is_ok k);
-  let v = Codec.View.get k in
-  let sum = Asn1.fold c l b v ~init:0 ~f:(fun acc x -> acc + Char.code x.[0]) in
-  Alcotest.(check int) "SEQUENCE OF" 6 sum;
-  let order =
-    Asn1.fold c s b v ~init:[] ~f:(fun acc x -> Char.code x.[0] :: acc)
+  let v =
+    match View.check c (Bytes.of_string (Codec.to_string c ints)) ~off:0 with
+    | Ok v -> v
+    | Error e -> Alcotest.failf "refused: %a" Error.pp e
   in
+  let sum = Asn1.fold l v ~init:0 ~f:(fun acc x -> acc + Char.code x.[0]) in
+  Alcotest.(check int) "SEQUENCE OF" 6 sum;
+  let order = Asn1.fold s v ~init:[] ~f:(fun acc x -> Char.code x.[0] :: acc) in
   Alcotest.(check (list int)) "SET OF in DER order" [ 5; 4 ] order;
-  rejects ~msg:"is not a SEQUENCE OF or SET OF" (fun () -> Asn1.fold c m)
+  rejects ~msg:"is not a SEQUENCE OF or SET OF" (fun () ->
+      Asn1.fold m v ~init:() ~f:(fun () _ -> ()))
 
 (* -- Nesting -- *)
 
@@ -739,13 +735,13 @@ let test_der_in_binary () =
   | Error e -> Alcotest.failf "framed SPKI: %a" Error.pp e);
   Alcotest.(check bool)
     "validate" true
-    (Result.is_ok (Codec.validate c (frame n spki_bytes) ~off:0));
+    (Result.is_ok (View.check c (frame n spki_bytes) ~off:0));
   (* A bad inner region: BIT STRING with 8 unused bits. *)
   let bad = Bytes.of_string spki_bytes in
   Bytes.set bad (n - 2) '\x08';
   Alcotest.(check bool)
     "bad inner refused" true
-    (Result.is_error (Codec.validate c (frame n (Bytes.to_string bad)) ~off:0));
+    (Result.is_error (View.check c (frame n (Bytes.to_string bad)) ~off:0));
   Alcotest.(check bool)
     "bad inner decode refused" true
     (Result.is_error (Codec.decode c (frame n (Bytes.to_string bad)) ~off:0));
@@ -753,11 +749,11 @@ let test_der_in_binary () =
   Alcotest.(check bool)
     "region not consumed" true
     (Result.is_error
-       (Codec.validate c (frame (n + 1) (spki_bytes ^ "\x00")) ~off:0));
+       (View.check c (frame (n + 1) (spki_bytes ^ "\x00")) ~off:0));
   (* A region that cuts the DER value. *)
   Alcotest.(check bool)
     "region cut" true
-    (Result.is_error (Codec.validate c (frame (n - 1) spki_bytes) ~off:0))
+    (Result.is_error (View.check c (frame (n - 1) spki_bytes) ~off:0))
 
 (* DER under an optional: present, the region holds the DER value; absent,
    no byte is read or written. *)
@@ -817,7 +813,7 @@ let test_der_outside_nested () =
    full. *)
 let hdr =
   let version =
-    Field.v "version" ~self_constraint:Expr.(fun v -> v = int 1) uint8
+    Field.v "version" ~where:(fun v -> Expr.(Field.ref v = int 1)) uint8
   in
   let length = Field.v "length" uint16be in
   Codec.v "Hdr" mk Codec.[ version $ fst; length $ snd ]

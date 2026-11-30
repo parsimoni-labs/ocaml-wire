@@ -17,34 +17,28 @@ type 'a anon
 
 val v :
   string ->
-  ?constraint_:bool Types.expr ->
-  ?self_constraint:(int Types.expr -> bool Types.expr) ->
-  ?self_int64:(int64 Types.expr -> bool Types.expr) ->
+  ?where:('a t -> bool Types.expr) ->
   ?action:Types.action ->
   ?doc:string ->
   'a Types.typ ->
   'a t
-(** [v name typ] creates a named field. [?doc] attaches a free-text note (e.g.
-    an RFC section) that the documentation projection renders as a [/* ... */]
-    comment on the field in the generated 3D.
+(** [v name typ] is the field [name] of type [typ]. [doc] is a free-text note
+    (e.g. an RFC section) that the documentation projection renders as a
+    [/* ... */] comment on the field in the generated 3D.
 
-    [?self_constraint] receives a reference to the field being declared and
-    returns a constraint over it, e.g.:
+    [where self] is the constraint the field satisfies. [self] is the field
+    being defined, so the predicate reads its value as {!ref} or {!int64} read
+    any field:
 
     {[
     open Wire
 
     let f_len =
-      Field.v "Length" uint16be ~self_constraint:(fun self ->
-          Expr.(self <= int 1500))
+      Field.v "Length" uint16be ~where:(fun len ->
+          Expr.(Field.ref len <= int 1500))
     ]}
 
-    projects to [UINT16BE Length {{ Length <= 1500 }}]. A later span sized
-    [Length - 7] needs no constraint here: the projection states [Length >= 7]
-    on [Length] itself. [?self_int64] is the same convenience for full-width
-    64-bit field constraints, using {!Expr.int64} literals and {!int64}
-    references. If [?constraint_] and a self constraint are both given, the
-    constraints are combined with [And].
+    projects to [UINT16BE Length {{ Length <= 1500 }}].
 
     For optional / repeating payloads use {!optional} / {!optional_or} /
     {!repeat} -- those decorations only have a 3D projection at the top of a
@@ -52,21 +46,17 @@ val v :
 
 val optional :
   string ->
-  ?constraint_:bool Types.expr ->
-  ?self_constraint:(int Types.expr -> bool Types.expr) ->
-  ?self_int64:(int64 Types.expr -> bool Types.expr) ->
   ?action:Types.action ->
   present:bool Types.expr ->
   'a Types.typ ->
   'a option t
 (** [optional name ~present t] is a field present iff [present] evaluates to
-    [true]. Absent fields decode as [None] and consume zero bytes. *)
+    [true]. Absent fields decode as [None] and consume zero bytes. It takes no
+    constraint: EverParse refines no field whose presence the bytes decide. *)
 
 val optional_or :
   string ->
-  ?constraint_:bool Types.expr ->
-  ?self_constraint:(int Types.expr -> bool Types.expr) ->
-  ?self_int64:(int64 Types.expr -> bool Types.expr) ->
+  ?where:('a t -> bool Types.expr) ->
   ?action:Types.action ->
   present:bool Types.expr ->
   default:'a ->
@@ -77,22 +67,16 @@ val optional_or :
 
 val repeat :
   string ->
-  ?constraint_:bool Types.expr ->
-  ?self_constraint:(int Types.expr -> bool Types.expr) ->
-  ?self_int64:(int64 Types.expr -> bool Types.expr) ->
   ?action:Types.action ->
   size:int Types.expr ->
   'a Types.typ ->
   'a list t
 (** [repeat name ~size t] parses elements of type [t] until exactly [size] bytes
     have been consumed. Encoding rejects values whose encoded size differs from
-    the budget. *)
+    the budget. It takes no constraint: EverParse refines no list. *)
 
 val repeat_seq :
   string ->
-  ?constraint_:bool Types.expr ->
-  ?self_constraint:(int Types.expr -> bool Types.expr) ->
-  ?self_int64:(int64 Types.expr -> bool Types.expr) ->
   ?action:Types.action ->
   seq:('a, 'seq) Types.seq_map ->
   size:int Types.expr ->
@@ -151,8 +135,8 @@ val id : 'a t -> int
 val typ : 'a t -> 'a Types.typ
 (** Wire type. *)
 
-val constraint_ : 'a t -> bool Types.expr option
-(** Field constraint, if any. *)
+val where : 'a t -> bool Types.expr option
+(** [where f] is the constraint {!v}'s [where] gives [f], if any. *)
 
 val action : 'a t -> Types.action option
 (** Field action, if any. *)

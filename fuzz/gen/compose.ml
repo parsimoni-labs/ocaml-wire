@@ -254,7 +254,6 @@ let fixed_constraint_leaves : any list =
        would not project. They are still exercised standalone via the registry,
        where they are asserted to be rejected at projection.) *)
     Any { g = codec_where; size = Some 2; label = "cwhere" };
-    Any { g = typ_where; size = Some 2; label = "twhere" };
   ]
 
 let fixed_leaves : any list =
@@ -357,9 +356,6 @@ let map_of (Any a) =
       size = a.size;
       label = "map:" ^ a.label;
     }
-
-let where_of (Any a) =
-  Any { g = where a.g; size = a.size; label = "wh:" ^ a.label }
 
 (* [name] is the sub-codec's 3D struct name. It is a parameter because a
    projection keys its typedefs by name: two records that share a name collapse
@@ -550,7 +546,6 @@ let fixed_level fixed =
         bind1_opt fixed (array_of 2);
         bind1_opt fixed (array_seq_of 2);
         bind1 fixed map_of;
-        bind1 fixed where_of;
         bind2 fixed fixed pair_uniq;
         bind3 fixed fixed fixed rec3_uniq;
         bind4 fixed fixed fixed fixed rec4_uniq;
@@ -565,7 +560,6 @@ let any_level ~any ~fixed =
         bind1 any repeat_of;
         bind1 any repeat_seq_of;
         bind1 any map_of;
-        bind1 any where_of;
         bind1_opt fixed nested_of;
         bind1_opt fixed nested_at_most_of;
         bind1_opt fixed (array_of 2);

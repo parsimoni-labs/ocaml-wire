@@ -2,7 +2,7 @@
    [f] what the codec decodes, frame by frame, on a corpus of frames: in an
    index, in slots and one frame at a time. [fold] and [classify] are two
    folds of one module over the same fields, and both see what
-   [Codec.View.fold] sees. *)
+   [View.fold] sees. *)
 
 open Wire
 
@@ -82,7 +82,7 @@ let classify =
         seen "slots" (S_capture_step.classify buf ~stride ~invalid ~init:[] ~f));
   }
 
-(* [Codec.View.fold] of the same fields. *)
+(* [View.fold] of the same fields. *)
 let interpreted =
   let open Packet_stack in
   let ipv4 = Codec.opt_layer capture_ipv4
@@ -104,11 +104,10 @@ let interpreted =
     index =
       (fun buf ~offs ~lens ->
         seen "index"
-          (Codec.View.fold ~offs ~lens ~invalid capture fields buf ~init:[] ~f));
+          (View.fold ~offs ~lens ~invalid capture fields buf ~init:[] ~f));
     slots =
       (fun buf ~stride ->
-        seen "slots"
-          (Codec.View.fold ~stride ~invalid capture fields buf ~init:[] ~f));
+        seen "slots" (View.fold ~stride ~invalid capture fields buf ~init:[] ~f));
   }
 
 (* {1 The corpus} *)

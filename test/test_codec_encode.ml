@@ -153,7 +153,7 @@ let test_enum_over_carrier_base () =
   (match Codec.decode carrier_enum_codec buf ~off:0 with
   | Ok v -> Alcotest.(check int) "decode listed code" 2 (UInt32.to_int v)
   | Error e -> Alcotest.failf "%a" Error.pp e);
-  decode_ok (Codec.validate carrier_enum_codec buf ~off:0);
+  decode_ok (Result.map ignore (View.check carrier_enum_codec buf ~off:0));
   let get = reader carrier_enum_codec carrier_enum_field in
   Alcotest.(check int) "get listed code" 2 (UInt32.to_int (get buf 0));
   expect_decode_rejects "unlisted code" carrier_enum_codec "\x00\x00\x00\x63";
@@ -182,7 +182,7 @@ let test_variants_over_carrier_base () =
   (match Codec.decode carrier_variants_codec buf ~off:0 with
   | Ok v -> Alcotest.(check bool) "decode variant" true (v = `Zero)
   | Error e -> Alcotest.failf "%a" Error.pp e);
-  decode_ok (Codec.validate carrier_variants_codec buf ~off:0);
+  decode_ok (Result.map ignore (View.check carrier_variants_codec buf ~off:0));
   let get = reader carrier_variants_codec carrier_variants_field in
   Alcotest.(check bool) "get variant" true (get buf 0 = `Zero);
   Codec.encode carrier_variants_codec `Pos buf ~off:0;
@@ -204,7 +204,7 @@ let test_lookup_and_bit_over_carrier_base () =
   (match Codec.decode carrier_lookup_codec buf ~off:0 with
   | Ok v -> Alcotest.(check string) "lookup decode" "c" v
   | Error e -> Alcotest.failf "%a" Error.pp e);
-  decode_ok (Codec.validate carrier_lookup_codec buf ~off:0);
+  decode_ok (Result.map ignore (View.check carrier_lookup_codec buf ~off:0));
   let get = reader carrier_lookup_codec carrier_lookup_field in
   Alcotest.(check string) "lookup get" "c" (get buf 0);
   Codec.encode carrier_lookup_codec "b" buf ~off:0;
@@ -284,8 +284,8 @@ let decode_accepts codec s =
   Result.is_ok (Codec.decode codec (Bytes.of_string s) ~off:0)
 
 let validate_result codec s =
-  match Codec.validate codec (Bytes.of_string s) ~off:0 with
-  | Ok () -> Ok ()
+  match View.check codec (Bytes.of_string s) ~off:0 with
+  | Ok _ -> Ok ()
   | Error e -> Error e
 
 let expect_per_byte label ~at = function
@@ -299,7 +299,7 @@ let expect_per_byte label ~at = function
 (* The refinement belongs to the span itself, so the compiled reader has to
    apply it: a [Codec.decode] more permissive than [decode_typ] is also more
    permissive than the EverParse validator built from the same schema, and
-   [Codec.validate] is the gate a caller runs before reading untrusted bytes
+   [View.check] is the gate a caller runs before reading untrusted bytes
    zero-copy. *)
 let test_decode_rejects_refined_byte () =
   expect_per_byte "decode" ~at:1
@@ -358,9 +358,9 @@ let test_refined_byte_decode_validate_agree () =
       ("\x1fbc", false);
     ]
 
-(* The cond of a [Wire.where] reads sibling fields, so it can only be decided
-   against the assembled record; encode replays the decode-side check pass over
-   the bytes it just wrote. *)
+(* A field's [~where] reads sibling fields, so it can only be decided against
+   the assembled record; encode replays the decode-side check pass over the
+   bytes it just wrote. *)
 let where_len = Field.v "Len" uint8
 
 let where_codec =
@@ -369,14 +369,18 @@ let where_codec =
     Codec.
       [
         where_len $ fst;
-        Field.v "D" (where Expr.(Field.ref where_len < int 2) uint8) $ snd;
+        Field.v "D" ~where:(fun _ -> Expr.(Field.ref where_len < int 2)) uint8
+        $ snd;
       ]
 
 let codec_where_codec =
   Codec.v "CodecWhereEncode"
-    ~where:Expr.(Field.ref where_len < int 2)
     (fun len d -> (len, d))
-    Codec.[ where_len $ fst; Field.v "D" uint8 $ snd ]
+    Codec.
+      [
+        Field.v "Len" uint8 ~where:(fun l -> Expr.(Field.ref l < int 2)) $ fst;
+        Field.v "D" uint8 $ snd;
+      ]
 
 let test_encode_rejects_where_violation () =
   let buf = Bytes.create 2 in
@@ -396,8 +400,13 @@ let test_encode_rejects_where_violation () =
 (* [View.set] writes in place, so a byte field whose size is only known at
    run time still owns exactly that many bytes: an oversized value that fits in
    the buffer would otherwise land on the fields that follow, with nothing to
-   signal it. Each case checks the buffer as well as the exception, since a
-   check that ran after the blit would raise on an already corrupted buffer. *)
+   signal it. Such a value is an [Unexpected_eof] at the field; one a field of
+   constant size cannot hold raises. Each case checks the buffer as well as the
+   answer, since a check that ran after the blit would answer on an already
+   corrupted buffer. *)
+
+let view_set codec cf buf off x =
+  View.set (decode_ok (View.check codec buf ~off)) cf x
 
 (* Every field before [data] is fixed-size, so [data] has a static offset and a
    run-time size. *)
@@ -445,14 +454,23 @@ let set_var_before = "\x02ab\xff\xee\xee\xee"
 let set_var_after = "\x02XY\xff\xee\xee\xee"
 let set_dyn_before = "\x01p\x02ab\xff\xee\xee\xee"
 
-let check_set_exact label ~before ~after ~oversized ~exact set =
+let check_set_exact ?(fixed = false) label ~before ~after ~oversized ~exact set
+    =
   let buf = Bytes.of_string before in
-  expect_exact_byte_error label ~expected:2 ~actual:4 (fun () ->
-      set buf 0 oversized);
+  (if fixed then
+     expect_exact_byte_error label ~expected:2 ~actual:4 (fun () ->
+         decode_ok (set buf 0 oversized))
+   else
+     match set buf 0 oversized with
+     | Error { Error.kind = Unexpected_eof { expected = 4; got = 2 }; field; _ }
+       when List.mem "data" field ->
+         ()
+     | Error e -> Alcotest.failf "%s: wrong error: %a" label Error.pp e
+     | Ok () -> Alcotest.failf "%s: set wrote an oversized value" label);
   Alcotest.(check string)
     (label ^ ": rejected set left the buffer alone")
     before (Bytes.to_string buf);
-  set buf 0 exact;
+  decode_ok (set buf 0 exact);
   Alcotest.(check string)
     (label ^ ": exact set wrote only its own bytes")
     after (Bytes.to_string buf)
@@ -460,41 +478,38 @@ let check_set_exact label ~before ~after ~oversized ~exact set =
 let test_set_exact_var_byte_array () =
   let codec, cf = set_var_codec (fun size -> byte_array ~size) in
   check_set_exact "byte_array at a static offset" ~before:set_var_before
-    ~after:set_var_after ~oversized:"ABCD" ~exact:"XY" (setter codec cf)
+    ~after:set_var_after ~oversized:"ABCD" ~exact:"XY" (view_set codec cf)
 
 let test_set_exact_var_byte_array_where () =
   let codec, cf =
     set_var_codec (fun size -> byte_array_where ~size ~per_byte:printable_byte)
   in
   check_set_exact "byte_array_where at a static offset" ~before:set_var_before
-    ~after:set_var_after ~oversized:"ABCD" ~exact:"XY" (setter codec cf)
+    ~after:set_var_after ~oversized:"ABCD" ~exact:"XY" (view_set codec cf)
 
 let test_set_exact_var_byte_slice () =
   let codec, cf = set_var_codec (fun size -> byte_slice ~size) in
   check_set_exact "byte_slice at a static offset" ~before:set_var_before
     ~after:set_var_after ~oversized:(slice_of_string "ABCD")
-    ~exact:(slice_of_string "XY") (setter codec cf)
+    ~exact:(slice_of_string "XY") (view_set codec cf)
 
-(* At a run-time offset a field has no constant place: a set refuses it,
-   whatever the value, and leaves the buffer as it was. *)
+(* At a run-time offset a field is written where the record places it, and
+   an oversized value is refused as at a static offset. *)
+let set_dyn_after = "\x01p\x02XY\xff\xee\xee\xee"
+
 let test_set_dyn_byte_field_refused () =
-  let refused label set exact =
-    let buf = Bytes.of_string set_dyn_before in
-    (match set buf 0 exact with
-    | () -> Alcotest.failf "%s: set wrote a field with no constant place" label
-    | exception Invalid_argument _ -> ());
-    Alcotest.(check string)
-      (label ^ ": refused set left the buffer alone")
-      set_dyn_before (Bytes.to_string buf)
-  in
   let codec, cf = set_dyn_codec (fun size -> byte_array ~size) in
-  refused "byte_array" (setter codec cf) "XY";
+  check_set_exact "byte_array at a run-time offset" ~before:set_dyn_before
+    ~after:set_dyn_after ~oversized:"ABCD" ~exact:"XY" (view_set codec cf);
   let codec, cf =
     set_dyn_codec (fun size -> byte_array_where ~size ~per_byte:printable_byte)
   in
-  refused "byte_array_where" (setter codec cf) "XY";
+  check_set_exact "byte_array_where at a run-time offset" ~before:set_dyn_before
+    ~after:set_dyn_after ~oversized:"ABCD" ~exact:"XY" (view_set codec cf);
   let codec, cf = set_dyn_codec (fun size -> byte_slice ~size) in
-  refused "byte_slice" (setter codec cf) (slice_of_string "XY")
+  check_set_exact "byte_slice at a run-time offset" ~before:set_dyn_before
+    ~after:set_dyn_after ~oversized:(slice_of_string "ABCD")
+    ~exact:(slice_of_string "XY") (view_set codec cf)
 
 (* A byte field with a literal size takes the fixed-offset writer, which shares
    the encoder's exact-size blit. *)
@@ -506,8 +521,9 @@ let test_set_exact_fixed_byte_array () =
         (fun b t -> (b, t))
         [ cf; Field.v "trailer" uint8 $ snd ])
   in
-  check_set_exact "byte_array at a literal size" ~before:"ab\xff\xee\xee"
-    ~after:"XY\xff\xee\xee" ~oversized:"ABCD" ~exact:"XY" (setter codec cf)
+  check_set_exact ~fixed:true "byte_array at a literal size"
+    ~before:"ab\xff\xee\xee" ~after:"XY\xff\xee\xee" ~oversized:"ABCD"
+    ~exact:"XY" (view_set codec cf)
 
 (* A width-refined leaf -- [bits ~width], [uint size] -- is exact for a
    harsher reason than a fixed-size byte field. A masked value is still a legal

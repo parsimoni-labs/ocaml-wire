@@ -31,28 +31,29 @@ val failf : ('a, Format.formatter, unit, 'b) format4 -> 'a
 (** [failf fmt] is {!Alcobar.failf}, which on an AFL file input also prints the
     failure, since Alcobar's AFL runner raises without printing it. *)
 
-val test_cases : ?validate:bool -> string -> 'a t -> Alcobar.test_case list
+val test_cases : ?check_view:bool -> string -> 'a t -> Alcobar.test_case list
 (** [test_cases label g] batches [g]'s four streams into one Alcobar case:
-    positives check codec round-trip plus validation, random/adversarial bytes
-    check codec/validator crash-safety, and hostile values check encode safety.
-    Encode safety is the mirror of decode crash-safety: a hostile value must
-    either be refused with [Invalid_argument] or encode to bytes that decode
-    back to an equal value, never to bytes the codec's own decoder rejects.
-    Every stream of a record gen also cross-checks the codec against the same
-    codec embedded as the one field of a record: the two decoders must reach the
-    same accept/reject verdict on the same bytes (and the same value where both
-    accept), and the two encoders must refuse the same values and write the same
-    bytes. A refinement one path enforces and the other drops shows up here
-    rather than in the generated C.
+    positives check codec round-trip plus {!Wire.View.check}, random/adversarial
+    bytes check decode and check crash-safety, and hostile values check encode
+    safety. Encode safety is the mirror of decode crash-safety: a hostile value
+    must either be refused with [Invalid_argument] or encode to bytes that
+    decode back to an equal value, never to bytes the codec's own decoder
+    rejects. Every stream of a record gen also cross-checks the codec against
+    the same codec embedded as the one field of a record: the two decoders must
+    reach the same accept/reject verdict on the same bytes (and the same value
+    where both accept), and the two encoders must refuse the same values and
+    write the same bytes. A refinement one path enforces and the other drops
+    shows up here rather than in the generated C.
 
     A positive also has to agree about its own size, under whatever env it
     needs. {!Wire.Codec.size} measures the value and must answer the encoded
     length with an env bound and without one; {!Wire.Codec.size_at} measures the
     buffer, so a parametric field's width comes out of the env, and with one
     bound it must span exactly the canonical encoding. Without one, a codec that
-    reads an input param must refuse: decode, validate and [size_at] all raise
-    rather than resolve the unbound param to 0 and measure a param-sized field
-    as empty, which would read as a valid short record instead of an error.
+    reads an input param must refuse: decode, [View.check] and [size_at] all
+    raise rather than resolve the unbound param to 0 and measure a param-sized
+    field as empty, which would read as a valid short record instead of an
+    error.
 
     Every rejection also has to say which field it is about, and mean it: each
     name on a parse error's field path must be a field the codec declares
@@ -61,47 +62,50 @@ val test_cases : ?validate:bool -> string -> 'a t -> Alcobar.test_case list
     sends the caller to bytes that do not exist.
 
     Every stream is also read and written one field at a time through the views
-    of {!Wire.Codec.View}, whose fields are resolved separately from the record
-    decoder and encoder. Per field: a view must read back what the encoder wrote
-    and what [decode] made of the same bytes; [View.set] must either refuse a
-    value outright, leaving the buffer untouched, or write one the view reads
-    back unchanged; writing back a value the view just read must not move a
-    byte; writing every field of [value] over another positive must reproduce
-    what [encode] writes of [value]; a value [View.set] refuses must be one
+    of {!Wire.View}, which read and write in place, apart from the record
+    decoder and encoder. [View.check] must answer the error [decode] answers.
+    Per field: a view must read back what the encoder wrote and what [decode]
+    made of the same bytes; [View.set] must either write, leaving a record that
+    still passes [View.check] and reads back the value written, or answer
+    [Error] or raise [Invalid_argument] with the buffer byte for byte as it was;
+    writing back a value the view just read must not be refused nor move a byte;
+    writing every field of [value] over another positive must reproduce what
+    [encode] writes of [value]; a value [View.set] raises on must be one
     [encode] refuses too; and, in a fixed-size record, setting one field must
-    not change what any other field reads. [View.check ~len] must agree with
-    [validate] of the window, and a fold over records back to back must read
-    what [decode] reads of each.
+    not change what any other field reads. [View.check ~len] must answer what
+    [View.check] answers of a copy of the window, an offset or a window the
+    buffer does not hold is an [Unexpected_eof] at the offset, and a fold over
+    records back to back must read what [decode] reads of each.
 
     On top of that each stream is transformed in ways the answer must not depend
     on. Prepending [k] arbitrary bytes and reading the frame at offset [k] must
-    give decode, validate, [size_at] and every [get] the answer they gave at
-    offset 0, must report a rejection for the same reason with every offset
-    shifted by exactly [k], and must let [encode] write the same bytes without
-    touching one outside the frame. An accepted frame must decode the same after
-    the buffer is cut to the [size_at] it declares, and appending bytes may
-    change what it reads only if its declared size grew to cover them, which is
-    how a greedy {!Wire.all_bytes} / {!Wire.all_zeros} / {!Wire.rest_bytes} tail
-    is allowed its end-of-buffer semantics without the rest of the registry
-    being excused with it. Nothing shorter than [min_size] may decode. Finally,
-    every read path must leave the buffer byte-identical, and running one frame
-    through all of them must not change the answer a later read of a different
-    frame gives, which is what the shared per-domain decode scratch makes
-    possible.
+    give decode, [View.check], [size_at] and every [View.get] the answer they
+    gave at offset 0, must report a rejection for the same reason with every
+    offset shifted by exactly [k], and must let [encode] write the same bytes
+    without touching one outside the frame. An accepted frame must decode the
+    same after the buffer is cut to the [size_at] it declares, and appending
+    bytes may change what it reads only if its declared size grew to cover them,
+    which is how a greedy {!Wire.all_bytes} / {!Wire.all_zeros} /
+    {!Wire.rest_bytes} tail is allowed its end-of-buffer semantics without the
+    rest of the registry being excused with it. Nothing shorter than [min_size]
+    may decode. Finally, every read path must leave the buffer byte-identical,
+    and running one frame through all of them must not change the answer a later
+    read of a different frame gives, which is what the shared per-domain decode
+    scratch makes possible.
 
     Every stream is also run through the codec with its fast paths off
     ({!Wire.Private.Testing.general}) and through one not yet compiled
-    ({!Wire.Private.Testing.fresh}): [decode], [validate], [valid] then [read],
-    [get], [set] and [encode] must answer exactly as the warm codec does, the
-    same value or bytes, or the same error at the same offset for the same
-    field, or the same [Invalid_argument]. A hostile value whose getters answer
+    ({!Wire.Private.Testing.fresh}): [decode], [View.check], [View.get],
+    [View.set] and [encode] must answer exactly as the warm codec does, the same
+    value or bytes, or the same error at the same offset for the same field, or
+    the same [Invalid_argument]. A hostile value whose getters answer
     differently on successive calls is exempt from the byte comparisons and is
-    held instead to an encoding of one of its answers. [validate] defaults to
-    [true]. *)
+    held instead to an encoding of one of its answers. [check_view] (defaults to
+    [true]) adds the {!Wire.View.check} properties. *)
 
 val afl_cases : ?max_len:int -> string -> Alcobar.test_case list
 (** [afl_cases label] is the fast file-input AFL smoke suite. It reuses a
-    representative subset of {!registry} and checks decode / validate
+    representative subset of {!registry} and checks decode / [View.check]
     crash-safety against the AFL-provided bytes, truncating large inputs so one
     AFL exec stays cheap. Full positive round-trip and nested-composition
     coverage remains in {!test_cases} / {!nested_cases}. *)
@@ -113,21 +117,20 @@ val afl_env_cases : ?max_len:int -> string -> Alcobar.test_case list
 val nested_cases : string -> int -> Alcobar.test_case list
 (** [nested_cases label depth] generates an arbitrary nested codec per sample
     (combinators composed up to [depth] levels: optional / repeat / array /
-    nested / record / casetype / map / where over each other and the leaves) and
-    runs the same checks as {!test_cases}, including the per-field accessor
+    nested / record / casetype / map over each other and the leaves) and runs
+    the same checks as {!test_cases}, including the per-field accessor
     properties, which reach the generated records' own fields, and the offset,
     framing and read-purity properties. This exercises compositions no curated
     list enumerates, surfacing offset / [Codec.size] drift that only shows up
     when combinators nest. *)
 
-val validate_agrees_cases : string -> int -> Alcobar.test_case list
-(** [validate_agrees_cases label depth] asserts {!Wire.Codec.validate} answers
-    [Error] exactly when {!Wire.Codec.decode} returns [Error], with the same
-    [Wire.Error.kind], over an arbitrary nested codec per sample (cf.
-    {!nested_cases}). The gate a caller runs on untrusted input and the decoder
-    it is standing in for must not disagree about which bytes are valid, and a
-    check that reaches one path but not the other shows up here rather than in
-    the generated C. *)
+val check_agrees_cases : string -> int -> Alcobar.test_case list
+(** [check_agrees_cases label depth] asserts {!Wire.View.check} answers [Error]
+    exactly when {!Wire.Codec.decode} returns [Error], with the same error, over
+    an arbitrary nested codec per sample (cf. {!nested_cases}). The gate a
+    caller runs on untrusted input and the decoder it is standing in for must
+    not disagree about which bytes are valid, and a check that reaches one path
+    but not the other shows up here rather than in the generated C. *)
 
 val reject_cases : string -> 'a t -> Alcobar.test_case list
 (** [reject_cases label g] is a batched Alcobar case asserting that decode
@@ -146,8 +149,8 @@ val invariant_cases : string -> Alcobar.test_case list
 
 val semantic_invariant_cases : string -> Alcobar.test_case list
 (** [semantic_invariant_cases label] checks high-level API invariants over exact
-    adversarial examples: decode/validate acceptance must agree, and
-    validate-then-get must not allow an out-of-bounds accessor path. *)
+    adversarial examples: decode and {!Wire.View.check} must agree, and a signed
+    length is refused when the codec is built. *)
 
 val construction_guard_cases : string -> Alcobar.test_case list
 (** [construction_guard_cases label] asserts invalid DSL constructions are
@@ -162,10 +165,10 @@ val api_cases : string -> Alcobar.test_case list
     Everparse / Raw projection helpers. File-writing projection helpers are
     guarded to run once per process so repeated fuzz loops stay fast. *)
 
-val validate_cases : string -> 'a t -> Alcobar.test_case list
-(** [validate_cases label g] exercises {!Wire.Codec.validate}: positives must
+val view_check_cases : string -> 'a t -> Alcobar.test_case list
+(** [view_check_cases label g] exercises {!Wire.View.check}: positives must
     pass; random and adversarial inputs may pass or fail but must not crash.
-    Threads the env via {!Wire.Codec.validate}'s [?env] when [g] needs one. *)
+    Threads the env via {!Wire.View.check}'s [?env] when [g] needs one. *)
 
 (** A gen with its value type hidden, for uniform iteration over {!registry}. *)
 type packed = Pack : 'a t -> packed
@@ -199,9 +202,9 @@ val flat_records : seed:int -> count:int -> (string * packed) list
 
 val binds_env : packed -> bool
 (** [binds_env p] is [true] when [p]'s codec references a [Param.input] /
-    [Param.output] and so needs a [Param.env] threaded into
-    {!Wire.Codec.validate}. Consumers that cannot supply an env (e.g. a C
-    validator called with no parameters) use this to skip such codecs. *)
+    [Param.output] and so needs a [Param.env] threaded into {!Wire.View.check}.
+    Consumers that cannot supply an env (e.g. a C validator called with no
+    parameters) use this to skip such codecs. *)
 
 val registry : (string * packed) list
 (** The canonical curated gens, one per combinator family. Every suite drives
@@ -266,7 +269,7 @@ val afl_everparse_excluded : string list
 val entry_point_cases : string -> Alcobar.test_case list
 (** [entry_point_cases label] round-trips the alternate entry points
     ([Codec.to_string], [Codec.to_bytes], a codec embedded as a field,
-    [validate]) over a {!registry} gen picked at random each sample, so they
+    [View.check]) over a {!registry} gen picked at random each sample, so they
     cover the whole registry instead of a pinned subset. Random and adversarial
     streams check that the embedded decoder reaches the same verdict as
     {!Wire.Codec.decode}. Skips codecs that bind a [Param.env]. *)
@@ -447,14 +450,11 @@ val variants_u16be : [ `High | `One | `Zero ] t
 
 val bounded_u8 : min:int -> max:int -> Wire.UInt8.t t
 (** [bounded_u8 ~min ~max] generates for a single-field record whose
-    [Wire.uint8] field carries a [~self_constraint] [min <= v <= max].
-    Adversarials are bytes at each boundary on both sides of the range. *)
+    [Wire.uint8] field carries a [~where] [min <= v <= max]. Adversarials are
+    bytes at each boundary on both sides of the range. *)
 
 val lookup : 'a list -> int t -> 'a t
 (** [lookup table inner] generates for [Wire.lookup table inner.typ]. *)
-
-val where : 'a t -> 'a t
-(** [where inner] generates for [Wire.where Wire.Expr.true_ inner.typ]. *)
 
 val array_seq : int -> 'a t -> 'a list t
 (** [array_seq n inner] generates for
@@ -468,14 +468,15 @@ val field_anon : (Wire.UInt8.t * Wire.UInt8.t) t
 (** [field_anon] exercises [Wire.Field.anon]. *)
 
 val field_constraint : (Wire.UInt8.t * Wire.UInt8.t) t
-(** [field_constraint] exercises [Wire.Field.v ~constraint_] with a constraint
+(** [field_constraint] exercises [Wire.Field.v ~where] with a constraint
     referencing a previous field. *)
 
 val field_int : (Wire.UInt8.t * Wire.UInt8.t) t
 (** [field_int] exercises {!Wire.Field.int} in a field self constraint. *)
 
 val self_int64 : Wire.UInt64.t t
-(** [self_int64] exercises [Wire.Field.v ~self_int64] over a 64-bit field. *)
+(** [self_int64] exercises [Wire.Field.v ~where] over a 64-bit field read with
+    [Wire.Field.int64]. *)
 
 val param_input : Wire.UInt8.t t
 (** [param_input] is a codec referencing [Wire.Param.input] in its [~where];
@@ -494,8 +495,8 @@ val action_on_act : Wire.UInt8.t t
 (** [action_on_act] mirrors {!action} using [Action.on_act]. *)
 
 val nan_float64 : float t
-(** [nan_float64] is a single-float codec with [~where:(is_nan f)]; positives
-    are NaN bit patterns, non-NaN bytes are rejected. *)
+(** [nan_float64] is a single-float codec with [~where:is_nan]; positives are
+    NaN bit patterns, non-NaN bytes are rejected. *)
 
 val optional_dynamic : (Wire.UInt8.t * Wire.UInt16.t option) t
 (** [optional_dynamic] is a codec with
@@ -507,7 +508,7 @@ val optional_or_dynamic : (Wire.UInt8.t * Wire.UInt16.t) t
     {!optional_dynamic}, using a fixed default value when absent. *)
 
 val finite_float64 : float t
-(** [finite_float64] is a single-float codec with [~self_constraint:is_finite];
+(** [finite_float64] is a single-float codec with [~where:is_finite];
     adversarials produce NaN and infinity bit patterns. *)
 
 val expr_ops : (Wire.UInt8.t * Wire.UInt8.t) t
@@ -519,21 +520,13 @@ val rest_bytes : (Wire.UInt8.t * string) t
     bound [Wire.Param.input]. *)
 
 val sizeof : (Wire.UInt8.t * Wire.UInt8.t) t
-(** [sizeof] is a two-uint8 codec whose second field's [~self_constraint]
-    references [Wire.sizeof_this] and [Wire.sizeof]. *)
+(** [sizeof] is a two-uint8 codec whose second field's [~where] references
+    [Wire.sizeof_this] and [Wire.sizeof]. *)
 
 val codec_where : (Wire.UInt8.t * Wire.UInt8.t) t
-(** [codec_where] generates for a two-{!val-uint8} record whose
-    {!module-Codec.val-v} carries [~where:(a < b)]. Positives satisfy the
-    predicate, adversarials sit at the equality boundary so the {!val-where}
-    check fires. *)
-
-val typ_where : (Wire.UInt8.t * Wire.UInt8.t) t
-(** [typ_where] generates for a two-{!val-uint8} record whose second field's typ
-    is [Wire.where (len < 2) uint8]. This exercises the typ-level {!val-where}
-    (a refinement carried in the field type), distinct from {!codec_where}'s
-    codec-level [~where]. Positives keep [len < 2]; adversarials use [len >= 2]
-    so the differential catches a cond that reaches the 3D but not OCaml. *)
+(** [codec_where] generates for a two-{!val-uint8} record whose second field
+    carries [~where:(a < b)]. Positives satisfy the predicate, adversarials sit
+    at the equality boundary so the constraint fires. *)
 
 (** {1 Casetype} *)
 

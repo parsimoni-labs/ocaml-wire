@@ -51,8 +51,8 @@ The rules that keep tests portable to js_of_ocaml and wasm_of_ocaml
   - `examples/space/` -- space protocols (CLCW, SpacePacket, TMFrame, etc.)
   - `examples/net/` -- TCP/IP headers (Ethernet, IPv4, TCP, UDP) with zero-copy `byte_slice` demo
 - `bench/` -- benchmarks using schemas from `examples/`
-  - `bench/demo/` -- field-level codec benchmark (EverParse C validation vs FFI vs OCaml `Codec.View.check`, then `Codec.View.read` or `Codec.View.set` of the field)
-  - `bench/clcw/` -- CLCW polling loop: `Codec.View.check` of each word, its fields read with `Codec.View.read`
+  - `bench/demo/` -- field-level codec benchmark (EverParse C validation vs FFI vs OCaml `View.check`, then `View.get` or `View.set` of the field)
+  - `bench/clcw/` -- CLCW polling loop: `View.check` of each word, its fields read with `View.get`
   - `bench/routing/` -- APID demux throughput
   - `bench/gateway/` -- TM frame reassembly
   - `bench/apps/` -- the routing, gateway and CLCW workloads in Wire.Codec, generated OCaml/OxCaml, generated Rust and crates
@@ -129,7 +129,7 @@ its field is a carrier defect, fixed by changing the carrier.
 ## API names
 
 A codec has two forms with the same concepts under the same names: the
-interpreted form, `wire` alone (`Codec.View`), and the generated form, the
+interpreted form, `wire` alone (`View`), and the generated form, the
 module `Wire_ocaml` or `Wire_rust` writes from the codec, each field an
 accessor named after it. "Interpreted" and "generated" name an interpreter
 against a code generator, as in Carette, Kiselyov and Shan's "Finally
@@ -173,7 +173,7 @@ codecs share one library, is in [docs/projection.md](docs/projection.md#generate
 The **only** goal of benchmarks is to compare these three tiers -- all derived
 from the same Wire DSL definition:
 
-1. **Pure OCaml** -- `Wire.Codec.View`: `check` the record once, then `read`
+1. **Pure OCaml** -- `Wire.View`: `check` the record once, then `get`
    or `set` a field in place (zero-copy field access)
 2. **EverParse C** -- EverParse-generated verified C validator in a C loop
 3. **OCaml->C FFI** -- OCaml calling the EverParse-generated C validator
@@ -202,8 +202,8 @@ measures the trick, not the library, and its win belongs in the generator.
 add real workloads on top of field access. The C loop calls the EverParse
 validator for field extraction, then runs application logic. The OCaml loop
 does the same work with the codec's views, as a user would:
-`Codec.View.check`, `is_ok` and `get` once per header, then `Codec.View.read`
-of a field made once by `Codec.View.field`, and `Codec.encode` of the record
+`View.check` once per header, then `View.get` of each field, and
+`Codec.encode` of the record
 per header written. The generated rows run the same loop over the generated
 module (`check`, `is_ok`, `get`, an accessor per field, and `write` per
 header written).

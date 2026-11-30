@@ -76,7 +76,6 @@ let refused =
     ("casetype_u16be_default", Casetype);
     ("casetype_enum_tag", Casetype);
     ("casetype_lookup_tag", Casetype);
-    ("casetype_where_tag", Casetype);
     ("casetype_u64_tag", Casetype);
     ("casetype_keyword_tag", Casetype);
     ("action", Parameters);

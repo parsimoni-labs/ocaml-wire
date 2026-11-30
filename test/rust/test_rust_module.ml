@@ -69,8 +69,8 @@ let test_literals () =
     Codec.v "C" Fun.id
       Codec.
         [
-          Field.v "a\"b\\c\nd" uint8 ~self_constraint:(fun self ->
-              Expr.(self > int 0))
+          Field.v "a\"b\\c\nd" uint8 ~where:(fun self ->
+              Expr.(Field.ref self > int 0))
           $ Fun.id;
         ]
   in
