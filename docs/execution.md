@@ -277,87 +277,66 @@ a trace whose kind of packet changes from frame to frame, a mispredicted
 branch of one frame then leaves the next frame's choices waiting for no load
 of the index or of the frame.
 
-The module also has the views of its codec. `check b length ~off ~len` is
+The module also has the views of its codec. `check buf ~off` answers `Ok`
+of a view, the record's buffer and offset, for a record it accepts, and the
+codec's error otherwise, as `Codec.View.check` does. Its walk, `check'`, is
 the walk of the fold with no output: it answers `off` for a record it
-accepts and a negative `int` otherwise, so it accepts exactly what the fold
-accepts, and `Codec.View.check` on the window's bytes. `length` is
-`Wire.Buf.length b`, which a loop reads once per buffer. A codec of constant
-size takes no window, `check b length ~off`, whose bounds fold into one test
-of `off` against `length - size`; `is_ok` tests the answer and `get` makes
-it a `'b view`, an `int` only the accessors of the buffer named `'b` take.
+accepts and a negative `int` otherwise, so the check accepts exactly what
+the fold accepts. A codec of variable size checks a record in a window,
+`check ~len buf ~off`, the bytes to the end of `buf` by default; a codec of
+constant size takes none, and its bounds fold into one test of `off`
+against `length - size`. The error is found off the hot path, by `validate`
+on the window's bytes; a negative `off` or a window the buffer does not hold
+is an `Unexpected_eof` at `off`, and the check never raises. `check'` stays
+inside the module, with the buffer's length an argument, as `fold`,
+`decode`, `validate` and `encode` read it once; only the view leaves the
+module.
 
-Only a codec of variable size takes a window: a `~len` on every check cost 5
-to 6 instructions per check with the natural window, on OxCaml 41.7 to 47.9
-per word for CLCW and 627 to 735 per frame for the gateway
-(`make bench-apps-count`).
+The view holds its buffer, so a program checks a record and reads its
+fields with one value, as with `Codec.View`, where the view of the walk is
+an `int` that every accessor takes with its buffer. The answer is a global
+`result` on both targets, so a program prints, returns or keeps the error on
+OxCaml as on OCaml. The error is found by `refused`, out of line, from the
+buffer, the offset and the window alone, and `check` builds both answers
+itself, `Ok` of the view and `Error` of what `refused` answers, so that
+flambda2, inlining `check` where its answer is matched, builds neither block
+on the path that accepts the record: on OxCaml the routing loop allocates
+nothing. Where `check` answered the whole `Error` from its out-of-line
+function, flambda2 could not see into the joined answer and allocated the
+view and its `Ok` per record (62.8 instructions per packet). On OxCaml each
+accessor takes its view `local`, and that of an integer or a presence is
+`[@zero_alloc]`; a check flambda2 does not inline, as across modules in
+dune's dev profile, allocates its view. On stock OCaml the view and its `Ok`
+are two blocks allocated per check. Counted by `sh bench/count.sh` on the
+routing workload, 100,000 packets (`bench/apps/bench.exe run FILE 100000
+RUNS ROW`), and on the 200,000 packets of the `mix128-random` corpus of
+`bench/rust` (`bench.exe run FILE 128 RUNS ROW`), `--profile=bench`,
+instructions per item, before (the `int` view taking its buffer) and after
+(the view holding it):
 
-The check takes the buffer's length rather than read `Bytes.length` itself,
-since ocamlopt does not hoist that read out of a loop. Counted at `8334c9ec`
-with `--profile=bench`, with the check taking the length the loop read once
-(a), and with the generator patched so that every check reads
-`Bytes.length` itself (b), by `sh bench/count.sh 100000 LABEL bench.exe
-MODE FILE 100000 RUNS wire.ocaml` on the inputs `bench/apps/bench.exe inputs
-DIR 100000 100000 100000` writes and `sh bench/count.sh 1000000 LABEL
-bench.exe flow mawi.pcap RUNS ROW` on the first 1,000,000 MAWI packets;
-instructions (cycles) per item, OCaml 5.4.1:
+| Row | OCaml 5.4.1 | flambda 5.4.1 | OxCaml 5.4.0-ox9 |
+|---|---:|---:|---:|
+| routing run, `wire.ocaml` | 43.8, 77.5 | 48.7, 80.9 | 34.9, 41.9 |
+| `wire.ocaml View.check/view, linked headers` | 187.4, 286.0 | 202.7, 308.5 | 150.5, 183.1 |
+| `wire.ocaml fold, selected fields` | 330.5, 330.6 | 102.6, 101.4 | 71.6, 70.7 |
 
-| Row | (a) length an argument | (b) check reads it |
-|---|---:|---:|
-| routing run, `wire.ocaml` | 44.5 (9.6) | 56.4 (11.0) |
-| routing write, `wire.ocaml` | 111.3 (21.3) | 116.0 (18.6) |
-| gateway run, `wire.ocaml` | 751.7 (220.9) | 880.8 (180.1) |
-| gateway write, `wire.ocaml` | 991.2 (168.8) | 983.7 (167.6) |
-| clcw run, `wire.ocaml` | 41.9 (7.7) | 54.1 (13.0) |
-| clcw write, `wire.ocaml` | 74.1 (15.3) | 73.6 (9.8) |
-| `wire.ocaml check/view, accessors` | 325.3 (337.5) | 360.9 (391.5) |
-| `wire.ocaml check/view, accessors, parse only` | 237.5 (70.6) | 271.6 (78.5) |
-
-and OxCaml 5.4.0-ox9:
-
-| Row | (a) length an argument | (b) check reads it |
-|---|---:|---:|
-| routing run, `wire.ocaml` | 34.9 (8.7) | 33.4 (6.1) |
-| routing write, `wire.ocaml` | 87.0 (36.6) | 80.2 (19.4) |
-| gateway run, `wire.ocaml` | 602.6 (189.9) | 610.2 (201.1) |
-| gateway write, `wire.ocaml` | 597.0 (65.4) | 611.4 (139.7) |
-| clcw run, `wire.ocaml` | 37.3 (4.9) | 40.9 (10.9) |
-| clcw write, `wire.ocaml` | 61.1 (8.4) | 61.9 (18.3) |
-| `wire.ocaml check/view, accessors` | 257.9 (272.3) | 277.6 (303.3) |
-| `wire.ocaml check/view, accessors, parse only` | 173.7 (47.7) | 191.0 (54.9) |
-
-Reading the length in the check costs the reading rows 11 to 29% more
-instructions on OCaml 5.4.1 and up to 10% on OxCaml, and the writing rows
-nothing. In the routing loop on arm64 (`otool -tV` of `Loops.routing`, OCaml
-5.4.1), the path of one accepted packet is 56 instructions with the length
-an argument and 64 with `Bytes.length` in each check: 9 instructions that
-ocamlopt does not hoist out of the loop, against one reload of the length
-the loop read once. `'b` names one buffer and bytes never
-shrink, so a `'b Buf.length` cannot be wrong, and taking it is as memory-safe
-as reading `Bytes.length` in each check. `Codec.View.check` reads the length
-itself, with `?len` for a window. The Rust `check` takes a slice, whose
-length is part of the reference.
-
-A view does not carry its buffer: it is an `int`, and every accessor takes
-the buffer. A view that carried it would be a block `{ b; k }`, allocated
-per record unless the compiler unboxes it. Counted on the row `wire.ocaml
-check/view, accessors, parse only` by `sh bench/count.sh 1000000 ROW
-_build/default/bench/rust/bench.exe flow _build/bench-flow/mawi.pcap RUNS
-ROW`, MAWI, 1,000,000 packets, two runs each, the generated module of
-`Packet_stack.capture` against the same views carrying their buffer, as
-one-line delegates over the module, instructions per packet:
-
-| Row, parse only | OCaml 5.4.1 | OxCaml 5.4.0-ox9 |
-|---|---:|---:|
-| `wire.ocaml check/view, accessors`, buffer an argument | 269.4, 271.1 | 193.0, 191.8 |
-| the same, the view carrying its buffer | 379.0, 377.8 | 204.5, 210.8 |
-
-A view carrying its buffer costs 40% on OCaml 5.4.1, which allocates the
-block per record, and 7% on OxCaml.
+The fold, which keeps the `int` walk inside, counts the same before and
+after. The 7 more instructions of the OxCaml routing loop are the call to
+`refused`: the loop's `Error _` drops the error, but the call stays on the
+path back into the loop, and since arm64 OCaml saves no register across a
+call, the loop's buffer, count and length live in stack slots that the path
+which accepts a record reloads (`otool -tV` of `Loops.routing`). With a
+constant error in place of the call, a loop of the same shape, whose view
+and answer were `local`, counted 7.2 instructions fewer (40.5 against
+47.7). Marking `refused` `[@cold]` costs 2.4 more. An error found only where a
+program reads it would need a lazy value in `Error`, which is not the
+interpreted API's type.
 
 Each named integer field is an accessor named after
 it, each optional field that holds no record a presence `<name>_present`,
-and each field that holds a record an accessor that answers a check of that
-record's module, one module per codec, named after it (`CapturedIPv4` is
+and each field that holds a record an accessor that answers the view of
+that record's module, or `None` where the record is absent, one module per
+codec, named after it (`CapturedIPv4` is
 `Captured_ipv4`, written once for the IPv4 and IPv6 fields that hold
 `StackTCP`). Each record is planned on its own (`Planner.plan_apart`), each
 record a field holds kept as a span of a variable for its size, so an
@@ -391,9 +370,10 @@ by `cast` and the carrier's `int_eq`, which the compilers inline to nothing,
 a 32-bit one a `UInt32.t` through a proof the module binds once where ints
 have more than 32 bits, a bitfield an `int`; a named field of bytes is a
 slice of the buffer or a copy. An integer or a bitfield in the leading prefix
-also has `set_<field>`, one store, or a load and a store of a bitfield's
-word, with no check of the record's constraints, as `Codec.View.set` makes
-none.
+that no constraint, enum, size, presence or where clause reads also has
+`set_<field>`, one store, or a load and a store of a bitfield's word: no
+check reads the field, so the record still passes its check, which is the
+one-store case of `Codec.View.set`. Any other field is written by `encode`.
 
 A codec the walk covers whose record is not one of named scalars at
 constant offsets has its values written beside the views (`Value_module`):

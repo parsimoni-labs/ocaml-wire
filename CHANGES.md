@@ -147,9 +147,12 @@
   interface, on `wire.runtime` alone, for OCaml, js_of_ocaml, wasm_of_ocaml and
   OxCaml (#436, #459, #488, #492, #501, #503, #504, #562, #566, @samoht)
 
-- A generated module meets `Wire_ocaml.FIXED` or `VARIABLE`: the names of
-  `Codec.View`, and the codec's `validate`, `decode`, `encode` and errors (#436,
-  #442, #492, #493, #562, #566, #568, #571, #585, @samoht)
+- A generated module meets `Wire_ocaml.FIXED` or `VARIABLE`: `check buf ~off`
+  answers a view of the record or the codec's error, each field is a function
+  of the view, a layer answers its view or `None`, `set_<field>` writes a field
+  that no check reads, and the codec's `validate`, `decode`, `encode` and
+  errors come with its record type `record` (#436, #442, #492, #493, #562,
+  #566, #568, #571, #585, #618, @samoht)
 
 - `Wire_ocaml.v ~folds:[ fold Codec.[ ipv4 // tcp / dst_port ] ]` gives the
   module a `fold` over the fields `Codec.View.fold` takes, which hands `f`
@@ -164,9 +167,10 @@
   EverParse's parser accepts and hands its visitor the same values; `make prove`
   checks it (#571, @samoht)
 
-- On OxCaml, generated code takes `@ local` buffers, is `portable`, allocates
-  nothing (`[@zero_alloc]`), keeps integers unboxed and with `~simd:true` uses
-  NEON or SSE (#492, #493, #498, #501, #504, @samoht)
+- On OxCaml, generated code takes `@ local` buffers and views, is `portable`,
+  allocates nothing (`[@zero_alloc]`) where its check is inlined, keeps
+  integers unboxed and with `~simd:true` uses NEON or SSE (#492, #493, #498,
+  #501, #504, #618, @samoht)
 
 - `wire.rust`: `Wire_rust.v` and `main` write safe, `no_std` Rust under the
   OCaml module's names, `Check::is_ok`, `Check::get` and a closure fold (#439,
