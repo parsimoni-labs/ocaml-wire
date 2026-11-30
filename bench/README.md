@@ -181,13 +181,13 @@ values; writing sets lockout, wait and retransmit too, and the crate's CCSDS
 
 The released crates are the reference these rows aim to beat. Against the
 crate row with the fewest instructions on each workload, the OxCaml
-`wire.ocaml` row spends 1.4 to 3.7 times the instructions where both work
-one item at a time, and about 11 times on `clcw_write`, whose crate loop LLVM
-vectorises. The counts below are the median of three runs of
+`wire.ocaml` row spends 1.6 to 3.8 times the instructions where both work
+one item at a time, and about 15 times on `clcw_write`, whose crate loop LLVM
+vectorises. The counts below are the median of five runs of
 `bench/count.sh` on each row, with the inputs of `make bench-apps-count`
 (100,000 items), at the commit before the one that adds them, on the ARM64
-macOS host above under a load average of 150 to 280. The counts of one row
-still moved by up to 5% between runs at that load, so a change of a few
+macOS host above under a load average of 20 to 30. The counts of one row
+still moved by up to 5% between runs, so a change of a few
 instructions per item is read from the loop, not from the count. The loop
 lengths are read from `objdump -d` of the binaries that run counts,
 `_build/oxcaml/default/bench/apps/bench.exe` (`-O4`) and
@@ -198,12 +198,12 @@ instructions on the path a well-formed item takes:
 
 | Workload | Crate row | Instructions per item, crate / OxCaml | Loop, crate / OxCaml |
 | --- | --- | ---: | ---: |
-| `routing` | `gaia-ccsds-c2a` 1.2 | 24.6 / 41.4 | 24 / 47 |
-| `routing_write` | `ccsds_primary_header` 0.15 | 38.8 / 68.7 | 40 / 71 |
-| `gateway` | `chronus-gateway` + `spacepackets` | 356 / 612 per frame | 22 / 40 per packet |
-| `gateway_write` | `chronus-gateway` + `spacepackets` | 354 / 511 per frame | 21 / 30 per packet |
-| `clcw` | `gaia-ccsds-c2a` 1.2 | 11.5 / 42.1 | 12 / 43 |
-| `clcw_write` | `gaia-ccsds-c2a` 1.2 | 4.5 / 51.5 | 68 per 16 words / 51 |
+| `routing` | `gaia-ccsds-c2a` 1.2 | 23.9 / 43.9 | 24 / 44 |
+| `routing_write` | `ccsds_primary_header` 0.15 | 40.6 / 79.7 | 40 / 80 |
+| `gateway` | `chronus-gateway` + `spacepackets` | 356 / 630 per frame | 22 / 39 per packet |
+| `gateway_write` | `chronus-gateway` + `spacepackets` | 353 / 580 per frame | 21 / 34 per packet |
+| `clcw` | `gaia-ccsds-c2a` 1.2 | 11.9 / 45.2 | 12 / 44 |
+| `clcw_write` | `gaia-ccsds-c2a` 1.2 | 4.1 / 60.0 | 68 per 16 words / 60 |
 
 Each instruction the OxCaml loop runs beyond the crate's falls in one of
 four kinds: what `Wire_ocaml` generates, what the harness writes, what the
@@ -222,17 +222,17 @@ open OxCaml issue of each compiler item where one exists:
 
 | Workload | Instructions per item beyond the crate's loop, and the issue |
 | --- | --- |
-| `routing` | route table address reloaded (`adrp`, `add`, `ldr`) and `len - size` recomputed, 4: oxcaml/oxcaml#8175; the 11-bit APID's index into the 2048-entry table checked, 3: oxcaml/oxcaml#2436; the offset untagged and retagged around each load, 2 to 3: oxcaml/oxcaml#8171; the check's answer moved through a join (`mov`, `mov`) before its test, 2: oxcaml/oxcaml#8182; an extra `b` on the back edge, 1: oxcaml/oxcaml#8177; the poll (`ldr`, `cmp`, `b.ls`), 3, and the `dmb ishld` before the count's store, 1: the runtime |
-| `routing_write` | the routing items above; the write's `off < 0` tested again after the read's check of the same offset, 2: oxcaml/oxcaml#8182; the 32-bit store's swap as `rev x` then `asr #32`, 1, and `uxth` after `rev16`, 1: oxcaml/oxcaml#8184; the data length tagged then untagged for its store, 2: oxcaml/oxcaml#8173 |
+| `routing` | route table address reloaded (`adrp`, `add`, `ldr`), 3: oxcaml/oxcaml#8175; the 11-bit APID's index into the 2048-entry table checked, 3: oxcaml/oxcaml#2436; the offset untagged, then added to the buffer for the loads, 2: oxcaml/oxcaml#8171; the frame test of `check` (`sub`, `sub`, `add`, `orr`, `orr`, `cmp`, `b.ge`) on a signed offset, with `length - size` computed again, where the crate compares an unsigned offset once, 5: oxcaml/oxcaml#8175 for the subtraction; the APID tagged, 1; an extra `b` on the back edge, 1: oxcaml/oxcaml#8177; the poll (`ldr`, `cmp`, `b.ls`), 3, and the `dmb ishld` before the count's store, 1: the runtime |
+| `routing_write` | the routing items above; the output's length read again for each write's frame test (`ldur`, `lsl`, `lsr`, `lsl`, `sub`, `add`, `ldrb`, `sub`), 8, and that test, with `off < 0` tested again after the read's check of the same offset, 4: oxcaml/oxcaml#8175 and oxcaml/oxcaml#8182; the range test of the APID and the sequence count, which LLVM proves, 5: oxcaml/oxcaml#2436; the 32-bit store's swap as `rev x` then `asr #32`, 1, and `uxth` after `rev16`, 1: oxcaml/oxcaml#8184; the data length tagged then untagged for its store, 3: oxcaml/oxcaml#8173; the APID and the count untagged for the header word, 2: tagging |
 | `gateway` | per packet, the FNV prime and basis rebuilt by `mov`/`movk`, 8: oxcaml/oxcaml#8183 and oxcaml/oxcaml#8175; the `ok` flag of the `while` taken through `cset` and `cbnz` twice, 4, and the `or #1` of `hash_int` on a tagged `int`, 2: no issue yet; the poll, 3: the runtime |
-| `gateway_write` | per packet, the store addresses computed from the tagged offset, 2: oxcaml/oxcaml#8171; the 32-bit store's swap, 1: oxcaml/oxcaml#8184; APID and count masked and untagged from the tagged packet number, 4: tagging; `off + 70` and the frame end recomputed, 1: oxcaml/oxcaml#8175; the poll, 3: the runtime. Per frame, the range test of the four computed header fields `write` makes, 8: oxcaml/oxcaml#2436 |
+| `gateway_write` | per packet, the range test of the APID and the count the loop masks, 5: oxcaml/oxcaml#2436; the 32-bit store's swap, 1: oxcaml/oxcaml#8184; APID and count masked and untagged from the tagged packet number, 4: tagging; `off + 70` and the frame end recomputed, 1: oxcaml/oxcaml#8175; the poll, 3: the runtime. Per frame, the range test of the four computed header fields `write` makes, 8: oxcaml/oxcaml#2436 |
 | `clcw` | each of three flags as `lsr`, `orr`, `and`, `cmp`, `b.ne` where `gaia-ccsds-c2a` has one `tst` and one `tbnz` for all three, 12: oxcaml/oxcaml#8172; the word zero-extended again after `rev w`, 1: oxcaml/oxcaml#8184; the word tagged, 2; the bounds of each word checked, which `chunks_exact` proves, 5: oxcaml/oxcaml#2436; the offset tagged, 3: oxcaml/oxcaml#8171; the poll, 3: the runtime |
-| `clcw_write` | LLVM vectorises the crate's loop, OxCaml vectorises none (the NEON lanes row is that loop written by hand); one word at a time, the range test of the four computed fields, 7: oxcaml/oxcaml#2436; each field untagged before its shift, 4: tagging; the 32-bit store's swap, 1: oxcaml/oxcaml#8184 |
+| `clcw_write` | LLVM vectorises the crate's loop, OxCaml vectorises none (the NEON lanes row is that loop written by hand); one word at a time, the range test of the four computed fields, 7: oxcaml/oxcaml#2436; each field untagged before its shift, 4: tagging; the 32-bit store's swap, 1: oxcaml/oxcaml#8184; the buffer's length read again for each word's frame test, 12: oxcaml/oxcaml#8175 |
 
 A flag tested as `w land mask <> 0` instead of `(w lsr k) land 1 <> 0`
 takes one instruction fewer on OxCaml, `mov`, `and`, `cmp`, `b.ne`, as the
 tagged mask is not an arm64 logical immediate, and is no `tst` or `tbnz`
-until oxcaml/oxcaml#8172 is fixed: the `clcw` loop goes from 43 to 40. A
+until oxcaml/oxcaml#8172 is fixed: the `clcw` loop goes from 44 to 41. A
 generated accessor returns the field's `int`, so that form would need a
 boolean reader of a 1-bit field, which no codec here declares (`Wire.bit`
 goes through a named map).
@@ -245,14 +245,14 @@ check, `cmp x8, #0x3`, on the route. The OxCaml loop reads each field with a
 `add`, `ldr`) and checks both array indices, puts a `dmb ishld` before the
 count's `int array` store, polls for a safepoint, and keeps the offset and
 the counter tagged. The chain from one packet's offset to the next is eight
-dependent instructions in both, made of different parts: `gaia-ccsds-c2a`
-spends `add`, `cmp` and `csel` on the wrap to offset 0, then `add`, `ldrh`,
-`rev16`, `add`, `add`; OxCaml takes the wrap as a predicted branch, and spends
-`asr` to untag, a `mov`, `add`, `ldursw`, `rev`, `and #0xffff` and two `add`s
-on the tagged offset. Its cycles in this run are close, 16.0 per packet
-against 14.6. `spacepackets` and `ccsds_primary_header` read the header as a
-32-bit and a 16-bit load merged with `orr` and `lsr`, eleven instructions on
-the same chain.
+dependent instructions in `gaia-ccsds-c2a` and seven in OxCaml, made of
+different parts: `gaia-ccsds-c2a` spends `add`, `cmp` and `csel` on the wrap
+to offset 0, then `add`, `ldrh`, `rev16`, `add`, `add`; OxCaml takes the wrap
+as a predicted branch, and spends `asr` to untag, `add`, `ldursw`, `rev`,
+`and #0xffff` and two `add`s on the tagged offset. Its cycles in this run are
+close, 13.6 per packet against 12.5. `spacepackets` and
+`ccsds_primary_header` read the header as a 32-bit and a 16-bit load merged
+with `orr` and `lsr`, eleven instructions on the same chain.
 
 On writing, the crates never branch on a field's value:
 `ccsds_primary_header`'s setters and `chronus-gateway`'s
@@ -280,7 +280,7 @@ generated writes are `str w` and `strh`, and the only `dmb ishld` OxCaml puts
 in a write loop is the one before the per-route sequence count's `int array`
 store of `routing_write`.
 
-On gateway, each packet costs OxCaml 40 instructions against 22: it builds
+On gateway, each packet costs OxCaml 39 instructions against 22: it builds
 the two 64-bit constants each `hash_int` multiplies and adds with again with `mov` and `movk`
 pairs inside the loop, 8 instructions per packet, and a `hash_int` on a
 tagged `int` is `eor`, `orr #1` and `madd`, where LLVM's is `eor` and `mul`

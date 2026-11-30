@@ -239,6 +239,13 @@
   and reads the setters from `<Name>_ExternalAPI.h` or, since v2026.11.13,
   `<Name>.h` (#514, #590, @samoht)
 
+- The generated `check` of a fixed-size record with no constraint tests its
+  frame in one comparison and builds the end-of-input error in place, and the
+  OxCaml `write` stores at an untagged offset: the routing loop of bench/apps
+  runs 44 instructions per packet on OxCaml where it ran 50, and 80 where it
+  ran 92 when it also writes each header; 79 and 132 on OCaml 5.4.1, where it
+  ran 85 and 134 (#628, @samoht)
+
 - `Wire.Codec.decode` rejects a malformed packet faster; the error of a packet
   with several faults names the first field to fail in field order, the `where`
   clause last (#522, @samoht)
