@@ -34,11 +34,17 @@ jobs:
       # run is replayed with the one recorded here:
       #   WIRE_FUZZ_SEED=<run id> dune runtest
       # 20000 iterations rather than alcobar's 5000, because 5000 was not
-      # enough to find the defects that are there.
+      # enough to find the defects that are there. The per-test wall-clock
+      # budget (2 s in fuzz/, 1 s in fuzz/diff/ocaml) binds long before 20000,
+      # so it is lifted for the repeat to be what runs; the 30 s alarm per
+      # iteration still fails a livelock. On an arm64 Mac, 20000
+      # iterations took 334 s of CPU for fuzz/ and 136 s for
+      # fuzz/diff/ocaml, which run in parallel.
       - run: opam exec -- dune runtest
         env:
           WIRE_FUZZ_SEED: ${{ github.run_id }}
           WIRE_FUZZ_REPEAT: 20000
+          WIRE_FUZZ_BUDGET: 0
 
   # The code wire.ocaml writes for OxCaml, its [@zero_alloc] checks
   # enforced, in the release profile and again in the paranoid one, where
@@ -445,8 +451,10 @@ jobs:
   # The job also runs the suites gated on BUILD_EVERPARSE=1, which nothing else
   # reaches: fuzz-afl-diff sets the variable but builds only the fuzz/diff
   # campaigns under --profile afl, and those rules require a non-afl profile.
+  # It takes 80 to 130 minutes (see verify below).
   everparse-3d:
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
 
@@ -470,10 +478,14 @@ jobs:
         env:
           WIRE_3D_BATCH: 1
           WIRE_FUZZ_SEED: ${{ github.run_id }}
+          # The repeat of the build job, unbudgeted for the same reason.
           WIRE_FUZZ_REPEAT: 20000
+          WIRE_FUZZ_BUDGET: 0
 
       # Name the aliases explicitly so this lane documents every suite which
-      # needs generated C and cannot run in the ordinary build matrix.
+      # needs generated C and cannot run in the ordinary build matrix (the
+      # CDDL and ASN.1 suites, hours of F* between them, have their own
+      # jobs, cddl and asn1).
       - name: Run the suites that need EverParse-generated C
         run: |
           opam exec -- dune build \
@@ -481,6 +493,71 @@ jobs:
             @fuzz/diff/runtest \
             @test/bench-diff/runtest @test/bench/runtest @test/ocaml/runtest \
             @fuzz/diff/ocaml/runtest
+        env:
+          BUILD_EVERPARSE: 1
+
+  # evercddl verifies in full, with no --admit, every CDDL module test/cbor
+  # prints, and the C it extracts compiles with -Werror (test/cbor/dune).
+  # Four modules verify at a time (WIRE_3D_JOBS): the 26 took 15 minutes of
+  # wall time in one run, and 82 minutes, 406 to 1346 s each, in another on
+  # an 18-core arm64 Mac under a load of 100 to 240.
+  cddl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: '5.3'
+
+      - run: opam install . --deps-only --with-test
+
+      - name: Install EverParse
+        run: |
+          source .github/ci-dependencies.env
+          bash .github/scripts/install-archive \
+            "$EVERPARSE_LINUX_X86_64_URL" \
+            "$EVERPARSE_LINUX_X86_64_SHA256" \
+            "$HOME/.local"
+          echo "$HOME/.local/everparse/bin" >> "$GITHUB_PATH"
+
+      - name: Verify the printed CDDL modules with evercddl
+        run: opam exec -- dune build @test/cbor/runtest
+        env:
+          BUILD_EVERPARSE: 1
+
+  # everparse-asn1 verifies in full every ASN.1 module test/asn1 prints, and
+  # the C it extracts compiles with the flags EverParse's own tests use
+  # (test/asn1/dune). The EverParse every other job installs has no
+  # everparse-asn1.exe, so this job installs EVERPARSE_ASN1 from
+  # ci-dependencies.env instead; wire supports both releases. The 11
+  # modules took 64 minutes at four at a time on an 18-core arm64 Mac under
+  # a load of 70 to 130, Constructs alone 3812 s and the others 49 to
+  # 2486 s.
+  asn1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: '5.3'
+
+      - run: opam install . --deps-only --with-test
+
+      - name: Install EverParse with everparse-asn1
+        run: |
+          source .github/ci-dependencies.env
+          bash .github/scripts/install-archive \
+            "$EVERPARSE_ASN1_LINUX_X86_64_URL" \
+            "$EVERPARSE_ASN1_LINUX_X86_64_SHA256" \
+            "$HOME/.local"
+          echo "$HOME/.local/everparse/bin" >> "$GITHUB_PATH"
+
+      - name: Verify the printed ASN.1 modules with everparse-asn1
+        run: opam exec -- dune build @test/asn1/runtest
         env:
           BUILD_EVERPARSE: 1
 

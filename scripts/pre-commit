@@ -16,19 +16,29 @@ then
   exit 1
 fi
 
+# Root dune and merlint at the checkout being committed: in a worktree nested
+# in another checkout (.claude/worktrees/*), both would take the outer
+# checkout as their root, build that tree and analyse nothing of this one.
+root=$(git rev-parse --show-toplevel)
+DUNE_ROOT=$root
+export DUNE_ROOT
+log=$(mktemp "${TMPDIR:-/tmp}/git-merlint-hook.XXXXXX")
+
 # merlint's typedtree rules read each file's .cmt, and the edit being
 # committed leaves that .cmt stale, so build before scanning or those rules
 # do not run. [merlint --build] would build too, but reports only the exit
 # code, so build here to keep a compiler error on a line of its own.
-if ! opam exec -- dune build @check >/tmp/git-merlint-hook.log 2>&1; then
-  echo "dune build @check failed; see /tmp/git-merlint-hook.log" >&2
+if ! opam exec -- dune build --root "$root" @check >"$log" 2>&1; then
+  echo "dune build @check failed; see $log" >&2
   exit 1
 fi
 
 git diff --cached --name-only --diff-filter=ACM -z -- \
   '*.ml' '*.mli' '*.mll' '*.mly' \
-  | xargs -0 merlint >/tmp/git-merlint-hook.log 2>&1 \
+  | xargs -0 merlint >"$log" 2>&1 \
   || {
-    echo "merlint failed; see /tmp/git-merlint-hook.log for details" >&2
+    echo "merlint failed; see $log for details" >&2
     exit 1
   }
+
+rm -f "$log"

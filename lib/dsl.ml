@@ -126,6 +126,7 @@ type error_kind = Error.kind =
   | Value_out_of_range of { value : int64 }
   | Zero_divisor
   | Constraint_failed of { which : predicate; value : int64 option }
+  | Encoding_rule of string
 
 (* [at] is the absolute byte offset of the failing field in the input; [field]
    is the root-to-leaf path of field names to it (e.g. ["header"; "vcid"]),
@@ -457,6 +458,9 @@ and action_stmt =
   | Abort
   | If of bool expr * action_stmt list * action_stmt list option
   | Var of string * int expr
+  | Field_pos_32 of string
+(* [Field_pos_32 v] emits [var v = field_pos_32;]: [v] is the position in
+       the input of the field the action is on. *)
 
 type param_env = {
   codec_id : int;

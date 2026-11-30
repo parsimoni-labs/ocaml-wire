@@ -411,7 +411,8 @@ let enum_encode_check ~name ~cases ~closed ~to_int =
    being staged rather than let a [Failure] escape from inside it on every
    read. *)
 let no_field_reader : type a b. a typ -> b =
- fun typ -> Fmt.invalid_arg "Codec.get: no reader for %s" (field_shape typ)
+ fun typ ->
+  Fmt.invalid_arg "Gen.with_field_reader: no reader for %s" (field_shape typ)
 
 (** Build a direct field reader that reads at a fixed offset. No tuples, no refs
     \- just pure value read. Caller must ensure the buffer is large enough. *)

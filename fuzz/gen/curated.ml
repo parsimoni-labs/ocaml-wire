@@ -357,9 +357,9 @@ let wrapper_gens =
     ("nested(2,uint16be)", Pack (nested 2 uint16be));
     ("nested(4,byte_array4)", Pack (nested 4 (byte_array 4)));
     (* A [nested] region whose inner carries its own array / refinement
-       qualifier is lifted into a synthesised [Se*] wrapper struct. Only the
-       [SeBytes] arm above was reached; these three reach the rest of the
-       family, and the refined-span one also orders the [_RefByte_*] typedef
+       qualifier is lifted into a synthesised [Se_*] wrapper struct. The byte
+       array above reaches it with one span; these three reach the other
+       spans, and the refined-span one also orders the [_RefByte_*] typedef
        the wrapper names against the wrapper itself. *)
     ("nested(3,byte_slice3)", Pack (nested 3 (byte_slice 3)));
     ( "nested(4,byte_array_where4)",

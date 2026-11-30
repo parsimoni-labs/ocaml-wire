@@ -12,11 +12,8 @@
     index to populate a typed [<Name>Fields] struct; consumers that want a
     different layout supply their own visitor.
 
-    Three EverParse limitations shape the projection:
+    Two EverParse limitations shape the projection:
 
-    + The 3D parser rejects [field_pos] inside actions on [[:byte-size]] fields,
-      so byte-field callbacks receive a static byte offset precomputed at schema
-      generation time instead.
     + EverParse coalesces adjacent bitfields into a single base word. Callbacks
       must fire per sub-field as each is parsed, so bitfields use the [:act]
       form (fires unconditionally) rather than [:on-success] (fires only after
@@ -35,8 +32,9 @@
     {b Byte-size fields} ([byte_array], [byte_slice], [repeat], and dynamic
     [optional]) project to [UINT8 Name[:byte-size expr]] with an [:on-success]
     action:
-    [{:on-success <Name>SetBytes(ctx, idx, (UINT32) off); return true; }] where
-    [off] is the static byte offset.
+    [{:on-success var pos = field_pos_32; <Name>SetBytes(ctx, idx, pos); return
+     true; }], where [pos] is the field's position in the input the validator
+    reads, counted from the start of the buffer it is given.
 
     {b Dynamic optional} ([optional cond inner]) where [cond] is not a literal
     bool projects to [TYPE Name[:byte-size ((cond) ? inner_size : 0)]] where

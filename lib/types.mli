@@ -112,7 +112,8 @@ type consumption = [ `Prefix | `All ]
     were left where it starts, so both are the same whatever offset the frame is
     read at. For {!constructor-Constraint_failed}, [value] is the offending
     field's value for a single-field self-constraint and [None] for a
-    cross-field or where predicate. *)
+    cross-field or where predicate. {!constructor-Encoding_rule} names the DER
+    or CBOR rule the bytes break. *)
 type error_kind = Error.kind =
   | Unexpected_eof of { expected : int; got : int }
   | Trailing_bytes of int
@@ -123,6 +124,7 @@ type error_kind = Error.kind =
   | Value_out_of_range of { value : int64 }
   | Zero_divisor
   | Constraint_failed of { which : predicate; value : int64 option }
+  | Encoding_rule of string
 
 type parse_error = Error.t = {
   at : int;
@@ -523,6 +525,9 @@ and action_stmt =
   | Abort
   | If of bool expr * action_stmt list * action_stmt list option
   | Var of string * int expr
+  | Field_pos_32 of string
+      (** [Field_pos_32 v] binds [v] to the position in the input of the field
+          the action is on (3D's [var v = field_pos_32;]). *)
 
 type param_env = {
   codec_id : int;

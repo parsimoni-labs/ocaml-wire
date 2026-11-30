@@ -2,13 +2,25 @@
  (name fuzz)
  (libraries wire wire.3d unix alcobar fuzz_gen fmt))
 
+; Seed, repeat and budget as in ../dune, so a fuzz/3d failure replays with
+; [fuzz.exe test <suite> <n> -s <seed>] and CI's seed reaches it too.
+
 (rule
  (alias runtest)
  (enabled_if
   (<> %{profile} afl))
  (deps fuzz.exe)
  (action
-  (run %{exe:fuzz.exe} --timeout %{read:../alcobar-timeout})))
+  (run
+   %{exe:fuzz.exe}
+   --timeout
+   %{read:../alcobar-timeout}
+   -s
+   %{env:WIRE_FUZZ_SEED=42}
+   -r
+   %{env:WIRE_FUZZ_REPEAT=5000}
+   --budget
+   %{env:WIRE_FUZZ_BUDGET=2})))
 
 ; afl-fuzz searches PATH for a target with no '/', so pass [./fuzz.exe] (the
 ; cwd is this dir in the build tree, where fuzz.exe is built).

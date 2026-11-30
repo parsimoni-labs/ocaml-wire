@@ -4,11 +4,14 @@
        prof memtrace memtrace-demo memtrace-routing memtrace-gateway memtrace-clcw \
        cppcheck prove verify clean
 
+# Every dune call is rooted here: from a worktree nested in the checkout
+# (.claude/worktrees/*), dune would take the outer checkout as its root and
+# build that tree instead.
 build:
-	dune build
+	dune build --root $(CURDIR)
 
 test:
-	dune runtest
+	dune runtest --root $(CURDIR)
 
 # Runs test/wasm and a short smoke of the fuzz properties (fuzz/wasm) under
 # node, built with wasm_of_ocaml (31-bit ints) and js_of_ocaml (32-bit), then
@@ -24,7 +27,7 @@ test-wasm:
 	  { echo "wasm_of_ocaml not found: opam install wasm_of_ocaml-compiler"; exit 1; }
 	@command -v node >/dev/null || { echo "node not found"; exit 1; }
 	@mkdir -p _build
-	dune build @test/wasm/runtest @fuzz/wasm/runtest 2> _build/wasm-build.log; \
+	dune build --root $(CURDIR) @test/wasm/runtest @fuzz/wasm/runtest 2> _build/wasm-build.log; \
 	status=$$?; cat _build/wasm-build.log >&2; \
 	test $$status -eq 0 || exit $$status; \
 	! grep "integer-overflow" _build/wasm-build.log \
@@ -42,18 +45,18 @@ OXCAML_LANES = @test/ocaml-ox/runtest @fuzz/diff/ocaml-ox/runtest \
 test-oxcaml:
 	@test "$$(ocamlopt -config-var ox)" = true || \
 	  { echo "not an OxCaml compiler"; exit 1; }
-	dune build $(OXCAML_LANES)
-	dune build --profile release $(OXCAML_LANES)
-	dune build --profile paranoid $(OXCAML_LANES)
+	dune build --root $(CURDIR) $(OXCAML_LANES)
+	dune build --root $(CURDIR) --profile release $(OXCAML_LANES)
+	dune build --root $(CURDIR) --profile paranoid $(OXCAML_LANES)
 
 # The wire fuzz properties alone; WIRE_FUZZ_SEED, WIRE_FUZZ_REPEAT and
 # WIRE_FUZZ_BUDGET widen the search (fuzz/dune).
 fuzz:
-	dune build @@fuzz/runtest
+	dune build --root $(CURDIR) @@fuzz/runtest
 
 # Every test and property with the unchecked reads checked (lib/dune).
 fuzz-paranoid:
-	dune runtest --profile paranoid
+	dune runtest --root $(CURDIR) --profile paranoid
 
 # AFL campaigns, WIRE_AFL_SECONDS each (default 60); fuzz-afl-diff needs
 # EverParse. A crash is replayed with _build/default/<dir>/fuzz.exe <file>,
@@ -62,21 +65,21 @@ fuzz-paranoid:
 FUZZ_AFL_DIFF = @@fuzz/diff/fuzz @@fuzz/diff/ocaml/fuzz @@fuzz/diff/ocaml-ox/fuzz
 
 fuzz-afl:
-	dune build --profile afl @@fuzz/fuzz @@fuzz/3d/fuzz
+	dune build --root $(CURDIR) --profile afl @@fuzz/fuzz @@fuzz/3d/fuzz
 
 fuzz-afl-diff:
-	BUILD_EVERPARSE=1 dune build --profile afl $(FUZZ_AFL_DIFF)
+	BUILD_EVERPARSE=1 dune build --root $(CURDIR) --profile afl $(FUZZ_AFL_DIFF)
 
 # The sampled codecs against the Rust Wire_rust generates from them (needs
 # rustc).
 fuzz-rust:
-	BUILD_RUST=1 dune build @fuzz/diff/rust/runtest
+	BUILD_RUST=1 dune build --root $(CURDIR) @fuzz/diff/rust/runtest
 
 # What the nightly workflow runs: long property runs, then long campaigns.
 fuzz-nightly:
-	WIRE_FUZZ_REPEAT=1000000 WIRE_FUZZ_BUDGET=20 dune build @@fuzz/runtest
+	WIRE_FUZZ_REPEAT=1000000 WIRE_FUZZ_BUDGET=20 dune build --root $(CURDIR) @@fuzz/runtest
 	WIRE_FUZZ_REPEAT=1000000 WIRE_FUZZ_BUDGET=20 \
-	  dune build @@fuzz/runtest --profile paranoid
+	  dune build --root $(CURDIR) @@fuzz/runtest --profile paranoid
 	WIRE_AFL_SECONDS=3600 $(MAKE) fuzz-afl
 	WIRE_AFL_SECONDS=7200 $(MAKE) fuzz-afl-diff
 
@@ -85,7 +88,7 @@ fuzz-nightly:
 # (needs EverParse, whose F* and Z3 it runs, at most two at once).
 # WIRE_FSTAR_CACHE holds the checked modules (proofs/fstar-gen/README.md).
 prove:
-	BUILD_EVERPARSE=1 dune build -j 2 @proofs/fstar-gen/prove
+	BUILD_EVERPARSE=1 dune build --root $(CURDIR) -j 2 @proofs/fstar-gen/prove
 
 # The generated scanners, on OCaml and on OxCaml, and record modules
 # executed symbolically, their reads proved in bounds and the records'
@@ -94,36 +97,36 @@ prove:
 # z3; verify/dune says what each rule proves). One rule at a time, as each
 # runs four Z3 processes.
 verify:
-	BUILD_EVERPARSE=1 dune build -j 1 @verify/runtest @verify/classify
+	BUILD_EVERPARSE=1 dune build --root $(CURDIR) -j 1 @verify/runtest @verify/classify
 
 3d:
-	dune exec examples/validate_3d.exe
+	dune exec --root $(CURDIR) examples/validate_3d.exe
 
 # everparse-asn1 verifies every module of test/asn1 in F* and its C compiles
 # (needs everparse-asn1.exe in PATH or ~/.local/everparse/bin, with the F*, Z3
 # and libraries of its EverParse prefix).
 asn1:
-	BUILD_EVERPARSE=1 dune build @test/asn1/runtest
+	BUILD_EVERPARSE=1 dune build --root $(CURDIR) @test/asn1/runtest
 
 # evercddl verifies every module of test/cbor in F*, and its C compiles (needs
 # everparse-cddl.exe in PATH or ~/.local/everparse/bin, with the F*, Z3 and
 # libraries of its EverParse prefix).
 cbor:
-	BUILD_EVERPARSE=1 dune build @test/cbor/runtest
+	BUILD_EVERPARSE=1 dune build --root $(CURDIR) @test/cbor/runtest
 
 bench: bench-demo bench-routing bench-gateway bench-clcw
 
 bench-demo:
-	BUILD_EVERPARSE=1 dune exec --profile=bench bench/demo/bench.exe
+	BUILD_EVERPARSE=1 dune exec --root $(CURDIR) --profile=bench bench/demo/bench.exe
 
 bench-routing:
-	BUILD_EVERPARSE=1 dune exec --profile=bench bench/routing/bench.exe
+	BUILD_EVERPARSE=1 dune exec --root $(CURDIR) --profile=bench bench/routing/bench.exe
 
 bench-gateway:
-	BUILD_EVERPARSE=1 dune exec --profile=bench bench/gateway/bench.exe
+	BUILD_EVERPARSE=1 dune exec --root $(CURDIR) --profile=bench bench/gateway/bench.exe
 
 bench-clcw:
-	BUILD_EVERPARSE=1 dune exec --profile=bench bench/clcw/bench.exe
+	BUILD_EVERPARSE=1 dune exec --root $(CURDIR) --profile=bench bench/clcw/bench.exe
 
 # The compilers the cross-language benchmarks run the OCaml rows on besides
 # the one on PATH, as name:switch: stock OCaml with flambda and OxCaml, each
@@ -136,7 +139,7 @@ BENCH_SWITCHES = flambda:$(FLAMBDA_SWITCH) oxcaml:$(OXCAML_SWITCH)
 # and $$h the harness.
 on_switches = for s in $(BENCH_SWITCHES); do n=$${s%%:*}; sw=$${s\#*:}; \
 	  if opam switch list --short 2>/dev/null | grep -qx "$$sw"; then \
-	    opam exec --switch "$$sw" -- dune build --profile=bench \
+	    opam exec --switch "$$sw" -- dune build --root $(CURDIR) --profile=bench \
 	      --build-dir $(CURDIR)/_build/$$n $(1) || exit 1; \
 	    h=_build/$$n/default/$(1); $(2); \
 	  else echo "switch $$sw not found: skipping $$n"; fi; done
@@ -160,7 +163,7 @@ bench_rust_each = for c in $(BENCH_RUST_CORPORA); do \
 	    $(BENCH_RUST_RUNS) >> $(BENCH_RUST)/$(2).txt || exit 1; done
 bench-rust:
 	@mkdir -p $(BENCH_RUST) bench/rust/cargo/src/gen
-	dune build --profile=bench bench/rust/bench.exe bench/rust/gen.exe
+	dune build --root $(CURDIR) --profile=bench bench/rust/bench.exe bench/rust/gen.exe
 	_build/default/bench/rust/gen.exe --rust bench/rust/cargo/src/gen
 	_build/default/bench/rust/bench.exe corpus $(BENCH_RUST) \
 	  $(BENCH_RUST_PACKETS)
@@ -170,7 +173,7 @@ bench-rust:
 	$(call bench_rust_each,_build/default/bench/rust/bench.exe run,ocaml)
 	@$(call on_switches,bench/rust/bench.exe,$(call bench_rust_each,$$h run,$$n))
 	@if [ "$(BUILD_EVERPARSE)" = 1 ]; then \
-	  BUILD_EVERPARSE=1 dune build --profile=bench \
+	  BUILD_EVERPARSE=1 dune build --root $(CURDIR) --profile=bench \
 	    bench/rust/everparse/everparse.exe && \
 	  $(call bench_rust_each,_build/default/bench/rust/everparse/everparse.exe,everparse); \
 	else echo "BUILD_EVERPARSE unset: skipping the EverParse C rows"; fi
@@ -204,7 +207,7 @@ $(BENCH_FLOW_TRACE):
 # and bench-flow-swap.
 define bench_flow_prepare
 	@mkdir -p bench/rust/cargo/src/gen
-	dune build --profile=bench bench/rust/bench.exe bench/rust/gen.exe
+	dune build --root $(CURDIR) --profile=bench bench/rust/bench.exe bench/rust/gen.exe
 	_build/default/bench/rust/gen.exe --rust bench/rust/cargo/src/gen
 	@echo "$(BENCH_FLOW_SHA256)  $(BENCH_FLOW_TRACE)" | shasum -a 256 -c - >/dev/null \
 	  || { echo "$(BENCH_FLOW_TRACE): unexpected SHA-256" >&2; exit 1; }
@@ -217,7 +220,7 @@ endef
 bench-flow: $(BENCH_FLOW_TRACE)
 	$(bench_flow_prepare)
 	rm -f $(BENCH_FLOW)/*.txt
-	sh bench/rows.sh bench/rust/cargo/target/release/wire-bench-rust flow \
+	sh bench/rows.sh bench/rust/cargo/target/release/wire-bench-flow \
 	  $(BENCH_FLOW_PCAP) $(BENCH_FLOW_RUNS) >> $(BENCH_FLOW)/rust.txt
 	sh bench/rows.sh bench/rust/cargo/target/release/wire-bench-flow-parse \
 	  $(BENCH_FLOW_PCAP) $(BENCH_FLOW_RUNS) >> $(BENCH_FLOW)/rust.txt
@@ -226,7 +229,7 @@ bench-flow: $(BENCH_FLOW_TRACE)
 	@$(call on_switches,bench/rust/bench.exe,sh bench/rows.sh $$h flow \
 	  $(BENCH_FLOW_PCAP) $(BENCH_FLOW_RUNS) >> $(BENCH_FLOW)/$$n.txt)
 	@if [ "$(BUILD_EVERPARSE)" = 1 ]; then \
-	  BUILD_EVERPARSE=1 dune build --profile=bench \
+	  BUILD_EVERPARSE=1 dune build --root $(CURDIR) --profile=bench \
 	    bench/rust/everparse/everparse.exe && \
 	  sh bench/rows.sh _build/default/bench/rust/everparse/everparse.exe flow \
 	    $(BENCH_FLOW_PCAP) $(BENCH_FLOW_RUNS) >> $(BENCH_FLOW)/everparse.txt; \
@@ -257,7 +260,7 @@ bench-flow-swap: $(BENCH_FLOW_TRACE)
 	$(bench_flow_prepare)
 	@mkdir -p $(BENCH_FLOW_SWAP)
 	rm -f $(BENCH_FLOW_SWAP)/*.txt $(BENCH_FLOW_SWAP)/counts.tsv
-	@$(call bench_flow_swap_each,bench/rust/cargo/target/release/wire-bench-rust flow,rust ,$(BENCH_FLOW_SWAP)/rust.txt)
+	@$(call bench_flow_swap_each,bench/rust/cargo/target/release/wire-bench-flow,rust ,$(BENCH_FLOW_SWAP)/rust.txt)
 	@$(call bench_flow_swap_each,bench/rust/cargo/target/release/wire-bench-flow-parse,rust ,$(BENCH_FLOW_SWAP)/rust.txt)
 	@$(call bench_flow_swap_each,_build/default/bench/rust/bench.exe flow,ocaml ,$(BENCH_FLOW_SWAP)/ocaml.txt)
 	@$(call on_switches,bench/rust/bench.exe,$(call bench_flow_swap_each,$$h flow,$$n ,$(BENCH_FLOW_SWAP)/$$n.txt))
@@ -285,7 +288,7 @@ BENCH_RUST_BIN = bench/rust/cargo/target/release/wire-bench-rust
 
 bench-rust-count:
 	@mkdir -p $(BENCH_RUST_COUNT_DIR) bench/rust/cargo/src/gen
-	dune build --profile=bench bench/rust/bench.exe bench/rust/gen.exe
+	dune build --root $(CURDIR) --profile=bench bench/rust/bench.exe bench/rust/gen.exe
 	_build/default/bench/rust/gen.exe --rust bench/rust/cargo/src/gen
 	_build/default/bench/rust/bench.exe corpus $(BENCH_RUST_COUNT_DIR) \
 	  $(BENCH_RUST_PACKETS)
@@ -295,7 +298,7 @@ bench-rust-count:
 	@$(call bench_rust_count_rows,_build/default/bench/rust/bench.exe run,)
 	@$(call on_switches,bench/rust/bench.exe,$(call bench_rust_count_rows,$$h run,$$n ))
 	@if [ "$(BUILD_EVERPARSE)" = 1 ]; then \
-	  BUILD_EVERPARSE=1 dune build --profile=bench \
+	  BUILD_EVERPARSE=1 dune build --root $(CURDIR) --profile=bench \
 	    bench/rust/everparse/everparse.exe && \
 	  $(call bench_rust_count_rows,_build/default/bench/rust/everparse/everparse.exe,); \
 	else echo "BUILD_EVERPARSE unset: skipping the EverParse C rows"; fi
@@ -349,7 +352,7 @@ BENCH_APPS_RUST = bench/apps/cargo/target/release/wire-bench-apps
 
 bench-apps-count:
 	@mkdir -p $(BENCH_APPS_COUNT_DIR) bench/apps/cargo/src/gen
-	dune build --profile=bench bench/apps/bench.exe bench/apps/gen.exe
+	dune build --root $(CURDIR) --profile=bench bench/apps/bench.exe bench/apps/gen.exe
 	_build/default/bench/apps/gen.exe --rust bench/apps/cargo/src/gen
 	_build/default/bench/apps/bench.exe inputs $(BENCH_APPS_COUNT_DIR) \
 	  $(BENCH_APPS_COUNT) $(BENCH_APPS_COUNT) $(BENCH_APPS_COUNT)
@@ -362,7 +365,7 @@ bench-apps-count:
 
 bench-apps-rust:
 	@mkdir -p $(BENCH_APPS) bench/apps/cargo/src/gen
-	dune build --profile=bench bench/apps/bench.exe bench/apps/gen.exe
+	dune build --root $(CURDIR) --profile=bench bench/apps/bench.exe bench/apps/gen.exe
 	_build/default/bench/apps/gen.exe --rust bench/apps/cargo/src/gen
 	_build/default/bench/apps/bench.exe inputs $(BENCH_APPS) \
 	  $(BENCH_APPS_PACKETS) $(BENCH_APPS_FRAMES) $(BENCH_APPS_WORDS)
@@ -379,7 +382,7 @@ bench-apps-rust:
 PROF_EXE ?= bench/clcw/bench.exe
 
 prof:
-	BUILD_EVERPARSE=1 dune build --profile=bench $(PROF_EXE)
+	BUILD_EVERPARSE=1 dune build --root $(CURDIR) --profile=bench $(PROF_EXE)
 	xctrace record --template 'Time Profiler' --output prof.trace \
 		--launch -- _build/default/$(PROF_EXE)
 	@echo "Profile written to prof.trace — open with: open prof.trace"
@@ -387,19 +390,19 @@ prof:
 memtrace: memtrace-routing memtrace-gateway memtrace-clcw
 
 memtrace-demo:
-	BUILD_EVERPARSE=1 MEMTRACE=demo.ctf dune exec --profile=bench bench/demo/bench.exe
+	BUILD_EVERPARSE=1 MEMTRACE=demo.ctf dune exec --root $(CURDIR) --profile=bench bench/demo/bench.exe
 	memtrace_hotspots demo.ctf
 
 memtrace-routing:
-	BUILD_EVERPARSE=1 MEMTRACE=routing.ctf dune exec --profile=bench bench/routing/bench.exe
+	BUILD_EVERPARSE=1 MEMTRACE=routing.ctf dune exec --root $(CURDIR) --profile=bench bench/routing/bench.exe
 	memtrace_hotspots routing.ctf
 
 memtrace-gateway:
-	BUILD_EVERPARSE=1 MEMTRACE=gateway.ctf dune exec --profile=bench bench/gateway/bench.exe
+	BUILD_EVERPARSE=1 MEMTRACE=gateway.ctf dune exec --root $(CURDIR) --profile=bench bench/gateway/bench.exe
 	memtrace_hotspots gateway.ctf
 
 memtrace-clcw:
-	BUILD_EVERPARSE=1 MEMTRACE=clcw.ctf dune exec --profile=bench bench/clcw/bench.exe
+	BUILD_EVERPARSE=1 MEMTRACE=clcw.ctf dune exec --root $(CURDIR) --profile=bench bench/clcw/bench.exe
 	memtrace_hotspots clcw.ctf
 
 # Static analysis over the project's hand-written C: the benchmark application
@@ -431,4 +434,4 @@ cppcheck:
 	  --inline-suppr --error-exitcode=1 $$files
 
 clean:
-	dune clean
+	dune clean --root $(CURDIR)

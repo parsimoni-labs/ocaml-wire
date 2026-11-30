@@ -552,22 +552,14 @@ let synth_ref name = function
 (* The synthesised wrapper-struct name for a [nested] inner that has no valid
    bare single-element-array token. A scalar, sub-codec, or casetype renders
    inline ([None]); everything else (byte spans, arrays, optionals, nested
-   regions, ...) is lifted into a named [struct { v : inner }]. *)
-let some fmt = Fmt.kstr (fun s -> Some s) fmt
-
+   regions, ...) is lifted into a named [struct { v : inner }], named [Se_]
+   and the inner's structural tag. *)
 let rec single_elem_struct : type a. a typ -> string option = function
   | Uint8 | Uint16 _ | Uint32 _ | Uint64 _ | Int8 | Int16 _ | Int32 _ | Int64 _
   | Float32 _ | Float64 _ | Codec _ | Casetype _ ->
       None
   | Map { inner; _ } -> single_elem_struct inner
   | Where { inner; _ } -> single_elem_struct inner
-  (* Keep the historical names of the byte-span family where the size alone
-     pins the shape, so existing schemas and tests are unchanged. A refined span
-     and a variable-width integer also differ in their constraint and their
-     endianness, so those take a structural name, as everything else does. *)
-  | Byte_array { size = Int n } -> some "SeBytes%d" n
-  | Byte_slice { size = Int n } -> some "SeSlice%d" n
-  | Zeroterm_at_most { size = Int n } -> some "SeZtam%d" n
   | Enum { name; _ } -> Some ("Se_" ^ name)
   | other -> Some ("Se_" ^ wrap_tag other)
 

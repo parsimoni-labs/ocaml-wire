@@ -32,6 +32,9 @@ type reason =
 type error = { at : int; reason : reason }
 (** The type for errors: the offset where the bytes break the rule [reason]. *)
 
+val pp_reason : Format.formatter -> reason -> unit
+(** [pp_reason] prints the rule a reason names, as ["map keys out of order"]. *)
+
 val pp_error : Format.formatter -> error -> unit
 (** [pp_error] prints an error as [reason@at]. *)
 

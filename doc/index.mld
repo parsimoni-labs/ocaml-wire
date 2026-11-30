@@ -14,4 +14,13 @@ records, generated OCaml and Rust, and a verified C validator.
 
 {ul
 {- {!Wire}: codecs, values, views and folds.}
-{- [Wire_ocaml]: the generated form, an OCaml module per codec.}}
+{- [Wire_ocaml]: the generated form, an OCaml module per codec.}
+{- [Wire_rust]: the same module as dependency-free Rust, with no unsafe code,
+   for [#![no_std]].}
+{- [Wire_3d]: the EverParse 3D pipeline, from codecs to [.3d] files and
+   verified C validators.}
+{- [Wire_stubs]: OCaml FFI stubs that call those C validators.}
+{- [Wire_asn1]: the everparse-asn1 pipeline for {!Wire.Asn1} codecs
+   (experimental).}
+{- [Wire_cbor]: the evercddl pipeline for {!Wire.Cbor} codecs
+   (experimental).}}

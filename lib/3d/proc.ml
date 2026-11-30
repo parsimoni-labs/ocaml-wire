@@ -109,11 +109,16 @@ let run_process ?(output = Inherit) ~cwd exe args =
       Option.iter Unix.close output_fd;
       snd (Unix.waitpid [] pid)
 
-let rm_rf dir =
-  (try Sys.readdir dir with Sys_error _ -> [||])
-  |> Array.iter (fun f ->
-      try Sys.remove (Filename.concat dir f) with Sys_error _ -> ());
-  try Sys.rmdir dir with Sys_error _ -> ()
+(* [path] and everything under it, ignoring errors. A symbolic link is
+   removed, never followed. *)
+let rec rm_rf path =
+  match (Unix.lstat path).st_kind with
+  | exception Unix.Unix_error _ -> ()
+  | S_DIR -> (
+      (try Sys.readdir path with Sys_error _ -> [||])
+      |> Array.iter (fun f -> rm_rf (Filename.concat path f));
+      try Unix.rmdir path with Unix.Unix_error _ -> ())
+  | _ -> ( try Unix.unlink path with Unix.Unix_error _ -> ())
 
 let read_file path =
   try In_channel.with_open_bin path In_channel.input_all
@@ -167,15 +172,22 @@ let with_output_to log f =
       Unix.close err)
     f
 
-(* One pool job: [job dir] in a fresh directory, removed afterwards, its
-   output and any exception it raises written to [log]. *)
-let logged_in_dir ~log job () =
-  with_output_to log (fun () ->
-      job_ok (fun () ->
-          let dir = Filename.temp_dir "wire_3d_job" "" in
-          Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> job dir)))
+(* A fresh directory for one job, made in this process: a forked child
+   inherits the state of [Filename]'s generator, so children drawing their own
+   names would all draw the same ones. *)
+let job_dir () = Filename.temp_dir "wire_3d_job" ""
 
-let in_process jobs = Array.map (fun job -> job ()) jobs
+(* One pool job: [job dir], its output and any exception it raises written to
+   [log]. *)
+let logged ~log job dir =
+  with_output_to log (fun () -> job_ok (fun () -> job dir))
+
+let in_process jobs =
+  Array.map
+    (fun job ->
+      let dir = job_dir () in
+      Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> job dir))
+    jobs
 
 let forked ~max_jobs jobs =
   let n = Array.length jobs in
@@ -185,9 +197,10 @@ let forked ~max_jobs jobs =
   let reap () =
     let pid, status = Unix.wait () in
     match Hashtbl.find_opt pid_idx pid with
-    | Some i ->
+    | Some (i, dir) ->
         Hashtbl.remove pid_idx pid;
         decr running;
+        rm_rf dir;
         ok.(i) <- (match status with Unix.WEXITED 0 -> true | _ -> false)
     | None -> ()
   in
@@ -198,16 +211,20 @@ let forked ~max_jobs jobs =
     if !next < n && !running < max_jobs then begin
       let i = !next in
       incr next;
+      let dir = job_dir () in
       match Unix.fork () with
       | 0 ->
           (* The child must never return into the parent's loop: it exits 0
              when the job succeeds and 1 otherwise, whatever escapes. *)
           Fun.protect
             ~finally:(fun () -> Unix._exit 1)
-            (fun () -> if jobs.(i) () then Unix._exit 0)
+            (fun () -> if jobs.(i) dir then Unix._exit 0)
       | pid ->
-          Hashtbl.add pid_idx pid i;
+          Hashtbl.add pid_idx pid (i, dir);
           incr running
+      | exception e ->
+          rm_rf dir;
+          raise e
     end
     else reap ()
   done;
@@ -222,7 +239,7 @@ let pool_with run jobs =
       let ok =
         run
           (Array.of_list
-             (List.mapi (fun i (_, job) -> logged_in_dir ~log:(log i) job) jobs))
+             (List.mapi (fun i (_, job) -> logged ~log:(log i) job) jobs))
       in
       let results =
         List.mapi (fun i (name, _) -> (name, ok.(i), read_file (log i))) jobs

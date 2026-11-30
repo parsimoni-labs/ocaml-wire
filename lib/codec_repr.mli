@@ -71,6 +71,11 @@ val is_extent_fallback : Types.eval_ctx -> bool
 (** [is_extent_fallback ctx] is [true] when [ctx] is {!extent_fallback_runtime}.
 *)
 
+val validation_runtime : (string, int) Hashtbl.t -> slots -> Types.eval_ctx
+(** [validation_runtime param_slots arr] is the context a check pass over the
+    scratch [arr] runs field checks in: its parameters are the slots
+    [param_slots] names, and {!no_runtime} when there are none. *)
+
 val runtime : ?env:Types.param_env -> unit -> Types.eval_ctx
 (** [runtime ?env ()] resolves parameters through [env], or is {!no_runtime}. *)
 
@@ -495,6 +500,10 @@ type pass =
   | Steps of {
       steps : step array;
       where : (slots -> bool) option;
+      faults : runtime -> Input_end.t -> bytes -> int -> unit;
+          (** The record's checks in the order 3D runs them, the where clause
+              with the last field it reads: what names the error when a step
+              fails and the record has a where clause. *)
       scratch : (unit -> slots) option;
       clear : slots -> unit;
     }

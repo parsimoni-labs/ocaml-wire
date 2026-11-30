@@ -2,11 +2,12 @@
 
    The same verified validator as the default-visitor row, compiled in this
    translation unit after a visitor copied from the shipped EthernetStack_Fields.c
-   and trimmed to the members the checksum reads. The setters are static
-   inline and write into a local struct, so the compiler inlines them into the
-   validator and folds each switch on its constant index: what is left is the
-   validator's own work. The checksum is the one stack_c.c computes from the
-   default visitor. */
+   and trimmed to the members the checksum reads. The setters are static and
+   write into a local struct, so the compiler inlines them into the validator
+   and folds each switch on its constant index: what is left is the
+   validator's own work. Plain static, not static inline, so that
+   -Werror=unused-function catches a setter the validator does not call. The
+   checksum is the one stack_c.c computes from the default visitor. */
 
 #include <stdint.h>
 #include <string.h>
@@ -41,15 +42,13 @@ typedef struct StackOut {
    C names of the EverParse release that wrote the validator.
 
    No member the checksum reads is a byte range. */
-static inline void EthernetStackSetBytes(WIRECTX *ctx, uint32_t idx,
-                                         uint32_t v) {
+static void EthernetStackSetBytes(WIRECTX *ctx, uint32_t idx, uint32_t v) {
   (void)ctx;
   (void)idx;
   (void)v;
 }
 
-static inline void EthernetStackSetU16BE(WIRECTX *ctx, uint32_t idx,
-                                         uint16_t v) {
+static void EthernetStackSetU16BE(WIRECTX *ctx, uint32_t idx, uint16_t v) {
   switch (idx) {
   case ETHERNETSTACK_IDX_ETHER_TYPE: ctx->ether_type = v; break;
   case ETHERNETSTACK_IDX_IPV4_TOTAL_LENGTH: ctx->ipv4_total_length = v; break;
@@ -67,7 +66,7 @@ static inline void EthernetStackSetU16BE(WIRECTX *ctx, uint32_t idx,
   }
 }
 
-static inline void EthernetStackSetU8(WIRECTX *ctx, uint32_t idx, uint8_t v) {
+static void EthernetStackSetU8(WIRECTX *ctx, uint32_t idx, uint8_t v) {
   switch (idx) {
   case ETHERNETSTACK_IDX_IPV4_PRESENT: ctx->ipv4_present = v; break;
   case ETHERNETSTACK_IDX_IPV4_TTL: ctx->ipv4_ttl = v; break;
@@ -78,8 +77,7 @@ static inline void EthernetStackSetU8(WIRECTX *ctx, uint32_t idx, uint8_t v) {
   }
 }
 
-static inline void EthernetStackSetU32BE(WIRECTX *ctx, uint32_t idx,
-                                         uint32_t v) {
+static void EthernetStackSetU32BE(WIRECTX *ctx, uint32_t idx, uint32_t v) {
   switch (idx) {
   case ETHERNETSTACK_IDX_IPV4_SRC: ctx->ipv4_src = v; break;
   case ETHERNETSTACK_IDX_IPV4_DST: ctx->ipv4_dst = v; break;

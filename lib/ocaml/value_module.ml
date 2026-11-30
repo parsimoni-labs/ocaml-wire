@@ -493,9 +493,14 @@ let pp_encode ppf t (r : V.record) =
 (* {2 The codec's error}
 
    [error_at buf length p path] walks the record at [p] as the codec does and
-   raises the first error it finds, as the codec names it: the record's
-   fixed bytes, then each field in order, its bytes and then its checks, then
-   the where clause. It answers where the record ends when it finds none. *)
+   raises the first error it finds, as the codec names it: the record's fixed
+   bytes, then each field in order, its bytes and then its checks, the where
+   clause after the checks of the last field it reads
+   ({!Planner.where_placed}). It answers where the record ends when it finds
+   none. A record whose fixed bytes do not fit is walked for a check that
+   fails on a field that fits, as 3D checks a struct field by field: the end
+   of input met at the first field that does not fit, in the record or in one
+   it holds, gives way to the record's own. *)
 
 (* The helpers the values' code raises through, one call each, those [uses]
    names. [fail] serves the others. *)
@@ -523,6 +528,15 @@ let helpers ~uses =
            "let[@inline] eof_if c at expected got field =@\n\
             if c then fail at field (%s.Unexpected_eof { expected; got })\n\n"
            error
+       else "");
+      (if uses "short_input" then
+         Fmt.str
+           "let short_input exn =@\n\
+            %s.is_error exn@\n\
+            && match (%s.error_of exn).kind with@\n\
+            | %s.Unexpected_eof _ -> true@\n\
+            | _ -> false\n\n"
+           errors errors error
        else "");
       (if field_unless then
          Fmt.str
@@ -555,10 +569,18 @@ let check_kind (f : field) (c : check) =
       Fmt.str "%s.Invalid_enum { value = %s; valid = [%s] }" error f.id
         (String.concat "; " (List.map int_lit valid))
   | Tag -> Fmt.str "%s.Invalid_tag %s" error f.id
+  | Where ->
+      Fmt.str "%s.Constraint_failed { which = %s.Where; value = None }" error
+        error
 
-let fail_check cond ~at ~field (f : field) (c : check) =
+(* The failure of the check [c] of [f] at [at], named [field]; the record's
+   where clause names the record, [record] its start and path. *)
+let fail_check cond ~at ~field ~record (f : field) (c : check) =
   match c.kind with
   | Constraint -> Fmt.str "field_unless %s %s %s %s" cond at field f.id
+  | Where ->
+      let at, path = record in
+      Fmt.str "fail_unless %s %s %s (%s)" cond at path (check_kind f c)
   | Enum _ | Tag ->
       Fmt.str "fail_unless %s %s %s (%s)" cond at field (check_kind f c)
 
@@ -621,86 +643,14 @@ let rec region_label e nodes =
       | Prefix _ | Test _ -> None)
     nodes
 
-(* [check_pass ~all buf length p0 path] makes the checks of the fields at
-   constant offsets of the record at [p0] whose bytes lie in the buffer, in
-   order, those of the records and optional fields it holds at constant
-   offsets included: the codec makes them before it checks the fixed bytes
-   of the record it decodes ([all]), and of a record it enters at a variable
-   offset those of the bitfields only. Each record's pass calls those of the
-   records it holds, so the code is linear in the records. *)
-(* The fields of [known] [ids] names, each at its offset from [p0], and the
-   end of the last. *)
-let read_all known ids =
-  let fields = List.filter (fun ((g : field), _) -> List.mem g.id ids) known in
-  let stop =
-    List.fold_left
-      (fun a ((g : field), at) -> max a (at + width_bytes g.store))
-      0 fields
-  in
-  (stop, fields)
-
-let bind ppf (fields : (field * int) list) =
-  List.iter
-    (fun ((g : field), at) ->
-      Fmt.pf ppf "let %s = %s in@\n" g.id (read g ~at:(Fmt.str "(p0 + %d)" at)))
-    fields
-
-(* The checks of [f] at [at], made where its bytes and those its checks read
-   lie in the buffer; of a bitfield always, of any other field with [all]. *)
-let pp_pass_field ppf e known ~at (f : field) =
-  if f.checks <> [] then begin
-    let refs =
-      f.id
-      :: List.concat_map (fun (c : check) -> T.collect_refs c.cond) f.checks
-    in
-    let stop, bound = read_all known refs in
-    let bits = match f.store with Bits _ -> true | _ -> false in
-    Fmt.pf ppf "if %sp0 + %d <= length then begin@\n"
-      (if bits then "" else "all && ")
-      stop;
-    bind ppf bound;
-    List.iter
-      (fun (c : check) ->
-        Fmt.pf ppf "%s;@\n"
-          (fail_check (text e.er c.cond)
-             ~at:(Fmt.str "(p0 + %d)" (at + f.offset))
-             ~field:(path_text "path" f.name) f c))
-      f.checks;
-    Fmt.pf ppf "end;@\n"
-  end
-
-let pp_check_pass ppf e =
-  let rec go known at = function
-    | Prefix (fields, n) :: rest ->
-        let known =
-          known @ List.map (fun (f : field) -> (f, at + f.offset)) fields
-        in
-        List.iter (pp_pass_field ppf e known ~at) fields;
-        go known (at + n) rest
-    | Span (T.Ref (T.I, var)) :: rest
-      when List.exists (fun (s : sub) -> s.var = var) e.er.subs -> (
-        let s = List.find (fun (s : sub) -> s.var = var) e.er.subs in
-        let name = match s.path with Some [ l ] -> name_in e l | _ -> "" in
-        Fmt.pf ppf "%s.check_pass ~all buf length (p0 + %d) %s;@\n"
-          (sub_module e.et s.codec_id)
-          at (path_text "path" name);
-        (* After a record of variable size, no offset is constant. *)
-        match s.fixed_size with
-        | Some k -> go known (at + k) rest
-        | None -> ())
-    | Gate (cond, _, _, body) :: _ ->
-        (* An optional field at a constant offset is checked where its
-           condition holds; what follows it is at no constant offset. *)
-        let stop, bound = read_all known (T.collect_refs cond) in
-        Fmt.pf ppf "if p0 + %d <= length then begin@\n" stop;
-        bind ppf bound;
-        Fmt.pf ppf "if %s then begin@\n" (text e.er cond);
-        go known at body;
-        Fmt.pf ppf "end@\nend;@\n"
-    | Test _ :: rest -> go known at rest
-    | _ -> ()
-  in
-  go [] 0 e.er.plan.nodes
+(* The record of fixed size an optional field holds, and its size: 3D reads
+   it as an array of that many bytes, checked to fit before its fields. *)
+let framed e = function
+  | [ Span (T.Ref (T.I, var)) ] -> (
+      match List.find_opt (fun (s : sub) -> s.var = var) e.er.subs with
+      | Some ({ fixed_size = Some k; _ } as s) -> Some (s, k)
+      | _ -> None)
+  | _ -> None
 
 (* A field of a prefix: its bytes, then its checks. The codec names a field
    it finds short only when it checks it, and inside a region the region. *)
@@ -714,7 +664,7 @@ let pp_error_field ?short ppf e ~p ~path (f : field) =
        ~field:
          (match short with
          | Some region -> region
-         | None -> if f.checks = [] then path else field)
+         | None -> if checked f then field else path)
        "%s > length - %d" at w);
   match f.store with
   | Bytes _ -> ()
@@ -722,7 +672,8 @@ let pp_error_field ?short ppf e ~p ~path (f : field) =
       Fmt.pf ppf "let %s = %s in@\n" f.id (read f ~at);
       List.iter
         (fun (c : check) ->
-          Fmt.pf ppf "%s;@\n" (fail_check (text e.er c.cond) ~at ~field f c))
+          Fmt.pf ppf "%s;@\n"
+            (fail_check (text e.er c.cond) ~at ~field ~record:("p0", path) f c))
         f.checks
 
 (* An optional field is a function of its own, which takes the position it
@@ -788,6 +739,14 @@ and pp_error ?short ppf e ~p ~path node =
   | Gate (cond, _, _, body) ->
       let b = Buffer.create 256 in
       let bppf = Format.formatter_of_buffer b in
+      Option.iter
+        (fun ((s : sub), k) ->
+          let name = match s.path with Some [ l ] -> name_in e l | _ -> "" in
+          Fmt.pf bppf "%s;@\n"
+            (eof ~at:p ~expected:(string_of_int k)
+               ~got:(Fmt.str "(max 0 (length - %s))" p)
+               ~field:(path_text path name) "%s > length - %d" p k))
+        (framed e body);
       let q = pp_errors bppf e ~p ~path body in
       Format.pp_print_flush bppf ();
       cut_error e ~p
@@ -847,33 +806,27 @@ let pp_error_at ppf t (r : V.record) =
   let b = Buffer.create 1024 in
   let bppf = Format.formatter_of_buffer b in
   let e = { er = r; et = t; efresh = counter (); edefs = Buffer.create 256 } in
-  let q = pp_errors bppf e ~p:"p0" ~path:"path" r.plan.nodes in
+  let q = pp_errors bppf e ~p:"p0" ~path:"path" (where_placed r.plan.nodes) in
   Format.pp_print_flush bppf ();
-  let pass =
-    let b = Buffer.create 256 in
-    let bppf = Format.formatter_of_buffer b in
-    pp_check_pass bppf e;
-    Format.pp_print_flush bppf ();
-    Buffer.contents b
-  in
-  let param x = if Record_module.uses pass x then x else "_" ^ x in
-  Fmt.pf ppf "let check_pass ~%s %s %s %s %s =@\n%s()@\n@\n"
-    (if Record_module.uses pass "all" then "all" else "all:_all")
-    (param "buf") (param "length") (param "p0") (param "path") pass;
   let body = Scan_module.without_dead_bindings (Buffer.contents b ^ q) in
+  let param x = if Record_module.uses body x then x else "_" ^ x in
   Fmt.pf ppf "%s" (Buffer.contents e.edefs);
   Fmt.pf ppf
-    "let[@inline never] error_at %s length p0 path =@\n\
-     check_pass ~all:%b buf length p0 path;@\n\
-     %s;@\n\
+    "let[@inline never] error_at'walk %s %s %s %s =@\n\
      %s@\n\
+     @\n\
+     let[@inline never] error_at buf length p0 path =@\n\
+     if p0 > length - %d then begin@\n\
+     (try ignore (error_at'walk buf length p0 path : int)@\n\
+     with exn when short_input exn -> ());@\n\
+     %s@\n\
+     end;@\n\
+     error_at'walk buf length p0 path@\n\
      @\n"
-    "buf" (r.module_name = None)
+    (param "buf") (param "length") (param "p0") (param "path") body (min_size r)
     (eof ~at:"p0"
        ~expected:(string_of_int (min_size r))
-       ~got:"(max 0 (length - p0))" ~field:"path" "p0 > length - %d"
-       (min_size r))
-    body
+       ~got:"(max 0 (length - p0))" ~field:"path" "true")
 
 (* {2 The members} *)
 

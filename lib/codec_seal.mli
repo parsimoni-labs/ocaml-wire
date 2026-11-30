@@ -50,6 +50,7 @@ val compile_where_clause :
 
 val build_validators :
   ?used:(int, 'a) Hashtbl.t ->
+  faults:(runtime -> Input_end.t -> bytes -> int -> unit) ->
   ('b * step) list ->
   ('c * ('d -> 'e -> 'f -> 'g -> 'h -> unit)) list ->
   (slots -> bool) option ->
@@ -61,13 +62,14 @@ val build_validators :
   * (?env_slots:int array -> bytes -> int -> unit)
   * (slots -> unit)
   * (step array * bool)
-(** [build_validators ?used validators checkers where fields param_slots
-     n_total] is
-    [(validate_arr, populate, validate, clear, (steps, needs_arr))]: the full
-    pass over a scratch, the check-only pass, a validator that owns its scratch,
-    the function that zeroes a scratch before a pass, and the steps of the pass
-    with whether any of them needs a scratch. Only the slots in [used] are
-    filled when it is given. *)
+(** [build_validators ?used ~faults validators_rev checkers_rev where fields
+     param_slots n_total], over the steps and checkers of the fields in reverse
+    order, is [(validate_arr, populate, validate, clear, (steps, needs_arr))]:
+    the full pass over a scratch, the check-only pass, a validator that owns its
+    scratch, the function that zeroes a scratch before a pass, and the steps of
+    the pass with whether any of them needs a scratch. Only the slots in [used]
+    are filled when it is given. A step that fails when the record has a [where]
+    clause leaves the error to [faults] (see {!Codec_fault.record}). *)
 
 val collect_param_handles :
   string -> Types.field list -> bool Types.expr option -> Param.packed list

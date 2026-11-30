@@ -517,6 +517,18 @@ let const_case name check =
       | Some (Ok ()) -> ()
       | Some (Error (e, bt)) -> Printexc.raise_with_backtrace e bt)
 
+(* A check with no random input that writes files or is too slow to run while
+   the suite is built: run it on the first sample only. *)
+let once_case name check =
+  let ran = ref false in
+  Alcobar.test_case name
+    Alcobar.[ Alcobar.const () ]
+    (fun () ->
+      if not !ran then begin
+        ran := true;
+        check ()
+      end)
+
 let invariant_cases label =
   [
     const_case (label ^ " registry") check_registry_invariants;

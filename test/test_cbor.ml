@@ -704,6 +704,25 @@ let test_codec_deterministic () =
   (* text that is not UTF-8 *)
   refuses any "62c0af"
 
+(* A broken rule of deterministic encoding is an [Encoding_rule] error naming
+   the rule, and [pp] prints it. *)
+let test_codec_rule_error () =
+  let rule c hex ~at ~rule =
+    match Codec.decode c (Bytes.of_string (of_hex hex)) ~off:0 with
+    | Error ({ kind = Encoding_rule r; _ } as e) ->
+        Alcotest.(check string) (hex ^ " rule") rule r;
+        Alcotest.(check int) (hex ^ " at") at e.at;
+        Alcotest.(check string)
+          (hex ^ " pp")
+          (Fmt.str "@%d: encoding rule violated: %s" at rule)
+          (Fmt.str "%a" Error.pp e)
+    | Error e -> Alcotest.failf "%s: %a" hex Error.pp e
+    | Ok _ -> Alcotest.failf "%s: accepted" hex
+  in
+  rule (Cbor.codec Cbor.uint) "1817" ~at:0
+    ~rule:"head argument not in the shortest form";
+  rule (Cbor.codec Cbor.any) "a202000100" ~at:3 ~rule:"map keys out of order"
+
 (* [c] accepts [hex] and refuses every cut of it, never raising. *)
 let cuts c hex =
   let s = of_hex hex in
@@ -1174,6 +1193,8 @@ let suite =
       Alcotest.test_case "codec: encoded" `Quick test_codec_encoded;
       Alcotest.test_case "codec: deterministic" `Quick test_codec_deterministic;
       Alcotest.test_case "codec: errors" `Quick test_codec_errors;
+      Alcotest.test_case "codec: a broken rule is named" `Quick
+        test_codec_rule_error;
       Alcotest.test_case "codec: views" `Quick test_codec_views;
       Alcotest.test_case "nesting: CBOR in binary" `Quick test_cbor_in_binary;
       Alcotest.test_case "nesting: CBOR in binary, 3D" `Quick

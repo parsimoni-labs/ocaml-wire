@@ -46,8 +46,6 @@ let rec fields_of nodes =
       | P.Span _ | P.Test _ -> [])
     nodes
 
-let refs e = T.collect_refs e
-
 (* {2 The records} *)
 
 type ctx = {
@@ -748,10 +746,13 @@ let pp_record ppf c =
    ({!flat_record}); any other encoder leaves it to the check of the bytes
    written, which names the codec's first error. *)
 
-(* The failure of the check [k] of [f] at [at], as the codec answers it. *)
-let fail_check c ~at ~field (f : P.field) (k : P.check) =
+(* The failure of the check [k] of [f] at [at], as the codec answers it; the
+   record's where clause names the record, [record] its start and path. *)
+let fail_check c ~at ~field ~record (f : P.field) (k : P.check) =
+  let at, field = match k.kind with Where -> record | _ -> (at, field) in
   let kind =
     match k.kind with
+    | Where -> "Kind::ConstraintFailed { which: Predicate::Where, value: None }"
     | Constraint ->
         Fmt.str
           "Kind::ConstraintFailed { which: Predicate::Field, value: Some(%s) }"
@@ -863,7 +864,7 @@ let pp_prefix e env ~p ~path fields n =
             pr e.eb "%s"
               (fail_check e.ec
                  ~at:(Fmt.str "%s + %d" p f.offset)
-                 ~field:(path_push path f.name) f k))
+                 ~field:(path_push path f.name) ~record:(p, path) f k))
           f.checks)
       fields;
   pr e.eb "}";
@@ -1001,74 +1002,24 @@ let pp_encode ppf c =
 (* {2 The codec's error}
 
    [error_at buf length p path] walks the record at [p] as the codec does and
-   answers the first error it finds, as the codec names it: the record's
-   fixed bytes, then each field in order, its bytes and then its checks, then
-   the where clause. It answers where the record ends when it finds none.
-   [check_pass] makes the checks of the fields at constant offsets whose bytes
-   lie in the buffer first, as the codec does: of every field for the record
-   it decodes, of the bitfields only for a record it enters. *)
+   answers the first error it finds, as the codec names it: the record's fixed
+   bytes, then each field in order, its bytes and then its checks, the where
+   clause after the checks of the last field it reads
+   ({!Wire_ocaml.Plan.where_placed}). It answers where the record ends when it
+   finds none. A record whose fixed bytes do not fit is walked first for a
+   check that fails on a field that fits, as 3D checks a struct field by
+   field and the codec's fault walk does: the end of input it meets at the
+   first field that does not fit, or in a record it holds, gives way to the
+   record's own. *)
 
-let read_all known ids =
-  let fields =
-    List.filter (fun ((g : P.field), _) -> List.mem g.id ids) known
-  in
-  let stop =
-    List.fold_left
-      (fun a ((g : P.field), at) -> max a (at + width_bytes g.store))
-      0 fields
-  in
-  (stop, fields)
-
-let pp_check_pass b c =
-  let bind fields =
-    List.iter
-      (fun ((g : P.field), at) -> bind_rd b g ~at:(Fmt.str "p0 + %d" at))
-      fields
-  in
-  let pass_field known ~at (f : P.field) =
-    if f.checks <> [] then begin
-      let ids =
-        f.id :: List.concat_map (fun (k : P.check) -> refs k.cond) f.checks
-      in
-      let stop, bound = read_all known ids in
-      let bits = match f.store with Bits _ -> true | _ -> false in
-      pr b "if %sp0 + %d <= length {" (if bits then "" else "all && ") stop;
-      bind bound;
-      List.iter
-        (fun k ->
-          pr b "%s"
-            (fail_check c
-               ~at:(Fmt.str "p0 + %d" (at + f.offset))
-               ~field:(path_push "path" f.name) f k))
-        f.checks;
-      pr b "}"
-    end
-  in
-  let rec go known at = function
-    | P.Prefix (fields, n) :: rest ->
-        let known =
-          known @ List.map (fun (f : P.field) -> (f, at + f.offset)) fields
-        in
-        List.iter (pass_field known ~at) fields;
-        go known (at + n) rest
-    | P.Span (T.Ref (T.I, var)) :: rest when Option.is_some (sub_of c var) -> (
-        let s = Option.get (sub_of c var) in
-        let name = match s.path with Some [ l ] -> name_in c.r l | _ -> "" in
-        pr b "%s::check_pass(all, buf, length, p0 + %d, %s)?;"
-          (sub_ref c s.codec_id) at (path_push "path" name);
-        match s.fixed_size with Some k -> go known (at + k) rest | None -> ())
-    | P.Gate (cond, _, _, body) :: _ ->
-        let stop, bound = read_all known (refs cond) in
-        pr b "if p0 + %d <= length {" stop;
-        bind bound;
-        pr b "if %s {" (Walk.expr c.scope cond);
-        go known at body;
-        pr b "}";
-        pr b "}"
-    | P.Test _ :: rest -> go known at rest
-    | _ -> ()
-  in
-  go [] 0 (P.nodes c.r.plan)
+(* The record of fixed size an optional field holds, and its size: 3D reads
+   it as an array of that many bytes, checked to fit before its fields. *)
+let framed c = function
+  | [ P.Span (T.Ref (T.I, var)) ] -> (
+      match sub_of c var with
+      | Some ({ fixed_size = Some k; _ } as s) -> Some (s, k)
+      | _ -> None)
+  | _ -> None
 
 type err = { xc : ctx; xb : Buffer.t; xfresh : string -> string }
 
@@ -1107,14 +1058,15 @@ let pp_error_field ?short x ~p ~path (f : P.field) =
     ~field:
       (match short with
       | Some region -> region
-      | None -> if f.checks = [] then path else field)
+      | None -> if P.checked f then field else path)
     "%s > length - %d" at w;
   match f.store with
   | Bytes _ -> ()
   | _ ->
       bind_rd x.xb f ~at;
       List.iter
-        (fun k -> pr x.xb "%s" (fail_check x.xc ~at ~field f k))
+        (fun k ->
+          pr x.xb "%s" (fail_check x.xc ~at ~field ~record:("p0", path) f k))
         f.checks
 
 let rec pp_errors ?short x ~p ~path nodes =
@@ -1153,6 +1105,15 @@ and pp_error ?short x ~p ~path node =
   | P.Gate (cond, _, _, body) ->
       let g = x.xfresh "g" in
       pr x.xb "let %s: i64 = if %s {" g (text cond);
+      Option.iter
+        (fun ((s : P.sub), k) ->
+          let name =
+            match s.path with Some [ l ] -> name_in x.xc.r l | _ -> ""
+          in
+          eof x.xb ~at:p ~expected:(string_of_int k)
+            ~got:(Fmt.str "(length - %s)" p)
+            ~field:(path_push path name) "%s > length - %d" p k)
+        (framed x.xc body);
       let q = pp_errors x ~p ~path body in
       pr x.xb "%s } else { %s };" q p;
       g
@@ -1200,25 +1161,32 @@ and pp_error_region x ~p ~path size at_most body =
   Fmt.str "(%s + %s)" p n
 
 let pp_error_at ppf c =
-  let pass = Buffer.create 256 in
-  pp_check_pass pass c;
   let b = Buffer.create 1024 in
   let x = { xc = c; xb = b; xfresh = counter () } in
   let min = min_size c.r in
-  eof b ~at:"p0" ~expected:(string_of_int min) ~got:"(length - p0)"
-    ~field:"path" "p0 > length - %d" min;
-  let q = pp_errors x ~p:"p0" ~path:"path" (P.nodes c.r.plan) in
+  let q =
+    pp_errors x ~p:"p0" ~path:"path" (P.where_placed (P.nodes c.r.plan))
+  in
+  let frame = Buffer.create 128 in
+  eof frame ~at:"p0" ~expected:(string_of_int min) ~got:"(length - p0)"
+    ~field:"path" "true";
   Fmt.pf ppf
-    "pub(crate) fn check_pass(all: bool, buf: &[u8], length: i64, p0: i64, \
-     path: Path) -> Result<(), Error> {\n\
-     %s    Ok(())\n\
+    "fn error_walk(buf: &[u8], length: i64, p0: i64, path: Path) -> \
+     Result<i64, Error> {\n\
+     %s    Ok(%s)\n\
      }\n\n\
      pub(crate) fn error_at(buf: &[u8], length: i64, p0: i64, path: Path) -> \
      Result<i64, Error> {\n\
-    \    check_pass(%b, buf, length, p0, path)?;\n\
-     %s    Ok(%s)\n\
+    \    if p0 > length - %d {\n\
+    \        if let Err(e) = error_walk(buf, length, p0, path) {\n\
+    \            if !matches!(e.kind, Kind::UnexpectedEof { .. }) {\n\
+    \                return Err(e);\n\
+    \            }\n\
+    \        }\n\
+     %s    }\n\
+    \    error_walk(buf, length, p0, path)\n\
      }\n\n"
-    (Buffer.contents pass) (c.r.module_name = None) (Buffer.contents b) q
+    (Buffer.contents b) q min (Buffer.contents frame)
 
 (* [end_at buf p] is where the record at [p] ends, placed from its bytes. *)
 let pp_end_at ppf c =
@@ -1790,7 +1758,7 @@ let record_values ~fold root (r : P.record) =
        "of_view";
        "encode_at";
        "size";
-       "check_pass";
+       "error_walk";
        "error_at";
        "end_at";
        "get";

@@ -147,9 +147,14 @@ the fold of a `Wire_ocaml` module gives the same paths; a path that spells anoth
 name is refused when the codec is projected. A sub-codec reached at two
 paths is declared once per path (`Leaf_a`, `Leaf_b`), since each copy calls
 the setters with its own indices. An optional integer or float of an
-embedded codec has a member after its flag, also under `map` or `enum`. An
-embedded byte span has no member, and a sub-codec inside an array, a repeat
-or a casetype body is validated but not flattened.
+embedded codec has a member after its flag, also under `map` or `enum`. A
+sub-codec the visitor flattens has no member of its own; every other field of
+an embedded codec has one, as a field of the entrypoint does, and a byte span,
+a DER or CBOR region, an array, a repeat or a casetype holds its position
+(`inner_key`). A position is 3D's `field_pos_32`, where the field starts in
+the buffer the validator is given, so a caller reads the field at `buf + pos`
+whatever position it starts the validator at. A sub-codec inside an array, a repeat or a
+casetype body is validated but not flattened.
 
 The validator writes a member only for what it parses. A presence flag is
 written on every successful validation, 1 or 0; the fields under an absent
@@ -159,6 +164,78 @@ each validation, so those fields read 0, where the fold of a `Wire_ocaml`
 module hands them as `None`. A
 caller that reuses a visitor without zeroing it reads them only when their
 flag is 1.
+
+## Custom visitors
+
+The default visitor stores every field. When profiling shows those stores, a
+visitor of your own keeps only the fields the application reads. The
+validator calls one setter per type family its fields use
+(`SpacePacketSetU16BE` for the space packet header of the README, whose
+fields all sit in big-endian 16-bit words; a byte field adds
+`SpacePacketSetU8`), with the index of the field, the
+`SPACEPACKET_IDX_<FIELD>` macros of `SpacePacket_Fields.h`. A custom visitor
+defines every setter the validator calls, so trimming one deletes `case`s,
+not functions.
+
+Name each setter by its 3D name. EverParse releases spell some setters
+differently in C: v2026.10.27 writes `SpacePacketSetU16be`, v2026.11.13
+`SpacePacketSetU16BE`. `<Name>_Fields.h` `#define`s each 3D name the C
+spells otherwise to the C name, so a visitor written with the 3D names builds
+against the C of either release.
+
+The plain custom visitor is a trimmed copy of `SpacePacket_Fields.c`,
+compiled and linked in its place:
+
+```c
+/* my_visitor.c: SpacePacket_Fields.c trimmed to the APID */
+#include <stdint.h>
+#include "SpacePacket_Fields.h"
+#include "SpacePacket_ExternalTypedefs.h"
+#include "SpacePacket_ExternalAPI.h"
+
+void SpacePacketSetU16BE(WIRECTX *ctx, uint32_t idx, uint16_t v) {
+  SpacePacketFields *f = (SpacePacketFields *)ctx;
+  switch (idx) {
+  case SPACEPACKET_IDX_APID: f->APID = v; break;
+  default: break;
+  }
+}
+```
+
+The caller is unchanged: it passes a `SpacePacketFields`, whose other members
+now keep their initial value. A setter missing from the copy leaves the
+validator's call to it undefined, and the link fails.
+
+Compiled in the validator's own translation unit, the setters are inlined
+into the validator, and the visitor can bring a `WIRECTX` of its own:
+`SpacePacket_ExternalTypedefs.h` defines `WIRECTX` as `SpacePacketFields`
+only when `WIRECTX_DEFINED` is not set.
+
+```c
+/* apid.c: the validator, with a visitor that keeps the APID */
+#include <stdint.h>
+#include "SpacePacket_Fields.h"
+
+#define WIRECTX_DEFINED
+typedef struct { uint16_t apid; } WIRECTX;
+
+static void SpacePacketSetU16BE(WIRECTX *ctx, uint32_t idx, uint16_t v) {
+  if (idx == SPACEPACKET_IDX_APID) ctx->apid = v;
+}
+
+#include "SpacePacket.c"
+```
+
+`apid.c` takes the place of both `SpacePacket.c` and `SpacePacket_Fields.c`,
+and a caller declares the same `WIRECTX` before it includes `SpacePacket.h`.
+A setter that the validator does not call, misnamed or of the wrong family,
+is then an unused `static` function, and the validator calls an external
+setter instead: the link fails, or, where the default visitor is linked as
+well, that visitor writes a whole `SpacePacketFields` into the smaller
+`WIRECTX`. Compile such a file with `-Werror=unused-function`, as
+`bench/rust/everparse/dune` does for `stack_inline.c`, and declare the
+setters `static` rather than `static inline`: GCC does not report an unused
+inline function.
 
 ## Generated C
 

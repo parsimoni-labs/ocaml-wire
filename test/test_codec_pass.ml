@@ -764,7 +764,7 @@ let staged_scalars ~d_typ ~f_typ =
       j)
   in
   let codec =
-    Codec.v "Staged"
+    Codec.v "Scalars"
       (fun a b c d e f g h i j -> (a, b, c, d, e, f, g, h, i, j))
       [ a; b; c; d; e; f; g; h; i; j ]
   in

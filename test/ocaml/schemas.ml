@@ -78,6 +78,60 @@ let checked =
         checked_proto;
       ]
 
+type where_bits = int * int * UInt16.t
+
+let where_bits =
+  let a = Field.v "A" (bits ~width:4 U8) in
+  Codec.v "WhereBits"
+    ~where:Expr.(Field.ref a <= int 3)
+    (fun a b c -> (a, b, c))
+    Codec.
+      [
+        (a $ fun (x, _, _) -> x);
+        ( Field.v "B" (bits ~width:4 U8) ~self_constraint:(fun self ->
+              Expr.(self <= int 3))
+        $ fun (_, x, _) -> x );
+        (Field.v "C" uint16be $ fun (_, _, x) -> x);
+      ]
+
+type cut_sub = UInt16.t * UInt16.t * UInt16.t
+
+let cut_sub =
+  Codec.v "CutSub"
+    (fun a b c -> (a, b, c))
+    Codec.
+      [
+        (Field.v "A" uint16be $ fun (x, _, _) -> x);
+        ( Field.v "B" uint16be ~self_constraint:(fun self ->
+              Expr.(self >= int 8))
+        $ fun (_, x, _) -> x );
+        (Field.v "C" uint16be $ fun (_, _, x) -> x);
+      ]
+
+type 'a cut = UInt8.t * string * 'a
+
+let cut name sub =
+  let n = Field.v "N" uint8 in
+  Codec.v name
+    (fun n s x -> (n, s, x))
+    Codec.
+      [
+        (n $ fun (x, _, _) -> x);
+        (Field.v "S" (byte_array ~size:(Field.ref n)) $ fun (_, x, _) -> x);
+        (sub n $ fun (_, _, x) -> x);
+      ]
+
+let cut_plain = cut "CutPlain" (fun _ -> Field.v "X" (codec cut_sub))
+
+let cut_gated =
+  cut "CutGated" (fun n ->
+      Field.optional "X" ~present:Expr.(Field.ref n = int 0) (codec cut_sub))
+
+let cut_region =
+  cut "CutRegion" (fun n ->
+      Field.v "X"
+        (nested_at_most ~size:Expr.(Field.ref n + int 4) (codec cut_sub)))
+
 let mixed_make a b c d e f g h = (a, b, c, d, e, f, g, h)
 let mixed_b = Codec.(Field.v "B" int16 $ fun (_, x, _, _, _, _, _, _) -> x)
 let mixed_e = Codec.(Field.v "E" uint32 $ fun (_, _, _, _, x, _, _, _) -> x)

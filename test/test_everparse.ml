@@ -736,8 +736,8 @@ let test_3d_static_optional_transparent () =
          (Everparse.project ~mode:`Ffi (opt (byte_array ~size:(int 4)))))
   in
   Alcotest.(check bool)
-    "byte-span optional uses an offset setter" true
-    (contains ~sub:"(UINT32) 0, (UINT32) 0" out_ba);
+    "byte-span optional uses a position setter" true
+    (contains ~sub:"OptSetBytes(ctx, (UINT32) 0, pos)" out_ba);
   let baw =
     byte_array_where ~size:(int 4) ~per_byte:(fun b -> Expr.(b < int 10))
   in
@@ -888,6 +888,7 @@ let test_ffi_nested_visitor_paths () =
       "ip_udp_present";
       "ip_udp_port";
       "ip_udp_len";
+      "ip_pad";
       "ip_pad_present";
     ]
     (visitor_names s);
@@ -917,7 +918,7 @@ let test_ffi_nested_visitor_paths () =
       "NestTopSetU16BE(ctx, (UINT32) 12, port)";
       "NestTopSetU8(ctx, (UINT32) 9, off)";
       "NestTopSetU8(ctx, (UINT32) 3, ((";
-      "NestTopSetU8(ctx, (UINT32) 14, ((";
+      "NestTopSetU8(ctx, (UINT32) 15, ((";
       "default: NestIp(ctx) v1;";
     ];
   Alcotest.(check bool)
@@ -991,6 +992,67 @@ let test_ffi_nested_optional_scalar () =
       "UINT16BE v {:on-success OptTopSetU16BE(ctx, (UINT32) 4, v);";
       "Some_i_o(ctx) o[:byte-size";
     ]
+
+(* A byte span of an embedded codec has a member, as one of the entrypoint has,
+   and its setter is passed the span's position. *)
+let test_ffi_nested_byte_span () =
+  let f_len = Field.v "len" uint16be in
+  let inner =
+    Codec.v "SpanIn"
+      (fun hi lo len key -> (hi, lo, len, key))
+      Codec.
+        [
+          (Field.v "hi" (bits ~width:4 U8) $ fun (h, _, _, _) -> h);
+          (Field.v "lo" (bits ~width:4 U8) $ fun (_, l, _, _) -> l);
+          (f_len $ fun (_, _, l, _) -> l);
+          ( Field.v "key" (byte_array ~size:(Field.ref f_len))
+          $ fun (_, _, _, k) -> k );
+        ]
+  in
+  let c =
+    Codec.v "SpanTop"
+      (fun t i -> (t, i))
+      Codec.[ Field.v "t" uint8 $ fst; Field.v "i" (codec inner) $ snd ]
+  in
+  let s = Everparse.project ~mode:`Ffi c in
+  Alcotest.(check (list string))
+    "members"
+    [ "t"; "i"; "i_hi"; "i_lo"; "i_len"; "i_key" ]
+    (visitor_names s);
+  let out = flatten (to_3d (Wire.Private.Everparse.module_ s)) in
+  let sub =
+    "UINT8 key[:byte-size len] {:on-success var pos = field_pos_32; \
+     SpanTopSetBytes(ctx, (UINT32) 5, pos); return true; };"
+  in
+  Alcotest.(check bool) sub true (contains ~sub out)
+
+(* A byte span after a field of variable size has no static offset: its setter
+   is passed the position 3D reads it at, through a variable no field of the
+   struct names. *)
+let test_ffi_byte_span_position () =
+  let f_n = Field.v "n" uint8 in
+  let c =
+    Codec.v "SpanPos"
+      (fun n pos d -> (n, pos, d))
+      Codec.
+        [
+          (f_n $ fun (n, _, _) -> n);
+          (Field.v "pos" (byte_array ~size:(Field.ref f_n)) $ fun (_, p, _) -> p);
+          (Field.v "d" (byte_array ~size:(int 2)) $ fun (_, _, d) -> d);
+        ]
+  in
+  let out =
+    flatten
+      (to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi c)))
+  in
+  let sub =
+    "UINT8 d[:byte-size 2] {:on-success var pos_ = field_pos_32; \
+     SpanPosSetBytes(ctx, (UINT32) 2, pos_); return true; };"
+  in
+  Alcotest.(check bool) sub true (contains ~sub out);
+  Alcotest.(check bool)
+    "no byte span is handed a constant offset" false
+    (contains ~sub:"SetBytes(ctx, (UINT32) 2, (UINT32)" out)
 
 let test_ffi_nested_name_clash () =
   let inner =
@@ -1495,6 +1557,10 @@ let suite =
         test_ffi_member_widths;
       Alcotest.test_case "ffi: an optional scalar of an embedded codec" `Quick
         test_ffi_nested_optional_scalar;
+      Alcotest.test_case "ffi: a byte span of an embedded codec" `Quick
+        test_ffi_nested_byte_span;
+      Alcotest.test_case "ffi: a byte span after a variable-size field" `Quick
+        test_ffi_byte_span_position;
       Alcotest.test_case "ffi: nested name clash" `Quick
         test_ffi_nested_name_clash;
       Alcotest.test_case "ffi: nested shared codec" `Quick

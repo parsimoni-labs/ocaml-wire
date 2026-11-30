@@ -910,32 +910,6 @@ let seed_param_slots arr n_total = function
       let n = Array.length slots in
       Array.blit slots 0 arr.ints (n_total - n) n
 
-(* A codec with no parameters gets the constant context: with an empty slot
-   table the two lookups below can only answer 0 and drop the write, which is
-   what an unbound context already does, and an unbound context is an immediate
-   rather than two closures, a record and a block. The saving is per
-   [Codec.validate_exn] call, and a validate is what a server runs per packet. *)
-let validation_runtime param_slots arr =
-  if Hashtbl.length param_slots = 0 then no_runtime
-  else
-    Types.eval_ctx
-      ~set_param:(fun name value ->
-        match Hashtbl.find_opt param_slots name with
-        | Some idx -> arr.ints.(idx) <- value
-        | None -> ())
-      ~param64:(fun name ->
-        match Hashtbl.find_opt param_slots name with
-        | Some idx -> arr.int64s.(idx)
-        | None -> 0L)
-      ~set_param64:(fun name value ->
-        match Hashtbl.find_opt param_slots name with
-        | Some idx -> arr.int64s.(idx) <- value
-        | None -> ())
-      (fun name ->
-        match Hashtbl.find_opt param_slots name with
-        | Some idx -> arr.ints.(idx)
-        | None -> 0)
-
 (* A failed [Check], off the hot path. *)
 let check_failed ~name ~slot ~voff arr base =
   try raise_field_constraint ~field_idx:slot ~at:(at_of base voff) arr
@@ -1009,17 +983,24 @@ let scratch_clear ~int64s steps n_total =
   else if int64s then fun arr -> clear_slots arr n_total
   else fun arr -> clear_ints arr n_total
 
-(* The check pass: the steps, then the [where] clause. *)
-let run_pass steps where arr runtime input_end buf off =
-  run_steps steps arr runtime input_end buf off;
+(* The check pass: the steps, then the [where] clause. 3D checks the clause
+   with the last field it reads, so a step that fails after that field does
+   not name the error: [faults], which runs the checks in that order, does. *)
+let run_pass ~faults steps where arr runtime input_end buf off =
   match where with
-  | Some f when not (eval_arr_at ~at:off f arr) ->
-      raise_constraint ~at:off ~which:Where ()
-  | _ -> ()
+  | None -> run_steps steps arr runtime input_end buf off
+  | Some f -> (
+      match run_steps steps arr runtime input_end buf off with
+      | () ->
+          if not (eval_arr_at ~at:off f arr) then
+            raise_constraint ~at:off ~which:Where ()
+      | exception exn when Types.is_parse_error exn ->
+          faults runtime input_end buf off;
+          raise exn)
 
-let build_validators ?used validators_rev checkers_rev compiled_where
+let build_validators ?used ~faults validators_rev checkers_rev compiled_where
     struct_fields param_slots n_total =
-  let all_steps = List.map snd validators_rev in
+  let all_steps = List.rev_map snd validators_rev in
   let steps = Array.of_list (used_steps used all_steps) in
   let int64s =
     List.exists
@@ -1035,9 +1016,9 @@ let build_validators ?used validators_rev checkers_rev compiled_where
     Option.is_some compiled_where || Array.exists uses_arr steps
   in
   let validate_arr arr runtime input_end buf off =
-    run_pass steps compiled_where arr runtime input_end buf off
+    run_pass ~faults steps compiled_where arr runtime input_end buf off
   in
-  let checker_fns = Array.of_list (List.map snd checkers_rev) in
+  let checker_fns = Array.of_list (List.rev_map snd checkers_rev) in
   let n_checkers = Array.length checker_fns in
   let populate arr runtime input_end buf off =
     for i = 0 to n_checkers - 1 do
@@ -1169,7 +1150,7 @@ let run_plain_pass ?(runtime = no_runtime) pass input_end buf off =
   | Intervals { flat; tables; intervals; words = None } ->
       if scan_intervals flat tables buf off (Array.length flat) 0 >= 0 then
         first_failed intervals input_end buf off
-  | Steps { steps; where; scratch; clear } ->
+  | Steps { steps; where; faults; scratch; clear } ->
       let arr =
         match scratch with
         | None -> no_slots
@@ -1178,7 +1159,7 @@ let run_plain_pass ?(runtime = no_runtime) pass input_end buf off =
             clear arr;
             arr
       in
-      run_pass steps where arr runtime input_end buf off
+      run_pass ~faults steps where arr runtime input_end buf off
 
 let step_uses_arr = function
   | Range { store; _ } -> store
@@ -1195,7 +1176,8 @@ let plain_steps ?(laid = false) ~where steps =
   in
   (steps, Option.is_some where || Array.exists step_uses_arr steps)
 
-let plain_pass ~size ~has_checks ~needs_arr ~scratch ~clear steps where =
+let plain_pass ~size ~has_checks ~needs_arr ~scratch ~clear ~faults steps where
+    =
   let interval = function
     | Range { scalar; set; fail; name; voff; store = false; _ } ->
         Some (Interval { scalar; set; fail; name; voff })
@@ -1226,6 +1208,7 @@ let plain_pass ~size ~has_checks ~needs_arr ~scratch ~clear steps where =
       {
         steps;
         where;
+        faults;
         scratch = (if needs_arr then Some scratch else None);
         clear;
       }
@@ -1927,7 +1910,6 @@ let seal : type r.
     layout_and_size ~n_params ~min_size r.prefix r.layout_rev r.next_off
   in
   let writers = Array.of_list (List.rev r.writers_rev) in
-  let validators = List.rev r.validators_rev in
   let param_base = r.n_array_slots in
   fill_param_slots r.param_slots param_base param_handles;
   let n_total = param_base + n_params in
@@ -1935,7 +1917,7 @@ let seal : type r.
     record_checks ~struct_fields ~param_handles ~n_total ~param_base record
   in
   let validate_arr, populate, validate_checks, clear, (steps, needs_arr) =
-    build_validators ~used:r.used_slots validators (List.rev r.checkers_rev)
+    build_validators ~used:r.used_slots ~faults r.validators_rev r.checkers_rev
       compiled_where struct_fields r.param_slots n_total
   in
   let scratch = domain_local_slots n_total in
@@ -1949,8 +1931,8 @@ let seal : type r.
   let check, layout =
     plain_passes ~wire_size_info ~n_params ~min_size items ~where:compiled_where
       ~steps ~needs_arr (fun steps needs_arr ->
-        plain_pass ~size:min_size ~has_checks ~needs_arr ~scratch ~clear steps
-          compiled_where)
+        plain_pass ~size:min_size ~has_checks ~needs_arr ~scratch ~clear ~faults
+          steps compiled_where)
   in
   let decode, read, plain_decode, walk =
     build_decoders ~faults ~layout ~n_params record wire_size_info min_size

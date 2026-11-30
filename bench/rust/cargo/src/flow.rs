@@ -8,7 +8,7 @@
 //! checksum of the table, read after the timed passes, which must agree with
 //! the OCaml and C rows.
 //!
-//! Usage: `wire-bench-rust flow FILE RUNS [ROW | --list]`, FILE a pcap file of
+//! Usage: `wire-bench-flow FILE RUNS [ROW | --list]`, FILE a pcap file of
 //! Ethernet frames, held whole in one buffer with an offset and length index.
 
 use std::fmt;
@@ -596,8 +596,9 @@ fn pnet<S: Sink>(t: &mut S, buf: &[u8], frames: Frames) {
 
 type Row<S> = fn(&mut S, &[u8], Frames);
 
-// The rows of the classifier over the sink `S`: `Table` in this binary,
-// `Sum` in `wire-bench-flow-parse`, which times the parse alone. A binary
+// The rows of the classifier over the sink `S`: `Table` in
+// `wire-bench-flow`, `Sum` in `wire-bench-flow-parse`, which times the parse
+// alone. A binary
 // builds the rows for one sink only, so that no crate function a row calls
 // has more callers than in a binary of the classifier alone, and the
 // compiler inlines it as it would there.
@@ -640,7 +641,7 @@ fn keys(c: &Capture) -> Vec<u64> {
     k.0
 }
 
-/// `wire-bench-rust flow FILE RUNS [ROW | --list]`: the classifier, and the
+/// `wire-bench-flow FILE RUNS [ROW | --list]`: the classifier, and the
 /// table alone on corpus `<capture> table`.
 pub fn main(args: &[String]) {
     let c = capture(args);
@@ -657,7 +658,7 @@ pub fn main(args: &[String]) {
     let pass = |(t, m): &mut (&mut Table, &mut Mix)| {
         t.reset();
         **m = Mix::default();
-        smoltcp_ipv4_flows(*t, *m, black_box(&c.buf), &c.frames);
+        smoltcp_ipv4_flows(*t, m, black_box(&c.buf), &c.frames);
     };
     let corpus = format!("{} swap", c.name);
     let summary = |(t, m): &(&mut Table, &mut Mix)| format!("{}; {}", t.summary(), m);

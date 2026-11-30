@@ -361,7 +361,7 @@ let rec iter_param_refs_stmt ~assign f = function
       assign (Param.Pack p);
       iter_param_refs f e
   | Types.Field_assign (_, _, e) -> iter_param_refs f e
-  | Types.Extern_call (_, _) -> ()
+  | Types.Extern_call (_, _) | Types.Field_pos_32 _ -> ()
   | Types.Return e -> iter_param_refs f e
   | Types.Abort -> ()
   | Types.If (c, t, e) ->

@@ -17,6 +17,11 @@ type validator_acc = {
     (int * (slots -> runtime -> Input_end.t -> bytes -> int -> unit)) list;
   checkers_rev :
     (int * (slots -> runtime -> Input_end.t -> bytes -> int -> unit)) list;
+  faults_rev :
+    (string list * (slots -> runtime -> Input_end.t -> bytes -> int -> unit))
+    list;
+      (* Each field's checks with the names it brings in scope, in field
+         order, for {!Codec_fault.record}. *)
   field_readers : field_reader list;
   typed_readers : typed_reader list;
   field_access_rev : (string * field_access) list;
@@ -34,6 +39,7 @@ let empty_validator_acc () =
   {
     validators_rev = [];
     checkers_rev = [];
+    faults_rev = [];
     field_readers = [];
     typed_readers = [];
     field_access_rev = [];
@@ -144,6 +150,7 @@ let rec apply_struct_field acc inner_struct =
   {
     validators_rev = (static_off, validator) :: acc.validators_rev;
     checkers_rev = (static_off, validator) :: acc.checkers_rev;
+    faults_rev = ([], validator) :: acc.faults_rev;
     field_readers = acc.field_readers;
     typed_readers = acc.typed_readers;
     field_access_rev = acc.field_access_rev;
@@ -188,6 +195,9 @@ and apply_field_to_validator_acc acc (Types.Field f) =
       {
         validators_rev = (cf.validator_off, full) :: acc.validators_rev;
         checkers_rev = (cf.validator_off, check_only) :: acc.checkers_rev;
+        faults_rev =
+          (name :: List.filter_map fst cf.nested_readers, full)
+          :: acc.faults_rev;
         field_readers = new_field_readers;
         typed_readers =
           extend_typed name f.field_typ cf.raw_reader acc.typed_readers;
@@ -224,11 +234,18 @@ and v (s : Types.struct_) : t =
     compile_where_clause ~slot_typs:acc.slot_typs acc.param_slots
       acc.field_readers s.where
   in
+  (* The check pass consults the fault walk only for a [where] clause. *)
+  let faults =
+    Codec_fault.record
+      ~has_checks:(Option.is_some compiled_where)
+      ~n_total ~param_base ~param_handles
+      ~runtime_of:(validation_runtime acc.param_slots)
+      ~where:s.where ~compiled_where acc.faults_rev
+  in
   let validate_arr, _populate, _validate, _clear, _ =
-    build_validators
-      (List.rev_map (fun (off, f) -> (off, Full f)) acc.validators_rev)
-      (List.rev acc.checkers_rev)
-      compiled_where s.fields acc.param_slots n_total
+    build_validators ~faults
+      (List.map (fun (off, f) -> (off, Full f)) acc.validators_rev)
+      acc.checkers_rev compiled_where s.fields acc.param_slots n_total
   in
   (* Full validation: fire field actions and check the where clause.
      [build_validators]'s third return [validate] is checkers-only (no

@@ -847,7 +847,8 @@ let rec stmts env = function
       let x', r = value env x in
       Var (n, x')
       :: stmts { env with leaves = (n, Unsigned r) :: env.leaves } rest
-  | ((Extern_call _ | Abort) as s) :: rest -> s :: stmts env rest
+  | ((Extern_call _ | Field_pos_32 _ | Abort) as s) :: rest ->
+      s :: stmts env rest
 
 let action env = function
   | Success l -> Success (stmts env l)

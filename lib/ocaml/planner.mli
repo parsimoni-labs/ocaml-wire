@@ -46,9 +46,9 @@ val mask : int -> string
     most 32. *)
 
 (** What a failed check raises, as the codec does: a violated constraint, a
-    value no case of a closed enum has, or an index past the cases of a lookup.
-*)
-type kind = Constraint | Enum of int list | Tag
+    value no case of a closed enum has, an index past the cases of a lookup, or
+    the record's where clause, made a check of a field by {!where_placed}. *)
+type kind = Constraint | Enum of int list | Tag | Where
 
 type check = { cond : bool T.expr; kind : kind }
 (** A condition a field must meet, and what its failure raises. *)
@@ -203,6 +203,15 @@ val slots : node list -> output list
 (** [slots nodes] is the outputs of [nodes] under more than {!slot_depth}
     optional fields nested inside each other, the presence of the innermost
     included. *)
+
+val where_placed : node list -> node list
+(** [where_placed nodes] is [nodes] in the order 3D checks them: each where
+    clause becomes a {!Where} check of the last field it reads, after that
+    field's own checks, and one that reads no field comes first. *)
+
+val checked : field -> bool
+(** [checked f] is [true] when [f] has a check of its own, a {!Where} check
+    aside. *)
 
 val references : node list -> string list
 (** [references nodes] is the variables the checks, sizes and conditions of

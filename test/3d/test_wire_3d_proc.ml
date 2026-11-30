@@ -261,6 +261,38 @@ let test_pools_agree () =
   check "in process" Wire_3d.Private.pool_in_process;
   check "forked" Wire_3d.Private.pool
 
+(* Each job of a pool runs in a directory of its own, whatever the jobs
+   before it left there, and the pool removes that directory with everything
+   under it, so the temporary directory is empty afterwards. *)
+let test_pool_removes_job_trees () =
+  let old = Filename.get_temp_dir_name () in
+  let tmp = Filename.temp_dir "wire_3d_pool" "" in
+  Fun.protect
+    ~finally:(fun () ->
+      Filename.set_temp_dir_name old;
+      Wire_3d.Private.rm_rf tmp)
+    (fun () ->
+      Filename.set_temp_dir_name tmp;
+      let job dir =
+        let sub = Filename.concat dir "sub" in
+        Sys.mkdir sub 0o700;
+        Out_channel.with_open_bin (Filename.concat sub "file") ignore;
+        print_string dir
+      in
+      let check name pool =
+        match pool (List.init 8 (fun i -> (string_of_int i, job))) with
+        | Error e -> Alcotest.failf "%s: %s" name e
+        | Ok dirs ->
+            Alcotest.(check int)
+              (name ^ ": distinct directories")
+              8
+              (List.length (List.sort_uniq String.compare dirs));
+            Alcotest.(check (array string))
+              (name ^ ": nothing left") [||] (Sys.readdir tmp)
+      in
+      check "forked" Wire_3d.Private.pool;
+      check "in process" Wire_3d.Private.pool_in_process)
+
 (* [WIRE_3D_JOBS] sets how many jobs run at once, and a value that is not a
    positive integer is refused rather than replaced. *)
 let test_max_jobs () =
@@ -349,6 +381,8 @@ let suite =
       Alcotest.test_case "locate the 3D compiler by its one name" `Quick
         test_locate_3d_exe_names;
       Alcotest.test_case "pools give the same results" `Quick test_pools_agree;
+      Alcotest.test_case "pools remove each job's tree" `Quick
+        test_pool_removes_job_trees;
       Alcotest.test_case "WIRE_3D_JOBS" `Quick test_max_jobs;
       Alcotest.test_case "a larger Custard budget from v2026.10" `Quick
         test_has_custard;

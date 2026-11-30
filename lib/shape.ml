@@ -306,6 +306,69 @@ let reject_outside_nested name fields =
             name field)
     fields
 
+(* The combinator of a span whose size is not a literal, or [None]. A field
+   compiles its own size against the record, but a [nested] element is read,
+   written and measured inside its region with no record around it, so only a
+   literal size answers there. 3D projects the shape; OCaml has no reader or
+   writer for it. *)
+let rec unsized_element : type a. a Types.typ -> string option = function
+  | Types.Byte_array { size = Types.Int _ }
+  | Types.Byte_slice { size = Types.Int _ }
+  | Types.Byte_array_where { size = Types.Int _; _ }
+  | Types.Zeroterm_at_most { size = Types.Int _ }
+  | Types.Uint_var { size = Types.Int _; _ }
+  | Types.Single_elem { size = Types.Int _; _ }
+  | Types.Array { len = Types.Int _; _ } ->
+      None
+  | Types.Byte_array _ -> Some "byte_array"
+  | Types.Byte_slice _ -> Some "byte_slice"
+  | Types.Byte_array_where _ -> Some "byte_array_where"
+  | Types.Zeroterm_at_most _ -> Some "zeroterm_at_most"
+  | Types.Uint_var _ -> Some "uint_var"
+  | Types.Single_elem _ -> Some "nested"
+  | Types.Array _ -> Some "array"
+  | Types.Map { inner; _ } -> unsized_element inner
+  | Types.Where { inner; _ } -> unsized_element inner
+  | Types.Enum { base; _ } -> unsized_element base
+  | _ -> None
+
+(* The two shapes whose size OCaml reads only as a literal: the count of an
+   [array], and the size of a [nested] element. *)
+let rec unsized_part : type a. a Types.typ -> string option = function
+  | Types.Array { len = Types.Int _; elem; _ } -> unsized_part elem
+  | Types.Array _ ->
+      Some
+        "is an array whose length is not a literal; an array reads a literal \
+         count of fixed-width elements, so bound a counted list with \
+         Field.repeat ~size:(count * element width)"
+  | Types.Single_elem { elem; _ } -> (
+      match unsized_element elem with
+      | Some combinator ->
+          Fmt.kstr Option.some
+            "holds a nested %s whose size is not a literal; a nested element \
+             is read and written without the record its size reads, so give \
+             the element a literal size, or drop the nested and size the %s \
+             itself"
+            combinator combinator
+      | None -> unsized_part elem)
+  | Types.Map { inner; _ } -> unsized_part inner
+  | Types.Where { inner; _ } -> unsized_part inner
+  | Types.Enum { base; _ } -> unsized_part base
+  | Types.Optional { inner; _ } -> unsized_part inner
+  | Types.Optional_or { inner; _ } -> unsized_part inner
+  | _ -> None
+
+let reject_unread_sizes name fields =
+  List.iter
+    (fun (Types.Field f) ->
+      match unsized_part f.field_typ with
+      | None -> ()
+      | Some why ->
+          Fmt.invalid_arg "Codec.v %s: field %s %s." name
+            (Option.value ~default:"<anon>" f.field_name)
+            why)
+    fields
+
 let reject_invalid_codec_shape ?where name fields =
   reject_der_fields name fields;
   reject_outside_nested name fields;

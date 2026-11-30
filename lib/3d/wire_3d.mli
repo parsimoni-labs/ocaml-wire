@@ -4,9 +4,25 @@
     from {!Wire.Everparse}, writes their [.3d] files, invokes EverParse, and
     generates C parser artifacts around the result.
 
-    The output directory contains a self-contained C library: [EverParse.h],
-    [<Name>.h], [<Name>.c], a [<Name>.provenance] stamp, and a [test.c] that
-    exercises the validators.
+    In [`Ffi] mode the output directory holds, for each codec [<Name>], a C
+    library that links no other:
+    - the validator EverParse writes, [<Name>.h] and [<Name>.c], with the
+      [EverParse.h] and [EverParseEndianness.h] it includes;
+    - the default visitor, [<Name>_Fields.h] (the [<Name>Fields] struct and the
+      field indices) and [<Name>_Fields.c] (the setters), with
+      [<Name>_ExternalTypedefs.h], which types [WIRECTX], and
+      [<Name>_ExternalAPI.h], which declares the setters (itself or through a
+      header it includes);
+    - EverParse's wrapper, [<Name>Wrapper.h] and [<Name>Wrapper.c], which
+      accepts a buffer only when the record spans all of it and reports an error
+      through a [<Name>EverParseError] the caller defines;
+    - the schema [<Name>.3d] and a [<Name>.provenance] stamp of its hash and of
+      the EverParse version that wrote the C;
+    - a [test.c] that runs each fixed-size validator on zeroed, truncated and
+      random input.
+
+    EverParse also leaves its F* and JSON intermediates there; none of the files
+    above needs them.
 
     {b Typical usage} ([gen.ml]):
     {[
@@ -99,8 +115,9 @@ val parse_3d : ?batch:bool -> outdir:string -> string -> (unit, string) result
 
 val locate_3d_exe : unit -> string option
 (** [locate_3d_exe ()] is the path of EverParse's 3D compiler,
-    [everparse-3d.exe], in PATH or [~/.local/everparse/bin/]: the one the
-    library runs, or [None] when EverParse is not installed. *)
+    [everparse-3d.exe], that the library runs: the first one in the directories
+    of [PATH], else the one in [.local/everparse/bin] under [HOME], then under
+    [USERPROFILE]. [None] when it is in none of them. *)
 
 (**/**)
 
@@ -210,8 +227,8 @@ module Private : sig
       EverParse through it. *)
 
   val rm_rf : string -> unit
-  (** [rm_rf dir] removes [dir] and its files (a flat output directory),
-      ignoring errors. *)
+  (** [rm_rf dir] removes [dir] and everything under it, not following symbolic
+      links, ignoring errors. *)
 
   val batch_check : Wire.Everparse.t list -> (unit, string) result
   (** [batch_check schemas] verifies every schema through EverParse (one [.3d]

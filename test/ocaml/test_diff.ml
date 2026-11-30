@@ -95,6 +95,44 @@ let test_shared_words () =
         (Bytes.concat Bytes.empty [ cut ip; cut other; cut ip ]))
     [ 13; 14; 19; 20; 21; 33; 34; 35 ]
 
+(* A frame the differential fuzzer found: an IPv4 header of 28 bytes whose
+   total length leaves its UDP header 6 bytes, with a length field of 0. *)
+let fuzzed_udp =
+  "\000\000bv\000\002\000i\000\000\000\000\b\000G=\000\"\000\000\000\000\218\017\000\000r\173\190\239\135ZCZ0\194\222\000\145=\000\000\000\000\131\208\000\000J\000:\000\000\000\000\000\000\000_\000\000\163\000\167\000\246\"\026\001\187\000\166\000\000\238\000\000\133\000\003'\000\000r\000\000\000\000\142\000\127\000\000\000\150\193\000\000^\000\000\007$\000GC\000\000\000\000%\000\000\000\159\000\000\000\173\000\000\000\000\000\000\000\000\143"
+
+(* A UDP header cut short by the IPv4 total length, whose length field lies
+   inside the cut and breaks its constraint, gets the error EverParse's
+   validator gives, the constraint, from the codec and from every module, at
+   header lengths 5 and 7 and on [fuzzed_udp]. *)
+let test_cut_udp () =
+  let case =
+    List.find
+      (fun (Diff_codecs.Scan c) -> c.label = "scan_packet")
+      Diff_codecs.scan_cases
+  in
+  let reference = Diff_ocaml.of_scan_case case
+  and backends = (List.assoc "scan_packet" Ocaml_index.scanners) () in
+  let cut ihl =
+    let udp = 14 + (ihl * 4) in
+    stack_frame (fun b ->
+        Bytes.set_uint8 b 14 (0x40 lor ihl);
+        Bytes.set_uint16_be b 16 ((ihl * 4) + 6);
+        Bytes.set_uint8 b 23 17;
+        Bytes.set_uint16_be b (udp + 4) 0)
+  in
+  List.iter
+    (fun (b, at) ->
+      Alcotest.(check string)
+        (Fmt.str "codec error at %d" at)
+        (Fmt.str "ipv4.udp.length@%d: field constraint violated (value 0)" at)
+        (match Codec.decode Packet_stack.codec b ~off:0 with
+        | Ok _ -> "ok"
+        | Error e -> Fmt.str "%a" Error.pp e);
+      Diff_ocaml.check_scan
+        ?oracle:(Diff_driver.oracle "scan_packet")
+        ~expand:false reference backends b)
+    [ (cut 5, 38); (cut 7, 46); (Bytes.of_string fuzzed_udp, 46) ]
+
 (* The structured cases' corpora, and the EverParse C validator when built. *)
 let test_scanners () =
   List.iter
@@ -157,6 +195,7 @@ let () =
         [
           Alcotest.test_case "a word shared across prefixes" `Quick
             test_shared_words;
+          Alcotest.test_case "a cut UDP header" `Quick test_cut_udp;
           Alcotest.test_case "structured scanners" `Quick test_scanners;
           Alcotest.test_case "packet bounds" `Quick test_packet_bounds;
           Alcotest.test_case "packet versions" `Quick test_packet_versions;

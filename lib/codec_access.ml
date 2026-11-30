@@ -23,7 +23,7 @@ let span_reader : type a. a typ -> bytes -> first:int -> len:int -> a = function
   | Byte_array _ -> fun buf ~first ~len -> Bytes.sub_string buf first len
   | Byte_array_where { elt_var; cond; test; _ } ->
       refined_span_reader ~elt_var ~cond ~test
-  | _ -> invalid_arg "Codec.get: not a byte field"
+  | _ -> invalid_arg "Gen.with_field_reader: not a byte field"
 
 (* Build a staged reader from field type and access info. Each read checks
    that the bytes it takes lie in the input, so bytes too short for the field
@@ -94,9 +94,10 @@ let rec build_staged_reader : type a.
               ~at:(at runtime input_end buf base)
               (read runtime input_end buf base))
   | _, Bitfield _ ->
-      invalid_arg "Codec.get: non-bitfield type with bitfield access"
+      invalid_arg
+        "Gen.with_field_reader: non-bitfield type with bitfield access"
   | _, Variable _ | _, Variable_dynamic _ ->
-      invalid_arg "Codec.get: unsupported variable-size field type"
+      invalid_arg "Gen.with_field_reader: unsupported variable-size field type"
 
 (* Every leaf encoder checks the value before it writes a byte, so it puts
    down the whole field or nothing. A composite one writes part by part: a

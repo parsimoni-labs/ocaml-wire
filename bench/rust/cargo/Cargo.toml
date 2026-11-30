@@ -10,6 +10,10 @@ name = "wire-bench-rust"
 path = "src/main.rs"
 
 [[bin]]
+name = "wire-bench-flow"
+path = "src/flow_main.rs"
+
+[[bin]]
 name = "wire-bench-flow-parse"
 path = "src/flow_parse.rs"
 

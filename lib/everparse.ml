@@ -118,22 +118,41 @@ let rec setter_of : type a. string -> a Types.typ -> setter_info =
       let suffix = type_suffix t in
       { name = schema_name ^ "Set" ^ suffix; val_typ = Types.Pack_typ t }
 
+(* The setter call of field [name] at index [field_idx]. A field 3D cannot
+   read in an action passes [<Name>SetBytes] its position in the input instead,
+   bound to the variable [pos] (3D's [field_pos_32]): a constant offset would be
+   wrong after a field of variable size, and relative to the record where the
+   caller starts the validator past the start of its buffer. *)
 let setter_call : type a.
-    string -> a Types.typ -> string -> int -> int option -> Types.action_stmt =
- fun schema_name typ name field_idx byte_off ->
-  let setter, value =
-    if is_byte_field typ then
-      let off =
-        match byte_off with
-        | Some off -> Fmt.str "(UINT32) %d" off
-        | None -> Fmt.str "(UINT32) 0"
-      in
-      (schema_name ^ "SetBytes", off)
-    else
-      let { name = setter_name; _ } = setter_of schema_name typ in
-      (setter_name, Types.escape_3d name)
+    string ->
+    a Types.typ ->
+    string ->
+    int ->
+    pos:string ->
+    Types.action_stmt list =
+ fun schema_name typ name field_idx ~pos ->
+  let idx = Fmt.str "(UINT32) %d" field_idx in
+  if is_byte_field typ then
+    [
+      Types.Field_pos_32 pos;
+      Types.Extern_call (schema_name ^ "SetBytes", [ "ctx"; idx; pos ]);
+    ]
+  else
+    let { name = setter_name; _ } = setter_of schema_name typ in
+    [ Types.Extern_call (setter_name, [ "ctx"; idx; Types.escape_3d name ]) ]
+
+(* The name of the position variable of [s]'s actions: one no field or
+   parameter of [s] has in 3D, since an action variable cannot shadow one. *)
+let pos_var (s : Types.struct_) =
+  let taken =
+    "ctx"
+    :: List.map (fun (p : Types.param) -> Types.escape_3d p.param_name) s.params
+    @ List.filter_map
+        (fun (Types.Field f) -> Option.map Types.escape_3d f.field_name)
+        s.fields
   in
-  Types.Extern_call (setter, [ "ctx"; Fmt.str "(UINT32) %d" field_idx; value ])
+  let rec fresh v = if List.mem v taken then fresh (v ^ "_") else v in
+  fresh "pos"
 
 (* Build the statements of an [:act] block from a user action plus the auto
    setter calls. An [:act] block is unit, so a trailing [return] is dropped: in
@@ -207,8 +226,11 @@ let bytes_setter schema_name : setter_info =
    entrypoint's own fields do. A codec reached inside an array, a repeat or a
    casetype body is not flattened: it keeps its own scope and is validated, its
    fields are not extracted. An optional integer or float of an embedded codec,
-   under [map] or [enum] or bare, has a slot after its flag. An embedded byte
-   span has no slot.
+   under [map] or [enum] or bare, has a slot after its flag. A sub-codec the
+   visitor flattens has no slot of its own; every other field of an embedded
+   codec has one, as a field of the entrypoint does, and a byte span, a DER or
+   CBOR region, an array, a repeat or a casetype holds its position in the
+   input ([setter_call]).
 
    The validator writes a slot only for what it parses: a presence flag is
    written on every validation, 1 or 0, but the fields under an absent optional
@@ -338,7 +360,7 @@ let boxed : type a. walk -> path:string -> a Types.typ -> a Types.typ =
   let idx = new_slot w path (Types.Pack_typ t) ~bytes:false in
   let c = Codec.v ("Some_" ^ path) Fun.id Codec.[ Field.v "v" t $ Fun.id ] in
   let s = Codec.to_struct c in
-  let calls = [ setter_call w.schema t "v" idx None ] in
+  let calls = setter_call w.schema t "v" idx ~pos:(pos_var s) in
   let codec_struct =
     {
       s with
@@ -367,6 +389,10 @@ let boxed : type a. walk -> path:string -> a Types.typ -> a Types.typ =
       codec_ref = Codec.embed_ref c;
     }
 
+let boxes : type a. a Types.typ -> bool = function
+  | Types.Optional { inner; _ } -> boxable inner
+  | _ -> false
+
 let box_optional : type a.
     walk -> path:string -> a Types.typ -> a Types.typ option =
  fun w ~path -> function
@@ -374,38 +400,56 @@ let box_optional : type a.
       Some (Types.Optional { o with inner = boxed w ~path inner })
   | _ -> None
 
-(* One field of the entrypoint ([top]) or of an embedded codec at [prefix]: its
-   own slot (an embedded byte span has none), its presence flag, then the
-   slot of the scalar an embedded optional holds, or the slots of the codecs
+(* A field of an embedded codec has no slot of its own where other slots stand
+   for it: those of the codec it flattens, or of the scalar its optional
+   holds. *)
+let own_slot : type a.
+    walk ->
+    top:bool ->
+    acted:bool ->
+    path:string ->
+    name:string ->
+    pos:string ->
+    a Types.typ ->
+    Types.action_stmt list =
+ fun w ~top ~acted ~path ~name ~pos t ->
+  let bytes = is_byte_field t in
+  let stood_for =
+    (not top) && bytes && (embeds ~direct_ok:(not acted) t || boxes t)
+  in
+  if stood_for then []
+  else
+    let idx = new_slot w path (Types.Pack_typ t) ~bytes in
+    setter_call w.schema t name idx ~pos
+
+let presence_slot : type a.
+    walk -> nested:bool -> path:string -> a Types.typ -> Types.action_stmt list
+    =
+ fun w ~nested ~path -> function
+  | Types.Optional { present = Types.Bool false; _ } -> []
+  | Types.Optional { present; _ } when nested ->
+      let idx =
+        new_slot w (path ^ "_present") (Types.Pack_typ Types.Uint8) ~bytes:false
+      in
+      [ presence_call w idx present ]
+  | _ -> []
+
+(* One field of the entrypoint ([top]) or of an embedded codec at [prefix],
+   whose actions bind the position variable [pos]: its own slot, its presence flag, then
+   the slot of the scalar an embedded optional holds, or the slots of the codecs
    it embeds, threaded through its type. *)
-let rec flatten_field w ~top ~nested ~prefix byte_off (Types.Field f as field) =
+let rec flatten_field w ~top ~nested ~prefix ~pos (Types.Field f as field) =
   match f.field_name with
   | None -> field
   | Some name ->
-      let bytes = is_byte_field f.field_typ in
+      let path = prefix ^ name in
       let own =
-        if top || not bytes then
-          let idx =
-            new_slot w (prefix ^ name) (Types.Pack_typ f.field_typ) ~bytes
-          in
-          [ setter_call w.schema f.field_typ name idx byte_off ]
-        else []
+        own_slot w ~top ~acted:(Option.is_some f.action) ~path ~name ~pos
+          f.field_typ
       in
-      let presence =
-        match f.field_typ with
-        | Types.Optional { present = Types.Bool false; _ } -> []
-        | Types.Optional { present; _ } when nested ->
-            let idx =
-              new_slot w
-                (prefix ^ name ^ "_present")
-                (Types.Pack_typ Types.Uint8) ~bytes:false
-            in
-            [ presence_call w idx present ]
-        | _ -> []
-      in
+      let presence = presence_slot w ~nested ~path f.field_typ in
       let calls = own @ presence in
       let direct_ok = calls = [] && Option.is_none f.action in
-      let path = prefix ^ name in
       let field_typ =
         match if own = [] then box_optional w ~path f.field_typ else None with
         | Some t -> t
@@ -429,7 +473,8 @@ and thread : type a.
       let s = c.codec_struct in
       let fields =
         List.map
-          (flatten_field w ~top:false ~nested:true ~prefix:(path ^ "_") None)
+          (flatten_field w ~top:false ~nested:true ~prefix:(path ^ "_")
+             ~pos:(pos_var s))
           s.fields
       in
       let codec_struct =
@@ -448,9 +493,8 @@ and thread : type a.
   | t -> t
 
 (* The entrypoint's fields with their setter calls, and the visitor's slots in
-   index order. Byte offsets are static while every field before them has a
-   fixed size, as before. Every named field of the entrypoint has a setter,
-   so a codec directly in one flattens only if [flattens] allows it. *)
+   index order. Every named field of the entrypoint has a setter, so a codec
+   directly in one flattens only if [flattens] allows it. *)
 let flatten schema (s : Types.struct_) =
   let nested =
     List.exists
@@ -461,16 +505,9 @@ let flatten schema (s : Types.struct_) =
   let uses = Hashtbl.create 8 in
   List.iter (fun (Types.Field f) -> count_codecs uses f.field_typ) s.fields;
   let w = { schema; next = ref 0; slots = ref []; uses } in
-  let off = ref (Some 0) in
   let fields =
     List.map
-      (fun (Types.Field f as field) ->
-        let field' = flatten_field w ~top:true ~nested ~prefix:"" !off field in
-        (off :=
-           match (!off, Types.field_wire_size f.field_typ) with
-           | Some o, Some n -> Some (o + n)
-           | _ -> None);
-        field')
+      (flatten_field w ~top:true ~nested ~prefix:"" ~pos:(pos_var s))
       s.fields
   in
   let slots = List.rev !(w.slots) in

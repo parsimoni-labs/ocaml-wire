@@ -7,11 +7,12 @@ open Emitter
 (* {1 The record module} *)
 
 (* What the cold walk raises, as the codec does: the frame, then each field's
-   checks in field order, each in the order the codec runs them, then the
-   where clause. *)
+   checks in field order, each in the order the codec runs them, the where
+   clause with the last field it reads ({!Planner.where_placed}). *)
 let raise_check (f : field) c =
   let at = Fmt.str "(off + %d)" f.offset in
   match c.kind with
+  | Where -> errors ^ ".where_clause ~at:off"
   | Constraint ->
       Fmt.str "%s.field_constraint ~at:%s ~field:%S %s" errors at f.name f.id
   | Enum valid ->
@@ -172,7 +173,7 @@ let pp_validate ~src ppf ~target ~plan ~size =
    the first field in order that fails a check where it fits, else the end of
    input. A [where] clause is checked with the last field it reads, as the
    refinement of that field the projection makes it, or before every field
-   when it reads none. *)
+   when it reads none ({!Planner.where_placed}). *)
 
 (* Where each field of [fields] ends, by its variable. *)
 let field_ends fields =
@@ -180,39 +181,12 @@ let field_ends fields =
     (fun acc (f : field) -> Smap.add f.id (f.offset + width_bytes f.store) acc)
     Smap.empty fields
 
-(* The nodes of a record that does not fit, with the [where] clause after the
-   last field it reads, and where that field ends: the prefix is cut there. *)
-let short_nodes ends (plan : plan) =
-  let part n nodes = if n = 0 then [] else nodes in
-  match plan.nodes with
-  | [ Prefix (fields, size); Test e ] ->
-      let at =
-        List.fold_left
-          (fun acc id ->
-            match Smap.find_opt id ends with Some e -> max acc e | None -> acc)
-          0 (T.collect_refs e)
-      in
-      let before, after = List.partition (fun f -> f.offset < at) fields in
-      let after = List.map (fun f -> { f with offset = f.offset - at }) after in
-      let prefix n = function [] -> Span (T.Int n) | fs -> Prefix (fs, n) in
-      ( at,
-        part at [ prefix at before ]
-        @ (Test e :: part (size - at) [ prefix (size - at) after ]) )
-  | nodes -> (0, nodes)
-
 (* The checks of the walk of a record that does not fit, over [avail] of its
-   bytes padded with zeros: each raises its error where its field fits, the
-   [where] clause where the last field it reads fits, else the end of input. A
-   field keeps its offset in the record in its error. *)
-let short_cold ~src ~live ~size ~ends ~offsets ~where_end =
+   bytes padded with zeros: each raises its error where its field fits, else
+   the end of input. A field keeps its offset in the record in its error. *)
+let short_cold ~src ~live ~size ~ends =
   let end_of (f : field) = Option.value ~default:size (Smap.find_opt f.id ends)
-  and placed (f : field) =
-    {
-      f with
-      offset = Option.value ~default:f.offset (Smap.find_opt f.id offsets);
-    }
-  in
-  let fits n e =
+  and fits n e =
     Fmt.str "(if %d > avail then %s.frame ~size:min_size ~len off else %s)" n
       errors e
   in
@@ -222,8 +196,8 @@ let short_cold ~src ~live ~size ~ends ~offsets ~where_end =
     fail =
       (function
       | Bounds -> "no_error ()"
-      | Check (f, c) -> fits (end_of f) (raise_check (placed f) c)
-      | Where -> fits where_end (errors ^ ".where_clause ~at:off"));
+      | Check (f, c) -> fits (end_of f) (raise_check f c)
+      | Where -> errors ^ ".where_clause ~at:off");
   }
 
 (* [short buf off] raises the error of a record that does not fit at [off]:
@@ -248,21 +222,12 @@ let pp_short ~src ppf ~target ~plan ~size =
       \    done;@\n\
       \    let buf = tmp in@\n"
       (cold_attr target) src.buf src.len tmp.u src.u;
-    let fields = all_fields plan in
-    let ends = field_ends fields in
-    let offsets =
-      List.fold_left
-        (fun acc (f : field) -> Smap.add f.id f.offset acc)
-        Smap.empty fields
-    in
-    let where_end, nodes = short_nodes ends plan in
+    let ends = field_ends (all_fields plan) in
     let m =
-      short_cold ~src:tmp
-        ~live:(live ~cold:true plan ~outputs:[])
-        ~size ~ends ~offsets ~where_end
+      short_cold ~src:tmp ~live:(live ~cold:true plan ~outputs:[]) ~size ~ends
     in
-    start ~m ~ppf ~ranges:plan.ranges ~base:"0" ~limit:"len" ~known:size nodes
-      (fun _ _ -> Fmt.pf ppf "()@\n");
+    start ~m ~ppf ~ranges:plan.ranges ~base:"0" ~limit:"len" ~known:size
+      (where_placed plan.nodes) (fun _ _ -> Fmt.pf ppf "()@\n");
     Fmt.pf ppf "  end;@\n  %s.frame ~size:min_size ~len off@\n@\n" errors
   end
 
@@ -273,7 +238,10 @@ let pp_cold ~src ppf ~target ~plan ~size =
     \  if off < 0 || off > %s buf - min_size then short buf off;@\n"
     (cold_attr target) src.buf src.len;
   let m = cold ~src ~live:(live ~cold:true plan ~outputs:[]) in
-  pp_fixed ppf ~m ~plan ~size (fun () -> Fmt.pf ppf "no_error ()@\n");
+  pp_fixed ppf ~m
+    ~plan:{ plan with nodes = where_placed plan.nodes }
+    ~size
+    (fun () -> Fmt.pf ppf "no_error ()@\n");
   Fmt.pf ppf
     "@\n\
      let[@inline never] error %s off =@\n\

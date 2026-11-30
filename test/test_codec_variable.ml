@@ -766,7 +766,8 @@ let test_spans_past_max_int () =
 
 (* A record with two faults reports the first in check order, the same from
    the walk [decode] runs and from the general path: its fields in order, each
-   against its own bounds, then its [where] clause. *)
+   against its own bounds, with its [where] clause after the last field it
+   reads, as 3D checks it. *)
 let test_error_order () =
   let len = Field.v "len" uint8 in
   let c =
@@ -796,7 +797,9 @@ let test_error_order () =
       (answers (Private.Testing.general c) buf)
   in
   check "span past the end, where fails" (Bytes.of_string "\003a")
-    "@1: unexpected EOF: expected 3 bytes, got 1";
+    "@0: where clause violated";
+  check "span past the end" (Bytes.of_string "\002a")
+    "@1: unexpected EOF: expected 2 bytes, got 1";
   check "where fails" (Bytes.of_string "\003abc") "@0: where clause violated";
   (* A scalar in a region too short for it is measured before it is read: its
      read has no bounds check of its own. *)
@@ -817,6 +820,97 @@ let test_error_order () =
       "@2: unexpected EOF: expected 1 bytes, got 2";
     ]
     (answers c (Bytes.of_string "\001\255"))
+
+let refusal what f =
+  match f () with
+  | _ -> Alcotest.failf "%s accepted the record" what
+  | exception Invalid_argument msg -> msg
+
+(* [Codec.size] holds a repeat to the byte budget its length field declares, as
+   [Codec.encode] does. Summing the elements instead answers a size for a record
+   that encode refuses, and a caller allocates for bytes never written. *)
+let budget_repeat_codec =
+  let f_len = Field.v "len" uint8 in
+  let f_items = Field.repeat "items" ~size:(Field.ref f_len) uint8 in
+  Codec.v "BudgetRepeat"
+    (fun len items -> (len, items))
+    Codec.[ f_len $ fst; f_items $ snd ]
+
+let test_size_holds_repeat_budget () =
+  let items = [ UInt8.v 1; UInt8.v 2; UInt8.v 3 ] in
+  let v = (UInt8.v 1, items) in
+  let encoded =
+    refusal "encode" (fun () ->
+        Codec.encode budget_repeat_codec v (Bytes.create 64) ~off:0)
+  in
+  let sized = refusal "size" (fun () -> Codec.size budget_repeat_codec v) in
+  Alcotest.(check string) "size refuses as encode does" encoded sized;
+  Alcotest.(check int)
+    "a record within its budget" 4
+    (Codec.size budget_repeat_codec (UInt8.v 3, items))
+
+(* A nested element is read, written and measured inside its region, with no
+   record around it, so a size it reads from a field has nothing to answer it:
+   decode, encode and [Codec.size] each failed on these in their own way. The
+   codec refuses them when it is built, naming the field and the element. *)
+let test_nested_element_sized_by_a_field () =
+  let f_n = Field.v "n" uint8 in
+  let refused combinator typ =
+    let msg =
+      refusal combinator (fun () ->
+          Codec.v "NestedSized"
+            (fun n s -> (n, s))
+            Codec.[ f_n $ fst; Field.v "s" typ $ snd ])
+    in
+    Alcotest.(check bool)
+      (combinator ^ ": names the field")
+      true
+      (contains ~sub:"field s" msg);
+    Alcotest.(check bool)
+      (combinator ^ ": names the element")
+      true
+      (contains ~sub:("nested " ^ combinator) msg)
+  in
+  let n = Field.ref f_n in
+  refused "byte_array" (nested ~size:n (byte_array ~size:n));
+  refused "zeroterm_at_most" (nested ~size:n (zeroterm_at_most ~size:n));
+  refused "byte_slice" (nested ~size:(int 8) (byte_slice ~size:n));
+  refused "uint_var" (nested ~size:(int 4) (uint_var n))
+
+(* An array reads a literal count. One counted by a field was refused deep in
+   the compiler with a message naming none of the codec, the field or the
+   reason; the codec now refuses it by name, and the remedy it names holds. *)
+let test_array_counted_by_a_field () =
+  let f_n = Field.v "n" uint8 in
+  let msg =
+    refusal "array" (fun () ->
+        Codec.v "Counted"
+          (fun n xs -> (n, xs))
+          Codec.
+            [
+              f_n $ fst;
+              Field.v "xs" (array ~len:(Field.ref f_n) uint16be) $ snd;
+            ])
+  in
+  Alcotest.(check bool) "names the field" true (contains ~sub:"field xs" msg);
+  Alcotest.(check bool)
+    "names the remedy" true
+    (contains ~sub:"Field.repeat" msg);
+  let budget =
+    Codec.v "Budgeted"
+      (fun n xs -> (n, xs))
+      Codec.
+        [
+          f_n $ fst;
+          Field.repeat "xs" ~size:Expr.(Field.ref f_n * int 2) uint16be $ snd;
+        ]
+  in
+  let v = (UInt8.v 2, [ UInt16.v 1; UInt16.v 2 ]) in
+  Alcotest.(check int) "the remedy measures" 5 (Codec.size budget v);
+  match Codec.decode budget (Codec.to_bytes budget v) ~off:0 with
+  | Ok (_, xs) ->
+      Alcotest.(check int) "the remedy roundtrips" 2 (List.length xs)
+  | Error e -> Alcotest.failf "decode: %a" Error.pp e
 
 let suite =
   ( "codec_variable",
@@ -868,4 +962,10 @@ let suite =
         test_spans_past_max_int;
       Alcotest.test_case "errors: fields in order, then where" `Quick
         test_error_order;
+      Alcotest.test_case "size: a repeat held to its length field" `Quick
+        test_size_holds_repeat_budget;
+      Alcotest.test_case "nested: an element sized by a field is refused" `Quick
+        test_nested_element_sized_by_a_field;
+      Alcotest.test_case "array: a count from a field is refused" `Quick
+        test_array_counted_by_a_field;
     ] )

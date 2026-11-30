@@ -2,4 +2,5 @@
     driven by the canonical {!Fuzz_gen} registry. *)
 
 let () =
-  Alcobar.run "wire" [ Fuzz_wire.suite; Fuzz_param.suite; Fuzz_asn1.suite ]
+  Alcobar.run "wire"
+    [ Fuzz_wire.suite; Fuzz_param.suite; Fuzz_asn1.suite; Fuzz_cbor.suite ]

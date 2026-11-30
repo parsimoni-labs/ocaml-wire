@@ -538,16 +538,6 @@ let check_everparse_helpers () =
   check_raw_param_metadata param_struct raw_struct;
   check_raw_module_helpers raw_struct p param_struct
 
-let once_case name check =
-  let ran = ref false in
-  Alcobar.test_case name
-    Alcobar.[ Alcobar.const () ]
-    (fun () ->
-      if not !ran then begin
-        ran := true;
-        check ()
-      end)
-
 (* [write ~mode:`Standalone] is only a merge when it is handed more than one
    schema, and a one-element list never sees a name twice, so the dedup went
    unexercised. A sub-codec packed as a codec of its own and also reached

@@ -266,6 +266,7 @@ let pp_stmt env ppf stmt =
   | Extern_call (fn, args) -> Fmt.pf ppf "%s(%s);" fn (String.concat ", " args)
   | Return x -> Fmt.pf ppf "return %a;" pp_expr (e x)
   | Abort -> Fmt.string ppf "abort;"
+  | Field_pos_32 v -> Fmt.pf ppf "var %s = field_pos_32;" v
   | If _ | Var _ ->
       (* Handled by [pp_stmts] which threads the substitution env. *)
       assert false
@@ -907,7 +908,7 @@ let rec stmt_refs = function
       collect_refs c
       @ List.concat_map stmt_refs t
       @ Option.fold ~none:[] ~some:(List.concat_map stmt_refs) e
-  | Extern_call _ | Abort -> []
+  | Extern_call _ | Field_pos_32 _ | Abort -> []
 
 let action_refs = function Success l | Act l -> List.concat_map stmt_refs l
 
