@@ -12,17 +12,6 @@ let () =
        bits, which needs ints wider than 32 bits"
 
 let mask32 = Int64.to_int 0xFFFF_FFFFL
-
-let[@inline always] check_record ~stop ~off =
-  if (stop : int) < 4 then -1 else off
-
-let[@inline always] check' (_buf : bytes) (length : int) ~off : int =
-  let len = 4 in
-  if off > length - len then -1
-  else
-    let stop = len in
-    check_record ~stop ~off
-
 let min_size = 4
 
 type record = {
@@ -355,15 +344,18 @@ let[@inline] set_reportvalue (v : t) x =
 
 let size (_ : record) = min_size
 
-let[@inline never] refused buf off =
-  if off < 0 then
-    {
-      Wire_runtime.Error.at = off;
-      field = [];
-      kind = Wire_runtime.Error.Unexpected_eof { expected = 4; got = 0 };
-    }
-  else match validate buf ~off with Error e -> e | Ok () -> no_error ()
-
 let[@inline] check (buf : bytes) ~off =
-  let c = check' buf (Bytes.length buf) ~off in
-  if c >= 0 then Ok { buf; off = c } else Error (refused buf off)
+  let length = Bytes.length buf in
+  if off lor (length - 4) lor (length - 4 - off) < 0 then
+    Error
+      {
+        Wire_runtime.Error.at = off;
+        field = [];
+        kind =
+          Wire_runtime.Error.Unexpected_eof
+            {
+              expected = 4;
+              got = (if off < 0 || off > length then 0 else length - off);
+            };
+      }
+  else Ok { buf; off }

@@ -1010,7 +1010,7 @@ let step_names name =
    on OCaml holding values as [int64], then [check]. The fold's functions are
    those of the visitor folds of the F* rendering, named [fold_step], with the
    arguments [f] and [invalid] where those call the visitor by name. *)
-let pp_body ~folds ?size s =
+let pp_body ~folds ~check ?size s =
   let unboxed = s.m.num = Unboxed in
   if unboxed then
     Fmt.pf s.ppf
@@ -1033,9 +1033,9 @@ let pp_body ~folds ?size s =
       pp_fold_step s "";
       pp_frames s ~visitor:"")
     folds;
-  pp_check ?size s
+  if check then pp_check ?size s
 
-let walks ?decide ~target ?(folds = []) ?size ~taken plan =
+let walks ?decide ~target ?(folds = []) ?(check = true) ?size ~taken plan =
   let num = if target = `OxCaml then Unboxed else Tagged in
   let b = Buffer.create 4096 in
   let ppf = Format.formatter_of_buffer b in
@@ -1050,7 +1050,7 @@ let walks ?decide ~target ?(folds = []) ?size ~taken plan =
       args = None;
     }
   in
-  pp_body ~folds ?size s;
+  pp_body ~folds ~check ?size s;
   Format.pp_print_flush ppf ();
   without_dead_bindings (Buffer.contents b)
 

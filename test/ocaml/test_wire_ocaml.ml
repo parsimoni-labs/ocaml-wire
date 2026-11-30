@@ -881,7 +881,35 @@ let test_failed_views () =
       (26, true);
       (27, false);
       (max_int, false);
-    ]
+    ];
+  (* An [off] near [max_int] in a buffer shorter than the record, where the
+     room after the record wraps to a positive number, is refused. *)
+  let refused name ok =
+    List.iter (fun (len, off) ->
+        Alcotest.(check bool)
+          (Fmt.str "%s, %d at %d" name len off)
+          false
+          (ok (Bytes.make len '\x45') ~off))
+  in
+  refused "no check"
+    (fun b ~off -> Result.is_ok (G_eth.check b ~off))
+    [ (0, max_int); (0, max_int - 1); (0, max_int - 12); (12, max_int) ];
+  refused "CLCW"
+    (fun b ~off -> Result.is_ok (Clcw.check b ~off))
+    [ (0, max_int); (0, max_int - 2); (2, max_int) ];
+  (* Its check builds the end of input in place: the bytes the record takes
+     and those the buffer holds from a non-negative offset on, none before
+     the buffer or past its end. *)
+  List.iter
+    (fun (off, got) ->
+      match G_eth.check off_end ~off with
+      | Ok _ -> Alcotest.failf "no check, at %d: accepted" off
+      | Error e ->
+          Alcotest.(check string)
+            (Fmt.str "no check, error at %d" off)
+            (Fmt.str "@%d: unexpected EOF: expected 14 bytes, got %d" off got)
+            (Fmt.str "%a" Error.pp e))
+    [ (min_int, 0); (-1, 0); (27, 13); (39, 1); (40, 0); (41, 0); (max_int, 0) ]
 
 (* A record that does not fit reports the first field in order that fails a
    check where it fits, before the end of input, as the validator 3d.exe
@@ -983,13 +1011,28 @@ let test_oxcaml () =
     (fun s -> Alcotest.(check bool) s true (contains src s))
     [
       "let[@inline][@zero_alloc] is_valid";
-      "let[@inline always] check' (_buf : bytes @ local) (length : int) ~off";
       "let[@inline] check (buf : bytes) ~off =";
-      "let[@inline never] refused buf off =";
       "let[@inline always][@zero_alloc] src (v : t @ local)";
       "[@zero_alloc assume error] fail";
       "let[@inline][@zero_alloc] write (buf @ local) ~off";
       "module Int32_u = Wire_runtime.Target.Int32_u";
+    ];
+  (* Only the frame refuses a record with no check: [check] tests it and
+     builds the end of input in place, with no walk and no call. A record
+     with checks keeps the walk and finds its error out of line. *)
+  Alcotest.(check bool)
+    "frame check" true
+    (contains src "if off lor (length - 20) lor (length - 20 - off) < 0 then");
+  List.iter
+    (fun s -> Alcotest.(check bool) ("no " ^ s) false (contains src s))
+    [ "check'"; "refused" ];
+  let checked = ml ~target:`OxCaml Schemas.checked in
+  List.iter
+    (fun s -> Alcotest.(check bool) s true (contains checked s))
+    [
+      "let[@inline always] check' (buf : bytes @ local) (length : int) ~off";
+      "let[@inline never] refused buf off =";
+      "if c >= 0 then Ok { buf; off = c } else Error (refused buf off)";
     ];
   (* A write checks what it wrote only where the record has checks. *)
   Alcotest.(check bool)

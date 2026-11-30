@@ -339,6 +339,27 @@ and answer were `local`, counted 7.2 instructions fewer (40.5 against
 program reads it would need a lazy value in `Error`, which is not the
 interpreted API's type.
 
+A record only its frame refuses has no such call. Its size is constant and
+no field has a constraint, an enum or a map, so the one error `validate`
+can answer is the end of input, which `check` builds in place from `off`
+and the buffer's length: a program that drops the error keeps nothing of
+it, and no register is saved around it. The frame is one test,
+`off lor (length - size) lor (length - size - off) < 0`: `off`, the room
+for a record in the buffer and the room after the record are all
+non-negative or the record is refused. The last subtraction cannot
+overflow once the first two are non-negative; without `length - size`, an
+`off` near `max_int` in a buffer shorter than the record wraps it to a
+positive number. The walk's answer joined a
+`-1` with `off` before the test of its sign, two moves on the path that
+accepts (oxcaml/oxcaml#8182); the one test has no join. `check'` is written
+only where a fold or a decoder of the module reads it. The space packet,
+the TM frame and the CLCW of bench/apps are such records. The OxCaml
+routing loop goes from 50 instructions on the path of an accepted packet to
+44 (`objdump -d` of `Loops.routing`), and counts, by `sh bench/count.sh`
+as above, median of five runs, 44.1 instructions per packet against 49.9
+where it reads and 82.2 against 92.1 where it also writes each header. A
+record with a check keeps `check'` and `refused`.
+
 Each named integer field is an accessor named after
 it, each optional field that holds no record a presence `<name>_present`,
 and each field that holds a record an accessor that answers the view of

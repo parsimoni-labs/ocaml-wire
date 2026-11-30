@@ -70,17 +70,19 @@ val walks :
   ?decide:(Decision.t -> unit) ->
   target:[ `OCaml | `OxCaml ] ->
   ?folds:fold list ->
+  ?check:bool ->
   ?size:int ->
   taken:(string, unit) Hashtbl.t ->
   plan ->
   string
-(** [walks ?decide ~target ?folds ?size ~taken plan] is the walks of a module
-    over [plan]: for each of [folds], its walk, its [_frames] and [_index],
-    which take [~f] and [~invalid] after [~init] and call [f] with the [args] of
-    the fold in order where a record passes and [invalid] where it does not.
-    Then [check']: [check' b length ~off ~len], or [check' b length ~off] for a
-    codec of constant [size], which answers [off] for a record it accepts and a
-    negative [int] otherwise. Each function it writes is named apart from
+(** [walks ?decide ~target ?folds ?check ?size ~taken plan] is the walks of a
+    module over [plan]: for each of [folds], its walk, its [_frames] and
+    [_index], which take [~f] and [~invalid] after [~init] and call [f] with the
+    [args] of the fold in order where a record passes and [invalid] where it
+    does not. Then [check']: [check' b length ~off ~len], or
+    [check' b length ~off] for a codec of constant [size], which answers [off]
+    for a record it accepts and a negative [int] otherwise, unless [check] is
+    [false] (defaults to [true]). Each function it writes is named apart from
     [taken], which it adds to. [decide] is given each decision the walks take,
     in the order it writes them. *)
 

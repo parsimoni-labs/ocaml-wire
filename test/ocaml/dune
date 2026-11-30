@@ -216,6 +216,7 @@
   boxed_loads)
  (libraries
   generated
+  clcw
   schemas
   wire
   wire.runtime

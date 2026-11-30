@@ -278,7 +278,16 @@
   s_nested
   g_lanes
   boxed_loads)
- (libraries schemas wire wire.runtime wire.ocaml net bytesrw fmt alcotest))
+ (libraries
+  schemas
+  clcw
+  wire
+  wire.runtime
+  wire.ocaml
+  net
+  bytesrw
+  fmt
+  alcotest))
 
 ; The signatures of Wire_ocaml with the buffers the OxCaml target takes
 ; [local] (test_signature.ox.ml, OxCaml syntax), which every module above is

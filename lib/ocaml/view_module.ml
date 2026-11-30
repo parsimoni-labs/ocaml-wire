@@ -1212,7 +1212,9 @@ let ml ?(values = fun _ -> "") ?(ends = false) ~target t =
    offset and the window only, and is a heap value on either target. Both
    answers are constructors [check] builds itself, so that flambda2, inlining
    [check] where its answer is matched, builds neither the view nor its [Ok]:
-   an [Error] that a call answered would be a block it cannot see into. *)
+   an [Error] that a call answered would be a block it cannot see into. A
+   record only its frame refuses has no [refused]: its [check] tests the
+   frame and builds the end of input itself ([pp_frame_check]). *)
 
 let eof ~expected ~got =
   Fmt.str
@@ -1220,8 +1222,40 @@ let eof ~expected ~got =
      Wire_runtime.Error.Unexpected_eof { expected = %s; got = %s } }"
     expected got
 
+(* A record only its frame refuses: fields at constant offsets, none with a
+   check, an enum or a map, so the walk reads nothing. *)
+let frame_only t =
+  let plain (f : field) = f.checks = [] && f.enum = None && f.map = None in
+  Option.is_some t.size
+  &&
+  match t.root.plan.nodes with
+  | [] -> true
+  | [ Prefix (fields, _) ] -> List.for_all plain fields
+  | _ -> false
+
+(* The check of a record only its frame refuses: one test, [off], the room
+   for a record in the buffer and the room after it all non-negative, and
+   the end of input [validate] answers, built in place. The room after the
+   record cannot overflow once [off] and [length - size] are non-negative;
+   without [length - size], an [off] near [max_int] in a buffer shorter than
+   the record wraps it to a positive number. Neither answer is a call, so a
+   caller that drops the error keeps nothing of it and saves no register
+   around it. *)
+let pp_frame_check ppf size =
+  Fmt.pf ppf
+    "let[@inline] check (buf : bytes) ~off =@\n\
+     let length = Bytes.length buf in@\n\
+     if off lor (length - %d) lor (length - %d - off) < 0 then@\n\
+     Error %s@\n\
+     else Ok { buf; off }@\n\
+     @\n"
+    size size
+    (eof ~expected:(string_of_int size)
+       ~got:"(if off < 0 || off > length then 0 else length - off)")
+
 let pp_check ppf t =
   match t.size with
+  | Some size when frame_only t -> pp_frame_check ppf size
   | Some size ->
       Fmt.pf ppf
         "let%s refused buf off =@\n\

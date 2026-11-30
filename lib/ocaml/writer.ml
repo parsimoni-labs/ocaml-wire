@@ -326,6 +326,12 @@ let fold_and_check t w =
         (List.map (fun f -> f.scan) w.folds);
       View_module.pp_check ppf w.views)
 
+(* [check'] has a reader unless [check] tests the frame itself, no fold finds
+   an error and the record's members decode. *)
+let reads_check t w =
+  (not (View_module.frame_only w.views))
+  || w.folds <> [] || Option.is_none t.record
+
 (* The walks, then the record's members and the views, then the fold: the
    walks' functions come first, as in the F* rendering they are compared
    with, and are named apart from every name the record defines; the fold
@@ -364,7 +370,7 @@ let body ?decide t =
         let walk =
           Scan_module.walks ?decide ~target:t.target
             ~folds:(List.map (fun f -> f.scan) w.folds)
-            ?size:w.views.size ~taken w.plan
+            ~check:(reads_check t w) ?size:w.views.size ~taken w.plan
         in
         (* Without a record's members, the module decodes and encodes the
            codec's values through its views. *)
