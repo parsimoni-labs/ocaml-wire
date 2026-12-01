@@ -658,6 +658,51 @@ let test_keyword_fields_e2e () =
       Alcotest.(check int) "the validator compiles" 0 (compile "KwEnd.c");
       Alcotest.(check int) "the visitor compiles" 0 (compile "KwEnd_Fields.c"))
 
+(* A codec whose every named field is absent has no setter, so EverParse writes
+   no [_ExternalAPI.h]: the C generated beside the validator builds without it,
+   and the build rules name no file EverParse does not write. *)
+let test_no_setter_e2e () =
+  Gate.needs_3d_exe ();
+  let check name fields =
+    let codec = Codec.v name (fun _ -> ()) fields in
+    let schema = Everparse.project ~mode:`Ffi codec in
+    let dir = Filename.temp_dir "wire_3d_no_setter" "" in
+    Fun.protect
+      ~finally:(fun () -> Wire_3d.Private.rm_rf dir)
+      (fun () ->
+        Wire_3d.run ~outdir:dir [ schema ];
+        Wire_3d.Private.generate_dune ~outdir:dir ~package:"pkg" [ schema ];
+        let installed =
+          Re.all
+            (Re.compile
+               Re.(seq [ str " as c/"; group (rep1 (compl [ char ')' ])) ]))
+            (read_file (Filename.concat dir "dune.inc"))
+          |> List.map (fun g -> Re.Group.get g 1)
+        in
+        Alcotest.(check (list string))
+          "the rules install no file that is not written" []
+          (List.filter
+             (fun f -> not (Sys.file_exists (Filename.concat dir f)))
+             installed);
+        List.iter
+          (fun file ->
+            Alcotest.(check int)
+              (file ^ " compiles") 0
+              (Fmt.kstr Sys.command "cc %s -I %s -c %s -o %s"
+                 Wire_3d.Private.strict_cc_flags (Filename.quote dir)
+                 (Filename.quote (Filename.concat dir file))
+                 Filename.null))
+          [ name ^ ".c"; name ^ "_Fields.c"; name ^ "Wrapper.c"; "test.c" ])
+  in
+  check "NoSetterOpt"
+    Codec.[ (Field.optional "x" ~present:Expr.false_ uint8 $ fun () -> None) ];
+  check "NoSetterOr"
+    Codec.
+      [
+        ( Field.optional_or "x" ~present:Expr.false_ ~default:UInt8.zero uint8
+        $ fun () -> UInt8.zero );
+      ]
+
 let suite =
   ( "wire_3d_shapes",
     [
@@ -699,4 +744,5 @@ let suite =
       Alcotest.test_case "visitor: field names" `Quick test_visitor_names;
       Alcotest.test_case "keyword field names (needs 3d.exe)" `Quick
         test_keyword_fields_e2e;
+      Alcotest.test_case "no setter (needs 3d.exe)" `Quick test_no_setter_e2e;
     ] )
