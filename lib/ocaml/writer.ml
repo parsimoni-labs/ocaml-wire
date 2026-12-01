@@ -212,6 +212,7 @@ let fold_arg ~codec (plan : plan) (views : View_module.t) path =
       value = o;
       typed = View_module.typed f;
       word = Wire.Private.Layout.is_word f.store;
+      bit = f.bit;
       own;
       layered;
       layer = innermost is_layer;

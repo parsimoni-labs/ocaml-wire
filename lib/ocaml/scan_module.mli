@@ -40,6 +40,7 @@ and arg = {
       (** The text of its value in its carrier, from that of an [int], or of the
           [int64] of its word when it is a field of 64 bits. *)
   word : bool;  (** It is a field of 64 bits. *)
+  bit : bool;  (** It is a {!Wire.bit}: [f] takes its value tested against 0. *)
   own : output option;  (** Its presence, when the field is optional. *)
   layered : bool;  (** It is reached through a layer: one option more. *)
   layer : output option;

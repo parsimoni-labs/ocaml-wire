@@ -68,12 +68,14 @@ type scan = {
    text of its value in its carrier from an [int], or from the [int64] of its
    word when it is a field of 64 bits ([word]), the presence of the field
    itself when it is optional, and through a layer one option more, [None]
-   where the innermost optional layer of [layer] is absent. *)
+   where the innermost optional layer of [layer] is absent. A [bit] is the
+   bool of its value tested against zero. *)
 and arg = {
   label : string;
   value : output;
   typed : string -> string;
   word : bool;
+  bit : bool;
   own : output option;
   layered : bool;
   layer : output option;
@@ -148,9 +150,24 @@ let opt w p v =
       | "true" -> Fmt.str "(Some %s)" v
       | p -> Fmt.str "(if %s then Some %s else None)" p v)
 
+(* A [bit] tested against zero where the walk holds it, an [int64] or an
+   [int64_u], so that a test of the bool [f] takes is one of that value and
+   not of the [int] it would be tagged into. *)
+let bit_text (w : w) (o : output) =
+  match (rep w.m.num, List.assoc_opt o.id w.settled) with
+  | Unboxed, None ->
+      Fmt.kstr (fun s -> Some s) "(not (U.equal %s #0L))" (output_text w o)
+  | Boxed, None ->
+      Fmt.kstr (fun s -> Some s) "((%s : int64) <> 0L)" (output_text w o)
+  | _ -> None
+
 (* The value of [a] as [f] takes it, labelled. *)
 let arg_text w a =
-  let v = a.typed (if a.word then to_int64 w a.value else to_int w a.value) in
+  let v =
+    match if a.bit && not a.word then bit_text w a.value else None with
+    | Some v -> v
+    | None -> a.typed (if a.word then to_int64 w a.value else to_int w a.value)
+  in
   let v = if Option.is_some a.own then opt w a.own v else v in
   Fmt.str "~%s:%s" a.label (if a.layered then opt w a.layer v else v)
 
