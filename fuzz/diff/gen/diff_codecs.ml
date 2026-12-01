@@ -164,6 +164,15 @@ type c_oracle = {
   standalone : bytes -> int -> int -> int;
 }
 
+let c_oracle fields scan standalone =
+  let n = List.length fields in
+  let scan buf off len =
+    let out = Array.make n 0 in
+    let end_ = scan buf off len out in
+    (end_, List.mapi (fun i (name, _) -> (name, out.(i))) fields)
+  in
+  { fields; scan; standalone }
+
 let packet ~tcp ~ihl ~words ~fragment =
   let b = Bytes.make 128 '\000' in
   Bytes.set_uint16_be b 12 0x0800;

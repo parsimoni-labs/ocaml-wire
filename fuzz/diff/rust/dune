@@ -56,6 +56,7 @@
   fuzz_gen
   diff_codecs
   diff_driver
+  diff_sampled
   diff_ocaml
   diff_rust
   schemas

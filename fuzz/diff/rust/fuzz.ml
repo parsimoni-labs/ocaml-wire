@@ -138,7 +138,7 @@ let sampled =
         (fun m ->
           ( "scan " ^ label,
             Diff_ocaml.check_scan
-              ?oracle:(Diff_driver.sampled_oracle label)
+              ?oracle:(Diff_sampled.oracle label)
               (Diff_ocaml.of_sampled label p)
               (backends (Fuzz_gen.codec g) m) ))
         (List.assoc_opt label Rust_index.sampled))
@@ -205,7 +205,7 @@ let () =
     Fmt.epr "%s: %d flat records refused for an ambiguous output name@."
       Rust_index.name (List.length ambiguous);
     if not (fixed && scanned) then exit 1;
-    Diff_driver.report_oracle Rust_index.name;
+    Diff_driver.report_oracle ~sampled:Diff_sampled.enabled Rust_index.name;
     List.iter
       (fun ((Diff_codecs.Scan c as case), ops) ->
         Diff_ocaml.scan_corpus ?oracle:(Diff_driver.oracle c.label) case ops)

@@ -68,6 +68,7 @@
   fuzz_gen
   diff_codecs
   diff_driver
+  diff_sampled
   diff_ocaml
   ocaml_index
   alcobar

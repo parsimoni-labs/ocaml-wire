@@ -118,4 +118,13 @@ type c_oracle = {
           standalone projection, the default [.3d] output, and returns the
           consumed prefix, or [-1] for a rejected frame. *)
 }
-(** A structured case's verified C validators. *)
+(** A structured case's or a sampled shape's verified C validators. *)
+
+val c_oracle :
+  (string * int) list ->
+  (bytes -> int -> int -> int array -> int) ->
+  (bytes -> int -> int -> int) ->
+  c_oracle
+(** [c_oracle fields scan standalone] is the oracle of the C stubs [scan] and
+    [standalone] that gen_diff writes: [scan buf off len out] stores the value
+    of each of [fields], in order, into [out]. *)

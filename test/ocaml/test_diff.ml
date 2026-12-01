@@ -175,7 +175,7 @@ let test_signalling_nan () =
           on_wire label s.scan_name (s.scan b 0 4))
         backends;
       Diff_ocaml.check_scan
-        ?oracle:(Diff_driver.sampled_oracle label)
+        ?oracle:(Diff_sampled.oracle label)
         ~expand:false reference backends b)
     [ ("float32", Bytes.set_int32_le); ("float32be", Bytes.set_int32_be) ]
 

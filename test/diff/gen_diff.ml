@@ -165,16 +165,16 @@ let scalar_members (schema : Wire.Everparse.t) =
       | _ -> None)
     (Wire.Private.Everparse.visitor_fields schema)
 
-(* Each structured case through its FFI projection: the stub runs the verified
-   validator with a zeroed default visitor, as the generated stubs do, and copies
-   each of [members], a visitor field's name and what the oracle calls it, into
-   [out]. It returns the consumed prefix, or [-1] for
-   a rejected or out-of-bounds frame. *)
-let pp_scan_stub ppf i (schema : Wire.Everparse.t) members =
+(* Each case through its FFI projection, as the [i]th stub of the oracle
+   [set]: the stub runs the verified validator with a zeroed default visitor,
+   as the generated stubs do, and copies each of [members], a visitor field's
+   name and what the oracle calls it, into [out]. It returns the consumed
+   prefix, or [-1] for a rejected or out-of-bounds frame. *)
+let pp_scan_stub ppf ~set i (schema : Wire.Everparse.t) members =
   Fmt.pf ppf
-    "CAMLprim value wire_diff_scan_%d(value buffer, value offset, value \
-     length, value out) {@\n"
-    i;
+    "CAMLprim value wire_diff_%s_%d(value buffer, value offset, value length, \
+     value out) {@\n"
+    set i;
   Fmt.pf ppf "  uint8_t *data; uint64_t len;@\n";
   Fmt.pf ppf
     "  if (!scan_frame(buffer, offset, length, &data, &len)) return \
@@ -194,11 +194,11 @@ let pp_scan_stub ppf i (schema : Wire.Everparse.t) members =
 
 (* The same case through its standalone projection, the default [.3d] output:
    the consumed prefix, or [-1]. *)
-let pp_standalone_stub ppf i (schema : Wire.Everparse.t) =
+let pp_standalone_stub ppf ~set i (schema : Wire.Everparse.t) =
   Fmt.pf ppf
-    "CAMLprim value wire_diff_standalone_%d(value buffer, value offset, value \
-     length) {@\n"
-    i;
+    "CAMLprim value wire_diff_%s_standalone_%d(value buffer, value offset, \
+     value length) {@\n"
+    set i;
   Fmt.pf ppf "  uint8_t *data; uint64_t len;@\n";
   Fmt.pf ppf
     "  if (!scan_frame(buffer, offset, length, &data, &len)) return \
@@ -242,69 +242,14 @@ let top_level codec members =
       else None)
     members
 
-let scanners schema_dir =
-  let structured =
-    List.map
-      (fun (Diff_codecs.Scan c) ->
-        let schema = Wire.Everparse.project ~mode:`Ffi c.codec in
-        ( c.label,
-          schema,
-          standalone c.codec,
-          List.map (fun (n, bits) -> (n, n, bits)) (scalar_members schema) ))
-      Diff_codecs.scan_cases
-  in
-  (* Each sampled shape under a name of its own, so its validators link next
-     to the fixed pipeline's of the same codec. A shape the scanner takes must
-     project: one that does not is a defect, as an EverParse rejection is. *)
-  let sampled, unprojected =
-    List.partition_map
-      (fun (i, (label, Fuzz_gen.Pack g)) ->
-        let codec =
-          Wire.Codec.rename (Fmt.str "Sampled%d" i) (Fuzz_gen.codec g)
-        in
-        match
-          let schema = Wire.Everparse.project ~mode:`Ffi codec in
-          ( label,
-            schema,
-            standalone codec,
-            top_level codec (scalar_members schema) )
-        with
-        | entry -> Left entry
-        | exception Invalid_argument message -> Right (label, message))
-      (List.mapi (fun i s -> (i, s)) (sampled_shapes ()))
-  in
-  Fmt.epr "diff-gen: structured oracle: %d cases and %d sampled shapes@."
-    (List.length structured)
-    (List.length sampled + List.length unprojected);
-  let fatal failures =
-    List.iter
-      (fun (label, message) -> Fmt.epr "diff-gen: FATAL %s: %s@." label message)
-      failures;
-    if failures <> [] then failwith "a scanned shape has no EverParse validator"
-  in
-  fatal unprojected;
-  let all = structured @ sampled in
-  Option.iter
-    (fun msg -> fatal [ ("EverParse", msg) ])
-    (generate_schemas schema_dir
-       (List.concat_map
-          (fun (_, ffi, standalone, _) -> [ ffi; standalone ])
-          all));
-  Wire_stubs.build_codec_archive ~schema_dir ~archive:"libscanvalidators.a" ();
-  let b = Buffer.create 2048 in
-  let ppf = Format.formatter_of_buffer b in
-  Fmt.pf ppf
-    "#include <stdint.h>\n#include <string.h>\n#include <caml/mlvalues.h>\n";
-  Fmt.pf ppf "#include \"EverParse.h\"\n";
+let fatal failures =
   List.iter
-    (fun (_, (ffi : Wire.Everparse.t), (standalone : Wire.Everparse.t), _) ->
-      let base = String.capitalize_ascii (Wire.Everparse.name ffi) in
-      Fmt.pf ppf "#include \"%s_Fields.h\"\n#include \"%s.h\"\n" base base;
-      Fmt.pf ppf "#include \"%s.h\"\n"
-        (String.capitalize_ascii (Wire.Everparse.name standalone)))
-    all;
-  Fmt.pf ppf
-    {|
+    (fun (label, message) -> Fmt.epr "diff-gen: FATAL %s: %s@." label message)
+    failures;
+  if failures <> [] then failwith "a scanned shape has no EverParse validator"
+
+let scan_prelude =
+  {|
 static void scan_error(const char *s, const char *f, const char *r, uint64_t k,
                        uint8_t *ctx, uint8_t *input, uint64_t pos) {
   (void)s; (void)f; (void)r; (void)k; (void)ctx; (void)input; (void)pos;
@@ -323,55 +268,138 @@ static int scan_frame(value buffer, value offset, value length,
 static int scan_ok(uint64_t end, uint64_t len) {
   return EverParseIsSuccess(end) && end <= len && end <= (uint64_t)Max_long;
 }
-|};
+|}
+
+(* The oracle [set]: the validators of [units], each the FFI and standalone
+   projections of a codec with the visitor members its stub reads, in
+   [schema_dir] and [lib<set>validators.a], their stubs in [<set>_ffi.c], and
+   [<set>_oracle_index.ml], whose [covered] gives each of [entries], a label
+   with the index of its unit, the members it reads, as the oracle names them
+   and with their width in bits, and the two stubs of its unit. *)
+let oracle ~set schema_dir units entries =
+  Option.iter
+    (fun msg -> fatal [ ("EverParse", msg) ])
+    (generate_schemas schema_dir
+       (List.concat_map (fun (ffi, standalone, _) -> [ ffi; standalone ]) units));
+  Wire_stubs.build_codec_archive ~schema_dir
+    ~archive:(Fmt.str "lib%svalidators.a" set)
+    ();
+  let b = Buffer.create 2048 in
+  let ppf = Format.formatter_of_buffer b in
+  Fmt.pf ppf
+    "#include <stdint.h>\n#include <string.h>\n#include <caml/mlvalues.h>\n";
+  Fmt.pf ppf "#include \"EverParse.h\"\n";
+  List.iter
+    (fun ((ffi : Wire.Everparse.t), (standalone : Wire.Everparse.t), _) ->
+      let base = String.capitalize_ascii (Wire.Everparse.name ffi) in
+      Fmt.pf ppf "#include \"%s_Fields.h\"\n#include \"%s.h\"\n" base base;
+      Fmt.pf ppf "#include \"%s.h\"\n"
+        (String.capitalize_ascii (Wire.Everparse.name standalone)))
+    units;
+  Fmt.pf ppf "%s" scan_prelude;
   List.iteri
-    (fun i (_, ffi, standalone, members) ->
-      pp_scan_stub ppf i ffi members;
-      pp_standalone_stub ppf i standalone)
-    all;
+    (fun i (ffi, standalone, members) ->
+      pp_scan_stub ppf ~set i ffi members;
+      pp_standalone_stub ppf ~set i standalone)
+    units;
   Format.pp_print_flush ppf ();
-  Out_channel.with_open_text "scan_ffi.c" (fun oc ->
+  Out_channel.with_open_text (set ^ "_ffi.c") (fun oc ->
       output_string oc (Buffer.contents b));
-  Out_channel.with_open_text "scan_oracle_index.ml" (fun oc ->
+  Out_channel.with_open_text (set ^ "_oracle_index.ml") (fun oc ->
       let ppf = Format.formatter_of_out_channel oc in
       List.iteri
         (fun i _ ->
           Fmt.pf ppf
             "external scan_%d : bytes -> int -> int -> int array -> int = \
-             \"wire_diff_scan_%d\" [@@@@noalloc]\n\
+             \"wire_diff_%s_%d\" [@@@@noalloc]\n\
              external standalone_%d : bytes -> int -> int -> int = \
-             \"wire_diff_standalone_%d\" [@@@@noalloc]\n"
-            i i i i)
-        all;
-      let entries ~first l =
-        List.iteri
-          (fun i (label, _, _, fields) ->
-            let i = first + i in
-            Fmt.pf ppf "(%S, ([ %a ], scan_%d, standalone_%d));\n" label
-              Fmt.(
-                list ~sep:(any "; ") (fun ppf (_, n, w) ->
-                    pf ppf "(%S, %d)" n w))
-              fields i i)
-          l
-      in
+             \"wire_diff_%s_standalone_%d\" [@@@@noalloc]\n"
+            i set i i set i)
+        units;
+      let units = Array.of_list units in
       Fmt.pf ppf
         "(* Each case's label, the scalar members of its visitor with their \
          width in bits, the stub of its FFI projection and the stub of its \
          standalone one. *)@\n";
       Fmt.pf ppf "let covered = [\n";
-      entries ~first:0 structured;
-      Fmt.pf ppf "]@\n@\n";
-      Fmt.pf ppf
-        "(* The same for each sampled shape the OCaml scanner takes, its \
-         visitor members its top-level fields, each named by its OCaml label. \
-         *)@\n";
-      Fmt.pf ppf "let sampled = [\n";
-      entries ~first:(List.length structured) sampled;
+      List.iter
+        (fun (label, i) ->
+          let _, _, members = units.(i) in
+          Fmt.pf ppf "(%S, ([ %a ], scan_%d, standalone_%d));\n" label
+            Fmt.(
+              list ~sep:(any "; ") (fun ppf (_, n, w) -> pf ppf "(%S, %d)" n w))
+            members i i)
+        entries;
       Fmt.pf ppf "]@.";
       Format.pp_print_flush ppf ())
+
+(* The structured cases, each with its visitor members under their own
+   name. *)
+let scanners schema_dir =
+  let units =
+    List.map
+      (fun (Diff_codecs.Scan c) ->
+        let schema = Wire.Everparse.project ~mode:`Ffi c.codec in
+        ( schema,
+          standalone c.codec,
+          List.map (fun (n, bits) -> (n, n, bits)) (scalar_members schema) ))
+      Diff_codecs.scan_cases
+  in
+  Fmt.epr "diff-gen: structured oracle: %d cases@." (List.length units);
+  oracle ~set:"scan" schema_dir units
+    (List.mapi
+       (fun i (Diff_codecs.Scan c) -> (c.label, i))
+       Diff_codecs.scan_cases)
+
+(* The sampled shapes, each validator under a name of its own so it links
+   next to the fixed pipeline's of the same codec. Shapes with the same
+   projections and members under one name, as a [uint64be] and a [float64be]
+   have, share one: EverParse would verify the same module twice. A shape the
+   scanner takes must project: one that does not is a defect, as an EverParse
+   rejection is. *)
+let sampled schema_dir =
+  let unit_of name codec =
+    let codec = Wire.Codec.rename name codec in
+    let schema = Wire.Everparse.project ~mode:`Ffi codec in
+    (schema, standalone codec, top_level codec (scalar_members schema))
+  in
+  let key (ffi, standalone, members) =
+    let text s = Wire.Private.Everparse.(Raw.to_3d (module_ s)) in
+    (text ffi, text standalone, members)
+  in
+  let shapes = sampled_shapes () in
+  let keyed, unprojected =
+    List.partition_map
+      (fun (label, Fuzz_gen.Pack g) ->
+        match key (unit_of "Sampled" (Fuzz_gen.codec g)) with
+        | k -> Left (label, k, Fuzz_gen.Pack g)
+        | exception Invalid_argument message -> Right (label, message))
+      shapes
+  in
+  fatal unprojected;
+  let index = Hashtbl.create 97 in
+  let units = ref [] in
+  let entries =
+    List.map
+      (fun (label, k, Fuzz_gen.Pack g) ->
+        match Hashtbl.find_opt index k with
+        | Some i -> (label, i)
+        | None ->
+            let i = Hashtbl.length index in
+            Hashtbl.add index k i;
+            units :=
+              unit_of (Fmt.str "Sampled%d" i) (Fuzz_gen.codec g) :: !units;
+            (label, i))
+      keyed
+  in
+  let units = List.rev !units in
+  Fmt.epr "diff-gen: sampled oracle: %d shapes, %d distinct@."
+    (List.length shapes) (List.length units);
+  oracle ~set:"sampled" schema_dir units entries
 
 let () =
   match Array.to_list Sys.argv with
   | [ _; "--scanners"; schema_dir ] -> scanners schema_dir
+  | [ _; "--sampled"; schema_dir ] -> sampled schema_dir
   | [ _; schema_dir ] -> fixed schema_dir
   | _ -> fixed "schemas"

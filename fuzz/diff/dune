@@ -79,9 +79,12 @@
     ./fuzz.exe
     @@))))
 
-; The EverParse validators of the structured cases (Diff_codecs.scan_cases)
-; and of every sampled shape the scanners take, which the scanner lanes
-; compare with: acceptance, the bytes consumed and the visitor's scalars.
+; The EverParse validators the scanner lanes compare with (acceptance, the
+; bytes consumed and the visitor's scalars), in two libraries: diff_scan_c
+; holds those of the structured cases (Diff_codecs.scan_cases), which every
+; lane compares, and diff_sampled_c those of every sampled shape the scanners
+; take, which only the software lanes link (through diff_sampled), so the
+; Hardcaml lanes never wait for EverParse to verify them.
 
 (rule
  (enabled_if
@@ -105,3 +108,26 @@
   (names scan_ffi)
   (extra_deps scan_schemas)
   (flags :standard -I scan_schemas)))
+
+(rule
+ (enabled_if
+  (= %{env:BUILD_EVERPARSE=} "1"))
+ (targets
+  (dir sampled_schemas)
+  sampled_ffi.c
+  sampled_oracle_index.ml
+  libsampledvalidators.a)
+ (action
+  (run %{dep:../../test/diff/gen_diff.exe} --sampled sampled_schemas)))
+
+(library
+ (name diff_sampled_c)
+ (modules sampled_oracle_index)
+ (enabled_if
+  (= %{env:BUILD_EVERPARSE=} "1"))
+ (foreign_archives sampledvalidators)
+ (foreign_stubs
+  (language c)
+  (names sampled_ffi)
+  (extra_deps sampled_schemas)
+  (flags :standard -I sampled_schemas)))
