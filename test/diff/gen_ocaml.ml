@@ -4,7 +4,9 @@
    one type, and the codecs it refused with its reason; then the scanners. The
    first file named on the command line is the index, which lists them; the
    others are the shards that define them, each compiled on its own. [--oxcaml]
-   generates for the OxCaml target. *)
+   generates for the OxCaml target, and [--simd] with it gives each scanner
+   the SIMD lanes of its reduction where the generator takes [~simd:true]
+   (OxCaml on arm64 or amd64). *)
 
 open Wire.Private
 module T = Types
@@ -12,6 +14,8 @@ module P = Wire_ocaml.Plan
 
 let target =
   if Array.exists (String.equal "--oxcaml") Sys.argv then `OxCaml else `OCaml
+
+let simd = target = `OxCaml && Array.exists (String.equal "--simd") Sys.argv
 
 type field = {
   name : string;
@@ -630,8 +634,17 @@ let scanners ~codec c modules =
         | None -> (Wire_ocaml.v ~target:t ~folds c, None)
         | Some tree -> (
             let (Diff_ocaml.R (r, _)) = Diff_ocaml.reduction_of tree in
+            let reduces = [ Wire_ocaml.reduce r ] in
+            let lanes () =
+              if simd && t = `OxCaml then
+                try Some (Wire_ocaml.v ~target:t ~simd ~folds ~reduces c)
+                with Invalid_argument _ -> None
+              else None
+            in
             match
-              Wire_ocaml.v ~target:t ~folds ~reduces:[ Wire_ocaml.reduce r ] c
+              match lanes () with
+              | Some g -> g
+              | None -> Wire_ocaml.v ~target:t ~folds ~reduces c
             with
             | g -> (g, Some (Diff_ocaml.show_reduction tree))
             | exception Invalid_argument _ ->
@@ -828,12 +841,15 @@ let write_index file ~qualify ~cases ~refused ~scans ~sampled ~scan_refused =
       Format.pp_print_flush ppf ())
 
 let usage () =
-  Fmt.epr "usage: %s [--oxcaml] INDEX.ml SHARD.ml...@." Sys.argv.(0);
+  Fmt.epr "usage: %s [--oxcaml [--simd]] INDEX.ml SHARD.ml...@." Sys.argv.(0);
   exit 2
 
 (* Writes the index to the first file and the shards to the others. *)
 let () =
-  match List.filter (( <> ) "--oxcaml") (List.tl (Array.to_list Sys.argv)) with
+  let flag a = a = "--oxcaml" || a = "--simd" in
+  match
+    List.filter (fun a -> not (flag a)) (List.tl (Array.to_list Sys.argv))
+  with
   | [] | [ _ ] -> usage ()
   | index :: shards ->
       let cases, refused = cases () in
