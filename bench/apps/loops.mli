@@ -16,12 +16,10 @@ val restamp : bytes -> int -> bytes -> bytes
 val frame : int -> bytes -> bytes
 (** [frame n out] writes [n] TM frames of a packet stream into [out]. *)
 
-val report : int -> bytes -> bytes
-(** [report n out] writes [n] CLCW words into [out]. *)
-
-val clcw : bytes -> int
-(** [clcw buf] counts the CLCW words of [buf] that report an anomaly, through
-    the fold of the generated CLCW module. *)
+val frame_loss : bytes -> int
+(** [frame_loss buf] counts the TM frames of [buf] whose master channel frame
+    count is not one past the frame's before, through the reduction of the
+    generated TM frame module. *)
 
 val itch : Itch_workload.t -> bytes -> int -> int
 (** [itch t buf off] handles the ITCH message at [off] in [buf], as

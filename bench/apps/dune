@@ -1,9 +1,9 @@
-; The application benchmarks (bench/routing, bench/gateway, bench/clcw,
-; bench/itch) across
-; languages: their OCaml workloads and the same application logic over the
-; OCaml Wire_ocaml generates (this directory: for the OCaml target on OCaml, for
-; the OxCaml target on an OxCaml compiler), against the same logic over the
-; Rust Wire_rust generates and over released crates (cargo/, a cargo project
+; The application benchmarks (bench/routing, bench/gateway, frame loss over
+; the frames of bench/gateway, bench/itch) across languages: their OCaml
+; workloads and the same application logic over the OCaml Wire_ocaml
+; generates (this directory: for the OCaml target on OCaml, for the OxCaml
+; target on an OxCaml compiler), against the same logic over the Rust
+; Wire_rust generates and over released crates (cargo/, a cargo project
 ; outside the dune build so that dune never needs the network). `make
 ; bench-apps-rust` runs both and prints the tables.
 
@@ -18,11 +18,6 @@
   (run ./gen.exe %{targets})))
 
 (rule
- (targets g_tm_frame.ml g_tm_frame.mli)
- (action
-  (run ./gen.exe %{targets})))
-
-(rule
  (targets g_itch.ml g_itch.mli)
  (action
   (run ./gen.exe %{targets})))
@@ -32,8 +27,8 @@
  (action
   (run ./gen.exe %{targets})))
 
-; On OxCaml for arm64 and amd64 the CLCW records get SIMD lanes, which [Lanes]
-; uses.
+; On OxCaml for arm64 and amd64 the TM frame module is generated with
+; ~simd:true, so its reduction may take SIMD lanes.
 
 (rule
  (enabled_if
@@ -42,7 +37,7 @@
    (and
     (<> %{architecture} arm64)
     (<> %{architecture} amd64))))
- (targets g_clcw.ml g_clcw.mli)
+ (targets g_tm_frame.ml g_tm_frame.mli)
  (action
   (run ./gen.exe %{targets})))
 
@@ -53,35 +48,12 @@
    (or
     (= %{architecture} arm64)
     (= %{architecture} amd64))))
- (targets g_clcw.ml g_clcw.mli)
+ (targets g_tm_frame.ml g_tm_frame.mli)
  (action
   (setenv
    WIRE_SIMD
    1
    (run ./gen.exe %{targets}))))
-
-; [Lanes] is the CLCW logic over those lanes, four words per NEON register, on
-; OxCaml for arm64 or amd64; elsewhere it has no rows.
-
-(rule
- (enabled_if
-  (and
-   (= %{ocaml-config:ox} true)
-   (or
-    (= %{architecture} arm64)
-    (= %{architecture} amd64))))
- (action
-  (copy lanes.neon.ml lanes.ml)))
-
-(rule
- (enabled_if
-  (or
-   (<> %{ocaml-config:ox} true)
-   (and
-    (<> %{architecture} arm64)
-    (<> %{architecture} amd64))))
- (action
-  (copy lanes.none.ml lanes.ml)))
 
 ; [Loops] is the application logic over the generated code, the same source on
 ; OCaml and on OxCaml. Nothing runs the bench as bytecode, so it is built native
@@ -90,12 +62,12 @@
 (executable
  (name bench)
  (modes native)
- (modules bench loops lanes g_space_packet g_tm_frame g_clcw g_itch g_ouch)
+ (modules bench loops g_space_packet g_tm_frame g_itch g_ouch)
  (libraries
   bench_lib
   routing_workload
   gateway_workload
-  clcw_workload
   itch_workload
   wire.runtime
+  unix
   fmt))

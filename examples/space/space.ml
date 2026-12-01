@@ -235,10 +235,12 @@ let f_tf_first_hdr = Field.v "FirstHdrPtr" (bits ~width:11 U16be)
 (* Bound fields -- created before the codec so they ARE the codec's fields *)
 let bf_tf_vcid = Codec.(f_tf_vcid $ fun (f : tm_frame) -> f.vcid)
 let bf_tf_first_hdr = Codec.(f_tf_first_hdr $ fun (f : tm_frame) -> f.first_hdr)
+let f_tf_mc_count = Field.v "MCCount" (bits ~width:8 U16be)
+let bf_tf_mc_count = Codec.(f_tf_mc_count $ fun (f : tm_frame) -> f.mc_count)
 
-let bf_tf_mc_count =
-  Codec.(
-    Field.v "MCCount" (bits ~width:8 U16be) $ fun (f : tm_frame) -> f.mc_count)
+let frame_loss =
+  let mc = Field.ref f_tf_mc_count in
+  Reduce.count Expr.(mc <> (previous ~first:(int 255) mc + int 1) land int 0xFF)
 
 let bf_tf_vc_count =
   Codec.(

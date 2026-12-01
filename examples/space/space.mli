@@ -149,6 +149,15 @@ val f_tf_vcid : int Wire.Field.t
 val f_tf_first_hdr : int Wire.Field.t
 (** Zero-copy field accessor for the First Header Pointer (11-bit bitfield). *)
 
+val f_tf_mc_count : int Wire.Field.t
+(** The Master Channel Frame Count (8-bit bitfield). *)
+
+val frame_loss : int Wire.Reduce.t
+(** [frame_loss] counts the frames whose master channel frame count is not one
+    past the frame's before, modulo 256: one for each run of lost frames. The
+    count before the first frame is taken as 255, so a stream that starts at 0
+    loses none. *)
+
 val bf_tf_vcid : (int, tm_frame) Wire.Codec.field
 (** Bound field for the VCID field. *)
 

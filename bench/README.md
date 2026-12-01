@@ -66,60 +66,61 @@ that the cross-language rows below run the same code.
 
 ## Cross-language applications (`bench/apps/`)
 
-The same three workloads, and a fourth, ITCH, on OCaml, on OCaml with
-flambda, on OxCaml, in Rust, and over released crates that read and write
-the same headers, each pass over the whole input its generator writes. Each
-space workload has a reading side, what a ground
-station does with the stream, and a writing side, what the spacecraft or a
-relay does to produce it; ITCH writes its orders as it reads
+Four workloads on OCaml, on OCaml with flambda, on OxCaml, in Rust, and
+over released crates that read and write the same headers, each pass over
+the whole input its generator writes: the routing and gateway workloads of
+`bench/routing` and `bench/gateway`, frame loss, a ground station's count of
+the frames it missed, over the gateway input, and ITCH. Routing and gateway
+have a reading side, what a ground station does with the stream, and a
+writing side, what the spacecraft or a relay does to produce it; frame loss
+only reads, and ITCH writes its orders as it reads
 ([below](#itch-a-market-data-handler-per-message-benchitch)):
 
 | Workload | Input | Work per item | Result |
 |---|---|---|---|
 | `routing` | 10M space packet headers of 14 to 262 bytes, the last packet in the buffer truncated so that the reader wraps to the first for its last 1 in 64 | read APID and data length, count the APID's route, skip the packet | the four route counts |
 | `routing_write` | the same packets | read APID and data length, then write the packet's header at the same offset of an output buffer with the next sequence count of its route: the forwarding rewrite of a router that re-numbers each route's packets | FNV-1a hash of the output |
-| `gateway` | 1M TM frames of 1115 bytes, 1 in 64 idle (first header pointer 0x7FE, no packet starts in it) | read the frame's VCID and first header pointer, then the APID and sequence count of each 70-byte packet starting in it; fold them into an FNV-1a hash | the hash |
+| `gateway` | 1M TM frames of 1115 bytes, 1 in 64 idle (first header pointer 0x7FE, no packet starts in it), the master channel frame count skipping one every 1000 frames | read the frame's VCID and first header pointer, then the APID and sequence count of each 70-byte packet starting in it; fold them into an FNV-1a hash | the hash |
 | `gateway_write` | none, 1M frames out | build each frame from a packet stream: write its primary header (VCID, master and virtual channel counts, first header pointer), then the header of each 70-byte packet starting in it, laid out as the `gateway` input without its idle frames | FNV-1a hash of the output |
-| `clcw` | 1M CLCW words, with wait, retransmit and lockout set on words of their own and a report value skipped now and then | load the word, take lockout, wait, retransmit and report value, count an anomaly | the anomaly count |
-| `clcw_write` | none, 1M words out | write the CLCW a FARM reports with each frame: report value, lockout, wait and retransmit from its state | FNV-1a hash of the output |
+| `frame_loss` | the `gateway` frames, each in a slot of 1115 bytes | read the master channel frame count, count the frame when it is not one past the frame's before, modulo 256 (`Space.frame_loss`, a `Wire.Reduce.count` with `Expr.previous`) | the frames lost, 999 on 1M frames |
 | `itch` | 10M Nasdaq TotalView-ITCH 5.0 messages of one trading day, 3000 stocks | check the message, update the order book, write an OUCH 4.2 Enter Order on an execution of a watched stock; timed per pass and per message | the day's counts, the hashes of the book and of the orders |
 
 | Row | Implementation | API |
 |---|---|---|
-| `Wire.Codec` | the OCaml workload (OCaml 5, OxCaml) | CLCW: `View.fold` of the four fields over the words back to back. Routing and gateway: `View.check` per header, then `View.get` per field. Writing: `Codec.encode` of the default header with the fields that vary, one call per header |
-| `wire.ocaml` | generated OCaml, the module `Wire_ocaml.v` declares for `Space.packet_codec`, `Space.tm_frame_codec`, `Space.clcw_codec` (with `~folds`, the fold of the four fields CLCW reads): default target on OCaml 5, ``~target:`OxCaml`` on OxCaml | CLCW: `fold buf ~init ~f` over the words back to back. Routing and gateway: `check buf ~off` per header, the check of a codec of constant size, which takes no window, then an accessor per field. Writing: `write`, which takes the fields' values and tests each bitfield's range, per header |
-| `wire.rust` | generated Rust, the module `Wire_rust.v` declares for the same codecs (with `~fold` for CLCW) | CLCW: `fold(buf, Records::BackToBack, init, None, f)`. Routing and gateway: `check(buf, off)` and `get` per header, then an accessor per field. Writing: `encode` of a `Record` literal per header |
+| `Wire.Codec` | the OCaml workload (OCaml 5, OxCaml) | Frame loss: `View.reduce ~stride:1115` of `Space.frame_loss`. Routing and gateway: `View.check` per header, then `View.get` per field. Writing: `Codec.encode` of the default header with the fields that vary, one call per header |
+| `wire.ocaml` | generated OCaml, the module `Wire_ocaml.v` declares for `Space.packet_codec` and `Space.tm_frame_codec` (with `~reduces`, the reduction `frame_loss`): default target on OCaml 5, ``~target:`OxCaml`` on OxCaml | Frame loss: `frame_loss ~stride:1115 buf`. Routing and gateway: `check buf ~off` per header, the check of a codec of constant size, which takes no window, then an accessor per field. Writing: `write`, which takes the fields' values and tests each bitfield's range, per header |
+| `wire.rust` | generated Rust, the module `Wire_rust.v` declares for the same codecs (with `~reduces`) | Frame loss: `frame_loss(buf, Records::Slots(1115))`. Routing and gateway: `check(buf, off)` and `get` per header, then an accessor per field. Writing: `encode` of a `Record` literal per header |
 | `spacepackets` 0.19 (routing, gateway packets) | hand-written, zerocopy-based | `SpHeader::from_be_bytes`, then `apid()`, `data_len()`, `seq_count()`. Writing: `SpHeader::new_from_fields`, then `write_to_slice` |
 | `ccsds_primary_header` 0.15 (routing) | hand-written | `PrimaryHeader::from_slice`, then `control.apid()` and `length.length_field()`. Writing: the setters of its three words, then their bytes |
-| `gaia-ccsds-c2a` 1.2 (routing, CLCW) | `modular-bitfield` structs over zerocopy | `PrimaryHeader` through `LayoutVerified::new_unaligned_from_prefix`, as its `SpacePacket` reads it; `CLCW::from_bytes`. Writing: the `with_<field>` builders, then `into_bytes` |
-| `chronus-gateway` 1.0.0-rc.1 (gateway frames) | hand-written | `TmFrameHeader::parse`, with `spacepackets` for the packets. Writing: `TmFrameHeader::to_bytes`, the header parsed once and its fields set per frame, as the type is `#[non_exhaustive]` |
+| `gaia-ccsds-c2a` 1.2 (routing) | `modular-bitfield` structs over zerocopy | `PrimaryHeader` through `LayoutVerified::new_unaligned_from_prefix`, as its `SpacePacket` reads it. Writing: the `with_<field>` builders, then `into_bytes` |
+| `chronus-gateway` 1.0.0-rc.1 (gateway frames, frame loss) | hand-written | `TmFrameHeader::parse`, then `mc_frame_count` for frame loss, with `spacepackets` for the packets of gateway. Writing: `TmFrameHeader::to_bytes`, the header parsed once and its fields set per frame, as the type is `#[non_exhaustive]` |
 | `itchy` 0.3.4 (ITCH) | nom-based | `MessageStream::from_reader`, then a match on `Message::body`; the orders through the generated OUCH module |
 
 The `Wire.Codec` rows run `Routing_workload.run_packets`,
-`Gateway_workload.checksum` and `Clcw_workload.run_all`, the code the
-EverParse comparisons time, and on the writing side
-`Routing_workload.restamp`, `Gateway_workload.frame` and
-`Clcw_workload.report`. The other rows run the same application logic,
-written as a user of each library writes it, with plain checked indexing,
-and every row gives the same result. A loop over many records is the
-codec's fold where the records lie as a fold takes them: the CLCW words,
-back to back. Routing reads a set number of packets and wraps to offset 0
+`Gateway_workload.checksum`, the code the EverParse comparisons time, and
+`Gateway_workload.frame_loss`, and on the writing side
+`Routing_workload.restamp` and `Gateway_workload.frame`. The other rows run
+the same application logic, written as a user of each library writes it,
+with plain checked indexing, and every row gives the same result. A loop
+over many records whose work is an expression of their fields is a
+reduction, which the generators compile: frame loss, the frames in slots of
+1115 bytes. Routing reads a set number of packets and wraps to offset 0
 after the truncated last one, and gateway reads packets at a stride inside
-each frame's data field, from an offset the frame header gives; the fold
-takes records from offset 0 to the end of the buffer, so those two loops
-check each header. `bench/apps/loops.ml` writes the loops
+each frame's data field, from an offset the frame header gives; a fold or a
+reduction takes records back to back from offset 0, in slots or in frames
+it is given, so those two loops check each header. `bench/apps/loops.ml` writes the loops
 over the generated OCaml, the same source for OCaml 5 and for OxCaml.
 `bench/apps/cargo/src/main.rs` writes them over the generated Rust, whose
 `check` checks a header once before its accessors read it, and over the
 crates; the Rust rows of a workload share one loop and differ only in the
 header reader and writer they call.
-No EverParse row runs here: those stay in `make bench-routing`,
-`bench-gateway` and `bench-clcw`.
+No EverParse row runs here: those stay in `make bench-routing` and
+`bench-gateway`.
 
 Crates: `spacepackets`, `ccsds_primary_header` and `gaia-ccsds-c2a` read
 and write the space packet primary header; `chronus-gateway` the CCSDS TM
 transfer frame primary header (CCSDS 132.0), with `spacepackets` for the
-packets it carries; `gaia-ccsds-c2a` the CLCW (CCSDS 232.0). Each crate row
+packets it carries. Each crate row
 reads exactly the fields the other rows read, through the crate's own
 types. `chronus-gateway` is a gateway application whose library pulls in
 its server's dependencies (tokio, axum and more): it takes `cargo/Cargo.lock`
@@ -159,41 +160,41 @@ the row's `RESULT` line with the same result and the counters read some
 instructions. The cycles move with the load and the core a row lands on, the
 instructions do not.
 
-| Row | routing | gateway | clcw | routing_write | gateway_write | clcw_write |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| wire.rust | 26.1 / 13.5 | 459 / 131 | 12.2 / 3.2 | 43.1 / 18.1 | 355 / 56.3 | 5.2 / 2.1, vectorised |
-| spacepackets 0.19 | 27.2 / 16.2 | - | - | 43.2 / 15.5 | - | - |
-| ccsds_primary_header 0.15 | 27.3 / 17.0 | - | - | 40.1 / 17.2 | - | - |
-| gaia-ccsds-c2a 1.2 | 24.1 / 13.5 | - | 12.2 / 2.9 | 43.5 / 17.1 | - | 4.3 / 1.3, vectorised |
-| chronus-gateway 1.0.0-rc.1 + spacepackets 0.19 | - | 356 / 131 | - | - | 354 / 67.6 | - |
-| wire.ocaml, OxCaml target | 44.1 / 13.3 | 656 / 193 | 42.1 / 9.1 | 72.7 / 20.3 | 556 / 91.4 | 51.2 / 11.1 |
-| NEON lanes, OxCaml | - | - | 10.7 / 1.7 | - | - | 6.9 / 0.90 |
-| wire.ocaml, OCaml flambda | 56.3 / 16.2 | 1009 / 197 | 46.8 / 10.6 | 105 / 20.7 | 890 / 123 | 66.0 / 11.3 |
-| wire.ocaml, OCaml | 56.2 / 15.7 | 793 / 199 | 47.1 / 8.8 | 105 / 22.5 | 890 / 137 | 66.2 / 7.8 |
-| Wire.Codec, OxCaml | 107 / 49.4 | 1206 / 224 | 119 / 20.4 | 197 / 36.8 | 1997 / 300 | 136 / 22.7 |
-| Wire.Codec, OCaml flambda | 103 / 53.4 | 1363 / 222 | 139 / 21.3 | 208 / 33.0 | 2169 / 264 | 142 / 16.5 |
-| Wire.Codec, OCaml | 100 / 55.6 | 1239 / 222 | 146 / 17.7 | 206 / 39.0 | 2194 / 295 | 142 / 17.7 |
+| Row | routing | gateway | frame_loss | routing_write | gateway_write |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| wire.rust | 26.1 / 13.5 | 459 / 131 | 5.6 | 43.1 / 18.1 | 355 / 56.3 |
+| spacepackets 0.19 | 27.2 / 16.2 | - | - | 43.2 / 15.5 | - |
+| ccsds_primary_header 0.15 | 27.3 / 17.0 | - | - | 40.1 / 17.2 | - |
+| gaia-ccsds-c2a 1.2 | 24.1 / 13.5 | - | - | 43.5 / 17.1 | - |
+| chronus-gateway 1.0.0-rc.1 + spacepackets 0.19 | - | 356 / 131 | 5.9 | - | 354 / 67.6 |
+| wire.ocaml, OxCaml target | 44.1 / 13.3 | 656 / 193 | 7.8 | 72.7 / 20.3 | 556 / 91.4 |
+| wire.ocaml, OCaml flambda | 56.3 / 16.2 | 1009 / 197 | not measured | 105 / 20.7 | 890 / 123 |
+| wire.ocaml, OCaml | 56.2 / 15.7 | 793 / 199 | 46 | 105 / 22.5 | 890 / 137 |
+| Wire.Codec, OxCaml | 107 / 49.4 | 1206 / 224 | 533 | 197 / 36.8 | 1997 / 300 |
+| Wire.Codec, OCaml flambda | 103 / 53.4 | 1363 / 222 | not measured | 208 / 33.0 | 2169 / 264 |
+| Wire.Codec, OCaml | 100 / 55.6 | 1239 / 222 | 752 | 206 / 39.0 | 2194 / 295 |
 
-The two Rust `clcw_write` rows are autovectorised: LLVM turns their loops
-into NEON code that builds several words per instruction, where every other
-cell but the NEON lanes row runs one item at a time, so they do not compare
-loop for loop with the OCaml rows.
+The `frame_loss` column is instructions only, measured at the commit that
+adds the workload on the same host: each row with 1 and with 201 timed
+passes (21 for `Wire.Codec`), as `bench/count.sh` does with 21, because a row
+that spends a few instructions per frame drowns in the noise of 20 passes;
+the median of three runs. The OxCaml row reads four frames per NEON register
+(below); its loop, read from `objdump -d`, is 62 instructions per 8 frames,
+7.75 a frame, where the scalar loop the generator writes without `~simd`
+runs 47 per 4 frames, 11.75 a frame.
 
 Every row gave `(hk=40039 sci=34986 diag=19980 idle=4995)` on routing,
-`203423907276323163` on gateway and 3879 on clcw, and wrote buffers hashing
-to `34573b9d7391d744` (routing), `1228726ff2ca7adb` (gateway) and
-`3bd5c8be11c13745` (clcw). The inputs hold one of each kind of anomaly the
-readers test for, so every row takes each branch: the routing stream ends in
-a truncated packet after which the reader wraps, one gateway frame in 64 is
-idle, and CLCW words carry wait, retransmit and lockout and skip report
-values; writing sets lockout, wait and retransmit too, and the crate's CCSDS
-232.0 words and the codec's hash the same.
+`203423907276323163` on gateway and 99 on frame_loss (100,000 frames), and
+wrote buffers hashing to `34573b9d7391d744` (routing) and `1228726ff2ca7adb`
+(gateway). The inputs hold one of each kind of anomaly the readers test for,
+so every row takes each branch: the routing stream ends in a truncated
+packet after which the reader wraps, one gateway frame in 64 is idle, and
+the master channel frame count skips one every 1000 frames.
 
 The released crates are the reference these rows aim to beat. Against the
 crate row with the fewest instructions on each workload, the OxCaml
-`wire.ocaml` row spends 1.6 to 3.8 times the instructions where both work
-one item at a time, and about 15 times on `clcw_write`, whose crate loop LLVM
-vectorises. The counts below are the median of five runs of
+`wire.ocaml` row spends 1.3 to 2.0 times the instructions: 1.3 on
+`frame_loss`, where its loop is the reduction's SIMD lanes. The counts below are the median of five runs of
 `bench/count.sh` on each row, with the inputs of `make bench-apps-count`
 (100,000 items), at the commit before the one that adds them, on the ARM64
 macOS host above under a load average of 20 to 30. The counts of one row
@@ -212,8 +213,7 @@ instructions on the path a well-formed item takes:
 | `routing_write` | `ccsds_primary_header` 0.15 | 40.6 / 79.7 | 40 / 80 |
 | `gateway` | `chronus-gateway` + `spacepackets` | 356 / 630 per frame | 22 / 39 per packet |
 | `gateway_write` | `chronus-gateway` + `spacepackets` | 353 / 580 per frame | 21 / 34 per packet |
-| `clcw` | `gaia-ccsds-c2a` 1.2 | 11.9 / 45.2 | 12 / 44 |
-| `clcw_write` | `gaia-ccsds-c2a` 1.2 | 4.1 / 60.0 | 68 per 16 words / 60 |
+| `frame_loss` | `chronus-gateway` | 5.9 / 7.8 | about 6 / 7.75 |
 
 Each instruction the OxCaml loop runs beyond the crate's falls in one of
 four kinds: what `Wire_ocaml` generates, what the harness writes, what the
@@ -236,16 +236,20 @@ open OxCaml issue of each compiler item where one exists:
 | `routing_write` | the routing items above; the output's length read again for each write's frame test (`ldur`, `lsl`, `lsr`, `lsl`, `sub`, `add`, `ldrb`, `sub`), 8, and that test, with `off < 0` tested again after the read's check of the same offset, 4: oxcaml/oxcaml#8175 and oxcaml/oxcaml#8182; the range test of the APID and the sequence count, which LLVM proves, 5: oxcaml/oxcaml#2436; the 32-bit store's swap as `rev x` then `asr #32`, 1, and `uxth` after `rev16`, 1: oxcaml/oxcaml#8184; the data length tagged then untagged for its store, 3: oxcaml/oxcaml#8173; the APID and the count untagged for the header word, 2: tagging |
 | `gateway` | per packet, the FNV prime and basis rebuilt by `mov`/`movk`, 8: oxcaml/oxcaml#8183 and oxcaml/oxcaml#8175; the `ok` flag of the `while` taken through `cset` and `cbnz` twice, 4, and the `or #1` of `hash_int` on a tagged `int`, 2: no issue yet; the poll, 3: the runtime |
 | `gateway_write` | per packet, the range test of the APID and the count the loop masks, 5: oxcaml/oxcaml#2436; the 32-bit store's swap, 1: oxcaml/oxcaml#8184; APID and count masked and untagged from the tagged packet number, 4: tagging; `off + 70` and the frame end recomputed, 1: oxcaml/oxcaml#8175; the poll, 3: the runtime. Per frame, the range test of the four computed header fields `write` makes, 8: oxcaml/oxcaml#2436 |
-| `clcw` | each of three flags as `lsr`, `orr`, `and`, `cmp`, `b.ne` where `gaia-ccsds-c2a` has one `tst` and one `tbnz` for all three, 12: oxcaml/oxcaml#8172; the word zero-extended again after `rev w`, 1: oxcaml/oxcaml#8184; the word tagged, 2; the bounds of each word checked, which `chunks_exact` proves, 5: oxcaml/oxcaml#2436; the offset tagged, 3: oxcaml/oxcaml#8171; the poll, 3: the runtime |
-| `clcw_write` | LLVM vectorises the crate's loop, OxCaml vectorises none (the NEON lanes row is that loop written by hand); one word at a time, the range test of the four computed fields, 7: oxcaml/oxcaml#2436; each field untagged before its shift, 4: tagging; the 32-bit store's swap, 1: oxcaml/oxcaml#8184; the buffer's length read again for each word's frame test, 12: oxcaml/oxcaml#8175 |
+| `frame_loss` | per 8 frames, against two `chronus-gateway` frames' worth of loop each: each frame's 32-bit word loaded at a tagged offset, `add`, `add` (1115 times its lane does not fit one immediate) and `add ..., asr #1` to untag before the `ldrsw`, 3 a frame where the crate's byte load addresses from a pointer; each word put in its lane, `fmov` or `mov.s`, 1 a frame; per group of four, `ushr`, `and`, `ext`, `add`, `and`, `cmeq`, `sub` and a `mov.16b` the register allocator adds, 8; the offset advanced by two `add`s per group (4 times 1115 needs two immediates); the poll and the bound once per 8 frames |
 
-A flag tested as `w land mask <> 0` instead of `(w lsr k) land 1 <> 0`
-takes one instruction fewer on OxCaml, `mov`, `and`, `cmp`, `b.ne`, as the
-tagged mask is not an arm64 logical immediate, and is no `tst` or `tbnz`
-until oxcaml/oxcaml#8172 is fixed: the `clcw` loop goes from 44 to 41. A
-generated accessor returns the field's `int`, so that form would need a
-boolean reader of a 1-bit field, which no codec here declares (`Wire.bit`
-goes through a named map).
+Frame loss is the one workload where the per-record logic is data the
+generator compiles, `Space.frame_loss`, a `Wire.Reduce.count` with
+`Expr.previous`: the module `Wire_ocaml` writes with `~simd:true` reads four
+frames' first words into a NEON register with `Vec.gather`, takes the
+master channel frame count of each with one shift and one mask, compares it
+with the lane before (`Vec.before`) plus one, and subtracts the comparison's
+mask from a lane accumulator, summed once per block. That loop runs 7.75
+instructions a frame against 11.75 for the scalar loop over the fold's walk,
+so the generator keeps the lanes, but it does not reach the crate's 5.9 or
+the generated Rust's 5.6: the strided loads cost more than the arithmetic
+they feed, 4 instructions a frame of addressing, load and lane insert,
+where LLVM's scalar loop spends one byte load.
 
 On routing, LLVM reads `gaia-ccsds-c2a`'s `PrimaryHeader` with two `ldrb`
 for the APID and one `ldrh` and `rev16` for the data length; the APID has 11
@@ -271,7 +275,7 @@ On writing, the crates never branch on a field's value:
 fire, so no range branch is left in their loops. The generated OCaml checks
 a value against its field's width wherever the compiler cannot prove it
 fits: on `gateway_write`, every field of the frame header `write` takes; on
-`clcw_write`, the four fields that vary per word; on `routing_write`, the
+`routing_write`, the
 APID and the sequence count, where LLVM proves the `[u16; 4]` counts stay
 below 2^14 and drops `ccsds_primary_header`'s mask. Per packet of
 `gateway_write`, `spacepackets` stores the data length from a register set
@@ -279,9 +283,7 @@ before the loop and addresses both stores from one base, where OxCaml stores
 the constant data length with `orr` and `strh`, computes the second store's
 address from the tagged offset, masks and untags the APID and count from the
 tagged packet number, and polls.
-`gaia-ccsds-c2a`'s `with_<field>` builders vectorise: 68 NEON instructions
-build 16 CLCW words, with the byte order folded into the shifts. Stock OCaml
-also assembles the 32-bit word on tagged integers, with a `sxtw` on each
+Stock OCaml assembles the 32-bit word on tagged integers, with a `sxtw` on each
 side of the `rev` that does nothing (`sxtw x3, w2`, `rev w4, w3`,
 `sxtw x5, w4`, `str w5`), where OxCaml builds it untagged. `Wire.Codec`
 writes a header with `Codec.encode` of a record, whose code has not been read
@@ -295,13 +297,7 @@ the two 64-bit constants each `hash_int` multiplies and adds with again with `mo
 pairs inside the loop, 8 instructions per packet, and a `hash_int` on a
 tagged `int` is `eor`, `orr #1` and `madd`, where LLVM's is `eor` and `mul`
 with the 63-bit mask moved out to once per frame; the loop's `ok` flag goes
-through `cset` and `cbnz`. On clcw, `gaia-ccsds-c2a`'s `CLCW` getters compile
-to two byte loads (`ldurb` of the flags byte, `ldrb` of the report value),
-one `tst #0x30` and one `tbnz #3` for the three flags, and no bounds check,
-which `chunks_exact` proves; OxCaml loads the word (`ldrsw`, `rev`), tags it,
-takes each flag with `lsr`, `orr`, `and`, `cmp` and `b.ne`, checks the word's
-bounds and polls. The NEON lanes row reads a CLCW word in 10.5 instructions,
-below the crate's 11.5, and writes one in 7.0 against the crate's 4.5.
+through `cset` and `cbnz`.
 
 Every hash the workloads compute (the gateway checksum and the hash of a
 written buffer) is FNV-1a modulo 2^63: OCaml's native `int`, whose
@@ -310,12 +306,14 @@ low 63 bits after each product, so every row agrees. A 64-bit hash would be
 an `int64` in OCaml, boxed wherever it crosses a call the compiler leaves
 out of line, which measures the language's `int64` rather than the codec.
 
-`BENCH_APPS_PACKETS`, `BENCH_APPS_FRAMES`, `BENCH_APPS_WORDS` and
-`BENCH_APPS_MESSAGES` size the inputs (`BENCH_APPS_COUNT` and
-`BENCH_APPS_COUNT_MESSAGES` those `make bench-apps-count` counts on), `BENCH_APPS_RUNS` the number of timed passes, and `FLAMBDA_SWITCH`
+`BENCH_APPS_PACKETS`, `BENCH_APPS_FRAMES` and `BENCH_APPS_MESSAGES` size
+the inputs (`BENCH_APPS_COUNT` and `BENCH_APPS_COUNT_MESSAGES` those `make
+bench-apps-count` counts on), `BENCH_APPS_RUNS` the number of timed passes,
+and `FLAMBDA_SWITCH`
 and `OXCAML_SWITCH` name the switches of OCaml with flambda and of OxCaml,
 as for `make bench-rust`. Each harness runs a
-workload's writing side with `write`, and runs only the row a last argument
+workload's writing side with `write` (frame loss has none, and lists no
+row), and runs only the row a last argument
 names exactly, failing when no row has that name, or prints its row names
 with `--list`: `bench.exe (run | write) FILE ITEMS RUNS [ROW | --list]` or
 `wire-bench-apps [run | write] FILE ITEMS RUNS [ROW | --list]`.

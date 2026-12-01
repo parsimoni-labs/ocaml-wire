@@ -1,33 +1,33 @@
-//! The application benchmarks of `bench/routing`, `bench/gateway` and
-//! `bench/clcw`, over the Rust that `Wire_rust` generates from the codecs
-//! they use (`Space.packet_codec`, `Space.tm_frame_codec`,
-//! `Space.clcw_codec`) and over released crates. Each workload runs the
+//! The application benchmarks of `bench/routing` and `bench/gateway`, and
+//! frame loss over the frames of `bench/gateway`, over the Rust that
+//! `Wire_rust` generates from the codecs they use (`Space.packet_codec`,
+//! `Space.tm_frame_codec`) and over released crates. Each workload runs the
 //! application logic of its OCaml workload on the same input, as a user of
 //! each library writes it: one safe loop per workload, the rows differing
 //! only in the header reader and writer they call.
 //!
 //! Reading: routing (`Routing_workload.run_packets`), gateway
-//! (`Gateway_workload.checksum`) and CLCW (`Clcw_workload.run_all`). The
-//! generated Rust reads the CLCW words through its `fold`, as the OCaml rows
-//! call `fold`, and the headers of routing and gateway through `check(buf,
-//! off)` and `get`, one check per header, then its accessors, as the OCaml
-//! rows call `check`, `ok`, `get` and the accessors; it writes through
-//! `encode` of a `Record`.
+//! (`Gateway_workload.checksum`) and frame loss
+//! (`Gateway_workload.frame_loss`). The generated Rust counts the lost
+//! frames through its reduction `frame_loss`, as the OCaml rows call theirs,
+//! and reads the headers of routing and gateway through `check(buf, off)`
+//! and `get`, one check per header, then its accessors, as the OCaml rows
+//! call `check`, `ok`, `get` and the accessors; it writes through `encode` of
+//! a `Record`.
 //!
 //! Writing: routing re-stamps every packet's header with a sequence count
-//! kept per route (`Routing_workload.restamp`), gateway builds TM frames
-//! from a packet stream (`Gateway_workload.frame`), and CLCW builds the word
-//! a FARM reports for every frame (`Clcw_workload.report`). Each row writes
-//! the same bytes into its own output buffer, and its result is the FNV-1a
-//! hash of that buffer.
+//! kept per route (`Routing_workload.restamp`) and gateway builds TM frames
+//! from a packet stream (`Gateway_workload.frame`); frame loss writes
+//! nothing. Each row writes the same bytes into its own output buffer, and
+//! its result is the FNV-1a hash of that buffer.
 //!
 //! Released crates, each the way its docs show:
 //! - space packet headers: `spacepackets`, `ccsds_primary_header` and
 //!   `gaia-ccsds-c2a`'s `PrimaryHeader`, for routing and for the packets of
 //!   gateway;
 //! - TM transfer frame primary headers: `chronus-gateway`'s
-//!   `TmFrameHeader`, with `spacepackets` for the packets;
-//! - CLCW words: `gaia-ccsds-c2a`'s `CLCW`;
+//!   `TmFrameHeader`, with `spacepackets` for the packets, and alone for
+//!   frame loss;
 //! - ITCH 5.0 messages: `itchy`'s `MessageStream`, with the generated OUCH
 //!   module for the orders, as no released crate writes OUCH 4.2.
 //!
@@ -40,8 +40,8 @@
 //!
 //! Usage: `wire-bench-apps [run | write] FILE ITEMS RUNS [ROW | --list]`, as
 //! `bench.exe (run | write)`, running the workload the file name of FILE
-//! names (`routing`, `gateway`, `clcw` or `itch`, as `bench.exe inputs`
-//! writes them),
+//! names (`routing`, `gateway`, `frame_loss` or `itch`, as `bench.exe
+//! inputs` writes them),
 //! reading it (`run`, the default) or, with `write`, writing, on
 //! its ITEMS items, and printing one `RESULT` line per row over RUNS timed
 //! passes. An optional ROW runs only the row of that name, and fails when
@@ -54,8 +54,6 @@ use std::rc::Rc;
 #[path = "../../../rust/cargo/src/timing.rs"]
 mod timing;
 
-#[path = "gen/clcw.rs"]
-mod clcw;
 #[path = "gen/itch.rs"]
 mod itch;
 mod market;
@@ -389,88 +387,31 @@ fn chronus_template() -> chronus_gateway::frames::TmFrameHeader {
     h
 }
 
-// {1 CLCW}
+// {1 Frame loss}
 
-// CLCW polling: as `Clcw_workload.run_all`, an anomaly for each word with
-// lockout, wait or retransmit set or a report value other than one past the
-// previous word's: the fold of the generated module over the words back to
-// back, a refused word ending it.
-fn clcw(buf: &[u8]) -> u64 {
-    let poll = |(anomalies, expected): (u64, u32), lockout: u8, wait: u8, retransmit: u8, report: u8| {
-        let report = report as u32;
-        let anomalies = if lockout != 0 || wait != 0 || retransmit != 0 || report != expected { anomalies + 1 } else { anomalies };
-        (anomalies, (report + 1) & 0xFF)
-    };
-    match clcw::fold(buf, clcw::Records::BackToBack, (0, 0), None, poll) {
-        Ok((anomalies, _)) | Err((_, (anomalies, _))) => anomalies,
+// Frame loss: as `Gateway_workload.frame_loss`, the frames whose master
+// channel frame count is not one past the frame's before, modulo 256, the
+// count before the first frame taken as 255: the reduction of the generated
+// module over the frames, a slot of `CADU_SIZE` bytes each, a refused frame
+// ending it.
+fn frame_loss(buf: &[u8]) -> i64 {
+    match tm_frame::frame_loss(buf, tm_frame::Records::Slots(CADU_SIZE)) {
+        Ok(lost) | Err((_, lost)) => lost,
     }
 }
 
-// The same over `gaia-ccsds-c2a`'s `CLCW`, one word at a time.
-fn clcw_gaia(buf: &[u8]) -> u64 {
-    use gaia_ccsds_c2a::ccsds::tc::clcw::CLCW;
-    let mut anomalies = 0u64;
-    let mut expected = 0u32;
-    for c in buf.chunks_exact(4) {
-        let w = CLCW::from_bytes([c[0], c[1], c[2], c[3]]);
-        let report = w.report_value() as u32;
-        if w.lockout() != 0 || w.wait() != 0 || w.retransmit() != 0 || report != expected & 0xFF {
-            anomalies += 1;
+// The same over `chronus-gateway`'s `TmFrameHeader`, one frame at a time.
+fn frame_loss_chronus(buf: &[u8]) -> i64 {
+    let mut lost = 0;
+    let mut previous: u8 = 255;
+    for f in buf.chunks_exact(CADU_SIZE) {
+        let Some(h) = chronus_gateway::frames::TmFrameHeader::parse(f) else { break };
+        if h.mc_frame_count != previous.wrapping_add(1) {
+            lost += 1;
         }
-        expected = (report + 1) & 0xFF;
+        previous = h.mc_frame_count;
     }
-    anomalies
-}
-
-// Writes: as `Clcw_workload.report`, the CLCW a FARM reports with frame `i`:
-// COP-1 in effect on virtual channel 7, report value `i mod 256`, lockout
-// when the 12 low bits of `i` are all set, wait when its 6 low bits are,
-// retransmit from bit 13 of `i`; every other field 0.
-fn farm(i: usize) -> (u8, u8, u8, u8) {
-    let lockout = (((i & 0xFFF) + 1) >> 12) as u8;
-    let wait = (((i & 0x3F) + 1) >> 6) as u8;
-    let retransmit = ((i >> 13) & 1) as u8;
-    (lockout, wait, retransmit, (i & 0xFF) as u8)
-}
-
-fn report_wire_rust(out: &mut [u8]) {
-    for i in 0..out.len() / clcw::MIN_SIZE {
-        let (lockout, wait, retransmit, report) = farm(i);
-        let r = clcw::Record {
-            controlwordtype: 0,
-            clcwversion: 0,
-            statusfield: 0,
-            copineffect: 1,
-            vcid: 7,
-            spare: 0,
-            norf: 0,
-            nobitlock: 0,
-            lockout,
-            wait,
-            retransmit,
-            farmbcounter: 0,
-            spare2: 0,
-            reportvalue: report,
-        };
-        if clcw::encode(&r, out, i * clcw::MIN_SIZE).is_err() {
-            break;
-        }
-    }
-}
-
-fn report_gaia(out: &mut [u8]) {
-    use gaia_ccsds_c2a::ccsds::tc::clcw::CLCW;
-    for (i, c) in out.chunks_exact_mut(4).enumerate() {
-        let (lockout, wait, retransmit, report) = farm(i);
-        let w = CLCW::new()
-            .with_cop_in_effect(1)
-            .with_virtual_channel_identification(7)
-            .with_lockout(lockout)
-            .with_wait(wait)
-            .with_retransmit(retransmit)
-            .with_report_value(report);
-        c.copy_from_slice(&w.into_bytes());
-    }
+    lost
 }
 
 fn read(w: &str, buf: &[u8], items: usize, runs: usize, filter: &timing::Filter, file: &str) {
@@ -491,10 +432,10 @@ fn read(w: &str, buf: &[u8], items: usize, runs: usize, filter: &timing::Filter,
                 gateway(black_box(buf), frame_chronus, packet_spacepackets)
             })
         }
-        "clcw" => {
-            assert_eq!(buf.len() / clcw::MIN_SIZE, items, "{file} does not hold {items} words");
-            timing::measure(w, "wire.rust", filter, items, runs, || clcw(black_box(buf)));
-            timing::measure(w, "gaia-ccsds-c2a 1.2", filter, items, runs, || clcw_gaia(black_box(buf)))
+        "frame_loss" => {
+            assert_eq!(buf.len() / CADU_SIZE, items, "{file} does not hold {items} frames");
+            timing::measure(w, "wire.rust", filter, items, runs, || frame_loss(black_box(buf)));
+            timing::measure(w, "chronus-gateway 1.0.0-rc.1", filter, items, runs, || frame_loss_chronus(black_box(buf)))
         }
         "itch" => {
             let mut h = market::Handler::new();
@@ -557,15 +498,9 @@ fn write(w: &str, buf: &[u8], items: usize, runs: usize, filter: &timing::Filter
                 written(&out, |o| frame(o, items, frame_header_chronus(template), stamp_spacepackets))
             })
         }
-        "clcw" => {
-            assert_eq!(buf.len() / clcw::MIN_SIZE, items, "{file} does not hold {items} words");
-            let out = output(items * clcw::MIN_SIZE);
-            timing::measure(c, "wire.rust", filter, items, runs, || written(&out, report_wire_rust));
-            let out = output(items * clcw::MIN_SIZE);
-            timing::measure(c, "gaia-ccsds-c2a 1.2", filter, items, runs, || written(&out, report_gaia))
-        }
         // ITCH writes its orders as it reads: no writing side.
         "itch" => {}
+        "frame_loss" => {}
         _ => panic!("no workload {w}"),
     }
 }

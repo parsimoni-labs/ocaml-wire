@@ -1,12 +1,12 @@
 (* The application benchmarks across languages, OCaml side.
 
-   bench.exe inputs DIR PACKETS FRAMES WORDS MESSAGES
-                              writes the inputs of bench/routing, bench/gateway,
-                              bench/clcw and bench/itch, with their generators,
-                              to DIR/routing.bin (PACKETS space packets),
-                              DIR/gateway.bin (FRAMES TM frames),
-                              DIR/clcw.bin (WORDS CLCW words) and
-                              DIR/itch.bin (MESSAGES ITCH messages)
+   bench.exe inputs DIR PACKETS FRAMES MESSAGES
+                              writes the inputs of bench/routing,
+                              bench/gateway and bench/itch, with their
+                              generators, to DIR/routing.bin (PACKETS space
+                              packets), DIR/gateway.bin (FRAMES TM frames) and
+                              DIR/itch.bin (MESSAGES ITCH messages), and links
+                              DIR/frame_loss.bin to DIR/gateway.bin
    bench.exe run FILE ITEMS RUNS [ROW | --list]
                               runs the workload FILE names on its ITEMS items,
                               RUNS timed passes, and prints a RESULT line per
@@ -20,9 +20,9 @@
 
    The [Wire.Codec] rows run the workload its benchmark times:
    [Routing_workload.run_packets], [Gateway_workload.checksum] and
-   [Clcw_workload.run_all], [Itch_workload.step], and on the writing side
-   [Routing_workload.restamp], [Gateway_workload.frame] and
-   [Clcw_workload.report]. The [wire.ocaml] rows run the same application
+   [Gateway_workload.frame_loss], [Itch_workload.step], and on the writing
+   side [Routing_workload.restamp] and [Gateway_workload.frame]; frame loss
+   writes nothing. The [wire.ocaml] rows run the same application
    logic over the OCaml Wire_ocaml generates from the same codecs, and
    cargo/src/main.rs over the Rust Wire_rust generates and over released
    crates; every row must give the same result. A writing row's result is the
@@ -32,12 +32,15 @@
 let write file b =
   Out_channel.with_open_bin file (fun oc -> Out_channel.output_bytes oc b)
 
-let inputs dir ~packets ~frames ~words ~messages =
+let inputs dir ~packets ~frames ~messages =
   let routing, _, _ = Routing_workload.generate_stream packets in
   write (Filename.concat dir "routing.bin") routing;
   let gateway, _ = Gateway_workload.generate_frames frames in
   write (Filename.concat dir "gateway.bin") gateway;
-  write (Filename.concat dir "clcw.bin") (Clcw_workload.generate_stream words);
+  (* Frame loss reads the frames of gateway. *)
+  let loss = Filename.concat dir "frame_loss.bin" in
+  if Sys.file_exists loss then Sys.remove loss;
+  Unix.symlink "gateway.bin" loss;
   write (Filename.concat dir "itch.bin") (Itch_workload.generate messages)
 
 (* {1 The application logic over the generated OCaml}
@@ -53,7 +56,7 @@ let generated =
 let unit = function
   | "routing" | "routing_write" -> "packet"
   | "gateway" | "gateway_write" -> "frame"
-  | "clcw" | "clcw_write" -> "word"
+  | "frame_loss" | "frame_loss_write" -> "frame"
   | "itch" -> "message"
   | w -> Fmt.failwith "bench.exe: no workload %s" w
 
@@ -91,15 +94,7 @@ let write file items runs filter =
           Gateway_workload.frame ~out items;
           out);
       measure generated len (fun out -> Loops.frame items out)
-  | "clcw" ->
-      let len = items * Clcw_workload.word_size in
-      measure "Wire.Codec" len (fun out ->
-          Clcw_workload.report ~out items;
-          out);
-      measure generated len (fun out -> Loops.report items out);
-      if Lanes.rows then
-        measure "NEON lanes, OxCaml" len (fun out -> Lanes.report items out)
-  | "itch" -> ()
+  | "frame_loss" | "itch" -> ()
   | w -> Fmt.failwith "bench.exe: no workload %s" w
 
 (* An itch row: the drain of the stream by [step], timed, then once more with
@@ -133,18 +128,13 @@ let run file items runs filter =
           Gateway_workload.checksum st);
       measure generated ~pp:pp_checksum (fun () ->
           Loops.gateway (Sys.opaque_identity buf))
-  | "clcw" ->
-      let st = Clcw_workload.state buf in
-      if items <> Bytes.length buf / Clcw_workload.word_size then
-        Fmt.failwith "bench.exe: %s does not hold %d words" file items;
+  | "frame_loss" ->
+      if items <> Bytes.length buf / Gateway_workload.cadu_size then
+        Fmt.failwith "bench.exe: %s does not hold %d frames" file items;
       measure "Wire.Codec" ~pp:Fmt.int (fun () ->
-          Clcw_workload.reset st;
-          Clcw_workload.run_all st);
+          Gateway_workload.frame_loss (Sys.opaque_identity buf));
       measure generated ~pp:Fmt.int (fun () ->
-          Loops.clcw (Sys.opaque_identity buf));
-      if Lanes.rows then
-        measure "NEON lanes, OxCaml" ~pp:Fmt.int (fun () ->
-            Lanes.clcw (Sys.opaque_identity buf))
+          Loops.frame_loss (Sys.opaque_identity buf))
   | "itch" ->
       let itch = itch ~filter ~items ~runs (Sys.opaque_identity buf) in
       itch "Wire.Codec" Itch_workload.step;
@@ -153,8 +143,8 @@ let run file items runs filter =
 
 let usage () =
   prerr_endline
-    "usage: bench.exe (inputs DIR PACKETS FRAMES WORDS MESSAGES | (run | \
-     write) FILE ITEMS RUNS [ROW | --list] | report FILE...)";
+    "usage: bench.exe (inputs DIR PACKETS FRAMES MESSAGES | (run | write) FILE \
+     ITEMS RUNS [ROW | --list] | report FILE...)";
   exit 2
 
 let rows mode file items runs row =
@@ -165,9 +155,9 @@ let rows mode file items runs row =
 
 let () =
   match Array.to_list Sys.argv with
-  | [ _; "inputs"; dir; packets; frames; words; messages ] ->
+  | [ _; "inputs"; dir; packets; frames; messages ] ->
       inputs dir ~packets:(int_of_string packets) ~frames:(int_of_string frames)
-        ~words:(int_of_string words) ~messages:(int_of_string messages)
+        ~messages:(int_of_string messages)
   | [ _; (("run" | "write") as mode); file; items; runs ] ->
       rows mode file items runs None
   | [ _; (("run" | "write") as mode); file; items; runs; row ] ->

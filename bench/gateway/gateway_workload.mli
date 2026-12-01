@@ -57,3 +57,8 @@ val frame : out:bytes -> int -> unit
     with a secondary header, unsegmented, with APID [p mod 2048], sequence count
     [p mod 16384] and 64 bytes of data. Every header is written by Wire's
     {!Wire.Codec.encode} of its default with the fields that vary. *)
+
+val frame_loss : bytes -> int
+(** [frame_loss buf] counts the TM frames of [buf], in slots of {!cadu_size}
+    bytes, whose master channel frame count is not one past the frame's before
+    ({!Space.frame_loss}), through [View.reduce]. *)

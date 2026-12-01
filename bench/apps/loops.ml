@@ -1,7 +1,7 @@
 (* The application logic over the generated OCaml, as a user of the
-   generated modules writes it, on OCaml and on OxCaml alike: the CLCW words,
-   back to back, through the module's [fold]; the headers routing and gateway
-   walk, each checked once ([check], at its offset, as [View.check] takes one)
+   generated modules writes it, on OCaml and on OxCaml alike: frame loss
+   through the TM frame module's reduction [frame_loss]; the headers routing
+   and gateway walk, each checked once ([check], at its offset, as [View.check] takes one)
    and then read through the accessors of its view, plain checked indexing,
    and a record that fails its check ends the loop, as the Rust rows' [break]
    does. A record is written by [write], which takes its fields' values and
@@ -12,7 +12,6 @@
 
 module P = G_space_packet
 module F = G_tm_frame
-module C = G_clcw
 
 let routing buf n =
   let hdr = P.min_size in
@@ -109,31 +108,12 @@ let frame n out =
   done;
   out
 
-let report n out =
-  for i = 0 to n - 1 do
-    C.write out ~off:(i * C.min_size) ~controlwordtype:0 ~clcwversion:0
-      ~statusfield:0 ~copineffect:1 ~vcid:7 ~spare:0 ~norf:0 ~nobitlock:0
-      ~lockout:(((i land 0xFFF) + 1) lsr 12)
-      ~wait:(((i land 0x3F) + 1) lsr 6)
-      ~retransmit:((i lsr 13) land 1)
-      ~farmbcounter:0 ~spare2:0 ~reportvalue:(i land 0xFF)
-  done;
-  out
-
-(* The polling loop is the fold of the four fields it reads over the words
-   back to back; a word the fold refuses ends it, as the Rust rows' fold
-   does. *)
-let clcw buf =
-  let poll (anomalies, expected) ~lockout ~wait ~retransmit ~reportvalue =
-    let anomalies =
-      if lockout <> 0 || wait <> 0 || retransmit <> 0 || reportvalue <> expected
-      then anomalies + 1
-      else anomalies
-    in
-    (anomalies, (reportvalue + 1) land 0xFF)
-  in
-  match C.fold buf ~init:(0, 0) ~f:poll with
-  | Ok (anomalies, _) | Error (_, (anomalies, _)) -> anomalies
+(* Frame loss is the module's reduction over the frames, in slots of a
+   frame each; a frame the reduction refuses ends it, as the Rust rows'
+   reduction does. *)
+let frame_loss buf =
+  match F.frame_loss ~stride:Gateway_workload.cadu_size buf with
+  | Ok lost | Error (_, lost) -> lost
 
 (* The ITCH handler over the generated modules: [check] of the framed message,
    the case [body] answers, its fields through the accessors of the case's

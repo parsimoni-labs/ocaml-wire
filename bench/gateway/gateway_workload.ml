@@ -29,22 +29,27 @@ let generate_frames n =
   let buf = Bytes.create (n * cadu_size) in
   let total_pkts = ref 0 in
   let carry = ref 0 in
-  let frame_header vcid first_hdr =
-    { Space.tm_frame_default with Space.vcid; first_hdr }
+  (* The master channel frame count skips one every 1000 frames, a lost
+     frame, which frame loss counts. *)
+  let frame_header vcid first_hdr mc_count =
+    { Space.tm_frame_default with Space.vcid; first_hdr; mc_count }
   in
   for frame = 0 to n - 1 do
     let base = frame * cadu_size in
     let vcid = frame mod 8 in
+    let mc = (frame + (frame / 1000)) land 0xFF in
     if frame mod 64 = 63 then begin
       (* An idle frame: its first header pointer, 0x7FE, says that no packet
          starts in it, so a reader walks no packet there. The packet spanning
          into it is lost, and the next frame starts a packet at its first
          byte. *)
-      C.encode Space.tm_frame_codec (frame_header vcid idle_fhp) buf ~off:base;
+      C.encode Space.tm_frame_codec
+        (frame_header vcid idle_fhp mc)
+        buf ~off:base;
       carry := 0
     end
     else begin
-      C.encode Space.tm_frame_codec (frame_header vcid !carry) buf ~off:base;
+      C.encode Space.tm_frame_codec (frame_header vcid !carry mc) buf ~off:base;
       let data_off = ref (base + hdr + !carry) in
       while !data_off + pkt_size <= base + cadu_size do
         let o = !data_off in
@@ -140,6 +145,15 @@ let checksum state =
     | Error _ -> ()
   done;
   !checksum
+
+(* Frame loss: the frames whose master channel frame count is not one past
+   the frame's before, each frame in a slot of [cadu_size] bytes, through
+   [View.reduce]; a refused frame ends it. *)
+let frame_loss_reduce =
+  V.reduce ~stride:cadu_size Space.tm_frame_codec Space.frame_loss
+
+let frame_loss buf =
+  match frame_loss_reduce buf with Ok lost | Error (_, lost) -> lost
 
 (* The header {!Space.tm_frame_default} encodes, spacecraft 0x1FF, OCF flag
    set, segment length identifier 3, with the four fields a frame varies. *)
