@@ -3,26 +3,12 @@
    The shapes are those of {!Fuzz_gen.registry}, one codec per combinator
    family of the DSL, which the fuzzers keep in step with the Wire API. Each
    one {!Wire.Codec} accepts and projects to 3D, so each one the generators
-   must write a module for. {!refused} lists the shapes they refuse today, by
-   family: a shape leaves the list with the change that covers it, and the list
-   is deleted with the last one. *)
+   must write a module for. {!refused} lists the shapes they refuse, none
+   today: a shape a change leaves refused joins it, and leaves it with the
+   change that covers it. *)
 
-(* Why a shape is refused: the family of the DSL a generator does not read. *)
-type family =
-  | Parameters
-      (** [Param.input], [Param.output] and the actions that set one *)
-
-let family_name = function Parameters -> "parameters and actions"
-
-(* The registry shapes the generators refuse today. *)
-let refused =
-  [
-    ("action", Parameters);
-    ("action_on_act", Parameters);
-    ("rest_bytes", Parameters);
-    ("param_input", Parameters);
-    ("param_size", Parameters);
-  ]
+(* The registry shapes the generators refuse. *)
+let refused : string list = []
 
 (* What each generator answers for a codec: [None] for a module, the refusal
    otherwise. *)
@@ -47,25 +33,22 @@ let test_shape label (Fuzz_gen.Pack g) () =
   | exception Invalid_argument why ->
       Alcotest.failf "%s does not project to 3D: %s" label why);
   let answers = generators c in
-  match List.assoc_opt label refused with
-  | None ->
-      List.iter
-        (fun (generator, refusal) ->
-          Option.iter
-            (fun why ->
-              Alcotest.failf "%s refuses %s, which Wire.Codec accepts: %s"
-                generator label why)
-            refusal)
-        answers
-  | Some family ->
-      if List.for_all (fun (_, refusal) -> Option.is_none refusal) answers then
-        Alcotest.failf
-          "every generator accepts %s: remove it from the shapes refused for %s"
-          label (family_name family)
+  if not (List.mem label refused) then
+    List.iter
+      (fun (generator, refusal) ->
+        Option.iter
+          (fun why ->
+            Alcotest.failf "%s refuses %s, which Wire.Codec accepts: %s"
+              generator label why)
+          refusal)
+      answers
+  else if List.for_all (fun (_, refusal) -> Option.is_none refusal) answers then
+    Alcotest.failf "every generator accepts %s: remove it from the refused"
+      label
 
 let test_refused_are_shapes () =
   List.iter
-    (fun (label, _) ->
+    (fun label ->
       if not (List.mem_assoc label Fuzz_gen.registry) then
         Alcotest.failf "%s is refused but is not a shape of the registry" label)
     refused

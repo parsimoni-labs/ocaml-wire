@@ -808,3 +808,37 @@ let cases =
         cases_extra;
         (Field.v "last" uint8 $ fun r -> r.last);
       ]
+
+type params = { kind : UInt8.t; data : string; tail : string }
+
+let params_n = Param.input "n" uint8
+let params_total = Param.input "total" uint16be
+let params_score = Param.output "score" uint16be
+
+(* An action reads its own field, and its locals, by name. *)
+let params_kind_ref = Field.ref (Field.v "kind" uint8)
+let params_twice = Field.ref (Field.v "twice" uint8)
+
+let params_action =
+  Action.on_success
+    [
+      Action.var "twice" Expr.(params_kind_ref * int 2);
+      Action.if_ Expr.(params_kind_ref = int 0) [ Action.abort ] None;
+      Action.assign params_score Expr.(params_twice + Param.expr params_n);
+      Action.if_
+        Expr.(params_kind_ref > int 200)
+        [ Action.return_bool Expr.false_ ]
+        (Some [ Action.assign params_score Expr.(params_twice + int 1) ]);
+      Action.return_bool Expr.(params_kind_ref <> int 7);
+    ]
+
+let params =
+  Codec.v "Params"
+    (fun kind data tail -> { kind; data; tail })
+    Codec.
+      [
+        (Field.v "kind" uint8 ~action:params_action $ fun r -> r.kind);
+        ( Field.v "data" (byte_array ~size:(Param.expr params_n)) $ fun r ->
+          r.data );
+        (Field.v "tail" (rest_bytes params_total) $ fun r -> r.tail);
+      ]

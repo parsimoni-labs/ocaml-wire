@@ -52,7 +52,8 @@ let paths c =
   go "" (Wire_ocaml.Views.v c)
 
 (* Each module, with a fold of every integer field, and the packet stack's
-   with a fold of none too. *)
+   with a fold of none too; the module of a codec with parameters with
+   none. *)
 let modules =
   let v n c = Wire_rust.v ~name:n ~fold:(paths c) c in
   [
@@ -75,6 +76,8 @@ let modules =
     v "cases" Schemas.cases;
     v "stack" Packet_stack.codec;
     Wire_rust.v ~name:"stack_checks" ~fold:[] Packet_stack.codec;
+    (* A fold takes no input parameter. *)
+    Wire_rust.v ~name:"params" Schemas.params;
     v "capture" Packet_stack.capture;
     v "always" (constant true);
     v "never" (constant false);

@@ -232,6 +232,13 @@
 (rule
  (enabled_if
   (= %{ocaml-config:ox} true))
+ (targets s_params.ml s_params.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
  (targets s_capture.ml s_capture.mli)
  (action
   (run %{dep:../ocaml/gen.exe} %{targets})))
@@ -332,6 +339,7 @@
   s_tails
   s_elems
   s_cases
+  s_params
   s_capture
   s_capture_step
   s_huge

@@ -476,3 +476,23 @@ val cases_extra : (cases_extra, cases) Codec.field
 val cases : cases Codec.t
 (** [cases] is a byte {!field-kind}, {!val-cases_body}, {!val-cases_mode},
     {!val-cases_extra} and a byte. *)
+
+type params = { kind : UInt8.t; data : string; tail : string }
+(** A {!val-params} record. *)
+
+val params_n : (UInt8.t, Param.input) Param.t
+(** [params_n] is the size of {!field-data}. *)
+
+val params_total : (UInt16.t, Param.input) Param.t
+(** [params_total] is the bytes of {!field-kind} and {!field-tail}, as
+    {!Wire.rest_bytes} counts them. *)
+
+val params_score : (UInt16.t, Param.output) Param.t
+(** [params_score] is the output the action of {!field-kind} sets. *)
+
+val params : params Codec.t
+(** [params] has parameters and an action: a byte {!field-kind} whose action
+    binds a local to twice its value, aborts on 0, sets {!val-params_score} to
+    that local plus {!val-params_n}, fails above 200 and otherwise sets the
+    score to the local plus one, then fails on 7; then {!val-params_n} bytes,
+    and the rest of the bytes {!val-params_total} counts. *)

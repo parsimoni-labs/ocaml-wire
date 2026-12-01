@@ -50,6 +50,8 @@ let test_refused () =
   refused "a name that is not UTF-8"
     (Codec.v "C" Fun.id Codec.[ Field.v "\xff" uint8 $ Fun.id ])
     [ "UTF-8" ];
+  refused "a fold of a codec with inputs" ~fold:[ "kind" ] Schemas.params
+    [ "a fold of a record with input parameters" ];
   refused "a repeat of strings that end at a zero byte"
     (Codec.v "Strings" Fun.id
        Codec.[ Field.repeat "w" ~size:(int 4) zeroterm $ Fun.id ])

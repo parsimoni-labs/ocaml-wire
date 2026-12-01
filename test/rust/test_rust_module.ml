@@ -182,6 +182,28 @@ let test_cases () =
   has "Kind::InvalidTag(";
   has "F: FnMut(A, u8, Option<u16>, u8) -> A,"
 
+(* A codec's inputs follow [off] and [len] in each function that checks,
+   decodes or encodes, in the carriers of their types, and the view holds
+   them; an output is an accessor of the view, and the check fails where the
+   action does, with the codec's error. No setter writes the field the action
+   reads. *)
+let test_params () =
+  let src = rs Schemas.params in
+  let has = has "params" src in
+  has
+    "pub fn check(buf: &[u8], off: usize, len: usize, n: u8, total: u16) -> \
+     Check<'_> {";
+  has "pub fn validate(buf: &[u8], off: usize, n: u8, total: u16)";
+  has "pub fn decode(buf: &[u8], off: usize, n: u8, total: u16)";
+  has "buf: &mut [u8], off: usize, n: u8, total: u16) -> Result<(), Error> {";
+  has ", n: u8, total: u16) -> Result<usize, Error> {";
+  has "    i2_n: i64,\n    i3_total: i64,\n}";
+  has "pub fn score(&self) -> u16 {";
+  has "Predicate::Action";
+  Alcotest.(check bool)
+    "no setter of a field an action reads" false
+    (contains src "pub fn set_kind")
+
 (* A field name reaches the generated code as a Rust string literal, which
    OCaml's escapes are not. *)
 let test_literals () =
@@ -209,5 +231,6 @@ let suite =
       Alcotest.test_case "bytes that each pass a condition" `Quick
         test_bytes_where;
       Alcotest.test_case "casetypes and unions" `Quick test_cases;
+      Alcotest.test_case "parameters and an action" `Quick test_params;
       Alcotest.test_case "string literals" `Quick test_literals;
     ] )

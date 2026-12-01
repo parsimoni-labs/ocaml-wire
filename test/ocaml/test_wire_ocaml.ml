@@ -1923,7 +1923,7 @@ let test_interfaces () =
     [ "val pp : Format.formatter -> record -> unit @@ portable"; "t @ local" ];
   (* The constraints of the codec are documented with its fields. *)
   Alcotest.(check bool) "constraint" true (contains stock "where [");
-  let lim = Param.input "lim" uint8 in
+  let lim = Param.input "lim" uint64be in
   let x =
     Field.v "x" uint8 ~where:(fun x -> Expr.(Field.ref x <= Param.expr lim))
   in
