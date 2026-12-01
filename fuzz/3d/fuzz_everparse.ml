@@ -6,14 +6,13 @@
     arbitrary nested ones. When [3d.exe] is available {e and} [WIRE_3D_BATCH=1]
     is set, the {e whole} registry is additionally run through EverParse, once
     per projection mode: every codec that builds must project to a schema
-    EverParse verifies as the standalone spec {e and} as the FFI schema, except
-    the known standalone-only gaps in {!no_3d_standalone} (asserted to reject).
-    That extraction pass is the only check that catches errors surfacing during
-    F* verification rather than pretty-printing (a kind error on a
-    possibly-empty list, an invalid action or expression). It is opt-in because
-    it takes several minutes (too heavy for a plain [dune test]); the
-    everparse-3d CI job sets [WIRE_3D_BATCH=1]. It is skipped where [3d.exe] is
-    absent (the plain CI build, AFL) or the variable is unset. *)
+    EverParse verifies as the standalone spec {e and} as the FFI schema. That
+    extraction pass is the only check that catches errors surfacing during F*
+    verification rather than pretty-printing (a kind error on a possibly-empty
+    list, an invalid action or expression). It is opt-in because it takes
+    several minutes (too heavy for a plain [dune test]); the everparse-3d CI job
+    sets [WIRE_3D_BATCH=1]. It is skipped where [3d.exe] is absent (the plain CI
+    build, AFL) or the variable is unset. *)
 
 open Alcobar
 
@@ -67,19 +66,12 @@ let batch_enabled () =
   Option.is_some (Wire_3d.locate_3d_exe ())
   && normal_mode () && batch_requested ()
 
-(* Shapes whose FFI projection verifies but whose standalone rendering does
-   not. Keep each in the registry and assert its standalone rejection below, so
-   the exception cannot hide a new gap or outlive the projection bug that
-   requires it. *)
-let no_3d_standalone = [ "action"; "action_on_act" ]
-
-(* Every registry entry [keep] admits, projected under [mode], each schema named
-   apart from its sibling in the other mode. *)
-let sweep_schemas ~mode ~tag keep =
+(* Every registry entry projected under [mode], each schema named apart from its
+   sibling in the other mode. *)
+let sweep_schemas ~mode ~tag =
   if not (batch_enabled ()) then []
   else
     Fuzz_gen.registry
-    |> List.filter (fun (name, _) -> keep name)
     |> List.mapi (fun i (label, Fuzz_gen.Pack g) ->
         let name = batch_module_name i tag label in
         Wire.Everparse.project ~mode (Wire.Codec.rename name (Fuzz_gen.codec g)))
@@ -111,53 +103,30 @@ let run check = function [] -> None | schemas -> Some (check schemas)
 
 (* One sweep: its mode's name, the schemas it covers, and EverParse's verdict on
    them ([None] when the sweep is off). *)
-let sweep ~mode ~tag ~check ~name keep =
-  let schemas = sweep_schemas ~mode ~tag keep in
+let sweep ~mode ~tag ~check ~name =
+  let schemas = sweep_schemas ~mode ~tag in
   (name, schemas, run check schemas)
 
 let sweeps =
   [
-    sweep ~mode:`Standalone ~tag:"S" ~check:standalone_check ~name:"standalone"
-      (fun name -> not (List.mem name no_3d_standalone));
-    sweep ~mode:`Ffi ~tag:"F" ~check:Wire_3d.Private.batch_check ~name:"ffi"
-      (Fun.const true);
+    sweep ~mode:`Standalone ~tag:"S" ~check:standalone_check ~name:"standalone";
+    sweep ~mode:`Ffi ~tag:"F" ~check:Wire_3d.Private.batch_check ~name:"ffi";
   ]
 
-let refused_sweeps =
-  [
-    sweep ~mode:`Standalone ~tag:"XS" ~check:standalone_check ~name:"standalone"
-      (fun name -> List.mem name no_3d_standalone);
-  ]
+let verdict_case (name, schemas, result) =
+  Option.map
+    (fun res ->
+      Alcobar.test_case
+        (Fmt.str "3d.exe accepts %s (%d schemas)" name (List.length schemas))
+        [ const () ]
+        (fun () ->
+          match res with
+          | Ok () -> ()
+          | Error m ->
+              Alcobar.failf "EverParse rejected a generated schema:\n%s" m))
+    result
 
-let verdict_case name schemas result ~expected =
-  match result with
-  | None -> []
-  | Some res ->
-      [
-        Alcobar.test_case
-          (Fmt.str "3d.exe %s %s (%d schemas)"
-             (if expected then "accepts" else "rejects")
-             name (List.length schemas))
-          [ const () ]
-          (fun () ->
-            match (res, expected) with
-            | Ok (), true | Error _, false -> ()
-            | Error m, true ->
-                Alcobar.failf "EverParse rejected a generated schema:\n%s" m
-            | Ok (), false ->
-                Alcobar.failf
-                  "EverParse now accepts %s; drop it from [no_3d_standalone]"
-                  (String.concat ", " no_3d_standalone));
-      ]
-
-let extract_cases =
-  List.concat_map
-    (fun (name, schemas, res) -> verdict_case name schemas res ~expected:true)
-    sweeps
-  @ List.concat_map
-      (fun (name, schemas, res) ->
-        verdict_case name schemas res ~expected:false)
-      refused_sweeps
+let extract_cases = List.filter_map verdict_case sweeps
 
 (* {1 The generated C compiles}
 

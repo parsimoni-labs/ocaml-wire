@@ -306,6 +306,13 @@ let pp_action ppf = function
       Fmt.pf ppf "@[<h>{:on-success %a }@]" (pp_stmts [])
         (terminal_ifs (stmts @ [ Return (Bool true) ]))
   | Act stmts ->
+      (* An [:act] block is unit, so its trailing [return] goes, as
+         [Everparse.act_stmts] drops it where it adds the setters. *)
+      let stmts =
+        match List.rev stmts with
+        | Return _ :: rest -> List.rev rest
+        | _ -> stmts
+      in
       Fmt.pf ppf "@[<h>{:act %a }@]" (pp_stmts []) (terminal_ifs stmts)
 
 (* Extract field suffix for arrays - the modifier goes after the field name *)

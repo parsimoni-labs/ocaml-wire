@@ -1211,7 +1211,18 @@ let test_3d_on_act_drops_bool_return () =
   Alcotest.(check bool) "emits an :act block" true (contains ~sub:":act" out3d);
   Alcotest.(check bool)
     "the :act block has no bool return" false
-    (contains ~sub:"return" out3d)
+    (contains ~sub:"return" out3d);
+  let standalone =
+    to_3d
+      (Wire.Private.Everparse.module_
+         (Everparse.project ~mode:`Standalone codec))
+  in
+  Alcotest.(check bool)
+    "standalone: an :act block" true
+    (contains ~sub:":act" standalone);
+  Alcotest.(check bool)
+    "standalone: no bool return" false
+    (contains ~sub:"return" standalone)
 
 let test_3d_on_success_conditional_return () =
   (* An [on_success] ending in a conditional [return] (a bare [if]) projects to
