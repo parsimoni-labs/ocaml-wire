@@ -9,14 +9,12 @@
 
 (* Why a shape is refused: the family of the DSL a generator does not read. *)
 type family =
-  | Byte_array_where
   | Union
   | Casetype
   | Parameters
       (** [Param.input], [Param.output] and the actions that set one *)
 
 let family_name = function
-  | Byte_array_where -> "byte_array_where"
   | Union -> "union"
   | Casetype -> "casetype"
   | Parameters -> "parameters and actions"
@@ -24,8 +22,6 @@ let family_name = function
 (* The registry shapes the generators refuse today. *)
 let refused =
   [
-    ("byte_array_where(4)", Byte_array_where);
-    ("nested(4,byte_array_where4)", Byte_array_where);
     ("union_after_span", Union);
     ("casetype_u8", Casetype);
     ("casetype_u16be_default", Casetype);

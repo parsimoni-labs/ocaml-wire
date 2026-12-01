@@ -95,6 +95,7 @@ let rec typ_borrows : type a. P.records -> a T.typ -> bool =
   | T.All_bytes | T.All_zeros | T.Zeroterm | T.Zeroterm_at_most _ -> true
   | T.Array { elem; _ } -> typ_borrows all elem
   | T.Repeat { elem; _ } -> typ_borrows all elem
+  | T.Byte_array_where _ -> true
   | _ -> false
 
 and borrows all (r : P.record) =
@@ -160,7 +161,9 @@ let rec typ_text : type a. ctx -> a T.typ -> string =
   | T.Byte_slice _ -> "&'a [u8]"
   | T.Byte_array { size = T.Int n } -> Fmt.str "[u8; %d]" n
   | T.Byte_array _ -> "&'a [u8]"
-  | T.All_bytes | T.All_zeros | T.Zeroterm | T.Zeroterm_at_most _ -> "&'a [u8]"
+  | T.All_bytes | T.All_zeros | T.Zeroterm | T.Zeroterm_at_most _
+  | T.Byte_array_where _ ->
+      "&'a [u8]"
   | T.Unit -> "()"
   | T.Bits { width; _ } -> bits_type width
   | T.Uint_var _ -> "u64"
@@ -329,7 +332,7 @@ let rec after l node p =
       bind_prefix l fields p;
       Fmt.str "(%s + %d)" p n
   | P.Test _ -> p
-  | P.Tail ((P.All | P.Zeros), _) -> l.limit
+  | P.Tail ((P.All | P.Zeros | P.Each _), _) -> l.limit
   | P.Tail (P.Nul, _) ->
       let q = l.fresh "p" in
       pr l.b "let %s = %s + %s?.iter().position(|&b| b == 0)? as i64 + 1;" q p
@@ -422,6 +425,9 @@ let tail_bytes l kind p =
   | P.Nul ->
       Fmt.str "let s = %s?;\ns.get(..s.iter().position(|&b| b == 0)?)"
         (rest l p)
+  | P.Each (byte, cond) ->
+      Fmt.str "%s.filter(|s| s.iter().all(|&b| { let %s: i64 = b as i64; %s }))"
+        (rest l p) byte (Walk.expr l.c.scope cond)
 
 (* The accessor [name] of a field of bytes. *)
 let pp_bytes_accessor ppf c ~name (m : P.member) =
@@ -991,7 +997,14 @@ let pp_tail e env ~p ~path node kind =
          &[0]); }"
         p x p x;
       Fmt.str "(%s + %s.len() as i64 + 1)" p x
-  | (P.All | P.Zeros), None -> p
+  | P.Each (byte, cond), Some (x, field) ->
+      refuse_if e
+        (Fmt.str "!%s.iter().all(|&b| { let %s: i64 = b as i64; %s })" x byte
+           (Walk.expr e.ec.scope cond))
+        ~at:p ~field "Field";
+      pr e.eb "if write { put(buf, %s, &%s[..]); }" p x;
+      Fmt.str "(%s + %s.len() as i64)" p x
+  | (P.All | P.Zeros | P.Each _), None -> p
   | P.Nul, None ->
       pr e.eb "if write { put(buf, %s, &[0]); }" p;
       Fmt.str "(%s + 1)" p
@@ -1325,6 +1338,46 @@ let pp_error_elems x ~p ~path node (el : P.elems) =
   pr x.xb "}";
   Fmt.str "(%s + %s)" p n
 
+(* The codec's error of a field that takes the rest of its window. *)
+let pp_error_tail x ~p ~path node kind =
+  let text c = Walk.expr x.xc.scope c in
+  (* The codec names the field: the first of its bytes that is not zero,
+     or its start where no byte is zero. *)
+  let label =
+    List.find_map
+      (function
+        | P.Bytes { label; at = Sized n; _ } when n == node -> Some label
+        | _ -> None)
+      x.xc.r.members
+  in
+  let field =
+    path_push path (Option.fold ~none:"" ~some:(name_in x.xc.r) label)
+  in
+  let z = x.xfresh "z" in
+  match kind with
+  | P.All -> "length"
+  | P.Zeros ->
+      pr x.xb
+        "if let Some(%s) = (%s..length).find(|&i| rd::<1>(buf, i)[0] != 0) { \
+         return Err(fail(%s, %s, Kind::NonZeroPadding)); }"
+        z p z field;
+      "length"
+  | P.Nul ->
+      pr x.xb
+        "let Some(%s) = (%s..length).find(|&i| rd::<1>(buf, i)[0] == 0) else { \
+         return Err(fail(%s, %s, Kind::MissingTerminator)); };"
+        z p p field;
+      Fmt.str "(%s + 1)" z
+  | P.Each (byte, cond) ->
+      (* The codec names the first byte that breaks the condition. *)
+      pr x.xb
+        "if let Some(%s) = (%s..length).find(|&i| { let %s: i64 = rd::<1>(buf, \
+         i)[0] as i64; !(%s) }) { return Err(fail(%s, %s, \
+         Kind::ConstraintFailed { which: Predicate::PerByte, value: None })); \
+         }"
+        z p byte (text cond) z field;
+      "length"
+
 let rec pp_errors ?short x ~p ~path nodes =
   List.fold_left
     (fun p node ->
@@ -1358,34 +1411,7 @@ and pp_error ?short x ~p ~path node =
         ~got:(Fmt.str "(length - %s)" p)
         ~field:path "%s < 0 || %s > length - %s" n n p;
       Fmt.str "(%s + %s)" p n
-  | P.Tail (kind, _) -> (
-      (* The codec names the field: the first of its bytes that is not zero,
-         or its start where no byte is zero. *)
-      let label =
-        List.find_map
-          (function
-            | P.Bytes { label; at = Sized n; _ } when n == node -> Some label
-            | _ -> None)
-          x.xc.r.members
-      in
-      let field =
-        path_push path (Option.fold ~none:"" ~some:(name_in x.xc.r) label)
-      in
-      let z = x.xfresh "z" in
-      match kind with
-      | P.All -> "length"
-      | P.Zeros ->
-          pr x.xb
-            "if let Some(%s) = (%s..length).find(|&i| rd::<1>(buf, i)[0] != 0) \
-             { return Err(fail(%s, %s, Kind::NonZeroPadding)); }"
-            z p z field;
-          "length"
-      | P.Nul ->
-          pr x.xb
-            "let Some(%s) = (%s..length).find(|&i| rd::<1>(buf, i)[0] == 0) \
-             else { return Err(fail(%s, %s, Kind::MissingTerminator)); };"
-            z p p field;
-          Fmt.str "(%s + 1)" z)
+  | P.Tail (kind, _) -> pp_error_tail x ~p ~path node kind
   | P.Gate (cond, _, _, body) ->
       let g = x.xfresh "g" in
       pr x.xb "let %s: i64 = if %s {" g (text cond);

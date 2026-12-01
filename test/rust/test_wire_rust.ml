@@ -43,16 +43,6 @@ let refused what ?fold c names =
 (* What the OCaml writer refuses is refused with its message; a name that
    is not UTF-8 has no Rust literal. *)
 let test_refused () =
-  refused "a byte array with a condition on its bytes"
-    (Codec.v "Cond" Fun.id
-       Codec.
-         [
-           Field.v "w"
-             (byte_array_where ~size:(int 3) ~per_byte:(fun b ->
-                  Expr.(b >= int 32)))
-           $ Fun.id;
-         ])
-    [ "Wire_rust: cannot specialise"; "field w" ];
   refused "an unknown field" ~fold:[ "nope" ] Packet_stack.codec [ "nope" ];
   refused "a field of bytes" ~fold:[ "dst" ] Packet_stack.codec [ "dst" ];
   refused "a field holding a record" ~fold:[ "ipv4" ] Packet_stack.codec

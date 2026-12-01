@@ -213,8 +213,8 @@
   `array_seq`, a `Field.repeat` and a `Field.repeat_seq` of elements of a
   constant size, whose check runs each element's checks in one loop and whose
   accessor answers the list of the elements as `View.get` does, a record's
-  each its view (a `Vec` in Rust) (#585, #629, #630, #633, #635, #636,
-  @samoht)
+  each its view (a `Vec` in Rust); and `byte_array_where`, whose bytes the
+  check tests one by one (#585, #629, #630, #633, #635, #636, @samoht)
 
 - `wire_hardcaml` (`Wire_hardcaml`), experimental: a Hardcaml decoder for a
   bounded frame or an AXI4-Stream. It is built only with `BUILD_HARDCAML=1`

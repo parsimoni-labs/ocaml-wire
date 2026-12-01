@@ -1035,6 +1035,14 @@ let span ?(implied = false) w size p =
   let w = bind_span w ~implied ~n_range ~ends size p n e in
   ({ w with known = 0; depth = w.depth + 1 }, n, { var = Some e; at = 0 })
 
+(* The index in [buf] of the byte at [p], an [int] on any target, and the
+   walk that binds its position. *)
+let first_byte w p =
+  let w, o, at = address w p in
+  if rep (pos_num w.m.num) <> Unboxed then (w, addr Tagged o at)
+  else if at = 0 then (w, Fmt.str "(B.offset %s)" o)
+  else (w, Fmt.str "(B.offset %s + %d)" o at)
+
 (* A field that takes the rest of its window from [p], [kind] saying which
    bytes: its size, bound to [v], and where it ends. No bound is left to a
    tail ({!checks_next}), so [p] lies in the window, and the tail takes no
@@ -1057,12 +1065,7 @@ let tail w kind v p =
   in
   (* The scan [f] of the [n] bytes at [p]. *)
   let scan w f n =
-    let w, o, at = address w p in
-    let first =
-      if not unboxed then addr Tagged o at
-      else if at = 0 then Fmt.str "(B.offset %s)" o
-      else Fmt.str "(B.offset %s + %d)" o at
-    in
+    let w, first = first_byte w p in
     (w, Fmt.str "(%s.%s buf %s %s)" w.m.src.u f first (int n))
   in
   let reject w test =
@@ -1083,6 +1086,14 @@ let tail w kind v p =
         pf w "let %s = %s in@\n" v
           (if unboxed then Fmt.str "(U.of_int %s)" n else n);
         reject w (relation num "<" v (lit num 0))
+    | Each (byte, cond) ->
+        pf w "let %s = %s in@\n" v room;
+        let w, first = first_byte w p in
+        let bind x = if w.m.num = Tagged then x else widen_int w.m.num x in
+        reject w
+          ("not "
+          ^ each_byte ~u:w.m.src.u ~loop:(w.fresh "each") ~byte ~bind
+              ~cond:(expr w cond) ~first (int v))
   in
   let e = w.fresh "e" in
   pf w "let %s = %s in@\n" e (binop num "+" (pos_expr num p) v);

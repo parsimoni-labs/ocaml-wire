@@ -137,6 +137,26 @@ let test_elems () =
   check ".chunks_exact(1) {";
   check ".chunks_exact(3) {"
 
+(* A byte array whose bytes have a condition is checked byte by byte, in the
+   walk, the accessor and the encoder, and its first byte that breaks it is
+   the codec's error. *)
+let test_bytes_where () =
+  let c =
+    Codec.v "Printable" Fun.id
+      Codec.
+        [
+          Field.v "w"
+            (byte_array_where ~size:(int 3) ~per_byte:(fun b ->
+                 Expr.(b >= int 32)))
+          $ Fun.id;
+        ]
+  in
+  let src = rs c in
+  let has = has "printable" src in
+  has "pub fn w(&self) -> &'a [u8] {";
+  has ".iter().all(|&b| { let ";
+  has "Predicate::PerByte"
+
 (* A field name reaches the generated code as a Rust string literal, which
    OCaml's escapes are not. *)
 let test_literals () =
@@ -161,5 +181,7 @@ let suite =
       Alcotest.test_case "maps ~maps does not name" `Quick test_unnamed_maps;
       Alcotest.test_case "optional fields with a default" `Quick test_defaults;
       Alcotest.test_case "arrays and repeats" `Quick test_elems;
+      Alcotest.test_case "bytes that each pass a condition" `Quick
+        test_bytes_where;
       Alcotest.test_case "string literals" `Quick test_literals;
     ] )

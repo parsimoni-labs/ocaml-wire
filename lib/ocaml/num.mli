@@ -99,6 +99,22 @@ val uint_chunks :
     unsigned integer of [bytes] bytes: the offset of each, its size and where
     its low bit goes. *)
 
+(** {1 Bytes that each pass a condition} *)
+
+val each_byte :
+  u:string ->
+  loop:string ->
+  byte:string ->
+  bind:(string -> string) ->
+  cond:string ->
+  first:string ->
+  string ->
+  string
+(** [each_byte ~u ~loop ~byte ~bind ~cond ~first n] is whether each of the [n]
+    bytes from [first] of [buf], read by the module [u], passes [cond], the text
+    of a condition over the variable [byte], which [bind] makes of the byte's
+    [int]: a local function [loop] the compiler turns into a jump. *)
+
 (** {1 Bits}
 
     A field under a {!Wire.bit} is [bool]: [false] where its plain value is

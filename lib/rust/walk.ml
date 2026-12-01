@@ -550,7 +550,13 @@ let rec scan_walk s nodes rest k =
           line s "let %s = &%s[%s.len()..];" next rest rest
       | P.Nul ->
           line s "let %s = %s.get(%s.iter().position(|&b| b == 0)? + 1..)?;"
-            next rest rest);
+            next rest rest
+      | P.Each (byte, cond) ->
+          line s
+            "if !%s.iter().all(|&b| { let %s: i64 = b as i64; %s }) { return \
+             None; }"
+            rest byte (expr s.scope cond);
+          line s "let %s = &%s[%s.len()..];" next rest rest);
       scan_walk s nodes next k
   | P.Region (size, at_most, body) :: nodes ->
       let n = scan_size s size rest in

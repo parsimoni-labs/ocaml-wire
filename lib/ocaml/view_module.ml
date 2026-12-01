@@ -158,6 +158,7 @@ let rec bytes_slice : type a. a T.typ -> bool option = function
   | T.Byte_slice _ -> Some true
   | T.Byte_array _ -> Some false
   | T.All_bytes | T.All_zeros | T.Zeroterm | T.Zeroterm_at_most _ -> Some false
+  | T.Byte_array_where _ -> Some false
   | T.Optional { inner; _ } -> bytes_slice inner
   | T.Single_elem { elem; _ } -> bytes_slice elem
   | T.Where { inner; _ } -> bytes_slice inner
@@ -700,7 +701,7 @@ let rest w p =
 let past_tail w ~bad kind p =
   within w ~bad p;
   match kind with
-  | All | Zeros -> at_var w.limit
+  | All | Zeros | Each _ -> at_var w.limit
   | Nul ->
       let n = fresh w "s" in
       emit w "let %s = %s.nul_end buf %s %s in\n" n w.m.src.u (ptext p)
@@ -1048,6 +1049,31 @@ let typed_zero f =
   | Some d -> typed f (int_lit (Int64.to_int d))
   | None -> if f.bit then "false" else typed f (zero f)
 
+(* The bytes of a field that takes the rest of its window from [p], as the
+   codec reads them again, [absent] where one that must be zero is not, where
+   none is, or where one breaks the condition on each. *)
+let tail_bytes w ~u ~absent ~make kind p =
+  match kind with
+  | All -> emit w "%s" (make (ptext p) (rest w p))
+  | Zeros ->
+      emit w "if not (%s.zeros buf %s %s) then %s else\n" u (ptext p) (rest w p)
+        absent;
+      emit w "%s" (make (ptext p) (rest w p))
+  | Nul ->
+      let n = fresh w "s" in
+      emit w "let %s = %s.nul_end buf %s %s in\n" n u (ptext p) (rest w p);
+      emit w "if %s < 0 then %s else\n" n absent;
+      emit w "%s" (make (ptext p) (Fmt.str "(%s - 1)" n))
+  | Each (byte, cond) ->
+      let bind x = if w.m.num = Unboxed then Fmt.str "(U.of_int %s)" x else x in
+      let n = fresh w "s" in
+      emit w "let %s = %s in\n" n (rest w p);
+      emit w "if not %s then %s else\n"
+        (each_byte ~u ~loop:(fresh w "each") ~byte ~bind ~cond:(text w cond)
+           ~first:(ptext p) n)
+        absent;
+      emit w "%s" (make (ptext p) n)
+
 (* The accessor of a field of bytes: a slice of the buffer, which keeps the
    buffer and so takes it global, or a copy, read as the mode reads a
    buffer. *)
@@ -1080,18 +1106,7 @@ let bytes_accessor ppf ~target ~stop ~run ~name ~at ~slice ~uint =
         let u = (mode target).src.u in
         run ~absent ~bad ~target:(Bytes_span node) ~finish:(fun w _ p ->
             within w ~bad p;
-            match kind with
-            | All -> emit w "%s" (make (ptext p) (rest w p))
-            | Zeros ->
-                emit w "if not (%s.zeros buf %s %s) then %s else\n" u (ptext p)
-                  (rest w p) absent;
-                emit w "%s" (make (ptext p) (rest w p))
-            | Nul ->
-                let n = fresh w "s" in
-                emit w "let %s = %s.nul_end buf %s %s in\n" n u (ptext p)
-                  (rest w p);
-                emit w "if %s < 0 then %s else\n" n absent;
-                emit w "%s" (make (ptext p) (Fmt.str "(%s - 1)" n)))
+            tail_bytes w ~u ~absent ~make kind p)
     | Sized node ->
         let size = match node with Span e -> e | _ -> assert false in
         run ~absent ~bad ~target:(Bytes_span node) ~finish:(fun w _ p ->
@@ -1639,7 +1654,8 @@ let pp_member_val ~target ~t ppf (r : record) = function
                 where one of them is not zero"
            | Nul ->
                "its bytes: those before the first zero byte, and [\"\"] where \
-                no byte is zero")
+                no byte is zero"
+           | Each _ -> "its bytes, and [\"\"] where one breaks its condition")
            moved)
   | Bytes { name; slice; _ } ->
       (* Bytesrw states no portability, so a slice's accessor has none. *)

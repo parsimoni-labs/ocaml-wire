@@ -217,6 +217,19 @@ let uint_chunks ~bytes ~endian =
   in
   go 0 bytes
 
+(* {1 Bytes that each pass a condition} *)
+
+(* Whether each of the [n] bytes from [first] of [buf], read by the module
+   [u], passes [cond], the text of the condition over the variable [byte],
+   which [bind] makes of the byte's [int]: a loop the compiler turns into a
+   jump, with no closure. *)
+let each_byte ~u ~loop ~byte ~bind ~cond ~first n =
+  Fmt.str
+    "(let rec %s i = i >= %s || (let %s = %s in %s && %s (i + 1)) in %s 0)" loop
+    n byte
+    (Fmt.kstr bind "(%s.u8 buf (%s + i))" u first)
+    cond loop loop
+
 (* {1 Bits}
 
    A field under a [bit] is [bool]: [false] where its plain value is zero,

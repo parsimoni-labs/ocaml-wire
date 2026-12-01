@@ -310,7 +310,7 @@ module Plan = struct
     output : output option;
   }
 
-  type nonrec tail = tail = All | Zeros | Nul
+  type nonrec tail = tail = All | Zeros | Nul | Each of string * bool T.expr
 
   type nonrec sub = sub = {
     var : string;

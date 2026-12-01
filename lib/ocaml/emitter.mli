@@ -48,6 +48,17 @@ val plain_num :
 val uint_chunks : bytes:int -> endian:T.endian -> (int * int * int) list
 (** [uint_chunks] is {!Num.uint_chunks}. *)
 
+val each_byte :
+  u:string ->
+  loop:string ->
+  byte:string ->
+  bind:(string -> string) ->
+  cond:string ->
+  first:string ->
+  string ->
+  string
+(** [each_byte] is {!Num.each_byte}. *)
+
 val bit_of_plain : word:bool -> string -> string
 (** [bit_of_plain] is {!Num.bit_of_plain}. *)
 

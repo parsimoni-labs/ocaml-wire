@@ -105,7 +105,16 @@ let field (f : P.field) =
         "{ id = %d; off = %d; width = %d }" (var f.id) f.offset w
 
 (* A tail as Plan.Scan names it. *)
-let tail = function P.All -> "TAll" | P.Zeros -> "TZeros" | P.Nul -> "TNul"
+(* The model has no tail whose bytes each pass a condition: a plan with one
+   is refused. *)
+let no_each () =
+  invalid_arg "the plan model has no bytes that each pass a condition"
+
+let tail = function
+  | P.All -> "TAll"
+  | P.Zeros -> "TZeros"
+  | P.Nul -> "TNul"
+  | P.Each _ -> no_each ()
 
 let rec node = function
   | P.Prefix (fields, size) ->
@@ -288,6 +297,7 @@ let rec dnode ~runs ~live = function
         | P.All -> S.TAll
         | P.Zeros -> S.TZeros
         | P.Nul -> S.TNul
+        | P.Each _ -> no_each ()
       in
       [ S.Tail (kind, z (var v), z n, z e') ]
   | P.Test e -> tests e

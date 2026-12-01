@@ -580,30 +580,29 @@ let test_numbers () =
   has "a uint_var sized by a field" (mli sized)
     "val x : t -> Wire_runtime.UInt63.t"
 
-(* A shape no module reads is refused, naming the field and the shape: a byte
-   array whose bytes have a condition, which needs a loop over its bytes. *)
-let test_refused_shapes () =
-  let refused : type a. string -> a Field.t -> string list -> unit =
-   fun what field needles ->
-    let c =
-      Codec.v "Shape"
-        (fun n x -> (n, x))
-        Codec.[ Field.v "n" uint8 $ fst; field $ snd ]
-    in
-    match ml c with
-    | _ -> Alcotest.failf "%s: generated" what
-    | exception Invalid_argument m ->
-        List.iter
-          (fun needle ->
-            if not (contains m needle) then
-              Alcotest.failf "%s: %S does not name %S" what m needle)
-          needles
+(* A byte array whose bytes have a condition is a loop over its bytes in
+   the check, and its accessor answers a copy of them, [""] where one breaks
+   the condition. *)
+let test_bytes_where () =
+  let c =
+    Codec.v "Printable"
+      (fun n x -> (n, x))
+      Codec.
+        [
+          Field.v "n" uint8 $ fst;
+          Field.v "x"
+            (byte_array_where ~size:(int 3) ~per_byte:(fun b ->
+                 Expr.(b >= int 32 && b <= int 126)))
+          $ snd;
+        ]
   in
-  refused "a byte array with a condition on its bytes"
-    (Field.v "x"
-       (byte_array_where ~size:(int 3) ~per_byte:(fun b ->
-            Expr.(b >= int 32 && b <= int 126))))
-    [ "field x"; "[:byte-size 3]"; ">= 32" ]
+  let has what src needle =
+    if not (contains src needle) then
+      Alcotest.failf "%s: %S is not in the module" what needle
+  in
+  has "the accessor" (mli c) "val x : t -> string";
+  has "the loop" (ml c) "let rec each";
+  has "the codec's error" (ml c) "Per_byte"
 
 (* A division and a remainder divide as written by a divisor the ranges prove
    positive. By any other, which the codec accepts under a guard, the code
@@ -1972,7 +1971,8 @@ let suite =
       Alcotest.test_case "errors in the codec's order" `Quick test_refined;
       Alcotest.test_case "overflowing arithmetic" `Quick test_overflow;
       Alcotest.test_case "remainders" `Quick test_remainder;
-      Alcotest.test_case "refused shapes" `Quick test_refused_shapes;
+      Alcotest.test_case "bytes that each pass a condition" `Quick
+        test_bytes_where;
       Alcotest.test_case "numbers" `Quick test_numbers;
       Alcotest.test_case "quotients and sizeof" `Quick test_quotients;
       Alcotest.test_case "a fold that rejects no record" `Quick

@@ -105,9 +105,10 @@ type field = {
 }
 
 (* The bytes a field takes of what its window has left: all of them, all of
-   them when each is zero, or those up to the first that is zero, that one
-   included. *)
-type tail = All | Zeros | Nul
+   them when each is zero, those up to the first that is zero, that one
+   included, or all of them when each passes a condition over the variable
+   that holds it. *)
+type tail = All | Zeros | Nul | Each of string * bool T.expr
 
 (* A record held by a field, kept as a span of its size where a plan keeps
    records apart: [var] stands for that size. *)
@@ -791,6 +792,14 @@ and composite : type a.
       | Some _, Some p -> st.spans <- (p, span) :: st.spans
       | _ -> ());
       [ span ]
+  | T.Byte_array_where { size; elt_var; cond; _ } ->
+      (* The bytes of a region of [size], each of which passes [cond]: a
+         tail of the region, its byte bound to a variable of its own. *)
+      let size = bind st env size in
+      let b = fresh st "b" (Option.fold ~none:"anon" ~some:label name) in
+      st.ranges <- Smap.add b (0, 255) st.ranges;
+      let cond = T.subst_expr [ (elt_var, T.Ref (T.I, b)) ] cond in
+      [ Region (size, false, [ tail st path ~name (Each (b, cond)) ]) ]
   | T.All_bytes -> [ tail st path ~name All ]
   | T.All_zeros -> [ tail st path ~name Zeros ]
   | T.Zeroterm -> [ tail st path ~name Nul ]

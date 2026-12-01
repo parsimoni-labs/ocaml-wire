@@ -89,9 +89,10 @@ type field = {
     decides it, and, for a named scalar, the output it is. *)
 
 (** The bytes a field takes of what its window has left: all of them, all of
-    them when each is zero, or those up to the first that is zero, that one
-    included. *)
-type tail = All | Zeros | Nul
+    them when each is zero, those up to the first that is zero, that one
+    included, or all of them when each passes a condition over the variable that
+    holds it. *)
+type tail = All | Zeros | Nul | Each of string * bool Wire.Private.Types.expr
 
 type sub = {
   var : string;

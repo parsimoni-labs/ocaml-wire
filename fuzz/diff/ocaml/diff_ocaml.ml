@@ -40,7 +40,7 @@ let rec show_code : type a. a T.typ -> string option = function
       Some "(fun v -> string_of_int (Int64.to_int (Int64.bits_of_float v)))"
   | T.Uint_var { size = T.Int _; _ } ->
       Some "(fun v -> string_of_int (Wire.Private.UInt63.to_int v))"
-  | T.Byte_array _ -> Some "(fun v -> Fmt.str \"%S\" v)"
+  | T.Byte_array _ | T.Byte_array_where _ -> Some "(fun v -> Fmt.str \"%S\" v)"
   | T.Where { inner; _ } -> show_code inner
   | T.Enum { base; _ } -> show_code base
   | T.Map { kind = T.Bit; _ } -> Some "string_of_bool"
@@ -68,6 +68,7 @@ let rec show : type a. a T.typ -> (a -> string) option = function
   | T.Uint_var { size = T.Int _; _ } ->
       Some (fun v -> string_of_int (UInt63.to_int v))
   | T.Byte_array _ -> Some (fun v -> Fmt.str "%S" v)
+  | T.Byte_array_where _ -> Some (fun v -> Fmt.str "%S" v)
   | T.Where { inner; _ } -> show inner
   | T.Enum { base; _ } -> show base
   | T.Map { kind = T.Bit; _ } -> Some string_of_bool
@@ -136,7 +137,9 @@ let field_ok (T.Field f) =
   match f.field_typ with
   | T.Bits { base = T.U32 _; _ } -> wide
   | T.Bits _ -> true
-  | T.Byte_array { size = T.Int n } -> n >= 0 && Option.is_none f.constraint_
+  | T.Byte_array { size = T.Int n } | T.Byte_array_where { size = T.Int n; _ }
+    ->
+      n >= 0 && Option.is_none f.constraint_
   | t -> integer t
 
 let specialisable c =
@@ -253,6 +256,8 @@ let registry_shapes =
     "repeat_seq(8,uint8)";
     "repeat_seq(7,uint16be)";
     "subcodec_var(repeat)";
+    "byte_array_where(4)";
+    "nested(4,byte_array_where4)";
   ]
 
 let registry =
@@ -1066,6 +1071,9 @@ let scan_corpus ?oracle (Diff_codecs.Scan c as case) backends =
    them in their own record, an element's its own fields only. *)
 let rec elements_free : type a. a T.typ -> bool = function
   | T.Array _ | T.Repeat _ -> false
+  (* An element is a run of fields at constant offsets: the bytes of a
+     [byte_array_where] are a loop of their own, which no element holds. *)
+  | T.Byte_array_where _ -> false
   | T.Codec { codec_struct; _ } ->
       List.for_all
         (fun (T.Field f) -> elements_free f.field_typ)
@@ -1087,6 +1095,7 @@ let rec scan_typ_ok : type a. string list -> a T.typ -> bool =
   | T.Uint_var { size; _ } -> wide && e size
   | T.Byte_array { size } -> e size
   | T.Byte_slice { size } -> e size
+  | T.Byte_array_where { size; _ } -> e size
   | T.All_bytes | T.All_zeros | T.Zeroterm -> true
   | T.Zeroterm_at_most { size } -> e size
   | T.Where { cond; inner } -> e cond && scan_typ_ok scope inner

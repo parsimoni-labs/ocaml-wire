@@ -66,7 +66,7 @@ let rec typ_text : type a. V.t -> a T.typ -> string =
   | T.Optional_or { inner; _ } -> typ_text t inner
   | T.Codec { codec_id; _ } -> sub_module t codec_id ^ ".record"
   | T.Byte_slice _ -> "Bytesrw.Bytes.Slice.t"
-  | T.Byte_array _ -> "string"
+  | T.Byte_array _ | T.Byte_array_where _ -> "string"
   | T.All_bytes | T.All_zeros | T.Zeroterm | T.Zeroterm_at_most _ -> "string"
   | T.Unit -> "unit"
   | T.Uint_var _ -> rt ^ ".UInt63.t"
@@ -170,7 +170,7 @@ let rec value : type a. V.t -> V.record -> string -> a T.typ -> string =
             (sub_value ~id:codec_id t m)
             (Fmt.str ": the record %s moved" (name m))
       | None -> missing ())
-  | T.Byte_slice _ | T.Byte_array _ -> (
+  | T.Byte_slice _ | T.Byte_array _ | T.Byte_array_where _ -> (
       match bytes r l with
       | Some m -> Fmt.str "(%s v')" (name m)
       | None -> missing ())
@@ -212,8 +212,8 @@ let rec pp_text : type a. V.t -> a T.typ -> string =
   | T.Byte_slice _ ->
       "(fun ppf s -> Format.pp_print_string ppf (String.escaped \
        (Bytesrw.Bytes.Slice.to_string s)))"
-  | T.Byte_array _ | T.All_bytes | T.All_zeros | T.Zeroterm
-  | T.Zeroterm_at_most _ ->
+  | T.Byte_array _ | T.Byte_array_where _ | T.All_bytes | T.All_zeros
+  | T.Zeroterm | T.Zeroterm_at_most _ ->
       "(fun ppf s -> Format.pp_print_string ppf (String.escaped s))"
   | T.Unit -> "(fun ppf () -> Format.pp_print_string ppf \"()\")"
   | T.Uint_var _ -> rt ^ ".UInt63.pp"
@@ -487,7 +487,16 @@ let pp_tail ppf e env ~p node kind =
         (blit false x ~at:p ~n:(length x));
       Fmt.pf ppf "Bytes.set_uint8 buf (%s + %s) 0@\nend;@\n" p (length x);
       Fmt.str "(%s + %s + 1)" p (length x)
-  | (All | Zeros), None -> p
+  | Each (byte, cond), Some x ->
+      Fmt.pf ppf "%s;@\n"
+        (refuse_if
+           (Fmt.str
+              "String.exists (fun c -> let %s = Char.code c in not (%s)) %s"
+              byte (text e.r cond) x)
+           "a byte of the field breaks its condition");
+      Fmt.pf ppf "if write then %s@\n" (blit false x ~at:p ~n:(length x));
+      Fmt.str "(%s + %s)" p (length x)
+  | (All | Zeros | Each _), None -> p
   | Nul, None ->
       Fmt.pf ppf "if write then Bytes.set_uint8 buf %s 0;@\n" p;
       Fmt.str "(%s + 1)" p
@@ -1015,6 +1024,45 @@ let pp_error_elems ppf e ~p ~path node (el : elems) =
   end;
   Fmt.str "(%s + %s)" p n
 
+(* The codec's error of a field that takes the rest of its window. *)
+let pp_error_tail ppf e ~p ~path node kind =
+  (* The codec names the field: the first of its bytes that is not zero,
+     or its start where no byte is zero. *)
+  let label =
+    List.find_map
+      (function
+        | V.Bytes { label; at = Sized n; _ } when n == node -> Some label
+        | _ -> None)
+      e.er.members
+  in
+  let field = path_text path (Option.fold ~none:"" ~some:(name_in e) label) in
+  let z = e.efresh () in
+  match kind with
+  | All -> "length"
+  | Zeros ->
+      Fmt.pf ppf "let %s = non_zero_from buf %s length in@\n" z p;
+      Fmt.pf ppf "fail_unless (%s < 0) %s %s %s.Non_zero_padding;@\n" z z field
+        error;
+      "length"
+  | Nul ->
+      Fmt.pf ppf "let %s = nul_from buf %s length in@\n" z p;
+      Fmt.pf ppf "fail_unless (%s >= 0) %s %s %s.Missing_terminator;@\n" z p
+        field error;
+      Fmt.str "(%s + 1)" z
+  | Each (byte, cond) ->
+      (* The codec names the first byte that breaks the condition. *)
+      let find = e.efresh () in
+      Fmt.pf ppf
+        "let rec %s i = if i >= length then -1 else let %s = Bytes.get_uint8 \
+         buf i in if %s then %s (i + 1) else i in@\n"
+        find byte (text e.er cond) find;
+      Fmt.pf ppf "let %s = %s %s in@\n" z find p;
+      Fmt.pf ppf
+        "fail_unless (%s < 0) %s %s (%s.Constraint_failed { which = \
+         %s.Per_byte; value = None });@\n"
+        z z field error error;
+      "length"
+
 let rec pp_errors ?short ppf e ~p ~path nodes =
   List.fold_left
     (fun p node ->
@@ -1050,32 +1098,7 @@ and pp_error ?short ppf e ~p ~path node =
            ~got:(Fmt.str "(length - %s)" p)
            ~field:path "%s < 0 || %s > length - %s" n n p);
       Fmt.str "(%s + %s)" p n
-  | Tail (kind, _) -> (
-      (* The codec names the field: the first of its bytes that is not zero,
-         or its start where no byte is zero. *)
-      let label =
-        List.find_map
-          (function
-            | V.Bytes { label; at = Sized n; _ } when n == node -> Some label
-            | _ -> None)
-          e.er.members
-      in
-      let field =
-        path_text path (Option.fold ~none:"" ~some:(name_in e) label)
-      in
-      let z = e.efresh () in
-      match kind with
-      | All -> "length"
-      | Zeros ->
-          Fmt.pf ppf "let %s = non_zero_from buf %s length in@\n" z p;
-          Fmt.pf ppf "fail_unless (%s < 0) %s %s %s.Non_zero_padding;@\n" z z
-            field error;
-          "length"
-      | Nul ->
-          Fmt.pf ppf "let %s = nul_from buf %s length in@\n" z p;
-          Fmt.pf ppf "fail_unless (%s >= 0) %s %s %s.Missing_terminator;@\n" z p
-            field error;
-          Fmt.str "(%s + 1)" z)
+  | Tail (kind, _) -> pp_error_tail ppf e ~p ~path node kind
   | Elems el -> pp_error_elems ppf e ~p ~path node el
   | Gate (cond, _, _, body) ->
       let b = Buffer.create 256 in
