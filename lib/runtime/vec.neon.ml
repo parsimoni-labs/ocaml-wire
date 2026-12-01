@@ -124,3 +124,114 @@ let[@inline] sum a = get a 0 + get a 1 + get a 2 + get a 3
 let[@inline] is_all_zero a =
   let w = to_int64x2 a in
   Int64.equal (Int64.logor (extract64 0 w) (extract64 1 w)) 0L
+
+external add8 : t -> t -> t @@ portable = "caml_vec128_unreachable" "caml_neon_int8x16_add"
+[@@noalloc] [@@unboxed] [@@builtin]
+
+external sub8 : t -> t -> t @@ portable = "caml_vec128_unreachable" "caml_neon_int8x16_sub"
+[@@noalloc] [@@unboxed] [@@builtin]
+
+external equal8 : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_neon_int8x16_cmpeq"
+[@@noalloc] [@@unboxed] [@@builtin]
+
+external greater8 : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_neon_int8x16_cmpgt"
+[@@noalloc] [@@unboxed] [@@builtin]
+
+external min8 : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_neon_int8x16_min_unsigned"
+[@@noalloc] [@@unboxed] [@@builtin]
+
+external max8 : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_neon_int8x16_max_unsigned"
+[@@noalloc] [@@unboxed] [@@builtin]
+
+external shift_right_logical8 : (int[@untagged]) -> (t[@unboxed]) -> (t[@unboxed]) @@ portable
+  = "caml_vec128_unreachable" "caml_neon_int8x16_srli"
+[@@noalloc] [@@builtin]
+
+external shift_left8 : (int[@untagged]) -> (t[@unboxed]) -> (t[@unboxed]) @@ portable
+  = "caml_vec128_unreachable" "caml_neon_int8x16_slli"
+[@@noalloc] [@@builtin]
+
+external extract8 : (int[@untagged]) -> (t[@unboxed]) -> (int[@untagged]) @@ portable
+  = "caml_vec128_unreachable" "caml_neon_int8x16_extract"
+[@@noalloc] [@@builtin]
+
+(* A byte of [buf] at an unboxed offset, untagged: the address is the buffer
+   plus the offset, so the compiler adds a constant distance in the load. *)
+external get8_at : bytes @ local -> int64_u -> int8# @@ portable
+  = "%caml_bytes_geti8u#_indexed_by_int64#"
+
+external low_of8 : int8# -> (t[@unboxed]) @@ portable
+  = "caml_vec128_unreachable" "caml_int8x16_low_of_int8"
+[@@noalloc] [@@builtin]
+
+external insert8 : (int[@untagged]) -> (t[@unboxed]) -> int8# -> (t[@unboxed]) @@ portable
+  = "caml_vec128_unreachable" "caml_neon_int8x16_insert"
+[@@noalloc] [@@builtin]
+
+let[@inline] v8 n = v ((n land 0xFF) * 0x0101_0101)
+
+let[@inline] get8 a i =
+  let x =
+    match i with
+    | 0 -> extract8 0 a
+    | 1 -> extract8 1 a
+    | 2 -> extract8 2 a
+    | 3 -> extract8 3 a
+    | 4 -> extract8 4 a
+    | 5 -> extract8 5 a
+    | 6 -> extract8 6 a
+    | 7 -> extract8 7 a
+    | 8 -> extract8 8 a
+    | 9 -> extract8 9 a
+    | 10 -> extract8 10 a
+    | 11 -> extract8 11 a
+    | 12 -> extract8 12 a
+    | 13 -> extract8 13 a
+    | 14 -> extract8 14 a
+    | _ -> extract8 15 a
+  in
+  x land 0xFF
+
+let[@inline] before8 prev a =
+  of_int8x16 (ext8 15 ~low:(to_int8x16 prev) ~high:(to_int8x16 a))
+
+(* The sum of the eight bytes of [x], each unsigned. *)
+let[@inline] bytes64 x =
+  let open Int64 in
+  let m8 = 0x00FF_00FF_00FF_00FFL and m16 = 0x0000_FFFF_0000_FFFFL in
+  let x = add (logand x m8) (logand (shift_right_logical x 8) m8) in
+  let x = add (logand x m16) (logand (shift_right_logical x 16) m16) in
+  to_int (add (logand x 0xFFFF_FFFFL) (shift_right_logical x 32))
+
+let[@inline] sum8 a =
+  let w = to_int64x2 a in
+  bytes64 (extract64 0 w) + bytes64 (extract64 1 w)
+
+(* Every four records share one base: each load adds to it a constant below
+   [4 * stride], which arm64's byte load takes as its offset up to 4095. *)
+let[@inline] gather8 buf off stride =
+  let module I = Stdlib_upstream_compatible.Int64_u in
+  let s = I.of_int stride in
+  let at b k = I.add b (I.mul s (I.of_int k)) in
+  let b0 = I.of_int off in
+  let b1 = at b0 4 and b2 = at b0 8 and b3 = at b0 12 in
+  let x = low_of8 (get8_at buf b0) in
+  let x = insert8 1 x (get8_at buf (at b0 1)) in
+  let x = insert8 2 x (get8_at buf (at b0 2)) in
+  let x = insert8 3 x (get8_at buf (at b0 3)) in
+  let x = insert8 4 x (get8_at buf b1) in
+  let x = insert8 5 x (get8_at buf (at b1 1)) in
+  let x = insert8 6 x (get8_at buf (at b1 2)) in
+  let x = insert8 7 x (get8_at buf (at b1 3)) in
+  let x = insert8 8 x (get8_at buf b2) in
+  let x = insert8 9 x (get8_at buf (at b2 1)) in
+  let x = insert8 10 x (get8_at buf (at b2 2)) in
+  let x = insert8 11 x (get8_at buf (at b2 3)) in
+  let x = insert8 12 x (get8_at buf b3) in
+  let x = insert8 13 x (get8_at buf (at b3 1)) in
+  let x = insert8 14 x (get8_at buf (at b3 2)) in
+  insert8 15 x (get8_at buf (at b3 3))
