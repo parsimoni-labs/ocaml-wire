@@ -468,22 +468,13 @@ let write_fields_header ~outdir s names =
   Format.pp_print_flush ppf ();
   close_out oc
 
-(* Emit one [case N:] body inside a [WireSet*] setter. [float] / [double]
-   fields get a [memcpy] bit-reinterpret because the parser hands us the
-   underlying [UINT32] / [UINT64] but the visitor struct stores the typed
-   float; everyone else takes a value cast. *)
+(* Emit one [case N:] body inside a [WireSet*] setter. A member has the
+   integer type of the value its setter is passed, a float field the bit
+   pattern 3D sees, so the setter stores the value cast to it. *)
 let emit_setter_case ppf logical f =
   if String.equal f.Wire.Private.Everparse.setter logical then
     let member = Wire.Private.Everparse.visitor_member f.name in
-    match f.c_type with
-    | "float" | "double" ->
-        Fmt.pf ppf
-          "    case %d: { %s _x; memcpy(&_x, &v, sizeof _x); f->%s = _x; \
-           break; }@\n"
-          f.idx f.c_type member
-    | _ ->
-        Fmt.pf ppf "    case %d: f->%s = (%s) v; break;@\n" f.idx member
-          f.c_type
+    Fmt.pf ppf "    case %d: f->%s = (%s) v; break;@\n" f.idx member f.c_type
 
 (* The setter symbols are read from the just-generated headers rather than
    re-derived, as EverParse declares them in an order of its own. Each setter

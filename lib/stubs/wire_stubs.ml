@@ -35,18 +35,24 @@ let pp_c_stub_bounds ppf ~lower =
   Fmt.pf ppf "  uint32_t len = (uint32_t)(buf_len - start);@\n"
 
 (* The C side reads each field from the default visitor, whose member escapes C's
-   keywords ([Wire.Private.Everparse.visitor_member]). *)
-let pp_field_value ppf (fname, kind) =
+   keywords ([Wire.Private.Everparse.visitor_member]), and stores it in
+   [args[i]]. A float member holds the bit pattern 3D sees, a [uint32_t] or a
+   [uint64_t], so its bits are copied into a [float] or a [double]: a cast would
+   convert the integer. *)
+let pp_field_arg ppf i (fname, kind) =
   let fname = Wire.Private.Everparse.visitor_member fname in
+  let float c_type =
+    Fmt.pf ppf
+      "  { %s x_; memcpy(&x_, &fields.%s, sizeof x_); args[%d] = \
+       caml_copy_double((double) x_); }@\n"
+      c_type fname i
+  in
   match kind with
   | Wire.Private.Everparse.Raw.Int64 ->
-      Fmt.pf ppf "caml_copy_int64((int64_t) fields.%s)" fname
-  | Float32 | Float64 ->
-      (* The 3D visitor stores floats with their typed C type ([float] /
-         [double]) and bit-reinterprets in the setter, so we hand the
-         value straight to [caml_copy_double]. *)
-      Fmt.pf ppf "caml_copy_double((double) fields.%s)" fname
-  | _ -> Fmt.pf ppf "Val_long(fields.%s)" fname
+      Fmt.pf ppf "  args[%d] = caml_copy_int64((int64_t) fields.%s);@\n" i fname
+  | Float32 -> float "float"
+  | Float64 -> float "double"
+  | _ -> Fmt.pf ppf "  args[%d] = Val_long(fields.%s);@\n" i fname
 
 let pp_c_stub_output ppf ~lower ~ep ~validator
     (s : Wire.Private.Everparse.Raw.struct_) =
@@ -78,9 +84,7 @@ let pp_c_stub_output ppf ~lower ~ep ~validator
     c_stub_validate ppf ~lower ~ep ~validator;
     (* [Some v] on a record the validator accepted, [None] otherwise. *)
     Fmt.pf ppf "  if (!EverParseIsSuccess(r)) CAMLreturn(Val_none);@\n";
-    List.iteri
-      (fun i kind -> Fmt.pf ppf "  args[%d] = %a;@\n" i pp_field_value kind)
-      kinds;
+    List.iteri (pp_field_arg ppf) kinds;
     Fmt.pf ppf "  v_ok = caml_callbackN(v_k, %d, args);@\n" n_fields;
     Fmt.pf ppf "  v_result = caml_alloc_small(1, 0);@\n";
     Fmt.pf ppf "  Field(v_result, 0) = v_ok;@\n";

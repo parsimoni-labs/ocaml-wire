@@ -272,6 +272,9 @@
 
 ### Fixed
 
+- The `parse` of the stubs `Wire_stubs` generates answered a float field's bit
+  pattern as its value: 1.0 read as 1065353216.0 (#XXX, @samoht)
+
 - `sizeof_this` in a field's `~where`, the `~present` of `Field.optional`
   and `Field.optional_or`, and a casetype's tag is the record's fixed prefix,
   3D's `sizeof (this)`, where the codec read 0, so `decode` and `View.check`
