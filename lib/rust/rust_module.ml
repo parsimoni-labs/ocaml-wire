@@ -373,6 +373,14 @@ let rec find l target nodes p ~finish =
           find l target body p ~finish
       | P.Prefix (fields, _) ->
           bind_prefix l fields p;
+          (* A field whose condition chooses its default where it fails. *)
+          List.iter
+            (fun (f : P.field) ->
+              match (target, f.chosen) with
+              | Field id, Some (c, _) when f.id = id ->
+                  pr l.b "if !(%s) { return None; }" (Walk.expr l.c.scope c)
+              | _ -> ())
+            fields;
           finish ~size:None p
       | P.Span e | P.Elems { size = e; _ } -> (
           match target with
@@ -587,7 +595,7 @@ let pp_accessor ppf c (m : P.member) =
   let name = acc c.r m in
   let pf fmt = Fmt.pf ppf fmt in
   match m with
-  | P.Scalar { field = f; _ } when direct c.r f ->
+  | P.Scalar { field = f; _ } when direct c.r f && Option.is_none f.chosen ->
       pf
         "    /// The field `%s`.\n\
         \    #[inline(always)]\n\
@@ -1140,8 +1148,10 @@ and pp_gate e env ~p ~path cond presence body =
   in
   let g = e.efresh "g" in
   match label_of_presence presence with
-  | Some l when Option.is_some (List.assoc_opt l env) && not (P.defaulted body)
-    ->
+  | Some l
+    when Option.is_some (List.assoc_opt l env)
+         && (not (P.defaulted body))
+         && not (P.chooses (P.nodes e.ec.r.plan) presence) ->
       let x = List.assoc l env in
       let inner = e.efresh "x" in
       let code, q = walk ((l, "(*" ^ inner ^ ")") :: env) in

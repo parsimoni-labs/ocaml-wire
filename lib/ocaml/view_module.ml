@@ -242,7 +242,7 @@ let rec members_of s subs spans nodes =
               | Some name -> [ Sub { name; sub; presence = Some p } ]
               | None -> [])
           | None ->
-              (if p.name = "" || defaulted body then []
+              (if p.name = "" || defaulted body || chooses nodes p then []
                else [ Present { name = p.name; presence = p } ])
               @ members_of body))
     nodes
@@ -373,6 +373,25 @@ let rec chain target nodes =
       | Gate id when p.id = id -> [ c ]
       | _ -> c :: chain target body)
   | Some (Region (_, _, body)) -> chain target body
+  | _ -> []
+
+(* The condition that chooses the value of the field [target] between its
+   bytes and its default. *)
+let rec chosen_by target nodes =
+  match target with
+  | Field id ->
+      List.concat_map
+        (function
+          | Prefix (fields, _) ->
+              List.filter_map
+                (fun (f : field) ->
+                  match f.chosen with
+                  | Some (c, _) when f.id = id -> Some c
+                  | _ -> None)
+                fields
+          | Gate (_, _, _, body) | Region (_, _, body) -> chosen_by target body
+          | Span _ | Test _ | Tail _ | Elems _ -> [])
+        nodes
   | _ -> []
 
 type pos = { var : string; at : int }
@@ -769,6 +788,11 @@ let locate w ~bad ~finish =
             Some (p, match size with T.Int k when k >= 0 -> Some k | _ -> None)
         end;
         inner facts body p
+    | Prefix (fields, _) when w.pending <> [] ->
+        (* The condition that chooses a field's value can read a field of
+           the field's own prefix, which no step before it binds. *)
+        bind_prefix w ~bad fields p;
+        finish (flush w facts) p
     | _ -> finish facts p
   in
   let rec top facts nodes p =
@@ -805,7 +829,7 @@ let body ?(windowed = false) ~t ~m ~known ~absent ~bad ~target ~finish r =
         needed;
         used = Sset.empty;
         bound = Sset.empty;
-        pending = chain target r.plan.nodes;
+        pending = chain target r.plan.nodes @ chosen_by target r.plan.nodes;
         ranges = r.plan.ranges;
         views = [];
         words = [];
@@ -1268,7 +1292,8 @@ let rec read_by_checks nodes =
 let settable (r : record) =
   let read = read_by_checks r.plan.nodes in
   let free (f : field) =
-    f.checks = [] && f.enum = None && f.map = None && not (Sset.mem f.id read)
+    f.checks = [] && f.enum = None && f.map = None && f.default = None
+    && not (Sset.mem f.id read)
   in
   List.filter_map
     (function

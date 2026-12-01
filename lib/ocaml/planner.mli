@@ -76,6 +76,7 @@ type field = {
   map : string option;
   bit : bool;
   default : int64 option;
+  chosen : (bool Wire.Private.Types.expr * output) option;
   output : output option;
 }
 (** A field of a prefix: its variable, its codec name and OCaml label, its
@@ -83,7 +84,9 @@ type field = {
     runs them, the closed enum the encoder checks it against, the map it goes
     through, whether it is a [bit], whose value is [true] where its plain value
     is not zero, the plain value it takes where it is absent, the default of an
-    optional field with one, and, for a named scalar, the output it is. *)
+    optional field with one, the condition that chooses between its value and
+    that default, with the presence the walks compute for it, where the record
+    decides it, and, for a named scalar, the output it is. *)
 
 (** The bytes a field takes of what its window has left: all of them, all of
     them when each is zero, or those up to the first that is zero, that one
@@ -126,6 +129,10 @@ and elems = {
     the nodes of one element, fields at offsets from its start and where clauses
     only, and, in a plan that keeps records apart, the record each element is.
 *)
+
+val chooses : node list -> output -> bool
+(** [chooses nodes p] is [true] when [p] is the condition that chooses the value
+    of a field of [nodes] between its bytes and its default. *)
 
 val defaulted : node list -> bool
 (** [defaulted nodes] is [true] when [nodes] are those of an optional field with

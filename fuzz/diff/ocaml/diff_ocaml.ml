@@ -125,7 +125,7 @@ let rec integer : type a. a T.typ -> bool = function
   | T.Where { cond; inner } -> expr_ok cond && integer inner
   | T.Enum { base; _ } -> integer base
   | T.Map { inner; _ } -> integer inner
-  | T.Optional_or { present = T.Bool _; inner; _ } -> integer inner
+  | T.Optional_or { present; inner; _ } -> expr_ok present && integer inner
   | _ -> false
 
 let field_ok (T.Field f) =
@@ -238,6 +238,7 @@ let registry_shapes =
     "lookup";
     "optional_or(uint8)";
     "optional_or(false)";
+    "optional_or_dynamic";
     "array(0,uint8)";
     "array(3,uint16be)";
     "array_seq(3,uint16be)";
@@ -1091,7 +1092,7 @@ let rec scan_typ_ok : type a. string list -> a T.typ -> bool =
   | T.Where { cond; inner } -> e cond && scan_typ_ok scope inner
   | T.Enum { base; _ } -> scan_typ_ok scope base
   | T.Map { inner; _ } -> scan_typ_ok scope inner
-  | T.Optional_or { present = T.Bool _; inner; _ } -> scan_typ_ok scope inner
+  | T.Optional_or { present; inner; _ } -> e present && scan_typ_ok scope inner
   | T.Codec { codec_struct; _ } -> struct_ok codec_struct
   | T.Single_elem { size; elem; _ } -> e size && scan_typ_ok scope elem
   | T.Optional { present; inner } -> e present && scan_typ_ok scope inner

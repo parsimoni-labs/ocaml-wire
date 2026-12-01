@@ -219,8 +219,9 @@ type defaults = { kind : UInt8.t; small : UInt8.t; wide : UInt16.t; on : bool }
 val defaults : defaults Codec.t
 (** [defaults] is a kind, then three optional fields with a default: a byte that
     defaults to [42] and is present, a big-endian 16-bit integer that defaults
-    to [0xCAFE] and is absent, and a [bit] that defaults to [false] and is
-    present. *)
+    to [0xCAFE], whose bytes are on the wire either way and whose value is
+    theirs where bit 1 of the kind is set, and a [bit] that defaults to [false]
+    and is present. *)
 
 type signed = SInt8.t * SInt16.t
 

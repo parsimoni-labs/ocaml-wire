@@ -306,6 +306,7 @@ module Plan = struct
     map : string option;
     bit : bool;
     default : int64 option;
+    chosen : (bool T.expr * output) option;
     output : output option;
   }
 
@@ -354,6 +355,7 @@ module Plan = struct
   let nodes t = t.nodes
   let where_placed = where_placed
   let defaulted = defaulted
+  let chooses = chooses
   let checked = checked
   let elems_checked = elems_checked
   let elems_whole = elems_whole

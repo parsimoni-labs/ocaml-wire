@@ -10,7 +10,6 @@
 (* Why a shape is refused: the family of the DSL a generator does not read. *)
 type family =
   | Byte_array_where
-  | Optional_or
   | Union
   | Casetype
   | Parameters
@@ -18,7 +17,6 @@ type family =
 
 let family_name = function
   | Byte_array_where -> "byte_array_where"
-  | Optional_or -> "optional_or whose presence the record decides"
   | Union -> "union"
   | Casetype -> "casetype"
   | Parameters -> "parameters and actions"
@@ -28,7 +26,6 @@ let refused =
   [
     ("byte_array_where(4)", Byte_array_where);
     ("nested(4,byte_array_where4)", Byte_array_where);
-    ("optional_or_dynamic", Optional_or);
     ("union_after_span", Union);
     ("casetype_u8", Casetype);
     ("casetype_u16be_default", Casetype);

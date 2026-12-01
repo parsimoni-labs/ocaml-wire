@@ -208,13 +208,13 @@
   under a map `~maps` does not name, whose accessor answers its value on the
   wire and whose `lookup` bound or `variants` cases the check tests, but one
   under `bit`, which answers the `bool` it decodes to (all maps in Rust); and
-  an optional field with a default, `Field.optional_or`, present or absent in
-  every record, whose accessor answers its value or its default, as `View.get`
-  does; and an `array`, an `array_seq`, a `Field.repeat` and a
-  `Field.repeat_seq` of elements of a constant size, whose check runs each
-  element's checks in one loop and whose accessor answers the list of the
-  elements as `View.get` does, a record's each its view (a `Vec` in Rust)
-  (#585, #629, #630, #XXX, #635, @samoht)
+  an optional field with a default, `Field.optional_or`, whose accessor answers
+  its value or its default, as `View.get` does; and an `array`, an
+  `array_seq`, a `Field.repeat` and a `Field.repeat_seq` of elements of a
+  constant size, whose check runs each element's checks in one loop and whose
+  accessor answers the list of the elements as `View.get` does, a record's
+  each its view (a `Vec` in Rust) (#585, #629, #630, #633, #635, #636,
+  @samoht)
 
 - `wire_hardcaml` (`Wire_hardcaml`), experimental: a Hardcaml decoder for a
   bounded frame or an AXI4-Stream. It is built only with `BUILD_HARDCAML=1`

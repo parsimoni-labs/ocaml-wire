@@ -201,9 +201,10 @@ let fold_arg ~codec (plan : plan) (views : View_module.t) path =
   let innermost p = List.find_opt p (List.rev around) in
   let is_layer (g : output) = List.mem g.name layers in
   let own =
-    match List.rev around with
-    | g :: _ when not (is_layer g) -> Some g
-    | _ -> None
+    match (f.chosen, List.rev around) with
+    | Some (_, p), _ -> Some p
+    | None, g :: _ when not (is_layer g) -> Some g
+    | None, _ -> None
   in
   let default =
     match (own, f.default) with

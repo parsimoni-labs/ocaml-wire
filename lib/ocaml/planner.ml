@@ -86,7 +86,9 @@ type output = {
    the closed enum the encoder checks it against, the map it goes through,
    whether it is a [bit], whose value is [true] where its plain value is not
    zero, the plain value it takes where it is absent, the default of an
-   optional field with one, and, for a named scalar, the output it is. *)
+   optional field with one, the condition that chooses between its value and
+   that default, with the presence the walks compute for it, where the record
+   decides it, and, for a named scalar, the output it is. *)
 type field = {
   id : string;
   name : string;
@@ -98,6 +100,7 @@ type field = {
   map : string option;
   bit : bool;
   default : int64 option;
+  chosen : (bool T.expr * output) option;
   output : output option;
 }
 
@@ -632,11 +635,26 @@ let place st ~path ~env ~word ~off ~name ~own typ =
       map;
       bit;
       default = None;
+      chosen = None;
       output;
     },
     word,
     next,
     env )
+
+(* Whether the presence [p] is the condition that chooses the value of a
+   field of [nodes], the presence of a gate that holds nothing. *)
+let rec chooses nodes (p : output) =
+  List.exists
+    (function
+      | Prefix (fields, _) ->
+          List.exists
+            (fun f ->
+              match f.chosen with Some (_, q) -> q.id = p.id | None -> false)
+            fields
+      | Gate (_, _, _, body) | Region (_, _, body) -> chooses body p
+      | Span _ | Test _ | Tail _ | Elems _ -> false)
+    nodes
 
 let defaulted = function
   | [ Prefix ([ { default = Some _; _ } ], _) ] -> true
@@ -813,16 +831,7 @@ and optional_or : type a.
           "an optional field with a default other than an integer, a float or \
            a bit"
   in
-  (* Where the record decides its presence, its bytes are on the wire
-     either way, as the codec and 3D read them, and the presence only
-     chooses between their value and the default. *)
-  let present =
-    match bind st env present with
-    | T.Bool _ as b -> b
-    | _ ->
-        fail_unsupported
-          "an optional field with a default whose presence the record decides"
-  in
+  let present = bind st env present in
   let p =
     output st
       (Option.map (fun p -> p @ [ "present" ]) path)
@@ -830,21 +839,27 @@ and optional_or : type a.
       ~is_bool:true None
   in
   let before = st.outs in
-  let body =
-    match element st path ~name env inner with
-    | [ Prefix ([ f ], n) ] ->
-        [ Prefix ([ { f with default = Some plain } ], n) ]
-    | _ ->
-        fail_unsupported
-          "an optional field with a default other than an integer, a float or \
-           a bit"
-  in
   let rec added acc = function
     | l when l == before -> acc
     | o :: l -> added (o :: acc) l
     | [] -> acc
   in
-  [ Gate (present, p, added [] st.outs, body) ]
+  match (present, element st path ~name env inner) with
+  | T.Bool _, [ Prefix ([ f ], n) ] ->
+      let body = [ Prefix ([ { f with default = Some plain } ], n) ] in
+      [ Gate (present, p, added [] st.outs, body) ]
+  | _, [ Prefix ([ f ], n) ] ->
+      (* Where the record decides its presence, its bytes are on the wire
+         either way, as the codec and 3D read them: the field is read
+         whatever its condition says, which only chooses between its value
+         and the default. The walks compute that condition as the presence
+         of a gate that holds nothing. *)
+      let f = { f with default = Some plain; chosen = Some (present, p) } in
+      [ Prefix ([ f ], n); Gate (present, p, [], []) ]
+  | _ ->
+      fail_unsupported
+        "an optional field with a default other than an integer, a float or a \
+         bit"
 
 (* The node of the elements of an array or a repeat of [elem], whose bytes
    [size] gives from the bytes of one element. An element reads no field

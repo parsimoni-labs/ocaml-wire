@@ -637,7 +637,10 @@ and pp_gate e env ~p cond presence body =
     (Buffer.contents b, q)
   in
   match label_of_presence presence with
-  | Some l when Option.is_some (env_value env l) && not (defaulted body) ->
+  | Some l
+    when Option.is_some (env_value env l)
+         && (not (defaulted body))
+         && not (chooses e.r.plan.nodes presence) ->
       let x = Option.get (env_value env l) in
       let inner = e.fresh () in
       let code, q = walk ((l, inner) :: env) in

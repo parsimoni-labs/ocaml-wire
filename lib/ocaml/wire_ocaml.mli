@@ -421,6 +421,11 @@ module Plan : sig
     default : int64 option;
         (** The plain value of the default of an optional field with one, the
             bits of a float: the value it takes where it is absent. *)
+    chosen : (bool Wire.Private.Types.expr * output) option;
+        (** Where the record decides whether such a field is present: the
+            condition, and the presence the walks compute for it. Its bytes are
+            on the wire either way, and the condition chooses between their
+            value and the default. *)
     output : output option;
   }
 
@@ -495,6 +500,10 @@ module Plan : sig
 
   val nodes : t -> node list
   (** [nodes t] is the nodes of [t], in the order the codec checks them. *)
+
+  val chooses : node list -> output -> bool
+  (** [chooses nodes p] is [true] when [p] is the condition that chooses the
+      value of a field of [nodes] between its bytes and its default. *)
 
   val defaulted : node list -> bool
   (** [defaulted nodes] is [true] when [nodes] are those of an optional field
