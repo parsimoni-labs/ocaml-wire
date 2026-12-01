@@ -23,7 +23,14 @@ type fold = {
   types : string list;
 }
 
-type walk = { plan : plan; folds : fold list; views : View_module.t }
+type walk = {
+  plan : plan;
+  folds : fold list;
+  reduces : (Reduce_module.t * (string * (field * output)) list) list;
+  ranges : (string * (int * int)) list;
+      (** The range of each field a reduction may read. *)
+  views : View_module.t;
+}
 
 type t = {
   codec : string;
@@ -305,12 +312,16 @@ let fold_of ~codec plan views (spec : spec) =
 
 (* The walk's fold and views. Accessors are named apart from the module's
    values and from the walks of its fold. *)
-let checked_walk ~codec ~record ~folds c = function
+let checked_walk ~codec ~record ~folds ~reduces c = function
   | Error _ -> None
   | Ok plan ->
       let reserved =
         (if Option.is_none record then [] else record_values)
         @ List.concat_map fold_names folds
+      in
+      let s = Gen.to_struct c in
+      let reduces =
+        List.map (fun r -> (r, Reduce_module.check ~codec s plan r)) reduces
       in
       let views =
         match View_module.of_codec ~reserved c with
@@ -318,28 +329,35 @@ let checked_walk ~codec ~record ~folds c = function
         | exception Unsupported reason -> refuse ~codec reason
       in
       let folds = List.map (fold_of ~codec plan views) folds in
-      Some { plan; folds; views }
+      Some
+        { plan; folds; reduces; ranges = Wire.Private.Reduce.fields s; views }
 
-let v ?(target = `OCaml) ?(simd = false) ?(maps = []) ?(folds = []) ~require
-    ~codec c =
+(* A reduction's walks are named as a fold's of its name. *)
+let reduce_spec (r : Reduce_module.t) = { name = r.name; paths = [] }
+
+let v ?(target = `OCaml) ?(simd = false) ?(maps = []) ?(folds = [])
+    ?(reduces = []) ~require ~codec c =
   let typs = List.map (fun (path, _, typ) -> (path, typ)) maps in
   let record = record_part ~maps:typs c in
   let walk = walk_part ~maps c in
-  let require = if folds <> [] then `Walk else require in
+  let require = if folds <> [] || reduces <> [] then `Walk else require in
   (match (require, record, walk) with
   | `Record, Error reason, _ | `Walk, _, Error reason -> refuse ~codec reason
   | `Any, Error _, Error reason -> refuse ~codec reason
   | _ -> ());
   let record = Result.to_option record in
   Option.iter (clash ~codec) record;
-  check_names ~codec ~record:(Option.is_some record) folds;
+  check_names ~codec ~record:(Option.is_some record)
+    (folds @ List.map reduce_spec reduces);
   if simd && target <> `OxCaml then
     refuse ~codec "~simd needs the OxCaml target";
   (match walk with
   | Ok plan when folds <> [] && plan.inputs <> [] ->
       refuse ~codec "a fold of a record with input parameters"
+  | Ok plan when reduces <> [] && plan.inputs <> [] ->
+      refuse ~codec "a reduction of a record with input parameters"
   | _ -> ());
-  let walk = checked_walk ~codec ~record ~folds c walk in
+  let walk = checked_walk ~codec ~record ~folds ~reduces c walk in
   let plan =
     match (record, walk) with
     | Some (plan, _), _ -> plan
@@ -368,17 +386,46 @@ let record_accessors plan =
 
 (* The folds of the module, then its [check], which answers a view of the
    walk's [check']. *)
+(* The lanes of the reductions: on OxCaml with [~simd:true], for a record
+   every [min_size] bytes of which pass its check. *)
+let reduce_lanes t w =
+  match t.record with
+  | Some (plan, _)
+    when t.simd && t.target = `OxCaml
+         && Sset.is_empty (Emitter.live plan ~outputs:[])
+         && List.for_all
+              (fun (f : field) ->
+                f.checks = [] && Option.is_none f.enum
+                && (Option.is_none f.map || f.bit))
+              (all_fields plan) ->
+      let field n = List.assoc_opt n w.ranges in
+      Some (lane, fun e -> Wire.Private.Reduce.int_range ~field e)
+  | _ -> None
+
 let fold_and_check t w =
+  let size = w.views.View_module.size in
+  let lanes = reduce_lanes t w in
   text (fun ppf ->
-      Scan_module.pp_fold ppf ~name:t.name ~size:w.views.View_module.size
+      Scan_module.pp_fold ppf ~name:t.name ~size
         (List.map (fun f -> f.scan) w.folds);
+      if w.folds = [] && w.reduces <> [] then
+        Scan_module.pp_fold_errors ppf ~size;
+      List.iter
+        (fun (r, fields) ->
+          Reduce_module.pp_ml ?lanes ppf ~module_name:t.name ~size r fields)
+        w.reduces;
       View_module.pp_check ppf w.views)
 
 (* [check'] has a reader unless [check] tests the frame itself, no fold finds
    an error and the record's members decode. *)
 let reads_check t w =
   (not (View_module.frame_only w.views))
-  || w.folds <> [] || Option.is_none t.record
+  || w.folds <> [] || w.reduces <> [] || Option.is_none t.record
+
+(* The folds whose walks the module writes: its own, then its reductions'. *)
+let walk_folds w =
+  List.map (fun f -> f.scan) w.folds
+  @ List.map (fun (r, fields) -> Reduce_module.fold r fields) w.reduces
 
 (* The walks, then the record's members and the views, then the fold: the
    walks' functions come first, as in the F* rendering they are compared
@@ -416,8 +463,7 @@ let body ?decide t =
           (fun m -> take (View_module.member_name m))
           w.views.root.members;
         let walk =
-          Scan_module.walks ?decide ~target:t.target
-            ~folds:(List.map (fun f -> f.scan) w.folds)
+          Scan_module.walks ?decide ~target:t.target ~folds:(walk_folds w)
             ~check:(reads_check t w) ?size:w.views.size ~taken w.plan
         in
         (* Without a record's members, the module decodes and encodes the
@@ -432,7 +478,7 @@ let body ?decide t =
                       Value_module.ml_root ppf ~target:t.target w.views r
                     else Value_module.ml_record ppf ~target:t.target w.views r))
         in
-        let ends = w.folds <> [] && Option.is_none w.views.size in
+        let ends = walk_folds w <> [] && Option.is_none w.views.size in
         let views, _ = View_module.ml ?values ~ends ~target:t.target w.views in
         let views =
           if Option.is_some values then
@@ -509,7 +555,9 @@ let mli t =
                 ~paths:f.paths ~types:f.types;
               Interface.pp_iter ppf ~target:t.target ~name:f.spec.name
                 ~paths:f.paths ~types:f.types)
-            w.folds)
+            w.folds;
+          if w.reduces <> [] then Interface.pp_reduces_section ppf;
+          List.iter (fun (r, _) -> Reduce_module.pp_mli ppf r) w.reduces)
         t.walk)
 
 let views t = Option.map (fun w -> w.views) t.walk

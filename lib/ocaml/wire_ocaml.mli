@@ -83,6 +83,16 @@ val fold : ?name:string -> ('f, 'k, 'r) Wire.Codec.fields -> 'r fold
     {!Wire.Codec.( / )} types it, [None] where an optional layer of its path is
     absent. *)
 
+type reduce
+(** The type for the reductions of a module. *)
+
+val reduce : ?name:string -> 'a Wire.Reduce.t -> reduce
+(** [reduce ~name r] is the function [name] (defaults to ["reduce"]) of the
+    module, {!Wire.View.reduce} of its codec and [r]:
+    [name : ?stride:int -> bytes -> ('a, Error.t * 'a) result]. Its expressions
+    are compiled into the module: the walk of each record hands the fields they
+    read to straight-line code, with no closure of the caller's. *)
+
 type t
 (** The type for the module generated from a codec. *)
 
@@ -91,14 +101,15 @@ val v :
   ?target:target ->
   ?simd:bool ->
   ?folds:'r fold list ->
+  ?reduces:reduce list ->
   ?maps:map list ->
   'r Wire.Codec.t ->
   t
-(** [v ~name ~target ~simd ~folds ~maps c] is the module of [c], named [name]
-    (defaults to the codec's name, split at its words and lower-cased:
+(** [v ~name ~target ~simd ~folds ~reduces ~maps c] is the module of [c], named
+    [name] (defaults to the codec's name, split at its words and lower-cased:
     [CapturedIPv4] is [captured_ipv4]), for [target] (defaults to the compiler
-    the generator runs on), with a function for each of [folds] (defaults to
-    none). The module never refers to [c].
+    the generator runs on), with a function for each of [folds] and of [reduces]
+    (both default to none). The module never refers to [c].
 
     A field under a {!Wire.map} is specialised when [maps] names the map: the
     record holds the map's OCaml type, and the module calls the map's functions
@@ -111,8 +122,13 @@ val v :
     With [~simd:true] (defaults to [false]), for the OxCaml target on arm64 or
     amd64, a 4-byte record whose fields each sit in one byte, unsigned and with
     no check, enum or map, also gets [X4], four records in the lanes of a SIMD
-    register. The module then needs the runtime's [Vec], which exists on OxCaml
-    for arm64 (NEON) and amd64 (SSE) only.
+    register; and a reduction over records that every [min_size] bytes of which
+    pass the check, whose fields each sit in a byte of the first four, reads
+    records back to back or in slots four at a time, each in a 32-bit lane,
+    where its expressions compute below [2{^31}] with additions, subtractions,
+    bitwise operations, constant shifts, comparisons and [previous]. The module
+    then needs the runtime's [Vec], which exists on OxCaml for arm64 (NEON) and
+    amd64 (SSE) only.
 
     Each input parameter of [c] ({!Wire.Param.input}) is a labelled argument,
     after [~off], of [check], [validate], [decode], [encode] and [size], in the
@@ -133,10 +149,11 @@ val v :
     gives, an array, a repeat or a field that holds a record, and for two fields
     of a fold that give one label; for two folds of one name, two folds whose
     names or iters' names clash, and a fold whose name is not a value name or
-    whose name or iter's name is one the module defines; for [~maps] or
-    [~simd:true] on a codec the module does not cover; for [~simd:true] with the
-    [`OCaml] target; and naming both fields when two of them would define the
-    same OCaml name. *)
+    whose name or iter's name is one the module defines, a reduction as a fold;
+    for a reduction whose expressions {!Wire.View.reduce} refuses or of a codec
+    with input parameters; for [~maps] or [~simd:true] on a codec the module
+    does not cover; for [~simd:true] with the [`OCaml] target; and naming both
+    fields when two of them would define the same OCaml name. *)
 
 val name : t -> string
 (** [name t] is the name of [t]'s module: its file is [name t ^ ".ml"]. *)
@@ -313,6 +330,13 @@ end
     The plan, the outputs and the views a module is written from, and the F*
     proof of its fold, for [wire.rust] and the Hardcaml backend. Not part of the
     API: it changes with them. *)
+
+(** A reduction as data. *)
+type reduction =
+  | R : 'a Wire.Private.Reduce.t -> reduction  (** The reduction. *)
+
+val reduction : reduce -> string * reduction
+(** [reduction r] is the name of [r] and its reduction. *)
 
 val fold_paths : ?name:string -> string list -> 'r fold
 (** [fold_paths ~name paths] is {!val-fold} of the fields [paths] name, each by

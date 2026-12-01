@@ -102,6 +102,17 @@ val pp_fold :
     calls [validate], [check'] and [no_error], and [end_at] where [size] is
     [None]. *)
 
+val pp_fold_errors : Format.formatter -> size:int option -> unit
+(** [pp_fold_errors ppf ~size] writes [window_error], [window_ok], [slot_error]
+    and [frame_error], which find the error of the first record a fold or a
+    reduction refuses; {!pp_fold} writes them where it writes a fold. *)
+
+val fold_back : fold:string -> step:string -> size:int option -> string
+(** [fold_back ~fold ~step ~size] is the text of the fold [fold] over records
+    back to back with the walks [step], of [buf] from [init] with [f] and
+    [stop]: [Ok acc], or [Error (e, acc)] at the first record [stop] refuses by
+    raising [Refused acc]. *)
+
 val without_dead_bindings : string -> string
 (** [without_dead_bindings text] is [text] without the bindings it never reads.
 *)

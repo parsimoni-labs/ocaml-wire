@@ -83,6 +83,7 @@ let adapter ~packing ~bytes ~capacity ~max_length label plan oracle =
       scan_batch = None;
       scan_index = None;
       scan_back = None;
+      scan_reduce = None;
     }
   in
   (ops, transport_fault ~bytes ~parts label sim)

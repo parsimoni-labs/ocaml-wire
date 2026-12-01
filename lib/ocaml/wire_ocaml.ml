@@ -182,12 +182,23 @@ let spec ~codec c fold =
     paths = (try fold.paths c with Invalid_argument why -> refuse ~codec why);
   }
 
+type reduce = Reduce_module.t
+
+type reduction = Reduce_module.packed =
+  | R : 'a Wire.Private.Reduce.t -> reduction
+
+let reduce ?(name = "reduce") r =
+  Reduce_module.v ~name (Wire.Private.Reduce.v r)
+
+let reduction (r : reduce) = (r.name, r.reduction)
+
 type t =
   | T : {
       name : string;
       target : target;
       simd : bool;
       folds : 'r fold list;
+      reduces : reduce list;
       maps : map list option;
       codec : 'r Wire.Codec.t;
     }
@@ -196,15 +207,16 @@ type t =
 let writer (T t) =
   let require =
     if t.simd || Option.is_some t.maps then `Record
-    else if t.folds <> [] then `Walk
+    else if t.folds <> [] || t.reduces <> [] then `Walk
     else `Any
   in
   let codec = (Gen.to_struct t.codec).name in
   Writer.v ~target:t.target ~simd:t.simd ?maps:(named t.maps)
     ~folds:(List.map (spec ~codec t.codec) t.folds)
-    ~require ~codec t.codec
+    ~reduces:t.reduces ~require ~codec t.codec
 
-let v ?name ?(target = building) ?(simd = false) ?(folds = []) ?maps codec =
+let v ?name ?(target = building) ?(simd = false) ?(folds = []) ?(reduces = [])
+    ?maps codec =
   let name =
     match name with
     | Some n -> n
@@ -212,7 +224,7 @@ let v ?name ?(target = building) ?(simd = false) ?(folds = []) ?maps codec =
         String.lowercase_ascii
           (View_module.module_of_codec (Gen.to_struct codec).name)
   in
-  let t = T { name; target; simd; folds; maps; codec } in
+  let t = T { name; target; simd; folds; reduces; maps; codec } in
   (* Refused when declared, not when printed. *)
   ignore (writer t : Writer.t);
   t

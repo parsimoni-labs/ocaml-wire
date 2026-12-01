@@ -1771,16 +1771,23 @@ let encode (r : record) buf ~off =
 
 let[@inline never] window_error buf off len =
   let length = Bytes.length buf in
-  let first = if off < 0 then 0 else if off > length then length else off in
-  let stop =
-    if len < 0 then first
-    else if len > length - first then length
-    else first + len
-  in
-  match validate (Bytes.sub buf first (stop - first)) ~off:0 with
-  | Ok () -> no_error ()
-  | Error e ->
-      { e with Wire_runtime.Error.at = e.Wire_runtime.Error.at + first }
+  if off < 0 || off > length then
+    {
+      Wire_runtime.Error.at = off;
+      field = [];
+      kind = Wire_runtime.Error.Unexpected_eof { expected = min_size; got = 0 };
+    }
+  else
+    let first = if off < 0 then 0 else if off > length then length else off in
+    let stop =
+      if len < 0 then first
+      else if len > length - first then length
+      else first + len
+    in
+    match validate (Bytes.sub buf first (stop - first)) ~off:0 with
+    | Ok () -> no_error ()
+    | Error e ->
+        { e with Wire_runtime.Error.at = e.Wire_runtime.Error.at + first }
 
 let window_ok buf off len =
   off >= 0 && len >= 0

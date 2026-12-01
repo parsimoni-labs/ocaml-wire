@@ -184,6 +184,7 @@ let simulator mode label codec plan oracle =
     scan_batch = None;
     scan_index = None;
     scan_back = None;
+    scan_reduce = None;
   }
 
 let counts = ref []

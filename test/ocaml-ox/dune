@@ -14,6 +14,9 @@
  (files ../ocaml/test_scan.{ml,mli}))
 
 (copy_files
+ (files ../ocaml/test_reduce.{ml,mli}))
+
+(copy_files
  (files ../ocaml/test_maps.{ml,mli}))
 
 (copy_files
@@ -316,6 +319,7 @@
   test_writer
   test_value_module
   test_scan
+  test_reduce
   test_maps
   test_access
   test_cases

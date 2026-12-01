@@ -238,14 +238,21 @@ let refused_at at len =
    [code] reads them; the error of a refused window; and [Records]. *)
 let pp_fold_frame ppf ~types ~code =
   Fmt.pf ppf
-    "#[inline(always)]\n\
-     fn fold_frame(frame: &[u8]) -> Option<%s> {\n\
-     %s}\n\n\
-     /// The error [`validate`] answers on the `len` bytes at `off` of `buf`\n\
+    "#[inline(always)]\nfn fold_frame(frame: &[u8]) -> Option<%s> {\n%s}\n\n"
+    (tuple types) code
+
+(* The error of a refused window, which a fold and a reduction answer. *)
+let pp_window_error ppf =
+  Fmt.pf ppf
+    "/// The error [`validate`] answers on the `len` bytes at `off` of `buf`\n\
      /// alone, at its offset in `buf`.\n\
      #[cold]\n\
      #[inline(never)]\n\
      fn window_error(buf: &[u8], off: usize, len: usize) -> Error {\n\
+    \    if off > buf.len() {\n\
+    \        return Error { at: off, field: Path::ROOT, kind: \
+     Kind::UnexpectedEof { expected: MIN_SIZE, got: 0 } };\n\
+    \    }\n\
     \    let first = off.min(buf.len());\n\
     \    let stop = first.saturating_add(len).min(buf.len());\n\
     \    match validate(&buf[first..stop], 0) {\n\
@@ -254,7 +261,7 @@ let pp_fold_frame ppf ~types ~code =
      Kind::ConstraintFailed { which: Predicate::Where, value: None } },\n\
     \    }\n\
      }\n\n\
-     /// Where the records of a [`fold`] lie in its buffer.\n\
+     /// Where the records of a [`fold`] or a reduction lie in its buffer.\n\
      #[derive(Clone, Copy, Debug)]\n\
      pub enum Records<'r> {\n\
     \    /// Back to back from offset 0, each where the one before ends, up to\n\
@@ -266,7 +273,6 @@ let pp_fold_frame ppf ~types ~code =
     \    /// In frames, the `i`-th the `lens[i]` bytes at `offs[i]`.\n\
     \    Frames(&'r [usize], &'r [usize]),\n\
      }\n\n"
-    (tuple types) code
 
 (* The documentation of [fold], over the fields [paths_doc]. *)
 let pp_fold_doc ppf paths_doc =

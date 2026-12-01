@@ -51,6 +51,11 @@ val type_of : field -> string
     carrier for an integer, [int] for a bitfield and [string] for a byte array.
 *)
 
+val lane : field -> (int * int) option
+(** [lane f] is the shift and the width of [f] in a SIMD lane that holds the
+    first four bytes of its record read as a little-endian word, when [f] sits
+    in one byte, unsigned, with no check, enum or map. *)
+
 val lanes : plan -> size:int -> (field * (int * int)) list option
 (** [lanes plan ~size] is each field with its shift and width in a SIMD lane, or
     [None] when the record has no lanes. *)

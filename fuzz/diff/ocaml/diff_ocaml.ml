@@ -561,7 +561,240 @@ type scan_ops = {
     (bytes -> int array -> int array -> (string * int) list option list) option;
   scan_back :
     (bytes -> (string * int) list option list * Wire.Error.t option) option;
+  scan_reduce :
+    (int option -> bytes -> (string, Wire.Error.t * string) result) option;
 }
+
+(* {2 Reductions}
+
+   A scanner module also declares a reduction of its codec, made of random
+   expressions over the integer fields at the top of the codec, [previous]
+   among them, the same for a codec wherever it is built. The reduction the
+   module computes is compared with [View.reduce] and with a reference that
+   evaluates the expressions on the fields each record decodes to, a
+   [previous] on the fields of the record before. *)
+
+type leaf =
+  | I of [ `Sum | `Min | `Max ] * int T.expr
+  | B of [ `Count | `Any | `All ] * bool T.expr
+
+type tree = Leaf of leaf | Pair of tree * tree
+type reduction = R : 'a Wire.Reduce.t * ('a -> string) -> reduction
+
+let rec reduction_of = function
+  | Leaf (I (k, e)) ->
+      let r =
+        match k with
+        | `Sum -> Wire.Reduce.sum e
+        | `Min -> Wire.Reduce.min e
+        | `Max -> Wire.Reduce.max e
+      in
+      R (r, string_of_int)
+  | Leaf (B (k, e)) ->
+      let r =
+        match k with
+        | `Count -> R (Wire.Reduce.count e, string_of_int)
+        | `Any -> R (Wire.Reduce.any e, string_of_bool)
+        | `All -> R (Wire.Reduce.all e, string_of_bool)
+      in
+      r
+  | Pair (a, b) ->
+      let (R (a, sa)) = reduction_of a in
+      let (R (b, sb)) = reduction_of b in
+      R (Wire.Reduce.pair a b, fun (x, y) -> "(" ^ sa x ^ ", " ^ sb y ^ ")")
+
+(* The source of the function that shows the value of [t], as
+   {!reduction_of} shows it. *)
+let rec show_reduction = function
+  | Leaf (I _) | Leaf (B (`Count, _)) -> "string_of_int"
+  | Leaf (B _) -> "string_of_bool"
+  | Pair (a, b) ->
+      Fmt.str "(fun (x, y) -> \"(\" ^ %s x ^ \", \" ^ %s y ^ \")\")"
+        (show_reduction a) (show_reduction b)
+
+(* An integer field, as a sampled codec's reference reads it. *)
+let rec is_int : type a. a T.typ -> bool = function
+  | T.Uint8 | T.Int8 | T.Uint16 _ | T.Int16 _ | T.Uint32 _ | T.Int32 _
+  | T.Bits _ ->
+      true
+  | T.Where { inner; _ } -> is_int inner
+  | T.Enum { base; _ } -> is_int base
+  | _ -> false
+
+(* The integer fields at the top of [c] a reduction reads, but a map, whose
+   value on the wire its decoded value does not give back to the reference. *)
+let reducible c =
+  let s = Gen.to_struct c in
+  let ints =
+    List.filter_map
+      (fun (T.Field f) -> if is_int f.field_typ then f.field_name else None)
+      s.fields
+  in
+  List.filter
+    (fun n -> List.mem n ints)
+    (List.map fst (Wire.Private.Reduce.fields s))
+
+(* A random reduction over [fields], from [rnd]. *)
+let random_tree rnd fields =
+  let int n = Random.State.int rnd n in
+  let field () = T.Ref (T.I, List.nth fields (int (List.length fields))) in
+  let rec iexpr ~lag d : int T.expr =
+    if d = 0 then
+      match int 4 with
+      | 0 -> T.Int (int 300)
+      | 1 when lag -> T.Previous (T.Int (int 256), field ())
+      | _ -> field ()
+    else
+      let sub () = iexpr ~lag (d - 1) in
+      match int 12 with
+      | 0 -> T.Add (sub (), sub ())
+      | 1 -> T.Sub (sub (), sub ())
+      | 2 -> T.Mul (sub (), T.Int (int 9))
+      | 3 -> T.Land (sub (), T.Int (int 256))
+      | 4 -> T.Lor (sub (), sub ())
+      | 5 -> T.Lxor (sub (), sub ())
+      | 6 -> T.Lsr (sub (), T.Int (int 8))
+      | 7 -> T.Lsl (sub (), T.Int (int 4))
+      | 8 -> T.Div (sub (), sub ())
+      | 9 -> T.Cast (`U8, sub ())
+      | 10 -> T.If_then_else (bexpr ~lag (d - 1), sub (), sub ())
+      | _ when lag -> T.Previous (T.Int (int 256), iexpr ~lag:false (d - 1))
+      | _ -> sub ()
+  and bexpr ~lag d : bool T.expr =
+    let i () = iexpr ~lag (max 0 d) in
+    match int (if d = 0 then 6 else 9) with
+    | 0 -> T.Eq (i (), i ())
+    | 1 -> T.Ne (i (), i ())
+    | 2 -> T.Lt (i (), i ())
+    | 3 -> T.Le (i (), i ())
+    | 4 -> T.Gt (i (), i ())
+    | 5 -> T.Ge (i (), i ())
+    | 6 -> T.And (bexpr ~lag (d - 1), bexpr ~lag (d - 1))
+    | 7 -> T.Or (bexpr ~lag (d - 1), bexpr ~lag (d - 1))
+    | _ -> T.Not (bexpr ~lag (d - 1))
+  in
+  let leaf () =
+    let d = int 3 in
+    match int 6 with
+    | 0 -> Leaf (I (`Sum, iexpr ~lag:true d))
+    | 1 -> Leaf (I (`Min, iexpr ~lag:true d))
+    | 2 -> Leaf (I (`Max, iexpr ~lag:true d))
+    | 3 -> Leaf (B (`Count, bexpr ~lag:true d))
+    | 4 -> Leaf (B (`Any, bexpr ~lag:true d))
+    | _ -> Leaf (B (`All, bexpr ~lag:true d))
+  in
+  match int 3 with
+  | 0 -> leaf ()
+  | 1 -> Pair (leaf (), leaf ())
+  | _ -> Pair (leaf (), Pair (leaf (), leaf ()))
+
+let rec checked c = function
+  | Leaf l -> (
+      let (R (r, _)) = reduction_of (Leaf l) in
+      match Wire.View.reduce c r Bytes.empty with
+      | _ -> true
+      | exception Invalid_argument _ -> false)
+  | Pair (a, b) -> checked c a && checked c b
+
+(* The reduction of [c], or [None] for a codec with no field it reads: the
+   first random one {!Wire.View.reduce} takes, from a seed of [c]'s name. *)
+let reduction c =
+  match reducible c with
+  | [] -> None
+  | fields ->
+      let rnd = Random.State.make [| Hashtbl.hash (Wire.Codec.name c); 640 |] in
+      let rec go n =
+        if n = 0 then None
+        else
+          let t = random_tree rnd fields in
+          if checked c t then Some t else go (n - 1)
+      in
+      go 50
+
+(* The reference: [e] over the record whose field [n] is [get n], the
+   record before [before], [None] for the first. *)
+let rec ref_int ~get ~before (e : int T.expr) =
+  let r = ref_int ~get ~before in
+  match e with
+  | T.Int n -> n
+  | T.Ref (T.I, n) -> get n
+  | T.Add (a, b) -> r a + r b
+  | T.Sub (a, b) -> r a - r b
+  | T.Mul (a, b) -> r a * r b
+  | T.Div (a, b) -> ( match r b with 0 -> 0 | d -> r a / d)
+  | T.Mod (a, b) -> ( match r b with 0 -> 0 | d -> r a mod d)
+  | T.Land (a, b) -> r a land r b
+  | T.Lor (a, b) -> r a lor r b
+  | T.Lxor (a, b) -> r a lxor r b
+  | T.Lsl (a, b) -> r a lsl r b
+  | T.Lsr (a, b) -> r a lsr r b
+  | T.Cast (`U8, a) -> r a land 0xFF
+  | T.Cast (`U16, a) -> r a land 0xFFFF
+  | T.Cast (`U32, a) -> r a land 0xFFFF_FFFF
+  | T.Cast (`U64, a) -> r a
+  | T.If_then_else (c, a, b) -> if ref_bool ~get ~before c then r a else r b
+  | T.Previous (first, a) -> (
+      match before with
+      | None -> ref_int ~get:(fun _ -> assert false) ~before:None first
+      | Some get -> ref_int ~get ~before:None a)
+  | _ -> Fmt.invalid_arg "reference: %a" T.pp_expr e
+
+and ref_bool ~get ~before (e : bool T.expr) =
+  let i = ref_int ~get ~before and b = ref_bool ~get ~before in
+  match e with
+  | T.Bool v -> v
+  | T.Eq (x, y) -> (
+      match (Wire.Private.Reduce.as_int x, Wire.Private.Reduce.as_int y) with
+      | Some x, Some y -> i x = i y
+      | _ -> (
+          match
+            (Wire.Private.Reduce.as_bool x, Wire.Private.Reduce.as_bool y)
+          with
+          | Some x, Some y -> b x = b y
+          | _ -> assert false))
+  | T.Ne (x, y) -> not (ref_bool ~get ~before (T.Eq (x, y)))
+  | T.Lt (x, y) -> ord ~get ~before x y < 0
+  | T.Le (x, y) -> ord ~get ~before x y <= 0
+  | T.Gt (x, y) -> ord ~get ~before x y > 0
+  | T.Ge (x, y) -> ord ~get ~before x y >= 0
+  | T.And (x, y) -> b x && b y
+  | T.Or (x, y) -> b x || b y
+  | T.Not x -> not (b x)
+  | T.Ref _ -> .
+
+and ord : type a. get:_ -> before:_ -> a T.expr -> a T.expr -> int =
+ fun ~get ~before x y ->
+  match (Wire.Private.Reduce.as_int x, Wire.Private.Reduce.as_int y) with
+  | Some x, Some y -> compare (ref_int ~get ~before x) (ref_int ~get ~before y)
+  | _ -> assert false
+
+type acc = Int of int | Bool of bool | Both of acc * acc
+
+let rec ref_init = function
+  | Leaf (I (`Sum, _)) | Leaf (B (`Count, _)) -> Int 0
+  | Leaf (I (`Min, _)) -> Int max_int
+  | Leaf (I (`Max, _)) -> Int min_int
+  | Leaf (B (`Any, _)) -> Bool false
+  | Leaf (B (`All, _)) -> Bool true
+  | Pair (a, b) -> Both (ref_init a, ref_init b)
+
+let rec ref_step ~get ~before t acc =
+  match (t, acc) with
+  | Leaf (I (`Sum, e)), Int a -> Int (a + ref_int ~get ~before e)
+  | Leaf (I (`Min, e)), Int a -> Int (min a (ref_int ~get ~before e))
+  | Leaf (I (`Max, e)), Int a -> Int (max a (ref_int ~get ~before e))
+  | Leaf (B (`Count, e)), Int a ->
+      Int (if ref_bool ~get ~before e then a + 1 else a)
+  | Leaf (B (`Any, e)), Bool a -> Bool (a || ref_bool ~get ~before e)
+  | Leaf (B (`All, e)), Bool a -> Bool (a && ref_bool ~get ~before e)
+  | Pair (a, b), Both (x, y) ->
+      Both (ref_step ~get ~before a x, ref_step ~get ~before b y)
+  | _ -> assert false
+
+let rec show_acc = function
+  | Int n -> string_of_int n
+  | Bool b -> string_of_bool b
+  | Both (a, b) -> "(" ^ show_acc a ^ ", " ^ show_acc b ^ ")"
 
 type reference =
   | Reference : {
@@ -583,16 +816,6 @@ let of_scan_case (Diff_codecs.Scan c) =
       inputs = c.inputs;
     }
 
-(* A sampled codec's reference: its top-level integer fields, each read by
-   the decoder's reader. *)
-let rec is_int : type a. a T.typ -> bool = function
-  | T.Uint8 | T.Int8 | T.Uint16 _ | T.Int16 _ | T.Uint32 _ | T.Int32 _
-  | T.Bits _ ->
-      true
-  | T.Where { inner; _ } -> is_int inner
-  | T.Enum { base; _ } -> is_int base
-  | _ -> false
-
 (* The [int] a fold's output of a 64-bit integer, a float or a [uint] is
    compared as: the low bits of the field's, as [Int64.to_int] keeps them. *)
 let rec num_int : type a. a T.typ -> (a -> int) option = function
@@ -606,6 +829,8 @@ let rec num_int : type a. a T.typ -> (a -> int) option = function
   | T.Enum { base; _ } -> num_int base
   | _ -> None
 
+(* A sampled codec's reference: its top-level integer fields, each read by
+   the decoder's reader. *)
 let of_sampled label (Fuzz_gen.Pack g) =
   let c = Fuzz_gen.codec g in
   let fields =
@@ -738,6 +963,7 @@ let values_scan ~name ~codec ~fields ~full v =
     scan_batch = None;
     scan_index = None;
     scan_back = None;
+    scan_reduce = None;
   }
 
 (* The views, checked on each frame against [View.check] on the frame's
@@ -780,6 +1006,7 @@ let view_scan (type r) ~name ~(codec : r Wire.Codec.t) ~fields ~full view =
     scan_batch = None;
     scan_index = None;
     scan_back = None;
+    scan_reduce = None;
   }
 
 let scan_same label what show a b =
@@ -1077,6 +1304,80 @@ let codec_agrees (Reference r) ~general bounded value =
   in
   scan_same r.label "View.check" string_of_bool (Option.is_some value) validated
 
+(* The reduction [t] of the records of [c] in [buf], back to back or in the
+   slots of [stride] bytes, each read by the codec's field readers, stopped at
+   the first record [View.check] refuses with the error [View.fold]
+   answers. *)
+let reference_reduce c t ?stride buf =
+  let readers =
+    List.map
+      (fun n ->
+        ( n,
+          Option.get
+            (Gen.with_field_reader c n
+               { k = (fun typ read b -> Eval.int_of_exn typ (ok (read b 0))) })
+        ))
+      (reducible c)
+  in
+  let records, error =
+    match
+      Wire.View.fold ?stride c
+        Wire.Codec.[]
+        buf ~init:[]
+        ~f:(fun l -> List.length l :: l)
+    with
+    | Ok l -> (List.length l, None)
+    | Error (e, l) -> (List.length l, Some e)
+    | exception Invalid_argument _ -> (0, None)
+  in
+  let size =
+    match stride with
+    | Some s -> s
+    | None -> Option.value ~default:1 (Wire.Codec.fixed_size c)
+  in
+  let acc = ref (ref_init t) and before = ref None in
+  for i = 0 to records - 1 do
+    let frame = Bytes.sub buf (i * size) size in
+    let values = List.map (fun (n, read) -> (n, read frame)) readers in
+    let get n = List.assoc n values in
+    acc := ref_step ~get ~before:!before t !acc;
+    before := Some get
+  done;
+  match error with
+  | None -> Ok (show_acc !acc)
+  | Some e -> Error (e, show_acc !acc)
+
+let scan_reduce (Reference r) backends buf =
+  match (Wire.Codec.fixed_size r.codec, reduction r.codec) with
+  | None, _ | Some 0, _ | _, None -> ()
+  | Some size, Some t ->
+      let (R (red, show)) = reduction_of t in
+      let shown = function
+        | Ok v -> Ok (show v)
+        | Error (e, v) -> Error (e, show v)
+      in
+      let pp =
+        Fmt.(result ~ok:string ~error:(pair ~sep:comma Wire.Error.pp string))
+      in
+      List.iter
+        (fun stride ->
+          let want = shown (Wire.View.reduce ?stride r.codec red buf) in
+          let reference = reference_reduce r.codec t ?stride buf in
+          if want <> reference then
+            Alcobar.failf "%s: View.reduce %a, the reference %a" r.label pp want
+              pp reference;
+          List.iter
+            (fun backend ->
+              Option.iter
+                (fun reduce ->
+                  let got = reduce stride buf in
+                  if want <> got then
+                    Alcobar.failf "%s: %s reduce: View.reduce %a, the module %a"
+                      r.label backend.scan_name pp want pp got)
+                backend.scan_reduce)
+            backends)
+        [ None; Some size; Some (size + 3) ]
+
 let check_scan ?oracle ?strides ?(expand = true) (Reference r as ref_) backends
     =
   let general =
@@ -1118,7 +1419,11 @@ let check_scan ?oracle ?strides ?(expand = true) (Reference r as ref_) backends
         at b 0 (n + 1);
         if n > 0 then at b 1 (n - 1);
         scan_index ref_ backends b (index_frames n);
-        List.iter (scan_back ref_ backends) (back_buffers ref_ b))
+        List.iter
+          (fun b ->
+            scan_back ref_ backends b;
+            scan_reduce ref_ backends b)
+          (back_buffers ref_ b))
       (if expand then r.inputs raw else [ raw ])
 
 (* The fold over an index walks frames of every length and shape in a row,

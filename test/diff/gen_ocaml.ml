@@ -225,7 +225,16 @@ let pp_visitor ppf ls =
 
 (* The scanner of the module [m], whose fold hands out [ls]: one frame of an
    index, the slots of a stride over a frame, and an index. *)
-let pp_backend ppf ~m ls =
+let pp_backend ?reduce ppf ~m ls =
+  let reduce =
+    match reduce with
+    | None -> "None"
+    | Some show ->
+        Fmt.str
+          "Some (fun stride b -> match %s.reduce ?stride b with Ok v -> Ok (%s \
+           v) | Error (e, v) -> Error (e, %s v))"
+          m show show
+  in
   Fmt.pf ppf
     "(let f = %a and invalid acc = None :: acc in@\n\
      { Diff_ocaml.scan_name = %S; scan_fields = [%a];@\n\
@@ -239,10 +248,11 @@ let pp_backend ppf ~m ls =
      ~invalid ~init:[] ~f with Ok l -> List.rev l | Error _ -> failwith \
      \"index\");@\n\
      scan_back = Some (fun b -> match %s.fold b ~init:[] ~f with Ok l -> \
-     (List.rev l, None) | Error (e, l) -> (List.rev l, Some e)) });@\n"
+     (List.rev l, None) | Error (e, l) -> (List.rev l, Some e));@\n\
+     scan_reduce = %s });@\n"
     pp_visitor ls m
     Fmt.(list ~sep:(any "; ") (fun ppf n -> pf ppf "%S" n))
-    (Fold_paths.outputs ls) m m m m
+    (Fold_paths.outputs ls) m m m m reduce
 
 (* The function [iter] of [ls] calls: it conses each record's outputs onto
    the reference [acc], as the visitor of the fold does onto its
@@ -295,7 +305,8 @@ let pp_iter_backend ppf ~m ls =
      Error _, _ -> failwith \"index\");@\n\
      scan_back = Some (fun b -> match run (fun ~f ~invalid:_ -> %s.iter b ~f) \
      (fun ~f ~invalid:_ -> %s.fold b ~init:[] ~f) with Ok (), l -> (l, None) | \
-     Error e, l -> (l, Some e)) });@\n"
+     Error e, l -> (l, Some e));@\n\
+     scan_reduce = None });@\n"
     run (m ^ " iter")
     Fmt.(list ~sep:(any "; ") (fun ppf n -> pf ppf "%S" n))
     (Fold_paths.outputs ls)
@@ -609,18 +620,28 @@ let scanners ~codec c modules =
   List.map
     (fun (m, t, selected) ->
       let ls = fold_leaves t c selected in
-      let g =
-        Wire_ocaml.(
-          v ~target:t
-            ~folds:
-              [ fold_paths (List.map (fun (l : Fold_paths.leaf) -> l.path) ls) ]
-            c)
+      let folds =
+        Wire_ocaml.
+          [ fold_paths (List.map (fun (l : Fold_paths.leaf) -> l.path) ls) ]
+      in
+      (* The reduction of the codec, where the generator takes it. *)
+      let g, reduce =
+        match Diff_ocaml.reduction c with
+        | None -> (Wire_ocaml.v ~target:t ~folds c, None)
+        | Some tree -> (
+            let (Diff_ocaml.R (r, _)) = Diff_ocaml.reduction_of tree in
+            match
+              Wire_ocaml.v ~target:t ~folds ~reduces:[ Wire_ocaml.reduce r ] c
+            with
+            | g -> (g, Some (Diff_ocaml.show_reduction tree))
+            | exception Invalid_argument _ ->
+                (Wire_ocaml.v ~target:t ~folds c, None))
       in
       let pp ppf () =
         Fmt.pf ppf
           "let module %s : sig@\n%s@\nend = struct@\n%s@\nend in@\n[@\n" m
           (Wire_ocaml.to_mli g) (Wire_ocaml.to_ml g);
-        pp_backend ppf ~m ls;
+        pp_backend ?reduce ppf ~m ls;
         pp_iter_backend ppf ~m ls;
         if selected = None then begin
           pp_view_backend ppf ~m ~codec ~ls c;

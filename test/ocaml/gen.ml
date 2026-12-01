@@ -41,6 +41,7 @@ let () =
         v ~name:"g_mixed_record" Schemas.mixed;
         v ~name:"g_checked"
           ~folds:[ fold_paths [ "version"; "ihl"; "length"; "ttl"; "proto" ] ]
+          ~reduces:[ reduce ~name:"stats" Schemas.checked_stats ]
           Schemas.checked;
         v ~name:"g_where_bits" Schemas.where_bits;
         v ~name:"g_cut_plain" Schemas.cut_plain;
@@ -59,7 +60,9 @@ let () =
         v ~name:"g_refined" Schemas.refined;
         v ~name:"g_overflow" Schemas.overflow;
         v ~name:"g_remainder" Schemas.remainder;
-        v ~name:"g_lanes" ~simd Schemas.lanes;
+        v ~name:"g_lanes" ~simd
+          ~reduces:[ reduce ~name:"stats" Schemas.lanes_stats ]
+          Schemas.lanes;
         v ~name:"s_sized" ~folds:[ fold_paths [ "n"; "tail" ] ] Schemas.sized;
         v ~name:"s_overflow"
           ~folds:[ fold_paths [ "a"; "hi"; "lo"; "b"; "c" ] ]

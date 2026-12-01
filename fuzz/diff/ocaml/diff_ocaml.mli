@@ -97,8 +97,34 @@ type scan_ops = {
     (bytes -> (string * int) list option list * Wire.Error.t option) option;
       (** The fold over the records back to back in [buf]: the outputs of each
           record it accepts, in order, and the error that stops it, if any. *)
+  scan_reduce :
+    (int option -> bytes -> (string, Wire.Error.t * string) result) option;
+      (** [scan_reduce stride buf] is the module's reduction of {!reduction},
+          back to back or in slots of [stride] bytes, shown as {!show_reduction}
+          shows it. *)
 }
 (** A generated module through its fold, its views or its values. *)
+
+type tree
+(** The type for the reductions a scanner module declares. *)
+
+(** A reduction, and how its value is shown. *)
+type reduction =
+  | R : 'a Wire.Reduce.t * ('a -> string) -> reduction
+      (** The reduction and its printer. *)
+
+val reduction : 'r Wire.Codec.t -> tree option
+(** [reduction c] is the reduction a scanner module of [c] declares: random
+    expressions over the integer fields at the top of [c], [previous] among
+    them, made from a seed of [c]'s name; [None] for a codec with no such field.
+*)
+
+val reduction_of : tree -> reduction
+(** [reduction_of t] is [t] as a {!Wire.Reduce.t}. *)
+
+val show_reduction : tree -> string
+(** [show_reduction t] is the source of the function that shows the value of [t]
+    as {!reduction_of} shows it. *)
 
 val tail_outputs : string -> string -> (string * int) list
 (** [tail_outputs] is {!Diff_codecs.tail_outputs}, for the glue of a view. *)

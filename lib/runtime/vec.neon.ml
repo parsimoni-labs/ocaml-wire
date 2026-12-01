@@ -25,6 +25,28 @@ external is_zero : t -> t @@ portable
   = "caml_vec128_unreachable" "caml_neon_int32x4_cmpeqz"
 [@@noalloc] [@@unboxed] [@@builtin]
 
+external logxor : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_neon_int32x4_bitwise_xor"
+[@@noalloc] [@@unboxed] [@@builtin]
+
+external lognot : t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_neon_int32x4_bitwise_not"
+[@@noalloc] [@@unboxed] [@@builtin]
+
+external greater : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_neon_int32x4_cmpgt"
+[@@noalloc] [@@unboxed] [@@builtin]
+
+external min : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_neon_int32x4_min"
+[@@noalloc] [@@unboxed] [@@builtin]
+
+external max : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_neon_int32x4_max"
+[@@noalloc] [@@unboxed] [@@builtin]
+
+external get32u : bytes @ local -> int -> int32 @@ portable = "%caml_bytes_get32u"
+
 external shift_right_logical : (int[@untagged]) -> (t[@unboxed]) -> (t[@unboxed]) @@ portable
   = "caml_vec128_unreachable" "caml_neon_int32x4_srli"
 [@@noalloc] [@@builtin]
@@ -89,6 +111,13 @@ let[@inline] get a i =
 
 let[@inline] before prev a =
   of_int8x16 (ext8 12 ~low:(to_int8x16 prev) ~high:(to_int8x16 a))
+
+let[@inline] gather buf off stride =
+  insert 3
+    (insert 2
+       (insert 1 (low_of (get32u buf off)) (get32u buf (off + stride)))
+       (get32u buf (off + (2 * stride))))
+    (get32u buf (off + (3 * stride)))
 
 let[@inline] sum a = get a 0 + get a 1 + get a 2 + get a 3
 

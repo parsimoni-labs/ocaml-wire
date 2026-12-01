@@ -1632,15 +1632,14 @@ let record_values ~fold root (r : P.record) =
         "decode";
         "encode";
       ]
-      @
-      if fold then [ "fold"; "fold_frame"; "window_error"; "failed" ]
-      else [ "failed" ]
+      @ (if fold then [ "fold"; "fold_frame" ] else [])
+      @ [ "window_error"; "failed" ]
     else [ "failed" ])
   @ List.map
       (fun (_, (f : P.field)) -> (Field f.name, "set_" ^ ident f.name))
       (P.settable r)
 
-let check_names ~codec ~(all : P.records) ~fold =
+let check_names ~codec ~(all : P.records) ~fold ~reduces =
   let clash l =
     match Wire.Private.Names.clash l with
     | Some (Own, Field f, n) | Some (Field f, Own, n) ->
@@ -1665,8 +1664,27 @@ let check_names ~codec ~(all : P.records) ~fold =
   clash
     (own
        ([ "View"; "Check"; "Record"; "Error"; "Kind"; "Path"; "Predicate" ]
-       @ if fold then [ "Records" ] else [])
+       @ if fold || reduces then [ "Records" ] else [])
     @ List.map (fun (r : P.record) -> (Own, module_of r)) all.records)
+
+(* The fold and the reductions of a module: over a record with no input
+   parameter, each reduction and its frame function under a name of their
+   own, which no value of the module takes. *)
+let check_consumers ~codec ~(all : P.records) ~plan ~fold reduces =
+  if Option.is_some fold && P.inputs plan <> [] then
+    fail_unsupported "a fold of a record with input parameters";
+  if reduces <> [] && P.inputs plan <> [] then
+    fail_unsupported "a reduction of a record with input parameters";
+  check_names ~codec ~all ~fold:(Option.is_some fold) ~reduces:(reduces <> []);
+  let own =
+    record_values ~fold:(Option.is_some fold) true all.root |> List.map snd
+  in
+  let names = List.concat_map (fun (n, _) -> [ n; n ^ "_frame" ]) reduces in
+  List.iter
+    (fun n ->
+      if List.mem n own || List.length (List.filter (( = ) n) names) > 1 then
+        Fmt.kstr (refuse ~codec) "the reduction name %S is taken" n)
+    names
 
 (* {1 The module} *)
 
@@ -1678,15 +1696,13 @@ let uses_up =
    slot. *)
 let has_slots plan outputs = P.slots plan outputs <> [] || P.slots plan [] <> []
 
-let source ~codec ~fold c =
+let source ~codec ~fold ~reduces c =
   let planned f =
     try f () with Invalid_argument why -> raise (Unsupported why)
   in
   let all = planned (fun () -> P.records c) in
   let plan = planned (fun () -> P.v c) in
-  if Option.is_some fold && P.inputs plan <> [] then
-    fail_unsupported "a fold of a record with input parameters";
-  check_names ~codec ~all ~fold:(Option.is_some fold);
+  check_consumers ~codec ~all ~plan ~fold reduces;
   let outputs =
     match fold with
     | None -> []
@@ -1701,6 +1717,8 @@ let source ~codec ~fold c =
   pp_record_module ppf root;
   pp_check_frames ppf plan;
   Option.iter (Fold.pp_fold ppf ~codec ~size:all.size plan all) fold;
+  if Option.is_some fold || reduces <> [] then Fold.pp_window_error ppf;
+  List.iter (Reduce_rs.pp ppf ~codec ~size:all.size plan) reduces;
   (* The lists of arrays and repeats are [alloc]'s [Vec]. *)
   let vec = List.exists (lists all) (all.root :: all.records) in
   List.iter
@@ -1732,5 +1750,5 @@ let source ~codec ~fold c =
      %s"
     pp_lines head (depth_of all) Prelude.error shift_prelude (Buffer.contents b)
 
-let rs ~codec ?fold c =
-  try source ~codec ~fold c with Unsupported why -> refuse ~codec why
+let rs ~codec ?fold ?(reduces = []) c =
+  try source ~codec ~fold ~reduces c with Unsupported why -> refuse ~codec why

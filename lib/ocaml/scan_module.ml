@@ -1238,6 +1238,10 @@ let pp_fold_errors ppf ~size =
   Fmt.pf ppf
     "let[@inline never] window_error buf off len =@\n\
      let length = Bytes.length buf in@\n\
+     if off < 0 || off > length then@\n\
+     { Wire_runtime.Error.at = off; field = []; kind = \
+     Wire_runtime.Error.Unexpected_eof { expected = min_size; got = 0 } }@\n\
+     else@\n\
      let first = if off < 0 then 0 else if off > length then length else off in@\n\
      let stop =@\n\
      if len < 0 then first else if len > length - first then length else first \

@@ -117,12 +117,20 @@
 type t
 (** The type for the module generated from a codec. *)
 
-val v : ?name:string -> ?fold:string list -> 'r Wire.Codec.t -> t
-(** [v ?name ?fold c] is the module of [c], named [name] (default: the name
-    {!Wire_ocaml.v} gives it), with a fold of the fields [fold] names by their
-    paths, the accessor names from the codec down joined with ['.']
-    (["ipv4.tcp.dst_port"]); without [fold] the module has none. The module
-    never refers to [c].
+val v :
+  ?name:string ->
+  ?fold:string list ->
+  ?reduces:Wire_ocaml.reduce list ->
+  'r Wire.Codec.t ->
+  t
+(** [v ?name ?fold ?reduces c] is the module of [c], named [name] (default: the
+    name {!Wire_ocaml.v} gives it), with a fold of the fields [fold] names by
+    their paths, the accessor names from the codec down joined with ['.']
+    (["ipv4.tcp.dst_port"]); without [fold] the module has none. Each of
+    [reduces] (defaults to none) is a function of its name,
+    [name(buf: &[u8], records: Records) -> Result<T, (Error, T)>], with [T] the
+    reduction's type, [i64] for an [int], [bool] and tuples, which answers what
+    {!Wire.View.reduce} answers. The module never refers to [c].
 
     Raises [Invalid_argument] with the message of {!Wire_ocaml.v} for what it
     refuses, ["Wire_rust"] in place of ["Wire_ocaml"]; and, naming the reason,

@@ -4,14 +4,15 @@ type t =
   | T : {
       name : string;
       fold : string list option;
+      reduces : Wire_ocaml.reduce list;
       codec : 'r Wire.Codec.t;
     }
       -> t
 
 (* What [Wire_ocaml] refuses, refused with its message. *)
-let ocaml_refuses ?fold c =
+let ocaml_refuses ?fold ~reduces c =
   let folds = Option.map (fun paths -> [ Wire_ocaml.fold_paths paths ]) fold in
-  match Wire_ocaml.v ~target:`OCaml ?folds c with
+  match Wire_ocaml.v ~target:`OCaml ?folds ~reduces c with
   | m -> Wire_ocaml.name m
   | exception Invalid_argument msg ->
       let prefix = "Wire_ocaml:" in
@@ -24,12 +25,13 @@ let ocaml_refuses ?fold c =
 
 let source (T t) =
   Rust_module.rs ~codec:(Wire.Private.Gen.to_struct t.codec).name ?fold:t.fold
+    ~reduces:(List.map Wire_ocaml.reduction t.reduces)
     t.codec
 
-let v ?name ?fold codec =
-  let default = ocaml_refuses ?fold codec in
+let v ?name ?fold ?(reduces = []) codec =
+  let default = ocaml_refuses ?fold ~reduces codec in
   let name = Option.value ~default name in
-  let t = T { name; fold; codec } in
+  let t = T { name; fold; reduces; codec } in
   (* Refused when declared, not when printed. *)
   ignore (source t : string);
   t

@@ -27,3 +27,7 @@ val pp_fold :
 (** [pp_fold ppf ~codec ~size plan all paths] writes [fold], over the fields
     [paths] name, of records of constant [size] or of any size, and [for_each],
     the same fold with no accumulator. *)
+
+val pp_window_error : Format.formatter -> unit
+(** [pp_window_error ppf] writes [window_error], the error [validate] answers on
+    a refused record's window, which a fold and a reduction answer. *)

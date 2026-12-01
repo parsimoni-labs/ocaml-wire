@@ -58,7 +58,9 @@ let modules =
   let v n c = Wire_rust.v ~name:n ~fold:(paths c) c in
   [
     v "ipv4" Schemas.ipv4;
-    v "checked" Schemas.checked;
+    Wire_rust.v ~name:"checked" ~fold:(paths Schemas.checked)
+      ~reduces:[ Wire_ocaml.reduce ~name:"stats" Schemas.checked_stats ]
+      Schemas.checked;
     v "mixed" Schemas.mixed;
     v "small" Schemas.small;
     v "eth" Schemas.eth;

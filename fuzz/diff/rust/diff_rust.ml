@@ -181,6 +181,7 @@ let fold_ops ?(for_each = false) m sel (name, outputs) =
     scan_batch = Some batch;
     scan_index = Some index;
     scan_back = Some back;
+    scan_reduce = None;
   }
 
 let folds m =

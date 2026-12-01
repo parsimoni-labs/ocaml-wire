@@ -12,6 +12,7 @@
   emitter
   record_module
   scan_module
+  reduce_module
   view_module
   view_interface
   fstar_module

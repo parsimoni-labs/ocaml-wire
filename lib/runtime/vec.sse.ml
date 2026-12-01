@@ -23,6 +23,24 @@ external equal : t -> t -> t @@ portable
   = "caml_vec128_unreachable" "caml_sse2_int32x4_cmpeq"
 [@@noalloc] [@@unboxed] [@@builtin]
 
+external logxor : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_sse_vec128_xor"
+[@@noalloc] [@@unboxed] [@@builtin]
+
+external greater : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_sse2_int32x4_cmpgt"
+[@@noalloc] [@@unboxed] [@@builtin]
+
+external min : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_sse41_int32x4_min"
+[@@noalloc] [@@unboxed] [@@builtin]
+
+external max : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_sse41_int32x4_max"
+[@@noalloc] [@@unboxed] [@@builtin]
+
+external get32u : bytes @ local -> int -> int32 @@ portable = "%caml_bytes_get32u"
+
 external shift_right_logical : (int[@untagged]) -> (t[@unboxed]) -> (t[@unboxed]) @@ portable
   = "caml_vec128_unreachable" "caml_sse2_int32x4_srli"
 [@@noalloc] [@@builtin]
@@ -74,6 +92,14 @@ let[@inline] v n =
   shuffle 0 x x
 
 let[@inline] is_zero a = equal a (v 0)
+let[@inline] lognot a = logxor a (v (-1))
+
+let[@inline] gather buf off stride =
+  insert 3
+    (insert 2
+       (insert 1 (low_of (get32u buf off)) (get32u buf (off + stride)))
+       (get32u buf (off + (2 * stride))))
+    (get32u buf (off + (3 * stride)))
 
 let[@inline] v4 a b c d =
   insert 3

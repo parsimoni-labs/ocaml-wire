@@ -36,6 +36,26 @@ type checked = int * int * UInt16.t * UInt8.t * UInt8.t
 val checked_make : int -> int -> UInt16.t -> UInt8.t -> UInt8.t -> checked
 (** [checked_make] builds a {!checked} record. *)
 
+val checked_ihl : int Field.t
+(** [checked_ihl] is the IHL of {!val-checked}. *)
+
+val checked_len : UInt16.t Field.t
+(** [checked_len] is the length of {!val-checked}, at least four times its IHL.
+*)
+
+val checked_ttl : UInt8.t Field.t
+(** [checked_ttl] is the TTL of {!val-checked}, positive. *)
+
+val lanes_stats : (int * ((int * int) * (int * (bool * bool)))) Reduce.t
+(** [lanes_stats] reduces {!val-lanes} with every combiner and a [previous] of
+    two fields, each an expression the SIMD lanes take. *)
+
+val checked_stats : (int * ((int * int) * (int * (bool * bool)))) Reduce.t
+(** [checked_stats] reduces {!val-checked}: the records whose TTL is not one
+    past the record's before, the sum of the lengths past the header, the least
+    TTL, the greatest length of the record before, whether a TTL is 64, whether
+    every IHL is at least 5. *)
+
 val checked : checked Codec.t
 (** [checked] has bitfields, field constraints, a closed enum and a [where]
     clause. *)

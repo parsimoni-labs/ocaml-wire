@@ -261,6 +261,7 @@
   test_writer
   test_value_module
   test_scan
+  test_reduce
   test_maps
   test_access
   test_cases

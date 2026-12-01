@@ -60,24 +60,39 @@ let checked_proto =
       (enum "Proto" [ ("icmp", 1); ("tcp", 6); ("udp", 17) ] uint8)
     $ fun (_, _, _, _, x) -> x)
 
+let checked_ihl = Field.v "IHL" (bits ~width:4 U8)
+
+let checked_len =
+  Field.v "Length" uint16be ~where:(fun len ->
+      Expr.(Field.ref len >= Field.ref checked_ihl lsl int 2))
+
+let checked_ttl =
+  Field.v "TTL" uint8 ~where:(fun self -> Expr.(Field.ref self > int 0))
+
 let checked =
-  let ihl = Field.v "IHL" (bits ~width:4 U8) in
-  let len =
-    Field.v "Length" uint16be ~where:(fun len ->
-        Expr.(Field.ref len >= Field.ref ihl lsl int 2))
-  in
   Codec.v "Checked" checked_make
     Codec.
       [
         ( Field.v "Version" (bits ~width:4 U8) ~where:(fun self ->
               Expr.(Field.ref self = int 4))
         $ fun (x, _, _, _, _) -> x );
-        (ihl $ fun (_, x, _, _, _) -> x);
-        (len $ fun (_, _, x, _, _) -> x);
-        ( Field.v "TTL" uint8 ~where:(fun self -> Expr.(Field.ref self > int 0))
-        $ fun (_, _, _, x, _) -> x );
+        (checked_ihl $ fun (_, x, _, _, _) -> x);
+        (checked_len $ fun (_, _, x, _, _) -> x);
+        (checked_ttl $ fun (_, _, _, x, _) -> x);
         checked_proto;
       ]
+
+let checked_stats =
+  let ttl = Field.ref checked_ttl and ihl = Field.ref checked_ihl in
+  let len = Field.ref checked_len in
+  Reduce.(
+    pair
+      (count Expr.(ttl <> (previous ~first:(int 63) ttl + int 1) land int 0xFF))
+      (pair
+         (pair (sum Expr.(len - (ihl lsl int 2))) (min ttl))
+         (pair
+            (max (Expr.previous ~first:(int 0) len))
+            (pair (any Expr.(ttl = int 64)) (all Expr.(ihl >= int 5))))))
 
 type where_bits = int * int * UInt16.t
 
@@ -189,19 +204,34 @@ let tail =
 type lanes = int * int * UInt8.t * int * int * int * int
 
 let lanes_make a b c d e f g = (a, b, c, d, e, f, g)
+let lanes_a = Field.v "A" (bits ~width:4 U8)
+let lanes_c = Field.v "C" uint8
+let lanes_e = Field.v "E" (bits ~width:5 U16be)
 
 let lanes =
   Codec.v "Lanes" lanes_make
     Codec.
       [
-        (Field.v "A" (bits ~width:4 U8) $ fun (x, _, _, _, _, _, _) -> x);
+        (lanes_a $ fun (x, _, _, _, _, _, _) -> x);
         (Field.v "B" (bits ~width:4 U8) $ fun (_, x, _, _, _, _, _) -> x);
-        (Field.v "C" uint8 $ fun (_, _, x, _, _, _, _) -> x);
+        (lanes_c $ fun (_, _, x, _, _, _, _) -> x);
         (Field.v "D" (bits ~width:3 U16be) $ fun (_, _, _, x, _, _, _) -> x);
-        (Field.v "E" (bits ~width:5 U16be) $ fun (_, _, _, _, x, _, _) -> x);
+        (lanes_e $ fun (_, _, _, _, x, _, _) -> x);
         (Field.v "F" (bits ~width:6 U16be) $ fun (_, _, _, _, _, x, _) -> x);
         (Field.v "G" (bits ~width:2 U16be) $ fun (_, _, _, _, _, _, x) -> x);
       ]
+
+let lanes_stats =
+  let a = Field.ref lanes_a and c = Field.ref lanes_c in
+  let e = Field.ref lanes_e in
+  Reduce.(
+    pair
+      (count Expr.(c <> (previous ~first:(int 255) c + int 1) land int 0xFF))
+      (pair
+         (pair (sum Expr.(a + e)) (min Expr.(c lxor a)))
+         (pair
+            (max (Expr.previous ~first:(int 7) e))
+            (pair (any Expr.(e > a)) (all Expr.(c >= a))))))
 
 type eth = string * string * UInt16.t
 

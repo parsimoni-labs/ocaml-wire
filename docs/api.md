@@ -9,7 +9,7 @@
    error or a view.
 3. **Use.** A view reads and writes single fields in place, with no check of
    its own. A decode or an encode copies a whole record instead, and a fold
-   checks many records one after the other.
+   or a reduction checks many records one after the other.
 4. **Generate.** The same codec gives a module in OCaml, OxCaml or Rust for
    hot loops, and a verified C validator through EverParse.
 
@@ -33,8 +33,8 @@ reads at a constant offset, and that shape is what makes the module fast
 | Check | `View.check`, `Codec.env`, `Param.bind`, `Error.t` |
 | Use: in place | `View.get`, `View.set`, `View.sub` |
 | Use: copies | `Codec.decode`, `Codec.encode`, `Codec.to_bytes`, `Codec.to_string`, `Codec.size`, `Codec.size_at`, `Codec.pp_value`, `Param.get` |
-| Use: many records | `View.fold`, `View.iter`, `Asn1.fold` |
-| Generate | `Wire_ocaml.v`, `Wire_ocaml.main`, `Wire_rust.v`, `Wire_rust.main`, `Everparse.project`, `Everparse.write`, `Wire_3d`, `Wire_stubs`, `Wire_runtime.Buf` |
+| Use: many records | `View.fold`, `View.iter`, `View.reduce`, `Reduce.sum`, `Reduce.min`, `Reduce.max`, `Reduce.count`, `Reduce.any`, `Reduce.all`, `Reduce.pair`, `Expr.previous`, `Asn1.fold` |
+| Generate | `Wire_ocaml.v`, `Wire_ocaml.reduce`, `Wire_ocaml.main`, `Wire_rust.v`, `Wire_rust.main`, `Everparse.project`, `Everparse.write`, `Wire_3d`, `Wire_stubs`, `Wire_runtime.Buf` |
 
 ```ocaml
 let apid = Codec.(Field.v "APID" (bits ~width:11 U16be) $ fun p -> p.apid)
@@ -124,6 +124,55 @@ than its field, raises `Invalid_argument`, as `Codec.encode` does.
 `Codec.decode` and `Codec.encode` stay: they are the copy path, the record as
 an OCaml value. `decode` is a check followed by a copy of every field.
 
+## Many records
+
+A fold, an iteration and a reduction all check the records of a buffer as
+`View.check` does, back to back from offset 0, in slots of `~stride` bytes or in the
+frames of `~offs` and `~lens`, and both stop at the first refused record
+with its error and what they computed before it (a fold in slots or frames
+goes on through `~invalid` instead). They differ in who writes the work
+done on each record.
+
+A fold hands each record's fields to an OCaml closure, `f acc x1 ... xn`,
+and `View.iter` to one that keeps its state in the caller's references,
+`f x1 ... xn`. They take any logic, and the generated `fold` and `iter`
+call it once per record; no generator can see into it.
+
+A reduction is data: `Reduce.count e` counts the records for which the
+condition `e` holds, `Reduce.sum e`, `min e` and `max e` combine the
+integer `e`, `any` and `all` the condition, and `pair a b` runs two in one
+pass. Each combiner is associative with an identity (`0`, `max_int`,
+`min_int`, `false`, `true`), so the records may be reduced in any grouping.
+Its expressions are those of a field's `~where`, over the integer fields of
+at most 32 bits at the top of the codec, plus `Expr.previous ~first e`, the
+expression `e` over the record before, `first` for the first record:
+
+```ocaml
+let frame_loss =
+  let mc = Field.ref f_tf_mc_count in
+  Reduce.count Expr.(mc <> (previous ~first:(int 255) mc + int 1) land int 0xFF)
+
+let lost buf = View.reduce ~stride:1115 Space.tm_frame_codec frame_loss buf
+```
+
+The expressions are checked when the reduction is applied to a codec: every
+value stays inside (-2^61, 2^61), so OCaml's `int` and Rust's `i64` compute
+the same, and a division or a remainder by zero is 0. `Expr.previous` reads
+a record the check has passed; it has no 3D form, so `Codec.v`,
+`Field.v ~where` and the actions refuse it, and the codec's projection does
+not change when a reduction is declared over it. That is also why the lag
+lives in a reduction rather than in an action: an action's expression never
+reads an output, which 3D holds as a pointer
+([projection.md](projection.md#arithmetic)).
+
+Because a reduction is data, the generator compiles it. `Wire_ocaml.v
+~reduces:[ Wire_ocaml.reduce ~name:"frame_loss" frame_loss ]` gives the
+module `frame_loss : ?stride:int -> ?offs:int array -> ?lens:int array ->
+bytes -> (int, Error.t * int) result`, which runs on the walks of a fold of
+the fields the expressions read and evaluates them as straight-line code,
+with no closure of the caller's; `Wire_rust.v ~reduces` gives
+`frame_loss(buf, Records::Slots(1115))`, a plain loop over `chunks_exact`.
+
 ## The generated module
 
 The generated module has the same concepts under the same names, each field
@@ -140,6 +189,7 @@ interpreted ones and these differ:
 | `View.get v body`, `body` a `casetype` or a `Field.union` | `M.body v : M.Body.t option` | `v.body() -> Option<body::View>` | the case its tag selects, a constructor per case carrying its body's view (`Default` its tag too); `None` where bytes written since the check select none |
 | `View.fold c Codec.[ apid ] buf ~init ~f`, `f acc apid` | `M.fold buf ~init ~f`, `f acc ~apid` | `fold(buf, records, init, invalid, f)`, positional | the list is a value and cannot carry labels; the generated fold labels them at no cost |
 | `View.iter c Codec.[ apid ] buf ~f`, `f apid` | `M.iter buf ~f`, `f ~apid` | `for_each(buf, records, invalid, f)`, positional | as `fold`; a Rust `iter` answers an iterator, and `Iterator::for_each` is the name of a closure called on each item |
+| `View.reduce c r buf` | `M.frame_loss buf`, declared by `Wire_ocaml.reduce ~name:"frame_loss" r` | `frame_loss(buf, records)`, declared by `Wire_rust.v ~reduces` | a generated module has no reduction value to take: it is compiled in, under its name; Rust's `int` is `i64` |
 | `Codec.decode c buf ~off`, `Codec.encode c r buf ~off` | `M.decode buf ~off`, `M.encode r buf ~off` | `decode(buf, off)`, `encode(r, buf, off)` | the same |
 | `Codec.min_size c` | `M.min_size` | `MIN_SIZE` | the same |
 | `View.check ~env c buf ~off`, `env` from `Param.bind limit x` | `M.check buf ~off ~limit:x` | `check(buf, off, limit)` | an input is an argument of each function that checks, decodes or encodes, so no environment is allocated |

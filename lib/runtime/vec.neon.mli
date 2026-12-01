@@ -75,3 +75,34 @@ val sum : t -> int @@ portable
 
 val is_all_zero : t -> bool @@ portable
 (** [is_all_zero a] is [true] when every lane of [a] is [0]. *)
+
+external logxor : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_neon_int32x4_bitwise_xor"
+[@@noalloc] [@@unboxed] [@@builtin]
+(** [logxor a b] is the bitwise exclusive or of [a] and [b]. *)
+
+external lognot : t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_neon_int32x4_bitwise_not"
+[@@noalloc] [@@unboxed] [@@builtin]
+(** [lognot a] is the bitwise complement of [a]. *)
+
+external greater : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_neon_int32x4_cmpgt"
+[@@noalloc] [@@unboxed] [@@builtin]
+(** [greater a b] has all bits set in each lane where [a] is greater than [b],
+    both read as signed 32-bit integers, and none elsewhere. *)
+
+external min : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_neon_int32x4_min"
+[@@noalloc] [@@unboxed] [@@builtin]
+(** [min a b] is the lesser of [a] and [b] in each lane, read as signed. *)
+
+external max : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_neon_int32x4_max"
+[@@noalloc] [@@unboxed] [@@builtin]
+(** [max a b] is the greater of [a] and [b] in each lane, read as signed. *)
+
+val gather : bytes @ local -> int -> int -> t @@ portable
+(** [gather buf off stride] is the four 32-bit little-endian words of [buf] at
+    [off], [off + stride], [off + 2 * stride] and [off + 3 * stride], with no
+    bounds check. *)
