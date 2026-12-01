@@ -623,6 +623,77 @@ let pp_frames s ~visitor =
       pp_frames_head ~rejects:(mentions "invalid" loops) head ~name;
       Fmt.pf head.ppf "%s" loops)
 
+(* The parameter that binds the buffer of a walk [body]: one that reads no
+   byte takes [buf] for its type alone. *)
+let buf_param s body =
+  let b = s.m.src.buf in
+  if mentions "buf" body then b
+  else
+    let i = String.index b 'b' in
+    String.sub b 0 i ^ "_" ^ String.sub b i (String.length b - i)
+
+(* The records an iteration of [<fold>_back] walks: [unroll], or as many as
+   32 bytes hold for smaller records, at most 8. *)
+let back_unroll size = max unroll (min 8 (32 / size))
+
+(* [<fold>_back], the fold of records of constant [size] bytes back to back
+   over the [whole] bytes from offset 0, a multiple of [size] its caller
+   tests to lie in [buf]. An iteration walks [back_unroll size] records,
+   each knowing its [size] bytes, so the loop tests no bound per record and
+   polls once per iteration; the records left are walked one at a time. On
+   OxCaml the cursor is an [int64_u], untagged. A loop whose walk rejects no
+   record does not read [invalid]. *)
+let pp_back_head s ~name ~body ~size =
+  let ppf = s.ppf in
+  Fmt.pf ppf "let[@inline always] %s %s ~whole ~init%s =@\n" name
+    (buf_param s body)
+    (if mentions "invalid" body || Option.is_none s.args then consumer s
+     else " ~f ~invalid:_");
+  if s.m.num = Unboxed then
+    Fmt.pf ppf
+      "let mutable acc = init in@\n\
+       let mutable cursor = #0L in@\n\
+       let stride_word = #%dL in@\n"
+      size
+  else
+    Fmt.pf ppf
+      "let acc = ref init in@\nlet cursor = ref 0 in@\nlet stride = %d in@\n"
+      size
+
+let pp_back s ~size =
+  let name = s.fold ^ "_back" in
+  let k = back_unroll size in
+  s.m.decide
+    (Decision.Frame_loop
+       { name; need = size; frames = k; short = None; ahead = [] });
+  with_cuts s name (fun s cuts ->
+      let body = frames_body ?cuts ~ahead:[] s ~visitor:"" ~name ~known:size in
+      let ppf = s.ppf and native = s.m.num = Unboxed in
+      let read, assign, stride = frames_vars s in
+      let num = pos_num s.m.num in
+      let int n = if native then Fmt.str "#%dL" n else string_of_int n in
+      let cursor = read ^ "cursor" in
+      let past n =
+        if native then Fmt.str "U.of_int (whole - %d)" n
+        else Fmt.str "whole - %d" n
+      in
+      pp_back_head s ~name ~body ~size;
+      Fmt.pf ppf "let last = %s in@\nwhile %s do@\n"
+        (past (k * size))
+        (frames_while s);
+      for j = 0 to k - 1 do
+        pp_frame s ~body ~used:[]
+          (if j = 0 then cursor else binop num "+" cursor (int (j * size)))
+      done;
+      Fmt.pf ppf "cursor %s %s@\ndone;@\nlet last = %s in@\nwhile %s do@\n"
+        assign
+        (binop num "+" cursor (int (k * size)))
+        (past size) (frames_while s);
+      pp_frame s ~body ~used:[] cursor;
+      Fmt.pf ppf "cursor %s %s@\ndone;@\n%sacc@\n@\n" assign
+        (binop num "+" cursor stride)
+        read)
+
 (* The length of [buf] as the [_within] walk of a visitor's fold takes it:
    an [int64_u] where values are. *)
 let length_of s =
@@ -931,13 +1002,7 @@ let pp_step_within ?trace s m =
         { s with ppf } ~reject:(reject s m "init") ~accept:(accept s m "init");
       Format.pp_print_flush ppf ();
       let body = Buffer.contents body in
-      (* A walk that reads no byte takes [buf] for its type alone. *)
-      let param =
-        if mentions "buf" body then buf
-        else
-          let i = String.index buf 'b' in
-          String.sub buf 0 i ^ "_" ^ String.sub buf i (String.length buf - i)
-      in
+      let param = buf_param s body in
       (* Its callers pass the length of [buf], which F* requires. *)
       if is_fstar s.m.num then
         Fmt.pf s.ppf
@@ -1041,7 +1106,14 @@ let step_of name = if name = "fold" then step else name ^ "_step"
 
 let step_names name =
   let s = step_of name in
-  [ s; s ^ "_within"; s ^ "_index"; s ^ "_frames"; s ^ "_frames_short" ]
+  [
+    s;
+    s ^ "_within";
+    s ^ "_index";
+    s ^ "_frames";
+    s ^ "_frames_short";
+    s ^ "_back";
+  ]
 
 (* The walks of a module: its [fold], which takes its consumer as arguments,
    on OCaml holding values as [int64], then [check]. The fold's functions are
@@ -1068,7 +1140,8 @@ let pp_body ~folds ~check ?size s =
         }
       in
       pp_fold_step s "";
-      pp_frames s ~visitor:"")
+      pp_frames s ~visitor:"";
+      match size with Some size when size > 0 -> pp_back s ~size | _ -> ())
     folds;
   if check then pp_check ?size s
 
@@ -1094,8 +1167,8 @@ let walks ?decide ~target ?(folds = []) ?(check = true) ?size ~taken plan =
 (* {2 The fold}
 
    [fold] places the records as its arguments say and calls the walks above:
-   back to back, a record of constant size through the frame loop over slots
-   of that size, any other one record at a time, from where the one before
+   back to back, a record of constant size through its loop of their own
+   ([<step>_back]), any other one record at a time, from where the one before
    ends. Without [invalid], a refused record stops the fold through a local
    exception, and the error of the first refused record is found again, off
    the hot path, by [check] and [validate] on its window alone. *)
@@ -1141,8 +1214,8 @@ let pp_fold_errors ppf ~size =
     | Some n -> Fmt.str "len >= %d && check' buf (Bytes.length buf) ~off >= 0" n
     | None -> "check' buf (Bytes.length buf) ~off ~len >= 0")
 
-(* The fold of records back to back: a record of constant size through the
-   frame loop over slots of that size, any other one at a time. [fold] names
+(* The fold of records back to back: a record of constant size through
+   [<step>_back], any other one at a time. [fold] names
    the fold and [step] its walks. *)
 let fold_back ~fold ~step ~size =
   match size with
@@ -1152,12 +1225,12 @@ let fold_back ~fold ~step ~size =
       Fmt.str
         "let length = Bytes.length buf in@\n\
          let whole = length / %d * %d in@\n\
-         match %s_frames buf 0 whole ~stride:%d ~init ~f ~invalid:stop with@\n\
+         match %s_back buf ~whole ~init ~f ~invalid:stop with@\n\
          | acc ->@\n\
          if whole = length then Ok acc@\n\
          else Error (window_error buf whole (length - whole), acc)@\n\
          | exception Refused acc -> Error (slot_error buf ~stride:%d, acc)"
-        n n step n n
+        n n step n
   | None ->
       Fmt.str
         "let length = Bytes.length buf in@\n\

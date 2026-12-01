@@ -229,6 +229,10 @@
   fixed-size codecs, `encode` allocates nothing, and a per-byte condition is
   compiled once (#435, #445, #496, #512, #519, #521, @samoht)
 
+- A generated fold over records of constant size back to back tests the
+  buffer's bounds once and walks up to eight records per iteration, so a loop
+  over small records polls once per iteration (#632, @samoht)
+
 - A generated fold reads the next frame's place and kind before it walks the
   current one: its MAWI scan takes 28% fewer cycles on OxCaml, fewer than
   `pnet_packet`, and 18 to 29% fewer on OCaml (#516, #520, #558, @samoht)
