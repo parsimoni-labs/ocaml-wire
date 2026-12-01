@@ -11,13 +11,13 @@ let pair =
 
 (* A fold hands [f] the fields its paths name, in the order of the paths,
    each read by the walk of one record; records of a constant size are read
-   back to back by that size. *)
+   back to back in chunks of that size. *)
 let test_fold () =
   let src = rs ~fold:[ "b"; "a" ] pair in
   let fold = has "fold" src in
   fold "fn fold_frame(frame: &[u8]) -> Option<(u16, u8)>";
   fold "F: FnMut(A, u16, u8) -> A,";
-  fold "match buf.get(off..off + 3).and_then(fold_frame) {"
+  fold "let mut records = buf.chunks_exact(3);"
 
 (* A path that names no field of the codec is refused, naming it. *)
 let test_refused () =
