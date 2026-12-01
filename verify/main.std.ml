@@ -95,24 +95,20 @@ let accessors ctx =
     ctx.globals []
   |> List.sort_uniq String.compare
 
-(* A record module: [is_valid buf off], the walk [check' b len ~off] of its
-   check and every accessor of the view it answers, [len] the length of
-   [b]. *)
+(* A record module: [is_valid buf off], [check b ~off] and every accessor
+   of the view it answers. *)
 let record ~spec ~bound ctx =
-  let viewed = [ b; Int_input "len"; Int_input "off" ] in
-  let pre = "len = Bytes.length b" and window = ("off", "len - off") in
-  let checked = "check' b len ~off" in
+  let window = ("off", "Bytes.length b - off") in
+  let inputs = [ b; Int_input "off" ] in
   entry ~spec ~bound ~inputs:[ buf; Int_input "off" ]
     ~window:("off", "Bytes.length buf - off")
     "is_valid" "is_valid buf off"
-  :: entry ~pre ~spec ~bound ~inputs:viewed ~window "check"
-       (Fmt.str "%s >= 0" checked)
+  :: entry ~spec ~bound ~inputs ~window "check"
+       "match check b ~off with Ok _ -> true | Error _ -> false"
   :: List.map
        (fun v ->
-         entry ~pre ~bound ~inputs:viewed ~window (v ^ " after check")
-           (Fmt.str
-              "let c = %s in if c >= 0 then %s { buf = b; off = c } else 0"
-              checked v))
+         entry ~bound ~inputs ~window (v ^ " after check")
+           (Fmt.str "match check b ~off with Ok v -> %s v | Error _ -> 0" v))
        (accessors ctx)
 
 (* What fold_frames must establish of each frame it hands frames_record,

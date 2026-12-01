@@ -38,6 +38,9 @@ type value =
   | Prim of prim * (Asttypes.arg_label * value) list
   | Record of (string * value) list  (** A view: its buffer and offset. *)
   | Option of value option  (** The view of a record a field holds. *)
+  | Result of (value, value) result
+      (** What a generated record check answers: [Ok] of the view, or [Error] of
+          a report the walk does not track. *)
 
 and closure
 (** A function and the environment it closes over. *)
