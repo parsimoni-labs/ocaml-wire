@@ -626,16 +626,6 @@ val write_scalar : 'a scalar -> bytes -> int -> 'a -> unit
     [base], with no bounds check. A bitfield is or-ed into its word, which the
     encoder has zeroed first. *)
 
-val bits32 :
-  min_wire_size:int ->
-  field_access ->
-  'a Types.typ ->
-  (('a, int) Type.eq * int * int * int) option
-(** [bits32 ~min_wire_size access typ] is, for a bitfield of a big-endian 32-bit
-    word inside the first [min_wire_size] bytes, under a refinement or an enum,
-    the proof its value is an [int], the word's offset, the field's shift and
-    its mask. *)
-
 val write_bits32 :
   bytes -> int -> at:int -> shift:int -> mask:int -> int -> unit
 (** [write_bits32 buf base ~at ~shift ~mask v] or-s [v] into the big-endian
@@ -647,6 +637,19 @@ val field_scalar :
 (** [field_scalar ~min_wire_size access typ] is the scalar a field of type [typ]
     at [access] is, when it is a bare scalar at a fixed offset inside the first
     [min_size] bytes or packed in an 8- or 16-bit word. *)
+
+val typ_put :
+  min_wire_size:int ->
+  field_access ->
+  'a Types.typ ->
+  ('r -> 'a) ->
+  'r put option
+(** [typ_put ~min_wire_size access typ get] is how the encoder puts a field of
+    type [typ] at [access] from [get]: as the scalar {!field_scalar} reads, or
+    as a bitfield of a big-endian 32-bit word inside the first [min_wire_size]
+    bytes, under refinements, enums and total maps, a map's encode applied to
+    [get]'s value. [None] for any other field, and for a scalar an [int] does
+    not hold exactly. *)
 
 val alloc_slots : int -> slots
 (** [alloc_slots n] is a fresh scratch of [n] zeroed slots. *)

@@ -87,6 +87,41 @@ let test_staged_bits32 () =
     ];
   ignore (refused codec (0, 0, UInt8.v 0, 0x10000, 0) ~size:9 : string)
 
+(* A bit, a map of a 32-bit word's bitfield or of a byte's, has the put of
+   the field it maps: a word of bits and maps encodes as one word, as CLCW's
+   lockout, wait and retransmit do, and writes what the general encoder
+   writes. *)
+let test_word_encode_bits () =
+  let open Codec in
+  let a = Field.v "a" (bits ~width:4 U32be) $ fun (a, _, _, _, _) -> a in
+  let b = Field.v "b" (bit (bits ~width:1 U32be)) $ fun (_, b, _, _, _) -> b in
+  let c =
+    Field.v "c"
+      (map
+         ~decode:(fun x -> x * 2)
+         ~encode:(fun x -> x lsr 1)
+         (bits ~width:27 U32be))
+    $ fun (_, _, c, _, _) -> c
+  in
+  let d = Field.v "d" (bit (bits ~width:1 U8)) $ fun (_, _, _, d, _) -> d in
+  let e = Field.v "e" (bits ~width:7 U8) $ fun (_, _, _, _, e) -> e in
+  let codec =
+    v "WordBits" (fun a b c d e -> (a, b, c, d, e)) [ a; b; c; d; e ]
+  in
+  Alcotest.(check bool)
+    "selects the word encoder where an int holds 63 bits" (Sys.int_size >= 63)
+    (List.mem "encode.word" (Private.Testing.paths codec));
+  let pp ppf (a, b, c, d, e) = Fmt.pf ppf "%d %b %d %b %d" a b c d e in
+  same_as_general codec ~size:5 pp
+    [
+      (0, false, 0, false, 0);
+      (15, true, ((1 lsl 27) - 1) * 2, true, 127);
+      (5, true, 0x1234566, false, 0x5A);
+    ];
+  Alcotest.(check string)
+    "buffer untouched" (String.make 5 '\x00')
+    (refused codec (0, false, 1 lsl 28, false, 0) ~size:5)
+
 let suite =
   ( "codec_puts",
     [
@@ -94,4 +129,6 @@ let suite =
         `Quick test_word_encode;
       Alcotest.test_case "32-bit bitfields in the staged rows" `Quick
         test_staged_bits32;
+      Alcotest.test_case "a record of bits and maps encodes as one word" `Quick
+        test_word_encode_bits;
     ] )

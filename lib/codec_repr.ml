@@ -633,25 +633,6 @@ let write_scalar : type a. a scalar -> bytes -> int -> a -> unit =
       let p = base + off in
       Unchecked.set_u16be buf p (Unchecked.u16be buf p lor (v lsl shift))
 
-(* A bitfield of a big-endian 32-bit word whose word lies in the first
-   [min_wire_size] bytes, through [where] and [enum]: the proof its value is an
-   int, its word's offset, its shift and its mask. *)
-let rec bits32 : type a.
-    min_wire_size:int ->
-    field_access ->
-    a typ ->
-    ((a, int) Type.eq * int * int * int) option =
- fun ~min_wire_size access typ ->
-  match (typ, access) with
-  | Where { inner; _ }, _ -> bits32 ~min_wire_size access inner
-  | Enum { base; _ }, _ -> bits32 ~min_wire_size access base
-  | Bits _, Bitfield { base = U32 Big; byte_off; shift; width }
-    when byte_off >= 0
-         && byte_off <= min_wire_size - 4
-         && width < Sys.int_size - 1 ->
-      Some (Type.Equal, byte_off, shift, (1 lsl width) - 1)
-  | _ -> None
-
 (* As [write_scalar] writes a bitfield of a 16-bit word. *)
 let write_bits32 buf base ~at ~shift ~mask v =
   if v < 0 || v > mask then bits_too_wide ~mask v;
@@ -698,6 +679,31 @@ let field_scalar : type a.
       | U16 Big -> Some (Bits16be { off; shift; mask })
       | U32 _ -> None)
   | _ -> None
+
+(* How [encode] puts a field of type [typ] at [access] from [get]: as the
+   scalar the decoder reads it as, or as the bitfield of a big-endian 32-bit
+   word in the first [min_wire_size] bytes that no scalar reads, through
+   [where], [enum] and total [map] wrappers, a map's encode turning the
+   field's value into the value on the wire. [None] for a scalar an [int] does
+   not hold exactly. *)
+let rec typ_put : type a r.
+    min_wire_size:int -> field_access -> a typ -> (r -> a) -> r put option =
+ fun ~min_wire_size access typ get ->
+  match typ with
+  | Where { inner; _ } -> typ_put ~min_wire_size access inner get
+  | Enum { base; _ } -> typ_put ~min_wire_size access base get
+  | Map { inner; encode; index_bound = None; _ } ->
+      typ_put ~min_wire_size access inner (fun r -> encode (get r))
+  | _ -> (
+      match (field_scalar ~min_wire_size access typ, typ, access) with
+      | Some scalar, _, _ when int_scalar scalar -> Some (Put { get; scalar })
+      | Some _, _, _ -> None
+      | None, Bits _, Bitfield { base = U32 Big; byte_off; shift; width }
+        when byte_off >= 0
+             && byte_off <= min_wire_size - 4
+             && width < Sys.int_size - 1 ->
+          Some (Bits32 { get; at = byte_off; shift; mask = (1 lsl width) - 1 })
+      | None, _, _ -> None)
 
 (* How [decode] reads a field through [where], [enum] and total [map]
    wrappers. Their checks run in the check pass before any read, so the read

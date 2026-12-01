@@ -444,8 +444,8 @@ let field_reads ~min_wire_size ~validates cf (fld : (_, _) field) act raw_reader
 
 (* The encoder's write of a field, while every field so far has one: its
    scalar, its byte span, or the bitfield of a 32-bit word that no scalar
-   reads, under the conditions the decoder reads the others as data: no
-   action and no reader that validates. *)
+   reads, under a total map as without one, under the conditions the decoder
+   reads the others as data: no action and no reader that validates. *)
 let field_put : type a r.
     min_wire_size:int ->
     r put list option ->
@@ -454,16 +454,17 @@ let field_put : type a r.
     a field_read ->
     r put list option =
  fun ~min_wire_size puts fld cf checked_read ->
+  let put puts =
+    Option.map
+      (fun p -> p :: puts)
+      (typ_put ~min_wire_size cf.field_access fld.typ fld.get)
+  in
   match (puts, checked_read) with
-  | Some puts, Data scalar when int_scalar scalar ->
-      Some (Put { get = fld.get; scalar } :: puts)
   | Some puts, Span (at, len) -> Some (Blit { get = fld.get; at; len } :: puts)
+  | Some puts, (Data _ | Mapped _) -> put puts
   | Some puts, Fn _
-    when Option.is_none fld.action && not (field_reader_validates fld.typ) -> (
-      match bits32 ~min_wire_size cf.field_access fld.typ with
-      | Some (Type.Equal, at, shift, mask) ->
-          Some (Bits32 { get = fld.get; at; shift; mask } :: puts)
-      | None -> None)
+    when Option.is_none fld.action && not (field_reader_validates fld.typ) ->
+      put puts
   | _ -> None
 
 (* {2 The walk of a field} *)
