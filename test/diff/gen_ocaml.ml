@@ -30,12 +30,62 @@ let accessors c =
       | Record { name; _ }
       | Bytes { name; _ }
       | Uint { name }
-      | Elements { name } ->
+      | Elements { name }
+      | Cases { name; _ } ->
           name)
     (Wire_ocaml.Views.v c).members
 
+(* The show of a case's body, as {!Diff_ocaml.show} shows the codec's. *)
+let body_show = function
+  | None -> Some "(fun () -> \"()\")"
+  | Some (Wire_ocaml.Views.Int { carrier = Some "Bool"; _ }) ->
+      Some "string_of_bool"
+  | Some (Int { carrier; _ }) ->
+      Fmt.kstr Option.some "(fun x -> string_of_int (%s x))"
+        (match carrier with Some m -> m ^ ".to_int" | None -> "Fun.id")
+  | Some (Num { bits; _ }) ->
+      Fmt.kstr Option.some "(fun x -> string_of_int (Int64.to_int (%s x)))" bits
+  | Some _ -> None
+
+(* The show of the variant a casetype's or a union's accessor answers, of the
+   module [md], as {!Diff_ocaml.show} shows the codec's value: its tag and
+   its body. *)
+let cases_show ~md ~tag (arms : Wire_ocaml.Views.case list) =
+  let arm (a : Wire_ocaml.Views.case) =
+    let ctor = Fmt.str "M.%s.%s" md a.ctor in
+    let shown tag x =
+      Fmt.str "%s ^ \":\" ^ %s %s" tag (Option.get (body_show a.body)) x
+    in
+    match (body_show a.body, a.tag, a.body) with
+    | None, _, _ -> None
+    | Some _, Some k, None ->
+        Some
+          ("Some " ^ ctor ^ " -> " ^ shown (Fmt.str "%S" (string_of_int k)) "()")
+    | Some _, Some k, Some _ ->
+        Some
+          ("Some (" ^ ctor ^ " x) -> "
+          ^ shown (Fmt.str "%S" (string_of_int k)) "x")
+    | Some _, None, None ->
+        Some ("Some (" ^ ctor ^ " t) -> " ^ shown (tag ^ " t") "()")
+    | Some _, None, Some _ ->
+        Some ("Some (" ^ ctor ^ " (t, x)) -> " ^ shown (tag ^ " t") "x")
+  in
+  let arms = List.map arm arms in
+  if List.exists Option.is_none arms then None
+  else
+    Fmt.kstr Option.some "(function %s | None -> \"none\")"
+      (String.concat " | " (List.map Option.get arms))
+
 let fields c =
   let accs = accessors c in
+  let cases =
+    List.filter_map
+      (function
+        | Wire_ocaml.Views.Cases { name; module_name; arms } ->
+            Some (name, (module_name, arms))
+        | _ -> None)
+      (Wire_ocaml.Views.v c).members
+  in
   List.mapi
     (fun i (T.Field f) ->
       let name = Option.get f.field_name in
@@ -44,11 +94,27 @@ let fields c =
         | Some a -> a
         | None -> Fmt.failwith "gen: field %s has no accessor" name
       in
+      let cannot () =
+        Fmt.failwith "gen: field %s has a type the backend cannot show" name
+      in
+      let tag_show : type k. k T.typ -> string =
+       fun tag ->
+        match Diff_ocaml.show_code tag with Some s -> s | None -> cannot ()
+      in
       let plain =
-        match Diff_ocaml.show_code f.field_typ with
-        | Some s -> s
-        | None ->
-            Fmt.failwith "gen: field %s has a type the backend cannot show" name
+        match (List.assoc_opt acc cases, f.field_typ) with
+        | Some (md, arms), T.Casetype { tag; _ } -> (
+            match cases_show ~md ~tag:(tag_show tag) arms with
+            | Some s -> s
+            | None -> cannot ())
+        | Some (md, arms), T.Union { tag; _ } -> (
+            match cases_show ~md ~tag:(tag_show tag) arms with
+            | Some s -> s
+            | None -> cannot ())
+        | _ -> (
+            match Diff_ocaml.show_code f.field_typ with
+            | Some s -> s
+            | None -> cannot ())
       in
       { name; plain; acc })
     (Gen.to_struct c).fields
@@ -201,8 +267,20 @@ let rec view_zeros ~fill (view : Wire_ocaml.Views.t) =
                 (match presence with
                   | Some p -> Fmt.str "[ (%S, %s) ]" p fill ^ " @ "
                   | None -> "")
-                ^ view_zeros ~fill view)
+                ^ view_zeros ~fill view
+            | Cases { arms; _ } ->
+                Fmt.str "List.concat [%s]"
+                  (String.concat "; " (List.map (case_zeros ~fill) arms)))
           view.members))
+
+(* The outputs of the case [a], each [fill]. *)
+and case_zeros ~fill (a : Wire_ocaml.Views.case) =
+  Fmt.str "([ (%S, %s) ] @@ %s)" a.present fill
+    (match a.body with
+    | None -> "[]"
+    | Some m ->
+        view_zeros ~fill
+          { Wire_ocaml.Views.module_name = None; members = [ m ] })
 
 (* The outputs the views of [view] hand out, in the module [path] of the
    scanner [m], from the view [v]: a record that is absent hands out 0 for
@@ -220,6 +298,46 @@ and view_member ~m ~path = function
   | Num { name; output; bits } ->
       Fmt.str "[ (%S, Int64.to_int (%s (%s.%s v))) ]" output bits path name
   | Bytes _ | Uint _ | Elements _ -> "[]"
+  | Cases { name; module_name = md; arms } ->
+      (* The case the tag selects hands out its presence and its body, each
+         other case 0 for both. *)
+      let arm (a : Wire_ocaml.Views.case) =
+        let others =
+          List.filter_map
+            (fun (b : Wire_ocaml.Views.case) ->
+              if b.ctor = a.ctor then None else Some (case_zeros ~fill:"0" b))
+            arms
+        in
+        let tag = if Option.is_none a.tag then "_, " else "" in
+        let pat, own =
+          match a.body with
+          | None -> ((if a.tag = None then "_" else ""), "[]")
+          | Some (Wire_ocaml.Views.Record { view; _ }) ->
+              ( tag ^ "v",
+                view_outputs ~m
+                  ~path:(m ^ "." ^ Option.get view.module_name)
+                  view )
+          | Some (Wire_ocaml.Views.Int { output; carrier; _ }) ->
+              ( tag ^ "x",
+                Fmt.str "[ (%S, %s x) ]" output
+                  (match carrier with
+                  | Some "Bool" -> "Bool.to_int"
+                  | Some c -> c ^ ".to_int"
+                  | None -> "Fun.id") )
+          | Some (Num { output; bits; _ }) ->
+              (tag ^ "x", Fmt.str "[ (%S, Int64.to_int (%s x)) ]" output bits)
+          | Some _ -> (tag ^ "_", "[]")
+        in
+        let pat = if pat = "" then "" else "(" ^ pat ^ ")" in
+        Fmt.str "| Some (%s.%s.%s%s) -> List.concat [ [ (%S, 1) ]; %s; %s ]" m
+          md a.ctor
+          (if pat = "" then "" else " " ^ pat)
+          a.present own
+          (String.concat "; " ("[]" :: others))
+      in
+      Fmt.str "(match %s.%s v with %s | None -> List.concat [%s])" path name
+        (String.concat " " (List.map arm arms))
+        (String.concat "; " (List.map (case_zeros ~fill:"0") arms))
   | Bool { name; output } ->
       Fmt.str "[ (%S, Bool.to_int (%s.%s v)) ]" output path name
   | Record { name; presence; view } ->
@@ -235,7 +353,7 @@ and view_member ~m ~path = function
         List.exists
           (function
             | Wire_ocaml.Views.Bytes _ | Uint _ | Elements _ -> false
-            | Int _ | Num _ | Bool _ | Record _ -> true)
+            | Int _ | Num _ | Bool _ | Record _ | Cases _ -> true)
           view.members
       in
       Fmt.str "(match %s.%s v with Some %s -> %s%s | None -> %s%s)" path name

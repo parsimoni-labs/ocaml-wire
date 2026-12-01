@@ -31,6 +31,14 @@ module Views = struct
     | Bytes of { name : string; slice : bool }
     | Uint of { name : string }
     | Elements of { name : string }
+    | Cases of { name : string; module_name : string; arms : case list }
+
+  and case = {
+    ctor : string;
+    tag : int option;
+    present : string;
+    body : member option;
+  }
 
   (* The function from the value of a number, as its accessor answers it, to
      the [int64] a fold holds it as. *)
@@ -54,43 +62,60 @@ module Views = struct
     let global prefix name =
       if prefix = "" then name else prefix ^ "_" ^ name
     in
+    let scalar prefix name (field : field) =
+      let o = Option.get field.output in
+      match field with
+      | { bit = true; _ } ->
+          Int { name; output = global prefix o.name; carrier = Some "Bool" }
+      | { store = Num { kind; bytes; _ }; _ } ->
+          Num
+            { name; output = global prefix o.name; bits = bits_of kind ~bytes }
+      | _ ->
+          Int
+            {
+              name;
+              output = global prefix o.name;
+              carrier = Option.map fst (View_module.carrier field);
+            }
+    in
     let rec view prefix (r : View_module.record) =
       {
         module_name = r.module_name;
         members =
           List.map
             (function
-              | View_module.Scalar { name; field = { bit = true; _ } as field }
-                ->
-                  let o = Option.get field.output in
-                  Int
-                    {
-                      name;
-                      output = global prefix o.name;
-                      carrier = Some "Bool";
-                    }
-              | View_module.Scalar
-                  {
-                    name;
-                    field = { store = Num { kind; bytes; _ }; _ } as field;
-                  } ->
-                  let o = Option.get field.output in
-                  Num
-                    {
-                      name;
-                      output = global prefix o.name;
-                      bits = bits_of kind ~bytes;
-                    }
-              | View_module.Scalar { name; field } ->
-                  let o = Option.get field.output in
-                  Int
-                    {
-                      name;
-                      output = global prefix o.name;
-                      carrier = Option.map fst (View_module.carrier field);
-                    }
+              | View_module.Scalar { name; field } -> scalar prefix name field
               | View_module.Bytes { name; uint = Some _; _ } -> Uint { name }
               | View_module.Elements { name; _ } -> Elements { name }
+              | View_module.Choice { name; module_name; arms; _ } ->
+                  let case ((a : arm), body) =
+                    {
+                      ctor = a.ctor;
+                      tag = a.tag;
+                      present = global prefix a.presence.name;
+                      body =
+                        (match body with
+                        | View_module.Nothing -> None
+                        | Value f -> Some (scalar prefix "" f)
+                        | Held sub ->
+                            Some
+                              (Record
+                                 {
+                                   name = "";
+                                   presence = None;
+                                   view =
+                                     view
+                                       (global prefix
+                                          (String.concat "_"
+                                             (Option.get sub.path)))
+                                       (List.find
+                                          (fun (r : View_module.record) ->
+                                            r.id = sub.codec_id)
+                                          t.records);
+                                 }));
+                    }
+                  in
+                  Cases { name; module_name; arms = List.map case arms }
               | View_module.Bytes { name; slice; _ } -> Bytes { name; slice }
               | Present { name; presence } ->
                   Bool { name; output = global prefix presence.name }
@@ -337,7 +362,20 @@ module Plan = struct
     elem : sub option;
   }
 
+  type nonrec arm = arm = { ctor : string; tag : int option; presence : output }
+
+  type nonrec switch = switch = {
+    path : string list option;
+    on : int T.expr;
+    tag : field;
+    own : bool;
+    arms : arm list;
+  }
+
   type t = plan
+
+  let switches (t : t) = t.switches
+  let switch_of = switch_of
 
   module Facts = struct
     type t = facts
@@ -491,8 +529,15 @@ module Plan = struct
         uint : T.endian option;
       }
     | Elements of { name : string; label : string; node : node; slice : bool }
+    | Choice of {
+        name : string;
+        module_name : string;
+        switch : switch;
+        arms : (arm * body) list;
+      }
 
   and bytes_at = View_module.bytes_at = Fixed of field | Sized of node
+  and body = View_module.body = Value of field | Held of sub | Nothing
 
   type record = View_module.record = {
     id : int;

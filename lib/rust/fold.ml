@@ -43,6 +43,24 @@ let unescaped n =
   done;
   String.sub n 0 !k
 
+(* The output of the scalar body of the case of the casetype or union [m] a
+   step of [path] names, by its constructor lower-cased. *)
+let case_output ~codec ~path m leaf =
+  let arms = match m with Some (P.Choice { arms; _ }) -> arms | _ -> [] in
+  match
+    List.find_map
+      (function
+        | (a : P.arm), P.Value { output = Some o; _ }
+          when String.lowercase_ascii a.ctor = leaf ->
+            Some o.name
+        | _ -> None)
+      arms
+  with
+  | Some o -> o
+  | None ->
+      Fmt.kstr (refuse ~codec)
+        "the fold path %S names no case %S with a scalar body" path leaf
+
 let arg ~codec plan (all : P.records) path =
   let refuse fmt = Fmt.kstr (refuse ~codec) fmt in
   let global prefix n = if prefix = "" then n else prefix ^ "_" ^ n in
@@ -54,8 +72,13 @@ let arg ~codec plan (all : P.records) path =
           (fun m -> unescaped (member_name m) = unescaped step)
           r.members
   in
+  let cased = ref false in
   let rec go prefix (r : P.record) layers = function
     | [] -> refuse "the fold path %S names no field" path
+    | [ step; leaf ]
+      when match member r step with Some (P.Choice _) -> true | _ -> false ->
+        cased := true;
+        (global prefix (case_output ~codec ~path (member r step) leaf), layers)
     | [ leaf ] -> (
         match member r leaf with
         | Some (P.Scalar { field = { output = Some o; _ }; _ }) ->
@@ -100,7 +123,7 @@ let arg ~codec plan (all : P.records) path =
       | Some _, Some _ -> Some (field_zero f)
       | _ -> None);
     own;
-    layered = List.length steps > 1;
+    layered = (List.length steps > if !cased then 2 else 1);
     layer = List.find_opt is_layer (List.rev around);
   }
 

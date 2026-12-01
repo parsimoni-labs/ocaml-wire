@@ -42,6 +42,26 @@ let accessor (r : P.record) (m : P.member) =
   | Present { presence; _ } ->
       let l = Filename.chop_suffix presence.name "_present" in
       ident (name_of r l ^ "_present")
+  | Choice { switch; _ } -> ident (name_of r (List.hd (Option.get switch.path)))
+
+(* The Rust variant of each case of a casetype or a union, as {!Wire_rust}
+   names it: the constructor in CamelCase. *)
+let variants (arms : (P.arm * P.body) list) =
+  let camel c =
+    let v =
+      String.concat ""
+        (List.map String.capitalize_ascii (String.split_on_char '_' c))
+    in
+    if v = "Self" then "Self_" else v
+  in
+  let rec go taken = function
+    | [] -> []
+    | ((a : P.arm), _) :: rest ->
+        let rec unique v = if List.mem v taken then unique (v ^ "_") else v in
+        let v = unique (camel a.ctor) in
+        (a.presence.id, v) :: go (v :: taken) rest
+  in
+  go [] arms
 
 type case = {
   group : string;  (** Its list in the index. *)
@@ -158,8 +178,19 @@ let view_glue (all : P.records) full =
               presence
             @ outputs
                 (global prefix (String.concat "_" (Option.get sub.path)))
-                (record_of sub.codec_id))
+                (record_of sub.codec_id)
+        | P.Choice { arms; _ } -> List.concat_map (case_outputs prefix) arms)
       r.members
+  and case_outputs prefix ((a : P.arm), body) =
+    global prefix a.presence.name
+    ::
+    (match body with
+    | P.Nothing -> []
+    | P.Value f -> [ global prefix (Option.get f.output).name ]
+    | P.Held sub ->
+        outputs
+          (global prefix (String.concat "_" (Option.get sub.path)))
+          (record_of sub.codec_id))
   in
   let rec view ~var ~path prefix (r : P.record) =
     List.iter
@@ -223,6 +254,57 @@ let view_glue (all : P.records) full =
                 pr "res[%d] = %s;" (idx o)
                   (if Option.is_none presence then "ABSENT" else "0"))
               (outputs prefix' sr);
+            pr "}"
+        | P.Choice { module_name; arms; _ } as m ->
+            (* The case its tag selects hands out its presence and its body,
+               each other case 0 for both. *)
+            let md = path ^ "::" ^ ident (String.lowercase_ascii module_name) in
+            let vs = variants arms in
+            pr "match %s.%s() {" var (accessor r m);
+            List.iter
+              (fun (((a : P.arm), body) as arm) ->
+                let x = fresh () in
+                let tag = if Option.is_none a.tag then "_, " else "" in
+                let args =
+                  match body with
+                  | P.Nothing -> if Option.is_none a.tag then "(_)" else ""
+                  | _ -> Fmt.str "(%s%s)" tag x
+                in
+                pr "Some(%s::View::%s%s) => {" md
+                  (List.assoc a.presence.id vs)
+                  args;
+                List.iter
+                  (fun arm' ->
+                    if arm' != arm then
+                      List.iter
+                        (fun o -> pr "res[%d] = 0;" (idx o))
+                        (case_outputs prefix arm'))
+                  arms;
+                pr "res[%d] = 1;" (idx (global prefix a.presence.name));
+                (match body with
+                | P.Nothing -> ()
+                | P.Value f ->
+                    pr "res[%d] = Out::out(%s);"
+                      (idx (global prefix (Option.get f.output).name))
+                      x
+                | P.Held sub ->
+                    let sr = record_of sub.codec_id in
+                    view ~var:x
+                      ~path:
+                        (path ^ "::"
+                        ^ String.lowercase_ascii (Option.get sr.module_name))
+                      (global prefix (String.concat "_" (Option.get sub.path)))
+                      sr);
+                pr "}")
+              arms;
+            pr "None => {";
+            List.iter
+              (fun arm ->
+                List.iter
+                  (fun o -> pr "res[%d] = 0;" (idx o))
+                  (case_outputs prefix arm))
+              arms;
+            pr "}";
             pr "}")
       r.members
   in

@@ -137,6 +137,7 @@ interpreted ones and these differ:
 | `View.get v apid` | `M.apid v` | `v.apid()` | a field is a function named after it, one load at a constant offset |
 | `View.set v apid x : (unit, Error.t) result` | `M.set_apid v x : unit` | `set_apid(buf, at, x)` | see below; a Rust view borrows its buffer, so a write takes the buffer and the view's offset |
 | `View.sub v l : 's View.t option` | `M.ipv4 v : M.Ipv4.t option` | `v.ipv4() -> Check` | as `check` |
+| `View.get v body`, `body` a `casetype` or a `Field.union` | `M.body v : M.Body.t option` | `v.body() -> Option<body::View>` | the case its tag selects, a constructor per case carrying its body's view (`Default` its tag too); `None` where bytes written since the check select none |
 | `View.fold c Codec.[ apid ] buf ~init ~f`, `f acc apid` | `M.fold buf ~init ~f`, `f acc ~apid` | `fold(buf, records, init, invalid, f)`, positional | the list is a value and cannot carry labels; the generated fold labels them at no cost |
 | `Codec.decode c buf ~off`, `Codec.encode c r buf ~off` | `M.decode buf ~off`, `M.encode r buf ~off` | `decode(buf, off)`, `encode(r, buf, off)` | the same |
 | `Codec.min_size c` | `M.min_size` | `MIN_SIZE` | the same |

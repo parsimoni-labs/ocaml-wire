@@ -25,10 +25,21 @@ type member =
   | Elements of { name : string; label : string; node : node; slice : bool }
       (** A named array or repeat, its label, its {!Planner.Elems} node and
           whether its elements are slices rather than strings. *)
+  | Choice of {
+      name : string;
+      module_name : string;
+      switch : switch;
+      arms : (arm * body) list;
+    }
+      (** A named casetype or union, the module of the variants of its cases,
+          its {!Planner.switch}, and each case with its body. *)
 
 (** Where the bytes of a field are: at a constant offset in a prefix, or in a
     {!Planner.Span} or a {!Planner.Tail} of the plan. *)
 and bytes_at = Fixed of field | Sized of node
+
+(** The body of a case: a scalar, a record, or nothing. *)
+and body = Value of field | Held of sub | Nothing
 
 type record = {
   id : int;  (** The id of its codec; [-1] for the root. *)

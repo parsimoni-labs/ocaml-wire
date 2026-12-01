@@ -140,7 +140,27 @@ let matches ~fields c m =
     | View_module.Scalar { field; _ } -> field.name = c
     | Sub { sub = { path = Some p; _ }; _ } ->
         List.nth_opt (List.rev p) 0 = Some (Planner.label c)
-    | Present _ | Sub _ | Bytes _ | Elements _ -> false
+    | Choice { switch = { path = Some p; _ }; _ } ->
+        List.nth_opt (List.rev p) 0 = Some (Planner.label c)
+    | Present _ | Sub _ | Bytes _ | Elements _ | Choice _ -> false
+
+(* The output of the scalar body of the case of the casetype or union [m] a
+   step names, by its constructor lower-cased. *)
+let case_output ~codec ~path m leaf =
+  let arms = match m with View_module.Choice { arms; _ } -> arms | _ -> [] in
+  match
+    List.find_map
+      (function
+        | (a : arm), View_module.Value { output = Some o; _ }
+          when String.lowercase_ascii a.ctor = leaf ->
+            Some o
+        | _ -> None)
+      arms
+  with
+  | Some o -> o
+  | None ->
+      Fmt.kstr (refuse ~codec)
+        "the fold path %S names no case %S with a scalar body" path leaf
 
 (* The output a fold path names, the presence outputs of the optional layers
    it goes through, innermost first, and the accessors' names of its steps. *)
@@ -152,13 +172,23 @@ let resolve_path ~codec ~fields (views : View_module.t) path steps =
   in
   let rec go prefix r layers names = function
     | [] -> refuse "the fold path %S names no field" path
+    | [ c; leaf ]
+      when match member r c with
+           | Some (View_module.Choice _) -> true
+           | _ -> false ->
+        let m = Option.get (member r c) in
+        ( global prefix (case_output ~codec ~path m leaf).name,
+          layers,
+          List.rev (leaf :: View_module.member_name m :: names),
+          true )
     | [ leaf ] -> (
         match member r leaf with
         | Some (View_module.Scalar { field = { output = Some o; _ }; _ } as m)
           ->
             ( global prefix o.name,
               layers,
-              List.rev (View_module.member_name m :: names) )
+              List.rev (View_module.member_name m :: names),
+              false )
         | Some _ -> refuse "the fold path %S names a field no fold reads" path
         | None -> refuse "the fold path %S names no field %S" path leaf)
     | c :: rest -> (
@@ -192,7 +222,9 @@ let path_steps = function
 let fold_arg ~codec (plan : plan) (views : View_module.t) path =
   let refuse fmt = Fmt.kstr (refuse ~codec) fmt in
   let path, steps, fields = path_steps path in
-  let name, layers, steps = resolve_path ~codec ~fields views path steps in
+  let name, layers, steps, cased =
+    resolve_path ~codec ~fields views path steps
+  in
   let o, f, around =
     match List.assoc_opt name (placed [] plan.nodes) with
     | Some x -> x
@@ -211,7 +243,7 @@ let fold_arg ~codec (plan : plan) (views : View_module.t) path =
     | Some _, Some _ -> Some (View_module.typed_zero f)
     | _ -> None
   in
-  let layered = List.length steps > 1 in
+  let layered = List.length steps > if cased then 2 else 1 in
   let arg =
     {
       Scan_module.label = String.concat "_" steps;

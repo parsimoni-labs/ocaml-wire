@@ -141,12 +141,28 @@ and elems = {
   elem : sub option;
 }
 
+(* A casetype or a union: one gate per case, mutually exclusive, the first
+   gate of the case [tag] selects (the default where [tag] is [None]) at the
+   position of the body. [on] is the tag's value, over the plan's variables;
+   [own] the tag field a casetype reads just before its body, a union reading
+   [on] from earlier fields. *)
+type arm = { ctor : string; tag : int option; presence : output }
+
+type switch = {
+  path : string list option;
+  on : int T.expr;
+  tag : field;
+  own : bool;
+  arms : arm list;
+}
+
 type plan = {
   record : string;
   nodes : node list;
   outputs : output list;
   ranges : (int * int) Smap.t;
   wide : bool;
+  switches : switch list;
 }
 
 (* {2 Ranges}
@@ -393,6 +409,37 @@ let rec classify : type a.
   | T.Where { cond; inner } ->
       let s, t = classify inner in
       (s, fun self -> (cond, Constraint) :: t self)
+  | T.Enum
+      {
+        cases;
+        base = T.Map { inner; index_bound; kind = T.Functions; _ };
+        closed;
+        _;
+      } ->
+      (* An enum of the values of a map ~maps does not name, a lookup's: read
+         as its value on the wire, which the map bounds and the enum's cases
+         name, as the codec checks them. *)
+      let s, t = classify inner in
+      let bound self =
+        match index_bound with
+        | Some n -> [ (T.(Lt (Ref (I, self), Int n)), Tag) ]
+        | None -> []
+      in
+      let member self =
+        if not closed then []
+        else
+          let eqs =
+            List.map (fun (_, v) -> T.(Eq (Ref (I, self), Int v))) cases
+          in
+          match eqs with
+          | [] -> [ ((T.Bool false : bool T.expr), Enum []) ]
+          | e :: rest ->
+              [
+                ( List.fold_left (fun a e -> T.Or (a, e)) e rest,
+                  Enum (List.map snd cases) );
+              ]
+      in
+      (s, fun self -> t self @ bound self @ member self)
   | T.Enum { cases; base; closed = true; _ } ->
       let s, t = classify base in
       let member self =
@@ -438,6 +485,7 @@ type st = {
   mutable subs : sub list option;
   mutable spans : (string list * node) list;
   mutable this : int;
+  mutable switches : switch list;
 }
 
 let fresh st prefix name =
@@ -581,6 +629,8 @@ let mapped : type b.
     st -> off:int -> word:word option -> self:string -> b T.typ -> _ =
  fun st ~off ~word ~self typ ->
   match typ with
+  | T.Enum { base = T.Map _ as m; _ } when Option.is_some (st.maps.find m) ->
+      fail_unsupported "an enum of the values of a map ~maps names"
   | T.Map { inner; index_bound; kind; _ } as m ->
       let path = st.maps.find m in
       let placed = layout ~off ~word ~self inner in
@@ -704,6 +754,48 @@ let rec holds_each nodes =
       | Prefix _ | Span _ | Test _ | Tail _ | Elems _ -> false)
     nodes
 
+(* The disjunction of [conds], [false] when there is none. *)
+let any_of (conds : bool T.expr list) : bool T.expr =
+  match conds with
+  | [] -> T.Bool false
+  | c :: rest -> List.fold_left (fun a c -> T.Or (a, c)) c rest
+
+(* The names of the cases of the enum a tag of type [t] is, by value. *)
+let rec enum_names : type k. k T.typ -> (int * string) list = function
+  | T.Enum { cases; _ } -> List.map (fun (n, v) -> (v, n)) cases
+  | T.Where { inner; _ } -> enum_names inner
+  | T.Map { inner; _ } -> enum_names inner
+  | _ -> []
+
+(* The tag [k] of a case as the plain value of its tag field of type [tag]. *)
+let case_tag : type k. k T.typ -> k -> int =
+ fun tag k ->
+  match plain_of tag k with
+  | Some v when Int64.(equal (of_int (to_int v)) v) -> Int64.to_int v
+  | _ -> fail_unsupported "a case tag no int holds"
+
+(* The constructor of the case of tag [k], [None] for the default: the
+   enum's name for it in [names], or [Case_<k>]. *)
+let case_ctor names = function
+  | None -> "Default"
+  | Some k -> (
+      match List.assoc_opt k names with
+      | Some n -> String.capitalize_ascii (Names.ocaml_label n)
+      | None -> if k < 0 then Fmt.str "Case_m%d" (-k) else Fmt.str "Case_%d" k)
+
+(* [c] made distinct from the constructors [taken], as {!Names.escape}
+   escapes a keyword. *)
+let rec unique taken c = if List.mem c taken then unique taken (c ^ "_") else c
+
+(* The condition of the case of tag [k] of the tag [on], after the cases of
+   the tags [claimed]: the default's is that none of them holds. *)
+let case_cond on claimed : int option -> bool T.expr = function
+  | Some k -> T.(Eq (on, Int k))
+  | None -> (
+      match claimed with
+      | [] -> T.Bool true
+      | _ -> T.Not (any_of (List.map (fun k -> T.(Eq (on, Int k))) claimed)))
+
 let rec record st path (s : T.struct_) =
   if s.params <> [] then fail_unsupported "the codec has parameters";
   let outer = st.this in
@@ -826,7 +918,140 @@ and composite : type a.
   | T.Repeat { size; elem; _ } ->
       let size = bind st env size in
       [ items st path (fun _ -> size) elem ]
+  | T.Casetype { tag; cases; _ } -> casetype st path ~name env tag cases
+  | T.Union { tag; on; cases; _ } ->
+      union st path ~name env tag (bind st env on) cases
   | t -> fail_unsupported "its type, %a" T.pp_typ t
+
+(* A casetype: its tag, a field of its own read first, then the body of the
+   case it selects. With no default, a tag no case has fails the check of
+   the tag field, an [Invalid_tag] at its offset, after the tag's own checks,
+   as the codec reads the tag and then dispatches. *)
+and casetype : type a k.
+    st ->
+    string list option ->
+    name:string option ->
+    (string * string) list ->
+    k T.typ ->
+    (a, k) T.case_branch list ->
+    node list =
+ fun st path ~name env tag cases ->
+  if not (is_leaf tag) then
+    fail_unsupported "a casetype tag of type %a" T.pp_typ tag;
+  let f, _, next, _ =
+    place st ~path:None ~env ~word:None ~off:0 ~name:None ~own:[] tag
+  in
+  (* Its errors name the casetype's field, which hands out no tag. *)
+  let f = { f with name = Option.value name ~default:"" } in
+  let on = T.Ref (T.I, f.id) in
+  let arms, gates = case_arms st path ~name env tag on cases in
+  let f =
+    if List.exists (fun (a : arm) -> Option.is_none a.tag) arms then f
+    else
+      let known =
+        List.filter_map
+          (fun (a : arm) -> Option.map (fun k -> T.(Eq (on, Int k))) a.tag)
+          arms
+      in
+      { f with checks = f.checks @ [ { cond = any_of known; kind = Tag } ] }
+  in
+  st.switches <- { path; on; tag = f; own = true; arms } :: st.switches;
+  Prefix ([ f ], next) :: gates
+
+(* A union: the body of the case the value of [on], over earlier fields,
+   selects. Its default takes every tag no case claims wherever it is listed,
+   as the codec's does. A union with no default is refused: its
+   [Invalid_tag] is the codec's at the field it reads, which no check placed
+   at the union names. *)
+and union : type a k.
+    st ->
+    string list option ->
+    name:string option ->
+    (string * string) list ->
+    k T.typ ->
+    int T.expr ->
+    (a, k) T.case_branch list ->
+    node list =
+ fun st path ~name env tag on cases ->
+  let explicit, default =
+    List.partition
+      (fun (T.Case_branch { cb_tag; _ }) -> Option.is_some cb_tag)
+      cases
+  in
+  let cases = explicit @ match default with d :: _ -> [ d ] | [] -> [] in
+  let arms, gates = case_arms st path ~name env tag on cases in
+  if default = [] then fail_unsupported "a union with no default case";
+  if not (is_leaf tag) then
+    fail_unsupported "a union tag of type %a" T.pp_typ tag;
+  let f, _, _, _ =
+    place st ~path:None ~env:[] ~word:None ~off:0 ~name:None ~own:[] tag
+  in
+  st.switches <- { path; on; tag = f; own = false; arms } :: st.switches;
+  gates
+
+(* The arms of [cases] and their gates, in the order the codec tries them: a
+   case whose tag an earlier one claims, or after the default, is never
+   selected and has none. *)
+and case_arms : type a k.
+    st ->
+    string list option ->
+    name:string option ->
+    (string * string) list ->
+    k T.typ ->
+    int T.expr ->
+    (a, k) T.case_branch list ->
+    arm list * node list =
+ fun st path ~name env tag on cases ->
+  let names = enum_names tag in
+  let rec go claimed taken acc = function
+    | [] -> List.rev acc
+    | T.Case_branch { cb_tag; cb_inner; _ } :: rest -> (
+        let k = Option.map (case_tag tag) cb_tag in
+        match k with
+        | Some k when List.mem k claimed -> go claimed taken acc rest
+        | _ ->
+            let ctor = unique taken (case_ctor names k) in
+            let arm, gate =
+              case_gate st path ~name env ~ctor ~k (case_cond on claimed k)
+                cb_inner
+            in
+            let acc = (arm, gate) :: acc in
+            if Option.is_none k then List.rev acc
+            else go (Option.get k :: claimed) (ctor :: taken) acc rest)
+  in
+  List.split (go [] [] [] cases)
+
+(* The arm of the case [ctor] of tag [k] and its gate, of condition [cond],
+   whose body is [inner] under the path of the field and the constructor,
+   lower-cased. *)
+and case_gate : type w.
+    st ->
+    string list option ->
+    name:string option ->
+    (string * string) list ->
+    ctor:string ->
+    k:int option ->
+    bool T.expr ->
+    w T.typ ->
+    arm * node =
+ fun st path ~name env ~ctor ~k cond inner ->
+  let lbl = String.lowercase_ascii ctor in
+  let p =
+    output st
+      (Option.map (fun p -> p @ [ lbl; "present" ]) path)
+      ~id:(fresh st "c" (Option.fold ~none:"anon" ~some:label name ^ "_" ^ lbl))
+      ~is_bool:true None
+  in
+  let before = st.outs in
+  let body =
+    element st (Option.map (fun p -> p @ [ lbl ]) path) ~name env inner
+  in
+  let rec added acc = function
+    | l when l == before -> acc
+    | o :: l -> added (o :: acc) l
+    | [] -> acc
+  in
+  ({ ctor; tag = k; presence = p }, Gate (cond, p, added [] st.outs, body))
 
 and optional_or : type a.
     st ->
@@ -1007,6 +1232,7 @@ let plan_with ?(maps = no_maps) ~subs (s : T.struct_) =
       subs;
       spans = [];
       this = 0;
+      switches = [];
     }
   in
   let nodes = fuse (record st (Some []) s) in
@@ -1017,9 +1243,15 @@ let plan_with ?(maps = no_maps) ~subs (s : T.struct_) =
       outputs;
       ranges = st.ranges;
       wide = plan_wide st.ranges nodes;
+      switches = List.rev st.switches;
     },
     List.rev (Option.value ~default:[] st.subs),
     List.rev st.spans )
+
+let switch_of (plan : plan) (p : output) =
+  List.find_opt
+    (fun c -> List.exists (fun (a : arm) -> a.presence.id = p.id) c.arms)
+    plan.switches
 
 let plan_of ?maps s =
   let plan, _, _ = plan_with ?maps ~subs:None s in

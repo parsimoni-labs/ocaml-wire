@@ -46,6 +46,7 @@ let rec show_code : type a. a T.typ -> string option = function
   | T.Map { kind = T.Bit; _ } -> Some "string_of_bool"
   | T.Map { inner; _ } -> show_code inner
   | T.Optional_or { inner; _ } -> show_code inner
+  | T.Unit -> Some "(fun () -> \"()\")"
   | _ -> None
 
 let rec show : type a. a T.typ -> (a -> string) option = function
@@ -77,7 +78,38 @@ let rec show : type a. a T.typ -> (a -> string) option = function
          its encoder gives back from the value it decodes to. *)
       Option.map (fun show v -> show (encode v)) (show inner)
   | T.Optional_or { inner; _ } -> show inner
+  | T.Unit -> Some (fun () -> "()")
+  | T.Casetype { tag; cases; _ } -> show_case tag cases
+  | T.Union { tag; cases; _ } -> show_case tag cases
   | _ -> None
+
+(* A value of a casetype or a union as its tag and its body, ["tag:body"],
+   which the generated variant's case shows the same. *)
+and show_case : type a k.
+    k T.typ -> (a, k) T.case_branch list -> (a -> string) option =
+ fun tag cases ->
+  match show tag with
+  | None -> None
+  | Some show_tag ->
+      let shown =
+        List.map
+          (fun (T.Case_branch { cb_inner; cb_project; _ }) ->
+            Option.map
+              (fun show_body v ->
+                Option.map
+                  (fun (t, w) -> show_tag t ^ ":" ^ show_body w)
+                  (cb_project v))
+              (show cb_inner))
+          cases
+      in
+      if List.exists Option.is_none shown then None
+      else
+        let shown = List.map Option.get shown in
+        Some
+          (fun v ->
+            match List.find_map (fun f -> f v) shown with
+            | Some s -> s
+            | None -> "no case")
 
 (* {1 What the generator handles}
 
@@ -258,6 +290,13 @@ let registry_shapes =
     "subcodec_var(repeat)";
     "byte_array_where(4)";
     "nested(4,byte_array_where4)";
+    "union_after_span";
+    "casetype_u8";
+    "casetype_u16be_default";
+    "casetype_enum_tag";
+    "casetype_lookup_tag";
+    "casetype_u64_tag";
+    "casetype_keyword_tag";
   ]
 
 let registry =
@@ -627,7 +666,18 @@ let check_decoded ~name codec frame got =
             Alcobar.failf "%s: on %S the module writes back %S" name
               (Bytes.to_string frame) s)
   | want, got ->
-      if not (same_result String.equal want got) then
+      (* A value the codec's own maps cannot tell apart, as a default case
+         whose value drops its tag, is written back as the codec writes it:
+         the module's bytes must then read as that value. *)
+      let same_value =
+        match (want, got) with
+        | Ok w, Ok g -> (
+            match codec_value codec (Bytes.of_string g) with
+            | Ok w' -> String.equal w w'
+            | Error _ | (exception Invalid_argument _) -> false)
+        | _ -> false
+      in
+      if not (same_result String.equal want got || same_value) then
         Alcobar.failf "%s: on %S the codec decodes %a, the module %a" name
           (Bytes.to_string frame)
           (pp_result Fmt.Dump.string)
@@ -1116,6 +1166,33 @@ and elem_ok : type a. a T.typ -> bool =
   | Some n -> n > 0 && elements_free t && scan_typ_ok [] t
   | None -> false
 
+(* A field's type: a casetype or a union whose tag is an integer and whose
+   cases hold an integer, a record or nothing, a union with a default, or any
+   type the scanner reads elsewhere. *)
+and field_typ_ok : type a. string list -> a T.typ -> bool =
+ fun scope t ->
+  let body : type b. b T.typ -> bool = function
+    | T.Unit -> true
+    | T.Codec { codec_struct; _ } -> struct_ok codec_struct
+    | b -> (is_int b || Option.is_some (num_int b)) && scan_typ_ok [] b
+  in
+  let bodies cases =
+    List.for_all (fun (T.Case_branch { cb_inner; _ }) -> body cb_inner) cases
+  in
+  let tag_ok : type k. k T.typ -> bool =
+   fun tag -> (is_int tag || Option.is_some (num_int tag)) && scan_typ_ok [] tag
+  in
+  match t with
+  | T.Casetype { tag; cases; _ } -> tag_ok tag && bodies cases
+  | T.Union { tag; on; cases; _ } ->
+      tag_ok tag && expr_ok on
+      && List.for_all (fun r -> List.mem r scope) (T.collect_refs on)
+      && List.exists
+           (fun (T.Case_branch { cb_tag; _ }) -> Option.is_none cb_tag)
+           cases
+      && bodies cases
+  | t -> scan_typ_ok scope t
+
 and struct_ok (s : T.struct_) =
   let rec fields scope = function
     | [] ->
@@ -1135,7 +1212,7 @@ and struct_ok (s : T.struct_) =
                && List.for_all (fun r -> List.mem r own) (T.collect_refs c))
              f.constraint_
         && (leaf || Option.is_none f.constraint_)
-        && scan_typ_ok own f.field_typ
+        && field_typ_ok own f.field_typ
         && fields own rest
   in
   s.params = [] && fields [] s.fields

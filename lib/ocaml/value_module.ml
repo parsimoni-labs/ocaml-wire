@@ -88,6 +88,22 @@ let named (s : T.struct_) =
       Option.map (fun n -> (Names.ocaml_label n, fld)) f.field_name)
     s.fields
 
+let member (r : V.record) p = List.find_opt p r.members
+
+(* The casetype or union of label [l]. *)
+let choice r l =
+  member r (function
+    | V.Choice { switch = { path = Some p; _ }; _ } ->
+        List.nth_opt (List.rev p) 0 = Some l
+    | _ -> false)
+
+(* The type of the field [l] of type [typ]: a casetype's or a union's is the
+   variant of its module's values. *)
+let field_type t r l typ =
+  match choice r l with
+  | Some (V.Choice { module_name; _ }) -> module_name ^ ".record"
+  | _ -> typ_text t typ
+
 let pp_type ppf (t : V.t) (r : V.record) =
   match named r.struct_ with
   | [] -> Fmt.pf ppf "type record = unit@\n@\n"
@@ -95,11 +111,9 @@ let pp_type ppf (t : V.t) (r : V.record) =
       Fmt.pf ppf "type record = {@\n";
       List.iter
         (fun (l, T.Field f) ->
-          Fmt.pf ppf "  %s : %s;@\n" l (typ_text t f.field_typ))
+          Fmt.pf ppf "  %s : %s;@\n" l (field_type t r l f.field_typ))
         fields;
       Fmt.pf ppf "}@\n@\n"
-
-let member (r : V.record) p = List.find_opt p r.members
 
 let scalar r l =
   member r (function V.Scalar { field; _ } -> field.label = l | _ -> false)
@@ -139,6 +153,44 @@ let sub_value ?id t m =
 (* The expression of the value of the field [l] of type [typ] in the record
    at the view [v] of [b], through its accessors. *)
 let rec value : type a. V.t -> V.record -> string -> a T.typ -> string =
+ fun t r l typ ->
+  match (choice r l, typ) with
+  | Some (V.Choice { name; module_name = md; arms; _ }), _ ->
+      let conv =
+        if List.for_all (function _, V.Held _ -> false | _ -> true) arms then
+          "c"
+        else
+          Fmt.str "(match c with %s)"
+            (String.concat " | "
+               (List.map
+                  (fun ((a : arm), body) ->
+                    let tag x =
+                      match a.tag with None -> "(t, " ^ x ^ ")" | Some _ -> x
+                    in
+                    let ctor = md ^ "." ^ a.ctor in
+                    match body with
+                    | V.Held sub ->
+                        Fmt.str "%s %s -> (%s %s : %s.record)" ctor (tag "s")
+                          ctor
+                          (Fmt.kstr tag "(%s.of_view s)"
+                             (sub_module t sub.codec_id))
+                          md
+                    | V.Value _ ->
+                        Fmt.str "%s %s -> (%s %s : %s.record)" ctor (tag "x")
+                          ctor (tag "x") md
+                    | V.Nothing when Option.is_none a.tag ->
+                        Fmt.str "%s t -> (%s t : %s.record)" ctor ctor md
+                    | V.Nothing -> Fmt.str "%s -> (%s : %s.record)" ctor ctor md)
+                  arms))
+      in
+      Fmt.str
+        "(match %s v' with Some c -> %s | None -> invalid_arg (codec_name ^ \
+         %S))"
+        name conv
+        (Fmt.str ": the case of %s moved" name)
+  | _ -> value_of t r l typ
+
+and value_of : type a. V.t -> V.record -> string -> a T.typ -> string =
  fun t r l typ ->
   let missing () = Fmt.invalid_arg "Value_module: no accessor for %s" l in
   let read m = Fmt.str "(%s v')" (name m) in
@@ -229,6 +281,54 @@ let rec pp_text : type a. V.t -> a T.typ -> string =
           let t = store_type s in
           String.sub t 0 (String.length t - 2) ^ ".pp")
 
+(* The printer of the value of a field [f] of a prefix. *)
+let field_pp (f : field) =
+  if f.bit then "Format.pp_print_bool"
+  else
+    match f.store with
+    | Bits _ -> "Format.pp_print_int"
+    | Num { kind = Sint64; _ } ->
+        "(fun ppf v -> Format.pp_print_string ppf (Int64.to_string v))"
+    | Num { kind = Float; _ } -> "Format.pp_print_float"
+    | s ->
+        let t = store_type s in
+        String.sub t 0 (String.length t - 2) ^ ".pp"
+
+(* The printer of the variant of the values of a casetype or a union: each
+   case as its constructor applied to its values. *)
+let choice_pp t = function
+  | V.Choice { module_name = md; switch = sw; arms; _ } ->
+      let arm ((a : arm), body) =
+        let values =
+          (match a.tag with None -> [ ("t", field_pp sw.tag) ] | Some _ -> [])
+          @
+          match body with
+          | V.Nothing -> []
+          | V.Value f -> [ ("x", field_pp f) ]
+          | V.Held sub -> [ ("x", sub_module t sub.codec_id ^ ".pp") ]
+        in
+        let pat =
+          match values with
+          | [] -> ""
+          | vs -> " (" ^ String.concat ", " (List.map fst vs) ^ ")"
+        in
+        let print =
+          match values with
+          | [] -> Fmt.str "Format.pp_print_string ppf %S" a.ctor
+          | vs ->
+              Fmt.str
+                "Format.pp_print_string ppf %S; %s; Format.pp_print_char ppf \
+                 ')'"
+                (a.ctor ^ " (")
+                (String.concat "; Format.pp_print_string ppf \", \"; "
+                   (List.map (fun (x, pp) -> Fmt.str "%s ppf %s" pp x) vs))
+        in
+        Fmt.str "%s.%s%s -> %s" md a.ctor pat print
+      in
+      Fmt.str "(fun ppf (c : %s.record) -> match c with %s)" md
+        (String.concat " | " (List.map arm arms))
+  | _ -> invalid_arg "Value_module.choice_pp: not a casetype"
+
 (* [pp ppf r] prints [r] as an OCaml record, with [Format]'s primitives. *)
 let pp_printer ppf t (r : V.record) =
   match named r.struct_ with
@@ -246,7 +346,12 @@ let pp_printer ppf t (r : V.record) =
          Format.pp_print_char ppf '{';@\n";
       List.iter
         (fun (l, T.Field f) ->
-          Fmt.pf ppf "field %S %s r.%s;@\n" l (pp_text t f.field_typ) l)
+          let pp =
+            match choice r l with
+            | Some m -> choice_pp t m
+            | None -> pp_text t f.field_typ
+          in
+          Fmt.pf ppf "field %S %s r.%s;@\n" l pp l)
         fields;
       Fmt.pf ppf
         "Format.pp_print_string ppf \" }\";@\nFormat.pp_close_box ppf ()@\n@\n"
@@ -309,12 +414,64 @@ let rec plain : type a. store -> string -> a T.typ -> string =
       | Num { kind; bytes; _ } -> Emitter.plain_num ~unboxed:false kind ~bytes e
       | Bytes _ -> "0")
 
-(* Each scalar of the plan, bound to its plain value. *)
+(* The plain value [e] of the field [f]'s carrier. *)
+let field_plain (f : field) e =
+  if f.bit then Emitter.plain_of_bit ~word:(is_word f.store) ~unboxed:false e
+  else plain f.store e T.Unit
+
+(* The plain value of the tag [k] of a case, in the store of [f]. *)
+let tag_plain (f : field) k =
+  if is_word f.store then Fmt.str "(%dL)" k else int_lit k
+
+(* The tag of the casetype [m] whose value is [x], from its constructor. *)
+let tag_of_case = function
+  | V.Choice { module_name = md; switch = sw; arms; _ }, x ->
+      Fmt.str "(match (%s : %s.record) with %s)" x md
+        (String.concat " | "
+           (List.map
+              (fun ((a : arm), body) ->
+                match (a.tag, body) with
+                | Some k, V.Nothing ->
+                    Fmt.str "%s.%s -> %s" md a.ctor (tag_plain sw.tag k)
+                | Some k, _ ->
+                    Fmt.str "%s.%s _ -> %s" md a.ctor (tag_plain sw.tag k)
+                | None, V.Nothing ->
+                    Fmt.str "%s.%s t -> %s" md a.ctor (field_plain sw.tag "t")
+                | None, _ ->
+                    Fmt.str "%s.%s (t, _) -> %s" md a.ctor
+                      (field_plain sw.tag "t"))
+              arms))
+  | _ -> invalid_arg "Value_module.tag_of_case: not a casetype"
+
+(* Each scalar of the plan, bound to its plain value: a casetype's tag to
+   that of its value's case. *)
 let pp_bindings ppf (r : V.record) =
+  let tags =
+    List.filter_map
+      (function
+        | V.Choice { switch = { own = true; tag; path = Some p; _ }; _ } as m ->
+            Some (tag.id, (m, "r." ^ List.nth p (List.length p - 1)))
+        | _ -> None)
+      r.members
+  in
+  let bodies =
+    List.concat_map
+      (function
+        | V.Choice { arms; _ } ->
+            List.filter_map
+              (function _, V.Value (f : field) -> Some f.id | _ -> None)
+              arms
+        | _ -> [])
+      r.members
+  in
   List.iter
     (fun (f : field) ->
       match f.store with
       | Bytes _ -> ()
+      | _ when List.mem f.id bodies -> ()
+      | _ when List.mem_assoc f.id tags ->
+          Fmt.pf ppf "let %s = %s in@\n" f.id
+            (tag_of_case (List.assoc f.id tags))
       | store -> (
           match field_of r.struct_ f.label with
           | Some (_, T.Field fd) when f.name <> "" ->
@@ -593,6 +750,40 @@ let cut e ~p gate =
     (param "buf") p body;
   Fmt.str "(%s ~write r buf %s)" f p
 
+(* The nodes of the gate of presence [presence] in [nodes]. *)
+let rec gate_nodes nodes (presence : output) =
+  match nodes with
+  | [] -> []
+  | Gate (_, q, _, b) :: _ when q.id = presence.id -> b
+  | (Gate (_, _, _, b) | Region (_, _, b)) :: rest -> (
+      match gate_nodes b presence with [] -> gate_nodes rest presence | r -> r)
+  | _ :: rest -> gate_nodes rest presence
+
+(* What the encoder of the union [sw] refuses of a value of its case [a], as
+   the codec's does: a case its tag field does not select, and a default
+   whose tag is not the tag field's or is one a case claims. A casetype
+   writes its tag from the value. *)
+let union_checks (r : V.record) (sw : switch) (a : arm) =
+  let on = text r sw.on in
+  if sw.own then ""
+  else
+    match a.tag with
+    | Some k ->
+        refuse_if (Fmt.str "%s <> %d" on k)
+          "the union's case is not the one its tag field selects"
+        ^ ";\n"
+    | None ->
+        let claimed = List.filter_map (fun (a : arm) -> a.tag) sw.arms in
+        refuse_if
+          (Fmt.str "%s <> %s" on (field_plain sw.tag "t"))
+          "the union's default holds a tag other than its tag field's"
+        ^ ";\n"
+        ^ refuse_if
+            (Fmt.str "List.mem %s [%s]" on
+               (String.concat "; " (List.map string_of_int claimed)))
+            "the union's default holds a tag a case claims"
+        ^ ";\n"
+
 let rec pp_nodes ppf e env ~p nodes =
   List.fold_left
     (fun p node ->
@@ -614,13 +805,16 @@ and pp_node ppf e env ~p node =
       let s = List.find (fun (s : sub) -> s.var = var) e.r.subs in
       let m = sub_module e.t s.codec_id in
       match
-        Option.bind s.path (function [ l ] -> env_value env l | _ -> None)
+        Option.bind s.path (fun p -> env_value env (String.concat "_" p))
       with
       | Some x -> Fmt.str "(%s.encode_at ~write %s buf %s)" m x p
       | None -> invalid_arg "Value_module: a record of no field")
   | Span size -> pp_span ppf e env ~p node size
   | Tail (kind, _) -> pp_tail ppf e env ~p node kind
   | Elems el -> pp_elems ppf e env ~p node el
+  | Gate (_, presence, _, _) when Option.is_some (switch_of e.r.plan presence)
+    ->
+      pp_choice e env ~p presence
   | Gate (cond, presence, _, body) -> pp_gate e env ~p cond presence body
   | Region (size, at_most, body) ->
       let n = e.fresh () in
@@ -634,6 +828,58 @@ and pp_node ppf e env ~p node =
       Fmt.pf ppf "if write then Bytes.fill buf %s (%s + %s - %s) '\\000';@\n" q
         p n q;
       Fmt.str "(%s + %s)" p n
+
+(* A casetype or a union, at the gate of its first case: the body of the
+   case of its value, written where the gate is; at any other gate, nothing.
+   A union's value is refused where its case is not the one its tag field
+   selects, and its default where a case claims its tag, as the codec's
+   encoder refuses them. *)
+and pp_choice e env ~p presence =
+  let sw = Option.get (switch_of e.r.plan presence) in
+  let first = List.hd sw.arms in
+  let m =
+    List.find_opt
+      (function
+        | V.Choice { switch = s; _ } ->
+            (List.hd s.arms).presence.id = first.presence.id
+        | _ -> false)
+      e.r.members
+  in
+  match (m, sw.path) with
+  | _ when first.presence.id <> presence.id -> p
+  | Some (V.Choice { module_name = md; arms; _ }), Some path -> (
+      let l = List.nth path (List.length path - 1) in
+      match env_value env l with
+      | None -> invalid_arg "Value_module: a casetype of no field"
+      | Some x ->
+          Fmt.str "(match (%s : %s.record) with@\n%s)" x md
+            (String.concat "\n" (List.map (pp_case e env ~p ~md ~l sw) arms)))
+  | _ -> invalid_arg "Value_module: a casetype of no field"
+
+(* The case [a] of the casetype or union [sw] of label [l], of the module
+   [md]: the bytes of its body at [p], from the value its constructor holds,
+   once a union's checks of its tag field pass. *)
+and pp_case e env ~p ~md ~l sw ((a : arm), body) =
+  let nodes = gate_nodes e.r.plan.nodes a.presence in
+  let x' = e.fresh () in
+  let lbl = String.lowercase_ascii a.ctor in
+  let t = if sw.own then "_" else "t" in
+  let tag v =
+    match a.tag with None -> "(" ^ t ^ ", " ^ v ^ ")" | Some _ -> v
+  in
+  let pat, bind, env =
+    match body with
+    | V.Nothing -> ((match a.tag with None -> " " ^ t | Some _ -> ""), "", env)
+    | V.Value f ->
+        (" " ^ tag x', Fmt.str "let %s = %s in@\n" f.id (field_plain f x'), env)
+    | V.Held _ -> (" " ^ tag x', "", (l ^ "_" ^ lbl, x') :: env)
+  in
+  let b = Buffer.create 256 in
+  let bppf = Format.formatter_of_buffer b in
+  let q = pp_nodes bppf e env ~p nodes in
+  Format.pp_print_flush bppf ();
+  Fmt.str "| %s.%s%s ->@\n%s%s%s%s" md a.ctor pat (union_checks e.r sw a) bind
+    (Buffer.contents b) q
 
 (* An optional field: its value must be present exactly where its condition
    holds. *)
@@ -804,6 +1050,11 @@ let check_kind (f : field) (c : check) =
   | Enum valid ->
       Fmt.str "%s.Invalid_enum { value = %s; valid = [%s] }" error f.id
         (String.concat "; " (List.map int_lit valid))
+  | Tag when is_word f.store ->
+      Fmt.str
+        "%s.Invalid_tag (match Int64.unsigned_to_int %s with Some v -> v | \
+         None -> 0)"
+        error f.id
   | Tag -> Fmt.str "%s.Invalid_tag %s" error f.id
   | Where ->
       Fmt.str "%s.Constraint_failed { which = %s.Where; value = None }" error
@@ -923,7 +1174,13 @@ let pp_error_field ?short ppf e ~p ~path (f : field) =
        ~field:
          (match short with
          | Some region -> region
-         | None -> if checked f then field else path)
+         | None ->
+             let tag =
+               List.exists
+                 (fun (sw : switch) -> sw.own && sw.tag.id = f.id)
+                 e.er.plan.switches
+             in
+             if checked f || tag then field else path)
        "%s > length - %d" at w);
   match f.store with
   | Bytes _ -> ()
@@ -1087,7 +1344,7 @@ and pp_error ?short ppf e ~p ~path node =
     when List.exists (fun (s : sub) -> s.var = var) e.er.subs ->
       let s = List.find (fun (s : sub) -> s.var = var) e.er.subs in
       let m = sub_module e.et s.codec_id in
-      let name = match s.path with Some [ l ] -> name_in e l | _ -> "" in
+      let name = match s.path with Some (l :: _) -> name_in e l | _ -> "" in
       Fmt.str "(%s.error_at buf length %s %s)" m p (path_text path name)
   | Span size ->
       (* The codec names the record that holds a short span, not the span. *)
@@ -1100,12 +1357,47 @@ and pp_error ?short ppf e ~p ~path node =
       Fmt.str "(%s + %s)" p n
   | Tail (kind, _) -> pp_error_tail ppf e ~p ~path node kind
   | Elems el -> pp_error_elems ppf e ~p ~path node el
+  | Gate (cond, presence, _, body)
+    when Option.is_some (switch_of e.er.plan presence) ->
+      (* The codec measures a case's body before it reads it, and names the
+         casetype from its tag, or the union, where it does not fit. *)
+      let sw = Option.get (switch_of e.er.plan presence) in
+      let b = Buffer.create 256 in
+      let bppf = Format.formatter_of_buffer b in
+      let size =
+        match body with
+        | [] -> Some 0
+        | [ Prefix (_, n) ] -> Some n
+        | [ Span (T.Ref (T.I, var)) ] -> (
+            match List.find_opt (fun (s : sub) -> s.var = var) e.er.subs with
+            | Some { fixed_size; _ } -> fixed_size
+            | None -> None)
+        | _ -> None
+      in
+      let name = match sw.path with Some (l :: _) -> name_in e l | _ -> "" in
+      Option.iter
+        (fun k ->
+          let tw = if sw.own then width_bytes sw.tag.store else 0 in
+          let at = Fmt.str "(%s - %d)" p tw in
+          Fmt.pf bppf "%s;@\n"
+            (eof ~at
+               ~expected:(string_of_int (tw + k))
+               ~got:(Fmt.str "(max 0 (length - %s))" at)
+               ~field:(path_text path name) "%s > length - %d" p k))
+        size;
+      let q = pp_errors bppf e ~p ~path body in
+      Format.pp_print_flush bppf ();
+      cut_error e ~p
+        (Fmt.str "(if %s then (%s%s) else %s)" (text e.er cond)
+           (Buffer.contents b) q p)
   | Gate (cond, _, _, body) ->
       let b = Buffer.create 256 in
       let bppf = Format.formatter_of_buffer b in
       Option.iter
         (fun ((s : sub), k) ->
-          let name = match s.path with Some [ l ] -> name_in e l | _ -> "" in
+          let name =
+            match s.path with Some (l :: _) -> name_in e l | _ -> ""
+          in
           Fmt.pf bppf "%s;@\n"
             (eof ~at:p ~expected:(string_of_int k)
                ~got:(Fmt.str "(max 0 (length - %s))" p)
@@ -1270,7 +1562,7 @@ let mli_type ppf t (r : V.record) =
       Fmt.pf ppf "type record = {@\n";
       List.iter
         (fun (l, T.Field f) ->
-          Fmt.pf ppf "  %s : %s;@\n" l (typ_text t f.field_typ))
+          Fmt.pf ppf "  %s : %s;@\n" l (field_type t r l f.field_typ))
         fields;
       Fmt.pf ppf "}@\n");
   Fmt.pf ppf

@@ -214,7 +214,12 @@
   constant size, whose check runs each element's checks in one loop and whose
   accessor answers the list of the elements as `View.get` does, a record's
   each its view (a `Vec` in Rust); and `byte_array_where`, whose bytes the
-  check tests one by one (#585, #629, #630, #633, #635, #636, @samoht)
+  check tests one by one; and a `casetype` and a `Field.union` with a default,
+  whose accessor answers an option of a variant of its module, one
+  constructor per case carrying its body's view, named after the tag's enum
+  case where the tag is an enum, `Case_<tag>` otherwise, and `Default`, which
+  carries the tag too (an enum of the same names in CamelCase in Rust) (#585,
+  #629, #630, #633, #635, #636, #637, @samoht)
 
 - `wire_hardcaml` (`Wire_hardcaml`), experimental: a Hardcaml decoder for a
   bounded frame or an AXI4-Stream. It is built only with `BUILD_HARDCAML=1`

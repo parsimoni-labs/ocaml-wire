@@ -25,8 +25,17 @@ type member =
       uint : T.endian option;
     }
   | Elements of { name : string; label : string; node : node; slice : bool }
+  | Choice of {
+      name : string;
+      module_name : string;
+      switch : switch;
+      arms : (arm * body) list;
+    }
 
 and bytes_at = Fixed of field | Sized of node
+
+(* The body of a case: a scalar, a record, or nothing. *)
+and body = Value of field | Held of sub | Nothing
 
 type record = {
   id : int;
@@ -204,8 +213,75 @@ let elements_member s label node =
   let slice = typ_of s label { read = elems_slice } = Some true in
   Elements { name = label; label; node; slice }
 
-let rec members_of s subs spans nodes =
-  let members_of = members_of s subs spans in
+(* The member of the casetype or union [sw], at the gate of its first case,
+   whose bodies are those of the gates of [nodes]. *)
+let choice_member ~top ~bound subs nodes (sw : switch) =
+  match path_name sw.path with
+  | None -> []
+  | Some name ->
+      (* Its accessor reads the tag the walk binds at the top of the record. *)
+      if
+        (not top)
+        || not (List.for_all (fun v -> List.mem v bound) (T.collect_refs sw.on))
+      then
+        fail_unsupported
+          "field %s: a casetype or a union inside an optional field or a sized \
+           region, or whose tag one holds"
+          name;
+      let body_of (a : arm) =
+        let body =
+          List.find_map
+            (function
+              | Gate (_, q, _, b) when q.id = a.presence.id -> Some b
+              | _ -> None)
+            nodes
+        in
+        match (Option.map (marker subs) body, body) with
+        | Some (Some sub), _ -> Held sub
+        | _, Some [] -> Nothing
+        | _, Some [ Prefix ([ f ], _) ] when Option.is_some f.output -> Value f
+        | _ ->
+            fail_unsupported
+              "field %s: a case whose body is not a scalar, a record or nothing"
+              name
+      in
+      [
+        Choice
+          {
+            name;
+            module_name = String.capitalize_ascii name;
+            switch = sw;
+            arms = List.map (fun a -> (a, body_of a)) sw.arms;
+          };
+      ]
+
+(* The casetype or union of [switches] one of whose gates has presence
+   [p]. *)
+let switch_at switches (p : output) =
+  List.find_opt
+    (fun (sw : switch) ->
+      List.exists (fun (a : arm) -> a.presence.id = p.id) sw.arms)
+    switches
+
+(* The member of the casetype or union of [switches] at the gate of its
+   first case, of presence [p]; the gates of its other cases have none. *)
+let switch_member ~top subs switches nodes (p : output) =
+  let sw = Option.get (switch_at switches p) in
+  (* The fields the walk binds at the level of [nodes]. *)
+  let bound =
+    List.concat_map
+      (function
+        | Prefix (fields, _) -> List.map (fun (f : field) -> f.id) fields
+        | _ -> [])
+      nodes
+  in
+  match sw.arms with
+  | first :: _ when first.presence.id = p.id ->
+      choice_member ~top ~bound subs nodes sw
+  | _ -> []
+
+let rec members_of ?(top = true) s subs spans switches nodes =
+  let members_of = members_of ~top:false s subs spans switches in
   List.concat_map
     (function
       | Prefix (fields, _) ->
@@ -236,6 +312,8 @@ let rec members_of s subs spans nodes =
           | None -> [])
       | Span _ | Test _ | Tail _ | Elems _ -> []
       | Region (_, _, body) -> members_of body
+      | Gate (_, p, _, _) when Option.is_some (switch_at switches p) ->
+          switch_member ~top subs switches nodes p
       | Gate (_, p, _, body) -> (
           match marker subs body with
           | Some sub -> (
@@ -253,7 +331,8 @@ let member_name = function
   | Present { name; _ }
   | Sub { name; _ }
   | Bytes { name; _ }
-  | Elements { name; _ } ->
+  | Elements { name; _ }
+  | Choice { name; _ } ->
       name
 
 (* An accessor takes its field's name, suffixed with ['_'] where that is a
@@ -265,15 +344,26 @@ let escape reserved = function
   | Sub s -> Sub { s with name = Names.escape reserved s.name }
   | Bytes b -> Bytes { b with name = Names.escape reserved b.name }
   | Elements e -> Elements { e with name = Names.escape reserved e.name }
+  | Choice c -> Choice { c with name = Names.escape reserved c.name }
 
-let record_of ~reserved ~id ~codec_name ~module_name ~fixed_size s =
+let record_of ~pick ~reserved ~id ~codec_name ~module_name ~fixed_size s =
   let plan, subs, spans = plan_apart s in
   let reserved =
     helper_names
     @ if module_name = None then reserved @ root_names else sub_names
   in
   let members =
-    List.map (escape reserved) (members_of s subs spans plan.nodes)
+    List.map (escape reserved)
+      (members_of s subs spans plan.switches plan.nodes)
+  in
+  (* The module of a casetype or a union takes a name no other module of the
+     generated module takes. *)
+  let members =
+    List.map
+      (function
+        | Choice c -> Choice { c with module_name = pick c.module_name }
+        | m -> m)
+      members
   in
   (* A setter is named after its accessor: [set_x] for [x]. *)
   let names = List.map member_name members in
@@ -297,28 +387,32 @@ let record_of ~reserved ~id ~codec_name ~module_name ~fixed_size s =
 (* The records under the root, each once, those a record holds before it,
    with a module name of its own. *)
 let v ~reserved (s : T.struct_) =
-  let root =
-    record_of ~reserved ~id:(-1) ~codec_name:s.name ~module_name:None
-      ~fixed_size:None s
-  in
   let seen = Hashtbl.create 8 and names = Hashtbl.create 8 in
   List.iter (fun n -> Hashtbl.replace names n ()) reserved_modules;
+  let pick base =
+    let rec go i =
+      let n = if i = 1 then base else Fmt.str "%s_%d" base i in
+      if Hashtbl.mem names n then go (i + 1) else n
+    in
+    let n = go 1 in
+    Hashtbl.replace names n ();
+    n
+  in
+  let root =
+    record_of ~pick ~reserved ~id:(-1) ~codec_name:s.name ~module_name:None
+      ~fixed_size:None s
+  in
   let order = ref [] in
   let rec visit (r : record) =
     List.iter
       (fun (sub : sub) ->
         if not (Hashtbl.mem seen sub.codec_id) then begin
           Hashtbl.replace seen sub.codec_id ();
-          let base = module_of_codec sub.codec_name in
-          let rec pick i =
-            let n = if i = 1 then base else Fmt.str "%s_%d" base i in
-            if Hashtbl.mem names n then pick (i + 1) else n
-          in
-          let name = pick 1 in
-          Hashtbl.replace names name ();
+          let name = pick (module_of_codec sub.codec_name) in
           let r =
-            record_of ~reserved ~id:sub.codec_id ~codec_name:sub.codec_name
-              ~module_name:(Some name) ~fixed_size:sub.fixed_size sub.codec
+            record_of ~pick ~reserved ~id:sub.codec_id
+              ~codec_name:sub.codec_name ~module_name:(Some name)
+              ~fixed_size:sub.fixed_size sub.codec
           in
           visit r;
           order := r :: !order
@@ -350,6 +444,7 @@ let module_name t sub =
 type target =
   | Field of string
   | Gate of string
+  | Case of string
   | Marker of string
   | Bytes_span of node
   | End
@@ -360,7 +455,7 @@ let rec contains target node =
       List.exists (fun (f : field) -> f.id = id) fields
   | Marker v, Span (T.Ref (T.I, x)) -> x = v
   | Bytes_span n, ((Span _ | Tail _ | Elems _) as m) -> n == m
-  | Gate id, Gate (_, p, _, _) when p.id = id -> true
+  | (Gate id | Case id), Gate (_, p, _, _) when p.id = id -> true
   | _, (Gate (_, _, _, body) | Region (_, _, body)) ->
       List.exists (contains target) body
   | _ -> false
@@ -372,6 +467,7 @@ let rec chain target nodes =
   | Some (Gate (c, p, _, body)) -> (
       match target with
       | Gate id when p.id = id -> [ c ]
+      | Case id when p.id = id -> []
       | _ -> c :: chain target body)
   | Some (Region (_, _, body)) -> chain target body
   | _ -> []
@@ -590,7 +686,7 @@ let rec next_need w ~top facts nodes =
 and target_need w facts = function
   | Gate (_, p, _, body) -> (
       match w.target with
-      | Gate id when p.id = id -> None
+      | (Gate id | Case id) when p.id = id -> None
       | _ -> next_need w ~top:false facts body)
   | Region (_, _, body) -> next_need w ~top:false facts body
   | Span (T.Ref (T.I, v)) -> Option.map (fixed_of_sub w.t) (sub_of w v)
@@ -770,6 +866,7 @@ let locate w ~bad ~finish =
         inner facts rest p
   and descend facts node p =
     match node with
+    | Gate (_, q, _, _) when w.target = Case q.id -> finish facts p
     | Gate (c, _, _, body) ->
         let facts =
           match simplify facts c with
@@ -1199,6 +1296,71 @@ let elements_accessor ppf ~target ~t ~stop ~run ~name ~slice node =
         (ptext q) (ptext p) e.stride e.stride (ptext p))
   |> pp_function ~stop ppf ~target ~name ~ret:(Fmt.str " : %s list" ty)
 
+(* The view of a case's body at [p], in the variant of the module [md], read
+   by the walk [w] that found the case: the default with its tag, [tag]. A
+   body that no longer lies in the buffer is [None]. *)
+let case_view w ~target ~t ~md ~tag (a : arm) body p =
+  let ctor = Fmt.str "%s.%s" md a.ctor in
+  let with_tag x =
+    match a.tag with None -> Fmt.str "(%s, %s)" tag x | Some _ -> x
+  in
+  match body with
+  | Nothing -> (
+      match a.tag with
+      | None -> Fmt.str "Some (%s %s)" ctor tag
+      | Some _ -> Fmt.str "Some %s" ctor)
+  | Value f ->
+      let bad = absent_where "None" in
+      let size, lo = room w ~bad p (f.offset + width_bytes f.store) in
+      let m = result_mode target in
+      let v = loaded m f ~size ~lo ~words:[] ~at:(p.at + f.offset) p in
+      Fmt.str "Some (%s %s)" ctor (with_tag v)
+  | Held sub ->
+      let sub_fixed = fixed_of_sub t sub in
+      let held = carries_stop t (record_of_sub t sub) in
+      let view =
+        Fmt.str "{ %s.buf = buf; off = %s%s }" (module_name t sub) (ptext p)
+          (if held then "; stop = " ^ w.limit else "")
+      in
+      let some = Fmt.str "Some (%s %s)" ctor (with_tag view) in
+      if w.limit = "len" && sub_fixed <= known w p then some
+      else
+        Fmt.str "if %s > %s - %d then None else %s" (ptext p) w.limit sub_fixed
+          some
+
+(* The accessor of a casetype or a union: the walk to its first case's gate,
+   where each case's body starts, then the tag tested against each case in
+   the order of their gates, as the check selects one, read again. *)
+let choice_accessor ppf ~target ~t ~run_in ~stop ~name ~md (sw : switch) arms =
+  let held =
+    List.exists
+      (function
+        | _, Held sub -> carries_stop t (record_of_sub t sub) | _ -> false)
+      arms
+  in
+  let first, _ = List.hd arms in
+  run_in ~windowed:held ~absent:"None" ~bad:(absent_where "None")
+    ~target:(Case first.presence.id) ~finish:(fun w facts p ->
+      let tag =
+        let v = text w sw.on in
+        typed sw.tag
+          (if is_word sw.tag.store then word64 ~num:w.m.num ~src:w.m.src v
+           else to_int w v)
+      in
+      let rec go = function
+        | [] -> emit w "None"
+        | [ ((({ tag = None; _ } : arm) as a), body) ] ->
+            emit w "%s" (case_view w ~target ~t ~md ~tag a body p)
+        | ((a : arm), body) :: rest ->
+            let k = Option.get a.tag in
+            emit w "if %s then (\n" (cond_text w facts T.(Eq (sw.on, Int k)));
+            emit w "%s" (case_view w ~target ~t ~md ~tag a body p);
+            emit w ") else\n";
+            go rest
+      in
+      go arms)
+  |> pp_function ~stop ppf ~target ~name ~ret:(Fmt.str " : %s.t option" md)
+
 let accessor ppf ~target ~t ~ends (r : record) member =
   let m = mode target in
   let stop = carries_stop t r in
@@ -1246,6 +1408,8 @@ let accessor ppf ~target ~t ~ends (r : record) member =
       bytes_accessor ppf ~target ~stop ~run ~name ~at ~slice ~uint
   | Elements { name; node; slice; _ } ->
       elements_accessor ppf ~target ~t ~stop ~run ~name ~slice node
+  | Choice { name; module_name = md; switch = sw; arms } ->
+      choice_accessor ppf ~target ~t ~run_in ~stop ~name ~md sw arms
 
 (* [end_at buf len v] is where the record at [v] ends, or [-1]. *)
 let end_at ppf ~target ~t ~ends (r : record) =
@@ -1433,7 +1597,46 @@ let bits_words t =
     (t.root :: t.records)
   |> List.sort_uniq compare
 
+(* The payload of the case [a] in the type of its module's views ([`View])
+   or values ([`Value]): its body's, the default's after its tag. *)
+let case_payload ~t which (sw : switch) ((a : arm), body) =
+  let body =
+    match (body, which) with
+    | Nothing, _ -> []
+    | Value f, _ -> [ carrier_type f ]
+    | Held sub, `View -> [ module_name t sub ^ ".t" ]
+    | Held sub, `Value -> [ module_name t sub ^ ".record" ]
+  in
+  match (a.tag, body) with
+  | None, body -> " of " ^ String.concat " * " (carrier_type sw.tag :: body)
+  | Some _, [] -> ""
+  | Some _, body -> " of " ^ String.concat " * " body
+
+(* The module of a casetype or a union: the variant of its values, [record],
+   and that of its views, [t], one constructor per case. Where no case holds
+   a record, the two are one type. *)
+let pp_choice_types ppf ~t ~sig_ = function
+  | Choice { module_name = md; switch = sw; arms; _ } ->
+      let variant which =
+        String.concat ""
+          (List.map
+             (fun (((a : arm), _) as arm) ->
+               Fmt.str "\n  | %s%s" a.ctor (case_payload ~t which sw arm))
+             arms)
+      in
+      let same =
+        List.for_all (function _, Held _ -> false | _ -> true) arms
+      in
+      Fmt.pf ppf "module %s %s@\ntype record =%s@\n@\ntype t = %s%s@\nend@\n@\n"
+        md
+        (if sig_ then ": sig" else "= struct")
+        (variant `Value)
+        (if same then "record =" else "")
+        (variant `View)
+  | _ -> ()
+
 let pp_members ppf ~target ~t ~ends (r : record) =
+  List.iter (pp_choice_types ppf ~t ~sig_:false) r.members;
   let late, early =
     List.partition (fun m -> List.mem (member_name m) read_names) r.members
   in
@@ -1602,6 +1805,16 @@ let moved =
   " If bytes of its buffer written since the check move it out of the buffer, \
    it is read as absent."
 
+let pp_choice_val ~target ppf name md =
+  pp_val ~target ppf name
+    (of_view ~target (md ^ ".t option"))
+    (Fmt.str
+       "[%s v] is the case of the field [%s] of the record [v] its tag \
+        selects, with the view of its body, [None] where bytes of its buffer \
+        written since the check select no case or move the body out of the \
+        buffer."
+       name name)
+
 let pp_member_val ~target ~t ppf (r : record) = function
   | Scalar { name; field = f } ->
       let gated = chain (Field f.id) r.plan.nodes <> [] in
@@ -1677,6 +1890,7 @@ let pp_member_val ~target ~t ppf (r : record) = function
            (if Option.is_some e.elem then ", each the view of its record"
             else "")
            moved)
+  | Choice { name; module_name = md; _ } -> pp_choice_val ~target ppf name md
 
 let pp_setter_val ~target ppf (name, (f : field)) =
   pp_val ~target ppf (setter_name name)
@@ -1733,12 +1947,14 @@ let mli ?(values = fun _ _ -> ()) ppf ~target t =
       Fmt.pf ppf "(** The views of the records of [%s]. *)@\nmodule %s : sig@\n"
         r.codec_name (Option.get r.module_name);
       pp_view_type ppf ~codec:r.codec_name;
+      List.iter (pp_choice_types ppf ~t ~sig_:true) r.members;
       List.iter (pp_member_val ~target ~t ppf r) r.members;
       List.iter (pp_setter_val ~target ppf) (settable r);
       values ppf r;
       Fmt.pf ppf "end@\n@\n")
     t.records;
   pp_view_type ppf ~codec:t.root.codec_name;
+  List.iter (pp_choice_types ppf ~t ~sig_:true) t.root.members;
   pp_check_val ~target ppf t;
   List.iter (pp_member_val ~target ~t ppf t.root) t.root.members;
   List.iter (pp_setter_val ~target ppf) (settable t.root);
@@ -1761,6 +1977,10 @@ let pp_member ppf = function
   | Sub { name; sub; presence } ->
       Fmt.pf ppf "%s : %s%s" name sub.codec_name
         (if Option.is_some presence then " (optional)" else "")
+  | Choice { name; arms; _ } ->
+      Fmt.pf ppf "%s (cases %a)" name
+        Fmt.(list ~sep:sp string)
+        (List.map (fun ((a : arm), _) -> a.ctor) arms)
 
 let pp_record ppf r =
   Fmt.pf ppf "@[<v 2>%s (%s):@,%a@]"

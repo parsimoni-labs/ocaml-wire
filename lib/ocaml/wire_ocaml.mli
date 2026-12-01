@@ -339,6 +339,19 @@ module Views : sig
     | Elements of { name : string }
         (** An array or a repeat, which no fold hands out: the list of its
             elements. *)
+    | Cases of { name : string; module_name : string; arms : case list }
+        (** A casetype or a union: the module of the variant its accessor
+            answers in an option, and its cases. *)
+
+  and case = {
+    ctor : string;
+    tag : int option;
+    present : string;
+    body : member option;
+  }
+  (** A case: its constructor, its tag, [None] for the default, which carries
+      the tag before its body, the output of its presence, and its body, a
+      member named [""], [None] where it has none. *)
 
   val v : 'r Wire.Codec.t -> t
   (** [v c] is the views the module of [c] has. Raises [Invalid_argument] for a
@@ -481,6 +494,25 @@ module Plan : sig
         (** In a plan that keeps records apart, the record each element is. *)
   }
 
+  type arm = { ctor : string; tag : int option; presence : output }
+  (** A case of a casetype or a union: its constructor, the tag that selects it,
+      [None] for the default, and the presence of its gate. *)
+
+  type switch = {
+    path : string list option;  (** The field's path. *)
+    on : int Wire.Private.Types.expr;  (** The tag's value. *)
+    tag : field;
+        (** A field of the tag's type: the one a casetype reads just before its
+            body, or, for a union, one in no prefix. *)
+    own : bool;
+        (** [true] for a casetype, [false] for a union, which reads its tag from
+            earlier fields. *)
+    arms : arm list;  (** In the order of their gates. *)
+  }
+  (** A casetype or a union: one {!Gate} per case, mutually exclusive, each
+      holding the body of its case, planned under the field's path followed by
+      the constructor, lower-cased. *)
+
   type t
 
   (** What a branch establishes about the plan's variables. *)
@@ -509,6 +541,13 @@ module Plan : sig
   val chooses : node list -> output -> bool
   (** [chooses nodes p] is [true] when [p] is the condition that chooses the
       value of a field of [nodes] between its bytes and its default. *)
+
+  val switches : t -> switch list
+  (** [switches t] is the casetypes and unions of [t]. *)
+
+  val switch_of : t -> output -> switch option
+  (** [switch_of t p] is the casetype or union one of whose gates has the
+      presence [p]. *)
 
   val defaulted : node list -> bool
   (** [defaulted nodes] is [true] when [nodes] are those of an optional field
@@ -798,10 +837,21 @@ module Plan : sig
     | Elements of { name : string; label : string; node : node; slice : bool }
         (** A named array or repeat, its label, its {!Elems} node and whether
             its elements are slices rather than strings. *)
+    | Choice of {
+        name : string;
+        module_name : string;
+        switch : switch;
+        arms : (arm * body) list;
+      }
+        (** A named casetype or union, the module of the variants of its cases,
+            its {!switch}, and each case with its body. *)
 
   (** Where the bytes of a field are: at a constant offset in a prefix, or in a
       span of the plan. *)
   and bytes_at = Fixed of field | Sized of node
+
+  (** The body of a case: a scalar, a record, or nothing. *)
+  and body = Value of field | Held of sub | Nothing
 
   type record = {
     id : int;  (** The id of its codec; [-1] for the root. *)

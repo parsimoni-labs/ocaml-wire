@@ -18,7 +18,8 @@ let member_name = function
   | P.Present { name; _ }
   | P.Sub { name; _ }
   | P.Bytes { name; _ }
-  | P.Elements { name; _ } ->
+  | P.Elements { name; _ }
+  | P.Choice { name; _ } ->
       name
 
 (* The record of the codec [id] among the records [all]. *)

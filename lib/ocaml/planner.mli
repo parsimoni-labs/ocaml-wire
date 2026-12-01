@@ -140,16 +140,39 @@ val defaulted : node list -> bool
     a default: its value is the default where it is absent, and it has no
     presence of its own. *)
 
+type arm = { ctor : string; tag : int option; presence : output }
+(** A case of a casetype or a union: its OCaml constructor, the tag that selects
+    it, [None] for the default, and the presence of its gate. *)
+
+type switch = {
+  path : string list option;
+  on : int T.expr;
+  tag : field;
+  own : bool;
+  arms : arm list;
+}
+(** A casetype or a union, planned as one {!Gate} per case, mutually exclusive,
+    each holding its case's body: the field's path, the tag's value over the
+    plan's variables, the tag field of a casetype, read just before the body (a
+    union reads its tag from earlier fields), and the cases, in the order of
+    their gates. The body of a case is planned under the path of the field
+    followed by the constructor, lower-cased. *)
+
 type plan = {
   record : string;
   nodes : node list;
   outputs : output list;
   ranges : (int * int) Smap.t;
   wide : bool;
+  switches : switch list;
 }
 (** The plan of a codec: its record name, its nodes, the scalars it hands out,
-    the range of each integer variable, and whether a value needs an [int] of 63
-    bits. *)
+    the range of each integer variable, whether a value needs an [int] of 63
+    bits, and its casetypes and unions. *)
+
+val switch_of : plan -> output -> switch option
+(** [switch_of plan p] is the casetype or union one of whose gates has the
+    presence [p]. *)
 
 val corners : ('a -> 'b -> int) -> 'a * 'a -> 'b * 'b -> (int * int) option
 (** [corners op a b] is the least and the greatest of [op] over the ends of the
@@ -179,11 +202,13 @@ type st = {
   mutable subs : sub list option;
   mutable spans : (string list * node) list;
   mutable this : int;
+  mutable switches : switch list;
 }
 (** The state of a plan under construction: the maps, a counter for fresh
     variables, the outputs so far, the ranges of the variables bound, in a plan
     that keeps records apart, the records found so far, and the constant of
-    [sizeof (this)] in the struct being read. *)
+    [sizeof (this)] in the struct being read, and the casetypes and unions found
+    so far. *)
 
 val fresh : st -> string -> string -> string
 (** [fresh st prefix name] is a variable for [name] no other call returns. *)
