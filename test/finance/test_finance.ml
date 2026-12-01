@@ -59,6 +59,25 @@ let test_refused () =
   Bytes.set buf 21 'X';
   refused "side X" buf
 
+(* The stream of the benchmark holds every message type, each of its size. *)
+let test_stream () =
+  let buf = Itch_workload.generate 6000 in
+  let seen = Hashtbl.create 16 in
+  let rec walk off n =
+    if off = Bytes.length buf then n
+    else
+      let m = decode (Bytes.sub buf off (Bytes.length buf - off)) in
+      let c = Char.chr (UInt8.to_int m.message_type) in
+      Alcotest.(check int)
+        (Fmt.str "size of %C" c) (Itch.size_of_type c) (UInt16.to_int m.length);
+      Hashtbl.replace seen c ();
+      walk (off + 2 + UInt16.to_int m.length) (n + 1)
+  in
+  Alcotest.(check int) "messages" 6000 (walk 0 0);
+  List.iter
+    (fun (name, c, _) -> Alcotest.(check bool) name true (Hashtbl.mem seen c))
+    Itch.types
+
 (* An Enter Order laid out as OUCH 4.2 lays it out: type, token (14), side,
    shares (4), stock (8), price (4), time in force (4), firm (4), display,
    capacity, intermarket sweep, minimum quantity (4), cross type, customer
@@ -99,6 +118,7 @@ let () =
         [
           Alcotest.test_case "Add Order layout" `Quick test_add_order;
           Alcotest.test_case "refused frames" `Quick test_refused;
+          Alcotest.test_case "the benchmark's stream" `Quick test_stream;
         ] );
       ( "ouch",
         [ Alcotest.test_case "Enter Order layout" `Quick test_enter_order ] );
