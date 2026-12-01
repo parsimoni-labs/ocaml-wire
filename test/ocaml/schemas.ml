@@ -649,3 +649,73 @@ let tails =
         tails_note_field;
         tails_pad;
       ]
+
+type elems_point = UInt8.t * UInt16.t
+
+type elems = {
+  count : UInt8.t;
+  pairs : UInt8.t;
+  words : UInt16.t list;
+  colours : UInt8.t list;
+  points : elems_point list;
+  levels : UInt8.t list;
+  last : UInt8.t;
+}
+
+let elems_point =
+  Codec.v "ElemsPoint"
+    (fun x y -> (x, y))
+    Codec.
+      [
+        Field.v "x" uint8 $ fst;
+        Field.v "y" uint16be ~where:(fun y -> Expr.(Field.ref y < int 1000))
+        $ snd;
+      ]
+
+let elems_level =
+  Codec.v "ElemsLevel" Fun.id
+    Codec.
+      [
+        Field.v "v" uint8 ~where:(fun v ->
+            Expr.(Field.ref v >= int 10 && Field.ref v <= int 100))
+        $ Fun.id;
+      ]
+
+let elems_colour =
+  enum "ElemsColour" [ ("Red", 1); ("Green", 2); ("Blue", 3) ] uint8
+
+let elems_count = Field.v "count" uint8
+let elems_pairs = Field.v "pairs" uint8
+
+let elems_words =
+  Codec.(Field.v "words" (array ~len:(int 3) uint16be) $ fun r -> r.words)
+
+let elems_colours =
+  Codec.(
+    Field.repeat "colours" ~size:(Field.ref elems_count) elems_colour $ fun r ->
+    r.colours)
+
+let elems_points =
+  Codec.(
+    Field.repeat "points" ~size:(Field.ref elems_pairs) (codec elems_point)
+    $ fun r -> r.points)
+
+let elems_levels =
+  Codec.(
+    Field.v "levels" (array ~len:(int 2) (codec elems_level)) $ fun r ->
+    r.levels)
+
+let elems =
+  Codec.v "Elems"
+    (fun count pairs words colours points levels last ->
+      { count; pairs; words; colours; points; levels; last })
+    Codec.
+      [
+        (elems_count $ fun r -> r.count);
+        (elems_pairs $ fun r -> r.pairs);
+        elems_words;
+        elems_colours;
+        elems_points;
+        elems_levels;
+        (Field.v "last" uint8 $ fun r -> r.last);
+      ]

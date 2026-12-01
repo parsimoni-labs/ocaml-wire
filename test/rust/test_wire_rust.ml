@@ -59,7 +59,11 @@ let test_refused () =
     [ "ipv4" ];
   refused "a name that is not UTF-8"
     (Codec.v "C" Fun.id Codec.[ Field.v "\xff" uint8 $ Fun.id ])
-    [ "UTF-8" ]
+    [ "UTF-8" ];
+  refused "a repeat of strings that end at a zero byte"
+    (Codec.v "Strings" Fun.id
+       Codec.[ Field.repeat "w" ~size:(int 4) zeroterm $ Fun.id ])
+    [ "Wire_rust: cannot specialise"; "field w"; "an element of variable size" ]
 
 (* Field names that spell one name twice are refused naming both: two
    functions of one name do not compile. *)

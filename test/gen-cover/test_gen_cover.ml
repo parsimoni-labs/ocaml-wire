@@ -12,8 +12,6 @@ type family =
   | Byte_array_where
   | Optional_or
   | Union
-  | Array
-  | Repeat
   | Casetype
   | Parameters
       (** [Param.input], [Param.output] and the actions that set one *)
@@ -22,8 +20,6 @@ let family_name = function
   | Byte_array_where -> "byte_array_where"
   | Optional_or -> "optional_or whose presence the record decides"
   | Union -> "union"
-  | Array -> "array"
-  | Repeat -> "repeat"
   | Casetype -> "casetype"
   | Parameters -> "parameters and actions"
 
@@ -34,20 +30,6 @@ let refused =
     ("nested(4,byte_array_where4)", Byte_array_where);
     ("optional_or_dynamic", Optional_or);
     ("union_after_span", Union);
-    ("array(0,uint8)", Array);
-    ("array(3,uint16be)", Array);
-    ("array_seq(3,uint16be)", Array);
-    ("array_seq(0,uint8)", Array);
-    ("array(2,record)", Array);
-    ("array(3,bounded_u8)", Array);
-    ("array(2,enum_u16be)", Array);
-    ("repeat(6,enum)", Repeat);
-    ("repeat(0,uint8)", Repeat);
-    ("repeat(8,uint8)", Repeat);
-    ("repeat(7,uint16be)", Repeat);
-    ("repeat_seq(8,uint8)", Repeat);
-    ("repeat_seq(7,uint16be)", Repeat);
-    ("subcodec_var(repeat)", Repeat);
     ("casetype_u8", Casetype);
     ("casetype_u16be_default", Casetype);
     ("casetype_enum_tag", Casetype);

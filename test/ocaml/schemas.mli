@@ -396,3 +396,39 @@ val tails : tails Codec.t
     bytes holding a {!val-tails_body}, whose last field takes what the region
     has left, a string a zero byte ends when the low bit of {!field-tag} is set,
     and zeros to the end. *)
+
+type elems_point = UInt8.t * UInt16.t
+(** A {!val-elems_point} record. *)
+
+type elems = {
+  count : UInt8.t;
+  pairs : UInt8.t;
+  words : UInt16.t list;
+  colours : UInt8.t list;
+  points : elems_point list;
+  levels : UInt8.t list;
+  last : UInt8.t;
+}
+(** An {!val-elems} record. *)
+
+val elems_point : elems_point Codec.t
+(** [elems_point] is a byte, then a big-endian 16-bit integer below 1000. *)
+
+val elems_words : (UInt16.t list, elems) Codec.field
+(** [elems_words] is the field {!field-words} of {!val-elems}. *)
+
+val elems_colours : (UInt8.t list, elems) Codec.field
+(** [elems_colours] is the field {!field-colours} of {!val-elems}. *)
+
+val elems_points : (elems_point list, elems) Codec.field
+(** [elems_points] is the field {!field-points} of {!val-elems}. *)
+
+val elems_levels : (UInt8.t list, elems) Codec.field
+(** [elems_levels] is the field {!field-levels} of {!val-elems}. *)
+
+val elems : elems Codec.t
+(** [elems] has arrays and repeats: three big-endian 16-bit integers, colours of
+    a closed enum of a byte over the bytes {!field-count} gives,
+    {!val-elems_point} records over the bytes {!field-pairs} gives, which need
+    not be a whole number of them, and two records of a byte between 10 and 100.
+*)

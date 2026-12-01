@@ -41,7 +41,7 @@ let paths c =
         | Wire_ocaml.Views.Int { name; _ } | Num { name; _ } ->
             [ prefix ^ name ]
         | Record { name; view; _ } -> go (prefix ^ name ^ ".") view
-        | Bool _ | Bytes _ | Uint _ -> [])
+        | Bool _ | Bytes _ | Uint _ | Elements _ -> [])
       view.members
   in
   go "" (Wire_ocaml.Views.v c)
@@ -512,7 +512,8 @@ let test_refused () =
           (name ^ ": names the field")
           true (contains m "xs")
   in
-  decorated "a repeated field" (Field.repeat "xs" ~size:(Field.ref n) uint8)
+  decorated "a repeat of elements of variable size"
+    (Field.repeat "xs" ~size:(Field.ref n) zeroterm)
 
 (* A 64-bit integer, a float and an integer of [n] bytes are read in the
    carrier the codec decodes them to, which [wire.runtime] holds: one load for

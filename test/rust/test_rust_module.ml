@@ -115,6 +115,26 @@ let test_defaults () =
   Alcotest.(check bool)
     "no presence" false
     (Rust_src.contains src "fn small_present")
+(* An array and a repeat answer the [Vec] of their elements, [alloc]'s, a
+   record's each its [View]; the check tests that a repeat of elements of
+   two bytes or more is a whole number of them, and runs each element's
+   checks over the chunks of exactly its bytes. A record that holds a list is
+   no [Copy]. *)
+let test_elems () =
+  let src = rs Schemas.elems in
+  let has = has "elems" src in
+  has "extern crate alloc;\nuse alloc::vec::Vec;";
+  has "pub fn words(&self) -> Vec<u16> {";
+  has "pub fn colours(&self) -> Vec<u8> {";
+  has "pub fn points(&self) -> Vec<elems_point::View<'a>> {";
+  has "    pub points: Vec<elems_point::Record>,";
+  has "points: v.points().into_iter().map(elems_point::of_view)";
+  has "#[derive(Clone, Debug, PartialEq, Eq, Hash)]\npub struct Record {";
+  has "use super::Vec;";
+  let check = Rust_src.has "check_frame" (section src "fn check_frame") in
+  check ".len() % 3 != 0 { return None; }";
+  check ".chunks_exact(1) {";
+  check ".chunks_exact(3) {"
 
 (* A field name reaches the generated code as a Rust string literal, which
    OCaml's escapes are not. *)
@@ -139,5 +159,6 @@ let suite =
         test_tails;
       Alcotest.test_case "maps ~maps does not name" `Quick test_unnamed_maps;
       Alcotest.test_case "optional fields with a default" `Quick test_defaults;
+      Alcotest.test_case "arrays and repeats" `Quick test_elems;
       Alcotest.test_case "string literals" `Quick test_literals;
     ] )

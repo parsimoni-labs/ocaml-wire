@@ -38,6 +38,9 @@ module _ : Wire_ocaml.VARIABLE = S_skipped
 module _ : Wire_ocaml.VARIABLE = S_tails
 module _ : Wire_ocaml.RECORD = S_tails.Tails_body
 module _ : Wire_ocaml.RECORD = S_tails.Tails_note
+module _ : Wire_ocaml.VARIABLE = S_elems
+module _ : Wire_ocaml.RECORD = S_elems.Elems_point
+module _ : Wire_ocaml.RECORD = S_elems.Elems_level
 module _ : Wire_ocaml.VARIABLE = S_nested
 module _ : Wire_ocaml.VARIABLE = S_capture
 module _ : Wire_ocaml.RECORD = S_capture.Captured_ipv4
@@ -80,6 +83,12 @@ module _ :
 
 module _ : FOLD with type 'acc visitor := 'acc -> tag:U8.t -> len:U8.t -> 'acc =
   S_tails
+
+module _ :
+  FOLD
+    with type 'acc visitor :=
+      'acc -> count:U8.t -> pairs:U8.t -> last:U8.t -> 'acc =
+  S_elems
 
 module _ :
   FOLD with type 'acc visitor := 'acc -> flag:U8.t -> tail:U8.t -> 'acc =

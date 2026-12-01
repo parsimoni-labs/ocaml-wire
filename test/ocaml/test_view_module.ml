@@ -398,9 +398,145 @@ let test_defaults () =
       ("small_present", false);
     ]
 
+(* An {!Schemas.elems} record: words [1; 2; 0xbeef], colours [1; 2; 3], the
+   points [(7, 999); (8, 1)], levels [10; 100] and [0x55]. *)
+let elems_frame () =
+  Bytes.of_string
+    "\003\006\000\001\000\002\xbe\xef\001\002\003\007\003\xe7\008\000\001\010\100\x55"
+
+module E = S_elems
+
+let ints f l = List.map f l
+
+(* Each array and repeat reads the list [View.get] reads, a record's
+   elements as views of it. *)
+let test_elems () =
+  let buf = elems_frame () in
+  match (E.check buf ~off:0, View.check Schemas.elems buf ~off:0) with
+  | Error e, _ | _, Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok v, Ok i ->
+      let ilist = Alcotest.(list int) in
+      Alcotest.(check ilist)
+        "words"
+        (ints UInt16.to_int (View.get i Schemas.elems_words))
+        (ints UInt16.to_int (E.words v));
+      Alcotest.(check ilist)
+        "words" [ 1; 2; 0xbeef ]
+        (ints UInt16.to_int (E.words v));
+      Alcotest.(check ilist)
+        "colours"
+        (ints UInt8.to_int (View.get i Schemas.elems_colours))
+        (ints UInt8.to_int (E.colours v));
+      Alcotest.(check (list (pair int int)))
+        "points"
+        (List.map
+           (fun (x, y) -> (UInt8.to_int x, UInt16.to_int y))
+           (View.get i Schemas.elems_points))
+        (List.map
+           (fun p ->
+             ( UInt8.to_int (E.Elems_point.x p),
+               UInt16.to_int (E.Elems_point.y p) ))
+           (E.points v));
+      Alcotest.(check ilist)
+        "levels"
+        (ints UInt8.to_int (View.get i Schemas.elems_levels))
+        (ints (fun l -> UInt8.to_int (E.Elems_level.v l)) (E.levels v))
+
+(* [decode] reads the lists the codec decodes, and [encode] writes them
+   back; a list that does not fill its bytes is refused. *)
+let test_elems_values () =
+  let buf = elems_frame () in
+  let want = Result.get_ok (Codec.decode Schemas.elems buf ~off:0) in
+  match E.decode buf ~off:0 with
+  | Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok r ->
+      let ilist = Alcotest.(list int) in
+      Alcotest.(check ilist)
+        "words"
+        (ints UInt16.to_int want.words)
+        (ints UInt16.to_int r.words);
+      Alcotest.(check ilist)
+        "colours"
+        (ints UInt8.to_int want.colours)
+        (ints UInt8.to_int r.colours);
+      Alcotest.(check (list (pair int int)))
+        "points"
+        (List.map (fun (x, y) -> (UInt8.to_int x, UInt16.to_int y)) want.points)
+        (List.map
+           (fun (p : E.Elems_point.record) ->
+             (UInt8.to_int p.x, UInt16.to_int p.y))
+           r.points);
+      Alcotest.(check int) "size" (Bytes.length buf) (E.size r);
+      let out = Bytes.make (Bytes.length buf) '\xaa' in
+      E.encode r out ~off:0;
+      Alcotest.(check string)
+        "encode" (Bytes.to_string buf) (Bytes.to_string out);
+      let refused what r =
+        match E.encode r (Bytes.make 64 '\xaa') ~off:0 with
+        | () -> Alcotest.failf "%s: encoded" what
+        | exception Invalid_argument _ -> ()
+      in
+      refused "two words of three" { r with words = List.tl r.words };
+      refused "colours past their count"
+        { r with colours = r.colours @ r.colours };
+      refused "a colour no case has"
+        { r with colours = [ UInt8.v 1; UInt8.v 4; UInt8.v 2 ] };
+      refused "a level out of its range"
+        {
+          r with
+          levels = [ { E.Elems_level.v = UInt8.v 5 }; List.hd r.levels ];
+        }
+
+(* The check refuses what [View.check] refuses, with its error: a colour no
+   case has, a point out of range, a level out of range, points that are not
+   a whole number of them, and bytes the record does not have. *)
+let test_elems_errors () =
+  let changed at x =
+    let b = elems_frame () in
+    Bytes.set_uint8 b at x;
+    b
+  in
+  List.iter
+    (fun (what, buf) ->
+      let show = function Ok _ -> "ok" | Error e -> Fmt.str "%a" Error.pp e in
+      Alcotest.(check string)
+        what
+        (show (View.check Schemas.elems buf ~off:0))
+        (show (E.check buf ~off:0));
+      Alcotest.(check string)
+        what
+        (show (Codec.decode Schemas.elems buf ~off:0))
+        (show (E.decode buf ~off:0)))
+    [
+      ("a colour no case has", changed 9 0);
+      ("a point out of range", changed 12 0xff);
+      ("a level out of range", changed 17 5);
+      ("points of 5 bytes", changed 1 5);
+      ("points past the record", changed 1 60);
+      ("a count past the record", changed 0 60);
+      ("a short record", Bytes.sub (elems_frame ()) 0 10);
+    ]
+
+(* Bytes written after the check are read again: a size past the buffer
+   reads no element, and no read leaves the buffer. *)
+let test_elems_rewritten () =
+  let buf = elems_frame () in
+  match E.check buf ~off:0 with
+  | Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok v ->
+      Bytes.set_uint8 buf 1 200;
+      Alcotest.(check int) "points past the buffer" 0 (List.length (E.points v));
+      Bytes.set_uint8 buf 1 4;
+      Alcotest.(check int) "points of 4 bytes" 1 (List.length (E.points v))
+
 let suite =
   ( "view_module",
     [
+      Alcotest.test_case "arrays and repeats" `Quick test_elems;
+      Alcotest.test_case "values of arrays and repeats" `Quick test_elems_values;
+      Alcotest.test_case "errors of arrays and repeats" `Quick test_elems_errors;
+      Alcotest.test_case "arrays and repeats, written after the check" `Quick
+        test_elems_rewritten;
       Alcotest.test_case "optional fields with a default" `Quick test_defaults;
       Alcotest.test_case "views of a capture" `Quick test_views;
       Alcotest.test_case "tails of held records in a window" `Quick
