@@ -158,6 +158,7 @@ let fold_ops m sel (name, outputs) =
     scan;
     scan_batch = Some batch;
     scan_index = Some index;
+    scan_back = None;
   }
 
 let folds m = List.mapi (fold_ops m) (fold_names m)

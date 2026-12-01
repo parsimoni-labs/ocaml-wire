@@ -123,7 +123,7 @@ let pp_case ppf (label, c, (src, intf)) =
    Each scanner is a module generated with a fold of some of the codec's
    integer fields, named by their paths ({!Fold_paths}), handed to
    [Diff_ocaml] through that fold: on one frame of an index, in the slots of
-   a stride over a frame, and over an index. Its [f] conses each record's
+   a stride over a frame, over an index, and back to back. Its [f] conses each record's
    fields onto the accumulator as the outputs the references name, an absent
    field 0, with its own presence where it has one. A structured case gets
    the module of every field, one of every other field, one of none, and on
@@ -170,10 +170,12 @@ let pp_backend ppf ~m ls =
      Error _ -> None);@\n\
      scan_index = Some (fun b offs lens -> match %s.fold b ~offs ~lens \
      ~invalid ~init:[] ~f with Ok l -> List.rev l | Error _ -> failwith \
-     \"index\") });@\n"
+     \"index\");@\n\
+     scan_back = Some (fun b -> match %s.fold b ~init:[] ~f with Ok l -> \
+     (List.rev l, None) | Error (e, l) -> (List.rev l, Some e)) });@\n"
     pp_visitor ls m
     Fmt.(list ~sep:(any "; ") (fun ppf n -> pf ppf "%S" n))
-    (Fold_paths.outputs ls) m m m
+    (Fold_paths.outputs ls) m m m m
 
 (* [fold] of the module [m] of [ls] on one frame, its outputs. *)
 let pp_full ~m ppf ls =

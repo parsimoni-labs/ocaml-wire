@@ -468,6 +468,8 @@ type scan_ops = {
     option;
   scan_index :
     (bytes -> int array -> int array -> (string * int) list option list) option;
+  scan_back :
+    (bytes -> (string * int) list option list * Wire.Error.t option) option;
 }
 
 type reference =
@@ -630,6 +632,7 @@ let values_scan ~name ~codec ~fields ~full v =
     scan;
     scan_batch = None;
     scan_index = None;
+    scan_back = None;
   }
 
 (* The views, checked on each frame against [View.check] on the frame's
@@ -671,6 +674,7 @@ let view_scan (type r) ~name ~(codec : r Wire.Codec.t) ~fields ~full view =
     scan;
     scan_batch = None;
     scan_index = None;
+    scan_back = None;
   }
 
 let scan_same label what show a b =
@@ -820,6 +824,85 @@ let scan_index (Reference r as ref_) backends buf frames =
         backend.scan_index)
     backends
 
+(* The fold over records of constant size back to back from offset 0, against
+   [View.fold] of no field, which counts the records it accepts and answers the
+   error of the first it refuses or of the bytes after the last whole one. *)
+let scan_back (Reference r as ref_) backends buf =
+  match Wire.Codec.fixed_size r.codec with
+  | None | Some 0 -> ()
+  | Some size ->
+      let records, error =
+        match Wire.View.fold r.codec Wire.Codec.[] buf ~init:0 ~f:succ with
+        | Ok n -> (n, None)
+        | Error (e, n) -> (n, Some e)
+      in
+      let values =
+        List.init records (fun i ->
+            expected ref_ (Bytes.sub buf (i * size) size))
+      in
+      List.iter
+        (fun backend ->
+          Option.iter
+            (fun back ->
+              let want = List.map (snapshot ref_ backend.scan_fields) values in
+              let got, got_error = back buf in
+              let got = List.map (restrict ref_ backend.scan_fields) got in
+              if want <> got then
+                Alcobar.failf
+                  "%s: %s fold of %d records back to back diverged on %d bytes"
+                  r.label backend.scan_name records (Bytes.length buf);
+              if not (Option.equal Wire.Error.equal error got_error) then
+                Alcobar.failf
+                  "%s: %s fold back to back: Wire.Codec %a, the generated code \
+                   %a"
+                  r.label backend.scan_name
+                  Fmt.(option ~none:(any "accepts") Wire.Error.pp)
+                  error
+                  Fmt.(option ~none:(any "accepts") Wire.Error.pp)
+                  got_error)
+            backend.scan_back)
+        backends
+
+(* The buffers of records back to back made of [b]: [b] itself, then, when
+   one of its records is accepted, runs of that record, shorter than an
+   unrolled iteration and longer, with one of its refused records first, in
+   the middle or last, and the bytes after them none or all but one of a
+   record. *)
+let back_buffers (Reference r as ref_) b =
+  match Wire.Codec.fixed_size r.codec with
+  | None | Some 0 -> []
+  | Some n -> (
+      let records =
+        List.init (Bytes.length b / n) (fun i -> Bytes.sub b (i * n) n)
+      in
+      let find p =
+        List.find_opt (fun x -> p (Option.is_some (expected ref_ x))) records
+      in
+      match find Fun.id with
+      | None -> [ b ]
+      | Some good ->
+          let bad = find not in
+          let runs count =
+            let at =
+              None
+              ::
+              (if Option.is_some bad then
+                 [ Some 0; Some (count / 2); Some (count - 1) ]
+               else [])
+            in
+            List.concat_map
+              (fun at ->
+                List.map
+                  (fun tail ->
+                    Bytes.concat Bytes.empty
+                      (List.init count (fun i ->
+                           if at = Some i then Option.get bad else good)
+                      @ [ Bytes.sub good 0 tail ]))
+                  (List.sort_uniq compare [ 0; n - 1 ]))
+              at
+          in
+          b :: List.concat_map runs [ 1; 3; 4; 5; 8; 9; 16; 17 ])
+
 (* The frames of an index over a buffer of [n] bytes: the whole buffer, the
    bad bounds [check_scan] tries, then the buffer cut in two. *)
 let index_frames n =
@@ -887,7 +970,8 @@ let check_scan ?oracle ?strides ?(expand = true) (Reference r as ref_) backends
         at b 1 max_int;
         at b 0 (n + 1);
         if n > 0 then at b 1 (n - 1);
-        scan_index ref_ backends b (index_frames n))
+        scan_index ref_ backends b (index_frames n);
+        List.iter (scan_back ref_ backends) (back_buffers ref_ b))
       (if expand then r.inputs raw else [ raw ])
 
 (* The fold over an index walks frames of every length and shape in a row,

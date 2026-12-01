@@ -93,6 +93,10 @@ type scan_ops = {
     (bytes -> int array -> int array -> (string * int) list option list) option;
       (** The fold over an index, [offs] and [lens]: each frame's outputs, in
           order. *)
+  scan_back :
+    (bytes -> (string * int) list option list * Wire.Error.t option) option;
+      (** The fold over the records back to back in [buf]: the outputs of each
+          record it accepts, in order, and the error that stops it, if any. *)
 }
 (** A generated module through its fold, its views or its values. *)
 
