@@ -322,3 +322,119 @@ let rec build_immediate_get : type a.
   | Enum _, _ -> None
   | _, Fixed off -> Codec_leaf.build_immediate_get ~name typ off
   | _ -> None
+
+(* {1 What a view reads and writes a type as} *)
+
+(* What a read answers where the bytes written after the check move its
+   field out of the buffer: [0] for an integer, empty bytes, an absent
+   option. [None] for a type with no such value, such as a map whose decoder
+   refuses its wire zero. *)
+let rec zero_of : type a. a typ -> a option = function
+  | Uint8 -> Some UInt8.zero
+  | Uint16 _ -> Some UInt16.zero
+  | Uint32 _ -> Some UInt32.zero
+  | Uint64 _ -> Some UInt64.zero
+  | Int8 -> Some SInt8.zero
+  | Int16 _ -> Some SInt16.zero
+  | Int32 _ -> Some SInt32.zero
+  | Int64 _ -> Some 0L
+  | Float32 _ -> Some 0.
+  | Float64 _ -> Some 0.
+  | Uint_var _ -> Some Optint.Int63.zero
+  | Bits _ -> Some 0
+  | Unit -> Some ()
+  | All_bytes -> Some ""
+  | All_zeros -> Some ""
+  | Zeroterm -> Some ""
+  | Zeroterm_at_most _ -> Some ""
+  | Byte_array _ -> Some ""
+  | Byte_array_where _ -> Some ""
+  | Byte_slice _ -> Some Slice.eod
+  | Where { inner; _ } -> zero_of inner
+  | Enum { base; _ } -> zero_of base
+  | Single_elem { elem; _ } -> zero_of elem
+  | Apply { typ; _ } -> zero_of typ
+  | Optional _ -> Some None
+  | Optional_or { default; _ } -> Some default
+  | Array { seq = Seq_map { empty; finish; _ }; _ } -> Some (finish empty)
+  | Repeat { seq = Seq_map { empty; finish; _ }; _ } -> Some (finish empty)
+  | Map { inner; decode; _ } -> (
+      match zero_of inner with
+      | Some w -> (
+          match decode w with
+          | v -> Some v
+          | exception (Invalid_argument _ | Failure _ | Not_found) -> None
+          | exception exn when Types.is_parse_error exn -> None)
+      | None -> None)
+  | Casetype _ | Union _ | Struct _ | Type_ref _ | Qualified_ref _ | Codec _
+  | Der _ | Cbor _ ->
+      None
+
+(* The type a view reads a field as, under the [where] and [enum] the check
+   made: a view reads what is there, as the module [Wire_ocaml] writes does. *)
+let rec read_as : type a. a typ -> a typ = function
+  | Where { inner; _ } -> read_as inner
+  | Enum { base; _ } -> read_as base
+  | t -> t
+
+(* A type whose every value is valid bytes, with nothing to check: a
+   number, a bit slice, a span of constant size. *)
+let rec unchecked : type a. a typ -> bool = function
+  | Uint8 | Uint16 _ | Uint32 _ | Uint64 _ | Int8 | Int16 _ | Int32 _ | Int64 _
+  | Float32 _ | Float64 _ | Bits _ | Unit ->
+      true
+  | Byte_array { size = Int _ } | Byte_slice { size = Int _ } -> true
+  | Map { inner; index_bound = None; _ } -> unchecked inner
+  | _ -> false
+
+(* The type a write puts down: the bytes of the value, its [where] and
+   [enum] left to the check of the record, which answers their error. *)
+let rec write_as : type a. a typ -> a typ = function
+  | Where { inner; _ } -> write_as inner
+  | Enum { base; _ } -> write_as base
+  | Byte_array_where { size; _ } -> Byte_array { size }
+  | Map m -> Map { m with inner = write_as m.inner }
+  | t -> t
+
+let[@inline never] wrong_length name ~expected ~got =
+  Fmt.invalid_arg "View.set: field %S: expected %d bytes, got %d" name expected
+    got
+
+(* The length a span of constant size requires of its value, which its type
+   states whatever the bytes. *)
+let rec length_check : type a. string -> a typ -> (a -> unit) option =
+ fun name typ ->
+  let exactly n got = if got <> n then wrong_length name ~expected:n ~got in
+  match typ with
+  | Byte_array { size = Int n } -> Some (fun v -> exactly n (String.length v))
+  | Byte_array_where { size = Int n; _ } ->
+      Some (fun v -> exactly n (String.length v))
+  | Byte_slice { size = Int n } -> Some (fun v -> exactly n (Slice.length v))
+  | Map { inner; encode; _ } ->
+      Option.map (fun c v -> c (encode v)) (length_check name inner)
+  | _ -> None
+
+(* The size of the region a field hands the record it holds. *)
+let rec region_size : type s. s typ -> int expr option = function
+  | Single_elem { size; _ } -> Some size
+  | Optional { inner; _ } -> region_size inner
+  | Optional_or { inner; _ } -> region_size inner
+  | _ -> None
+
+(* A read that answers [zero] where its field has left the buffer, or
+   refuses with [Invalid_argument] for a type with no zero. *)
+let[@inline never] no_zero name =
+  Fmt.invalid_arg
+    "View.get: field %S no longer lies in the buffer, and its type has no zero"
+    name
+
+(* A staged read raises [Invalid_argument] on bytes outside the buffer. *)
+let left_the_buffer = function
+  | Invalid_argument _ | Types.Unwalked -> true
+  | exn -> Types.is_parse_error exn
+
+let or_zero name zero read buf r =
+  match read buf r with
+  | v -> v
+  | exception exn when left_the_buffer exn -> (
+      match zero with Some z -> z | None -> no_zero name)

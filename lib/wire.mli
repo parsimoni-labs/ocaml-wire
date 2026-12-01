@@ -1217,7 +1217,12 @@ module View : sig
       [check] never raises on [buf], [off] or [len]: a negative [off] or a
       window [buf] does not hold is an {!Error.constructor-Unexpected_eof} at
       [off]. Raises [Invalid_argument] only on [env], as {!Codec.decode} does.
-  *)
+
+      A view answers for the bytes [check] accepted: {!get}, {!sub} and {!fold}
+      read what {!Codec.decode} of the window reads. A caller that writes those
+      bytes by any other means than {!set} checks them again before it reads
+      them: until then a read stays in the buffer, and what it answers is not
+      specified beyond that. *)
 
   (** {1:fields Fields} *)
 
@@ -1232,13 +1237,17 @@ module View : sig
       [Invalid_argument] if the codec of [v] has no field [f]: that is a misuse
       of the program, not input.
 
-      [get] never reads outside the buffer of [v], and never raises on bytes
-      that passed the check. Bytes written to the buffer after the check by any
-      other means than {!set} are input: a field they move out of the buffer
-      reads as absent, [0] for an integer, an empty slice or string for bytes.
-      Raises [Invalid_argument] only when such bytes leave a field with no
-      absent value no longer decoding, as a map whose decoder refuses its wire
-      zero, or a component of an {!Asn1} codec its bytes no longer encode. *)
+      [get] never raises on bytes that passed the check, and reads them in the
+      window of [v], the [len] bytes {!check} was given or those {!sub} gave it:
+      a field that takes the rest of its bytes ({!all_bytes}, {!all_zeros},
+      {!zeroterm}) ends where the window does, whatever bytes follow it in the
+      buffer. [get] never reads outside the buffer of [v]. Bytes written to the
+      buffer after the check by any other means than {!set} are input: a field
+      they move out of the buffer reads as absent, [0] for an integer, an empty
+      slice or string for bytes. Raises [Invalid_argument] only when such bytes
+      leave a field with no absent value no longer decoding, as a map whose
+      decoder refuses its wire zero, or a component of an {!Asn1} codec its
+      bytes no longer encode. *)
 
   val set : 'r t -> ('a, 'r) Codec.field -> 'a -> (unit, Error.t) result
   (** [set v f x] writes [x] in place as the field [f] of the record [v], so
@@ -1267,9 +1276,11 @@ module View : sig
   val sub : 'r t -> ('s, 'r) Codec.layer -> 's t option
   (** [sub v l] is the view of the record the layer [l] holds in [v], or [None]
       where [l] is absent from [v]. The check of [v] made every check of that
-      record, so [sub] makes none again. A record that bytes written after the
-      check move out of the buffer is [None] too. Raises [Invalid_argument] if
-      the codec of [v] has no layer [l]. *)
+      record, so [sub] makes none again. The window of the view is that of [v],
+      or, for a record a sized region holds ({!nested}), that region. A record
+      that bytes written after the check move out of the buffer, or out of its
+      window, is [None] too. Raises [Invalid_argument] if the codec of [v] has
+      no layer [l]. *)
 
   (** {1:folds Folds} *)
 

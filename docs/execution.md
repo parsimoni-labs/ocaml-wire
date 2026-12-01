@@ -121,6 +121,22 @@ check made, and walks only a sub-codec that measures itself. A record whose
 bytes changed after its check can move a sub-record, never out of the
 buffer: a negative size refuses it, and a sum past `max_int` is `max_int`.
 
+A view answers for the bytes its check accepted, which is the contract of
+an EverParse validator too: `View.get`, `View.sub` and `View.fold`, and the
+accessors of a generated view, read what `decode` of the window reads. A
+caller that writes those bytes other than through a setter checks them again
+before reading; until then a read stays in the buffer, and nothing more is
+promised of what it answers.
+
+The window is the `len` bytes the check was given at its offset, or the rest
+of the buffer; the frame of an index or the slot of a fold for `View.fold`.
+`View.sub` gives the view of a record a sized region holds the end of that
+region, never the end of the view around it, and answers no record whose
+frame does not lie there. A field that takes the rest of its bytes ends
+where its window does, whatever bytes follow it in the buffer. A field at a
+constant offset in the frame is read with no test, since the check found
+the frame in the window.
+
 ## Invariants
 
 These are what the unchecked reads rely on. Each one is enforced where the

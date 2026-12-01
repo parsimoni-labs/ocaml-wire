@@ -53,3 +53,44 @@ val immediate_extent :
   'a Types.typ -> Codec_repr.field_access -> (int * int) option
 (** [immediate_extent t access] is the offset and the width of a field of type
     [t] at a constant offset in its record, or [None] for any other place. *)
+
+(** {1 What a view reads and writes a type as} *)
+
+val zero_of : 'a Types.typ -> 'a option
+(** [zero_of typ] is what a read answers where bytes written after the check
+    move its field out of the buffer: [0] for an integer, empty bytes, an absent
+    option. [None] for a type with no such value, such as a map whose decoder
+    refuses its wire zero. *)
+
+val read_as : 'a Types.typ -> 'a Types.typ
+(** [read_as typ] is the type a view reads a field of [typ] as, under the
+    [where] and [enum] the check made. *)
+
+val unchecked : 'a Types.typ -> bool
+(** [unchecked typ] is [true] when every value of [typ] is valid bytes, with
+    nothing to check: a number, a bit slice, a span of constant size. *)
+
+val write_as : 'a Types.typ -> 'a Types.typ
+(** [write_as typ] is the type a write puts down: the bytes of the value, its
+    [where] and [enum] left to the check of the record. *)
+
+val length_check : string -> 'a Types.typ -> ('a -> unit) option
+(** [length_check name typ] is the check of the length a span of constant size
+    requires of its value, which raises [Invalid_argument] naming the field
+    [name]; [None] for any other type. *)
+
+val region_size : 'a Types.typ -> int Types.expr option
+(** [region_size typ] is the size of the region a field of [typ] hands the
+    record it holds, for a {!Types.Single_elem}. *)
+
+val no_zero : string -> 'a
+(** [no_zero name] raises [Invalid_argument]: the field [name] no longer lies in
+    the buffer, and its type has no zero. *)
+
+val left_the_buffer : exn -> bool
+(** [left_the_buffer exn] is [true] for what a staged read raises on bytes
+    outside the buffer. *)
+
+val or_zero : string -> 'a option -> (bytes -> int -> 'a) -> bytes -> int -> 'a
+(** [or_zero name zero read buf r] is [read buf r], or [zero] where the field
+    has left the buffer; {!no_zero} for a type with none. *)

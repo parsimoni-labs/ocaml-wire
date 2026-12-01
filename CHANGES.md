@@ -265,6 +265,13 @@
   3D's `sizeof (this)`, where the codec read 0, so `decode` and `View.check`
   give the EverParse validator's verdict on such a record (@samoht)
 
+- `View.get` reads no byte after the window `View.check ~len` was given,
+  `View.fold` none after the frame or the slot of a record, and `View.sub`
+  gives the view of a record in a sized region (`nested ~size`) the end of
+  that region: a field that takes the rest of its bytes (`all_bytes`,
+  `all_zeros`, `zeroterm`) read to the end of the buffer, so a view answered
+  bytes `decode` of the same window does not (#629, @samoht)
+
 - `Wire.Ascii.of_codec` draws a `bit` or `variants` bitfield as wide as its
   bits, where it drew the bytes of its base word (#615, @samoht)
 

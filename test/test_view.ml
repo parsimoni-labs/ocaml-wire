@@ -246,6 +246,165 @@ let test_get_param_placed () =
   | Ok v -> Alcotest.(check int) "x" 42 (UInt8.to_int (View.get v x))
   | Error e -> Alcotest.failf "check: %a" Error.pp e
 
+(* A record whose fields end where their bytes do: a name a zero byte ends
+   in at most 4 bytes, a region of [len] bytes holding a kind and the rest of
+   the region, a note a zero byte ends, and zeros to the end. *)
+type window = {
+  tag : UInt8.t;
+  len : UInt8.t;
+  name : string;
+  body : UInt8.t * string;
+  note : string option;
+  pad : string;
+}
+
+let w_rest = Codec.(Field.v "rest" all_bytes $ snd)
+
+let w_body_codec =
+  Codec.v "WindowBody"
+    (fun kind rest -> (kind, rest))
+    Codec.[ Field.v "kind" uint8 $ fst; w_rest ]
+
+let w_text = Codec.(Field.v "text" zeroterm $ Fun.id)
+let w_note_codec = Codec.v "WindowNote" Fun.id Codec.[ w_text ]
+let w_f_tag = Field.v "tag" uint8
+let w_f_len = Field.v "len" uint8
+
+let w_name =
+  Codec.(Field.v "name" (zeroterm_at_most ~size:(int 4)) $ fun r -> r.name)
+
+let w_body =
+  Codec.(
+    Field.v "body" (nested ~size:(Field.ref w_f_len) (codec w_body_codec))
+    $ fun r -> r.body)
+
+let w_note =
+  Codec.(
+    Field.optional "note"
+      ~present:Expr.(Field.ref w_f_tag land int 1 <> int 0)
+      (codec w_note_codec)
+    $ fun r -> r.note)
+
+let w_pad = Codec.(Field.v "pad" all_zeros $ fun r -> r.pad)
+
+let window =
+  Codec.v "Window"
+    (fun tag len name body note pad -> { tag; len; name; body; note; pad })
+    Codec.
+      [
+        (w_f_tag $ fun r -> r.tag);
+        (w_f_len $ fun r -> r.len);
+        w_name;
+        w_body;
+        w_note;
+        w_pad;
+      ]
+
+(* A view checked in a window of its buffer reads no byte after the window,
+   and a record a region holds none after the region: [get] answers what
+   [decode] of the window answers, whatever the bytes after it. *)
+let test_get_window () =
+  let frame = "\001\003ab\000\000\007xyhi\000\000\000" in
+  let len = String.length frame in
+  let r =
+    match Codec.decode window (Bytes.of_string frame) ~off:0 with
+    | Ok r -> r
+    | Error e -> Alcotest.failf "decode: %a" Error.pp e
+  in
+  let body = Codec.layer w_body and note = Codec.opt_layer w_note in
+  let str = Alcotest.string in
+  List.iter
+    (fun after ->
+      let buf = Bytes.of_string (frame ^ after) in
+      let v =
+        match View.check ~len window buf ~off:0 with
+        | Ok v -> v
+        | Error e -> Alcotest.failf "check: %a" Error.pp e
+      in
+      let sub l f = Option.map (fun s -> View.get s f) (View.sub v l) in
+      Alcotest.(check str) "name" r.name (View.get v w_name);
+      Alcotest.(check str) "pad" r.pad (View.get v w_pad);
+      Alcotest.(check str) "body" (snd r.body) (snd (View.get v w_body));
+      Alcotest.(check (option str))
+        "rest, from sub"
+        (Some (snd r.body))
+        (sub body w_rest);
+      Alcotest.(check (option str))
+        "rest, by a path"
+        (Some (snd r.body))
+        (View.get v Codec.(body / w_rest));
+      Alcotest.(check (option str)) "note" r.note (View.get v w_note);
+      Alcotest.(check (option str)) "text, from sub" r.note (sub note w_text);
+      Alcotest.(check (option str))
+        "text, by a path" r.note
+        (View.get v Codec.(note / w_text)))
+    [ ""; "zz"; "\000\000zz"; "\000\000\000" ]
+
+(* A fold reads each record in its frame: the fields that take the rest of
+   their bytes end where the frame does, as [decode] of the frame reads
+   them, whatever bytes follow it, in a frame of an index and in a slot. *)
+let test_fold_window () =
+  let frame = "\001\003ab\000\000\007xyhi\000\000\000" in
+  let len = String.length frame in
+  let r =
+    match Codec.decode window (Bytes.of_string frame) ~off:0 with
+    | Ok r -> r
+    | Error e -> Alcotest.failf "decode: %a" Error.pp e
+  in
+  let body = Codec.layer w_body in
+  let fields = Codec.[ w_name; w_pad; body / w_rest ] in
+  let want = [ (r.name, r.pad, Some (snd r.body)) ] in
+  let read = Alcotest.(list (triple string string (option string))) in
+  let f acc name pad rest = (name, pad, rest) :: acc in
+  let folded what = function
+    | Ok l -> Alcotest.check read what want l
+    | Error (e, _) -> Alcotest.failf "%s: %a" what Error.pp e
+  in
+  List.iter
+    (fun after ->
+      let buf = Bytes.of_string (frame ^ after) in
+      folded "a frame of an index"
+        (View.fold ~offs:[| 0 |] ~lens:[| len |] window fields buf ~init:[] ~f))
+    [ ""; "zz"; "\000\000zz"; "\000\000\000" ];
+  (* A second slot holds bytes that are no record. *)
+  let slots = Bytes.of_string (frame ^ String.make len 'z') in
+  folded "a slot"
+    (View.fold ~stride:len
+       ~invalid:(fun acc -> acc)
+       window fields slots ~init:[] ~f)
+
+(* A record a region holds lies in the region: where bytes written after the
+   check shrink the region under the record's frame, [sub] and a path
+   answer no record, as they do for one moved out of the buffer. *)
+let test_sub_frame_in_region () =
+  let f_n = Field.v "n" uint8 in
+  let a = Codec.(Field.v "a" uint8 $ fst) in
+  let pair =
+    Codec.v "RegionPair"
+      (fun a b -> (a, b))
+      Codec.[ a; Field.v "b" uint8 $ snd ]
+  in
+  let held =
+    Codec.(Field.v "held" (nested ~size:(Field.ref f_n) (codec pair)) $ snd)
+  in
+  let c =
+    Codec.v "RegionHolder" (fun n held -> (n, held)) Codec.[ f_n $ fst; held ]
+  in
+  let held_l = Codec.layer held in
+  let buf = Bytes.of_string "\002\007\008\009" in
+  let v = view c buf in
+  let present what want =
+    Alcotest.(check bool)
+      (what ^ ", sub") want
+      (Option.is_some (View.sub v held_l));
+    Alcotest.(check bool)
+      (what ^ ", a path") want
+      (Option.is_some (View.get v Codec.(held_l / a)))
+  in
+  present "checked" true;
+  Bytes.set_uint8 buf 0 1;
+  present "its region one byte" false
+
 let suite =
   ( "view",
     List.map
@@ -267,4 +426,7 @@ let suite =
         ("get and set: foreign field raise", test_get_foreign_field);
         ("paths and sub", test_set_path);
         ("get: field a parameter places", test_get_param_placed);
+        ("get: a window and a region end a field", test_get_window);
+        ("fold: a frame ends a field", test_fold_window);
+        ("sub: a record lies in its region", test_sub_frame_in_region);
       ] )
