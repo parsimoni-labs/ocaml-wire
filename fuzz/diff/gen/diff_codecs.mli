@@ -75,19 +75,29 @@ val tail_outputs : string -> string -> (string * int) list
     length as [name_len] and a sum of them as [name_sum], which the
     {!scan_cases} state for such a field. Nothing for an absent one. *)
 
+val mix : int list -> int
+(** [mix ints] is a sum of [ints], each weighed by its place. *)
+
+val elements_outputs : string -> int list -> (string * int) list
+(** [elements_outputs name ints] is what the views of an array or a repeat
+    [name] hand out for elements whose [int]s are [ints]: their number as
+    [name_len] and {!mix} of them as [name_sum], which the {!scan_cases} state
+    for such a field. An element that is a record is the {!mix} of its integer
+    fields. *)
+
 val scan_cases : scan_case list
 (** The structured cases: regions, of a size a field gives or of a constant size
     holding a record, optional fields, tags, bitfield tests, the {!Packet_stack}
     codecs of a whole packet and of a capture, the arithmetic of constraints and
-    sizes, and fields that take the rest of their bytes or end at a zero byte.
-*)
+    sizes, fields that take the rest of their bytes or end at a zero byte, and
+    arrays and repeats. *)
 
 val hardware_cases : scan_case list
 (** [hardware_cases] is the {!scan_cases} the Hardcaml decoder is compared on:
     all but those whose expressions it does not write, a division, a remainder
     by a field, a cast to 32 or 64 bits and [sizeof], and those of fields it
-    does not read, one that takes the rest of its bytes or ends at a zero byte.
-*)
+    does not read, one that takes the rest of its bytes or ends at a zero byte,
+    an array and a repeat. *)
 
 val packet_bounds : (string * bytes * bool) list
 (** [packet_bounds] is frames of {!Packet_stack.codec} at the edge of each bound

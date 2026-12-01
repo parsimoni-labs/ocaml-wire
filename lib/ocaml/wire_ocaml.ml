@@ -30,6 +30,7 @@ module Views = struct
     | Record of { name : string; presence : string option; view : t }
     | Bytes of { name : string; slice : bool }
     | Uint of { name : string }
+    | Elements of { name : string }
 
   (* The function from the value of a number, as its accessor answers it, to
      the [int64] a fold holds it as. *)
@@ -89,6 +90,7 @@ module Views = struct
                       carrier = Option.map fst (View_module.carrier field);
                     }
               | View_module.Bytes { name; uint = Some _; _ } -> Uint { name }
+              | View_module.Elements { name; _ } -> Elements { name }
               | View_module.Bytes { name; slice; _ } -> Bytes { name; slice }
               | Present { name; presence } ->
                   Bool { name; output = global prefix presence.name }
@@ -309,6 +311,15 @@ module Plan = struct
 
   type nonrec tail = tail = All | Zeros | Nul
 
+  type nonrec sub = sub = {
+    var : string;
+    path : string list option;
+    codec_id : int;
+    codec_name : string;
+    fixed_size : int option;
+    codec : T.struct_;
+  }
+
   type nonrec node = node =
     | Prefix of field list * int
     | Span of int T.expr
@@ -316,6 +327,14 @@ module Plan = struct
     | Region of int T.expr * bool * node list
     | Test of bool T.expr
     | Tail of tail * string
+    | Elems of elems
+
+  and elems = Planner.elems = {
+    size : int T.expr;
+    stride : int;
+    body : node list;
+    elem : sub option;
+  }
 
   type t = plan
 
@@ -336,6 +355,8 @@ module Plan = struct
   let where_placed = where_placed
   let defaulted = defaulted
   let checked = checked
+  let elems_checked = elems_checked
+  let elems_whole = elems_whole
   let outputs t = t.outputs
 
   type nonrec pos = pos = { var : string option; at : int }
@@ -456,15 +477,6 @@ module Plan = struct
     let shared, case_shared, _ = Dispatch_tree.reach tree in
     (shared, case_shared)
 
-  type nonrec sub = sub = {
-    var : string;
-    path : string list option;
-    codec_id : int;
-    codec_name : string;
-    fixed_size : int option;
-    codec : T.struct_;
-  }
-
   type member = View_module.member =
     | Scalar of { name : string; field : field }
     | Present of { name : string; presence : output }
@@ -476,6 +488,7 @@ module Plan = struct
         slice : bool;
         uint : T.endian option;
       }
+    | Elements of { name : string; label : string; node : node; slice : bool }
 
   and bytes_at = View_module.bytes_at = Fixed of field | Sized of node
 

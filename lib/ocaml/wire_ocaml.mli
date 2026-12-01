@@ -114,15 +114,16 @@ val v :
 
     Raises [Invalid_argument], naming the field and the reason, for a codec no
     module covers: parameters, actions, a field of a type it does not read (a
-    repetition, an array, a tagged union, a {!Wire.byte_array_where}, an
-    optional field with a default), a map [maps] names of a 64-bit integer, a
-    float or a {!Wire.uint}, or a lookup of one; for a field of a fold that is
-    not one of [c]'s, a field of bytes, a {!Wire.uint_var} whose size the record
-    gives or a field that holds a record, and for two fields of a fold that give
-    one label; for two folds of one name, and a fold whose name is not a value
-    name or is one the module defines; for [~maps] or [~simd:true] on a codec
-    the module does not cover; for [~simd:true] with the [`OCaml] target; and
-    naming both fields when two of them would define the same OCaml name. *)
+    repetition of elements of variable size, a tagged union, a
+    {!Wire.byte_array_where}, an optional field with a default), a map [maps]
+    names of a 64-bit integer, a float or a {!Wire.uint}, or a lookup of one;
+    for a field of a fold that is not one of [c]'s, a field of bytes, a
+    {!Wire.uint_var} whose size the record gives, an array, a repeat or a field
+    that holds a record, and for two fields of a fold that give one label; for
+    two folds of one name, and a fold whose name is not a value name or is one
+    the module defines; for [~maps] or [~simd:true] on a codec the module does
+    not cover; for [~simd:true] with the [`OCaml] target; and naming both fields
+    when two of them would define the same OCaml name. *)
 
 val name : t -> string
 (** [name t] is the name of [t]'s module: its file is [name t ^ ".ml"]. *)
@@ -159,7 +160,10 @@ val main : t list -> unit
       of a record with such a field, or that holds a record with one, holds the
       end of its window, the [len] bytes [check] was given, and the view of a
       record it holds the end of the region around that record; a view of any
-      other record holds its buffer and its offset alone.
+      other record holds its buffer and its offset alone. An array or a repeat
+      ({!Wire.array}, {!Wire.Field.repeat}) answers the list of its elements, as
+      {!Wire.View.get} does, an element that is a record the view of its
+      submodule; [check] runs the checks of every element.
     - [set_<field> v x] for each field at a constant place that no constraint,
       enum, size, presence or where clause reads, which writes [x] in place, so
       the record still passes its check, and raises [Invalid_argument] on a
@@ -332,6 +336,9 @@ module Views : sig
     | Uint of { name : string }
         (** A [uint_var] whose size the record gives, which no fold hands out: a
             [Wire_runtime.UInt63.t]. *)
+    | Elements of { name : string }
+        (** An array or a repeat, which no fold hands out: the list of its
+            elements. *)
 
   val v : 'r Wire.Codec.t -> t
   (** [v c] is the views the module of [c] has. Raises [Invalid_argument] for a
@@ -422,6 +429,19 @@ module Plan : sig
       included. *)
   type tail = All | Zeros | Nul
 
+  type sub = {
+    var : string;  (** The variable that stands for its size. *)
+    path : string list option;
+        (** The field's path, [None] under an anonymous field and for the
+            elements of an array or a repeat. *)
+    codec_id : int;
+    codec_name : string;
+    fixed_size : int option;  (** Its size, when constant. *)
+    codec : Wire.Private.Types.struct_;
+  }
+  (** A record a field holds, in a plan that keeps records apart
+      ({!section-records}). *)
+
   type node =
     | Prefix of field list * int
         (** Fields at constant offsets, and the bytes they span. *)
@@ -436,6 +456,20 @@ module Plan : sig
         (** A field that takes the rest of its window, and the variable of its
             size in bytes: no check of a bound covers it, and none is left to
             the code after it. *)
+    | Elems of elems  (** The elements of an array or a repeat. *)
+
+  and elems = {
+    size : int Wire.Private.Types.expr;
+        (** Their bytes, checked as a span's; a repeat's budget need not be a
+            whole number of elements, which refuses the record. *)
+    stride : int;  (** The bytes of one element. *)
+    body : node list;
+        (** The nodes of one element, at offsets from its start: fields at
+            constant offsets and where clauses only, over variables of their own
+            that no node outside reads. *)
+    elem : sub option;
+        (** In a plan that keeps records apart, the record each element is. *)
+  }
 
   type t
 
@@ -475,6 +509,15 @@ module Plan : sig
   val checked : field -> bool
   (** [checked f] is [true] when [f] has a check of its own, a {!Where} check
       aside. *)
+
+  val elems_checked : elems -> bool
+  (** [elems_checked e] is [true] when an element of [e] has a check: one of a
+      field, or a where clause. Elements with none cost their span alone. *)
+
+  val elems_whole : elems -> bool
+  (** [elems_whole e] is [true] when the bytes of [e] are a whole number of
+      elements whatever the input: a constant that is, or elements of one byte.
+      Any other is tested to be one. *)
 
   (** {2:decisions Decisions}
 
@@ -720,17 +763,6 @@ module Plan : sig
       variable standing for its size, so the plan holds the record's own fields
       only. *)
 
-  type sub = {
-    var : string;  (** The variable that stands for its size. *)
-    path : string list option;
-        (** The field's path, [None] under an anonymous field. *)
-    codec_id : int;
-    codec_name : string;
-    fixed_size : int option;  (** Its size, when constant. *)
-    codec : Wire.Private.Types.struct_;
-  }
-  (** A record a field holds. *)
-
   (** A named member of a record's view, named as its accessor. *)
   type member =
     | Scalar of { name : string; field : field }  (** An integer field. *)
@@ -749,6 +781,9 @@ module Plan : sig
             is a slice rather than a string and, for a [uint_var] whose size the
             record gives, the byte order of the unsigned integer its bytes hold.
         *)
+    | Elements of { name : string; label : string; node : node; slice : bool }
+        (** A named array or repeat, its label, its {!Elems} node and whether
+            its elements are slices rather than strings. *)
 
   (** Where the bytes of a field are: at a constant offset in a prefix, or in a
       span of the plan. *)

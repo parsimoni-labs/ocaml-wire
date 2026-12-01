@@ -22,6 +22,9 @@ type member =
           a slice rather than a string and, for a [uint_var] whose size the
           record gives, the byte order of the unsigned integer its bytes hold.
       *)
+  | Elements of { name : string; label : string; node : node; slice : bool }
+      (** A named array or repeat, its label, its {!Planner.Elems} node and
+          whether its elements are slices rather than strings. *)
 
 (** Where the bytes of a field are: at a constant offset in a prefix, or in a
     {!Planner.Span} or a {!Planner.Tail} of the plan. *)

@@ -17,6 +17,8 @@ let rec held : type a. a T.typ -> T.struct_ list = function
   | T.Optional { inner; _ } -> held inner
   | T.Single_elem { elem; _ } -> held elem
   | T.Where { inner; _ } -> held inner
+  | T.Array { elem; _ } -> held elem
+  | T.Repeat { elem; _ } -> held elem
   | _ -> []
 
 (* Two fields of one record whose labels are one OCaml name would define it
@@ -415,7 +417,7 @@ let rec tested = function
   | [] -> []
   | Gate (e, _, _, body) :: rest -> T.collect_refs e @ tested body @ tested rest
   | Region (_, _, body) :: rest -> tested body @ tested rest
-  | (Prefix _ | Span _ | Test _ | Tail _) :: rest -> tested rest
+  | (Prefix _ | Span _ | Test _ | Tail _ | Elems _) :: rest -> tested rest
 
 (* The bytes {!read_ahead} loads for the field [f]. *)
 let loaded (f : field) =

@@ -51,7 +51,7 @@ let leaves c =
               };
             ]
         | Record { name; view; _ } -> go (steps @ [ name ]) view
-        | Bool _ | Bytes _ | Uint _ -> [])
+        | Bool _ | Bytes _ | Uint _ | Elements _ -> [])
       view.members
   in
   go [] (Wire_ocaml.Views.v c)

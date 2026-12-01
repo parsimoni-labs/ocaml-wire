@@ -90,10 +90,23 @@ type field = {
     included. *)
 type tail = All | Zeros | Nul
 
+type sub = {
+  var : string;
+  path : string list option;
+  codec_id : int;
+  codec_name : string;
+  fixed_size : int option;
+  codec : T.struct_;
+}
+(** A record a field holds, in a plan that keeps records apart: the variable
+    that stands for its size, the field's path ([None] under an anonymous field
+    or for the elements of an array or a repeat), the id and the name of the
+    record's codec, its size when constant, and its struct. *)
+
 (** A step of the plan: a run of fields at constant offsets and its size, a span
     to skip, a gate over the nodes of an optional field, a sized region, a where
-    clause, or a field that takes the rest of its window, with the variable of
-    its size. *)
+    clause, a field that takes the rest of its window, with the variable of its
+    size, or the elements of an array or a repeat. *)
 type node =
   | Prefix of field list * int
   | Span of int T.expr
@@ -101,6 +114,18 @@ type node =
   | Region of int T.expr * bool * node list
   | Test of bool T.expr
   | Tail of tail * string
+  | Elems of elems
+
+and elems = {
+  size : int T.expr;
+  stride : int;
+  body : node list;
+  elem : sub option;
+}
+(** The elements of an array or a repeat: their bytes, the bytes of one element,
+    the nodes of one element, fields at offsets from its start and where clauses
+    only, and, in a plan that keeps records apart, the record each element is.
+*)
 
 val defaulted : node list -> bool
 (** [defaulted nodes] is [true] when [nodes] are those of an optional field with
@@ -137,19 +162,6 @@ val holds_word : (int * int) Smap.t -> string -> bool
 val is_leaf : 'a T.typ -> bool
 (** [is_leaf typ] is [true] when [typ] is read at a constant offset, in a
     prefix. *)
-
-type sub = {
-  var : string;
-  path : string list option;
-  codec_id : int;
-  codec_name : string;
-  fixed_size : int option;
-  codec : T.struct_;
-}
-(** A record a field holds, in a plan that keeps records apart: the variable
-    that stands for its size, the field's path ([None] under an anonymous
-    field), the id and the name of the record's codec, its size when constant,
-    and its struct. *)
 
 type st = {
   maps : maps;
@@ -237,6 +249,14 @@ val where_placed : node list -> node list
 val checked : field -> bool
 (** [checked f] is [true] when [f] has a check of its own, a {!Where} check
     aside. *)
+
+val elems_checked : elems -> bool
+(** [elems_checked e] is [true] when an element of [e] has a check: one of a
+    field, or a where clause. *)
+
+val elems_whole : elems -> bool
+(** [elems_whole e] is [true] when the bytes of [e] are a whole number of
+    elements whatever the input: a constant that is, or elements of one byte. *)
 
 val references : node list -> string list
 (** [references nodes] is the variables the checks, sizes and conditions of

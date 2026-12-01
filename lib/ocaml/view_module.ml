@@ -24,6 +24,7 @@ type member =
       slice : bool;
       uint : T.endian option;
     }
+  | Elements of { name : string; label : string; node : node; slice : bool }
 
 and bytes_at = Fixed of field | Sized of node
 
@@ -190,6 +191,18 @@ let bytes_member s label at =
       Some (Bytes { name = label; label; at; slice = false; uint })
   | None, None -> None
 
+(* Whether the elements of the array or the repeat [label] of [s] are
+   slices of the buffer: its element's type, through an optional field. *)
+let rec elems_slice : type a. a T.typ -> bool option = function
+  | T.Array { elem; _ } -> Some (bytes_slice elem = Some true)
+  | T.Repeat { elem; _ } -> Some (bytes_slice elem = Some true)
+  | T.Optional { inner; _ } -> elems_slice inner
+  | _ -> None
+
+let elements_member s label node =
+  let slice = typ_of s label { read = elems_slice } = Some true in
+  Elements { name = label; label; node; slice }
+
 let rec members_of s subs spans nodes =
   let members_of = members_of s subs spans in
   List.concat_map
@@ -204,6 +217,9 @@ let rec members_of s subs spans nodes =
                   bytes_member s f.label (Fixed f)
               | _ -> None)
             fields
+      | Elems _ as node when List.exists (fun (_, n) -> n == node) spans ->
+          let path, _ = List.find (fun (_, n) -> n == node) spans in
+          [ elements_member s (String.concat "_" path) node ]
       | (Span _ | Tail _) as span
         when List.exists (fun (_, n) -> n == span) spans -> (
           match List.find (fun (_, n) -> n == span) spans with
@@ -217,7 +233,7 @@ let rec members_of s subs spans nodes =
               | Some name -> [ Sub { name; sub; presence = None } ]
               | None -> [])
           | None -> [])
-      | Span _ | Test _ | Tail _ -> []
+      | Span _ | Test _ | Tail _ | Elems _ -> []
       | Region (_, _, body) -> members_of body
       | Gate (_, p, _, body) -> (
           match marker subs body with
@@ -235,7 +251,8 @@ let member_name = function
   | Scalar { name; _ }
   | Present { name; _ }
   | Sub { name; _ }
-  | Bytes { name; _ } ->
+  | Bytes { name; _ }
+  | Elements { name; _ } ->
       name
 
 (* An accessor takes its field's name, suffixed with ['_'] where that is a
@@ -246,6 +263,7 @@ let escape reserved = function
   | Present p -> Present { p with name = Names.escape reserved p.name }
   | Sub s -> Sub { s with name = Names.escape reserved s.name }
   | Bytes b -> Bytes { b with name = Names.escape reserved b.name }
+  | Elements e -> Elements { e with name = Names.escape reserved e.name }
 
 let record_of ~reserved ~id ~codec_name ~module_name ~fixed_size s =
   let plan, subs, spans = plan_apart s in
@@ -340,7 +358,7 @@ let rec contains target node =
   | Field id, Prefix (fields, _) ->
       List.exists (fun (f : field) -> f.id = id) fields
   | Marker v, Span (T.Ref (T.I, x)) -> x = v
-  | Bytes_span n, ((Span _ | Tail _) as m) -> n == m
+  | Bytes_span n, ((Span _ | Tail _ | Elems _) as m) -> n == m
   | Gate id, Gate (_, p, _, _) when p.id = id -> true
   | _, (Gate (_, _, _, body) | Region (_, _, body)) ->
       List.exists (contains target) body
@@ -619,7 +637,7 @@ let rec holds_tail nodes =
     (function
       | Tail _ -> true
       | Gate (_, _, _, body) | Region (_, _, body) -> holds_tail body
-      | Prefix _ | Span _ | Test _ -> false)
+      | Prefix _ | Span _ | Test _ | Elems _ -> false)
     nodes
 
 (* Where the region of [size] bytes at [p] ends, tested to lie in the
@@ -695,7 +713,7 @@ and step w ~top ~bad ~rest facts node p =
   | Tail (kind, _) -> (facts, past_tail w ~bad kind p)
   | Span (T.Ref (T.I, v)) when Option.is_some (sub_of w v) ->
       (facts, sub_end w ~bad (Option.get (sub_of w v)) p)
-  | Span size | Region (size, _, _) ->
+  | Span size | Region (size, _, _) | Elems { size; _ } ->
       (facts, skip w ~bad ~ahead:(next_need w ~top facts rest) size p)
   | Gate (c, _, _, body) -> (
       match simplify facts c with
@@ -880,7 +898,7 @@ let rec carries_stop t (r : record) =
   let rec tail = function
     | Tail _ -> true
     | Gate (_, _, _, body) | Region (_, _, body) -> List.exists tail body
-    | Prefix _ | Span _ | Test _ -> false
+    | Prefix _ | Span _ | Test _ | Elems _ -> false
   in
   List.exists tail r.plan.nodes
   || List.exists (fun (s : sub) -> carries_stop t (record_of_sub t s)) r.subs
@@ -1103,6 +1121,45 @@ let sub_accessor ~t ~run_in sub =
           (view w p))
   |> fun code -> (code, Fmt.str " : %s.t option" m)
 
+(* The value of an element of [e] at [at], and its type: the field of a
+   scalar element, read by the mode [m] from the [stride] bytes there; a
+   slice of them or their copy; the view of a record. *)
+let element ~target ~t ~slice (e : elems) at =
+  let m = result_mode target in
+  match (e.elem, e.body) with
+  | Some sub, _ ->
+      let md = module_name t sub in
+      (Fmt.str "{ %s.buf = buf; off = %s }" md at, md ^ ".t")
+  | None, Prefix ([ ({ store = Layout.Bytes n; _ } : field) ], _) :: _ ->
+      if slice then
+        ( Fmt.str "Bytesrw.Bytes.Slice.make_or_eod buf ~first:%s ~length:%d" at n,
+          "Bytesrw.Bytes.Slice.t" )
+      else (Fmt.str "%s.sub_string buf %s %d" m.src.checked at n, "string")
+  | None, Prefix ([ f ], _) :: _ ->
+      ( loaded m f ~size:e.stride ~lo:0 ~words:[] ~at:f.offset
+          { var = at; at = 0 },
+        carrier_type f )
+  | None, _ -> fail_unsupported "an element of more than one field"
+
+(* The accessor of an array or a repeat: the list of its elements, as
+   [View.get] answers it, built from the last element down to the first by a
+   loop that closes over nothing. Its bytes are found again, a size not
+   negative and an end in the buffer, so the bytes written after the check
+   read as some elements of the buffer, never past it. *)
+let elements_accessor ppf ~target ~t ~stop ~run ~name ~slice node =
+  let e = match node with Elems e -> e | _ -> assert false in
+  let value, ty = element ~target ~t ~slice e "at" in
+  let bad = absent_where "[]" in
+  run ~absent:"[]" ~bad ~target:(Bytes_span node) ~finish:(fun w _ p ->
+      let q = skip w ~bad ~ahead:None e.size p in
+      emit w
+        "let rec elements buf at first acc = if at < first then acc else \
+         elements buf (at - %d) first (%s :: acc) in\n"
+        e.stride value;
+      emit w "elements buf (%s + ((%s - %s) / %d - 1) * %d) %s []" (ptext p)
+        (ptext q) (ptext p) e.stride e.stride (ptext p))
+  |> pp_function ~stop ppf ~target ~name ~ret:(Fmt.str " : %s list" ty)
+
 let accessor ppf ~target ~t ~ends (r : record) member =
   let m = mode target in
   let stop = carries_stop t r in
@@ -1148,6 +1205,8 @@ let accessor ppf ~target ~t ~ends (r : record) member =
       pp_function ppf ~target ~name ~ret code
   | Bytes { name; at; slice; uint; _ } ->
       bytes_accessor ppf ~target ~stop ~run ~name ~at ~slice ~uint
+  | Elements { name; node; slice; _ } ->
+      elements_accessor ppf ~target ~t ~stop ~run ~name ~slice node
 
 (* [end_at buf len v] is where the record at [v] ends, or [-1]. *)
 let end_at ppf ~target ~t ~ends (r : record) =
@@ -1195,6 +1254,7 @@ let rec read_by_checks nodes =
       | Span e -> Sset.union acc (refs e)
       | Test e -> Sset.union acc (refs e)
       | Tail _ -> acc
+      | Elems e -> Sset.union acc (refs e.size)
       | Region (e, _, body) ->
           Sset.union (Sset.union acc (refs e)) (read_by_checks body)
       | Gate (c, _, _, body) ->
@@ -1564,6 +1624,18 @@ let pp_member_val ~target ~t ppf (r : record) = function
            (if slice then "a slice of its buffer, with no byte copied"
             else "a copy of its bytes")
            moved)
+  | Elements { name; node; slice; _ } ->
+      let e = match node with Elems e -> e | _ -> assert false in
+      let _, ty = element ~target ~t ~slice e "at" in
+      pp_val ~portable:(not slice) ~target ppf name
+        (of_view ~target (ty ^ " list"))
+        (Fmt.str
+           "[%s v] is the list of the elements of the field [%s] of the record \
+            [v], in order%s, [[]] when it is absent.%s"
+           name name
+           (if Option.is_some e.elem then ", each the view of its record"
+            else "")
+           moved)
 
 let pp_setter_val ~target ppf (name, (f : field)) =
   pp_val ~target ppf (setter_name name)
@@ -1642,6 +1714,9 @@ let pp_member ppf = function
   | Bytes { name; uint = Some _; _ } -> Fmt.pf ppf "%s (uint)" name
   | Bytes { name; slice; _ } ->
       Fmt.pf ppf "%s (%s)" name (if slice then "slice" else "string")
+  | Elements { name; node; _ } ->
+      let stride = match node with Elems e -> e.stride | _ -> 0 in
+      Fmt.pf ppf "%s (elements of %d bytes)" name stride
   | Sub { name; sub; presence } ->
       Fmt.pf ppf "%s : %s%s" name sub.codec_name
         (if Option.is_some presence then " (optional)" else "")

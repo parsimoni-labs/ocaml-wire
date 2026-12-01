@@ -6,7 +6,24 @@ module P = Wire_ocaml.Plan
 exception Unsupported of string
 
 let fail_unsupported fmt = Fmt.kstr (fun s -> raise (Unsupported s)) fmt
+
+let refuse ~codec reason =
+  Fmt.invalid_arg "Wire_rust: cannot specialise %s: %s" codec reason
+
 let ident = Wire.Private.Names.rust_ident
+
+(* The accessor name of a member of a record's view. *)
+let member_name = function
+  | P.Scalar { name; _ }
+  | P.Present { name; _ }
+  | P.Sub { name; _ }
+  | P.Bytes { name; _ }
+  | P.Elements { name; _ } ->
+      name
+
+(* The record of the codec [id] among the records [all]. *)
+let record_of_id all id =
+  List.find (fun (r : P.record) -> r.id = id) all.P.records
 
 (* A Rust string literal of [s]. Rust's are UTF-8, so a name that is not
    cannot be spelled. *)
@@ -236,6 +253,17 @@ let store_type = function
 
 (* The value of a field that is absent. *)
 let store_zero = function Num { kind = Float; _ } -> "0.0" | _ -> "0"
+
+(* The value of a field where it is absent: its default, or 0. *)
+let field_zero (f : P.field) =
+  match f.default with
+  | None -> if f.bit then "false" else store_zero f.store
+  | Some d when f.bit -> if Int64.equal d 0L then "false" else "true"
+  | Some d -> (
+      match f.store with
+      | Num { kind = Float; bytes = 4; _ } -> Fmt.str "f32::from_bits(%Ldu32)" d
+      | Num { kind = Float; _ } -> Fmt.str "f64::from_bits(%Ldi64 as u64)" d
+      | store -> Fmt.str "(%Ldi64 as %s)" d (store_type store))
 
 (* The [n] bytes at [k] of the array [b] as an array expression. *)
 let bytes_at b k n =
@@ -531,6 +559,21 @@ let rec scan_walk s nodes rest k =
       scan_walk s body child (fun s left ->
           if not at_most then line s "if !%s.is_empty() { return None; }" left;
           scan_walk s nodes next k)
+  | P.Elems e :: nodes ->
+      (* A whole number of elements, then each element's checks, over the
+         chunks of exactly its bytes. *)
+      let n = scan_size s e.size rest in
+      let child = s.fresh "r" and next = s.fresh "r" in
+      line s "let (%s, %s) = %s.split_at(%s as usize);" child next rest n;
+      if not (P.elems_whole e) then
+        line s "if %s.len() %% %d != 0 { return None; }" child e.stride;
+      if P.elems_checked e then begin
+        let el = s.fresh "el" in
+        line s "for %s in %s.chunks_exact(%d) {" el child e.stride;
+        scan_walk (indent s) e.body el (fun _ _ -> ());
+        line s "}"
+      end;
+      scan_walk s nodes next k
   | P.Gate _ :: _ -> scan_gates s nodes rest k
 
 (* A run of optional fields whose conditions exclude each other: the decision

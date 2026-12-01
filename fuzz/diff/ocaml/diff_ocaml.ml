@@ -238,6 +238,20 @@ let registry_shapes =
     "lookup";
     "optional_or(uint8)";
     "optional_or(false)";
+    "array(0,uint8)";
+    "array(3,uint16be)";
+    "array_seq(3,uint16be)";
+    "array_seq(0,uint8)";
+    "array(2,record)";
+    "array(3,bounded_u8)";
+    "array(2,enum_u16be)";
+    "repeat(6,enum)";
+    "repeat(0,uint8)";
+    "repeat(8,uint8)";
+    "repeat(7,uint16be)";
+    "repeat_seq(8,uint8)";
+    "repeat_seq(7,uint16be)";
+    "subcodec_var(repeat)";
   ]
 
 let registry =
@@ -1045,9 +1059,20 @@ let scan_corpus ?oracle (Diff_codecs.Scan c as case) backends =
 (* Written from the scanner's documentation: integers up to 64 bits (on a
    64-bit host), floats, [uint]s, bitfields, byte arrays and slices of any
    size, fields that take the rest of their bytes or end at a zero byte,
-   nested codecs, optional fields and sized regions, with no parameter and no
-   action, whose expressions read the integer fields before them in their own
-   record. *)
+   nested codecs, optional fields and sized regions, arrays and repeats of
+   elements of a constant size that hold no array nor repeat, with no
+   parameter and no action, whose expressions read the integer fields before
+   them in their own record, an element's its own fields only. *)
+let rec elements_free : type a. a T.typ -> bool = function
+  | T.Array _ | T.Repeat _ -> false
+  | T.Codec { codec_struct; _ } ->
+      List.for_all
+        (fun (T.Field f) -> elements_free f.field_typ)
+        codec_struct.fields
+  | T.Where { inner; _ } -> elements_free inner
+  | T.Enum { base; _ } -> elements_free base
+  | _ -> true
+
 let rec scan_typ_ok : type a. string list -> a T.typ -> bool =
  fun scope t ->
   let e : type b. b T.expr -> bool =
@@ -1071,7 +1096,15 @@ let rec scan_typ_ok : type a. string list -> a T.typ -> bool =
   | T.Single_elem { size; elem; _ } -> e size && scan_typ_ok scope elem
   | T.Optional { present; inner } -> e present && scan_typ_ok scope inner
   | T.Unit -> true
+  | T.Array { elem; _ } -> elem_ok elem
+  | T.Repeat { size; elem; _ } -> e size && elem_ok elem
   | _ -> false
+
+and elem_ok : type a. a T.typ -> bool =
+ fun t ->
+  match T.field_wire_size t with
+  | Some n -> n > 0 && elements_free t && scan_typ_ok [] t
+  | None -> false
 
 and struct_ok (s : T.struct_) =
   let rec fields scope = function

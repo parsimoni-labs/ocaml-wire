@@ -37,7 +37,7 @@ let name_of (r : P.record) label =
 let accessor (r : P.record) (m : P.member) =
   match m with
   | Scalar { field; _ } -> ident field.name
-  | Bytes { label; _ } -> ident (name_of r label)
+  | Bytes { label; _ } | Elements { label; _ } -> ident (name_of r label)
   | Sub { sub; _ } -> ident (name_of r (List.hd (Option.get sub.path)))
   | Present { presence; _ } ->
       let l = Filename.chop_suffix presence.name "_present" in
@@ -68,13 +68,47 @@ type case = {
    check fails a value no reference states. *)
 let tail_names g = [ g ^ "_len"; g ^ "_sum" ]
 
+(* An integer field's value, in its accessor's Rust type, as an [i64]. *)
+let is_int (f : P.field) =
+  match f.store with Int _ | Bits _ -> true | Bytes _ | Num _ -> false
+
+(* The [i64] of the element [x] of [e], as [Diff_codecs.elements_outputs]
+   takes it: an integer's value, and for a record the mix of its integer
+   fields; [None] for any other element. *)
+let element_int (all : P.records) (e : P.elems) x =
+  match (e.elem, e.body) with
+  | Some sub, _ ->
+      let sr =
+        List.find (fun (r : P.record) -> r.id = sub.codec_id) all.records
+      in
+      let ints =
+        List.filter_map
+          (function
+            | P.Scalar { field; _ } when is_int field ->
+                Fmt.kstr Option.some "%s.%s() as i64" x (ident field.name)
+            | _ -> None)
+          sr.members
+      in
+      if ints = [] then None
+      else
+        Fmt.kstr Option.some
+          "[%s].iter().fold(0i64, |a, &y| (a * 31 + y) & 0x3fff_ffff)"
+          (String.concat ", " ints)
+  | None, P.Prefix ([ f ], _) :: _ when is_int f ->
+      Fmt.kstr Option.some "(*%s as i64)" x
+  | None, _ -> None
+
 (* The outputs of the fields of [r], and of the records it holds, that take
-   the rest of their bytes or end at a zero byte. *)
+   the rest of their bytes or end at a zero byte, and of its arrays and
+   repeats of integers or records. *)
 let rec tails (all : P.records) prefix (r : P.record) =
   let global name = if prefix = "" then name else prefix ^ "_" ^ name in
   List.concat_map
     (function
       | P.Bytes { label; at = Sized (P.Tail _); _ } -> tail_names (global label)
+      | P.Elements { label; node = P.Elems e; _ }
+        when Option.is_some (element_int all e "x") ->
+          tail_names (global label)
       | P.Sub { sub; _ } ->
           tails all
             (global (String.concat "_" (Option.get sub.path)))
@@ -114,7 +148,10 @@ let view_glue (all : P.records) full =
         | P.Present { presence; _ } -> [ global prefix presence.name ]
         | P.Bytes { label; at = Sized (P.Tail _); _ } ->
             tail_names (global prefix label)
-        | P.Bytes _ -> []
+        | P.Elements { label; node = P.Elems e; _ }
+          when Option.is_some (element_int all e "x") ->
+            tail_names (global prefix label)
+        | P.Bytes _ | P.Elements _ -> []
         | P.Sub { sub; presence; _ } ->
             Option.fold ~none:[]
               ~some:(fun (o : P.output) -> [ global prefix o.name ])
@@ -144,7 +181,20 @@ let view_glue (all : P.records) full =
               "res[%d] = t.iter().fold(0i64, |a, &b| (a * 31 + b as i64) & \
                0x3fff_ffff);"
               (idx (g ^ "_sum"))
-        | P.Bytes _ -> ()
+        | P.Elements { label; node = P.Elems e; _ } as m -> (
+            (* What [Diff_codecs.elements_outputs] states for its elements. *)
+            match element_int all e "x" with
+            | None -> ()
+            | Some int ->
+                let g = global prefix label in
+                pr "let t = %s.%s();" var (accessor r m);
+                pr "res[%d] = t.len() as i64;" (idx (g ^ "_len"));
+                pr
+                  "res[%d] = t.iter().fold(0i64, |a, x| (a * 31 + %s) & \
+                   0x3fff_ffff);"
+                  (idx (g ^ "_sum"))
+                  int)
+        | P.Bytes _ | P.Elements _ -> ()
         | P.Sub { sub; presence; _ } as m ->
             let sr = record_of sub.codec_id in
             let prefix' =
@@ -269,7 +319,31 @@ let prelude =
 
 extern "C" {
     fn abort() -> !;
+    fn malloc(size: usize) -> *mut u8;
+    fn posix_memalign(out: *mut *mut u8, align: usize, size: usize) -> i32;
+    fn free(p: *mut u8);
 }
+
+// The lists of arrays and repeats are [Vec]s, allocated by the C library.
+struct Malloc;
+
+unsafe impl core::alloc::GlobalAlloc for Malloc {
+    unsafe fn alloc(&self, l: core::alloc::Layout) -> *mut u8 {
+        if l.align() <= 16 {
+            malloc(l.size())
+        } else {
+            let mut p = core::ptr::null_mut();
+            if posix_memalign(&mut p, l.align(), l.size()) == 0 { p } else { core::ptr::null_mut() }
+        }
+    }
+
+    unsafe fn dealloc(&self, p: *mut u8, _: core::alloc::Layout) {
+        free(p)
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Malloc = Malloc;
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {

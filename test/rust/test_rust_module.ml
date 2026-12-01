@@ -115,6 +115,7 @@ let test_defaults () =
   Alcotest.(check bool)
     "no presence" false
     (Rust_src.contains src "fn small_present")
+
 (* An array and a repeat answer the [Vec] of their elements, [alloc]'s, a
    record's each its [View]; the check tests that a repeat of elements of
    two bytes or more is a whole number of them, and runs each element's

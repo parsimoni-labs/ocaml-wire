@@ -478,6 +478,32 @@ record holds its buffer and its offset alone. In Rust the view borrows the
 bytes of its window, the accessor answers a `&[u8]` of them, and the walk
 scans its slice with `position` and `all`.
 
+An array or a repeat is a node of its own too, its elements: their bytes, a
+span checked as any is (an array's count times the bytes of an element, a
+repeat's budget), and the nodes of one element, its fields at constant
+offsets from the element's start and its where clauses, over variables no
+node outside reads. The generators read elements of a constant size, which
+`Wire.array` requires, and refuse a repeat of elements of variable size
+(`zeroterm`, a record of variable size, a `casetype`). The walk tests that a
+repeat's budget is a whole number of elements, unless the sizes prove it,
+and where an element has a check, a constraint, an enum or a where clause,
+runs them in one loop over the elements, a local function of the buffer and
+two positions that closes over nothing, so neither compiler allocates it and
+OxCaml's check stays `[@zero_alloc]`; it answers at the first element that
+fails. Elements with no check cost the span alone. The accessor answers the
+list `View.get` answers, built from the last element down by a loop of the
+same kind: an element's value in its carrier, a slice or a string of its
+bytes, or for a record the view of its module, which each element is a
+record of. It finds the elements' bytes again, a size not negative and an
+end inside the buffer, so bytes written after the check give some elements
+of the buffer and no read past it. The values read a record's list through
+its accessor, `encode` refuses a list whose elements do not fill their bytes,
+and the walk that finds the error names the field for a budget its window
+does not hold and for an element its bytes do not, and the element's own
+field under it for a record's failed check, as the codec does. In Rust the
+walk checks the chunks of exactly an element's bytes and the accessor answers
+a `Vec`.
+
 A codec the walk covers whose record is not one of named scalars at
 constant offsets has its values written beside the views (`Value_module`):
 each record its module holds has a record type and a printer, `of_view`,

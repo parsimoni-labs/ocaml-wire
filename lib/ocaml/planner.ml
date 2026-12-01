@@ -59,7 +59,8 @@ let mask width =
    [Gate] runs its nodes when its condition holds, as an optional field does; a
    [Region] runs its nodes in a sized window of their own, as a field with a
    size does; a [Test] is a where clause; a [Tail] takes the rest of the
-   window, or its bytes up to the first that is zero. Expressions refer to
+   window, or its bytes up to the first that is zero; [Elems] are the
+   elements of an array or a repeat, each the same nodes. Expressions refer to
    the variables the fields are bound to, unique across the plan, so a nested
    codec's field never stands for an outer field of the same name. *)
 
@@ -105,6 +106,17 @@ type field = {
    included. *)
 type tail = All | Zeros | Nul
 
+(* A record held by a field, kept as a span of its size where a plan keeps
+   records apart: [var] stands for that size. *)
+type sub = {
+  var : string;
+  path : string list option;
+  codec_id : int;
+  codec_name : string;
+  fixed_size : int option;
+  codec : T.struct_;
+}
+
 type node =
   | Prefix of field list * int
   | Span of int T.expr
@@ -112,6 +124,18 @@ type node =
   | Region of int T.expr * bool * node list
   | Test of bool T.expr
   | Tail of tail * string
+  | Elems of elems
+
+(* The elements of an array or a repeat: [size] bytes of elements of [stride]
+   bytes each. An element is [body], its fields at offsets from its start and
+   its where clauses, and, in a plan that keeps records apart, the record it
+   is. *)
+and elems = {
+  size : int T.expr;
+  stride : int;
+  body : node list;
+  elem : sub option;
+}
 
 type plan = {
   record : string;
@@ -401,17 +425,6 @@ let rec is_leaf : type a. a T.typ -> bool = function
 
 (* One past the longest [bytes]: no offset or size reaches it. *)
 let beyond = Sys.max_string_length + 1
-
-(* A record held by a field, kept as a span of its size where a plan keeps
-   records apart: [var] stands for that size. *)
-type sub = {
-  var : string;
-  path : string list option;
-  codec_id : int;
-  codec_name : string;
-  fixed_size : int option;
-  codec : T.struct_;
-}
 
 type st = {
   maps : maps;
@@ -771,7 +784,12 @@ and composite : type a.
   | T.Unit -> []
   | T.Optional_or { present; inner; default } ->
       optional_or st path ~name env present inner default
-  | T.Repeat _ -> fail_unsupported "a repeated field"
+  | T.Array { len = T.Int n; elem; _ } ->
+      [ items st path (fun stride -> T.Int (n * stride)) elem ]
+  | T.Array _ -> fail_unsupported "an array whose length is not a literal"
+  | T.Repeat { size; elem; _ } ->
+      let size = bind st env size in
+      [ items st path (fun _ -> size) elem ]
   | t -> fail_unsupported "its type, %a" T.pp_typ t
 
 and optional_or : type a.
@@ -828,6 +846,60 @@ and optional_or : type a.
   in
   [ Gate (present, p, added [] st.outs, body) ]
 
+(* The node of the elements of an array or a repeat of [elem], whose bytes
+   [size] gives from the bytes of one element. An element reads no field
+   outside it and names no output, and its record, when it is one, is planned
+   inline, as a run of fields at constant offsets; a plan that keeps records
+   apart also keeps that record, and the node by the field's path. *)
+and items : type a.
+    st -> string list option -> (int -> int T.expr) -> a T.typ -> node =
+ fun st path size elem ->
+  let subs = st.subs in
+  st.subs <- None;
+  let body =
+    Fun.protect
+      ~finally:(fun () -> st.subs <- subs)
+      (fun () -> element st None ~name:None [] elem)
+  in
+  (* Its fields, one run at constant offsets from its start, then its where
+     clauses. *)
+  let fields, tests, stride =
+    List.fold_left
+      (fun (fields, tests, n) -> function
+        | Prefix (fs, k) ->
+            ( fields @ List.map (fun f -> { f with offset = f.offset + n }) fs,
+              tests,
+              n + k )
+        | Test _ as t -> (fields, tests @ [ t ], n)
+        | _ -> fail_unsupported "an element of variable size")
+      ([], [], 0) body
+  in
+  if stride <= 0 then fail_unsupported "an element of no byte";
+  let body = Prefix (fields, stride) :: tests in
+  let elem =
+    match (subs, elem) with
+    | Some held, T.Codec { codec_struct; codec_id; codec_name; _ } ->
+        let var = fresh st "s" "elem" in
+        let sub =
+          {
+            var;
+            path = None;
+            codec_id;
+            codec_name;
+            fixed_size = Some stride;
+            codec = codec_struct;
+          }
+        in
+        st.subs <- Some (sub :: held);
+        Some sub
+    | _ -> None
+  in
+  let node = Elems { size = size stride; stride; body; elem } in
+  (match (st.subs, path) with
+  | Some _, Some p -> st.spans <- (p, node) :: st.spans
+  | _ -> ());
+  node
+
 and element : type a.
     st ->
     string list option ->
@@ -883,7 +955,8 @@ let rec plan_wide ranges nodes =
       | Test e -> wide_expr ranges e
       | Tail _ -> false
       | Gate (e, _, _, body) -> wide_expr ranges e || plan_wide ranges body
-      | Region (e, _, body) -> wide_expr ranges e || plan_wide ranges body)
+      | Region (e, _, body) -> wide_expr ranges e || plan_wide ranges body
+      | Elems e -> wide_expr ranges e.size || plan_wide ranges e.body)
     nodes
 
 let plan_with ?(maps = no_maps) ~subs (s : T.struct_) =
@@ -921,7 +994,7 @@ let rec fields_of nodes =
     (function
       | Prefix (fs, _) -> fs
       | Gate (_, _, _, b) | Region (_, _, b) -> fields_of b
-      | Span _ | Test _ | Tail _ -> [])
+      | Span _ | Test _ | Tail _ | Elems _ -> [])
     nodes
 
 (* Realistic codecs nest optional fields at most this deep, and up to it
@@ -938,7 +1011,7 @@ let slots nodes =
             if depth >= slot_depth then present :: under
             else go (depth + 1) body
         | Region (_, _, body) -> go depth body
-        | Prefix _ | Span _ | Test _ | Tail _ -> [])
+        | Prefix _ | Span _ | Test _ | Tail _ | Elems _ -> [])
       nodes
   in
   go 0 nodes
@@ -985,13 +1058,28 @@ let where_placed nodes =
         placed (Gate (c, o, os, placed [] body) :: before) rest
     | Region (n, at_most, body) :: rest ->
         placed (Region (n, at_most, placed [] body) :: before) rest
-    | ((Prefix _ | Span _ | Tail _) as node) :: rest ->
+    | ((Prefix _ | Span _ | Tail _ | Elems _) as node) :: rest ->
         placed (node :: before) rest
   in
   placed [] nodes
 
 (* Whether a field has checks of its own, the record's where clause aside. *)
 let checked f = List.exists (fun c -> c.kind <> Where) f.checks
+
+(* Whether an element of [e] has a check: one of a field, or a where
+   clause. *)
+let elems_checked e =
+  List.exists
+    (function
+      | Prefix (fields, _) -> List.exists (fun f -> f.checks <> []) fields
+      | Test _ -> true
+      | _ -> false)
+    e.body
+
+(* Whether the bytes of [e] are a whole number of elements whatever the
+   input: a constant that is, or elements of one byte. *)
+let elems_whole e =
+  match e.size with T.Int k -> k mod e.stride = 0 | _ -> e.stride = 1
 
 (* The variables the checks, sizes and conditions read. *)
 let rec references nodes =
@@ -1005,7 +1093,8 @@ let rec references nodes =
       | Test e -> T.collect_refs e
       | Tail _ -> []
       | Gate (e, _, _, body) -> T.collect_refs e @ references body
-      | Region (e, _, body) -> T.collect_refs e @ references body)
+      | Region (e, _, body) -> T.collect_refs e @ references body
+      | Elems e -> T.collect_refs e.size @ references e.body)
     nodes
 
 (* {2 Facts}

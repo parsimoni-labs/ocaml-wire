@@ -22,6 +22,9 @@
 (copy_files
  (files ../ocaml/test_value_module.{ml,mli}))
 
+(copy_files
+ (files ../ocaml/test_access.{ml,mli}))
+
 (rule
  (copy ../ocaml/test.ml test.ox.ml))
 
@@ -290,6 +293,7 @@
   test_value_module
   test_scan
   test_maps
+  test_access
   g_ipv4
   g_ipv4_record
   g_mixed_record

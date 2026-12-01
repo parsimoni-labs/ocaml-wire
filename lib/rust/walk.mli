@@ -11,8 +11,19 @@ exception Unsupported of string
 val fail_unsupported : ('a, Format.formatter, unit, 'b) format4 -> 'a
 (** [fail_unsupported fmt] raises {!Unsupported} with the formatted reason. *)
 
+val refuse : codec:string -> string -> 'a
+(** [refuse ~codec reason] raises [Invalid_argument]: [Wire_rust] cannot
+    specialise the codec [codec], for [reason]. *)
+
 val ident : string -> string
 (** [ident name] is {!Wire.Private.Names.rust_ident}. *)
+
+val member_name : P.member -> string
+(** [member_name m] is the name of the accessor of [m]. *)
+
+val record_of_id : P.records -> int -> P.record
+(** [record_of_id all id] is the record of the codec [id] among [all]. Raises
+    [Not_found] when none is. *)
 
 val rust_string : string -> string
 (** [rust_string s] is the Rust string literal of [s]. Raises {!Unsupported}
@@ -63,6 +74,9 @@ val store_type : Wire.Private.Layout.store -> string
 
 val store_zero : Wire.Private.Layout.store -> string
 (** [store_zero s] is the value of a field stored as [s] that is absent. *)
+
+val field_zero : P.field -> string
+(** [field_zero f] is the value of [f] where it is absent: its default, or 0. *)
 
 val load : string -> int -> int -> Wire.Private.Types.endian -> string -> string
 (** [load b k bytes endian ty] loads the [ty] of [bytes] bytes at [k] of the

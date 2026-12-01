@@ -1555,9 +1555,164 @@ let tail_scan =
       corpus = tail_corpus;
     }
 
+let mix ints =
+  List.fold_left (fun a x -> ((a * 31) + x) land 0x3fff_ffff) 0 ints
+
+let elements_outputs name ints =
+  [ (name ^ "_len", List.length ints); (name ^ "_sum", mix ints) ]
+
+(* Arrays and repeats: three big-endian 16-bit integers, a closed enum of a
+   byte repeated over the bytes [count] gives, records of a byte and a
+   constrained 16-bit integer repeated over the bytes [pairs] gives, which
+   need not be a whole number of them, and two records of a constrained
+   byte. *)
+type elems_record = {
+  count : Wire.UInt8.t;
+  pairs : Wire.UInt8.t;
+  words : Wire.UInt16.t list;
+  colours : Wire.UInt8.t list;
+  points : (Wire.UInt8.t * Wire.UInt16.t) list;
+  levels : Wire.UInt8.t list;
+  last : Wire.UInt8.t;
+}
+
+let elems_codec =
+  let open Wire in
+  let point =
+    Codec.v "ScanElemsPoint"
+      (fun x y -> (x, y))
+      Codec.
+        [
+          Field.v "x" uint8 $ fst;
+          Field.v "y" uint16be ~where:(fun y -> Expr.(Field.ref y < int 1000))
+          $ snd;
+        ]
+  in
+  let level =
+    Codec.v "ScanElemsLevel" Fun.id
+      Codec.
+        [
+          Field.v "v" uint8 ~where:(fun v ->
+              Expr.(Field.ref v >= int 10 && Field.ref v <= int 100))
+          $ Fun.id;
+        ]
+  in
+  let colour =
+    enum "ScanElemsColour" [ ("Red", 1); ("Green", 2); ("Blue", 3) ] uint8
+  in
+  let count = Field.v "count" uint8 and pairs = Field.v "pairs" uint8 in
+  Codec.v "ScanElems"
+    (fun count pairs words colours points levels last ->
+      { count; pairs; words; colours; points; levels; last })
+    Codec.
+      [
+        (count $ fun r -> r.count);
+        (pairs $ fun r -> r.pairs);
+        (Field.v "words" (array ~len:(int 3) uint16be) $ fun r -> r.words);
+        ( Field.repeat "colours" ~size:(Field.ref count) colour $ fun r ->
+          r.colours );
+        ( Field.repeat "points" ~size:(Field.ref pairs) (codec point) $ fun r ->
+          r.points );
+        (Field.v "levels" (array ~len:(int 2) (codec level)) $ fun r -> r.levels);
+        (Field.v "last" uint8 $ fun r -> r.last);
+      ]
+
+let elems_values r =
+  let open Wire in
+  [
+    ("count", UInt8.to_int r.count);
+    ("pairs", UInt8.to_int r.pairs);
+    ("last", UInt8.to_int r.last);
+  ]
+  @ elements_outputs "words" (List.map UInt16.to_int r.words)
+  @ elements_outputs "colours" (List.map UInt8.to_int r.colours)
+  @ elements_outputs "points"
+      (List.map
+         (fun (x, y) -> mix [ UInt8.to_int x; UInt16.to_int y ])
+         r.points)
+  @ elements_outputs "levels"
+      (List.map (fun v -> mix [ UInt8.to_int v ]) r.levels)
+
+(* The frame of {!elems_codec} of [colours] colours and [points] points, its
+   other bytes from [raw], each a value its field accepts. *)
+let elems_frame ~raw ~colours ~points =
+  let byte k =
+    if Bytes.length raw = 0 then 0x5a
+    else Bytes.get_uint8 raw (k mod Bytes.length raw)
+  in
+  let b = Buffer.create 32 in
+  Buffer.add_uint8 b colours;
+  Buffer.add_uint8 b (3 * points);
+  for k = 0 to 5 do
+    Buffer.add_uint8 b (byte k)
+  done;
+  for k = 0 to colours - 1 do
+    Buffer.add_uint8 b (1 + (byte (k + 6) mod 3))
+  done;
+  for k = 0 to points - 1 do
+    Buffer.add_uint8 b (byte (k + 7));
+    Buffer.add_uint16_be b (byte (k + 8) * 3)
+  done;
+  Buffer.add_uint8 b (10 + (byte 9 mod 91));
+  Buffer.add_uint8 b (10 + (byte 10 mod 91));
+  Buffer.add_uint8 b (byte 11);
+  Buffer.to_bytes b
+
+(* [f], and [f] with each byte a check or a size reads changed: a count and
+   a size of points one more and one less, a colour no case has, a point
+   whose integer is too large, a level out of its range. *)
+let elems_variants ~colours f =
+  let changed at x =
+    let g = Bytes.copy f in
+    if at >= 0 && at < Bytes.length g then Bytes.set_uint8 g at x;
+    g
+  in
+  let n = Bytes.length f in
+  let at k = if k < n then Bytes.get_uint8 f k else 0 in
+  let points = 8 + colours in
+  [
+    f;
+    changed 0 (at 0 + 1);
+    changed 0 (max 0 (at 0 - 1));
+    changed 1 (at 1 + 1);
+    changed 1 (max 0 (at 1 - 1));
+    changed 1 (at 1 + 3);
+    changed 8 0;
+    changed 8 4;
+    changed (points + 1) 0x03;
+    changed (n - 3) 5;
+    changed (n - 2) 200;
+    changed 1 255;
+  ]
+
+let elems_frames raw =
+  List.concat_map
+    (fun (colours, points) ->
+      elems_variants ~colours (elems_frame ~raw ~colours ~points))
+    [ (0, 0); (1, 0); (0, 1); (3, 2); (7, 5); (2, 9) ]
+
+(* Each frame cut at every length, and with a byte after it. *)
+let elems_corpus () =
+  let cuts f =
+    Bytes.cat f (Bytes.make 1 '\007')
+    :: List.init (Bytes.length f + 1) (fun n -> Bytes.sub f 0 n)
+  in
+  List.concat_map cuts
+    (elems_frames (Bytes.of_string "\x01\xfe\x80\x7f\x00\xff\x10\x33\x99"))
+
+let elems_scan =
+  Scan
+    {
+      label = "scan_elems";
+      codec = elems_codec;
+      project = elems_values;
+      inputs = (fun raw -> raw :: elems_frames raw);
+      corpus = elems_corpus;
+    }
+
 (* The structured cases whose expressions the Hardcaml decoder does not
    write, and those of fields it does not read. *)
-let software_only = [ "scan_arith"; "scan_num"; "scan_tail" ]
+let software_only = [ "scan_arith"; "scan_num"; "scan_tail"; "scan_elems" ]
 
 let scan_cases =
   (refined_size_scan :: bit_guard_scans)
@@ -1592,6 +1747,7 @@ let scan_cases =
       arith_scan;
       num_scan;
       tail_scan;
+      elems_scan;
     ]
 
 let hardware_cases =

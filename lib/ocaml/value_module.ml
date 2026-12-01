@@ -70,6 +70,8 @@ let rec typ_text : type a. V.t -> a T.typ -> string =
   | T.All_bytes | T.All_zeros | T.Zeroterm | T.Zeroterm_at_most _ -> "string"
   | T.Unit -> "unit"
   | T.Uint_var _ -> rt ^ ".UInt63.t"
+  | T.Array { elem; _ } -> typ_text t elem ^ " list"
+  | T.Repeat { elem; _ } -> typ_text t elem ^ " list"
   | typ -> (
       match leaf typ with
       | Some s -> store_type s
@@ -103,6 +105,17 @@ let scalar r l =
   member r (function V.Scalar { field; _ } -> field.label = l | _ -> false)
 
 let bytes r l = member r (function V.Bytes b -> b.label = l | _ -> false)
+
+let elements r l =
+  member r (function V.Elements e -> e.label = l | _ -> false)
+
+(* The elements of the member [m], from its accessor: a record's each made
+   its value. *)
+let elements_value t m =
+  match m with
+  | V.Elements { name; node = Elems { elem = Some sub; _ }; _ } ->
+      Fmt.str "(List.map %s.of_view (%s v'))" (sub_module t sub.codec_id) name
+  | m -> Fmt.str "(%s v')" (V.member_name m)
 
 let sub r l =
   member r (function V.Sub { sub; _ } -> sub.path = Some [ l ] | _ -> false)
@@ -161,10 +174,22 @@ let rec value : type a. V.t -> V.record -> string -> a T.typ -> string =
       match bytes r l with
       | Some m -> Fmt.str "(%s v')" (name m)
       | None -> missing ())
+  | T.Array _ | T.Repeat _ -> (
+      match elements r l with
+      | Some m -> elements_value t m
+      | None -> missing ())
   | _ -> (
       match (scalar r l, bytes r l) with
       | Some m, _ | None, Some m -> read m
       | None, None -> missing ())
+
+(* The printer of a list whose elements [pp_elem] prints. *)
+let pp_list pp_elem =
+  Fmt.str
+    "(fun ppf l -> Format.pp_print_char ppf '['; List.iteri (fun i x -> if i > \
+     0 then Format.pp_print_string ppf \"; \"; %s ppf x) l; \
+     Format.pp_print_char ppf ']')"
+    pp_elem
 
 (* The printer of a value of [typ], with [Format]'s primitives and the
    carriers' printers only. *)
@@ -192,6 +217,8 @@ let rec pp_text : type a. V.t -> a T.typ -> string =
       "(fun ppf s -> Format.pp_print_string ppf (String.escaped s))"
   | T.Unit -> "(fun ppf () -> Format.pp_print_string ppf \"()\")"
   | T.Uint_var _ -> rt ^ ".UInt63.pp"
+  | T.Array { elem; _ } -> pp_list (pp_text t elem)
+  | T.Repeat { elem; _ } -> pp_list (pp_text t elem)
   | typ -> (
       match leaf typ with
       | Some (Bits _) | None -> "Format.pp_print_int"
@@ -465,6 +492,79 @@ let pp_tail ppf e env ~p node kind =
       Fmt.pf ppf "if write then Bytes.set_uint8 buf %s 0;@\n" p;
       Fmt.str "(%s + 1)" p
 
+(* The plain value [x] of an element of [typ], an array's or a repeat's. *)
+let rec elem_plain : type a. store -> string -> a T.typ -> string =
+ fun store x typ ->
+  match typ with
+  | T.Array { elem; _ } -> plain store x elem
+  | T.Repeat { elem; _ } -> plain store x elem
+  | T.Optional { inner; _ } -> elem_plain store x inner
+  | _ -> invalid_arg "Value_module: a field of no elements"
+
+(* The member of the elements [node], by its label. *)
+let elements_label (r : V.record) node =
+  List.find_map
+    (function
+      | V.Elements { label; node = n; _ } when n == node -> Some label
+      | _ -> None)
+    r.members
+
+(* The elements of an array or a repeat: as many as fill their bytes, each
+   written at its place, a record by its own encoder, which refuses its
+   values as the codec's does; an anonymous field's bytes are zeros. *)
+let pp_elems ppf e env ~p node (el : elems) =
+  let label = elements_label e.r node in
+  let n = e.fresh () in
+  Fmt.pf ppf "let %s = %s in@\n" n (text e.r el.size);
+  Fmt.pf ppf "%s;@\n" (refuse_if (n ^ " < 0") "a negative size");
+  (match Option.bind label (env_value env) with
+  | None -> Fmt.pf ppf "if write then Bytes.fill buf %s %s '\\000';@\n" p n
+  | Some xs -> (
+      Fmt.pf ppf "%s;@\n"
+        (refuse_if
+           (Fmt.str "List.length %s * %d <> %s" xs el.stride n)
+           "its elements do not fill their bytes");
+      let i = e.fresh () and x = e.fresh () in
+      let at = Fmt.str "(%s + %s * %d)" p i el.stride in
+      let each fmt =
+        Fmt.kstr
+          (fun body ->
+            Fmt.pf ppf "List.iteri (fun %s %s -> %s) %s;@\n" i x body xs)
+          fmt
+      in
+      match (el.elem, el.body) with
+      | Some sub, _ ->
+          each "ignore (%s.encode_at ~write %s buf %s : int)"
+            (sub_module e.t sub.codec_id)
+            x at
+      | None, Prefix ([ { store = Bytes k; _ } ], _) :: _ ->
+          let slice =
+            match elements e.r (Option.get label) with
+            | Some (V.Elements { slice; _ }) -> slice
+            | _ -> false
+          in
+          let length = bytes_length slice x in
+          each
+            "if %s <> %d then %s.byte_length ~expected:%d ~actual:%s;@\n\
+             if write then %s"
+            length k errors k length
+            (blit slice x ~at ~n:(string_of_int k))
+      | None, Prefix ([ f ], _) :: _ ->
+          let b = Buffer.create 128 in
+          let bppf = Format.formatter_of_buffer b in
+          let q = pp_prefix bppf e env ~p:at [ f ] el.stride in
+          Format.pp_print_flush bppf ();
+          ignore q;
+          let typ =
+            match field_of e.r.struct_ (Option.get label) with
+            | Some (_, T.Field fd) -> elem_plain f.store x fd.field_typ
+            | None -> invalid_arg "Value_module: an element of no field"
+          in
+          each "let %s = %s in@\n%s()" f.id typ (Buffer.contents b)
+      | None, _ -> invalid_arg "Value_module: an element of more than one field"
+      ));
+  Fmt.str "(%s + %s)" p n
+
 (* An optional field of the record's own is a function of its own, which
    binds the values it reads again, so each function of the encoder stays
    small. Its name has a prime, which no accessor's has. *)
@@ -511,6 +611,7 @@ and pp_node ppf e env ~p node =
       | None -> invalid_arg "Value_module: a record of no field")
   | Span size -> pp_span ppf e env ~p node size
   | Tail (kind, _) -> pp_tail ppf e env ~p node kind
+  | Elems el -> pp_elems ppf e env ~p node el
   | Gate (cond, presence, _, body) -> pp_gate e env ~p cond presence body
   | Region (size, at_most, body) ->
       let n = e.fresh () in
@@ -784,6 +885,7 @@ let rec region_label e nodes =
               | V.Bytes { label; at = Sized n; _ } when n == node -> Some label
               | _ -> None)
             e.er.members
+      | Elems _ as node -> elements_label e.er node
       | Gate (_, _, _, body) | Region (_, _, body) -> region_label e body
       | Prefix _ | Test _ -> None)
     nodes
@@ -848,6 +950,68 @@ let cut_error e ~p code =
   Fmt.str "(%s buf length p0 path%s%s)" f at
     (String.concat "" (List.map (fun id -> " " ^ id) free))
 
+(* The elements of an array or a repeat: their bytes, the field named where
+   the window is too short for them; then each element in turn, one its
+   bytes do not hold named as the field, then its checks, a record's by its
+   own walk, named under the field. A function of its own walks them. *)
+let pp_error_elems ppf e ~p ~path node (el : elems) =
+  let name =
+    Option.fold ~none:"" ~some:(name_in e) (elements_label e.er node)
+  in
+  let field = path_text path name in
+  let n = e.efresh () in
+  Fmt.pf ppf "let %s = %s in@\n" n (text e.er el.size);
+  Fmt.pf ppf "%s;@\n"
+    (eof ~at:p ~expected:(Fmt.str "(max 0 %s)" n)
+       ~got:(Fmt.str "(length - %s)" p)
+       ~field "%s < 0 || %s > length - %s" n n p);
+  (* Bytes that are not a whole number of elements are short before any
+     element is read, as the codec finds them. *)
+  if not (elems_whole el) then
+    Fmt.pf ppf "%s;@\n"
+      (eof
+         ~at:(Fmt.str "(%s + %s - %s mod %d)" p n n el.stride)
+         ~expected:(string_of_int el.stride)
+         ~got:(Fmt.str "(%s mod %d)" n el.stride)
+         ~field "%s mod %d <> 0" n el.stride);
+  let check =
+    match (el.elem, el.body) with
+    | Some sub, _ ->
+        Fmt.str "ignore (%s.error_at buf stop q %s : int);@\n"
+          (sub_module e.et sub.codec_id)
+          (path_text "path" name)
+    | None, Prefix ([ { store = Bytes _; _ } ], _) :: _ -> ""
+    | None, Prefix ([ fd ], _) :: _ ->
+        Fmt.str "let %s = %s in@\n" fd.id (read fd ~at:"q")
+        ^ String.concat ""
+            (List.map
+               (fun (c : check) ->
+                 fail_check (text e.er c.cond) ~at:"q"
+                   ~field:(path_text "path" name) ~record:("q", "path") fd c
+                 ^ ";\n")
+               fd.checks)
+    | None, _ -> invalid_arg "Value_module: an element of more than one field"
+  in
+  if check <> "" || not (elems_whole el) then begin
+    let f = Fmt.str "error_at'%s" (e.efresh ()) in
+    Fmt.pf
+      (Format.formatter_of_buffer e.edefs)
+      "let rec %s %s path q stop =@\n\
+       if q < stop then begin@\n\
+       %s;@\n\
+       %s%s buf path (q + %d) stop@\n\
+       end@\n\
+       @\n\
+       %!"
+      f
+      (if Record_module.uses check "buf" then "buf" else "_buf")
+      (eof ~at:"q" ~expected:(string_of_int el.stride) ~got:"(stop - q)"
+         ~field:(path_text "path" name) "q > stop - %d" el.stride)
+      check f el.stride;
+    Fmt.pf ppf "%s buf %s %s (%s + %s);@\n" f path p p n
+  end;
+  Fmt.str "(%s + %s)" p n
+
 let rec pp_errors ?short ppf e ~p ~path nodes =
   List.fold_left
     (fun p node ->
@@ -909,6 +1073,7 @@ and pp_error ?short ppf e ~p ~path node =
           Fmt.pf ppf "fail_unless (%s >= 0) %s %s %s.Missing_terminator;@\n" z p
             field error;
           Fmt.str "(%s + 1)" z)
+  | Elems el -> pp_error_elems ppf e ~p ~path node el
   | Gate (cond, _, _, body) ->
       let b = Buffer.create 256 in
       let bppf = Format.formatter_of_buffer b in

@@ -29,7 +29,8 @@ let accessors c =
       | Bool { name; _ }
       | Record { name; _ }
       | Bytes { name; _ }
-      | Uint { name } ->
+      | Uint { name }
+      | Elements { name } ->
           name)
     (Wire_ocaml.Views.v c).members
 
@@ -195,7 +196,7 @@ let rec view_zeros ~fill (view : Wire_ocaml.Views.t) =
             | Num { output; _ }
             | Bool { output; _ } ->
                 Fmt.str "[ (%S, %s) ]" output fill
-            | Bytes _ | Uint _ -> "[]"
+            | Bytes _ | Uint _ | Elements _ -> "[]"
             | Record { presence; view; _ } ->
                 (match presence with
                   | Some p -> Fmt.str "[ (%S, %s) ]" p fill ^ " @ "
@@ -218,7 +219,7 @@ and view_member ~m ~path = function
         path name
   | Num { name; output; bits } ->
       Fmt.str "[ (%S, Int64.to_int (%s (%s.%s v))) ]" output bits path name
-  | Bytes _ | Uint _ -> "[]"
+  | Bytes _ | Uint _ | Elements _ -> "[]"
   | Bool { name; output } ->
       Fmt.str "[ (%S, Bool.to_int (%s.%s v)) ]" output path name
   | Record { name; presence; view } ->
@@ -233,7 +234,7 @@ and view_member ~m ~path = function
       let read =
         List.exists
           (function
-            | Wire_ocaml.Views.Bytes _ | Uint _ -> false
+            | Wire_ocaml.Views.Bytes _ | Uint _ | Elements _ -> false
             | Int _ | Num _ | Bool _ | Record _ -> true)
           view.members
       in
@@ -243,10 +244,51 @@ and view_member ~m ~path = function
         (view_outputs ~m ~path:sub view)
         (presence_is 0) (view_zeros ~fill view)
 
+(* The function from the value of the integer field [f], as its accessor
+   answers it, to its [int]; [None] for any other field. *)
+let int_of (f : P.field) =
+  match f.store with
+  | Int { width = (8 | 16) as w; signed; _ } ->
+      Fmt.kstr Option.some "Wire_runtime.%sInt%d.to_int"
+        (if signed then "S" else "U")
+        w
+  | Int { signed; _ } ->
+      Fmt.kstr Option.some "Wire_runtime.%sInt32.to_int"
+        (if signed then "S" else "U")
+  | Bits _ -> Some "Fun.id"
+  | Bytes _ | Num _ -> None
+
+(* The [int] of an element of [e], in the scanner [m], as
+   {!Diff_codecs.elements_outputs} takes it: an integer's value, and for a
+   record those of its integer fields mixed; [None] for any other element. *)
+let element_int ~m ~all (e : P.elems) =
+  match (e.elem, e.body) with
+  | Some sub, _ ->
+      let sr = List.find (fun (r : P.record) -> r.id = sub.codec_id) all in
+      let md = m ^ "." ^ Option.get sr.module_name in
+      let ints =
+        List.filter_map
+          (function
+            | P.Scalar { name; field } ->
+                Option.map
+                  (fun conv -> Fmt.str "%s (%s.%s x)" conv md name)
+                  (int_of field)
+            | _ -> None)
+          sr.members
+      in
+      if ints = [] then None
+      else
+        Fmt.kstr Option.some "(fun x -> Diff_codecs.mix [ %s ])"
+          (String.concat "; " ints)
+  | None, P.Prefix ([ f ], _) :: _ -> int_of f
+  | None, _ -> None
+
 (* The outputs the views of [r] hand out for its fields that take the rest of
-   their bytes or end at a zero byte, and for those of the records it holds,
-   named as {!Diff_ocaml.tail_outputs} names them: the names, and their
-   values from the view [v] in the module [path] of the scanner [m]. *)
+   their bytes or end at a zero byte, its arrays and repeats of integers or
+   records, and for those of the records it holds, named as
+   {!Diff_ocaml.tail_outputs} and {!Diff_codecs.elements_outputs} name them:
+   the names, and their values from the view [v] in the module [path] of the
+   scanner [m]. *)
 let rec view_tails ~m ~path ~all prefix (r : P.record) =
   let global name = if prefix = "" then name else prefix ^ "_" ^ name in
   let parts =
@@ -257,6 +299,15 @@ let rec view_tails ~m ~path ~all prefix (r : P.record) =
             Some
               ( [ g ^ "_len"; g ^ "_sum" ],
                 Fmt.str "Diff_ocaml.tail_outputs %S (%s.%s v)" g path name )
+        | P.Elements { name; label; node = P.Elems e; _ } ->
+            let g = global label in
+            Option.map
+              (fun conv ->
+                ( [ g ^ "_len"; g ^ "_sum" ],
+                  Fmt.str
+                    "Diff_codecs.elements_outputs %S (List.map %s (%s.%s v))" g
+                    conv path name ))
+              (element_int ~m ~all e)
         | P.Sub { name; sub; presence } -> (
             let sr =
               List.find (fun (r : P.record) -> r.id = sub.codec_id) all
@@ -311,7 +362,8 @@ let pp_view_backend ppf ~m ~codec ~ls c =
     (if
        tails = []
        && List.for_all
-            (function Wire_ocaml.Views.Bytes _ -> true | _ -> false)
+            (function
+              | Wire_ocaml.Views.Bytes _ | Elements _ -> true | _ -> false)
             (Wire_ocaml.Views.v c).members
      then "_"
      else "v")

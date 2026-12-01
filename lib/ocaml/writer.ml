@@ -129,7 +129,7 @@ let rec placed around = function
           Option.map (fun (o : output) -> (o.name, (o, f, around))) f.output)
         fields
       @ placed around rest
-  | (Span _ | Test _ | Tail _) :: rest -> placed around rest
+  | (Span _ | Test _ | Tail _ | Elems _) :: rest -> placed around rest
 
 (* A step of a path matches a member by its accessor's name, or by the
    codec's name of its field. *)
@@ -140,7 +140,7 @@ let matches ~fields c m =
     | View_module.Scalar { field; _ } -> field.name = c
     | Sub { sub = { path = Some p; _ }; _ } ->
         List.nth_opt (List.rev p) 0 = Some (Planner.label c)
-    | Present _ | Sub _ | Bytes _ -> false
+    | Present _ | Sub _ | Bytes _ | Elements _ -> false
 
 (* The output a fold path names, the presence outputs of the optional layers
    it goes through, innermost first, and the accessors' names of its steps. *)
