@@ -600,6 +600,7 @@ let rec resolved : type a.
   | T.Param_ref p -> (
       match param with Some f -> T.Ref (T.I, f p.name) | None -> e)
   | T.Int _ | T.Int64 _ | T.Bool _ | T.Ref (T.I, _) | T.Field_pos -> e
+  | T.Previous (first, a) -> T.Previous (r first, r a)
 
 (* [e] over the variables of [env], the scalars bound so far, in the struct
    [st] is reading, and of the parameters of the codec. *)

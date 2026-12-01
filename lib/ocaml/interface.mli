@@ -44,6 +44,9 @@ val scan_preamble :
 val pp_folds_section : Format.formatter -> unit
 (** [pp_folds_section ppf] opens the section of the folds. *)
 
+val pp_reduces_section : Format.formatter -> unit
+(** [pp_reduces_section ppf] opens the section of the reductions. *)
+
 val pp_fold :
   Format.formatter ->
   target:target ->

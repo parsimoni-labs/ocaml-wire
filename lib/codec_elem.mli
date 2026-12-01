@@ -125,3 +125,11 @@ val used_idx : ('a, unit) Hashtbl.t -> ('b -> 'a) -> 'b -> 'a
 val mask32 : int
 (** [mask32] is the low 32 bits set, built from an [int64] literal so a 31-bit
     [int] build does not truncate it. *)
+
+val iter_stmt_field_refs : (string -> unit) -> Types.action_stmt -> unit
+(** [iter_stmt_field_refs f s] calls [f] on every field the action statement [s]
+    reads. *)
+
+val nested_names : 'a Types.typ -> string list
+(** [nested_names t] is the names a field of type [t] adds to the scope of later
+    fields and of the [where] clause: an embedded sub-codec's fields. *)

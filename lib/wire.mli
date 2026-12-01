@@ -305,6 +305,13 @@ module Expr : sig
   val not : bool expr -> bool expr
   (** Boolean negation. *)
 
+  val previous : first:int expr -> int expr -> int expr
+  (** [previous ~first e] is [e] over the record before the current one, and
+      [first] for the first record: the lag of a {!Wire.Reduce} expression.
+      [first] reads no field. Only a reduction reads it: {!Codec.v},
+      [Field.v ~where] and the actions refuse it, since no backend projects it.
+  *)
+
   val if_then_else : bool expr -> int expr -> int expr -> int expr
   (** [if_then_else c t e] is [t] when [c] holds, else [e]. Use it for a value
       that depends on another field, e.g. a size where [0] means a maximum:
@@ -332,6 +339,56 @@ module Expr : sig
   (** 3D codegen cast. At runtime this is the identity, since OCaml integers
       cannot represent the full unsigned 64-bit range. Use only for 3D output
       where EverParse needs an explicit [(UINT64)] cast annotation. *)
+end
+
+(** {1 Reductions}
+
+    A reduction computes a value from each record's fields, as an expression,
+    and combines those values across the records in one pass. It is the
+    many-records counterpart of a constraint: its expressions are the
+    expressions of {!Field.v}'s [~where], plus {!Expr.previous}, the same
+    expression over the record before. Where a {!View.fold} hands each record to
+    an OCaml function, a reduction is data, which a generator compiles: the
+    module [Wire_ocaml] writes evaluates it with no closure, and on OxCaml in
+    the lanes of a SIMD register where the records allow it. *)
+
+module Reduce : sig
+  type 'a t
+  (** The type for reductions over records to a value of type ['a]. Every
+      combiner is associative with an identity, the value of no record. *)
+
+  val sum : int expr -> int t
+  (** [sum e] is the sum of [e] over the records, [0] for none. *)
+
+  val min : int expr -> int t
+  (** [min e] is the least value of [e] over the records, [max_int] for none. *)
+
+  val max : int expr -> int t
+  (** [max e] is the greatest value of [e], [min_int] for none. *)
+
+  val count : bool expr -> int t
+  (** [count e] is the number of records for which [e] holds. *)
+
+  val any : bool expr -> bool t
+  (** [any e] is [true] if [e] holds for some record, [false] for none. *)
+
+  val all : bool expr -> bool t
+  (** [all e] is [true] if [e] holds for every record, [true] for none. *)
+
+  val pair : 'a t -> 'b t -> ('a * 'b) t
+  (** [pair a b] runs [a] and [b] in the same pass. *)
+
+  (** {2:exprs Expressions}
+
+      A reduction's expressions read the integer fields of at most 32 bits at
+      the top of its codec ({!bits}, {!bit}, [uint8] to [uint32], and a map,
+      enum or constraint over one) with {!Field.ref}, literals and
+      {!Expr.previous}, and compute every value inside [(-2{^61}, 2{^61})]: the
+      generated OCaml and Rust then compute what [View.reduce] computes. A
+      bitwise operation, a division, a cast or a shift takes non-negative
+      values, a left shift a constant distance, and a division or a remainder by
+      zero is [0]. {!View.reduce} and the generators raise [Invalid_argument] on
+      any other expression. *)
 end
 
 (** {1 Fields}
@@ -1352,6 +1409,33 @@ module View : sig
       builds one each time [f] answers a new value that is not an immediate.
       [iter c fields] finds [fields] in [c] once, when applied to them. Raises
       [Invalid_argument] as {!fold} does. *)
+
+  val reduce :
+    ?env:Param.env ->
+    ?stride:int ->
+    ?offs:int array ->
+    ?lens:int array ->
+    'r Codec.t ->
+    'a Reduce.t ->
+    bytes ->
+    ('a, Error.t * 'a) result
+  (** [reduce c r buf] checks each record of [c] in [buf], as {!val-check} does,
+      and reduces those that pass with [r]. The records lie back to back from
+      offset [0] (default), in the [Bytes.length buf / stride] whole slots of
+      [stride] bytes, or in the frames of [lens.(i)] bytes at [offs.(i)], as for
+      {!fold}; a record in a slot or a frame is checked in its window alone.
+      {!Expr.previous} reads the record before, or its first value for the first
+      record.
+
+      A refused record stops the reduction with [Error (e, acc)], where [e] is
+      the error {!val-check} answers and [acc] the reduction of the records
+      before it, as {!fold} without [invalid] does.
+
+      [reduce c r] checks [r] against [c] once, when applied to them. Raises
+      [Invalid_argument] for an expression {!Reduce} does not take, a field that
+      is not one of [c]'s, if [stride] is not positive, if [offs] and [lens] are
+      not given together or differ in length, if [stride] is given with [offs],
+      and on [env] as {!val-check} does. *)
 end
 
 (** {1 Nested Codec Combinators}
@@ -2002,6 +2086,51 @@ module Private : sig
   module UInt63 = UInt63
   module Input_end = Input_end
   module Types = Types
+
+  (** The reductions of {!Wire.Reduce} as data, for the generators. *)
+  module Reduce : sig
+    type 'a t =
+      | Sum : int Types.expr -> int t
+      | Min : int Types.expr -> int t
+      | Max : int Types.expr -> int t
+      | Count : bool Types.expr -> int t
+      | Any : bool Types.expr -> bool t
+      | All : bool Types.expr -> bool t
+      | Pair : 'a t * 'b t -> ('a * 'b) t
+
+    val v : 'a Reduce.t -> 'a t
+    (** [v r] is [r] as data. *)
+
+    val pp : Format.formatter -> 'a t -> unit
+    (** [pp ppf r] prints [r], each combiner over its expression. *)
+
+    val as_int : 'a Types.expr -> int Types.expr option
+    (** [as_int e] is [e] when it is an integer expression. *)
+
+    val as_bool : 'a Types.expr -> bool Types.expr option
+    (** [as_bool e] is [e] when it is a condition. *)
+
+    val fields : Types.struct_ -> (string * (int * int)) list
+    (** [fields s] is each field of [s] a reduction reads, with its range. *)
+
+    val check : field:(string -> (int * int) option) -> 'a t -> unit
+    (** [check ~field r] raises [Invalid_argument] for an expression of [r] that
+        {!Wire.Reduce} does not take. *)
+
+    val int_range :
+      field:(string -> (int * int) option) -> int Types.expr -> int * int
+    (** [int_range ~field e] is the range of the values of [e]. *)
+
+    val reads : 'a t -> string list
+    (** [reads r] is the fields [r] reads, each once, in order. *)
+
+    val previous : 'a t -> (int Types.expr * int Types.expr) list
+    (** [previous r] is the [Previous (first, e)] nodes of [r] in the order they
+        are evaluated. *)
+
+    val init : 'a t -> 'a
+    (** [init r] is the value of [r] over no record. *)
+  end
 
   (** Top-level expression evaluation, in a context with no field bindings. *)
   module Eval : sig

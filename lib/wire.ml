@@ -201,6 +201,20 @@ module Expr = struct
   let bool b = if b then Types.true_ else Types.false_
 end
 
+module Reduce_impl = Reduce
+
+module Reduce = struct
+  type 'a t = 'a Reduce.t
+
+  let sum = Reduce.sum
+  let min = Reduce.min
+  let max = Reduce.max
+  let count = Reduce.count
+  let any = Reduce.any
+  let all = Reduce.all
+  let pair = Reduce.pair
+end
+
 module UInt64 = UInt64
 module SInt32 = SInt32
 module SInt8 = SInt8
@@ -218,6 +232,13 @@ module Private = struct
   module UInt63 = UInt63
   module Input_end = Input_end
   module Types = Types
+
+  module Reduce = struct
+    include Reduce_impl
+
+    let v = Fun.id
+  end
+
   module Eval = Eval
   module Expr_compiler = Expr_compiler
   module Bitfield = Bitfield
@@ -323,4 +344,6 @@ module View = struct
       match fold buf ~init:() ~f:(fun () -> f) with
       | Ok () -> Ok ()
       | Error (e, ()) -> Error e
+
+  let reduce = Codec.C.View.reduce
 end

@@ -135,6 +135,14 @@
 
 ### Added
 
+- `Wire.Reduce`, reductions over records in one pass: `sum`, `min`, `max`
+  of an integer expression, `count`, `any`, `all` of a condition, and `pair`
+  of two; `Expr.previous ~first e`, the expression `e` over the record
+  before, which only a reduction reads. `View.reduce c r buf` checks the
+  records back to back or in slots and reduces those that pass, and
+  `Wire_ocaml.reduce` and `Wire_rust.v ~reduces` compile the same reduction
+  into the generated module (#641, @samoht)
+
 - `Wire.Asn1`, experimental, its API might break in later releases: ASN.1
   DER types made codecs by `Asn1.codec` and verified by everparse-asn1 through
   `Asn1.project` and `Wire_asn1.run` (#585, @samoht)

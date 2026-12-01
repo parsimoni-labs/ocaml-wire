@@ -80,6 +80,8 @@ let rec describe_expr : type a. a Types.expr Fmt.t =
   | Types.Cast (c, a) -> op1 ("cast_" ^ cast c) a
   | Types.If_then_else (c, a, b) ->
       Fmt.pf ppf "if(%a,%a,%a)" describe_expr c describe_expr a describe_expr b
+  | Types.Previous (first, a) ->
+      Fmt.pf ppf "previous(%a,%a)" describe_expr first describe_expr a
 
 (* The types the generator specialises, spelled out; any other is refused
    before its code is written, so its tag alone is enough. *)

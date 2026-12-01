@@ -36,13 +36,21 @@ let reject_refined_der name typ ~refined =
   | _ -> ()
 
 (* The constraint is a function of the field it constrains, so the field is
-   made first, without it, and handed to [where]. *)
+   made first, without it, and handed to [where]. It never reads the record
+   before, which no backend projects. *)
+let where_ w f =
+  let e = w f in
+  Reduce.outside e;
+  e
+
 let v name ?where ?action ?doc typ =
   reject_refined_der name typ
     ~refined:(Option.is_some where || Option.is_some action);
   let id = Atomic.fetch_and_add id_counter 1 in
   let f = { id; name; typ; constraint_ = None; action; doc } in
-  match where with None -> f | Some w -> { f with constraint_ = Some (w f) }
+  match where with
+  | None -> f
+  | Some w -> { f with constraint_ = Some (where_ w f) }
 
 (* Field decorations: produce a field directly from a typ + optional/
    repeat metadata. Exposing these only at the field level keeps
@@ -55,7 +63,9 @@ let optional name ?action ~present typ =
 
 let optional_or name ?where ?action ~present ~default typ =
   let f = v name ?action (Types.optional_or present ~default typ) in
-  match where with None -> f | Some w -> { f with constraint_ = Some (w f) }
+  match where with
+  | None -> f
+  | Some w -> { f with constraint_ = Some (where_ w f) }
 
 (* A sub-codec ending in a greedy field ([all_bytes] / [all_zeros]) reads "the
    rest of the buffer" as its tail, so it cannot be iterated as a repeat element

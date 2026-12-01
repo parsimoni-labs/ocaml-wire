@@ -263,6 +263,9 @@ and _ expr =
   | Not : bool expr -> bool expr
   | Cast : [ `U8 | `U16 | `U32 | `U64 ] * int expr -> int expr
   | If_then_else : bool expr * int expr * int expr -> int expr
+  | Previous : int expr * int expr -> int expr
+      (** [Previous (first, e)] is [e] over the record before, [first] for the
+          first record: only a {!Reduce} expression reads it. *)
 
 (** {1 Types} *)
 
@@ -523,6 +526,10 @@ val sizeof_this : int expr
 val field_pos : int expr
 (** Byte offset of the current field. *)
 
+val previous_outside : unit -> 'a
+(** [previous_outside ()] raises [Invalid_argument]: an {!Expr.previous} read
+    where no reduction runs. *)
+
 (** Infix operators for building expressions. *)
 module Expr : sig
   (** {2 Arithmetic and bitwise operators} *)
@@ -601,6 +608,13 @@ module Expr : sig
 
   val not : bool expr -> bool expr
   (** Logical NOT. *)
+
+  val previous : first:int expr -> int expr -> int expr
+  (** [previous ~first e] is [e] over the record before the current one, and
+      [first] for the first record: the lag of a {!Wire.Reduce} expression.
+      [first] reads no field. Only a reduction reads it: {!Codec.v},
+      [Field.v ~where] and the actions refuse it, since no backend projects it.
+  *)
 
   val if_then_else : bool expr -> int expr -> int expr -> int expr
   (** [if_then_else c t e] is [t] when [c] holds, else [e]. Use it for a value

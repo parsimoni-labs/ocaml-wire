@@ -525,6 +525,7 @@ and expr_shape : type a. a expr -> string * param list =
       let ttag, tformals = expr_shape t in
       let ftag, fformals = expr_shape f in
       (Fmt.str "ite_%s_%s_%s" ctag ttag ftag, cformals @ tformals @ fformals)
+  | Previous _ -> previous_outside ()
 
 let wrap_tag t = fst (wrap_shape t)
 
@@ -1108,6 +1109,7 @@ let rec collect_refs : type a. a expr -> string list = function
   | Not a -> collect_refs a
   | Cast (_, a) -> collect_refs a
   | If_then_else (c, a, b) -> collect_refs c @ collect_refs a @ collect_refs b
+  | Previous (first, a) -> collect_refs first @ collect_refs a
   | Eq (a, b) -> collect_refs_packed a @ collect_refs_packed b
   | Ne (a, b) -> collect_refs_packed a @ collect_refs_packed b
 

@@ -248,6 +248,7 @@ and _ expr =
   | Not : bool expr -> bool expr
   | Cast : [ `U8 | `U16 | `U32 | `U64 ] * int expr -> int expr
   | If_then_else : bool expr * int expr * int expr -> int expr
+  | Previous : int expr * int expr -> int expr
 
 (* Bitfield base types - standalone, not mutually recursive *)
 and bitfield_base = U8 | U16 of endian | U32 of endian
@@ -492,6 +493,11 @@ let sizeof t = Sizeof t
 let sizeof_this = Sizeof_this
 let field_pos = Field_pos
 
+let previous_outside () =
+  invalid_arg
+    "Wire: Expr.previous reads the record before, which only a Reduce \
+     expression reads"
+
 module Expr = struct
   let int64 n = Int64 n
   let ( + ) a b = Add (a, b)
@@ -517,6 +523,7 @@ module Expr = struct
   let ( || ) a b = Or (a, b)
   let not a = Not a
   let if_then_else c t e = If_then_else (c, t, e)
+  let previous ~first e = Previous (first, e)
   let to_uint8 e = Cast (`U8, e)
   let to_uint16 e = Cast (`U16, e)
   let to_uint32 e = Cast (`U32, e)
@@ -588,6 +595,7 @@ let rec int_expr_with : (int expr -> int option) -> int expr -> int option =
   match e with
   | Int n -> Some n
   | Ref _ | Param_ref _ | Sizeof _ | Sizeof_this | Field_pos -> leaf e
+  | Previous _ -> previous_outside ()
   | Add (a, b) -> int_binop leaf const_add a b
   | Sub (a, b) -> int_binop leaf const_sub a b
   | Mul (a, b) -> int_binop leaf const_mul a b

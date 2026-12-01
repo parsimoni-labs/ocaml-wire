@@ -155,6 +155,7 @@ let rec pp : type a. a expr Fmt.t =
   | Cast (t, a) -> Fmt.pf ppf "(to_uint%d %a)" (bits (of_cast t)) pp a
   | If_then_else (c, a, b) ->
       Fmt.pf ppf "(if %a then %a else %a)" pp c pp a pp b
+  | Previous (first, a) -> Fmt.pf ppf "(previous ~first:%a %a)" pp first pp a
 
 (* What a [trusted] environment cannot bound. *)
 exception Unknown
@@ -433,6 +434,10 @@ let rec int_ env (e : int expr) : int expr * range =
       fail e
         "has no 3D projection: 3D reads the field position only into a [var] \
          of an action"
+  | Previous _ ->
+      fail e
+        "reads the record before, which only a Reduce expression reads: no \
+         backend projects it"
   | Add (a, b) -> grow env e (fun a b -> Add (a, b)) add_u a b
   | Mul (a, b) -> grow env e (fun a b -> Mul (a, b)) mul_u a b
   | Sub (a, b) -> subtract env e a b
@@ -598,6 +603,7 @@ and operand : type x. env -> x expr -> x expr =
   | Sizeof _ -> fst (int_ env e)
   | Sizeof_this -> fst (int_ env e)
   | Field_pos -> fst (int_ env e)
+  | Previous _ -> fst (int_ env e)
   | Add _ -> fst (int_ env e)
   | Sub _ -> fst (int_ env e)
   | Mul _ -> fst (int_ env e)

@@ -3,9 +3,24 @@ type stmt = Types.action_stmt
 
 let on_success = Types.on_success
 let on_act = Types.on_act
-let assign p e = Types.assign p e
-let return_bool = Types.return_bool
+
+(* No action reads the record before: no backend projects it. *)
+let assign p e =
+  Reduce.outside e;
+  Types.assign p e
+
+let return_bool e =
+  Reduce.outside e;
+  Types.return_bool e
+
 let abort = Types.abort
-let if_ = Types.action_if
-let var = Types.var
+
+let if_ c t e =
+  Reduce.outside c;
+  Types.action_if c t e
+
+let var n e =
+  Reduce.outside e;
+  Types.var n e
+
 let pp = Types.pp_action

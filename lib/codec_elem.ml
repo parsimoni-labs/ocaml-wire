@@ -353,6 +353,9 @@ let rec iter_refs : type a.
       iter_refs ~param ~field t;
       iter_refs ~param ~field e
   | Int _ | Int64 _ | Bool _ | Sizeof _ | Sizeof_this | Field_pos -> ()
+  | Previous (first, a) ->
+      iter_refs ~param ~field first;
+      iter_refs ~param ~field a
 
 let iter_param_refs f e = iter_refs ~param:f ~field:ignore e
 
@@ -724,3 +727,25 @@ and size_case_body : type a k.
       elem_size_of cb_inner runtime input_end buf body_off
   | _ :: rest ->
       size_case_body ~at ~tag rest tag_val runtime input_end buf body_off
+
+(* The field refs of an action that [compile_stmt] resolves. *)
+let rec iter_stmt_field_refs f = function
+  | Types.Assign (_, e) | Types.Var (_, e) -> iter_refs ~param:ignore ~field:f e
+  | Types.Return e -> iter_refs ~param:ignore ~field:f e
+  | Types.If (c, then_, else_) ->
+      iter_refs ~param:ignore ~field:f c;
+      List.iter (iter_stmt_field_refs f) then_;
+      Option.iter (List.iter (iter_stmt_field_refs f)) else_
+  | Types.Field_assign _ | Types.Extern_call _ | Types.Field_pos_32 _
+  | Types.Abort ->
+      ()
+
+(* The names a field adds to the scope of later fields and of the [where]
+   clause, as [apply_compiled] adds them: an embedded sub-codec brings its own
+   fields along. *)
+let rec nested_names : type a. a typ -> string list = function
+  | Codec { codec_field_readers; _ } -> List.map fst codec_field_readers
+  | Map { inner; _ } -> nested_names inner
+  | Enum { base; _ } -> nested_names base
+  | Where { inner; _ } -> nested_names inner
+  | _ -> []

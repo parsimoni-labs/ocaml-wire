@@ -53,28 +53,6 @@ type ('f, 'r) fields =
   | [] : ('r, 'r) fields
   | ( :: ) : ('a, 'r) field * ('f, 'r) fields -> ('a -> 'f, 'r) fields
 
-(* The field refs of an action that [compile_stmt] resolves. *)
-let rec iter_stmt_field_refs f = function
-  | Types.Assign (_, e) | Types.Var (_, e) -> iter_refs ~param:ignore ~field:f e
-  | Types.Return e -> iter_refs ~param:ignore ~field:f e
-  | Types.If (c, then_, else_) ->
-      iter_refs ~param:ignore ~field:f c;
-      List.iter (iter_stmt_field_refs f) then_;
-      Option.iter (List.iter (iter_stmt_field_refs f)) else_
-  | Types.Field_assign _ | Types.Extern_call _ | Types.Field_pos_32 _
-  | Types.Abort ->
-      ()
-
-(* The names a field adds to the scope of later fields and of the [where]
-   clause, as [apply_compiled] adds them: an embedded sub-codec brings its own
-   fields along. *)
-let rec nested_names : type a. a typ -> string list = function
-  | Codec { codec_field_readers; _ } -> List.map fst codec_field_readers
-  | Map { inner; _ } -> nested_names inner
-  | Enum { base; _ } -> nested_names base
-  | Where { inner; _ } -> nested_names inner
-  | _ -> []
-
 (* A scope, newest first: each name with the field of this codec that brings
    it, [None] for the codec's own field and [Some f] for a field of the
    sub-codec in [f]. A codec's own field shadows a sub-codec's field of the
@@ -1862,6 +1840,18 @@ module View = struct
               else go (apply buf off length (f acc)) e
           in
           go init 0
+
+  let reduce ?env ?stride ?offs ?lens (t : 'r codec) r =
+    require_env ~op:"View.reduce" t env;
+    let readers = (compiled t).field_readers in
+    Reduce.over ?stride ?offs ?lens r ~op:"View.reduce" ~struct_:(to_struct t)
+      ~accept:(fun buf off stop -> check_end env t buf off stop)
+      ~refuse:(fun buf off len -> error env t buf off len)
+      ~read:(fun n ->
+        let rd = List.assoc (Some n) readers in
+        fun buf off stop ->
+          let input_end = Input_end.narrow (Input_end.of_bytes buf) stop in
+          rd (runtime ?env ()) input_end buf off)
 end
 
 let name (t : _ t) = t.name

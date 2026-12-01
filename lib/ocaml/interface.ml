@@ -139,6 +139,8 @@ let rec pp_expr : type a. (string -> string) -> a T.expr Fmt.t =
   | T.Cast (`U64, a) -> pp_expr name ppf a
   | T.If_then_else (c, a, b) ->
       Fmt.pf ppf "if %a then %a else %a" (pp_expr name) c operand a operand b
+  | T.Previous (first, a) ->
+      Fmt.pf ppf "previous ~first:%a %a" operand first operand a
 
 (* The OCaml label of each plan variable. *)
 let namer fields =
@@ -483,6 +485,7 @@ let scan_preamble ppf ~codec ~(plan : plan) =
     plan.record codec
 
 let pp_folds_section ppf = pp_section ppf "folds" "Folds"
+let pp_reduces_section ppf = pp_section ppf "reductions" "Reductions"
 
 (* The fold [name], its [f] taking the fields [paths], of labelled types
    [types]. *)

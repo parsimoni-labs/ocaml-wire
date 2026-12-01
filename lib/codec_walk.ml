@@ -318,7 +318,7 @@ and int_expr env (e : int expr) : operand =
   | Ref (I, name) -> field env name
   | Sizeof t when env.sizeof ->
       Const (Option.value ~default:0 (field_wire_size t))
-  | Param_ref _ | Sizeof _ | Sizeof_this | Field_pos -> raise Exit
+  | Param_ref _ | Sizeof _ | Sizeof_this | Field_pos | Previous _ -> raise Exit
   | Add (a, Int k) -> add env (rec_ a) k
   | Sub (a, Int k) when k <> min_int -> add env (rec_ a) (-k)
   | Mul (a, Int k) -> mul env (rec_ a) k

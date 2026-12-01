@@ -324,6 +324,17 @@ module View : sig
     ('acc, Error.t * 'acc) result
   (** [fold c fields buf ~init ~f] is [Wire.View.fold], its misuses named after
       [op] (defaults to ["View.fold"]). *)
+
+  val reduce :
+    ?env:Param.env ->
+    ?stride:int ->
+    ?offs:int array ->
+    ?lens:int array ->
+    'r codec ->
+    'a Reduce.t ->
+    bytes ->
+    ('a, Error.t * 'a) result
+  (** [reduce c r buf] is [Wire.View.reduce]. *)
 end
 
 val zeroterm_nul_pos : bytes -> first:int -> limit:int -> int
