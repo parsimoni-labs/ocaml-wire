@@ -914,10 +914,12 @@ let check : type a. string -> a Wire.Codec.t -> P.t -> unit =
   if !bad <> [] then check_findings := (name, List.rev !bad) :: !check_findings;
   planned := (name, wf, spans) :: !planned
 
+(* A codec the generator refuses, as its plan or as its module (two fields
+   that spell one OCaml name), is refused here too. *)
 let add : type a. string -> a Wire.Codec.t -> unit =
  fun name c ->
-  match P.v c with
-  | p -> check name c p
+  match check name c (P.v c) with
+  | () -> ()
   | exception Invalid_argument why -> refused := (name, why) :: !refused
 
 (* [add name (mk ())], or the refusal of [mk ()]: Wire refuses some codecs

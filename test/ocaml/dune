@@ -106,6 +106,16 @@
   (run ./gen.exe %{targets})))
 
 (rule
+ (targets g_flags.ml g_flags.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets g_unmapped.ml g_unmapped.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
  (targets s_sized.ml s_sized.mli)
  (action
   (run ./gen.exe %{targets})))
@@ -183,6 +193,8 @@
   g_eth
   g_wide
   g_mapped
+  g_flags
+  g_unmapped
   g_signed
   g_packed
   g_refined
@@ -219,6 +231,7 @@
   test_writer
   test_value_module
   test_scan
+  test_maps
   boxed_loads)
  (libraries
   generated

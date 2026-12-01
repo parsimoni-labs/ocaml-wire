@@ -74,12 +74,14 @@ type field = {
   checks : check list;
   enum : (string * int list) option;
   map : string option;
+  bit : bool;
   output : output option;
 }
 (** A field of a prefix: its variable, its codec name and OCaml label, its
     offset in the prefix, how it is stored, its checks in the order the codec
     runs them, the closed enum the encoder checks it against, the map it goes
-    through and, for a named scalar, the output it is. *)
+    through, whether it is a [bit], whose value is [true] where its plain value
+    is not zero, and, for a named scalar, the output it is. *)
 
 (** The bytes a field takes of what its window has left: all of them, all of
     them when each is zero, or those up to the first that is zero, that one

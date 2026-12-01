@@ -259,6 +259,13 @@ val set_int32_be : bytes -> int -> SInt32.t -> unit
 type param_input
 type param_output
 
+(** What a map is, for code generated from it. *)
+type _ map_kind =
+  | Functions : 'a map_kind
+      (** {!map}: functions of the caller's, which no generator reads. *)
+  | Bit : bool map_kind
+      (** {!bool}: [false] for a wire value of zero, [true] for any other. *)
+
 type ('a, 'k) param_handle = {
   id : int;
   name : string;
@@ -409,6 +416,7 @@ and _ typ =
       inner : 'w typ;
       decode : 'w -> 'a;
       encode : 'a -> 'w;
+      kind : 'a map_kind;  (** What a generator reads of the map. *)
       index_bound : int option;
       map_id : int;
           (** When [Some n] the raw [inner] value is a valid index only when

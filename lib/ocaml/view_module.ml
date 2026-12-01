@@ -975,6 +975,7 @@ let carrier (f : field) =
 
 let carrier_type f =
   match (f.store, carrier f) with
+  | _ when f.bit -> "bool"
   | Num { kind; _ }, _ -> kind_type kind
   | _, Some (m, _) -> m ^ ".t"
   | _, None -> "int"
@@ -982,7 +983,7 @@ let carrier_type f =
 (* A float, and an integer of 64 bits, is boxed where an accessor returns
    it. *)
 let boxed (f : field) =
-  match f.store with Num { kind; _ } -> kind <> Uint | _ -> false
+  match f.store with Num { kind; _ } -> kind <> Uint && not f.bit | _ -> false
 
 (* The plain value of a field that is absent. *)
 let zero (f : field) = if is_word f.store then "0L" else "0"
@@ -991,10 +992,14 @@ let zero (f : field) = if is_word f.store then "0L" else "0"
    the [int64] of its word. *)
 let typed f x =
   match (carrier f, f.store) with
+  | _ when f.bit -> bit_of_plain ~word:(is_word f.store) x
   | _, Num { kind; bytes; _ } -> typed_num kind ~bytes x
   | Some (_, eq), Int { width = 32; _ } -> Fmt.str "(cast %s %s)" eq x
   | Some (m, _), _ -> Fmt.str "(%s.unsafe_of_int %s)" m x
   | None, _ -> x
+
+(* The value of a field that is absent, in its carrier. *)
+let typed_zero f = if f.bit then "false" else typed f (zero f)
 
 (* The accessor of a field of bytes: a slice of the buffer, which keeps the
    buffer and so takes it global, or a copy, read as the mode reads a
@@ -1107,7 +1112,7 @@ let accessor ppf ~target ~t ~ends (r : record) member =
   let pp_function ?zero_alloc = pp_function ?zero_alloc ~stop in
   match member with
   | Scalar { name; field = f } ->
-      let absent = typed f (zero f) in
+      let absent = typed_zero f in
       let bad = absent_where absent in
       run ~absent ~bad ~target:(Field f.id) ~finish:(fun w _ p ->
           if Sset.mem f.id w.bound then
@@ -1265,7 +1270,30 @@ let setter ppf ~target (name, (f : field)) =
   let sfx e = endian_suffix e in
   Fmt.pf ppf "let[@inline] %s (v : %s) x =@\nlet buf = v.buf in@\n"
     (setter_name name) (view_param target);
+  (* A bit is stored as [1] or [0], which every field holds. *)
+  let x =
+    if f.bit then plain_of_bit ~word:(is_word f.store) ~unboxed:false "x"
+    else "x"
+  in
   match f.store with
+  | Int { width = 8; _ } when f.bit ->
+      Fmt.pf ppf "%s.set_u8 buf %s %s@\n@\n" u at x
+  | Int { width = 16; endian; _ } when f.bit ->
+      Fmt.pf ppf "%s.set_u16%s buf %s %s@\n@\n" u (sfx endian) at x
+  | Int { endian; _ } when f.bit ->
+      Fmt.pf ppf "%s.set_i32%s buf %s (Int32.of_int %s)@\n@\n" u (sfx endian) at
+        x
+  | Bits { base; shift; _ } when f.bit ->
+      Fmt.pf ppf "%s buf %s ~mask:1 ~shift:%d %s@\n%S@\n@\n" (set_bits base) at
+        shift x (setter_name name)
+  | Num { kind = Uint; bytes; endian } when f.bit ->
+      Fmt.pf ppf
+        "Wire_runtime.UInt63.set_%s buf %s ~size:%d \
+         (Wire_runtime.UInt63.of_int %s)@\n\
+         @\n"
+        (sfx endian) at bytes x
+  | Num { bytes; endian; _ } when f.bit ->
+      Fmt.pf ppf "%s.set_i%d%s buf %s %s@\n@\n" u (8 * bytes) (sfx endian) at x
   | Int { width = 8; _ } ->
       Fmt.pf ppf "%s.set_u8 buf %s ((x : %s :> int) land 0xff)@\n@\n" u at
         (carrier_type f)
@@ -1477,7 +1505,9 @@ let pp_member_val ~target ~t ppf (r : record) = function
         ~target ppf name
         (of_view ~target (carrier_type f))
         (Fmt.str "[%s v] is the field [%s] of the record [v]%s.%s" name name
-           (if gated then ", [0] when it is absent" else "")
+           (if not gated then ""
+            else if f.bit then ", [false] when it is absent"
+            else ", [0] when it is absent")
            (if direct r f then "" else moved))
   | Present { name; _ } ->
       pp_val ~zero_alloc:true ~target ppf name (of_view ~target "bool")
@@ -1537,6 +1567,7 @@ let pp_setter_val ~target ppf (name, (f : field)) =
         the record still passes its check.%s"
        (setter_name name) name
        (match f.store with
+       | _ when f.bit -> ""
        | Bits { width; _ } ->
            Fmt.str " Raises [Invalid_argument] if [x] does not fit in %s."
              (if width = 1 then "1 bit" else Fmt.str "%d bits" width)

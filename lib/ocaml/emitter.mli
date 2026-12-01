@@ -80,6 +80,12 @@ val plain_num :
 val uint_chunks : bytes:int -> endian:T.endian -> (int * int * int) list
 (** [uint_chunks] is {!Num.uint_chunks}. *)
 
+val bit_of_plain : word:bool -> string -> string
+(** [bit_of_plain] is {!Num.bit_of_plain}. *)
+
+val plain_of_bit : word:bool -> unboxed:bool -> string -> string
+(** [plain_of_bit] is {!Num.plain_of_bit}. *)
+
 val bytes_src : src
 (** [bytes_src] reads [bytes]. *)
 

@@ -260,6 +260,38 @@ let mapped =
         mapped_rest;
       ]
 
+type flags = {
+  ack : bool;
+  syn : bool;
+  kind : [ `A | `B | `C ];
+  on : bool;
+  wide : bool;
+  code : char;
+}
+
+let flags_ack = Codec.(Field.v "Ack" (bit (bits ~width:1 U8)) $ fun r -> r.ack)
+
+let flags_kind =
+  Codec.(
+    Field.v "Kind" (variants "Kind" [ ("A", `A); ("B", `B); ("C", `C) ] uint8)
+    $ fun r -> r.kind)
+
+let flags_code =
+  Codec.(Field.v "Code" (lookup [ 'a'; 'b'; 'c' ] uint8) $ fun r -> r.code)
+
+let flags =
+  Codec.v "Flags"
+    (fun ack syn kind on wide code -> { ack; syn; kind; on; wide; code })
+    Codec.
+      [
+        flags_ack;
+        (Field.v "Syn" (bit (bits ~width:7 U8)) $ fun r -> r.syn);
+        flags_kind;
+        (Field.v "On" (bit uint8) $ fun r -> r.on);
+        (Field.v "Wide" (bit int16be) $ fun r -> r.wide);
+        flags_code;
+      ]
+
 type signed = SInt8.t * SInt16.t
 
 let signed_make s t = (s, t)

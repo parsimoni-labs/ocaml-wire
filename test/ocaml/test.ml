@@ -6,4 +6,5 @@ let () =
       Test_writer.suite;
       Test_value_module.suite;
       Test_scan.suite;
+      Test_maps.suite;
     ]

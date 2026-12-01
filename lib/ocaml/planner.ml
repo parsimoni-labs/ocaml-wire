@@ -82,8 +82,9 @@ type output = {
 (* A field of a prefix: its variable, its codec name and the OCaml label its
    functions derive from, its offset in the prefix (for a bitfield, its
    word's), how it is stored, its checks in the order the codec runs them,
-   the closed enum the encoder checks it against, the map it goes through
-   and, for a named scalar, the output it is. *)
+   the closed enum the encoder checks it against, the map it goes through,
+   whether it is a [bit], whose value is [true] where its plain value is not
+   zero, and, for a named scalar, the output it is. *)
 type field = {
   id : string;
   name : string;
@@ -93,6 +94,7 @@ type field = {
   checks : check list;
   enum : (string * int list) option;
   map : string option;
+  bit : bool;
   output : output option;
 }
 
@@ -530,6 +532,53 @@ let mappable ((_, store, _, _, _, _) as placed) =
          int"
   | Int _ | Bits _ | Bytes _ -> placed
 
+(* How a field of type [typ] is placed at [off], after the bitfield [word]:
+   its offset, its store, its refinements of [self], its enum, the word after
+   it and its end. *)
+let layout : type b. off:int -> word:word option -> self:string -> b T.typ -> _
+    =
+ fun ~off ~word ~self typ ->
+  match typ with
+  | T.Bits { width; base; bit_order } ->
+      let w, shift, next =
+        place_bits ~off ~word ~base ~order:bit_order ~width
+      in
+      ( w.at,
+        Bits { base; shift; width },
+        [],
+        None,
+        Some { w with used = w.used + width },
+        next )
+  | T.Byte_slice { size = T.Int n } -> (off, Bytes n, [], None, None, off + n)
+  | typ ->
+      let store, refine = classify typ in
+      (off, store, refine self, enum_of typ, None, off + width_bytes store)
+
+(* A map [~maps] names is called by its path. Any other is read as its value
+   on the wire, but a [bit], which is [bool]: its functions are the caller's
+   code, which no generated module calls. The map's path, whether it is a
+   bit, the bound of a lookup and the field's layout. *)
+let mapped : type b.
+    st -> off:int -> word:word option -> self:string -> b T.typ -> _ =
+ fun st ~off ~word ~self typ ->
+  match typ with
+  | T.Map { inner; index_bound; kind; _ } as m ->
+      let path = st.maps.find m in
+      let placed = layout ~off ~word ~self inner in
+      let _, store, _, _, _, _ = placed in
+      let bound =
+        match (index_bound, store) with
+        | None, _ -> []
+        | Some _, Num _ ->
+            fail_unsupported
+              "a lookup of a 64-bit integer or a uint, whose index no int holds"
+        | Some n, _ -> [ (T.(Lt (Ref (I, self), Int n)), Tag) ]
+      in
+      let bit = match kind with T.Bit -> Option.is_none path | _ -> false in
+      let placed = if Option.is_some path then mappable placed else placed in
+      (path, bit, bound, placed)
+  | typ -> (None, false, [], layout ~off ~word ~self typ)
+
 (* One field of a prefix at [off], its value under its map when it has one,
    and the scope after it: a scalar is bound under its name. *)
 let place st ~path ~env ~word ~off ~name ~own typ =
@@ -538,42 +587,9 @@ let place st ~path ~env ~word ~off ~name ~own typ =
   in
   let id = fresh st "f" lbl in
   let self = Option.value name ~default:id in
-  let layout : type b. b T.typ -> _ =
-   fun typ ->
-    match typ with
-    | T.Bits { width; base; bit_order } ->
-        let w, shift, next =
-          place_bits ~off ~word ~base ~order:bit_order ~width
-        in
-        ( w.at,
-          Bits { base; shift; width },
-          [],
-          None,
-          Some { w with used = w.used + width },
-          next )
-    | T.Byte_slice { size = T.Int n } -> (off, Bytes n, [], None, None, off + n)
-    | typ ->
-        let store, refine = classify typ in
-        (off, store, refine self, enum_of typ, None, off + width_bytes store)
+  let map, bit, extra, (offset, store, refine, enum, word, next) =
+    mapped st ~off ~word ~self typ
   in
-  let mapped : type b. b T.typ -> _ =
-   fun typ ->
-    match typ with
-    | T.Map { inner; index_bound; _ } as m -> (
-        match st.maps.find m with
-        | None ->
-            fail_unsupported "a map; name it in ~maps to generate this codec"
-        | Some p ->
-            let bound =
-              Option.to_list
-                (Option.map
-                   (fun n -> (T.(Lt (Ref (I, self), Int n)), Tag))
-                   index_bound)
-            in
-            (Some p, bound, mappable (layout inner)))
-    | typ -> (None, [], layout typ)
-  in
-  let map, extra, (offset, store, refine, enum, word, next) = mapped typ in
   let scalar = match store with Bytes _ -> false | _ -> true in
   let env = if scalar then (self, id) :: env else env in
   let checks =
@@ -590,7 +606,7 @@ let place st ~path ~env ~word ~off ~name ~own typ =
     | _ -> None
   in
   let name = Option.value name ~default:"" in
-  ( { id; name; label = lbl; offset; store; checks; enum; map; output },
+  ( { id; name; label = lbl; offset; store; checks; enum; map; bit; output },
     word,
     next,
     env )

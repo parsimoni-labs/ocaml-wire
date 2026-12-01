@@ -51,6 +51,8 @@ let () =
         v ~name:"g_eth" Schemas.eth;
         v ~name:"g_wide" Schemas.wide;
         v ~name:"g_signed" Schemas.signed;
+        v ~name:"g_flags" Schemas.flags;
+        v ~name:"g_unmapped" Schemas.mapped;
         v ~name:"g_packed" Schemas.packed;
         v ~name:"g_refined" Schemas.refined;
         v ~name:"g_overflow" Schemas.overflow;

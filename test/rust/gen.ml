@@ -63,6 +63,8 @@ let modules =
     v "eth" Schemas.eth;
     v "wide" Schemas.wide;
     v "signed" Schemas.signed;
+    v "flags" Schemas.flags;
+    v "unmapped" Schemas.mapped;
     v "sized" Schemas.sized;
     v "overflow" Schemas.overflow;
     v "remainder" Schemas.remainder;

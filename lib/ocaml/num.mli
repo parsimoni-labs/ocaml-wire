@@ -98,3 +98,18 @@ val uint_chunks :
 (** [uint_chunks ~bytes ~endian] is the loads of 4, 2 and 1 bytes that make an
     unsigned integer of [bytes] bytes: the offset of each, its size and where
     its low bit goes. *)
+
+(** {1 Bits}
+
+    A field under a {!Wire.bit} is [bool]: [false] where its plain value is
+    zero, [true] otherwise, and [1] for [true] where it is written, as the codec
+    decodes and encodes it. *)
+
+val bit_of_plain : word:bool -> string -> string
+(** [bit_of_plain ~word x] is the value of a bit from its plain value [x], the
+    [int64] of a word of 64 bits when [word]. *)
+
+val plain_of_bit : word:bool -> unboxed:bool -> string -> string
+(** [plain_of_bit ~word ~unboxed x] is the plain value a write stores for the
+    bit [x]: an [int], or the [int64] of a word of 64 bits when [word],
+    [unboxed] where the buffer stores it so. *)

@@ -100,7 +100,11 @@ val v :
 
     A field under a {!Wire.map} is specialised when [maps] names the map: the
     record holds the map's OCaml type, and the module calls the map's functions
-    by its path.
+    by its path. A field under a map [maps] does not name, a {!Wire.lookup} or
+    {!Wire.variants} among them, holds its value on the wire, whose index bound
+    or cases the check tests, as its accessor answers it; one under a
+    {!Wire.bit} holds the [bool] it decodes to, written as [1] for [true]. The
+    module then calls none of the map's functions.
 
     With [~simd:true] (defaults to [false]), for the OxCaml target on arm64 or
     amd64, a 4-byte record whose fields each sit in one byte, unsigned and with
@@ -111,9 +115,9 @@ val v :
     Raises [Invalid_argument], naming the field and the reason, for a codec no
     module covers: parameters, actions, a field of a type it does not read (a
     repetition, an array, a tagged union, a {!Wire.byte_array_where}, an
-    optional field with a default), a map [maps] does not name, or a map of a
-    64-bit integer, a float or a {!Wire.uint}; for a field of a fold that is not
-    one of [c]'s, a field of bytes, a {!Wire.uint_var} whose size the record
+    optional field with a default), a map [maps] names of a 64-bit integer, a
+    float or a {!Wire.uint}, or a lookup of one; for a field of a fold that is
+    not one of [c]'s, a field of bytes, a {!Wire.uint_var} whose size the record
     gives or a field that holds a record, and for two fields of a fold that give
     one label; for two folds of one name, and a fold whose name is not a value
     name or is one the module defines; for [~maps] or [~simd:true] on a codec
@@ -310,7 +314,7 @@ module Views : sig
     | Int of { name : string; output : string; carrier : string option }
         (** An integer field of up to 32 bits, and the module of its accessor's
             type when that is not [int]: ["Wire_runtime.UInt16"] for a 16-bit
-            integer. *)
+            integer, ["Bool"] for a {!Wire.bit}. *)
     | Num of { name : string; output : string; bits : string }
         (** A 64-bit integer, a float or a [uint] field, whose accessor answers
             a [Wire_runtime.UInt64.t], an [int64], a [float] or a
@@ -404,6 +408,9 @@ module Plan : sig
     checks : check list;  (** In the order the codec runs them. *)
     enum : (string * int list) option;
     map : string option;
+    bit : bool;
+        (** Under a {!Wire.bit} [~maps] does not name: its value is [true] where
+            its plain value is not zero. *)
     output : output option;
   }
 

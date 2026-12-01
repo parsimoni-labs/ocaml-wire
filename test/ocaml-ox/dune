@@ -14,6 +14,9 @@
  (files ../ocaml/test_scan.{ml,mli}))
 
 (copy_files
+ (files ../ocaml/test_maps.{ml,mli}))
+
+(copy_files
  (files ../ocaml/test_writer.{ml,mli}))
 
 (copy_files
@@ -160,6 +163,20 @@
 (rule
  (enabled_if
   (= %{ocaml-config:ox} true))
+ (targets g_flags.ml g_flags.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
+ (targets g_unmapped.ml g_unmapped.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
  (targets s_sized.ml s_sized.mli)
  (action
   (run %{dep:../ocaml/gen.exe} %{targets})))
@@ -258,6 +275,7 @@
   test_writer
   test_value_module
   test_scan
+  test_maps
   g_ipv4
   g_ipv4_record
   g_mixed_record
@@ -276,6 +294,8 @@
   g_overflow
   g_remainder
   g_mapped
+  g_flags
+  g_unmapped
   s_sized
   s_overflow
   s_skipped

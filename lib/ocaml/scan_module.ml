@@ -11,7 +11,34 @@ let codec_plan c =
     fail_unsupported "a generator running with ints of fewer than 63 bits";
   plan_of (Gen.to_struct c)
 
+(* The records a field of type [t] holds. *)
+let rec held : type a. a T.typ -> T.struct_ list = function
+  | T.Codec { codec_struct; _ } -> [ codec_struct ]
+  | T.Optional { inner; _ } -> held inner
+  | T.Single_elem { elem; _ } -> held elem
+  | T.Where { inner; _ } -> held inner
+  | _ -> []
+
+(* Two fields of one record whose labels are one OCaml name would define it
+   twice, as accessors and in the record type of its values, whatever their
+   types. *)
+let rec labels_apart (s : T.struct_) =
+  let named =
+    List.filter_map
+      (fun (i, T.Field f) ->
+        Option.map (fun n -> ((i, n), label n)) f.field_name)
+      (List.mapi (fun i f -> (i, f)) s.fields)
+  in
+  (match Names.clash named with
+  | Some ((_, g), (_, f), n) ->
+      fail_unsupported "fields %S and %S both define %s" g f n
+  | None -> ());
+  List.iter
+    (fun (T.Field f) -> List.iter labels_apart (held f.field_typ))
+    s.fields
+
 let scan_plan c =
+  labels_apart (Gen.to_struct c);
   let plan = codec_plan c in
   (match
      Names.clash (List.map (fun (o : output) -> (o.id, o.name)) plan.outputs)

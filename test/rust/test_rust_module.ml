@@ -85,6 +85,23 @@ let test_tails () =
   has "Kind::MissingTerminator";
   has "Kind::NonZeroPadding"
 
+(* A map is read as its value on the wire, but a [bit], which is the [bool]
+   it decodes to and is written as 1 or 0; the bound of a lookup and the
+   cases of variants are checks of the wire value. *)
+let test_unnamed_maps () =
+  let src = folded Schemas.flags in
+  let has = has "flags" src in
+  has "pub fn ack(&self) -> bool {";
+  has "pub fn kind(&self) -> u8 {";
+  has "pub fn code(&self) -> u8 {";
+  has "    pub wide: bool,";
+  has "    pub code: u8,";
+  has "pub fn set_on(buf: &mut [u8], at: usize, x: bool) -> Result<(), Error>";
+  has "    let x = x as u8;";
+  has "Kind::InvalidTag(";
+  has "F: FnMut(A, bool, bool, u8, bool, bool, u8) -> A,";
+  Rust_src.has "unmapped" (rs Schemas.mapped) "pub fn len(&self) -> u16 {"
+
 (* A field name reaches the generated code as a Rust string literal, which
    OCaml's escapes are not. *)
 let test_literals () =
@@ -106,5 +123,6 @@ let suite =
       Alcotest.test_case "variable size" `Quick test_variable;
       Alcotest.test_case "fields to the end and to a zero byte" `Quick
         test_tails;
+      Alcotest.test_case "maps ~maps does not name" `Quick test_unnamed_maps;
       Alcotest.test_case "string literals" `Quick test_literals;
     ] )

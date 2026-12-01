@@ -49,19 +49,21 @@
       value as the codec's own type, [u16] for a 16-bit integer, [u64] or [i64]
       for one of 64 bits, [u64] for a {!Wire.uint} or a {!Wire.uint_var}, the
       narrowest unsigned type for a bitfield, and a float [f32] or [f64], 0
-      where the field is absent; the presence of an optional field is a [bool];
-      a field of bytes a [&[u8]] or a [&[u8; N]] of the buffer, one that takes
-      the rest of its bytes those to the end of the view's window or of the
-      region of its record that holds it, and one that ends at a zero byte those
-      before that byte: a view of a record with such a field borrows the bytes
-      of its window, the [len] bytes [check] was given, and the view of a record
-      it holds those of the region around that record; a field that holds a
-      record a [Check] of that record's module, which passes iff the record is
-      present and its fixed bytes lie in the buffer. Each codec a field holds
-      has one module, [captured_ipv4] for the OCaml [Captured_ipv4], with the
-      same members. A field at a constant offset inside the bytes a view holds
-      is one load of an array; any other is placed again from the bytes that
-      place it.
+      where the field is absent; a field under a {!Wire.map}, a {!Wire.lookup}
+      or {!Wire.variants} returns its value on the wire, whose index bound or
+      cases the check tests, and one under a {!Wire.bit} the [bool] it decodes
+      to, written as 1 or 0; the presence of an optional field is a [bool]; a
+      field of bytes a [&[u8]] or a [&[u8; N]] of the buffer, one that takes the
+      rest of its bytes those to the end of the view's window or of the region
+      of its record that holds it, and one that ends at a zero byte those before
+      that byte: a view of a record with such a field borrows the bytes of its
+      window, the [len] bytes [check] was given, and the view of a record it
+      holds those of the region around that record; a field that holds a record
+      a [Check] of that record's module, which passes iff the record is present
+      and its fixed bytes lie in the buffer. Each codec a field holds has one
+      module, [captured_ipv4] for the OCaml [Captured_ipv4], with the same
+      members. A field at a constant offset inside the bytes a view holds is one
+      load of an array; any other is placed again from the bytes that place it.
     - [set_<field>(buf, at, x)] writes an integer or a bitfield at a constant
       offset inside the bytes a view holds, which no constraint, enum, size,
       presence or where clause reads, in place, in the record at [at], the
@@ -116,9 +118,9 @@ val v : ?name:string -> ?fold:string list -> 'r Wire.Codec.t -> t
 
     Raises [Invalid_argument] with the message of {!Wire_ocaml.v} for what it
     refuses, ["Wire_rust"] in place of ["Wire_ocaml"]; and, naming the reason,
-    for a codec the walk of {!Wire_ocaml.v} does not cover, a map (whose
-    functions are OCaml code), an expression Rust cannot spell, a name that is
-    not UTF-8 and two names that would be one Rust name. *)
+    for a codec the walk of {!Wire_ocaml.v} does not cover, an expression Rust
+    cannot spell, a name that is not UTF-8 and two names that would be one Rust
+    name. *)
 
 val name : t -> string
 (** [name t] is the name of [t]'s module: its file is [name t ^ ".rs"]. *)

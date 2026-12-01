@@ -216,3 +216,21 @@ let uint_chunks ~bytes ~endian =
       (at, n, shift) :: go (at + n) (left - n)
   in
   go 0 bytes
+
+(* {1 Bits}
+
+   A field under a [bit] is [bool]: [false] where its plain value is zero,
+   [true] otherwise, as the codec decodes it, and [1] for [true] where it is
+   written, as the codec encodes it. *)
+
+(* The value of a [bit] from its plain value [x], the [int64] of a word of
+   64 bits when [word]. *)
+let bit_of_plain ~word x =
+  if word then Fmt.str "(not (Int64.equal %s 0L))" x else Fmt.str "(%s <> 0)" x
+
+(* The plain value a write stores for the [bit] [x]: an [int], or the
+   [int64] of a word of 64 bits, [unboxed] where the buffer stores it so. *)
+let plain_of_bit ~word ~unboxed x =
+  if not word then Fmt.str "(Bool.to_int %s)" x
+  else if unboxed then Fmt.str "(if %s then #1L else #0L)" x
+  else Fmt.str "(if %s then 1L else 0L)" x

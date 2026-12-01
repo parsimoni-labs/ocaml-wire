@@ -9,7 +9,6 @@
 
 (* Why a shape is refused: the family of the DSL a generator does not read. *)
 type family =
-  | Unnamed_map  (** a map [~maps] does not name: [bit], [variants], [lookup] *)
   | Byte_array_where
   | Optional_or
   | Union
@@ -20,7 +19,6 @@ type family =
       (** [Param.input], [Param.output] and the actions that set one *)
 
 let family_name = function
-  | Unnamed_map -> "a map ~maps does not name"
   | Byte_array_where -> "byte_array_where"
   | Optional_or -> "optional_or"
   | Union -> "union"
@@ -32,16 +30,6 @@ let family_name = function
 (* The registry shapes the generators refuse today. *)
 let refused =
   [
-    ("bit(uint8)", Unnamed_map);
-    ("bit(uint16)", Unnamed_map);
-    ("bit(uint16be)", Unnamed_map);
-    ("bit(int8)", Unnamed_map);
-    ("bit(int16)", Unnamed_map);
-    ("bit(int16be)", Unnamed_map);
-    ("map(uint8)", Unnamed_map);
-    ("variants", Unnamed_map);
-    ("variants_u16be", Unnamed_map);
-    ("lookup", Unnamed_map);
     ("byte_array_where(4)", Byte_array_where);
     ("nested(4,byte_array_where4)", Byte_array_where);
     ("optional_or(uint8)", Optional_or);

@@ -253,6 +253,7 @@ let pp_writes ppf r b =
     List.exists
       (fun f ->
         match (f.map, f.store) with
+        | None, _ when f.bit -> false
         | None, (Int _ | Num { kind = Uint64 | Sint64 | Float; _ }) ->
             Option.is_some f.enum
         | _ -> true)

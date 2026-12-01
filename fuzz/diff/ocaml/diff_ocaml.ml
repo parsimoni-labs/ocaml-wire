@@ -43,6 +43,8 @@ let rec show_code : type a. a T.typ -> string option = function
   | T.Byte_array _ -> Some "(fun v -> Fmt.str \"%S\" v)"
   | T.Where { inner; _ } -> show_code inner
   | T.Enum { base; _ } -> show_code base
+  | T.Map { kind = T.Bit; _ } -> Some "string_of_bool"
+  | T.Map { inner; _ } -> show_code inner
   | _ -> None
 
 let rec show : type a. a T.typ -> (a -> string) option = function
@@ -67,6 +69,11 @@ let rec show : type a. a T.typ -> (a -> string) option = function
   | T.Byte_array _ -> Some (fun v -> Fmt.str "%S" v)
   | T.Where { inner; _ } -> show inner
   | T.Enum { base; _ } -> show base
+  | T.Map { kind = T.Bit; _ } -> Some string_of_bool
+  | T.Map { inner; encode; _ } ->
+      (* A map [~maps] does not name is read as its value on the wire, which
+         its encoder gives back from the value it decodes to. *)
+      Option.map (fun show v -> show (encode v)) (show inner)
   | _ -> None
 
 (* {1 What the generator handles}
@@ -115,6 +122,7 @@ let rec integer : type a. a T.typ -> bool = function
   | T.Uint_var { size = T.Int _; _ } -> wide
   | T.Where { cond; inner } -> expr_ok cond && integer inner
   | T.Enum { base; _ } -> integer base
+  | T.Map { inner; _ } -> integer inner
   | _ -> false
 
 let field_ok (T.Field f) =
@@ -215,6 +223,16 @@ let registry_shapes =
     "optional_dyn_after_span";
     "nested(8,zeroterm_at_most8)";
     "subcodec_ztonly(zeroterm)";
+    "bit(uint8)";
+    "bit(uint16)";
+    "bit(uint16be)";
+    "bit(int8)";
+    "bit(int16)";
+    "bit(int16be)";
+    "map(uint8)";
+    "variants";
+    "variants_u16be";
+    "lookup";
   ]
 
 let registry =
@@ -958,6 +976,7 @@ let rec scan_typ_ok : type a. string list -> a T.typ -> bool =
   | T.Zeroterm_at_most { size } -> e size
   | T.Where { cond; inner } -> e cond && scan_typ_ok scope inner
   | T.Enum { base; _ } -> scan_typ_ok scope base
+  | T.Map { inner; _ } -> scan_typ_ok scope inner
   | T.Codec { codec_struct; _ } -> struct_ok codec_struct
   | T.Single_elem { size; elem; _ } -> e size && scan_typ_ok scope elem
   | T.Optional { present; inner } -> e present && scan_typ_ok scope inner
@@ -1023,7 +1042,9 @@ let scan_report name ~scanned refused =
   let unexpected =
     List.filter
       (fun (_, Fuzz_gen.Pack g, msg) ->
-        scannable (Fuzz_gen.codec g) && Option.is_none (find "ambiguous" msg))
+        scannable (Fuzz_gen.codec g)
+        && Option.is_none (find "ambiguous" msg)
+        && not (name_clash msg))
       refused
   in
   List.iter

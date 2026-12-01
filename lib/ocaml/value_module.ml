@@ -61,6 +61,8 @@ let rec typ_text : type a. V.t -> a T.typ -> string =
   | T.Single_elem { elem; _ } -> typ_text t elem
   | T.Where { inner; _ } -> typ_text t inner
   | T.Enum { base; _ } -> typ_text t base
+  | T.Map { kind = T.Bit; _ } -> "bool"
+  | T.Map { inner; _ } -> typ_text t inner
   | T.Codec { codec_id; _ } -> sub_module t codec_id ^ ".record"
   | T.Byte_slice _ -> "Bytesrw.Bytes.Slice.t"
   | T.Byte_array _ -> "string"
@@ -141,6 +143,7 @@ let rec value : type a. V.t -> V.record -> string -> a T.typ -> string =
   | T.Single_elem { elem; _ } -> value t r l elem
   | T.Where { inner; _ } -> value t r l inner
   | T.Enum { base; _ } -> value t r l base
+  | T.Map { inner; _ } -> value t r l inner
   | T.Unit -> "()"
   | T.Codec { codec_id; _ } -> (
       match sub r l with
@@ -175,6 +178,8 @@ let rec pp_text : type a. V.t -> a T.typ -> string =
   | T.Single_elem { elem; _ } -> pp_text t elem
   | T.Where { inner; _ } -> pp_text t inner
   | T.Enum { base; _ } -> pp_text t base
+  | T.Map { kind = T.Bit; _ } -> "Format.pp_print_bool"
+  | T.Map { inner; _ } -> pp_text t inner
   | T.Codec { codec_id; _ } -> sub_module t codec_id ^ ".pp"
   | T.Byte_slice _ ->
       "(fun ppf s -> Format.pp_print_string ppf (String.escaped \
@@ -257,6 +262,9 @@ let rec plain : type a. store -> string -> a T.typ -> string =
   | T.Single_elem { elem; _ } -> plain store e elem
   | T.Where { inner; _ } -> plain store e inner
   | T.Enum { base; _ } -> plain store e base
+  | T.Map { kind = T.Bit; _ } ->
+      Emitter.plain_of_bit ~word:(is_word store) ~unboxed:false e
+  | T.Map { inner; _ } -> plain store e inner
   | _ -> (
       match store with
       | Int { width = 8 | 16; _ } ->

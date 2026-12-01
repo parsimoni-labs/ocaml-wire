@@ -116,6 +116,7 @@ let rec typ_floats : type a. P.records -> a T.typ -> bool =
   | T.Optional { inner; _ } -> typ_floats all inner
   | T.Single_elem { elem; _ } -> typ_floats all elem
   | T.Where { inner; _ } -> typ_floats all inner
+  | T.Map { inner; kind = T.Functions; _ } -> typ_floats all inner
   | T.Codec { codec_id; _ } -> floats all (record_of_id all codec_id)
   | T.Float32 _ | T.Float64 _ -> true
   | _ -> false
@@ -133,6 +134,8 @@ let rec typ_text : type a. ctx -> a T.typ -> string =
   | T.Single_elem { elem; _ } -> typ_text ctx elem
   | T.Where { inner; _ } -> typ_text ctx inner
   | T.Enum { base; _ } -> typ_text ctx base
+  | T.Map { kind = T.Bit; _ } -> "bool"
+  | T.Map { inner; _ } -> typ_text ctx inner
   | T.Codec { codec_id; _ } ->
       Fmt.str "%s::%s" (sub_ref ctx codec_id)
         (record_type ctx.all (record_of_id ctx.all codec_id))
@@ -519,6 +522,14 @@ let pp_sub_accessor ppf c ~name (s : P.sub) =
              Fmt.str "Some(%s)" p))
         m m
 
+(* The Rust type of a field's value, [bool] for a bit, and that value from
+   the array [b] that holds its bytes from [k]. *)
+let field_type (f : P.field) = if f.bit then "bool" else store_type f.store
+
+let field_at b k (f : P.field) =
+  if f.bit then Fmt.str "(%s != 0)" (read_at b k f.store)
+  else read_at b k f.store
+
 let pp_accessor ppf c (m : P.member) =
   let name = acc c.r m in
   let pf fmt = Fmt.pf ppf fmt in
@@ -531,10 +542,9 @@ let pp_accessor ppf c (m : P.member) =
         \        let b = self.head;\n\
         \        %s\n\
         \    }\n\n"
-        (doc_string f.name) name (store_type f.store)
-        (read_at "b" f.offset f.store)
+        (doc_string f.name) name (field_type f) (field_at "b" f.offset f)
   | P.Scalar { field = f; _ } ->
-      let ty = store_type f.store in
+      let ty = field_type f in
       pf
         "    /// The field `%s`, 0 where it is absent.\n\
         \    #[inline]\n\
@@ -544,8 +554,8 @@ let pp_accessor ppf c (m : P.member) =
         (doc_string f.name) name ty
         (locate c ~ret:ty ~target:(Field f.id) ~finish:(fun ~size:_ p ->
              Fmt.str "let a = get::<%d>(buf, %s + %d)?;\nSome(%s)"
-               (width_bytes f.store) p f.offset (read_at "a" 0 f.store)))
-        (store_zero f.store)
+               (width_bytes f.store) p f.offset (field_at "a" 0 f)))
+        (if f.bit then "false" else store_zero f.store)
   | P.Present { presence; _ } ->
       pf
         "    /// Whether the optional field it names is present.\n\
@@ -565,7 +575,7 @@ let pp_accessor ppf c (m : P.member) =
 let pp_setter ppf (_, (f : P.field)) =
   let name = ident f.name in
   let n = width_bytes f.store in
-  let ty = store_type f.store in
+  let ty = field_type f in
   Fmt.pf ppf
     "/// Writes `x` in place as [`View::%s`] reads it in the record at `at`. No\n\
      /// check reads the field, so the record still passes its check. Refuses a\n\
@@ -576,7 +586,14 @@ let pp_setter ppf (_, (f : P.field)) =
     \    let got = buf.len().saturating_sub(k);\n\
     \    let field = Path::ROOT.push(%s);\n"
     name name ty f.offset (rust_string f.name);
+  (* A bit is written as 1 or 0, in the type of the field's wire value. *)
+  if f.bit then
+    Fmt.pf ppf "    let x = x as %s;\n"
+      (match f.store with
+      | Bits { base; _ } -> base_type base
+      | store -> store_type store);
   (match f.store with
+  | _ when f.bit -> ()
   | Bits { width; _ } when width < type_bits width ->
       Fmt.pf ppf
         "    if x >> %d != 0 { return Err(Error { at: k, field, kind: \
@@ -649,6 +666,7 @@ let rec value : type a. ctx -> string -> a T.typ -> string =
   | T.Single_elem { elem; _ } -> value c l elem
   | T.Where { inner; _ } -> value c l inner
   | T.Enum { base; _ } -> value c l base
+  | T.Map { inner; _ } -> value c l inner
   | T.Unit -> "()"
   | T.Codec { codec_id; _ } -> (
       match sub c.r l with
@@ -768,6 +786,8 @@ let rec plain : type a. store -> string -> a T.typ -> string =
   | T.Single_elem { elem; _ } -> plain store e elem
   | T.Where { inner; _ } -> plain store e inner
   | T.Enum { base; _ } -> plain store e base
+  | T.Map { kind = T.Bit; _ } -> Fmt.str "(%s as i64)" e
+  | T.Map { inner; _ } -> plain store e inner
   | _ -> (
       match store with
       | Bytes _ -> "0"
@@ -1465,6 +1485,7 @@ let pp_check_frame ppf plan =
 
 type arg = {
   value : P.output;
+  bit : bool;
   own : P.output option;
   layered : bool;
   layer : P.output option;
@@ -1480,7 +1501,9 @@ let rec placed around = function
   | P.Prefix (fields, _) :: rest ->
       List.filter_map
         (fun (f : P.field) ->
-          Option.map (fun (o : P.output) -> (o.name, (o, around))) f.output)
+          Option.map
+            (fun (o : P.output) -> (o.name, (o, f.bit, around)))
+            f.output)
         fields
       @ placed around rest
   | (P.Span _ | P.Test _ | P.Tail _) :: rest -> placed around rest
@@ -1531,7 +1554,7 @@ let fold_arg ~codec plan (all : P.records) path =
   in
   let steps = String.split_on_char '.' path in
   let name, layers = go "" all.root [] steps in
-  let o, around =
+  let o, bit, around =
     match List.assoc_opt name (placed [] (P.nodes plan)) with
     | Some x -> x
     | None -> refuse "the fold path %S names a field no fold reads" path
@@ -1544,13 +1567,14 @@ let fold_arg ~codec plan (all : P.records) path =
   in
   {
     value = o;
+    bit;
     own;
     layered = List.length steps > 1;
     layer = List.find_opt is_layer (List.rev around);
   }
 
 let arg_type a =
-  let t = output_type a.value in
+  let t = if a.bit then "bool" else output_type a.value in
   let t = if Option.is_some a.own then Fmt.str "Option<%s>" t else t in
   if a.layered then Fmt.str "Option<%s>" t else t
 
@@ -1560,7 +1584,10 @@ let arg_value a =
     | None -> Fmt.str "Some(%s)" v
     | Some (p : P.output) -> Fmt.str "if %s { Some(%s) } else { None }" p.id v
   in
-  let v = Fmt.str "(%s)" (output_value a.value) in
+  let v =
+    if a.bit then Fmt.str "(%s != 0)" a.value.id
+    else Fmt.str "(%s)" (output_value a.value)
+  in
   let v = if Option.is_some a.own then opt a.own v else v in
   if a.layered then opt a.layer v else v
 

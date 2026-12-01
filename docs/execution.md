@@ -211,9 +211,16 @@ the check and the views of every codec the walk covers, and the members of a
 fixed record of named scalars (its record, decoder and labelled `write`)
 where the codec is one. The views read the fields, with no second check nor
 second read beside them. A fixed record the walk does not cover, one with a
-field under a map, has views all the same: its `check` is the record's
-validation answering a view, and each accessor reads its field with a
-bounds-checked load at its constant offset, through the map's decoder.
+field under a map `~maps` names, has views all the same: its `check` is the
+record's validation answering a view, and each accessor reads its field with
+a bounds-checked load at its constant offset, through the map's decoder. A
+field under a map `~maps` does not name is read by the walk as its value on
+the wire, in OCaml and in Rust: the module calls none of the map's
+functions, which are the caller's code, and checks the bound of a `lookup`
+and the cases of `variants` on the wire value, as it checks an enum. One
+under `bit` is the `bool` the codec decodes, its value tested against zero
+where it is returned, and is written as 1 for `true`, as the codec writes
+it.
 `Wire_ocaml.v` declares the module, `Wire_ocaml.main` writes it, one dune
 rule per module.
 

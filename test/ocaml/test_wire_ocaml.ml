@@ -493,15 +493,6 @@ let test_remainder () =
    generated, naming the field and why, rather than given a module with fewer
    functions. *)
 let test_refused () =
-  let refused ~maps name =
-    match Wire_ocaml.(to_ml (v ~target:`OCaml ~maps Schemas.mapped)) with
-    | _ -> Alcotest.failf "%s: generated" name
-    | exception Invalid_argument m ->
-        Alcotest.(check bool)
-          (name ^ ": names the field")
-          true (contains m "Len")
-  in
-  refused ~maps:[] "an unnamed map";
   (* A codec of variable size is written through the walk, its field of
      bytes an accessor; a field no part of the module can read is refused,
      naming it. *)
@@ -1932,7 +1923,11 @@ let test_interfaces () =
     [ "val pp : Format.formatter -> record -> unit @@ portable"; "t @ local" ];
   (* The constraints of the codec are documented with its fields. *)
   Alcotest.(check bool) "constraint" true (contains stock "where [");
-  match mli Schemas.mapped with
+  let lim = Param.input "lim" uint8 in
+  let x =
+    Field.v "x" uint8 ~where:(fun x -> Expr.(Field.ref x <= Param.expr lim))
+  in
+  match mli (Codec.v "Param" Fun.id Codec.[ x $ Fun.id ]) with
   | _ -> Alcotest.fail "the interface of a refused codec was generated"
   | exception Invalid_argument _ -> ()
 

@@ -68,7 +68,7 @@ let big_endian = function
 (* A field's own type under the wrappers that do not change its bytes, and
    the refinement a [Where] adds. *)
 let rec unwrap : type a. a T.typ -> T.packed_typ * bool T.expr list = function
-  | T.Map { inner; _ } -> unwrap inner
+  | T.Map _ -> fail_unsupported "the F* reading of a map"
   | T.Where { cond; inner } ->
       let t, conds = unwrap inner in
       (t, cond :: conds)

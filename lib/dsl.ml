@@ -192,6 +192,10 @@ let raise_zero_divisor ~at = raise_error ~at Zero_divisor
 let raise_constraint ~at ~which ?value () =
   raise_error ~at (Constraint_failed { which; value })
 
+(* What a map is, for code generated from it: functions of the caller's, or
+   [bool], which a generator writes out. *)
+type _ map_kind = Functions : 'a map_kind | Bit : bool map_kind
+
 type ('a, 'k) param_handle = {
   id : int;
   name : string;
@@ -329,6 +333,7 @@ and _ typ =
       inner : 'w typ;
       decode : 'w -> 'a;
       encode : 'a -> 'w;
+      kind : 'a map_kind;
       index_bound : int option;
       map_id : int;
           (* Each map value its own: a generated module names the map it calls
@@ -935,7 +940,15 @@ let fresh_map_id () = Atomic.fetch_and_add map_ids 1
 
 let map decode encode inner =
   reject_decoration ~combinator:"map" inner;
-  Map { inner; decode; encode; index_bound = None; map_id = fresh_map_id () }
+  Map
+    {
+      inner;
+      decode;
+      encode;
+      kind = Functions;
+      index_bound = None;
+      map_id = fresh_map_id ();
+    }
 
 let bool inner =
   reject_non_integer ~combinator:"bit" inner;
@@ -945,6 +958,7 @@ let bool inner =
       inner;
       decode = (fun v -> is_set (to_int v));
       encode = (fun b -> of_int (bit b));
+      kind = Bit;
       index_bound = None;
       map_id = fresh_map_id ();
     }
@@ -973,7 +987,14 @@ let cases variants inner =
     if i < 0 then invalid_arg "Wire.lookup: unknown variant" else of_int i
   in
   Map
-    { inner; decode; encode; index_bound = Some len; map_id = fresh_map_id () }
+    {
+      inner;
+      decode;
+      encode;
+      kind = Functions;
+      index_bound = Some len;
+      map_id = fresh_map_id ();
+    }
 
 let unit = Unit
 let all_bytes = All_bytes

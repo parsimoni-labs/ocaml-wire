@@ -59,6 +59,15 @@ module Views = struct
         members =
           List.map
             (function
+              | View_module.Scalar { name; field = { bit = true; _ } as field }
+                ->
+                  let o = Option.get field.output in
+                  Int
+                    {
+                      name;
+                      output = global prefix o.name;
+                      carrier = Some "Bool";
+                    }
               | View_module.Scalar
                   {
                     name;
@@ -293,6 +302,7 @@ module Plan = struct
     checks : check list;
     enum : (string * int list) option;
     map : string option;
+    bit : bool;
     output : output option;
   }
 

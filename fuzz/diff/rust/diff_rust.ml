@@ -201,7 +201,17 @@ let readers c m =
             (fun (f : Wire_ocaml.Plan.field) ->
               match f.output with
               | Some o when List.mem o.name m.outputs ->
-                  Some (o.name, Diff_ocaml.reference c f.name)
+                  let read = Diff_ocaml.reference c f.name in
+                  (* The views hand out a bit as the [i64] of its [bool]. *)
+                  let read =
+                    if not f.bit then read
+                    else fun buf off ->
+                      match read buf off with
+                      | "true" -> "1"
+                      | "false" -> "0"
+                      | v -> v
+                  in
+                  Some (o.name, read)
               | _ -> None)
             fs
       | Span _ | Gate _ | Region _ | Test _ | Tail _ -> [])

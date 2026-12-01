@@ -204,8 +204,11 @@
   `i64`, `f32` and `f64` in Rust), with the constraints over its 64 bits; and a
   field that takes the rest of its bytes or ends at a zero byte, `all_bytes`,
   `all_zeros`, `zeroterm` and `zeroterm_at_most`, whose accessor answers a
-  `string` as `View.get` does (a `&[u8]` of the buffer in Rust) (#585,
-  #629, @samoht)
+  `string` as `View.get` does (a `&[u8]` of the buffer in Rust); and a field
+  under a map `~maps` does not name, whose accessor answers its value on the
+  wire and whose `lookup` bound or `variants` cases the check tests, but one
+  under `bit`, which answers the `bool` it decodes to (all maps in Rust)
+  (#585, #629, #XXX, @samoht)
 
 - `wire_hardcaml` (`Wire_hardcaml`), experimental: a Hardcaml decoder for a
   bounded frame or an AXI4-Stream. It is built only with `BUILD_HARDCAML=1`

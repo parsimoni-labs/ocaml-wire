@@ -40,11 +40,9 @@ let refused what ?fold c names =
             true (contains m n))
         names
 
-(* What the OCaml writer refuses is refused with its message; a map calls
-   OCaml functions and a name that is not UTF-8 has no Rust literal. *)
+(* What the OCaml writer refuses is refused with its message; a name that
+   is not UTF-8 has no Rust literal. *)
 let test_refused () =
-  refused "a map" Schemas.mapped
-    [ "Wire_rust: cannot specialise"; "Len"; "a map" ];
   refused "a byte array with a condition on its bytes"
     (Codec.v "Cond" Fun.id
        Codec.

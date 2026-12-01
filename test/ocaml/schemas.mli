@@ -188,6 +188,31 @@ val mapped : mapped Codec.t
 (** [mapped] has every field under a map: over 16- and 32-bit integers, a lookup
     with an index bound, and a bitfield. *)
 
+type flags = {
+  ack : bool;
+  syn : bool;
+  kind : [ `A | `B | `C ];
+  on : bool;
+  wide : bool;
+  code : char;
+}
+(** A {!val-flags} record. *)
+
+val flags_ack : (bool, flags) Codec.field
+(** [flags_ack] is the field {!field-ack} of {!val-flags}. *)
+
+val flags_kind : ([ `A | `B | `C ], flags) Codec.field
+(** [flags_kind] is the field {!field-kind} of {!val-flags}. *)
+
+val flags_code : (char, flags) Codec.field
+(** [flags_code] is the field {!field-code} of {!val-flags}. *)
+
+val flags : flags Codec.t
+(** [flags] has a field under each map a generator writes out with no [~maps]: a
+    [bit] over a bit, over seven bits, over a byte and over a signed big-endian
+    16-bit integer, [variants] of three cases and a [lookup] of three
+    characters. *)
+
 type signed = SInt8.t * SInt16.t
 
 val signed_make : SInt8.t -> SInt16.t -> signed

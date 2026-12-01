@@ -103,6 +103,11 @@ let typed_value ~src f =
   | Some _, _ -> Fmt.str "(%s.dec ~at:(off + %d) %s)" (map_var f) f.offset f.id
   | None, _ -> (
       match f.store with
+      | Int { width = 32; _ } when f.bit ->
+          bit_of_plain ~word:false (int_view ~src f)
+      | Num { bytes = 8; _ } when f.bit ->
+          bit_of_plain ~word:true (word64 ~src f.id)
+      | _ when f.bit -> bit_of_plain ~word:false f.id
       | Int { width = (8 | 16) as w; signed; _ } ->
           Fmt.str "(cast %s.%sInt%d.int_eq %s)" rt
             (if signed then "S" else "U")
@@ -267,6 +272,7 @@ let pp_cold ~src ppf ~target ~plan ~size =
 let type_of f =
   let t = Fmt.str "%s.%s.t" rt in
   match f.store with
+  | _ when f.bit -> "bool"
   | Int { width = 8; signed = false; _ } -> t "UInt8"
   | Int { width = 8; signed = true; _ } -> t "SInt8"
   | Int { width = 16; signed = false; _ } -> t "UInt16"
@@ -684,6 +690,14 @@ let plain_value ~src f =
   | Some _, _ -> Fmt.str "(%s.enc %s)" (map_var f) f.id
   | None, _ -> (
       match f.store with
+      | Int { width = 32; _ } when f.bit && src.unboxed ->
+          Fmt.str "(Int32_u.of_int %s)"
+            (plain_of_bit ~word:false ~unboxed:false f.id)
+      | Int { width = 32; _ } when f.bit ->
+          Fmt.str "(Int32.of_int %s)"
+            (plain_of_bit ~word:false ~unboxed:false f.id)
+      | _ when f.bit ->
+          plain_of_bit ~word:(is_word f.store) ~unboxed:src.unboxed f.id
       | Int { width = 32; signed; _ } when src.unboxed ->
           Fmt.str "(Int32_u.of_int (%s.%s.to_int %s))" rt
             (if signed then "SInt32" else "UInt32")
@@ -704,6 +718,7 @@ let plain_value ~src f =
    write through one makes no promise about allocation. *)
 let in_range f =
   match (f.map, f.store) with
+  | None, _ when f.bit -> true
   | None, Int _ -> true
   | None, Num { kind; _ } -> kind <> Uint
   | None, (Bits _ | Bytes _) | Some _, _ -> false
@@ -827,6 +842,7 @@ let pp_printer ppf fields =
     let base = Fmt.str "%s.%s.pp" rt in
     match (f.map, f.store) with
     | Some _, _ -> ("opaque", "")
+    | None, _ when f.bit -> ("Format.pp_print_bool", "")
     | None, store -> (
         match store with
         | Int { width = 8; signed = false; _ } -> (base "UInt8", "")
@@ -993,6 +1009,7 @@ let lane f =
   in
   match f with
   | { checks = _ :: _; _ } | { enum = Some _; _ } | { map = Some _; _ } -> None
+  | { bit = true; _ } -> None
   | { store = Int { width = 8; signed = false; _ }; offset; _ } ->
       Some (8 * offset, 8)
   | { store = Bits { base; shift; width }; offset; _ } -> (
