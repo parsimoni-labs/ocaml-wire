@@ -1114,13 +1114,11 @@ module View = struct
     in
     Get (or_zero f.name zero read)
 
-  (* The read of a field at a constant place in the frame, which no window
-     changes; [None] for any other field. *)
-  let direct_read (type a r) (codec : r codec) (f : (a, r) Codec_repr.field)
-      (access : field_access) : a Codec_view.read option =
-    let c = compiled codec in
-    let size = frame_of c in
-    let typ = read_as f.typ in
+  (* The read of a field of type [typ] at a constant place in a frame of
+     [size] bytes, which no window changes. *)
+  let leaf_read : type a.
+      size:int -> string -> a typ -> field_access -> a Codec_view.read option =
+   fun ~size name typ access ->
     match field_scalar ~min_wire_size:size access typ with
     | Some s -> (
         match
@@ -1141,7 +1139,7 @@ module View = struct
             | Some f -> Some f
             | None ->
                 let read = build_bf_accessor_reader (U32 Big) o shift width in
-                Some (Get (or_zero f.name (Some 0) read)))
+                Some (Get (or_zero name (Some 0) read)))
         | Byte_slice { size = Int length }, Fixed off
           when off >= 0 && length >= 0 && off <= size - length ->
             Some (Bytes { off; length })
@@ -1153,6 +1151,20 @@ module View = struct
                    if r + off > Bytes.length buf - length then ""
                    else Bytes.sub_string buf (r + off) length))
         | _ -> None)
+
+  (* As [leaf_read], through total maps whose decode answers for the zero a
+     read answers past the buffer; [None] for any other field. *)
+  let rec typ_read : type a.
+      size:int -> string -> a typ -> field_access -> a Codec_view.read option =
+   fun ~size name typ access ->
+    let typ = read_as typ in
+    match typ with
+    | Map { inner; decode; index_bound = None; _ }
+      when Option.is_some (zero_of typ) ->
+        Option.map
+          (fun g -> Codec_view.map g decode)
+          (typ_read ~size name inner access)
+    | _ -> leaf_read ~size name typ access
 
   (* {2 Writes} *)
 
@@ -1429,7 +1441,9 @@ module View = struct
           }
         else
           let rd, rd_env =
-            match direct_read codec f access with
+            match
+              typ_read ~size:(frame_of (compiled codec)) f.name f.typ access
+            with
             | Some rd -> (rd, None)
             | None ->
                 let c = compiled codec in

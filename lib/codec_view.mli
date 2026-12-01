@@ -5,9 +5,11 @@
     masked ({!constructor-Word}), and where that word runs past the buffer from
     the 4-byte word at [q4] shifted by [s4], none when [q4] is negative; as a
     slice of constant size ({!constructor-Bytes}); as a scalar in the record's
-    frame ({!constructor-Scalar}), [stop] bytes past the record's offset; or by
-    a call ({!constructor-Get}). Every read tests that its bytes lie in the
-    buffer, and answers the field's zero where they do not. *)
+    frame ({!constructor-Scalar}), [stop] bytes past the record's offset; by a
+    call ({!constructor-Get}); or, under a total map, as the field the map wraps
+    and the map's decode ({!constructor-Map}), whose read is never itself a
+    [Map]. Every read tests that its bytes lie in the buffer, and answers the
+    field's zero where they do not. *)
 type 'a read =
   | Word : {
       q : int;
@@ -21,9 +23,14 @@ type 'a read =
   | Bytes : { off : int; length : int } -> Bytesrw.Bytes.Slice.t read
   | Scalar : { s : 'a Codec_repr.scalar; stop : int; zero : 'a } -> 'a read
   | Get : (bytes -> int -> 'a) -> 'a read
+  | Map : 'w read * ('w -> 'a) -> 'a read
 
 val scalar : 'a Codec_repr.scalar -> 'a read
 (** [scalar s] is the read of [s]. *)
+
+val map : 'w read -> ('w -> 'a) -> 'a read
+(** [map g decode] is the read of [g] decoded by [decode], a {!constructor-Map}
+    of a read that is not one. *)
 
 val read_other : 'a read -> bytes -> int -> 'a
 (** [read_other f buf r] is {!read}, out of line. *)

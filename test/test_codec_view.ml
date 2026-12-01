@@ -680,6 +680,49 @@ let test_fold_back_to_back () =
       Alcotest.(check int) "at" 3 e.at;
       Alcotest.(check (list int)) "acc" [ 12 ] acc
 
+(* Bits and a map of a 32-bit word's bitfields, folded over records back to
+   back: each reads as [decode] decodes it, the last record's too, whose
+   8-byte word runs past the buffer. *)
+let flags_b =
+  Codec.(Field.v "b" (bit (bits ~width:1 U32be)) $ fun (_, b, _) -> b)
+
+let flags_c =
+  Codec.(
+    Field.v "c"
+      (map
+         ~decode:(fun x -> x * 2)
+         ~encode:(fun x -> x lsr 1)
+         (bits ~width:27 U32be))
+    $ fun (_, _, c) -> c)
+
+let flags =
+  Codec.v "Flags"
+    (fun a b c -> (a, b, c))
+    Codec.
+      [
+        (Field.v "a" (bits ~width:4 U32be) $ fun (a, _, _) -> a);
+        flags_b;
+        flags_c;
+      ]
+
+let test_fold_bits () =
+  let records = [ (1, true, 0x2468); (15, false, 0); (0, true, 0xFFFFFFE) ] in
+  let buf = Bytes.create (4 * List.length records) in
+  List.iteri (fun i r -> Codec.encode flags r buf ~off:(4 * i)) records;
+  let folded =
+    View.fold flags
+      Codec.[ flags_b; flags_c ]
+      buf ~init:[]
+      ~f:(fun acc b c -> (b, c) :: acc)
+  in
+  match folded with
+  | Ok l ->
+      Alcotest.(check (list (pair bool int)))
+        "fields"
+        (List.map (fun (_, b, c) -> (b, c)) records)
+        (List.rev l)
+  | Error (e, _) -> Alcotest.failf "%a" Error.pp e
+
 let test_fold_stride () =
   let buf =
     Bytes.of_string "\x01\x00\x0c\xff\x09\x00\x0d\xff\x02\x00\x0e\xff\x00"
@@ -829,6 +872,7 @@ let test_read_small_frame () =
 let suite =
   ( "codec_view",
     [
+      Alcotest.test_case "fold: bits and maps of a word" `Quick test_fold_bits;
       Alcotest.test_case "view: get uint" `Quick test_view_get_uint;
       Alcotest.test_case "view: get bool" `Quick test_view_get_bool;
       Alcotest.test_case "view: set uint" `Quick test_view_set_uint;
