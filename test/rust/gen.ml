@@ -72,6 +72,7 @@ let modules =
     v "gated" (Schemas.gated 8);
     v "nested" (Schemas.nested 8);
     v "shared" Schemas.shared;
+    v "cases" Schemas.cases;
     v "stack" Packet_stack.codec;
     Wire_rust.v ~name:"stack_checks" ~fold:[] Packet_stack.codec;
     v "capture" Packet_stack.capture;

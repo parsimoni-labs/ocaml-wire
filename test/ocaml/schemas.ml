@@ -720,3 +720,91 @@ let elems =
         elems_levels;
         (Field.v "last" uint8 $ fun r -> r.last);
       ]
+
+type cases_body =
+  | Short of UInt16.t
+  | Point of elems_point
+  | Stop
+  | Other of UInt8.t * UInt8.t
+
+type cases_mode = Off of UInt8.t | On of UInt16.t
+
+type cases_extra =
+  | Small of UInt8.t
+  | Wide of UInt16.t
+  | Unknown of UInt8.t * UInt32.t
+
+type cases = {
+  kind : UInt8.t;
+  body : cases_body;
+  mode : cases_mode;
+  extra : cases_extra;
+  last : UInt8.t;
+}
+
+let cases_mode_kind =
+  enum "CasesModeKind" [ ("Off", 0); ("On", 1); ("Auto", 2) ] uint8
+
+let cases_kind = Field.v "kind" uint8
+
+let cases_body =
+  Codec.(
+    Field.v "body"
+      (casetype "CasesBody" uint8
+         [
+           case ~index:(UInt8.v 1) uint16be
+             ~inject:(fun v -> Short v)
+             ~project:(function Short v -> Some v | _ -> None);
+           case ~index:(UInt8.v 2) (codec elems_point)
+             ~inject:(fun p -> Point p)
+             ~project:(function Point p -> Some p | _ -> None);
+           case ~index:(UInt8.v 3) empty
+             ~inject:(fun () -> Stop)
+             ~project:(function Stop -> Some () | _ -> None);
+           default uint8
+             ~inject:(fun t v -> Other (t, v))
+             ~project:(function Other (t, v) -> Some (t, v) | _ -> None);
+         ])
+    $ fun r -> r.body)
+
+let cases_mode =
+  Codec.(
+    Field.v "mode"
+      (casetype "CasesMode" cases_mode_kind
+         [
+           case ~index:(UInt8.v 0) uint8
+             ~inject:(fun v -> Off v)
+             ~project:(function Off v -> Some v | _ -> None);
+           case ~index:(UInt8.v 1) uint16be
+             ~inject:(fun v -> On v)
+             ~project:(function On v -> Some v | _ -> None);
+         ])
+    $ fun r -> r.mode)
+
+let cases_extra =
+  Codec.(
+    Field.union "extra" ~on:cases_kind ~casetype:"_cases_extra"
+      [
+        case ~index:(UInt8.v 1) uint8
+          ~inject:(fun v -> Small v)
+          ~project:(function Small v -> Some v | _ -> None);
+        case ~index:(UInt8.v 2) uint16be
+          ~inject:(fun v -> Wide v)
+          ~project:(function Wide v -> Some v | _ -> None);
+        default uint32be
+          ~inject:(fun t v -> Unknown (t, v))
+          ~project:(function Unknown (t, v) -> Some (t, v) | _ -> None);
+      ]
+    $ fun r -> r.extra)
+
+let cases =
+  Codec.v "Cases"
+    (fun kind body mode extra last -> { kind; body; mode; extra; last })
+    Codec.
+      [
+        (cases_kind $ fun r -> r.kind);
+        cases_body;
+        cases_mode;
+        cases_extra;
+        (Field.v "last" uint8 $ fun r -> r.last);
+      ]

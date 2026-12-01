@@ -1,0 +1,220 @@
+(* The casetypes and unions of a generated module, against the codec. A
+   casetype or a union field answers a variant of the views of its cases, one
+   constructor per case: the enum's case name where the tag is an enum,
+   [Case_<tag>] otherwise, and [Default], which carries the tag, for the
+   default case. *)
+
+open Wire
+module C = S_cases
+
+(* An {!Schemas.cases} record: [kind], the body's tag and bytes, the mode's
+   tag and bytes, the union's bytes and [0x55]. *)
+let frame kind body mode extra =
+  Bytes.of_string (String.concat "" [ kind; body; mode; extra; "\x55" ])
+
+(* Short 0x1234, Off 7, Small 9. *)
+let short () = frame "\001" "\001\x12\x34" "\000\007" "\009"
+
+(* Point (7, 999), On 0x0102, Wide 0xbeef. *)
+let point () = frame "\002" "\002\007\x03\xe7" "\001\001\002" "\xbe\xef"
+
+(* Stop, Off 0, Unknown (9, 0xdeadbeef). *)
+let stop () = frame "\009" "\003" "\000\000" "\xde\xad\xbe\xef"
+
+(* Other (0x80, 5), On 3, Small 1. *)
+let other () = frame "\001" "\x80\005" "\001\000\003" "\001"
+
+let frames =
+  [ ("short", short); ("point", point); ("stop", stop); ("other", other) ]
+
+let u8 = UInt8.to_int
+let u16 = UInt16.to_int
+
+let show_body = function
+  | Schemas.Short v -> Fmt.str "Case_1 %d" (u16 v)
+  | Point (x, y) -> Fmt.str "Case_2 (%d, %d)" (u8 x) (u16 y)
+  | Stop -> "Case_3"
+  | Other (t, v) -> Fmt.str "Default (%d, %d)" (u8 t) (u8 v)
+
+let show_mode = function
+  | Schemas.Off v -> Fmt.str "Off %d" (u8 v)
+  | On v -> Fmt.str "On %d" (u16 v)
+
+let show_extra = function
+  | Schemas.Small v -> Fmt.str "Case_1 %d" (u8 v)
+  | Wide v -> Fmt.str "Case_2 %d" (u16 v)
+  | Unknown (t, v) -> Fmt.str "Default (%d, %d)" (u8 t) (UInt32.to_int v)
+
+let view_body = function
+  | Some (C.Body.Case_1 v) -> Fmt.str "Case_1 %d" (u16 v)
+  | Some (Case_2 p) ->
+      Fmt.str "Case_2 (%d, %d)"
+        (u8 (C.Elems_point.x p))
+        (u16 (C.Elems_point.y p))
+  | Some Case_3 -> "Case_3"
+  | Some (Default (t, v)) -> Fmt.str "Default (%d, %d)" (u8 t) (u8 v)
+  | None -> "none"
+
+let view_mode = function
+  | Some (C.Mode.Off v) -> Fmt.str "Off %d" (u8 v)
+  | Some (On v) -> Fmt.str "On %d" (u16 v)
+  | None -> "none"
+
+let view_extra = function
+  | Some (C.Extra.Case_1 v) -> Fmt.str "Case_1 %d" (u8 v)
+  | Some (Case_2 v) -> Fmt.str "Case_2 %d" (u16 v)
+  | Some (Default (t, v)) -> Fmt.str "Default (%d, %d)" (u8 t) (UInt32.to_int v)
+  | None -> "none"
+
+let record_body : C.Body.record -> string = function
+  | Case_1 v -> Fmt.str "Case_1 %d" (u16 v)
+  | Case_2 p -> Fmt.str "Case_2 (%d, %d)" (u8 p.x) (u16 p.y)
+  | Case_3 -> "Case_3"
+  | Default (t, v) -> Fmt.str "Default (%d, %d)" (u8 t) (u8 v)
+
+let record_mode : C.Mode.record -> string = function
+  | Off v -> Fmt.str "Off %d" (u8 v)
+  | On v -> Fmt.str "On %d" (u16 v)
+
+let record_extra : C.Extra.record -> string = function
+  | Case_1 v -> Fmt.str "Case_1 %d" (u8 v)
+  | Case_2 v -> Fmt.str "Case_2 %d" (u16 v)
+  | Default (t, v) -> Fmt.str "Default (%d, %d)" (u8 t) (UInt32.to_int v)
+
+(* Each case reads the view of its body that [View.get] reads, the default
+   with its tag. *)
+let test_views () =
+  List.iter
+    (fun (what, frame) ->
+      let buf = frame () in
+      match (C.check buf ~off:0, View.check Schemas.cases buf ~off:0) with
+      | Error e, _ | _, Error e ->
+          Alcotest.failf "%s: refused: %a" what Error.pp e
+      | Ok v, Ok i ->
+          Alcotest.(check string)
+            (what ^ ": body")
+            (show_body (View.get i Schemas.cases_body))
+            (view_body (C.body v));
+          Alcotest.(check string)
+            (what ^ ": mode")
+            (show_mode (View.get i Schemas.cases_mode))
+            (view_mode (C.mode v));
+          Alcotest.(check string)
+            (what ^ ": extra")
+            (show_extra (View.get i Schemas.cases_extra))
+            (view_extra (C.extra v)))
+    frames
+
+(* [decode] reads the case the codec decodes, and [encode] writes it back:
+   the tag of a casetype from its constructor, or the default's own. A union
+   value whose case is not the one its tag field selects is refused, as the
+   codec refuses it, and so is a default whose tag a case claims. *)
+let test_values () =
+  List.iter
+    (fun (what, frame) ->
+      let buf = frame () in
+      let want = Result.get_ok (Codec.decode Schemas.cases buf ~off:0) in
+      match C.decode buf ~off:0 with
+      | Error e -> Alcotest.failf "%s: refused: %a" what Error.pp e
+      | Ok r ->
+          Alcotest.(check string)
+            (what ^ ": body") (show_body want.body) (record_body r.body);
+          Alcotest.(check string)
+            (what ^ ": mode") (show_mode want.mode) (record_mode r.mode);
+          Alcotest.(check string)
+            (what ^ ": extra") (show_extra want.extra) (record_extra r.extra);
+          Alcotest.(check int) (what ^ ": size") (Bytes.length buf) (C.size r);
+          let out = Bytes.make (Bytes.length buf) '\xaa' in
+          C.encode r out ~off:0;
+          Alcotest.(check string)
+            (what ^ ": encode") (Bytes.to_string buf) (Bytes.to_string out))
+    frames;
+  let r = Result.get_ok (C.decode (short ()) ~off:0) in
+  let refused what (r : C.record) =
+    match C.encode r (Bytes.make 64 '\xaa') ~off:0 with
+    | () -> Alcotest.failf "%s: encoded" what
+    | exception Invalid_argument _ -> ()
+  in
+  refused "a case its tag field does not select"
+    { r with extra = Case_2 (UInt16.v 1) };
+  refused "a default whose tag a case claims"
+    { r with extra = Default (UInt8.v 1, UInt32.of_int 1) };
+  let other = { r with body = Default (UInt8.v 0x42, UInt8.v 7) } in
+  let out = Bytes.make (C.size other) '\xaa' in
+  C.encode other out ~off:0;
+  Alcotest.(check string)
+    "the default's tag" "\001\x42\007" (Bytes.sub_string out 0 3)
+
+let show = function Ok _ -> "ok" | Error e -> Fmt.str "%a" Error.pp e
+
+(* The check refuses what [View.check] refuses, with its error: a tag the
+   enum has but no case, a tag the enum does not have, a body that breaks
+   its own check, and bytes the record does not have. *)
+let test_errors () =
+  let changed frame at x =
+    let b = frame () in
+    Bytes.set_uint8 b at x;
+    b
+  in
+  let prefixes =
+    List.concat_map
+      (fun (what, frame) ->
+        let b = frame () in
+        List.init (Bytes.length b) (fun n ->
+            (Fmt.str "%s: %d bytes" what n, Bytes.sub b 0 n)))
+      frames
+  in
+  List.iter
+    (fun (what, buf) ->
+      Alcotest.(check string)
+        what
+        (show (View.check Schemas.cases buf ~off:0))
+        (show (C.check buf ~off:0));
+      Alcotest.(check string)
+        what
+        (show (Codec.decode Schemas.cases buf ~off:0))
+        (show (C.decode buf ~off:0)))
+    ([
+       ("a mode no case has", changed short 4 2);
+       ("a mode the enum does not have", changed short 4 5);
+       ("a point out of range", changed point 3 0xff);
+     ]
+    @ prefixes)
+
+(* Bytes written after the check are read again: a tag no case has reads as
+   no case. *)
+let test_rewritten () =
+  let buf = short () in
+  match C.check buf ~off:0 with
+  | Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok v ->
+      Bytes.set_uint8 buf 4 2;
+      Alcotest.(check string) "a mode no case has" "none" (view_mode (C.mode v));
+      Bytes.set_uint8 buf 1 0x80;
+      Alcotest.(check string)
+        "the default" "Default (128, 18)"
+        (view_body (C.body v))
+
+(* The fold hands the body of a case as an option, [None] where another case
+   is the one its tag selects. *)
+let test_fold () =
+  let seen frame =
+    match
+      C.fold (frame ()) ~init:[] ~f:(fun acc ~kind:_ ~body_case_1 ~last:_ ->
+          Option.map u16 body_case_1 :: acc)
+    with
+    | Ok l -> l
+    | Error (e, _) -> Alcotest.failf "refused: %a" Error.pp e
+  in
+  Alcotest.(check (list (option int))) "short" [ Some 0x1234 ] (seen short);
+  Alcotest.(check (list (option int))) "point" [ None ] (seen point)
+
+let suite =
+  ( "cases",
+    [
+      Alcotest.test_case "views of the cases" `Quick test_views;
+      Alcotest.test_case "values of the cases" `Quick test_values;
+      Alcotest.test_case "errors of the cases" `Quick test_errors;
+      Alcotest.test_case "cases written after the check" `Quick test_rewritten;
+      Alcotest.test_case "folds of a case" `Quick test_fold;
+    ] )

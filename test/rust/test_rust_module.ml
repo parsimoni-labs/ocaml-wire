@@ -157,6 +157,31 @@ let test_bytes_where () =
   has ".iter().all(|&b| { let ";
   has "Predicate::PerByte"
 
+(* A casetype or a union answers an enum of the views of its cases, in a
+   module of its own with the enum of their values, and its tag no case has
+   is the codec's error. The enum's case names name the cases of a tag that is
+   an enum, CamelCase, [Default] the default, which carries the tag. *)
+let test_cases () =
+  let src = rs ~fold:[ "kind"; "body.case_1"; "last" ] Schemas.cases in
+  let has = has "cases" src in
+  has "pub mod body {";
+  has "pub enum View<'a> {";
+  has "Case1(u16),";
+  has "Case2(super::elems_point::View<'a>),";
+  has "Case3,";
+  has "Default(u8, u8),";
+  has "pub enum Record {";
+  has "Case2(super::elems_point::Record),";
+  has "pub fn body(&self) -> Option<body::View<'a>> {";
+  has "pub fn mode(&self) -> Option<mode::View> {";
+  has "Off(u8),";
+  has "On(u16),";
+  has "pub fn extra(&self) -> Option<extra::View> {";
+  has "Default(u8, u32),";
+  has "    pub body: body::Record,";
+  has "Kind::InvalidTag(";
+  has "F: FnMut(A, u8, Option<u16>, u8) -> A,"
+
 (* A field name reaches the generated code as a Rust string literal, which
    OCaml's escapes are not. *)
 let test_literals () =
@@ -183,5 +208,6 @@ let suite =
       Alcotest.test_case "arrays and repeats" `Quick test_elems;
       Alcotest.test_case "bytes that each pass a condition" `Quick
         test_bytes_where;
+      Alcotest.test_case "casetypes and unions" `Quick test_cases;
       Alcotest.test_case "string literals" `Quick test_literals;
     ] )

@@ -23,6 +23,9 @@
  (files ../ocaml/test_value_module.{ml,mli}))
 
 (copy_files
+ (files ../ocaml/test_cases.{ml,mli}))
+
+(copy_files
  (files ../ocaml/test_access.{ml,mli}))
 
 (rule
@@ -222,6 +225,13 @@
 (rule
  (enabled_if
   (= %{ocaml-config:ox} true))
+ (targets s_cases.ml s_cases.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
  (targets s_capture.ml s_capture.mli)
  (action
   (run %{dep:../ocaml/gen.exe} %{targets})))
@@ -294,6 +304,7 @@
   test_scan
   test_maps
   test_access
+  test_cases
   g_ipv4
   g_ipv4_record
   g_mixed_record
@@ -320,6 +331,7 @@
   s_skipped
   s_tails
   s_elems
+  s_cases
   s_capture
   s_capture_step
   s_huge

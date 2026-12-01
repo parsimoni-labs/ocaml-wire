@@ -43,3 +43,9 @@ exclude = ["E605"]
 [[rules]]
 files = "lib/cbor/wire_cbor.ml"
 exclude = ["E605"]
+
+# Tests the casetypes and unions of the generated modules, which merlint
+# takes, from its name, for a test of Fuzz_gen.Cases.
+[[rules]]
+files = "test/ocaml/test_cases.ml"
+exclude = ["E606"]

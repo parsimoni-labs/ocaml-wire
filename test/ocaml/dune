@@ -156,6 +156,11 @@
   (run ./gen.exe %{targets})))
 
 (rule
+ (targets s_cases.ml s_cases.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
  (targets s_huge.ml s_huge.mli)
  (action
   (run ./gen.exe %{targets})))
@@ -217,6 +222,7 @@
   s_skipped
   s_tails
   s_elems
+  s_cases
   s_huge
   s_nested
   s_capture)
@@ -245,6 +251,7 @@
   test_scan
   test_maps
   test_access
+  test_cases
   boxed_loads)
  (libraries
   generated

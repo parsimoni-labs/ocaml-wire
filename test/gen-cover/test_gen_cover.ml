@@ -9,26 +9,14 @@
 
 (* Why a shape is refused: the family of the DSL a generator does not read. *)
 type family =
-  | Union
-  | Casetype
   | Parameters
       (** [Param.input], [Param.output] and the actions that set one *)
 
-let family_name = function
-  | Union -> "union"
-  | Casetype -> "casetype"
-  | Parameters -> "parameters and actions"
+let family_name = function Parameters -> "parameters and actions"
 
 (* The registry shapes the generators refuse today. *)
 let refused =
   [
-    ("union_after_span", Union);
-    ("casetype_u8", Casetype);
-    ("casetype_u16be_default", Casetype);
-    ("casetype_enum_tag", Casetype);
-    ("casetype_lookup_tag", Casetype);
-    ("casetype_u64_tag", Casetype);
-    ("casetype_keyword_tag", Casetype);
     ("action", Parameters);
     ("action_on_act", Parameters);
     ("rest_bytes", Parameters);

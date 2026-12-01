@@ -433,3 +433,46 @@ val elems : elems Codec.t
     {!val-elems_point} records over the bytes {!field-pairs} gives, which need
     not be a whole number of them, and two records of a byte between 10 and 100.
 *)
+
+(** A {!val-cases_body} value. *)
+type cases_body =
+  | Short of UInt16.t
+  | Point of elems_point
+  | Stop
+  | Other of UInt8.t * UInt8.t
+
+(** A {!val-cases_mode}. *)
+type cases_mode = Off of UInt8.t | On of UInt16.t
+
+(** A {!val-cases_extra} value. *)
+type cases_extra =
+  | Small of UInt8.t
+  | Wide of UInt16.t
+  | Unknown of UInt8.t * UInt32.t
+
+type cases = {
+  kind : UInt8.t;
+  body : cases_body;
+  mode : cases_mode;
+  extra : cases_extra;
+  last : UInt8.t;
+}
+(** A {!val-cases} record. *)
+
+val cases_body : (cases_body, cases) Codec.field
+(** [cases_body] is a casetype of a byte tag: a big-endian 16-bit integer for 1,
+    an {!val-elems_point} for 2, nothing for 3, and a byte for any other tag. *)
+
+val cases_mode : (cases_mode, cases) Codec.field
+(** [cases_mode] is a casetype of a closed enum of a byte, {!constructor-Off}
+    (0), {!constructor-On} (1) and [Auto] (2), with no default: a byte for
+    {!constructor-Off}, a big-endian 16-bit integer for {!constructor-On}, and
+    none for [Auto], which the check refuses. *)
+
+val cases_extra : (cases_extra, cases) Codec.field
+(** [cases_extra] is a union on {!field-kind}: a byte for 1, a big-endian 16-bit
+    integer for 2, and a big-endian 32-bit integer for any other. *)
+
+val cases : cases Codec.t
+(** [cases] is a byte {!field-kind}, {!val-cases_body}, {!val-cases_mode},
+    {!val-cases_extra} and a byte. *)

@@ -70,6 +70,9 @@ let () =
         v ~name:"s_elems"
           ~folds:[ fold_paths [ "count"; "pairs"; "last" ] ]
           Schemas.elems;
+        v ~name:"s_cases"
+          ~folds:[ fold_paths [ "kind"; "body.case_1"; "last" ] ]
+          Schemas.cases;
         v ~name:"s_huge" ~folds:[ fold_paths [ "flag"; "tail" ] ] Schemas.huge;
         v ~name:"s_nested"
           ~folds:[ fold_paths (nested_paths 12) ]

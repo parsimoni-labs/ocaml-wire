@@ -8,4 +8,5 @@ let () =
       Test_scan.suite;
       Test_maps.suite;
       Test_access.suite;
+      Test_cases.suite;
     ]
