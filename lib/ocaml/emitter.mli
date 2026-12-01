@@ -90,6 +90,7 @@ type w = {
   ppf : Format.formatter;
   fresh : string -> string;
   ranges : (int * int) Smap.t;
+  planned : (int * int) Smap.t;
   facts : facts;
   views : (string * int T.expr) list;
   words : (string * int) list;
@@ -115,16 +116,16 @@ type w = {
   held : int list;
 }
 (** The state of a walk: its mode and output, the ranges and facts known at its
-    position, the bitfield words it holds, the spans whose bound is checked and
-    the end of each as a sum, the variables that hold an [int] in the [int64]
-    form, the window of the buffer it is in, as a variable and a constant
-    distance from it; and, for a walk cut into functions, where they go, the
-    function being written and the conditions open around the position in it,
-    the variables it binds with the type a function cut out of it gives each,
-    the outputs known present or absent, whether the code here jumps to a join
-    outside it, and the case being written, which names its functions; and, as
-    [int64], the 64-bit words loaded at constant offsets of the window, by
-    offset. *)
+    position, the ranges of the plan, the bitfield words it holds, the spans
+    whose bound is checked and the end of each as a sum, the variables that hold
+    an [int] in the [int64] form, the window of the buffer it is in, as a
+    variable and a constant distance from it; and, for a walk cut into
+    functions, where they go, the function being written and the conditions open
+    around the position in it, the variables it binds with the type a function
+    cut out of it gives each, the outputs known present or absent, whether the
+    code here jumps to a join outside it, and the case being written, which
+    names its functions; and, as [int64], the 64-bit words loaded at constant
+    offsets of the window, by offset. *)
 
 val pf : w -> ('a, Format.formatter, unit) format -> 'a
 (** [pf w fmt] writes to the output of [w]. *)
@@ -185,6 +186,8 @@ val start :
   ?scope:(string * string option) list ->
   ?first:string ->
   ?name:string ->
+  ?inputs:field list ->
+  ?results:field list ->
   m:mode ->
   ppf:Format.formatter ->
   ranges:(int * int) Smap.t ->
@@ -200,7 +203,9 @@ val start :
     the walk is written as small functions, which take the variables of [scope]
     they read; with [first], the whole walk is one of them, named [first]. With
     [name], the function the walk is written in, it starts with a
-    {!Decision.constructor-Walk} decision. *)
+    {!Decision.constructor-Walk} decision. The walk starts by binding each of
+    [inputs] (default none), which its caller binds as an [int] and [scope]
+    holds, as it holds values, and each of [results] (default none) to 0. *)
 
 val live : ?cold:bool -> plan -> outputs:Sset.elt list -> Sset.t
 (** [live ?cold plan ~outputs] is the variables a walk binds: those it reads,

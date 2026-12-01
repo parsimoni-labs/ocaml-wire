@@ -38,6 +38,8 @@ type w = {
   ppf : Format.formatter;
   fresh : string -> string;
   ranges : (int * int) Smap.t;
+  planned : (int * int) Smap.t;
+      (* The ranges of the plan, which an action's output takes back. *)
   facts : facts;
   views : (string * int T.expr) list;
       (* A bitfield as an expression over its word. *)
@@ -1108,6 +1110,47 @@ let rec ahead = function
   | Test _ :: rest -> ahead rest
   | _ -> 0
 
+(* {3 Actions}
+
+   An action fails the walk where its statements fail, then binds each output
+   parameter it sets again, as an expression: the code after it is written
+   once, and no function holds it. What the checks before established of
+   those outputs no longer holds. *)
+
+let act_syntax w =
+  {
+    test = expr w;
+    value = expr w;
+    ite = (fun c a b -> Fmt.str "(if %s then %s else %s)" c a b);
+  }
+
+let act w (a : act) =
+  if is_fstar w.m.num then fail_unsupported "the F* rendering of an action";
+  let sx = act_syntax w in
+  let w =
+    match act_ok sx a.body with
+    | "true" -> w
+    | ok ->
+        pf w "if not %s then %s else@\n" ok (w.m.fail (Action a.field));
+        { w with depth = w.depth + 1 }
+  in
+  let w =
+    List.fold_left
+      (fun w v ->
+        write_let w v (fst (act_value sx v a.body));
+        bind_num w v)
+      w a.sets
+  in
+  let ranges =
+    List.fold_left
+      (fun r v ->
+        match Smap.find_opt v w.planned with
+        | Some range -> Smap.add v range r
+        | None -> r)
+      w.ranges a.sets
+  in
+  { w with ranges; facts = no_facts }
+
 (* {3 Optional fields}
 
    A run of optional fields is one dispatch over its decision tree
@@ -1175,7 +1218,8 @@ let rec copyable budget = function
   | [] -> budget >= 0
   | Gate _ :: _ -> false
   | Prefix (fields, _) :: rest -> copyable (budget - List.length fields) rest
-  | (Span _ | Test _ | Tail _ | Elems _) :: rest -> copyable (budget - 1) rest
+  | (Span _ | Test _ | Tail _ | Elems _ | Act _) :: rest ->
+      copyable (budget - 1) rest
   | Region (_, _, body) :: rest ->
       copyable (budget - 1) body && copyable (budget - 1) rest
 
@@ -1286,12 +1330,13 @@ let node_label w = function
   | Test _ -> "where"
   | Region _ -> "region"
   | Elems _ -> "elems"
+  | Act _ -> "action"
   | Gate (_, o, _, _) -> case_label o ^ "_cases"
 
 (* The conditions a node opens in the function that writes it; a dispatch
    counts its own. *)
 let opens = function
-  | Prefix _ | Span _ | Test _ | Region _ | Tail _ -> 1
+  | Prefix _ | Span _ | Test _ | Region _ | Tail _ | Act _ -> 1
   | Elems _ -> 3
   | Gate _ -> 0
 
@@ -1342,7 +1387,7 @@ let checks_next w = function
   | Gate _ :: _ as nodes ->
       let gates, _, tree = dispatch_tree w nodes in
       Option.is_some (hoisted gates tree)
-  | (Test _ | Tail _) :: _ | [] -> false
+  | (Test _ | Tail _ | Act _) :: _ | [] -> false
 
 (* Where a region at [p] starts: a variable from the window's offset, and the
    distance from it. A start that is one term plus a positive constant, such
@@ -1375,7 +1420,7 @@ let rec reads_nothing m nodes =
     (function
       | Prefix (fields, _) ->
           List.for_all (fun f -> not (Sset.mem f.id m.live)) fields
-      | Test _ -> true
+      | Test _ | Act _ -> true
       | Elems e -> reads_nothing m e.body
       | Span _ | Gate _ | Region _ | Tail _ -> false)
     nodes
@@ -1456,6 +1501,7 @@ and step w nodes p k =
   | Elems e :: rest ->
       let w, p = elems w e p ~implied:(checks_next w rest) in
       walk w rest p k
+  | Act a :: rest -> walk (act w a) rest p k
   | Region (size, at_most, body) :: rest ->
       let w', n, stop =
         span ~implied:(reads_nothing w.m body && checks_next w rest) w size p
@@ -1626,6 +1672,7 @@ let initial ?cuts ?(scope = []) ~m ~ppf ~ranges ~base ~limit ~known () =
     ppf;
     fresh;
     ranges = Smap.add limit (0, max_int) ranges;
+    planned = ranges;
     facts = no_facts;
     views = [];
     words = [];
@@ -1651,16 +1698,38 @@ let initial ?cuts ?(scope = []) ~m ~ppf ~ranges ~base ~limit ~known () =
     held = [];
   }
 
-let start ?cuts ?scope ?first ?name ~m ~ppf ~ranges ~base ~limit ~known nodes k
-    =
+(* The walk's parameters, where it starts: each input, which its caller
+   passes as an [int], held as the walk holds values, and each output, 0 as
+   [Codec.env] sets it. *)
+let params w ~inputs ~results =
+  if (inputs <> [] || results <> []) && is_fstar w.m.num then
+    fail_unsupported "the F* rendering of parameters";
+  let w =
+    List.fold_left
+      (fun w (f : field) ->
+        match w.m.num with
+        | Unboxed ->
+            write_let w f.id (Fmt.str "(U.of_int %s)" f.id);
+            bind_num w f.id
+        | Boxed -> { w with ints = Sset.add f.id w.ints }
+        | Tagged | Fstar | Fstar64 | Fstar_u -> w)
+      w inputs
+  in
+  List.fold_left
+    (fun w (f : field) ->
+      write_let w f.id (lit w.m.num 0);
+      bind_num w f.id)
+    w results
+
+let start ?cuts ?scope ?first ?name ?(inputs = []) ?(results = []) ~m ~ppf
+    ~ranges ~base ~limit ~known nodes k =
   Option.iter
     (fun name -> m.decide (Walk { name; values = values m.num; known }))
     name;
   let w = initial ?cuts ?scope ~m ~ppf ~ranges ~base ~limit ~known () in
   let p = { var = None; at = 0 } in
-  match first with
-  | Some label -> cut w ~label (fun w -> walk w nodes p k)
-  | None -> walk w nodes p k
+  let go w = walk (params w ~inputs ~results) nodes p k in
+  match first with Some label -> cut w ~label go | None -> go w
 
 (* The variables a walk binds: those it reads, those it hands out and, for a
    cold walk, each checked field, whose value its error carries. *)

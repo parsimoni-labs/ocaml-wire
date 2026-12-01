@@ -27,7 +27,7 @@ let rec fields_of nodes =
     (function
       | P.Prefix (fs, _) -> fs
       | P.Gate (_, _, _, b) | P.Region (_, _, b) -> fields_of b
-      | P.Span _ | P.Test _ | P.Tail _ | P.Elems _ -> [])
+      | P.Span _ | P.Test _ | P.Tail _ | P.Elems _ | P.Act _ -> [])
     nodes
 
 (* {2 The prelude} *)
@@ -57,6 +57,7 @@ type target =
   | Case of string
   | Marker of string
   | Span_of of P.node
+  | Assigned of string
   | End
 
 let rec contains target node =
@@ -66,6 +67,7 @@ let rec contains target node =
   | Marker v, P.Span (T.Ref (T.I, x)) -> x = v
   | Span_of n, ((P.Span _ | P.Tail _ | P.Elems _) as m) -> n == m
   | (Gate id | Case id), P.Gate (_, p, _, _) when p.id = id -> true
+  | Assigned v, P.Act a -> List.mem v a.sets
   | _, (P.Gate (_, _, _, body) | P.Region (_, _, body)) ->
       List.exists (contains target) body
   | _ -> false
@@ -76,7 +78,7 @@ let rec holds_tail nodes =
     (function
       | P.Tail _ -> true
       | P.Gate (_, _, _, body) | P.Region (_, _, body) -> holds_tail body
-      | P.Prefix _ | P.Span _ | P.Test _ | P.Elems _ -> false)
+      | P.Prefix _ | P.Span _ | P.Test _ | P.Elems _ | P.Act _ -> false)
     nodes
 
 (* A walk to a target: where its lines go, and where the window of its
@@ -127,6 +129,9 @@ let rec after l node p =
       bind_prefix l fields p;
       Fmt.str "(%s + %d)" p n
   | P.Test _ -> p
+  | P.Act a ->
+      act_values l.b l.c.scope a;
+      p
   | P.Tail ((P.All | P.Zeros | P.Each _), _) -> l.limit
   | P.Tail (P.Nul, _) ->
       let q = l.fresh "p" in
@@ -156,6 +161,11 @@ let rec after l node p =
 let rec find l target nodes p ~finish =
   match nodes with
   | [] -> finish ~size:None p
+  | (P.Act a as node) :: rest when contains target node ->
+      (* An output is read where the last action that binds it ends. *)
+      act_values l.b l.c.scope a;
+      if List.exists (contains target) rest then find l target rest p ~finish
+      else finish ~size:None p
   | node :: _ when target <> End && contains target node -> (
       match node with
       | P.Gate (_, pres, _, _) when target = Case pres.id -> finish ~size:None p
@@ -187,7 +197,7 @@ let rec find l target nodes p ~finish =
               let s = size l e in
               finish ~size:(Some s) p
           | _ -> finish ~size:None p)
-      | P.Test _ | P.Tail _ -> finish ~size:None p)
+      | P.Test _ | P.Tail _ | P.Act _ -> finish ~size:None p)
   | node :: rest ->
       let q = after l node p in
       let x = l.fresh "p" in
@@ -200,13 +210,17 @@ let rec find l target nodes p ~finish =
 let locate_in ?windowed c ~ret ~target ~finish =
   let b = Buffer.create 256 in
   let l = loc ?windowed c b in
+  (* An output parameter starts at 0, as [Codec.env] sets it. *)
+  List.iter
+    (fun (f : P.field) -> pr b "let %s: i64 = 0;" f.id)
+    (P.results c.r.plan);
   find l target (P.nodes c.r.plan) "v" ~finish:(fun ~size p ->
       pr b "%s" (finish l ~size p));
   Fmt.str
     "        #[inline]\n\
-    \        fn locate<'b>(buf: &'b [u8], v: i64) -> Option<%s> {\n\
+    \        fn locate<'b>(buf: &'b [u8], v: i64%s) -> Option<%s> {\n\
      %s        }\n"
-    ret (Buffer.contents b)
+    (input_params c.r.plan) ret (Buffer.contents b)
 
 let locate c ~ret ~target ~finish =
   locate_in c ~ret ~target ~finish:(fun _ -> finish)
@@ -299,7 +313,7 @@ let pp_bytes_accessor ppf c ~name (m : P.member) =
         (doc_string label) name
         (locate c ~ret:"&'b [u8]" ~target:(Span_of node) ~finish:(fun ~size p ->
              Fmt.str "span(buf, %s, %s)" p (Option.get size)))
-  | P.Scalar _ | P.Present _ | P.Sub _ | P.Elements _ | P.Choice _ -> ()
+  | _ -> ()
 
 (* The accessor [name] of an array or a repeat: the [Vec] of its elements,
    each read where its bytes lie in the buffer, as the check found them. *)
@@ -537,7 +551,7 @@ let pp_choice_accessor ppf c ~name = function
            ~target:(Case first.presence.id) ~finish)
   | _ -> ()
 
-let pp_accessor ppf c (m : P.member) =
+let pp_member ppf c (m : P.member) =
   let name = acc c.r m in
   let pf fmt = Fmt.pf ppf fmt in
   match m with
@@ -577,6 +591,31 @@ let pp_accessor ppf c (m : P.member) =
   | P.Bytes _ -> pp_bytes_accessor ppf c ~name m
   | P.Elements _ -> pp_elements_accessor ppf c ~name m
   | P.Choice _ -> pp_choice_accessor ppf c ~name m
+  | P.Result { field = f; _ } ->
+      (* The actions run again from the fields they read and the inputs the
+         view holds; a value the type does not hold keeps its low bits. *)
+      let ty = store_type f.store in
+      pf
+        "    /// The output parameter `%s`, as the codec's actions set it.\n\
+        \    #[inline]\n\
+        \    pub fn %s(&self) -> %s {\n\
+         %s        locate(self.buf, self.at as i64).unwrap_or(0)\n\
+        \    }\n\n"
+        (doc_string f.name) name ty
+        (locate c ~ret:ty ~target:(Assigned f.id) ~finish:(fun ~size:_ _ ->
+             Fmt.str "Some(%s as %s)" f.id ty))
+
+let pp_accessor ppf c (m : P.member) =
+  match inputs c.r.plan with
+  | [] -> pp_member ppf c m
+  | _ ->
+      (* A view passes [locate] the inputs it holds. *)
+      let call = "locate(self.buf, self.at as i64" in
+      let text = Fmt.str "%a" (fun ppf -> pp_member ppf c) m in
+      Fmt.string ppf
+        (replace_all ~sub:(call ^ ")")
+           ~by:(call ^ input_self c.r.plan ^ ")")
+           text)
 
 (* [set_<field>] writes a field at a constant offset inside the bytes a view
    holds, which no check reads, in place: the record still passes its
@@ -798,7 +837,8 @@ let flat_record (c : ctx) =
                  match f.store with Bytes _ -> f.checks = [] | _ -> true)
                fields
          | P.Test _ -> true
-         | P.Span _ | P.Gate _ | P.Region _ | P.Tail _ | P.Elems _ -> false)
+         | P.Span _ | P.Gate _ | P.Region _ | P.Tail _ | P.Elems _ | P.Act _ ->
+             false)
        (P.nodes c.r.plan)
 
 type enc = { ec : ctx; eb : Buffer.t; efresh : string -> string; flat : bool }
@@ -876,7 +916,11 @@ let pp_bindings e =
               pr e.eb "let %s: i64 = %s;" f.id
                 (plain store ("r." ^ ident n) fd.field_typ)
           | _ -> pr e.eb "let %s: i64 = 0;" f.id))
-    (fields_of (P.nodes e.ec.r.plan))
+    (fields_of (P.nodes e.ec.r.plan));
+  (* An output parameter starts at 0, and no action runs. *)
+  List.iter
+    (fun (f : P.field) -> pr e.eb "let %s: i64 = 0;" f.id)
+    (P.results e.ec.r.plan)
 
 let refuse_if e cond ~at ~field which =
   pr e.eb "if %s { return Err(refused(%s, %s, Predicate::%s)); }" cond at field
@@ -1095,6 +1139,9 @@ and pp_node e env ~p ~path node =
   let text c = Walk.expr e.ec.scope c in
   match node with
   | P.Prefix (fields, n) -> pp_prefix e env ~p ~path fields n
+  | P.Act _ ->
+      (* [encode] runs no action, as [Codec.encode] does not. *)
+      p
   | P.Test cond ->
       refuse_if e
         (Fmt.str "%s!(%s)" (if e.flat then "" else "!write && ") (text cond))
@@ -1278,30 +1325,34 @@ let pp_encode ppf c =
   let rt = if borrows c.all c.r then "Record<'_>" else "Record" in
   Fmt.pf ppf
     "pub(crate) fn encode_at(r: &%s, buf: &mut [u8], p: i64, write: bool, \
-     path: Path) -> Result<i64, Error> {\n\
+     path: Path%s) -> Result<i64, Error> {\n\
      %s    Ok(%s)\n\
      }\n\n\
      /// The number of bytes [`encode`] writes for `r`, or the error it \
      refuses `r`\n\
      /// with.\n\
      #[inline]\n\
-     pub fn size(r: &%s) -> Result<usize, Error> {\n\
-    \    let n = encode_at(r, &mut [], 0, false, Path::ROOT)?;\n\
+     pub fn size(r: &%s%s) -> Result<usize, Error> {\n\
+     %s    let n = encode_at(r, &mut [], 0, false, Path::ROOT%s)?;\n\
     \    usize::try_from(n).map_err(|_| fail(0, Path::ROOT, \
      Kind::ValueOutOfRange { value: n }))\n\
      }\n\n"
-    rt (Buffer.contents b) q rt
+    rt (input_params c.r.plan) (Buffer.contents b) q rt (input_public c.r.plan)
+    (input_convert c.r.plan) (input_args c.r.plan)
 
 (* [end_at buf p] is where the record at [p] ends, placed from its bytes. *)
 let pp_end_at ppf c =
   let b = Buffer.create 256 in
   let l = loc c b in
+  List.iter
+    (fun (f : P.field) -> pr b "let %s: i64 = 0;" f.id)
+    (P.results c.r.plan);
   find l End (P.nodes c.r.plan) "p" ~finish:(fun ~size:_ p -> pr b "Some(%s)" p);
   Fmt.pf ppf
     "#[inline]\n\
-     pub(crate) fn end_at(buf: &[u8], p: i64) -> Option<i64> {\n\
+     pub(crate) fn end_at(buf: &[u8], p: i64%s) -> Option<i64> {\n\
      %s}\n\n"
-    (Buffer.contents b)
+    (input_params c.r.plan) (Buffer.contents b)
 
 (* {2 A record's module} *)
 
@@ -1316,15 +1367,15 @@ let pp_view ppf c =
     \    buf: &'a [u8],\n\
     \    at: usize,\n\
     \    head: &'a [u8; FIXED],\n\
-     }\n\n\
+     %s}\n\n\
      %s/// The record at `p` in `buf`, its fixed bytes in `buf`, with no check.\n\
      #[inline(always)]\n\
-     pub(crate) fn at(buf: &[u8], p: i64) -> Check<'_> {\n\
+     pub(crate) fn at(buf: &[u8], p: i64%s) -> Check<'_> {\n\
     \    let Ok(at) = usize::try_from(p) else {\n\
     \        return Check(None);\n\
     \    };\n\
     \    match buf.get(at..).and_then(|s| s.first_chunk::<FIXED>()) {\n\
-    \        Some(head) => Check(Some(View { buf, at, head })),\n\
+    \        Some(head) => Check(Some(View { buf, at, head%s })),\n\
     \        None => Check(None),\n\
     \    }\n\
      }\n\n\
@@ -1334,7 +1385,12 @@ let pp_view ppf c =
     \    v.at\n\
      }\n\n\
      impl<'a> View<'a> {\n"
-    c.r.fixed Prelude.check;
+    c.r.fixed
+    (String.concat ""
+       (List.map
+          (fun (f : P.field) -> Fmt.str "    %s: i64,\n" f.id)
+          (inputs c.r.plan)))
+    Prelude.check (input_params c.r.plan) (input_args c.r.plan);
   List.iter (pp_accessor ppf c) c.r.members;
   Fmt.pf ppf "}\n\n";
   List.iter (pp_setter ppf) (P.settable c.r)
@@ -1350,35 +1406,43 @@ let pp_record_module ppf c =
 (* {2 The root} *)
 
 (* The root's [check], and the call of it over the bytes from [off]. *)
-let root_check ~size ~stop =
+let root_check c ~size ~stop =
+  let public = input_public c.r.plan and convert = input_convert c.r.plan in
+  let args = input_args c.r.plan and names = input_names c.r.plan in
   match size with
   | Some _ ->
-      ( "/// The check of the record at `off` in `buf`, its bytes from there:\n\
-         /// the checks the codec makes, in its order. It never panics: bad\n\
-         /// bounds or a bad record give a check [`Check::is_ok`] refuses.\n\
-         #[inline]\n\
-         pub fn check(buf: &[u8], off: usize) -> Check<'_> {\n\
-        \    match buf.get(off..) {\n\
-        \        Some(frame) if check_frame(frame).is_some() => at(buf, off as \
-         i64),\n\
-        \        _ => Check(None),\n\
-        \    }\n\
-         }\n\n",
-        "check(buf, off)" )
+      ( Fmt.str
+          "/// The check of the record at `off` in `buf`, its bytes from there:\n\
+           /// the checks the codec makes, in its order. It never panics: bad\n\
+           /// bounds or a bad record give a check [`Check::is_ok`] refuses.\n\
+           #[inline]\n\
+           pub fn check(buf: &[u8], off: usize%s) -> Check<'_> {\n\
+           %s    match buf.get(off..) {\n\
+          \        Some(frame) if check_frame(frame%s).is_some() => at(buf, \
+           off as i64%s),\n\
+          \        _ => Check(None),\n\
+          \    }\n\
+           }\n\n"
+          public convert args args,
+        Fmt.str "check(buf, off%s)" names )
   | None ->
-      ( "/// The check of the record at `off` in the `len` bytes there of \
-         `buf`: the\n\
-         /// checks the codec makes, in its order. It never panics: bad bounds \
-         or a\n\
-         /// bad record give a check [`Check::is_ok`] refuses.\n\
-         #[inline]\n\
-         pub fn check(buf: &[u8], off: usize, len: usize) -> Check<'_> {\n\
-        \    match off.checked_add(len).and_then(|end| buf.get(off..end)) {\n\
-        \        Some(frame) if check_frame(frame).is_some() => "
-        ^ (if stop then "at(&buf[..off + len], off as i64),\n"
-           else "at(buf, off as i64),\n")
-        ^ "        _ => Check(None),\n    }\n}\n\n",
-        "check(buf, off, buf.len().saturating_sub(off))" )
+      ( Fmt.str
+          "/// The check of the record at `off` in the `len` bytes there of \
+           `buf`: the\n\
+           /// checks the codec makes, in its order. It never panics: bad \
+           bounds or a\n\
+           /// bad record give a check [`Check::is_ok`] refuses.\n\
+           #[inline]\n\
+           pub fn check(buf: &[u8], off: usize, len: usize%s) -> Check<'_> {\n\
+           %s    match off.checked_add(len).and_then(|end| buf.get(off..end)) {\n\
+          \        Some(frame) if check_frame(frame%s).is_some() => %s,\n\
+          \        _ => Check(None),\n\
+          \    }\n\
+           }\n\n"
+          public convert args
+          (if stop then Fmt.str "at(&buf[..off + len], off as i64%s)" args
+           else Fmt.str "at(buf, off as i64%s)" args),
+        Fmt.str "check(buf, off, buf.len().saturating_sub(off)%s)" names )
 
 (* The body of [encode]. A record of constant size is [size] bytes, so its
    bounds are tested before its values, as the codec tests them. A flat
@@ -1388,6 +1452,7 @@ let root_check ~size ~stop =
    size is measured first, from 0: an error of the measure is moved to
    [off]. *)
 let written c ~size ~own_check =
+  let args = input_args c.r.plan and names = input_names c.r.plan in
   let eof =
     "        return Err(Error { at: off, field: Path::ROOT, kind: \
      Kind::UnexpectedEof { expected: n, got } });\n"
@@ -1396,14 +1461,14 @@ let written c ~size ~own_check =
     Fmt.str
       "    if off > buf.len() || n > got {\n\
        %s    }\n\
-      \    encode_at(r, buf, off as i64, true, Path::ROOT)?;\n\
+      \    encode_at(r, buf, off as i64, true, Path::ROOT%s)?;\n\
       \    let buf: &[u8] = buf;\n\
       \    if %s.is_ok() {\n\
       \        Ok(())\n\
       \    } else {\n\
-      \        Err(first_error(buf, off + n, off))\n\
+      \        Err(first_error(buf, off + n, off%s))\n\
       \    }\n"
-      eof own_check
+      eof args own_check args
   in
   match size with
   | Some k when flat_record c ->
@@ -1413,11 +1478,11 @@ let written c ~size ~own_check =
         \    let Some(b) = buf.get_mut(off..).and_then(|s| \
          s.first_chunk_mut::<%d>()) else {\n\
          %s    };\n\
-        \    match encode_at(r, b, 0, true, Path::ROOT) {\n\
+        \    match encode_at(r, b, 0, true, Path::ROOT%s) {\n\
         \        Ok(_) => Ok(()),\n\
         \        Err(e) => Err(Error { at: e.at + off, ..e }),\n\
         \    }\n"
-        k k eof
+        k k eof args
   | Some k ->
       Fmt.str
         "    let n: usize = %d;\n\
@@ -1426,7 +1491,7 @@ let written c ~size ~own_check =
         k into_buf
   | None ->
       Fmt.str
-        "    let n = match size(r) {\n\
+        "    let n = match size(r%s) {\n\
         \        Ok(n) => n,\n\
         \        Err(e) => return Err(match e.at.checked_add(off) {\n\
         \            Some(at) => Error { at, ..e },\n\
@@ -1436,33 +1501,64 @@ let written c ~size ~own_check =
         \    };\n\
         \    let got = buf.len().saturating_sub(off);\n\
          %s"
-        into_buf
+        names into_buf
+
+(* The root's [first_error], which passes its inputs to [error_at]. *)
+let first_error c =
+  let plan = c.r.plan in
+  let call = "error_at(buf, length as i64, off as i64, Path::ROOT"
+  and head = "fn first_error(buf: &[u8], length: usize, off: usize" in
+  match inputs plan with
+  | [] -> Prelude.first_error
+  | _ ->
+      Prelude.first_error
+      |> replace_all ~sub:(head ^ ")") ~by:(head ^ input_params plan ^ ")")
+      |> replace_all ~sub:(call ^ ")") ~by:(call ^ input_args plan ^ ")")
+
+(* The check [encode] runs on what it wrote, [check] without the actions. *)
+let written_check check =
+  replace_all ~sub:"check_frame(" ~by:"check_frame_written("
+    (replace_all ~sub:"pub fn check(" ~by:"fn check_written("
+       (String.concat "\n"
+          (List.filter
+             (fun l -> not (String.starts_with ~prefix:"///" l))
+             (String.split_on_char '\n' check))))
 
 let pp_root ppf ~size c =
   let rt = if borrows c.all c.r then "Record<'_>" else "Record" in
-  let check, window = root_check ~size ~stop:(P.carries_stop c.all c.r) in
+  let check, window = root_check c ~size ~stop:(P.carries_stop c.all c.r) in
+  let names = input_names c.r.plan and public = input_public c.r.plan in
+  let convert = input_convert c.r.plan and args = input_args c.r.plan in
+  (* [encode] checks what it wrote without the actions, as [Codec.encode]
+     does. *)
+  let acts = P.nodes (P.without_acts c.r.plan) != P.nodes c.r.plan in
+  let own = if acts then "check_written" else "check" in
   let own_check =
-    match size with Some _ -> "check(buf, off)" | None -> "check(buf, off, n)"
+    match size with
+    | Some _ -> Fmt.str "%s(buf, off%s)" own names
+    | None -> Fmt.str "%s(buf, off, n%s)" own names
   in
+  let check = if acts then check ^ written_check check else check in
+  let first_error = first_error c in
   Fmt.pf ppf
     "%s%s/// Checks the record at `off` in `buf` as the codec's `validate` \
      does, with\n\
      /// its error.\n\
      #[inline]\n\
-     pub fn validate(buf: &[u8], off: usize) -> Result<(), Error> {\n\
-    \    if %s.is_ok() {\n\
+     pub fn validate(buf: &[u8], off: usize%s) -> Result<(), Error> {\n\
+     %s    if %s.is_ok() {\n\
     \        Ok(())\n\
     \    } else {\n\
-    \        Err(first_error(buf, buf.len(), off))\n\
+    \        Err(first_error(buf, buf.len(), off%s))\n\
     \    }\n\
      }\n\n\
      /// The record at `off` in `buf`, checked as [`validate`] checks it, or the\n\
      /// codec's error.\n\
      #[inline]\n\
-     pub fn decode(buf: &[u8], off: usize) -> Result<%s, Error> {\n\
-    \    match %s.0.and_then(of_view) {\n\
+     pub fn decode(buf: &[u8], off: usize%s) -> Result<%s, Error> {\n\
+     %s    match %s.0.and_then(of_view) {\n\
     \        Some(r) => Ok(r),\n\
-    \        None => Err(first_error(buf, buf.len(), off)),\n\
+    \        None => Err(first_error(buf, buf.len(), off%s)),\n\
     \    }\n\
      }\n\n\
      /// Writes `r` at `off` in `buf`, as the codec's `encode` does. Refuses a\n\
@@ -1470,16 +1566,28 @@ let pp_root ppf ~size c =
      /// break a size, a presence or a where clause, and a record that fails\n\
      /// its own checks once written; the bytes written are then scrap.\n\
      #[inline]\n\
-     pub fn encode(r: &%s, buf: &mut [u8], off: usize) -> Result<(), Error> {\n\
-     %s}\n\n"
-    check Prelude.first_error window rt window rt
+     pub fn encode(r: &%s, buf: &mut [u8], off: usize%s) -> Result<(), Error> {\n\
+     %s%s}\n\n"
+    check first_error public convert window args public rt convert window args
+    rt public convert
     (written c ~size ~own_check)
 
-let pp_check_frame ppf plan =
+let pp_check_frame ?(name = "check_frame") ppf plan =
   let code, _ = body ~depth:1 plan [] ~frame:"frame" ~finish:[ "Some(())" ] in
-  Fmt.pf ppf
-    "#[inline(always)]\nfn check_frame(frame: &[u8]) -> Option<()> {\n%s}\n\n"
+  Fmt.pf ppf "#[inline(always)]\nfn %s(frame: &[u8]%s) -> Option<()> {\n%s}\n\n"
+    name
+    (String.concat ""
+       (List.map
+          (fun (f : P.field) -> Fmt.str ", %s: i64" f.id)
+          (P.inputs plan)))
     code
+
+(* [check_frame], and the [check_frame_written] of a record with actions,
+   which [encode] runs on what it wrote. *)
+let pp_check_frames ppf plan =
+  pp_check_frame ppf plan;
+  if P.nodes (P.without_acts plan) != P.nodes plan then
+    pp_check_frame ~name:"check_frame_written" ppf (P.without_acts plan)
 
 (* {2 Names} *)
 
@@ -1514,7 +1622,16 @@ let record_values ~fold root (r : P.record) =
      ]
     @
     if root then
-      [ "check"; "check_frame"; "first_error"; "validate"; "decode"; "encode" ]
+      [
+        "check";
+        "check_frame";
+        "check_written";
+        "check_frame_written";
+        "first_error";
+        "validate";
+        "decode";
+        "encode";
+      ]
       @
       if fold then [ "fold"; "fold_frame"; "window_error"; "failed" ]
       else [ "failed" ]
@@ -1567,6 +1684,8 @@ let source ~codec ~fold c =
   in
   let all = planned (fun () -> P.records c) in
   let plan = planned (fun () -> P.v c) in
+  if Option.is_some fold && P.inputs plan <> [] then
+    fail_unsupported "a fold of a record with input parameters";
   check_names ~codec ~all ~fold:(Option.is_some fold);
   let outputs =
     match fold with
@@ -1580,7 +1699,7 @@ let source ~codec ~fold c =
   let root = ctx all.root ~up:"" in
   pp_root ppf ~size:all.size root;
   pp_record_module ppf root;
-  pp_check_frame ppf plan;
+  pp_check_frames ppf plan;
   Option.iter (Fold.pp_fold ppf ~codec ~size:all.size plan all) fold;
   (* The lists of arrays and repeats are [alloc]'s [Vec]. *)
   let vec = List.exists (lists all) (all.root :: all.records) in

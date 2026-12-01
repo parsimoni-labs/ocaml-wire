@@ -129,6 +129,7 @@ type node =
   | Test of bool T.expr
   | Tail of tail * string
   | Elems of elems
+  | Act of act
 
 (* The elements of an array or a repeat: [size] bytes of elements of [stride]
    bytes each. An element is [body], its fields at offsets from its start and
@@ -140,6 +141,23 @@ and elems = {
   body : node list;
   elem : sub option;
 }
+
+(* The action of the field [field], run once the field is checked: [back]
+   bytes from the field's start to the end of the prefix it ends, the output
+   parameters it binds, and its statements, over the plan's variables. An
+   output parameter and a local of the action are variables that a statement
+   binds again, so the code shadows them; a local is read in the action
+   only. *)
+and act = { field : field; back : int; sets : string list; body : stmt list }
+
+(* A statement of an action: [Bind] binds a variable again, [Return] ends the
+   action, which fails where its condition does not hold, [Abort] fails it,
+   and [Cond] runs one of two lists of statements, then those after it. *)
+and stmt =
+  | Bind of string * int T.expr
+  | Return of bool T.expr
+  | Abort
+  | Cond of bool T.expr * stmt list * stmt list
 
 (* A casetype or a union: one gate per case, mutually exclusive, the first
    gate of the case [tag] selects (the default where [tag] is [None]) at the
@@ -163,6 +181,8 @@ type plan = {
   ranges : (int * int) Smap.t;
   wide : bool;
   switches : switch list;
+  inputs : field list;
+  results : field list;
 }
 
 (* {2 Ranges}
@@ -486,6 +506,10 @@ type st = {
   mutable spans : (string list * node) list;
   mutable this : int;
   mutable switches : switch list;
+  mutable params : (string * string) list;
+  mutable inputs : field list;
+  mutable results : field list;
+  mutable rooted : bool;
 }
 
 let fresh st prefix name =
@@ -533,11 +557,18 @@ let sizeof_this (s : T.struct_) =
   go None 0 s.fields
 
 (* [e] with each [sizeof] as the constant it is, [this] for [sizeof (this)],
-   and each field read at its 64 bits under the name [rename] gives it. *)
+   each field read at its 64 bits under the name [rename] gives it and, with
+   [param], each parameter as the variable [param] names. *)
 let rec resolved : type a.
-    ?rename:(string -> string) -> int -> a T.expr -> a T.expr =
- fun ?(rename = Fun.id) this e ->
-  let r : type b. b T.expr -> b T.expr = fun e -> resolved ~rename this e in
+    ?rename:(string -> string) ->
+    ?param:(string -> string) ->
+    int ->
+    a T.expr ->
+    a T.expr =
+ fun ?(rename = Fun.id) ?param this e ->
+  let r : type b. b T.expr -> b T.expr =
+   fun e -> resolved ~rename ?param this e
+  in
   match e with
   | T.Ref (T.I64, n) -> T.Ref (T.I64, rename n)
   | T.Sizeof t -> T.Int (Option.value ~default:0 (T.field_wire_size t))
@@ -566,26 +597,34 @@ let rec resolved : type a.
   | T.Not a -> T.Not (r a)
   | T.Cast (w, a) -> T.Cast (w, r a)
   | T.If_then_else (c, a, b) -> T.If_then_else (r c, r a, r b)
-  | T.Int _ | T.Int64 _ | T.Bool _
-  | T.Ref (T.I, _)
-  | T.Param_ref _ | T.Field_pos ->
-      e
+  | T.Param_ref p -> (
+      match param with Some f -> T.Ref (T.I, f p.name) | None -> e)
+  | T.Int _ | T.Int64 _ | T.Bool _ | T.Ref (T.I, _) | T.Field_pos -> e
 
 (* [e] over the variables of [env], the scalars bound so far, in the struct
-   [st] is reading. *)
+   [st] is reading, and of the parameters of the codec. *)
 let bind st env e =
   let rename n =
     match List.assoc_opt n env with
     | Some v -> v
     | None -> fail_unsupported "a reference to %s" n
   in
+  let param n =
+    match List.assoc_opt n st.params with
+    | Some v -> v
+    | None -> fail_unsupported "the parameter %s of another record" n
+  in
   let e = resolved ~rename st.this e in
-  supported e;
   let e = T.subst_expr (List.map (fun (n, v) -> (n, T.Ref (T.I, v))) env) e in
+  let e = resolved ~param st.this e in
+  supported e;
   List.iter
     (fun r ->
-      if not (List.exists (fun (_, v) -> String.equal v r) env) then
-        fail_unsupported "a reference to %s" r)
+      if
+        not
+          (List.exists (fun (_, v) -> String.equal v r) env
+          || List.exists (fun (_, v) -> String.equal v r) st.params)
+      then fail_unsupported "a reference to %s" r)
     (T.collect_refs e);
   e
 
@@ -704,7 +743,7 @@ let rec chooses nodes (p : output) =
               match f.chosen with Some (_, q) -> q.id = p.id | None -> false)
             fields
       | Gate (_, _, _, body) | Region (_, _, body) -> chooses body p
-      | Span _ | Test _ | Tail _ | Elems _ -> false)
+      | Span _ | Test _ | Tail _ | Elems _ | Act _ -> false)
     nodes
 
 let defaulted = function
@@ -751,7 +790,7 @@ let rec holds_each nodes =
     (function
       | Tail (Each _, _) -> true
       | Gate (_, _, _, body) | Region (_, _, body) -> holds_each body
-      | Prefix _ | Span _ | Test _ | Tail _ | Elems _ -> false)
+      | Prefix _ | Span _ | Test _ | Tail _ | Elems _ | Act _ -> false)
     nodes
 
 (* The disjunction of [conds], [false] when there is none. *)
@@ -796,8 +835,128 @@ let case_cond on claimed : int option -> bool T.expr = function
       | [] -> T.Bool true
       | _ -> T.Not (any_of (List.map (fun k -> T.(Eq (on, Int k))) claimed)))
 
+(* The parameters of the record a plan starts from, each a variable of the
+   plan: an input ranges over its type, and an output, which starts at 0 as
+   [Codec.env] sets it, over the values its actions assign. *)
+let params st (s : T.struct_) =
+  List.iter
+    (fun (p : T.param) ->
+      let (T.Pack_typ typ) = p.param_typ in
+      let store =
+        match classify typ with
+        | (Int { width; _ } as store), _ when width <= 32 -> store
+        | _ | (exception Unsupported _) ->
+            fail_unsupported
+              "the parameter %s, which is not an integer of at most 32 bits"
+              p.param_name
+      in
+      if
+        (not p.mutable_)
+        && List.mem (label p.param_name) [ "buf"; "off"; "len"; "r" ]
+      then
+        fail_unsupported
+          "the input parameter %s, whose name the module's functions take for \
+           an argument of their own"
+          p.param_name;
+      let id =
+        fresh st (if p.mutable_ then "o" else "i") (label p.param_name)
+      in
+      st.ranges <-
+        Smap.add id (if p.mutable_ then (0, 0) else store_range store) st.ranges;
+      st.params <- (p.param_name, id) :: st.params;
+      let f =
+        {
+          id;
+          name = p.param_name;
+          label = label p.param_name;
+          offset = 0;
+          store;
+          checks = [];
+          enum = None;
+          map = None;
+          bit = false;
+          default = None;
+          chosen = None;
+          output = None;
+        }
+      in
+      if p.mutable_ then st.results <- st.results @ [ f ]
+      else st.inputs <- st.inputs @ [ f ])
+    s.params
+
+(* The range [v] takes once bound to [e] too. A value computed from an
+   output or a local, which an action may bind again, ranges over the native
+   int but its least value: that whole range is a field of 64 bits'. *)
+let widen_range st ~again v e =
+  let r =
+    if List.exists (fun x -> List.mem x again) (T.collect_refs e) then
+      (min_int + 1, max_int)
+    else range st.ranges e
+  in
+  let lo, hi = Option.value ~default:r (Smap.find_opt v st.ranges) in
+  st.ranges <- Smap.add v (min lo (fst r), max hi (snd r)) st.ranges
+
+(* The statements of an action on a field, over the plan's variables: an
+   output parameter is its variable, and a local of the action a variable of
+   its own, bound to 0 where the action starts, as the codec's slot is.
+   [env] is the scope at the field. *)
+let action st env (a : T.action) =
+  let stmts = match a with T.Success l | T.Act l -> l in
+  let rec locals acc = function
+    | [] -> acc
+    | T.Var (n, _) :: rest ->
+        locals (if List.mem_assoc n acc then acc else (n, ()) :: acc) rest
+    | T.If (_, t, e) :: rest ->
+        locals (locals (locals acc t) (Option.value ~default:[] e)) rest
+    | _ :: rest -> locals acc rest
+  in
+  let locals =
+    List.rev_map (fun (n, ()) -> (n, fresh st "l" (label n))) (locals [] stmts)
+  in
+  List.iter (fun (_, v) -> st.ranges <- Smap.add v (0, 0) st.ranges) locals;
+  let env = locals @ env in
+  let again =
+    List.map snd locals @ List.map (fun (f : field) -> f.id) st.results
+  in
+  let sets = ref [] in
+  let set ?(output = false) v e =
+    widen_range st ~again v e;
+    if output && not (List.mem v !sets) then sets := v :: !sets;
+    Bind (v, e)
+  in
+  let rec go = function
+    | [] -> []
+    | T.Assign (p, e) :: rest ->
+        let v =
+          match List.assoc_opt p.name st.params with
+          | Some v -> v
+          | None -> fail_unsupported "the parameter %s of another record" p.name
+        in
+        let e = bind st env e in
+        set ~output:true v e :: go rest
+    | T.Var (n, e) :: rest ->
+        let e = bind st env e in
+        set (List.assoc n locals) e :: go rest
+    | T.Return c :: rest -> Return (bind st env c) :: go rest
+    | T.Abort :: rest -> Abort :: go rest
+    | T.If (c, t, e) :: rest ->
+        let c = bind st env c in
+        let t = go t in
+        let e = go (Option.value ~default:[] e) in
+        Cond (c, t, e) :: go rest
+    | (T.Field_assign _ | T.Extern_call _) :: rest ->
+        (* The codec runs neither: they are 3D's own. *)
+        go rest
+    | T.Field_pos_32 _ :: _ -> fail_unsupported "the position of a field"
+  in
+  let body = List.map (fun (_, v) -> Bind (v, T.Int 0)) locals @ go stmts in
+  (List.rev !sets, body)
+
 let rec record st path (s : T.struct_) =
-  if s.params <> [] then fail_unsupported "the codec has parameters";
+  if s.params <> [] && st.rooted then
+    fail_unsupported
+      "a record with parameters inside another, which would need their values";
+  st.rooted <- true;
   let outer = st.this in
   st.this <- sizeof_this s;
   let rec go env word off prefix acc = function
@@ -806,39 +965,53 @@ let rec record st path (s : T.struct_) =
         match s.where with
         | None -> acc
         | Some e -> acc @ [ Test (bind st env e) ])
-    | T.Field f :: rest -> (
+    | (T.Field f as fd) :: rest -> (
         let path =
           Option.bind path (fun p ->
               Option.map (fun n -> p @ [ label n ]) f.field_name)
         in
-        let step =
-          try
-            if Option.is_some f.action then fail_unsupported "an action";
-            let own = Option.to_list f.constraint_ in
-            if is_leaf f.field_typ then
-              let fld, word, next, env =
-                place st ~path ~env ~word ~off ~name:f.field_name ~own
-                  f.field_typ
-              in
-              `Leaf (fld, word, next, env)
-            else begin
-              if own <> [] then
-                fail_unsupported "a constraint on a composite field";
-              `Nodes (composite st path ~name:f.field_name env f.field_typ)
-            end
-          with Unsupported why ->
-            fail_unsupported "field %s: %s"
-              (Option.value f.field_name ~default:"(anonymous)")
-              why
-        in
+        let step = field_step st path env word off fd in
         match step with
         | `Leaf (fld, word, next, env) ->
             go env word next (fld :: prefix) acc rest
+        | `Acted (fld, next, env, act) ->
+            (* The action runs once its field is checked, before the next
+               field's bytes: the prefix ends with the field. *)
+            go env None 0 [] (flush next (fld :: prefix) acc @ [ Act act ]) rest
         | `Nodes nodes -> go env None 0 [] (flush off prefix acc @ nodes) rest)
   in
   let nodes = go [] None 0 [] [] s.fields in
   st.this <- outer;
   nodes
+
+(* A field of a record: a leaf of the prefix, a leaf whose action ends the
+   prefix, or the nodes of a composite field. *)
+and field_step st path env word off (T.Field f) =
+  try
+    let own = Option.to_list f.constraint_ in
+    if is_leaf f.field_typ then
+      let fld, word, next, env =
+        place st ~path ~env ~word ~off ~name:f.field_name ~own f.field_typ
+      in
+      match f.action with
+      | None -> `Leaf (fld, word, next, env)
+      | Some _ when Option.is_some word ->
+          fail_unsupported
+            "an action on a bitfield whose word holds the next field"
+      | Some a ->
+          let sets, body = action st env a in
+          let act = { field = fld; back = next - fld.offset; sets; body } in
+          `Acted (fld, next, env, act)
+    else begin
+      if own <> [] then fail_unsupported "a constraint on a composite field";
+      if Option.is_some f.action then
+        fail_unsupported "an action on a field of variable offset";
+      `Nodes (composite st path ~name:f.field_name env f.field_typ)
+    end
+  with Unsupported why ->
+    fail_unsupported "field %s: %s"
+      (Option.value f.field_name ~default:"(anonymous)")
+      why
 
 and composite : type a.
     st ->
@@ -1200,6 +1373,18 @@ let rec fuse = function
   | n :: rest -> n :: fuse rest
   | [] -> []
 
+(* Whether the statements of an action hold a value only an [int] of 63
+   bits holds. *)
+let rec stmts_wide ranges stmts =
+  List.exists
+    (function
+      | Bind (_, e) -> wide_expr ranges e
+      | Return c -> wide_expr ranges c
+      | Abort -> false
+      | Cond (c, t, e) ->
+          wide_expr ranges c || stmts_wide ranges t || stmts_wide ranges e)
+    stmts
+
 (* Whether the code holds a value only an [int] of 63 bits holds: a 32-bit
    field, or an expression [wide_expr] finds. *)
 let rec plan_wide ranges nodes =
@@ -1219,7 +1404,8 @@ let rec plan_wide ranges nodes =
       | Tail _ -> false
       | Gate (e, _, _, body) -> wide_expr ranges e || plan_wide ranges body
       | Region (e, _, body) -> wide_expr ranges e || plan_wide ranges body
-      | Elems e -> wide_expr ranges e.size || plan_wide ranges e.body)
+      | Elems e -> wide_expr ranges e.size || plan_wide ranges e.body
+      | Act a -> stmts_wide ranges a.body)
     nodes
 
 let plan_with ?(maps = no_maps) ~subs (s : T.struct_) =
@@ -1233,8 +1419,13 @@ let plan_with ?(maps = no_maps) ~subs (s : T.struct_) =
       spans = [];
       this = 0;
       switches = [];
+      params = [];
+      inputs = [];
+      results = [];
+      rooted = false;
     }
   in
+  params st s;
   let nodes = fuse (record st (Some []) s) in
   let outputs = List.rev st.outs in
   ( {
@@ -1244,6 +1435,8 @@ let plan_with ?(maps = no_maps) ~subs (s : T.struct_) =
       ranges = st.ranges;
       wide = plan_wide st.ranges nodes;
       switches = List.rev st.switches;
+      inputs = st.inputs;
+      results = st.results;
     },
     List.rev (Option.value ~default:[] st.subs),
     List.rev st.spans )
@@ -1264,7 +1457,7 @@ let rec fields_of nodes =
     (function
       | Prefix (fs, _) -> fs
       | Gate (_, _, _, b) | Region (_, _, b) -> fields_of b
-      | Span _ | Test _ | Tail _ | Elems _ -> [])
+      | Span _ | Test _ | Tail _ | Elems _ | Act _ -> [])
     nodes
 
 (* Realistic codecs nest optional fields at most this deep, and up to it
@@ -1281,7 +1474,7 @@ let slots nodes =
             if depth >= slot_depth then present :: under
             else go (depth + 1) body
         | Region (_, _, body) -> go depth body
-        | Prefix _ | Span _ | Test _ | Tail _ | Elems _ -> [])
+        | Prefix _ | Span _ | Test _ | Tail _ | Elems _ | Act _ -> [])
       nodes
   in
   go 0 nodes
@@ -1328,7 +1521,7 @@ let where_placed nodes =
         placed (Gate (c, o, os, placed [] body) :: before) rest
     | Region (n, at_most, body) :: rest ->
         placed (Region (n, at_most, placed [] body) :: before) rest
-    | ((Prefix _ | Span _ | Tail _ | Elems _) as node) :: rest ->
+    | ((Prefix _ | Span _ | Tail _ | Elems _ | Act _) as node) :: rest ->
         placed (node :: before) rest
   in
   placed [] nodes
@@ -1351,7 +1544,17 @@ let elems_checked e =
 let elems_whole e =
   match e.size with T.Int k -> k mod e.stride = 0 | _ -> e.stride = 1
 
-(* The variables the checks, sizes and conditions read. *)
+(* The variables the statements [stmts] read. *)
+let rec stmt_refs stmts =
+  List.concat_map
+    (function
+      | Bind (_, e) -> T.collect_refs e
+      | Return c -> T.collect_refs c
+      | Abort -> []
+      | Cond (c, t, e) -> T.collect_refs c @ stmt_refs t @ stmt_refs e)
+    stmts
+
+(* The variables the checks, sizes, conditions and actions read. *)
 let rec references nodes =
   List.concat_map
     (function
@@ -1364,8 +1567,75 @@ let rec references nodes =
       | Tail _ -> []
       | Gate (e, _, _, body) -> T.collect_refs e @ references body
       | Region (e, _, body) -> T.collect_refs e @ references body
-      | Elems e -> T.collect_refs e.size @ references e.body)
+      | Elems e -> T.collect_refs e.size @ references e.body
+      | Act a -> stmt_refs a.body)
     nodes
+
+(* [nodes] without their actions, physically [nodes] where they have none. *)
+let rec without_acts nodes =
+  let acts = ref false in
+  let strip = function
+    | Act _ ->
+        acts := true;
+        []
+    | Gate (c, p, o, body) ->
+        let b = without_acts body in
+        if b != body then acts := true;
+        [ Gate (c, p, o, b) ]
+    | Region (n, a, body) ->
+        let b = without_acts body in
+        if b != body then acts := true;
+        [ Region (n, a, b) ]
+    | node -> [ node ]
+  in
+  let stripped = List.concat_map strip nodes in
+  if !acts then stripped else nodes
+
+(* {2 Actions}
+
+   An action is written as expressions, which need no local function and
+   bind no variable: one that holds where the action succeeds, and one for
+   the value each output it sets has where it ends. Each copies the
+   statements after a [Cond] into both branches, and reads a variable the
+   action binds as the expression it was last bound to on that path. *)
+
+type syntax = {
+  test : bool T.expr -> string;
+  value : int T.expr -> string;
+  ite : string -> string -> string -> string;
+}
+
+let act_text sx ~leaf stmts =
+  let refs e = Sset.of_list (T.collect_refs e) in
+  let branch c (a, ua) (b, ub) =
+    if String.equal a b then (a, Sset.union ua ub)
+    else (sx.ite (sx.test c) a b, Sset.union (Sset.union ua ub) (refs c))
+  in
+  let rec go env = function
+    | [] -> leaf env true
+    | Bind (v, e) :: rest -> go ((v, T.subst_expr env e) :: env) rest
+    | Return (T.Bool b) :: _ -> leaf env b
+    | Return c :: _ ->
+        branch (T.subst_expr env c) (leaf env true) (leaf env false)
+    | Abort :: _ -> leaf env false
+    | Cond (c, t, e) :: rest -> (
+        match T.subst_expr env c with
+        | T.Bool b -> go env ((if b then t else e) @ rest)
+        | c -> branch c (go env (t @ rest)) (go env (e @ rest)))
+  in
+  go [] stmts
+
+let act_ok sx stmts =
+  fst (act_text sx ~leaf:(fun _ ok -> (string_of_bool ok, Sset.empty)) stmts)
+
+let act_value sx v stmts =
+  act_text sx
+    ~leaf:(fun env _ ->
+      let e =
+        match List.assoc_opt v env with Some e -> e | None -> T.Ref (T.I, v)
+      in
+      (sx.value e, Sset.of_list (T.collect_refs e)))
+    stmts
 
 (* {2 Facts}
 

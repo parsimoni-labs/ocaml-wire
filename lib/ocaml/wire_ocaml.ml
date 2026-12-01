@@ -82,11 +82,16 @@ module Views = struct
       {
         module_name = r.module_name;
         members =
-          List.map
+          List.filter_map
             (function
-              | View_module.Scalar { name; field } -> scalar prefix name field
-              | View_module.Bytes { name; uint = Some _; _ } -> Uint { name }
-              | View_module.Elements { name; _ } -> Elements { name }
+              | View_module.Scalar { name; field } ->
+                  Some (scalar prefix name field)
+              | View_module.Bytes { name; uint = Some _; _ } ->
+                  Some (Uint { name })
+              | View_module.Elements { name; _ } -> Some (Elements { name })
+              | View_module.Result _ ->
+                  (* An output parameter, which no fold hands out. *)
+                  None
               | View_module.Choice { name; module_name; arms; _ } ->
                   let case ((a : arm), body) =
                     {
@@ -115,26 +120,28 @@ module Views = struct
                                  }));
                     }
                   in
-                  Cases { name; module_name; arms = List.map case arms }
-              | View_module.Bytes { name; slice; _ } -> Bytes { name; slice }
+                  Some (Cases { name; module_name; arms = List.map case arms })
+              | View_module.Bytes { name; slice; _ } ->
+                  Some (Bytes { name; slice })
               | Present { name; presence } ->
-                  Bool { name; output = global prefix presence.name }
+                  Some (Bool { name; output = global prefix presence.name })
               | Sub { name; sub; presence } ->
                   let path = String.concat "_" (Option.get sub.path) in
-                  Record
-                    {
-                      name;
-                      presence =
-                        Option.map
-                          (fun (o : output) -> global prefix o.name)
-                          presence;
-                      view =
-                        view (global prefix path)
-                          (List.find
-                             (fun (r : View_module.record) ->
-                               r.id = sub.codec_id)
-                             t.records);
-                    })
+                  Some
+                    (Record
+                       {
+                         name;
+                         presence =
+                           Option.map
+                             (fun (o : output) -> global prefix o.name)
+                             presence;
+                         view =
+                           view (global prefix path)
+                             (List.find
+                                (fun (r : View_module.record) ->
+                                  r.id = sub.codec_id)
+                                t.records);
+                       }))
             r.members;
       }
     in
@@ -354,6 +361,7 @@ module Plan = struct
     | Test of bool T.expr
     | Tail of tail * string
     | Elems of elems
+    | Act of act
 
   and elems = Planner.elems = {
     size : int T.expr;
@@ -361,6 +369,19 @@ module Plan = struct
     body : node list;
     elem : sub option;
   }
+
+  and act = Planner.act = {
+    field : field;
+    back : int;
+    sets : string list;
+    body : stmt list;
+  }
+
+  and stmt = Planner.stmt =
+    | Bind of string * int T.expr
+    | Return of bool T.expr
+    | Abort
+    | Cond of bool T.expr * stmt list * stmt list
 
   type nonrec arm = arm = { ctor : string; tag : int option; presence : output }
 
@@ -376,6 +397,18 @@ module Plan = struct
 
   let switches (t : t) = t.switches
   let switch_of = switch_of
+
+  type nonrec syntax = syntax = {
+    test : bool T.expr -> string;
+    value : int T.expr -> string;
+    ite : string -> string -> string -> string;
+  }
+
+  let act_ok = act_ok
+  let act_value sx v stmts = fst (act_value sx v stmts)
+  let without_acts (t : t) = { t with nodes = without_acts t.nodes }
+  let inputs (t : t) = t.inputs
+  let results (t : t) = t.results
 
   module Facts = struct
     type t = facts
@@ -496,6 +529,18 @@ module Plan = struct
     let range s e = range s.ranges e
     let wide s e = past_native s.ranges e
     let nonnegative s e = nonnegative_in s.ranges s.facts e
+
+    let forget (plan : plan) s vars =
+      {
+        ranges =
+          List.fold_left
+            (fun r v ->
+              match Smap.find_opt v plan.ranges with
+              | Some range -> Smap.add v range r
+              | None -> r)
+            s.ranges vars;
+        facts = no_facts;
+      }
   end
 
   let conditions f = List.map (fun c -> c.cond) f.checks
@@ -535,6 +580,7 @@ module Plan = struct
         switch : switch;
         arms : (arm * body) list;
       }
+    | Result of { name : string; field : field }
 
   and bytes_at = View_module.bytes_at = Fixed of field | Sized of node
   and body = View_module.body = Value of field | Held of sub | Nothing

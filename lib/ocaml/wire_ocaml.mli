@@ -112,18 +112,28 @@ val v :
     register. The module then needs the runtime's [Vec], which exists on OxCaml
     for arm64 (NEON) and amd64 (SSE) only.
 
+    Each input parameter of [c] ({!Wire.Param.input}) is a labelled argument,
+    after [~off], of [check], [validate], [decode], [encode] and [size], in the
+    carrier of its type; the view holds it. Each output parameter
+    ({!Wire.Param.output}) is an accessor of the view, which runs the actions of
+    the record again: it answers what {!Wire.Param.get} reads once
+    {!Wire.Codec.decode} has set it. [encode] runs no action.
+
     Raises [Invalid_argument], naming the field and the reason, for a codec no
-    module covers: parameters, actions, a field of a type it does not read (a
-    repetition of elements of variable size, a tagged union, a
-    {!Wire.byte_array_where}, an optional field with a default), a map [maps]
-    names of a 64-bit integer, a float or a {!Wire.uint}, or a lookup of one;
-    for a field of a fold that is not one of [c]'s, a field of bytes, a
-    {!Wire.uint_var} whose size the record gives, an array, a repeat or a field
-    that holds a record, and for two fields of a fold that give one label; for
-    two folds of one name, and a fold whose name is not a value name or is one
-    the module defines; for [~maps] or [~simd:true] on a codec the module does
-    not cover; for [~simd:true] with the [`OCaml] target; and naming both fields
-    when two of them would define the same OCaml name. *)
+    module covers: parameters of a record another holds, a parameter that is not
+    an integer of at most 32 bits or whose name is [buf], [off], [len] or [r],
+    an action on a field at no constant offset or on a bitfield whose word holds
+    the next field, a fold of a codec with input parameters, a field of a type
+    it does not read (a repetition of elements of variable size, a union with no
+    default case, a tag no [int] holds), a map [maps] names of a 64-bit integer,
+    a float or a {!Wire.uint}, or a lookup of one; for a field of a fold that is
+    not one of [c]'s, a field of bytes, a {!Wire.uint_var} whose size the record
+    gives, an array, a repeat or a field that holds a record, and for two fields
+    of a fold that give one label; for two folds of one name, and a fold whose
+    name is not a value name or is one the module defines; for [~maps] or
+    [~simd:true] on a codec the module does not cover; for [~simd:true] with the
+    [`OCaml] target; and naming both fields when two of them would define the
+    same OCaml name. *)
 
 val name : t -> string
 (** [name t] is the name of [t]'s module: its file is [name t ^ ".ml"]. *)
@@ -480,6 +490,7 @@ module Plan : sig
             size in bytes: no check of a bound covers it, and none is left to
             the code after it. *)
     | Elems of elems  (** The elements of an array or a repeat. *)
+    | Act of act  (** The action of a field, run once the field is checked. *)
 
   and elems = {
     size : int Wire.Private.Types.expr;
@@ -493,6 +504,27 @@ module Plan : sig
     elem : sub option;
         (** In a plan that keeps records apart, the record each element is. *)
   }
+
+  and act = {
+    field : field;  (** The field it is on, the last of the prefix before. *)
+    back : int;
+        (** The bytes from the field's start to the end of that prefix. *)
+    sets : string list;
+        (** The output parameters it binds; its locals are read in it only. *)
+    body : stmt list;
+  }
+
+  (** A statement of an action, over the plan's variables. An output parameter
+      and a local of the action are variables a statement binds again, so the
+      code shadows them. *)
+  and stmt =
+    | Bind of string * int Wire.Private.Types.expr
+        (** Binds the variable again. *)
+    | Return of bool Wire.Private.Types.expr
+        (** Ends the action, which fails where the condition does not hold. *)
+    | Abort  (** Fails the action. *)
+    | Cond of bool Wire.Private.Types.expr * stmt list * stmt list
+        (** Runs one of the two lists, then the statements after it. *)
 
   type arm = { ctor : string; tag : int option; presence : output }
   (** A case of a casetype or a union: its constructor, the tag that selects it,
@@ -514,6 +546,38 @@ module Plan : sig
       the constructor, lower-cased. *)
 
   type t
+
+  type syntax = {
+    test : bool Wire.Private.Types.expr -> string;
+    value : int Wire.Private.Types.expr -> string;
+    ite : string -> string -> string -> string;
+        (** [ite c a b] is [a] where [c] holds and [b] otherwise. *)
+  }
+  (** How a target writes an action's parts. *)
+
+  val act_ok : syntax -> stmt list -> string
+  (** [act_ok sx stmts] is the condition that holds where the action [stmts]
+      succeeds, ["true"] or ["false"] when the statements alone decide it. The
+      statements after a {!constructor-Cond} are copied into both branches, and
+      a variable they bind is read as the expression it was last bound to on the
+      path. *)
+
+  val act_value : syntax -> string -> stmt list -> string
+  (** [act_value sx v stmts] is the value of the variable [v] where the action
+      [stmts] ends, from the value [v] has where it starts. *)
+
+  val without_acts : t -> t
+  (** [without_acts t] is [t] without its actions, as an encoder checks the
+      record it wrote: [Codec.encode] runs no action. *)
+
+  val inputs : t -> field list
+  (** [inputs t] is the input parameters of [t], in declaration order: each a
+      field whose variable holds its value, named and stored as the parameter
+      is. *)
+
+  val results : t -> field list
+  (** [results t] is the output parameters of [t], as {!inputs}. Each starts at
+      0, as [Codec.env] sets it, and the actions bind it again. *)
 
   (** What a branch establishes about the plan's variables. *)
   module Facts : sig
@@ -775,6 +839,10 @@ module Plan : sig
     val nonnegative : t -> int Wire.Private.Types.expr -> bool
     (** [nonnegative s e] is [true] when [e] cannot be negative, by its range or
         by a passed check comparing the operands of a subtraction. *)
+
+    val forget : plan -> t -> string list -> t
+    (** [forget p s vars] is [s] once an action binds [vars] again: they take
+        back their ranges in [p], and no fact holds any more. *)
   end
 
   (** {2 Optional fields}
@@ -845,6 +913,8 @@ module Plan : sig
       }
         (** A named casetype or union, the module of the variants of its cases,
             its {!switch}, and each case with its body. *)
+    | Result of { name : string; field : field }
+        (** An output parameter of the root, as {!results} has it. *)
 
   (** Where the bytes of a field are: at a constant offset in a prefix, or in a
       span of the plan. *)

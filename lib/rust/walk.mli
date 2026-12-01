@@ -48,6 +48,10 @@ val size_expr : P.Scope.t -> int Wire.Private.Types.expr -> string
     native int is computed on [u64] and saturated by [sat] at the largest [i64],
     past any buffer. *)
 
+val act_syntax : P.Scope.t -> P.syntax
+(** [act_syntax scope] writes an action's parts in Rust, over [i64]s, as {!expr}
+    does in [scope]. *)
+
 val shift_prelude : string
 (** [shift_prelude] defines [lsl] and [lsr], OCaml's shifts, which {!expr} calls
     where Rust's shifts do not agree with them. *)
@@ -93,6 +97,40 @@ val bits_at : string -> int -> Wire.Private.Layout.store -> string
 (** [bits_at b k s] is the value of a scalar stored as [s] whose bytes start at
     [k] of the array [b], as the [i64] the walks hold: the bits of a float, and
     of a field of 64 bits. *)
+
+(** {1 Inputs}
+
+    An input parameter is an argument of the root's functions after [off] in the
+    carrier of its type, an [i64] in the module's own functions, and a field of
+    its view. *)
+
+val inputs : P.t -> P.field list
+(** [inputs plan] is {!Wire_ocaml.Plan.inputs}. *)
+
+val input_args : P.t -> string
+(** [input_args plan] is [", v"] for each input, as the module's functions pass
+    them. *)
+
+val input_params : P.t -> string
+(** [input_params plan] is [", v: i64"], as they take them. *)
+
+val input_public : P.t -> string
+(** [input_public plan] is [", name: ty"], as the root's public functions take
+    them. *)
+
+val input_convert : P.t -> string
+(** [input_convert plan] is the lines that make each argument of {!input_public}
+    an [i64]. *)
+
+val input_names : P.t -> string
+(** [input_names plan] is [", v as ty"], as the root's public functions pass
+    them on once {!input_convert} made them [i64]s. *)
+
+val input_self : P.t -> string
+(** [input_self plan] is [", self.v"], as a view passes them. *)
+
+val replace_all : sub:string -> by:string -> string -> string
+(** [replace_all ~sub ~by s] is [s] with each [sub] replaced by [by]. *)
 
 val pp_lines : string list Fmt.t
 (** [pp_lines] prints each string on a line. *)

@@ -19,7 +19,8 @@ let member_name = function
   | P.Sub { name; _ }
   | P.Bytes { name; _ }
   | P.Elements { name; _ }
-  | P.Choice { name; _ } ->
+  | P.Choice { name; _ }
+  | P.Result { name; _ } ->
       name
 
 (* The record of the codec [id] among the records [all]. *)
@@ -325,6 +326,71 @@ let bits_at b k (store : store) =
 
 let pp_lines ppf l = List.iter (Fmt.pf ppf "%s@\n") l
 
+(* {1 Inputs}
+
+   An input parameter is an argument of the root's functions after [off] in
+   the carrier of its type, an [i64] in the functions of the module's own,
+   and a field of its view. *)
+
+let inputs plan = P.inputs plan
+
+(* [", v"] for each input of [plan], as the module's functions pass them. *)
+let input_args plan =
+  String.concat "" (List.map (fun (f : P.field) -> ", " ^ f.id) (inputs plan))
+
+(* [", v: i64"], as they take them. *)
+let input_params plan =
+  String.concat ""
+    (List.map (fun (f : P.field) -> Fmt.str ", %s: i64" f.id) (inputs plan))
+
+(* [", name: ty"], as the root's public functions take them. *)
+let input_public plan =
+  String.concat ""
+    (List.map
+       (fun (f : P.field) ->
+         Fmt.str ", %s: %s" (ident f.name) (store_type f.store))
+       (inputs plan))
+
+(* The lines that make each argument of {!input_public} an [i64]. *)
+let input_convert plan =
+  String.concat ""
+    (List.map
+       (fun (f : P.field) ->
+         Fmt.str "    let %s: i64 = %s as i64;\n" f.id (ident f.name))
+       (inputs plan))
+
+(* [", v as ty"], as the root's public functions pass them on, once
+   {!input_convert} made them [i64]s. *)
+let input_names plan =
+  String.concat ""
+    (List.map
+       (fun (f : P.field) -> Fmt.str ", %s as %s" f.id (store_type f.store))
+       (inputs plan))
+
+(* [", self.v"], as a view passes them. *)
+let input_self plan =
+  String.concat ""
+    (List.map (fun (f : P.field) -> ", self." ^ f.id) (inputs plan))
+
+(* [s] with each [sub] replaced by [by]. *)
+let replace_all ~sub ~by s =
+  let n = String.length sub in
+  let b = Buffer.create (String.length s) in
+  let rec go i =
+    if i > String.length s - n then
+      Buffer.add_string b (String.sub s i (String.length s - i))
+    else if String.sub s i n = sub then begin
+      Buffer.add_string b by;
+      go (i + n)
+    end
+    else begin
+      Buffer.add_char b s.[i];
+      go (i + 1)
+    end
+  in
+  go 0;
+  Buffer.contents b
+
 (* {1 The walk}
 
    The plan is [Wire_ocaml.Plan], the one the folds of [Wire_ocaml] write out,
@@ -346,6 +412,7 @@ let pp_lines ppf l = List.iter (Fmt.pf ppf "%s@\n") l
 type scan = {
   out : Buffer.t;
   depth : int;
+  plan : P.t;
   scope : P.Scope.t;
   live : string -> bool;
   exported : string -> bool;
@@ -525,6 +592,14 @@ let scan_pick s ~bound ~shared ~cases ~case ~absent tree =
   line (indent s) "}";
   line s "};"
 
+(* How Rust writes an action: blocks and [if] expressions over [i64]s. *)
+let act_syntax scope =
+  {
+    P.test = expr scope;
+    value = expr scope;
+    ite = (fun c a b -> Fmt.str "(if %s { %s } else { %s })" c a b);
+  }
+
 let rec scan_walk s nodes rest k =
   match nodes with
   | [] -> k s rest
@@ -581,6 +656,21 @@ let rec scan_walk s nodes rest k =
         line s "}"
       end;
       scan_walk s nodes next k
+  | P.Act a :: nodes ->
+      (* The action fails the record where its statements do, then binds
+         each output it sets again. *)
+      let sx = act_syntax s.scope in
+      (match P.act_ok sx a.body with
+      | "true" -> ()
+      | ok -> line s "if !(%s) { return None; }" ok);
+      List.iter
+        (fun v ->
+          if s.live v then
+            line s "let %s: i64 = %s;" v (P.act_value sx v a.body))
+        a.sets;
+      scan_walk
+        { s with scope = P.Scope.forget s.plan s.scope a.sets }
+        nodes rest k
   | P.Gate _ :: _ -> scan_gates s nodes rest k
 
 (* A run of optional fields whose conditions exclude each other: the decision
@@ -685,6 +775,7 @@ let body ~depth plan outputs ~frame ~finish =
     {
       out;
       depth;
+      plan;
       scope = P.Scope.v plan;
       live = P.live plan outputs;
       exported = (fun v -> List.mem v ids);
@@ -693,5 +784,9 @@ let body ~depth plan outputs ~frame ~finish =
     }
   in
   scan_slots s slots;
+  (* An output parameter starts at 0, as [Codec.env] sets it. *)
+  List.iter
+    (fun (f : P.field) -> if s.live f.id then line s "let %s: i64 = 0;" f.id)
+    (P.results plan);
   scan_walk s (P.nodes plan) frame (fun s _ -> List.iter (line s "%s") finish);
   (Buffer.contents out, slots <> [])

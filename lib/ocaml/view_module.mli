@@ -33,6 +33,9 @@ type member =
     }
       (** A named casetype or union, the module of the variants of its cases,
           its {!Planner.switch}, and each case with its body. *)
+  | Result of { name : string; field : field }
+      (** An output parameter of the root, as {!Planner.plan.results} holds it.
+      *)
 
 (** Where the bytes of a field are: at a constant offset in a prefix, or in a
     {!Planner.Span} or a {!Planner.Tail} of the plan. *)
@@ -117,6 +120,31 @@ val carrier_type : field -> string
 (** [carrier_type f] is the type of [f]'s value: its carrier's type, such as
     [Wire_runtime.UInt16.t], or [int]. *)
 
+(** {1 Inputs}
+
+    A record's input parameters are labelled arguments: of its module's own
+    functions by their variables, as [int]s, and of its public ones by their
+    labels, in their carriers. Its view holds them. *)
+
+val inputs_args : record -> string
+(** [inputs_args r] is [" ~v"] for the variable [v] of each input of [r]. *)
+
+val inputs_public : record -> string
+(** [inputs_public r] is [" ~l:v"] for the label [l] and the variable [v] of
+    each input of [r]. *)
+
+val inputs_convert : record -> string
+(** [inputs_convert r] binds the variable of each input of [r] to the [int] its
+    carrier holds, each binding a line. *)
+
+val inputs_fields : record -> string
+(** [inputs_fields r] is ["; v"] for the variable [v] of each input of [r], the
+    fields of a view. *)
+
+val validate_fn : record -> string
+(** [validate_fn r] is the name of the function that validates a record of [r]
+    with its inputs as [int]s, [validate] when it has none. *)
+
 val record_of_sub : t -> sub -> record
 (** [record_of_sub t sub] is the record of [t] the field [sub] holds. *)
 
@@ -124,14 +152,36 @@ val slice_of : Wire.Private.Types.struct_ -> string -> bool option
 (** [slice_of s label] is whether the named field of bytes [label] of [s] is a
     slice rather than a string, [None] when it is no such field. *)
 
-val mli :
-  ?values:(Format.formatter -> record -> unit) ->
-  Format.formatter ->
-  target:target ->
-  t ->
-  unit
-(** [mli ?values ppf ~target t] prints the interface of the views of [t], with
-    [values ppf r] after the members of [r]. *)
+val gated : record -> field -> bool
+(** [gated r f] is [true] when an optional field of [r] holds [f]. *)
+
+val direct : record -> field -> bool
+(** [direct r f] is [true] when [f] is read with one load and no check: at a
+    constant offset inside the bytes a view of [r] holds. *)
+
+val element :
+  target:target -> t:t -> slice:bool -> elems -> string -> string * string
+(** [element ~target ~t ~slice e at] is the value of an element of [e] at [at],
+    and its type. *)
+
+val boxed : field -> bool
+(** [boxed f] is [true] when the accessor of [f] returns a boxed value: a float
+    or an integer of 64 bits. *)
+
+val view_param : target -> string
+(** [view_param target] is the type of a view as an accessor takes it: [local]
+    on OxCaml. *)
+
+val setter_name : string -> string
+(** [setter_name name] is the setter of the accessor [name]. *)
+
+val module_name : t -> sub -> string
+(** [module_name t sub] is the module of the record [sub] holds. *)
+
+val pp_choice_types : Format.formatter -> t:t -> sig_:bool -> member -> unit
+(** [pp_choice_types ppf ~t ~sig_ m] prints the module of the variants of the
+    casetype or union [m], its signature with [sig_]; nothing for any other
+    member. *)
 
 val member_name : member -> string
 (** [member_name m] is the name of the accessor of [m]. *)

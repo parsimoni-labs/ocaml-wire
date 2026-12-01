@@ -478,7 +478,11 @@ let pp_bindings ppf (r : V.record) =
               Fmt.pf ppf "let %s = %s in@\n" f.id
                 (plain store ("r." ^ f.label) fd.field_typ)
           | _ -> Fmt.pf ppf "let %s = %s in@\n" f.id (zero store)))
-    (fields_of r.plan.nodes)
+    (fields_of r.plan.nodes);
+  (* An output parameter starts at 0, and no action runs. *)
+  List.iter
+    (fun (f : field) -> Fmt.pf ppf "let %s = 0 in@\n" f.id)
+    r.plan.results
 
 type enc = {
   t : V.t;
@@ -745,10 +749,11 @@ let cut e ~p gate =
   let param x = if Record_module.uses body x then x else "_" ^ x in
   Fmt.pf
     (Format.formatter_of_buffer e.defs)
-    "let %s ~%s (r : record) %s %s =@\n%s@\n@\n%!" f
+    "let %s ~%s%s (r : record) %s %s =@\n%s@\n@\n%!" f
     (if Record_module.uses body "write" then "write" else "write:_")
+    (Scan_module.formal_inputs e.r.plan.inputs body)
     (param "buf") p body;
-  Fmt.str "(%s ~write r buf %s)" f p
+  Fmt.str "(%s ~write%s r buf %s)" f (V.inputs_args e.r) p
 
 (* The nodes of the gate of presence [presence] in [nodes]. *)
 let rec gate_nodes nodes (presence : output) =
@@ -796,6 +801,9 @@ let rec pp_nodes ppf e env ~p nodes =
 and pp_node ppf e env ~p node =
   match node with
   | Prefix (fields, n) -> pp_prefix ppf e env ~p fields n
+  | Act _ ->
+      (* [encode] runs no action, as [Codec.encode] does not. *)
+      p
   | Test cond ->
       Fmt.pf ppf "%s;@\n"
         (refuse_if ("not " ^ text e.r cond) "the where clause does not hold");
@@ -939,11 +947,17 @@ let pp_encode ppf t (r : V.record) =
   Format.pp_print_flush bppf ();
   let body = Scan_module.without_dead_bindings (Buffer.contents b) in
   let param x = if Record_module.uses body x then x else "_" ^ x in
-  Fmt.pf ppf "%slet encode_at ~%s %s %s p =@\n%s@\n@\n" (Buffer.contents defs)
+  Fmt.pf ppf "%slet encode_at ~%s%s %s %s p =@\n%s@\n@\n" (Buffer.contents defs)
     (if Record_module.uses body "write" then "write" else "write:_")
+    (Scan_module.formal_inputs r.plan.inputs body)
     (if Record_module.uses body "r" then "(r : record)" else "(_ : record)")
     (param "buf") body;
-  Fmt.pf ppf "let size r = encode_at ~write:false r Bytes.empty 0@\n@\n"
+  if r.plan.inputs = [] then
+    Fmt.pf ppf "let size r = encode_at ~write:false r Bytes.empty 0@\n@\n"
+  else
+    Fmt.pf ppf
+      "let size%s r =@\n%sencode_at ~write:false%s r Bytes.empty 0@\n@\n"
+      (V.inputs_public r) (V.inputs_convert r) (V.inputs_args r)
 
 (* {2 The codec's error}
 
@@ -1150,7 +1164,7 @@ let rec region_label e nodes =
             e.er.members
       | Elems _ as node -> elements_label e.er node
       | Gate (_, _, _, body) | Region (_, _, body) -> region_label e body
-      | Prefix _ | Test _ -> None)
+      | Prefix _ | Test _ | Act _ -> None)
     nodes
 
 (* The record of fixed size an optional field holds, and its size: 3D reads
@@ -1205,7 +1219,7 @@ let cut_error e ~p code =
       (fun (fd : field) ->
         if Record_module.uses code fd.id && not (binds fd.id) then Some fd.id
         else None)
-      (fields_of e.er.plan.nodes)
+      (e.er.plan.inputs @ e.er.plan.results @ fields_of e.er.plan.nodes)
   in
   let param x = if Record_module.uses code x then x else "_" ^ x in
   (* A field at the record's start starts at [p0], which it takes once. *)
@@ -1320,6 +1334,30 @@ let pp_error_tail ppf e ~p ~path node kind =
         z z field error error;
       "length"
 
+(* The action [a] after the prefix that ends at [p]: the codec names its
+   field, where it starts; the outputs it sets are those a later check
+   reads. *)
+let pp_error_act ppf e ~p ~path (a : act) =
+  let sx =
+    {
+      test = text e.er;
+      value = text e.er;
+      ite = (fun c a b -> Fmt.str "(if %s then %s else %s)" c a b);
+    }
+  in
+  (match act_ok sx a.body with
+  | "true" -> ()
+  | ok ->
+      Fmt.pf ppf
+        "fail_unless %s (%s - %d) %s (%s.Constraint_failed { which = \
+         %s.Action; value = None });@\n"
+        ok p a.back
+        (path_text path a.field.name)
+        error error);
+  List.iter
+    (fun v -> Fmt.pf ppf "let %s = %s in@\n" v (fst (act_value sx v a.body)))
+    a.sets
+
 let rec pp_errors ?short ppf e ~p ~path nodes =
   List.fold_left
     (fun p node ->
@@ -1390,6 +1428,9 @@ and pp_error ?short ppf e ~p ~path node =
       cut_error e ~p
         (Fmt.str "(if %s then (%s%s) else %s)" (text e.er cond)
            (Buffer.contents b) q p)
+  | Act a ->
+      pp_error_act ppf e ~p ~path a;
+      p
   | Gate (cond, _, _, body) ->
       let b = Buffer.create 256 in
       let bppf = Format.formatter_of_buffer b in
@@ -1462,27 +1503,35 @@ let pp_error_at ppf t (r : V.record) =
   let b = Buffer.create 1024 in
   let bppf = Format.formatter_of_buffer b in
   let e = { er = r; et = t; efresh = counter (); edefs = Buffer.create 256 } in
+  (* An output parameter starts at 0, as [Codec.env] sets it. *)
+  List.iter
+    (fun (f : field) -> Fmt.pf bppf "let %s = 0 in@\n" f.id)
+    r.plan.results;
   let q = pp_errors bppf e ~p:"p0" ~path:"path" (where_placed r.plan.nodes) in
   Format.pp_print_flush bppf ();
   let body = Scan_module.without_dead_bindings (Buffer.contents b ^ q) in
   let param x = if Record_module.uses body x then x else "_" ^ x in
+  let args = V.inputs_args r in
   Fmt.pf ppf "%s" (Buffer.contents e.edefs);
   Fmt.pf ppf
-    "let[@inline never] error_at'walk %s %s %s %s =@\n\
+    "let[@inline never] error_at'walk%s %s %s %s %s =@\n\
      %s@\n\
      @\n\
-     let[@inline never] error_at buf length p0 path =@\n\
+     let[@inline never] error_at%s buf length p0 path =@\n\
      if p0 > length - %d then begin@\n\
-     (try ignore (error_at'walk buf length p0 path : int)@\n\
+     (try ignore (error_at'walk%s buf length p0 path : int)@\n\
      with exn when short_input exn -> ());@\n\
      %s@\n\
      end;@\n\
-     error_at'walk buf length p0 path@\n\
+     error_at'walk%s buf length p0 path@\n\
      @\n"
-    (param "buf") (param "length") (param "p0") (param "path") body (min_size r)
+    (Scan_module.formal_inputs r.plan.inputs body)
+    (param "buf") (param "length") (param "p0") (param "path") body args
+    (min_size r) args
     (eof ~at:"p0"
        ~expected:(string_of_int (min_size r))
        ~got:"(max 0 (length - p0))" ~field:"path" "true")
+    args
 
 (* {2 The members} *)
 
@@ -1496,56 +1545,69 @@ let ml_record ppf ~target t r =
 
 (* The check over the bytes from [off] to [stop], or over the record's own
    bytes for a codec of constant size. *)
-let root_check t ~stop =
+let root_check ?(fn = "check'") t ~stop =
+  let args = V.inputs_args t.V.root in
   match t.V.size with
-  | Some _ -> "check' buf (Bytes.length buf) ~off"
-  | None -> Fmt.str "check' buf (Bytes.length buf) ~off ~len:(%s - off)" stop
+  | Some _ -> Fmt.str "%s buf (Bytes.length buf) ~off%s" fn args
+  | None ->
+      Fmt.str "%s buf (Bytes.length buf) ~off ~len:(%s - off)%s" fn stop args
 
 (* [encode], which checks what it wrote: to its end, or over the record's
    own bytes for a codec of constant size, whose end is not bound. *)
 let pp_root_encode ppf t =
+  let r = t.V.root in
+  let args = V.inputs_args r in
   Fmt.pf ppf
-    "let encode (r : record) buf ~off =@\n\
-     if off < 0 then %s.negative_offset off;@\n\
+    "let encode (r : record) buf ~off%s =@\n\
+     %sif off < 0 then %s.negative_offset off;@\n\
      %s@\n\
      if %s < 0 then@\n\
      invalid_arg (codec_name ^ \": the record does not pass its own checks\")@\n\
      @\n"
-    errors
+    (V.inputs_public r) (V.inputs_convert r) errors
     (if Option.is_some t.V.size then
-       "ignore (encode_at ~write:true r buf off : int);"
-     else "let stop = encode_at ~write:true r buf off in")
-    (root_check t ~stop:"stop")
+       Fmt.str "ignore (encode_at ~write:true%s r buf off : int);" args
+     else Fmt.str "let stop = encode_at ~write:true%s r buf off in" args)
+    (root_check
+       ~fn:
+         (if without_acts r.plan.nodes != r.plan.nodes then "check_written'"
+          else "check'")
+       t ~stop:"stop")
 
 (* The codec's own: its record, then [decode], [validate] and [encode] over
    a buffer, from its offset to its end. *)
 let ml_root ppf ~target t (r : V.record) =
   ml_record ppf ~target t r;
+  let args = V.inputs_args r in
   Fmt.pf ppf
     "let min_size = %d@\n\
      @\n\
-     let[@inline never] first_error buf off =@\n\
-     match error_at buf (Bytes.length buf) off [] with@\n\
+     let[@inline never] first_error buf off%s =@\n\
+     match error_at%s buf (Bytes.length buf) off [] with@\n\
      | _ -> no_error ()@\n\
      | exception exn when %s.is_error exn -> Error (%s.error_of exn)@\n\
      @\n\
-     let is_valid buf off = off >= 0 && %s >= 0@\n\
+     let is_valid buf off%s = off >= 0 && %s >= 0@\n\
      @\n\
-     let decode buf ~off =@\n\
-     if off < 0 then %s.negative_offset off;@\n\
+     let decode buf ~off%s =@\n\
+     %sif off < 0 then %s.negative_offset off;@\n\
      let c = %s in@\n\
-     if c >= 0 then Ok (of_view { buf; off = c%s }) else first_error buf off@\n\
+     if c >= 0 then Ok (of_view { buf; off = c%s%s }) else first_error buf \
+     off%s@\n\
      @\n\
-     let validate buf ~off =@\n\
+     let %s buf ~off%s =@\n\
      if off < 0 then %s.negative_offset off;@\n\
-     if is_valid buf off then Ok () else first_error buf off@\n\
+     if is_valid buf off%s then Ok () else first_error buf off%s@\n\
      @\n"
-    (min_size r) errors errors
+    (min_size r) args args errors errors args
     (root_check t ~stop:"Bytes.length buf")
-    errors
+    (V.inputs_public r) (V.inputs_convert r) errors
     (root_check t ~stop:"Bytes.length buf")
     (if V.carries_stop t r then "; stop = Bytes.length buf" else "")
-    errors;
+    (V.inputs_fields r) args (V.validate_fn r) args errors args args;
+  if r.plan.inputs <> [] then
+    Fmt.pf ppf "let validate buf ~off%s =@\n%svalidate' buf ~off%s@\n@\n"
+      (V.inputs_public r) (V.inputs_convert r) args;
   pp_root_encode ppf t
 
 (* {1 The interface} *)
@@ -1576,8 +1638,10 @@ let mli_record ppf ~target t r =
   mli_type ppf t r;
   pp_val ~target ppf "pp" "Format.formatter -> record -> unit"
     "[pp ppf r] prints an unspecified representation of [r] on [ppf].";
-  pp_val ~target ppf "size" "record -> int"
-    "[size r] is the number of bytes {!val-encode} writes for [r]."
+  pp_val ~target ppf "size"
+    (String.concat " -> " (View_interface.inputs_types r @ [ "record"; "int" ]))
+    ("[size r] is the number of bytes {!val-encode} writes for [r]."
+    ^ View_interface.inputs_doc r)
 
 let parse_error = rt ^ ".Error.t"
 
@@ -1585,18 +1649,30 @@ let mli_root ppf ~target t (r : V.record) =
   mli_record ppf ~target t r;
   pp_val ~target ppf "min_size" "int"
     (Fmt.str "[min_size] is the fewest bytes a record takes, [%d]." (min_size r));
+  let ins = View_interface.inputs_types r
+  and doc = View_interface.inputs_doc r in
+  let sig_ args = String.concat " -> " args in
   pp_val ~target ppf "validate"
-    (Fmt.str "bytes -> off:int -> (unit, %s) result" parse_error)
-    "[validate buf ~off] is [Ok ()] if the record at [off] in [buf] passes the \
-     codec's checks, and the codec's error otherwise. Raises \
-     [Invalid_argument] if [off] is negative.";
+    (sig_
+       ([ "bytes"; "off:int" ] @ ins
+       @ [ Fmt.str "(unit, %s) result" parse_error ]))
+    ("[validate buf ~off] is [Ok ()] if the record at [off] in [buf] passes \
+      the codec's checks, and the codec's error otherwise. Raises \
+      [Invalid_argument] if [off] is negative." ^ doc);
   pp_val ~target ppf "decode"
-    (Fmt.str "bytes -> off:int -> (record, %s) result" parse_error)
-    "[decode buf ~off] is the record at [off] in [buf], checked to the end of \
-     [buf] as {!val-check} checks it, or the codec's error. Raises \
-     [Invalid_argument] if [off] is negative.";
-  pp_val ~target ppf "encode" "record -> bytes -> off:int -> unit"
-    "[encode r buf ~off] writes [r] at [off] in [buf]. Raises \
-     [Invalid_argument] if [r] does not fit, or if its values break a size, a \
-     presence or a check of the record, as the codec's encoder does; the bytes \
-     it wrote are then scrap."
+    (sig_
+       ([ "bytes"; "off:int" ] @ ins
+       @ [ Fmt.str "(record, %s) result" parse_error ]))
+    ("[decode buf ~off] is the record at [off] in [buf], checked to the end of \
+      [buf] as {!val-check} checks it, or the codec's error. Raises \
+      [Invalid_argument] if [off] is negative." ^ doc);
+  pp_val ~target ppf "encode"
+    (sig_ ([ "record"; "bytes"; "off:int" ] @ ins @ [ "unit" ]))
+    ("[encode r buf ~off] writes [r] at [off] in [buf]. Raises \
+      [Invalid_argument] if [r] does not fit, or if its values break a size, a \
+      presence or a check of the record, as the codec's encoder does; the \
+      bytes it wrote are then scrap."
+    ^ (if List.exists (function Act _ -> true | _ -> false) r.plan.nodes then
+         " It runs no action, as [Codec.encode] does not."
+       else "")
+    ^ doc)

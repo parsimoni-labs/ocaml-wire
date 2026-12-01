@@ -32,7 +32,8 @@ let rec placed around = function
           Option.map (fun (o : P.output) -> (o.name, (o, f, around))) f.output)
         fields
       @ placed around rest
-  | (P.Span _ | P.Test _ | P.Tail _ | P.Elems _) :: rest -> placed around rest
+  | (P.Span _ | P.Test _ | P.Tail _ | P.Elems _ | P.Act _) :: rest ->
+      placed around rest
 
 (* A step of a path names a member by its accessor, which [Wire_ocaml] may
    have suffixed with ['_'] for a name of its own module. *)

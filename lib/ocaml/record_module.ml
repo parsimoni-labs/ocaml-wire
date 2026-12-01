@@ -59,7 +59,7 @@ let cold ~src ~live =
     ahead = Sset.empty;
     fail =
       (function
-      | Bounds -> "no_error ()"
+      | Bounds | Action _ -> "no_error ()"
       | Check (f, c) -> raise_check ~src f c
       | Where -> errors ^ ".where_clause ~at:off");
     decide = ignore;
@@ -210,7 +210,7 @@ let short_cold ~src ~live ~size ~ends =
     m with
     fail =
       (function
-      | Bounds -> "no_error ()"
+      | Bounds | Action _ -> "no_error ()"
       | Check (f, c) -> fits (end_of f) (raise_check ~src f c)
       | Where -> errors ^ ".where_clause ~at:off");
   }

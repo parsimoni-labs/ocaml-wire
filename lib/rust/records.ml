@@ -200,6 +200,7 @@ let acc (r : P.record) m =
   | P.Sub _ -> ident (member_name m)
   | P.Choice { switch = { path = Some [ l ]; _ }; _ } -> ident (name_in r l)
   | P.Choice _ -> ident (member_name m)
+  | P.Result { field; _ } -> ident field.name
 
 let member (r : P.record) p = List.find_opt p r.P.members
 
@@ -269,6 +270,13 @@ let bind_rd b (f : P.field) ~at =
   | _ ->
       pr b "let %s: i64 = { let a = rd::<%d>(buf, %s); %s };" f.id
         (width_bytes f.store) at (value_of "a" f)
+
+(* Binds each output the action [a] sets to its value where it ends. *)
+let act_values b scope (a : P.act) =
+  let sx = Walk.act_syntax scope in
+  List.iter
+    (fun v -> pr b "let %s: i64 = %s;" v (P.act_value sx v a.body))
+    a.sets
 
 let path_push path name =
   if name = "" then path else Fmt.str "%s.push(%s)" path (rust_string name)

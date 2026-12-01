@@ -53,8 +53,9 @@ val fstar_src : src
 val local_bytes_src : src
 (** [local_bytes_src] reads [bytes] the caller may hold [local], on OxCaml. *)
 
-(** Where a walk failed: a bound, a field's check, or a where clause. *)
-type failure = Bounds | Check of field * check | Where
+(** Where a walk failed: a bound, a field's check, a where clause, or the action
+    of a field. *)
+type failure = Bounds | Check of field * check | Where | Action of field
 
 type pos = Decision.pos = { var : string option; at : int }
 (** A position in the record: a variable when the data decides it, plus a

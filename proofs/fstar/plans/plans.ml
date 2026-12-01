@@ -149,6 +149,7 @@ let rec node = function
       [ Fmt.str "Region %d %d (%s) %b %s" n e' (expr e) at_most (nodes body) ]
   | P.Elems _ ->
       invalid_arg "Plans: an array or a repeat, which the model omits"
+  | P.Act _ -> invalid_arg "Plans: an action, which the model omits"
 
 and nodes ns = Fmt.str "[ %s ]" (String.concat "; " (List.concat_map node ns))
 
@@ -308,6 +309,7 @@ let rec dnode ~runs ~live = function
       [ S.Region (z n, z e', value e, at_most, dnodes ~runs ~live body) ]
   | P.Elems _ ->
       invalid_arg "Plans: an array or a repeat, which the model omits"
+  | P.Act _ -> invalid_arg "Plans: an action, which the model omits"
 
 and dnodes ~runs ~live ns =
   let rec go acc = function
@@ -385,7 +387,7 @@ let rec plan_fields = function
   | P.Prefix (fs, _) :: r -> fs @ plan_fields r
   | (P.Gate (_, _, _, b) | P.Region (_, _, b)) :: r ->
       plan_fields b @ plan_fields r
-  | (P.Span _ | P.Test _ | P.Tail _ | P.Elems _) :: r -> plan_fields r
+  | (P.Span _ | P.Test _ | P.Tail _ | P.Elems _ | P.Act _) :: r -> plan_fields r
 
 (* A Word_range of the fields [first] and [second] of the plan [p], as
    Plan.Decide.range_justified reads it: their layout in their word and

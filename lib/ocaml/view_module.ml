@@ -31,6 +31,7 @@ type member =
       switch : switch;
       arms : (arm * body) list;
     }
+  | Result of { name : string; field : field }
 
 and bytes_at = Fixed of field | Sized of node
 
@@ -310,7 +311,7 @@ let rec members_of ?(top = true) s subs spans switches nodes =
               | Some name -> [ Sub { name; sub; presence = None } ]
               | None -> [])
           | None -> [])
-      | Span _ | Test _ | Tail _ | Elems _ -> []
+      | Span _ | Test _ | Tail _ | Elems _ | Act _ -> []
       | Region (_, _, body) -> members_of body
       | Gate (_, p, _, _) when Option.is_some (switch_at switches p) ->
           switch_member ~top subs switches nodes p
@@ -332,7 +333,8 @@ let member_name = function
   | Sub { name; _ }
   | Bytes { name; _ }
   | Elements { name; _ }
-  | Choice { name; _ } ->
+  | Choice { name; _ }
+  | Result { name; _ } ->
       name
 
 (* An accessor takes its field's name, suffixed with ['_'] where that is a
@@ -345,6 +347,7 @@ let escape reserved = function
   | Bytes b -> Bytes { b with name = Names.escape reserved b.name }
   | Elements e -> Elements { e with name = Names.escape reserved e.name }
   | Choice c -> Choice { c with name = Names.escape reserved c.name }
+  | Result r -> Result { r with name = Names.escape reserved r.name }
 
 let record_of ~pick ~reserved ~id ~codec_name ~module_name ~fixed_size s =
   let plan, subs, spans = plan_apart s in
@@ -354,7 +357,10 @@ let record_of ~pick ~reserved ~id ~codec_name ~module_name ~fixed_size s =
   in
   let members =
     List.map (escape reserved)
-      (members_of s subs spans plan.switches plan.nodes)
+      (members_of s subs spans plan.switches plan.nodes
+      @ List.map
+          (fun (f : field) -> Result { name = f.label; field = f })
+          plan.results)
   in
   (* The module of a casetype or a union takes a name no other module of the
      generated module takes. *)
@@ -367,6 +373,10 @@ let record_of ~pick ~reserved ~id ~codec_name ~module_name ~fixed_size s =
   in
   (* A setter is named after its accessor: [set_x] for [x]. *)
   let names = List.map member_name members in
+  (match Names.clash (List.mapi (fun i n -> (i, n)) names) with
+  | Some (_, _, n) ->
+      fail_unsupported "a field and an output parameter both define %s" n
+  | None -> ());
   List.iter
     (fun n ->
       if List.mem ("set_" ^ n) names then
@@ -447,6 +457,7 @@ type target =
   | Case of string
   | Marker of string
   | Bytes_span of node
+  | Assigned of string
   | End
 
 let rec contains target node =
@@ -456,6 +467,7 @@ let rec contains target node =
   | Marker v, Span (T.Ref (T.I, x)) -> x = v
   | Bytes_span n, ((Span _ | Tail _ | Elems _) as m) -> n == m
   | (Gate id | Case id), Gate (_, p, _, _) when p.id = id -> true
+  | Assigned v, Act a -> List.mem v a.sets
   | _, (Gate (_, _, _, body) | Region (_, _, body)) ->
       List.exists (contains target) body
   | _ -> false
@@ -487,7 +499,7 @@ let rec chosen_by target nodes =
                   | _ -> None)
                 fields
           | Gate (_, _, _, body) | Region (_, _, body) -> chosen_by target body
-          | Span _ | Test _ | Tail _ | Elems _ -> [])
+          | Span _ | Test _ | Tail _ | Elems _ | Act _ -> [])
         nodes
   | _ -> []
 
@@ -541,14 +553,27 @@ let to_int w v = if w.m.num = Unboxed then Fmt.str "(U.to_int %s)" v else v
 let emit w fmt = Fmt.kstr (fun s -> Buffer.add_string w.out s) fmt
 let refs e = Sset.of_list (T.collect_refs e)
 
+(* Binds the output [v] to 0, as [Codec.env] sets it, where it is read
+   before an action binds it. *)
+let start_at_zero w v =
+  if
+    (not (Sset.mem v w.bound))
+    && List.exists (fun (f : field) -> f.id = v) w.r.plan.results
+  then begin
+    emit w "let %s = %s in\n" v (lit w.m.num 0);
+    w.bound <- Sset.add v w.bound
+  end
+
 let text w e =
   w.used <- Sset.union w.used (refs e);
+  Sset.iter (start_at_zero w) (refs e);
   expr_text w.m ~ranges:w.ranges e
 
 (* A condition, its bitfields read through their words, so that tests of
    bits of one word are one test of a mask, as the check makes them. *)
 let cond_text w facts c =
   w.used <- Sset.union w.used (refs c);
+  Sset.iter (start_at_zero w) (refs c);
   let c = T.subst_expr w.views c in
   expr_text w.m ~ranges:w.ranges
     (simplify facts (Bit_tests.bit_predicate w.words c))
@@ -753,7 +778,7 @@ let rec holds_tail nodes =
     (function
       | Tail _ -> true
       | Gate (_, _, _, body) | Region (_, _, body) -> holds_tail body
-      | Prefix _ | Span _ | Test _ | Elems _ -> false)
+      | Prefix _ | Span _ | Test _ | Elems _ | Act _ -> false)
     nodes
 
 (* Where the region of [size] bytes at [p] ends, tested to lie in the
@@ -807,6 +832,33 @@ let past_tail w ~bad kind p =
       emit w "let %s = %s + %s in\n" x (ptext p) n;
       at_var x
 
+(* The output parameters the action [a] binds that a later read needs, each
+   bound to its value where the action ends. The variables it binds take
+   their ranges back, and what is known of them no longer holds. *)
+let act w (a : act) =
+  let results = List.map (fun (f : field) -> f.id) w.r.plan.results in
+  let sx =
+    {
+      test = text w;
+      value = text w;
+      ite = (fun c a b -> Fmt.str "(if %s then %s else %s)" c a b);
+    }
+  in
+  List.iter
+    (fun v ->
+      if List.mem v results && Sset.mem v w.needed then begin
+        let value, reads = act_value sx v a.body in
+        w.used <- Sset.union w.used reads;
+        if Sset.mem v reads then start_at_zero w v;
+        emit w "let %s = %s in\n" v value;
+        w.bound <- Sset.add v w.bound
+      end)
+    a.sets;
+  List.iter
+    (fun v -> w.ranges <- Smap.add v (Smap.find v w.r.plan.ranges) w.ranges)
+    a.sets;
+  no_facts
+
 let rec advance w ~top ~bad facts nodes p =
   match nodes with
   | [] -> (facts, p)
@@ -826,6 +878,7 @@ and step w ~top ~bad ~rest facts node p =
       in
       (facts, { p with at = extent p.at n })
   | Test _ -> (facts, p)
+  | Act a -> (act w a, p)
   | Tail (kind, _) -> (facts, past_tail w ~bad kind p)
   | Span (T.Ref (T.I, v)) when Option.is_some (sub_of w v) ->
       (facts, sub_end w ~bad (Option.get (sub_of w v)) p)
@@ -897,12 +950,23 @@ let locate w ~bad ~finish =
     match nodes with
     | _ when presence && w.pending = [] -> finish facts p
     | [] -> finish facts p
+    | (Act _ as node) :: rest when contains w.target node ->
+        (* An output is read where the last action that binds it ends. *)
+        let facts, p = step w ~top:true ~bad ~rest facts node p in
+        if List.exists (contains w.target) rest then top facts rest p
+        else finish facts p
     | node :: _ when contains w.target node -> descend facts node p
     | node :: rest ->
         let facts, p = step w ~top:true ~bad ~rest facts node p in
         top facts rest p
   in
   top (flush w no_facts) w.r.plan.nodes { var = "v"; at = 0 }
+
+(* The walk [run] writes once the variables it reads are those it binds: an
+   action a read needs reads fields of its own. *)
+let rec settle run needed =
+  let w = run needed in
+  if Sset.subset w.used needed then w else settle run (Sset.union needed w.used)
 
 (* The body of an accessor of [r], from the view [v] in [buf] of [len]
    bytes. *)
@@ -913,7 +977,8 @@ let body ?(windowed = false) ~t ~m ~known ~absent ~bad ~target ~finish r =
          (function
            | Prefix (fields, _) -> List.map (fun (f : field) -> f.id) fields
            | _ -> [])
-         r.plan.nodes)
+         r.plan.nodes
+      @ List.map (fun (f : field) -> f.id) r.plan.results)
   in
   let run needed =
     let w =
@@ -948,8 +1013,7 @@ let body ?(windowed = false) ~t ~m ~known ~absent ~bad ~target ~finish r =
         emit w "%s\n" absent);
     w
   in
-  let first = run all in
-  let w = run first.used in
+  let w = settle run (run all).used in
   (Buffer.contents w.out, w.ends)
 
 (* {1 Writing the module} *)
@@ -1020,7 +1084,7 @@ let rec carries_stop t (r : record) =
   let rec tail = function
     | Tail _ -> true
     | Gate (_, _, _, body) | Region (_, _, body) -> List.exists tail body
-    | Prefix _ | Span _ | Test _ | Elems _ -> false
+    | Prefix _ | Span _ | Test _ | Elems _ | Act _ -> false
   in
   List.exists tail r.plan.nodes
   || List.exists (fun (s : sub) -> carries_stop t (record_of_sub t s)) r.subs
@@ -1028,10 +1092,12 @@ let rec carries_stop t (r : record) =
 (* The type of the views of a record: its buffer and its offset there, and,
    with [stop], the end of its window. On OxCaml a view may be [local], its
    buffer global. *)
-let view_type ~stop target =
-  Fmt.str "type t = { buf : bytes%s; off : int%s }\n\n"
+let view_type ?(inputs = []) ~stop target =
+  Fmt.str "type t = { buf : bytes%s; off : int%s%s }\n\n"
     (if target = `OxCaml then " @@ global" else "")
     (if stop then "; stop : int" else "")
+    (String.concat ""
+       (List.map (fun (f : field) -> Fmt.str "; %s : int" f.id) inputs))
 
 let view_param target = if target = `OxCaml then "t @ local" else "t"
 
@@ -1041,17 +1107,24 @@ let view_param target = if target = `OxCaml then "t @ local" else "t"
    checks that it allocates nothing. With [stop], the view holds the end of
    its window, no further than the buffer's, and [len] is that end: the
    function reads no byte past it. *)
-let pp_function ?(zero_alloc = false) ?(stop = false) ppf ~target ~name ~ret
-    code =
+let pp_function ?(zero_alloc = false) ?(stop = false) ?(inputs = []) ppf ~target
+    ~name ~ret code =
+  (* An input the view holds is read as the accessor holds values. *)
+  let inputs =
+    List.map
+      (fun (f : field) ->
+        Fmt.str "let %s = %s in" f.id
+          (if target = `OxCaml then Fmt.str "U.of_int v.%s" f.id
+           else "v." ^ f.id))
+      inputs
+  in
   let head =
     if stop then
-      [ "let buf = v.buf in"; "let len = v.stop in"; "let v = v.off in" ]
+      ("let buf = v.buf in" :: inputs)
+      @ [ "let len = v.stop in"; "let v = v.off in" ]
     else
-      [
-        "let buf = v.buf in";
-        "let v = v.off in";
-        "let len = Bytes.length buf in";
-      ]
+      ("let buf = v.buf in" :: inputs)
+      @ [ "let v = v.off in"; "let len = Bytes.length buf in" ]
   in
   let lines =
     head @ String.split_on_char '\n' code
@@ -1138,6 +1211,45 @@ let typed f x =
   | Some (m, _), _ -> Fmt.str "(%s.unsafe_of_int %s)" m x
   | None, _ -> x
 
+(* The [int] [x] as the carrier of the integer [f] holds it: its bits that
+   [f]'s width keeps, as signed or unsigned. *)
+let wrapped (f : field) x =
+  match f.store with
+  | Int { width; signed = false; _ } when width < 32 ->
+      Fmt.str "(%s land %s)" x (mask width)
+  | Int { width = 32; signed = false; _ } -> Fmt.str "(%s land mask32)" x
+  | Int { width; signed = true; _ } ->
+      let k = Sys.int_size - width in
+      Fmt.str "((%s lsl %d) asr %d)" x k k
+  | Int _ | Bits _ | Bytes _ | Num _ -> x
+
+(* The [int] the carrier of the parameter [f] holds as [x]. *)
+let input_int (f : field) x =
+  match f.store with
+  | Int { width = 8 | 16; _ } -> Fmt.str "(%s : %s :> int)" x (carrier_type f)
+  | Int { signed; _ } ->
+      Fmt.str "(Wire_runtime.%sInt32.to_int %s)" (if signed then "S" else "U") x
+  | Bits _ | Bytes _ | Num _ -> x
+
+(* The labelled arguments of the inputs of [r]: in the module's own
+   functions by their variables, as [int]s; in its public ones by their
+   labels, each converted to its variable where the function starts. *)
+let inputs_args (r : record) =
+  String.concat "" (List.map (fun (f : field) -> " ~" ^ f.id) r.plan.inputs)
+
+let inputs_public (r : record) =
+  String.concat ""
+    (List.map (fun (f : field) -> Fmt.str " ~%s:%s" f.label f.id) r.plan.inputs)
+
+let inputs_convert (r : record) =
+  String.concat ""
+    (List.map
+       (fun (f : field) -> Fmt.str "let %s = %s in\n" f.id (input_int f f.id))
+       r.plan.inputs)
+
+let inputs_fields (r : record) =
+  String.concat "" (List.map (fun (f : field) -> "; " ^ f.id) r.plan.inputs)
+
 (* The value of a field that is absent, in its carrier. *)
 let typed_zero f =
   match f.default with
@@ -1174,7 +1286,7 @@ let tail_bytes w ~u ~absent ~make kind p =
 (* The accessor of a field of bytes: a slice of the buffer, which keeps the
    buffer and so takes it global, or a copy, read as the mode reads a
    buffer. *)
-let bytes_accessor ppf ~target ~stop ~run ~name ~at ~slice ~uint =
+let bytes_accessor ppf ~target ~stop ~inputs ~run ~name ~at ~slice ~uint =
   let make pos n =
     match uint with
     | Some endian ->
@@ -1216,7 +1328,7 @@ let bytes_accessor ppf ~target ~stop ~run ~name ~at ~slice ~uint =
                 let q = skip w ~bad ~ahead:None size p in
                 emit w "%s"
                   (make (ptext p) (Fmt.str "(%s - %s)" (ptext q) (ptext p)))))
-  |> pp_function ~stop ppf ~target ~name
+  |> pp_function ~stop ~inputs ppf ~target ~name
        ~ret:
          (if Option.is_some uint then " : Wire_runtime.UInt63.t"
           else if slice then " : Bytesrw.Bytes.Slice.t"
@@ -1282,7 +1394,7 @@ let element ~target ~t ~slice (e : elems) at =
    loop that closes over nothing. Its bytes are found again, a size not
    negative and an end in the buffer, so the bytes written after the check
    read as some elements of the buffer, never past it. *)
-let elements_accessor ppf ~target ~t ~stop ~run ~name ~slice node =
+let elements_accessor ppf ~target ~t ~stop ~inputs ~run ~name ~slice node =
   let e = match node with Elems e -> e | _ -> assert false in
   let value, ty = element ~target ~t ~slice e "at" in
   let bad = absent_where "[]" in
@@ -1294,7 +1406,7 @@ let elements_accessor ppf ~target ~t ~stop ~run ~name ~slice node =
         e.stride value;
       emit w "elements buf (%s + ((%s - %s) / %d - 1) * %d) %s []" (ptext p)
         (ptext q) (ptext p) e.stride e.stride (ptext p))
-  |> pp_function ~stop ppf ~target ~name ~ret:(Fmt.str " : %s list" ty)
+  |> pp_function ~stop ~inputs ppf ~target ~name ~ret:(Fmt.str " : %s list" ty)
 
 (* The view of a case's body at [p], in the variant of the module [md], read
    by the walk [w] that found the case: the default with its tag, [tag]. A
@@ -1372,7 +1484,8 @@ let accessor ppf ~target ~t ~ends (r : record) member =
     code
   in
   let run = run_in ~windowed:false in
-  let pp_function ?zero_alloc = pp_function ?zero_alloc ~stop in
+  let inputs = r.plan.inputs in
+  let pp_function ?zero_alloc = pp_function ?zero_alloc ~stop ~inputs in
   match member with
   | Scalar { name; field = f } ->
       let absent = typed_zero f in
@@ -1405,11 +1518,21 @@ let accessor ppf ~target ~t ~ends (r : record) member =
       let code, ret = sub_accessor ~t ~run_in sub in
       pp_function ppf ~target ~name ~ret code
   | Bytes { name; at; slice; uint; _ } ->
-      bytes_accessor ppf ~target ~stop ~run ~name ~at ~slice ~uint
+      bytes_accessor ppf ~target ~stop ~inputs ~run ~name ~at ~slice ~uint
   | Elements { name; node; slice; _ } ->
-      elements_accessor ppf ~target ~t ~stop ~run ~name ~slice node
+      elements_accessor ppf ~target ~t ~stop ~inputs ~run ~name ~slice node
   | Choice { name; module_name = md; switch = sw; arms } ->
       choice_accessor ppf ~target ~t ~run_in ~stop ~name ~md sw arms
+  | Result { name; field = f } ->
+      (* The actions run again from the fields they read and the inputs the
+         view holds: the view holds no output. *)
+      let absent = typed f (zero f) in
+      run ~absent ~bad:(absent_where absent) ~target:(Assigned f.id)
+        ~finish:(fun w _ _ ->
+          w.used <- Sset.add f.id w.used;
+          emit w "%s" (typed f (wrapped f (to_int w f.id))))
+      |> pp_function ~zero_alloc:true ppf ~target ~name
+           ~ret:(" : " ^ carrier_type f)
 
 (* [end_at buf len v] is where the record at [v] ends, or [-1]. *)
 let end_at ppf ~target ~t ~ends (r : record) =
@@ -1458,6 +1581,7 @@ let rec read_by_checks nodes =
       | Test e -> Sset.union acc (refs e)
       | Tail _ -> acc
       | Elems e -> Sset.union acc (refs e.size)
+      | Act a -> Sset.union acc (Sset.of_list (stmt_refs a.body))
       | Region (e, _, body) ->
           Sset.union (Sset.union acc (refs e)) (read_by_checks body)
       | Gate (c, _, _, body) ->
@@ -1484,6 +1608,10 @@ let settable (r : record) =
     r.members
 
 let setter_name name = "set_" ^ name
+
+(* Whether an optional field holds [f]: its accessor answers the absent
+   value where it is absent. *)
+let gated (r : record) (f : field) = chain (Field f.id) r.plan.nodes <> []
 
 (* The word of a bitfield a setter loads and stores, as [Unchecked] names
    its load. *)
@@ -1660,7 +1788,9 @@ let ml ?(values = fun _ -> "") ?(ends = false) ~target t =
   in
   let root =
     text (fun ppf ->
-        Fmt.pf ppf "%s" (view_type ~stop:(carries_stop t t.root) target);
+        Fmt.pf ppf "%s"
+          (view_type ~inputs:t.root.plan.inputs ~stop:(carries_stop t t.root)
+             target);
         if root_ends then end_at ppf ~target ~t ~ends t.root;
         pp_members ppf ~target ~t ~ends t.root;
         Fmt.pf ppf "%s" (values t.root))
@@ -1710,7 +1840,7 @@ let eof ~expected ~got =
    check, an enum or a map, so the walk reads nothing. *)
 let frame_only t =
   let plain (f : field) = f.checks = [] && f.enum = None && f.map = None in
-  Option.is_some t.size
+  Option.is_some t.size && t.root.plan.inputs = []
   &&
   match t.root.plan.nodes with
   | [] -> true
@@ -1738,227 +1868,59 @@ let pp_frame_check ppf ~stop size =
        ~got:"(if off < 0 || off > length then 0 else length - off)")
     (if stop then "; stop = length" else "")
 
+(* The function that validates a record with its inputs as [int]s: the
+   module's [validate] where it takes none. *)
+let validate_fn (r : record) =
+  if r.plan.inputs = [] then "validate" else "validate'"
+
 let pp_check ppf t =
+  let r = t.root in
+  let args = inputs_args r and validate = validate_fn r in
   match t.size with
   | Some size when frame_only t ->
-      pp_frame_check ppf ~stop:(carries_stop t t.root) size
+      pp_frame_check ppf ~stop:(carries_stop t r) size
   | Some size ->
       Fmt.pf ppf
-        "let%s refused buf off =@\n\
+        "let%s refused buf off%s =@\n\
          if off < 0 then %s@\n\
-         else match validate buf ~off with Error e -> e | Ok () -> no_error ()@\n\
+         else match %s buf ~off%s with Error e -> e | Ok () -> no_error ()@\n\
          @\n\
-         let[@inline] check (buf : bytes) ~off =@\n\
-         let c = check' buf (Bytes.length buf) ~off in@\n\
-         if c >= 0 then Ok { buf; off = c%s } else Error (refused buf off)@\n\
+         let[@inline] check (buf : bytes) ~off%s =@\n\
+         %slet c = check' buf (Bytes.length buf) ~off%s in@\n\
+         if c >= 0 then Ok { buf; off = c%s%s } else Error (refused buf off%s)@\n\
          @\n"
-        "[@inline never]"
+        "[@inline never]" args
         (eof ~expected:(string_of_int size) ~got:"0")
-        (if carries_stop t t.root then "; stop = Bytes.length buf" else "")
+        validate args (inputs_public r) (inputs_convert r) args
+        (if carries_stop t r then "; stop = Bytes.length buf" else "")
+        (inputs_fields r) args
   | None ->
       Fmt.pf ppf
-        "let%s refused buf off len =@\n\
+        "let%s refused buf off len%s =@\n\
          let length = Bytes.length buf in@\n\
          if off < 0 || len < 0 || off > length - len then@\n\
          %s@\n\
          else if len = length - off then@\n\
-         match validate buf ~off with Error e -> e | Ok () -> no_error ()@\n\
+         match %s buf ~off%s with Error e -> e | Ok () -> no_error ()@\n\
          else@\n\
-         match validate (Bytes.sub buf off len) ~off:0 with@\n\
+         match %s (Bytes.sub buf off len) ~off:0%s with@\n\
          | Error e -> { e with Wire_runtime.Error.at = e.Wire_runtime.Error.at \
          + off }@\n\
          | Ok () -> no_error ()@\n\
          @\n\
-         let[@inline] check ?len (buf : bytes) ~off =@\n\
-         let len = match len with Some len -> len | None -> Bytes.length buf - \
-         off in@\n\
-         let c = check' buf (Bytes.length buf) ~off ~len in@\n\
-         if c >= 0 then Ok { buf; off = c%s } else Error (refused buf off len)@\n\
+         let[@inline] check ?len (buf : bytes) ~off%s =@\n\
+         %slet len = match len with Some len -> len | None -> Bytes.length buf \
+         - off in@\n\
+         let c = check' buf (Bytes.length buf) ~off ~len%s in@\n\
+         if c >= 0 then Ok { buf; off = c%s%s } else Error (refused buf off \
+         len%s)@\n\
          @\n"
-        "[@inline never]"
+        "[@inline never]" args
         (eof ~expected:"(if len < 0 then min_size else len)"
            ~got:"(if off < 0 then 0 else max 0 (length - off))")
-        (if carries_stop t t.root then "; stop = c + len" else "")
-
-(* {1 The interface} *)
-
-let pp_val ?(zero_alloc = false) ?(portable = true) ~target ppf name typ doc =
-  let ox = target = `OxCaml in
-  Fmt.pf ppf "val%s %s : %s%s@\n(** %s *)@\n@\n"
-    (if ox && zero_alloc then "[@zero_alloc]" else "")
-    name typ
-    (if ox && portable then " @@ portable" else "")
-    doc
-
-let pp_view_type ppf ~codec =
-  Fmt.pf ppf
-    "type t@\n\
-     (** The type for the views of the records of [%s] that passed their \
-     check: a buffer and the offset of a record in it. *)@\n\
-     @\n"
-    codec
-
-(* [t -> ret], a view taken [local] on OxCaml. *)
-let of_view ~target ret = Fmt.str "%s -> %s" (view_param target) ret
-
-let moved =
-  " If bytes of its buffer written since the check move it out of the buffer, \
-   it is read as absent."
-
-let pp_choice_val ~target ppf name md =
-  pp_val ~target ppf name
-    (of_view ~target (md ^ ".t option"))
-    (Fmt.str
-       "[%s v] is the case of the field [%s] of the record [v] its tag \
-        selects, with the view of its body, [None] where bytes of its buffer \
-        written since the check select no case or move the body out of the \
-        buffer."
-       name name)
-
-let pp_member_val ~target ~t ppf (r : record) = function
-  | Scalar { name; field = f } ->
-      let gated = chain (Field f.id) r.plan.nodes <> [] in
-      pp_val
-        ~zero_alloc:(not (boxed f))
-        ~target ppf name
-        (of_view ~target (carrier_type f))
-        (Fmt.str "[%s v] is the field [%s] of the record [v]%s.%s" name name
-           (if not gated then ""
-            else if Option.is_some f.default then
-              Fmt.str ", [%s] when it is absent" (typed_zero f)
-            else if f.bit then ", [false] when it is absent"
-            else ", [0] when it is absent")
-           (if direct r f then "" else moved))
-  | Present { name; _ } ->
-      pp_val ~zero_alloc:true ~target ppf name (of_view ~target "bool")
-        (Fmt.str
-           "[%s v] is [true] iff the optional field it names is present in the \
-            record [v].%s"
-           name moved)
-  | Sub { name; sub; _ } ->
-      let m = module_name t sub in
-      pp_val ~target ppf name
-        (of_view ~target (m ^ ".t option"))
-        (Fmt.str
-           "[%s v] is the view of the record [%s] of [v], [None] when it is \
-            absent or its fixed bytes do not lie in the buffer. The check of \
-            [v] made the record's checks and none runs again: if bytes of the \
-            buffer were written since, a read may return a value they break, \
-            never a byte outside the buffer."
-           name name)
-  | Bytes { name; uint = Some _; _ } ->
-      pp_val ~target ppf name
-        (of_view ~target "Wire_runtime.UInt63.t")
-        (Fmt.str
-           "[%s v] is the field [%s] of the record [v], the unsigned integer \
-            its bytes hold.%s"
-           name name moved)
-  | Bytes { name; at = Sized (Tail (kind, _)); _ } ->
-      pp_val ~target ppf name (of_view ~target "string")
-        (Fmt.str "[%s v] is the field [%s] of the record [v], a copy of %s.%s"
-           name name
-           (match kind with
-           | All ->
-               "its bytes: those to the end of the window of [v], or of the \
-                region of the record that holds the field"
-           | Zeros ->
-               "its bytes: the zeros to the end of the window of [v], or of \
-                the region of the record that holds the field, and [\"\"] \
-                where one of them is not zero"
-           | Nul ->
-               "its bytes: those before the first zero byte, and [\"\"] where \
-                no byte is zero"
-           | Each _ -> "its bytes, and [\"\"] where one breaks its condition")
-           moved)
-  | Bytes { name; slice; _ } ->
-      (* Bytesrw states no portability, so a slice's accessor has none. *)
-      pp_val ~portable:(not slice) ~target ppf name
-        (of_view ~target (if slice then "Bytesrw.Bytes.Slice.t" else "string"))
-        (Fmt.str "[%s v] is the field [%s] of the record [v], %s.%s" name name
-           (if slice then "a slice of its buffer, with no byte copied"
-            else "a copy of its bytes")
-           moved)
-  | Elements { name; node; slice; _ } ->
-      let e = match node with Elems e -> e | _ -> assert false in
-      let _, ty = element ~target ~t ~slice e "at" in
-      pp_val ~portable:(not slice) ~target ppf name
-        (of_view ~target (ty ^ " list"))
-        (Fmt.str
-           "[%s v] is the list of the elements of the field [%s] of the record \
-            [v], in order%s, [[]] when it is absent.%s"
-           name name
-           (if Option.is_some e.elem then ", each the view of its record"
-            else "")
-           moved)
-  | Choice { name; module_name = md; _ } -> pp_choice_val ~target ppf name md
-
-let pp_setter_val ~target ppf (name, (f : field)) =
-  pp_val ~target ppf (setter_name name)
-    (of_view ~target (carrier_type f ^ " -> unit"))
-    (Fmt.str
-       "[%s v x] writes [x] in place as the field {!val-%s} reads in the \
-        record [v]. No constraint, enum, size or presence reads the field, so \
-        the record still passes its check.%s"
-       (setter_name name) name
-       (match f.store with
-       | _ when f.bit -> ""
-       | Bits { width; _ } ->
-           Fmt.str " Raises [Invalid_argument] if [x] does not fit in %s."
-             (if width = 1 then "1 bit" else Fmt.str "%d bits" width)
-       | Num { kind = Uint; bytes; _ } ->
-           Fmt.str " Raises [Invalid_argument] if [x] does not fit in %s."
-             (if bytes = 1 then "1 byte" else Fmt.str "%d bytes" bytes)
-       | Int _ | Bytes _ | Num _ -> ""))
-
-let pp_check_val ~target ppf t =
-  let result = Fmt.str "(t, %s.Error.t) result" rt in
-  let where =
-    if target = `OxCaml then
-      " Inlined where its answer is matched, the check allocates nothing on \
-       the record it accepts: the view and its [Ok] are not built. The error \
-       of a refused record is found out of line, on the heap."
-    else ""
-  in
-  match t.size with
-  | None ->
-      pp_val ~target ppf "check"
-        (String.concat " -> " [ "?len:int"; "bytes"; "off:int"; result ])
-        (Fmt.str
-           "[check ~len buf ~off] is the view of the record at [off] in the \
-            [len] bytes there (defaults to the bytes from [off] to the end of \
-            [buf]), as [View.check] makes it, or the codec's error on those \
-            bytes. It never raises: a negative [off] or a window [buf] does \
-            not hold is an [Unexpected_eof] at [off].%s"
-           where)
-  | Some size ->
-      pp_val ~target ppf "check"
-        (String.concat " -> " [ "bytes"; "off:int"; result ])
-        (Fmt.str
-           "[check buf ~off] is the view of the record at [off] in [buf], \
-            whose %d bytes must lie in [buf], as [View.check] makes it, or the \
-            codec's error. It never raises: a negative [off] or a record [buf] \
-            does not hold is an [Unexpected_eof] at [off].%s"
-           size where)
-
-let mli ?(values = fun _ _ -> ()) ppf ~target t =
-  Fmt.pf ppf "(** {1:views Views} *)@\n@\n";
-  List.iter
-    (fun (r : record) ->
-      Fmt.pf ppf "(** The views of the records of [%s]. *)@\nmodule %s : sig@\n"
-        r.codec_name (Option.get r.module_name);
-      pp_view_type ppf ~codec:r.codec_name;
-      List.iter (pp_choice_types ppf ~t ~sig_:true) r.members;
-      List.iter (pp_member_val ~target ~t ppf r) r.members;
-      List.iter (pp_setter_val ~target ppf) (settable r);
-      values ppf r;
-      Fmt.pf ppf "end@\n@\n")
-    t.records;
-  pp_view_type ppf ~codec:t.root.codec_name;
-  List.iter (pp_choice_types ppf ~t ~sig_:true) t.root.members;
-  pp_check_val ~target ppf t;
-  List.iter (pp_member_val ~target ~t ppf t.root) t.root.members;
-  List.iter (pp_setter_val ~target ppf) (settable t.root);
-  values ppf t.root
+        validate args validate args (inputs_public r) (inputs_convert r) args
+        (if carries_stop t r then "; stop = c + len" else "")
+        (inputs_fields r) args
 
 let of_codec ?(reserved = []) c =
   { (v ~reserved (Gen.to_struct c)) with size = Wire.Codec.fixed_size c }
@@ -1981,6 +1943,7 @@ let pp_member ppf = function
       Fmt.pf ppf "%s (cases %a)" name
         Fmt.(list ~sep:sp string)
         (List.map (fun ((a : arm), _) -> a.ctor) arms)
+  | Result { name; _ } -> Fmt.pf ppf "%s (output)" name
 
 let pp_record ppf r =
   Fmt.pf ppf "@[<v 2>%s (%s):@,%a@]"

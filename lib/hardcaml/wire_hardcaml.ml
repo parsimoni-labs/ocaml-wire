@@ -377,6 +377,7 @@ and step c facts state limit = function
         "Wire_hardcaml: a field that takes the rest of its bytes or ends at a \
          zero byte"
   | P.Elems _ -> invalid_arg "Wire_hardcaml: an array or a repeat"
+  | P.Act _ -> invalid_arg "Wire_hardcaml: an action"
   | P.Region (size, at_most, body) ->
       emit_region c facts state limit size at_most body
   | P.Gate (predicate, present, children, body) ->
@@ -428,6 +429,9 @@ let check_interface ~capacity ~max_length ~data ~length =
   then invalid_arg "Wire_hardcaml: invalid bounded input interface"
 
 let v ?pipeline ?max_length ~capacity ~data ~length plan =
+  (match (P.inputs plan, P.results plan) with
+  | [], [] -> ()
+  | _ -> invalid_arg "Wire_hardcaml: parameters");
   let max_length = Option.value ~default:capacity max_length in
   check_interface ~capacity ~max_length ~data ~length;
   let c =

@@ -598,6 +598,19 @@ The invariants above hold for the generated code as follows.
   fields, and the code grows linearly with their number, nested or not,
   whatever outputs it hands out: `n` of them nested inside each other that
   hand out every output give about 1,400 lines at 32 and 2,700 at 64.
+- **Parameters and actions are values of the walk.** An input parameter is
+  an argument of the walk, as an `int`, held as the walk holds values from
+  its start, and a variable of the plan, so its range bounds the arithmetic
+  over it as a field's does. An action is two kinds of expressions over the
+  plan's variables, written in place once its field is checked: one that
+  holds where the action succeeds, tested as a check is, and one for each
+  output parameter it sets, bound to a variable that shadows the output's
+  last binding. A statement after an `If` is copied into both branches, and
+  a variable the action binds is read as the expression it was last bound to,
+  so no local function, join or mutable variable holds an action, the code
+  after it is written once and nothing is allocated. An output's accessor
+  writes the same expressions from the fields they read and the inputs the
+  view holds.
 - **Mutable locals are never allocated.** The generated code only reads and
   assigns such a local in place, in the walk or in one of its local
   functions, and only applies those in tail position. OCaml without flambda

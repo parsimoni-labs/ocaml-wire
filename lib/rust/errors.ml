@@ -54,7 +54,7 @@ let rec region_label c nodes =
             c.r.members
       | P.Elems _ as node -> elements_label c node
       | P.Gate (_, _, _, body) | P.Region (_, _, body) -> region_label c body
-      | P.Prefix _ | P.Test _ -> None)
+      | P.Prefix _ | P.Test _ | P.Act _ -> None)
     nodes
 
 (* Writes in [b] the check that answers [Kind::UnexpectedEof] where the
@@ -190,6 +190,19 @@ and pp_error ?short x ~p ~path node =
   | P.Prefix (fields, n) ->
       List.iter (pp_error_field ?short x ~p ~path) fields;
       Fmt.str "(%s + %d)" p n
+  | P.Act a ->
+      (* The codec names the field, where it starts. *)
+      let sx = Walk.act_syntax x.xc.scope in
+      (match P.act_ok sx a.body with
+      | "true" -> ()
+      | ok ->
+          pr x.xb
+            "if !(%s) { return Err(fail(%s - %d, %s, Kind::ConstraintFailed { \
+             which: Predicate::Action, value: None })); }"
+            ok p a.back
+            (path_push path a.field.name));
+      act_values x.xb x.xc.scope a;
+      p
   | P.Test cond ->
       pr x.xb
         "if !(%s) { return Err(fail(p0, %s, Kind::ConstraintFailed { which: \
@@ -303,6 +316,10 @@ and pp_error_region x ~p ~path size at_most body =
 let pp_error_at ppf c =
   let b = Buffer.create 1024 in
   let x = { xc = c; xb = b; xfresh = counter () } in
+  (* An output parameter starts at 0, as [Codec.env] sets it. *)
+  List.iter
+    (fun (f : P.field) -> pr b "let %s: i64 = 0;" f.id)
+    (P.results c.r.plan);
   let min = min_size c.r in
   let q =
     pp_errors x ~p:"p0" ~path:"path" (P.where_placed (P.nodes c.r.plan))
@@ -310,20 +327,21 @@ let pp_error_at ppf c =
   let frame = Buffer.create 128 in
   eof frame ~at:"p0" ~expected:(string_of_int min) ~got:"(length - p0)"
     ~field:"path" "true";
+  let params = input_params c.r.plan and args = input_args c.r.plan in
   Fmt.pf ppf
-    "fn error_walk(buf: &[u8], length: i64, p0: i64, path: Path) -> \
+    "fn error_walk(buf: &[u8], length: i64, p0: i64, path: Path%s) -> \
      Result<i64, Error> {\n\
      %s    Ok(%s)\n\
      }\n\n\
-     pub(crate) fn error_at(buf: &[u8], length: i64, p0: i64, path: Path) -> \
+     pub(crate) fn error_at(buf: &[u8], length: i64, p0: i64, path: Path%s) -> \
      Result<i64, Error> {\n\
     \    if p0 > length - %d {\n\
-    \        if let Err(e) = error_walk(buf, length, p0, path) {\n\
+    \        if let Err(e) = error_walk(buf, length, p0, path%s) {\n\
     \            if !matches!(e.kind, Kind::UnexpectedEof { .. }) {\n\
     \                return Err(e);\n\
     \            }\n\
     \        }\n\
      %s    }\n\
-    \    error_walk(buf, length, p0, path)\n\
+    \    error_walk(buf, length, p0, path%s)\n\
      }\n\n"
-    (Buffer.contents b) q min (Buffer.contents frame)
+    params (Buffer.contents b) q params min args (Buffer.contents frame) args

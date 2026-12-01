@@ -78,7 +78,7 @@ let local_bytes_src =
   }
 
 (* Where a walk failed: a bound, a field's check, or a where clause. *)
-type failure = Bounds | Check of field * check | Where
+type failure = Bounds | Check of field * check | Where | Action of field
 type pos = Decision.pos = { var : string option; at : int }
 
 (* What an F* walk states of the code it writes, in bytes of the buffer:

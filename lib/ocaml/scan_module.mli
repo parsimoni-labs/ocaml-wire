@@ -105,6 +105,11 @@ val without_dead_bindings : string -> string
 val mentions : string -> string -> bool
 (** [mentions x text] is [true] when the identifier [x] occurs in [text]. *)
 
+val formal_inputs : field list -> string -> string
+(** [formal_inputs inputs body] is the labelled arguments of [inputs], by their
+    variables, that a function whose body is [body] takes: [" ~v"] for one the
+    body reads, [" ~v:_"] for any other. *)
+
 val selected : plan -> string list option -> output list
 (** [selected plan names] is the outputs of [plan] named in [names], all of them
     when [names] is [None]. Raises {!Planner.Unsupported} on a name [plan] does

@@ -129,7 +129,7 @@ let rec placed around = function
           Option.map (fun (o : output) -> (o.name, (o, f, around))) f.output)
         fields
       @ placed around rest
-  | (Span _ | Test _ | Tail _ | Elems _) :: rest -> placed around rest
+  | (Span _ | Test _ | Tail _ | Elems _ | Act _) :: rest -> placed around rest
 
 (* A step of a path matches a member by its accessor's name, or by the
    codec's name of its field. *)
@@ -142,7 +142,7 @@ let matches ~fields c m =
         List.nth_opt (List.rev p) 0 = Some (Planner.label c)
     | Choice { switch = { path = Some p; _ }; _ } ->
         List.nth_opt (List.rev p) 0 = Some (Planner.label c)
-    | Present _ | Sub _ | Bytes _ | Elements _ | Choice _ -> false
+    | Present _ | Sub _ | Bytes _ | Elements _ | Choice _ | Result _ -> false
 
 (* The output of the scalar body of the case of the casetype or union [m] a
    step names, by its constructor lower-cased. *)
@@ -331,6 +331,10 @@ let v ?(target = `OCaml) ?(simd = false) ?(maps = []) ?(folds = []) ~require
   check_names ~codec ~record:(Option.is_some record) folds;
   if simd && target <> `OxCaml then
     refuse ~codec "~simd needs the OxCaml target";
+  (match walk with
+  | Ok plan when folds <> [] && plan.inputs <> [] ->
+      refuse ~codec "a fold of a record with input parameters"
+  | _ -> ());
   let walk = checked_walk ~codec ~record ~folds c walk in
   let plan =
     match (record, walk) with
@@ -493,7 +497,7 @@ let mli t =
                     Value_module.mli_root ppf ~target:t.target w.views r
                   else Value_module.mli_record ppf ~target:t.target w.views r)
           in
-          View_module.mli ?values ppf ~target:t.target w.views;
+          View_interface.mli ?values ppf ~target:t.target w.views;
           if w.folds <> [] then Interface.pp_folds_section ppf;
           List.iter
             (fun f ->

@@ -228,7 +228,7 @@ let readers c m =
                   Some (o.name, read)
               | _ -> None)
             fs
-      | Span _ | Gate _ | Region _ | Test _ | Tail _ | Elems _ -> [])
+      | Span _ | Gate _ | Region _ | Test _ | Tail _ | Elems _ | Act _ -> [])
     (Wire_ocaml.Plan.nodes (Wire_ocaml.Plan.records c).root.plan)
 
 let reads_at label c m refs buf off =

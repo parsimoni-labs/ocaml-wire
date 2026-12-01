@@ -13,6 +13,7 @@
   record_module
   scan_module
   view_module
+  view_interface
   fstar_module
   interface)
  (libraries wire wire.runtime fmt))

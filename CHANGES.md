@@ -218,8 +218,14 @@
   whose accessor answers an option of a variant of its module, one
   constructor per case carrying its body's view, named after the tag's enum
   case where the tag is an enum, `Case_<tag>` otherwise, and `Default`, which
-  carries the tag too (an enum of the same names in CamelCase in Rust) (#585,
-  #629, #630, #633, #635, #636, #637, @samoht)
+  carries the tag too (an enum of the same names in CamelCase in Rust); and a
+  codec's parameters and actions: each input parameter a labelled argument of
+  `check`, `validate`, `decode`, `encode` and `size` that the view holds, each
+  output parameter an accessor of the view that runs the actions again, as
+  `Param.get` reads it once `decode` set it, and each action run as an
+  expression in the check, which fails where the action does with the codec's
+  error, `Constraint_failed Action` at its field (#585, #629, #630, #633,
+  #635, #636, #637, #638, @samoht)
 
 - `wire_hardcaml` (`Wire_hardcaml`), experimental: a Hardcaml decoder for a
   bounded frame or an AXI4-Stream. It is built only with `BUILD_HARDCAML=1`

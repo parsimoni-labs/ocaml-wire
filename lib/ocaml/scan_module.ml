@@ -264,7 +264,15 @@ let scope s names =
   let consumer =
     if Option.is_some s.args then [ ("f", None); ("invalid", None) ] else []
   in
-  List.rev ([ ("buf", buf); ("base", num); ("stop", num) ] @ names @ consumer)
+  (* An input reaches the walk as an [int]. *)
+  let inputs =
+    List.map
+      (fun (f : field) ->
+        (f.id, if s.m.num = Unboxed then Some "int" else None))
+      s.plan.inputs
+  in
+  List.rev
+    ([ ("buf", buf); ("base", num); ("stop", num) ] @ inputs @ names @ consumer)
 
 (* The walk over the [stop] bytes at [base], which starts by binding its
    slots: each rejection is the text [reject] and each acceptance what
@@ -275,8 +283,8 @@ let pp_scan ?cuts ?(known = 0) ~name ~scope s ~reject ~accept =
   let m = { s.m with fail = (fun _ -> reject) } in
   start ?cuts ~scope
     ?first:(Option.map (fun _ -> "record") cuts)
-    ~name ~m ~ppf:s.ppf ~ranges:s.plan.ranges ~base:"base" ~limit:"stop" ~known
-    s.plan.nodes
+    ~name ~inputs:s.plan.inputs ~results:s.plan.results ~m ~ppf:s.ppf
+    ~ranges:s.plan.ranges ~base:"base" ~limit:"stop" ~known s.plan.nodes
     (fun w _ -> accept w)
 
 (* [mentions x text] is [true] when the identifier [x] occurs in [text]. *)
@@ -298,6 +306,15 @@ let mentions x text =
         || from (j + 1)
   in
   n > 0 && from 0
+
+(* The labelled arguments of [inputs] a function whose body is [body] takes,
+   by their variables: [~v:_] where the body reads none. *)
+let formal_inputs inputs body =
+  String.concat ""
+    (List.map
+       (fun (f : field) ->
+         if mentions f.id body then " ~" ^ f.id else Fmt.str " ~%s:_" f.id)
+       inputs)
 
 (* The bytes a frame needs before its first variable offset: the leading
    prefixes, then those of the first optional field. A batch whose stride is
@@ -417,7 +434,8 @@ let rec tested = function
   | [] -> []
   | Gate (e, _, _, body) :: rest -> T.collect_refs e @ tested body @ tested rest
   | Region (_, _, body) :: rest -> tested body @ tested rest
-  | (Prefix _ | Span _ | Test _ | Tail _ | Elems _) :: rest -> tested rest
+  | (Prefix _ | Span _ | Test _ | Tail _ | Elems _ | Act _) :: rest ->
+      tested rest
 
 (* The bytes {!read_ahead} loads for the field [f]. *)
 let loaded (f : field) =
@@ -1073,7 +1091,7 @@ let pp_fold_step s m =
    ([View_module.pp_check]). A codec of constant [size] takes no window:
    [check' buf length ~off] walks the record over its [size] bytes, which the
    bounds fold into one test. *)
-let pp_check ?size s =
+let pp_check ?(name = "check") ?size s =
   let unboxed = s.m.num = Unboxed in
   let s =
     {
@@ -1087,7 +1105,7 @@ let pp_check ?size s =
     let ppf = Format.formatter_of_buffer body in
     pp_entry ?cuts
       ~length:(if unboxed then "(U.of_int length)" else "length")
-      ~int_length:"length" ~unboxed_length:true ~loads ~check:true ~name:"check"
+      ~int_length:"length" ~unboxed_length:true ~loads ~check:true ~name
       ~scope:(scope s [ ("off", None) ])
       { s with ppf } ~reject:"(-1)"
       ~accept:(fun w -> pf w "off@\n");
@@ -1095,10 +1113,12 @@ let pp_check ?size s =
     let body = Buffer.contents body in
     let reads = mentions "buf" body in
     Fmt.pf s.ppf
-      "let[@inline always] check' (%s : bytes%s) (length : int) %s : int =@\n"
+      "let[@inline always] %s' (%s : bytes%s) (length : int) %s%s : int =@\n"
+      name
       (if reads then "buf" else "_buf")
       (if unboxed then " @ local" else "")
-      (if Option.is_some size then "~off" else "~off ~len");
+      (if Option.is_some size then "~off" else "~off ~len")
+      (formal_inputs s.plan.inputs body);
     Option.iter (Fmt.pf s.ppf "let len = %d in@\n") size;
     Fmt.pf s.ppf "%s@\n" body
   in
@@ -1106,12 +1126,10 @@ let pp_check ?size s =
      test of its sign: whether it reads is found by writing it once aside. *)
   let probe = Buffer.create 4096 in
   let ppf = Format.formatter_of_buffer probe in
-  with_cuts
-    { s with ppf; taken = Hashtbl.copy s.taken }
-    "check" (pp ~loads:true);
+  with_cuts { s with ppf; taken = Hashtbl.copy s.taken } name (pp ~loads:true);
   Format.pp_print_flush ppf ();
   let loads = mentions "buf" (Buffer.contents probe) in
-  with_cuts s "check" (pp ~loads)
+  with_cuts s name (pp ~loads)
 
 let selected (plan : plan) = function
   | None -> plan.outputs
@@ -1171,7 +1189,15 @@ let pp_body ~folds ~check ?size s =
       pp_frames s ~visitor:"";
       match size with Some size when size > 0 -> pp_back s ~size | _ -> ())
     folds;
-  if check then pp_check ?size s
+  if check then begin
+    pp_check ?size s;
+    (* [encode] checks what it wrote with the record's checks and none of its
+       actions, as [Codec.encode] does. *)
+    let plain = without_acts s.plan.nodes in
+    if plain != s.plan.nodes then
+      pp_check ~name:"check_written" ?size
+        { s with plan = { s.plan with nodes = plain } }
+  end
 
 let walks ?decide ~target ?(folds = []) ?(check = true) ?size ~taken plan =
   let num = if target = `OxCaml then Unboxed else Tagged in

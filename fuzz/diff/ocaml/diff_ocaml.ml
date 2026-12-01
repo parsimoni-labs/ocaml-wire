@@ -297,6 +297,8 @@ let registry_shapes =
     "casetype_lookup_tag";
     "casetype_u64_tag";
     "casetype_keyword_tag";
+    "action";
+    "action_on_act";
   ]
 
 let registry =
@@ -1116,9 +1118,10 @@ let scan_corpus ?oracle (Diff_codecs.Scan c as case) backends =
    64-bit host), floats, [uint]s, bitfields, byte arrays and slices of any
    size, fields that take the rest of their bytes or end at a zero byte,
    nested codecs, optional fields and sized regions, arrays and repeats of
-   elements of a constant size that hold no array nor repeat, with no
-   parameter and no action, whose expressions read the integer fields before
-   them in their own record, an element's its own fields only. *)
+   elements of a constant size that hold no array nor repeat, with no input
+   parameter, a fold taking none, and actions on integer fields only, whose
+   expressions read the integer fields before them in their own record, an
+   element's its own fields only. *)
 let rec elements_free : type a. a T.typ -> bool = function
   | T.Array _ | T.Repeat _ -> false
   (* An element is a run of fields at constant offsets: the bytes of a
@@ -1205,7 +1208,7 @@ and struct_ok (s : T.struct_) =
         let self = Option.to_list f.field_name in
         let leaf = is_int f.field_typ || Option.is_some (num_int f.field_typ) in
         let own = if leaf then self @ scope else scope in
-        Option.is_none f.action
+        (Option.is_none f.action || leaf)
         && Option.fold ~none:true
              ~some:(fun c ->
                expr_ok c
@@ -1215,7 +1218,7 @@ and struct_ok (s : T.struct_) =
         && field_typ_ok own f.field_typ
         && fields own rest
   in
-  s.params = [] && fields [] s.fields
+  List.for_all (fun (p : T.param) -> p.mutable_) s.params && fields [] s.fields
 
 let scannable c = struct_ok (Gen.to_struct c)
 

@@ -110,7 +110,7 @@ type sub = {
 (** A step of the plan: a run of fields at constant offsets and its size, a span
     to skip, a gate over the nodes of an optional field, a sized region, a where
     clause, a field that takes the rest of its window, with the variable of its
-    size, or the elements of an array or a repeat. *)
+    size, the elements of an array or a repeat, or the action of a field. *)
 type node =
   | Prefix of field list * int
   | Span of int T.expr
@@ -119,6 +119,7 @@ type node =
   | Test of bool T.expr
   | Tail of tail * string
   | Elems of elems
+  | Act of act
 
 and elems = {
   size : int T.expr;
@@ -130,6 +131,23 @@ and elems = {
     the nodes of one element, fields at offsets from its start and where clauses
     only, and, in a plan that keeps records apart, the record each element is.
 *)
+
+and act = { field : field; back : int; sets : string list; body : stmt list }
+(** The action of the field [field], the last of the prefix before it, run once
+    the field is checked: the bytes from the field's start to the end of that
+    prefix, the output parameters it binds, and its statements. An output
+    parameter and a local of the action are variables a statement binds again:
+    the code shadows them. A local is read in the action only. *)
+
+(** A statement of an action, over the plan's variables: [Bind] binds a variable
+    again, [Return] ends the action, which fails where its condition does not
+    hold, [Abort] fails it, and [Cond] runs one of two lists of statements, then
+    those after it. *)
+and stmt =
+  | Bind of string * int T.expr
+  | Return of bool T.expr
+  | Abort
+  | Cond of bool T.expr * stmt list * stmt list
 
 val chooses : node list -> output -> bool
 (** [chooses nodes p] is [true] when [p] is the condition that chooses the value
@@ -165,10 +183,15 @@ type plan = {
   ranges : (int * int) Smap.t;
   wide : bool;
   switches : switch list;
+  inputs : field list;
+  results : field list;
 }
 (** The plan of a codec: its record name, its nodes, the scalars it hands out,
     the range of each integer variable, whether a value needs an [int] of 63
-    bits, and its casetypes and unions. *)
+    bits, its casetypes and unions, and its input and output parameters, in
+    declaration order, each a field whose variable holds its value, whose name
+    is the parameter's and whose store is its type's. An output starts at 0, as
+    [Codec.env] sets it. *)
 
 val switch_of : plan -> output -> switch option
 (** [switch_of plan p] is the casetype or union one of whose gates has the
@@ -203,12 +226,18 @@ type st = {
   mutable spans : (string list * node) list;
   mutable this : int;
   mutable switches : switch list;
+  mutable params : (string * string) list;
+  mutable inputs : field list;
+  mutable results : field list;
+  mutable rooted : bool;
 }
 (** The state of a plan under construction: the maps, a counter for fresh
     variables, the outputs so far, the ranges of the variables bound, in a plan
-    that keeps records apart, the records found so far, and the constant of
-    [sizeof (this)] in the struct being read, and the casetypes and unions found
-    so far. *)
+    that keeps records apart, the records found so far, the constant of
+    [sizeof (this)] in the struct being read, the casetypes and unions found so
+    far, the variable of each parameter by its name, the parameters as
+    {!plan.inputs} and {!plan.results} hold them, and whether the record the
+    plan starts from is read already. *)
 
 val fresh : st -> string -> string -> string
 (** [fresh st prefix name] is a variable for [name] no other call returns. *)
@@ -292,8 +321,40 @@ val elems_whole : elems -> bool
     elements whatever the input: a constant that is, or elements of one byte. *)
 
 val references : node list -> string list
-(** [references nodes] is the variables the checks, sizes and conditions of
-    [nodes] read. *)
+(** [references nodes] is the variables the checks, sizes, conditions and
+    actions of [nodes] read. *)
+
+val without_acts : node list -> node list
+(** [without_acts nodes] is [nodes] without their actions: [nodes] itself,
+    physically, where they have none. *)
+
+val stmt_refs : stmt list -> string list
+(** [stmt_refs stmts] is the variables the statements [stmts] read. *)
+
+(** {1 Actions}
+
+    An action is written as expressions, which need no local function and bind
+    no variable: one that holds where it succeeds, and one for the value each
+    output it sets has where it ends. *)
+
+type syntax = {
+  test : bool T.expr -> string;
+  value : int T.expr -> string;
+  ite : string -> string -> string -> string;
+}
+(** How a target writes a condition, a value and [ite c a b], [a] where [c]
+    holds and [b] otherwise. *)
+
+val act_ok : syntax -> stmt list -> string
+(** [act_ok sx stmts] is the condition that holds where [stmts] succeed:
+    ["true"] or ["false"] when the statements decide it alone. The statements
+    after a {!constructor-Cond} are copied into both branches, and a variable
+    they bind is read as the expression it was last bound to on the path. *)
+
+val act_value : syntax -> string -> stmt list -> string * Sset.t
+(** [act_value sx v stmts] is the value of [v] where [stmts] end, from the value
+    it has where they start, and the variables it reads, [v] included when that
+    value can be the one it started with. *)
 
 type facts = { truths : (string * bool) list; integers : (string * int) list }
 (** What is known where a condition is tested: predicates with their truth, and

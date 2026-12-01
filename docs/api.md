@@ -141,9 +141,22 @@ interpreted ones and these differ:
 | `View.fold c Codec.[ apid ] buf ~init ~f`, `f acc apid` | `M.fold buf ~init ~f`, `f acc ~apid` | `fold(buf, records, init, invalid, f)`, positional | the list is a value and cannot carry labels; the generated fold labels them at no cost |
 | `Codec.decode c buf ~off`, `Codec.encode c r buf ~off` | `M.decode buf ~off`, `M.encode r buf ~off` | `decode(buf, off)`, `encode(r, buf, off)` | the same |
 | `Codec.min_size c` | `M.min_size` | `MIN_SIZE` | the same |
+| `View.check ~env c buf ~off`, `env` from `Param.bind limit x` | `M.check buf ~off ~limit:x` | `check(buf, off, limit)` | an input is an argument of each function that checks, decodes or encodes, so no environment is allocated |
+| `Param.get env out` once `Codec.decode ~env` set it | `M.out v` | `v.out()` | the view holds its inputs and runs the actions again: it holds no output |
 
 A codec of variable size checks a record in a window in both forms:
 `View.check ~len`, `M.check ~len buf ~off` and `check(buf, off, len)`.
+
+A codec's input parameters are labelled arguments of the generated
+`check`, `validate`, `decode`, `encode` and `size`, after `~off`, each in
+the carrier of its type; in Rust they follow `off` (and `len`), in the order
+the codec declares them. The view holds them, as the interpreted view holds
+its environment, so a field that a parameter places is read like any other.
+An output parameter is an accessor of the view, which runs the record's
+actions again from the fields they read and the inputs the view holds; no
+field an action reads has a setter. `encode` runs no action, as
+`Codec.encode` does not. A record held by another may not have parameters,
+and a codec with input parameters has no fold yet.
 
 The generator writes `set_<field>` only for a field at a constant place that
 no constraint, enum, size, presence or where clause reads, which a store

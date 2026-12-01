@@ -43,6 +43,7 @@ let accessor (r : P.record) (m : P.member) =
       let l = Filename.chop_suffix presence.name "_present" in
       ident (name_of r l ^ "_present")
   | Choice { switch; _ } -> ident (name_of r (List.hd (Option.get switch.path)))
+  | Result { field; _ } -> ident field.name
 
 (* The Rust variant of each case of a casetype or a union, as {!Wire_rust}
    names it: the constructor in CamelCase. *)
@@ -171,7 +172,7 @@ let view_glue (all : P.records) full =
         | P.Elements { label; node = P.Elems e; _ }
           when Option.is_some (element_int all e "x") ->
             tail_names (global prefix label)
-        | P.Bytes _ | P.Elements _ -> []
+        | P.Bytes _ | P.Elements _ | P.Result _ -> []
         | P.Sub { sub; presence; _ } ->
             Option.fold ~none:[]
               ~some:(fun (o : P.output) -> [ global prefix o.name ])
@@ -225,7 +226,7 @@ let view_glue (all : P.records) full =
                    0x3fff_ffff);"
                   (idx (g ^ "_sum"))
                   int)
-        | P.Bytes _ | P.Elements _ -> ()
+        | P.Bytes _ | P.Elements _ | P.Result _ -> ()
         | P.Sub { sub; presence; _ } as m ->
             let sr = record_of sub.codec_id in
             let prefix' =

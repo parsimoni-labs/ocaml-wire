@@ -120,6 +120,10 @@ val bind_rd : Buffer.t -> P.field -> at:string -> unit
 (** [bind_rd b f ~at] binds the value of [f] at [at] of [buf], zeros past its
     end, which the bounds tested before keep out. *)
 
+val act_values : Buffer.t -> P.Scope.t -> P.act -> unit
+(** [act_values b scope a] binds each output the action [a] sets to its value
+    where it ends. *)
+
 val path_push : string -> string -> string
 (** [path_push path name] is the path [path] to the field [name], [path] for an
     anonymous one. *)
