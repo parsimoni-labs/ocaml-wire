@@ -382,6 +382,11 @@ val simplify : facts -> bool T.expr -> bool T.expr
 (** [simplify facts e] is [e] with every part [facts] decides replaced by its
     truth. *)
 
+val specialise : facts -> bool T.expr -> bool T.expr
+(** [specialise facts e] is {!simplify} of [e] with each integer [facts] fixes
+    written in its variable's place, and the comparisons of two constants and
+    the conditionals on a constant that leaves decided. *)
+
 val fits :
   (int * int) Smap.t -> (int -> int -> int) -> int T.expr -> int T.expr -> bool
 (** [fits ranges op a b] is [true] when [op a b] cannot overflow the native int

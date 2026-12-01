@@ -1747,6 +1747,43 @@ let rec simplify facts (e : bool T.expr) : bool T.expr =
           | None -> e)
       | _ -> e)
 
+(* [e] with the integers [facts] fixed written in, the comparisons of two
+   constants and the conditionals on a constant decided, then simplified. No
+   arithmetic is folded, so the code computes what is left as before. *)
+let specialise facts (e : bool T.expr) =
+  let env =
+    List.map (fun (n, v) -> (n, (T.Int v : int T.expr))) facts.integers
+  in
+  let compare : type a.
+      (int -> int -> bool) ->
+      (a T.expr -> a T.expr -> bool T.expr) ->
+      a T.expr ->
+      a T.expr ->
+      bool T.expr =
+   fun op mk a b ->
+    match (as_int a, as_int b) with
+    | Some (T.Int x), Some (T.Int y) -> T.Bool (op x y)
+    | _ -> mk a b
+  in
+  let rec fold : type a. a T.expr -> a T.expr = function
+    | T.If_then_else (c, a, b) -> (
+        match fold c with
+        | T.Bool true -> fold a
+        | T.Bool false -> fold b
+        | c -> T.If_then_else (c, fold a, fold b))
+    | T.Eq (a, b) -> compare ( = ) (fun a b -> T.Eq (a, b)) (fold a) (fold b)
+    | T.Ne (a, b) -> compare ( <> ) (fun a b -> T.Ne (a, b)) (fold a) (fold b)
+    | T.Lt (a, b) -> compare ( < ) (fun a b -> T.Lt (a, b)) (fold a) (fold b)
+    | T.Le (a, b) -> compare ( <= ) (fun a b -> T.Le (a, b)) (fold a) (fold b)
+    | T.Gt (a, b) -> compare ( > ) (fun a b -> T.Gt (a, b)) (fold a) (fold b)
+    | T.Ge (a, b) -> compare ( >= ) (fun a b -> T.Ge (a, b)) (fold a) (fold b)
+    | T.And (a, b) -> T.And (fold a, fold b)
+    | T.Or (a, b) -> T.Or (fold a, fold b)
+    | T.Not a -> T.Not (fold a)
+    | e -> e
+  in
+  simplify facts (fold (T.subst_expr env e))
+
 (* The ranges and facts passed checks establish, for the code after them. *)
 let refined ranges facts conditions =
   let restrict ranges n lower upper =

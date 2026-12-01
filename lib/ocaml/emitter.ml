@@ -379,11 +379,29 @@ let pos_expr num p =
   | None -> lit num p.at
   | Some v -> if p.at = 0 then v else binop num "+" v (lit num p.at)
 
-(* A check that runs [fail] when [cond] is false. The code after it is one
-   condition deeper. *)
-let check w failure (cond : bool T.expr) =
-  pf w "if not %s then %s else@\n" (expr w cond) (w.m.fail failure);
-  { w with depth = w.depth + 1 }
+(* [cond], a check of the field [owner] when it is one, under what the walk
+   knows ({!Planner.specialise}), where every variable that leaves it, the
+   field's own included, is one the walk fixed by a test it made, so is read
+   there; else [cond] as it is. *)
+let fixed ?owner w (cond : bool T.expr) =
+  if is_fstar w.m.num then cond
+  else
+    let c = specialise w.facts cond in
+    let refs e = Sset.of_list (T.collect_refs e) in
+    let read = refs cond in
+    let read = match owner with Some v -> Sset.add v read | None -> read in
+    let gone = Sset.diff read (refs c) in
+    if Sset.for_all (fun v -> List.mem_assoc v w.facts.integers) gone then c
+    else cond
+
+(* A check that runs [fail] when [cond], as {!fixed} leaves it, is false,
+   and none where it is true. The code after it is one condition deeper. *)
+let check ?owner w failure (cond : bool T.expr) =
+  match fixed ?owner w cond with
+  | T.Bool true -> w
+  | cond ->
+      pf w "if not %s then %s else@\n" (expr w cond) (w.m.fail failure);
+      { w with depth = w.depth + 1 }
 
 (* {3 Scope}
 
@@ -694,7 +712,9 @@ let load_words w ~o ~k ~size ~constant ~lo ~hi ~later ~fields live =
 (* The checks of the field [f], and what they establish after them. *)
 let checks w f =
   let w =
-    List.fold_left (fun w c -> check w (Check (f, c)) c.cond) w f.checks
+    List.fold_left
+      (fun w c -> check ~owner:f.id w (Check (f, c)) c.cond)
+      w f.checks
   in
   refine w (List.map (fun c -> c.cond) f.checks)
 
@@ -1110,6 +1130,47 @@ let rec ahead = function
   | Test _ :: rest -> ahead rest
   | _ -> 0
 
+(* The variables the run of gates at the head of [nodes] tests against
+   constants. *)
+let gate_tags nodes =
+  let rec tags acc : bool T.expr -> _ = function
+    | T.Eq (T.Ref (T.I, v), T.Int _) | T.Eq (T.Int _, T.Ref (T.I, v)) ->
+        Sset.add v acc
+    | T.And (a, b) | T.Or (a, b) -> tags (tags acc a) b
+    | T.Not a -> tags acc a
+    | _ -> acc
+  in
+  let rec go acc = function
+    | Gate (c, _, _, _) :: rest -> go (tags acc c) rest
+    | _ -> acc
+  in
+  go Sset.empty nodes
+
+(* Whether a field of [fields] that the gates at the head of [after] test
+   against constants has checks. *)
+let sinks fields after =
+  let tags = gate_tags after in
+  List.exists (fun f -> Sset.mem f.id tags && f.checks <> []) fields
+
+(* The checks of the fields of [fields] that the gates at the head of
+   [after] test against constants, moved after those gates, for a walk
+   whose failures all read the same, so that the order of its checks is not
+   seen. The dispatch on the tag is then the first test after the loads,
+   and each case makes the checks with the tag its gate fixed, where they
+   mostly fold to constants ({!Planner.specialise}). *)
+let sink fields after =
+  let tags = gate_tags after in
+  let tag f = Sset.mem f.id tags in
+  let moved =
+    List.concat_map (fun f -> if tag f then f.checks else []) fields
+  in
+  let keep f = if tag f then { f with checks = [] } else f in
+  let rec insert = function
+    | (Gate _ as g) :: rest -> g :: insert rest
+    | rest -> List.map (fun c -> Test c.cond) moved @ rest
+  in
+  (List.map keep fields, insert after)
+
 (* {3 Actions}
 
    An action fails the walk where its statements fail, then binds each output
@@ -1486,6 +1547,11 @@ let rec walk w nodes p k =
 and step w nodes p k =
   match nodes with
   | [] -> k w p
+  | Prefix (fields, size) :: (Gate _ :: _ as rest)
+    when w.m.ranged && (not (is_fstar w.m.num)) && sinks fields rest ->
+      let fields, rest = sink fields rest in
+      prefix w fields size p ~need:(ahead nodes) ~after:rest (fun w p ->
+          walk w rest p k)
   | Prefix (fields, size) :: rest ->
       prefix w fields size p ~need:(ahead nodes) ~after:rest (fun w p ->
           walk w rest p k)

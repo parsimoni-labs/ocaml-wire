@@ -147,9 +147,12 @@ val lit : num -> int -> string
 val binop : num -> string -> string -> string -> string
 (** [binop num op a b] is the text of [a op b] in the integers of [num]. *)
 
-val check : w -> failure -> bool T.expr -> w
-(** [check w failure cond] writes a check that fails with [failure] when [cond]
-    is false, and is [w] one condition deeper. *)
+val check : ?owner:string -> w -> failure -> bool T.expr -> w
+(** [check ~owner w failure cond] writes a check that fails with [failure] when
+    [cond] is false, and is [w] one condition deeper. [cond] is first decided as
+    far as the walk's facts go, where that drops no variable the walk did not
+    fix, [owner], the variable of the field checked, included: a check they
+    decide true is not written. *)
 
 val bound : w -> pos -> int -> w
 (** [bound w p need] is [w] after checking that the window has [need] bytes from

@@ -224,6 +224,17 @@ it.
 `Wire_ocaml.v` declares the module, `Wire_ocaml.main` writes it, one dune
 rule per module.
 
+Every failure of `check` answers `-1`, so the order of its tests is not
+seen, and its walk moves the checks of a field that a union dispatches on,
+its enum and a where clause on it, after the dispatch, into each case. There
+the tag is the constant the case fixes, and each check folds to what it
+tests for that tag: ITCH's length check, the length against a chain of ten
+`if`s on the message type, is `length = 36` in the case of an Add Order, the
+enum check is gone, and the branch on the message type is the first test
+after the loads. Only the default case, which no constant fixes, keeps both
+checks as the codec states them. The walks that name the failing field keep
+the codec's order.
+
 A fold takes its consumer as an argument, `~f`, and hands it the fields of
 its `Wire_ocaml.fold`, the list `View.fold` takes, each labelled by its
 path and in its accessor's type, an option where the field may be absent. A
