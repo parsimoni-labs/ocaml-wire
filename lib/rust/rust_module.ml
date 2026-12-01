@@ -1621,20 +1621,24 @@ let fold_back ~size ~bind ~call =
       "            panic!(\"fold: records of no bytes back to back\");\n"
   | Some n ->
       Fmt.str
-        "            let mut off = 0usize;\n\
-        \            while off < buf.len() {\n\
-        \                match buf.get(off..off + %d).and_then(fold_frame) {\n\
+        "            let mut records = buf.chunks_exact(%d);\n\
+        \            for (i, frame) in (&mut records).enumerate() {\n\
+        \                match fold_frame(frame) {\n\
         \                    Some(t) => {\n\
         \                        %s\n\
         \                        acc = %s;\n\
         \                    }\n\
-        \                    None => return Err((window_error(buf, off, \
-         buf.len() - off), acc)),\n\
+        \                    None => return Err((window_error(buf, i * %d, \
+         buf.len() - i * %d), acc)),\n\
         \                }\n\
-        \                off += %d;\n\
+        \            }\n\
+        \            let rest = records.remainder().len();\n\
+        \            if rest > 0 {\n\
+        \                let off = buf.len() - rest;\n\
+        \                return Err((window_error(buf, off, rest), acc));\n\
         \            }\n\
         \            Ok(acc)\n"
-        n bind call n
+        n bind call n n
   | None ->
       Fmt.str
         "            let mut off = 0usize;\n\
