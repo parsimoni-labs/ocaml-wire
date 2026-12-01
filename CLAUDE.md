@@ -17,7 +17,7 @@ make bench-gateway      # TM frame reassembly
 make bench-clcw         # CLCW polling loop
 make bench-rust         # Ethernet/IPv4/TCP/UDP: OCaml, OxCaml, Rust (needs cargo)
 make bench-flow         # a MAWI trace through a flow classifier (downloads it once)
-make bench-apps-rust    # routing, gateway, CLCW workloads: OCaml, OxCaml, Rust (needs cargo)
+make bench-apps-rust    # routing, gateway, CLCW, ITCH workloads: OCaml, OxCaml, Rust (needs cargo)
 make fuzz-rust          # sampled codecs vs the Rust Wire_rust generates (needs rustc)
 make prof               # CPU profile with Instruments (open prof.trace)
 make memtrace           # allocation hotspots via memtrace
@@ -52,11 +52,13 @@ The rules that keep tests portable to js_of_ocaml and wasm_of_ocaml
 - `examples/`: protocol definitions as Wire DSL examples
   - `examples/space/`: space protocols (CLCW, SpacePacket, TMFrame, etc.)
   - `examples/net/`: TCP/IP headers (Ethernet, IPv4, TCP, UDP) with zero-copy `byte_slice` demo
+  - `examples/finance/`: Nasdaq TotalView-ITCH 5.0 messages and the OUCH 4.2 Enter Order
 - `bench/`: benchmarks using schemas from `examples/`
   - `bench/demo/`: field-level codec benchmark (EverParse C validation vs FFI vs OCaml `View.check`, then `View.get` or `View.set` of the field)
   - `bench/clcw/`: CLCW polling loop: `View.check` of each word, its fields read with `View.get`
   - `bench/routing/`: APID demux throughput
   - `bench/gateway/`: TM frame reassembly
+  - `bench/itch/`: ITCH 5.0 market-data handler: the feed, the order book, the OUCH orders
   - `bench/apps/`: the routing, gateway and CLCW workloads in Wire.Codec, generated OCaml/OxCaml, generated Rust and crates
   - `bench/gen_stubs.ml`: generates C/OCaml stubs for EverParse comparison
   - `bench/bench_lib.ml`: shared benchmark framework (timing, tables, comparison)
@@ -234,21 +236,29 @@ the other too, and never weaken a crate's row. The Rust side is a cargo
 project outside the dune build, so `dune build` never needs the network.
 
 **Cross-language application benchmarks** (`bench/apps/`, `make
-bench-apps-rust`) run the three application workloads the same way: the
+bench-apps-rust`) run the application workloads the same way: routing,
+gateway, CLCW and ITCH, a market-data handler that reads a Nasdaq
+TotalView-ITCH 5.0 feed into an order book and sends an OUCH 4.2 order on
+each execution of a watched stock (`bench/itch`), timed per message for its
+latency as well as per pass. They run the
 OCaml workload of each (`<app>_workload.ml` in its directory, the one its
 EverParse comparison times) on OCaml and on OxCaml, and the same application
 logic over the modules `Wire_ocaml` (OCaml target on OCaml, OxCaml target on
 OxCaml) and `Wire_rust` generate from the same codecs, on the inputs the
 OCaml generators write; dune rules regenerate the OCaml modules. Each
-workload has a reading side and a writing side (`bench.exe write`,
+workload but ITCH, which writes its orders as it reads, has a reading side
+and a writing side (`bench.exe write`,
 `wire-bench-apps write`), whose result is the hash of the buffer it writes.
 Each row is the loop a user of its library writes
-(`bench/apps/loops.ml` for OCaml and OxCaml, `cargo/src/main.rs` for Rust),
+(`bench/apps/loops.ml` for OCaml and OxCaml, `cargo/src/main.rs` and
+`cargo/src/market.rs` for Rust),
 and every row must give the same result. A
 released crate gets a row only where one reads and writes the format
 (`spacepackets`, `ccsds_primary_header` and `gaia-ccsds-c2a` for the space
 packet header, `chronus-gateway` for the TM frame header, `gaia-ccsds-c2a`
-for the CLCW); a hand-written Rust parser never stands in for one. Timing, the report and
+for the CLCW, `itchy` for the ITCH feed, its orders written by the generated
+OUCH module as no released crate writes OUCH 4.2); a hand-written Rust parser
+never stands in for one. Timing, the report and
 the cargo layout are those of `bench/rust` (`Bench_lib.measure` and
 `bench/rust/cargo/src/timing.rs`, shared by both).
 

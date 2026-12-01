@@ -66,11 +66,13 @@ that the cross-language rows below run the same code.
 
 ## Cross-language applications (`bench/apps/`)
 
-The same three workloads on OCaml, on OCaml with flambda, on OxCaml, in
-Rust, and over released crates that read and write the same headers, each
-pass over the whole input its generator writes. Each workload has a reading side, what a ground
+The same three workloads, and a fourth, ITCH, on OCaml, on OCaml with
+flambda, on OxCaml, in Rust, and over released crates that read and write
+the same headers, each pass over the whole input its generator writes. Each
+space workload has a reading side, what a ground
 station does with the stream, and a writing side, what the spacecraft or a
-relay does to produce it:
+relay does to produce it; ITCH writes its orders as it reads
+([below](#itch-a-market-data-handler-per-message-benchitch)):
 
 | Workload | Input | Work per item | Result |
 |---|---|---|---|
@@ -80,6 +82,7 @@ relay does to produce it:
 | `gateway_write` | none, 1M frames out | build each frame from a packet stream: write its primary header (VCID, master and virtual channel counts, first header pointer), then the header of each 70-byte packet starting in it, laid out as the `gateway` input without its idle frames | FNV-1a hash of the output |
 | `clcw` | 1M CLCW words, with wait, retransmit and lockout set on words of their own and a report value skipped now and then | load the word, take lockout, wait, retransmit and report value, count an anomaly | the anomaly count |
 | `clcw_write` | none, 1M words out | write the CLCW a FARM reports with each frame: report value, lockout, wait and retransmit from its state | FNV-1a hash of the output |
+| `itch` | 10M Nasdaq TotalView-ITCH 5.0 messages of one trading day, 3000 stocks | check the message, update the order book, write an OUCH 4.2 Enter Order on an execution of a watched stock; timed per pass and per message | the day's counts, the hashes of the book and of the orders |
 
 | Row | Implementation | API |
 |---|---|---|
@@ -90,6 +93,7 @@ relay does to produce it:
 | `ccsds_primary_header` 0.15 (routing) | hand-written | `PrimaryHeader::from_slice`, then `control.apid()` and `length.length_field()`. Writing: the setters of its three words, then their bytes |
 | `gaia-ccsds-c2a` 1.2 (routing, CLCW) | `modular-bitfield` structs over zerocopy | `PrimaryHeader` through `LayoutVerified::new_unaligned_from_prefix`, as its `SpacePacket` reads it; `CLCW::from_bytes`. Writing: the `with_<field>` builders, then `into_bytes` |
 | `chronus-gateway` 1.0.0-rc.1 (gateway frames) | hand-written | `TmFrameHeader::parse`, with `spacepackets` for the packets. Writing: `TmFrameHeader::to_bytes`, the header parsed once and its fields set per frame, as the type is `#[non_exhaustive]` |
+| `itchy` 0.3.4 (ITCH) | nom-based | `MessageStream::from_reader`, then a match on `Message::body`; the orders through the generated OUCH module |
 
 The `Wire.Codec` rows run `Routing_workload.run_packets`,
 `Gateway_workload.checksum` and `Clcw_workload.run_all`, the code the
@@ -306,8 +310,9 @@ low 63 bits after each product, so every row agrees. A 64-bit hash would be
 an `int64` in OCaml, boxed wherever it crosses a call the compiler leaves
 out of line, which measures the language's `int64` rather than the codec.
 
-`BENCH_APPS_PACKETS`, `BENCH_APPS_FRAMES` and `BENCH_APPS_WORDS` size the
-inputs, `BENCH_APPS_RUNS` the number of timed passes, and `FLAMBDA_SWITCH`
+`BENCH_APPS_PACKETS`, `BENCH_APPS_FRAMES`, `BENCH_APPS_WORDS` and
+`BENCH_APPS_MESSAGES` size the inputs (`BENCH_APPS_COUNT` and
+`BENCH_APPS_COUNT_MESSAGES` those `make bench-apps-count` counts on), `BENCH_APPS_RUNS` the number of timed passes, and `FLAMBDA_SWITCH`
 and `OXCAML_SWITCH` name the switches of OCaml with flambda and of OxCaml,
 as for `make bench-rust`. Each harness runs a
 workload's writing side with `write`, and runs only the row a last argument
@@ -316,6 +321,104 @@ with `--list`: `bench.exe (run | write) FILE ITEMS RUNS [ROW | --list]` or
 `wire-bench-apps [run | write] FILE ITEMS RUNS [ROW | --list]`.
 `make bench-apps-count` runs `bench/count.sh` on each row the harnesses
 list, with the row's exact name.
+
+### ITCH: a market-data handler, per message (`bench/itch`)
+
+The latency-sensitive workload: a market-data handler turning a Nasdaq
+TotalView-ITCH 5.0 feed around, message by message, as a trading desk does,
+where a packet answered in under 100 ns is what it takes to compete. For
+each message, every row checks it, dispatches on its type and updates an
+order book: the side, price, shares and stock locate of each resting order
+by order reference, the stock each locate names from its Stock Directory,
+and on each execution (Order Executed, or with Price) of a watched stock,
+one locate in eight, an OUCH 4.2 Enter Order on the other side, written into
+a ring of 4096 orders. The result is the day's counts and the FNV-1a hashes
+of the book, slot by slot, and of the ring, which every row gives.
+
+The codecs are `Itch.codec` and `Ouch.enter_order` (`examples/finance`):
+ten ITCH 5.0 messages (S, R, A, F, E, C, X, D, U, P), each framed in the
+2-byte length of Nasdaq's binary files, a union on the type byte, which
+projects to one 3D casetype, and a constraint holding the length to the size
+of the message its type names. The input is `Itch_workload.generate`, one
+trading day of 3000 stocks: their Stock Directories, then adds (42%),
+deletes (32%), replaces (8%), executions (13%, above a real day's 2 to 3% so
+that orders go out often), cancels (3%) and trades (2%), at most 30,000
+orders resting. No Nasdaq sample stands in for it: the files of
+emi.nasdaq.com are a day of the whole market, 4.8 GB compressed for
+`01302019.NASDAQ_ITCH50.gz`, and hold the types `Itch.codec` does not
+decode (H, L, I and others).
+
+The book is the same open-addressing table in every row: linear probing
+from a multiplicative hash of the order reference, deletion by backward
+shift, columns of the widths the Rust rows hold. The OCaml rows share
+`Itch_workload`, the Rust rows `cargo/src/market.rs`, and a row differs only
+in how it reads a message and writes an order:
+
+| Row | API |
+|---|---|
+| `Wire.Codec` | `View.check` of `Itch.codec`, `View.get` of `Itch.f_message`, whose case it matches, and `Codec.encode` of an `Ouch.enter_order` record |
+| `wire.ocaml` | the generated `check`, `body` (a variant of the views of the cases) and the accessors of the case's view, and `write` of the generated OUCH module |
+| `wire.rust` | `check(buf, off, len)`, `body()` and the accessors, and `encode` of an `ouch::Record` |
+| `itchy 0.3.4 + wire.rust OUCH` | `itchy::MessageStream::from_reader` over the bytes, as its documentation reads a file, matching `Message::body`, and the generated OUCH `encode` |
+
+`itchy` 0.3.4 is the most used crate that parses ITCH 5.0 (138k downloads,
+43k recent, where `itch5` and `lunary` have under 200); `cargo/Cargo.lock`
+pins it. No released crate writes OUCH 4.2 (`ouch_model` and `slouch` are
+OUCH 5.0), so its row writes the orders with the generated module. `itchy`
+skips the length field: it reads a message by its type byte alone, and
+panics on a type it does not know, where `Itch.codec` refuses a frame whose
+length disagrees with its type.
+
+Each row runs the timed passes of the other workloads, which give its
+throughput, then one pass more that reads the monotonic clock around each
+message (`Bench_lib.measure_latency`, `measure_latency` in
+`bench/rust/cargo/src/timing.rs`), the clock Rust's `Instant` reads
+(`CLOCK_UPTIME_RAW` on macOS, `CLOCK_MONOTONIC` elsewhere), from OCaml
+through a stub that allocates nothing. Its `LATENCY` line has the median,
+p99, p99.9, max and mean nanoseconds per message, and the clock's floor, the
+median of two reads with nothing between them. On Apple silicon the clock
+ticks every 41.67 ns, so a median or a p99 is a multiple of a tick and only
+the mean resolves below one; `bench/count.sh` runs a row with 1 and 21 timed
+passes, so the stamped pass cancels and its instructions are the handler's.
+
+Measured at commit `180738bf` (the parent of the commit that adds these
+numbers, which changes only documentation) on the ARM64 macOS host of the
+tables above, under a load average of 60 to 115, so the wall times are
+noisy and the instructions are the number to compare. Latency on 10M
+messages, 21 timed passes, each row in a process of its own
+(`make bench-apps-rust`); instructions and cycles per message by
+`bench/count.sh` on 1M messages (`make bench-apps-count`):
+
+| Row | median ns | p99 ns | p99.9 ns | best CPU ns/message (throughput) | instructions / cycles per message |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| wire.rust | 41 | 125 | 250 | 23.2 | 133 / 61 |
+| itchy 0.3.4 + wire.rust OUCH | 42 | 250 | 542 | 35.9 | 320 / 104 |
+| wire.ocaml, OCaml 5.4.1 | 83 | 292 | 542 | 93.5 | 408 / 278 |
+| wire.ocaml, OCaml 5.4.1 flambda | - | - | - | - | 446 / 256 |
+| wire.ocaml, OxCaml target | 125 | 375 | 750 | 99.7 | 382 / 244 |
+| Wire.Codec, OCaml 5.4.1 | 500 | 1042 | 8667 | 447 | 4698 / 1380 |
+| Wire.Codec, OCaml 5.4.1 flambda | - | - | - | - | 5329 / 1459 |
+| Wire.Codec, OxCaml | 459 | 958 | 8042 | 452 | 4419 / 1287 |
+
+Every row gave `messages=10000000 events=6 live=29998
+book=1054d269ccb98f54 orders=151232 out=0dcfd2997b34bf1b trades=200292
+volume=73139011` on the 10M messages, and `messages=1000000 events=6
+live=27122 book=37dc572f5cb3a809 orders=15270 out=3a9780dc208a9849
+trades=20065 volume=7314430` on the 1M messages counted. The clock's floor
+read 0 on every row: two reads within one tick. A median of 41 or 42 ns is
+one tick, so the generated Rust and `itchy` both turn the median message
+around within one or two ticks, under the 100 ns of the reference, and the
+generated OCaml within two to three. The means, 83 to 1506 ns, carry the
+descheduling of a loaded host (a max of 50 to 160 ms per row) and are not
+reported here.
+
+The generated Rust spends 2.4 times fewer instructions per message than
+`itchy`, which copies each 8 KiB of the stream into its own buffer, parses
+with nom, builds a `Message` of 72 bytes and validates each alpha field as
+UTF-8. The generated OCaml spends 3 times the generated Rust's, and
+`Wire.Codec` 33 to 40 times: `View.get` of a union decodes the case into
+an OCaml record, its stock a fresh string and its order reference a boxed
+`int64`, where the generated module's accessors read the view in place.
 
 ## Cross-language headers (`bench/rust/`)
 
