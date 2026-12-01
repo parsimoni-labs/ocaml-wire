@@ -69,9 +69,10 @@ let clash ~codec (plan, _) =
 let record_values =
   List.filter (fun n -> n <> "t" && n = String.uncapitalize_ascii n) own_names
 
-(* The names a fold defines, which no accessor takes: its own and those of
-   its walks. *)
-let fold_names (s : spec) = s.name :: Scan_module.step_names s.name
+(* The names a fold defines, which no accessor takes: its own, its iter's
+   and those of its walks. *)
+let fold_names (s : spec) =
+  s.name :: Scan_module.iter_of s.name :: Scan_module.step_names s.name
 
 (* The functions every fold calls to find the error of a refused record. *)
 let fold_helpers = [ "window_error"; "window_ok"; "slot_error"; "frame_error" ]
@@ -94,7 +95,10 @@ let check_names ~codec ~record specs =
         || List.mem s.name Names.oxcaml_keywords
       then refuse "the fold name %S is not an OCaml value name" s.name;
       if List.mem s.name values then
-        refuse "the fold name %S is a value of the module" s.name)
+        refuse "the fold name %S is a value of the module" s.name;
+      let iter = Scan_module.iter_of s.name in
+      if List.mem iter values then
+        refuse "the iter %S of the fold %S is a value of the module" iter s.name)
     specs;
   let names =
     List.concat
@@ -502,6 +506,8 @@ let mli t =
           List.iter
             (fun f ->
               Interface.pp_fold ppf ~target:t.target ~name:f.spec.name
+                ~paths:f.paths ~types:f.types;
+              Interface.pp_iter ppf ~target:t.target ~name:f.spec.name
                 ~paths:f.paths ~types:f.types)
             w.folds)
         t.walk)

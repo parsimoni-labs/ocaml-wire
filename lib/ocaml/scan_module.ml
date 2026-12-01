@@ -1150,6 +1150,11 @@ type fold = { name : string; selected : output list; args : arg list }
    the F* rendering names them, and those of any other after it. *)
 let step_of name = if name = "fold" then step else name ^ "_step"
 
+(* The iter beside the fold [name]: [iter] beside [fold], as
+   [List.iter] beside [List.fold_left], and [<name>_iter] beside any other,
+   named after it as its walks are. *)
+let iter_of name = if name = "fold" then "iter" else name ^ "_iter"
+
 let step_names name =
   let s = step_of name in
   [
@@ -1301,6 +1306,25 @@ let fold_back ~fold ~step ~size =
          go 0 init"
         step
 
+(* The iter beside the fold [f]: the fold of [()], whose [f] passes the
+   fields on to the caller's, so that both run the same loops. Its [invalid]
+   is the fold's on [unit]. *)
+let pp_one_iter ppf (f : fold) =
+  (* Each field is bound to a name of its own, so that a field labelled [f]
+     does not shadow the caller's [f]. *)
+  let labels = List.mapi (fun i a -> Fmt.str "~%s:x%d" a.label i) f.args in
+  Fmt.pf ppf
+    "let[@inline] %s ?stride ?offs ?lens ?invalid buf ~f : (unit, \
+     Wire_runtime.Error.t) result =@\n\
+     match %s ?stride ?offs ?lens ?invalid buf ~init:() ~f:(fun ()%s -> f%s) \
+     with@\n\
+     | Ok () -> Ok ()@\n\
+     | Error (e, ()) -> Error e@\n\
+     @\n"
+    (iter_of f.name) f.name
+    (String.concat "" (List.map (( ^ ) " ") labels))
+    (String.concat "" (List.map (( ^ ) " ") labels))
+
 let pp_one_fold ppf ~name ~size (f : fold) =
   let step = step_of f.name and fold = name ^ "." ^ f.name in
   let back = fold_back ~fold ~step ~size in
@@ -1335,7 +1359,8 @@ let pp_one_fold ppf ~name ~size (f : fold) =
      | None, Some _, None | None, None, Some _ ->@\n\
      invalid_arg \"%s: ~offs without ~lens\"@\n\
      @\n"
-    f.name fold back fold step step step step fold fold
+    f.name fold back fold step step step step fold fold;
+  pp_one_iter ppf f
 
 let pp_fold ppf ~name ~size folds =
   if folds <> [] then begin

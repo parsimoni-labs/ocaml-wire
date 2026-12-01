@@ -299,7 +299,7 @@ module type VARIABLE = sig
 end
 
 module type FOLD = sig
-  type 'acc visitor
+  type 'r visitor
 
   val fold :
     ?stride:int ->
@@ -308,8 +308,17 @@ module type FOLD = sig
     ?invalid:('acc -> 'acc) ->
     bytes ->
     init:'acc ->
-    f:'acc visitor ->
+    f:('acc -> 'acc visitor) ->
     ('acc, Wire.Error.t * 'acc) result
+
+  val iter :
+    ?stride:int ->
+    ?offs:int array ->
+    ?lens:int array ->
+    ?invalid:(unit -> unit) ->
+    bytes ->
+    f:unit visitor ->
+    (unit, Wire.Error.t) result
 end
 
 (* {1 The plan, for other backends} *)

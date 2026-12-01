@@ -309,5 +309,18 @@ module View = struct
   let get = Codec.C.View.get
   let set = Codec.C.View.set
   let sub = Codec.C.View.sub
-  let fold = Codec.C.View.fold
+
+  let fold ?env ?stride ?offs ?lens ?invalid c fields =
+    Codec.C.View.fold ?env ?stride ?offs ?lens ?invalid c fields
+
+  (* The fold of (), [f] handed the fields alone. *)
+  let iter ?env ?stride ?offs ?lens ?invalid c fields =
+    let fold =
+      Codec.C.View.fold ~op:"View.iter" ?env ?stride ?offs ?lens ?invalid c
+        fields
+    in
+    fun buf ~f ->
+      match fold buf ~init:() ~f:(fun () -> f) with
+      | Ok () -> Ok ()
+      | Error (e, ()) -> Error e
 end

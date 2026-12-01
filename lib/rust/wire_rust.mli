@@ -94,6 +94,12 @@
       panics on the misuses the OCaml fold raises [Invalid_argument] on: a
       stride of 0, offsets and lengths of two lengths, and [invalid] with
       records back to back.
+    - With [~fold], [for_each(buf, records, invalid, f)], the OCaml [iter]:
+      [fold] with no accumulator, through the same loops. [invalid] is an
+      [Option<&mut dyn FnMut()>] and [f(x1, ..., xn)] gets the fields of [fold];
+      it answers [Ok(())], or [Err(e)] at the first record refused with no
+      [invalid]. It is named after [Iterator::for_each], which calls a closure
+      on each item; a Rust [iter] answers an iterator.
     - [Error], the codec's error ({!Wire.Error.t}): [at], the absolute offset of
       the failing field; [field], the [Path] of field names to it; and [kind], a
       [Kind] with a variant per {!Wire.Error.type-kind} but [Encoding_rule],

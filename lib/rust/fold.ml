@@ -349,6 +349,44 @@ let pp_fold_fn ppf ~paths_doc ~types ~back ~bind ~call =
           buf.get(off..end)).and_then(fold_frame)"
        ~bind ~call ~refused:(refused_at "off" "len"))
 
+(* [for_each], [fold] of [()] whose [f] passes the fields [types] on to the
+   caller's: the name of [Iterator::for_each], which calls a closure on each
+   item, where an [iter] returns an iterator. Both run the same loops. *)
+let pp_for_each ppf ~paths_doc ~types =
+  let xs = List.mapi (fun i _ -> Fmt.str "x%d" i) types in
+  Fmt.pf ppf
+    "/// Checks each record of `buf` as [`fold`] does and calls `f(x1, ..., xn)`\n\
+     /// on those that pass, the fields %s of the record: [`fold`] with no\n\
+     /// accumulator, through the same loops.\n\
+     ///\n\
+     /// A refused record stops it with `Err(e)`, `e` the error of [`fold`]; in\n\
+     /// slots or frames, with `invalid`, `invalid()` is called for a refused\n\
+     /// record and it goes on.\n\
+     ///\n\
+     /// # Panics\n\
+     ///\n\
+     /// As [`fold`] does.\n\
+     #[inline]\n\
+     pub fn for_each<F>(\n\
+    \    buf: &[u8],\n\
+    \    records: Records<'_>,\n\
+    \    invalid: Option<&mut dyn FnMut()>,\n\
+    \    mut f: F,\n\
+     ) -> Result<(), Error>\n\
+     where\n\
+    \    F: FnMut(%s),\n\
+     {\n\
+    \    let mut skip = invalid.map(|g| move |_: ()| g());\n\
+    \    let invalid: Option<&mut dyn FnMut(())> = match skip.as_mut() {\n\
+    \        Some(g) => Some(g),\n\
+    \        None => None,\n\
+    \    };\n\
+    \    fold(buf, records, (), invalid, |()%s| f(%s)).map_err(|(e, ())| e)\n\
+     }\n\n"
+    paths_doc (String.concat ", " types)
+    (String.concat "" (List.map (( ^ ) ", ") xs))
+    (String.concat ", " xs)
+
 let pp_fold ppf ~codec ~size plan all paths =
   let args = List.map (arg ~codec plan all) paths in
   let outputs = outputs plan args in
@@ -366,4 +404,5 @@ let pp_fold ppf ~codec ~size plan all paths =
     | ps -> String.concat ", " (List.map (Fmt.str "`%s`") ps)
   in
   pp_fold_frame ppf ~types ~code;
-  pp_fold_fn ppf ~paths_doc ~types ~bind ~call ~back:(back ~size ~bind ~call)
+  pp_fold_fn ppf ~paths_doc ~types ~bind ~call ~back:(back ~size ~bind ~call);
+  pp_for_each ppf ~paths_doc ~types

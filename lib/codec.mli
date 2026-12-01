@@ -310,6 +310,7 @@ module View : sig
   (** [offset v] is where the record of [v] starts in its buffer. *)
 
   val fold :
+    ?op:string ->
     ?env:Param.env ->
     ?stride:int ->
     ?offs:int array ->
@@ -321,7 +322,8 @@ module View : sig
     init:'acc ->
     f:('acc -> 'f) ->
     ('acc, Error.t * 'acc) result
-  (** [fold c fields buf ~init ~f] is [Wire.View.fold]. *)
+  (** [fold c fields buf ~init ~f] is [Wire.View.fold], its misuses named after
+      [op] (defaults to ["View.fold"]). *)
 end
 
 val zeroterm_nul_pos : bytes -> first:int -> limit:int -> int

@@ -1184,7 +1184,8 @@ end
     record that passed: it holds its buffer, its codec, its offset and the
     parameters it was checked with, and its fields are read and written in place
     with no check of their own. A {e fold} checks each record of a buffer and
-    hands the fields it names to a function.
+    hands the fields it names to a function, with an accumulator; an {e iter}
+    does the same with none.
 
     A view is a value of its own, allocated by its check. The module
     [Wire_ocaml] generates from a codec has the same steps: its check answers a
@@ -1326,6 +1327,31 @@ module View : sig
       [stride] is not positive, if [offs] and [lens] are not given together or
       differ in length, if [stride] is given with [offs], if [invalid] is given
       with records back to back, and on [env] as {!val-check} does. *)
+
+  val iter :
+    ?env:Param.env ->
+    ?stride:int ->
+    ?offs:int array ->
+    ?lens:int array ->
+    ?invalid:(unit -> unit) ->
+    'r Codec.t ->
+    ('f, unit, 'r) Codec.fields ->
+    bytes ->
+    f:'f ->
+    (unit, Error.t) result
+  (** [iter c fields buf ~f] is {!fold} with no accumulator: it checks each
+      record of [c] in [buf] as {!fold} does and calls [f x1 ... xn] on those
+      that pass, where [xi] is the value of the [i]-th field of [fields] in the
+      record. The records lie as {!fold} places them. A refused record stops the
+      iteration with [Error e], [e] the error {!val-check} answers; in slots or
+      frames, [invalid ()] is called for a refused record and the iteration goes
+      on.
+
+      A loop whose state lives in the caller's references calls [iter]: [f]
+      returns [()], so no accumulator is built for each record, where {!fold}
+      builds one each time [f] answers a new value that is not an immediate.
+      [iter c fields] finds [fields] in [c] once, when applied to them. Raises
+      [Invalid_argument] as {!fold} does. *)
 end
 
 (** {1 Nested Codec Combinators}

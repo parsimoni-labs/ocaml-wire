@@ -486,6 +486,17 @@ let pp_folds_section ppf = pp_section ppf "folds" "Folds"
 
 (* The fold [name], its [f] taking the fields [paths], of labelled types
    [types]. *)
+(* The labels of the fields [paths], as [f] takes them. *)
+let path_labels paths =
+  String.concat ""
+    (List.map
+       (fun p -> " ~" ^ String.concat "_" (String.split_on_char '.' p))
+       paths)
+
+let paths_text = function
+  | [] -> "(none)"
+  | ps -> String.concat ", " (List.map (fun p -> "[" ^ p ^ "]") ps)
+
 let pp_fold ppf ~target ~name ~paths ~types =
   let f = arrows (("'acc" :: types) @ [ "'acc" ]) in
   pp_val ~portable:false target ppf name
@@ -518,11 +529,30 @@ let pp_fold ppf ~target ~name ~paths ~types =
         [stride] is not positive, if [offs] and [lens] are not given together \
         or differ in length, if [stride] is given with [offs], and if \
         [invalid] is given with records back to back."
-       name
-       (String.concat ""
-          (List.map
-             (fun p -> " ~" ^ String.concat "_" (String.split_on_char '.' p))
-             paths))
-       (match paths with
-       | [] -> "(none)"
-       | ps -> String.concat ", " (List.map (fun p -> "[" ^ p ^ "]") ps)))
+       name (path_labels paths) (paths_text paths))
+
+(* The iter beside the fold [name]: [f] takes the fields alone and answers
+   [()]. *)
+let pp_iter ppf ~target ~name ~paths ~types =
+  let iter = Scan_module.iter_of name in
+  let f = arrows (types @ [ "unit" ]) in
+  pp_val ~portable:false target ppf iter
+    (arrows
+       [
+         "?stride:int";
+         "?offs:int array";
+         "?lens:int array";
+         "?invalid:(unit -> unit)";
+         "bytes";
+         Fmt.str "f:(%s)" f;
+         Fmt.str "(unit, %s) result" parse_error;
+       ])
+    (Fmt.str
+       "[%s buf ~f] is {!val-%s} with no accumulator: it checks the records \
+        {!val-%s} checks, where it places them, and calls [f%s] on those that \
+        pass, the fields %s of the record. A refused record stops it with \
+        [Error e], [e] the error of {!val-%s}; in slots or frames, [invalid \
+        ()] is called for a refused record and it goes on. A loop whose state \
+        lives in the caller's references calls it: no accumulator is built for \
+        each record. Raises [Invalid_argument] as {!val-%s} does."
+       iter name name (path_labels paths) (paths_text paths) name name)

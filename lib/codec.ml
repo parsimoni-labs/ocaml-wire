@@ -1800,8 +1800,8 @@ module View = struct
   let[@inline] window_end buf off len =
     if off < 0 || len < 0 || len > Bytes.length buf - off then -1 else off + len
 
-  let fold ?env ?stride ?offs ?lens ?invalid (t : 'r codec) fields =
-    let op = "View.fold" in
+  let fold ?(op = "View.fold") ?env ?stride ?offs ?lens ?invalid (t : 'r codec)
+      fields =
     require_env ~op t env;
     (match (stride, offs, lens, invalid) with
     | Some s, _, _, _ when s <= 0 ->

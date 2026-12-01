@@ -66,6 +66,10 @@ type fold = {
 }
 (** A fold a module declares. *)
 
+val iter_of : string -> string
+(** [iter_of name] is the name of the iter beside the fold [name]: [iter] beside
+    [fold], [<name>_iter] beside any other. *)
+
 val step_names : string -> string list
 (** [step_names name] is the names of the walks of the fold [name]: those of
     [fold] are {!step} and its suffixes. *)

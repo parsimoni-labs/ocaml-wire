@@ -53,3 +53,13 @@ val pp_fold :
   unit
 (** [pp_fold ppf ~target ~name ~paths ~types] states the fold [name], whose [f]
     takes the fields [paths], of the OCaml types [types]. *)
+
+val pp_iter :
+  Format.formatter ->
+  target:target ->
+  name:string ->
+  paths:string list ->
+  types:string list ->
+  unit
+(** [pp_iter ppf ~target ~name ~paths ~types] states the iter beside the fold
+    [name], whose [f] takes the fields [paths], of the OCaml types [types]. *)

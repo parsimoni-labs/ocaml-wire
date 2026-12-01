@@ -6,11 +6,11 @@
     and [decode], [validate] and [encode] are values of the module; each field
     is a function of a view named after it, its accessor, with [set_<field>]
     beside it where a store keeps the record valid; and the module has the folds
-    named when it is generated, [fold] by default. Switching from one form to
-    the other is a rename: [View.check packet buf ~off] is
-    [Space_packet.check buf ~off], and [View.get v apid] is
-    [Space_packet.apid v]. {{!modules}The generated module} gives the signatures
-    every module meets.
+    named when it is generated, [fold] by default, each with its iter beside it,
+    [iter] by default. Switching from one form to the other is a rename:
+    [View.check packet buf ~off] is [Space_packet.check buf ~off], and
+    [View.get v apid] is [Space_packet.apid v]. {{!modules}The generated module}
+    gives the signatures every module meets.
 
     The module states each offset as a constant, so the compiler sees
     straight-line loads and stores, and a field at a constant place is one load.
@@ -72,14 +72,16 @@ type 'r fold
 
 val fold : ?name:string -> ('f, 'k, 'r) Wire.Codec.fields -> 'r fold
 (** [fold ~name fields] is the fold [name] (defaults to ["fold"]) of the module,
-    which hands its [f] [fields], as {!Wire.View.fold} does: the same list, a
-    path ({!Wire.Codec.( / )}) naming a field under a layer. [f] takes each
-    field labelled by its path, the accessor names of its fields from the codec
-    down joined with ['_'] ([ipv4 // tcp / dst_port] is [~ipv4_tcp_dst_port]),
-    so two fields of one type cannot be swapped. Each is an integer or a float
-    field, of the type its accessor answers, an option where the field is
-    optional; a field under a layer is one option more, as {!Wire.Codec.( / )}
-    types it, [None] where an optional layer of its path is absent. *)
+    and its iter, named [iter] beside [fold] and [<name>_iter] beside any other,
+    which hand their [f] [fields], as {!Wire.View.fold} and {!Wire.View.iter}
+    do: the same list, a path ({!Wire.Codec.( / )}) naming a field under a
+    layer. [f] takes each field labelled by its path, the accessor names of its
+    fields from the codec down joined with ['_'] ([ipv4 // tcp / dst_port] is
+    [~ipv4_tcp_dst_port]), so two fields of one type cannot be swapped. Each is
+    an integer or a float field, of the type its accessor answers, an option
+    where the field is optional; a field under a layer is one option more, as
+    {!Wire.Codec.( / )} types it, [None] where an optional layer of its path is
+    absent. *)
 
 type t
 (** The type for the module generated from a codec. *)
@@ -129,8 +131,9 @@ val v :
     a float or a {!Wire.uint}, or a lookup of one; for a field of a fold that is
     not one of [c]'s, a field of bytes, a {!Wire.uint_var} whose size the record
     gives, an array, a repeat or a field that holds a record, and for two fields
-    of a fold that give one label; for two folds of one name, and a fold whose
-    name is not a value name or is one the module defines; for [~maps] or
+    of a fold that give one label; for two folds of one name, two folds whose
+    names or iters' names clash, and a fold whose name is not a value name or
+    whose name or iter's name is one the module defines; for [~maps] or
     [~simd:true] on a codec the module does not cover; for [~simd:true] with the
     [`OCaml] target; and naming both fields when two of them would define the
     same OCaml name. *)
@@ -263,14 +266,15 @@ module type VARIABLE = sig
       at [off]. *)
 end
 
-(** The fold [fold] of a module generated with [~folds:[ fold fields ]]. *)
+(** The fold [fold] of a module generated with [~folds:[ fold fields ]], and the
+    iter [iter] beside it. *)
 module type FOLD = sig
-  type 'acc visitor
-  (** The type for the visitor: ['acc -> l1:x1 -> ... -> ln:xn -> 'acc], over
-      the fields of the {!val-fold}, each labelled by its path. A test
+  type 'r visitor
+  (** The type for the function of the fields of the {!val-fold}, each labelled
+      by its path, ending in ['r]: [l1:x1 -> ... -> ln:xn -> 'r]. A test
       substitutes it to ascribe a module:
-      [module _ : FOLD with type 'acc visitor := 'acc -> apid:int -> 'acc =
-       Space_packet]. *)
+      [module _ : FOLD with type 'r visitor := apid:int -> 'r = Space_packet].
+  *)
 
   val fold :
     ?stride:int ->
@@ -279,13 +283,27 @@ module type FOLD = sig
     ?invalid:('acc -> 'acc) ->
     bytes ->
     init:'acc ->
-    f:'acc visitor ->
+    f:('acc -> 'acc visitor) ->
     ('acc, Wire.Error.t * 'acc) result
   (** [fold buf ~init ~f] is {!Wire.View.fold} of the module's codec and fields:
       the records lie back to back from offset [0], in slots of [stride] bytes,
       or in the frames of [lens.(i)] bytes at [offs.(i)]; a refused record stops
       the fold with [Error (e, acc)], or in slots or frames is [invalid acc].
       Raises [Invalid_argument] as that fold does. *)
+
+  val iter :
+    ?stride:int ->
+    ?offs:int array ->
+    ?lens:int array ->
+    ?invalid:(unit -> unit) ->
+    bytes ->
+    f:unit visitor ->
+    (unit, Wire.Error.t) result
+  (** [iter buf ~f] is {!Wire.View.iter} of the module's codec and fields: the
+      records of {!val-fold}, through the same loops, [f] called on the fields
+      of each that passes; a refused record stops it with [Error e], or in slots
+      or frames calls [invalid ()]. Raises [Invalid_argument] as {!val-fold}
+      does. *)
 end
 
 (**/**)

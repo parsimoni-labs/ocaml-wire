@@ -177,6 +177,13 @@
   those fields labelled (`~ipv4_tcp_dst_port`); `fold ~name` declares more
   folds in one module (#539, #566, #571, #585, #616, @samoht)
 
+- `View.iter c fields buf ~f` is `View.fold` with no accumulator: `f` takes
+  the fields alone and returns `()`, so a loop whose state lives in the
+  caller's references builds no value per record. A generated module has
+  `iter` beside `fold` (`<name>_iter` beside a fold `<name>`), its `f` taking
+  the fields labelled and run by the fold's own loops, and the generated Rust
+  has `for_each` beside `fold` (#640, @samoht)
+
 - A generated fold checks nested, optional and variable-size records without
   building a value (#447, #473, #498, #501, #504, #509, #510, #513, #517, #519, #520, @samoht)
 

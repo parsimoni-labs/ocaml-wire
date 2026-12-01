@@ -25,4 +25,5 @@ val pp_fold :
   string list ->
   unit
 (** [pp_fold ppf ~codec ~size plan all paths] writes [fold], over the fields
-    [paths] name, of records of constant [size] or of any size. *)
+    [paths] name, of records of constant [size] or of any size, and [for_each],
+    the same fold with no accumulator. *)

@@ -1847,6 +1847,16 @@ let[@inline] fold (type a) ?stride ?offs ?lens ?invalid buf ~(init : a) ~f :
   | None, Some _, None | None, None, Some _ ->
       invalid_arg "EthernetStack.fold: ~offs without ~lens"
 
+let[@inline] iter ?stride ?offs ?lens ?invalid buf ~f :
+    (unit, Wire_runtime.Error.t) result =
+  match
+    fold ?stride ?offs ?lens ?invalid buf ~init:()
+      ~f:(fun () ~ipv4_protocol:x0 ~ipv4_tcp_dst_port:x1 ->
+        f ~ipv4_protocol:x0 ~ipv4_tcp_dst_port:x1)
+  with
+  | Ok () -> Ok ()
+  | Error (e, ()) -> Error e
+
 let[@inline never] refused buf off len =
   let length = Bytes.length buf in
   if off < 0 || len < 0 || off > length - len then

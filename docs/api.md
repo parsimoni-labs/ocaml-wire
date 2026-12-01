@@ -33,7 +33,7 @@ reads at a constant offset, and that shape is what makes the module fast
 | Check | `View.check`, `Codec.env`, `Param.bind`, `Error.t` |
 | Use: in place | `View.get`, `View.set`, `View.sub` |
 | Use: copies | `Codec.decode`, `Codec.encode`, `Codec.to_bytes`, `Codec.to_string`, `Codec.size`, `Codec.size_at`, `Codec.pp_value`, `Param.get` |
-| Use: many records | `View.fold`, `Asn1.fold` |
+| Use: many records | `View.fold`, `View.iter`, `Asn1.fold` |
 | Generate | `Wire_ocaml.v`, `Wire_ocaml.main`, `Wire_rust.v`, `Wire_rust.main`, `Everparse.project`, `Everparse.write`, `Wire_3d`, `Wire_stubs`, `Wire_runtime.Buf` |
 
 ```ocaml
@@ -139,6 +139,7 @@ interpreted ones and these differ:
 | `View.sub v l : 's View.t option` | `M.ipv4 v : M.Ipv4.t option` | `v.ipv4() -> Check` | as `check` |
 | `View.get v body`, `body` a `casetype` or a `Field.union` | `M.body v : M.Body.t option` | `v.body() -> Option<body::View>` | the case its tag selects, a constructor per case carrying its body's view (`Default` its tag too); `None` where bytes written since the check select none |
 | `View.fold c Codec.[ apid ] buf ~init ~f`, `f acc apid` | `M.fold buf ~init ~f`, `f acc ~apid` | `fold(buf, records, init, invalid, f)`, positional | the list is a value and cannot carry labels; the generated fold labels them at no cost |
+| `View.iter c Codec.[ apid ] buf ~f`, `f apid` | `M.iter buf ~f`, `f ~apid` | `for_each(buf, records, invalid, f)`, positional | as `fold`; a Rust `iter` answers an iterator, and `Iterator::for_each` is the name of a closure called on each item |
 | `Codec.decode c buf ~off`, `Codec.encode c r buf ~off` | `M.decode buf ~off`, `M.encode r buf ~off` | `decode(buf, off)`, `encode(r, buf, off)` | the same |
 | `Codec.min_size c` | `M.min_size` | `MIN_SIZE` | the same |
 | `View.check ~env c buf ~off`, `env` from `Param.bind limit x` | `M.check buf ~off ~limit:x` | `check(buf, off, limit)` | an input is an argument of each function that checks, decodes or encodes, so no environment is allocated |
