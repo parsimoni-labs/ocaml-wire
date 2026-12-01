@@ -167,7 +167,7 @@ instructions do not.
 | ccsds_primary_header 0.15 | 27.3 / 17.0 | - | - | 40.1 / 17.2 | - |
 | gaia-ccsds-c2a 1.2 | 24.1 / 13.5 | - | - | 43.5 / 17.1 | - |
 | chronus-gateway 1.0.0-rc.1 + spacepackets 0.19 | - | 356 / 131 | 5.9 | - | 354 / 67.6 |
-| wire.ocaml, OxCaml target | 44.1 / 13.3 | 656 / 193 | 7.8 | 72.7 / 20.3 | 556 / 91.4 |
+| wire.ocaml, OxCaml target | 44.1 / 13.3 | 656 / 193 | 3.6 | 72.7 / 20.3 | 556 / 91.4 |
 | wire.ocaml, OCaml flambda | 56.3 / 16.2 | 1009 / 197 | not measured | 105 / 20.7 | 890 / 123 |
 | wire.ocaml, OCaml | 56.2 / 15.7 | 793 / 199 | 46 | 105 / 22.5 | 890 / 137 |
 | Wire.Codec, OxCaml | 107 / 49.4 | 1206 / 224 | 533 | 197 / 36.8 | 1997 / 300 |
@@ -178,10 +178,14 @@ The `frame_loss` column is instructions only, measured at the commit that
 adds the workload on the same host: each row with 1 and with 201 timed
 passes (21 for `Wire.Codec`), as `bench/count.sh` does with 21, because a row
 that spends a few instructions per frame drowns in the noise of 20 passes;
-the median of three runs. The OxCaml row reads four frames per NEON register
-(below); its loop, read from `objdump -d`, is 62 instructions per 8 frames,
-7.75 a frame, where the scalar loop the generator writes without `~simd`
-runs 47 per 4 frames, 11.75 a frame.
+the median of three runs. The OxCaml row is measured at the commit that
+reads its frames in 8-bit lanes, the median of five runs under a load
+average above 100, where `wire.rust` gave 5.7 and `chronus-gateway` 5.5 in
+the same runs. It reads sixteen frames per NEON register (below); its loop,
+read from `objdump -d`, is 110 instructions per 32 frames, 3.44 a frame,
+where four frames in 32-bit lanes ran 62 per 8 frames, 7.75 a frame, and
+the scalar loop the generator writes without `~simd` 47 per 4 frames, 11.75
+a frame.
 
 Every row gave `(hk=40039 sci=34986 diag=19980 idle=4995)` on routing,
 `203423907276323163` on gateway and 99 on frame_loss (100,000 frames), and
@@ -193,8 +197,9 @@ the master channel frame count skips one every 1000 frames.
 
 The released crates are the reference these rows aim to beat. Against the
 crate row with the fewest instructions on each workload, the OxCaml
-`wire.ocaml` row spends 1.3 to 2.0 times the instructions: 1.3 on
-`frame_loss`, where its loop is the reduction's SIMD lanes. The counts below are the median of five runs of
+`wire.ocaml` row spends 1.6 to 2.0 times the instructions on routing and
+gateway, and 0.7 times on `frame_loss`, where its loop is the reduction's
+SIMD lanes. The counts below are the median of five runs of
 `bench/count.sh` on each row, with the inputs of `make bench-apps-count`
 (100,000 items), at the commit before the one that adds them, on the ARM64
 macOS host above under a load average of 20 to 30. The counts of one row
@@ -213,7 +218,7 @@ instructions on the path a well-formed item takes:
 | `routing_write` | `ccsds_primary_header` 0.15 | 40.6 / 79.7 | 40 / 80 |
 | `gateway` | `chronus-gateway` + `spacepackets` | 356 / 630 per frame | 22 / 39 per packet |
 | `gateway_write` | `chronus-gateway` + `spacepackets` | 353 / 580 per frame | 21 / 34 per packet |
-| `frame_loss` | `chronus-gateway` | 5.9 / 7.8 | about 6 / 7.75 |
+| `frame_loss` | `chronus-gateway` | 5.5 / 3.6 | about 6 / 3.44 |
 
 Each instruction the OxCaml loop runs beyond the crate's falls in one of
 four kinds: what `Wire_ocaml` generates, what the harness writes, what the
@@ -236,20 +241,22 @@ open OxCaml issue of each compiler item where one exists:
 | `routing_write` | the routing items above; the output's length read again for each write's frame test (`ldur`, `lsl`, `lsr`, `lsl`, `sub`, `add`, `ldrb`, `sub`), 8, and that test, with `off < 0` tested again after the read's check of the same offset, 4: oxcaml/oxcaml#8175 and oxcaml/oxcaml#8182; the range test of the APID and the sequence count, which LLVM proves, 5: oxcaml/oxcaml#2436; the 32-bit store's swap as `rev x` then `asr #32`, 1, and `uxth` after `rev16`, 1: oxcaml/oxcaml#8184; the data length tagged then untagged for its store, 3: oxcaml/oxcaml#8173; the APID and the count untagged for the header word, 2: tagging |
 | `gateway` | per packet, the FNV prime and basis rebuilt by `mov`/`movk`, 8: oxcaml/oxcaml#8183 and oxcaml/oxcaml#8175; the `ok` flag of the `while` taken through `cset` and `cbnz` twice, 4, and the `or #1` of `hash_int` on a tagged `int`, 2: no issue yet; the poll, 3: the runtime |
 | `gateway_write` | per packet, the range test of the APID and the count the loop masks, 5: oxcaml/oxcaml#2436; the 32-bit store's swap, 1: oxcaml/oxcaml#8184; APID and count masked and untagged from the tagged packet number, 4: tagging; `off + 70` and the frame end recomputed, 1: oxcaml/oxcaml#8175; the poll, 3: the runtime. Per frame, the range test of the four computed header fields `write` makes, 8: oxcaml/oxcaml#2436 |
-| `frame_loss` | per 8 frames, against two `chronus-gateway` frames' worth of loop each: each frame's 32-bit word loaded at a tagged offset, `add`, `add` (1115 times its lane does not fit one immediate) and `add ..., asr #1` to untag before the `ldrsw`, 3 a frame where the crate's byte load addresses from a pointer; each word put in its lane, `fmov` or `mov.s`, 1 a frame; per group of four, `ushr`, `and`, `ext`, `add`, `and`, `cmeq`, `sub` and a `mov.16b` the register allocator adds, 8; the offset advanced by two `add`s per group (4 times 1115 needs two immediates); the poll and the bound once per 8 frames |
+| `frame_loss` | none: the loop runs fewer instructions than the crate's. Per 32 frames, 110: each frame's byte loaded (`ldrsb`) and put in its lane (`mov.b`, `fmov` for the first of a register), 2 a frame; per register of 16, the offset untagged (`add`, `asr`), three bases four frames apart (two `add`s each, 4 times 1115 does not fit one immediate) and each added to the buffer (`add`), 12, as the loads take 1115 times 0 to 3 as their offset; `ext`, `add`, `cmeq` and `sub` on the lanes, 4, and the offset advanced by two `add`s; per two registers, a `mov.16b` for each carried register the register allocator adds, 2, the bound (`add`, `cmp`, `b.gt`, and a `mov` of the group count), the poll and the back edge, 8 |
 
 Frame loss is the one workload where the per-record logic is data the
 generator compiles, `Space.frame_loss`, a `Wire.Reduce.count` with
-`Expr.previous`: the module `Wire_ocaml` writes with `~simd:true` reads four
-frames' first words into a NEON register with `Vec.gather`, takes the
-master channel frame count of each with one shift and one mask, compares it
-with the lane before (`Vec.before`) plus one, and subtracts the comparison's
-mask from a lane accumulator, summed once per block. That loop runs 7.75
-instructions a frame against 11.75 for the scalar loop over the fold's walk,
-so the generator keeps the lanes, but it does not reach the crate's 5.9 or
-the generated Rust's 5.6: the strided loads cost more than the arithmetic
-they feed, 4 instructions a frame of addressing, load and lane insert,
-where LLVM's scalar loop spends one byte load.
+`Expr.previous`: the module `Wire_ocaml` writes with `~simd:true` loads the
+master channel frame count of sixteen frames into the byte lanes of a NEON
+register with `Vec.gather8`, compares each with the lane before
+(`Vec.before8`) plus one, modulo 256 as the byte lanes compute, and
+subtracts the comparison's mask from a lane accumulator, summed once per
+block of 255 registers. That loop runs 3.44 instructions a frame against
+7.75 for four frames in 32-bit lanes and 11.75 for the scalar loop over the
+fold's walk, below the generated Rust's loop and the crate's, which spend
+one byte load per frame and the compare, the increment and the advance
+around it. Two thirds of the lane loop is the strided loads and their lane
+inserts, which a load into a lane that advances its address (`ld1 {v.b}[k],
+[x], x`) would fuse, and OxCaml has no builtin for it.
 
 On routing, LLVM reads `gaia-ccsds-c2a`'s `PrimaryHeader` with two `ldrb`
 for the APID and one `ldrh` and `rev16` for the data length; the APID has 11
