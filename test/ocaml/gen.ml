@@ -48,6 +48,7 @@ let () =
         v ~name:"g_cut_region" Schemas.cut_region;
         v ~name:"g_mixed" Schemas.mixed;
         v ~name:"g_small" Schemas.small;
+        v ~name:"g_tail" Schemas.tail;
         v ~name:"g_eth" Schemas.eth;
         v ~name:"g_wide" Schemas.wide;
         v ~name:"g_signed" Schemas.signed;

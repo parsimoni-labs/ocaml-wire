@@ -89,6 +89,26 @@ val small : small Codec.t
     [local_], a keyword of OCaml and one of OxCaml, so the code written for the
     default target escapes both and compiles on either compiler. *)
 
+type tail = UInt8.t * UInt8.t * UInt8.t * UInt8.t * UInt32.t * UInt8.t * UInt8.t
+(** A {!tail} record. *)
+
+val tail_make :
+  UInt8.t ->
+  UInt8.t ->
+  UInt8.t ->
+  UInt8.t ->
+  UInt32.t ->
+  UInt8.t ->
+  UInt8.t ->
+  tail
+(** [tail_make] builds a {!tail} record. *)
+
+val tail : tail Codec.t
+(** [tail] is ten bytes, two enums at bytes 2 and 3: the word that ends the
+    record, at byte 2, holds both enums, which the word at byte 0 holds too, so
+    a check of the enums alone reads the first word only, as the end of an OUCH
+    Enter Order does. *)
+
 type lanes = int * int * UInt8.t * int * int * int * int
 (** A {!lanes} record. *)
 

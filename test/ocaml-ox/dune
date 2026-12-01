@@ -113,6 +113,13 @@
 (rule
  (enabled_if
   (= %{ocaml-config:ox} true))
+ (targets g_tail.ml g_tail.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
  (targets g_eth.ml g_eth.mli)
  (action
   (run %{dep:../ocaml/gen.exe} %{targets})))
@@ -322,6 +329,7 @@
   g_cut_region
   g_mixed
   g_small
+  g_tail
   g_eth
   g_wide
   g_signed

@@ -40,4 +40,25 @@ let test_loads () =
   has "OxCaml: an unboxed offset" ox "Int64_u";
   has "OxCaml: a field of 64 bits" ox "i64be"
 
-let suite = ("access", [ Alcotest.test_case "loads" `Quick test_loads ])
+(* The check of the two enums of [Schemas.tail] reads them from the word at
+   byte 0: the word that ends the record holds both too and is not loaded for
+   them, or [G_tail] would not compile, its warnings errors. The check refuses
+   what [View.check] refuses. *)
+let test_shared_word () =
+  let valid = "\000\000\001\002\000\000\000\000\000\000" in
+  List.iter
+    (fun (what, i, c) ->
+      let buf = Bytes.of_string valid in
+      Bytes.set buf i c;
+      Alcotest.(check bool)
+        what
+        (Result.is_ok (View.check Schemas.tail buf ~off:0))
+        (Result.is_ok (G_tail.validate buf ~off:0)))
+    [ ("valid", 0, '\007'); ("c", 2, '\003'); ("d", 3, '\000') ]
+
+let suite =
+  ( "access",
+    [
+      Alcotest.test_case "loads" `Quick test_loads;
+      Alcotest.test_case "a word an earlier word serves" `Quick test_shared_word;
+    ] )

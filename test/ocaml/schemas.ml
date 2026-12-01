@@ -168,6 +168,24 @@ let small =
         (Field.v "local_" uint16be $ fun (_, x) -> x);
       ]
 
+type tail = UInt8.t * UInt8.t * UInt8.t * UInt8.t * UInt32.t * UInt8.t * UInt8.t
+
+let tail_make a b c d e f g = (a, b, c, d, e, f, g)
+let tail_code = enum "TailCode" [ ("Low", 1); ("High", 2) ] uint8
+
+let tail =
+  Codec.v "Tail" tail_make
+    Codec.
+      [
+        (Field.v "a" uint8 $ fun (x, _, _, _, _, _, _) -> x);
+        (Field.v "b" uint8 $ fun (_, x, _, _, _, _, _) -> x);
+        (Field.v "c" tail_code $ fun (_, _, x, _, _, _, _) -> x);
+        (Field.v "d" tail_code $ fun (_, _, _, x, _, _, _) -> x);
+        (Field.v "e" uint32be $ fun (_, _, _, _, x, _, _) -> x);
+        (Field.v "f" uint8 $ fun (_, _, _, _, _, x, _) -> x);
+        (Field.v "g" uint8 $ fun (_, _, _, _, _, _, x) -> x);
+      ]
+
 type lanes = int * int * UInt8.t * int * int * int * int
 
 let lanes_make a b c d e f g = (a, b, c, d, e, f, g)

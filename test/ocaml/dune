@@ -61,6 +61,11 @@
   (run ./gen.exe %{targets})))
 
 (rule
+ (targets g_tail.ml g_tail.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
  (targets g_eth.ml g_eth.mli)
  (action
   (run ./gen.exe %{targets})))
@@ -210,6 +215,7 @@
   g_cut_region
   g_mixed
   g_small
+  g_tail
   g_eth
   g_wide
   g_mapped
