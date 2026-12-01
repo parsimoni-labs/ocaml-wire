@@ -25,6 +25,9 @@ let op_raw = 8
 let op_set_last = 9
 let op_back = 10
 
+(* The folds' operations through [for_each] are theirs plus [each]. *)
+let each = 10
+
 external call : bytes -> bytes -> bytes -> bytes -> bytes -> int
   = "wire_rs_call_stub"
 [@@noalloc]
@@ -123,8 +126,14 @@ let frames names res n =
         Some (named names res ~base:((i * (k + 1)) + 1))
       else None)
 
-let fold_ops m sel (name, outputs) =
+let fold_ops ?(for_each = false) m sel (name, outputs) =
   let k = List.length outputs in
+  let op_fold, op_frames, op_index, op_back =
+    if for_each then
+      (op_fold + each, op_frames + each, op_index + each, op_back + each)
+    else (op_fold, op_frames, op_index, op_back)
+  in
+  let name = if for_each then "for_each " ^ name else name in
   let scan buf off len =
     match run m ~op:op_fold ~sel ~off ~len ~res:(slots ~n:1 ~k) buf with
     | 1, res -> Some (named outputs res ~base:1)
@@ -174,7 +183,10 @@ let fold_ops m sel (name, outputs) =
     scan_back = Some back;
   }
 
-let folds m = List.mapi (fold_ops m) (fold_names m)
+let folds m =
+  List.mapi (fold_ops m) (fold_names m)
+  @ List.mapi (fold_ops ~for_each:true m) (fold_names m)
+
 let full m = (fold_ops m 0 ("full", m.full)).scan
 
 let views c m =

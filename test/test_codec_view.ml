@@ -819,6 +819,110 @@ let test_fold_path () =
       Alcotest.(check (list (option int))) "values" [ None; Some 0x1234 ] l
   | Error (e, _) -> Alcotest.failf "%a" Error.pp e
 
+(* -- Iters -- *)
+
+(* The lengths [View.iter] hands [f], collected in a reference, with its
+   result. *)
+let iter_lens ?stride ?offs ?lens ?invalid buf =
+  let seen = ref [] in
+  let r =
+    View.iter ?stride ?offs ?lens ?invalid hdr
+      Codec.[ hdr_len ]
+      buf
+      ~f:(fun len -> seen := UInt16.to_int len :: !seen)
+  in
+  (r, List.rev !seen)
+
+let check_iter what (want, want_seen) (got, got_seen) =
+  Alcotest.(check (list int)) (what ^ ": records") want_seen got_seen;
+  match (want, got) with
+  | Ok (), Ok () -> ()
+  | Error (e : Error.t), Error (e' : Error.t) ->
+      Alcotest.(check bool)
+        (Fmt.str "%s: %a, %a" what Error.pp e Error.pp e')
+        true (Error.equal e e')
+  | _ -> Alcotest.failf "%s: not the expected result" what
+
+let test_iter_back_to_back () =
+  check_iter "two records"
+    (Ok (), [ 12; 13 ])
+    (iter_lens (Bytes.of_string "\x01\x00\x0c\x02\x00\x0d"));
+  check_iter "empty" (Ok (), []) (iter_lens Bytes.empty);
+  (* A refused record stops the iter with the error of the fold, after the
+     records before it. *)
+  let refused = Bytes.of_string "\x01\x00\x0c\x09\x00\x0d" in
+  let error =
+    match lens refused with
+    | Error (e, _) -> e
+    | Ok _ -> Alcotest.fail "the fold accepts a refused record"
+  in
+  Alcotest.(check int) "at" 3 error.at;
+  check_iter "refused" (Error error, [ 12 ]) (iter_lens refused);
+  (* The bytes after the last whole record are refused last. *)
+  let tail = Bytes.of_string "\x01\x00\x0c\x02\x00" in
+  let error =
+    match lens tail with
+    | Error (e, _) -> e
+    | Ok _ -> Alcotest.fail "the fold accepts a short record"
+  in
+  check_iter "a short record last" (Error error, [ 12 ]) (iter_lens tail)
+
+let test_iter_stride () =
+  let buf =
+    Bytes.of_string "\x01\x00\x0c\xff\x09\x00\x0d\xff\x02\x00\x0e\xff\x00"
+  in
+  let refused = ref 0 in
+  check_iter "slots"
+    (Ok (), [ 12; 14 ])
+    (iter_lens ~stride:4 ~invalid:(fun () -> incr refused) buf);
+  Alcotest.(check int) "invalid calls" 1 !refused;
+  match iter_lens ~stride:4 buf with
+  | Error e, seen ->
+      Alcotest.(check int) "at" 4 e.at;
+      Alcotest.(check (list int)) "records" [ 12 ] seen
+  | Ok (), _ -> Alcotest.fail "a refused slot iterated"
+
+let test_iter_index () =
+  let buf = Bytes.of_string "\x01\x00\x0c\x02\x00\x0d" in
+  let refused = ref 0 in
+  check_iter "frames"
+    (Ok (), [ 13; 12 ])
+    (iter_lens ~offs:[| 3; 0; 5 |] ~lens:[| 3; 3; 3 |]
+       ~invalid:(fun () -> incr refused)
+       buf);
+  Alcotest.(check int) "invalid calls" 1 !refused
+
+(* Many fields, in order, and no field: [f] is then the unit it would
+   return. *)
+let test_iter_fields () =
+  let seen = ref [] in
+  (match
+     View.iter hdr
+       Codec.[ hdr_kind; hdr_len; hdr_kind; hdr_len; hdr_kind ]
+       (Bytes.of_string "\x01\x00\x0c\x02\x00\x0d")
+       ~f:(fun a b c d e ->
+         seen :=
+           UInt8.to_int a + UInt16.to_int b + UInt8.to_int c + UInt16.to_int d
+           + UInt8.to_int e
+           :: !seen)
+   with
+  | Ok () -> Alcotest.(check (list int)) "sums" [ 32; 27 ] !seen
+  | Error e -> Alcotest.failf "%a" Error.pp e);
+  match View.iter hdr Codec.[] (Bytes.of_string "\x01\x00\x0c\x09") ~f:() with
+  | Error e -> Alcotest.(check int) "no field: at" 3 e.at
+  | Ok () -> Alcotest.fail "no field: a short record accepted"
+
+let test_iter_misuse () =
+  let raises name f = Alcotest.(check bool) name true (raises_invalid f) in
+  let buf = Bytes.empty and f _ = () in
+  raises "stride 0" (fun () -> View.iter ~stride:0 hdr Codec.[ hdr_len ] buf ~f);
+  raises "offs alone" (fun () ->
+      View.iter ~offs:[||] hdr Codec.[ hdr_len ] buf ~f);
+  raises "invalid back to back" (fun () ->
+      View.iter ~invalid:ignore hdr Codec.[ hdr_len ] buf ~f);
+  raises "a field of another codec" (fun () ->
+      View.iter hdr Codec.[ lookalike_len ] buf ~f)
+
 (* A 32-bit field reads its carrier's value, the top bit included. *)
 let test_read_32 () =
   let fields =
@@ -925,4 +1029,9 @@ let suite =
         test_fold_fields_in_order;
       Alcotest.test_case "fold: many fields" `Quick test_fold_many_fields;
       Alcotest.test_case "fold: path" `Quick test_fold_path;
+      Alcotest.test_case "iter: back to back" `Quick test_iter_back_to_back;
+      Alcotest.test_case "iter: stride" `Quick test_iter_stride;
+      Alcotest.test_case "iter: index" `Quick test_iter_index;
+      Alcotest.test_case "iter: fields" `Quick test_iter_fields;
+      Alcotest.test_case "iter: misuse" `Quick test_iter_misuse;
     ] )

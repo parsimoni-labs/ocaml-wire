@@ -866,6 +866,20 @@ let scan_oracle (Reference r as ref_) oracle bounded value buf off len =
         value)
     oracle
 
+(* [View.iter] of no field calls [invalid] once for each record [values]
+   refuses, as [View.fold] does. *)
+let iter_refuses (Reference r) what values iter =
+  let refused = ref 0 in
+  (match iter ~invalid:(fun () -> incr refused) with
+  | Ok () -> ()
+  | Error e ->
+      Alcobar.failf "%s: View.iter %s: %a, View.fold goes on" r.label what
+        Wire.Error.pp e);
+  let want = List.length (List.filter Option.is_none values) in
+  if !refused <> want then
+    Alcobar.failf "%s: View.iter %s refuses %d records, View.fold %d" r.label
+      what !refused want
+
 let scan_batches ?strides (Reference r as ref_) oracle backends buf off len =
   let bounded = scan_frame buf off len in
   let strides =
@@ -894,6 +908,11 @@ let scan_batches ?strides (Reference r as ref_) oracle backends buf off len =
                   value))
             bounded
       in
+      (match (bounded, frames) with
+      | Some b, Some values ->
+          iter_refuses ref_ "over slots" values (fun ~invalid ->
+              Wire.View.iter ~stride ~invalid r.codec Wire.Codec.[] b ~f:())
+      | _ -> ());
       List.iter
         (fun backend ->
           Option.iter
@@ -923,6 +942,8 @@ let scan_index (Reference r as ref_) backends buf frames =
       (fun (off, len) -> Option.bind (scan_frame buf off len) (expected ref_))
       frames
   in
+  iter_refuses ref_ "over an index" values (fun ~invalid ->
+      Wire.View.iter ~offs ~lens ~invalid r.codec Wire.Codec.[] buf ~f:());
   List.iter
     (fun backend ->
       Option.iter
@@ -939,7 +960,8 @@ let scan_index (Reference r as ref_) backends buf frames =
 
 (* The fold over records of constant size back to back from offset 0, against
    [View.fold] of no field, which counts the records it accepts and answers the
-   error of the first it refuses or of the bytes after the last whole one. *)
+   error of the first it refuses or of the bytes after the last whole one, as
+   [View.iter] does. *)
 let scan_back (Reference r as ref_) backends buf =
   match Wire.Codec.fixed_size r.codec with
   | None | Some 0 -> ()
@@ -949,6 +971,18 @@ let scan_back (Reference r as ref_) backends buf =
         | Ok n -> (n, None)
         | Error (e, n) -> (n, Some e)
       in
+      let iterated =
+        Result.fold
+          ~ok:(fun () -> None)
+          ~error:Option.some
+          (Wire.View.iter r.codec Wire.Codec.[] buf ~f:())
+      in
+      if not (Option.equal Wire.Error.equal error iterated) then
+        Alcobar.failf "%s: back to back, View.fold %a, View.iter %a" r.label
+          Fmt.(option ~none:(any "accepts") Wire.Error.pp)
+          error
+          Fmt.(option ~none:(any "accepts") Wire.Error.pp)
+          iterated;
       let values =
         List.init records (fun i ->
             expected ref_ (Bytes.sub buf (i * size) size))

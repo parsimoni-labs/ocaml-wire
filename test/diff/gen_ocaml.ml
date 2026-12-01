@@ -244,6 +244,65 @@ let pp_backend ppf ~m ls =
     Fmt.(list ~sep:(any "; ") (fun ppf n -> pf ppf "%S" n))
     (Fold_paths.outputs ls) m m m m
 
+(* The function [iter] of [ls] calls: it conses each record's outputs onto
+   the reference [acc], as the visitor of the fold does onto its
+   accumulator. *)
+let pp_iterator ppf ls =
+  let xs = List.mapi (fun i l -> (l, Fmt.str "x%d" i)) ls in
+  Fmt.pf ppf "(fun%s -> acc := Some (List.concat [ %s ]) :: !acc)"
+    (String.concat ""
+       (List.map
+          (fun ((l : Fold_paths.leaf), x) -> Fmt.str " ~%s:%s" l.label x)
+          xs))
+    (String.concat "; " (List.map (fun (l, x) -> leaf_outputs l x) xs))
+
+(* The scanner of the module [m] through its [iter], which hands out [ls]:
+   the records the fold walks, collected in a reference. The iter of no field
+   calls [f] on no record, so the records come from the fold, and its result
+   must be the fold's, its error included. *)
+let pp_iter_backend ppf ~m ls =
+  let run =
+    match ls with
+    | [] ->
+        Fmt.str
+          "(fun k j -> match k ~f:() ~invalid:(fun () -> ()), j ~f:(fun acc -> \
+           Some [] :: acc) ~invalid:(fun acc -> None :: acc) with Ok (), Ok l \
+           -> (Ok (), List.rev l) | Error e, Error (e', l) when \
+           Wire.Error.equal e e' -> (Error e, List.rev l) | _ -> failwith \
+           \"%s.iter: not the fold's answer\")"
+          m
+    | _ ->
+        Fmt.str
+          "(fun k _ -> let acc = ref [] in let f = %a and invalid () = acc := \
+           None :: !acc in let r = k ~f ~invalid in (r, List.rev !acc))"
+          pp_iterator ls
+  in
+  let call how = Fmt.str "%s.iter %s ~invalid ~f" m how
+  and fold how = Fmt.str "%s.fold %s ~invalid ~init:[] ~f" m how in
+  let both how =
+    Fmt.str "(fun ~f ~invalid -> %s) (fun ~f ~invalid -> %s)" (call how)
+      (fold how)
+  in
+  Fmt.pf ppf
+    "(let run = %s in@\n\
+     { Diff_ocaml.scan_name = %S; scan_fields = [%a];@\n\
+     scan = (fun b o n -> match run %s with Ok (), [ v ] -> v | _ -> failwith \
+     \"iter\");@\n\
+     scan_batch = Some (fun b o n stride -> if o < 0 || n < 0 || o > \
+     Bytes.length b - n || stride <= 0 then None else match run %s with Ok (), \
+     l -> Some l | Error _, _ -> None);@\n\
+     scan_index = Some (fun b offs lens -> match run %s with Ok (), l -> l | \
+     Error _, _ -> failwith \"index\");@\n\
+     scan_back = Some (fun b -> match run (fun ~f ~invalid:_ -> %s.iter b ~f) \
+     (fun ~f ~invalid:_ -> %s.fold b ~init:[] ~f) with Ok (), l -> (l, None) | \
+     Error e, l -> (l, Some e)) });@\n"
+    run (m ^ " iter")
+    Fmt.(list ~sep:(any "; ") (fun ppf n -> pf ppf "%S" n))
+    (Fold_paths.outputs ls)
+    (both "b ~offs:[| o |] ~lens:[| n |]")
+    (both "(Bytes.sub b o n) ~stride")
+    (both "b ~offs ~lens") m m
+
 (* [fold] of the module [m] of [ls] on one frame, its outputs. *)
 let pp_full ~m ppf ls =
   Fmt.pf ppf
@@ -562,6 +621,7 @@ let scanners ~codec c modules =
           "let module %s : sig@\n%s@\nend = struct@\n%s@\nend in@\n[@\n" m
           (Wire_ocaml.to_mli g) (Wire_ocaml.to_ml g);
         pp_backend ppf ~m ls;
+        pp_iter_backend ppf ~m ls;
         if selected = None then begin
           pp_view_backend ppf ~m ~codec ~ls c;
           pp_values_backend ppf ~m ~codec ~ls c

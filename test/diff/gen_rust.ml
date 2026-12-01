@@ -542,12 +542,18 @@ macro_rules! errors {
 
 (* The closure of a fold of [ls], writing each record's flag and outputs in
    the cells from the slot [k]: each field, then its own presence where it
-   has one. *)
-let pp_closure ppf (ls : Fold_paths.leaf list) =
+   has one. With [each], the closure of [for_each], which takes [k] from the
+   cell [count] and puts [k + 1] back. *)
+let pp_closure ?(each = false) ppf (ls : Fold_paths.leaf list) =
   let w = List.length (Fold_paths.outputs ls) + 1 in
   let xs = List.mapi (fun i l -> (l, Fmt.str "x%d" i)) ls in
-  Fmt.pf ppf "|k%s| {@\n"
-    (String.concat "" (List.map (fun (_, x) -> ", " ^ x) xs));
+  let xs_text = List.map snd xs in
+  if each then
+    Fmt.pf ppf "|%s| {@\n                        let k = count.get();@\n"
+      (String.concat ", " xs_text)
+  else
+    Fmt.pf ppf "|k%s| {@\n"
+      (String.concat "" (List.map (fun x -> ", " ^ x) xs_text));
   Fmt.pf ppf
     "                        let b = k * %d;@\n\
     \                        if b + %d <= cells.len() {@\n\
@@ -577,8 +583,9 @@ let pp_closure ppf (ls : Fold_paths.leaf list) =
     xs;
   Fmt.pf ppf
     "                        }@\n\
-    \                        k + 1@\n\
+    \                        %s@\n\
     \                    }"
+    (if each then "count.set(k + 1);" else "k + 1")
 
 (* The fold of the module [name], the [i]-th of its codec, handing out [ls]:
    operation 5 on the frame of [len] bytes at [off], 6 over the slots of a
@@ -587,11 +594,15 @@ let pp_closure ppf (ls : Fold_paths.leaf list) =
    outputs, or 0 for a refused one, and answers the records it folded, or -1
    for bounds or a stride it refuses; 10 answers [-2 - k] for an error after
    [k] records, which it writes from the cell [a[5]] with the [err] of the
-   module [name], since each module has its own [Error]. *)
+   module [name], since each module has its own [Error].
+   Operations 15, 16, 17 and 20 are the same through [for_each], its count
+   in a cell. *)
 let pp_fold_call ppf i (name, ls) =
   let w = List.length (Fold_paths.outputs ls) + 1 in
   Fmt.pf ppf
     "            %d => {@\n\
+    \                let each = op >= 15;@\n\
+    \                let op = if each { op - 10 } else { op };@\n\
     \                let cells = \
      core::cell::Cell::from_mut(res).as_slice_of_cells();@\n\
     \                let mut invalid = |k: usize| -> usize {@\n\
@@ -624,6 +635,24 @@ let pp_fold_call ppf i (name, ls) =
      super::usizes(&a[6 + n..6 + 2 * n])))@\n\
     \                    }@\n\
     \                };@\n\
+    \                if each {@\n\
+    \                    let count = core::cell::Cell::new(0usize);@\n\
+    \                    let mut skip = || count.set(invalid(count.get()));@\n\
+    \                    let skip: Option<&mut dyn FnMut()> = if op == 10 { \
+     None } else { Some(&mut skip) };@\n\
+    \                    let r = super::%s::for_each(buf, records, skip, %a);@\n\
+    \                    return match r {@\n\
+    \                        Ok(()) => if op == 5 { cells[0].get() as i32 } \
+     else { count.get() as i32 },@\n\
+    \                        Err(e) if op == 10 => {@\n\
+    \                            use super::%s as n;@\n\
+    \                            errors!(n);@\n\
+    \                            err(e, &mut res[a[5] as usize..], txt);@\n\
+    \                            -2 - count.get() as i32@\n\
+    \                        }@\n\
+    \                        Err(_) => -1,@\n\
+    \                    };@\n\
+    \                }@\n\
     \                let invalid: Option<&mut dyn FnMut(usize) -> usize> = if \
      op == 10 { None } else { Some(&mut invalid) };@\n\
     \                match super::%s::fold(buf, records, 0usize, invalid, %a) {@\n\
@@ -638,7 +667,8 @@ let pp_fold_call ppf i (name, ls) =
     \                    Err(_) => -1,@\n\
     \                }@\n\
     \            }@\n"
-    i w w name name name name name pp_closure ls name
+    i w w name name name name name (pp_closure ~each:true) ls name name
+    (pp_closure ~each:false) ls name
 
 let pp_case ppf c =
   let m = Fmt.str "c%d" c.id in

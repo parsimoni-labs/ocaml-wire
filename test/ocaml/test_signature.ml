@@ -58,54 +58,41 @@ module _ : Wire_ocaml.RECORD = Stack.Stack_udp
 (* Folds. *)
 module _ :
   FOLD
-    with type 'acc visitor :=
-      'acc ->
-      version:int ->
-      ihl:int ->
-      length:U16.t ->
-      ttl:U8.t ->
-      proto:U8.t ->
-      'acc =
+    with type 'r visitor :=
+      version:int -> ihl:int -> length:U16.t -> ttl:U8.t -> proto:U8.t -> 'r =
   G_checked
 
-module _ : FOLD with type 'acc visitor := 'acc -> n:U32.t -> tail:U8.t -> 'acc =
-  S_sized
+module _ : FOLD with type 'r visitor := n:U32.t -> tail:U8.t -> 'r = S_sized
 
 module _ :
   FOLD
-    with type 'acc visitor :=
-      'acc -> a:U32.t -> hi:int -> lo:int -> b:U32.t -> c:U32.t -> 'acc =
+    with type 'r visitor :=
+      a:U32.t -> hi:int -> lo:int -> b:U32.t -> c:U32.t -> 'r =
   S_overflow
 
 module _ :
   FOLD
-    with type 'acc visitor :=
-      'acc -> n:U32.t -> x:U8.t -> a:U8.t option -> b:U8.t option -> 'acc =
+    with type 'r visitor :=
+      n:U32.t -> x:U8.t -> a:U8.t option -> b:U8.t option -> 'r =
   S_skipped
 
-module _ : FOLD with type 'acc visitor := 'acc -> tag:U8.t -> len:U8.t -> 'acc =
-  S_tails
+module _ : FOLD with type 'r visitor := tag:U8.t -> len:U8.t -> 'r = S_tails
 
 module _ :
-  FOLD
-    with type 'acc visitor :=
-      'acc -> count:U8.t -> pairs:U8.t -> last:U8.t -> 'acc =
+  FOLD with type 'r visitor := count:U8.t -> pairs:U8.t -> last:U8.t -> 'r =
   S_elems
 
 module _ :
   FOLD
-    with type 'acc visitor :=
-      'acc -> kind:U8.t -> body_case_1:U16.t option -> last:U8.t -> 'acc =
+    with type 'r visitor :=
+      kind:U8.t -> body_case_1:U16.t option -> last:U8.t -> 'r =
   S_cases
 
-module _ :
-  FOLD with type 'acc visitor := 'acc -> flag:U8.t -> tail:U8.t -> 'acc =
-  S_huge
+module _ : FOLD with type 'r visitor := flag:U8.t -> tail:U8.t -> 'r = S_huge
 
 module _ :
   FOLD
-    with type 'acc visitor :=
-      'acc ->
+    with type 'r visitor :=
       ipv4_protocol:U8.t option ->
       ipv4_src:U32.t option ->
       ipv4_dst:U32.t option ->
@@ -113,14 +100,11 @@ module _ :
       ipv4_udp_dst_port:U16.t option ->
       ipv6_next_header:U8.t option ->
       ipv6_dst3:U32.t option ->
-      'acc =
+      'r =
   S_capture_step
 
 module _ :
   FOLD
-    with type 'acc visitor :=
-      'acc ->
-      ipv4_protocol:U8.t option ->
-      ipv4_tcp_dst_port:U16.t option ->
-      'acc =
+    with type 'r visitor :=
+      ipv4_protocol:U8.t option -> ipv4_tcp_dst_port:U16.t option -> 'r =
   Stack

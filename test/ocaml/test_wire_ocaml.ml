@@ -1284,12 +1284,12 @@ let words s =
    presence, its join and the jumps to it, or the short code after it copied
    into its branches; and about 490 words on OCaml, 610 on OxCaml, whose
    arithmetic is spelled as calls: each call of [f] gives each field in its
-   carrier, labelled, an option under a layer. [pp] prints the three outputs of a
-   level on three lines. *)
+   carrier, labelled, an option under a layer, and [iter] passes it on.
+   [pp] prints the three outputs of a level on three lines. *)
 let nested_budget target n =
   match target with
-  | `OCaml -> ((47 * n) + 72, (490 * n) + 700)
-  | `OxCaml -> ((132 * n) + 72, (1380 * n) + 250)
+  | `OCaml -> ((47 * n) + 72, (496 * n) + 740)
+  | `OxCaml -> ((132 * n) + 72, (1386 * n) + 290)
 
 (* The scanner's text before its views, and its views, which start with the
    walk of the check. A level of [gated] or [nested] costs the views a module

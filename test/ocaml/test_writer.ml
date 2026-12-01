@@ -296,6 +296,39 @@ let test_no_setter () =
     ]
     (setters Packet_stack.codec)
 
+(* The iter beside a fold is named [iter] beside [fold], [<name>_iter]
+   beside any other, apart from every other name, and runs the fold. *)
+let test_iters () =
+  let a = Field.v "a" uint8 in
+  let ab =
+    Codec.v "Pair"
+      (fun a b -> (a, b))
+      Codec.[ a $ fst; Field.v "b" uint8 $ snd ]
+  in
+  let f = Codec.[ Codec.(a $ fst) ] in
+  let refused what folds needle =
+    match Wire_ocaml.v ~folds ab with
+    | _ -> Alcotest.failf "%s: generated" what
+    | exception Invalid_argument m ->
+        Alcotest.(check bool) (what ^ ": " ^ m) true (contains m needle)
+  in
+  refused "a fold named as the iter of another"
+    Wire_ocaml.[ fold ~name:"count" f; fold ~name:"count_iter" f ]
+    "count_iter";
+  refused "a fold named as the iter of the fold"
+    Wire_ocaml.[ fold f; fold ~name:"iter" f ]
+    "\"iter\"";
+  let src = Wire_ocaml.(to_ml (v ~folds:[ fold f; fold ~name:"count" f ] ab)) in
+  List.iter
+    (fun (what, needle) ->
+      Alcotest.(check bool) what true (contains src needle))
+    [
+      ("the iter", "let[@inline] iter ?stride ");
+      ("the iter of count", "let[@inline] count_iter ?stride ");
+      ( "the iter runs the fold",
+        "match count ?stride ?offs ?lens ?invalid buf ~init:()" );
+    ]
+
 let suite =
   ( "writer",
     [
@@ -305,4 +338,5 @@ let suite =
       Alcotest.test_case "accessors" `Quick test_accessors;
       Alcotest.test_case "accessors named apart" `Quick test_escaped;
       Alcotest.test_case "a record's clashing names" `Quick test_record_clash;
+      Alcotest.test_case "iters beside the folds" `Quick test_iters;
     ] )
