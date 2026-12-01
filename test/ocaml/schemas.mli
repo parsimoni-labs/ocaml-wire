@@ -50,6 +50,16 @@ val lanes_stats : (int * ((int * int) * (int * (bool * bool)))) Reduce.t
 (** [lanes_stats] reduces {!val-lanes} with every combiner and a [previous] of
     two fields, each an expression the SIMD lanes take. *)
 
+val lanes_byte : (int * ((int * int) * (bool * bool))) Reduce.t
+(** [lanes_byte] reduces the byte [C] of {!val-lanes} with every combiner but
+    the sum, each an expression 8-bit SIMD lanes take, a [previous] among them.
+*)
+
+val lanes_nibbles : (int * (int * (int * bool))) Reduce.t
+(** [lanes_nibbles] reduces the two 4-bit fields of the first byte of
+    {!val-lanes}, through a sum past a byte and a [previous] of their sum, in
+    8-bit SIMD lanes. *)
+
 val checked_stats : (int * ((int * int) * (int * (bool * bool)))) Reduce.t
 (** [checked_stats] reduces {!val-checked}: the records whose TTL is not one
     past the record's before, the sum of the lengths past the header, the least

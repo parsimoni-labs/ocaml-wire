@@ -135,25 +135,56 @@ let test_frames () =
         ])
     (buffers ())
 
-(* [G_lanes.stats], which on OxCaml for arm64 or amd64 reads four records per
-   SIMD register, against [View.reduce]: groups of four and their tails, in
-   slots too wide and too narrow for a record. *)
+(* The reductions of [G_lanes], which on OxCaml for arm64 or amd64 read
+   records in SIMD registers, four in 32-bit lanes ([stats]) or sixteen in
+   8-bit lanes ([byte], [nibbles]), against [View.reduce]: groups and their
+   tails, more groups than one block of byte lanes counts, in slots too wide
+   and too narrow for a record. *)
 let test_lanes () =
   let rnd = Random.State.make [| 641 |] in
   let lsize = Codec.min_size Schemas.lanes in
+  (* A reduction's value, compared as [( = )] compares it. *)
+  let same (type a) name (r : a Reduce.t)
+      (gen : ?stride:int -> ?offs:int array -> ?lens:int array -> bytes -> _)
+      ?stride buf what =
+    let value =
+      Alcotest.testable (Fmt.any "<value>") (fun (x : a) y -> x = y)
+    in
+    Alcotest.check
+      Alcotest.(result value (pair error value))
+      (Fmt.str "%s, %s" name what)
+      (View.reduce ?stride Schemas.lanes r buf)
+      (gen ?stride buf)
+  in
   List.iter
     (fun n ->
       let buf = Bytes.init n (fun _ -> Char.chr (Random.State.int rnd 256)) in
       let check ?stride what =
         Alcotest.check result what
           (View.reduce ?stride Schemas.lanes Schemas.lanes_stats buf)
-          (G_lanes.stats ?stride buf)
+          (G_lanes.stats ?stride buf);
+        same "byte" Schemas.lanes_byte G_lanes.byte ?stride buf what;
+        same "nibbles" Schemas.lanes_nibbles G_lanes.nibbles ?stride buf what
       in
       check "back to back";
       List.iter
         (fun stride -> Fmt.kstr (check ~stride) "slots of %d" stride)
         [ lsize - 1; lsize; lsize + 1; 64 ])
-    [ 0; 3; 4; 15; 16; 17; 31; 64; 4 * 101; (4 * 4 * 257) + 5 ]
+    [
+      0;
+      3;
+      4;
+      15;
+      16;
+      17;
+      31;
+      64;
+      4 * 101;
+      (4 * 4 * 257) + 5;
+      (4 * 16 * 2) + 12;
+      (4 * 16 * 255) + (4 * 16 * 3) + 7;
+      (64 * 16 * 256) + 64;
+    ]
 
 let suite =
   ( "reduce",

@@ -141,7 +141,9 @@
   before, which only a reduction reads. `View.reduce c r buf` checks the
   records back to back or in slots and reduces those that pass, and
   `Wire_ocaml.reduce` and `Wire_rust.v ~reduces` compile the same reduction
-  into the generated module (#641, @samoht)
+  into the generated module; on OxCaml with `~simd:true` it reads sixteen
+  records per SIMD register, one in each 8-bit lane, where its fields share
+  a byte, and four in 32-bit lanes otherwise (#641, @samoht)
 
 - `Wire.Asn1`, experimental, its API might break in later releases: ASN.1
   DER types made codecs by `Asn1.codec` and verified by everparse-asn1 through

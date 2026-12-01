@@ -172,6 +172,11 @@ bytes -> (int, Error.t * int) result`, which runs on the walks of a fold of
 the fields the expressions read and evaluates them as straight-line code,
 with no closure of the caller's; `Wire_rust.v ~reduces` gives
 `frame_loss(buf, Records::Slots(1115))`, a plain loop over `chunks_exact`.
+On OxCaml, `Wire_ocaml.v ~simd:true` reads `frame_loss`'s records sixteen at
+a time, the master channel frame count of each in an 8-bit lane of one SIMD
+register: its fields share a byte and its values lie in a byte, so the lanes
+compute modulo 256 and compare exactly. A reduction whose fields span the
+first four bytes reads four records at a time in 32-bit lanes.
 
 ## The generated module
 

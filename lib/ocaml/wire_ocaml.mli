@@ -124,11 +124,15 @@ val v :
     no check, enum or map, also gets [X4], four records in the lanes of a SIMD
     register; and a reduction over records that every [min_size] bytes of which
     pass the check, whose fields each sit in a byte of the first four, reads
-    records back to back or in slots four at a time, each in a 32-bit lane,
-    where its expressions compute below [2{^31}] with additions, subtractions,
-    bitwise operations, constant shifts, comparisons and [previous]. The module
-    then needs the runtime's [Vec], which exists on OxCaml for arm64 (NEON) and
-    amd64 (SSE) only.
+    records back to back or in slots several at a time, with additions,
+    subtractions, bitwise operations, constant shifts, comparisons and
+    [previous]: sixteen at a time, each in an 8-bit lane, where its fields share
+    one byte, it has no sum and every value it compares, shifts right, takes the
+    minimum or maximum of or carries to the next record lies in [[0, 255]]; four
+    at a time otherwise, each in a 32-bit lane, where those values lie in
+    [\[0, 2{^32})] and those it sums or takes the minimum or maximum of below
+    [2{^31}]. The module then needs the runtime's [Vec], which exists on OxCaml
+    for arm64 (NEON) and amd64 (SSE) only.
 
     Each input parameter of [c] ({!Wire.Param.input}) is a labelled argument,
     after [~off], of [check], [validate], [decode], [encode] and [size], in the

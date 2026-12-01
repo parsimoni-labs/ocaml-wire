@@ -198,17 +198,25 @@ let identity = function
 
    On OxCaml for arm64 or amd64, with [~simd:true], a reduction over records
    that every record of [min_size] bytes passes, whose fields each sit in a
-   byte of the first four, reads four records per SIMD register: the first
-   four bytes of each, one 32-bit lane each ([Vec.gather]). Each expression
-   becomes lane operations, each value a lane, each condition a lane of all
-   bits set or none, which the leaf accumulates in lanes, combined once per
-   block of records. Every value stays below [2{^31}], so a lane's signed
-   comparisons are the OCaml ones. The records left are reduced one at a
-   time. *)
+   byte of the first four, reads many records per SIMD register: sixteen in
+   8-bit lanes when its fields share one byte ([Vec.gather8]), four in 32-bit
+   lanes otherwise, the first four bytes of each ([Vec.gather]). Each
+   expression becomes lane operations, each value a lane, each condition a
+   lane of all bits set or none, which the leaf accumulates in lanes,
+   combined once per block of records. The records left are reduced one at a
+   time.
+
+   A lane of [bits] bits holds a value modulo [2{^bits}]: additions,
+   subtractions, bitwise operations and left shifts keep that, so a lane
+   holds the value itself wherever its range lies in [\[0, 2{^bits})]. A
+   comparison, a right shift, a minimum or maximum, a sum and the value a
+   [previous] carries to the next record need that; a 32-bit minimum or
+   maximum and a sum need the range below [2{^31}] too. *)
 
 exception No_lanes
 
 type lanes = {
+  bits : int;  (** 8 or 32. *)
   out : Buffer.t;  (** The let-bindings of a group's body. *)
   consts : (int, string) Hashtbl.t;  (** The constants, bound once. *)
   fresh : int ref;
@@ -218,6 +226,31 @@ type lanes = {
   updates : (int * string) list ref;  (** Each carry's next value. *)
   taken : (string, string) Hashtbl.t;  (** Each field, taken out once. *)
 }
+
+(* The records in one register. *)
+let count l = 128 / l.bits
+
+(* The [Vec] operation [f] on lanes of [l.bits] bits: the bitwise ones work
+   on any. *)
+let op l f =
+  match f with
+  | "logand" | "logor" | "logxor" | "lognot" | "is_all_zero" -> f
+  | _ -> if l.bits = 8 then f ^ "8" else f
+
+let exact l e =
+  let lo, hi = l.range e in
+  lo >= 0 && hi < 1 lsl l.bits
+
+let signed l e =
+  let lo, hi = l.range e in
+  lo >= 0 && hi < 1 lsl (l.bits - 1)
+
+let need c = if not c then raise No_lanes
+
+(* [x land m] holds the lane of [x] when [m] sets every bit of the lane. *)
+let keeps l m =
+  let all = (1 lsl l.bits) - 1 in
+  m land all = all
 
 let const l n =
   match Hashtbl.find_opt l.consts n with
@@ -233,14 +266,16 @@ let bind l e =
   Buffer.add_string l.out ("let " ^ v ^ " = " ^ e ^ " in\n");
   v
 
+let shift l f k v =
+  need (k >= 0 && k < l.bits);
+  if k = 0 then v else bind l (Fmt.str "V.%s %d %s" (op l f) k v)
+
 let rec lane_int l (e : int T.expr) =
-  let lo, hi = l.range e in
-  if lo < 0 || hi > 0x7FFF_FFFF then raise No_lanes;
   let r = lane_int l in
   let bin f a b =
     let a = r a in
     let b = r b in
-    bind l (Fmt.str "V.%s %s %s" f a b)
+    bind l (Fmt.str "V.%s %s %s" (op l f) a b)
   in
   match e with
   | T.Int n -> const l n
@@ -248,13 +283,10 @@ let rec lane_int l (e : int T.expr) =
       match Hashtbl.find_opt l.taken n with
       | Some v -> v
       | None ->
-          let shift, width = l.field n in
-          let w =
-            if shift = 0 then "w"
-            else bind l (Fmt.str "V.shift_right_logical %d w" shift)
-          in
+          let s, width = l.field n in
+          let w = shift l "shift_right_logical" s "w" in
           let v =
-            if shift + width = 32 then w
+            if s + width = l.bits then w
             else
               bind l (Fmt.str "V.logand %s %s" w (const l ((1 lsl width) - 1)))
           in
@@ -262,16 +294,21 @@ let rec lane_int l (e : int T.expr) =
           v)
   | T.Add (a, b) -> bin "add" a b
   | T.Sub (a, b) -> bin "sub" a b
+  (* A mask whose low [bits] bits are all set keeps a lane's value. *)
+  | T.Land (a, T.Int m) when keeps l m -> r a
+  | T.Land (T.Int m, a) when keeps l m -> r a
   | T.Land (a, b) -> bin "logand" a b
   | T.Lor (a, b) -> bin "logor" a b
   | T.Lxor (a, b) -> bin "logxor" a b
-  | T.Lsl (a, T.Int k) -> bind l (Fmt.str "V.shift_left %d %s" k (r a))
-  | T.Lsr (a, T.Int k) -> bind l (Fmt.str "V.shift_right_logical %d %s" k (r a))
+  | T.Lsl (a, T.Int k) -> shift l "shift_left" k (r a)
+  | T.Lsr (a, T.Int k) ->
+      need (exact l a);
+      shift l "shift_right_logical" k (r a)
   | T.Cast (`U64, a) -> r a
   | T.Cast (w, a) ->
       let m = match w with `U8 -> 0xFF | `U16 -> 0xFFFF | _ -> 0xFFFF_FFFF in
       let a' = r a in
-      if snd (l.range a) <= m then a'
+      if (exact l a && snd (l.range a) <= m) || m >= (1 lsl l.bits) - 1 then a'
       else bind l (Fmt.str "V.logand %s %s" a' (const l m))
   | T.If_then_else (c, a, b) ->
       let c = lane_bool l c in
@@ -282,40 +319,56 @@ let rec lane_int l (e : int T.expr) =
       let b = bind l (Fmt.str "V.logand %s %s" nc b) in
       bind l (Fmt.str "V.logor %s %s" a b)
   | T.Previous (_, inner) ->
+      need (exact l inner);
       let k = !(l.lag) in
       incr l.lag;
       let v = r inner in
       l.updates := (k, v) :: !(l.updates);
-      bind l (Fmt.str "V.before !l%d %s" k v)
+      bind l (Fmt.str "V.%s pv%d %s" (op l "before") k v)
   | _ -> raise No_lanes
 
 and lane_bool l (e : bool T.expr) =
   let b = lane_bool l and i = lane_int l in
-  let ints : type a. a T.expr -> a T.expr -> string * string =
-   fun x y ->
+  (* An order compares lanes signed: values at or past [2{^(bits - 1)}] are
+     compared with their top bit flipped, which orders them unsigned. *)
+  let top = 1 lsl (l.bits - 1) in
+  let flipped (e : int T.expr) =
+    match e with
+    | T.Int n -> const l (n lxor top)
+    | _ -> bind l (Fmt.str "V.logxor %s %s" (i e) (const l top))
+  in
+  let ints : type a. order:bool -> a T.expr -> a T.expr -> string * string =
+   fun ~order x y ->
     match (R.as_int x, R.as_int y, R.as_bool x, R.as_bool y) with
     | Some x, Some y, _, _ ->
-        let x = i x in
-        (x, i y)
+        need (exact l x && exact l y);
+        let lane =
+          if order && not (signed l x && signed l y) then flipped else i
+        in
+        let x = lane x in
+        (x, lane y)
     | _, _, Some x, Some y ->
+        (* {!Reduce.check} orders no condition. *)
+        need (not order);
         let x = b x in
         (x, b y)
     | _ -> assert false
   in
-  let op f (x, y) = bind l (Fmt.str "V.%s %s %s" f x y) in
+  let op f (x, y) = bind l (Fmt.str "V.%s %s %s" (op l f) x y) in
   let neg v = bind l (Fmt.str "V.lognot %s" v) in
+  let eq x y = ints ~order:false x y and cmp x y = ints ~order:true x y in
   match e with
   | T.Bool true -> const l (-1)
   | T.Bool false -> const l 0
-  | T.Eq (x, y) -> op "equal" (ints x y)
-  | T.Ne (x, y) -> neg (op "equal" (ints x y))
-  | T.Gt (x, y) -> op "greater" (ints x y)
+  | T.Eq (x, y) -> op "equal" (eq x y)
+  | T.Ne (x, y) -> neg (op "equal" (eq x y))
+  | T.Gt (x, y) -> op "greater" (cmp x y)
   | T.Lt (x, y) ->
-      let x, y = ints x y in
+      let x, y = cmp x y in
       op "greater" (y, x)
-  | T.Le (x, y) -> neg (op "greater" (ints x y))
+  | T.Le (x, y) -> neg (op "greater" (cmp x y))
   | T.Ge (x, y) ->
-      let x, y = ints x y in
+      let x, y = cmp x y in
       neg (op "greater" (y, x))
   | T.And (x, y) ->
       let x = b x in
@@ -334,69 +387,94 @@ let lane_cond l (e : bool T.expr) =
   | T.Not x -> (lane_bool l x, true)
   | _ -> (lane_bool l e, false)
 
-(* The records of a block, at most [2{^28}] groups, and fewer for a sum,
+(* The groups of a block: a count's byte lanes add at most one a group, up
+   to 255; 32-bit lanes take at most [2{^28}] groups, and fewer for a sum,
    whose lanes may not pass [2{^31}]. *)
 let block l leaves =
-  List.fold_left
-    (fun b (Leaf x) ->
-      match (x.kind, x.int) with
-      | `Sum, Some e ->
-          Stdlib.min b (Stdlib.max 1 (0x7FFF_FFFF / (snd (l.range e) + 1) / 4))
-      | _ -> b)
-    (1 lsl 28) leaves
+  if l.bits = 8 then 255
+  else
+    List.fold_left
+      (fun b (Leaf x) ->
+        match (x.kind, x.int) with
+        | `Sum, Some e ->
+            Stdlib.min b
+              (Stdlib.max 1 (0x7FFF_FFFF / (snd (l.range e) + 1) / 4))
+        | _ -> b)
+      (1 lsl 28) leaves
 
 (* The leaves of [r] in lanes: each one's index, combiner, lane value or
-   condition, and whether the condition is negated. *)
+   condition, and whether the condition is negated. A byte lane holds no
+   sum, and compares its minimum and maximum unsigned. *)
 let lane_leaves l r =
+  let value e =
+    need (if l.bits = 8 then exact l e else signed l e);
+    lane_int l e
+  in
   List.mapi
     (fun i (Leaf x) ->
       match (x.kind, x.int, x.cond) with
-      | `Sum, Some e, _ -> (i, `Sum, lane_int l e, false)
-      | `Min, Some e, _ -> (i, `Min, lane_int l e, false)
-      | `Max, Some e, _ -> (i, `Max, lane_int l e, false)
+      | `Sum, Some e, _ ->
+          need (l.bits = 32);
+          (i, `Sum, value e, false)
+      | `Min, Some e, _ -> (i, `Min, value e, false)
+      | `Max, Some e, _ -> (i, `Max, value e, false)
       | k, _, Some c ->
           let m, neg = lane_cond l c in
           (i, k, m, neg)
       | _ -> assert false)
     (leaves r)
 
-(* A group's body: its four records loaded, reduced into the accumulators,
-   and the carries moved on. *)
-let lane_body l accs =
+(* A group's body: its records loaded, the byte [byte] of each in 8-bit
+   lanes, reduced into the accumulators, and the carries moved on: each
+   [previous] reads the lanes [pv<k>], stored back to [l<k>] by the [last]
+   group of a turn and bound for the next group otherwise, so the register
+   allocator moves no lanes between the groups of a turn. *)
+let lane_body l ~byte ~last accs =
   let body = Buffer.create 1024 in
   let bf fmt = Fmt.kstr (fun s -> Buffer.add_string body s) fmt in
-  bf "let w = V.gather buf !off stride in\n%s" (Buffer.contents l.out);
+  if l.bits = 8 then bf "let w = V.gather8 buf (!off + %d) stride in\n" byte
+  else bf "let w = V.gather buf !off stride in\n";
+  Buffer.add_string body (Buffer.contents l.out);
   List.iter
     (fun (i, k, v, neg) ->
+      let acc f = bf "a%d := V.%s !a%d %s;\n" i (op l f) i v in
       match (k, neg) with
-      | `Sum, _ -> bf "a%d := V.add !a%d %s;\n" i i v
-      | `Min, _ -> bf "a%d := V.min !a%d %s;\n" i i v
-      | `Max, _ -> bf "a%d := V.max !a%d %s;\n" i i v
-      | `Count, _ -> bf "a%d := V.sub !a%d %s;\n" i i v
+      | `Sum, _ -> acc "add"
+      | `Min, _ -> acc "min"
+      | `Max, _ -> acc "max"
+      | `Count, _ -> acc "sub"
       (* [any e]: some lane of [e]; [all e]: no lane of [not e]. *)
       | `Any, false | `All, true -> bf "a%d := V.logor !a%d %s;\n" i i v
       | `Any, true | `All, false ->
           bf "a%d := V.logor !a%d (V.lognot %s);\n" i i v)
     accs;
-  List.iter (fun (k, v) -> bf "l%d := %s;\n" k v) (List.rev !(l.updates));
+  let updates = List.rev !(l.updates) in
+  if last then List.iter (fun (k, v) -> bf "l%d := %s;\n" k v) updates;
   bf "off := !off + step;\n";
+  if not last then List.iter (fun (k, v) -> bf "let pv%d = %s in\n" k v) updates;
   Buffer.contents body
 
-(* Each accumulator of a block combined into its leaf's. *)
-let pp_lane_combine b accs =
+(* Each accumulator of a block combined into its leaf's: [f] of the lanes
+   [ks] of [a<i>], in a balanced tree. *)
+let rec fold_lanes l f i = function
+  | [ k ] -> Fmt.str "V.%s !a%d %d" (op l "get") i k
+  | ks ->
+      let n = List.length ks / 2 in
+      let lo = List.filteri (fun j _ -> j < n) ks
+      and hi = List.filteri (fun j _ -> j >= n) ks in
+      Fmt.str "%s (%s) (%s)" f (fold_lanes l f i lo) (fold_lanes l f i hi)
+
+let pp_lane_combine l b accs =
   let pf fmt = Fmt.kstr (fun s -> Buffer.add_string b s) fmt in
   if List.exists (fun (_, k, _, neg) -> k = `Count && neg) accs then
-    pf "let records = 4 * (stop - start) in\n";
-  let lanes f i =
-    Fmt.str
-      "%s (%s (V.get !a%d 0) (V.get !a%d 1)) (%s (V.get !a%d 2) (V.get !a%d 3))"
-      f f i i f i i
-  in
+    pf "let records = %d * (stop - start) in\n" (count l);
+  let lanes f i = fold_lanes l f i (List.init (count l) Fun.id) in
+  let sum = op l "sum" in
   List.iter
     (fun (i, k, _, neg) ->
       match (k, neg) with
-      | `Sum, _ | `Count, false -> pf "r%d := !r%d + V.sum !a%d;\n" i i i
-      | `Count, true -> pf "r%d := !r%d + records - V.sum !a%d;\n" i i i
+      | `Sum, _ | `Count, false -> pf "r%d := !r%d + V.%s !a%d;\n" i i sum i
+      | `Count, true -> pf "r%d := !r%d + records - V.%s !a%d;\n" i i sum i
       | `Min, _ ->
           pf "r%d := Stdlib.min !r%d (%s);\n" i i (lanes "Stdlib.min" i)
       | `Max, _ ->
@@ -405,19 +483,38 @@ let pp_lane_combine b accs =
       | `All, _ -> pf "if not (V.is_all_zero !a%d) then r%d := false;\n" i i)
     accs
 
-(* The function [lanes ~stride n] of the reduction [r] of [t], which
-   reduces the first [n / 4 * 4] of the [n] slots of [stride] bytes from
-   offset 0 of [buf], into its accumulators and carries, and answers how
-   many; or [None] where the reduction has no lanes. *)
-let lanes_ml t fields ~lane ~range =
-  let (R r) = t.reduction in
-  let field n =
-    match lane (fst (List.assoc n fields)) with
-    | Some (s, w) when s + w <= 32 -> (s, w)
-    | _ -> raise No_lanes
+(* The byte all of [fields] sit in, by their shifts in a 32-bit lane, if
+   they share one. *)
+let one_byte shifts =
+  match List.sort_uniq Int.compare (List.map (fun (s, _) -> s / 8) shifts) with
+  | [] -> Some 0
+  | [ b ] -> Some b
+  | _ -> None
+
+(* The state of lanes of [bits] bits over [fields], and the byte their
+   fields share in 8-bit lanes; [No_lanes] where none serves. *)
+let lane_state ~bits fields ~lane ~range =
+  let shifts =
+    List.map
+      (fun (n, ((f : field), _)) ->
+        match lane f with
+        | Some (s, w) when s + w <= 32 -> (n, (s, w))
+        | _ -> raise No_lanes)
+      fields
   in
-  let l =
-    {
+  let byte =
+    if bits = 32 then 0
+    else
+      match one_byte (List.map snd shifts) with
+      | Some b -> b
+      | None -> raise No_lanes
+  in
+  let field n =
+    let s, w = List.assoc n shifts in
+    (s - (8 * byte), w)
+  in
+  ( {
+      bits;
       out = Buffer.create 1024;
       consts = Hashtbl.create 8;
       fresh = ref 0;
@@ -426,41 +523,68 @@ let lanes_ml t fields ~lane ~range =
       lag = ref 0;
       updates = ref [];
       taken = Hashtbl.create 8;
-    }
+    },
+    byte )
+
+(* The lanes of [bits] bits of the reduction [r], or [No_lanes]: the
+   function [lanes ~stride n], which reduces the first whole groups of the
+   [n] slots of [stride] bytes from offset 0 of [buf] into its accumulators
+   and carries and answers how many records they hold, and the records in a
+   group. *)
+let lanes_of ~bits r fields ~lane ~range =
+  let l, byte = lane_state ~bits fields ~lane ~range in
+  let accs = lane_leaves l r in
+  let b = Buffer.create 2048 in
+  let pf fmt = Fmt.kstr (fun s -> Buffer.add_string b s) fmt in
+  let lags = Reduce.previous r in
+  let n = count l and v = op l "v" in
+  pf "let[@inline] lanes ~stride n =\nlet module V = Wire_runtime.Vec in\n";
+  Hashtbl.iter (fun k c -> pf "let %s = V.%s %d in\n" c v k) l.consts;
+  List.iteri (fun k _ -> pf "let l%d = ref (V.%s !p%d) in\n" k v k) lags;
+  pf
+    "let groups = n / %d in\n\
+     let g = ref 0 and off = ref 0 and step = %d * stride in\n\
+     while !g < groups do\n\
+     let start = !g in\n\
+     let stop = Stdlib.min groups (start + %d) in\n"
+    n n
+    (block l (leaves r));
+  List.iter
+    (fun (i, k, _, _) ->
+      let init =
+        match k with `Min -> if bits = 8 then 0xFF else 0x7FFF_FFFF | _ -> 0
+      in
+      pf "let a%d = ref (V.%s %d) in\n" i v init)
+    accs;
+  let carried =
+    String.concat ""
+      (List.mapi (fun k _ -> Fmt.str "let pv%d = !l%d in\n" k k) lags)
   in
-  match lane_leaves l r with
-  | exception No_lanes -> None
-  | accs ->
-      let b = Buffer.create 2048 in
-      let pf fmt = Fmt.kstr (fun s -> Buffer.add_string b s) fmt in
-      let lags = Reduce.previous r in
-      pf "let[@inline] lanes ~stride n =\nlet module V = Wire_runtime.Vec in\n";
-      Hashtbl.iter (fun n v -> pf "let %s = V.v %d in\n" v n) l.consts;
-      List.iteri (fun k _ -> pf "let l%d = ref (V.v !p%d) in\n" k k) lags;
-      pf
-        "let groups = n / 4 in\n\
-         let g = ref 0 and off = ref 0 and step = 4 * stride in\n\
-         while !g < groups do\n\
-         let start = !g in\n\
-         let stop = Stdlib.min groups (start + %d) in\n"
-        (block l (leaves r));
-      List.iter
-        (fun (i, k, _, _) ->
-          pf "let a%d = ref (V.v %s) in\n" i
-            (if k = `Min then "0x7FFF_FFFF" else "0"))
-        accs;
-      let body = lane_body l accs in
-      (* Two groups a turn, so the loop tests its bound and polls once per
-         eight records. *)
-      pf "while !g + 2 <= stop do\n%s%sg := !g + 2\ndone;\n" body body;
-      pf "if !g < stop then begin\n%sincr g\nend;\n" body;
-      pp_lane_combine b accs;
-      pf "done;\n";
-      List.iteri
-        (fun k _ -> pf "if groups > 0 then p%d := V.get !l%d 3;\n" k k)
-        lags;
-      pf "groups * 4\nin\n";
-      Some (Buffer.contents b)
+  let body = lane_body l ~byte accs in
+  (* Two groups a turn, so the loop tests its bound and polls once per two
+     registers of records. *)
+  pf "while !g + 2 <= stop do\n%s%s%sg := !g + 2\ndone;\n" carried
+    (body ~last:false) (body ~last:true);
+  pf "if !g < stop then begin\n%s%sincr g\nend;\n" carried (body ~last:true);
+  pp_lane_combine l b accs;
+  pf "done;\n";
+  List.iteri
+    (fun k _ ->
+      pf "if groups > 0 then p%d := V.%s !l%d %d;\n" k (op l "get") k (n - 1))
+    lags;
+  pf "groups * %d\nin\n" n;
+  (Buffer.contents b, n)
+
+(* The lanes of the reduction of [t] and the records in a group: in bytes
+   where they serve, else in 32 bits, else [None]. *)
+let lanes_ml t fields ~lane ~range =
+  let (R r) = t.reduction in
+  let lanes bits =
+    match lanes_of ~bits r fields ~lane ~range with
+    | x -> Some x
+    | exception No_lanes -> None
+  in
+  match lanes 8 with Some x -> Some x | None -> lanes 32
 
 (* {2 The function} *)
 
@@ -529,11 +653,11 @@ let pp_head ppf t fields =
     (result r (ref 0))
     (result r (ref 0))
 
-(* The records back to back and in slots through the lanes [text] of
-   records of [size] bytes: every slot of [size] bytes or more holds a
-   record that passes its check, so the lanes take the first and the walk
-   the rest. *)
-let through_lanes ppf ~step ~text ~size ~back =
+(* The records back to back and in slots through the lanes [text], groups
+   of [group] records of [size] bytes: every slot of [size] bytes or more
+   holds a record that passes its check, so the lanes take the first and the
+   walk the rest. *)
+let through_lanes ppf ~step ~text ~group ~size ~back =
   Fmt.pf ppf "%s" text;
   let rest stride =
     Fmt.str
@@ -555,7 +679,7 @@ let through_lanes ppf ~step ~text ~size ~back =
        let whole = length / %d * %d in@\n\
        if whole = length then Ok ()@\n\
        else Error (window_error buf whole (length - whole), ())"
-      (4 * size) back
+      (group * size) back
       (rest (string_of_int size))
       size size,
     Fmt.str
@@ -575,7 +699,9 @@ let pp_ml ?lanes ppf ~module_name ~size t fields =
   let lanes =
     match (lanes, size) with
     | Some (lane, range), Some size when size >= 4 ->
-        Option.map (fun text -> (text, size)) (lanes_ml t fields ~lane ~range)
+        Option.map
+          (fun (text, group) -> (text, group, size))
+          (lanes_ml t fields ~lane ~range)
     | _ -> None
   in
   let back, slots =
@@ -589,9 +715,9 @@ let pp_ml ?lanes ppf ~module_name ~size t fields =
              | () -> Ok ()@\n\
              | exception Refused () -> Error (slot_error buf ~stride, ()))"
             step )
-    | Some (text, size) ->
-        (* Fewer than four records go through the fold's own loop. *)
-        through_lanes ppf ~step ~text ~size
+    | Some (text, group, size) ->
+        (* Fewer records than a group go through the fold's own loop. *)
+        through_lanes ppf ~step ~text ~group ~size
           ~back:(Scan_module.fold_back ~fold ~step ~size:(Some size))
   in
   Fmt.pf ppf

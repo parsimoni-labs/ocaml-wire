@@ -61,7 +61,12 @@ let () =
         v ~name:"g_overflow" Schemas.overflow;
         v ~name:"g_remainder" Schemas.remainder;
         v ~name:"g_lanes" ~simd
-          ~reduces:[ reduce ~name:"stats" Schemas.lanes_stats ]
+          ~reduces:
+            [
+              reduce ~name:"stats" Schemas.lanes_stats;
+              reduce ~name:"byte" Schemas.lanes_byte;
+              reduce ~name:"nibbles" Schemas.lanes_nibbles;
+            ]
           Schemas.lanes;
         v ~name:"s_sized" ~folds:[ fold_paths [ "n"; "tail" ] ] Schemas.sized;
         v ~name:"s_overflow"

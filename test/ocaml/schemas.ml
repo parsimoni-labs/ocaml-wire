@@ -206,6 +206,7 @@ type lanes = int * int * UInt8.t * int * int * int * int
 let lanes_make a b c d e f g = (a, b, c, d, e, f, g)
 let lanes_a = Field.v "A" (bits ~width:4 U8)
 let lanes_c = Field.v "C" uint8
+let lanes_b = Field.v "B" (bits ~width:4 U8)
 let lanes_e = Field.v "E" (bits ~width:5 U16be)
 
 let lanes =
@@ -213,7 +214,7 @@ let lanes =
     Codec.
       [
         (lanes_a $ fun (x, _, _, _, _, _, _) -> x);
-        (Field.v "B" (bits ~width:4 U8) $ fun (_, x, _, _, _, _, _) -> x);
+        (lanes_b $ fun (_, x, _, _, _, _, _) -> x);
         (lanes_c $ fun (_, _, x, _, _, _, _) -> x);
         (Field.v "D" (bits ~width:3 U16be) $ fun (_, _, _, x, _, _, _) -> x);
         (lanes_e $ fun (_, _, _, _, x, _, _) -> x);
@@ -232,6 +233,30 @@ let lanes_stats =
          (pair
             (max (Expr.previous ~first:(int 7) e))
             (pair (any Expr.(e > a)) (all Expr.(c >= a))))))
+
+let lanes_byte =
+  let c = Field.ref lanes_c in
+  Reduce.(
+    pair
+      (count Expr.(c <> (previous ~first:(int 255) c + int 1) land int 0xFF))
+      (pair
+         (pair
+            (min Expr.((c lsr int 1) lxor int 0x55))
+            (max (Expr.previous ~first:(int 7) c)))
+         (pair
+            (any Expr.(c > int 100))
+            (all Expr.((c lsl int 1) land int 0xFF <> int 2)))))
+
+let lanes_nibbles =
+  let a = Field.ref lanes_a and b = Field.ref lanes_b in
+  Reduce.(
+    pair
+      (count Expr.(a = b))
+      (pair
+         (min Expr.((a + int 300 - b) land int 0xF))
+         (pair
+            (max Expr.((a lsl int 2) + b))
+            (any Expr.(previous ~first:(int 0) (a + b) > int 20)))))
 
 type eth = string * string * UInt16.t
 
