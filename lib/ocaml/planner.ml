@@ -695,6 +695,15 @@ let rec plain_of : type a. a T.typ -> a -> int64 option =
       Option.map Int64.of_int (T.int_of t v)
   | _ -> None
 
+(* Whether [nodes] hold bytes that each pass a condition. *)
+let rec holds_each nodes =
+  List.exists
+    (function
+      | Tail (Each _, _) -> true
+      | Gate (_, _, _, body) | Region (_, _, body) -> holds_each body
+      | Prefix _ | Span _ | Test _ | Tail _ | Elems _ -> false)
+    nodes
+
 let rec record st path (s : T.struct_) =
   if s.params <> [] then fail_unsupported "the codec has parameters";
   let outer = st.this in
@@ -895,6 +904,11 @@ and items : type a.
               tests,
               n + k )
         | Test _ as t -> (fields, tests @ [ t ], n)
+        | Region (_, _, nodes) when holds_each nodes ->
+            fail_unsupported
+              "an element that holds a byte_array_where, whose bytes are a \
+               loop of their own where an element is fields at constant \
+               offsets"
         | _ -> fail_unsupported "an element of variable size")
       ([], [], 0) body
   in

@@ -602,7 +602,11 @@ let test_bytes_where () =
   in
   has "the accessor" (mli c) "val x : t -> string";
   has "the loop" (ml c) "let rec each";
-  has "the codec's error" (ml c) "Per_byte"
+  has "the codec's error" (ml c) "Per_byte";
+  let xs = Field.v "xs" (array ~len:(int 2) (codec c)) in
+  match ml (Codec.v "Xs" Fun.id Codec.[ xs $ Fun.id ]) with
+  | _ -> Alcotest.fail "an element that holds it was generated"
+  | exception Invalid_argument m -> has "its refusal" m "byte_array_where"
 
 (* A division and a remainder divide as written by a divisor the ranges prove
    positive. By any other, which the codec accepts under a guard, the code
