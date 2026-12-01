@@ -197,8 +197,7 @@ let plain_num ~unboxed (kind : L.num) ~bytes x =
   let word v = if unboxed then Fmt.str "(Int64_u.of_int64 %s)" v else v in
   match (kind, bytes) with
   | Uint, _ -> Fmt.str "(%s.UInt63.to_int %s)" rt x
-  | Float, 4 when unboxed ->
-      Fmt.str "(Int32_u.of_int32 (%s.Float32.to_bits %s))" rt x
+  | Float, 4 when unboxed -> Fmt.str "(%s.Target.float32_bits %s)" rt x
   | Float, 4 -> Fmt.str "(%s.Float32.to_bits %s)" rt x
   | Float, _ -> Fmt.kstr word "(Int64.bits_of_float %s)" x
   | Uint64, _ -> Fmt.kstr word "(%s.UInt64.to_int64 %s)" rt x

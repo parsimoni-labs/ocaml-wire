@@ -20,6 +20,10 @@ external unsigned_compare : int64_u -> int64_u -> int @@ portable
 (** [unsigned_compare a b] compares [a] and [b] as unsigned integers, in one
     comparison. *)
 
+val[@zero_alloc] float32_bits : float -> int32_u @@ portable
+(** [float32_bits x] is [Float32.to_bits x] as an [int32_u], computed with no
+    allocation, for the writes of the code [Wire_ocaml] writes for OxCaml. *)
+
 (** Reads and writes at an [int] offset of a buffer the caller may hold
     [local], for the code [Wire_ocaml] writes for OxCaml: the same names as
     {!Unchecked} and as [Bytes]' checked reads, so a generated module reads a

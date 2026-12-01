@@ -18,6 +18,27 @@ let[@inline always] offset off =
 external unsigned_compare : int64_u -> int64_u -> int @@ portable
   = "%int64#_unsigned_compare"
 
+(* [Float32.to_bits] on unboxed integers, so that a write calls nothing that
+   boxes: a signalling NaN keeps the top 23 bits of its payload. *)
+let[@inline always] float32_bits x =
+  let d = Int64_u.bits_of_float x in
+  let payload =
+    Int64_u.to_int
+      (Int64_u.shift_right_logical
+         (Int64_u.logand d #0x000F_FFFF_FFFF_FFFFL)
+         29)
+  in
+  if
+    Int64_u.equal
+      (Int64_u.logand d #0x7FF8_0000_0000_0000L)
+      #0x7FF0_0000_0000_0000L
+    && payload <> 0
+  then
+    Int32_u.of_int
+      ((Int64_u.to_int (Int64_u.shift_right_logical d 63) lsl 31)
+      lor 0x7F80_0000 lor payload)
+  else Int32_u.bits_of_float x
+
 module Local = struct
   external get8 : bytes @ local -> int -> char @@ portable = "%bytes_unsafe_get"
   external set8 : bytes @ local -> int -> char -> unit @@ portable = "%bytes_unsafe_set"
