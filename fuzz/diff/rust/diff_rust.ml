@@ -23,6 +23,7 @@ let op_frames = 6
 let op_index = 7
 let op_raw = 8
 let op_set_last = 9
+let op_back = 10
 
 external call : bytes -> bytes -> bytes -> bytes -> bytes -> int
   = "wire_rs_call_stub"
@@ -152,13 +153,25 @@ let fold_ops m sel (name, outputs) =
     | -1, _ -> Alcobar.failf "rust %s over an index: refused" name
     | n, res -> frames outputs res n
   in
+  (* At most one record per byte, then the error from the cell [tail]. *)
+  let back buf =
+    let len = Bytes.length buf in
+    let tail = (len + 1) * (k + 1) in
+    let res = Bytes.create (8 * (tail + 1024)) in
+    match run m ~op:op_back ~sel ~len ~extra:[ tail ] ~res buf with
+    | -1, _ -> Alcobar.failf "rust %s back to back: refused" name
+    | n, res when n >= 0 -> (frames outputs res n, None)
+    | n, res ->
+        ( frames outputs res (-2 - n),
+          Some (error (Bytes.sub res (8 * tail) (8 * 1024))) )
+  in
   {
     Diff_ocaml.scan_name = "rust " ^ name;
     scan_fields = outputs;
     scan;
     scan_batch = Some batch;
     scan_index = Some index;
-    scan_back = None;
+    scan_back = Some back;
   }
 
 let folds m = List.mapi (fold_ops m) (fold_names m)

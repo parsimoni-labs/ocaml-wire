@@ -420,9 +420,12 @@ let pp_closure ppf (ls : Fold_paths.leaf list) =
 
 (* The fold of the module [name], the [i]-th of its codec, handing out [ls]:
    operation 5 on the frame of [len] bytes at [off], 6 over the slots of a
-   stride of those bytes, 7 over the index of the arguments. Each writes a
-   record's flag and its outputs, or 0 for a refused one, and answers the
-   records it folded, or -1 for bounds or a stride it refuses. *)
+   stride of those bytes, 7 over the index of the arguments, 10 over the
+   records back to back in those bytes. Each writes a record's flag and its
+   outputs, or 0 for a refused one, and answers the records it folded, or -1
+   for bounds or a stride it refuses; 10 answers [-2 - k] for an error after
+   [k] records, which it writes from the cell [a[5]] with the [err] of the
+   module [name], since each module has its own [Error]. *)
 let pp_fold_call ppf i (name, ls) =
   let w = List.length (Fold_paths.outputs ls) + 1 in
   Fmt.pf ppf
@@ -441,10 +444,12 @@ let pp_fold_call ppf i (name, ls) =
      super::%s::Records::Frames(core::slice::from_ref(&off), \
      core::slice::from_ref(&len)))@\n\
     \                    }@\n\
-    \                    6 => {@\n\
+    \                    6 | 10 => {@\n\
     \                        if neg || a[5] <= 0 { return -1; }@\n\
     \                        match off.checked_add(len).and_then(|e| \
      buf.get(off..e)) {@\n\
+    \                            Some(frame) if op == 10 => (frame, \
+     super::%s::Records::BackToBack),@\n\
     \                            Some(frame) => (frame, \
      super::%s::Records::Slots(a[5] as usize)),@\n\
     \                            None => return -1,@\n\
@@ -457,14 +462,21 @@ let pp_fold_call ppf i (name, ls) =
      super::usizes(&a[6 + n..6 + 2 * n])))@\n\
     \                    }@\n\
     \                };@\n\
-    \                match super::%s::fold(buf, records, 0usize, Some(&mut \
-     invalid), %a) {@\n\
+    \                let invalid: Option<&mut dyn FnMut(usize) -> usize> = if \
+     op == 10 { None } else { Some(&mut invalid) };@\n\
+    \                match super::%s::fold(buf, records, 0usize, invalid, %a) {@\n\
     \                    Ok(k) => if op == 5 { cells[0].get() as i32 } else { \
      k as i32 },@\n\
+    \                    Err((e, k)) if op == 10 => {@\n\
+    \                        use super::%s as n;@\n\
+    \                        errors!(n);@\n\
+    \                        err(e, &mut res[a[5] as usize..], txt);@\n\
+    \                        -2 - k as i32@\n\
+    \                    }@\n\
     \                    Err(_) => -1,@\n\
     \                }@\n\
     \            }@\n"
-    i w w name name name name pp_closure ls
+    i w w name name name name name pp_closure ls name
 
 let pp_case ppf c =
   let m = Fmt.str "c%d" c.id in
