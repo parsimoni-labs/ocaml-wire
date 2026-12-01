@@ -851,6 +851,35 @@ let index_loop ~found ~fixed d run ~name ~within ~need ~frames ~short ~ahead =
     ahead_in_need ~found d ~name ~need ahead
   end
 
+(* The [_back] loop [name] of a fold over records of constant size back to
+   back, as Plan.Frames.back_records models it: the fold tests the whole
+   records' bytes once, then the loop walks [frames] records an iteration and
+   the rest one at a time, each a window of exactly its [need] bytes, the
+   record's whole size, the [fixed] bytes its fields need (Plan.Frames.
+   back_in_buffer). So it walks no short record, reads nothing ahead, and
+   each of its walks knows [need] bytes. The control claims a record knows
+   one byte more than it holds. *)
+let back_loop ~found ~fixed run ~name ~need ~frames ~short ~ahead =
+  let need = if !fabricate then need + 1 else need in
+  loops.(0) <- loops.(0) + 1;
+  if Prims.op_Greater (z need) fixed || Prims.op_Less (z need) fixed then
+    Fmt.kstr found "back loop %s knows %d bytes, not its record's %s" name need
+      (Prims.to_string fixed);
+  if need <= 0 || frames < 1 then
+    Fmt.kstr found "back loop %s knows %d bytes, %d records an iteration" name
+      need frames;
+  if Option.is_some short then
+    Fmt.kstr found "back loop %s walks short records" name;
+  if ahead <> [] then Fmt.kstr found "back loop %s reads ahead" name;
+  let walks =
+    List.filter_map
+      (function P.Walk w when w.name = name -> Some w.known | _ -> None)
+      run
+  in
+  if walks = [] || List.exists (fun k -> k <> need) walks then
+    Fmt.kstr found "back loop %s walks no record knowing just its %d bytes" name
+      need
+
 (* The frame loops, and the walks' known bytes against the frame loops'. *)
 let frame_loops ~found ~fixed d runs =
   List.iter
@@ -867,6 +896,9 @@ let frame_loops ~found ~fixed d runs =
               let within = Filename.chop_suffix name "_index" in
               index_loop ~found ~fixed d run ~name ~within ~need ~frames ~short
                 ~ahead
+          | P.Frame_loop { name; need; frames; short; ahead }
+            when Filename.check_suffix name "_back" ->
+              back_loop ~found ~fixed run ~name ~need ~frames ~short ~ahead
           | P.Frame_loop { name; need; frames; short; ahead } ->
               frame_loop ~found ~fixed d run ~name ~need ~frames ~short ~ahead
           | P.Walk w ->

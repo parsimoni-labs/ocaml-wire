@@ -135,3 +135,76 @@ let four_frames_in_buffer (buflen:nat) (off len:int) (s:int) (b:int)
           (ensures 0 <= b /\ b + s <= buflen /\ in_int (b + s))
   = four_frames_loop off len s;
     counted_in off len s 0 b
+
+(* {1 Records back to back (Scan_module.pp_back)}
+
+   A fold over records of constant size [s] back to back from offset 0 walks
+   the [whole = length / s * s] bytes that hold whole records, which it tests
+   once to lie in the buffer: [k] records an iteration, at [c], [c + s], ...,
+   [c + (k - 1) * s], while [c <= whole - k * s], then the rest one by one
+   while [c <= whole - s]. Each record is walked knowing its [s] bytes; no
+   record is short. *)
+
+(* The [k] records of an iteration at [c]. *)
+let rec run (c:int) (s:pos) (k:nat) : Tot (list int) (decreases k) =
+  if k = 0 then [] else c :: run (c + s) s (k - 1)
+
+let rec chunks (c last:int) (s:pos) (k:pos) : Tot (list int) (decreases (if c <= last then last - c + 1 else 0)) =
+  if c <= last then run c s k `List.Tot.append` chunks (c + k * s) last s k else []
+
+(* Where the [k]-record loop leaves the cursor. *)
+let rec chunk_end (c last:int) (s:pos) (k:pos) : Tot int (decreases (if c <= last then last - c + 1 else 0)) =
+  if c <= last then chunk_end (c + k * s) last s k else c
+
+let back_records (whole:nat) (s:pos) (k:pos) : list int =
+  let lastk = whole - k * s in
+  chunks 0 lastk s k `List.Tot.append` cursor (chunk_end 0 lastk s k) (whole - s) s
+
+(* An iteration's records are the next [k] the counted loop visits. *)
+let rec run_counted (s:pos) (k:nat) (i:nat) (n:nat)
+  : Lemma (requires i + k <= n)
+          (ensures run (i * s) s k `List.Tot.append` counted 0 s (i + k) n == counted 0 s i n)
+          (decreases k)
+  = if k = 0 then ()
+    else begin
+      assert (i * s + s == (i + 1) * s);
+      run_counted s (k - 1) (i + 1) n
+    end
+
+let chunk_iff (i:nat) (whole:nat) (s:pos) (k:pos)
+  : Lemma (i * s <= whole - k * s <==> i + k <= whole / s)
+  = step_iff (i + k - 1) whole s
+
+#push-options "--fuel 2 --ifuel 1 --z3rlimit 40"
+let rec same_chunks (whole:nat) (s:pos) (k:pos) (i:nat)
+  : Lemma (ensures (let lastk = whole - k * s in
+                    let c = i * s in
+                    chunks c lastk s k `List.Tot.append` cursor (chunk_end c lastk s k) (whole - s) s ==
+                    counted 0 s i (whole / s)))
+          (decreases (if i < whole / s then whole / s - i else 0))
+  = chunk_iff i whole s k;
+    let n = whole / s in
+    if i + k <= n then begin
+      assert (i * s + k * s == (i + k) * s);
+      same_chunks whole s k (i + k);
+      run_counted s k i n;
+      List.Tot.append_assoc (run (i * s) s k)
+        (chunks ((i + k) * s) (whole - k * s) s k)
+        (cursor (chunk_end ((i + k) * s) (whole - k * s) s k) (whole - s) s)
+    end
+    else same_frames 0 whole s i
+#pop-options
+
+(* The loop visits the records the counted loop does, [whole / s] of them,
+   in order. *)
+let back_loop (whole:nat) (s:pos) (k:pos)
+  : Lemma (back_records whole s k == counted 0 s 0 (whole / s))
+  = same_chunks whole s k 0
+
+(* Each record lies in the whole records, and so in the buffer: a window of
+   exactly its [s] bytes. *)
+let back_in_buffer (buflen whole:nat) (s:pos) (k:pos) (b:int)
+  : Lemma (requires whole <= buflen /\ List.Tot.memP b (back_records whole s k))
+          (ensures 0 <= b /\ b + s <= buflen)
+  = back_loop whole s k;
+    counted_in 0 whole s 0 b
