@@ -3,6 +3,9 @@
 (library
  (name bench_lib)
  (modules bench_lib ox)
+ (foreign_stubs
+  (language c)
+  (names clock_stubs))
  (libraries unix fmt))
 
 ; The flags the [bench] profile of dune-workspace adds to every unit, for the

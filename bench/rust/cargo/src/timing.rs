@@ -108,6 +108,58 @@ pub fn measure_state<S, R: Display>(corpus: &str, name: &str, filter: &Filter, i
     print_result(corpus, name, times, result(s));
 }
 
+/// `measure_state` for a pass `pass` over `s`, then one more pass,
+/// `stamped(s, samples)`, which writes the nanoseconds each of its items
+/// takes in `samples`, `items` long, and answers how many it wrote, as
+/// `Bench_lib.measure_latency` measures. Prints the `RESULT` line of the timed
+/// passes, then `LATENCY <corpus> <name> <median> <p99> <p99.9> <max> <mean>
+/// <floor> <result>`, in ns per item, `floor` the median of two reads of the
+/// clock with nothing between them, which every item's time includes. Only
+/// `bench/apps` has latency rows.
+#[allow(dead_code, clippy::too_many_arguments)]
+pub fn measure_latency<S, R: Display>(
+    corpus: &str,
+    name: &str,
+    filter: &Filter,
+    items: usize,
+    runs: usize,
+    s: &mut S,
+    mut pass: impl FnMut(&mut S),
+    mut stamped: impl FnMut(&mut S, &mut [u64]) -> usize,
+    result: impl Fn(&S) -> R,
+) {
+    // The `p`-th per-mille of the first `n` samples, sorted.
+    fn permille(a: &[u64], n: usize, p: usize) -> u64 {
+        a[(n - 1) * p / 1000]
+    }
+    if !filter.selects(name) {
+        return;
+    }
+    pass(s);
+    let times = passes(items, runs, || pass(s));
+    print_result(corpus, name, times, result(s));
+    let mut samples = vec![0u64; items];
+    for x in samples.iter_mut() {
+        let t0 = Instant::now();
+        *x = t0.elapsed().as_nanos() as u64;
+    }
+    samples.sort_unstable();
+    let floor = permille(&samples, items, 500);
+    let n = stamped(s, &mut samples);
+    assert!(n > 0, "{name}: no message stamped");
+    let a = &mut samples[..n];
+    a.sort_unstable();
+    let mean = a.iter().sum::<u64>() as f64 / n as f64;
+    println!(
+        "LATENCY\t{corpus}\t{name}\t{}\t{}\t{}\t{}\t{mean:.2}\t{floor}\t{}",
+        permille(a, n, 500),
+        permille(a, n, 990),
+        permille(a, n, 999),
+        a[n - 1],
+        result(s)
+    );
+}
+
 // The CPU and wall times of `runs` passes of `f`, per item.
 fn passes(items: usize, runs: usize, mut f: impl FnMut()) -> (Vec<f64>, Vec<f64>) {
     let items = items as f64;

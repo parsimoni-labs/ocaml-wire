@@ -134,3 +134,112 @@ let clcw buf =
   in
   match C.fold buf ~init:(0, 0) ~f:poll with
   | Ok (anomalies, _) | Error (_, (anomalies, _)) -> anomalies
+
+(* The ITCH handler over the generated modules: [check] of the framed message,
+   the case [body] answers, its fields through the accessors of the case's
+   view, and [write] of an OUCH Enter Order on an execution of a watched
+   stock; the book and the rest are those of the [Wire.Codec] row. *)
+
+module I = G_itch
+module O = G_ouch
+module W = Itch_workload
+
+let u8 = Wire_runtime.UInt8.to_int
+let u16 = Wire_runtime.UInt16.to_int
+let u32 = Wire_runtime.UInt32.to_int
+let key = Wire_runtime.UInt64.to_int64
+
+let send t s ~shares ~price =
+  let b = W.book t in
+  let order_token = W.token t in
+  let off = W.order t in
+  O.write (W.out t) ~off
+    ~message_type:(Wire_runtime.UInt8.v (Char.code 'O'))
+    ~order_token
+    ~side:(Wire_runtime.UInt8.v (W.opposite (W.side b s)))
+    ~shares:(Wire_runtime.UInt32.of_int shares)
+    ~stock:(W.stock t s)
+    ~price:(Wire_runtime.UInt32.of_int price)
+    ~time_in_force:Wire_runtime.UInt32.zero ~firm:"WIRE"
+    ~display:(Wire_runtime.UInt8.v (Char.code 'Y'))
+    ~capacity:(Wire_runtime.UInt8.v (Char.code 'P'))
+    ~intermarket_sweep:(Wire_runtime.UInt8.v (Char.code 'N'))
+    ~minimum_quantity:Wire_runtime.UInt32.zero
+    ~cross_type:(Wire_runtime.UInt8.v (Char.code 'N'))
+    ~customer_type:(Wire_runtime.UInt8.v (Char.code 'N'))
+
+let executed t s ~shares ~price =
+  if W.watched t s then send t s ~shares ~price;
+  W.reduce (W.book t) s shares
+
+let message t (m : I.Body.t) =
+  let b = W.book t in
+  match m with
+  | Add_order r ->
+      W.add b
+        (key (I.Add_order.order_ref r))
+        ~side:(u8 (I.Add_order.side r))
+        ~price:(u32 (I.Add_order.price r))
+        ~shares:(u32 (I.Add_order.shares r))
+        ~locate:(u16 (I.Add_order.stock_locate r))
+  | Add_order_mpid r ->
+      W.add b
+        (key (I.Add_order_mpid.order_ref r))
+        ~side:(u8 (I.Add_order_mpid.side r))
+        ~price:(u32 (I.Add_order_mpid.price r))
+        ~shares:(u32 (I.Add_order_mpid.shares r))
+        ~locate:(u16 (I.Add_order_mpid.stock_locate r))
+  | Order_executed r ->
+      let s = W.slot b (key (I.Order_executed.order_ref r)) in
+      if s >= 0 then
+        executed t s
+          ~shares:(u32 (I.Order_executed.executed_shares r))
+          ~price:(W.price b s);
+      true
+  | Order_executed_price r ->
+      let s = W.slot b (key (I.Order_executed_price.order_ref r)) in
+      if s >= 0 then
+        executed t s
+          ~shares:(u32 (I.Order_executed_price.executed_shares r))
+          ~price:(u32 (I.Order_executed_price.execution_price r));
+      true
+  | Order_cancel r ->
+      let s = W.slot b (key (I.Order_cancel.order_ref r)) in
+      if s >= 0 then W.reduce b s (u32 (I.Order_cancel.cancelled_shares r));
+      true
+  | Order_delete r ->
+      let s = W.slot b (key (I.Order_delete.order_ref r)) in
+      if s >= 0 then W.delete b s;
+      true
+  | Order_replace r ->
+      let s = W.slot b (key (I.Order_replace.original_order_ref r)) in
+      s < 0
+      ||
+      let side = W.side b s and locate = W.locate b s in
+      W.delete b s;
+      W.add b
+        (key (I.Order_replace.new_order_ref r))
+        ~side
+        ~price:(u32 (I.Order_replace.price r))
+        ~shares:(u32 (I.Order_replace.shares r))
+        ~locate
+  | Trade r ->
+      W.trade t ~shares:(u32 (I.Trade.shares r));
+      true
+  | Stock_directory r ->
+      W.stock_directory t
+        ~locate:(u16 (I.Stock_directory.stock_locate r))
+        ~stock:(I.Stock_directory.stock r);
+      true
+  | System_event _ ->
+      W.system_event t;
+      true
+  | Default _ -> true
+
+let itch t buf off =
+  match I.check buf ~off with
+  | Error _ -> -1
+  | Ok v -> (
+      match I.body v with
+      | Some m when message t m -> off + 2 + u16 (I.length v)
+      | Some _ | None -> -1)

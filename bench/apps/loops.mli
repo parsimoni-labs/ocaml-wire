@@ -22,3 +22,9 @@ val report : int -> bytes -> bytes
 val clcw : bytes -> int
 (** [clcw buf] counts the CLCW words of [buf] that report an anomaly, through
     the fold of the generated CLCW module. *)
+
+val itch : Itch_workload.t -> bytes -> int -> int
+(** [itch t buf off] handles the ITCH message at [off] in [buf], as
+    {!Itch_workload.step} does, through the check and the accessors of the
+    generated ITCH module, and [write] of the generated OUCH module for an
+    order. *)

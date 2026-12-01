@@ -1,6 +1,9 @@
-(* A market-data handler on a TotalView-ITCH 5.0 feed: the message stream. *)
+(* A market-data handler on a TotalView-ITCH 5.0 feed: the message stream, the
+   order book and the OUCH 4.2 orders it sends, and the handler over Wire's
+   [View.check] and [View.get]. *)
 
 module C = Wire.Codec
+module V = Wire.View
 module U8 = Wire.UInt8
 module U16 = Wire.UInt16
 module U32 = Wire.UInt32
@@ -345,3 +348,316 @@ let generate messages =
       event g code)
     [ 'M'; 'E'; 'C' ];
   Bytes.sub g.buf 0 g.off
+
+(* {1 The order book}
+
+   An open-addressing table of the live orders, linear probing from the hash
+   of the order reference, a deletion shifting back the orders of its probe
+   run. Each column holds the bytes the Rust rows' columns hold. *)
+
+let bits = 17
+let capacity = 1 lsl bits
+let mask = capacity - 1
+
+type book = {
+  keys : bytes;
+  used : bytes;
+  side : bytes;
+  price : bytes;
+  shares : bytes;
+  locate : bytes;
+  mutable live : int;
+}
+
+let book () =
+  {
+    keys = Bytes.make (8 * capacity) '\000';
+    used = Bytes.make capacity '\000';
+    side = Bytes.make capacity '\000';
+    price = Bytes.make (4 * capacity) '\000';
+    shares = Bytes.make (4 * capacity) '\000';
+    locate = Bytes.make (2 * capacity) '\000';
+    live = 0;
+  }
+
+let home k =
+  Int64.(to_int (shift_right_logical (mul k 0x9E3779B97F4A7C15L) (64 - bits)))
+
+let key b s = Bytes.get_int64_le b.keys (8 * s)
+let is_used b s = Bytes.get b.used s <> '\000'
+
+let slot b k =
+  let s = ref (home k) in
+  while is_used b !s && not (Int64.equal (key b !s) k) do
+    s := (!s + 1) land mask
+  done;
+  if is_used b !s then !s else -1
+
+let side b s = Char.code (Bytes.get b.side s)
+
+let price b s =
+  Int32.to_int (Bytes.get_int32_le b.price (4 * s)) land 0xFFFF_FFFF
+
+let shares b s =
+  Int32.to_int (Bytes.get_int32_le b.shares (4 * s)) land 0xFFFF_FFFF
+
+let locate b s = Bytes.get_uint16_le b.locate (2 * s)
+
+let move b ~src ~dst =
+  Bytes.set_int64_le b.keys (8 * dst) (key b src);
+  Bytes.set b.side dst (Bytes.get b.side src);
+  Bytes.set_int32_le b.price (4 * dst) (Bytes.get_int32_le b.price (4 * src));
+  Bytes.set_int32_le b.shares (4 * dst) (Bytes.get_int32_le b.shares (4 * src));
+  Bytes.set_uint16_le b.locate (2 * dst) (locate b src)
+
+let add b k ~side ~price ~shares ~locate =
+  if 4 * b.live >= 3 * capacity then false
+  else begin
+    let s = ref (home k) in
+    while is_used b !s do
+      s := (!s + 1) land mask
+    done;
+    let s = !s in
+    Bytes.set_int64_le b.keys (8 * s) k;
+    Bytes.set b.used s '\001';
+    Bytes.set b.side s (Char.chr side);
+    Bytes.set_int32_le b.price (4 * s) (Int32.of_int price);
+    Bytes.set_int32_le b.shares (4 * s) (Int32.of_int shares);
+    Bytes.set_uint16_le b.locate (2 * s) locate;
+    b.live <- b.live + 1;
+    true
+  end
+
+let delete b s =
+  let hole = ref s and j = ref ((s + 1) land mask) in
+  while is_used b !j do
+    let h = home (key b !j) in
+    (* The order at [j] stays unless its home lies cyclically outside
+       (hole, j]. *)
+    let stays =
+      if !hole <= !j then !hole < h && h <= !j else !hole < h || h <= !j
+    in
+    if not stays then begin
+      move b ~src:!j ~dst:!hole;
+      hole := !j
+    end;
+    j := (!j + 1) land mask
+  done;
+  Bytes.set b.used !hole '\000';
+  b.live <- b.live - 1
+
+let reduce b s n =
+  let left = shares b s - n in
+  if left <= 0 then delete b s
+  else Bytes.set_int32_le b.shares (4 * s) (Int32.of_int left)
+
+(* {1 The handler} *)
+
+let ring = 4096
+
+type t = {
+  book : book;
+  stocks : string array;
+  watched : bytes;
+  out : bytes;
+  mutable orders : int;
+  mutable messages : int;
+  mutable events : int;
+  mutable trades : int;
+  mutable volume : int;
+}
+
+let v () =
+  {
+    book = book ();
+    stocks = Array.make 65536 "        ";
+    watched = Bytes.make 65536 '\000';
+    out = Bytes.make (ring * Ouch.size) '\000';
+    orders = 0;
+    messages = 0;
+    events = 0;
+    trades = 0;
+    volume = 0;
+  }
+
+let reset t =
+  Bytes.fill t.book.used 0 capacity '\000';
+  t.book.live <- 0;
+  t.orders <- 0;
+  t.messages <- 0;
+  t.events <- 0;
+  t.trades <- 0;
+  t.volume <- 0
+
+let book t = t.book
+let system_event t = t.events <- t.events + 1
+
+let stock_directory t ~locate ~stock =
+  t.stocks.(locate) <- stock;
+  Bytes.set t.watched locate (if locate land 7 = 0 then '\001' else '\000')
+
+let trade t ~shares =
+  t.trades <- t.trades + 1;
+  t.volume <- t.volume + shares
+
+let watched t s = Bytes.get t.watched (locate t.book s) <> '\000'
+let stock t s = t.stocks.(locate t.book s)
+
+let token t =
+  let b = Bytes.make 14 '0' in
+  let n = ref t.orders in
+  for i = 13 downto 0 do
+    Bytes.set b i (Char.chr (Char.code '0' + (!n mod 10)));
+    n := !n / 10
+  done;
+  Bytes.to_string b
+
+let order t =
+  let off = t.orders mod ring * Ouch.size in
+  t.orders <- t.orders + 1;
+  off
+
+let out t = t.out
+
+let opposite side =
+  if side = Char.code 'B' then Char.code 'S' else Char.code 'B'
+
+let drain step t buf =
+  reset t;
+  let len = Bytes.length buf in
+  let off = ref 0 in
+  while !off < len do
+    let next = step t buf !off in
+    if next < 0 then off := len
+    else begin
+      t.messages <- t.messages + 1;
+      off := next
+    end
+  done
+
+let stamped step t buf samples =
+  reset t;
+  let len = Bytes.length buf and n = Array.length samples in
+  let off = ref 0 and i = ref 0 in
+  while !off < len && !i < n do
+    let t0 = Bench_lib.clock_ns () in
+    let next = step t buf !off in
+    samples.(!i) <- Bench_lib.clock_ns () - t0;
+    incr i;
+    if next < 0 then off := len
+    else begin
+      t.messages <- t.messages + 1;
+      off := next
+    end
+  done;
+  !i
+
+(* FNV-1a modulo 2^63, as the gateway workload hashes. *)
+let hash_int h v = h lxor v * 0x100000001B3
+let hash_init = 0x4bf29ce484222325
+
+let pp ppf t =
+  let b = t.book in
+  let h = ref hash_init in
+  for s = 0 to capacity - 1 do
+    if is_used b s then begin
+      h := hash_int !h (Int64.to_int (key b s));
+      h := hash_int !h (side b s);
+      h := hash_int !h (price b s);
+      h := hash_int !h (shares b s);
+      h := hash_int !h (locate b s)
+    end
+  done;
+  let o = ref hash_init in
+  Bytes.iter (fun c -> o := hash_int !o (Char.code c)) t.out;
+  Fmt.pf ppf
+    "messages=%d events=%d live=%d book=%016x orders=%d out=%016x trades=%d \
+     volume=%d"
+    t.messages t.events b.live !h t.orders !o t.trades t.volume
+
+(* {1 Over Wire.Codec} *)
+
+let send t s ~shares ~price =
+  let order_token = token t in
+  let off = order t in
+  C.encode Ouch.enter_order
+    {
+      message_type = U8.v (Char.code 'O');
+      order_token;
+      side = U8.v (opposite (side t.book s));
+      shares = U32.of_int shares;
+      stock = stock t s;
+      price = U32.of_int price;
+      time_in_force = U32.zero;
+      firm = "WIRE";
+      display = U8.v (Char.code 'Y');
+      capacity = U8.v (Char.code 'P');
+      intermarket_sweep = U8.v (Char.code 'N');
+      minimum_quantity = U32.zero;
+      cross_type = U8.v (Char.code 'N');
+      customer_type = U8.v (Char.code 'N');
+    }
+    t.out ~off
+
+let executed t s ~shares ~price =
+  if watched t s then send t s ~shares ~price;
+  reduce t.book s shares
+
+let message t (m : Itch.message) =
+  let b = t.book in
+  match m with
+  | Add_order r ->
+      add b (U64.to_int64 r.order_ref) ~side:(U8.to_int r.side)
+        ~price:(U32.to_int r.price) ~shares:(U32.to_int r.shares)
+        ~locate:(U16.to_int r.stock_locate)
+  | Add_order_mpid r ->
+      add b (U64.to_int64 r.order_ref) ~side:(U8.to_int r.side)
+        ~price:(U32.to_int r.price) ~shares:(U32.to_int r.shares)
+        ~locate:(U16.to_int r.stock_locate)
+  | Order_executed r ->
+      let s = slot b (U64.to_int64 r.order_ref) in
+      if s >= 0 then
+        executed t s ~shares:(U32.to_int r.executed_shares) ~price:(price b s);
+      true
+  | Order_executed_price r ->
+      let s = slot b (U64.to_int64 r.order_ref) in
+      if s >= 0 then
+        executed t s
+          ~shares:(U32.to_int r.executed_shares)
+          ~price:(U32.to_int r.execution_price);
+      true
+  | Order_cancel r ->
+      let s = slot b (U64.to_int64 r.order_ref) in
+      if s >= 0 then reduce b s (U32.to_int r.cancelled_shares);
+      true
+  | Order_delete r ->
+      let s = slot b (U64.to_int64 r.order_ref) in
+      if s >= 0 then delete b s;
+      true
+  | Order_replace r ->
+      let s = slot b (U64.to_int64 r.original_order_ref) in
+      s < 0
+      ||
+      let side = side b s and locate = locate b s in
+      delete b s;
+      add b
+        (U64.to_int64 r.new_order_ref)
+        ~side ~price:(U32.to_int r.price) ~shares:(U32.to_int r.shares) ~locate
+  | Trade r ->
+      trade t ~shares:(U32.to_int r.shares);
+      true
+  | Stock_directory r ->
+      stock_directory t ~locate:(U16.to_int r.stock_locate) ~stock:r.stock;
+      true
+  | System_event _ ->
+      system_event t;
+      true
+  | Unclaimed _ -> true
+
+let step t buf off =
+  match V.check Itch.codec buf ~off with
+  | Error _ -> -1
+  | Ok v ->
+      if message t (V.get v Itch.f_message) then
+        off + 2 + U16.to_int (V.get v Itch.f_length)
+      else -1

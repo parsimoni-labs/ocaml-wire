@@ -27,13 +27,21 @@
 //!   gateway;
 //! - TM transfer frame primary headers: `chronus-gateway`'s
 //!   `TmFrameHeader`, with `spacepackets` for the packets;
-//! - CLCW words: `gaia-ccsds-c2a`'s `CLCW`.
+//! - CLCW words: `gaia-ccsds-c2a`'s `CLCW`;
+//! - ITCH 5.0 messages: `itchy`'s `MessageStream`, with the generated OUCH
+//!   module for the orders, as no released crate writes OUCH 4.2.
+//!
+//! ITCH (`market.rs`, `Itch_workload`): a market-data handler updating an
+//! order book from each message and sending an OUCH Enter Order on each
+//! execution of a watched stock; besides the timed passes, one pass stamps
+//! each message, for its latency. It has no writing side of its own.
 //!
 //! Every row, OCaml ones included, must print the same result.
 //!
 //! Usage: `wire-bench-apps [run | write] FILE ITEMS RUNS [ROW | --list]`, as
 //! `bench.exe (run | write)`, running the workload the file name of FILE
-//! names (`routing`, `gateway` or `clcw`, as `bench.exe inputs` writes them),
+//! names (`routing`, `gateway`, `clcw` or `itch`, as `bench.exe inputs`
+//! writes them),
 //! reading it (`run`, the default) or, with `write`, writing, on
 //! its ITEMS items, and printing one `RESULT` line per row over RUNS timed
 //! passes. An optional ROW runs only the row of that name, and fails when
@@ -48,6 +56,11 @@ mod timing;
 
 #[path = "gen/clcw.rs"]
 mod clcw;
+#[path = "gen/itch.rs"]
+mod itch;
+mod market;
+#[path = "gen/ouch.rs"]
+mod ouch;
 #[path = "gen/space_packet.rs"]
 mod space_packet;
 #[path = "gen/tm_frame.rs"]
@@ -483,6 +496,32 @@ fn read(w: &str, buf: &[u8], items: usize, runs: usize, filter: &timing::Filter,
             timing::measure(w, "wire.rust", filter, items, runs, || clcw(black_box(buf)));
             timing::measure(w, "gaia-ccsds-c2a 1.2", filter, items, runs, || clcw_gaia(black_box(buf)))
         }
+        "itch" => {
+            let mut h = market::Handler::new();
+            timing::measure_latency(
+                w,
+                "wire.rust",
+                filter,
+                items,
+                runs,
+                &mut h,
+                |h| market::drain(h, market::wire_rust(black_box(buf))),
+                |h, a| market::stamped(h, a, market::wire_rust(black_box(buf))),
+                |h| h.to_string(),
+            );
+            let mut h = market::Handler::new();
+            timing::measure_latency(
+                w,
+                "itchy 0.3.4 + wire.rust OUCH",
+                filter,
+                items,
+                runs,
+                &mut h,
+                |h| market::drain(h, market::itchy_stream(black_box(buf))),
+                |h, a| market::stamped(h, a, market::itchy_stream(black_box(buf))),
+                |h| h.to_string(),
+            )
+        }
         _ => panic!("no workload {w}"),
     }
 }
@@ -525,6 +564,8 @@ fn write(w: &str, buf: &[u8], items: usize, runs: usize, filter: &timing::Filter
             let out = output(items * clcw::MIN_SIZE);
             timing::measure(c, "gaia-ccsds-c2a 1.2", filter, items, runs, || written(&out, report_gaia))
         }
+        // ITCH writes its orders as it reads: no writing side.
+        "itch" => {}
         _ => panic!("no workload {w}"),
     }
 }

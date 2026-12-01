@@ -304,46 +304,54 @@ bench-rust-count:
 	else echo "BUILD_EVERPARSE unset: skipping the EverParse C rows"; fi
 	@cat $(BENCH_RUST_COUNT_DIR)/counts.tsv
 
-# The application benchmarks (bench/routing, bench/gateway, bench/clcw) across
-# languages: each OCaml workload, and the same application logic over the
-# OCaml Wire_ocaml generates, on OCaml and on each switch of BENCH_SWITCHES,
-# against that logic over the Rust Wire_rust generates
+# The application benchmarks (bench/routing, bench/gateway, bench/clcw,
+# bench/itch) across languages: each OCaml workload, and the same application
+# logic over the OCaml Wire_ocaml generates, on OCaml and on each switch of
+# BENCH_SWITCHES, against that logic over the Rust Wire_rust generates
 # from the same codecs and over the released crates that read and write the
 # same headers (spacepackets, ccsds_primary_header, gaia-ccsds-c2a,
-# chronus-gateway), on the inputs their generators write; cargo fetches the
-# crates the first time. Each workload runs reading, then writing. Their
-# EverParse C rows stay in bench-routing, bench-gateway and bench-clcw.
-# Results land in _build/bench-apps/.
+# chronus-gateway, itchy), on the inputs their generators write; cargo fetches
+# the crates the first time. Each workload runs reading, then writing, but
+# itch, which writes its orders as it reads and also prints the latency of
+# each message. Their EverParse C rows stay in bench-routing, bench-gateway
+# and bench-clcw. Results land in _build/bench-apps/.
 BENCH_APPS_PACKETS ?= 10000000
 BENCH_APPS_FRAMES ?= 1000000
 BENCH_APPS_WORDS ?= 1000000
+BENCH_APPS_MESSAGES ?= 10000000
 BENCH_APPS_RUNS ?= 21
 BENCH_APPS = _build/bench-apps
-# $(1) FILE ITEMS RUNS ROW, for each workload and each row $(1) lists, each row
-# in a process of its own (bench/rows.sh), appended to $(BENCH_APPS)/$(2).txt.
-bench_apps_each = for w in routing:$(BENCH_APPS_PACKETS) \
-	  gateway:$(BENCH_APPS_FRAMES) clcw:$(BENCH_APPS_WORDS); do \
+BENCH_APPS_WRITE = routing:$(BENCH_APPS_PACKETS) gateway:$(BENCH_APPS_FRAMES) \
+	clcw:$(BENCH_APPS_WORDS)
+BENCH_APPS_READ = $(BENCH_APPS_WRITE) itch:$(BENCH_APPS_MESSAGES)
+# $(1) FILE ITEMS RUNS ROW, for each workload:items of $(3) and each row $(1)
+# lists, each row in a process of its own (bench/rows.sh), appended to
+# $(BENCH_APPS)/$(2).txt.
+bench_apps_each = for w in $(3); do \
 	  sh bench/rows.sh $(1) $(BENCH_APPS)/$${w%:*}.bin $${w\#*:} \
 	    $(BENCH_APPS_RUNS) >> $(BENCH_APPS)/$(2).txt || exit 1; done
 # The instructions and cycles each row of bench-apps-rust spends per item, on
-# inputs of BENCH_APPS_COUNT items, for every row each harness lists:
+# inputs of BENCH_APPS_COUNT items (BENCH_APPS_COUNT_MESSAGES ITCH messages),
+# for every row each harness lists:
 # bench/count.sh runs the row with 1 and with 21 timed passes, each after its
 # warm-up pass, and divides the difference by 20 passes, so starting the
 # process, reading the input and printing the result never count. Results in
 # _build/bench-apps-count/counts.tsv: label, instructions and cycles per item,
 # and the row's result.
 BENCH_APPS_COUNT ?= 100000
+BENCH_APPS_COUNT_MESSAGES ?= 1000000
 BENCH_APPS_COUNT_DIR = _build/bench-apps-count
-bench_count = sh bench/count.sh $(BENCH_APPS_COUNT)
 # $(1) a harness, $(2) a label prefix: each row it lists, on each workload,
-# reading and writing, appended to counts.tsv.
-bench_count_rows = for w in routing gateway clcw; do \
-	  f=$(BENCH_APPS_COUNT_DIR)/$$w.bin; \
+# reading and writing (itch lists no writing row), appended to counts.tsv.
+bench_count_rows = for wn in routing:$(BENCH_APPS_COUNT) \
+	  gateway:$(BENCH_APPS_COUNT) clcw:$(BENCH_APPS_COUNT) \
+	  itch:$(BENCH_APPS_COUNT_MESSAGES); do \
+	  w=$${wn%:*}; n=$${wn\#*:}; f=$(BENCH_APPS_COUNT_DIR)/$$w.bin; \
 	  for m in run write; do \
-	    $(1) $$m $$f $(BENCH_APPS_COUNT) 1 --list \
+	    $(1) $$m $$f $$n 1 --list \
 	      > $(BENCH_APPS_COUNT_DIR)/rows || exit 1; \
 	    while IFS= read -r r; do \
-	      $(bench_count) "$(2)$$w $$m $$r" $(1) $$m $$f $(BENCH_APPS_COUNT) \
+	      sh bench/count.sh $$n "$(2)$$w $$m $$r" $(1) $$m $$f $$n \
 	        RUNS "$$r" >> $(BENCH_APPS_COUNT_DIR)/counts.tsv || exit 1; \
 	    done < $(BENCH_APPS_COUNT_DIR)/rows; \
 	  done; \
@@ -355,7 +363,8 @@ bench-apps-count:
 	dune build --root $(CURDIR) --profile=bench bench/apps/bench.exe bench/apps/gen.exe
 	_build/default/bench/apps/gen.exe --rust bench/apps/cargo/src/gen
 	_build/default/bench/apps/bench.exe inputs $(BENCH_APPS_COUNT_DIR) \
-	  $(BENCH_APPS_COUNT) $(BENCH_APPS_COUNT) $(BENCH_APPS_COUNT)
+	  $(BENCH_APPS_COUNT) $(BENCH_APPS_COUNT) $(BENCH_APPS_COUNT) \
+	  $(BENCH_APPS_COUNT_MESSAGES)
 	cargo build --quiet --release --manifest-path bench/apps/cargo/Cargo.toml
 	rm -f $(BENCH_APPS_COUNT_DIR)/counts.tsv
 	@$(call bench_count_rows,$(BENCH_APPS_RUST),)
@@ -368,15 +377,16 @@ bench-apps-rust:
 	dune build --root $(CURDIR) --profile=bench bench/apps/bench.exe bench/apps/gen.exe
 	_build/default/bench/apps/gen.exe --rust bench/apps/cargo/src/gen
 	_build/default/bench/apps/bench.exe inputs $(BENCH_APPS) \
-	  $(BENCH_APPS_PACKETS) $(BENCH_APPS_FRAMES) $(BENCH_APPS_WORDS)
+	  $(BENCH_APPS_PACKETS) $(BENCH_APPS_FRAMES) $(BENCH_APPS_WORDS) \
+	  $(BENCH_APPS_MESSAGES)
 	cargo build --quiet --release --manifest-path bench/apps/cargo/Cargo.toml
 	rm -f $(BENCH_APPS)/*.txt
-	$(call bench_apps_each,$(BENCH_APPS_RUST) run,rust)
-	$(call bench_apps_each,$(BENCH_APPS_RUST) write,rust)
-	$(call bench_apps_each,_build/default/bench/apps/bench.exe run,ocaml)
-	$(call bench_apps_each,_build/default/bench/apps/bench.exe write,ocaml)
-	@$(call on_switches,bench/apps/bench.exe,$(call bench_apps_each,$$h run,$$n) && \
-	  $(call bench_apps_each,$$h write,$$n))
+	$(call bench_apps_each,$(BENCH_APPS_RUST) run,rust,$(BENCH_APPS_READ))
+	$(call bench_apps_each,$(BENCH_APPS_RUST) write,rust,$(BENCH_APPS_WRITE))
+	$(call bench_apps_each,_build/default/bench/apps/bench.exe run,ocaml,$(BENCH_APPS_READ))
+	$(call bench_apps_each,_build/default/bench/apps/bench.exe write,ocaml,$(BENCH_APPS_WRITE))
+	@$(call on_switches,bench/apps/bench.exe,$(call bench_apps_each,$$h run,$$n,$(BENCH_APPS_READ)) && \
+	  $(call bench_apps_each,$$h write,$$n,$(BENCH_APPS_WRITE)))
 	@_build/default/bench/apps/bench.exe report $(BENCH_APPS)/*.txt
 
 PROF_EXE ?= bench/clcw/bench.exe

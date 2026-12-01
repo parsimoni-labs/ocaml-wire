@@ -16,6 +16,9 @@ ccsds_primary_header = "0.15.0"
 chronus-gateway = "1.0.0-rc.1"
 # The space packet primary header, for routing, and the CLCW.
 gaia-ccsds-c2a = "1.2.0"
+# The ITCH 5.0 parser, for the market-data handler: the most downloaded crate
+# that reads ITCH 5.0.
+itchy = "0.3.4"
 # getrusage, for the process CPU time of each pass.
 libc = "0.2"
 # The space packet primary header, for routing and the packets of gateway; the

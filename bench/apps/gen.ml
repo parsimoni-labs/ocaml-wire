@@ -1,9 +1,11 @@
 (* Writes the code Wire generates from the codecs the application benchmarks
-   read, Space.packet_codec, Space.tm_frame_codec and Space.clcw_codec.
+   read and write, Space.packet_codec, Space.tm_frame_codec, Space.clcw_codec,
+   Itch.codec and Ouch.enter_order.
 
    With [--rust DIR], in [DIR]: the modules Wire_rust writes, space_packet.rs,
-   tm_frame.rs and clcw.rs. Otherwise the modules Wire_ocaml writes,
-   g_space_packet, g_tm_frame and g_clcw, as {!Wire_ocaml.main} reads its
+   tm_frame.rs, clcw.rs, itch.rs and ouch.rs. Otherwise the modules Wire_ocaml
+   writes, g_space_packet, g_tm_frame, g_clcw, g_itch and g_ouch, as
+   {!Wire_ocaml.main} reads its
    command line, for the compiler that builds this generator. The CLCW
    modules have a fold of the four fields the polling loop reads. With
    [WIRE_SIMD=1] in the environment, which the rule sets on OxCaml for arm64
@@ -24,6 +26,8 @@ let () =
       in
       rs "space_packet" Space.packet_codec;
       rs "tm_frame" Space.tm_frame_codec;
+      rs "itch" Itch.codec;
+      rs "ouch" Ouch.enter_order;
       write
         (Filename.concat dir "clcw.rs")
         (Wire_rust.to_rs
@@ -37,6 +41,8 @@ let () =
           [
             v ~name:"g_space_packet" Space.packet_codec;
             v ~name:"g_tm_frame" Space.tm_frame_codec;
+            v ~name:"g_itch" Itch.codec;
+            v ~name:"g_ouch" Ouch.enter_order;
             v ~name:"g_clcw" ~simd
               ~folds:
                 [

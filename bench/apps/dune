@@ -1,4 +1,5 @@
-; The application benchmarks (bench/routing, bench/gateway, bench/clcw) across
+; The application benchmarks (bench/routing, bench/gateway, bench/clcw,
+; bench/itch) across
 ; languages: their OCaml workloads and the same application logic over the
 ; OCaml Wire_ocaml generates (this directory: for the OCaml target on OCaml, for
 ; the OxCaml target on an OxCaml compiler), against the same logic over the
@@ -9,7 +10,7 @@
 (executable
  (name gen)
  (modules gen)
- (libraries space wire wire.ocaml wire.rust))
+ (libraries space finance wire wire.ocaml wire.rust))
 
 (rule
  (targets g_space_packet.ml g_space_packet.mli)
@@ -18,6 +19,16 @@
 
 (rule
  (targets g_tm_frame.ml g_tm_frame.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets g_itch.ml g_itch.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets g_ouch.ml g_ouch.mli)
  (action
   (run ./gen.exe %{targets})))
 
@@ -79,11 +90,12 @@
 (executable
  (name bench)
  (modes native)
- (modules bench loops lanes g_space_packet g_tm_frame g_clcw)
+ (modules bench loops lanes g_space_packet g_tm_frame g_clcw g_itch g_ouch)
  (libraries
   bench_lib
   routing_workload
   gateway_workload
   clcw_workload
+  itch_workload
   wire.runtime
   fmt))
