@@ -950,14 +950,22 @@ let map decode encode inner =
       map_id = fresh_map_id ();
     }
 
+(* The test and the write of a bit over [inner]: on a bitfield, whose value is
+   the [int] itself, no conversion in between. *)
+let bit_conv : type w. w typ -> (w -> bool) * (bool -> w) = function
+  | Bits _ -> (is_set, bit)
+  | inner ->
+      let to_int = int_of_exn inner and of_int = of_int inner in
+      ((fun v -> is_set (to_int v)), fun b -> of_int (bit b))
+
 let bool inner =
   reject_non_integer ~combinator:"bit" inner;
-  let to_int = int_of_exn inner and of_int = of_int inner in
+  let decode, encode = bit_conv inner in
   Map
     {
       inner;
-      decode = (fun v -> is_set (to_int v));
-      encode = (fun b -> of_int (bit b));
+      decode;
+      encode;
       kind = Bit;
       index_bound = None;
       map_id = fresh_map_id ();
