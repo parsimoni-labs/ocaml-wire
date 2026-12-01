@@ -206,12 +206,14 @@ measures the trick, not the library, and its win belongs in the generator.
 **Application benchmarks** (`bench/clcw/`, `bench/routing/`, `bench/gateway/`)
 add real workloads on top of field access. The C loop calls the EverParse
 validator for field extraction, then runs application logic. The OCaml loop
-does the same work with the codec's views, as a user would:
-`View.check` once per header, then `View.get` of each field, and
-`Codec.encode` of the record
-per header written. The generated rows run the same loop over the generated
-module (`check` matched on `Ok` and `Error`, an accessor per field, and
-`write` per header written, `bench/apps/loops.ml`).
+does the same work as a user would: a loop over many records is the codec's
+fold (`View.fold` of the fields it reads, the CLCW words back to back), and
+where the records are not laid out as a fold takes them (routing's wrap to
+offset 0, the packets inside each gateway frame), `View.check` once per
+header, then `View.get` of each field; `Codec.encode` of the record per
+header written. The generated rows run the same loop over the generated
+module (its `fold`, or `check` matched on `Ok` and `Error` and an accessor
+per field, and `write` per header written, `bench/apps/loops.ml`).
 
 **Cross-language benchmark** (`bench/rust/`, `make bench-rust`) is the one
 exception to the three tiers: it measures the code generators against

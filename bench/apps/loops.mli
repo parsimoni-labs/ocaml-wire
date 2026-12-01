@@ -20,4 +20,5 @@ val report : int -> bytes -> bytes
 (** [report n out] writes [n] CLCW words into [out]. *)
 
 val clcw : bytes -> int
-(** [clcw buf] counts the CLCW words of [buf] that report an anomaly. *)
+(** [clcw buf] counts the CLCW words of [buf] that report an anomaly, through
+    the fold of the generated CLCW module. *)

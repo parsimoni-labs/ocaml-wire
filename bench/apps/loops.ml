@@ -1,8 +1,9 @@
 (* The application logic over the generated OCaml, as a user of the
-   generated modules writes it, on OCaml and on OxCaml alike: each record
-   checked once ([check], at its offset, as [View.check] takes one) and
-   then read through the accessors of its view, plain checked indexing, and
-   a record that fails its check ends the loop, as the Rust rows' [break]
+   generated modules writes it, on OCaml and on OxCaml alike: the CLCW words,
+   back to back, through the module's [fold]; the headers routing and gateway
+   walk, each checked once ([check], at its offset, as [View.check] takes one)
+   and then read through the accessors of its view, plain checked indexing,
+   and a record that fails its check ends the loop, as the Rust rows' [break]
    does. A record is written by [write], which takes its fields' values and
    tests the range of each bitfield. A record's size is the generated
    module's [min_size] and a gateway packet [P.min_size + 64] bytes
@@ -119,21 +120,17 @@ let report n out =
   done;
   out
 
+(* The polling loop is the fold of the four fields it reads over the words
+   back to back; a word the fold refuses ends it, as the Rust rows' fold
+   does. *)
 let clcw buf =
-  let words = Bytes.length buf / C.min_size in
-  let anomalies = ref 0 and expected = ref 0 and i = ref 0 in
-  while !i < words do
-    match C.check buf ~off:(!i * C.min_size) with
-    | Ok v ->
-        let report = C.reportvalue v in
-        if
-          C.lockout v <> 0
-          || C.wait v <> 0
-          || C.retransmit v <> 0
-          || report <> !expected land 0xFF
-        then incr anomalies;
-        expected := (report + 1) land 0xFF;
-        incr i
-    | Error _ -> i := words
-  done;
-  !anomalies
+  let poll (anomalies, expected) ~lockout ~wait ~retransmit ~reportvalue =
+    let anomalies =
+      if lockout <> 0 || wait <> 0 || retransmit <> 0 || reportvalue <> expected
+      then anomalies + 1
+      else anomalies
+    in
+    (anomalies, (reportvalue + 1) land 0xFF)
+  in
+  match C.fold buf ~init:(0, 0) ~f:poll with
+  | Ok (anomalies, _) | Error (_, (anomalies, _)) -> anomalies

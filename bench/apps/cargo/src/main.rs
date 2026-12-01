@@ -8,9 +8,11 @@
 //!
 //! Reading: routing (`Routing_workload.run_packets`), gateway
 //! (`Gateway_workload.checksum`) and CLCW (`Clcw_workload.run_all`). The
-//! generated Rust reads through `check(buf, off)` and `get`, one check per
-//! header, then its accessors, as the OCaml rows call `check`, `ok`, `get`
-//! and the accessors; it writes through `encode` of a `Record`.
+//! generated Rust reads the CLCW words through its `fold`, as the OCaml rows
+//! call `fold`, and the headers of routing and gateway through `check(buf,
+//! off)` and `get`, one check per header, then its accessors, as the OCaml
+//! rows call `check`, `ok`, `get` and the accessors; it writes through
+//! `encode` of a `Record`.
 //!
 //! Writing: routing re-stamps every packet's header with a sequence count
 //! kept per route (`Routing_workload.restamp`), gateway builds TM frames
@@ -378,23 +380,17 @@ fn chronus_template() -> chronus_gateway::frames::TmFrameHeader {
 
 // CLCW polling: as `Clcw_workload.run_all`, an anomaly for each word with
 // lockout, wait or retransmit set or a report value other than one past the
-// previous word's.
+// previous word's: the fold of the generated module over the words back to
+// back, a refused word ending it.
 fn clcw(buf: &[u8]) -> u64 {
-    let mut anomalies = 0u64;
-    let mut expected = 0u32;
-    for i in 0..buf.len() / clcw::MIN_SIZE {
-        let c = clcw::check(buf, i * clcw::MIN_SIZE);
-        if !c.is_ok() {
-            break;
-        }
-        let w = c.get();
-        let report = w.reportvalue() as u32;
-        if w.lockout() != 0 || w.wait() != 0 || w.retransmit() != 0 || report != expected & 0xFF {
-            anomalies += 1;
-        }
-        expected = (report + 1) & 0xFF;
+    let poll = |(anomalies, expected): (u64, u32), lockout: u8, wait: u8, retransmit: u8, report: u8| {
+        let report = report as u32;
+        let anomalies = if lockout != 0 || wait != 0 || retransmit != 0 || report != expected { anomalies + 1 } else { anomalies };
+        (anomalies, (report + 1) & 0xFF)
+    };
+    match clcw::fold(buf, clcw::Records::BackToBack, (0, 0), None, poll) {
+        Ok((anomalies, _)) | Err((_, (anomalies, _))) => anomalies,
     }
-    anomalies
 }
 
 // The same over `gaia-ccsds-c2a`'s `CLCW`, one word at a time.

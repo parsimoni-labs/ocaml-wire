@@ -83,9 +83,9 @@ relay does to produce it:
 
 | Row | Implementation | API |
 |---|---|---|
-| `Wire.Codec` | the OCaml workload (OCaml 5, OxCaml) | `View.check` per header, then `View.get` per field, for CLCW too. Writing: `Codec.encode` of the default header with the fields that vary, one call per header |
-| `wire.ocaml` | generated OCaml, the module `Wire_ocaml.v` declares for `Space.packet_codec`, `Space.tm_frame_codec`, `Space.clcw_codec`: default target on OCaml 5, ``~target:`OxCaml`` on OxCaml | `check b len off` per header, the check of a codec of constant size, which takes no window, then an accessor per field. Writing: `write`, which takes the fields' values and tests each bitfield's range, per header |
-| `wire.rust` | generated Rust, the module `Wire_rust.v` declares for the same codecs | `check(buf, off)` and `get` per header, then an accessor per field, for CLCW too. Writing: `encode` of a `Record` literal per header |
+| `Wire.Codec` | the OCaml workload (OCaml 5, OxCaml) | CLCW: `View.fold` of the four fields over the words back to back. Routing and gateway: `View.check` per header, then `View.get` per field. Writing: `Codec.encode` of the default header with the fields that vary, one call per header |
+| `wire.ocaml` | generated OCaml, the module `Wire_ocaml.v` declares for `Space.packet_codec`, `Space.tm_frame_codec`, `Space.clcw_codec` (with `~folds`, the fold of the four fields CLCW reads): default target on OCaml 5, ``~target:`OxCaml`` on OxCaml | CLCW: `fold buf ~init ~f` over the words back to back. Routing and gateway: `check buf ~off` per header, the check of a codec of constant size, which takes no window, then an accessor per field. Writing: `write`, which takes the fields' values and tests each bitfield's range, per header |
+| `wire.rust` | generated Rust, the module `Wire_rust.v` declares for the same codecs (with `~fold` for CLCW) | CLCW: `fold(buf, Records::BackToBack, init, None, f)`. Routing and gateway: `check(buf, off)` and `get` per header, then an accessor per field. Writing: `encode` of a `Record` literal per header |
 | `spacepackets` 0.19 (routing, gateway packets) | hand-written, zerocopy-based | `SpHeader::from_be_bytes`, then `apid()`, `data_len()`, `seq_count()`. Writing: `SpHeader::new_from_fields`, then `write_to_slice` |
 | `ccsds_primary_header` 0.15 (routing) | hand-written | `PrimaryHeader::from_slice`, then `control.apid()` and `length.length_field()`. Writing: the setters of its three words, then their bytes |
 | `gaia-ccsds-c2a` 1.2 (routing, CLCW) | `modular-bitfield` structs over zerocopy | `PrimaryHeader` through `LayoutVerified::new_unaligned_from_prefix`, as its `SpacePacket` reads it; `CLCW::from_bytes`. Writing: the `with_<field>` builders, then `into_bytes` |
@@ -97,7 +97,13 @@ EverParse comparisons time, and on the writing side
 `Routing_workload.restamp`, `Gateway_workload.frame` and
 `Clcw_workload.report`. The other rows run the same application logic,
 written as a user of each library writes it, with plain checked indexing,
-and every row gives the same result. `bench/apps/loops.ml` writes the loops
+and every row gives the same result. A loop over many records is the
+codec's fold where the records lie as a fold takes them: the CLCW words,
+back to back. Routing reads a set number of packets and wraps to offset 0
+after the truncated last one, and gateway reads packets at a stride inside
+each frame's data field, from an offset the frame header gives; the fold
+takes records from offset 0 to the end of the buffer, so those two loops
+check each header. `bench/apps/loops.ml` writes the loops
 over the generated OCaml, the same source for OCaml 5 and for OxCaml.
 `bench/apps/cargo/src/main.rs` writes them over the generated Rust, whose
 `check` checks a header once before its accessors read it, and over the

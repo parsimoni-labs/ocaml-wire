@@ -1,7 +1,8 @@
 (** CLCW polling: a COP-1 receiver counting the anomalies in a stream of CLCW
-    words, each word checked by Wire's {!Wire.View.check} and its fields read
-    with {!Wire.View.get}. The OCaml rows of [bench/clcw] and [bench/apps] run
-    it. *)
+    words, folded by Wire's {!Wire.View.fold} ({!run_all}, the row of
+    [bench/apps]), or one word at a time, checked by {!Wire.View.check} and its
+    fields read with {!Wire.View.get} ({!step}, the per-word row of
+    [bench/clcw]). *)
 
 val word_size : int
 (** [word_size] is the size of a CLCW word, 4 bytes. *)
@@ -27,9 +28,10 @@ val step : state -> unit -> unit
 (** [step s ()] checks the word at the cursor and moves to the next, cycling. *)
 
 val run_all : state -> int
-(** [run_all s] checks every word, counting an anomaly for a word with lockout,
-    wait or retransmit set or a report value other than one past the previous
-    word's, and returns the anomaly count of [s]. *)
+(** [run_all s] folds {!Wire.View.fold} over the words of [s] back to back,
+    counting an anomaly for a word with lockout, wait or retransmit set or a
+    report value other than one past the previous word's, and returns the count;
+    a word the fold refuses ends it. *)
 
 val report : out:bytes -> int -> unit
 (** [report ~out n] writes in [out] the [n] CLCW words a FARM reports, word [i]
