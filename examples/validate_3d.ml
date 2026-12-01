@@ -112,6 +112,8 @@ let cases =
     Codec ("OuterHdr", Space.outer_hdr_codec);
     Codec ("EthernetStack", Packet_stack.codec);
     Codec ("CapturedStack", Packet_stack.capture);
+    Codec ("ItchMessage", Itch.codec);
+    Codec ("EnterOrder", Ouch.enter_order);
   ]
   @ doc_cases
 
