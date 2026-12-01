@@ -680,6 +680,45 @@ let () =
 |}
       ()
 
+(* A float field reaches the visitor as its bit pattern, a [uint32_t] or a
+   [uint64_t] member, so the stub answers the float those bits encode, in
+   either byte order: 1.0, a negative value, and a quiet NaN whose payload
+   survives, compared by bits. *)
+let test_e2e_floats () =
+  e2e ~name:"Floats"
+    ~codecs:[ Wire_3d.pack Stub_codecs.Floats.codec ]
+    ~test_ml:
+      {|module S = Stubs.Floats.Make (Stub_codecs.Floats)
+
+let check (a, b, c, d) =
+  let buf = Bytes.create 24 in
+  Bytes.set_int32_le buf 0 a;
+  Bytes.set_int32_be buf 4 b;
+  Bytes.set_int64_le buf 8 c;
+  Bytes.set_int64_be buf 16 d;
+  let r = Result.get_ok (S.parse buf 0) in
+  let got =
+    ( Int32.bits_of_float r.Stubs.Floats.a,
+      Int32.bits_of_float r.Stubs.Floats.b,
+      Int64.bits_of_float r.Stubs.Floats.c,
+      Int64.bits_of_float r.Stubs.Floats.d )
+  in
+  if got <> (a, b, c, d) then begin
+    let ga, gb, gc, gd = got in
+    Printf.eprintf "expected %08lx %08lx %016Lx %016Lx, got %08lx %08lx %016Lx %016Lx (%g %g %g %g)\n"
+      a b c d ga gb gc gd r.Stubs.Floats.a r.Stubs.Floats.b r.Stubs.Floats.c
+      r.Stubs.Floats.d;
+    exit 1
+  end
+
+let () =
+  let f32 = Int32.bits_of_float and f64 = Int64.bits_of_float in
+  check (f32 1.0, f32 1.0, f64 1.0, f64 1.0);
+  check (f32 (-2.5), f32 (-1e-3), f64 (-2.5), f64 (-1e300));
+  check (0x7fc00123l, 0xffc00001l, 0x7ff8000000000123L, 0xfff8000000000001L)
+|}
+    ()
+
 (* -- The stub's error is the codec's --
 
    A stub and [View.check] read the same bytes with the same codec, so
@@ -1414,6 +1453,8 @@ let suite =
         test_e2e_bytes_after_variable;
       Alcotest.test_case "e2e: GC stress under the debug runtime" `Slow
         test_e2e_gc_stress;
+      Alcotest.test_case "e2e: float fields answer their value" `Slow
+        test_e2e_floats;
       Alcotest.test_case "e2e: a stub answers the codec's error" `Slow
         test_e2e_differential;
       (* output pattern invariants *)

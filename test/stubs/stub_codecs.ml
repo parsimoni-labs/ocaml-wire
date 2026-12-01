@@ -196,3 +196,18 @@ module Test_parse = struct
           (Field.v "Tag" uint8 $ fun (_, _, t) -> t);
         ]
 end
+
+module Floats = struct
+  type r = float * float * float * float
+
+  let codec =
+    Codec.v "Floats"
+      (fun a b c d -> (a, b, c, d))
+      Codec.
+        [
+          (Field.v "a" float32 $ fun (a, _, _, _) -> a);
+          (Field.v "b" float32be $ fun (_, b, _, _) -> b);
+          (Field.v "c" float64 $ fun (_, _, c, _) -> c);
+          (Field.v "d" float64be $ fun (_, _, _, d) -> d);
+        ]
+end
