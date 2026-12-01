@@ -342,9 +342,66 @@ let test_tails_window () =
           Alcotest.(check str) "pad" (View.get i Schemas.tails_pad) (T.pad v))
     [ ""; "zz"; "\000\000zz"; "\000\000\000" ]
 
+(* An optional field with a default answers its value where it is present
+   and its default where it is absent, as [View.get] does, and has no
+   presence of its own; the module's record holds the value or the default,
+   and its encoder writes the field where its condition holds. *)
+let test_defaults () =
+  let rand = Random.State.make [| 5 |] in
+  let show_ok f =
+    match f () with s -> s | exception Invalid_argument m -> m
+  in
+  for _ = 1 to 2000 do
+    let len = Random.State.int rand 7 in
+    let buf = Bytes.init len (fun _ -> Char.chr (Random.State.int rand 256)) in
+    let expected =
+      match View.check Schemas.defaults buf ~off:0 with
+      | Error e -> Fmt.str "%a" Error.pp e
+      | Ok _ -> (
+          match Codec.decode Schemas.defaults buf ~off:0 with
+          | Ok r ->
+              Fmt.str "%d %d %d %b %S" (UInt8.to_int r.kind)
+                (UInt8.to_int r.small) (UInt16.to_int r.wide) r.on
+                (Codec.to_string Schemas.defaults r)
+          | Error e -> Fmt.str "%a" Error.pp e)
+    in
+    let got =
+      show_ok (fun () ->
+          match G_defaults.check buf ~off:0 with
+          | Error e -> Fmt.str "%a" Error.pp e
+          | Ok v ->
+              let r = Result.get_ok (G_defaults.decode buf ~off:0) in
+              let out = Bytes.create (G_defaults.size r) in
+              G_defaults.encode r out ~off:0;
+              Fmt.str "%d %d %d %b %S"
+                (UInt8.to_int (G_defaults.kind v))
+                (UInt8.to_int (G_defaults.small v))
+                (UInt16.to_int (G_defaults.wide v))
+                (G_defaults.on v) (Bytes.to_string out))
+    in
+    Alcotest.(check string) (Fmt.str "%S" (Bytes.to_string buf)) expected got
+  done;
+  let intf = Wire_ocaml.(to_mli (v ~target:`OCaml Schemas.defaults)) in
+  let contains sub =
+    let n = String.length sub in
+    let rec go i =
+      i + n <= String.length intf && (String.sub intf i n = sub || go (i + 1))
+    in
+    go 0
+  in
+  List.iter
+    (fun (needle, want) -> Alcotest.(check bool) needle want (contains needle))
+    [
+      ("val small : t -> Wire_runtime.UInt8.t", true);
+      ("val on : t -> bool", true);
+      ("  small : Wire_runtime.UInt8.t;", true);
+      ("small_present", false);
+    ]
+
 let suite =
   ( "view_module",
     [
+      Alcotest.test_case "optional fields with a default" `Quick test_defaults;
       Alcotest.test_case "views of a capture" `Quick test_views;
       Alcotest.test_case "tails of held records in a window" `Quick
         test_tails_window;

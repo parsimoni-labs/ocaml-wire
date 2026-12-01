@@ -226,7 +226,7 @@ let rec members_of s subs spans nodes =
               | Some name -> [ Sub { name; sub; presence = Some p } ]
               | None -> [])
           | None ->
-              (if p.name = "" then []
+              (if p.name = "" || defaulted body then []
                else [ Present { name = p.name; presence = p } ])
               @ members_of body))
     nodes
@@ -999,7 +999,12 @@ let typed f x =
   | None, _ -> x
 
 (* The value of a field that is absent, in its carrier. *)
-let typed_zero f = if f.bit then "false" else typed f (zero f)
+let typed_zero f =
+  match f.default with
+  | Some d when f.bit -> string_of_bool (not (Int64.equal d 0L))
+  | Some d when is_word f.store -> typed f (Fmt.str "(%LdL)" d)
+  | Some d -> typed f (int_lit (Int64.to_int d))
+  | None -> if f.bit then "false" else typed f (zero f)
 
 (* The accessor of a field of bytes: a slice of the buffer, which keeps the
    buffer and so takes it global, or a copy, read as the mode reads a
@@ -1506,6 +1511,8 @@ let pp_member_val ~target ~t ppf (r : record) = function
         (of_view ~target (carrier_type f))
         (Fmt.str "[%s v] is the field [%s] of the record [v]%s.%s" name name
            (if not gated then ""
+            else if Option.is_some f.default then
+              Fmt.str ", [%s] when it is absent" (typed_zero f)
             else if f.bit then ", [false] when it is absent"
             else ", [0] when it is absent")
            (if direct r f then "" else moved))

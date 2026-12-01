@@ -42,6 +42,9 @@ and arg = {
   word : bool;  (** It is a field of 64 bits. *)
   bit : bool;  (** It is a {!Wire.bit}: [f] takes its value tested against 0. *)
   own : output option;  (** Its presence, when the field is optional. *)
+  default : string option;
+      (** The text of its default, which it takes where {!field-own} is absent,
+          when the field is optional with a default. *)
   layered : bool;  (** It is reached through a layer: one option more. *)
   layer : output option;
       (** The presence of the innermost optional layer of its path. *)

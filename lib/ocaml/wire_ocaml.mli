@@ -411,6 +411,9 @@ module Plan : sig
     bit : bool;
         (** Under a {!Wire.bit} [~maps] does not name: its value is [true] where
             its plain value is not zero. *)
+    default : int64 option;
+        (** The plain value of the default of an optional field with one, the
+            bits of a float: the value it takes where it is absent. *)
     output : output option;
   }
 
@@ -458,6 +461,10 @@ module Plan : sig
 
   val nodes : t -> node list
   (** [nodes t] is the nodes of [t], in the order the codec checks them. *)
+
+  val defaulted : node list -> bool
+  (** [defaulted nodes] is [true] when [nodes] are those of an optional field
+      with a default, whose value is the default where it is absent. *)
 
   val where_placed : node list -> node list
   (** [where_placed nodes] is [nodes] in the order 3D checks them, which names

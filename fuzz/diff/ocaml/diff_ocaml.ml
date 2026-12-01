@@ -45,6 +45,7 @@ let rec show_code : type a. a T.typ -> string option = function
   | T.Enum { base; _ } -> show_code base
   | T.Map { kind = T.Bit; _ } -> Some "string_of_bool"
   | T.Map { inner; _ } -> show_code inner
+  | T.Optional_or { inner; _ } -> show_code inner
   | _ -> None
 
 let rec show : type a. a T.typ -> (a -> string) option = function
@@ -74,6 +75,7 @@ let rec show : type a. a T.typ -> (a -> string) option = function
       (* A map [~maps] does not name is read as its value on the wire, which
          its encoder gives back from the value it decodes to. *)
       Option.map (fun show v -> show (encode v)) (show inner)
+  | T.Optional_or { inner; _ } -> show inner
   | _ -> None
 
 (* {1 What the generator handles}
@@ -123,6 +125,7 @@ let rec integer : type a. a T.typ -> bool = function
   | T.Where { cond; inner } -> expr_ok cond && integer inner
   | T.Enum { base; _ } -> integer base
   | T.Map { inner; _ } -> integer inner
+  | T.Optional_or { present = T.Bool _; inner; _ } -> integer inner
   | _ -> false
 
 let field_ok (T.Field f) =
@@ -233,6 +236,8 @@ let registry_shapes =
     "variants";
     "variants_u16be";
     "lookup";
+    "optional_or(uint8)";
+    "optional_or(false)";
   ]
 
 let registry =
@@ -1061,6 +1066,7 @@ let rec scan_typ_ok : type a. string list -> a T.typ -> bool =
   | T.Where { cond; inner } -> e cond && scan_typ_ok scope inner
   | T.Enum { base; _ } -> scan_typ_ok scope base
   | T.Map { inner; _ } -> scan_typ_ok scope inner
+  | T.Optional_or { present = T.Bool _; inner; _ } -> scan_typ_ok scope inner
   | T.Codec { codec_struct; _ } -> struct_ok codec_struct
   | T.Single_elem { size; elem; _ } -> e size && scan_typ_ok scope elem
   | T.Optional { present; inner } -> e present && scan_typ_ok scope inner

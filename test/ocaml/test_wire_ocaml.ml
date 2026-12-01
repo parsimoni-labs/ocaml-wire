@@ -512,11 +512,7 @@ let test_refused () =
           (name ^ ": names the field")
           true (contains m "xs")
   in
-  decorated "a repeated field" (Field.repeat "xs" ~size:(Field.ref n) uint8);
-  decorated "an optional field with a default"
-    (Field.optional_or "xs"
-       ~present:Expr.(Field.ref n <> int 0)
-       ~default:UInt8.zero uint8)
+  decorated "a repeated field" (Field.repeat "xs" ~size:(Field.ref n) uint8)
 
 (* A 64-bit integer, a float and an integer of [n] bytes are read in the
    carrier the codec decodes them to, which [wire.runtime] holds: one load for

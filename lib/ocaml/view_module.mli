@@ -95,6 +95,10 @@ val pp_check : Format.formatter -> t -> unit
 val typed : field -> string -> string
 (** [typed f x] is the text of the [int] [x] in the carrier of [f]'s value. *)
 
+val typed_zero : field -> string
+(** [typed_zero f] is the text of the value of [f] where it is absent: its
+    default, or 0 in its carrier. *)
+
 val carrier_type : field -> string
 (** [carrier_type f] is the type of [f]'s value: its carrier's type, such as
     [Wire_runtime.UInt16.t], or [int]. *)

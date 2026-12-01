@@ -84,7 +84,8 @@ type output = {
    word's), how it is stored, its checks in the order the codec runs them,
    the closed enum the encoder checks it against, the map it goes through,
    whether it is a [bit], whose value is [true] where its plain value is not
-   zero, and, for a named scalar, the output it is. *)
+   zero, the plain value it takes where it is absent, the default of an
+   optional field with one, and, for a named scalar, the output it is. *)
 type field = {
   id : string;
   name : string;
@@ -95,6 +96,7 @@ type field = {
   enum : (string * int list) option;
   map : string option;
   bit : bool;
+  default : int64 option;
   output : output option;
 }
 
@@ -606,10 +608,26 @@ let place st ~path ~env ~word ~off ~name ~own typ =
     | _ -> None
   in
   let name = Option.value name ~default:"" in
-  ( { id; name; label = lbl; offset; store; checks; enum; map; bit; output },
+  ( {
+      id;
+      name;
+      label = lbl;
+      offset;
+      store;
+      checks;
+      enum;
+      map;
+      bit;
+      default = None;
+      output;
+    },
     word,
     next,
     env )
+
+let defaulted = function
+  | [ Prefix ([ { default = Some _; _ } ], _) ] -> true
+  | _ -> false
 
 let flush off prefix acc =
   if prefix = [] then acc else acc @ [ Prefix (List.rev prefix, off) ]
@@ -625,6 +643,25 @@ let tail st path ~name kind =
   | Some _, Some p -> st.spans <- (p, node) :: st.spans
   | _ -> ());
   node
+
+(* The plain value of [v] of the scalar type [t], as a field of that type
+   holds it: the bits of a float, the wire value under a map but a [bit]'s
+   0 or 1. *)
+let rec plain_of : type a. a T.typ -> a -> int64 option =
+ fun t v ->
+  match t with
+  | T.Uint64 _ -> Some (Wire.UInt64.to_int64 v)
+  | T.Int64 _ -> Some v
+  | T.Float32 _ ->
+      Some (Int64.logand (Int64.of_int32 (Wire.Float32.to_bits v)) 0xFFFF_FFFFL)
+  | T.Float64 _ -> Some (Int64.bits_of_float v)
+  | T.Where { inner; _ } -> plain_of inner v
+  | T.Enum { base; _ } -> plain_of base v
+  | T.Map { kind = T.Bit; _ } -> Some (if v then 1L else 0L)
+  | T.Map { inner; encode; _ } -> plain_of inner (encode v)
+  | t when is_leaf t && T.is_int_representable t ->
+      Option.map Int64.of_int (T.int_of t v)
+  | _ -> None
 
 let rec record st path (s : T.struct_) =
   if s.params <> [] then fail_unsupported "the codec has parameters";
@@ -732,9 +769,64 @@ and composite : type a.
       let size = bind st env size in
       [ Region (size, true, [ tail st path ~name Nul ]) ]
   | T.Unit -> []
-  | T.Optional_or _ -> fail_unsupported "an optional field with a default"
+  | T.Optional_or { present; inner; default } ->
+      optional_or st path ~name env present inner default
   | T.Repeat _ -> fail_unsupported "a repeated field"
   | t -> fail_unsupported "its type, %a" T.pp_typ t
+
+and optional_or : type a.
+    st ->
+    string list option ->
+    name:string option ->
+    (string * string) list ->
+    bool T.expr ->
+    a T.typ ->
+    a ->
+    node list =
+ fun st path ~name env present inner default ->
+  (* An optional field whose value is its default where it is absent:
+     the field of its gate takes the default's plain value, which its
+     accessor, its fold and its record answer there. *)
+  let plain =
+    match plain_of inner default with
+    | Some d -> d
+    | None ->
+        fail_unsupported
+          "an optional field with a default other than an integer, a float or \
+           a bit"
+  in
+  (* Where the record decides its presence, its bytes are on the wire
+     either way, as the codec and 3D read them, and the presence only
+     chooses between their value and the default. *)
+  let present =
+    match bind st env present with
+    | T.Bool _ as b -> b
+    | _ ->
+        fail_unsupported
+          "an optional field with a default whose presence the record decides"
+  in
+  let p =
+    output st
+      (Option.map (fun p -> p @ [ "present" ]) path)
+      ~id:(fresh st "p" (Option.fold ~none:"anon" ~some:label name))
+      ~is_bool:true None
+  in
+  let before = st.outs in
+  let body =
+    match element st path ~name env inner with
+    | [ Prefix ([ f ], n) ] ->
+        [ Prefix ([ { f with default = Some plain } ], n) ]
+    | _ ->
+        fail_unsupported
+          "an optional field with a default other than an integer, a float or \
+           a bit"
+  in
+  let rec added acc = function
+    | l when l == before -> acc
+    | o :: l -> added (o :: acc) l
+    | [] -> acc
+  in
+  [ Gate (present, p, added [] st.outs, body) ]
 
 and element : type a.
     st ->

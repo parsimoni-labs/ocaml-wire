@@ -303,6 +303,7 @@ module Plan = struct
     enum : (string * int list) option;
     map : string option;
     bit : bool;
+    default : int64 option;
     output : output option;
   }
 
@@ -333,6 +334,7 @@ module Plan = struct
 
   let nodes t = t.nodes
   let where_placed = where_placed
+  let defaulted = defaulted
   let checked = checked
   let outputs t = t.outputs
 

@@ -207,8 +207,10 @@
   `string` as `View.get` does (a `&[u8]` of the buffer in Rust); and a field
   under a map `~maps` does not name, whose accessor answers its value on the
   wire and whose `lookup` bound or `variants` cases the check tests, but one
-  under `bit`, which answers the `bool` it decodes to (all maps in Rust)
-  (#585, #629, #XXX, @samoht)
+  under `bit`, which answers the `bool` it decodes to (all maps in Rust); and
+  an optional field with a default, `Field.optional_or`, present or absent in
+  every record, whose accessor answers its value or its default, as `View.get`
+  does (#585, #629, #630, #XXX, @samoht)
 
 - `wire_hardcaml` (`Wire_hardcaml`), experimental: a Hardcaml decoder for a
   bounded frame or an AXI4-Stream. It is built only with `BUILD_HARDCAML=1`

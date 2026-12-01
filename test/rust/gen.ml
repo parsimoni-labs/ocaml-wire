@@ -65,6 +65,7 @@ let modules =
     v "signed" Schemas.signed;
     v "flags" Schemas.flags;
     v "unmapped" Schemas.mapped;
+    v "defaults" Schemas.defaults;
     v "sized" Schemas.sized;
     v "overflow" Schemas.overflow;
     v "remainder" Schemas.remainder;

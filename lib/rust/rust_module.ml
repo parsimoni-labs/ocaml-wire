@@ -92,6 +92,7 @@ let rec typ_borrows : type a. P.records -> a T.typ -> bool =
   | T.Optional { inner; _ } -> typ_borrows all inner
   | T.Single_elem { elem; _ } -> typ_borrows all elem
   | T.Where { inner; _ } -> typ_borrows all inner
+  | T.Optional_or { inner; _ } -> typ_borrows all inner
   | T.Enum { base; _ } -> typ_borrows all base
   | T.Codec { codec_id; _ } -> borrows all (record_of_id all codec_id)
   | T.Byte_slice _ -> true
@@ -116,6 +117,7 @@ let rec typ_floats : type a. P.records -> a T.typ -> bool =
   | T.Optional { inner; _ } -> typ_floats all inner
   | T.Single_elem { elem; _ } -> typ_floats all elem
   | T.Where { inner; _ } -> typ_floats all inner
+  | T.Optional_or { inner; _ } -> typ_floats all inner
   | T.Map { inner; kind = T.Functions; _ } -> typ_floats all inner
   | T.Codec { codec_id; _ } -> floats all (record_of_id all codec_id)
   | T.Float32 _ | T.Float64 _ -> true
@@ -136,6 +138,7 @@ let rec typ_text : type a. ctx -> a T.typ -> string =
   | T.Enum { base; _ } -> typ_text ctx base
   | T.Map { kind = T.Bit; _ } -> "bool"
   | T.Map { inner; _ } -> typ_text ctx inner
+  | T.Optional_or { inner; _ } -> typ_text ctx inner
   | T.Codec { codec_id; _ } ->
       Fmt.str "%s::%s" (sub_ref ctx codec_id)
         (record_type ctx.all (record_of_id ctx.all codec_id))
@@ -530,6 +533,17 @@ let field_at b k (f : P.field) =
   if f.bit then Fmt.str "(%s != 0)" (read_at b k f.store)
   else read_at b k f.store
 
+(* The value of a field where it is absent: its default, or 0. *)
+let field_zero (f : P.field) =
+  match f.default with
+  | None -> if f.bit then "false" else store_zero f.store
+  | Some d when f.bit -> if Int64.equal d 0L then "false" else "true"
+  | Some d -> (
+      match f.store with
+      | Num { kind = Float; bytes = 4; _ } -> Fmt.str "f32::from_bits(%Ldu32)" d
+      | Num { kind = Float; _ } -> Fmt.str "f64::from_bits(%Ldi64 as u64)" d
+      | store -> Fmt.str "(%Ldi64 as %s)" d (store_type store))
+
 let pp_accessor ppf c (m : P.member) =
   let name = acc c.r m in
   let pf fmt = Fmt.pf ppf fmt in
@@ -555,7 +569,7 @@ let pp_accessor ppf c (m : P.member) =
         (locate c ~ret:ty ~target:(Field f.id) ~finish:(fun ~size:_ p ->
              Fmt.str "let a = get::<%d>(buf, %s + %d)?;\nSome(%s)"
                (width_bytes f.store) p f.offset (field_at "a" 0 f)))
-        (if f.bit then "false" else store_zero f.store)
+        (field_zero f)
   | P.Present { presence; _ } ->
       pf
         "    /// Whether the optional field it names is present.\n\
@@ -667,6 +681,7 @@ let rec value : type a. ctx -> string -> a T.typ -> string =
   | T.Where { inner; _ } -> value c l inner
   | T.Enum { base; _ } -> value c l base
   | T.Map { inner; _ } -> value c l inner
+  | T.Optional_or { inner; _ } -> value c l inner
   | T.Unit -> "()"
   | T.Codec { codec_id; _ } -> (
       match sub c.r l with
@@ -788,6 +803,7 @@ let rec plain : type a. store -> string -> a T.typ -> string =
   | T.Enum { base; _ } -> plain store e base
   | T.Map { kind = T.Bit; _ } -> Fmt.str "(%s as i64)" e
   | T.Map { inner; _ } -> plain store e inner
+  | T.Optional_or { inner; _ } -> plain store e inner
   | _ -> (
       match store with
       | Bytes _ -> "0"
@@ -1021,7 +1037,8 @@ and pp_gate e env ~p ~path cond presence body =
   in
   let g = e.efresh "g" in
   match label_of_presence presence with
-  | Some l when Option.is_some (List.assoc_opt l env) ->
+  | Some l when Option.is_some (List.assoc_opt l env) && not (P.defaulted body)
+    ->
       let x = List.assoc l env in
       let inner = e.efresh "x" in
       let code, q = walk ((l, "(*" ^ inner ^ ")") :: env) in
@@ -1486,6 +1503,7 @@ let pp_check_frame ppf plan =
 type arg = {
   value : P.output;
   bit : bool;
+  default : string option;
   own : P.output option;
   layered : bool;
   layer : P.output option;
@@ -1501,9 +1519,7 @@ let rec placed around = function
   | P.Prefix (fields, _) :: rest ->
       List.filter_map
         (fun (f : P.field) ->
-          Option.map
-            (fun (o : P.output) -> (o.name, (o, f.bit, around)))
-            f.output)
+          Option.map (fun (o : P.output) -> (o.name, (o, f, around))) f.output)
         fields
       @ placed around rest
   | (P.Span _ | P.Test _ | P.Tail _) :: rest -> placed around rest
@@ -1554,7 +1570,7 @@ let fold_arg ~codec plan (all : P.records) path =
   in
   let steps = String.split_on_char '.' path in
   let name, layers = go "" all.root [] steps in
-  let o, bit, around =
+  let o, f, around =
     match List.assoc_opt name (placed [] (P.nodes plan)) with
     | Some x -> x
     | None -> refuse "the fold path %S names a field no fold reads" path
@@ -1567,7 +1583,11 @@ let fold_arg ~codec plan (all : P.records) path =
   in
   {
     value = o;
-    bit;
+    bit = f.bit;
+    default =
+      (match (own, f.default) with
+      | Some _, Some _ -> Some (field_zero f)
+      | _ -> None);
     own;
     layered = List.length steps > 1;
     layer = List.find_opt is_layer (List.rev around);
@@ -1575,7 +1595,11 @@ let fold_arg ~codec plan (all : P.records) path =
 
 let arg_type a =
   let t = if a.bit then "bool" else output_type a.value in
-  let t = if Option.is_some a.own then Fmt.str "Option<%s>" t else t in
+  let t =
+    if Option.is_some a.own && Option.is_none a.default then
+      Fmt.str "Option<%s>" t
+    else t
+  in
   if a.layered then Fmt.str "Option<%s>" t else t
 
 let arg_value a =
@@ -1588,7 +1612,11 @@ let arg_value a =
     if a.bit then Fmt.str "(%s != 0)" a.value.id
     else Fmt.str "(%s)" (output_value a.value)
   in
-  let v = if Option.is_some a.own then opt a.own v else v in
+  let v =
+    match (a.default, a.own) with
+    | Some d, Some (p : P.output) -> Fmt.str "if %s { %s } else { %s }" p.id v d
+    | _ -> if Option.is_some a.own then opt a.own v else v
+  in
   if a.layered then opt a.layer v else v
 
 (* The outputs the walk of the fold binds: each field's and the presences

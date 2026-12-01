@@ -75,13 +75,15 @@ type field = {
   enum : (string * int list) option;
   map : string option;
   bit : bool;
+  default : int64 option;
   output : output option;
 }
 (** A field of a prefix: its variable, its codec name and OCaml label, its
     offset in the prefix, how it is stored, its checks in the order the codec
     runs them, the closed enum the encoder checks it against, the map it goes
     through, whether it is a [bit], whose value is [true] where its plain value
-    is not zero, and, for a named scalar, the output it is. *)
+    is not zero, the plain value it takes where it is absent, the default of an
+    optional field with one, and, for a named scalar, the output it is. *)
 
 (** The bytes a field takes of what its window has left: all of them, all of
     them when each is zero, or those up to the first that is zero, that one
@@ -99,6 +101,11 @@ type node =
   | Region of int T.expr * bool * node list
   | Test of bool T.expr
   | Tail of tail * string
+
+val defaulted : node list -> bool
+(** [defaulted nodes] is [true] when [nodes] are those of an optional field with
+    a default: its value is the default where it is absent, and it has no
+    presence of its own. *)
 
 type plan = {
   record : string;

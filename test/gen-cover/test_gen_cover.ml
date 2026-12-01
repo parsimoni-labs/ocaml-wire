@@ -20,7 +20,7 @@ type family =
 
 let family_name = function
   | Byte_array_where -> "byte_array_where"
-  | Optional_or -> "optional_or"
+  | Optional_or -> "optional_or whose presence the record decides"
   | Union -> "union"
   | Array -> "array"
   | Repeat -> "repeat"
@@ -32,8 +32,6 @@ let refused =
   [
     ("byte_array_where(4)", Byte_array_where);
     ("nested(4,byte_array_where4)", Byte_array_where);
-    ("optional_or(uint8)", Optional_or);
-    ("optional_or(false)", Optional_or);
     ("optional_or_dynamic", Optional_or);
     ("union_after_span", Union);
     ("array(0,uint8)", Array);

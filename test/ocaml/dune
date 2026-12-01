@@ -116,6 +116,11 @@
   (run ./gen.exe %{targets})))
 
 (rule
+ (targets g_defaults.ml g_defaults.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
  (targets s_sized.ml s_sized.mli)
  (action
   (run ./gen.exe %{targets})))
@@ -195,6 +200,7 @@
   g_mapped
   g_flags
   g_unmapped
+  g_defaults
   g_signed
   g_packed
   g_refined

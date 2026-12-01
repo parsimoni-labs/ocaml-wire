@@ -102,6 +102,20 @@ let test_unnamed_maps () =
   has "F: FnMut(A, bool, bool, u8, bool, bool, u8) -> A,";
   Rust_src.has "unmapped" (rs Schemas.mapped) "pub fn len(&self) -> u16 {"
 
+(* An optional field with a default answers its value or its default, in the
+   accessor, the record and the fold, and has no presence of its own. *)
+let test_defaults () =
+  let src = folded Schemas.defaults in
+  let has = has "defaults" src in
+  has "pub fn small(&self) -> u8 {";
+  has "(51966i64 as u16)";
+  has "pub fn on(&self) -> bool {";
+  has "    pub wide: u16,";
+  has "F: FnMut(A, u8, u8, u16, bool) -> A,";
+  Alcotest.(check bool)
+    "no presence" false
+    (Rust_src.contains src "fn small_present")
+
 (* A field name reaches the generated code as a Rust string literal, which
    OCaml's escapes are not. *)
 let test_literals () =
@@ -124,5 +138,6 @@ let suite =
       Alcotest.test_case "fields to the end and to a zero byte" `Quick
         test_tails;
       Alcotest.test_case "maps ~maps does not name" `Quick test_unnamed_maps;
+      Alcotest.test_case "optional fields with a default" `Quick test_defaults;
       Alcotest.test_case "string literals" `Quick test_literals;
     ] )

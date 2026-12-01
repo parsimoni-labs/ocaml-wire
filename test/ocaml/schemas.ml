@@ -292,6 +292,26 @@ let flags =
         flags_code;
       ]
 
+type defaults = { kind : UInt8.t; small : UInt8.t; wide : UInt16.t; on : bool }
+
+let defaults_kind = Field.v "Kind" uint8
+
+let defaults =
+  Codec.v "Defaults"
+    (fun kind small wide on -> { kind; small; wide; on })
+    Codec.
+      [
+        (defaults_kind $ fun r -> r.kind);
+        ( Field.optional_or "Small" ~present:Expr.true_ ~default:(UInt8.v 42)
+            uint8
+        $ fun r -> r.small );
+        ( Field.optional_or "Wide" ~present:Expr.false_
+            ~default:(UInt16.v 0xCAFE) uint16be
+        $ fun r -> r.wide );
+        ( Field.optional_or "On" ~present:Expr.true_ ~default:false (bit uint8)
+        $ fun r -> r.on );
+      ]
+
 type signed = SInt8.t * SInt16.t
 
 let signed_make s t = (s, t)

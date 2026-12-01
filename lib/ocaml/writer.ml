@@ -205,6 +205,11 @@ let fold_arg ~codec (plan : plan) (views : View_module.t) path =
     | g :: _ when not (is_layer g) -> Some g
     | _ -> None
   in
+  let default =
+    match (own, f.default) with
+    | Some _, Some _ -> Some (View_module.typed_zero f)
+    | _ -> None
+  in
   let layered = List.length steps > 1 in
   let arg =
     {
@@ -214,13 +219,14 @@ let fold_arg ~codec (plan : plan) (views : View_module.t) path =
       word = Wire.Private.Layout.is_word f.store;
       bit = f.bit;
       own;
+      default;
       layered;
       layer = innermost is_layer;
     }
   in
   let typ =
     arg.label ^ ":" ^ View_module.carrier_type f
-    ^ (if Option.is_some own then " option" else "")
+    ^ (if Option.is_some own && Option.is_none default then " option" else "")
     ^ if layered then " option" else ""
   in
   ((arg, typ), String.concat "." steps)

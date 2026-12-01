@@ -213,6 +213,15 @@ val flags : flags Codec.t
     16-bit integer, [variants] of three cases and a [lookup] of three
     characters. *)
 
+type defaults = { kind : UInt8.t; small : UInt8.t; wide : UInt16.t; on : bool }
+(** A {!val-defaults} record. *)
+
+val defaults : defaults Codec.t
+(** [defaults] is a kind, then three optional fields with a default: a byte that
+    defaults to [42] and is present, a big-endian 16-bit integer that defaults
+    to [0xCAFE] and is absent, and a [bit] that defaults to [false] and is
+    present. *)
+
 type signed = SInt8.t * SInt16.t
 
 val signed_make : SInt8.t -> SInt16.t -> signed

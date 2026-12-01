@@ -63,6 +63,7 @@ let rec typ_text : type a. V.t -> a T.typ -> string =
   | T.Enum { base; _ } -> typ_text t base
   | T.Map { kind = T.Bit; _ } -> "bool"
   | T.Map { inner; _ } -> typ_text t inner
+  | T.Optional_or { inner; _ } -> typ_text t inner
   | T.Codec { codec_id; _ } -> sub_module t codec_id ^ ".record"
   | T.Byte_slice _ -> "Bytesrw.Bytes.Slice.t"
   | T.Byte_array _ -> "string"
@@ -144,6 +145,7 @@ let rec value : type a. V.t -> V.record -> string -> a T.typ -> string =
   | T.Where { inner; _ } -> value t r l inner
   | T.Enum { base; _ } -> value t r l base
   | T.Map { inner; _ } -> value t r l inner
+  | T.Optional_or { inner; _ } -> value t r l inner
   | T.Unit -> "()"
   | T.Codec { codec_id; _ } -> (
       match sub r l with
@@ -180,6 +182,7 @@ let rec pp_text : type a. V.t -> a T.typ -> string =
   | T.Enum { base; _ } -> pp_text t base
   | T.Map { kind = T.Bit; _ } -> "Format.pp_print_bool"
   | T.Map { inner; _ } -> pp_text t inner
+  | T.Optional_or { inner; _ } -> pp_text t inner
   | T.Codec { codec_id; _ } -> sub_module t codec_id ^ ".pp"
   | T.Byte_slice _ ->
       "(fun ppf s -> Format.pp_print_string ppf (String.escaped \
@@ -265,6 +268,7 @@ let rec plain : type a. store -> string -> a T.typ -> string =
   | T.Map { kind = T.Bit; _ } ->
       Emitter.plain_of_bit ~word:(is_word store) ~unboxed:false e
   | T.Map { inner; _ } -> plain store e inner
+  | T.Optional_or { inner; _ } -> plain store e inner
   | _ -> (
       match store with
       | Int { width = 8 | 16; _ } ->
@@ -532,7 +536,7 @@ and pp_gate e env ~p cond presence body =
     (Buffer.contents b, q)
   in
   match label_of_presence presence with
-  | Some l when Option.is_some (env_value env l) ->
+  | Some l when Option.is_some (env_value env l) && not (defaulted body) ->
       let x = Option.get (env_value env l) in
       let inner = e.fresh () in
       let code, q = walk ((l, inner) :: env) in
@@ -833,13 +837,15 @@ let cut_error e ~p code =
       (fields_of e.er.plan.nodes)
   in
   let param x = if Record_module.uses code x then x else "_" ^ x in
+  (* A field at the record's start starts at [p0], which it takes once. *)
+  let at = if p = "p0" then "" else " " ^ p in
   Fmt.pf
     (Format.formatter_of_buffer e.edefs)
-    "let[@inline never] %s %s %s %s %s %s%s =@\n%s@\n@\n%!" f (param "buf")
-    (param "length") (param "p0") (param "path") p
+    "let[@inline never] %s %s %s %s %s%s%s =@\n%s@\n@\n%!" f (param "buf")
+    (param "length") (param "p0") (param "path") at
     (String.concat "" (List.map (fun id -> " " ^ id) free))
     code;
-  Fmt.str "(%s buf length p0 path %s%s)" f p
+  Fmt.str "(%s buf length p0 path%s%s)" f at
     (String.concat "" (List.map (fun id -> " " ^ id) free))
 
 let rec pp_errors ?short ppf e ~p ~path nodes =

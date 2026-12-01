@@ -177,6 +177,13 @@
 (rule
  (enabled_if
   (= %{ocaml-config:ox} true))
+ (targets g_defaults.ml g_defaults.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
  (targets s_sized.ml s_sized.mli)
  (action
   (run %{dep:../ocaml/gen.exe} %{targets})))
@@ -296,6 +303,7 @@
   g_mapped
   g_flags
   g_unmapped
+  g_defaults
   s_sized
   s_overflow
   s_skipped

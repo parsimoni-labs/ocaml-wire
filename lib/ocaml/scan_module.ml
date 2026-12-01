@@ -77,6 +77,7 @@ and arg = {
   word : bool;
   bit : bool;
   own : output option;
+  default : string option;
   layered : bool;
   layer : output option;
 }
@@ -168,7 +169,15 @@ let arg_text w a =
     | Some v -> v
     | None -> a.typed (if a.word then to_int64 w a.value else to_int w a.value)
   in
-  let v = if Option.is_some a.own then opt w a.own v else v in
+  let v =
+    match (a.default, a.own) with
+    | Some d, Some p -> (
+        match output_text w p with
+        | "false" -> d
+        | "true" -> v
+        | p -> Fmt.str "(if %s then %s else %s)" p v d)
+    | _ -> if Option.is_some a.own then opt w a.own v else v
+  in
   Fmt.str "~%s:%s" a.label (if a.layered then opt w a.layer v else v)
 
 (* The call of the visitor's [valid], applied to [acc], with the outputs,
