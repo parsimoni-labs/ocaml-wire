@@ -366,6 +366,47 @@ let test_repeat_casetype_unprojectable_case_rejected () =
     "repeat over casetype with nested case body rejected" true
     (raises_invalid (fun () -> Field.repeat "opts" ~size:(int 4) nested_case))
 
+(* A case body sized by a [sizeof], a constant that is no literal, is read,
+   measured and written as one of the literal size is. *)
+let test_casetype_sizeof_body () =
+  let codec size =
+    let body =
+      casetype "SizeofBody" uint8
+        [
+          case ~index:(UInt8.v 1) (byte_array ~size)
+            ~inject:(fun s -> `Known s)
+            ~project:(function `Known s -> Some s | _ -> None);
+          default
+            (byte_array ~size:Expr.(size + int 1))
+            ~inject:(fun t s -> `Other (t, s))
+            ~project:(function `Other (t, s) -> Some (t, s) | _ -> None);
+        ]
+    in
+    Codec.v "Sizeof"
+      (fun body last -> (body, last))
+      Codec.[ Field.v "body" body $ fst; Field.v "last" uint8 $ snd ]
+  in
+  let c = codec (sizeof uint16be) and literal = codec (int 2) in
+  let show = function
+    | Ok (`Known s, l) -> Fmt.str "known %s %a" s UInt8.pp l
+    | Ok (`Other (t, s), l) -> Fmt.str "other %a %s %a" UInt8.pp t s UInt8.pp l
+    | Error e -> Fmt.str "%a" Error.pp e
+  in
+  List.iter
+    (fun frame ->
+      for n = 0 to String.length frame do
+        let buf = Bytes.of_string (String.sub frame 0 n) in
+        Alcotest.(check string)
+          (Fmt.str "%S: %d bytes" frame n)
+          (show (Codec.decode literal buf ~off:0))
+          (show (Codec.decode c buf ~off:0))
+      done;
+      let r = decode_ok (Codec.decode c (Bytes.of_string frame) ~off:0) in
+      let out = Bytes.create (Codec.size c r) in
+      Codec.encode c r out ~off:0;
+      Alcotest.(check string) "encode" frame (Bytes.to_string out))
+    [ "\001ab\007"; "\009abc\007" ]
+
 let suite =
   ( "codec_casetype",
     [
@@ -385,6 +426,8 @@ let suite =
         test_casetype_field_roundtrip;
       Alcotest.test_case "casetype field: size_of_value" `Quick
         test_casetype_size_of_value;
+      Alcotest.test_case "casetype field: body of a sizeof" `Quick
+        test_casetype_sizeof_body;
       Alcotest.test_case "casetype field: length-prefixed" `Quick
         test_length_prefixed_casetype;
       Alcotest.test_case "repeat: casetype TLV decode" `Quick

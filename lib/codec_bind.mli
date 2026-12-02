@@ -20,7 +20,7 @@ type 'a t = runtime -> Input_end.t -> bytes -> int -> at:int -> 'a Types.typ
 
 val v : (int Types.expr -> eval) -> 'a Types.typ -> 'a t option
 (** [v compile t] binds [t] to the record, each of its sizes compiled by
-    [compile], or is [None] when [t] reads nothing of it. A sub-codec reads its
+    [compile], or is [None] when its sizes are literals. A sub-codec reads its
     parameters through the runtime and is left as it is. *)
 
 (** A case of a casetype or a union, its body bound when it reads the record. *)
@@ -37,6 +37,11 @@ type ('a, 'k) case =
 val case :
   (int Types.expr -> eval) -> ('a, 'k) Types.case_branch -> ('a, 'k) case
 (** [case compile b] is the case of the branch [b]. *)
+
+val binds : ('a, 'k) Types.case_branch list -> bool
+(** [binds cases] is [true] when a body of [cases] has a size that is not a
+    literal, which the element handlers read once it is bound: one that reads
+    the record, or a [sizeof]. *)
 
 val select : at:int -> 'k Types.typ -> 'k -> ('a, 'k) case list -> ('a, 'k) case
 (** [select ~at tag_typ tag cases] is the first of [cases] that claims [tag],

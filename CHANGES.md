@@ -136,8 +136,8 @@
 ### Added
 
 - A case body of `Wire.casetype` or `Field.union` may be sized by the fields
-  before the casetype and by the codec's parameters, as an ITCH message's
-  bytes are by its length: `Codec.decode`, `View`, the modules `Wire_ocaml`
+  before the casetype, by the codec's parameters and by a `sizeof`, as an ITCH
+  message's bytes are by its length: `Codec.decode`, `View`, the modules `Wire_ocaml`
   and `Wire_rust` generate, whose accessor answers the case's bytes, and the
   3D projection, whose casetype takes those values after its tag and declares
   a body that subtracts (`length - 1`) under the guard `length >= 1`. A body

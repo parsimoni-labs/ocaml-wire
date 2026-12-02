@@ -1130,8 +1130,8 @@ let select_bound tag ~tag_size cases runtime input_end buf base first =
   check_span_bounds input_end ~first ~sz:(tag_size + sz);
   (tag_val, Codec_bind.Case { c with body; bind = None }, sz)
 
-(* A casetype field one of whose case bodies is sized by an earlier field or a
-   parameter: the tag read where the field starts, then the body of the case
+(* A casetype field one of whose case bodies has a size that is not a literal,
+   an earlier field's, a parameter's or a [sizeof]: the tag read where the field starts, then the body of the case
    it selects, bound to the record and measured from the field's start, its
    tag included, as the codec measures a casetype. *)
 let compile_bound_casetype : type a k r.
@@ -1626,7 +1626,7 @@ let rec compile_field : type a r.
       compile_optional_or ctx fld present inner default
   | Repeat { size; elem; seq } -> compile_repeat ctx fld size elem seq
   | Union { tag; on; cases; _ } -> compile_union ctx fld tag on cases
-  | Casetype { tag; cases; _ } when Types.case_args cases <> [] ->
+  | Casetype { tag; cases; _ } when Codec_bind.binds cases ->
       compile_bound_casetype ctx fld tag cases
   | _ -> compile_scalar_or_var ctx fld
 

@@ -105,6 +105,12 @@ let case compile (Case_branch { cb_tag; cb_inner; cb_inject; cb_project }) =
       project = cb_project;
     }
 
+let binds cases =
+  let compile _ : eval = fun _ _ _ _ -> 0 in
+  List.exists
+    (fun (Case_branch { cb_inner; _ }) -> Option.is_some (v compile cb_inner))
+    cases
+
 let rec select ~at tag_typ tag = function
   | [] ->
       raise_invalid_tag ~at (Option.value ~default:0 (Eval.int_of tag_typ tag))
