@@ -174,8 +174,8 @@ let pp_frame ppf ~name plan fields =
     else Fmt.str "((%s) as i64)" (output_value o)
   in
   let code, _ =
-    body ~depth:1 plan outputs ~frame:"frame"
-      ~finish:[ Fmt.str "Some(%s)" (tuple (List.map value outputs)) ]
+    body ~depth:1 plan outputs ~frame:"frame" ~finish:(fun _ ->
+        [ Fmt.str "Some(%s)" (tuple (List.map value outputs)) ])
   in
   Fmt.pf ppf
     "#[inline(always)]\nfn %s_frame(frame: &[u8]) -> Option<%s> {\n%s}\n\n" name

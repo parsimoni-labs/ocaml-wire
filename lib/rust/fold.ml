@@ -345,12 +345,9 @@ let tuple = function
   | [ x ] -> Fmt.str "(%s,)" x
   | xs -> Fmt.str "(%s)" (String.concat ", " xs)
 
-(* [fold]: [fold_frame], the walk of one record that answers the fields its
-   [f] takes, and the loop over the records as [records] places them, with
-   [window_error] the error [validate] answers on a record's window alone.
-   A record of constant [size] back to back is one slot of that size each. *)
-(* The loop of [fold] over records back to back, a record of [size] bytes or
-   one [end_at] ends, each frame's fields bound by [bind] and folded by
+(* The loop of [fold] over records back to back, a record of constant [size]
+   one slot of that size each, any other ending where the walk of
+   [fold_frame] left it, each frame's fields bound by [bind] and folded by
    [call]. *)
 let back ~size ~bind ~call =
   match size with
@@ -384,14 +381,13 @@ let back ~size ~bind ~call =
         \                    Some(t) => {\n\
         \                        %s\n\
         \                        acc = %s;\n\
+        \                        if size == 0 {\n\
+        \                            return Ok(acc);\n\
+        \                        }\n\
+        \                        off += size;\n\
         \                    }\n\
         \                    None => return Err((window_error(buf, off, \
          buf.len() - off), acc)),\n\
-        \                }\n\
-        \                match end_at(buf, off as i64).and_then(|e| \
-         usize::try_from(e).ok()) {\n\
-        \                    Some(next) if next > off => off = next,\n\
-        \                    _ => return Ok(acc),\n\
         \                }\n\
         \            }\n\
         \            Ok(acc)\n"
@@ -409,10 +405,12 @@ let refused_at at len =
     at len
 
 (* [fold_frame], which checks a frame and answers its fields, of [types], as
-   [code] reads them; the error of a refused window; and [Records]. *)
+   [code] reads them, and the bytes the record takes. *)
 let pp_fold_frame ppf ~types ~code =
   Fmt.pf ppf
-    "#[inline(always)]\nfn fold_frame(frame: &[u8]) -> Option<%s> {\n%s}\n\n"
+    "#[inline(always)]\n\
+     fn fold_frame(frame: &[u8]) -> Option<(%s, usize)> {\n\
+     %s}\n\n"
     (tuple types) code
 
 (* The error of a refused window, which a fold and a reduction answer. *)
@@ -571,13 +569,17 @@ let pp_fold ppf ~codec ~size plan all paths =
   let args = List.map (arg ~codec plan all) paths in
   let outputs = outputs plan args in
   let code, _ =
-    body ~depth:1 plan outputs ~frame:"frame"
-      ~finish:[ Fmt.str "Some(%s)" (tuple (List.map arg_value args)) ]
+    body ~depth:1 plan outputs ~frame:"frame" ~finish:(fun rest ->
+        [
+          Fmt.str "Some((%s, frame.len() - %s.len()))"
+            (tuple (List.map arg_value args))
+            rest;
+        ])
   in
   let types = List.map arg_type args in
   let xs = List.mapi (fun i _ -> Fmt.str "x%d" i) args in
   let call = Fmt.str "f(%s)" (String.concat ", " ("acc" :: xs)) in
-  let bind = Fmt.str "let %s = t;" (tuple xs) in
+  let bind = Fmt.str "let (%s, size) = t;" (tuple xs) in
   let paths_doc =
     match paths with
     | [] -> "no field"

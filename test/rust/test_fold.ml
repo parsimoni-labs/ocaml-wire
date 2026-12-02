@@ -16,7 +16,7 @@ let pair =
 let test_fold () =
   let src = rs ~fold:[ "b"; "a" ] pair in
   let fold = has "fold" src in
-  fold "fn fold_frame(frame: &[u8]) -> Option<(u16, u8)>";
+  fold "fn fold_frame(frame: &[u8]) -> Option<((u16, u8), usize)>";
   fold "F: FnMut(A, u16, u8) -> A,";
   fold "let mut records = buf.chunks_exact(3);";
   fold "pub fn for_each<F>(";
@@ -29,7 +29,7 @@ let test_fold () =
 let test_union () =
   let src = rs ~fold:[ "body" ] Schemas.framed in
   let fold = has "fold" src in
-  fold "fn fold_frame(frame: &[u8]) -> Option<(body::View<'_>,)>";
+  fold "fn fold_frame(frame: &[u8]) -> Option<((body::View<'_>,), usize)>";
   fold "F: FnMut(A, body::View<'_>) -> A,";
   fold "body::View::Case1(framed_short::at(frame, 2).0?)";
   fold "body::View::Default((f2_kind as u8))"

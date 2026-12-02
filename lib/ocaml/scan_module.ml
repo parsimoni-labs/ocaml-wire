@@ -386,14 +386,17 @@ let scope s names =
    slots: each rejection is the text [reject] and each acceptance what
    [accept] writes, in place, so a continuation the generator knows is never
    a closure. *)
-let pp_scan ?cuts ?(known = 0) ~name ~scope s ~reject ~accept =
+let pp_scan ?cuts ?(known = 0) ?(ends = fun _ _ -> ()) ~name ~scope s ~reject
+    ~accept =
   pp_slots s.m s.ppf s.selected;
   let m = { s.m with fail = (fun _ -> reject) } in
   start ?cuts ~scope
     ?first:(Option.map (fun _ -> "record") cuts)
     ~name ~inputs:s.plan.inputs ~results:s.plan.results ~m ~ppf:s.ppf
     ~ranges:s.plan.ranges ~base:"base" ~limit:"stop" ~known s.plan.nodes
-    (fun w _ -> accept w)
+    (fun w p ->
+      ends w p;
+      accept w)
 
 (* [mentions x text] is [true] when the identifier [x] occurs in [text]. *)
 let mentions x text =
@@ -492,8 +495,8 @@ let pp_int_guard s ~check ~off_tested ~length ~reject =
    without [loads] on [int]s, [int_length] the length as an [int], as
    nothing reads at a position computed from them. *)
 let pp_entry ?cuts ?(length = "Bytes.length buf") ?int_length
-    ?(unboxed_length = false) ?(loads = true) ?(check = false) ~name ~scope s
-    ~reject ~accept =
+    ?(unboxed_length = false) ?(loads = true) ?(check = false) ?ends ~name
+    ~scope s ~reject ~accept =
   let unboxed = rep s.m.num = Unboxed in
   let off_tested = loads || not (checks_len s.plan) in
   let on_ints = check && (not off_tested) && Option.is_some int_length in
@@ -507,7 +510,7 @@ let pp_entry ?cuts ?(length = "Bytes.length buf") ?int_length
       (if unboxed then of_int ^ " off" else "off")
       (if unboxed then of_int ^ " len" else "len")
   end;
-  pp_scan ?cuts ~name ~scope s ~reject ~accept
+  pp_scan ?cuts ?ends ~name ~scope s ~reject ~accept
 
 (* The variables of a frame loop: how [acc] and [cursor] are read and
    assigned, and the stride added to [cursor]. *)
@@ -1184,6 +1187,33 @@ let pp_step_within ?trace s m =
        @\n"
       s.fold buf (consumer s) within (length_of s) (consumer s)
 
+(* [<fold>_next buf ~next off len], the walk of a record of records back to
+   back: [_within], which also sets [next] to where the record it accepts
+   ends, so that the fold finds the next record without walking this one
+   again. *)
+let pp_step_next s m =
+  let name = s.fold ^ "_next" in
+  with_cuts s name (fun s cuts ->
+      let body = Buffer.create 4096 in
+      let ppf = Format.formatter_of_buffer body in
+      let ends (w : w) (p : pos) =
+        let int x = if rep w.m.num = Unboxed then "U.to_int " ^ x else x in
+        let var = match p.var with Some v -> " + " ^ int v | None -> "" in
+        let at = w.disp + p.at in
+        let at = if at = 0 then "" else Fmt.str " + %d" at in
+        pf w "let () = next := %s%s%s in@\n" (int w.base) var at
+      in
+      pp_entry ?cuts ~length:"length" ~unboxed_length:true ~ends ~name
+        ~scope:(scope s [ ("init", None); ("next", None) ])
+        { s with ppf } ~reject:(reject s m "init") ~accept:(accept s m "init");
+      Format.pp_print_flush ppf ();
+      let body = Buffer.contents body in
+      Fmt.pf s.ppf
+        "let[@inline always] %s %s ~next off len ~init%s =@\n\
+         let length = %s in@\n\
+         %s@\n"
+        name s.m.src.buf (consumer s) (length_of s) body)
+
 (* A visitor's fold, which calls the module [m]'s functions by name, and its
    [_index], which folds it over the frames of an index. Both go through its
    [_within], whose [length] is that of [buf], so that the loop over the
@@ -1272,6 +1302,7 @@ let step_names name =
     s ^ "_frames";
     s ^ "_frames_short";
     s ^ "_back";
+    s ^ "_next";
   ]
 
 (* The walks of a module: its [fold], which takes its consumer as arguments,
@@ -1306,7 +1337,10 @@ let pp_body ?(modules = true) ~folds ~check ?size s =
       in
       pp_fold_step s "";
       pp_frames s ~visitor:"";
-      match size with Some size when size > 0 -> pp_back s ~size | _ -> ())
+      match size with
+      | Some size when size > 0 -> pp_back s ~size
+      | Some _ -> ()
+      | None -> pp_step_next s "")
     folds;
   if check then begin
     pp_check ?size s;
@@ -1393,8 +1427,9 @@ let pp_fold_errors ppf ~size =
     | None -> "check' buf (Bytes.length buf) ~off ~len >= 0")
 
 (* The fold of records back to back: a record of constant size through
-   [<step>_back], any other one at a time. [fold] names
-   the fold and [step] its walks. *)
+   [<step>_back], any other one at a time through [<step>_next], in a loop
+   rather than a recursive function, which a compiler inlines with the [f] it
+   is given. [fold] names the fold and [step] its walks. *)
 let fold_back ~fold ~step ~size =
   match size with
   | Some 0 ->
@@ -1412,17 +1447,22 @@ let fold_back ~fold ~step ~size =
   | None ->
       Fmt.str
         "let length = Bytes.length buf in@\n\
-         let rec go off acc =@\n\
-         if off >= length then Ok acc@\n\
-         else@\n\
-         match %s buf off (length - off) ~init:acc ~f ~invalid:stop with@\n\
-         | exception Refused acc ->@\n\
-         Error (window_error buf off (length - off), acc)@\n\
-         | acc ->@\n\
-         let next = end_at buf length off in@\n\
-         if next <= off then Ok acc else go next acc@\n\
-         in@\n\
-         go 0 init"
+         let next = ref 0 and off = ref 0 and acc = ref init in@\n\
+         let refused = ref (-1) in@\n\
+         while !off < length do@\n\
+         match@\n\
+         %s_next buf ~next !off (length - !off) ~init:!acc ~f ~invalid:stop@\n\
+         with@\n\
+         | exception Refused a ->@\n\
+         acc := a;@\n\
+         refused := !off;@\n\
+         off := length@\n\
+         | a ->@\n\
+         acc := a;@\n\
+         off := if !next <= !off then length else !next@\n\
+         done;@\n\
+         if !refused < 0 then Ok !acc@\n\
+         else Error (window_error buf !refused (length - !refused), !acc)"
         step
 
 (* The iter beside the fold [f]: the fold of [()], whose [f] passes the

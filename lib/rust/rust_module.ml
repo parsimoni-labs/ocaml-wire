@@ -1613,7 +1613,9 @@ let pp_root ppf ~size c =
     (written c ~size ~own_check)
 
 let pp_check_frame ?(name = "check_frame") ppf plan =
-  let code, _ = body ~depth:1 plan [] ~frame:"frame" ~finish:[ "Some(())" ] in
+  let code, _ =
+    body ~depth:1 plan [] ~frame:"frame" ~finish:(fun _ -> [ "Some(())" ])
+  in
   Fmt.pf ppf "#[inline(always)]\nfn %s(frame: &[u8]%s) -> Option<()> {\n%s}\n\n"
     name
     (String.concat ""

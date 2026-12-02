@@ -788,5 +788,6 @@ let body ~depth plan outputs ~frame ~finish =
   List.iter
     (fun (f : P.field) -> if s.live f.id then line s "let %s: i64 = 0;" f.id)
     (P.results plan);
-  scan_walk s (P.nodes plan) frame (fun s _ -> List.iter (line s "%s") finish);
+  scan_walk s (P.nodes plan) frame (fun s rest ->
+      List.iter (line s "%s") (finish rest));
   (Buffer.contents out, slots <> [])

@@ -11,7 +11,9 @@ let test_fold () =
     rs ~fold:[ "ether_type"; "ipv4.src"; "ipv4.tcp.flags" ] Packet_stack.codec
   in
   let fold = has "fold" src in
-  fold "fn fold_frame(frame: &[u8]) -> Option<(u16, Option<u32>, Option<u16>)>";
+  fold
+    "fn fold_frame(frame: &[u8]) -> Option<((u16, Option<u32>, Option<u16>), \
+     usize)>";
   fold "F: FnMut(A, u16, Option<u32>, Option<u16>) -> A,";
   fold ".split_first_chunk::<14>() else { return None; };";
   fold ".split_first_chunk::<20>() else { return None; };";
@@ -19,7 +21,7 @@ let test_fold () =
      header length byte, the TCP data offset and the UDP length. *)
   let v = section (rs ~fold:[] Packet_stack.codec) "fn fold_frame" in
   let validation = has "validation only" v in
-  validation "Some(())";
+  validation "Some(((), frame.len() - ";
   validation " >= 69i64 && ";
   validation " <= 79i64) { return None; }";
   validation " >= 8i64)) { return None; }";

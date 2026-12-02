@@ -480,6 +480,124 @@ let[@inline always] fold_step_frames buf off len ~stride ~init ~f ~invalid =
     done);
   !acc
 
+let[@inline always] step_next_opaque ~base ~init ~next ~f ~f6_ipv4_ihl
+    ~f9_ipv4_total_length ~f14_ipv4_protocol ~e5 =
+  let n9 = Int64.sub f9_ipv4_total_length (Int64.shift_left f6_ipv4_ihl 2) in
+  let e10 = e5 + Int64.to_int n9 in
+  let () = next := base + e10 in
+  f init
+    ~ipv4_protocol:
+      (Some (Wire_runtime.UInt8.unsafe_of_int (Int64.to_int f14_ipv4_protocol)))
+    ~ipv4_tcp_dst_port:None
+
+let[@inline always] step_next_tcp ~buf ~base ~init ~next ~f ~invalid
+    ~f6_ipv4_ihl ~f9_ipv4_total_length ~f14_ipv4_protocol ~e5 =
+  let n11 = Int64.sub f9_ipv4_total_length (Int64.shift_left f6_ipv4_ihl 2) in
+  let e12 = e5 + Int64.to_int n11 in
+  let b13 = base + Int64.to_int (Int64.shift_left f6_ipv4_ihl 2) in
+  if (n11 : int64) < 20L then invalid init
+  else
+    let bw14 = Int64.of_int (Wire_runtime.Unchecked.u16be buf (b13 + 26)) in
+    let f20_ipv4_tcp_dst_port =
+      Int64.of_int (Wire_runtime.Unchecked.u16be buf (b13 + 16))
+    in
+    let f23_ipv4_tcp_data_offset = Int64.shift_right_logical bw14 12 in
+    if not ((f23_ipv4_tcp_data_offset : int64) >= 5L) then invalid init
+    else if (Int64.shift_left f23_ipv4_tcp_data_offset 2 : int64) > n11 then
+      invalid init
+    else
+      let () = next := base + e12 in
+      f init
+        ~ipv4_protocol:
+          (Some
+             (Wire_runtime.UInt8.unsafe_of_int (Int64.to_int f14_ipv4_protocol)))
+        ~ipv4_tcp_dst_port:
+          (Some
+             (Wire_runtime.UInt16.unsafe_of_int
+                (Int64.to_int f20_ipv4_tcp_dst_port)))
+
+let[@inline always] step_next_udp ~buf ~base ~init ~next ~f ~invalid
+    ~f6_ipv4_ihl ~f9_ipv4_total_length ~f14_ipv4_protocol ~e5 =
+  let n17 = Int64.sub f9_ipv4_total_length (Int64.shift_left f6_ipv4_ihl 2) in
+  let e18 = e5 + Int64.to_int n17 in
+  let b19 = base + Int64.to_int (Int64.shift_left f6_ipv4_ihl 2) in
+  if (n17 : int64) < 8L then invalid init
+  else
+    let f32_ipv4_udp_length =
+      Int64.of_int (Wire_runtime.Unchecked.u16be buf (b19 + 18))
+    in
+    if not ((f32_ipv4_udp_length : int64) >= 8L) then invalid init
+    else if (f32_ipv4_udp_length : int64) > n17 then invalid init
+    else
+      let () = next := base + e18 in
+      f init
+        ~ipv4_protocol:
+          (Some
+             (Wire_runtime.UInt8.unsafe_of_int (Int64.to_int f14_ipv4_protocol)))
+        ~ipv4_tcp_dst_port:None
+
+let[@inline always] step_next_tcp_cases ~buf ~base ~init ~next ~f ~invalid ~bw3
+    ~f6_ipv4_ihl ~f9_ipv4_total_length ~f14_ipv4_protocol ~e5 =
+  let[@local] c2_j8 () =
+    step_next_opaque ~base ~init ~next ~f ~f6_ipv4_ihl ~f9_ipv4_total_length
+      ~f14_ipv4_protocol ~e5
+  in
+  if (Int64.logand bw3 16383L : int64) = 0L then
+    if (f14_ipv4_protocol : int64) = 6L then
+      step_next_tcp ~buf ~base ~init ~next ~f ~invalid ~f6_ipv4_ihl
+        ~f9_ipv4_total_length ~f14_ipv4_protocol ~e5
+    else if (f14_ipv4_protocol : int64) = 17L then
+      step_next_udp ~buf ~base ~init ~next ~f ~invalid ~f6_ipv4_ihl
+        ~f9_ipv4_total_length ~f14_ipv4_protocol ~e5
+    else c2_j8 ()
+  else c2_j8 ()
+
+let[@inline always] step_next_ipv4 ~buf ~base ~stop ~init ~next ~f ~invalid =
+  if (stop : int) < 34 then invalid init
+  else
+    let w14 = Wire_runtime.Unchecked.i64be buf (base + 14) in
+    let bw2 = Int64.shift_right_logical w14 56 in
+    let bw3 = Int64.logand w14 65535L in
+    let f6_ipv4_ihl = Int64.logand bw2 15L in
+    if (bw2 : int64) < 69L || (bw2 : int64) > 79L then invalid init
+    else
+      let f9_ipv4_total_length =
+        Int64.logand (Int64.shift_right_logical w14 32) 65535L
+      in
+      if not ((f9_ipv4_total_length : int64) >= Int64.shift_left f6_ipv4_ihl 2)
+      then invalid init
+      else
+        let f14_ipv4_protocol =
+          Int64.of_int (Wire_runtime.Unchecked.u8 buf (base + 23))
+        in
+        let n4 = Int64.sub (Int64.shift_left f6_ipv4_ihl 2) 20L in
+        let e5 = 34 + Int64.to_int n4 in
+        if (f9_ipv4_total_length : int64) > Int64.sub (Int64.of_int stop) 14L
+        then invalid init
+        else
+          step_next_tcp_cases ~buf ~base ~init ~next ~f ~invalid ~bw3
+            ~f6_ipv4_ihl ~f9_ipv4_total_length ~f14_ipv4_protocol ~e5
+
+let[@inline always] step_next_record ~buf ~base ~stop ~init ~next ~f ~invalid =
+  if (stop : int) < 14 then invalid init
+  else
+    let f3_ether_type =
+      Int64.of_int (Wire_runtime.Unchecked.u16be buf (base + 12))
+    in
+    if (f3_ether_type : int64) = 2048L then
+      step_next_ipv4 ~buf ~base ~stop ~init ~next ~f ~invalid
+    else
+      let () = next := base + 14 in
+      f init ~ipv4_protocol:None ~ipv4_tcp_dst_port:None
+
+let[@inline always] fold_step_next buf ~next off len ~init ~f ~invalid =
+  let length = Bytes.length buf in
+  if off < 0 || len > length - off then invalid init
+  else
+    let base = off in
+    let stop = len in
+    step_next_record ~buf ~base ~stop ~init ~next ~f ~invalid
+
 let[@inline always] check_opaque ~off = off
 
 let[@inline always] check_tcp ~buf ~base ~off ~f6_ipv4_ihl ~f9_ipv4_total_length
@@ -975,59 +1093,6 @@ end
 
 module Stack_ipv4 = struct
   type t = { buf : bytes; off : int }
-
-  let[@inline never] end_at (buf : bytes) (len : int) (v : int) =
-    if v > len - 10 then -1
-    else
-      let w0 = Wire_runtime.Unchecked.i64be buf v in
-      let w2 = Wire_runtime.Unchecked.i64be buf (v + 2) in
-      let bw1 = Int64.to_int (Int64.shift_right_logical w0 56) in
-      let f2_ihl = bw1 land 0xf in
-      let f5_total_length =
-        Int64.to_int (Int64.shift_right_logical w0 32) land 0xffff
-      in
-      let bw2 = Int64.to_int w0 land 0xffff in
-      let f10_protocol = Int64.to_int w2 land 0xff in
-      let s3 = (f2_ihl lsl 2) - 20 in
-      if s3 < 0 || s3 > len - (v + 20) then -1
-      else
-        let p4 = v + 20 + s3 in
-        let p5 =
-          if (bw2 land 16383 : int) = 0 && (f10_protocol : int) = 6 then
-            let s6 = f5_total_length - (f2_ihl lsl 2) in
-            if s6 < 0 || s6 > len - p4 then -1
-            else
-              let p7 = p4 + s6 in
-              p7
-          else p4
-        in
-        if p5 < 0 then -1
-        else
-          let p8 =
-            if (bw2 land 16383 : int) = 0 && (f10_protocol : int) = 17 then
-              let s9 = f5_total_length - (f2_ihl lsl 2) in
-              if s9 < 0 || s9 > len - p5 then -1
-              else
-                let p10 = p5 + s9 in
-                p10
-            else p5
-          in
-          if p8 < 0 then -1
-          else
-            let p11 =
-              if
-                not
-                  (((bw2 land 16383 : int) = 0 && (f10_protocol : int) = 6)
-                  || ((bw2 land 16383 : int) = 0 && (f10_protocol : int) = 17))
-              then
-                let s12 = f5_total_length - (f2_ihl lsl 2) in
-                if s12 < 0 || s12 > len - p8 then -1
-                else
-                  let p13 = p8 + s12 in
-                  p13
-              else p8
-            in
-            if p11 < 0 then -1 else p11
 
   let[@inline always] version (v : t) : int =
     let buf = v.buf in
@@ -1594,18 +1659,6 @@ end
 
 type t = { buf : bytes; off : int }
 
-let[@inline never] end_at (buf : bytes) (len : int) (v : int) =
-  if v > len - 14 then -1
-  else
-    let f3_ether_type = Wire_runtime.Unchecked.u16be buf (v + 12) in
-    let p1 =
-      if (f3_ether_type : int) = 2048 then
-        let p2 = Stack_ipv4.end_at buf len (v + 14) in
-        if p2 < 0 then -1 else p2
-      else v + 14
-    in
-    if p1 < 0 then -1 else p1
-
 let[@inline always] dst (v : t) : Bytesrw.Bytes.Slice.t =
   let buf = v.buf in
   let v = v.off in
@@ -1820,17 +1873,23 @@ let[@inline] fold (type a) ?stride ?offs ?lens ?invalid buf ~(init : a) ~f :
       if Option.is_some invalid then
         invalid_arg "EthernetStack.fold: ~invalid with records back to back";
       let length = Bytes.length buf in
-      let rec go off acc =
-        if off >= length then Ok acc
-        else
-          match fold_step buf off (length - off) ~init:acc ~f ~invalid:stop with
-          | exception Refused acc ->
-              Error (window_error buf off (length - off), acc)
-          | acc ->
-              let next = end_at buf length off in
-              if next <= off then Ok acc else go next acc
-      in
-      go 0 init
+      let next = ref 0 and off = ref 0 and acc = ref init in
+      let refused = ref (-1) in
+      while !off < length do
+        match
+          fold_step_next buf ~next !off (length - !off) ~init:!acc ~f
+            ~invalid:stop
+        with
+        | exception Refused a ->
+            acc := a;
+            refused := !off;
+            off := length
+        | a ->
+            acc := a;
+            off := if !next <= !off then length else !next
+      done;
+      if !refused < 0 then Ok !acc
+      else Error (window_error buf !refused (length - !refused), !acc)
   | Some stride, None, None -> (
       if stride <= 0 then
         invalid_arg "EthernetStack.fold: ~stride is not positive";

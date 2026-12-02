@@ -1278,17 +1278,18 @@ let words s =
 (* [n] optional fields nested inside each other, a fold of every field.
    Each target writes the walks of [fold_step], [fold_step_frames] and
    [fold_step_index], whose loops walk a frame through functions cut out of
-   it, and [fold], which places the records. Past the first four levels,
-   whose outputs are immutable, a level costs a walk about 21 lines: its
-   three slots, the bound checks and reads of its two prefixes, its
-   presence, its join and the jumps to it, or the short code after it copied
-   into its branches; and about 490 words on OCaml, 610 on OxCaml, whose
-   arithmetic is spelled as calls: each call of [f] gives each field in its
-   carrier, labelled, an option under a layer, and [iter] passes it on.
-   [pp] prints the three outputs of a level on three lines. *)
+   it, [fold_step_next], which walks the records back to back, and [fold],
+   which places the records. Past the first four levels, whose outputs are
+   immutable, a level costs a walk about 15 lines: its three slots, the bound
+   checks and reads of its two prefixes, its presence, its join and the jumps
+   to it, or the short code after it copied into its branches; and the four
+   walks about 750 words on OCaml, 930 on OxCaml, whose arithmetic is spelled
+   as calls: each call of [f] gives each field in its carrier, labelled, an
+   option under a layer, and [iter] passes it on. [pp] prints the three
+   outputs of a level on three lines. *)
 let nested_budget target n =
   match target with
-  | `OCaml -> ((47 * n) + 72, (496 * n) + 740)
+  | `OCaml -> ((60 * n) + 160, (750 * n) + 740)
   | `OxCaml -> ((132 * n) + 72, (1386 * n) + 290)
 
 (* The scanner's text before its views, and its views, which start with the
@@ -1299,8 +1300,7 @@ let nested_budget target n =
    the function that finds where the record ends, and its values: the record
    type and its printer, [of_view], [encode_at], [size], and the checks and
    the walk that find the codec's error, some 70 lines and 420 words of
-   these. The root's views hold, for a fold of records back to back, where
-   its record ends. *)
+   these. *)
 let scan_and_views src =
   let find ?(from = 0) marker =
     let n = String.length marker in

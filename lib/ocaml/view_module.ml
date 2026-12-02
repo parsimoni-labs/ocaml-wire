@@ -1817,10 +1817,9 @@ let pp_members ppf ~target ~t ~ends (r : record) =
 (* The modules of the sub-records, then the root's members. The writer binds
    [Int32_u] and [Int64_u] where the text reads them. A record's [end_at] is
    written when an accessor needs it, so the records are written to text
-   parents first, then put children first; the root's, with [ends], is for
-   its fold. With the text, whether it reads [mask32]. *)
-let ml ?(values = fun _ -> "") ?(ends = false) ~target t =
-  let root_ends = ends in
+   parents first, then put children first. With the text, whether it reads
+   [mask32]. *)
+let ml ?(values = fun _ -> "") ~target t =
   let ends = Hashtbl.create 8 in
   let text f =
     let b = Buffer.create 4096 in
@@ -1834,7 +1833,6 @@ let ml ?(values = fun _ -> "") ?(ends = false) ~target t =
         Fmt.pf ppf "%s"
           (view_type ~inputs:t.root.plan.inputs ~stop:(carries_stop t t.root)
              target);
-        if root_ends then end_at ppf ~target ~t ~ends t.root;
         pp_members ppf ~target ~t ~ends t.root;
         Fmt.pf ppf "%s" (values t.root))
   in

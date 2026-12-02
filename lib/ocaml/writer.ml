@@ -638,8 +638,7 @@ let body ?decide t =
                       Value_module.ml_root ppf ~target:t.target w.views r
                     else Value_module.ml_record ppf ~target:t.target w.views r))
         in
-        let ends = walk_folds w <> [] && Option.is_none w.views.size in
-        let views, _ = View_module.ml ?values ~ends ~target:t.target w.views in
+        let views, _ = View_module.ml ?values ~target:t.target w.views in
         let views =
           if Option.is_some values then
             Value_module.helpers ~uses:(uses views) ^ views

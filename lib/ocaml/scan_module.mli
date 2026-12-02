@@ -126,22 +126,23 @@ val walks :
     module over [plan]: for each of [folds], its walk, its [_frames] and
     [_index], which take [~f] and [~invalid] after [~init] and call [f] with the
     [args] of the fold in order where a record passes and [invalid] where it
-    does not. Then [check']: [check' b length ~off ~len], or
-    [check' b length ~off] for a codec of constant [size], which answers [off]
-    for a record it accepts and a negative [int] otherwise, unless [check] is
-    [false] (defaults to [true]). Each function it writes is named apart from
-    [taken], which it adds to. [decide] is given each decision the walks take,
-    in the order it writes them. On OxCaml the walks open with the modules of
-    the runtime they read, unless [modules] is [false] (defaults to [true]), for
-    walks written after others. *)
+    does not; with no constant [size], its [_next] too, the walk of records back
+    to back, which sets the [int ref] [~next] to where the record it accepts
+    ends. Then [check']: [check' b length ~off ~len], or [check' b length ~off]
+    for a codec of constant [size], which answers [off] for a record it accepts
+    and a negative [int] otherwise, unless [check] is [false] (defaults to
+    [true]). Each function it writes is named apart from [taken], which it adds
+    to. [decide] is given each decision the walks take, in the order it writes
+    them. On OxCaml the walks open with the modules of the runtime they read,
+    unless [modules] is [false] (defaults to [true]), for walks written after
+    others. *)
 
 val pp_fold :
   Format.formatter -> name:string -> size:int option -> fold list -> unit
 (** [pp_fold ppf ~name ~size folds] writes each of [folds] of the module [name],
     whose records take [size] bytes when constant, over the walks of {!walks},
     and the functions that find the error of the first record one refuses. It
-    calls [validate], [check'] and [no_error], and [end_at] where [size] is
-    [None]. *)
+    calls [validate], [check'] and [no_error]. *)
 
 val pp_fold_errors : Format.formatter -> size:int option -> unit
 (** [pp_fold_errors ppf ~size] writes [window_error], [window_ok], [slot_error]

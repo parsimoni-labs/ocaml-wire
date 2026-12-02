@@ -148,9 +148,10 @@ val body :
   P.t ->
   P.output list ->
   frame:string ->
-  finish:string list ->
+  finish:(string -> string list) ->
   string * bool
 (** [body ~depth plan outputs ~frame ~finish] is the walk of [plan] over the
     slice [frame], indented [depth] levels, binding [outputs], and whether it
     binds a slot. The walk returns [None] where the record is bad and runs the
-    lines [finish] where it is good. Raises {!Unsupported} as {!expr} does. *)
+    lines [finish rest] where it is good, [rest] the slice of [frame] after the
+    record. Raises {!Unsupported} as {!expr} does. *)
