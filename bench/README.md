@@ -361,9 +361,9 @@ in how it reads a message and writes an order:
 
 | Row | API |
 |---|---|
-| `Wire.Codec` | `View.check` of `Itch.codec`, `View.get` of `Itch.f_message`, whose case it matches, and `Codec.encode` of an `Ouch.enter_order` record |
-| `wire.ocaml` | the generated `check`, `body` (a variant of the views of the cases) and the accessors of the case's view, and `write` of the generated OUCH module |
-| `wire.rust` | `check(buf, off, len)`, `body()` and the accessors, and `encode` of an `ouch::Record` |
+| `Wire.Codec` | `View.iter` of `Itch.codec` over `Itch.f_message`, whose case it matches, and `Codec.encode` of an `Ouch.enter_order` record |
+| `wire.ocaml` | the generated `iter`, which hands `f` the case of each message (a variant of the views of the cases), the accessors of the case's view, and `write` of the generated OUCH module |
+| `wire.rust` | `for_each(buf, Records::BackToBack, None, f)`, which hands `f` the case of each message, the accessors, and `encode` of an `ouch::Record` |
 | `itchy 0.3.4 + wire.rust OUCH` | `itchy::MessageStream::from_reader` over the bytes, as its documentation reads a file, matching `Message::body`, and the generated OUCH `encode` |
 
 `itchy` 0.3.4 is the most used crate that parses ITCH 5.0 (138k downloads,
@@ -374,9 +374,13 @@ skips the length field: it reads a message by its type byte alone, and
 panics on a type it does not know, where `Itch.codec` refuses a frame whose
 length disagrees with its type.
 
-Each row runs the timed passes of the other workloads, which give its
-throughput, then one pass more that reads the monotonic clock around each
-message (`Bench_lib.measure_latency`, `measure_latency` in
+The messages lie back to back, so every row but `itchy` walks them with
+the codec's iteration, which owns the loop; `itchy` walks them with its
+`MessageStream`. Each row runs the timed passes of the other workloads,
+which give its throughput, then one pass more that reads the monotonic clock
+around the handling of each message, in the function the iteration calls
+for it or in the body of the `MessageStream` loop, so a message's check is
+outside the stamp in every row (`Bench_lib.measure_latency`, `measure_latency` in
 `bench/rust/cargo/src/timing.rs`), the clock Rust's `Instant` reads
 (`CLOCK_UPTIME_RAW` on macOS, `CLOCK_MONOTONIC` elsewhere), from OCaml
 through a stub that allocates nothing. Its `LATENCY` line has the median,

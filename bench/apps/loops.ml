@@ -115,10 +115,11 @@ let frame_loss buf =
   match F.frame_loss ~stride:Gateway_workload.cadu_size buf with
   | Ok lost | Error (_, lost) -> lost
 
-(* The ITCH handler over the generated modules: [check] of the framed message,
-   the case [body] answers, its fields through the accessors of the case's
-   view, and [write] of an OUCH Enter Order on an execution of a watched
-   stock; the book and the rest are those of the [Wire.Codec] row. *)
+(* The ITCH handler over the generated modules: [iter] of the framed
+   messages, which hands [f] the case of each, its fields through the
+   accessors of the case's view, and [write] of an OUCH Enter Order on an
+   execution of a watched stock; the book and the rest are those of the
+   [Wire.Codec] row. *)
 
 module I = G_itch
 module O = G_ouch
@@ -216,10 +217,23 @@ let message t (m : I.Body.t) =
       true
   | Default _ -> true
 
-let itch t buf off =
-  match I.check buf ~off with
-  | Error _ -> -1
-  | Ok v -> (
-      match I.body v with
-      | Some m when message t m -> off + 2 + u16 (I.length v)
-      | Some _ | None -> -1)
+let itch t buf =
+  W.reset t;
+  match I.iter buf ~f:(fun ~body -> if message t body then W.count t) with
+  | Ok () | Error _ -> ()
+
+let itch_stamped t buf samples =
+  W.reset t;
+  let n = Array.length samples and i = ref 0 in
+  (match
+     I.iter buf ~f:(fun ~body ->
+         if !i < n then begin
+           let t0 = Bench_lib.clock_ns () in
+           if message t body then W.count t;
+           samples.(!i) <- Bench_lib.clock_ns () - t0;
+           incr i
+         end
+         else if message t body then W.count t)
+   with
+  | Ok () | Error _ -> ());
+  !i

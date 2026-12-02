@@ -1,6 +1,6 @@
 (* A market-data handler on a TotalView-ITCH 5.0 feed: the message stream, the
    order book and the OUCH 4.2 orders it sends, and the handler over Wire's
-   [View.check] and [View.get]. *)
+   [View.iter]. *)
 
 module C = Wire.Codec
 module V = Wire.View
@@ -522,35 +522,7 @@ let out t = t.out
 let opposite side =
   if side = Char.code 'B' then Char.code 'S' else Char.code 'B'
 
-let drain step t buf =
-  reset t;
-  let len = Bytes.length buf in
-  let off = ref 0 in
-  while !off < len do
-    let next = step t buf !off in
-    if next < 0 then off := len
-    else begin
-      t.messages <- t.messages + 1;
-      off := next
-    end
-  done
-
-let stamped step t buf samples =
-  reset t;
-  let len = Bytes.length buf and n = Array.length samples in
-  let off = ref 0 and i = ref 0 in
-  while !off < len && !i < n do
-    let t0 = Bench_lib.clock_ns () in
-    let next = step t buf !off in
-    samples.(!i) <- Bench_lib.clock_ns () - t0;
-    incr i;
-    if next < 0 then off := len
-    else begin
-      t.messages <- t.messages + 1;
-      off := next
-    end
-  done;
-  !i
+let count t = t.messages <- t.messages + 1
 
 (* FNV-1a modulo 2^63, as the gateway workload hashes. *)
 let hash_int h v = h lxor v * 0x100000001B3
@@ -654,10 +626,26 @@ let message t (m : Itch.message) =
       true
   | Unclaimed _ -> true
 
-let step t buf off =
-  match V.check Itch.codec buf ~off with
-  | Error _ -> -1
-  | Ok v ->
-      if message t (V.get v Itch.f_message) then
-        off + 2 + U16.to_int (V.get v Itch.f_length)
-      else -1
+(* The messages of [buf], each handed to [f] as its case by [View.iter]. *)
+let iter = V.iter Itch.codec C.[ Itch.f_message ]
+
+let drain t buf =
+  reset t;
+  match iter buf ~f:(fun m -> if message t m then count t) with
+  | Ok () | Error _ -> ()
+
+let stamped t buf samples =
+  reset t;
+  let n = Array.length samples and i = ref 0 in
+  (match
+     iter buf ~f:(fun m ->
+         if !i < n then begin
+           let t0 = Bench_lib.clock_ns () in
+           if message t m then count t;
+           samples.(!i) <- Bench_lib.clock_ns () - t0;
+           incr i
+         end
+         else if message t m then count t)
+   with
+  | Ok () | Error _ -> ());
+  !i

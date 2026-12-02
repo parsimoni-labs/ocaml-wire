@@ -20,7 +20,7 @@
 
    The [Wire.Codec] rows run the workload its benchmark times:
    [Routing_workload.run_packets], [Gateway_workload.checksum] and
-   [Gateway_workload.frame_loss], [Itch_workload.step], and on the writing
+   [Gateway_workload.frame_loss], [Itch_workload.drain], and on the writing
    side [Routing_workload.restamp] and [Gateway_workload.frame]; frame loss
    writes nothing. The [wire.ocaml] rows run the same application
    logic over the OCaml Wire_ocaml generates from the same codecs, and
@@ -97,15 +97,15 @@ let write file items runs filter =
   | "frame_loss" | "itch" -> ()
   | w -> Fmt.failwith "bench.exe: no workload %s" w
 
-(* An itch row: the drain of the stream by [step], timed, then once more with
-   each message stamped. *)
-let itch ~filter ~items ~runs buf name step =
+(* An itch row: the drain of the stream by [drain], timed, then once more with
+   each message stamped by [stamped]. *)
+let itch ~filter ~items ~runs buf name drain stamped =
   let t = lazy (Itch_workload.v ()) in
   Bench_lib.measure_latency ~corpus:"itch" ~filter ~name ~items ~runs
     ~pp:Itch_workload.pp
     ~result:(fun () -> Lazy.force t)
-    ~pass:(fun () -> Itch_workload.drain step (Lazy.force t) buf)
-    ~stamped:(fun a -> Itch_workload.stamped step (Lazy.force t) buf a)
+    ~pass:(fun () -> drain (Lazy.force t) buf)
+    ~stamped:(fun a -> stamped (Lazy.force t) buf a)
 
 let run file items runs filter =
   let buf = Bench_lib.read_file file in
@@ -137,8 +137,8 @@ let run file items runs filter =
           Loops.frame_loss (Sys.opaque_identity buf))
   | "itch" ->
       let itch = itch ~filter ~items ~runs (Sys.opaque_identity buf) in
-      itch "Wire.Codec" Itch_workload.step;
-      itch generated Loops.itch
+      itch "Wire.Codec" Itch_workload.drain Itch_workload.stamped;
+      itch generated Loops.itch Loops.itch_stamped
   | w -> Fmt.failwith "bench.exe: no workload %s" w
 
 let usage () =

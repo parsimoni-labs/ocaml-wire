@@ -446,8 +446,8 @@ fn read(w: &str, buf: &[u8], items: usize, runs: usize, filter: &timing::Filter,
                 items,
                 runs,
                 &mut h,
-                |h| market::drain(h, market::wire_rust(black_box(buf))),
-                |h, a| market::stamped(h, a, market::wire_rust(black_box(buf))),
+                |h| market::wire_rust(h, black_box(buf)),
+                |h, a| market::wire_rust_stamped(h, a, black_box(buf)),
                 |h| h.to_string(),
             );
             let mut h = market::Handler::new();
@@ -458,8 +458,8 @@ fn read(w: &str, buf: &[u8], items: usize, runs: usize, filter: &timing::Filter,
                 items,
                 runs,
                 &mut h,
-                |h| market::drain(h, market::itchy_stream(black_box(buf))),
-                |h, a| market::stamped(h, a, market::itchy_stream(black_box(buf))),
+                |h| market::itchy(h, black_box(buf)),
+                |h, a| market::itchy_stamped(h, a, black_box(buf)),
                 |h| h.to_string(),
             )
         }

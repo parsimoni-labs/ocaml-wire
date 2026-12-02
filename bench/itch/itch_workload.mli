@@ -1,8 +1,8 @@
 (** A market-data handler on a Nasdaq TotalView-ITCH 5.0 feed: each message
     read, the order book it updates, and an OUCH 4.2 Enter Order sent on each
-    execution of a watched stock. {!step} is the handler over Wire's
-    {!Wire.View.check} and {!Wire.View.get}; the rows of [bench/apps] over the
-    generated modules share everything else here. *)
+    execution of a watched stock. {!drain} is the handler over Wire's
+    {!Wire.View.iter}; the rows of [bench/apps] over the generated modules share
+    everything else here. *)
 
 (** {1 The stream} *)
 
@@ -99,15 +99,12 @@ val order : t -> int
 val out : t -> bytes
 (** [out t] is the ring the orders are written to. *)
 
-val drain : (t -> bytes -> int -> int) -> t -> bytes -> unit
-(** [drain step t buf] empties [t], then handles each message of [buf] from
-    offset 0 with [step t buf off], which answers the offset of the next message
-    or [-1] where it refuses the one at [off], which ends the drain. *)
+val reset : t -> unit
+(** [reset t] empties the book of [t] and its counts, for a pass over a stream.
+*)
 
-val stamped : (t -> bytes -> int -> int) -> t -> bytes -> int array -> int
-(** [stamped step t buf samples] is {!drain}, with the nanoseconds each [step]
-    takes, on {!Bench_lib.clock_ns}, in [samples], one per message, up to the
-    length of [samples]; it answers the number of messages stamped. *)
+val count : t -> unit
+(** [count t] counts a message handled. *)
 
 val pp : t Fmt.t
 (** [pp] prints the counts of a {!type-t} and the FNV-1a hashes of its book,
@@ -115,9 +112,15 @@ val pp : t Fmt.t
 
 (** {1 Over Wire.Codec} *)
 
-val step : t -> bytes -> int -> int
-(** [step t buf off] handles the message at [off] in [buf]: {!Wire.View.check}
-    of {!Itch.codec}, then {!Wire.View.get} of {!Itch.f_message}, whose case it
-    dispatches on, and {!Wire.Codec.encode} of {!Ouch.enter_order} for an order.
-    It answers [off] past the message, or [-1] where the check refuses it or the
-    book is full. *)
+val drain : t -> bytes -> unit
+(** [drain t buf] empties [t], then handles each message of [buf], back to back
+    from offset 0, through {!Wire.View.iter} of {!Itch.codec} and
+    {!Itch.f_message}: it dispatches on the message's case and writes an order
+    with {!Wire.Codec.encode} of {!Ouch.enter_order}. A message the full book
+    cannot rest is not counted; a refused message ends the drain. *)
+
+val stamped : t -> bytes -> int array -> int
+(** [stamped t buf samples] is {!drain}, with the nanoseconds the handling of
+    each message takes, on {!Bench_lib.clock_ns} read in the function
+    {!Wire.View.iter} calls, in [samples], one per message, up to the length of
+    [samples]; it answers the number of messages stamped. *)

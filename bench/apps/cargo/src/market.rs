@@ -1,9 +1,9 @@
 //! The market-data handler of `bench/itch` (`Itch_workload`) in Rust: the
 //! order book, the stocks of the day and the ring of OUCH orders, the same
 //! columns, hash and probing as the OCaml rows', and the handler of each
-//! row: one over the ITCH module `Wire_rust` generates (`check`, the case
-//! `body` answers and its accessors), one over the `itchy` crate's
-//! `MessageStream`. Both write an OUCH 4.2 Enter Order through the OUCH
+//! row: one over the ITCH module `Wire_rust` generates (`for_each`, which
+//! hands each message's case, and its accessors), one over the `itchy`
+//! crate's `MessageStream`. Both write an OUCH 4.2 Enter Order through the OUCH
 //! module `Wire_rust` generates, as no released crate writes OUCH 4.2.
 
 use crate::itch;
@@ -271,74 +271,81 @@ impl std::fmt::Display for Handler {
     }
 }
 
-// {1 The drivers}
+// {1 The rows}
 //
-// `step` handles the next message, or is false at the end of the stream or
-// where it refuses the message, which ends the pass: `Itch_workload.drain`
-// and `Itch_workload.stamped`.
+// A pass empties the handler, then handles each message of the stream and
+// counts those it handles; a stamped pass also reads the clock around the
+// handling of each message, its check outside, up to the length of
+// `samples`, and answers how many it stamped.
 
-pub fn drain(h: &mut Handler, mut step: impl FnMut(&mut Handler) -> bool) {
+// The generated module: its `for_each` hands each message's case to
+// `wire_rust_message`.
+pub fn wire_rust(h: &mut Handler, buf: &[u8]) {
     h.reset();
-    while step(h) {
-        h.messages += 1;
+    let _ = itch::for_each(buf, itch::Records::BackToBack, None, |body| {
+        if wire_rust_message(h, body) {
+            h.messages += 1
+        }
+    });
+}
+
+pub fn wire_rust_stamped(h: &mut Handler, samples: &mut [u64], buf: &[u8]) -> usize {
+    h.reset();
+    let mut i = 0;
+    let _ = itch::for_each(buf, itch::Records::BackToBack, None, |body| {
+        if i < samples.len() {
+            let t0 = Instant::now();
+            if wire_rust_message(h, body) {
+                h.messages += 1
+            }
+            samples[i] = t0.elapsed().as_nanos() as u64;
+            i += 1;
+        } else if wire_rust_message(h, body) {
+            h.messages += 1
+        }
+    });
+    i
+}
+
+// The crate: a `MessageStream` over the bytes, as its docs read a file, each
+// message handed to `step_itchy`; a message the stream refuses or the
+// handler does not handle ends the pass.
+pub fn itchy(h: &mut Handler, buf: &[u8]) {
+    h.reset();
+    let mut stream = itchy::MessageStream::from_reader(buf);
+    while let Some(Ok(m)) = stream.next() {
+        if !step_itchy(h, &m) {
+            break;
+        }
+        h.messages += 1
     }
 }
 
-pub fn stamped(h: &mut Handler, samples: &mut [u64], mut step: impl FnMut(&mut Handler) -> bool) -> usize {
+pub fn itchy_stamped(h: &mut Handler, samples: &mut [u64], buf: &[u8]) -> usize {
     h.reset();
     let mut i = 0;
-    while i < samples.len() {
-        let t0 = Instant::now();
-        let ok = step(h);
-        samples[i] = t0.elapsed().as_nanos() as u64;
-        i += 1;
-        if !ok {
+    for m in itchy::MessageStream::from_reader(buf) {
+        let Ok(m) = m else { break };
+        if i == samples.len() {
             break;
         }
-        h.messages += 1;
+        let t0 = Instant::now();
+        let handled = step_itchy(h, &m);
+        samples[i] = t0.elapsed().as_nanos() as u64;
+        i += 1;
+        if !handled {
+            break;
+        }
+        h.messages += 1
     }
     i
 }
 
-// {1 The rows}
-
-// The steps of a pass of each row over `buf`.
-
-// The generated module: the offset of the next message, which the next
-// `step_wire_rust` checks.
-pub fn wire_rust(buf: &[u8]) -> impl FnMut(&mut Handler) -> bool + '_ {
-    let mut off = 0;
-    move |h| {
-        off < buf.len()
-            && match step_wire_rust(h, buf, off) {
-                Some(next) => {
-                    off = next;
-                    true
-                }
-                None => false,
-            }
-    }
-}
-
-// The crate: a `MessageStream` over the bytes, as its docs read a file.
-pub fn itchy_stream(buf: &[u8]) -> impl FnMut(&mut Handler) -> bool + '_ {
-    let mut stream = itchy::MessageStream::from_reader(buf);
-    move |h| match stream.next() {
-        Some(Ok(m)) => step_itchy(h, &m),
-        _ => false,
-    }
-}
-
-// The message at `off` of `buf`, through the generated module: `check`, the
-// case `body` answers and its accessors. The offset past it, or none.
-pub fn step_wire_rust(h: &mut Handler, buf: &[u8], off: usize) -> Option<usize> {
+// The case of a message, through the accessors of its view in the generated
+// module; false where it is not handled.
+pub fn wire_rust_message(h: &mut Handler, body: itch::body::View) -> bool {
     use itch::body::View;
-    let c = itch::check(buf, off, buf.len() - off);
-    if !c.is_ok() {
-        return None;
-    }
-    let v = c.get();
-    let ok = match v.body()? {
+    match body {
         View::AddOrder(r) => h.book.add(r.order_ref(), r.side(), r.price(), r.shares(), r.stock_locate()),
         View::AddOrderMpid(r) => h.book.add(r.order_ref(), r.side(), r.price(), r.shares(), r.stock_locate()),
         View::OrderExecuted(r) => h.executed(r.order_ref(), r.executed_shares(), None),
@@ -365,11 +372,6 @@ pub fn step_wire_rust(h: &mut Handler, buf: &[u8], off: usize) -> Option<usize> 
             true
         }
         View::Default(_) => true,
-    };
-    if ok {
-        Some(off + 2 + v.length() as usize)
-    } else {
-        None
     }
 }
 

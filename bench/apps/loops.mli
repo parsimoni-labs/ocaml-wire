@@ -21,8 +21,11 @@ val frame_loss : bytes -> int
     count is not one past the frame's before, through the reduction of the
     generated TM frame module. *)
 
-val itch : Itch_workload.t -> bytes -> int -> int
-(** [itch t buf off] handles the ITCH message at [off] in [buf], as
-    {!Itch_workload.step} does, through the check and the accessors of the
-    generated ITCH module, and [write] of the generated OUCH module for an
-    order. *)
+val itch : Itch_workload.t -> bytes -> unit
+(** [itch t buf] is {!Itch_workload.drain} through the [iter] and the accessors
+    of the generated ITCH module, and [write] of the generated OUCH module for
+    an order. *)
+
+val itch_stamped : Itch_workload.t -> bytes -> int array -> int
+(** [itch_stamped t buf samples] is {!Itch_workload.stamped} as {!itch} handles
+    each message. *)
