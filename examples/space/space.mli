@@ -105,6 +105,19 @@ val bf_sp_data_len : (Wire.UInt16.t, packet) Wire.Codec.field
 val packet_data : int -> bytes array
 (** [packet_data n] generates [n] synthetic Space Packet byte buffers. *)
 
+(** {2 WholePacket} *)
+
+type whole_packet = { header : packet; data : string }
+(** A whole space packet: its primary header and its data field. *)
+
+val whole_packet_codec : whole_packet Wire.Codec.t
+(** Codec for a whole CCSDS Space Packet: the primary header of {!packet_codec},
+    then the data field of [DataLength + 1] bytes, so that the packets of a
+    stream lie back to back. *)
+
+val bf_wp_apid : (int, whole_packet) Wire.Codec.field
+(** Bound field for the APID field of {!whole_packet_codec}. *)
+
 (** {2 FullPacket} *)
 
 type full_packet

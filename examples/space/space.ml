@@ -67,6 +67,45 @@ let packet_data n =
       Bytes.set_uint16_be b 4 (i mod 256);
       b)
 
+(* -- 1a. A whole space packet: the primary header, then its data field of
+   DataLength + 1 bytes, as packets lie back to back in a stream -- *)
+
+type whole_packet = { header : packet; data : string }
+
+let f_wp_data_len = Field.v "DataLength" uint16be
+
+let bf_wp_apid =
+  Codec.(
+    Field.v "APID" (bits ~width:11 U16be) $ fun (p : whole_packet) ->
+    p.header.apid)
+
+let whole_packet_codec =
+  Codec.v "WholePacket"
+    (fun version type_ sec_hdr apid seq_flags seq_count data_len data ->
+      {
+        header =
+          { version; type_; sec_hdr; apid; seq_flags; seq_count; data_len };
+        data;
+      })
+    Codec.
+      [
+        ( Field.v "Version" (bits ~width:3 U16be) $ fun (p : whole_packet) ->
+          p.header.version );
+        ( Field.v "Type" (bits ~width:1 U16be) $ fun (p : whole_packet) ->
+          p.header.type_ );
+        ( Field.v "SecHdrFlag" (bits ~width:1 U16be) $ fun (p : whole_packet) ->
+          p.header.sec_hdr );
+        bf_wp_apid;
+        ( Field.v "SeqFlags" (bits ~width:2 U16be) $ fun (p : whole_packet) ->
+          p.header.seq_flags );
+        ( Field.v "SeqCount" (bits ~width:14 U16be) $ fun (p : whole_packet) ->
+          p.header.seq_count );
+        (f_wp_data_len $ fun (p : whole_packet) -> p.header.data_len);
+        ( Field.v "Data"
+            (byte_array ~size:Expr.(Field.ref f_wp_data_len + int 1))
+        $ fun (p : whole_packet) -> p.data );
+      ]
+
 (* -- 1b. Proximity-1-style frame: header + dependent-size payload --
    The FrameLength field gives the total frame size in bytes; the data
    payload occupies FrameLength - header_size bytes. This exercises

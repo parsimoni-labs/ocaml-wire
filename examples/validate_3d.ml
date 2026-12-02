@@ -107,6 +107,7 @@ let cases =
     raw_module "ExternDemo" Demo.extern_module;
     raw_module "Outer" Demo.type_ref_module;
     Codec ("FullPacket", Space.full_packet_codec);
+    Codec ("WholePacket", Space.whole_packet_codec);
     Codec ("TMWithOCF", Space.tm_with_ocf_codec);
     Codec ("InnerCmd", Space.inner_cmd_codec);
     Codec ("OuterHdr", Space.outer_hdr_codec);
