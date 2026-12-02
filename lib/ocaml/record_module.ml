@@ -784,7 +784,8 @@ let pp_header ppf ~codec ~name ~uses =
        report\")@\n\
        @\n"
 
-(* [uses text name] is [true] iff the identifier [name] occurs in [text]. *)
+(* [uses text name] is [true] iff the identifier [name] occurs in [text],
+   unqualified by a module. *)
 let uses text name =
   let n = String.length name and len = String.length text in
   let ident c =
@@ -798,7 +799,7 @@ let uses text name =
     | Some j when j + n > len -> false
     | Some j ->
         String.sub text j n = name
-        && (j = 0 || not (ident text.[j - 1]))
+        && (j = 0 || not (ident text.[j - 1] || text.[j - 1] = '.'))
         && (j + n = len || not (ident text.[j + n]))
         || from (j + 1)
   in

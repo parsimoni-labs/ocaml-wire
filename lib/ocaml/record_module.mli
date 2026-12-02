@@ -16,7 +16,8 @@ val zero_alloc : [< `OCaml | `OxCaml ] -> string
     an allocation check. *)
 
 val uses : string -> string -> bool
-(** [uses text name] is [true] iff the identifier [name] occurs in [text]. *)
+(** [uses text name] is [true] iff the identifier [name] occurs in [text],
+    unqualified by a module. *)
 
 val pp_wide :
   Format.formatter -> codec:string -> wide:bool -> uses:(string -> bool) -> unit

@@ -329,6 +329,30 @@ let test_iters () =
         "match count ?stride ?offs ?lens ?invalid buf ~init:()" );
     ]
 
+(* A module binds [mask32] where its own code reads it, and not where it reads
+   the runtime's alone, as the encoder of a 32-bit float does: the compiler
+   would warn of an unused value. *)
+let test_mask32 () =
+  let after_bytes typ =
+    let n = Field.v "n" uint8 in
+    ml
+      (Codec.v "M"
+         (fun _ _ x -> x)
+         Codec.
+           [
+             (n $ fun _ -> UInt8.v 0);
+             (Field.v "b" (byte_array ~size:(Field.ref n)) $ fun _ -> "");
+             Field.v "x" typ $ Fun.id;
+           ])
+  in
+  let binds src = contains src "let mask32" in
+  Alcotest.(check bool) "a uint32" true (binds (after_bytes uint32be));
+  let float = after_bytes float32be in
+  Alcotest.(check bool)
+    "a float32 reads the runtime's" true
+    (contains float "Wire_runtime.UInt32.mask32");
+  Alcotest.(check bool) "a float32 binds none" false (binds float)
+
 let suite =
   ( "writer",
     [
@@ -339,4 +363,5 @@ let suite =
       Alcotest.test_case "accessors named apart" `Quick test_escaped;
       Alcotest.test_case "a record's clashing names" `Quick test_record_clash;
       Alcotest.test_case "iters beside the folds" `Quick test_iters;
+      Alcotest.test_case "mask32 where it is read" `Quick test_mask32;
     ] )
