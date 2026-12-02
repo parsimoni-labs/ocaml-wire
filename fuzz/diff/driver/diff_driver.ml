@@ -9,7 +9,7 @@ let report_oracle ?(sampled = false) name =
        Fmt.str
          "EverParse C, verified .3d, on the structured cases%s (acceptance and \
           consumed prefix of the standalone and FFI projections, visitor \
-          scalars)"
+          scalars, output parameters)"
          (if sampled then " and every sampled shape" else "")
      else "C skipped (set BUILD_EVERPARSE=1)")
 

@@ -120,8 +120,8 @@ let element_int (all : P.records) (e : P.elems) x =
   | None, _ -> None
 
 (* The outputs of the fields of [r], and of the records it holds, that take
-   the rest of their bytes or end at a zero byte, and of its arrays and
-   repeats of integers or records. *)
+   the rest of their bytes or end at a zero byte, of its arrays and repeats of
+   integers or records, and of its output parameters. *)
 let rec tails (all : P.records) prefix (r : P.record) =
   let global name = if prefix = "" then name else prefix ^ "_" ^ name in
   List.concat_map
@@ -130,6 +130,7 @@ let rec tails (all : P.records) prefix (r : P.record) =
       | P.Elements { label; node = P.Elems e; _ }
         when Option.is_some (element_int all e "x") ->
           tail_names (global label)
+      | P.Result { field; _ } -> [ Diff_codecs.param_output field.name ]
       | P.Sub { sub; _ } ->
           tails all
             (global (String.concat "_" (Option.get sub.path)))
@@ -226,7 +227,11 @@ let view_glue (all : P.records) full =
                    0x3fff_ffff);"
                   (idx (g ^ "_sum"))
                   int)
-        | P.Bytes _ | P.Elements _ | P.Result _ -> ()
+        | P.Result { field; _ } as m ->
+            pr "res[%d] = Out::out(%s.%s());"
+              (idx (Diff_codecs.param_output field.name))
+              var (accessor r m)
+        | P.Bytes _ | P.Elements _ -> ()
         | P.Sub { sub; presence; _ } as m ->
             let sr = record_of sub.codec_id in
             let prefix' =

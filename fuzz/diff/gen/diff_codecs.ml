@@ -161,17 +161,17 @@ type scan_case =
 type c_oracle = {
   fields : (string * int) list;
   scan : bytes -> int -> int -> int * (string * int) list;
-  standalone : bytes -> int -> int -> int;
+  standalone : bytes -> int -> int -> int * (string * int) list;
 }
 
-let c_oracle fields scan standalone =
-  let n = List.length fields in
-  let scan buf off len =
-    let out = Array.make n 0 in
-    let end_ = scan buf off len out in
+let c_oracle members params scan standalone =
+  let read fields stub buf off len =
+    let out = Array.make (List.length fields) 0 in
+    let end_ = stub buf off len out in
     (end_, List.mapi (fun i (name, _) -> (name, out.(i))) fields)
   in
-  { fields; scan; standalone }
+  let fields = members @ params in
+  { fields; scan = read fields scan; standalone = read params standalone }
 
 let packet ~tcp ~ihl ~words ~fragment =
   let b = Bytes.make 128 '\000' in
@@ -1554,6 +1554,8 @@ let tail_scan =
       inputs = (fun raw -> raw :: tail_frames raw);
       corpus = tail_corpus;
     }
+
+let param_output name = "param " ^ name
 
 let mix ints =
   List.fold_left (fun a x -> ((a * 31) + x) land 0x3fff_ffff) 0 ints

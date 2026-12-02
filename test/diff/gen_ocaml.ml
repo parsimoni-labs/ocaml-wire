@@ -403,8 +403,9 @@ let element_int ~m ~all (e : P.elems) =
 
 (* The outputs the views of [r] hand out for its fields that take the rest of
    their bytes or end at a zero byte, its arrays and repeats of integers or
-   records, and for those of the records it holds, named as
-   {!Diff_ocaml.tail_outputs} and {!Diff_codecs.elements_outputs} name them:
+   records, and for those of the records it holds, and for its output
+   parameters, named as {!Diff_ocaml.tail_outputs},
+   {!Diff_codecs.elements_outputs} and {!Diff_codecs.param_output} name them:
    the names, and their values from the view [v] in the module [path] of the
    scanner [m]. *)
 let rec view_tails ~m ~path ~all prefix (r : P.record) =
@@ -426,6 +427,13 @@ let rec view_tails ~m ~path ~all prefix (r : P.record) =
                     "Diff_codecs.elements_outputs %S (List.map %s (%s.%s v))" g
                     conv path name ))
               (element_int ~m ~all e)
+        | P.Result { name; field } ->
+            let g = Diff_codecs.param_output field.name in
+            Some
+              ( [ g ],
+                Fmt.str "[ (%S, %s (%s.%s v)) ]" g
+                  (Option.get (int_of field))
+                  path name )
         | P.Sub { name; sub; presence } -> (
             let sr =
               List.find (fun (r : P.record) -> r.id = sub.codec_id) all

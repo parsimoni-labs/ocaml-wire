@@ -341,6 +341,31 @@ let reference codec name =
   | Some read -> read
   | None -> Fmt.failwith "diff: the codec has no field %s" name
 
+(* The output parameters of [c], named by {!Diff_codecs.param_output}, and what
+   [Param.get] reads of each once [c] has decoded a frame it accepts. *)
+let param_outputs c =
+  let params =
+    List.filter_map
+      (fun (p : T.param) ->
+        let (T.Pack_typ typ) = p.param_typ in
+        let param = Wire.Param.output p.param_name typ in
+        if p.mutable_ then
+          Some
+            ( Diff_codecs.param_output p.param_name,
+              fun env -> Eval.int_of_exn typ (Wire.Param.get env param) )
+        else None)
+      (Gen.to_struct c).params
+  in
+  let read b =
+    if params = [] then []
+    else begin
+      let env = Wire.Codec.env c in
+      ignore (ok (Wire.Codec.decode ~env c b ~off:0));
+      List.map (fun (n, get) -> (n, get env)) params
+    end
+  in
+  (List.map fst params, read)
+
 let same label what expected got =
   if not (String.equal expected got) then
     Alcobar.failf "%s: %s: Wire.Codec %s, but the generated code %s" label what
@@ -610,12 +635,15 @@ let of_sampled label (Fuzz_gen.Pack g) =
                  })))
       (Gen.to_struct c).fields
   in
+  let params, read_params = param_outputs c in
   Reference
     {
       label;
       codec = c;
-      known = Some (List.map fst fields);
-      project = (fun b _ -> List.map (fun (n, read) -> (n, read b)) fields);
+      known = Some (List.map fst fields @ params);
+      project =
+        (fun b _ ->
+          List.map (fun (n, read) -> (n, read b)) fields @ read_params b);
       inputs = (fun b -> [ b ]);
     }
 
@@ -819,14 +847,22 @@ let scan_oracle (Reference r as ref_) oracle bounded value buf off len =
       let end_, members = o.scan buf off len in
       scan_same r.label "EverParse C acceptance and consumed prefix"
         string_of_int consumed end_;
+      let standalone_end, params = o.standalone buf off len in
       scan_same r.label "EverParse C standalone acceptance and consumed prefix"
-        string_of_int consumed (o.standalone buf off len);
+        string_of_int consumed standalone_end;
+      let same what fields pairs got =
+        scan_same r.label what
+          (fun l -> show_snapshot (Some l))
+          (visitor_snapshot ref_ fields pairs)
+          (visitor_snapshot ref_ fields got)
+      in
       Option.iter
         (fun pairs ->
-          scan_same r.label "EverParse C visitor scalars"
-            (fun l -> show_snapshot (Some l))
-            (visitor_snapshot ref_ o.fields pairs)
-            (visitor_snapshot ref_ o.fields members))
+          same "EverParse C visitor scalars and output parameters" o.fields
+            pairs members;
+          same "EverParse C standalone output parameters"
+            (List.filter (fun (n, _) -> List.mem_assoc n params) o.fields)
+            pairs params)
         value)
     oracle
 

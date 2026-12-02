@@ -26,7 +26,7 @@ let scan_frame ~bytes ~max_length ~parts label oracle sim buf off len =
       Fuzz_gen.failf "%s: streaming framing status diverged" label;
     Option.iter
       (fun (o : Diff_codecs.c_oracle) ->
-        let expected = o.standalone buf off len in
+        let expected, _ = o.standalone buf off len in
         let actual = if result.accepted then result.consumed else -1 in
         if actual <> expected then
           Fuzz_gen.failf "%s: stream consumed %d, EverParse %d" label actual

@@ -75,6 +75,10 @@ val tail_outputs : string -> string -> (string * int) list
     length as [name_len] and a sum of them as [name_sum], which the
     {!scan_cases} state for such a field. Nothing for an absent one. *)
 
+val param_output : string -> string
+(** [param_output name] is what the references, the oracles and the views call
+    the output parameter [name], which no field's output is called. *)
+
 val mix : int list -> int
 (** [mix ints] is a sum of [ints], each weighed by its place. *)
 
@@ -117,24 +121,28 @@ val packet_payload_corpus : unit -> bytes list
 type c_oracle = {
   fields : (string * int) list;
       (** The scalar members of the case's default visitor, named by path as
-          [project] names them, each with the width of its C type in bits. *)
+          [project] names them, and its output parameters, named by
+          {!param_output}, each with the width of its C type in bits. *)
   scan : bytes -> int -> int -> int * (string * int) list;
       (** [scan buf off len] runs the EverParse validator of the case's FFI
-          projection on a zeroed visitor and returns the consumed prefix, or
-          [-1] for a rejected frame, with the value of every member of
-          {!field-fields}. *)
-  standalone : bytes -> int -> int -> int;
+          projection on a zeroed visitor and zeroed output parameters, and
+          returns the consumed prefix, or [-1] for a rejected frame, with the
+          value of each of {!field-fields}. *)
+  standalone : bytes -> int -> int -> int * (string * int) list;
       (** [standalone buf off len] runs the EverParse validator of the case's
           standalone projection, the default [.3d] output, and returns the
-          consumed prefix, or [-1] for a rejected frame. *)
+          consumed prefix, or [-1] for a rejected frame, with the value of each
+          output parameter. *)
 }
 (** A structured case's or a sampled shape's verified C validators. *)
 
 val c_oracle :
   (string * int) list ->
+  (string * int) list ->
   (bytes -> int -> int -> int array -> int) ->
-  (bytes -> int -> int -> int) ->
+  (bytes -> int -> int -> int array -> int) ->
   c_oracle
-(** [c_oracle fields scan standalone] is the oracle of the C stubs [scan] and
-    [standalone] that gen_diff writes: [scan buf off len out] stores the value
-    of each of [fields], in order, into [out]. *)
+(** [c_oracle members params scan standalone] is the oracle of the C stubs
+    [scan] and [standalone] that gen_diff writes: [scan buf off len out] stores
+    the value of each of [members] then of [params], in order, into [out], and
+    [standalone] of each of [params]. *)

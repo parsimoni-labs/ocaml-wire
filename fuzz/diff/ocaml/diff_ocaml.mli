@@ -159,7 +159,9 @@ val of_scan_case : Diff_codecs.scan_case -> reference
 
 val of_sampled : string -> Fuzz_gen.packed -> reference
 (** [of_sampled label p] states the top-level integer fields of [p]'s codec,
-    read by the reader {!Wire.Private.Gen.with_field_reader} stages. *)
+    read by the reader {!Wire.Private.Gen.with_field_reader} stages, and its
+    output parameters, named by {!Diff_codecs.param_output}, as
+    {!Wire.Param.get} reads them once {!Wire.Codec.decode} has set them. *)
 
 val check_scan :
   ?oracle:Diff_codecs.c_oracle ->
@@ -174,8 +176,9 @@ val check_scan :
     outputs, acceptance against {!Wire.Codec.decode}, its general path and
     {!Wire.View.check}, the fold over slots at several strides, and, with
     [oracle], the acceptance and consumed prefix of the EverParse C validators
-    of the standalone and FFI projections, and the visitor scalars of the FFI
-    one. A read must not change [buf]. Fails with {!Alcobar.failf}. *)
+    of the standalone and FFI projections, the output parameters of both and the
+    visitor scalars of the FFI one. A read must not change [buf]. Fails with
+    {!Alcobar.failf}. *)
 
 val scan_corpus :
   ?oracle:Diff_codecs.c_oracle -> Diff_codecs.scan_case -> scan_ops list -> unit
@@ -187,8 +190,9 @@ val scannable : 'r Wire.Codec.t -> bool
     for a fold. *)
 
 val scan_codecs : (string * Fuzz_gen.packed) list
-(** [scan_codecs] is every sampled codec without parameters, fixed or not, and
-    the flat records of {!codecs}. *)
+(** [scan_codecs] is every sampled codec without parameters, fixed or not, the
+    flat records of {!codecs}, and shapes of {!Fuzz_gen.registry}, which may
+    have output parameters and no input ones: no lane binds an env. *)
 
 val scan_report :
   string ->

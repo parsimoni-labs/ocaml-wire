@@ -42,7 +42,7 @@ let packet_tests () =
           in
           Option.iter
             (fun (o : Diff_codecs.c_oracle) ->
-              let end_ = o.standalone frame 0 (Bytes.length frame) in
+              let end_, _ = o.standalone frame 0 (Bytes.length frame) in
               if end_ <> Option.fold ~none:(-1) ~some:fst expected then
                 Alcotest.fail "Codec and actual C disagree")
             oracle;

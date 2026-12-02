@@ -145,32 +145,67 @@ let fixed schema_dir =
   Format.pp_print_flush ppf ();
   close_out oc
 
+(* The width of an unsigned integer C type. *)
+let c_bits = function
+  | "uint8_t" -> Some 8
+  | "uint16_t" -> Some 16
+  | "uint32_t" -> Some 32
+  | "uint64_t" -> Some 64
+  | _ -> None
+
 (* The scalar members of a schema's default visitor, with the width of their C
    type: a byte span's member holds an offset, not a value, and a float has no
    integer view, so neither is compared. *)
 let scalar_members (schema : Wire.Everparse.t) =
   List.filter_map
     (fun (f : Wire.Private.Everparse.visitor_field) ->
-      let bits =
-        match f.c_type with
-        | "uint8_t" -> Some 8
-        | "uint16_t" -> Some 16
-        | "uint32_t" -> Some 32
-        | "uint64_t" -> Some 64
-        | _ -> None
-      in
-      match bits with
+      match c_bits f.c_type with
       | Some bits when not (String.ends_with ~suffix:"SetBytes" f.setter) ->
           Some (f.name, bits)
       | _ -> None)
     (Wire.Private.Everparse.visitor_fields schema)
 
+(* The output parameters of a codec, in the order its validators take them:
+   each one's name, C type and width. The codec the scanners are compared with
+   decodes without an env, so a case with an input parameter has no value to
+   hand its validator. *)
+let output_params codec =
+  List.map
+    (fun p ->
+      let name = Wire.Private.param_name p in
+      if not (Wire.Private.param_is_mutable p) then
+        Fmt.invalid_arg "the oracle has no value for the input parameter %s"
+          name;
+      let c_type = Wire.Private.param_c_type p in
+      match c_bits c_type with
+      | Some bits -> (name, c_type, bits)
+      | None ->
+          Fmt.invalid_arg "the output parameter %s has the C type %s" name
+            c_type)
+    Wire.Private.Everparse.Raw.(struct_params (struct_of_codec codec))
+
+(* The cells of [params] in a stub, each 0 as [Wire.Codec.env] sets it. Their
+   addresses come first in the validator's arguments, and their values go into
+   [out] from the slot [from]. *)
+let pp_param_cells ppf params =
+  List.iteri (fun k (_, t, _) -> Fmt.pf ppf "  %s p%d = 0;@\n" t k) params
+
+let pp_param_args ppf params =
+  List.iteri (fun k _ -> Fmt.pf ppf "&p%d, " k) params
+
+let pp_param_values ppf ~from params =
+  List.iteri
+    (fun k _ ->
+      Fmt.pf ppf "  Field(out, %d) = Val_long((intnat) p%d);@\n" (from + k) k)
+    params
+
 (* Each case through its FFI projection, as the [i]th stub of the oracle
    [set]: the stub runs the verified validator with a zeroed default visitor,
    as the generated stubs do, and copies each of [members], a visitor field's
-   name and what the oracle calls it, into [out]. It returns the consumed
-   prefix, or [-1] for a rejected or out-of-bounds frame. *)
-let pp_scan_stub ppf ~set i (schema : Wire.Everparse.t) members =
+   name and what the oracle calls it, then each of [params] into [out]. It
+   returns the consumed prefix, or [-1] for a rejected or out-of-bounds
+   frame. *)
+let pp_scan_stub ppf ~set i (schema : Wire.Everparse.t) members params =
   Fmt.pf ppf
     "CAMLprim value wire_diff_%s_%d(value buffer, value offset, value length, \
      value out) {@\n"
@@ -181,31 +216,38 @@ let pp_scan_stub ppf ~set i (schema : Wire.Everparse.t) members =
      Val_long(-1);@\n";
   Fmt.pf ppf "  %sFields f;@\n  memset(&f, 0, sizeof f);@\n"
     (Wire_3d.Private.everparse_name (Wire.Everparse.name schema));
+  pp_param_cells ppf params;
   Fmt.pf ppf
-    "  uint64_t end = %s((WIRECTX *) &f, NULL, scan_error, data, len, 0);@\n"
-    (Wire_3d.Private.validator_name (Wire.Everparse.name schema));
+    "  uint64_t end = %s(%a(WIRECTX *) &f, NULL, scan_error, data, len, 0);@\n"
+    (Wire_3d.Private.validator_name (Wire.Everparse.name schema))
+    pp_param_args params;
   Fmt.pf ppf "  if (!scan_ok(end, len)) return Val_long(-1);@\n";
   List.iteri
     (fun k (member, _, _) ->
       Fmt.pf ppf "  Field(out, %d) = Val_long((intnat) f.%s);@\n" k
         (Wire.Private.Everparse.visitor_member member))
     members;
+  pp_param_values ppf ~from:(List.length members) params;
   Fmt.pf ppf "  return Val_long((intnat) end);@\n}@\n"
 
 (* The same case through its standalone projection, the default [.3d] output:
-   the consumed prefix, or [-1]. *)
-let pp_standalone_stub ppf ~set i (schema : Wire.Everparse.t) =
+   the consumed prefix, or [-1], and each of [params] in [out]. *)
+let pp_standalone_stub ppf ~set i (schema : Wire.Everparse.t) params =
   Fmt.pf ppf
     "CAMLprim value wire_diff_%s_standalone_%d(value buffer, value offset, \
-     value length) {@\n"
+     value length, value out) {@\n"
     set i;
+  if params = [] then Fmt.pf ppf "  (void)out;@\n";
   Fmt.pf ppf "  uint8_t *data; uint64_t len;@\n";
   Fmt.pf ppf
     "  if (!scan_frame(buffer, offset, length, &data, &len)) return \
      Val_long(-1);@\n";
-  Fmt.pf ppf "  uint64_t end = %s(NULL, scan_error, data, len, 0);@\n"
-    (Wire_3d.Private.validator_name (Wire.Everparse.name schema));
+  pp_param_cells ppf params;
+  Fmt.pf ppf "  uint64_t end = %s(%aNULL, scan_error, data, len, 0);@\n"
+    (Wire_3d.Private.validator_name (Wire.Everparse.name schema))
+    pp_param_args params;
   Fmt.pf ppf "  if (!scan_ok(end, len)) return Val_long(-1);@\n";
+  pp_param_values ppf ~from:0 params;
   Fmt.pf ppf "  return Val_long((intnat) end);@\n}@\n"
 
 (* The standalone projection is of the codec under a name of its own, so its
@@ -271,16 +313,19 @@ static int scan_ok(uint64_t end, uint64_t len) {
 |}
 
 (* The oracle [set]: the validators of [units], each the FFI and standalone
-   projections of a codec with the visitor members its stub reads, in
-   [schema_dir] and [lib<set>validators.a], their stubs in [<set>_ffi.c], and
-   [<set>_oracle_index.ml], whose [covered] gives each of [entries], a label
-   with the index of its unit, the members it reads, as the oracle names them
-   and with their width in bits, and the two stubs of its unit. *)
+   projections of a codec with the visitor members its stub reads and its
+   output parameters, in [schema_dir] and [lib<set>validators.a], their stubs
+   in [<set>_ffi.c], and [<set>_oracle_index.ml], whose [covered] gives each of
+   [entries], a label with the index of its unit, the members it reads, as the
+   oracle names them and with their width in bits, its output parameters
+   likewise, and the two stubs of its unit. *)
 let oracle ~set schema_dir units entries =
   Option.iter
     (fun msg -> fatal [ ("EverParse", msg) ])
     (generate_schemas schema_dir
-       (List.concat_map (fun (ffi, standalone, _) -> [ ffi; standalone ]) units));
+       (List.concat_map
+          (fun (ffi, standalone, _, _) -> [ ffi; standalone ])
+          units));
   Wire_stubs.build_codec_archive ~schema_dir
     ~archive:(Fmt.str "lib%svalidators.a" set)
     ();
@@ -290,7 +335,7 @@ let oracle ~set schema_dir units entries =
     "#include <stdint.h>\n#include <string.h>\n#include <caml/mlvalues.h>\n";
   Fmt.pf ppf "#include \"EverParse.h\"\n";
   List.iter
-    (fun ((ffi : Wire.Everparse.t), (standalone : Wire.Everparse.t), _) ->
+    (fun ((ffi : Wire.Everparse.t), (standalone : Wire.Everparse.t), _, _) ->
       let base = String.capitalize_ascii (Wire.Everparse.name ffi) in
       Fmt.pf ppf "#include \"%s_Fields.h\"\n#include \"%s.h\"\n" base base;
       Fmt.pf ppf "#include \"%s.h\"\n"
@@ -298,9 +343,9 @@ let oracle ~set schema_dir units entries =
     units;
   Fmt.pf ppf "%s" scan_prelude;
   List.iteri
-    (fun i (ffi, standalone, members) ->
-      pp_scan_stub ppf ~set i ffi members;
-      pp_standalone_stub ppf ~set i standalone)
+    (fun i (ffi, standalone, members, params) ->
+      pp_scan_stub ppf ~set i ffi members params;
+      pp_standalone_stub ppf ~set i standalone params)
     units;
   Format.pp_print_flush ppf ();
   Out_channel.with_open_text (set ^ "_ffi.c") (fun oc ->
@@ -312,23 +357,28 @@ let oracle ~set schema_dir units entries =
           Fmt.pf ppf
             "external scan_%d : bytes -> int -> int -> int array -> int = \
              \"wire_diff_%s_%d\" [@@@@noalloc]\n\
-             external standalone_%d : bytes -> int -> int -> int = \
-             \"wire_diff_%s_standalone_%d\" [@@@@noalloc]\n"
+             external standalone_%d : bytes -> int -> int -> int array -> int \
+             = \"wire_diff_%s_standalone_%d\" [@@@@noalloc]\n"
             i set i i set i)
         units;
       let units = Array.of_list units in
       Fmt.pf ppf
         "(* Each case's label, the scalar members of its visitor with their \
-         width in bits, the stub of its FFI projection and the stub of its \
-         standalone one. *)@\n";
+         width in bits, its output parameters with theirs, the stub of its FFI \
+         projection and the stub of its standalone one. *)@\n";
       Fmt.pf ppf "let covered = [\n";
       List.iter
         (fun (label, i) ->
-          let _, _, members = units.(i) in
-          Fmt.pf ppf "(%S, ([ %a ], scan_%d, standalone_%d));\n" label
-            Fmt.(
-              list ~sep:(any "; ") (fun ppf (_, n, w) -> pf ppf "(%S, %d)" n w))
-            members i i)
+          let _, _, members, params = units.(i) in
+          let named =
+            Fmt.(list ~sep:(any "; ") (fun ppf (n, w) -> pf ppf "(%S, %d)" n w))
+          in
+          Fmt.pf ppf "(%S, ([ %a ], [ %a ], scan_%d, standalone_%d));\n" label
+            named
+            (List.map (fun (_, n, w) -> (n, w)) members)
+            named
+            (List.map (fun (n, _, w) -> (Diff_codecs.param_output n, w)) params)
+            i i)
         entries;
       Fmt.pf ppf "]@.";
       Format.pp_print_flush ppf ())
@@ -342,7 +392,8 @@ let scanners schema_dir =
         let schema = Wire.Everparse.project ~mode:`Ffi c.codec in
         ( schema,
           standalone c.codec,
-          List.map (fun (n, bits) -> (n, n, bits)) (scalar_members schema) ))
+          List.map (fun (n, bits) -> (n, n, bits)) (scalar_members schema),
+          output_params c.codec ))
       Diff_codecs.scan_cases
   in
   Fmt.epr "diff-gen: structured oracle: %d cases@." (List.length units);
@@ -361,11 +412,14 @@ let sampled schema_dir =
   let unit_of name codec =
     let codec = Wire.Codec.rename name codec in
     let schema = Wire.Everparse.project ~mode:`Ffi codec in
-    (schema, standalone codec, top_level codec (scalar_members schema))
+    ( schema,
+      standalone codec,
+      top_level codec (scalar_members schema),
+      output_params codec )
   in
-  let key (ffi, standalone, members) =
+  let key (ffi, standalone, members, params) =
     let text s = Wire.Private.Everparse.(Raw.to_3d (module_ s)) in
-    (text ffi, text standalone, members)
+    (text ffi, text standalone, members, params)
   in
   let shapes = sampled_shapes () in
   let keyed, unprojected =

@@ -131,7 +131,7 @@ let evaluate p label padding buf off len =
 
 let reference_consumed codec oracle buf off len =
   match oracle with
-  | Some (o : Diff_codecs.c_oracle) -> o.standalone buf off len
+  | Some (o : Diff_codecs.c_oracle) -> fst (o.standalone buf off len)
   | None -> (
       let frame = Bytes.sub buf off len in
       match Wire.Codec.decode codec frame ~off:0 with
