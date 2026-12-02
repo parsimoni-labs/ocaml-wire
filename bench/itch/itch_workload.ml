@@ -353,85 +353,81 @@ let generate messages =
 
    An open-addressing table of the live orders, linear probing from the hash
    of the order reference, a deletion shifting back the orders of its probe
-   run. Each column holds the bytes the Rust rows' columns hold. *)
+   run: the Rust rows' table, in arrays. An order reference is an [int]:
+   every reference {!generate} writes is below 2^31. *)
 
 let bits = 17
 let capacity = 1 lsl bits
 let mask = capacity - 1
 
 type book = {
-  keys : bytes;
-  used : bytes;
-  side : bytes;
-  price : bytes;
-  shares : bytes;
-  locate : bytes;
+  keys : int array;
+  used : bool array;
+  side : int array;
+  price : int array;
+  shares : int array;
+  locate : int array;
   mutable live : int;
 }
 
 let book () =
   {
-    keys = Bytes.make (8 * capacity) '\000';
-    used = Bytes.make capacity '\000';
-    side = Bytes.make capacity '\000';
-    price = Bytes.make (4 * capacity) '\000';
-    shares = Bytes.make (4 * capacity) '\000';
-    locate = Bytes.make (2 * capacity) '\000';
+    keys = Array.make capacity 0;
+    used = Array.make capacity false;
+    side = Array.make capacity 0;
+    price = Array.make capacity 0;
+    shares = Array.make capacity 0;
+    locate = Array.make capacity 0;
     live = 0;
   }
 
+(* The top [bits] bits of the 64-bit product, as the Rust rows hash a
+   reference: 63-bit [int] arithmetic would lose its top bit. *)
 let home k =
-  Int64.(to_int (shift_right_logical (mul k 0x9E3779B97F4A7C15L) (64 - bits)))
-
-let key b s = Bytes.get_int64_le b.keys (8 * s)
-let is_used b s = Bytes.get b.used s <> '\000'
+  Int64.(
+    to_int
+      (shift_right_logical (mul (of_int k) 0x9E3779B97F4A7C15L) (64 - bits)))
 
 let slot b k =
   let s = ref (home k) in
-  while is_used b !s && not (Int64.equal (key b !s) k) do
+  while b.used.(!s) && b.keys.(!s) <> k do
     s := (!s + 1) land mask
   done;
-  if is_used b !s then !s else -1
+  if b.used.(!s) then !s else -1
 
-let side b s = Char.code (Bytes.get b.side s)
-
-let price b s =
-  Int32.to_int (Bytes.get_int32_le b.price (4 * s)) land 0xFFFF_FFFF
-
-let shares b s =
-  Int32.to_int (Bytes.get_int32_le b.shares (4 * s)) land 0xFFFF_FFFF
-
-let locate b s = Bytes.get_uint16_le b.locate (2 * s)
+let side b s = b.side.(s)
+let price b s = b.price.(s)
+let locate b s = b.locate.(s)
 
 let move b ~src ~dst =
-  Bytes.set_int64_le b.keys (8 * dst) (key b src);
-  Bytes.set b.side dst (Bytes.get b.side src);
-  Bytes.set_int32_le b.price (4 * dst) (Bytes.get_int32_le b.price (4 * src));
-  Bytes.set_int32_le b.shares (4 * dst) (Bytes.get_int32_le b.shares (4 * src));
-  Bytes.set_uint16_le b.locate (2 * dst) (locate b src)
+  b.keys.(dst) <- b.keys.(src);
+  b.side.(dst) <- b.side.(src);
+  b.price.(dst) <- b.price.(src);
+  b.shares.(dst) <- b.shares.(src);
+  b.locate.(dst) <- b.locate.(src)
 
 let add b k ~side ~price ~shares ~locate =
   if 4 * b.live >= 3 * capacity then false
   else begin
     let s = ref (home k) in
-    while is_used b !s do
+    while b.used.(!s) do
       s := (!s + 1) land mask
     done;
     let s = !s in
-    Bytes.set_int64_le b.keys (8 * s) k;
-    Bytes.set b.used s '\001';
-    Bytes.set b.side s (Char.chr side);
-    Bytes.set_int32_le b.price (4 * s) (Int32.of_int price);
-    Bytes.set_int32_le b.shares (4 * s) (Int32.of_int shares);
-    Bytes.set_uint16_le b.locate (2 * s) locate;
+    b.keys.(s) <- k;
+    b.used.(s) <- true;
+    b.side.(s) <- side;
+    b.price.(s) <- price;
+    b.shares.(s) <- shares;
+    b.locate.(s) <- locate;
     b.live <- b.live + 1;
     true
   end
 
 let delete b s =
   let hole = ref s and j = ref ((s + 1) land mask) in
-  while is_used b !j do
-    let h = home (key b !j) in
+  while b.used.(!j) do
+    let h = home b.keys.(!j) in
     (* The order at [j] stays unless its home lies cyclically outside
        (hole, j]. *)
     let stays =
@@ -443,13 +439,12 @@ let delete b s =
     end;
     j := (!j + 1) land mask
   done;
-  Bytes.set b.used !hole '\000';
+  b.used.(!hole) <- false;
   b.live <- b.live - 1
 
 let reduce b s n =
-  let left = shares b s - n in
-  if left <= 0 then delete b s
-  else Bytes.set_int32_le b.shares (4 * s) (Int32.of_int left)
+  let left = b.shares.(s) - n in
+  if left <= 0 then delete b s else b.shares.(s) <- left
 
 (* {1 The handler} *)
 
@@ -481,7 +476,7 @@ let v () =
   }
 
 let reset t =
-  Bytes.fill t.book.used 0 capacity '\000';
+  Array.fill t.book.used 0 capacity false;
   t.book.live <- 0;
   t.orders <- 0;
   t.messages <- 0;
@@ -532,12 +527,12 @@ let pp ppf t =
   let b = t.book in
   let h = ref hash_init in
   for s = 0 to capacity - 1 do
-    if is_used b s then begin
-      h := hash_int !h (Int64.to_int (key b s));
-      h := hash_int !h (side b s);
-      h := hash_int !h (price b s);
-      h := hash_int !h (shares b s);
-      h := hash_int !h (locate b s)
+    if b.used.(s) then begin
+      h := hash_int !h b.keys.(s);
+      h := hash_int !h b.side.(s);
+      h := hash_int !h b.price.(s);
+      h := hash_int !h b.shares.(s);
+      h := hash_int !h b.locate.(s)
     end
   done;
   let o = ref hash_init in
@@ -579,41 +574,41 @@ let message t (m : Itch.message) =
   let b = t.book in
   match m with
   | Add_order r ->
-      add b (U64.to_int64 r.order_ref) ~side:(U8.to_int r.side)
+      add b (U64.to_int r.order_ref) ~side:(U8.to_int r.side)
         ~price:(U32.to_int r.price) ~shares:(U32.to_int r.shares)
         ~locate:(U16.to_int r.stock_locate)
   | Add_order_mpid r ->
-      add b (U64.to_int64 r.order_ref) ~side:(U8.to_int r.side)
+      add b (U64.to_int r.order_ref) ~side:(U8.to_int r.side)
         ~price:(U32.to_int r.price) ~shares:(U32.to_int r.shares)
         ~locate:(U16.to_int r.stock_locate)
   | Order_executed r ->
-      let s = slot b (U64.to_int64 r.order_ref) in
+      let s = slot b (U64.to_int r.order_ref) in
       if s >= 0 then
         executed t s ~shares:(U32.to_int r.executed_shares) ~price:(price b s);
       true
   | Order_executed_price r ->
-      let s = slot b (U64.to_int64 r.order_ref) in
+      let s = slot b (U64.to_int r.order_ref) in
       if s >= 0 then
         executed t s
           ~shares:(U32.to_int r.executed_shares)
           ~price:(U32.to_int r.execution_price);
       true
   | Order_cancel r ->
-      let s = slot b (U64.to_int64 r.order_ref) in
+      let s = slot b (U64.to_int r.order_ref) in
       if s >= 0 then reduce b s (U32.to_int r.cancelled_shares);
       true
   | Order_delete r ->
-      let s = slot b (U64.to_int64 r.order_ref) in
+      let s = slot b (U64.to_int r.order_ref) in
       if s >= 0 then delete b s;
       true
   | Order_replace r ->
-      let s = slot b (U64.to_int64 r.original_order_ref) in
+      let s = slot b (U64.to_int r.original_order_ref) in
       s < 0
       ||
       let side = side b s and locate = locate b s in
       delete b s;
       add b
-        (U64.to_int64 r.new_order_ref)
+        (U64.to_int r.new_order_ref)
         ~side ~price:(U32.to_int r.price) ~shares:(U32.to_int r.shares) ~locate
   | Trade r ->
       trade t ~shares:(U32.to_int r.shares);

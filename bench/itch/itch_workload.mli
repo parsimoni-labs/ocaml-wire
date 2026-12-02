@@ -29,15 +29,16 @@ val generate : int -> bytes
 
     The resting orders by order reference: an open-addressing table, linear
     probing from a multiplicative hash, with the side, price, shares and stock
-    locate of each order in a slot. *)
+    locate of each order in a slot. An order reference is an [int], which holds
+    every reference {!generate} writes. *)
 
 type book
 
-val slot : book -> int64 -> int
+val slot : book -> int -> int
 (** [slot b k] is the slot of the order [k], or [-1]. *)
 
 val add :
-  book -> int64 -> side:int -> price:int -> shares:int -> locate:int -> bool
+  book -> int -> side:int -> price:int -> shares:int -> locate:int -> bool
 (** [add b k ~side ~price ~shares ~locate] rests the order [k], or is [false]
     when [b] is three quarters full. *)
 

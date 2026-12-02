@@ -128,7 +128,7 @@ module W = Itch_workload
 let u8 = Wire_runtime.UInt8.to_int
 let u16 = Wire_runtime.UInt16.to_int
 let u32 = Wire_runtime.UInt32.to_int
-let key = Wire_runtime.UInt64.to_int64
+let key = Wire_runtime.UInt64.to_int
 
 let send t s ~shares ~price =
   let b = W.book t in
