@@ -1,15 +1,13 @@
-(* A binary32 signalling NaN has its exponent all ones, its quiet bit clear and
-   a payload that is not zero. The hardware widens it to a quiet binary64 NaN;
-   here its 23 bits of mantissa become the top 23 of the binary64 one, as they
-   do for a quiet NaN, and its quiet bit stays clear. *)
+(* A NaN has its exponent all ones and a mantissa that is not zero, whose top
+   bit is the quiet bit. Hardware conversions differ on it: x86 and arm64 set
+   the quiet bit and keep the rest, RISC-V answers one NaN for all of them. So
+   a NaN is converted here: the 23 bits of a binary32 mantissa are the top 23
+   of the binary64 one. *)
 
 type t = float
 
 let[@inline] of_bits b =
-  if
-    Int32.logand b 0x7FC0_0000l = 0x7F80_0000l
-    && Int32.logand b 0x003F_FFFFl <> 0l
-  then
+  if Int32.logand b Int32.max_int > 0x7F80_0000l then
     Int64.float_of_bits
       (Int64.logor
          (Int64.shift_left (Int64.of_int32 (Int32.logand b Int32.min_int)) 32)
@@ -19,19 +17,19 @@ let[@inline] of_bits b =
 
 let[@inline] to_bits x =
   let d = Int64.bits_of_float x in
-  let payload =
-    Int64.to_int32
-      (Int64.shift_right_logical (Int64.logand d 0x000F_FFFF_FFFF_FFFFL) 29)
-  in
-  if
-    Int64.logand d 0x7FF8_0000_0000_0000L = 0x7FF0_0000_0000_0000L
-    && payload <> 0l
-  then
+  if Int64.logand d Int64.max_int > 0x7FF0_0000_0000_0000L then
+    let payload =
+      Int64.to_int32
+        (Int64.shift_right_logical (Int64.logand d 0x000F_FFFF_FFFF_FFFFL) 29)
+    in
+    (* A payload only in the low 29 bits is lost: the NaN becomes quiet, since
+       a mantissa of zero is an infinity. *)
     Int32.logor
       (Int32.logand
          (Int64.to_int32 (Int64.shift_right_logical d 32))
          Int32.min_int)
-      (Int32.logor 0x7F80_0000l payload)
+      (Int32.logor 0x7F80_0000l
+         (if payload = 0l then 0x0040_0000l else payload))
   else Int32.bits_of_float x
 
 let hex = "0123456789abcdef"

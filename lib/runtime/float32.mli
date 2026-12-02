@@ -4,9 +4,10 @@
     Every binary32 value has a binary64 one equal to it, so a [float] holds a
     32-bit field exactly, but [Int32.float_of_bits] and [Int32.bits_of_float] go
     through the hardware conversion, which sets the quiet bit of a signalling
-    NaN: a field read with one and written back with the other changes on the
-    wire. {!of_bits} and {!to_bits} keep those bits, so that writing a decoded
-    float32 gives back the four bytes it was read from. *)
+    NaN, and on RISC-V drops the sign and payload of every NaN: a field read
+    with one and written back with the other changes on the wire. {!of_bits} and
+    {!to_bits} keep those bits, so that writing a decoded float32 gives back the
+    four bytes it was read from. *)
 
 type t = float
 (** A binary32 value, widened to a [float]. *)
@@ -23,7 +24,7 @@ val of_bits : int32 -> t
 
 val to_bits : t -> int32
 (** [to_bits x] is the binary32 bits of [x], rounded as [Int32.bits_of_float]
-    rounds it. A signalling NaN whose payload has bits in its top 23 keeps them
-    and stays signalling, so [to_bits (of_bits b)] is [b] for every [b] where a
-    [float] keeps the bits of a NaN: everywhere but js_of_ocaml, whose numbers
-    lose them. *)
+    rounds it. A NaN keeps its sign and the top 23 bits of its mantissa, the
+    quiet bit among them, and is quiet when those are all zero. So
+    [to_bits (of_bits b)] is [b] for every [b] where a [float] keeps the bits of
+    a NaN: everywhere but js_of_ocaml, whose numbers lose them. *)
