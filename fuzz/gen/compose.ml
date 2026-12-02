@@ -273,6 +273,8 @@ let var_leaves : any list =
     Any { g = optional_or_dynamic; size = None; label = "optordyn" };
     Any { g = optional_dyn_after_span; size = None; label = "optdynspan" };
     Any { g = union_after_span; size = None; label = "unionspan" };
+    Any { g = union_sized; size = None; label = "unionsized" };
+    Any { g = casetype_sized; size = None; label = "casetypesized" };
     Any { g = if_then_else; size = None; label = "ite" };
   ]
 

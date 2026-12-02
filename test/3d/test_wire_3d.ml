@@ -913,6 +913,103 @@ let test_doc_differential_union () =
     ~corpus:(`Fuzz 400)
     [ Wire_3d.pack diff_union_codec; Wire_3d.pack diff_union_bits_codec ]
 
+(* Case bodies sized by the fields before the casetype, as an ITCH message is
+   by its length: the casetype's declaration takes them after its tag, and a
+   body that subtracts is declared on its own under the guard that keeps its
+   size from going below zero, which a length of 0 fails in the validator as
+   in the codec. *)
+let diff_union_sized_codec =
+  let open Wire in
+  let f_length = Field.v "length" uint8 in
+  let f_kind = Field.v "kind" uint8 in
+  let body_size = Expr.(Field.int f_length - int 1) in
+  Codec.v "UnionSized"
+    (fun length kind body tail -> (length, kind, body, tail))
+    Codec.
+      [
+        (f_length $ fun (l, _, _, _) -> l);
+        (f_kind $ fun (_, k, _, _) -> k);
+        ( Field.union "body" ~on:f_kind ~casetype:"UnionSizedBody"
+            [
+              case ~index:(UInt8.v 1)
+                (byte_array ~size:(Field.int f_length))
+                ~inject:(fun v -> `Known v)
+                ~project:(function `Known v -> Some v | _ -> None);
+              default
+                (byte_array ~size:body_size)
+                ~inject:(fun tag v -> `Other (tag, v))
+                ~project:(function
+                  | `Other (tag, v) -> Some (tag, v) | _ -> None);
+            ]
+        $ fun (_, _, b, _) -> b );
+        (Field.v "tail" uint8 $ fun (_, _, _, t) -> t);
+      ]
+
+let diff_inline_sized_codec =
+  let open Wire in
+  let f_n = Field.v "n" uint8 in
+  Codec.v "InlineSized"
+    (fun n body -> (n, body))
+    Codec.
+      [
+        (f_n $ fun (n, _) -> n);
+        ( Field.v "body"
+            (casetype "InlineBody" uint8
+               [
+                 case ~index:(UInt8.v 1)
+                   (byte_array ~size:Expr.(Field.int f_n - int 2))
+                   ~inject:(fun v -> `A v)
+                   ~project:(function `A v -> Some v | _ -> None);
+                 case ~index:(UInt8.v 2) uint16be
+                   ~inject:(fun v -> `B v)
+                   ~project:(function `B v -> Some v | _ -> None);
+               ])
+        $ fun (_, b) -> b );
+      ]
+
+let test_doc_differential_union_sized () =
+  Gate.needs_3d_exe ();
+  Agree.differential_ok ~name:"unionsizedspec" ~package:"union-sized-doc"
+    ~corpus:(`Fuzz 400)
+    [
+      Wire_3d.pack diff_union_sized_codec; Wire_3d.pack diff_inline_sized_codec;
+    ]
+
+(* A sub-codec body sized by a parameter of the codec: the casetype's
+   declaration takes the parameter after its tag. *)
+let diff_param_case_codec =
+  let open Wire in
+  let size_p = Param.input "case_size" uint8 in
+  let inner =
+    Codec.v "ParamCaseBody" Fun.id
+      Codec.[ Field.v "data" (byte_array ~size:(Param.expr size_p)) $ Fun.id ]
+  in
+  Codec.v "ParamCaseOuter" Fun.id
+    Codec.
+      [
+        Field.v "case"
+          (casetype "ParamCase" uint8
+             [
+               case ~index:(UInt8.v 1) (codec inner)
+                 ~inject:(fun value -> `Body value)
+                 ~project:(function `Body value -> Some value);
+             ])
+        $ Fun.id;
+      ]
+
+let test_doc_differential_param_case () =
+  Gate.needs_3d_exe ();
+  Agree.differential_ok ~name:"paramcasespec" ~package:"param-case-doc"
+    ~corpus:
+      (`Lines
+         [
+           "ParamCaseOuter 2 014142 1";
+           "ParamCaseOuter 1 0141 1";
+           "ParamCaseOuter 3 014142 0";
+           "ParamCaseOuter 2 024142 0";
+         ])
+    [ Wire_3d.pack diff_param_case_codec ]
+
 (* An 8192-byte payload makes each corpus line 16384 hex chars; the agree
    reader's hex buffer must hold the line, or it truncates and the verdict
    misparses into a false mismatch. *)
@@ -1862,6 +1959,10 @@ let suite =
         test_doc_differential_signed;
       Alcotest.test_case "doc differential union (needs 3d.exe)" `Quick
         test_doc_differential_union;
+      Alcotest.test_case "doc differential union sized (needs 3d.exe)" `Quick
+        test_doc_differential_union_sized;
+      Alcotest.test_case "doc differential param case (needs 3d.exe)" `Quick
+        test_doc_differential_param_case;
       Alcotest.test_case "doc differential large payload (needs 3d.exe)" `Quick
         test_doc_differential_large_payload;
       Alcotest.test_case "doc differential caps name (needs 3d.exe)" `Quick

@@ -133,6 +133,24 @@ val union_after_span : (string * union_body * Wire.UInt8.t) t
 (** [union_after_span] is a union switching on a tag field that a
     length-prefixed span separates from it, followed by a fixed field. *)
 
+(** The body of {!union_sized}: the explicit case's bytes, or the default's tag
+    and bytes. *)
+type sized_body = Known of string | Unclaimed of Wire.UInt8.t * string
+
+val union_sized : (sized_body * Wire.UInt8.t) t
+(** [union_sized] is a union whose explicit case takes the bytes the length
+    field before its tag gives, and whose default takes one fewer, followed by a
+    fixed field. *)
+
+(** The body of {!casetype_sized}: bytes sized by the field before the casetype,
+    or a fixed word. *)
+type inline_body = Span of string | Word of Wire.UInt16.t
+
+val casetype_sized : (Wire.UInt8.t * inline_body * Wire.UInt8.t) t
+(** [casetype_sized] is a casetype, its tag inline, one of whose case bodies
+    takes two bytes fewer than the field before it gives, followed by a fixed
+    field. *)
+
 type 'a case
 (** A single branch of a casetype. *)
 

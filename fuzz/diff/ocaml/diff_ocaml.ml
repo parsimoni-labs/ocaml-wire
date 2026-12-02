@@ -291,6 +291,8 @@ let registry_shapes =
     "byte_array_where(4)";
     "nested(4,byte_array_where4)";
     "union_after_span";
+    "union_sized";
+    "casetype_sized";
     "casetype_u8";
     "casetype_u16be_default";
     "casetype_enum_tag";

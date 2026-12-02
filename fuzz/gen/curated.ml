@@ -345,6 +345,8 @@ let wrapper_gens =
     ("optional_or_dynamic", Pack optional_or_dynamic);
     ("optional_dyn_after_span", Pack optional_dyn_after_span);
     ("union_after_span", Pack union_after_span);
+    ("union_sized", Pack union_sized);
+    ("casetype_sized", Pack casetype_sized);
     ("nested(0,empty)", Pack (nested 0 empty));
     ("nested(2,uint16be)", Pack (nested 2 uint16be));
     ("nested(4,byte_array4)", Pack (nested 4 (byte_array 4)));
