@@ -343,24 +343,29 @@ let choice_arg ~codec (plan : plan) (views : View_module.t) path m =
   in
   ((arg, name ^ ":" ^ md ^ ".t"), name)
 
-(* The outputs the walk binds for [a]. *)
+(* The outputs the walk binds for [a]: for a casetype or a union, the presence
+   of each case but the last, which is the one left where no other holds
+   ([Scan_module.cases_text]). *)
 let arg_outputs (a : Scan_module.arg) =
-  let case_outputs (c : Scan_module.cases) =
-    List.concat_map
-      (fun (k : Scan_module.case) ->
-        k.present
-        ::
-        (match k.body with
-        | Scalar s -> [ s.out ]
-        | No_body | View _ | Bytes_at _ -> []))
-      c.arms
-    @ Option.fold ~none:[]
-        ~some:(fun (s : Scan_module.scalar) -> [ s.out ])
-        c.tag
+  let rec tested : Scan_module.case list -> _ = function
+    | [] | [ _ ] -> []
+    | k :: rest -> k.present :: tested rest
   in
-  (a.value :: Option.to_list a.own)
-  @ Option.to_list a.layer
-  @ Option.fold ~none:[] ~some:case_outputs a.cases
+  let bodies (c : Scan_module.cases) =
+    List.filter_map
+      (fun (k : Scan_module.case) ->
+        match k.body with
+        | Scalar s -> Some s.out
+        | No_body | View _ | Bytes_at _ -> None)
+      c.arms
+  in
+  let tag (c : Scan_module.cases) =
+    List.map (fun (s : Scan_module.scalar) -> s.out) (Option.to_list c.tag)
+  in
+  (match a.cases with
+    | Some c -> tested c.arms @ bodies c @ tag c
+    | None -> [ a.value ])
+  @ Option.to_list a.own @ Option.to_list a.layer
 
 (* The argument of a fold for the scalar [path], its labelled type, and the
    path by its accessors' names. *)
