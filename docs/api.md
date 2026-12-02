@@ -136,7 +136,12 @@ done on each record.
 A fold hands each record's fields to an OCaml closure, `f acc x1 ... xn`,
 and `View.iter` to one that keeps its state in the caller's references,
 `f x1 ... xn`. They take any logic, and the generated `fold` and `iter`
-call it once per record; no generator can see into it.
+call it once per record; no generator can see into it. A casetype or a
+union is handed as its value in the interpreted form, and in the generated
+one as the case its tag selects, the constructor of its variant carrying the
+view or the bytes of its body, as its accessor answers it: a stream of messages of
+several types, framed back to back, is one `iter` whose `f` matches on the
+case.
 
 A reduction is data: `Reduce.count e` counts the records for which the
 condition `e` holds, `Reduce.sum e`, `min e` and `max e` combine the

@@ -65,6 +65,7 @@ let fold t fields =
           default = None;
           layered = false;
           layer = None;
+          cases = None;
         })
       fields
   in

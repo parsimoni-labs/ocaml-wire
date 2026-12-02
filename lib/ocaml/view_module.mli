@@ -170,6 +170,10 @@ val view_param : target -> string
 val setter_name : string -> string
 (** [setter_name name] is the setter of the accessor [name]. *)
 
+val case_span : node list -> arm -> int Wire.Private.Types.expr option
+(** [case_span nodes a] is the size of the bytes of the case [a] of [nodes],
+    when its body is a span. *)
+
 val module_name : t -> sub -> string
 (** [module_name t sub] is the module of the record [sub] holds. *)
 

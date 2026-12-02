@@ -10,4 +10,5 @@ let () =
       Test_maps.suite;
       Test_access.suite;
       Test_cases.suite;
+      Test_framed.suite;
     ]

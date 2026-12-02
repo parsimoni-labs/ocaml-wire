@@ -228,9 +228,143 @@ let path_steps = function
   | Accessors p -> (p, String.split_on_char '.' p, false)
   | Fields names -> (String.concat "." names, names, true)
 
-(* The argument of a fold for [path], its labelled type, and the path by its
-   accessors' names. *)
-let fold_arg ~codec (plan : plan) (views : View_module.t) path =
+(* The bytes from the start of a record to the gate of its case [first],
+   where only fields at constant offsets come before it. *)
+let case_offset (plan : plan) (first : output) =
+  let rec go at = function
+    | Gate (_, p, _, _) :: _ when p.id = first.id -> Some at
+    | Prefix (_, size) :: rest -> go (at + size) rest
+    | (Test _ | Act _) :: rest -> go at rest
+    | _ -> None
+  in
+  go 0 plan.nodes
+
+(* A scalar output [o] of the field [f], as a fold hands it out. *)
+let case_scalar (f : field) o =
+  {
+    Scan_module.out = o;
+    carry = View_module.typed f;
+    wide = Wire.Private.Layout.is_word f.store;
+  }
+
+(* The tag the default case of [sw] carries, an output of [plan]; none
+   where [sw] has no default case. *)
+let case_tag ~codec (plan : plan) (sw : switch) path =
+  let refuse fmt = Fmt.kstr (refuse ~codec) fmt in
+  if List.for_all (fun (a : arm) -> Option.is_some a.tag) sw.arms then None
+  else
+    match sw.on with
+    | Wire.Private.Types.Ref (_, v) -> (
+        match List.find_opt (fun (o : output) -> o.id = v) plan.outputs with
+        | Some o -> Some (case_scalar sw.tag o)
+        | None ->
+            refuse
+              "the fold path %S names a casetype with a default case, whose \
+               tag is a field of its own"
+              path)
+    | _ ->
+        refuse
+          "the fold path %S names a union with a default case whose tag is an \
+           expression"
+          path
+
+(* The case of [a], its body as the views [view_arms] hold it, at [at] bytes
+   from the record's start. *)
+let case_of ~codec (plan : plan) (views : View_module.t) view_arms ~at path
+    (a : arm) =
+  let refuse fmt = Fmt.kstr (refuse ~codec) fmt in
+  let output_named n =
+    match List.find_opt (fun (o : output) -> o.name = n) plan.outputs with
+    | Some o -> o
+    | None -> refuse "the fold path %S names a field no fold reads" path
+  in
+  let body =
+    match List.find (fun ((b : arm), _) -> b.ctor = a.ctor) view_arms with
+    | _, View_module.Nothing -> Scan_module.No_body
+    | _, Value ({ output = Some o; _ } as f) ->
+        Scalar (case_scalar f (output_named o.name))
+    | _, Value _ -> refuse "the fold path %S names a case no fold reads" path
+    | _, Held sub ->
+        if View_module.carries_stop views (View_module.record_of_sub views sub)
+        then
+          refuse
+            "the fold path %S names a case holding a record that reads to the \
+             end of its window"
+            path;
+        View { view = View_module.module_name views sub; at }
+    | _, Span_bytes { slice; _ } ->
+        (* Sized by the fields before it, as this plan binds them. *)
+        Bytes_at
+          { slice; at; size = Option.get (View_module.case_span plan.nodes a) }
+  in
+  {
+    Scan_module.ctor = a.ctor;
+    default_case = Option.is_none a.tag;
+    present = a.presence;
+    body;
+  }
+
+(* The argument of a fold for the casetype or union [m] of the root that
+   [path] names: the case its tag selects, a constructor of its variant
+   carrying the view of its body, as its accessor answers it. *)
+let choice_arg ~codec (plan : plan) (views : View_module.t) path m =
+  let refuse fmt = Fmt.kstr (refuse ~codec) fmt in
+  let name, md, path_of, view_arms =
+    match m with
+    | View_module.Choice { name; module_name; switch; arms } ->
+        (name, module_name, switch.path, arms)
+    | _ -> assert false
+  in
+  let sw = List.find (fun (sw : switch) -> sw.path = path_of) plan.switches in
+  let at =
+    match case_offset plan (List.hd sw.arms).presence with
+    | Some at -> at
+    | None ->
+        refuse
+          "the fold path %S names a casetype or a union after a field of \
+           variable size"
+          path
+  in
+  let tag = case_tag ~codec plan sw path in
+  let arms = List.map (case_of ~codec plan views view_arms ~at path) sw.arms in
+  let arg =
+    {
+      Scan_module.label = name;
+      value = (List.hd sw.arms).presence;
+      typed = Fun.id;
+      word = false;
+      bit = false;
+      own = None;
+      default = None;
+      layered = false;
+      layer = None;
+      cases = Some { variant = md; tag; arms };
+    }
+  in
+  ((arg, name ^ ":" ^ md ^ ".t"), name)
+
+(* The outputs the walk binds for [a]. *)
+let arg_outputs (a : Scan_module.arg) =
+  let case_outputs (c : Scan_module.cases) =
+    List.concat_map
+      (fun (k : Scan_module.case) ->
+        k.present
+        ::
+        (match k.body with
+        | Scalar s -> [ s.out ]
+        | No_body | View _ | Bytes_at _ -> []))
+      c.arms
+    @ Option.fold ~none:[]
+        ~some:(fun (s : Scan_module.scalar) -> [ s.out ])
+        c.tag
+  in
+  (a.value :: Option.to_list a.own)
+  @ Option.to_list a.layer
+  @ Option.fold ~none:[] ~some:case_outputs a.cases
+
+(* The argument of a fold for the scalar [path], its labelled type, and the
+   path by its accessors' names. *)
+let scalar_arg ~codec (plan : plan) (views : View_module.t) path =
   let refuse fmt = Fmt.kstr (refuse ~codec) fmt in
   let path, steps, fields = path_steps path in
   let name, layers, steps, cased =
@@ -266,6 +400,7 @@ let fold_arg ~codec (plan : plan) (views : View_module.t) path =
       default;
       layered;
       layer = innermost is_layer;
+      cases = None;
     }
   in
   let typ =
@@ -274,6 +409,17 @@ let fold_arg ~codec (plan : plan) (views : View_module.t) path =
     ^ if layered then " option" else ""
   in
   ((arg, typ), String.concat "." steps)
+
+(* The argument of a fold for [path], its labelled type, and the path by its
+   accessors' names. *)
+let fold_arg ~codec plan (views : View_module.t) path =
+  let text, steps, fields = path_steps path in
+  match steps with
+  | [ c ] -> (
+      match List.find_opt (matches ~fields c) views.root.members with
+      | Some (View_module.Choice _ as m) -> choice_arg ~codec plan views text m
+      | _ -> scalar_arg ~codec plan views path)
+  | _ -> scalar_arg ~codec plan views path
 
 let fold_of ~codec plan views (spec : spec) =
   let args = List.map (fold_arg ~codec plan views) spec.paths in
@@ -292,12 +438,7 @@ let fold_of ~codec plan views (spec : spec) =
         | None -> distinct rest)
   in
   distinct (List.combine paths (List.map fst args));
-  let used =
-    List.concat_map
-      (fun ((a : Scan_module.arg), _) ->
-        (a.value :: Option.to_list a.own) @ Option.to_list a.layer)
-      args
-  in
+  let used = List.concat_map (fun (a, _) -> arg_outputs a) args in
   let selected =
     List.filter
       (fun (o : output) -> List.exists (fun (u : output) -> u.id = o.id) used)
@@ -427,10 +568,32 @@ let walk_folds w =
   List.map (fun f -> f.scan) w.folds
   @ List.map (fun (r, fields) -> Reduce_module.fold r fields) w.reduces
 
-(* The walks, then the record's members and the views, then the fold: the
-   walks' functions come first, as in the F* rendering they are compared
-   with, and are named apart from every name the record defines; the fold
-   calls the module's [validate] and [check]. *)
+(* Whether a fold hands [f] the case of a casetype or a union, whose
+   constructors the views define. *)
+let hands_cases (f : Scan_module.fold) =
+  List.exists (fun (a : Scan_module.arg) -> Option.is_some a.cases) f.args
+
+(* The walks of the module, those of the folds that hand cases apart, which
+   are written after the views. *)
+let walks ?decide t w ~taken =
+  let late, early = List.partition hands_cases (walk_folds w) in
+  let walk =
+    Scan_module.walks ?decide ~target:t.target ~folds:early
+      ~check:(reads_check t w) ?size:w.views.size ~taken w.plan
+  in
+  let late =
+    if late = [] then ""
+    else
+      Scan_module.walks ?decide ~modules:false ~target:t.target ~folds:late
+        ~check:false ?size:w.views.size ~taken w.plan
+  in
+  (walk, late)
+
+(* The walks, then the record's members and the views, then the walks of the
+   folds that hand cases, then the fold: the walks' functions come first, as
+   in the F* rendering they are compared with, and are named apart from every
+   name the record defines; those that build a case's view follow the views;
+   the fold calls the module's [validate] and [check]. *)
 let body ?decide t =
   (* A record's [size] is a function of the record, as for any shape, bound
      last: the module's own code reads the constant. *)
@@ -462,10 +625,7 @@ let body ?decide t =
         List.iter
           (fun m -> take (View_module.member_name m))
           w.views.root.members;
-        let walk =
-          Scan_module.walks ?decide ~target:t.target ~folds:(walk_folds w)
-            ~check:(reads_check t w) ?size:w.views.size ~taken w.plan
-        in
+        let walk, late = walks ?decide t w ~taken in
         (* Without a record's members, the module decodes and encodes the
            codec's values through its views. *)
         let values =
@@ -486,7 +646,7 @@ let body ?decide t =
           else views
         in
         let fold = fold_and_check t w in
-        (walk, Scan_module.without_dead_bindings views, fold)
+        (walk, Scan_module.without_dead_bindings views ^ late, fold)
   in
   walk ^ record ^ views ^ size ^ fold
 

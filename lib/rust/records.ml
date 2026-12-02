@@ -258,6 +258,13 @@ let direct (r : P.record) (f : P.field) =
       List.memq f fields && f.offset + width_bytes f.store <= r.fixed
   | _ -> false
 
+(* Whether the views of a casetype or a union's cases borrow the buffer:
+   those of the records and the bytes they hold. *)
+let holds arms =
+  List.exists
+    (function _, (P.Held _ | P.Span_bytes _) -> true | _ -> false)
+    arms
+
 (* A field's value as an [i64], from the array [a] that holds its bytes. *)
 let value_of a (f : P.field) =
   match f.store with Bytes _ -> "0i64" | s -> bits_at a 0 s

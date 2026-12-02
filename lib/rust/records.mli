@@ -106,6 +106,10 @@ val variant : (P.arm * P.body) list -> P.arm -> string
 (** [variant arms a] is the Rust variant of the case [a] of [arms]: its OCaml
     constructor in CamelCase, made distinct from those before it. *)
 
+val holds : (P.arm * P.body) list -> bool
+(** [holds arms] is [true] when the views of the cases [arms] borrow the buffer:
+    a case holds a record or bytes. *)
+
 val direct : P.record -> P.field -> bool
 (** [direct r f] is [true] when [f] is read with one load from the view's array:
     at a constant offset inside the bytes a view of [r] holds. *)

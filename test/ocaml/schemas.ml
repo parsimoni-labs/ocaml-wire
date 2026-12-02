@@ -942,3 +942,106 @@ let slices =
   Codec.v "Slices"
     (fun slice_len slice stop -> { slice_len; slice; stop })
     Codec.[ (slice_len $ fun r -> r.slice_len); slice_body; slice_stop ]
+
+type framed_short = { x : UInt16.t }
+type framed_long = { y : UInt32.t; z : UInt8.t }
+
+type framed_body =
+  | Tiny of framed_short
+  | Big of framed_long
+  | Unclaimed of UInt8.t
+
+type framed = { size : UInt8.t; kind : UInt8.t; body : framed_body }
+
+let framed_short =
+  Codec.v "FramedShort"
+    (fun x -> { x })
+    Codec.[ (Field.v "x" uint16be $ fun r -> r.x) ]
+
+let framed_long =
+  Codec.v "FramedLong"
+    (fun y z -> { y; z })
+    Codec.
+      [
+        (Field.v "y" uint32be $ fun r -> r.y); (Field.v "z" uint8 $ fun r -> r.z);
+      ]
+
+let framed_size = Field.v "size" uint8
+
+(* The length of each kind's body, as ITCH frames its messages. *)
+let framed_kind =
+  Field.v "kind"
+    ~where:(fun k ->
+      Expr.(
+        Field.ref framed_size
+        = if_then_else
+            (Field.ref k = int 1)
+            (int 2)
+            (if_then_else (Field.ref k = int 2) (int 5) (int 0))))
+    uint8
+
+let framed_body =
+  Codec.(
+    Field.union "body" ~on:framed_kind ~casetype:"FramedBody"
+      [
+        case ~index:(UInt8.v 1) (codec framed_short)
+          ~inject:(fun v -> Tiny v)
+          ~project:(function Tiny v -> Some v | _ -> None);
+        case ~index:(UInt8.v 2) (codec framed_long)
+          ~inject:(fun v -> Big v)
+          ~project:(function Big v -> Some v | _ -> None);
+        default empty
+          ~inject:(fun t () -> Unclaimed t)
+          ~project:(function Unclaimed t -> Some (t, ()) | _ -> None);
+      ]
+    $ fun r -> r.body)
+
+let framed =
+  Codec.v "Framed"
+    (fun size kind body -> { size; kind; body })
+    Codec.
+      [
+        (framed_size $ fun r -> r.size);
+        (framed_kind $ fun r -> r.kind);
+        framed_body;
+      ]
+
+type text = Known of string | Other of UInt8.t * string
+
+type texts = {
+  text_len : UInt8.t;
+  text_kind : UInt8.t;
+  text : text;
+  end_ : UInt8.t;
+}
+
+let text_len = Field.v "len" uint8
+let text_kind = Field.v "kind" uint8
+
+let text_body =
+  Codec.(
+    Field.union "body" ~on:text_kind ~casetype:"TextBody"
+      [
+        case ~index:(UInt8.v 1)
+          (byte_array ~size:(Field.ref text_len))
+          ~inject:(fun s -> Known s)
+          ~project:(function Known s -> Some s | _ -> None);
+        default
+          (byte_array ~size:Expr.(Field.ref text_len - int 1))
+          ~inject:(fun t s -> Other (t, s))
+          ~project:(function Other (t, s) -> Some (t, s) | _ -> None);
+      ]
+    $ fun r -> r.text)
+
+let text_end = Codec.(Field.v "last" uint8 $ fun r -> r.end_)
+
+let texts =
+  Codec.v "Texts"
+    (fun text_len text_kind text end_ -> { text_len; text_kind; text; end_ })
+    Codec.
+      [
+        (text_len $ fun r -> r.text_len);
+        (text_kind $ fun r -> r.text_kind);
+        text_body;
+        text_end;
+      ]

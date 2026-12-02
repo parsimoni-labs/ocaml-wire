@@ -417,13 +417,6 @@ let field_of_bits (f : P.field) e =
     | Num { kind = Float; _ } -> Fmt.str "f64::from_bits((%s) as u64)" e
     | s -> Fmt.str "((%s) as %s)" e (store_type s)
 
-(* Whether the views of a casetype or a union's cases borrow the buffer:
-   those of the records they hold. *)
-let holds arms =
-  List.exists
-    (function _, (P.Held _ | P.Span_bytes _) -> true | _ -> false)
-    arms
-
 (* The literal size of the bytes of a case, which its value holds as an
    array, or [None] when the record sizes them and the value borrows them. *)
 let span_literal = function P.Span (T.Int n) -> Some n | _ -> None

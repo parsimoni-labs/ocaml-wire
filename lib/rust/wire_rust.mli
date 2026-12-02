@@ -88,7 +88,9 @@
       order of that list, each in its Rust type, an [Option] as in the OCaml
       fold; Rust has no labelled arguments, so where the OCaml [f] takes
       [~ipv4_protocol], the Rust closure takes the field at its position and a
-      closure over two fields of one type can swap them. It answers [Ok(acc)],
+      closure over two fields of one type can swap them. A casetype or a union
+      is the case of the [View] enum of its module its tag selects, the view or
+      the bytes of its body borrowing the record's window. It answers [Ok(acc)],
       or [Err((e, acc))] at the first record refused with no [invalid]. [f] is a
       type parameter, so the compiler calls it directly and inlines it. It
       panics on the misuses the OCaml fold raises [Invalid_argument] on: a

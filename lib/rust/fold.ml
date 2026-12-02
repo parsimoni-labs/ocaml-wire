@@ -17,6 +17,17 @@ type arg = {
   own : P.output option;
   layered : bool;
   layer : P.output option;
+  cases : cases option;
+}
+
+(* A casetype or a union handed as the case its tag selects: the module of
+   its enum of views, the tag the default case carries and each case. *)
+and cases = {
+  variant : string;
+  life : bool;
+  tag : (P.output * string) option;
+  arms : (P.output * string) list;
+  reads : P.output list;
 }
 
 (* Each output of [nodes] with the presences of the optional fields around
@@ -62,7 +73,131 @@ let case_output ~codec ~path m leaf =
       Fmt.kstr (refuse ~codec)
         "the fold path %S names no case %S with a scalar body" path leaf
 
-let arg ~codec plan (all : P.records) path =
+(* The bytes from the start of a record to the gate of its case [first],
+   where only fields at constant offsets come before it. *)
+let case_offset plan (first : P.output) =
+  let rec go at = function
+    | P.Gate (_, p, _, _) :: _ when p.id = first.id -> Some at
+    | P.Prefix (_, size) :: rest -> go (at + size) rest
+    | (P.Test _ | P.Act _) :: rest -> go at rest
+    | _ -> None
+  in
+  go 0 (P.nodes plan)
+
+(* The tag the default case of [sw] carries, an output of [plan] and its
+   value as the enum holds it; none where [sw] has no default case. *)
+let case_tag ~codec plan (sw : P.switch) path =
+  let refuse fmt = Fmt.kstr (refuse ~codec) fmt in
+  if List.for_all (fun (a : P.arm) -> Option.is_some a.tag) sw.arms then None
+  else
+    match sw.on with
+    | T.Ref (_, v) -> (
+        match
+          List.find_opt (fun (o : P.output) -> o.id = v) (P.outputs plan)
+        with
+        | Some o -> Some (o, Fmt.str "(%s as %s)" o.id (store_type sw.tag.store))
+        | None ->
+            refuse
+              "the fold path %S names a casetype with a default case, whose \
+               tag is a field of its own"
+              path)
+    | _ ->
+        refuse
+          "the fold path %S names a union with a default case whose tag is an \
+           expression"
+          path
+
+(* The presence of the case [a] and its variant of the enum of module [m],
+   its body as the views [view_arms] hold it, at [at] bytes from the
+   record's start; the output of a scalar body is added to [reads]. *)
+let case_of ~codec plan (all : P.records) ~m ~tag ~reads view_arms ~at path
+    (a : P.arm) =
+  let refuse fmt = Fmt.kstr (refuse ~codec) fmt in
+  let view_arm, body =
+    List.find (fun ((b : P.arm), _) -> b.ctor = a.ctor) view_arms
+  in
+  let v = Fmt.str "%s::View::%s" m (Records.variant view_arms view_arm) in
+  let with_tag x =
+    match (a.tag, tag) with
+    | None, Some (_, t) -> if x = "" then t else t ^ ", " ^ x
+    | _ -> x
+  in
+  let ctor x = match with_tag x with "" -> v | x -> Fmt.str "%s(%s)" v x in
+  let text =
+    match body with
+    | P.Nothing -> ctor ""
+    | P.Value { output = Some o; _ } -> (
+        match
+          List.find_opt (fun (p : P.output) -> p.name = o.name) (P.outputs plan)
+        with
+        | Some o ->
+            reads := o :: !reads;
+            ctor (output_value o)
+        | None -> refuse "the fold path %S names a field no fold reads" path)
+    | P.Value _ -> refuse "the fold path %S names a case no fold reads" path
+    | P.Held sub ->
+        let r = record_of_id all sub.codec_id in
+        if P.carries_stop all r then
+          refuse
+            "the fold path %S names a case holding a record that reads to the \
+             end of its window"
+            path;
+        Fmt.kstr ctor "%s::at(frame, %d).0?" (Records.module_of r) at
+    | P.Span_bytes _ ->
+        (* Sized by the fields before it, as this plan binds them. *)
+        Option.get (P.case_span (P.nodes plan) a)
+        |> size_expr (P.Scope.v plan)
+        |> Fmt.kstr ctor "span(frame, %d, %s)?" at
+  in
+  (a.presence, text)
+
+(* The argument of a fold for the casetype or union [m] of the root that
+   [path] names: the case its tag selects, a variant of its enum carrying the
+   view of its body, as its accessor answers it. *)
+let choice_arg ~codec plan (all : P.records) path m =
+  let refuse fmt = Fmt.kstr (refuse ~codec) fmt in
+  let md, path_of, view_arms =
+    match m with
+    | P.Choice { module_name; switch; arms; _ } ->
+        (module_name, switch.path, arms)
+    | _ -> assert false
+  in
+  let sw =
+    List.find (fun (sw : P.switch) -> sw.path = path_of) (P.switches plan)
+  in
+  let at =
+    match case_offset plan (List.hd sw.arms).presence with
+    | Some at -> at
+    | None ->
+        refuse
+          "the fold path %S names a casetype or a union after a field of \
+           variable size"
+          path
+  in
+  let m = Records.choice_module md and reads = ref [] in
+  let tag = case_tag ~codec plan sw path in
+  let arms =
+    List.map (case_of ~codec plan all ~m ~tag ~reads view_arms ~at path) sw.arms
+  in
+  {
+    value = (List.hd sw.arms).presence;
+    bit = false;
+    default = None;
+    own = None;
+    layered = false;
+    layer = None;
+    cases =
+      Some
+        {
+          variant = m;
+          life = Records.holds view_arms;
+          tag;
+          arms;
+          reads = !reads;
+        };
+  }
+
+let scalar_arg ~codec plan (all : P.records) path =
   let refuse fmt = Fmt.kstr (refuse ~codec) fmt in
   let global prefix n = if prefix = "" then n else prefix ^ "_" ^ n in
   let member (r : P.record) step =
@@ -126,40 +261,79 @@ let arg ~codec plan (all : P.records) path =
     own;
     layered = (List.length steps > if !cased then 2 else 1);
     layer = List.find_opt is_layer (List.rev around);
+    cases = None;
   }
 
+let arg ~codec plan (all : P.records) path =
+  match String.split_on_char '.' path with
+  | [ step ] -> (
+      match
+        List.find_opt
+          (fun m -> unescaped (member_name m) = unescaped step)
+          all.root.members
+      with
+      | Some (P.Choice _ as m) -> choice_arg ~codec plan all path m
+      | _ -> scalar_arg ~codec plan all path)
+  | _ -> scalar_arg ~codec plan all path
+
 let arg_type a =
-  let t = if a.bit then "bool" else output_type a.value in
-  let t =
-    if Option.is_some a.own && Option.is_none a.default then
-      Fmt.str "Option<%s>" t
-    else t
+  match a.cases with
+  | Some c -> Fmt.str "%s::View%s" c.variant (if c.life then "<'_>" else "")
+  | None ->
+      let t = if a.bit then "bool" else output_type a.value in
+      let t =
+        if Option.is_some a.own && Option.is_none a.default then
+          Fmt.str "Option<%s>" t
+        else t
+      in
+      if a.layered then Fmt.str "Option<%s>" t else t
+
+(* The case [c] selects: the first whose presence holds, the last one left
+   with no test, as one holds where the record passed its check. *)
+let cases_value c =
+  let rec go = function
+    | [] -> assert false
+    | [ (_, v) ] -> v
+    | ((p : P.output), v) :: rest ->
+        Fmt.str "if %s { %s } else { %s }" p.id v (go rest)
   in
-  if a.layered then Fmt.str "Option<%s>" t else t
+  go c.arms
 
 let arg_value a =
-  let opt p v =
-    match p with
-    | None -> Fmt.str "Some(%s)" v
-    | Some (p : P.output) -> Fmt.str "if %s { Some(%s) } else { None }" p.id v
-  in
-  let v =
-    if a.bit then Fmt.str "(%s != 0)" a.value.id
-    else Fmt.str "(%s)" (output_value a.value)
-  in
-  let v =
-    match (a.default, a.own) with
-    | Some d, Some (p : P.output) -> Fmt.str "if %s { %s } else { %s }" p.id v d
-    | _ -> if Option.is_some a.own then opt a.own v else v
-  in
-  if a.layered then opt a.layer v else v
+  match a.cases with
+  | Some c -> cases_value c
+  | None ->
+      let opt p v =
+        match p with
+        | None -> Fmt.str "Some(%s)" v
+        | Some (p : P.output) ->
+            Fmt.str "if %s { Some(%s) } else { None }" p.id v
+      in
+      let v =
+        if a.bit then Fmt.str "(%s != 0)" a.value.id
+        else Fmt.str "(%s)" (output_value a.value)
+      in
+      let v =
+        match (a.default, a.own) with
+        | Some d, Some (p : P.output) ->
+            Fmt.str "if %s { %s } else { %s }" p.id v d
+        | _ -> if Option.is_some a.own then opt a.own v else v
+      in
+      if a.layered then opt a.layer v else v
 
 (* The outputs the walk of the fold binds: each field's and the presences
    that make it an option, in the plan's order. *)
 let outputs plan args =
+  let case_outputs c =
+    List.map fst c.arms @ c.reads
+    @ Option.fold ~none:[] ~some:(fun (o, _) -> [ o ]) c.tag
+  in
   let used =
     List.concat_map
-      (fun a -> (a.value :: Option.to_list a.own) @ Option.to_list a.layer)
+      (fun a ->
+        (a.value :: Option.to_list a.own)
+        @ Option.to_list a.layer
+        @ Option.fold ~none:[] ~some:case_outputs a.cases)
       args
   in
   List.filter

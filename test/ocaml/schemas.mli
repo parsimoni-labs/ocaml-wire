@@ -562,3 +562,55 @@ val slice_body : (slice, slices) Codec.field
 
 val slice_stop : (UInt8.t, slices) Codec.field
 (** [slice_stop] is the field {!field-stop} of {!val-slices}. *)
+
+type framed_short = { x : UInt16.t }
+(** A {!val-framed_short} record. *)
+
+type framed_long = { y : UInt32.t; z : UInt8.t }
+(** A {!val-framed_long} record. *)
+
+(** The body of a {!val-framed} record, by its kind. *)
+type framed_body =
+  | Tiny of framed_short
+  | Big of framed_long
+  | Unclaimed of UInt8.t
+
+type framed = { size : UInt8.t; kind : UInt8.t; body : framed_body }
+(** A {!val-framed} record. *)
+
+val framed_short : framed_short Codec.t
+(** [framed_short] is a big-endian 16-bit integer. *)
+
+val framed_long : framed_long Codec.t
+(** [framed_long] is a big-endian 32-bit integer, then a byte. *)
+
+val framed : framed Codec.t
+(** [framed] is a message framed as ITCH frames them: its size, its kind, which
+    the size must match, then a union on the kind, a {!val-framed_short} for
+    kind 1, a {!val-framed_long} for kind 2 and nothing for any other, records
+    back to back in a stream. *)
+
+val framed_body : (framed_body, framed) Codec.field
+(** [framed_body] is the field {!field-body} of {!val-framed}. *)
+
+(** The body of a {!val-texts} record, by its kind. *)
+type text = Known of string | Other of UInt8.t * string
+
+type texts = {
+  text_len : UInt8.t;
+  text_kind : UInt8.t;
+  text : text;
+  end_ : UInt8.t;
+}
+(** A {!val-texts} record. *)
+
+val texts : texts Codec.t
+(** [texts] is a length, a kind, a union of bytes on the kind, as many as the
+    length for kind 1 and one fewer than the length for any other, then a byte.
+*)
+
+val text_body : (text, texts) Codec.field
+(** [text_body] is the field {!field-text} of {!val-texts}. *)
+
+val text_end : (UInt8.t, texts) Codec.field
+(** [text_end] is the field {!field-end_} of {!val-texts}. *)

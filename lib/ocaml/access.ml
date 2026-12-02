@@ -27,6 +27,12 @@ type src = {
          OxCaml, where a boxed one would allocate across a module boundary. *)
 }
 
+(* The [n] bytes at [pos] of [buf]: a slice of it, or a copy. *)
+let bytes_text src ~slice pos n =
+  if slice then
+    Fmt.str "Bytesrw.Bytes.Slice.make_or_eod buf ~first:%s ~length:%s" pos n
+  else Fmt.str "%s.sub_string buf %s %s" src.checked pos n
+
 (* The modules of the 32-bit and 64-bit values [src] loads. *)
 let i32 src = if src.unboxed then "Int32_u" else "Int32"
 let i64 src = if src.unboxed then "Int64_u" else "Int64"

@@ -24,6 +24,26 @@ let test_fold () =
   fold "F: FnMut(u16, u8),";
   fold "fold(buf, records, (), invalid, |(), x0, x1| f(x0, x1))"
 
+(* A union is handed as the case its tag selects, the view of its body
+   borrowing the record's window. *)
+let test_union () =
+  let src = rs ~fold:[ "body" ] Schemas.framed in
+  let fold = has "fold" src in
+  fold "fn fold_frame(frame: &[u8]) -> Option<(body::View<'_>,)>";
+  fold "F: FnMut(A, body::View<'_>) -> A,";
+  fold "body::View::Case1(framed_short::at(frame, 2).0?)";
+  fold "body::View::Default((f2_kind as u8))"
+
+(* A case of bytes is handed as the bytes the check found, borrowed from the
+   record's window, the default after its tag. *)
+let test_bytes () =
+  let fold = has "fold" (rs ~fold:[ "body" ] Schemas.texts) in
+  fold "body::View::Case1(span(frame, 2, f1_len)?)";
+  fold "body::View::Default((f2_kind as u8), span(frame, 2, (f1_len - 1i64))?)";
+  has "fold"
+    (rs ~fold:[ "body" ] Schemas.slices)
+    "body::View::Case1(span(frame, 2, (f1_n - 2i64))?)"
+
 (* A path that names no field of the codec is refused, naming it. *)
 let test_refused () =
   match Wire_rust.v ~fold:[ "nope" ] pair with
@@ -35,5 +55,7 @@ let suite =
   ( "fold",
     [
       Alcotest.test_case "fields and loops" `Quick test_fold;
+      Alcotest.test_case "a union" `Quick test_union;
+      Alcotest.test_case "cases of bytes" `Quick test_bytes;
       Alcotest.test_case "a path of no field" `Quick test_refused;
     ] )

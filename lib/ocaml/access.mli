@@ -22,6 +22,10 @@ type src = {
     it, and whether its 32-bit and 64-bit loads give unboxed values, as on
     OxCaml. *)
 
+val bytes_text : src -> slice:bool -> string -> string -> string
+(** [bytes_text src ~slice pos n] is the text of the [n] bytes at [pos] of the
+    buffer: a slice of it when [slice], a copy otherwise. *)
+
 val i32 : src -> string
 (** [i32 src] is the module of the 32-bit values [src] loads: [Int32], or
     [Int32_u] when they are unboxed. *)

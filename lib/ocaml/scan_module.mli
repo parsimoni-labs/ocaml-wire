@@ -48,8 +48,46 @@ and arg = {
   layered : bool;  (** It is reached through a layer: one option more. *)
   layer : output option;
       (** The presence of the innermost optional layer of its path. *)
+  cases : cases option;
+      (** For a casetype or a union, the case [f] takes in place of
+          {!field-value}. *)
 }
 (** A field a fold hands its [f]. *)
+
+and cases = {
+  variant : string;  (** The module of the variant of its cases' views. *)
+  tag : scalar option;  (** The tag the default case carries. *)
+  arms : case list;  (** Its cases, in the order of their gates. *)
+}
+(** A casetype or a union a fold hands as the case its tag selects. *)
+
+and case = {
+  ctor : string;  (** Its constructor in {!field-variant}. *)
+  default_case : bool;  (** It is the default, which carries the tag. *)
+  present : output;  (** Its presence. *)
+  body : case_body;  (** What it carries. *)
+}
+(** A case of a casetype or a union. *)
+
+(** The body of a case. *)
+and case_body =
+  | No_body  (** Nothing. *)
+  | Scalar of scalar  (** A scalar. *)
+  | View of { view : string; at : int }
+      (** The view [{ buf; off }] of the record of the module [view], at [at]
+          bytes from the start of the record that holds the case. *)
+  | Bytes_at of { slice : bool; at : int; size : int Wire.Private.Types.expr }
+      (** The [size] bytes at [at] bytes from the start of that record: a slice
+          of the buffer when [slice], a copy otherwise. *)
+
+and scalar = {
+  out : output;  (** Its output. *)
+  carry : string -> string;
+      (** The text of its value in its carrier, from that of an [int], or of the
+          [int64] of its word when {!field-wide}. *)
+  wide : bool;  (** It is a field of 64 bits. *)
+}
+(** A scalar a fold hands out. *)
 
 val slots : plan -> output list -> output list
 (** [slots plan outputs] is the outputs among [outputs] that are slots; see
@@ -76,6 +114,7 @@ val step_names : string -> string list
 
 val walks :
   ?decide:(Decision.t -> unit) ->
+  ?modules:bool ->
   target:[ `OCaml | `OxCaml ] ->
   ?folds:fold list ->
   ?check:bool ->
@@ -92,7 +131,9 @@ val walks :
     for a record it accepts and a negative [int] otherwise, unless [check] is
     [false] (defaults to [true]). Each function it writes is named apart from
     [taken], which it adds to. [decide] is given each decision the walks take,
-    in the order it writes them. *)
+    in the order it writes them. On OxCaml the walks open with the modules of
+    the runtime they read, unless [modules] is [false] (defaults to [true]), for
+    walks written after others. *)
 
 val pp_fold :
   Format.formatter -> name:string -> size:int option -> fold list -> unit

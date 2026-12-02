@@ -82,7 +82,35 @@ and arg = {
   default : string option;
   layered : bool;
   layer : output option;
+  cases : cases option;
 }
+
+(* A casetype or a union handed as the case its tag selects, a constructor
+   of the variant [variant] carrying its body: the tag, as the default
+   case carries it, and each case in the order of their gates. *)
+and cases = { variant : string; tag : scalar option; arms : case list }
+
+(* A case: its constructor, whether it is the default, its presence and its
+   body. *)
+and case = {
+  ctor : string;
+  default_case : bool;
+  present : output;
+  body : case_body;
+}
+
+(* The body of a case: nothing, a scalar, or, at [at] bytes from the record's
+   start, the view [{ buf; off }] of the record of module [view] or [size]
+   bytes, a slice of the buffer when [slice] and a copy otherwise. *)
+and case_body =
+  | No_body
+  | Scalar of scalar
+  | View of { view : string; at : int }
+  | Bytes_at of { slice : bool; at : int; size : int T.expr }
+
+(* A scalar output, in its carrier from an [int] or, for a field of 64 bits,
+   from the [int64] of its word. *)
+and scalar = { out : output; carry : string -> string; wide : bool }
 
 (* The outputs among [selected] that are slots. *)
 let slots (plan : plan) selected =
@@ -164,23 +192,83 @@ let bit_text (w : w) (o : output) =
       Fmt.kstr (fun s -> Some s) "((%s : int64) <> 0L)" (output_text w o)
   | _ -> None
 
+(* The size [e] of a span the walk checked, an [int]. *)
+let size_text (w : w) (e : int T.expr) =
+  let u = if rep w.m.num = Unboxed then "U" else "Int64" in
+  Fmt.str "(%s.to_int %s)" u (expr w e)
+
+let scalar_text (w : w) s =
+  s.carry (if s.wide then to_int64 w s.out else to_int w s.out)
+
+(* The case [c] selects, where the walk [w] ends: the first case whose
+   presence holds, the presences the walk settled tested no more. One case
+   holds where the record passed its check, so the last one left needs no
+   test. *)
+let cases_text (w : w) c =
+  let at k =
+    let base =
+      if rep w.m.num = Unboxed then Fmt.str "(U.to_int %s)" w.base else w.base
+    in
+    Fmt.str "%s + %d" base (w.disp + k)
+  in
+  let ctor a =
+    let body =
+      match a.body with
+      | No_body -> None
+      | Scalar s -> Some (scalar_text w s)
+      | View { view; at = k } ->
+          Fmt.kstr (fun s -> Some s) "{ %s.buf = buf; off = %s }" view (at k)
+      | Bytes_at { slice; at = k; size } ->
+          Fmt.kstr
+            (fun s -> Some s)
+            "(%s)"
+            (bytes_text w.m.src ~slice
+               (Fmt.str "(%s)" (at k))
+               (size_text w size))
+    in
+    let tag = Option.map (scalar_text w) c.tag in
+    let payload =
+      match (a.default_case, tag, body) with
+      | true, Some t, Some b -> Fmt.kstr (fun s -> Some s) "(%s, %s)" t b
+      | true, Some t, None -> Some t
+      | _, _, b -> b
+    in
+    match payload with
+    | None -> Fmt.str "%s.%s" c.variant a.ctor
+    | Some p -> Fmt.str "(%s.%s %s)" c.variant a.ctor p
+  in
+  let rec go = function
+    | [] -> assert false
+    | [ a ] -> ctor a
+    | a :: rest -> (
+        match output_text w a.present with
+        | "false" -> go rest
+        | "true" -> ctor a
+        | p -> Fmt.str "(if %s then %s else %s)" p (ctor a) (go rest))
+  in
+  go c.arms
+
 (* The value of [a] as [f] takes it, labelled. *)
 let arg_text w a =
-  let v =
-    match if a.bit && not a.word then bit_text w a.value else None with
-    | Some v -> v
-    | None -> a.typed (if a.word then to_int64 w a.value else to_int w a.value)
-  in
-  let v =
-    match (a.default, a.own) with
-    | Some d, Some p -> (
-        match output_text w p with
-        | "false" -> d
-        | "true" -> v
-        | p -> Fmt.str "(if %s then %s else %s)" p v d)
-    | _ -> if Option.is_some a.own then opt w a.own v else v
-  in
-  Fmt.str "~%s:%s" a.label (if a.layered then opt w a.layer v else v)
+  match a.cases with
+  | Some c -> Fmt.str "~%s:%s" a.label (cases_text w c)
+  | None ->
+      let v =
+        match if a.bit && not a.word then bit_text w a.value else None with
+        | Some v -> v
+        | None ->
+            a.typed (if a.word then to_int64 w a.value else to_int w a.value)
+      in
+      let v =
+        match (a.default, a.own) with
+        | Some d, Some p -> (
+            match output_text w p with
+            | "false" -> d
+            | "true" -> v
+            | p -> Fmt.str "(if %s then %s else %s)" p v d)
+        | _ -> if Option.is_some a.own then opt w a.own v else v
+      in
+      Fmt.str "~%s:%s" a.label (if a.layered then opt w a.layer v else v)
 
 (* The call of the visitor's [valid], applied to [acc], with the outputs,
    where the walk [w] ends; or of [f], with its labelled arguments. *)
@@ -250,12 +338,32 @@ let with_cuts ?(trace = Fun.id) s name write =
     Fmt.pf s.ppf "%s%s" (Buffer.contents cuts.defs) (Buffer.contents main)
   end
 
+(* Whether the walk hands [f] the view or the slice of a case, which holds the
+   buffer: on OxCaml the buffer is then not [local]. *)
+let hands_views s =
+  match s.args with
+  | None -> false
+  | Some args ->
+      List.exists
+        (fun a ->
+          match a.cases with
+          | Some c ->
+              List.exists
+                (fun a ->
+                  match a.body with
+                  | View _ | Bytes_at { slice = true; _ } -> true
+                  | No_body | Scalar _ | Bytes_at { slice = false; _ } -> false)
+                c.arms
+          | None -> false)
+        args
+
 (* The variables a walk starts with, each with the type a function cut out
    of it gives it, when inference needs one: [base] and [stop], then
    [names]. *)
 let scope s names =
   let num, buf =
     match s.m.num with
+    | Unboxed when hands_views s -> (Some "int64_u", None)
     | Unboxed -> (Some "int64_u", Some "bytes @ local")
     | Fstar | Fstar64 -> (Some "P.int", Some "P.buf")
     | Fstar_u -> (Some "P.int64", Some "P.buf")
@@ -1170,9 +1278,9 @@ let step_names name =
    on OCaml holding values as [int64], then [check]. The fold's functions are
    those of the visitor folds of the F* rendering, named [fold_step], with the
    arguments [f] and [invalid] where those call the visitor by name. *)
-let pp_body ~folds ~check ?size s =
+let pp_body ?(modules = true) ~folds ~check ?size s =
   let unboxed = s.m.num = Unboxed in
-  if unboxed then
+  if unboxed && modules then
     Fmt.pf s.ppf
       "module U = Wire_runtime.Target.Int64_u@\n\
        module B = Wire_runtime.Target@\n\
@@ -1190,6 +1298,12 @@ let pp_body ~folds ~check ?size s =
           args = Some f.args;
         }
       in
+      (* A walk that hands a view takes its buffer global. *)
+      let s =
+        if hands_views s then
+          { s with m = { s.m with src = { s.m.src with buf = "buf" } } }
+        else s
+      in
       pp_fold_step s "";
       pp_frames s ~visitor:"";
       match size with Some size when size > 0 -> pp_back s ~size | _ -> ())
@@ -1204,7 +1318,8 @@ let pp_body ~folds ~check ?size s =
         { s with plan = { s.plan with nodes = plain } }
   end
 
-let walks ?decide ~target ?(folds = []) ?(check = true) ?size ~taken plan =
+let walks ?decide ?modules ~target ?(folds = []) ?(check = true) ?size ~taken
+    plan =
   let num = if target = `OxCaml then Unboxed else Tagged in
   let b = Buffer.create 4096 in
   let ppf = Format.formatter_of_buffer b in
@@ -1219,7 +1334,7 @@ let walks ?decide ~target ?(folds = []) ?(check = true) ?size ~taken plan =
       args = None;
     }
   in
-  pp_body ~folds ~check ?size s;
+  pp_body ?modules ~folds ~check ?size s;
   Format.pp_print_flush ppf ();
   without_dead_bindings (Buffer.contents b)
 

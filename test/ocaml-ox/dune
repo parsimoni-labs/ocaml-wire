@@ -29,6 +29,9 @@
  (files ../ocaml/test_cases.{ml,mli}))
 
 (copy_files
+ (files ../ocaml/test_framed.{ml,mli}))
+
+(copy_files
  (files ../ocaml/test_access.{ml,mli}))
 
 (rule
@@ -249,6 +252,20 @@
 (rule
  (enabled_if
   (= %{ocaml-config:ox} true))
+ (targets s_framed.ml s_framed.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
+ (targets s_texts.ml s_texts.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
  (targets s_params.ml s_params.mli)
  (action
   (run %{dep:../ocaml/gen.exe} %{targets})))
@@ -330,6 +347,7 @@
   test_maps
   test_access
   test_cases
+  test_framed
   g_ipv4
   g_ipv4_record
   g_mixed_record
@@ -359,6 +377,8 @@
   s_elems
   s_cases
   s_slices
+  s_framed
+  s_texts
   s_params
   s_capture
   s_capture_step

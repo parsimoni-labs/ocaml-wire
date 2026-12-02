@@ -76,6 +76,9 @@ let modules =
     v "nested" (Schemas.nested 8);
     v "shared" Schemas.shared;
     v "cases" Schemas.cases;
+    Wire_rust.v ~name:"framed" ~fold:[ "kind"; "body" ] Schemas.framed;
+    Wire_rust.v ~name:"texts" ~fold:[ "body"; "last" ] Schemas.texts;
+    Wire_rust.v ~name:"slices" ~fold:[ "body"; "last" ] Schemas.slices;
     v "stack" Packet_stack.codec;
     Wire_rust.v ~name:"stack_checks" ~fold:[] Packet_stack.codec;
     (* A fold takes no input parameter. *)

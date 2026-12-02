@@ -215,6 +215,10 @@ val live : ?cold:bool -> plan -> outputs:Sset.elt list -> Sset.t
     those it hands out and, for a cold walk, each checked field, whose value its
     error carries. *)
 
+val expr : w -> 'a T.expr -> string
+(** [expr w e] is the text of [e] over the variables the walk [w] bound, an
+    integer as [w] holds them. *)
+
 val expr_text : mode -> ranges:(int * int) Smap.t -> 'a T.expr -> string
 (** [expr_text m ~ranges e] is the text of [e] over the plan's variables, each
     an OCaml variable of the same name, with integers held as [m] holds them and

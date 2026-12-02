@@ -424,6 +424,7 @@ module Plan = struct
   type t = plan
 
   let switches (t : t) = t.switches
+  let case_span = View_module.case_span
   let switch_of = switch_of
 
   type nonrec syntax = syntax = {

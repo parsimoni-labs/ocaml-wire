@@ -1315,13 +1315,6 @@ let tail_bytes w ~u ~absent ~make kind p =
         absent;
       emit w "%s" (make (ptext p) n)
 
-(* The [n] bytes at [pos]: a slice of the buffer, or a copy, read as the
-   mode reads a buffer. *)
-let bytes_of ~target ~slice pos n =
-  if slice then
-    Fmt.str "Bytesrw.Bytes.Slice.make_or_eod buf ~first:%s ~length:%s" pos n
-  else Fmt.str "%s.sub_string buf %s %s" (mode target).src.checked pos n
-
 (* The length of the span of [size] at [p], found again: not negative, and
    ending in the buffer, [bad] otherwise. *)
 let span_length w ~bad (size : int T.expr) p =
@@ -1343,7 +1336,7 @@ let bytes_accessor ppf ~target ~stop ~inputs ~run ~name ~at ~slice ~uint =
     | Some endian ->
         Fmt.str "Wire_runtime.UInt63.%s buf %s ~size:%s" (endian_suffix endian)
           pos n
-    | None -> bytes_of ~target ~slice pos n
+    | None -> bytes_text (mode target).src ~slice pos n
   in
   let absent =
     match uint with
@@ -1486,7 +1479,7 @@ let case_view w ~target ~t ~md ~tag (a : arm) body p =
       let size = match node with Span e -> e | _ -> assert false in
       let n = span_length w ~bad:(absent_where "None") size p in
       Fmt.str "Some (%s (%s))" ctor
-        (with_tag (bytes_of ~target ~slice (ptext p) n))
+        (with_tag (bytes_text (mode target).src ~slice (ptext p) n))
 
 (* The accessor of a casetype or a union: the walk to its first case's gate,
    where each case's body starts, then the tag tested against each case in

@@ -82,7 +82,11 @@ let () =
         v ~name:"s_cases"
           ~folds:[ fold_paths [ "kind"; "body.case_1"; "last" ] ]
           Schemas.cases;
-        v ~name:"s_slices" Schemas.slices;
+        v ~name:"s_slices"
+          ~folds:[ fold_paths [ "body"; "last" ] ]
+          Schemas.slices;
+        v ~name:"s_framed" ~folds:[ fold_paths [ "body" ] ] Schemas.framed;
+        v ~name:"s_texts" ~folds:[ fold_paths [ "body"; "last" ] ] Schemas.texts;
         v ~name:"s_params" Schemas.params;
         v ~name:"s_huge" ~folds:[ fold_paths [ "flag"; "tail" ] ] Schemas.huge;
         v ~name:"s_nested"

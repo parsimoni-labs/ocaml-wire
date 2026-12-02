@@ -81,7 +81,10 @@ val fold : ?name:string -> ('f, 'k, 'r) Wire.Codec.fields -> 'r fold
     an integer or a float field, of the type its accessor answers, an option
     where the field is optional; a field under a layer is one option more, as
     {!Wire.Codec.( / )} types it, [None] where an optional layer of its path is
-    absent. *)
+    absent. A casetype or a union of the record itself is the case its tag
+    selects, as its accessor answers it but with no option, the check having
+    selected one: a constructor of its variant carrying the view of its body,
+    which holds the buffer, or its bytes, a copy or a slice of the buffer. *)
 
 type reduce
 (** The type for the reductions of a module. *)
@@ -150,14 +153,17 @@ val v :
     default case, a tag no [int] holds), a map [maps] names of a 64-bit integer,
     a float or a {!Wire.uint}, or a lookup of one; for a field of a fold that is
     not one of [c]'s, a field of bytes, a {!Wire.uint_var} whose size the record
-    gives, an array, a repeat or a field that holds a record, and for two fields
-    of a fold that give one label; for two folds of one name, two folds whose
-    names or iters' names clash, and a fold whose name is not a value name or
-    whose name or iter's name is one the module defines, a reduction as a fold;
-    for a reduction whose expressions {!Wire.View.reduce} refuses or of a codec
-    with input parameters; for [~maps] or [~simd:true] on a codec the module
-    does not cover; for [~simd:true] with the [`OCaml] target; and naming both
-    fields when two of them would define the same OCaml name. *)
+    gives, an array, a repeat or a field that holds a record, a casetype or a
+    union after a field of variable size, with a case holding a record that
+    reads to the end of its window, or with a default case whose tag is not a
+    field of [c] (a casetype's own), and for two fields of a fold that give one
+    label; for two folds of one name, two folds whose names or iters' names
+    clash, and a fold whose name is not a value name or whose name or iter's
+    name is one the module defines, a reduction as a fold; for a reduction whose
+    expressions {!Wire.View.reduce} refuses or of a codec with input parameters;
+    for [~maps] or [~simd:true] on a codec the module does not cover; for
+    [~simd:true] with the [`OCaml] target; and naming both fields when two of
+    them would define the same OCaml name. *)
 
 val name : t -> string
 (** [name t] is the name of [t]'s module: its file is [name t ^ ".ml"]. *)
@@ -660,6 +666,10 @@ module Plan : sig
 
   val switches : t -> switch list
   (** [switches t] is the casetypes and unions of [t]. *)
+
+  val case_span : node list -> arm -> int Wire.Private.Types.expr option
+  (** [case_span nodes a] is the size of the bytes of the case [a] of [nodes],
+      when its body is a span. *)
 
   val switch_of : t -> output -> switch option
   (** [switch_of t p] is the casetype or union one of whose gates has the
