@@ -223,8 +223,12 @@ jobs:
 
       - run: opam install . --deps-only --with-test
 
+      # The release profile, because OCaml 5.4.1 does not instrument
+      # caml_applyN: an exception raised through one unbalances TSan's shadow
+      # stack, and enough of them crash the process at exit. The dev profile's
+      # -opaque sends every over-applied call across modules that way.
       - name: Run core tests under ThreadSanitizer
-        run: opam exec -- dune exec test/test.exe
+        run: opam exec -- dune exec --profile release test/test.exe
         env:
           TSAN_OPTIONS: 'halt_on_error=1 history_size=7'
 
