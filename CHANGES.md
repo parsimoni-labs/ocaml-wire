@@ -135,6 +135,17 @@
 
 ### Added
 
+- A case body of `Wire.casetype` or `Field.union` may be sized by the fields
+  before the casetype and by the codec's parameters, as an ITCH message's
+  bytes are by its length: `Codec.decode`, `View`, the modules `Wire_ocaml`
+  and `Wire_rust` generate, whose accessor answers the case's bytes, and the
+  3D projection, whose casetype takes those values after its tag and declares
+  a body that subtracts (`length - 1`) under the guard `length >= 1`. A body
+  sized below zero is an error, never a raise. Such a casetype or union is a
+  field of the record; one under an optional, in an array or a repeat, or
+  inside another case body is refused when the codec is built (#642,
+  @samoht)
+
 - `Wire.Reduce`, reductions over records in one pass: `sum`, `min`, `max`
   of an integer expression, `count`, `any`, `all` of a condition, and `pair`
   of two; `Expr.previous ~first e`, the expression `e` over the record

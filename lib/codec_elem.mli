@@ -103,6 +103,12 @@ val elem_size_of :
 (** [elem_size_of t runtime input_end buf off] is the wire size of the element
     of type [t] at [off]. *)
 
+val elem_check :
+  'a Types.typ -> Codec_repr.runtime -> Input_end.t -> bytes -> int -> unit
+(** [elem_check t runtime input_end buf off] checks the element of type [t] at
+    [off] as {!val-read_elem} does, staged once for [t], without building what
+    the element's reader builds where that is all it does. *)
+
 val unbound_where_ref : string -> 'a
 (** [unbound_where_ref name] raises [Invalid_argument]: a [where] clause refers
     to [name], which no field or parameter binds. *)

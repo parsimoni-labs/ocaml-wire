@@ -57,6 +57,16 @@ val wrap_formals : 'a typ -> param list
 (** [wrap_formals t] is the formals a synthesised wrapper over [t] declares, in
     first-occurrence order. *)
 
+val case_guard : 'a typ -> bool expr option
+(** [case_guard body] is the [where] of the declaration a case body that reads
+    the enclosing struct is given: [a >= b] for a size [a - b]. [None] when the
+    body needs none and is applied inline in its casetype. *)
+
+val case_args : ('a, 'k) case_branch list -> packed_expr list
+(** [case_args cases] is what a field holding a casetype or a union over [cases]
+    passes its declaration after the tag: the values the case bodies read from
+    the enclosing struct, each by name. *)
+
 val synth_ref : string -> param list -> 'a typ
 (** [synth_ref name formals] references the synthesised declaration [name],
     applied to the [formals] it lifted. *)

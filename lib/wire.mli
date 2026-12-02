@@ -620,8 +620,16 @@ module Field : sig
       it. Encoding raises [Invalid_argument] when the value's case is not the
       one the tag field holds.
 
+      A case body may be sized by the fields declared before the union and by
+      the codec's parameters: an ITCH message's unclaimed types take one byte
+      fewer than its length field gives,
+      [byte_array ~size:Expr.(Field.int length - int 1)]. A body sized below
+      zero fails to decode.
+
       Projects to a 3D [casetype] named [casetype], taking the tag as its
-      parameter, and to a field [casetype(on) name]. *)
+      parameter, then each value its case bodies read, and to a field
+      [casetype(on, ...) name]. A body whose size subtracts is declared on its
+      own, under the guard that keeps the size from going below zero. *)
 
   val anon : 'a typ -> 'a anon
   (** [anon typ] creates an anonymous (padding) field. *)
@@ -1047,7 +1055,13 @@ val casetype : string -> 'k typ -> ('a, 'k) case_def list -> 'a typ
     dispatch, and rejects a tag no case claims unless a {!default} branch
     catches it, so on an unknown tag the two sides disagree by design. Because
     the body takes whatever bytes remain, such a casetype has to be the trailing
-    field of its struct. *)
+    field of its struct.
+
+    A case body may be sized by the fields declared before the casetype and by
+    the codec's parameters, which its 3D casetype takes after the tag. Such a
+    casetype is a field of the record: {!Codec.v} raises [Invalid_argument] for
+    one under an optional, in an array or a repeat, or inside another case body.
+*)
 
 val fixed_size : 'a typ -> int option
 (** [fixed_size t] is [Some n] if every value of [t] takes [n] bytes, and [None]

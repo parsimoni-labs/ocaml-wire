@@ -303,30 +303,50 @@ let decl_case_of_branch : type a k. k typ -> (a, k) case_branch -> decl_case =
   in
   (tag_expr, Pack_typ cb_inner)
 
+(* What a use site passes for [formals]: each by name, resolved in the scope
+   that applies the declaration. *)
+let formal_args formals =
+  List.map (fun (p : param) -> Pack_expr (Ref (I, p.param_name))) formals
+
 (* The dispatch table of a casetype or a union: a 3D casetype parameterised on
-   the tag value. *)
+   the tag value, named [tag_name], then on [formals], the values its case
+   bodies read from the enclosing struct. *)
 let casetype_dispatch : type a k.
-    string -> k typ -> (a, k) case_branch list -> decl =
- fun name tag cases ->
+    ?tag_name:string ->
+    ?formals:param list ->
+    string ->
+    k typ ->
+    (a, k) case_branch list ->
+    decl =
+ fun ?(tag_name = "tag") ?(formals = []) name tag cases ->
   Casetype_decl
     {
       name;
-      params = [ param "tag" tag ];
+      params = param tag_name tag :: formals;
       tag = Pack_typ tag;
       cases = List.map (decl_case_of_branch tag) cases;
     }
 
 let casetype_pair : type a k.
-    string -> k typ -> (a, k) case_branch list -> decl * decl =
- fun name tag cases ->
+    ?tag_name:string ->
+    ?formals:param list ->
+    string ->
+    k typ ->
+    (a, k) case_branch list ->
+    decl * decl =
+ fun ?(tag_name = "tag") ?(formals = []) name tag cases ->
   let body_name = name ^ "_Body" in
-  let dispatch = casetype_dispatch body_name tag cases in
-  let tag_field = field "tag" tag in
+  let dispatch = casetype_dispatch ~tag_name ~formals body_name tag cases in
+  let tag_field = field tag_name tag in
   let body_field =
     field "body"
-      (Apply { typ = Type_ref body_name; args = [ Pack_expr (Ref (I, "tag")) ] })
+      (Apply
+         {
+           typ = Type_ref body_name;
+           args = Pack_expr (Ref (I, tag_name)) :: formal_args formals;
+         })
   in
-  let wrapper = typedef (struct_ name [ tag_field; body_field ]) in
+  let wrapper = typedef (param_struct name formals [ tag_field; body_field ]) in
   (dispatch, wrapper)
 
 (* A variable-size, self-delimiting [repeat] element with no named 3D type
@@ -449,10 +469,10 @@ let rec wrap_shape : type a. a typ -> string * param list =
       let itag, iformals = wrap_shape inner in
       (Fmt.str "optd%s_%s" ptag itag, pformals @ iformals)
   | Enum { name; _ } -> plain ("e" ^ name)
-  | Casetype { name; _ } -> plain name
-  | Union { name; on; _ } ->
+  | Casetype { name; cases; _ } -> (name, cases_shape cases)
+  | Union { name; on; cases; _ } ->
       let otag, oformals = expr_shape on in
-      (Fmt.str "%s_%s" name otag, oformals)
+      (Fmt.str "%s_%s" name otag, oformals @ cases_shape cases)
   | Struct { name; _ } -> plain name
   | Type_ref name -> plain name
   | Qualified_ref { module_; name } -> plain (module_ ^ "_" ^ name)
@@ -466,6 +486,13 @@ let rec wrap_shape : type a. a typ -> string * param list =
   | Codec { codec_name; codec_struct; _ } -> (codec_name, codec_struct.params)
   | Der _ -> invalid_arg "Wire: an ASN.1 component has no 3D projection"
   | Cbor _ -> invalid_arg "Wire: a CBOR member has no 3D projection"
+
+(* What the bodies of [cases] read from the enclosing scope. *)
+and cases_shape : type a k. (a, k) case_branch list -> param list =
+ fun cases ->
+  List.concat_map
+    (fun (Case_branch { cb_inner; _ }) -> snd (wrap_shape cb_inner))
+    cases
 
 and expr_shape : type a. a expr -> string * param list =
  fun e ->
@@ -529,9 +556,9 @@ and expr_shape : type a. a expr -> string * param list =
 
 let wrap_tag t = fst (wrap_shape t)
 
-(* The formals a synthesised wrapper over [t] declares: first occurrence of each
-   name wins, so its declaration and its use sites agree on their order. *)
-let wrap_formals t =
+(* First occurrence of each name wins, so a declaration and its use sites
+   agree on the order of its formals. *)
+let dedup_formals formals =
   let seen = Hashtbl.create 4 in
   List.filter
     (fun (p : param) ->
@@ -539,10 +566,62 @@ let wrap_formals t =
       else (
         Hashtbl.add seen p.param_name ();
         true))
-    (snd (wrap_shape t))
+    formals
 
-let formal_args formals =
-  List.map (fun (p : param) -> Pack_expr (Ref (I, p.param_name))) formals
+(* The formals a synthesised wrapper over [t] declares. *)
+let wrap_formals t = dedup_formals (snd (wrap_shape t))
+
+(* The values the bodies of [cases] read from the enclosing struct: the fields
+   before the casetype that size them, and the codec's parameters. The
+   dispatch is a 3D scope of its own, so it declares each after the tag and
+   the field that applies it passes them on, as a synthesised wrapper does. *)
+let case_formals cases = dedup_formals (cases_shape cases)
+let case_args cases = formal_args (case_formals cases)
+
+(* The dispatch's own tag parameter, renamed when a body reads a field named
+   [tag], which would otherwise resolve to the tag. *)
+let case_tag_name formals =
+  if List.exists (fun (p : param) -> p.param_name = "tag") formals then "_tag"
+  else "tag"
+
+(* The size of a case body, seen through the wrappers that keep its bytes. *)
+let rec case_size : type a. a typ -> int expr option = function
+  | Byte_array { size } | Byte_slice { size } | Zeroterm_at_most { size } ->
+      Some size
+  | Byte_array_where { size; _ } -> Some size
+  | Uint_var { size; _ } -> Some size
+  | Single_elem { size; _ } -> Some size
+  | Array { len; _ } -> Some len
+  | Map { inner; _ } -> case_size inner
+  | Where { inner; _ } -> case_size inner
+  | Enum { base; _ } -> case_size base
+  | _ -> None
+
+(* The [where] of a case body's own declaration: [a >= b] for a size [a - b],
+   which 3D verifies only under it, the guard [guard_subtraction_sizes] puts
+   on a field of the record. A casetype has no [where], so a body that needs
+   one is declared as a struct of its own, and a value below the guard is
+   rejected there. *)
+let case_guard t =
+  match case_size t with Some (Sub (a, b)) -> Some (Ge (a, b)) | _ -> None
+
+let case_body_name t = "CaseBody_" ^ wrap_tag t
+
+(* The branch as its dispatch reads it: through the declaration of its body
+   when the body needs a guard. *)
+let guarded_branch : type a k. (a, k) case_branch -> (a, k) case_branch =
+ fun (Case_branch { cb_tag; cb_inner; cb_inject; cb_project } as b) ->
+  match case_guard cb_inner with
+  | None -> b
+  | Some _ ->
+      let args = formal_args (wrap_formals cb_inner) in
+      Case_branch
+        {
+          cb_tag;
+          cb_inner = Apply { typ = Type_ref (case_body_name cb_inner); args };
+          cb_inject;
+          cb_project;
+        }
 
 (* A reference to a synthesised declaration, applied to the formals it lifted so
    the enclosing scope's values flow into the new one. *)
@@ -862,6 +941,52 @@ let emit_repeat_elem seen acc elem =
   emit_index_bound seen acc elem;
   emit_enum_elem_struct seen acc elem
 
+(* The declaration of each case body that needs a guard ([case_guard]): a
+   struct over the values it reads, under that guard. *)
+let emit_case_bodies : type a k.
+    (string, string) Hashtbl.t ->
+    decl list Stdlib.ref ->
+    (a, k) case_branch list ->
+    unit =
+ fun seen acc cases ->
+  List.iter
+    (fun (Case_branch { cb_inner; _ }) ->
+      match case_guard cb_inner with
+      | None -> ()
+      | Some where ->
+          let name = case_body_name cb_inner in
+          if claim_name seen ~kind:"case bodies" name (wrap_tag cb_inner) then
+            acc :=
+              typedef
+                (param_struct name (wrap_formals cb_inner) ~where
+                   [ field "v" cb_inner ])
+              :: !acc)
+    cases
+
+(* The declarations of a casetype ([own], its tag in its wrapper) or a union,
+   once its bodies' dependencies are declared: the declaration of each body
+   that needs a guard, then the dispatch over the values the bodies read, and a
+   casetype's wrapper. A union's tag is a field of the enclosing struct, so
+   there is no wrapper to hold it: the dispatch is declared alone and the field
+   applies it to the tag. *)
+let emit_cases : type a k.
+    (string, string) Hashtbl.t ->
+    decl list Stdlib.ref ->
+    own:bool ->
+    string ->
+    k typ ->
+    (a, k) case_branch list ->
+    unit =
+ fun seen acc ~own name tag cases ->
+  emit_case_bodies seen acc cases;
+  let formals = case_formals cases in
+  let tag_name = case_tag_name formals in
+  let cases = List.map guarded_branch cases in
+  if own then
+    let dispatch, wrapper = casetype_pair ~tag_name ~formals name tag cases in
+    acc := wrapper :: dispatch :: !acc
+  else acc := casetype_dispatch ~tag_name ~formals name tag cases :: !acc
+
 let rec collect_casetype_decls : type a.
     (string, string) Hashtbl.t -> decl list Stdlib.ref -> a typ -> unit =
  fun seen acc typ ->
@@ -874,19 +999,15 @@ let rec collect_casetype_decls : type a.
         (* Visit case inners first so any sub-codecs / nested casetypes they
            reference are declared before the dispatch that names them. *)
         List.iter (fun (Case_branch { cb_inner; _ }) -> extract cb_inner) cases;
-        let dispatch, wrapper = casetype_pair name tag cases in
-        acc := wrapper :: dispatch :: !acc
+        emit_cases seen acc ~own:true name tag cases
       end
   | Union { name; tag; cases; _ } ->
-      (* The tag is a field of the enclosing struct, so there is no wrapper to
-         hold it: the dispatch is declared alone and the field applies it to
-         the tag. *)
       if
         claim_name seen ~kind:"casetypes" name
           ("union|" ^ casetype_shape tag cases)
       then begin
         List.iter (fun (Case_branch { cb_inner; _ }) -> extract cb_inner) cases;
-        acc := casetype_dispatch name tag cases :: !acc
+        emit_cases seen acc ~own:false name tag cases
       end
   | Casetype { cases; _ } ->
       (* String-tagged casetype: handled by [split_string_casetype_fields].

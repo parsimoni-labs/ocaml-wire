@@ -105,8 +105,16 @@ val union :
     [Invalid_tag] unless a {!Types.default} branch catches it. Encoding raises
     [Invalid_argument] when the value's case is not the one the tag field holds.
 
+    A case body may be sized by the fields declared before the union and by the
+    codec's parameters: an ITCH message's unclaimed types take one byte fewer
+    than its length field gives,
+    [byte_array ~size:Expr.(Field.int length - int 1)]. A body sized below zero
+    fails to decode.
+
     Projects to a 3D [casetype] named [casetype], taking the tag as its
-    parameter, and to a field [casetype(on) name]. *)
+    parameter, then each value its case bodies read, and to a field
+    [casetype(on, ...) name]. A body whose size subtracts is declared on its
+    own, under the guard that keeps the size from going below zero. *)
 
 val anon : 'a Types.typ -> 'a anon
 (** [anon typ] creates an anonymous (padding) field. *)

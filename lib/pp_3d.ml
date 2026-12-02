@@ -183,15 +183,24 @@ and pp_typ : type a. a typ Fmt.t =
       Fmt.pf ppf "%a[:byte-size-single-element-array-at-most %a]" pp_typ elem
         pp_expr size
   | Enum { name; _ } -> Fmt.string ppf (escape_3d name)
-  | Casetype { name; _ } -> Fmt.string ppf name
+  (* A casetype whose bodies read the enclosing struct takes those values. *)
+  | Casetype { name; cases; _ } -> (
+      match case_args cases with
+      | [] -> Fmt.string ppf name
+      | args ->
+          Fmt.pf ppf "%s(%a)" name Fmt.(list ~sep:comma pp_packed_expr) args)
   | Struct { name; _ } -> Fmt.string ppf name
   | Type_ref name -> Fmt.string ppf name
   | Qualified_ref { module_; name } -> Fmt.pf ppf "%s::%s" module_ name
   | Apply { typ; args } ->
       Fmt.pf ppf "%a(%a)" pp_typ typ Fmt.(list ~sep:comma pp_packed_expr) args
   | Map { inner; _ } -> pp_typ ppf inner
-  (* The dispatch declaration takes the tag as its parameter. *)
-  | Union { name; on; _ } -> Fmt.pf ppf "%s(%a)" name pp_expr on
+  (* The dispatch declaration takes the tag as its parameter, then the values
+     its case bodies read from the enclosing struct. *)
+  | Union { name; on; cases; _ } ->
+      Fmt.pf ppf "%s(%a)" name
+        Fmt.(list ~sep:comma pp_packed_expr)
+        (Pack_expr on :: case_args cases)
   (* A parametric sub-codec is emitted as a typedef with formals (see
      [extract]), so the use site must apply them: [Sub(p1, p2)]. The outer
      codec surfaces the same-named params, so each formal resolves to the

@@ -1388,3 +1388,8 @@ val collect_refs : 'a expr -> string list
 
 val subst_expr : (string * int expr) list -> 'a expr -> 'a expr
 (** Substitute integer references without evaluating the expression. *)
+
+val case_args : ('a, 'k) case_branch list -> packed_expr list
+(** [case_args cases] is what the bodies of [cases] read from the enclosing
+    struct, each by name: the fields before the casetype that size them and the
+    codec's parameters. The 3D casetype takes them after its tag. *)
