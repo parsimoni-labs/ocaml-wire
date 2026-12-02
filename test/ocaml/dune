@@ -166,6 +166,11 @@
   (run ./gen.exe %{targets})))
 
 (rule
+ (targets s_slices.ml s_slices.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
  (targets s_params.ml s_params.mli)
  (action
   (run ./gen.exe %{targets})))
@@ -234,6 +239,7 @@
   s_tails
   s_elems
   s_cases
+  s_slices
   s_params
   s_huge
   s_nested

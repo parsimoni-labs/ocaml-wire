@@ -102,6 +102,8 @@ module Views = struct
                         (match body with
                         | View_module.Nothing -> None
                         | Value f -> Some (scalar prefix "" f)
+                        | Span_bytes { slice; _ } ->
+                            Some (Bytes { name = ""; slice })
                         | Held sub ->
                             Some
                               (Record
@@ -404,7 +406,12 @@ module Plan = struct
     | Abort
     | Cond of bool T.expr * stmt list * stmt list
 
-  type nonrec arm = arm = { ctor : string; tag : int option; presence : output }
+  type nonrec arm = arm = {
+    ctor : string;
+    tag : int option;
+    presence : output;
+    span : bool option;
+  }
 
   type nonrec switch = switch = {
     path : string list option;
@@ -604,7 +611,12 @@ module Plan = struct
     | Result of { name : string; field : field }
 
   and bytes_at = View_module.bytes_at = Fixed of field | Sized of node
-  and body = View_module.body = Value of field | Held of sub | Nothing
+
+  and body = View_module.body =
+    | Value of field
+    | Held of sub
+    | Span_bytes of { node : node; slice : bool }
+    | Nothing
 
   type record = View_module.record = {
     id : int;

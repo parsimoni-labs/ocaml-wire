@@ -572,9 +572,15 @@ module Plan : sig
     | Cond of bool Wire.Private.Types.expr * stmt list * stmt list
         (** Runs one of the two lists, then the statements after it. *)
 
-  type arm = { ctor : string; tag : int option; presence : output }
+  type arm = {
+    ctor : string;
+    tag : int option;
+    presence : output;
+    span : bool option;
+  }
   (** A case of a casetype or a union: its constructor, the tag that selects it,
-      [None] for the default, and the presence of its gate. *)
+      [None] for the default, the presence of its gate, and, when its body is a
+      span of bytes, whether that is a slice of the buffer. *)
 
   type switch = {
     path : string list option;  (** The field's path. *)
@@ -966,8 +972,13 @@ module Plan : sig
       span of the plan. *)
   and bytes_at = Fixed of field | Sized of node
 
-  (** The body of a case: a scalar, a record, or nothing. *)
-  and body = Value of field | Held of sub | Nothing
+  (** The body of a case: a scalar, a record, a span of bytes, the span node of
+      the plan, a slice of the buffer when [slice], or nothing. *)
+  and body =
+    | Value of field
+    | Held of sub
+    | Span_bytes of { node : node; slice : bool }
+    | Nothing
 
   type record = {
     id : int;  (** The id of its codec; [-1] for the root. *)

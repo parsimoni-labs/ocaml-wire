@@ -414,12 +414,12 @@ let fold_and_check t w =
         (fun (r, fields) ->
           Reduce_module.pp_ml ?lanes ppf ~module_name:t.name ~size r fields)
         w.reduces;
-      View_module.pp_check ppf w.views)
+      View_check.pp_check ppf w.views)
 
 (* [check'] has a reader unless [check] tests the frame itself, no fold finds
    an error and the record's members decode. *)
 let reads_check t w =
-  (not (View_module.frame_only w.views))
+  (not (View_check.frame_only w.views))
   || w.folds <> [] || w.reduces <> [] || Option.is_none t.record
 
 (* The folds whose walks the module writes: its own, then its reductions'. *)

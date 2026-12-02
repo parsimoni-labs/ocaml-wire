@@ -35,8 +35,12 @@ type member =
 
 and bytes_at = Fixed of field | Sized of node
 
-(* The body of a case: a scalar, a record, or nothing. *)
-and body = Value of field | Held of sub | Nothing
+(* The body of a case: a scalar, a record, a span of bytes, or nothing. *)
+and body =
+  | Value of field
+  | Held of sub
+  | Span_bytes of { node : node; slice : bool }
+  | Nothing
 
 type record = {
   id : int;
@@ -214,16 +218,36 @@ let elements_member s label node =
   let slice = typ_of s label { read = elems_slice } = Some true in
   Elements { name = label; label; node; slice }
 
+(* The size of the bytes of the case [a] of [nodes], when its body is a span. *)
+let case_span nodes (a : arm) =
+  if Option.is_none a.span then None
+  else
+    List.find_map
+      (function
+        | Gate (_, q, _, [ Span e ]) when q.id = a.presence.id -> Some e
+        | _ -> None)
+      nodes
+
 (* The member of the casetype or union [sw], at the gate of its first case,
    whose bodies are those of the gates of [nodes]. *)
 let choice_member ~top ~bound subs nodes (sw : switch) =
   match path_name sw.path with
   | None -> []
   | Some name ->
-      (* Its accessor reads the tag the walk binds at the top of the record. *)
+      (* Its accessor reads the tag, and the fields that size a case's bytes,
+         as the walk binds them at the top of the record. *)
+      let sizes =
+        List.concat_map
+          (fun a ->
+            Option.fold ~none:[] ~some:T.collect_refs (case_span nodes a))
+          sw.arms
+      in
       if
         (not top)
-        || not (List.for_all (fun v -> List.mem v bound) (T.collect_refs sw.on))
+        || not
+             (List.for_all
+                (fun v -> List.mem v bound)
+                (T.collect_refs sw.on @ sizes))
       then
         fail_unsupported
           "field %s: a casetype or a union inside an optional field or a sized \
@@ -241,9 +265,12 @@ let choice_member ~top ~bound subs nodes (sw : switch) =
         | Some (Some sub), _ -> Held sub
         | _, Some [] -> Nothing
         | _, Some [ Prefix ([ f ], _) ] when Option.is_some f.output -> Value f
+        | _, Some [ (Span _ as node) ] when Option.is_some a.span ->
+            Span_bytes { node; slice = Option.get a.span }
         | _ ->
             fail_unsupported
-              "field %s: a case whose body is not a scalar, a record or nothing"
+              "field %s: a case whose body is not a scalar, a record, a span \
+               of bytes or nothing"
               name
       in
       [
@@ -1250,6 +1277,11 @@ let inputs_convert (r : record) =
 let inputs_fields (r : record) =
   String.concat "" (List.map (fun (f : field) -> "; " ^ f.id) r.plan.inputs)
 
+(* The function that validates a record with its inputs as [int]s: the
+   module's [validate] where it takes none. *)
+let validate_fn (r : record) =
+  if r.plan.inputs = [] then "validate" else "validate'"
+
 (* The value of a field that is absent, in its carrier. *)
 let typed_zero f =
   match f.default with
@@ -1283,6 +1315,25 @@ let tail_bytes w ~u ~absent ~make kind p =
         absent;
       emit w "%s" (make (ptext p) n)
 
+(* The [n] bytes at [pos]: a slice of the buffer, or a copy, read as the
+   mode reads a buffer. *)
+let bytes_of ~target ~slice pos n =
+  if slice then
+    Fmt.str "Bytesrw.Bytes.Slice.make_or_eod buf ~first:%s ~length:%s" pos n
+  else Fmt.str "%s.sub_string buf %s %s" (mode target).src.checked pos n
+
+(* The length of the span of [size] at [p], found again: not negative, and
+   ending in the buffer, [bad] otherwise. *)
+let span_length w ~bad (size : int T.expr) p =
+  match size with
+  | T.Int k when k >= 0 ->
+      emit w "if %s > len - %d then %s else\n" (ptext p) k
+        (bad ~at:(ptext p) ~need:(string_of_int k));
+      string_of_int k
+  | _ ->
+      let q = skip w ~bad ~ahead:None size p in
+      Fmt.str "(%s - %s)" (ptext q) (ptext p)
+
 (* The accessor of a field of bytes: a slice of the buffer, which keeps the
    buffer and so takes it global, or a copy, read as the mode reads a
    buffer. *)
@@ -1292,9 +1343,7 @@ let bytes_accessor ppf ~target ~stop ~inputs ~run ~name ~at ~slice ~uint =
     | Some endian ->
         Fmt.str "Wire_runtime.UInt63.%s buf %s ~size:%s" (endian_suffix endian)
           pos n
-    | None when slice ->
-        Fmt.str "Bytesrw.Bytes.Slice.make_or_eod buf ~first:%s ~length:%s" pos n
-    | None -> Fmt.str "%s.sub_string buf %s %s" (mode target).src.checked pos n
+    | None -> bytes_of ~target ~slice pos n
   in
   let absent =
     match uint with
@@ -1319,15 +1368,7 @@ let bytes_accessor ppf ~target ~stop ~inputs ~run ~name ~at ~slice ~uint =
     | Sized node ->
         let size = match node with Span e -> e | _ -> assert false in
         run ~absent ~bad ~target:(Bytes_span node) ~finish:(fun w _ p ->
-            match size with
-            | T.Int k when k >= 0 ->
-                emit w "if %s > len - %d then %s else\n" (ptext p) k
-                  (bad ~at:(ptext p) ~need:(string_of_int k));
-                emit w "%s" (make (ptext p) (string_of_int k))
-            | _ ->
-                let q = skip w ~bad ~ahead:None size p in
-                emit w "%s"
-                  (make (ptext p) (Fmt.str "(%s - %s)" (ptext q) (ptext p)))))
+            emit w "%s" (make (ptext p) (span_length w ~bad size p))))
   |> pp_function ~stop ~inputs ppf ~target ~name
        ~ret:
          (if Option.is_some uint then " : Wire_runtime.UInt63.t"
@@ -1439,6 +1480,13 @@ let case_view w ~target ~t ~md ~tag (a : arm) body p =
       else
         Fmt.str "if %s > %s - %d then None else %s" (ptext p) w.limit sub_fixed
           some
+  | Span_bytes { node; slice } ->
+      (* Its bytes found again, as the accessor of a field of bytes finds
+         them. *)
+      let size = match node with Span e -> e | _ -> assert false in
+      let n = span_length w ~bad:(absent_where "None") size p in
+      Fmt.str "Some (%s (%s))" ctor
+        (with_tag (bytes_of ~target ~slice (ptext p) n))
 
 (* The accessor of a casetype or a union: the walk to its first case's gate,
    where each case's body starts, then the tag tested against each case in
@@ -1734,6 +1782,8 @@ let case_payload ~t which (sw : switch) ((a : arm), body) =
     | Value f, _ -> [ carrier_type f ]
     | Held sub, `View -> [ module_name t sub ^ ".t" ]
     | Held sub, `Value -> [ module_name t sub ^ ".record" ]
+    | Span_bytes { slice; _ }, _ ->
+        [ (if slice then "Bytesrw.Bytes.Slice.t" else "string") ]
   in
   match (a.tag, body) with
   | None, body -> " of " ^ String.concat " * " (carrier_type sw.tag :: body)
@@ -1817,110 +1867,6 @@ let ml ?(values = fun _ -> "") ?(ends = false) ~target t =
       (String.split_on_char '\n' text)
   in
   (text, reads_mask32)
-
-(* {2 The check}
-
-   [check] is the walk's [check'], which answers the offset of the record it
-   accepts or a negative [int], made a view of the buffer, or the codec's
-   error. The error is found by [refused], out of line, from the buffer, the
-   offset and the window only, and is a heap value on either target. Both
-   answers are constructors [check] builds itself, so that flambda2, inlining
-   [check] where its answer is matched, builds neither the view nor its [Ok]:
-   an [Error] that a call answered would be a block it cannot see into. A
-   record only its frame refuses has no [refused]: its [check] tests the
-   frame and builds the end of input itself ([pp_frame_check]). *)
-
-let eof ~expected ~got =
-  Fmt.str
-    "{ Wire_runtime.Error.at = off; field = []; kind = \
-     Wire_runtime.Error.Unexpected_eof { expected = %s; got = %s } }"
-    expected got
-
-(* A record only its frame refuses: fields at constant offsets, none with a
-   check, an enum or a map, so the walk reads nothing. *)
-let frame_only t =
-  let plain (f : field) = f.checks = [] && f.enum = None && f.map = None in
-  Option.is_some t.size && t.root.plan.inputs = []
-  &&
-  match t.root.plan.nodes with
-  | [] -> true
-  | [ Prefix (fields, _) ] -> List.for_all plain fields
-  | _ -> false
-
-(* The check of a record only its frame refuses: one test, [off], the room
-   for a record in the buffer and the room after it all non-negative, and
-   the end of input [validate] answers, built in place. The room after the
-   record cannot overflow once [off] and [length - size] are non-negative;
-   without [length - size], an [off] near [max_int] in a buffer shorter than
-   the record wraps it to a positive number. Neither answer is a call, so a
-   caller that drops the error keeps nothing of it and saves no register
-   around it. *)
-let pp_frame_check ppf ~stop size =
-  Fmt.pf ppf
-    "let[@inline] check (buf : bytes) ~off =@\n\
-     let length = Bytes.length buf in@\n\
-     if off lor (length - %d) lor (length - %d - off) < 0 then@\n\
-     Error %s@\n\
-     else Ok { buf; off%s }@\n\
-     @\n"
-    size size
-    (eof ~expected:(string_of_int size)
-       ~got:"(if off < 0 || off > length then 0 else length - off)")
-    (if stop then "; stop = length" else "")
-
-(* The function that validates a record with its inputs as [int]s: the
-   module's [validate] where it takes none. *)
-let validate_fn (r : record) =
-  if r.plan.inputs = [] then "validate" else "validate'"
-
-let pp_check ppf t =
-  let r = t.root in
-  let args = inputs_args r and validate = validate_fn r in
-  match t.size with
-  | Some size when frame_only t ->
-      pp_frame_check ppf ~stop:(carries_stop t r) size
-  | Some size ->
-      Fmt.pf ppf
-        "let%s refused buf off%s =@\n\
-         if off < 0 then %s@\n\
-         else match %s buf ~off%s with Error e -> e | Ok () -> no_error ()@\n\
-         @\n\
-         let[@inline] check (buf : bytes) ~off%s =@\n\
-         %slet c = check' buf (Bytes.length buf) ~off%s in@\n\
-         if c >= 0 then Ok { buf; off = c%s%s } else Error (refused buf off%s)@\n\
-         @\n"
-        "[@inline never]" args
-        (eof ~expected:(string_of_int size) ~got:"0")
-        validate args (inputs_public r) (inputs_convert r) args
-        (if carries_stop t r then "; stop = Bytes.length buf" else "")
-        (inputs_fields r) args
-  | None ->
-      Fmt.pf ppf
-        "let%s refused buf off len%s =@\n\
-         let length = Bytes.length buf in@\n\
-         if off < 0 || len < 0 || off > length - len then@\n\
-         %s@\n\
-         else if len = length - off then@\n\
-         match %s buf ~off%s with Error e -> e | Ok () -> no_error ()@\n\
-         else@\n\
-         match %s (Bytes.sub buf off len) ~off:0%s with@\n\
-         | Error e -> { e with Wire_runtime.Error.at = e.Wire_runtime.Error.at \
-         + off }@\n\
-         | Ok () -> no_error ()@\n\
-         @\n\
-         let[@inline] check ?len (buf : bytes) ~off%s =@\n\
-         %slet len = match len with Some len -> len | None -> Bytes.length buf \
-         - off in@\n\
-         let c = check' buf (Bytes.length buf) ~off ~len%s in@\n\
-         if c >= 0 then Ok { buf; off = c%s%s } else Error (refused buf off \
-         len%s)@\n\
-         @\n"
-        "[@inline never]" args
-        (eof ~expected:"(if len < 0 then min_size else len)"
-           ~got:"(if off < 0 then 0 else max 0 (length - off))")
-        validate args validate args (inputs_public r) (inputs_convert r) args
-        (if carries_stop t r then "; stop = c + len" else "")
-        (inputs_fields r) args
 
 let of_codec ?(reserved = []) c =
   { (v ~reserved (Gen.to_struct c)) with size = Wire.Codec.fixed_size c }

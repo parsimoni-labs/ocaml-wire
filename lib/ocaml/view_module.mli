@@ -41,8 +41,14 @@ type member =
     {!Planner.Span} or a {!Planner.Tail} of the plan. *)
 and bytes_at = Fixed of field | Sized of node
 
-(** The body of a case: a scalar, a record, or nothing. *)
-and body = Value of field | Held of sub | Nothing
+(** The body of a case: a scalar, a record, a span of bytes, the {!Planner.Span}
+    of the plan, sized by a literal or by the fields before the casetype, a
+    slice of the buffer when [slice], or nothing. *)
+and body =
+  | Value of field
+  | Held of sub
+  | Span_bytes of { node : node; slice : bool }
+  | Nothing
 
 type record = {
   id : int;  (** The id of its codec; [-1] for the root. *)
@@ -92,22 +98,11 @@ val ml :
   t ->
   string * bool
 (** [ml ?values ~ends ~target t] is the views of [t] but the root's [check]
-    ({!pp_check}), and whether they read [mask32]. They read [Int32_u] and
-    [Int64_u] unbound. [values r] is written after the members of [r], in its
-    module. With [ends] (defaults to [false]), the root has
+    ({!View_check.pp_check}), and whether they read [mask32]. They read
+    [Int32_u] and [Int64_u] unbound. [values r] is written after the members of
+    [r], in its module. With [ends] (defaults to [false]), the root has
     [end_at buf len off], where the record at [off] ends, which a fold of
     records back to back reads. *)
-
-val frame_only : t -> bool
-(** [frame_only t] is [true] when only the frame refuses a record of [t]: its
-    size is constant and no field has a check, an enum or a map. *)
-
-val pp_check : Format.formatter -> t -> unit
-(** [pp_check ppf t] prints the root's [check], which makes the answer of the
-    walk's [check'] a view, or calls the out-of-line [refused] for the codec's
-    error, through the module's [validate], [min_size] and [no_error]. Where
-    {!frame_only} holds, [check] tests the frame and builds the end of input
-    itself, and reads neither [check'] nor [validate]. *)
 
 val typed : field -> string -> string
 (** [typed f x] is the text of the [int] [x] in the carrier of [f]'s value. *)

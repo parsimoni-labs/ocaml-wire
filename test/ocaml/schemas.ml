@@ -915,3 +915,30 @@ let params =
           r.data );
         (Field.v "tail" (rest_bytes params_total) $ fun r -> r.tail);
       ]
+
+type slice = Raw of Bytesrw.Bytes.Slice.t | Pair of UInt16.t
+type slices = { slice_len : UInt8.t; slice : slice; stop : UInt8.t }
+
+let slice_len = Field.v "n" uint8
+
+let slice_body =
+  Codec.(
+    Field.v "body"
+      (casetype "SliceBody" uint8
+         [
+           case ~index:(UInt8.v 1)
+             (byte_slice ~size:Expr.(Field.ref slice_len - int 2))
+             ~inject:(fun s -> Raw s)
+             ~project:(function Raw s -> Some s | _ -> None);
+           case ~index:(UInt8.v 2) uint16be
+             ~inject:(fun x -> Pair x)
+             ~project:(function Pair x -> Some x | _ -> None);
+         ])
+    $ fun r -> r.slice)
+
+let slice_stop = Codec.(Field.v "last" uint8 $ fun r -> r.stop)
+
+let slices =
+  Codec.v "Slices"
+    (fun slice_len slice stop -> { slice_len; slice; stop })
+    Codec.[ (slice_len $ fun r -> r.slice_len); slice_body; slice_stop ]

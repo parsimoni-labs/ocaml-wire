@@ -419,7 +419,14 @@ let field_of_bits (f : P.field) e =
 
 (* Whether the views of a casetype or a union's cases borrow the buffer:
    those of the records they hold. *)
-let holds arms = List.exists (function _, P.Held _ -> true | _ -> false) arms
+let holds arms =
+  List.exists
+    (function _, (P.Held _ | P.Span_bytes _) -> true | _ -> false)
+    arms
+
+(* The literal size of the bytes of a case, which its value holds as an
+   array, or [None] when the record sizes them and the value borrows them. *)
+let span_literal = function P.Span (T.Int n) -> Some n | _ -> None
 
 (* The enum of the views ([`View]) or the values ([`Value]) of the cases
    [arms] of the casetype or union [sw], a variant per case, the default's
@@ -437,6 +444,11 @@ let case_enum c which (sw : P.switch) arms =
       | P.Held sub, `Value ->
           let r = record_of_id c.all sub.P.codec_id in
           [ Fmt.str "%s%s::%s" up (module_of r) (record_type c.all r) ]
+      | P.Span_bytes _, `View -> [ "&'a [u8]" ]
+      | P.Span_bytes { node; _ }, `Value -> (
+          match span_literal node with
+          | Some n -> [ Fmt.str "[u8; %d]" n ]
+          | None -> [ "&'a [u8]" ])
     in
     let tag = match a.tag with None -> [ field_type sw.tag ] | Some _ -> [] in
     match tag @ body with [] -> "" | ts -> "(" ^ String.concat ", " ts ^ ")"
@@ -463,7 +475,14 @@ let case_traits c arms =
         | _ -> false)
       arms
   in
-  ( List.exists (borrows c.all) subs,
+  let spans =
+    List.exists
+      (function
+        | _, P.Span_bytes { node; _ } -> Option.is_none (span_literal node)
+        | _ -> false)
+      arms
+  in
+  ( spans || List.exists (borrows c.all) subs,
     List.exists (lists c.all) subs,
     float || List.exists (floats c.all) subs )
 
@@ -495,6 +514,34 @@ let pp_choice_types ppf c = function
         (case_enum c `Value sw arms)
   | _ -> ()
 
+(* The view of the case [a] at [p] of the casetype or union of module [m]
+   and cases [arms], the default with its tag [tag]. *)
+let choice_case c ~m ~tag arms p ((a : P.arm), body) =
+  let v = Fmt.str "%s::View::%s" m (variant arms a) in
+  let with_tag x =
+    match a.tag with None -> Fmt.str "%s, %s" tag x | Some _ -> x
+  in
+  match body with
+  | P.Nothing -> (
+      match a.tag with
+      | None -> Fmt.str "Some(%s(%s))" v tag
+      | Some _ -> Fmt.str "Some(%s)" v)
+  | P.Value f ->
+      Fmt.str "let a = get::<%d>(buf, %s + %d)?;\nSome(%s(%s))"
+        (width_bytes f.store) p f.offset v
+        (with_tag (field_at "a" 0 f))
+  | P.Held sub ->
+      let r = record_of_id c.all sub.codec_id in
+      if P.carries_stop c.all r then
+        fail_unsupported
+          "a case holding a record that reads to the end of its window";
+      Fmt.str "%s::at(buf, %s).0.map(|s| %s(%s))" (sub_ref c sub.codec_id) p v
+        (with_tag "s")
+  | P.Span_bytes { node; _ } ->
+      let size = match node with P.Span e -> e | _ -> assert false in
+      Fmt.str "let s = span(buf, %s, %s)?;\nSome(%s(%s))" p
+        (Walk.expr c.scope size) v (with_tag "s")
+
 (* The accessor [name] of a casetype or a union: the walk to its first
    case's gate, where each case's body starts, then the tag tested against
    each case in the order of their gates, as the check selects one. *)
@@ -505,28 +552,7 @@ let pp_choice_accessor ppf c ~name = function
       let first, _ = List.hd arms in
       let finish ~size:_ p =
         let tag = field_of_bits sw.tag (Walk.expr c.scope sw.on) in
-        let case ((a : P.arm), body) =
-          let v = Fmt.str "%s::View::%s" m (variant arms a) in
-          let with_tag x =
-            match a.tag with None -> Fmt.str "%s, %s" tag x | Some _ -> x
-          in
-          match body with
-          | P.Nothing -> (
-              match a.tag with
-              | None -> Fmt.str "Some(%s(%s))" v tag
-              | Some _ -> Fmt.str "Some(%s)" v)
-          | P.Value f ->
-              Fmt.str "let a = get::<%d>(buf, %s + %d)?;\nSome(%s(%s))"
-                (width_bytes f.store) p f.offset v
-                (with_tag (field_at "a" 0 f))
-          | P.Held sub ->
-              let r = record_of_id c.all sub.codec_id in
-              if P.carries_stop c.all r then
-                fail_unsupported
-                  "a case holding a record that reads to the end of its window";
-              Fmt.str "%s::at(buf, %s).0.map(|s| %s(%s))"
-                (sub_ref c sub.codec_id) p v (with_tag "s")
-        in
+        let case = choice_case c ~m ~tag arms p in
         let rec go = function
           | [] -> "None"
           | [ ((({ P.tag = None; _ } : P.arm), _) as arm) ] -> case arm
@@ -711,6 +737,11 @@ let rec value : type a. ctx -> string -> a T.typ -> string =
           | P.Held sub ->
               ( tag @ [ "s" ],
                 tag @ [ Fmt.str "%s::of_view(s)?" (sub_ref c sub.codec_id) ] )
+          | P.Span_bytes { node; _ } -> (
+              match span_literal node with
+              | Some n ->
+                  (tag @ [ "s" ], tag @ [ Fmt.str "*s.first_chunk::<%d>()?" n ])
+              | None -> (tag @ [ "s" ], tag @ [ "s" ]))
         in
         let args = function
           | [] -> ""
@@ -1001,6 +1032,30 @@ let pp_prefix e env ~p ~path fields n =
   pr e.eb "}";
   Fmt.str "(%s + %d)" p n
 
+(* The value of the named span [node] of [r] in [env], its label and its
+   integer's byte order: a field of bytes, or the body of a case, bound under
+   the field's label and the constructor's. *)
+let span_value (r : P.record) env node =
+  List.find_map
+    (function
+      | P.Bytes { label; at = Sized n; uint; _ } when n == node ->
+          Option.map (fun x -> (x, label, uint)) (List.assoc_opt label env)
+      | P.Choice { switch = { path = Some (_ :: _ as sp); _ }; arms; _ } ->
+          List.find_map
+            (fun ((a : P.arm), body) ->
+              match body with
+              | P.Span_bytes { node = n; _ } when n == node ->
+                  let l = List.nth sp (List.length sp - 1) in
+                  Option.map
+                    (fun x -> (x, l, None))
+                    (List.assoc_opt
+                       (l ^ "_" ^ String.lowercase_ascii a.ctor)
+                       env)
+              | _ -> None)
+            arms
+      | _ -> None)
+    r.members
+
 (* A field that takes the rest of its window: the bytes of a named one, all
    zero or with none that is, as its type has them, then the zero byte that
    ends them; an anonymous one is empty. *)
@@ -1160,16 +1215,7 @@ and pp_node e env ~p ~path node =
             (sub_ref e.ec s.codec_id) x p (path_push path name)
       | None -> invalid_arg "Rust_module: a record of no field")
   | P.Span size ->
-      let named =
-        List.find_map
-          (function
-            | P.Bytes { label; at = Sized n; uint; _ } when n == node ->
-                Option.map
-                  (fun x -> (x, label, uint))
-                  (List.assoc_opt label env)
-            | _ -> None)
-          e.ec.r.members
-      in
+      let named = span_value e.ec.r env node in
       let n = e.efresh "n" in
       pr e.eb "let %s: i64 = %s;" n (size_expr e.ec.scope size);
       refuse_if e (n ^ " < 0") ~at:p ~field:path "Field";
@@ -1260,7 +1306,8 @@ and pp_case e env ~p ~path ~md ~l sw arms ((a : P.arm), body) =
     match body with
     | P.Nothing -> (tag, env)
     | P.Value _ -> (tag @ [ y ], env)
-    | P.Held _ -> (tag @ [ y ], (l ^ "_" ^ lbl, "(*" ^ y ^ ")") :: env)
+    | P.Held _ | P.Span_bytes _ ->
+        (tag @ [ y ], (l ^ "_" ^ lbl, "(*" ^ y ^ ")") :: env)
   in
   pr e.eb "%s::Record::%s%s => {" md (variant arms a)
     (match vars with [] -> "" | vs -> "(" ^ String.concat ", " vs ^ ")");

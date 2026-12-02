@@ -175,7 +175,7 @@ let rec value : type a. V.t -> V.record -> string -> a T.typ -> string =
                           (Fmt.kstr tag "(%s.of_view s)"
                              (sub_module t sub.codec_id))
                           md
-                    | V.Value _ ->
+                    | V.Value _ | V.Span_bytes _ ->
                         Fmt.str "%s %s -> (%s %s : %s.record)" ctor (tag "x")
                           ctor (tag "x") md
                     | V.Nothing when Option.is_none a.tag ->
@@ -243,6 +243,13 @@ let pp_list pp_elem =
      Format.pp_print_char ppf ']')"
     pp_elem
 
+(* The printer of a span of bytes: a slice of the buffer or a string. *)
+let bytes_pp ~slice =
+  if slice then
+    "(fun ppf s -> Format.pp_print_string ppf (String.escaped \
+     (Bytesrw.Bytes.Slice.to_string s)))"
+  else "(fun ppf s -> Format.pp_print_string ppf (String.escaped s))"
+
 (* The printer of a value of [typ], with [Format]'s primitives and the
    carriers' printers only. *)
 let rec pp_text : type a. V.t -> a T.typ -> string =
@@ -261,12 +268,10 @@ let rec pp_text : type a. V.t -> a T.typ -> string =
   | T.Map { inner; _ } -> pp_text t inner
   | T.Optional_or { inner; _ } -> pp_text t inner
   | T.Codec { codec_id; _ } -> sub_module t codec_id ^ ".pp"
-  | T.Byte_slice _ ->
-      "(fun ppf s -> Format.pp_print_string ppf (String.escaped \
-       (Bytesrw.Bytes.Slice.to_string s)))"
+  | T.Byte_slice _ -> bytes_pp ~slice:true
   | T.Byte_array _ | T.Byte_array_where _ | T.All_bytes | T.All_zeros
   | T.Zeroterm | T.Zeroterm_at_most _ ->
-      "(fun ppf s -> Format.pp_print_string ppf (String.escaped s))"
+      bytes_pp ~slice:false
   | T.Unit -> "(fun ppf () -> Format.pp_print_string ppf \"()\")"
   | T.Uint_var _ -> rt ^ ".UInt63.pp"
   | T.Array { elem; _ } -> pp_list (pp_text t elem)
@@ -306,6 +311,7 @@ let choice_pp t = function
           | V.Nothing -> []
           | V.Value f -> [ ("x", field_pp f) ]
           | V.Held sub -> [ ("x", sub_module t sub.codec_id ^ ".pp") ]
+          | V.Span_bytes { slice; _ } -> [ ("x", bytes_pp ~slice) ]
         in
         let pat =
           match values with
@@ -595,6 +601,19 @@ let pp_span ppf e env ~p node size =
       (function
         | V.Bytes { label; at = Sized n; slice; uint; _ } when n == node ->
             Option.map (fun x -> (x, slice, uint)) (env_value env label)
+        | V.Choice { switch = { path = Some (_ :: _ as sp); _ }; arms; _ } ->
+            (* The body of a case, bound under the field's label and the
+               constructor's. *)
+            List.find_map
+              (fun ((a : arm), body) ->
+                match body with
+                | V.Span_bytes { node = n; slice } when n == node ->
+                    let l = List.nth sp (List.length sp - 1) in
+                    Option.map
+                      (fun x -> (x, slice, None))
+                      (env_value env (l ^ "_" ^ String.lowercase_ascii a.ctor))
+                | _ -> None)
+              arms
         | _ -> None)
       e.r.members
   in
@@ -880,7 +899,7 @@ and pp_case e env ~p ~md ~l sw ((a : arm), body) =
     | V.Nothing -> ((match a.tag with None -> " " ^ t | Some _ -> ""), "", env)
     | V.Value f ->
         (" " ^ tag x', Fmt.str "let %s = %s in@\n" f.id (field_plain f x'), env)
-    | V.Held _ -> (" " ^ tag x', "", (l ^ "_" ^ lbl, x') :: env)
+    | V.Held _ | V.Span_bytes _ -> (" " ^ tag x', "", (l ^ "_" ^ lbl, x') :: env)
   in
   let b = Buffer.create 256 in
   let bppf = Format.formatter_of_buffer b in
@@ -1397,37 +1416,9 @@ and pp_error ?short ppf e ~p ~path node =
   | Elems el -> pp_error_elems ppf e ~p ~path node el
   | Gate (cond, presence, _, body)
     when Option.is_some (switch_of e.er.plan presence) ->
-      (* The codec measures a case's body before it reads it, and names the
-         casetype from its tag, or the union, where it does not fit. *)
-      let sw = Option.get (switch_of e.er.plan presence) in
-      let b = Buffer.create 256 in
-      let bppf = Format.formatter_of_buffer b in
-      let size =
-        match body with
-        | [] -> Some 0
-        | [ Prefix (_, n) ] -> Some n
-        | [ Span (T.Ref (T.I, var)) ] -> (
-            match List.find_opt (fun (s : sub) -> s.var = var) e.er.subs with
-            | Some { fixed_size; _ } -> fixed_size
-            | None -> None)
-        | _ -> None
-      in
-      let name = match sw.path with Some (l :: _) -> name_in e l | _ -> "" in
-      Option.iter
-        (fun k ->
-          let tw = if sw.own then width_bytes sw.tag.store else 0 in
-          let at = Fmt.str "(%s - %d)" p tw in
-          Fmt.pf bppf "%s;@\n"
-            (eof ~at
-               ~expected:(string_of_int (tw + k))
-               ~got:(Fmt.str "(max 0 (length - %s))" at)
-               ~field:(path_text path name) "%s > length - %d" p k))
-        size;
-      let q = pp_errors bppf e ~p ~path body in
-      Format.pp_print_flush bppf ();
-      cut_error e ~p
-        (Fmt.str "(if %s then (%s%s) else %s)" (text e.er cond)
-           (Buffer.contents b) q p)
+      pp_error_switch e ~p ~path
+        (Option.get (switch_of e.er.plan presence))
+        cond body
   | Act a ->
       pp_error_act ppf e ~p ~path a;
       p
@@ -1451,6 +1442,58 @@ and pp_error ?short ppf e ~p ~path node =
            (Buffer.contents b) q p)
   | Region (size, at_most, body) ->
       pp_error_region ppf e ~p ~path size at_most body
+
+(* The codec measures a case's body before it reads it, and names the
+   casetype from its tag, or the union, where it does not fit. *)
+and pp_error_switch e ~p ~path sw cond body =
+  let b = Buffer.create 256 in
+  let bppf = Format.formatter_of_buffer b in
+  let size =
+    match body with
+    | [] -> Some 0
+    | [ Prefix (_, n) ] -> Some n
+    | [ Span (T.Ref (T.I, var)) ] -> (
+        match List.find_opt (fun (s : sub) -> s.var = var) e.er.subs with
+        | Some { fixed_size; _ } -> fixed_size
+        | None -> None)
+    | _ -> None
+  in
+  let name = match sw.path with Some (l :: _) -> name_in e l | _ -> "" in
+  let tw = if sw.own then width_bytes sw.tag.store else 0 in
+  let at = Fmt.str "(%s - %d)" p tw in
+  Option.iter
+    (fun k ->
+      Fmt.pf bppf "%s;@\n"
+        (eof ~at
+           ~expected:(string_of_int (tw + k))
+           ~got:(Fmt.str "(max 0 (length - %s))" at)
+           ~field:(path_text path name) "%s > length - %d" p k))
+    size;
+  let q =
+    match body with
+    | [ Span size ]
+      when not
+             (match size with
+             | T.Ref (T.I, var) ->
+                 List.exists (fun (s : sub) -> s.var = var) e.er.subs
+             | _ -> false) ->
+        (* A span the record sizes: the field measured from its start,
+           its tag included, as the codec measures it. *)
+        let s = e.efresh () in
+        Fmt.pf bppf "let %s = %s in@\n" s (text e.er size);
+        Fmt.pf bppf "%s;@\n"
+          (eof ~at
+             ~expected:(Fmt.str "(if %s < 0 then 0 else %d + %s)" s tw s)
+             ~got:(Fmt.str "(max 0 (length - %s))" at)
+             ~field:(path_text path name) "%s < 0 || %d + %s > length - %s" s tw
+             s at);
+        Fmt.str "(%s + %s)" p s
+    | _ -> pp_errors bppf e ~p ~path body
+  in
+  Format.pp_print_flush bppf ();
+  cut_error e ~p
+    (Fmt.str "(if %s then (%s%s) else %s)" (text e.er cond) (Buffer.contents b)
+       q p)
 
 (* A region is measured to fit first, the error naming it, or nothing for a
    region of one scalar, which is then measured against the region before it

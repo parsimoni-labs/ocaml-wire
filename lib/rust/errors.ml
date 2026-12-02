@@ -226,34 +226,9 @@ and pp_error ?short x ~p ~path node =
   | P.Tail (kind, _) -> pp_error_tail x ~p ~path node kind
   | P.Gate (cond, presence, _, body)
     when Option.is_some (P.switch_of x.xc.r.plan presence) ->
-      (* The codec measures a case's body before it reads it, and names the
-         casetype from its tag, or the union, where it does not fit. *)
-      let sw = Option.get (P.switch_of x.xc.r.plan presence) in
-      let g = x.xfresh "g" in
-      pr x.xb "let %s: i64 = if %s {" g (text cond);
-      let size =
-        match body with
-        | [] -> Some 0
-        | [ P.Prefix (_, n) ] -> Some n
-        | [ P.Span (T.Ref (T.I, var)) ] ->
-            Option.bind (sub_of x.xc var) (fun (s : P.sub) -> s.fixed_size)
-        | _ -> None
-      in
-      let name =
-        match sw.path with Some (l :: _) -> name_in x.xc.r l | _ -> ""
-      in
-      Option.iter
-        (fun k ->
-          let tw = if sw.own then width_bytes sw.tag.store else 0 in
-          let at = Fmt.str "(%s - %d)" p tw in
-          eof x.xb ~at
-            ~expected:(string_of_int (tw + k))
-            ~got:(Fmt.str "(length - %s)" at)
-            ~field:(path_push path name) "%s > length - %d" p k)
-        size;
-      let q = pp_errors x ~p ~path body in
-      pr x.xb "%s } else { %s };" q p;
-      g
+      pp_error_switch x ~p ~path
+        (Option.get (P.switch_of x.xc.r.plan presence))
+        cond body
   | P.Gate (cond, _, _, body) ->
       let g = x.xfresh "g" in
       pr x.xb "let %s: i64 = if %s {" g (text cond);
@@ -272,6 +247,51 @@ and pp_error ?short x ~p ~path node =
   | P.Region (size, at_most, body) ->
       pp_error_region x ~p ~path size at_most body
   | P.Elems el -> pp_error_elems x ~p ~path node el
+
+(* The codec measures a case's body before it reads it, and names the
+   casetype from its tag, or the union, where it does not fit. *)
+and pp_error_switch x ~p ~path sw cond body =
+  let text c = Walk.expr x.xc.scope c in
+  let g = x.xfresh "g" in
+  pr x.xb "let %s: i64 = if %s {" g (text cond);
+  let size =
+    match body with
+    | [] -> Some 0
+    | [ P.Prefix (_, n) ] -> Some n
+    | [ P.Span (T.Ref (T.I, var)) ] ->
+        Option.bind (sub_of x.xc var) (fun (s : P.sub) -> s.fixed_size)
+    | _ -> None
+  in
+  let name = match sw.path with Some (l :: _) -> name_in x.xc.r l | _ -> "" in
+  let tw = if sw.own then width_bytes sw.tag.store else 0 in
+  let at = Fmt.str "(%s - %d)" p tw in
+  Option.iter
+    (fun k ->
+      eof x.xb ~at
+        ~expected:(string_of_int (tw + k))
+        ~got:(Fmt.str "(length - %s)" at)
+        ~field:(path_push path name) "%s > length - %d" p k)
+    size;
+  let q =
+    match body with
+    | [ P.Span size ]
+      when match size with
+           | T.Ref (T.I, var) -> Option.is_none (sub_of x.xc var)
+           | _ -> true ->
+        (* A span the record sizes: the field measured from its start,
+           its tag included, as the codec measures it. *)
+        let s = x.xfresh "n" in
+        pr x.xb "let %s: i64 = %s;" s (size_expr x.xc.scope size);
+        eof x.xb ~at
+          ~expected:(Fmt.str "(if %s < 0 { 0 } else { %d + %s })" s tw s)
+          ~got:(Fmt.str "(length - %s)" at)
+          ~field:(path_push path name) "%s < 0 || %d + %s > length - %s" s tw s
+          at;
+        Fmt.str "(%s + %s)" p s
+    | _ -> pp_errors x ~p ~path body
+  in
+  pr x.xb "%s } else { %s };" q p;
+  g
 
 and pp_error_region x ~p ~path size at_most body =
   let c = x.xc in

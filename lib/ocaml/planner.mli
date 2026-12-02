@@ -158,9 +158,16 @@ val defaulted : node list -> bool
     a default: its value is the default where it is absent, and it has no
     presence of its own. *)
 
-type arm = { ctor : string; tag : int option; presence : output }
+type arm = {
+  ctor : string;
+  tag : int option;
+  presence : output;
+  span : bool option;
+}
 (** A case of a casetype or a union: its OCaml constructor, the tag that selects
-    it, [None] for the default, and the presence of its gate. *)
+    it, [None] for the default, the presence of its gate, and, when its body is
+    a span of bytes, whether that is a slice of the buffer rather than a copy.
+*)
 
 type switch = {
   path : string list option;

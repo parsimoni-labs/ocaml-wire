@@ -546,3 +546,19 @@ val params : params Codec.t
     that local plus {!val-params_n}, fails above 200 and otherwise sets the
     score to the local plus one, then fails on 7; then {!val-params_n} bytes,
     and the rest of the bytes {!val-params_total} counts. *)
+
+(** The body of a {!val-slices} record. *)
+type slice = Raw of Bytesrw.Bytes.Slice.t | Pair of UInt16.t
+
+type slices = { slice_len : UInt8.t; slice : slice; stop : UInt8.t }
+(** A {!val-slices} record. *)
+
+val slices : slices Codec.t
+(** [slices] is a length, a casetype with its own tag, for tag 1 a slice of two
+    bytes fewer than the length and for tag 2 a 16-bit integer, then a byte. *)
+
+val slice_body : (slice, slices) Codec.field
+(** [slice_body] is the field {!field-slice} of {!val-slices}. *)
+
+val slice_stop : (UInt8.t, slices) Codec.field
+(** [slice_stop] is the field {!field-stop} of {!val-slices}. *)

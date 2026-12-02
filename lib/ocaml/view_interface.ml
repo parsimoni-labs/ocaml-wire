@@ -43,8 +43,14 @@ let moved =
   " If bytes of its buffer written since the check move it out of the buffer, \
    it is read as absent."
 
-let pp_choice_val ~target ppf name md =
-  pp_val ~target ppf name
+let pp_choice_val ~target ppf name md arms =
+  (* As of a field of bytes: a case of a slice leaves none to state. *)
+  let slice =
+    List.exists
+      (function _, Span_bytes { slice; _ } -> slice | _ -> false)
+      arms
+  in
+  pp_val ~portable:(not slice) ~target ppf name
     (of_view ~target (md ^ ".t option"))
     (Fmt.str
        "[%s v] is the case of the field [%s] of the record [v] its tag \
@@ -140,7 +146,8 @@ let pp_member_val ~target ~t ppf (r : record) = function
            (if Option.is_some e.elem then ", each the view of its record"
             else "")
            moved)
-  | Choice { name; module_name = md; _ } -> pp_choice_val ~target ppf name md
+  | Choice { name; module_name = md; arms; _ } ->
+      pp_choice_val ~target ppf name md arms
 
 let pp_setter_val ~target ppf (name, (f : field)) =
   pp_val ~target ppf (setter_name name)

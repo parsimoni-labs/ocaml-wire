@@ -164,7 +164,12 @@ and stmt =
    position of the body. [on] is the tag's value, over the plan's variables;
    [own] the tag field a casetype reads just before its body, a union reading
    [on] from earlier fields. *)
-type arm = { ctor : string; tag : int option; presence : output }
+type arm = {
+  ctor : string;
+  tag : int option;
+  presence : output;
+  span : bool option;
+}
 
 type switch = {
   path : string list option;
@@ -1225,7 +1230,14 @@ and case_gate : type w.
     | o :: l -> added (o :: acc) l
     | [] -> acc
   in
-  ({ ctor; tag = k; presence = p }, Gate (cond, p, added [] st.outs, body))
+  let rec span : type w. w T.typ -> bool option = function
+    | T.Byte_array _ -> Some false
+    | T.Byte_slice _ -> Some true
+    | T.Where { cond = T.Bool true; inner } -> span inner
+    | _ -> None
+  in
+  ( { ctor; tag = k; presence = p; span = span inner },
+    Gate (cond, p, added [] st.outs, body) )
 
 and optional_or : type a.
     st ->

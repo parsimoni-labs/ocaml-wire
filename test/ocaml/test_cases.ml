@@ -209,6 +209,19 @@ let test_fold () =
   Alcotest.(check (list (option int))) "short" [ Some 0x1234 ] (seen short);
   Alcotest.(check (list (option int))) "point" [ None ] (seen point)
 
+(* The accessor of a case of a slice answers the buffer's own bytes, where the
+   codec reads them. *)
+let test_slice () =
+  let buf = Bytes.of_string "\005\001abc\011" in
+  let v = Result.get_ok (S_slices.check buf ~off:0) in
+  match (S_slices.body v, Codec.decode Schemas.slices buf ~off:0) with
+  | Some (S_slices.Body.Case_1 s), Ok { slice = Raw want; _ } ->
+      let open Bytesrw.Bytes in
+      Alcotest.(check string)
+        "the bytes" (Slice.to_string want) (Slice.to_string s);
+      Alcotest.(check bool) "no copy" true (Slice.bytes s == buf)
+  | _ -> Alcotest.fail "no slice"
+
 let suite =
   ( "cases",
     [
@@ -217,4 +230,5 @@ let suite =
       Alcotest.test_case "errors of the cases" `Quick test_errors;
       Alcotest.test_case "cases written after the check" `Quick test_rewritten;
       Alcotest.test_case "folds of a case" `Quick test_fold;
+      Alcotest.test_case "a case of a slice" `Quick test_slice;
     ] )

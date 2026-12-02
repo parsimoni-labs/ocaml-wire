@@ -1088,7 +1088,7 @@ let pp_fold_step s m =
    answers [off] for a record it accepts and [-1] otherwise, in the length of
    [buf] its caller read once: ocamlopt does not hoist [Bytes.length] out of the
    caller's loop. The module's [check] makes its answer a view
-   ([View_module.pp_check]). A codec of constant [size] takes no window:
+   ([View_check.pp_check]). A codec of constant [size] takes no window:
    [check' buf length ~off] walks the record over its [size] bytes, which the
    bounds fold into one test. *)
 let pp_check ?(name = "check") ?size s =

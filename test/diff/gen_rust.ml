@@ -187,7 +187,7 @@ let view_glue (all : P.records) full =
     global prefix a.presence.name
     ::
     (match body with
-    | P.Nothing -> []
+    | P.Nothing | P.Span_bytes _ -> []
     | P.Value f -> [ global prefix (Option.get f.output).name ]
     | P.Held sub ->
         outputs
@@ -274,6 +274,7 @@ let view_glue (all : P.records) full =
                 let args =
                   match body with
                   | P.Nothing -> if Option.is_none a.tag then "(_)" else ""
+                  | P.Span_bytes _ -> Fmt.str "(%s_)" tag
                   | _ -> Fmt.str "(%s%s)" tag x
                 in
                 pr "Some(%s::View::%s%s) => {" md
@@ -288,7 +289,7 @@ let view_glue (all : P.records) full =
                   arms;
                 pr "res[%d] = 1;" (idx (global prefix a.presence.name));
                 (match body with
-                | P.Nothing -> ()
+                | P.Nothing | P.Span_bytes _ -> ()
                 | P.Value f ->
                     pr "res[%d] = Out::out(%s);"
                       (idx (global prefix (Option.get f.output).name))
