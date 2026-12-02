@@ -417,9 +417,14 @@ let field_of_bits (f : P.field) e =
     | Num { kind = Float; _ } -> Fmt.str "f64::from_bits((%s) as u64)" e
     | s -> Fmt.str "((%s) as %s)" e (store_type s)
 
-(* The literal size of the bytes of a case, which its value holds as an
-   array, or [None] when the record sizes them and the value borrows them. *)
-let span_literal = function P.Span (T.Int n) -> Some n | _ -> None
+(* The type of the bytes of a case, as that of a field of bytes: a borrow, of
+   an array where their size is a literal, the array itself in the value of a
+   [byte_array]. *)
+let case_bytes which at ~slice =
+  match (at, which) with
+  | P.Fixed f, `Value when not slice -> store_type f.P.store
+  | P.Fixed f, _ -> "&'a " ^ store_type f.P.store
+  | P.Sized _, _ -> "&'a [u8]"
 
 (* The enum of the views ([`View]) or the values ([`Value]) of the cases
    [arms] of the casetype or union [sw], a variant per case, the default's
@@ -437,11 +442,7 @@ let case_enum c which (sw : P.switch) arms =
       | P.Held sub, `Value ->
           let r = record_of_id c.all sub.P.codec_id in
           [ Fmt.str "%s%s::%s" up (module_of r) (record_type c.all r) ]
-      | P.Span_bytes _, `View -> [ "&'a [u8]" ]
-      | P.Span_bytes { node; _ }, `Value -> (
-          match span_literal node with
-          | Some n -> [ Fmt.str "[u8; %d]" n ]
-          | None -> [ "&'a [u8]" ])
+      | P.Span_bytes { at; slice }, _ -> [ case_bytes which at ~slice ]
     in
     let tag = match a.tag with None -> [ field_type sw.tag ] | Some _ -> [] in
     match tag @ body with [] -> "" | ts -> "(" ^ String.concat ", " ts ^ ")"
@@ -471,7 +472,8 @@ let case_traits c arms =
   let spans =
     List.exists
       (function
-        | _, P.Span_bytes { node; _ } -> Option.is_none (span_literal node)
+        | _, P.Span_bytes { at = Fixed _; slice } -> slice
+        | _, P.Span_bytes { at = Sized _; _ } -> true
         | _ -> false)
       arms
   in
@@ -530,10 +532,15 @@ let choice_case c ~m ~tag arms p ((a : P.arm), body) =
           "a case holding a record that reads to the end of its window";
       Fmt.str "%s::at(buf, %s).0.map(|s| %s(%s))" (sub_ref c sub.codec_id) p v
         (with_tag "s")
-  | P.Span_bytes { node; _ } ->
-      let size = match node with P.Span e -> e | _ -> assert false in
-      Fmt.str "let s = span(buf, %s, %s)?;\nSome(%s(%s))" p
-        (Walk.expr c.scope size) v (with_tag "s")
+  | P.Span_bytes { at; _ } ->
+      Fmt.str "let s = %s?;\nSome(%s(%s))"
+        (match at with
+        | P.Fixed f ->
+            Fmt.str "get::<%d>(buf, %s + %d)" (width_bytes f.store) p f.offset
+        | P.Sized (P.Span size) ->
+            Fmt.str "span(buf, %s, %s)" p (Walk.expr c.scope size)
+        | P.Sized _ -> invalid_arg "Rust_module.choice_case: not a span")
+        v (with_tag "s")
 
 (* The accessor [name] of a casetype or a union: the walk to its first
    case's gate, where each case's body starts, then the tag tested against
@@ -730,11 +737,9 @@ let rec value : type a. ctx -> string -> a T.typ -> string =
           | P.Held sub ->
               ( tag @ [ "s" ],
                 tag @ [ Fmt.str "%s::of_view(s)?" (sub_ref c sub.codec_id) ] )
-          | P.Span_bytes { node; _ } -> (
-              match span_literal node with
-              | Some n ->
-                  (tag @ [ "s" ], tag @ [ Fmt.str "*s.first_chunk::<%d>()?" n ])
-              | None -> (tag @ [ "s" ], tag @ [ "s" ]))
+          | P.Span_bytes { at = Fixed _; slice = false } ->
+              (tag @ [ "s" ], tag @ [ "*s" ])
+          | P.Span_bytes _ -> (tag @ [ "s" ], tag @ [ "s" ])
         in
         let args = function
           | [] -> ""
@@ -1037,7 +1042,7 @@ let span_value (r : P.record) env node =
           List.find_map
             (fun ((a : P.arm), body) ->
               match body with
-              | P.Span_bytes { node = n; _ } when n == node ->
+              | P.Span_bytes { at = Sized n; _ } when n == node ->
                   let l = List.nth sp (List.length sp - 1) in
                   Option.map
                     (fun x -> (x, l, None))

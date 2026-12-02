@@ -614,3 +614,32 @@ val text_body : (text, texts) Codec.field
 
 val text_end : (UInt8.t, texts) Codec.field
 (** [text_end] is the field {!field-end_} of {!val-texts}. *)
+
+(** The body of a {!val-literals} record, by its kind. *)
+type literal =
+  | Code of string
+  | Ref of Bytesrw.Bytes.Slice.t
+  | Fill of UInt8.t * string
+
+(** The padding of a {!val-literals} record, by its own tag. *)
+type pad = Mark of Bytesrw.Bytes.Slice.t | Gap of UInt8.t * string
+
+type literals = {
+  literal_kind : UInt8.t;
+  literal : literal;
+  pad : pad;
+  literal_end : UInt8.t;
+}
+(** A {!val-literals} record. *)
+
+val literals : literals Codec.t
+(** [literals] has case bodies of literal sizes: a kind, a union on the kind, a
+    copy of 3 bytes for kind 1, a slice of 2 for kind 2 and a copy of 1 for any
+    other, then a casetype with its own tag, a slice of 4 bytes for tag 1 and a
+    copy of the [sizeof] of a 16-bit integer for any other, then a byte. *)
+
+val literal_body : (literal, literals) Codec.field
+(** [literal_body] is the field {!field-literal} of {!val-literals}. *)
+
+val literal_pad : (pad, literals) Codec.field
+(** [literal_pad] is the field {!field-pad} of {!val-literals}. *)

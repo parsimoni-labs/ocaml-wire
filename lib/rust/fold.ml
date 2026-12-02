@@ -143,6 +143,10 @@ let case_of ~codec plan (all : P.records) ~m ~tag ~reads view_arms ~at path
              end of its window"
             path;
         Fmt.kstr ctor "%s::at(frame, %d).0?" (Records.module_of r) at
+    | P.Span_bytes { at = Fixed f; _ } ->
+        Fmt.kstr ctor "get::<%d>(frame, %d)?"
+          (Wire.Private.Layout.width_bytes f.store)
+          (at + f.offset)
     | P.Span_bytes _ ->
         (* Sized by the fields before it, as this plan binds them. *)
         Option.get (P.case_span (P.nodes plan) a)

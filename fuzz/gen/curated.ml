@@ -120,6 +120,21 @@ let registry_casetype =
         ~project:(function `Other v -> Some v | _ -> None);
     ]
 
+(* Case bodies of bytes of a literal size, explicit and the default. *)
+let registry_casetype_literal =
+  casetype_u8 "RegLiteral"
+    [
+      case ~index:1 (byte_array 3)
+        ~inject:(fun v -> `Copy v)
+        ~project:(function `Copy v -> Some v | _ -> None);
+      case ~index:2 (byte_array 0)
+        ~inject:(fun v -> `None v)
+        ~project:(function `None v -> Some v | _ -> None);
+      default_case ~tag:0xFF (byte_slice 2)
+        ~inject:(fun v -> `Slice v)
+        ~project:(function `Slice v -> Some v | _ -> None);
+    ]
+
 (* One casetype per integer carrier an enum base can take. Each dispatches the
    same two branches; what differs is what the tag's case index has to be
    projected through, which is where the projection used to assert. *)
@@ -347,6 +362,7 @@ let wrapper_gens =
     ("union_after_span", Pack union_after_span);
     ("union_sized", Pack union_sized);
     ("casetype_sized", Pack casetype_sized);
+    ("union_literal", Pack union_literal);
     ("nested(0,empty)", Pack (nested 0 empty));
     ("nested(2,uint16be)", Pack (nested 2 uint16be));
     ("nested(4,byte_array4)", Pack (nested 4 (byte_array 4)));
@@ -398,6 +414,7 @@ let composite_gens =
     ("record_bits(4+12,U16be)", Pack registry_bits_u16be);
     ("casetype_u8", Pack registry_casetype);
     ("casetype_u16be_default", Pack casetype_u16be_default);
+    ("casetype_literal", Pack registry_casetype_literal);
     ("casetype_enum_tag", Pack registry_casetype_enum_tag);
     ("casetype_lookup_tag", Pack registry_casetype_lookup_tag);
     ("casetype_u64_tag", Pack registry_casetype_u64_tag);

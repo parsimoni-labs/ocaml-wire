@@ -616,7 +616,7 @@ module Plan = struct
   and body = View_module.body =
     | Value of field
     | Held of sub
-    | Span_bytes of { node : node; slice : bool }
+    | Span_bytes of { at : bytes_at; slice : bool }
     | Nothing
 
   type record = View_module.record = {

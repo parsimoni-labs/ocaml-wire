@@ -151,6 +151,17 @@ val casetype_sized : (Wire.UInt8.t * inline_body * Wire.UInt8.t) t
     takes two bytes fewer than the field before it gives, followed by a fixed
     field. *)
 
+(** The body of {!union_literal}: a copy, a slice, or the default's tag and
+    bytes. *)
+type literal_body =
+  | Copy of string
+  | Slice of Bytesrw.Bytes.Slice.t
+  | Filler of Wire.UInt8.t * string
+
+val union_literal : (literal_body * Wire.UInt8.t) t
+(** [union_literal] is a union whose case bodies are bytes of a literal size,
+    the default's included, followed by a fixed field. *)
+
 type 'a case
 (** A single branch of a casetype. *)
 

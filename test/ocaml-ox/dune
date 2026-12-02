@@ -266,6 +266,13 @@
 (rule
  (enabled_if
   (= %{ocaml-config:ox} true))
+ (targets s_literals.ml s_literals.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
  (targets s_params.ml s_params.mli)
  (action
   (run %{dep:../ocaml/gen.exe} %{targets})))
@@ -379,6 +386,7 @@
   s_slices
   s_framed
   s_texts
+  s_literals
   s_params
   s_capture
   s_capture_step

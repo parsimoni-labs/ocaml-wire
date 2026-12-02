@@ -96,9 +96,15 @@ val leaf_field : 'a Wire.typ -> ('a, 'a) Wire.Codec.field
 val codec_of_typ : 'a Wire.typ -> 'a Wire.Codec.t
 (** [codec_of_typ typ] wraps [typ] in a one-field record codec. *)
 
-val slot : string -> 'a Wire.Field.t -> ('r -> 'a) -> 'r field_check
-(** [slot name f proj] is the checker for field [f] of a hand-built record,
-    projected with [proj]. *)
+val slot :
+  ?equal:('a -> 'a -> bool) ->
+  string ->
+  'a Wire.Field.t ->
+  ('r -> 'a) ->
+  'r field_check
+(** [slot ~equal name f proj] is the checker for field [f] of a hand-built
+    record, projected with [proj], its values compared with [equal] (defaults to
+    [( = )], which tells apart two slices of the same bytes). *)
 
 val pair_fields :
   string * 'a Wire.Field.t ->

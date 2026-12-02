@@ -518,6 +518,28 @@ let blit slice x ~at ~n =
    around it: an optional field binds its value where it is present. *)
 let env_value env l = List.assoc_opt l env
 
+(* The value in [env] of the bytes of [r] that [here] places, whether it is a
+   slice and the byte order of its integer: a field of bytes, or the body of a
+   case, bound under the field's label and the constructor's. *)
+let bytes_value (r : V.record) env here =
+  List.find_map
+    (function
+      | V.Bytes { label; at; slice; uint; _ } when here at ->
+          Option.map (fun x -> (x, slice, uint)) (env_value env label)
+      | V.Choice { switch = { path = Some (_ :: _ as sp); _ }; arms; _ } ->
+          List.find_map
+            (fun ((a : arm), body) ->
+              match body with
+              | V.Span_bytes { at; slice } when here at ->
+                  let l = List.nth sp (List.length sp - 1) in
+                  Option.map
+                    (fun x -> (x, slice, None))
+                    (env_value env (l ^ "_" ^ String.lowercase_ascii a.ctor))
+              | _ -> None)
+            arms
+      | _ -> None)
+    r.members
+
 let pp_word ppf ~p (o, base) bits =
   let v =
     String.concat " lor "
@@ -573,10 +595,9 @@ let pp_prefix ppf e env ~p fields n =
               ((f.id, shift)
               :: Option.value ~default:[] (Hashtbl.find_opt words k))
         | Bytes k -> (
-            match
-              (f.name, env_value env f.label, V.slice_of e.r.struct_ f.label)
-            with
-            | n, Some x, Some slice when n <> "" ->
+            let here = function V.Fixed g -> g.id = f.id | Sized _ -> false in
+            match bytes_value e.r env here with
+            | Some (x, slice, _) ->
                 Fmt.pf ppf
                   "if %s <> %d then %s.byte_length ~expected:%d ~actual:%s;@\n"
                   (bytes_length slice x) k errors k (bytes_length slice x);
@@ -596,27 +617,8 @@ let pp_prefix ppf e env ~p fields n =
 (* A span of bytes: a named field's, whose length must be the span's size,
    or an anonymous one, zeros. *)
 let pp_span ppf e env ~p node size =
-  let named =
-    List.find_map
-      (function
-        | V.Bytes { label; at = Sized n; slice; uint; _ } when n == node ->
-            Option.map (fun x -> (x, slice, uint)) (env_value env label)
-        | V.Choice { switch = { path = Some (_ :: _ as sp); _ }; arms; _ } ->
-            (* The body of a case, bound under the field's label and the
-               constructor's. *)
-            List.find_map
-              (fun ((a : arm), body) ->
-                match body with
-                | V.Span_bytes { node = n; slice } when n == node ->
-                    let l = List.nth sp (List.length sp - 1) in
-                    Option.map
-                      (fun x -> (x, slice, None))
-                      (env_value env (l ^ "_" ^ String.lowercase_ascii a.ctor))
-                | _ -> None)
-              arms
-        | _ -> None)
-      e.r.members
-  in
+  let here = function V.Sized n -> n == node | Fixed _ -> false in
+  let named = bytes_value e.r env here in
   let n = e.fresh () in
   Fmt.pf ppf "let %s = %s in@\n" n (text e.r size);
   Fmt.pf ppf "%s;@\n" (refuse_if (n ^ " < 0") "a negative size");

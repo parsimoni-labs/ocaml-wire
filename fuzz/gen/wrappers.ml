@@ -1099,6 +1099,89 @@ let casetype_sized =
     adversarial_value = None;
   }
 
+(* A union whose case bodies are bytes of a literal size: a copy, a slice and,
+   for the default, a copy, with a fixed field after it. *)
+type literal_body =
+  | Copy of string
+  | Slice of Bytesrw.Bytes.Slice.t
+  | Filler of Wire.UInt8.t * string
+
+let union_literal_body f_kind =
+  Wire.Field.union "body" ~on:f_kind ~casetype:"_union_literal_body"
+    [
+      Wire.case ~index:(Wire.UInt8.v 1)
+        (Wire.byte_array ~size:(Wire.int 3))
+        ~inject:(fun v -> Copy v)
+        ~project:(function Copy v -> Some v | _ -> None);
+      Wire.case ~index:(Wire.UInt8.v 2)
+        (Wire.byte_slice ~size:(Wire.int 2))
+        ~inject:(fun v -> Slice v)
+        ~project:(function Slice v -> Some v | _ -> None);
+      Wire.default
+        (Wire.byte_array ~size:(Wire.int 1))
+        ~inject:(fun tag v -> Filler (tag, v))
+        ~project:(function Filler (tag, v) -> Some (tag, v) | _ -> None);
+    ]
+
+(* A record of one of the three cases, the bytes of each from [span], which is
+   given the size the case has. *)
+let union_literal_value span =
+  Alcobar.map
+    Alcobar.[ range 3; span 3; span 2; span 1; range ~min:3 253; uint8 ]
+    (fun case copy slice filler tag tail ->
+      let body =
+        match case with
+        | 0 -> Copy copy
+        | 1 -> Slice (slice_of_string slice)
+        | _ -> Filler (Wire.UInt8.v tag, filler)
+      in
+      (body, Wire.UInt8.v tail))
+
+let union_literal =
+  let f_kind = Wire.Field.v "kind" Wire.uint8 in
+  let f_body = union_literal_body f_kind in
+  let f_tail = Wire.Field.v "tail" Wire.uint8 in
+  let kind_of (body, _) =
+    match body with
+    | Copy _ -> Wire.UInt8.v 1
+    | Slice _ -> Wire.UInt8.v 2
+    | Filler (tag, _) -> tag
+  in
+  let body_of (body, _) = body in
+  let tail_of (_, tail) = tail in
+  let codec =
+    Wire.Codec.v "_union_literal"
+      (fun _kind body tail -> (body, tail))
+      Wire.Codec.[ f_kind $ kind_of; f_body $ body_of; f_tail $ tail_of ]
+  in
+  let equal_body a b =
+    match (a, b) with
+    | Slice a, Slice b -> slice_equal a b
+    | (Copy _ | Slice _ | Filler _), _ -> a = b
+  in
+  {
+    codec;
+    typ = Wire.codec codec;
+    positive =
+      Alcobar.map
+        Alcobar.[ union_literal_value Alcobar.bytes_fixed ]
+        (fun value ->
+          let buf = Bytes.create (Wire.Codec.size codec value) in
+          Wire.Codec.encode codec value buf ~off:0;
+          (value, buf));
+    random = bytes_any;
+    adversarial = bytes_any;
+    equal = (fun (a, x) (b, y) -> x = y && equal_body a b);
+    env = None;
+    fields =
+      [
+        slot "kind" f_kind kind_of;
+        slot ~equal:equal_body "body" f_body body_of;
+        slot "tail" f_tail tail_of;
+      ];
+    adversarial_value = Some (union_literal_value byte_lengths_around);
+  }
+
 (* {1 Casetype} *)
 
 type 'a case =

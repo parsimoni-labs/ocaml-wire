@@ -1045,3 +1045,68 @@ let texts =
         text_body;
         text_end;
       ]
+
+type literal =
+  | Code of string
+  | Ref of Bytesrw.Bytes.Slice.t
+  | Fill of UInt8.t * string
+
+type pad = Mark of Bytesrw.Bytes.Slice.t | Gap of UInt8.t * string
+
+type literals = {
+  literal_kind : UInt8.t;
+  literal : literal;
+  pad : pad;
+  literal_end : UInt8.t;
+}
+
+let literal_kind = Field.v "kind" uint8
+
+let literal_body =
+  Codec.(
+    Field.union "body" ~on:literal_kind ~casetype:"LiteralBody"
+      [
+        case ~index:(UInt8.v 1)
+          (byte_array ~size:(int 3))
+          ~inject:(fun s -> Code s)
+          ~project:(function Code s -> Some s | _ -> None);
+        case ~index:(UInt8.v 2)
+          (byte_slice ~size:(int 2))
+          ~inject:(fun s -> Ref s)
+          ~project:(function Ref s -> Some s | _ -> None);
+        default
+          (byte_array ~size:(int 1))
+          ~inject:(fun t s -> Fill (t, s))
+          ~project:(function Fill (t, s) -> Some (t, s) | _ -> None);
+      ]
+    $ fun r -> r.literal)
+
+let literal_pad =
+  Codec.(
+    Field.v "pad"
+      (casetype "LiteralPad" uint8
+         [
+           case ~index:(UInt8.v 1)
+             (byte_slice ~size:(int 4))
+             ~inject:(fun s -> Mark s)
+             ~project:(function Mark s -> Some s | _ -> None);
+           default
+             (byte_array ~size:(sizeof uint16be))
+             ~inject:(fun t s -> Gap (t, s))
+             ~project:(function Gap (t, s) -> Some (t, s) | _ -> None);
+         ])
+    $ fun r -> r.pad)
+
+let literal_end = Codec.(Field.v "last" uint8 $ fun r -> r.literal_end)
+
+let literals =
+  Codec.v "Literals"
+    (fun literal_kind literal pad literal_end ->
+      { literal_kind; literal; pad; literal_end })
+    Codec.
+      [
+        (literal_kind $ fun r -> r.literal_kind);
+        literal_body;
+        literal_pad;
+        literal_end;
+      ]

@@ -222,6 +222,98 @@ let test_slice () =
       Alcotest.(check bool) "no copy" true (Slice.bytes s == buf)
   | _ -> Alcotest.fail "no slice"
 
+module L = S_literals
+
+(* A {!Schemas.literals} record: its kind, the body, the pad's tag and bytes,
+   and [0x55]. *)
+let literals =
+  List.map
+    (fun (what, s) -> (what, Bytes.of_string s))
+    [
+      ("a copy, a slice", "\001abc\001wxyz\x55");
+      ("a slice, a default", "\002de\009uv\x55");
+      ("two defaults", "\007f\000uv\x55");
+    ]
+
+let slice s = Bytesrw.Bytes.Slice.to_string s
+
+let show_literal = function
+  | Schemas.Code s -> "Case_1 " ^ s
+  | Ref s -> "Case_2 " ^ slice s
+  | Fill (t, s) -> Fmt.str "Default %d %s" (u8 t) s
+
+let show_pad = function
+  | Schemas.Mark s -> "Case_1 " ^ slice s
+  | Gap (t, s) -> Fmt.str "Default %d %s" (u8 t) s
+
+let literal : L.Body.t -> string = function
+  | Case_1 s -> "Case_1 " ^ s
+  | Case_2 s -> "Case_2 " ^ slice s
+  | Default (t, s) -> Fmt.str "Default %d %s" (u8 t) s
+
+let pad : L.Pad.t -> string = function
+  | Case_1 s -> "Case_1 " ^ slice s
+  | Default (t, s) -> Fmt.str "Default %d %s" (u8 t) s
+
+(* A case of bytes of a literal size, explicit or the default, is read as the
+   codec reads it, a slice being the buffer's own bytes, written back by
+   [encode], and refused by it where its value does not have that size. *)
+let test_literals () =
+  let str what = Alcotest.(check string) what in
+  List.iter
+    (fun (what, buf) ->
+      let want = Result.get_ok (Codec.decode Schemas.literals buf ~off:0) in
+      let v = Result.get_ok (L.check buf ~off:0) in
+      str (what ^ ": body")
+        (show_literal want.literal)
+        (Option.fold ~none:"none" ~some:literal (L.body v));
+      str (what ^ ": pad") (show_pad want.pad)
+        (Option.fold ~none:"none" ~some:pad (L.pad v));
+      (match (L.body v, L.pad v) with
+      | Some (Case_2 s), _ | _, Some (Case_1 s) ->
+          Alcotest.(check bool)
+            (what ^ ": no copy") true
+            (Bytesrw.Bytes.Slice.bytes s == buf)
+      | _ -> ());
+      let r = Result.get_ok (L.decode buf ~off:0) in
+      str
+        (what ^ ": body of the value")
+        (show_literal want.literal)
+        (literal r.body);
+      str (what ^ ": pad of the value") (show_pad want.pad) (pad r.pad);
+      Alcotest.(check int) (what ^ ": size") (Bytes.length buf) (L.size r);
+      let out = Bytes.make (Bytes.length buf) '\xaa' in
+      L.encode r out ~off:0;
+      str (what ^ ": encode") (Bytes.to_string buf) (Bytes.to_string out))
+    literals;
+  let r = Result.get_ok (L.decode (snd (List.hd literals)) ~off:0) in
+  let refused what r =
+    match L.encode r (Bytes.make 64 '\xaa') ~off:0 with
+    | () -> Alcotest.failf "%s: encoded" what
+    | exception Invalid_argument _ -> ()
+  in
+  refused "a case of 2 bytes for 3" { r with body = Case_1 "ab" };
+  refused "a default of 3 bytes for 2"
+    { r with pad = Default (UInt8.v 9, "uvw") }
+
+(* The check and [decode] refuse each prefix of a record as the codec does. *)
+let test_literals_short () =
+  List.iter
+    (fun (what, buf) ->
+      for n = 0 to Bytes.length buf do
+        let buf = Bytes.sub buf 0 n in
+        let what = Fmt.str "%s: %d bytes" what n in
+        Alcotest.(check string)
+          (what ^ ": check")
+          (show (View.check Schemas.literals buf ~off:0))
+          (show (L.check buf ~off:0));
+        Alcotest.(check string)
+          (what ^ ": decode")
+          (show (Codec.decode Schemas.literals buf ~off:0))
+          (show (L.decode buf ~off:0))
+      done)
+    literals
+
 let suite =
   ( "cases",
     [
@@ -231,4 +323,7 @@ let suite =
       Alcotest.test_case "cases written after the check" `Quick test_rewritten;
       Alcotest.test_case "folds of a case" `Quick test_fold;
       Alcotest.test_case "a case of a slice" `Quick test_slice;
+      Alcotest.test_case "cases of a literal size" `Quick test_literals;
+      Alcotest.test_case "cases of a literal size cut short" `Quick
+        test_literals_short;
     ] )

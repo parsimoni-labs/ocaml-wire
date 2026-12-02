@@ -41,13 +41,14 @@ type member =
     {!Planner.Span} or a {!Planner.Tail} of the plan. *)
 and bytes_at = Fixed of field | Sized of node
 
-(** The body of a case: a scalar, a record, a span of bytes, the {!Planner.Span}
-    of the plan, sized by a literal or by the fields before the casetype, a
-    slice of the buffer when [slice], or nothing. *)
+(** The body of a case: a scalar, a record, a span of bytes,
+    {!constructor-Fixed} where its size is a literal and {!constructor-Sized}
+    where the fields before the casetype give it, a slice of the buffer when
+    [slice], or nothing. *)
 and body =
   | Value of field
   | Held of sub
-  | Span_bytes of { node : node; slice : bool }
+  | Span_bytes of { at : bytes_at; slice : bool }
   | Nothing
 
 type record = {
@@ -135,10 +136,6 @@ val validate_fn : record -> string
 
 val record_of_sub : t -> sub -> record
 (** [record_of_sub t sub] is the record of [t] the field [sub] holds. *)
-
-val slice_of : Wire.Private.Types.struct_ -> string -> bool option
-(** [slice_of s label] is whether the named field of bytes [label] of [s] is a
-    slice rather than a string, [None] when it is no such field. *)
 
 val gated : record -> field -> bool
 (** [gated r f] is [true] when an optional field of [r] holds [f]. *)

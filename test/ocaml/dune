@@ -181,6 +181,11 @@
   (run ./gen.exe %{targets})))
 
 (rule
+ (targets s_literals.ml s_literals.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
  (targets s_params.ml s_params.mli)
  (action
   (run ./gen.exe %{targets})))
@@ -252,6 +257,7 @@
   s_slices
   s_framed
   s_texts
+  s_literals
   s_params
   s_huge
   s_nested

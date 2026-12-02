@@ -293,8 +293,10 @@ let registry_shapes =
     "union_after_span";
     "union_sized";
     "casetype_sized";
+    "union_literal";
     "casetype_u8";
     "casetype_u16be_default";
+    "casetype_literal";
     "casetype_enum_tag";
     "casetype_lookup_tag";
     "casetype_u64_tag";

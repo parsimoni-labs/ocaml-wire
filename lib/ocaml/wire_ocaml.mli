@@ -982,12 +982,14 @@ module Plan : sig
       span of the plan. *)
   and bytes_at = Fixed of field | Sized of node
 
-  (** The body of a case: a scalar, a record, a span of bytes, the span node of
-      the plan, a slice of the buffer when [slice], or nothing. *)
+  (** The body of a case: a scalar, a record, a span of bytes,
+      {!constructor-Fixed} where its size is a literal and {!constructor-Sized}
+      where the fields before the casetype give it, a slice of the buffer when
+      [slice], or nothing. *)
   and body =
     | Value of field
     | Held of sub
-    | Span_bytes of { node : node; slice : bool }
+    | Span_bytes of { at : bytes_at; slice : bool }
     | Nothing
 
   type record = {

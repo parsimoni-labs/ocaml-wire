@@ -42,7 +42,11 @@ let test_bytes () =
   fold "body::View::Default((f2_kind as u8), span(frame, 2, (f1_len - 1i64))?)";
   has "fold"
     (rs ~fold:[ "body" ] Schemas.slices)
-    "body::View::Case1(span(frame, 2, (f1_n - 2i64))?)"
+    "body::View::Case1(span(frame, 2, (f1_n - 2i64))?)";
+  let fold = has "fold" (rs ~fold:[ "body" ] Schemas.literals) in
+  fold "body::View::Case1(get::<3>(frame, 1)?)";
+  fold "body::View::Case2(get::<2>(frame, 1)?)";
+  fold "body::View::Default((f1_kind as u8), get::<1>(frame, 1)?)"
 
 (* A path that names no field of the codec is refused, naming it. *)
 let test_refused () =

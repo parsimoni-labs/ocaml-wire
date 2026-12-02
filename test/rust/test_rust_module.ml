@@ -182,6 +182,24 @@ let test_cases () =
   has "Kind::InvalidTag(";
   has "F: FnMut(A, u8, Option<u16>, u8) -> A,"
 
+(* A case of bytes is typed as a field of bytes is: borrowed, as an array
+   where its size is a literal, and the array itself in the value of a
+   [byte_array] of a literal size. *)
+let test_case_bytes () =
+  let literals = has "literals" (rs Schemas.literals) in
+  literals "pub enum View<'a> {\n        Case1(&'a [u8; 3]),";
+  literals "Case2(&'a [u8; 2]),";
+  literals "Default(u8, &'a [u8; 1]),";
+  literals "pub enum Record<'a> {\n        Case1([u8; 3]),";
+  literals "Default(u8, [u8; 1]),";
+  literals "    pub body: body::Record<'a>,";
+  (* A [sizeof] is no literal: borrowed in the value too. *)
+  literals "Case1(&'a [u8; 4]),\n        Default(u8, &'a [u8]),";
+  literals "    pub pad: pad::Record<'a>,";
+  let texts = has "texts" (rs Schemas.texts) in
+  texts "pub enum View<'a> {\n        Case1(&'a [u8]),";
+  texts "pub enum Record<'a> {\n        Case1(&'a [u8]),"
+
 (* A codec's inputs follow [off] and [len] in each function that checks,
    decodes or encodes, in the carriers of their types, and the view holds
    them; an output is an accessor of the view, and the check fails where the
@@ -231,6 +249,7 @@ let suite =
       Alcotest.test_case "bytes that each pass a condition" `Quick
         test_bytes_where;
       Alcotest.test_case "casetypes and unions" `Quick test_cases;
+      Alcotest.test_case "cases of bytes" `Quick test_case_bytes;
       Alcotest.test_case "parameters and an action" `Quick test_params;
       Alcotest.test_case "string literals" `Quick test_literals;
     ] )

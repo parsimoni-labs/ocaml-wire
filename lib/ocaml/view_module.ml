@@ -39,7 +39,7 @@ and bytes_at = Fixed of field | Sized of node
 and body =
   | Value of field
   | Held of sub
-  | Span_bytes of { node : node; slice : bool }
+  | Span_bytes of { at : bytes_at; slice : bool }
   | Nothing
 
 type record = {
@@ -218,15 +218,38 @@ let elements_member s label node =
   let slice = typ_of s label { read = elems_slice } = Some true in
   Elements { name = label; label; node; slice }
 
+(* What the gate of the case [a] of [nodes] holds. *)
+let case_nodes nodes (a : arm) =
+  List.find_map
+    (function
+      | Gate (_, q, _, body) when q.id = a.presence.id -> Some body | _ -> None)
+    nodes
+
 (* The size of the bytes of the case [a] of [nodes], when its body is a span. *)
 let case_span nodes (a : arm) =
-  if Option.is_none a.span then None
-  else
-    List.find_map
-      (function
-        | Gate (_, q, _, [ Span e ]) when q.id = a.presence.id -> Some e
-        | _ -> None)
-      nodes
+  match (a.span, case_nodes nodes a) with
+  | Some _, Some [ Span e ] -> Some e
+  | Some _, Some [ Prefix ([ { store = Layout.Bytes n; _ } ], _) ] ->
+      Some (T.Int n)
+  | _ -> None
+
+(* The body of the case [a] of [nodes], of the casetype or union [name]. *)
+let case_body subs nodes ~name (a : arm) =
+  let body = case_nodes nodes a in
+  match (Option.map (marker subs) body, body, a.span) with
+  | Some (Some sub), _, _ -> Held sub
+  | _, Some [], _ -> Nothing
+  | _, Some [ Prefix ([ f ], _) ], _ when Option.is_some f.output -> Value f
+  | _, Some [ Prefix ([ ({ store = Layout.Bytes _; _ } as f) ], _) ], Some slice
+    ->
+      Span_bytes { at = Fixed f; slice }
+  | _, Some [ (Span _ as node) ], Some slice ->
+      Span_bytes { at = Sized node; slice }
+  | _ ->
+      fail_unsupported
+        "field %s: a case whose body is not a scalar, a record, a span of \
+         bytes or nothing"
+        name
 
 (* The member of the casetype or union [sw], at the gate of its first case,
    whose bodies are those of the gates of [nodes]. *)
@@ -253,33 +276,13 @@ let choice_member ~top ~bound subs nodes (sw : switch) =
           "field %s: a casetype or a union inside an optional field or a sized \
            region, or whose tag one holds"
           name;
-      let body_of (a : arm) =
-        let body =
-          List.find_map
-            (function
-              | Gate (_, q, _, b) when q.id = a.presence.id -> Some b
-              | _ -> None)
-            nodes
-        in
-        match (Option.map (marker subs) body, body) with
-        | Some (Some sub), _ -> Held sub
-        | _, Some [] -> Nothing
-        | _, Some [ Prefix ([ f ], _) ] when Option.is_some f.output -> Value f
-        | _, Some [ (Span _ as node) ] when Option.is_some a.span ->
-            Span_bytes { node; slice = Option.get a.span }
-        | _ ->
-            fail_unsupported
-              "field %s: a case whose body is not a scalar, a record, a span \
-               of bytes or nothing"
-              name
-      in
       [
         Choice
           {
             name;
             module_name = String.capitalize_ascii name;
             switch = sw;
-            arms = List.map (fun a -> (a, body_of a)) sw.arms;
+            arms = List.map (fun a -> (a, case_body subs nodes ~name a)) sw.arms;
           };
       ]
 
@@ -1327,6 +1330,17 @@ let span_length w ~bad (size : int T.expr) p =
       let q = skip w ~bad ~ahead:None size p in
       Fmt.str "(%s - %s)" (ptext q) (ptext p)
 
+(* The bytes [at] places from [p], as [make] reads them at a position over a
+   length, once they are known to lie in the buffer. *)
+let placed_bytes w ~bad ~make at p =
+  match at with
+  | Fixed f ->
+      let n = width_bytes f.store in
+      ignore (room w ~bad p (f.offset + n));
+      make (ptext { p with at = p.at + f.offset }) (string_of_int n)
+  | Sized (Span size) -> make (ptext p) (span_length w ~bad size p)
+  | Sized _ -> invalid_arg "View_module.placed_bytes: not a span"
+
 (* The accessor of a field of bytes: a slice of the buffer, which keeps the
    buffer and so takes it global, or a copy, read as the mode reads a
    buffer. *)
@@ -1346,11 +1360,8 @@ let bytes_accessor ppf ~target ~stop ~inputs ~run ~name ~at ~slice ~uint =
   let bad = absent_where absent in
   (match at with
     | Fixed f ->
-        let n = width_bytes f.store in
         run ~absent ~bad ~target:(Field f.id) ~finish:(fun w _ p ->
-            ignore (room w ~bad p (f.offset + n));
-            emit w "%s"
-              (make (ptext { p with at = p.at + f.offset }) (string_of_int n)))
+            emit w "%s" (placed_bytes w ~bad ~make at p))
     | Sized (Tail (kind, _) as node) ->
         (* The bytes its window has left, as the codec reads them again: none
            where one that must be zero is not, or where none is. *)
@@ -1359,9 +1370,8 @@ let bytes_accessor ppf ~target ~stop ~inputs ~run ~name ~at ~slice ~uint =
             within w ~bad p;
             tail_bytes w ~u ~absent ~make kind p)
     | Sized node ->
-        let size = match node with Span e -> e | _ -> assert false in
         run ~absent ~bad ~target:(Bytes_span node) ~finish:(fun w _ p ->
-            emit w "%s" (make (ptext p) (span_length w ~bad size p))))
+            emit w "%s" (placed_bytes w ~bad ~make at p)))
   |> pp_function ~stop ~inputs ppf ~target ~name
        ~ret:
          (if Option.is_some uint then " : Wire_runtime.UInt63.t"
@@ -1473,13 +1483,14 @@ let case_view w ~target ~t ~md ~tag (a : arm) body p =
       else
         Fmt.str "if %s > %s - %d then None else %s" (ptext p) w.limit sub_fixed
           some
-  | Span_bytes { node; slice } ->
+  | Span_bytes { at; slice } ->
       (* Its bytes found again, as the accessor of a field of bytes finds
          them. *)
-      let size = match node with Span e -> e | _ -> assert false in
-      let n = span_length w ~bad:(absent_where "None") size p in
-      Fmt.str "Some (%s (%s))" ctor
-        (with_tag (bytes_text (mode target).src ~slice (ptext p) n))
+      placed_bytes w ~bad:(absent_where "None")
+        ~make:(bytes_text (mode target).src ~slice)
+        at p
+      |> with_tag
+      |> Fmt.str "Some (%s (%s))" ctor
 
 (* The accessor of a casetype or a union: the walk to its first case's gate,
    where each case's body starts, then the tag tested against each case in

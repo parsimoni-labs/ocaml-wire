@@ -150,8 +150,8 @@ let codec_of_typ typ =
    time: bitfields sharing a base word, and a span whose size a preceding field
    supplies. The names are for failure messages; the accessors resolve the slot
    from the Wire field. *)
-let slot name f proj =
-  Field_check { name; field = Wire.Codec.( $ ) f proj; proj; equal = ( = ) }
+let slot ?(equal = ( = )) name f proj =
+  Field_check { name; field = Wire.Codec.( $ ) f proj; proj; equal }
 
 let pair_fields (name_a, f_a) (name_b, f_b) =
   [ slot name_a f_a fst; slot name_b f_b snd ]
