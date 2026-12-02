@@ -83,6 +83,7 @@ let modules =
     Wire_rust.v ~name:"stack_checks" ~fold:[] Packet_stack.codec;
     Wire_rust.v ~name:"literals" ~fold:[ "body" ] Schemas.literals;
     (* A fold takes no input parameter. *)
+    Wire_rust.v ~name:"sized_by" Schemas.sized_by;
     Wire_rust.v ~name:"params" Schemas.params;
     v "capture" Packet_stack.capture;
     v "always" (constant true);

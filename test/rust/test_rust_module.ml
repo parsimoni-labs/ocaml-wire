@@ -198,7 +198,10 @@ let test_case_bytes () =
   literals "    pub pad: pad::Record<'a>,";
   let texts = has "texts" (rs Schemas.texts) in
   texts "pub enum View<'a> {\n        Case1(&'a [u8]),";
-  texts "pub enum Record<'a> {\n        Case1(&'a [u8]),"
+  texts "pub enum Record<'a> {\n        Case1(&'a [u8]),";
+  let sized_by = has "sized_by" (rs Schemas.sized_by) in
+  sized_by "Default(u8, &'a [u8]),";
+  sized_by "locate(self.buf, self.at as i64, self.i1_n)"
 
 (* A codec's inputs follow [off] and [len] in each function that checks,
    decodes or encodes, in the carriers of their types, and the view holds

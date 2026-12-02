@@ -314,6 +314,47 @@ let test_literals_short () =
       done)
     literals
 
+module P = S_sized_by
+
+(* A case of bytes an input parameter sizes, against the codec with the same
+   input, a size below zero included. *)
+let test_sized_by () =
+  let frame tag body = Fmt.kstr Bytes.of_string "%c%s\x55" tag body in
+  let bodies = [ ""; "a"; "ab"; "abc" ] and tags = [ '\001'; '\007' ] in
+  let each n buf =
+    let what = Fmt.str "n = %d: %S" n (Bytes.to_string buf) in
+    let str w = Alcotest.(check string) (what ^ ": " ^ w) in
+    let env =
+      Param.bind Schemas.sized_by_n (UInt8.v n) (Codec.env Schemas.sized_by)
+    in
+    let n = UInt8.v n in
+    let want = Codec.decode ~env Schemas.sized_by buf ~off:0 in
+    let check = P.check buf ~off:0 ~n and decode = P.decode buf ~off:0 ~n in
+    str "check" (show want) (show check);
+    str "decode" (show want) (show decode);
+    match (want, check, decode) with
+    | Ok (want, _), Ok v, Ok r ->
+        let want =
+          match want with
+          | Exact s -> "Case_1 " ^ s
+          | Rest (t, s) -> Fmt.str "Default %d %s" (u8 t) (slice s)
+        and body : P.Body.t -> string = function
+          | Case_1 s -> "Case_1 " ^ s
+          | Default (t, s) -> Fmt.str "Default %d %s" (u8 t) (slice s)
+        in
+        str "body" want (Option.fold ~none:"none" ~some:body (P.body v));
+        str "body of the value" want (body r.body);
+        let out = Bytes.make (P.size ~n r) '\xaa' in
+        P.encode r out ~off:0 ~n;
+        str "encode"
+          (Bytes.sub_string buf 0 (Bytes.length out))
+          (Bytes.to_string out)
+    | _ -> ()
+  in
+  for n = 0 to 4 do
+    List.iter (fun t -> List.iter (fun b -> each n (frame t b)) bodies) tags
+  done
+
 let suite =
   ( "cases",
     [
@@ -326,4 +367,5 @@ let suite =
       Alcotest.test_case "cases of a literal size" `Quick test_literals;
       Alcotest.test_case "cases of a literal size cut short" `Quick
         test_literals_short;
+      Alcotest.test_case "cases sized by a parameter" `Quick test_sized_by;
     ] )

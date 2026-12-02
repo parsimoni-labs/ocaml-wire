@@ -294,25 +294,25 @@ let switch_at switches (p : output) =
       List.exists (fun (a : arm) -> a.presence.id = p.id) sw.arms)
     switches
 
-(* The member of the casetype or union of [switches] at the gate of its
-   first case, of presence [p]; the gates of its other cases have none. *)
-let switch_member ~top subs switches nodes (p : output) =
-  let sw = Option.get (switch_at switches p) in
-  (* The fields the walk binds at the level of [nodes]. *)
+(* The member of the casetype or union of [plan] at the gate of its first
+   case, of presence [p]; the gates of its other cases have none. *)
+let switch_member ~top subs (plan : plan) nodes (p : output) =
+  let sw = Option.get (switch_at plan.switches p) in
+  (* The fields the walk binds at the level of [nodes], and the input
+     parameters, which the view holds. *)
+  let fields = function Prefix (fields, _) -> fields | _ -> [] in
   let bound =
-    List.concat_map
-      (function
-        | Prefix (fields, _) -> List.map (fun (f : field) -> f.id) fields
-        | _ -> [])
-      nodes
+    List.map
+      (fun (f : field) -> f.id)
+      (plan.inputs @ List.concat_map fields nodes)
   in
   match sw.arms with
   | first :: _ when first.presence.id = p.id ->
       choice_member ~top ~bound subs nodes sw
   | _ -> []
 
-let rec members_of ?(top = true) s subs spans switches nodes =
-  let members_of = members_of ~top:false s subs spans switches in
+let rec members_of ?(top = true) s subs spans (plan : plan) nodes =
+  let members_of = members_of ~top:false s subs spans plan in
   List.concat_map
     (function
       | Prefix (fields, _) ->
@@ -343,8 +343,8 @@ let rec members_of ?(top = true) s subs spans switches nodes =
           | None -> [])
       | Span _ | Test _ | Tail _ | Elems _ | Act _ -> []
       | Region (_, _, body) -> members_of body
-      | Gate (_, p, _, _) when Option.is_some (switch_at switches p) ->
-          switch_member ~top subs switches nodes p
+      | Gate (_, p, _, _) when Option.is_some (switch_at plan.switches p) ->
+          switch_member ~top subs plan nodes p
       | Gate (_, p, _, body) -> (
           match marker subs body with
           | Some sub -> (
@@ -387,7 +387,7 @@ let record_of ~pick ~reserved ~id ~codec_name ~module_name ~fixed_size s =
   in
   let members =
     List.map (escape reserved)
-      (members_of s subs spans plan.switches plan.nodes
+      (members_of s subs spans plan plan.nodes
       @ List.map
           (fun (f : field) -> Result { name = f.label; field = f })
           plan.results)
@@ -1495,7 +1495,8 @@ let case_view w ~target ~t ~md ~tag (a : arm) body p =
 (* The accessor of a casetype or a union: the walk to its first case's gate,
    where each case's body starts, then the tag tested against each case in
    the order of their gates, as the check selects one, read again. *)
-let choice_accessor ppf ~target ~t ~run_in ~stop ~name ~md (sw : switch) arms =
+let choice_accessor ppf ~target ~t ~run_in ~stop ~inputs ~name ~md (sw : switch)
+    arms =
   let held =
     List.exists
       (function
@@ -1523,7 +1524,8 @@ let choice_accessor ppf ~target ~t ~run_in ~stop ~name ~md (sw : switch) arms =
             go rest
       in
       go arms)
-  |> pp_function ~stop ppf ~target ~name ~ret:(Fmt.str " : %s.t option" md)
+  |> pp_function ~stop ~inputs ppf ~target ~name
+       ~ret:(Fmt.str " : %s.t option" md)
 
 let accessor ppf ~target ~t ~ends (r : record) member =
   let m = mode target in
@@ -1574,7 +1576,7 @@ let accessor ppf ~target ~t ~ends (r : record) member =
   | Elements { name; node; slice; _ } ->
       elements_accessor ppf ~target ~t ~stop ~inputs ~run ~name ~slice node
   | Choice { name; module_name = md; switch = sw; arms } ->
-      choice_accessor ppf ~target ~t ~run_in ~stop ~name ~md sw arms
+      choice_accessor ppf ~target ~t ~run_in ~stop ~inputs ~name ~md sw arms
   | Result { name; field = f } ->
       (* The actions run again from the fields they read and the inputs the
          view holds: the view holds no output. *)

@@ -186,6 +186,11 @@
   (run ./gen.exe %{targets})))
 
 (rule
+ (targets s_sized_by.ml s_sized_by.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
  (targets s_params.ml s_params.mli)
  (action
   (run ./gen.exe %{targets})))
@@ -258,6 +263,7 @@
   s_framed
   s_texts
   s_literals
+  s_sized_by
   s_params
   s_huge
   s_nested

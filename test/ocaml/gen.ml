@@ -88,6 +88,7 @@ let () =
         v ~name:"s_framed" ~folds:[ fold_paths [ "body" ] ] Schemas.framed;
         v ~name:"s_texts" ~folds:[ fold_paths [ "body"; "last" ] ] Schemas.texts;
         v ~name:"s_literals" ~folds:[ fold_paths [ "body" ] ] Schemas.literals;
+        v ~name:"s_sized_by" Schemas.sized_by;
         v ~name:"s_params" Schemas.params;
         v ~name:"s_huge" ~folds:[ fold_paths [ "flag"; "tail" ] ] Schemas.huge;
         v ~name:"s_nested"

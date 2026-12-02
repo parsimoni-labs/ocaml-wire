@@ -643,3 +643,13 @@ val literal_body : (literal, literals) Codec.field
 
 val literal_pad : (pad, literals) Codec.field
 (** [literal_pad] is the field {!field-pad} of {!val-literals}. *)
+
+(** The body of a {!val-sized_by} record, by its own tag. *)
+type sized_by = Exact of string | Rest of UInt8.t * Bytesrw.Bytes.Slice.t
+
+val sized_by_n : (UInt8.t, Param.input) Param.t
+(** [sized_by_n] is the input that sizes the bodies of {!val-sized_by}. *)
+
+val sized_by : (sized_by * UInt8.t) Codec.t
+(** [sized_by] is a casetype with its own tag, a copy of {!sized_by_n} bytes for
+    tag 1 and a slice of one fewer for any other, then a byte. *)

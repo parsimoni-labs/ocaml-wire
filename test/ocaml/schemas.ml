@@ -1110,3 +1110,28 @@ let literals =
         literal_pad;
         literal_end;
       ]
+
+type sized_by = Exact of string | Rest of UInt8.t * Bytesrw.Bytes.Slice.t
+
+let sized_by_n = Param.input "n" uint8
+
+let sized_by_body =
+  Codec.(
+    Field.v "body"
+      (casetype "SizedByBody" uint8
+         [
+           case ~index:(UInt8.v 1)
+             (byte_array ~size:(Param.expr sized_by_n))
+             ~inject:(fun s -> Exact s)
+             ~project:(function Exact s -> Some s | _ -> None);
+           default
+             (byte_slice ~size:Expr.(Param.expr sized_by_n - int 1))
+             ~inject:(fun t s -> Rest (t, s))
+             ~project:(function Rest (t, s) -> Some (t, s) | _ -> None);
+         ])
+    $ fst)
+
+let sized_by =
+  Codec.v "SizedBy"
+    (fun body last -> (body, last))
+    Codec.[ sized_by_body; Field.v "last" uint8 $ snd ]
