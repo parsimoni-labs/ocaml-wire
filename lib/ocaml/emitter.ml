@@ -446,11 +446,12 @@ let output_text w (o : output) =
    rest of the walk becomes a function of its own, defined before the
    functions that call it, which takes the variables it reads as labelled
    arguments. Each is [[@inline always]], so the compiled walk is the one
-   function it would be without the cuts. A cut is refused where the rest
-   jumps to a join outside it, which must stay in the function that defines
-   it, and in a walk with slots, which a function would capture. An F* walk
-   writes the body in place: F* checks a function on its own, without the
-   tests on the path to its call, which its loads and its arithmetic need. *)
+   function it would be without the cuts, up to [max_inlined]. A cut is
+   refused where the rest jumps to a join outside it, which must stay in the
+   function that defines it, and in a walk with slots, which a function
+   would capture. An F* walk writes the body in place: F* checks a function
+   on its own, without the tests on the path to its call, which its loads
+   and its arithmetic need. *)
 
 let max_depth = 4
 let max_decisions = 9
@@ -461,6 +462,10 @@ let max_decisions = 9
    walk, [reserve] characters long, whose lines ocamlformat fills more. *)
 let max_chars = 1600
 let room c = max_chars - 200 - (c.reserve * 4 / 5)
+
+(* The characters of cuts a walk inlines; the cuts past it are calls, since
+   the register allocator's memory grows faster than the function. *)
+let max_inlined = 32_000
 
 let can_cut w =
   Option.is_some w.cuts && (not w.pinned) && Sset.is_empty w.m.slots
@@ -513,8 +518,13 @@ let cut w ~label body =
           ( String.concat " " (List.map param params),
             String.concat " " (List.map (fun (v, _) -> "~" ^ v) params) )
       in
-      Fmt.pf (Fmt.with_buffer c.defs) "let[@inline always] %s %s =\n%s\n\n%!"
-        name formal (String.concat "\n" lines);
+      let text = String.concat "\n" lines in
+      let inline =
+        if Buffer.length c.defs + String.length text > max_inlined then "never"
+        else "always"
+      in
+      Fmt.pf (Fmt.with_buffer c.defs) "let[@inline %s] %s %s =\n%s\n\n%!" inline
+        name formal text;
       pf w "%s %s@\n" name actual
   | _ -> body w
 

@@ -284,6 +284,10 @@
   whole space packets runs 38 instructions per packet on OxCaml where it ran
   64 (#646, @samoht)
 
+- A generated walk inlines its cut functions up to 32 KB of code and calls the
+  rest, so the compiler's memory stays bounded on large codecs: the fuzz
+  scanners compile in 490 MB at most where one took 845 MB (#648, @samoht)
+
 - A generated fold reads the next frame's place and kind before it walks the
   current one: its MAWI scan takes 28% fewer cycles on OxCaml, fewer than
   `pnet_packet`, and 18 to 29% fewer on OCaml (#516, #520, #558, @samoht)
