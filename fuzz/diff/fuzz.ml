@@ -35,10 +35,10 @@ let pp_verdict ppf = function
    error of a clean rejection. Any exception surfaces as a crash, which is
    itself a divergence to report.
 
-   [Codec.validate] is the gate a caller actually runs on untrusted input and
-   the closer counterpart of a C validator, since it checks without building a
-   record. Run it alongside, so a refinement that reaches one of the two OCaml
-   paths but not the other is caught here rather than papered over by whichever
+   [View.check] is the gate a caller actually runs on untrusted input and the
+   closer counterpart of a C validator, since it checks without building a
+   record. Run it alongside, with the same error expected, so a refinement that
+   reaches one of the two OCaml paths but not the other is caught here rather than papered over by whichever
    one the C side happens to agree with. The same codec with its fast paths off
    must reach the same verdict too. *)
 let general_verdict (Pack g) =
@@ -48,11 +48,11 @@ let general_verdict (Pack g) =
 let ocaml_accepts label (Pack g) general b =
   let c = codec g in
   let decoded = rejection (Wire.Codec.decode c b ~off:0) in
-  let validated = rejection (Wire.Codec.validate c b ~off:0) in
+  let checked = rejection (Wire.View.check c b ~off:0) in
   let slow = general b in
-  if Option.is_none decoded <> Option.is_none validated then
-    failf "%s: on %a, OCaml decode %a but Codec.validate %a" label pp_hex
-      (Bytes.to_string b) pp_verdict decoded pp_verdict validated;
+  if not (Option.equal Wire.Error.equal decoded checked) then
+    failf "%s: on %a, OCaml decode %a but View.check %a" label pp_hex
+      (Bytes.to_string b) pp_verdict decoded pp_verdict checked;
   if Option.is_none decoded <> Option.is_none slow then
     failf "%s: on %a, OCaml decode %a but its general path %a" label pp_hex
       (Bytes.to_string b) pp_verdict decoded pp_verdict slow;

@@ -3,10 +3,11 @@
 open Wire
 open Test_helpers
 
-(* A codec with no checks (plain scalars and byte spans) must validate without
-   allocating: a hot read path validates a header then reads fields zero-copy,
-   so a per-validate allocation here turns an O(log N) seek into O(N log N)
-   garbage. Validate runs the structural bounds check but no validator pass. *)
+(* A codec with no checks (plain scalars and byte spans) must check without
+   allocating more than the view it answers: a hot read path checks a header
+   then reads fields zero-copy, so a per-check allocation that grows with the
+   codec turns an O(log N) seek into O(N log N) garbage. The check runs the
+   structural bounds check but no validator pass. *)
 let test_validate_check_free_no_alloc () =
   skip_unless_gc_counters ();
   let c =
@@ -19,19 +20,26 @@ let test_validate_check_free_no_alloc () =
           (Field.v "k" (byte_slice ~size:(int 8)) $ fun (_, _, k) -> k);
         ]
   in
-  let buf = Bytes.make 32 '\007' in
-  decode_ok (Codec.validate c buf ~off:0);
-  (* warm up any one-time setup *)
-  let n = 100_000 in
-  let before = Gc.minor_words () in
-  for _ = 1 to n do
-    decode_ok (Codec.validate c buf ~off:0)
-  done;
-  let per_call = (Gc.minor_words () -. before) /. float_of_int n in
+  let one = Codec.v "One" Fun.id Codec.[ Field.v "x" uint8 $ Fun.id ] in
+  let words c buf =
+    ignore (decode_ok (View.check c buf ~off:0));
+    (* warm up any one-time setup *)
+    let n = 100_000 in
+    let before = Gc.minor_words () in
+    for _ = 1 to n do
+      ignore (decode_ok (View.check c buf ~off:0))
+    done;
+    (Gc.minor_words () -. before) /. float_of_int n
+  in
+  let view = words one (Bytes.make 1 '\007') in
+  let per_call = words c (Bytes.make 32 '\007') in
   Alcotest.(check bool)
-    (Fmt.str "validate of a check-free codec allocates ~0 words (got %.2f)"
-       per_call)
-    true (per_call < 1.0)
+    (Fmt.str
+       "check of a check-free codec allocates its view only (got %.2f, view \
+        %.2f)"
+       per_call view)
+    true
+    (per_call < view +. 1.0)
 
 (* Encoding a fixed-size record writes its bytes and nothing else, whatever the
    field types: a signed or a float field must not cost more than an unsigned
@@ -161,8 +169,8 @@ let test_array_size_overflow () =
     (raises_invalid (fun () -> array ~len:(int Sys.max_string_length) uint32))
 
 (* A field whose constraints only compare it with literals is checked as one
-   interval test. Its slot is still filled when a later constraint or the
-   [where] clause reads it, and a failure reports the field and its value. *)
+   interval test. Its slot is still filled when a later constraint reads it,
+   and a failure reports the field and its value. *)
 let test_constraint_intervals () =
   let describe (e : Error.t) =
     let value =
@@ -176,15 +184,16 @@ let test_constraint_intervals () =
   in
   let a =
     Field.v "a"
-      ~self_constraint:(fun s -> Expr.(s >= int 5 && s <= int 10))
+      ~where:(fun s ->
+        Expr.(
+          Field.ref s >= int 5 && Field.ref s <= int 10 && Field.ref s <> int 7))
       uint8
   in
   let b =
-    Field.v "b" ~self_constraint:(fun s -> Expr.(s > Field.ref a)) uint8
+    Field.v "b" ~where:(fun s -> Expr.(Field.ref s > Field.ref a)) uint8
   in
   let c =
     Codec.v "Interval"
-      ~where:Expr.(Field.ref a <> int 7)
       (fun a b -> (UInt8.to_int a, UInt8.to_int b))
       Codec.[ (a $ fun (x, _) -> UInt8.v x); (b $ fun (_, y) -> UInt8.v y) ]
   in
@@ -193,9 +202,7 @@ let test_constraint_intervals () =
     Bytes.set_uint8 buf 0 x;
     Bytes.set_uint8 buf 1 y;
     let validated =
-      match Codec.validate c buf ~off:0 with
-      | Ok () -> "ok"
-      | Error e -> describe e
+      match View.check c buf ~off:0 with Ok _ -> "ok" | Error e -> describe e
     in
     let decoded =
       match Codec.decode c buf ~off:0 with
@@ -213,19 +220,19 @@ let test_constraint_intervals () =
   check "low bound" 5 6 "ok";
   check "high bound" 10 11 "ok";
   check "later field reads it" 6 5 "b@1=5";
-  check "where reads it" 7 9 "@0=-";
+  check "a predicate beside the interval" 7 9 "a@0=7";
   let never =
     Codec.v "Never" Fun.id
       Codec.
         [
-          Field.v "n" ~self_constraint:(fun s -> Expr.(s > int max_int)) uint8
+          Field.v "n" ~where:(fun s -> Expr.(Field.ref s > int max_int)) uint8
           $ Fun.id;
         ]
   in
   Alcotest.(check bool)
     "an empty interval refuses everything" true
-    (match Codec.validate never (Bytes.make 1 '\xff') ~off:0 with
-    | Ok () -> false
+    (match View.check never (Bytes.make 1 '\xff') ~off:0 with
+    | Ok _ -> false
     | Error _ -> true)
 
 (* A failure reports the frame's own value, never one a previous decode left in
@@ -235,7 +242,9 @@ let test_failure_value_is_this_frames () =
     Codec.v "Wide" Fun.id
       Codec.
         [
-          Field.v "v" ~self_int64:(fun s -> Expr.(s < int64 1000L)) uint64be
+          Field.v "v"
+            ~where:(fun s -> Expr.(Field.int64 s < int64 1000L))
+            uint64be
           $ Fun.id;
         ]
   in
@@ -266,19 +275,16 @@ let test_wide_constraint () =
   in
   let outcomes (type r) (c : r Codec.t) b =
     let ok = function Ok _ -> true | Error _ -> false in
-    let (Buf.Any v) = Buf.v b in
-    ( ok (Codec.decode c b ~off:0),
-      ok (Codec.validate c b ~off:0),
-      Codec.View.(is_ok (check c v ~off:0)) )
+    (ok (Codec.decode c b ~off:0), ok (View.check c b ~off:0))
   in
   let check name c n expected =
-    Alcotest.(check (triple bool bool bool))
-      name
-      (expected, expected, expected)
+    Alcotest.(check (pair bool bool))
+      name (expected, expected)
       (outcomes c (frame n))
   in
   let one typ f =
-    Codec.v "Wide" Fun.id Codec.[ Field.v "v" ~self_constraint:f typ $ Fun.id ]
+    Codec.v "Wide" Fun.id
+      Codec.[ Field.v "v" ~where:(fun x -> f (Field.ref x)) typ $ Fun.id ]
   in
   let le5 = one uint64be Expr.(fun s -> s <= int 5) in
   check "uint64 2^63+3 <= 5" le5 0x8000_0000_0000_0003L false;
@@ -305,22 +311,15 @@ let test_wide_constraint () =
         [
           wide $ fst;
           Field.v "w"
-            ~self_constraint:(fun s -> Expr.(Field.ref wide >= s))
+            ~where:(fun s -> Expr.(Field.ref wide >= Field.ref s))
             uint8
           $ snd;
         ]
   in
   let b = Bytes.make 9 '\007' in
   Bytes.set_int64_be b 0 Int64.min_int;
-  Alcotest.(check (triple bool bool bool))
-    "cross: uint64 2^63 >= 7" (true, true, true) (outcomes cross b);
-  let where =
-    Codec.v "Where"
-      ~where:Expr.(Field.ref wide >= int 5)
-      Fun.id
-      Codec.[ wide $ Fun.id ]
-  in
-  check "where: uint64 2^63 >= 5" where Int64.min_int true
+  Alcotest.(check (pair bool bool))
+    "cross: uint64 2^63 >= 7" (true, true) (outcomes cross b)
 
 (* A presence condition over a wide field reads it at full width too, as the
    generated C does: with [n >= 5] the byte after [n] is present for every
@@ -343,17 +342,14 @@ let test_wide_presence () =
   in
   let outcomes b =
     let ok = function Ok _ -> true | Error _ -> false in
-    let (Buf.Any v) = Buf.v b in
-    ( ok (Codec.decode c b ~off:0),
-      ok (Codec.validate c b ~off:0),
-      Codec.View.(is_ok (check c v ~off:0)) )
+    (ok (Codec.decode c b ~off:0), ok (View.check c b ~off:0))
   in
   let check name v ~short ~full =
-    Alcotest.(check (triple bool bool bool))
-      (name ^ ", 8 bytes") (short, short, short)
+    Alcotest.(check (pair bool bool))
+      (name ^ ", 8 bytes") (short, short)
       (outcomes (frame 8 v));
-    Alcotest.(check (triple bool bool bool))
-      (name ^ ", 9 bytes") (full, full, full)
+    Alcotest.(check (pair bool bool))
+      (name ^ ", 9 bytes") (full, full)
       (outcomes (frame 9 v))
   in
   check "4" 4L ~short:true ~full:true;
@@ -376,7 +372,7 @@ let test_plain_encode () =
   and lo = Field.v "lo" (bits ~width:5 U8) in
   let f = Field.v "f" (bits ~width:4 U16be)
   and g = Field.v "g" (bits ~width:12 U16be) in
-  let n = Field.v "n" ~self_constraint:(fun s -> Expr.(s <= int 1000)) uint16 in
+  let n = Field.v "n" ~where:(fun s -> Expr.(Field.ref s <= int 1000)) uint16 in
   let x = Field.v "x" int32be in
   let c =
     Codec.v "Plain"
@@ -413,23 +409,17 @@ let test_plain_encode () =
 
 (* A record [View.check] accepts reads every field as [decode] does.
    [View.check] refuses a short buffer and a negative offset without raising,
-   [View.get] raises on what it refuses, and [View.field] refuses a field of
-   the same name and type that the codec was not built from. *)
+   and [View.get] refuses a field of the same name and type that the codec
+   was not built from. *)
 let test_view_read () =
   let a = Codec.(Field.v "a" uint8 $ fun (a, _, _) -> a) in
   let b = Codec.(Field.v "b" (bits ~width:4 U16be) $ fun (_, b, _) -> b) in
   let s = Codec.(Field.v "s" (byte_array ~size:(int 3)) $ fun (_, _, s) -> s) in
   let c = Codec.v "Valid" (fun a b s -> (a, b, s)) [ a; b; s ] in
   let buf = Bytes.of_string "\x07\xa0\x00xyz" in
-  let check buf off =
-    let (Buf.Any b) = Buf.v buf in
-    Codec.View.(is_ok (check c b ~off))
-  in
-  let read f =
-    let (Buf.Any b) = Buf.v buf in
-    let k = Codec.View.check c b ~off:0 in
-    Codec.View.read b (Codec.View.get k) (Codec.View.field c f)
-  in
+  let check buf off = Result.is_ok (View.check c buf ~off) in
+  let v = decode_ok (View.check c buf ~off:0) in
+  let read f = View.get v f in
   let da, db, ds = decode_ok (Codec.decode c buf ~off:0) in
   Alcotest.(check bool) "accepted" true (check buf 0);
   Alcotest.(check bool) "uint8" true (read a = da);
@@ -442,15 +432,10 @@ let test_view_read () =
   Alcotest.(check bool) "short buffer" false (check short 0);
   Alcotest.(check bool) "negative offset" false (check buf (-1));
   Alcotest.(check bool) "offset past the end" false (check buf 7);
-  Alcotest.(check bool)
-    "get of a failed check" true
-    (raises (fun () ->
-         let (Buf.Any b) = Buf.v short in
-         ignore Codec.View.(get (check c b ~off:0))));
   let lookalike = Codec.(Field.v "a" uint8 $ fun (a, _, _) -> a) in
   Alcotest.(check bool)
     "a lookalike field" true
-    (raises (fun () -> Codec.View.field c lookalike))
+    (raises (fun () -> View.get v lookalike))
 
 (* In a frame of 4 to 7 bytes, the 4-byte word a view reads a field from
    ends at the frame's end at most: every field of a 4-byte word of bitfields
@@ -465,16 +450,13 @@ let test_view_short_frames () =
             Char.chr (((i * 37) + (j * 91)) land 0xff))
       in
       let off = 3 in
-      let (Buf.Any b) = Buf.v buf in
-      let k = Codec.View.check c b ~off in
-      if Codec.View.is_ok k then
-        let r = Codec.View.get k in
-        Alcotest.(check (list int))
-          (Fmt.str "%s %d" name i)
-          (decode_ok (Codec.decode c buf ~off))
-          (List.map
-             (fun f -> Codec.View.read b r (Codec.View.field c f))
-             fields)
+      match View.check c buf ~off with
+      | Error _ -> ()
+      | Ok r ->
+          Alcotest.(check (list int))
+            (Fmt.str "%s %d" name i)
+            (decode_ok (Codec.decode c buf ~off))
+            (List.map (fun f -> View.get r f) fields)
     done
   in
   let bit w =
@@ -502,26 +484,21 @@ let test_view_short_frames () =
   in
   check_codec "6-byte header bits" c6 [ hi; lo ];
   let buf = Bytes.of_string "\xff\xff\x12\x34\x00\xab" in
-  let (Buf.Any b) = Buf.v buf in
-  let r = Codec.View.(get (check c6 b ~off:0)) in
-  Alcotest.(check int)
-    "mid" 0x1234
-    (UInt16.to_int Codec.View.(read b r (field c6 mid)));
-  Alcotest.(check int)
-    "last" 0xab
-    (UInt8.to_int Codec.View.(read b r (field c6 last)))
+  let r = decode_ok (View.check c6 buf ~off:0) in
+  Alcotest.(check int) "mid" 0x1234 (UInt16.to_int (View.get r mid));
+  Alcotest.(check int) "last" 0xab (UInt8.to_int (View.get r last))
 
 (* Constraints on fields that share a byte are checked together, and a failure
    still names the first field, in declaration order, whose constraint fails. *)
 let test_shared_byte_constraints () =
   let version =
     Field.v "version"
-      ~self_constraint:(fun s -> Expr.(s = int 4))
+      ~where:(fun s -> Expr.(Field.ref s = int 4))
       (bits ~width:4 U8)
   in
   let ihl =
     Field.v "ihl"
-      ~self_constraint:(fun s -> Expr.(s >= int 5))
+      ~where:(fun s -> Expr.(Field.ref s >= int 5))
       (bits ~width:4 U8)
   in
   let c =
@@ -530,8 +507,8 @@ let test_shared_byte_constraints () =
   let outcome byte =
     let buf = Bytes.make 1 (Char.chr byte) in
     let validated =
-      match Codec.validate c buf ~off:0 with
-      | Ok () -> "ok"
+      match View.check c buf ~off:0 with
+      | Ok _ -> "ok"
       | Error e -> String.concat "." e.field
     in
     let decoded =
@@ -556,20 +533,20 @@ let test_shared_byte_constraints () =
           (version $ fun (a, _, _, _) -> a);
           (ihl $ fun (_, b, _, _) -> b);
           ( Field.v "hi"
-              ~self_constraint:(fun s -> Expr.(s <= int 3))
+              ~where:(fun s -> Expr.(Field.ref s <= int 3))
               (bits ~width:4 U8)
           $ fun (_, _, c, _) -> c );
           ( Field.v "lo"
-              ~self_constraint:(fun s -> Expr.(s >= int 1))
+              ~where:(fun s -> Expr.(Field.ref s >= int 1))
               (bits ~width:4 U8)
           $ fun (_, _, _, d) -> d );
         ]
   in
   let two_outcome b0 b1 =
     match
-      Codec.validate two (Bytes.init 2 (function 0 -> b0 | _ -> b1)) ~off:0
+      View.check two (Bytes.init 2 (function 0 -> b0 | _ -> b1)) ~off:0
     with
-    | Ok () -> "ok"
+    | Ok _ -> "ok"
     | Error e -> String.concat "." e.field
   in
   Alcotest.(check string) "two tables" "ok" (two_outcome '\x45' '\x31');
@@ -582,7 +559,7 @@ let test_shared_byte_constraints () =
    check of the codec, fixed or walked, as the general path. Kept apart: a
    range above an exact value, a signed field and a test past 62 bits. *)
 let test_word_merged_tests () =
-  let f name typ ok = Field.v name typ ~self_constraint:ok in
+  let f name typ ok = Field.v name typ ~where:(fun f -> ok (Field.ref f)) in
   let fields =
     Codec.
       [
@@ -627,7 +604,7 @@ let test_word_merged_tests () =
         | _ -> good.[i])
   in
   let accepts c buf =
-    match Codec.validate c buf ~off:0 with Ok () -> true | Error _ -> false
+    match View.check c buf ~off:0 with Ok _ -> true | Error _ -> false
   in
   Alcotest.(check bool) "good" true (accepts general (Bytes.of_string good));
   for i = 1 to 20_000 do
@@ -638,8 +615,7 @@ let test_word_merged_tests () =
     | None ->
         (* Only a target whose ints hold 63 bits stages word tests. *)
         if Sys.int_size >= 63 then Alcotest.fail "the tests are not staged");
-    let (Buf.Any b) = Buf.v buf in
-    let viewed = Codec.View.(is_ok (check c b ~off:0)) in
+    let viewed = Result.is_ok (View.check c buf ~off:0) in
     if viewed <> accepts general buf then
       Alcotest.failf "input %d: view %b" i viewed;
     let tail = Random.State.int rnd 3 in
@@ -647,8 +623,7 @@ let test_word_merged_tests () =
       Bytes.cat (Bytes.make 1 (Char.chr (Random.State.int rnd 3))) buf
     in
     let buf = Bytes.cat buf (Bytes.make tail 'x') in
-    let (Buf.Any b) = Buf.v buf in
-    let viewed = Codec.View.(is_ok (check walked b ~off:0)) in
+    let viewed = Result.is_ok (View.check walked buf ~off:0) in
     if viewed <> accepts general_walked buf then
       Alcotest.failf "input %d: walked view %b" i viewed
   done;
@@ -665,7 +640,7 @@ let test_mapped_and_disjunctive_checks () =
   let u16 = map ~decode:UInt16.to_int ~encode:UInt16.v uint16be in
   let start =
     Field.v "start"
-      ~self_constraint:(fun s -> Expr.(s = int 0 || s >= int 8))
+      ~where:(fun s -> Expr.(Field.ref s = int 0 || Field.ref s >= int 8))
       u16
   in
   let kind =
@@ -673,12 +648,12 @@ let test_mapped_and_disjunctive_checks () =
   in
   let hi =
     Field.v "hi"
-      ~self_constraint:(fun s -> Expr.(s <= int 3))
+      ~where:(fun s -> Expr.(Field.ref s <= int 3))
       (bits ~width:4 U8)
   in
   let lo =
     Field.v "lo"
-      ~self_constraint:(fun s -> Expr.(s >= int 1))
+      ~where:(fun s -> Expr.(Field.ref s >= int 1))
       (bits ~width:4 U8)
   in
   let c =
@@ -707,9 +682,7 @@ let test_mapped_and_disjunctive_checks () =
     Bytes.set_uint8 buf 2 k;
     Bytes.set_uint8 buf 3 b;
     let validated =
-      match Codec.validate c buf ~off:0 with
-      | Ok () -> "ok"
-      | Error e -> describe e
+      match View.check c buf ~off:0 with Ok _ -> "ok" | Error e -> describe e
     in
     let decoded =
       match Codec.decode c buf ~off:0 with
@@ -823,12 +796,14 @@ let test_staged_spans () =
    negative. *)
 let test_layout_pass () =
   let page ~params =
-    let n = Field.v "n" uint8 in
-    let m = Field.v "m" uint8 in
     let p = Param.input "p" uint8 in
-    let where = if params then Some Expr.(Param.expr p >= int 0) else None in
+    let where =
+      if params then Some (fun _ -> Expr.(Param.expr p >= int 0)) else None
+    in
+    let n = Field.v "n" ?where uint8 in
+    let m = Field.v "m" uint8 in
     let c =
-      Codec.v "Page" ?where
+      Codec.v "Page"
         (fun n m a b rest -> (n, m, a, b, rest))
         Codec.
           [
@@ -849,8 +824,8 @@ let test_layout_pass () =
   let fast, _ = page ~params:false and slow, env = page ~params:true in
   let outcome c env buf =
     let v =
-      match Codec.validate ?env c buf ~off:0 with
-      | Ok () -> "ok"
+      match View.check ?env c buf ~off:0 with
+      | Ok _ -> "ok"
       | Error e -> Fmt.str "%a" Error.pp e
     in
     let d =
@@ -892,25 +867,15 @@ let test_layout_size_overflow () =
       let buf = Bytes.make (2 + 32767) '\x00' in
       Bytes.set_uint16_be buf 0 0xffff;
       let decoded = Result.is_ok (Codec.decode c buf ~off:0) in
-      let validated =
-        match Codec.validate c buf ~off:0 with
-        | Ok () -> true
-        | Error _ -> false
-      in
+      let validated = Result.is_ok (View.check c buf ~off:0) in
       Alcotest.(check bool) "decode refuses" false decoded;
-      Alcotest.(check bool) "validate agrees with decode" decoded validated;
-      Alcotest.(check bool)
-        "no proof for a record decode refuses" false
-        (let (Buf.Any b) = Buf.v buf in
-         Codec.View.(is_ok (check c b ~off:0)))
+      Alcotest.(check bool) "View.check agrees with decode" decoded validated
 
 (* A negative offset is refused by name on every encode path, the general one
-   included: a codec with a [where] clause does not take the plain one. *)
+   included. *)
 let test_encode_negative_offset () =
-  let n = Field.v "n" uint8 in
-  let c =
-    Codec.v "Neg" ~where:Expr.(Field.ref n > int 0) Fun.id Codec.[ n $ Fun.id ]
-  in
+  let n = Field.v "n" uint8 ~where:(fun n -> Expr.(Field.ref n > int 0)) in
+  let c = Codec.v "Neg" Fun.id Codec.[ n $ Fun.id ] in
   match Codec.encode c (UInt8.v 1) (Bytes.create 4) ~off:(-1) with
   | () -> Alcotest.fail "encoded at a negative offset"
   | exception Invalid_argument m ->
@@ -923,14 +888,16 @@ let test_encode_negative_offset () =
 let test_plain_encode_blits () =
   let enc ~params =
     let p = Param.input "p" uint8 in
-    let where = if params then Some Expr.(Param.expr p >= int 0) else None in
+    let where =
+      if params then Some (fun _ -> Expr.(Param.expr p >= int 0)) else None
+    in
     let c =
-      Codec.v "Blits" ?where
+      Codec.v "Blits"
         (fun a f b t -> (a, f, b, t))
         Codec.
           [
             (Field.v "a" (byte_array ~size:(int 3)) $ fun (a, _, _, _) -> a);
-            (Field.v "f" (bits ~width:4 U8) $ fun (_, f, _, _) -> f);
+            (Field.v "f" ?where (bits ~width:4 U8) $ fun (_, f, _, _) -> f);
             (Field.v "b" (byte_array ~size:(int 2)) $ fun (_, _, b, _) -> b);
             (Field.v "t" uint16be $ fun (_, _, _, t) -> t);
           ]
@@ -976,8 +943,8 @@ let test_layout_gated_optional () =
   (match Codec.decode c buf ~off:0 with
   | Ok _ -> Alcotest.fail "decode accepted a missing payload"
   | Error _ -> ());
-  match Codec.validate c buf ~off:0 with
-  | Ok () -> Alcotest.fail "validate accepted a missing payload"
+  match View.check c buf ~off:0 with
+  | Ok _ -> Alcotest.fail "validate accepted a missing payload"
   | Error _ -> ()
 
 (* Fields are read in declaration order, so the first field whose decoding
@@ -1018,12 +985,14 @@ let test_decode_reads_in_order () =
    both. *)
 let test_fresh_domain_validate_flat_in_validator_count () =
   skip_unless_gc_counters ();
-  let f_x = Field.v "x" uint8 in
   let mk name =
     Codec.v name
-      ~where:Expr.(Field.ref f_x <= int 200)
       (fun x -> x)
-      Codec.[ (Field.v "x" uint8 $ fun x -> x) ]
+      Codec.
+        [
+          ( Field.v "x" uint8 ~where:(fun x -> Expr.(Field.ref x <= int 200))
+          $ fun x -> x );
+        ]
   in
   (* [Codec.fixed_size] forces the compile, which builds the validator. *)
   for i = 1 to 10_000 do
@@ -1035,7 +1004,7 @@ let test_fresh_domain_validate_flat_in_validator_count () =
     Domain.join
       (Domain.spawn (fun () ->
            let before = Gc.allocated_bytes () in
-           decode_ok (Codec.validate c buf ~off:0);
+           decode_ok (Result.map ignore (View.check c buf ~off:0));
            (Gc.allocated_bytes () -. before) /. 8.))
   in
   Fmt.kstr
@@ -1058,9 +1027,10 @@ module Deferred = struct
   }
 
   let codec () =
-    let f_len = Field.v "len" uint8 in
+    let f_len =
+      Field.v "len" uint8 ~where:(fun l -> Expr.(Field.ref l <= int 64))
+    in
     Codec.v "Deferred"
-      ~where:Expr.(Field.ref f_len <= int 64)
       (fun version kind flags len seq body ->
         { version; kind; flags; len; seq; body })
       Codec.
@@ -1069,7 +1039,9 @@ module Deferred = struct
           (Field.v "kind" (bits ~width:1 U8) $ fun r -> r.kind);
           (Field.v "flags" (bits ~width:4 U8) $ fun r -> r.flags);
           (f_len $ fun r -> r.len);
-          ( Field.v "seq" ~constraint_:Expr.(Field.ref f_len >= int 1) uint16be
+          ( Field.v "seq"
+              ~where:(fun _ -> Expr.(Field.ref f_len >= int 1))
+              uint16be
           $ fun r -> r.seq );
           (Field.v "body" (byte_array ~size:(Field.ref f_len)) $ fun r -> r.body);
         ]
@@ -1132,7 +1104,9 @@ let test_v_rejects_bad_description_eagerly () =
             (fun a b -> (a, b))
             Codec.
               [
-                Field.v "a" ~constraint_:Expr.(Field.ref f_later > int 0) uint8
+                Field.v "a"
+                  ~where:(fun _ -> Expr.(Field.ref f_later > int 0))
+                  uint8
                 $ fst;
                 f_later $ snd;
               ] );
@@ -1158,8 +1132,8 @@ let test_v_rejects_bad_description_eagerly () =
    bound, and on a buffer too short for the frame. *)
 let test_fixed_spans_keep_intervals () =
   let outcome c buf =
-    match Codec.validate c buf ~off:0 with
-    | Ok () -> "ok"
+    match View.check c buf ~off:0 with
+    | Ok _ -> "ok"
     | Error e -> Fmt.str "%a" Error.pp e
   in
   let comparisons =
@@ -1189,7 +1163,9 @@ let test_fixed_spans_keep_intervals () =
                 [
                   ( Field.v "head" (byte_array ~size:(int 12))
                   $ fun (h, _, _, _) -> h );
-                  ( Field.v "v" ~self_constraint:cmp (bits ~width:4 base)
+                  ( Field.v "v"
+                      ~where:(fun f -> cmp (Field.ref f))
+                      (bits ~width:4 base)
                   $ fun (_, v, _, _) -> v );
                   ( Field.v "rest"
                       (bits ~width:(if base = U8 then 4 else 12) base)

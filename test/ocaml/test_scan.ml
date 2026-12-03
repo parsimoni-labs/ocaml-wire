@@ -2,7 +2,7 @@
    [f] what the codec decodes, frame by frame, on a corpus of frames: in an
    index, in slots and one frame at a time. [fold] and [classify] are two
    folds of one module over the same fields, and both see what
-   [Codec.View.fold] sees. *)
+   [View.fold] sees. *)
 
 open Wire
 
@@ -82,7 +82,7 @@ let classify =
         seen "slots" (S_capture_step.classify buf ~stride ~invalid ~init:[] ~f));
   }
 
-(* [Codec.View.fold] of the same fields. *)
+(* [View.fold] of the same fields. *)
 let interpreted =
   let open Packet_stack in
   let ipv4 = Codec.opt_layer capture_ipv4
@@ -104,11 +104,10 @@ let interpreted =
     index =
       (fun buf ~offs ~lens ->
         seen "index"
-          (Codec.View.fold ~offs ~lens ~invalid capture fields buf ~init:[] ~f));
+          (View.fold ~offs ~lens ~invalid capture fields buf ~init:[] ~f));
     slots =
       (fun buf ~stride ->
-        seen "slots"
-          (Codec.View.fold ~stride ~invalid capture fields buf ~init:[] ~f));
+        seen "slots" (View.fold ~stride ~invalid capture fields buf ~init:[] ~f));
   }
 
 (* {1 The corpus} *)
@@ -204,6 +203,73 @@ let test_stops () =
     (stopped (S_capture_step.fold buf ~stride ~init:[] ~f))
     (stopped (S_capture_step.classify buf ~stride ~init:[] ~f))
 
+(* A tag whose enum and where clause the cases of a union test: the check
+   dispatches on the tag first, and each case tests the length its tag fixes
+   as a constant, with neither the enum nor the chain of the where clause;
+   only the default, which no constant fixes, keeps them. *)
+type tagged_body = One of UInt8.t | Two of UInt16.t | Other of UInt8.t
+
+let contains s sub =
+  let n = String.length sub in
+  let rec go i =
+    i + n <= String.length s
+    && (String.equal (String.sub s i n) sub || go (i + 1))
+  in
+  go 0
+
+let test_tag_checks () =
+  let len = Field.v "len" uint8 in
+  let tag =
+    Field.v "tag"
+      ~where:(fun t ->
+        Expr.(
+          Field.ref len
+          = if_then_else
+              (Field.ref t = int 1)
+              (int 2)
+              (if_then_else (Field.ref t = int 2) (int 3) (int 0))))
+      (enum "Tag" [ ("one", 1); ("two", 2) ] uint8)
+  in
+  let body =
+    Field.union "body" ~on:tag ~casetype:"_tagged_body"
+      [
+        case ~index:(UInt8.v 1) uint8
+          ~inject:(fun v -> One v)
+          ~project:(function One v -> Some v | _ -> None);
+        case ~index:(UInt8.v 2) uint16be
+          ~inject:(fun v -> Two v)
+          ~project:(function Two v -> Some v | _ -> None);
+        default empty
+          ~inject:(fun t () -> Other t)
+          ~project:(function Other t -> Some (t, ()) | _ -> None);
+      ]
+  in
+  let c =
+    Codec.v "Tagged"
+      (fun l t b -> (l, t, b))
+      Codec.
+        [
+          (len $ fun (l, _, _) -> l);
+          (tag $ fun (_, t, _) -> t);
+          (body $ fun (_, _, b) -> b);
+        ]
+  in
+  List.iter
+    (fun target ->
+      let src = Wire_ocaml.(to_ml (v ~target c)) in
+      let test n =
+        match target with
+        | `OCaml -> Fmt.str "if not ((f1_len : int) = %d) then" n
+        | `OxCaml -> Fmt.str "if not (U.compare f1_len #%dL = 0) then" n
+      in
+      Alcotest.(check bool)
+        "len = 2 where the tag is 1" true
+        (contains src (test 2));
+      Alcotest.(check bool)
+        "len = 3 where the tag is 2" true
+        (contains src (test 3)))
+    [ `OCaml; `OxCaml ]
+
 let suite =
   ( "scan",
     [
@@ -213,4 +279,6 @@ let suite =
       Alcotest.test_case "View.fold against the codec" `Quick
         (test_same interpreted);
       Alcotest.test_case "two folds stop at one frame" `Quick test_stops;
+      Alcotest.test_case "checks of a union's tag in its cases" `Quick
+        test_tag_checks;
     ] )

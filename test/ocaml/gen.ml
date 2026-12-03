@@ -41,6 +41,7 @@ let () =
         v ~name:"g_mixed_record" Schemas.mixed;
         v ~name:"g_checked"
           ~folds:[ fold_paths [ "version"; "ihl"; "length"; "ttl"; "proto" ] ]
+          ~reduces:[ reduce ~name:"stats" Schemas.checked_stats ]
           Schemas.checked;
         v ~name:"g_where_bits" Schemas.where_bits;
         v ~name:"g_cut_plain" Schemas.cut_plain;
@@ -48,14 +49,25 @@ let () =
         v ~name:"g_cut_region" Schemas.cut_region;
         v ~name:"g_mixed" Schemas.mixed;
         v ~name:"g_small" Schemas.small;
+        v ~name:"g_tail" Schemas.tail;
         v ~name:"g_eth" Schemas.eth;
         v ~name:"g_wide" Schemas.wide;
         v ~name:"g_signed" Schemas.signed;
+        v ~name:"g_flags" Schemas.flags;
+        v ~name:"g_unmapped" Schemas.mapped;
+        v ~name:"g_defaults" Schemas.defaults;
         v ~name:"g_packed" Schemas.packed;
         v ~name:"g_refined" Schemas.refined;
         v ~name:"g_overflow" Schemas.overflow;
         v ~name:"g_remainder" Schemas.remainder;
-        v ~name:"g_lanes" ~simd Schemas.lanes;
+        v ~name:"g_lanes" ~simd
+          ~reduces:
+            [
+              reduce ~name:"stats" Schemas.lanes_stats;
+              reduce ~name:"byte" Schemas.lanes_byte;
+              reduce ~name:"nibbles" Schemas.lanes_nibbles;
+            ]
+          Schemas.lanes;
         v ~name:"s_sized" ~folds:[ fold_paths [ "n"; "tail" ] ] Schemas.sized;
         v ~name:"s_overflow"
           ~folds:[ fold_paths [ "a"; "hi"; "lo"; "b"; "c" ] ]
@@ -63,6 +75,21 @@ let () =
         v ~name:"s_skipped"
           ~folds:[ fold_paths [ "n"; "x"; "a"; "b" ] ]
           Schemas.skipped;
+        v ~name:"s_tails" ~folds:[ fold_paths [ "tag"; "len" ] ] Schemas.tails;
+        v ~name:"s_elems"
+          ~folds:[ fold_paths [ "count"; "pairs"; "last" ] ]
+          Schemas.elems;
+        v ~name:"s_cases"
+          ~folds:[ fold_paths [ "kind"; "body.case_1"; "last" ] ]
+          Schemas.cases;
+        v ~name:"s_slices"
+          ~folds:[ fold_paths [ "body"; "last" ] ]
+          Schemas.slices;
+        v ~name:"s_framed" ~folds:[ fold_paths [ "body" ] ] Schemas.framed;
+        v ~name:"s_texts" ~folds:[ fold_paths [ "body"; "last" ] ] Schemas.texts;
+        v ~name:"s_literals" ~folds:[ fold_paths [ "body" ] ] Schemas.literals;
+        v ~name:"s_sized_by" Schemas.sized_by;
+        v ~name:"s_params" Schemas.params;
         v ~name:"s_huge" ~folds:[ fold_paths [ "flag"; "tail" ] ] Schemas.huge;
         v ~name:"s_nested"
           ~folds:[ fold_paths (nested_paths 12) ]

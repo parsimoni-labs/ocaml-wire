@@ -20,6 +20,10 @@ external unsigned_compare : int64_u -> int64_u -> int @@ portable
 (** [unsigned_compare a b] compares [a] and [b] as unsigned integers, in one
     comparison. *)
 
+val[@zero_alloc] float32_bits : float -> int32_u @@ portable
+(** [float32_bits x] is [Float32.to_bits x] as an [int32_u], computed with no
+    allocation, for the writes of the code [Wire_ocaml] writes for OxCaml. *)
+
 (** Reads and writes at an [int] offset of a buffer the caller may hold
     [local], for the code [Wire_ocaml] writes for OxCaml: the same names as
     {!Unchecked} and as [Bytes]' checked reads, so a generated module reads a
@@ -57,6 +61,18 @@ module Local : sig
   val[@zero_alloc] set_i64be : bytes @ local -> int -> int64_u -> unit @@ portable
   val[@zero_alloc] set_i64le : bytes @ local -> int -> int64_u -> unit @@ portable
 
+  val[@zero_alloc] set_u16be_at : bytes @ local -> int64_u -> int -> unit @@ portable
+  (** [set_u16be_at] and the [_at] writes below write at an [int64_u] offset,
+      as the [_at] reads read. *)
+
+  val[@zero_alloc] set_u16le_at : bytes @ local -> int64_u -> int -> unit @@ portable
+  val[@zero_alloc] set_i32be_at : bytes @ local -> int64_u -> int32_u -> unit @@ portable
+  val[@zero_alloc] set_i32le_at : bytes @ local -> int64_u -> int32_u -> unit @@ portable
+  val[@zero_alloc] set_u32be_at : bytes @ local -> int64_u -> int64_u -> unit @@ portable
+  val[@zero_alloc] set_u32le_at : bytes @ local -> int64_u -> int64_u -> unit @@ portable
+  val[@zero_alloc] set_i64be_at : bytes @ local -> int64_u -> int64_u -> unit @@ portable
+  val[@zero_alloc] set_i64le_at : bytes @ local -> int64_u -> int64_u -> unit @@ portable
+
   val[@zero_alloc] get_uint8 : bytes @ local -> int -> int @@ portable
   (** [get_uint8] and the [get_] reads below check their bounds, as [Bytes]'
       do. *)
@@ -65,6 +81,17 @@ module Local : sig
   val[@zero_alloc] get_uint16_le : bytes @ local -> int -> int @@ portable
   val[@zero_alloc] get_int32_be : bytes @ local -> int -> int32_u @@ portable
   val[@zero_alloc] get_int32_le : bytes @ local -> int -> int32_u @@ portable
+  val[@zero_alloc] get_int64_be : bytes @ local -> int -> int64_u @@ portable
+  val[@zero_alloc] get_int64_le : bytes @ local -> int -> int64_u @@ portable
+
+  val[@zero_alloc] zeros : bytes @ local -> int -> int -> bool @@ portable
+  (** [zeros b first n] is [true] iff each of the [n] bytes at [first] is zero,
+      with no bounds check. *)
+
+  val[@zero_alloc] nul_end : bytes @ local -> int -> int -> int @@ portable
+  (** [nul_end b first n] is how many of the [n] bytes at [first] the first zero
+      byte ends, that byte included, or [-1] when none of them is zero, with no
+      bounds check. *)
 
   val sub_string : bytes @ local -> int -> int -> string @@ portable
   (** [sub_string b off n] is a copy of the [n] bytes at [off]. *)

@@ -12,7 +12,10 @@
   emitter
   record_module
   scan_module
+  reduce_module
   view_module
+  view_check
+  view_interface
   fstar_module
   interface)
- (libraries wire fmt))
+ (libraries wire wire.runtime fmt))

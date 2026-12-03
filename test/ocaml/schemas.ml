@@ -60,36 +60,53 @@ let checked_proto =
       (enum "Proto" [ ("icmp", 1); ("tcp", 6); ("udp", 17) ] uint8)
     $ fun (_, _, _, _, x) -> x)
 
+let checked_ihl = Field.v "IHL" (bits ~width:4 U8)
+
+let checked_len =
+  Field.v "Length" uint16be ~where:(fun len ->
+      Expr.(Field.ref len >= Field.ref checked_ihl lsl int 2))
+
+let checked_ttl =
+  Field.v "TTL" uint8 ~where:(fun self -> Expr.(Field.ref self > int 0))
+
 let checked =
-  let ihl = Field.v "IHL" (bits ~width:4 U8) in
-  let len = Field.v "Length" uint16be in
-  Codec.v "Checked"
-    ~where:Expr.(Field.ref len >= Field.ref ihl lsl int 2)
-    checked_make
+  Codec.v "Checked" checked_make
     Codec.
       [
-        ( Field.v "Version" (bits ~width:4 U8) ~self_constraint:(fun self ->
-              Expr.(self = int 4))
+        ( Field.v "Version" (bits ~width:4 U8) ~where:(fun self ->
+              Expr.(Field.ref self = int 4))
         $ fun (x, _, _, _, _) -> x );
-        (ihl $ fun (_, x, _, _, _) -> x);
-        (len $ fun (_, _, x, _, _) -> x);
-        ( Field.v "TTL" uint8 ~self_constraint:(fun self -> Expr.(self > int 0))
-        $ fun (_, _, _, x, _) -> x );
+        (checked_ihl $ fun (_, x, _, _, _) -> x);
+        (checked_len $ fun (_, _, x, _, _) -> x);
+        (checked_ttl $ fun (_, _, _, x, _) -> x);
         checked_proto;
       ]
+
+let checked_stats =
+  let ttl = Field.ref checked_ttl and ihl = Field.ref checked_ihl in
+  let len = Field.ref checked_len in
+  Reduce.(
+    pair
+      (count Expr.(ttl <> (previous ~first:(int 63) ttl + int 1) land int 0xFF))
+      (pair
+         (pair (sum Expr.(len - (ihl lsl int 2))) (min ttl))
+         (pair
+            (max (Expr.previous ~first:(int 0) len))
+            (pair (any Expr.(ttl = int 64)) (all Expr.(ihl >= int 5))))))
 
 type where_bits = int * int * UInt16.t
 
 let where_bits =
-  let a = Field.v "A" (bits ~width:4 U8) in
+  let a =
+    Field.v "A" (bits ~width:4 U8) ~where:(fun a -> Expr.(Field.ref a <= int 3))
+  in
   Codec.v "WhereBits"
-    ~where:Expr.(Field.ref a <= int 3)
     (fun a b c -> (a, b, c))
     Codec.
       [
         (a $ fun (x, _, _) -> x);
-        ( Field.v "B" (bits ~width:4 U8) ~self_constraint:(fun self ->
-              Expr.(self <= int 3))
+        ( Field.v "B" (bits ~width:4 U8) ~where:(fun self ->
+              Expr.(Field.ref self <= int 3))
         $ fun (_, x, _) -> x );
         (Field.v "C" uint16be $ fun (_, _, x) -> x);
       ]
@@ -102,8 +119,8 @@ let cut_sub =
     Codec.
       [
         (Field.v "A" uint16be $ fun (x, _, _) -> x);
-        ( Field.v "B" uint16be ~self_constraint:(fun self ->
-              Expr.(self >= int 8))
+        ( Field.v "B" uint16be ~where:(fun self ->
+              Expr.(Field.ref self >= int 8))
         $ fun (_, x, _) -> x );
         (Field.v "C" uint16be $ fun (_, _, x) -> x);
       ]
@@ -166,22 +183,80 @@ let small =
         (Field.v "local_" uint16be $ fun (_, x) -> x);
       ]
 
+type tail = UInt8.t * UInt8.t * UInt8.t * UInt8.t * UInt32.t * UInt8.t * UInt8.t
+
+let tail_make a b c d e f g = (a, b, c, d, e, f, g)
+let tail_code = enum "TailCode" [ ("Low", 1); ("High", 2) ] uint8
+
+let tail =
+  Codec.v "Tail" tail_make
+    Codec.
+      [
+        (Field.v "a" uint8 $ fun (x, _, _, _, _, _, _) -> x);
+        (Field.v "b" uint8 $ fun (_, x, _, _, _, _, _) -> x);
+        (Field.v "c" tail_code $ fun (_, _, x, _, _, _, _) -> x);
+        (Field.v "d" tail_code $ fun (_, _, _, x, _, _, _) -> x);
+        (Field.v "e" uint32be $ fun (_, _, _, _, x, _, _) -> x);
+        (Field.v "f" uint8 $ fun (_, _, _, _, _, x, _) -> x);
+        (Field.v "g" uint8 $ fun (_, _, _, _, _, _, x) -> x);
+      ]
+
 type lanes = int * int * UInt8.t * int * int * int * int
 
 let lanes_make a b c d e f g = (a, b, c, d, e, f, g)
+let lanes_a = Field.v "A" (bits ~width:4 U8)
+let lanes_c = Field.v "C" uint8
+let lanes_b = Field.v "B" (bits ~width:4 U8)
+let lanes_e = Field.v "E" (bits ~width:5 U16be)
 
 let lanes =
   Codec.v "Lanes" lanes_make
     Codec.
       [
-        (Field.v "A" (bits ~width:4 U8) $ fun (x, _, _, _, _, _, _) -> x);
-        (Field.v "B" (bits ~width:4 U8) $ fun (_, x, _, _, _, _, _) -> x);
-        (Field.v "C" uint8 $ fun (_, _, x, _, _, _, _) -> x);
+        (lanes_a $ fun (x, _, _, _, _, _, _) -> x);
+        (lanes_b $ fun (_, x, _, _, _, _, _) -> x);
+        (lanes_c $ fun (_, _, x, _, _, _, _) -> x);
         (Field.v "D" (bits ~width:3 U16be) $ fun (_, _, _, x, _, _, _) -> x);
-        (Field.v "E" (bits ~width:5 U16be) $ fun (_, _, _, _, x, _, _) -> x);
+        (lanes_e $ fun (_, _, _, _, x, _, _) -> x);
         (Field.v "F" (bits ~width:6 U16be) $ fun (_, _, _, _, _, x, _) -> x);
         (Field.v "G" (bits ~width:2 U16be) $ fun (_, _, _, _, _, _, x) -> x);
       ]
+
+let lanes_stats =
+  let a = Field.ref lanes_a and c = Field.ref lanes_c in
+  let e = Field.ref lanes_e in
+  Reduce.(
+    pair
+      (count Expr.(c <> (previous ~first:(int 255) c + int 1) land int 0xFF))
+      (pair
+         (pair (sum Expr.(a + e)) (min Expr.(c lxor a)))
+         (pair
+            (max (Expr.previous ~first:(int 7) e))
+            (pair (any Expr.(e > a)) (all Expr.(c >= a))))))
+
+let lanes_byte =
+  let c = Field.ref lanes_c in
+  Reduce.(
+    pair
+      (count Expr.(c <> (previous ~first:(int 255) c + int 1) land int 0xFF))
+      (pair
+         (pair
+            (min Expr.((c lsr int 1) lxor int 0x55))
+            (max (Expr.previous ~first:(int 7) c)))
+         (pair
+            (any Expr.(c > int 100))
+            (all Expr.((c lsl int 1) land int 0xFF <> int 2)))))
+
+let lanes_nibbles =
+  let a = Field.ref lanes_a and b = Field.ref lanes_b in
+  Reduce.(
+    pair
+      (count Expr.(a = b))
+      (pair
+         (min Expr.((a + int 300 - b) land int 0xF))
+         (pair
+            (max Expr.((a lsl int 2) + b))
+            (any Expr.(previous ~first:(int 0) (a + b) > int 20)))))
 
 type eth = string * string * UInt16.t
 
@@ -258,6 +333,59 @@ let mapped =
         mapped_rest;
       ]
 
+type flags = {
+  ack : bool;
+  syn : bool;
+  kind : [ `A | `B | `C ];
+  on : bool;
+  wide : bool;
+  code : char;
+}
+
+let flags_ack = Codec.(Field.v "Ack" (bit (bits ~width:1 U8)) $ fun r -> r.ack)
+
+let flags_kind =
+  Codec.(
+    Field.v "Kind" (variants "Kind" [ ("A", `A); ("B", `B); ("C", `C) ] uint8)
+    $ fun r -> r.kind)
+
+let flags_code =
+  Codec.(Field.v "Code" (lookup [ 'a'; 'b'; 'c' ] uint8) $ fun r -> r.code)
+
+let flags =
+  Codec.v "Flags"
+    (fun ack syn kind on wide code -> { ack; syn; kind; on; wide; code })
+    Codec.
+      [
+        flags_ack;
+        (Field.v "Syn" (bit (bits ~width:7 U8)) $ fun r -> r.syn);
+        flags_kind;
+        (Field.v "On" (bit uint8) $ fun r -> r.on);
+        (Field.v "Wide" (bit int16be) $ fun r -> r.wide);
+        flags_code;
+      ]
+
+type defaults = { kind : UInt8.t; small : UInt8.t; wide : UInt16.t; on : bool }
+
+let defaults_kind = Field.v "Kind" uint8
+
+let defaults =
+  Codec.v "Defaults"
+    (fun kind small wide on -> { kind; small; wide; on })
+    Codec.
+      [
+        (defaults_kind $ fun r -> r.kind);
+        ( Field.optional_or "Small" ~present:Expr.true_ ~default:(UInt8.v 42)
+            uint8
+        $ fun r -> r.small );
+        ( Field.optional_or "Wide"
+            ~present:Expr.(Field.ref defaults_kind land int 2 <> int 0)
+            ~default:(UInt16.v 0xCAFE) uint16be
+        $ fun r -> r.wide );
+        ( Field.optional_or "On" ~present:Expr.true_ ~default:false (bit uint8)
+        $ fun r -> r.on );
+      ]
+
 type signed = SInt8.t * SInt16.t
 
 let signed_make s t = (s, t)
@@ -266,10 +394,10 @@ let signed =
   Codec.v "Signed" signed_make
     Codec.
       [
-        Field.v "S" int8 ~self_constraint:(fun self -> Expr.(self >= int (-5)))
+        Field.v "S" int8 ~where:(fun self -> Expr.(Field.ref self >= int (-5)))
         $ fst;
-        Field.v "T" int16be ~self_constraint:(fun self ->
-            Expr.(self <> int (-1)))
+        Field.v "T" int16be ~where:(fun self ->
+            Expr.(Field.ref self <> int (-1)))
         $ snd;
       ]
 
@@ -313,28 +441,24 @@ type refined = int * int * UInt8.t * UInt8.t
 let refined_make hi lo kind code = (hi, lo, kind, code)
 
 (* Checks that can fail together, so the error says which the codec runs
-   first: a refinement over an enum, an enum over a refinement, and a bitfield
-   after the first of its word. *)
+   first: an enum and a refinement of one field, and a bitfield after the first
+   of its word. *)
 let refined =
-  let kind = Field.v "Kind" uint8 in
-  let code = Field.v "Code" uint8 in
   Codec.v "Refined" refined_make
     Codec.
       [
         (Field.v "Hi" (bits ~width:4 U8) $ fun (x, _, _, _) -> x);
-        ( Field.v "Lo" (bits ~width:4 U8) ~self_constraint:(fun self ->
-              Expr.(self <> int 0))
+        ( Field.v "Lo" (bits ~width:4 U8) ~where:(fun self ->
+              Expr.(Field.ref self <> int 0))
         $ fun (_, x, _, _) -> x );
         ( Field.v "Kind"
-            (where
-               Expr.(Field.ref kind < int 3)
-               (enum "K" [ ("a", 1); ("b", 2); ("e", 5) ] uint8))
-            ~self_constraint:(fun self -> Expr.(self <> int 1))
+            (enum "K" [ ("a", 1); ("b", 2); ("e", 5) ] uint8)
+            ~where:(fun self ->
+              Expr.(Field.ref self < int 3 && Field.ref self <> int 1))
         $ fun (_, _, x, _) -> x );
         ( Field.v "Code"
-            (enum "C"
-               [ ("x", 10); ("y", 20); ("z", 30) ]
-               (where Expr.(Field.ref code > int 15) uint8))
+            (enum "C" [ ("x", 10); ("y", 20); ("z", 30) ] uint8)
+            ~where:(fun self -> Expr.(Field.ref self > int 15))
         $ fun (_, _, _, x) -> x );
       ]
 
@@ -353,10 +477,11 @@ let overflow =
   Codec.v "Overflow" overflow_make
     Codec.
       [
-        ( Field.v "A" uint32be ~self_constraint:overflows
+        ( Field.v "A" uint32be ~where:(fun f -> overflows (Field.ref f))
         $ fun (x, _, _, _, _) -> x );
         (Field.v "Hi" (bits ~width:4 U8) $ fun (_, x, _, _, _) -> x);
-        ( Field.v "Lo" (bits ~width:4 U8) ~self_constraint:overflows
+        ( Field.v "Lo" (bits ~width:4 U8) ~where:(fun f ->
+              overflows (Field.ref f))
         $ fun (_, _, x, _, _) -> x );
         (b $ fun (_, _, _, x, _) -> x);
         (c $ fun (_, _, _, _, x) -> x);
@@ -374,15 +499,16 @@ let remainder =
   Codec.v "Remainder" remainder_make
     Codec.
       [
-        ( Field.v "Even" uint16be ~self_constraint:(fun self ->
-              Expr.(self mod int 2 = int 0))
+        ( Field.v "Even" uint16be ~where:(fun self ->
+              Expr.(Field.ref self mod int 2 = int 0))
         $ fun (x, _, _, _) -> x );
-        ( Field.v "Word" uint32be ~self_constraint:(fun self ->
-              Expr.((self + int near_max) mod int 7 <> int 3))
+        ( Field.v "Word" uint32be ~where:(fun self ->
+              Expr.((Field.ref self + int near_max) mod int 7 <> int 3))
         $ fun (_, x, _, _) -> x );
         (lo $ fun (_, _, x, _) -> x);
-        ( Field.v "Hi" (bits ~width:4 U8) ~self_constraint:(fun self ->
-              Expr.(((Field.ref lo * int 3) + self) mod int 5 <> int 4))
+        ( Field.v "Hi" (bits ~width:4 U8) ~where:(fun self ->
+              Expr.(
+                ((Field.ref lo * int 3) + Field.ref self) mod int 5 <> int 4))
         $ fun (_, _, _, x) -> x );
       ]
 
@@ -543,3 +669,469 @@ let stacked =
             (codec checked)
         $ fun (_, _, x) -> x );
       ]
+
+type tails_body = UInt8.t * string
+
+type tails = {
+  tag : UInt8.t;
+  size : UInt8.t;
+  name : string;
+  body : tails_body;
+  note : string option;
+  pad : string;
+}
+
+let tails_rest = Codec.(Field.v "rest" all_bytes $ snd)
+
+let tails_body =
+  Codec.v "TailsBody"
+    (fun kind rest -> (kind, rest))
+    Codec.[ Field.v "kind" uint8 $ fst; tails_rest ]
+
+let tails_text = Codec.(Field.v "text" zeroterm $ Fun.id)
+let tails_note = Codec.v "TailsNote" Fun.id Codec.[ tails_text ]
+
+let tails_name =
+  Codec.(Field.v "name" (zeroterm_at_most ~size:(int 4)) $ fun r -> r.name)
+
+let tails_pad = Codec.(Field.v "pad" all_zeros $ fun r -> r.pad)
+let tails_tag = Field.v "tag" uint8
+let tails_len = Field.v "len" uint8
+
+let tails_body_field =
+  Codec.(
+    Field.v "body" (Wire.nested ~size:(Field.ref tails_len) (codec tails_body))
+    $ fun r -> r.body)
+
+let tails_note_field =
+  Codec.(
+    Field.optional "note"
+      ~present:Expr.(Field.ref tails_tag land int 1 <> int 0)
+      (codec tails_note)
+    $ fun r -> r.note)
+
+let tails =
+  let tag = tails_tag and len = tails_len in
+  Codec.v "Tails"
+    (fun tag size name body note pad -> { tag; size; name; body; note; pad })
+    Codec.
+      [
+        (tag $ fun r -> r.tag);
+        (len $ fun r -> r.size);
+        tails_name;
+        tails_body_field;
+        tails_note_field;
+        tails_pad;
+      ]
+
+type elems_point = UInt8.t * UInt16.t
+
+type elems = {
+  count : UInt8.t;
+  pairs : UInt8.t;
+  words : UInt16.t list;
+  colours : UInt8.t list;
+  points : elems_point list;
+  levels : UInt8.t list;
+  last : UInt8.t;
+}
+
+let elems_point =
+  Codec.v "ElemsPoint"
+    (fun x y -> (x, y))
+    Codec.
+      [
+        Field.v "x" uint8 $ fst;
+        Field.v "y" uint16be ~where:(fun y -> Expr.(Field.ref y < int 1000))
+        $ snd;
+      ]
+
+let elems_level =
+  Codec.v "ElemsLevel" Fun.id
+    Codec.
+      [
+        Field.v "v" uint8 ~where:(fun v ->
+            Expr.(Field.ref v >= int 10 && Field.ref v <= int 100))
+        $ Fun.id;
+      ]
+
+let elems_colour =
+  enum "ElemsColour" [ ("Red", 1); ("Green", 2); ("Blue", 3) ] uint8
+
+let elems_count = Field.v "count" uint8
+let elems_pairs = Field.v "pairs" uint8
+
+let elems_words =
+  Codec.(Field.v "words" (array ~len:(int 3) uint16be) $ fun r -> r.words)
+
+let elems_colours =
+  Codec.(
+    Field.repeat "colours" ~size:(Field.ref elems_count) elems_colour $ fun r ->
+    r.colours)
+
+let elems_points =
+  Codec.(
+    Field.repeat "points" ~size:(Field.ref elems_pairs) (codec elems_point)
+    $ fun r -> r.points)
+
+let elems_levels =
+  Codec.(
+    Field.v "levels" (array ~len:(int 2) (codec elems_level)) $ fun r ->
+    r.levels)
+
+let elems =
+  Codec.v "Elems"
+    (fun count pairs words colours points levels last ->
+      { count; pairs; words; colours; points; levels; last })
+    Codec.
+      [
+        (elems_count $ fun r -> r.count);
+        (elems_pairs $ fun r -> r.pairs);
+        elems_words;
+        elems_colours;
+        elems_points;
+        elems_levels;
+        (Field.v "last" uint8 $ fun r -> r.last);
+      ]
+
+type cases_body =
+  | Short of UInt16.t
+  | Point of elems_point
+  | Stop
+  | Other of UInt8.t * UInt8.t
+
+type cases_mode = Off of UInt8.t | On of UInt16.t
+
+type cases_extra =
+  | Small of UInt8.t
+  | Wide of UInt16.t
+  | Unknown of UInt8.t * UInt32.t
+
+type cases = {
+  kind : UInt8.t;
+  body : cases_body;
+  mode : cases_mode;
+  extra : cases_extra;
+  last : UInt8.t;
+}
+
+let cases_mode_kind =
+  enum "CasesModeKind" [ ("Off", 0); ("On", 1); ("Auto", 2) ] uint8
+
+let cases_kind = Field.v "kind" uint8
+
+let cases_body =
+  Codec.(
+    Field.v "body"
+      (casetype "CasesBody" uint8
+         [
+           case ~index:(UInt8.v 1) uint16be
+             ~inject:(fun v -> Short v)
+             ~project:(function Short v -> Some v | _ -> None);
+           case ~index:(UInt8.v 2) (codec elems_point)
+             ~inject:(fun p -> Point p)
+             ~project:(function Point p -> Some p | _ -> None);
+           case ~index:(UInt8.v 3) empty
+             ~inject:(fun () -> Stop)
+             ~project:(function Stop -> Some () | _ -> None);
+           default uint8
+             ~inject:(fun t v -> Other (t, v))
+             ~project:(function Other (t, v) -> Some (t, v) | _ -> None);
+         ])
+    $ fun r -> r.body)
+
+let cases_mode =
+  Codec.(
+    Field.v "mode"
+      (casetype "CasesMode" cases_mode_kind
+         [
+           case ~index:(UInt8.v 0) uint8
+             ~inject:(fun v -> Off v)
+             ~project:(function Off v -> Some v | _ -> None);
+           case ~index:(UInt8.v 1) uint16be
+             ~inject:(fun v -> On v)
+             ~project:(function On v -> Some v | _ -> None);
+         ])
+    $ fun r -> r.mode)
+
+let cases_extra =
+  Codec.(
+    Field.union "extra" ~on:cases_kind ~casetype:"_cases_extra"
+      [
+        case ~index:(UInt8.v 1) uint8
+          ~inject:(fun v -> Small v)
+          ~project:(function Small v -> Some v | _ -> None);
+        case ~index:(UInt8.v 2) uint16be
+          ~inject:(fun v -> Wide v)
+          ~project:(function Wide v -> Some v | _ -> None);
+        default uint32be
+          ~inject:(fun t v -> Unknown (t, v))
+          ~project:(function Unknown (t, v) -> Some (t, v) | _ -> None);
+      ]
+    $ fun r -> r.extra)
+
+let cases =
+  Codec.v "Cases"
+    (fun kind body mode extra last -> { kind; body; mode; extra; last })
+    Codec.
+      [
+        (cases_kind $ fun r -> r.kind);
+        cases_body;
+        cases_mode;
+        cases_extra;
+        (Field.v "last" uint8 $ fun r -> r.last);
+      ]
+
+type params = { kind : UInt8.t; data : string; tail : string }
+
+let params_n = Param.input "n" uint8
+let params_total = Param.input "total" uint16be
+let params_score = Param.output "score" uint16be
+
+(* An action reads its own field, and its locals, by name. *)
+let params_kind_ref = Field.ref (Field.v "kind" uint8)
+let params_twice = Field.ref (Field.v "twice" uint8)
+
+let params_action =
+  Action.on_success
+    [
+      Action.var "twice" Expr.(params_kind_ref * int 2);
+      Action.if_ Expr.(params_kind_ref = int 0) [ Action.abort ] None;
+      Action.assign params_score Expr.(params_twice + Param.expr params_n);
+      Action.if_
+        Expr.(params_kind_ref > int 200)
+        [ Action.return_bool Expr.false_ ]
+        (Some [ Action.assign params_score Expr.(params_twice + int 1) ]);
+      Action.return_bool Expr.(params_kind_ref <> int 7);
+    ]
+
+let params =
+  Codec.v "Params"
+    (fun kind data tail -> { kind; data; tail })
+    Codec.
+      [
+        (Field.v "kind" uint8 ~action:params_action $ fun r -> r.kind);
+        ( Field.v "data" (byte_array ~size:(Param.expr params_n)) $ fun r ->
+          r.data );
+        (Field.v "tail" (rest_bytes params_total) $ fun r -> r.tail);
+      ]
+
+type slice = Raw of Bytesrw.Bytes.Slice.t | Pair of UInt16.t
+type slices = { slice_len : UInt8.t; slice : slice; stop : UInt8.t }
+
+let slice_len = Field.v "n" uint8
+
+let slice_body =
+  Codec.(
+    Field.v "body"
+      (casetype "SliceBody" uint8
+         [
+           case ~index:(UInt8.v 1)
+             (byte_slice ~size:Expr.(Field.ref slice_len - int 2))
+             ~inject:(fun s -> Raw s)
+             ~project:(function Raw s -> Some s | _ -> None);
+           case ~index:(UInt8.v 2) uint16be
+             ~inject:(fun x -> Pair x)
+             ~project:(function Pair x -> Some x | _ -> None);
+         ])
+    $ fun r -> r.slice)
+
+let slice_stop = Codec.(Field.v "last" uint8 $ fun r -> r.stop)
+
+let slices =
+  Codec.v "Slices"
+    (fun slice_len slice stop -> { slice_len; slice; stop })
+    Codec.[ (slice_len $ fun r -> r.slice_len); slice_body; slice_stop ]
+
+type framed_short = { x : UInt16.t }
+type framed_long = { y : UInt32.t; z : UInt8.t }
+
+type framed_body =
+  | Tiny of framed_short
+  | Big of framed_long
+  | Unclaimed of UInt8.t
+
+type framed = { size : UInt8.t; kind : UInt8.t; body : framed_body }
+
+let framed_short =
+  Codec.v "FramedShort"
+    (fun x -> { x })
+    Codec.[ (Field.v "x" uint16be $ fun r -> r.x) ]
+
+let framed_long =
+  Codec.v "FramedLong"
+    (fun y z -> { y; z })
+    Codec.
+      [
+        (Field.v "y" uint32be $ fun r -> r.y); (Field.v "z" uint8 $ fun r -> r.z);
+      ]
+
+let framed_size = Field.v "size" uint8
+
+(* The length of each kind's body, as ITCH frames its messages. *)
+let framed_kind =
+  Field.v "kind"
+    ~where:(fun k ->
+      Expr.(
+        Field.ref framed_size
+        = if_then_else
+            (Field.ref k = int 1)
+            (int 2)
+            (if_then_else (Field.ref k = int 2) (int 5) (int 0))))
+    uint8
+
+let framed_body =
+  Codec.(
+    Field.union "body" ~on:framed_kind ~casetype:"FramedBody"
+      [
+        case ~index:(UInt8.v 1) (codec framed_short)
+          ~inject:(fun v -> Tiny v)
+          ~project:(function Tiny v -> Some v | _ -> None);
+        case ~index:(UInt8.v 2) (codec framed_long)
+          ~inject:(fun v -> Big v)
+          ~project:(function Big v -> Some v | _ -> None);
+        default empty
+          ~inject:(fun t () -> Unclaimed t)
+          ~project:(function Unclaimed t -> Some (t, ()) | _ -> None);
+      ]
+    $ fun r -> r.body)
+
+let framed =
+  Codec.v "Framed"
+    (fun size kind body -> { size; kind; body })
+    Codec.
+      [
+        (framed_size $ fun r -> r.size);
+        (framed_kind $ fun r -> r.kind);
+        framed_body;
+      ]
+
+type text = Known of string | Other of UInt8.t * string
+
+type texts = {
+  text_len : UInt8.t;
+  text_kind : UInt8.t;
+  text : text;
+  end_ : UInt8.t;
+}
+
+let text_len = Field.v "len" uint8
+let text_kind = Field.v "kind" uint8
+
+let text_body =
+  Codec.(
+    Field.union "body" ~on:text_kind ~casetype:"TextBody"
+      [
+        case ~index:(UInt8.v 1)
+          (byte_array ~size:(Field.ref text_len))
+          ~inject:(fun s -> Known s)
+          ~project:(function Known s -> Some s | _ -> None);
+        default
+          (byte_array ~size:Expr.(Field.ref text_len - int 1))
+          ~inject:(fun t s -> Other (t, s))
+          ~project:(function Other (t, s) -> Some (t, s) | _ -> None);
+      ]
+    $ fun r -> r.text)
+
+let text_end = Codec.(Field.v "last" uint8 $ fun r -> r.end_)
+
+let texts =
+  Codec.v "Texts"
+    (fun text_len text_kind text end_ -> { text_len; text_kind; text; end_ })
+    Codec.
+      [
+        (text_len $ fun r -> r.text_len);
+        (text_kind $ fun r -> r.text_kind);
+        text_body;
+        text_end;
+      ]
+
+type literal =
+  | Code of string
+  | Ref of Bytesrw.Bytes.Slice.t
+  | Fill of UInt8.t * string
+
+type pad = Mark of Bytesrw.Bytes.Slice.t | Gap of UInt8.t * string
+
+type literals = {
+  literal_kind : UInt8.t;
+  literal : literal;
+  pad : pad;
+  literal_end : UInt8.t;
+}
+
+let literal_kind = Field.v "kind" uint8
+
+let literal_body =
+  Codec.(
+    Field.union "body" ~on:literal_kind ~casetype:"LiteralBody"
+      [
+        case ~index:(UInt8.v 1)
+          (byte_array ~size:(int 3))
+          ~inject:(fun s -> Code s)
+          ~project:(function Code s -> Some s | _ -> None);
+        case ~index:(UInt8.v 2)
+          (byte_slice ~size:(int 2))
+          ~inject:(fun s -> Ref s)
+          ~project:(function Ref s -> Some s | _ -> None);
+        default
+          (byte_array ~size:(int 1))
+          ~inject:(fun t s -> Fill (t, s))
+          ~project:(function Fill (t, s) -> Some (t, s) | _ -> None);
+      ]
+    $ fun r -> r.literal)
+
+let literal_pad =
+  Codec.(
+    Field.v "pad"
+      (casetype "LiteralPad" uint8
+         [
+           case ~index:(UInt8.v 1)
+             (byte_slice ~size:(int 4))
+             ~inject:(fun s -> Mark s)
+             ~project:(function Mark s -> Some s | _ -> None);
+           default
+             (byte_array ~size:(sizeof uint16be))
+             ~inject:(fun t s -> Gap (t, s))
+             ~project:(function Gap (t, s) -> Some (t, s) | _ -> None);
+         ])
+    $ fun r -> r.pad)
+
+let literal_end = Codec.(Field.v "last" uint8 $ fun r -> r.literal_end)
+
+let literals =
+  Codec.v "Literals"
+    (fun literal_kind literal pad literal_end ->
+      { literal_kind; literal; pad; literal_end })
+    Codec.
+      [
+        (literal_kind $ fun r -> r.literal_kind);
+        literal_body;
+        literal_pad;
+        literal_end;
+      ]
+
+type sized_by = Exact of string | Rest of UInt8.t * Bytesrw.Bytes.Slice.t
+
+let sized_by_n = Param.input "n" uint8
+
+let sized_by_body =
+  Codec.(
+    Field.v "body"
+      (casetype "SizedByBody" uint8
+         [
+           case ~index:(UInt8.v 1)
+             (byte_array ~size:(Param.expr sized_by_n))
+             ~inject:(fun s -> Exact s)
+             ~project:(function Exact s -> Some s | _ -> None);
+           default
+             (byte_slice ~size:Expr.(Param.expr sized_by_n - int 1))
+             ~inject:(fun t s -> Rest (t, s))
+             ~project:(function Rest (t, s) -> Some (t, s) | _ -> None);
+         ])
+    $ fst)
+
+let sized_by =
+  Codec.v "SizedBy"
+    (fun body last -> (body, last))
+    Codec.[ sized_by_body; Field.v "last" uint8 $ snd ]

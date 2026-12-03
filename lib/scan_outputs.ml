@@ -11,6 +11,7 @@ let unsupported t =
    enums and maps: a map hands out the value on the wire. *)
 type leaf =
   | Int of { width : int; endian : T.endian; signed : bool }
+  | Num of { bytes : int; endian : T.endian; signed : bool }
   | Skip of int
   | Bits of int * T.bitfield_base * T.bit_order
 
@@ -24,8 +25,22 @@ let rec leaf : type a. a T.typ -> leaf option = function
       match L.leaf t with
       | Some (L.Int { width; endian; signed }) ->
           Some (Int { width; endian; signed })
+      | Some (L.Num { bytes; endian; kind }) ->
+          Some (Num { bytes; endian; signed = kind = L.Sint64 })
       | Some (L.Bytes n) -> Some (Skip n)
       | Some (L.Bits _) | None -> None)
+
+(* The [bytes] bytes at [pos], 1 to 8 of them, as an unsigned integer: the
+   bits of a float. *)
+let num_at buf pos ~bytes ~endian =
+  let v = ref 0L in
+  for i = 0 to bytes - 1 do
+    let k = match endian with T.Big -> i | T.Little -> bytes - 1 - i in
+    v :=
+      Int64.logor (Int64.shift_left !v 8)
+        (Int64.of_int (Bytes.get_uint8 buf (pos + k)))
+  done;
+  !v
 
 let int_at buf pos ~width ~endian ~signed =
   let big = endian = T.Big in
@@ -48,6 +63,15 @@ let int_at buf pos ~width ~endian ~signed =
       in
       if signed then x else Int64.logand x 0xFFFF_FFFFL
 
+(* The [int] an expression reads a leaf's value [v] as. The codec compares a
+   field of 64 bits on its 64 bits, unsigned, and a signed one with a literal
+   that is not negative: a value no [int] holds is past every such literal, or
+   equal to none. *)
+let bound l v =
+  match (l, Int64.unsigned_to_int v) with
+  | Num { bytes = 8; signed; _ }, None -> if signed then min_int else max_int
+  | _ -> Int64.to_int v
+
 (* The walk: [live] is [false] under an absent optional field, and when only
    the names are wanted, where every output is its absent value and no byte is
    read. *)
@@ -63,6 +87,9 @@ let place w ~live ~word pos = function
   | Int { width; endian; signed } ->
       let v = if live then int_at w.buf pos ~width ~endian ~signed else 0L in
       (Some v, None, pos + (width / 8))
+  | Num { bytes; endian; _ } ->
+      let v = if live then num_at w.buf pos ~bytes ~endian else 0L in
+      (Some v, None, pos + bytes)
   | Bits (width, base, order) ->
       let wd, shift, next = L.place_bits ~off:pos ~word ~base ~order ~width in
       let v =
@@ -89,7 +116,7 @@ let rec record w ~live path (s : T.struct_) pos =
               match (v, f.field_name) with
               | Some v, Some n ->
                   emit w path (Value v);
-                  Eval.bind n (Int64.to_int v) ctx
+                  Eval.bind n (bound l v) ctx
               | _ -> ctx
             in
             go ctx word next rest
@@ -115,6 +142,7 @@ and composite : type a.
       if here then next else pos
   | T.Byte_slice { size = n } -> pos + size n
   | T.Byte_array { size = n } -> pos + size n
+  | T.Uint_var { size = n; _ } -> pos + size n
   | T.Unit -> pos
   | t -> unsupported t
 

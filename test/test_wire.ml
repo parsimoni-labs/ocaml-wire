@@ -195,9 +195,49 @@ let test_float64_nan_roundtrip () =
   let v = decode_ok (decode_typ float64be s) in
   Alcotest.(check bool) "nan preserved" true (Float.is_nan v)
 
+(* A float32 encodes back to the bytes it was decoded from, a signalling NaN
+   too, which [Int32.float_of_bits] reads quiet. A JS number keeps no NaN's
+   payload. *)
+let test_float32_bits_roundtrip () =
+  let nan_kept =
+    match Sys.backend_type with
+    | Sys.Other "js_of_ocaml" -> false
+    | Sys.Native | Sys.Bytecode | Sys.Other _ -> true
+  in
+  List.iter
+    (fun (name, typ, set) ->
+      List.iter
+        (fun bits ->
+          let b = Bytes.create 4 in
+          set b 0 bits;
+          let s = Bytes.to_string b in
+          let v = decode_ok (decode_typ typ s) in
+          if nan_kept || not (Float.is_nan v) then begin
+            Alcotest.(check int32)
+              (Fmt.str "%s %08lx: the value's bits" name bits)
+              bits (Float32.to_bits v);
+            Alcotest.(check string)
+              (Fmt.str "%s %08lx: encoded back" name bits)
+              s (encode_typ typ v)
+          end)
+        [
+          0x7F9C_0019l;
+          0xFF80_0001l;
+          0x7FA0_0000l;
+          0x7FC1_2345l;
+          0x7F80_0000l;
+          0x3FC0_0000l;
+          0x0000_0001l;
+          0x8000_0000l;
+        ])
+    [
+      ("float32", float32, Bytes.set_int32_le);
+      ("float32be", float32be, Bytes.set_int32_be);
+    ]
+
 let finite_field name typ =
   let template = Field.v name typ in
-  Field.v name ~constraint_:(is_finite template) typ
+  Field.v name ~where:(fun _ -> is_finite template) typ
 
 let finite_codec () =
   let f_v = finite_field "v" float64be in
@@ -224,6 +264,36 @@ let test_finite_rejects_inf () =
   match Codec.decode (finite_codec ()) buf ~off:0 with
   | Error { Error.kind = Constraint_failed _; _ } -> ()
   | _ -> Alcotest.fail "is_finite should have rejected +inf"
+
+(* A float's constraint reads the bits of its own bytes, wherever the field
+   lies in the record. *)
+let test_float_constraint_offset () =
+  let codec typ =
+    Codec.v "At"
+      (fun n f -> (n, f))
+      Codec.
+        [
+          Field.v "n" uint8 $ fst;
+          Field.v "f" typ ~where:(fun f -> Expr.(Field.ref f <> int 0)) $ snd;
+        ]
+  in
+  let check name typ size =
+    let buf = Bytes.make (1 + size) '\000' in
+    Bytes.set_uint8 buf 0 1;
+    (match View.check (codec typ) buf ~off:0 with
+    | Error { Error.kind = Constraint_failed _; at = 1; _ } -> ()
+    | Ok _ -> Alcotest.failf "%s: a zero float passes [f <> 0]" name
+    | Error e -> Alcotest.failf "%s: wrong error: %a" name Error.pp e);
+    Bytes.set_uint8 buf 0 0;
+    Bytes.set_uint8 buf size 1;
+    match View.check (codec typ) buf ~off:0 with
+    | Ok _ -> ()
+    | Error e -> Alcotest.failf "%s: %a" name Error.pp e
+  in
+  check "float32" float32 4;
+  check "float32be" float32be 4;
+  check "float64" float64 8;
+  check "float64be" float64be 8
 
 let test_rest_of_buffer_codec () =
   (* "Header then rest-of-buffer payload" idiom -- both formulations
@@ -464,7 +534,7 @@ let test_parse_action_return_false () =
       ]
   in
   match validate_struct s input with
-  | Ok () -> Alcotest.fail "expected action failure"
+  | Ok _ -> Alcotest.fail "expected action failure"
   | Error { Error.kind = Constraint_failed { which = Action; _ }; _ } -> ()
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
 
@@ -496,7 +566,7 @@ let test_parse_struct_action_abort () =
       [ field "x" ~action:(Action.on_success [ Action.abort ]) uint8 ]
   in
   match validate_struct s input with
-  | Ok () -> Alcotest.fail "expected abort"
+  | Ok _ -> Alcotest.fail "expected abort"
   | Error { Error.kind = Constraint_failed { which = Action; _ }; _ } -> ()
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
 
@@ -508,13 +578,13 @@ let test_parse_param_with_params () =
   let f_length_c = field "Length" uint16be in
   let f_length =
     Field.v "Length"
+      ~where:(fun l -> Expr.(Field.ref l <= Param.expr max_len))
       ~action:
         (Action.on_success [ Action.assign out_len (field_ref f_length_c) ])
       uint16be
   in
   let c =
     Codec.v "BoundedPayload"
-      ~where:Expr.(field_ref f_length_c <= Param.expr max_len)
       (fun length data -> { length; data })
       Codec.
         [
@@ -605,13 +675,13 @@ let test_parse_param_where_fail () =
   let f_length_c = field "Length" uint16be in
   let f_length =
     Field.v "Length"
+      ~where:(fun l -> Expr.(Field.ref l <= Param.expr max_len))
       ~action:
         (Action.on_success [ Action.assign out_len (field_ref f_length_c) ])
       uint16be
   in
   let c =
     Codec.v "BoundedPayload"
-      ~where:Expr.(field_ref f_length_c <= Param.expr max_len)
       (fun length data -> { length; data })
       Codec.
         [
@@ -623,8 +693,8 @@ let test_parse_param_where_fail () =
   let env = Codec.env c |> Param.bind max_len (UInt16.v 2) in
   let buf = Bytes.of_string "\x00\x03abc" in
   match Codec.decode ~env c buf ~off:0 with
-  | Ok _ -> Alcotest.fail "expected where failure"
-  | Error { Error.kind = Constraint_failed { which = Where; _ }; _ } -> ()
+  | Ok _ -> Alcotest.fail "expected a constraint failure"
+  | Error { Error.kind = Constraint_failed { which = Field; _ }; _ } -> ()
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
 
 (* -- sizeof / sizeof_this / field_pos -- *)
@@ -1056,13 +1126,19 @@ let test_encode_rejects_non_zero_padding () =
     (encode_typ all_zeros "\000\000")
 
 let test_encode_rejects_where_violation () =
-  let t = where Expr.(int 3 = int 7) uint8 in
+  let c cond =
+    Codec.v "Where" Fun.id
+      Codec.[ Field.v "x" uint8 ~where:(fun _ -> cond) $ Fun.id ]
+  in
+  let refused = c Expr.(int 3 = int 7) in
   expect_typ_encode_rejects "where" ~names:[ "constraint" ] (fun () ->
-      encode_typ t (UInt8.v 3));
-  expect_typ_decode_rejects "where" t "\003";
+      Codec.to_string refused (UInt8.v 3));
+  (match Codec.decode refused (Bytes.of_string "\003") ~off:0 with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "where: decode accepted \"\\003\"");
   Alcotest.(check string)
     "satisfied cond" "\003"
-    (encode_typ (where Expr.(int 7 = int 7) uint8) (UInt8.v 3))
+    (Codec.to_string (c Expr.(int 7 = int 7)) (UInt8.v 3))
 
 (* An open enum accepts any value, named or not. The typ-level [decode_typ] path
    must agree with [Codec.decode] on an unlisted code; it used to keep the closed
@@ -1156,18 +1232,18 @@ let test_of_string_truncated_variable_codec () =
             (String.length s))
     [ ""; "\x05"; "\xff\x00" ]
 
-(* [Codec.validate] on a buffer too short to hold the fields a check reads must
-   fail cleanly, not crash. A check (here a [where]) reads a field at an offset
-   that depends on a length; [decode] bounds-checks before validating, but
-   [Codec.validate] runs the check kernel directly. *)
+(* [View.check] on a buffer too short to hold the fields a check reads must
+   fail cleanly, not crash. A check (here a [~where]) reads a field at an
+   offset that depends on a length; [decode] bounds-checks before validating,
+   but [View.check] runs the check kernel directly. *)
 let test_validate_short_buffer_no_crash () =
-  let len = Field.v "Len" (where Expr.true_ uint8) in
+  let len = Field.v "Len" ~where:(fun _ -> Expr.true_) uint8 in
   let data = Field.v "Data" (byte_array ~size:(Field.ref len)) in
   let c =
     Codec.v "VShort" (fun l d -> (l, d)) Codec.[ len $ fst; data $ snd ]
   in
-  match Codec.validate c (Bytes.create 0) ~off:0 with
-  | Ok () -> Alcotest.fail "validate accepted an empty buffer"
+  match View.check c (Bytes.create 0) ~off:0 with
+  | Ok _ -> Alcotest.fail "validate accepted an empty buffer"
   | Error _ -> ()
   | exception Invalid_argument m ->
       Alcotest.failf "validate crashed on a short buffer: %s" m
@@ -1181,8 +1257,8 @@ let test_validate_rejects_all_zeros_failure () =
   | Ok _ -> Alcotest.fail "decode accepted a non-zero all_zeros byte"
   | exception Invalid_argument m ->
       Alcotest.failf "decode crashed on non-zero all_zeros: %s" m);
-  match Codec.validate c bad ~off:0 with
-  | Ok () -> Alcotest.fail "validate accepted a non-zero all_zeros byte"
+  match View.check c bad ~off:0 with
+  | Ok _ -> Alcotest.fail "validate accepted a non-zero all_zeros byte"
   | Error _ -> ()
   | exception Invalid_argument m ->
       Alcotest.failf "validate crashed on non-zero all_zeros: %s" m
@@ -1204,8 +1280,8 @@ let check_decode_and_validate_reject label c bad =
   | Ok _ -> Alcotest.failf "decode accepted %s" label
   | exception Invalid_argument m ->
       Alcotest.failf "decode crashed on %s: %s" label m);
-  match Codec.validate c bad ~off:0 with
-  | Ok () -> Alcotest.failf "validate accepted %s" label
+  match View.check c bad ~off:0 with
+  | Ok _ -> Alcotest.failf "validate accepted %s" label
   | Error _ -> ()
   | exception Invalid_argument m ->
       Alcotest.failf "validate crashed on %s: %s" label m
@@ -1288,9 +1364,13 @@ let suite =
       Alcotest.test_case "parse: float64le roundtrip" `Quick
         test_float64le_roundtrip;
       Alcotest.test_case "parse: float64 nan" `Quick test_float64_nan_roundtrip;
+      Alcotest.test_case "parse: float32 keeps its bits" `Quick
+        test_float32_bits_roundtrip;
       Alcotest.test_case "is_finite: rejects nan" `Quick test_finite_rejects_nan;
       Alcotest.test_case "is_finite: accepts finite" `Quick test_finite_accepts;
       Alcotest.test_case "is_finite: rejects inf" `Quick test_finite_rejects_inf;
+      Alcotest.test_case "float: a constraint reads its own bytes" `Quick
+        test_float_constraint_offset;
       Alcotest.test_case "codec: rest-of-buffer payload" `Quick
         test_rest_of_buffer_codec;
       Alcotest.test_case "codec: all_bytes as field" `Quick

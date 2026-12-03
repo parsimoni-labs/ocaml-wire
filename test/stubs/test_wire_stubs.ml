@@ -579,7 +579,7 @@ let () =
     ()
 
 (* A record the validator refuses is input, so a stub answers its error, the
-   one [Codec.validate] answers, and never raises on the bytes: a constraint
+   one [View.check] answers, and never raises on the bytes: a constraint
    that fails, a buffer that cuts the record, an offset past its end. The
    functor refuses a codec other than the one the stubs come from. *)
 let test_e2e_refused_is_error () =
@@ -680,9 +680,48 @@ let () =
 |}
       ()
 
+(* A float field reaches the visitor as its bit pattern, a [uint32_t] or a
+   [uint64_t] member, so the stub answers the float those bits encode, in
+   either byte order: 1.0, a negative value, and a quiet NaN whose payload
+   survives, compared by bits. *)
+let test_e2e_floats () =
+  e2e ~name:"Floats"
+    ~codecs:[ Wire_3d.pack Stub_codecs.Floats.codec ]
+    ~test_ml:
+      {|module S = Stubs.Floats.Make (Stub_codecs.Floats)
+
+let check (a, b, c, d) =
+  let buf = Bytes.create 24 in
+  Bytes.set_int32_le buf 0 a;
+  Bytes.set_int32_be buf 4 b;
+  Bytes.set_int64_le buf 8 c;
+  Bytes.set_int64_be buf 16 d;
+  let r = Result.get_ok (S.parse buf 0) in
+  let got =
+    ( Int32.bits_of_float r.Stubs.Floats.a,
+      Int32.bits_of_float r.Stubs.Floats.b,
+      Int64.bits_of_float r.Stubs.Floats.c,
+      Int64.bits_of_float r.Stubs.Floats.d )
+  in
+  if got <> (a, b, c, d) then begin
+    let ga, gb, gc, gd = got in
+    Printf.eprintf "expected %08lx %08lx %016Lx %016Lx, got %08lx %08lx %016Lx %016Lx (%g %g %g %g)\n"
+      a b c d ga gb gc gd r.Stubs.Floats.a r.Stubs.Floats.b r.Stubs.Floats.c
+      r.Stubs.Floats.d;
+    exit 1
+  end
+
+let () =
+  let f32 = Int32.bits_of_float and f64 = Int64.bits_of_float in
+  check (f32 1.0, f32 1.0, f64 1.0, f64 1.0);
+  check (f32 (-2.5), f32 (-1e-3), f64 (-2.5), f64 (-1e300));
+  check (0x7fc00123l, 0xffc00001l, 0x7ff8000000000123L, 0xfff8000000000001L)
+|}
+    ()
+
 (* -- The stub's error is the codec's --
 
-   A stub and [Codec.validate] read the same bytes with the same codec, so
+   A stub and [View.check] read the same bytes with the same codec, so
    they accept the same records and refuse the others with one error: its
    kind, its field path and its offset. The codecs of [Stub_codecs] cover the
    refusals the validator makes; the bytes are random, drawn from values near
@@ -743,7 +782,7 @@ let compare name codec stub =
     let b = random_bytes () in
     let len = Bytes.length b in
     let off = match Random.int 8 with 0 -> len | 1 -> len + 1 | 2 -> 1 | _ -> 0 in
-    let ocaml = Wire.Codec.validate codec b off in
+    let ocaml = Result.map ignore (Wire.View.check codec b ~off) in
     let stub = stub b off in
     incr runs;
     if Result.is_error ocaml then incr refused;
@@ -937,10 +976,7 @@ let byte_array_codec =
     [ (f_tag $ fun (t, _) -> t); (f_payload $ fun (_, p) -> p) ]
 
 let constrained_codec =
-  let f_x_ref = Field.v "x" uint8 in
-  let f_x =
-    Field.v "x" ~constraint_:Expr.(Field.ref f_x_ref <= int 100) uint8
-  in
+  let f_x = Field.v "x" ~where:(fun x -> Expr.(Field.ref x <= int 100)) uint8 in
   let open Codec in
   v "ConstrainedOut" (fun x -> x) [ (f_x $ fun x -> x) ]
 
@@ -1417,6 +1453,8 @@ let suite =
         test_e2e_bytes_after_variable;
       Alcotest.test_case "e2e: GC stress under the debug runtime" `Slow
         test_e2e_gc_stress;
+      Alcotest.test_case "e2e: float fields answer their value" `Slow
+        test_e2e_floats;
       Alcotest.test_case "e2e: a stub answers the codec's error" `Slow
         test_e2e_differential;
       (* output pattern invariants *)

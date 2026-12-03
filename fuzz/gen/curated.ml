@@ -120,6 +120,21 @@ let registry_casetype =
         ~project:(function `Other v -> Some v | _ -> None);
     ]
 
+(* Case bodies of bytes of a literal size, explicit and the default. *)
+let registry_casetype_literal =
+  casetype_u8 "RegLiteral"
+    [
+      case ~index:1 (byte_array 3)
+        ~inject:(fun v -> `Copy v)
+        ~project:(function `Copy v -> Some v | _ -> None);
+      case ~index:2 (byte_array 0)
+        ~inject:(fun v -> `None v)
+        ~project:(function `None v -> Some v | _ -> None);
+      default_case ~tag:0xFF (byte_slice 2)
+        ~inject:(fun v -> `Slice v)
+        ~project:(function `Slice v -> Some v | _ -> None);
+    ]
+
 (* One casetype per integer carrier an enum base can take. Each dispatches the
    same two branches; what differs is what the tag's case index has to be
    projected through, which is where the projection used to assert. *)
@@ -144,13 +159,6 @@ let registry_casetype_lookup_tag =
        [ ("A", 1); ("B", 2) ]
        (Wire.lookup [ 0; 1; 2 ] Wire.uint8))
     Fun.id tagged_cases
-
-let registry_casetype_where_tag =
-  casetype_tagged "RegWhereTag"
-    (Wire.enum "RegWhereTagKind"
-       [ ("A", 1); ("B", 2) ]
-       (Wire.where Wire.Expr.(Wire.int 0 = Wire.int 0) Wire.uint8))
-    Wire.UInt8.v tagged_cases
 
 let registry_casetype_u64_tag =
   casetype_tagged "RegU64Tag"
@@ -342,7 +350,6 @@ let wrapper_gens =
     ("bounded_u8", Pack (bounded_u8 ~min:10 ~max:100));
     ("bounded_u16be", Pack bounded_u16be);
     ("bounded_u32be", Pack bounded_u32be);
-    ("where(uint8)", Pack (where uint8));
     ("lookup", Pack (lookup [ 'a'; 'b'; 'c'; 'd' ] uint8));
     ("optional(uint8)", Pack (optional uint8));
     ("optional(false)", Pack (optional ~present:false uint8));
@@ -353,6 +360,9 @@ let wrapper_gens =
     ("optional_or_dynamic", Pack optional_or_dynamic);
     ("optional_dyn_after_span", Pack optional_dyn_after_span);
     ("union_after_span", Pack union_after_span);
+    ("union_sized", Pack union_sized);
+    ("casetype_sized", Pack casetype_sized);
+    ("union_literal", Pack union_literal);
     ("nested(0,empty)", Pack (nested 0 empty));
     ("nested(2,uint16be)", Pack (nested 2 uint16be));
     ("nested(4,byte_array4)", Pack (nested 4 (byte_array 4)));
@@ -404,9 +414,9 @@ let composite_gens =
     ("record_bits(4+12,U16be)", Pack registry_bits_u16be);
     ("casetype_u8", Pack registry_casetype);
     ("casetype_u16be_default", Pack casetype_u16be_default);
+    ("casetype_literal", Pack registry_casetype_literal);
     ("casetype_enum_tag", Pack registry_casetype_enum_tag);
     ("casetype_lookup_tag", Pack registry_casetype_lookup_tag);
-    ("casetype_where_tag", Pack registry_casetype_where_tag);
     ("casetype_u64_tag", Pack registry_casetype_u64_tag);
     ("casetype_keyword_tag", Pack registry_casetype_keyword_tag);
     ("field_anon", Pack field_anon);
@@ -419,7 +429,6 @@ let param_action_gens =
     ("expr_ops", Pack expr_ops);
     ("sizeof", Pack sizeof);
     ("codec_where", Pack codec_where);
-    ("typ_where", Pack typ_where);
     ("field_constraint", Pack field_constraint);
     ("field_int", Pack field_int);
     ("self_int64", Pack self_int64);

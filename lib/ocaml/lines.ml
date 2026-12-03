@@ -141,3 +141,24 @@ let substitute env text =
   in
   go 0;
   Buffer.contents b
+
+(* The name of a function cut out under [label]: no more than four
+   underscores, which merlint allows a name. *)
+let function_name ~prefix ~taken label =
+  let underscores s =
+    String.fold_left (fun n ch -> if ch = '_' then n + 1 else n) 0 s
+  in
+  let label =
+    if underscores prefix + 1 + underscores label <= 4 then label
+    else String.concat "" (String.split_on_char '_' label)
+  in
+  let base = prefix ^ "_" ^ label in
+  let rec go i =
+    let name = if i = 1 then base else Fmt.str "%s%d" base i in
+    if Hashtbl.mem taken name then go (i + 1)
+    else begin
+      Hashtbl.replace taken name ();
+      name
+    end
+  in
+  go 1

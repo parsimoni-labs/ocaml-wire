@@ -38,9 +38,10 @@ let paths c =
   let rec go prefix (view : Wire_ocaml.Views.t) =
     List.concat_map
       (function
-        | Wire_ocaml.Views.Int { name; _ } -> [ prefix ^ name ]
+        | Wire_ocaml.Views.Int { name; _ } | Num { name; _ } ->
+            [ prefix ^ name ]
         | Record { name; view; _ } -> go (prefix ^ name ^ ".") view
-        | Bool _ | Bytes _ -> [])
+        | Bool _ | Bytes _ | Uint _ | Elements _ | Cases _ -> [])
       view.members
   in
   go "" (Wire_ocaml.Views.v c)
@@ -89,14 +90,16 @@ let reads ?(fix = fun _ _ -> ()) codec ~decode ~validate =
       "decode"
       (outcome (fun () -> enc (ok (Codec.decode codec buf ~off))))
       (outcome (fun () -> decode buf ~off));
-    Alcotest.(check string)
-      "validate"
-      (outcome (fun () ->
-           ok (Codec.validate codec buf ~off);
-           ""))
-      (outcome (fun () ->
-           ok (validate buf ~off);
-           ""))
+    (* [View.check] answers a negative offset, a generated module raises. *)
+    if off >= 0 then
+      Alcotest.(check string)
+        "validate"
+        (outcome (fun () ->
+             ignore (ok (View.check codec buf ~off));
+             ""))
+        (outcome (fun () ->
+             ok (validate buf ~off);
+             ""))
   done
 
 (* [write v] builds the field carriers of [v], then writes them. A value a
@@ -333,11 +336,10 @@ let test_digest () =
   differ "bit order" (bits Msb_first) (bits Lsb_first);
   (* Operators and references the 3D printer spells alike. *)
   let two x y where =
-    let x = Field.v "x" x and y = Field.v "y" y in
+    let x = Field.v "x" x in
+    let y = Field.v "y" y ~where:(fun y -> where x y) in
     Wire.Private.Gen.digest
-      (Codec.v "D" ~where:(where x y)
-         (fun a b -> (a, b))
-         Codec.[ x $ fst; y $ snd ])
+      (Codec.v "D" (fun a b -> (a, b)) Codec.[ x $ fst; y $ snd ])
   in
   differ "lsr and lsr64"
     (two uint64 uint64 (fun x y ->
@@ -491,15 +493,6 @@ let test_remainder () =
    generated, naming the field and why, rather than given a module with fewer
    functions. *)
 let test_refused () =
-  let refused ~maps name =
-    match Wire_ocaml.(to_ml (v ~target:`OCaml ~maps Schemas.mapped)) with
-    | _ -> Alcotest.failf "%s: generated" name
-    | exception Invalid_argument m ->
-        Alcotest.(check bool)
-          (name ^ ": names the field")
-          true (contains m "Len")
-  in
-  refused ~maps:[] "an unnamed map";
   (* A codec of variable size is written through the walk, its field of
      bytes an accessor; a field no part of the module can read is refused,
      naming it. *)
@@ -519,57 +512,171 @@ let test_refused () =
           (name ^ ": names the field")
           true (contains m "xs")
   in
-  decorated "a repeated field" (Field.repeat "xs" ~size:(Field.ref n) uint8);
-  decorated "an optional field with a default"
-    (Field.optional_or "xs"
-       ~present:Expr.(Field.ref n <> int 0)
-       ~default:UInt8.zero uint8);
-  let wide =
-    Codec.v "Wide"
-      (fun n big -> (n, big))
-      Codec.[ Field.v "N" uint8 $ fst; Field.v "Big" uint64be $ snd ]
-  in
-  match ml wide with
-  | _ -> Alcotest.fail "a 64-bit field was generated"
-  | exception Invalid_argument m ->
-      Alcotest.(check bool) "names the field" true (contains m "Big")
+  decorated "a repeat of elements of variable size"
+    (Field.repeat "xs" ~size:(Field.ref n) zeroterm)
 
-(* Shapes no module reads are refused, naming the field and the shape: an
-   integer of [n] bytes, which holds an [Optint.Int63.t] that [wire.runtime]
-   has no carrier for; a byte array whose bytes have a condition, which needs a
-   loop over its bytes; and a remainder by anything but a positive literal,
-   which an input could make divide by zero. *)
-let test_refused_shapes () =
-  let refused : type a. string -> a Field.t -> string list -> unit =
-   fun what field needles ->
+(* A 64-bit integer, a float and an integer of [n] bytes are read in the
+   carrier the codec decodes them to, which [wire.runtime] holds: one load for
+   a field of 8 bytes, the loads of 4, 2 and 1 bytes that make an integer of
+   [n] bytes. A constraint over a field of 64 bits is tested on its 64 bits,
+   unsigned. *)
+let test_numbers () =
+  let one : type a. string -> a typ -> string * string =
+   fun name typ ->
     let c =
-      Codec.v "Shape"
+      Codec.v name
         (fun n x -> (n, x))
-        Codec.[ Field.v "n" uint8 $ fst; field $ snd ]
+        Codec.[ Field.v "n" uint8 $ fst; Field.v "x" typ $ snd ]
     in
-    match ml c with
-    | _ -> Alcotest.failf "%s: generated" what
-    | exception Invalid_argument m ->
-        List.iter
-          (fun needle ->
-            if not (contains m needle) then
-              Alcotest.failf "%s: %S does not name %S" what m needle)
-          needles
+    (ml c, mli c)
   in
-  refused "a 3-byte integer" (Field.v "x" (uint 3)) [ "field x"; "UINTBE(3)" ];
-  refused "a 3-byte little-endian integer"
-    (Field.v "x" (uint ~endian:Little 3))
-    [ "field x"; "UINT(3)" ];
-  refused "a byte array with a condition on its bytes"
-    (Field.v "x"
-       (byte_array_where ~size:(int 3) ~per_byte:(fun b ->
-            Expr.(b >= int 32 && b <= int 126))))
-    [ "field x"; "[:byte-size 3]"; ">= 32" ];
+  let has what src needle =
+    if not (contains src needle) then
+      Alcotest.failf "%s: %S is not in the module" what needle
+  in
+  let accessor what typ carrier load =
+    let src, intf = one what typ in
+    has (what ^ ": the record") src (Fmt.str "x : %s;" carrier);
+    has (what ^ ": the accessor") intf (Fmt.str "val x : t -> %s" carrier);
+    has (what ^ ": the setter") intf
+      (Fmt.str "val set_x : t -> %s -> unit" carrier);
+    has (what ^ ": the load") src load
+  in
+  accessor "uint64be" uint64be "Wire_runtime.UInt64.t"
+    "(Wire_runtime.UInt64.of_int64 (Wire_runtime.Unchecked.i64be buf (v + 1)))";
+  accessor "int64" int64 "int64" "(Wire_runtime.Unchecked.i64le buf (v + 1))";
+  accessor "float64be" float64be "float"
+    "(Int64.float_of_bits (Wire_runtime.Unchecked.i64be buf (v + 1)))";
+  accessor "float32" float32 "float"
+    "(Wire_runtime.Float32.of_bits (Wire_runtime.Unchecked.i32le buf (v + 1)))";
+  accessor "uint 3" (uint 3) "Wire_runtime.UInt63.t"
+    "(Wire_runtime.UInt63.of_int (((Wire_runtime.Unchecked.u16be buf (v + 1)) \
+     lsl 8) lor (Wire_runtime.Unchecked.u8 buf (v + 3))))";
+  accessor "uint 7, little-endian" (uint ~endian:Little 7)
+    "Wire_runtime.UInt63.t"
+    "(Wire_runtime.UInt63.of_int (((Int32.to_int (Wire_runtime.Unchecked.i32le \
+     buf (v + 1)) land mask32) lor ((Wire_runtime.Unchecked.u16le buf (v + 5)) \
+     lsl 32)) lor ((Wire_runtime.Unchecked.u8 buf (v + 7)) lsl 48)))";
+  let bounded =
+    Codec.v "Bounded"
+      (fun x -> x)
+      Codec.
+        [
+          ( Field.v "x" uint64be ~where:(fun x -> Expr.(Field.ref x <= int 1000))
+          $ fun x -> x );
+        ]
+  in
+  has "a constraint over 64 bits" (ml bounded)
+    "(Int64.unsigned_compare f1_x 1000L <= 0)";
+  let sized =
+    Codec.v "Sized"
+      (fun n x -> (n, x))
+      Codec.
+        [
+          Field.v "n" uint8 $ fst;
+          Field.v "x" (uint_var (Field.ref (Field.v "n" uint8))) $ snd;
+        ]
+  in
+  has "a uint_var sized by a field" (mli sized)
+    "val x : t -> Wire_runtime.UInt63.t"
+
+(* A byte array whose bytes have a condition is a loop over its bytes in
+   the check, and its accessor answers a copy of them, [""] where one breaks
+   the condition. *)
+let test_bytes_where () =
+  let c =
+    Codec.v "Printable"
+      (fun n x -> (n, x))
+      Codec.
+        [
+          Field.v "n" uint8 $ fst;
+          Field.v "x"
+            (byte_array_where ~size:(int 3) ~per_byte:(fun b ->
+                 Expr.(b >= int 32 && b <= int 126)))
+          $ snd;
+        ]
+  in
+  let has what src needle =
+    if not (contains src needle) then
+      Alcotest.failf "%s: %S is not in the module" what needle
+  in
+  has "the accessor" (mli c) "val x : t -> string";
+  has "the loop" (ml c) "let rec each";
+  has "the codec's error" (ml c) "Per_byte";
+  let xs = Field.v "xs" (array ~len:(int 2) (codec c)) in
+  match ml (Codec.v "Xs" Fun.id Codec.[ xs $ Fun.id ]) with
+  | _ -> Alcotest.fail "an element that holds it was generated"
+  | exception Invalid_argument m -> has "its refusal" m "byte_array_where"
+
+(* A division and a remainder divide as written by a divisor the ranges prove
+   positive. By any other, which the codec accepts under a guard, the code
+   tests the divisor, so that bytes changed after their check divide nothing
+   by zero; [sizeof] is the constant of its struct. *)
+let test_quotients () =
   let n = Field.v "n" uint8 in
-  refused "a remainder by a field"
-    (Field.v "x" uint8 ~self_constraint:(fun self ->
-         Expr.(Field.ref n >= int 1 && self mod Field.ref n = int 0)))
-    [ "field x"; "expression"; "%" ]
+  let src x =
+    ml (Codec.v "Quotient" (fun n x -> (n, x)) Codec.[ n $ fst; x $ snd ])
+  in
+  let has what src needle =
+    if not (contains src needle) then
+      Alcotest.failf "%s: %S is not in the module" what needle
+  in
+  let field c = Field.v "x" uint8 ~where:(fun x -> c (Field.ref x)) in
+  has "a quotient by a positive divisor"
+    (src (field (fun x -> Expr.(x / (Field.ref n + int 1) = int 0))))
+    "(f2_x / (f1_n + 1))";
+  let guarded =
+    src
+      (field (fun x -> Expr.(Field.ref n >= int 1 && x mod Field.ref n = int 0)))
+  in
+  has "a remainder by a field" guarded
+    "(let d' = f1_n in if ((d' : int) = 0) then 0 else (f2_x mod d'))";
+  has "sizeof"
+    (src (field (fun x -> Expr.(x = sizeof_this + sizeof uint16be))))
+    "((f2_x : int) = (2 + 2))"
+
+(* The walk of a record no check rejects never calls [invalid], so the loop
+   of its fold over slots, which rejects no frame either, does not name it:
+   an unused variable would not compile under the warnings of dune's dev
+   profile. *)
+let test_fold_rejects_nothing () =
+  let c =
+    Codec.v "Nothing" Fun.id
+      Codec.[ Field.v "x" (byte_array ~size:(int 0)) $ Fun.id ]
+  in
+  let src = Wire_ocaml.(to_ml (v ~target:`OCaml ~folds:[ fold_paths [] ] c)) in
+  let needle = "fold_step_frames buf off len ~stride ~init ~f ~invalid:_ =" in
+  if not (contains src needle) then
+    Alcotest.failf "%S is not in the module" needle
+
+(* A field that takes the rest of its bytes checks no bound: the walk scans
+   what its window has left, for a byte that is not zero or for the first
+   that is, and a field of at most [n] bytes scans a region of [n]. Its
+   accessor answers a string. A view of such a record holds the end of its
+   window, and the view of a record it holds ends where the region around
+   that record does; a view of any other record holds none. *)
+let test_tails () =
+  let has what src needle =
+    if not (contains src needle) then
+      Alcotest.failf "%s: %S is not in the module" what needle
+  in
+  let src = ml Schemas.tails in
+  has "a string a zero byte ends" src "(Wire_runtime.Unchecked.nul_end buf ";
+  has "zeros to the end" src "if not (Wire_runtime.Unchecked.zeros buf ";
+  has "a record in its region" src
+    "Some { Tails_body.buf = buf; off = (v + 6); stop = p2 }";
+  has "the end of a view's window" src "let len = v.stop in";
+  has "a view of its window" src
+    "type t = { buf : bytes; off : int; stop : int }";
+  has "a view of a record of constant size" (ml Schemas.ipv4)
+    "type t = { buf : bytes; off : int }";
+  let intf = mli Schemas.tails in
+  has "name" intf "val name : t -> string";
+  has "pad" intf "val pad : t -> string";
+  has "rest" intf "val rest : t -> string";
+  let ox = ml ~target:`OxCaml Schemas.tails in
+  has "OxCaml: a string a zero byte ends" ox "(L.nul_end buf (B.offset ";
+  has "OxCaml: zeros to the end" ox "if not (L.zeros buf (B.offset "
 
 (* Field names that spell one OCaml name twice, once lower-cased, escaped or
    suffixed, are refused naming both fields, as is a name the generated module
@@ -713,7 +820,7 @@ let test_mapped () =
   | () -> Alcotest.fail "a different map of the same shape was accepted"
   | exception Invalid_argument _ -> ()
 
-(* [check buf ~off] answers a view exactly when [Codec.validate] accepts the
+(* [check buf ~off] answers a view exactly when [View.check] accepts the
    record at [off], and the codec's error otherwise, and each accessor
    [<field> v] of the view then reads what [Codec.decode] reads at [off]: in
    a module with views and in one with fields under maps, which has no
@@ -726,15 +833,17 @@ let viewed ?(fix = fun _ _ -> ()) codec ~expect ~check =
     let off = Random.State.int rand (len - size + 3) - 1 in
     if Random.State.bool rand && off >= 0 && off + size <= len then fix buf off;
     let expected =
-      outcome (fun () -> expect (ok (Codec.decode codec buf ~off)))
+      outcome (fun () ->
+          ignore (ok (View.check codec buf ~off));
+          expect (ok (Codec.decode codec buf ~off)))
     in
     let got =
       outcome (fun () ->
           match check buf off with
           | Ok s -> s
           | Error at -> (
-              match Codec.validate codec buf ~off with
-              | Ok () -> "accepted by the codec"
+              match View.check codec buf ~off with
+              | Ok _ -> "accepted by the codec"
               | Error e when e.at = at -> Wire_runtime.Errors.fail e
               | Error e -> Fmt.str "refused at %d, the codec %a" at Error.pp e))
     in
@@ -806,12 +915,40 @@ let test_failed_views () =
       (26, true);
       (27, false);
       (max_int, false);
-    ]
+    ];
+  (* An [off] near [max_int] in a buffer shorter than the record, where the
+     room after the record wraps to a positive number, is refused. *)
+  let refused name ok =
+    List.iter (fun (len, off) ->
+        Alcotest.(check bool)
+          (Fmt.str "%s, %d at %d" name len off)
+          false
+          (ok (Bytes.make len '\x45') ~off))
+  in
+  refused "no check"
+    (fun b ~off -> Result.is_ok (G_eth.check b ~off))
+    [ (0, max_int); (0, max_int - 1); (0, max_int - 12); (12, max_int) ];
+  refused "CLCW"
+    (fun b ~off -> Result.is_ok (Clcw.check b ~off))
+    [ (0, max_int); (0, max_int - 2); (2, max_int) ];
+  (* Its check builds the end of input in place: the bytes the record takes
+     and those the buffer holds from a non-negative offset on, none before
+     the buffer or past its end. *)
+  List.iter
+    (fun (off, got) ->
+      match G_eth.check off_end ~off with
+      | Ok _ -> Alcotest.failf "no check, at %d: accepted" off
+      | Error e ->
+          Alcotest.(check string)
+            (Fmt.str "no check, error at %d" off)
+            (Fmt.str "@%d: unexpected EOF: expected 14 bytes, got %d" off got)
+            (Fmt.str "%a" Error.pp e))
+    [ (min_int, 0); (-1, 0); (27, 13); (39, 1); (40, 0); (41, 0); (max_int, 0) ]
 
 (* A record that does not fit reports the first field in order that fails a
    check where it fits, before the end of input, as the validator 3d.exe
-   generates does: [Checked]'s where clause is checked with [Length], the last
-   field it reads. The generated module answers what the codec does. *)
+   generates does: the constraint of [Checked]'s [Length], which reads [IHL],
+   is checked with [Length]. The generated module answers what the codec does. *)
 let test_short_faults () =
   let error = function
     | Ok _ -> "ok"
@@ -824,19 +961,19 @@ let test_short_faults () =
         Alcotest.(check string) (Fmt.str "%s %S" name s) expected got
       in
       check "codec decode" (error (Codec.decode Schemas.checked buf ~off:0));
-      check "codec validate" (error (Codec.validate Schemas.checked buf ~off:0));
+      check "codec validate" (error (View.check Schemas.checked buf ~off:0));
       check "generated decode" (error (G_checked.decode buf ~off:0));
       check "generated validate" (error (G_checked.validate buf ~off:0)))
     [
       ("\x55", "Version@0: field constraint violated (value 5)");
-      ("\x45\x00\x00\x00", "@0: where clause violated");
+      ("\x45\x00\x00\x00", "Length@1: field constraint violated (value 0)");
       ("\x45\x00\x50\x00", "TTL@3: field constraint violated (value 0)");
       ("\x45\x00\x50\x01", "@0: unexpected EOF: expected 5 bytes, got 4");
-      ("\x45\x00\x00\x00\x00", "@0: where clause violated");
+      ("\x45\x00\x00\x00\x00", "Length@1: field constraint violated (value 0)");
     ]
 
-(* A [where] clause over a bitfield is checked with it, before the constraint
-   of a later bitfield of the same word, whether the record fits or not. *)
+(* The constraint of a bitfield is checked with it, before the constraint of a
+   later bitfield of the same word, whether the record fits or not. *)
 let test_where_bits () =
   let error = function
     | Ok _ -> "ok"
@@ -849,13 +986,12 @@ let test_where_bits () =
         Alcotest.(check string) (Fmt.str "%s %S" name s) expected got
       in
       check "codec decode" (error (Codec.decode Schemas.where_bits buf ~off:0));
-      check "codec validate"
-        (error (Codec.validate Schemas.where_bits buf ~off:0));
+      check "codec validate" (error (View.check Schemas.where_bits buf ~off:0));
       check "generated decode" (error (G_where_bits.decode buf ~off:0));
       check "generated validate" (error (G_where_bits.validate buf ~off:0)))
     [
-      ("\xff", "@0: where clause violated");
-      ("\xff\x00\x00", "@0: where clause violated");
+      ("\xff", "A@0: field constraint violated (value 15)");
+      ("\xff\x00\x00", "A@0: field constraint violated (value 15)");
       ("\x0f", "B@0: field constraint violated (value 15)");
       ("\x0f\x00\x00", "B@0: field constraint violated (value 15)");
     ]
@@ -877,7 +1013,7 @@ let test_cut_subs () =
           Alcotest.(check string) (Fmt.str "%s %s %S" name what s) expected got
         in
         check "codec decode" (error (Codec.decode codec buf ~off:0));
-        check "codec validate" (error (Codec.validate codec buf ~off:0));
+        check "codec validate" (error (View.check codec buf ~off:0));
         check "generated decode" (error (decode buf ~off:0));
         check "generated validate" (error (validate buf ~off:0)))
       cases
@@ -909,14 +1045,34 @@ let test_oxcaml () =
     (fun s -> Alcotest.(check bool) s true (contains src s))
     [
       "let[@inline][@zero_alloc] is_valid";
-      "let[@inline always] check' (_buf : bytes @ local) (length : int) ~off";
       "let[@inline] check (buf : bytes) ~off =";
-      "let[@inline never] refused buf off =";
       "let[@inline always][@zero_alloc] src (v : t @ local)";
       "[@zero_alloc assume error] fail";
       "let[@inline][@zero_alloc] write (buf @ local) ~off";
       "module Int32_u = Wire_runtime.Target.Int32_u";
     ];
+  (* Only the frame refuses a record with no check: [check] tests it and
+     builds the end of input in place, with no walk and no call. A record
+     with checks keeps the walk and finds its error out of line. *)
+  Alcotest.(check bool)
+    "frame check" true
+    (contains src "if off lor (length - 20) lor (length - 20 - off) < 0 then");
+  List.iter
+    (fun s -> Alcotest.(check bool) ("no " ^ s) false (contains src s))
+    [ "check'"; "refused" ];
+  let checked = ml ~target:`OxCaml Schemas.checked in
+  List.iter
+    (fun s -> Alcotest.(check bool) s true (contains checked s))
+    [
+      "let[@inline always] check' (buf : bytes @ local) (length : int) ~off";
+      "let[@inline never] refused buf off =";
+      "if c >= 0 then Ok { buf; off = c } else Error (refused buf off)";
+    ];
+  (* A store of more than one byte takes its place as an [int64_u] distance
+     from the untagged offset, bound once. *)
+  List.iter
+    (fun s -> Alcotest.(check bool) s true (contains src s))
+    [ "let o = Int64_u.of_int off in"; "_at buf (Int64_u.add o #" ];
   (* A write checks what it wrote only where the record has checks. *)
   Alcotest.(check bool)
     "no validate_written without checks" false
@@ -934,7 +1090,8 @@ let test_oxcaml () =
   let stock = ml Schemas.ipv4 in
   Alcotest.(check bool)
     "stock has no OxCaml syntax" false
-    (contains stock "exclave_" || contains stock "#{")
+    (contains stock "exclave_" || contains stock "#{"
+   || contains stock "_at buf")
 
 (* [~simd:true] gives a 4-byte record whose fields each sit in one byte an [X4]
    of NEON lanes, each field at its byte's bits of a little-endian lane, and
@@ -1121,18 +1278,19 @@ let words s =
 (* [n] optional fields nested inside each other, a fold of every field.
    Each target writes the walks of [fold_step], [fold_step_frames] and
    [fold_step_index], whose loops walk a frame through functions cut out of
-   it, and [fold], which places the records. Past the first four levels,
-   whose outputs are immutable, a level costs a walk about 21 lines: its
-   three slots, the bound checks and reads of its two prefixes, its
-   presence, its join and the jumps to it, or the short code after it copied
-   into its branches; and about 490 words on OCaml, 610 on OxCaml, whose
-   arithmetic is spelled as calls: each call of [f] gives each field in its
-   carrier, labelled, an option under a layer. [pp] prints the three outputs of a
-   level on three lines. *)
+   it, [fold_step_seq], which walks the records back to back, and [fold],
+   which places the records. Past the first four levels, whose outputs are
+   immutable, a level costs a walk about 15 lines: its three slots, the bound
+   checks and reads of its two prefixes, its presence, its join and the jumps
+   to it, or the short code after it copied into its branches; and the four
+   walks about 750 words on OCaml, 930 on OxCaml, whose arithmetic is spelled
+   as calls: each call of [f] gives each field in its carrier, labelled, an
+   option under a layer, and [iter] passes it on. [pp] prints the three
+   outputs of a level on three lines. *)
 let nested_budget target n =
   match target with
-  | `OCaml -> ((47 * n) + 72, (490 * n) + 700)
-  | `OxCaml -> ((132 * n) + 72, (1380 * n) + 250)
+  | `OCaml -> ((60 * n) + 160, (750 * n) + 740)
+  | `OxCaml -> ((132 * n) + 72, (1386 * n) + 290)
 
 (* The scanner's text before its views, and its views, which start with the
    walk of the check. A level of [gated] or [nested] costs the views a module
@@ -1142,8 +1300,7 @@ let nested_budget target n =
    the function that finds where the record ends, and its values: the record
    type and its printer, [of_view], [encode_at], [size], and the checks and
    the walk that find the codec's error, some 70 lines and 420 words of
-   these. The root's views hold, for a fold of records back to back, where
-   its record ends. *)
+   these. *)
 let scan_and_views src =
   let find ?(from = 0) marker =
     let n = String.length marker in
@@ -1489,8 +1646,8 @@ let test_portable () =
     Codec.v "One" Fun.id
       Codec.
         [
-          Field.v "x" t ~self_constraint:(fun x ->
-              Expr.(x + int 0x3FFF_FF00 >= int 0))
+          Field.v "x" t ~where:(fun x ->
+              Expr.(Field.ref x + int 0x3FFF_FF00 >= int 0))
           $ Fun.id;
         ]
   in
@@ -1721,7 +1878,7 @@ let test_region_left_to_next () =
 let test_plan_signed_output () =
   let open Wire in
   let negative =
-    Field.v "negative" int8 ~self_constraint:(fun x -> Expr.(x < int 0))
+    Field.v "negative" int8 ~where:(fun x -> Expr.(Field.ref x < int 0))
   in
   let codec = Codec.v "NegativeOutput" Fun.id Codec.[ negative $ Fun.id ] in
   let output =
@@ -1766,7 +1923,11 @@ let test_interfaces () =
     [ "val pp : Format.formatter -> record -> unit @@ portable"; "t @ local" ];
   (* The constraints of the codec are documented with its fields. *)
   Alcotest.(check bool) "constraint" true (contains stock "where [");
-  match mli Schemas.mapped with
+  let lim = Param.input "lim" uint64be in
+  let x =
+    Field.v "x" uint8 ~where:(fun x -> Expr.(Field.ref x <= Param.expr lim))
+  in
+  match mli (Codec.v "Param" Fun.id Codec.[ x $ Fun.id ]) with
   | _ -> Alcotest.fail "the interface of a refused codec was generated"
   | exception Invalid_argument _ -> ()
 
@@ -1814,7 +1975,14 @@ let suite =
       Alcotest.test_case "errors in the codec's order" `Quick test_refined;
       Alcotest.test_case "overflowing arithmetic" `Quick test_overflow;
       Alcotest.test_case "remainders" `Quick test_remainder;
-      Alcotest.test_case "refused shapes" `Quick test_refused_shapes;
+      Alcotest.test_case "bytes that each pass a condition" `Quick
+        test_bytes_where;
+      Alcotest.test_case "numbers" `Quick test_numbers;
+      Alcotest.test_case "quotients and sizeof" `Quick test_quotients;
+      Alcotest.test_case "a fold that rejects no record" `Quick
+        test_fold_rejects_nothing;
+      Alcotest.test_case "fields to the end and to a zero byte" `Quick
+        test_tails;
       Alcotest.test_case "unsupported codecs are refused" `Quick test_refused;
       Alcotest.test_case "clashing names are refused" `Quick test_clash;
       Alcotest.test_case "no literal needs more than 31 bits" `Quick

@@ -61,8 +61,7 @@ let check_all_zeros_semantic label () =
       adversarial_value = None;
     }
   in
-  check_decode_validate_agree label "all_zeros" g
-    (Bytes.of_string "\000\001\000")
+  check_decode_view_agree label "all_zeros" g (Bytes.of_string "\000\001\000")
 
 (* 3D reads a signed size as its unsigned bit pattern, so a span sized by an
    [int8] has no projection that agrees with OCaml, which reads [-1] where the
@@ -81,7 +80,7 @@ let check_negative_byte_slice_semantic label () =
 let semantic_invariant_cases label =
   [
     const_case
-      (label ^ " decode/validate all_zeros")
+      (label ^ " decode/check all_zeros")
       (check_all_zeros_semantic label);
     const_case
       (label ^ " signed byte_slice size refused")
@@ -119,50 +118,36 @@ let check_string label expected actual =
   if not (String.equal expected actual) then
     Alcobar.failf "%s: expected %S, got %S" label expected actual
 
-module View = Wire.Codec.View
+module View = Wire.View
 
 (* The view of the record of [codec] at [base] in [buf], which a positive
-   holds, handed to [k]. *)
-type 'x with_view = { k : 'b. 'b Wire.Buf.t -> ('b, api_access) View.t -> 'x }
+   holds. *)
+let view codec buf base =
+  match View.check codec buf ~off:base with
+  | Ok v -> v
+  | Error e -> Alcobar.failf "View.check refused a positive: %a" Wire.Error.pp e
 
-let with_view codec buf base { k } =
-  let (Wire.Buf.Any b) = Wire.Buf.v buf in
-  let c = View.check codec b ~off:base in
-  if not (View.is_ok c) then Alcobar.failf "Codec.View.check refused";
-  k b (View.get c)
-
-let check_api_getters (codec : api_access Wire.Codec.t) bf_a bf_hi bf_lo
-    bf_payload buf base a hi lo payload_s =
-  let f_a = View.field codec bf_a
-  and f_hi = View.field codec bf_hi
-  and f_lo = View.field codec bf_lo
-  and f_payload = View.field codec bf_payload in
-  with_view codec buf base
-    {
-      k =
-        (fun b v ->
-          check_int "View.read scalar" a (Wire.UInt8.to_int (View.read b v f_a));
-          check_int "View.read bitfield hi" hi (View.read b v f_hi);
-          check_int "View.read bitfield lo" lo (View.read b v f_lo);
-          check_string "View.read slice" payload_s
-            (string_of_slice (View.read b v f_payload)));
-    }
+let check_api_getters codec bf_a bf_hi bf_lo bf_payload buf base a hi lo
+    payload_s =
+  let v = view codec buf base in
+  check_int "View.get scalar" a (Wire.UInt8.to_int (View.get v bf_a));
+  check_int "View.get bitfield hi" hi (View.get v bf_hi);
+  check_int "View.get bitfield lo" lo (View.get v bf_lo);
+  check_string "View.get slice" payload_s
+    (string_of_slice (View.get v bf_payload))
 
 (* [byte_slice] is the mutable zero-copy span: both a view's read and record
    decode must retain an alias to the caller's buffer, in both directions. *)
 let check_api_slice_aliases codec bf_payload buf base =
   let module Slice = Bytesrw.Bytes.Slice in
-  let f_payload = View.field codec bf_payload in
-  let payload =
-    with_view codec buf base { k = (fun b v -> View.read b v f_payload) }
-  in
+  let payload = View.get (view codec buf base) bf_payload in
   let first = Slice.first payload in
   let original = Bytes.get_uint8 buf first in
   let changed = original lxor 0xFF in
   Bytes.set_uint8 (Slice.bytes payload) first changed;
-  check_int "View.read slice aliases buffer" changed (Bytes.get_uint8 buf first);
+  check_int "View.get slice aliases buffer" changed (Bytes.get_uint8 buf first);
   Bytes.set_uint8 buf first original;
-  check_int "buffer aliases View.read slice" original
+  check_int "buffer aliases View.get slice" original
     (Bytes.get_uint8 (Slice.bytes payload) first);
   match Wire.Codec.decode codec buf ~off:base with
   | Error e ->
@@ -175,27 +160,25 @@ let check_api_slice_aliases codec bf_payload buf base =
            (Slice.first decoded.payload));
       Bytes.set_uint8 buf first original
 
+(* The record holds no constraint, enum or size its fields decide, so every
+   value of a field's own width is written. *)
+let set_ok what v f x =
+  match View.set v f x with
+  | Ok () -> ()
+  | Error e -> Alcobar.failf "%s refused: %a" what Wire.Error.pp e
+
 let check_api_setters codec bf_a bf_hi bf_lo bf_payload buf base next_a next_hi
     next_lo next_payload_s =
-  let f_a = View.field codec bf_a
-  and f_hi = View.field codec bf_hi
-  and f_lo = View.field codec bf_lo
-  and f_payload = View.field codec bf_payload in
-  with_view codec buf base
-    {
-      k =
-        (fun b v ->
-          View.set b v f_a (Wire.UInt8.v next_a);
-          View.set b v f_hi next_hi;
-          View.set b v f_lo next_lo;
-          View.set b v f_payload (slice_of_string next_payload_s);
-          check_int "View.set scalar" next_a
-            (Wire.UInt8.to_int (View.read b v f_a));
-          check_int "View.set bitfield hi" next_hi (View.read b v f_hi);
-          check_int "View.set bitfield lo" next_lo (View.read b v f_lo);
-          check_string "View.set slice" next_payload_s
-            (string_of_slice (View.read b v f_payload)));
-    }
+  let v = view codec buf base in
+  set_ok "View.set scalar" v bf_a (Wire.UInt8.v next_a);
+  set_ok "View.set bitfield hi" v bf_hi next_hi;
+  set_ok "View.set bitfield lo" v bf_lo next_lo;
+  set_ok "View.set slice" v bf_payload (slice_of_string next_payload_s);
+  check_int "View.set scalar" next_a (Wire.UInt8.to_int (View.get v bf_a));
+  check_int "View.set bitfield hi" next_hi (View.get v bf_hi);
+  check_int "View.set bitfield lo" next_lo (View.get v bf_lo);
+  check_string "View.set slice" next_payload_s
+    (string_of_slice (View.get v bf_payload))
 
 let check_api_decode_after_set codec buf base next_a next_hi next_lo
     next_payload_s =
@@ -337,24 +320,8 @@ let check_param_metadata () =
     Alcobar.failf "Param.output reported immutable";
   (p_in, p_out)
 
-let check_metadata_helpers () =
+let check_param_codec f_meta =
   let open Wire in
-  let f_meta =
-    Field.v "Meta" ~doc:"metadata"
-      ~constraint_:Expr.(bool true && not (bool false))
-      uint8
-  in
-  check_string "Field.name" "Meta" (Field.name f_meta);
-  check_int "Field.typ" 1 (Option.get (fixed_size (Field.typ f_meta)));
-  (match Field.constraint_ f_meta with
-  | Some _ -> ()
-  | None -> Alcobar.failf "Field.constraint_ missing");
-  (match Field.doc f_meta with
-  | Some doc -> check_string "Field.doc" "metadata" doc
-  | None -> Alcobar.failf "Field.doc missing");
-  check_string "Field.pp" "Meta" (Fmt.str "%a" Field.pp f_meta);
-  let _ = Private.decl_of_packed (Private.Named f_meta) in
-  let _ = Private.decl_of_packed (Private.Anon (Field.anon uint8)) in
   let p_in, p_out = check_param_metadata () in
   let f_src = Field.v "Src" uint8 in
   let copy_action =
@@ -362,11 +329,14 @@ let check_metadata_helpers () =
   in
   let f_copy = Field.v "Copy" ~action:copy_action uint8 in
   check_field_action_pp f_meta f_copy copy_action;
+  let f_src_in =
+    Field.v "Src" uint8 ~where:(fun src ->
+        Expr.(Field.ref src <= Param.expr p_in))
+  in
   let codec =
     Wire.Codec.v "ApiParam"
-      ~where:Expr.(Field.ref f_src <= Param.expr p_in)
       (fun src copy -> (src, copy))
-      Wire.Codec.[ f_src $ fst; f_copy $ snd ]
+      Wire.Codec.[ f_src_in $ fst; f_copy $ snd ]
   in
   let env = Wire.Codec.env codec |> Param.bind p_in (UInt8.v 9) in
   check_int "Param.get input" 9 (UInt8.to_int (Param.get env p_in));
@@ -384,9 +354,9 @@ let check_metadata_helpers () =
   if Wire.Codec.doc codec <> None then
     Alcobar.failf "Codec.doc unexpectedly set";
   (* [pp_value] encodes the value to read its fields back, and encode refuses a
-     record that fails its own where clause. It threads no [Param.env], so the
-     param-gated [codec] above cannot satisfy its cond here; print through the
-     same fields with no param in the clause. *)
+     record that fails its own constraint. It threads no [Param.env], so the
+     param-gated [Src] of [codec] above cannot satisfy its constraint here;
+     print through a [Src] with no constraint. *)
   let pp_codec =
     Wire.Codec.v "ApiPp"
       (fun src copy -> (src, copy))
@@ -396,7 +366,26 @@ let check_metadata_helpers () =
     Fmt.str "%a" (Codec.pp_value pp_codec) (UInt8.v 7, UInt8.v 1)
   in
   if not (String.contains pp_value 'S') then
-    Alcobar.failf "pp_value did not include field output: %S" pp_value;
+    Alcobar.failf "pp_value did not include field output: %S" pp_value
+
+let check_metadata_helpers () =
+  let open Wire in
+  let f_meta =
+    Field.v "Meta" ~doc:"metadata"
+      ~where:(fun _ -> Expr.(bool true && not (bool false)))
+      uint8
+  in
+  check_string "Field.name" "Meta" (Field.name f_meta);
+  check_int "Field.typ" 1 (Option.get (fixed_size (Field.typ f_meta)));
+  if Option.is_none (Field.where f_meta) then
+    Alcobar.failf "Field.where missing";
+  (match Field.doc f_meta with
+  | Some doc -> check_string "Field.doc" "metadata" doc
+  | None -> Alcobar.failf "Field.doc missing");
+  check_string "Field.pp" "Meta" (Fmt.str "%a" Field.pp f_meta);
+  let _ = Private.decl_of_packed (Private.Named f_meta) in
+  let _ = Private.decl_of_packed (Private.Anon (Field.anon uint8)) in
+  check_param_codec f_meta;
   check_int "Wire.fixed_size fixed" 1 (Option.get (fixed_size uint8));
   match fixed_size all_bytes with
   | None -> ()

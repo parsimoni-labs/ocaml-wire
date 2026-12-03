@@ -31,8 +31,8 @@ type ipv4 =
 
 let ipv4_ihl =
   Codec.(
-    Field.v "ihl" (bits ~width:4 U8) ~self_constraint:(fun self ->
-        Expr.(self >= int 5))
+    Field.v "ihl" (bits ~width:4 U8) ~where:(fun self ->
+        Expr.(Field.ref self >= int 5))
     $ fun (_, x, _, _, _, _, _, _, _, _, _, _, _) -> x)
 
 let ipv4_flags =
@@ -47,8 +47,8 @@ let ipv4_fragment_offset =
 
 let ipv4_total_length =
   Codec.(
-    Field.v "total_length" uint16be ~self_constraint:(fun self ->
-        Expr.(self >= int 20))
+    Field.v "total_length" uint16be ~where:(fun self ->
+        Expr.(Field.ref self >= int 20))
     $ fun (_, _, _, _, x, _, _, _, _, _, _, _, _) -> x)
 
 let ipv4_ttl =
@@ -74,8 +74,8 @@ let ipv4 =
       (v, ihl, dscp, ecn, len, id, flags, frag, ttl, proto, sum, src, dst))
     Codec.
       [
-        ( Field.v "version" (bits ~width:4 U8) ~self_constraint:(fun self ->
-              Expr.(self = int 4))
+        ( Field.v "version" (bits ~width:4 U8) ~where:(fun self ->
+              Expr.(Field.ref self = int 4))
         $ fun (x, _, _, _, _, _, _, _, _, _, _, _, _) -> x );
         ipv4_ihl;
         ( Field.v "dscp" (bits ~width:6 U8)
@@ -121,8 +121,8 @@ let tcp_ack =
 
 let tcp_data_offset =
   Codec.(
-    Field.v "data_offset" (bits ~width:4 U16be) ~self_constraint:(fun self ->
-        Expr.(self >= int 5))
+    Field.v "data_offset" (bits ~width:4 U16be) ~where:(fun self ->
+        Expr.(Field.ref self >= int 5))
     $ fun (_, _, _, _, x, _, _, _, _, _) -> x)
 
 let tcp_flags =
@@ -159,8 +159,8 @@ let udp_dst_port = Codec.(Field.v "dst_port" uint16be $ fun (_, x, _, _) -> x)
 
 let udp_length =
   Codec.(
-    Field.v "length" uint16be ~self_constraint:(fun self ->
-        Expr.(self >= int 8))
+    Field.v "length" uint16be ~where:(fun self ->
+        Expr.(Field.ref self >= int 8))
     $ fun (_, _, x, _) -> x)
 
 let udp =
@@ -202,8 +202,8 @@ let ipv6 =
       })
     Codec.
       [
-        ( Field.v "version" (bits ~width:4 U32be) ~self_constraint:(fun self ->
-              Expr.(self = int 6))
+        ( Field.v "version" (bits ~width:4 U32be) ~where:(fun self ->
+              Expr.(Field.ref self = int 6))
         $ fun r -> r.version );
         ( Field.v "traffic_class" (bits ~width:8 U32be) $ fun r ->
           r.traffic_class );

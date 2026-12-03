@@ -64,7 +64,8 @@ let test_assign_propagates_fail () =
                  uint8
              $ fun r -> r.x );
              ( Field.v "y"
-                 ~constraint_:Expr.(Param.expr out + Field.ref f_y <= int 10)
+                 ~where:(fun _ ->
+                   Expr.(Param.expr out + Field.ref f_y <= int 10))
                  uint8
              $ fun r -> r.y );
            ]))

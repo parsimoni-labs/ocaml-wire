@@ -13,11 +13,6 @@ type 'a anon = { anon_typ : 'a Types.typ }
 
 let pp ppf f = Fmt.pf ppf "%s" f.name
 
-let combine a b =
-  match (a, b) with
-  | None, c | c, None -> c
-  | Some a, Some b -> Some (Types.And (a, b))
-
 let reject_no_int64_slot ~combinator name typ =
   if not (Types.has_int64_slot typ) then
     Fmt.invalid_arg
@@ -40,38 +35,37 @@ let reject_refined_der name typ ~refined =
         name
   | _ -> ()
 
-let v name ?constraint_ ?self_constraint ?self_int64 ?action ?doc typ =
+(* The constraint is a function of the field it constrains, so the field is
+   made first, without it, and handed to [where]. It never reads the record
+   before, which no backend projects. *)
+let where_ w f =
+  let e = w f in
+  Reduce.outside e;
+  e
+
+let v name ?where ?action ?doc typ =
   reject_refined_der name typ
-    ~refined:
-      (Option.is_some constraint_
-      || Option.is_some self_constraint
-      || Option.is_some self_int64 || Option.is_some action);
-  if Option.is_some self_int64 then
-    reject_no_int64_slot ~combinator:"v ?self_int64" name typ;
-  let constraint_ =
-    constraint_
-    |> combine
-         (Option.map (fun f -> f (Types.Ref (Types.I, name))) self_constraint)
-    |> combine
-         (Option.map (fun f -> f (Types.Ref (Types.I64, name))) self_int64)
-  in
+    ~refined:(Option.is_some where || Option.is_some action);
   let id = Atomic.fetch_and_add id_counter 1 in
-  { id; name; typ; constraint_; action; doc }
+  let f = { id; name; typ; constraint_ = None; action; doc } in
+  match where with
+  | None -> f
+  | Some w -> { f with constraint_ = Some (where_ w f) }
 
 (* Field decorations: produce a field directly from a typ + optional/
    repeat metadata. Exposing these only at the field level keeps
    [Wire.optional]/[Wire.repeat] off the typ-level surface so the
-   resulting decoration cannot be nested inside [array]/[where]/etc.
-   where 3D has no projection for it. *)
-let optional name ?constraint_ ?self_constraint ?self_int64 ?action ~present typ
-    =
-  v name ?constraint_ ?self_constraint ?self_int64 ?action
-    (Types.optional present typ)
+   resulting decoration cannot be nested inside [array] etc. where 3D has no
+   projection for it. EverParse refines no field whose presence the bytes
+   decide and no list, so none of them but [optional_or] takes a [where]. *)
+let optional name ?action ~present typ =
+  v name ?action (Types.optional present typ)
 
-let optional_or name ?constraint_ ?self_constraint ?self_int64 ?action ~present
-    ~default typ =
-  v name ?constraint_ ?self_constraint ?self_int64 ?action
-    (Types.optional_or present ~default typ)
+let optional_or name ?where ?action ~present ~default typ =
+  let f = v name ?action (Types.optional_or present ~default typ) in
+  match where with
+  | None -> f
+  | Some w -> { f with constraint_ = Some (where_ w f) }
 
 (* A sub-codec ending in a greedy field ([all_bytes] / [all_zeros]) reads "the
    rest of the buffer" as its tail, so it cannot be iterated as a repeat element
@@ -154,16 +148,13 @@ let reject_unprojectable_repeat ~combinator typ =
        element would take the whole budget."
       combinator
 
-let repeat name ?constraint_ ?self_constraint ?self_int64 ?action ~size typ =
+let repeat name ?action ~size typ =
   reject_unprojectable_repeat ~combinator:"repeat" typ;
-  v name ?constraint_ ?self_constraint ?self_int64 ?action
-    (Types.repeat ~size typ)
+  v name ?action (Types.repeat ~size typ)
 
-let repeat_seq name ?constraint_ ?self_constraint ?self_int64 ?action ~seq ~size
-    typ =
+let repeat_seq name ?action ~seq ~size typ =
   reject_unprojectable_repeat ~combinator:"repeat_seq" typ;
-  v name ?constraint_ ?self_constraint ?self_int64 ?action
-    (Types.repeat_seq seq ~size typ)
+  v name ?action (Types.repeat_seq seq ~size typ)
 
 let union name ?action ?doc ~on ~casetype cases =
   v name ?action ?doc
@@ -180,7 +171,7 @@ let int64 f =
 let name f = f.name
 let id f = f.id
 let typ f = f.typ
-let constraint_ f = f.constraint_
+let where f = f.constraint_
 let action f = f.action
 let doc f = f.doc
 

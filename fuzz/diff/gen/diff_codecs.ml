@@ -161,8 +161,17 @@ type scan_case =
 type c_oracle = {
   fields : (string * int) list;
   scan : bytes -> int -> int -> int * (string * int) list;
-  standalone : bytes -> int -> int -> int;
+  standalone : bytes -> int -> int -> int * (string * int) list;
 }
+
+let c_oracle members params scan standalone =
+  let read fields stub buf off len =
+    let out = Array.make (List.length fields) 0 in
+    let end_ = stub buf off len out in
+    (end_, List.mapi (fun i (name, _) -> (name, out.(i))) fields)
+  in
+  let fields = members @ params in
+  { fields; scan = read fields scan; standalone = read params standalone }
 
 let packet ~tcp ~ihl ~words ~fragment =
   let b = Bytes.make 128 '\000' in
@@ -795,7 +804,7 @@ let refined_size_corpus =
 let refined_size_scan =
   let open Wire in
   let checked =
-    Field.v "size" uint8 ~self_constraint:(fun x -> Expr.(x >= int 5))
+    Field.v "size" uint8 ~where:(fun x -> Expr.(Field.ref x >= int 5))
   in
   let inner =
     Codec.v "ScanRefinedSizeInner"
@@ -1158,6 +1167,555 @@ let capture_corpus () =
   cases := version :: !cases;
   List.rev !cases
 
+(* Quotients, remainders, casts and [sizeof] in constraints and in sizes: a
+   quotient and a remainder each field must equal, a span of a quotient's
+   bytes, and one of a remainder's bytes plus a sum of sizes. *)
+let arith_codec =
+  let open Wire in
+  let a = Field.v "a" uint8 and b = Field.v "b" uint8 in
+  let quotient = Expr.(Field.ref a / (Field.ref b + int 1)) in
+  let q = Field.v "q" uint8 ~where:(fun q -> Expr.(Field.ref q = quotient)) in
+  let r =
+    Field.v "r" uint8 ~where:(fun r ->
+        Expr.(Field.ref b = int 0 || Field.ref r = Field.ref a mod Field.ref b))
+  in
+  let pad =
+    Expr.((to_uint32 (Field.ref a) mod int 3) + (sizeof_this + sizeof uint16be))
+  in
+  let tail =
+    Field.v "tail" uint8 ~where:(fun t ->
+        Expr.(
+          to_uint64 (Field.ref t) land int 1 = to_uint8 (Field.ref a) land int 1))
+  in
+  Codec.v "ScanArith"
+    (fun a b q r data pad tail -> (a, b, q, r, data, pad, tail))
+    Codec.
+      [
+        (a $ fun (x, _, _, _, _, _, _) -> x);
+        (b $ fun (_, x, _, _, _, _, _) -> x);
+        (q $ fun (_, _, x, _, _, _, _) -> x);
+        (r $ fun (_, _, _, x, _, _, _) -> x);
+        ( Field.v "data" (byte_array ~size:quotient)
+        $ fun (_, _, _, _, x, _, _) -> x );
+        (Field.v "pad" (byte_array ~size:pad) $ fun (_, _, _, _, _, x, _) -> x);
+        (tail $ fun (_, _, _, _, _, _, x) -> x);
+      ]
+
+let arith_values (a, b, q, r, _, _, tail) =
+  let open Wire in
+  [
+    ("a", UInt8.to_int a);
+    ("b", UInt8.to_int b);
+    ("q", UInt8.to_int q);
+    ("r", UInt8.to_int r);
+    ("tail", UInt8.to_int tail);
+  ]
+
+(* The frame {!arith_codec} accepts for [a] and [b]. *)
+let arith_frame a b =
+  let q = a / (b + 1) and r = if b = 0 then 7 else a mod b in
+  let pad = (a mod 3) + 6 in
+  let n = 4 + q + pad + 1 in
+  let f = Bytes.init n (fun i -> Char.chr (0x40 lor (i land 0x3e))) in
+  Bytes.set_uint8 f 0 a;
+  Bytes.set_uint8 f 1 b;
+  Bytes.set_uint8 f 2 q;
+  Bytes.set_uint8 f 3 r;
+  Bytes.set_uint8 f (n - 1) (a land 1);
+  f
+
+(* [f], and [f] with its quotient, its remainder and its last byte broken. *)
+let arith_variants f =
+  let broken at =
+    let g = Bytes.copy f in
+    Bytes.set_uint8 g at (Bytes.get_uint8 g at lxor 1);
+    g
+  in
+  [ f; broken 2; broken 3; broken (Bytes.length f - 1) ]
+
+(* Each frame cut at every length, and with a byte after it. *)
+let arith_corpus () =
+  let cuts f =
+    Bytes.cat f (Bytes.make 1 '\000')
+    :: List.init (Bytes.length f + 1) (fun n -> Bytes.sub f 0 n)
+  in
+  List.concat_map
+    (fun a ->
+      List.concat_map
+        (fun b -> List.concat_map cuts (arith_variants (arith_frame a b)))
+        [ 0; 1; 2; 3; 7; 254; 255 ])
+    [ 0; 1; 2; 3; 4; 9; 128; 254; 255 ]
+
+let arith_scan =
+  Scan
+    {
+      label = "scan_arith";
+      codec = arith_codec;
+      project = arith_values;
+      inputs =
+        (fun raw ->
+          let byte i =
+            if Bytes.length raw = 0 then 0
+            else Bytes.get_uint8 raw (i mod Bytes.length raw)
+          in
+          raw :: arith_variants (arith_frame (byte 0) (byte 1)));
+      corpus = arith_corpus;
+    }
+
+(* Numbers no [int] of 32 bits carries: integers of 64 bits, floats and
+   integers of 3, 5 and a number of bytes a field gives. A 64-bit integer is
+   compared on its 64 bits, unsigned, a signed one with a literal, a float by
+   its bits; one decides an optional field of 64 bits, and the record's where
+   clause wants the last float finite. *)
+type num_record = {
+  n : Wire.UInt8.t;
+  u : Wire.UInt64.t;
+  i : int64;
+  f : float;
+  v : Wire.Private.UInt63.t;
+  w : Wire.Private.UInt63.t;
+  o : Wire.UInt64.t option;
+  d : Wire.Private.UInt63.t;
+  g : float;
+  tail : Wire.UInt8.t;
+}
+
+let num_codec =
+  let open Wire in
+  let n = Field.v "n" uint8 ~where:(fun n -> Expr.(Field.ref n <= int 7)) in
+  let u = Field.v "u" uint64be ~where:(fun u -> Expr.(Field.ref u >= int 2)) in
+  let i = Field.v "i" int64 ~where:(fun i -> Expr.(Field.ref i <> int 7)) in
+  let f = Field.v "f" float32 ~where:(fun f -> Expr.(Field.ref f <> int 0)) in
+  let g = Field.v "g" float64be ~where:(fun g -> is_finite g) in
+  Codec.v "ScanNum"
+    (fun n u i f v w o d g tail -> { n; u; i; f; v; w; o; d; g; tail })
+    Codec.
+      [
+        (n $ fun r -> r.n);
+        (u $ fun r -> r.u);
+        (i $ fun r -> r.i);
+        (f $ fun r -> r.f);
+        (Field.v "v" (uint ~endian:Little 3) $ fun r -> r.v);
+        (Field.v "w" (uint 5) $ fun r -> r.w);
+        ( Field.optional "o" ~present:Expr.(Field.ref i = int 9) uint64
+        $ fun r -> r.o );
+        (Field.v "d" (uint_var (Field.ref n)) $ fun r -> r.d);
+        (g $ fun r -> r.g);
+        (Field.v "tail" uint8 $ fun r -> r.tail);
+      ]
+
+(* A fold holds a field of 64 bits, and a float's bits, as an [int64], which
+   the references state as [Int64.to_int] keeps it. *)
+let num_values r =
+  let open Wire in
+  let u64 x = Int64.to_int (UInt64.to_int64 x) in
+  [
+    ("n", UInt8.to_int r.n);
+    ("u", u64 r.u);
+    ("i", Int64.to_int r.i);
+    ("f", Int32.to_int (Float32.to_bits r.f) land 0xFFFF_FFFF);
+    ("v", Wire.Private.UInt63.to_int r.v);
+    ("w", Wire.Private.UInt63.to_int r.w);
+    ("o_present", Bool.to_int (Option.is_some r.o));
+    ("o", Option.fold ~none:0 ~some:u64 r.o);
+    ("g", Int64.to_int (Int64.bits_of_float r.g));
+    ("tail", UInt8.to_int r.tail);
+  ]
+
+(* The frame of {!num_codec} whose integer [d] takes [n] bytes, with [i] in its
+   second 64-bit field and [bits] the bits of its last float; [raw] fills the
+   others. *)
+let num_frame ~raw ~n ~i ~bits =
+  let byte k =
+    if Bytes.length raw = 0 then 0x5a
+    else Bytes.get_uint8 raw (k mod Bytes.length raw)
+  in
+  let o = if Int64.equal i 9L then 8 else 0 in
+  let len = 1 + 8 + 8 + 4 + 3 + 5 + o + n + 8 + 1 in
+  let b = Bytes.init len (fun k -> Char.chr (byte k)) in
+  Bytes.set_uint8 b 0 n;
+  Bytes.set_int64_le b 9 i;
+  Bytes.set_int64_be b (len - 9) bits;
+  b
+
+(* [f] and [f] with a byte of each checked field changed. *)
+let num_variants f =
+  let changed at x =
+    let g = Bytes.copy f in
+    if at < Bytes.length g then Bytes.set_uint8 g at x;
+    g
+  in
+  let zeroed at n =
+    let g = Bytes.copy f in
+    if at + n <= Bytes.length g then Bytes.fill g at n '\000';
+    g
+  in
+  [
+    f;
+    changed 0 8;
+    zeroed 1 8;
+    changed 1 0x80;
+    zeroed 9 8;
+    changed 9 7;
+    zeroed 17 4;
+    changed (Bytes.length f - 9) 0x7f;
+    changed (Bytes.length f - 8) 0xf0;
+  ]
+
+let num_frames raw =
+  List.concat_map
+    (fun (n, i, bits) -> num_variants (num_frame ~raw ~n ~i ~bits))
+    [
+      (0, 0L, 0L);
+      (1, 9L, 0x3ff0_0000_0000_0000L);
+      (3, 7L, 0x7ff0_0000_0000_0000L);
+      (7, 9L, 0xfff8_0000_0000_0001L);
+      (7, -1L, 0x8000_0000_0000_0000L);
+      (5, Int64.min_int, 0x7fef_ffff_ffff_ffffL);
+    ]
+
+(* Each frame cut at every length, and with a byte after it. *)
+let num_corpus () =
+  let cuts f =
+    Bytes.cat f (Bytes.make 1 '\000')
+    :: List.init (Bytes.length f + 1) (fun n -> Bytes.sub f 0 n)
+  in
+  List.concat_map cuts
+    (num_frames (Bytes.of_string "\x01\xfe\x80\x7f\x00\xff\x10\x33\x99"))
+
+let num_scan =
+  Scan
+    {
+      label = "scan_num";
+      codec = num_codec;
+      project = num_values;
+      inputs = (fun raw -> raw :: num_frames raw);
+      corpus = num_corpus;
+    }
+
+let tail_outputs name s =
+  [
+    (name ^ "_len", String.length s);
+    ( name ^ "_sum",
+      String.fold_left
+        (fun a c -> ((a * 31) + Char.code c) land 0x3fff_ffff)
+        0 s );
+  ]
+
+(* Fields that take the rest of their bytes, and fields that end at a zero
+   byte: a name of at most 4 bytes that a zero byte ends, a region of a size
+   a field gives that holds a record that holds a record whose last field
+   takes what the region has left, an optional record of a string a zero byte
+   ends, and an optional record that ends with zeros to the end. *)
+type tail_record = {
+  flags : Wire.UInt8.t;
+  size : Wire.UInt8.t;
+  name : string;
+  body : Wire.UInt8.t * (Wire.UInt8.t * string);
+  note : string option;
+  trailer : (Wire.UInt8.t * string) option;
+}
+
+let tail_codec =
+  let open Wire in
+  let rest =
+    Codec.v "ScanTailRest"
+      (fun level rest -> (level, rest))
+      Codec.[ Field.v "level" uint8 $ fst; Field.v "rest" all_bytes $ snd ]
+  in
+  let body =
+    Codec.v "ScanTailBody"
+      (fun kind inner -> (kind, inner))
+      Codec.[ Field.v "kind" uint8 $ fst; Field.v "inner" (codec rest) $ snd ]
+  in
+  let note =
+    Codec.v "ScanTailNote" Fun.id Codec.[ Field.v "text" zeroterm $ Fun.id ]
+  in
+  let trailer =
+    Codec.v "ScanTailTrailer"
+      (fun mark pad -> (mark, pad))
+      Codec.[ Field.v "mark" uint8 $ fst; Field.v "pad" all_zeros $ snd ]
+  in
+  let flags = Field.v "flags" uint8 and len = Field.v "size" uint8 in
+  let bit n = Expr.(Field.ref flags land int n <> int 0) in
+  Codec.v "ScanTail"
+    (fun flags size name body note trailer ->
+      { flags; size; name; body; note; trailer })
+    Codec.
+      [
+        (flags $ fun r -> r.flags);
+        (len $ fun r -> r.size);
+        (Field.v "name" (zeroterm_at_most ~size:(int 4)) $ fun r -> r.name);
+        ( Field.v "body" (nested ~size:(Field.ref len) (codec body)) $ fun r ->
+          r.body );
+        (Field.optional "note" ~present:(bit 1) (codec note) $ fun r -> r.note);
+        ( Field.optional "trailer" ~present:(bit 2) (codec trailer) $ fun r ->
+          r.trailer );
+      ]
+
+let tail_values r =
+  let open Wire in
+  [
+    ("flags", UInt8.to_int r.flags);
+    ("size", UInt8.to_int r.size);
+    ("body_kind", UInt8.to_int (fst r.body));
+    ("body_inner_level", UInt8.to_int (fst (snd r.body)));
+    ("note_present", Bool.to_int (Option.is_some r.note));
+    ("trailer_present", Bool.to_int (Option.is_some r.trailer));
+    ( "trailer_mark",
+      Option.fold ~none:0 ~some:(fun (m, _) -> UInt8.to_int m) r.trailer );
+  ]
+  @ tail_outputs "name" r.name
+  @ tail_outputs "body_inner_rest" (snd (snd r.body))
+  @ tail_outputs "note_text" (Option.value ~default:"" r.note)
+  @ tail_outputs "trailer_pad" (Option.fold ~none:"" ~some:snd r.trailer)
+
+(* The frame of {!tail_codec} of the name [name], a body of [size] bytes, a
+   note when [note] is given, and a trailer of [pad] zeros when it is; [raw]
+   fills its other bytes, none with a zero. *)
+let tail_frame ~raw ~name ~size ~note ~pad =
+  let byte k =
+    if Bytes.length raw = 0 then 0x5a
+    else Bytes.get_uint8 raw (k mod Bytes.length raw) lor 1
+  in
+  let text = Option.fold ~none:"" ~some:(fun s -> s ^ "\000") note in
+  let bit n x = if Option.is_some x then n else 0 in
+  let b = Buffer.create 32 in
+  Buffer.add_uint8 b (byte 0 land 0xfc lor bit 1 note lor bit 2 pad);
+  Buffer.add_uint8 b size;
+  Buffer.add_string b name;
+  Buffer.add_string b (String.make (4 - String.length name) '\000');
+  Buffer.add_string b (String.init size (fun k -> Char.chr (byte (k + 1))));
+  Buffer.add_string b text;
+  Option.iter
+    (fun pad ->
+      Buffer.add_uint8 b (byte 7);
+      Buffer.add_string b (String.make pad '\000'))
+    pad;
+  Buffer.to_bytes b
+
+(* [f], and [f] with each byte a check reads changed: no zero in its name, a
+   zero early in it, its size one more and one less, its note and its
+   trailer asked for and not, and a byte of its zeros that is not zero. *)
+let tail_variants f =
+  let changed at x =
+    let g = Bytes.copy f in
+    if at >= 0 && at < Bytes.length g then Bytes.set_uint8 g at x;
+    g
+  in
+  let n = Bytes.length f in
+  let at k = if k < n then Bytes.get_uint8 f k else 0 in
+  [
+    f;
+    Bytes.cat (Bytes.sub f 0 (min n 2)) (Bytes.make (max 0 (n - 2)) 'x');
+    changed 2 0;
+    changed 5 0x41;
+    changed 1 (at 1 + 1);
+    changed 1 (max 0 (at 1 - 1));
+    changed 1 0;
+    changed 1 255;
+    changed 0 (at 0 lxor 1);
+    changed 0 (at 0 lxor 2);
+    changed 0 (at 0 lxor 3);
+    changed (n - 1) 7;
+    changed (n - 2) 0x80;
+  ]
+
+let tail_frames raw =
+  List.concat_map
+    (fun (name, size, note, pad) ->
+      tail_variants (tail_frame ~raw ~name ~size ~note ~pad))
+    [
+      ("", 2, None, None);
+      ("", 1, None, Some 0);
+      ("abc", 2, None, Some 3);
+      ("ab", 4, Some "", None);
+      ("a", 9, Some "note", Some 9);
+      ("abc", 17, Some "a longer note than a word", Some 17);
+      ("", 3, None, Some 31);
+    ]
+
+(* Each frame cut at every length, and with a byte after it, zero and not. *)
+let tail_corpus () =
+  let cuts f =
+    Bytes.cat f (Bytes.make 1 '\000')
+    :: Bytes.cat f (Bytes.make 1 '\001')
+    :: List.init (Bytes.length f + 1) (fun n -> Bytes.sub f 0 n)
+  in
+  List.concat_map cuts
+    (tail_frames (Bytes.of_string "\x01\xfe\x80\x7f\x00\xff\x10\x33\x99"))
+
+let tail_scan =
+  Scan
+    {
+      label = "scan_tail";
+      codec = tail_codec;
+      project = tail_values;
+      inputs = (fun raw -> raw :: tail_frames raw);
+      corpus = tail_corpus;
+    }
+
+let param_output name = "param " ^ name
+
+let mix ints =
+  List.fold_left (fun a x -> ((a * 31) + x) land 0x3fff_ffff) 0 ints
+
+let elements_outputs name ints =
+  [ (name ^ "_len", List.length ints); (name ^ "_sum", mix ints) ]
+
+(* Arrays and repeats: three big-endian 16-bit integers, a closed enum of a
+   byte repeated over the bytes [count] gives, records of a byte and a
+   constrained 16-bit integer repeated over the bytes [pairs] gives, which
+   need not be a whole number of them, and two records of a constrained
+   byte. *)
+type elems_record = {
+  count : Wire.UInt8.t;
+  pairs : Wire.UInt8.t;
+  words : Wire.UInt16.t list;
+  colours : Wire.UInt8.t list;
+  points : (Wire.UInt8.t * Wire.UInt16.t) list;
+  levels : Wire.UInt8.t list;
+  last : Wire.UInt8.t;
+}
+
+let elems_codec =
+  let open Wire in
+  let point =
+    Codec.v "ScanElemsPoint"
+      (fun x y -> (x, y))
+      Codec.
+        [
+          Field.v "x" uint8 $ fst;
+          Field.v "y" uint16be ~where:(fun y -> Expr.(Field.ref y < int 1000))
+          $ snd;
+        ]
+  in
+  let level =
+    Codec.v "ScanElemsLevel" Fun.id
+      Codec.
+        [
+          Field.v "v" uint8 ~where:(fun v ->
+              Expr.(Field.ref v >= int 10 && Field.ref v <= int 100))
+          $ Fun.id;
+        ]
+  in
+  let colour =
+    enum "ScanElemsColour" [ ("Red", 1); ("Green", 2); ("Blue", 3) ] uint8
+  in
+  let count = Field.v "count" uint8 and pairs = Field.v "pairs" uint8 in
+  Codec.v "ScanElems"
+    (fun count pairs words colours points levels last ->
+      { count; pairs; words; colours; points; levels; last })
+    Codec.
+      [
+        (count $ fun r -> r.count);
+        (pairs $ fun r -> r.pairs);
+        (Field.v "words" (array ~len:(int 3) uint16be) $ fun r -> r.words);
+        ( Field.repeat "colours" ~size:(Field.ref count) colour $ fun r ->
+          r.colours );
+        ( Field.repeat "points" ~size:(Field.ref pairs) (codec point) $ fun r ->
+          r.points );
+        (Field.v "levels" (array ~len:(int 2) (codec level)) $ fun r -> r.levels);
+        (Field.v "last" uint8 $ fun r -> r.last);
+      ]
+
+let elems_values r =
+  let open Wire in
+  [
+    ("count", UInt8.to_int r.count);
+    ("pairs", UInt8.to_int r.pairs);
+    ("last", UInt8.to_int r.last);
+  ]
+  @ elements_outputs "words" (List.map UInt16.to_int r.words)
+  @ elements_outputs "colours" (List.map UInt8.to_int r.colours)
+  @ elements_outputs "points"
+      (List.map
+         (fun (x, y) -> mix [ UInt8.to_int x; UInt16.to_int y ])
+         r.points)
+  @ elements_outputs "levels"
+      (List.map (fun v -> mix [ UInt8.to_int v ]) r.levels)
+
+(* The frame of {!elems_codec} of [colours] colours and [points] points, its
+   other bytes from [raw], each a value its field accepts. *)
+let elems_frame ~raw ~colours ~points =
+  let byte k =
+    if Bytes.length raw = 0 then 0x5a
+    else Bytes.get_uint8 raw (k mod Bytes.length raw)
+  in
+  let b = Buffer.create 32 in
+  Buffer.add_uint8 b colours;
+  Buffer.add_uint8 b (3 * points);
+  for k = 0 to 5 do
+    Buffer.add_uint8 b (byte k)
+  done;
+  for k = 0 to colours - 1 do
+    Buffer.add_uint8 b (1 + (byte (k + 6) mod 3))
+  done;
+  for k = 0 to points - 1 do
+    Buffer.add_uint8 b (byte (k + 7));
+    Buffer.add_uint16_be b (byte (k + 8) * 3)
+  done;
+  Buffer.add_uint8 b (10 + (byte 9 mod 91));
+  Buffer.add_uint8 b (10 + (byte 10 mod 91));
+  Buffer.add_uint8 b (byte 11);
+  Buffer.to_bytes b
+
+(* [f], and [f] with each byte a check or a size reads changed: a count and
+   a size of points one more and one less, a colour no case has, a point
+   whose integer is too large, a level out of its range. *)
+let elems_variants ~colours f =
+  let changed at x =
+    let g = Bytes.copy f in
+    if at >= 0 && at < Bytes.length g then Bytes.set_uint8 g at x;
+    g
+  in
+  let n = Bytes.length f in
+  let at k = if k < n then Bytes.get_uint8 f k else 0 in
+  let points = 8 + colours in
+  [
+    f;
+    changed 0 (at 0 + 1);
+    changed 0 (max 0 (at 0 - 1));
+    changed 1 (at 1 + 1);
+    changed 1 (max 0 (at 1 - 1));
+    changed 1 (at 1 + 3);
+    changed 8 0;
+    changed 8 4;
+    changed (points + 1) 0x03;
+    changed (n - 3) 5;
+    changed (n - 2) 200;
+    changed 1 255;
+  ]
+
+let elems_frames raw =
+  List.concat_map
+    (fun (colours, points) ->
+      elems_variants ~colours (elems_frame ~raw ~colours ~points))
+    [ (0, 0); (1, 0); (0, 1); (3, 2); (7, 5); (2, 9) ]
+
+(* Each frame cut at every length, and with a byte after it. *)
+let elems_corpus () =
+  let cuts f =
+    Bytes.cat f (Bytes.make 1 '\007')
+    :: List.init (Bytes.length f + 1) (fun n -> Bytes.sub f 0 n)
+  in
+  List.concat_map cuts
+    (elems_frames (Bytes.of_string "\x01\xfe\x80\x7f\x00\xff\x10\x33\x99"))
+
+let elems_scan =
+  Scan
+    {
+      label = "scan_elems";
+      codec = elems_codec;
+      project = elems_values;
+      inputs = (fun raw -> raw :: elems_frames raw);
+      corpus = elems_corpus;
+    }
+
+(* The structured cases whose expressions the Hardcaml decoder does not
+   write, and those of fields it does not read. *)
+let software_only = [ "scan_arith"; "scan_num"; "scan_tail"; "scan_elems" ]
+
 let scan_cases =
   (refined_size_scan :: bit_guard_scans)
   @ [
@@ -1188,4 +1746,11 @@ let scan_cases =
           inputs = capture_inputs;
           corpus = capture_corpus;
         };
+      arith_scan;
+      num_scan;
+      tail_scan;
+      elems_scan;
     ]
+
+let hardware_cases =
+  List.filter (fun (Scan c) -> not (List.mem c.label software_only)) scan_cases

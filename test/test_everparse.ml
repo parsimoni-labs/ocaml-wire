@@ -203,8 +203,8 @@ let test_3d_arith_constraint_widens () =
      holds the sum, so the 3D sum cannot overflow and matches the decoder. *)
   let f_a = Field.v "a" uint8 in
   let f_b =
-    Field.v "b" uint8 ~self_constraint:(fun b ->
-        Expr.(Field.int f_a + b <= int 10))
+    Field.v "b" uint8 ~where:(fun b ->
+        Expr.(Field.int f_a + Field.ref b <= int 10))
   in
   let c = Codec.v "Arith" (fun a b -> (a, b)) Codec.[ f_a $ fst; f_b $ snd ] in
   let output =
@@ -526,11 +526,7 @@ let test_3d_casetype_tag_int_carriers () =
   projects "lookup" ~enum:"EMap"
     (dispatch "Map" (enum "EMap" [ ("A", 0) ] (lookup [ 0; 1 ] uint8)) 0);
   projects "uint64" ~enum:"EU64"
-    (dispatch "U64" (enum "EU64" [ ("A", 0) ] uint64) (UInt64.of_int 0));
-  projects "where" ~enum:"EWhere"
-    (dispatch "Where"
-       (enum "EWhere" [ ("A", 0) ] (where Expr.(int 0 = int 0) uint8))
-       (UInt8.v 0))
+    (dispatch "U64" (enum "EU64" [ ("A", 0) ] uint64) (UInt64.of_int 0))
 
 (* A casetype's tag sits at the start of the field's own bytes and takes one of
    a closed set of case indices, so the field is seedable even though it is not
@@ -569,9 +565,7 @@ let test_casetype_tag_field_seed () =
 
 (* A refinement is checked at the field carrying it but compares whatever it
    references, so the values it names belong to the field on the other side.
-   Crediting them to the carrier reported nothing for either field, and a
-   struct-level [where] was not read at all, though the projection lowers it
-   onto a field before EverParse sees it. *)
+   Crediting them to the carrier reported nothing for either field. *)
 let test_seeds_follow_the_compared_field () =
   let f_len = Field.v "len" uint8 in
   let carried =
@@ -580,16 +574,13 @@ let test_seeds_follow_the_compared_field () =
       Codec.
         [
           (f_len $ fun (l, _) -> l);
-          ( Field.v "d" (where Expr.(Field.ref f_len < int 2) uint8)
+          ( Field.v "d" ~where:(fun _ -> Expr.(Field.ref f_len < int 2)) uint8
           $ fun (_, d) -> d );
         ]
   in
-  let f_v = Field.v "v" uint8 in
+  let f_v = Field.v "v" uint8 ~where:(fun v -> Expr.(Field.ref v < int 4)) in
   let record_where =
-    Codec.v "RecordWhere"
-      ~where:Expr.(Field.ref f_v < int 4)
-      (fun v -> v)
-      Codec.[ (f_v $ fun v -> v) ]
+    Codec.v "RecordWhere" (fun v -> v) Codec.[ (f_v $ fun v -> v) ]
   in
   let named c =
     List.map
@@ -601,7 +592,7 @@ let test_seeds_follow_the_compared_field () =
     [ ("len", [ 1L; 2L; 3L ]) ]
     (named carried);
   Alcotest.(check (list (pair string (list int64))))
-    "a struct-level where is read where the projection puts it"
+    "a field's own constraint is read on that field"
     [ ("v", [ 3L; 4L; 5L ]) ]
     (named record_where)
 
@@ -1165,7 +1156,7 @@ let test_3d_span_guard_once () =
     flatten (to_3d (Wire.Private.Everparse.module_ (Everparse.project c)))
   in
   let checked =
-    Field.v "length" uint16be ~self_constraint:(fun x -> Expr.(x >= int 8))
+    Field.v "length" uint16be ~where:(fun x -> Expr.(Field.ref x >= int 8))
   in
   let c =
     Codec.v "GuardOnce"
@@ -1220,7 +1211,18 @@ let test_3d_on_act_drops_bool_return () =
   Alcotest.(check bool) "emits an :act block" true (contains ~sub:":act" out3d);
   Alcotest.(check bool)
     "the :act block has no bool return" false
-    (contains ~sub:"return" out3d)
+    (contains ~sub:"return" out3d);
+  let standalone =
+    to_3d
+      (Wire.Private.Everparse.module_
+         (Everparse.project ~mode:`Standalone codec))
+  in
+  Alcotest.(check bool)
+    "standalone: an :act block" true
+    (contains ~sub:":act" standalone);
+  Alcotest.(check bool)
+    "standalone: no bool return" false
+    (contains ~sub:"return" standalone)
 
 let test_3d_on_success_conditional_return () =
   (* An [on_success] ending in a conditional [return] (a bare [if]) projects to
@@ -1262,12 +1264,11 @@ let projects_or_raises mk =
 let test_3d_negative_literal_rejected () =
   (* 3D has no negative integer literals, so a codec with one is refused when
      it is built, not emitted as C EverParse cannot parse. *)
-  let f = Field.v "a" uint8 in
   let codec () =
-    Codec.v "NegLit"
-      ~where:Expr.(Field.ref f <> int (-1))
-      (fun a -> a)
-      Codec.[ (f $ fun a -> a) ]
+    let f =
+      Field.v "a" uint8 ~where:(fun f -> Expr.(Field.ref f <> int (-1)))
+    in
+    Codec.v "NegLit" (fun a -> a) Codec.[ (f $ fun a -> a) ]
   in
   Alcotest.(check bool)
     "negative literal refused" true (projects_or_raises codec)
@@ -1279,8 +1280,8 @@ let test_3d_constant_arith_projects () =
       (fun a -> a)
       Codec.
         [
-          Field.v "a" uint8 ~self_constraint:(fun a ->
-              Expr.(a < int 10 * int 5))
+          Field.v "a" uint8 ~where:(fun a ->
+              Expr.(Field.ref a < int 10 * int 5))
           $ Fun.id;
         ]
   in
@@ -1291,8 +1292,8 @@ let test_3d_constant_arith_projects () =
 let test_3d_byte_size_mul_bound_rejected () =
   let construct ~bound ~coeff =
     let f_count =
-      Field.v "count" uint32 ~self_constraint:(fun count ->
-          Expr.(count <= int bound))
+      Field.v "count" uint32 ~where:(fun count ->
+          Expr.(Field.ref count <= int bound))
     in
     Codec.v "SizedProduct"
       (fun count data -> (count, data))
@@ -1339,8 +1340,8 @@ let test_schema_authoritative () =
       Codec.
         [
           f $ fst;
-          Field.v "b" uint8 ~self_constraint:(fun b ->
-              Expr.(Field.int f + b <> int (-1)))
+          Field.v "b" uint8 ~where:(fun b ->
+              Expr.(Field.int f + Field.ref b <> int (-1)))
           $ snd;
         ]
   in
@@ -1365,7 +1366,7 @@ let test_signed_constraint_twos_complement () =
      [(x ^ 128) < 228]) or the C validator compares the raw byte and diverges
      from the OCaml decoder (byte 200 = signed -56). *)
   let f =
-    Field.v "x" int8 ~self_constraint:(fun self -> Expr.(self < int 100))
+    Field.v "x" int8 ~where:(fun self -> Expr.(Field.ref self < int 100))
   in
   let codec = Codec.v "Signed" (fun v -> v) Codec.[ (f $ fun v -> v) ] in
   let out =
@@ -1389,7 +1390,11 @@ let test_signed_equality_twos_complement () =
          (Everparse.project ~mode:`Ffi
             (Codec.v name
                (fun v -> v)
-               Codec.[ (Field.v "v" int8 ~self_constraint:k $ fun v -> v) ])))
+               Codec.
+                 [
+                   ( Field.v "v" int8 ~where:(fun f -> k (Field.ref f))
+                   $ fun v -> v );
+                 ])))
   in
   let eq_oor = proj "EqOOR" (fun s -> Expr.(s = int 200)) in
   Alcotest.(check bool)
@@ -1412,7 +1417,7 @@ let test_float_ordering_rejected () =
      constraint has no faithful 3D projection and is rejected when the codec is
      built. *)
   let f =
-    Field.v "f" float32 ~self_constraint:(fun self -> Expr.(self < int 100))
+    Field.v "f" float32 ~where:(fun self -> Expr.(Field.ref self < int 100))
   in
   Alcotest.(check bool)
     "float ordering rejected at build" true
@@ -1444,8 +1449,8 @@ let test_if_then_else_projects () =
 
 let test_3d_int64_literal_uses_unsigned_decimal () =
   let f =
-    Field.v "a" uint64be ~self_int64:(fun self ->
-        Expr.(self > int64 Int64.min_int))
+    Field.v "a" uint64be ~where:(fun self ->
+        Expr.(Field.int64 self > int64 Int64.min_int))
   in
   let codec = Codec.v "I64Lit" Fun.id Codec.[ f $ Fun.id ] in
   let out3d =
@@ -1461,9 +1466,9 @@ let test_3d_int64_mask_projects () =
      doc mode too, in the form 3d.exe verifies. *)
   let f =
     Field.v "Seek" (map ~decode:Fun.id ~encode:Fun.id uint64be)
-      ~self_int64:(fun self ->
+      ~where:(fun self ->
         Expr.(
-          land64 self (int64 0x7FFF_FFFF_FFFF_FFFFL)
+          land64 (Field.int64 self) (int64 0x7FFF_FFFF_FFFF_FFFFL)
           <= int64 (Int64.of_int max_int)))
   in
   let codec = Codec.v "MaskSeek" Fun.id Codec.[ f $ Fun.id ] in
@@ -1479,12 +1484,9 @@ let test_3d_int64_mask_projects () =
 let test_3d_field_pos_rejected () =
   (* EverParse has no [field_pos] keyword, so a codec using it is refused when
      it is built, not emitted as an undefined identifier. *)
-  let f = Field.v "a" uint8 in
   let codec () =
-    Codec.v "FieldPos"
-      ~where:Expr.(field_pos = int 0)
-      (fun a -> a)
-      Codec.[ (f $ fun a -> a) ]
+    let f = Field.v "a" uint8 ~where:(fun _ -> Expr.(field_pos = int 0)) in
+    Codec.v "FieldPos" (fun a -> a) Codec.[ (f $ fun a -> a) ]
   in
   Alcotest.(check bool) "field_pos refused" true (projects_or_raises codec)
 

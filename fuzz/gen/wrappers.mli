@@ -7,9 +7,6 @@ open Gen
 val lookup : 'a list -> 'b t -> 'a t
 (** [lookup table inner] generates for [Wire.lookup table inner.typ]. *)
 
-val where : 'a t -> 'a t
-(** [where inner] generates for [Wire.where Wire.Expr.true_ inner.typ]. *)
-
 val bits : ?bit_order:Wire.bit_order -> width:int -> Wire.bitfield -> int t
 (** [bits ?bit_order ~width base] generates for
     [Wire.bits ?bit_order ~width base]. *)
@@ -87,11 +84,10 @@ val action_on_act : Wire.UInt8.t t
 (** [action_on_act] mirrors {!action} using [Action.on_act]. *)
 
 val nan_float64 : float t
-(** [nan_float64] is a single-float codec with [~where:(is_nan f)]. *)
+(** [nan_float64] is a single-float codec with [~where:is_nan]. *)
 
 val finite_float64 : float t
-(** [finite_float64] is a single-float codec with [~self_constraint:is_finite].
-*)
+(** [finite_float64] is a single-float codec with [~where:is_finite]. *)
 
 val expr_ops : (Wire.UInt8.t * Wire.UInt8.t) t
 (** [expr_ops] is a codec whose [~where] uses every integer [Wire.Expr]
@@ -110,8 +106,8 @@ val if_then_else : (Wire.UInt8.t * string) t
     length byte selects. *)
 
 val sizeof : (Wire.UInt8.t * Wire.UInt8.t) t
-(** [sizeof] is a two-uint8 codec whose second field's [~self_constraint]
-    references [Wire.sizeof_this] / [Wire.field_pos] / [Wire.sizeof]. *)
+(** [sizeof] is a two-uint8 codec whose second field's [~where] references
+    [Wire.sizeof_this] / [Wire.field_pos] / [Wire.sizeof]. *)
 
 val optional_dynamic : (Wire.UInt8.t * Wire.UInt16.t option) t
 (** [optional_dynamic] is a codec with
@@ -136,6 +132,35 @@ type union_body =
 val union_after_span : (string * union_body * Wire.UInt8.t) t
 (** [union_after_span] is a union switching on a tag field that a
     length-prefixed span separates from it, followed by a fixed field. *)
+
+(** The body of {!union_sized}: the explicit case's bytes, or the default's tag
+    and bytes. *)
+type sized_body = Known of string | Unclaimed of Wire.UInt8.t * string
+
+val union_sized : (sized_body * Wire.UInt8.t) t
+(** [union_sized] is a union whose explicit case takes the bytes the length
+    field before its tag gives, and whose default takes one fewer, followed by a
+    fixed field. *)
+
+(** The body of {!casetype_sized}: bytes sized by the field before the casetype,
+    or a fixed word. *)
+type inline_body = Span of string | Word of Wire.UInt16.t
+
+val casetype_sized : (Wire.UInt8.t * inline_body * Wire.UInt8.t) t
+(** [casetype_sized] is a casetype, its tag inline, one of whose case bodies
+    takes two bytes fewer than the field before it gives, followed by a fixed
+    field. *)
+
+(** The body of {!union_literal}: a copy, a slice, or the default's tag and
+    bytes. *)
+type literal_body =
+  | Copy of string
+  | Slice of Bytesrw.Bytes.Slice.t
+  | Filler of Wire.UInt8.t * string
+
+val union_literal : (literal_body * Wire.UInt8.t) t
+(** [union_literal] is a union whose case bodies are bytes of a literal size,
+    the default's included, followed by a fixed field. *)
 
 type 'a case
 (** A single branch of a casetype. *)

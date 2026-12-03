@@ -13,24 +13,6 @@ let lookup table inner =
          (fun i -> List.nth table (i mod n)))
     ~random:inner.random ~adversarial:inner.adversarial
 
-let where inner =
-  let typ = Wire.where Wire.Expr.true_ inner.typ in
-  let codec = codec_of_typ typ in
-  let positive = inner.positive in
-  {
-    codec;
-    typ;
-    positive;
-    random = inner.random;
-    adversarial = inner.adversarial;
-    equal = inner.equal;
-    env = None;
-    (* The cond is [true_], so [where] narrows nothing: whatever the inner typ
-       refuses it must still refuse through the wrapper. *)
-    fields = [];
-    adversarial_value = inner.adversarial_value;
-  }
-
 let bits ?bit_order ~width base =
   let typ = Wire.bits ?bit_order ~width base in
   let base_size =
@@ -245,7 +227,7 @@ let repeat_seq ?(name = "_rep_seq") ~bytes inner =
       Wire.Field.repeat_seq "_items" ~seq:Wire.seq_list ~size typ)
     ~bytes inner
 
-(* Two-uint8 record where the second field's [~constraint_] references
+(* Two-uint8 record where the second field's [~where] references
    the first via [Field.anon]. Exercises the anon constructor. *)
 let field_anon =
   let f_a = Wire.Field.v "a" Wire.uint8 in
@@ -287,12 +269,12 @@ let field_anon =
    constraint without spilling state. *)
 let param_input =
   let limit = Wire.Param.input "limit" Wire.uint8 in
-  let f_v = Wire.Field.v "v" Wire.uint8 in
+  let f_v =
+    Wire.Field.v "v" Wire.uint8 ~where:(fun v ->
+        Wire.Expr.(Wire.Field.ref v <= Wire.Param.expr limit))
+  in
   let codec =
-    Wire.Codec.v "_param_in"
-      ~where:Wire.Expr.(Wire.Field.ref f_v <= Wire.Param.expr limit)
-      (fun v -> v)
-      Wire.Codec.[ (f_v $ fun v -> v) ]
+    Wire.Codec.v "_param_in" (fun v -> v) Wire.Codec.[ (f_v $ fun v -> v) ]
   in
   let typ = Wire.codec codec in
   let strategy =
@@ -404,14 +386,12 @@ let action_on_act =
          Wire.Action.return_bool Wire.Expr.true_;
        ])
 
-(* Single-float codec whose [~where] is [Wire.is_nan f]. Positives are
+(* Single-float codec whose field carries [~where:is_nan]. Positives are
    NaN bit patterns; non-NaN bytes are rejected. *)
 let nan_float64 =
-  let f = Wire.Field.v "v" Wire.float64 in
+  let f = Wire.Field.v "v" ~where:Wire.is_nan Wire.float64 in
   let codec =
-    Wire.Codec.v "_nan" ~where:(Wire.is_nan f)
-      (fun v -> v)
-      Wire.Codec.[ (f $ fun v -> v) ]
+    Wire.Codec.v "_nan" (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ]
   in
   let typ = Wire.codec codec in
   let nan_bit_patterns =
@@ -451,14 +431,12 @@ let nan_float64 =
     adversarial_value = None;
   }
 
-(* Single-field float codec with [~self_constraint:is_finite]. Adversarial
+(* Single-field float codec whose field carries [~where:is_finite]. Adversarial
    bytes include NaN and infinity bit patterns. *)
 let finite_float64 =
-  let f = Wire.Field.v "v" Wire.float64 in
+  let f = Wire.Field.v "v" ~where:Wire.is_finite Wire.float64 in
   let codec =
-    Wire.Codec.v "_finite" ~where:(Wire.is_finite f)
-      (fun v -> v)
-      Wire.Codec.[ (f $ fun v -> v) ]
+    Wire.Codec.v "_finite" (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ]
   in
   let typ = Wire.codec codec in
   let positive =
@@ -529,10 +507,12 @@ let build_expr_ops_pred a b =
 
 let expr_ops =
   let f_a = Wire.Field.v "a" Wire.uint8 in
-  let f_b = Wire.Field.v "b" Wire.uint8 in
+  let f_b =
+    Wire.Field.v "b" Wire.uint8 ~where:(fun b ->
+        build_expr_ops_pred (Wire.Field.ref f_a) (Wire.Field.ref b))
+  in
   let codec =
     Wire.Codec.v "_expr_ops"
-      ~where:(build_expr_ops_pred (Wire.Field.ref f_a) (Wire.Field.ref f_b))
       (fun a b -> (a, b))
       Wire.Codec.[ (f_a $ fun (a, _) -> a); (f_b $ fun (_, b) -> b) ]
   in
@@ -701,14 +681,14 @@ let if_then_else =
     adversarial_value = None;
   }
 
-(* Two-field codec whose second field's [~self_constraint] references
+(* Two-field codec whose second field's [~where] references
    [Wire.sizeof_this] and [Wire.sizeof]. [sizeof_this] is the description's
    fixed prefix, so it is 2 here (both fields) wherever it is read, not the
    offset of the field reading it. *)
 let sizeof =
   let f_a = Wire.Field.v "a" Wire.uint8 in
   let f_b =
-    Wire.Field.v "b" Wire.uint8 ~self_constraint:(fun _ ->
+    Wire.Field.v "b" Wire.uint8 ~where:(fun _ ->
         Wire.Expr.(
           Wire.sizeof_this = Wire.int 2 && Wire.sizeof Wire.uint8 = Wire.int 1))
   in
@@ -864,7 +844,7 @@ let optional_dyn_after_span =
   in
   (* Every slot of the shape #262 lived in: a span at a runtime size, an
      optional at a runtime offset behind it, and a greedy tail. Addressing them
-     one at a time is what turns [View.read] loose on an attacker-supplied
+     one at a time is what turns [View.get] loose on an attacker-supplied
      [len] and [View.set] loose next to a neighbour whose offset moves. *)
   let fields =
     [
@@ -985,6 +965,221 @@ let union_after_span =
         slot "tail" f_tail tail_of;
       ];
     adversarial_value = None;
+  }
+
+(* A union whose case bodies are sized by the field before its tag, as an ITCH
+   message is by its length: the explicit case takes [len] bytes, the default
+   [len - 1], which a [len] of 0 makes negative, and a fixed field follows so
+   the body's size places it. *)
+type sized_body = Known of string | Unclaimed of Wire.UInt8.t * string
+
+let union_sized_body f_len f_kind =
+  Wire.Field.union "body" ~on:f_kind ~casetype:"_union_sized_body"
+    [
+      Wire.case ~index:(Wire.UInt8.v 1)
+        (Wire.byte_array ~size:(Wire.Field.int f_len))
+        ~inject:(fun v -> Known v)
+        ~project:(function Known v -> Some v | _ -> None);
+      Wire.default
+        (Wire.byte_array ~size:Wire.Expr.(Wire.Field.int f_len - Wire.int 1))
+        ~inject:(fun tag v -> Unclaimed (tag, v))
+        ~project:(function Unclaimed (tag, v) -> Some (tag, v) | _ -> None);
+    ]
+
+(* Either case, the default's tag drawn from those no case claims, encoded
+   through the codec so the length byte and the tag agree with the value. *)
+let union_sized_positive codec =
+  Alcobar.map
+    Alcobar.
+      [ Alcobar.bool; Alcobar.range ~min:2 254; Alcobar.range ~min:0 8; uint8 ]
+    (fun known tag n tail ->
+      let s = String.make n 'x' in
+      let body = if known then Known s else Unclaimed (Wire.UInt8.v tag, s) in
+      let value = (body, Wire.UInt8.v tail) in
+      let buf = Bytes.create (Wire.Codec.size codec value) in
+      Wire.Codec.encode codec value buf ~off:0;
+      (value, buf))
+
+let union_sized =
+  let f_len = Wire.Field.v "len" Wire.uint8 in
+  let f_kind = Wire.Field.v "kind" Wire.uint8 in
+  let f_body = union_sized_body f_len f_kind in
+  let f_tail = Wire.Field.v "tail" Wire.uint8 in
+  let len_of (body, _) =
+    match body with
+    | Known s -> Wire.UInt8.v (String.length s)
+    | Unclaimed (_, s) -> Wire.UInt8.v (String.length s + 1)
+  in
+  let kind_of (body, _) =
+    match body with Known _ -> Wire.UInt8.v 1 | Unclaimed (tag, _) -> tag
+  in
+  let body_of (body, _) = body in
+  let tail_of (_, tail) = tail in
+  let codec =
+    Wire.Codec.v "_union_sized"
+      (fun _len _kind body tail -> (body, tail))
+      Wire.Codec.
+        [ f_len $ len_of; f_kind $ kind_of; f_body $ body_of; f_tail $ tail_of ]
+  in
+  {
+    codec;
+    typ = Wire.codec codec;
+    positive = union_sized_positive codec;
+    random = bytes_any;
+    adversarial = bytes_any;
+    equal = ( = );
+    env = None;
+    fields =
+      [
+        slot "len" f_len len_of;
+        slot "kind" f_kind kind_of;
+        slot "body" f_body body_of;
+        slot "tail" f_tail tail_of;
+      ];
+    adversarial_value = None;
+  }
+
+(* A casetype, its tag inline, one of whose case bodies is sized by the field
+   before it: [n - 2] bytes, which an [n] below 2 makes negative, beside a
+   fixed case, then a fixed field. *)
+type inline_body = Span of string | Word of Wire.UInt16.t
+
+let casetype_sized_body f_n =
+  Wire.casetype "_casetype_sized_body" Wire.uint8
+    [
+      Wire.case ~index:(Wire.UInt8.v 1)
+        (Wire.byte_array ~size:Wire.Expr.(Wire.Field.int f_n - Wire.int 2))
+        ~inject:(fun v -> Span v)
+        ~project:(function Span v -> Some v | _ -> None);
+      Wire.case ~index:(Wire.UInt8.v 2) Wire.uint16be
+        ~inject:(fun v -> Word v)
+        ~project:(function Word v -> Some v | _ -> None);
+    ]
+
+let casetype_sized_positive codec =
+  Alcobar.map
+    Alcobar.[ Alcobar.bool; Alcobar.range ~min:0 8; uint16; uint8 ]
+    (fun span k w tail ->
+      (* A word's length byte is free; a span's is its size and 2. *)
+      let n, body =
+        if span then (k + 2, Span (String.make k 'x'))
+        else (w land 0xff, Word (Wire.UInt16.v w))
+      in
+      let value = (Wire.UInt8.v n, body, Wire.UInt8.v tail) in
+      let buf = Bytes.create (Wire.Codec.size codec value) in
+      Wire.Codec.encode codec value buf ~off:0;
+      (value, buf))
+
+let casetype_sized =
+  let f_n = Wire.Field.v "n" Wire.uint8 in
+  let f_body = Wire.Field.v "body" (casetype_sized_body f_n) in
+  let f_tail = Wire.Field.v "tail" Wire.uint8 in
+  let n_of (n, _, _) = n in
+  let body_of (_, body, _) = body in
+  let tail_of (_, _, tail) = tail in
+  let codec =
+    Wire.Codec.v "_casetype_sized"
+      (fun n body tail -> (n, body, tail))
+      Wire.Codec.[ f_n $ n_of; f_body $ body_of; f_tail $ tail_of ]
+  in
+  {
+    codec;
+    typ = Wire.codec codec;
+    positive = casetype_sized_positive codec;
+    random = bytes_any;
+    adversarial = bytes_any;
+    equal = ( = );
+    env = None;
+    fields =
+      [
+        slot "n" f_n n_of;
+        slot "body" f_body body_of;
+        slot "tail" f_tail tail_of;
+      ];
+    adversarial_value = None;
+  }
+
+(* A union whose case bodies are bytes of a literal size: a copy, a slice and,
+   for the default, a copy, with a fixed field after it. *)
+type literal_body =
+  | Copy of string
+  | Slice of Bytesrw.Bytes.Slice.t
+  | Filler of Wire.UInt8.t * string
+
+let union_literal_body f_kind =
+  Wire.Field.union "body" ~on:f_kind ~casetype:"_union_literal_body"
+    [
+      Wire.case ~index:(Wire.UInt8.v 1)
+        (Wire.byte_array ~size:(Wire.int 3))
+        ~inject:(fun v -> Copy v)
+        ~project:(function Copy v -> Some v | _ -> None);
+      Wire.case ~index:(Wire.UInt8.v 2)
+        (Wire.byte_slice ~size:(Wire.int 2))
+        ~inject:(fun v -> Slice v)
+        ~project:(function Slice v -> Some v | _ -> None);
+      Wire.default
+        (Wire.byte_array ~size:(Wire.int 1))
+        ~inject:(fun tag v -> Filler (tag, v))
+        ~project:(function Filler (tag, v) -> Some (tag, v) | _ -> None);
+    ]
+
+(* A record of one of the three cases, the bytes of each from [span], which is
+   given the size the case has. *)
+let union_literal_value span =
+  Alcobar.map
+    Alcobar.[ range 3; span 3; span 2; span 1; range ~min:3 253; uint8 ]
+    (fun case copy slice filler tag tail ->
+      let body =
+        match case with
+        | 0 -> Copy copy
+        | 1 -> Slice (slice_of_string slice)
+        | _ -> Filler (Wire.UInt8.v tag, filler)
+      in
+      (body, Wire.UInt8.v tail))
+
+let union_literal =
+  let f_kind = Wire.Field.v "kind" Wire.uint8 in
+  let f_body = union_literal_body f_kind in
+  let f_tail = Wire.Field.v "tail" Wire.uint8 in
+  let kind_of (body, _) =
+    match body with
+    | Copy _ -> Wire.UInt8.v 1
+    | Slice _ -> Wire.UInt8.v 2
+    | Filler (tag, _) -> tag
+  in
+  let body_of (body, _) = body in
+  let tail_of (_, tail) = tail in
+  let codec =
+    Wire.Codec.v "_union_literal"
+      (fun _kind body tail -> (body, tail))
+      Wire.Codec.[ f_kind $ kind_of; f_body $ body_of; f_tail $ tail_of ]
+  in
+  let equal_body a b =
+    match (a, b) with
+    | Slice a, Slice b -> slice_equal a b
+    | (Copy _ | Slice _ | Filler _), _ -> a = b
+  in
+  {
+    codec;
+    typ = Wire.codec codec;
+    positive =
+      Alcobar.map
+        Alcobar.[ union_literal_value Alcobar.bytes_fixed ]
+        (fun value ->
+          let buf = Bytes.create (Wire.Codec.size codec value) in
+          Wire.Codec.encode codec value buf ~off:0;
+          (value, buf));
+    random = bytes_any;
+    adversarial = bytes_any;
+    equal = (fun (a, x) (b, y) -> x = y && equal_body a b);
+    env = None;
+    fields =
+      [
+        slot "kind" f_kind kind_of;
+        slot ~equal:equal_body "body" f_body body_of;
+        slot "tail" f_tail tail_of;
+      ];
+    adversarial_value = Some (union_literal_value byte_lengths_around);
   }
 
 (* {1 Casetype} *)

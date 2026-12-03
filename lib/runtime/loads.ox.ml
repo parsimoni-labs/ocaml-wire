@@ -18,6 +18,27 @@ let[@inline always] offset off =
 external unsigned_compare : int64_u -> int64_u -> int @@ portable
   = "%int64#_unsigned_compare"
 
+(* [Float32.to_bits] on unboxed integers, so that a write calls nothing that
+   boxes: a signalling NaN keeps the top 23 bits of its payload. *)
+let[@inline always] float32_bits x =
+  let d = Int64_u.bits_of_float x in
+  let payload =
+    Int64_u.to_int
+      (Int64_u.shift_right_logical
+         (Int64_u.logand d #0x000F_FFFF_FFFF_FFFFL)
+         29)
+  in
+  if
+    Int64_u.equal
+      (Int64_u.logand d #0x7FF8_0000_0000_0000L)
+      #0x7FF0_0000_0000_0000L
+    && payload <> 0
+  then
+    Int32_u.of_int
+      ((Int64_u.to_int (Int64_u.shift_right_logical d 63) lsl 31)
+      lor 0x7F80_0000 lor payload)
+  else Int32_u.bits_of_float x
+
 module Local = struct
   external get8 : bytes @ local -> int -> char @@ portable = "%bytes_unsafe_get"
   external set8 : bytes @ local -> int -> char -> unit @@ portable = "%bytes_unsafe_set"
@@ -157,6 +178,63 @@ module Local = struct
   let[@inline always] check b o n =
     if o < 0 || o > Bytes.length b - n then out_of_bounds ()
 
+  (* The same writes at an [int64_u] offset, as the [_at] reads: the store
+     adds a constant distance itself. The paranoid profile narrows the offset
+     and checks the write as the [int] writes do. *)
+  external set16_at : bytes @ local -> int64_u -> int -> unit @@ portable
+    = "%caml_bytes_set16u_indexed_by_int64#"
+
+  external set32_at : bytes @ local -> int64_u -> int32 -> unit @@ portable
+    = "%caml_bytes_set32u_indexed_by_int64#"
+
+  external set64_at : bytes @ local -> int64_u -> int64 -> unit @@ portable
+    = "%caml_bytes_set64u_indexed_by_int64#"
+
+  let[@inline always] set_u16be_at b o v =
+    if Paranoid.enabled then set_u16be b (offset o) v
+    else set16_at b o (be16 v)
+
+  let[@inline always] set_u16le_at b o v =
+    if Paranoid.enabled then set_u16le b (offset o) v
+    else set16_at b o (le16 v)
+
+  let[@inline always] set_i32be_at b o v =
+    if Paranoid.enabled then set_i32be b (offset o) v
+    else set32_at b o (be32 (Int32_u.to_int32 v))
+
+  let[@inline always] set_i32le_at b o v =
+    if Paranoid.enabled then set_i32le b (offset o) v
+    else set32_at b o (le32 (Int32_u.to_int32 v))
+
+  let[@inline always] set_u32be_at b o v =
+    if Paranoid.enabled then set_u32be b (offset o) v
+    else set32_at b o (w32 true v)
+
+  let[@inline always] set_u32le_at b o v =
+    if Paranoid.enabled then set_u32le b (offset o) v
+    else set32_at b o (w32 false v)
+
+  let[@inline always] set_i64be_at b o v =
+    if Paranoid.enabled then set_i64be b (offset o) v
+    else
+      let w = Int64_u.to_int64 v in
+      if Sys.big_endian then set64_at b o w
+      else begin
+        set32_at b o (be32 (Int64.to_int32 (Int64.shift_right_logical w 32)));
+        set32_at b (Int64_u.add o #4L) (be32 (Int64.to_int32 w))
+      end
+
+  let[@inline always] set_i64le_at b o v =
+    if Paranoid.enabled then set_i64le b (offset o) v
+    else
+      let w = Int64_u.to_int64 v in
+      if Sys.big_endian then set64_at b o (swap64 w)
+      else begin
+        set32_at b o (Int64.to_int32 w);
+        set32_at b (Int64_u.add o #4L)
+          (Int64.to_int32 (Int64.shift_right_logical w 32))
+      end
+
   let[@inline always] get_uint8 b o =
     check b o 1;
     Char.code (get8 b o)
@@ -176,6 +254,44 @@ module Local = struct
   let[@inline always] get_int32_le b o =
     check b o 4;
     Int32_u.of_int32 (le32 (get32 b o))
+
+  let[@inline always] get_int64_be b o =
+    check b o 8;
+    Int64_u.of_int64 (be64 (get64 b o))
+
+  let[@inline always] get_int64_le b o =
+    check b o 8;
+    Int64_u.of_int64 (le64 (get64 b o))
+
+  (* A word has a zero byte exactly when this is not zero (Mycroft's test):
+     the scans below step over 8 bytes that hold none with one load. *)
+  let[@inline always] holds_zero w =
+    not
+      (Int64.equal
+         (Int64.logand
+            (Int64.logand (Int64.sub w 0x0101010101010101L) (Int64.lognot w))
+            0x8080808080808080L)
+         0L)
+
+  let rec zero_bytes (b @ local) i stop =
+    i >= stop || (u8 b i = 0 && zero_bytes b (i + 1) stop)
+
+  let rec zero_words (b @ local) i stop =
+    if i > stop - 8 then zero_bytes b i stop
+    else Int64.equal (g64 b i) 0L && zero_words b (i + 8) stop
+
+  let zeros b first n = zero_words b first (first + n)
+
+  let rec nul_byte (b @ local) first i stop =
+    if i >= stop then -1
+    else if u8 b i = 0 then i + 1 - first
+    else nul_byte b first (i + 1) stop
+
+  let rec nul_word (b @ local) first i stop =
+    if i > stop - 8 || holds_zero (g64 b i) then nul_byte b first i stop
+    else nul_word b first (i + 8) stop
+
+  let nul_end b first n = nul_word b first first (first + n)
 
   let sub_string b o n =
     if o < 0 || n < 0 || o > Bytes.length b - n then

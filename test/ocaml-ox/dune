@@ -14,10 +14,25 @@
  (files ../ocaml/test_scan.{ml,mli}))
 
 (copy_files
+ (files ../ocaml/test_reduce.{ml,mli}))
+
+(copy_files
+ (files ../ocaml/test_maps.{ml,mli}))
+
+(copy_files
  (files ../ocaml/test_writer.{ml,mli}))
 
 (copy_files
  (files ../ocaml/test_value_module.{ml,mli}))
+
+(copy_files
+ (files ../ocaml/test_cases.{ml,mli}))
+
+(copy_files
+ (files ../ocaml/test_framed.{ml,mli}))
+
+(copy_files
+ (files ../ocaml/test_access.{ml,mli}))
 
 (rule
  (copy ../ocaml/test.ml test.ox.ml))
@@ -104,6 +119,13 @@
 (rule
  (enabled_if
   (= %{ocaml-config:ox} true))
+ (targets g_tail.ml g_tail.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
  (targets g_eth.ml g_eth.mli)
  (action
   (run %{dep:../ocaml/gen.exe} %{targets})))
@@ -160,6 +182,27 @@
 (rule
  (enabled_if
   (= %{ocaml-config:ox} true))
+ (targets g_flags.ml g_flags.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
+ (targets g_unmapped.ml g_unmapped.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
+ (targets g_defaults.ml g_defaults.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
  (targets s_sized.ml s_sized.mli)
  (action
   (run %{dep:../ocaml/gen.exe} %{targets})))
@@ -175,6 +218,69 @@
  (enabled_if
   (= %{ocaml-config:ox} true))
  (targets s_skipped.ml s_skipped.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
+ (targets s_tails.ml s_tails.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
+ (targets s_elems.ml s_elems.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
+ (targets s_cases.ml s_cases.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
+ (targets s_slices.ml s_slices.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
+ (targets s_framed.ml s_framed.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
+ (targets s_texts.ml s_texts.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
+ (targets s_literals.ml s_literals.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
+ (targets s_sized_by.ml s_sized_by.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
+ (targets s_params.ml s_params.mli)
  (action
   (run %{dep:../ocaml/gen.exe} %{targets})))
 
@@ -251,6 +357,11 @@
   test_writer
   test_value_module
   test_scan
+  test_reduce
+  test_maps
+  test_access
+  test_cases
+  test_framed
   g_ipv4
   g_ipv4_record
   g_mixed_record
@@ -261,6 +372,7 @@
   g_cut_region
   g_mixed
   g_small
+  g_tail
   g_eth
   g_wide
   g_signed
@@ -269,16 +381,37 @@
   g_overflow
   g_remainder
   g_mapped
+  g_flags
+  g_unmapped
+  g_defaults
   s_sized
   s_overflow
   s_skipped
+  s_tails
+  s_elems
+  s_cases
+  s_slices
+  s_framed
+  s_texts
+  s_literals
+  s_sized_by
+  s_params
   s_capture
   s_capture_step
   s_huge
   s_nested
   g_lanes
   boxed_loads)
- (libraries schemas wire wire.runtime wire.ocaml net bytesrw fmt alcotest))
+ (libraries
+  schemas
+  clcw
+  wire
+  wire.runtime
+  wire.ocaml
+  net
+  bytesrw
+  fmt
+  alcotest))
 
 ; The signatures of Wire_ocaml with the buffers the OxCaml target takes
 ; [local] (test_signature.ox.ml, OxCaml syntax), which every module above is

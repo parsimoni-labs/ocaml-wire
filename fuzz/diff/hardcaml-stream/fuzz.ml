@@ -26,7 +26,7 @@ let scan_frame ~bytes ~max_length ~parts label oracle sim buf off len =
       Fuzz_gen.failf "%s: streaming framing status diverged" label;
     Option.iter
       (fun (o : Diff_codecs.c_oracle) ->
-        let expected = o.standalone buf off len in
+        let expected, _ = o.standalone buf off len in
         let actual = if result.accepted then result.consumed else -1 in
         if actual <> expected then
           Fuzz_gen.failf "%s: stream consumed %d, EverParse %d" label actual
@@ -82,6 +82,8 @@ let adapter ~packing ~bytes ~capacity ~max_length label plan oracle =
       scan;
       scan_batch = None;
       scan_index = None;
+      scan_back = None;
+      scan_reduce = None;
     }
   in
   (ops, transport_fault ~bytes ~parts label sim)
@@ -152,7 +154,7 @@ let cases =
   List.filter_map
     (fun (Diff_codecs.Scan c as s) ->
       if selected <> "all" && selected <> c.label then None else Some (case s))
-    Diff_codecs.scan_cases
+    Diff_codecs.hardware_cases
 
 let () =
   at_exit (fun () ->

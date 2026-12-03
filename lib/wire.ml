@@ -201,13 +201,27 @@ module Expr = struct
   let bool b = if b then Types.true_ else Types.false_
 end
 
+module Reduce_impl = Reduce
+
+module Reduce = struct
+  type 'a t = 'a Reduce.t
+
+  let sum = Reduce.sum
+  let min = Reduce.min
+  let max = Reduce.max
+  let count = Reduce.count
+  let any = Reduce.any
+  let all = Reduce.all
+  let pair = Reduce.pair
+end
+
 module UInt64 = UInt64
 module SInt32 = SInt32
 module SInt8 = SInt8
 module SInt16 = SInt16
 module UInt8 = UInt8
-module Buf = Buf
 module UInt16 = UInt16
+module Float32 = Float32
 module Asn1 = Asn1
 module Cbor = Cbor
 module Ascii = Ascii
@@ -218,12 +232,19 @@ module Private = struct
   module UInt63 = UInt63
   module Input_end = Input_end
   module Types = Types
+
+  module Reduce = struct
+    include Reduce_impl
+
+    let v = Fun.id
+  end
+
   module Eval = Eval
   module Expr_compiler = Expr_compiler
   module Bitfield = Bitfield
   module Uint_var = Uint_var
   module Shape = Shape
-  module Gen = Codec.Gen
+  module Gen = Codec_gen
   module Testing = Codec.Testing
   module Names = Names
   module Layout = Record_layout
@@ -278,10 +299,8 @@ module Codec = struct
     | [] : ('k, 'k, 'r) fields
     | ( :: ) : ('a, 'r) field * ('f, 'k, 'r) fields -> ('a -> 'f, 'k, 'r) fields
 
-  let ( $ ) f proj = C.Def (C.( $ ) f proj)
-
-  let v name ?where ?doc make fields =
-    C.v name ?where ?doc make (C.fields_of_defs fields)
+  let ( $ ) f proj = C.def (C.( $ ) f proj)
+  let v name ?doc make fields = C.v name ?doc make (C.fields_of_defs fields)
 
   type ('s, 'r) layer = ('s, 'r) C.layer
 
@@ -296,18 +315,35 @@ module Codec = struct
   let min_size = C.min_size
   let fixed_size = C.size
   let decode ?consume ?env c buf ~off = C.decode ?consume ?env c buf off
-  let validate ?env c buf ~off = C.validate ?env c buf off
   let encode ?env c r buf ~off = C.encode ?env c r buf off
   let to_bytes = C.to_bytes
   let to_string = C.to_string
   let size = C.encoded_size
   let size_at ?env c buf ~off = C.size_at ?env c buf off
   let pp_value = C.pp_value
+end
 
-  module View = struct
-    include C.View
+module View = struct
+  type 'r t = 'r Codec.C.View.t
 
-    type ('a, 'r) field = ('a, 'r) C.View.rfield
-    type ('s, 'r) layer = ('s, 'r) C.View.sub_layer
-  end
+  let check = Codec.C.View.check
+  let get = Codec.C.View.get
+  let set = Codec.C.View.set
+  let sub = Codec.C.View.sub
+
+  let fold ?env ?stride ?offs ?lens ?invalid c fields =
+    Codec.C.View.fold ?env ?stride ?offs ?lens ?invalid c fields
+
+  (* The fold of (), [f] handed the fields alone. *)
+  let iter ?env ?stride ?offs ?lens ?invalid c fields =
+    let fold =
+      Codec.C.View.fold ~op:"View.iter" ?env ?stride ?offs ?lens ?invalid c
+        fields
+    in
+    fun buf ~f ->
+      match fold buf ~init:() ~f:(fun () -> f) with
+      | Ok () -> Ok ()
+      | Error (e, ()) -> Error e
+
+  let reduce = Codec.C.View.reduce
 end

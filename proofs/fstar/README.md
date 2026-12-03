@@ -129,6 +129,16 @@ built-in integer `*`, so an older one no longer checks them.
   region; where it runs past the window, its contents read nothing, so they
   reject or end at a constant position, and the check after the region
   rejects (`unread_reject`, `close_pending`).
+- Tails: a field that takes the rest of its window (`Tail`: `all_bytes`,
+  `all_zeros`, `zeroterm`, and `zeroterm_at_most` as one in a region) takes
+  what `tail_size` finds in the bytes the window has left, all of them, all
+  of them when each is zero, or those the first zero byte ends. No bound is
+  ever left to a tail (`checks_next` is false of one), so the room the code
+  computes is the window's and not negative; `tail_size_le` proves the tail
+  takes no more, so the code checks no bound of it, and its size binds as
+  that of a span whose bound holds. A tail reports no decision, so
+  `make plans` has none of its own to justify; the decisions after one are
+  justified from the state `bind_tail` leaves.
 - `Plan.Proof.region_start_ok` (b633f225): a region's start split into the
   term of its position's sum and a constant (`Plan.Scan.region_start`)
   gives a base and a displacement that add up to the region's window, so
@@ -219,6 +229,19 @@ built-in integer `*`, so an older one no longer checks them.
   bits are a field's, whatever it holds above them, is the field's signed
   value (`sign_extend`), and a bitfield read from a word that holds more
   than its bytes above them is the bitfield of its bytes (`view_raw`).
+- `Plan.Expr.range_sound`: a range the model gives an expression holds of
+  its value, which stays in the native int. A quotient or a remainder
+  (`quot`, `rem`) is OCaml's, rounded towards zero, and 0 where the divisor
+  is 0, as `Emitter.divide` writes it. Its range is `Planner.range`'s: for
+  a dividend that is not negative, `[lo / hi', hi / lo']` and
+  `[0, min hi (hi' - 1)]` by a positive divisor, and `[0, hi]` by one that
+  may be 0. A span whose size divides is then left to the next check, or
+  checked with no negative test, on a range that is proved.
+  `divides_plain_ok`: where the ranges prove a divisor positive it is not
+  zero, so the division written with no test divides by no zero. A cast to
+  8, 16 or 32 bits is the low bits of its value (`Low`), in `[0, 2^k - 1]`;
+  a cast to 64 bits is the value, and `sizeof` the constant the planner
+  wrote.
 - `Plan.Range.range_correct`: for every word of `bits` bits, bounds that
   `range_ok` accepts hold exactly where the two checks do
   (`Plan.Word.word_range`, here for the bounds the plans use).
@@ -241,7 +264,8 @@ O1 lane's branch at 114c5dc3; this branch starts before it.
 
 | Model | Code |
 | --- | --- |
-| `Plan.Scan.node`: `Prefix`, `Span`, `Test`, `Gate`, `Region`, `Join`, `Close` | `Planner` nodes `Prefix`, `Span`, `Test`, `Gate` runs and `Region`; `Join` marks where `Emitter.dispatch` joins, `Close` where a region's contents end |
+| `Plan.Scan.node`: `Prefix`, `Span`, `Test`, `Tail`, `Gate`, `Region`, `Join`, `Close` | `Planner` nodes `Prefix`, `Span`, `Test`, `Tail`, `Gate` runs and `Region`; `Join` marks where `Emitter.dispatch` joins, `Close` where a region's contents end |
+| `tail_size`, `zeros`, `nul_end`, `bind_tail` | `Emitter.tail`, `Wire_runtime.Unchecked.zeros` and `nul_end`, the range `Planner.tail` gives a tail's size |
 | `exec` | `Emitter.walk` / `step` |
 | `win`, `frame` | the walk's `base` and `limit`, and those `step`'s `Region` case restores |
 | `ahead`, the `Prefix` guard, `known` | `Emitter.ahead`, `Emitter.bound`, the `known` field |
@@ -253,6 +277,7 @@ O1 lane's branch at 114c5dc3; this branch starts before it.
 | `end_range`, `size_range`, `bind_span` | `Emitter.end_range`, `Emitter.bind_span` |
 | `region_range`, `ends_exact`, `region_start` | the `lo, hi` of `Emitter.step`'s `Region` case, `Emitter.close_region`, `Emitter.region_start` |
 | `nonnegative`, `refine`, `range` | `Planner.nonnegative_in`, `Planner.refined`, `Planner.range` / `corners` |
+| `quot`, `rem`, `divides_plain`, `Low` | `Emitter.divide`, its test of `Planner.range`, `Emitter.expr`'s casts |
 | `Plan.Sum` | `Planner.sum_*` |
 | `ev` | `Wire_runtime.Arith` (checked); plain code where `fits` |
 | `Plan.Index`: `index_loop`, `next`, `known`, `known_u`, `within`, `unrolled` | `Scan_module.pp_index_frames`, `pp_index_next`, its OCaml and OxCaml tests, `_within`, `pp_fold_step_index_plain` |
@@ -276,6 +301,10 @@ O1 lane's branch at 114c5dc3; this branch starts before it.
 - The top window lies in the buffer, so adding a window's base cannot
   overflow (`Plan.Frames` proves it for `fold_frames`; a region's window
   lies in the one around it).
+- `Codec.v` refuses a divisor that can be zero where its checks run in
+  order, so the codec's walk, which fails on a zero divisor, divides by
+  none: `spec` and `exec` share `ev`, whose quotient by 0 is the 0 the code
+  answers.
 
 - OCaml's `Int64` (and `Int64_u`, whose operations are the same on the
   pattern), from its manual: `add`, `sub` and `mul` are modulo 2^64,
@@ -294,6 +323,13 @@ O1 lane's branch at 114c5dc3; this branch starts before it.
 
 ## What is not covered
 
+- That the scans of the runtime are the model's: `tail_size` reads the bytes
+  a tail's window has left one at a time, where
+  `Wire_runtime.Unchecked.zeros` and `nul_end` read 8 a load while 8 are
+  left, a word that holds a zero byte being one where
+  `(w - 0x01..01) land lnot w land 0x80..80` is not zero. The tests of the
+  runtime compare them with a loop over the bytes, at every length and
+  alignment up to three words; no proof does.
 - That the walk's ranges name only variables it bound, the premise
   `join_correct` takes: `inv` does not carry it, so it is not proved of
   the state `exec` reaches before a dispatch.
@@ -317,10 +353,23 @@ O1 lane's branch at 114c5dc3; this branch starts before it.
   that check passes with a length that is not negative.
 - Cuts into functions, the `bounded` key's textual form, OxCaml's unboxed
   integers, bitfield views other than `word_range`, the Rust backend.
-- In `make plans`, expressions the model cannot write (division, masks,
-  shifts right, casts) become variables it knows nothing of, and signed
-  fields keep the model's unsigned range; whether a run of optional fields
-  always runs a case is not decided, both readings are walked.
+- In `make plans`, expressions the model cannot write (masks, `lor`,
+  `lxor`, `lnot`, shifts right, conditionals) become variables it knows
+  nothing of and no node binds, so a plan whose size or test holds one is
+  reported as not well formed until the model writes it; signed fields
+  keep the model's unsigned range; whether a
+  run of optional fields always runs a case is not decided, both readings
+  are walked.
+- Which divisions the emitter wrote with no test of the divisor:
+  `Wire_ocaml.Plan.decisions` does not report it, so `make plans` checks
+  the bounds decided on a quotient's range, not that choice.
+  `divides_plain_ok` is the rule over the model's ranges; the emitter
+  decides on `Planner.range`, which bounds more expressions. A quotient or
+  a remainder with an operand that may be negative has no range in the
+  model, and the 64-bit unsigned division of a value past the native int
+  (`Emitter.wide`) is not modelled.
+- That a `sizeof` is the constant 3D gives it (`Planner.sizeof_this`): the
+  plan holds the literal, and the differential tests compare it.
 - The int64 form of the step scanner (`Boxed`) runs `exec` over
   mathematical integers: `Plan.Values` proves each operation the emitter
   writes holds the value `exec` computes, operation by operation, but
@@ -443,6 +492,17 @@ The mutants `region-known-high`, `region-end-unpinned` and
 high end of its size's range, the end of an exact region left untested
 where only the low end pins it, and a region's displacement without its
 position's constant. Each makes `Plan.Proof` fail.
+
+The mutants `quot-range-ends` and `rem-zero-divisor` change the range of a
+quotient and of a remainder: each end of the dividend divided by the same
+end of the divisor, and a remainder bounded by a divisor that may be zero.
+Each makes `range_sound` fail. They are not past defects.
+
+The mutants `tail-bound-left` and `tail-past-room` are of a field that
+takes the rest of its window: a span's bound left to the tail after it,
+which checks none, makes `Plan.Proof` fail; a tail that takes a byte more
+than the first zero byte ends makes `tail_size_le` fail. They are not past
+defects.
 
 The mutants `o1-drop-negative`, `o1-drop-wrap` and `o1-drop-unchecked`
 remove one premise each of the O1 rule that leaves a span's bound to the

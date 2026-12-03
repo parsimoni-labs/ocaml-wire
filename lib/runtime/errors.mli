@@ -41,6 +41,17 @@ val field_constraint : at:int -> field:string -> int -> 'a
 (** [field_constraint ~at ~field v] raises a violated constraint of the field
     [field], whose value is [v]. *)
 
+val field_constraint64 : at:int -> field:string -> int64 -> 'a
+(** [field_constraint64 ~at ~field v] is {!field_constraint} for a field of 64
+    bits, whose bits are [v]. *)
+
+val invalid_enum64 :
+  at:int -> field:string list -> value:int64 -> valid:int list -> 'a
+(** [invalid_enum64 ~at ~field ~value ~valid] is {!invalid_enum} for an enum
+    over a 64-bit integer whose bits are [value], and
+    {!Error.constructor-Value_out_of_range} where an [int] does not hold them,
+    as the codec reads the enum. *)
+
 val invalid_enum :
   at:int -> field:string list -> value:int -> valid:int list -> 'a
 (** [invalid_enum ~at ~field ~value ~valid] raises
@@ -88,6 +99,12 @@ val check_unsigned : bits:int -> int -> unit
 val check_length : expected:int -> string -> unit
 (** [check_length ~expected s] raises {!byte_length} unless [s] has [expected]
     bytes. *)
+
+val check_enum64 : name:string -> valid:int list -> int64 -> unit
+(** [check_enum64 ~name ~valid v] is {!check_enum} for an enum over a 64-bit
+    integer whose bits are [v]; it stops at
+    {!Error.constructor-Value_out_of_range} where an [int] does not hold them,
+    as the codec's encoder reads the enum. *)
 
 val check_enum : name:string -> valid:int list -> int -> unit
 (** [check_enum ~name ~valid v] raises {!enum_encode} unless [v] is one of the

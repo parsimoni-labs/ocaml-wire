@@ -1,10 +1,11 @@
 module Plan.Scan
 
-(* A plan (Planner: prefixes, spans, where clauses, optional fields) in one
-   window, what the codec makes of it ([spec]), and what the code the emitter
-   writes for it does ([exec], following Emitter.walk). [exec] is
-   parameterised by the O1 rewrites: [cancel] (Emitter.cancelled) and [drop]
-   (Emitter.span ~implied with Emitter.checks_next). *)
+(* A plan (Planner: prefixes, spans, where clauses, optional fields, fields
+   that take the rest of their window) in one window, what the codec makes
+   of it ([spec]), and what the code the emitter writes for it does ([exec],
+   following Emitter.walk). [exec] is parameterised by the O1 rewrites:
+   [cancel] (Emitter.cancelled) and [drop] (Emitter.span ~implied with
+   Emitter.checks_next). *)
 
 open FStar.List.Tot
 open Plan.Expr
@@ -27,10 +28,22 @@ type cond =
   | Ge : expr -> expr -> cond
   | Eq : expr -> expr -> cond
 
+(* The bytes a field takes of what its window has left (Planner.tail): all
+   of them, all of them when each is zero, or those up to the first that is
+   zero, that one included. *)
+type tail =
+  | TAll
+  | TZeros
+  | TNul
+
 type node =
   | Prefix : fields:list field -> size:nat -> node
   | Span : n:var -> e:var -> size:expr -> node
   | Test : cond -> node
+  (* A field that takes the rest of the window: its size, which the bytes
+     decide, is bound to [k], then it is a span of [k] bytes, its size bound
+     to [n] and its end to [e]. *)
+  | Tail : t:tail -> k:var -> n:var -> e:var -> node
   (* A run of optional fields: the case whose tag is the value of [sel], or
      [dflt]; with no default, a value matching no tag runs no case. *)
   | Gate : sel:var -> cases:list (int & list node) -> dflt:option (list node) -> node
@@ -118,6 +131,9 @@ let rec wf (sc:scope) (l:list node) : Tot bool (decreases %[lsize l; 0; 0]) =
   | [] -> true
   | Prefix fs size :: r -> fields_ok sc fs size && wf (fields_scope sc fs) r
   | Span n e s :: r -> closed sc s && not (sc n) && not (sc e) && n <> e && wf (extend (extend sc n) e) r
+  | Tail _ k n e :: r ->
+    not (sc k) && not (sc n) && not (sc e) && k <> n && k <> e && n <> e &&
+    wf (extend (extend (extend sc k) n) e) r
   | Test c :: r -> cond_closed sc c && wf sc r
   | Gate sel cs d :: r ->
     sc sel &&
@@ -163,6 +179,42 @@ let region_size (b:list node) (am:bool) (r:list node)
   : Lemma (forall n e s. lsize (b @ (Close am :: r)) < lsize (Region n e s am b :: r))
   = lsize_append b (Close am :: r)
 
+(* {2 Tails}
+
+   What a field that takes the rest of its window finds in the [k] bytes
+   from [a] of the buffer, one byte at a time (Unchecked.zeros and nul_end,
+   which read them 8 at a time where 8 are left). *)
+
+(* Whether each of the [k] bytes from [a] is zero. *)
+let rec zeros (rd:reader) (a:int) (k:nat) : Tot bool (decreases k) =
+  k = 0 || (rd a 1 = 0 && zeros rd (a + 1) (k - 1))
+
+(* How many of the [k] bytes from [a] the first zero byte ends, that byte
+   included, or [None] when none of them is zero. *)
+let rec nul_end (rd:reader) (a:int) (k:nat) : Tot (option nat) (decreases k) =
+  if k = 0 then None
+  else if rd a 1 = 0 then Some 1
+  else (match nul_end rd (a + 1) (k - 1) with Some j -> Some (j + 1) | None -> None)
+
+(* The bytes a tail takes of the [room] its window has left from [a], or
+   [None] where the codec refuses them: a byte that is not zero, or none
+   that is. *)
+let tail_size (t:tail) (rd:reader) (a:int) (room:nat) : option nat =
+  match t with
+  | TAll -> Some room
+  | TZeros -> if zeros rd a room then Some room else None
+  | TNul -> nul_end rd a room
+
+let rec nul_end_le (rd:reader) (a:int) (k:nat)
+  : Lemma (ensures (match nul_end rd a k with Some j -> j <= k | None -> True)) (decreases k)
+  = if k = 0 then () else if rd a 1 = 0 then () else nul_end_le rd (a + 1) (k - 1)
+
+(* A tail takes no more than its window has left, so the code checks no
+   bound of it. *)
+let tail_size_le (t:tail) (rd:reader) (a:int) (room:nat)
+  : Lemma (match tail_size t rd a room with Some j -> j <= room | None -> True)
+  = match t with TNul -> nul_end_le rd a room | _ -> ()
+
 (* The codec in a window of [len] bytes at [wb] in the buffer, from offset
    [p]: a prefix needs its bytes, a span a size that does not overflow, is
    not negative and fits, a check must hold without overflow (Codec.decode
@@ -178,6 +230,12 @@ let rec spec (rd:reader) (wb len:int) (fr:list (int & int & int)) (en:env) (p:in
     (match ev en s with
      | None -> Reject
      | Some k -> if k < 0 || p + k > len then Reject else spec rd wb len fr (upd (upd en n k) e (p + k)) (p + k) r)
+  | Tail t k n e :: r ->
+    if p > len then Reject
+    else
+      (match tail_size t rd (wb + p) (len - p) with
+       | None -> Reject
+       | Some j -> spec rd wb len fr (upd (upd (upd en k j) n j) e (p + j)) (p + j) r)
   | Test c :: r -> (match holds en c with Some true -> spec rd wb len fr en p r | _ -> Reject)
   | Gate sel cs d :: r ->
     chosen_size en sel cs d r;
@@ -332,6 +390,12 @@ let bind_span (w:st) (implied:bool) (n e:var) (s:expr) (ends:option (int & int))
     sums = (fun v -> if v = e then sm else w.sums v);
     known = 0;
     p = { pv = Some e; at = 0 } }
+
+(* Emitter.tail: the variable of a tail's size, which no window is too short
+   for (Planner.tail gives it the range [0, Planner.beyond]). *)
+let bind_tail (w:st) (k:var) : st =
+  { w with sc = extend w.sc k;
+           rg = (fun v -> if v = k then Some (0, max_string_length + 1) else w.rg v) }
 
 (* {2 Regions} *)
 
@@ -531,6 +595,25 @@ let rec exec (o:opts) (rd:reader) (x:win) (w:st) (en:env) (l:list node)
          match pos_plus en w.p k with
          | None -> Fault
          | Some y -> exec o rd x (bind_span w implied n e s ends) (upd (upd en n k) e y) r)
+  | Tail t k n e :: r ->
+    (* Emitter.tail: the room the window has left, which the check before a
+       tail never leaves to it (checks_next), so that it is not negative and
+       the scan reads inside the window; the tail takes no more, so its size
+       binds as a span's whose bound needs no check. *)
+    (match ev en (room_expr lim w.p) with
+     | None -> Fault
+     | Some room ->
+       if room < 0 then Fault
+       else
+         match tail_size t rd (x.wb + posval en w.p) room with
+         | None -> Reject
+         | Some j ->
+           let w1 = bind_tail w k in
+           let ends = end_range w1 (size_range w1 (V k)) w1.p in
+           match pos_plus en w.p j with
+           | None -> Fault
+           | Some y ->
+             exec o rd x (bind_span w1 false n e (V k) ends) (upd (upd (upd en k j) n j) e y) r)
   | Test c :: r ->
     (match holds en c with Some true -> exec o rd x (refine w c) en r | _ -> Reject)
   | Gate sel cs d :: r ->

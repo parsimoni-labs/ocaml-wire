@@ -98,8 +98,13 @@ let check_name_collisions schemas =
   check "the file" ~fold:String.lowercase_ascii (fun s -> file_base s ^ ".3d");
   check "the C identifier" c_ident
 
-let extern_api_path ~outdir s =
-  Filename.concat outdir (file_base s ^ "_ExternalAPI.h")
+let extern_api_file s = file_base s ^ "_ExternalAPI.h"
+let extern_api_path ~outdir s = Filename.concat outdir (extern_api_file s)
+
+(* EverParse writes [_ExternalAPI.h] for the extern functions of a module, so
+   for none where no field has a setter: all anonymous, or absent in every
+   record. *)
+let has_extern_api s = Wire.Private.Everparse.visitor_setters s <> []
 
 (* The names of the [#include "..."] lines of [text]. *)
 let quoted_includes text =
@@ -463,22 +468,13 @@ let write_fields_header ~outdir s names =
   Format.pp_print_flush ppf ();
   close_out oc
 
-(* Emit one [case N:] body inside a [WireSet*] setter. [float] / [double]
-   fields get a [memcpy] bit-reinterpret because the parser hands us the
-   underlying [UINT32] / [UINT64] but the visitor struct stores the typed
-   float; everyone else takes a value cast. *)
+(* Emit one [case N:] body inside a [WireSet*] setter. A member has the
+   integer type of the value its setter is passed, a float field the bit
+   pattern 3D sees, so the setter stores the value cast to it. *)
 let emit_setter_case ppf logical f =
   if String.equal f.Wire.Private.Everparse.setter logical then
     let member = Wire.Private.Everparse.visitor_member f.name in
-    match f.c_type with
-    | "float" | "double" ->
-        Fmt.pf ppf
-          "    case %d: { %s _x; memcpy(&_x, &v, sizeof _x); f->%s = _x; \
-           break; }@\n"
-          f.idx f.c_type member
-    | _ ->
-        Fmt.pf ppf "    case %d: f->%s = (%s) v; break;@\n" f.idx member
-          f.c_type
+    Fmt.pf ppf "    case %d: f->%s = (%s) v; break;@\n" f.idx member f.c_type
 
 (* The setter symbols are read from the just-generated headers rather than
    re-derived, as EverParse declares them in an order of its own. Each setter
@@ -518,7 +514,8 @@ let write_fields_impl ~outdir s physical_names =
   pr "#include <string.h>@\n";
   pr "#include \"%s_Fields.h\"@\n" base;
   pr "#include \"%s_ExternalTypedefs.h\"@\n" base;
-  pr "#include \"%s_ExternalAPI.h\"@\n@\n" base;
+  if has_extern_api s then pr "#include \"%s\"@\n" (extern_api_file s);
+  pr "@\n";
   (* Cast [WIRECTX *] to the schema's concrete struct type. In a translation
      unit that includes multiple schemas' [_Fields.c] files, only the first
      [_ExternalTypedefs.h] defines [WIRECTX]; subsequent headers are skipped
@@ -561,14 +558,14 @@ let wire_ctx_files schemas =
     (fun s ->
       if Wire.Private.Everparse.uses_wire_ctx s then
         let base = file_base s in
-        [
-          base ^ "_ExternalTypedefs.h";
-          base ^ "_ExternalAPI.h";
-          base ^ "Wrapper.c";
-          base ^ "Wrapper.h";
-          base ^ "_Fields.h";
-          base ^ "_Fields.c";
-        ]
+        [ base ^ "_ExternalTypedefs.h" ]
+        @ (if has_extern_api s then [ extern_api_file s ] else [])
+        @ [
+            base ^ "Wrapper.c";
+            base ^ "Wrapper.h";
+            base ^ "_Fields.h";
+            base ^ "_Fields.c";
+          ]
       else [])
     schemas
 
@@ -845,6 +842,16 @@ let emit_schema_test ppf s wire_size =
   pr "    failures += fail;\n";
   pr "  }\n"
 
+(* The schemas [test.c] runs, each with its size: those of fixed size, but a
+   record of no bytes, which has no input to truncate or draw. *)
+let tested schemas =
+  List.filter_map
+    (fun s ->
+      match Wire.Private.Everparse.wire_size s with
+      | Some ws when ws > 0 -> Some (s, ws)
+      | _ -> None)
+    schemas
+
 let generate_test ~outdir schemas =
   let oc = open_out (Filename.concat outdir "test.c") in
   let ppf = Format.formatter_of_out_channel oc in
@@ -854,12 +861,7 @@ let generate_test ~outdir schemas =
   pr "#include <stdint.h>\n";
   pr "#include <string.h>\n";
   pr "#include \"EverParse.h\"\n";
-  let fixed_schemas =
-    List.filter_map
-      (fun s ->
-        Option.map (fun ws -> (s, ws)) (Wire.Private.Everparse.wire_size s))
-      schemas
-  in
+  let fixed_schemas = tested schemas in
   List.iter
     (fun (s, _) ->
       let base = file_base s in

@@ -347,11 +347,14 @@ let test_3d_nested_enum_declared () =
   Alcotest.(check bool)
     "Red in an enum and a sub-codec's enum" true
     (contains ~sub:"Color_Red = 1" out && contains ~sub:"Fruit_Red = 3" out);
-  (* An enum over a [where]-refined base declares its bare base: 3D has no
+  (* A refined field of an enum type declares its bare base: 3D has no
      refined enum base, and [UINT8 { e } enum E] is a syntax error. The
      refinement stays on the field. *)
-  let kind = enum "Kind" [ ("A", 1) ] (where Expr.(int 0 = int 0) uint8) in
-  let inner = one_field_codec "InnerW" kind in
+  let kind = enum "Kind" [ ("A", 1) ] uint8 in
+  let inner =
+    Codec.v "InnerW" Fun.id
+      Codec.[ Field.v "k" ~where:(fun _ -> Expr.(int 0 = int 0)) kind $ Fun.id ]
+  in
   let f = Field.v "i" (codec inner) in
   let out = codec_3d (Codec.v "OuterW" Fun.id Codec.[ f $ Fun.id ]) in
   Alcotest.(check bool)

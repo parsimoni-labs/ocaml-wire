@@ -259,6 +259,13 @@ val set_int32_be : bytes -> int -> SInt32.t -> unit
 type param_input
 type param_output
 
+(** What a map is, for code generated from it. *)
+type _ map_kind =
+  | Functions : 'a map_kind
+      (** {!map}: functions of the caller's, which no generator reads. *)
+  | Bit : bool map_kind
+      (** {!bool}: [false] for a wire value of zero, [true] for any other. *)
+
 type ('a, 'k) param_handle = {
   id : int;
   name : string;
@@ -310,6 +317,9 @@ and _ expr =
   | Not : bool expr -> bool expr
   | Cast : [ `U8 | `U16 | `U32 | `U64 ] * int expr -> int expr
   | If_then_else : bool expr * int expr * int expr -> int expr
+  | Previous : int expr * int expr -> int expr
+      (** [Previous (first, e)] is [e] over the record before, [first] for the
+          first record: only a {!Reduce} expression reads it. *)
 
 (** {1 Types} *)
 
@@ -409,6 +419,7 @@ and _ typ =
       inner : 'w typ;
       decode : 'w -> 'a;
       encode : 'a -> 'w;
+      kind : 'a map_kind;  (** What a generator reads of the map. *)
       index_bound : int option;
       map_id : int;
           (** When [Some n] the raw [inner] value is a valid index only when
@@ -569,6 +580,10 @@ val sizeof_this : int expr
 val field_pos : int expr
 (** Byte offset of the current field. *)
 
+val previous_outside : unit -> 'a
+(** [previous_outside ()] raises [Invalid_argument]: an {!Expr.previous} read
+    where no reduction runs. *)
+
 (** Infix operators for building expressions. *)
 module Expr : sig
   (** {2 Arithmetic and bitwise operators} *)
@@ -647,6 +662,13 @@ module Expr : sig
 
   val not : bool expr -> bool expr
   (** Logical NOT. *)
+
+  val previous : first:int expr -> int expr -> int expr
+  (** [previous ~first e] is [e] over the record before the current one, and
+      [first] for the first record: the lag of a {!Wire.Reduce} expression.
+      [first] reads no field. Only a reduction reads it: {!Codec.v},
+      [Field.v ~where] and the actions refuse it, since no backend projects it.
+  *)
 
   val if_then_else : bool expr -> int expr -> int expr -> int expr
   (** [if_then_else c t e] is [t] when [c] holds, else [e]. Use it for a value
@@ -1366,3 +1388,8 @@ val collect_refs : 'a expr -> string list
 
 val subst_expr : (string * int expr) list -> 'a expr -> 'a expr
 (** Substitute integer references without evaluating the expression. *)
+
+val case_args : ('a, 'k) case_branch list -> packed_expr list
+(** [case_args cases] is what the bodies of [cases] read from the enclosing
+    struct, each by name: the fields before the casetype that size them and the
+    codec's parameters. The 3D casetype takes them after its tag. *)

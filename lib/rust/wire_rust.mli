@@ -5,11 +5,11 @@
     constant, over [&[u8]] and [&mut [u8]], with nothing but [core] and no
     unsafe code, so the module builds under [#![no_std]]. No input makes the
     module panic: a decoder answers the codec's error as a value. The checks,
-    their order and their arithmetic are the plan's, {!Wire_ocaml.Plan}, which
-    the OCaml module is written from: a constraint's arithmetic that can leave
-    the 63-bit ints of the 64-bit host that runs the generator is computed on
-    [u64], as the codec computes it on 64 bits, so the module's fixed-width
-    integers compute it alike on every target.
+    their order and their arithmetic are those of the plan the OCaml module is
+    written from: a constraint's arithmetic that can leave the 63-bit ints of
+    the 64-bit host that runs the generator is computed on [u64], as the codec
+    computes it on 64 bits, so the module's fixed-width integers compute it
+    alike on every target.
 
     A generator executable declares the modules of its codecs with {!v} and
     hands them to {!main}, as with {!Wire_ocaml.v} and {!Wire_ocaml.main}:
@@ -46,15 +46,26 @@
       would start with a digit or be the lone [_], and suffixed with [_] where
       it is a Rust keyword of any edition, or one followed by underscores
       ([type] is [type_], [type_] is [type__]). An integer field returns its
-      value as the codec's own type, [u16] for a 16-bit integer and the
-      narrowest unsigned type for a bitfield, 0 where the field is absent; the
-      presence of an optional field is a [bool]; a field of bytes a [&[u8]] or a
-      [&[u8; N]] of the buffer; a field that holds a record a [Check] of that
-      record's module, which passes iff the record is present and its fixed
-      bytes lie in the buffer. Each codec a field holds has one module,
-      [captured_ipv4] for the OCaml [Captured_ipv4], with the same members. A
-      field at a constant offset inside the bytes a view holds is one load of an
-      array; any other is placed again from the bytes that place it.
+      value as the codec's own type, [u16] for a 16-bit integer, [u64] or [i64]
+      for one of 64 bits, [u64] for a {!Wire.uint} or a {!Wire.uint_var}, the
+      narrowest unsigned type for a bitfield, and a float [f32] or [f64], 0
+      where the field is absent; a field under a {!Wire.map}, a {!Wire.lookup}
+      or {!Wire.variants} returns its value on the wire, whose index bound or
+      cases the check tests, and one under a {!Wire.bit} the [bool] it decodes
+      to, written as 1 or 0; the presence of an optional field is a [bool]; a
+      field of bytes a [&[u8]] or a [&[u8; N]] of the buffer, one that takes the
+      rest of its bytes those to the end of the view's window or of the region
+      of its record that holds it, and one that ends at a zero byte those before
+      that byte: a view of a record with such a field borrows the bytes of its
+      window, the [len] bytes [check] was given, and the view of a record it
+      holds those of the region around that record; a field that holds a record
+      a [Check] of that record's module, which passes iff the record is present
+      and its fixed bytes lie in the buffer; an array or a repeat a [Vec] of its
+      elements, an element that is a record the [View] of that record's module.
+      Each codec a field holds has one module, [captured_ipv4] for the OCaml
+      [Captured_ipv4], with the same members. A field at a constant offset
+      inside the bytes a view holds is one load of an array; any other is placed
+      again from the bytes that place it.
     - [set_<field>(buf, at, x)] writes an integer or a bitfield at a constant
       offset inside the bytes a view holds, which no constraint, enum, size,
       presence or where clause reads, in place, in the record at [at], the
@@ -77,12 +88,20 @@
       order of that list, each in its Rust type, an [Option] as in the OCaml
       fold; Rust has no labelled arguments, so where the OCaml [f] takes
       [~ipv4_protocol], the Rust closure takes the field at its position and a
-      closure over two fields of one type can swap them. It answers [Ok(acc)],
+      closure over two fields of one type can swap them. A casetype or a union
+      is the case of the [View] enum of its module its tag selects, the view or
+      the bytes of its body borrowing the record's window. It answers [Ok(acc)],
       or [Err((e, acc))] at the first record refused with no [invalid]. [f] is a
       type parameter, so the compiler calls it directly and inlines it. It
       panics on the misuses the OCaml fold raises [Invalid_argument] on: a
       stride of 0, offsets and lengths of two lengths, and [invalid] with
       records back to back.
+    - With [~fold], [for_each(buf, records, invalid, f)], the OCaml [iter]:
+      [fold] with no accumulator, through the same loops. [invalid] is an
+      [Option<&mut dyn FnMut()>] and [f(x1, ..., xn)] gets the fields of [fold];
+      it answers [Ok(())], or [Err(e)] at the first record refused with no
+      [invalid]. It is named after [Iterator::for_each], which calls a closure
+      on each item; a Rust [iter] answers an iterator.
     - [Error], the codec's error ({!Wire.Error.t}): [at], the absolute offset of
       the failing field; [field], the [Path] of field names to it; and [kind], a
       [Kind] with a variant per {!Wire.Error.type-kind} but [Encoding_rule],
@@ -100,18 +119,26 @@
 type t
 (** The type for the module generated from a codec. *)
 
-val v : ?name:string -> ?fold:string list -> 'r Wire.Codec.t -> t
-(** [v ?name ?fold c] is the module of [c], named [name] (default: the name
-    {!Wire_ocaml.v} gives it), with a fold of the fields [fold] names by their
-    paths, the accessor names from the codec down joined with ['.']
-    (["ipv4.tcp.dst_port"]); without [fold] the module has none. The module
-    never refers to [c].
+val v :
+  ?name:string ->
+  ?fold:string list ->
+  ?reduces:Wire_ocaml.reduce list ->
+  'r Wire.Codec.t ->
+  t
+(** [v ?name ?fold ?reduces c] is the module of [c], named [name] (default: the
+    name {!Wire_ocaml.v} gives it), with a fold of the fields [fold] names by
+    their paths, the accessor names from the codec down joined with ['.']
+    (["ipv4.tcp.dst_port"]); without [fold] the module has none. Each of
+    [reduces] (defaults to none) is a function of its name,
+    [name(buf: &[u8], records: Records) -> Result<T, (Error, T)>], with [T] the
+    reduction's type, [i64] for an [int], [bool] and tuples, which answers what
+    {!Wire.View.reduce} answers. The module never refers to [c].
 
     Raises [Invalid_argument] with the message of {!Wire_ocaml.v} for what it
     refuses, ["Wire_rust"] in place of ["Wire_ocaml"]; and, naming the reason,
-    for a codec the walk of {!Wire_ocaml.v} does not cover, a map (whose
-    functions are OCaml code), an expression Rust cannot spell, a name that is
-    not UTF-8 and two names that would be one Rust name. *)
+    for a codec the walk of {!Wire_ocaml.v} does not cover, an expression Rust
+    cannot spell, a name that is not UTF-8 and two names that would be one Rust
+    name. *)
 
 val name : t -> string
 (** [name t] is the name of [t]'s module: its file is [name t ^ ".rs"]. *)

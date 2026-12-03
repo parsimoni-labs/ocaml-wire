@@ -140,6 +140,7 @@ let rec pp_expr : type a. a expr Fmt.t =
   | Cast (t, e) -> Fmt.pf ppf "((%a) %a)" pp_cast_type t pp_expr e
   | If_then_else (c, t, e) ->
       Fmt.pf ppf "((%a) ? %a : %a)" pp_expr c pp_expr t pp_expr e
+  | Previous _ -> previous_outside ()
 
 and pp_typ : type a. a typ Fmt.t =
  fun ppf typ ->
@@ -182,15 +183,24 @@ and pp_typ : type a. a typ Fmt.t =
       Fmt.pf ppf "%a[:byte-size-single-element-array-at-most %a]" pp_typ elem
         pp_expr size
   | Enum { name; _ } -> Fmt.string ppf (escape_3d name)
-  | Casetype { name; _ } -> Fmt.string ppf name
+  (* A casetype whose bodies read the enclosing struct takes those values. *)
+  | Casetype { name; cases; _ } -> (
+      match case_args cases with
+      | [] -> Fmt.string ppf name
+      | args ->
+          Fmt.pf ppf "%s(%a)" name Fmt.(list ~sep:comma pp_packed_expr) args)
   | Struct { name; _ } -> Fmt.string ppf name
   | Type_ref name -> Fmt.string ppf name
   | Qualified_ref { module_; name } -> Fmt.pf ppf "%s::%s" module_ name
   | Apply { typ; args } ->
       Fmt.pf ppf "%a(%a)" pp_typ typ Fmt.(list ~sep:comma pp_packed_expr) args
   | Map { inner; _ } -> pp_typ ppf inner
-  (* The dispatch declaration takes the tag as its parameter. *)
-  | Union { name; on; _ } -> Fmt.pf ppf "%s(%a)" name pp_expr on
+  (* The dispatch declaration takes the tag as its parameter, then the values
+     its case bodies read from the enclosing struct. *)
+  | Union { name; on; cases; _ } ->
+      Fmt.pf ppf "%s(%a)" name
+        Fmt.(list ~sep:comma pp_packed_expr)
+        (Pack_expr on :: case_args cases)
   (* A parametric sub-codec is emitted as a typedef with formals (see
      [extract]), so the use site must apply them: [Sub(p1, p2)]. The outer
      codec surfaces the same-named params, so each formal resolves to the
@@ -256,6 +266,7 @@ let rec subst_expr : type a. (string * int expr) list -> a expr -> a expr =
   | Not a -> Not (r a)
   | Cast (w, x) -> Cast (w, r x)
   | If_then_else (c, a, b) -> If_then_else (r c, r a, r b)
+  | Previous (first, a) -> Previous (r first, r a)
 
 let pp_stmt env ppf stmt =
   let e a = subst_expr env a in
@@ -306,6 +317,13 @@ let pp_action ppf = function
       Fmt.pf ppf "@[<h>{:on-success %a }@]" (pp_stmts [])
         (terminal_ifs (stmts @ [ Return (Bool true) ]))
   | Act stmts ->
+      (* An [:act] block is unit, so its trailing [return] goes, as
+         [Everparse.act_stmts] drops it where it adds the setters. *)
+      let stmts =
+        match List.rev stmts with
+        | Return _ :: rest -> List.rev rest
+        | _ -> stmts
+      in
       Fmt.pf ppf "@[<h>{:act %a }@]" (pp_stmts []) (terminal_ifs stmts)
 
 (* Extract field suffix for arrays - the modifier goes after the field name *)

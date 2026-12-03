@@ -12,7 +12,7 @@
     raises [Invalid_argument] naming the shape and the reason. Bad bytes are a
     decode [Error], never an exception. See docs/asn1.md.
 
-    This module is experimental: its API will certainly break in 2.1.0. *)
+    This module is experimental: its API might break in later releases. *)
 
 type 'a t
 (** The type for ASN.1 types with OCaml values ['a]. *)
@@ -293,21 +293,23 @@ val map : decode:('w -> 'a) -> encode:('a -> 'w) -> 'w t -> 'a t
 
 val codec : 'a t -> 'a Codec.t
 (** [codec t] is the codec of the DER encoding of [t]. A view of it reads each
-    component through {!Codec.View.field}, and sets none in place. *)
+    component with [Wire.View.get], which raises [Invalid_argument] only on
+    bytes written after the check that no longer decode, and sets none in place:
+    [Wire.View.set] raises [Invalid_argument], since a DER length moves every
+    later offset. *)
 
 val fold :
-  'r Codec.t ->
   ('a list, 'r) Codec.def ->
-  'b Buf.t ->
-  ('b, 'r) Codec.View.t ->
+  'r Codec.View.t ->
   init:'acc ->
   f:('acc -> 'a -> 'acc) ->
   'acc
-(** [fold c l b v ~init ~f] folds [f] over the elements of the SEQUENCE OF or
-    SET OF component [l] of the view [v], in encoding order. An element of bytes
+(** [fold l v ~init ~f] folds [f] over the elements of the SEQUENCE OF or SET OF
+    component [l] of the view [v], in encoding order. An element of bytes
     written after the check that no longer holds ends the fold. Raises
     [Invalid_argument] unless [l] is a mandatory component of the SEQUENCE or
-    SET [c] names whose type, under its tags, is a SEQUENCE OF or SET OF. *)
+    SET the codec of [v] names whose type, under its tags, is a SEQUENCE OF or
+    SET OF. *)
 
 (** {1:projection Projection to everparse-asn1} *)
 

@@ -40,21 +40,22 @@ let refused what ?fold c names =
             true (contains m n))
         names
 
-(* What the OCaml writer refuses is refused with its message; a map calls
-   OCaml functions and a name that is not UTF-8 has no Rust literal. *)
+(* What the OCaml writer refuses is refused with its message; a name that
+   is not UTF-8 has no Rust literal. *)
 let test_refused () =
-  refused "a map" Schemas.mapped
-    [ "Wire_rust: cannot specialise"; "Len"; "a map" ];
-  refused "a 64-bit scalar"
-    (Codec.v "Wide" Fun.id Codec.[ Field.v "w" uint64be $ Fun.id ])
-    [ "Wire_rust: cannot specialise"; "UINT64" ];
   refused "an unknown field" ~fold:[ "nope" ] Packet_stack.codec [ "nope" ];
   refused "a field of bytes" ~fold:[ "dst" ] Packet_stack.codec [ "dst" ];
   refused "a field holding a record" ~fold:[ "ipv4" ] Packet_stack.codec
     [ "ipv4" ];
   refused "a name that is not UTF-8"
     (Codec.v "C" Fun.id Codec.[ Field.v "\xff" uint8 $ Fun.id ])
-    [ "UTF-8" ]
+    [ "UTF-8" ];
+  refused "a fold of a codec with inputs" ~fold:[ "kind" ] Schemas.params
+    [ "a fold of a record with input parameters" ];
+  refused "a repeat of strings that end at a zero byte"
+    (Codec.v "Strings" Fun.id
+       Codec.[ Field.repeat "w" ~size:(int 4) zeroterm $ Fun.id ])
+    [ "Wire_rust: cannot specialise"; "field w"; "an element of variable size" ]
 
 (* Field names that spell one name twice are refused naming both: two
    functions of one name do not compile. *)

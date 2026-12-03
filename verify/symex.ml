@@ -39,6 +39,7 @@ type value =
   | Prim of prim * (Asttypes.arg_label * value) list
   | Record of (string * value) list (* a view: its buffer and offset *)
   | Option of value option (* the view of a record a field holds *)
+  | Result of (value, value) result (* what a record check answers *)
 
 and closure = {
   cname : string;
@@ -147,6 +148,7 @@ let type_name = function
   | Prim (p, _) -> Fmt.str "the primitive %s" p.pname
   | Record _ -> "a record"
   | Option _ -> "an option"
+  | Result _ -> "a result"
 
 let int loc = function
   | Int t -> t
@@ -693,6 +695,13 @@ let rec case_pattern loc v p locals =
       and cb, _ = case_pattern loc v b locals in
       (Smt.or_ [ ca; cb ], locals)
   | Ppat_constraint (p, _) -> case_pattern loc v p locals
+  | Ppat_construct ({ txt = Lident (("Ok" | "Error") as c); _ }, Some ([], arg))
+    -> (
+      match (v, c) with
+      | Result (Ok x), "Ok" | Result (Error x), "Error" ->
+          case_pattern loc x arg locals
+      | Result _, _ -> (Smt.False, locals)
+      | v, _ -> fail_unsupported p.ppat_loc "%s pattern on %s" c (type_name v))
   | _ -> fail_unsupported p.ppat_loc "match pattern other than a constant"
 
 let closure cname env e =
@@ -1038,12 +1047,13 @@ and eval ctx env path e k =
           eval ctx env path hi (fun path vhi ->
               for_loop ctx env path pat (int loc vlo) (int loc vhi) body k))
   | Pexp_record _ | Pexp_field _
-  | Pexp_construct ({ txt = Lident ("None" | "Some"); _ }, _) ->
+  | Pexp_construct ({ txt = Lident ("None" | "Some" | "Ok" | "Error"); _ }, _)
+    ->
       eval_view ctx env path e k
   | _ -> fail_unsupported loc "%s" (describe_expression e)
 
-(* A view, its buffer and offset, and the view or [None] of a record a field
-   holds. *)
+(* A view, its buffer and offset, the view or [None] of a record a field
+   holds, and what [check] answers: [Ok] of the view or [Error]. *)
 and eval_view ctx env path e k =
   let loc = e.pexp_loc in
   match e.pexp_desc with
@@ -1066,6 +1076,14 @@ and eval_view ctx env path e k =
   | Pexp_construct ({ txt = Lident "None"; _ }, None) -> k path (Option None)
   | Pexp_construct ({ txt = Lident "Some"; _ }, Some arg) ->
       eval ctx env path arg (fun path v -> k path (Option (Some v)))
+  | Pexp_construct ({ txt = Lident "Ok"; _ }, Some arg) ->
+      eval ctx env path arg (fun path v -> k path (Result (Ok v)))
+  | Pexp_construct ({ txt = Lident "Error"; _ }, Some _) ->
+      (* The report of a refusal is not walked, so its reads and its
+         raising are not proved: it is built once the input is refused, and
+         what is proved of [check] is which constructor it answers and what
+         the accessors read of the view of [Ok]. *)
+      k path (Result (Error Opaque))
   | _ -> fail_unsupported loc "%s" (describe_expression e)
 
 and bind_all ctx env path vbs locals k =

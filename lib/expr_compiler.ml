@@ -88,6 +88,7 @@ let rec wide_of : type c1 c2 c3 c4.
   | If_then_else (_, a, b) ->
       join (w a) (w b)
   | Lnot a | Cast (_, a) -> w a
+  | Previous _ -> previous_outside ()
 
 let width l e =
   match wide_of l e with
@@ -167,6 +168,7 @@ let as_int : type a. a expr -> int expr option = function
   | Sizeof _ as e -> Some e
   | Sizeof_this as e -> Some e
   | Field_pos as e -> Some e
+  | Previous _ as e -> Some e
   | Add _ as e -> Some e
   | Sub _ as e -> Some e
   | Mul _ as e -> Some e
@@ -201,6 +203,7 @@ and compile_narrow : type c1 c2 c3 c4.
   | Param_ref p -> l.param_ref (Pack_param p)
   | Sizeof t -> l.sizeof_typ (Pack_typ t)
   | Sizeof_this -> l.sizeof_this
+  | Previous _ -> previous_outside ()
   | Field_pos -> l.field_pos
   (* An operation with a literal operand, the common shape of a size
      ([ihl * 4 - 20], [len - 8]), applies the literal directly rather than
@@ -284,6 +287,7 @@ and compile_wide : type c1 c2 c3 c4.
   in
   match e with
   | Ref (I, name) when Option.is_some (l.wide name) -> l.i64 name
+  | Previous _ -> previous_outside ()
   | Int n ->
       let v = of_int w n in
       fun _ _ _ _ -> v

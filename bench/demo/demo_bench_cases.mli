@@ -108,5 +108,5 @@ val read_benchmark_cases : packed_case list
     Wire types. *)
 
 val write_benchmark_cases : write_case list
-(** [write_benchmark_cases] is the list of write benchmark cases for
-    Codec.View.set. *)
+(** [write_benchmark_cases] is the list of write benchmark cases for View.set.
+*)

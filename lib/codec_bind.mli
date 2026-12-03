@@ -1,0 +1,49 @@
+(** Case bodies sized by the record they sit in.
+
+    A case body may be sized by the fields before its casetype, or by a
+    parameter. The element handlers that read a body take literal sizes, so each
+    size, count or length of such a body is compiled once against the record,
+    and its value in the record at hand is put in its place once the case is
+    selected. *)
+
+type runtime = Codec_repr.runtime
+
+type eval = runtime -> Input_end.t -> bytes -> int -> int
+(** An integer expression of the record, compiled: its value in the record at
+    the base offset. *)
+
+type 'a t = runtime -> Input_end.t -> bytes -> int -> at:int -> 'a Types.typ
+(** A body as the record at the base offset sizes it, its sizes literals. [at]
+    is where a size below zero is reported, an [Unexpected_eof] at the start of
+    the field; with [at] negative, when the body is written, such a size raises
+    [Invalid_argument]. *)
+
+val v : (int Types.expr -> eval) -> 'a Types.typ -> 'a t option
+(** [v compile t] binds [t] to the record, each of its sizes compiled by
+    [compile], or is [None] when its sizes are literals. A sub-codec reads its
+    parameters through the runtime and is left as it is. *)
+
+(** A case of a casetype or a union, its body bound when it reads the record. *)
+type ('a, 'k) case =
+  | Case : {
+      tag : 'k option;
+      body : 'w Types.typ;
+      bind : 'w t option;
+      inject : 'k -> 'w -> 'a;
+      project : 'a -> ('k * 'w) option;
+    }
+      -> ('a, 'k) case
+
+val case :
+  (int Types.expr -> eval) -> ('a, 'k) Types.case_branch -> ('a, 'k) case
+(** [case compile b] is the case of the branch [b]. *)
+
+val binds : ('a, 'k) Types.case_branch list -> bool
+(** [binds cases] is [true] when a body of [cases] has a size that is not a
+    literal, which the element handlers read once it is bound: one that reads
+    the record, or a [sizeof]. *)
+
+val select : at:int -> 'k Types.typ -> 'k -> ('a, 'k) case list -> ('a, 'k) case
+(** [select ~at tag_typ tag cases] is the first of [cases] that claims [tag],
+    else the default. Raises the codec's [Invalid_tag] at [at] when none does.
+*)

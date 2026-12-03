@@ -27,9 +27,9 @@ module Limits = struct
       (fun x y -> (x, y))
       Codec.
         [
-          Field.v "x" ~self_constraint:(fun x -> Expr.(x <= int 100)) uint8
+          Field.v "x" ~where:(fun x -> Expr.(Field.ref x <= int 100)) uint8
           $ fst;
-          Field.v "y" ~self_constraint:(fun y -> Expr.(y >= int 1)) uint16be
+          Field.v "y" ~where:(fun y -> Expr.(Field.ref y >= int 1)) uint16be
           $ snd;
         ]
 end
@@ -43,11 +43,11 @@ module Bits = struct
       Codec.
         [
           ( Field.v "version"
-              ~self_constraint:(fun v -> Expr.(v = int 4))
+              ~where:(fun v -> Expr.(Field.ref v = int 4))
               (bits ~width:4 U8)
           $ fun (v, _, _) -> v );
           ( Field.v "ihl"
-              ~self_constraint:(fun v -> Expr.(v >= int 5))
+              ~where:(fun v -> Expr.(Field.ref v >= int 5))
               (bits ~width:4 U8)
           $ fun (_, i, _) -> i );
           (Field.v "total" uint16be $ fun (_, _, t) -> t);
@@ -58,13 +58,13 @@ module Pair = struct
   type r = UInt8.t * UInt8.t
 
   let f_a = Field.v "a" uint8
-  let f_b = Field.v "b" uint8
+
+  let f_b =
+    Field.v "b" uint8 ~where:(fun b ->
+        Expr.(Field.ref f_a + Field.ref b <= int 200))
 
   let codec =
-    Codec.v "DiffPair"
-      ~where:Expr.(Field.ref f_a + Field.ref f_b <= int 200)
-      (fun a b -> (a, b))
-      Codec.[ f_a $ fst; f_b $ snd ]
+    Codec.v "DiffPair" (fun a b -> (a, b)) Codec.[ f_a $ fst; f_b $ snd ]
 end
 
 module Kind = struct
@@ -133,7 +133,7 @@ module Constrained = struct
       (fun x -> x)
       Codec.
         [
-          ( Field.v "x" ~self_constraint:(fun x -> Expr.(x <= int 100)) uint8
+          ( Field.v "x" ~where:(fun x -> Expr.(Field.ref x <= int 100)) uint8
           $ fun x -> x );
         ]
 end
@@ -146,7 +146,7 @@ module Refused = struct
       (fun x y -> (x, y))
       Codec.
         [
-          Field.v "x" ~self_constraint:(fun x -> Expr.(x <= int 100)) uint8
+          Field.v "x" ~where:(fun x -> Expr.(Field.ref x <= int 100)) uint8
           $ fst;
           Field.v "y" uint16be $ snd;
         ]
@@ -194,5 +194,20 @@ module Test_parse = struct
           (Field.v "Id" uint32be $ fun (id, _, _) -> id);
           (Field.v "Length" uint16be $ fun (_, l, _) -> l);
           (Field.v "Tag" uint8 $ fun (_, _, t) -> t);
+        ]
+end
+
+module Floats = struct
+  type r = float * float * float * float
+
+  let codec =
+    Codec.v "Floats"
+      (fun a b c d -> (a, b, c, d))
+      Codec.
+        [
+          (Field.v "a" float32 $ fun (a, _, _, _) -> a);
+          (Field.v "b" float32be $ fun (_, b, _, _) -> b);
+          (Field.v "c" float64 $ fun (_, _, c, _) -> c);
+          (Field.v "d" float64be $ fun (_, _, _, d) -> d);
         ]
 end

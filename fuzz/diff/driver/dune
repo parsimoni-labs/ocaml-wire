@@ -16,3 +16,20 @@
    from
    (diff_scan_c -> c_oracle.enabled.mli)
    (-> c_oracle.disabled.mli))))
+
+(library
+ (name diff_sampled)
+ (modules diff_sampled)
+ (libraries
+  fuzz_gen
+  diff_codecs
+  (select
+   diff_sampled.ml
+   from
+   (diff_sampled_c -> diff_sampled.enabled.ml)
+   (-> diff_sampled.disabled.ml))
+  (select
+   diff_sampled.mli
+   from
+   (diff_sampled_c -> diff_sampled.enabled.mli)
+   (-> diff_sampled.disabled.mli))))

@@ -46,7 +46,7 @@ type 'a t = {
 (* One addressable field of a record gen. The field type ['a] differs from
    entry to entry, so a list of them only exists once ['a] is packed away
    behind the three things a per-field property needs: the Wire field that
-   names the slot to [Codec.View.field], the projection out of the
+   names the slot to [View.get] and [View.set], the projection out of the
    record, and the equality to compare two reads with. *)
 and 'r field_check =
   | Field_check : {
@@ -134,7 +134,7 @@ let bytes_any = Alcobar.map Alcobar.[ Alcobar.bytes ] bytes_of_string
 
 (* Every leaf gen wraps its typ in this one-field record, so the name and the
    single field are defined once: [addressed] rebuilds the same pair to reach
-   the slot through [Codec.View.field]. *)
+   the slot through [View.get]. *)
 let leaf_codec_name = "_leaf"
 let leaf_slot_name = "v"
 let leaf_field typ = Wire.Codec.(Wire.Field.v leaf_slot_name typ $ fun v -> v)
@@ -150,8 +150,8 @@ let codec_of_typ typ =
    time: bitfields sharing a base word, and a span whose size a preceding field
    supplies. The names are for failure messages; the accessors resolve the slot
    from the Wire field. *)
-let slot name f proj =
-  Field_check { name; field = Wire.Codec.( $ ) f proj; proj; equal = ( = ) }
+let slot ?(equal = ( = )) name f proj =
+  Field_check { name; field = Wire.Codec.( $ ) f proj; proj; equal }
 
 let pair_fields (name_a, f_a) (name_b, f_b) =
   [ slot name_a f_a fst; slot name_b f_b snd ]

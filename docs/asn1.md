@@ -16,7 +16,7 @@ ocaml-x509 are named from their project's root, as
 - An ASN.1 type `'a Asn1.t` describes the DER bytes of OCaml values `'a`, once.
 - A SEQUENCE or SET is a record: its components are `Field.t` values bound with `Codec.( $ )`, as in `Codec.v`, and `Asn1.codec` gives its `Codec.t`.
 - Values: `Codec.decode` and `Codec.encode` copy the whole value; bad bytes are an `Error`, never an exception. Bytes that break a DER rule ([DER rules](#der-rules-and-who-enforces-them)) are `Wire.Error.Encoding_rule`, naming the rule, as `"length not minimal"`.
-- Views: `Codec.View.check` runs the DER validator once and never raises (the everparse-asn1 C allocates nothing; the interpreted check allocates), then `is_ok` and `get`; a component is read in place with `View.read` of a field made once by `View.field`, a SEQUENCE OF folded with `Asn1.fold`. DER lengths move every offset, so nothing is set in place.
+- Views: `View.check` runs the DER validator once and never raises (the everparse-asn1 C allocates nothing; the interpreted check allocates) and answers the view; a component is read in place with `View.get`, a SEQUENCE OF folded with `Asn1.fold`. DER lengths move every offset, so nothing is set in place.
 - One description, two backends: a DER part nests in a binary codec, and a binary part in DER, as a byte region the other backend validates.
 - A shape no backend expresses is refused when it is built, with `Invalid_argument`.
 
@@ -99,7 +99,7 @@ In `wire`, as `Wire.Asn1`, not in a separate library. A DER value is a field
 of a binary record (`Field.v "cert" (nested ~size (codec (Asn1.codec cert)))`)
 and a binary record is the content of a DER OCTET STRING
 (`Asn1.containing`), so the combinators must produce the `typ`, `Field.t` and
-`Codec.t` that `Codec.decode`, `Codec.View` and `Everparse.project` consume.
+`Codec.t` that `Codec.decode`, `View` and `Everparse.project` consume.
 `typ` is abstract, so a separate library could not extend it, and a DSL that
 cannot nest in a wire codec would contradict the rule. `'a Asn1.t` stays a
 type of its own because tagging, OPTIONAL and CHOICE need the tag set of their
@@ -191,7 +191,7 @@ handed over as a byte region, which each backend checks for its part:
   so 3D checks the content. A caller runs `validate_T`, then the 3D validator
   of `c` on exactly the content slice of each such component (reached with
   `T_seq_*`, [`src/ASN1/tool/README.md:174-205`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/README.md#L174-L205)), and accepts iff all accept.
-- **Interpreted.** `Codec.validate` on the outer codec calls the inner
+- **Interpreted.** `View.check` on the outer codec calls the inner
   codec's own validator on the region; one answer either way.
 
 `Everparse.project c` is a binary codec's 3D schema, DER regions as byte
@@ -249,8 +249,8 @@ writes right to left, answering `JIT_OK`, `JIT_INVALID` or `JIT_NO_SPACE`;
 `size_T` ([`src/ASN1/tool/ocaml/everparse-asn1/Gen.ml:580-581`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/ocaml/everparse-asn1/Gen.ml#L580-L581), not in the
 README). Lists: `L_iter_start`, `L_iter_next`, `L_length`, `L_nth`
 ([`src/ASN1/tool/README.md:128-166`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/README.md#L128-L166)); components: `T_seq_start`, `T_seq_next`, `T_c_get`
-([`src/ASN1/tool/README.md:174-205`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/README.md#L174-L205)). The stubs bind `Codec.View.check` to `validate_T`,
-`View.read` to `T_seq_*`, `Asn1.fold` to `L_iter_*`, `Codec.decode` to
+([`src/ASN1/tool/README.md:174-205`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/README.md#L174-L205)). The stubs bind `View.check` to `validate_T`,
+`View.get` to `T_seq_*`, `Asn1.fold` to `L_iter_*`, `Codec.decode` to
 `parse_T`, `Codec.encode` to `write_T`.
 
 ## The differential oracle

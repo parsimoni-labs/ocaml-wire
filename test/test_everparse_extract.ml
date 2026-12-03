@@ -211,9 +211,13 @@ let test_3d_param_embed () =
   let lim = Param.input "lim" uint8 in
   let sub =
     Codec.v "PSub"
-      ~where:Expr.(Field.ref (Field.v "v" uint8) <= Param.expr lim)
       (fun v -> v)
-      Codec.[ Field.v "v" uint8 $ Fun.id ]
+      Codec.
+        [
+          Field.v "v" uint8 ~where:(fun v ->
+              Expr.(Field.ref v <= Param.expr lim))
+          $ Fun.id;
+        ]
   in
   let outer =
     Codec.v "PEmbed"

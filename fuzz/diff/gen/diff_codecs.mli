@@ -69,10 +69,39 @@ type scan_case =
     }
       -> scan_case
 
+val tail_outputs : string -> string -> (string * int) list
+(** [tail_outputs name s] is what the views of a field [name] that takes the
+    rest of its bytes, or ends at a zero byte, hand out for the bytes [s]: their
+    length as [name_len] and a sum of them as [name_sum], which the
+    {!scan_cases} state for such a field. Nothing for an absent one. *)
+
+val param_output : string -> string
+(** [param_output name] is what the references, the oracles and the views call
+    the output parameter [name], which no field's output is called. *)
+
+val mix : int list -> int
+(** [mix ints] is a sum of [ints], each weighed by its place. *)
+
+val elements_outputs : string -> int list -> (string * int) list
+(** [elements_outputs name ints] is what the views of an array or a repeat
+    [name] hand out for elements whose [int]s are [ints]: their number as
+    [name_len] and {!mix} of them as [name_sum], which the {!scan_cases} state
+    for such a field. An element that is a record is the {!mix} of its integer
+    fields. *)
+
 val scan_cases : scan_case list
 (** The structured cases: regions, of a size a field gives or of a constant size
-    holding a record, optional fields, tags, bitfield tests and the
-    {!Packet_stack} codecs of a whole packet and of a capture. *)
+    holding a record, optional fields, tags, bitfield tests, the {!Packet_stack}
+    codecs of a whole packet and of a capture, the arithmetic of constraints and
+    sizes, fields that take the rest of their bytes or end at a zero byte, and
+    arrays and repeats. *)
+
+val hardware_cases : scan_case list
+(** [hardware_cases] is the {!scan_cases} the Hardcaml decoder is compared on:
+    all but those whose expressions it does not write, a division, a remainder
+    by a field, a cast to 32 or 64 bits and [sizeof], and those of fields it
+    does not read, one that takes the rest of its bytes or ends at a zero byte,
+    an array and a repeat. *)
 
 val packet_bounds : (string * bytes * bool) list
 (** [packet_bounds] is frames of {!Packet_stack.codec} at the edge of each bound
@@ -92,15 +121,28 @@ val packet_payload_corpus : unit -> bytes list
 type c_oracle = {
   fields : (string * int) list;
       (** The scalar members of the case's default visitor, named by path as
-          [project] names them, each with the width of its C type in bits. *)
+          [project] names them, and its output parameters, named by
+          {!param_output}, each with the width of its C type in bits. *)
   scan : bytes -> int -> int -> int * (string * int) list;
       (** [scan buf off len] runs the EverParse validator of the case's FFI
-          projection on a zeroed visitor and returns the consumed prefix, or
-          [-1] for a rejected frame, with the value of every member of
-          {!field-fields}. *)
-  standalone : bytes -> int -> int -> int;
+          projection on a zeroed visitor and zeroed output parameters, and
+          returns the consumed prefix, or [-1] for a rejected frame, with the
+          value of each of {!field-fields}. *)
+  standalone : bytes -> int -> int -> int * (string * int) list;
       (** [standalone buf off len] runs the EverParse validator of the case's
           standalone projection, the default [.3d] output, and returns the
-          consumed prefix, or [-1] for a rejected frame. *)
+          consumed prefix, or [-1] for a rejected frame, with the value of each
+          output parameter. *)
 }
-(** A structured case's verified C validators. *)
+(** A structured case's or a sampled shape's verified C validators. *)
+
+val c_oracle :
+  (string * int) list ->
+  (string * int) list ->
+  (bytes -> int -> int -> int array -> int) ->
+  (bytes -> int -> int -> int array -> int) ->
+  c_oracle
+(** [c_oracle members params scan standalone] is the oracle of the C stubs
+    [scan] and [standalone] that gen_diff writes: [scan buf off len out] stores
+    the value of each of [members] then of [params], in order, into [out], and
+    [standalone] of each of [params]. *)

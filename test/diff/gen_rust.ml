@@ -37,11 +37,32 @@ let name_of (r : P.record) label =
 let accessor (r : P.record) (m : P.member) =
   match m with
   | Scalar { field; _ } -> ident field.name
-  | Bytes { label; _ } -> ident (name_of r label)
+  | Bytes { label; _ } | Elements { label; _ } -> ident (name_of r label)
   | Sub { sub; _ } -> ident (name_of r (List.hd (Option.get sub.path)))
   | Present { presence; _ } ->
       let l = Filename.chop_suffix presence.name "_present" in
       ident (name_of r l ^ "_present")
+  | Choice { switch; _ } -> ident (name_of r (List.hd (Option.get switch.path)))
+  | Result { field; _ } -> ident field.name
+
+(* The Rust variant of each case of a casetype or a union, as {!Wire_rust}
+   names it: the constructor in CamelCase. *)
+let variants (arms : (P.arm * P.body) list) =
+  let camel c =
+    let v =
+      String.concat ""
+        (List.map String.capitalize_ascii (String.split_on_char '_' c))
+    in
+    if v = "Self" then "Self_" else v
+  in
+  let rec go taken = function
+    | [] -> []
+    | ((a : P.arm), _) :: rest ->
+        let rec unique v = if List.mem v taken then unique (v ^ "_") else v in
+        let v = unique (camel a.ctor) in
+        (a.presence.id, v) :: go (v :: taken) rest
+  in
+  go [] arms
 
 type case = {
   group : string;  (** Its list in the index. *)
@@ -66,6 +87,57 @@ type case = {
    each read through the accessors into [res] by its index in [full]: an
    absent record reads 0 for each of its outputs, and a mandatory one whose
    check fails a value no reference states. *)
+let tail_names g = [ g ^ "_len"; g ^ "_sum" ]
+
+(* An integer field's value, in its accessor's Rust type, as an [i64]. *)
+let is_int (f : P.field) =
+  match f.store with Int _ | Bits _ -> true | Bytes _ | Num _ -> false
+
+(* The [i64] of the element [x] of [e], as [Diff_codecs.elements_outputs]
+   takes it: an integer's value, and for a record the mix of its integer
+   fields; [None] for any other element. *)
+let element_int (all : P.records) (e : P.elems) x =
+  match (e.elem, e.body) with
+  | Some sub, _ ->
+      let sr =
+        List.find (fun (r : P.record) -> r.id = sub.codec_id) all.records
+      in
+      let ints =
+        List.filter_map
+          (function
+            | P.Scalar { field; _ } when is_int field ->
+                Fmt.kstr Option.some "%s.%s() as i64" x (ident field.name)
+            | _ -> None)
+          sr.members
+      in
+      if ints = [] then None
+      else
+        Fmt.kstr Option.some
+          "[%s].iter().fold(0i64, |a, &y| (a * 31 + y) & 0x3fff_ffff)"
+          (String.concat ", " ints)
+  | None, P.Prefix ([ f ], _) :: _ when is_int f ->
+      Fmt.kstr Option.some "(*%s as i64)" x
+  | None, _ -> None
+
+(* The outputs of the fields of [r], and of the records it holds, that take
+   the rest of their bytes or end at a zero byte, of its arrays and repeats of
+   integers or records, and of its output parameters. *)
+let rec tails (all : P.records) prefix (r : P.record) =
+  let global name = if prefix = "" then name else prefix ^ "_" ^ name in
+  List.concat_map
+    (function
+      | P.Bytes { label; at = Sized (P.Tail _); _ } -> tail_names (global label)
+      | P.Elements { label; node = P.Elems e; _ }
+        when Option.is_some (element_int all e "x") ->
+          tail_names (global label)
+      | P.Result { field; _ } -> [ Diff_codecs.param_output field.name ]
+      | P.Sub { sub; _ } ->
+          tails all
+            (global (String.concat "_" (Option.get sub.path)))
+            (List.find (fun (r : P.record) -> r.id = sub.codec_id) all.records)
+      | _ -> [])
+    r.members
+
 let view_glue (all : P.records) full =
   let b = Buffer.create 1024 in
   let pr fmt =
@@ -96,28 +168,70 @@ let view_glue (all : P.records) full =
         | P.Scalar { field; _ } ->
             [ global prefix (Option.get field.output).name ]
         | P.Present { presence; _ } -> [ global prefix presence.name ]
-        | P.Bytes _ -> []
+        | P.Bytes { label; at = Sized (P.Tail _); _ } ->
+            tail_names (global prefix label)
+        | P.Elements { label; node = P.Elems e; _ }
+          when Option.is_some (element_int all e "x") ->
+            tail_names (global prefix label)
+        | P.Bytes _ | P.Elements _ | P.Result _ -> []
         | P.Sub { sub; presence; _ } ->
             Option.fold ~none:[]
               ~some:(fun (o : P.output) -> [ global prefix o.name ])
               presence
             @ outputs
                 (global prefix (String.concat "_" (Option.get sub.path)))
-                (record_of sub.codec_id))
+                (record_of sub.codec_id)
+        | P.Choice { arms; _ } -> List.concat_map (case_outputs prefix) arms)
       r.members
+  and case_outputs prefix ((a : P.arm), body) =
+    global prefix a.presence.name
+    ::
+    (match body with
+    | P.Nothing | P.Span_bytes _ -> []
+    | P.Value f -> [ global prefix (Option.get f.output).name ]
+    | P.Held sub ->
+        outputs
+          (global prefix (String.concat "_" (Option.get sub.path)))
+          (record_of sub.codec_id))
   in
   let rec view ~var ~path prefix (r : P.record) =
     List.iter
       (function
         | P.Scalar { field; _ } as m ->
-            pr "res[%d] = %s.%s() as i64;"
+            pr "res[%d] = Out::out(%s.%s());"
               (idx (global prefix (Option.get field.output).name))
               var (accessor r m)
         | P.Present { presence; _ } as m ->
             pr "res[%d] = %s.%s() as i64;"
               (idx (global prefix presence.name))
               var (accessor r m)
-        | P.Bytes _ -> ()
+        | P.Bytes { label; at = Sized (P.Tail _); _ } as m ->
+            (* What [Diff_ocaml.tail_outputs] states for its bytes. *)
+            let g = global prefix label in
+            pr "let t = %s.%s();" var (accessor r m);
+            pr "res[%d] = t.len() as i64;" (idx (g ^ "_len"));
+            pr
+              "res[%d] = t.iter().fold(0i64, |a, &b| (a * 31 + b as i64) & \
+               0x3fff_ffff);"
+              (idx (g ^ "_sum"))
+        | P.Elements { label; node = P.Elems e; _ } as m -> (
+            (* What [Diff_codecs.elements_outputs] states for its elements. *)
+            match element_int all e "x" with
+            | None -> ()
+            | Some int ->
+                let g = global prefix label in
+                pr "let t = %s.%s();" var (accessor r m);
+                pr "res[%d] = t.len() as i64;" (idx (g ^ "_len"));
+                pr
+                  "res[%d] = t.iter().fold(0i64, |a, x| (a * 31 + %s) & \
+                   0x3fff_ffff);"
+                  (idx (g ^ "_sum"))
+                  int)
+        | P.Result { field; _ } as m ->
+            pr "res[%d] = Out::out(%s.%s());"
+              (idx (Diff_codecs.param_output field.name))
+              var (accessor r m)
+        | P.Bytes _ | P.Elements _ -> ()
         | P.Sub { sub; presence; _ } as m ->
             let sr = record_of sub.codec_id in
             let prefix' =
@@ -146,6 +260,58 @@ let view_glue (all : P.records) full =
                 pr "res[%d] = %s;" (idx o)
                   (if Option.is_none presence then "ABSENT" else "0"))
               (outputs prefix' sr);
+            pr "}"
+        | P.Choice { module_name; arms; _ } as m ->
+            (* The case its tag selects hands out its presence and its body,
+               each other case 0 for both. *)
+            let md = path ^ "::" ^ ident (String.lowercase_ascii module_name) in
+            let vs = variants arms in
+            pr "match %s.%s() {" var (accessor r m);
+            List.iter
+              (fun (((a : P.arm), body) as arm) ->
+                let x = fresh () in
+                let tag = if Option.is_none a.tag then "_, " else "" in
+                let args =
+                  match body with
+                  | P.Nothing -> if Option.is_none a.tag then "(_)" else ""
+                  | P.Span_bytes _ -> Fmt.str "(%s_)" tag
+                  | _ -> Fmt.str "(%s%s)" tag x
+                in
+                pr "Some(%s::View::%s%s) => {" md
+                  (List.assoc a.presence.id vs)
+                  args;
+                List.iter
+                  (fun arm' ->
+                    if arm' != arm then
+                      List.iter
+                        (fun o -> pr "res[%d] = 0;" (idx o))
+                        (case_outputs prefix arm'))
+                  arms;
+                pr "res[%d] = 1;" (idx (global prefix a.presence.name));
+                (match body with
+                | P.Nothing | P.Span_bytes _ -> ()
+                | P.Value f ->
+                    pr "res[%d] = Out::out(%s);"
+                      (idx (global prefix (Option.get f.output).name))
+                      x
+                | P.Held sub ->
+                    let sr = record_of sub.codec_id in
+                    view ~var:x
+                      ~path:
+                        (path ^ "::"
+                        ^ String.lowercase_ascii (Option.get sr.module_name))
+                      (global prefix (String.concat "_" (Option.get sub.path)))
+                      sr);
+                pr "}")
+              arms;
+            pr "None => {";
+            List.iter
+              (fun arm ->
+                List.iter
+                  (fun o -> pr "res[%d] = 0;" (idx o))
+                  (case_outputs prefix arm))
+              arms;
+            pr "}";
             pr "}")
       r.members
   in
@@ -161,7 +327,8 @@ let module_of ~name c ls =
 
 (* Each codec [Wire_rust.v] takes, as case [id], or its refusal. *)
 let case ~group ~structured ~id label c =
-  let outputs = List.map fst (Wire_ocaml.outputs c) in
+  let all = P.records c in
+  let outputs = List.map fst (Wire_ocaml.outputs c) @ tails all "" all.root in
   let leaves = Fold_paths.leaves c in
   let name = Fmt.str "c%d" id in
   let modules =
@@ -185,7 +352,6 @@ let case ~group ~structured ~id label c =
       modules
     |> Option.get
   in
-  let all = P.records c in
   let settable =
     List.map
       (fun (_, (f : P.field)) -> (ident f.name, "set_" ^ ident f.name))
@@ -242,7 +408,31 @@ let prelude =
 
 extern "C" {
     fn abort() -> !;
+    fn malloc(size: usize) -> *mut u8;
+    fn posix_memalign(out: *mut *mut u8, align: usize, size: usize) -> i32;
+    fn free(p: *mut u8);
 }
+
+// The lists of arrays and repeats are [Vec]s, allocated by the C library.
+struct Malloc;
+
+unsafe impl core::alloc::GlobalAlloc for Malloc {
+    unsafe fn alloc(&self, l: core::alloc::Layout) -> *mut u8 {
+        if l.align() <= 16 {
+            malloc(l.size())
+        } else {
+            let mut p = core::ptr::null_mut();
+            if posix_memalign(&mut p, l.align(), l.size()) == 0 { p } else { core::ptr::null_mut() }
+        }
+    }
+
+    unsafe fn dealloc(&self, p: *mut u8, _: core::alloc::Layout) {
+        free(p)
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Malloc = Malloc;
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
@@ -273,6 +463,19 @@ out!(u8, u16, u32, u64, i8, i16, i32, i64);
 impl Out for bool {
     fn out(self) -> i64 {
         self as i64
+    }
+}
+
+// A float is its bits, as the references read it.
+impl Out for f32 {
+    fn out(self) -> i64 {
+        self.to_bits() as i64
+    }
+}
+
+impl Out for f64 {
+    fn out(self) -> i64 {
+        self.to_bits() as i64
     }
 }
 
@@ -340,12 +543,18 @@ macro_rules! errors {
 
 (* The closure of a fold of [ls], writing each record's flag and outputs in
    the cells from the slot [k]: each field, then its own presence where it
-   has one. *)
-let pp_closure ppf (ls : Fold_paths.leaf list) =
+   has one. With [each], the closure of [for_each], which takes [k] from the
+   cell [count] and puts [k + 1] back. *)
+let pp_closure ?(each = false) ppf (ls : Fold_paths.leaf list) =
   let w = List.length (Fold_paths.outputs ls) + 1 in
   let xs = List.mapi (fun i l -> (l, Fmt.str "x%d" i)) ls in
-  Fmt.pf ppf "|k%s| {@\n"
-    (String.concat "" (List.map (fun (_, x) -> ", " ^ x) xs));
+  let xs_text = List.map snd xs in
+  if each then
+    Fmt.pf ppf "|%s| {@\n                        let k = count.get();@\n"
+      (String.concat ", " xs_text)
+  else
+    Fmt.pf ppf "|k%s| {@\n"
+      (String.concat "" (List.map (fun x -> ", " ^ x) xs_text));
   Fmt.pf ppf
     "                        let b = k * %d;@\n\
     \                        if b + %d <= cells.len() {@\n\
@@ -375,18 +584,26 @@ let pp_closure ppf (ls : Fold_paths.leaf list) =
     xs;
   Fmt.pf ppf
     "                        }@\n\
-    \                        k + 1@\n\
+    \                        %s@\n\
     \                    }"
+    (if each then "count.set(k + 1);" else "k + 1")
 
 (* The fold of the module [name], the [i]-th of its codec, handing out [ls]:
    operation 5 on the frame of [len] bytes at [off], 6 over the slots of a
-   stride of those bytes, 7 over the index of the arguments. Each writes a
-   record's flag and its outputs, or 0 for a refused one, and answers the
-   records it folded, or -1 for bounds or a stride it refuses. *)
+   stride of those bytes, 7 over the index of the arguments, 10 over the
+   records back to back in those bytes. Each writes a record's flag and its
+   outputs, or 0 for a refused one, and answers the records it folded, or -1
+   for bounds or a stride it refuses; 10 answers [-2 - k] for an error after
+   [k] records, which it writes from the cell [a[5]] with the [err] of the
+   module [name], since each module has its own [Error].
+   Operations 15, 16, 17 and 20 are the same through [for_each], its count
+   in a cell. *)
 let pp_fold_call ppf i (name, ls) =
   let w = List.length (Fold_paths.outputs ls) + 1 in
   Fmt.pf ppf
     "            %d => {@\n\
+    \                let each = op >= 15;@\n\
+    \                let op = if each { op - 10 } else { op };@\n\
     \                let cells = \
      core::cell::Cell::from_mut(res).as_slice_of_cells();@\n\
     \                let mut invalid = |k: usize| -> usize {@\n\
@@ -401,10 +618,12 @@ let pp_fold_call ppf i (name, ls) =
      super::%s::Records::Frames(core::slice::from_ref(&off), \
      core::slice::from_ref(&len)))@\n\
     \                    }@\n\
-    \                    6 => {@\n\
+    \                    6 | 10 => {@\n\
     \                        if neg || a[5] <= 0 { return -1; }@\n\
     \                        match off.checked_add(len).and_then(|e| \
      buf.get(off..e)) {@\n\
+    \                            Some(frame) if op == 10 => (frame, \
+     super::%s::Records::BackToBack),@\n\
     \                            Some(frame) => (frame, \
      super::%s::Records::Slots(a[5] as usize)),@\n\
     \                            None => return -1,@\n\
@@ -417,14 +636,40 @@ let pp_fold_call ppf i (name, ls) =
      super::usizes(&a[6 + n..6 + 2 * n])))@\n\
     \                    }@\n\
     \                };@\n\
-    \                match super::%s::fold(buf, records, 0usize, Some(&mut \
-     invalid), %a) {@\n\
+    \                if each {@\n\
+    \                    let count = core::cell::Cell::new(0usize);@\n\
+    \                    let mut skip = || count.set(invalid(count.get()));@\n\
+    \                    let skip: Option<&mut dyn FnMut()> = if op == 10 { \
+     None } else { Some(&mut skip) };@\n\
+    \                    let r = super::%s::for_each(buf, records, skip, %a);@\n\
+    \                    return match r {@\n\
+    \                        Ok(()) => if op == 5 { cells[0].get() as i32 } \
+     else { count.get() as i32 },@\n\
+    \                        Err(e) if op == 10 => {@\n\
+    \                            use super::%s as n;@\n\
+    \                            errors!(n);@\n\
+    \                            err(e, &mut res[a[5] as usize..], txt);@\n\
+    \                            -2 - count.get() as i32@\n\
+    \                        }@\n\
+    \                        Err(_) => -1,@\n\
+    \                    };@\n\
+    \                }@\n\
+    \                let invalid: Option<&mut dyn FnMut(usize) -> usize> = if \
+     op == 10 { None } else { Some(&mut invalid) };@\n\
+    \                match super::%s::fold(buf, records, 0usize, invalid, %a) {@\n\
     \                    Ok(k) => if op == 5 { cells[0].get() as i32 } else { \
      k as i32 },@\n\
+    \                    Err((e, k)) if op == 10 => {@\n\
+    \                        use super::%s as n;@\n\
+    \                        errors!(n);@\n\
+    \                        err(e, &mut res[a[5] as usize..], txt);@\n\
+    \                        -2 - k as i32@\n\
+    \                    }@\n\
     \                    Err(_) => -1,@\n\
     \                }@\n\
     \            }@\n"
-    i w w name name name name pp_closure ls
+    i w w name name name name name (pp_closure ~each:true) ls name name
+    (pp_closure ~each:false) ls name
 
 let pp_case ppf c =
   let m = Fmt.str "c%d" c.id in
@@ -512,7 +757,8 @@ let pp_case ppf c =
     (match List.rev c.settable with
     | (_, set) :: _ ->
         Fmt.str
-          "match m::%s(out, off, 0) { Ok(()) => 0, Err(e) => err(e, res, txt) }"
+          "match m::%s(out, off, Default::default()) { Ok(()) => 0, Err(e) => \
+           err(e, res, txt) }"
           set
     | [] -> "-5")
     check c.view;

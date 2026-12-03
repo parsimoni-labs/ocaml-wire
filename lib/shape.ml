@@ -306,6 +306,54 @@ let reject_outside_nested name fields =
             name field)
     fields
 
+(* A case body may read the fields before its casetype and the codec's
+   parameters, which the casetype's declaration takes after its tag. The codec
+   binds them where the casetype or union is a field of the record (seen
+   through [map], [where] and [enum]); under an optional, in an array, a repeat
+   or a sized region, or inside another case body, a body is read with no
+   record around it. *)
+let rec case_reads : type a. a Types.typ -> bool = function
+  | Casetype { cases; _ } -> Types.case_args cases <> [] || bodies_read cases
+  | Union { cases; _ } -> Types.case_args cases <> [] || bodies_read cases
+  | Map { inner; _ } -> case_reads inner
+  | Where { inner; _ } -> case_reads inner
+  | Optional { inner; _ } -> case_reads inner
+  | Optional_or { inner; _ } -> case_reads inner
+  | Enum { base; _ } -> case_reads base
+  | Single_elem { elem; _ } -> case_reads elem
+  | Array { elem; _ } -> case_reads elem
+  | Repeat { elem; _ } -> case_reads elem
+  | Apply { typ; _ } -> case_reads typ
+  | _ -> false
+
+and bodies_read : type a k. (a, k) Types.case_branch list -> bool =
+ fun cases ->
+  List.exists
+    (fun (Types.Case_branch { cb_inner; _ }) -> case_reads cb_inner)
+    cases
+
+let rec misplaced_case_read : type a. a Types.typ -> bool = function
+  | Map { inner; _ } -> misplaced_case_read inner
+  | Where { inner; _ } -> misplaced_case_read inner
+  | Enum { base; _ } -> misplaced_case_read base
+  | Casetype { cases; _ } -> bodies_read cases
+  | Union { cases; _ } -> bodies_read cases
+  | t -> case_reads t
+
+let reject_misplaced_case_read name fields =
+  List.iter
+    (fun (Types.Field f) ->
+      if misplaced_case_read f.field_typ then
+        Fmt.invalid_arg
+          "Codec.v %s: field %s holds a casetype or union whose case bodies \
+           read a field of the record or a parameter, under an optional, in an \
+           array, a repeat or a sized region, or inside another case body; \
+           such a body is read with the record's values only where its \
+           casetype or union is a field of the record"
+          name
+          (Option.value ~default:"<anon>" f.field_name))
+    fields
+
 (* The combinator of a span whose size is not a literal, or [None]. A field
    compiles its own size against the record, but a [nested] element is read,
    written and measured inside its region with no record around it, so only a
@@ -377,5 +425,6 @@ let reject_invalid_codec_shape ?where name fields =
   reject_zeroterm_with_sibling name fields;
   reject_nested_where name fields;
   reject_refined_non_scalar name fields;
+  reject_misplaced_case_read name fields;
   try check_fields where (bound_regions where fields)
   with Invalid_argument msg -> Fmt.invalid_arg "Codec.v %S: %s" name msg

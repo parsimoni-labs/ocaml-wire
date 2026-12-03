@@ -949,9 +949,13 @@ let rec list_elem : type a. int -> a list t -> (a t * int) option =
   | Explicit { inner; _ } -> list_elem (depth + 1) inner
   | _ -> None
 
-let fold (type a r) (codec : r Codec.t) (l : (a list, r) Codec.def) =
+let elements_of (type a r) (codec : r Codec.t) (l : (a list, r) Codec.def) =
   (* A path's type is an option, never a list: a list is a field. *)
-  let (Codec.Def l) = l in
+  let l =
+    match Codec.def_field l with
+    | Some l -> l
+    | None -> invalid_arg "Wire.Asn1.fold: a path is not a component"
+  in
   let not_a_list () =
     Fmt.invalid_arg
       "Wire.Asn1.fold: field %S of codec %S is not a SEQUENCE OF or SET OF \
@@ -992,20 +996,23 @@ let fold (type a r) (codec : r Codec.t) (l : (a list, r) Codec.def) =
     | e -> Some (n.read buf pos e, e)
     | exception exn when Types.is_parse_error exn -> None
   in
-  fun b view ~init ~f ->
-    let buf = (b : _ Buf.t :> bytes) in
-    match elements buf (Codec.View.offset view) with
-    | exception exn when Types.is_parse_error exn -> init
-    | None -> init
-    | Some (cs, ce) ->
-        let rec go acc pos =
-          if pos >= ce then acc
-          else
-            match next buf pos ce with
-            | None -> acc
-            | Some (x, e) -> go (f acc x) e
-        in
-        go init cs
+  (elements, next)
+
+let fold l view ~init ~f =
+  let elements, next = elements_of (Codec.View.codec view) l in
+  let buf = Codec.View.buf view in
+  match elements buf (Codec.View.offset view) with
+  | exception exn when Types.is_parse_error exn -> init
+  | None -> init
+  | Some (cs, ce) ->
+      let rec go acc pos =
+        if pos >= ce then acc
+        else
+          match next buf pos ce with
+          | None -> acc
+          | Some (x, e) -> go (f acc x) e
+      in
+      go init cs
 
 (* The projection to everparse-asn1: the .asn module everparse-asn1 reads
    (README "Supported ASN.1"), and the 3D schemas of the binary codecs held

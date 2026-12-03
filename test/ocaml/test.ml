@@ -6,4 +6,9 @@ let () =
       Test_writer.suite;
       Test_value_module.suite;
       Test_scan.suite;
+      Test_reduce.suite;
+      Test_maps.suite;
+      Test_access.suite;
+      Test_cases.suite;
+      Test_framed.suite;
     ]

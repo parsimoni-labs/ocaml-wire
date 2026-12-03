@@ -4,13 +4,18 @@
    one type, and the codecs it refused with its reason; then the scanners. The
    first file named on the command line is the index, which lists them; the
    others are the shards that define them, each compiled on its own. [--oxcaml]
-   generates for the OxCaml target. *)
+   generates for the OxCaml target, and [--simd] with it gives each scanner
+   the SIMD lanes of its reduction where the generator takes [~simd:true]
+   (OxCaml on arm64 or amd64). *)
 
 open Wire.Private
 module T = Types
+module P = Wire_ocaml.Plan
 
 let target =
   if Array.exists (String.equal "--oxcaml") Sys.argv then `OxCaml else `OCaml
+
+let simd = target = `OxCaml && Array.exists (String.equal "--simd") Sys.argv
 
 type field = {
   name : string;
@@ -24,14 +29,67 @@ let accessors c =
   List.map
     (function
       | Wire_ocaml.Views.Int { name; _ }
+      | Num { name; _ }
       | Bool { name; _ }
       | Record { name; _ }
-      | Bytes { name; _ } ->
+      | Bytes { name; _ }
+      | Uint { name }
+      | Elements { name }
+      | Cases { name; _ } ->
           name)
     (Wire_ocaml.Views.v c).members
 
+(* The show of a case's body, as {!Diff_ocaml.show} shows the codec's. *)
+let body_show = function
+  | None -> Some "(fun () -> \"()\")"
+  | Some (Wire_ocaml.Views.Int { carrier = Some "Bool"; _ }) ->
+      Some "string_of_bool"
+  | Some (Int { carrier; _ }) ->
+      Fmt.kstr Option.some "(fun x -> string_of_int (%s x))"
+        (match carrier with Some m -> m ^ ".to_int" | None -> "Fun.id")
+  | Some (Num { bits; _ }) ->
+      Fmt.kstr Option.some "(fun x -> string_of_int (Int64.to_int (%s x)))" bits
+  | Some _ -> None
+
+(* The show of the variant a casetype's or a union's accessor answers, of the
+   module [md], as {!Diff_ocaml.show} shows the codec's value: its tag and
+   its body. *)
+let cases_show ~md ~tag (arms : Wire_ocaml.Views.case list) =
+  let arm (a : Wire_ocaml.Views.case) =
+    let ctor = Fmt.str "M.%s.%s" md a.ctor in
+    let shown tag x =
+      Fmt.str "%s ^ \":\" ^ %s %s" tag (Option.get (body_show a.body)) x
+    in
+    match (body_show a.body, a.tag, a.body) with
+    | None, _, _ -> None
+    | Some _, Some k, None ->
+        Some
+          ("Some " ^ ctor ^ " -> " ^ shown (Fmt.str "%S" (string_of_int k)) "()")
+    | Some _, Some k, Some _ ->
+        Some
+          ("Some (" ^ ctor ^ " x) -> "
+          ^ shown (Fmt.str "%S" (string_of_int k)) "x")
+    | Some _, None, None ->
+        Some ("Some (" ^ ctor ^ " t) -> " ^ shown (tag ^ " t") "()")
+    | Some _, None, Some _ ->
+        Some ("Some (" ^ ctor ^ " (t, x)) -> " ^ shown (tag ^ " t") "x")
+  in
+  let arms = List.map arm arms in
+  if List.exists Option.is_none arms then None
+  else
+    Fmt.kstr Option.some "(function %s | None -> \"none\")"
+      (String.concat " | " (List.map Option.get arms))
+
 let fields c =
   let accs = accessors c in
+  let cases =
+    List.filter_map
+      (function
+        | Wire_ocaml.Views.Cases { name; module_name; arms } ->
+            Some (name, (module_name, arms))
+        | _ -> None)
+      (Wire_ocaml.Views.v c).members
+  in
   List.mapi
     (fun i (T.Field f) ->
       let name = Option.get f.field_name in
@@ -40,11 +98,27 @@ let fields c =
         | Some a -> a
         | None -> Fmt.failwith "gen: field %s has no accessor" name
       in
+      let cannot () =
+        Fmt.failwith "gen: field %s has a type the backend cannot show" name
+      in
+      let tag_show : type k. k T.typ -> string =
+       fun tag ->
+        match Diff_ocaml.show_code tag with Some s -> s | None -> cannot ()
+      in
       let plain =
-        match Diff_ocaml.show_code f.field_typ with
-        | Some s -> s
-        | None ->
-            Fmt.failwith "gen: field %s has a type the backend cannot show" name
+        match (List.assoc_opt acc cases, f.field_typ) with
+        | Some (md, arms), T.Casetype { tag; _ } -> (
+            match cases_show ~md ~tag:(tag_show tag) arms with
+            | Some s -> s
+            | None -> cannot ())
+        | Some (md, arms), T.Union { tag; _ } -> (
+            match cases_show ~md ~tag:(tag_show tag) arms with
+            | Some s -> s
+            | None -> cannot ())
+        | _ -> (
+            match Diff_ocaml.show_code f.field_typ with
+            | Some s -> s
+            | None -> cannot ())
       in
       { name; plain; acc })
     (Gen.to_struct c).fields
@@ -120,7 +194,7 @@ let pp_case ppf (label, c, (src, intf)) =
    Each scanner is a module generated with a fold of some of the codec's
    integer fields, named by their paths ({!Fold_paths}), handed to
    [Diff_ocaml] through that fold: on one frame of an index, in the slots of
-   a stride over a frame, and over an index. Its [f] conses each record's
+   a stride over a frame, over an index, and back to back. Its [f] conses each record's
    fields onto the accumulator as the outputs the references name, an absent
    field 0, with its own presence where it has one. A structured case gets
    the module of every field, one of every other field, one of none, and on
@@ -128,9 +202,7 @@ let pp_case ppf (label, c, (src, intf)) =
 
 (* The value of [l], bound to [x], as the outputs it gives. *)
 let leaf_outputs (l : Fold_paths.leaf) x =
-  let conv =
-    match l.carrier with Some m -> m ^ ".to_int" | None -> "Fun.id"
-  in
+  let conv = l.conv in
   let some v = Fmt.str "(%S, %s %s)" l.output conv v
   and zero = Fmt.str "(%S, 0)" l.output in
   let present n = Option.map (fun p -> Fmt.str "(%S, %d)" p n) l.own in
@@ -157,7 +229,16 @@ let pp_visitor ppf ls =
 
 (* The scanner of the module [m], whose fold hands out [ls]: one frame of an
    index, the slots of a stride over a frame, and an index. *)
-let pp_backend ppf ~m ls =
+let pp_backend ?reduce ppf ~m ls =
+  let reduce =
+    match reduce with
+    | None -> "None"
+    | Some show ->
+        Fmt.str
+          "Some (fun stride b -> match %s.reduce ?stride b with Ok v -> Ok (%s \
+           v) | Error (e, v) -> Error (e, %s v))"
+          m show show
+  in
   Fmt.pf ppf
     "(let f = %a and invalid acc = None :: acc in@\n\
      { Diff_ocaml.scan_name = %S; scan_fields = [%a];@\n\
@@ -169,10 +250,73 @@ let pp_backend ppf ~m ls =
      Error _ -> None);@\n\
      scan_index = Some (fun b offs lens -> match %s.fold b ~offs ~lens \
      ~invalid ~init:[] ~f with Ok l -> List.rev l | Error _ -> failwith \
-     \"index\") });@\n"
+     \"index\");@\n\
+     scan_back = Some (fun b -> match %s.fold b ~init:[] ~f with Ok l -> \
+     (List.rev l, None) | Error (e, l) -> (List.rev l, Some e));@\n\
+     scan_reduce = %s });@\n"
     pp_visitor ls m
     Fmt.(list ~sep:(any "; ") (fun ppf n -> pf ppf "%S" n))
-    (Fold_paths.outputs ls) m m m
+    (Fold_paths.outputs ls) m m m m reduce
+
+(* The function [iter] of [ls] calls: it conses each record's outputs onto
+   the reference [acc], as the visitor of the fold does onto its
+   accumulator. *)
+let pp_iterator ppf ls =
+  let xs = List.mapi (fun i l -> (l, Fmt.str "x%d" i)) ls in
+  Fmt.pf ppf "(fun%s -> acc := Some (List.concat [ %s ]) :: !acc)"
+    (String.concat ""
+       (List.map
+          (fun ((l : Fold_paths.leaf), x) -> Fmt.str " ~%s:%s" l.label x)
+          xs))
+    (String.concat "; " (List.map (fun (l, x) -> leaf_outputs l x) xs))
+
+(* The scanner of the module [m] through its [iter], which hands out [ls]:
+   the records the fold walks, collected in a reference. The iter of no field
+   calls [f] on no record, so the records come from the fold, and its result
+   must be the fold's, its error included. *)
+let pp_iter_backend ppf ~m ls =
+  let run =
+    match ls with
+    | [] ->
+        Fmt.str
+          "(fun k j -> match k ~f:() ~invalid:(fun () -> ()), j ~f:(fun acc -> \
+           Some [] :: acc) ~invalid:(fun acc -> None :: acc) with Ok (), Ok l \
+           -> (Ok (), List.rev l) | Error e, Error (e', l) when \
+           Wire.Error.equal e e' -> (Error e, List.rev l) | _ -> failwith \
+           \"%s.iter: not the fold's answer\")"
+          m
+    | _ ->
+        Fmt.str
+          "(fun k _ -> let acc = ref [] in let f = %a and invalid () = acc := \
+           None :: !acc in let r = k ~f ~invalid in (r, List.rev !acc))"
+          pp_iterator ls
+  in
+  let call how = Fmt.str "%s.iter %s ~invalid ~f" m how
+  and fold how = Fmt.str "%s.fold %s ~invalid ~init:[] ~f" m how in
+  let both how =
+    Fmt.str "(fun ~f ~invalid -> %s) (fun ~f ~invalid -> %s)" (call how)
+      (fold how)
+  in
+  Fmt.pf ppf
+    "(let run = %s in@\n\
+     { Diff_ocaml.scan_name = %S; scan_fields = [%a];@\n\
+     scan = (fun b o n -> match run %s with Ok (), [ v ] -> v | _ -> failwith \
+     \"iter\");@\n\
+     scan_batch = Some (fun b o n stride -> if o < 0 || n < 0 || o > \
+     Bytes.length b - n || stride <= 0 then None else match run %s with Ok (), \
+     l -> Some l | Error _, _ -> None);@\n\
+     scan_index = Some (fun b offs lens -> match run %s with Ok (), l -> l | \
+     Error _, _ -> failwith \"index\");@\n\
+     scan_back = Some (fun b -> match run (fun ~f ~invalid:_ -> %s.iter b ~f) \
+     (fun ~f ~invalid:_ -> %s.fold b ~init:[] ~f) with Ok (), l -> (l, None) | \
+     Error e, l -> (l, Some e));@\n\
+     scan_reduce = None });@\n"
+    run (m ^ " iter")
+    Fmt.(list ~sep:(any "; ") (fun ppf n -> pf ppf "%S" n))
+    (Fold_paths.outputs ls)
+    (both "b ~offs:[| o |] ~lens:[| n |]")
+    (both "(Bytes.sub b o n) ~stride")
+    (both "b ~offs ~lens") m m
 
 (* [fold] of the module [m] of [ls] on one frame, its outputs. *)
 let pp_full ~m ppf ls =
@@ -188,15 +332,29 @@ let rec view_zeros ~fill (view : Wire_ocaml.Views.t) =
     (String.concat "; "
        (List.map
           (function
-            | Wire_ocaml.Views.Int { output; _ } | Bool { output; _ } ->
+            | Wire_ocaml.Views.Int { output; _ }
+            | Num { output; _ }
+            | Bool { output; _ } ->
                 Fmt.str "[ (%S, %s) ]" output fill
-            | Bytes _ -> "[]"
+            | Bytes _ | Uint _ | Elements _ -> "[]"
             | Record { presence; view; _ } ->
                 (match presence with
                   | Some p -> Fmt.str "[ (%S, %s) ]" p fill ^ " @ "
                   | None -> "")
-                ^ view_zeros ~fill view)
+                ^ view_zeros ~fill view
+            | Cases { arms; _ } ->
+                Fmt.str "List.concat [%s]"
+                  (String.concat "; " (List.map (case_zeros ~fill) arms)))
           view.members))
+
+(* The outputs of the case [a], each [fill]. *)
+and case_zeros ~fill (a : Wire_ocaml.Views.case) =
+  Fmt.str "([ (%S, %s) ] @@ %s)" a.present fill
+    (match a.body with
+    | None -> "[]"
+    | Some m ->
+        view_zeros ~fill
+          { Wire_ocaml.Views.module_name = None; members = [ m ] })
 
 (* The outputs the views of [view] hand out, in the module [path] of the
    scanner [m], from the view [v]: a record that is absent hands out 0 for
@@ -211,7 +369,49 @@ and view_member ~m ~path = function
       Fmt.str "[ (%S, %s (%s.%s v)) ]" output
         (match carrier with Some m -> m ^ ".to_int" | None -> "Fun.id")
         path name
-  | Bytes _ -> "[]"
+  | Num { name; output; bits } ->
+      Fmt.str "[ (%S, Int64.to_int (%s (%s.%s v))) ]" output bits path name
+  | Bytes _ | Uint _ | Elements _ -> "[]"
+  | Cases { name; module_name = md; arms } ->
+      (* The case the tag selects hands out its presence and its body, each
+         other case 0 for both. *)
+      let arm (a : Wire_ocaml.Views.case) =
+        let others =
+          List.filter_map
+            (fun (b : Wire_ocaml.Views.case) ->
+              if b.ctor = a.ctor then None else Some (case_zeros ~fill:"0" b))
+            arms
+        in
+        let tag = if Option.is_none a.tag then "_, " else "" in
+        let pat, own =
+          match a.body with
+          | None -> ((if a.tag = None then "_" else ""), "[]")
+          | Some (Wire_ocaml.Views.Record { view; _ }) ->
+              ( tag ^ "v",
+                view_outputs ~m
+                  ~path:(m ^ "." ^ Option.get view.module_name)
+                  view )
+          | Some (Wire_ocaml.Views.Int { output; carrier; _ }) ->
+              ( tag ^ "x",
+                Fmt.str "[ (%S, %s x) ]" output
+                  (match carrier with
+                  | Some "Bool" -> "Bool.to_int"
+                  | Some c -> c ^ ".to_int"
+                  | None -> "Fun.id") )
+          | Some (Num { output; bits; _ }) ->
+              (tag ^ "x", Fmt.str "[ (%S, Int64.to_int (%s x)) ]" output bits)
+          | Some _ -> (tag ^ "_", "[]")
+        in
+        let pat = if pat = "" then "" else "(" ^ pat ^ ")" in
+        Fmt.str "| Some (%s.%s.%s%s) -> List.concat [ [ (%S, 1) ]; %s; %s ]" m
+          md a.ctor
+          (if pat = "" then "" else " " ^ pat)
+          a.present own
+          (String.concat "; " ("[]" :: others))
+      in
+      Fmt.str "(match %s.%s v with %s | None -> List.concat [%s])" path name
+        (String.concat " " (List.map arm arms))
+        (String.concat "; " (List.map (case_zeros ~fill:"0") arms))
   | Bool { name; output } ->
       Fmt.str "[ (%S, Bool.to_int (%s.%s v)) ]" output path name
   | Record { name; presence; view } ->
@@ -222,17 +422,128 @@ and view_member ~m ~path = function
         | None -> ""
       in
       let fill = if Option.is_none presence then "min_int" else "0" in
-      Fmt.str "(match %s.%s v with Some v -> %s%s | None -> %s%s)" path name
+      (* A record of fields of bytes alone hands out nothing of its view. *)
+      let read =
+        List.exists
+          (function
+            | Wire_ocaml.Views.Bytes _ | Uint _ | Elements _ -> false
+            | Int _ | Num _ | Bool _ | Record _ | Cases _ -> true)
+          view.members
+      in
+      Fmt.str "(match %s.%s v with Some %s -> %s%s | None -> %s%s)" path name
+        (if read then "v" else "_")
         (presence_is 1)
         (view_outputs ~m ~path:sub view)
         (presence_is 0) (view_zeros ~fill view)
 
+(* The function from the value of the integer field [f], as its accessor
+   answers it, to its [int]; [None] for any other field. *)
+let int_of (f : P.field) =
+  match f.store with
+  | Int { width = (8 | 16) as w; signed; _ } ->
+      Fmt.kstr Option.some "Wire_runtime.%sInt%d.to_int"
+        (if signed then "S" else "U")
+        w
+  | Int { signed; _ } ->
+      Fmt.kstr Option.some "Wire_runtime.%sInt32.to_int"
+        (if signed then "S" else "U")
+  | Bits _ -> Some "Fun.id"
+  | Bytes _ | Num _ -> None
+
+(* The [int] of an element of [e], in the scanner [m], as
+   {!Diff_codecs.elements_outputs} takes it: an integer's value, and for a
+   record those of its integer fields mixed; [None] for any other element. *)
+let element_int ~m ~all (e : P.elems) =
+  match (e.elem, e.body) with
+  | Some sub, _ ->
+      let sr = List.find (fun (r : P.record) -> r.id = sub.codec_id) all in
+      let md = m ^ "." ^ Option.get sr.module_name in
+      let ints =
+        List.filter_map
+          (function
+            | P.Scalar { name; field } ->
+                Option.map
+                  (fun conv -> Fmt.str "%s (%s.%s x)" conv md name)
+                  (int_of field)
+            | _ -> None)
+          sr.members
+      in
+      if ints = [] then None
+      else
+        Fmt.kstr Option.some "(fun x -> Diff_codecs.mix [ %s ])"
+          (String.concat "; " ints)
+  | None, P.Prefix ([ f ], _) :: _ -> int_of f
+  | None, _ -> None
+
+(* The outputs the views of [r] hand out for its fields that take the rest of
+   their bytes or end at a zero byte, its arrays and repeats of integers or
+   records, and for those of the records it holds, and for its output
+   parameters, named as {!Diff_ocaml.tail_outputs},
+   {!Diff_codecs.elements_outputs} and {!Diff_codecs.param_output} name them:
+   the names, and their values from the view [v] in the module [path] of the
+   scanner [m]. *)
+let rec view_tails ~m ~path ~all prefix (r : P.record) =
+  let global name = if prefix = "" then name else prefix ^ "_" ^ name in
+  let parts =
+    List.filter_map
+      (function
+        | P.Bytes { name; label; at = Sized (P.Tail _); _ } ->
+            let g = global label in
+            Some
+              ( [ g ^ "_len"; g ^ "_sum" ],
+                Fmt.str "Diff_ocaml.tail_outputs %S (%s.%s v)" g path name )
+        | P.Elements { name; label; node = P.Elems e; _ } ->
+            let g = global label in
+            Option.map
+              (fun conv ->
+                ( [ g ^ "_len"; g ^ "_sum" ],
+                  Fmt.str
+                    "Diff_codecs.elements_outputs %S (List.map %s (%s.%s v))" g
+                    conv path name ))
+              (element_int ~m ~all e)
+        | P.Result { name; field } ->
+            let g = Diff_codecs.param_output field.name in
+            Some
+              ( [ g ],
+                Fmt.str "[ (%S, %s (%s.%s v)) ]" g
+                  (Option.get (int_of field))
+                  path name )
+        | P.Sub { name; sub; presence } -> (
+            let sr =
+              List.find (fun (r : P.record) -> r.id = sub.codec_id) all
+            in
+            let sub_path = m ^ "." ^ Option.get sr.module_name in
+            match
+              view_tails ~m ~path:sub_path ~all
+                (global (String.concat "_" (Option.get sub.path)))
+                sr
+            with
+            | [], _ -> None
+            | names, read ->
+                let fill = if Option.is_none presence then "min_int" else "0" in
+                Some
+                  ( names,
+                    Fmt.str "(match %s.%s v with Some v -> %s | None -> [%s])"
+                      path name read
+                      (String.concat "; "
+                         (List.map (fun n -> Fmt.str "(%S, %s)" n fill) names))
+                  ))
+        | _ -> None)
+      r.members
+  in
+  ( List.concat_map fst parts,
+    Fmt.str "(List.concat [%s])" (String.concat "; " (List.map snd parts)) )
+
 (* The backend of the views of the module [m], which hands out every output,
    checked against [m]'s fold of [ls] and against the codec [codec]. *)
 let pp_view_backend ppf ~m ~codec ~ls c =
-  let fields = Wire_ocaml.outputs c in
+  let records = P.records c in
+  let tails, read_tails =
+    view_tails ~m ~path:m ~all:records.records "" records.root
+  in
+  let fields = List.map fst (Wire_ocaml.outputs c) @ tails in
   let wrap, codec = codec in
-  (* A codec of constant size is checked at an offset, as Codec.View checks
+  (* A codec of constant size is checked at an offset, as View.check checks
      it: on the frame's own bytes. *)
   let frame, check =
     match Wire.Codec.fixed_size c with
@@ -246,15 +557,21 @@ let pp_view_backend ppf ~m ~codec ~ls c =
     "%s Diff_ocaml.view_scan ~name:%S ~codec:%s ~fields:[%a] ~full:%a (fun b o \
      n -> %smatch %s with Ok %s -> Some %s | Error _ -> None));@\n"
     wrap (m ^ " views") codec
-    Fmt.(list ~sep:(any "; ") (fun ppf (n, _) -> pf ppf "%S" n))
+    Fmt.(list ~sep:(any "; ") (fun ppf n -> pf ppf "%S" n))
     fields (pp_full ~m) ls frame check
     (if
-       List.for_all
-         (function Wire_ocaml.Views.Bytes _ -> true | _ -> false)
-         (Wire_ocaml.Views.v c).members
+       tails = []
+       && List.for_all
+            (function
+              | Wire_ocaml.Views.Bytes _ | Elements _ -> true | _ -> false)
+            (Wire_ocaml.Views.v c).members
      then "_"
      else "v")
-    (view_outputs ~m ~path:m (Wire_ocaml.Views.v c))
+    (if tails = [] then view_outputs ~m ~path:m (Wire_ocaml.Views.v c)
+     else
+       Fmt.str "(%s @@ %s)"
+         (view_outputs ~m ~path:m (Wire_ocaml.Views.v c))
+         read_tails)
 
 (* Whether the module holds a fixed record's members, which the record
    glue reads: its [encode] is its [write]. Without them its values go through
@@ -307,18 +624,38 @@ let scanners ~codec c modules =
   List.map
     (fun (m, t, selected) ->
       let ls = fold_leaves t c selected in
-      let g =
-        Wire_ocaml.(
-          v ~target:t
-            ~folds:
-              [ fold_paths (List.map (fun (l : Fold_paths.leaf) -> l.path) ls) ]
-            c)
+      let folds =
+        Wire_ocaml.
+          [ fold_paths (List.map (fun (l : Fold_paths.leaf) -> l.path) ls) ]
+      in
+      (* The reduction of the codec, where the generator takes it. *)
+      let g, reduce =
+        match Diff_ocaml.reduction c with
+        | None -> (Wire_ocaml.v ~target:t ~folds c, None)
+        | Some tree -> (
+            let (Diff_ocaml.R (r, _)) = Diff_ocaml.reduction_of tree in
+            let reduces = [ Wire_ocaml.reduce r ] in
+            let lanes () =
+              if simd && t = `OxCaml then
+                try Some (Wire_ocaml.v ~target:t ~simd ~folds ~reduces c)
+                with Invalid_argument _ -> None
+              else None
+            in
+            match
+              match lanes () with
+              | Some g -> g
+              | None -> Wire_ocaml.v ~target:t ~folds ~reduces c
+            with
+            | g -> (g, Some (Diff_ocaml.show_reduction tree))
+            | exception Invalid_argument _ ->
+                (Wire_ocaml.v ~target:t ~folds c, None))
       in
       let pp ppf () =
         Fmt.pf ppf
           "let module %s : sig@\n%s@\nend = struct@\n%s@\nend in@\n[@\n" m
           (Wire_ocaml.to_mli g) (Wire_ocaml.to_ml g);
-        pp_backend ppf ~m ls;
+        pp_backend ?reduce ppf ~m ls;
+        pp_iter_backend ppf ~m ls;
         if selected = None then begin
           pp_view_backend ppf ~m ~codec ~ls c;
           pp_values_backend ppf ~m ~codec ~ls c
@@ -504,12 +841,15 @@ let write_index file ~qualify ~cases ~refused ~scans ~sampled ~scan_refused =
       Format.pp_print_flush ppf ())
 
 let usage () =
-  Fmt.epr "usage: %s [--oxcaml] INDEX.ml SHARD.ml...@." Sys.argv.(0);
+  Fmt.epr "usage: %s [--oxcaml [--simd]] INDEX.ml SHARD.ml...@." Sys.argv.(0);
   exit 2
 
 (* Writes the index to the first file and the shards to the others. *)
 let () =
-  match List.filter (( <> ) "--oxcaml") (List.tl (Array.to_list Sys.argv)) with
+  let flag a = a = "--oxcaml" || a = "--simd" in
+  match
+    List.filter (fun a -> not (flag a)) (List.tl (Array.to_list Sys.argv))
+  with
   | [] | [ _ ] -> usage ()
   | index :: shards ->
       let cases, refused = cases () in

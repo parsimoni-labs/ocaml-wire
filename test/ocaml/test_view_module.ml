@@ -187,11 +187,556 @@ let test_views_moved_field () =
         "a tail past the buffer reads absent" 0
         (UInt8.to_int (S_sized.tail v))
 
+(* A {!Schemas.tails} record: the name [ab], a body of 3 bytes, the note
+   [hi] and 2 zeros. *)
+let tails_frame () = Bytes.of_string "\001\003ab\000\000\007xyhi\000\000\000"
+
+module T = S_tails
+
+(* What [View.get] answers for the field [f] of the record at 0 of [buf],
+   checked in its first [len] bytes. *)
+let interpreted ?len f buf =
+  View.get (Result.get_ok (View.check ?len Schemas.tails buf ~off:0)) f
+
+(* A field that takes the rest of its bytes, or ends at a zero byte, reads as
+   [View.get] reads it: up to the end of the view's window, or of the region
+   around it, the zero byte left out. *)
+let test_tails () =
+  let buf = tails_frame () in
+  match T.check buf ~off:0 with
+  | Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok v -> (
+      let str = Alcotest.string in
+      Alcotest.(check str) "name" "ab" (T.name v);
+      Alcotest.(check str)
+        "name"
+        (interpreted Schemas.tails_name buf)
+        (T.name v);
+      Alcotest.(check str) "pad" "\000\000" (T.pad v);
+      Alcotest.(check str) "pad" (interpreted Schemas.tails_pad buf) (T.pad v);
+      (match T.note v with
+      | None -> Alcotest.fail "no note"
+      | Some n -> Alcotest.(check str) "note" "hi" (T.Tails_note.text n));
+      match T.body v with
+      | None -> Alcotest.fail "no body"
+      | Some b ->
+          Alcotest.(check int) "kind" 7 (UInt8.to_int (T.Tails_body.kind b));
+          (* The view of the body ends where its region does. *)
+          Alcotest.(check str)
+            "rest, from a view of the body" "xy" (T.Tails_body.rest b))
+
+(* [decode] reads a record that ends where its region does in that region, as
+   the codec does, and [encode] writes it back. *)
+let test_tails_values () =
+  let buf = tails_frame () in
+  let want = Result.get_ok (Codec.decode Schemas.tails buf ~off:0) in
+  match T.decode buf ~off:0 with
+  | Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok r ->
+      let str = Alcotest.string in
+      Alcotest.(check str) "name" want.name r.name;
+      Alcotest.(check str) "rest" "xy" r.body.T.Tails_body.rest;
+      Alcotest.(check str) "rest" (snd want.body) r.body.T.Tails_body.rest;
+      Alcotest.(check (option str))
+        "note" want.note
+        (Option.map (fun (n : T.Tails_note.record) -> n.text) r.note);
+      Alcotest.(check str) "pad" want.pad r.pad;
+      Alcotest.(check int) "size" (Bytes.length buf) (T.size r);
+      let out = Bytes.make (Bytes.length buf) '\xaa' in
+      T.encode r out ~off:0;
+      Alcotest.(check str) "encode" (Bytes.to_string buf) (Bytes.to_string out);
+      let refused what r =
+        match T.encode r (Bytes.make 64 '\xaa') ~off:0 with
+        | () -> Alcotest.failf "%s: encoded" what
+        | exception Invalid_argument _ -> ()
+      in
+      refused "a pad that is not zeros" { r with pad = "\000\001" };
+      refused "a name with a zero byte" { r with name = "a\000" };
+      refused "a name that fills its bytes" { r with name = "abcd" };
+      refused "a note with a zero byte"
+        { r with note = Some { T.Tails_note.text = "h\000i" } }
+
+(* Bytes written after the check are read again: a field whose bytes are no
+   longer what it holds reads as empty, as [View.get] answers it, and
+   no read leaves the buffer. *)
+let test_tails_rewritten () =
+  let str = Alcotest.string in
+  let after what change read want =
+    let buf = tails_frame () in
+    match T.check buf ~off:0 with
+    | Error e -> Alcotest.failf "refused: %a" Error.pp e
+    | Ok v ->
+        change buf;
+        Alcotest.(check str) what want (read v)
+  in
+  after "a pad byte that is not zero"
+    (fun b -> Bytes.set b (Bytes.length b - 1) 'x')
+    T.pad "";
+  after "a name with no zero byte"
+    (fun b -> Bytes.blit_string "abcd" 0 b 2 4)
+    T.name "";
+  after "a shorter name" (fun b -> Bytes.set b 3 '\000') T.name "a";
+  after "a pad after a body past the buffer"
+    (fun b -> Bytes.set_uint8 b 1 200)
+    T.pad "";
+  (* A record checked in a window of its buffer: the view reads its last
+     field to the end of the window. *)
+  let buf = Bytes.cat (tails_frame ()) (Bytes.of_string "\000\000zz") in
+  let len = Bytes.length buf - 4 in
+  (match T.check buf ~off:0 ~len with
+  | Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok v ->
+      Alcotest.(check str)
+        "zeros then other bytes after the window"
+        (interpreted ~len Schemas.tails_pad buf)
+        (T.pad v));
+  let buf = Bytes.cat (tails_frame ()) (Bytes.make 3 '\000') in
+  let len = Bytes.length buf - 3 in
+  match T.check buf ~off:0 ~len with
+  | Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok v ->
+      Alcotest.(check str) "zeros after the window" "\000\000" (T.pad v);
+      Alcotest.(check str)
+        "zeros after the window"
+        (interpreted ~len Schemas.tails_pad buf)
+        (T.pad v)
+
+(* A record checked in a window of its buffer, bytes after it: no field
+   reads a byte after the window, nor a field of a record a region holds one
+   after the region. Each reads as [View.get] reads it, from the view
+   [View.sub] answers and through a path. *)
+let test_tails_window () =
+  let str = Alcotest.string in
+  let body = Codec.layer Schemas.tails_body_field in
+  let note = Codec.opt_layer Schemas.tails_note_field in
+  List.iter
+    (fun after ->
+      let frame = tails_frame () in
+      let len = Bytes.length frame in
+      let buf = Bytes.cat frame (Bytes.of_string after) in
+      match
+        (T.check buf ~off:0 ~len, View.check ~len Schemas.tails buf ~off:0)
+      with
+      | Error e, _ | _, Error e -> Alcotest.failf "refused: %a" Error.pp e
+      | Ok v, Ok i ->
+          let sub l f = Option.map (fun s -> View.get s f) (View.sub i l) in
+          let rest = Option.map T.Tails_body.rest (T.body v) in
+          Alcotest.(check (option str)) "rest, in its region" (Some "xy") rest;
+          let text = Option.map T.Tails_note.text (T.note v) in
+          Alcotest.(check (option str))
+            "rest, as View.sub"
+            (sub body Schemas.tails_rest)
+            rest;
+          Alcotest.(check (option str))
+            "rest, as a path"
+            (View.get i Codec.(body / Schemas.tails_rest))
+            rest;
+          Alcotest.(check (option str))
+            "text, as View.sub"
+            (sub note Schemas.tails_text)
+            text;
+          Alcotest.(check (option str))
+            "text, as a path"
+            (View.get i Codec.(note / Schemas.tails_text))
+            text;
+          Alcotest.(check str) "pad" (View.get i Schemas.tails_pad) (T.pad v))
+    [ ""; "zz"; "\000\000zz"; "\000\000\000" ]
+
+(* An optional field with a default answers its value where it is present
+   and its default where it is absent, as [View.get] does, and has no
+   presence of its own; the module's record holds the value or the default,
+   and its encoder writes the field where its condition holds. *)
+let test_defaults () =
+  let rand = Random.State.make [| 5 |] in
+  let show_ok f =
+    match f () with s -> s | exception Invalid_argument m -> m
+  in
+  for _ = 1 to 2000 do
+    let len = Random.State.int rand 7 in
+    let buf = Bytes.init len (fun _ -> Char.chr (Random.State.int rand 256)) in
+    let expected =
+      match View.check Schemas.defaults buf ~off:0 with
+      | Error e -> Fmt.str "%a" Error.pp e
+      | Ok _ -> (
+          match Codec.decode Schemas.defaults buf ~off:0 with
+          | Ok r ->
+              Fmt.str "%d %d %d %b %S" (UInt8.to_int r.kind)
+                (UInt8.to_int r.small) (UInt16.to_int r.wide) r.on
+                (Codec.to_string Schemas.defaults r)
+          | Error e -> Fmt.str "%a" Error.pp e)
+    in
+    let got =
+      show_ok (fun () ->
+          match G_defaults.check buf ~off:0 with
+          | Error e -> Fmt.str "%a" Error.pp e
+          | Ok v ->
+              let r = Result.get_ok (G_defaults.decode buf ~off:0) in
+              let out = Bytes.create (G_defaults.size r) in
+              G_defaults.encode r out ~off:0;
+              Fmt.str "%d %d %d %b %S"
+                (UInt8.to_int (G_defaults.kind v))
+                (UInt8.to_int (G_defaults.small v))
+                (UInt16.to_int (G_defaults.wide v))
+                (G_defaults.on v) (Bytes.to_string out))
+    in
+    Alcotest.(check string) (Fmt.str "%S" (Bytes.to_string buf)) expected got
+  done;
+  let intf = Wire_ocaml.(to_mli (v ~target:`OCaml Schemas.defaults)) in
+  let contains sub =
+    let n = String.length sub in
+    let rec go i =
+      i + n <= String.length intf && (String.sub intf i n = sub || go (i + 1))
+    in
+    go 0
+  in
+  List.iter
+    (fun (needle, want) -> Alcotest.(check bool) needle want (contains needle))
+    [
+      ("val small : t -> Wire_runtime.UInt8.t", true);
+      ("val on : t -> bool", true);
+      ("  small : Wire_runtime.UInt8.t;", true);
+      ("small_present", false);
+    ]
+
+(* An {!Schemas.elems} record: words [1; 2; 0xbeef], colours [1; 2; 3], the
+   points [(7, 999); (8, 1)], levels [10; 100] and [0x55]. *)
+let elems_frame () =
+  Bytes.of_string
+    "\003\006\000\001\000\002\xbe\xef\001\002\003\007\003\xe7\008\000\001\010\100\x55"
+
+module E = S_elems
+
+let ints f l = List.map f l
+
+(* Each array and repeat reads the list [View.get] reads, a record's
+   elements as views of it. *)
+let test_elems () =
+  let buf = elems_frame () in
+  match (E.check buf ~off:0, View.check Schemas.elems buf ~off:0) with
+  | Error e, _ | _, Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok v, Ok i ->
+      let ilist = Alcotest.(list int) in
+      Alcotest.(check ilist)
+        "words"
+        (ints UInt16.to_int (View.get i Schemas.elems_words))
+        (ints UInt16.to_int (E.words v));
+      Alcotest.(check ilist)
+        "words" [ 1; 2; 0xbeef ]
+        (ints UInt16.to_int (E.words v));
+      Alcotest.(check ilist)
+        "colours"
+        (ints UInt8.to_int (View.get i Schemas.elems_colours))
+        (ints UInt8.to_int (E.colours v));
+      Alcotest.(check (list (pair int int)))
+        "points"
+        (List.map
+           (fun (x, y) -> (UInt8.to_int x, UInt16.to_int y))
+           (View.get i Schemas.elems_points))
+        (List.map
+           (fun p ->
+             ( UInt8.to_int (E.Elems_point.x p),
+               UInt16.to_int (E.Elems_point.y p) ))
+           (E.points v));
+      Alcotest.(check ilist)
+        "levels"
+        (ints UInt8.to_int (View.get i Schemas.elems_levels))
+        (ints (fun l -> UInt8.to_int (E.Elems_level.v l)) (E.levels v))
+
+(* [decode] reads the lists the codec decodes, and [encode] writes them
+   back; a list that does not fill its bytes is refused. *)
+let test_elems_values () =
+  let buf = elems_frame () in
+  let want = Result.get_ok (Codec.decode Schemas.elems buf ~off:0) in
+  match E.decode buf ~off:0 with
+  | Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok r ->
+      let ilist = Alcotest.(list int) in
+      Alcotest.(check ilist)
+        "words"
+        (ints UInt16.to_int want.words)
+        (ints UInt16.to_int r.words);
+      Alcotest.(check ilist)
+        "colours"
+        (ints UInt8.to_int want.colours)
+        (ints UInt8.to_int r.colours);
+      Alcotest.(check (list (pair int int)))
+        "points"
+        (List.map (fun (x, y) -> (UInt8.to_int x, UInt16.to_int y)) want.points)
+        (List.map
+           (fun (p : E.Elems_point.record) ->
+             (UInt8.to_int p.x, UInt16.to_int p.y))
+           r.points);
+      Alcotest.(check int) "size" (Bytes.length buf) (E.size r);
+      let out = Bytes.make (Bytes.length buf) '\xaa' in
+      E.encode r out ~off:0;
+      Alcotest.(check string)
+        "encode" (Bytes.to_string buf) (Bytes.to_string out);
+      let refused what r =
+        match E.encode r (Bytes.make 64 '\xaa') ~off:0 with
+        | () -> Alcotest.failf "%s: encoded" what
+        | exception Invalid_argument _ -> ()
+      in
+      refused "two words of three" { r with words = List.tl r.words };
+      refused "colours past their count"
+        { r with colours = r.colours @ r.colours };
+      refused "a colour no case has"
+        { r with colours = [ UInt8.v 1; UInt8.v 4; UInt8.v 2 ] };
+      refused "a level out of its range"
+        {
+          r with
+          levels = [ { E.Elems_level.v = UInt8.v 5 }; List.hd r.levels ];
+        }
+
+(* The check refuses what [View.check] refuses, with its error: a colour no
+   case has, a point out of range, a level out of range, points that are not
+   a whole number of them, and bytes the record does not have. *)
+let test_elems_errors () =
+  let changed at x =
+    let b = elems_frame () in
+    Bytes.set_uint8 b at x;
+    b
+  in
+  List.iter
+    (fun (what, buf) ->
+      let show = function Ok _ -> "ok" | Error e -> Fmt.str "%a" Error.pp e in
+      Alcotest.(check string)
+        what
+        (show (View.check Schemas.elems buf ~off:0))
+        (show (E.check buf ~off:0));
+      Alcotest.(check string)
+        what
+        (show (Codec.decode Schemas.elems buf ~off:0))
+        (show (E.decode buf ~off:0)))
+    [
+      ("a colour no case has", changed 9 0);
+      ("a point out of range", changed 12 0xff);
+      ("a level out of range", changed 17 5);
+      ("points of 5 bytes", changed 1 5);
+      ("points past the record", changed 1 60);
+      ("a count past the record", changed 0 60);
+      ("a short record", Bytes.sub (elems_frame ()) 0 10);
+    ]
+
+(* Bytes written after the check are read again: a size past the buffer
+   reads no element, and no read leaves the buffer. *)
+let test_elems_rewritten () =
+  let buf = elems_frame () in
+  match E.check buf ~off:0 with
+  | Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok v ->
+      Bytes.set_uint8 buf 1 200;
+      Alcotest.(check int) "points past the buffer" 0 (List.length (E.points v));
+      Bytes.set_uint8 buf 1 4;
+      Alcotest.(check int) "points of 4 bytes" 1 (List.length (E.points v))
+
+(* {!Schemas.params} with its inputs: the generated module takes each as a
+   label, the interpreted one in its environment. *)
+module P = S_params
+
+let params_env ~n ~total =
+  Codec.env Schemas.params
+  |> Param.bind Schemas.params_n (UInt8.v n)
+  |> Param.bind Schemas.params_total (UInt16.v total)
+
+let show_error = function Ok _ -> "ok" | Error e -> Fmt.str "%a" Error.pp e
+
+(* A kind, then [n] bytes of data and [total - 1] bytes of tail. *)
+let params_frame kind ~n ~total =
+  let b = Bytes.make (n + total) 'x' in
+  Bytes.set_uint8 b 0 kind;
+  b
+
+let params_cases =
+  [
+    ("a kind of 3", 3, 2, 4, 0);
+    ("no data", 9, 0, 1, 0);
+    ("a kind of 0 aborts", 0, 2, 4, 0);
+    ("a kind above 200 fails", 201, 1, 3, 0);
+    ("a kind of 7 fails", 7, 1, 3, 0);
+    ("a short record", 3, 4, 4, 2);
+    ("a total of 0", 3, 1, 0, 0);
+  ]
+
+(* The check, the output and the values against the codec, with the same
+   inputs: the error of a refused record, the output [Param.get] reads once
+   [Codec.decode] has set it, and the record [decode] answers. *)
+let test_params () =
+  List.iter
+    (fun (what, kind, n, total, cut) ->
+      let buf = params_frame kind ~n ~total in
+      let buf = Bytes.sub buf 0 (Bytes.length buf - cut) in
+      let env = params_env ~n ~total in
+      let un = UInt8.v n and ut = UInt16.v total in
+      let interpreted = View.check ~env Schemas.params buf ~off:0 in
+      let generated = P.check buf ~off:0 ~n:un ~total:ut in
+      Alcotest.(check string)
+        (what ^ ": check") (show_error interpreted) (show_error generated);
+      let env = params_env ~n ~total in
+      let decoded = Codec.decode ~env Schemas.params buf ~off:0 in
+      Alcotest.(check string)
+        (what ^ ": decode") (show_error decoded)
+        (show_error (P.decode buf ~off:0 ~n:un ~total:ut));
+      Alcotest.(check string)
+        (what ^ ": validate") (show_error decoded)
+        (show_error (P.validate buf ~off:0 ~n:un ~total:ut));
+      match (decoded, generated, P.decode buf ~off:0 ~n:un ~total:ut) with
+      | Ok want, Ok v, Ok r ->
+          Alcotest.(check int)
+            (what ^ ": score")
+            (UInt16.to_int (Param.get env Schemas.params_score))
+            (UInt16.to_int (P.score v));
+          Alcotest.(check int)
+            (what ^ ": kind") (UInt8.to_int want.kind)
+            (UInt8.to_int (P.kind v));
+          Alcotest.(check string) (what ^ ": data") want.data (P.data v);
+          Alcotest.(check string) (what ^ ": tail") want.tail (P.tail v);
+          Alcotest.(check string) (what ^ ": decoded data") want.data r.data;
+          Alcotest.(check string) (what ^ ": decoded tail") want.tail r.tail;
+          Alcotest.(check int)
+            (what ^ ": size") (Bytes.length buf) (P.size ~n:un ~total:ut r);
+          let out = Bytes.make (Bytes.length buf) '\xaa' in
+          P.encode r out ~off:0 ~n:un ~total:ut;
+          Alcotest.(check string)
+            (what ^ ": encode") (Bytes.to_string buf) (Bytes.to_string out)
+      | _ -> ())
+    params_cases
+
+(* Random bytes and inputs: the check, its error, the output and the values
+   against the codec's, where each [Random] draw is seeded for the run to
+   repeat. *)
+let test_params_random () =
+  let st = Random.State.make [| 0x7a3 |] in
+  for _ = 1 to 2000 do
+    let n = Random.State.int st 6 and total = Random.State.int st 8 in
+    let len = Random.State.int st 14 in
+    let buf =
+      Bytes.init len (fun i ->
+          if i = 0 then Char.chr (Random.State.int st 256)
+          else Char.chr (Random.State.int st 4))
+    in
+    let what =
+      Fmt.str "%S with n = %d, total = %d" (Bytes.to_string buf) n total
+    in
+    let un = UInt8.v n and ut = UInt16.v total in
+    let env = params_env ~n ~total in
+    let decoded = Codec.decode ~env Schemas.params buf ~off:0 in
+    let generated = P.check buf ~off:0 ~n:un ~total:ut in
+    Alcotest.(check string) what (show_error decoded) (show_error generated);
+    Alcotest.(check string)
+      (what ^ ": decode") (show_error decoded)
+      (show_error (P.decode buf ~off:0 ~n:un ~total:ut));
+    match (decoded, generated) with
+    | Ok want, Ok v ->
+        Alcotest.(check int)
+          (what ^ ": score")
+          (UInt16.to_int (Param.get env Schemas.params_score))
+          (UInt16.to_int (P.score v));
+        Alcotest.(check string) (what ^ ": tail") want.tail (P.tail v)
+    | _ -> ()
+  done
+
+(* Parameters and actions outside what the module takes are refused when it
+   is generated, naming why. *)
+let test_params_refused () =
+  let contains s sub =
+    let n = String.length sub in
+    let rec go i =
+      i + n <= String.length s
+      && (String.equal (String.sub s i n) sub || go (i + 1))
+    in
+    go 0
+  in
+  let refused what ?folds c reason =
+    match Wire_ocaml.v ?folds c with
+    | _ -> Alcotest.failf "%s: generated" what
+    | exception Invalid_argument m ->
+        if not (contains m reason) then
+          Alcotest.failf "%s: %S does not say %S" what m reason
+  in
+  let input name typ =
+    let p = Param.input name typ in
+    Codec.v "In" Fun.id
+      Codec.
+        [
+          Field.v "x" uint8 ~where:(fun x -> Expr.(Field.ref x <= Param.expr p))
+          $ Fun.id;
+        ]
+  in
+  refused "a parameter of 64 bits" (input "lim" uint64be)
+    "not an integer of at most 32 bits";
+  refused "an input named off" (input "off" uint8) "name the module's functions";
+  refused "a record with parameters inside another"
+    (Codec.v "Out" Fun.id
+       Codec.[ Field.v "inner" (codec (input "lim" uint8)) $ Fun.id ])
+    "inside another";
+  refused "a fold of a codec with inputs"
+    ~folds:[ Wire_ocaml.fold_paths [ "x" ] ]
+    (input "lim" uint8) "a fold of a record with input parameters";
+  let abort = Action.on_success [ Action.abort ] in
+  refused "an action on a bitfield that shares its word"
+    (Codec.v "Bits"
+       (fun a b -> (a, b))
+       Codec.
+         [
+           Field.v "a" ~action:abort (bits ~width:4 U8) $ fst;
+           Field.v "b" (bits ~width:4 U8) $ snd;
+         ])
+    "an action on a bitfield";
+  refused "an action on a field of variable offset"
+    (Codec.v "Late" Fun.id
+       Codec.[ Field.v "s" ~action:abort zeroterm $ Fun.id ])
+    "an action on a field of variable offset"
+
+(* [encode] runs no action, as [Codec.encode] does not, and refuses data
+   that its input does not size. *)
+let test_params_encode () =
+  let r = { P.kind = UInt8.v 0; data = "ab"; tail = "xyz" } in
+  let out = Bytes.make 6 '\xaa' in
+  P.encode r out ~off:0 ~n:(UInt8.v 2) ~total:(UInt16.v 4);
+  Alcotest.(check string)
+    "a kind the action refuses" "\000abxyz" (Bytes.to_string out);
+  match P.encode r out ~off:0 ~n:(UInt8.v 3) ~total:(UInt16.v 4) with
+  | () -> Alcotest.fail "data of 2 bytes encoded with n = 3"
+  | exception Invalid_argument _ -> ()
+
+(* The output is computed again from the view: the field the action reads
+   has no setter, which would leave the output as the check did not see
+   it. *)
+let test_params_view () =
+  let buf = params_frame 3 ~n:2 ~total:4 in
+  match P.check buf ~off:0 ~n:(UInt8.v 2) ~total:(UInt16.v 4) with
+  | Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok v ->
+      Alcotest.(check int) "score" 7 (UInt16.to_int (P.score v));
+      Bytes.set_uint8 buf 0 50;
+      Alcotest.(check int)
+        "score of bytes written since" 101
+        (UInt16.to_int (P.score v))
+
 let suite =
   ( "view_module",
     [
+      Alcotest.test_case "parameters and an action" `Quick test_params;
+      Alcotest.test_case "parameters on random bytes" `Quick test_params_random;
+      Alcotest.test_case "encode with parameters" `Quick test_params_encode;
+      Alcotest.test_case "parameters and actions refused" `Quick
+        test_params_refused;
+      Alcotest.test_case "an output read again" `Quick test_params_view;
+      Alcotest.test_case "arrays and repeats" `Quick test_elems;
+      Alcotest.test_case "values of arrays and repeats" `Quick test_elems_values;
+      Alcotest.test_case "errors of arrays and repeats" `Quick test_elems_errors;
+      Alcotest.test_case "arrays and repeats, written after the check" `Quick
+        test_elems_rewritten;
+      Alcotest.test_case "optional fields with a default" `Quick test_defaults;
       Alcotest.test_case "views of a capture" `Quick test_views;
+      Alcotest.test_case "tails of held records in a window" `Quick
+        test_tails_window;
       Alcotest.test_case "views of bytes written after the check" `Quick
         test_views_rewritten;
       Alcotest.test_case "a field placed again" `Quick test_views_moved_field;
+      Alcotest.test_case "fields to the end and to a zero byte" `Quick
+        test_tails;
+      Alcotest.test_case "values of fields to the end" `Quick test_tails_values;
+      Alcotest.test_case "fields to the end, written after the check" `Quick
+        test_tails_rewritten;
     ] )

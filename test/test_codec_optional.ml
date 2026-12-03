@@ -503,7 +503,7 @@ let f_ro_x = Field.optional "X" ~present:Expr.true_ uint8
 
 let ref_opt_codec =
   let f_check =
-    Field.v "Check" uint8 ~constraint_:Expr.(Field.ref f_ro_x > int 0)
+    Field.v "Check" uint8 ~where:(fun _ -> Expr.(Field.ref f_ro_x > int 0))
   in
   Codec.v "RefOpt"
     (fun x check -> { x; check })

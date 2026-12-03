@@ -12,7 +12,7 @@
       field indices) and [<Name>_Fields.c] (the setters), with
       [<Name>_ExternalTypedefs.h], which types [WIRECTX], and
       [<Name>_ExternalAPI.h], which declares the setters (itself or through a
-      header it includes);
+      header it includes) and is written only where a field has one;
     - EverParse's wrapper, [<Name>Wrapper.h] and [<Name>Wrapper.c], which
       accepts a buffer only when the record spans all of it and reports an error
       through a [<Name>EverParseError] the caller defines;

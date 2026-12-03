@@ -66,10 +66,10 @@ let afl_cases_for ?max_len cases label =
       match input.mode mod 6 with
       | 0 ->
           check_decode_safety case "afl" ?env g input.payload;
-          check_validate_safety case "afl" ?env g input.payload
+          check_view_safety case "afl" ?env g input.payload
       | 1 -> check_decode_safety case "afl" ?env g input.payload
-      | 2 -> check_validate_safety case "afl" ?env g input.payload
-      | 3 -> check_decode_validate_agree case "afl" ?env g input.payload
+      | 2 -> check_view_safety case "afl" ?env g input.payload
+      | 3 -> check_decode_view_agree case "afl" ?env g input.payload
       | 4 -> check_fast_general case "afl" ?env (Lazy.force a) g input.payload
       | _ -> check_cold_warm case "afl" ?env (Lazy.force a) g input.payload)
 

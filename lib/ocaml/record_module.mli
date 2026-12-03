@@ -16,7 +16,8 @@ val zero_alloc : [< `OCaml | `OxCaml ] -> string
     an allocation check. *)
 
 val uses : string -> string -> bool
-(** [uses text name] is [true] iff the identifier [name] occurs in [text]. *)
+(** [uses text name] is [true] iff the identifier [name] occurs in [text],
+    unqualified by a module. *)
 
 val pp_wide :
   Format.formatter -> codec:string -> wide:bool -> uses:(string -> bool) -> unit
@@ -50,6 +51,11 @@ val type_of : field -> string
 (** [type_of f] is the OCaml type of [f]'s value, for a field with no map: its
     carrier for an integer, [int] for a bitfield and [string] for a byte array.
 *)
+
+val lane : field -> (int * int) option
+(** [lane f] is the shift and the width of [f] in a SIMD lane that holds the
+    first four bytes of its record read as a little-endian word, when [f] sits
+    in one byte, unsigned, with no check, enum or map. *)
 
 val lanes : plan -> size:int -> (field * (int * int)) list option
 (** [lanes plan ~size] is each field with its shift and width in a SIMD lane, or

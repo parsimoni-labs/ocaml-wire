@@ -109,10 +109,9 @@ let rec eval_set_param64 ctx name value =
    [predicate] constructors are reached only through a [predicate]-typed
    context (a [~which] argument or an annotated match). *)
 
-(* Which predicate a [Constraint_failed] came from: a field [~self_constraint]
-   or [~constraint_] ([Field]), a codec/typ [~where] ([Where]), a field
-   [~action] ([Action]), or a [byte_array_where] per-byte refinement
-   ([Per_byte]). *)
+(* Which predicate a [Constraint_failed] came from: a field [~where]
+   ([Field]), a struct's [where] clause ([Where]), a field [~action]
+   ([Action]), or a [byte_array_where] per-byte refinement ([Per_byte]). *)
 type predicate = Error.predicate = Where | Field | Action | Per_byte
 type consumption = [ `Prefix | `All ]
 
@@ -193,6 +192,10 @@ let raise_zero_divisor ~at = raise_error ~at Zero_divisor
 let raise_constraint ~at ~which ?value () =
   raise_error ~at (Constraint_failed { which; value })
 
+(* What a map is, for code generated from it: functions of the caller's, or
+   [bool], which a generator writes out. *)
+type _ map_kind = Functions : 'a map_kind | Bit : bool map_kind
+
 type ('a, 'k) param_handle = {
   id : int;
   name : string;
@@ -245,6 +248,7 @@ and _ expr =
   | Not : bool expr -> bool expr
   | Cast : [ `U8 | `U16 | `U32 | `U64 ] * int expr -> int expr
   | If_then_else : bool expr * int expr * int expr -> int expr
+  | Previous : int expr * int expr -> int expr
 
 (* Bitfield base types - standalone, not mutually recursive *)
 and bitfield_base = U8 | U16 of endian | U32 of endian
@@ -330,6 +334,7 @@ and _ typ =
       inner : 'w typ;
       decode : 'w -> 'a;
       encode : 'a -> 'w;
+      kind : 'a map_kind;
       index_bound : int option;
       map_id : int;
           (* Each map value its own: a generated module names the map it calls
@@ -488,6 +493,11 @@ let sizeof t = Sizeof t
 let sizeof_this = Sizeof_this
 let field_pos = Field_pos
 
+let previous_outside () =
+  invalid_arg
+    "Wire: Expr.previous reads the record before, which only a Reduce \
+     expression reads"
+
 module Expr = struct
   let int64 n = Int64 n
   let ( + ) a b = Add (a, b)
@@ -513,6 +523,7 @@ module Expr = struct
   let ( || ) a b = Or (a, b)
   let not a = Not a
   let if_then_else c t e = If_then_else (c, t, e)
+  let previous ~first e = Previous (first, e)
   let to_uint8 e = Cast (`U8, e)
   let to_uint16 e = Cast (`U16, e)
   let to_uint32 e = Cast (`U32, e)
@@ -584,6 +595,7 @@ let rec int_expr_with : (int expr -> int option) -> int expr -> int option =
   match e with
   | Int n -> Some n
   | Ref _ | Param_ref _ | Sizeof _ | Sizeof_this | Field_pos -> leaf e
+  | Previous _ -> previous_outside ()
   | Add (a, b) -> int_binop leaf const_add a b
   | Sub (a, b) -> int_binop leaf const_sub a b
   | Mul (a, b) -> int_binop leaf const_mul a b
@@ -936,16 +948,33 @@ let fresh_map_id () = Atomic.fetch_and_add map_ids 1
 
 let map decode encode inner =
   reject_decoration ~combinator:"map" inner;
-  Map { inner; decode; encode; index_bound = None; map_id = fresh_map_id () }
-
-let bool inner =
-  reject_non_integer ~combinator:"bit" inner;
-  let to_int = int_of_exn inner and of_int = of_int inner in
   Map
     {
       inner;
-      decode = (fun v -> is_set (to_int v));
-      encode = (fun b -> of_int (bit b));
+      decode;
+      encode;
+      kind = Functions;
+      index_bound = None;
+      map_id = fresh_map_id ();
+    }
+
+(* The test and the write of a bit over [inner]: on a bitfield, whose value is
+   the [int] itself, no conversion in between. *)
+let bit_conv : type w. w typ -> (w -> bool) * (bool -> w) = function
+  | Bits _ -> (is_set, bit)
+  | inner ->
+      let to_int = int_of_exn inner and of_int = of_int inner in
+      ((fun v -> is_set (to_int v)), fun b -> of_int (bit b))
+
+let bool inner =
+  reject_non_integer ~combinator:"bit" inner;
+  let decode, encode = bit_conv inner in
+  Map
+    {
+      inner;
+      decode;
+      encode;
+      kind = Bit;
       index_bound = None;
       map_id = fresh_map_id ();
     }
@@ -974,7 +1003,14 @@ let cases variants inner =
     if i < 0 then invalid_arg "Wire.lookup: unknown variant" else of_int i
   in
   Map
-    { inner; decode; encode; index_bound = Some len; map_id = fresh_map_id () }
+    {
+      inner;
+      decode;
+      encode;
+      kind = Functions;
+      index_bound = Some len;
+      map_id = fresh_map_id ();
+    }
 
 let unit = Unit
 let all_bytes = All_bytes

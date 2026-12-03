@@ -477,10 +477,9 @@ let test_encode_var_bytes_no_closure () =
   in
   Alcotest.(check int) "var-bytes encode allocates nothing" 0 words
 
-(* A view's fields are resolved once, by [View.field]. Pin the per-call
-   contract separately from functional correctness: a check, its view and a
-   read or a write of a field allocate nothing, so a hot loop over a buffer
-   puts no pressure on the minor heap. *)
+(* Pin the per-call contract separately from functional correctness: a check
+   allocates its view only, and a read or a write of a field nothing, so a hot
+   loop over a buffer puts no pressure on the minor heap. *)
 type alloc_priority = Low | High
 
 type alloc_accessor = {
@@ -541,6 +540,17 @@ let check_no_per_call_allocation name f =
     (Fmt.str "%s allocates nothing" name)
     0 (per_call_words f)
 
+(* [View.check] answers a view, a value of the same size for every codec: the
+   words of the check of a one-byte record. *)
+let view_codec = Codec.v "ViewOnly" Fun.id Codec.[ Field.v "x" uint8 $ Fun.id ]
+let view_buf = Bytes.make 1 '\001'
+
+let check_view_allocation_only name f =
+  Alcotest.(check int)
+    (Fmt.str "%s allocates its view only" name)
+    (per_call_words (fun () -> View.check view_codec view_buf ~off:0))
+    (per_call_words f)
+
 (* A frame shorter than 4 bytes reads each field with one load of its own,
    with no word in between. *)
 let short_hi = Codec.(alloc_hi $ fun (hi, _, _, _) -> hi)
@@ -557,17 +567,11 @@ let test_view_no_allocation () =
   skip_unless_gc_counters ();
   let c = alloc_accessor_codec in
   let buf = Bytes.make (Codec.min_size c) '\007' in
-  let (Buf.Any b) = Buf.v buf in
-  check_no_per_call_allocation "check" (fun () ->
-      Codec.View.is_ok (Codec.View.check c b ~off:0));
-  check_no_per_call_allocation "check and get" (fun () ->
-      Codec.View.get (Codec.View.check c b ~off:0));
+  check_view_allocation_only "check" (fun () -> View.check c buf ~off:0);
   (* A frame of 8 bytes or more reads an unsigned field from one word. *)
-  let v = Codec.View.get (Codec.View.check c b ~off:0) in
+  let v = decode_ok (View.check c buf ~off:0) in
   let read name f =
-    let f = Codec.View.field c f in
-    check_no_per_call_allocation ("read " ^ name) (fun () ->
-        Codec.View.read b v f)
+    check_no_per_call_allocation ("read " ^ name) (fun () -> View.get v f)
   in
   read "word bits" alloc_bf_hi;
   read "word uint8" alloc_bf_u8;
@@ -575,12 +579,9 @@ let test_view_no_allocation () =
   read "int32be" alloc_bf_i32;
   let c = alloc_short_codec in
   let buf = Bytes.make (Codec.min_size c) '\007' in
-  let (Buf.Any b) = Buf.v buf in
-  let v = Codec.View.get (Codec.View.check c b ~off:0) in
+  let v = decode_ok (View.check c buf ~off:0) in
   let read name f =
-    let f = Codec.View.field c f in
-    check_no_per_call_allocation ("read " ^ name) (fun () ->
-        Codec.View.read b v f)
+    check_no_per_call_allocation ("read " ^ name) (fun () -> View.get v f)
   in
   read "bits" short_hi;
   read "uint8" short_u8;
@@ -590,12 +591,9 @@ let test_set_no_allocation () =
   skip_unless_gc_counters ();
   let c = alloc_accessor_codec in
   let buf = Bytes.make (Codec.min_size c) '\007' in
-  let (Buf.Any b) = Buf.v buf in
-  let v = Codec.View.get (Codec.View.check c b ~off:0) in
+  let v = decode_ok (View.check c buf ~off:0) in
   let set name f x =
-    let f = Codec.View.field c f in
-    check_no_per_call_allocation ("set " ^ name) (fun () ->
-        Codec.View.set b v f x)
+    check_no_per_call_allocation ("set " ^ name) (fun () -> View.set v f x)
   in
   (* Built once: the point of the check is the setter's own cost, not the
      carrier's constructor. *)
@@ -705,7 +703,7 @@ let optional_or_family name ~present typ =
    record types measure through one fold. *)
 let validate_case name mk payload n =
   let c = mk n and buf = gated_payload payload n in
-  (name, fun () -> decode_ok (Codec.validate c buf ~off:0))
+  (name, fun () -> ignore (decode_ok (View.check c buf ~off:0)))
 
 let gated_span_cases n =
   List.concat_map
@@ -732,8 +730,8 @@ let report_span_failures what failures =
   if failures <> [] then
     Alcotest.failf "%s: %s" what (String.concat "; " (List.rev failures))
 
-(* [Codec.validate] returns unit, so everything it allocates it drops on the
-   floor. What it turns over must therefore not depend on how long the sender
+(* [View.check] answers a view and no field, so everything else it allocates
+   it drops on the floor. What it turns over must therefore not depend on how long the sender
    made the frame. The two runs compared differ in nothing but a number the
    sender chose, which is what makes the growth between them attributable. A
    validator that copies the span it is scanning gives an attacker a heap
@@ -745,7 +743,7 @@ let test_validate_allocation_is_bounded () =
     List.map
       (fun (name, mk, mkbuf) ->
         let c = mk n and buf = mkbuf n in
-        (name, fun () -> decode_ok (Codec.validate c buf ~off:0)))
+        (name, fun () -> ignore (decode_ok (View.check c buf ~off:0))))
       span_families
     @ gated_span_cases n
   in
@@ -768,7 +766,7 @@ let test_validate_allocation_is_bounded () =
 
 (* A [repeat]'s element count comes from its byte budget, which comes from a
    length field: the sender picks how many times the element loop runs.
-   [Codec.validate] wants those elements checked and does not want the
+   [View.check] wants those elements checked and does not want the
    sequence, so building one and dropping it handed an attacker a heap
    multiplier per packet. The byte spans and the 64-bit and floating-point
    scalars are here for the same reason one step in: their reader's only product
@@ -813,7 +811,7 @@ let repeat_budget_case ?(buf = repeat_budget_buf) name elem =
   ( name,
     fun n ->
       let buf = buf n in
-      fun () -> decode_ok (Codec.validate c buf ~off:0) )
+      fun () -> ignore (decode_ok (View.check c buf ~off:0)) )
 
 (* Four bytes wide, so a 512- and a 4096-byte budget both divide into whole
    elements, and constrained, so the element has something to check. *)
@@ -822,7 +820,7 @@ let repeat_elem_codec =
     (fun a b c d -> (a, b, c, d))
     Codec.
       [
-        ( Field.v "a" uint8 ~self_constraint:(fun r -> Expr.(r <> int 0))
+        ( Field.v "a" uint8 ~where:(fun r -> Expr.(Field.ref r <> int 0))
         $ fun (a, _, _, _) -> a );
         (Field.v "b" uint8 $ fun (_, b, _, _) -> b);
         (Field.v "c" uint8 $ fun (_, _, c, _) -> c);
@@ -868,7 +866,7 @@ let test_repeat_validate_allocation_is_bounded () =
    record never reaches the heap. Reaching the same sub-codec through a
    container -- an [array] of them, a [nested] region holding one, a casetype
    case body -- has to cost the same: a container has nothing of its own to
-   build, so whatever it turns over is the record [Codec.validate] exists not
+   build, so whatever it turns over is the record [View.check] exists not
    to build. Measured against the same sub-codec as a plain field rather than
    against a fixed number, so what is pinned is the shape and not this codec's
    own cost. *)
@@ -877,7 +875,7 @@ let container_elem_codec =
     (fun a b -> (a, b))
     Codec.
       [
-        ( Field.v "a" uint8 ~self_constraint:(fun r -> Expr.(r <> int 0))
+        ( Field.v "a" uint8 ~where:(fun r -> Expr.(Field.ref r <> int 0))
         $ fun (a, _) -> a );
         (Field.v "b" uint8 $ fun (_, b) -> b);
       ]
@@ -900,7 +898,8 @@ let container_case_typ =
 
 let container_words name typ buf =
   let c = Codec.v name Fun.id Codec.[ Field.v "x" typ $ Fun.id ] in
-  words_per_call ~iters:5000 (fun () -> decode_ok (Codec.validate c buf ~off:0))
+  words_per_call ~iters:5000 (fun () ->
+      ignore (decode_ok (View.check c buf ~off:0)))
 
 let test_container_subcodec_validate_no_alloc () =
   skip_unless_gc_counters ();
@@ -949,7 +948,8 @@ let enum_of_case_count n =
 let enum_budget_words ~cases ~budget =
   let c = repeat_budget_codec (enum_of_case_count cases) in
   let buf = repeat_budget_buf budget in
-  words_per_call ~iters:500 (fun () -> decode_ok (Codec.validate c buf ~off:0))
+  words_per_call ~iters:500 (fun () ->
+      ignore (decode_ok (View.check c buf ~off:0)))
 
 let test_enum_element_validate_allocation_is_bounded () =
   skip_unless_gc_counters ();
@@ -982,39 +982,46 @@ let test_enum_element_validate_allocation_is_bounded () =
 (* A check-free codec skips the validator pass, so it never builds an
    evaluation context. One with a constraint or a where clause does run the
    pass, and a parameter-free codec has nothing to put in the context it used to
-   build on the way in. [Codec.validate] is the entry point a server runs per
+   build on the way in. [View.check] is the entry point a server runs per
    packet, so what it costs must not depend on whether the codec checks
    anything. *)
 let checked_no_param_codecs =
   let f_a = Field.v "a" uint8 in
   let f_bounded =
-    Field.v "b" ~self_constraint:(fun self -> Expr.(self < int 200)) uint8
+    Field.v "b" ~where:(fun self -> Expr.(Field.ref self < int 200)) uint8
   in
   [
     ( "field constraint",
       Codec.v "Constrained"
         (fun a b -> (a, b))
         Codec.[ (f_a $ fun (a, _) -> a); (f_bounded $ fun (_, b) -> b) ] );
-    ( "where clause",
+    ( "constraint on the first field",
       Codec.v "Whered"
-        ~where:Expr.(Field.ref f_a < int 200)
         (fun a b -> (a, b))
-        Codec.[ (f_a $ fun (a, _) -> a); (Field.v "b" uint8 $ fun (_, b) -> b) ]
-    );
+        Codec.
+          [
+            ( Field.v "a" ~where:(fun a -> Expr.(Field.ref a < int 200)) uint8
+            $ fun (a, _) -> a );
+            (Field.v "b" uint8 $ fun (_, b) -> b);
+          ] );
   ]
 
 let test_validate_checked_no_param_no_alloc () =
   skip_unless_gc_counters ();
   let buf = Bytes.make 8 '\001' in
+  let view =
+    words_per_call ~iters:5000 (fun () -> View.check view_codec view_buf ~off:0)
+  in
   let failures =
     List.fold_left
       (fun acc (name, c) ->
         let words =
           words_per_call ~iters:5000 (fun () ->
-              decode_ok (Codec.validate c buf ~off:0))
+              ignore (decode_ok (View.check c buf ~off:0)))
         in
-        if words <> 0 then
-          Fmt.str "a codec with a %s costs %d words a validate" name words
+        if words <> view then
+          Fmt.str "a codec with a %s costs %d words a validate, its view %d"
+            name words view
           :: acc
         else acc)
       [] checked_no_param_codecs
@@ -1065,7 +1072,7 @@ let chain_tag =
     (fun a b -> (a, b))
     Codec.
       [
-        Field.v "a" uint8 ~self_constraint:(fun x -> Expr.(x <= int 9)) $ fst;
+        Field.v "a" uint8 ~where:(fun x -> Expr.(Field.ref x <= int 9)) $ fst;
         Field.v "b" uint8 $ snd;
       ]
 

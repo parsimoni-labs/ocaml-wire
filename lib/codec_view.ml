@@ -4,21 +4,34 @@ open Codec_repr
 module Slice = Bytesrw.Bytes.Slice
 
 (* A read is data: an unsigned field of a word of the frame reads as [Word],
-   the 8-byte word at [q] shifted right by [s] and masked by [m], inline. Every
-   other read is one direct call, so a read site holds one test and one load:
-   in a frame of 4 to 7 bytes an unsigned field reads as [Word32], the same
-   from the 4-byte word at [q], a byte slice of constant size in the frame
-   ([Bytes]) is built only by the reads of that field, and a scalar the frame
-   holds ([Scalar]) is one load. Each tests that its bytes lie in the buffer
-   and answers its zero where they do not: a field of another codec of the
-   same record type reaches past the frame its view was checked in. A second
-   inline case costs every [Word] read an instruction. *)
+   the 8-byte word at [q] shifted right by [s] and masked by [m], inline. In a
+   frame of 4 to 7 bytes the word is the 8 bytes from the record's offset,
+   which run past the frame into the buffer, and where they run past the
+   buffer the field is read out of line from the 4-byte word at [q4], shifted
+   right by [s4]; in a frame of at least 8 bytes the word lies in the frame
+   and [q4] is [-1]. Every other read is one direct call, so
+   a read site holds one test and one load: a byte slice of constant size in
+   the frame ([Bytes]) is built only by the reads of that field, and a scalar
+   the frame holds ([Scalar]) is one load. Each tests that its bytes lie in
+   the buffer and answers its zero where they do not: a field of another
+   codec of the same record type reaches past the frame its view was checked
+   in. A field under a total map ([Map]) is the read of the field the map
+   wraps, then the map's decode, never itself a [Map]. A second inline case
+   costs every [Word] read an instruction. *)
 type 'a read =
-  | Word : { q : int; s : int; m : int; eq : ('a, int) Type.eq } -> 'a read
-  | Word32 : { q : int; s : int; m : int; eq : ('a, int) Type.eq } -> 'a read
+  | Word : {
+      q : int;
+      s : int;
+      m : int;
+      eq : ('a, int) Type.eq;
+      q4 : int;
+      s4 : int;
+    }
+      -> 'a read
   | Bytes : { off : int; length : int } -> Slice.t read
   | Scalar : { s : 'a scalar; stop : int; zero : 'a } -> 'a read
   | Get : (bytes -> int -> 'a) -> 'a read
+  | Map : 'w read * ('w -> 'a) -> 'a read
 
 (* The loads of a word whose bounds the read has just tested, as primitives:
    no call boxes the word, whatever the build inlines across modules. *)
@@ -92,6 +105,11 @@ let scalar_zero : type a. a scalar -> a = function
 
 let scalar s = Scalar { s; stop = scalar_stop s; zero = scalar_zero s }
 
+let map g decode =
+  match g with
+  | Map (g, d) -> Map (g, fun w -> decode (d w))
+  | g -> Map (g, decode)
+
 let[@inline] word_read buf p q s m =
   let w = get64u buf (p + q) in
   let w = if Sys.big_endian then w else swap64 w in
@@ -108,14 +126,22 @@ let[@inline] bytes_read buf p off length =
   if Int.equal length 0 then Slice.eod
   else Slice.make buf ~first:(p + off) ~length
 
-let[@inline never] read_other : type a. a read -> bytes -> int -> a =
+let[@inline] word_or_32 buf r q s m q4 s4 =
+  let len = Bytes.length buf in
+  if r + q <= len - 8 then word_read buf r q s m
+  else if q4 < 0 || r + q4 > len - 4 then 0
+  else word32_read buf r q4 s4 m
+
+(* A map of a word reads the word in place, so that the field costs one call
+   more than the word, its decode. *)
+let[@inline never] rec read_other : type a. a read -> bytes -> int -> a =
  fun f buf r ->
   let len = Bytes.length buf in
   match f with
-  | Word { q; s; m; eq = Type.Equal } ->
-      if r + q > len - 8 then 0 else word_read buf r q s m
-  | Word32 { q; s; m; eq = Type.Equal } ->
-      if r + q > len - 4 then 0 else word32_read buf r q s m
+  | Word { q; s; m; eq = Type.Equal; q4; s4 } -> word_or_32 buf r q s m q4 s4
+  | Map (Word { q; s; m; eq = Type.Equal; q4; s4 }, decode) ->
+      decode (word_or_32 buf r q s m q4 s4)
+  | Map (g, decode) -> decode (read_other g buf r)
   | Bytes { off; length } ->
       if r + off > len - length then Slice.eod else bytes_read buf r off length
   | Scalar { s; stop; zero } ->
@@ -124,8 +150,8 @@ let[@inline never] read_other : type a. a read -> bytes -> int -> a =
 
 let[@inline] read (type a) (f : a read) buf r : a =
   match f with
-  | Word { q; s; m; eq = Type.Equal } ->
-      if r + q > Bytes.length buf - 8 then 0 else word_read buf r q s m
+  | Word { q; s; m; eq = Type.Equal; _ } when r + q <= Bytes.length buf - 8 ->
+      word_read buf r q s m
   | f -> read_other f buf r
 
 type 'a bits = { o : int; n : int; s : int; w : int; eq : ('a, int) Type.eq }
@@ -163,7 +189,9 @@ let word_field ~size { o; n; s; w; eq } =
     let { Codec_words.q; l; r; m; _ } =
       Codec_words.word ~size o ~bytes:n ~s ~w ~signed:false
     in
-    Some (Word { q; s = r - l; m; eq })
+    Some (Word { q; s = r - l; m; eq; q4 = -1; s4 = 0 })
   else
-    let q = min o (size - 4) in
-    Some (Word32 { q; s = (8 * (q + 4 - o - n)) + s; m = (1 lsl w) - 1; eq })
+    let m = (1 lsl w) - 1 in
+    let q4 = min o (size - 4) in
+    let s4 = (8 * (q4 + 4 - o - n)) + s in
+    Some (Word { q = 0; s = (8 * (8 - o - n)) + s; m; eq; q4; s4 })

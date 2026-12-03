@@ -6,7 +6,26 @@ module P = Wire_ocaml.Plan
 exception Unsupported of string
 
 let fail_unsupported fmt = Fmt.kstr (fun s -> raise (Unsupported s)) fmt
+
+let refuse ~codec reason =
+  Fmt.invalid_arg "Wire_rust: cannot specialise %s: %s" codec reason
+
 let ident = Wire.Private.Names.rust_ident
+
+(* The accessor name of a member of a record's view. *)
+let member_name = function
+  | P.Scalar { name; _ }
+  | P.Present { name; _ }
+  | P.Sub { name; _ }
+  | P.Bytes { name; _ }
+  | P.Elements { name; _ }
+  | P.Choice { name; _ }
+  | P.Result { name; _ } ->
+      name
+
+(* The record of the codec [id] among the records [all]. *)
+let record_of_id all id =
+  List.find (fun (r : P.record) -> r.id = id) all.P.records
 
 (* A Rust string literal of [s]. Rust's are UTF-8, so a name that is not
    cannot be spelled. *)
@@ -51,6 +70,7 @@ let as_int : type a. a T.expr -> int T.expr option = function
   | T.Add _ as e -> Some e
   | T.Sub _ as e -> Some e
   | T.Mul _ as e -> Some e
+  | T.Div _ as e -> Some e
   | T.Mod _ as e -> Some e
   | T.Land _ as e -> Some e
   | T.Lor _ as e -> Some e
@@ -62,18 +82,62 @@ let as_int : type a. a T.expr -> int T.expr option = function
   | T.If_then_else _ as e -> Some e
   | _ -> None
 
+(* [e] as an expression over the 64 bits of a field when it is one. *)
+let as_int64 : type a. a T.expr -> int64 T.expr option = function
+  | T.Int64 _ as e -> Some e
+  | T.Ref (T.I64, _) as e -> Some e
+  | T.Land64 _ as e -> Some e
+  | T.Lsr64 _ as e -> Some e
+  | _ -> None
+
+(* Whether the integer [e] reads a field of 64 bits, which the walks hold as
+   the [i64] of its bits: the codec computes [e] on 64 bits. *)
+let rec reads_word scope (e : int T.expr) =
+  let r = reads_word scope in
+  match e with
+  | T.Ref (T.I, _) -> P.Scope.wide scope e
+  | T.Add (a, b) | T.Sub (a, b) | T.Mul (a, b) -> r a || r b
+  | T.Div (a, b) | T.Mod (a, b) -> r a || r b
+  | T.Land (a, b) | T.Lor (a, b) | T.Lxor (a, b) -> r a || r b
+  | T.Lsl (a, b) | T.Lsr (a, b) -> r a || r b
+  | T.Lnot a | T.Cast (_, a) -> r a
+  | T.If_then_else (_, a, b) -> r a || r b
+  | _ -> false
+
+(* [e], an expression over the 64 bits of fields, as a [u64]. *)
+let rec wide64 (e : int64 T.expr) =
+  match e with
+  | T.Int64 n -> Fmt.str "%Luu64" n
+  | T.Ref (T.I64, v) -> Fmt.str "(%s as u64)" v
+  | T.Land64 (a, b) -> Fmt.str "(%s & %s)" (wide64 a) (wide64 b)
+  | T.Lsr64 (a, T.Int n) -> Fmt.str "(%s >> %d)" (wide64 a) n
+  | _ -> fail_unsupported "expression %a" T.pp_expr e
+
 let rec expr : type a. P.Scope.t -> a T.expr -> string =
+ fun scope e ->
+  match as_int e with
+  | Some x when reads_word scope x -> Fmt.str "(%s as i64)" (wide scope x)
+  | _ -> narrow_expr scope e
+
+and narrow_expr : type a. P.Scope.t -> a T.expr -> string =
  fun scope e ->
   let r : type b. b T.expr -> string = fun e -> expr scope e in
   let op o a b = Fmt.str "(%s %s %s)" (r a) o (r b) in
   let cmp : type b. string -> b T.expr -> b T.expr -> string =
    fun o a b ->
-    match (as_int a, as_int b) with
-    | Some x, Some y when P.Scope.wide scope x || P.Scope.wide scope y ->
+    match (as_int a, as_int b, as_int64 a, as_int64 b) with
+    | Some x, Some y, _, _ when P.Scope.wide scope x || P.Scope.wide scope y ->
         Fmt.str "(%s %s %s)" (wide scope x) o (wide scope y)
+    | _, _, Some x, Some y -> Fmt.str "(%s %s %s)" (wide64 x) o (wide64 y)
     | _ -> op o a b
   in
   let range e = P.Scope.range scope e in
+  (* A divisor the ranges prove positive divides as written; any other
+     answers 0 where it is zero, as the OCaml module does. *)
+  let divide o f a (b : int T.expr) =
+    if fst (range b) > 0 then op o a b
+    else Fmt.str "%s.%s(%s).unwrap_or(0)" (r a) f (r b)
+  in
   match e with
   | T.Int n -> int_lit n
   | T.Bool b -> string_of_bool b
@@ -81,7 +145,8 @@ let rec expr : type a. P.Scope.t -> a T.expr -> string =
   | T.Add (a, b) -> op "+" a b
   | T.Sub (a, b) -> op "-" a b
   | T.Mul (a, b) -> op "*" a b
-  | T.Mod (a, b) -> op "%" a b
+  | T.Div (a, b) -> divide "/" "checked_div" a b
+  | T.Mod (a, b) -> divide "%" "checked_rem" a b
   | T.Land (a, b) -> op "&" a b
   | T.Lor (a, b) -> op "|" a b
   | T.Lxor (a, b) -> op "^" a b
@@ -107,6 +172,8 @@ let rec expr : type a. P.Scope.t -> a T.expr -> string =
   | T.Not a -> Fmt.str "(!%s)" (r a)
   | T.Cast (`U8, a) -> Fmt.str "(%s & 0xff)" (r a)
   | T.Cast (`U16, a) -> Fmt.str "(%s & 0xffff)" (r a)
+  | T.Cast (`U32, a) -> Fmt.str "(%s & 0xffff_ffff)" (r a)
+  | T.Cast (`U64, a) -> r a
   | T.If_then_else (c, a, b) ->
       Fmt.str "(if %s { %s } else { %s })" (r c) (r a) (r b)
   | _ -> fail_unsupported "expression %a" T.pp_expr e
@@ -121,13 +188,18 @@ and wide scope (e : int T.expr) =
     | T.Int n -> string_of_int n
     | _ -> Fmt.str "(%s as u32)" (expr scope b)
   in
+  let divide o f a (b : int T.expr) =
+    if fst (P.Scope.range scope b) > 0 then op o a b
+    else Fmt.str "%s.%s(%s).unwrap_or(0)" (r a) f (r b)
+  in
   match e with
   | T.Int n -> Fmt.str "%du64" n
   | T.Ref (T.I, v) -> Fmt.str "(%s as u64)" v
   | T.Add (a, b) -> op "+" a b
   | T.Sub (a, b) -> op "-" a b
   | T.Mul (a, b) -> op "*" a b
-  | T.Mod (a, b) -> op "%" a b
+  | T.Div (a, b) -> divide "/" "checked_div" a b
+  | T.Mod (a, b) -> divide "%" "checked_rem" a b
   | T.Land (a, b) -> op "&" a b
   | T.Lor (a, b) -> op "|" a b
   | T.Lxor (a, b) -> op "^" a b
@@ -136,6 +208,8 @@ and wide scope (e : int T.expr) =
   | T.Lsr (a, b) -> Fmt.str "(%s >> %s)" (r a) (distance b)
   | T.Cast (`U8, a) -> Fmt.str "(%s & 0xff)" (r a)
   | T.Cast (`U16, a) -> Fmt.str "(%s & 0xffff)" (r a)
+  | T.Cast (`U32, a) -> Fmt.str "(%s & 0xffff_ffff)" (r a)
+  | T.Cast (`U64, a) -> r a
   | T.If_then_else (c, a, b) ->
       Fmt.str "(if %s { %s } else { %s })" (expr scope c) (r a) (r b)
   | _ -> fail_unsupported "expression %a" T.pp_expr e
@@ -175,6 +249,23 @@ let store_type = function
   | Int { signed; _ } -> if signed then "i32" else "u32"
   | Bits { width; _ } -> bits_type width
   | Bytes n -> Fmt.str "[u8; %d]" n
+  | Num { kind = Uint | Uint64; _ } -> "u64"
+  | Num { kind = Sint64; _ } -> "i64"
+  | Num { kind = Float; bytes; _ } -> if bytes = 4 then "f32" else "f64"
+
+(* The value of a field that is absent. *)
+let store_zero = function Num { kind = Float; _ } -> "0.0" | _ -> "0"
+
+(* The value of a field where it is absent: its default, or 0. *)
+let field_zero (f : P.field) =
+  match f.default with
+  | None -> if f.bit then "false" else store_zero f.store
+  | Some d when f.bit -> if Int64.equal d 0L then "false" else "true"
+  | Some d -> (
+      match f.store with
+      | Num { kind = Float; bytes = 4; _ } -> Fmt.str "f32::from_bits(%Ldu32)" d
+      | Num { kind = Float; _ } -> Fmt.str "f64::from_bits(%Ldi64 as u64)" d
+      | store -> Fmt.str "(%Ldi64 as %s)" d (store_type store))
 
 (* The [n] bytes at [k] of the array [b] as an array expression. *)
 let bytes_at b k n =
@@ -188,6 +279,15 @@ let load b k bytes endian ty =
   | _ ->
       Fmt.str "%s::from_%s_bytes(%s)" ty (endian_suffix endian)
         (bytes_at b k bytes)
+
+(* The [n] bytes at [k] of the array [b], 1 to 7 of them, as the 8 bytes of
+   the unsigned integer they hold. *)
+let padded b k n endian =
+  let bytes = List.init n (fun i -> Fmt.str "%s[%d]" b (k + i)) in
+  let zeros = List.init (8 - n) (fun _ -> "0") in
+  Fmt.str "[%a]"
+    Fmt.(list ~sep:(any ", ") string)
+    (match endian with T.Big -> zeros @ bytes | T.Little -> bytes @ zeros)
 
 let mask width = Fmt.str "0x%x" ((1 lsl width) - 1)
 
@@ -210,8 +310,86 @@ let read_at b k (store : store) =
   | Bytes n ->
       Fmt.str "{ let mut a = [0u8; %d]; a.copy_from_slice(&%s[%d..%d]); a }" n b
         k (k + n)
+  | Num { kind = Uint; bytes; endian } ->
+      Fmt.str "u64::from_%s_bytes(%s)" (endian_suffix endian)
+        (padded b k bytes endian)
+  | Num { bytes; endian; _ } -> load b k bytes endian (store_type store)
+
+(* A scalar's value as the [i64] the walks hold, from the array [b] that
+   holds its bytes from [k]: the bits of a float, and of a field of 64 bits. *)
+let bits_at b k (store : store) =
+  match store with
+  | Num { kind = Float; bytes; endian } ->
+      Fmt.str "(%s as i64)"
+        (load b k bytes endian (if bytes = 4 then "u32" else "u64"))
+  | _ -> Fmt.str "(%s as i64)" (read_at b k store)
 
 let pp_lines ppf l = List.iter (Fmt.pf ppf "%s@\n") l
+
+(* {1 Inputs}
+
+   An input parameter is an argument of the root's functions after [off] in
+   the carrier of its type, an [i64] in the functions of the module's own,
+   and a field of its view. *)
+
+let inputs plan = P.inputs plan
+
+(* [", v"] for each input of [plan], as the module's functions pass them. *)
+let input_args plan =
+  String.concat "" (List.map (fun (f : P.field) -> ", " ^ f.id) (inputs plan))
+
+(* [", v: i64"], as they take them. *)
+let input_params plan =
+  String.concat ""
+    (List.map (fun (f : P.field) -> Fmt.str ", %s: i64" f.id) (inputs plan))
+
+(* [", name: ty"], as the root's public functions take them. *)
+let input_public plan =
+  String.concat ""
+    (List.map
+       (fun (f : P.field) ->
+         Fmt.str ", %s: %s" (ident f.name) (store_type f.store))
+       (inputs plan))
+
+(* The lines that make each argument of {!input_public} an [i64]. *)
+let input_convert plan =
+  String.concat ""
+    (List.map
+       (fun (f : P.field) ->
+         Fmt.str "    let %s: i64 = %s as i64;\n" f.id (ident f.name))
+       (inputs plan))
+
+(* [", v as ty"], as the root's public functions pass them on, once
+   {!input_convert} made them [i64]s. *)
+let input_names plan =
+  String.concat ""
+    (List.map
+       (fun (f : P.field) -> Fmt.str ", %s as %s" f.id (store_type f.store))
+       (inputs plan))
+
+(* [", self.v"], as a view passes them. *)
+let input_self plan =
+  String.concat ""
+    (List.map (fun (f : P.field) -> ", self." ^ f.id) (inputs plan))
+
+(* [s] with each [sub] replaced by [by]. *)
+let replace_all ~sub ~by s =
+  let n = String.length sub in
+  let b = Buffer.create (String.length s) in
+  let rec go i =
+    if i > String.length s - n then
+      Buffer.add_string b (String.sub s i (String.length s - i))
+    else if String.sub s i n = sub then begin
+      Buffer.add_string b by;
+      go (i + n)
+    end
+    else begin
+      Buffer.add_char b s.[i];
+      go (i + 1)
+    end
+  in
+  go 0;
+  Buffer.contents b
 
 (* {1 The walk}
 
@@ -234,6 +412,7 @@ let pp_lines ppf l = List.iter (Fmt.pf ppf "%s@\n") l
 type scan = {
   out : Buffer.t;
   depth : int;
+  plan : P.t;
   scope : P.Scope.t;
   live : string -> bool;
   exported : string -> bool;
@@ -255,7 +434,7 @@ let indent s = { s with depth = s.depth + 1 }
 let scan_check s cond = line s "if !(%s) { return None; }" (expr s.scope cond)
 
 let is_scalar (f : P.field) =
-  match f.store with Bytes _ -> false | Int _ | Bits _ -> true
+  match f.store with Bytes _ -> false | Int _ | Bits _ | Num _ -> true
 
 (* A field's value as an [i64], out of the prefix array [a], or out of the
    variable of its bitfield's word. *)
@@ -271,6 +450,7 @@ let scan_value a words (f : P.field) =
       if shift + width = 8 * Bitfield.byte_size base then
         Fmt.str "(%s >> %d)" w shift
       else Fmt.str "((%s >> %d) & %s)" w shift (mask width)
+  | Num _ -> bits_at a f.offset f.store
   | Bytes _ -> invalid_arg "Walk.scan_value: a byte array"
 
 (* Binds each word of the prefix array [a] that holds a live bitfield, once,
@@ -280,7 +460,7 @@ let scan_words s a live =
     (fun (f : P.field) ->
       match f.store with
       | Bits { base; _ } -> Some (f.offset, base)
-      | Int _ | Bytes _ -> None)
+      | Int _ | Bytes _ | Num _ -> None)
     live
   |> List.sort_uniq compare
   |> List.map (fun ((at, base) as key) ->
@@ -412,6 +592,14 @@ let scan_pick s ~bound ~shared ~cases ~case ~absent tree =
   line (indent s) "}";
   line s "};"
 
+(* How Rust writes an action: blocks and [if] expressions over [i64]s. *)
+let act_syntax scope =
+  {
+    P.test = expr scope;
+    value = expr scope;
+    ite = (fun c a b -> Fmt.str "(if %s { %s } else { %s })" c a b);
+  }
+
 let rec scan_walk s nodes rest k =
   match nodes with
   | [] -> k s rest
@@ -426,6 +614,26 @@ let rec scan_walk s nodes rest k =
   | P.Test cond :: nodes ->
       scan_check s cond;
       scan_walk { s with scope = P.Scope.refine s.scope [ cond ] } nodes rest k
+  | P.Tail (kind, _) :: nodes ->
+      (* The window is a slice of exactly its bytes: what it has left is the
+         field's, checked where its type says what it holds, and the bytes
+         up to its first zero where it ends there. *)
+      let next = s.fresh "r" in
+      (match kind with
+      | P.All -> line s "let %s = &%s[%s.len()..];" next rest rest
+      | P.Zeros ->
+          line s "if !%s.iter().all(|&b| b == 0) { return None; }" rest;
+          line s "let %s = &%s[%s.len()..];" next rest rest
+      | P.Nul ->
+          line s "let %s = %s.get(%s.iter().position(|&b| b == 0)? + 1..)?;"
+            next rest rest
+      | P.Each (byte, cond) ->
+          line s
+            "if !%s.iter().all(|&b| { let %s: i64 = b as i64; %s }) { return \
+             None; }"
+            rest byte (expr s.scope cond);
+          line s "let %s = &%s[%s.len()..];" next rest rest);
+      scan_walk s nodes next k
   | P.Region (size, at_most, body) :: nodes ->
       let n = scan_size s size rest in
       let child = s.fresh "r" and next = s.fresh "r" in
@@ -433,6 +641,36 @@ let rec scan_walk s nodes rest k =
       scan_walk s body child (fun s left ->
           if not at_most then line s "if !%s.is_empty() { return None; }" left;
           scan_walk s nodes next k)
+  | P.Elems e :: nodes ->
+      (* A whole number of elements, then each element's checks, over the
+         chunks of exactly its bytes. *)
+      let n = scan_size s e.size rest in
+      let child = s.fresh "r" and next = s.fresh "r" in
+      line s "let (%s, %s) = %s.split_at(%s as usize);" child next rest n;
+      if not (P.elems_whole e) then
+        line s "if %s.len() %% %d != 0 { return None; }" child e.stride;
+      if P.elems_checked e then begin
+        let el = s.fresh "el" in
+        line s "for %s in %s.chunks_exact(%d) {" el child e.stride;
+        scan_walk (indent s) e.body el (fun _ _ -> ());
+        line s "}"
+      end;
+      scan_walk s nodes next k
+  | P.Act a :: nodes ->
+      (* The action fails the record where its statements do, then binds
+         each output it sets again. *)
+      let sx = act_syntax s.scope in
+      (match P.act_ok sx a.body with
+      | "true" -> ()
+      | ok -> line s "if !(%s) { return None; }" ok);
+      List.iter
+        (fun v ->
+          if s.live v then
+            line s "let %s: i64 = %s;" v (P.act_value sx v a.body))
+        a.sets;
+      scan_walk
+        { s with scope = P.Scope.forget s.plan s.scope a.sets }
+        nodes rest k
   | P.Gate _ :: _ -> scan_gates s nodes rest k
 
 (* A run of optional fields whose conditions exclude each other: the decision
@@ -503,6 +741,11 @@ let scan_slots s slots =
 
 let output_type (o : P.output) =
   if o.is_bool then "bool"
+  else if Option.is_some o.num then
+    match o.num with
+    | Some Float -> if o.wire_width = 32 then "f32" else "f64"
+    | Some Sint64 -> "i64"
+    | _ -> "u64"
   else if o.signed then
     if o.wire_width <= 8 then "i8"
     else if o.wire_width <= 16 then "i16"
@@ -511,7 +754,13 @@ let output_type (o : P.output) =
 
 (* An output as its Rust type. *)
 let output_value (o : P.output) =
-  if o.is_bool then o.id else Fmt.str "%s as %s" o.id (output_type o)
+  if o.is_bool then o.id
+  else
+    match o.num with
+    | Some Float when o.wire_width = 32 ->
+        Fmt.str "f32::from_bits(%s as u32)" o.id
+    | Some Float -> Fmt.str "f64::from_bits(%s as u64)" o.id
+    | _ -> Fmt.str "%s as %s" o.id (output_type o)
 
 let body ~depth plan outputs ~frame ~finish =
   let out = Buffer.create 8192 in
@@ -526,6 +775,7 @@ let body ~depth plan outputs ~frame ~finish =
     {
       out;
       depth;
+      plan;
       scope = P.Scope.v plan;
       live = P.live plan outputs;
       exported = (fun v -> List.mem v ids);
@@ -534,5 +784,10 @@ let body ~depth plan outputs ~frame ~finish =
     }
   in
   scan_slots s slots;
-  scan_walk s (P.nodes plan) frame (fun s _ -> List.iter (line s "%s") finish);
+  (* An output parameter starts at 0, as [Codec.env] sets it. *)
+  List.iter
+    (fun (f : P.field) -> if s.live f.id then line s "let %s: i64 = 0;" f.id)
+    (P.results plan);
+  scan_walk s (P.nodes plan) frame (fun s rest ->
+      List.iter (line s "%s") (finish rest));
   (Buffer.contents out, slots <> [])

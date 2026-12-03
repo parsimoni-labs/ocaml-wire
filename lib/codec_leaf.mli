@@ -2,8 +2,8 @@
 
     One field type read or written at a fixed offset: the scalar and byte-span
     readers and encoders, the refinement and enum checks they run, and the
-    bytes-only fast paths of {!Codec.get} and {!Codec.View.set}. Internal to
-    {!Codec}. *)
+    bytes-only fast paths of {!Codec.get} and {!View.set}. Internal to {!Codec}.
+*)
 
 val out_of_bounds : unit -> 'a
 (** [out_of_bounds ()] raises what [Bytes.get_uint8] raises outside the buffer.

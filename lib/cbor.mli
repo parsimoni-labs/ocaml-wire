@@ -1,7 +1,7 @@
 (** Deterministic CBOR descriptions.
 
-    {b Experimental.} This module is an experimental part of 2.0.0: its API will
-    certainly break in 2.1.0.
+    {b Experimental.} This module is an experimental part of 2.0.0: its API
+    might break in later releases.
 
     A CBOR type describes the deterministic encoding (RFC 8949 section 4.2.1) of
     OCaml values, as a CDDL rule (RFC 8610) does. Its combinators follow
@@ -175,8 +175,9 @@ val map : decode:('w -> 'a) -> encode:('a -> 'w) -> 'w t -> 'a t
 
 val codec : 'a t -> 'a Codec.t
 (** [codec t] is the codec of the deterministic CBOR encoding of [t]. A view of
-    it reads each member through {!Codec.View.field}, and sets none in place: a
-    CBOR head moves every later offset. *)
+    it reads each member with [Wire.View.get], and sets none in place:
+    [Wire.View.set] raises [Invalid_argument], since a CBOR head moves every
+    later offset. *)
 
 (** {1:projection Projection to evercddl} *)
 

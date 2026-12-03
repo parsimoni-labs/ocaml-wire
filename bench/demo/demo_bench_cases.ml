@@ -136,27 +136,21 @@ let constrained_dataset =
   dataset_of_packed (Demo.constrained_data n_data) ~size:Demo.constrained_size
 
 (* A lone field read as a user of the views reads it: the record checked,
-   then the field read from its view, made once by [Codec.View.field]. *)
-let get codec field =
-  let f = Codec.View.field codec field in
-  fun buf off ->
-    let (Buf.Any b) = Buf.v buf in
-    let k = Codec.View.check codec b ~off in
-    if Codec.View.is_ok k then Ok (Codec.View.read b (Codec.View.get k) f)
-    else
-      match Codec.validate codec buf ~off with
-      | Error e -> Error e
-      | Ok () -> invalid_arg "get: the check and validate disagree"
+   then the field read from its view. *)
+let get codec field buf off =
+  match View.check codec buf ~off with
+  | Ok v -> Ok (View.get v field)
+  | Error e -> Error e
 
 (* A lone field written as a user of the views writes it: the record
    checked, then the field written in place through its view. *)
-let set codec field =
-  let f = Codec.View.field codec field in
-  fun buf off x ->
-    let (Buf.Any b) = Buf.v buf in
-    let k = Codec.View.check codec b ~off in
-    if Codec.View.is_ok k then Codec.View.set b (Codec.View.get k) f x
-    else Fmt.invalid_arg "set: %s refuses the record" (Codec.name codec)
+let set codec field buf off x =
+  match View.check codec buf ~off with
+  | Error e -> Fmt.invalid_arg "set: %a" Error.pp e
+  | Ok v -> (
+      match View.set v field x with
+      | Ok () -> ()
+      | Error e -> Fmt.invalid_arg "set: %a" Error.pp e)
 
 let tcp_frame = (Net.tcp_frame_data 1).(0)
 
@@ -173,15 +167,11 @@ let read_ip_payload = payload Net.ipv4_codec Net.bf_ip_payload
 
 (* Where the TCP header of [buf] starts, read through checked views of the
    Ethernet and IPv4 headers. *)
-let eth_payload = Codec.View.field Net.ethernet_codec Net.bf_eth_payload
-let ip_payload = Codec.View.field Net.ipv4_codec Net.bf_ip_payload
-
 let nested_tcp_off buf =
-  let (Buf.Any b) = Buf.v buf in
-  let eth = Codec.View.(get (check Net.ethernet_codec b ~off:0)) in
-  let ip = Slice.first (Codec.View.read b eth eth_payload) in
-  let ip = Codec.View.(get (check Net.ipv4_codec b ~off:ip)) in
-  Slice.first (Codec.View.read b ip ip_payload)
+  let eth = Result.get_ok (View.check Net.ethernet_codec buf ~off:0) in
+  let ip = Slice.first (View.get eth Net.bf_eth_payload) in
+  let ip = Result.get_ok (View.check Net.ipv4_codec buf ~off:ip) in
+  Slice.first (View.get ip Net.bf_ip_payload)
 
 let ip_off = Slice.first (read_eth_payload tcp_frame 0)
 let tcp_off = Slice.first (read_ip_payload tcp_frame ip_off)

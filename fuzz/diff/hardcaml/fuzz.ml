@@ -131,7 +131,7 @@ let evaluate p label padding buf off len =
 
 let reference_consumed codec oracle buf off len =
   match oracle with
-  | Some (o : Diff_codecs.c_oracle) -> o.standalone buf off len
+  | Some (o : Diff_codecs.c_oracle) -> fst (o.standalone buf off len)
   | None -> (
       let frame = Bytes.sub buf off len in
       match Wire.Codec.decode codec frame ~off:0 with
@@ -183,6 +183,8 @@ let simulator mode label codec plan oracle =
     scan = scan_input p label codec oracle;
     scan_batch = None;
     scan_index = None;
+    scan_back = None;
+    scan_reduce = None;
   }
 
 let counts = ref []
@@ -219,7 +221,7 @@ let cases =
         in
         List.iter bounded (c.corpus ());
         Some (c.label, fun raw -> List.iter bounded (c.inputs raw)))
-    Diff_codecs.scan_cases
+    Diff_codecs.hardware_cases
 
 let () =
   Fmt.epr

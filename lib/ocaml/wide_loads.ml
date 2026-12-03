@@ -24,11 +24,21 @@ let covers a f = a <= f.offset && f.offset + width_bytes f.store <= a + 8
 (* One 64-bit load serves every field it holds, as the load combining of Go's
    [memcombine] pass turns adjacent narrow loads into a wide one. A word
    starts at a multiple of 8, or ends with the prefix. Candidates are computed
-   from the fields, so the cost does not grow with [size]. *)
+   from the fields, so the cost does not grow with [size]. A field is read
+   from the first word that holds it, so where bytes are read from words too
+   ([unboxed] is false), a word whose fields an earlier word all holds is
+   never read, and is not loaded. *)
 let words ~unboxed ~size fields =
   if size < 8 then []
   else
     let last = size - 8 in
+    let held a =
+      List.filter_map
+        (fun f ->
+          if in_word ~unboxed f && covers a f then Some f.offset else None)
+        fields
+      |> List.sort_uniq Int.compare
+    in
     List.concat_map
       (fun f ->
         if not (in_word ~unboxed f) then []
@@ -38,14 +48,14 @@ let words ~unboxed ~size fields =
             [ min (f.offset / 8 * 8) last; last ])
       fields
     |> List.sort_uniq Int.compare
-    |> List.filter (fun a ->
-        let held =
-          List.filter_map
-            (fun f ->
-              if in_word ~unboxed f && covers a f then Some f.offset else None)
-            fields
-        in
-        List.length (List.sort_uniq Int.compare held) > 1)
+    |> List.filter (fun a -> List.compare_length_with (held a) 1 > 0)
+    |> List.fold_left
+         (fun kept a ->
+           let served o = List.exists (fun b -> List.mem o (held b)) kept in
+           if (not unboxed) && List.for_all served (held a) then kept
+           else a :: kept)
+         []
+    |> List.rev
 
 (* The words a prefix loads with [Boxed], where a word costs one load and a
    field a shift and a mask. A word is loaded when it holds two or more
@@ -114,7 +124,7 @@ let rec following live ~until at nodes =
         @ following live ~until (extent at n) rest
     | Test _ :: rest -> following live ~until at rest
     | Gate _ :: _ as gates -> starts live ~until at gates
-    | (Span _ | Region _) :: _ | [] -> []
+    | (Span _ | Region _ | Tail _ | Elems _ | Act _) :: _ | [] -> []
 
 and starts live ~until at = function
   | Gate (_, _, _, body) :: rest ->

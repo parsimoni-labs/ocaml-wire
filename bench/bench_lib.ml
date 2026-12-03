@@ -4,8 +4,7 @@
     definition:
     - EverParse C: generated verified C validator in a tight C loop
     - OCaml->C FFI: calling the EverParse C validator from OCaml
-    - Pure OCaml: Wire.Codec.View check, then read or set (zero-copy field
-      access)
+    - Pure OCaml: Wire.View check, then get or set (zero-copy field access)
 
     Reporting is standardized: ns/op, alloc (words), ratio vs C, throughput. *)
 
@@ -283,6 +282,37 @@ let passes ~corpus ~name ~items ~runs ~pp ~result f =
     "RESULT\t%s\t%s (%s)\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%a@."
     corpus name compiler c_best c10 c50 c90 w_best w10 w50 w90 pp (result ())
 
+external clock_ns : unit -> (int[@untagged])
+  = "bench_clock_ns_byte" "bench_clock_ns"
+[@@noalloc]
+
+(* The [p]-th per-mille of the first [n] samples, sorted. *)
+let permille a n p = a.((n - 1) * p / 1000)
+
+let measure_latency ~corpus ~filter ~name ~items ~runs ~pp ~result ~pass
+    ~stamped =
+  if selects filter name then begin
+    pass ();
+    passes ~corpus ~name ~items ~runs ~pp ~result pass;
+    let samples = Array.make items 0 in
+    (* The floor: two reads of the clock with nothing between them. *)
+    for i = 0 to items - 1 do
+      let t0 = clock_ns () in
+      samples.(i) <- clock_ns () - t0
+    done;
+    Array.sort Int.compare samples;
+    let floor = permille samples items 500 in
+    let n = stamped samples in
+    if n = 0 then Fmt.failwith "%s: no message stamped" name;
+    let a = Array.sub samples 0 n in
+    Array.sort Int.compare a;
+    let mean = float (Array.fold_left ( + ) 0 a) /. float n in
+    Fmt.pr "LATENCY\t%s\t%s (%s)\t%d\t%d\t%d\t%d\t%.2f\t%d\t%a@." corpus name
+      compiler (permille a n 500) (permille a n 990) (permille a n 999)
+      a.(n - 1)
+      mean floor pp (result ())
+  end
+
 let measure ~corpus ~filter ~name ~items ~runs ~pp f =
   if selects filter name then begin
     let result = f () in
@@ -408,6 +438,55 @@ let agree rs =
   in
   List.for_all Fun.id agree
 
+type latency = {
+  l_corpus : string;
+  l_name : string;
+  median : int;
+  p99 : int;
+  p999 : int;
+  max : int;
+  mean : float;
+  floor : int;
+}
+
+let latencies files =
+  List.concat_map
+    (fun file ->
+      In_channel.with_open_text file In_channel.input_lines
+      |> List.filter_map (fun l ->
+          match String.split_on_char '\t' l with
+          | [
+           "LATENCY"; l_corpus; l_name; median; p99; p999; max; mean; floor; _;
+          ] ->
+              let i = int_of_string in
+              Some
+                {
+                  l_corpus;
+                  l_name;
+                  median = i median;
+                  p99 = i p99;
+                  p999 = i p999;
+                  max = i max;
+                  mean = float_of_string mean;
+                  floor = i floor;
+                }
+          | _ -> None))
+    files
+
+let latency_table ls corpus =
+  let ls = List.filter (fun l -> l.l_corpus = corpus) ls in
+  let ls = List.sort (fun a b -> Float.compare a.mean b.mean) ls in
+  Fmt.pr "@.Corpus %s, wall-clock latency per item (ns), ranked by mean:@.@."
+    corpus;
+  Fmt.pr "%-58s %8s %8s %8s %9s %9s %8s@." "Implementation" "median" "p99"
+    "p99.9" "max" "mean" "clock";
+  Fmt.pr "%s@." (String.make 115 '-');
+  List.iter
+    (fun l ->
+      Fmt.pr "%-58s %8d %8d %8d %9d %9.2f %8d@." l.l_name l.median l.p99 l.p999
+        l.max l.mean l.floor)
+    ls
+
 let report ~unit files =
   let rs = results files in
   if rs = [] then
@@ -415,4 +494,6 @@ let report ~unit files =
   let corpora = uniq (List.map (fun r -> r.corpus) rs) in
   List.iter (corpus_table ~unit rs) corpora;
   summary ~unit rs corpora;
+  let ls = latencies files in
+  List.iter (latency_table ls) (uniq (List.map (fun l -> l.l_corpus) ls));
   if not (agree rs) then exit 1

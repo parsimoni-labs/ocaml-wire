@@ -120,7 +120,7 @@ let rec wide_of : type a. a typ -> (Expr_compiler.wide * (a -> int64)) option =
           fun v ->
             Int64.logand (Int64.of_int32 (UInt32.to_int32 v)) 0xFFFF_FFFFL )
   | Float32 _ when Sys.int_size <= 32 ->
-      Some (Unsigned, fun v -> float32_bits (Int32.bits_of_float v))
+      Some (Unsigned, fun v -> float32_bits (Float32.to_bits v))
   | Int32 _ when Sys.int_size <= 32 ->
       Some (Signed, fun v -> Int64.of_int32 (SInt32.to_int32 v))
   | Uint_var _ when Sys.int_size < 63 -> Some (Unsigned, Optint.Int63.to_int64)
@@ -248,20 +248,21 @@ let populate_uint16 idx reader slots runtime input_end buf base =
 
 (* Floats store their IEEE 754 bit pattern, as an unsigned number, so
    [Ref name] in a constraint sees the value the 3D side sees; a float64 fills
-   the int64 slot with it, which its predicates read. The user-facing reader
-   still returns the [float], reinterpreted via [Int*.float_of_bits]
-   elsewhere. *)
+   the int64 slot with it, which its predicates read. The bits are those of
+   the float [reader] answers at the field's offset, which {!Float32.of_bits}
+   reads with every bit of the wire's, a signalling NaN's too. *)
 
-let populate_float32 idx read =
-  if Sys.int_size > 32 then fun slots _runtime _input_end buf base ->
-    set_int_slot slots idx (Int32.to_int (read buf base) land UInt32.mask32)
-  else
-    populate_wide idx Unsigned float32_bits (fun _runtime _input_end buf base ->
-        read buf base)
+let populate_float32 idx reader =
+  let bits runtime input_end buf base =
+    Float32.to_bits (reader runtime input_end buf base)
+  in
+  if Sys.int_size > 32 then fun slots runtime input_end buf base ->
+    set_int_slot slots idx
+      (Int32.to_int (bits runtime input_end buf base) land UInt32.mask32)
+  else populate_wide idx Unsigned float32_bits bits
 
-let populate_float64 idx read =
-  populate_wide idx Unsigned Fun.id (fun _runtime _input_end buf base ->
-      read buf base)
+let populate_float64 idx reader =
+  populate_wide idx Unsigned Int64.bits_of_float reader
 
 let rec build_populate : type a.
     a typ ->
@@ -285,10 +286,8 @@ let rec build_populate : type a.
   | Uint32 _ -> populate_uint32 idx reader
   | Uint64 _ -> populate_wide idx Unsigned UInt64.to_int64 reader
   | Int64 _ -> populate_wide idx Signed Fun.id reader
-  | Float32 Little -> populate_float32 idx Bytes.get_int32_le
-  | Float32 Big -> populate_float32 idx Bytes.get_int32_be
-  | Float64 Little -> populate_float64 idx Bytes.get_int64_le
-  | Float64 Big -> populate_float64 idx Bytes.get_int64_be
+  | Float32 _ -> populate_float32 idx reader
+  | Float64 _ -> populate_float64 idx reader
   | Where { inner; _ } -> build_populate inner idx reader
   | Enum { base; cases; closed; _ } ->
       let check =
@@ -590,6 +589,9 @@ type 'r put =
   | Put : { get : 'r -> 'a; scalar : 'a scalar } -> 'r put
   | Blit : { get : 'r -> string; at : int; len : int } -> 'r put
       (** A fixed byte array: copied in after a check of its length. *)
+  | Bits32 : { get : 'r -> int; at : int; shift : int; mask : int } -> 'r put
+      (** A bitfield of a big-endian 32-bit word, which no scalar reads: or-ed
+          into the word at [at]. *)
 
 let bits_of_mask mask =
   let rec go n = if mask lsr n = 0 then n else go (n + 1) in
@@ -631,6 +633,14 @@ let write_scalar : type a. a scalar -> bytes -> int -> a -> unit =
       let p = base + off in
       Unchecked.set_u16be buf p (Unchecked.u16be buf p lor (v lsl shift))
 
+(* As [write_scalar] writes a bitfield of a 16-bit word. *)
+let write_bits32 buf base ~at ~shift ~mask v =
+  if v < 0 || v > mask then bits_too_wide ~mask v;
+  let p = base + at in
+  Unchecked.set_i32be buf p
+    (Int32.logor (Unchecked.i32be buf p)
+       (Int32.shift_left (Int32.of_int v) shift))
+
 (* The scalars whose value an int holds exactly, so a write converts it with no
    loss. *)
 let int_scalar : type a. a scalar -> bool = function
@@ -669,6 +679,31 @@ let field_scalar : type a.
       | U16 Big -> Some (Bits16be { off; shift; mask })
       | U32 _ -> None)
   | _ -> None
+
+(* How [encode] puts a field of type [typ] at [access] from [get]: as the
+   scalar the decoder reads it as, or as the bitfield of a big-endian 32-bit
+   word in the first [min_wire_size] bytes that no scalar reads, through
+   [where], [enum] and total [map] wrappers, a map's encode turning the
+   field's value into the value on the wire. [None] for a scalar an [int] does
+   not hold exactly. *)
+let rec typ_put : type a r.
+    min_wire_size:int -> field_access -> a typ -> (r -> a) -> r put option =
+ fun ~min_wire_size access typ get ->
+  match typ with
+  | Where { inner; _ } -> typ_put ~min_wire_size access inner get
+  | Enum { base; _ } -> typ_put ~min_wire_size access base get
+  | Map { inner; encode; index_bound = None; _ } ->
+      typ_put ~min_wire_size access inner (fun r -> encode (get r))
+  | _ -> (
+      match (field_scalar ~min_wire_size access typ, typ, access) with
+      | Some scalar, _, _ when int_scalar scalar -> Some (Put { get; scalar })
+      | Some _, _, _ -> None
+      | None, Bits _, Bitfield { base = U32 Big; byte_off; shift; width }
+        when byte_off >= 0
+             && byte_off <= min_wire_size - 4
+             && width < Sys.int_size - 1 ->
+          Some (Bits32 { get; at = byte_off; shift; mask = (1 lsl width) - 1 })
+      | None, _, _ -> None)
 
 (* How [decode] reads a field through [where], [enum] and total [map]
    wrappers. Their checks run in the check pass before any read, so the read
@@ -721,10 +756,8 @@ type field_reader =
 
 (* Closure access layer: reads leaves out of the buffer, resolving parameters
    through the operation's immutable evaluation context. *)
-let bytes_leaves
-    ?(sizeof_this : runtime -> Input_end.t -> bytes -> int -> int =
-      fun _ _ _ _ -> 0) ?(wide = []) (env : field_reader list) :
-    (runtime, Input_end.t, bytes, int) Expr_compiler.leaves =
+let bytes_leaves ~(sizeof_this : int ref) ?(wide = []) (env : field_reader list)
+    : (runtime, Input_end.t, bytes, int) Expr_compiler.leaves =
   let find name = List.find_opt (fun (n, _, _) -> String.equal n name) wide in
   let full name = Option.bind (find name) (fun (_, _, full) -> full) in
   {
@@ -754,7 +787,7 @@ let bytes_leaves
         match field_wire_size t with
         | Some n -> fun _ _ _ _ -> n
         | None -> invalid_arg "Codec: sizeof on variable-size type");
-    sizeof_this;
+    sizeof_this = (fun _ _ _ _ -> !sizeof_this);
     field_pos =
       (fun _ _ _ _ ->
         invalid_arg "Codec: [field_pos] only valid inside an action");
@@ -768,13 +801,13 @@ let eval_buffer_expr f runtime input_end buf base =
         raise_parse_error { e with at = base }
     | _ -> raise exn)
 
-let compile_expr ?sizeof_this env e =
-  let f = Expr_compiler.compile_int (bytes_leaves ?sizeof_this env) e in
+let compile_expr ~sizeof_this env e =
+  let f = Expr_compiler.compile_int (bytes_leaves ~sizeof_this env) e in
   fun runtime input_end buf base ->
     eval_buffer_expr f runtime input_end buf base
 
-let compile_bool_expr ?sizeof_this ?wide env e =
-  let f = Expr_compiler.compile_bool (bytes_leaves ?sizeof_this ?wide env) e in
+let compile_bool_expr ~sizeof_this ?wide env e =
+  let f = Expr_compiler.compile_bool (bytes_leaves ~sizeof_this ?wide env) e in
   fun runtime input_end buf base ->
     eval_buffer_expr f runtime input_end buf base
 
@@ -796,8 +829,7 @@ type compile_ctx = {
       (* Per-codec map from the slot of a [wide_kind] field to its kind. *)
 }
 
-let mk_ctx ?(sizeof_this = Stdlib.ref 0) ?(field_pos = 0) ~param_slots
-    ~slot_typs idx =
+let mk_ctx ~sizeof_this ?(field_pos = 0) ~param_slots ~slot_typs idx =
   { idx; sizeof_this; field_pos; param_slots; slot_typs }
 
 let slot_typ cc name =
@@ -1253,6 +1285,9 @@ type 'r compiled = {
   size_of_value : Types.eval_ctx -> 'r -> int;
   field_access : (string * (int * field_access)) list;
   field_readers : field_reader list;
+  fixed_prefix : int ref;
+      (* 3D's [sizeof (this)]: what [Sizeof_this] is in a presence condition
+         over [field_readers]. *)
   field_actions : (string * compiled_action) list;
   decode : runtime -> Input_end.t -> bytes -> int -> 'r;
   read : runtime -> Input_end.t -> bytes -> int -> 'r;
@@ -1396,7 +1431,7 @@ let bind (f : 'a Field.t) get =
     id = Field.id f;
     name = Field.name f;
     typ = Field.typ f;
-    constraint_ = Field.constraint_ f;
+    constraint_ = Field.where f;
     action = Field.action f;
     doc = Field.doc f;
     get;

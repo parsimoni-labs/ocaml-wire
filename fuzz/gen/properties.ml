@@ -93,11 +93,11 @@ let check_env_required label g bs =
       (match Wire.Codec.decode g.codec bs ~off:0 with
       | _ -> Alcobar.failf "%s decode answered with no env bound" label
       | exception Invalid_argument _ -> ());
-      match Wire.Codec.validate g.codec bs ~off:0 with
-      | Ok () -> Alcobar.failf "%s validate passed with no env bound" label
+      match Wire.View.check g.codec bs ~off:0 with
+      | Ok _ -> Alcobar.failf "%s View.check passed with no env bound" label
       | exception Invalid_argument _ -> ()
       | Error _ ->
-          Alcobar.failf "%s validate reported a parse error with no env bound"
+          Alcobar.failf "%s View.check reported a parse error with no env bound"
             label)
 
 let check_positive_encode label g value bs env sz =
@@ -116,9 +116,9 @@ let check_positive label g (value, bs) =
   if Option.is_some env then check_env_required label g bs;
   check_positive_encode label g value bs env sz
 
-let validate_one ?env g bs =
-  match Wire.Codec.validate ?env g.codec bs ~off:0 with
-  | Ok () -> `Ok
+let view_check_one ?env g bs =
+  match Wire.View.check ?env g.codec bs ~off:0 with
+  | Ok _ -> `Ok
   | exception Invalid_argument _ -> `Crash
   | Error e ->
       (* A parse error's offset is never negative. Most kinds point inside the
@@ -141,17 +141,17 @@ let validate_one ?env g bs =
         Alcobar.failf "parse error field path has an empty segment";
       `Reject
 
-let check_validate_positive label g bs =
+let check_view_positive label g bs =
   let env = positive_env g in
-  match validate_one ?env g bs with
+  match view_check_one ?env g bs with
   | `Ok -> ()
-  | `Reject -> Alcobar.failf "%s validate rejected a positive" label
-  | `Crash -> Alcobar.failf "%s validate crashed on a positive" label
+  | `Reject -> Alcobar.failf "%s View.check rejected a positive" label
+  | `Crash -> Alcobar.failf "%s View.check crashed on a positive" label
 
-let check_validate_safety label kind ?env g bs =
-  match validate_one ?env g bs with
+let check_view_safety label kind ?env g bs =
+  match view_check_one ?env g bs with
   | `Ok | `Reject -> ()
-  | `Crash -> Alcobar.failf "%s validate %s crashed" label kind
+  | `Crash -> Alcobar.failf "%s View.check %s crashed" label kind
 
 let check_decode_safety label kind ?env g bs =
   match Wire.Codec.decode ?env g.codec bs ~off:0 with
@@ -201,7 +201,7 @@ let check_encode_safety label ?env g value =
 
 (* One entry point's answer on one buffer: the value it built, the parse error
    it reported, or [Invalid_argument], which no entry point is allowed to raise
-   ([check_decode_safety] / [check_validate_safety] own that). *)
+   ([check_decode_safety] / [check_view_safety] own that). *)
 type 'a verdict = Accepted of 'a | Rejected of Wire.Error.t | Crashed
 
 let decode_at ?env g bs off =
@@ -210,47 +210,34 @@ let decode_at ?env g bs off =
   | Error e -> Rejected e
   | exception Invalid_argument _ -> Crashed
 
-let validate_at ?env g bs off =
-  match Wire.Codec.validate ?env g.codec bs ~off with
-  | Ok () -> Accepted ()
+let view_check_at ?env g bs off =
+  match Wire.View.check ?env g.codec bs ~off with
+  | Ok _ -> Accepted ()
   | Error e -> Rejected e
   | exception Invalid_argument _ -> Crashed
 
-(* Two rejections of the same buffer, blamed on the same field, must give the
-   same reason. Blamed on different fields they need not: a buffer can break
-   several fields at once, and the two paths do not reach them in the same order
-   (decode fills a record, so its field readers run in the compiler's argument
-   order; validate walks the compiled field list in declaration order). Which of
-   several genuine faults gets reported is not a property worth pinning; that a
-   fault the other path found is a fault this one found too, is. *)
-let same_rejection (a : Wire.Error.t) (b : Wire.Error.t) =
-  List.compare String.compare a.Wire.Error.field b.Wire.Error.field <> 0
-  || same_kind a b
-
-(* [Codec.validate] is the gate [codec.mli] tells a caller to run on untrusted
-   input before reading fields zero-copy, so it must answer [Error] on exactly the bytes
-   [Codec.decode] answers [Error] on, and for the same reason. Two entry points
-   of one library that disagree about which bytes are valid are a parser
-   differential inside it: what the caller validated is not what it goes on to
-   read. Only the reason is compared, not the offset -- validate reaches a
-   failing field through its own populate and may locate the same rejection at a
-   different byte. *)
-let check_decode_validate_agree label kind ?env g bs =
-  match (decode_at ?env g bs 0, validate_at ?env g bs 0) with
+(* [View.check] is the gate a caller runs on untrusted input before reading
+   fields in place, and [Codec.decode] is that check followed by a copy of every
+   field, so the two answer [Error] on exactly the same bytes, with the same
+   error. Two entry points of one library that disagree about which bytes are
+   valid are a parser differential inside it: what the caller checked is not
+   what it goes on to read. *)
+let check_decode_view_agree label kind ?env g bs =
+  match (decode_at ?env g bs 0, view_check_at ?env g bs 0) with
   | Crashed, _ -> Alcobar.failf "%s %s crashed decoder" label kind
-  | _, Crashed -> Alcobar.failf "%s %s crashed validator" label kind
+  | _, Crashed -> Alcobar.failf "%s %s crashed View.check" label kind
   | Accepted _, Accepted () -> ()
   | Rejected d, Rejected v ->
-      if not (same_rejection d v) then
+      if not (Wire.Error.equal d v) then
         Alcobar.failf
-          "%s %s: decode and validate rejected for different reasons (decode: \
-           %a, validate: %a)"
+          "%s %s: decode and View.check answer different errors (decode: %a, \
+           View.check: %a)"
           label kind Wire.Error.pp d Wire.Error.pp v
   | Accepted _, Rejected v ->
-      Alcobar.failf "%s %s: decode accepted but validate rejected (%a)" label
+      Alcobar.failf "%s %s: decode accepted but View.check rejected (%a)" label
         kind Wire.Error.pp v
   | Rejected d, Accepted () ->
-      Alcobar.failf "%s %s: validate accepted what decode rejects (%a)" label
+      Alcobar.failf "%s %s: View.check accepted what decode rejects (%a)" label
         kind Wire.Error.pp d
 
 (* One sample of the hostile-value stream, or [None] for a shape with no
@@ -263,8 +250,8 @@ let hostile_value_stream g =
 
 (* {1 Per-field view properties}
 
-   A view reads and writes one field in place through what [Codec.View.field]
-   resolved, which is a separate construction from the record populator
+   A view reads and writes one field in place through [View.get] and
+   [View.set], which is a separate construction from the record populator
    [decode] runs and the record encoder [encode] runs. Addressing one field at
    a time is therefore a second, independent reading (and writing) of the same
    bytes rather than another call into the same code, and the two can drift: a
@@ -423,78 +410,79 @@ let check_embedded_encode_agree label kind a g value =
             kind)
   | _ -> ()
 
-module View = Wire.Codec.View
-
-(* [View.field] refuses a field an input parameter places, a documented gap
-   in the interpreted views rather than a failure: skip it. *)
-let resolve a field =
-  match View.field a.acodec field with
-  | f -> Some f
-  | exception Invalid_argument _ -> None
+module View = Wire.View
 
 (* The field [f] of the record of [a] at [off] in [buf], through the view of
-   its check, or the error [validate] answers when the check refuses it. A
-   check that refuses what [validate] accepts is a failure of its own. *)
+   its check, or the error the check answers. *)
 let view_get ?env a f buf off =
-  let (Wire.Buf.Any b) = Wire.Buf.v buf in
-  let k = View.check ?env a.acodec b ~off in
-  if View.is_ok k then Ok (View.read b (View.get k) f)
-  else
-    match Wire.Codec.validate ?env a.acodec buf ~off with
-    | Error e -> Error e
-    | Ok () ->
-        Alcobar.failf "View.check of %s refuses a record validate accepts"
-          (Wire.Codec.name a.acodec)
+  match View.check ?env a.acodec buf ~off with
+  | Ok v -> Ok (View.get v f)
+  | Error e -> Error e
 
-(* An env made for the gen's codec binds nothing of the one-field wrapper of a
-   leaf: a wrapper that reads an input param has no read to stage, and one whose
-   action writes an output param takes none. *)
-let stage_get ?env a field =
+(* The env to check [a.acodec] with. An env made for the gen's codec binds
+   nothing of the one-field wrapper of a leaf: a wrapper that reads an input
+   param cannot be checked with it ([None]), and one whose action writes an
+   output param takes none. *)
+let acodec_env ?env a =
   match env with
   | Some _ when not a.aown ->
       let names =
         Wire.Private.Everparse.Raw.input_param_names
           (Wire.Private.Everparse.Raw.struct_of_codec a.acodec)
       in
-      if names <> [] then None else Option.map (view_get a) (resolve a field)
-  | _ -> Option.map (view_get ?env a) (resolve a field)
+      if names <> [] then None else Some None
+  | _ -> Some env
+
+let stage_get ?env a field =
+  Option.map (fun env -> view_get ?env a field) (acodec_env ?env a)
 
 (* What a write in place answers: the view refused before it, [set] refused
-   the value, or the value the same view reads after it. The read goes through
-   the view checked before the write, as a caller who writes a batch of fields
-   and checks again after does, so a write that breaks another field's
-   constraint still reads back. *)
-type 'a written = Unchecked | Refused | Read of 'a
+   the value with the check's error, [set] raised on a value the field's type
+   cannot hold, or the value the same view reads after it. *)
+type 'a written = Unchecked | Refused of Wire.Error.t | Raised | Read of 'a
 
-let view_set_read ?env a f buf off x =
-  let (Wire.Buf.Any b) = Wire.Buf.v buf in
-  let k = View.check ?env a.acodec b ~off in
-  if not (View.is_ok k) then Unchecked
-  else
-    let v = View.get k in
-    match View.set b v f x with
-    | exception Invalid_argument _ -> Refused
-    | () -> Read (View.read b v f)
+(* [View.set] keeps the view a record that passes its check: it writes and the
+   record still passes [View.check], or it answers [Error] or raises
+   [Invalid_argument] and leaves the buffer byte for byte as it was. Every
+   write of this file goes through here, so each one is held to that. *)
+let view_set_read label name a f buf off x =
+  match View.check a.acodec buf ~off with
+  | Error _ -> Unchecked
+  | Ok v -> (
+      let before = Bytes.copy buf in
+      let unchanged what =
+        if not (Bytes.equal buf before) then
+          Alcobar.failf "%s field %s: View.set %s and changed the buffer" label
+            name what
+      in
+      match View.set v f x with
+      | exception Invalid_argument _ ->
+          unchanged "raised";
+          Raised
+      | Error e ->
+          unchanged "answered Error";
+          Refused e
+      | Ok () -> (
+          match View.check a.acodec buf ~off with
+          | Ok _ -> Read (View.get v f)
+          | Error e ->
+              Alcobar.failf
+                "%s field %s: View.set wrote a record View.check refuses: %a"
+                label name Wire.Error.pp e))
 
 (* Whether [f] takes a write at all: writing back the value it reads must not
-   be refused. A field with no constant place, or a shape with no writer, is a
-   documented gap of [View.set], skipped like a field [resolve] refuses. *)
-let writable a f bs =
+   be refused. A path and a component of an ASN.1 or CBOR codec raise on any
+   write, by design, and are skipped. *)
+let writable label name a f bs =
   match view_get a f bs 0 with
   | Ok x -> (
-      match view_set_read a f (Bytes.copy bs) 0 x with
+      match view_set_read label name a f (Bytes.copy bs) 0 x with
       | Read _ -> true
-      | Unchecked | Refused -> false)
+      | Unchecked | Refused _ | Raised -> false)
   | Error _ | (exception Invalid_argument _) -> false
 
-let stage_set a field bs =
-  match resolve a field with
-  | Some f when writable a f bs -> Some f
-  | Some _ | None -> None
-
 (* A view's read against the value the canonical bytes were encoded from: the
-   resolved field and the encoder, over one buffer, with no shared code between
-   them. *)
+   view and the encoder, over one buffer, with no shared code between them. *)
 let check_field_get label ?env a value bs =
   List.iter
     (fun fc ->
@@ -505,77 +493,69 @@ let check_field_get label ?env a value bs =
           | Some get -> (
               match get bs 0 with
               | exception Invalid_argument m ->
-                  Alcobar.failf
-                    "%s field %s: View.read raised on a positive: %s" label
-                    f.name m
+                  Alcobar.failf "%s field %s: View.get raised on a positive: %s"
+                    label f.name m
               | Error e ->
                   Alcobar.failf "%s field %s: View.check refused a positive: %a"
                     label f.name Wire.Error.pp e
               | Ok got ->
                   if not (f.equal got (f.proj value)) then
                     Alcobar.failf
-                      "%s field %s: View.read reads back a value the encoder \
+                      "%s field %s: View.get reads back a value the encoder \
                        did not write"
                       label f.name)))
     a.achecks
 
-(* [View.set] then [View.read]: the resolved writer against the resolved
-   reader. [set] is documented to refuse a value the field cannot hold and to
-   leave the buffer untouched when it does, so a refusal is one of the two
-   accepted outcomes; what is not accepted is writing bytes that read back as a
-   different value, which puts a number on the wire the caller never asked
-   for. A positive value may be refused too: a span whose length another
+(* [View.set] then [View.get]: a write either lands, and reads back as the
+   value written, or is refused with the buffer untouched ([view_set_read]
+   holds every write to that). What is not accepted is writing bytes that read
+   back as a different value, which puts a number on the wire the caller never
+   asked for. A positive value may be refused too: a span whose length another
    field holds takes only values of that length. *)
 let check_field_set label a target bs =
   List.iter
     (fun (Field_check f) ->
-      match stage_set a f.field bs with
-      | None -> ()
-      | Some rf -> (
-          let buf = Bytes.copy bs in
-          let want = f.proj target in
-          match view_set_read a rf buf 0 want with
-          | Unchecked -> ()
-          | Refused ->
-              if not (Bytes.equal buf bs) then
-                Alcobar.failf
-                  "%s field %s: View.set refused a value after writing to the \
-                   buffer"
-                  label f.name
-          | Read got ->
-              if not (f.equal got want) then
-                Alcobar.failf
-                  "%s field %s: View.set wrote a value View.read reads back as \
-                   a different one"
-                  label f.name))
+      if writable label f.name a f.field bs then
+        let want = f.proj target in
+        match view_set_read label f.name a f.field (Bytes.copy bs) 0 want with
+        | Unchecked | Refused _ | Raised -> ()
+        | Read got ->
+            if not (f.equal got want) then
+              Alcobar.failf
+                "%s field %s: View.set wrote a value View.get reads back as a \
+                 different one"
+                label f.name)
     a.achecks
 
-(* A value [View.set] will not put in a field is a value the record encoder
-   must not put there either. The two width and length checks are written
-   separately -- the view's writer, and the per-field encoder inside
-   [Codec.encode] -- so one can gain a refusal the other does not have, and
-   then the same frame is legal through one entry point and refused through the
-   other. Fixed-size codecs only: with a runtime-sized field the value's own
-   length changes the frame's size instead of overflowing a declared one, so
-   the two are answering different questions. *)
+(* A value [View.set] raises on is one the field's type cannot hold whatever
+   the bytes, so the record encoder must refuse it too. The two width and
+   length checks are written separately -- the view's writer, and the per-field
+   encoder inside [Codec.encode] -- so one can gain a refusal the other does
+   not have, and then the same frame is legal through one entry point and
+   refused through the other. A value [set] answers [Error] for breaks a
+   constraint of the record it was written into, which says nothing of the
+   record [encode] is given. Fixed-size codecs only: with a runtime-sized field
+   the value's own length changes the frame's size instead of overflowing a
+   declared one, so the two are answering different questions. *)
 let check_field_set_refusal label a record bs =
   if Option.is_some (Wire.Codec.fixed_size a.acodec) then
     List.iter
       (fun (Field_check f) ->
-        match stage_set a f.field bs with
-        | None -> ()
-        | Some rf -> (
-            match view_set_read a rf (Bytes.copy bs) 0 (f.proj record) with
-            | Unchecked | Read _ -> ()
-            | Refused -> (
-                let out = Bytes.create (Bytes.length bs) in
-                match Wire.Codec.encode a.acodec record out ~off:0 with
-                | exception Invalid_argument _ -> ()
-                | () ->
-                    Alcobar.failf
-                      "%s field %s: View.set refuses this value but \
-                       Codec.encode writes the same record"
-                      label f.name)))
+        if writable label f.name a f.field bs then
+          match
+            view_set_read label f.name a f.field (Bytes.copy bs) 0
+              (f.proj record)
+          with
+          | Unchecked | Read _ | Refused _ -> ()
+          | Raised -> (
+              let out = Bytes.create (Bytes.length bs) in
+              match Wire.Codec.encode a.acodec record out ~off:0 with
+              | exception Invalid_argument _ -> ()
+              | () ->
+                  Alcobar.failf
+                    "%s field %s: View.set raises on this value but \
+                     Codec.encode writes the same record"
+                    label f.name))
       a.achecks
 
 (* Read a field now and hand back a predicate that re-reads it later. Lets a
@@ -599,16 +579,13 @@ let field_snapshot ?env a buf fc =
                     | Error _ -> false
                     | Ok after -> f.equal before after )))
 
-(* The other fields of [a] read through the view [v] of [b], as predicates
-   that read them again through it. *)
-let view_snapshots a b v others =
-  List.filter_map
+(* The other fields of [a] read through the view [v], as predicates that read
+   them again through it. *)
+let view_snapshots v others =
+  List.map
     (fun (Field_check o) ->
-      Option.map
-        (fun rf ->
-          let before = View.read b v rf in
-          (o.name, fun () -> o.equal before (View.read b v rf)))
-        (resolve a o.field))
+      let before = View.get v o.field in
+      (o.name, fun () -> o.equal before (View.get v o.field)))
     others
 
 (* Write locality, and its mirror, read independence: setting one field must
@@ -616,33 +593,29 @@ let view_snapshots a b v others =
    on a sibling's value. Both directions are the same experiment, run through
    one view. Restricted to fixed-size codecs, where every field has a static
    offset and size, because a variable layout makes the dependency real:
-   setting a length field genuinely moves the span that follows it. *)
-(* The fields of [snaps] read the same after [View.set] wrote [x] as the field
-   [name] through the view [v]. *)
-let reads_unchanged label b v rf x name snaps =
-  match View.set b v rf x with
+   setting a length field genuinely moves the span that follows it. A refused
+   write leaves the buffer as it was, so the other fields read the same after
+   it too. *)
+let reads_unchanged label v f x name snaps =
+  (match View.set v f x with
   | exception Invalid_argument _ -> ()
-  | () ->
-      List.iter
-        (fun (other, same) ->
-          if not (same ()) then
-            Alcobar.failf "%s: View.set on field %s changed what field %s reads"
-              label name other)
-        snaps
+  | Ok () | Error _ -> ());
+  List.iter
+    (fun (other, same) ->
+      if not (same ()) then
+        Alcobar.failf "%s: View.set on field %s changed what field %s reads"
+          label name other)
+    snaps
 
 (* One field of [check_field_locality]: write it through a view and check the
    reads of the [others] it snapshot. *)
 let field_locality label a target bs others (Field_check f) =
-  match stage_set a f.field bs with
-  | None -> ()
-  | Some rf ->
-      let buf = Bytes.copy bs in
-      let (Wire.Buf.Any b) = Wire.Buf.v buf in
-      let k = View.check a.acodec b ~off:0 in
-      if View.is_ok k then
-        let v = View.get k in
-        reads_unchanged label b v rf (f.proj target) f.name
-          (view_snapshots a b v others)
+  if writable label f.name a f.field bs then
+    match View.check a.acodec (Bytes.copy bs) ~off:0 with
+    | Error _ -> ()
+    | Ok v ->
+        reads_unchanged label v f.field (f.proj target) f.name
+          (view_snapshots v others)
 
 let check_field_locality label a target bs =
   let checks = a.achecks in
@@ -665,7 +638,8 @@ let first_difference a b =
   in
   go 0
 
-(* Writing back exactly what the view just read must not move a byte. The
+(* Writing back exactly what the view just read must not move a byte, and must
+   not be refused: the record it leaves is the one that passed the check. The
    positive stream's bytes are [encode]'s own output, so they are already the
    canonical spelling of every field and there is nothing for a re-write to
    normalise. This is the only check in the file that observes which bytes a
@@ -674,28 +648,23 @@ let first_difference a b =
 let check_field_write_back label a bs =
   List.iter
     (fun (Field_check f) ->
-      match resolve a f.field with
-      | None -> ()
-      | Some rf -> (
-          match view_get a rf bs 0 with
-          | exception Invalid_argument _ -> ()
-          | Error _ -> ()
-          | Ok x -> (
-              let buf = Bytes.copy bs in
-              match view_set_read a rf buf 0 x with
-              | Unchecked -> ()
-              | Refused ->
-                  if not (Bytes.equal buf bs) then
-                    Alcobar.failf
-                      "%s field %s: View.set refused a value after writing to \
-                       the buffer"
-                      label f.name
-              | Read _ ->
-                  if not (Bytes.equal buf bs) then
-                    Alcobar.failf
-                      "%s field %s: writing back the value View.read just read \
-                       changed the canonical encoding at byte %d"
-                      label f.name (first_difference buf bs))))
+      match view_get a f.field bs 0 with
+      | exception Invalid_argument _ -> ()
+      | Error _ -> ()
+      | Ok x -> (
+          let buf = Bytes.copy bs in
+          match view_set_read label f.name a f.field buf 0 x with
+          | Unchecked | Raised -> ()
+          | Refused e ->
+              Alcobar.failf
+                "%s field %s: View.set refused the value View.get just read: %a"
+                label f.name Wire.Error.pp e
+          | Read _ ->
+              if not (Bytes.equal buf bs) then
+                Alcobar.failf
+                  "%s field %s: writing back the value View.get just read \
+                   changed the canonical encoding at byte %d"
+                  label f.name (first_difference buf bs)))
     a.achecks
 
 (* Setting every field of [other]'s bytes in turn to [value]'s is an encode of
@@ -703,29 +672,28 @@ let check_field_write_back label a bs =
    [encode] writes. Fixed-size codecs only: with a variable layout the fields
    have to be written in an order the offsets agree with, and a skipped field
    leaves a hole the comparison would blame on the wrong writer. Inconclusive,
-   and so skipped, as soon as one field takes no write or refuses its own
-   value. *)
-(* Whether [View.set] wrote the field of [value] in the view [v]. *)
-let wrote_field a b v value bs (Field_check f) =
-  match stage_set a f.field bs with
-  | None -> false
-  | Some rf -> (
-      match View.set b v rf (f.proj value) with
-      | exception Invalid_argument _ -> false
-      | () -> true)
+   and so skipped, as soon as one field takes no write or refuses its value,
+   as a constraint over two fields refuses the first of them written alone. *)
+let wrote_field label a v value bs (Field_check f) =
+  writable label f.name a f.field bs
+  &&
+  match View.set v f.field (f.proj value) with
+  | exception Invalid_argument _ -> false
+  | Ok () -> true
+  | Error _ -> false
 
 let sweep label a value bs buf =
-  let (Wire.Buf.Any b) = Wire.Buf.v buf in
-  let k = View.check a.acodec b ~off:0 in
-  if
-    View.is_ok k
-    && List.for_all (wrote_field a b (View.get k) value bs) a.achecks
-    && not (Bytes.equal buf bs)
-  then
-    Alcobar.failf
-      "%s: writing every field with View.set does not reproduce the bytes \
-       Codec.encode writes (first difference at byte %d)"
-      label (first_difference buf bs)
+  match View.check a.acodec buf ~off:0 with
+  | Error _ -> ()
+  | Ok v ->
+      if
+        List.for_all (wrote_field label a v value bs) a.achecks
+        && not (Bytes.equal buf bs)
+      then
+        Alcobar.failf
+          "%s: writing every field with View.set does not reproduce the bytes \
+           Codec.encode writes (first difference at byte %d)"
+          label (first_difference buf bs)
 
 let check_field_set_sweep label a value bs other =
   if Option.is_some (Wire.Codec.fixed_size a.acodec) && a.achecks <> [] then
@@ -757,19 +725,15 @@ let check_fields label a g (value, bs) other hostile =
       hostile
   end
 
-(* The views against the two things that are supposed to license them.
-
-   [validate] is the gate the views stand for, so a buffer it accepts must be
-   one [View.check] accepts, and safe for every read the codec offers.
-
-   [decode] builds the same record through a third construction again, the
-   record populator. Where it accepts, every field it filled in must equal what
-   the view reads of the same bytes. On this stream the values come from the
-   fuzzer's byte generators rather than from any encoder, so neither side is
-   reading back something it wrote. *)
+(* The views against the record populator. [View.check] is the gate the views
+   stand for, so every read of a record it accepts is safe. [decode] builds the
+   same record through another construction again; where it accepts, every
+   field it filled in must equal what the view reads of the same bytes. On this
+   stream the values come from the fuzzer's byte generators rather than from
+   any encoder, so neither side is reading back something it wrote. *)
 let check_field_reads label kind ?env a g bs =
-  let validated =
-    match validate_at ?env g bs 0 with Accepted () -> true | _ -> false
+  let checked =
+    match view_check_at ?env g bs 0 with Accepted () -> true | _ -> false
   in
   let decoded =
     match Wire.Codec.decode ?env g.codec bs ~off:0 with
@@ -777,7 +741,7 @@ let check_field_reads label kind ?env a g bs =
     | Error _ -> None
     | exception Invalid_argument _ -> None
   in
-  if validated || Option.is_some decoded then
+  if checked || Option.is_some decoded then
     List.iter
       (fun (Field_check f) ->
         match stage_get ?env a f.field with
@@ -785,9 +749,9 @@ let check_field_reads label kind ?env a g bs =
         | Some get -> (
             match get bs 0 with
             | exception Invalid_argument m ->
-                if validated then
+                if checked then
                   Alcobar.failf
-                    "%s %s field %s: View.read raised on a buffer validate \
+                    "%s %s field %s: View.get raised on a buffer View.check \
                      accepted: %s"
                     label kind f.name m
             | Error _ -> ()
@@ -796,7 +760,7 @@ let check_field_reads label kind ?env a g bs =
                   (fun record ->
                     if not (f.equal got (f.proj record)) then
                       Alcobar.failf
-                        "%s %s field %s: View.read and Codec.decode read \
+                        "%s %s field %s: View.get and Codec.decode read \
                          different values from the same bytes"
                         label kind f.name)
                   decoded))
@@ -805,38 +769,56 @@ let check_field_reads label kind ?env a g bs =
 (* {1 Windows and folds} *)
 
 (* [View.check ~len] checks the record in its window alone, so it must answer
-   what [validate] answers on a copy of the window. The windows are the prefix
-   the record declares, a byte less, and the whole buffer. *)
-let check_window label kind ?env a bs =
+   what [View.check] answers on a copy of the window, error for error. The
+   windows are the prefix the record declares, a byte less, and the whole
+   buffer. A window or an offset the buffer does not hold is no misuse but an
+   [Unexpected_eof] at the offset: [View.check] never raises on its buffer. *)
+let check_window_env label kind ?env a bs =
   let c = a.acodec in
   let n = Bytes.length bs in
+  let answer f =
+    match f () with
+    | Ok _ -> Ok ()
+    | Error e -> Error e
+    | exception Invalid_argument m ->
+        Alcobar.failf "%s %s: View.check raised: %s" label kind m
+  in
   let window len =
     if len >= 0 && len <= n then begin
-      let (Wire.Buf.Any b) = Wire.Buf.v bs in
-      let viewed =
-        match View.check ?env ~len c b ~off:0 with
-        | k -> Some (View.is_ok k)
-        | exception Invalid_argument _ -> None
+      let viewed = answer (fun () -> View.check ?env ~len c bs ~off:0) in
+      let copied =
+        answer (fun () -> View.check ?env c (Bytes.sub bs 0 len) ~off:0)
       in
-      let validated =
-        match Wire.Codec.validate ?env c (Bytes.sub bs 0 len) ~off:0 with
-        | Ok () -> Some true
-        | Error _ -> Some false
-        | exception Invalid_argument _ -> None
-      in
-      if viewed <> validated then
+      if not (Result.equal ~ok:( = ) ~error:Wire.Error.equal viewed copied) then
         Alcobar.failf
-          "%s %s: View.check ~len:%d and validate of the %d-byte window \
+          "%s %s: View.check ~len:%d and View.check of the %d-byte window \
            disagree"
           label kind len len
     end
   in
+  let outside what ?len off =
+    match answer (fun () -> View.check ?env ?len c bs ~off) with
+    | Error { kind = Wire.Error.Unexpected_eof _; at; _ } when at = off -> ()
+    | Ok () -> Alcobar.failf "%s %s: View.check accepted %s" label kind what
+    | Error e ->
+        Alcobar.failf
+          "%s %s: View.check of %s answered %a, not an Unexpected_eof at %d"
+          label kind what Wire.Error.pp e off
+  in
+  outside "a negative offset" (-1);
+  outside "an offset past the buffer" (n + 1);
+  outside "a window past the buffer" ~len:(n + 1) 0;
   window n;
   match Wire.Codec.size_at ?env c bs ~off:0 with
   | Ok sz ->
       window sz;
       window (sz - 1)
   | Error _ | (exception Invalid_argument _) -> ()
+
+let check_window label kind ?env a bs =
+  match acodec_env ?env a with
+  | None -> ()
+  | Some env -> check_window_env label kind ?env a bs
 
 (* A fold over records back to back hands [f] the fields decode reads of each
    record, in order, and stops with an error where decode refuses one, with the
@@ -963,9 +945,10 @@ let check_offset_invariance label ?env a g pad bs =
     let bs' = pad_before pad bs in
     check_shifted label "Codec.decode" ~k ~same:g.equal (decode_at ?env g bs 0)
       (decode_at ?env g bs' k);
-    check_shifted label "Codec.validate" ~k
+    check_shifted label "View.check" ~k
       ~same:(fun () () -> true)
-      (validate_at ?env g bs 0) (validate_at ?env g bs' k);
+      (view_check_at ?env g bs 0)
+      (view_check_at ?env g bs' k);
     (* [size_at] takes no env, so on a codec with an input param it would
        resolve the parametric size to 0 at both bases and compare two wrong
        answers. The question is not statable through that entry point. *)
@@ -994,7 +977,7 @@ let check_offset_invariance label ?env a g pad bs =
                 in
                 check_shifted
                   (Fmt.str "%s field %s" label f.name)
-                  "View.read" ~k ~same:f.equal (read bs 0) (read bs' k)))
+                  "View.get" ~k ~same:f.equal (read bs 0) (read bs' k)))
       a.achecks
   end
 
@@ -1153,7 +1136,7 @@ let check_short_prefix label kind ?env g bs =
 let check_read_purity label kind ?env a g bs =
   let before = Bytes.copy bs in
   ignore (decode_at ?env g bs 0);
-  ignore (validate_at ?env g bs 0);
+  ignore (view_check_at ?env g bs 0);
   ignore (size_at g bs 0);
   List.iter (fun fc -> ignore (field_snapshot ?env a bs fc)) a.achecks;
   if not (Bytes.equal bs before) then
@@ -1179,7 +1162,7 @@ let check_repeated label what ~same first second =
         label what
 
 (* Reading one frame must not change the answer to a question about another.
-   [decode], [validate] and the staged readers of a field carrying an action
+   [decode], [View.check] and the staged readers of a field carrying an action
    all share one domain-local scratch array, each clearing on entry as much of
    it as it believes it needs; a slot one of them leaves set and another reads
    before setting is one frame's field value answering for a different frame,
@@ -1190,21 +1173,22 @@ let check_repeated label what ~same first second =
 let check_frame_isolation label kind ?env a g bs interloper =
   let snaps = List.filter_map (field_snapshot ?env a bs) a.achecks in
   let alone_decode = decode_at ?env g bs 0 in
-  let alone_validate = validate_at ?env g bs 0 in
+  let alone_check = view_check_at ?env g bs 0 in
   let alone_size = size_at g bs 0 in
   (* Push the second frame through every read path, the staged readers already
      in hand included, so it is one reader that sees both buffers. *)
   ignore (decode_at ?env g interloper 0);
-  ignore (validate_at ?env g interloper 0);
+  ignore (view_check_at ?env g interloper 0);
   ignore (size_at g interloper 0);
   List.iter (fun (_, same) -> ignore (same interloper)) snaps;
   List.iter (fun fc -> ignore (field_snapshot ?env a interloper fc)) a.achecks;
   let label = Fmt.str "%s %s" label kind in
   check_repeated label "Codec.decode" ~same:g.equal alone_decode
     (decode_at ?env g bs 0);
-  check_repeated label "Codec.validate"
+  check_repeated label "View.check"
     ~same:(fun () () -> true)
-    alone_validate (validate_at ?env g bs 0);
+    alone_check
+    (view_check_at ?env g bs 0);
   if alone_size <> size_at g bs 0 then
     Alcobar.failf
       "%s: Codec.size_at answered differently once another frame had been read"
@@ -1213,7 +1197,7 @@ let check_frame_isolation label kind ?env a g bs interloper =
     (fun (name, same) ->
       if not (same bs) then
         Alcobar.failf
-          "%s: View.read of field %s reads a different value once the same \
+          "%s: View.get of field %s reads a different value once the same \
            field has been read in another frame"
           label name)
     snaps
@@ -1221,9 +1205,9 @@ let check_frame_isolation label kind ?env a g bs interloper =
 (* {1 Fast paths against the general path}
 
    [Codec] compiles a codec on first use and picks fast paths from its shape:
-   a plain decode and validate over a fixed frame, interval tests and byte
+   a plain decode and check over a fixed frame, interval tests and byte
    tables, a layout pass over byte spans, a staged encode, [View.check] and
-   [View.read]. Each must answer exactly what the general path answers: the
+   [View.get]. Each must answer exactly what the general path answers: the
    same value, the same error at the same offset for the same field, the same
    bytes, the same [Invalid_argument]. {!Wire.Private.Testing.general} is the
    same codec with every fast path off, the oracle for a performance rewrite.
@@ -1287,21 +1271,14 @@ let warm c = ignore (Wire.Codec.min_size c)
 let decode_answer ?env c bs =
   answer_result (fun () -> Wire.Codec.decode ?env c bs ~off:0)
 
-let validate_answer ?env c bs =
-  answer_result (fun () -> Wire.Codec.validate ?env c bs ~off:0)
-
-(* Whether [View.check] of [c] accepts the record at 0 of [bs]. *)
+(* [View.check] of [c] on the record at 0 of [bs], its view dropped. *)
 let check_answer_of ?env c bs =
-  answer (fun () ->
-      let (Wire.Buf.Any b) = Wire.Buf.v bs in
-      View.is_ok (View.check ?env c b ~off:0))
+  answer_result (fun () -> Result.map ignore (View.check ?env c bs ~off:0))
 
-(* [View.read] of [f] in the view of [c], on a record [View.check] accepts. *)
+(* [View.get] of [f] in the view of [c] of the record at 0 of [bs]. *)
 let view_read ?env c f bs =
-  answer (fun () ->
-      let f = View.field c f in
-      let (Wire.Buf.Any b) = Wire.Buf.v bs in
-      View.read b (View.get (View.check ?env c b ~off:0)) f)
+  answer_result (fun () ->
+      Result.map (fun v -> View.get v f) (View.check ?env c bs ~off:0))
 
 let unit_equal () () = true
 
@@ -1309,11 +1286,11 @@ let check_core label ?env ~equal ~names:((nf, fast), (ng, general)) bs =
   check_answer label "Codec.decode" ~equal
     (nf, decode_answer ?env fast bs)
     (ng, decode_answer ?env general bs);
-  check_answer label "Codec.validate" ~equal:unit_equal
-    (nf, validate_answer ?env fast bs)
-    (ng, validate_answer ?env general bs)
+  check_answer label "View.check" ~equal:unit_equal
+    (nf, check_answer_of ?env fast bs)
+    (ng, check_answer_of ?env general bs)
 
-(* [decode] and [validate] of a warm codec against the general path. Cheap,
+(* [decode] and [View.check] of a warm codec against the general path. Cheap,
    and for a composition drawn per sample the general codec is drawn with it. *)
 let check_fast_general_core label kind ?env g general bs =
   warm g.codec;
@@ -1323,41 +1300,24 @@ let check_fast_general_core label kind ?env g general bs =
     ~names:(("the fast path", g.codec), ("the general path", general))
     bs
 
-(* [check] of the warm codec against [check] of the general one and against
-   [validate], then [read] of each field on both, where the check accepts. *)
+(* [check] of the warm codec against [check] of the general one, then [get] of
+   each field on both, where the check accepts. *)
 let check_accessors label ?env ~fast ~general checks bs =
   let fast_valid = check_answer_of ?env fast bs in
-  check_answer label "View.check" ~equal:Bool.equal
+  check_answer label "View.check" ~equal:unit_equal
     ("the fast path", fast_valid)
     ("the general path", check_answer_of ?env general bs);
-  (* A misuse names the call that refused it: [View.check] or
-     [Codec.validate]. The two must refuse the same misuse. *)
-  let misuse = function
-    | Invalid m -> (
-        match String.index_opt m ':' with
-        | Some i -> Invalid (String.sub m i (String.length m - i))
-        | None -> Invalid m)
-    | (Value _ | Parse _) as a -> a
-  in
-  let accepted = function
-    | Value () -> Value true
-    | Parse _ -> Value false
-    | Invalid _ as a -> misuse a
-  in
-  check_answer label "View.check against validate" ~equal:Bool.equal
-    ("View.check", misuse fast_valid)
-    ("Codec.validate", accepted (validate_answer ?env general bs));
   match fast_valid with
-  | Value true ->
+  | Value () ->
       List.iter
         (fun (Field_check f) ->
           check_answer label
-            ("View.read of field " ^ f.name)
+            ("View.get of field " ^ f.name)
             ~equal:f.equal
             ("the fast path", view_read ?env fast f.field bs)
             ("the general path", view_read ?env general f.field bs))
         checks
-  | Value false | Parse _ | Invalid _ -> ()
+  | Parse _ | Invalid _ -> ()
 
 let check_fast_general label kind ?env a g bs =
   check_fast_general_core label kind ?env g a.ggeneral bs;
@@ -1417,15 +1377,15 @@ let check_cold_warm label kind ?env a g bs =
       (snd names, f g.codec)
   in
   cold_vs_warm "Codec.decode" ~equal:g.equal (fun c -> decode_answer ?env c bs);
-  cold_vs_warm "Codec.validate" ~equal:unit_equal (fun c ->
-      validate_answer ?env c bs);
-  check_answer label "View.check" ~equal:Bool.equal
+  cold_vs_warm "View.check" ~equal:unit_equal (fun c ->
+      check_answer_of ?env c bs);
+  check_answer label "View.check" ~equal:unit_equal
     (fst names, check_answer_of ?env (Testing.fresh a.acodec) bs)
     (snd names, check_answer_of ?env a.acodec bs);
   match a.achecks with
-  | Field_check f :: _ when check_answer_of ?env a.acodec bs = Value true ->
+  | Field_check f :: _ when check_answer_of ?env a.acodec bs = Value () ->
       check_answer label
-        ("View.read of field " ^ f.name)
+        ("View.get of field " ^ f.name)
         ~equal:f.equal
         (fst names, view_read ?env (Testing.fresh a.acodec) f.field bs)
         (snd names, view_read ?env a.acodec f.field bs)
@@ -1469,7 +1429,7 @@ let check_encode_paths label kind ?env a g value =
           [ (n, 0); (n - 1, 0); (n + 3, 3) ]
 
 (* [View.set] of each field on the fast and the general codec, from the same
-   buffer. *)
+   buffer: the same answer and the same bytes after it. *)
 let check_set_paths label a value bs =
   List.iter
     (fun (Field_check f) ->
@@ -1477,10 +1437,10 @@ let check_set_paths label a value bs =
         let buf = Bytes.copy bs in
         map_answer
           (fun () -> Bytes.to_string buf)
-          (answer (fun () ->
-               let rf = View.field c f.field in
-               let (Wire.Buf.Any b) = Wire.Buf.v buf in
-               View.set b (View.get (View.check c b ~off:0)) rf (f.proj value)))
+          (answer_result (fun () ->
+               match View.check c buf ~off:0 with
+               | Ok v -> View.set v f.field (f.proj value)
+               | Error e -> Error e))
       in
       check_answer label
         ("View.set of field " ^ f.name)

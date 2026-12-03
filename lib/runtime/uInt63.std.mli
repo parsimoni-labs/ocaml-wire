@@ -17,8 +17,26 @@ val check_encode : size:int -> t -> unit
     number on the wire that nothing downstream can tell from the one the caller
     meant. *)
 
-val to_int : t -> int
+val [@zero_alloc] to_int : t -> int
 (** [to_int t] is the value as a native [int]. Exact on a 64-bit host. *)
 
-val of_int : int -> t
+val [@zero_alloc] of_int : int -> t
 (** [of_int n] is [n] as a {!type-t}. *)
+
+val int_eq : (t, int) Type.eq option
+(** The proof that {!type-t} is [int], on a host whose [int] holds 63 bits. *)
+
+val be : bytes -> int -> size:int -> t
+(** [be buf off ~size] is the big-endian value of the [size] bytes at [off], its
+    low 63 bits where [size] is more than 7. Raises [Invalid_argument] if the
+    bytes are not in [buf]. *)
+
+val le : bytes -> int -> size:int -> t
+(** [le buf off ~size] is {!be} for a little-endian value. *)
+
+val set_be : bytes -> int -> size:int -> t -> unit
+(** [set_be buf off ~size v] writes [v] big-endian in the [size] bytes at [off].
+    Raises [Invalid_argument] as {!check_encode} does. *)
+
+val set_le : bytes -> int -> size:int -> t -> unit
+(** [set_le buf off ~size v] is {!set_be} for a little-endian value. *)

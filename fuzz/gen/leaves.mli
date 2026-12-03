@@ -244,7 +244,7 @@ val variants_u16be : [ `High | `One | `Zero ] t
 
 val bounded_u8 : min:int -> max:int -> Wire.UInt8.t t
 (** [bounded_u8 ~min ~max] generates for a single-field record whose
-    [Wire.uint8] field carries a [~self_constraint] [min <= v <= max]. *)
+    [Wire.uint8] field carries a [~where] [min <= v <= max]. *)
 
 val bounded_u16be : Wire.UInt16.t t
 (** [bounded_u16be] is {!bounded_u8} over a [Wire.uint16be] in [[1000, 60000]].
@@ -255,19 +255,16 @@ val bounded_u32be : Wire.UInt32.t t
     [[1000, 1_000_000]]. *)
 
 val codec_where : (Wire.UInt8.t * Wire.UInt8.t) t
-(** [codec_where] generates for a two-{!uint8} record whose codec carries
+(** [codec_where] generates for a two-{!uint8} record whose second field carries
     [~where:(a < b)]. *)
 
-val typ_where : (Wire.UInt8.t * Wire.UInt8.t) t
-(** [typ_where] generates for a two-{!uint8} record whose second field's typ is
-    [Wire.where (len < 2) uint8]. *)
-
 val field_constraint : (Wire.UInt8.t * Wire.UInt8.t) t
-(** [field_constraint] exercises [Wire.Field.v ~constraint_] with a constraint
+(** [field_constraint] exercises [Wire.Field.v ~where] with a constraint
     referencing a previous field. *)
 
 val field_int : (Wire.UInt8.t * Wire.UInt8.t) t
 (** [field_int] exercises {!Wire.Field.int} in a field self constraint. *)
 
 val self_int64 : Wire.UInt64.t t
-(** [self_int64] exercises [Wire.Field.v ~self_int64] over a 64-bit field. *)
+(** [self_int64] exercises [Wire.Field.v ~where] over a 64-bit field read with
+    [Wire.Field.int64]. *)

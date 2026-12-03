@@ -43,33 +43,48 @@ let paths c =
   let rec go prefix (view : Wire_ocaml.Views.t) =
     List.concat_map
       (function
-        | Wire_ocaml.Views.Int { name; _ } -> [ prefix ^ name ]
+        | Wire_ocaml.Views.Int { name; _ } | Num { name; _ } ->
+            [ prefix ^ name ]
         | Record { name; view; _ } -> go (prefix ^ name ^ ".") view
-        | Bool _ | Bytes _ -> [])
+        | Bool _ | Bytes _ | Uint _ | Elements _ | Cases _ -> [])
       view.members
   in
   go "" (Wire_ocaml.Views.v c)
 
 (* Each module, with a fold of every integer field, and the packet stack's
-   with a fold of none too. *)
+   with a fold of none too; the module of a codec with parameters with
+   none. *)
 let modules =
   let v n c = Wire_rust.v ~name:n ~fold:(paths c) c in
   [
     v "ipv4" Schemas.ipv4;
-    v "checked" Schemas.checked;
+    Wire_rust.v ~name:"checked" ~fold:(paths Schemas.checked)
+      ~reduces:[ Wire_ocaml.reduce ~name:"stats" Schemas.checked_stats ]
+      Schemas.checked;
     v "mixed" Schemas.mixed;
     v "small" Schemas.small;
     v "eth" Schemas.eth;
     v "wide" Schemas.wide;
     v "signed" Schemas.signed;
+    v "flags" Schemas.flags;
+    v "unmapped" Schemas.mapped;
+    v "defaults" Schemas.defaults;
     v "sized" Schemas.sized;
     v "overflow" Schemas.overflow;
     v "remainder" Schemas.remainder;
     v "gated" (Schemas.gated 8);
     v "nested" (Schemas.nested 8);
     v "shared" Schemas.shared;
+    v "cases" Schemas.cases;
+    Wire_rust.v ~name:"framed" ~fold:[ "kind"; "body" ] Schemas.framed;
+    Wire_rust.v ~name:"texts" ~fold:[ "body"; "last" ] Schemas.texts;
+    Wire_rust.v ~name:"slices" ~fold:[ "body"; "last" ] Schemas.slices;
     v "stack" Packet_stack.codec;
     Wire_rust.v ~name:"stack_checks" ~fold:[] Packet_stack.codec;
+    Wire_rust.v ~name:"literals" ~fold:[ "body" ] Schemas.literals;
+    (* A fold takes no input parameter. *)
+    Wire_rust.v ~name:"sized_by" Schemas.sized_by;
+    Wire_rust.v ~name:"params" Schemas.params;
     v "capture" Packet_stack.capture;
     v "always" (constant true);
     v "never" (constant false);

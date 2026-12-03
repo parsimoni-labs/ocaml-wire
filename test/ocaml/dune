@@ -61,6 +61,11 @@
   (run ./gen.exe %{targets})))
 
 (rule
+ (targets g_tail.ml g_tail.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
  (targets g_eth.ml g_eth.mli)
  (action
   (run ./gen.exe %{targets})))
@@ -106,6 +111,21 @@
   (run ./gen.exe %{targets})))
 
 (rule
+ (targets g_flags.ml g_flags.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets g_unmapped.ml g_unmapped.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets g_defaults.ml g_defaults.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
  (targets s_sized.ml s_sized.mli)
  (action
   (run ./gen.exe %{targets})))
@@ -127,6 +147,51 @@
 
 (rule
  (targets s_capture_step.ml s_capture_step.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets s_tails.ml s_tails.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets s_elems.ml s_elems.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets s_cases.ml s_cases.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets s_slices.ml s_slices.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets s_framed.ml s_framed.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets s_texts.ml s_texts.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets s_literals.ml s_literals.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets s_sized_by.ml s_sized_by.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets s_params.ml s_params.mli)
  (action
   (run ./gen.exe %{targets})))
 
@@ -175,9 +240,13 @@
   g_cut_region
   g_mixed
   g_small
+  g_tail
   g_eth
   g_wide
   g_mapped
+  g_flags
+  g_unmapped
+  g_defaults
   g_signed
   g_packed
   g_refined
@@ -187,6 +256,15 @@
   s_sized
   s_overflow
   s_skipped
+  s_tails
+  s_elems
+  s_cases
+  s_slices
+  s_framed
+  s_texts
+  s_literals
+  s_sized_by
+  s_params
   s_huge
   s_nested
   s_capture)
@@ -213,9 +291,15 @@
   test_writer
   test_value_module
   test_scan
+  test_reduce
+  test_maps
+  test_access
+  test_cases
+  test_framed
   boxed_loads)
  (libraries
   generated
+  clcw
   schemas
   wire
   wire.runtime
@@ -240,6 +324,7 @@
   net
   diff_ocaml
   diff_driver
+  diff_sampled
   ocaml_index
   bytesrw
   fmt

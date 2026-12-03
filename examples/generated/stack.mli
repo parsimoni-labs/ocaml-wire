@@ -419,3 +419,23 @@ val fold :
     positive, if [offs] and [lens] are not given together or differ in length,
     if [stride] is given with [offs], and if [invalid] is given with records
     back to back. *)
+
+val iter :
+  ?stride:int ->
+  ?offs:int array ->
+  ?lens:int array ->
+  ?invalid:(unit -> unit) ->
+  bytes ->
+  f:
+    (ipv4_protocol:Wire_runtime.UInt8.t option ->
+    ipv4_tcp_dst_port:Wire_runtime.UInt16.t option ->
+    unit) ->
+  (unit, Wire_runtime.Error.t) result
+(** [iter buf ~f] is {!val-fold} with no accumulator: it checks the records
+    {!val-fold} checks, where it places them, and calls
+    [f ~ipv4_protocol ~ipv4_tcp_dst_port] on those that pass, the fields
+    [ipv4.protocol], [ipv4.tcp.dst_port] of the record. A refused record stops
+    it with [Error e], [e] the error of {!val-fold}; in slots or frames,
+    [invalid ()] is called for a refused record and it goes on. A loop whose
+    state lives in the caller's references calls it: no accumulator is built for
+    each record. Raises [Invalid_argument] as {!val-fold} does. *)

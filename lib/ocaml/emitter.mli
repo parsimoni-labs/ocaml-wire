@@ -30,85 +30,43 @@ val pos_num : num -> num
 (** [pos_num num] is how code that holds integers as [num] holds positions,
     sizes and bounds: as [int] where it holds values as [int64]. *)
 
-type src = {
-  typ : string;
-  u : string;
-  len : string;
-  checked : string;
-  brand : string;
-  buf : string;
-  unboxed : bool;
-}
-(** The buffer the generated code reads: its type, its unchecked accessors, its
-    length, the module of its bounds-checked loads and string copies, the
-    runtime module that names a buffer of that type, the parameter that binds
-    it, and whether its 32-bit and 64-bit loads give unboxed values, as on
-    OxCaml. *)
+include module type of struct
+    include Access
+  end
+  with type num := num
 
-val i32 : src -> string
-(** [i32 src] is the module of the 32-bit values [src] loads: [Int32], or
-    [Int32_u] when they are unboxed. *)
+val kind_type : Wire.Private.Layout.num -> string
+(** [kind_type] is {!Num.kind_type}. *)
 
-val i64 : src -> string
-(** [i64 src] is {!i32} for 64-bit values. *)
+val typed_num : Wire.Private.Layout.num -> bytes:int -> string -> string
+(** [typed_num] is {!Num.typed_num}. *)
 
-val rt : string
-(** [rt] is the name of the runtime library the generated code links. *)
+val plain_num :
+  unboxed:bool -> Wire.Private.Layout.num -> bytes:int -> string -> string
+(** [plain_num] is {!Num.plain_num}. *)
 
-val errors : string
-(** [errors] is the name of the runtime's module that raises parse errors. *)
+val uint_chunks : bytes:int -> endian:T.endian -> (int * int * int) list
+(** [uint_chunks] is {!Num.uint_chunks}. *)
 
-val error : string
-(** [error] is the name of the runtime's module of the parse error type. *)
+val each_byte :
+  u:string ->
+  loop:string ->
+  byte:string ->
+  bind:(string -> string) ->
+  cond:string ->
+  first:string ->
+  string ->
+  string
+(** [each_byte] is {!Num.each_byte}. *)
 
-val bytes_src : src
-(** [bytes_src] reads [bytes]. *)
+val bit_of_plain : word:bool -> string -> string
+(** [bit_of_plain] is {!Num.bit_of_plain}. *)
 
-val fstar_src : src
-(** [fstar_src] reads a sequence of bytes, in F*. *)
-
-val local_bytes_src : src
-(** [local_bytes_src] reads [bytes] the caller may hold [local], on OxCaml. *)
-
-(** Where a walk failed: a bound, a field's check, or a where clause. *)
-type failure = Bounds | Check of field * check | Where
-
-type pos = Decision.pos = { var : string option; at : int }
-(** A position in the record: a variable when the data decides it, plus a
-    constant. *)
+val plain_of_bit : word:bool -> unboxed:bool -> string -> string
+(** [plain_of_bit] is {!Num.plain_of_bit}. *)
 
 val values : num -> Decision.values
 (** [values num] is how a walk of [num] holds integer values. *)
-
-(** What an F* walk states of the code it writes: a binding and, when it reads
-    bytes, the value it holds in bytes of the buffer ([be buf o n], [P.bits] of
-    a word), or a fact a test relies on and the value it is about. Each value is
-    written out down to the positions it reads at. *)
-type note =
-  | Let of { var : string; value : string; holds : string option }
-  | Holds of { fact : string; about : string }
-
-type mode = {
-  num : num;
-  src : src;
-  ox : bool;
-  raw32 : bool;
-  ranged : bool;
-  live : Sset.t;
-  exported : Sset.t;
-  slots : Sset.t;
-  ahead : Sset.t;
-  fail : failure -> string;
-  decide : Decision.t -> unit;
-  note : note -> unit;
-}
-(** What a walk writes: how it holds integers, the buffer it reads, whether the
-    target is OxCaml, whether it may test two bitfields of a word as one range
-    of the word (a scan, which names no failed field), the variables it binds,
-    the outputs it hands out, those of them that are slots, the variables its
-    caller binds before it by {!read_ahead}, what it writes on a failure, what
-    it does with each decision it takes and, in an F* walk, with each {!note}.
-*)
 
 type cuts = {
   prefix : string;
@@ -132,6 +90,7 @@ type w = {
   ppf : Format.formatter;
   fresh : string -> string;
   ranges : (int * int) Smap.t;
+  planned : (int * int) Smap.t;
   facts : facts;
   views : (string * int T.expr) list;
   words : (string * int) list;
@@ -157,16 +116,16 @@ type w = {
   held : int list;
 }
 (** The state of a walk: its mode and output, the ranges and facts known at its
-    position, the bitfield words it holds, the spans whose bound is checked and
-    the end of each as a sum, the variables that hold an [int] in the [int64]
-    form, the window of the buffer it is in, as a variable and a constant
-    distance from it; and, for a walk cut into functions, where they go, the
-    function being written and the conditions open around the position in it,
-    the variables it binds with the type a function cut out of it gives each,
-    the outputs known present or absent, whether the code here jumps to a join
-    outside it, and the case being written, which names its functions; and, as
-    [int64], the 64-bit words loaded at constant offsets of the window, by
-    offset. *)
+    position, the ranges of the plan, the bitfield words it holds, the spans
+    whose bound is checked and the end of each as a sum, the variables that hold
+    an [int] in the [int64] form, the window of the buffer it is in, as a
+    variable and a constant distance from it; and, for a walk cut into
+    functions, where they go, the function being written and the conditions open
+    around the position in it, the variables it binds with the type a function
+    cut out of it gives each, the outputs known present or absent, whether the
+    code here jumps to a join outside it, and the case being written, which
+    names its functions; and, as [int64], the 64-bit words loaded at constant
+    offsets of the window, by offset. *)
 
 val pf : w -> ('a, Format.formatter, unit) format -> 'a
 (** [pf w fmt] writes to the output of [w]. *)
@@ -188,52 +147,12 @@ val lit : num -> int -> string
 val binop : num -> string -> string -> string -> string
 (** [binop num op a b] is the text of [a op b] in the integers of [num]. *)
 
-val endian_suffix : T.endian -> string
-(** [endian_suffix e] is the suffix of the accessors of byte order [e]. *)
-
-val bit_endian : T.bitfield_base -> T.endian
-(** [bit_endian base] is the byte order of the bitfield word [base]. *)
-
-val load : mode -> o:string -> k:int -> bytes:int -> endian:T.endian -> string
-(** [load m ~o ~k ~bytes ~endian] is the text of an unchecked load of [bytes]
-    bytes at [k] from [o]. *)
-
-val unsigned :
-  mode ->
-  ?size:int ->
-  ?lo:int ->
-  ?raw:bool ->
-  o:string ->
-  words:int list ->
-  k:int ->
-  bytes:int ->
-  endian:T.endian ->
-  unit ->
-  string
-(** [unsigned m ?size ?lo ?raw ~o ~words ~k ~bytes ~endian ()] is the text of an
-    unsigned value of [bytes] bytes at [k] from [o], from a word when one holds
-    it; [size] bounds the bytes a wider load may read and [lo] (default [0]) is
-    the first byte a load may read. With [raw] (default [false]), the value may
-    hold any bits above its [bytes], for a caller that masks it below them. *)
-
-val value :
-  mode ->
-  ?size:int ->
-  ?lo:int ->
-  ?bitword:string ->
-  o:string ->
-  words:int list ->
-  k:int ->
-  field ->
-  string
-(** [value m ?size ?lo ?bitword ~o ~words ~k f] is the text of the plain value
-    of the field [f] at [k] from [o], read between [lo] and [size] as
-    {!unsigned} does, from the variable [bitword] of a bitfield's word when it
-    has one. *)
-
-val check : w -> failure -> bool T.expr -> w
-(** [check w failure cond] writes a check that fails with [failure] when [cond]
-    is false, and is [w] one condition deeper. *)
+val check : ?owner:string -> w -> failure -> bool T.expr -> w
+(** [check ~owner w failure cond] writes a check that fails with [failure] when
+    [cond] is false, and is [w] one condition deeper. [cond] is first decided as
+    far as the walk's facts go, where that drops no variable the walk did not
+    fix, [owner], the variable of the field checked, included: a check they
+    decide true is not written. *)
 
 val bound : w -> pos -> int -> w
 (** [bound w p need] is [w] after checking that the window has [need] bytes from
@@ -270,6 +189,8 @@ val start :
   ?scope:(string * string option) list ->
   ?first:string ->
   ?name:string ->
+  ?inputs:field list ->
+  ?results:field list ->
   m:mode ->
   ppf:Format.formatter ->
   ranges:(int * int) Smap.t ->
@@ -285,12 +206,18 @@ val start :
     the walk is written as small functions, which take the variables of [scope]
     they read; with [first], the whole walk is one of them, named [first]. With
     [name], the function the walk is written in, it starts with a
-    {!Decision.constructor-Walk} decision. *)
+    {!Decision.constructor-Walk} decision. The walk starts by binding each of
+    [inputs] (default none), which its caller binds as an [int] and [scope]
+    holds, as it holds values, and each of [results] (default none) to 0. *)
 
 val live : ?cold:bool -> plan -> outputs:Sset.elt list -> Sset.t
 (** [live ?cold plan ~outputs] is the variables a walk binds: those it reads,
     those it hands out and, for a cold walk, each checked field, whose value its
     error carries. *)
+
+val expr : w -> 'a T.expr -> string
+(** [expr w e] is the text of [e] over the variables the walk [w] bound, an
+    integer as [w] holds them. *)
 
 val expr_text : mode -> ranges:(int * int) Smap.t -> 'a T.expr -> string
 (** [expr_text m ~ranges e] is the text of [e] over the plan's variables, each

@@ -25,9 +25,32 @@ module Views = struct
 
   and member =
     | Int of { name : string; output : string; carrier : string option }
+    | Num of { name : string; output : string; bits : string }
     | Bool of { name : string; output : string }
     | Record of { name : string; presence : string option; view : t }
     | Bytes of { name : string; slice : bool }
+    | Uint of { name : string }
+    | Elements of { name : string }
+    | Cases of { name : string; module_name : string; arms : case list }
+
+  and case = {
+    ctor : string;
+    tag : int option;
+    present : string;
+    body : member option;
+  }
+
+  (* The function from the value of a number, as its accessor answers it, to
+     the [int64] a fold holds it as. *)
+  let bits_of (kind : Layout.num) ~bytes =
+    match (kind, bytes) with
+    | Uint, _ -> "(fun x -> Int64.of_int (Wire_runtime.UInt63.to_int x))"
+    | Uint64, _ -> "Wire_runtime.UInt64.to_int64"
+    | Sint64, _ -> "Fun.id"
+    | Float, 4 ->
+        "(fun x -> Int64.logand (Int64.of_int32 (Wire_runtime.Float32.to_bits \
+         x)) 0xFFFF_FFFFL)"
+    | Float, _ -> "Int64.bits_of_float"
 
   (* The outputs of a record reached by the path [prefix] are named after it,
      with the field's name as the folds hand it out, unescaped. *)
@@ -39,39 +62,88 @@ module Views = struct
     let global prefix name =
       if prefix = "" then name else prefix ^ "_" ^ name
     in
+    let scalar prefix name (field : field) =
+      let o = Option.get field.output in
+      match field with
+      | { bit = true; _ } ->
+          Int { name; output = global prefix o.name; carrier = Some "Bool" }
+      | { store = Num { kind; bytes; _ }; _ } ->
+          Num
+            { name; output = global prefix o.name; bits = bits_of kind ~bytes }
+      | _ ->
+          Int
+            {
+              name;
+              output = global prefix o.name;
+              carrier = Option.map fst (View_module.carrier field);
+            }
+    in
     let rec view prefix (r : View_module.record) =
       {
         module_name = r.module_name;
         members =
-          List.map
+          List.filter_map
             (function
               | View_module.Scalar { name; field } ->
-                  let o = Option.get field.output in
-                  Int
+                  Some (scalar prefix name field)
+              | View_module.Bytes { name; uint = Some _; _ } ->
+                  Some (Uint { name })
+              | View_module.Elements { name; _ } -> Some (Elements { name })
+              | View_module.Result _ ->
+                  (* An output parameter, which no fold hands out. *)
+                  None
+              | View_module.Choice { name; module_name; arms; _ } ->
+                  let case ((a : arm), body) =
                     {
-                      name;
-                      output = global prefix o.name;
-                      carrier = Option.map fst (View_module.carrier field);
+                      ctor = a.ctor;
+                      tag = a.tag;
+                      present = global prefix a.presence.name;
+                      body =
+                        (match body with
+                        | View_module.Nothing -> None
+                        | Value f -> Some (scalar prefix "" f)
+                        | Span_bytes { slice; _ } ->
+                            Some (Bytes { name = ""; slice })
+                        | Held sub ->
+                            Some
+                              (Record
+                                 {
+                                   name = "";
+                                   presence = None;
+                                   view =
+                                     view
+                                       (global prefix
+                                          (String.concat "_"
+                                             (Option.get sub.path)))
+                                       (List.find
+                                          (fun (r : View_module.record) ->
+                                            r.id = sub.codec_id)
+                                          t.records);
+                                 }));
                     }
-              | View_module.Bytes { name; slice; _ } -> Bytes { name; slice }
+                  in
+                  Some (Cases { name; module_name; arms = List.map case arms })
+              | View_module.Bytes { name; slice; _ } ->
+                  Some (Bytes { name; slice })
               | Present { name; presence } ->
-                  Bool { name; output = global prefix presence.name }
+                  Some (Bool { name; output = global prefix presence.name })
               | Sub { name; sub; presence } ->
                   let path = String.concat "_" (Option.get sub.path) in
-                  Record
-                    {
-                      name;
-                      presence =
-                        Option.map
-                          (fun (o : output) -> global prefix o.name)
-                          presence;
-                      view =
-                        view (global prefix path)
-                          (List.find
-                             (fun (r : View_module.record) ->
-                               r.id = sub.codec_id)
-                             t.records);
-                    })
+                  Some
+                    (Record
+                       {
+                         name;
+                         presence =
+                           Option.map
+                             (fun (o : output) -> global prefix o.name)
+                             presence;
+                         view =
+                           view (global prefix path)
+                             (List.find
+                                (fun (r : View_module.record) ->
+                                  r.id = sub.codec_id)
+                                t.records);
+                       }))
             r.members;
       }
     in
@@ -112,12 +184,23 @@ let spec ~codec c fold =
     paths = (try fold.paths c with Invalid_argument why -> refuse ~codec why);
   }
 
+type reduce = Reduce_module.t
+
+type reduction = Reduce_module.packed =
+  | R : 'a Wire.Private.Reduce.t -> reduction
+
+let reduce ?(name = "reduce") r =
+  Reduce_module.v ~name (Wire.Private.Reduce.v r)
+
+let reduction (r : reduce) = (r.name, r.reduction)
+
 type t =
   | T : {
       name : string;
       target : target;
       simd : bool;
       folds : 'r fold list;
+      reduces : reduce list;
       maps : map list option;
       codec : 'r Wire.Codec.t;
     }
@@ -126,15 +209,16 @@ type t =
 let writer (T t) =
   let require =
     if t.simd || Option.is_some t.maps then `Record
-    else if t.folds <> [] then `Walk
+    else if t.folds <> [] || t.reduces <> [] then `Walk
     else `Any
   in
   let codec = (Gen.to_struct t.codec).name in
   Writer.v ~target:t.target ~simd:t.simd ?maps:(named t.maps)
     ~folds:(List.map (spec ~codec t.codec) t.folds)
-    ~require ~codec t.codec
+    ~reduces:t.reduces ~require ~codec t.codec
 
-let v ?name ?(target = building) ?(simd = false) ?(folds = []) ?maps codec =
+let v ?name ?(target = building) ?(simd = false) ?(folds = []) ?(reduces = [])
+    ?maps codec =
   let name =
     match name with
     | Some n -> n
@@ -142,7 +226,7 @@ let v ?name ?(target = building) ?(simd = false) ?(folds = []) ?maps codec =
         String.lowercase_ascii
           (View_module.module_of_codec (Gen.to_struct codec).name)
   in
-  let t = T { name; target; simd; folds; maps; codec } in
+  let t = T { name; target; simd; folds; reduces; maps; codec } in
   (* Refused when declared, not when printed. *)
   ignore (writer t : Writer.t);
   t
@@ -229,7 +313,7 @@ module type VARIABLE = sig
 end
 
 module type FOLD = sig
-  type 'acc visitor
+  type 'r visitor
 
   val fold :
     ?stride:int ->
@@ -238,8 +322,17 @@ module type FOLD = sig
     ?invalid:('acc -> 'acc) ->
     bytes ->
     init:'acc ->
-    f:'acc visitor ->
+    f:('acc -> 'acc visitor) ->
     ('acc, Wire.Error.t * 'acc) result
+
+  val iter :
+    ?stride:int ->
+    ?offs:int array ->
+    ?lens:int array ->
+    ?invalid:(unit -> unit) ->
+    bytes ->
+    f:unit visitor ->
+    (unit, Wire.Error.t) result
 end
 
 (* {1 The plan, for other backends} *)
@@ -254,6 +347,7 @@ module Plan = struct
     is_bool : bool;
     wire_width : int;
     signed : bool;
+    num : Layout.num option;
   }
 
   type nonrec field = field = {
@@ -265,7 +359,21 @@ module Plan = struct
     checks : check list;
     enum : (string * int list) option;
     map : string option;
+    bit : bool;
+    default : int64 option;
+    chosen : (bool T.expr * output) option;
     output : output option;
+  }
+
+  type nonrec tail = tail = All | Zeros | Nul | Each of string * bool T.expr
+
+  type nonrec sub = sub = {
+    var : string;
+    path : string list option;
+    codec_id : int;
+    codec_name : string;
+    fixed_size : int option;
+    codec : T.struct_;
   }
 
   type nonrec node = node =
@@ -274,8 +382,62 @@ module Plan = struct
     | Gate of bool T.expr * output * output list * node list
     | Region of int T.expr * bool * node list
     | Test of bool T.expr
+    | Tail of tail * string
+    | Elems of elems
+    | Act of act
+
+  and elems = Planner.elems = {
+    size : int T.expr;
+    stride : int;
+    body : node list;
+    elem : sub option;
+  }
+
+  and act = Planner.act = {
+    field : field;
+    back : int;
+    sets : string list;
+    body : stmt list;
+  }
+
+  and stmt = Planner.stmt =
+    | Bind of string * int T.expr
+    | Return of bool T.expr
+    | Abort
+    | Cond of bool T.expr * stmt list * stmt list
+
+  type nonrec arm = arm = {
+    ctor : string;
+    tag : int option;
+    presence : output;
+    span : bool option;
+  }
+
+  type nonrec switch = switch = {
+    path : string list option;
+    on : int T.expr;
+    tag : field;
+    own : bool;
+    arms : arm list;
+  }
 
   type t = plan
+
+  let switches (t : t) = t.switches
+  let case_span = View_module.case_span
+  let switch_of = switch_of
+
+  type nonrec syntax = syntax = {
+    test : bool T.expr -> string;
+    value : int T.expr -> string;
+    ite : string -> string -> string -> string;
+  }
+
+  let act_ok = act_ok
+  let act_value sx v stmts = fst (act_value sx v stmts)
+  let without_acts (t : t) = { t with nodes = without_acts t.nodes }
+  let inputs (t : t) = t.inputs
+  let results (t : t) = t.results
 
   module Facts = struct
     type t = facts
@@ -292,7 +454,11 @@ module Plan = struct
 
   let nodes t = t.nodes
   let where_placed = where_placed
+  let defaulted = defaulted
+  let chooses = chooses
   let checked = checked
+  let elems_checked = elems_checked
+  let elems_whole = elems_whole
   let outputs t = t.outputs
 
   type nonrec pos = pos = { var : string option; at : int }
@@ -392,6 +558,18 @@ module Plan = struct
     let range s e = range s.ranges e
     let wide s e = past_native s.ranges e
     let nonnegative s e = nonnegative_in s.ranges s.facts e
+
+    let forget (plan : plan) s vars =
+      {
+        ranges =
+          List.fold_left
+            (fun r v ->
+              match Smap.find_opt v plan.ranges with
+              | Some range -> Smap.add v range r
+              | None -> r)
+            s.ranges vars;
+        facts = no_facts;
+      }
   end
 
   let conditions f = List.map (fun c -> c.cond) f.checks
@@ -413,22 +591,33 @@ module Plan = struct
     let shared, case_shared, _ = Dispatch_tree.reach tree in
     (shared, case_shared)
 
-  type nonrec sub = sub = {
-    var : string;
-    path : string list option;
-    codec_id : int;
-    codec_name : string;
-    fixed_size : int option;
-    codec : T.struct_;
-  }
-
   type member = View_module.member =
     | Scalar of { name : string; field : field }
     | Present of { name : string; presence : output }
     | Sub of { name : string; sub : sub; presence : output option }
-    | Bytes of { name : string; label : string; at : bytes_at; slice : bool }
+    | Bytes of {
+        name : string;
+        label : string;
+        at : bytes_at;
+        slice : bool;
+        uint : T.endian option;
+      }
+    | Elements of { name : string; label : string; node : node; slice : bool }
+    | Choice of {
+        name : string;
+        module_name : string;
+        switch : switch;
+        arms : (arm * body) list;
+      }
+    | Result of { name : string; field : field }
 
   and bytes_at = View_module.bytes_at = Fixed of field | Sized of node
+
+  and body = View_module.body =
+    | Value of field
+    | Held of sub
+    | Span_bytes of { at : bytes_at; slice : bool }
+    | Nothing
 
   type record = View_module.record = {
     id : int;
@@ -454,4 +643,5 @@ module Plan = struct
     | exception Unsupported why -> invalid_arg why
 
   let settable = View_module.settable
+  let carries_stop = View_module.carries_stop
 end

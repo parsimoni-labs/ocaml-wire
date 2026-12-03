@@ -145,9 +145,27 @@ let reads () =
   + Wire_runtime.SInt32.to_int (G_ipv4.src checked)
   + (G_ipv4.versionihl checked :> int)
 
+(* A record with input parameters and an action: its output parameter, which
+   its accessor computes again from the view, a [[@zero_alloc]] function the
+   compiler checks, and the field an input places. *)
+let params_buf = Bytes.of_string "\003abxyz"
+
+let params =
+  match
+    S_params.check params_buf ~off:0 ~n:(Wire_runtime.UInt8.v 2)
+      ~total:(Wire_runtime.UInt16.v 4)
+  with
+  | Ok v -> v
+  | Error _ -> assert false
+
+let params_reads () =
+  (S_params.score params :> int) + (S_params.kind params :> int)
+
 let test_no_allocation () =
   let base = words (fun () -> 0) in
-  Alcotest.(check (float 0.)) "reads" base (words reads)
+  Alcotest.(check (float 0.)) "reads" base (words reads);
+  Alcotest.(check int) "the output" 10 (params_reads ());
+  Alcotest.(check (float 0.)) "an output's reads" base (words params_reads)
 
 (* The error of a refused record is a value of the heap, as on OCaml: it is
    printed, returned and kept past the check. *)

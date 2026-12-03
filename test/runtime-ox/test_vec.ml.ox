@@ -153,6 +153,99 @@ let bytes () =
     done
   done
 
+(* {1 Byte lanes} Sixteen bytes, as [load] reads them from a buffer: byte
+   lane [k] is byte [k]. *)
+
+let bytes16 () = List.init 16 (fun _ -> Random.State.int rng 256)
+let of_bytes l = Vec.load (Bytes.init 16 (fun k -> Char.chr (List.nth l k))) 0
+let lanes8 a = List.init 16 (Vec.get8 a)
+let check8 msg expected a = Alcotest.(check (list int)) msg expected (lanes8 a)
+let byte_edges = [ 0; 1; 0x7F; 0x80; 0xFF ]
+
+(* Half the bytes from the edges, so both sides of each sign and carry
+   occur. *)
+let edgy () =
+  List.init 16 (fun _ ->
+      if Random.State.bool rng then
+        List.nth byte_edges (Random.State.int rng (List.length byte_edges))
+      else Random.State.int rng 256)
+
+let splat8 () =
+  List.iter
+    (fun n ->
+      check8 (Fmt.str "v8 %d" n)
+        (List.init 16 (fun _ -> n land 0xFF))
+        (Vec.v8 n))
+    (byte_edges @ [ 256; 300; -1; -256 ]);
+  for _ = 1 to rounds do
+    let l = bytes16 () in
+    check8 "get8 of a load" l (of_bytes l)
+  done
+
+let signed8 x = if x >= 0x80 then x - 0x100 else x
+
+let byte_op name f g =
+  ( name,
+    `Quick,
+    fun () ->
+      for _ = 1 to rounds do
+        let a = edgy () and b = edgy () in
+        let b =
+          List.map2 (fun x y -> if Random.State.bool rng then x else y) a b
+        in
+        check8 name
+          (List.map2 (fun x y -> g x y land 0xFF) a b)
+          (f (of_bytes a) (of_bytes b))
+      done )
+
+let mask8 c = if c then 0xFF else 0
+
+let shifts8 () =
+  for _ = 1 to rounds do
+    let l = edgy () in
+    let a = of_bytes l in
+    let right n = List.map (fun x -> x lsr n) l in
+    let left n = List.map (fun x -> (x lsl n) land 0xFF) l in
+    check8 "lsr 1" (right 1) (Vec.shift_right_logical8 1 a);
+    check8 "lsr 3" (right 3) (Vec.shift_right_logical8 3 a);
+    check8 "lsr 7" (right 7) (Vec.shift_right_logical8 7 a);
+    check8 "lsl 1" (left 1) (Vec.shift_left8 1 a);
+    check8 "lsl 4" (left 4) (Vec.shift_left8 4 a);
+    check8 "lsl 7" (left 7) (Vec.shift_left8 7 a)
+  done
+
+let before8 () =
+  for _ = 1 to rounds do
+    let p = bytes16 () and q = bytes16 () in
+    check8 "before8"
+      (List.nth p 15 :: List.filteri (fun k _ -> k < 15) q)
+      (Vec.before8 (of_bytes p) (of_bytes q))
+  done
+
+let sum8 () =
+  Alcotest.(check int) "sum8 max" (16 * 0xFF) (Vec.sum8 (Vec.v8 0xFF));
+  for _ = 1 to rounds do
+    let l = edgy () in
+    Alcotest.(check int)
+      "sum8" (List.fold_left ( + ) 0 l)
+      (Vec.sum8 (of_bytes l))
+  done
+
+(* Byte lane [k] of a gather is the byte at [off + k * stride], for strides
+   that fit the loads' offsets and past them. *)
+let gather8 () =
+  List.iter
+    (fun stride ->
+      let len = (15 * stride) + 9 in
+      let b = fill len in
+      for off = 0 to len - (15 * stride) - 1 do
+        check8
+          (Fmt.str "gather8 %d %d" off stride)
+          (List.init 16 (fun k -> Char.code (Bytes.get b (off + (k * stride)))))
+          (Vec.gather8 b off stride)
+      done)
+    [ 1; 2; 7; 64; 1115; 1366; 5000 ]
+
 let suite =
   ( "vec",
     [
@@ -168,4 +261,16 @@ let suite =
       Alcotest.test_case "before" `Quick before;
       Alcotest.test_case "sum" `Quick sum;
       Alcotest.test_case "load and store" `Quick bytes;
+      Alcotest.test_case "v8 and get8" `Quick splat8;
+      byte_op "add8" Vec.add8 ( + );
+      byte_op "sub8" Vec.sub8 ( - );
+      byte_op "equal8" Vec.equal8 (fun x y -> mask8 (x = y));
+      byte_op "greater8" Vec.greater8 (fun x y -> mask8 (signed8 x > signed8 y));
+      byte_op "min8" Vec.min8 min;
+      byte_op "max8" Vec.max8 max;
+      byte_op "logxor" Vec.logxor ( lxor );
+      Alcotest.test_case "byte shifts" `Quick shifts8;
+      Alcotest.test_case "before8" `Quick before8;
+      Alcotest.test_case "sum8" `Quick sum8;
+      Alcotest.test_case "gather8" `Quick gather8;
     ] )

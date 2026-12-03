@@ -401,17 +401,15 @@ let enum_demo_data n =
   done;
   buf
 
-(* -- 11. Constrained: where clause, validation on C side only = 2 bytes --
-   The where constraint generates a check in the EverParse C validator
+(* -- 11. Constrained: a field refinement, validation on C side only = 2 bytes --
+   The refinement generates a check in the EverParse C validator
    (Version must be 0); the OCaml view's check runs it once and its read
    none. *)
 
 type constrained = { version : UInt8.t; data : UInt8.t }
 
-let f_co_version_c = field "Version" uint8
-
 let f_co_version =
-  Field.v "Version" (where Expr.(field_ref f_co_version_c = int 0) uint8)
+  Field.v "Version" ~where:(fun v -> Expr.(Field.ref v = int 0)) uint8
 
 let f_co_data = Field.v "Data" uint8
 let bf_co_data = Codec.(f_co_data $ fun c -> c.data)
@@ -457,7 +455,9 @@ let reserved_fields_codec =
     Codec.
       [
         (f_type $ fun r -> r.type_);
-        ( Field.v "case" ~constraint_:Expr.(Field.ref f_type <= int 10) uint8
+        ( Field.v "case"
+            ~where:(fun _ -> Expr.(Field.ref f_type <= int 10))
+            uint8
         $ fun r -> r.case );
         (Field.v "value" uint16be $ fun r -> r.value);
       ]
@@ -487,7 +487,7 @@ let bf_constrained_codec =
       [
         (f_version $ fun r -> r.version);
         ( Field.v "Flags"
-            ~constraint_:Expr.(Field.ref f_version <= int 5)
+            ~where:(fun _ -> Expr.(Field.ref f_version <= int 5))
             (bits ~width:4 U8)
         $ fun r -> r.flags );
       ]

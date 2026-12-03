@@ -1,7 +1,7 @@
 (* What the code F* extracts from the model needs of Prims, over exact
    integers. F*'s own Prims uses zarith, which this repository does not
-   depend on; the model's values stay below 2^130, and it divides only in
-   [wrap], which the decisions do not call. *)
+   depend on; the model's values stay below 2^130, and it divides only the
+   ends of the range of a quotient. *)
 
 module Z = struct
   (* A sign in {-1, 0, 1} and base 2^24 digits, low first, with no high
@@ -131,16 +131,40 @@ module Z = struct
     let rec zeros n = if n = 0 then [] else 0 :: zeros (n - 1) in
     mul x (make 1 (zeros (k / 24) @ [ 1 lsl (k mod 24) ]))
 
-  (* Floor division of small values; the decisions never divide. *)
-  let fits x = List.length x.mag <= 2
+  (* [x / y] for [x >= 0] and [y > 0], rounded down: long division, each
+     digit of the quotient found by bisection. *)
+  let div_nat x y =
+    let digit r =
+      let rec go lo hi =
+        if lo = hi then lo
+        else
+          let mid = (lo + hi + 1) / 2 in
+          if leq (mul (of_int mid) y) r then go mid hi else go lo (mid - 1)
+      in
+      go 0 (base - 1)
+    in
+    let q, _ =
+      List.fold_right
+        (fun d (q, r) ->
+          let r = add (mul r (of_int base)) (of_int d) in
+          let k = digit r in
+          (k :: q, sub r (mul (of_int k) y)))
+        x.mag ([], zero)
+    in
+    make 1 q
 
+  (* F*'s [/] and [%], the Euclidean division: [x = y * (x / y) + x % y]
+     with [0 <= x % y < |y|]. The model's ranges divide only a dividend
+     that is not negative by a positive divisor (Plan.Expr.range). *)
   let ediv x y =
-    if fits x && fits y then
-      let a = to_int x and b = to_int y in
-      let q = a / b in
-      let q = if a mod b <> 0 && a < 0 <> (b < 0) then q - 1 else q in
-      of_int q
-    else failwith "Prims: division of a large integer"
+    if y.sign = 0 then raise Division_by_zero
+    else
+      let q = div_nat (abs x) (abs y) in
+      let q =
+        if x.sign >= 0 || compare (mul q (abs y)) (abs x) = 0 then q
+        else add q one
+      in
+      if x.sign < 0 <> (y.sign < 0) then neg q else q
 
   let erem x y = sub x (mul (ediv x y) y)
 
@@ -192,6 +216,7 @@ let to_string = Z.to_string
 let op_Plus = Z.add
 let op_Minus = Z.sub
 let op_Star = Z.mul
+let op_Slash = Z.ediv
 let op_Tilde_Minus = Z.neg
 let op_Less_Equals = Z.leq
 let op_Greater_Equals = Z.geq

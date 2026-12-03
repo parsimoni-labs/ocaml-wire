@@ -8,6 +8,9 @@ type case = {
   flat : bool;
 }
 
+(* [View.check], its view dropped: the answer a generated [validate] gives. *)
+let view_check c buf ~off = Result.map ignore (Wire.View.check c buf ~off)
+
 (* The operations of [wire_rs_call], numbered as test/diff/gen_rust.ml
    numbers them, and its folds. *)
 let op_validate = 0
@@ -20,6 +23,10 @@ let op_frames = 6
 let op_index = 7
 let op_raw = 8
 let op_set_last = 9
+let op_back = 10
+
+(* The folds' operations through [for_each] are theirs plus [each]. *)
+let each = 10
 
 external call : bytes -> bytes -> bytes -> bytes -> bytes -> int
   = "wire_rs_call_stub"
@@ -119,8 +126,14 @@ let frames names res n =
         Some (named names res ~base:((i * (k + 1)) + 1))
       else None)
 
-let fold_ops m sel (name, outputs) =
+let fold_ops ?(for_each = false) m sel (name, outputs) =
   let k = List.length outputs in
+  let op_fold, op_frames, op_index, op_back =
+    if for_each then
+      (op_fold + each, op_frames + each, op_index + each, op_back + each)
+    else (op_fold, op_frames, op_index, op_back)
+  in
+  let name = if for_each then "for_each " ^ name else name in
   let scan buf off len =
     match run m ~op:op_fold ~sel ~off ~len ~res:(slots ~n:1 ~k) buf with
     | 1, res -> Some (named outputs res ~base:1)
@@ -149,15 +162,32 @@ let fold_ops m sel (name, outputs) =
     | -1, _ -> Alcobar.failf "rust %s over an index: refused" name
     | n, res -> frames outputs res n
   in
+  (* At most one record per byte, then the error from the cell [tail]. *)
+  let back buf =
+    let len = Bytes.length buf in
+    let tail = (len + 1) * (k + 1) in
+    let res = Bytes.create (8 * (tail + 1024)) in
+    match run m ~op:op_back ~sel ~len ~extra:[ tail ] ~res buf with
+    | -1, _ -> Alcobar.failf "rust %s back to back: refused" name
+    | n, res when n >= 0 -> (frames outputs res n, None)
+    | n, res ->
+        ( frames outputs res (-2 - n),
+          Some (error (Bytes.sub res (8 * tail) (8 * 1024))) )
+  in
   {
     Diff_ocaml.scan_name = "rust " ^ name;
     scan_fields = outputs;
     scan;
     scan_batch = Some batch;
     scan_index = Some index;
+    scan_back = Some back;
+    scan_reduce = None;
   }
 
-let folds m = List.mapi (fold_ops m) (fold_names m)
+let folds m =
+  List.mapi (fold_ops m) (fold_names m)
+  @ List.mapi (fold_ops ~for_each:true m) (fold_names m)
+
 let full m = (fold_ops m 0 ("full", m.full)).scan
 
 let views c m =
@@ -198,22 +228,34 @@ let readers c m =
             (fun (f : Wire_ocaml.Plan.field) ->
               match f.output with
               | Some o when List.mem o.name m.outputs ->
-                  Some (o.name, Diff_ocaml.reference c f.name)
+                  let read = Diff_ocaml.reference c f.name in
+                  (* The views hand out a bit as the [i64] of its [bool]. *)
+                  let read =
+                    if not f.bit then read
+                    else fun buf off ->
+                      match read buf off with
+                      | "true" -> "1"
+                      | "false" -> "0"
+                      | v -> v
+                  in
+                  Some (o.name, read)
               | _ -> None)
             fs
-      | Span _ | Gate _ | Region _ | Test _ -> [])
+      | Span _ | Gate _ | Region _ | Test _ | Tail _ | Elems _ | Act _ -> [])
     (Wire_ocaml.Plan.nodes (Wire_ocaml.Plan.records c).root.plan)
 
 let reads_at label c m refs buf off =
   let what w = Fmt.str "%s at offset %d" w off in
-  same_result label (what "validate") Fmt.nop
-    (Wire.Codec.validate c buf ~off)
-    (validate m buf off);
+  (* [View.check] answers a negative offset with an error, where the
+     generated [validate] raises: the generated module keeps its own shape. *)
+  if off >= 0 then
+    same_result label (what "validate") Fmt.nop (view_check c buf ~off)
+      (validate m buf off);
   same_result label (what "decode") Fmt.Dump.string
     (Result.map (Wire.Codec.to_string c) (Wire.Codec.decode c buf ~off))
     (decode m buf off);
   let expected =
-    match Wire.Codec.validate c buf ~off with
+    match view_check c buf ~off with
     | Error _ -> None
     | Ok () ->
         Some

@@ -17,102 +17,7 @@ open Lines
    not. *)
 
 include Num
-
-type num = Num.t = Tagged | Boxed | Unboxed | Fstar | Fstar64 | Fstar_u
-
-(* The buffer the generated code reads: its type, its unchecked accessors, its
-   length, the module of its bounds-checked loads and string copies, the
-   runtime module that names a buffer of that type, and the parameter that binds it. *)
-type src = {
-  typ : string;
-  u : string;
-  len : string;
-  checked : string;
-  brand : string;
-  buf : string;
-  unboxed : bool;
-      (* Its 32-bit and 64-bit loads give [int32_u] and [int64_u], as on
-         OxCaml, where a boxed one would allocate across a module boundary. *)
-}
-
-(* The modules of the 32-bit and 64-bit values [src] loads. *)
-let i32 src = if src.unboxed then "Int32_u" else "Int32"
-let i64 src = if src.unboxed then "Int64_u" else "Int64"
-let rt = "Wire_runtime"
-let errors = rt ^ ".Errors"
-let error = rt ^ ".Error"
-
-let bytes_src =
-  {
-    typ = "bytes";
-    u = rt ^ ".Unchecked";
-    len = "Bytes.length";
-    checked = "Bytes";
-    brand = rt ^ ".Buf";
-    buf = "buf";
-    unboxed = false;
-  }
-
-(* An F* walk reads a sequence of bytes through the primitives of [P]. *)
-let fstar_src =
-  {
-    typ = "P.buf";
-    u = "P";
-    len = "P.length";
-    checked = "P";
-    brand = "P";
-    buf = "buf";
-    unboxed = false;
-  }
-
-(* On OxCaml a function that reads or writes [buf] without keeping it takes it
-   [local], so a caller may pass a buffer on its stack. *)
-let local_bytes_src =
-  {
-    bytes_src with
-    u = rt ^ ".Target.Local";
-    checked = rt ^ ".Target.Local";
-    buf = "(buf @ local)";
-    unboxed = true;
-  }
-
-(* Where a walk failed: a bound, a field's check, or a where clause. *)
-type failure = Bounds | Check of field * check | Where
-type pos = Decision.pos = { var : string option; at : int }
-
-(* What an F* walk states of the code it writes, in bytes of the buffer:
-   a binding and, when it reads bytes, the value it holds, or a fact a test
-   relies on and the value it is about. Each value is written out down to
-   the positions it reads at. *)
-type note =
-  | Let of { var : string; value : string; holds : string option }
-  | Holds of { fact : string; about : string }
-
-(* The [n] bytes at [k] from [o], read big-endian, as F* states them. *)
-let window_bytes ~o ~k n =
-  if k = 0 then Fmt.str "be buf %s %d" o n
-  else Fmt.str "be buf (%s + %d) %d" o k n
-
-type mode = {
-  num : num;
-  src : src;
-  ox : bool;
-      (* A 16-bit field is read through a 32-bit load: flambda2 keeps the
-         [int32] unboxed, where the stock compiler would box it. *)
-  raw32 : bool; (* A 32-bit field is bound as its [int32] too. *)
-  ranged : bool;
-      (* Whether two bitfields of a word may be tested as one range of the
-         word. Only a walk that names no failed field may. *)
-  live : Sset.t; (* The variables the walk binds. *)
-  exported : Sset.t; (* The outputs the walk hands out. *)
-  slots : Sset.t; (* Those of them that are slots. *)
-  ahead : Sset.t;
-      (* The variables of fields the caller loaded before the walk, which the
-         walk reads instead of loading them. *)
-  fail : failure -> string;
-  decide : Decision.t -> unit;
-  note : note -> unit;
-}
+include Access
 
 type cuts = {
   prefix : string;
@@ -133,6 +38,8 @@ type w = {
   ppf : Format.formatter;
   fresh : string -> string;
   ranges : (int * int) Smap.t;
+  planned : (int * int) Smap.t;
+      (* The ranges of the plan, which an action's output takes back. *)
   facts : facts;
   views : (string * int T.expr) list;
       (* A bitfield as an expression over its word. *)
@@ -264,33 +171,52 @@ let pp_slots m ppf outputs =
 let output_value m (o : output) =
   if is_slot m o.id then slot_read m.num ~is_bool:o.is_bool o.id else o.id
 
-(* [e] as an [int] expression when it is one. *)
-let as_int : type a. a T.expr -> int T.expr option = function
-  | T.Int _ as e -> Some e
-  | T.Ref (T.I, _) as e -> Some e
-  | T.Add _ as e -> Some e
-  | T.Sub _ as e -> Some e
-  | T.Mul _ as e -> Some e
-  | T.Mod _ as e -> Some e
-  | T.Land _ as e -> Some e
-  | T.Lor _ as e -> Some e
-  | T.Lxor _ as e -> Some e
-  | T.Lnot _ as e -> Some e
-  | T.Lsl _ as e -> Some e
-  | T.Lsr _ as e -> Some e
-  | T.Cast _ as e -> Some e
-  | T.If_then_else _ as e -> Some e
-  | _ -> None
+(* The variable [v] of a field of 64 bits as an [int64]: the walk holds it
+   as the buffer loads it, an [int64], or an [int64_u] on OxCaml. *)
+let boxed w v =
+  if is_fstar w.m.num then
+    fail_unsupported "the F* rendering of a field of 64 bits";
+  match List.assoc_opt v w.settled with
+  | Some _ -> "0L"
+  | None ->
+      let v = if is_slot w.m v then slot_read w.m.num ~is_bool:false v else v in
+      word64 ~num:w.m.num ~src:w.m.src v
 
 (* [e] as OCaml over the variables bound so far. A comparison of an integer
    expression that can leave the native int ([past_native]) compares the two
-   sides on 64 bits, unsigned ([wide]); any other arithmetic stays inside the
-   native int. *)
+   sides on 64 bits, unsigned ([wide]), and so does one of the 64 bits of a
+   field ([wide64]); any other arithmetic stays inside the native int. An
+   integer that reads a field of 64 bits is computed on 64 bits and then
+   held as the walk holds integers: the codec accepts one only where 3D
+   proves it below [2^32]. *)
 let rec expr : type a. w -> a T.expr -> string =
+ fun w e ->
+  match as_int e with
+  | Some x when reads_word w.ranges x -> (
+      let v = wide w x in
+      match w.m.num with
+      | Tagged -> Fmt.str "(Int64.to_int %s)" v
+      | Unboxed -> Fmt.str "(U.of_int64 %s)" v
+      | _ -> v)
+  | _ -> narrow_expr w e
+
+and narrow_expr : type a. w -> a T.expr -> string =
  fun w e ->
   let p : type b. b T.expr -> string = fun x -> expr w x in
   let num = w.m.num in
   let arith_op sym a b = binop num sym (p a) (p b) in
+  (* A division or a remainder: by a divisor the ranges prove positive as
+     written, and by any other only where it is not zero. The codec refuses a
+     divisor that can be zero when its checks run in order, so the zero is
+     that of bytes changed after their check, and the quotient is then 0. *)
+  let divide sym a (b : int T.expr) =
+    if fst (range w.ranges b) > 0 then arith_op sym a b
+    else
+      Fmt.str "(let d' = %s in if %s then %s else %s)" (p b)
+        (relation num "=" "d'" (lit num 0))
+        (lit num 0)
+        (binop num sym (p a) "d'")
+  in
   (* A shift's distance is an [int]. With [Boxed], a literal is written as
      is. *)
   let distance (b : int T.expr) =
@@ -310,9 +236,13 @@ let rec expr : type a. w -> a T.expr -> string =
       if is_fstar num then Fmt.str "(%s %s %s)" (p a) op (p b)
       else Fmt.str "((%s : bool) %s %s)" (p a) op (p b)
     else
-      match (as_int a, as_int b) with
-      | Some x, Some y when past_native w.ranges x || past_native w.ranges y ->
+      match (as_int a, as_int b, as_int64 a, as_int64 b) with
+      | Some x, Some y, _, _
+        when past_native w.ranges x || past_native w.ranges y ->
           Fmt.str "(Int64.unsigned_compare %s %s %s 0)" (wide w x) (wide w y) op
+      | _, _, Some x, Some y ->
+          Fmt.str "(Int64.unsigned_compare %s %s %s 0)" (wide64 w x)
+            (wide64 w y) op
       | _ -> relation num op (p a) (p b)
   in
   match e with
@@ -327,7 +257,8 @@ let rec expr : type a. w -> a T.expr -> string =
   | T.Add (a, b) -> arith_op "+" a b
   | T.Sub (a, b) -> arith_op "-" a b
   | T.Mul (a, b) -> arith_op "*" a b
-  | T.Mod (a, b) -> arith_op "mod" a b
+  | T.Div (a, b) -> divide "/" a b
+  | T.Mod (a, b) -> divide "mod" a b
   | (T.Lor _ | T.Lxor _ | T.Cast _) when is_fstar num ->
       fail_unsupported "the F* rendering of %a" T.pp_expr e
   | T.Land (a, b) -> binop num "land" (p a) (p b)
@@ -374,6 +305,8 @@ let rec expr : type a. w -> a T.expr -> string =
   | T.Not a -> Fmt.str "(not %s)" (p a)
   | T.Cast (`U8, a) -> binop num "land" (p a) (lit num 0xff)
   | T.Cast (`U16, a) -> binop num "land" (p a) (lit num 0xffff)
+  | T.Cast (`U32, a) -> binop num "land" (p a) (lit num ((1 lsl 32) - 1))
+  | T.Cast (`U64, a) -> p a
   | T.If_then_else (c, a, b) ->
       Fmt.str "(if %s then %s else %s)" (p c) (p a) (p b)
   | _ -> fail_unsupported "expression %a" T.pp_expr e
@@ -386,6 +319,13 @@ and wide w (e : int T.expr) =
     fail_unsupported "the F* rendering of arithmetic past the native int";
   let r = wide w in
   let op f a b = Fmt.str "(Int64.%s %s %s)" f (r a) (r b) in
+  let divide f a (b : int T.expr) =
+    if fst (range w.ranges b) > 0 then op f a b
+    else
+      Fmt.str
+        "(let d' = %s in if Int64.equal d' 0L then 0L else Int64.%s %s d')"
+        (r b) f (r a)
+  in
   let distance (b : int T.expr) =
     match (w.m.num, b) with
     | _, T.Int n -> string_of_int n
@@ -394,7 +334,8 @@ and wide w (e : int T.expr) =
         Fmt.str "(%s.to_int %s)" (i64_ops w.m.num) (expr w b)
   in
   match e with
-  | T.Int n -> Fmt.str "%dL" n
+  | T.Int n -> if n < 0 then Fmt.str "(%dL)" n else Fmt.str "%dL" n
+  | T.Ref (T.I, v) when holds_word w.ranges v -> boxed w v
   | T.Ref _ -> (
       match w.m.num with
       | Tagged | Fstar -> Fmt.str "(Int64.of_int %s)" (expr w e)
@@ -403,7 +344,8 @@ and wide w (e : int T.expr) =
   | T.Add (a, b) -> op "add" a b
   | T.Sub (a, b) -> op "sub" a b
   | T.Mul (a, b) -> op "mul" a b
-  | T.Mod (a, b) -> op "unsigned_rem" a b
+  | T.Div (a, b) -> divide "unsigned_div" a b
+  | T.Mod (a, b) -> divide "unsigned_rem" a b
   | T.Land (a, b) -> op "logand" a b
   | T.Lor (a, b) -> op "logor" a b
   | T.Lxor (a, b) -> op "logxor" a b
@@ -413,292 +355,21 @@ and wide w (e : int T.expr) =
       Fmt.str "(Int64.shift_right_logical %s %s)" (r a) (distance b)
   | T.Cast (`U8, a) -> Fmt.str "(Int64.logand %s 0xffL)" (r a)
   | T.Cast (`U16, a) -> Fmt.str "(Int64.logand %s 0xffffL)" (r a)
+  | T.Cast (`U32, a) -> Fmt.str "(Int64.logand %s 0xffffffffL)" (r a)
+  | T.Cast (`U64, a) -> r a
   | T.If_then_else (c, a, b) ->
       Fmt.str "(if %s then %s else %s)" (expr w c) (r a) (r b)
   | _ -> fail_unsupported "expression %a" T.pp_expr e
 
-(* {2 Loads} *)
-
-let endian_suffix = function T.Big -> "be" | T.Little -> "le"
-let bit_endian = function T.U8 -> T.Big | T.U16 e | T.U32 e -> e
-
-(* The address [o + k]. *)
-let addr num o k =
-  if k = 0 then o
-  else
-    match num with
-    | Tagged | Boxed -> Fmt.str "(%s + %d)" o k
-    | Unboxed -> Fmt.str "(U.add %s #%dL)" o k
-    | Fstar | Fstar64 -> binop Fstar "+" o (string_of_int k)
-    | Fstar_u -> binop Fstar_u "+" o (lit Fstar_u k)
-
-(* A load at [o + k]. An [int64_u] position is the offset of the wider loads
-   as it is: the address is the buffer plus the position, with the distance
-   [k] in the load itself, so a block's loads share one addition. A byte is
-   read at the position narrowed to an [int]. *)
-let load m ~o ~k ~bytes ~endian =
-  let e = endian_suffix endian in
-  match (m.num, bytes) with
-  | Tagged, (2 | 4 | 8) when m.src.unboxed && m.src.typ = "bytes" -> (
-      (* An OxCaml record read untags its offset once and puts the field's
-         distance in the load, as the scanner's reads do. *)
-      let at =
-        if k = 0 then Fmt.str "(Int64_u.of_int %s)" o
-        else Fmt.str "(Int64_u.add (Int64_u.of_int %s) #%dL)" o k
-      in
-      match bytes with
-      | 2 -> Fmt.str "(%s.u16%s_at buf %s)" m.src.u e at
-      | 4 -> Fmt.str "(%s.i32%s_at buf %s)" m.src.u e at
-      | _ -> Fmt.str "(%s.i64be_at buf %s)" m.src.u at)
-  | (Fstar | Fstar64), (2 | 4) when endian = T.Little ->
-      fail_unsupported "the F* rendering of a little-endian load"
-  | (Tagged | Boxed | Fstar | Fstar64), _ | (Unboxed | Fstar_u), 1 -> (
-      let at =
-        match m.num with
-        | Tagged | Boxed -> addr Tagged o k
-        | Fstar | Fstar64 -> addr Fstar o k
-        | Unboxed when k = 0 -> Fmt.str "(B.offset %s)" o
-        | Unboxed -> Fmt.str "(B.offset %s + %d)" o k
-        | Fstar_u when k = 0 -> Fmt.str "(P.offset %s)" o
-        | Fstar_u ->
-            binop Fstar "+" (Fmt.str "(P.offset %s)" o) (string_of_int k)
-      in
-      match bytes with
-      | 1 -> Fmt.str "(%s.u8 buf %s)" m.src.u at
-      | 2 -> Fmt.str "(%s.u16%s buf %s)" m.src.u e at
-      | 4 -> Fmt.str "(%s.i32%s buf %s)" m.src.u e at
-      | _ -> Fmt.str "(%s.i64be buf %s)" m.src.u at)
-  | (Unboxed | Fstar_u), _ -> (
-      let at = addr m.num o k in
-      match bytes with
-      | 2 -> Fmt.str "(%s.u16%s_at buf %s)" m.src.u e at
-      | 4 -> Fmt.str "(%s.i32%s_at buf %s)" m.src.u e at
-      | _ -> Fmt.str "(%s.i64be_at buf %s)" m.src.u at)
-
-(* A 16-bit field read through the 32-bit load that ends or starts on it, when
-   that load stays in a prefix of [size] bytes: one load and one byte swap,
-   with none of the 16-bit sign and zero extensions a 16-bit swap costs. Only
-   OxCaml reads so, into an [int] of 63 bits or an [int64_u]. The high half of
-   a [raw] [int] read is shifted on the [int], where the caller's mask makes
-   the [int32]'s sign irrelevant, so the word needs no zero extension first;
-   otherwise the shift is on the [int32], which zero-extends and needs no
-   mask. *)
-let u16_in_word m ~lo ~size ~raw ~o ~k ~endian =
-  let i32 = i32 m.src in
-  let low, high =
-    match m.num with
-    | Tagged | Boxed | Fstar | Fstar64 ->
-        let mask v =
-          if raw then Fmt.str "(%s)" v else Fmt.str "(%s land 0xffff)" v
-        in
-        ( (fun i -> Fmt.kstr mask "%s.to_int %s" i32 i),
-          fun i ->
-            if raw then Fmt.str "(%s.to_int %s lsr 16)" i32 i
-            else
-              Fmt.str "(%s.to_int (%s.shift_right_logical %s 16) land 0xffff)"
-                i32 i32 i )
-    | Unboxed | Fstar_u ->
-        let mask v =
-          if raw then v else binop m.num "land" v (lit64 m.num "0xffff")
-        in
-        let of_int32 = int64_of m.num "int32" and u = i64_ops m.num in
-        ( (fun i -> Fmt.kstr mask "(%s %s)" of_int32 i),
-          fun i ->
-            Fmt.kstr mask "(%s.shift_right_logical (%s %s) 16)" u of_int32 i )
-  in
-  let at k = load m ~o ~k ~bytes:4 ~endian in
-  match (m.ox || rep m.num = Unboxed, size, endian) with
-  | false, _, _ | _, None, _ -> None
-  | _, Some _, T.Big when k >= lo + 2 -> Some (low (at (k - 2)))
-  | _, Some size, T.Big when k + 4 <= size -> Some (high (at k))
-  | _, Some size, T.Little when k + 4 <= size -> Some (low (at k))
-  | _, Some _, T.Little when k >= lo + 2 -> Some (high (at (k - 2)))
-  | _ -> None
-
-(* An unsigned value of [bytes] bytes at [k] from [o], from a word when one
-   holds it; [size] bounds the bytes a wider load may read and [lo] is the
-   first byte a narrower one may. With [raw], the
-   value may keep whatever its [int] holds above its [bytes], for a caller that
-   masks below them: that mask would cost an instruction the compiler does not
-   remove. *)
-(* {!unsigned} with integers held as [int64_u], from [word] when a shared
-   word holds the value. *)
-let unsigned_u m ?size ~lo ~raw ~o ~words ~k ~bytes ~endian word =
-  match word with
-  | Some a when bytes > 1 && endian = T.Big ->
-      let u = i64_ops m.num in
-      let shift = 8 * (a + 8 - k - bytes) in
-      let shifted =
-        if shift = 0 then Fmt.str "w%d" a
-        else Fmt.str "(%s.shift_right_logical w%d %d)" u a shift
-      in
-      if a = k then shifted
-      else if shift = 0 then
-        binop m.num "land" shifted
-          (lit64 m.num
-             (Int64.to_string (Int64.pred (Int64.shift_left 1L (8 * bytes)))))
-      else
-        (* A field inside the word: two shifts, where a shift and a mask may
-           cost the compiler a register to hold the mask. *)
-        Fmt.str "(%s.shift_right_logical (%s.shift_left w%d %d) %d)" u u a
-          (8 * (k - a))
-          (64 - (8 * bytes))
-  | _ when bytes = 1 && List.mem k words ->
-      (* The top byte of a word loaded anyway: one shift. *)
-      Fmt.str "(%s.shift_right_logical w%d 56)" (i64_ops m.num) k
-  | _ when bytes = 1 ->
-      (* A byte from the 16-bit load that ends on it, or else the one that
-         starts on it, inside the prefix: no swap, and not at the address of
-         a word, which the compiler would share instead of putting the
-         distance in the load. *)
-      let of_int = int64_of m.num "int" in
-      let le16 k =
-        Fmt.str "(%s %s)" of_int (load m ~o ~k ~bytes:2 ~endian:T.Little)
-      in
-      let starts = match size with Some s -> k + 2 <= s | None -> false in
-      let ends = Option.is_some size && k >= lo + 1 in
-      if ends && not (starts && List.mem (k - 1) words) then
-        Fmt.str "(%s.shift_right_logical %s 8)" (i64_ops m.num) (le16 (k - 1))
-      else if starts then binop m.num "land" (le16 k) (lit64 m.num "255")
-      else Fmt.str "(%s %s)" of_int (load m ~o ~k ~bytes ~endian)
-  | _ when bytes = 4 && raw ->
-      Fmt.str "(%s %s)" (int64_of m.num "int32") (load m ~o ~k ~bytes ~endian)
-  | _ when bytes = 4 ->
-      binop m.num "land"
-        (Fmt.str "(%s %s)" (int64_of m.num "int32")
-           (load m ~o ~k ~bytes ~endian))
-        (lit64 m.num "0xffffffff")
-  | _ when bytes = 2 -> (
-      match u16_in_word m ~lo ~size ~raw ~o ~k ~endian with
-      | Some v -> v
-      | None ->
-          Fmt.str "(%s %s)" (int64_of m.num "int") (load m ~o ~k ~bytes ~endian)
-      )
-  | _ -> Fmt.str "(%s %s)" (int64_of m.num "int") (load m ~o ~k ~bytes ~endian)
-
-let unsigned m ?size ?(lo = 0) ?(raw = false) ~o ~words ~k ~bytes ~endian () =
-  let mask32 v = if raw then v else Fmt.str "(%s land mask32)" v in
-  let word = List.find_opt (fun a -> a <= k && k + bytes <= a + 8) words in
-  match (m.num, word) with
-  | Fstar, Some a when bytes = 1 || endian = T.Big ->
-      let shift = 8 * (a + 8 - k - bytes) in
-      let v =
-        if shift = 0 then Fmt.str "(P.to_int w%d)" a
-        else Fmt.str "(P.to_int (P.shift_right_logical w%d %d))" a shift
-      in
-      if a = k || raw then v
-      else if bytes = 4 then binop Fstar "land" v "mask32"
-      else binop Fstar "land" v (Fmt.str "0x%x" ((1 lsl (8 * bytes)) - 1))
-  | Fstar, _ when bytes = 4 ->
-      let v = Fmt.str "(P.int32_to_int %s)" (load m ~o ~k ~bytes ~endian) in
-      if raw then v else binop Fstar "land" v "mask32"
-  | Fstar, _ -> load m ~o ~k ~bytes ~endian
-  | Tagged, Some a when bytes = 1 || endian = T.Big ->
-      let i64 = i64 m.src and shift = 8 * (a + 8 - k - bytes) in
-      let v =
-        if shift = 0 then Fmt.str "%s.to_int w%d" i64 a
-        else Fmt.str "%s.to_int (%s.shift_right_logical w%d %d)" i64 i64 a shift
-      in
-      if a = k || raw then Fmt.str "(%s)" v
-      else if bytes = 4 then mask32 v
-      else Fmt.str "(%s land 0x%x)" v ((1 lsl (8 * bytes)) - 1)
-  | (Unboxed | Fstar_u), _ ->
-      unsigned_u m ?size ~lo ~raw ~o ~words ~k ~bytes ~endian word
-  | (Boxed | Fstar64), Some a when bytes = 1 || endian = T.Big ->
-      let shift = 8 * (a + 8 - k - bytes) in
-      let shifted =
-        if shift = 0 then Fmt.str "w%d" a
-        else Fmt.str "(%s.shift_right_logical w%d %d)" (i64_ops m.num) a shift
-      in
-      if a = k || raw then shifted
-      else
-        binop m.num "land" shifted
-          (lit64 m.num
-             (Int64.to_string (Int64.pred (Int64.shift_left 1L (8 * bytes)))))
-  | (Boxed | Fstar64), _ when bytes = 4 ->
-      let v =
-        Fmt.str "(%s %s)" (int64_of m.num "int32") (load m ~o ~k ~bytes ~endian)
-      in
-      if raw then v else binop m.num "land" v (lit64 m.num "0xffffffff")
-  | (Boxed | Fstar64), _ ->
-      Fmt.str "(%s %s)" (int64_of m.num "int") (load m ~o ~k ~bytes ~endian)
-  | Tagged, _ when bytes = 4 ->
-      Fmt.kstr mask32 "%s.to_int %s" (i32 m.src) (load m ~o ~k ~bytes ~endian)
-  | Tagged, _ when bytes = 2 -> (
-      match u16_in_word m ~lo ~size ~raw ~o ~k ~endian with
-      | Some v -> v
-      | None -> load m ~o ~k ~bytes ~endian)
-  | Tagged, _ -> load m ~o ~k ~bytes ~endian
-
-(* A field's plain value, at [k] from [o]: from the variable [bitword] of a
-   bitfield's word when it has one. *)
-let value m ?size ?lo ?bitword ~o ~words ~k f =
-  let sign v width =
-    match m.num with
-    | Fstar | Fstar64 | Fstar_u ->
-        fail_unsupported "the F* rendering of a signed field"
-    | Tagged ->
-        Fmt.str "((%s lsl (Sys.int_size - %d)) asr (Sys.int_size - %d))" v width
-          width
-    | Boxed | Unboxed ->
-        let u = i64_ops m.num in
-        Fmt.str "(%s.shift_right (%s.shift_left %s %d) %d)" u u v (64 - width)
-          (64 - width)
-  in
-  match f.store with
-  | Bits { base; shift; width } -> (
-      let whole = shift + width = 8 * Bitfield.byte_size base in
-      let word =
-        match bitword with
-        | Some v -> v
-        | None ->
-            unsigned m ?size ?lo ~raw:(not whole) ~o ~words ~k:(k + f.offset)
-              ~bytes:(Bitfield.byte_size base) ~endian:(bit_endian base) ()
-      in
-      match m.num with
-      | Tagged ->
-          let v =
-            if shift = 0 then word else Fmt.str "(%s lsr %d)" word shift
-          in
-          if whole then v else Fmt.str "(%s land %s)" v (mask width)
-      | Fstar ->
-          let v =
-            if shift = 0 then word
-            else binop Fstar "lsr" word (string_of_int shift)
-          in
-          let mask =
-            if width <= 30 then mask width
-            else binop Fstar "lsr" "mask32" (string_of_int (32 - width))
-          in
-          if whole then v else binop Fstar "land" v mask
-      | Boxed | Unboxed | Fstar64 | Fstar_u ->
-          let u = i64_ops m.num in
-          let v =
-            if shift = 0 then word
-            else Fmt.str "(%s.shift_right_logical %s %d)" u word shift
-          in
-          if whole then v
-          else
-            binop m.num "land" v
-              (lit64 m.num
-                 (Int64.to_string (Int64.pred (Int64.shift_left 1L width)))))
-  | Int { width = 32; signed = true; endian } when m.num = Tagged ->
-      Fmt.str "(%s.to_int %s)" (i32 m.src)
-        (load m ~o ~k:(k + f.offset) ~bytes:4 ~endian)
-  | Int { width; signed; endian } ->
-      (* The sign extension drops what an [int64] holds above the field. *)
-      let raw = signed && rep m.num = Boxed in
-      let v =
-        unsigned m ?size ?lo ~raw ~o ~words ~k:(k + f.offset) ~bytes:(width / 8)
-          ~endian ()
-      in
-      if signed then sign v width else v
-  | Bytes _ when is_fstar m.num ->
-      fail_unsupported "the F* rendering of a byte string"
-  | Bytes n ->
-      Fmt.str "(%s.sub_string buf %s %d)" m.src.checked
-        (addr Tagged o (k + f.offset))
-        n
+(* [e], an expression over the 64 bits of fields, as an [int64]. *)
+and wide64 w (e : int64 T.expr) =
+  match e with
+  | T.Int64 n -> if n < 0L then Fmt.str "(%LdL)" n else Fmt.str "%LdL" n
+  | T.Ref (T.I64, v) -> wide w (T.Ref (T.I, v))
+  | T.Land64 (a, b) -> Fmt.str "(Int64.logand %s %s)" (wide64 w a) (wide64 w b)
+  | T.Lsr64 (a, T.Int n) ->
+      Fmt.str "(Int64.shift_right_logical %s %d)" (wide64 w a) n
+  | _ -> fail_unsupported "expression %a" T.pp_expr e
 
 (* {2 Walking the plan} *)
 
@@ -708,11 +379,29 @@ let pos_expr num p =
   | None -> lit num p.at
   | Some v -> if p.at = 0 then v else binop num "+" v (lit num p.at)
 
-(* A check that runs [fail] when [cond] is false. The code after it is one
-   condition deeper. *)
-let check w failure (cond : bool T.expr) =
-  pf w "if not %s then %s else@\n" (expr w cond) (w.m.fail failure);
-  { w with depth = w.depth + 1 }
+(* [cond], a check of the field [owner] when it is one, under what the walk
+   knows ({!Planner.specialise}), where every variable that leaves it, the
+   field's own included, is one the walk fixed by a test it made, so is read
+   there; else [cond] as it is. *)
+let fixed ?owner w (cond : bool T.expr) =
+  if is_fstar w.m.num then cond
+  else
+    let c = specialise w.facts cond in
+    let refs e = Sset.of_list (T.collect_refs e) in
+    let read = refs cond in
+    let read = match owner with Some v -> Sset.add v read | None -> read in
+    let gone = Sset.diff read (refs c) in
+    if Sset.for_all (fun v -> List.mem_assoc v w.facts.integers) gone then c
+    else cond
+
+(* A check that runs [fail] when [cond], as {!fixed} leaves it, is false,
+   and none where it is true. The code after it is one condition deeper. *)
+let check ?owner w failure (cond : bool T.expr) =
+  match fixed ?owner w cond with
+  | T.Bool true -> w
+  | cond ->
+      pf w "if not %s then %s else@\n" (expr w cond) (w.m.fail failure);
+      { w with depth = w.depth + 1 }
 
 (* {3 Scope}
 
@@ -757,11 +446,12 @@ let output_text w (o : output) =
    rest of the walk becomes a function of its own, defined before the
    functions that call it, which takes the variables it reads as labelled
    arguments. Each is [[@inline always]], so the compiled walk is the one
-   function it would be without the cuts. A cut is refused where the rest
-   jumps to a join outside it, which must stay in the function that defines
-   it, and in a walk with slots, which a function would capture. An F* walk
-   writes the body in place: F* checks a function on its own, without the
-   tests on the path to its call, which its loads and its arithmetic need. *)
+   function it would be without the cuts, up to [max_inlined]. A cut is
+   refused where the rest jumps to a join outside it, which must stay in the
+   function that defines it, and in a walk with slots, which a function
+   would capture. An F* walk writes the body in place: F* checks a function
+   on its own, without the tests on the path to its call, which its loads
+   and its arithmetic need. *)
 
 let max_depth = 4
 let max_decisions = 9
@@ -772,6 +462,10 @@ let max_decisions = 9
    walk, [reserve] characters long, whose lines ocamlformat fills more. *)
 let max_chars = 1600
 let room c = max_chars - 200 - (c.reserve * 4 / 5)
+
+(* The characters of cuts a walk inlines; the cuts past it are calls, since
+   the register allocator's memory grows faster than the function. *)
+let max_inlined = 32_000
 
 let can_cut w =
   Option.is_some w.cuts && (not w.pinned) && Sset.is_empty w.m.slots
@@ -787,27 +481,6 @@ let over w opens =
            || w.fn.decisions + opens > max_decisions
            || w.fn.chars > room c))
   | _ -> false
-
-(* The name of a function cut out under [label]: no more than four
-   underscores, which merlint allows a name. *)
-let function_name c label =
-  let underscores s =
-    String.fold_left (fun n ch -> if ch = '_' then n + 1 else n) 0 s
-  in
-  let label =
-    if underscores c.prefix + 1 + underscores label <= 4 then label
-    else String.concat "" (String.split_on_char '_' label)
-  in
-  let base = c.prefix ^ "_" ^ label in
-  let rec go i =
-    let name = if i = 1 then base else Fmt.str "%s%d" base i in
-    if Hashtbl.mem c.taken name then go (i + 1)
-    else begin
-      Hashtbl.replace c.taken name ();
-      name
-    end
-  in
-  go 1
 
 (* [body] written as the function [label], and a call of it in its place;
    in place in an F* walk. *)
@@ -834,7 +507,7 @@ let cut w ~label body =
           w.scope
         |> List.rev
       in
-      let name = function_name c label in
+      let name = function_name ~prefix:c.prefix ~taken:c.taken label in
       w.m.decide (Cut { name; window = w.limit; known = w.known });
       let param (v, ty) =
         match ty with None -> "~" ^ v | Some t -> Fmt.str "~(%s : %s)" v t
@@ -845,8 +518,13 @@ let cut w ~label body =
           ( String.concat " " (List.map param params),
             String.concat " " (List.map (fun (v, _) -> "~" ^ v) params) )
       in
-      Fmt.pf (Fmt.with_buffer c.defs) "let[@inline always] %s %s =\n%s\n\n%!"
-        name formal (String.concat "\n" lines);
+      let text = String.concat "\n" lines in
+      let inline =
+        if Buffer.length c.defs + String.length text > max_inlined then "never"
+        else "always"
+      in
+      Fmt.pf (Fmt.with_buffer c.defs) "let[@inline %s] %s %s =\n%s\n\n%!" inline
+        name formal text;
       pf w "%s %s@\n" name actual
   | _ -> body w
 
@@ -1044,7 +722,9 @@ let load_words w ~o ~k ~size ~constant ~lo ~hi ~later ~fields live =
 (* The checks of the field [f], and what they establish after them. *)
 let checks w f =
   let w =
-    List.fold_left (fun w c -> check w (Check (f, c)) c.cond) w f.checks
+    List.fold_left
+      (fun w c -> check ~owner:f.id w (Check (f, c)) c.cond)
+      w f.checks
   in
   refine w (List.map (fun c -> c.cond) f.checks)
 
@@ -1091,7 +771,7 @@ let field ?(checked = true) w ~o ~k ~size ~words ~bitwords f =
         Option.map
           (fun v -> Fmt.str "%s %s %d %d" (bits_of m.num) v shift width)
           (List.assoc_opt (f.offset, base) bitwords)
-    | Int _ | Bytes _ -> None
+    | Int _ | Bytes _ | Num _ -> None
   in
   let bind_field w v =
     if is_slot m f.id then begin
@@ -1387,11 +1067,160 @@ let span ?(implied = false) w size p =
   let w = bind_span w ~implied ~n_range ~ends size p n e in
   ({ w with known = 0; depth = w.depth + 1 }, n, { var = Some e; at = 0 })
 
+(* The index in [buf] of the byte at [p], an [int] on any target, and the
+   walk that binds its position. *)
+let first_byte w p =
+  let w, o, at = address w p in
+  if rep (pos_num w.m.num) <> Unboxed then (w, addr Tagged o at)
+  else if at = 0 then (w, Fmt.str "(B.offset %s)" o)
+  else (w, Fmt.str "(B.offset %s + %d)" o at)
+
+(* A field that takes the rest of its window from [p], [kind] saying which
+   bytes: its size, bound to [v], and where it ends. No bound is left to a
+   tail ({!checks_next}), so [p] lies in the window, and the tail takes no
+   more than the window has left, so its end needs no check. [All] reads
+   nothing, [Zeros] rejects a byte that is not zero and [Nul] a window with
+   no zero byte left. *)
+let tail w kind v p =
+  if is_fstar w.m.num then
+    fail_unsupported
+      "the F* rendering of a field that takes the rest of its bytes";
+  let num = pos_num w.m.num in
+  let unboxed = rep num = Unboxed in
+  let int x = if unboxed then Fmt.str "(U.to_int %s)" x else x in
+  let room =
+    let held, room = room w p in
+    let room = if p.at = 0 then room else binop held "-" room (lit held p.at) in
+    (* A size is held as a position is: an [int] with [Boxed]. *)
+    if rep held = Boxed then Fmt.str "(%s.to_int %s)" (i64_ops held) room
+    else room
+  in
+  (* The scan [f] of the [n] bytes at [p]. *)
+  let scan w f n =
+    let w, first = first_byte w p in
+    (w, Fmt.str "(%s.%s buf %s %s)" w.m.src.u f first (int n))
+  in
+  let reject w test =
+    pf w "if %s then %s else@\n" test (w.m.fail Bounds);
+    { w with depth = w.depth + 1 }
+  in
+  let w =
+    match kind with
+    | All ->
+        pf w "let %s = %s in@\n" v room;
+        w
+    | Zeros ->
+        pf w "let %s = %s in@\n" v room;
+        let w, zeros = scan w "zeros" v in
+        reject w ("not " ^ zeros)
+    | Nul ->
+        let w, n = scan w "nul_end" room in
+        pf w "let %s = %s in@\n" v
+          (if unboxed then Fmt.str "(U.of_int %s)" n else n);
+        reject w (relation num "<" v (lit num 0))
+    | Each (byte, cond) ->
+        pf w "let %s = %s in@\n" v room;
+        let w, first = first_byte w p in
+        let bind x = if w.m.num = Tagged then x else widen_int w.m.num x in
+        reject w
+          ("not "
+          ^ each_byte ~u:w.m.src.u ~loop:(w.fresh "each") ~byte ~bind
+              ~cond:(expr w cond) ~first (int v))
+  in
+  let e = w.fresh "e" in
+  pf w "let %s = %s in@\n" e (binop num "+" (pos_expr num p) v);
+  let n_range = (0, beyond) in
+  let ends = end_range w n_range p in
+  let w = bind_span w ~implied:false ~n_range ~ends (T.Ref (T.I, v)) p v e in
+  ({ w with known = 0; ints = Sset.add v w.ints }, { var = Some e; at = 0 })
+
 (* The bytes a run of prefixes and tests from here needs, checked at once. *)
 let rec ahead = function
   | Prefix (_, n) :: rest -> extent n (ahead rest)
   | Test _ :: rest -> ahead rest
   | _ -> 0
+
+(* The variables the run of gates at the head of [nodes] tests against
+   constants. *)
+let gate_tags nodes =
+  let rec tags acc : bool T.expr -> _ = function
+    | T.Eq (T.Ref (T.I, v), T.Int _) | T.Eq (T.Int _, T.Ref (T.I, v)) ->
+        Sset.add v acc
+    | T.And (a, b) | T.Or (a, b) -> tags (tags acc a) b
+    | T.Not a -> tags acc a
+    | _ -> acc
+  in
+  let rec go acc = function
+    | Gate (c, _, _, _) :: rest -> go (tags acc c) rest
+    | _ -> acc
+  in
+  go Sset.empty nodes
+
+(* Whether a field of [fields] that the gates at the head of [after] test
+   against constants has checks. *)
+let sinks fields after =
+  let tags = gate_tags after in
+  List.exists (fun f -> Sset.mem f.id tags && f.checks <> []) fields
+
+(* The checks of the fields of [fields] that the gates at the head of
+   [after] test against constants, moved after those gates, for a walk
+   whose failures all read the same, so that the order of its checks is not
+   seen. The dispatch on the tag is then the first test after the loads,
+   and each case makes the checks with the tag its gate fixed, where they
+   mostly fold to constants ({!Planner.specialise}). *)
+let sink fields after =
+  let tags = gate_tags after in
+  let tag f = Sset.mem f.id tags in
+  let moved =
+    List.concat_map (fun f -> if tag f then f.checks else []) fields
+  in
+  let keep f = if tag f then { f with checks = [] } else f in
+  let rec insert = function
+    | (Gate _ as g) :: rest -> g :: insert rest
+    | rest -> List.map (fun c -> Test c.cond) moved @ rest
+  in
+  (List.map keep fields, insert after)
+
+(* {3 Actions}
+
+   An action fails the walk where its statements fail, then binds each output
+   parameter it sets again, as an expression: the code after it is written
+   once, and no function holds it. What the checks before established of
+   those outputs no longer holds. *)
+
+let act_syntax w =
+  {
+    test = expr w;
+    value = expr w;
+    ite = (fun c a b -> Fmt.str "(if %s then %s else %s)" c a b);
+  }
+
+let act w (a : act) =
+  if is_fstar w.m.num then fail_unsupported "the F* rendering of an action";
+  let sx = act_syntax w in
+  let w =
+    match act_ok sx a.body with
+    | "true" -> w
+    | ok ->
+        pf w "if not %s then %s else@\n" ok (w.m.fail (Action a.field));
+        { w with depth = w.depth + 1 }
+  in
+  let w =
+    List.fold_left
+      (fun w v ->
+        write_let w v (fst (act_value sx v a.body));
+        bind_num w v)
+      w a.sets
+  in
+  let ranges =
+    List.fold_left
+      (fun r v ->
+        match Smap.find_opt v w.planned with
+        | Some range -> Smap.add v range r
+        | None -> r)
+      w.ranges a.sets
+  in
+  { w with ranges; facts = no_facts }
 
 (* {3 Optional fields}
 
@@ -1460,7 +1289,8 @@ let rec copyable budget = function
   | [] -> budget >= 0
   | Gate _ :: _ -> false
   | Prefix (fields, _) :: rest -> copyable (budget - List.length fields) rest
-  | (Span _ | Test _) :: rest -> copyable (budget - 1) rest
+  | (Span _ | Test _ | Tail _ | Elems _ | Act _) :: rest ->
+      copyable (budget - 1) rest
   | Region (_, _, body) :: rest ->
       copyable (budget - 1) body && copyable (budget - 1) rest
 
@@ -1567,13 +1397,19 @@ let node_label w = function
   | Prefix (f :: _, _) -> field_label w f
   | Prefix ([], _) -> "prefix"
   | Span _ -> "span"
+  | Tail _ -> "tail"
   | Test _ -> "where"
   | Region _ -> "region"
+  | Elems _ -> "elems"
+  | Act _ -> "action"
   | Gate (_, o, _, _) -> case_label o ^ "_cases"
 
 (* The conditions a node opens in the function that writes it; a dispatch
    counts its own. *)
-let opens = function Prefix _ | Span _ | Test _ | Region _ -> 1 | Gate _ -> 0
+let opens = function
+  | Prefix _ | Span _ | Test _ | Region _ | Tail _ | Act _ -> 1
+  | Elems _ -> 3
+  | Gate _ -> 0
 
 (* The join [j] after [gates], whose body is [k], and the jump to it from a
    case that ran, or from none. *)
@@ -1618,11 +1454,11 @@ let hoist_bound w gates tree p =
    bound do. Such a check covers the span too when its size is not negative. *)
 let checks_next w = function
   | Prefix _ :: _ as nodes -> ahead nodes > 0
-  | (Span _ | Region _) :: _ -> true
+  | (Span _ | Region _ | Elems _) :: _ -> true
   | Gate _ :: _ as nodes ->
       let gates, _, tree = dispatch_tree w nodes in
       Option.is_some (hoisted gates tree)
-  | Test _ :: _ | [] -> false
+  | (Test _ | Tail _ | Act _) :: _ | [] -> false
 
 (* Where a region at [p] starts: a variable from the window's offset, and the
    distance from it. A start that is one term plus a positive constant, such
@@ -1650,13 +1486,14 @@ let region_start w p =
 
 (* [true] when the walk of [nodes] loads no byte: its prefixes hold no field
    it binds. *)
-let reads_nothing m nodes =
+let rec reads_nothing m nodes =
   List.for_all
     (function
       | Prefix (fields, _) ->
           List.for_all (fun f -> not (Sset.mem f.id m.live)) fields
-      | Test _ -> true
-      | Span _ | Gate _ | Region _ -> false)
+      | Test _ | Act _ -> true
+      | Elems e -> reads_nothing m e.body
+      | Span _ | Gate _ | Region _ | Tail _ -> false)
     nodes
 
 (* Rejects a region whose contents, walked by [w''] up to [cp], did not end
@@ -1674,6 +1511,42 @@ let close_region w ~at_most ~lo ~hi n w'' cp =
     { w'' with depth = w''.depth + 1 }
   end
 
+(* The walk of one element in the loop over the elements of a node of [w],
+   at [base] in a window that ends at [limit] and holds its [known] bytes: it
+   answers [false] at a failed check, knows nothing of the walk around it
+   and hands out no output. *)
+let element_walk w ~base ~limit ~known =
+  {
+    w with
+    m =
+      {
+        w.m with
+        fail = (fun _ -> "false");
+        decide = ignore;
+        note = ignore;
+        exported = Sset.empty;
+        slots = Sset.empty;
+        ahead = Sset.empty;
+      };
+    facts = no_facts;
+    views = [];
+    words = [];
+    raws = [];
+    deferred = ref [];
+    bounded = [];
+    sums = [];
+    base;
+    disp = 0;
+    limit;
+    known;
+    cuts = None;
+    fn = { chars = 0; decisions = 0 };
+    depth = 0;
+    scope = [];
+    settled = [];
+    held = [];
+  }
+
 let rec walk w nodes p k =
   match nodes with
   | [] -> k w p
@@ -1684,6 +1557,11 @@ let rec walk w nodes p k =
 and step w nodes p k =
   match nodes with
   | [] -> k w p
+  | Prefix (fields, size) :: (Gate _ :: _ as rest)
+    when w.m.ranged && (not (is_fstar w.m.num)) && sinks fields rest ->
+      let fields, rest = sink fields rest in
+      prefix w fields size p ~need:(ahead nodes) ~after:rest (fun w p ->
+          walk w rest p k)
   | Prefix (fields, size) :: rest ->
       prefix w fields size p ~need:(ahead nodes) ~after:rest (fun w p ->
           walk w rest p k)
@@ -1693,6 +1571,13 @@ and step w nodes p k =
   | Test cond :: rest ->
       let w = check w Where cond in
       walk (refine w [ cond ]) rest p k
+  | Tail (kind, v) :: rest ->
+      let w, p = tail w kind v p in
+      walk w rest p k
+  | Elems e :: rest ->
+      let w, p = elems w e p ~implied:(checks_next w rest) in
+      walk w rest p k
+  | Act a :: rest -> walk (act w a) rest p k
   | Region (size, at_most, body) :: rest ->
       let w', n, stop =
         span ~implied:(reads_nothing w.m body && checks_next w rest) w size p
@@ -1810,6 +1695,46 @@ and dispatch_case w ~copy ~copies (cond, (present : output), _, body) p finish =
   in
   if copy then cut w ~label:(case_label present) go else go w
 
+(* The elements [e] at [p]: their bytes, a span checked as any is, whose
+   check the next one covers with [implied] when no element is read; a whole
+   number of elements; and the checks of each, by a loop over them that
+   answers [false] at the first that fails. The loop is a local function of
+   the buffer and two positions that closes over nothing, so no compiler
+   allocates it. *)
+and elems w e p ~implied =
+  if is_fstar w.m.num then
+    fail_unsupported "the F* rendering of an array or a repeat";
+  let w, n, stop =
+    span ~implied:(implied && reads_nothing w.m e.body) w e.size p
+  in
+  let num = w.m.num and pos = pos_num w.m.num in
+  let w =
+    if elems_whole e then w
+    else begin
+      pf w "if %s then %s else@\n"
+        (relation num "<>" (binop num "mod" n (lit num e.stride)) (lit num 0))
+        (w.m.fail Bounds);
+      { w with depth = w.depth + 1 }
+    end
+  in
+  if not (elems_checked e) then (w, stop)
+  else begin
+    let each = w.fresh "each" in
+    let i = each ^ "_at" and stop_at = each ^ "_end" in
+    let ty = if pos = Unboxed then "int64_u" else "int" in
+    let w, o, at = address w p in
+    let last = binop pos "+" w.base (Option.get stop.var) in
+    pf w "let rec %s %s (%s : %s) (%s : %s) =@\nif %s then true else@\n" each
+      w.m.src.buf i ty stop_at ty
+      (relation pos ">=" i stop_at);
+    walk (element_walk w ~base:i ~limit:stop_at ~known:e.stride)
+      e.body { var = None; at = 0 } (fun w' _ ->
+        pf w' "%s buf %s %s@\n" each (addr pos i e.stride) stop_at);
+    pf w "in@\nif not (%s buf %s %s) then %s else@\n" each (addr pos o at)
+      (addr pos last w.disp) (w.m.fail Bounds);
+    ({ w with depth = w.depth + 1 }, stop)
+  end
+
 (* The state of a walk of a record at [base], in a window that ends at
    [limit] and is known to hold [known] bytes. *)
 let initial ?cuts ?(scope = []) ~m ~ppf ~ranges ~base ~limit ~known () =
@@ -1823,6 +1748,7 @@ let initial ?cuts ?(scope = []) ~m ~ppf ~ranges ~base ~limit ~known () =
     ppf;
     fresh;
     ranges = Smap.add limit (0, max_int) ranges;
+    planned = ranges;
     facts = no_facts;
     views = [];
     words = [];
@@ -1848,16 +1774,38 @@ let initial ?cuts ?(scope = []) ~m ~ppf ~ranges ~base ~limit ~known () =
     held = [];
   }
 
-let start ?cuts ?scope ?first ?name ~m ~ppf ~ranges ~base ~limit ~known nodes k
-    =
+(* The walk's parameters, where it starts: each input, which its caller
+   passes as an [int], held as the walk holds values, and each output, 0 as
+   [Codec.env] sets it. *)
+let params w ~inputs ~results =
+  if (inputs <> [] || results <> []) && is_fstar w.m.num then
+    fail_unsupported "the F* rendering of parameters";
+  let w =
+    List.fold_left
+      (fun w (f : field) ->
+        match w.m.num with
+        | Unboxed ->
+            write_let w f.id (Fmt.str "(U.of_int %s)" f.id);
+            bind_num w f.id
+        | Boxed -> { w with ints = Sset.add f.id w.ints }
+        | Tagged | Fstar | Fstar64 | Fstar_u -> w)
+      w inputs
+  in
+  List.fold_left
+    (fun w (f : field) ->
+      write_let w f.id (lit w.m.num 0);
+      bind_num w f.id)
+    w results
+
+let start ?cuts ?scope ?first ?name ?(inputs = []) ?(results = []) ~m ~ppf
+    ~ranges ~base ~limit ~known nodes k =
   Option.iter
     (fun name -> m.decide (Walk { name; values = values m.num; known }))
     name;
   let w = initial ?cuts ?scope ~m ~ppf ~ranges ~base ~limit ~known () in
   let p = { var = None; at = 0 } in
-  match first with
-  | Some label -> cut w ~label (fun w -> walk w nodes p k)
-  | None -> walk w nodes p k
+  let go w = walk (params w ~inputs ~results) nodes p k in
+  match first with Some label -> cut w ~label go | None -> go w
 
 (* The variables a walk binds: those it reads, those it hands out and, for a
    cold walk, each checked field, whose value its error carries. *)

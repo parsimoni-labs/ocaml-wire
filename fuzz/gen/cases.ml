@@ -8,11 +8,11 @@ open Properties
 let two_positives g =
   Alcobar.map Alcobar.[ g.positive; g.positive ] (fun a b -> (a, b))
 
-let check_positive_stream ~validate label a g (sample, (other, other_bs))
+let check_positive_stream ~check_view label a g (sample, (other, other_bs))
     hostile noise =
   let value, bs = sample in
   check_positive label g sample;
-  if validate then check_validate_positive label g bs;
+  if check_view then check_view_positive label g bs;
   (* The per-field write checks compare one read of the value with another. *)
   check_fields label a g sample other
     (match hostile with Some v when pure_value g v -> hostile | _ -> None);
@@ -51,7 +51,7 @@ let check_rejection_names label kind ?env a g bs =
               (String.concat ", " a.anames))
         e.Wire.Error.field
 
-let check_safety_stream ~validate label a g kind ?env ~interloper ~noise bs =
+let check_safety_stream ~check_view label a g kind ?env ~interloper ~noise bs =
   check_decode_safety label kind ?env g bs;
   check_rejection_names label kind ?env a g bs;
   check_embedded_agree label kind a g bs;
@@ -64,9 +64,9 @@ let check_safety_stream ~validate label a g kind ?env ~interloper ~noise bs =
   check_fast_general label kind ?env a g bs;
   check_staged_intervals label kind g bs;
   check_cold_warm label kind ?env a g bs;
-  if validate then begin
-    check_validate_safety label kind ?env g bs;
-    check_decode_validate_agree label kind ?env g bs;
+  if check_view then begin
+    check_view_safety label kind ?env g bs;
+    check_decode_view_agree label kind ?env g bs;
     check_field_reads label kind ?env a g bs
   end
 
@@ -83,9 +83,9 @@ let check_hostile_stream label a g ?env = function
    transforms the sample with. Each safety stream stands in as the other's
    interloper for the non-interference check, so no extra slot is needed for
    the second frame. *)
-let env_free_case ~validate label a g =
-  let positive_stream = check_positive_stream ~validate label a g in
-  let safety_stream = check_safety_stream ~validate label a g in
+let env_free_case ~check_view label a g =
+  let positive_stream = check_positive_stream ~check_view label a g in
+  let safety_stream = check_safety_stream ~check_view label a g in
   let hostile_stream = check_hostile_stream label a g in
   Alcobar.test_case (label ^ " all")
     Alcobar.
@@ -103,9 +103,9 @@ let env_free_case ~validate label a g =
       hostile_stream hostile)
 
 (* The same, with a binder slot per safety stream for the codec's params. *)
-let env_bound_case ~validate label a g (s : env_strategy) =
-  let positive_stream = check_positive_stream ~validate label a g in
-  let safety_stream = check_safety_stream ~validate label a g in
+let env_bound_case ~check_view label a g (s : env_strategy) =
+  let positive_stream = check_positive_stream ~check_view label a g in
+  let safety_stream = check_safety_stream ~check_view label a g in
   let hostile_stream = check_hostile_stream label a g in
   Alcobar.test_case (label ^ " all")
     Alcobar.
@@ -136,14 +136,14 @@ let env_bound_case ~validate label a g (s : env_strategy) =
          reason. *)
       hostile_stream ?env:(positive_env g) hostile)
 
-let test_cases ?(validate = true) label g =
+let test_cases ?(check_view = true) label g =
   (* Built once per case, not once per sample: for a gen with no field list of
      its own [addressed] compiles a wrapper codec, which is far too expensive
      to repeat per draw. *)
   let a = addressed g in
   match g.env with
-  | None -> [ env_free_case ~validate label a g ]
-  | Some s -> [ env_bound_case ~validate label a g s ]
+  | None -> [ env_free_case ~check_view label a g ]
+  | Some s -> [ env_bound_case ~check_view label a g s ]
 
 (* Cross-field sizes: a [byte_array] whose [~size] reads a preceding int field.
    The size-source field is drawn from several int-valued field types -- in
@@ -255,7 +255,7 @@ let sized_cases group =
       case "where"
         (sized_source ~of_len:Wire.UInt8.v "Where"
            (fun () ->
-             Wire.Field.v "Len" (Wire.where Wire.Expr.true_ Wire.uint8))
+             Wire.Field.v "Len" ~where:(fun _ -> Wire.Expr.true_) Wire.uint8)
            u8_size_bytes);
       case "nested"
         (region_source "Nested"
@@ -297,7 +297,7 @@ let check_nested_positive label noise
     let a = addressed g in
     let env = positive_env g in
     check_positive label g pos;
-    check_validate_positive label g bs;
+    check_view_positive label g bs;
     check_fields label a g pos other None;
     check_offset_invariance (label ^ " positive") ?env a g noise bs;
     check_offset_encode (label ^ " positive") ?env g value bs noise;
@@ -320,7 +320,7 @@ let check_nested_bytes label kind noise (NB (g, comp, bs, mk)) =
   let a = addressed g in
   let env = Option.map (fun f -> f (Wire.Codec.env g.codec)) mk in
   check_decode_safety label kind ?env g bs;
-  check_validate_safety label kind ?env g bs;
+  check_view_safety label kind ?env g bs;
   check_embedded_agree label kind a g bs;
   check_window label kind ?env a bs;
   check_field_reads label kind ?env a g bs;
@@ -367,19 +367,19 @@ let nested_cases label depth =
    use site only exists once the combinator is nested inside something else, so
    the shapes that can drift are exactly the ones no curated list enumerates:
    the registry gens are each their own top-level codec, where decode and
-   validate share the same compiled field list and cannot disagree. *)
-let validate_agrees_cases label depth =
+   [View.check] share the same compiled field list and cannot disagree. *)
+let check_agrees_cases label depth =
   let check kind (NB (g, comp, bs, mk)) =
     let env = Option.map (fun f -> f (Wire.Codec.env g.codec)) mk in
     let label = Fmt.str "%s [%s]" label comp in
-    check_decode_validate_agree label kind ?env g bs;
+    check_decode_view_agree label kind ?env g bs;
     check_fast_general_core label kind ?env g
       (Wire.Private.Testing.general g.codec)
       bs
   in
   [
     Alcobar.test_case
-      (label ^ " validate agrees with decode")
+      (label ^ " View.check agrees with decode")
       Alcobar.
         [
           nested_bytes_gen depth ~adversarial:false;
@@ -390,41 +390,31 @@ let validate_agrees_cases label depth =
         check "adversarial" adversarial);
   ]
 
-(* Exercises {!Wire.Codec.validate}: validation-only path that should
-   accept positives and reject (without crashing) random/adversarial.
-   When the codec references [Param.input], positives pull the env from
+(* Exercises {!Wire.View.check}, the check without the copy of [decode]: it
+   accepts positives and rejects (without crashing) random/adversarial. When
+   the codec references [Param.input], positives pull the env from
    [g.env.positive] and the safety streams fuzz the env. *)
-let validate_cases label g =
+let view_check_cases label g =
   let pos_case =
     Alcobar.test_case
-      (label ^ " validate positive")
+      (label ^ " View.check positive")
       Alcobar.[ g.positive ]
-      (fun (_value, bs) ->
-        let env = positive_env g in
-        match validate_one ?env g bs with
-        | `Ok -> ()
-        | `Reject -> Alcobar.failf "%s validate rejected a positive" label
-        | `Crash -> Alcobar.failf "%s validate crashed on a positive" label)
+      (fun (_value, bs) -> check_view_positive label g bs)
   in
   let safety kind stream =
     match g.env with
     | None ->
         Alcobar.test_case
-          (label ^ " validate " ^ kind)
+          (label ^ " View.check " ^ kind)
           Alcobar.[ stream ]
-          (fun bs ->
-            match validate_one g bs with
-            | `Ok | `Reject -> ()
-            | `Crash -> Alcobar.failf "%s validate %s crashed" label kind)
+          (fun bs -> check_view_safety label kind g bs)
     | Some s ->
         Alcobar.test_case
-          (label ^ " validate " ^ kind)
+          (label ^ " View.check " ^ kind)
           Alcobar.[ stream; s.fuzz ]
           (fun bs build_env ->
-            let env = Some (build_env (Wire.Codec.env g.codec)) in
-            match validate_one ?env g bs with
-            | `Ok | `Reject -> ()
-            | `Crash -> Alcobar.failf "%s validate %s crashed" label kind)
+            let env = build_env (Wire.Codec.env g.codec) in
+            check_view_safety label kind ~env g bs)
   in
   [ pos_case; safety "random" g.random; safety "adversarial" g.adversarial ]
 
@@ -453,8 +443,9 @@ let reject_cases label g =
 (* A field after a variable-size one sits where the input puts it, and a check
    that refuses it names that offset. The offset properties compare one base
    with another, which a failure reported at the record's base passes too, and
-   decode and validate are compared on the reason alone: neither sees a wrong
-   [at], so it is checked here against where the bytes put the field. Each
+   decode and [View.check] answer one error, which a wrong [at] in both passes:
+   neither sees a wrong [at], so it is checked here against where the bytes put
+   the field. Each
    trailing field refuses a byte of 128 or more through a different check. *)
 type span_fault = Span_fault : string * 'a Wire.Field.t -> span_fault
 
@@ -465,7 +456,7 @@ let span_faults =
     Span_fault
       ( "constraint",
         Wire.Field.v "X"
-          ~self_constraint:(fun s -> Wire.(Expr.(s < int 128)))
+          ~where:(fun s -> Wire.(Expr.(Wire.Field.ref s < int 128)))
           Wire.uint8 );
     Span_fault
       ( "enum",
@@ -525,6 +516,6 @@ let span_fault_case label (Span_fault (name, x)) =
           ]
       in
       check "decode" pad data byte (Wire.Codec.decode codec buf ~off:pad);
-      check "validate" pad data byte (Wire.Codec.validate codec buf ~off:pad))
+      check "View.check" pad data byte (Wire.View.check codec buf ~off:pad))
 
 let span_fault_cases label = List.map (span_fault_case label) span_faults

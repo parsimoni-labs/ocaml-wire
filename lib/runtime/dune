@@ -31,7 +31,9 @@
     sInt8
     sInt16
     uInt32
-    sInt32)))
+    sInt32
+    uInt64
+    float32)))
  (foreign_stubs
   (language c)
   (names vec_stubs))
@@ -52,6 +54,16 @@
    from
    (stdlib_upstream_compatible -> carrier.ox.ml)
    (-> carrier.std.ml))
+  (select
+   uInt63.ml
+   from
+   (stdlib_upstream_compatible -> uInt63.ox.ml)
+   (-> uInt63.std.ml))
+  (select
+   uInt63.mli
+   from
+   (stdlib_upstream_compatible -> uInt63.ox.mli)
+   (-> uInt63.std.mli))
   (select
    carrier.mli
    from
@@ -104,6 +116,16 @@
    from
    (stdlib_upstream_compatible -> carrier.ox.ml)
    (-> carrier.std.ml))
+  (select
+   uInt63.ml
+   from
+   (stdlib_upstream_compatible -> uInt63.ox.ml)
+   (-> uInt63.std.ml))
+  (select
+   uInt63.mli
+   from
+   (stdlib_upstream_compatible -> uInt63.ox.mli)
+   (-> uInt63.std.mli))
   (select
    carrier.mli
    from

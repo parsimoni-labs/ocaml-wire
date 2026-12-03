@@ -66,8 +66,8 @@ val check : string -> Fuzz_gen.packed -> t -> bytes -> unit
     codec on [buf] at several offsets: decode and validate give the same value
     or the same error, encode writes the same bytes or raises the same error
     into buffers around the record, and [check] with its accessors agrees with
-    {!Wire.Codec.validate} then the decoder's reader. Fails with
-    {!Alcobar.failf}. *)
+    {!Wire.View.check} then the decoder's reader. Fails with {!Alcobar.failf}.
+*)
 
 val report : string -> (string * Fuzz_gen.packed * string) list -> bool
 (** [report name refused] prints how many of the sampled {!codecs}, and of the
@@ -93,8 +93,41 @@ type scan_ops = {
     (bytes -> int array -> int array -> (string * int) list option list) option;
       (** The fold over an index, [offs] and [lens]: each frame's outputs, in
           order. *)
+  scan_back :
+    (bytes -> (string * int) list option list * Wire.Error.t option) option;
+      (** The fold over the records back to back in [buf]: the outputs of each
+          record it accepts, in order, and the error that stops it, if any. *)
+  scan_reduce :
+    (int option -> bytes -> (string, Wire.Error.t * string) result) option;
+      (** [scan_reduce stride buf] is the module's reduction of {!reduction},
+          back to back or in slots of [stride] bytes, shown as {!show_reduction}
+          shows it. *)
 }
 (** A generated module through its fold, its views or its values. *)
+
+type tree
+(** The type for the reductions a scanner module declares. *)
+
+(** A reduction, and how its value is shown. *)
+type reduction =
+  | R : 'a Wire.Reduce.t * ('a -> string) -> reduction
+      (** The reduction and its printer. *)
+
+val reduction : 'r Wire.Codec.t -> tree option
+(** [reduction c] is the reduction a scanner module of [c] declares: random
+    expressions over the integer fields at the top of [c], [previous] among
+    them, made from a seed of [c]'s name; [None] for a codec with no such field.
+*)
+
+val reduction_of : tree -> reduction
+(** [reduction_of t] is [t] as a {!Wire.Reduce.t}. *)
+
+val show_reduction : tree -> string
+(** [show_reduction t] is the source of the function that shows the value of [t]
+    as {!reduction_of} shows it. *)
+
+val tail_outputs : string -> string -> (string * int) list
+(** [tail_outputs] is {!Diff_codecs.tail_outputs}, for the glue of a view. *)
 
 val view_scan :
   name:string ->
@@ -107,9 +140,9 @@ val view_scan :
     scanner of [codec]: [view buf off len] checks the record at [off] in the
     [len] bytes there and reads each of [fields] through the accessors, an
     absent one as 0. Each answer is compared, before {!check_scan} compares it
-    with the reference, with [Wire.Codec.View.check] on the frame's bytes alone
-    and with [full], the outputs of the module's fold of every field, on each
-    output [full] hands out. Fails with {!Alcobar.failf}. *)
+    with the reference, with [Wire.View.check] on the frame's bytes alone and
+    with [full], the outputs of the module's fold of every field, on each output
+    [full] hands out. Fails with {!Alcobar.failf}. *)
 
 type values = {
   decode : bytes -> int -> (string, Wire.Error.t) result;
@@ -132,8 +165,8 @@ val values_scan :
     module of [codec]: on each frame, the bytes alone, [v]'s decode gives what
     {!Wire.Codec.decode} gives, written back by the generated and the codec's
     encoders alike, or the same error, and its validate agrees with
-    {!Wire.Codec.validate}; it then hands out [full], the outputs of the
-    module's fold. Fails with {!Alcobar.failf}. *)
+    {!Wire.View.check}; it then hands out [full], the outputs of the module's
+    fold. Fails with {!Alcobar.failf}. *)
 
 (** What a scanner is compared with: the codec, and the outputs it states for a
     frame it decodes ([known], or all of them when [None]). *)
@@ -152,7 +185,9 @@ val of_scan_case : Diff_codecs.scan_case -> reference
 
 val of_sampled : string -> Fuzz_gen.packed -> reference
 (** [of_sampled label p] states the top-level integer fields of [p]'s codec,
-    read by the reader {!Wire.Private.Gen.with_field_reader} stages. *)
+    read by the reader {!Wire.Private.Gen.with_field_reader} stages, and its
+    output parameters, named by {!Diff_codecs.param_output}, as
+    {!Wire.Param.get} reads them once {!Wire.Codec.decode} has set them. *)
 
 val check_scan :
   ?oracle:Diff_codecs.c_oracle ->
@@ -165,10 +200,11 @@ val check_scan :
 (** [check_scan ?oracle r backends buf] compares each scanner with [r]'s codec
     on frames of [buf] at several offsets, bounds past the buffer included: the
     outputs, acceptance against {!Wire.Codec.decode}, its general path and
-    {!Wire.Codec.validate}, the fold over slots at several strides, and, with
+    {!Wire.View.check}, the fold over slots at several strides, and, with
     [oracle], the acceptance and consumed prefix of the EverParse C validators
-    of the standalone and FFI projections, and the visitor scalars of the FFI
-    one. A read must not change [buf]. Fails with {!Alcobar.failf}. *)
+    of the standalone and FFI projections, the output parameters of both and the
+    visitor scalars of the FFI one. A read must not change [buf]. Fails with
+    {!Alcobar.failf}. *)
 
 val scan_corpus :
   ?oracle:Diff_codecs.c_oracle -> Diff_codecs.scan_case -> scan_ops list -> unit
@@ -180,8 +216,9 @@ val scannable : 'r Wire.Codec.t -> bool
     for a fold. *)
 
 val scan_codecs : (string * Fuzz_gen.packed) list
-(** [scan_codecs] is every sampled codec without parameters, fixed or not, and
-    the flat records of {!codecs}. *)
+(** [scan_codecs] is every sampled codec without parameters, fixed or not, the
+    flat records of {!codecs}, and shapes of {!Fuzz_gen.registry}, which may
+    have output parameters and no input ones: no lane binds an env. *)
 
 val scan_report :
   string ->

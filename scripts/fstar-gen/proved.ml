@@ -8,8 +8,8 @@ let tiny =
     Codec.
       [
         (Field.v "a" uint8 $ fun (a, _) -> a);
-        ( Field.v "b" uint16be ~self_constraint:(fun self ->
-              Expr.(self >= int 4))
+        ( Field.v "b" uint16be ~where:(fun self ->
+              Expr.(Field.ref self >= int 4))
         $ fun (_, b) -> b );
       ]
 

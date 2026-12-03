@@ -1,14 +1,13 @@
 (** APID demux: a SpaceWire CCSDS Packet Transfer Protocol router counting the
-    packets of each route, each header checked by Wire's
-    {!Wire.Codec.View.check} and its fields read with {!Wire.Codec.View.read}.
-    The OCaml rows of [bench/routing] and [bench/apps] run it. *)
+    packets of each route. [bench/apps] runs {!route}, which iterates over the
+    whole packets of a stream; [bench/routing] runs {!step}, one header checked
+    by Wire's {!Wire.View.check} and its fields read with {!Wire.View.get}. *)
 
 val generate_stream : int -> bytes * int * int
 (** [generate_stream n] is [(buf, total, payload)]: space packets of variable
     size back to back in [buf], [total] bytes in all, [payload] of them in
-    packet data fields. The last packet is truncated, its data field running
-    past the end of [buf], and comes after [n - max 1 (n / 64)] whole ones, so
-    that reading [n] headers from offset 0 wraps once. *)
+    packet data fields: [n] whole packets, then one whose data field runs past
+    the end of [buf], as a capture that ends inside a packet. *)
 
 val route_of_apid : int -> int
 (** [route_of_apid apid] is the route of [apid], 0 to 3: housekeeping, science,
@@ -32,6 +31,16 @@ val step : buf:bytes -> total_bytes:int -> state -> unit -> unit
 (** [step ~buf ~total_bytes s ()] routes the packet at the offset of [s] in the
     first [total_bytes] bytes of [buf], wrapping to 0 when its header does not
     fit or [buf] cuts it, and moves to the next packet. *)
+
+val table : unit -> int array
+(** [table ()] is a route table: the route of each 11-bit APID, as
+    {!route_of_apid} answers it. *)
+
+val route : int array -> bytes -> int * int * int * int
+(** [route table buf] counts the whole packets of the stream [buf] on their
+    routes in [table], by {!Wire.View.iter} of {!Space.whole_packet_codec}, and
+    returns the counts of the four routes: housekeeping, science, diagnostics,
+    idle. It stops at the first packet [buf] cuts or that fails its check. *)
 
 val run_packets :
   buf:bytes -> total_bytes:int -> state -> int -> int * int * int * int

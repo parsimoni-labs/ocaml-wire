@@ -1,8 +1,6 @@
-A checked view of a codec: [Codec.View.check] answers without raising, a
-view comes only from a check that passed, and the types keep a view to the
-buffer it was checked in and to its record type. The buffers are named by
-[Wire.Buf], so the probe links [wire] alone. The probes grep the
-compiler's messages, so the build prints them without colour codes:
+A checked view of a codec: [View.check] answers a view or the error of the
+bytes, without raising on the buffer, the offset or the window. The probes
+grep the compiler's messages, so the build prints them without colour codes:
 
   $ unset CLICOLOR_FORCE
 
@@ -17,8 +15,9 @@ compiler's messages, so the build prints them without colour codes:
   $ cat > headers.ml << 'EOF'
   > open Wire
   > type ip = { version : int; ttl : UInt8.t }
-  > let version = Field.v "version" ~self_constraint:Expr.(fun v -> v = int 4)
-  >   (bits ~width:4 U8)
+  > let version =
+  >   Field.v "version" ~where:(fun v -> Expr.(Field.ref v = int 4))
+  >     (bits ~width:4 U8)
   > let ttl = Field.v "ttl" uint8
   > let ip_ttl = Codec.(ttl $ fun h -> h.ttl)
   > let ip =
@@ -31,84 +30,54 @@ compiler's messages, so the build prints them without colour codes:
   $ cat > probe.ml << 'EOF'
   > open Wire
   > open Headers
-  > module V = Codec.View
-  > let ttl = V.field ip ip_ttl
   > let pr = Printf.printf
   > let answer name buf off =
-  >   let (Buf.Any b) = Buf.v (Bytes.of_string buf) in
-  >   let k = V.check ip b ~off in
-  >   if V.is_ok k then pr "%s: ttl %d\n" name (UInt8.to_int (V.read b (V.get k) ttl))
-  >   else
-  >     match V.get k with
-  >     | _ -> pr "%s: a view of a refused record\n" name
-  >     | exception Invalid_argument _ -> pr "%s: refused, get raises\n" name
+  >   match View.check ip (Bytes.of_string buf) ~off with
+  >   | Ok v -> pr "%s: ttl %d\n" name (UInt8.to_int (View.get v ip_ttl))
+  >   | Error e -> Format.printf "%s: %a@." name Error.pp e
+  >   | exception Invalid_argument _ -> pr "%s: raised\n" name
   > let () =
   >   answer "good" "\x40\x07" 0;
   >   answer "bad version" "\x50\x07" 0;
   >   answer "short buffer" "\x40" 0;
   >   answer "off = -1" "\x40\x07" (-1);
   >   answer "off past the end" "\x40\x07" 3;
-  >   match V.field ip lookalike_ttl with
-  >   | _ -> pr "a lookalike field read\n"
-  >   | exception Invalid_argument _ -> pr "a lookalike field refused\n"
+  >   match View.check ip (Bytes.of_string "\x40\x07") ~off:0 with
+  >   | Error _ -> pr "refused\n"
+  >   | Ok v -> (
+  >       match View.get v lookalike_ttl with
+  >       | _ -> pr "a lookalike field read\n"
+  >       | exception Invalid_argument _ -> pr "a lookalike field refused\n")
   > EOF
   $ dune build probe.exe 2>&1
   $ ./_build/default/probe.exe
   good: ttl 7
-  bad version: refused, get raises
-  short buffer: refused, get raises
-  off = -1: refused, get raises
-  off past the end: refused, get raises
+  bad version: version@0: field constraint violated (value 5)
+  short buffer: @0: unexpected EOF: expected 2 bytes, got 1
+  off = -1: @-1: unexpected EOF: expected 2 bytes, got 0
+  off past the end: @3: unexpected EOF: expected 2 bytes, got 0
   a lookalike field refused
 
-A field and a view are indexed by their record type, so a field of another
-codec of the same record type is accepted with a view: its read stays in the
-buffer and answers a wrong value, here the zero of a field that lies past
-the end.
+A view finds a field by the [Field.t] it binds, so the same field bound in
+another codec of the same record type reads its place in the codec of the
+view:
 
   $ cat > probe.ml << 'EOF'
   > open Wire
   > open Headers
-  > module V = Codec.View
-  > let padded_ttl = Codec.(Field.v "ttl" uint8 $ fun h -> h.ttl)
-  > let padded =
+  > let padded_ttl = Codec.(ttl $ fun h -> h.ttl)
+  > let _padded =
   >   Codec.v "Padded"
   >     (fun _ ttl -> { version = 4; ttl })
   >     Codec.[ (Field.v "pad" (byte_array ~size:(int 4)) $ fun _ -> "\000\000\000\000"); padded_ttl ]
-  > let ttl = V.field padded padded_ttl
   > let () =
-  >   let (Buf.Any b) = Buf.v (Bytes.of_string "\x40\x07") in
-  >   let k = V.check ip b ~off:0 in
-  >   Printf.printf "ttl %d\n" (UInt8.to_int (V.read b (V.get k) ttl))
+  >   match View.check ip (Bytes.of_string "\x40\x07") ~off:0 with
+  >   | Ok v -> Printf.printf "ttl %d\n" (UInt8.to_int (View.get v padded_ttl))
+  >   | Error e -> Format.printf "%a@." Error.pp e
   > EOF
   $ dune build probe.exe 2>&1
   $ ./_build/default/probe.exe
-  ttl 0
-
-A view checked in one buffer reads no other:
-
-  $ cat > probe.ml << 'EOF'
-  > open Wire
-  > open Headers
-  > module V = Codec.View
-  > let ttl = V.field ip ip_ttl
-  > let read (type b1 b2) (b1 : b1 Buf.t) (b2 : b2 Buf.t) =
-  >   let k = V.check ip b1 ~off:0 in
-  >   (V.read b2 (V.get k) ttl : UInt8.t)
-  > EOF
-  $ dune build probe.exe 2>&1 | grep -c 'This expression has type'
-  1
-
-A check result is not an [int], so there is no second way to [is_ok]:
-
-  $ cat > probe.ml << 'EOF'
-  > open Wire
-  > open Headers
-  > module V = Codec.View
-  > let accepted b = (V.check ip b ~off:0 :> int) >= 0
-  > EOF
-  $ dune build probe.exe 2>&1 | grep -c 'Error'
-  1
+  ttl 7
 
 A path names a field under a layer, and only a layer holds a record. Its
 type is an option however deep the path:
@@ -140,7 +109,7 @@ type is an option however deep the path:
   >   Codec.(opt_layer mid // opt_layer inner / x)
   > let () =
   >   let count buf =
-  >     Codec.View.fold outer_c Codec.[ path ] (Bytes.of_string buf) ~init:[]
+  >     View.fold outer_c Codec.[ path ] (Bytes.of_string buf) ~init:[]
   >       ~f:(fun acc x -> x :: acc)
   >   in
   >   List.iter

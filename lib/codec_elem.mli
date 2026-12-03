@@ -45,9 +45,8 @@ val build_bf_writer :
 
 val build_bf_accessor_writer :
   Types.bitfield_base -> int -> int -> int -> bytes -> int -> int -> unit
-(** [build_bf_accessor_writer] replaces a bitfield in place for
-    {!Codec.View.set}: it checks the value's range and the base word's span
-    before writing. *)
+(** [build_bf_accessor_writer] replaces a bitfield in place for {!View.set}: it
+    checks the value's range and the base word's span before writing. *)
 
 val build_bf_clear : Types.bitfield_base -> int -> bytes -> int -> unit
 (** [build_bf_clear base byte_off buf off] zeroes the base word at
@@ -104,6 +103,12 @@ val elem_size_of :
 (** [elem_size_of t runtime input_end buf off] is the wire size of the element
     of type [t] at [off]. *)
 
+val elem_check :
+  'a Types.typ -> Codec_repr.runtime -> Input_end.t -> bytes -> int -> unit
+(** [elem_check t runtime input_end buf off] checks the element of type [t] at
+    [off] as {!val-read_elem} does, staged once for [t], without building what
+    the element's reader builds where that is all it does. *)
+
 val unbound_where_ref : string -> 'a
 (** [unbound_where_ref name] raises [Invalid_argument]: a [where] clause refers
     to [name], which no field or parameter binds. *)
@@ -126,3 +131,11 @@ val used_idx : ('a, unit) Hashtbl.t -> ('b -> 'a) -> 'b -> 'a
 val mask32 : int
 (** [mask32] is the low 32 bits set, built from an [int64] literal so a 31-bit
     [int] build does not truncate it. *)
+
+val iter_stmt_field_refs : (string -> unit) -> Types.action_stmt -> unit
+(** [iter_stmt_field_refs f s] calls [f] on every field the action statement [s]
+    reads. *)
+
+val nested_names : 'a Types.typ -> string list
+(** [nested_names t] is the names a field of type [t] adds to the scope of later
+    fields and of the [where] clause: an embedded sub-codec's fields. *)

@@ -95,6 +95,7 @@ let unboxed_op = function
   | "+" -> "add"
   | "-" -> "sub"
   | "*" -> "mul"
+  | "/" -> "div"
   | "mod" -> "rem"
   | "land" -> "logand"
   | "lor" -> "logor"
@@ -160,3 +161,89 @@ let normalise63 num v =
     fail_unsupported "the F* rendering of an int64 normalised to 63 bits";
   let u = i64_ops num in
   Fmt.str "(%s.shift_right (%s.shift_left %s 1) 1)" u u v
+
+(* {1 Numbers}
+
+   A 64-bit integer, a float and a [uint], which the codec decodes to a
+   carrier of their own ([Layout.Num]). *)
+
+module L = Wire.Private.Layout
+
+let rt = "Wire_runtime"
+
+(* The type of a number as the codec decodes it. *)
+let kind_type (kind : L.num) =
+  match kind with
+  | Uint -> rt ^ ".UInt63.t"
+  | Uint64 -> rt ^ ".UInt64.t"
+  | Sint64 -> "int64"
+  | Float -> "float"
+
+(* The value of a number as the codec decodes it, from its plain value [x]:
+   an [int] for a [uint] or the bits of a 32-bit float, the [int64] of the
+   word for a field of 64 bits. *)
+let typed_num (kind : L.num) ~bytes x =
+  match (kind, bytes) with
+  | Uint, _ -> Fmt.str "(%s.UInt63.of_int %s)" rt x
+  | Float, 4 -> Fmt.str "(%s.Float32.of_bits (Int32.of_int %s))" rt x
+  | Float, _ -> Fmt.str "(Int64.float_of_bits %s)" x
+  | Uint64, _ -> Fmt.str "(%s.UInt64.of_int64 %s)" rt x
+  | Sint64, _ -> x
+
+(* The plain value a write stores for a number, from the value [x] the codec
+   decodes: an [int] for a [uint], the [int32] of a 32-bit float, the word of
+   a field of 64 bits, each [unboxed] where the buffer stores it so. *)
+let plain_num ~unboxed (kind : L.num) ~bytes x =
+  let word v = if unboxed then Fmt.str "(Int64_u.of_int64 %s)" v else v in
+  match (kind, bytes) with
+  | Uint, _ -> Fmt.str "(%s.UInt63.to_int %s)" rt x
+  | Float, 4 when unboxed -> Fmt.str "(%s.Target.float32_bits %s)" rt x
+  | Float, 4 -> Fmt.str "(%s.Float32.to_bits %s)" rt x
+  | Float, _ -> Fmt.kstr word "(Int64.bits_of_float %s)" x
+  | Uint64, _ -> Fmt.kstr word "(%s.UInt64.to_int64 %s)" rt x
+  | Sint64, _ -> word x
+
+(* The loads of 4, 2 and 1 bytes that make an unsigned integer of [bytes]
+   bytes: the offset of each, its size and where its low bit goes. *)
+let uint_chunks ~bytes ~endian =
+  let rec go at left =
+    if left = 0 then []
+    else
+      let n = if left >= 4 then 4 else if left >= 2 then 2 else 1 in
+      let shift =
+        8 * match endian with T.Big -> bytes - at - n | T.Little -> at
+      in
+      (at, n, shift) :: go (at + n) (left - n)
+  in
+  go 0 bytes
+
+(* {1 Bytes that each pass a condition} *)
+
+(* Whether each of the [n] bytes from [first] of [buf], read by the module
+   [u], passes [cond], the text of the condition over the variable [byte],
+   which [bind] makes of the byte's [int]: a loop the compiler turns into a
+   jump, with no closure. *)
+let each_byte ~u ~loop ~byte ~bind ~cond ~first n =
+  Fmt.str
+    "(let rec %s i = i >= %s || (let %s = %s in %s && %s (i + 1)) in %s 0)" loop
+    n byte
+    (Fmt.kstr bind "(%s.u8 buf (%s + i))" u first)
+    cond loop loop
+
+(* {1 Bits}
+
+   A field under a [bit] is [bool]: [false] where its plain value is zero,
+   [true] otherwise, as the codec decodes it, and [1] for [true] where it is
+   written, as the codec encodes it. *)
+
+(* The value of a [bit] from its plain value [x], the [int64] of a word of
+   64 bits when [word]. *)
+let bit_of_plain ~word x =
+  if word then Fmt.str "(not (Int64.equal %s 0L))" x else Fmt.str "(%s <> 0)" x
+
+(* The plain value a write stores for the [bit] [x]: an [int], or the
+   [int64] of a word of 64 bits, [unboxed] where the buffer stores it so. *)
+let plain_of_bit ~word ~unboxed x =
+  if not word then Fmt.str "(Bool.to_int %s)" x
+  else if unboxed then Fmt.str "(if %s then #1L else #0L)" x
+  else Fmt.str "(if %s then 1L else 0L)" x

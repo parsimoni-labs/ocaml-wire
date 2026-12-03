@@ -1,7 +1,7 @@
 # Deterministic CBOR
 
 **Experimental in 2.0.0.** `Wire.Cbor` ships in 2.0.0 as an experimental
-module: its API will certainly break in 2.1.0. The module preamble and the
+module: its API might break in later releases. The module preamble and the
 CHANGES entry say so; no `[@@alert]` marks it.
 
 `wire` describes deterministic CBOR (RFC 8949 section 4.2.1) in the same
@@ -23,7 +23,7 @@ as `ocaml-cbor/lib/codec.mli`.
 - A CBOR type `'a Cbor.t` describes the deterministic CBOR bytes of OCaml values `'a`, once, as a CDDL rule does.
 - A map record or an array record is a record: its members are `Field.t` values bound with `Codec.( $ )`, as in `Codec.v`, and `Cbor.codec` gives its `Codec.t`.
 - Values: `Codec.decode` and `Codec.encode` copy the whole value; bad bytes are an `Error`, never an exception. A well-formed but non-deterministic encoding is bad bytes: its error is `Wire.Error.Encoding_rule`, naming the rule the bytes break ([Deterministic encoding](#deterministic-encoding-and-who-enforces-it)), as `"map keys out of order"`.
-- Views: `Codec.View.check` runs the CBOR validator once and never raises, then `is_ok` and `get`; a member is read in place with `View.read` of a field made once by `View.field`. Heads move every offset, so nothing is set in place.
+- Views: `View.check` runs the CBOR validator once and never raises and answers the view; a member is read in place with `View.get`. Heads move every offset, so nothing is set in place.
 - One description, three backends: a CBOR part nests in a binary or DER codec, and a binary part in CBOR, as a byte region the other backend validates. A DER part in CBOR is refused in 2.0 (Backend selection).
 - A shape evercddl does not express is refused when it is built, with `Invalid_argument`.
 
@@ -131,7 +131,7 @@ In `wire`, as `Wire.Cbor`, for the reason `Wire.Asn1` is there
 (docs/asn1.md, Where the DSL lives): a CBOR value is a field of a binary or
 DER record (`Field.v "msg" (nested ~size (codec (Cbor.codec t)))`), and a
 binary record is the content of a CBOR byte string (`Cbor.containing`), so the combinators must produce the `typ`, `Field.t` and
-`Codec.t` that `Codec.decode`, `Codec.View` and the projections consume, and
+`Codec.t` that `Codec.decode`, `View` and the projections consume, and
 `typ` is abstract. `'a Cbor.t` is a type of its own because a record needs the
 key of each member, a choice needs the major types and literals of its
 alternatives to decide disjointness, and a map key needs a CBOR type, none of
@@ -244,7 +244,7 @@ region, as DER is (docs/asn1.md, Backend selection):
   byte string, which evercddl checks.
 - **CBOR in CBOR.** `Cbor.encoded t` projects to `.everparse-det-cbor`, which
   evercddl checks itself ([`CDDL.Spec.AST.Elab.fst:1246-1256`](https://github.com/project-everest/everparse/blob/v2026.11.13/lib/everparse/cddl/spec/CDDL.Spec.AST.Elab.fst#L1246-L1256)).
-- **Interpreted.** `Codec.validate` on the outer codec calls the inner codec's
+- **Interpreted.** `View.check` on the outer codec calls the inner codec's
   validator on the region; one answer either way.
 
 x5chain (RFC 9360 section 2, label 33) is the case that crosses all three:
@@ -338,9 +338,9 @@ For a rule `T` in a module `M` (`--mname M`), evercddl emits, as
 Under them, EverCBOR's `cbor_det_validate`, `cbor_det_parse`,
 `cbor_det_serialize` and the array and map iterators
 (`include/everparse/CBORDet.h:104-202` in the prefix); [`src/cose/interop/common.c:4-19`](https://github.com/project-everest/everparse/blob/v2026.11.13/src/cose/interop/common.c#L4-L19)
-uses `validate_and_parse` on a COSE_Key. The stubs bind `Codec.View.check`
+uses `validate_and_parse` on a COSE_Key. The stubs bind `View.check`
 and `Codec.decode` to `M_validate_and_parse_T` with an empty remainder,
-`View.read` to the members of `M_T`, and `Codec.encode` to
+`View.get` to the members of `M_T`, and `Codec.encode` to
 `M_serialize_T`. A `* k => v` member is an iterator type in `M_T`
 ([`src/cose/c/COSE_Format.h:1199`](https://github.com/project-everest/everparse/blob/v2026.11.13/src/cose/c/COSE_Format.h#L1199)), which the stubs walk; the C type names are krml's
 monomorphisations and change with the grammar, so the stubs name them from
@@ -555,9 +555,9 @@ The bar is ASN.1's: an interpreted codec that agrees with the C, and a
 | C6 differential and fuzz | `test/diff/` three readers, an Alcobar fuzz test of arbitrary and mutated COSE_Sign1, and the C harness replaying the COSE vectors | after 2.0 |
 
 Also after 2.0: stubs binding the C (the API above is their target) and
-the handover glue they carry, so `Codec.View.check` and `Codec.decode` run
+the handover glue they carry, so `View.check` and `Codec.decode` run
 the verified C; a member read in O(1) once a view is checked, where
-`View.read` today walks the record to find the member at each read; DER in
+`View.get` today walks the record to find the member at each read; DER in
 CBOR (Q11); `Wire_ocaml` and `Wire_rust` generation; a fold over arrays in a
 view; and SUIT, whose command sequences recurse (Q3).
 
@@ -568,7 +568,7 @@ the result by content.
 
 ## Open questions
 
-- **Q1** Whether `Codec.View.check` binds `M_validate_and_parse_T`, which
+- **Q1** Whether `View.check` binds `M_validate_and_parse_T`, which
   builds the C struct, or `cbor_det_validate` plus `M_validate_T`, which do
   not. Settled by the instructions per COSE_Sign1 of each through the stubs.
 - **Q2** How evercddl names the C types of anonymous wire types and of

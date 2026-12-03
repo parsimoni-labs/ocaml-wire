@@ -24,8 +24,8 @@ module Packet_stack = struct
   }
 
   let data_offset =
-    Field.v "data_offset" (bits ~width:4 U16be) ~self_constraint:(fun x ->
-        Expr.(x >= int 5))
+    Field.v "data_offset" (bits ~width:4 U16be) ~where:(fun x ->
+        Expr.(Field.ref x >= int 5))
 
   let tcp_src_port = Codec.(Field.v "src_port" uint16be $ fun r -> r.src_port)
   let tcp_dst_port = Codec.(Field.v "dst_port" uint16be $ fun r -> r.dst_port)
@@ -83,7 +83,7 @@ module Packet_stack = struct
   }
 
   let udp_length =
-    Field.v "length" uint16be ~self_constraint:(fun x -> Expr.(x >= int 8))
+    Field.v "length" uint16be ~where:(fun x -> Expr.(Field.ref x >= int 8))
 
   let udp_src_port = Codec.(Field.v "src_port" uint16be $ fun r -> r.src_port)
   let udp_length_f = Codec.(udp_length $ fun r -> r.length)
@@ -127,12 +127,12 @@ module Packet_stack = struct
   }
 
   let ihl =
-    Field.v "ihl" (bits ~width:4 U8) ~self_constraint:(fun x ->
-        Expr.(x >= int 5))
+    Field.v "ihl" (bits ~width:4 U8) ~where:(fun x ->
+        Expr.(Field.ref x >= int 5))
 
   let total_length =
-    Field.v "total_length" uint16be ~self_constraint:(fun x ->
-        Expr.(x >= Field.ref ihl lsl int 2))
+    Field.v "total_length" uint16be ~where:(fun x ->
+        Expr.(Field.ref x >= Field.ref ihl lsl int 2))
 
   let flags = Field.v "flags" (bits ~width:3 U16be)
   let fragment_offset = Field.v "fragment_offset" (bits ~width:13 U16be)
@@ -195,8 +195,8 @@ module Packet_stack = struct
     Codec.v "StackIPv4" ipv4_of_fields
       Codec.
         [
-          ( Field.v "version" (bits ~width:4 U8) ~self_constraint:(fun x ->
-                Expr.(x = int 4))
+          ( Field.v "version" (bits ~width:4 U8) ~where:(fun x ->
+                Expr.(Field.ref x = int 4))
           $ fun r -> r.version );
           (ihl $ fun r -> r.ihl);
           (Field.v "dscp" (bits ~width:6 U8) $ fun r -> r.dscp);
@@ -388,7 +388,9 @@ let stack_answers =
   fun input ->
     let shifted = Bytes.cat (Bytes.of_string "\xee\xee") input in
     let decode c b off () = Test_helpers.ok (Codec.decode c b ~off) in
-    let validate c b off () = Test_helpers.ok (Codec.validate c b ~off) in
+    let validate c b off () =
+      Test_helpers.ok (Result.map ignore (View.check c b ~off))
+    in
     [
       stack_answer show_stack (decode Packet_stack.codec input 0);
       stack_answer show_stack (decode Packet_stack.codec shifted 2);
@@ -400,7 +402,8 @@ let stack_answers =
           Test_helpers.ok (Codec.decode ~env:(env ()) param_frame input ~off:0));
       stack_answer unit (fun () ->
           Test_helpers.ok
-            (Codec.validate ~env:(env ()) param_frame input ~off:0));
+            (Result.map ignore
+               (View.check ~env:(env ()) param_frame input ~off:0)));
       stack_answer show_ipv4 (decode Packet_stack.ipv4 input 14);
       stack_answer unit (validate Packet_stack.ipv4 input 14);
     ]
@@ -456,78 +459,77 @@ let show_read (p : Packet_stack.t) =
     (Option.fold ~none:"" ~some:ipv4 p.ipv4)
 
 (* The stack read through checked views. [View.check] of the stack, and of a
-   frame around it, accepts what [validate] accepts; on an accepted record each
+   frame around it, accepts what [decode] accepts; on an accepted record each
    layer [View.sub] reaches reads the fields [decode] gives, and an absent layer
    is refused. *)
 let test_stack_views () =
-  let module V = Codec.View in
   let module P = Packet_stack in
   let packet =
     Codec.(
       Field.v "packet" (nested_at_most ~size:(int 64) (codec P.codec)) $ Fun.id)
   in
   let frame = Codec.v "StackViewFrame" Fun.id [ packet ] in
-  let in_frame = V.layer frame (Codec.layer packet) in
-  let ip = V.layer P.codec (Codec.opt_layer P.eth_ipv4) in
-  let tcp = V.layer P.ipv4 (Codec.opt_layer P.ipv4_tcp) in
-  let udp = V.layer P.ipv4 (Codec.opt_layer P.ipv4_udp) in
-  let eth_src = V.field P.codec P.eth_src
-  and ether_type = V.field P.codec P.eth_ether_type
-  and ip_len = V.field P.ipv4 P.ipv4_total_length
-  and ip_ttl = V.field P.ipv4 P.ipv4_ttl
-  and ip_proto = V.field P.ipv4 P.ipv4_protocol
-  and ip_src = V.field P.ipv4 P.ipv4_src
-  and ip_options = V.field P.ipv4 P.ipv4_options
-  and tcp_sp = V.field P.tcp P.tcp_src_port
-  and tcp_dp = V.field P.tcp P.tcp_dst_port
-  and tcp_seq = V.field P.tcp P.tcp_seq
-  and tcp_ack = V.field P.tcp P.tcp_ack
-  and tcp_off = V.field P.tcp P.tcp_data_offset
-  and tcp_flags = V.field P.tcp P.tcp_flags
-  and tcp_options = V.field P.tcp P.tcp_options
-  and udp_sp = V.field P.udp P.udp_src_port
-  and udp_len = V.field P.udp P.udp_length_f
-  and udp_payload = V.field P.udp P.udp_payload in
+  let in_frame = Codec.layer packet in
+  let ip = Codec.opt_layer P.eth_ipv4 in
+  let tcp = Codec.opt_layer P.ipv4_tcp in
+  let udp = Codec.opt_layer P.ipv4_udp in
+  let eth_src = P.eth_src
+  and ether_type = P.eth_ether_type
+  and ip_len = P.ipv4_total_length
+  and ip_ttl = P.ipv4_ttl
+  and ip_proto = P.ipv4_protocol
+  and ip_src = P.ipv4_src
+  and ip_options = P.ipv4_options
+  and tcp_sp = P.tcp_src_port
+  and tcp_dp = P.tcp_dst_port
+  and tcp_seq = P.tcp_seq
+  and tcp_ack = P.tcp_ack
+  and tcp_off = P.tcp_data_offset
+  and tcp_flags = P.tcp_flags
+  and tcp_options = P.tcp_options
+  and udp_sp = P.udp_src_port
+  and udp_len = P.udp_length_f
+  and udp_payload = P.udp_payload in
   let view input off ~framed =
-    let (Buf.Any b) = Buf.v input in
-    let layer k show = if V.is_ok k then show (V.get k) else "" in
+    let layer k show = Option.fold ~none:"" ~some:show k in
     let tcp_of t =
       Fmt.str "tcp %d %d %a %a %d %d %s"
-        (UInt16.to_int (V.read b t tcp_sp))
-        (UInt16.to_int (V.read b t tcp_dp))
-        u32 (V.read b t tcp_seq) u32 (V.read b t tcp_ack) (V.read b t tcp_off)
-        (V.read b t tcp_flags)
-        (hex_slice (V.read b t tcp_options))
+        (UInt16.to_int (View.get t tcp_sp))
+        (UInt16.to_int (View.get t tcp_dp))
+        u32 (View.get t tcp_seq) u32 (View.get t tcp_ack) (View.get t tcp_off)
+        (View.get t tcp_flags)
+        (hex_slice (View.get t tcp_options))
     in
     let udp_of u =
       Fmt.str "udp %d %d %s"
-        (UInt16.to_int (V.read b u udp_sp))
-        (UInt16.to_int (V.read b u udp_len))
-        (hex_slice (V.read b u udp_payload))
+        (UInt16.to_int (View.get u udp_sp))
+        (UInt16.to_int (View.get u udp_len))
+        (hex_slice (View.get u udp_payload))
     in
     let ipv4_of r =
       Fmt.str "ipv4 %d %d %d %a %s [%s] [%s]"
-        (UInt16.to_int (V.read b r ip_len))
-        (UInt8.to_int (V.read b r ip_ttl))
-        (UInt8.to_int (V.read b r ip_proto))
-        u32 (V.read b r ip_src)
-        (hex_slice (V.read b r ip_options))
-        (layer (V.sub b r tcp) tcp_of)
-        (layer (V.sub b r udp) udp_of)
+        (UInt16.to_int (View.get r ip_len))
+        (UInt8.to_int (View.get r ip_ttl))
+        (UInt8.to_int (View.get r ip_proto))
+        u32 (View.get r ip_src)
+        (hex_slice (View.get r ip_options))
+        (layer (View.sub r tcp) tcp_of)
+        (layer (View.sub r udp) udp_of)
     in
     let eth_of e =
       Fmt.str "eth %s %d [%s]"
-        (hex_slice (V.read b e eth_src))
-        (UInt16.to_int (V.read b e ether_type))
-        (layer (V.sub b e ip) ipv4_of)
+        (hex_slice (View.get e eth_src))
+        (UInt16.to_int (View.get e ether_type))
+        (layer (View.sub e ip) ipv4_of)
     in
     if framed then
-      let k = V.check frame b ~off in
-      if V.is_ok k then Some (layer (V.sub b (V.get k) in_frame) eth_of)
-      else None
+      match View.check frame input ~off with
+      | Ok k -> Some (layer (View.sub k in_frame) eth_of)
+      | Error _ -> None
     else
-      let k = V.check P.codec b ~off in
-      if V.is_ok k then Some (eth_of (V.get k)) else None
+      match View.check P.codec input ~off with
+      | Ok k -> Some (eth_of k)
+      | Error _ -> None
   in
   let decoded c input off =
     Result.to_option (Codec.decode c input ~off) |> Option.map show_read
@@ -554,7 +556,10 @@ let test_stack_views () =
   in
   Alcotest.(check bool)
     "a field of another codec" true
-    (raises (fun () -> V.layer other (Codec.opt_layer P.eth_ipv4)));
+    (raises (fun () ->
+         match View.check other (Bytes.of_string "\x08\x00") ~off:0 with
+         | Ok v -> View.sub v (Codec.opt_layer P.eth_ipv4)
+         | Error e -> Alcotest.failf "other refused: %a" Error.pp e));
   Alcotest.(check bool)
     "a field holding no record" true
     (raises (fun () -> Codec.layer P.eth_ether_type))
@@ -664,7 +669,9 @@ let test_region_bounds_nested () =
   let trailer = Bytes.concat Bytes.empty stack_seeds in
   let answer frame buf =
     let decode () = Test_helpers.ok (Codec.decode frame buf ~off:0) in
-    let validate () = Test_helpers.ok (Codec.validate frame buf ~off:0) in
+    let validate () =
+      Test_helpers.ok (Result.map ignore (View.check frame buf ~off:0))
+    in
     [ stack_answer show_stack decode; stack_answer (fun () -> "") validate ]
     |> String.concat " / "
   in
@@ -694,11 +701,10 @@ let test_region_bounds_nested () =
     (String.concat " / " [ expected; expected ])
     (answer (stack_frame (int 64) "StackRegionFrame") short)
 
-(* Each sub-record [View.enter] places past regions, spans and sub-codecs
+(* Each sub-record [View.sub] places past regions, spans and sub-codecs
    that measure themselves, present or absent: it reads the fields [decode]
    gives, and an absent one is refused. *)
 let test_enter_past_regions () =
-  let module V = Codec.View in
   let k = Field.v "k" uint8 in
   let k_f = Codec.(k $ fun k -> UInt8.v k) in
   let inner =
@@ -740,35 +746,30 @@ let test_enter_past_regions () =
   Alcotest.(check bool)
     "walks" true
     (List.mem "decode.walk" (Private.Testing.paths outer));
-  let in_a = V.layer outer (Codec.opt_layer a)
-  and in_b = V.layer outer (Codec.layer b)
-  and in_c = V.layer outer (Codec.opt_layer c)
-  and in_d = V.layer outer (Codec.layer d)
-  and vk = V.field inner k_f in
+  let in_a = Codec.opt_layer a
+  and in_b = Codec.layer b
+  and in_c = Codec.opt_layer c
+  and in_d = Codec.layer d
+  and vk = k_f in
   let show (_, _, a, b, _, c, d) =
     let o = Option.fold ~none:"-" ~some:string_of_int in
     Fmt.str "%s %d %s %d" (o a) b (o c) d
   in
   let viewed input =
-    let (Buf.Any buf) = Buf.v input in
-    let ck = V.check outer buf ~off:0 in
-    if not (V.is_ok ck) then None
-    else
-      let o = V.get ck in
-      let read e =
-        if V.is_ok e then Some (UInt8.to_int (V.read buf (V.get e) vk))
-        else None
-      in
-      let get e = Option.get (read e) in
-      Some
-        (show
-           ( (),
-             (),
-             read (V.sub buf o in_a),
-             get (V.sub buf o in_b),
-             (),
-             read (V.sub buf o in_c),
-             get (V.sub buf o in_d) ))
+    match View.check outer input ~off:0 with
+    | Error _ -> None
+    | Ok o ->
+        let read e = Option.map (fun e -> UInt8.to_int (View.get e vk)) e in
+        let get e = Option.get (read e) in
+        Some
+          (show
+             ( (),
+               (),
+               read (View.sub o in_a),
+               get (View.sub o in_b),
+               (),
+               read (View.sub o in_c),
+               get (View.sub o in_d) ))
   in
   let decoded input =
     match Codec.decode outer input ~off:0 with

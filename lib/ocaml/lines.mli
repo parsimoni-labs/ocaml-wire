@@ -21,3 +21,10 @@ val free : string -> string list -> bool
 val substitute : (string * string) list -> string -> string
 (** [substitute env text] is [text] with each word [x] that [env] binds,
     unqualified by a module, replaced by [(e)], [e] its value in [env]. *)
+
+val function_name :
+  prefix:string -> taken:(string, unit) Hashtbl.t -> string -> string
+(** [function_name ~prefix ~taken label] is a name for the function a walk is
+    cut into under [label], which starts with [prefix] and holds no more than
+    four underscores, as merlint allows a name. It is none of [taken], and is
+    added to it. *)

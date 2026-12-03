@@ -6,6 +6,7 @@ open Codec_compile
 open Codec_intervals
 open Codec_sets
 open Codec_fault
+open Codec_puts
 
 (* -- Apply a compiled plan to the record state -- *)
 
@@ -441,14 +442,29 @@ let field_reads ~min_wire_size ~validates cf (fld : (_, _) field) act raw_reader
     field_read ~min_wire_size cf.field_access fld.typ raw_reader
       ~plain:(Option.is_none act && not validates) )
 
-(* The encoder's write of a field, while every field so far has one. *)
+(* The encoder's write of a field, while every field so far has one: its
+   scalar, its byte span, or the bitfield of a 32-bit word that no scalar
+   reads, under a total map as without one, under the conditions the decoder
+   reads the others as data: no action and no reader that validates. *)
 let field_put : type a r.
-    r put list option -> (a, r) field -> a field_read -> r put list option =
- fun puts fld checked_read ->
+    min_wire_size:int ->
+    r put list option ->
+    (a, r) field ->
+    (a, r) compiled_field ->
+    a field_read ->
+    r put list option =
+ fun ~min_wire_size puts fld cf checked_read ->
+  let put puts =
+    Option.map
+      (fun p -> p :: puts)
+      (typ_put ~min_wire_size cf.field_access fld.typ fld.get)
+  in
   match (puts, checked_read) with
-  | Some puts, Data scalar when int_scalar scalar ->
-      Some (Put { get = fld.get; scalar } :: puts)
   | Some puts, Span (at, len) -> Some (Blit { get = fld.get; at; len } :: puts)
+  | Some puts, (Data _ | Mapped _) -> put puts
+  | Some puts, Fn _
+    when Option.is_none fld.action && not (field_reader_validates fld.typ) ->
+      put puts
   | _ -> None
 
 (* {2 The walk of a field} *)
@@ -664,7 +680,7 @@ let apply_compiled : type a f r.
       readers = Snoc (r.readers, read);
       checked_readers = Snoc (r.checked_readers, checked_read);
       writers_rev = (cf.raw_writer :: cf.extra_writers) @ r.writers_rev;
-      puts_rev = field_put r.puts_rev fld checked_read;
+      puts_rev = field_put ~min_wire_size r.puts_rev fld cf checked_read;
       layout_rev;
       walk;
       prefix = field_prefix r.prefix ~min_wire_size cf fld;
@@ -878,13 +894,13 @@ let lookup_reader_idx rev_readers name =
   in
   find 0 rev_readers
 
-let compile_where_clause ?(used = Hashtbl.create 0) ~slot_typs param_slots
-    field_readers where =
+let compile_where_clause ?(used = Hashtbl.create 0) ~sizeof_this ~slot_typs
+    param_slots field_readers where =
   match where with
   | None -> None
   | Some cond ->
       let idx = used_idx used (lookup_reader_idx (List.rev field_readers)) in
-      let cc = mk_ctx ~param_slots ~slot_typs idx in
+      let cc = mk_ctx ~sizeof_this ~param_slots ~slot_typs idx in
       Some (compile_bool_arr cc cond)
 
 (* A field whose size the data decides: its own bounds check refuses a size
@@ -1444,179 +1460,11 @@ let plain_validate ~faults ~layout wire_size_info min_size pass =
         variable_frame ~faults ~layout wire_size_info min_size pass input_end
           buf off
 
-let encode_too_short name size buf off =
-  Errors.encode_too_short ~name ~size ~len:(Bytes.length buf) off
-
-let encode_rejected name e = Errors.encode_rejected ~name e
-
-(* The words the bitfields are or-ed into, zeroed before the writes. *)
-let bitfield_words puts =
-  let words =
-    List.filter_map
-      (function
-        | Put { scalar = Bits8 { off; _ }; _ } -> Some (off, false)
-        | Put { scalar = Bits16le { off; _ } | Bits16be { off; _ }; _ } ->
-            Some (off, true)
-        | Put _ | Blit _ -> None)
-      puts
-  in
-  List.sort_uniq compare words
-
-(* Frame, then one write per field. The frame covers every write, so none is
-   checked; a codec with constraints and no actions runs [validate]'s pass over
-   what it wrote. *)
-(* A field the encoder writes from an int: its getter, the proof its value is
-   an int, and where and how to store it. [kind] picks the store: a byte, a
-   16-bit or 32-bit word in either order, or a bitfield or-ed into a byte or a
-   16-bit word. *)
-type 'r wput = {
-  get : 'r -> int;
-  kind : int;
-  at : int;
-  shift : int;
-  mask : int;
-}
-
-(* The getter of an int-valued field, retyped as one: the proof makes it the
-   same closure. *)
-let int_getter : type a r. (a, int) Type.eq -> (r -> a) -> r -> int =
- fun Type.Equal get -> get
-
-let wput_of : type r. r put -> r wput option = function
-  | Blit _ -> None
-  | Put { get; scalar } -> (
-      let w eq kind at ~shift ~mask =
-        Some { get = int_getter eq get; kind; at; shift; mask }
-      in
-      let opt eq f = match eq with Some eq -> f eq | None -> None in
-      match scalar with
-      | Byte at -> w UInt8.int_eq 0 at ~shift:0 ~mask:0
-      | Sbyte at -> w SInt8.int_eq 0 at ~shift:0 ~mask:0
-      | U16be at -> w UInt16.int_eq 1 at ~shift:0 ~mask:0
-      | I16be at -> w SInt16.int_eq 1 at ~shift:0 ~mask:0
-      | U16le at -> w UInt16.int_eq 2 at ~shift:0 ~mask:0
-      | I16le at -> w SInt16.int_eq 2 at ~shift:0 ~mask:0
-      | U32be at -> opt UInt32.int_eq (fun eq -> w eq 3 at ~shift:0 ~mask:0)
-      | I32be at -> opt SInt32.int_eq (fun eq -> w eq 3 at ~shift:0 ~mask:0)
-      | U32le at -> opt UInt32.int_eq (fun eq -> w eq 4 at ~shift:0 ~mask:0)
-      | I32le at -> opt SInt32.int_eq (fun eq -> w eq 4 at ~shift:0 ~mask:0)
-      | Bits8 { off; shift; mask } -> w Type.Equal 5 off ~shift ~mask
-      | Bits16be { off; shift; mask } -> w Type.Equal 6 off ~shift ~mask
-      | Bits16le { off; shift; mask } -> w Type.Equal 7 off ~shift ~mask)
-
-(* One store, chosen in place, and [bad] with the bits of a bitfield value
-   wider than its field: an int, not raised and not boxed, so the row makes no
-   call but the getters and allocates nothing. *)
-let[@inline] put_word buf off kind at shift mask x bad =
-  let p = off + at in
-  if kind = 0 then (
-    Unchecked.set_u8 buf p x;
-    bad)
-  else if kind = 1 then (
-    Unchecked.set_u16be buf p x;
-    bad)
-  else if kind = 2 then (
-    Unchecked.set_u16le buf p x;
-    bad)
-  else if kind = 3 then (
-    Unchecked.set_i32be buf p (Int32.of_int x);
-    bad)
-  else if kind = 4 then (
-    Unchecked.set_i32le buf p (Int32.of_int x);
-    bad)
-  else begin
-    if kind = 5 then
-      Unchecked.set_u8 buf p (Unchecked.u8 buf p lor (x lsl shift))
-    else if kind = 6 then
-      Unchecked.set_u16be buf p (Unchecked.u16be buf p lor (x lsl shift))
-    else Unchecked.set_u16le buf p (Unchecked.u16le buf p lor (x lsl shift));
-    bad lor (x land lnot mask)
-  end
-
-(* The writes of a fixed record of int fields, staged four to a row. A row
-   calls its getters, stores their values in place and hands the bits that did
-   not fit their bitfield to the row after it. After the last, [finish] runs
-   the check pass on what was written, or [slow], the general encoder, reports
-   the bitfield value too wide for its field. *)
-let rec stage_rows : type r.
-    r wput list ->
-    slow:(r -> bytes -> int -> unit) ->
-    finish:(bytes -> int -> unit) ->
-    r ->
-    bytes ->
-    int ->
-    int ->
-    unit =
- fun puts ~slow ~finish ->
-  let[@inline] last v buf off bad =
-    if bad <> 0 then slow v buf off else finish buf off
-  in
-  match puts with
-  | [] -> fun v buf off bad -> last v buf off bad
-  | [ p1 ] ->
-      let { get = g1; kind = k1; at = a1; shift = s1; mask = m1 } = p1 in
-      fun v buf off bad ->
-        let bad = put_word buf off k1 a1 s1 m1 (g1 v) bad in
-        last v buf off bad
-  | [ p1; p2 ] ->
-      let { get = g1; kind = k1; at = a1; shift = s1; mask = m1 } = p1 in
-      let { get = g2; kind = k2; at = a2; shift = s2; mask = m2 } = p2 in
-      fun v buf off bad ->
-        let bad = put_word buf off k1 a1 s1 m1 (g1 v) bad in
-        let bad = put_word buf off k2 a2 s2 m2 (g2 v) bad in
-        last v buf off bad
-  | [ p1; p2; p3 ] ->
-      let { get = g1; kind = k1; at = a1; shift = s1; mask = m1 } = p1 in
-      let { get = g2; kind = k2; at = a2; shift = s2; mask = m2 } = p2 in
-      let { get = g3; kind = k3; at = a3; shift = s3; mask = m3 } = p3 in
-      fun v buf off bad ->
-        let bad = put_word buf off k1 a1 s1 m1 (g1 v) bad in
-        let bad = put_word buf off k2 a2 s2 m2 (g2 v) bad in
-        let bad = put_word buf off k3 a3 s3 m3 (g3 v) bad in
-        last v buf off bad
-  | p1 :: p2 :: p3 :: p4 :: rest ->
-      let { get = g1; kind = k1; at = a1; shift = s1; mask = m1 } = p1 in
-      let { get = g2; kind = k2; at = a2; shift = s2; mask = m2 } = p2 in
-      let { get = g3; kind = k3; at = a3; shift = s3; mask = m3 } = p3 in
-      let { get = g4; kind = k4; at = a4; shift = s4; mask = m4 } = p4 in
-      let rest = stage_rows rest ~slow ~finish in
-      fun v buf off bad ->
-        let bad = put_word buf off k1 a1 s1 m1 (g1 v) bad in
-        let bad = put_word buf off k2 a2 s2 m2 (g2 v) bad in
-        let bad = put_word buf off k3 a3 s3 m3 (g3 v) bad in
-        let bad = put_word buf off k4 a4 s4 m4 (g4 v) bad in
-        rest v buf off bad
-
-let zero_words words buf off =
-  for i = 0 to Array.length words - 1 do
-    let w, wide = Array.unsafe_get words i in
-    if wide then Unchecked.set_u16le buf (off + w) 0
-    else Unchecked.set_u8 buf (off + w) 0
-  done
-
-(* The byte arrays of a record, each getter called once and its string copied
-   in when it has the field's length; [false] at the first that does not, for
-   the general encoder to write the whole record again. *)
-let blit_all blits v buf off =
-  let rec go i =
-    i >= Array.length blits
-    ||
-    match Array.unsafe_get blits i with
-    | Blit { get; at; len } ->
-        let s = get v in
-        String.length s = len
-        && begin
-          Unchecked.blit_string s buf (off + at);
-          go (i + 1)
-        end
-    | Put _ -> go (i + 1)
-  in
-  go 0
-
 let build_plain_encode name n puts check =
+  let word = word_puts ~n puts in
   let words = Array.of_list (bitfield_words puts) in
   let blits, ints =
-    List.partition (function Blit _ -> true | Put _ -> false) puts
+    List.partition (function Blit _ -> true | Put _ | Bits32 _ -> false) puts
   in
   let wputs = List.filter_map wput_of ints in
   let all_ints = List.length wputs = List.length ints in
@@ -1636,12 +1484,7 @@ let build_plain_encode name n puts check =
       encode_too_short name n buf off
     else begin
       zero_words words buf off;
-      for i = 0 to Array.length puts - 1 do
-        match Array.unsafe_get puts i with
-        | Put { get; scalar } -> write_scalar scalar buf off (get v)
-        | Blit { get; at; len } ->
-            ignore (blit_string_exact len buf (off + at) (get v))
-      done;
+      Array.iter (write_put v buf off) puts;
       finish buf off
     end
   in
@@ -1649,8 +1492,9 @@ let build_plain_encode name n puts check =
     if all_ints && wputs <> [] then Some (stage_rows wputs ~slow ~finish)
     else None
   in
-  match staged with
-  | Some write when Array.length blits = 0 ->
+  match (word, staged) with
+  | Some words, _ -> word_encode name n words ~slow ~check ~finish
+  | None, Some write when Array.length blits = 0 ->
       fun v buf off ->
         if off < 0 || off > Bytes.length buf - n then
           encode_too_short name n buf off
@@ -1658,7 +1502,7 @@ let build_plain_encode name n puts check =
           zero_words words buf off;
           write v buf off 0
         end
-  | Some write ->
+  | None, Some write ->
       fun v buf off ->
         if off < 0 || off > Bytes.length buf - n then
           encode_too_short name n buf off
@@ -1667,7 +1511,7 @@ let build_plain_encode name n puts check =
           write v buf off 0
         end
         else slow v buf off
-  | None -> slow
+  | None, None -> slow
 
 let plain_encoder ~name ~n_params ~wire_size_info ~struct_fields ~encode_check
     puts check =
@@ -1802,19 +1646,23 @@ let pass_paths prefix = function
       (if Array.length tables > 0 then [ prefix ^ ".byte_table" ] else [])
       @ if plain 0 then [ prefix ^ ".interval" ] else []
 
-let encode_paths puts =
-  let ints = List.filter (function Put _ -> true | Blit _ -> false) puts in
-  let wputs = List.filter_map wput_of ints in
-  let staged = wputs <> [] && List.length wputs = List.length ints in
-  (if staged then
-     let n = List.length wputs in
-     Fmt.str "encode.staged.%d" (((n - 1) mod 4) + 1)
-     :: (if n > 4 then [ "encode.staged.rows" ] else [])
-   else [ "encode.plain" ])
-  @
-  if List.exists (function Blit _ -> true | Put _ -> false) puts then
-    [ "encode.blit" ]
-  else []
+let encode_paths ~n puts =
+  if Option.is_some (word_puts ~n puts) then [ "encode.word" ]
+  else
+    let ints =
+      List.filter (function Put _ | Bits32 _ -> true | Blit _ -> false) puts
+    in
+    let wputs = List.filter_map wput_of ints in
+    let staged = wputs <> [] && List.length wputs = List.length ints in
+    (if staged then
+       let n = List.length wputs in
+       Fmt.str "encode.staged.%d" (((n - 1) mod 4) + 1)
+       :: (if n > 4 then [ "encode.staged.rows" ] else [])
+     else [ "encode.plain" ])
+    @
+    if List.exists (function Blit _ -> true | Put _ | Bits32 _ -> false) puts
+    then [ "encode.blit" ]
+    else []
 
 let selected_paths wire_size_info n_params layout ~walk check puts =
   if n_params > 0 then []
@@ -1830,7 +1678,7 @@ let selected_paths wire_size_info n_params layout ~walk check puts =
       | _ -> [])
     @
     match (wire_size_info, puts) with
-    | Fixed _, Some puts -> encode_paths (List.rev puts)
+    | Fixed n, Some puts -> encode_paths ~n (List.rev puts)
     | _ -> []
 
 (* The check an encoder runs on what it wrote, when the record has any. *)
@@ -1885,8 +1733,8 @@ let record_checks : type r.
     (slots -> bool) option * bool * Codec_fault.faults =
  fun ~struct_fields ~param_handles ~n_total ~param_base (Record r) ->
   let compiled_where =
-    compile_where_clause ~used:r.used_slots ~slot_typs:r.slot_typs r.param_slots
-      r.field_readers r.where
+    compile_where_clause ~used:r.used_slots ~sizeof_this:r.fixed_prefix
+      ~slot_typs:r.slot_typs r.param_slots r.field_readers r.where
   in
   let has_checks = has_validation_checks compiled_where struct_fields in
   let faults =
@@ -1947,6 +1795,7 @@ let seal : type r.
     size_of_value;
     field_access = List.rev r.field_access_rev;
     field_readers = List.rev r.field_readers;
+    fixed_prefix = r.fixed_prefix;
     field_actions = List.rev r.field_actions_rev;
     decode;
     read;

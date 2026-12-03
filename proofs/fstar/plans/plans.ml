@@ -20,9 +20,10 @@ let paths c =
   let rec go prefix (view : Wire_ocaml.Views.t) =
     List.concat_map
       (function
-        | Wire_ocaml.Views.Int { name; _ } -> [ prefix ^ name ]
+        | Wire_ocaml.Views.Int { name; _ } | Num { name; _ } ->
+            [ prefix ^ name ]
         | Record { name; view; _ } -> go (prefix ^ name ^ ".") view
-        | Bool _ | Bytes _ -> [])
+        | Bool _ | Bytes _ | Uint _ | Elements _ | Cases _ -> [])
       view.members
   in
   go "" (Wire_ocaml.Views.v c)
@@ -93,6 +94,7 @@ let width (f : P.field) =
   | L.Bits { base = T.U16 _; _ } -> 2
   | L.Bits { base = T.U32 _; _ } -> 4
   | L.Bytes n -> min n 7
+  | L.Num { bytes; _ } -> min bytes 7
 
 let field (f : P.field) =
   match width f with
@@ -101,6 +103,18 @@ let field (f : P.field) =
       Fmt.kstr
         (fun s -> Some s)
         "{ id = %d; off = %d; width = %d }" (var f.id) f.offset w
+
+(* A tail as Plan.Scan names it. *)
+(* The model has no tail whose bytes each pass a condition: a plan with one
+   is refused. *)
+let no_each () =
+  invalid_arg "the plan model has no bytes that each pass a condition"
+
+let tail = function
+  | P.All -> "TAll"
+  | P.Zeros -> "TZeros"
+  | P.Nul -> "TNul"
+  | P.Each _ -> no_each ()
 
 let rec node = function
   | P.Prefix (fields, size) ->
@@ -119,6 +133,10 @@ let rec node = function
       let n = fresh () in
       let e' = fresh () in
       [ Fmt.str "Span %d %d (%s)" n e' (expr e) ]
+  | P.Tail (kind, v) ->
+      let n = fresh () in
+      let e' = fresh () in
+      [ Fmt.str "Tail %s %d %d %d" (tail kind) (var v) n e' ]
   | P.Test e -> [ Fmt.str "Test (Ge (%s) (Lit 0))" (expr e) ]
   | P.Gate (c, _, _, body) ->
       [
@@ -129,15 +147,21 @@ let rec node = function
       let n = fresh () in
       let e' = fresh () in
       [ Fmt.str "Region %d %d (%s) %b %s" n e' (expr e) at_most (nodes body) ]
+  | P.Elems _ ->
+      invalid_arg "Plans: an array or a repeat, which the model omits"
+  | P.Act _ -> invalid_arg "Plans: an action, which the model omits"
 
 and nodes ns = Fmt.str "[ %s ]" (String.concat "; " (List.concat_map node ns))
 
 (* {1 The plan with its values, for the decisions}
 
    Here an expression keeps its value where the model's expressions can say
-   it: literals, variables, [+], [-], [*] and a shift left by a constant.
-   Any other expression is a variable of its own, one per distinct
-   expression, which the model knows nothing of, so it decides less. Field
+   it: literals, [sizeof] among them, which the planner writes as the
+   constant it is, variables, [+], [-], [*], a shift left by a constant, a
+   quotient, a remainder and a cast, that to 64 bits being the value it
+   casts, as Emitter.expr writes it. Any other expression is a variable of
+   its own, one per distinct expression, which the model knows nothing of
+   and no node binds, so its plan is not well formed. Field
    ranges and constraints are tests after the prefix, as the planner's
    ranges and Emitter.checks refine them. *)
 
@@ -186,6 +210,12 @@ let rec value (e : int T.expr) : M.expr =
   | T.Sub (a, b) -> M.Sub (value a, value b)
   | T.Mul (a, b) -> M.Mul (value a, value b)
   | T.Lsl (a, T.Int k) when k >= 0 -> M.Shl (value a, z k)
+  | T.Div (a, b) -> M.Div (value a, value b)
+  | T.Mod (a, b) -> M.Rem (value a, value b)
+  | T.Cast (`U8, a) -> M.Low (value a, z 8)
+  | T.Cast (`U16, a) -> M.Low (value a, z 16)
+  | T.Cast (`U32, a) -> M.Low (value a, z 32)
+  | T.Cast (`U64, a) -> value a
   | e -> M.V (z (var ("opaque " ^ key e)))
 
 let rec pp_value ppf (e : M.expr) =
@@ -196,6 +226,9 @@ let rec pp_value ppf (e : M.expr) =
   | M.Sub (a, b) -> Fmt.pf ppf "(%a - %a)" pp_value a pp_value b
   | M.Mul (a, b) -> Fmt.pf ppf "(%a * %a)" pp_value a pp_value b
   | M.Shl (a, k) -> Fmt.pf ppf "(%a lsl %s)" pp_value a (Prims.to_string k)
+  | M.Div (a, b) -> Fmt.pf ppf "(%a / %a)" pp_value a pp_value b
+  | M.Rem (a, b) -> Fmt.pf ppf "(%a mod %a)" pp_value a pp_value b
+  | M.Low (a, k) -> Fmt.pf ppf "(u%s %a)" (Prims.to_string k) pp_value a
 
 (* [e] when it is an integer expression. *)
 let as_int : type a. a T.expr -> int T.expr option = function
@@ -256,12 +289,27 @@ let rec dnode ~runs ~live = function
       let n = fresh () in
       let e' = fresh () in
       [ S.Span (z n, z e', value e) ]
+  | P.Tail (kind, v) ->
+      (* The model binds the tail's size, then a span of that size. *)
+      let n = fresh () in
+      let e' = fresh () in
+      let kind =
+        match kind with
+        | P.All -> S.TAll
+        | P.Zeros -> S.TZeros
+        | P.Nul -> S.TNul
+        | P.Each _ -> no_each ()
+      in
+      [ S.Tail (kind, z (var v), z n, z e') ]
   | P.Test e -> tests e
   | P.Gate _ -> assert false
   | P.Region (e, at_most, body) ->
       let n = fresh () in
       let e' = fresh () in
       [ S.Region (z n, z e', value e, at_most, dnodes ~runs ~live body) ]
+  | P.Elems _ ->
+      invalid_arg "Plans: an array or a repeat, which the model omits"
+  | P.Act _ -> invalid_arg "Plans: an action, which the model omits"
 
 and dnodes ~runs ~live ns =
   let rec go acc = function
@@ -339,7 +387,7 @@ let rec plan_fields = function
   | P.Prefix (fs, _) :: r -> fs @ plan_fields r
   | (P.Gate (_, _, _, b) | P.Region (_, _, b)) :: r ->
       plan_fields b @ plan_fields r
-  | (P.Span _ | P.Test _) :: r -> plan_fields r
+  | (P.Span _ | P.Test _ | P.Tail _ | P.Elems _ | P.Act _) :: r -> plan_fields r
 
 (* A Word_range of the fields [first] and [second] of the plan [p], as
    Plan.Decide.range_justified reads it: their layout in their word and
@@ -819,6 +867,35 @@ let index_loop ~found ~fixed d run ~name ~within ~need ~frames ~short ~ahead =
     ahead_in_need ~found d ~name ~need ahead
   end
 
+(* The [_back] loop [name] of a fold over records of constant size back to
+   back, as Plan.Frames.back_records models it: the fold tests the whole
+   records' bytes once, then the loop walks [frames] records an iteration and
+   the rest one at a time, each a window of exactly its [need] bytes, the
+   record's whole size, the [fixed] bytes its fields need (Plan.Frames.
+   back_in_buffer). So it walks no short record, reads nothing ahead, and
+   each of its walks knows [need] bytes. The control claims a record knows
+   one byte more than it holds. *)
+let back_loop ~found ~fixed run ~name ~need ~frames ~short ~ahead =
+  let need = if !fabricate then need + 1 else need in
+  loops.(0) <- loops.(0) + 1;
+  if Prims.op_Greater (z need) fixed || Prims.op_Less (z need) fixed then
+    Fmt.kstr found "back loop %s knows %d bytes, not its record's %s" name need
+      (Prims.to_string fixed);
+  if need <= 0 || frames < 1 then
+    Fmt.kstr found "back loop %s knows %d bytes, %d records an iteration" name
+      need frames;
+  if Option.is_some short then
+    Fmt.kstr found "back loop %s walks short records" name;
+  if ahead <> [] then Fmt.kstr found "back loop %s reads ahead" name;
+  let walks =
+    List.filter_map
+      (function P.Walk w when w.name = name -> Some w.known | _ -> None)
+      run
+  in
+  if walks = [] || List.exists (fun k -> k <> need) walks then
+    Fmt.kstr found "back loop %s walks no record knowing just its %d bytes" name
+      need
+
 (* The frame loops, and the walks' known bytes against the frame loops'. *)
 let frame_loops ~found ~fixed d runs =
   List.iter
@@ -835,6 +912,9 @@ let frame_loops ~found ~fixed d runs =
               let within = Filename.chop_suffix name "_index" in
               index_loop ~found ~fixed d run ~name ~within ~need ~frames ~short
                 ~ahead
+          | P.Frame_loop { name; need; frames; short; ahead }
+            when Filename.check_suffix name "_back" ->
+              back_loop ~found ~fixed run ~name ~need ~frames ~short ~ahead
           | P.Frame_loop { name; need; frames; short; ahead } ->
               frame_loop ~found ~fixed d run ~name ~need ~frames ~short ~ahead
           | P.Walk w ->
@@ -882,10 +962,12 @@ let check : type a. string -> a Wire.Codec.t -> P.t -> unit =
   if !bad <> [] then check_findings := (name, List.rev !bad) :: !check_findings;
   planned := (name, wf, spans) :: !planned
 
+(* A codec the generator refuses, as its plan or as its module (two fields
+   that spell one OCaml name), is refused here too. *)
 let add : type a. string -> a Wire.Codec.t -> unit =
  fun name c ->
-  match P.v c with
-  | p -> check name c p
+  match check name c (P.v c) with
+  | () -> ()
   | exception Invalid_argument why -> refused := (name, why) :: !refused
 
 (* [add name (mk ())], or the refusal of [mk ()]: Wire refuses some codecs

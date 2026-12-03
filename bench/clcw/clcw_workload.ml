@@ -1,9 +1,9 @@
-(* CLCW polling: the word stream and the anomaly check, each word checked by
-   Wire's [Codec.View.check] and its fields read from the view with
-   [Codec.View.read]. *)
+(* CLCW polling: the word stream and the anomaly check, the words folded by
+   Wire's [View.fold], or one word checked by [View.check] and its fields read
+   from the view with [View.get]. *)
 
 module C = Wire.Codec
-module V = C.View
+module V = Wire.View
 
 let word_size = Wire.Codec.min_size Space.clcw_codec
 let cf_report = Space.bf_cw_report
@@ -43,44 +43,28 @@ let detect_anomaly ~lockout ~wait ~retransmit ~report anomalies expected_seq =
 
 type state = {
   buf : bytes;
-  n_words : int;
   anomalies : int ref;
   expected_seq : int ref;
-  process_word : bytes -> int -> unit;
   step_once : unit -> unit;
   reset_cycle : unit -> unit;
 }
 
 let state buf =
   let n_words = Bytes.length buf / word_size in
-  let w_lockout = V.field Space.clcw_codec cf_lockout in
-  let w_wait = V.field Space.clcw_codec cf_wait in
-  let w_retransmit = V.field Space.clcw_codec cf_retransmit in
-  let w_report = V.field Space.clcw_codec cf_report in
   let anomalies = ref 0 in
   let expected_seq = ref 0 in
   let process_word buf off =
-    let (Wire.Buf.Any b) = Wire.Buf.v buf in
-    let k = V.check Space.clcw_codec b ~off in
-    if V.is_ok k then
-      let v = V.get k in
-      detect_anomaly ~lockout:(V.read b v w_lockout) ~wait:(V.read b v w_wait)
-        ~retransmit:(V.read b v w_retransmit) ~report:(V.read b v w_report)
-        anomalies expected_seq
-    else incr anomalies
+    match V.check Space.clcw_codec buf ~off with
+    | Ok v ->
+        detect_anomaly ~lockout:(V.get v cf_lockout) ~wait:(V.get v cf_wait)
+          ~retransmit:(V.get v cf_retransmit) ~report:(V.get v cf_report)
+          anomalies expected_seq
+    | Error _ -> incr anomalies
   in
   let step_once, reset_cycle =
     Bench_lib.cycling ~data:buf ~n_items:n_words ~size:word_size process_word
   in
-  {
-    buf;
-    n_words;
-    anomalies;
-    expected_seq;
-    process_word;
-    step_once;
-    reset_cycle;
-  }
+  { buf; anomalies; expected_seq; step_once; reset_cycle }
 
 let reset state =
   state.reset_cycle ();
@@ -89,12 +73,22 @@ let reset state =
 
 let step state () = state.step_once ()
 
+(* The fold of the four fields the poll reads, the fields found in the codec
+   once. *)
+let poll =
+  V.fold Space.clcw_codec C.[ cf_lockout; cf_wait; cf_retransmit; cf_report ]
+
 let run_all state =
-  for i = 0 to state.n_words - 1 do
-    let off = i * word_size in
-    state.process_word state.buf off
-  done;
-  !(state.anomalies)
+  let f (anomalies, expected) lockout wait retransmit report =
+    let anomalies =
+      if lockout <> 0 || wait <> 0 || retransmit <> 0 || report <> expected then
+        anomalies + 1
+      else anomalies
+    in
+    (anomalies, (report + 1) land 0xFF)
+  in
+  match poll state.buf ~init:(0, 0) ~f with
+  | Ok (anomalies, _) | Error (_, (anomalies, _)) -> anomalies
 
 (* The word {!Space.clcw_default} encodes, COP-1 in effect on virtual channel
    7, every flag clear, with the four fields a FARM reports. *)

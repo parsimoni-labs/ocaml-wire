@@ -1,20 +1,28 @@
 (** Binary formats described once.
 
-    A {!Codec} describes the bytes of a record once, as an OCaml value, and
-    everything that reads and writes those bytes derives from it. {e Values}:
-    {!Codec.decode} and {!Codec.encode} copy a whole record between bytes and
-    OCaml. {e Views}: {!Codec.View.val-check} runs every check of the codec
-    once, and a view then reads and writes single fields in place. {e Folds}:
-    {!Codec.View.fold} checks the records of a buffer one after the other and
-    hands the fields it names to a function. All of this is the {e interpreted}
-    form, [wire] alone. The {e generated} form is the module [Wire_ocaml] or
-    [Wire_rust] writes from the same codec, with the same concepts under the
-    same names, each field an accessor named after it. {!Everparse} projects the
-    same codec to a verified C validator.
+    [wire] works in four steps.
 
-    Bad bytes are a value: a check, a decoder or a read answers a refused check
-    or an {!Error.t} for any input and never raises. [Invalid_argument] is a
-    misuse by the program.
+    + {e Describe.} A {!Codec} is the layout of one record: its fields, the
+      width of each on the wire and the constraints they satisfy ({!Field.v}'s
+      [~where]), bound to an OCaml record type.
+    + {e Check.} {!View.val-check} checks the bytes of a record once and answers
+      an {!Error.t} or a view.
+    + {e Use.} A view reads ({!View.get}) and writes ({!View.set}) single fields
+      in place, with no check of its own. {!Codec.decode} and {!Codec.encode}
+      copy a whole record instead, and {!View.fold} checks the records of a
+      buffer one after the other.
+    + {e Generate.} The same codec gives a module in OCaml, OxCaml or Rust
+      ([Wire_ocaml], [Wire_rust]) for hot loops, and {!Everparse} projects it to
+      a verified C validator.
+
+    Steps 2 and 3 are the {e interpreted} form, [wire] alone: a view is a value
+    that holds its buffer, its codec and its offset, and costs an allocation per
+    check. The generated form has the same steps: its check answers a view that
+    holds its buffer too, and each field is a function named after it.
+
+    Bad bytes are a value: a check, a decoder or a read answers an {!Error.t}
+    for any input and never raises. [Invalid_argument] is a misuse by the
+    program.
 
     The model is shown on one running example in {{!page-api}the API guide}. *)
 
@@ -66,9 +74,9 @@ module Param : sig
   (** Formal parameters for codecs.
 
       A parameter lets a codec depend on a value that is not in the buffer. An
-      {e input} parameter is supplied by the caller before decoding -- use it in
+      {e input} parameter is supplied by the caller before decoding, for use in
       constraints or size expressions. An {e output} parameter is written by an
-      action during decoding -- read it back afterwards to extract a computed
+      action during decoding; read it back afterwards to extract a computed
       result.
 
       Both kinds carry a wire type (uint8 ... uint64, bool, enum) so the same
@@ -81,7 +89,11 @@ module Param : sig
 
       let max_len = Param.input "max_len" uint16be
       let out_len = Param.output "out_len" uint16be
-      let f_length = Field.v "Length" uint16be
+
+      let f_length =
+        Field.v "Length"
+          ~where:(fun len -> Expr.(Field.ref len <= Param.expr max_len))
+          uint16be
 
       let f_data =
         Field.v "Data"
@@ -92,7 +104,6 @@ module Param : sig
       let codec =
         let open Codec in
         v "Bounded"
-          ~where:Expr.(Field.ref f_length <= Param.expr max_len)
           (fun len data -> { len; data })
           [ (f_length $ fun r -> r.len); (f_data $ fun r -> r.data) ]
       ]}
@@ -168,7 +179,7 @@ module Action : sig
   val assign : ('a, Param.output) Param.t -> int expr -> stmt
   (** [assign out e] assigns expression [e] to the mutable output parameter
       [out]. Only output parameters (created with {!val:Param.output}) can be
-      assigned to -- the type system prevents assigning to input parameters. *)
+      assigned to: the type system prevents assigning to input parameters. *)
 
   val return_bool : bool expr -> stmt
   (** Boolean return: [true] continues, [false] fails validation. *)
@@ -294,6 +305,13 @@ module Expr : sig
   val not : bool expr -> bool expr
   (** Boolean negation. *)
 
+  val previous : first:int expr -> int expr -> int expr
+  (** [previous ~first e] is [e] over the record before the current one, and
+      [first] for the first record: the lag of a {!Wire.Reduce} expression.
+      [first] reads no field. Only a reduction reads it: {!Codec.v},
+      [Field.v ~where] and the actions refuse it, since no backend projects it.
+  *)
+
   val if_then_else : bool expr -> int expr -> int expr -> int expr
   (** [if_then_else c t e] is [t] when [c] holds, else [e]. Use it for a value
       that depends on another field, e.g. a size where [0] means a maximum:
@@ -318,14 +336,64 @@ module Expr : sig
   (** Truncate to unsigned 32-bit range (mask [0xFFFFFFFF]). *)
 
   val to_uint64 : int expr -> int expr
-  (** 3D codegen cast. At runtime this is the identity -- OCaml integers cannot
-      represent the full unsigned 64-bit range. Use only for 3D output where
-      EverParse needs an explicit [(UINT64)] cast annotation. *)
+  (** 3D codegen cast. At runtime this is the identity, since OCaml integers
+      cannot represent the full unsigned 64-bit range. Use only for 3D output
+      where EverParse needs an explicit [(UINT64)] cast annotation. *)
+end
+
+(** {1 Reductions}
+
+    A reduction computes a value from each record's fields, as an expression,
+    and combines those values across the records in one pass. It is the
+    many-records counterpart of a constraint: its expressions are the
+    expressions of {!Field.v}'s [~where], plus {!Expr.previous}, the same
+    expression over the record before. Where a {!View.fold} hands each record to
+    an OCaml function, a reduction is data, which a generator compiles: the
+    module [Wire_ocaml] writes evaluates it with no closure, and on OxCaml in
+    the lanes of a SIMD register where the records allow it. *)
+
+module Reduce : sig
+  type 'a t
+  (** The type for reductions over records to a value of type ['a]. Every
+      combiner is associative with an identity, the value of no record. *)
+
+  val sum : int expr -> int t
+  (** [sum e] is the sum of [e] over the records, [0] for none. *)
+
+  val min : int expr -> int t
+  (** [min e] is the least value of [e] over the records, [max_int] for none. *)
+
+  val max : int expr -> int t
+  (** [max e] is the greatest value of [e], [min_int] for none. *)
+
+  val count : bool expr -> int t
+  (** [count e] is the number of records for which [e] holds. *)
+
+  val any : bool expr -> bool t
+  (** [any e] is [true] if [e] holds for some record, [false] for none. *)
+
+  val all : bool expr -> bool t
+  (** [all e] is [true] if [e] holds for every record, [true] for none. *)
+
+  val pair : 'a t -> 'b t -> ('a * 'b) t
+  (** [pair a b] runs [a] and [b] in the same pass. *)
+
+  (** {2:exprs Expressions}
+
+      A reduction's expressions read the integer fields of at most 32 bits at
+      the top of its codec ({!bits}, {!bit}, [uint8] to [uint32], and a map,
+      enum or constraint over one) with {!Field.ref}, literals and
+      {!Expr.previous}, and compute every value inside [(-2{^61}, 2{^61})]: the
+      generated OCaml and Rust then compute what [View.reduce] computes. A
+      bitwise operation, a division, a cast or a shift takes non-negative
+      values, a left shift a constant distance, and a division or a remainder by
+      zero is [0]. {!View.reduce} and the generators raise [Invalid_argument] on
+      any other expression. *)
 end
 
 (** {1 Fields}
 
-    A field is a named, typed piece of a wire layout -- the building block for
+    A field is a named, typed piece of a wire layout, the building block for
     everything else.
 
     Define each field once with {!Field.v}, then reuse it everywhere: bind it
@@ -340,8 +408,8 @@ end
     let f_data = Field.v "Data" (byte_slice ~size:(Field.ref f_length))
     ]}
 
-    Fields carry no buffer position -- that comes from the {!Codec} they are
-    bound into. The same field can appear in multiple codecs. *)
+    Fields carry no buffer position: that comes from the {!Codec} they are bound
+    into. The same field can appear in multiple codecs. *)
 
 module UInt64 = UInt64
 (** Unsigned 64-bit integers, the carrier of {!uint64} and {!uint64be}.
@@ -393,12 +461,12 @@ module UInt16 = UInt16
     a value reads as the [int] it is, only building one names the range, and
     [UInt16.v 70000] is refused there rather than at the encoder. *)
 
-module Buf = Buf
-(** Buffers named by a type.
+module Float32 = Float32
+(** The bits of a binary32 float, the carrier of {!float32} and {!float32be}
+    being an OCaml [float].
 
-    [let (Buf.Any b) = Buf.v bytes in ...] gives [bytes] a type ['b Buf.t] that
-    no other buffer has. {!Codec.View} checks records in such a buffer, and a
-    view checked in one buffer reads and writes no other. *)
+    [Int32.bits_of_float] sets the quiet bit of a signalling NaN; the
+    conversions here keep the four bytes a decoded field was read from. *)
 
 module Field : sig
   type 'a t
@@ -409,38 +477,50 @@ module Field : sig
 
   val v :
     string ->
-    ?constraint_:bool expr ->
-    ?self_constraint:(int expr -> bool expr) ->
-    ?self_int64:(int64 expr -> bool expr) ->
+    ?where:('a t -> bool expr) ->
     ?action:Action.t ->
     ?doc:string ->
     'a typ ->
     'a t
-  (** [v name typ] creates a named field. [?doc] attaches a free-text note (e.g.
-      an RFC section) that the documentation projection renders as a [/* ... */]
-      comment on the field in the generated 3D. [?self_constraint] receives the
-      field's own ref and returns a constraint over it (e.g.
-      [self <= int 1500]). [?self_int64] is the same convenience for full-width
-      64-bit constraints using {!Expr.int64} literals and {!int64} field
-      references.
+  (** [v name typ] is the field [name] of type [typ]. [doc] is a free-text note,
+      such as an RFC section, that {!Everparse.project} renders as a [/* ... */]
+      comment on the field.
 
-      EverParse refines scalar fields only. {!Codec.v} therefore rejects
-      [?constraint_] and [?self_constraint] on a byte span, array, sub-codec or
-      casetype field; put the predicate on a scalar field it reads instead.
+      [where self] is the constraint the field satisfies, the one way to state a
+      constraint. [self] is the field being defined, so the predicate reads its
+      value as {!ref}, {!int64} or {!Wire.is_finite} read any field; it may also
+      read the fields before it in the record and the codec's parameters:
+      {[
+      let ihl =
+        Field.v "ihl" (bits ~width:4 U8) ~where:(fun ihl ->
+            Expr.(Field.ref ihl >= int 5))
+
+      let total_length =
+        Field.v "total_length" uint16be ~where:(fun len ->
+            Expr.(Field.ref len >= Field.ref ihl lsl int 2))
+      ]}
+      The constraint travels with the field into every codec it is bound in. It
+      projects to 3D's refinement of the field, [T name { e }], which EverParse
+      evaluates as soon as the field is read, and the OCaml check evaluates it
+      at the same point, so both refuse the same bytes with the same first
+      error. A constraint over several fields goes on the last of them, where 3D
+      places it. A failed constraint is {!Error.constructor-Constraint_failed}
+      at the field, carrying its value.
+
+      {!Codec.v} raises [Invalid_argument] for a [where] that reads a field
+      after this one, and for one on a byte span, an array, a sub-codec or a
+      casetype, which EverParse does not refine: put the predicate on a scalar
+      field it reads instead.
 
       Use {!optional} / {!optional_or} / {!repeat} for optional and repeating
-      payloads -- they only project to 3D as the top of a struct field, never as
-      a nested type. *)
+      payloads: they only project to 3D as the top of a struct field, never as a
+      nested type. *)
+
+  (* No [?where]: EverParse refines no field whose presence the bytes decide.
+     Constrain a field of [t] instead. *)
 
   val optional :
-    string ->
-    ?constraint_:bool expr ->
-    ?self_constraint:(int expr -> bool expr) ->
-    ?self_int64:(int64 expr -> bool expr) ->
-    ?action:Action.t ->
-    present:bool expr ->
-    'a typ ->
-    'a option t
+    string -> ?action:Action.t -> present:bool expr -> 'a typ -> 'a option t
   (** [optional name ~present t] is a field present iff [present] evaluates to
       [true]. Absent fields decode as [None] and consume zero bytes.
 
@@ -475,9 +555,7 @@ module Field : sig
 
   val optional_or :
     string ->
-    ?constraint_:bool expr ->
-    ?self_constraint:(int expr -> bool expr) ->
-    ?self_int64:(int64 expr -> bool expr) ->
+    ?where:('a t -> bool expr) ->
     ?action:Action.t ->
     present:bool expr ->
     default:'a ->
@@ -486,15 +564,10 @@ module Field : sig
   (** [optional_or name ~present ~default t] is a field that decodes to the
       inner value when [present], or [default] when absent. *)
 
+  (* No [?where]: EverParse refines no list. *)
+
   val repeat :
-    string ->
-    ?constraint_:bool expr ->
-    ?self_constraint:(int expr -> bool expr) ->
-    ?self_int64:(int64 expr -> bool expr) ->
-    ?action:Action.t ->
-    size:int expr ->
-    'a typ ->
-    'a list t
+    string -> ?action:Action.t -> size:int expr -> 'a typ -> 'a list t
   (** [repeat name ~size t] parses elements of type [t] until [size] bytes are
       consumed exactly. The bound is a byte budget, not an element count, which
       is what lets the elements be variable-size (a tagged union, a
@@ -517,9 +590,6 @@ module Field : sig
 
   val repeat_seq :
     string ->
-    ?constraint_:bool expr ->
-    ?self_constraint:(int expr -> bool expr) ->
-    ?self_int64:(int64 expr -> bool expr) ->
     ?action:Action.t ->
     seq:('a, 'seq) Types.seq_map ->
     size:int expr ->
@@ -550,8 +620,16 @@ module Field : sig
       it. Encoding raises [Invalid_argument] when the value's case is not the
       one the tag field holds.
 
+      A case body may be sized by the fields declared before the union and by
+      the codec's parameters: an ITCH message's unclaimed types take one byte
+      fewer than its length field gives,
+      [byte_array ~size:Expr.(Field.int length - int 1)]. A body sized below
+      zero fails to decode.
+
       Projects to a 3D [casetype] named [casetype], taking the tag as its
-      parameter, and to a field [casetype(on) name]. *)
+      parameter, then each value its case bodies read, and to a field
+      [casetype(on, ...) name]. A body whose size subtracts is declared on its
+      own, under the guard that keeps the size from going below zero. *)
 
   val anon : 'a typ -> 'a anon
   (** [anon typ] creates an anonymous (padding) field. *)
@@ -577,8 +655,8 @@ module Field : sig
   val pp : Format.formatter -> 'a t -> unit
   (** Pretty-print the field's name. *)
 
-  val constraint_ : 'a t -> bool expr option
-  (** Field constraint, if any. *)
+  val where : 'a t -> bool expr option
+  (** [where f] is the constraint {!v}'s [where] gives [f], if any. *)
 
   val action : 'a t -> Action.t option
   (** Field action attached via {!v}'s [?action], if any. *)
@@ -593,8 +671,9 @@ end
     build larger descriptions out of them.
 
     In ordinary use, one starts from primitive integer or byte descriptions and
-    combines them with {!bits}, {!array}, {!byte_slice}, {!where}, {!enum}, and
-    related combinators.
+    combines them with {!bits}, {!array}, {!byte_slice}, {!enum}, and related
+    combinators. Constraints are not part of a type: they are the [where] of the
+    {!Field.v} that holds it.
 
     Every fixed-width integer accepts exactly the range its decoder produces:
     [0] to [2^n - 1] for an unsigned width, [-2^(n-1)] to [2^(n-1) - 1] for a
@@ -602,9 +681,9 @@ end
     cannot hold is refused where the value is built. A {!bits} slice is the one
     shape left in a plain [int], which holds far more than the slice does, so a
     four-bit slice given [0x1F] raises [Invalid_argument] on every entry point
-    ({!Codec.encode} and {!Codec.View.set} alike) rather than putting an [0xF]
-    on the wire that reads back as a perfectly legal [15], with nothing left to
-    say the caller meant something else. *)
+    ({!Codec.encode} and {!View.set} alike) rather than putting an [0xF] on the
+    wire that reads back as a perfectly legal [15], with nothing left to say the
+    caller meant something else. *)
 
 val uint8 : UInt8.t typ
 (** Unsigned 8-bit integer. Holds [0] to [255]: [511] is not a [uint8], even
@@ -676,9 +755,11 @@ val int64be : int64 typ
 (** Signed 64-bit big-endian integer. *)
 
 val float32 : float typ
-(** [float32] is an IEEE 754 binary32 little-endian, widened to OCaml [float].
-    The 3D projection emits [UINT32] (no native float in 3D); float predicates
-    compile to bit-pattern refinements over the unsigned width. *)
+(** [float32] is an IEEE 754 binary32 little-endian, widened to OCaml [float] by
+    {!Float32.of_bits}, so a signalling NaN stays signalling and encodes back to
+    its four bytes; {!Float32.to_bits} gives them. The 3D projection emits
+    [UINT32] (no native float in 3D); float predicates compile to bit-pattern
+    refinements over the unsigned width. *)
 
 val float32be : float typ
 (** [float32be] is an IEEE 754 binary32 big-endian. *)
@@ -735,10 +816,9 @@ val map : decode:('w -> 'a) -> encode:('a -> 'w) -> 'w typ -> 'a typ
 (** [map ~decode ~encode t] views a wire value through conversion functions.
 
     [decode] must be total over the wire values [t] and its constraints admit.
-    {!Codec.validate} and {!Codec.View.val-check} do not call it, so a [decode]
-    that raises on such a value makes {!Codec.decode} raise on a buffer they
-    accept. For a table indexed by the wire value use {!lookup}, whose bound
-    they check. *)
+    {!View.val-check} does not call it, so a [decode] that raises on such a
+    value makes {!Codec.decode} raise on a buffer the check accepts. For a table
+    indexed by the wire value use {!lookup}, whose bound they check. *)
 
 val bool : bool -> bool expr
 (** Constant boolean expression. *)
@@ -802,17 +882,6 @@ val zeroterm_at_most : size:int expr -> string typ
     ([t_at_most] of [cstring]). Like {!zeroterm}, it is absent from the manual;
     see [EverParse3d.Prelude.fsti]. Raises [Invalid_argument] on a literal
     [size] that is negative or more than a buffer can hold. *)
-
-val where : bool expr -> 'a typ -> 'a typ
-(** Refine a description with a boolean constraint.
-
-    This projects to 3D's unnamed field refinement, [T f { e }], evaluated as
-    soon as the field is read. Despite the name it is not 3D's [where] clause,
-    which is what {!Codec.v}'s [?where] projects to. {!Field.v}'s [?constraint_]
-    is the same refinement written at the field instead of the type.
-
-    Encoding a value the constraint rejects raises [Invalid_argument] rather
-    than emitting bytes decode would refuse. *)
 
 (** Builder for sequence accumulation (Jsont-style). *)
 type ('elt, 'seq) seq_map = ('elt, 'seq) Types.seq_map =
@@ -925,9 +994,9 @@ val enum : string -> (string * int) list -> 'a typ -> 'a typ
 (** [enum name cases base] validates that the decoded integer is one of the
     named values, on encode as well as on decode: encoding an unlisted value
     raises [Invalid_argument]. The result still decodes to whatever [base]
-    decodes to -- use {!variants} instead if you want proper OCaml values.
-    [enum] is mainly useful for 3D projection where the name and cases appear in
-    the generated [.3d] file.
+    decodes to; use {!variants} instead if you want proper OCaml values. [enum]
+    is mainly useful for 3D projection where the name and cases appear in the
+    generated [.3d] file.
 
     [base] may be any integer-valued description, whatever OCaml type carries
     the integer the case values name. A description with no integer reading
@@ -986,7 +1055,13 @@ val casetype : string -> 'k typ -> ('a, 'k) case_def list -> 'a typ
     dispatch, and rejects a tag no case claims unless a {!default} branch
     catches it, so on an unknown tag the two sides disagree by design. Because
     the body takes whatever bytes remain, such a casetype has to be the trailing
-    field of its struct. *)
+    field of its struct.
+
+    A case body may be sized by the fields declared before the casetype and by
+    the codec's parameters, which its 3D casetype takes after the tag. Such a
+    casetype is a field of the record: {!Codec.v} raises [Invalid_argument] for
+    one under an optional, in an array or a repeat, or inside another case body.
+*)
 
 val fixed_size : 'a typ -> int option
 (** [fixed_size t] is [Some n] if every value of [t] takes [n] bytes, and [None]
@@ -1002,13 +1077,12 @@ module Error = Wire_runtime.Error
 
 (** {1:codecs Codecs}
 
-    A codec describes the bytes of a record once: {!Codec.v} binds
-    {!module-Field} definitions to the fields of an OCaml record and resolves
-    where each lies. Everything that reads and writes the bytes derives from it:
-    the values {!Codec.decode} and {!Codec.encode} copy, the views of
-    {!Codec.View} that read and write fields in place, the folds over many
-    records, the modules [Wire_ocaml] and [Wire_rust] generate and the validator
-    {!Everparse} projects. *)
+    A codec is the layout of one record: {!Codec.v} binds {!module-Field}
+    definitions, each with its width on the wire and its constraint, to the
+    fields of an OCaml record. Everything that reads and writes the bytes
+    derives from it: the checks and views of {!View}, the copies {!Codec.decode}
+    and {!Codec.encode}, the modules [Wire_ocaml] and [Wire_rust] generate and
+    the validator {!Everparse} projects. *)
 
 module Codec : sig
   (** {1:codecs Codecs} *)
@@ -1017,11 +1091,13 @@ module Codec : sig
   (** The type for codecs of records ['r]. *)
 
   type ('a, 'r) field
-  (** The type for definitions of fields of type ['a] bound to records ['r]. A
-      definition exists before any codec, since {!v} takes it, and one
-      definition can be bound into several codecs. *)
+  (** The type for fields of type ['a] bound to records ['r]: a {!Field.t} and
+      how to read its value from a record. A field is bound once, with {!( $ )},
+      and the bound field is what every use of it takes: {!v}, which lays it
+      out, {!View.get} and {!View.set}, which read and write it in a view, and
+      {!View.fold}. One field can be bound into several codecs. *)
 
-  (** The type for definitions given in order to a function ending in ['k]: the
+  (** The type for fields given in order to a function ending in ['k]: the
       constructor of {!v}, where ['k] is the record ['r], or the visitor of
       {!View.fold}, where ['k] is its accumulator. *)
   type ('f, 'k, 'r) fields =
@@ -1029,46 +1105,33 @@ module Codec : sig
     | ( :: ) : ('a, 'r) field * ('f, 'k, 'r) fields -> ('a -> 'f, 'k, 'r) fields
 
   val ( $ ) : 'a Field.t -> ('r -> 'a) -> ('a, 'r) field
-  (** [f $ proj] is the definition [f] bound to the records ['r], from which
-      [proj] reads its value. *)
+  (** [f $ proj] is the field [f] bound to the records ['r], from which [proj]
+      reads its value. *)
 
-  val v :
-    string ->
-    ?where:bool expr ->
-    ?doc:string ->
-    'f ->
-    ('f, 'r, 'r) fields ->
-    'r t
-  (** [v name ~where ~doc make fields] is the codec [name] of the records [make]
-      builds from the values of [fields], given in their order. [doc] is a
-      free-text note, such as an RFC citation, that {!Everparse.project} renders
-      as a [/*++ ... --*/] comment on the codec's 3D typedef.
+  val v : string -> ?doc:string -> 'f -> ('f, 'r, 'r) fields -> 'r t
+  (** [v name ~doc make fields] is the codec [name] of the records [make] builds
+      from the values of [fields], given in their order. [doc] is a free-text
+      note, such as an RFC citation, that {!Everparse.project} renders as a
+      [/*++ ... --*/] comment on the codec's 3D typedef.
 
-      [where] is a whole-record constraint. Mentioning only
-      {!module-Param.val-input} parameters, it projects to 3D's [where] clause,
-      which EverParse checks before reading any field. 3D's [where] sees
-      parameters only, so an expression that also refers to fields projects as a
-      refinement on the last field it mentions, the earliest point at which 3D
-      can evaluate it.
-
-      [v] resolves where each definition of [fields] lies in the record: its
-      constant offset or how to compute it, its reader and its writer. The
-      definitions are not changed: one definition in two codecs is resolved in
-      each, and {!View.val-field} hands out the codec's resolution.
+      The constraints of the codec are those of its fields ({!Field.v}'s
+      [where]); a codec states none of its own.
 
       Raises [Invalid_argument], naming the shape and the reason, on a shape no
       verified backend can express (the EverParse limits of
       [docs/projection.md]); on a repeated field or parameter name; on a
-      constraint, action or [where] that refers to a field it cannot see; on a
-      size expression that refers to a field it cannot see, a bitfield after a
-      variable-size field, or fixed fields that add up to more than a buffer can
-      hold; and on a path ([( / )]) in [fields]. *)
+      constraint or action that reads a field after its own, or a constraint on
+      a field EverParse does not refine; on a size expression that refers to a
+      field it cannot see, a bitfield after a variable-size field, or fixed
+      fields that add up to more than a buffer can hold; and on a path ([( / )])
+      in [fields]. *)
 
   (** {2:layers Layers}
 
       A layer is a field that holds a record of another codec: the IPv4 header
-      of an Ethernet frame, present when its [ether_type] says so. A fold names
-      a field under a layer by its path, [ipv4 / protocol]. *)
+      of an Ethernet frame, present when its [ether_type] says so. {!View.sub}
+      reaches the record a layer holds, and a path, [ipv4 / protocol], names a
+      field under a layer to {!View.get} and {!View.fold}. *)
 
   (* Two operators, as fpath splits them: one left-associative [/] cannot
      answer a layer or a field depending on its right operand. They are in
@@ -1089,8 +1152,8 @@ module Codec : sig
 
   val ( / ) : ('s, 'r) layer -> ('a, 's) field -> ('a option, 'r) field
   (** [l / f] is the field [f] of the record [l] holds, as a field of ['r]: it
-      is [None] where [l] is absent. A path names a nested field to
-      {!View.fold}; {!v} refuses it. *)
+      is [None] where [l] is absent. {!View.get} and {!View.fold} read it; {!v}
+      and {!View.set} refuse it. *)
 
   val ( // ) : ('s, 'r) layer -> ('t, 's) layer -> ('t, 'r) layer
   (** [l // l'] is the layer [l'] of the record [l] holds, absent where [l] or
@@ -1104,7 +1167,7 @@ module Codec : sig
 
   val rename : string -> 'r t -> 'r t
   (** [rename n c] is [c] named [n]. The name is the 3D struct's only, so [c]'s
-      bytes, its checks, its definitions and its views are unchanged. *)
+      bytes, its checks, its fields and its views are unchanged. *)
 
   val doc : 'r t -> string option
   (** [doc c] is the note {!v}'s [doc] attaches to [c], if any. *)
@@ -1122,8 +1185,8 @@ module Codec : sig
 
   (** {1:values Values}
 
-      A value is a whole record, copied between bytes and OCaml. Decoders and
-      validators answer the error of bad bytes as a value. The encoders raise
+      A value is a whole record, copied between bytes and OCaml. A decoder
+      answers the error of bad bytes as a value. The encoders raise
       [Invalid_argument] on a record the decoder would refuse: they never write
       bytes their own decoder refuses. *)
 
@@ -1134,23 +1197,16 @@ module Codec : sig
     bytes ->
     off:int ->
     ('r, Error.t) result
-  (** [decode c buf ~off] is the record of [c] at [off] in [buf], or the error
-      of its bytes. [consume] defaults to [`Prefix], accepting one record
-      followed by more bytes; [`All] requires the record to end at
-      [Bytes.length buf] and answers {!Error.constructor-Trailing_bytes}
-      otherwise. [env] supplies the input parameters of [c], and receives its
-      output parameters on success.
+  (** [decode c buf ~off] is the record of [c] at [off] in [buf], every field
+      copied, or the error {!View.val-check} answers for the same bytes.
+      [consume] defaults to [`Prefix], accepting one record followed by more
+      bytes; [`All] requires the record to end at [Bytes.length buf] and answers
+      {!Error.constructor-Trailing_bytes} otherwise. [env] supplies the input
+      parameters of [c], and receives its output parameters on success.
 
       Raises [Invalid_argument] if [off] is negative, if [env] was made for
       another codec, or if [c] has input parameters and [env] is omitted or
       leaves one unbound: an unbound parameter would size a field as empty. *)
-
-  val validate :
-    ?env:Param.env -> 'r t -> bytes -> off:int -> (unit, Error.t) result
-  (** [validate c buf ~off] is [Ok ()] if [decode c buf ~off] is a record, and
-      its error otherwise, with no record built. Field actions run, but their
-      assignments are not written back to [env]. Raises [Invalid_argument] as
-      {!decode} does. *)
 
   val encode : ?env:Param.env -> 'r t -> 'r -> bytes -> off:int -> unit
   (** [encode c r buf ~off] writes the record [r] at [off] in [buf]. A codec
@@ -1166,10 +1222,10 @@ module Codec : sig
       when none must escape. *)
 
   val to_bytes : ?env:Param.env -> 'r t -> 'r -> bytes
-  (** [to_bytes c r] is [r] encoded in fresh bytes, then validated as
-      {!validate} does, so field actions run and one that refuses the record
-      raises [Invalid_argument]. Raises as {!encode} does; no partial record
-      escapes. *)
+  (** [to_bytes c r] is [r] encoded in fresh bytes, then checked as
+      {!View.val-check} does, so field actions run and one that refuses the
+      record raises [Invalid_argument]. Raises as {!encode} does; no partial
+      record escapes. *)
 
   val to_string : ?env:Param.env -> 'r t -> 'r -> string
   (** [to_string c r] is [Bytes.to_string (to_bytes c r)], with no copy. *)
@@ -1190,199 +1246,223 @@ module Codec : sig
   (** [pp_value c] formats a record of [c] field by field: an integer-valued
       field as [name = value], the others not at all. Raises [Invalid_argument]
       on a codec with input parameters, which it has no environment to bind. *)
+end
 
-  (** {1:views Views and folds} *)
+(** {1:views Views}
 
-  (** Views of checked records, and folds over many.
+    A {e check} runs every check of a codec on the bytes of one record, once,
+    and answers the error of the first that fails or a {e view}. A view is a
+    record that passed: it holds its buffer, its codec, its offset and the
+    parameters it was checked with, and its fields are read and written in place
+    with no check of their own. A {e fold} checks each record of a buffer and
+    hands the fields it names to a function, with an accumulator; an {e iter}
+    does the same with none.
 
-      A {e check} checks one record of a buffer once, against every bound and
-      constraint of the codec. A {e view} is a record that passed: {!View.read}
-      and {!View.set} then access its fields directly in the buffer, without
-      checking them again, through the codec's resolution of each definition
-      ({!field}). {!View.set} does not check the value it writes against the
-      codec's constraints either. A {e fold} checks each record of a buffer and
-      hands the fields it names to a function.
+    A view is a value of its own, allocated by its check. The module
+    [Wire_ocaml] generates from a codec has the same steps: its check answers a
+    view that holds its buffer, or the codec's error, and each field is a
+    function of the view named after it: [Space_packet.apid v] is
+    [View.get v apid]. *)
 
-      The buffer is named by a type, ['b] ({!Buf}), which a check and a view
-      carry: a view is read and written only in the buffer it was checked in. A
-      check and a view are immediate integers, so {!View.is_ok} and {!View.get}
-      allocate nothing, nor does {!View.val-check} of a codec of constant size.
-      Why a record was refused is out of line: {!Codec.validate} answers its
-      error.
+module View : sig
+  (** {1:checks Checks} *)
 
-      The module [Wire_ocaml] generates from a codec has the same values under
-      the same names, each field an accessor named after it:
-      [Space_packet.apid b v] is [read b v (field packet apid)]. *)
-  module View : sig
-    type 'r codec := 'r t
-    type ('a, 'r) definition := ('a, 'r) field
-    type ('s, 'r) codec_layer := ('s, 'r) layer
-    type ('f, 'k, 'r) definitions := ('f, 'k, 'r) fields
+  type 'r t
+  (** The type for records ['r] that passed their check. *)
 
-    (** {1:checks Checks} *)
+  val check :
+    ?env:Param.env ->
+    ?len:int ->
+    'r Codec.t ->
+    bytes ->
+    off:int ->
+    ('r t, Error.t) result
+  (** [check c buf ~off] is the view of the record of [c] at [off] in [buf], in
+      the [len] bytes there (defaults to the bytes from [off] to the end of
+      [buf]), or the error of its bytes: the first check that fails among the
+      frame, each field's bounds, constraints and enums, the actions, in field
+      order. [env] supplies the input parameters of [c], as for {!Codec.decode},
+      and the view keeps it, so a field that a parameter places is read with the
+      parameter's value. Field actions run, but their assignments are not
+      written back to [env].
 
-    type ('b, 'r) check [@@immediate]
-    (** The type for checks of a record ['r] in the buffer named ['b]. *)
+      [check] never raises on [buf], [off] or [len]: a negative [off] or a
+      window [buf] does not hold is an {!Error.constructor-Unexpected_eof} at
+      [off]. Raises [Invalid_argument] only on [env], as {!Codec.decode} does.
 
-    val check :
-      ?env:Param.env ->
-      ?len:int ->
-      'r codec ->
-      'b Buf.t ->
-      off:int ->
-      ('b, 'r) check
-    (** [check c b ~off] is the check of the record of [c] at [off] in [b], in
-        the [len] bytes there (defaults to the bytes from [off] to the end of
-        [b]). It passes iff [Codec.validate c (b :> bytes) ~off] accepts that
-        record: the same frame test, field and record constraints, enums and
-        actions run. [env] supplies the input parameters of [c], as for
-        {!Codec.decode}.
+      A view answers for the bytes [check] accepted: {!get}, {!sub} and {!fold}
+      read what {!Codec.decode} of the window reads. A caller that writes those
+      bytes by any other means than {!set} checks them again before it reads
+      them: until then a read stays in the buffer, and what it answers is not
+      specified beyond that. *)
 
-        [check] never raises on [b], [off] or [len]: a negative [off] or a
-        window [b] does not hold is refused. It allocates nothing for a codec of
-        constant size; for a codec of variable size it allocates the state of
-        its walk, such as its cursor. Raises [Invalid_argument] only on [env],
-        as {!Codec.decode} does. *)
+  (** {1:fields Fields} *)
 
-    val is_ok : ('b, 'r) check -> bool
-    (** [is_ok k] is [true] iff the check [k] passed. *)
+  val get : 'r t -> ('a, 'r) Codec.field -> 'a
+  (** [get v f] is the value of the field [f] in the record [v], read in place
+      from its buffer with no check: the check of [v] made them all. An optional
+      field absent from [v] is [None], and so is a path ([Codec.( / )]) whose
+      layer is absent.
 
-    (** {1:views Views} *)
+      [f] is found in the codec of [v] by the {!Field.t} it binds, so a field
+      bound in another codec reads its own place in this one. Raises
+      [Invalid_argument] if the codec of [v] has no field [f]: that is a misuse
+      of the program, not input.
 
-    type ('b, 'r) t [@@immediate]
-    (** The type for records ['r] that passed their check in the buffer named
-        ['b]. *)
+      [get] never raises on bytes that passed the check, and reads them in the
+      window of [v], the [len] bytes {!check} was given or those {!sub} gave it:
+      a field that takes the rest of its bytes ({!all_bytes}, {!all_zeros},
+      {!zeroterm}) ends where the window does, whatever bytes follow it in the
+      buffer. [get] never reads outside the buffer of [v]. Bytes written to the
+      buffer after the check by any other means than {!set} are input: a field
+      they move out of the buffer reads as absent, [0] for an integer, an empty
+      slice or string for bytes. Raises [Invalid_argument] only when such bytes
+      leave a field with no absent value no longer decoding, as a map whose
+      decoder refuses its wire zero, or a component of an {!Asn1} codec its
+      bytes no longer encode. *)
 
-    val get : ('b, 'r) check -> ('b, 'r) t
-    (** [get k] is the view of the record the check [k] passed.
+  val set : 'r t -> ('a, 'r) Codec.field -> 'a -> (unit, Error.t) result
+  (** [set v f x] writes [x] in place as the field [f] of the record [v], so
+      that [v] still passes its check, or leaves the buffer unchanged and
+      answers the error the check finds in the record with [x] written: a
+      constraint [x] breaks, its own or that of a later field that reads [f], an
+      unlisted value of a closed enum, a size or a presence [x] changes into one
+      the bytes do not hold. A field that no constraint, enum, size, presence or
+      action reads is written with no check; any other costs one check of [v].
 
-        Raises [Invalid_argument] if [is_ok k] is [false]. A refused record is
-        input, not misuse: test {!is_ok} first. *)
+      A value that does not fit the bytes [f] takes in [v] is refused with
+      {!Error.constructor-Unexpected_eof} at [f], [expected] the bytes [x] takes
+      and [got] the bytes [f] takes: [Some] for an optional field absent from
+      [v], [None] for one present, a string or slice of another size than the
+      field's bytes in [v].
 
-    (** {1:fields Fields} *)
+      Raises [Invalid_argument], leaving the buffer unchanged, if the codec of
+      [v] has no field [f], if [f] is a path, if [f] is a component of an
+      {!Asn1} or {!Cbor} codec, whose lengths move every later offset, and if
+      [x] is a value [f]'s type cannot hold whatever the bytes, as for
+      {!Codec.encode}: a bitfield value wider than its field, a string of
+      another length than a {!byte_array} of constant size. *)
 
-    type ('a, 'r) field
-    (** The type for definitions of fields of type ['a] resolved in a codec of
-        records ['r]: plain data, read with no lookup. *)
+  (** {1:layers Layers} *)
 
-    val field : 'r codec -> ('a, 'r) definition -> ('a, 'r) field
-    (** [field c f] is the definition [f] as {!Codec.v} resolved it in [c]:
-        where it lies in the records of [c], its reader and its writer. Make it
-        once per field, not once per record.
+  val sub : 'r t -> ('s, 'r) Codec.layer -> 's t option
+  (** [sub v l] is the view of the record the layer [l] holds in [v], or [None]
+      where [l] is absent from [v]. The check of [v] made every check of that
+      record, so [sub] makes none again. The window of the view is that of [v],
+      or, for a record a sized region holds ({!nested}), that region. A record
+      that bytes written after the check move out of the buffer, or out of its
+      window, is [None] too. Raises [Invalid_argument] if the codec of [v] has
+      no layer [l]. *)
 
-        Raises [Invalid_argument] if [f] is not one of the definitions [c] was
-        built from, and if its place in the record depends on an input parameter
-        of [c]: such a field has no place a view can read without the
-        parameter's value, so read it with {!Codec.decode}.
+  (** {1:folds Folds} *)
 
-        {b Warning.} A field and a view are indexed by their record type, not by
-        their codec. A field of another codec of the same record type is
-        accepted with a view of [c]: the read stays in the buffer, since an
-        interpreted read is a load bounds-checked against it, but it reads the
-        place the field has in the other codec and answers a wrong value. *)
+  (* The visitor takes the fields positionally, in the order of the list,
+     as the constructor of [Codec.v] takes them: the list is a value, and
+     cannot carry labels. The generated fold labels them
+     (docs/execution.md). *)
 
-    val read : 'b Buf.t -> ('b, 'r) t -> ('a, 'r) field -> 'a
-    (** [read b v f] is the value of the field [f] in the record [v] of [b].
+  val fold :
+    ?env:Param.env ->
+    ?stride:int ->
+    ?offs:int array ->
+    ?lens:int array ->
+    ?invalid:('acc -> 'acc) ->
+    'r Codec.t ->
+    ('f, 'acc, 'r) Codec.fields ->
+    bytes ->
+    init:'acc ->
+    f:('acc -> 'f) ->
+    ('acc, Error.t * 'acc) result
+  (** [fold c fields buf ~init ~f] checks each record of [c] in [buf], as
+      {!val-check} does, and folds [f] over those that pass, from [init]:
+      [f acc x1 ... xn], where [xi] is the value of the [i]-th field of [fields]
+      in the record, read during its check. A path ([Codec.( / )]) in [fields]
+      reads [None] where its layer is absent. The records lie:
+      - back to back from offset [0] (default), each where the one before ends,
+        up to the end of [buf];
+      - in slots of [stride] bytes, the [i]-th at [i * stride], over the
+        [Bytes.length buf / stride] whole slots of [buf];
+      - in frames, the [i]-th in the [lens.(i)] bytes at [offs.(i)], as a
+        capture file lists them.
 
-        [read] never reads outside [b], and never raises on bytes that passed
-        the check of [v]. A field that bytes written to [b] after the check move
-        out of [b] reads as absent: [0] for an integer, an empty slice or string
-        for bytes. Raises [Invalid_argument] only when bytes written after the
-        check leave the field no longer decoding: one moved out of [b] whose
-        type has no such zero, as a map whose decoder refuses its wire zero, or
-        a component of an {!Asn1} codec its bytes no longer encode. That is
-        misuse, and the read still stays in [b]. *)
+      A record in a slot or a frame is checked in its window alone.
 
-    val set : 'b Buf.t -> ('b, 'r) t -> ('a, 'r) field -> 'a -> unit
-    (** [set b v f x] writes [x] in place as the field [f] of the record [v] of
-        [b]. It checks none of the codec's constraints and runs no action: check
-        the record again after a batch of writes.
+      A refused record stops the fold with [Error (e, acc)], where [e] is the
+      error {!val-check} answers and [acc] the fold of the records before it:
+      back to back, a refused record's length cannot be trusted to find the next
+      one. In slots or frames, [invalid acc] is the accumulator after a refused
+      record and the fold goes on.
 
-        Raises [Invalid_argument], leaving [b] unchanged, if [x] is a value [f]
-        cannot hold, such as a bitfield value wider than its field or a string
-        of another length than its byte array, and if [f] has no constant place
-        in the record, as a field after a field of variable size. *)
+      [fold c fields] finds [fields] in [c] once, when applied to them. Raises
+      [Invalid_argument] if an element of [fields] is not a field of [c], if
+      [stride] is not positive, if [offs] and [lens] are not given together or
+      differ in length, if [stride] is given with [offs], if [invalid] is given
+      with records back to back, and on [env] as {!val-check} does. *)
 
-    (** {1:layers Layers} *)
+  val iter :
+    ?env:Param.env ->
+    ?stride:int ->
+    ?offs:int array ->
+    ?lens:int array ->
+    ?invalid:(unit -> unit) ->
+    'r Codec.t ->
+    ('f, unit, 'r) Codec.fields ->
+    bytes ->
+    f:'f ->
+    (unit, Error.t) result
+  (** [iter c fields buf ~f] is {!fold} with no accumulator: it checks each
+      record of [c] in [buf] as {!fold} does and calls [f x1 ... xn] on those
+      that pass, where [xi] is the value of the [i]-th field of [fields] in the
+      record. The records lie as {!fold} places them. A refused record stops the
+      iteration with [Error e], [e] the error {!val-check} answers; in slots or
+      frames, [invalid ()] is called for a refused record and the iteration goes
+      on.
 
-    type ('s, 'r) layer
-    (** The type for layers holding records ['s] resolved in a codec of records
-        ['r]. *)
+      A loop whose state lives in the caller's references calls [iter]: [f]
+      returns [()], so no accumulator is built for each record, where {!fold}
+      builds one each time [f] answers a new value that is not an immediate.
+      [iter c fields] finds [fields] in [c] once, when applied to them. Raises
+      [Invalid_argument] as {!fold} does. *)
 
-    val layer : 'r codec -> ('s, 'r) codec_layer -> ('s, 'r) layer
-    (** [layer c l] is {!val-field} for a layer: the layer [l] as {!Codec.v}
-        resolved it in [c]. Raises [Invalid_argument] if [l] is not one of the
-        definitions [c] was built from, if its place depends on an input
-        parameter of [c], and if the codec it holds has parameters. *)
+  val reduce :
+    ?env:Param.env ->
+    ?stride:int ->
+    ?offs:int array ->
+    ?lens:int array ->
+    'r Codec.t ->
+    'a Reduce.t ->
+    bytes ->
+    ('a, Error.t * 'a) result
+  (** [reduce c r buf] checks each record of [c] in [buf], as {!val-check} does,
+      and reduces those that pass with [r]. The records lie back to back from
+      offset [0] (default), in the [Bytes.length buf / stride] whole slots of
+      [stride] bytes, or in the frames of [lens.(i)] bytes at [offs.(i)], as for
+      {!fold}; a record in a slot or a frame is checked in its window alone.
+      {!Expr.previous} reads the record before, or its first value for the first
+      record.
 
-    val sub : 'b Buf.t -> ('b, 'r) t -> ('s, 'r) layer -> ('b, 's) check
-    (** [sub b v l] is the check of the record the layer [l] holds in the record
-        [v] of [b]. The check of [v] already made every check of that record, so
-        [sub] makes none again: it passes iff the layer is present and its frame
-        lies in [b].
+      A refused record stops the reduction with [Error (e, acc)], where [e] is
+      the error {!val-check} answers and [acc] the reduction of the records
+      before it, as {!fold} without [invalid] does.
 
-        [sub] never raises: a layer that bytes written to [b] after the check
-        move out of [b] is refused. *)
-
-    (** {1:folds Folds} *)
-
-    (* The visitor takes the fields positionally, in the order of the list,
-       as the constructor of [Codec.v] takes them: the list is a value, and
-       cannot carry labels. The generated fold labels them
-       (docs/execution.md). *)
-
-    val fold :
-      ?env:Param.env ->
-      ?stride:int ->
-      ?offs:int array ->
-      ?lens:int array ->
-      ?invalid:('acc -> 'acc) ->
-      'r codec ->
-      ('f, 'acc, 'r) definitions ->
-      bytes ->
-      init:'acc ->
-      f:('acc -> 'f) ->
-      ('acc, Error.t * 'acc) result
-    (** [fold c fields buf ~init ~f] checks each record of [c] in [buf], as
-        {!val-check} does, and folds [f] over those that pass, from [init]:
-        [f acc x1 ... xn], where [xi] is the value of the [i]-th field of
-        [fields] in the record, read during its check. A path ([Codec.( / )]) in
-        [fields] reads [None] where its layer is absent. The records lie:
-        - back to back from offset [0] (default), each where the one before
-          ends, up to the end of [buf];
-        - in slots of [stride] bytes, the [i]-th at [i * stride], over the
-          [Bytes.length buf / stride] whole slots of [buf];
-        - in frames, the [i]-th in the [lens.(i)] bytes at [offs.(i)], as a
-          capture file lists them.
-
-        A record in a slot or a frame is checked in its window alone.
-
-        A refused record stops the fold with [Error (e, acc)], where [e] is the
-        error {!Codec.validate} answers and [acc] the fold of the records before
-        it: back to back, a refused record's length cannot be trusted to find
-        the next one. In slots or frames, [invalid acc] is the accumulator after
-        a refused record and the fold goes on.
-
-        [fold c fields] resolves [fields] once, when applied to them. Raises
-        [Invalid_argument] if an element of [fields] is not one of the
-        definitions [c] was built from, if [stride] is not positive, if [offs]
-        and [lens] are not given together or differ in length, if [stride] is
-        given with [offs], if [invalid] is given with records back to back, and
-        on [env] as {!val-check} does. *)
-  end
+      [reduce c r] checks [r] against [c] once, when applied to them. Raises
+      [Invalid_argument] for an expression {!Reduce} does not take, a field that
+      is not one of [c]'s, if [stride] is not positive, if [offs] and [lens] are
+      not given together or differ in length, if [stride] is given with [offs],
+      and on [env] as {!val-check} does. *)
 end
 
 (** {1 Nested Codec Combinators}
 
     These combinators extend the type language with structured sub-codecs,
-    optional fields, and repeated elements -- for protocols like CCSDS TM frames
+    optional fields, and repeated elements, for protocols like CCSDS TM frames
     where the layout depends on mission configuration. *)
 
 val codec : 'r Codec.t -> 'r typ
 (** [codec c] embeds a sub-codec as a field type. The sub-codec's decode and
     encode functions are called at the appropriate offset. *)
 
-(** Optional and repeated payloads are field decorations only -- see
+(** Optional and repeated payloads are field decorations only; see
     {!Field.optional} / {!Field.optional_or} / {!Field.repeat}. They are not
     exposed at the typ level because there is no 3D projection for them outside
     the top of a struct field (e.g. nested in [array] or [casetype] case
@@ -1393,7 +1473,7 @@ val codec : 'r Codec.t -> 'r typ
     {!Everparse} projects a codec to an EverParse 3D schema, from which
     EverParse writes a verified C validator: [Wire_3d] runs EverParse and
     [Wire_stubs] binds the validator to OCaml. On a refusal the C validator
-    answers the {!Error.t} {!Codec.validate} answers, so every tier gives one
+    answers the {!Error.t} {!View.val-check} answers, so every tier gives one
     error for the same bytes. *)
 
 module Everparse : sig
@@ -1446,7 +1526,7 @@ end
     {!Asn1.containing}. A codec projects to EverParse 3D where 3D expresses it
     and to everparse-asn1 where it does not; see docs/asn1.md.
 
-    [Asn1] is experimental: its API will certainly break in 2.1.0. *)
+    [Asn1] is experimental: its API might break in later releases. *)
 
 module Asn1 : sig
   type 'a t
@@ -1732,24 +1812,23 @@ module Asn1 : sig
 
   val codec : 'a t -> 'a Codec.t
   (** [codec t] is the codec of the DER encoding of [t]. A view of it reads each
-      component through {!Codec.View.val-field}, whose read raises
-      [Invalid_argument] only on bytes written after the check that no longer
-      decode, and sets none in place: {!Codec.View.set} raises
-      [Invalid_argument], since a DER length moves every later offset. *)
+      component with {!View.get}, which raises [Invalid_argument] only on bytes
+      written after the check that no longer decode, and sets none in place:
+      {!View.set} raises [Invalid_argument], since a DER length moves every
+      later offset. *)
 
   val fold :
-    'r Codec.t ->
     ('a list, 'r) Codec.field ->
-    'b Buf.t ->
-    ('b, 'r) Codec.View.t ->
+    'r View.t ->
     init:'acc ->
     f:('acc -> 'a -> 'acc) ->
     'acc
-  (** [fold c l b v ~init ~f] folds [f] over the elements of the SEQUENCE OF or
-      SET OF component [l] of the view [v], in encoding order. An element of
-      bytes written after the check that no longer holds ends the fold. Raises
+  (** [fold l v ~init ~f] folds [f] over the elements of the SEQUENCE OF or SET
+      OF component [l] of the view [v], in encoding order. An element of bytes
+      written after the check that no longer holds ends the fold. Raises
       [Invalid_argument] unless [l] is a mandatory component of the SEQUENCE or
-      SET [c] names whose type, under its tags, is a SEQUENCE OF or SET OF. *)
+      SET the codec of [v] names whose type, under its tags, is a SEQUENCE OF or
+      SET OF. *)
 
   (** {1:projection Projection to everparse-asn1} *)
 
@@ -1784,8 +1863,8 @@ end
 
 (** {1 Deterministic CBOR}
 
-    {b Experimental.} [Cbor] is an experimental part of 2.0.0: its API will
-    certainly break in 2.1.0.
+    {b Experimental.} [Cbor] is an experimental part of 2.0.0: its API might
+    break in later releases.
 
     CBOR types describe deterministic CBOR encodings (RFC 8949 section 4.2.1) as
     CDDL rules (RFC 8610) do, in the same description as binary and DER codecs:
@@ -1957,8 +2036,9 @@ module Cbor : sig
 
   val codec : 'a t -> 'a Codec.t
   (** [codec t] is the codec of the deterministic CBOR encoding of [t]. A view
-      of it reads each member through {!Codec.View.val-field}, and sets none in
-      place: a CBOR head moves every later offset. *)
+      of it reads each member with {!View.get}, and sets none in place:
+      {!View.set} raises [Invalid_argument], since a CBOR head moves every later
+      offset. *)
 
   (** {1:projection Projection to evercddl} *)
 
@@ -2020,6 +2100,51 @@ module Private : sig
   module UInt63 = UInt63
   module Input_end = Input_end
   module Types = Types
+
+  (** The reductions of {!Wire.Reduce} as data, for the generators. *)
+  module Reduce : sig
+    type 'a t =
+      | Sum : int Types.expr -> int t
+      | Min : int Types.expr -> int t
+      | Max : int Types.expr -> int t
+      | Count : bool Types.expr -> int t
+      | Any : bool Types.expr -> bool t
+      | All : bool Types.expr -> bool t
+      | Pair : 'a t * 'b t -> ('a * 'b) t
+
+    val v : 'a Reduce.t -> 'a t
+    (** [v r] is [r] as data. *)
+
+    val pp : Format.formatter -> 'a t -> unit
+    (** [pp ppf r] prints [r], each combiner over its expression. *)
+
+    val as_int : 'a Types.expr -> int Types.expr option
+    (** [as_int e] is [e] when it is an integer expression. *)
+
+    val as_bool : 'a Types.expr -> bool Types.expr option
+    (** [as_bool e] is [e] when it is a condition. *)
+
+    val fields : Types.struct_ -> (string * (int * int)) list
+    (** [fields s] is each field of [s] a reduction reads, with its range. *)
+
+    val check : field:(string -> (int * int) option) -> 'a t -> unit
+    (** [check ~field r] raises [Invalid_argument] for an expression of [r] that
+        {!Wire.Reduce} does not take. *)
+
+    val int_range :
+      field:(string -> (int * int) option) -> int Types.expr -> int * int
+    (** [int_range ~field e] is the range of the values of [e]. *)
+
+    val reads : 'a t -> string list
+    (** [reads r] is the fields [r] reads, each once, in order. *)
+
+    val previous : 'a t -> (int Types.expr * int Types.expr) list
+    (** [previous r] is the [Previous (first, e)] nodes of [r] in the order they
+        are evaluated. *)
+
+    val init : 'a t -> 'a
+    (** [init r] is the value of [r] over no record. *)
+  end
 
   (** Top-level expression evaluation, in a context with no field bindings. *)
   module Eval : sig
@@ -2406,7 +2531,7 @@ module Private : sig
     val paths : 'r Codec.t -> ('f, 'k, 'r) Codec.fields -> string list list
     (** [paths t fields] is the path of each of [fields], the names of the
         fields from [t] down. Raises [Invalid_argument] if a field is not one of
-        [t]'s, as {!Codec.View.field} does. *)
+        [t]'s, as {!View.get} does. *)
 
     val digest : 'r Codec.t -> string
     (** [digest t] names the shape of [t]: its fields, their types and

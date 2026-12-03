@@ -53,5 +53,20 @@ val set_i64le : bytes -> int -> int64 -> unit
 val set_i64be : bytes -> int -> int64 -> unit
 (** [set_i64be buf off v] writes [v] as a big-endian 64-bit value. *)
 
+(** {1 Scans}
+
+    Of bytes the caller has checked to lie in the buffer, 8 at a time where 8
+    are left. *)
+
+val zeros : bytes -> int -> int -> bool
+(** [zeros buf first n] is [true] iff each of the [n] bytes at [first] is zero.
+*)
+
+val nul_end : bytes -> int -> int -> int
+(** [nul_end buf first n] is how many of the [n] bytes at [first] the first zero
+    byte ends, that byte included, or [-1] when none of them is zero. *)
+
+(** {1 Copies} *)
+
 val blit_string : string -> bytes -> int -> unit
 (** [blit_string s buf off] copies [s] into [buf] at [off]. *)

@@ -396,13 +396,21 @@ let boxes : type a. a Types.typ -> bool = function
 let box_optional : type a.
     walk -> path:string -> a Types.typ -> a Types.typ option =
  fun w ~path -> function
+  | Types.Optional { present = Types.Bool false; _ } -> None
   | Types.Optional ({ inner; _ } as o) when boxable inner ->
       Some (Types.Optional { o with inner = boxed w ~path inner })
   | _ -> None
 
+let absent : type a. a Types.typ -> bool = function
+  | Types.Optional { present = Types.Bool false; _ }
+  | Types.Optional_or { present = Types.Bool false; _ } ->
+      true
+  | _ -> false
+
 (* A field of an embedded codec has no slot of its own where other slots stand
    for it: those of the codec it flattens, or of the scalar its optional
-   holds. *)
+   holds. Nor has a field absent in every record ([~present:false]), whose
+   value 3D never reads. *)
 let own_slot : type a.
     walk ->
     top:bool ->
@@ -417,7 +425,7 @@ let own_slot : type a.
   let stood_for =
     (not top) && bytes && (embeds ~direct_ok:(not acted) t || boxes t)
   in
-  if stood_for then []
+  if stood_for || absent t then []
   else
     let idx = new_slot w path (Types.Pack_typ t) ~bytes in
     setter_call w.schema t name idx ~pos
@@ -609,14 +617,16 @@ let rewrite_absent_optional (Types.Field f) =
    visitor: their structs then name [WireCtx] and the setters, which must be
    declared ahead of them. *)
 let ffi_decls (s : Types.struct_) : bool * Types.decl list =
-  let s = { s with fields = List.map rewrite_absent_optional s.fields } in
   (* Extern declarations for the callback mechanism *)
   let ctx_decl = Types.typedef ~extern_:true ctx_struct in
   (* Indices follow the ORIGINAL declaration order. The idx baked into each
      Extern_call is preserved through the bit-group reorder the 3D printer
      applies ([Types.pp_struct]), so WireSet callbacks still populate the
-     original field slot. *)
+     original field slot. The fields are flattened before an absent optional
+     becomes [unit], as [visitor_fields] flattens them, so that the setters
+     declared here are the ones the visitor defines. *)
   let nested, parse_fields, slots = flatten s.name s in
+  let parse_fields = List.map rewrite_absent_optional parse_fields in
   let parse_struct =
     Types.param_struct s.name (s.params @ [ ctx_param ]) ?where:s.where
       parse_fields
@@ -1009,7 +1019,8 @@ module Raw = struct
     | `Standalone -> standalone_of_struct s
 
   let field name ?constraint_ ?action typ =
-    Field.Named (Field.v name ?constraint_ ?action typ)
+    let where = Option.map (fun c _ -> c) constraint_ in
+    Field.Named (Field.v name ?where ?action typ)
 
   let anon_field typ = Field.Anon (Field.anon typ)
 

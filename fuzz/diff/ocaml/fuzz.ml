@@ -29,7 +29,7 @@ let sampled =
       let p = List.assoc label Diff_ocaml.scan_codecs in
       ( "scan " ^ label,
         Diff_ocaml.check_scan
-          ?oracle:(Diff_driver.sampled_oracle label)
+          ?oracle:(Diff_sampled.oracle label)
           (Diff_ocaml.of_sampled label p)
           (make p) ))
     Ocaml_index.sampled_scanners
@@ -56,7 +56,7 @@ let () =
         ~scanned:(List.map fst Ocaml_index.sampled_scanners)
         (refused Diff_ocaml.scan_codecs Ocaml_index.scan_refused)
     in
-    Diff_driver.report_oracle Ocaml_index.name;
+    Diff_driver.report_oracle ~sampled:Diff_sampled.enabled Ocaml_index.name;
     if not (fixed && scanned) then exit 1
   end;
   Diff_driver.run Ocaml_index.name (cases @ sampled @ structured)

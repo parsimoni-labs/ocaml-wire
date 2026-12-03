@@ -29,15 +29,16 @@ val v :
   ?simd:bool ->
   ?maps:(string * string * typ) list ->
   ?folds:spec list ->
+  ?reduces:Reduce_module.t list ->
   require:require ->
   codec:string ->
   'a Wire.Codec.t ->
   t
-(** [v ?target ?simd ?maps ?folds ~require ~codec c] is the module of [c], with
-    [folds]; see {!Wire_ocaml.v}. A fold needs the walk. Raises
-    [Invalid_argument] naming the field and the reason when [c] has no part
-    [require] names, for a path no fold reads, and for a fold name a value of
-    the module or another fold defines. *)
+(** [v ?target ?simd ?maps ?folds ?reduces ~require ~codec c] is the module of
+    [c], with [folds] and [reduces]; see {!Wire_ocaml.v}. A fold and a reduction
+    need the walk. Raises [Invalid_argument] naming the field and the reason
+    when [c] has no part [require] names, for a path no fold reads, and for a
+    fold name a value of the module or another fold defines. *)
 
 val ml : ?decide:(Decision.t -> unit) -> t -> string
 (** [ml ?decide t] is the source of [t]. [decide] is given each decision its

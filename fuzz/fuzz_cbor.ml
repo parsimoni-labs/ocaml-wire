@@ -171,7 +171,7 @@ let check_det s =
   | Ok _, _ ->
       failf "Det %s: of_string accepts, skip does not" (hex_of_string s)
 
-(* On one CBOR data item, what [validate] accepts is an item [Det.skip]
+(* On one CBOR data item, what [View.check] accepts is an item [Det.skip]
    accepts, and [size_at] and [decode ~consume:`All] agree with where it ends;
    [any] accepts exactly what [Det.skip] does. *)
 let check_item (Target t) s ~validated ~decoded =
@@ -179,7 +179,7 @@ let check_item (Target t) s ~validated ~decoded =
   let len = String.length s in
   let skipped = Det.skip b ~off:0 ~limit:len in
   if t.any && validated <> Result.is_ok skipped then
-    failf "%s %s: validate %b, Det.skip %b" t.name (hex_of_string s) validated
+    failf "%s %s: View.check %b, Det.skip %b" t.name (hex_of_string s) validated
       (Result.is_ok skipped);
   match skipped with
   | Error e when validated ->
@@ -197,23 +197,27 @@ let check_item (Target t) s ~validated ~decoded =
           failf "%s %s: size_at: %a" t.name (hex_of_string s) Error.pp e)
   | _ -> ()
 
-(* [decode], [validate] and [View.check] answer and never raise; [validate]
-   and [View.check] agree, and accept what [decode] accepts. Bytes [decode]
+(* [decode] and [View.check] answer and never raise, with the same error, and
+   [View.check] accepts what [decode ~consume:`All] accepts. Bytes [decode]
    accepts are the bytes its value writes, deterministic CBOR having one
    encoding per value, so decoding what it writes reads them again. *)
 let check_bytes (Target t as target) s =
   let b = Bytes.of_string s in
-  let validated = Result.is_ok (Codec.validate t.codec b ~off:0) in
-  let checked =
-    let (Buf.Any vb) = Buf.v b in
-    Codec.View.is_ok (Codec.View.check t.codec vb ~off:0)
-  in
+  let checked = View.check t.codec b ~off:0 in
+  (match
+     ( Result.map ignore (Codec.decode t.codec b ~off:0),
+       Result.map ignore checked )
+   with
+  | Ok _, Ok _ -> ()
+  | Error d, Error e when Error.equal d e -> ()
+  | d, e ->
+      let pp = Fmt.result ~ok:(Fmt.any "accepts") ~error:Error.pp in
+      failf "%s %s: decode %a, View.check %a" t.name (hex_of_string s) pp d pp e);
+  let validated = Result.is_ok checked in
   let decoded = Codec.decode ~consume:`All t.codec b ~off:0 in
-  if validated <> checked then
-    failf "%s %s: validate %b, View.check %b" t.name (hex_of_string s) validated
-      checked;
   if Result.is_ok decoded && not validated then
-    failf "%s %s: decode accepts what validate refuses" t.name (hex_of_string s);
+    failf "%s %s: decode accepts what View.check refuses" t.name
+      (hex_of_string s);
   if t.cbor then check_item target s ~validated ~decoded:(Result.is_ok decoded);
   match decoded with
   | Error _ -> ()

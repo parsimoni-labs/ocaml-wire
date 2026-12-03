@@ -37,7 +37,7 @@ let test_fixed () =
   for _ = 1 to 2000 do
     let buf, off = input () in
     let len = Bytes.length buf - off in
-    let valid = Result.is_ok (Codec.validate Schemas.checked buf ~off) in
+    let valid = Result.is_ok (View.check Schemas.checked buf ~off) in
     let folded =
       match
         G_checked.fold buf ~offs:[| off |] ~lens:[| len |]
@@ -63,8 +63,8 @@ let test_fixed () =
         Alcotest.(check bool) "check" valid false;
         Alcotest.(check (option int))
           "where the codec's error is"
-          (match Codec.validate Schemas.checked buf ~off with
-          | Ok () -> None
+          (match View.check Schemas.checked buf ~off with
+          | Ok _ -> None
           | Error e -> Some e.at)
           (Some e.at)
     | Ok v ->
@@ -109,7 +109,7 @@ let fix_checked buf off =
     (List.nth [ 1; 6; 17 ] (Random.State.int rand 3))
 
 (* The accessors of a record checked at offset 0 read what [Codec.decode]
-   reads, where [Codec.validate] accepts the record; [read buf] raises the
+   reads, where [View.check] accepts the record; [read buf] raises the
    codec's error otherwise. *)
 let viewed ?(fix = fun _ _ -> ()) codec ~read ~get =
   let size = Codec.min_size codec in
@@ -296,6 +296,63 @@ let test_no_setter () =
     ]
     (setters Packet_stack.codec)
 
+(* The iter beside a fold is named [iter] beside [fold], [<name>_iter]
+   beside any other, apart from every other name, and runs the fold. *)
+let test_iters () =
+  let a = Field.v "a" uint8 in
+  let ab =
+    Codec.v "Pair"
+      (fun a b -> (a, b))
+      Codec.[ a $ fst; Field.v "b" uint8 $ snd ]
+  in
+  let f = Codec.[ Codec.(a $ fst) ] in
+  let refused what folds needle =
+    match Wire_ocaml.v ~folds ab with
+    | _ -> Alcotest.failf "%s: generated" what
+    | exception Invalid_argument m ->
+        Alcotest.(check bool) (what ^ ": " ^ m) true (contains m needle)
+  in
+  refused "a fold named as the iter of another"
+    Wire_ocaml.[ fold ~name:"count" f; fold ~name:"count_iter" f ]
+    "count_iter";
+  refused "a fold named as the iter of the fold"
+    Wire_ocaml.[ fold f; fold ~name:"iter" f ]
+    "\"iter\"";
+  let src = Wire_ocaml.(to_ml (v ~folds:[ fold f; fold ~name:"count" f ] ab)) in
+  List.iter
+    (fun (what, needle) ->
+      Alcotest.(check bool) what true (contains src needle))
+    [
+      ("the iter", "let[@inline] iter ?stride ");
+      ("the iter of count", "let[@inline] count_iter ?stride ");
+      ( "the iter runs the fold",
+        "match count ?stride ?offs ?lens ?invalid buf ~init:()" );
+    ]
+
+(* A module binds [mask32] where its own code reads it, and not where it reads
+   the runtime's alone, as the encoder of a 32-bit float does: the compiler
+   would warn of an unused value. *)
+let test_mask32 () =
+  let after_bytes typ =
+    let n = Field.v "n" uint8 in
+    ml
+      (Codec.v "M"
+         (fun _ _ x -> x)
+         Codec.
+           [
+             (n $ fun _ -> UInt8.v 0);
+             (Field.v "b" (byte_array ~size:(Field.ref n)) $ fun _ -> "");
+             Field.v "x" typ $ Fun.id;
+           ])
+  in
+  let binds src = contains src "let mask32" in
+  Alcotest.(check bool) "a uint32" true (binds (after_bytes uint32be));
+  let float = after_bytes float32be in
+  Alcotest.(check bool)
+    "a float32 reads the runtime's" true
+    (contains float "Wire_runtime.UInt32.mask32");
+  Alcotest.(check bool) "a float32 binds none" false (binds float)
+
 let suite =
   ( "writer",
     [
@@ -305,4 +362,6 @@ let suite =
       Alcotest.test_case "accessors" `Quick test_accessors;
       Alcotest.test_case "accessors named apart" `Quick test_escaped;
       Alcotest.test_case "a record's clashing names" `Quick test_record_clash;
+      Alcotest.test_case "iters beside the folds" `Quick test_iters;
+      Alcotest.test_case "mask32 where it is read" `Quick test_mask32;
     ] )

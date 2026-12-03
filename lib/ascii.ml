@@ -79,6 +79,8 @@ let rec pp_expr : type a. a Types.expr Fmt.t =
      must be able to trust is never a rendering failure. *)
   | If_then_else (c, t, e) ->
       Fmt.pf ppf "if %a then %a else %a" pp_expr c pp_expr t pp_expr e
+  | Previous (first, e) ->
+      Fmt.pf ppf "previous ~first:%a %a" pp_expr first pp_expr e
 
 (* Annotate a fixed-field label with constraint and enum info. *)
 let annotate_fixed name typ constraint_ bits =

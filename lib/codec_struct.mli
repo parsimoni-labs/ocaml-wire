@@ -1,6 +1,6 @@
 (** Struct validators: a {!Types.struct_} checked without a record constructor,
-    through the same int-array validation kernel as a codec's {!Codec.validate},
-    with the writer and reader projections left out. Internal to {!Codec}. *)
+    through the same int-array validation kernel as a codec's validator, with
+    the writer and reader projections left out. Internal to {!Codec}. *)
 
 type t
 (** A compiled struct validator. *)

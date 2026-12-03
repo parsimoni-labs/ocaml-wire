@@ -112,7 +112,6 @@ let expected_registry_labels =
     "bounded_u8";
     "bounded_u16be";
     "bounded_u32be";
-    "where(uint8)";
     "lookup";
     "optional(uint8)";
     "optional(false)";
@@ -155,7 +154,6 @@ let expected_registry_labels =
     "expr_ops";
     "sizeof";
     "codec_where";
-    "typ_where";
     "field_constraint";
     "field_int";
     "self_int64";
@@ -247,7 +245,6 @@ let expected_sampler_labels =
     "uv3le";
     "bnd16";
     "bnd32";
-    "twhere";
     "fconstraint";
   ]
   @ any_labels [ flat_check_order; flat_table; flat_fixed_steps; wide 6 ]
@@ -401,7 +398,7 @@ let check_sampler_distribution () =
       ("no refined byte span", has "baw3");
       ("no arbitrary-width uint", has_any [ "uv3"; "uv3le" ]);
       ("no wide bounded int", has_any [ "bnd16"; "bnd32" ]);
-      ("no refined sub-codec", has_any [ "twhere"; "fconstraint" ]);
+      ("no refined sub-codec", has "fconstraint");
     ]
   in
   List.iter

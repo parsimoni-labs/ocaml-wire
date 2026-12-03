@@ -76,10 +76,16 @@ let test_undecodable_description_is_invalid_argument () =
           ignore (encode_typ (byte_array ~size:(Field.ref f_absent)) "abc") );
       ( "decode_typ int64 ref outside a struct",
         fun () ->
-          returned
-            (decode_typ
-               (where Expr.(Field.int64 f_absent64 = int64 0L) uint8)
-               "\003") );
+          let c =
+            Codec.v "MisuseInt64" Fun.id
+              Codec.
+                [
+                  Field.v "a" uint8 ~where:(fun _ ->
+                      Expr.(Field.int64 f_absent64 = int64 0L))
+                  $ Fun.id;
+                ]
+          in
+          returned (Codec.decode c (Bytes.of_string "\003") ~off:0) );
       (* A casetype value no case projects. *)
       ( "encode_typ casetype no case matches",
         fun () -> ignore (encode_typ misuse_casetype (Other 5)) );
@@ -88,21 +94,14 @@ let test_undecodable_description_is_invalid_argument () =
           Codec.encode misuse_casetype_codec (Other 5) (Bytes.make 8 '\000')
             ~off:0 );
       (* A codec sealed against a field it never got. *)
-      ( "Codec.v where ref to a field not in the codec",
-        fun () ->
-          ignore
-            (Codec.v "MisuseWhere"
-               ~where:Expr.(Field.ref f_absent = int 0)
-               Fun.id
-               Codec.[ Field.v "a" uint8 $ Fun.id ]) );
       ( "Codec.v constraint ref to a field not in the codec",
         fun () ->
           ignore
             (Codec.v "MisuseConstraint" Fun.id
                Codec.
                  [
-                   Field.v "a" uint8
-                     ~constraint_:Expr.(Field.ref f_absent = int 0)
+                   Field.v "a" uint8 ~where:(fun _ ->
+                       Expr.(Field.ref f_absent = int 0))
                    $ Fun.id;
                  ]) );
     ]
@@ -141,12 +140,13 @@ let test_size_of_value_refuses_unmatched_case () =
     "and encode wrote exactly those bytes" "\002\009" (Bytes.sub_string buf 0 n)
 
 let test_get_field_notin_codec () =
-  (* View.field with a field that was never added to this codec raises
-     Invalid_argument where the field is resolved *)
+  (* View.get with a field that was never added to this codec raises
+     Invalid_argument *)
   let cf_x = Codec.(Field.v "x" uint8 $ fun v -> v) in
   let cf_y = Codec.(Field.v "y" uint8 $ fun v -> v) in
   let codec = Codec.v "OnlyX" (fun v -> v) [ cf_x ] in
-  match Codec.View.field codec cf_y with
+  let v = decode_ok (View.check codec (Bytes.of_string "\x01") ~off:0) in
+  match View.get v cf_y with
   | _f -> Alcotest.fail "expected Invalid_argument for unknown field"
   | exception Invalid_argument msg ->
       Alcotest.(check bool)
@@ -157,11 +157,13 @@ let test_get_field_notin_codec () =
         (Re.execp (Re.compile (Re.str "OnlyX")) msg)
 
 let test_set_field_notin_codec () =
-  (* set with a field not in the codec raises Invalid_argument at staging *)
+  (* View.set with a field not in the codec raises Invalid_argument *)
   let cf_x = Codec.(Field.v "x" uint8 $ fun v -> v) in
   let cf_y = Codec.(Field.v "y" uint8 $ fun v -> v) in
   let codec = Codec.v "OnlyX2" (fun v -> v) [ cf_x ] in
-  match setter codec cf_y with
+  let buf = Bytes.of_string "\x01" in
+  let v = decode_ok (View.check codec buf ~off:0) in
+  match View.set v cf_y (UInt8.v 2) with
   | _f -> Alcotest.fail "expected Invalid_argument for unknown field"
   | exception Invalid_argument _ -> ()
 
@@ -184,8 +186,9 @@ let test_lookalike_field_handles () =
   Alcotest.(check int)
     "rebinding the same Field.t works" 0x1234
     (UInt16.to_int (read buf 0));
-  expect_foreign_field ~op:"Codec.View.field" ~field:"word" ~codec:"WordOwner"
-    (fun () -> ignore (Codec.View.field word_codec lookalike_word));
+  let v = decode_ok (View.check word_codec buf ~off:0) in
+  expect_foreign_field ~op:"View.get" ~field:"word" ~codec:"WordOwner"
+    (fun () -> ignore (View.get v lookalike_word));
 
   let payload = Field.v "payload" (byte_slice ~size:(int 2)) in
   let payload_field = Codec.(payload $ Fun.id) in
@@ -193,9 +196,9 @@ let test_lookalike_field_handles () =
     Codec.(Field.v "payload" (byte_slice ~size:(int 1)) $ Fun.id)
   in
   let payload_codec = Codec.v "PayloadOwner" Fun.id [ payload_field ] in
-  expect_foreign_field ~op:"Codec.View.field" ~field:"payload"
-    ~codec:"PayloadOwner" (fun () ->
-      ignore (Codec.View.field payload_codec lookalike_payload))
+  let v = decode_ok (View.check payload_codec buf ~off:0) in
+  expect_foreign_field ~op:"View.get" ~field:"payload" ~codec:"PayloadOwner"
+    (fun () -> ignore (View.get v lookalike_payload))
 
 let expect_foreign_env ~op ~codec f =
   match f () with
@@ -206,40 +209,30 @@ let expect_foreign_env ~op ~codec f =
 
 let test_foreign_env_codec_operations () =
   let p_a = Param.input "limit_a" uint8 in
-  let f_a = Field.v "v" uint8 in
-  let codec_a =
-    Codec.v "EnvA"
-      ~where:Expr.(Field.ref f_a <= Param.expr p_a)
-      Fun.id
-      Codec.[ f_a $ Fun.id ]
+  let f_a =
+    Field.v "v" uint8 ~where:(fun v -> Expr.(Field.ref v <= Param.expr p_a))
   in
+  let codec_a = Codec.v "EnvA" Fun.id Codec.[ f_a $ Fun.id ] in
   let p_b = Param.input "limit_b" uint8 in
-  let f_b = Field.v "v" uint8 in
-  let codec_b =
-    Codec.v "EnvB"
-      ~where:Expr.(Field.ref f_b <= Param.expr p_b)
-      Fun.id
-      Codec.[ f_b $ Fun.id ]
+  let f_b =
+    Field.v "v" uint8 ~where:(fun v -> Expr.(Field.ref v <= Param.expr p_b))
   in
+  let codec_b = Codec.v "EnvB" Fun.id Codec.[ f_b $ Fun.id ] in
   let env_b = Codec.env codec_b |> Param.bind p_b (UInt8.v 0xff) in
   let buf = Bytes.of_string "\x01" in
   expect_foreign_env ~op:"Codec.encode" ~codec:"EnvA" (fun () ->
       Codec.encode ~env:env_b codec_a (UInt8.v 1) buf ~off:0);
   expect_foreign_env ~op:"Codec.decode" ~codec:"EnvA" (fun () ->
       Codec.decode ~env:env_b codec_a buf ~off:0);
-  expect_foreign_env ~op:"Codec.validate" ~codec:"EnvA" (fun () ->
-      Codec.validate ~env:env_b codec_a buf ~off:0);
+  expect_foreign_env ~op:"View.check" ~codec:"EnvA" (fun () ->
+      View.check ~env:env_b codec_a buf ~off:0);
   let p_c = Param.input "limit_c" uint8 in
   let p_d = Param.input "floor_d" uint8 in
-  let f_c = Field.v "v" uint8 in
-  let codec_c =
-    Codec.v "EnvC"
-      ~where:
-        Expr.(
-          Field.ref f_c <= Param.expr p_c && Field.ref f_c >= Param.expr p_d)
-      Fun.id
-      Codec.[ f_c $ Fun.id ]
+  let f_c =
+    Field.v "v" uint8 ~where:(fun v ->
+        Expr.(Field.ref v <= Param.expr p_c && Field.ref v >= Param.expr p_d))
   in
+  let codec_c = Codec.v "EnvC" Fun.id Codec.[ f_c $ Fun.id ] in
   let env_a = Codec.env codec_a |> Param.bind p_a (UInt8.v 0xff) in
   expect_foreign_env ~op:"Codec.encode" ~codec:"EnvC" (fun () ->
       Codec.encode ~env:env_a codec_c (UInt8.v 1) buf ~off:0);
@@ -262,7 +255,7 @@ let test_env_from_wrong_codec () =
   let codec2 = Codec.v "Wrong2" (fun v -> v) [ cf_v2 ] in
   let env1 = Codec.env codec1 in
   let buf = Bytes.of_string "\x01" in
-  expect_foreign_env ~op:"Codec.View.check" ~codec:"Wrong2" (fun () ->
+  expect_foreign_env ~op:"View.check" ~codec:"Wrong2" (fun () ->
       accepts ~env:env1 codec2 buf 0)
 
 let test_env_wrongcodec_with_action () =
@@ -310,25 +303,26 @@ let test_encode_short_buffer () =
 
 (* -- Accessor and container contracts -- *)
 
-(* [Codec.View.set] documents [Invalid_argument] "leaving [b] unchanged". A
-   sub-codec field writes the whole sub-record and validates it afterwards, so
-   the refusal used to arrive with the rejected byte already on the wire. *)
+(* [View.set] refuses a value that breaks a constraint and leaves the buffer
+   unchanged. A sub-codec field writes the whole sub-record and checks it
+   afterwards, so the refusal must put the old bytes back. *)
 let test_set_refusal_leaves_buffer_untouched () =
   let inner_f =
-    Field.v "v" uint8 ~self_constraint:(fun r ->
-        Expr.(r >= int 10 && r <= int 100))
+    Field.v "v" uint8 ~where:(fun r ->
+        Expr.(Field.ref r >= int 10 && Field.ref r <= int 100))
   in
   let inner = Codec.v "SetRollbackInner" Fun.id Codec.[ inner_f $ Fun.id ] in
   let outer_f = Codec.(Field.v "v" (codec inner) $ Fun.id) in
   let outer = Codec.v "SetRollbackOuter" Fun.id Codec.[ outer_f ] in
-  let set = setter outer outer_f in
   let buf = Bytes.make 1 '\x14' in
-  (match set buf 0 (UInt8.v 200) with
-  | () -> Alcotest.fail "setter accepted a value the sub-codec refuses"
-  | exception Invalid_argument _ -> ());
+  let v = decode_ok (View.check outer buf ~off:0) in
+  (match View.set v outer_f (UInt8.v 200) with
+  | Ok () -> Alcotest.fail "set accepted a value the sub-codec refuses"
+  | Error { Error.kind = Constraint_failed _; _ } -> ()
+  | Error e -> Alcotest.failf "wrong error: %a" Error.pp e);
   Alcotest.(check string)
     "buffer untouched after a refused set" "\x14" (Bytes.to_string buf);
-  set buf 0 (UInt8.v 42);
+  decode_ok (View.set v outer_f (UInt8.v 42));
   Alcotest.(check string)
     "an accepted set still writes" "\x2a" (Bytes.to_string buf)
 
@@ -374,10 +368,17 @@ let test_view_static_optional_agrees_with_decode () =
     (UInt8.to_int (read cf_or_off));
   Alcotest.(check string) "span sized by the optional_or" "abc" (read cf_data);
   (* And the matching setter, so a field a view reads is one it can
-     write. The absent gates own no bytes, so writing them moves nothing. *)
+     write. The absent gates own no bytes, so writing them moves nothing; a
+     value of an absent [optional_or] takes a byte the record does not give
+     it. *)
   setter c cf_on buf 0 (Some (UInt8.v 5));
   setter c cf_off buf 0 None;
-  setter c cf_or_off buf 0 (UInt8.v 7);
+  (match
+     View.set (decode_ok (View.check c buf ~off:0)) cf_or_off (UInt8.v 7)
+   with
+  | Error { Error.kind = Unexpected_eof { expected = 1; got = 0 }; _ } -> ()
+  | Error e -> Alcotest.failf "absent optional_or: wrong error: %a" Error.pp e
+  | Ok () -> Alcotest.fail "absent optional_or: a value with no bytes written");
   Alcotest.(check (option int))
     "set then get, gate on" (Some 5)
     (Option.map UInt8.to_int (read cf_on));
@@ -520,7 +521,7 @@ let check_entry_points_agree (type r) what (c : r Codec.t) bytes =
   in
   Alcotest.(check string)
     (what ^ ": validate") decoded
-    (verdict (fun () -> ok (Codec.validate c buf ~off:0)));
+    (verdict (fun () -> ok (Result.map ignore (View.check c buf ~off:0))));
   Alcotest.(check string)
     (what ^ ": check") decoded
     (if accepts c buf 0 then "ok" else "refused")
@@ -560,7 +561,7 @@ let test_decode_reports_validate_first_failure () =
       (fun a b -> (a, b))
       Codec.
         [
-          Field.v "a" uint8 ~self_constraint:(fun a -> Expr.(a <= int 10)) $ fst;
+          Field.v "a" uint8 ~where:(fun a -> Expr.(Field.ref a <= int 10)) $ fst;
           Field.v "b" (enum "E" [ ("x", 0) ] uint8) $ snd;
         ]
   in
@@ -571,8 +572,8 @@ let test_decode_reports_validate_first_failure () =
   in
   let first = error "first decode" (Codec.decode c buf ~off:0) in
   let validated =
-    match Codec.validate c buf ~off:0 with
-    | Ok () -> Alcotest.fail "validate accepted the record"
+    match View.check c buf ~off:0 with
+    | Ok _ -> Alcotest.fail "validate accepted the record"
     | Error e -> Fmt.str "%a" Error.pp e
   in
   Alcotest.(check string) "first decode" validated first;
@@ -592,7 +593,10 @@ let test_decode_reports_validate_first_failure () =
    per field. *)
 let test_decode_params_reports_validate_first_failure () =
   let limit = Param.input "limit" uint8 in
-  let f_a = Field.v "a" uint8 ~self_constraint:(fun a -> Expr.(a <= int 10)) in
+  let f_a =
+    Field.v "a" uint8 ~where:(fun a ->
+        Expr.(Field.ref a <= int 10 && Field.ref a <= Param.expr limit))
+  in
   let calls = ref 0 in
   let counted =
     map
@@ -603,7 +607,6 @@ let test_decode_params_reports_validate_first_failure () =
   in
   let c =
     Codec.v "CheckFirstParams"
-      ~where:Expr.(Field.ref f_a <= Param.expr limit)
       (fun a b c -> (a, b, c))
       Codec.
         [
@@ -619,8 +622,8 @@ let test_decode_params_reports_validate_first_failure () =
     | Error e -> Fmt.str "%a" Error.pp e
   in
   let validated =
-    match Codec.validate ~env:(env ()) c buf ~off:0 with
-    | Ok () -> Alcotest.fail "validate accepted the record"
+    match View.check ~env:(env ()) c buf ~off:0 with
+    | Ok _ -> Alcotest.fail "validate accepted the record"
     | Error e -> Fmt.str "%a" Error.pp e
   in
   Alcotest.(check string)
@@ -666,9 +669,7 @@ let test_validate_data_sized_fields () =
       match Codec.decode c buf ~off:0 with Ok _ -> "ok" | Error _ -> "refused"
     in
     let validated =
-      match Codec.validate c buf ~off:0 with
-      | Ok () -> "ok"
-      | Error _ -> "refused"
+      match View.check c buf ~off:0 with Ok _ -> "ok" | Error _ -> "refused"
     in
     Alcotest.(check string) (what ^ ": decode") "refused" decoded;
     Alcotest.(check string) (what ^ ": validate") decoded validated

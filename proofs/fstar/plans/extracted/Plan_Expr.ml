@@ -8,6 +8,9 @@ type expr =
   | Sub of expr * expr
   | Mul of expr * expr
   | Shl of expr * Prims.int
+  | Div of expr * expr
+  | Rem of expr * expr
+  | Low of expr * Prims.int
 
 
 let min_int : Prims.int =
@@ -43,6 +46,18 @@ let rec range (r : (Prims.int -> ((Prims.int * Prims.int)) option)) (e : expr) :
         | (Some ((lo, hi))) -> (both (Prims.op_Star lo (Custard_Prims.prims_pow2 k)) (Prims.op_Star hi (Custard_Prims.prims_pow2 k)))
         | None -> None
       )
+    | (Div (a, b)) -> (match ((range r a), (range r b)) with
+        | ((Some ((lo, hi))), (Some ((lo', hi')))) -> (if (((Prims.op_Greater_Equals lo Prims.int_zero) && (Prims.op_Greater lo' Prims.int_zero)) && (Prims.op_Greater hi' Prims.int_zero)) then (both (Prims.op_Slash lo hi') (Prims.op_Slash hi lo')) else (if ((Prims.op_Greater_Equals lo Prims.int_zero) && (Prims.op_Greater_Equals lo' Prims.int_zero)) then (both Prims.int_zero hi) else None))
+        | tmp -> None
+      )
+    | (Rem (a, b)) -> (match ((range r a), (range r b)) with
+        | ((Some ((lo, hi))), (Some ((lo', hi')))) -> (if ((Prims.op_Greater_Equals lo Prims.int_zero) && (Prims.op_Greater lo' Prims.int_zero)) then (both Prims.int_zero (if (Prims.op_Less hi (Prims.op_Minus hi' Prims.int_one)) then hi else (Prims.op_Minus hi' Prims.int_one))) else (if ((Prims.op_Greater_Equals lo Prims.int_zero) && (Prims.op_Greater_Equals lo' Prims.int_zero)) then (both Prims.int_zero hi) else None))
+        | tmp -> None
+      )
+    | (Low (a, k)) -> (match (range r a) with
+        | (Some (tmp)) -> (both Prims.int_zero (Prims.op_Minus (Custard_Prims.prims_pow2 k) Prims.int_one))
+        | None -> None
+      )
   )
 
 let fits (r : (Prims.int -> ((Prims.int * Prims.int)) option)) (e : expr) : bool =
@@ -70,6 +85,9 @@ let rec closed (sc : (Prims.int -> bool)) (e : expr) : bool =
     | (Add (a, b)) -> ((closed sc a) && (closed sc b))
     | (Sub (a, b)) -> ((closed sc a) && (closed sc b))
     | (Mul (a, b)) -> ((closed sc a) && (closed sc b))
+    | (Div (a, b)) -> ((closed sc a) && (closed sc b))
+    | (Rem (a, b)) -> ((closed sc a) && (closed sc b))
     | (Shl (a, tmp)) -> (closed sc a)
+    | (Low (a, tmp)) -> (closed sc a)
   )
 

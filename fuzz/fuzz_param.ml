@@ -13,5 +13,5 @@ let suite =
   else
     ( "param",
       List.concat_map
-        (fun (name, Pack g) -> validate_cases name g)
+        (fun (name, Pack g) -> view_check_cases name g)
         (env_registry ()) )

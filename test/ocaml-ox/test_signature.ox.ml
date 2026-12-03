@@ -57,6 +57,8 @@ module _ : FIXED = G_small
 module _ : FIXED = G_eth
 module _ : FIXED = G_wide
 module _ : FIXED = G_mapped
+module _ : FIXED = G_flags
+module _ : FIXED = G_unmapped
 module _ : FIXED = G_signed
 module _ : FIXED = G_packed
 module _ : FIXED = G_refined
@@ -68,6 +70,14 @@ module _ : FIXED_WALK = S_huge
 (* Records of variable size, and the records their fields hold. *)
 module _ : VARIABLE = S_sized
 module _ : VARIABLE = S_skipped
+module _ : VARIABLE = S_tails
+module _ : RECORD = S_tails.Tails_body
+module _ : RECORD = S_tails.Tails_note
+module _ : VARIABLE = S_elems
+module _ : RECORD = S_elems.Elems_point
+module _ : RECORD = S_elems.Elems_level
+module _ : VARIABLE = S_cases
+module _ : RECORD = S_cases.Elems_point
 module _ : VARIABLE = S_nested
 module _ : VARIABLE = S_capture
 module _ : RECORD = S_capture.Captured_ipv4
@@ -103,6 +113,21 @@ module _ :
     with type 'acc visitor :=
       'acc -> n:U32.t -> x:U8.t -> a:U8.t option -> b:U8.t option -> 'acc =
   S_skipped
+
+module _ : FOLD with type 'acc visitor := 'acc -> tag:U8.t -> len:U8.t -> 'acc =
+  S_tails
+
+module _ :
+  FOLD
+    with type 'acc visitor :=
+      'acc -> count:U8.t -> pairs:U8.t -> last:U8.t -> 'acc =
+  S_elems
+
+module _ :
+  FOLD
+    with type 'acc visitor :=
+      'acc -> kind:U8.t -> body_case_1:U16.t option -> last:U8.t -> 'acc =
+  S_cases
 
 module _ :
   FOLD with type 'acc visitor := 'acc -> flag:U8.t -> tail:U8.t -> 'acc =

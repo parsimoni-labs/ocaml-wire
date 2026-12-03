@@ -77,7 +77,8 @@ let test_roundtrip () =
         decode_ok (Codec.decode packet_codec (Bytes.of_string s) ~off:0)
       in
       Alcotest.(check bool) "value" true (r = p);
-      decode_ok (Codec.validate packet_codec (Bytes.of_string s) ~off:0))
+      decode_ok
+        (Result.map ignore (View.check packet_codec (Bytes.of_string s) ~off:0)))
     [
       (packet 1 (`Ping (UInt16.v 0x1234)), "\x01\xde\xad\xbe\xef\x12\x34\x7e");
       ( packet 2 (`Data (UInt32.of_int 7)),
@@ -127,10 +128,10 @@ let test_unknown_tag () =
       Alcotest.(check (list string)) "field" [ "V" ] field
   | Error e -> Alcotest.failf "expected Invalid_tag, got %a" Error.pp e
   | Ok _ -> Alcotest.fail "decoded an unclaimed tag");
-  match Codec.validate closed_codec buf ~off:0 with
+  match View.check closed_codec buf ~off:0 with
   | Error { Error.kind = Invalid_tag 99; _ } -> ()
   | Error e -> Alcotest.failf "expected Invalid_tag, got %a" Error.pp e
-  | Ok () -> Alcotest.fail "validated an unclaimed tag"
+  | Ok _ -> Alcotest.fail "validated an unclaimed tag"
 
 let test_truncated () =
   expect_kind
@@ -223,18 +224,192 @@ let test_projection () =
         Alcotest.failf "missing %S in:@.%s" sub out)
     [ "casetype _UnionBody"; "UINT8 tag"; "UnionBody(Kind) Body" ]
 
+(* A union whose case bodies are sized by the field before its tag, as an ITCH
+   message is by its length: the explicit case takes [Length] bytes, the
+   default [Length - 1]. The casetype's declaration takes [Length] after the
+   tag, and the default's body is declared on its own, under [Length >= 1]. *)
+type sized = [ `Known of string | `Other of UInt8.t * string ]
+
+let sized_codec ~length =
+  let f_length = Field.v length uint8 in
+  let f_kind = Field.v "Kind" uint8 in
+  let len_of = function
+    | `Known s -> UInt8.v (String.length s)
+    | `Other (_, s) -> UInt8.v (String.length s + 1)
+  in
+  let kind_of = function `Known _ -> UInt8.v 1 | `Other (t, _) -> t in
+  Codec.v "UnionSized"
+    (fun _ _ (body : sized) tail -> (body, tail))
+    Codec.
+      [
+        (f_length $ fun (b, _) -> len_of b);
+        (f_kind $ fun (b, _) -> kind_of b);
+        ( Field.union "Body" ~on:f_kind ~casetype:"UnionSizedBody"
+            [
+              case ~index:(UInt8.v 1)
+                (byte_array ~size:(Field.int f_length))
+                ~inject:(fun v -> `Known v)
+                ~project:(function `Known v -> Some v | _ -> None);
+              default
+                (byte_array ~size:Expr.(Field.int f_length - int 1))
+                ~inject:(fun tag v -> `Other (tag, v))
+                ~project:(function
+                  | `Other (tag, v) -> Some (tag, v) | _ -> None);
+            ]
+        $ fun (b, _) -> b );
+        (Field.v "Tail" uint8 $ fun (_, t) -> t);
+      ]
+
+let test_sized_roundtrip () =
+  let c = sized_codec ~length:"Length" in
+  List.iter
+    (fun ((body : sized), wire) ->
+      let v = (body, UInt8.v 0x7e) in
+      Alcotest.(check string) "bytes" wire (encoded c v);
+      let back = decode_ok (Codec.decode c (Bytes.of_string wire) ~off:0) in
+      Alcotest.(check bool) "value" true (back = v);
+      decode_ok (Result.map ignore (View.check c (Bytes.of_string wire) ~off:0)))
+    [
+      (`Known "abc", "\x03\x01abc\x7e");
+      (`Known "", "\x00\x01\x7e");
+      (`Other (UInt8.v 9, "ab"), "\x03\x09ab\x7e");
+      (`Other (UInt8.v 9, ""), "\x01\x09\x7e");
+    ]
+
+(* A length below the default's guard sizes its body below zero: the codec
+   answers an error where the 3D validator fails the guard, and never raises. *)
+let test_sized_negative () =
+  let c = sized_codec ~length:"Length" in
+  let buf = Bytes.of_string "\x00\x09\x7e" in
+  (match Codec.decode c buf ~off:0 with
+  | Ok _ -> Alcotest.fail "a body of -1 bytes decoded"
+  | Error _ -> ());
+  match View.check c buf ~off:0 with
+  | Ok _ -> Alcotest.fail "a body of -1 bytes checked"
+  | Error _ -> ()
+
+let check_3d c subs =
+  let out = render_3d c in
+  List.iter
+    (fun sub ->
+      if not (contains ~sub out) then
+        Alcotest.failf "missing %S in:@.%s" sub out)
+    subs
+
+let test_sized_projection () =
+  check_3d
+    (sized_codec ~length:"Length")
+    [
+      "casetype _UnionSizedBody(UINT8 tag,";
+      "UINT32 Length)";
+      "UINT8 v0[:byte-size Length];";
+      "where ((Length >= 1))";
+      "UINT8 v[:byte-size (Length - 1)];";
+      "default: CaseBody_basub_Length_1(Length) v1;";
+      "UnionSizedBody(Kind,";
+    ];
+  (* A body that reads a field named [tag] does not read the dispatch's own. *)
+  check_3d (sized_codec ~length:"tag") [ "(UINT8 _tag,"; "switch (_tag)" ]
+
+(* A casetype reads its tag inline; its bodies may read the fields before it
+   all the same. *)
+let test_inline_sized () =
+  let f_n = Field.v "n" uint8 in
+  let c =
+    Codec.v "InlineSized"
+      (fun _ body -> body)
+      Codec.
+        [
+          ( f_n $ function
+            | `A s -> UInt8.v (String.length s + 2)
+            | `B _ -> UInt8.v 0 );
+          Field.v "body"
+            (casetype "InlineBody" uint8
+               [
+                 case ~index:(UInt8.v 1)
+                   (byte_array ~size:Expr.(Field.int f_n - int 2))
+                   ~inject:(fun v -> `A v)
+                   ~project:(function `A v -> Some v | _ -> None);
+                 case ~index:(UInt8.v 2) uint16be
+                   ~inject:(fun v -> `B v)
+                   ~project:(function `B v -> Some v | _ -> None);
+               ])
+          $ Fun.id;
+        ]
+  in
+  Alcotest.(check string) "bytes" "\x04\x01ab" (encoded c (`A "ab"));
+  let back = decode_ok (Codec.decode c (Bytes.of_string "\x04\x01ab") ~off:0) in
+  Alcotest.(check bool) "value" true (back = `A "ab");
+  (match Codec.decode c (Bytes.of_string "\x01\x01") ~off:0 with
+  | Ok _ -> Alcotest.fail "a body of -1 bytes decoded"
+  | Error _ -> ());
+  (* A buffer that stops before the tag is short, not out of bounds. *)
+  (match View.check c (Bytes.of_string "\x04") ~off:0 with
+  | Ok _ -> Alcotest.fail "a record with no tag checked"
+  | Error _ -> ());
+  check_3d c
+    [
+      "casetype _InlineBody_Body(UINT8 tag,";
+      "typedef struct WireInlineBody(UINT32 n)";
+      "InlineBody(n) body;";
+    ]
+
+(* A body reads the record's values only where its casetype or union is a
+   field of the record: under an optional or inside another case body there is
+   no record around it. *)
+let test_sized_misplaced () =
+  let f_n = Field.v "n" uint8 in
+  let reads =
+    casetype "Reads" uint8
+      [
+        case ~index:(UInt8.v 1)
+          (byte_array ~size:(Field.int f_n))
+          ~inject:Fun.id ~project:Option.some;
+      ]
+  in
+  let refused what field =
+    match
+      Codec.v "Misplaced"
+        (fun _ x -> x)
+        Codec.[ (f_n $ fun _ -> UInt8.v 0); field ]
+    with
+    | _ -> Alcotest.failf "%s: accepted" what
+    | exception Invalid_argument msg ->
+        if not (contains ~sub:"case bodies" msg) then
+          Alcotest.failf "%s: refused for another reason: %s" what msg
+  in
+  refused "under an optional"
+    Codec.(
+      Field.optional "x" ~present:Expr.(Field.ref f_n > int 0) reads $ fun _ ->
+      None);
+  refused "inside a case body"
+    Codec.(
+      Field.v "x"
+        (casetype "Outer" uint8
+           [ case ~index:(UInt8.v 1) reads ~inject:Fun.id ~project:Option.some ])
+      $ Fun.id);
+  Alcotest.(check bool)
+    "as a field" false
+    (raises_invalid (fun () ->
+         Codec.v "Placed"
+           (fun _ x -> x)
+           Codec.[ (f_n $ fun _ -> UInt8.v 0); Field.v "x" reads $ Fun.id ]))
+
 (* Dispatch is a table lookup and a call: decoding the union allocates only
-   what its value does, validating it nothing. *)
+   what its value does, checking it only the view it answers. *)
 let test_validate_no_alloc () =
   skip_unless_gc_counters ();
+  let words c buf =
+    ignore (decode_ok (View.check c buf ~off:0));
+    let before = Gc.minor_words () in
+    for _ = 1 to 1000 do
+      ignore (decode_ok (View.check c buf ~off:0))
+    done;
+    Gc.minor_words () -. before
+  in
+  let one = Codec.v "One" Fun.id Codec.[ Field.v "x" uint8 $ Fun.id ] in
   let buf = Bytes.of_string "\x02\xde\xad\xbe\xef\x00\x00\x01\x00\x7e" in
-  decode_ok (Codec.validate packet_codec buf ~off:0);
-  let before = Gc.minor_words () in
-  for _ = 1 to 1000 do
-    decode_ok (Codec.validate packet_codec buf ~off:0)
-  done;
-  let after = Gc.minor_words () in
-  Alcotest.(check (float 0.)) "words" 0. (after -. before)
+  Alcotest.(check (float 0.)) "words" (words one buf) (words packet_codec buf)
 
 let suite =
   ( "codec_union",
@@ -253,6 +428,16 @@ let suite =
       Alcotest.test_case "non-integer tag rejected" `Quick
         test_non_integer_tag_rejected;
       Alcotest.test_case "3d projection" `Quick test_projection;
+      Alcotest.test_case "body sized by an earlier field: roundtrip" `Quick
+        test_sized_roundtrip;
+      Alcotest.test_case "body sized by an earlier field: below zero" `Quick
+        test_sized_negative;
+      Alcotest.test_case "body sized by an earlier field: 3d projection" `Quick
+        test_sized_projection;
+      Alcotest.test_case "casetype body sized by an earlier field" `Quick
+        test_inline_sized;
+      Alcotest.test_case "body sized by an earlier field: placement" `Quick
+        test_sized_misplaced;
       Alcotest.test_case "validate does not allocate" `Quick
         test_validate_no_alloc;
     ] )

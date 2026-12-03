@@ -279,7 +279,7 @@ let test_repeat_oversized_length_rejected () =
   Alcotest.(check bool)
     "length past buffer fails cleanly" true (decodes "\x00\x10abc")
 
-(* [Codec.validate] never walks a record field by field the way decode does: it
+(* [View.check] never walks a record field by field the way decode does: it
    reaches each field's bytes through that field's populate, at the offset the
    layout computes. An overlong [Field.repeat] budget pushes every following
    field past the end of the buffer, and the populate used to read there
@@ -291,8 +291,8 @@ let test_repeat_oversized_length_rejected () =
 let validate_overrun_codec =
   let f_a = Field.v "a" uint8 in
   let f_b =
-    Field.v "b" uint8 ~self_constraint:(fun b ->
-        Expr.(Field.int f_a + b < int 10))
+    Field.v "b" uint8 ~where:(fun b ->
+        Expr.(Field.int f_a + Field.ref b < int 10))
   in
   let pair =
     Codec.v "Pair" (fun a b -> (a, b)) Codec.[ f_a $ fst; f_b $ snd ]
@@ -313,8 +313,8 @@ let validate_overrun_codec =
       (fun v -> v)
       Codec.
         [
-          ( Field.v "v" uint8 ~self_constraint:(fun r ->
-                Expr.(r >= int 10 && r <= int 100))
+          ( Field.v "v" uint8 ~where:(fun r ->
+                Expr.(Field.ref r >= int 10 && Field.ref r <= int 100))
           $ fun v -> v );
         ]
   in
@@ -344,8 +344,8 @@ let validate_overrun_input =
 
 let test_validate_overrun_field_offset () =
   let buf = Bytes.of_string validate_overrun_input in
-  (match Codec.validate validate_overrun_codec buf ~off:0 with
-  | Ok () ->
+  (match View.check validate_overrun_codec buf ~off:0 with
+  | Ok _ ->
       Alcotest.fail "validate accepted a record whose fields run off the end"
   | Error _ -> ()
   | exception Invalid_argument m ->
@@ -422,7 +422,7 @@ let test_decode_dynamic_field_past_end () =
   in
   let validate buf =
     validating "validate" (fun () ->
-        Codec.validate dynamic_subcodec_before_fixed buf ~off:0)
+        View.check dynamic_subcodec_before_fixed buf ~off:0)
   in
   let short = Bytes.of_string "\x01\x00\x00\x00" in
   check_located_eof "decode, short" ~at:0 ~expected:5 ~got:4 (decoding short);
@@ -432,7 +432,7 @@ let test_decode_dynamic_field_past_end () =
   check_located_eof "validate" ~at:3 ~expected:4 ~got:2 (validate buf)
 
 (* [Wire.Private.validate_struct] runs the same populate-driven field pass as
-   [Codec.validate] and needs the same per-field bounds check. [Data] is sized
+   [View.check] and needs the same per-field bounds check. [Data] is sized
    by [Len], so a [Len] of 200 in a 5-byte buffer puts [V] at offset 201: the
    first byte read off the end. The trailing greedy [Z] keeps the struct's span
    resolvable, so nothing rejects the record before [V]'s read. *)
@@ -459,7 +459,7 @@ let test_validate_struct_field_past_end () =
     (validating "validate_struct" (fun () ->
          Wire.Private.validate_struct v buf 0))
 
-(* Unlike [Codec.validate], [Wire.Private.validate_struct] has no whole-record bounds
+(* Unlike [View.check], [Wire.Private.validate_struct] has no whole-record bounds
    check in front of the field pass, so even a statically placed field can be
    read off the end: [B] sits at offset 1 in a 1-byte buffer. The constraint is
    what makes the validator populate [B] at all. *)
@@ -507,7 +507,7 @@ let test_validate_present_optional_past_end () =
      invented, so the failure belongs to the span. *)
   check_located_eof "validate" ~at:2 ~expected:200 ~got:3
     (validating "validate" (fun () ->
-         Codec.validate validate_optional_codec buf ~off:0))
+         View.check validate_optional_codec buf ~off:0))
 
 (* [optional_or] gates its read on the same kind of runtime expression and has
    the same hole. Same shape and same bytes as [validate_optional_codec]. *)
@@ -533,7 +533,7 @@ let test_validate_present_optional_or_past_end () =
   let buf = Bytes.of_string "\x01\xc8\x00\x00\x00" in
   check_located_eof "validate" ~at:2 ~expected:200 ~got:3
     (validating "validate" (fun () ->
-         Codec.validate validate_optional_or_codec buf ~off:0))
+         View.check validate_optional_or_codec buf ~off:0))
 
 (* A [uint_var] of runtime width reads its bytes directly instead of through
    the span reader every other variable-width field uses, so it needs that
@@ -556,13 +556,13 @@ let test_validate_uint_var_past_end () =
      buffer still had at offset 1, the way a truncated byte span does. *)
   check_located_eof "validate" ~at:1 ~expected:7 ~got:2
     (validating "validate" (fun () ->
-         Codec.validate validate_uint_var_codec buf ~off:0))
+         View.check validate_uint_var_codec buf ~off:0))
 
 (* A [Field.repeat] consumes its byte budget exactly, so an 11-byte budget over
    a 2-byte element is illegal however long the buffer is (here 64 bytes): the
    budget does not split into whole elements. EverParse rejects the same frame
    from the same schema, with a dedicated "list size not multiple" error, and so
-   does [Codec.decode]. [Codec.validate] used to accept it: it reaches a field
+   does [Codec.decode]. [View.check] used to accept it: it reaches a field
    only through that field's populate, and the repeat had none. Bytes are the
    fuzz sample verbatim ([fuzz.exe -s 32582623701 -r 7500]). *)
 let repeat_odd_budget =
@@ -600,8 +600,7 @@ let test_validate_repeat_partial_element () =
        2-byte element needs two. Both sides must report that same spot: a fix
        that made them agree on accepting would pass a bare "they agree" check. *)
     check_located_eof (name ^ " validate") ~at:12 ~expected:2 ~got:1
-      (validating (name ^ " validate") (fun () ->
-           Codec.validate codec buf ~off:0));
+      (validating (name ^ " validate") (fun () -> View.check codec buf ~off:0));
     check_located_eof (name ^ " decode") ~at:12 ~expected:2 ~got:1
       (validating (name ^ " decode") (fun () -> Codec.decode codec buf ~off:0))
   in
@@ -613,8 +612,8 @@ let test_validate_repeat_partial_element () =
     Bytes.of_string ("\x00\x0a" ^ String.sub repeat_odd_budget 2 10)
   in
   let accepts name codec =
-    (match Codec.validate codec whole ~off:0 with
-    | Ok () -> ()
+    (match View.check codec whole ~off:0 with
+    | Ok _ -> ()
     | Error e ->
         Alcotest.failf "%s: validate rejected a whole budget: %a" name
           Wire.Error.pp e);
@@ -637,7 +636,7 @@ let test_eof_counts_are_base_invariant () =
   let buf = Bytes.of_string (String.make pad '\xee' ^ "\x07\x00\x00") in
   check_located_eof "validate at base 8" ~at:(pad + 1) ~expected:7 ~got:2
     (validating "validate at base 8" (fun () ->
-         Codec.validate validate_uint_var_codec buf ~off:pad))
+         View.check validate_uint_var_codec buf ~off:pad))
 
 (* A byte_slice whose resolved size goes negative (here a [Sub] on an untrusted
    length field) must fail cleanly: [make_or_eod] would otherwise raise a raw
@@ -743,7 +742,7 @@ let test_sub_codec_min_size () =
   check_located_eof "decode" ~at:0 ~expected:4 ~got:2
     (Result.map ignore (Codec.decode sub_min_outer buf ~off:0));
   check_located_eof "validate" ~at:0 ~expected:4 ~got:2
-    (Codec.validate sub_min_outer buf ~off:0)
+    (Result.map ignore (View.check sub_min_outer buf ~off:0))
 
 (* A span sized by a field times 2^31 needs a 64-bit size, which 3D does not
    have, so the sizes of a codec's spans cannot sum past [max_int]: such a
@@ -766,13 +765,11 @@ let test_spans_past_max_int () =
 
 (* A record with two faults reports the first in check order, the same from
    the walk [decode] runs and from the general path: its fields in order, each
-   against its own bounds, with its [where] clause after the last field it
-   reads, as 3D checks it. *)
+   against its own bounds and constraint, as 3D checks it. *)
 let test_error_order () =
-  let len = Field.v "len" uint8 in
+  let len = Field.v "len" uint8 ~where:(fun l -> Expr.(Field.ref l <> int 3)) in
   let c =
     Codec.v "TwoFaults"
-      ~where:Expr.(Field.ref len <> int 3)
       (fun l d -> (l, d))
       Codec.
         [ len $ fst; Field.v "data" (byte_array ~size:(Field.ref len)) $ snd ]
@@ -787,7 +784,7 @@ let test_error_order () =
   let answers c buf =
     [
       answer (fun () -> ignore (ok (Codec.decode c buf ~off:0)));
-      answer (fun () -> ok (Codec.validate c buf ~off:0));
+      answer (fun () -> ok (Result.map ignore (View.check c buf ~off:0)));
     ]
   in
   let check name buf want =
@@ -797,10 +794,12 @@ let test_error_order () =
       (answers (Private.Testing.general c) buf)
   in
   check "span past the end, where fails" (Bytes.of_string "\003a")
-    "@0: where clause violated";
+    "len@0: field constraint violated (value 3)";
   check "span past the end" (Bytes.of_string "\002a")
     "@1: unexpected EOF: expected 2 bytes, got 1";
-  check "where fails" (Bytes.of_string "\003abc") "@0: where clause violated";
+  check "where fails"
+    (Bytes.of_string "\003abc")
+    "len@0: field constraint violated (value 3)";
   (* A scalar in a region too short for it is measured before it is read: its
      read has no bounds check of its own. *)
   let len = Field.v "len" uint8 in

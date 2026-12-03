@@ -113,27 +113,26 @@ let decode_ok = function
 
 let ok = function Ok v -> v | Error e -> Wire_runtime.Errors.fail e
 
-let reader ?env c f =
-  let f = Codec.View.field c f in
-  fun buf off ->
-    let (Buf.Any b) = Buf.v buf in
-    let k = Codec.View.check ?env c b ~off in
-    if not (Codec.View.is_ok k) then
-      Alcotest.failf "reader: %s refuses the record at %d" (Codec.name c) off;
-    Codec.View.read b (Codec.View.get k) f
+let reader ?env c f buf off =
+  match View.check ?env c buf ~off with
+  | Ok v -> View.get v f
+  | Error e ->
+      Alcotest.failf "reader: %s refuses the record at %d: %a" (Codec.name c)
+        off Error.pp e
 
-let setter ?env c f =
-  let f = Codec.View.field c f in
-  fun buf off x ->
-    let (Buf.Any b) = Buf.v buf in
-    let k = Codec.View.check ?env c b ~off in
-    if not (Codec.View.is_ok k) then
-      Alcotest.failf "setter: %s refuses the record at %d" (Codec.name c) off;
-    Codec.View.set b (Codec.View.get k) f x
+let setter ?env c f buf off x =
+  match View.check ?env c buf ~off with
+  | Error e ->
+      Alcotest.failf "setter: %s refuses the record at %d: %a" (Codec.name c)
+        off Error.pp e
+  | Ok v -> (
+      match View.set v f x with
+      | Ok () -> ()
+      | Error e ->
+          Alcotest.failf "setter: %s refuses the write at %d: %a" (Codec.name c)
+            off Error.pp e)
 
-let accepts ?env c buf off =
-  let (Buf.Any b) = Buf.v buf in
-  Codec.View.is_ok (Codec.View.check ?env c b ~off)
+let accepts ?env c buf off = Result.is_ok (View.check ?env c buf ~off)
 
 let codec_of_typ typ =
   Codec.v "Value" Fun.id Codec.[ Field.v "value" typ $ Fun.id ]
@@ -213,11 +212,12 @@ let projection_f_x = Field.v "x" uint8
 let projection_codec =
   let open Codec in
   v "ProjectionCodec"
-    ~where:Expr.(Field.ref projection_f_x <= Param.expr projection_limit)
     (fun x -> { x })
     [
       ( Field.v "x"
-          ~constraint_:Expr.(Field.ref projection_f_x <= int 8)
+          ~where:(fun x ->
+            Expr.(
+              Field.ref x <= int 8 && Field.ref x <= Param.expr projection_limit))
           ~action:
             (Action.on_success
                [ Action.assign projection_outx (Field.ref projection_f_x) ])

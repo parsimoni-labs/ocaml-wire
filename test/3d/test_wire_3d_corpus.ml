@@ -7,8 +7,8 @@
 let corpus_magic_codec =
   let open Wire in
   let magic =
-    Field.v "magic" uint32be ~self_constraint:(fun self ->
-        Expr.(self = int 0x53504F53))
+    Field.v "magic" uint32be ~where:(fun self ->
+        Expr.(Field.ref self = int 0x53504F53))
   in
   let ver = Field.v "ver" uint8 in
   Codec.v "Super"
@@ -228,9 +228,9 @@ let test_corpus_verdict_resolves_params () =
         match Codec.decode ~env c b ~off:0 with
         | Error _ -> false
         | Ok v -> (
-            match Codec.validate ~env c b ~off:0 with
+            match View.check ~env c b ~off:0 with
             | Error _ -> false
-            | Ok () -> Int.equal (Codec.size c v) (Bytes.length b))
+            | Ok _ -> Int.equal (Codec.size c v) (Bytes.length b))
       in
       if not (Bool.equal accepts verdict) then
         Alcotest.failf "corpus records %b for size=%d %s, the codec answers %b"
@@ -242,15 +242,15 @@ let test_corpus_verdict_resolves_params () =
     "an accepted record binds a non-zero param" true
     (List.exists (fun (p, _, v) -> p <> 0 && v) lines)
 
-(* A whole-record where-clause has no failing field offset to repair. Refuse a
-   one-sided corpus instead of allowing an always-rejecting validator to pass. *)
+(* No bytes satisfy an unsigned field below zero, so no repair seeds an
+   accepted line. Refuse a one-sided corpus instead of allowing an
+   always-rejecting validator to pass. *)
 let corpus_unseedable_codec =
   let open Wire in
-  let tag = Field.v "tag" uint32be in
-  Codec.v "Opaque"
-    ~where:Expr.(Field.ref tag = int 0x53504F53)
-    Fun.id
-    [ Codec.( $ ) tag Fun.id ]
+  let tag =
+    Field.v "tag" uint32be ~where:(fun tag -> Expr.(Field.ref tag < int 0))
+  in
+  Codec.v "Opaque" Fun.id [ Codec.( $ ) tag Fun.id ]
 
 let test_corpus_refuses_when_vacuous () =
   match corpus_verdicts ~count:64 [ Wire_3d.pack corpus_unseedable_codec ] with

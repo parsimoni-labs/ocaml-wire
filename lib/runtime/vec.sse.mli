@@ -73,3 +73,96 @@ val sum : t -> int @@ portable
 
 val is_all_zero : t -> bool @@ portable
 (** [is_all_zero a] is [true] when every lane of [a] is [0]. *)
+
+external logxor : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_sse_vec128_xor"
+[@@noalloc] [@@unboxed] [@@builtin]
+(** [logxor a b] is the bitwise exclusive or of [a] and [b]. *)
+
+val lognot : t -> t @@ portable
+(** [lognot a] is the bitwise complement of [a]. *)
+
+external greater : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_sse2_int32x4_cmpgt"
+[@@noalloc] [@@unboxed] [@@builtin]
+(** [greater a b] has all bits set in each lane where [a] is greater than [b],
+    both read as signed 32-bit integers, and none elsewhere. *)
+
+external min : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_sse41_int32x4_min"
+[@@noalloc] [@@unboxed] [@@builtin]
+(** [min a b] is the lesser of [a] and [b] in each lane, read as signed. *)
+
+external max : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_sse41_int32x4_max"
+[@@noalloc] [@@unboxed] [@@builtin]
+(** [max a b] is the greater of [a] and [b] in each lane, read as signed. *)
+
+val gather : bytes @ local -> int -> int -> t @@ portable
+(** [gather buf off stride] is the four 32-bit little-endian words of [buf] at
+    [off], [off + stride], [off + 2 * stride] and [off + 3 * stride], with no
+    bounds check. *)
+
+(** {1:bytes Sixteen 8-bit lanes}
+
+    The same register read as sixteen bytes, byte lane [k] holding one byte of
+    the [k]-th record. The bitwise operations above, {!is_all_zero} and
+    {!lognot} work on any lanes. *)
+
+val v8 : int -> t @@ portable
+(** [v8 n] has [n] in every byte lane, modulo [2{^8}]. *)
+
+val gather8 : bytes @ local -> int -> int -> t @@ portable
+(** [gather8 buf off stride] has in byte lane [k] the byte of [buf] at
+    [off + k * stride], for [k] from 0 to 15, with no bounds check. *)
+
+external add8 : t -> t -> t @@ portable = "caml_vec128_unreachable" "caml_sse2_int8x16_add"
+[@@noalloc] [@@unboxed] [@@builtin]
+(** [add8 a b] adds byte lane by byte lane, modulo [2{^8}]. *)
+
+external sub8 : t -> t -> t @@ portable = "caml_vec128_unreachable" "caml_sse2_int8x16_sub"
+[@@noalloc] [@@unboxed] [@@builtin]
+(** [sub8 a b] subtracts byte lane by byte lane, modulo [2{^8}]. *)
+
+external equal8 : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_sse2_int8x16_cmpeq"
+[@@noalloc] [@@unboxed] [@@builtin]
+(** [equal8 a b] has all bits set in each byte lane where [a] and [b] are
+    equal, and none elsewhere. *)
+
+external greater8 : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_sse2_int8x16_cmpgt"
+[@@noalloc] [@@unboxed] [@@builtin]
+(** [greater8 a b] has all bits set in each byte lane where [a] is greater
+    than [b], both read as signed 8-bit integers, and none elsewhere. *)
+
+external min8 : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_sse2_int8x16_min_unsigned"
+[@@noalloc] [@@unboxed] [@@builtin]
+(** [min8 a b] is the lesser of [a] and [b] in each byte lane, read as
+    unsigned. *)
+
+external max8 : t -> t -> t @@ portable
+  = "caml_vec128_unreachable" "caml_sse2_int8x16_max_unsigned"
+[@@noalloc] [@@unboxed] [@@builtin]
+(** [max8 a b] is the greater of [a] and [b] in each byte lane, read as
+    unsigned. *)
+
+val shift_right_logical8 : int -> t -> t @@ portable
+(** [shift_right_logical8 n a] shifts each byte lane of [a] right by the
+    constant [n], from 1 to 7, filling with zeros. *)
+
+val shift_left8 : int -> t -> t @@ portable
+(** [shift_left8 n a] shifts each byte lane of [a] left by the constant [n],
+    from 1 to 7. *)
+
+val get8 : t -> int -> int @@ portable
+(** [get8 a i] is byte lane [i] of [a], from 0 to 15, unsigned. *)
+
+val before8 : t -> t -> t @@ portable
+(** [before8 prev a] is the byte lanes [prev.(15); a.(0); ...; a.(14)]: each
+    byte lane of [a] is replaced by the one before it, the first by the last
+    of [prev]. *)
+
+val sum8 : t -> int @@ portable
+(** [sum8 a] is the sum of the sixteen byte lanes, each unsigned. *)

@@ -68,11 +68,11 @@ type group_mk = { glabel : string; mk : string -> group }
 let not_an_int () = invalid_arg "flat: not an int cell"
 let not_a_string () = invalid_arg "flat: not a string cell"
 
-let int_column name ?self_constraint typ ~of_int ~to_int =
+let int_column name ?where typ ~of_int ~to_int =
   Column
     {
       name;
-      field = Wire.Field.v name ?self_constraint typ;
+      field = Wire.Field.v name ?where typ;
       inj = (fun v -> Int (to_int v));
       prj =
         (fun c ->
@@ -178,8 +178,10 @@ let range8_group ~lo ~hi =
           columns =
             [
               int_column p Wire.uint8 ~of_int:Wire.UInt8.v
-                ~to_int:Wire.UInt8.to_int ~self_constraint:(fun r ->
-                  Wire.Expr.(r >= Wire.int lo && r <= Wire.int hi));
+                ~to_int:Wire.UInt8.to_int ~where:(fun r ->
+                  Wire.Expr.(
+                    Wire.Field.ref r >= Wire.int lo
+                    && Wire.Field.ref r <= Wire.int hi));
             ];
           cells = one_int lo (hi - lo + 1);
           hostile =
@@ -205,8 +207,10 @@ let range16s_group ~lo ~hi =
           columns =
             [
               int_column p Wire.int16be ~of_int:Wire.SInt16.v
-                ~to_int:Wire.SInt16.to_int ~self_constraint:(fun r ->
-                  Wire.Expr.(r >= Wire.int lo && r <= Wire.int hi));
+                ~to_int:Wire.SInt16.to_int ~where:(fun r ->
+                  Wire.Expr.(
+                    Wire.Field.ref r >= Wire.int lo
+                    && Wire.Field.ref r <= Wire.int hi));
             ];
           cells = one_int lo (hi - lo + 1);
           hostile =
@@ -231,8 +235,8 @@ let even8_group =
           columns =
             [
               int_column p Wire.uint8 ~of_int:Wire.UInt8.v
-                ~to_int:Wire.UInt8.to_int ~self_constraint:(fun r ->
-                  Wire.Expr.(r mod Wire.int 2 = Wire.int 0));
+                ~to_int:Wire.UInt8.to_int ~where:(fun r ->
+                  Wire.Expr.(Wire.Field.ref r mod Wire.int 2 = Wire.int 0));
             ];
           cells =
             Alcobar.map Alcobar.[ Alcobar.range 128 ] (fun v -> [ Int (2 * v) ]);
@@ -279,8 +283,8 @@ let where8_group =
           columns =
             [
               int_column p
-                (Wire.where Wire.Expr.true_ Wire.uint8)
-                ~of_int:Wire.UInt8.v ~to_int:Wire.UInt8.to_int;
+                ~where:(fun _ -> Wire.Expr.true_)
+                Wire.uint8 ~of_int:Wire.UInt8.v ~to_int:Wire.UInt8.to_int;
             ];
           cells = one_int 0 256;
           hostile = None;
@@ -321,12 +325,15 @@ let bits_group ?(limits = []) base widths =
         let columns =
           List.mapi
             (fun i w ->
-              let self_constraint =
+              let where =
                 if limits = [] then None
-                else Some (fun r -> Wire.Expr.(r <= Wire.int (limit i w)))
+                else
+                  Some
+                    (fun r ->
+                      Wire.Expr.(Wire.Field.ref r <= Wire.int (limit i w)))
               in
-              int_column (Fmt.str "%s_%d" p i) ?self_constraint
-                (Wire.bits ~width:w base) ~of_int:Fun.id ~to_int:Fun.id)
+              int_column (Fmt.str "%s_%d" p i) ?where (Wire.bits ~width:w base)
+                ~of_int:Fun.id ~to_int:Fun.id)
             widths
         in
         let cell i w =

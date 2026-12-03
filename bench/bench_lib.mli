@@ -4,8 +4,7 @@
     definition:
     - EverParse C: generated verified C validator in a tight C loop
     - OCaml->C FFI: calling the EverParse C validator from OCaml
-    - Pure OCaml: Wire.Codec.View check, then read or set (zero-copy field
-      access)
+    - Pure OCaml: Wire.View check, then get or set (zero-copy field access)
 
     Reporting is standardized: ns/op, alloc (words), ratio vs C, throughput. *)
 
@@ -152,10 +151,38 @@ val measure_state :
     rebuilds the same: [result ()], read once after the timed passes and not
     timed, is the row's result. *)
 
+external clock_ns : unit -> (int[@untagged])
+  = "bench_clock_ns_byte" "bench_clock_ns"
+[@@noalloc]
+(** [clock_ns ()] is the monotonic clock in nanoseconds, read as Rust's
+    [std::time::Instant] reads it: [CLOCK_UPTIME_RAW] on macOS,
+    [CLOCK_MONOTONIC] elsewhere. It allocates nothing. *)
+
+val measure_latency :
+  corpus:string ->
+  filter:filter ->
+  name:string ->
+  items:int ->
+  runs:int ->
+  pp:'a Fmt.t ->
+  result:(unit -> 'a) ->
+  pass:(unit -> unit) ->
+  stamped:(int array -> int) ->
+  unit
+(** [measure_latency ~corpus ~filter ~name ~items ~runs ~pp ~result ~pass
+     ~stamped] is {!measure_state} for [pass], then one more pass, [stamped a],
+    which writes the {!clock_ns} nanoseconds each of its items takes in [a],
+    [items] long, and answers how many it wrote. It prints the [RESULT] line of
+    the timed passes, then a [LATENCY] line:
+    [LATENCY corpus name median p99 p99.9 max mean floor result], in ns per
+    item, [floor] the median of two reads of the clock with nothing between
+    them, which every item's time includes. *)
+
 val report : unit:(string -> string) -> string list -> unit
 (** [report ~unit files] prints the [RESULT] lines of [files]: a table per
     corpus ranked by best CPU time per [unit corpus], then the best CPU time of
-    every row on every corpus. A corpus [<family>-<order>] belongs to
-    [<family>]; every row on a family must give the same result, or [report]
-    lists the results and exits with status 1. Raises [Failure] when [files]
-    hold no [RESULT] line. *)
+    every row on every corpus, then a table of the [LATENCY] lines of each
+    corpus that has some. A corpus [<family>-<order>] belongs to [<family>];
+    every row on a family must give the same result, or [report] lists the
+    results and exits with status 1. Raises [Failure] when [files] hold no
+    [RESULT] line. *)

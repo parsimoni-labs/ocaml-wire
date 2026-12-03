@@ -15,9 +15,10 @@ let paths c =
   let rec go prefix (view : Wire_ocaml.Views.t) =
     List.concat_map
       (function
-        | Wire_ocaml.Views.Int { name; _ } -> [ prefix ^ name ]
+        | Wire_ocaml.Views.Int { name; _ } | Num { name; _ } ->
+            [ prefix ^ name ]
         | Record { name; view; _ } -> go (prefix ^ name ^ ".") view
-        | Bool _ | Bytes _ -> [])
+        | Bool _ | Bytes _ | Uint _ | Elements _ | Cases _ -> [])
       view.members
   in
   go "" (Wire_ocaml.Views.v c)
@@ -144,6 +145,40 @@ let test_scanners () =
         ((List.assoc c.label Ocaml_index.scanners) ()))
     Diff_codecs.scan_cases
 
+(* A 32-bit signalling NaN, which the hardware widens to a quiet one: the
+   codec's value, the record module and every fold give the bits on the wire,
+   as the EverParse C visitor does. *)
+let test_signalling_nan () =
+  let bits = 0x7F9C_0019l in
+  let on_wire label what = function
+    | Some [ (_, v) ] when v = Int32.to_int bits -> ()
+    | got ->
+        Alcotest.failf "%s: %s gives %a, not %08lx" label what
+          Fmt.(Dump.option (Dump.list (Dump.pair string int)))
+          got bits
+  in
+  List.iter
+    (fun (label, set) ->
+      let b = Bytes.create 4 in
+      set b 0 bits;
+      let p = List.assoc label Diff_ocaml.codecs in
+      Diff_ocaml.check label p ((List.assoc label Ocaml_index.covered) p) b;
+      let p = List.assoc label Diff_ocaml.scan_codecs in
+      let reference = Diff_ocaml.of_sampled label p in
+      let backends = (List.assoc label Ocaml_index.sampled_scanners) p in
+      (let (Diff_ocaml.Reference r) = reference in
+       on_wire label "Wire.Codec"
+         (Result.to_option
+            (Result.map (r.project b) (Codec.decode r.codec b ~off:0))));
+      List.iter
+        (fun (s : Diff_ocaml.scan_ops) ->
+          on_wire label s.scan_name (s.scan b 0 4))
+        backends;
+      Diff_ocaml.check_scan
+        ?oracle:(Diff_sampled.oracle label)
+        ~expand:false reference backends b)
+    [ ("float32", Bytes.set_int32_le); ("float32be", Bytes.set_int32_be) ]
+
 (* The codec and every scanner, alone and in a frame fold, accept the frames
    of [cases] marked accepted and reject the others. *)
 let check_packet cases =
@@ -198,6 +233,7 @@ let () =
             test_shared_words;
           Alcotest.test_case "a cut UDP header" `Quick test_cut_udp;
           Alcotest.test_case "structured scanners" `Quick test_scanners;
+          Alcotest.test_case "a signalling NaN" `Quick test_signalling_nan;
           Alcotest.test_case "packet bounds" `Quick test_packet_bounds;
           Alcotest.test_case "packet versions" `Quick test_packet_versions;
         ] );

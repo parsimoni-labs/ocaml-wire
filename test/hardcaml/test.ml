@@ -42,7 +42,7 @@ let packet_tests () =
           in
           Option.iter
             (fun (o : Diff_codecs.c_oracle) ->
-              let end_ = o.standalone frame 0 (Bytes.length frame) in
+              let end_, _ = o.standalone frame 0 (Bytes.length frame) in
               if end_ <> Option.fold ~none:(-1) ~some:fst expected then
                 Alcotest.fail "Codec and actual C disagree")
             oracle;
@@ -340,7 +340,7 @@ let packet_tests () =
               | _ -> Alcotest.fail "uncaptured scalar reads were allowed"
               | exception Invalid_argument _ -> ());
         ])
-    Diff_codecs.scan_cases
+    Diff_codecs.hardware_cases
 
 let configuration_tests () =
   List.concat_map
@@ -436,7 +436,7 @@ let configuration_tests () =
                     [ 1; 2; 7; 32; 64 ])
                 [ 1; 3; 16; 32; 63; 64; 65 ]);
         ])
-    Diff_codecs.scan_cases
+    Diff_codecs.hardware_cases
 
 let () =
   Diff_driver.report_oracle "hardcaml-stream-transport";

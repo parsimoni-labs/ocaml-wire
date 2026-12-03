@@ -11,7 +11,17 @@ combinator must reject when it is built. The README's
   variable-size elements does not, and needs a caller-side cursor.
 - No recursion, direct or mutual.
 - `casetype` reads its tag inline, immediately before the body, or from
-  a caller-passed parameter.
+  a caller-passed parameter. Its case bodies see nothing else, so a body
+  sized by a field before the casetype or by a parameter of the codec (an
+  ITCH message's bytes, from its length) takes each value it reads as a
+  parameter after the tag, and the field that applies the casetype passes
+  them on. A body whose size subtracts (`length - 1`) is declared as a
+  struct of its own under `where (length >= 1)`, since a casetype has no
+  `where`: a value below the guard is rejected there, as `Codec.decode`
+  rejects a body sized below zero. Such a casetype or union is a field of
+  the record; under an optional, in an array or a repeat, or inside
+  another case body, a body is read with no record around it, and the
+  codec refuses it when it is built.
 - No terminator-delimited list of a non-byte element: the frontend only
   exposes `zeroterm` (UINT8, zero terminator). Stopping a TLV list at a
   sentinel is done by the consumer trimming the slice first.

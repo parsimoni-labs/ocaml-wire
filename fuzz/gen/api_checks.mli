@@ -7,8 +7,9 @@ val construction_guard_cases : string -> Alcobar.test_case list
     rejected at construction time. *)
 
 val semantic_invariant_cases : string -> Alcobar.test_case list
-(** [semantic_invariant_cases label] checks decode/validate agreement and
-    validate-then-get bounds over exact adversarial examples. *)
+(** [semantic_invariant_cases label] checks decode and {!Wire.View.check}
+    agreement over exact adversarial examples, and that a span sized by a signed
+    length is refused when the codec is built. *)
 
 val api_cases : string -> Alcobar.test_case list
 (** [api_cases label] exercises views read and written in place, slice

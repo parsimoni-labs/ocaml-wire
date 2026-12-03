@@ -11,8 +11,19 @@ exception Unsupported of string
 val fail_unsupported : ('a, Format.formatter, unit, 'b) format4 -> 'a
 (** [fail_unsupported fmt] raises {!Unsupported} with the formatted reason. *)
 
+val refuse : codec:string -> string -> 'a
+(** [refuse ~codec reason] raises [Invalid_argument]: [Wire_rust] cannot
+    specialise the codec [codec], for [reason]. *)
+
 val ident : string -> string
 (** [ident name] is {!Wire.Private.Names.rust_ident}. *)
+
+val member_name : P.member -> string
+(** [member_name m] is the name of the accessor of [m]. *)
+
+val record_of_id : P.records -> int -> P.record
+(** [record_of_id all id] is the record of the codec [id] among [all]. Raises
+    [Not_found] when none is. *)
 
 val rust_string : string -> string
 (** [rust_string s] is the Rust string literal of [s]. Raises {!Unsupported}
@@ -36,6 +47,10 @@ val size_expr : P.Scope.t -> int Wire.Private.Types.expr -> string
 (** [size_expr scope e] is the size [e] as an [i64]: one that can leave the
     native int is computed on [u64] and saturated by [sat] at the largest [i64],
     past any buffer. *)
+
+val act_syntax : P.Scope.t -> P.syntax
+(** [act_syntax scope] writes an action's parts in Rust, over [i64]s, as {!expr}
+    does in [scope]. *)
 
 val shift_prelude : string
 (** [shift_prelude] defines [lsl] and [lsr], OCaml's shifts, which {!expr} calls
@@ -61,6 +76,12 @@ val type_bits : int -> int
 val store_type : Wire.Private.Layout.store -> string
 (** [store_type s] is the Rust type of a field stored as [s]. *)
 
+val store_zero : Wire.Private.Layout.store -> string
+(** [store_zero s] is the value of a field stored as [s] that is absent. *)
+
+val field_zero : P.field -> string
+(** [field_zero f] is the value of [f] where it is absent: its default, or 0. *)
+
 val load : string -> int -> int -> Wire.Private.Types.endian -> string -> string
 (** [load b k bytes endian ty] loads the [ty] of [bytes] bytes at [k] of the
     array [b]. *)
@@ -71,6 +92,45 @@ val mask : int -> string
 val read_at : string -> int -> Wire.Private.Layout.store -> string
 (** [read_at b k s] is the value of a field stored as [s] whose bytes start at
     [k] of the array [b], in its Rust type. *)
+
+val bits_at : string -> int -> Wire.Private.Layout.store -> string
+(** [bits_at b k s] is the value of a scalar stored as [s] whose bytes start at
+    [k] of the array [b], as the [i64] the walks hold: the bits of a float, and
+    of a field of 64 bits. *)
+
+(** {1 Inputs}
+
+    An input parameter is an argument of the root's functions after [off] in the
+    carrier of its type, an [i64] in the module's own functions, and a field of
+    its view. *)
+
+val inputs : P.t -> P.field list
+(** [inputs plan] is {!Wire_ocaml.Plan.inputs}. *)
+
+val input_args : P.t -> string
+(** [input_args plan] is [", v"] for each input, as the module's functions pass
+    them. *)
+
+val input_params : P.t -> string
+(** [input_params plan] is [", v: i64"], as they take them. *)
+
+val input_public : P.t -> string
+(** [input_public plan] is [", name: ty"], as the root's public functions take
+    them. *)
+
+val input_convert : P.t -> string
+(** [input_convert plan] is the lines that make each argument of {!input_public}
+    an [i64]. *)
+
+val input_names : P.t -> string
+(** [input_names plan] is [", v as ty"], as the root's public functions pass
+    them on once {!input_convert} made them [i64]s. *)
+
+val input_self : P.t -> string
+(** [input_self plan] is [", self.v"], as a view passes them. *)
+
+val replace_all : sub:string -> by:string -> string -> string
+(** [replace_all ~sub ~by s] is [s] with each [sub] replaced by [by]. *)
 
 val pp_lines : string list Fmt.t
 (** [pp_lines] prints each string on a line. *)
@@ -88,9 +148,10 @@ val body :
   P.t ->
   P.output list ->
   frame:string ->
-  finish:string list ->
+  finish:(string -> string list) ->
   string * bool
 (** [body ~depth plan outputs ~frame ~finish] is the walk of [plan] over the
     slice [frame], indented [depth] levels, binding [outputs], and whether it
     binds a slot. The walk returns [None] where the record is bad and runs the
-    lines [finish] where it is good. Raises {!Unsupported} as {!expr} does. *)
+    lines [finish rest] where it is good, [rest] the slice of [frame] after the
+    record. Raises {!Unsupported} as {!expr} does. *)

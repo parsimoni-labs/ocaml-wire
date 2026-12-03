@@ -105,6 +105,19 @@ val bf_sp_data_len : (Wire.UInt16.t, packet) Wire.Codec.field
 val packet_data : int -> bytes array
 (** [packet_data n] generates [n] synthetic Space Packet byte buffers. *)
 
+(** {2 WholePacket} *)
+
+type whole_packet = { header : packet; data : string }
+(** A whole space packet: its primary header and its data field. *)
+
+val whole_packet_codec : whole_packet Wire.Codec.t
+(** Codec for a whole CCSDS Space Packet: the primary header of {!packet_codec},
+    then the data field of [DataLength + 1] bytes, so that the packets of a
+    stream lie back to back. *)
+
+val bf_wp_apid : (int, whole_packet) Wire.Codec.field
+(** Bound field for the APID field of {!whole_packet_codec}. *)
+
 (** {2 FullPacket} *)
 
 type full_packet
@@ -148,6 +161,15 @@ val f_tf_vcid : int Wire.Field.t
 
 val f_tf_first_hdr : int Wire.Field.t
 (** Zero-copy field accessor for the First Header Pointer (11-bit bitfield). *)
+
+val f_tf_mc_count : int Wire.Field.t
+(** The Master Channel Frame Count (8-bit bitfield). *)
+
+val frame_loss : int Wire.Reduce.t
+(** [frame_loss] counts the frames whose master channel frame count is not one
+    past the frame's before, modulo 256: one for each run of lost frames. The
+    count before the first frame is taken as 255, so a stream that starts at 0
+    loses none. *)
 
 val bf_tf_vcid : (int, tm_frame) Wire.Codec.field
 (** Bound field for the VCID field. *)

@@ -28,10 +28,17 @@ type cond =
   | Eq of Plan_Expr.expr * Plan_Expr.expr
 
 
+type tail =
+  | TAll
+  | TZeros
+  | TNul
+
+
 type node =
   | Prefix of (field) list * Prims.int
   | Span of Prims.int * Prims.int * Plan_Expr.expr
   | Test of cond
+  | Tail of tail * Prims.int * Prims.int * Prims.int
   | Gate of Prims.int * ((Prims.int * (node) list)) list * ((node) list) option
   | Join
   | Region of Prims.int * Prims.int * Plan_Expr.expr * bool * (node) list
@@ -197,6 +204,16 @@ let bind_span (w : st) (implied : bool) (n : Prims.int) (e : Prims.int) (s : Pla
     p = { pv = (Some (e)); at = Prims.int_zero };
     held = (w).held })
 
+let bind_tail (w : st) (k : Prims.int) : st =
+  { sc = (Plan_Expr.extend (w).sc k);
+    rg = (fun v -> (if ((=) v k) then (Some ((Prims.int_zero, (Prims.op_Plus Plan_Expr.max_string_length Prims.int_one)))) else ((w).rg v)));
+    facts = (w).facts;
+    sums = (w).sums;
+    bounded = (w).bounded;
+    known = (w).known;
+    p = (w).p;
+    held = (w).held }
+
 let refine (w : st) (c : cond) : st =
   (match c with
     | (Ge (a, b)) -> (let rg = (match (a, b) with
@@ -298,6 +315,7 @@ and wf (sc : (Prims.int -> bool)) (l : (node) list) : bool =
     | [] -> true
     | ((Prefix (fs, size)) :: r) -> ((fields_ok sc fs size) && (wf (fields_scope sc fs) r))
     | ((Span (n, e, s)) :: r) -> (((((Plan_Expr.closed sc s) && (not (sc n))) && (not (sc e))) && ((<>) n e)) && (wf (Plan_Expr.extend (Plan_Expr.extend sc n) e) r))
+    | ((Tail (tmp, k, n, e)) :: r) -> (((((((not (sc k)) && (not (sc n))) && (not (sc e))) && ((<>) k n)) && ((<>) k e)) && ((<>) n e)) && (wf (Plan_Expr.extend (Plan_Expr.extend (Plan_Expr.extend sc k) n) e) r))
     | ((Test (c)) :: r) -> ((cond_closed sc c) && (wf sc r))
     | ((Gate (sel, cs, d)) :: r) -> ((((sc sel) && (wf_cases sc cs r)) && (match d with
         | None -> true

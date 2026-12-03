@@ -43,13 +43,14 @@ HUMAN = --message_format human
 # defects/<name>.sed rewrites the module its "# mutates:" line names, and
 # the module its "# fails:" line names then fails to verify.
 MUTANTS = fields-after-span o1-drop-negative o1-drop-wrap o1-drop-unchecked \
-  frames-quad-overlap frames-quad-guard word-lor-overlap word-mask-dropped \
+  frames-quad-overlap frames-quad-guard frames-back-skip word-lor-overlap word-mask-dropped \
   prefix-wrap region-bounded-leak region-unchecked region-inexact \
   short-known ahead-short tree-retest tree-case-first \
   range-top-bits join-known sign-shift \
   word-past-check word-before-window held-leak \
   region-known-high region-end-unpinned region-start-off \
-  index-ahead-untested index-ahead-past index-known-short region-unread-loads
+  index-ahead-untested index-ahead-past index-known-short region-unread-loads \
+  quot-range-ends rem-zero-divisor tail-bound-left tail-past-room
 
 .PHONY: verify defects plans extract check-extract clean $(DEFECTS:%=defect-%) $(MUTANTS:%=mutant-%)
 

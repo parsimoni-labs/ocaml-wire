@@ -169,7 +169,7 @@ let build_bf_writer base byte_off shift width =
         Bitfield.set_u32_be buf (off + byte_off)
           (cur lor ((value land mask) lsl shift))
 
-(* The [Codec.View.set] writer, one closure per base. It range-checks like
+(* The [View.set] writer, one closure per base. It range-checks like
    {!build_bf_writer}: masking here is the one silent truncation no later check
    can catch, because the masked result is a legal field value that
    [Codec.get] and [validate] both accept. [set] promises the buffer is
@@ -353,6 +353,9 @@ let rec iter_refs : type a.
       iter_refs ~param ~field t;
       iter_refs ~param ~field e
   | Int _ | Int64 _ | Bool _ | Sizeof _ | Sizeof_this | Field_pos -> ()
+  | Previous (first, a) ->
+      iter_refs ~param ~field first;
+      iter_refs ~param ~field a
 
 let iter_param_refs f e = iter_refs ~param:f ~field:ignore e
 
@@ -508,8 +511,8 @@ let rec read_elem : type a. a typ -> runtime -> Input_end.t -> bytes -> int -> a
   | Int32 Big -> SInt32.be buf off
   | Int64 Little -> Bytes.get_int64_le buf off
   | Int64 Big -> Bytes.get_int64_be buf off
-  | Float32 Little -> Int32.float_of_bits (Bytes.get_int32_le buf off)
-  | Float32 Big -> Int32.float_of_bits (Bytes.get_int32_be buf off)
+  | Float32 Little -> Float32.of_bits (Bytes.get_int32_le buf off)
+  | Float32 Big -> Float32.of_bits (Bytes.get_int32_be buf off)
   | Float64 Little -> Int64.float_of_bits (Bytes.get_int64_le buf off)
   | Float64 Big -> Int64.float_of_bits (Bytes.get_int64_be buf off)
   | Uint_var { size = Int n; endian } -> Uint_var.read endian buf off n
@@ -630,8 +633,8 @@ let rec write_elem : type a. a typ -> runtime -> bytes -> int -> a -> unit =
   | Int32 Big -> Types.set_int32_be buf off v
   | Int64 Little -> Bytes.set_int64_le buf off v
   | Int64 Big -> Bytes.set_int64_be buf off v
-  | Float32 Little -> Bytes.set_int32_le buf off (Int32.bits_of_float v)
-  | Float32 Big -> Bytes.set_int32_be buf off (Int32.bits_of_float v)
+  | Float32 Little -> Bytes.set_int32_le buf off (Float32.to_bits v)
+  | Float32 Big -> Bytes.set_int32_be buf off (Float32.to_bits v)
   | Float64 Little -> Bytes.set_int64_le buf off (Int64.bits_of_float v)
   | Float64 Big -> Bytes.set_int64_be buf off (Int64.bits_of_float v)
   | Uint_var { size = Int n; endian } -> Uint_var.write endian buf off n v
@@ -724,3 +727,168 @@ and size_case_body : type a k.
       elem_size_of cb_inner runtime input_end buf body_off
   | _ :: rest ->
       size_case_body ~at ~tag rest tag_val runtime input_end buf body_off
+
+(* The field refs of an action that [compile_stmt] resolves. *)
+let rec iter_stmt_field_refs f = function
+  | Types.Assign (_, e) | Types.Var (_, e) -> iter_refs ~param:ignore ~field:f e
+  | Types.Return e -> iter_refs ~param:ignore ~field:f e
+  | Types.If (c, then_, else_) ->
+      iter_refs ~param:ignore ~field:f c;
+      List.iter (iter_stmt_field_refs f) then_;
+      Option.iter (List.iter (iter_stmt_field_refs f)) else_
+  | Types.Field_assign _ | Types.Extern_call _ | Types.Field_pos_32 _
+  | Types.Abort ->
+      ()
+
+(* The names a field adds to the scope of later fields and of the [where]
+   clause, as [apply_compiled] adds them: an embedded sub-codec brings its own
+   fields along. *)
+let rec nested_names : type a. a typ -> string list = function
+  | Codec { codec_field_readers; _ } -> List.map fst codec_field_readers
+  | Map { inner; _ } -> nested_names inner
+  | Enum { base; _ } -> nested_names base
+  | Where { inner; _ } -> nested_names inner
+  | _ -> []
+
+(* How the check walk gets at an element's checks without keeping the value.
+
+   [By_reading] is the derived answer: run the element's own reader and drop
+   what it built. It cannot disagree with decode, because it is decode, so it is
+   the default for anything not deliberately classified otherwise.
+
+   [Value_only] says the reader's only product is the value it hands back, so on
+   the check walk there is nothing left for it to do: a fixed-width byte span
+   re-slices or copies bytes the budget prologue has already bounded to the
+   buffer, a NUL-terminated one's terminator search has run in [size_of_elem]
+   before the reader is called, and a 64-bit or floating-point scalar is one
+   unchecked read of a word inside the same bounded budget.
+
+   [By] says the element type carries its own validator, which a sub-codec does.
+
+   The last two are departures from derivation, and each is a claim about a
+   reader that [Codec.validate_exn] agreeing with [Codec.decode] is what keeps
+   honest. *)
+type 'a elem_strategy =
+  | By_reading
+  | Value_only
+  | By of (runtime -> Input_end.t -> bytes -> int -> unit)
+
+(* An array's walk: every element checked at its own stride. Top level and
+   partially applied while the strategy is chosen, so no closure is built per
+   element. *)
+let array_elem_check ~n ~esz check runtime input_end buf off =
+  for i = 0 to n - 1 do
+    check runtime input_end buf (off + (i * esz))
+  done
+
+(* Run the matched case's check. Mirrors [read_case_body], on cases whose
+   bodies already carry their check, and is a top-level recursion for the same
+   reason: an inner [let rec find] would allocate a closure per casetype
+   checked. *)
+let rec dispatch_case_check : type k.
+    at:int ->
+    tag:k typ ->
+    (k option * (runtime -> Input_end.t -> bytes -> int -> unit)) list ->
+    k ->
+    runtime ->
+    Input_end.t ->
+    bytes ->
+    int ->
+    unit =
+ fun ~at ~tag cases tag_val runtime input_end buf body_off ->
+  match cases with
+  | [] ->
+      raise_invalid_tag ~at (Option.value ~default:0 (Eval.int_of tag tag_val))
+  | (Some t, _) :: rest when t <> tag_val ->
+      dispatch_case_check ~at ~tag rest tag_val runtime input_end buf body_off
+  | (_, check) :: _ -> check runtime input_end buf body_off
+
+(* A casetype's check: read the discriminant, then run the selected body's
+   check where the body starts. The tag's own extent was bounded before the
+   walk was reached -- by the budget for a repeat element, by the field's size
+   expression ([elem_size_of], which guards the tag) for a field. *)
+let casetype_elem_check : type k.
+    tag:k typ ->
+    (k option * (runtime -> Input_end.t -> bytes -> int -> unit)) list ->
+    runtime ->
+    Input_end.t ->
+    bytes ->
+    int ->
+    unit =
+ fun ~tag cases runtime input_end buf off ->
+  let tag_val = read_elem tag runtime input_end buf off in
+  dispatch_case_check ~at:off ~tag cases tag_val runtime input_end buf
+    (off + tag_byte_size tag)
+
+(* Every constructor is listed and there is deliberately no [| _ -> ...]: a typ
+   added later must not pick a strategy by falling through, since picking
+   [Value_only] for a reader that checks something is how [Codec.validate_exn] comes
+   to accept what [Codec.decode] rejects. Adding one stops the build until
+   somebody chooses.
+
+   Exhaustiveness only catches a typ arriving. Moving one that is already here,
+   [Codec] out of [By] into [By_reading] above all, type-checks and keeps every
+   verdict intact, because reading an element and dropping it reaches the same
+   answer by building the record first. What catches that is
+   [test_repeat_validate_allocation_is_bounded] in [test/test_codec.ml], which
+   validates one repeat at two byte budgets and requires the words per call to
+   come out equal, with a sub-codec among the element types it measures.
+
+   A container has nothing of its own to check, so its strategy is its
+   contents': reading one to drop it builds the sequence, the region's value or
+   the case body first, and for a sub-codec body that is exactly the record
+   [codec_validate] exists not to build. Putting one back on [By_reading] also
+   type-checks and keeps every verdict;
+   [test_container_subcodec_validate_no_alloc] is what catches it, by measuring
+   a sub-codec through each container against the same sub-codec as a plain
+   field. *)
+let rec elem_strategy : type a. a typ -> a elem_strategy = function
+  | Codec { codec_validate; _ } -> By codec_validate
+  | Byte_array { size = Int _ } | Byte_slice { size = Int _ } | Zeroterm ->
+      Value_only
+  | Uint64 _ | Int64 _ | Float32 _ | Float64 _ -> Value_only
+  | Single_elem { elem; _ } -> By (elem_check elem)
+  | Array { len = Int n; elem; _ } -> (
+      match field_wire_size elem with
+      (* No stride to walk at. Leave it to [read_elem], which is where the
+         missing element size is reported. *)
+      | None -> By_reading
+      | Some esz -> (
+          match elem_strategy elem with
+          | Value_only -> Value_only
+          | By_reading | By _ -> By (array_elem_check ~n ~esz (elem_check elem))
+          ))
+  | Casetype { tag; cases; _ } ->
+      By (casetype_elem_check ~tag (case_checks cases))
+  | Uint8 | Uint16 _ | Uint32 _ | Int8 | Int16 _ | Int32 _ | Uint_var _ | Bits _
+  | Unit | All_bytes | All_zeros | Zeroterm_at_most _ | Where _ | Array _
+  | Byte_array _ | Byte_array_where _ | Byte_slice _ | Enum _ | Struct _
+  | Type_ref _ | Qualified_ref _ | Map _ | Apply _ | Optional _ | Optional_or _
+  | Repeat _ | Union _ | Der _ | Cbor _ ->
+      By_reading
+
+(* The element check the walk runs. Skipping a value-only reader keeps the span
+   out of the heap, and letting a sub-codec check itself keeps the record out of
+   it: the element count comes from the byte budget, which comes from a length
+   field, so anything built per element is a multiplier the sender sizes on the
+   path a server runs once per packet. This is the C's element loop, which calls
+   the element validator and keeps one position. *)
+and elem_check : type a. a typ -> runtime -> Input_end.t -> bytes -> int -> unit
+    =
+ fun typ ->
+  match elem_strategy typ with
+  | Value_only -> fun _runtime _input_end _buf _off -> ()
+  | By check -> check
+  | By_reading ->
+      fun runtime input_end buf off ->
+        ignore (read_elem typ runtime input_end buf off : a)
+
+(* A casetype's cases with each body's check already chosen, so dispatching one
+   is a tag comparison and a call. *)
+and case_checks : type a k.
+    (a, k) case_branch list ->
+    (k option * (runtime -> Input_end.t -> bytes -> int -> unit)) list =
+ fun cases ->
+  List.map
+    (fun (Case_branch { cb_tag; cb_inner; _ }) -> (cb_tag, elem_check cb_inner))
+    cases

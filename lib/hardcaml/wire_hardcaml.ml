@@ -298,6 +298,8 @@ let field c bits (f : P.field) =
       let raw = word c bits f.offset bytes endian in
       S.uresize (S.select raw (shift + width - 1) shift) integer_width
   | L.Bytes _ -> native_zero
+  | L.Num _ ->
+      invalid_arg "Wire_hardcaml: a 64-bit integer, a float or a uint field"
 
 let check c state condition =
   { state with ok = S.(state.ok &: checked_expr c state.env condition) }
@@ -307,7 +309,7 @@ let scalar_read_end fields =
     (fun last (f : P.field) ->
       let bytes =
         match f.store with
-        | L.Bytes _ -> 0
+        | L.Bytes _ | L.Num _ -> 0
         | L.Int { width; _ } -> width / 8
         | L.Bits { base; _ } -> (
             match base with T.U8 -> 1 | T.U16 _ -> 2 | T.U32 _ -> 4)
@@ -370,6 +372,12 @@ and step c facts state limit = function
   | P.Test condition -> check c state condition
   | P.Prefix (fields, size) -> emit_prefix c facts state limit fields size
   | P.Span size -> emit_span c facts state limit size
+  | P.Tail _ ->
+      invalid_arg
+        "Wire_hardcaml: a field that takes the rest of its bytes or ends at a \
+         zero byte"
+  | P.Elems _ -> invalid_arg "Wire_hardcaml: an array or a repeat"
+  | P.Act _ -> invalid_arg "Wire_hardcaml: an action"
   | P.Region (size, at_most, body) ->
       emit_region c facts state limit size at_most body
   | P.Gate (predicate, present, children, body) ->
@@ -421,6 +429,9 @@ let check_interface ~capacity ~max_length ~data ~length =
   then invalid_arg "Wire_hardcaml: invalid bounded input interface"
 
 let v ?pipeline ?max_length ~capacity ~data ~length plan =
+  (match (P.inputs plan, P.results plan) with
+  | [], [] -> ()
+  | _ -> invalid_arg "Wire_hardcaml: parameters");
   let max_length = Option.value ~default:capacity max_length in
   check_interface ~capacity ~max_length ~data ~length;
   let c =

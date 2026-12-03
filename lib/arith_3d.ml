@@ -155,6 +155,7 @@ let rec pp : type a. a expr Fmt.t =
   | Cast (t, a) -> Fmt.pf ppf "(to_uint%d %a)" (bits (of_cast t)) pp a
   | If_then_else (c, a, b) ->
       Fmt.pf ppf "(if %a then %a else %a)" pp c pp a pp b
+  | Previous (first, a) -> Fmt.pf ppf "(previous ~first:%a %a)" pp first pp a
 
 (* What a [trusted] environment cannot bound. *)
 exception Unknown
@@ -433,6 +434,10 @@ let rec int_ env (e : int expr) : int expr * range =
       fail e
         "has no 3D projection: 3D reads the field position only into a [var] \
          of an action"
+  | Previous _ ->
+      fail e
+        "reads the record before, which only a Reduce expression reads: no \
+         backend projects it"
   | Add (a, b) -> grow env e (fun a b -> Add (a, b)) add_u a b
   | Mul (a, b) -> grow env e (fun a b -> Mul (a, b)) mul_u a b
   | Sub (a, b) -> subtract env e a b
@@ -598,6 +603,7 @@ and operand : type x. env -> x expr -> x expr =
   | Sizeof _ -> fst (int_ env e)
   | Sizeof_this -> fst (int_ env e)
   | Field_pos -> fst (int_ env e)
+  | Previous _ -> fst (int_ env e)
   | Add _ -> fst (int_ env e)
   | Sub _ -> fst (int_ env e)
   | Mul _ -> fst (int_ env e)
@@ -752,6 +758,12 @@ let rec typ : type a. env -> a typ -> a typ =
       end
       else Optional { present; inner = typ env inner }
   | Optional_or r -> Optional_or { r with inner = typ env r.inner }
+  | Casetype { cases; _ } ->
+      case_checks cases;
+      t
+  | Union { cases; _ } ->
+      case_checks cases;
+      t
   | t -> t
 
 (* The body of an optional region or casetype is declared on its own, reading
@@ -783,6 +795,36 @@ and region : type a. a typ -> unit =
       "%s, in an optional field, whose 3D declaration reads each field it \
        names as a UINT32 bounded by what the record proves of it"
       m
+
+(* A case body that reads the enclosing struct is checked where 3D declares
+   it: inline in its casetype, or in a struct of its own under the guard
+   {!Lower_3d.case_guard} gives it, each value it reads a [UINT32] formal. *)
+and case_check : type a. a typ -> unit =
+ fun body ->
+  match Lower_3d.wrap_formals body with
+  | [] -> ()
+  | formals -> (
+      let leaves =
+        List.map
+          (fun (p : param) -> (p.param_name, Unsigned (full T32)))
+          formals
+      in
+      let env = { empty with leaves; written = true } in
+      let env =
+        match Lower_3d.case_guard body with
+        | Some (Ge (a, b)) -> ge env a b
+        | _ -> env
+      in
+      try ignore (typ env body : a typ)
+      with Invalid_argument m ->
+        Fmt.invalid_arg
+          "%s, in a case body, whose 3D declaration reads each field it names \
+           as a UINT32"
+          m)
+
+and case_checks : type a k. (a, k) case_branch list -> unit =
+ fun cases ->
+  List.iter (fun (Case_branch { cb_inner; _ }) -> case_check cb_inner) cases
 
 (* An action's integer expression: a literal or a field as written, which 3D
    copies, any other as {!int_} checks it. *)

@@ -60,7 +60,7 @@ let test_values () =
       (Result.equal
          ~ok:(fun () () -> true)
          ~error:Error.equal
-         (Codec.validate Packet_stack.capture short ~off:0)
+         (Result.map ignore (View.check Packet_stack.capture short ~off:0))
          (S_capture.validate short ~off:0))
   done;
   (* A record whose values break its sizes is refused, as the codec's

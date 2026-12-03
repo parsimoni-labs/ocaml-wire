@@ -5,9 +5,10 @@
 *)
 
 (** The type for the predicates a {!constructor-Constraint_failed} comes from: a
-    field's [~self_constraint] or [~constraint_] ([Field]), a codec's or a
-    type's [~where] ([Where]), a field's [~action] ([Action]), or a
-    [byte_array_where] per-byte refinement ([Per_byte]). *)
+    field's [~where] ([Field]), the [where] clause of a 3D struct, or a record a
+    validator refuses as a whole with no reason given ([Where]), a field's
+    [~action] ([Action]), or a [byte_array_where] per-byte refinement
+    ([Per_byte]). *)
 type predicate = Where | Field | Action | Per_byte
 
 (** The type for the reasons input is refused. {!constructor-Unexpected_eof}

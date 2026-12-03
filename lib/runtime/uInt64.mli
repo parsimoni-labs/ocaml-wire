@@ -43,11 +43,11 @@ val set_le : bytes -> int -> t -> unit
 val set_be : bytes -> int -> t -> unit
 (** [set_be buf off v] writes [v] as big-endian into [buf] at offset [off]. *)
 
-val to_int64 : t -> int64
+val [@zero_alloc] to_int64 : t -> int64
 (** [to_int64 t] is the value's bit pattern as an [int64]. Exact, but read as a
     signed number: a value above 2{^ 63} - 1 comes back negative. *)
 
-val of_int64 : int64 -> t
+val [@zero_alloc] of_int64 : int64 -> t
 (** [of_int64 n] is the [int64] bit pattern as an unsigned 64-bit value: the
     same value {!le} and {!be} decode those eight bytes to. *)
 
