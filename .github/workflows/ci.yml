@@ -446,16 +446,10 @@ jobs:
 
   # Run the test suite with the EverParse toolchain installed so the 3d.exe
   # projection checks actually execute: fuzz/3d runs every covered schema
-  # through 3d.exe, and test/3d, with BUILD_EVERPARSE=1 in the step below,
-  # compiles and runs the generated C end to end. Without them a shape that
-  # builds but does not project to a validator EverParse verifies (a
-  # composite-over-composite gap) would slip past the plain build job, which
-  # only string-checks the projection.
-  #
-  # The job also runs the suites gated on BUILD_EVERPARSE=1, which nothing else
-  # reaches: fuzz-afl-diff sets the variable but builds only the fuzz/diff
-  # campaigns under --profile afl, and those rules require a non-afl profile.
-  # It takes 80 to 130 minutes (see verify below).
+  # through 3d.exe. Without them a shape that builds but does not project to
+  # a validator EverParse verifies (a composite-over-composite gap) would
+  # slip past the plain build job, which only string-checks the projection.
+  # It took about an hour on 2026-12-03.
   everparse-3d:
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -485,6 +479,33 @@ jobs:
           # The repeat of the build job, unbudgeted for the same reason.
           WIRE_FUZZ_REPEAT: 20000
           WIRE_FUZZ_BUDGET: 0
+
+  # The suites gated on BUILD_EVERPARSE=1, which nothing else reaches:
+  # fuzz-afl-diff sets the variable but builds only the fuzz/diff campaigns
+  # under --profile afl, and those rules require a non-afl profile. test/3d
+  # compiles and runs the generated C end to end. A job of its own, beside
+  # everparse-3d: run one after the other, the two took 2h38 to 2h55 on
+  # 2026-12-03, this one about two hours.
+  everparse-c:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: '5.3'
+
+      - run: opam install . --deps-only --with-test
+
+      - name: Install EverParse
+        run: |
+          source .github/ci-dependencies.env
+          bash .github/scripts/install-archive \
+            "$EVERPARSE_LINUX_X86_64_URL" \
+            "$EVERPARSE_LINUX_X86_64_SHA256" \
+            "$HOME/.local"
+          echo "$HOME/.local/everparse/bin" >> "$GITHUB_PATH"
 
       # Name the aliases explicitly so this lane documents every suite which
       # needs generated C and cannot run in the ordinary build matrix (the
@@ -630,8 +651,8 @@ jobs:
   # loop's bounds included. These rules took 6.3 minutes of CPU and 2.1
   # minutes one at a time (@verify/runtest 334 s of CPU in 108 s,
   # @verify/classify 45 s in 18 s) on an 18-core machine under a load of 19
-  # to 35; the job runs beside everparse-3d, which takes 80 to 130 minutes,
-  # so it should not lengthen the run. One rule at a time: each runs four
+  # to 35; the job runs beside everparse-c, which takes about two hours, so
+  # it should not lengthen the run. One rule at a time: each runs four
   # Z3 processes, one per core of the runner.
   verify:
     runs-on: ubuntu-latest
