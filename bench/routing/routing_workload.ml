@@ -1,5 +1,7 @@
-(* APID demux: the packet stream and the routing loop, each header checked by
-   Wire's [View.check] and its fields read from the view with [View.get]. *)
+(* APID demux: the packet stream; the router, which iterates over its whole
+   packets with [View.iter]; and the per-packet step of bench/routing, each
+   header checked by Wire's [View.check] and its fields read from the view
+   with [View.get]. *)
 
 module C = Wire.Codec
 module V = Wire.View
@@ -20,27 +22,22 @@ let payload_size_of_apid apid =
   else if apid < 1536 then 64
   else 8
 
-(* [n - wrap] whole packets, then one whose data field runs past the end of
-   the buffer: a reader of [n] headers from offset 0 meets that truncated
-   tail, finds no room for a header after it and wraps to the first packet
-   for its last [wrap - 1] headers, so the wrap of every row runs. *)
+(* [n] whole packets, then one whose data field runs past the end of the
+   buffer, as a capture that ends inside a packet: a reader of the stream
+   routes the [n] whole packets and stops at the cut one. *)
 let generate_stream n =
-  let wrap = min n (max 1 (n / 64)) in
-  let whole = n - wrap in
   let total = ref 0 in
   let hdr = Wire.Codec.min_size Space.packet_codec in
-  for i = 0 to whole - 1 do
+  for i = 0 to n - 1 do
     let apid = apid_of_index i in
     total := !total + hdr + payload_size_of_apid apid
   done;
-  let tail =
-    if n > 0 then payload_size_of_apid (apid_of_index whole) / 2 else 0
-  in
-  if n > 0 then total := !total + hdr + tail;
+  let tail = payload_size_of_apid (apid_of_index n) / 2 in
+  total := !total + hdr + tail;
   let buf = Bytes.create !total in
   let off = ref 0 in
   let payload_total = ref 0 in
-  for i = 0 to min n (whole + 1) - 1 do
+  for i = 0 to n do
     let apid = apid_of_index i in
     let plen = payload_size_of_apid apid in
     let o = !off in
@@ -53,24 +50,21 @@ let generate_stream n =
       }
       buf ~off:o;
     off := o + hdr + plen;
-    payload_total := !payload_total + if i < whole then plen else tail
+    payload_total := !payload_total + if i < n then plen else tail
   done;
   (buf, !total, !payload_total)
 
 let n_apids = 2048 (* 11-bit APID field: 0..2047 *)
 let n_routes = 4
 
-let routing_table : int array =
-  let t =
-    Array.init n_apids (fun apid ->
-        if apid < 256 then 0
-        else if apid < 1024 then 1
-        else if apid < 1536 then 2
-        else 3)
-  in
-  assert (Array.length t = n_apids);
-  Array.iter (fun r -> assert (r >= 0 && r < n_routes)) t;
-  t
+let table () =
+  Array.init n_apids (fun apid ->
+      if apid < 256 then 0
+      else if apid < 1024 then 1
+      else if apid < 1536 then 2
+      else 3)
+
+let routing_table = table ()
 
 let pp_counts ppf (hk, sci, diag, idle) =
   Fmt.pf ppf "(hk=%d sci=%d diag=%d idle=%d)" hk sci diag idle
@@ -105,6 +99,21 @@ let counts state =
     state.handler_counts.(1),
     state.handler_counts.(2),
     state.handler_counts.(3) )
+
+(* Every whole packet of the stream, in one pass of [View.iter] over the
+   whole-packet codec, which hands [f] the APID of each and stops at the
+   packet the end of [buf] cuts. *)
+let iter_apids = V.iter Space.whole_packet_codec C.[ Space.bf_wp_apid ]
+
+let route table buf =
+  let counts = Array.make n_routes 0 in
+  (match
+     iter_apids buf ~f:(fun apid ->
+         let r = table.(apid) in
+         counts.(r) <- counts.(r) + 1)
+   with
+  | Ok () | Error _ -> ());
+  (counts.(0), counts.(1), counts.(2), counts.(3))
 
 let run_packets ~buf ~total_bytes state n_pkts =
   let step = step ~buf ~total_bytes state in

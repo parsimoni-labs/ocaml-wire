@@ -1,7 +1,8 @@
 (* The application logic over the generated OCaml, as a user of the
    generated modules writes it, on OCaml and on OxCaml alike: frame loss
-   through the TM frame module's reduction [frame_loss]; the headers routing
-   and gateway walk, each checked once ([check], at its offset, as [View.check] takes one)
+   through the TM frame module's reduction [frame_loss]; routing through the
+   whole-packet module's [iter]; the headers restamp and gateway walk, each
+   checked once ([check], at its offset, as [View.check] takes one)
    and then read through the accessors of its view, plain checked indexing,
    and a record that fails its check ends the loop, as the Rust rows' [break]
    does. A record is written by [write], which takes its fields' values and
@@ -11,23 +12,21 @@
    compiler folds both. *)
 
 module P = G_space_packet
+module Wp = G_whole_packet
 module F = G_tm_frame
 
-let routing buf n =
-  let hdr = P.min_size in
-  let total = Bytes.length buf in
+(* Routing iterates over the whole packets of the stream with the
+   whole-packet module's [iter], which hands [f] the APID of each and stops
+   at the packet the end of the buffer cuts; the route table is an argument,
+   as the Rust rows take theirs. *)
+let routing table buf =
   let counts = Array.make 4 0 in
-  let off = ref 0 and i = ref 0 in
-  while !i < n do
-    if !off + hdr > total then off := 0;
-    match P.check buf ~off:!off with
-    | Ok v ->
-        let route = Routing_workload.route_of_apid (P.apid v) in
-        counts.(route) <- counts.(route) + 1;
-        off := !off + hdr + (P.datalength v :> int) + 1;
-        incr i
-    | Error _ -> i := n
-  done;
+  (match
+     Wp.iter buf ~f:(fun ~apid ->
+         let r = table.(apid) in
+         counts.(r) <- counts.(r) + 1)
+   with
+  | Ok () | Error _ -> ());
   (counts.(0), counts.(1), counts.(2), counts.(3))
 
 let gateway buf =

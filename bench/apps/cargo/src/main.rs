@@ -3,14 +3,17 @@
 //! `Wire_rust` generates from the codecs they use (`Space.packet_codec`,
 //! `Space.tm_frame_codec`) and over released crates. Each workload runs the
 //! application logic of its OCaml workload on the same input, as a user of
-//! each library writes it: one safe loop per workload, the rows differing
-//! only in the header reader and writer they call.
+//! each library writes it: one safe loop per workload, the crate rows
+//! differing only in the header reader and writer they call, and the
+//! generated row calling its fold where the workload walks records back to
+//! back.
 //!
-//! Reading: routing (`Routing_workload.run_packets`), gateway
+//! Reading: routing (`Routing_workload.route`), gateway
 //! (`Gateway_workload.checksum`) and frame loss
 //! (`Gateway_workload.frame_loss`). The generated Rust counts the lost
 //! frames through its reduction `frame_loss`, as the OCaml rows call theirs,
-//! and reads the headers of routing and gateway through `check(buf, off)`
+//! iterates over the packets of routing with the whole-packet module's
+//! `for_each`, and reads the headers of gateway through `check(buf, off)`
 //! and `get`, one check per header, then its accessors, as the OCaml rows
 //! call `check`, `ok`, `get` and the accessors; it writes through `encode` of
 //! a `Record`.
@@ -61,13 +64,15 @@ mod market;
 mod ouch;
 #[path = "gen/space_packet.rs"]
 mod space_packet;
+#[path = "gen/whole_packet.rs"]
+mod whole_packet;
 #[path = "gen/tm_frame.rs"]
 mod tm_frame;
 
 use arbitrary_int::{u11, u14};
 
-// APID demux: as `Routing_workload`, `n` packets from offset 0, wrapping to 0
-// when a header does not fit, each counted on the route of its APID.
+// APID demux: as `Routing_workload`, each packet counted on the route of its
+// APID.
 fn routing_table() -> [u8; 2048] {
     let mut table = [0u8; 2048];
     for (apid, r) in table.iter_mut().enumerate() {
@@ -200,19 +205,31 @@ fn stamp_gaia(out: &mut [u8], off: usize, apid: u16, seq: u16, dlen: u16) -> Opt
 
 // {1 Routing}
 
-// Reads: every row shares this loop.
-fn routing(table: &[u8; 2048], buf: &[u8], n: usize, header: impl Fn(&[u8], usize) -> Option<(u16, u16)>) -> Counts {
+// Reads: as `Routing_workload.route`, every whole packet of the stream,
+// stopping at the one the end of the buffer cuts. A crate row reads each
+// header with its crate, then skips the packet's data field.
+fn routing(table: &[u8; 2048], buf: &[u8], header: impl Fn(&[u8], usize) -> Option<(u16, u16)>) -> Counts {
     let hdr = space_packet::MIN_SIZE;
     let mut counts = [0u64; 4];
     let mut off = 0;
-    for _ in 0..n {
-        if off + hdr > buf.len() {
-            off = 0;
+    while let Some((apid, dlen)) = header(buf, off) {
+        let end = off + hdr + dlen as usize + 1;
+        if end > buf.len() {
+            break;
         }
-        let Some((apid, dlen)) = header(buf, off) else { break };
         counts[table[apid as usize] as usize] += 1;
-        off += hdr + dlen as usize + 1;
+        off = end;
     }
+    Counts(counts)
+}
+
+// The generated row iterates over the whole packets with the whole-packet
+// module's `for_each`, which hands it the APID of each.
+fn routing_wire_rust(table: &[u8; 2048], buf: &[u8]) -> Counts {
+    let mut counts = [0u64; 4];
+    let _ = whole_packet::for_each(buf, whole_packet::Records::BackToBack, None, |apid| {
+        counts[table[apid as usize] as usize] += 1;
+    });
     Counts(counts)
 }
 
@@ -418,12 +435,12 @@ fn read(w: &str, buf: &[u8], items: usize, runs: usize, filter: &timing::Filter,
     match w {
         "routing" => {
             let table = routing_table();
-            timing::measure(w, "wire.rust", filter, items, runs, || routing(&table, black_box(buf), items, sp_wire_rust));
-            timing::measure(w, "spacepackets 0.19", filter, items, runs, || routing(&table, black_box(buf), items, sp_spacepackets));
+            timing::measure(w, "wire.rust", filter, items, runs, || routing_wire_rust(&table, black_box(buf)));
+            timing::measure(w, "spacepackets 0.19", filter, items, runs, || routing(&table, black_box(buf), sp_spacepackets));
             timing::measure(w, "ccsds_primary_header 0.15", filter, items, runs, || {
-                routing(&table, black_box(buf), items, sp_ccsds_primary_header)
+                routing(&table, black_box(buf), sp_ccsds_primary_header)
             });
-            timing::measure(w, "gaia-ccsds-c2a 1.2", filter, items, runs, || routing(&table, black_box(buf), items, sp_gaia))
+            timing::measure(w, "gaia-ccsds-c2a 1.2", filter, items, runs, || routing(&table, black_box(buf), sp_gaia))
         }
         "gateway" => {
             assert_eq!(buf.len() / CADU_SIZE, items, "{file} does not hold {items} frames");

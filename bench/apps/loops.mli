@@ -1,9 +1,9 @@
 (** The application workloads over the modules [Wire_ocaml] generates, as a user
     of those modules writes them. *)
 
-val routing : bytes -> int -> int * int * int * int
-(** [routing buf n] routes [n] space packets of [buf] and counts them per route.
-*)
+val routing : int array -> bytes -> int * int * int * int
+(** [routing table buf] routes the whole space packets of the stream [buf] by
+    [table], stopping at the one its end cuts, and counts them per route. *)
 
 val gateway : bytes -> int
 (** [gateway buf] hashes the header of each TM frame of [buf] and of each packet

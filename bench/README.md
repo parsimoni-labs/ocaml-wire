@@ -78,7 +78,7 @@ only reads, and ITCH writes its orders as it reads
 
 | Workload | Input | Work per item | Result |
 |---|---|---|---|
-| `routing` | 10M space packet headers of 14 to 262 bytes, the last packet in the buffer truncated so that the reader wraps to the first for its last 1 in 64 | read APID and data length, count the APID's route, skip the packet | the four route counts |
+| `routing` | a stream of 10M whole space packets of 14 to 262 bytes back to back, then one the end of the capture cuts | read the APID and the data length, count the APID's route, skip the packet; stop at the cut packet | the four route counts |
 | `routing_write` | the same packets | read APID and data length, then write the packet's header at the same offset of an output buffer with the next sequence count of its route: the forwarding rewrite of a router that re-numbers each route's packets | FNV-1a hash of the output |
 | `gateway` | 1M TM frames of 1115 bytes, 1 in 64 idle (first header pointer 0x7FE, no packet starts in it), the master channel frame count skipping one every 1000 frames | read the frame's VCID and first header pointer, then the APID and sequence count of each 70-byte packet starting in it; fold them into an FNV-1a hash | the hash |
 | `gateway_write` | none, 1M frames out | build each frame from a packet stream: write its primary header (VCID, master and virtual channel counts, first header pointer), then the header of each 70-byte packet starting in it, laid out as the `gateway` input without its idle frames | FNV-1a hash of the output |
@@ -87,16 +87,16 @@ only reads, and ITCH writes its orders as it reads
 
 | Row | Implementation | API |
 |---|---|---|
-| `Wire.Codec` | the OCaml workload (OCaml 5, OxCaml) | Frame loss: `View.reduce ~stride:1115` of `Space.frame_loss`. Routing and gateway: `View.check` per header, then `View.get` per field. Writing: `Codec.encode` of the default header with the fields that vary, one call per header |
-| `wire.ocaml` | generated OCaml, the module `Wire_ocaml.v` declares for `Space.packet_codec` and `Space.tm_frame_codec` (with `~reduces`, the reduction `frame_loss`): default target on OCaml 5, ``~target:`OxCaml`` on OxCaml | Frame loss: `frame_loss ~stride:1115 buf`. Routing and gateway: `check buf ~off` per header, the check of a codec of constant size, which takes no window, then an accessor per field. Writing: `write`, which takes the fields' values and tests each bitfield's range, per header |
-| `wire.rust` | generated Rust, the module `Wire_rust.v` declares for the same codecs (with `~reduces`) | Frame loss: `frame_loss(buf, Records::Slots(1115))`. Routing and gateway: `check(buf, off)` and `get` per header, then an accessor per field. Writing: `encode` of a `Record` literal per header |
+| `Wire.Codec` | the OCaml workload (OCaml 5, OxCaml) | Frame loss: `View.reduce ~stride:1115` of `Space.frame_loss`. Routing: `View.iter` of `Space.whole_packet_codec`, the header then the data field, handing `f` the APID. Gateway: `View.check` per header, then `View.get` per field. Writing: `Codec.encode` of the default header with the fields that vary, one call per header |
+| `wire.ocaml` | generated OCaml, the module `Wire_ocaml.v` declares for `Space.packet_codec`, `Space.whole_packet_codec` (with `~folds`, the APID) and `Space.tm_frame_codec` (with `~reduces`, the reduction `frame_loss`): default target on OCaml 5, ``~target:`OxCaml`` on OxCaml | Frame loss: `frame_loss ~stride:1115 buf`. Routing: `iter buf ~f` of the whole-packet module. Gateway: `check buf ~off` per header, the check of a codec of constant size, which takes no window, then an accessor per field. Writing: `write`, which takes the fields' values and tests each bitfield's range, per header |
+| `wire.rust` | generated Rust, the module `Wire_rust.v` declares for the same codecs (with `~fold` and `~reduces`) | Frame loss: `frame_loss(buf, Records::Slots(1115))`. Routing: `for_each(buf, Records::BackToBack, None, f)` of the whole-packet module. Gateway: `check(buf, off)` and `get` per header, then an accessor per field. Writing: `encode` of a `Record` literal per header |
 | `spacepackets` 0.19 (routing, gateway packets) | hand-written, zerocopy-based | `SpHeader::from_be_bytes`, then `apid()`, `data_len()`, `seq_count()`. Writing: `SpHeader::new_from_fields`, then `write_to_slice` |
 | `ccsds_primary_header` 0.15 (routing) | hand-written | `PrimaryHeader::from_slice`, then `control.apid()` and `length.length_field()`. Writing: the setters of its three words, then their bytes |
 | `gaia-ccsds-c2a` 1.2 (routing) | `modular-bitfield` structs over zerocopy | `PrimaryHeader` through `LayoutVerified::new_unaligned_from_prefix`, as its `SpacePacket` reads it. Writing: the `with_<field>` builders, then `into_bytes` |
 | `chronus-gateway` 1.0.0-rc.1 (gateway frames, frame loss) | hand-written | `TmFrameHeader::parse`, then `mc_frame_count` for frame loss, with `spacepackets` for the packets of gateway. Writing: `TmFrameHeader::to_bytes`, the header parsed once and its fields set per frame, as the type is `#[non_exhaustive]` |
 | `itchy` 0.3.4 (ITCH) | nom-based | `MessageStream::from_reader`, then a match on `Message::body`; the orders through the generated OUCH module |
 
-The `Wire.Codec` rows run `Routing_workload.run_packets`,
+The `Wire.Codec` rows run `Routing_workload.route`,
 `Gateway_workload.checksum`, the code the EverParse comparisons time, and
 `Gateway_workload.frame_loss`, and on the writing side
 `Routing_workload.restamp` and `Gateway_workload.frame`. The other rows run
@@ -104,16 +104,21 @@ the same application logic, written as a user of each library writes it,
 with plain checked indexing, and every row gives the same result. A loop
 over many records whose work is an expression of their fields is a
 reduction, which the generators compile: frame loss, the frames in slots of
-1115 bytes. Routing reads a set number of packets and wraps to offset 0
-after the truncated last one, and gateway reads packets at a stride inside
-each frame's data field, from an offset the frame header gives; a fold or a
-reduction takes records back to back from offset 0, in slots or in frames
-it is given, so those two loops check each header. `bench/apps/loops.ml` writes the loops
-over the generated OCaml, the same source for OCaml 5 and for OxCaml.
+1115 bytes. A loop over records back to back is the codec's fold, or its
+iter where the state lives in the caller's references: routing, the whole
+packets of the stream from offset 0, each where the one before ends, which
+a crate row walks by reading each header and skipping the data field it
+gives. Gateway reads packets at a stride inside each frame's data field,
+from an offset the frame header gives, where a fold takes records back to
+back from offset 0, in slots or in frames it is given, so that loop checks
+each header. The route table is an argument of every routing row.
+`bench/apps/loops.ml` writes the loops over the generated OCaml, the same
+source for OCaml 5 and for OxCaml.
 `bench/apps/cargo/src/main.rs` writes them over the generated Rust, whose
 `check` checks a header once before its accessors read it, and over the
-crates; the Rust rows of a workload share one loop and differ only in the
-header reader and writer they call.
+crates; the crate rows of a workload share one loop and differ only in the
+header reader and writer they call, as the generated row does where it
+checks each header.
 No EverParse row runs here: those stay in `make bench-routing` and
 `bench-gateway`.
 

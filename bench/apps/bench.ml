@@ -19,7 +19,7 @@
    bench.exe report FILE...   prints the RESULT lines of each FILE as tables
 
    The [Wire.Codec] rows run the workload its benchmark times:
-   [Routing_workload.run_packets], [Gateway_workload.checksum] and
+   [Routing_workload.route], [Gateway_workload.checksum] and
    [Gateway_workload.frame_loss], [Itch_workload.drain], and on the writing
    side [Routing_workload.restamp] and [Gateway_workload.frame]; frame loss
    writes nothing. The [wire.ocaml] rows run the same application
@@ -113,13 +113,11 @@ let run file items runs filter =
   let measure name = Bench_lib.measure ~corpus ~filter ~name ~items ~runs in
   match corpus with
   | "routing" ->
-      let st = Routing_workload.state () in
-      let total_bytes = Bytes.length buf in
+      let table = Routing_workload.table () in
       measure "Wire.Codec" ~pp:Routing_workload.pp_counts (fun () ->
-          Routing_workload.reset st;
-          Routing_workload.run_packets ~buf ~total_bytes st items);
+          Routing_workload.route table (Sys.opaque_identity buf));
       measure generated ~pp:Routing_workload.pp_counts (fun () ->
-          Loops.routing (Sys.opaque_identity buf) items)
+          Loops.routing table (Sys.opaque_identity buf))
   | "gateway" ->
       let st = Gateway_workload.state buf in
       if items <> Bytes.length buf / Gateway_workload.cadu_size then
