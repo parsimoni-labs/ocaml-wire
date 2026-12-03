@@ -126,16 +126,17 @@ val walks :
     module over [plan]: for each of [folds], its walk, its [_frames] and
     [_index], which take [~f] and [~invalid] after [~init] and call [f] with the
     [args] of the fold in order where a record passes and [invalid] where it
-    does not; with no constant [size], its [_next] too, the walk of records back
-    to back, which sets the [int ref] [~next] to where the record it accepts
-    ends. Then [check']: [check' b length ~off ~len], or [check' b length ~off]
-    for a codec of constant [size], which answers [off] for a record it accepts
-    and a negative [int] otherwise, unless [check] is [false] (defaults to
-    [true]). Each function it writes is named apart from [taken], which it adds
-    to. [decide] is given each decision the walks take, in the order it writes
-    them. On OxCaml the walks open with the modules of the runtime they read,
-    unless [modules] is [false] (defaults to [true]), for walks written after
-    others. *)
+    does not; with no constant [size], its [_seq] too, the fold of records of
+    variable size back to back, [_seq buf ~refused ~init ~f], which sets the
+    [int ref] [refused] to the offset of the record it refuses. Then [check']:
+    [check' b length ~off ~len], or [check' b length ~off] for a codec of
+    constant [size], which answers [off] for a record it accepts and a negative
+    [int] otherwise, unless [check] is [false] (defaults to [true]). Each
+    function it writes is named apart from [taken], which it adds to. [decide]
+    is given each decision the walks take, in the order it writes them. On
+    OxCaml the walks open with the modules of the runtime they read, unless
+    [modules] is [false] (defaults to [true]), for walks written after others.
+*)
 
 val pp_fold :
   Format.formatter -> name:string -> size:int option -> fold list -> unit

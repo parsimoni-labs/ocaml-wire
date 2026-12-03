@@ -480,7 +480,7 @@ let[@inline always] fold_step_frames buf off len ~stride ~init ~f ~invalid =
     done);
   !acc
 
-let[@inline always] step_next_opaque ~base ~init ~next ~f ~f6_ipv4_ihl
+let[@inline always] step_seq_opaque ~base ~init ~next ~f ~f6_ipv4_ihl
     ~f9_ipv4_total_length ~f14_ipv4_protocol ~e5 =
   let n9 = Int64.sub f9_ipv4_total_length (Int64.shift_left f6_ipv4_ihl 2) in
   let e10 = e5 + Int64.to_int n9 in
@@ -490,8 +490,8 @@ let[@inline always] step_next_opaque ~base ~init ~next ~f ~f6_ipv4_ihl
       (Some (Wire_runtime.UInt8.unsafe_of_int (Int64.to_int f14_ipv4_protocol)))
     ~ipv4_tcp_dst_port:None
 
-let[@inline always] step_next_tcp ~buf ~base ~init ~next ~f ~invalid
-    ~f6_ipv4_ihl ~f9_ipv4_total_length ~f14_ipv4_protocol ~e5 =
+let[@inline always] step_seq_tcp ~buf ~base ~init ~next ~f ~invalid ~f6_ipv4_ihl
+    ~f9_ipv4_total_length ~f14_ipv4_protocol ~e5 =
   let n11 = Int64.sub f9_ipv4_total_length (Int64.shift_left f6_ipv4_ihl 2) in
   let e12 = e5 + Int64.to_int n11 in
   let b13 = base + Int64.to_int (Int64.shift_left f6_ipv4_ihl 2) in
@@ -516,8 +516,8 @@ let[@inline always] step_next_tcp ~buf ~base ~init ~next ~f ~invalid
              (Wire_runtime.UInt16.unsafe_of_int
                 (Int64.to_int f20_ipv4_tcp_dst_port)))
 
-let[@inline always] step_next_udp ~buf ~base ~init ~next ~f ~invalid
-    ~f6_ipv4_ihl ~f9_ipv4_total_length ~f14_ipv4_protocol ~e5 =
+let[@inline always] step_seq_udp ~buf ~base ~init ~next ~f ~invalid ~f6_ipv4_ihl
+    ~f9_ipv4_total_length ~f14_ipv4_protocol ~e5 =
   let n17 = Int64.sub f9_ipv4_total_length (Int64.shift_left f6_ipv4_ihl 2) in
   let e18 = e5 + Int64.to_int n17 in
   let b19 = base + Int64.to_int (Int64.shift_left f6_ipv4_ihl 2) in
@@ -536,23 +536,23 @@ let[@inline always] step_next_udp ~buf ~base ~init ~next ~f ~invalid
              (Wire_runtime.UInt8.unsafe_of_int (Int64.to_int f14_ipv4_protocol)))
         ~ipv4_tcp_dst_port:None
 
-let[@inline always] step_next_tcp_cases ~buf ~base ~init ~next ~f ~invalid ~bw3
+let[@inline always] step_seq_tcp_cases ~buf ~base ~init ~next ~f ~invalid ~bw3
     ~f6_ipv4_ihl ~f9_ipv4_total_length ~f14_ipv4_protocol ~e5 =
   let[@local] c2_j8 () =
-    step_next_opaque ~base ~init ~next ~f ~f6_ipv4_ihl ~f9_ipv4_total_length
+    step_seq_opaque ~base ~init ~next ~f ~f6_ipv4_ihl ~f9_ipv4_total_length
       ~f14_ipv4_protocol ~e5
   in
   if (Int64.logand bw3 16383L : int64) = 0L then
     if (f14_ipv4_protocol : int64) = 6L then
-      step_next_tcp ~buf ~base ~init ~next ~f ~invalid ~f6_ipv4_ihl
+      step_seq_tcp ~buf ~base ~init ~next ~f ~invalid ~f6_ipv4_ihl
         ~f9_ipv4_total_length ~f14_ipv4_protocol ~e5
     else if (f14_ipv4_protocol : int64) = 17L then
-      step_next_udp ~buf ~base ~init ~next ~f ~invalid ~f6_ipv4_ihl
+      step_seq_udp ~buf ~base ~init ~next ~f ~invalid ~f6_ipv4_ihl
         ~f9_ipv4_total_length ~f14_ipv4_protocol ~e5
     else c2_j8 ()
   else c2_j8 ()
 
-let[@inline always] step_next_ipv4 ~buf ~base ~stop ~init ~next ~f ~invalid =
+let[@inline always] step_seq_ipv4 ~buf ~base ~stop ~init ~next ~f ~invalid =
   if (stop : int) < 34 then invalid init
   else
     let w14 = Wire_runtime.Unchecked.i64be buf (base + 14) in
@@ -575,28 +575,42 @@ let[@inline always] step_next_ipv4 ~buf ~base ~stop ~init ~next ~f ~invalid =
         if (f9_ipv4_total_length : int64) > Int64.sub (Int64.of_int stop) 14L
         then invalid init
         else
-          step_next_tcp_cases ~buf ~base ~init ~next ~f ~invalid ~bw3
+          step_seq_tcp_cases ~buf ~base ~init ~next ~f ~invalid ~bw3
             ~f6_ipv4_ihl ~f9_ipv4_total_length ~f14_ipv4_protocol ~e5
 
-let[@inline always] step_next_record ~buf ~base ~stop ~init ~next ~f ~invalid =
+let[@inline always] step_seq_record ~buf ~base ~stop ~init ~next ~f ~invalid =
   if (stop : int) < 14 then invalid init
   else
     let f3_ether_type =
       Int64.of_int (Wire_runtime.Unchecked.u16be buf (base + 12))
     in
     if (f3_ether_type : int64) = 2048L then
-      step_next_ipv4 ~buf ~base ~stop ~init ~next ~f ~invalid
+      step_seq_ipv4 ~buf ~base ~stop ~init ~next ~f ~invalid
     else
       let () = next := base + 14 in
       f init ~ipv4_protocol:None ~ipv4_tcp_dst_port:None
 
-let[@inline always] fold_step_next buf ~next off len ~init ~f ~invalid =
+let[@inline always] fold_step_seq buf ~refused ~init ~f =
+  let next = ref 0 in
+  let invalid a =
+    next := -1;
+    a
+  in
   let length = Bytes.length buf in
-  if off < 0 || len > length - off then invalid init
-  else
-    let base = off in
-    let stop = len in
-    step_next_record ~buf ~base ~stop ~init ~next ~f ~invalid
+  let acc = ref init and cursor = ref 0 in
+  while !cursor < length do
+    let base = !cursor in
+    let stop = length - base in
+    let init = !acc in
+    acc := step_seq_record ~buf ~base ~stop ~init ~next ~f ~invalid;
+    let n = !next in
+    if n > base then cursor := n
+    else begin
+      if n < 0 then refused := base;
+      cursor := length
+    end
+  done;
+  !acc
 
 let[@inline always] check_opaque ~off = off
 
@@ -1872,24 +1886,10 @@ let[@inline] fold (type a) ?stride ?offs ?lens ?invalid buf ~(init : a) ~f :
   | None, None, None ->
       if Option.is_some invalid then
         invalid_arg "EthernetStack.fold: ~invalid with records back to back";
-      let length = Bytes.length buf in
-      let next = ref 0 and off = ref 0 and acc = ref init in
       let refused = ref (-1) in
-      while !off < length do
-        match
-          fold_step_next buf ~next !off (length - !off) ~init:!acc ~f
-            ~invalid:stop
-        with
-        | exception Refused a ->
-            acc := a;
-            refused := !off;
-            off := length
-        | a ->
-            acc := a;
-            off := if !next <= !off then length else !next
-      done;
-      if !refused < 0 then Ok !acc
-      else Error (window_error buf !refused (length - !refused), !acc)
+      let acc = fold_step_seq buf ~refused ~init ~f in
+      if !refused < 0 then Ok acc
+      else Error (window_error buf !refused (Bytes.length buf - !refused), acc)
   | Some stride, None, None -> (
       if stride <= 0 then
         invalid_arg "EthernetStack.fold: ~stride is not positive";

@@ -1187,32 +1187,127 @@ let pp_step_within ?trace s m =
        @\n"
       s.fold buf (consumer s) within (length_of s) (consumer s)
 
-(* [<fold>_next buf ~next off len], the walk of a record of records back to
-   back: [_within], which also sets [next] to where the record it accepts
-   ends, so that the fold finds the next record without walking this one
-   again. *)
-let pp_step_next s m =
-  let name = s.fold ^ "_next" in
+(* [<fold>_seq buf ~refused ~init ~f], the fold of records of variable size
+   back to back from offset 0 to the end of [buf]: a loop whose cursor lies
+   in [buf] by its own condition, so each record is walked over the bytes
+   from the cursor to the end with no test of its window, and with no
+   exception handler around it. The walk sets [next] to where the record it
+   accepts ends, and the loop goes on from there. A record of no bytes would
+   not move it: unless the walk starts with the bound check of a prefix, the
+   loop stops there.
+
+   On OxCaml the walk is written in the loop, uncut, and answers an unboxed
+   pair: the accumulator and [next], an [int64_u], so that the cursor is
+   never tagged. A refused record at [base] answers [length + 1 + base] for
+   [next], past the end, which ends the loop with no test of its own, and
+   [refused] is found from it once, after the loop. An iteration
+   walks two records, the second where the first leaves the cursor in
+   [buf], so that the loop polls and branches back once per two records.
+   On OCaml the walk sets the [int ref] [next], to [-1] where it refuses the
+   record. *)
+(* The walk of [<step>_seq] on OxCaml: uncut, it answers [#(acc, next)]. *)
+let seq_walk_unboxed s m ~name ~scope =
+  let ends (w : w) (p : pos) =
+    let e =
+      match p.var with Some v -> Fmt.str "U.add base %s" v | None -> "base"
+    in
+    let at = w.disp + p.at in
+    let e = if at = 0 then e else Fmt.str "U.add (%s) #%dL" e at in
+    pf w "let next = %s in@\n" e
+  in
+  let accept = accept s m "init" in
+  pp_scan ~ends ~name ~scope s ~reject:"#(init, U.add length (U.add base #1L))"
+    ~accept:(fun w ->
+      pf w "#((@\n";
+      accept w;
+      pf w "), next)@\n")
+
+(* The walk of [<step>_seq] on OCaml: it sets the [int ref] [next]. *)
+let seq_walk_boxed ?cuts s m ~name ~scope =
+  let ends (w : w) (p : pos) =
+    let var = match p.var with Some v -> " + " ^ v | None -> "" in
+    let at = w.disp + p.at in
+    let at = if at = 0 then "" else Fmt.str " + %d" at in
+    pf w "let () = next := %s%s%s in@\n" w.base var at
+  in
+  pp_scan ?cuts ~ends ~name ~scope s ~reject:(reject s m "init")
+    ~accept:(accept s m "init")
+
+(* The loop of [<step>_seq] on OxCaml, around the walk [body], unrolled by
+   two. Unless the walk [moves] the cursor by its own bound check, a record
+   of no bytes ends the loop. *)
+let pp_seq_loop_unboxed ppf ~moves body =
+  let advance =
+    if moves then "next" else "if U.compare next base > 0 then next else length"
+  in
+  let step =
+    Fmt.str
+      "let base = cursor in@\n\
+       let stop = U.sub length cursor in@\n\
+       let init = acc in@\n\
+       let #(a, next) = (@\n\
+       %s) in@\n\
+       acc <- a;@\n\
+       cursor <- %s"
+      body advance
+  in
+  Fmt.pf ppf
+    "let length = U.of_int (Bytes.length buf) in@\n\
+     let mutable acc = init in@\n\
+     let mutable cursor = #0L in@\n\
+     while U.compare cursor length < 0 do@\n\
+     (%s);@\n\
+     if U.compare cursor length < 0 then begin@\n\
+     %s@\n\
+     end@\n\
+     done;@\n\
+     if U.compare cursor length > 0 then@\n\
+     refused := U.to_int (U.sub (U.sub cursor length) #1L);@\n\
+     acc@\n\
+     @\n"
+    step step
+
+(* The loop of [<step>_seq] on OCaml, around the walk [body]. *)
+let pp_seq_loop_boxed ppf body =
+  Fmt.pf ppf "let next = ref 0 in@\n";
+  if mentions "invalid" body then
+    Fmt.pf ppf "let invalid a = next := -1; a in@\n";
+  Fmt.pf ppf
+    "let length = Bytes.length buf in@\n\
+     let acc = ref init and cursor = ref 0 in@\n\
+     while !cursor < length do@\n\
+     let base = !cursor in@\n\
+     let stop = length - base in@\n\
+     let init = !acc in@\n\
+     acc := (@\n\
+     %s);@\n\
+     let n = !next in@\n\
+     if n > base then cursor := n@\n\
+     else begin@\n\
+     if n < 0 then refused := base;@\n\
+     cursor := length@\n\
+     end@\n\
+     done;@\n\
+     !acc@\n\
+     @\n"
+    body
+
+let pp_step_seq s m =
+  let name = s.fold ^ "_seq" in
+  let unboxed = rep s.m.num = Unboxed in
   with_cuts s name (fun s cuts ->
       let body = Buffer.create 4096 in
       let ppf = Format.formatter_of_buffer body in
-      let ends (w : w) (p : pos) =
-        let int x = if rep w.m.num = Unboxed then "U.to_int " ^ x else x in
-        let var = match p.var with Some v -> " + " ^ int v | None -> "" in
-        let at = w.disp + p.at in
-        let at = if at = 0 then "" else Fmt.str " + %d" at in
-        pf w "let () = next := %s%s%s in@\n" (int w.base) var at
-      in
-      pp_entry ?cuts ~length:"length" ~unboxed_length:true ~ends ~name
-        ~scope:(scope s [ ("init", None); ("next", None) ])
-        { s with ppf } ~reject:(reject s m "init") ~accept:(accept s m "init");
+      let scope = scope s [ ("init", None); ("next", None) ] in
+      if unboxed then seq_walk_unboxed { s with ppf } m ~name ~scope
+      else seq_walk_boxed ?cuts { s with ppf } m ~name ~scope;
       Format.pp_print_flush ppf ();
       let body = Buffer.contents body in
-      Fmt.pf s.ppf
-        "let[@inline always] %s %s ~next off len ~init%s =@\n\
-         let length = %s in@\n\
-         %s@\n"
-        name s.m.src.buf (consumer s) (length_of s) body)
+      Fmt.pf s.ppf "let[@inline always] %s %s ~refused ~init%s =@\n" name
+        s.m.src.buf
+        (if Option.is_some s.args then " ~f" else "");
+      if unboxed then pp_seq_loop_unboxed s.ppf ~moves:(checks_len s.plan) body
+      else pp_seq_loop_boxed s.ppf body)
 
 (* A visitor's fold, which calls the module [m]'s functions by name, and its
    [_index], which folds it over the frames of an index. Both go through its
@@ -1302,7 +1397,7 @@ let step_names name =
     s ^ "_frames";
     s ^ "_frames_short";
     s ^ "_back";
-    s ^ "_next";
+    s ^ "_seq";
   ]
 
 (* The walks of a module: its [fold], which takes its consumer as arguments,
@@ -1340,7 +1435,7 @@ let pp_body ?(modules = true) ~folds ~check ?size s =
       match size with
       | Some size when size > 0 -> pp_back s ~size
       | Some _ -> ()
-      | None -> pp_step_next s "")
+      | None -> pp_step_seq s "")
     folds;
   if check then begin
     pp_check ?size s;
@@ -1376,10 +1471,11 @@ let walks ?decide ?modules ~target ?(folds = []) ?(check = true) ?size ~taken
 
    [fold] places the records as its arguments say and calls the walks above:
    back to back, a record of constant size through its loop of their own
-   ([<step>_back]), any other one record at a time, from where the one before
-   ends. Without [invalid], a refused record stops the fold through a local
-   exception, and the error of the first refused record is found again, off
-   the hot path, by [check] and [validate] on its window alone. *)
+   ([<step>_back]), any other one record at a time ([<step>_seq]), from where
+   the one before ends. Without [invalid], a refused record stops the fold:
+   [<step>_seq] by setting [refused], the other loops through a local
+   exception. The error of the first refused record is found again, off the
+   hot path, by [check] and [validate] on its window alone. *)
 
 (* The errors of the first refused window, slot or frame, which [fold]
    finds off its hot path. *)
@@ -1427,9 +1523,10 @@ let pp_fold_errors ppf ~size =
     | None -> "check' buf (Bytes.length buf) ~off ~len >= 0")
 
 (* The fold of records back to back: a record of constant size through
-   [<step>_back], any other one at a time through [<step>_next], in a loop
-   rather than a recursive function, which a compiler inlines with the [f] it
-   is given. [fold] names the fold and [step] its walks. *)
+   [<step>_back], any other through [<step>_seq], loops rather than recursive
+   functions, which a compiler inlines with the [f] it is given. A record
+   [<step>_seq] refuses sets [refused] and ends its loop, with no exception
+   handler around each record. [fold] names the fold and [step] its walks. *)
 let fold_back ~fold ~step ~size =
   match size with
   | Some 0 ->
@@ -1446,23 +1543,11 @@ let fold_back ~fold ~step ~size =
         n n step n
   | None ->
       Fmt.str
-        "let length = Bytes.length buf in@\n\
-         let next = ref 0 and off = ref 0 and acc = ref init in@\n\
-         let refused = ref (-1) in@\n\
-         while !off < length do@\n\
-         match@\n\
-         %s_next buf ~next !off (length - !off) ~init:!acc ~f ~invalid:stop@\n\
-         with@\n\
-         | exception Refused a ->@\n\
-         acc := a;@\n\
-         refused := !off;@\n\
-         off := length@\n\
-         | a ->@\n\
-         acc := a;@\n\
-         off := if !next <= !off then length else !next@\n\
-         done;@\n\
-         if !refused < 0 then Ok !acc@\n\
-         else Error (window_error buf !refused (length - !refused), !acc)"
+        "let refused = ref (-1) in@\n\
+         let acc = %s_seq buf ~refused ~init ~f in@\n\
+         if !refused < 0 then Ok acc@\n\
+         else Error (window_error buf !refused (Bytes.length buf - !refused), \
+         acc)"
         step
 
 (* The iter beside the fold [f]: the fold of [()], whose [f] passes the

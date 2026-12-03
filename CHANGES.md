@@ -278,6 +278,12 @@
   buffer's bounds once and walks up to eight records per iteration, so a loop
   over small records polls once per iteration (#632, @samoht)
 
+- A generated fold over records of variable size back to back walks each record
+  with no exception handler around it and no test of its window, and on OxCaml
+  keeps its cursor untagged and walks two records per iteration: a fold over
+  whole space packets runs 38 instructions per packet on OxCaml where it ran
+  64 (#646, @samoht)
+
 - A generated fold reads the next frame's place and kind before it walks the
   current one: its MAWI scan takes 28% fewer cycles on OxCaml, fewer than
   `pnet_packet`, and 18 to 29% fewer on OCaml (#516, #520, #558, @samoht)

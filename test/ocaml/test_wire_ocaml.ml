@@ -1278,7 +1278,7 @@ let words s =
 (* [n] optional fields nested inside each other, a fold of every field.
    Each target writes the walks of [fold_step], [fold_step_frames] and
    [fold_step_index], whose loops walk a frame through functions cut out of
-   it, [fold_step_next], which walks the records back to back, and [fold],
+   it, [fold_step_seq], which walks the records back to back, and [fold],
    which places the records. Past the first four levels, whose outputs are
    immutable, a level costs a walk about 15 lines: its three slots, the bound
    checks and reads of its two prefixes, its presence, its join and the jumps
