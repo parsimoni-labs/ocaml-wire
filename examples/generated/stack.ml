@@ -1831,7 +1831,13 @@ let validate buf ~off =
   if is_valid buf off then Ok () else first_error buf off
 
 let encode (r : record) buf ~off =
-  if off < 0 then Wire_runtime.Errors.negative_offset off;
+  if off < 0 then
+    Wire_runtime.Errors.encode_too_short ~name:codec_name ~size:min_size
+      ~len:(Bytes.length buf) off;
+  let size = encode_at ~write:false r Bytes.empty 0 in
+  if off > Bytes.length buf - size then
+    Wire_runtime.Errors.encode_too_short ~name:codec_name ~size
+      ~len:(Bytes.length buf) off;
   let stop = encode_at ~write:true r buf off in
   if check' buf (Bytes.length buf) ~off ~len:(stop - off) < 0 then
     invalid_arg (codec_name ^ ": the record does not pass its own checks")

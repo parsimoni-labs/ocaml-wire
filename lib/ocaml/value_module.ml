@@ -1598,18 +1598,38 @@ let root_check ?(fn = "check'") t ~stop =
       Fmt.str "%s buf (Bytes.length buf) ~off ~len:(%s - off)%s" fn stop args
 
 (* [encode], which checks what it wrote: to its end, or over the record's
-   own bytes for a codec of constant size, whose end is not bound. *)
+   own bytes for a codec of constant size, whose end is not bound. As
+   [Codec.encode], it writes nothing into a buffer the record does not fit,
+   at an offset it does not take. *)
 let pp_root_encode ppf t =
   let r = t.V.root in
   let args = V.inputs_args r in
+  let too_short size =
+    Fmt.str
+      "%s.encode_too_short ~name:codec_name ~size:%s ~len:(Bytes.length buf) \
+       off"
+      errors size
+  in
+  let fits =
+    match t.V.size with
+    | Some n ->
+        Fmt.str "if off < 0 || off > Bytes.length buf - %d then %s;" n
+          (too_short (string_of_int n))
+    | None ->
+        Fmt.str
+          "if off < 0 then %s;@\n\
+           let size = encode_at ~write:false%s r Bytes.empty 0 in@\n\
+           if off > Bytes.length buf - size then %s;"
+          (too_short "min_size") args (too_short "size")
+  in
   Fmt.pf ppf
     "let encode (r : record) buf ~off%s =@\n\
-     %sif off < 0 then %s.negative_offset off;@\n\
+     %s%s@\n\
      %s@\n\
      if %s < 0 then@\n\
      invalid_arg (codec_name ^ \": the record does not pass its own checks\")@\n\
      @\n"
-    (V.inputs_public r) (V.inputs_convert r) errors
+    (V.inputs_public r) (V.inputs_convert r) fits
     (if Option.is_some t.V.size then
        Fmt.str "ignore (encode_at ~write:true%s r buf off : int);" args
      else Fmt.str "let stop = encode_at ~write:true%s r buf off in" args)
