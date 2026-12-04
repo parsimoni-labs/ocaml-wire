@@ -319,7 +319,8 @@ let codecs =
 
 type regression = { codec : string; input : string; property : string }
 
-let regressions =
+(* The inputs today's forms were found to fail on. *)
+let today =
   [
     (* A casetype's default case declares [~tag:0xFF] and its [project]
        answers that tag (Fuzz_gen.casetype_u8), so the codec writes 0xFF
@@ -355,16 +356,28 @@ let regressions =
        field, where its own validator and the codec's decoder answer the end
        of input at that offset. *)
     { codec = "zeroterm"; input = ""; property = "decode at offset 1" };
-    (* Open defect of the next form: the [refused] Wire_gen.ir lowers for a
-       constraint on a field of a nested record names the field alone, [b],
-       where the codec names its path, [f1.b]: a = 4 breaks [b]'s constraint
-       a < 4 in the record of [f1]. *)
+  ]
+
+(* The inputs the next form was found to fail on. *)
+let next =
+  [
+    (* The [refused] Wire_gen.ir lowered for a constraint on a field of a
+       nested record named the field alone, [b], where the codec names its
+       path, [f1.b]: a = 4 breaks [b]'s constraint a < 4 in the record of
+       [f1]. *)
     {
       codec = "smp43_(u64be,fconstraint)";
       input = "\000\000\000\000\000\000\000\000\004\000";
       property = "validate at offset 0";
     };
+    (* Open defect of the next form: a setter Wire_rust_next prints, at a
+       negative offset, answers the end of input with [got] the bytes from
+       that offset to the end of the buffer, more than the buffer holds,
+       where its check and its decoder answer that no byte is left. *)
+    { codec = "smp2_u16"; input = "\000\000"; property = "set at offset -3" };
   ]
+
+let regressions = today @ next
 
 (* {1 Outcomes} *)
 
