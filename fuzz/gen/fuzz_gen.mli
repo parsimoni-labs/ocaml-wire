@@ -553,9 +553,15 @@ val case :
     discriminator equals [~index]. *)
 
 val default_case :
-  tag:int -> 'w t -> inject:('w -> 'a) -> project:('a -> 'w option) -> 'a case
+  tag:int ->
+  'w t ->
+  inject:(int -> 'w -> 'a) ->
+  project:('a -> (int * 'w) option) ->
+  'a case
 (** [default_case ~tag inner ~inject ~project] is the fallback case used when no
-    tagged case matches; [~tag] is the byte written on encode. *)
+    tagged case matches: [inject] takes the tag it caught, and the encoder
+    writes the tag [project] answers, as {!Wire.default}'s. Positives carry the
+    tag [tag]. *)
 
 val casetype_u8 : string -> 'a case list -> 'a t
 (** [casetype_u8 name cases] generates for

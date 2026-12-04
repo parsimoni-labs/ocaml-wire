@@ -171,19 +171,29 @@ val case :
     discriminator equals [~index]. *)
 
 val default_case :
-  tag:int -> 'w t -> inject:('w -> 'a) -> project:('a -> 'w option) -> 'a case
-(** [default_case ~tag inner ~inject ~project] is the fallback case; [~tag] is
-    the byte written on encode. *)
+  tag:int ->
+  'w t ->
+  inject:(int -> 'w -> 'a) ->
+  project:('a -> (int * 'w) option) ->
+  'a case
+(** [default_case ~tag inner ~inject ~project] is the fallback case: [inject]
+    takes the tag it caught, and the encoder writes the tag [project] answers,
+    as {!Wire.default}'s. Positives carry the tag [tag]. *)
 
 val combine_env_strategies : env_strategy option list -> env_strategy option
 (** [combine_env_strategies parts] binds every part's params on the composite's
     own env, or is [None] when no part has any. *)
 
 val casetype_tagged :
-  string -> 'tag Wire.typ -> (int -> 'tag) -> 'a case list -> 'a t
-(** [casetype_tagged name tag lift cases] generates for a casetype over the
-    discriminator [tag], with [lift] carrying a case index into the tag's
-    carrier. *)
+  string ->
+  'tag Wire.typ ->
+  (int -> 'tag) ->
+  ('tag -> int) ->
+  'a case list ->
+  'a t
+(** [casetype_tagged name tag lift unlift cases] generates for a casetype over
+    the discriminator [tag], with [lift] carrying a case index into the tag's
+    carrier and [unlift] the tag a default case caught out of it. *)
 
 val casetype_u8 : string -> 'a case list -> 'a t
 (** [casetype_u8 name cases] generates for

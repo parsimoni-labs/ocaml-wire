@@ -1184,21 +1184,30 @@ let union_literal =
 
 (* {1 Casetype} *)
 
+(* A case of tag [index], [None] for the default, whose values carry the tag
+   they were decoded with; [positive] makes values of tag [tag]. *)
 type 'a case =
   | Case : {
       index : int option;
-      default_tag : int option;
+      tag : int;
       inner : 'w t;
-      inject : 'w -> 'a;
-      project : 'a -> 'w option;
+      inject : int -> 'w -> 'a;
+      project : 'a -> (int * 'w) option;
     }
       -> 'a case
 
 let case ~index inner ~inject ~project =
-  Case { index = Some index; default_tag = None; inner; inject; project }
+  Case
+    {
+      index = Some index;
+      tag = index;
+      inner;
+      inject = (fun _ w -> inject w);
+      project = (fun a -> Option.map (fun w -> (index, w)) (project a));
+    }
 
 let default_case ~tag inner ~inject ~project =
-  Case { index = None; default_tag = Some tag; inner; inject; project }
+  Case { index = None; tag; inner; inject; project }
 
 (* Combine the env strategies of a composite's parts: bind every part's params
    (by name) on the composite's own env. A record or casetype that contains a
@@ -1222,29 +1231,30 @@ let combine_env_strategies (strategies : env_strategy option list) :
       Some { positive; fuzz }
 
 (* Convert one composer case to a Wire casetype branch. The tag is written as
-   an [int] and lifted into the discriminator's carrier here. The composer's
-   default branch ignores the matched tag and always re-encodes the fixed [t],
-   so adapt to the tag-aware API. *)
-let casetype_case_def_with lift (Case c) =
-  match (c.index, c.default_tag) with
-  | Some i, _ ->
-      Wire.case ~index:(lift i) c.inner.typ ~inject:c.inject ~project:c.project
-  | None, Some t ->
-      let t = lift t in
+   an [int], lifted into the discriminator's carrier by [lift] and read back
+   by [unlift]. The default branch's value holds the tag it caught, which the
+   encoder writes back, so its bytes round-trip as Wire.default documents:
+   the module a generator writes from the codec holds that tag too. *)
+let casetype_case_def_with lift unlift (Case c) =
+  match c.index with
+  | Some i ->
+      Wire.case ~index:(lift i) c.inner.typ ~inject:(c.inject i)
+        ~project:(fun a -> Option.map snd (c.project a))
+  | None ->
       Wire.default c.inner.typ
-        ~inject:(fun _tag w -> c.inject w)
-        ~project:(fun a -> Option.map (fun w -> (t, w)) (c.project a))
-  | None, None -> invalid_arg "casetype_u8: case must supply ~index or ~tag"
+        ~inject:(fun t w -> c.inject (unlift t) w)
+        ~project:(fun a -> Option.map (fun (t, w) -> (lift t, w)) (c.project a))
 
 (* The discriminator is a parameter because a casetype dispatches on any enum,
    and an enum takes any base with an integer view: the tag reaches the
    case-index projection wrapped in a [lookup]'s map, behind a [where], or over
    a 64-bit base. Generating only a bare [uint8] tag left every one of those
    carriers unreached. [lift] carries a case's integer index into whatever the
-   tag's carrier turns out to be. *)
-let casetype_tagged name tag lift cases =
+   tag's carrier turns out to be, and [unlift] carries the tag a default case
+   caught back. *)
+let casetype_tagged name tag lift unlift cases =
   let typ =
-    Wire.casetype name tag (List.map (casetype_case_def_with lift) cases)
+    Wire.casetype name tag (List.map (casetype_case_def_with lift unlift) cases)
   in
   let codec = codec_of_typ typ in
   let n = max 1 (List.length cases) in
@@ -1257,7 +1267,7 @@ let casetype_tagged name tag lift cases =
         Alcobar.map
           Alcobar.[ c.inner.positive ]
           (fun (w, _inner_bytes) ->
-            let v = c.inject w in
+            let v = c.inject c.tag w in
             let env =
               Option.map
                 (fun (s : env_strategy) -> s.positive (Wire.Codec.env codec))
@@ -1275,7 +1285,7 @@ let casetype_tagged name tag lift cases =
     List.exists
       (fun (Case c) ->
         match (c.project a, c.project b) with
-        | Some wa, Some wb -> c.inner.equal wa wb
+        | Some (ta, wa), Some (tb, wb) -> ta = tb && c.inner.equal wa wb
         | _ -> false)
       cases
   in
@@ -1291,7 +1301,8 @@ let casetype_tagged name tag lift cases =
     adversarial_value = None;
   }
 
-let casetype_u8 name cases = casetype_tagged name Wire.uint8 Wire.UInt8.v cases
+let casetype_u8 name cases =
+  casetype_tagged name Wire.uint8 Wire.UInt8.v Wire.UInt8.to_int cases
 
 (* A direct [Wire.casetype] over a wider discriminator, with a default branch
    that preserves the actual unclaimed tag. This mirrors [Wire.default]'s API

@@ -116,8 +116,8 @@ let registry_casetype =
         ~inject:(fun v -> `B v)
         ~project:(function `B v -> Some v | _ -> None);
       default_case ~tag:0xFF uint8
-        ~inject:(fun v -> `Other v)
-        ~project:(function `Other v -> Some v | _ -> None);
+        ~inject:(fun t v -> `Other (t, v))
+        ~project:(function `Other (t, v) -> Some (t, v) | _ -> None);
     ]
 
 (* Case bodies of bytes of a literal size, explicit and the default. *)
@@ -131,8 +131,8 @@ let registry_casetype_literal =
         ~inject:(fun v -> `None v)
         ~project:(function `None v -> Some v | _ -> None);
       default_case ~tag:0xFF (byte_slice 2)
-        ~inject:(fun v -> `Slice v)
-        ~project:(function `Slice v -> Some v | _ -> None);
+        ~inject:(fun t v -> `Slice (t, v))
+        ~project:(function `Slice (t, v) -> Some (t, v) | _ -> None);
     ]
 
 (* One casetype per integer carrier an enum base can take. Each dispatches the
@@ -151,26 +151,26 @@ let tagged_cases =
 let registry_casetype_enum_tag =
   casetype_tagged "RegEnumTag"
     (Wire.enum "RegEnumTagKind" [ ("A", 1); ("B", 2) ] Wire.uint8)
-    Wire.UInt8.v tagged_cases
+    Wire.UInt8.v Wire.UInt8.to_int tagged_cases
 
 let registry_casetype_lookup_tag =
   casetype_tagged "RegLookupTag"
     (Wire.enum "RegLookupTagKind"
        [ ("A", 1); ("B", 2) ]
        (Wire.lookup [ 0; 1; 2 ] Wire.uint8))
-    Fun.id tagged_cases
+    Fun.id Fun.id tagged_cases
 
 let registry_casetype_u64_tag =
   casetype_tagged "RegU64Tag"
     (Wire.enum "RegU64TagKind" [ ("A", 1); ("B", 2) ] Wire.uint64)
-    Wire.UInt64.of_int tagged_cases
+    Wire.UInt64.of_int Wire.UInt64.to_int tagged_cases
 
 (* A casetype dispatching on an enum whose type and case names are 3D and F*
    keywords: each case label is the escaped enum constant. *)
 let registry_casetype_keyword_tag =
   casetype_tagged "RegKeywordTag"
     (Wire.enum "end" [ ("in", 1); ("of", 2) ] Wire.uint8)
-    Wire.UInt8.v tagged_cases
+    Wire.UInt8.v Wire.UInt8.to_int tagged_cases
 
 let unsigned_scalar_gens =
   [
