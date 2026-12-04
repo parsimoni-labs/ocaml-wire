@@ -1,0 +1,52 @@
+(* The next form, OCaml and Rust, driven through the differential machine
+   ({!Diff_backend.Make}) on every codec of {!Diff_backend.codecs}: each
+   operation whose members Wire_gen.ir writes is compared with the codec, and
+   fails the test where it disagrees; each other is refused, and the refusals
+   the report prints, per form and per operation, are the coverage of the next
+   form. The modules of the generators' lists are compiled, and evaluated. *)
+
+module Ocaml = Diff_backend.Make (Next_backend.Ocaml (Next_index))
+module Rust = Diff_backend.Make (Next_backend.Rust (Next_index))
+
+(* Random inputs of up to 96 bytes, biased to 0 and 0xff, from a fixed seed. *)
+let inputs =
+  let st = Random.State.make [| 42 |] in
+  let byte () =
+    match Random.State.int st 6 with
+    | 0 | 1 -> '\000'
+    | 2 -> '\xff'
+    | _ -> Char.chr (Random.State.int st 256)
+  in
+  List.init 256 (fun _ ->
+      Bytes.init (Random.State.int st 97) (fun _ -> byte ()))
+
+(* How many codecs' OCaml trees hold each function. *)
+let present () =
+  let counts = Hashtbl.create 16 in
+  let count (m : Next_backend.members) =
+    List.iter
+      (fun n ->
+        Hashtbl.replace counts n
+          (1 + Option.value ~default:0 (Hashtbl.find_opt counts n)))
+      m.present
+  in
+  List.iter (fun (_, make) -> count (make ())) Next_index.structured;
+  List.iter
+    (fun (label, make) ->
+      count (make (List.assoc label Diff_ocaml.scan_codecs)))
+    Next_index.sampled;
+  List.sort compare (List.of_seq (Hashtbl.to_seq counts))
+
+let () =
+  List.iter (fun f -> f ()) Next_index.listed;
+  let ocaml = Ocaml.report () in
+  let rust = Rust.report () in
+  List.iter (fun (_, check) -> List.iter check inputs) (Ocaml.cases ());
+  Fmt.pr "next-ocaml: %d codecs lowered, %d refused; functions held: %a@."
+    (List.length Next_index.sampled + List.length Next_index.structured)
+    (List.length Next_index.refused)
+    Fmt.(list ~sep:comma (pair ~sep:(any " ") string int))
+    (present ());
+  Fmt.pr "next-ocaml: %s@.next-rust: %s@."
+    (if ocaml then "every operation driven" else "operations refused, as above")
+    (if rust then "every operation driven" else "operations refused, as above")
