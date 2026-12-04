@@ -93,14 +93,16 @@ let too_wide (f : field) (x : Ir.t) =
 let out_of_range_error ~at (f : field) x : Ir.t =
   Err { at; field = [ f.name ]; error = Range x }
 
-(* The codec's error for the [size] bytes at [at] that [buf] does not hold. *)
+(* The codec's error for the [size] bytes at [at] that [buf] does not hold:
+   [got] the bytes left from [at], none where [at] is negative or past the
+   end. *)
 let eof_error ?(field = []) ~size buf ~at : Ir.t =
-  Err
-    {
-      at;
-      field;
-      error = Eof { expected = int size; got = Op (Int, Sub, Length buf, at) };
-    }
+  let outside =
+    Ir.Or
+      (Cmp (Int, Signed, Lt, at, int 0), Cmp (Int, Signed, Gt, at, Length buf))
+  in
+  let got = Ir.If (outside, int 0, Op (Int, Sub, Length buf, at)) in
+  Err { at; field; error = Eof { expected = int size; got } }
 
 let ok : Ir.t = Make ("Ok", [ Tuple [] ])
 
@@ -427,6 +429,14 @@ let setter_rs (name, (f : field)) =
             fail = Fail (eof_error ~field:[ f.name ] ~size:n buf ~at:(Var k));
           } )
   in
+  (* A negative [at] is the end of input, though the field's own offset
+     may land in [buf]. *)
+  let guard : Ir.t =
+    If
+      ( Cmp (Int, Signed, Lt, Var at, int 0),
+        Fail (eof_error ~field:[ f.name ] ~size:n buf ~at:(Var at)),
+        guard )
+  in
   let body =
     match too_wide f (plain t f (Var x)) with
     | None -> guard
@@ -442,7 +452,8 @@ let setter_rs (name, (f : field)) =
          "Writes [x] in place as the accessor [%s] reads it in the record at \
           [at]. No check reads the field, so the record still passes its \
           check. Answers the codec's error for a value the field cannot hold, \
-          and for a record past the end of [buf]."
+          and for a record past the end of [buf]: a negative [at] is the end \
+          of input."
          name)
     ~attrs:[ Ir.Inline ] ("set_" ^ name)
     [ (Pos, buf); (Pos, at); (Pos, x) ]

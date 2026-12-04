@@ -86,9 +86,11 @@ fn pos(x: i64) -> usize {
     if x <= 0 { 0 } else { usize::try_from(x).unwrap_or(usize::MAX) }
 }
 
+// The offset of an error: a negative one, the end of input, as its
+// `usize`, past the end of any buffer, as a caller's `off as usize` gives it.
 #[inline(always)]
 fn fail(at: i64, field: Path, kind: Kind) -> Error {
-    Error { at: pos(at), field, kind }
+    Error { at: if at < 0 { at as usize } else { pos(at) }, field, kind }
 }
 
 #[inline(always)]
