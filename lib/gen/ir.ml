@@ -141,7 +141,11 @@ type attr =
   | Method
   | Local of var
 
-type req = Holds of var * int | Is of var * t
+type req =
+  | Holds of var * int
+  | Spans of var * var
+  | Is of var * t
+  | Decreases of var * t
 
 type fn = {
   name : string;
@@ -373,7 +377,10 @@ and pp_error ppf e =
 
    [known] maps each window in scope to the bytes it is proved to hold: a
    guard's constant length, a [Within]'s [known], a [Holds] its function
-   requires. A guard of a length known only at run time proves none. *)
+   requires. A guard of a length known only at run time proves none of them;
+   when that length is a variable, [spans] maps the window to it, as a
+   [Spans] its function requires does. A window is bound once, so [spans] is
+   one table for the module. *)
 
 module Imap = Map.Make (Int)
 
@@ -382,6 +389,7 @@ exception Ill of string
 type cx = {
   fns : (string, fn) Hashtbl.t;
   bound : (int, unit) Hashtbl.t;
+  spans : (int, int) Hashtbl.t;
   mutable fn : string;
 }
 
@@ -453,13 +461,25 @@ let meets cx known name args =
               | _ ->
                   fail_wf cx "the call of %s passes %a no window of %d bytes"
                     name pp_var p n)
+          | Spans (p, q) -> (
+              match (arg p, arg q) with
+              | Some (Var w), Some (Var n)
+                when Hashtbl.find_opt cx.spans w.id = Some n.id ->
+                  ()
+              | Some (Var w), Some (Int (_, n))
+                when holds known w (Int64.to_int n) ->
+                  ()
+              | _ ->
+                  fail_wf cx "the call of %s passes %a no window of %a bytes"
+                    name pp_var p pp_var q)
           | Is (p, e) -> (
               let e = subst arg e in
               match arg p with
               | Some a when a = e -> ()
               | _ ->
                   fail_wf cx "the call of %s passes %a no %a" name pp_var p pp e
-              ))
+              )
+          | Decreases _ -> ())
         callee.requires
 
 let rec check cx known e =
@@ -483,6 +503,7 @@ let rec check cx known e =
       List.iter go [ of_; at; len; fails ];
       bind cx win;
       Option.iter (bind cx) rest;
+      (match len with Var n -> Hashtbl.replace cx.spans win.id n.id | _ -> ());
       let n = match len with Int (_, n) -> Int64.to_int n | _ -> 0 in
       check cx (Imap.add win.id n known) ok;
       go fail
@@ -555,15 +576,31 @@ let check_fn cx (f : fn) =
   List.iter (fun (_, x) -> bind cx x) f.params;
   let known =
     List.fold_left
-      (fun k -> function Holds (w, n) -> Imap.add w.id n k | Is _ -> k)
+      (fun k -> function
+        | Holds (w, n) -> Imap.add w.id n k
+        | Spans (w, n) ->
+            Hashtbl.replace cx.spans w.id n.id;
+            k
+        | Is _ | Decreases _ -> k)
       Imap.empty f.requires
   in
-  check cx known f.body
+  check cx known f.body;
+  List.iter
+    (function
+      | Decreases (x, _) when not (Hashtbl.mem cx.bound x.id) ->
+          fail_wf cx "decreases %a, which it does not bind" pp_var x
+      | _ -> ())
+    f.requires
 
 let wf (m : modl) =
   let fns = List.rev (List.fold_left fns_of [] m.items) in
   let cx =
-    { fns = Hashtbl.create 16; bound = Hashtbl.create 64; fn = m.name }
+    {
+      fns = Hashtbl.create 16;
+      bound = Hashtbl.create 64;
+      spans = Hashtbl.create 16;
+      fn = m.name;
+    }
   in
   List.iter (fun (f : fn) -> Hashtbl.replace cx.fns f.name f) fns;
   match List.iter (check_fn cx) fns with

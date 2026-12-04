@@ -10,3 +10,16 @@ val files : ?codec:string -> Wire_gen.t -> (string * string) list
 val main : Wire_gen.t list -> unit
 (** [main ms] is a generator's command line, [gen.exe DIR]: it writes the files
     of each of [ms] in [DIR]. *)
+
+(** {1 Private} *)
+
+module Private : sig
+  val files :
+    codec:string ->
+    Wire.Private.Types.struct_ ->
+    (Wire_gen.Target.t * Wire_gen.Ir.modl) list ->
+    ((string * string) list, string) result
+  (** [files ~codec s modules] is each F* file of the proof of the trees
+      [modules] of each target, for a test that builds its trees by hand. The
+      error names the node F* has no model for. *)
+end
