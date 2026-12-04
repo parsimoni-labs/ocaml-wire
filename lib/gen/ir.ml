@@ -169,6 +169,7 @@ type item =
       abstract : bool;
       doc : string;
     }
+  | Variant of { name : string; cases : (string * ty list) list; doc : string }
   | Sub of string * item list
 
 type modl = { name : string; doc : string; wide : bool; items : item list }
@@ -571,7 +572,7 @@ let rec fns_of acc = function
   | Fn f -> f :: acc
   | Rec fs -> List.rev_append fs acc
   | Sub (_, items) -> List.fold_left fns_of acc items
-  | Type _ | Record _ -> acc
+  | Type _ | Record _ | Variant _ -> acc
 
 let check_fn cx (f : fn) =
   cx.fn <- f.name;

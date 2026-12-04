@@ -1377,6 +1377,9 @@ let step_items ~ox ~skip (m : Ir.modl) =
                     (String.concat "; " fs) )
                 :: !printed
           | exception Refused why -> refused := (name, why) :: !refused)
+      | Variant { name; _ } ->
+          refused :=
+            (name, "Variant: F* has no model of a case's value") :: !refused
       | Sub (name, _) ->
           refused := (name, "Sub: an F* module holds no submodule") :: !refused)
     m.items;

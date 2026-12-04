@@ -17,8 +17,17 @@ type cx = {
   ox : bool;  (** OxCaml: local buffers, unboxed values, modes. *)
   wide : bool;  (** The module binds [mask32]. *)
   records : (string * (string * Ir.ty) list) list;
+      (** Each record's fields, by its path from the module's top. *)
+  scope : string;  (** The path of the submodule printed, ending in a dot. *)
   fns : string list;  (** The module's functions, which no local shadows. *)
 }
+
+(* The fields of the record [name], in the submodule printed or, by its
+   path, from the top. *)
+let record_fields cx name =
+  match List.assoc_opt (cx.scope ^ name) cx.records with
+  | Some fs -> Some fs
+  | None -> List.assoc_opt name cx.records
 
 (* A window is a buffer and the offset of its first byte: a variable held as
    [orep], or none, plus a constant. *)
@@ -43,6 +52,15 @@ type env = {
 }
 
 (* {1 Names} *)
+
+(* The constructor [n] of a variant of the module, named by its type's path,
+   [Body.t.Case_1]: [Body.Case_1] and its type, [Body.t]. *)
+let constructor n =
+  match List.rev (String.split_on_char '.' n) with
+  | c :: t :: up when t <> "" && Char.lowercase_ascii t.[0] = t.[0] ->
+      let up = String.concat "" (List.rev_map (fun m -> m ^ ".") up) in
+      Some (up ^ c, up ^ t)
+  | _ -> None
 
 let keywords =
   [ "and"; "as"; "asr"; "assert"; "begin"; "class"; "constraint"; "do";
@@ -524,7 +542,7 @@ let ident s =
    load, a store or a conversion is held as. *)
 
 let field_ty cx name f =
-  match List.assoc_opt name cx.records with
+  match record_fields cx name with
   | Some fields -> List.assoc_opt f fields
   | None -> None
 
@@ -746,6 +764,11 @@ let rec term env ~tail (e : Ir.t) =
         (term env ~tail d)
   | Match (x, arms) ->
       let x = expr env x in
+      let x =
+        match List.find_map (fun (c, _, _) -> constructor c) arms with
+        | Some (_, t) -> Fmt.str "(%s : %s)" x t
+        | None -> x
+      in
       Fmt.str "(match %s with\n%s)" x
         (String.concat "\n" (List.map (arm env ~tail) arms))
   | While (c, body) ->
@@ -858,6 +881,7 @@ and rt_call env f l =
   | l -> Fmt.str "(%s %s)" path (String.concat " " (List.map one l))
 
 and arm env ~tail (c, vs, b) =
+  let c = match constructor c with Some (c, _) -> c | None -> c in
   let env', ns = bind_vars env vs b in
   let pat =
     match ns with
@@ -1058,17 +1082,36 @@ and construct env c l =
   let expr env (e : Ir.t) =
     match e with Tuple l -> tuple env ~boxed:true l | e -> expr env e
   in
-  match List.assoc_opt c env.cx.records with
+  match record_fields env.cx c with
   | _ when c = "::" -> (
       match l with
       | [ x; xs ] -> Fmt.str "(%s :: %s)" (expr env x) (expr env xs)
       | _ -> fail "a cons of %d values" (List.length l))
+  | _ when c = "[]" -> "[]"
+  | _ when Option.is_some (constructor c) -> (
+      let c, t = Option.get (constructor c) in
+      match l with
+      | [] -> Fmt.str "(%s : %s)" c t
+      | [ x ] -> Fmt.str "(%s %s : %s)" c (expr env x) t
+      | l ->
+          Fmt.str "(%s (%s) : %s)" c
+            (String.concat ", " (List.map (expr env) l))
+            t)
   | Some fields when List.length fields = List.length l ->
-      let field (f, _) e =
-        let s = expr env e in
-        if s = f then f else Fmt.str "%s = %s" f s
+      (* A record of another module is named by its first field's path. *)
+      let path =
+        match String.rindex_opt c '.' with
+        | Some i -> String.sub c 0 (i + 1)
+        | None -> ""
       in
-      Fmt.str "{ %s }" (String.concat "; " (List.map2 field fields l))
+      let field i (f, _) e =
+        let s = expr env e in
+        let f' = if i = 0 then path ^ f else f in
+        if s = f' then f' else Fmt.str "%s = %s" f' s
+      in
+      Fmt.str "{ %s }"
+        (String.concat "; "
+           (List.mapi (fun i (f, e) -> field i f e) (List.combine fields l)))
   | _ when c <> "" && Char.uppercase_ascii c.[0] = c.[0] -> (
       match l with
       | [] -> c
@@ -1304,6 +1347,17 @@ let record_type cx ~mli name fields =
     name
     (String.concat "" (List.map field fields))
 
+(* A sum type: each constructor with the types it holds. *)
+let variant_type cx name cases =
+  let case (c, tys) =
+    match tys with
+    | [] -> Fmt.str "  | %s\n" c
+    | tys ->
+        Fmt.str "  | %s of %s\n" c
+          (String.concat " * " (List.map (ty ~quote:true ~boxed:true cx) tys))
+  in
+  Fmt.str "type %s =\n%s" name (String.concat "" (List.map case cases))
+
 let rec item_ml cx (i : Ir.item) =
   match i with
   | Fn f -> fn cx ~kw:"let" f
@@ -1318,7 +1372,9 @@ let rec item_ml cx (i : Ir.item) =
       record_type cx ~mli:false name fields
       ^ "\n"
       ^ if pp then record_pp name fields else ""
+  | Variant { name; cases; _ } -> variant_type cx name cases ^ "\n"
   | Sub (n, items) ->
+      let cx = { cx with scope = cx.scope ^ n ^ "." } in
       Fmt.str "module %s = struct\n%send\n\n" n
         (String.concat "" (List.map (item_ml cx) items))
 
@@ -1332,7 +1388,7 @@ let portable items =
     | Fn f -> f :: acc
     | Rec fs -> List.rev_append fs acc
     | Sub (_, is) -> List.fold_left fns acc is
-    | Type _ | Record _ -> acc
+    | Type _ | Record _ | Variant _ -> acc
   in
   let fns = List.fold_left fns [] items in
   let own (f : Ir.fn) =
@@ -1408,7 +1464,10 @@ let rec item_mli cx ~portable (i : Ir.item) =
           (if cx.ox then " @@ portable" else "")
           (pp_name name)
       else ""
+  | Variant { name; cases; doc } ->
+      variant_type cx name cases ^ Fmt.str "(** %s *)\n\n" doc
   | Sub (n, items) -> (
+      let cx = { cx with scope = cx.scope ^ n ^ "." } in
       match String.concat "" (List.map (item_mli cx ~portable) items) with
       | "" -> ""
       | body -> Fmt.str "module %s : sig\n%send\n\n" n body)
@@ -1422,11 +1481,11 @@ let header (m : Ir.modl) =
     m.name
 
 let cx target (m : Ir.modl) =
-  let rec records acc (i : Ir.item) =
+  let rec records path acc (i : Ir.item) =
     match i with
-    | Record { name; fields; _ } -> (name, fields) :: acc
-    | Sub (_, is) -> List.fold_left records acc is
-    | Fn _ | Rec _ | Type _ -> acc
+    | Record { name; fields; _ } -> (path ^ name, fields) :: acc
+    | Sub (n, is) -> List.fold_left (records (path ^ n ^ ".")) acc is
+    | Fn _ | Rec _ | Type _ | Variant _ -> acc
   in
   let rec fns acc (i : Ir.item) =
     match i with
@@ -1434,13 +1493,14 @@ let cx target (m : Ir.modl) =
     | Rec fs -> List.map (fun (f : Ir.fn) -> f.name) fs @ acc
     | Record { name; pp = true; _ } -> pp_name name :: acc
     | Sub (_, is) -> List.fold_left fns acc is
-    | Record _ | Type _ -> acc
+    | Record _ | Type _ | Variant _ -> acc
   in
   {
     target;
     ox = target.Target.local;
     wide = m.wide;
-    records = List.fold_left records [] m.items;
+    records = List.fold_left (records "") [] m.items;
+    scope = "";
     fns = List.fold_left fns [] m.items;
   }
 
