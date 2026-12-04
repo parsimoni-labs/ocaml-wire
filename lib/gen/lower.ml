@@ -116,7 +116,10 @@ let lowered target (Decl.T d as decl) =
     | Some (types, members) -> (types, members)
     | None -> ([], [])
   in
-  let loops = Lower_loops.items target decl in
+  let loops =
+    Lower_loops.items ~left target decl
+    @ Lower_loops_rust.items ~left target decl
+  in
   let reductions = Lower_reduce.items target decl in
   let others = records @ loops @ reductions in
   let items = types @ items target decl ~types ~readers:others ~left @ others in
