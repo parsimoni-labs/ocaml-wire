@@ -7,15 +7,16 @@ val lowered : (unit -> 'a) -> 'a option
 
 val check' : Target.t -> Plan.t -> size:int option -> Ir.fn
 (** [check' t plan ~size] is [check' buf length ~off], with [~len] where [size]
-    is [None]: [off] for a record the walk accepts, [-1] otherwise. *)
+    is [None]: [off] for a record the walk accepts, [-1] otherwise. Each member
+    takes each input parameter of [plan] as an [int] labelled by its id. *)
 
 val refused : Target.t -> codec:string -> Plan.t -> size:int -> Ir.fn
 (** [refused t ~codec plan ~size] is [refused buf off], the error of the record
     of constant [size] at [off], written out of line. *)
 
-val validate : unit -> Ir.fn
-(** [validate ()] is [validate buf ~off], which calls the members {!val-check'}
-    and {!val-refused} write. *)
+val validate : Plan.t -> Ir.fn
+(** [validate plan] is [validate buf ~off], which calls the members
+    {!val-check'} and {!val-refused} write. *)
 
 val frame_only : Plan.t -> bool
 (** [frame_only plan] is [true] iff only its frame refuses a record of [plan].

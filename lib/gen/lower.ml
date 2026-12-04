@@ -60,8 +60,8 @@ let items (target : Target.t) (Decl.T d) ~types ~readers =
       | _ -> None
     in
     let validate =
-      match (check', refused) with
-      | Some _, Some _ -> Some (C.validate ())
+      match (walk_plan, check', refused) with
+      | Some plan, Some _, Some _ -> Some (C.validate plan)
       | _ -> None
     in
     let check =

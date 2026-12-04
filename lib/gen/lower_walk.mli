@@ -93,6 +93,7 @@ val run :
   ?short:bool ->
   ?subs:Plan.sub list ->
   ?ends:(Plan.sub -> at:Ir.t -> limit:Ir.t -> Ir.t) ->
+  ?inputs:Ir.t Plan.Smap.t ->
   Target.t ->
   Plan.t ->
   mode ->
@@ -114,8 +115,12 @@ val run :
     or a negative position, from [at] in a window that ends at [limit], all held
     as positions are.
 
+    [inputs] is the term of each input parameter of [plan], an [int], by its id;
+    each output parameter starts at 0.
+
     Raises {!Plan.Unsupported} for a plan the walk does not cover, and
-    [Invalid_argument] for a target [plan] does not hold. *)
+    [Invalid_argument] for a target [plan] does not hold or an input [inputs]
+    lacks. *)
 
 val size : Ir.t -> int
 (** [size e] is the number of nodes of [e]. *)

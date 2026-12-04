@@ -224,7 +224,7 @@ let of_view ~known ?(params = []) ~attrs ~ret ~doc name body =
             of_ = Get (Var v, "buf");
             at = off;
             known;
-            in_ = body ~off w;
+            in_ = body ~view:(Ir.Var v) ~off w;
           };
       doc = Some doc;
     }
@@ -241,7 +241,7 @@ let boxed (f : field) =
 (* The accessor of [f], at a constant offset inside the [known] bytes of the
    view: one load. *)
 let accessor ~target ~maps ~known ~name (f : field) =
-  let value ~off w =
+  let value ~view:_ ~off w =
     match f.map with
     | None -> typed target f (raw w f)
     | Some _ ->
@@ -322,7 +322,7 @@ let ok : Ir.t = Make ("Ok", [ Tuple [] ])
 let setter ~known (name, (f : field)) =
   let x = Ir.var "x" (carrier Target.ocaml f) in
   let sname = "set_" ^ name in
-  let body ~off:_ w =
+  let body ~view:_ ~off:_ w =
     let stores = store_field w ~at:f.offset f (plain Target.ocaml f (Var x)) in
     match (f.store, too_wide f (Var x)) with
     | Bits _, Some (bits, test) ->
@@ -668,8 +668,14 @@ let setter_rs (name, (f : field)) =
    written since the check move it out of the buffer, or turn it off, it is
    absent. *)
 
-let place ~(target : Target.t) (r : Records.record) t ~off w ~absent ~accept =
-  Lower_walk.run target r.plan (Lower_walk.Place t) ~subs:r.subs ~win:w
+let place ~(target : Target.t) (r : Records.record) t ~view ~off w ~absent
+    ~accept =
+  let inputs =
+    List.fold_left
+      (fun m (f : field) -> Smap.add f.id (Ir.Get (view, f.id)) m)
+      Smap.empty r.plan.inputs
+  in
+  Lower_walk.run target r.plan (Lower_walk.Place t) ~subs:r.subs ~inputs ~win:w
     ~limit:
       (Lower_walk.conv ~from:Int ~into:target.pos
          (Op (Int, Sub, Length w, off)))
@@ -692,8 +698,8 @@ let placed ~target (r : Records.record) ~name (f : field) =
     ~attrs:(Inline_always :: (if boxed f then [] else [ Ir.Zero_alloc ]))
     ~doc:(Fmt.str "[%s v] is the field [%s] of the record [v]." name name)
     name
-    (fun ~off w ->
-      place ~target r (Field f.id) ~off w ~absent:(absent target f)
+    (fun ~view ~off w ->
+      place ~target r (Field f.id) ~view ~off w ~absent:(absent target f)
         ~accept:(fun wk p ->
           Lower_walk.guard wk p n (fun _ g d ->
               typed target f (raw g { f with offset = d }))))
@@ -703,9 +709,26 @@ let present ~target (r : Records.record) ~name (o : output) =
   of_view ~known:r.fixed ~ret:Bool ~attrs:[ Inline_always; Zero_alloc ]
     ~doc:
       (Fmt.str "[%s v] is [true] iff the optional field is in the record [v]."
-         name) name (fun ~off w ->
-      place ~target r (Present o.id) ~off w ~absent:(Bool false)
+         name) name (fun ~view ~off w ->
+      place ~target r (Present o.id) ~view ~off w ~absent:(Bool false)
         ~accept:(fun _ _ -> Bool true))
+
+(* The output parameter [f], from the actions run again over the fields
+   they read and the inputs the view holds: the view holds no output. Where
+   an action fails on the bytes written since the check, it is 0. *)
+let result ~target (r : Records.record) ~name (f : field) =
+  let absent = typed target f (Int (rep f, 0L)) in
+  of_view ~known:r.fixed ~ret:(carrier target f)
+    ~attrs:(Inline_always :: (if boxed f then [] else [ Ir.Zero_alloc ]))
+    ~doc:
+      (Fmt.str "[%s v] is the output parameter [%s] of the record [v]." name
+         name)
+    name
+    (fun ~view ~off w ->
+      place ~target r (Assigned f.id) ~view ~off w ~absent ~accept:(fun wk _ ->
+          typed target f
+            (Lower_walk.conv ~from:(Lower_walk.values_rep wk) ~into:(rep f)
+               (Lower_walk.value wk f.id))))
 
 let member_kind : Records.member -> string = function
   | Scalar _ -> "a field placed again"
@@ -726,6 +749,8 @@ let view_members ~target ~maps (r : Records.record) =
         placed ~target r ~name field
     | Present { name; presence } when not target.Target.slices ->
         present ~target r ~name presence
+    | Result { name; field } when not target.Target.slices ->
+        result ~target r ~name field
     | m ->
         fail "%s: the accessor %s, %s, is not written" r.codec_name
           (Records.member_name m) (member_kind m)

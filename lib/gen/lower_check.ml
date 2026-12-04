@@ -22,6 +22,21 @@ let any = function
   | [] -> Ir.Bool false
   | t :: ts -> List.fold_left (fun a b -> Ir.Or (a, b)) t ts
 
+(* The input parameters of [plan], each an [int] its caller passes labelled
+   by its id, as the emitter's members take them. *)
+let inputs (plan : Plan.t) =
+  List.map (fun (f : field) -> (f.id, var f.id (Rep Int))) plan.inputs
+
+let terms ins =
+  List.fold_left (fun m (id, v) -> Smap.add id (Ir.Var v) m) Smap.empty ins
+
+let formals ins = List.map (fun (id, v) -> (Ir.Lab id, v)) ins
+let actuals ins = List.map (fun (id, v) -> (Ir.Lab id, Ir.Var v)) ins
+
+(* The call of the member [refused] for the record at [off] in [buf]. *)
+let call_refused ~buf ~off ins =
+  Ir.Call ("refused", [ (Ir.Pos, Ir.Var buf); (Pos, Var off) ] @ actuals ins)
+
 (* {1 check'} *)
 
 (* [check' buf length ~off ~len], or [~off] alone for a codec of constant
@@ -42,8 +57,9 @@ let check' (t : Target.t) (plan : Plan.t) ~size =
     | None, None -> assert false
   in
   let known = match size with Some n -> n | None -> 0 in
+  let ins = inputs plan in
   let walk =
-    W.run t plan Check ~win:r ~limit ~known
+    W.run ~inputs:(terms ins) t plan Check ~win:r ~limit ~known
       ~fail:(fun _ _ -> int Int (-1))
       ~accept:(fun _ _ -> Ir.Var off)
   in
@@ -82,7 +98,8 @@ let check' (t : Target.t) (plan : Plan.t) ~size =
   fn "check'" ~attrs:[ Inline_always ]
     ~requires:[ Is (length, Length buf) ]
     ([ (Ir.Pos, buf); (Pos, length); (Lab "off", off) ]
-    @ match len with Some l -> [ (Ir.Lab "len", l) ] | None -> [])
+    @ (match len with Some l -> [ (Ir.Lab "len", l) ] | None -> [])
+    @ formals ins)
     (Rep Int) body
 
 (* {1 The error} *)
@@ -122,12 +139,13 @@ let refused (t : Target.t) ~codec (plan : Plan.t) ~size =
     Ir.Invalid_arg (codec ^ ": the generated code found no error to report")
   in
   let fail = error ~off ~size ~length in
+  let ins = inputs plan in
   let whole =
-    W.run t plan Refused ~win:r ~limit:(int t.pos size) ~known:size ~fail
-      ~accept:(fun _ _ -> none)
+    W.run ~inputs:(terms ins) t plan Refused ~win:r ~limit:(int t.pos size)
+      ~known:size ~fail ~accept:(fun _ _ -> none)
   in
   let short =
-    W.run ~short:true t plan Refused ~win:s
+    W.run ~short:true ~inputs:(terms ins) t plan Refused ~win:s
       ~limit:(W.conv ~from:Int ~into:t.pos (sub (Var length) (Var off)))
       ~known:0 ~fail
       ~accept:(fun w _ -> fail w Bounds)
@@ -159,16 +177,21 @@ let refused (t : Target.t) ~codec (plan : Plan.t) ~size =
                     };
               } ) )
   in
-  fn "refused" ~attrs:[ Inline_never ] [ (Pos, buf); (Pos, off) ] Err body
+  fn "refused" ~attrs:[ Inline_never ]
+    ([ (Ir.Pos, buf); (Pos, off) ] @ formals ins)
+    Err body
 
 (* {1 validate, check, decode} *)
 
-let validate () =
+let validate plan =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
+  let ins = inputs plan in
   let accepted =
     cmp Int Ge
       (Ir.Call
-         ("check'", [ (Pos, Var buf); (Pos, Length buf); (Lab "off", Var off) ]))
+         ( "check'",
+           [ (Ir.Pos, Ir.Var buf); (Pos, Length buf); (Lab "off", Var off) ]
+           @ actuals ins ))
       (int Int 0)
   in
   let body =
@@ -178,16 +201,14 @@ let validate () =
         Ir.If
           ( cmp Int Lt (Var off) (int Int 0),
             Ir.Rt ("Errors.negative_offset", [ (Pos, Var off) ]),
-            Ir.Make
-              ("Error", [ Call ("refused", [ (Pos, Var buf); (Pos, Var off) ]) ])
-          ) )
+            Ir.Make ("Error", [ call_refused ~buf ~off ins ]) ) )
   in
   fn "validate"
     ~doc:
       "[validate buf ~off] is [Ok ()] if the record at [off] in [buf] passes \
        the codec's checks, and the codec's error otherwise. Raises \
        [Invalid_argument] if [off] is negative."
-    [ (Pos, buf); (Lab "off", off) ]
+    ([ (Ir.Pos, buf); (Lab "off", off) ] @ formals ins)
     (Result (Unit, Err))
     body
 
@@ -227,13 +248,15 @@ let one_test ~buf ~off ~size view =
       Length buf,
       Ir.If (test, Ir.Make ("Error", [ error ]), view (Ir.Var off)) )
 
-let walked ~buf ~off view =
+let walked ~buf ~off ~ins view =
   let c = var "c" (Rep Int) in
   let checked =
     Ir.Call
-      ("check'", [ (Pos, Var buf); (Pos, Length buf); (Lab "off", Var off) ])
+      ( "check'",
+        [ (Ir.Pos, Ir.Var buf); (Pos, Length buf); (Lab "off", Var off) ]
+        @ actuals ins )
   in
-  let refused = Ir.Call ("refused", [ (Pos, Var buf); (Pos, Var off) ]) in
+  let refused = call_refused ~buf ~off ins in
   Ir.Let
     ( c,
       checked,
@@ -252,13 +275,20 @@ let check (plan : Plan.t) ~size =
        hold is an [Unexpected_eof] at [off]."
       size
   in
-  let view at = Ir.Make ("Ok", [ Make ("t", [ Var buf; at ]) ]) in
+  let ins = inputs plan in
+  let view at =
+    Ir.Make
+      ( "Ok",
+        [
+          Make ("t", [ Ir.Var buf; at ] @ List.map (fun (_, v) -> Ir.Var v) ins);
+        ] )
+  in
   let body =
     if frame_only plan then one_test ~buf ~off ~size view
-    else walked ~buf ~off view
+    else walked ~buf ~off ~ins view
   in
   fn "check" ~attrs:[ Inline ] ~doc
-    [ (Pos, buf); (Lab "off", off) ]
+    ([ (Ir.Pos, buf); (Lab "off", off) ] @ formals ins)
     (Result (Named "t", Err))
     body
 
@@ -309,16 +339,16 @@ let carrier_ty (f : field) : Ir.ty =
 let decode (t : Target.t) (plan : Plan.t) ~size =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
   let r = var "r" Window in
-  let error =
-    Ir.Make ("Error", [ Call ("refused", [ (Pos, Var buf); (Pos, Var off) ]) ])
-  in
+  let ins = inputs plan in
+  let error = Ir.Make ("Error", [ call_refused ~buf ~off ins ]) in
   let fields =
     List.filter (fun (f : field) -> f.name <> "") (fields_of plan.nodes)
   in
   if List.exists (fun (f : field) -> Option.is_some f.map) fields then
     W.unsupported "a field under a map";
   let walk =
-    W.run t plan Decode ~win:r ~limit:(int t.pos size) ~known:size
+    W.run ~inputs:(terms ins) t plan Decode ~win:r ~limit:(int t.pos size)
+      ~known:size
       ~fail:(fun _ _ -> error)
       ~accept:(fun w _ ->
         Ir.Make
@@ -351,7 +381,7 @@ let decode (t : Target.t) (plan : Plan.t) ~size =
     ~doc:
       "[decode buf ~off] is the record at [off] in [buf], or the codec's \
        error. Raises [Invalid_argument] if [off] is negative."
-    [ (Pos, buf); (Lab "off", off) ]
+    ([ (Ir.Pos, buf); (Lab "off", off) ] @ formals ins)
     (Result (Named "record", Err))
     body
 
