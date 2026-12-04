@@ -31,10 +31,13 @@ let calls name (f : Ir.fn) = Lower_walk.calls name f.body
 (* The members of [d] that check its records, [readers] the other members of
    the module. [check'] and [refused] are written only where a member reads
    them. *)
-let items (target : Target.t) (Decl.T d) ~types ~readers =
+let items (target : Target.t) (Decl.T d) ~types ~readers ~left =
   (* The entries of a target whose windows are slices take a slice and an
      offset of their own (Rust's [check(buf, off) -> Check]): not written. *)
-  if target.slices then []
+  if target.slices then begin
+    left "check'" "the walk's members of a target whose windows are slices";
+    []
+  end
   else
     let parts = d.parts in
     let codec = parts.codec in
@@ -45,10 +48,10 @@ let items (target : Target.t) (Decl.T d) ~types ~readers =
       | None, None -> (None, None)
     in
     let record_plan = Option.map fst parts.record in
-    let opt f = C.lowered f in
+    let opt name f = C.lowered ~left:(left name) f in
     let check' =
       Option.bind walk_plan (fun plan ->
-          opt (fun () -> C.check' target plan ~size))
+          opt "check'" (fun () -> C.check' target plan ~size))
     in
     let error_plan =
       match record_plan with Some p -> Some p | None -> walk_plan
@@ -56,7 +59,7 @@ let items (target : Target.t) (Decl.T d) ~types ~readers =
     let refused =
       match (error_plan, size) with
       | Some plan, Some size ->
-          opt (fun () -> C.refused target ~codec plan ~size)
+          opt "refused" (fun () -> C.refused target ~codec plan ~size)
       | _ -> None
     in
     let validate =
@@ -76,7 +79,7 @@ let items (target : Target.t) (Decl.T d) ~types ~readers =
     let decode =
       match (record_plan, size, refused) with
       | Some plan, Some size, Some _ when defines "record" types ->
-          opt (fun () -> C.decode target plan ~size)
+          opt "decode" (fun () -> C.decode target plan ~size)
       | _ -> None
     in
     let folds =
@@ -86,7 +89,8 @@ let items (target : Target.t) (Decl.T d) ~types ~readers =
           List.concat_map
             (fun f ->
               Option.value ~default:[]
-                (opt (fun () -> C.fold_steps target w.plan f)))
+                (opt (Parts.step_of f.Parts.name) (fun () ->
+                     C.fold_steps target w.plan f)))
             w.folds
     in
     let fns l = List.filter_map (function Ir.Fn f -> Some f | _ -> None) l in
@@ -111,10 +115,12 @@ let items (target : Target.t) (Decl.T d) ~types ~readers =
    lowered. A member whose callee no lane writes yet, a reduction's loops or a
    walk member the walk refuses, stays: {!Wire_gen.closed} leaves it out of a
    module printed alone. *)
-let modl target (Decl.T d as decl) =
+let lowered target (Decl.T d as decl) =
+  let out = ref [] in
+  let left name why = out := (name, why) :: !out in
   let types, records =
     match
-      C.lowered (fun () ->
+      C.lowered ~left:(left "records") (fun () ->
           (Lower_records.types target decl, Lower_records.members target decl))
     with
     | Some (types, members) -> (types, members)
@@ -124,9 +130,11 @@ let modl target (Decl.T d as decl) =
   let loops = [] in
   let reductions = Lower_reduce.items target decl in
   let others = records @ loops @ reductions in
-  let items = types @ items target decl ~types ~readers:others @ others in
+  let items = types @ items target decl ~types ~readers:others ~left @ others in
   let wide =
     (match d.parts.record with Some (p, _) -> p.wide | None -> false)
     || match d.parts.walk with Some w -> w.plan.wide | None -> false
   in
-  { Ir.name = d.parts.codec; doc = ""; wide; items }
+  ({ Ir.name = d.parts.codec; doc = ""; wide; items }, List.rev !out)
+
+let modl target d = fst (lowered target d)

@@ -217,12 +217,45 @@ let record c =
 (* The next form of the codec [c] of [label], the source of its members
    under [head] and the operations its Rust tree refuses; or the refusal of
    [Wire_gen.v]. *)
+(* {1 Why members are left out} *)
+
+(* How many codecs each target leaves each member out of, by its reason. *)
+let left = Hashtbl.create 64
+
+(* [why] without the names of a codec and of an accessor, so that a reason
+   counts once whatever codec gives it. *)
+let normalise why =
+  let words = String.split_on_char ' ' why in
+  let rec go = function
+    | "Lower_records:" :: _codec :: rest -> go rest
+    | ("accessor" as a) :: _name :: rest -> a :: "X," :: go rest
+    | w :: rest -> w :: go rest
+    | [] -> []
+  in
+  String.concat " " (go words)
+
+let note target name m =
+  List.iter
+    (fun (member, why) ->
+      let k = (name, member, normalise why) in
+      Hashtbl.replace left k
+        (1 + Option.value ~default:0 (Hashtbl.find_opt left k)))
+    (Wire_gen.left_out target m)
+
+let pp_left () =
+  List.iter
+    (fun ((target, member, why), n) ->
+      Fmt.epr "next-%s: %d codecs leave out %s: %s@." target n member why)
+    (List.sort compare (List.of_seq (Hashtbl.to_seq left)))
+
 let codec_def ~label ~name ~head c =
   match declared c with
   | exception Invalid_argument why -> Error (label, why)
   | m, leaves ->
       let ocaml = tree ~what:label Wire_gen.Target.ocaml m in
       let rust = tree ~what:label Wire_gen.Target.rust m in
+      note Wire_gen.Target.ocaml "ocaml" m;
+      note Wire_gen.Target.rust "rust" m;
       let r = record c in
       let src =
         Fmt.str "%s%a%a@\n@\n" head pp_module m pp_members (ocaml, leaves, r)
@@ -261,6 +294,8 @@ let listed () =
           let what = source ^ " " ^ Wire_ocaml.name today in
           ignore (tree ~what Wire_gen.Target.ocaml m);
           ignore (tree ~what Wire_gen.Target.rust m);
+          note Wire_gen.Target.ocaml "ocaml" m;
+          note Wire_gen.Target.rust "rust" m;
           let name =
             Fmt.str "listed_%s_%d"
               (String.map (function '/' -> '_' | c -> c) source)
@@ -371,4 +406,5 @@ let () =
         ~structured:(List.map fst structured)
         ~refused:(sampled_refused @ structured_refused)
         ~rust:(List.map snd (sampled @ structured))
-        ~listed
+        ~listed;
+      pp_left ()

@@ -76,3 +76,10 @@ val closed : Ir.modl -> Ir.modl
     [Wire_ocaml_next] and [Wire_rust_next] print it. A member whose callee is
     not lowered yet (a reduction's loops, a walk member the walk refuses) is
     left out. *)
+
+val left_out : Target.t -> t -> (string * string) list
+(** [left_out target m] is each member [closed (ir target m)] leaves out of [m],
+    with the reason: the walk does not lower it, or it calls a member that is
+    left out. A member is named as in the module; the records' types and members
+    together as [records], and every walk member of a target that lowers none as
+    [check']. *)

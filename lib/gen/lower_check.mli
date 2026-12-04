@@ -1,9 +1,9 @@
 (** The members a module checks records with, each from the one walk of
     {!Lower_walk}. Internal to {!Wire_gen}. *)
 
-val lowered : (unit -> 'a) -> 'a option
-(** [lowered f] is [Some (f ())], or [None] where [f] raises
-    {!Plan.Unsupported}. *)
+val lowered : ?left:(string -> unit) -> (unit -> 'a) -> 'a option
+(** [lowered ~left f] is [Some (f ())], or [None] where [f] raises
+    {!Plan.Unsupported}, whose reason [left] takes. *)
 
 val check' : Target.t -> Plan.t -> size:int option -> Ir.fn
 (** [check' t plan ~size] is [check' buf length ~off], with [~len] where [size]
