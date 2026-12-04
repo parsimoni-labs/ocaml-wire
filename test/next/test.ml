@@ -1,8 +1,9 @@
 (* The next form, OCaml and Rust, driven through the differential machine
    ({!Diff_backend.Make}) on every codec of {!Diff_backend.codecs}: each
-   operation whose members Wire_gen.ir writes is compared with the codec, and
-   fails the test where it disagrees; each other is refused, and the refusals
-   the report prints, per form and per operation, are the coverage of the next
+   operation whose members Wire_gen.ir writes is compared with the codec, on
+   random inputs and on every input of {!Diff_backend.regressions}, and fails
+   the test where it disagrees; each other is refused, and the refusals the
+   report prints, per form and per operation, are the coverage of the next
    form. The modules of the generators' lists are compiled, and evaluated. *)
 
 module Ocaml = Diff_backend.Make (Next_backend.Ocaml (Next_index))
@@ -41,7 +42,20 @@ let () =
   List.iter (fun f -> f ()) Next_index.listed;
   let ocaml = Ocaml.report () in
   let rust = Rust.report () in
-  List.iter (fun (_, check) -> List.iter check inputs) (Ocaml.cases ());
+  let cases = Ocaml.cases () in
+  let run label check input =
+    try check input
+    with e ->
+      Fmt.epr "next-ocaml: %s fails on %S@." label (Bytes.to_string input);
+      raise e
+  in
+  List.iter
+    (fun (r : Diff_backend.regression) ->
+      Option.iter
+        (fun check -> run r.codec check (Bytes.of_string r.input))
+        (List.assoc_opt r.codec cases))
+    Diff_backend.regressions;
+  List.iter (fun (label, check) -> List.iter (run label check) inputs) cases;
   Fmt.pr "next-ocaml: %d codecs lowered, %d refused; functions held: %a@."
     (List.length Next_index.sampled + List.length Next_index.structured)
     (List.length Next_index.refused)

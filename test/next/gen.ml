@@ -1,7 +1,7 @@
 (* Writes the index {!Next_backend.INDEX} of the next form: for every codec of
    [Diff_backend.codecs], the module [Wire_ocaml_next] prints from
    [Wire_gen.ir], wrapped in the glue that hands its members to
-   [Next_backend], with the functions its Rust tree holds; for every module
+   [Next_backend], with the operations its Rust tree refuses; for every module
    the generators of test/ocaml, bench/apps, bench/rust and examples/generated
    declare, its module compiled under its interface. Every tree, OCaml and
    Rust, is checked by [Ir.wf]: the generator fails, naming the module, on one
@@ -24,8 +24,8 @@ let lists =
 
 (* {1 Trees} *)
 
-(* The tree of [m] for [target], which [Ir.wf] accepts, closed as the printers
-   print it. *)
+(* The tree of [m] for [target], which [Ir.wf] accepts: {!Wire_gen.closed}
+   of it is the module the printers print. *)
 let tree ~what target m =
   let fail fmt =
     Fmt.kstr
@@ -39,7 +39,7 @@ let tree ~what target m =
       fail "Wire_gen.ir raised %s" (Printexc.to_string e)
   | tree -> (
       match Ir.wf tree with
-      | Ok () -> Wire_gen.closed tree
+      | Ok () -> tree
       | Error why -> fail "the tree is not well formed: %s" why)
 
 let fns (m : Ir.modl) =
@@ -101,9 +101,48 @@ let check_scanner f c =
      scan_index = None; scan_back = None; scan_reduce = None };@\n"
     frame c
 
-(* The members of the module [Next] of [tree], whose fold hands out
-   [leaves]. *)
-let pp_members ppf (tree, leaves) =
+(* The members of [calls] the closed tree of [lowered] does not hold: those
+   [lowered] lacks, and those it holds that {!Wire_gen.closed} drops. *)
+let missing ~lowered calls =
+  let held = names (Wire_gen.closed lowered) and all = names lowered in
+  let absent =
+    List.filter (fun n -> not (List.mem n held)) (List.sort_uniq compare calls)
+  in
+  let dropped, lacks = List.partition (fun n -> List.mem n all) absent in
+  if absent = [] then None else Some (lacks, dropped)
+
+let pp_strings ppf = function
+  | [] -> Fmt.string ppf "[]"
+  | l -> Fmt.pf ppf "[ %s ]" (String.concat "; " (List.map (Fmt.str "%S") l))
+
+(* The source of the reason for the members {!missing} answers. *)
+let lacks (lacks, dropped) =
+  Fmt.str "(Next_backend.lacks ~dropped:%a %a)" pp_strings dropped pp_strings
+    lacks
+
+let needs_record = function
+  | Record.Check | View | Set -> true
+  | Validate | Decode | Encode -> false
+
+let no_record = { Record.fields = []; setters = [] }
+
+(* Why the module of [lowered] refuses [op] of the record [r], or [None]
+   where it holds every member the glue of [op] calls. *)
+let refusal ~lowered r op =
+  match (r, op) with
+  | Ok (r : Record.t), Record.Set when r.setters = [] ->
+      Some "Diff_backend.no_setter"
+  | Error why, op when needs_record op -> Fmt.kstr Option.some "%S" why
+  | _ ->
+      let r = Result.value ~default:no_record r in
+      Option.map lacks (missing ~lowered (Record.calls r op))
+
+(* The members of the module [Next] of the tree [lowered], whose records
+   have the fields [r] and whose fold hands out [leaves]: each operation of
+   [r] through the glue of today's form where the closed tree holds the
+   members it calls, or the reason it refuses it. *)
+let pp_members ppf (lowered, leaves, r) =
+  let tree = Wire_gen.closed lowered in
   let step = Wire_gen.Parts.step_of "fold" in
   let walk =
     match find tree step with
@@ -116,18 +155,35 @@ let pp_members ppf (tree, leaves) =
     | Some f -> Option.fold ~none:"" ~some:(check_scanner f) (call f)
     | None -> ""
   in
-  let validate =
-    match find tree "validate" with
-    | Some f -> (
-        match call f with
-        | Some c -> Fmt.str "Some (fun b o -> let n = 0 in ignore n; %s)" c
-        | None -> "None")
-    | None -> "None"
+  let op ppf o =
+    match refusal ~lowered r o with
+    | Some why -> Fmt.pf ppf "Error %s" why
+    | None ->
+        Fmt.pf ppf "Ok %a" (Record.pp_op (Result.value ~default:no_record r)) o
   in
   Fmt.pf ppf
-    "{ Next_backend.present = [ %s ];@\nvalidate = %s;@\nscans = [ %s%s ] }"
-    (String.concat "; " (List.map (Fmt.str "%S") (names tree)))
-    validate walk check
+    "let module M = Next in@\n\
+     { Next_backend.present = %a;@\n\
+     validate = %a;@\n\
+     decode = %a;@\n\
+     encode = %a;@\n\
+     check = %a;@\n\
+     view = %a;@\n\
+     set = %a;@\n\
+     scans = [ %s%s ] }"
+    pp_strings (names tree) op Validate op Decode op Encode op Check op View op
+    Set walk check
+
+(* Each operation the Rust tree [lowered] of the record [r] refuses, with
+   why. *)
+let rust_refusals ~lowered r =
+  List.filter_map
+    (fun o ->
+      Option.map (fun why -> (Record.op_name o, why)) (refusal ~lowered r o))
+    Record.ops
+  @ Option.fold ~none:[]
+      ~some:(fun l -> [ ("scans", lacks l) ])
+      (missing ~lowered [ Wire_gen.Parts.step_of "fold" ])
 
 (* The module [Next] of [m] under its interface. *)
 let pp_module ppf m =
@@ -151,8 +207,15 @@ let declared c =
   let leaves = Fold_paths.accepted declare (Fold_paths.leaves c) in
   (declare (List.map (fun (l : Fold_paths.leaf) -> l.path) leaves), leaves)
 
+(* The fields of [c]'s records, or why the glue cannot name its accessors. *)
+let record c =
+  match Record.v c with
+  | r -> Ok r
+  | exception Invalid_argument why ->
+      Error ("the glue names no accessor of the codec: " ^ why)
+
 (* The next form of the codec [c] of [label], the source of its members
-   under [head] and the functions of its Rust tree; or the refusal of
+   under [head] and the operations its Rust tree refuses; or the refusal of
    [Wire_gen.v]. *)
 let codec_def ~label ~name ~head c =
   match declared c with
@@ -160,10 +223,11 @@ let codec_def ~label ~name ~head c =
   | m, leaves ->
       let ocaml = tree ~what:label Wire_gen.Target.ocaml m in
       let rust = tree ~what:label Wire_gen.Target.rust m in
+      let r = record c in
       let src =
-        Fmt.str "%s%a%a@\n@\n" head pp_module m pp_members (ocaml, leaves)
+        Fmt.str "%s%a%a@\n@\n" head pp_module m pp_members (ocaml, leaves, r)
       in
-      Ok ((label, { name; src }), (label, names rust))
+      Ok ((label, { name; src }), (label, rust_refusals ~lowered:rust r))
 
 let sampled () =
   List.mapi
@@ -220,9 +284,11 @@ let write_index file ~qualify ~sampled ~structured ~refused ~rust ~listed =
         ("structured", structured);
       pp_entries ~qualify:(Fmt.str "%S") ~typ:"string" ppf ("refused", refused);
       pp_entries
-        ~qualify:(fun ns ->
-          "[ " ^ String.concat "; " (List.map (Fmt.str "%S") ns) ^ " ]")
-        ~typ:"string list" ppf ("rust", rust);
+        ~qualify:(fun l ->
+          Fmt.str "[ %a ]"
+            Fmt.(list ~sep:(any "; ") (fun ppf (o, w) -> pf ppf "(%S, %s)" o w))
+            l)
+        ~typ:"(string * string) list" ppf ("rust", rust);
       Fmt.pf ppf "let listed : (unit -> unit) list =@\n  [@\n";
       List.iter (fun d -> Fmt.pf ppf "    %s;@\n" (qualify d)) listed;
       Fmt.pf ppf "  ]@.")

@@ -62,3 +62,53 @@ type any = Any : 'a Wire.Codec.t -> any
 val schemas : (string * any * string) list
 (** [schemas] is the scanned schemas of test/ocaml that {!Diff_backend.codecs}
     names: each label, codec and the OCaml expression of the codec. *)
+
+(** {1 Records} *)
+
+(** The operations of the records of a module bound to [M], as {!Diff_ocaml.t}
+    holds them. *)
+module Record : sig
+  type field = {
+    name : string;
+    plain : string option;
+        (** The show of its value, where the glue can show its type. *)
+    acc : string;  (** Its accessor in the module's views. *)
+  }
+  (** A field of the record with an accessor of its own. *)
+
+  type t = {
+    fields : field list;  (** The fields of the views, in order. *)
+    setters : (string * string) list;
+        (** The fields the setters write, each with its accessor
+            ({!Wire_gen.Records.settable}). *)
+  }
+  (** The fields a module's operations read and write. *)
+
+  val v : 'r Wire.Codec.t -> t
+  (** [v c] is the fields of [c]'s record, its accessors named as
+      {!Wire_ocaml.Views} names them. Raises [Invalid_argument] where
+      {!Wire_ocaml.Views.v} refuses [c]. *)
+
+  (** The type for the operations of {!Diff_backend.S} on a record. *)
+  type op = Validate | Decode | Encode | Check | View | Set
+
+  val ops : op list
+  (** [ops] is every operation. *)
+
+  val op_name : op -> string
+  (** [op_name op] is [op]'s name in {!Diff_backend.S}. *)
+
+  val calls : t -> op -> string list
+  (** [calls r op] is the members of [M] the glue of [op] calls: [decode],
+      [encode] and [size] to decode; [check] and the accessors it reads; a
+      setter and the accessor of its field for each field set. *)
+
+  val pp_op : t -> op Fmt.t
+  (** [pp_op r] writes the glue of an operation over [M]: [decode], [validate],
+      [encode] and [view] as {!Diff_ocaml.t} holds them, [check] as the pair of
+      the outputs it reads and the check that reads them, [set] as that of the
+      fields it writes and the function that writes them. *)
+
+  val pp : t Fmt.t
+  (** [pp] writes the {!Diff_ocaml.t} of [M], every operation of {!pp_op}. *)
+end
