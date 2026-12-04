@@ -239,6 +239,9 @@ type item =
               makes. *)
       doc : string;
     }
+  | Variant of { name : string; cases : (string * ty list) list; doc : string }
+      (** A sum type: the cases of a casetype or a union, each a constructor and
+          the types it holds. *)
   | Sub of string * item list  (** The submodule of a record a field holds. *)
 
 type modl = {

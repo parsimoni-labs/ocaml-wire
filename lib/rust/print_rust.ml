@@ -99,6 +99,16 @@ let base n = List.hd (List.rev (String.split_on_char '.' n))
 (* The key of a type of the module: its own name, without the path. *)
 let type_key n = String.capitalize_ascii (base n)
 
+(* The constructor [n] of a variant of the module, named by its type's path,
+   [Body.t.Case_1], as [body::T::Case_1]. *)
+let constructor n =
+  match List.rev (String.split_on_char '.' n) with
+  | c :: t :: up when t <> "" && Char.lowercase_ascii t.[0] = t.[0] ->
+      Some
+        (String.concat "::"
+           (List.rev_map ident up @ [ String.capitalize_ascii t; c ]))
+  | _ -> None
+
 (* {1 The module}
 
    What the printer reads off the whole module: the functions by name, for
@@ -109,7 +119,10 @@ let type_key n = String.capitalize_ascii (base n)
 type m = {
   fns : (string, Ir.fn) Hashtbl.t;
   records : (string, (string * Ir.ty) list) Hashtbl.t;
+      (** By the record's path from the module's top. *)
+  variants : (string, (string * Ir.ty list) list) Hashtbl.t;
   borrows : (string, unit) Hashtbl.t;
+  scope : string;  (** The path of the submodule printed, ending in a dot. *)
   writes : (int, unit) Hashtbl.t;  (** Windows stored into, and their bytes. *)
   sets : (int, unit) Hashtbl.t;  (** Variables assigned. *)
 }
@@ -156,29 +169,56 @@ let rec fns_of items =
       | Ir.Fn f -> [ f ]
       | Rec fs -> fs
       | Sub (_, l) -> fns_of l
-      | Type _ | Record _ -> [])
+      | Type _ | Record _ | Variant _ -> [])
     items
 
-let rec records_of items =
+(* The records of [items], by their paths. *)
+let rec records_of ?(path = "") items =
   List.concat_map
     (function
-      | Ir.Record r -> [ (r.name, r.fields) ]
-      | Sub (_, l) -> records_of l
-      | Fn _ | Rec _ | Type _ -> [])
+      | Ir.Record r -> [ (path ^ r.name, r.fields) ]
+      | Sub (n, l) -> records_of ~path:(path ^ n ^ ".") l
+      | Fn _ | Rec _ | Type _ | Variant _ -> [])
     items
 
-let rec types_of items =
+let rec variants_of ?(path = "") items =
   List.concat_map
     (function
-      | Ir.Type t -> [ (t.name, t.def) ]
-      | Sub (_, l) -> types_of l
-      | Fn _ | Rec _ | Record _ -> [])
+      | Ir.Variant v -> [ (path ^ v.name, v.cases) ]
+      | Sub (n, l) -> variants_of ~path:(path ^ n ^ ".") l
+      | Fn _ | Rec _ | Type _ | Record _ -> [])
     items
+
+let rec types_of ?(path = "") items =
+  List.concat_map
+    (function
+      | Ir.Type t -> [ (path ^ t.name, t.def) ]
+      | Sub (n, l) -> types_of ~path:(path ^ n ^ ".") l
+      | Fn _ | Rec _ | Record _ | Variant _ -> [])
+    items
+
+(* The key of the type [n] the submodule printed names: its own where it
+   defines one, else by its path from the top. *)
+let key m tbl n =
+  if Hashtbl.mem tbl (m.scope ^ n) then m.scope ^ n
+  else if type_key n = "Records" then "Records"
+  else n
+
+let find_record m n = Hashtbl.find_opt m.records (key m m.records n)
+let find_variant m n = Hashtbl.find_opt m.variants (key m m.variants n)
+
+(* Whether the type [n] borrows: the submodule's own where it defines one,
+   borrowing or not. *)
+let borrowed m n =
+  let own = m.scope ^ n in
+  if Hashtbl.mem m.records own || Hashtbl.mem m.variants own then
+    Hashtbl.mem m.borrows own
+  else Hashtbl.mem m.borrows (key m m.borrows n)
 
 let rec borrows m (t : Ir.ty) =
   match t with
   | Slice | Window | Array _ -> true
-  | Named n -> Hashtbl.mem m.borrows (type_key n)
+  | Named n -> borrowed m n
   | Option t | List t | Ref t -> borrows m t
   | Tuple l -> List.exists (borrows m) l
   | Result (a, b) -> borrows m a || borrows m b
@@ -191,14 +231,22 @@ let mark_borrows m items =
   Hashtbl.replace m.borrows "Records" ();
   let defs =
     List.map (fun (n, fs) -> (n, List.map snd fs)) (records_of items)
+    @ List.map (fun (n, cs) -> (n, List.concat_map snd cs)) (variants_of items)
     @ List.map (fun (n, t) -> (n, [ t ])) (types_of items)
   in
   let changed = ref true in
+  (* A type names the others from the top, or its own module's. *)
+  let scope n =
+    match String.rindex_opt n '.' with
+    | Some i -> String.sub n 0 (i + 1)
+    | None -> ""
+  in
   while !changed do
     changed := false;
     List.iter
       (fun (n, tys) ->
-        let k = type_key n in
+        let k = n in
+        let m = { m with scope = scope n } in
         if (not (Hashtbl.mem m.borrows k)) && List.exists (borrows m) tys then begin
           Hashtbl.replace m.borrows k ();
           changed := true
@@ -229,6 +277,7 @@ let mark_writes m fns =
       when has win || Option.fold ~none:false ~some:has rest ->
         add o
     | Within { win; of_ = Var o; _ } when has win -> add o
+    | Rt ("put", (_, Var o) :: _) -> add o
     | Let (v, Var o, _) when has v -> add o
     | Each { vars; over = Chunks (o, _); _ } when List.exists has vars -> add o
     | Call (name, args) -> (
@@ -253,7 +302,9 @@ let env (modl : Ir.modl) =
     {
       fns = Hashtbl.create 64;
       records = Hashtbl.create 16;
+      variants = Hashtbl.create 16;
       borrows = Hashtbl.create 16;
+      scope = "";
       writes = Hashtbl.create 64;
       sets = Hashtbl.create 64;
     }
@@ -261,8 +312,11 @@ let env (modl : Ir.modl) =
   let fns = fns_of modl.items in
   List.iter (fun (f : Ir.fn) -> Hashtbl.replace m.fns f.name f) fns;
   List.iter
-    (fun (n, fs) -> Hashtbl.replace m.records (type_key n) fs)
+    (fun (n, fs) -> Hashtbl.replace m.records n fs)
     (records_of modl.items);
+  List.iter
+    (fun (n, cs) -> Hashtbl.replace m.variants n cs)
+    (variants_of modl.items);
   mark_borrows m modl.items;
   mark_writes m fns;
   m
@@ -292,8 +346,7 @@ let rec ty m ~lt ~top (t : Ir.ty) =
   | Tuple [ t ] -> ty' t
   | Tuple l -> Fmt.str "(%s)" (String.concat ", " (List.map ty' l))
   | Result (a, b) -> Fmt.str "Result<%s, %s>" (ty' a) (ty' b)
-  | Named n when Hashtbl.mem m.borrows (type_key n) ->
-      Fmt.str "%s<%s>" (type_name n) lt
+  | Named n when borrowed m n -> Fmt.str "%s<%s>" (type_name n) lt
   | Named n -> type_name n
   | Poly s -> String.uppercase_ascii s
   | Fun (args, r) ->
@@ -786,9 +839,10 @@ and match_ cx t cases =
   in
   let case (c, vs, body) =
     let ctor =
-      match (c, enum) with
-      | ("Some" | "None" | "Ok" | "Err"), _ | _, None -> c
-      | _, Some e -> Fmt.str "%s::%s" e c
+      match (c, enum, constructor c) with
+      | _, _, Some c -> c
+      | ("Some" | "None" | "Ok" | "Err"), _, _ | _, None, _ -> c
+      | _, Some e, _ -> Fmt.str "%s::%s" e c
     in
     let usize = enum = Some "Records" in
     let bind (v : Ir.var) =
@@ -932,6 +986,28 @@ and call cx f args =
   | _ -> Fmt.str "%s(%s)" (fn_name f) (String.concat ", " args)
 
 and rt cx f args =
+  match (base f, args) with
+  | "put", [ (_, Var w); (_, at); (_, v) ] -> (
+      (* [put] into a window that is a buffer and an offset. *)
+      match Hashtbl.find_opt cx.wins w.id with
+      | Some (Pair { buf; at = a }) ->
+          Fmt.str "put(%s, %s + %s, %s)" buf a (expr cx at) (expr cx v)
+      | _ -> Fmt.str "put(%s, %s, %s)" (var cx w) (expr cx at) (expr cx v))
+  | "zeros", [ (_, (Var { ty = Window; _ } as w)); (_, n) ]
+    when f = "Unchecked.zeros" ->
+      (* Whether the [n] first bytes of a window are zero. *)
+      Fmt.str "%s.get(..pos(%s)).map_or(false, |s| s.iter().all(|&b| b == 0))"
+        (expr cx w) (expr cx n)
+  | "nul_end", [ (_, (Var { ty = Window; _ } as w)); (_, n) ] ->
+      (* How many of the [n] first bytes of a window the first zero byte
+         ends, or -1. *)
+      Fmt.str
+        "%s.get(..pos(%s)).and_then(|s| s.iter().position(|&b| b == \
+         0)).map_or(-1, |i| i as i64 + 1)"
+        (expr cx w) (expr cx n)
+  | _ -> rt_helper cx f args
+
+and rt_helper cx f args =
   if List.mem (base f) helpers then
     Fmt.str "%s(%s)" (base f) (args_of cx (List.map snd args))
   else refuse "the runtime function %s, which the Rust prelude has not" f
@@ -940,8 +1016,12 @@ and construct cx n args =
   match (n, args) with
   | ("Some" | "Ok" | "Err"), [ a ] -> Fmt.str "%s(%s)" n (expr cx a)
   | "None", [] -> "None"
+  | "[]", [] -> "Default::default()"
+  | _ when Option.is_some (constructor n) -> (
+      let c = Option.get (constructor n) in
+      match args with [] -> c | args -> Fmt.str "%s(%s)" c (args_of cx args))
   | _ -> (
-      match Hashtbl.find_opt cx.m.records (type_key n) with
+      match find_record cx.m n with
       | Some fields when List.length fields = List.length args ->
           Fmt.str "%s { %s }" (type_name n)
             (String.concat ", "
@@ -1261,9 +1341,11 @@ let rec copyable m (t : Ir.ty) =
   | Tuple l -> List.for_all (copyable m) l
   | Result (a, c) -> copyable m a && copyable m c
   | Named n -> (
-      match Hashtbl.find_opt m.records (type_key n) with
-      | Some fs -> List.for_all (fun (_, t) -> copyable m t) fs
-      | None -> true)
+      match (find_record m n, find_variant m n) with
+      | Some fs, _ -> List.for_all (fun (_, t) -> copyable m t) fs
+      | None, Some cs ->
+          List.for_all (fun (_, ts) -> List.for_all (copyable m) ts) cs
+      | None, None -> true)
   | _ -> true
 
 let rec floats m (t : Ir.ty) =
@@ -1273,16 +1355,18 @@ let rec floats m (t : Ir.ty) =
   | Tuple l -> List.exists (floats m) l
   | Result (a, c) -> floats m a || floats m c
   | Named n -> (
-      match Hashtbl.find_opt m.records (type_key n) with
-      | Some fs -> List.exists (fun (_, t) -> floats m t) fs
-      | None -> false)
+      match (find_record m n, find_variant m n) with
+      | Some fs, _ -> List.exists (fun (_, t) -> floats m t) fs
+      | None, Some cs ->
+          List.exists (fun (_, ts) -> List.exists (floats m) ts) cs
+      | None, None -> false)
   | _ -> false
 
-let lifetime m n = if Hashtbl.mem m.borrows (type_key n) then "<'a>" else ""
+let lifetime m n = if borrowed m n then "<'a>" else ""
 
 (* As Rust_module's records: [Copy] but where a field is a list, [Eq] and
    [Hash] but where one is a float. The fields of an [abstract] record are
-   private to the module. *)
+   private to the crate, where the views of other modules make it. *)
 let record m b ind ~name ~fields ~abstract ~doc:d =
   let t = Ir.Named name in
   doc b ind ~prefix:"///" d;
@@ -1293,10 +1377,28 @@ let record m b ind ~name ~fields ~abstract ~doc:d =
   List.iter
     (fun (f, t) ->
       out b (ind + 1) "%s%s: %s,"
-        (if abstract then "" else "pub ")
+        (if abstract then "pub(crate) " else "pub ")
         (ident f)
         (ty m ~lt:"'a" ~top:false t))
     fields;
+  out b ind "}"
+
+(* A sum type, an [enum] with the traits [record] derives. *)
+let variant m b ind ~name ~cases ~doc:d =
+  let t = Ir.Named name in
+  doc b ind ~prefix:"///" d;
+  out b ind "#[derive(Clone%s, Debug, PartialEq%s)]"
+    (if copyable m t then ", Copy" else "")
+    (if floats m t then "" else ", Eq, Hash");
+  out b ind "pub enum %s%s {" (type_name name) (lifetime m name);
+  List.iter
+    (fun (c, tys) ->
+      match tys with
+      | [] -> out b (ind + 1) "%s," c
+      | tys ->
+          out b (ind + 1) "%s(%s)," c
+            (String.concat ", " (List.map (ty m ~lt:"'a" ~top:false) tys)))
+    cases;
   out b ind "}"
 
 let rec items m b ind = function
@@ -1338,11 +1440,12 @@ and item m b ind = function
         (ty m ~lt:"'a" ~top:false def)
   | Record { name; fields; pp = _; abstract; doc = d } ->
       record m b ind ~name ~fields ~abstract ~doc:d
+  | Variant { name; cases; doc = d } -> variant m b ind ~name ~cases ~doc:d
   | Sub (n, l) ->
       out b ind "pub mod %s {" (ident n);
       out b (ind + 1) "use super::*;";
       Buffer.add_char b '\n';
-      items m b (ind + 1) l;
+      items { m with scope = m.scope ^ n ^ "." } b (ind + 1) l;
       out b ind "}"
 
 (* {1 The module} *)

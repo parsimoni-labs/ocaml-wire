@@ -694,7 +694,7 @@ let test_lanes () =
 
 (* {1 Items}
 
-   An abstract record's fields have no [pub]; the codec's error is the
+   An abstract record's fields are [pub(crate)]; the codec's error is the
    module's [Error]. *)
 
 let test_items () =
@@ -743,7 +743,7 @@ let test_items () =
      /// A view.\n\
      #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]\n\
      pub struct View {\n\
-    \    off: i64,\n\
+    \    pub(crate) off: i64,\n\
      }\n\n\
      pub(crate) fn why(e: Error) -> Error {\n\
     \    e\n\

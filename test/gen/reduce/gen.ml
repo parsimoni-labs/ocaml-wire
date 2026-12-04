@@ -61,7 +61,7 @@ let reductions (m : Wire_gen.Ir.modl) names =
   let mine : Wire_gen.Ir.item -> bool = function
     | Fn f -> List.mem f.name names
     | Sub (s, _) -> s = "X4"
-    | Rec _ | Type _ | Record _ -> false
+    | Rec _ | Type _ | Record _ | Variant _ -> false
   in
   { m with items = List.filter mine m.items }
 
