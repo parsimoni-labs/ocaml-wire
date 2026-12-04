@@ -1575,7 +1575,7 @@ let x4 fields : Ir.item =
 
 let items (target : Target.t) (Decl.T d) =
   let parts = d.parts in
-  let modname = Records.module_of_codec parts.codec in
+  let modname = (Parts.plan parts).record in
   let simd = target.simd && d.simd in
   let x4 =
     match parts.record with
