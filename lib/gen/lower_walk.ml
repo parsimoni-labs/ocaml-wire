@@ -1599,9 +1599,9 @@ and dispatch w gates tree p ~copy k =
 (* {1 Entry} *)
 
 (* The variables a walk in [mode] reads: those a check, a size, a condition
-   or an action reads, the outputs it hands out, and every field the decoder
-   returns and every checked field the error names; a placing walk's, those
-   that place its target. *)
+   or an action reads, the outputs it hands out, and every field but bytes the
+   decoder returns, which reads bytes from where they lie, and every checked
+   field the error names; a placing walk's, those that place its target. *)
 let live (plan : Plan.t) mode =
   let ids l = Sset.of_list (List.map (fun (f : field) -> f.id) l) in
   let fields = fields_of plan.nodes in
@@ -1612,7 +1612,13 @@ let live (plan : Plan.t) mode =
       in
       Sset.of_list
         (own @ chosen_refs plan.nodes t @ placing_refs ~acts plan.nodes)
-  | Decode -> Sset.union (ids fields) (Sset.of_list (references plan.nodes))
+  | Decode ->
+      let loaded (f : field) =
+        match f.store with Layout.Bytes _ -> false | _ -> true
+      in
+      Sset.union
+        (ids (List.filter loaded fields))
+        (Sset.of_list (references plan.nodes))
   | Refused ->
       Sset.union
         (ids (List.filter (fun f -> f.checks <> []) fields))

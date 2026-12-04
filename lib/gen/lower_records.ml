@@ -12,244 +12,7 @@ open Wire.Private
 open Layout
 module T = Types
 open Plan
-
-let fail fmt =
-  Fmt.kstr (fun s -> raise (Unsupported ("Lower_records: " ^ s))) fmt
-
-(* {1 Terms} *)
-
-let int n : Ir.t = Int (Int, Int64.of_int n)
-let plus a k : Ir.t = if k = 0 then a else Op (Int, Add, a, int k)
-let mask w = (1 lsl w) - 1
-let ir_endian : T.endian -> Ir.endian = function Big -> Big | Little -> Little
-
-let width : int -> Ir.width = function
-  | 1 -> W8
-  | 2 -> W16
-  | 4 -> W32
-  | 8 -> W64
-  | n -> fail "a word of %d bytes" n
-
-let sign signed : Ir.sign = if signed then Signed else Unsigned
-
-let bit_endian : T.bitfield_base -> T.endian = function
-  | U8 -> Big
-  | U16 e | U32 e -> e
-
-let load ?(sign = Ir.Unsigned) ?(into : Ir.rep = Int) win at bytes e : Ir.t =
-  Load { win; at; width = width bytes; endian = ir_endian e; sign; into }
-
-let store win at bytes e value : Ir.t =
-  Store { win; at; width = width bytes; endian = ir_endian e; value }
-
-let ors rep = function
-  | [] -> Ir.Int (rep, 0L)
-  | x :: xs -> List.fold_left (fun a b -> Ir.Op (rep, Or, a, b)) x xs
-
-let shl rep x k = if k = 0 then x else Ir.Op (rep, Shl, x, int k)
-
-(* {1 Values}
-
-   A field is read as the walk holds it, its plain value, then typed as the
-   codec decodes it; a write takes the typed value and stores its plain one. *)
-
-(* The rep of a field's plain value: an [int], the [int64] of a word of 8
-   bytes, the [int32] of the bits of a 32-bit float. *)
-let rep (f : field) : Ir.rep =
-  match f.store with
-  | Num { bytes = 8; _ } -> I64
-  | Num { kind = Float; _ } -> I32
-  | Int _ | Bits _ | Bytes _ | Num _ -> Int
-
-(* The type of a field's value as the codec decodes it: its carrier, [bool]
-   for a {!Wire.bit}, and for a bitfield an [int] in OCaml, the unsigned
-   integer of its word in Rust. *)
-let carrier (t : Target.t) (f : field) : Ir.ty =
-  if f.bit then Bool
-  else
-    match f.store with
-    | Bits { base; _ } when t.slices -> (
-        match Bitfield.byte_size base with
-        | 1 -> Carrier U8
-        | 2 -> Carrier U16
-        | _ -> Carrier U32)
-    | Int { width = 8; signed; _ } -> Carrier (if signed then S8 else U8)
-    | Int { width = 16; signed; _ } -> Carrier (if signed then S16 else U16)
-    | Int { signed; _ } -> Carrier (if signed then S32 else U32)
-    | Bits _ -> Rep Int
-    | Bytes _ -> String
-    | Num { kind = Uint; _ } -> Carrier U63
-    | Num { kind = Uint64; _ } -> Carrier U64
-    | Num { kind = Sint64; _ } -> Rep I64
-    | Num { kind = Float; bytes = 4; _ } -> Carrier F32
-    | Num { kind = Float; _ } -> Carrier F64
-
-(* A field under a map [~maps] names holds the map's OCaml type. *)
-let value_ty t ~maps (f : field) : Ir.ty =
-  match f.map with
-  | None -> carrier t f
-  | Some path -> (
-      match List.assoc_opt path maps with
-      | Some typ -> Named typ
-      | None -> fail "the map %s, which no ~maps names" path)
-
-(* The plain value of [f] in [win]. A 32-bit word of bitfields is read
-   signed: the mask takes the field from below bit 32. *)
-let raw win (f : field) : Ir.t =
-  let at = f.offset in
-  match f.store with
-  | Int { width; endian; signed } ->
-      load ~sign:(sign signed) win at (width / 8) endian
-  | Bits { base; shift; width = w } ->
-      let n = Bitfield.byte_size base in
-      let word =
-        load
-          ~sign:(if n = 4 then Signed else Unsigned)
-          win at n (bit_endian base)
-      in
-      let v = if shift = 0 then word else Op (Int, Shr, word, int shift) in
-      if shift + w = 8 * n && n < 4 then v else Op (Int, And, v, int (mask w))
-  | Num { bytes = 8; endian; _ } -> load ~into:I64 win at 8 endian
-  | Num { kind = Float; endian; _ } -> load ~into:I32 win at 4 endian
-  | Num { bytes; endian; _ } ->
-      ors Int
-        (List.map
-           (fun (k, n, sh) -> shl Int (load win (at + k) n endian) sh)
-           (uint_chunks ~bytes ~endian))
-  | Bytes _ -> fail "the field of bytes %s: not written" f.name
-
-(* [x], the plain value of [f], typed. *)
-let typed t (f : field) (x : Ir.t) : Ir.t =
-  if f.bit then Cmp (rep f, Unsigned, Ne, x, Int (rep f, 0L))
-  else match carrier t f with Carrier c -> Wrap (c, x) | _ -> x
-
-(* The plain value of [x], the typed value of [f]: a bit as [1] or [0]. *)
-let plain t (f : field) (x : Ir.t) : Ir.t =
-  if f.bit then If (x, Int (rep f, 1L), Int (rep f, 0L))
-  else match carrier t f with Carrier c -> Unwrap (c, x) | _ -> x
-
-(* {1 Maps}
-
-   A field under a map [~maps] names is read and written through the map's
-   functions, bound once by its path. *)
-
-let map_name (f : field) = "map_" ^ f.id
-let map_of (f : field) : Ir.t = Call (map_name f, [])
-
-let map_binding (t : Target.t) ~maps (f : field) =
-  match f.map with
-  | None -> None
-  | Some path when t.slices -> fail "the map %s: Rust cannot call OCaml" path
-  | Some path ->
-      let make, wire =
-        match f.store with
-        | Int { width = 32; _ } -> ("map_int32", "int32")
-        | _ -> ("map_int", "int")
-      in
-      let typ =
-        match value_ty t ~maps f with Named t -> t | _ -> assert false
-      in
-      Some
-        (Ir.Fn
-           {
-             name = map_name f;
-             params = [];
-             requires = [];
-             ret =
-               Fmt.kstr
-                 (fun s -> Ir.Named s)
-                 "(%s, %s) Wire.Private.Gen.map" wire typ;
-             attrs = [];
-             body =
-               Apply
-                 (Extern ("Wire.Private.Gen." ^ make), [ (Pos, Extern path) ]);
-             doc = None;
-           })
-
-(* The plain value a map decodes: a 32-bit field's [int32], which OxCaml
-   loads unboxed and the map takes boxed. *)
-let map_raw ~(target : Target.t) win (f : field) : Ir.t =
-  match f.store with
-  | Int { width = 32; endian; signed } ->
-      let x = load ~sign:(sign signed) ~into:I32 win f.offset 4 endian in
-      if target.local then Apply (Extern "Int32_u.to_int32", [ (Pos, x) ])
-      else x
-  | _ -> raw win f
-
-(* The value the map of [f] decodes from [x], its plain value held as an
-   [int], of the field at [at]. *)
-let map_dec ~(target : Target.t) (f : field) ~at x : Ir.t =
-  let raw =
-    match f.store with
-    | Int { width = 32; _ } ->
-        let x = Lower_walk.conv ~from:Int ~into:I32 x in
-        if target.local then Ir.Apply (Extern "Int32_u.to_int32", [ (Pos, x) ])
-        else x
-    | _ -> x
-  in
-  Apply (Get (map_of f, "dec"), [ (Lab "at", at); (Pos, raw) ])
-
-(* The plain value a map encodes [x] to, as a store takes it. *)
-let map_enc ~(target : Target.t) (f : field) x : Ir.t =
-  let v = Ir.Apply (Get (map_of f, "enc"), [ (Pos, x) ]) in
-  match f.store with
-  | Int { width = 32; _ } when target.local ->
-      Apply (Extern "Int32_u.of_int32", [ (Pos, v) ])
-  | _ -> v
-
-(* {1 Views} *)
-
-let view_doc =
-  "The type for the views of the records that passed their check: a buffer and \
-   the offset of a record in it."
-
-(* The type of the views of a record: its buffer and its offset, the end of
-   its window where it reads to it ([stop]), and its inputs. *)
-let view_type ~stop ~(inputs : field list) =
-  Ir.Record
-    {
-      name = "t";
-      fields =
-        [ ("buf", (Window : Ir.ty)); ("off", Rep Int) ]
-        @ (if stop then [ ("stop", Ir.Rep Int) ] else [])
-        @ List.map (fun (f : field) -> (f.id, Ir.Rep Int)) inputs;
-      pp = false;
-      abstract = true;
-      doc = view_doc;
-    }
-
-(* The function [name] of a view [v] whose body reads the window [w], the
-   [known] bytes its check proved. *)
-let of_view ~known ?(params = []) ~attrs ~ret ~doc name body =
-  let v = Ir.var "v" (Named "t") and w = Ir.var "w" Window in
-  let off = Ir.Get (Var v, "off") in
-  Ir.Fn
-    {
-      name;
-      params = (Pos, v) :: params;
-      requires = [];
-      ret;
-      attrs = attrs @ [ Ir.Local v; Method ];
-      body =
-        Within
-          {
-            win = w;
-            of_ = Get (Var v, "buf");
-            at = off;
-            known;
-            in_ = body ~view:(Ir.Var v) ~off w;
-          };
-      doc = Some doc;
-    }
-
-(* A float, an integer of 64 bits and a map's value are boxed where an
-   accessor returns them. *)
-let boxed (f : field) =
-  Option.is_some f.map
-  ||
-  match f.store with
-  | Num { kind; _ } -> kind <> Uint && not f.bit
-  | _ -> false
+open Lower_fields
 
 (* The accessor of [f], at a constant offset inside the [known] bytes of the
    view: one load. *)
@@ -271,7 +34,7 @@ let fits = function 1 -> "1 bit" | n -> Fmt.str "%d bits" n
 
 (* The stores of the plain value [x] of [f] at [at] in [w], the bits of a
    bitfield into its word, which keeps its other bits. *)
-let store_field w ~at (f : field) (x : Ir.t) : Ir.t =
+let store_field ?(target = Target.ocaml) w ~at (f : field) (x : Ir.t) : Ir.t =
   match f.store with
   | Int { width; endian; _ } when width < 32 ->
       let x = if f.bit then x else Op (Int, And, x, int (mask width)) in
@@ -300,7 +63,18 @@ let store_field w ~at (f : field) (x : Ir.t) : Ir.t =
              in
              store w (at + k) n endian v)
            (uint_chunks ~bytes ~endian))
-  | Bytes _ -> fail "the field of bytes %s: not written" f.name
+  | Bytes _ when target.slices ->
+      Rt ("put", [ (Pos, Var w); (Pos, int at); (Pos, x) ])
+  | Bytes n ->
+      let b = Ir.var "b" Window in
+      Within
+        {
+          win = b;
+          of_ = Var w;
+          at = int at;
+          known = n;
+          in_ = Rt ("Unchecked.blit_string", [ (Pos, x); (Pos, Var b) ]);
+        }
 
 (* The test that [x] does not fit the bits of a bitfield [f] or the bytes of
    its [uint], and the bits it has. *)
@@ -515,7 +289,11 @@ let out_of_range ((f : field), x) =
   | None, Int _ -> None
   | None, Num { kind = Uint; bytes; _ } ->
       Some (`Other (Ir.Op (Int, Shr, x, int (8 * bytes))))
-  | None, (Num _ | Bytes _) -> None
+  | None, Bytes n -> (
+      match x with
+      | Ir.Var v -> Some (`Other (Ir.Op (Int, Xor, Length v, int n)))
+      | _ -> None)
+  | None, Num _ -> None
   | _, Bits { width; _ } -> Some (`Shift (width, x))
   | Some _, Int { width; signed = false; _ } when width < 32 ->
       Some (`Shift (width, x))
@@ -645,7 +423,7 @@ let setter_rs (name, (f : field)) =
             len = int n;
             fails = frame_fails ~length:(Var length) ~off:(Var k) ~size:n;
             rest = None;
-            ok = Seq [ store_field w ~at:0 f (plain t f (Var x)); ok ];
+            ok = Seq [ store_field ~target:t w ~at:0 f (plain t f (Var x)); ok ];
             fail = Fail (eof_error ~field:[ f.name ] ~size:n buf ~at:(Var k));
           } )
   in
@@ -671,102 +449,13 @@ let setter_rs (name, (f : field)) =
     (Result (Unit, Err))
     (Let (k, plus (Var at) f.offset, body))
 
-(* {2 Placed again}
-
-   A member that is not one load from the view places its field again by the
-   placing walk of the record's plan, from the view's offset to the end of
-   its buffer: the fields that place it are read again, each span and read
-   tested against the buffer, the conditions of the optional fields around
-   it tested again, and none of the record's checks made. Where the bytes
-   written since the check move it out of the buffer, or turn it off, it is
-   absent. *)
-
-let place ~(target : Target.t) (r : Records.record) t ~view ~off w ~absent
-    ~accept =
-  let inputs =
-    List.fold_left
-      (fun m (f : field) -> Smap.add f.id (Ir.Get (view, f.id)) m)
-      Smap.empty r.plan.inputs
-  in
-  Lower_walk.run target r.plan (Lower_walk.Place t) ~subs:r.subs ~inputs ~win:w
-    ~limit:
-      (Lower_walk.conv ~from:Int ~into:target.pos
-         (Op (Int, Sub, Length w, off)))
-    ~known:r.fixed
-    ~fail:(fun _ _ -> absent)
-    ~accept
-
-(* The value of a field that is absent: its default, or its zero. *)
-let absent t (f : field) =
-  match f.default with
-  | Some d when f.bit -> Ir.Bool (not (Int64.equal d 0L))
-  | Some d -> typed t f (Int (rep f, d))
-  | None -> if f.bit then Bool false else typed t f (Int (rep f, 0L))
-
-(* The accessor of [f], placed again. *)
-let placed ~target (r : Records.record) ~name (f : field) =
-  if Option.is_some f.map then fail "the accessor %s of a map, placed" name;
-  let n = width_bytes f.store in
-  of_view ~known:r.fixed ~ret:(carrier target f)
-    ~attrs:(Inline_always :: (if boxed f then [] else [ Ir.Zero_alloc ]))
-    ~doc:(Fmt.str "[%s v] is the field [%s] of the record [v]." name name)
-    name
-    (fun ~view ~off w ->
-      place ~target r (Field f.id) ~view ~off w ~absent:(absent target f)
-        ~accept:(fun wk p ->
-          Lower_walk.guard wk p n (fun _ g d ->
-              typed target f (raw g { f with offset = d }))))
-
-(* [<name>_present v]: whether the optional field is there. *)
-let present ~target (r : Records.record) ~name (o : output) =
-  of_view ~known:r.fixed ~ret:Bool ~attrs:[ Inline_always; Zero_alloc ]
-    ~doc:
-      (Fmt.str "[%s v] is [true] iff the optional field is in the record [v]."
-         name) name (fun ~view ~off w ->
-      place ~target r (Present o.id) ~view ~off w ~absent:(Bool false)
-        ~accept:(fun _ _ -> Bool true))
-
-(* The output parameter [f], from the actions run again over the fields
-   they read and the inputs the view holds: the view holds no output. Where
-   an action fails on the bytes written since the check, it is 0. *)
-let result ~target (r : Records.record) ~name (f : field) =
-  let absent = typed target f (Int (rep f, 0L)) in
-  of_view ~known:r.fixed ~ret:(carrier target f)
-    ~attrs:(Inline_always :: (if boxed f then [] else [ Ir.Zero_alloc ]))
-    ~doc:
-      (Fmt.str "[%s v] is the output parameter [%s] of the record [v]." name
-         name)
-    name
-    (fun ~view ~off w ->
-      place ~target r (Assigned f.id) ~view ~off w ~absent ~accept:(fun wk _ ->
-          typed target f
-            (Lower_walk.conv ~from:(Lower_walk.values_rep wk) ~into:(rep f)
-               (Lower_walk.value wk f.id))))
-
-let member_kind : Records.member -> string = function
-  | Scalar _ -> "a field placed again"
-  | Present _ -> "a presence"
-  | Sub _ -> "a record a field holds"
-  | Bytes _ -> "a field of bytes"
-  | Elements _ -> "an array or a repeat"
-  | Choice _ -> "a casetype or a union"
-  | Result _ -> "an output parameter"
-
 (* The accessors and setters of the views of [r]. *)
-let view_members ~target ~maps (r : Records.record) =
+let view_members ~target ~maps all (r : Records.record) =
   let one (m : Records.member) =
     match m with
     | Scalar { name; field } when Records.direct r field ->
         accessor ~target ~maps ~known:r.fixed ~name field
-    | Scalar { name; field } when not target.Target.slices ->
-        placed ~target r ~name field
-    | Present { name; presence } when not target.Target.slices ->
-        present ~target r ~name presence
-    | Result { name; field } when not target.Target.slices ->
-        result ~target r ~name field
-    | m ->
-        fail "%s: the accessor %s, %s, is not written" r.codec_name
-          (Records.member_name m) (member_kind m)
+    | m -> Lower_views.accessor ~target all r m
   in
   let setter =
     if target.Target.slices then setter_rs else setter ~known:r.fixed
@@ -786,7 +475,12 @@ let field_checks ((f : field), (x : Ir.var)) =
     | Num { kind = Uint; bytes; _ } ->
         let v = Ir.Rt ("UInt63.of_int", [ (Pos, Var x) ]) in
         [ Ir.Rt ("UInt63.check_encode", [ (Lab "size", int bytes); (Pos, v) ]) ]
-    | Int _ | Bytes _ | Num _ -> []
+    | Bytes n ->
+        [
+          Ir.Rt
+            ("Errors.check_length", [ (Lab "expected", int n); (Pos, Var x) ]);
+        ]
+    | Int _ | Num _ -> []
   in
   let enum =
     match f.enum with
@@ -828,9 +522,19 @@ let first_error (target : Target.t) ~codec ~size (xs : (field * Ir.var) list) =
     (* Rust answers the error: the frame's, then each value's in field
        order. *)
     let value ((f : field), (x : Ir.var)) rest =
-      match too_wide f (Var x) with
-      | None -> rest
-      | Some (_, test) ->
+      match (f.store, too_wide f (Var x)) with
+      | Bytes n, _ ->
+          Ir.If
+            ( Cmp (Int, Signed, Ne, Length x, int n),
+              Err
+                {
+                  at = plus (Var off) f.offset;
+                  field = [ f.name ];
+                  error = Constraint (Field, None);
+                },
+              rest )
+      | _, None -> rest
+      | _, Some (_, test) ->
           Ir.If
             ( test,
               out_of_range_error ~at:(plus (Var off) f.offset) f (Var x),
@@ -862,17 +566,18 @@ let plains ~target ~maps fields =
   List.map
     (fun (f : field) ->
       let a = Ir.var f.label (value_ty target ~maps f) in
-      let r : Ir.rep =
+      let ty : Ir.ty =
         match (f.map, f.store) with
-        | Some _, Int { width = 32; _ } -> I32
-        | _ -> rep f
+        | Some _, Int { width = 32; _ } -> Rep I32
+        | None, Bytes _ -> carrier target f
+        | _ -> Rep (rep f)
       in
       let v : Ir.t =
         match f.map with
         | Some _ -> map_enc ~target f (Var a)
         | None -> plain target f (Var a)
       in
-      (f, a, Ir.var f.id (Rep r), v))
+      (f, a, Ir.var f.id ty, v))
     fields
 
 let has_checks (plan : Plan.t) =
@@ -913,7 +618,7 @@ let frame target ~size ~buf ~off ~after xs =
   let stores =
     stores target w (parts (List.map (fun (f, x) -> (f, Ir.Var x)) merged))
     @ List.map
-        (fun ((f : field), x) -> store_field w ~at:f.offset f (Var x))
+        (fun ((f : field), x) -> store_field ~target w ~at:f.offset f (Var x))
         alone
   in
   Ir.Let
@@ -982,12 +687,6 @@ let write_doc (target : Target.t) ~checks fields =
    through one makes no promise about allocation. *)
 let write (target : Target.t) ~codec ~maps ~(plan : Plan.t) ~size =
   let fields = fields_of plan.nodes in
-  List.iter
-    (fun (f : field) ->
-      match f.store with
-      | Bytes _ -> fail "%s: the field of bytes %s: not written" codec f.name
-      | _ -> ())
-    fields;
   let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
   let ps = plains ~target ~maps fields in
   let xs = List.map (fun (f, _, x, _) -> (f, x)) ps in
@@ -1083,6 +782,36 @@ let accessor_names (plan : Plan.t) =
     (fun (f : field) -> (f, Names.escape reserved f.label))
     (fields_of plan.nodes)
 
+(* The modules of the casetypes and unions of [r]. *)
+let choices ~target all (r : Records.record) =
+  List.concat_map (Lower_views.choice_types ~target ~values:false all) r.members
+
+(* The types of the views of [d]: each record a field holds in a module of
+   its own, with its members, then the root's. *)
+let view_types (target : Target.t) ~maps (Decl.T { parts; _ }) =
+  match parts.walk with
+  | None -> [ view_type ~stop:false ~inputs:[] ]
+  | Some w ->
+      let t = w.views in
+      let sub (r : Records.record) =
+        Ir.Sub
+          ( Option.get r.module_name,
+            view_type ~stop:(Records.carries_stop t r) ~inputs:[]
+            ::
+            (match r.fixed_size with
+            | Some _ -> []
+            | None -> [ Lower_views.end_at ~target t r ])
+            @ choices ~target t r
+            @ view_members ~target ~maps t r )
+      in
+      List.map sub t.records
+      @ [
+          view_type
+            ~stop:(Records.carries_stop t t.root)
+            ~inputs:t.root.plan.inputs;
+        ]
+      @ choices ~target t t.root
+
 let types (target : Target.t) (Decl.T { parts; _ } as d) =
   let maps = maps_of d in
   let record =
@@ -1125,32 +854,14 @@ let types (target : Target.t) (Decl.T { parts; _ } as d) =
                   (min_size d));
       }
   in
-  let views =
-    match parts.walk with
-    | None -> [ view_type ~stop:false ~inputs:[] ]
-    | Some w ->
-        let t = w.views in
-        let sub (r : Records.record) =
-          Ir.Sub
-            ( Option.get r.module_name,
-              view_type ~stop:(Records.carries_stop t r) ~inputs:[]
-              :: view_members ~target ~maps r )
-        in
-        List.map sub t.records
-        @ [
-            view_type
-              ~stop:(Records.carries_stop t t.root)
-              ~inputs:t.root.plan.inputs;
-          ]
-  in
-  (min_size :: record) @ views
+  (min_size :: record) @ view_types target ~maps d
 
 let members (target : Target.t) (Decl.T { parts; _ } as d) =
   let maps = maps_of d in
   let codec = parts.codec in
   let views =
     match (parts.walk, parts.record) with
-    | Some w, _ -> view_members ~target ~maps w.views.root
+    | Some w, _ -> view_members ~target ~maps w.views w.views.root
     | None, Some (plan, size) ->
         List.map
           (fun (f, name) -> accessor ~target ~maps ~known:size ~name f)

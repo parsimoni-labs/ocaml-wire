@@ -108,3 +108,5 @@ let[@inline] blit_string s buf off =
   let len = String.length s in
   if Paranoid.enabled then Bytes.blit_string s 0 buf off len
   else Bytes.unsafe_blit_string s 0 buf off len
+
+let[@inline] sub_string buf off n = Bytes.sub_string buf off n

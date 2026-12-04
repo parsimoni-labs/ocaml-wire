@@ -318,7 +318,7 @@ let check (t : Target.t) (plan : Plan.t) ~size =
 let carried t rep (f : field) x =
   if f.bit then cmp rep Ne x (int rep 0)
   else
-    match Lower_records.carrier t f with
+    match Lower_fields.carrier t f with
     | Carrier ((U64 | F32 | F64) as c) -> Ir.Wrap (c, x)
     | Carrier c -> Ir.Wrap (c, W.conv ~from:rep ~into:Int x)
     | Rep I64 -> W.as_rep I64 x
@@ -330,24 +330,52 @@ let held (w : W.w) (f : field) =
   let vr = W.values_rep w in
   if Layout.is_word f.store then if vr = Ir.Int then Ir.I64 else vr else vr
 
-(* Where in the buffer each field under a map of [fields] lies, which its
-   map's [dec] takes: [off] and its constant offset, in a plan of prefixes
-   only. *)
-let mapped_at (plan : Plan.t) ~off fields =
-  let rec offsets base = function
+(* Where in the record each field under a map or of bytes of [fields] lies,
+   which a map's [dec] takes and the bytes are read from: its constant
+   offset, in a plan of prefixes only. *)
+let offsets (plan : Plan.t) fields =
+  let rec go base = function
     | Prefix (fs, size) :: rest ->
         List.map (fun (f : field) -> (f.id, base + f.offset)) fs
-        @ offsets (base + size) rest
+        @ go (base + size) rest
     | [] -> []
     | _ :: _ ->
-        W.unsupported "a field under a map in a record of variable shape"
+        W.unsupported
+          "a field under a map or of bytes in a record of variable shape"
   in
-  let offsets =
-    if List.exists (fun (f : field) -> Option.is_some f.map) fields then
-      offsets 0 plan.nodes
-    else []
+  let placed (f : field) =
+    Option.is_some f.map || match f.store with Bytes _ -> true | _ -> false
   in
-  fun (f : field) -> Ir.Op (Int, Add, Var off, int Int (List.assoc f.id offsets))
+  let offsets = if List.exists placed fields then go 0 plan.nodes else [] in
+  fun (f : field) -> List.assoc f.id offsets
+
+(* The bytes of the field [f] of [n] bytes, at [at] of the window [r]: a
+   copy in OCaml, the slice of the buffer where windows are slices. *)
+let bytes_of (t : Target.t) r ~at n =
+  let b = var "b" Window in
+  if t.slices then
+    (* The slice borrows the buffer, which a copy of the window would not;
+       the guard around the record holds its bytes. *)
+    Ir.Guard
+      {
+        win = b;
+        of_ = Var r;
+        at = int Int at;
+        len = int Int n;
+        fails = Bool false;
+        rest = None;
+        ok = Var b;
+        fail = Make ("[]", []);
+      }
+  else
+    Ir.Within
+      {
+        win = b;
+        of_ = Var r;
+        at = int Int at;
+        known = n;
+        in_ = Rt ("Unchecked.sub_string", [ (Pos, Var b); (Pos, int Int n) ]);
+      }
 
 (* [decode buf ~off]: the record, or the codec's error. *)
 let decode (t : Target.t) (plan : Plan.t) ~size =
@@ -358,14 +386,15 @@ let decode (t : Target.t) (plan : Plan.t) ~size =
   let fields =
     List.filter (fun (f : field) -> f.name <> "") (fields_of plan.nodes)
   in
-  let at = mapped_at plan ~off fields in
+  let at = offsets plan fields in
   let value w (f : field) =
-    let x = W.value w f.id in
-    match f.map with
-    | Some _ ->
-        Lower_records.map_dec ~target:t f ~at:(at f)
-          (W.conv ~from:(held w f) ~into:Int x)
-    | None -> carried t (held w f) f x
+    match (f.map, f.store) with
+    | Some _, _ ->
+        Lower_fields.map_dec ~target:t f
+          ~at:(Ir.Op (Int, Add, Var off, int Int (at f)))
+          (W.conv ~from:(held w f) ~into:Int (W.value w f.id))
+    | None, Bytes n -> bytes_of t r ~at:(at f) n
+    | None, _ -> carried t (held w f) f (W.value w f.id)
   in
   let walk =
     W.run ~inputs:(terms ins) t plan Decode ~win:r ~limit:(int t.pos size)
@@ -446,7 +475,7 @@ let arg_ty (t : Target.t) (a : Parts.arg) : Ir.label * Ir.ty =
   match a with
   | Cases _ -> W.unsupported "a fold that hands the case of a union"
   | Value { label; field; own; default; layered; _ } ->
-      let ty = Lower_records.carrier t field in
+      let ty = Lower_fields.carrier t field in
       let ty = if Option.is_some own && not default then Ir.Option ty else ty in
       let ty = if layered then Ir.Option ty else ty in
       ((if t.labels then Lab label else Pos), ty)

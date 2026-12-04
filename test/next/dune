@@ -133,6 +133,7 @@
   wire
   wire.runtime
   bytesrw
+  fmt
   schemas))
 
 (test
