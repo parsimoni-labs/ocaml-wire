@@ -19,9 +19,10 @@ let fn ?(requires = []) name params body : Ir.item =
 let load ?(at = 0) win : Ir.t =
   Load { win; at; width = W16; endian = Big; sign = Unsigned; into = Int }
 
-(* [read] needs a window of two bytes, [sized] the buffer's length; [check]
-   guards four bytes at [off] and calls both. [body] is [check]'s guarded
-   code, over its window and its buffer. *)
+(* [read] needs a window of two bytes, [sized] the buffer's length, [frame] a
+   window of the bytes its [n] counts; [check] guards four bytes at [off] and
+   calls them. [body] is [check]'s guarded code, over its window and its
+   buffer. *)
 let modl body : Ir.modl =
   let w = Ir.var "w" Window in
   let read = fn "read" [ (Pos, w) ] ~requires:[ Holds (w, 2) ] (load w) in
@@ -31,6 +32,10 @@ let modl body : Ir.modl =
       [ (Lab "buf", buf); (Lab "length", len) ]
       ~requires:[ Is (len, Length buf) ]
       (Int (Int, 0L))
+  in
+  let f = Ir.var "f" Window and n = Ir.var "n" (Rep Int) in
+  let frame =
+    fn "frame" [ (Pos, f); (Pos, n) ] ~requires:[ Spans (f, n) ] (Int (Int, 0L))
   in
   let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
   let win = Ir.var "win" Window in
@@ -53,8 +58,26 @@ let modl body : Ir.modl =
     name = "m";
     doc = "";
     wide = false;
-    items = [ read; Sub ("S", [ sized ]); check ];
+    items = [ read; Sub ("S", [ sized ]); frame; check ];
   }
+
+(* A frame of the [n] bytes at 0 of [buf], which [check] passes to [frame]. *)
+let framed ~buf =
+  let n = Ir.var "n" (Rep Int) and fr = Ir.var "fr" Window in
+  Ir.Let
+    ( n,
+      Int (Int, 1L),
+      Guard
+        {
+          win = fr;
+          of_ = Var buf;
+          at = Int (Int, 0L);
+          len = Var n;
+          fails = Bool false;
+          rest = None;
+          ok = Call ("frame", [ (Pos, Var fr); (Pos, Var n) ]);
+          fail = Int (Int, -1L);
+        } )
 
 let ok ~win ~buf : Ir.t =
   Seq
@@ -62,6 +85,8 @@ let ok ~win ~buf : Ir.t =
       load ~at:2 win;
       Call ("read", [ (Pos, Var win) ]);
       Call ("sized", [ (Lab "buf", Var buf); (Lab "length", Length buf) ]);
+      Call ("frame", [ (Pos, Var win); (Pos, Int (Int, 4L)) ]);
+      framed ~buf;
     ]
 
 (* [wf] refuses the module of [body], naming [check] and [why]. *)
@@ -89,8 +114,19 @@ let test_wf () =
   refused "a call without the length it requires" ~why:"passes length/"
     (fun ~win:_ ~buf ->
       Call ("sized", [ (Lab "buf", Var buf); (Lab "length", Int (Int, 4L)) ]));
+  refused "a call without the frame it requires" ~why:"no window of n/"
+    (fun ~win ~buf -> Call ("frame", [ (Pos, Var win); (Pos, Length buf) ]));
+  refused "a frame longer than its window" ~why:"no window of n/"
+    (fun ~win ~buf:_ ->
+      Call ("frame", [ (Pos, Var win); (Pos, Int (Int, 5L)) ]));
   refused "a variable bound twice" ~why:"bound twice" (fun ~win ~buf:_ ->
-      Let (win, Int (Int, 0L), Int (Int, 0L)))
+      Let (win, Int (Int, 0L), Int (Int, 0L)));
+  let i = Ir.var "i" (Rep Int) in
+  let loop = fn "loop" [] ~requires:[ Decreases (i, Var i) ] (Int (Int, 0L)) in
+  match Ir.wf { name = "m"; doc = ""; wide = false; items = [ loop ] } with
+  | Error e when String.starts_with ~prefix:"loop: decreases i/" e -> ()
+  | Error e -> Alcotest.failf "a measure of no loop: refused as %S" e
+  | Ok () -> Alcotest.fail "a measure of no loop: accepted"
 
 let suite =
   ( "ir",
