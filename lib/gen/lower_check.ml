@@ -13,8 +13,15 @@ let var = Ir.var
 let fn ?(attrs = []) ?(requires = []) ?doc name params ret body : Ir.fn =
   { name; params; requires; ret; attrs; body; doc }
 
-(* [Some x], [None] where the walk cannot lower [f ()]. *)
-let lowered f = match f () with x -> Some x | exception Unsupported _ -> None
+(* [Some x], [None] where the walk cannot lower [f ()], whose reason [left]
+   takes. *)
+let lowered ?(left = ignore) f =
+  match f () with
+  | x -> Some x
+  | exception Unsupported why ->
+      left why;
+      None
+
 let cmp rep c a b = Ir.Cmp (rep, Signed, c, a, b)
 let sub a b = Ir.Op (Int, Sub, a, b)
 
