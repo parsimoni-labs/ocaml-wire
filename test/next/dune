@@ -1,0 +1,90 @@
+; The next form of every codec of Diff_backend.codecs, lowered by
+; Wire_gen.ir and printed by Wire_ocaml_next, driven through the differential
+; machine as the OCaml and the Rust forms (Next_backend), and the modules of
+; the generators' lists compiled. Under BUILD_RUST=1, the Rust Wire_rust_next
+; prints of all of them compiled by rustc.
+
+(library
+ (name next_backend)
+ (modules next_backend)
+ (libraries diff_backend diff_ocaml fuzz_gen wire))
+
+(executable
+ (name gen)
+ (modules gen)
+ (libraries
+  diff_glue
+  diff_ocaml
+  diff_codecs
+  fold_paths
+  fuzz_gen
+  ocaml_modules
+  apps_modules
+  flow_modules
+  example_modules
+  wire.gen
+  wire.ocaml
+  wire_ocaml_next
+  wire_rust_next
+  fmt))
+
+(rule
+ (targets
+  next_index.ml
+  next_index_0.ml
+  next_index_1.ml
+  next_index_2.ml
+  next_index_3.ml
+  next_index_4.ml
+  next_index_5.ml
+  next_index_6.ml
+  next_index_7.ml)
+ (action
+  (run ./gen.exe %{targets})))
+
+(library
+ (name next_index)
+ (modules
+  next_index
+  next_index_0
+  next_index_1
+  next_index_2
+  next_index_3
+  next_index_4
+  next_index_5
+  next_index_6
+  next_index_7)
+ (libraries
+  next_backend
+  diff_ocaml
+  diff_codecs
+  fuzz_gen
+  wire
+  wire.runtime
+  bytesrw
+  schemas))
+
+(test
+ (name test)
+ (modules test)
+ (libraries next_index next_backend diff_backend diff_ocaml fmt))
+
+(rule
+ (alias runtest)
+ (enabled_if
+  (= %{env:BUILD_RUST=} "1"))
+ (action
+  (progn
+   (run ./gen.exe --rust rs)
+   (run
+    rustc
+    --edition
+    2021
+    --crate-type
+    rlib
+    -O
+    -D
+    warnings
+    -o
+    rs/libnext.rlib
+    rs/lib.rs))))
