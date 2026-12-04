@@ -77,6 +77,19 @@ val placed : w -> Ir.t option
 val term : w -> int Wire.Private.Types.expr -> Ir.t
 (** [term w e] is [e] over the variables [w] binds, held as {!values_rep}. *)
 
+val each_byte :
+  w ->
+  Ir.var ->
+  string ->
+  bool Wire.Private.Types.expr ->
+  n:Ir.t ->
+  ok:Ir.t ->
+  bad:Ir.t ->
+  Ir.t
+(** [each_byte w win byte cond ~n ~ok ~bad] is [ok] where [cond] holds of each
+    of the [n] bytes of [win], the byte bound to [byte], and [bad] at the first
+    where it does not. [n] is held as positions are. *)
+
 val unsupported : ('a, Format.formatter, unit, 'b) format4 -> 'a
 (** [unsupported fmt] raises {!Plan.Unsupported}. *)
 
