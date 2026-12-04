@@ -7,5 +7,5 @@ val modules :
   'a Wire.Codec.t ->
   (string * string) list
 (** [modules ?fields ~codec c] is each F* file of [c], by name: see
-    {!Wire_ocaml.fstar}. Raises {!Planner.Unsupported} on a codec it does not
-    cover. *)
+    {!Wire_ocaml.fstar}. Raises {!Legacy_planner.Unsupported} on a codec it does
+    not cover. *)

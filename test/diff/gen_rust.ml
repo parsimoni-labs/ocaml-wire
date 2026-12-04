@@ -14,6 +14,7 @@
    [where] clause a record can break. *)
 
 module P = Wire_ocaml.Plan
+module V = Wire_gen.Records
 
 let write file s =
   let oc = open_out_bin file in
@@ -23,7 +24,7 @@ let write file s =
 let ident = Wire.Private.Names.rust_ident
 
 (* The codec name of the field of [r] whose OCaml label is [label]. *)
-let name_of (r : P.record) label =
+let name_of (r : V.record) label =
   List.find_map
     (fun (Wire.Private.Types.Field f) ->
       match f.field_name with
@@ -34,7 +35,7 @@ let name_of (r : P.record) label =
 
 (* The Rust accessor of [m], named after its field as {!Wire_rust} documents:
    [ident n] for the field [n], [ident (n ^ "_present")] for its presence. *)
-let accessor (r : P.record) (m : P.member) =
+let accessor (r : V.record) (m : V.member) =
   match m with
   | Scalar { field; _ } -> ident field.name
   | Bytes { label; _ } | Elements { label; _ } -> ident (name_of r label)
@@ -47,7 +48,7 @@ let accessor (r : P.record) (m : P.member) =
 
 (* The Rust variant of each case of a casetype or a union, as {!Wire_rust}
    names it: the constructor in CamelCase. *)
-let variants (arms : (P.arm * P.body) list) =
+let variants (arms : (P.arm * V.body) list) =
   let camel c =
     let v =
       String.concat ""
@@ -99,16 +100,16 @@ let is_int (f : P.field) =
 (* The [i64] of the element [x] of [e], as [Diff_codecs.elements_outputs]
    takes it: an integer's value, and for a record the mix of its integer
    fields; [None] for any other element. *)
-let element_int (all : P.records) (e : P.elems) x =
+let element_int (all : V.t) (e : P.elems) x =
   match (e.elem, e.body) with
   | Some sub, _ ->
       let sr =
-        List.find (fun (r : P.record) -> r.id = sub.codec_id) all.records
+        List.find (fun (r : V.record) -> r.id = sub.codec_id) all.records
       in
       let ints =
         List.filter_map
           (function
-            | P.Scalar { field; _ } when is_int field ->
+            | V.Scalar { field; _ } when is_int field ->
                 Fmt.kstr Option.some "%s.%s() as i64" x (ident field.name)
             | _ -> None)
           sr.members
@@ -125,23 +126,23 @@ let element_int (all : P.records) (e : P.elems) x =
 (* The outputs of the fields of [r], and of the records it holds, that take
    the rest of their bytes or end at a zero byte, of its arrays and repeats of
    integers or records, and of its output parameters. *)
-let rec tails (all : P.records) prefix (r : P.record) =
+let rec tails (all : V.t) prefix (r : V.record) =
   let global name = if prefix = "" then name else prefix ^ "_" ^ name in
   List.concat_map
     (function
-      | P.Bytes { label; at = Sized (P.Tail _); _ } -> tail_names (global label)
-      | P.Elements { label; node = P.Elems e; _ }
+      | V.Bytes { label; at = Sized (P.Tail _); _ } -> tail_names (global label)
+      | V.Elements { label; node = P.Elems e; _ }
         when Option.is_some (element_int all e "x") ->
           tail_names (global label)
-      | P.Result { field; _ } -> [ Diff_codecs.param_output field.name ]
-      | P.Sub { sub; _ } ->
+      | V.Result { field; _ } -> [ Diff_codecs.param_output field.name ]
+      | V.Sub { sub; _ } ->
           tails all
             (global (String.concat "_" (Option.get sub.path)))
-            (List.find (fun (r : P.record) -> r.id = sub.codec_id) all.records)
+            (List.find (fun (r : V.record) -> r.id = sub.codec_id) all.records)
       | _ -> [])
     r.members
 
-let view_glue (all : P.records) full =
+let view_glue (all : V.t) full =
   let b = Buffer.create 1024 in
   let pr fmt =
     Fmt.kstr
@@ -159,56 +160,56 @@ let view_glue (all : P.records) full =
     go 0 full
   in
   let global prefix name = if prefix = "" then name else prefix ^ "_" ^ name in
-  let record_of id = List.find (fun (r : P.record) -> r.id = id) all.records in
+  let record_of id = List.find (fun (r : V.record) -> r.id = id) all.records in
   let n = ref 0 in
   let fresh () =
     incr n;
     Fmt.str "v%d" !n
   in
-  let rec outputs prefix (r : P.record) =
+  let rec outputs prefix (r : V.record) =
     List.concat_map
       (function
-        | P.Scalar { field; _ } ->
+        | V.Scalar { field; _ } ->
             [ global prefix (Option.get field.output).name ]
-        | P.Present { presence; _ } -> [ global prefix presence.name ]
-        | P.Bytes { label; at = Sized (P.Tail _); _ } ->
+        | V.Present { presence; _ } -> [ global prefix presence.name ]
+        | V.Bytes { label; at = Sized (P.Tail _); _ } ->
             tail_names (global prefix label)
-        | P.Elements { label; node = P.Elems e; _ }
+        | V.Elements { label; node = P.Elems e; _ }
           when Option.is_some (element_int all e "x") ->
             tail_names (global prefix label)
-        | P.Bytes _ | P.Elements _ | P.Result _ -> []
-        | P.Sub { sub; presence; _ } ->
+        | V.Bytes _ | V.Elements _ | V.Result _ -> []
+        | V.Sub { sub; presence; _ } ->
             Option.fold ~none:[]
               ~some:(fun (o : P.output) -> [ global prefix o.name ])
               presence
             @ outputs
                 (global prefix (String.concat "_" (Option.get sub.path)))
                 (record_of sub.codec_id)
-        | P.Choice { arms; _ } -> List.concat_map (case_outputs prefix) arms)
+        | V.Choice { arms; _ } -> List.concat_map (case_outputs prefix) arms)
       r.members
   and case_outputs prefix ((a : P.arm), body) =
     global prefix a.presence.name
     ::
     (match body with
-    | P.Nothing | P.Span_bytes _ -> []
-    | P.Value f -> [ global prefix (Option.get f.output).name ]
-    | P.Held sub ->
+    | V.Nothing | V.Span_bytes _ -> []
+    | V.Value f -> [ global prefix (Option.get f.output).name ]
+    | V.Held sub ->
         outputs
           (global prefix (String.concat "_" (Option.get sub.path)))
           (record_of sub.codec_id))
   in
-  let rec view ~var ~path prefix (r : P.record) =
+  let rec view ~var ~path prefix (r : V.record) =
     List.iter
       (function
-        | P.Scalar { field; _ } as m ->
+        | V.Scalar { field; _ } as m ->
             pr "res[%d] = Out::out(%s.%s());"
               (idx (global prefix (Option.get field.output).name))
               var (accessor r m)
-        | P.Present { presence; _ } as m ->
+        | V.Present { presence; _ } as m ->
             pr "res[%d] = %s.%s() as i64;"
               (idx (global prefix presence.name))
               var (accessor r m)
-        | P.Bytes { label; at = Sized (P.Tail _); _ } as m ->
+        | V.Bytes { label; at = Sized (P.Tail _); _ } as m ->
             (* What [Diff_ocaml.tail_outputs] states for its bytes. *)
             let g = global prefix label in
             pr "let t = %s.%s();" var (accessor r m);
@@ -217,7 +218,7 @@ let view_glue (all : P.records) full =
               "res[%d] = t.iter().fold(0i64, |a, &b| (a * 31 + b as i64) & \
                0x3fff_ffff);"
               (idx (g ^ "_sum"))
-        | P.Elements { label; node = P.Elems e; _ } as m -> (
+        | V.Elements { label; node = P.Elems e; _ } as m -> (
             (* What [Diff_codecs.elements_outputs] states for its elements. *)
             match element_int all e "x" with
             | None -> ()
@@ -230,12 +231,12 @@ let view_glue (all : P.records) full =
                    0x3fff_ffff);"
                   (idx (g ^ "_sum"))
                   int)
-        | P.Result { field; _ } as m ->
+        | V.Result { field; _ } as m ->
             pr "res[%d] = Out::out(%s.%s());"
               (idx (Diff_codecs.param_output field.name))
               var (accessor r m)
-        | P.Bytes _ | P.Elements _ -> ()
-        | P.Sub { sub; presence; _ } as m ->
+        | V.Bytes _ | V.Elements _ -> ()
+        | V.Sub { sub; presence; _ } as m ->
             let sr = record_of sub.codec_id in
             let prefix' =
               global prefix (String.concat "_" (Option.get sub.path))
@@ -264,7 +265,7 @@ let view_glue (all : P.records) full =
                   (if Option.is_none presence then "ABSENT" else "0"))
               (outputs prefix' sr);
             pr "}"
-        | P.Choice { module_name; arms; _ } as m ->
+        | V.Choice { module_name; arms; _ } as m ->
             (* The case its tag selects hands out its presence and its body,
                each other case 0 for both. *)
             let md = path ^ "::" ^ ident (String.lowercase_ascii module_name) in
@@ -276,8 +277,8 @@ let view_glue (all : P.records) full =
                 let tag = if Option.is_none a.tag then "_, " else "" in
                 let args =
                   match body with
-                  | P.Nothing -> if Option.is_none a.tag then "(_)" else ""
-                  | P.Span_bytes _ -> Fmt.str "(%s_)" tag
+                  | V.Nothing -> if Option.is_none a.tag then "(_)" else ""
+                  | V.Span_bytes _ -> Fmt.str "(%s_)" tag
                   | _ -> Fmt.str "(%s%s)" tag x
                 in
                 pr "Some(%s::View::%s%s) => {" md
@@ -292,12 +293,12 @@ let view_glue (all : P.records) full =
                   arms;
                 pr "res[%d] = 1;" (idx (global prefix a.presence.name));
                 (match body with
-                | P.Nothing | P.Span_bytes _ -> ()
-                | P.Value f ->
+                | V.Nothing | V.Span_bytes _ -> ()
+                | V.Value f ->
                     pr "res[%d] = Out::out(%s);"
                       (idx (global prefix (Option.get f.output).name))
                       x
-                | P.Held sub ->
+                | V.Held sub ->
                     let sr = record_of sub.codec_id in
                     view ~var:x
                       ~path:
@@ -330,7 +331,7 @@ let module_of ~name c ls =
 
 (* Each codec [Wire_rust.v] takes, as case [id], or its refusal. *)
 let case ~group ~structured ~id label c =
-  let all = P.records c in
+  let all = V.v c in
   let outputs = List.map fst (Wire_ocaml.outputs c) @ tails all "" all.root in
   let leaves = Fold_paths.leaves c in
   let name = Fmt.str "c%d" id in
@@ -358,7 +359,7 @@ let case ~group ~structured ~id label c =
   let settable =
     List.map
       (fun (_, (f : P.field)) -> (ident f.name, "set_" ^ ident f.name))
-      (P.settable all.root)
+      (V.settable all.root)
   in
   let fixed = Option.is_some (Wire.Codec.fixed_size c) in
   {
@@ -373,11 +374,11 @@ let case ~group ~structured ~id label c =
     checks = structured;
     fixed;
     settable;
-    setters = List.map (fun (_, (f : P.field)) -> f.name) (P.settable all.root);
+    setters = List.map (fun (_, (f : P.field)) -> f.name) (V.settable all.root);
     names =
       List.filter_map
         (function
-          | P.Scalar { name; field } -> Some (name, field.name) | _ -> None)
+          | V.Scalar { name; field } -> Some (name, field.name) | _ -> None)
         all.root.members;
     view = view_glue all outputs;
   }

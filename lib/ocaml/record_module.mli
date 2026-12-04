@@ -4,7 +4,8 @@
     module of such a codec, and the bridge that checks the module against its
     codec. Internal to {!Wire_ocaml}. *)
 
-open Planner
+open Wire_gen.Plan
+open Legacy_planner
 open Emitter
 
 val cold : src:src -> live:Sset.t -> mode
@@ -63,8 +64,8 @@ val lanes : plan -> size:int -> (field * (int * int)) list option
 
 val record_plan : maps:(string * typ) list -> 'a Wire.Codec.t -> plan * int
 (** [record_plan ~maps c] is the plan of [c] and its size, when [c] is a record
-    of named scalars, each at a constant offset. Raises {!Planner.Unsupported}
-    otherwise. *)
+    of named scalars, each at a constant offset. Raises
+    {!Legacy_planner.Unsupported} otherwise. *)
 
 val own_names : string list
 (** [own_names] is the names the record's members define. *)

@@ -11,9 +11,9 @@ val record_preamble :
   Format.formatter ->
   target:target ->
   simd:bool ->
-  maps:(string * string * Planner.typ) list ->
+  maps:(string * string * Wire_gen.Plan.typ) list ->
   codec:string ->
-  plan:Planner.plan ->
+  plan:Legacy_planner.plan ->
   size:int ->
   unit
 (** [record_preamble ppf ~target ~simd ~maps ~codec ~plan ~size] is the head of
@@ -22,13 +22,13 @@ val record_preamble :
     and the map. *)
 
 val record_members :
-  ?accessor:(Planner.field -> string) ->
+  ?accessor:(Wire_gen.Plan.field -> string) ->
   Format.formatter ->
   target:target ->
   simd:bool ->
-  maps:(string * string * Planner.typ) list ->
+  maps:(string * string * Wire_gen.Plan.typ) list ->
   codec:string ->
-  plan:Planner.plan ->
+  plan:Legacy_planner.plan ->
   size:int ->
   unit
 (** [record_members ?accessor ppf ~target ~simd ~maps ~codec ~plan ~size] states
@@ -37,7 +37,7 @@ val record_members :
     accessor of each field [f]. *)
 
 val scan_preamble :
-  Format.formatter -> codec:string -> plan:Planner.plan -> unit
+  Format.formatter -> codec:string -> plan:Legacy_planner.plan -> unit
 (** [scan_preamble ppf ~codec ~plan] is the head of the interface of a module
     whose walk covers its codec. *)
 

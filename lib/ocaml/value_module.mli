@@ -12,8 +12,8 @@ val helpers : uses:(string -> bool) -> string
 val ml_record :
   Format.formatter ->
   target:[ `OCaml | `OxCaml ] ->
-  View_module.t ->
-  View_module.record ->
+  Wire_gen.Records.t ->
+  Wire_gen.Records.record ->
   unit
 (** [ml_record ppf ~target t r] writes, in the module of the record [r] a field
     holds, its record type [record], [of_view], [encode_at], [size] and
@@ -22,8 +22,8 @@ val ml_record :
 val ml_root :
   Format.formatter ->
   target:[ `OCaml | `OxCaml ] ->
-  View_module.t ->
-  View_module.record ->
+  Wire_gen.Records.t ->
+  Wire_gen.Records.record ->
   unit
 (** [ml_root ppf ~target t r] writes the same for the codec's own record [r],
     then [min_size], [is_valid], [decode], [validate] and [encode]. *)
@@ -31,15 +31,15 @@ val ml_root :
 val mli_record :
   Format.formatter ->
   target:[ `OCaml | `OxCaml ] ->
-  View_module.t ->
-  View_module.record ->
+  Wire_gen.Records.t ->
+  Wire_gen.Records.record ->
   unit
 (** [mli_record ppf ~target t r] states the record type and [size] of [r]. *)
 
 val mli_root :
   Format.formatter ->
   target:[ `OCaml | `OxCaml ] ->
-  View_module.t ->
-  View_module.record ->
+  Wire_gen.Records.t ->
+  Wire_gen.Records.record ->
   unit
 (** [mli_root ppf ~target t r] states the members {!ml_root} writes. *)

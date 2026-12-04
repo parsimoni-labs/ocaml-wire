@@ -98,6 +98,7 @@
   fuzz_gen
   schemas
   wire
+  wire.gen
   wire.ocaml
   fmt))
 
@@ -116,6 +117,7 @@
   fuzz_gen
   schemas
   wire
+  wire.gen
   wire.ocaml
   wire.rust
   fmt))

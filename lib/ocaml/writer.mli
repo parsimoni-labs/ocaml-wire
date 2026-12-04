@@ -4,7 +4,7 @@
     fold, the check and the views of every codec the walk covers, and the
     members a fixed record of named scalars adds. Internal to {!Wire_ocaml}. *)
 
-open Planner
+open Wire_gen.Plan
 
 type target = [ `OCaml | `OxCaml ]
 
@@ -47,5 +47,5 @@ val ml : ?decide:(Decision.t -> unit) -> t -> string
 val mli : t -> string
 (** [mli t] is the interface of [ml t]. *)
 
-val views : t -> View_module.t option
+val views : t -> Wire_gen.Records.t option
 (** [views t] is the views of [t], if its walk covers its codec. *)

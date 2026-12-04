@@ -2,6 +2,7 @@ open Wire.Private
 open Layout
 module T = Types
 module P = Wire_ocaml.Plan
+module V = Wire_gen.Records
 open Walk
 open Records
 
@@ -32,8 +33,8 @@ let rec fields_of nodes =
 
 (* {2 The prelude} *)
 
-let depth_of (all : P.records) =
-  let rec go (r : P.record) =
+let depth_of (all : V.t) =
+  let rec go (r : V.record) =
     List.fold_left
       (fun acc (s : P.sub) -> max acc (1 + go (record_of_id all s.codec_id)))
       1 r.subs
@@ -213,8 +214,8 @@ let locate_in ?windowed c ~ret ~target ~finish =
   (* An output parameter starts at 0, as [Codec.env] sets it. *)
   List.iter
     (fun (f : P.field) -> pr b "let %s: i64 = 0;" f.id)
-    (P.results c.r.plan);
-  find l target (P.nodes c.r.plan) "v" ~finish:(fun ~size p ->
+    c.r.plan.P.results;
+  find l target c.r.plan.P.nodes "v" ~finish:(fun ~size p ->
       pr b "%s" (finish l ~size p));
   Fmt.str
     "        #[inline]\n\
@@ -240,10 +241,10 @@ let tail_bytes l kind p =
         (rest l p) byte (Walk.expr l.c.scope cond)
 
 (* The accessor [name] of a field of bytes. *)
-let pp_bytes_accessor ppf c ~name (m : P.member) =
+let pp_bytes_accessor ppf c ~name (m : V.member) =
   let pf fmt = Fmt.pf ppf fmt in
   match m with
-  | P.Bytes { at = Fixed f; _ } when direct c.r f -> (
+  | V.Bytes { at = Fixed f; _ } when direct c.r f -> (
       match f.store with
       | Bytes n ->
           pf
@@ -258,7 +259,7 @@ let pp_bytes_accessor ppf c ~name (m : P.member) =
             \    }\n\n"
             (doc_string f.name) name n f.offset n n
       | _ -> ())
-  | P.Bytes { at = Fixed f; _ } -> (
+  | V.Bytes { at = Fixed f; _ } -> (
       match f.store with
       | Bytes n ->
           pf
@@ -273,7 +274,7 @@ let pp_bytes_accessor ppf c ~name (m : P.member) =
                  Fmt.str "get::<%d>(buf, %s + %d)" n p f.offset))
             n
       | _ -> ())
-  | P.Bytes { at = Sized (P.Tail (kind, _) as node); label; _ } ->
+  | V.Bytes { at = Sized (P.Tail (kind, _) as node); label; _ } ->
       pf
         "    /// The bytes of the field `%s`, to the end of the view's window \
          or of\n\
@@ -286,7 +287,7 @@ let pp_bytes_accessor ppf c ~name (m : P.member) =
         (doc_string label) name
         (locate_in c ~ret:"&'b [u8]" ~target:(Span_of node)
            ~finish:(fun l ~size:_ p -> tail_bytes l kind p))
-  | P.Bytes { at = Sized node; label; uint = Some endian; _ } ->
+  | V.Bytes { at = Sized node; label; uint = Some endian; _ } ->
       (* As the codec reads it: the low 63 bits of the integer its bytes
          hold. *)
       pf
@@ -303,7 +304,7 @@ let pp_bytes_accessor ppf c ~name (m : P.member) =
         (locate c ~ret:"&'b [u8]" ~target:(Span_of node) ~finish:(fun ~size p ->
              Fmt.str "span(buf, %s, %s)" p (Option.get size)))
         (match endian with T.Big -> "" | T.Little -> ".rev()")
-  | P.Bytes { at = Sized node; label; _ } ->
+  | V.Bytes { at = Sized node; label; _ } ->
       pf
         "    /// The bytes of the field `%s`.\n\
         \    #[inline]\n\
@@ -317,10 +318,10 @@ let pp_bytes_accessor ppf c ~name (m : P.member) =
 
 (* The accessor [name] of an array or a repeat: the [Vec] of its elements,
    each read where its bytes lie in the buffer, as the check found them. *)
-let pp_elements_accessor ppf c ~name (m : P.member) =
+let pp_elements_accessor ppf c ~name (m : V.member) =
   let pf fmt = Fmt.pf ppf fmt in
   match m with
-  | P.Elements { label; node = P.Elems e as node; slice; _ } ->
+  | V.Elements { label; node = P.Elems e as node; slice; _ } ->
       let ty, read =
         match (e.elem, e.body) with
         | Some s, _ ->
@@ -357,7 +358,7 @@ let pp_elements_accessor ppf c ~name (m : P.member) =
 let pp_sub_accessor ppf c ~name (s : P.sub) =
   let pf fmt = Fmt.pf ppf fmt in
   match s with
-  | _ when P.carries_stop c.all (record_of_id c.all s.codec_id) ->
+  | _ when V.carries_stop c.all (record_of_id c.all s.codec_id) ->
       (* The view of a record that reads to the end of its window borrows the
          bytes before that end: those of the region around the record, or
          else those this view borrows. *)
@@ -422,9 +423,9 @@ let field_of_bits (f : P.field) e =
    [byte_array]. *)
 let case_bytes which at ~slice =
   match (at, which) with
-  | P.Fixed f, `Value when not slice -> store_type f.P.store
-  | P.Fixed f, _ -> "&'a " ^ store_type f.P.store
-  | P.Sized _, _ -> "&'a [u8]"
+  | V.Fixed f, `Value when not slice -> store_type f.P.store
+  | V.Fixed f, _ -> "&'a " ^ store_type f.P.store
+  | V.Sized _, _ -> "&'a [u8]"
 
 (* The enum of the views ([`View]) or the values ([`Value]) of the cases
    [arms] of the casetype or union [sw], a variant per case, the default's
@@ -434,15 +435,15 @@ let case_enum c which (sw : P.switch) arms =
   let payload ((a : P.arm), body) =
     let body =
       match (body, which) with
-      | P.Nothing, _ -> []
-      | P.Value f, _ -> [ field_type f ]
-      | P.Held sub, `View ->
+      | V.Nothing, _ -> []
+      | V.Value f, _ -> [ field_type f ]
+      | V.Held sub, `View ->
           let r = record_of_id c.all sub.P.codec_id in
           [ Fmt.str "%s%s::View<'a>" up (module_of r) ]
-      | P.Held sub, `Value ->
+      | V.Held sub, `Value ->
           let r = record_of_id c.all sub.P.codec_id in
           [ Fmt.str "%s%s::%s" up (module_of r) (record_type c.all r) ]
-      | P.Span_bytes { at; slice }, _ -> [ case_bytes which at ~slice ]
+      | V.Span_bytes { at; slice }, _ -> [ case_bytes which at ~slice ]
     in
     let tag = match a.tag with None -> [ field_type sw.tag ] | Some _ -> [] in
     match tag @ body with [] -> "" | ts -> "(" ^ String.concat ", " ts ^ ")"
@@ -459,21 +460,21 @@ let case_traits c arms =
   let subs =
     List.filter_map
       (function
-        | _, P.Held sub -> Some (record_of_id c.all sub.P.codec_id) | _ -> None)
+        | _, V.Held sub -> Some (record_of_id c.all sub.P.codec_id) | _ -> None)
       arms
   in
   let float =
     List.exists
       (function
-        | _, P.Value { P.store = Num { kind = Float; _ }; _ } -> true
+        | _, V.Value { P.store = Num { kind = Float; _ }; _ } -> true
         | _ -> false)
       arms
   in
   let spans =
     List.exists
       (function
-        | _, P.Span_bytes { at = Fixed _; slice } -> slice
-        | _, P.Span_bytes { at = Sized _; _ } -> true
+        | _, V.Span_bytes { at = Fixed _; slice } -> slice
+        | _, V.Span_bytes { at = Sized _; _ } -> true
         | _ -> false)
       arms
   in
@@ -484,7 +485,7 @@ let case_traits c arms =
 (* The types of a casetype or a union: the enum of the views of its cases
    and that of their values, in a module of its own. *)
 let pp_choice_types ppf c = function
-  | P.Choice { module_name = md; switch = sw; arms; _ } ->
+  | V.Choice { module_name = md; switch = sw; arms; _ } ->
       let borrows, lists, floats = case_traits c arms in
       Fmt.pf ppf
         "/// The cases of the field `%s`.\n\
@@ -517,36 +518,36 @@ let choice_case c ~m ~tag arms p ((a : P.arm), body) =
     match a.tag with None -> Fmt.str "%s, %s" tag x | Some _ -> x
   in
   match body with
-  | P.Nothing -> (
+  | V.Nothing -> (
       match a.tag with
       | None -> Fmt.str "Some(%s(%s))" v tag
       | Some _ -> Fmt.str "Some(%s)" v)
-  | P.Value f ->
+  | V.Value f ->
       Fmt.str "let a = get::<%d>(buf, %s + %d)?;\nSome(%s(%s))"
         (width_bytes f.store) p f.offset v
         (with_tag (field_at "a" 0 f))
-  | P.Held sub ->
+  | V.Held sub ->
       let r = record_of_id c.all sub.codec_id in
-      if P.carries_stop c.all r then
+      if V.carries_stop c.all r then
         fail_unsupported
           "a case holding a record that reads to the end of its window";
       Fmt.str "%s::at(buf, %s).0.map(|s| %s(%s))" (sub_ref c sub.codec_id) p v
         (with_tag "s")
-  | P.Span_bytes { at; _ } ->
+  | V.Span_bytes { at; _ } ->
       Fmt.str "let s = %s?;\nSome(%s(%s))"
         (match at with
-        | P.Fixed f ->
+        | V.Fixed f ->
             Fmt.str "get::<%d>(buf, %s + %d)" (width_bytes f.store) p f.offset
-        | P.Sized (P.Span size) ->
+        | V.Sized (P.Span size) ->
             Fmt.str "span(buf, %s, %s)" p (Walk.expr c.scope size)
-        | P.Sized _ -> invalid_arg "Rust_module.choice_case: not a span")
+        | V.Sized _ -> invalid_arg "Rust_module.choice_case: not a span")
         v (with_tag "s")
 
 (* The accessor [name] of a casetype or a union: the walk to its first
    case's gate, where each case's body starts, then the tag tested against
    each case in the order of their gates, as the check selects one. *)
 let pp_choice_accessor ppf c ~name = function
-  | P.Choice { module_name = md; switch = sw; arms; _ } ->
+  | V.Choice { module_name = md; switch = sw; arms; _ } ->
       let m = choice_module md in
       let life = if holds arms then "<'a>" else "" in
       let first, _ = List.hd arms in
@@ -577,11 +578,11 @@ let pp_choice_accessor ppf c ~name = function
            ~target:(Case first.presence.id) ~finish)
   | _ -> ()
 
-let pp_member ppf c (m : P.member) =
+let pp_member ppf c (m : V.member) =
   let name = acc c.r m in
   let pf fmt = Fmt.pf ppf fmt in
   match m with
-  | P.Scalar { field = f; _ } when direct c.r f && Option.is_none f.chosen ->
+  | V.Scalar { field = f; _ } when direct c.r f && Option.is_none f.chosen ->
       pf
         "    /// The field `%s`.\n\
         \    #[inline(always)]\n\
@@ -590,7 +591,7 @@ let pp_member ppf c (m : P.member) =
         \        %s\n\
         \    }\n\n"
         (doc_string f.name) name (field_type f) (field_at "b" f.offset f)
-  | P.Scalar { field = f; _ } ->
+  | V.Scalar { field = f; _ } ->
       let ty = field_type f in
       pf
         "    /// The field `%s`, 0 where it is absent.\n\
@@ -603,7 +604,7 @@ let pp_member ppf c (m : P.member) =
              Fmt.str "let a = get::<%d>(buf, %s + %d)?;\nSome(%s)"
                (width_bytes f.store) p f.offset (field_at "a" 0 f)))
         (field_zero f)
-  | P.Present { presence; _ } ->
+  | V.Present { presence; _ } ->
       pf
         "    /// Whether the optional field it names is present.\n\
         \    #[inline]\n\
@@ -613,11 +614,11 @@ let pp_member ppf c (m : P.member) =
         name
         (locate c ~ret:"()" ~target:(Gate presence.id) ~finish:(fun ~size:_ _ ->
              "Some(())"))
-  | P.Sub { sub; _ } -> pp_sub_accessor ppf c ~name sub
-  | P.Bytes _ -> pp_bytes_accessor ppf c ~name m
-  | P.Elements _ -> pp_elements_accessor ppf c ~name m
-  | P.Choice _ -> pp_choice_accessor ppf c ~name m
-  | P.Result { field = f; _ } ->
+  | V.Sub { sub; _ } -> pp_sub_accessor ppf c ~name sub
+  | V.Bytes _ -> pp_bytes_accessor ppf c ~name m
+  | V.Elements _ -> pp_elements_accessor ppf c ~name m
+  | V.Choice _ -> pp_choice_accessor ppf c ~name m
+  | V.Result { field = f; _ } ->
       (* The actions run again from the fields they read and the inputs the
          view holds; a value the type does not hold keeps its low bits. *)
       let ty = store_type f.store in
@@ -631,7 +632,7 @@ let pp_member ppf c (m : P.member) =
         (locate c ~ret:ty ~target:(Assigned f.id) ~finish:(fun ~size:_ _ ->
              Fmt.str "Some(%s as %s)" f.id ty))
 
-let pp_accessor ppf c (m : P.member) =
+let pp_accessor ppf c (m : V.member) =
   match inputs c.r.plan with
   | [] -> pp_member ppf c m
   | _ ->
@@ -716,7 +717,7 @@ let pp_setter ppf (_, (f : P.field)) =
    that view borrows. *)
 let sub_value ?id c m view =
   match m with
-  | P.Sub { sub = s; _ } ->
+  | V.Sub { sub = s; _ } ->
       let id = Option.value ~default:s.codec_id id in
       Fmt.str "%s::of_view(%s)?" (sub_ref c id) view
   | _ -> invalid_arg "Rust_module.sub_value: not a record"
@@ -725,21 +726,21 @@ let sub_value ?id c m view =
 let rec value : type a. ctx -> string -> a T.typ -> string =
  fun c l typ ->
   match choice c.r l with
-  | Some (P.Choice { module_name = md; arms; _ } as m) ->
+  | Some (V.Choice { module_name = md; arms; _ } as m) ->
       let md = choice_module md in
       let case ((a : P.arm), body) =
         let v = variant arms a in
         let tag = match a.tag with None -> [ "t" ] | Some _ -> [] in
         let pat, value =
           match body with
-          | P.Nothing -> (tag, tag)
-          | P.Value _ -> (tag @ [ "x" ], tag @ [ "x" ])
-          | P.Held sub ->
+          | V.Nothing -> (tag, tag)
+          | V.Value _ -> (tag @ [ "x" ], tag @ [ "x" ])
+          | V.Held sub ->
               ( tag @ [ "s" ],
                 tag @ [ Fmt.str "%s::of_view(s)?" (sub_ref c sub.codec_id) ] )
-          | P.Span_bytes { at = Fixed _; slice = false } ->
+          | V.Span_bytes { at = Fixed _; slice = false } ->
               (tag @ [ "s" ], tag @ [ "*s" ])
-          | P.Span_bytes _ -> (tag @ [ "s" ], tag @ [ "s" ])
+          | V.Span_bytes _ -> (tag @ [ "s" ], tag @ [ "s" ])
         in
         let args = function
           | [] -> ""
@@ -758,7 +759,7 @@ and value_of : type a. ctx -> string -> a T.typ -> string =
   match typ with
   | T.Optional { inner; _ } -> (
       match sub c.r l with
-      | Some (P.Sub _ as m) ->
+      | Some (V.Sub _ as m) ->
           Fmt.str "(match v.%s().0 { Some(s) => Some(%s), None => None })"
             (acc c.r m) (sub_value c m "s")
       | _ -> (
@@ -780,7 +781,7 @@ and value_of : type a. ctx -> string -> a T.typ -> string =
   | T.Byte_slice { size } | T.Byte_array { size } -> (
       let array = match typ with T.Byte_array _ -> true | _ -> false in
       match (bytes c.r l, size) with
-      | Some (P.Bytes { at = Fixed _; _ } as m), _ ->
+      | Some (V.Bytes { at = Fixed _; _ } as m), _ ->
           if array then Fmt.str "*v.%s()" (acc c.r m)
           else Fmt.str "v.%s()" (acc c.r m)
       | Some m, T.Int n ->
@@ -791,7 +792,7 @@ and value_of : type a. ctx -> string -> a T.typ -> string =
       | None, _ -> missing ())
   | T.Array _ | T.Repeat _ -> (
       match elements c.r l with
-      | Some (P.Elements { node = P.Elems { elem = Some s; _ }; _ } as m) ->
+      | Some (V.Elements { node = P.Elems { elem = Some s; _ }; _ } as m) ->
           Fmt.str
             "v.%s().into_iter().map(%s::of_view).collect::<Option<Vec<_>>>()?"
             (acc c.r m) (sub_ref c s.codec_id)
@@ -830,7 +831,7 @@ let pp_record ppf c =
     (fun (l, n, T.Field f) ->
       let ty =
         match choice c.r l with
-        | Some (P.Choice { module_name = md; _ }) ->
+        | Some (V.Choice { module_name = md; _ }) ->
             Fmt.str "%s::Record%s" (choice_module md)
               (if typ_borrows c.all f.field_typ then "<'a>" else "")
         | _ -> typ_text c f.field_typ
@@ -868,7 +869,7 @@ let flat_record (c : ctx) =
          | P.Test _ -> true
          | P.Span _ | P.Gate _ | P.Region _ | P.Tail _ | P.Elems _ | P.Act _ ->
              false)
-       (P.nodes c.r.plan)
+       c.r.plan.P.nodes
 
 type enc = { ec : ctx; eb : Buffer.t; efresh : string -> string; flat : bool }
 
@@ -892,7 +893,7 @@ let rec plain : type a. store -> string -> a T.typ -> string =
 
 (* The tag of the case of the value [x] of the casetype [m]. *)
 let tag_of_case = function
-  | P.Choice { module_name = md; switch = sw; arms; _ }, x ->
+  | V.Choice { module_name = md; switch = sw; arms; _ }, x ->
       let md = choice_module md in
       let plain_tag e =
         if sw.tag.bit then Fmt.str "(%s as i64)" e
@@ -904,7 +905,7 @@ let tag_of_case = function
               (fun ((a : P.arm), body) ->
                 let v = variant arms a in
                 match (a.tag, body) with
-                | Some k, P.Nothing -> Fmt.str "%s::Record::%s => %d" md v k
+                | Some k, V.Nothing -> Fmt.str "%s::Record::%s => %d" md v k
                 | Some k, _ -> Fmt.str "%s::Record::%s(..) => %d" md v k
                 | None, _ ->
                     Fmt.str "%s::Record::%s(t, ..) => %s" md v
@@ -916,7 +917,7 @@ let pp_bindings e =
   let tags =
     List.filter_map
       (function
-        | P.Choice { switch = { own = true; tag; path = Some p; _ }; _ } as m ->
+        | V.Choice { switch = { own = true; tag; path = Some p; _ }; _ } as m ->
             let l = List.nth p (List.length p - 1) in
             Some (tag.id, (m, "r." ^ ident (name_in e.ec.r l)))
         | _ -> None)
@@ -925,9 +926,9 @@ let pp_bindings e =
   let bodies =
     List.concat_map
       (function
-        | P.Choice { arms; _ } ->
+        | V.Choice { arms; _ } ->
             List.filter_map
-              (function _, P.Value (f : P.field) -> Some f.id | _ -> None)
+              (function _, V.Value (f : P.field) -> Some f.id | _ -> None)
               arms
         | _ -> [])
       e.ec.r.members
@@ -945,11 +946,11 @@ let pp_bindings e =
               pr e.eb "let %s: i64 = %s;" f.id
                 (plain store ("r." ^ ident n) fd.field_typ)
           | _ -> pr e.eb "let %s: i64 = 0;" f.id))
-    (fields_of (P.nodes e.ec.r.plan));
+    (fields_of e.ec.r.plan.P.nodes);
   (* An output parameter starts at 0, and no action runs. *)
   List.iter
     (fun (f : P.field) -> pr e.eb "let %s: i64 = 0;" f.id)
-    (P.results e.ec.r.plan)
+    e.ec.r.plan.P.results
 
 let refuse_if e cond ~at ~field which =
   pr e.eb "if %s { return Err(refused(%s, %s, Predicate::%s)); }" cond at field
@@ -1033,16 +1034,16 @@ let pp_prefix e env ~p ~path fields n =
 (* The value of the named span [node] of [r] in [env], its label and its
    integer's byte order: a field of bytes, or the body of a case, bound under
    the field's label and the constructor's. *)
-let span_value (r : P.record) env node =
+let span_value (r : V.record) env node =
   List.find_map
     (function
-      | P.Bytes { label; at = Sized n; uint; _ } when n == node ->
+      | V.Bytes { label; at = Sized n; uint; _ } when n == node ->
           Option.map (fun x -> (x, label, uint)) (List.assoc_opt label env)
-      | P.Choice { switch = { path = Some (_ :: _ as sp); _ }; arms; _ } ->
+      | V.Choice { switch = { path = Some (_ :: _ as sp); _ }; arms; _ } ->
           List.find_map
             (fun ((a : P.arm), body) ->
               match body with
-              | P.Span_bytes { at = Sized n; _ } when n == node ->
+              | V.Span_bytes { at = Sized n; _ } when n == node ->
                   let l = List.nth sp (List.length sp - 1) in
                   Option.map
                     (fun x -> (x, l, None))
@@ -1061,7 +1062,7 @@ let pp_tail e env ~p ~path node kind =
   let named =
     List.find_map
       (function
-        | P.Bytes { label; at = Sized n; _ } when n == node ->
+        | V.Bytes { label; at = Sized n; _ } when n == node ->
             Option.map
               (fun x -> (x, path_push path (name_in e.ec.r label)))
               (List.assoc_opt label env)
@@ -1112,7 +1113,7 @@ let pp_elems e env ~p ~path node (el : P.elems) =
   let named =
     List.find_map
       (function
-        | P.Elements { label; node = n; _ } when n == node ->
+        | V.Elements { label; node = n; _ } when n == node ->
             Option.map (fun x -> (x, label)) (List.assoc_opt label env)
         | _ -> None)
       e.ec.r.members
@@ -1271,14 +1272,14 @@ and pp_choice e env ~p ~path presence =
   let m =
     List.find_opt
       (function
-        | P.Choice { switch = s; _ } ->
+        | V.Choice { switch = s; _ } ->
             (List.hd s.arms).presence.id = first.presence.id
         | _ -> false)
       e.ec.r.members
   in
   match (m, sw.path) with
   | _ when first.presence.id <> presence.id -> p
-  | Some (P.Choice { module_name = md; arms; _ }), Some sp -> (
+  | Some (V.Choice { module_name = md; arms; _ }), Some sp -> (
       let l = List.nth sp (List.length sp - 1) in
       match List.assoc_opt l env with
       | None -> invalid_arg "Rust_module: a casetype of no field"
@@ -1295,23 +1296,23 @@ and pp_choice e env ~p ~path presence =
    its tag field pass. *)
 and pp_case e env ~p ~path ~md ~l sw arms ((a : P.arm), body) =
   let md = choice_module md in
-  let nodes = gate_nodes (P.nodes e.ec.r.plan) a.presence in
+  let nodes = gate_nodes e.ec.r.plan.P.nodes a.presence in
   let y = e.efresh "y" in
   let lbl = String.lowercase_ascii a.ctor in
   let t = if sw.own then "_" else "t" in
   let tag = match a.tag with None -> [ t ] | Some _ -> [] in
   let vars, env =
     match body with
-    | P.Nothing -> (tag, env)
-    | P.Value _ -> (tag @ [ y ], env)
-    | P.Held _ | P.Span_bytes _ ->
+    | V.Nothing -> (tag, env)
+    | V.Value _ -> (tag @ [ y ], env)
+    | V.Held _ | V.Span_bytes _ ->
         (tag @ [ y ], (l ^ "_" ^ lbl, "(*" ^ y ^ ")") :: env)
   in
   pr e.eb "%s::Record::%s%s => {" md (variant arms a)
     (match vars with [] -> "" | vs -> "(" ^ String.concat ", " vs ^ ")");
   union_checks e ~p ~field:(path_push path (name_in e.ec.r l)) sw a;
   (match body with
-  | P.Value f ->
+  | V.Value f ->
       pr e.eb "let %s: i64 = %s;" f.id
         (if f.bit then Fmt.str "(*%s as i64)" y
          else plain f.store ("(*" ^ y ^ ")") T.Unit)
@@ -1334,7 +1335,7 @@ and pp_gate e env ~p ~path cond presence body =
   | Some l
     when Option.is_some (List.assoc_opt l env)
          && (not (P.defaulted body))
-         && not (P.chooses (P.nodes e.ec.r.plan) presence) ->
+         && not (P.chooses e.ec.r.plan.P.nodes presence) ->
       let x = List.assoc l env in
       let inner = e.efresh "x" in
       let code, q = walk ((l, "(*" ^ inner ^ ")") :: env) in
@@ -1366,7 +1367,7 @@ let pp_encode ppf c =
   let env =
     List.map (fun (l, n, _) -> (l, "r." ^ ident n)) (named c.r.struct_)
   in
-  let q = pp_nodes e env ~p:"p" ~path:"path" (P.nodes c.r.plan) in
+  let q = pp_nodes e env ~p:"p" ~path:"path" c.r.plan.P.nodes in
   let rt = if borrows c.all c.r then "Record<'_>" else "Record" in
   Fmt.pf ppf
     "pub(crate) fn encode_at(r: &%s, buf: &mut [u8], p: i64, write: bool, \
@@ -1391,8 +1392,8 @@ let pp_end_at ppf c =
   let l = loc c b in
   List.iter
     (fun (f : P.field) -> pr b "let %s: i64 = 0;" f.id)
-    (P.results c.r.plan);
-  find l End (P.nodes c.r.plan) "p" ~finish:(fun ~size:_ p -> pr b "Some(%s)" p);
+    c.r.plan.P.results;
+  find l End c.r.plan.P.nodes "p" ~finish:(fun ~size:_ p -> pr b "Some(%s)" p);
   Fmt.pf ppf
     "#[inline]\n\
      pub(crate) fn end_at(buf: &[u8], p: i64%s) -> Option<i64> {\n\
@@ -1438,7 +1439,7 @@ let pp_view ppf c =
     Prelude.check (input_params c.r.plan) (input_args c.r.plan);
   List.iter (pp_accessor ppf c) c.r.members;
   Fmt.pf ppf "}\n\n";
-  List.iter (pp_setter ppf) (P.settable c.r)
+  List.iter (pp_setter ppf) (V.settable c.r)
 
 let pp_record_module ppf c =
   List.iter (pp_choice_types ppf c) c.r.members;
@@ -1571,12 +1572,12 @@ let written_check check =
 
 let pp_root ppf ~size c =
   let rt = if borrows c.all c.r then "Record<'_>" else "Record" in
-  let check, window = root_check c ~size ~stop:(P.carries_stop c.all c.r) in
+  let check, window = root_check c ~size ~stop:(V.carries_stop c.all c.r) in
   let names = input_names c.r.plan and public = input_public c.r.plan in
   let convert = input_convert c.r.plan and args = input_args c.r.plan in
   (* [encode] checks what it wrote without the actions, as [Codec.encode]
      does. *)
-  let acts = P.nodes (P.without_acts c.r.plan) != P.nodes c.r.plan in
+  let acts = P.without_acts c.r.plan.P.nodes != c.r.plan.P.nodes in
   let own = if acts then "check_written" else "check" in
   let own_check =
     match size with
@@ -1624,17 +1625,16 @@ let pp_check_frame ?(name = "check_frame") ppf plan =
   Fmt.pf ppf "#[inline(always)]\nfn %s(frame: &[u8]%s) -> Option<()> {\n%s}\n\n"
     name
     (String.concat ""
-       (List.map
-          (fun (f : P.field) -> Fmt.str ", %s: i64" f.id)
-          (P.inputs plan)))
+       (List.map (fun (f : P.field) -> Fmt.str ", %s: i64" f.id) plan.P.inputs))
     code
 
 (* [check_frame], and the [check_frame_written] of a record with actions,
    which [encode] runs on what it wrote. *)
 let pp_check_frames ppf plan =
   pp_check_frame ppf plan;
-  if P.nodes (P.without_acts plan) != P.nodes plan then
-    pp_check_frame ~name:"check_frame_written" ppf (P.without_acts plan)
+  if P.without_acts plan.P.nodes != plan.P.nodes then
+    pp_check_frame ~name:"check_frame_written" ppf
+      { plan with P.nodes = P.without_acts plan.P.nodes }
 
 (* {2 Names} *)
 
@@ -1642,7 +1642,7 @@ type source = Own | Field of string
 
 (* The names a record's module defines for itself: its functions, its
    setters and, for the root, its fold's. *)
-let record_values ~fold root (r : P.record) =
+let record_values ~fold root (r : V.record) =
   let own l = List.map (fun n -> (Own, n)) l in
   own
     ([
@@ -1684,9 +1684,9 @@ let record_values ~fold root (r : P.record) =
     else [ "failed" ])
   @ List.map
       (fun (_, (f : P.field)) -> (Field f.name, "set_" ^ ident f.name))
-      (P.settable r)
+      (V.settable r)
 
-let check_names ~codec ~(all : P.records) ~fold ~reduces =
+let check_names ~codec ~(all : V.t) ~fold ~reduces =
   let clash l =
     match Wire.Private.Names.clash l with
     | Some (Own, Field f, n) | Some (Field f, Own, n) ->
@@ -1698,11 +1698,11 @@ let check_names ~codec ~(all : P.records) ~fold ~reduces =
     | Some (Own, Own, _) | None -> ()
   in
   let own l = List.map (fun n -> (Own, n)) l in
-  let accessors (r : P.record) =
+  let accessors (r : V.record) =
     List.map (fun m -> (Field (member_name m), acc r m)) r.members
   in
   List.iter
-    (fun (r : P.record) ->
+    (fun (r : V.record) ->
       clash (record_values ~fold (r.module_name = None) r);
       clash (accessors r);
       clash (List.map (fun (_, n, _) -> (Field n, ident n)) (named r.struct_)))
@@ -1712,15 +1712,15 @@ let check_names ~codec ~(all : P.records) ~fold ~reduces =
     (own
        ([ "View"; "Check"; "Record"; "Error"; "Kind"; "Path"; "Predicate" ]
        @ if fold || reduces then [ "Records" ] else [])
-    @ List.map (fun (r : P.record) -> (Own, module_of r)) all.records)
+    @ List.map (fun (r : V.record) -> (Own, module_of r)) all.records)
 
 (* The fold and the reductions of a module: over a record with no input
    parameter, each reduction and its frame function under a name of their
    own, which no value of the module takes. *)
-let check_consumers ~codec ~(all : P.records) ~plan ~fold reduces =
-  if Option.is_some fold && P.inputs plan <> [] then
+let check_consumers ~codec ~(all : V.t) ~plan ~fold reduces =
+  if Option.is_some fold && plan.P.inputs <> [] then
     fail_unsupported "a fold of a record with input parameters";
-  if reduces <> [] && P.inputs plan <> [] then
+  if reduces <> [] && plan.P.inputs <> [] then
     fail_unsupported "a reduction of a record with input parameters";
   check_names ~codec ~all ~fold:(Option.is_some fold) ~reduces:(reduces <> []);
   let own =
@@ -1741,13 +1741,13 @@ let uses_up =
 
 (* Whether a walk of [plan], the check's or the fold's of [outputs], binds a
    slot. *)
-let has_slots plan outputs = P.slots plan outputs <> [] || P.slots plan [] <> []
+let has_slots plan outputs = slots plan outputs <> [] || slots plan [] <> []
 
 let source ~codec ~fold ~reduces c =
   let planned f =
     try f () with Invalid_argument why -> raise (Unsupported why)
   in
-  let all = planned (fun () -> P.records c) in
+  let all = planned (fun () -> V.v c) in
   let plan = planned (fun () -> P.v c) in
   check_consumers ~codec ~all ~plan ~fold reduces;
   let outputs =
@@ -1758,7 +1758,7 @@ let source ~codec ~fold ~reduces c =
   in
   let b = Buffer.create 65536 in
   let ppf = Format.formatter_of_buffer b in
-  let ctx (r : P.record) ~up = { all; r; scope = P.Scope.v r.plan; up } in
+  let ctx (r : V.record) ~up = { all; r; scope = Scope.v r.plan; up } in
   let root = ctx all.root ~up:"" in
   pp_root ppf ~size:all.size root;
   pp_record_module ppf root;
@@ -1769,7 +1769,7 @@ let source ~codec ~fold ~reduces c =
   (* The lists of arrays and repeats are [alloc]'s [Vec]. *)
   let vec = List.exists (lists all) (all.root :: all.records) in
   List.iter
-    (fun (r : P.record) ->
+    (fun (r : V.record) ->
       Fmt.pf ppf "/// The records of the codec `%s`.\npub mod %s {\n%s%s\n\n"
         (doc_string r.codec_name) (module_of r) uses_up
         (if vec then "\nuse super::Vec;" else "");
@@ -1782,10 +1782,10 @@ let source ~codec ~fold ~reduces c =
       ~slots:(has_slots plan outputs)
       ~words:
         (List.exists
-           (fun (r : P.record) ->
+           (fun (r : V.record) ->
              List.exists
                (fun (f : P.field) -> is_word f.store)
-               (fields_of (P.nodes r.plan)))
+               (fields_of r.plan.P.nodes))
            (all.root :: all.records))
   in
   Fmt.str

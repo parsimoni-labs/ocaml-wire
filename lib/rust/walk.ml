@@ -2,6 +2,41 @@ open Wire.Private
 open Layout
 module T = Types
 module P = Wire_ocaml.Plan
+module V = Wire_gen.Records
+
+module Scope = struct
+  type t = { ranges : (int * int) P.Smap.t; facts : P.facts }
+
+  let v (plan : P.t) = { ranges = plan.P.ranges; facts = P.no_facts }
+  let facts s = s.facts
+
+  let refine s conditions =
+    let ranges, facts = P.refined s.ranges s.facts conditions in
+    { ranges; facts }
+
+  let range s e = P.range s.ranges e
+  let wide s e = P.past_native s.ranges e
+  let nonnegative s e = P.nonnegative_in s.ranges s.facts e
+
+  let forget (plan : P.t) s vars =
+    {
+      ranges =
+        List.fold_left
+          (fun r v ->
+            match P.Smap.find_opt v plan.P.ranges with
+            | Some range -> P.Smap.add v range r
+            | None -> r)
+          s.ranges vars;
+      facts = P.no_facts;
+    }
+end
+
+(* The outputs among [outputs] that a walk of [plan] holds in mutable locals. *)
+let slots (plan : P.t) outputs =
+  let deep = P.slots plan.P.nodes in
+  List.filter
+    (fun (o : P.output) -> List.exists (fun (d : P.output) -> d.id = o.id) deep)
+    outputs
 
 exception Unsupported of string
 
@@ -14,18 +49,18 @@ let ident = Wire.Private.Names.rust_ident
 
 (* The accessor name of a member of a record's view. *)
 let member_name = function
-  | P.Scalar { name; _ }
-  | P.Present { name; _ }
-  | P.Sub { name; _ }
-  | P.Bytes { name; _ }
-  | P.Elements { name; _ }
-  | P.Choice { name; _ }
-  | P.Result { name; _ } ->
+  | V.Scalar { name; _ }
+  | V.Present { name; _ }
+  | V.Sub { name; _ }
+  | V.Bytes { name; _ }
+  | V.Elements { name; _ }
+  | V.Choice { name; _ }
+  | V.Result { name; _ } ->
       name
 
 (* The record of the codec [id] among the records [all]. *)
 let record_of_id all id =
-  List.find (fun (r : P.record) -> r.id = id) all.P.records
+  List.find (fun (r : V.record) -> r.id = id) all.V.records
 
 (* A Rust string literal of [s]. Rust's are UTF-8, so a name that is not
    cannot be spelled. *)
@@ -54,7 +89,7 @@ let doc_string s = String.escaped s
 
    A constraint is OCaml arithmetic on 63-bit [int]s, which the generated code
    computes on [i64] values that always hold such an [int]. An integer
-   expression that can leave them ([P.Scope.wide]) is compared on [u64], as
+   expression that can leave them ([Scope.wide]) is compared on [u64], as
    the codec computes it on 64 bits and 3D at the type that holds it; any
    other stays inside them. OCaml's [lsl] and [lsr] are Rust shifts where the
    ranges show they agree (a nonnegative operand, a constant count below 63
@@ -95,7 +130,7 @@ let as_int64 : type a. a T.expr -> int64 T.expr option = function
 let rec reads_word scope (e : int T.expr) =
   let r = reads_word scope in
   match e with
-  | T.Ref (T.I, _) -> P.Scope.wide scope e
+  | T.Ref (T.I, _) -> Scope.wide scope e
   | T.Add (a, b) | T.Sub (a, b) | T.Mul (a, b) -> r a || r b
   | T.Div (a, b) | T.Mod (a, b) -> r a || r b
   | T.Land (a, b) | T.Lor (a, b) | T.Lxor (a, b) -> r a || r b
@@ -113,25 +148,25 @@ let rec wide64 (e : int64 T.expr) =
   | T.Lsr64 (a, T.Int n) -> Fmt.str "(%s >> %d)" (wide64 a) n
   | _ -> fail_unsupported "expression %a" T.pp_expr e
 
-let rec expr : type a. P.Scope.t -> a T.expr -> string =
+let rec expr : type a. Scope.t -> a T.expr -> string =
  fun scope e ->
   match as_int e with
   | Some x when reads_word scope x -> Fmt.str "(%s as i64)" (wide scope x)
   | _ -> narrow_expr scope e
 
-and narrow_expr : type a. P.Scope.t -> a T.expr -> string =
+and narrow_expr : type a. Scope.t -> a T.expr -> string =
  fun scope e ->
   let r : type b. b T.expr -> string = fun e -> expr scope e in
   let op o a b = Fmt.str "(%s %s %s)" (r a) o (r b) in
   let cmp : type b. string -> b T.expr -> b T.expr -> string =
    fun o a b ->
     match (as_int a, as_int b, as_int64 a, as_int64 b) with
-    | Some x, Some y, _, _ when P.Scope.wide scope x || P.Scope.wide scope y ->
+    | Some x, Some y, _, _ when Scope.wide scope x || Scope.wide scope y ->
         Fmt.str "(%s %s %s)" (wide scope x) o (wide scope y)
     | _, _, Some x, Some y -> Fmt.str "(%s %s %s)" (wide64 x) o (wide64 y)
     | _ -> op o a b
   in
-  let range e = P.Scope.range scope e in
+  let range e = Scope.range scope e in
   (* A divisor the ranges prove positive divides as written; any other
      answers 0 where it is zero, as the OCaml module does. *)
   let divide o f a (b : int T.expr) =
@@ -189,7 +224,7 @@ and wide scope (e : int T.expr) =
     | _ -> Fmt.str "(%s as u32)" (expr scope b)
   in
   let divide o f a (b : int T.expr) =
-    if fst (P.Scope.range scope b) > 0 then op o a b
+    if fst (Scope.range scope b) > 0 then op o a b
     else Fmt.str "%s.%s(%s).unwrap_or(0)" (r a) f (r b)
   in
   match e with
@@ -217,8 +252,7 @@ and wide scope (e : int T.expr) =
 (* A size as an [i64]: one that can leave the native int is computed on
    [u64] and saturated at the largest [i64], past any buffer. *)
 let size_expr scope e =
-  if P.Scope.wide scope e then Fmt.str "sat(%s)" (wide scope e)
-  else expr scope e
+  if Scope.wide scope e then Fmt.str "sat(%s)" (wide scope e) else expr scope e
 
 let shift_prelude =
   {|// OCaml's [lsl] and [lsr] on the tagged integer [2a + 1], with the count
@@ -332,7 +366,7 @@ let pp_lines ppf l = List.iter (Fmt.pf ppf "%s@\n") l
    the carrier of its type, an [i64] in the functions of the module's own,
    and a field of its view. *)
 
-let inputs plan = P.inputs plan
+let inputs (plan : P.t) = plan.P.inputs
 
 (* [", v"] for each input of [plan], as the module's functions pass them. *)
 let input_args plan =
@@ -413,7 +447,7 @@ type scan = {
   out : Buffer.t;
   depth : int;
   plan : P.t;
-  scope : P.Scope.t;
+  scope : Scope.t;
   live : string -> bool;
   exported : string -> bool;
   slot : string -> bool;
@@ -489,7 +523,7 @@ let scan_prefix s (fields : P.field list) size rest =
         (scan_value a words f)
   in
   let refine s conditions =
-    { s with scope = P.Scope.refine s.scope conditions }
+    { s with scope = Scope.refine s.scope conditions }
   in
   let range f g =
     Option.bind (P.word_range f g) (fun (at, lo, hi) ->
@@ -595,7 +629,7 @@ let scan_pick s ~bound ~shared ~cases ~case ~absent tree =
 (* How Rust writes an action: blocks and [if] expressions over [i64]s. *)
 let act_syntax scope =
   {
-    P.test = expr scope;
+    Wire_ocaml.Legacy_planner.test = expr scope;
     value = expr scope;
     ite = (fun c a b -> Fmt.str "(if %s { %s } else { %s })" c a b);
   }
@@ -613,7 +647,7 @@ let rec scan_walk s nodes rest k =
       scan_walk s nodes next k
   | P.Test cond :: nodes ->
       scan_check s cond;
-      scan_walk { s with scope = P.Scope.refine s.scope [ cond ] } nodes rest k
+      scan_walk { s with scope = Scope.refine s.scope [ cond ] } nodes rest k
   | P.Tail (kind, _) :: nodes ->
       (* The window is a slice of exactly its bytes: what it has left is the
          field's, checked where its type says what it holds, and the bytes
@@ -660,16 +694,17 @@ let rec scan_walk s nodes rest k =
       (* The action fails the record where its statements do, then binds
          each output it sets again. *)
       let sx = act_syntax s.scope in
-      (match P.act_ok sx a.body with
+      (match Wire_ocaml.Legacy_planner.act_ok sx a.body with
       | "true" -> ()
       | ok -> line s "if !(%s) { return None; }" ok);
       List.iter
         (fun v ->
           if s.live v then
-            line s "let %s: i64 = %s;" v (P.act_value sx v a.body))
+            line s "let %s: i64 = %s;" v
+              (Wire_ocaml.Legacy_planner.act_value sx v a.body))
         a.sets;
       scan_walk
-        { s with scope = P.Scope.forget s.plan s.scope a.sets }
+        { s with scope = Scope.forget s.plan s.scope a.sets }
         nodes rest k
   | P.Gate _ :: _ -> scan_gates s nodes rest k
 
@@ -681,10 +716,10 @@ let rec scan_walk s nodes rest k =
    of the tree is reached twice, the tree picks the case's number, each
    shared subtree a closure, and a [match] runs the case. *)
 and scan_gates s nodes rest k =
-  let gates, after = P.gates (P.Scope.facts s.scope) nodes in
+  let gates, after = P.gates (Scope.facts s.scope) nodes in
   let indexed = List.mapi (fun i g -> (i, g)) gates in
   let tree =
-    P.decide (P.Scope.facts s.scope)
+    P.decide (Scope.facts s.scope)
       (List.map (fun (i, (c, _, _, _)) -> (i, c)) indexed)
   in
   let shared, case_shared = P.shared tree in
@@ -711,7 +746,7 @@ and scan_gates s nodes rest k =
   let case s i =
     let cond, (present : P.output), _, body = List.nth gates i in
     scan_walk
-      { s with scope = P.Scope.refine s.scope [ cond ] }
+      { s with scope = Scope.refine s.scope [ cond ] }
       body rest
       (fun s rest ->
         if s.slot present.id then line s "%s = true;" present.id;
@@ -769,14 +804,14 @@ let body ~depth plan outputs ~frame ~finish =
     incr count;
     Fmt.str "%s%d" prefix !count
   in
-  let slots = P.slots plan outputs in
+  let slots = slots plan outputs in
   let ids = List.map (fun (o : P.output) -> o.id) outputs in
   let s =
     {
       out;
       depth;
       plan;
-      scope = P.Scope.v plan;
+      scope = Scope.v plan;
       live = P.live plan outputs;
       exported = (fun v -> List.mem v ids);
       slot = (fun v -> List.exists (fun (o : P.output) -> o.id = v) slots);
@@ -787,7 +822,7 @@ let body ~depth plan outputs ~frame ~finish =
   (* An output parameter starts at 0, as [Codec.env] sets it. *)
   List.iter
     (fun (f : P.field) -> if s.live f.id then line s "let %s: i64 = 0;" f.id)
-    (P.results plan);
-  scan_walk s (P.nodes plan) frame (fun s rest ->
+    plan.P.results;
+  scan_walk s plan.P.nodes frame (fun s rest ->
       List.iter (line s "%s") (finish rest));
   (Buffer.contents out, slots <> [])

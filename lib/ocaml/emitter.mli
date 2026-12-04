@@ -1,10 +1,11 @@
 (** The checks and reads of a plan, written as OCaml.
 
-    One walk over a {!Planner.plan} writes every function that checks a record:
-    the boolean ones, the decoders, the folds and the one that finds the codec's
-    error. Internal to {!Wire_ocaml}. *)
+    One walk over a {!Wire_gen.Plan.plan} writes every function that checks a
+    record: the boolean ones, the decoders, the folds and the one that finds the
+    codec's error. Internal to {!Wire_ocaml}. *)
 
-open Planner
+open Wire_gen.Plan
+open Legacy_planner
 
 (** How the code holds integers. [Tagged] is [int]. [Boxed] is [int64] for
     values and [int] for positions; the stock compiler keeps such an [int64]

@@ -1,6 +1,7 @@
 open Wire.Private
 module T = Types
-open Planner
+open Wire_gen.Plan
+open Legacy_planner
 open Emitter
 
 (* {1 The F* modules of a codec}

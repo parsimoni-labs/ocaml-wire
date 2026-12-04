@@ -3,16 +3,16 @@
     A function that checks a record in place and hands its named scalars to a
     consumer, without building a value. Internal to {!Wire_ocaml}. *)
 
-open Planner
+open Legacy_planner
 
 val codec_plan : 'a Wire.Codec.t -> plan
 (** [codec_plan c] is the plan of [c], with no check of the OCaml names its
-    outputs take. Raises {!Planner.Unsupported} on a shape the generator does
-    not handle. *)
+    outputs take. Raises {!Legacy_planner.Unsupported} on a shape the generator
+    does not handle. *)
 
 val scan_plan : 'a Wire.Codec.t -> plan
 (** [scan_plan c] is the plan a scanner of [c] follows. Raises
-    {!Planner.Unsupported} on a shape the generator does not handle. *)
+    {!Legacy_planner.Unsupported} on a shape the generator does not handle. *)
 
 val scanner_fields : 'a Wire.Codec.t -> (string * bool) list
 (** [scanner_fields c] is the scalars a scanner of [c] hands out; see
@@ -170,8 +170,8 @@ val formal_inputs : field list -> string -> string
 
 val selected : plan -> string list option -> output list
 (** [selected plan names] is the outputs of [plan] named in [names], all of them
-    when [names] is [None]. Raises {!Planner.Unsupported} on a name [plan] does
-    not hand out. *)
+    when [names] is [None]. Raises {!Legacy_planner.Unsupported} on a name
+    [plan] does not hand out. *)
 
 type frame = { name : string; params : (string * string) list; need : int }
 (** The walk of a frame of a frame loop rendered as an F* function: its name,
@@ -193,8 +193,8 @@ val fstar_step : ?fields:string list -> step:string -> 'a Wire.Codec.t -> fstar
     [fold_step_within], the fold of [c] named [fold_step] whose visitor is the
     module [step], with values in [int64]: they call [step]'s [invalid] and
     [valid] by name. It is the walk of the OCaml one, with in place each
-    function the OCaml one cuts out. Raises {!Planner.Unsupported} on a codec
-    whose walk needs a slot. *)
+    function the OCaml one cuts out. Raises {!Legacy_planner.Unsupported} on a
+    codec whose walk needs a slot. *)
 
 val fstar_ox_step :
   ?fields:string list -> step:string -> 'a Wire.Codec.t -> fstar

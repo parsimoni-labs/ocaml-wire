@@ -1,7 +1,8 @@
 open Wire.Private
 module T = Types
 module R = Reduce
-open Planner
+open Wire_gen.Plan
+open Legacy_planner
 open Record_module
 
 (* {1 The reductions of a module}

@@ -130,7 +130,7 @@ end
 
 (** The OCaml form, or the OxCaml one, of an index. A generated module reads a
     record only through its check, so it refuses {!S.raw}; it has a setter only
-    for a field {!Wire_ocaml.Plan.settable} lists, so it refuses {!S.set} for a
+    for a field {!Wire_gen.Records.settable} lists, so it refuses {!S.set} for a
     record with none. *)
 module Ocaml (_ : OCAML_INDEX) : S
 

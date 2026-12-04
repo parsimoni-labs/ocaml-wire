@@ -90,7 +90,7 @@ $(MUTANTS:%=mutant-%): mutant-%:
 
 # The planner's plans of the sampled codecs, the structured scan cases, the
 # packet stack and the PrefixWrap codec meet what Plan.Proof assumes of a
-# plan (F* checks wf), and every bound decision Wire_ocaml.Plan.spans
+# plan (F* checks wf), and every bound decision Wire_ocaml.Legacy_planner.decisions
 # reports the emitter took is one the model's walk takes (Plan.Decide as F*
 # extracts it). The control claims every bound is left to the next check,
 # and must be refused.

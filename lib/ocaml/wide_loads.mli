@@ -1,6 +1,7 @@
 (** The 64-bit words a prefix loads once. Internal to {!Wire_ocaml}. *)
 
-open Planner
+open Wire_gen.Plan
+open Legacy_planner
 
 val in_word : unboxed:bool -> field -> bool
 (** [in_word ~unboxed f] is [true] when [f] is taken out of a 64-bit word that

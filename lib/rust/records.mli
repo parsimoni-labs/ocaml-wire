@@ -4,6 +4,7 @@
 
 module T = Wire.Private.Types
 module P = Wire_ocaml.Plan
+module V = Wire_gen.Records
 
 val pr : Buffer.t -> ('a, Format.formatter, unit, unit) format4 -> 'a
 (** [pr b fmt] adds the formatted line to [b]. *)
@@ -13,15 +14,15 @@ val counter : unit -> string -> string
     [counter ()] answered before: a source of fresh names. *)
 
 type ctx = {
-  all : P.records;
-  r : P.record;
-  scope : P.Scope.t;
+  all : V.t;
+  r : V.record;
+  scope : Walk.Scope.t;
   up : string;  (** The path to the module that holds every record's. *)
 }
 (** A record being written: every record, this one, the scope of its plan's
     variables, and the path to the module that holds the records' modules. *)
 
-val module_of : P.record -> string
+val module_of : V.record -> string
 (** [module_of r] is the Rust module of the record [r]. Raises
     [Invalid_argument] for the root. *)
 
@@ -40,24 +41,24 @@ val named : T.struct_ -> (string * string * T.field) list
 (** [named s] is the named fields of [s], by OCaml label, with their codec name.
 *)
 
-val min_size : P.record -> int
+val min_size : V.record -> int
 (** [min_size r] is the fewest bytes a record of [r] takes. *)
 
-val typ_borrows : P.records -> 'a T.typ -> bool
+val typ_borrows : V.t -> 'a T.typ -> bool
 (** [typ_borrows all typ] is [true] when a value of [typ] borrows the buffer it
     was read from. *)
 
-val borrows : P.records -> P.record -> bool
+val borrows : V.t -> V.record -> bool
 (** [borrows all r] is [true] when a value of [r] borrows its buffer. *)
 
-val record_type : P.records -> P.record -> string
+val record_type : V.t -> V.record -> string
 (** [record_type all r] is the Rust type of the values of [r]. *)
 
-val floats : P.records -> P.record -> bool
+val floats : V.t -> V.record -> bool
 (** [floats all r] is [true] when a value of [r] holds a float, which is neither
     [Eq] nor [Hash]. *)
 
-val lists : P.records -> P.record -> bool
+val lists : V.t -> V.record -> bool
 (** [lists all r] is [true] when a value of [r] holds a [Vec], which is not
     [Copy]. *)
 
@@ -65,7 +66,7 @@ val typ_text : ctx -> 'a T.typ -> string
 (** [typ_text ctx typ] is the Rust type of a value of [typ], as the record holds
     it. *)
 
-val name_in : P.record -> string -> string
+val name_in : V.record -> string -> string
 (** [name_in r label] is the codec name of the field of [r] whose OCaml label is
     [label], [""] where none is. *)
 
@@ -73,44 +74,44 @@ val label_of_presence : P.output -> string option
 (** [label_of_presence o] is the label of the optional field whose presence is
     [o]. *)
 
-val acc : P.record -> P.member -> string
+val acc : V.record -> V.member -> string
 (** [acc r m] is the Rust accessor of the member [m] of [r], named after its
     field. *)
 
-val member : P.record -> (P.member -> bool) -> P.member option
+val member : V.record -> (V.member -> bool) -> V.member option
 (** [member r p] is the first member of [r] that satisfies [p]. *)
 
-val scalar : P.record -> string -> P.member option
+val scalar : V.record -> string -> V.member option
 (** [scalar r l] is the scalar member of label [l]. *)
 
-val bytes : P.record -> string -> P.member option
+val bytes : V.record -> string -> V.member option
 (** [bytes r l] is the field of bytes of label [l]. *)
 
-val elements : P.record -> string -> P.member option
+val elements : V.record -> string -> V.member option
 (** [elements r l] is the array or the repeat of label [l]. *)
 
-val sub : P.record -> string -> P.member option
+val sub : V.record -> string -> V.member option
 (** [sub r l] is the record the field of label [l] holds. *)
 
-val present : P.record -> string -> P.member option
+val present : V.record -> string -> V.member option
 (** [present r l] is the presence of the optional field of label [l]. *)
 
-val choice : P.record -> string -> P.member option
+val choice : V.record -> string -> V.member option
 (** [choice r l] is the casetype or the union of label [l]. *)
 
 val choice_module : string -> string
 (** [choice_module md] is the Rust module of the casetype or union whose OCaml
     module is [md]. *)
 
-val variant : (P.arm * P.body) list -> P.arm -> string
+val variant : (P.arm * V.body) list -> P.arm -> string
 (** [variant arms a] is the Rust variant of the case [a] of [arms]: its OCaml
     constructor in CamelCase, made distinct from those before it. *)
 
-val holds : (P.arm * P.body) list -> bool
+val holds : (P.arm * V.body) list -> bool
 (** [holds arms] is [true] when the views of the cases [arms] borrow the buffer:
     a case holds a record or bytes. *)
 
-val direct : P.record -> P.field -> bool
+val direct : V.record -> P.field -> bool
 (** [direct r f] is [true] when [f] is read with one load from the view's array:
     at a constant offset inside the bytes a view of [r] holds. *)
 
@@ -124,7 +125,7 @@ val bind_rd : Buffer.t -> P.field -> at:string -> unit
 (** [bind_rd b f ~at] binds the value of [f] at [at] of [buf], zeros past its
     end, which the bounds tested before keep out. *)
 
-val act_values : Buffer.t -> P.Scope.t -> P.act -> unit
+val act_values : Buffer.t -> Walk.Scope.t -> P.act -> unit
 (** [act_values b scope a] binds each output the action [a] sets to its value
     where it ends. *)
 

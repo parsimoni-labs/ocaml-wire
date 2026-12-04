@@ -3,7 +3,7 @@
  (public_name wire.ocaml)
  (modules :standard \ print_ocaml wire_ocaml_next)
  (private_modules
-  planner
+  legacy_planner
   decision
   dispatch_tree
   lines
@@ -19,7 +19,7 @@
   view_interface
   fstar_module
   interface)
- (libraries wire wire.runtime fmt))
+ (libraries wire wire.gen wire.runtime fmt))
 
 ; The printer of the code tree and the API that replaces Wire_ocaml, beside
 ; it until they are written: a library of their own, so nothing links them.
