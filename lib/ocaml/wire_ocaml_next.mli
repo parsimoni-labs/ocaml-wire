@@ -10,8 +10,8 @@ type target = [ `OCaml | `OxCaml ]
 
 val to_ml : ?target:target -> Wire_gen.t -> string
 (** [to_ml ~target m] is the source of [m]'s module for [target] (defaults to
-    the compiler the generator runs on). Raises [Invalid_argument] for
-    [~simd:true] on [`OCaml]. *)
+    the compiler the generator runs on), {!Wire_gen.closed}. Raises
+    [Invalid_argument] for [~simd:true] on [`OCaml]. *)
 
 val to_mli : ?target:target -> Wire_gen.t -> string
 (** [to_mli ~target m] is the interface of [to_ml ~target m]. *)

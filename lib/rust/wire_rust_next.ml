@@ -1,5 +1,5 @@
 let print = Print_rust.rs
-let to_rs m = print (Wire_gen.ir Wire_gen.Target.rust m)
+let to_rs m = print (Wire_gen.closed (Wire_gen.ir Wire_gen.Target.rust m))
 (* {1 The generator's command line} *)
 
 let usage =

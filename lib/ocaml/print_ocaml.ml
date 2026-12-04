@@ -710,7 +710,7 @@ let rec term env ~tail (e : Ir.t) =
       let env', pre = open_window env win of_ at in
       pre ^ term env' ~tail in_
   | Let (v, x, body) ->
-      let x = expr env x in
+      let x = bound env v x in
       let env', n = bind_var env v in
       Fmt.str "let %s = %s in\n%s" (unused n v body) x (term env' ~tail body)
   | Mut (v, x, body) -> mut env ~tail v x body
@@ -793,6 +793,15 @@ let rec term env ~tail (e : Ir.t) =
   | Lane (l, xs) -> lane env l xs
 
 and expr env e = paren (term env ~tail:false e)
+
+(* The value [x] a variable [v] is bound to: a lane operation whose operands
+   do not say the width of its lanes, a constant spread over them, takes
+   that of [v]. *)
+and bound env (v : Ir.var) (x : Ir.t) =
+  match (v.ty, x) with
+  | Lanes (_, W8), Lane (l, xs) -> paren (lane env ~bits:8 l xs)
+  | _ -> expr env x
+
 and branch env ~tail e = paren (term env ~tail e)
 
 (* An [int] of [e]: a shift's count, a lane's constant. *)
@@ -999,7 +1008,7 @@ and open_window env win of_ at =
    a mutable variable where no closure takes it. *)
 and mut env ~tail (v : Ir.var) x body =
   let cx = env.cx in
-  let x = expr env x in
+  let x = bound env v x in
   let n = fresh env v.name in
   let slot, init =
     match v.ty with
@@ -1014,11 +1023,15 @@ and mut env ~tail (v : Ir.var) x body =
     n init
     (term (bind env v slot) ~tail body)
 
-(* A tuple, unboxed on OxCaml where no block holds it. *)
+(* A tuple, unboxed on OxCaml where no block holds it; a tuple a block
+   holds holds its own tuples boxed. *)
 and tuple env ~boxed l =
+  let elt (e : Ir.t) =
+    match e with Tuple l when boxed -> tuple env ~boxed l | e -> expr env e
+  in
   Fmt.str "%s(%s)"
     (if env.cx.ox && not boxed then "#" else "")
-    (String.concat ", " (List.map (expr env) l))
+    (String.concat ", " (List.map elt l))
 
 and construct env c l =
   let expr env (e : Ir.t) =

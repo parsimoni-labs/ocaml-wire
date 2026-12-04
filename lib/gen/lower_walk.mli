@@ -65,3 +65,6 @@ val loads : Ir.t -> bool
 
 val calls : string -> Ir.t -> bool
 (** [calls name e] is [true] iff [e] calls the function [name]. *)
+
+val callees : Ir.t -> string list
+(** [callees e] is the functions of the module [e] calls. *)

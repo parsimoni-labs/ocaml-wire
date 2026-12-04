@@ -10,11 +10,11 @@ let target = function
 
 let to_ml ?target:t m =
   let target = target t in
-  Print_ocaml.ml target (Wire_gen.ir target m)
+  Print_ocaml.ml target (Wire_gen.closed (Wire_gen.ir target m))
 
 let to_mli ?target:t m =
   let target = target t in
-  Print_ocaml.mli target (Wire_gen.ir target m)
+  Print_ocaml.mli target (Wire_gen.closed (Wire_gen.ir target m))
 
 (* {1 The generator's command line} *)
 
