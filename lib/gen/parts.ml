@@ -53,6 +53,7 @@ let record_values =
 let fold_helpers = [ "window_error"; "window_ok"; "slot_error"; "frame_error" ]
 let step_of name = if name = "fold" then "fold_step" else name ^ "_step"
 let iter_of name = if name = "fold" then "iter" else name ^ "_iter"
+let for_each_of name = if name = "fold" then "for_each" else name ^ "_for_each"
 
 let step_names name =
   let s = step_of name in
@@ -195,9 +196,11 @@ let clash (plan, _) =
   | Some (g, f, n) -> fail "fields %S and %S both define %s" g f n
   | None -> ()
 
-(* The names a fold defines, which no accessor takes: its own, its iter's
-   and those of its walks. *)
-let fold_names (s : spec) = s.name :: iter_of s.name :: step_names s.name
+(* The names a fold defines, which no accessor takes: its own, its iters'
+   and those of its walks, the Rust one included. *)
+let fold_names (s : spec) =
+  s.name :: iter_of s.name :: for_each_of s.name :: (s.name ^ "_frame")
+  :: step_names s.name
 
 (* Each fold has a name of its own, which no value of the module, no helper
    and no walk of another fold takes. *)

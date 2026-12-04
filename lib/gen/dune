@@ -13,5 +13,6 @@
   lower_views
   lower_records
   lower_reduce
-  lower_loops)
+  lower_loops
+  lower_loops_rust)
  (libraries wire fmt))

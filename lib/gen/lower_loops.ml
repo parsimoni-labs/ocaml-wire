@@ -3,11 +3,11 @@
    ([<step>_index]) and back to back ([<step>_back] for a record of constant
    size, [<step>_seq] for any other), the errors a fold finds off its hot path
    ([window_error], [slot_error], [frame_error]), and the [fold] and [iter] a
-   module declares; on Rust, [fold] and [for_each] over [Records]. Each loop
-   writes the walk of the records it folds through the one walk,
-   {!Lower_walk.run}: an unrolled loop writes it once per frame of an
-   iteration, and a field the loop reads ahead is given to the walk of its
-   frame, which does not read it again. *)
+   module declares; Rust's are {!Lower_loops_rust}'s. Each loop writes the
+   walk of the records it folds through the one walk, {!Lower_walk.run}: an
+   unrolled loop writes it once per frame of an iteration, and a field the
+   loop reads ahead is given to the walk of its frame, which does not read it
+   again. *)
 
 open Ir
 module W = Lower_walk
@@ -1196,7 +1196,7 @@ let index (t : Target.t) c =
    The error of the first refused window, slot or frame, which [fold] finds
    off its hot path: [validate] on the window alone. *)
 
-let window_error ~codec =
+let window_error ~codec ~min_size =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
   let len = var "len" (Rep Int) in
   let b = var "b" Window and o = var "off" (Rep Int) in
@@ -1211,7 +1211,7 @@ let window_error ~codec =
              Lambda
                ( [ (Pos, b); (Lab "off", o) ],
                  Call ("validate", [ (Pos, Var b); (Lab "off", Var o) ]) ) );
-           (Lab "min_size", Call ("min_size", []));
+           (Lab "min_size", int Int min_size);
            (Pos, Var buf);
            (Pos, Var off);
            (Pos, Var len);
@@ -1593,7 +1593,7 @@ let loops (t : Target.t) c ~size =
 
 (* A fold or reduction whose walk this lowering does not cover yet has no
    loops, and a fold none of its members. *)
-let items (target : Target.t) (Decl.T d) =
+let items ~left (target : Target.t) (Decl.T d as decl) =
   match d.parts.walk with
   | None -> []
   | Some _ when not target.fused -> []
@@ -1601,19 +1601,21 @@ let items (target : Target.t) (Decl.T d) =
       let plan = w.plan and size = w.views.size in
       let codec = d.parts.codec in
       let modname = plan.Plan.record in
-      let lowered c =
-        C.lowered (fun () ->
+      let lowered name c =
+        C.lowered ~left:(left name) (fun () ->
             let c = c () in
             (c, loops target c ~size))
       in
       let folds =
         List.filter_map
-          (fun f -> lowered (fun () -> of_fold target plan f))
+          (fun (f : Parts.resolved) ->
+            lowered f.name (fun () -> of_fold target plan f))
           w.folds
       in
       let reduces =
         List.filter_map
-          (fun r -> lowered (fun () -> of_reduce plan r))
+          (fun (((r : Parts.reduce), _) as red) ->
+            lowered r.name (fun () -> of_reduce plan red))
           w.reduces
       in
       match folds @ reduces with
@@ -1623,7 +1625,7 @@ let items (target : Target.t) (Decl.T d) =
             (fun f -> Fn f)
             (List.concat_map snd all
             @ [
-                window_error ~codec;
+                window_error ~codec ~min_size:(Lower_records.min_size decl);
                 window_ok ~size;
                 slot_error ~codec;
                 frame_error ~codec;

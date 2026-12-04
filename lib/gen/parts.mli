@@ -23,6 +23,11 @@ val iter_of : string -> string
     [fold], as [List.iter] beside [List.fold_left], and [<name>_iter] beside any
     other. *)
 
+val for_each_of : string -> string
+(** [for_each_of name] is the name of the Rust iter beside the fold [name]:
+    [for_each] beside [fold], as [Iterator::for_each] beside [Iterator::fold],
+    and [<name>_for_each] beside any other. *)
+
 (** {1 A module as declared} *)
 
 (** A field a fold hands out: by the accessor names from the codec down, joined
