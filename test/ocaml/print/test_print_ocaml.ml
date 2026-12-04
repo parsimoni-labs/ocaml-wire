@@ -1125,6 +1125,12 @@ let[@inline never][@zero_alloc assume error] h (buf : bytes @ local) : int =
 (Bytes.length buf)
 
 |};
+    case "a method is a function"
+      [ fn ~attrs:[ Method; Inline ] ~params:[ (Pos, x) ] (Var x) ]
+      {|let[@inline] f (x : int) : int =
+x
+
+|};
     case "requires print nothing"
       [
         Ir.Fn

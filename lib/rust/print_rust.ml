@@ -24,6 +24,9 @@ let carrier_ty : Ir.carrier -> string = function
   | U16 -> "u16"
   | U32 -> "u32"
   | U63 | U64 -> "u64"
+  | S8 -> "i8"
+  | S16 -> "i16"
+  | S32 -> "i32"
   | F32 -> "f32"
   | F64 -> "f64"
 
@@ -157,7 +160,8 @@ let rec borrows m (t : Ir.ty) =
   | Option t | List t | Ref t -> borrows m t
   | Tuple l -> List.exists (borrows m) l
   | Result (a, b) -> borrows m a || borrows m b
-  | Rep _ | Bool | Unit | Carrier _ | String | Poly _ | Fun _ | Lanes _ -> false
+  | Rep _ | Bool | Unit | Carrier _ | String | Poly _ | Fun _ | Lanes _ | Err ->
+      false
 
 (* The types that borrow a buffer: [Records], and those of the module that
    hold a slice or such a type. *)
@@ -276,6 +280,7 @@ let rec ty m ~lt ~top (t : Ir.ty) =
       if top then Fmt.str "impl FnMut(%s)%s" args r
       else Fmt.str "&mut dyn FnMut(%s)%s" args r
   | Lanes (n, _) -> refuse "a type of %d lanes: Rust has no SIMD lanes" n
+  | Err -> "Error"
 
 let rec polys (t : Ir.ty) =
   match t with
@@ -285,7 +290,7 @@ let rec polys (t : Ir.ty) =
   | Result (a, b) -> polys a @ polys b
   | Fun (args, r) -> List.concat_map (fun (_, t) -> polys t) args @ polys r
   | Rep _ | Bool | Unit | Carrier _ | String | Slice | Window | Named _
-  | Lanes _ ->
+  | Lanes _ | Err ->
       []
 
 let is_fun : Ir.ty -> bool = function
@@ -1266,8 +1271,9 @@ let rec floats m (t : Ir.ty) =
 let lifetime m n = if Hashtbl.mem m.borrows (type_key n) then "<'a>" else ""
 
 (* As Rust_module's records: [Copy] but where a field is a list, [Eq] and
-   [Hash] but where one is a float. *)
-let record m b ind ~name ~fields ~doc:d =
+   [Hash] but where one is a float. The fields of an [abstract] record are
+   private to the module. *)
+let record m b ind ~name ~fields ~abstract ~doc:d =
   let t = Ir.Named name in
   doc b ind ~prefix:"///" d;
   out b ind "#[derive(Clone%s, Debug, PartialEq%s)]"
@@ -1276,7 +1282,10 @@ let record m b ind ~name ~fields ~doc:d =
   out b ind "pub struct %s%s {" (type_name name) (lifetime m name);
   List.iter
     (fun (f, t) ->
-      out b (ind + 1) "pub %s: %s," (ident f) (ty m ~lt:"'a" ~top:false t))
+      out b (ind + 1) "%s%s: %s,"
+        (if abstract then "" else "pub ")
+        (ident f)
+        (ty m ~lt:"'a" ~top:false t))
     fields;
   out b ind "}"
 
@@ -1317,8 +1326,8 @@ and item m b ind = function
       doc b ind ~prefix:"///" d;
       out b ind "pub type %s%s = %s;" (type_name name) (lifetime m name)
         (ty m ~lt:"'a" ~top:false def)
-  | Record { name; fields; pp = _; doc = d } ->
-      record m b ind ~name ~fields ~doc:d
+  | Record { name; fields; pp = _; abstract; doc = d } ->
+      record m b ind ~name ~fields ~abstract ~doc:d
   | Sub (n, l) ->
       out b ind "pub mod %s {" (ident n);
       out b (ind + 1) "use super::*;";

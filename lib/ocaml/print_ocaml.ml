@@ -1140,7 +1140,8 @@ let attr cx (a : Ir.attr) =
   | Zero_alloc -> if cx.ox then "[@zero_alloc]" else ""
   | Zero_alloc_assume_error ->
       if cx.ox then "[@zero_alloc assume error]" else ""
-  | Local _ -> ""
+  (* OCaml has no methods: a method is a function of the module. *)
+  | Method | Local _ -> ""
 
 let locals (f : Ir.fn) =
   List.filter_map (function Ir.Local v -> Some v | _ -> None) f.attrs
