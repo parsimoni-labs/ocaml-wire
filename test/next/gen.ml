@@ -24,7 +24,8 @@ let lists =
 
 (* {1 Trees} *)
 
-(* The tree of [m] for [target], which [Ir.wf] accepts. *)
+(* The tree of [m] for [target], which [Ir.wf] accepts, closed as the printers
+   print it. *)
 let tree ~what target m =
   let fail fmt =
     Fmt.kstr
@@ -38,7 +39,7 @@ let tree ~what target m =
       fail "Wire_gen.ir raised %s" (Printexc.to_string e)
   | tree -> (
       match Ir.wf tree with
-      | Ok () -> tree
+      | Ok () -> Wire_gen.closed tree
       | Error why -> fail "the tree is not well formed: %s" why)
 
 let fns (m : Ir.modl) =

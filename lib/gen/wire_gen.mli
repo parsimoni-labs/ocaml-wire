@@ -69,3 +69,10 @@ val ir : Target.t -> t -> Ir.modl
 (** [ir target m] is every member of [m] for [target]: check, refused, validate,
     decode, encode, write, size, accessors, setters, folds with their iters,
     reductions, submodules. {!Ir.wf} holds of it. *)
+
+val closed : Ir.modl -> Ir.modl
+(** [closed m] is [m] without the functions that call a function [m] does not
+    hold, and those that call them in turn: the module that compiles alone, as
+    [Wire_ocaml_next] and [Wire_rust_next] print it. A member whose callee is
+    not lowered yet (a reduction's loops, a walk member the walk refuses) is
+    left out. *)

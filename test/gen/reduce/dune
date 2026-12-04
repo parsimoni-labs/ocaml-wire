@@ -1,0 +1,83 @@
+; The reductions Wire_gen lowers, printed after the module Wire_ocaml writes
+; today, whose walks they call, and checked by test/ocaml's tests of the
+; reductions (test_reduce.ml) and against View.reduce on the frames of
+; bench/gateway.
+
+(executable
+ (name gen)
+ (modules gen)
+ (libraries schemas space wire wire.ocaml wire.gen print_ocaml fmt))
+
+(rule
+ (targets g_checked.ml)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets g_lanes.ml)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets g_tm_frame.ml)
+ (action
+  (run ./gen.exe %{targets})))
+
+(copy_files
+ (files ../../ocaml/test_reduce.{ml,mli}))
+
+; Each module's reductions of today are shadowed by the next ones: unused.
+
+(test
+ (name test)
+ (modules test test_reduce test_frame_loss g_checked g_lanes g_tm_frame)
+ (flags
+  (:standard -w -32))
+ (libraries schemas space gateway_workload wire wire.runtime fmt alcotest))
+
+; The same reductions lowered for Rust, after the module Wire_rust writes
+; today, run by a binary rustc builds on the cases gen_rs.exe writes, whose
+; answers must be those of View.reduce. Needs rustc, so it runs with
+; BUILD_RUST=1.
+
+(executable
+ (name gen_rs)
+ (modules gen_rs)
+ (libraries
+  schemas
+  space
+  gateway_workload
+  wire
+  wire.ocaml
+  wire.rust
+  wire.gen
+  wire_rust_next
+  fmt))
+
+(rule
+ (enabled_if
+  (= %{env:BUILD_RUST=} "1"))
+ (targets
+  (dir rs))
+ (action
+  (run ./gen_rs.exe rs)))
+
+(rule
+ (enabled_if
+  (= %{env:BUILD_RUST=} "1"))
+ (targets main.exe)
+ (deps rs)
+ (action
+  (run rustc --edition 2021 -O -o main.exe rs/main.rs)))
+
+(rule
+ (alias runtest)
+ (enabled_if
+  (= %{env:BUILD_RUST=} "1"))
+ (deps rs)
+ (action
+  (progn
+   (with-stdout-to
+    got.txt
+    (run ./main.exe rs))
+   (diff rs/expected.txt got.txt))))

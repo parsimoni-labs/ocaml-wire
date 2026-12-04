@@ -6,8 +6,9 @@
     {v let () = Wire_rust.main [ Wire_gen.v Space.clcw_codec ] v} *)
 
 val to_rs : Wire_gen.t -> string
-(** [to_rs m] is the source of [m]'s module. Raises [Invalid_argument] naming
-    what Rust does not cover: a map, [~simd:true]. *)
+(** [to_rs m] is the source of [m]'s module, {!Wire_gen.closed}. A codec under a
+    map has no record members, which would call OCaml. Raises [Invalid_argument]
+    naming what Rust does not cover: [~simd:true]. *)
 
 val print : Wire_gen.Ir.modl -> string
 (** [print m] is the source of the code tree [m], which {!to_rs} prints of the

@@ -1188,6 +1188,15 @@ let loads = exists (function Ir.Load _ -> true | _ -> false)
 
 (* Whether [e] calls the function [name] of the module. *)
 let calls name = exists (function Ir.Call (n, _) -> n = name | _ -> false)
+
+(* The functions of the module [e] calls. *)
+let callees e =
+  let rec go acc (e : Ir.t) =
+    let acc = match e with Call (n, _) -> n :: acc | _ -> acc in
+    List.fold_left go acc (children e)
+  in
+  go [] e
+
 let here w = w.here
 let value w id = Smap.find id w.env
 let values_rep w = w.vr

@@ -973,6 +973,19 @@ with
 | exception Return r -> r
 
 |};
+    (* A tuple a constructor holds is boxed on OxCaml, and so are the tuples
+       it holds. *)
+    case "a tuple in a block" ~target:ox
+      [
+        fn
+          ~params:[ (Pos, x); (Pos, y) ]
+          ~ret:(Result (Rep Int, Tuple [ Rep Int; Tuple [ Rep Int; Rep Int ] ]))
+          (Make ("Error", [ Tuple [ Var x; Tuple [ Var y; Var x ] ] ]));
+      ]
+      {|let f (x : int) (y : int) : (int, (int * (int * int))) result =
+(Error (x, (y, x)))
+
+|};
     case "return from a closure on OxCaml" ~target:ox (return_from_closure ())
       {|let f (type a) (buf : bytes) ~init:(acc : a) : (a, (Wire_runtime.Error.t * a)) result =
 let exception Return of (a, (Wire_runtime.Error.t * a)) result in
@@ -1039,6 +1052,33 @@ let b = (V.gather8 buf off 6) in
 #((V.is_all_zero (V.logand (V.shift_right_logical 4 l) (V.v 0xf))), (V.sum8 (V.equal8 b (V.v8 1))), (V.get (V.before l l) 3))
 
 |};
+    (* A constant spread over byte lanes takes the width of the variable it
+       is bound to, as nothing else says it. *)
+    (let c = var "c" (Lanes (16, W8)) and m = var "m" (Lanes (16, W8)) in
+     case "byte lanes bound" ~target:ox
+       [
+         fn ~ret:(Rep Int)
+           (Let
+              ( c,
+                Lane (Splat, [ int 1 ]),
+                Mut
+                  ( m,
+                    Lane (Splat, [ int 0 ]),
+                    Seq
+                      [
+                        Set (m, Lane (Lop Add, [ Var m; Var c ]));
+                        Lane (Sum, [ Var m ]);
+                      ] ) ));
+       ]
+       {|module V = Wire_runtime.Vec
+
+let f : int =
+let c = (V.v8 1) in
+let mutable m = (V.v8 0) in
+((m <- (V.add8 m c));
+(V.sum8 m))
+
+|});
     refuses "lanes on OCaml"
       [ fn ~params:[ (Pos, buf) ] ~ret:Bool (Lane (Load_lanes, [ Var buf ])) ]
       "SIMD lanes on a target without them";
