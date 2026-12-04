@@ -117,7 +117,14 @@ type walk = {
 }
 (** The walk of a codec: its plan, folds, reductions and views. *)
 
-type t = { codec : string; record : (Plan.t * int) option; walk : walk option }
+type t = {
+  codec : string;
+  record : (Plan.t * int) option;
+  walk : walk option;
+  absent : (string * string) list;
+      (** Each part the codec has not, {!field-record} or {!field-walk}, with
+          the reason. *)
+}
 (** The parts of the module of the codec [codec]: the plan of a fixed record and
     its size, and the walk, each where the codec has it. *)
 

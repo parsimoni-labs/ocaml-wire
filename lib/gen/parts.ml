@@ -595,7 +595,12 @@ type walk = {
   views : Records.t;
 }
 
-type t = { codec : string; record : (Plan.t * int) option; walk : walk option }
+type t = {
+  codec : string;
+  record : (Plan.t * int) option;
+  walk : walk option;
+  absent : (string * string) list;
+}
 
 (* The walk's folds, reductions and views. Accessors are named apart from the
    module's values and from the walks of its folds. *)
@@ -646,6 +651,12 @@ let v ~by ?require ?(simd = false) ?maps ?(folds = []) ?(reduces = [])
   | `Record, Error reason, _ | `Walk, _, Error reason -> refuse reason
   | `Any, Error _, Error reason -> refuse reason
   | _ -> ());
+  let absent =
+    List.filter_map
+      (fun (part, r) ->
+        match r with Error why -> Some (part, why) | Ok () -> None)
+      [ ("record", Result.map ignore record); ("walk", Result.map ignore walk) ]
+  in
   let record = Result.to_option record in
   try
     Option.iter clash record;
@@ -659,7 +670,7 @@ let v ~by ?require ?(simd = false) ?maps ?(folds = []) ?(reduces = [])
         fail "a reduction of a record with input parameters"
     | _ -> ());
     let walk = checked_walk ~record ~folds ~reduces c walk in
-    { codec; record; walk }
+    { codec; record; walk; absent }
   with Refused reason -> refuse reason
 
 let plan t =

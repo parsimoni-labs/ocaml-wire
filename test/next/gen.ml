@@ -106,13 +106,16 @@ let check_scanner f c =
 (* How many codecs each target leaves each member out of, by its reason. *)
 let left = Hashtbl.create 64
 
-(* [why] without the names of a codec and of an accessor, so that a reason
-   counts once whatever codec gives it. *)
+(* [why] without the names of a codec, an accessor and a field, nor the
+   type of a field, so that a reason counts once whatever codec gives it. *)
 let normalise why =
   let words = String.split_on_char ' ' why in
   let rec go = function
     | "Lower_records:" :: _codec :: rest -> go rest
     | ("accessor" as a) :: _name :: rest -> a :: "X," :: go rest
+    | ("field" as f) :: name :: rest when String.ends_with ~suffix:":" name ->
+        f :: "X:" :: go rest
+    | "type," :: _ -> [ "type" ]
     | w :: rest -> w :: go rest
     | [] -> []
   in
@@ -132,19 +135,6 @@ let pp_left () =
       Fmt.epr "next-%s: %d codecs leave out %s: %s@." target n member why)
     (List.sort compare (List.of_seq (Hashtbl.to_seq left)))
 
-(* The members Lower writes a member from (lib/gen/lower.ml): validate from
-   check' and refused, check and decode from refused and the records' types,
-   a fold's step and refused within the walk, every other member with the
-   records. Lower does not try a member whose source it left out, so
-   {!Wire_gen.left_out} names that source, not the member. *)
-let sources = function
-  | "check'" | "records" -> []
-  | "validate" -> [ "check'"; "refused" ]
-  | "check" | "decode" -> [ "refused"; "records" ]
-  | "refused" -> [ "check'" ]
-  | m when String.ends_with ~suffix:"_step" m -> [ "check'" ]
-  | _ -> [ "records" ]
-
 (* A module of one target: the members its closed tree holds, and those
    {!Wire_gen.left_out} gives with the reason. *)
 type held = { held : string list; left_out : (string * string) list }
@@ -156,12 +146,12 @@ let held target m lowered =
   }
 
 (* Why the module [h] lacks the members [ms]: the reason
-   {!Wire_gen.left_out} gives for each, or for what Lower writes it from. *)
+   {!Wire_gen.left_out} gives for each. *)
 let why h ms =
-  let rec reasons m =
+  let reasons m =
     match List.assoc_opt m h.left_out with
     | Some w -> [ m ^ ": " ^ normalise w ]
-    | None -> List.concat_map reasons (sources m)
+    | None -> []
   in
   match List.sort_uniq compare (List.concat_map reasons ms) with
   | [] -> "Wire_gen.left_out gives no reason for " ^ String.concat ", " ms
