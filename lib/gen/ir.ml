@@ -165,5 +165,401 @@ type item =
 
 type modl = { name : string; doc : string; wide : bool; items : item list }
 
-let pp _ _ = invalid_arg "Ir.pp: not written"
-let wf _ = invalid_arg "Ir.wf: not written"
+(* {1 S-expressions} *)
+
+let rep : rep -> string = function
+  | Int -> "int"
+  | I32 -> "i32"
+  | I64 -> "i64"
+  | U64 -> "u64"
+
+let bytes : width -> int = function W8 -> 1 | W16 -> 2 | W32 -> 4 | W64 -> 8
+let endian = function Big -> "be" | Little -> "le"
+let sign = function Signed -> "s" | Unsigned -> "u"
+
+let carrier = function
+  | U8 -> "u8"
+  | U16 -> "u16"
+  | U32 -> "u32"
+  | U63 -> "u63"
+  | U64 -> "u64"
+  | F32 -> "f32"
+  | F64 -> "f64"
+
+let op : op -> string = function
+  | Add -> "add"
+  | Sub -> "sub"
+  | Mul -> "mul"
+  | Div -> "div"
+  | Rem -> "rem"
+  | And -> "and"
+  | Or -> "or"
+  | Xor -> "xor"
+  | Shl -> "shl"
+  | Shr -> "shr"
+  | Sar -> "sar"
+  | Min -> "min"
+  | Max -> "max"
+
+let cmp = function
+  | Eq -> "eq"
+  | Ne -> "ne"
+  | Lt -> "lt"
+  | Le -> "le"
+  | Gt -> "gt"
+  | Ge -> "ge"
+
+let lane = function
+  | Lop o -> op o
+  | Lcmp c -> cmp c
+  | Load_lanes -> "load"
+  | Store_lanes -> "store"
+  | Gather -> "gather"
+  | Gather8 -> "gather8"
+  | Splat -> "splat"
+  | Extract i -> "extract " ^ string_of_int i
+  | Sum -> "sum"
+  | Before -> "before"
+  | All_zero -> "all_zero"
+
+let predicate = function
+  | Wire.Error.Where -> "where"
+  | Field -> "field"
+  | Action -> "action"
+  | Per_byte -> "per_byte"
+
+let pp_var ppf (v : var) = Fmt.pf ppf "%s/%d" v.name v.id
+let pp_vars = Fmt.(parens (list ~sep:sp pp_var))
+
+let pp_label ppf = function
+  | Pos -> ()
+  | Lab l -> Fmt.pf ppf "~%s:" l
+  | Opt l -> Fmt.pf ppf "?%s:" l
+
+(* [(head a1 a2 ...)], broken where it does not fit. *)
+let form ppf head args =
+  Fmt.pf ppf "@[<hov 1>(%s" head;
+  List.iter (fun f -> Fmt.pf ppf "@ %t" f) args;
+  Fmt.pf ppf ")@]"
+
+let sexp_str x ppf = Fmt.string ppf x
+let sexp_int n ppf = Fmt.int ppf n
+let sexp_var x ppf = pp_var ppf x
+let sexp_vars xs ppf = pp_vars ppf xs
+
+let rec pp ppf e =
+  let t e ppf = pp ppf e in
+  let ts = List.map t in
+  let args = List.map (fun (l, e) ppf -> Fmt.pf ppf "%a%a" pp_label l pp e) in
+  match e with
+  | Var x -> pp_var ppf x
+  | Int (Int, n) -> Fmt.pf ppf "%Ld" n
+  | Int (r, n) -> form ppf (rep r) [ (fun ppf -> Fmt.pf ppf "%Ld" n) ]
+  | Bool b -> Fmt.bool ppf b
+  | Op (r, o, a, b) -> form ppf (op o) [ sexp_str (rep r); t a; t b ]
+  | Checked (r, o, a, b, c) ->
+      form ppf "checked" [ sexp_str (op o); sexp_str (rep r); t a; t b; t c ]
+  | Cmp (r, g, c, a, b) ->
+      form ppf (cmp c) [ sexp_str (rep r ^ sign g); t a; t b ]
+  | Not a -> form ppf "not" [ t a ]
+  | And (a, b) -> form ppf "and" [ t a; t b ]
+  | Or (a, b) -> form ppf "or" [ t a; t b ]
+  | Conv { from; into; sign = g; e } ->
+      form ppf "conv" [ sexp_str (rep from); sexp_str (rep into ^ sign g); t e ]
+  | Wrap (c, e) -> form ppf "wrap" [ sexp_str (carrier c); t e ]
+  | Unwrap (c, e) -> form ppf "unwrap" [ sexp_str (carrier c); t e ]
+  | Length x -> form ppf "length" [ sexp_var x ]
+  | Index (x, e) -> form ppf "index" [ sexp_var x; t e ]
+  | Load { win; at; width; endian = en; sign = g; into } ->
+      let how = Fmt.str "%s%d%s" (sign g) (8 * bytes width) (endian en) in
+      form ppf "load"
+        [ sexp_var win; sexp_int at; sexp_str how; sexp_str (rep into) ]
+  | Store { win; at; width; endian = en; value } ->
+      let how = Fmt.str "%d%s" (8 * bytes width) (endian en) in
+      form ppf "store" [ sexp_var win; sexp_int at; sexp_str how; t value ]
+  | Guard { win; of_; at; len; fails; rest; ok; fail } ->
+      let rest =
+        Option.fold ~none:[]
+          ~some:(fun r -> [ (fun ppf -> form ppf "rest" [ sexp_var r ]) ])
+          rest
+      in
+      form ppf "guard"
+        ([
+           sexp_var win;
+           t of_;
+           t at;
+           t len;
+           (fun ppf -> form ppf "fails" [ t fails ]);
+         ]
+        @ rest
+        @ [ t ok; t fail ])
+  | Within { win; of_; at; known; in_ } ->
+      form ppf "within" [ sexp_var win; t of_; t at; sexp_int known; t in_ ]
+  | Let (x, e, b) -> form ppf "let" [ sexp_var x; t e; t b ]
+  | Mut (x, e, b) -> form ppf "mut" [ sexp_var x; t e; t b ]
+  | Set (x, e) -> form ppf "set" [ sexp_var x; t e ]
+  | Seq es -> form ppf "seq" (ts es)
+  | If (c, a, b) -> form ppf "if" [ t c; t a; t b ]
+  | Switch (e, cases, d) ->
+      let case (n, b) ppf = form ppf (string_of_int n) [ t b ] in
+      form ppf "switch"
+        ((t e :: List.map case cases) @ [ (fun ppf -> form ppf "_" [ t d ]) ])
+  | Match (e, arms) ->
+      let arm (c, xs, b) ppf = form ppf c [ sexp_vars xs; t b ] in
+      form ppf "match" (t e :: List.map arm arms)
+  | While (c, b) -> form ppf "while" [ t c; t b ]
+  | Each { vars = xs; over; body; collect } ->
+      let over ppf =
+        match over with
+        | Chunks (w, n) -> form ppf "chunks" [ sexp_var w; t n ]
+        | Pairs (a, b) -> form ppf "pairs" [ sexp_var a; sexp_var b ]
+      in
+      form ppf
+        (if collect then "collect" else "each")
+        [ sexp_vars xs; over; t body ]
+  | Join { name; params; body; in_ } ->
+      form ppf "join" [ sexp_str name; sexp_vars params; t body; t in_ ]
+  | Jump (name, es) -> form ppf "jump" (sexp_str name :: ts es)
+  | Lambda (ps, b) ->
+      let param (l, x) ppf = Fmt.pf ppf "%a%a" pp_label l pp_var x in
+      form ppf "fun" [ (fun ppf -> form ppf "" (List.map param ps)); t b ]
+  | Call (name, xs) -> form ppf "call" (sexp_str name :: args xs)
+  | Rt (path, xs) -> form ppf "rt" (sexp_str path :: args xs)
+  | Extern path -> form ppf "extern" [ sexp_str path ]
+  | Apply (f, xs) -> form ppf "apply" (t f :: args xs)
+  | Make (c, es) -> form ppf "make" (sexp_str c :: ts es)
+  | Tuple es -> form ppf "tuple" (ts es)
+  | Let_tuple (xs, e, b) -> form ppf "let_tuple" [ sexp_vars xs; t e; t b ]
+  | Get (e, f) -> form ppf "get" [ t e; sexp_str f ]
+  | Err { at; field; error } ->
+      form ppf "err"
+        [
+          t at;
+          sexp_str (String.concat "." field);
+          (fun ppf -> pp_error ppf error);
+        ]
+  | Fail e -> form ppf "fail" [ t e ]
+  | Catch { body; err; eof; handler } ->
+      form ppf
+        (if eof then "catch_eof" else "catch")
+        [ t body; sexp_var err; t handler ]
+  | Return e -> form ppf "return" [ t e ]
+  | Invalid_arg msg ->
+      form ppf "invalid_arg" [ (fun ppf -> Fmt.pf ppf "%S" msg) ]
+  | Lane (l, es) -> form ppf "lane" (sexp_str (lane l) :: ts es)
+
+and pp_error ppf e =
+  let t e ppf = pp ppf e in
+  match e with
+  | Eof { expected; got } -> form ppf "eof" [ t expected; t got ]
+  | Enum (e, cases) ->
+      let cases ppf = Fmt.(parens (list ~sep:sp int)) ppf cases in
+      form ppf "enum" [ t e; cases ]
+  | Tag e -> form ppf "tag" [ t e ]
+  | Range e -> form ppf "range" [ t e ]
+  | Constraint (p, e) ->
+      form ppf "constraint"
+        (sexp_str (predicate p)
+        :: Option.fold ~none:[] ~some:(fun e -> [ t e ]) e)
+  | Static k -> form ppf "static" [ (fun ppf -> Wire.Error.pp_kind ppf k) ]
+
+(* {1 Well-formedness}
+
+   [known] maps each window in scope to the bytes it is proved to hold: a
+   guard's constant length, a [Within]'s [known], a [Holds] its function
+   requires. A guard of a length known only at run time proves none. *)
+
+module Imap = Map.Make (Int)
+
+exception Ill of string
+
+type cx = {
+  fns : (string, fn) Hashtbl.t;
+  bound : (int, unit) Hashtbl.t;
+  mutable fn : string;
+}
+
+let fail_wf cx fmt = Fmt.kstr (fun s -> raise (Ill (cx.fn ^ ": " ^ s))) fmt
+
+let bind cx (x : var) =
+  if Hashtbl.mem cx.bound x.id then fail_wf cx "%a is bound twice" pp_var x;
+  Hashtbl.replace cx.bound x.id ()
+
+let access cx known what (win : var) at width =
+  match Imap.find_opt win.id known with
+  | None -> fail_wf cx "a %s from %a, which no guard binds" what pp_var win
+  | Some n ->
+      if at < 0 || at + bytes width > n then
+        fail_wf cx "a %s of %d bytes at %d of %a, which holds %d" what
+          (bytes width) at pp_var win n
+
+(* The argument a call passes for the parameter [p] of [callee]. *)
+let arg_of (callee : fn) args p =
+  let named l =
+    List.find_map
+      (function (Lab m | Opt m), e when m = l -> Some e | _ -> None)
+      args
+  in
+  let positional = List.filter_map (function Pos, e -> Some e | _ -> None) in
+  let rec find k = function
+    | [] -> None
+    | (Pos, q) :: _ when q.id = p.id -> List.nth_opt (positional args) k
+    | ((Lab l | Opt l), q) :: _ when q.id = p.id -> named l
+    | (Pos, _) :: rest -> find (k + 1) rest
+    | _ :: rest -> find k rest
+  in
+  find 0 callee.params
+
+(* [e], over the callee's parameters, over the caller's arguments. *)
+let rec subst arg e =
+  let go = subst arg in
+  match e with
+  | Var x -> Option.value (arg x) ~default:e
+  | Length x -> ( match arg x with Some (Var y) -> Length y | _ -> e)
+  | Index (x, i) -> Index (x, go i)
+  | Op (r, o, a, b) -> Op (r, o, go a, go b)
+  | Checked (r, o, a, b, c) -> Checked (r, o, go a, go b, go c)
+  | Cmp (r, g, c, a, b) -> Cmp (r, g, c, go a, go b)
+  | Not a -> Not (go a)
+  | And (a, b) -> And (go a, go b)
+  | Or (a, b) -> Or (go a, go b)
+  | Conv c -> Conv { c with e = go c.e }
+  | Wrap (c, a) -> Wrap (c, go a)
+  | Unwrap (c, a) -> Unwrap (c, go a)
+  | Get (a, f) -> Get (go a, f)
+  | Tuple es -> Tuple (List.map go es)
+  | Make (c, es) -> Make (c, List.map go es)
+  | e -> e
+
+let holds known (w : var) n =
+  match Imap.find_opt w.id known with Some m -> m >= n | None -> false
+
+let meets cx known name args =
+  match Hashtbl.find_opt cx.fns name with
+  | None -> ()
+  | Some callee ->
+      let arg = arg_of callee args in
+      List.iter
+        (function
+          | Holds (p, n) -> (
+              match arg p with
+              | Some (Var w) when holds known w n -> ()
+              | _ ->
+                  fail_wf cx "the call of %s passes %a no window of %d bytes"
+                    name pp_var p n)
+          | Is (p, e) -> (
+              let e = subst arg e in
+              match arg p with
+              | Some a when a = e -> ()
+              | _ ->
+                  fail_wf cx "the call of %s passes %a no %a" name pp_var p pp e
+              ))
+        callee.requires
+
+let rec check cx known e =
+  let go = check cx known in
+  let args = List.iter (fun (_, a) -> go a) in
+  match e with
+  | Var _ | Int _ | Bool _ | Length _ | Extern _ | Invalid_arg _ -> ()
+  | Not a | Conv { e = a; _ } | Wrap (_, a) | Unwrap (_, a) | Index (_, a) ->
+      go a
+  | Set (_, a) | Get (a, _) | Fail a | Return a -> go a
+  | Op (_, _, a, b) | Cmp (_, _, _, a, b) | And (a, b) | Or (a, b) | While (a, b)
+    ->
+      go a;
+      go b
+  | Checked (_, _, a, b, c) | If (a, b, c) -> List.iter go [ a; b; c ]
+  | Load { win; at; width; _ } -> access cx known "load" win at width
+  | Store { win; at; width; value; _ } ->
+      access cx known "store" win at width;
+      go value
+  | Guard { win; of_; at; len; fails; rest; ok; fail } ->
+      List.iter go [ of_; at; len; fails ];
+      bind cx win;
+      Option.iter (bind cx) rest;
+      let n = match len with Int (_, n) -> Int64.to_int n | _ -> 0 in
+      check cx (Imap.add win.id n known) ok;
+      go fail
+  | Within { win; of_; at; known = n; in_ } ->
+      go of_;
+      go at;
+      bind cx win;
+      check cx (Imap.add win.id n known) in_
+  | Let (x, a, b) | Mut (x, a, b) ->
+      go a;
+      bind cx x;
+      go b
+  | Let_tuple (xs, a, b) ->
+      go a;
+      List.iter (bind cx) xs;
+      go b
+  | Seq es | Jump (_, es) | Make (_, es) | Tuple es | Lane (_, es) ->
+      List.iter go es
+  | Switch (a, cases, d) ->
+      go a;
+      List.iter (fun (_, b) -> go b) cases;
+      go d
+  | Match (a, arms) ->
+      go a;
+      List.iter
+        (fun (_, xs, b) ->
+          List.iter (bind cx) xs;
+          go b)
+        arms
+  | Each { vars; over; body; _ } ->
+      (match over with Chunks (_, n) -> go n | Pairs _ -> ());
+      List.iter (bind cx) vars;
+      go body
+  | Join { params; body; in_; _ } ->
+      List.iter (bind cx) params;
+      go body;
+      go in_
+  | Lambda (ps, b) ->
+      List.iter (fun (_, x) -> bind cx x) ps;
+      go b
+  | Call (name, xs) ->
+      args xs;
+      meets cx known name xs
+  | Rt (_, xs) -> args xs
+  | Apply (f, xs) ->
+      go f;
+      args xs
+  | Err { at; error; _ } -> (
+      go at;
+      match error with
+      | Eof { expected; got } ->
+          go expected;
+          go got
+      | Enum (a, _) | Tag a | Range a -> go a
+      | Constraint (_, a) -> Option.iter go a
+      | Static _ -> ())
+  | Catch { body; err; handler; _ } ->
+      go body;
+      bind cx err;
+      go handler
+
+let rec fns_of acc = function
+  | Fn f -> f :: acc
+  | Rec fs -> List.rev_append fs acc
+  | Sub (_, items) -> List.fold_left fns_of acc items
+  | Type _ | Record _ -> acc
+
+let check_fn cx (f : fn) =
+  cx.fn <- f.name;
+  List.iter (fun (_, x) -> bind cx x) f.params;
+  let known =
+    List.fold_left
+      (fun k -> function Holds (w, n) -> Imap.add w.id n k | Is _ -> k)
+      Imap.empty f.requires
+  in
+  check cx known f.body
+
+let wf (m : modl) =
+  let fns = List.rev (List.fold_left fns_of [] m.items) in
+  let cx =
+    { fns = Hashtbl.create 16; bound = Hashtbl.create 64; fn = m.name }
+  in
+  List.iter (fun (f : fn) -> Hashtbl.replace cx.fns f.name f) fns;
+  match List.iter (check_fn cx) fns with
+  | () -> Ok ()
+  | exception Ill why -> Error why
