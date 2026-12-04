@@ -345,21 +345,47 @@ let from_word w (a, x) ~k ~bytes =
 let word_holding ~words ~k ~bytes =
   List.find_opt (fun (a, _) -> a <= k && k + bytes <= a + 8) words
 
+(* The bytes the guard window [g] holds, where [w]'s last guard opened it. *)
+let held_bytes w (g : Ir.var) =
+  match w.guard with Some (g', _, n) when g'.id = g.id -> Some n | _ -> None
+
+(* A 16-bit value at [k] of [g] read through the 32-bit load that ends or
+   starts on it inside the bytes [g] holds, as the emitter reads one where
+   values are [int64_u] ([Access.u16_in_word]): one load and one byte swap,
+   with none of the sign and zero extensions a 16-bit swap costs. *)
+let u16_in_word w g ~k ~endian =
+  let vr = w.vr in
+  let load at : Ir.t =
+    Load { win = g; at; width = W32; endian; sign = Signed; into = vr }
+  in
+  let low x = Ir.Op (vr, And, x, int vr 0xffff) in
+  let high x = low (Ir.Op (vr, Shr, x, int Int 16)) in
+  match (vr, held_bytes w g, endian) with
+  | Ir.U64, Some _, Ir.Big when k >= 2 -> Some (low (load (k - 2)))
+  | Ir.U64, Some n, Ir.Big when k + 4 <= n -> Some (high (load k))
+  | Ir.U64, Some n, Ir.Little when k + 4 <= n -> Some (low (load k))
+  | Ir.U64, Some _, Ir.Little when k >= 2 -> Some (high (load (k - 2)))
+  | _ -> None
+
 (* An unsigned value of [bytes] bytes at [k] of the guard window [g]. *)
 let unsigned w g ~words ~k ~bytes ~endian:e =
   match (word_holding ~words ~k ~bytes, e) with
   | Some word, Ir.Big when bytes > 1 || w.vr <> w.pr || w.vr = Int ->
       from_word w word ~k ~bytes
-  | _ ->
-      let width : Ir.width =
-        match bytes with
-        | 1 -> W8
-        | 2 -> W16
-        | 4 -> W32
-        | n -> unsupported "a load of %d bytes" n
-      in
-      Ir.Load
-        { win = g; at = k; width; endian = e; sign = Unsigned; into = w.vr }
+  | _ -> (
+      match if bytes = 2 then u16_in_word w g ~k ~endian:e else None with
+      | Some v -> v
+      | None ->
+          let width : Ir.width =
+            match bytes with
+            | 1 -> W8
+            | 2 -> W16
+            | 4 -> W32
+            | n -> unsupported "a load of %d bytes" n
+          in
+          Ir.Load
+            { win = g; at = k; width; endian = e; sign = Unsigned; into = w.vr }
+      )
 
 (* {1 Bounds} *)
 
