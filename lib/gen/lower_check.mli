@@ -14,16 +14,16 @@ val refused : Target.t -> codec:string -> Plan.t -> size:int -> Ir.fn
 (** [refused t ~codec plan ~size] is [refused buf off], the error of the record
     of constant [size] at [off], written out of line. *)
 
-val validate : Plan.t -> Ir.fn
-(** [validate plan] is [validate buf ~off], which calls the members
+val validate : Target.t -> Plan.t -> Ir.fn
+(** [validate t plan] is [validate buf ~off], which calls the members
     {!val-check'} and {!val-refused} write. *)
 
 val frame_only : Plan.t -> bool
 (** [frame_only plan] is [true] iff only its frame refuses a record of [plan].
 *)
 
-val check : Plan.t -> size:int -> Ir.fn
-(** [check plan ~size] is [check buf ~off], the view of type [t] or the error:
+val check : Target.t -> Plan.t -> size:int -> Ir.fn
+(** [check t plan ~size] is [check buf ~off], the view of type [t] or the error:
     one test for a record only its frame refuses, otherwise a call to the member
     {!val-check'} writes, then to the one {!val-refused} writes. *)
 

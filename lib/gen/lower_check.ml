@@ -40,7 +40,18 @@ let terms ins =
 let formals ins = List.map (fun (id, v) -> (Ir.Lab id, v)) ins
 let actuals ins = List.map (fun (id, v) -> (Ir.Lab id, Ir.Var v)) ins
 
+(* The error [e] a member answers: [Error e] in OCaml, a return of it where
+   windows are slices, as Rust's [Err]. *)
+let error_of (t : Target.t) e =
+  if t.slices then Ir.Fail e else Ir.Make ("Error", [ e ])
+
 (* The call of the member [refused] for the record at [off] in [buf]. *)
+(* What a member answers at a negative offset: OCaml raises, as the codec
+   does; where windows are slices, the end of input. *)
+let negative (t : Target.t) =
+  if t.slices then "A negative [off] is the end of input."
+  else "Raises [Invalid_argument] if [off] is negative."
+
 let call_refused ~buf ~off ins =
   Ir.Call ("refused", [ (Ir.Pos, Ir.Var buf); (Pos, Var off) ] @ actuals ins)
 
@@ -195,7 +206,7 @@ let refused (t : Target.t) ~codec (plan : Plan.t) ~size =
 
 (* {1 validate, check, decode} *)
 
-let validate plan =
+let validate (t : Target.t) plan =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
   let ins = inputs plan in
   let accepted =
@@ -210,16 +221,19 @@ let validate plan =
     Ir.If
       ( accepted,
         Ir.Make ("Ok", [ Seq [] ]),
-        Ir.If
-          ( cmp Int Lt (Var off) (int Int 0),
-            Ir.Rt ("Errors.negative_offset", [ (Pos, Var off) ]),
-            Ir.Make ("Error", [ call_refused ~buf ~off ins ]) ) )
+        (* Where windows are slices, [refused] answers a negative offset as
+           the end of input. *)
+        if t.slices then error_of t (call_refused ~buf ~off ins)
+        else
+          Ir.If
+            ( cmp Int Lt (Var off) (int Int 0),
+              Ir.Rt ("Errors.negative_offset", [ (Pos, Var off) ]),
+              error_of t (call_refused ~buf ~off ins) ) )
   in
   fn "validate"
     ~doc:
-      "[validate buf ~off] is [Ok ()] if the record at [off] in [buf] passes \
-       the codec's checks, and the codec's error otherwise. Raises \
-       [Invalid_argument] if [off] is negative."
+      ("[validate buf ~off] is [Ok ()] if the record at [off] in [buf] passes \
+        the codec's checks, and the codec's error otherwise. " ^ negative t)
     ([ (Ir.Pos, buf); (Lab "off", off) ] @ formals ins)
     (Result (Unit, Err))
     body
@@ -239,7 +253,7 @@ let frame_only (plan : Plan.t) =
    is one test, [off lor (length - size) lor (length - size - off) < 0], and
    its end of input built in place; any other is [check'], then [refused] out
    of line. *)
-let one_test ~buf ~off ~size view =
+let one_test t ~buf ~off ~size view =
   let length = var "length" (Rep Int) in
   let room = sub (Var length) (int Int size) in
   let test =
@@ -255,12 +269,9 @@ let one_test ~buf ~off ~size view =
         sub (Var length) (Var off) )
   in
   let error = eof ~at:(Var off) ~expected:(int Int size) ~got in
-  Ir.Let
-    ( length,
-      Length buf,
-      Ir.If (test, Ir.Make ("Error", [ error ]), view (Ir.Var off)) )
+  Ir.Let (length, Length buf, Ir.If (test, error_of t error, view (Ir.Var off)))
 
-let walked ~buf ~off ~ins view =
+let walked t ~buf ~off ~ins view =
   let c = var "c" (Rep Int) in
   let checked =
     Ir.Call
@@ -272,12 +283,10 @@ let walked ~buf ~off ~ins view =
   Ir.Let
     ( c,
       checked,
-      Ir.If
-        ( cmp Int Ge (Var c) (int Int 0),
-          view (Ir.Var c),
-          Ir.Make ("Error", [ refused ]) ) )
+      Ir.If (cmp Int Ge (Var c) (int Int 0), view (Ir.Var c), error_of t refused)
+    )
 
-let check (plan : Plan.t) ~size =
+let check (t : Target.t) (plan : Plan.t) ~size =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
   let doc =
     Fmt.str
@@ -296,8 +305,8 @@ let check (plan : Plan.t) ~size =
         ] )
   in
   let body =
-    if frame_only plan then one_test ~buf ~off ~size view
-    else walked ~buf ~off ~ins view
+    if frame_only plan then one_test t ~buf ~off ~size view
+    else walked t ~buf ~off ~ins view
   in
   fn "check" ~attrs:[ Inline ] ~doc
     ([ (Ir.Pos, buf); (Lab "off", off) ] @ formals ins)
@@ -306,53 +315,27 @@ let check (plan : Plan.t) ~size =
 
 (* The value of a field in its carrier, from [x] held as [rep]: a field of 8
    bytes as the walk holds its word. *)
-let carried rep (f : field) x =
-  let i = W.conv ~from:rep ~into:Int x in
+let carried t rep (f : field) x =
   if f.bit then cmp rep Ne x (int rep 0)
   else
-    match f.store with
-    | Layout.Int { width = 8; signed; _ } ->
-        Ir.Wrap ((if signed then S8 else U8), i)
-    | Layout.Int { width = 16; signed; _ } ->
-        Ir.Wrap ((if signed then S16 else U16), i)
-    | Layout.Int { width = 32; signed; _ } ->
-        Ir.Wrap ((if signed then S32 else U32), i)
-    | Layout.Bits _ -> i
-    | Layout.Num { kind = Uint; _ } -> Ir.Wrap (U63, i)
-    | Layout.Num { kind = Uint64; _ } -> Ir.Wrap (U64, x)
-    | Layout.Num { kind = Sint64; _ } -> W.as_rep I64 x
-    | Layout.Num { kind = Float; bytes = 4; _ } -> Ir.Wrap (F32, x)
-    | Layout.Num { kind = Float; _ } -> Ir.Wrap (F64, x)
-    | Layout.Int _ | Layout.Bytes _ -> W.unsupported "a field of bytes"
+    match Lower_records.carrier t f with
+    | Carrier ((U64 | F32 | F64) as c) -> Ir.Wrap (c, x)
+    | Carrier c -> Ir.Wrap (c, W.conv ~from:rep ~into:Int x)
+    | Rep I64 -> W.as_rep I64 x
+    | String -> W.unsupported "a field of bytes"
+    | _ -> W.conv ~from:rep ~into:Int x
 
 (* How the walk [w] holds the value of [f]. *)
 let held (w : W.w) (f : field) =
   let vr = W.values_rep w in
   if Layout.is_word f.store then if vr = Ir.Int then Ir.I64 else vr else vr
 
-(* The type of [f]'s value as the codec decodes it. *)
-let carrier_ty (f : field) : Ir.ty =
-  if f.bit then Bool
-  else
-    match f.store with
-    | Layout.Int { width = 8; signed; _ } -> Carrier (if signed then S8 else U8)
-    | Layout.Int { width = 16; signed; _ } ->
-        Carrier (if signed then S16 else U16)
-    | Layout.Int { width = 32; signed; _ } ->
-        Carrier (if signed then S32 else U32)
-    | Layout.Num { kind = Uint; _ } -> Carrier U63
-    | Layout.Num { kind = Uint64; _ } -> Carrier U64
-    | Layout.Num { kind = Sint64; _ } -> Rep I64
-    | Layout.Num { kind = Float; bytes = 4; _ } -> Carrier F32
-    | Layout.Num { kind = Float; _ } -> Carrier F64
-    | Layout.Int _ | Layout.Bits _ | Layout.Bytes _ -> Rep Int
-
 (* [decode buf ~off]: the record, or the codec's error. *)
 let decode (t : Target.t) (plan : Plan.t) ~size =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
   let r = var "r" Window in
   let ins = inputs plan in
-  let error = Ir.Make ("Error", [ call_refused ~buf ~off ins ]) in
+  let error = error_of t (call_refused ~buf ~off ins) in
   let fields =
     List.filter (fun (f : field) -> f.name <> "") (fields_of plan.nodes)
   in
@@ -369,14 +352,15 @@ let decode (t : Target.t) (plan : Plan.t) ~size =
               Make
                 ( "record",
                   List.map
-                    (fun (f : field) -> carried (held w f) f (W.value w f.id))
+                    (fun (f : field) -> carried t (held w f) f (W.value w f.id))
                     fields );
             ] ))
   in
   let body =
     Ir.If
       ( cmp Int Lt (Var off) (int Int 0),
-        Ir.Rt ("Errors.negative_offset", [ (Pos, Var off) ]),
+        (if t.slices then error
+         else Ir.Rt ("Errors.negative_offset", [ (Pos, Var off) ])),
         Ir.Guard
           {
             win = r;
@@ -391,8 +375,8 @@ let decode (t : Target.t) (plan : Plan.t) ~size =
   in
   fn "decode"
     ~doc:
-      "[decode buf ~off] is the record at [off] in [buf], or the codec's \
-       error. Raises [Invalid_argument] if [off] is negative."
+      ("[decode buf ~off] is the record at [off] in [buf], or the codec's \
+        error. " ^ negative t)
     ([ (Ir.Pos, buf); (Lab "off", off) ] @ formals ins)
     (Result (Named "record", Err))
     body
@@ -411,15 +395,15 @@ let arg (t : Target.t) (w : W.w) (a : Parts.arg) =
   | Cases _ -> W.unsupported "a fold that hands the case of a union"
   | Value { label; field; value; own; default; layered; layer } ->
       let rep = held w field in
-      let v = carried rep field (W.output_value w value) in
+      let v = carried t rep field (W.output_value w value) in
       let v =
         match (own, default) with
         | Some p, true -> (
             let d =
               match field.default with
               | Some d when field.bit -> Ir.Bool (not (Int64.equal d 0L))
-              | Some d -> carried rep field (Ir.Int (rep, d))
-              | None -> carried rep field (int rep 0)
+              | Some d -> carried t rep field (Ir.Int (rep, d))
+              | None -> carried t rep field (int rep 0)
             in
             match W.output_value w p with
             | Ir.Bool true -> v
@@ -444,7 +428,7 @@ let arg_ty (t : Target.t) (a : Parts.arg) : Ir.label * Ir.ty =
   match a with
   | Cases _ -> W.unsupported "a fold that hands the case of a union"
   | Value { label; field; own; default; layered; _ } ->
-      let ty = carrier_ty field in
+      let ty = Lower_records.carrier t field in
       let ty = if Option.is_some own && not default then Ir.Option ty else ty in
       let ty = if layered then Ir.Option ty else ty in
       ((if t.labels then Lab label else Pos), ty)

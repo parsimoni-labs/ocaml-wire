@@ -32,82 +32,72 @@ let calls name (f : Ir.fn) = Lower_walk.calls name f.body
    the module. [check'] and [refused] are written only where a member reads
    them. *)
 let items (target : Target.t) (Decl.T d) ~types ~readers ~left =
-  (* The entries of a target whose windows are slices take a slice and an
-     offset of their own (Rust's [check(buf, off) -> Check]): not written. *)
-  if target.slices then begin
-    left "check'" "the walk's members of a target whose windows are slices";
-    []
-  end
-  else
-    let parts = d.parts in
-    let codec = parts.codec in
-    let walk_plan, size =
-      match (parts.walk, parts.record) with
-      | Some w, _ -> (Some w.plan, w.views.size)
-      | None, Some (plan, size) -> (Some plan, Some size)
-      | None, None -> (None, None)
-    in
-    let record_plan = Option.map fst parts.record in
-    let opt name f = C.lowered ~left:(left name) f in
-    let check' =
-      Option.bind walk_plan (fun plan ->
-          opt "check'" (fun () -> C.check' target plan ~size))
-    in
-    let error_plan =
-      match record_plan with Some p -> Some p | None -> walk_plan
-    in
-    let refused =
-      match (error_plan, size) with
-      | Some plan, Some size ->
-          opt "refused" (fun () -> C.refused target ~codec plan ~size)
-      | _ -> None
-    in
-    let validate =
-      match (walk_plan, check', refused) with
-      | Some plan, Some _, Some _ -> Some (C.validate plan)
-      | _ -> None
-    in
-    let check =
-      match (walk_plan, size, refused) with
-      | Some plan, Some size, Some _ when defines "t" types ->
-          Some (C.check plan ~size)
-      | Some plan, Some size, None when defines "t" types && C.frame_only plan
-        ->
-          Some (C.check plan ~size)
-      | _ -> None
-    in
-    let decode =
-      match (record_plan, size, refused) with
-      | Some plan, Some size, Some _ when defines "record" types ->
-          opt "decode" (fun () -> C.decode target plan ~size)
-      | _ -> None
-    in
-    let folds =
-      match parts.walk with
-      | None -> []
-      | Some w ->
-          List.concat_map
-            (fun f ->
-              Option.value ~default:[]
-                (opt (Parts.step_of f.Parts.name) (fun () ->
-                     C.fold_steps target w.plan f)))
-            w.folds
-    in
-    let fns l = List.filter_map (function Ir.Fn f -> Some f | _ -> None) l in
-    let readers =
-      List.filter_map Fun.id [ check; validate; decode ] @ folds @ fns readers
-    in
-    let read name = function
-      | Some f when List.exists (calls name) readers -> Some f
-      | _ -> None
-    in
-    List.map
-      (fun f -> Ir.Fn f)
-      (List.filter_map Fun.id
-         [
-           read "check'" check'; read "refused" refused; validate; decode; check;
-         ]
-      @ folds)
+  let parts = d.parts in
+  let codec = parts.codec in
+  let walk_plan, size =
+    match (parts.walk, parts.record) with
+    | Some w, _ -> (Some w.plan, w.views.size)
+    | None, Some (plan, size) -> (Some plan, Some size)
+    | None, None -> (None, None)
+  in
+  let record_plan = Option.map fst parts.record in
+  let opt name f = C.lowered ~left:(left name) f in
+  let check' =
+    Option.bind walk_plan (fun plan ->
+        opt "check'" (fun () -> C.check' target plan ~size))
+  in
+  let error_plan =
+    match record_plan with Some p -> Some p | None -> walk_plan
+  in
+  let refused =
+    match (error_plan, size) with
+    | Some plan, Some size ->
+        opt "refused" (fun () -> C.refused target ~codec plan ~size)
+    | _ -> None
+  in
+  let validate =
+    match (walk_plan, check', refused) with
+    | Some plan, Some _, Some _ -> Some (C.validate target plan)
+    | _ -> None
+  in
+  let check =
+    match (walk_plan, size, refused) with
+    | Some plan, Some size, Some _ when defines "t" types ->
+        Some (C.check target plan ~size)
+    | Some plan, Some size, None when defines "t" types && C.frame_only plan ->
+        Some (C.check target plan ~size)
+    | _ -> None
+  in
+  let decode =
+    match (record_plan, size, refused) with
+    | Some plan, Some size, Some _ when defines "record" types ->
+        opt "decode" (fun () -> C.decode target plan ~size)
+    | _ -> None
+  in
+  let folds =
+    match parts.walk with
+    | None -> []
+    | Some w ->
+        List.concat_map
+          (fun f ->
+            Option.value ~default:[]
+              (opt (Parts.step_of f.Parts.name) (fun () ->
+                   C.fold_steps target w.plan f)))
+          w.folds
+  in
+  let fns l = List.filter_map (function Ir.Fn f -> Some f | _ -> None) l in
+  let readers =
+    List.filter_map Fun.id [ check; validate; decode ] @ folds @ fns readers
+  in
+  let read name = function
+    | Some f when List.exists (calls name) readers -> Some f
+    | _ -> None
+  in
+  List.map
+    (fun f -> Ir.Fn f)
+    (List.filter_map Fun.id
+       [ read "check'" check'; read "refused" refused; validate; decode; check ]
+    @ folds)
 
 (* One concatenation, in this order: the types, these members, the members of
    the records, the loops, the reductions. Each lane adds its own line. The
