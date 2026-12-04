@@ -5,8 +5,7 @@
 open Wire.Private
 open Layout
 module T = Types
-open Wire_gen.Plan
-open Legacy_planner
+open Plan
 
 (* The 64-bit words of a prefix of [size] bytes worth loading once: those
    holding two or more of [fields] a shift takes out. An [int64_u] position

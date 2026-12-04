@@ -5,11 +5,8 @@
  (private_modules
   legacy_planner
   decision
-  dispatch_tree
   lines
   num
-  bit_tests
-  wide_loads
   emitter
   record_module
   scan_module

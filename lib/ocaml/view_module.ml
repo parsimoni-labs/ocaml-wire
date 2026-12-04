@@ -147,7 +147,7 @@ let cond_text w facts c =
   Sset.iter (start_at_zero w) (refs c);
   let c = T.subst_expr w.views c in
   expr_text w.m ~ranges:w.ranges
-    (simplify facts (Bit_tests.bit_predicate w.words c))
+    (simplify facts (Wire_gen.Bit_tests.bit_predicate w.words c))
 
 (* Bytes known to be in the buffer from [p]'s variable, and from [p]. *)
 let known_from w var =
@@ -206,7 +206,9 @@ let wide_words w p ~size fields =
     let shifted =
       List.map (fun (f : field) -> { f with offset = p.at + f.offset }) fields
     in
-    let ws = Wide_loads.words ~unboxed:(w.m.num = Unboxed) ~size shifted in
+    let ws =
+      Wire_gen.Wide_loads.words ~unboxed:(w.m.num = Unboxed) ~size shifted
+    in
     List.iter
       (fun a ->
         if not (List.mem a w.wide_words) then begin

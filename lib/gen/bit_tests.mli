@@ -1,4 +1,4 @@
-(** Tests of bitfields as tests of their word. Internal to {!Wire_ocaml}. *)
+(** Tests of bitfields as tests of their word. Internal to {!Wire_gen}. *)
 
 val bit_predicate :
   (string * int) list ->
