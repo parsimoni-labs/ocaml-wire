@@ -1,7 +1,8 @@
-; Differential fuzzer: each sampled codec of Diff_ocaml.codecs against the
-; OCaml Wire_ocaml generates from it. Generating and compiling that code needs
-; no EverParse, so it always builds and runs in the default [dune runtest]; the
-; afl profile turns it into an AFL lane instead.
+; Differential fuzzer: the OCaml Wire_ocaml generates from each codec of
+; Diff_backend.codecs, driven through Diff_backend.Make as every form is.
+; Generating and compiling that code needs no EverParse, so it always builds
+; and runs in the default [dune runtest]; the afl profile turns it into an AFL
+; lane instead.
 
 (library
  (name diff_ocaml)
@@ -35,7 +36,15 @@
   ocaml_index_13
   ocaml_index_14
   ocaml_index_15)
- (libraries wire wire.runtime bytesrw fuzz_gen diff_codecs diff_ocaml fmt))
+ (libraries
+  wire
+  wire.runtime
+  bytesrw
+  fuzz_gen
+  diff_codecs
+  diff_ocaml
+  schemas
+  fmt))
 
 (rule
  (targets
@@ -67,9 +76,8 @@
   wire.runtime
   fuzz_gen
   diff_codecs
-  diff_driver
-  diff_sampled
   diff_ocaml
+  diff_backend
   ocaml_index
   alcobar
   fmt))

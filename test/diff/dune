@@ -91,7 +91,15 @@
 (executable
  (name gen_ocaml)
  (modules gen_ocaml)
- (libraries diff_ocaml diff_codecs fold_paths fuzz_gen wire wire.ocaml fmt))
+ (libraries
+  diff_ocaml
+  diff_codecs
+  fold_paths
+  fuzz_gen
+  schemas
+  wire
+  wire.ocaml
+  fmt))
 
 ; Generate the Rust backend's modules, one per sampled codec, and its
 ; scanners, three per structured case and two per sampled shape, with

@@ -8,22 +8,25 @@
 type t = {
   decode : bytes -> int -> (string, Wire.Error.t) result;
       (** The generated decoder, the record it returns written back at offset 0
-          by the generated encoder. *)
+          by the generated encoder, in the bytes its [size] measures. *)
   validate : bytes -> int -> (unit, Wire.Error.t) result;
       (** The generated validator. *)
   encode : string -> bytes -> int -> unit;
       (** [encode s buf off] writes, through the generated encoder, the record
           the bytes [s] decode to. *)
   reads : string list;  (** The fields the accessors read, in order. *)
-  valid : bytes -> (string list, Wire.Error.t) result;
-      (** [validate buf 0], then the module's check at offset 0 and each of
-          {!field-reads} through its accessor. *)
-  view : bytes -> int -> (string list, Wire.Error.t) result;
-      (** [validate buf off], then the module's check and each of {!field-reads}
-          through its accessor. *)
   checked : bytes -> int -> bool * string list;
       (** [check buf off]: whether the check passed, then each of {!field-reads}
           through its accessor. *)
+  view : bytes -> int -> (unit -> unit) option;
+      (** [view buf off] checks the record at [off] and answers a function that
+          reads each of {!field-reads} through the view, on the bytes [buf]
+          holds when it is called. *)
+  setters : string list;  (** The fields the setters write, in order. *)
+  set : string -> bytes -> int -> unit;
+      (** [set s buf off] writes, through the setters of the view of the record
+          at [off] in [buf], each of {!field-setters} of the record the bytes
+          [s] decode to, read through its accessor. *)
 }
 (** A generated module's functions, every value shown as a string. *)
 
@@ -60,14 +63,6 @@ val specialisable : 'r Wire.Codec.t -> bool
     documents: a fixed-size record without parameters of named fields without
     actions, each an integer of up to 32 bits, a bitfield or a byte array,
     refined by integer expressions. *)
-
-val check : string -> Fuzz_gen.packed -> t -> bytes -> unit
-(** [check label p m buf] compares [m], generated from [p]'s codec, with the
-    codec on [buf] at several offsets: decode and validate give the same value
-    or the same error, encode writes the same bytes or raises the same error
-    into buffers around the record, and [check] with its accessors agrees with
-    {!Wire.View.check} then the decoder's reader. Fails with {!Alcobar.failf}.
-*)
 
 val report : string -> (string * Fuzz_gen.packed * string) list -> bool
 (** [report name refused] prints how many of the sampled {!codecs}, and of the

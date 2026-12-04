@@ -323,6 +323,7 @@
   diff_codecs
   net
   diff_ocaml
+  diff_backend
   diff_driver
   diff_sampled
   ocaml_index

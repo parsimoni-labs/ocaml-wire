@@ -16,3 +16,19 @@ include Invariants
 include Api_checks
 include Projection
 include Entry_points
+
+type 'r field =
+  | Field : {
+      name : string;
+      field : ('a, 'r) Wire.Codec.field;
+      proj : 'r -> 'a;
+    }
+      -> 'r field
+
+let fields g =
+  let a = addressed g in
+  ( a.acodec,
+    List.map
+      (fun (Gen.Field_check f) ->
+        Field { name = f.name; field = f.field; proj = f.proj })
+      a.achecks )

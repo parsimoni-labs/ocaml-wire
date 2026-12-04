@@ -180,6 +180,20 @@ val equal : 'a t -> 'a -> 'a -> bool
 val codec : 'a t -> 'a Wire.Codec.t
 (** [codec g] is the codec [g] generates for. *)
 
+(** One addressable field of a record gen, its type packed away. *)
+type 'r field =
+  | Field : {
+      name : string;  (** The field's name. *)
+      field : ('a, 'r) Wire.Codec.field;  (** The field. *)
+      proj : 'r -> 'a;  (** Its value in a record. *)
+    }
+      -> 'r field
+
+val fields : 'a t -> 'a Wire.Codec.t * 'a field list
+(** [fields g] is a codec of [g]'s layout and its addressable fields: [g]'s own
+    codec and fields for a record, the one-field record [v] over [g]'s type
+    otherwise. *)
+
 val sample : seed:int -> count:int -> (string * packed) list
 (** [sample ~seed ~count] is a deterministic, well-distributed Boltzmann sample
     of [count] codecs in the fixed-size fragment (records and homogeneous

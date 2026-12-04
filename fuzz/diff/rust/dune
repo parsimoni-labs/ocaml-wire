@@ -1,15 +1,21 @@
-; Differential fuzzer: the module Wire_rust generates from each sampled codec
-; of Diff_ocaml.codecs, each structured case of Diff_codecs.scan_cases and each
-; sampled shape, against the codec, on the case's boundary corpus and on
-; random inputs. Compiling that code needs rustc, so the lane builds only with
-; BUILD_RUST=1 (rustc in PATH), as the EverParse lane needs
-; BUILD_EVERPARSE=1. The generator (test/diff/gen_rust.ml) is pure OCaml and
+; Differential fuzzer: the module Wire_rust generates from each codec of
+; Diff_backend.codecs, driven through Diff_backend.Make as every form is.
+; Compiling that code needs rustc, so the lane builds only with BUILD_RUST=1
+; (rustc in PATH), as the EverParse lane needs BUILD_EVERPARSE=1. The generator (test/diff/gen_rust.ml) is pure OCaml and
 ; always builds.
 
 (library
  (name diff_rust)
  (modules diff_rust)
- (libraries wire wire.ocaml fuzz_gen diff_ocaml alcobar fmt))
+ (libraries
+  wire
+  fuzz_gen
+  diff_codecs
+  diff_ocaml
+  diff_backend
+  schemas
+  alcobar
+  fmt))
 
 ; The generator writes a module per codec and lib.rs, which rustc compiles
 ; into one no_std static library with a single C entry point.
@@ -51,17 +57,7 @@
  (modules fuzz rust_index)
  (enabled_if
   (= %{env:BUILD_RUST=} "1"))
- (libraries
-  wire
-  fuzz_gen
-  diff_codecs
-  diff_driver
-  diff_sampled
-  diff_ocaml
-  diff_rust
-  schemas
-  alcobar
-  fmt)
+ (libraries diff_backend diff_rust)
  (foreign_archives diffrust)
  (foreign_stubs
   (language c)
