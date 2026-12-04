@@ -112,3 +112,14 @@ module Record : sig
   val pp : t Fmt.t
   (** [pp] writes the {!Diff_ocaml.t} of [M], every operation of {!pp_op}. *)
 end
+
+(** {1 Rust} *)
+
+val rust_prelude : string
+(** [rust_prelude] is the head of the [lib.rs] of a Rust form: a [no_std] crate
+    on the C library's allocator, [Out], which writes a field as an [i64], and
+    [errors!], which writes a module's error in the cells of [Diff_rust]. *)
+
+val pp_rust_dispatch : int list Fmt.t
+(** [pp_rust_dispatch] writes [wire_rs_call], the C entry point that runs
+    operation [args[0]] of the case [args[1]], [g<id>::call], one per id. *)

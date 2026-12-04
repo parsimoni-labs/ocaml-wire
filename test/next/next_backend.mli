@@ -1,9 +1,10 @@
-(** The next form of each codec of {!Diff_backend.codecs}, the module
-    {!Wire_ocaml_next} prints from {!Wire_gen.ir}, as forms of
-    {!Diff_backend.S}: an operation whose members the tree holds is driven
-    through the glue of today's form ({!Diff_glue}) and compared with the codec,
-    any other is refused with the members it lacks. The refusals
-    {!Diff_backend.Make.report} counts are the coverage of the next form. *)
+(** The next form of each codec of {!Diff_backend.codecs}, the modules
+    {!Wire_ocaml_next} and {!Wire_rust_next} print from {!Wire_gen.ir}, as forms
+    of {!Diff_backend.S}: an operation whose members the tree holds is driven
+    through the glue of today's form ({!Diff_glue}, {!Diff_rust}) and compared
+    with the codec, any other is refused with the reason {!Wire_gen.left_out}
+    gives for a member it calls. The refusals {!Diff_backend.Make.report} counts
+    are the coverage of the next form. *)
 
 type 'a op = 'a Diff_backend.op
 (** An operation of the module, or why it is refused. *)
@@ -18,11 +19,23 @@ type members = {
   view : (bytes -> int -> (unit -> unit) option) op;
   set : (string list * (string -> bytes -> int -> unit)) op;
       (** The fields the setters write, and the function that writes them. *)
-  scans : Diff_ocaml.scan_ops list;
+  scans : Diff_ocaml.scan_ops list op;
       (** The walk of its fold and its [check'] as scanners, those it holds. *)
 }
 (** The members of the OCaml module of one codec that the glue drives, each
     operation as {!Diff_ocaml.t} holds it. *)
+
+type rust = {
+  id : int;  (** Its case in the Rust crate. *)
+  outputs : string list;  (** The accessors its check reads, in order. *)
+  names : (string * string) list;
+      (** Each of {!field-outputs} with the name of its field in the codec. *)
+  setters : string list;  (** The fields its setters write, in order. *)
+  refusals : (string * string) list;
+      (** Each operation it refuses, with why: the reason {!Wire_gen.left_out}
+          gives for a member the operation calls. *)
+}
+(** The Rust module of one codec that the crate drives. *)
 
 (** The index test/next/gen.ml writes. *)
 module type INDEX = sig
@@ -35,16 +48,9 @@ module type INDEX = sig
   val refused : (string * string) list
   (** The codecs the generator refuses, with its reason. *)
 
-  val rust : (string * (string * string) list) list
-  (** For the Rust tree of each codec, each operation it refuses for the members
-      it lacks, with {!lacks}. *)
+  val rust : (string * rust) list
+  (** The Rust module of each codec. *)
 end
-
-val lacks : ?dropped:string list -> string list -> string
-(** [lacks ~dropped ms] is the reason an operation is refused whose members [ms]
-    {!Wire_gen.ir} does not lower, and [dropped] (defaults to [[]]) it lowers
-    but {!Wire_gen.closed} leaves out, as they call a member it does not lower.
-*)
 
 (** The OCaml form. It reads a record only through its check, so it refuses
     {!Diff_backend.S.raw}, as the OCaml form of today does, and
@@ -52,7 +58,10 @@ val lacks : ?dropped:string list -> string list -> string
     {!Wire_gen.Records.settable} lists. *)
 module Ocaml (_ : INDEX) : Diff_backend.S
 
-(** The Rust form: it refuses each operation, naming the members its tree lacks,
-    or the glue that does not drive them yet, and {!Diff_backend.S.set} for a
-    record with no field {!Wire_gen.Records.settable} lists. *)
+(** The Rust form, through the crate {!Next_bridge} links: it refuses each
+    operation whose members its tree lacks, {!Diff_backend.S.set} for a record
+    with no field {!Wire_gen.Records.settable} lists, and
+    {!Diff_backend.S.view}, as a Rust view borrows its bytes. Offsets are
+    [i64]s, a negative one the end of input, which the machine drives as
+    [`Unsigned]. *)
 module Rust (_ : INDEX) : Diff_backend.S

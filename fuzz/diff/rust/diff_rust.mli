@@ -18,6 +18,31 @@ type case = {
 }
 (** The generated modules of a codec. *)
 
+(** {1 Operations}
+
+    The operations of a case through [wire_rs_call], as {!Diff_backend.S}
+    answers them: the glue of the Rust forms of today and of the next one. *)
+
+val validate : case -> bytes -> int -> (unit, Wire.Error.t) result
+(** [validate m buf off] is the validator of [m] at [off] in [buf]. *)
+
+val decode : case -> bytes -> int -> (string, Wire.Error.t) result
+(** [decode m buf off] is the record of [m] at [off] in [buf], encoded again by
+    its encoder in the bytes its [size] measures. *)
+
+val encode : case -> string -> bytes -> int -> (unit, string) result
+(** [encode m s out off] writes at [off] in [out], with the encoder of [m], the
+    record its decoder reads from [s]. *)
+
+val check : case -> bytes -> int -> (string * string) list option
+(** [check m buf off] is each scalar field of the root of [m], named as the
+    codec names it, read through the accessors of the view at [off] in [buf], or
+    [None] where the check refuses it. *)
+
+val set : case -> string -> bytes -> int -> (unit, string) result
+(** [set m s out off] writes, through the setters of [m], at [off] in [out],
+    each field of {!field-setters} of the record the view of [s] reads. *)
+
 (** The index test/diff/gen_rust.ml writes: the modules of each structured case,
     schema and sampled shape, and the shapes the generator refused. *)
 module type INDEX = sig
