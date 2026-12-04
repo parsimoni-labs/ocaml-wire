@@ -120,6 +120,14 @@ val rust_prelude : string
     on the C library's allocator, [Out], which writes a field as an [i64], and
     [errors!], which writes a module's error in the cells of [Diff_rust]. *)
 
+val pp_rust_fold :
+  Format.formatter -> int -> string * Fold_paths.leaf list -> unit
+(** [pp_rust_fold ppf i (m, ls)] writes the arm [i] of the folds of a case
+    [g<id>::call]: the [fold] and the [for_each] of the module [super::m],
+    handing out [ls], over the [Records] the operations 5, 6, 7 and 10 of
+    [Diff_rust] place, and 15, 16, 17 and 20 through [for_each]. It reads [op],
+    [a], [buf], [off] and [len] as [usize]s, [neg], [res] and [txt]. *)
+
 val pp_rust_dispatch : int list Fmt.t
 (** [pp_rust_dispatch] writes [wire_rs_call], the C entry point that runs
     operation [args[0]] of the case [args[1]], [g<id>::call], one per id. *)

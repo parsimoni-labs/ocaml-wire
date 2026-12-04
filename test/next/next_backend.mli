@@ -31,6 +31,7 @@ type rust = {
   names : (string * string) list;
       (** Each of {!field-outputs} with the name of its field in the codec. *)
   setters : string list;  (** The fields its setters write, in order. *)
+  fold : string list;  (** The outputs its fold hands out, in order. *)
   refusals : (string * string) list;
       (** Each operation it refuses, with why: the reason {!Wire_gen.left_out}
           gives for a member the operation calls. *)

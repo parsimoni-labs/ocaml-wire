@@ -290,7 +290,7 @@ let rust_refusals h r =
                  (fun (acc, _) -> [ "set_" ^ acc; acc ])
                  r.settable)
           r
-    | _ -> Ok [ Wire_gen.Parts.step_of "fold" ]
+    | _ -> Ok [ "fold"; Wire_gen.Parts.for_each_of "fold" ]
   in
   List.filter_map
     (fun op ->
@@ -310,6 +310,7 @@ let rust_refusals h r =
 type rust_case = {
   id : int;
   fields : fields option;
+  leaves : Fold_paths.leaf list;  (** The fields its fold hands out. *)
   refusals : (string * string) list;
 }
 
@@ -318,11 +319,12 @@ let pp_rust_case ppf c =
     match c.fields with Some f -> (f.scalars, f.settable) | None -> ([], [])
   in
   Fmt.pf ppf
-    "{ Next_backend.id = %d; outputs = %a; names = [ %a ]; setters = %a; \
-     refusals = [ %a ] }"
+    "{ Next_backend.id = %d; outputs = %a; names = [ %a ]; setters = %a; fold \
+     = %a; refusals = [ %a ] }"
     c.id pp_strings (List.map fst scalars)
     Fmt.(list ~sep:(any "; ") (fun ppf (a, n) -> pf ppf "(%S, %S)" a n))
-    scalars pp_strings (List.map snd settable)
+    scalars pp_strings (List.map snd settable) pp_strings
+    (Fold_paths.outputs c.leaves)
     Fmt.(list ~sep:(any "; ") (fun ppf (o, w) -> pf ppf "(%S, %s)" o w))
     c.refusals
 
@@ -405,6 +407,16 @@ let pp_rust_call ppf c =
         \                Err(_) => 0,@\n\
         \            },@\n"
   | _ -> ());
+  if does "scans" then (
+    Fmt.pf ppf
+      "            op => {@\n\
+      \                let sel = a[2];@\n\
+      \                let neg = a[3] < 0 || a[4] < 0;@\n\
+      \                let off = a[3] as usize;@\n\
+      \                let len = a[4] as usize;@\n\
+      \                match sel {@\n";
+    Diff_glue.pp_rust_fold ppf 0 (Fmt.str "c%d" c.id, c.leaves);
+    Fmt.pf ppf "                _ => -1,@\n            }@\n            }@\n");
   Fmt.pf ppf "            _ => -1,@\n        }@\n    }@\n}@\n@\n"
 
 (* The module [Next] of [m] under its interface. *)
@@ -457,14 +469,16 @@ let case_id label =
   in
   go 0 codecs
 
-(* The Rust glue of the codec [c] of [label], declared as [m]. *)
-let rust_case ~label c m =
+(* The Rust glue of the codec [c] of [label], declared as [m] with a fold
+   of [leaves]. *)
+let rust_case ~label c (m, leaves) =
   let rust = tree ~what:label Wire_gen.Target.rust m in
   let h = held Wire_gen.Target.rust m rust in
   let f = fields c in
   {
     id = case_id label;
     fields = Result.to_option f;
+    leaves;
     refusals = rust_refusals h f;
   }
 
@@ -477,7 +491,7 @@ let codec_def ~label ~name ~head c =
       let ocaml = tree ~what:label Wire_gen.Target.ocaml m in
       let h = held Wire_gen.Target.ocaml m ocaml in
       note "ocaml" h.left_out;
-      let rust = rust_case ~label c m in
+      let rust = rust_case ~label c (m, leaves) in
       note "rust" (Wire_gen.left_out Wire_gen.Target.rust m);
       let src =
         Fmt.str "%s%a%a@\n@\n" head pp_module m pp_members
@@ -570,8 +584,9 @@ let rust dir =
       (fun (label, Codec c) ->
         match declared c with
         | exception Invalid_argument _ -> None
-        | m, _ ->
-            let case = rust_case ~label c m in
+        | d ->
+            let case = rust_case ~label c d in
+            let m = fst d in
             write (Fmt.str "c%d" case.id) m;
             Some case)
       codecs
