@@ -2,7 +2,7 @@ type rep = Int | I32 | I64 | U64
 type width = W8 | W16 | W32 | W64
 type endian = Big | Little
 type sign = Signed | Unsigned
-type carrier = U8 | U16 | U32 | U63 | U64 | F32 | F64
+type carrier = U8 | U16 | U32 | U63 | U64 | S8 | S16 | S32 | F32 | F64
 type label = Pos | Lab of string | Opt of string
 
 type ty =
@@ -23,6 +23,7 @@ type ty =
   | Poly of string
   | Fun of (label * ty) list * ty
   | Lanes of int * width
+  | Err
 
 type var = { name : string; ty : ty; id : int }
 
@@ -159,6 +160,7 @@ type item =
       name : string;
       fields : (string * ty) list;
       pp : bool;
+      abstract : bool;
       doc : string;
     }
   | Sub of string * item list
@@ -183,6 +185,9 @@ let carrier = function
   | U32 -> "u32"
   | U63 -> "u63"
   | U64 -> "u64"
+  | S8 -> "s8"
+  | S16 -> "s16"
+  | S32 -> "s32"
   | F32 -> "f32"
   | F64 -> "f64"
 

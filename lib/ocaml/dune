@@ -22,10 +22,15 @@
  (libraries wire wire.gen wire.runtime fmt))
 
 ; The printer of the code tree and the API that replaces Wire_ocaml, beside
-; it until they are written: a library of their own, so nothing links them.
+; it until they are written: libraries of their own, so nothing links them.
+; The printer is one, so that its tests print hand-built trees.
+
+(library
+ (name print_ocaml)
+ (modules print_ocaml)
+ (libraries wire wire.gen fmt))
 
 (library
  (name wire_ocaml_next)
- (modules print_ocaml wire_ocaml_next)
- (private_modules print_ocaml)
- (libraries wire wire.gen))
+ (modules wire_ocaml_next)
+ (libraries wire wire.gen print_ocaml))

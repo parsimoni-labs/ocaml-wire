@@ -1,0 +1,33 @@
+; The printer of the code tree: its text for hand-built trees, and a module
+; of 4 bytes printed for the compiler that builds it, compiled and run
+; against wire.runtime.
+
+(library
+ (name word)
+ (modules word)
+ (libraries wire.gen fmt))
+
+(executable
+ (name gen)
+ (modules gen)
+ (libraries word print_ocaml wire.gen))
+
+(rule
+ (with-stdout-to
+  p_word.ml
+  (run ./gen.exe ml)))
+
+(rule
+ (with-stdout-to
+  p_word.mli
+  (run ./gen.exe mli)))
+
+(library
+ (name p_word)
+ (modules p_word)
+ (libraries wire.runtime))
+
+(test
+ (name test)
+ (modules test test_print_ocaml test_word)
+ (libraries print_ocaml wire wire.runtime wire.gen word p_word fmt alcotest))
