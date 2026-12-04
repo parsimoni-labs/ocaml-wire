@@ -54,6 +54,10 @@ val value : w -> string -> Ir.t
 val values_rep : w -> Ir.rep
 (** [values_rep w] is how [w] holds values. *)
 
+val pos_term : w -> pos -> Ir.t
+(** [pos_term w p] is the offset of [p] in the window of the walk [w]: where a
+    record the walk accepts ends. *)
+
 val output_value : w -> Plan.output -> Ir.t
 (** [output_value w o] is the term of the output [o] in [w]. *)
 

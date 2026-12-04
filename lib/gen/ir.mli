@@ -205,10 +205,11 @@ type attr =
 (** What a caller establishes: [Holds (w, n)] that the window [w] holds [n]
     bytes, [Spans (w, n)] that it holds the [n] bytes the variable [n] counts,
     as a frame its [stop], [Is (x, e)] that [x] is [e], as [length] is
-    [Length buf]. And what the function's loops do, which F* proves:
-    [Decreases (x, m)] that the loop that steps [x], a {!constructor-While}
-    whose body sets it or a {!constructor-Join} that takes it and jumps to
-    itself, lowers [m], at least [0], each iteration. *)
+    [Length buf]: [e] itself, a variable a {!constructor-Let} binds to [e], or a
+    parameter its function requires to be [e]. And what the function's loops do,
+    which F* proves: [Decreases (x, m)] that the loop that steps [x], a
+    {!constructor-While} whose body sets it or a {!constructor-Join} that takes
+    it and jumps to itself, lowers [m], at least [0], each iteration. *)
 type req =
   | Holds of var * int
   | Spans of var * var
