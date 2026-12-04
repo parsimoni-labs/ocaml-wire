@@ -54,6 +54,9 @@ module Records = Records
 module Parts = Parts
 module Target = Target
 module Ir = Ir
+module Dispatch_tree = Dispatch_tree
+module Wide_loads = Wide_loads
+module Bit_tests = Bit_tests
 
 val plan : t -> Plan.t
 (** [plan t] is the plan of [t]'s codec, which the Hardcaml backend reads. *)

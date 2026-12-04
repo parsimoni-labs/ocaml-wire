@@ -4,7 +4,7 @@ module T = Types
 open Wire_gen.Plan
 open Legacy_planner
 open Decision
-open Dispatch_tree
+open Wire_gen.Dispatch_tree
 open Lines
 
 (* {1 The emitter}
@@ -586,7 +586,7 @@ let address w p =
    their words. *)
 let lower w cond =
   let c = T.subst_expr w.views (simplify w.facts cond) in
-  simplify w.facts (Bit_tests.bit_predicate w.words c)
+  simplify w.facts (Wire_gen.Bit_tests.bit_predicate w.words c)
 
 (* The variable [v] holding the word of the bitfields at [base], whose range
    and mask the views of those bitfields read. *)
@@ -601,13 +601,13 @@ let bind_bitword w ((_, base), v) =
     }
   else w
 
-(* The words [loads] {!Wide_loads.shared_words} chose for the [fields] of a prefix at
+(* The words [loads] {!Wire_gen.Wide_loads.shared_words} chose for the [fields] of a prefix at
    [k], between [lo] and [hi], as a decision. *)
 let shared w ~k ~constant ~lo ~hi ~held fields loads =
   let fields =
     List.filter_map
       (fun f ->
-        if Wide_loads.in_word ~unboxed:false f then
+        if Wire_gen.Wide_loads.in_word ~unboxed:false f then
           Some (f.offset, width_bytes f.store)
         else None)
       fields
@@ -697,13 +697,17 @@ let load_words w ~o ~k ~size ~constant ~lo ~hi ~later ~fields live =
     | Boxed | Fstar64 ->
         let at f = { f with offset = extent k f.offset } in
         let fields = List.map at worded in
-        let fresh = Wide_loads.shared_words ~held ~lo ~hi ~later fields in
+        let fresh =
+          Wire_gen.Wide_loads.shared_words ~held ~lo ~hi ~later fields
+        in
         m.decide (shared w ~k ~constant ~lo ~hi ~held fields fresh);
         fresh
     | Tagged | Unboxed | Fstar | Fstar_u ->
         List.map
           (fun a -> k + a)
-          (Wide_loads.words ~unboxed:(rep m.num = Unboxed) ~size worded)
+          (Wire_gen.Wide_loads.words
+             ~unboxed:(rep m.num = Unboxed)
+             ~size worded)
   in
   let w =
     List.fold_left
@@ -901,7 +905,7 @@ let prefix w fields size p ~need ~after k =
   let ends = extent at size in
   let later =
     if constant then
-      Wide_loads.following w.m.live ~until:(extent ends 8) ends after
+      Wire_gen.Wide_loads.following w.m.live ~until:(extent ends 8) ends after
     else []
   in
   let w, words, bitwords =
@@ -1388,6 +1392,12 @@ let pp_tree w ~j ~shared ~leaf tree =
   define tree;
   if shared tree then pf w "d%d_%s ()%s@\n" tree.tid j (nontail w.m.num)
   else emit w tree
+
+(* [tree] as a decision. *)
+let rec choice t =
+  match t.node with
+  | Leaf i -> Run i
+  | Branch (atom, yes, no) -> If (atom, choice yes, choice no)
 
 (* The name of the function a case of [o] is cut into: its presence
    without the prefix that numbers it. *)

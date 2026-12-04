@@ -1,6 +1,6 @@
 open Wire.Private
 module T = Types
-open Wire_gen.Plan
+open Plan
 module Iset = Set.Make (Int)
 
 (* Whether a subtree of [tree] is reached more than once, and a case; and
@@ -51,9 +51,3 @@ let hoisted gates tree =
          && not (runs_none tree) ->
       Some size
   | _ -> None
-
-(* [tree] as a decision. *)
-let rec choice t =
-  match t.node with
-  | Leaf i -> Decision.Run i
-  | Branch (atom, yes, no) -> Decision.If (atom, choice yes, choice no)
