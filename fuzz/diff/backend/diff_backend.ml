@@ -350,6 +350,11 @@ let regressions =
       input = "";
       property = "encode into 0 bytes at offset -1";
     };
+    (* At an offset past the end of the buffer, the OCaml and OxCaml decoder
+       of a zero-terminated string answers a missing terminator in its
+       field, where its own validator and the codec's decoder answer the end
+       of input at that offset. *)
+    { codec = "zeroterm"; input = ""; property = "decode at offset 1" };
   ]
 
 (* {1 Outcomes} *)
