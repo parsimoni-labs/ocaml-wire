@@ -2,11 +2,14 @@
     once for every language. Internal to {!Wire_gen}, which documents each
     value. *)
 
-(** A field a fold hands out: by the codec's fields, or by the accessor names
-    from the codec down. *)
-type path = Fields of string list | Accessors of string list
+(** A field a fold hands out: by the accessor names from the codec down, joined
+    with ['.'], or by the codec's names of the fields. *)
+type path = Parts.path = Accessors of string | Fields of string list
 
-type 'r fold = { name : string; paths : 'r Wire.Codec.t -> path list }
+type 'r fold = 'r Parts.fold = {
+  name : string;
+  paths : 'r Wire.Codec.t -> path list;
+}
 (** A fold: its name and its fields, found in the codec it is declared with. *)
 
 val fold : ?name:string -> ('f, 'k, 'r) Wire.Codec.fields -> 'r fold
@@ -18,13 +21,13 @@ val fold_paths : ?name:string -> string list -> 'r fold
     accessors joined with ['.'], for the fuzzers that build codecs at run time
     and so hold no {!Wire.Codec.fields}. *)
 
-type reduction = R : 'a Wire.Private.Reduce.t -> reduction
-type reduce = { name : string; reduction : reduction }
+type reduction = Parts.reduction = R : 'a Wire.Private.Reduce.t -> reduction
+type reduce = Parts.reduce = { name : string; reduction : reduction }
 
 val reduce : ?name:string -> 'a Wire.Reduce.t -> reduce
 (** [reduce ~name r] is the reduction [name] (defaults to ["reduce"]). *)
 
-type typ = Typ : 'a Wire.typ -> typ
+type typ = Plan.typ = Typ : 'a Wire.typ -> typ
 type map = { path : string; typ : string; wire : typ }
 
 val map : string -> typ:string -> 'a Wire.typ -> map
@@ -38,6 +41,7 @@ type t =
       reduces : reduce list;
       maps : map list option;
       codec : 'r Wire.Codec.t;
+      parts : Parts.t;  (** What the module holds of [codec]. *)
     }
       -> t
 
@@ -49,8 +53,12 @@ val v :
   ?maps:map list ->
   'r Wire.Codec.t ->
   t
-(** [v c] declares the module of [c]. Raises [Invalid_argument] for a codec no
-    backend covers. *)
+(** [v c] declares the module of [c], named [name] (defaults to the module of
+    [c]'s records lower-cased, {!Records.module_of_codec}). Raises
+    [Invalid_argument] with ["Wire_gen: cannot specialise <codec>: <reason>"]
+    for each reason {!Parts.v} gives: what [Wire_ocaml.v] refuses, but for
+    [~simd] on a target other than OxCaml, which depends on the target and which
+    [Wire_ocaml] refuses. *)
 
 val pp : Format.formatter -> t -> unit
 (** [pp ppf t] prints the name of [t]'s module. *)

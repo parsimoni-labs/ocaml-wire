@@ -7,48 +7,8 @@ open Record_module
 
 (* {1 The scan module} *)
 
-let codec_plan c = planned (fun () -> Wire_gen.Plan.v c)
-
-(* The records a field of type [t] holds. *)
-let rec held : type a. a T.typ -> T.struct_ list = function
-  | T.Codec { codec_struct; _ } -> [ codec_struct ]
-  | T.Optional { inner; _ } -> held inner
-  | T.Single_elem { elem; _ } -> held elem
-  | T.Where { inner; _ } -> held inner
-  | T.Array { elem; _ } -> held elem
-  | T.Repeat { elem; _ } -> held elem
-  | _ -> []
-
-(* Two fields of one record whose labels are one OCaml name would define it
-   twice, as accessors and in the record type of its values, whatever their
-   types. *)
-let rec labels_apart (s : T.struct_) =
-  let named =
-    List.filter_map
-      (fun (i, T.Field f) ->
-        Option.map (fun n -> ((i, n), label n)) f.field_name)
-      (List.mapi (fun i f -> (i, f)) s.fields)
-  in
-  (match Names.clash named with
-  | Some ((_, g), (_, f), n) ->
-      fail_unsupported "fields %S and %S both define %s" g f n
-  | None -> ());
-  List.iter
-    (fun (T.Field f) -> List.iter labels_apart (held f.field_typ))
-    s.fields
-
-let scan_plan c =
-  labels_apart (Gen.to_struct c);
-  let plan = codec_plan c in
-  (match
-     Names.clash (List.map (fun (o : output) -> (o.id, o.name)) plan.outputs)
-   with
-  | Some (_, _, n) -> fail_unsupported "the output name %S is ambiguous" n
-  | None -> ());
-  plan
-
 let scanner_fields c =
-  match scan_plan c with
+  match Wire_gen.Parts.walk_plan c with
   | plan -> List.map (fun (o : output) -> (o.name, o.is_bool)) plan.outputs
   | exception Unsupported why -> refuse ~codec:(Gen.to_struct c).name why
 
@@ -297,7 +257,7 @@ let accept s m acc =
 let consumer s = if Option.is_some s.args then " ~f ~invalid" else ""
 
 (* The fold a module writes, as the F* rendering names it. *)
-let step = "fold_step"
+let step = Wire_gen.Parts.step_of "fold"
 
 (* The functions cut out of [name] are named after it, without [fold_]. *)
 let cut_prefix name =
@@ -1377,27 +1337,6 @@ let without_dead_bindings text =
 
 type fold = { name : string; selected : output list; args : arg list }
 
-(* The walks of the fold [name]: those of [fold] are named [fold_step], as
-   the F* rendering names them, and those of any other after it. *)
-let step_of name = if name = "fold" then step else name ^ "_step"
-
-(* The iter beside the fold [name]: [iter] beside [fold], as
-   [List.iter] beside [List.fold_left], and [<name>_iter] beside any other,
-   named after it as its walks are. *)
-let iter_of name = if name = "fold" then "iter" else name ^ "_iter"
-
-let step_names name =
-  let s = step_of name in
-  [
-    s;
-    s ^ "_within";
-    s ^ "_index";
-    s ^ "_frames";
-    s ^ "_frames_short";
-    s ^ "_back";
-    s ^ "_seq";
-  ]
-
 (* The walks of a module: its [fold], which takes its consumer as arguments,
    on OCaml holding values as [int64], then [check]. The fold's functions are
    those of the visitor folds of the F* rendering, named [fold_step], with the
@@ -1416,7 +1355,7 @@ let pp_body ?(modules = true) ~folds ~check ?size s =
       let s =
         {
           s with
-          fold = step_of f.name;
+          fold = Wire_gen.Parts.step_of f.name;
           selected = f.selected;
           m = scan_mode ~decide:s.m.decide s.plan ~num f.selected;
           args = Some f.args;
@@ -1563,12 +1502,13 @@ let pp_one_iter ppf (f : fold) =
      | Ok () -> Ok ()@\n\
      | Error (e, ()) -> Error e@\n\
      @\n"
-    (iter_of f.name) f.name
+    (Wire_gen.Parts.iter_of f.name)
+    f.name
     (String.concat "" (List.map (( ^ ) " ") labels))
     (String.concat "" (List.map (( ^ ) " ") labels))
 
 let pp_one_fold ppf ~name ~size (f : fold) =
-  let step = step_of f.name and fold = name ^ "." ^ f.name in
+  let step = Wire_gen.Parts.step_of f.name and fold = name ^ "." ^ f.name in
   let back = fold_back ~fold ~step ~size in
   Fmt.pf ppf
     "let[@inline] %s (type a) ?stride ?offs ?lens ?invalid buf ~(init : a) ~f \
@@ -1692,7 +1632,7 @@ let pp_frame_walk ?trace ~frame ~index s m =
 
 (* The F* fold is named [fold_step], as the tree test reads it. *)
 let rendered ?fields c ~num write =
-  let plan = scan_plan c in
+  let plan = Wire_gen.Parts.walk_plan c in
   no_slots plan;
   let selected = selected plan fields in
   let walk ~trace ~num ~note =

@@ -1,18 +1,22 @@
-type path = Fields of string list | Accessors of string list
-type 'r fold = { name : string; paths : 'r Wire.Codec.t -> path list }
+type path = Parts.path = Accessors of string | Fields of string list
 
-let fold ?name:_ _ = invalid_arg "Decl.fold: not written"
-let fold_paths ?name:_ _ = invalid_arg "Decl.fold_paths: not written"
+type 'r fold = 'r Parts.fold = {
+  name : string;
+  paths : 'r Wire.Codec.t -> path list;
+}
 
-type reduction = R : 'a Wire.Private.Reduce.t -> reduction
-type reduce = { name : string; reduction : reduction }
+let fold = Parts.fold
+let fold_paths = Parts.fold_paths
 
-let reduce ?name:_ _ = invalid_arg "Decl.reduce: not written"
+type reduction = Parts.reduction = R : 'a Wire.Private.Reduce.t -> reduction
+type reduce = Parts.reduce = { name : string; reduction : reduction }
 
-type typ = Typ : 'a Wire.typ -> typ
+let reduce = Parts.reduce
+
+type typ = Plan.typ = Typ : 'a Wire.typ -> typ
 type map = { path : string; typ : string; wire : typ }
 
-let map _ ~typ:_ _ = invalid_arg "Decl.map: not written"
+let map path ~typ m = { path; typ; wire = Typ m }
 
 type t =
   | T : {
@@ -22,11 +26,24 @@ type t =
       reduces : reduce list;
       maps : map list option;
       codec : 'r Wire.Codec.t;
+      parts : Parts.t;
     }
       -> t
 
-let v ?name:_ ?simd:_ ?folds:_ ?reduces:_ ?maps:_ _ =
-  invalid_arg "Decl.v: not written"
+let v ?name ?(simd = false) ?(folds = []) ?(reduces = []) ?maps codec =
+  let name =
+    match name with
+    | Some n -> n
+    | None ->
+        String.lowercase_ascii
+          (Records.module_of_codec (Wire.Private.Gen.to_struct codec).name)
+  in
+  let parts =
+    Parts.v ~by:"Wire_gen" ~simd
+      ?maps:(Option.map (List.map (fun m -> (m.path, m.wire))) maps)
+      ~folds ~reduces codec
+  in
+  T { name; simd; folds; reduces; maps; codec; parts }
 
 let name (T t) = t.name
 let pp ppf t = Format.pp_print_string ppf (name t)

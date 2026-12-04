@@ -8,37 +8,23 @@ open Wire_gen.Plan
 
 type target = [ `OCaml | `OxCaml ]
 
-type require = [ `Record | `Walk | `Any ]
-(** The part a caller needs: the fixed record's members, the walk, or either. *)
-
 type t
 (** The module of a codec. *)
-
-type spec = {
-  name : string;  (** The name of the fold. *)
-  paths : path list;  (** The fields it hands out, by their paths. *)
-}
-(** A fold a module declares. *)
-
-(** A path: the names of the accessors from the codec down, joined with ['.'],
-    or the codec's names of the fields. *)
-and path = Accessors of string | Fields of string list
 
 val v :
   ?target:target ->
   ?simd:bool ->
   ?maps:(string * string * typ) list ->
-  ?folds:spec list ->
+  ?folds:'a Wire_gen.Parts.fold list ->
   ?reduces:Reduce_module.t list ->
-  require:require ->
-  codec:string ->
+  ?require:Wire_gen.Parts.require ->
   'a Wire.Codec.t ->
   t
-(** [v ?target ?simd ?maps ?folds ?reduces ~require ~codec c] is the module of
-    [c], with [folds] and [reduces]; see {!Wire_ocaml.v}. A fold and a reduction
-    need the walk. Raises [Invalid_argument] naming the field and the reason
-    when [c] has no part [require] names, for a path no fold reads, and for a
-    fold name a value of the module or another fold defines. *)
+(** [v ?target ?simd ?maps ?folds ?reduces ?require c] is the module of [c],
+    with [folds] and [reduces]; see {!Wire_ocaml.v}. It refuses what
+    {!Wire_gen.Parts.v} refuses, and [~simd] on a target other than OxCaml.
+    Raises [Invalid_argument] with
+    ["Wire_ocaml: cannot specialise <codec>: <reason>"]. *)
 
 val ml : ?decide:(Decision.t -> unit) -> t -> string
 (** [ml ?decide t] is the source of [t]. [decide] is given each decision its

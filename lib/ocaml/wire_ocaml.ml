@@ -55,10 +55,7 @@ module Views = struct
   (* The outputs of a record reached by the path [prefix] are named after it,
      with the field's name as the folds hand it out, unescaped. *)
   let v c =
-    let t =
-      Option.get
-        (Writer.views (Writer.v ~require:`Walk ~codec:(Gen.to_struct c).name c))
-    in
+    let t = Option.get (Writer.views (Writer.v ~require:`Walk c)) in
     let global prefix name =
       if prefix = "" then name else prefix ^ "_" ^ name
     in
@@ -162,37 +159,17 @@ let fstar ?fields ~codec c =
 let building : target =
   match Sys.ocaml_release.extra with Some (_, "ox") -> `OxCaml | _ -> `OCaml
 
-type 'r fold = {
-  fold_name : string;
-  paths : 'r Wire.Codec.t -> Writer.path list;
-}
+type 'r fold = 'r Wire_gen.Parts.fold
 
-let fold_paths ?(name = "fold") paths =
-  {
-    fold_name = name;
-    paths = (fun _ -> List.map (fun p -> Writer.Accessors p) paths);
-  }
-
-let fold ?(name = "fold") fields =
-  {
-    fold_name = name;
-    paths = (fun c -> List.map (fun p -> Writer.Fields p) (Gen.paths c fields));
-  }
-
-let spec ~codec c fold =
-  {
-    Writer.name = fold.fold_name;
-    paths = (try fold.paths c with Invalid_argument why -> refuse ~codec why);
-  }
+let fold_paths = Wire_gen.Parts.fold_paths
+let fold = Wire_gen.Parts.fold
 
 type reduce = Reduce_module.t
 
 type reduction = Reduce_module.packed =
   | R : 'a Wire.Private.Reduce.t -> reduction
 
-let reduce ?(name = "reduce") r =
-  Reduce_module.v ~name (Wire.Private.Reduce.v r)
-
+let reduce = Wire_gen.Parts.reduce
 let reduction (r : reduce) = (r.name, r.reduction)
 
 type t =
@@ -208,15 +185,8 @@ type t =
       -> t
 
 let writer (T t) =
-  let require =
-    if t.simd || Option.is_some t.maps then `Record
-    else if t.folds <> [] || t.reduces <> [] then `Walk
-    else `Any
-  in
-  let codec = (Gen.to_struct t.codec).name in
-  Writer.v ~target:t.target ~simd:t.simd ?maps:(named t.maps)
-    ~folds:(List.map (spec ~codec t.codec) t.folds)
-    ~reduces:t.reduces ~require ~codec t.codec
+  Writer.v ~target:t.target ~simd:t.simd ?maps:(named t.maps) ~folds:t.folds
+    ~reduces:t.reduces t.codec
 
 let v ?name ?(target = building) ?(simd = false) ?(folds = []) ?(reduces = [])
     ?maps codec =

@@ -538,7 +538,7 @@ let pp_fold ppf ~target ~name ~paths ~types =
 (* The iter beside the fold [name]: [f] takes the fields alone and answers
    [()]. *)
 let pp_iter ppf ~target ~name ~paths ~types =
-  let iter = Scan_module.iter_of name in
+  let iter = Wire_gen.Parts.iter_of name in
   let f = arrows (types @ [ "unit" ]) in
   pp_val ~portable:false target ppf iter
     (arrows

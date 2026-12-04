@@ -1,9 +1,7 @@
 open Wire.Private
 module T = Types
 module R = Reduce
-open Wire_gen.Plan
 open Legacy_planner
-open Record_module
 
 (* {1 The reductions of a module}
 
@@ -13,42 +11,11 @@ open Record_module
    values of the [previous] nodes for the next record. The fold's [_back]
    loop reads records back to back, its [_frames] loop slots. *)
 
-type packed = R : 'a Reduce.t -> packed
-type t = { name : string; reduction : packed }
+type packed = Wire_gen.Parts.reduction = R : 'a Reduce.t -> packed
+type t = Wire_gen.Parts.reduce = { name : string; reduction : packed }
 
 let pp ppf t =
   match t.reduction with R r -> Fmt.pf ppf "@[%s =@ %a@]" t.name R.pp r
-
-let v ~name r = { name; reduction = R r }
-
-(* The fields at the top of [plan] that hand out a value, by codec name: a
-   field of a record the codec holds is named after its path. *)
-let rec top = function
-  | [] -> []
-  | Prefix (fields, _) :: rest ->
-      List.filter_map
-        (fun (f : field) ->
-          match f.output with
-          | Some (o : output) when o.name = label f.name -> Some (f.name, (f, o))
-          | _ -> None)
-        fields
-      @ top rest
-  | _ :: rest -> top rest
-
-let check ~codec (s : T.struct_) plan t =
-  let (R r) = t.reduction in
-  let ranges = Reduce.fields s in
-  let refuse fmt = Fmt.kstr (refuse ~codec) fmt in
-  (try Reduce.check ~field:(fun n -> List.assoc_opt n ranges) r
-   with Invalid_argument why -> refuse "the reduction %s: %s" t.name why);
-  let top = top plan.nodes in
-  List.map
-    (fun n ->
-      match List.assoc_opt n top with
-      | Some (f, o) -> (n, (f, o))
-      | None ->
-          refuse "the reduction %s reads %S, which no walk hands out" t.name n)
-    (Reduce.reads r)
 
 (* The fold whose walks a reduction runs on: each field it reads as an
    [int], labelled by its OCaml label. *)

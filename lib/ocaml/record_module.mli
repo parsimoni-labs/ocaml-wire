@@ -62,18 +62,10 @@ val lanes : plan -> size:int -> (field * (int * int)) list option
 (** [lanes plan ~size] is each field with its shift and width in a SIMD lane, or
     [None] when the record has no lanes. *)
 
-val record_plan : maps:(string * typ) list -> 'a Wire.Codec.t -> plan * int
-(** [record_plan ~maps c] is the plan of [c] and its size, when [c] is a record
-    of named scalars, each at a constant offset. Raises
-    {!Legacy_planner.Unsupported} otherwise. *)
-
-val own_names : string list
-(** [own_names] is the names the record's members define. *)
-
 val accessors : reserved:string list -> field list -> (string * string) list
 (** [accessors ~reserved fields] is the label of each of [fields] with the name
     of its accessor in a module with no walk: the label, suffixed with ['_']
-    where it is one of {!own_names} or [reserved]. *)
+    where it is one of {!Wire_gen.Parts.own_names} or [reserved]. *)
 
 val pp_maps : Format.formatter -> field list -> unit
 (** [pp_maps ppf fields] binds each map of [fields] once. *)

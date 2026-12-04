@@ -3,24 +3,13 @@
 
 open Legacy_planner
 
-type packed = R : 'a Wire.Private.Reduce.t -> packed
-type t = { name : string; reduction : packed }
+type packed = Wire_gen.Parts.reduction =
+  | R : 'a Wire.Private.Reduce.t -> packed
+
+type t = Wire_gen.Parts.reduce = { name : string; reduction : packed }
 
 val pp : Format.formatter -> t -> unit
 (** [pp ppf t] prints [t]: its name and its reduction. *)
-
-val v : name:string -> 'a Wire.Private.Reduce.t -> t
-(** [v ~name r] is the reduction [r] of the module, named [name]. *)
-
-val check :
-  codec:string ->
-  Wire.Private.Types.struct_ ->
-  plan ->
-  t ->
-  (string * (field * output)) list
-(** [check ~codec s plan t] is each field [t] reads, by codec name, with its
-    field and output in [plan]. Raises [Invalid_argument] for an expression
-    {!Wire.Reduce} does not take, and a field no walk hands out. *)
 
 val fold : t -> (string * (field * output)) list -> Scan_module.fold
 (** [fold t fields] is the fold whose walks [t] runs on: it hands [f] each of
