@@ -369,8 +369,8 @@ let wf () =
 
 (* The Rust of each codec but one under a map, which Rust does not call:
    [dir/<name>.rs] and the crate's [dir/lib.rs]. A write checks what it
-   wrote with the walk's [check'] and [refused], which Rust's lowering does
-   not write yet: they stand in here as an acceptance, so that the crate
+   wrote with the walk's [check'] and [refused]: where the walk does not
+   write them, they stand in here as an acceptance, so that the crate
    compiles. *)
 let rs dir =
   let rec calls name (e : Ir.t) =
@@ -387,6 +387,10 @@ let rs dir =
   let stand_ins (m : Ir.modl) =
     let reads name =
       List.exists (function Ir.Fn f -> calls name f.body | _ -> false) m.items
+      && not
+           (List.exists
+              (function Ir.Fn f -> f.name = name | _ -> false)
+              m.items)
     in
     let buf = var "buf" Window and off = var "off" (Rep Int) in
     let length = var "length" (Rep Int) in
