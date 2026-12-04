@@ -123,7 +123,12 @@ let error ~off ~size ~length (w : W.w) (f : W.failure) =
         | Tag -> Tag (value fd)
         | Where -> Constraint (Where, None)
       in
-      Ir.Err { at = at fd.offset; field = [ fd.name ]; error }
+      Ir.Err
+        {
+          at = at fd.offset;
+          field = (match fd.path with [] -> [ fd.name ] | p -> p);
+          error;
+        }
   | Where -> W.unsupported "a where clause in the walk that finds the error"
   | Action _ -> W.unsupported "an action in the walk that finds the error"
 

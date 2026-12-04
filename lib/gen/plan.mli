@@ -31,6 +31,9 @@ type field = {
   id : string;
   name : string;
   label : string;
+  path : string list;
+      (** The names from the record a walk starts at to the field, the path of
+          the error that names it. *)
   offset : int;
   store : Wire.Private.Layout.store;
   checks : check list;

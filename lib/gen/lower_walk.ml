@@ -853,6 +853,10 @@ let span ?(implied = false) w size p k =
   in
   Ir.Let (n, expr w size, body)
 
+(* Whether [w] is a walk that answers the error where a check fails: its
+   failures say only where the window ends and which field fails. *)
+let finds_error w = (not w.ranged) && Option.is_none w.place
+
 (* {2 Tails}
 
    A field that takes the rest of its window: its size, bound to [v], and
@@ -932,6 +936,10 @@ let each_byte w tw byte cond ~n ~ok ~bad =
   while_all ~rep:w.pr ~first:(int w.pr 0) ~n ~step:1 body ~ok ~bad
 
 let tail w kind v p k =
+  (match kind with
+  | (Zeros | Nul | Each _) when finds_error w ->
+      unsupported "the error of a tail that is tested"
+  | _ -> ());
   let pr = w.pr in
   let n = var "n" (Rep pr) and tw = var "t" Window in
   let lr, room = room w p in
@@ -1466,6 +1474,8 @@ and step w nodes p k =
    stops at the first that fails. The loop holds two mutable locals and
    closes over nothing, so no compiler allocates it. *)
 and elems w e p ~implied k =
+  if finds_error w && (elems_checked e || not (elems_whole e)) then
+    unsupported "the error of an element of an array";
   span
     ~implied:(implied && reads_nothing w e.body)
     w e.size p
