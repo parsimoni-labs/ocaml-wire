@@ -13,6 +13,7 @@
  (name gen)
  (modules gen)
  (libraries
+  wire
   diff_glue
   diff_ocaml
   diff_codecs
