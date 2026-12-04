@@ -147,6 +147,19 @@ val codecs : codec list
 val label : codec -> string
 (** [label c] is [c]'s label in the generators' indexes. *)
 
+(** {1 Regressions} *)
+
+type regression = {
+  codec : string;  (** The label of the codec. *)
+  input : string;  (** The input a form fails on. *)
+  property : string;  (** The property it fails, as {!Make} names it. *)
+}
+(** The type for an input a form was found to fail on. *)
+
+val regressions : regression list
+(** [regressions] is every input a form was found to fail on, each replayed on
+    every form by {!Make.run}. *)
+
 (** {1 The fuzzer} *)
 
 module Make (_ : S) : sig
@@ -161,5 +174,6 @@ module Make (_ : S) : sig
       generator documents the refusal. *)
 
   val run : unit -> unit
-  (** [run ()] is {!report}, outside AFL, then the suite of {!cases}. *)
+  (** [run ()] is {!report}, outside AFL, then the suite of {!cases} and a case
+      per {!regressions} on its input alone. *)
 end

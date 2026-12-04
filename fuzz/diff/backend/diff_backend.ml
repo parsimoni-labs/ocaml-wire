@@ -315,6 +315,28 @@ let codecs =
   @ List.map (fun c -> Structured c) Diff_codecs.scan_cases
   @ schemas @ [ Checked ]
 
+(* {1 Regressions} *)
+
+type regression = { codec : string; input : string; property : string }
+
+let regressions =
+  [
+    (* A casetype's default case declares [~tag:0xFF] and its [project]
+       answers that tag (Fuzz_gen.casetype_u8), so the codec writes 0xFF
+       back for an unclaimed tag 5, as Wire.default documents; the
+       generated OCaml and Rust write back the 5 they read. *)
+    {
+      codec = "casetype_u8";
+      input = "\005\007";
+      property = "decode at offset 0";
+    };
+    {
+      codec = "casetype_literal";
+      input = "\005\001\002";
+      property = "decode at offset 0";
+    };
+  ]
+
 (* {1 Outcomes} *)
 
 (* What an operation answers, an [Invalid_argument] included, so that two
@@ -876,9 +898,20 @@ module Make (B : S) = struct
       codecs;
     fixed && scans_ok && !undocumented = []
 
+  (* Each regression on its input, where [B] has a case for its codec. *)
+  let replays cases =
+    List.filter_map
+      (fun r ->
+        Option.map
+          (fun check ->
+            (Fmt.str "regression %s: %s" r.codec r.property, r.input, check))
+          (List.assoc_opt r.codec cases))
+      regressions
+
   let run () =
     if not (Fuzz_gen.afl_mode ()) then if not (report ()) then exit 1;
-    Diff_driver.run B.name (cases ())
+    let cases = cases () in
+    Diff_driver.run ~replays:(replays cases) B.name cases
 end
 
 (* {1 The OCaml forms} *)
