@@ -155,7 +155,9 @@ type t =
   | Lambda of (label * var) list * t  (** A closure the module passes on. *)
   | Call of string * (label * t) list  (** A function of the module. *)
   | Rt of string * (label * t) list
-      (** A function of the runtime, by its path in [Wire_runtime]. *)
+      (** A function of the runtime, by its path in [Wire_runtime]. A window it
+          takes is the bytes from the window's start: in OCaml its buffer and
+          its offset, two arguments. *)
   | Extern of string  (** The caller's value at that path: a map. *)
   | Apply of t * (label * t) list  (** The caller's [f], by field path. *)
   | Make of string * t list

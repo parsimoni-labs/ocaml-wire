@@ -37,6 +37,7 @@ type failure =
   | Bounds  (** The window ends before the bytes read. *)
   | Check of Plan.field * Plan.check  (** A check of a field. *)
   | Where  (** A where clause. *)
+  | Action of Plan.field  (** The action of a field. *)
 
 type w
 (** The state of a walk where it fails or accepts. *)

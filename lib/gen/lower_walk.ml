@@ -27,7 +27,7 @@ type pos = { var : string option; at : int }
 
 (* How a failed walk answers: the value of [check'], the caller's [invalid],
    or, in the walk that finds the error, the error at that place. *)
-type failure = Bounds | Check of field * check | Where
+type failure = Bounds | Check of field * check | Where | Action of field
 
 type w = {
   t : Target.t;
@@ -35,6 +35,7 @@ type w = {
   pr : Ir.rep;  (** How positions and sizes are held. *)
   env : Ir.t Smap.t;  (** The term of each variable of the plan. *)
   ranges : (int * int) Smap.t;
+  planned : (int * int) Smap.t;  (** The ranges of the plan. *)
   facts : facts;
   sums : (string * sum) list;
   views : (string * int T.expr) list;  (** A bitfield over its word. *)
@@ -852,6 +853,209 @@ let span ?(implied = false) w size p k =
   in
   Ir.Let (n, expr w size, body)
 
+(* {2 Tails}
+
+   A field that takes the rest of its window: its size, bound to [v], and
+   where it ends. No bound is left to a tail ({!checks_next}), so [p] lies
+   in the window, and the tail takes no more than the window has left, so
+   its end needs no check. [All] reads nothing, [Zeros] rejects a byte that
+   is not zero, [Nul] a window with no zero byte left, and [Each] a byte
+   that breaks its condition, which a loop over them tests. A placing walk
+   tests none of them, but finds the end of a [Nul] again. *)
+
+(* A loop over [n] from [first] by [step] while [body i] holds, then [ok]
+   where every one held, [bad] otherwise. The body answers [Set (ok, false)]
+   where it does not hold, and [next] otherwise. *)
+let while_all ~rep ~first ~n ~step body ~ok:k ~bad =
+  let i = var "i" (Rep rep) and ok = var "ok" Bool in
+  let next = Ir.Set (i, Ir.Op (rep, Add, Var i, int rep step)) in
+  Ir.Mut
+    ( i,
+      first,
+      Ir.Mut
+        ( ok,
+          Ir.Bool true,
+          Ir.Seq
+            [
+              Ir.While
+                ( Ir.And (Var ok, Ir.Cmp (rep, Signed, Lt, Var i, n)),
+                  body (Ir.Var i) ~next ~stop:(Ir.Set (ok, Bool false)) );
+              Ir.If (Var ok, k, bad);
+            ] ) )
+
+(* [k] past a tail at [p] of [n] bytes, its size bound to [v]. *)
+let past_tail w v p n k =
+  let e = var "e" (Rep w.pr) in
+  let ename = Fmt.str "e%d" e.id in
+  let w' =
+    {
+      (bind (bind w v (Ir.Var n)) ename (Ir.Var e)) with
+      ranges = Smap.add ename (0, max_int) (Smap.add v (0, beyond) w.ranges);
+      guard = None;
+      held = [];
+    }
+  in
+  Ir.Let
+    ( e,
+      Ir.Op (w.pr, Add, pos_term { w with disp = 0 } p, Var n),
+      k w' { var = Some ename; at = 0 } )
+
+(* The loop that tests [cond] of each of the [n] bytes of [tw], the byte
+   bound to [byte]. *)
+let each_byte w tw byte cond ~n ~ok ~bad =
+  let b = var byte (Rep w.vr) in
+  let wb =
+    { (bind w byte (Ir.Var b)) with ranges = Smap.add byte (0, 255) w.ranges }
+  in
+  let body i ~next ~stop =
+    let bw = var "b" Window in
+    let load : Ir.t =
+      Load
+        {
+          win = bw;
+          at = 0;
+          width = W8;
+          endian = Big;
+          sign = Unsigned;
+          into = w.vr;
+        }
+    in
+    Ir.Within
+      {
+        win = bw;
+        of_ = Var tw;
+        at = i;
+        known = 1;
+        in_ = Ir.Let (b, load, Ir.If (expr wb cond, next, stop));
+      }
+  in
+  while_all ~rep:w.pr ~first:(int w.pr 0) ~n ~step:1 body ~ok ~bad
+
+let tail w kind v p k =
+  let pr = w.pr in
+  let n = var "n" (Rep pr) and tw = var "t" Window in
+  let lr, room = room w p in
+  let room = conv ~from:lr ~into:pr room in
+  let int_ x = conv ~from:pr ~into:Int x in
+  let fail = w.fail w Bounds in
+  let after = past_tail w v p n k in
+  let scan test = Ir.If (test, after, fail) in
+  let size, rest =
+    match kind with
+    | All -> (room, after)
+    | (Zeros | Each _) when Option.is_some w.place -> (room, after)
+    | Zeros ->
+        let zeros =
+          Ir.Rt ("Unchecked.zeros", [ (Pos, Var tw); (Pos, int_ (Var n)) ])
+        in
+        (room, scan zeros)
+    | Nul ->
+        let ends =
+          Ir.Rt ("Unchecked.nul_end", [ (Pos, Var tw); (Pos, int_ room) ])
+        in
+        ( conv ~from:Int ~into:pr ends,
+          scan (Ir.Cmp (pr, Signed, Ge, Var n, int pr 0)) )
+    | Each (byte, cond) ->
+        (room, each_byte w tw byte cond ~n:(Var n) ~ok:after ~bad:fail)
+  in
+  Ir.Within
+    {
+      win = tw;
+      of_ = Var w.win;
+      at = pos_term w p;
+      known = 0;
+      in_ = Ir.Let (n, size, rest);
+    }
+
+(* {2 Actions}
+
+   An action is two kinds of expressions over the plan's variables, as the
+   emitter writes them ([Legacy_planner.act_text]): one that holds where it
+   succeeds, tested as a check is, and one for the value each output it
+   sets has where it ends, bound to a variable that shadows the output's
+   last binding. A statement after a [Cond] is copied into both branches,
+   and a variable the action binds is read as the expression it was last
+   bound to on that path, so no join and no mutable variable holds it. *)
+
+let act_text w ~leaf stmts =
+  let branch c a b = if a = b then a else Ir.If (expr w c, a, b) in
+  let rec go env = function
+    | [] -> leaf env true
+    | Bind (v, e) :: rest -> go ((v, T.subst_expr env e) :: env) rest
+    | Return (T.Bool b) :: _ -> leaf env b
+    | Return c :: _ ->
+        branch (T.subst_expr env c) (leaf env true) (leaf env false)
+    | Abort :: _ -> leaf env false
+    | Cond (c, t, e) :: rest -> (
+        match T.subst_expr env c with
+        | T.Bool b -> go env ((if b then t else e) @ rest)
+        | c -> branch c (go env (t @ rest)) (go env (e @ rest)))
+  in
+  go [] stmts
+
+let act w (a : act) k =
+  let ok = act_text w ~leaf:(fun _ ok -> Ir.Bool ok) a.body in
+  let value v =
+    act_text w
+      ~leaf:(fun env _ ->
+        match List.assoc_opt v env with
+        | Some e -> expr w e
+        | None -> expr w (T.Ref (T.I, v)))
+      a.body
+  in
+  let bound =
+    List.fold_left
+      (fun (w', binds) v ->
+        let x = var v (Rep w.vr) in
+        (bind w' v (Ir.Var x), (x, value v) :: binds))
+      (w, []) a.sets
+  in
+  let w', binds = bound in
+  let ranges =
+    List.fold_left
+      (fun r v ->
+        match Smap.find_opt v w.planned with
+        | Some range -> Smap.add v range r
+        | None -> r)
+      w'.ranges a.sets
+  in
+  let body =
+    List.fold_left
+      (fun acc (x, e) -> Ir.Let (x, e, acc))
+      (k { w' with ranges; facts = no_facts })
+      binds
+  in
+  match ok with
+  | Ir.Bool true -> body
+  | ok -> Ir.If (Ir.Not ok, w.fail w (Action a.field), body)
+
+(* The walk of an element of [e] in the window [ew] of its bytes, which
+   knows nothing of the walk around it, hands out no output and answers
+   [bad] at a failed check. *)
+let element w ew (e : elems) ~bad =
+  {
+    w with
+    env = Smap.singleton "limit" (int w.pr e.stride);
+    ranges = Smap.add "limit" (e.stride, e.stride) w.planned;
+    facts = no_facts;
+    sums = [];
+    views = [];
+    words = [];
+    win = ew;
+    disp = 0;
+    limit = "limit";
+    guard = Some (ew, { var = None; at = 0 }, e.stride);
+    bounded = [];
+    tail = false;
+    copies = 1;
+    settled = [];
+    live = Sset.of_list (references e.body);
+    exported = Sset.empty;
+    held = [];
+    fail = (fun _ _ -> bad);
+    place = None;
+  }
+
 (* {2 Optional fields} *)
 
 let rec copyable budget = function
@@ -1194,8 +1398,8 @@ and unplaced w nodes p k =
   | (Span size | Region (size, _, _) | Elems { size; _ }) :: rest ->
       span w size p (fun w _ p -> walk w rest p k)
   | Test _ :: rest -> walk w rest p k
-  | (Tail _ | Act _) :: _ ->
-      unsupported "a tail or an action before the target of a placing walk"
+  | Tail (kind, v) :: rest -> tail w kind v p (fun w p -> walk w rest p k)
+  | Act a :: rest -> act w a (fun w -> walk w rest p k)
   | _ -> step w nodes p k
 
 (* The walk at the node that holds its target. *)
@@ -1243,8 +1447,52 @@ and step w nodes p k =
       dispatch w gates tree p
         ~copy:(w.t.copies && w.tail && copyable rest)
         (fun w p -> walk w rest p k)
-  | (Tail _ | Elems _ | Act _) :: _ ->
-      unsupported "a tail, an array or an action in the walk of the code tree"
+  | Tail (kind, v) :: rest -> tail w kind v p (fun w p -> walk w rest p k)
+  | Act a :: rest -> act w a (fun w -> walk w rest p k)
+  | Elems e :: rest ->
+      elems w e p ~implied:(checks_next w rest) (fun w p -> walk w rest p k)
+
+(* The elements [e] at [p]: their bytes, a span checked as any is, whose
+   check the next one covers with [implied] when no element is read; a whole
+   number of elements; and the checks of each, by one loop over them that
+   stops at the first that fails. The loop holds two mutable locals and
+   closes over nothing, so no compiler allocates it. *)
+and elems w e p ~implied k =
+  span
+    ~implied:(implied && reads_nothing w e.body)
+    w e.size p
+    (fun w' n stop ->
+      let n = Smap.find n w'.env in
+      let rest = k w' stop in
+      let checked =
+        if not (elems_checked e) then rest
+        else
+          let body at ~next ~stop:bad =
+            let ew = var "el" Window in
+            let inner = element w ew e ~bad in
+            Ir.Within
+              {
+                win = ew;
+                of_ = Var w.win;
+                at;
+                known = e.stride;
+                in_ = walk inner e.body { var = None; at = 0 } (fun _ _ -> next);
+              }
+          in
+          while_all ~rep:w.pr ~first:(pos_term w p) ~n:(pos_term w' stop)
+            ~step:e.stride body ~ok:rest ~bad:(w.fail w Bounds)
+      in
+      if elems_whole e then checked
+      else
+        Ir.If
+          ( Ir.Cmp
+              ( w.vr,
+                Signed,
+                Ne,
+                Ir.Op (w.vr, Rem, as_rep w.vr n, int w.vr e.stride),
+                int w.vr 0 ),
+            w.fail w Bounds,
+            checked ))
 
 and region w size ~at_most body rest p k =
   span
@@ -1392,6 +1640,7 @@ let run ?(short = false) ?(subs = []) ?ends (t : Target.t) (plan : Plan.t) mode
       pr = t.pos;
       env = Smap.singleton lname limit;
       ranges = Smap.add lname (0, max_int) plan.ranges;
+      planned = plan.ranges;
       facts = no_facts;
       sums = [];
       views = [];
