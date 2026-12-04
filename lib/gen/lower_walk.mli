@@ -1,9 +1,36 @@
 (** The one walk over a plan that writes every function that checks a record, as
     a code tree. Internal to {!Wire_gen}. *)
 
-(** What a walk writes: [check'], the error finder, the decoder, or the step of
-    a fold handing the outputs given. *)
-type mode = Check | Refused | Decode | Fold of Plan.output list
+(** What a placing walk finds, from the start of its record. *)
+type target =
+  | Field of string
+      (** The field of that id: its position, where the condition that chooses
+          its value between its bytes and its default holds. *)
+  | Present of string
+      (** The optional field of that presence, where its conditions hold. *)
+  | Case of string
+      (** The run of cases that holds the gate of that presence, where it
+          starts: the caller tests the tag. *)
+  | Sub of string
+      (** The record kept apart whose size that variable stands for, where it
+          starts. *)
+  | Node of Plan.node
+      (** That span, tail or array, where it starts: of a span or an array, once
+          its size is tested ({!placed}). *)
+  | Assigned of string  (** The output parameter of that id, once set. *)
+  | End  (** Where the record ends. *)
+
+(** What a walk writes: [check'], the error finder, the decoder, the step of a
+    fold handing the outputs given, or the placing of a target in a view: an
+    unchecked walk, which tests each read against its window and the conditions
+    of the optional fields around the target, but none of the record's checks,
+    which the check that gave the view made. *)
+type mode =
+  | Check
+  | Refused
+  | Decode
+  | Fold of Plan.output list
+  | Place of target
 
 (** Where a walk fails. *)
 type failure =
@@ -29,6 +56,26 @@ val values_rep : w -> Ir.rep
 val output_value : w -> Plan.output -> Ir.t
 (** [output_value w o] is the term of the output [o] in [w]. *)
 
+val position : w -> pos -> Ir.t
+(** [position w p] is the term of [p], from the start of the window the walk
+    started in: a placing walk's answer. *)
+
+val room : w -> pos -> Ir.t
+(** [room w p] is the bytes of [w]'s window after [p]: those of the region
+    around [p], in a placing walk. *)
+
+val guard : w -> pos -> int -> (w -> Ir.var -> int -> Ir.t) -> Ir.t
+(** [guard w p n k] is [k w g d] where the [n] bytes at [p] lie in the window,
+    [g] a window that holds them from [d], and [w]'s failure otherwise: no test
+    where a test before covers them. *)
+
+val placed : w -> Ir.t option
+(** [placed w] is the size of the span or array a placing walk found, tested not
+    negative and inside the window, held as {!values_rep}. *)
+
+val term : w -> int Wire.Private.Types.expr -> Ir.t
+(** [term w e] is [e] over the variables [w] binds, held as {!values_rep}. *)
+
 val unsupported : ('a, Format.formatter, unit, 'b) format4 -> 'a
 (** [unsupported fmt] raises {!Plan.Unsupported}. *)
 
@@ -40,6 +87,8 @@ val conv : from:Ir.rep -> into:Ir.rep -> Ir.t -> Ir.t
 
 val run :
   ?short:bool ->
+  ?subs:Plan.sub list ->
+  ?ends:(Plan.sub -> at:Ir.t -> limit:Ir.t -> Ir.t) ->
   Target.t ->
   Plan.t ->
   mode ->
@@ -55,7 +104,14 @@ val run :
     pass. With [~short:true], each field is read in a guard of its own, so that
     [fail w Bounds] answers where the window ends inside it.
 
-    Raises {!Plan.Unsupported} for a plan the walk does not cover. *)
+    A placing walk ([Place t]) answers [accept] at [t] and [fail] where [t] is
+    absent. It reads the records [subs] holds apart over their spans: one of
+    constant size by its size, any other by [ends s ~at ~limit], where it ends
+    or a negative position, from [at] in a window that ends at [limit], all held
+    as positions are.
+
+    Raises {!Plan.Unsupported} for a plan the walk does not cover, and
+    [Invalid_argument] for a target [plan] does not hold. *)
 
 val size : Ir.t -> int
 (** [size e] is the number of nodes of [e]. *)

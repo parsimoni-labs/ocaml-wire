@@ -7,8 +7,13 @@ val modl : Target.t -> Decl.t -> Ir.modl
 (** [modl target d] is every member of the module [d] declares, for [target]. *)
 
 (** What a walk answers: the offset or a negative [int] ([check']), the codec's
-    error, the record, or a fold's outputs. *)
-type mode = Check | Refused | Decode | Fold of Plan.output list
+    error, the record, a fold's outputs, or where a view's field lies. *)
+type mode =
+  | Check
+  | Refused
+  | Decode
+  | Fold of Plan.output list
+  | Place of Lower_walk.target
 
 val walk : Target.t -> Plan.t -> mode -> Ir.t
 (** [walk target p mode] is the one walk of [p] that writes every checking

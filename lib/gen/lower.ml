@@ -3,6 +3,7 @@ type mode = Lower_walk.mode =
   | Refused
   | Decode
   | Fold of Plan.output list
+  | Place of Lower_walk.target
 
 module C = Lower_check
 

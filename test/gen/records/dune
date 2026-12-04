@@ -226,6 +226,34 @@
    (run ./gen.exe next mapped n_mapped.mli))))
 
 (rule
+ (targets o_shared.ml o_shared.mli)
+ (action
+  (progn
+   (run ./gen.exe old shared o_shared.ml)
+   (run ./gen.exe old shared o_shared.mli))))
+
+(rule
+ (targets n_shared.ml n_shared.mli)
+ (action
+  (progn
+   (run ./gen.exe next shared n_shared.ml)
+   (run ./gen.exe next shared n_shared.mli))))
+
+(rule
+ (targets o_defaults.ml o_defaults.mli)
+ (action
+  (progn
+   (run ./gen.exe old defaults o_defaults.ml)
+   (run ./gen.exe old defaults o_defaults.mli))))
+
+(rule
+ (targets n_defaults.ml n_defaults.mli)
+ (action
+  (progn
+   (run ./gen.exe next defaults n_defaults.ml)
+   (run ./gen.exe next defaults n_defaults.mli))))
+
+(rule
  (with-stdout-to
   test_records.ml
   (run ./gen.exe test)))
@@ -274,7 +302,11 @@
   o_ipv4
   n_ipv4
   o_mapped
-  n_mapped)
+  n_mapped
+  o_shared
+  n_shared
+  o_defaults
+  n_defaults)
  (libraries wire wire.runtime schemas space alcotest))
 
 ; The Rust of the accessors compiles as a no_std crate, with every warning an
