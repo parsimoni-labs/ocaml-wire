@@ -1,0 +1,19 @@
+(** The plan written as code: every member of a module, every measured decision
+    (cuts, joins, shared words, the loops' unrolling and read-ahead), made once
+    for every language from what its {!Target.t} offers. Internal to
+    {!Wire_gen}. *)
+
+val modl : Target.t -> Decl.t -> Ir.modl
+(** [modl target d] is every member of the module [d] declares, for [target]. *)
+
+(** What a walk answers: the offset or a negative [int] ([check']), the codec's
+    error, the record, or a fold's outputs. *)
+type mode = Check | Refused | Decode | Fold of Plan.output list
+
+val walk : Target.t -> Plan.t -> mode -> Ir.t
+(** [walk target p mode] is the one walk of [p] that writes every checking
+    function, in [mode]. *)
+
+val size : Ir.t -> int
+(** [size e] is the measure a cut is taken on, in place of the characters of
+    text the OCaml emitter counts today. *)
