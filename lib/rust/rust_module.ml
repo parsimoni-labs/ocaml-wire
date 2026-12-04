@@ -1778,8 +1778,7 @@ let source ~codec ~fold ~reduces c =
     all.records;
   Format.pp_print_flush ppf ();
   let head =
-    Prelude.header ~codec ~min:(min_size all.root) ~vec
-      ~slots:(has_slots plan outputs)
+    Prelude.header ~codec ~vec ~slots:(has_slots plan outputs)
       ~words:
         (List.exists
            (fun (r : V.record) ->
@@ -1787,6 +1786,7 @@ let source ~codec ~fold ~reduces c =
                (fun (f : P.field) -> is_word f.store)
                (fields_of r.plan.P.nodes))
            (all.root :: all.records))
+    @ Prelude.min_size (min_size all.root)
   in
   Fmt.str
     "%a\n\
@@ -1795,7 +1795,8 @@ let source ~codec ~fold ~reduces c =
      %s\n\
      %s\n\
      %s"
-    pp_lines head (depth_of all) Prelude.error shift_prelude (Buffer.contents b)
+    pp_lines head (depth_of all) Prelude.error Prelude.shifts
+    (Buffer.contents b)
 
 let rs ~codec ?fold ?(reduces = []) c =
   try source ~codec ~fold ~reduces c with Unsupported why -> refuse ~codec why

@@ -5,4 +5,5 @@ let () =
       Test_rust_module.suite;
       Test_walk.suite;
       Test_fold.suite;
+      Test_print_rust.suite;
     ]

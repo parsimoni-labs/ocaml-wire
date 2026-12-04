@@ -192,6 +192,9 @@ type attr =
   | Inline_never
   | Zero_alloc
   | Zero_alloc_assume_error
+  | Method
+      (** A method of the type of its first parameter, which Rust calls as
+          [v.apid()]; a function elsewhere. *)
   | Local of var
 
 (** What a caller establishes: [Holds (w, n)] that the window [w] holds [n]

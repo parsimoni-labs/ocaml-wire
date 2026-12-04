@@ -436,18 +436,8 @@ let pp_window_error ppf =
      Kind::ConstraintFailed { which: Predicate::Where, value: None } },\n\
     \    }\n\
      }\n\n\
-     /// Where the records of a [`fold`] or a reduction lie in its buffer.\n\
-     #[derive(Clone, Copy, Debug)]\n\
-     pub enum Records<'r> {\n\
-    \    /// Back to back from offset 0, each where the one before ends, up to\n\
-    \    /// the end of the buffer.\n\
-    \    BackToBack,\n\
-    \    /// In slots of this many bytes, the `i`-th at `i * stride`, over the\n\
-    \    /// whole slots of the buffer.\n\
-    \    Slots(usize),\n\
-    \    /// In frames, the `i`-th the `lens[i]` bytes at `offs[i]`.\n\
-    \    Frames(&'r [usize], &'r [usize]),\n\
-     }\n\n"
+     %s"
+    Prelude.records
 
 (* The documentation of [fold], over the fields [paths_doc]. *)
 let pp_fold_doc ppf paths_doc =

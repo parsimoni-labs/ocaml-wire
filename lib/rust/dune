@@ -1,15 +1,23 @@
 (library
  (name wire_rust)
  (public_name wire.rust)
- (modules :standard \ print_rust wire_rust_next)
+ (modules :standard \ print_rust wire_rust_next rust_prelude)
  (private_modules walk records errors rust_module prelude reduce_rs)
  (libraries wire wire.gen wire.ocaml fmt))
 
 ; The printer of the code tree and the API that replaces Wire_rust, beside it
-; until they are written: a library of their own, so nothing links them.
+; until they are written: a library of their own, so nothing links them. The
+; printer writes the prelude of Wire_rust's modules, which it takes from
+; prelude.ml as rust_prelude.ml until Wire_rust goes.
 
 (library
  (name wire_rust_next)
- (modules print_rust wire_rust_next)
- (private_modules print_rust)
- (libraries wire.gen))
+ (modules print_rust rust_prelude wire_rust_next)
+ (private_modules print_rust rust_prelude)
+ (libraries wire wire.gen fmt))
+
+(rule
+ (copy prelude.ml rust_prelude.ml))
+
+(rule
+ (copy prelude.mli rust_prelude.mli))
