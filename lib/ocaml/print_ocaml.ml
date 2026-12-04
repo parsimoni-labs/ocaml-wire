@@ -759,7 +759,7 @@ let rec term env ~tail (e : Ir.t) =
         (if ps = "" then "()" else ps)
         (term env' ~tail:false body)
   | Call (f, l) -> call env f l
-  | Rt (f, l) -> call env (rt ^ "." ^ f) l
+  | Rt (f, l) -> rt_call env f l
   | Extern p -> p
   | Apply (f, l) -> call env (expr env f) l
   | Make (c, l) -> construct env c l
@@ -825,6 +825,25 @@ and args env l =
 
 and call env f l =
   match l with [] -> f | l -> Fmt.str "(%s %s)" f (args env l)
+
+(* A function of the runtime: [Unchecked]'s scans are [L]'s on OxCaml, as its
+   loads are, and a window they take is its buffer and its offset. *)
+and rt_call env f l =
+  let cx = env.cx in
+  let path =
+    match String.split_on_char '.' f with
+    | "Unchecked" :: rest -> String.concat "." (unchecked cx :: rest)
+    | _ -> rt ^ "." ^ f
+  in
+  let one = function
+    | Ir.Pos, Ir.Var ({ ty = Window; _ } as v) ->
+        let w = window env v in
+        w.buf ^ " " ^ paren (int_addr cx w ~at:0)
+    | a -> args env [ a ]
+  in
+  match l with
+  | [] -> path
+  | l -> Fmt.str "(%s %s)" path (String.concat " " (List.map one l))
 
 and arm env ~tail (c, vs, b) =
   let env', ns = bind_vars env vs b in

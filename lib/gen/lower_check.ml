@@ -112,6 +112,7 @@ let error ~off ~size ~length (w : W.w) (f : W.failure) =
       in
       Ir.Err { at = at fd.offset; field = [ fd.name ]; error }
   | Where -> W.unsupported "a where clause in the walk that finds the error"
+  | Action _ -> W.unsupported "an action in the walk that finds the error"
 
 (* [refused buf off], the codec's error on the record of constant [size] at
    [off], found out of line: the end of input where [off] is negative, the
