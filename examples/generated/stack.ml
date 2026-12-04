@@ -956,8 +956,9 @@ module Stack_tcp = struct
 
   let[@inline never] error_at buf length p0 path =
     if p0 > length - 20 then begin
-      (try ignore (error_at'walk buf length p0 path : int)
-       with exn when short_input exn -> ());
+      (if p0 <= length then
+         try ignore (error_at'walk buf length p0 path : int)
+         with exn when short_input exn -> ());
       eof_if true p0 20 (max 0 (length - p0)) path
     end;
     error_at'walk buf length p0 path
@@ -1098,8 +1099,9 @@ module Stack_udp = struct
 
   let[@inline never] error_at buf length p0 path =
     if p0 > length - 8 then begin
-      (try ignore (error_at'walk buf length p0 path : int)
-       with exn when short_input exn -> ());
+      (if p0 <= length then
+         try ignore (error_at'walk buf length p0 path : int)
+         with exn when short_input exn -> ());
       eof_if true p0 8 (max 0 (length - p0)) path
     end;
     error_at'walk buf length p0 path
@@ -1664,8 +1666,9 @@ module Stack_ipv4 = struct
 
   let[@inline never] error_at buf length p0 path =
     if p0 > length - 20 then begin
-      (try ignore (error_at'walk buf length p0 path : int)
-       with exn when short_input exn -> ());
+      (if p0 <= length then
+         try ignore (error_at'walk buf length p0 path : int)
+         with exn when short_input exn -> ());
       eof_if true p0 20 (max 0 (length - p0)) path
     end;
     error_at'walk buf length p0 path
@@ -1803,8 +1806,9 @@ let[@inline never] error_at'walk buf length p0 path =
 
 let[@inline never] error_at buf length p0 path =
   if p0 > length - 14 then begin
-    (try ignore (error_at'walk buf length p0 path : int)
-     with exn when short_input exn -> ());
+    (if p0 <= length then
+       try ignore (error_at'walk buf length p0 path : int)
+       with exn when short_input exn -> ());
     eof_if true p0 14 (max 0 (length - p0)) path
   end;
   error_at'walk buf length p0 path

@@ -990,7 +990,9 @@ let pp_encode ppf t (r : V.record) =
    none. A record whose fixed bytes do not fit is walked for a check that
    fails on a field that fits, as 3D checks a struct field by field: the end
    of input met at the first field that does not fit, in the record or in one
-   it holds, gives way to the record's own. *)
+   it holds, gives way to the record's own. A record that starts past the end
+   of its input has no field that fits, so it is not walked, as the codec's
+   [Codec_fault.first_fault]. *)
 
 (* The scans the walk that finds an error names its field by: the first
    zero byte from [i] before [stop], and the first byte that is not zero,
@@ -1564,6 +1566,7 @@ let pp_error_at ppf t (r : V.record) =
      @\n\
      let[@inline never] error_at%s buf length p0 path =@\n\
      if p0 > length - %d then begin@\n\
+     if p0 <= length then@\n\
      (try ignore (error_at'walk%s buf length p0 path : int)@\n\
      with exn when short_input exn -> ());@\n\
      %s@\n\
