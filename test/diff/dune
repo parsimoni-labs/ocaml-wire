@@ -88,15 +88,23 @@
  (modules fold_paths)
  (libraries wire wire.ocaml))
 
+; The glue of a generated module, written as OCaml text, which the
+; generators of today's form and of the next one share.
+
+(library
+ (name diff_glue)
+ (modules diff_glue)
+ (libraries fold_paths schemas wire wire.ocaml fmt))
+
 (executable
  (name gen_ocaml)
  (modules gen_ocaml)
  (libraries
+  diff_glue
   diff_ocaml
   diff_codecs
   fold_paths
   fuzz_gen
-  schemas
   wire
   wire.gen
   wire.ocaml
