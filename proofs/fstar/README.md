@@ -27,7 +27,7 @@ visitor, on OCaml and on OxCaml, and checks three things of each.
   bound, the premise `scanner_correct` takes of the planner. F* evaluates
   it on the plans up to the packet stack; plans.exe evaluates it, as F*
   extracts it, on all.
-- Every bound decision `Wire_ocaml.Plan.decisions` reports (`Span_bound`)
+- Every bound decision `Wire_ocaml.Legacy_planner.decisions` reports (`Span_bound`)
   (left to the next check, hoisted, checked with or without the negative
   test, cancelled) is one the model's walk takes for the same size, region
   depth and constant position (`Plan.Decide.justified`). The walk is
@@ -39,7 +39,7 @@ visitor, on OCaml and on OxCaml, and checks three things of each.
   a size or a condition reads for `check`, whose answer has no output. A
   field the walk does not bind is no field of its plan, which must still
   be well formed, so no node reads it.
-- Every shared word `Wire_ocaml.Plan.decisions` reports (`Shared_words`)
+- Every shared word `Wire_ocaml.Legacy_planner.decisions` reports (`Shared_words`)
   a prefix of the step scanner loads is one `Plan.Scan.choose` may keep for
   one of the prefix's fields, between the bounds the model's walk gives the same prefix
   (`Plan.Decide.words_justified`), from a window start of no known bytes or
@@ -54,7 +54,7 @@ visitor, on OCaml and on OxCaml, and checks three things of each.
   out of it.
 - Every check of the bytes a run of fields needs (`Prefix_bound`) needs
   what the model's guard needs at the same prefix, the sizes saturated as
-  `Planner.extent` saturates them, and leaves the window's length untested
+  `Wire_gen.Plan.extent` saturates them, and leaves the window's length untested
   only where the model does (`Plan.Decide.prefix_justified`); after a join,
   where the emitter's position is a variable, a tested check is justified
   by the bytes alone. Every dispatch that checks a bound once before its
@@ -232,7 +232,7 @@ built-in integer `*`, so an older one no longer checks them.
 - `Plan.Expr.range_sound`: a range the model gives an expression holds of
   its value, which stays in the native int. A quotient or a remainder
   (`quot`, `rem`) is OCaml's, rounded towards zero, and 0 where the divisor
-  is 0, as `Emitter.divide` writes it. Its range is `Planner.range`'s: for
+  is 0, as `Emitter.divide` writes it. Its range is `Wire_gen.Plan.range`'s: for
   a dividend that is not negative, `[lo / hi', hi / lo']` and
   `[0, min hi (hi' - 1)]` by a positive divisor, and `[0, hi]` by one that
   may be 0. A span whose size divides is then left to the next check, or
@@ -259,13 +259,13 @@ built-in integer `*`, so an older one no longer checks them.
 
 ## How the model maps to the code
 
-The functions are those of `lib/ocaml/emitter.ml` and `planner.ml` on the
+The functions are those of `lib/ocaml/emitter.ml` and `lib/gen/plan.ml` on the
 O1 lane's branch at 114c5dc3; this branch starts before it.
 
 | Model | Code |
 | --- | --- |
-| `Plan.Scan.node`: `Prefix`, `Span`, `Test`, `Tail`, `Gate`, `Region`, `Join`, `Close` | `Planner` nodes `Prefix`, `Span`, `Test`, `Tail`, `Gate` runs and `Region`; `Join` marks where `Emitter.dispatch` joins, `Close` where a region's contents end |
-| `tail_size`, `zeros`, `nul_end`, `bind_tail` | `Emitter.tail`, `Wire_runtime.Unchecked.zeros` and `nul_end`, the range `Planner.tail` gives a tail's size |
+| `Plan.Scan.node`: `Prefix`, `Span`, `Test`, `Tail`, `Gate`, `Region`, `Join`, `Close` | `Wire_gen.Plan` nodes `Prefix`, `Span`, `Test`, `Tail`, `Gate` runs and `Region`; `Join` marks where `Emitter.dispatch` joins, `Close` where a region's contents end |
+| `tail_size`, `zeros`, `nul_end`, `bind_tail` | `Emitter.tail`, `Wire_runtime.Unchecked.zeros` and `nul_end`, the range `Wire_gen.Plan.tail` gives a tail's size |
 | `exec` | `Emitter.walk` / `step` |
 | `win`, `frame` | the walk's `base` and `limit`, and those `step`'s `Region` case restores |
 | `ahead`, the `Prefix` guard, `known` | `Emitter.ahead`, `Emitter.bound`, the `known` field |
@@ -276,9 +276,9 @@ O1 lane's branch at 114c5dc3; this branch starts before it.
 | `checks_next`, `hoisted`, the `Gate` case | `Emitter.checks_next`, `Emitter.hoisted`, `Emitter.hoist_bound` |
 | `end_range`, `size_range`, `bind_span` | `Emitter.end_range`, `Emitter.bind_span` |
 | `region_range`, `ends_exact`, `region_start` | the `lo, hi` of `Emitter.step`'s `Region` case, `Emitter.close_region`, `Emitter.region_start` |
-| `nonnegative`, `refine`, `range` | `Planner.nonnegative_in`, `Planner.refined`, `Planner.range` / `corners` |
-| `quot`, `rem`, `divides_plain`, `Low` | `Emitter.divide`, its test of `Planner.range`, `Emitter.expr`'s casts |
-| `Plan.Sum` | `Planner.sum_*` |
+| `nonnegative`, `refine`, `range` | `Wire_gen.Plan.nonnegative_in`, `Wire_gen.Plan.refined`, `Wire_gen.Plan.range` / `corners` |
+| `quot`, `rem`, `divides_plain`, `Low` | `Emitter.divide`, its test of `Wire_gen.Plan.range`, `Emitter.expr`'s casts |
+| `Plan.Sum` | `Wire_gen.Plan.sum_*` |
 | `ev` | `Wire_runtime.Arith` (checked); plain code where `fits` |
 | `Plan.Index`: `index_loop`, `next`, `known`, `known_u`, `within`, `unrolled` | `Scan_module.pp_index_frames`, `pp_index_next`, its OCaml and OxCaml tests, `_within`, `pp_fold_step_index_plain` |
 
@@ -292,10 +292,10 @@ O1 lane's branch at 114c5dc3; this branch starts before it.
   `int64` is a 64-bit pattern, `Int64.shift_right_logical` shifts it as
   unsigned, `Int64.to_int` keeps its low 63 bits. `Plan.Word` states these
   as `FStar.UInt` operations (`ocaml_*`) and proves the word extraction and
-  `Planner.word_range`'s `lor` on them.
+  `Wire_gen.Plan.word_range`'s `lor` on them.
 - A window is no longer than `Sys.max_string_length` (it lies in a
   `Bytes`). The constant the emitter adds at generation time, `p.at +
-  need`, goes through `Planner.extent` (1883d145), which stops at
+  need`, goes through `Wire_gen.Plan.extent` (1883d145), which stops at
   `Sys.max_string_length + 1`: where a run of prefixes needs more, the
   check rejects every frame, as the codec does, so a run needs no bound.
 - The top window lies in the buffer, so adding a window's base cannot
@@ -333,7 +333,7 @@ O1 lane's branch at 114c5dc3; this branch starts before it.
 - That the walk's ranges name only variables it bound, the premise
   `join_correct` takes: `inv` does not carry it, so it is not proved of
   the state `exec` reaches before a dispatch.
-- `Planner.nonnegative_in` beyond a range or a passed `a >= b`; products in
+- `Wire_gen.Plan.nonnegative_in` beyond a range or a passed `a >= b`; products in
   ranges (the planner bounds them by their corners, the model does not).
 - That a walk reads a field loaded ahead of it from the variable the loop
   bound instead of loading it: `make plans` checks the loop loads the field
@@ -361,14 +361,14 @@ O1 lane's branch at 114c5dc3; this branch starts before it.
   run of optional fields always runs a case is not decided, both readings
   are walked.
 - Which divisions the emitter wrote with no test of the divisor:
-  `Wire_ocaml.Plan.decisions` does not report it, so `make plans` checks
+  `Wire_ocaml.Legacy_planner.decisions` does not report it, so `make plans` checks
   the bounds decided on a quotient's range, not that choice.
   `divides_plain_ok` is the rule over the model's ranges; the emitter
-  decides on `Planner.range`, which bounds more expressions. A quotient or
+  decides on `Wire_gen.Plan.range`, which bounds more expressions. A quotient or
   a remainder with an operand that may be negative has no range in the
   model, and the 64-bit unsigned division of a value past the native int
   (`Emitter.wide`) is not modelled.
-- That a `sizeof` is the constant 3D gives it (`Planner.sizeof_this`): the
+- That a `sizeof` is the constant 3D gives it (`Wire_gen.Plan.sizeof_this`): the
   plan holds the literal, and the differential tests compare it.
 - The int64 form of the step scanner (`Boxed`) runs `exec` over
   mathematical integers: `Plan.Values` proves each operation the emitter
@@ -379,7 +379,7 @@ O1 lane's branch at 114c5dc3; this branch starts before it.
 
 ## Next proof targets
 
-`Wire_ocaml.Plan.decisions` hands out decisions the model has no notion of
+`Wire_ocaml.Legacy_planner.decisions` hands out decisions the model has no notion of
 yet; each is the next thing to model and check against the plans.
 
 - Cuts (`Cut`): a function cut out of a walk keeps its window and the

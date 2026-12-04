@@ -1,7 +1,8 @@
 open Wire.Private
 open Layout
 module T = Types
-open Planner
+open Wire_gen.Plan
+open Legacy_planner
 open Decision
 open Dispatch_tree
 open Lines
@@ -380,7 +381,7 @@ let pos_expr num p =
   | Some v -> if p.at = 0 then v else binop num "+" v (lit num p.at)
 
 (* [cond], a check of the field [owner] when it is one, under what the walk
-   knows ({!Planner.specialise}), where every variable that leaves it, the
+   knows ({!Wire_gen.Plan.specialise}), where every variable that leaves it, the
    field's own included, is one the walk fixed by a test it made, so is read
    there; else [cond] as it is. *)
 let fixed ?owner w (cond : bool T.expr) =
@@ -554,7 +555,7 @@ let room w p =
   in
   (num, room)
 
-(* The window has [need] bytes from [p]. An end at [Planner.beyond] always
+(* The window has [need] bytes from [p]. An end at [Wire_gen.Plan.beyond] always
    fails the check, so the code after it is unreachable and checks nothing. *)
 let bound w p need =
   w.m.decide
@@ -619,7 +620,7 @@ let shared w ~k ~constant ~lo ~hi ~held fields loads =
 let ranged_words w fields =
   let rec pairs = function
     | f :: (g :: rest' as rest) -> (
-        match Planner.word_range f g with
+        match Wire_gen.Plan.word_range f g with
         | Some r -> r :: pairs rest'
         | None -> pairs rest)
     | _ -> []
@@ -867,12 +868,12 @@ let range_check w bitwords f g (word, lo, hi) =
   end;
   refine { w with depth = w.depth + 1 } conditions
 
-(* [Planner.word_range f g] over the variable that holds the shared word,
+(* [Wire_gen.Plan.word_range f g] over the variable that holds the shared word,
    when the walk is [ranged]. *)
 let word_range w bitwords f g =
   if not w.m.ranged then None
   else
-    Option.bind (Planner.word_range f g) (fun (at, lo, hi) ->
+    Option.bind (Wire_gen.Plan.word_range f g) (fun (at, lo, hi) ->
         Option.map (fun word -> (word, lo, hi)) (List.assoc_opt at bitwords))
 
 (* The checks of the bitfields [f] and [g] of the prefix at [p], tested as
@@ -1167,7 +1168,7 @@ let sinks fields after =
    whose failures all read the same, so that the order of its checks is not
    seen. The dispatch on the tag is then the first test after the loads,
    and each case makes the checks with the tag its gate fixed, where they
-   mostly fold to constants ({!Planner.specialise}). *)
+   mostly fold to constants ({!Wire_gen.Plan.specialise}). *)
 let sink fields after =
   let tags = gate_tags after in
   let tag f = Sset.mem f.id tags in
@@ -1438,7 +1439,7 @@ let define_join w ~j ~exported indexed gates k =
 (* The run of gates at the head of [nodes], the nodes after it, and its
    decision tree. *)
 let dispatch_tree w nodes =
-  let gates, rest = gate_run ~lower:(lower w) w.facts nodes in
+  let gates, rest = gates ~lower:(lower w) w.facts nodes in
   let tree = decide w.facts (List.mapi (fun i (c, _, _, _) -> (i, c)) gates) in
   (gates, rest, tree)
 

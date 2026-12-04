@@ -3,11 +3,12 @@
     to {!Wire_rust}. *)
 
 module P = Wire_ocaml.Plan
+module V = Wire_gen.Records
 
 type arg
 (** A field of the fold, as a path names it, and how the fold hands it out. *)
 
-val arg : codec:string -> P.t -> P.records -> string -> arg
+val arg : codec:string -> P.t -> V.t -> string -> arg
 (** [arg ~codec plan all path] is the field the accessor path [path] names in
     the records [all] of [plan]. Raises [Invalid_argument] for a path that names
     no field, or a field no fold reads. *)
@@ -21,7 +22,7 @@ val pp_fold :
   codec:string ->
   size:int option ->
   P.t ->
-  P.records ->
+  V.t ->
   string list ->
   unit
 (** [pp_fold ppf ~codec ~size plan all paths] writes [fold], over the fields

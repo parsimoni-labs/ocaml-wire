@@ -1,7 +1,7 @@
 (** The interface of the views generated beside a scanner. Internal to
     {!Wire_ocaml}. *)
 
-open View_module
+open Wire_gen.Records
 
 val inputs_types : record -> string list
 (** [inputs_types r] is ["l:ty"] for the label [l] and the carrier [ty] of each
@@ -14,8 +14,8 @@ val inputs_doc : record -> string
 val mli :
   ?values:(Format.formatter -> record -> unit) ->
   Format.formatter ->
-  target:Planner.target ->
-  t ->
+  target:Legacy_planner.target ->
+  Wire_gen.Records.t ->
   unit
 (** [mli ?values ppf ~target t] prints the interface of the views of [t], with
     [values ppf r] after the members of [r]. *)

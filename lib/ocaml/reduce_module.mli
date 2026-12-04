@@ -1,7 +1,7 @@
 (** The reductions of a module ({!Wire.Reduce}), written over the walks of a
     fold of their own. Internal to {!Wire_ocaml}. *)
 
-open Planner
+open Legacy_planner
 
 type packed = R : 'a Wire.Private.Reduce.t -> packed
 type t = { name : string; reduction : packed }

@@ -2,4 +2,4 @@
 
 (test
  (name test)
- (libraries wire wire.gen schemas alcotest))
+ (libraries wire wire.gen schemas fmt alcotest))

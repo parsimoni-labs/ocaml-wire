@@ -408,7 +408,7 @@ and each field that holds a record an accessor that answers the view of
 that record's module, or `None` where the record is absent, one module per
 codec, named after it (`CapturedIPv4` is
 `Captured_ipv4`, written once for the IPv4 and IPv6 fields that hold
-`StackTCP`). Each record is planned on its own (`Planner.plan_apart`), each
+`StackTCP`). Each record is planned on its own (`Wire_gen.Plan.apart`), each
 record a field holds kept as a span of a variable for its size, so an
 accessor walks its record's own nodes only. A field at a constant offset
 inside the bytes a view of its record is known to hold, the leading prefix of

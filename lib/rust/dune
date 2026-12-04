@@ -3,7 +3,7 @@
  (public_name wire.rust)
  (modules :standard \ print_rust wire_rust_next)
  (private_modules walk records errors rust_module prelude reduce_rs)
- (libraries wire wire.ocaml fmt))
+ (libraries wire wire.gen wire.ocaml fmt))
 
 ; The printer of the code tree and the API that replaces Wire_rust, beside it
 ; until they are written: a library of their own, so nothing links them.

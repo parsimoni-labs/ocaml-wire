@@ -17,6 +17,7 @@ let v = Decl.v
 let name = Decl.name
 
 module Plan = Plan
+module Records = Records
 module Target = Target
 module Ir = Ir
 

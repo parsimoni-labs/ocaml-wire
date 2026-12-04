@@ -1,6 +1,8 @@
 open Wire.Private
 open Layout
-open Planner
+open Wire_gen.Plan
+open Wire_gen.Records
+open Legacy_planner
 open Emitter
 open View_module
 

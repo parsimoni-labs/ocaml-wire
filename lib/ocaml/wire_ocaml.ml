@@ -1,20 +1,20 @@
 open Wire.Private
 open Layout
 module T = Types
-open Planner
-open Emitter
+open Wire_gen.Plan
+open Legacy_planner
 open Record_module
 open Scan_module
 
 (* The generator is built in phases, one module each, in dependency order:
-   [Planner] (a codec read as a plan of nodes), [Emitter] (the checks and reads
+   [Wire_gen.Plan] (a codec read as a plan of nodes), [Emitter] (the checks and reads
    of a plan as OCaml text), then the parts of the one module of a codec,
    [Record_module] (a fixed record's members), [Scan_module] (the walks and
    folds) and [View_module] (the views), which [Writer] puts together with
    their interface ([Interface]). This module holds the interface. *)
 
 type target = [ `OCaml | `OxCaml ]
-type map = { path : string; ocaml : string; typ : Planner.typ }
+type map = { path : string; ocaml : string; typ : Wire_gen.Plan.typ }
 
 let map path ~typ m = { path; ocaml = typ; typ = Typ m }
 let named = Option.map (List.map (fun m -> (m.path, m.ocaml, m.typ)))
@@ -78,21 +78,22 @@ module Views = struct
               carrier = Option.map fst (View_module.carrier field);
             }
     in
-    let rec view prefix (r : View_module.record) =
+    let rec view prefix (r : Wire_gen.Records.record) =
       {
         module_name = r.module_name;
         members =
           List.filter_map
             (function
-              | View_module.Scalar { name; field } ->
+              | Wire_gen.Records.Scalar { name; field } ->
                   Some (scalar prefix name field)
-              | View_module.Bytes { name; uint = Some _; _ } ->
+              | Wire_gen.Records.Bytes { name; uint = Some _; _ } ->
                   Some (Uint { name })
-              | View_module.Elements { name; _ } -> Some (Elements { name })
-              | View_module.Result _ ->
+              | Wire_gen.Records.Elements { name; _ } ->
+                  Some (Elements { name })
+              | Wire_gen.Records.Result _ ->
                   (* An output parameter, which no fold hands out. *)
                   None
-              | View_module.Choice { name; module_name; arms; _ } ->
+              | Wire_gen.Records.Choice { name; module_name; arms; _ } ->
                   let case ((a : arm), body) =
                     {
                       ctor = a.ctor;
@@ -100,7 +101,7 @@ module Views = struct
                       present = global prefix a.presence.name;
                       body =
                         (match body with
-                        | View_module.Nothing -> None
+                        | Wire_gen.Records.Nothing -> None
                         | Value f -> Some (scalar prefix "" f)
                         | Span_bytes { slice; _ } ->
                             Some (Bytes { name = ""; slice })
@@ -116,14 +117,14 @@ module Views = struct
                                           (String.concat "_"
                                              (Option.get sub.path)))
                                        (List.find
-                                          (fun (r : View_module.record) ->
+                                          (fun (r : Wire_gen.Records.record) ->
                                             r.id = sub.codec_id)
                                           t.records);
                                  }));
                     }
                   in
                   Some (Cases { name; module_name; arms = List.map case arms })
-              | View_module.Bytes { name; slice; _ } ->
+              | Wire_gen.Records.Bytes { name; slice; _ } ->
                   Some (Bytes { name; slice })
               | Present { name; presence } ->
                   Some (Bool { name; output = global prefix presence.name })
@@ -140,7 +141,7 @@ module Views = struct
                          view =
                            view (global prefix path)
                              (List.find
-                                (fun (r : View_module.record) ->
+                                (fun (r : Wire_gen.Records.record) ->
                                   r.id = sub.codec_id)
                                 t.records);
                        }))
@@ -224,7 +225,7 @@ let v ?name ?(target = building) ?(simd = false) ?(folds = []) ?(reduces = [])
     | Some n -> n
     | None ->
         String.lowercase_ascii
-          (View_module.module_of_codec (Gen.to_struct codec).name)
+          (Wire_gen.Records.module_of_codec (Gen.to_struct codec).name)
   in
   let t = T { name; target; simd; folds; reduces; maps; codec } in
   (* Refused when declared, not when printed. *)
@@ -337,131 +338,19 @@ end
 
 (* {1 The plan, for other backends} *)
 
-module Plan = struct
-  type nonrec kind = kind = Constraint | Enum of int list | Tag | Where
-  type nonrec check = check = { cond : bool T.expr; kind : kind }
+module Plan = Wire_gen.Plan
 
-  type nonrec output = output = {
-    id : string;
-    name : string;
-    is_bool : bool;
-    wire_width : int;
-    signed : bool;
-    num : Layout.num option;
-  }
-
-  type nonrec field = field = {
-    id : string;
-    name : string;
-    label : string;
-    offset : int;
-    store : store;
-    checks : check list;
-    enum : (string * int list) option;
-    map : string option;
-    bit : bool;
-    default : int64 option;
-    chosen : (bool T.expr * output) option;
-    output : output option;
-  }
-
-  type nonrec tail = tail = All | Zeros | Nul | Each of string * bool T.expr
-
-  type nonrec sub = sub = {
-    var : string;
-    path : string list option;
-    codec_id : int;
-    codec_name : string;
-    fixed_size : int option;
-    codec : T.struct_;
-  }
-
-  type nonrec node = node =
-    | Prefix of field list * int
-    | Span of int T.expr
-    | Gate of bool T.expr * output * output list * node list
-    | Region of int T.expr * bool * node list
-    | Test of bool T.expr
-    | Tail of tail * string
-    | Elems of elems
-    | Act of act
-
-  and elems = Planner.elems = {
-    size : int T.expr;
-    stride : int;
-    body : node list;
-    elem : sub option;
-  }
-
-  and act = Planner.act = {
-    field : field;
-    back : int;
-    sets : string list;
-    body : stmt list;
-  }
-
-  and stmt = Planner.stmt =
-    | Bind of string * int T.expr
-    | Return of bool T.expr
-    | Abort
-    | Cond of bool T.expr * stmt list * stmt list
-
-  type nonrec arm = arm = {
-    ctor : string;
-    tag : int option;
-    presence : output;
-    span : bool option;
-  }
-
-  type nonrec switch = switch = {
-    path : string list option;
-    on : int T.expr;
-    tag : field;
-    own : bool;
-    arms : arm list;
-  }
-
-  type t = plan
-
-  let switches (t : t) = t.switches
-  let case_span = View_module.case_span
-  let switch_of = switch_of
-
-  type nonrec syntax = syntax = {
+module Legacy_planner = struct
+  type syntax = Legacy_planner.syntax = {
     test : bool T.expr -> string;
     value : int T.expr -> string;
     ite : string -> string -> string -> string;
   }
 
-  let act_ok = act_ok
-  let act_value sx v stmts = fst (act_value sx v stmts)
-  let without_acts (t : t) = { t with nodes = without_acts t.nodes }
-  let inputs (t : t) = t.inputs
-  let results (t : t) = t.results
+  let act_ok = Legacy_planner.act_ok
+  let act_value sx v stmts = fst (Legacy_planner.act_value sx v stmts)
 
-  module Facts = struct
-    type t = facts
-
-    let empty = no_facts
-    let assume = assume
-    let simplify = simplify
-  end
-
-  let v c =
-    match codec_plan c with
-    | plan -> plan
-    | exception Unsupported why -> invalid_arg why
-
-  let nodes t = t.nodes
-  let where_placed = where_placed
-  let defaulted = defaulted
-  let chooses = chooses
-  let checked = checked
-  let elems_checked = elems_checked
-  let elems_whole = elems_whole
-  let outputs t = t.outputs
-
-  type nonrec pos = pos = { var : string option; at : int }
+  type pos = Decision.pos = { var : string option; at : int }
   type values = Decision.values
 
   type bound = Decision.bound =
@@ -532,116 +421,4 @@ module Plan = struct
     let decide d = acc := d :: !acc in
     ignore (Writer.ml ~decide (writer (declared ~target ?folds c)));
     List.rev !acc
-
-  let select t names =
-    match selected t names with
-    | outputs -> outputs
-    | exception Unsupported why -> invalid_arg why
-
-  let slot_depth = slot_depth
-  let slots t outputs = slots t outputs
-
-  let live t outputs =
-    let live = live t ~outputs:(List.map (fun (o : output) -> o.id) outputs) in
-    fun v -> Sset.mem v live
-
-  module Scope = struct
-    type nonrec t = { ranges : (int * int) Smap.t; facts : facts }
-
-    let v (plan : plan) = { ranges = plan.ranges; facts = no_facts }
-    let facts s = s.facts
-
-    let refine s conditions =
-      let ranges, facts = refined s.ranges s.facts conditions in
-      { ranges; facts }
-
-    let range s e = range s.ranges e
-    let wide s e = past_native s.ranges e
-    let nonnegative s e = nonnegative_in s.ranges s.facts e
-
-    let forget (plan : plan) s vars =
-      {
-        ranges =
-          List.fold_left
-            (fun r v ->
-              match Smap.find_opt v plan.ranges with
-              | Some range -> Smap.add v range r
-              | None -> r)
-            s.ranges vars;
-        facts = no_facts;
-      }
-  end
-
-  let conditions f = List.map (fun c -> c.cond) f.checks
-  let word_range = word_range
-  let range (t : t) e = range t.ranges e
-
-  type tree = Dispatch_tree.tree = { tid : int; node : tnode }
-
-  and tnode = Dispatch_tree.tnode =
-    | Leaf of int option
-    | Branch of bool T.expr * tree * tree
-
-  let gates facts nodes =
-    Dispatch_tree.gate_run ~lower:(simplify facts) facts nodes
-
-  let decide = Dispatch_tree.decide
-
-  let shared tree =
-    let shared, case_shared, _ = Dispatch_tree.reach tree in
-    (shared, case_shared)
-
-  type member = View_module.member =
-    | Scalar of { name : string; field : field }
-    | Present of { name : string; presence : output }
-    | Sub of { name : string; sub : sub; presence : output option }
-    | Bytes of {
-        name : string;
-        label : string;
-        at : bytes_at;
-        slice : bool;
-        uint : T.endian option;
-      }
-    | Elements of { name : string; label : string; node : node; slice : bool }
-    | Choice of {
-        name : string;
-        module_name : string;
-        switch : switch;
-        arms : (arm * body) list;
-      }
-    | Result of { name : string; field : field }
-
-  and bytes_at = View_module.bytes_at = Fixed of field | Sized of node
-
-  and body = View_module.body =
-    | Value of field
-    | Held of sub
-    | Span_bytes of { at : bytes_at; slice : bool }
-    | Nothing
-
-  type record = View_module.record = {
-    id : int;
-    codec_name : string;
-    module_name : string option;
-    struct_ : T.struct_;
-    plan : plan;
-    subs : sub list;
-    fixed : int;
-    fixed_size : int option;
-    members : member list;
-  }
-
-  type records = View_module.t = {
-    root : record;
-    records : record list;
-    size : int option;
-  }
-
-  let records ?reserved c =
-    match View_module.of_codec ?reserved c with
-    | r -> r
-    | exception Unsupported why -> invalid_arg why
-
-  let settable = View_module.settable
-  let carries_stop = View_module.carries_stop
 end

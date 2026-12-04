@@ -229,9 +229,9 @@ module type INDEX = sig
   val scan_refused : (string * string) list
 end
 
-(* Why a form refuses: the setters {!Wire_ocaml.Plan.settable} documents, the
+(* Why a form refuses: the setters {!Wire_gen.Records.settable} documents, the
    borrow a Rust view holds, a codec the index lacks. *)
-let no_setter = "no field a setter writes in place (Wire_ocaml.Plan.settable)"
+let no_setter = "no field a setter writes in place (Wire_gen.Records.settable)"
 let no_view = "a Rust view borrows its bytes: none changes while it lives"
 let no_raw = "only the schema checked has an unchecked reader"
 let not_indexed = "not in the index"

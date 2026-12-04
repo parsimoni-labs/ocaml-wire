@@ -1,7 +1,8 @@
 open Wire.Private
 open Layout
 module T = Types
-open Planner
+open Wire_gen.Plan
+open Legacy_planner
 module V = View_module
 
 (* {1 The values of a codec}
@@ -20,7 +21,9 @@ let rt = Emitter.rt
 
 (* Positions and sizes are [int]s, as the views hold them. *)
 let mode = Record_module.cold ~src:Emitter.bytes_src ~live:Sset.empty
-let text (r : V.record) e = Emitter.expr_text mode ~ranges:r.plan.ranges e
+
+let text (r : Wire_gen.Records.record) e =
+  Emitter.expr_text mode ~ranges:r.plan.ranges e
 
 (* The field of [s] whose label is [label]. *)
 let field_of (s : T.struct_) label =
@@ -47,14 +50,15 @@ let store_type = function
   | Bytes _ -> "string"
   | Num { kind; _ } -> Emitter.kind_type kind
 
-let sub_module (t : V.t) id =
+let sub_module (t : Wire_gen.Records.t) id =
   List.find_map
-    (fun (r : V.record) -> if r.id = id then r.module_name else None)
+    (fun (r : Wire_gen.Records.record) ->
+      if r.id = id then r.module_name else None)
     t.records
   |> Option.get
 
 (* The OCaml type of a value of [typ], as the codec decodes it. *)
-let rec typ_text : type a. V.t -> a T.typ -> string =
+let rec typ_text : type a. Wire_gen.Records.t -> a T.typ -> string =
  fun t typ ->
   match typ with
   | T.Optional { inner; _ } -> typ_text t inner ^ " option"
@@ -88,12 +92,12 @@ let named (s : T.struct_) =
       Option.map (fun n -> (Names.ocaml_label n, fld)) f.field_name)
     s.fields
 
-let member (r : V.record) p = List.find_opt p r.members
+let member (r : Wire_gen.Records.record) p = List.find_opt p r.members
 
 (* The casetype or union of label [l]. *)
 let choice r l =
   member r (function
-    | V.Choice { switch = { path = Some p; _ }; _ } ->
+    | Wire_gen.Records.Choice { switch = { path = Some p; _ }; _ } ->
         List.nth_opt (List.rev p) 0 = Some l
     | _ -> false)
 
@@ -101,10 +105,10 @@ let choice r l =
    variant of its module's values. *)
 let field_type t r l typ =
   match choice r l with
-  | Some (V.Choice { module_name; _ }) -> module_name ^ ".record"
+  | Some (Wire_gen.Records.Choice { module_name; _ }) -> module_name ^ ".record"
   | _ -> typ_text t typ
 
-let pp_type ppf (t : V.t) (r : V.record) =
+let pp_type ppf (t : Wire_gen.Records.t) (r : Wire_gen.Records.record) =
   match named r.struct_ with
   | [] -> Fmt.pf ppf "type record = unit@\n@\n"
   | fields ->
@@ -116,49 +120,61 @@ let pp_type ppf (t : V.t) (r : V.record) =
       Fmt.pf ppf "}@\n@\n"
 
 let scalar r l =
-  member r (function V.Scalar { field; _ } -> field.label = l | _ -> false)
+  member r (function
+    | Wire_gen.Records.Scalar { field; _ } -> field.label = l
+    | _ -> false)
 
-let bytes r l = member r (function V.Bytes b -> b.label = l | _ -> false)
+let bytes r l =
+  member r (function Wire_gen.Records.Bytes b -> b.label = l | _ -> false)
 
 let elements r l =
-  member r (function V.Elements e -> e.label = l | _ -> false)
+  member r (function Wire_gen.Records.Elements e -> e.label = l | _ -> false)
 
 (* The elements of the member [m], from its accessor: a record's each made
    its value. *)
 let elements_value t m =
   match m with
-  | V.Elements { name; node = Elems { elem = Some sub; _ }; _ } ->
+  | Wire_gen.Records.Elements { name; node = Elems { elem = Some sub; _ }; _ }
+    ->
       Fmt.str "(List.map %s.of_view (%s v'))" (sub_module t sub.codec_id) name
-  | m -> Fmt.str "(%s v')" (V.member_name m)
+  | m -> Fmt.str "(%s v')" (Wire_gen.Records.member_name m)
 
 let sub r l =
-  member r (function V.Sub { sub; _ } -> sub.path = Some [ l ] | _ -> false)
+  member r (function
+    | Wire_gen.Records.Sub { sub; _ } -> sub.path = Some [ l ]
+    | _ -> false)
 
 let present r l =
   member r (function
-    | V.Present { presence; _ } -> label_of_presence presence = Some l
+    | Wire_gen.Records.Present { presence; _ } ->
+        label_of_presence presence = Some l
     | _ -> false)
 
-let name m = V.member_name m
+let name m = Wire_gen.Records.member_name m
 
 (* The record the view [s] of the member [m] holds, which reads it in the
    window the view has. *)
 let sub_value ?id t m =
   match m with
-  | V.Sub { sub; _ } ->
+  | Wire_gen.Records.Sub { sub; _ } ->
       let id = Option.value ~default:sub.codec_id id in
       Fmt.str "%s.of_view s" (sub_module t id)
   | _ -> invalid_arg "Value_module.sub_value: not a record"
 
 (* The expression of the value of the field [l] of type [typ] in the record
    at the view [v] of [b], through its accessors. *)
-let rec value : type a. V.t -> V.record -> string -> a T.typ -> string =
+let rec value : type a.
+    Wire_gen.Records.t -> Wire_gen.Records.record -> string -> a T.typ -> string
+    =
  fun t r l typ ->
   match (choice r l, typ) with
-  | Some (V.Choice { name; module_name = md; arms; _ }), _ ->
+  | Some (Wire_gen.Records.Choice { name; module_name = md; arms; _ }), _ ->
       let conv =
-        if List.for_all (function _, V.Held _ -> false | _ -> true) arms then
-          "c"
+        if
+          List.for_all
+            (function _, Wire_gen.Records.Held _ -> false | _ -> true)
+            arms
+        then "c"
         else
           Fmt.str "(match c with %s)"
             (String.concat " | "
@@ -169,18 +185,20 @@ let rec value : type a. V.t -> V.record -> string -> a T.typ -> string =
                     in
                     let ctor = md ^ "." ^ a.ctor in
                     match body with
-                    | V.Held sub ->
+                    | Wire_gen.Records.Held sub ->
                         Fmt.str "%s %s -> (%s %s : %s.record)" ctor (tag "s")
                           ctor
                           (Fmt.kstr tag "(%s.of_view s)"
                              (sub_module t sub.codec_id))
                           md
-                    | V.Value _ | V.Span_bytes _ ->
+                    | Wire_gen.Records.Value _ | Wire_gen.Records.Span_bytes _
+                      ->
                         Fmt.str "%s %s -> (%s %s : %s.record)" ctor (tag "x")
                           ctor (tag "x") md
-                    | V.Nothing when Option.is_none a.tag ->
+                    | Wire_gen.Records.Nothing when Option.is_none a.tag ->
                         Fmt.str "%s t -> (%s t : %s.record)" ctor ctor md
-                    | V.Nothing -> Fmt.str "%s -> (%s : %s.record)" ctor ctor md)
+                    | Wire_gen.Records.Nothing ->
+                        Fmt.str "%s -> (%s : %s.record)" ctor ctor md)
                   arms))
       in
       Fmt.str
@@ -190,14 +208,16 @@ let rec value : type a. V.t -> V.record -> string -> a T.typ -> string =
         (Fmt.str ": the case of %s moved" name)
   | _ -> value_of t r l typ
 
-and value_of : type a. V.t -> V.record -> string -> a T.typ -> string =
+and value_of : type a.
+    Wire_gen.Records.t -> Wire_gen.Records.record -> string -> a T.typ -> string
+    =
  fun t r l typ ->
   let missing () = Fmt.invalid_arg "Value_module: no accessor for %s" l in
   let read m = Fmt.str "(%s v')" (name m) in
   match typ with
   | T.Optional { inner; _ } -> (
       match sub r l with
-      | Some (V.Sub { name; _ } as m) ->
+      | Some (Wire_gen.Records.Sub { name; _ } as m) ->
           Fmt.str "(match %s v' with Some s -> Some (%s) | None -> None)" name
             (sub_value t m)
       | _ -> (
@@ -252,7 +272,7 @@ let bytes_pp ~slice =
 
 (* The printer of a value of [typ], with [Format]'s primitives and the
    carriers' printers only. *)
-let rec pp_text : type a. V.t -> a T.typ -> string =
+let rec pp_text : type a. Wire_gen.Records.t -> a T.typ -> string =
  fun t typ ->
   match typ with
   | T.Optional { inner; _ } ->
@@ -302,16 +322,18 @@ let field_pp (f : field) =
 (* The printer of the variant of the values of a casetype or a union: each
    case as its constructor applied to its values. *)
 let choice_pp t = function
-  | V.Choice { module_name = md; switch = sw; arms; _ } ->
+  | Wire_gen.Records.Choice { module_name = md; switch = sw; arms; _ } ->
       let arm ((a : arm), body) =
         let values =
           (match a.tag with None -> [ ("t", field_pp sw.tag) ] | Some _ -> [])
           @
           match body with
-          | V.Nothing -> []
-          | V.Value f -> [ ("x", field_pp f) ]
-          | V.Held sub -> [ ("x", sub_module t sub.codec_id ^ ".pp") ]
-          | V.Span_bytes { slice; _ } -> [ ("x", bytes_pp ~slice) ]
+          | Wire_gen.Records.Nothing -> []
+          | Wire_gen.Records.Value f -> [ ("x", field_pp f) ]
+          | Wire_gen.Records.Held sub ->
+              [ ("x", sub_module t sub.codec_id ^ ".pp") ]
+          | Wire_gen.Records.Span_bytes { slice; _ } ->
+              [ ("x", bytes_pp ~slice) ]
         in
         let pat =
           match values with
@@ -336,7 +358,7 @@ let choice_pp t = function
   | _ -> invalid_arg "Value_module.choice_pp: not a casetype"
 
 (* [pp ppf r] prints [r] as an OCaml record, with [Format]'s primitives. *)
-let pp_printer ppf t (r : V.record) =
+let pp_printer ppf t (r : Wire_gen.Records.record) =
   match named r.struct_ with
   | [] -> Fmt.pf ppf "let pp ppf () = Format.pp_print_string ppf \"()\"@\n@\n"
   | fields ->
@@ -364,7 +386,7 @@ let pp_printer ppf t (r : V.record) =
 
 (* [of_view v] is the record at the view [v], read through the accessors:
    only after a check that passed. On OxCaml the view may be [local]. *)
-let pp_of_view ppf ~target t (r : V.record) =
+let pp_of_view ppf ~target t (r : Wire_gen.Records.record) =
   let fields = named r.struct_ in
   let body =
     match fields with
@@ -431,17 +453,17 @@ let tag_plain (f : field) k =
 
 (* The tag of the casetype [m] whose value is [x], from its constructor. *)
 let tag_of_case = function
-  | V.Choice { module_name = md; switch = sw; arms; _ }, x ->
+  | Wire_gen.Records.Choice { module_name = md; switch = sw; arms; _ }, x ->
       Fmt.str "(match (%s : %s.record) with %s)" x md
         (String.concat " | "
            (List.map
               (fun ((a : arm), body) ->
                 match (a.tag, body) with
-                | Some k, V.Nothing ->
+                | Some k, Wire_gen.Records.Nothing ->
                     Fmt.str "%s.%s -> %s" md a.ctor (tag_plain sw.tag k)
                 | Some k, _ ->
                     Fmt.str "%s.%s _ -> %s" md a.ctor (tag_plain sw.tag k)
-                | None, V.Nothing ->
+                | None, Wire_gen.Records.Nothing ->
                     Fmt.str "%s.%s t -> %s" md a.ctor (field_plain sw.tag "t")
                 | None, _ ->
                     Fmt.str "%s.%s (t, _) -> %s" md a.ctor
@@ -451,11 +473,12 @@ let tag_of_case = function
 
 (* Each scalar of the plan, bound to its plain value: a casetype's tag to
    that of its value's case. *)
-let pp_bindings ppf (r : V.record) =
+let pp_bindings ppf (r : Wire_gen.Records.record) =
   let tags =
     List.filter_map
       (function
-        | V.Choice { switch = { own = true; tag; path = Some p; _ }; _ } as m ->
+        | Wire_gen.Records.Choice
+            { switch = { own = true; tag; path = Some p; _ }; _ } as m ->
             Some (tag.id, (m, "r." ^ List.nth p (List.length p - 1)))
         | _ -> None)
       r.members
@@ -463,9 +486,10 @@ let pp_bindings ppf (r : V.record) =
   let bodies =
     List.concat_map
       (function
-        | V.Choice { arms; _ } ->
+        | Wire_gen.Records.Choice { arms; _ } ->
             List.filter_map
-              (function _, V.Value (f : field) -> Some f.id | _ -> None)
+              (function
+                | _, Wire_gen.Records.Value (f : field) -> Some f.id | _ -> None)
               arms
         | _ -> [])
       r.members
@@ -491,8 +515,8 @@ let pp_bindings ppf (r : V.record) =
     r.plan.results
 
 type enc = {
-  t : V.t;
-  r : V.record;
+  t : Wire_gen.Records.t;
+  r : Wire_gen.Records.record;
   fresh : unit -> string;
   defs : Buffer.t;
       (** The functions an optional field of the record is cut into. *)
@@ -521,16 +545,17 @@ let env_value env l = List.assoc_opt l env
 (* The value in [env] of the bytes of [r] that [here] places, whether it is a
    slice and the byte order of its integer: a field of bytes, or the body of a
    case, bound under the field's label and the constructor's. *)
-let bytes_value (r : V.record) env here =
+let bytes_value (r : Wire_gen.Records.record) env here =
   List.find_map
     (function
-      | V.Bytes { label; at; slice; uint; _ } when here at ->
+      | Wire_gen.Records.Bytes { label; at; slice; uint; _ } when here at ->
           Option.map (fun x -> (x, slice, uint)) (env_value env label)
-      | V.Choice { switch = { path = Some (_ :: _ as sp); _ }; arms; _ } ->
+      | Wire_gen.Records.Choice
+          { switch = { path = Some (_ :: _ as sp); _ }; arms; _ } ->
           List.find_map
             (fun ((a : arm), body) ->
               match body with
-              | V.Span_bytes { at; slice } when here at ->
+              | Wire_gen.Records.Span_bytes { at; slice } when here at ->
                   let l = List.nth sp (List.length sp - 1) in
                   Option.map
                     (fun x -> (x, slice, None))
@@ -595,7 +620,10 @@ let pp_prefix ppf e env ~p fields n =
               ((f.id, shift)
               :: Option.value ~default:[] (Hashtbl.find_opt words k))
         | Bytes k -> (
-            let here = function V.Fixed g -> g.id = f.id | Sized _ -> false in
+            let here = function
+              | Wire_gen.Records.Fixed g -> g.id = f.id
+              | Sized _ -> false
+            in
             match bytes_value e.r env here with
             | Some (x, slice, _) ->
                 Fmt.pf ppf
@@ -617,7 +645,10 @@ let pp_prefix ppf e env ~p fields n =
 (* A span of bytes: a named field's, whose length must be the span's size,
    or an anonymous one, zeros. *)
 let pp_span ppf e env ~p node size =
-  let here = function V.Sized n -> n == node | Fixed _ -> false in
+  let here = function
+    | Wire_gen.Records.Sized n -> n == node
+    | Fixed _ -> false
+  in
   let named = bytes_value e.r env here in
   let n = e.fresh () in
   Fmt.pf ppf "let %s = %s in@\n" n (text e.r size);
@@ -643,7 +674,7 @@ let pp_tail ppf e env ~p node kind =
   let named =
     List.find_map
       (function
-        | V.Bytes { label; at = Sized n; _ } when n == node ->
+        | Wire_gen.Records.Bytes { label; at = Sized n; _ } when n == node ->
             env_value env label
         | _ -> None)
       e.r.members
@@ -693,10 +724,11 @@ let rec elem_plain : type a. store -> string -> a T.typ -> string =
   | _ -> invalid_arg "Value_module: a field of no elements"
 
 (* The member of the elements [node], by its label. *)
-let elements_label (r : V.record) node =
+let elements_label (r : Wire_gen.Records.record) node =
   List.find_map
     (function
-      | V.Elements { label; node = n; _ } when n == node -> Some label
+      | Wire_gen.Records.Elements { label; node = n; _ } when n == node ->
+          Some label
       | _ -> None)
     r.members
 
@@ -731,7 +763,7 @@ let pp_elems ppf e env ~p node (el : elems) =
       | None, Prefix ([ { store = Bytes k; _ } ], _) :: _ ->
           let slice =
             match elements e.r (Option.get label) with
-            | Some (V.Elements { slice; _ }) -> slice
+            | Some (Wire_gen.Records.Elements { slice; _ }) -> slice
             | _ -> false
           in
           let length = bytes_length slice x in
@@ -789,7 +821,7 @@ let rec gate_nodes nodes (presence : output) =
    the codec's does: a case its tag field does not select, and a default
    whose tag is not the tag field's or is one a case claims. A casetype
    writes its tag from the value. *)
-let union_checks (r : V.record) (sw : switch) (a : arm) =
+let union_checks (r : Wire_gen.Records.record) (sw : switch) (a : arm) =
   let on = text r sw.on in
   if sw.own then ""
   else
@@ -869,14 +901,14 @@ and pp_choice e env ~p presence =
   let m =
     List.find_opt
       (function
-        | V.Choice { switch = s; _ } ->
+        | Wire_gen.Records.Choice { switch = s; _ } ->
             (List.hd s.arms).presence.id = first.presence.id
         | _ -> false)
       e.r.members
   in
   match (m, sw.path) with
   | _ when first.presence.id <> presence.id -> p
-  | Some (V.Choice { module_name = md; arms; _ }), Some path -> (
+  | Some (Wire_gen.Records.Choice { module_name = md; arms; _ }), Some path -> (
       let l = List.nth path (List.length path - 1) in
       match env_value env l with
       | None -> invalid_arg "Value_module: a casetype of no field"
@@ -898,10 +930,12 @@ and pp_case e env ~p ~md ~l sw ((a : arm), body) =
   in
   let pat, bind, env =
     match body with
-    | V.Nothing -> ((match a.tag with None -> " " ^ t | Some _ -> ""), "", env)
-    | V.Value f ->
+    | Wire_gen.Records.Nothing ->
+        ((match a.tag with None -> " " ^ t | Some _ -> ""), "", env)
+    | Wire_gen.Records.Value f ->
         (" " ^ tag x', Fmt.str "let %s = %s in@\n" f.id (field_plain f x'), env)
-    | V.Held _ | V.Span_bytes _ -> (" " ^ tag x', "", (l ^ "_" ^ lbl, x') :: env)
+    | Wire_gen.Records.Held _ | Wire_gen.Records.Span_bytes _ ->
+        (" " ^ tag x', "", (l ^ "_" ^ lbl, x') :: env)
   in
   let b = Buffer.create 256 in
   let bppf = Format.formatter_of_buffer b in
@@ -951,13 +985,13 @@ let counter () =
     incr n;
     Fmt.str "q%d" !n
 
-let env_of (r : V.record) =
+let env_of (r : Wire_gen.Records.record) =
   List.map (fun (l, _) -> (l, "r." ^ l)) (named r.struct_)
 
 (* [encode_at ~write r buf p] walks [r] from [p] and answers where it ends,
    writing it with [write]: [size r] is the same walk with no write, so the
    two cannot disagree on where a field goes. *)
-let pp_encode ppf t (r : V.record) =
+let pp_encode ppf t (r : Wire_gen.Records.record) =
   let b = Buffer.create 1024 in
   let bppf = Format.formatter_of_buffer b in
   pp_bindings bppf r;
@@ -986,7 +1020,7 @@ let pp_encode ppf t (r : V.record) =
    raises the first error it finds, as the codec names it: the record's fixed
    bytes, then each field in order, its bytes and then its checks, the where
    clause after the checks of the last field it reads
-   ({!Planner.where_placed}). It answers where the record ends when it finds
+   ({!Wire_gen.Plan.where_placed}). It answers where the record ends when it finds
    none. A record whose fixed bytes do not fit is walked for a check that
    fails on a field that fits, as 3D checks a struct field by field: the end
    of input met at the first field that does not fit, in the record or in one
@@ -1161,8 +1195,8 @@ let read (f : field) ~at =
   | Bytes _ -> "0"
 
 type err = {
-  er : V.record;
-  et : V.t;
+  er : Wire_gen.Records.record;
+  et : Wire_gen.Records.t;
   efresh : unit -> string;
   edefs : Buffer.t;  (** The functions its optional fields are cut into. *)
 }
@@ -1182,7 +1216,9 @@ let rec region_label e nodes =
       | (Span _ | Tail _) as node ->
           List.find_map
             (function
-              | V.Bytes { label; at = Sized n; _ } when n == node -> Some label
+              | Wire_gen.Records.Bytes { label; at = Sized n; _ } when n == node
+                ->
+                  Some label
               | _ -> None)
             e.er.members
       | Elems _ as node -> elements_label e.er node
@@ -1325,7 +1361,8 @@ let pp_error_tail ppf e ~p ~path node kind =
   let label =
     List.find_map
       (function
-        | V.Bytes { label; at = Sized n; _ } when n == node -> Some label
+        | Wire_gen.Records.Bytes { label; at = Sized n; _ } when n == node ->
+            Some label
         | _ -> None)
       e.er.members
   in
@@ -1543,10 +1580,10 @@ and pp_error_region ppf e ~p ~path size at_most body =
   Fmt.pf ppf "%s;@\n" (fill used);
   Fmt.str "(%s + %s)" p n
 
-let min_size (r : V.record) =
+let min_size (r : Wire_gen.Records.record) =
   Wire.Private.struct_min_size (Wire.Private.validator_of_struct r.struct_)
 
-let pp_error_at ppf t (r : V.record) =
+let pp_error_at ppf t (r : Wire_gen.Records.record) =
   let b = Buffer.create 1024 in
   let bppf = Format.formatter_of_buffer b in
   let e = { er = r; et = t; efresh = counter (); edefs = Buffer.create 256 } in
@@ -1594,8 +1631,8 @@ let ml_record ppf ~target t r =
 (* The check over the bytes from [off] to [stop], or over the record's own
    bytes for a codec of constant size. *)
 let root_check ?(fn = "check'") t ~stop =
-  let args = V.inputs_args t.V.root in
-  match t.V.size with
+  let args = V.inputs_args t.Wire_gen.Records.root in
+  match t.Wire_gen.Records.size with
   | Some _ -> Fmt.str "%s buf (Bytes.length buf) ~off%s" fn args
   | None ->
       Fmt.str "%s buf (Bytes.length buf) ~off ~len:(%s - off)%s" fn stop args
@@ -1605,7 +1642,7 @@ let root_check ?(fn = "check'") t ~stop =
    [Codec.encode], it writes nothing into a buffer the record does not fit,
    at an offset it does not take. *)
 let pp_root_encode ppf t =
-  let r = t.V.root in
+  let r = t.Wire_gen.Records.root in
   let args = V.inputs_args r in
   let too_short size =
     Fmt.str
@@ -1614,7 +1651,7 @@ let pp_root_encode ppf t =
       errors size
   in
   let fits =
-    match t.V.size with
+    match t.Wire_gen.Records.size with
     | Some n ->
         Fmt.str "if off < 0 || off > Bytes.length buf - %d then %s;" n
           (too_short (string_of_int n))
@@ -1633,7 +1670,7 @@ let pp_root_encode ppf t =
      invalid_arg (codec_name ^ \": the record does not pass its own checks\")@\n\
      @\n"
     (V.inputs_public r) (V.inputs_convert r) fits
-    (if Option.is_some t.V.size then
+    (if Option.is_some t.Wire_gen.Records.size then
        Fmt.str "ignore (encode_at ~write:true%s r buf off : int);" args
      else Fmt.str "let stop = encode_at ~write:true%s r buf off in" args)
     (root_check
@@ -1644,7 +1681,7 @@ let pp_root_encode ppf t =
 
 (* The codec's own: its record, then [decode], [validate] and [encode] over
    a buffer, from its offset to its end. *)
-let ml_root ppf ~target t (r : V.record) =
+let ml_root ppf ~target t (r : Wire_gen.Records.record) =
   ml_record ppf ~target t r;
   let args = V.inputs_args r in
   Fmt.pf ppf
@@ -1671,7 +1708,8 @@ let ml_root ppf ~target t (r : V.record) =
     (root_check t ~stop:"Bytes.length buf")
     (V.inputs_public r) (V.inputs_convert r) errors
     (root_check t ~stop:"Bytes.length buf")
-    (if V.carries_stop t r then "; stop = Bytes.length buf" else "")
+    (if Wire_gen.Records.carries_stop t r then "; stop = Bytes.length buf"
+     else "")
     (V.inputs_fields r) args (V.validate_fn r) args errors args args;
   if r.plan.inputs <> [] then
     Fmt.pf ppf "let validate buf ~off%s =@\n%svalidate' buf ~off%s@\n@\n"
@@ -1685,7 +1723,7 @@ let ml_root ppf ~target t (r : V.record) =
 let pp_val ~target:_ ppf name typ doc =
   Fmt.pf ppf "val %s : %s@\n(** %s *)@\n@\n" name typ doc
 
-let mli_type ppf t (r : V.record) =
+let mli_type ppf t (r : Wire_gen.Records.record) =
   (match named r.struct_ with
   | [] -> Fmt.pf ppf "type record = unit@\n"
   | fields ->
@@ -1713,7 +1751,7 @@ let mli_record ppf ~target t r =
 
 let parse_error = rt ^ ".Error.t"
 
-let mli_root ppf ~target t (r : V.record) =
+let mli_root ppf ~target t (r : Wire_gen.Records.record) =
   mli_record ppf ~target t r;
   pp_val ~target ppf "min_size" "int"
     (Fmt.str "[min_size] is the fewest bytes a record takes, [%d]." (min_size r));

@@ -2,7 +2,8 @@
     field there: its words, its bitfields and its numbers, held as the walk
     holds integers. Internal to {!Wire_ocaml}; {!Emitter} includes it. *)
 
-open Planner
+open Wire_gen.Plan
+open Legacy_planner
 
 (** How the code holds integers, as {!Num.t}. *)
 type num = Num.t = Tagged | Boxed | Unboxed | Fstar | Fstar64 | Fstar_u

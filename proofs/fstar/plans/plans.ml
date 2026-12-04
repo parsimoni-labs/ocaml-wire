@@ -11,6 +11,7 @@
    variables, not its value; a field's width is its bytes, at most 7. *)
 
 module P = Wire_ocaml.Plan
+module Lp = Wire_ocaml.Legacy_planner
 module T = Wire.Private.Types
 module L = Wire.Private.Layout
 
@@ -31,7 +32,7 @@ let paths c =
 (* The decisions of the module of [c] with a fold of every integer field,
    whose walks are [fold_step], [fold_step_frames] and [fold_step_index]. *)
 let decisions ?target c =
-  P.decisions ?target ~folds:[ Wire_ocaml.fold_paths (paths c) ] c
+  Lp.decisions ?target ~folds:[ Wire_ocaml.fold_paths (paths c) ] c
 
 let ids : (string, int) Hashtbl.t = Hashtbl.create 64
 let next = ref 1
@@ -333,11 +334,11 @@ and dnodes ~runs ~live ns =
   in
   go [] ns
 
-let kind (bound : P.bound) =
+let kind (bound : Lp.bound) =
   match bound with
-  | P.Next -> D.KNext
-  | P.Hoisted -> D.KHoisted
-  | P.Checked { negative; cancelled } ->
+  | Lp.Next -> D.KNext
+  | Lp.Hoisted -> D.KHoisted
+  | Lp.Checked { negative; cancelled } ->
       D.KChecked (negative, Option.is_some cancelled)
 
 let pp_kind ppf = function
@@ -351,7 +352,7 @@ let pp_kind ppf = function
 (* {1 Dispatch trees}
 
    A condition as Plan.Tree reads it: [&&], [||] and [not] over atoms, each
-   atom numbered by its text, as Dispatch_tree.decide tests them. *)
+   atom numbered by its text, as Wire_gen.Plan.decide tests them. *)
 
 module Tr = Plan_Tree
 
@@ -375,10 +376,10 @@ let rec formula (e : bool T.expr) : Tr.formula =
   | T.Not a -> Tr.FNot (formula a)
   | e -> Tr.FAtom (z (atom e))
 
-let rec tree (c : P.choice) : Tr.choice =
+let rec tree (c : Lp.choice) : Tr.choice =
   match c with
-  | P.Run i -> Tr.Run (Option.map z i)
-  | P.If (e, yes, no) -> Tr.If (z (atom e), tree yes, tree no)
+  | Lp.Run i -> Tr.Run (Option.map z i)
+  | Lp.If (e, yes, no) -> Tr.If (z (atom e), tree yes, tree no)
 
 (* {1 Ranges of bitfields} *)
 
@@ -393,7 +394,7 @@ let rec plan_fields = function
    Plan.Decide.range_justified reads it: their layout in their word and
    the constants of their one check each. *)
 let range_justified p ~first ~second ~lo ~hi =
-  let fields = plan_fields (P.nodes p) in
+  let fields = plan_fields p.P.nodes in
   let find id = List.find_opt (fun (f : P.field) -> f.id = id) fields in
   let bits = function T.U8 -> 8 | T.U16 _ -> 16 | T.U32 _ -> 32 in
   match (find first, find second) with
@@ -455,18 +456,18 @@ let rec depth all window =
   match
     List.find_map
       (function
-        | P.Span_bound s when s.size_var = window -> Some s.window | _ -> None)
+        | Lp.Span_bound s when s.size_var = window -> Some s.window | _ -> None)
       all
   with
   | Some outer -> 1 + depth all outer
   | None -> 0
 
-let is_const (at : P.pos) = Option.is_none at.var
-let const_at (at : P.pos) = if is_const at then Some (z at.at) else None
+let is_const (at : Lp.pos) = Option.is_none at.var
+let const_at (at : Lp.pos) = if is_const at then Some (z at.at) else None
 
 (* The outputs of the walk [name]: none for [check], every one for the
    folds. *)
-let walk_outputs p name = if name = "check" then [] else P.outputs p
+let walk_outputs p name = if name = "check" then [] else p.P.outputs
 
 (* The plan as Plan.Scan nodes, and what Plan.Proof assumes of it, as F*
    extracts it: the plan of the fields every output reads, and that of each
@@ -474,12 +475,12 @@ let walk_outputs p name = if name = "check" then [] else P.outputs p
 let well_formed name p =
   Hashtbl.reset ids;
   next := 1;
-  let wf = nodes (P.nodes p) in
+  let wf = nodes p.P.nodes in
   Hashtbl.reset ids;
   next := 1;
   let all _ = true in
-  let d = dnodes ~runs:true ~live:all (P.nodes p) in
-  let d' = dnodes ~runs:false ~live:all (P.nodes p) in
+  let d = dnodes ~runs:true ~live:all p.P.nodes in
+  let d' = dnodes ~runs:false ~live:all p.P.nodes in
   let sc v = v = z 0 in
   if not (S.wf sc d && S.wf sc d') then not_wf := name :: !not_wf;
   let walks = Hashtbl.create 2 in
@@ -490,8 +491,8 @@ let well_formed name p =
     | Some m -> m
     | None ->
         let live = P.live p outputs in
-        let dw = dnodes ~runs:true ~live (P.nodes p) in
-        let dw' = dnodes ~runs:false ~live (P.nodes p) in
+        let dw = dnodes ~runs:true ~live p.P.nodes in
+        let dw' = dnodes ~runs:false ~live p.P.nodes in
         if not (S.wf sc dw && S.wf sc dw') then not_wf := name :: !not_wf;
         let m = D.decisions (z 0) dw @ D.decisions (z 0) dw' in
         Hashtbl.replace walks key m;
@@ -503,7 +504,7 @@ let well_formed name p =
    plan of the walk that takes it; the number of them. *)
 let span_bounds name ~walk runs =
   let decision w = function
-    | P.Span_bound s ->
+    | Lp.Span_bound s ->
         Some
           ( w,
             {
@@ -521,7 +522,7 @@ let span_bounds name ~walk runs =
           (List.fold_left
              (fun (w, acc) d ->
                match d with
-               | P.Walk { name; _ } -> (name, acc)
+               | Lp.Walk { name; _ } -> (name, acc)
                | d -> (
                    match decision w d with
                    | Some s -> (w, s :: acc)
@@ -547,7 +548,7 @@ let walk_events ~all d d' =
   let knowns =
     List.sort_uniq compare
       (0
-      :: List.filter_map (function P.Walk w -> Some w.known | _ -> None) all)
+      :: List.filter_map (function Lp.Walk w -> Some w.known | _ -> None) all)
   in
   List.concat_map
     (fun known -> D.events (z 0) (z known) d @ D.events (z 0) (z known) d')
@@ -560,7 +561,7 @@ let shared_words name ~all events =
   let records =
     List.filter_map
       (function
-        | P.Shared_words r ->
+        | Lp.Shared_words r ->
             Some
               {
                 D.edepth = z (depth all r.window);
@@ -578,7 +579,7 @@ let shared_words name ~all events =
   in
   List.iter
     (function
-      | P.Shared_words r ->
+      | Lp.Shared_words r ->
           words := !words + List.length r.loads;
           held := !held + List.length r.held
       | _ -> ())
@@ -596,8 +597,8 @@ let held_words name runs =
       let loaded = Hashtbl.create 8 in
       List.iter
         (function
-          | P.Walk _ -> Hashtbl.reset loaded
-          | P.Shared_words r when r.constant ->
+          | Lp.Walk _ -> Hashtbl.reset loaded
+          | Lp.Shared_words r when r.constant ->
               let seen =
                 Option.value ~default:[] (Hashtbl.find_opt loaded r.window)
               in
@@ -616,7 +617,7 @@ let prefix_bounds ~found ~all model =
   let prefixes =
     List.filter_map
       (function
-        | P.Prefix_bound b ->
+        | Lp.Prefix_bound b ->
             Some
               {
                 D.pdepth = z (depth all b.window);
@@ -643,7 +644,7 @@ let dispatch_bounds ~found ~all events =
   let gates =
     List.filter_map
       (function
-        | P.Dispatch g ->
+        | Lp.Dispatch g ->
             Some
               {
                 D.gdepth = z (depth all g.window);
@@ -665,7 +666,7 @@ let dispatch_bounds ~found ~all events =
 let word_ranges ~found p all =
   List.iter
     (function
-      | P.Word_range r ->
+      | Lp.Word_range r ->
           incr ranges;
           let hi = if !fabricate then r.hi + 1 else r.hi in
           if
@@ -683,7 +684,7 @@ let walk_values ~found runs =
     (fun i run ->
       List.iter
         (function
-          | P.Walk w ->
+          | Lp.Walk w ->
               let expected =
                 match i with
                 | 1 -> `Int64_u
@@ -692,8 +693,8 @@ let walk_values ~found runs =
               let values = if !fabricate then `Int else w.values in
               walks := !walks + 1;
               if values <> expected then
-                Fmt.kstr found "walk %s holds values as %a" w.name P.pp_decision
-                  (P.Walk w)
+                Fmt.kstr found "walk %s holds values as %a" w.name
+                  Lp.pp_decision (Lp.Walk w)
           | _ -> ())
         run)
     runs
@@ -714,21 +715,21 @@ let field_words ~found p =
           if width < 1 || width > 64 then
             Fmt.kstr found "signed field %s of %d bits" f.id width
       | _ -> ())
-    (plan_fields (P.nodes p))
+    (plan_fields p.P.nodes)
 
 (* Each dispatch's tree against the conditions it decided, as Plan.Tree reads
    them; the control swaps every test's branches. *)
 let dispatch_trees ~found all =
   let rec swap = function
-    | P.If (e, yes, no) -> P.If (e, swap no, swap yes)
-    | P.Run _ as r -> r
+    | Lp.If (e, yes, no) -> Lp.If (e, swap no, swap yes)
+    | Lp.Run _ as r -> r
   in
   List.iter
     (function
-      | P.Dispatch g ->
+      | Lp.Dispatch g ->
           let choice = if !fabricate then swap g.choice else g.choice in
           trees := !trees + 1;
-          if g.join = P.Joined then incr joined;
+          if g.join = Lp.Joined then incr joined;
           if
             g.cases <> List.length g.conditions
             || not
@@ -737,8 +738,8 @@ let dispatch_trees ~found all =
                     (tree choice) (Option.is_some g.hoisted))
           then
             Fmt.kstr found "a tree that runs a case its conditions do not: %a"
-              P.pp_decision
-              (P.Dispatch { g with choice })
+              Lp.pp_decision
+              (Lp.Dispatch { g with choice })
       | _ -> ())
     all
 
@@ -747,7 +748,7 @@ let dispatch_trees ~found all =
 let frame_loop_walks ~found run ~name ~need ~short =
   let walks =
     List.filter_map
-      (function P.Walk w when w.name = name -> Some w.known | _ -> None)
+      (function Lp.Walk w when w.name = name -> Some w.known | _ -> None)
       run
   in
   List.iter
@@ -758,11 +759,11 @@ let frame_loop_walks ~found run ~name ~need ~short =
   if not (List.mem need walks) then
     Fmt.kstr found "frame loop %s has no walk knowing its %d bytes" name need;
   match short with
-  | Some (P.Apart | P.Inline)
+  | Some (Lp.Apart | Lp.Inline)
     when not
            (List.exists
               (function
-                | P.Walk { name = "fold_step"; known; _ } -> known = 0
+                | Lp.Walk { name = "fold_step"; known; _ } -> known = 0
                 | _ -> false)
               run) ->
       Fmt.kstr found "frame loop %s walks short frames by no fold" name
@@ -840,12 +841,12 @@ let index_loop ~found ~fixed d run ~name ~within ~need ~frames ~short ~ahead =
     not
       (List.exists
          (function
-           | P.Walk { name; known = 0; _ } -> name = within | _ -> false)
+           | Lp.Walk { name; known = 0; _ } -> name = within | _ -> false)
          run)
   then Fmt.kstr found "frame loop %s has no walk %s knowing no byte" name within;
   let walks =
     List.filter_map
-      (function P.Walk w when w.name = name -> Some w.known | _ -> None)
+      (function Lp.Walk w when w.name = name -> Some w.known | _ -> None)
       run
   in
   if need = 0 then begin
@@ -889,7 +890,7 @@ let back_loop ~found ~fixed run ~name ~need ~frames ~short ~ahead =
   if ahead <> [] then Fmt.kstr found "back loop %s reads ahead" name;
   let walks =
     List.filter_map
-      (function P.Walk w when w.name = name -> Some w.known | _ -> None)
+      (function Lp.Walk w when w.name = name -> Some w.known | _ -> None)
       run
   in
   if walks = [] || List.exists (fun k -> k <> need) walks then
@@ -902,22 +903,22 @@ let frame_loops ~found ~fixed d runs =
     (fun run ->
       let loops =
         List.filter_map
-          (function P.Frame_loop l -> Some l.need | _ -> None)
+          (function Lp.Frame_loop l -> Some l.need | _ -> None)
           run
       in
       List.iter
         (function
-          | P.Frame_loop { name; need; frames; short; ahead }
+          | Lp.Frame_loop { name; need; frames; short; ahead }
             when Filename.check_suffix name "_index" ->
               let within = Filename.chop_suffix name "_index" in
               index_loop ~found ~fixed d run ~name ~within ~need ~frames ~short
                 ~ahead
-          | P.Frame_loop { name; need; frames; short; ahead }
+          | Lp.Frame_loop { name; need; frames; short; ahead }
             when Filename.check_suffix name "_back" ->
               back_loop ~found ~fixed run ~name ~need ~frames ~short ~ahead
-          | P.Frame_loop { name; need; frames; short; ahead } ->
+          | Lp.Frame_loop { name; need; frames; short; ahead } ->
               frame_loop ~found ~fixed d run ~name ~need ~frames ~short ~ahead
-          | P.Walk w ->
+          | Lp.Walk w ->
               if w.known <> 0 && not (List.mem w.known loops) then
                 Fmt.kstr found "walk %s knows %d bytes no frame loop tests"
                   w.name w.known
@@ -934,7 +935,7 @@ let count_checks ~all prefixes gates =
     (List.filter (fun (g : D.gdecision) -> Option.is_some g.ghoisted) gates);
   count 4
     (List.filter
-       (function P.Walk _ | P.Frame_loop _ -> true | _ -> false)
+       (function Lp.Walk _ | Lp.Frame_loop _ -> true | _ -> false)
        all)
 
 (* The plan of [c] and the decisions of its module with the fold [fold], on
@@ -1080,7 +1081,7 @@ let () =
       List.iter
         (fun (target, ds) ->
           Fmt.pr "@[<v2>%s, %s:@,%a@]@." name target
-            Fmt.(list ~sep:cut P.pp_decision)
+            Fmt.(list ~sep:cut Lp.pp_decision)
             ds)
         runs
     in

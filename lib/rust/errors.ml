@@ -2,6 +2,7 @@ open Wire.Private
 open Layout
 module T = Types
 module P = Wire_ocaml.Plan
+module V = Wire_gen.Records
 open Walk
 open Records
 
@@ -33,7 +34,7 @@ type err = { xc : ctx; xb : Buffer.t; xfresh : string -> string }
 let elements_label c node =
   List.find_map
     (function
-      | P.Elements { label; node = n; _ } when n == node -> Some label
+      | V.Elements { label; node = n; _ } when n == node -> Some label
       | _ -> None)
     c.r.members
 
@@ -49,7 +50,7 @@ let rec region_label c nodes =
       | (P.Span _ | P.Tail _) as node ->
           List.find_map
             (function
-              | P.Bytes { label; at = Sized n; _ } when n == node -> Some label
+              | V.Bytes { label; at = Sized n; _ } when n == node -> Some label
               | _ -> None)
             c.r.members
       | P.Elems _ as node -> elements_label c node
@@ -77,7 +78,7 @@ let pp_error_field ?short x ~p ~path (f : P.field) =
           let tag =
             List.exists
               (fun (sw : P.switch) -> sw.own && sw.tag.id = f.id)
-              (P.switches x.xc.r.plan)
+              x.xc.r.plan.P.switches
           in
           if P.checked f || tag then field else path)
     "%s > length - %d" at w;
@@ -143,7 +144,7 @@ let pp_error_tail x ~p ~path node kind =
   let label =
     List.find_map
       (function
-        | P.Bytes { label; at = Sized n; _ } when n == node -> Some label
+        | V.Bytes { label; at = Sized n; _ } when n == node -> Some label
         | _ -> None)
       x.xc.r.members
   in
@@ -193,7 +194,7 @@ and pp_error ?short x ~p ~path node =
   | P.Act a ->
       (* The codec names the field, where it starts. *)
       let sx = Walk.act_syntax x.xc.scope in
-      (match P.act_ok sx a.body with
+      (match Wire_ocaml.Legacy_planner.act_ok sx a.body with
       | "true" -> ()
       | ok ->
           pr x.xb
@@ -339,11 +340,9 @@ let pp_error_at ppf c =
   (* An output parameter starts at 0, as [Codec.env] sets it. *)
   List.iter
     (fun (f : P.field) -> pr b "let %s: i64 = 0;" f.id)
-    (P.results c.r.plan);
+    c.r.plan.P.results;
   let min = min_size c.r in
-  let q =
-    pp_errors x ~p:"p0" ~path:"path" (P.where_placed (P.nodes c.r.plan))
-  in
+  let q = pp_errors x ~p:"p0" ~path:"path" (P.where_placed c.r.plan.P.nodes) in
   let frame = Buffer.create 128 in
   eof frame ~at:"p0" ~expected:(string_of_int min) ~got:"(length - p0)"
     ~field:"path" "true";

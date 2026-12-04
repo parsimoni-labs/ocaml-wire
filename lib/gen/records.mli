@@ -1,0 +1,79 @@
+(** The records the views of a module reach, each planned on its own: each
+    record a field holds is a span of the variable that stands for its size in
+    the plan of the record around it ({!Plan.apart}). *)
+
+open Plan
+
+type member =
+  | Scalar of { name : string; field : field }
+  | Present of { name : string; presence : output }
+  | Sub of { name : string; sub : sub; presence : output option }
+  | Bytes of {
+      name : string;
+      label : string;
+      at : bytes_at;
+      slice : bool;
+      uint : T.endian option;
+    }
+  | Elements of { name : string; label : string; node : node; slice : bool }
+  | Choice of {
+      name : string;
+      module_name : string;
+      switch : switch;
+      arms : (arm * body) list;
+    }
+  | Result of { name : string; field : field }
+
+and bytes_at = Fixed of field | Sized of node
+
+and body =
+  | Value of field
+  | Held of sub
+  | Span_bytes of { at : bytes_at; slice : bool }
+  | Nothing
+
+type record = {
+  id : int;
+  codec_name : string;
+  module_name : string option;
+  struct_ : T.struct_;
+  plan : Plan.t;
+  subs : sub list;
+  fixed : int;
+  fixed_size : int option;
+  members : member list;
+}
+
+type t = { root : record; records : record list; size : int option }
+
+val v : ?reserved:string list -> 'r Wire.Codec.t -> t
+(** [v c] is every record the views of [c]'s module reach, once. An accessor
+    takes its field's name, suffixed with ['_'] where that is one of
+    {!root_names}, of [reserved] or a name the module binds, as a keyword is. *)
+
+val root_names : string list
+(** [root_names] is the values the module of every codec defines at its top
+    level. *)
+
+val module_of_codec : string -> string
+(** [module_of_codec name] is the module of the records of the codec [name]:
+    [CapturedIPv4] is [Captured_ipv4]. *)
+
+val member_name : member -> string
+(** [member_name m] is the name of the accessor of [m]. *)
+
+val record_of_sub : t -> sub -> record
+(** [record_of_sub t sub] is the record of [t] the field [sub] holds. *)
+
+val direct : record -> field -> bool
+(** [direct r f] is [true] when [f] is read with one load and no check: at a
+    constant offset inside the bytes a view of [r] holds. *)
+
+val settable : record -> (string * field) list
+(** [settable r] is the fields of [r] a setter writes in place. *)
+
+val carries_stop : t -> record -> bool
+(** [carries_stop t r] is [true] when a view of [r] holds its window's end. *)
+
+val case_span : node list -> arm -> int T.expr option
+(** [case_span nodes a] is the size of the case [a] when its body is a span. *)

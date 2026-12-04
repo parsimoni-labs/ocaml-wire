@@ -1,15 +1,13 @@
 open Wire.Private
 module T = Types
-open Planner
+open Wire_gen.Plan
+open Legacy_planner
 open Emitter
 open Record_module
 
 (* {1 The scan module} *)
 
-let codec_plan c =
-  if Sys.int_size < 63 then
-    fail_unsupported "a generator running with ints of fewer than 63 bits";
-  plan_of (Gen.to_struct c)
+let codec_plan c = planned (fun () -> Wire_gen.Plan.v c)
 
 (* The records a field of type [t] holds. *)
 let rec held : type a. a T.typ -> T.struct_ list = function
@@ -1629,7 +1627,7 @@ type fstar = {
    than [slot_depth] optional fields is a slot, a mutable local, which F*
    has not. *)
 let no_slots (plan : plan) =
-  if Planner.slots plan.nodes <> [] then
+  if Wire_gen.Plan.slots plan.nodes <> [] then
     fail_unsupported "the F* rendering of a slot"
 
 (* [text] with each local function defined as F* does: [let[@local]] is a

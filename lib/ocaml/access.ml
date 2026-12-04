@@ -1,7 +1,8 @@
 open Wire.Private
 open Layout
 module T = Types
-open Planner
+open Wire_gen.Plan
+open Legacy_planner
 open Num
 
 type num = Num.t = Tagged | Boxed | Unboxed | Fstar | Fstar64 | Fstar_u

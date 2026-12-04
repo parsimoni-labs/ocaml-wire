@@ -53,7 +53,9 @@ let scanner ?(target = `OCaml) ?fields c =
 
 let decided ?target ?fields c =
   let fold = match fields with Some f -> f | None -> paths c in
-  Wire_ocaml.Plan.decisions ?target ~folds:[ Wire_ocaml.fold_paths fold ] c
+  Wire_ocaml.Legacy_planner.decisions ?target
+    ~folds:[ Wire_ocaml.fold_paths fold ]
+    c
 
 let rand = Random.State.make [| 7 |]
 let byte () = Char.chr (Random.State.int rand 256)
@@ -1666,7 +1668,7 @@ let test_portable () =
    Collecting them writes the scanner it describes and leaves the next one
    written unchanged. *)
 let test_decisions () =
-  let open Wire_ocaml.Plan in
+  let open Wire_ocaml.Legacy_planner in
   let c = Packet_stack.codec in
   let src = scanner c in
   let ocaml = decided c in
@@ -1807,7 +1809,7 @@ let test_entry_bounds () =
    of constant size, the record it holds checks no bound and its exact end is
    not tested, while a region whose size a field gives checks both. *)
 let test_constant_region () =
-  let open Wire_ocaml.Plan in
+  let open Wire_ocaml.Legacy_planner in
   let leaf = Codec.v "Leaf" Fun.id Codec.[ Field.v "v" uint32be $ Fun.id ] in
   let n = Field.v "n" uint8 in
   let constant =
@@ -1845,7 +1847,7 @@ let test_constant_region () =
 (* A region whose contents load no byte leaves its bound to the check after
    it, which covers its bytes; one whose contents are read checks its own. *)
 let test_region_left_to_next () =
-  let open Wire_ocaml.Plan in
+  let open Wire_ocaml.Legacy_planner in
   let size_f = Field.v "size" uint8 in
   let c =
     Codec.v "Exact"
@@ -1882,7 +1884,7 @@ let test_plan_signed_output () =
   in
   let codec = Codec.v "NegativeOutput" Fun.id Codec.[ negative $ Fun.id ] in
   let output =
-    match Wire_ocaml.Plan.outputs (Wire_ocaml.Plan.v codec) with
+    match (Wire_ocaml.Plan.v codec).outputs with
     | [ output ] -> output
     | outputs -> Alcotest.failf "%d outputs, expected 1" (List.length outputs)
   in

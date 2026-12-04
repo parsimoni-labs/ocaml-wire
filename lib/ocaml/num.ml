@@ -1,7 +1,7 @@
 (* How generated code holds integers, and how it writes a literal, an
    operation and a comparison on them, as OCaml or as F*. *)
 
-open Planner
+open Legacy_planner
 
 (* How the code holds integers. [Tagged] is [int]. [Boxed] is [int64] for
    values and [int] for positions; the stock compiler keeps such an [int64]

@@ -2,6 +2,7 @@ open Wire.Private
 open Layout
 module T = Types
 module P = Wire_ocaml.Plan
+module V = Wire_gen.Records
 open Walk
 
 (* A buffer of Rust lines. *)
@@ -24,13 +25,13 @@ let counter () =
    the Rust types of their values, and their members by label. *)
 
 type ctx = {
-  all : P.records;
-  r : P.record;
-  scope : P.Scope.t;
+  all : V.t;
+  r : V.record;
+  scope : Scope.t;
   up : string;  (** The path to the module that holds every record's. *)
 }
 
-let module_of (r : P.record) =
+let module_of (r : V.record) =
   match r.module_name with
   | Some n -> String.lowercase_ascii n
   | None -> invalid_arg "Rust_module.module_of: the root"
@@ -54,11 +55,11 @@ let named (s : T.struct_) =
       Option.map (fun n -> (Names.ocaml_label n, n, fld)) f.field_name)
     s.fields
 
-let min_size (r : P.record) =
+let min_size (r : V.record) =
   Wire.Private.struct_min_size (Wire.Private.validator_of_struct r.struct_)
 
 (* Whether a value of [typ] holds a borrow of the buffer it was read from. *)
-let rec typ_borrows : type a. P.records -> a T.typ -> bool =
+let rec typ_borrows : type a. V.t -> a T.typ -> bool =
  fun all typ ->
   match typ with
   | T.Optional { inner; _ } -> typ_borrows all inner
@@ -78,23 +79,23 @@ let rec typ_borrows : type a. P.records -> a T.typ -> bool =
   | T.Union { cases; _ } -> cases_borrow all cases
   | _ -> false
 
-and cases_borrow : type a k. P.records -> (a, k) T.case_branch list -> bool =
+and cases_borrow : type a k. V.t -> (a, k) T.case_branch list -> bool =
  fun all cases ->
   List.exists
     (fun (T.Case_branch { cb_inner; _ }) -> typ_borrows all cb_inner)
     cases
 
-and borrows all (r : P.record) =
+and borrows all (r : V.record) =
   List.exists
     (fun (_, _, T.Field f) -> typ_borrows all f.field_typ)
     (named r.struct_)
 
-let record_type all (r : P.record) =
+let record_type all (r : V.record) =
   if borrows all r then "Record<'a>" else "Record"
 
 (* Whether a value of [typ] holds a float, which is neither [Eq] nor
    [Hash]. *)
-let rec typ_floats : type a. P.records -> a T.typ -> bool =
+let rec typ_floats : type a. V.t -> a T.typ -> bool =
  fun all typ ->
   match typ with
   | T.Optional { inner; _ } -> typ_floats all inner
@@ -110,20 +111,20 @@ let rec typ_floats : type a. P.records -> a T.typ -> bool =
   | T.Union { cases; _ } -> cases_float all cases
   | _ -> false
 
-and cases_float : type a k. P.records -> (a, k) T.case_branch list -> bool =
+and cases_float : type a k. V.t -> (a, k) T.case_branch list -> bool =
  fun all cases ->
   List.exists
     (fun (T.Case_branch { cb_inner; _ }) -> typ_floats all cb_inner)
     cases
 
-and floats all (r : P.record) =
+and floats all (r : V.record) =
   List.exists
     (fun (_, _, T.Field f) -> typ_floats all f.field_typ)
     (named r.struct_)
 
 (* Whether a value of [typ] holds the list of an array or a repeat, a [Vec],
    which is not [Copy]. *)
-let rec typ_lists : type a. P.records -> a T.typ -> bool =
+let rec typ_lists : type a. V.t -> a T.typ -> bool =
  fun all typ ->
   match typ with
   | T.Optional { inner; _ } -> typ_lists all inner
@@ -134,13 +135,13 @@ let rec typ_lists : type a. P.records -> a T.typ -> bool =
   | T.Union { cases; _ } -> cases_list all cases
   | _ -> false
 
-and cases_list : type a k. P.records -> (a, k) T.case_branch list -> bool =
+and cases_list : type a k. V.t -> (a, k) T.case_branch list -> bool =
  fun all cases ->
   List.exists
     (fun (T.Case_branch { cb_inner; _ }) -> typ_lists all cb_inner)
     cases
 
-and lists all (r : P.record) =
+and lists all (r : V.record) =
   List.exists
     (fun (_, _, T.Field f) -> typ_lists all f.field_typ)
     (named r.struct_)
@@ -176,7 +177,7 @@ let rec typ_text : type a. ctx -> a T.typ -> string =
       | Some s -> store_type s
       | None -> fail_unsupported "its type, %a" T.pp_typ typ)
 
-let name_in (r : P.record) label =
+let name_in (r : V.record) label =
   match field_of r.struct_ label with Some (n, _) -> n | None -> ""
 
 let label_of_presence (o : P.output) =
@@ -188,42 +189,42 @@ let label_of_presence (o : P.output) =
 (* An accessor of [r] is named after its field, as the field of [r]'s record
    is: [ident n] for the field [n], [ident (n ^ "_present")] for its
    presence. *)
-let acc (r : P.record) m =
+let acc (r : V.record) m =
   match m with
-  | P.Scalar { field; _ } -> ident field.name
-  | P.Bytes { label; _ } | P.Elements { label; _ } -> ident (name_in r label)
-  | P.Sub { sub = { path = Some [ l ]; _ }; _ } -> ident (name_in r l)
-  | P.Present { presence; _ } -> (
+  | V.Scalar { field; _ } -> ident field.name
+  | V.Bytes { label; _ } | V.Elements { label; _ } -> ident (name_in r label)
+  | V.Sub { sub = { path = Some [ l ]; _ }; _ } -> ident (name_in r l)
+  | V.Present { presence; _ } -> (
       match label_of_presence presence with
       | Some l -> ident (name_in r l ^ "_present")
       | None -> ident (member_name m))
-  | P.Sub _ -> ident (member_name m)
-  | P.Choice { switch = { path = Some [ l ]; _ }; _ } -> ident (name_in r l)
-  | P.Choice _ -> ident (member_name m)
-  | P.Result { field; _ } -> ident field.name
+  | V.Sub _ -> ident (member_name m)
+  | V.Choice { switch = { path = Some [ l ]; _ }; _ } -> ident (name_in r l)
+  | V.Choice _ -> ident (member_name m)
+  | V.Result { field; _ } -> ident field.name
 
-let member (r : P.record) p = List.find_opt p r.P.members
+let member (r : V.record) p = List.find_opt p r.V.members
 
 let scalar r l =
-  member r (function P.Scalar { field; _ } -> field.label = l | _ -> false)
+  member r (function V.Scalar { field; _ } -> field.label = l | _ -> false)
 
-let bytes r l = member r (function P.Bytes b -> b.label = l | _ -> false)
+let bytes r l = member r (function V.Bytes b -> b.label = l | _ -> false)
 
 let elements r l =
-  member r (function P.Elements e -> e.label = l | _ -> false)
+  member r (function V.Elements e -> e.label = l | _ -> false)
 
 let sub r l =
-  member r (function P.Sub { sub; _ } -> sub.path = Some [ l ] | _ -> false)
+  member r (function V.Sub { sub; _ } -> sub.path = Some [ l ] | _ -> false)
 
 let present r l =
   member r (function
-    | P.Present { presence; _ } -> label_of_presence presence = Some l
+    | V.Present { presence; _ } -> label_of_presence presence = Some l
     | _ -> false)
 
 (* The casetype or union of label [l]. *)
 let choice r l =
   member r (function
-    | P.Choice { switch = { path = Some p; _ }; _ } ->
+    | V.Choice { switch = { path = Some p; _ }; _ } ->
         List.nth_opt (List.rev p) 0 = Some l
     | _ -> false)
 
@@ -231,7 +232,7 @@ let choice r l =
    OCaml constructor in CamelCase. *)
 let choice_module md = ident (String.lowercase_ascii md)
 
-let variants (arms : (P.arm * P.body) list) =
+let variants (arms : (P.arm * V.body) list) =
   let camel c =
     let v =
       String.concat ""
@@ -252,8 +253,8 @@ let variant arms (a : P.arm) = List.assoc a.presence.id (variants arms)
 
 (* A field read with one load from the view's array: at a constant offset
    inside the bytes a view of [r] holds. *)
-let direct (r : P.record) (f : P.field) =
-  match P.nodes r.plan with
+let direct (r : V.record) (f : P.field) =
+  match r.plan.P.nodes with
   | P.Prefix (fields, _) :: _ ->
       List.memq f fields && f.offset + width_bytes f.store <= r.fixed
   | _ -> false
@@ -262,7 +263,7 @@ let direct (r : P.record) (f : P.field) =
    those of the records and the bytes they hold. *)
 let holds arms =
   List.exists
-    (function _, (P.Held _ | P.Span_bytes _) -> true | _ -> false)
+    (function _, (V.Held _ | V.Span_bytes _) -> true | _ -> false)
     arms
 
 (* A field's value as an [i64], from the array [a] that holds its bytes. *)
@@ -282,7 +283,9 @@ let bind_rd b (f : P.field) ~at =
 let act_values b scope (a : P.act) =
   let sx = Walk.act_syntax scope in
   List.iter
-    (fun v -> pr b "let %s: i64 = %s;" v (P.act_value sx v a.body))
+    (fun v ->
+      pr b "let %s: i64 = %s;" v
+        (Wire_ocaml.Legacy_planner.act_value sx v a.body))
     a.sets
 
 let path_push path name =

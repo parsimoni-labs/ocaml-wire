@@ -4,9 +4,43 @@
     of [Wire_ocaml] do. Internal to {!Wire_rust}. *)
 
 module P = Wire_ocaml.Plan
+module V = Wire_gen.Records
 
 exception Unsupported of string
 (** Raised with the reason when a codec has a shape Rust cannot spell. *)
+
+(** What is known of the variables where an expression is written: the ranges of
+    the plan, narrowed by the conditions that passed, and the facts they
+    establish. *)
+module Scope : sig
+  type t
+
+  val v : P.t -> t
+  (** [v plan] knows the ranges of [plan] and no fact. *)
+
+  val facts : t -> P.facts
+  (** [facts s] is what [s] knows of the conditions. *)
+
+  val refine : t -> bool Wire.Private.Types.expr list -> t
+  (** [refine s conditions] is [s] once [conditions] passed. *)
+
+  val range : t -> int Wire.Private.Types.expr -> int * int
+  (** [range s e] bounds the values [e] takes in [s]. *)
+
+  val wide : t -> int Wire.Private.Types.expr -> bool
+  (** [wide s e] is {!Wire_gen.Plan.past_native} in [s]. *)
+
+  val nonnegative : t -> int Wire.Private.Types.expr -> bool
+  (** [nonnegative s e] is [true] when [e] is known not to be negative. *)
+
+  val forget : P.t -> t -> string list -> t
+  (** [forget plan s vars] is [s] where [vars] take any value of their range in
+      [plan] again, and no fact holds. *)
+end
+
+val slots : P.t -> P.output list -> P.output list
+(** [slots plan outputs] is the outputs among [outputs] a walk of [plan] holds
+    in mutable locals, nested past {!Wire_gen.Plan.slot_depth}. *)
 
 val fail_unsupported : ('a, Format.formatter, unit, 'b) format4 -> 'a
 (** [fail_unsupported fmt] raises {!Unsupported} with the formatted reason. *)
@@ -18,10 +52,10 @@ val refuse : codec:string -> string -> 'a
 val ident : string -> string
 (** [ident name] is {!Wire.Private.Names.rust_ident}. *)
 
-val member_name : P.member -> string
+val member_name : V.member -> string
 (** [member_name m] is the name of the accessor of [m]. *)
 
-val record_of_id : P.records -> int -> P.record
+val record_of_id : V.t -> int -> V.record
 (** [record_of_id all id] is the record of the codec [id] among [all]. Raises
     [Not_found] when none is. *)
 
@@ -37,18 +71,18 @@ val doc_string : string -> string
 val int_lit : int -> string
 (** [int_lit n] is the [i64] literal of [n]. *)
 
-val expr : P.Scope.t -> 'a Wire.Private.Types.expr -> string
+val expr : Scope.t -> 'a Wire.Private.Types.expr -> string
 (** [expr scope e] is [e] over the plan's variables, each an [i64]: an integer
     as an [i64], a condition as a [bool], compared on [u64] where [scope]
     decides an operand can leave the native int. Raises {!Unsupported} for an
     expression Rust cannot spell. *)
 
-val size_expr : P.Scope.t -> int Wire.Private.Types.expr -> string
+val size_expr : Scope.t -> int Wire.Private.Types.expr -> string
 (** [size_expr scope e] is the size [e] as an [i64]: one that can leave the
     native int is computed on [u64] and saturated by [sat] at the largest [i64],
     past any buffer. *)
 
-val act_syntax : P.Scope.t -> P.syntax
+val act_syntax : Scope.t -> Wire_ocaml.Legacy_planner.syntax
 (** [act_syntax scope] writes an action's parts in Rust, over [i64]s, as {!expr}
     does in [scope]. *)
 
@@ -105,7 +139,7 @@ val bits_at : string -> int -> Wire.Private.Layout.store -> string
     its view. *)
 
 val inputs : P.t -> P.field list
-(** [inputs plan] is {!Wire_ocaml.Plan.inputs}. *)
+(** [inputs plan] is the input parameters of [plan]. *)
 
 val input_args : P.t -> string
 (** [input_args plan] is [", v"] for each input, as the module's functions pass

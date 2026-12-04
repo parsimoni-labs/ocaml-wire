@@ -11,6 +11,7 @@
 open Wire.Private
 module T = Types
 module P = Wire_ocaml.Plan
+module V = Wire_gen.Records
 
 let target =
   if Array.exists (String.equal "--oxcaml") Sys.argv then `OxCaml else `OCaml
@@ -176,9 +177,7 @@ let pp_ops ppf (fields, setters) =
 
 (* The fields of [c] the root's setters write, each with its accessor. *)
 let setters c =
-  List.map
-    (fun (acc, (f : P.field)) -> (f.name, acc))
-    (P.settable (P.records c).root)
+  List.map (fun (acc, (f : P.field)) -> (f.name, acc)) (V.settable (V.v c).root)
 
 (* The module generated from [c] under its interface. *)
 let pp_case ppf (label, c, (src, intf)) =
@@ -462,12 +461,12 @@ let int_of (f : P.field) =
 let element_int ~m ~all (e : P.elems) =
   match (e.elem, e.body) with
   | Some sub, _ ->
-      let sr = List.find (fun (r : P.record) -> r.id = sub.codec_id) all in
+      let sr = List.find (fun (r : V.record) -> r.id = sub.codec_id) all in
       let md = m ^ "." ^ Option.get sr.module_name in
       let ints =
         List.filter_map
           (function
-            | P.Scalar { name; field } ->
+            | V.Scalar { name; field } ->
                 Option.map
                   (fun conv -> Fmt.str "%s (%s.%s x)" conv md name)
                   (int_of field)
@@ -488,17 +487,17 @@ let element_int ~m ~all (e : P.elems) =
    {!Diff_codecs.elements_outputs} and {!Diff_codecs.param_output} name them:
    the names, and their values from the view [v] in the module [path] of the
    scanner [m]. *)
-let rec view_tails ~m ~path ~all prefix (r : P.record) =
+let rec view_tails ~m ~path ~all prefix (r : V.record) =
   let global name = if prefix = "" then name else prefix ^ "_" ^ name in
   let parts =
     List.filter_map
       (function
-        | P.Bytes { name; label; at = Sized (P.Tail _); _ } ->
+        | V.Bytes { name; label; at = Sized (P.Tail _); _ } ->
             let g = global label in
             Some
               ( [ g ^ "_len"; g ^ "_sum" ],
                 Fmt.str "Diff_ocaml.tail_outputs %S (%s.%s v)" g path name )
-        | P.Elements { name; label; node = P.Elems e; _ } ->
+        | V.Elements { name; label; node = P.Elems e; _ } ->
             let g = global label in
             Option.map
               (fun conv ->
@@ -507,16 +506,16 @@ let rec view_tails ~m ~path ~all prefix (r : P.record) =
                     "Diff_codecs.elements_outputs %S (List.map %s (%s.%s v))" g
                     conv path name ))
               (element_int ~m ~all e)
-        | P.Result { name; field } ->
+        | V.Result { name; field } ->
             let g = Diff_codecs.param_output field.name in
             Some
               ( [ g ],
                 Fmt.str "[ (%S, %s (%s.%s v)) ]" g
                   (Option.get (int_of field))
                   path name )
-        | P.Sub { name; sub; presence } -> (
+        | V.Sub { name; sub; presence } -> (
             let sr =
-              List.find (fun (r : P.record) -> r.id = sub.codec_id) all
+              List.find (fun (r : V.record) -> r.id = sub.codec_id) all
             in
             let sub_path = m ^ "." ^ Option.get sr.module_name in
             match
@@ -543,7 +542,7 @@ let rec view_tails ~m ~path ~all prefix (r : P.record) =
 (* The backend of the views of the module [m], which hands out every output,
    checked against [m]'s fold of [ls] and against the codec [codec]. *)
 let pp_view_backend ppf ~m ~codec ~ls c =
-  let records = P.records c in
+  let records = V.v c in
   let tails, read_tails =
     view_tails ~m ~path:m ~all:records.records "" records.root
   in

@@ -1,14 +1,15 @@
 open Wire.Private
 open Layout
 module T = Types
-open Planner
+open Wire_gen.Plan
+open Legacy_planner
 open Emitter
 
 (* {1 The record module} *)
 
 (* What the cold walk raises, as the codec does: the frame, then each field's
    checks in field order, each in the order the codec runs them, the where
-   clause with the last field it reads ({!Planner.where_placed}). *)
+   clause with the last field it reads ({!Wire_gen.Plan.where_placed}). *)
 let raise_check ~src (f : field) c =
   let at = Fmt.str "(off + %d)" f.offset in
   match c.kind with
@@ -188,7 +189,7 @@ let pp_validate ~src ppf ~target ~plan ~size =
    the first field in order that fails a check where it fits, else the end of
    input. A [where] clause is checked with the last field it reads, as the
    refinement of that field the projection makes it, or before every field
-   when it reads none ({!Planner.where_placed}). *)
+   when it reads none ({!Wire_gen.Plan.where_placed}). *)
 
 (* Where each field of [fields] ends, by its variable. *)
 let field_ends fields =
@@ -1346,7 +1347,7 @@ let record_scope (s : T.struct_) =
 let record_plan ~maps c =
   let s = Gen.to_struct c in
   record_scope s;
-  let plan = plan_of ~maps:(maps_of maps) s in
+  let plan = planned (fun () -> Wire_gen.Plan.v ~maps:(maps_of maps) c) in
   match plan.nodes with
   | [] | [ Test _ ] -> (plan, 0)
   | [ Prefix (_, n) ] | [ Prefix (_, n); Test _ ] -> (plan, n)

@@ -160,8 +160,8 @@ type emitter = {
   data : S.t;
   plan : P.t;
   next_position : int ref;
-  positions : (int * P.Facts.t, S.t) Hashtbl.t;
-  upper_cache : (int * P.Facts.t, int) Hashtbl.t;
+  positions : (int * P.facts, S.t) Hashtbl.t;
+  upper_cache : (int * P.facts, int) Hashtbl.t;
   read_prefix : int ref;
 }
 
@@ -215,7 +215,7 @@ let rec value c facts pos =
         | After (base, size, _) ->
             S.(value c facts base +: uresize size c.cursor_width)
         | Choice (condition, signal, yes, no) -> (
-            match P.Facts.simplify facts condition with
+            match P.simplify facts condition with
             | T.Bool true -> value c facts yes
             | T.Bool false -> value c facts no
             | _ -> S.mux2 signal (value c facts yes) (value c facts no))
@@ -235,9 +235,10 @@ let rec upper c facts pos =
         match pos.node with
         | At (_, bound) -> bound
         | After (base, _, size) ->
-            bounded_add c (upper c facts base) (snd (P.range c.plan size))
+            bounded_add c (upper c facts base)
+              (snd (P.range c.plan.P.ranges size))
         | Choice (condition, _, yes, no) -> (
-            match P.Facts.simplify facts condition with
+            match P.simplify facts condition with
             | T.Bool true -> upper c facts yes
             | T.Bool false -> upper c facts no
             | _ -> Base.Int.max (upper c facts yes) (upper c facts no))
@@ -404,7 +405,7 @@ and emit_region c facts state limit size at_most body =
 
 and emit_gate c facts state limit predicate present children body =
   let condition = expr state.env predicate in
-  let branch_facts = P.Facts.assume facts predicate true in
+  let branch_facts = P.assume facts predicate true in
   let child = nodes c branch_facts state limit body in
   let env =
     List.fold_left
@@ -429,7 +430,7 @@ let check_interface ~capacity ~max_length ~data ~length =
   then invalid_arg "Wire_hardcaml: invalid bounded input interface"
 
 let v ?pipeline ?max_length ~capacity ~data ~length plan =
-  (match (P.inputs plan, P.results plan) with
+  (match (plan.P.inputs, plan.P.results) with
   | [], [] -> ()
   | _ -> invalid_arg "Wire_hardcaml: parameters");
   let max_length = Option.value ~default:capacity max_length in
@@ -454,25 +455,25 @@ let v ?pipeline ?max_length ~capacity ~data ~length plan =
     delay c (anchor "wire_decode_scope_next" S.(length <=: int max_length))
   in
   let result =
-    nodes c P.Facts.empty
+    nodes c P.no_facts
       {
         ok = in_scope;
         pos = position c (At (cursor c native_zero, 0));
         env = [];
       }
       (position c (At (cursor c length, max_length)))
-      (P.nodes plan)
+      plan.P.nodes
   in
   let raw_fields =
     List.map
       (fun (o : P.output) -> (o.name, delay c (get result.env o.id)))
-      (P.outputs plan)
+      plan.P.outputs
   in
   let fields = masked_fields result.ok raw_fields in
   let accepted = anchor "wire_decode_accept" result.ok in
   let raw_consumed =
     anchor "wire_decode_consumed"
-      (S.uresize (delay c (value c P.Facts.empty result.pos)) integer_width)
+      (S.uresize (delay c (value c P.no_facts result.pos)) integer_width)
   in
   {
     in_scope;

@@ -950,10 +950,10 @@ module type OCAML_INDEX = sig
   val scan_refused : (string * string) list
 end
 
-(* Why a generated form has no setter for a record: {!Wire_ocaml.Plan.settable}
+(* Why a generated form has no setter for a record: {!Wire_gen.Records.settable}
    documents a setter only for an integer or a bitfield at a constant offset
    that no constraint, enum, size, presence or where clause reads. *)
-let no_setter = "no field a setter writes in place (Wire_ocaml.Plan.settable)"
+let no_setter = "no field a setter writes in place (Wire_gen.Records.settable)"
 
 (* Why a sampled shape the index lacks has no generated module: nothing the
    generator documents. *)

@@ -148,7 +148,7 @@ let identity = function
 (* {2 The function} *)
 
 let fields ~codec ~name plan r =
-  let top = top (P.nodes plan) in
+  let top = top plan.P.nodes in
   List.map
     (fun n ->
       match List.assoc_opt n top with
