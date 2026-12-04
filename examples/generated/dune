@@ -6,10 +6,15 @@
 ; drifts from its codec and [dune promote] refreshes it. Without ocamlformat
 ; the checks are skipped and the committed copies build as they are.
 
+(library
+ (name example_modules)
+ (modules example_modules)
+ (libraries space net wire wire.ocaml))
+
 (executable
  (name gen)
  (modules gen)
- (libraries space net wire wire.ocaml))
+ (libraries example_modules wire.ocaml))
 
 (rule
  (targets clcw.ml.raw clcw.mli.raw)

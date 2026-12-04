@@ -3,10 +3,15 @@
  (modules schemas)
  (libraries wire bytesrw))
 
+(library
+ (name ocaml_modules)
+ (modules ocaml_modules)
+ (libraries schemas net wire wire.ocaml))
+
 (executable
  (name gen)
  (modules gen)
- (libraries schemas net wire wire.ocaml fmt))
+ (libraries ocaml_modules wire.ocaml))
 
 ; One rule per module under test, as Wire_ocaml.main reads its command line.
 

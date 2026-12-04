@@ -1,0 +1,9 @@
+(** The modules the application benchmarks generate, which their generator
+    writes and test/next lowers for every language. *)
+
+val frame_loss : Wire_ocaml.reduce
+(** [frame_loss] is the reduction {!Space.frame_loss} of the TM frame modules.
+*)
+
+val all : Wire_ocaml.t list
+(** [all] is g_space_packet, g_whole_packet, g_tm_frame, g_itch and g_ouch. *)
