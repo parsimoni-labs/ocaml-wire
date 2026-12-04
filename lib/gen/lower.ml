@@ -28,20 +28,60 @@ let defines name items =
 
 let calls name (f : Ir.fn) = Lower_walk.calls name f.body
 
+(* The steps of each fold of [parts]. *)
+let fold_steps target (parts : Parts.t) ~opt =
+  match parts.walk with
+  | None -> []
+  | Some w ->
+      List.concat_map
+        (fun f ->
+          Option.value ~default:[]
+            (opt (Parts.step_of f.Parts.name) (fun () ->
+                 C.fold_steps target w.plan f)))
+        w.folds
+
+(* The members [built] and the steps [folds], with [check'] and [refused]
+   where one of them or of [readers] calls them. *)
+let members ~readers ~check' ~refused built folds =
+  let fns l = List.filter_map (function Ir.Fn f -> Some f | _ -> None) l in
+  let readers = List.filter_map Fun.id built @ folds @ fns readers in
+  let read name = function
+    | Some f when List.exists (calls name) readers -> Some f
+    | _ -> None
+  in
+  List.map
+    (fun f -> Ir.Fn f)
+    (List.filter_map Fun.id
+       ([ read "check'" check'; read "refused" refused ] @ built)
+    @ folds)
+
+(* The plan the walk follows and the size of its record, where constant. *)
+let walked (parts : Parts.t) =
+  match (parts.walk, parts.record) with
+  | Some w, _ -> (Some w.plan, w.views.size)
+  | None, Some (plan, size) -> (Some plan, Some size)
+  | None, None -> (None, None)
+
+(* [f ()] where each part [needs] names is held, else [name] left out with
+   the reason of the first that is not. *)
+let built ~left ~why name needs f =
+  match List.find_opt (fun (_, held) -> not held) needs with
+  | None -> f ()
+  | Some (part, _) ->
+      left name (why part);
+      None
+
 (* The members of [d] that check its records, [readers] the other members of
    the module. [check'] and [refused] are written only where a member reads
-   them. *)
-let items (target : Target.t) (Decl.T d) ~types ~readers ~left =
+   them. A member built from a part Lower does not write is left out with
+   the reason of that part, which [why] gives. *)
+let items (target : Target.t) (Decl.T d) ~types ~readers ~left ~why =
   let parts = d.parts in
   let codec = parts.codec in
-  let walk_plan, size =
-    match (parts.walk, parts.record) with
-    | Some w, _ -> (Some w.plan, w.views.size)
-    | None, Some (plan, size) -> (Some plan, Some size)
-    | None, None -> (None, None)
-  in
+  let walk_plan, size = walked parts in
   let record_plan = Option.map fst parts.record in
   let opt name f = C.lowered ~left:(left name) f in
+  let built = built ~left ~why in
   let check' =
     Option.bind walk_plan (fun plan ->
         opt "check'" (fun () -> C.check' target plan ~size))
@@ -50,54 +90,42 @@ let items (target : Target.t) (Decl.T d) ~types ~readers ~left =
     match record_plan with Some p -> Some p | None -> walk_plan
   in
   let refused =
-    match (error_plan, size) with
-    | Some plan, Some size ->
-        opt "refused" (fun () -> C.refused target ~codec plan ~size)
-    | _ -> None
+    built "refused"
+      [ ("size", Option.is_some size) ]
+      (fun () ->
+        opt "refused" (fun () ->
+            C.refused target ~codec (Option.get error_plan)
+              ~size:(Option.get size)))
   in
   let validate =
-    match (walk_plan, check', refused) with
-    | Some plan, Some _, Some _ -> Some (C.validate target plan)
-    | _ -> None
+    built "validate"
+      [ ("check'", Option.is_some check'); ("refused", Option.is_some refused) ]
+      (fun () -> Some (C.validate target (Option.get walk_plan)))
   in
   let check =
-    match (walk_plan, size, refused) with
-    | Some plan, Some size, Some _ when defines "t" types ->
-        Some (C.check target plan ~size)
-    | Some plan, Some size, None when defines "t" types && C.frame_only plan ->
-        Some (C.check target plan ~size)
-    | _ -> None
+    let frame_only = Option.fold ~none:false ~some:C.frame_only walk_plan in
+    built "check"
+      [
+        ("size", Option.is_some size);
+        ("records", defines "t" types);
+        ("refused", Option.is_some refused || frame_only);
+      ]
+      (fun () ->
+        Some (C.check target (Option.get walk_plan) ~size:(Option.get size)))
   in
   let decode =
-    match (record_plan, size, refused) with
-    | Some plan, Some size, Some _ when defines "record" types ->
-        opt "decode" (fun () -> C.decode target plan ~size)
-    | _ -> None
+    built "decode"
+      [
+        ("record", Option.is_some record_plan);
+        ("records", defines "record" types);
+        ("refused", Option.is_some refused);
+      ]
+      (fun () ->
+        opt "decode" (fun () ->
+            C.decode target (Option.get record_plan) ~size:(Option.get size)))
   in
-  let folds =
-    match parts.walk with
-    | None -> []
-    | Some w ->
-        List.concat_map
-          (fun f ->
-            Option.value ~default:[]
-              (opt (Parts.step_of f.Parts.name) (fun () ->
-                   C.fold_steps target w.plan f)))
-          w.folds
-  in
-  let fns l = List.filter_map (function Ir.Fn f -> Some f | _ -> None) l in
-  let readers =
-    List.filter_map Fun.id [ check; validate; decode ] @ folds @ fns readers
-  in
-  let read name = function
-    | Some f when List.exists (calls name) readers -> Some f
-    | _ -> None
-  in
-  List.map
-    (fun f -> Ir.Fn f)
-    (List.filter_map Fun.id
-       [ read "check'" check'; read "refused" refused; validate; decode; check ]
-    @ folds)
+  let folds = fold_steps target parts ~opt in
+  members ~readers ~check' ~refused [ validate; decode; check ] folds
 
 (* One concatenation, in this order: the types, these members, the members of
    the records, the loops, the reductions. Each lane adds its own line. The
@@ -108,6 +136,14 @@ let items (target : Target.t) (Decl.T d) ~types ~readers ~left =
 let lowered target (Decl.T d as decl) =
   let out = ref [] in
   let left name why = out := (name, why) :: !out in
+  (* Why a part is not written: a member's reason, or the codec's for a
+     part it has not. *)
+  let why part =
+    match List.assoc_opt part (!out @ d.parts.absent) with
+    | Some why -> why
+    | None when part = "size" -> "the error of a record of variable size"
+    | None -> part ^ " is not written"
+  in
   let types, records =
     match
       C.lowered ~left:(left "records") (fun () ->
@@ -122,7 +158,9 @@ let lowered target (Decl.T d as decl) =
   in
   let reductions = Lower_reduce.items target decl in
   let others = records @ loops @ reductions in
-  let items = types @ items target decl ~types ~readers:others ~left @ others in
+  let items =
+    types @ items target decl ~types ~readers:others ~left ~why @ others
+  in
   let wide =
     (match d.parts.record with Some (p, _) -> p.wide | None -> false)
     || match d.parts.walk with Some w -> w.plan.wide | None -> false
