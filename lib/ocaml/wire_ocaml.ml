@@ -159,18 +159,28 @@ let fstar ?fields ~codec c =
 let building : target =
   match Sys.ocaml_release.extra with Some (_, "ox") -> `OxCaml | _ -> `OCaml
 
-type 'r fold = 'r Wire_gen.Parts.fold
+(* A fold and a reduction as the writer reads them, and as declared for
+   every language ({!gen}). *)
+type 'r fold = { parts : 'r Wire_gen.Parts.fold; gen : 'r Wire_gen.fold }
 
-let fold_paths = Wire_gen.Parts.fold_paths
-let fold = Wire_gen.Parts.fold
+let fold_paths ?name paths =
+  {
+    parts = Wire_gen.Parts.fold_paths ?name paths;
+    gen = Wire_gen.fold_paths ?name paths;
+  }
 
-type reduce = Reduce_module.t
+let fold ?name fields =
+  { parts = Wire_gen.Parts.fold ?name fields; gen = Wire_gen.fold ?name fields }
+
+type reduce = { reduce : Reduce_module.t; declared : Wire_gen.reduce }
 
 type reduction = Reduce_module.packed =
   | R : 'a Wire.Private.Reduce.t -> reduction
 
-let reduce = Wire_gen.Parts.reduce
-let reduction (r : reduce) = (r.name, r.reduction)
+let reduce ?name r =
+  { reduce = Wire_gen.Parts.reduce ?name r; declared = Wire_gen.reduce ?name r }
+
+let reduction r = (r.reduce.name, r.reduce.reduction)
 
 type t =
   | T : {
@@ -185,8 +195,10 @@ type t =
       -> t
 
 let writer (T t) =
-  Writer.v ~target:t.target ~simd:t.simd ?maps:(named t.maps) ~folds:t.folds
-    ~reduces:t.reduces t.codec
+  Writer.v ~target:t.target ~simd:t.simd ?maps:(named t.maps)
+    ~folds:(List.map (fun f -> f.parts) t.folds)
+    ~reduces:(List.map (fun r -> r.reduce) t.reduces)
+    t.codec
 
 let v ?name ?(target = building) ?(simd = false) ?(folds = []) ?(reduces = [])
     ?maps codec =
@@ -205,6 +217,22 @@ let v ?name ?(target = building) ?(simd = false) ?(folds = []) ?(reduces = [])
 let declared = v
 let name (T t) = t.name
 let to_ml t = Writer.ml (writer t)
+
+type codec = Codec : 'r Wire.Codec.t -> codec
+
+let codec (T t) = Codec t.codec
+
+let gen (T t) =
+  let map m =
+    let (Typ wire) = m.typ in
+    Wire_gen.map m.path ~typ:m.ocaml wire
+  in
+  Wire_gen.v ~name:t.name ~simd:t.simd
+    ~folds:(List.map (fun f -> f.gen) t.folds)
+    ~reduces:(List.map (fun r -> r.declared) t.reduces)
+    ?maps:(Option.map (List.map map) t.maps)
+    t.codec
+
 let to_mli t = Writer.mli (writer t)
 
 (* {2 The generator's command line} *)
