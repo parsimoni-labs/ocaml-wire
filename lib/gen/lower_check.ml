@@ -266,7 +266,8 @@ let check (plan : Plan.t) ~size =
     (Result (Named "t", Err))
     body
 
-(* The value of a field in its carrier, from [x] held as [rep]. *)
+(* The value of a field in its carrier, from [x] held as [rep]: a field of 8
+   bytes as the walk holds its word. *)
 let carried rep (f : field) x =
   let i = W.conv ~from:rep ~into:Int x in
   if f.bit then cmp rep Ne x (int rep 0)
@@ -279,8 +280,34 @@ let carried rep (f : field) x =
     | Layout.Int { width = 32; signed; _ } ->
         Ir.Wrap ((if signed then S32 else U32), i)
     | Layout.Bits _ -> i
-    | Layout.Int _ | Layout.Num _ | Layout.Bytes _ ->
-        W.unsupported "a field of 64 bits, a float or bytes"
+    | Layout.Num { kind = Uint; _ } -> Ir.Wrap (U63, i)
+    | Layout.Num { kind = Uint64; _ } -> Ir.Wrap (U64, x)
+    | Layout.Num { kind = Sint64; _ } -> W.as_rep I64 x
+    | Layout.Num { kind = Float; bytes = 4; _ } -> Ir.Wrap (F32, x)
+    | Layout.Num { kind = Float; _ } -> Ir.Wrap (F64, x)
+    | Layout.Int _ | Layout.Bytes _ -> W.unsupported "a field of bytes"
+
+(* How the walk [w] holds the value of [f]. *)
+let held (w : W.w) (f : field) =
+  let vr = W.values_rep w in
+  if Layout.is_word f.store then if vr = Ir.Int then Ir.I64 else vr else vr
+
+(* The type of [f]'s value as the codec decodes it. *)
+let carrier_ty (f : field) : Ir.ty =
+  if f.bit then Bool
+  else
+    match f.store with
+    | Layout.Int { width = 8; signed; _ } -> Carrier (if signed then S8 else U8)
+    | Layout.Int { width = 16; signed; _ } ->
+        Carrier (if signed then S16 else U16)
+    | Layout.Int { width = 32; signed; _ } ->
+        Carrier (if signed then S32 else U32)
+    | Layout.Num { kind = Uint; _ } -> Carrier U63
+    | Layout.Num { kind = Uint64; _ } -> Carrier U64
+    | Layout.Num { kind = Sint64; _ } -> Rep I64
+    | Layout.Num { kind = Float; bytes = 4; _ } -> Carrier F32
+    | Layout.Num { kind = Float; _ } -> Carrier F64
+    | Layout.Int _ | Layout.Bits _ | Layout.Bytes _ -> Rep Int
 
 (* [decode buf ~off]: the record, or the codec's error. *)
 let decode (t : Target.t) (plan : Plan.t) ~size =
@@ -305,8 +332,7 @@ let decode (t : Target.t) (plan : Plan.t) ~size =
               Make
                 ( "record",
                   List.map
-                    (fun (f : field) ->
-                      carried (W.values_rep w) f (W.value w f.id))
+                    (fun (f : field) -> carried (held w f) f (W.value w f.id))
                     fields );
             ] ))
   in
@@ -347,16 +373,16 @@ let arg (t : Target.t) (w : W.w) (a : Parts.arg) =
   match a with
   | Cases _ -> W.unsupported "a fold that hands the case of a union"
   | Value { label; field; value; own; default; layered; layer } ->
-      let v = carried (W.values_rep w) field (W.output_value w value) in
+      let rep = held w field in
+      let v = carried rep field (W.output_value w value) in
       let v =
         match (own, default) with
         | Some p, true -> (
             let d =
               match field.default with
               | Some d when field.bit -> Ir.Bool (not (Int64.equal d 0L))
-              | Some d ->
-                  carried (W.values_rep w) field (Ir.Int (W.values_rep w, d))
-              | None -> carried (W.values_rep w) field (int (W.values_rep w) 0)
+              | Some d -> carried rep field (Ir.Int (rep, d))
+              | None -> carried rep field (int rep 0)
             in
             match W.output_value w p with
             | Ir.Bool true -> v
@@ -381,18 +407,7 @@ let arg_ty (t : Target.t) (a : Parts.arg) : Ir.label * Ir.ty =
   match a with
   | Cases _ -> W.unsupported "a fold that hands the case of a union"
   | Value { label; field; own; default; layered; _ } ->
-      let ty : Ir.ty =
-        if field.bit then Bool
-        else
-          match field.store with
-          | Layout.Int { width = 8; signed; _ } ->
-              Carrier (if signed then S8 else U8)
-          | Layout.Int { width = 16; signed; _ } ->
-              Carrier (if signed then S16 else U16)
-          | Layout.Int { width = 32; signed; _ } ->
-              Carrier (if signed then S32 else U32)
-          | _ -> Rep Int
-      in
+      let ty = carrier_ty field in
       let ty = if Option.is_some own && not default then Ir.Option ty else ty in
       let ty = if layered then Ir.Option ty else ty in
       ((if t.labels then Lab label else Pos), ty)
