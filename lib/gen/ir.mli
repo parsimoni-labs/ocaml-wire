@@ -10,7 +10,9 @@
 
 type rep =
   | Int  (** The codec's 63-bit int: OCaml's [int], an [i64] in Rust. *)
-  | I32  (** [int32], which OCaml's 32-bit stores take. *)
+  | I32
+      (** [int32], which OCaml's 32-bit loads and stores take: [int32_u] on
+          OxCaml. *)
   | I64  (** [int64]. *)
   | U64  (** OxCaml's unboxed [int64_u]. *)
 
@@ -18,9 +20,11 @@ type width = W8 | W16 | W32 | W64
 type endian = Big | Little
 type sign = Signed | Unsigned
 
-(** The type a field's accessor answers: [Wire_runtime.UInt16.t], [u16]; a float
-    from its 32 or 64 bits. *)
-type carrier = U8 | U16 | U32 | U63 | U64 | F32 | F64
+(** The type a field's accessor answers: [Wire_runtime.UInt16.t], [u16],
+    [Wire_runtime.SInt16.t]; a float from its 32 or 64 bits. Its value in the
+    walk is an {!constructor-Int}, an {!constructor-I64} for [U64] and [F64], an
+    {!constructor-I32} for [F32]. *)
+type carrier = U8 | U16 | U32 | U63 | U64 | S8 | S16 | S32 | F32 | F64
 
 (** How an argument is passed: positionally, labelled or optional. *)
 type label = Pos | Lab of string | Opt of string
@@ -45,6 +49,7 @@ type ty =
   | Poly of string  (** A type the caller picks: a fold's ['acc]. *)
   | Fun of (label * ty) list * ty  (** The caller's [f] and [invalid]. *)
   | Lanes of int * width  (** A SIMD register of that many lanes. *)
+  | Err  (** The codec's error: [Wire_runtime.Error.t]. *)
 
 type var = private { name : string; ty : ty; id : int }
 
@@ -140,6 +145,8 @@ type t =
   | While of t * t  (** One poll an iteration on OCaml. *)
   | Each of { vars : var list; over : over; body : t; collect : bool }
       (** [body] on each frame of [over]; with [collect] the list of its values.
+          [vars] are the frame, a window, of {!Chunks}, or the offset and the
+          length of {!Pairs}, after the frame's index where there is one more.
       *)
   | Join of { name : string; params : var list; body : t; in_ : t }
       (** A local function the cases of a dispatch jump to; a loop where [body]
@@ -210,6 +217,9 @@ type item =
       name : string;
       fields : (string * ty) list;
       pp : bool;
+      abstract : bool;
+          (** Its fields hidden by the interface: a view, which only a check
+              makes. *)
       doc : string;
     }
   | Sub of string * item list  (** The submodule of a record a field holds. *)
