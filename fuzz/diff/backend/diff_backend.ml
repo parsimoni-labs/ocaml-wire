@@ -355,6 +355,15 @@ let regressions =
        field, where its own validator and the codec's decoder answer the end
        of input at that offset. *)
     { codec = "zeroterm"; input = ""; property = "decode at offset 1" };
+    (* Open defect of the next form: the [refused] Wire_gen.ir lowers for a
+       constraint on a field of a nested record names the field alone, [b],
+       where the codec names its path, [f1.b]: a = 4 breaks [b]'s constraint
+       a < 4 in the record of [f1]. *)
+    {
+      codec = "smp43_(u64be,fconstraint)";
+      input = "\000\000\000\000\000\000\000\000\004\000";
+      property = "validate at offset 0";
+    };
   ]
 
 (* {1 Outcomes} *)
