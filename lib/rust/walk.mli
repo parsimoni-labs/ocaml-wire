@@ -86,10 +86,6 @@ val act_syntax : Scope.t -> Wire_ocaml.Legacy_planner.syntax
 (** [act_syntax scope] writes an action's parts in Rust, over [i64]s, as {!expr}
     does in [scope]. *)
 
-val shift_prelude : string
-(** [shift_prelude] defines [lsl] and [lsr], OCaml's shifts, which {!expr} calls
-    where Rust's shifts do not agree with them. *)
-
 (** {1 Types and loads} *)
 
 val endian_suffix : Wire.Private.Types.endian -> string

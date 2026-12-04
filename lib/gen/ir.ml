@@ -138,6 +138,7 @@ type attr =
   | Inline_never
   | Zero_alloc
   | Zero_alloc_assume_error
+  | Method
   | Local of var
 
 type req = Holds of var * int | Is of var * t

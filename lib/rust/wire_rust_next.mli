@@ -9,6 +9,11 @@ val to_rs : Wire_gen.t -> string
 (** [to_rs m] is the source of [m]'s module. Raises [Invalid_argument] naming
     what Rust does not cover: a map, [~simd:true]. *)
 
+val print : Wire_gen.Ir.modl -> string
+(** [print m] is the source of the code tree [m], which {!to_rs} prints of the
+    tree {!Wire_gen.ir} lowers. Raises [Invalid_argument] naming a node Rust
+    cannot spell: a lane, an extern map. *)
+
 val main : Wire_gen.t list -> unit
 (** [main ms] is a generator's command line, [gen.exe FILE...]: it writes each
     [<name>.rs] of [ms], and exits with status 2 on a file that names no module

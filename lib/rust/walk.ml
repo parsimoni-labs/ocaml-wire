@@ -254,18 +254,6 @@ and wide scope (e : int T.expr) =
 let size_expr scope e =
   if Scope.wide scope e then Fmt.str "sat(%s)" (wide scope e) else expr scope e
 
-let shift_prelude =
-  {|// OCaml's [lsl] and [lsr] on the tagged integer [2a + 1], with the count
-// taken modulo 64 as the machine does.
-#[inline(always)]
-fn lsl(a: i64, b: i64) -> i64 { (a << 1).wrapping_shl(b as u32) >> 1 }
-
-#[inline(always)]
-fn lsr(a: i64, b: i64) -> i64 {
-    ((((a << 1) | 1) as u64).wrapping_shr(b as u32) as i64) >> 1
-}
-|}
-
 (* {1 Rust types and loads} *)
 
 let endian_suffix = function T.Big -> "be" | T.Little -> "le"
