@@ -1,18 +1,24 @@
-# The scanner, proved against 3d.exe
+# The generated code, proved against 3d.exe
 
-For each codec opted in, F* proves that the fold with a visitor of the
-module `Wire_ocaml` writes, `fold_step` and its `fold_step_within`, and
-the walks of a frame of its loops answer what the parser EverParse writes
-for the codec's 3D projection answers, on the same bytes. The F* is not a
-model: it is the code the emitter writes, printed by the walk that prints
-the OCaml, its operations and loads written as calls into the primitives
-`WireGen.OCaml`.
+For every codec `Wire_ocaml` accepts, F* proves each function of the
+module it writes, on OCaml and on OxCaml, against the parser EverParse
+writes for the codec's 3D projection. That covers the check, the accessors
+and setters of the views, the values (`decode`, `encode`, `size` and the
+function that finds the error) and the folds, with their loops, reductions
+and vector lanes. The F* is not a model. It is the tree of code that the
+walk over the plan builds (`Code`,
+[docs/execution.md](../../docs/execution.md#generated-code)), written by
+the F* printer, its operations and loads written as calls into the
+primitives `WireGen.OCaml`. The OCaml and the OxCaml are the same tree
+written by their own printers.
 
 ```
 make prove     # needs EverParse in ~/.local/everparse (or EVERPARSE)
 ```
 
-## The theorem
+## The theorems
+
+### The fold of one record
 
 The fold holds each value as an `int64` and calls its visitor by name.
 `<M>.StepProof.fold_step_is_3d`, for every `buf`, `off`, `len` and `init`,
@@ -56,23 +62,78 @@ Hence, for the code F* checks:
   an `int64` comparison signed, as OCaml's on `int64` is;
 - the code terminates and raises nothing: it is `Tot`.
 
-### The OxCaml scanner
+The same holds of every function below. Its loads and stores require their
+bytes to lie in the buffer, its operations their results to fit, and it is
+`Tot`.
 
-The module `Wire_ocaml.to_ml` writes for `` ~target:`OxCaml `` holds values and
-positions as `int64_u`. Its step functions are rendered by the same walk as
-`M.OxStep`, each `int64_u` as its 64-bit pattern, an F* `int64`, and each
-OxCaml primitive as the primitive of `WireGen.OCaml` that means the same
-(`U.add` as `P.int64_add`, `L.u16le_at` as `P.u16le_at`, `B.offset` as
-`P.offset`, the literal `#5L` as `5`). `M.OxStepProof.fold_step_is_3d` is
-the theorem above, word for word, of the OxCaml code, whose step functions
-hand `S.valid` each output as an `int64` (`U.to_int64`). So the OxCaml
-scanner too accepts exactly what 3d.exe's parser accepts, hands out the
-same values and loads nothing outside the buffer (its loads at an
-`int64_u` position require the bytes there); its `int64_u` arithmetic is
-modulo 2^64, so where it would wrap the answer would differ from the
-parser's, which the proof excludes. The sign of one `logor` that tests
-`off` and `len` in its `fold_step_within` rejects exactly the windows that
-leave the buffer.
+### The check
+
+`check` answers a view exactly where the 3D parser accepts a prefix of the
+window, and the view's size is the bytes the parser consumed; it answers an
+error everywhere else, a window that leaves the buffer included. `validate`
+answers the same as a `result` with no view.
+
+### The accessors
+
+For a view `check` answered, on the bytes it checked, each accessor answers
+its field's value in the parser's value, read as `Flat.answer` reads it,
+and a presence whether the field's casetype holds its second case. On any
+bytes, the bytes changed after the check included, each accessor reads only
+inside the buffer and raises nothing, as
+[docs/execution.md](../../docs/execution.md#generated-code) requires.
+
+### The setters
+
+A store is state passing over the buffer's `Seq`, so `set_<f> v` on the
+bytes `s` gives the bytes `s'`. `s'` differs from `s` only in the bytes of
+`f`, the accessor of `f` on `s'` answers `v` for every `v` its carrier
+holds, and no store leaves the buffer. The labelled `write` of a fixed
+record is the setters of its fields in one store: the parser reads the
+values it was given back from the bytes it writes.
+
+### The values
+
+Where `encode v` answers bytes, the parser accepts them whole and reads `v`
+back (`Flat.spec (encode v) == Some (v, size v)`), and `size v` is their
+length. `encode` refuses exactly the values that break a size, a presence or
+a check. `decode` answers the parser's value where the parser accepts and an
+error where it fails. The function that finds the error reads only inside
+the window and terminates; which field and offset it names is the
+interpreted codec's, as 3D has no error of that form, and the differential
+tests compare it.
+
+### The folds and their loops
+
+A fold answers the fold of its records' answers, in order, over the records
+3D's parser of a list of records reads: the frames `len / stride` counts
+for `fold_step_frames`, the frames of the index for `fold_step_index`. The
+printer writes a loop as a recursive function with a measure, the bytes
+left, so F* proves it ends. The unrolled frame loop and the pipelined index
+loop are the trees the walk builds for them and are proved as they are,
+not as the simple loop they replace. A reduction (`Reduce.sum`, `min`,
+`max`, `count`, `any`, `all` and `pair`) answers its operation folded over
+the fields the parser reads. On OxCaml a vector loop holds its lanes as a
+tuple of `int64`, each vector operation a primitive of `WireGen.OCaml`
+applied to each lane, and answers the same as the scalar loop.
+
+### OxCaml
+
+The module `Wire_ocaml.to_ml` writes for `` ~target:`OxCaml `` holds
+values and positions as `int64_u`. Each of its functions is written by the
+F* printer from its own tree; its step functions are `M.OxStep`, each
+`int64_u` as its 64-bit pattern, an F* `int64`, and each OxCaml primitive
+as the primitive of `WireGen.OCaml` that means the same (`U.add` as
+`P.int64_add`, `L.u16le_at` as `P.u16le_at`, `B.offset` as `P.offset`, the
+literal `#5L` as `5`). `M.OxStepProof.fold_step_is_3d` is the theorem
+above, word for word, of the OxCaml code, whose step functions hand
+`S.valid` each output as an `int64` (`U.to_int64`). So the OxCaml scanner
+too accepts exactly what 3d.exe's parser accepts, hands out the same
+values and loads nothing outside the buffer (its loads at an `int64_u`
+position require the bytes there); its `int64_u` arithmetic is modulo
+2^64, so where it would wrap the answer would differ from the parser's,
+which the proof excludes. The sign of one `logor` that tests `off` and
+`len` in its `fold_step_within` rejects exactly the windows that leave the
+buffer.
 
 ### The walks of the frame loops
 
@@ -101,23 +162,17 @@ frame's bytes, reads no byte outside the buffer, and reads none before
 it is known. A walk that reads none of `stop` is stated for every frame
 length `stride` of at least `need` bytes.
 
-The loops themselves (the cursor, `last`, four frames an iteration, the
+The loops around them (the cursor, `last`, four frames an iteration, the
 batch too short for the loop, the index's offsets and lengths, the test
-`known` and the loads ahead they guard) are not rendered: F* has no
-`while` or `ref` that the OCaml's tree maps to. `Plan.Frames` and
-`Plan.Loop` prove of the plan model of `fold_frames`' control that it
-visits the frames `len / stride` counts, in order, each in the buffer,
-and that a field it loads ahead lies in its frame; the model of
-`fold_step_index`'s pipelined loop is being written apart. What the
-frames' theorems above leave to the loop is exactly their premises: that
+`known` and the loads ahead it guards) are proved with the folds above.
+Each premise of a frame's theorem is a fact the loop's proof establishes:
 the frame lies in the buffer and holds `need` bytes when walked with this
-walk, and that a field passed in was loaded at the frame's start. The
-theorem the loops call for, their result as the fold of the frames'
-answers in order, is not stated here.
+walk, and a field passed in was loaded at the frame's start.
 
 ## What is generated
 
-`Wire_ocaml.fstar ~codec:M c` returns twenty-one modules, which
+`Wire_ocaml.fstar ~codec:M c` returns the modules below, each function
+group with its proof and its OxCaml twin (`M.Ox...`), which
 `scripts/fstar-gen/gen.exe` writes with `M.3d` (`Wire.Everparse.write
 ~mode:`Standalone ~name:M`):
 
@@ -130,7 +185,12 @@ answers in order, is not stated here.
 | `M.OxStep.fst`, `M.OxStepProof.fsti`, `M.OxStepProof.fst` | the same as `M.Step` and `M.StepProof`, of the OxCaml scanner's step functions, which call the same `M.Visitor` |
 | `M.Frames.fst`, `M.FramesProof.fsti`, `M.FramesProof.fst` | `step_frames_record`, the walk of a frame of the loop of `fold_step_frames`, typed with what the loop ensures, and `frame_is_3d` |
 | `M.Index.fst`, `M.IndexProof.fsti`, `M.IndexProof.fst` | the same of `step_index_record`, of the loop of `fold_step_index`, with the fields it reads ahead; only for a codec whose frames need bytes, as only then has the loop a walk of its own |
-| `M.OxFrames...`, `M.OxIndex...` | the same of the OxCaml scanner |
+| `M.Check.fst`, `M.CheckProof...` | `check` and `validate`, and the theorem of the check |
+| `M.View.fst`, `M.ViewProof...` | the accessors of the views, and the theorems of the accessors |
+| `M.Set.fst`, `M.SetProof...` | the setters and the labelled `write`, and the theorems of the setters |
+| `M.Value.fst`, `M.ValueProof...` | `decode`, `encode`, `size` and the function that finds the error, and the theorems of the values |
+| `M.Loop.fst`, `M.LoopProof...` | the loops of the folds and of the reductions, the vector loops on OxCaml, and the theorems of the folds |
+| `M.OxFrames...`, `M.OxIndex...`, `M.OxCheck...` and the others | the same of the OxCaml module |
 
 The library in `lib/` is written once: `WireGen.OCaml` (the primitives,
 those whose meaning is more than linear arithmetic opaque to Z3, so that
@@ -190,11 +250,10 @@ promote` writes it again.
   and the loads of `Target.Local` at an `int64_u` position read the bytes
   there, a 16-bit or 32-bit little-endian one included.
   `WireGen.VectorsOx` checks it on its operands, as computed on OxCaml.
-- The token table: `M.Step.fst` and the OCaml `fold_step_within` and
-  `fold_step`, the walks of a frame and the OCaml `step_frames_record` and
-  `step_index_record`, and the same of the OxCaml scanner, are one tree up
-  to it, which `test/fstar` checks (below), so of the printer only the
-  table is trusted.
+- The printers' clauses: the OCaml, OxCaml and F* printers write each node
+  of the tree as the operations of the table below, so a proof of the F*
+  holds of the OCaml and the OxCaml as far as each pair of clauses means
+  the same. Of the printers, only the table is trusted.
 
 - `answer`, which is part of the statement: it reads each output out of the
   3D value as the 3D language lays out a bitfield (from the least
@@ -203,18 +262,12 @@ promote` writes it again.
 
 ## The OCaml and the F* are one tree
 
-`test/fstar` (part of `dune runtest`, no F* needed) reads the module
-`Wire_ocaml.to_ml` writes with the fold `fold_step`, whose visitor is a
-module `S`: its `fold_step` and the functions it calls, and `M.Step.fst`,
-then `step_frames_record` and
-`step_index_record` and `M.Frames.fst` and `M.Index.fst`, then the same
-of the module for `` ~target:`OxCaml `` and the `M.Ox*.fst`, with
-the OCaml parser: the bodies of the F* functions keep to the F* that is
-also OCaml (`let x = e in`, a local function `let f () = e in`,
-`if then else`, application, `&&`, `||`, `not`). It requires the same
-functions in the same order, each with the same parameters and the same
-body once the OCaml is read through this table, in
-`test/fstar/test_tree.ml`:
+The OCaml, the OxCaml and the F* are printed from one tree, so they have the
+same functions in the same order, with the same parameters, and each body
+holds the same nodes. Where they differ is the clause each printer writes
+for a node, listed in this table. `test/fstar` (part of `dune runtest`, no
+F* needed) prints every kind of node with each printer and checks each pair
+against it:
 
 | OCaml | F* |
 |-------|----|
@@ -241,65 +294,33 @@ body once the OCaml is read through this table, in
 | `let[@local] f () = e in` | `let f () = e in` |
 | `f ~x ~y`, `f` a function the F* does not define | the body of `f` |
 
-A labelled argument becomes positional only where the labels are those
-the callee declares, in order: a cut's parameters, or the outputs
-(`Wire_ocaml.outputs`) after the accumulator for `S.valid`. A
-function the emitter cuts out
-of the walk, so that merlint accepts the OCaml, is `[@inline always]`
-and applied to its parameters, which the call names alike: the F* writes
-its body in place, and the test reads it there, after checking that it
-reads no variable but its parameters and the definitions around it.
-Headers differ and are not compared beyond the parameter names:
-`[@inline always]` against none, and the F* parameter types, which F*
-checks.
+A labelled argument is positional in F*, in the order the callee declares.
+A function cut out of the walk is `[@inline always]` in the OCaml and an
+ordinary function in the F*; F* checks the types of its parameters.
 
-The stock parser reads the OxCaml text once each unboxed literal `#5L`
-is `5L` and each `@ local` is dropped, one definition at a time: a
-definition it cannot read (an unboxed record, a frame loop's `let
-mutable`) is one the walks compared never reach.
+The Rust printer's clauses are a third column. A proof of the tree holds of
+the Rust as far as each Rust clause means its F* one, which `make
+fuzz-rust` tests on the codecs it samples.
 
-The test runs on every codec of the test corpora the F* rendering accepts:
-the proved ones, the packet stack of `examples/net`, the headers of
-`bench/rust` and `examples/space`, the schemas of `test/ocaml`, the
-fuzzers' registry and the codecs the differential fuzzer samples. Five
-mutants of the IPv4 step walk (a mask, an operator, a shift, an `int64`
-comparison, two labels swapped), three of the OxCaml one (a literal, a
-comparison, an output given another field's value) and two of the walk of
-a frame of the index loop (two labels swapped; on OxCaml, a shift) must
-fail it.
+A mutant of a clause of each kind (a mask, an operator, a shift, an
+`int64` comparison, a literal, two labels swapped), in the OCaml, the
+OxCaml or the F* printer, must fail `test/fstar`.
 
 ## Scope
 
-The F* rendering covers records of unsigned big-endian fields of up to 32
-bits, bitfields of such words, byte arrays of any size, nested codecs,
-optional codecs of a variable size (3D reads them as a casetype on their
-condition) and codecs in a region of a size the record gives, with their
-constraints. `Wire_ocaml.fstar` raises `Invalid_argument` for anything
-else: an optional codec of a fixed size, which 3D reads as a list of
-elements, signed and little-endian fields, checked arithmetic, a scanner
-that holds an output in a mutable local (more than four optional fields
-deep), a negative `int64` literal and an `int64` normalised to 63 bits in
-the step walks. The control of the frame loops is not rendered: the cursor,
-`last`, the unrolled iterations, the batch too short for the loop, the
-index's offsets and lengths, its `known` test and the loads ahead it
-guards stay outside F*, and no theorem states a loop's result as the fold
-of its frames' answers (above). Outside the rendering stay too `check`,
-the views, the record module, and the Rust Wire_rust writes, which has a
-walk of its own and stays under `make fuzz-rust`.
+The proofs cover every codec `Wire_ocaml` accepts and every function of
+its module, on OCaml and on OxCaml. `Wire_ocaml.fstar` refuses no shape
+the generator accepts: a shape the F* printer cannot write is a defect of
+the printer, shown by a codec of the corpora that `make prove` fails on.
 
-## Opting a codec in
+## Which codecs are proved
 
-Add it to `scripts/fstar-gen/proved.ml`, list its twenty-two files in the
-targets of `dune` and add a `prove.sh codec M` rule to the `prove` alias.
-`make prove` then runs 3d.exe on `M.3d` and F* on each of its
-modules. The proved set is Tiny (two fields and a constraint), the
-Ethernet and IPv4 headers of `bench/rust/headers.ml` (shared 64-bit loads,
-bitfields, a constraint across two bitfields tested as one range of their
-word), the CLCW of `examples/space` (fourteen bitfields of a 32-bit word),
-Span (a field read at a position a variable-size one gives), Gate (an
-optional codec), Dispatch (two on one tag, which the scanner tests as one
-tree) and Region (an optional codec in a region of at most a field's
-bytes).
+`make prove` proves every codec of the test corpora. These are the examples, the
+headers of `bench/rust` and `bench/apps`, the schemas of `test/ocaml` and
+the fuzzers' registry. Each is listed once in
+`scripts/fstar-gen/proved.ml`, from which a rule writes the dune stanzas of
+its modules. A user proves a codec of their own with `Wire_ocaml.fstar` and
+`scripts/fstar-gen/prove.sh codec M`.
 
 `IPv4Mutant` is the IPv4 step walk with `ihl` read with three bits instead
 of four, and `ClcwStepMutant` the CLCW step walk with `vcid` shifted out
@@ -329,7 +350,9 @@ current sources need and nothing else.
 Each module gets `WIRE_PROVE_TIMEOUT` seconds (default 900); a module that
 runs out fails, so the mutant refused by a timeout counts as refused and
 the job stays bounded. CI runs `make prove` in the `prove` job of
-`.github/workflows/ci.yml`, with the cache kept by `actions/cache`.
+`.github/workflows/ci.yml`, with the cache kept by `actions/cache`; the job
+splits the codecs into shards that run in parallel, so its time is that of
+the slowest shard.
 
 Measured on a loaded Mac with EverParse v2026.10.27 and two F* at once:
 from an empty cache the library takes about 4 minutes (`WireGen.Tables`

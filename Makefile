@@ -83,8 +83,8 @@ fuzz-nightly:
 	WIRE_AFL_SECONDS=3600 $(MAKE) fuzz-afl
 	WIRE_AFL_SECONDS=7200 $(MAKE) fuzz-afl-diff
 
-# The scanners of the codecs proofs/fstar-gen/dune lists, proved by F* equal
-# to the parser 3d.exe writes for each, and the mutant that must not verify
+# Every function of the generated module of every corpus codec, proved by F*
+# against the parser 3d.exe writes, and the mutants that must not verify
 # (needs EverParse, whose F* and Z3 it runs, at most two at once).
 # WIRE_FSTAR_CACHE holds the checked modules (proofs/fstar-gen/README.md).
 prove:

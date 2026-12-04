@@ -198,20 +198,31 @@ exception instead of reading past the buffer.
 
 ## Generated code
 
-`Wire_ocaml` writes a codec out as OCaml with the same three phases. It reads
-the codec once into a plan: runs of fields at constant offsets (prefixes),
-spans whose size an expression gives, optional fields (gates), sized windows
-(regions) and where clauses, in the order the codec checks them, over
-variables unique in the plan. One walk over the plan writes every function
-that checks a record: `check`, `validate`, the decoders and the function
-that finds the codec's error, and the folds the module declares
-(`Wire_ocaml.fold`), for a codec of any shape in scope. One writer
-(`Writer`) puts them in one module per codec, whatever its shape: the walks,
-the check and the views of every codec the walk covers, and the members of a
-fixed record of named scalars (its record, decoder and labelled `write`)
-where the codec is one. The views read the fields, with no second check nor
-second read beside them. A fixed record the walk does not cover, one with a
-field under a map `~maps` names, has views all the same: its `check` is the
+`Wire_ocaml` writes a codec out as OCaml with the same three phases. It
+reads the codec once into a plan: runs of fields at constant offsets
+(prefixes), spans whose size an expression gives, optional fields (gates),
+sized windows (regions) and where clauses, in the order the codec checks
+them, over variables unique in the plan. One walk over the plan builds every
+function of the module as a tree of code (`Code`). These are `check`,
+`validate`, the decoders and the function that finds the codec's error, the
+accessors and setters of the views, `encode` and `size`, and the folds the
+module declares (`Wire_ocaml.fold`), for a codec of any shape in scope. A
+node of the tree is a load, which carries its width, its byte order, its
+sign and the check that covers it, or an integer operation of a stated
+width. The other nodes are tests, bindings, calls, failures, stores, loops
+with the values they carry, functions with their attributes, and operations
+on the lanes of a vector. Every decision is made once, on the tree, such as
+where a check goes, which loads share a word and which functions are cut
+out. Printers write the tree as OCaml, OxCaml, Rust and F*, one clause per
+node and target, and decide nothing. A target whose measured shape differs,
+such as the OxCaml loops over `int64_u` below, gets a tree of its own from
+the walk; its printer rewrites nothing. One writer (`Writer`) puts the
+functions in one module per codec, whatever its shape: the walks, the check
+and the views of every codec the walk covers, and the members of a fixed
+record of named scalars (its record, decoder and labelled `write`) where the
+codec is one. The views read the fields, with no second check nor second
+read beside them. A fixed record the walk does not cover, one with a field
+under a map `~maps` names, has views all the same: its `check` is the
 record's validation answering a view, and each accessor reads its field with
 a bounds-checked load at its constant offset, through the map's decoder. A
 field under a map `~maps` does not name is read by the walk as its value on
@@ -220,9 +231,8 @@ functions, which are the caller's code, and checks the bound of a `lookup`
 and the cases of `variants` on the wire value, as it checks an enum. One
 under `bit` is the `bool` the codec decodes, its value tested against zero
 where it is returned, and is written as 1 for `true`, as the codec writes
-it.
-`Wire_ocaml.v` declares the module, `Wire_ocaml.main` writes it, one dune
-rule per module.
+it. `Wire_ocaml.v` declares the module, `Wire_ocaml.main` writes it, one
+dune rule per module.
 
 Every failure of `check` answers `-1`, so the order of its tests is not
 seen, and its walk moves the checks of a field that a union dispatches on,
@@ -672,21 +682,24 @@ A region that starts at one term plus a constant, such as the TCP header at
 each of its loads, so the term reaches a load by one addition. A load that
 reads a byte through a wider one never starts before the region's first byte.
 
-The check and the fold of the module `Wire_rust` writes walk the same
-plan in Rust, from `Wire_ocaml.Plan`, which hands them the same decisions.
-A window is a slice of exactly its bytes: a prefix is checked by
-`split_first_chunk`, whose array its loads index at constant offsets, and a
-size is compared as `u64` with the slice's length,
-which also rejects a negative one. The slice's length is the room left, so
-a bound needs no cancelling and every span keeps its check. Two bitfields of
-one word are one range test where `Plan.word_range` finds one. An operation
-the plan checks returns
-`None` where the 63-bit int overflows, which rejects the record. A run of
-optional fields binds the tail it leaves and its immutable outputs in one
-`let`, so the code after it is written once; an output under more than
-`Plan.slot_depth` optional fields is a `let mut` bound to its absent value
-where the walk starts and assigned where its field is present, so the code is
-linear in the number of optional fields, as the OCaml is.
+The module `Wire_rust` writes is the same tree printed as Rust, so its
+check, views, values and folds make the decisions the OCaml makes. A window
+is a slice of exactly its bytes. A check that covers loads at constant
+offsets is printed as `split_first_chunk`, whose array the loads index. A
+size is compared as `u64` with the slice's length, which also rejects a
+negative one. The slice's length is the room left, so a bound needs no
+cancelling. A span whose check the OCaml leaves out, because an earlier
+check covers it, is still a split of the slice in Rust: safe Rust checks
+every split, and LLVM removes the checks it can prove. An operation the plan
+checks returns `None` where the 63-bit int overflows, which rejects the
+record. The Rust rows of bench/README.md set the limit for the printer: a
+printed shape that counts more instructions on a row than the one measured
+there is a defect of the printer. A run of optional fields binds the tail it
+leaves and its immutable outputs in one `let`, so the code after it is
+written once; an output under more than `Plan.slot_depth` optional fields is
+a `let mut` bound to its absent value where the walk starts and assigned
+where its field is present, so the code is linear in the number of optional
+fields, as the OCaml is.
 
 The differential lanes compare every generated module with the codec on
 random bytes: the fixed records' members on the sampled fixed records, the
