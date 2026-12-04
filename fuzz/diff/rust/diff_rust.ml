@@ -208,6 +208,19 @@ let write m ~op src out off =
   | 1, res -> err_error (error res)
   | n, _ -> err_outcome n
 
+let encode m s out off = write m ~op:op_encode (Bytes.of_string s) out off
+let set m s out off = write m ~op:op_set (Bytes.of_string s) out off
+
+(* The outputs of the root's scalar fields the views read, each named as the
+   codec names its field. *)
+let check m b o =
+  Option.map
+    (List.filter_map (fun (n, v) ->
+         Option.map
+           (fun name -> (name, string_of_int v))
+           (List.assoc_opt n m.names)))
+    (view m b o (Bytes.length b - o))
+
 type any = Any : 'a Wire.Codec.t -> any
 
 (* The schemas of test/ocaml the index holds. *)
@@ -278,28 +291,13 @@ module Backend (I : INDEX) = struct
 
   let validate = op validate
   let decode = op decode
-
-  let encode =
-    op (fun m s out off -> write m ~op:op_encode (Bytes.of_string s) out off)
-
-  let check =
-    op (fun m b o ->
-        Option.map
-          (List.filter_map (fun (n, v) ->
-               Option.map
-                 (fun name -> (name, string_of_int v))
-                 (List.assoc_opt n m.names)))
-          (view m b o (Bytes.length b - o)))
-
+  let encode = op encode
+  let check = op check
   let view _ = Error no_view
 
   let set t =
     Result.bind (op Fun.id t) (fun m ->
-        if m.setters = [] then Error no_setter
-        else
-          Ok
-            ( m.setters,
-              fun s out off -> write m ~op:op_set (Bytes.of_string s) out off ))
+        if m.setters = [] then Error no_setter else Ok (m.setters, set m))
 
   (* The schema [checked] is the one whose records break its constraints. *)
   let raw t =

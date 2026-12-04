@@ -2,12 +2,81 @@
 ; Wire_gen.ir and printed by Wire_ocaml_next, driven through the differential
 ; machine as the OCaml and the Rust forms (Next_backend), and the modules of
 ; the generators' lists compiled. Under BUILD_RUST=1, the Rust Wire_rust_next
-; prints of all of them compiled by rustc.
+; prints of all of them compiled by rustc into one static library, whose C
+; entry point the Rust form drives as fuzz/diff/rust drives today's.
 
 (library
  (name next_backend)
- (modules next_backend)
- (libraries diff_backend diff_ocaml fuzz_gen wire))
+ (modules next_backend next_bridge)
+ (libraries
+  diff_backend
+  diff_ocaml
+  fuzz_gen
+  wire
+  (select
+   next_bridge.ml
+   from
+   (next_rust diff_rust -> next_bridge.enabled.ml)
+   (-> next_bridge.disabled.ml))
+  (select
+   next_bridge.mli
+   from
+   (next_rust diff_rust -> next_bridge.enabled.mli)
+   (-> next_bridge.disabled.mli))))
+
+; The crate: the module and the glue of each codec, and the modules of the
+; generators' lists.
+
+(rule
+ (enabled_if
+  (= %{env:BUILD_RUST=} "1"))
+ (targets
+  (dir rs))
+ (action
+  (run ./gen.exe --rust rs)))
+
+(rule
+ (enabled_if
+  (= %{env:BUILD_RUST=} "1"))
+ (targets libnextrust.a)
+ (deps rs)
+ (action
+  (run
+   rustc
+   --edition
+   2021
+   --crate-type
+   staticlib
+   -C
+   panic=abort
+   -C
+   opt-level=2
+   -C
+   overflow-checks=on
+   -D
+   warnings
+   -o
+   libnextrust.a
+   rs/lib.rs)))
+
+(rule
+ (enabled_if
+  (= %{env:BUILD_RUST=} "1"))
+ (targets rust_ffi.c)
+ (deps ../../fuzz/diff/rust/rust_ffi.c)
+ (action
+  (copy %{deps} %{targets})))
+
+(library
+ (name next_rust)
+ (modules)
+ (enabled_if
+  (= %{env:BUILD_RUST=} "1"))
+ (libraries diff_rust)
+ (foreign_archives nextrust)
+ (foreign_stubs
+  (language c)
+  (names rust_ffi)))
 
 (executable
  (name gen)
@@ -70,23 +139,3 @@
  (name test)
  (modules test)
  (libraries next_index next_backend diff_backend diff_ocaml fmt))
-
-(rule
- (alias runtest)
- (enabled_if
-  (= %{env:BUILD_RUST=} "1"))
- (action
-  (progn
-   (run ./gen.exe --rust rs)
-   (run
-    rustc
-    --edition
-    2021
-    --crate-type
-    rlib
-    -O
-    -D
-    warnings
-    -o
-    rs/libnext.rlib
-    rs/lib.rs))))

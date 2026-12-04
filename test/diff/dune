@@ -119,6 +119,7 @@
  (name gen_rust)
  (modules gen_rust)
  (libraries
+  diff_glue
   diff_ocaml
   diff_codecs
   fold_paths

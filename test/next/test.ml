@@ -4,7 +4,8 @@
    random inputs and on every input of {!Diff_backend.regressions}, and fails
    the test where it disagrees; each other is refused, and the refusals the
    report prints, per form and per operation, are the coverage of the next
-   form. The modules of the generators' lists are compiled, and evaluated. *)
+   form. The Rust form runs its crate, which links only with BUILD_RUST=1. The
+   modules of the generators' lists are compiled, and evaluated. *)
 
 module Ocaml = Diff_backend.Make (Next_backend.Ocaml (Next_index))
 module Rust = Diff_backend.Make (Next_backend.Rust (Next_index))
@@ -42,20 +43,25 @@ let () =
   List.iter (fun f -> f ()) Next_index.listed;
   let ocaml = Ocaml.report () in
   let rust = Rust.report () in
-  let cases = Ocaml.cases () in
-  let run label check input =
-    try check input
-    with e ->
-      Fmt.epr "next-ocaml: %s fails on %S@." label (Bytes.to_string input);
-      raise e
+  (* Each case of the form [name] on every input of the regressions, then on
+     the random inputs. *)
+  let drive name cases =
+    let run label check input =
+      try check input
+      with e ->
+        Fmt.epr "%s: %s fails on %S@." name label (Bytes.to_string input);
+        raise e
+    in
+    List.iter
+      (fun (r : Diff_backend.regression) ->
+        Option.iter
+          (fun check -> run r.codec check (Bytes.of_string r.input))
+          (List.assoc_opt r.codec cases))
+      Diff_backend.regressions;
+    List.iter (fun (label, check) -> List.iter (run label check) inputs) cases
   in
-  List.iter
-    (fun (r : Diff_backend.regression) ->
-      Option.iter
-        (fun check -> run r.codec check (Bytes.of_string r.input))
-        (List.assoc_opt r.codec cases))
-    Diff_backend.regressions;
-  List.iter (fun (label, check) -> List.iter (run label check) inputs) cases;
+  drive "next-ocaml" (Ocaml.cases ());
+  drive "next-rust" (Rust.cases ());
   Fmt.pr "next-ocaml: %d codecs lowered, %d refused; functions held: %a@."
     (List.length Next_index.sampled + List.length Next_index.structured)
     (List.length Next_index.refused)
