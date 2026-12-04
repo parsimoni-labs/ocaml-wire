@@ -85,6 +85,9 @@ val int : Ir.rep -> int -> Ir.t
 val conv : from:Ir.rep -> into:Ir.rep -> Ir.t -> Ir.t
 (** [conv ~from ~into e] is [e] held as [into]. *)
 
+val as_rep : Ir.rep -> Ir.t -> Ir.t
+(** [as_rep rep e] is [e] held as [rep], where the term says how it is held. *)
+
 val run :
   ?short:bool ->
   ?subs:Plan.sub list ->

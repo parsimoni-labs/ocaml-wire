@@ -110,6 +110,9 @@ let as_rep rep e =
   | Some r when r <> rep -> conv ~from:r ~into:rep e
   | _ -> e
 
+(* The rep a word of 8 bytes is held as: [int64], [int64_u] on OxCaml. *)
+let word_rep w = if w.vr = Ir.Int then Ir.I64 else w.vr
+
 let lookup w v =
   match List.assoc_opt v w.settled with
   | Some b -> `Settled b
@@ -118,7 +121,96 @@ let lookup w v =
       | Some e -> `Term e
       | None -> unsupported "the variable %s, which no node binds" v)
 
-let rec expr : type a. w -> a T.expr -> Ir.t =
+(* The quotient ([Div]) or the remainder ([Rem]) of [a] and [b] read as
+   unsigned words, by signed operations as [Int64.unsigned_div] computes
+   them, and 0 for a zero divisor, which only bytes changed after their
+   check give. *)
+let unsigned_divide rep (o : Ir.op) a b =
+  let n = var "n" (Rep rep) and d = var "d" (Rep rep) in
+  let q = var "q" (Rep rep) and r = var "r" (Rep rep) in
+  let zero = int rep 0 and one = int rep 1 in
+  let below x y = Ir.Cmp (rep, Unsigned, Lt, x, y) in
+  let past x y ~ok ~over = Ir.If (below x y, ok, over) in
+  let large =
+    match o with
+    | Div -> past (Var n) (Var d) ~ok:zero ~over:one
+    | _ ->
+        past (Var n) (Var d) ~ok:(Var n) ~over:(Ir.Op (rep, Sub, Var n, Var d))
+  in
+  let small =
+    let half = Ir.Op (rep, Div, Ir.Op (rep, Shr, Var n, int Int 1), Var d) in
+    Ir.Let
+      ( q,
+        Ir.Op (rep, Shl, half, int Int 1),
+        Ir.Let
+          ( r,
+            Ir.Op (rep, Sub, Var n, Ir.Op (rep, Mul, Var q, Var d)),
+            match o with
+            | Div ->
+                past (Var r) (Var d) ~ok:(Var q)
+                  ~over:(Ir.Op (rep, Add, Var q, one))
+            | _ ->
+                past (Var r) (Var d) ~ok:(Var r)
+                  ~over:(Ir.Op (rep, Sub, Var r, Var d)) ) )
+  in
+  Ir.Let
+    ( n,
+      a,
+      Ir.Let
+        ( d,
+          b,
+          Ir.If
+            ( Ir.Cmp (rep, Signed, Eq, Var d, zero),
+              zero,
+              Ir.If (Ir.Cmp (rep, Signed, Lt, Var d, zero), large, small) ) ) )
+
+(* [e], an integer that reads a field of 64 bits or leaves the native int,
+   as the word it is computed on, unsigned, as the codec computes it
+   ([Expr_compiler.wide_of]): 3D proves it within 64 bits. *)
+let rec wide : w -> int T.expr -> Ir.t =
+ fun w e ->
+  let wr = word_rep w in
+  let op o a b = Ir.Op (wr, o, wide w a, wide w b) in
+  let distance (b : int T.expr) =
+    match b with
+    | T.Int n -> int Int n
+    | b -> conv ~from:w.vr ~into:Int (expr w b)
+  in
+  let mask m a = Ir.Op (wr, And, wide w a, Ir.Int (wr, m)) in
+  match e with
+  | T.Int n -> int wr n
+  | T.Ref (T.I, v) -> (
+      match lookup w v with `Settled _ -> int wr 0 | `Term t -> as_rep wr t)
+  | T.Add (a, b) -> op Add a b
+  | T.Sub (a, b) -> op Sub a b
+  | T.Mul (a, b) -> op Mul a b
+  | T.Div (a, b) -> unsigned_divide wr Div (wide w a) (wide w b)
+  | T.Mod (a, b) -> unsigned_divide wr Rem (wide w a) (wide w b)
+  | T.Land (a, b) -> op And a b
+  | T.Lor (a, b) -> op Or a b
+  | T.Lxor (a, b) -> op Xor a b
+  | T.Lnot a -> Ir.Op (wr, Xor, wide w a, int wr (-1))
+  | T.Lsl (a, b) -> Ir.Op (wr, Shl, wide w a, distance b)
+  | T.Lsr (a, b) -> Ir.Op (wr, Shr, wide w a, distance b)
+  | T.Cast (`U8, a) -> mask 0xffL a
+  | T.Cast (`U16, a) -> mask 0xffffL a
+  | T.Cast (`U32, a) -> mask 0xffff_ffffL a
+  | T.Cast (`U64, a) -> wide w a
+  | T.If_then_else (c, a, b) -> Ir.If (expr w c, wide w a, wide w b)
+  | _ -> unsupported "the expression %a on 64 bits" T.pp_expr e
+
+(* [e], over the 64 bits of fields, as its word. *)
+and wide64 : w -> int64 T.expr -> Ir.t =
+ fun w e ->
+  let wr = word_rep w in
+  match e with
+  | T.Int64 n -> Ir.Int (wr, n)
+  | T.Ref (T.I64, v) -> wide w (T.Ref (T.I, v))
+  | T.Land64 (a, b) -> Ir.Op (wr, And, wide64 w a, wide64 w b)
+  | T.Lsr64 (a, T.Int n) -> Ir.Op (wr, Shr, wide64 w a, int Int n)
+  | _ -> unsupported "the expression %a on 64 bits" T.pp_expr e
+
+and expr : type a. w -> a T.expr -> Ir.t =
  fun w e ->
   let vr = w.vr in
   let arith o (a : int T.expr) (b : int T.expr) =
@@ -139,9 +231,12 @@ let rec expr : type a. w -> a T.expr -> Ir.t =
   in
   let cmp : type b. Ir.cmp -> b T.expr -> b T.expr -> Ir.t =
    fun c a b ->
-    match (as_int a, as_int b) with
-    | Some x, Some y when past_native w.ranges x || past_native w.ranges y ->
-        unsupported "a comparison past the native int"
+    match (as_int a, as_int b, as_int64 a, as_int64 b) with
+    | Some x, Some y, _, _ when past_native w.ranges x || past_native w.ranges y
+      ->
+        Ir.Cmp (word_rep w, Unsigned, c, wide w x, wide w y)
+    | _, _, Some x, Some y ->
+        Ir.Cmp (word_rep w, Unsigned, c, wide64 w x, wide64 w y)
     | _ -> (
         match (a, b) with
         | ( ( T.Bool _ | T.Eq _ | T.Ne _ | T.Lt _ | T.Le _ | T.Gt _ | T.Ge _
@@ -150,48 +245,51 @@ let rec expr : type a. w -> a T.expr -> Ir.t =
             Ir.Cmp (vr, Signed, c, expr w a, expr w b)
         | _ -> Ir.Cmp (vr, Signed, c, expr w a, expr w b))
   in
-  (match as_int e with
-  | Some x when reads_word w.ranges x -> unsupported "a field of 64 bits"
-  | _ -> ());
-  match e with
-  | T.Int n -> int vr n
-  | T.Bool b -> Ir.Bool b
-  | T.Ref (T.I, v) -> (
-      match lookup w v with `Settled _ -> int vr 0 | `Term t -> as_rep vr t)
-  | T.Add (a, b) -> arith Add a b
-  | T.Sub (a, b) -> arith Sub a b
-  | T.Mul (a, b) -> arith Mul a b
-  | T.Div (a, b) -> divide Div a b
-  | T.Mod (a, b) -> divide Rem a b
-  | T.Land (a, b) -> Ir.Op (vr, And, expr w a, expr w b)
-  | T.Lor (a, b) -> Ir.Op (vr, Or, expr w a, expr w b)
-  | T.Lxor (a, b) -> Ir.Op (vr, Xor, expr w a, expr w b)
-  | T.Lnot a -> Ir.Op (vr, Xor, expr w a, int vr (-1))
-  | T.Lsl (a, b) ->
-      let v = Ir.Op (vr, Shl, expr w a, expr w b) in
-      if vr = Ir.Int || fst (range w.ranges e) >= 0 then v
-      else Ir.Op (vr, Sar, Ir.Op (vr, Shl, v, int Int 1), int Int 1)
-  | T.Lsr (a, b) ->
-      let x =
-        if vr = Ir.Int || fst (range w.ranges a) >= 0 then expr w a
-        else Ir.Op (vr, And, expr w a, Ir.Int (vr, Int64.max_int))
-      in
-      Ir.Op (vr, Shr, x, expr w b)
-  | T.Eq (a, b) -> cmp Eq a b
-  | T.Ne (a, b) -> cmp Ne a b
-  | T.Lt (a, b) -> cmp Lt a b
-  | T.Le (a, b) -> cmp Le a b
-  | T.Gt (a, b) -> cmp Gt a b
-  | T.Ge (a, b) -> cmp Ge a b
-  | T.And (a, b) -> Ir.And (expr w a, expr w b)
-  | T.Or (a, b) -> Ir.Or (expr w a, expr w b)
-  | T.Not a -> Ir.Not (expr w a)
-  | T.Cast (`U8, a) -> Ir.Op (vr, And, expr w a, int vr 0xff)
-  | T.Cast (`U16, a) -> Ir.Op (vr, And, expr w a, int vr 0xffff)
-  | T.Cast (`U32, a) -> Ir.Op (vr, And, expr w a, int vr 0xffff_ffff)
-  | T.Cast (`U64, a) -> expr w a
-  | T.If_then_else (c, a, b) -> Ir.If (expr w c, expr w a, expr w b)
-  | _ -> unsupported "the expression %a" T.pp_expr e
+  match as_int e with
+  | Some x when reads_word w.ranges x ->
+      conv ~from:(word_rep w) ~into:vr (wide w x)
+  | _ -> (
+      match e with
+      | T.Int n -> int vr n
+      | T.Bool b -> Ir.Bool b
+      | T.Ref (T.I, v) -> (
+          match lookup w v with
+          | `Settled _ -> int vr 0
+          | `Term t -> as_rep vr t)
+      | T.Add (a, b) -> arith Add a b
+      | T.Sub (a, b) -> arith Sub a b
+      | T.Mul (a, b) -> arith Mul a b
+      | T.Div (a, b) -> divide Div a b
+      | T.Mod (a, b) -> divide Rem a b
+      | T.Land (a, b) -> Ir.Op (vr, And, expr w a, expr w b)
+      | T.Lor (a, b) -> Ir.Op (vr, Or, expr w a, expr w b)
+      | T.Lxor (a, b) -> Ir.Op (vr, Xor, expr w a, expr w b)
+      | T.Lnot a -> Ir.Op (vr, Xor, expr w a, int vr (-1))
+      | T.Lsl (a, b) ->
+          let v = Ir.Op (vr, Shl, expr w a, expr w b) in
+          if vr = Ir.Int || fst (range w.ranges e) >= 0 then v
+          else Ir.Op (vr, Sar, Ir.Op (vr, Shl, v, int Int 1), int Int 1)
+      | T.Lsr (a, b) ->
+          let x =
+            if vr = Ir.Int || fst (range w.ranges a) >= 0 then expr w a
+            else Ir.Op (vr, And, expr w a, Ir.Int (vr, Int64.max_int))
+          in
+          Ir.Op (vr, Shr, x, expr w b)
+      | T.Eq (a, b) -> cmp Eq a b
+      | T.Ne (a, b) -> cmp Ne a b
+      | T.Lt (a, b) -> cmp Lt a b
+      | T.Le (a, b) -> cmp Le a b
+      | T.Gt (a, b) -> cmp Gt a b
+      | T.Ge (a, b) -> cmp Ge a b
+      | T.And (a, b) -> Ir.And (expr w a, expr w b)
+      | T.Or (a, b) -> Ir.Or (expr w a, expr w b)
+      | T.Not a -> Ir.Not (expr w a)
+      | T.Cast (`U8, a) -> Ir.Op (vr, And, expr w a, int vr 0xff)
+      | T.Cast (`U16, a) -> Ir.Op (vr, And, expr w a, int vr 0xffff)
+      | T.Cast (`U32, a) -> Ir.Op (vr, And, expr w a, int vr 0xffff_ffff)
+      | T.Cast (`U64, a) -> expr w a
+      | T.If_then_else (c, a, b) -> Ir.If (expr w c, expr w a, expr w b)
+      | _ -> unsupported "the expression %a" T.pp_expr e)
 
 (* A value held as [w.vr], as a position. *)
 let to_pos w e = conv ~from:w.vr ~into:w.pr e
@@ -230,9 +328,6 @@ let base_endian : T.bitfield_base -> Ir.endian = function
   | T.U16 e | T.U32 e -> endian e
 
 let mask bits = if bits >= 63 then -1 else (1 lsl bits) - 1
-
-(* The rep a word of 8 bytes is held as. *)
-let word_rep w = if w.vr = Ir.Int then Ir.I64 else w.vr
 
 (* The [bytes] bytes at [k] of the window, unsigned, from a shared word
    [(a, x)] that holds them. *)
@@ -334,6 +429,10 @@ let outside_range w x ~lo ~hi =
         ( Ir.Cmp (vr, Signed, Lt, x, int vr lo),
           Ir.Cmp (vr, Signed, Gt, x, int vr hi) )
 
+(* How the walk holds the value of [f]: a field of 8 bytes as its word. *)
+let field_rep w (f : field) =
+  if Layout.is_word f.store then word_rep w else w.vr
+
 (* The value of a field [f] at [k] of the guard window [g]. *)
 let field_value w g ~words ~bitwords ~k (f : field) =
   match f.store with
@@ -369,7 +468,33 @@ let field_value w g ~words ~bitwords ~k (f : field) =
       in
       if shift + width >= 8 * bytes_of_base base then v
       else Ir.Op (w.vr, And, v, int w.vr (mask width))
-  | Layout.Int _ | Layout.Num _ -> unsupported "a field of 64 bits or a float"
+  | Layout.Num { bytes = 8; endian = e; _ } ->
+      Ir.Load
+        {
+          win = g;
+          at = k;
+          width = W64;
+          endian = endian e;
+          sign = Unsigned;
+          into = word_rep w;
+        }
+  | Layout.Num { kind = Float; endian = e; _ } ->
+      (* A 32-bit float is held as its bits. *)
+      unsigned w g ~words:[] ~k ~bytes:4 ~endian:(endian e)
+  | Layout.Num { bytes; endian = e; _ } ->
+      let part (o, n, sh) =
+        let v = unsigned w g ~words:[] ~k:(k + o) ~bytes:n ~endian:(endian e) in
+        if sh = 0 then v else Ir.Op (w.vr, Shl, v, int Int sh)
+      in
+      List.map part (Layout.uint_chunks ~bytes ~endian:e)
+      |> List.fold_left
+           (fun acc v ->
+             match acc with
+             | None -> Some v
+             | Some a -> Some (Ir.Op (w.vr, Or, a, v)))
+           None
+      |> Option.get
+  | Layout.Int { width; _ } -> unsupported "an integer of %d bits" width
   | Layout.Bytes _ -> unsupported "a field of bytes read by the walk"
 
 (* The bitfield words of [live], each with the range of its value known. *)
@@ -509,7 +634,7 @@ let prefix_short w fields size p k =
                   [ ((f.offset, base), var "bw" (Rep w.vr)) ]
               | _ -> []
             in
-            let x = var f.id (Rep w.vr) in
+            let x = var f.id (Rep (field_rep w f)) in
             let v = field_value w g ~words:[] ~bitwords ~k:(d + f.offset) f in
             let body =
               Ir.Let (x, v, checks (bind w f.id (Var x)) f (fun w -> go w rest))
@@ -528,7 +653,7 @@ let prefix_short w fields size p k =
 (* The term of the field [f] read in [g] at [d], with [w] knowing it. *)
 let field_in w g ~words ~bitwords ~d f =
   let v = field_value w g ~words ~bitwords ~k:(d + f.offset) f in
-  let x = var f.id (Rep w.vr) in
+  let x = var f.id (Rep (field_rep w f)) in
   let w =
     match f.store with
     | Layout.Bits { base; shift; width } when 8 * bytes_of_base base < 63 ->
