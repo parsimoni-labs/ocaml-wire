@@ -1,0 +1,472 @@
+(* The members a module checks records with, from the one walk: [check'],
+   [check], [refused], [validate], [decode] and, for each fold, its
+   [fold_step] and [fold_step_within]. A member whose plan the walk does not
+   cover yet is left out. *)
+
+open Plan
+module W = Lower_walk
+module Layout = Wire.Private.Layout
+
+let int = W.int
+let var = Ir.var
+
+let fn ?(attrs = []) ?(requires = []) ?doc name params ret body : Ir.fn =
+  { name; params; requires; ret; attrs; body; doc }
+
+(* [Some x], [None] where the walk cannot lower [f ()]. *)
+let lowered f = match f () with x -> Some x | exception Unsupported _ -> None
+let cmp rep c a b = Ir.Cmp (rep, Signed, c, a, b)
+let sub a b = Ir.Op (Int, Sub, a, b)
+
+let any = function
+  | [] -> Ir.Bool false
+  | t :: ts -> List.fold_left (fun a b -> Ir.Or (a, b)) t ts
+
+(* A plan of fields at constant offsets only, in prefixes. *)
+let prefixes_only (plan : Plan.t) =
+  List.for_all (function Prefix _ -> true | _ -> false) plan.nodes
+
+(* {1 check'} *)
+
+(* [check' buf length ~off ~len], or [~off] alone for a codec of constant
+   [size]: [off] for a record the walk accepts, [-1] otherwise. A walk that
+   loads nothing answers a negative [off] itself where its first check rejects
+   a negative length, so needs no test of its sign: whether it loads is asked
+   of its tree. *)
+let check' (t : Target.t) (plan : Plan.t) ~size =
+  let buf = var "buf" Window and length = var "length" (Rep Int) in
+  let off = var "off" (Rep Int) and r = var "r" Window in
+  let len =
+    match size with Some _ -> None | None -> Some (var "len" (Rep Int))
+  in
+  let limit, glen =
+    match (size, len) with
+    | Some n, _ -> (int t.pos n, int Int n)
+    | None, Some l -> (W.conv ~from:Int ~into:t.pos (Var l), Ir.Var l)
+    | None, None -> assert false
+  in
+  let known = match size with Some n -> n | None -> 0 in
+  let walk =
+    W.run t plan Check ~win:r ~limit ~known
+      ~fail:(fun _ _ -> int Int (-1))
+      ~accept:(fun _ _ -> Ir.Var off)
+  in
+  let checks_len =
+    match plan.nodes with Prefix (_, n) :: _ -> n > 0 | _ -> false
+  in
+  let negative = cmp Int Lt (Var off) (int Int 0) in
+  let past =
+    match len with
+    | None -> cmp Int Gt (Var off) (sub (Var length) glen)
+    | Some l -> cmp Int Gt (Var off) (sub (Var length) (Var l))
+  in
+  let fails =
+    let tests =
+      (if W.loads walk || not checks_len then [ negative ] else [])
+      @ (match len with
+        | Some l when not checks_len -> [ cmp Int Lt (Var l) (int Int 0) ]
+        | _ -> [])
+      @ [ past ]
+    in
+    any tests
+  in
+  let body =
+    Ir.Guard
+      {
+        win = r;
+        of_ = Var buf;
+        at = Var off;
+        len = glen;
+        fails;
+        rest = None;
+        ok = walk;
+        fail = int Int (-1);
+      }
+  in
+  fn "check'" ~attrs:[ Inline_always ]
+    ~requires:[ Is (length, Length buf) ]
+    ([ (Ir.Pos, buf); (Pos, length); (Lab "off", off) ]
+    @ match len with Some l -> [ (Ir.Lab "len", l) ] | None -> [])
+    (Rep Int) body
+
+(* {1 The error} *)
+
+let eof ~at ~expected ~got =
+  Ir.Err { at; field = []; error = Eof { expected; got } }
+
+(* The error the walk of the record at [off] answers at a failure. *)
+let error ~off ~size ~length (w : W.w) (f : W.failure) =
+  let at k = Ir.Op (Int, Add, Var off, int Int (W.here w + k)) in
+  let value (fd : field) = W.value w fd.id in
+  match f with
+  | Bounds ->
+      eof ~at:(Var off) ~expected:(int Int size)
+        ~got:(Ir.Op (Int, Max, int Int 0, sub (Var length) (Var off)))
+  | Check (fd, c) ->
+      let error : Ir.error =
+        match c.kind with
+        | Constraint -> Constraint (Field, Some (value fd))
+        | Enum valid -> Enum (value fd, valid)
+        | Tag -> Tag (value fd)
+        | Where -> Constraint (Where, None)
+      in
+      Ir.Err { at = at fd.offset; field = [ fd.name ]; error }
+  | Where -> W.unsupported "a where clause in the walk that finds the error"
+
+(* [refused buf off], the codec's error on the record of constant [size] at
+   [off], found out of line: the end of input where [off] is negative, the
+   first field that fails inside the bytes the buffer holds where it cuts the
+   record, else the first that fails. *)
+let refused (t : Target.t) ~codec (plan : Plan.t) ~size =
+  if not (prefixes_only plan) then W.unsupported "a record of variable shape";
+  let buf = var "buf" Window and off = var "off" (Rep Int) in
+  let length = var "length" (Rep Int) in
+  let r = var "r" Window and s = var "s" Window in
+  let none =
+    Ir.Invalid_arg (codec ^ ": the generated code found no error to report")
+  in
+  let fail = error ~off ~size ~length in
+  let whole =
+    W.run t plan Refused ~win:r ~limit:(int t.pos size) ~known:size ~fail
+      ~accept:(fun _ _ -> none)
+  in
+  let short =
+    W.run ~short:true t plan Refused ~win:s
+      ~limit:(W.conv ~from:Int ~into:t.pos (sub (Var length) (Var off)))
+      ~known:0 ~fail
+      ~accept:(fun w _ -> fail w Bounds)
+  in
+  let body =
+    Ir.Let
+      ( length,
+        Length buf,
+        Ir.If
+          ( cmp Int Lt (Var off) (int Int 0),
+            eof ~at:(Var off) ~expected:(int Int size) ~got:(int Int 0),
+            Ir.Guard
+              {
+                win = r;
+                of_ = Var buf;
+                at = Var off;
+                len = int Int size;
+                fails = cmp Int Gt (Var off) (sub (Var length) (int Int size));
+                rest = None;
+                ok = whole;
+                fail =
+                  Ir.Within
+                    {
+                      win = s;
+                      of_ = Var buf;
+                      at = Var off;
+                      known = 0;
+                      in_ = short;
+                    };
+              } ) )
+  in
+  fn "refused" ~attrs:[ Inline_never ] [ (Pos, buf); (Pos, off) ] Err body
+
+(* {1 validate, check, decode} *)
+
+let validate () =
+  let buf = var "buf" Window and off = var "off" (Rep Int) in
+  let accepted =
+    cmp Int Ge
+      (Ir.Call
+         ("check'", [ (Pos, Var buf); (Pos, Length buf); (Lab "off", Var off) ]))
+      (int Int 0)
+  in
+  let body =
+    Ir.If
+      ( accepted,
+        Ir.Make ("Ok", [ Seq [] ]),
+        Ir.If
+          ( cmp Int Lt (Var off) (int Int 0),
+            Ir.Rt ("Errors.negative_offset", [ (Pos, Var off) ]),
+            Ir.Make
+              ("Error", [ Call ("refused", [ (Pos, Var buf); (Pos, Var off) ]) ])
+          ) )
+  in
+  fn "validate"
+    ~doc:
+      "[validate buf ~off] is [Ok ()] if the record at [off] in [buf] passes \
+       the codec's checks, and the codec's error otherwise. Raises \
+       [Invalid_argument] if [off] is negative."
+    [ (Pos, buf); (Lab "off", off) ]
+    (Result (Unit, Err))
+    body
+
+(* A record only its frame refuses: fields at constant offsets, none with a
+   check, an enum or a map. *)
+let frame_only (plan : Plan.t) =
+  let plain (f : field) = f.checks = [] && f.enum = None && f.map = None in
+  plan.inputs = []
+  &&
+  match plan.nodes with
+  | [] -> true
+  | [ Prefix (fields, _) ] -> List.for_all plain fields
+  | _ -> false
+
+(* [check buf ~off]: the view, or the error. A record only its frame refuses
+   is one test, [off lor (length - size) lor (length - size - off) < 0], and
+   its end of input built in place; any other is [check'], then [refused] out
+   of line. *)
+let one_test ~buf ~off ~size view =
+  let length = var "length" (Rep Int) in
+  let room = sub (Var length) (int Int size) in
+  let test =
+    cmp Int Lt
+      (Ir.Op (Int, Or, Ir.Op (Int, Or, Var off, room), sub room (Var off)))
+      (int Int 0)
+  in
+  let got =
+    Ir.If
+      ( Ir.Or
+          (cmp Int Lt (Var off) (int Int 0), cmp Int Gt (Var off) (Var length)),
+        int Int 0,
+        sub (Var length) (Var off) )
+  in
+  let error = eof ~at:(Var off) ~expected:(int Int size) ~got in
+  Ir.Let
+    ( length,
+      Length buf,
+      Ir.If (test, Ir.Make ("Error", [ error ]), view (Ir.Var off)) )
+
+let walked ~buf ~off view =
+  let c = var "c" (Rep Int) in
+  let checked =
+    Ir.Call
+      ("check'", [ (Pos, Var buf); (Pos, Length buf); (Lab "off", Var off) ])
+  in
+  let refused = Ir.Call ("refused", [ (Pos, Var buf); (Pos, Var off) ]) in
+  Ir.Let
+    ( c,
+      checked,
+      Ir.If
+        ( cmp Int Ge (Var c) (int Int 0),
+          view (Ir.Var c),
+          Ir.Make ("Error", [ refused ]) ) )
+
+let check (plan : Plan.t) ~size =
+  let buf = var "buf" Window and off = var "off" (Rep Int) in
+  let doc =
+    Fmt.str
+      "[check buf ~off] is the view of the record at [off] in [buf], whose %d \
+       bytes must lie in [buf], as [View.check] makes it, or the codec's \
+       error. It never raises: a negative [off] or a record [buf] does not \
+       hold is an [Unexpected_eof] at [off]."
+      size
+  in
+  let view at = Ir.Make ("Ok", [ Make ("t", [ Var buf; at ]) ]) in
+  let body =
+    if frame_only plan then one_test ~buf ~off ~size view
+    else walked ~buf ~off view
+  in
+  fn "check" ~attrs:[ Inline ] ~doc
+    [ (Pos, buf); (Lab "off", off) ]
+    (Result (Named "t", Err))
+    body
+
+(* The value of a field in its carrier, from [x] held as [rep]. *)
+let carried rep (f : field) x =
+  let i = W.conv ~from:rep ~into:Int x in
+  if f.bit then cmp rep Ne x (int rep 0)
+  else
+    match f.store with
+    | Layout.Int { width = 8; signed; _ } ->
+        Ir.Wrap ((if signed then S8 else U8), i)
+    | Layout.Int { width = 16; signed; _ } ->
+        Ir.Wrap ((if signed then S16 else U16), i)
+    | Layout.Int { width = 32; signed; _ } ->
+        Ir.Wrap ((if signed then S32 else U32), i)
+    | Layout.Bits _ -> i
+    | Layout.Int _ | Layout.Num _ | Layout.Bytes _ ->
+        W.unsupported "a field of 64 bits, a float or bytes"
+
+(* [decode buf ~off]: the record, or the codec's error. *)
+let decode (t : Target.t) (plan : Plan.t) ~size =
+  if not (prefixes_only plan) then W.unsupported "a record of variable shape";
+  let buf = var "buf" Window and off = var "off" (Rep Int) in
+  let r = var "r" Window in
+  let error =
+    Ir.Make ("Error", [ Call ("refused", [ (Pos, Var buf); (Pos, Var off) ]) ])
+  in
+  let fields =
+    List.filter (fun (f : field) -> f.name <> "") (fields_of plan.nodes)
+  in
+  let walk =
+    W.run t plan Decode ~win:r ~limit:(int t.pos size) ~known:size
+      ~fail:(fun _ _ -> error)
+      ~accept:(fun w _ ->
+        Ir.Make
+          ( "Ok",
+            [
+              Make
+                ( "record",
+                  List.map
+                    (fun (f : field) ->
+                      carried (W.values_rep w) f (W.value w f.id))
+                    fields );
+            ] ))
+  in
+  let body =
+    Ir.If
+      ( cmp Int Lt (Var off) (int Int 0),
+        Ir.Rt ("Errors.negative_offset", [ (Pos, Var off) ]),
+        Ir.Guard
+          {
+            win = r;
+            of_ = Var buf;
+            at = Var off;
+            len = int Int size;
+            fails = cmp Int Gt (Var off) (sub (Length buf) (int Int size));
+            rest = None;
+            ok = walk;
+            fail = error;
+          } )
+  in
+  fn "decode"
+    ~doc:
+      "[decode buf ~off] is the record at [off] in [buf], or the codec's \
+       error. Raises [Invalid_argument] if [off] is negative."
+    [ (Pos, buf); (Lab "off", off) ]
+    (Result (Named "record", Err))
+    body
+
+(* {1 The steps of a fold} *)
+
+let opt present v =
+  match present with
+  | Ir.Bool true -> Ir.Make ("Some", [ v ])
+  | Ir.Bool false -> Ir.Make ("None", [])
+  | p -> Ir.If (p, Make ("Some", [ v ]), Make ("None", []))
+
+(* What [f] takes for [a] where the walk [w] accepts. *)
+let arg (t : Target.t) (w : W.w) (a : Parts.arg) =
+  match a with
+  | Cases _ -> W.unsupported "a fold that hands the case of a union"
+  | Value { label; field; value; own; default; layered; layer } ->
+      let v = carried (W.values_rep w) field (W.output_value w value) in
+      let v =
+        match (own, default) with
+        | Some p, true -> (
+            let d =
+              match field.default with
+              | Some d when field.bit -> Ir.Bool (not (Int64.equal d 0L))
+              | Some d ->
+                  carried (W.values_rep w) field (Ir.Int (W.values_rep w, d))
+              | None -> carried (W.values_rep w) field (int (W.values_rep w) 0)
+            in
+            match W.output_value w p with
+            | Ir.Bool true -> v
+            | Ir.Bool false -> d
+            | p -> Ir.If (p, v, d))
+        | Some p, false -> opt (W.output_value w p) v
+        | None, _ -> v
+      in
+      let v =
+        if layered then
+          opt
+            (match layer with
+            | Some p -> W.output_value w p
+            | None -> Bool true)
+            v
+        else v
+      in
+      ((if t.labels then Ir.Lab label else Pos), v)
+
+(* The type of [f]'s argument for [a]. *)
+let arg_ty (t : Target.t) (a : Parts.arg) : Ir.label * Ir.ty =
+  match a with
+  | Cases _ -> W.unsupported "a fold that hands the case of a union"
+  | Value { label; field; own; default; layered; _ } ->
+      let ty : Ir.ty =
+        if field.bit then Bool
+        else
+          match field.store with
+          | Layout.Int { width = 8; signed; _ } ->
+              Carrier (if signed then S8 else U8)
+          | Layout.Int { width = 16; signed; _ } ->
+              Carrier (if signed then S16 else U16)
+          | Layout.Int { width = 32; signed; _ } ->
+              Carrier (if signed then S32 else U32)
+          | _ -> Rep Int
+      in
+      let ty = if Option.is_some own && not default then Ir.Option ty else ty in
+      let ty = if layered then Ir.Option ty else ty in
+      ((if t.labels then Lab label else Pos), ty)
+
+let consumer fty =
+  let init = var "init" (Poly "a") and f = var "f" fty in
+  let invalid = var "invalid" (Fun ([ (Pos, Poly "a") ], Poly "a")) in
+  ( init,
+    f,
+    invalid,
+    [ (Ir.Lab "init", init); (Lab "f", f); (Lab "invalid", invalid) ] )
+
+(* [<step> buf off len ~init ~f ~invalid], [within] on the whole of [buf]. *)
+let step_fn ~step ~within fty =
+  let buf = var "buf" Window and off = var "off" (Rep Int) in
+  let len = var "len" (Rep Int) in
+  let _, _, _, consumer = consumer fty in
+  let pass (l, (x : Ir.var)) = (l, Ir.Var x) in
+  fn step ~attrs:[ Inline_always ]
+    ([ (Ir.Pos, buf); (Pos, off); (Pos, len) ] @ consumer)
+    (Poly "a")
+    (Ir.Call
+       ( within,
+         [
+           (Ir.Pos, Ir.Var buf);
+           (Lab "length", Length buf);
+           (Pos, Var off);
+           (Pos, Var len);
+         ]
+         @ List.map pass consumer ))
+
+let fold_steps (t : Target.t) (plan : Plan.t) (f : Parts.resolved) =
+  if not t.fused then W.unsupported "a fold that answers its outputs";
+  let step = Parts.step_of f.name in
+  let within = step ^ "_within" in
+  let buf = var "buf" Window and length = var "length" (Rep Int) in
+  let off = var "off" (Rep Int) and len = var "len" (Rep Int) in
+  let r = var "r" Window in
+  let fty = Ir.Fun ((Pos, Poly "a") :: List.map (arg_ty t) f.args, Poly "a") in
+  let init, fv, invalid, consumer = consumer fty in
+  let reject = Ir.Apply (Var invalid, [ (Pos, Var init) ]) in
+  let walk =
+    W.run t plan (Fold f.selected) ~win:r
+      ~limit:(W.conv ~from:Int ~into:t.pos (Var len))
+      ~known:0
+      ~fail:(fun _ _ -> reject)
+      ~accept:(fun w _ ->
+        Ir.Apply (Var fv, (Ir.Pos, Ir.Var init) :: List.map (arg t w) f.args))
+  in
+  let checks_len =
+    match plan.nodes with Prefix (_, n) :: _ -> n > 0 | _ -> false
+  in
+  let fails =
+    any
+      ([ cmp Int Lt (Var off) (int Int 0) ]
+      @ (if checks_len then [] else [ cmp Int Lt (Var len) (int Int 0) ])
+      @ [ cmp Int Gt (Var len) (sub (Var length) (Var off)) ])
+  in
+  let body =
+    Ir.Guard
+      {
+        win = r;
+        of_ = Var buf;
+        at = Var off;
+        len = Var len;
+        fails;
+        rest = None;
+        ok = walk;
+        fail = reject;
+      }
+  in
+  [
+    fn within ~attrs:[ Inline_always ]
+      ~requires:[ Is (length, Length buf) ]
+      ([ (Ir.Pos, buf); (Lab "length", length); (Pos, off); (Pos, len) ]
+      @ consumer)
+      (Poly "a") body;
+    step_fn ~step ~within fty;
+  ]
