@@ -393,6 +393,9 @@ type cx = {
   fns : (string, fn) Hashtbl.t;
   bound : (int, unit) Hashtbl.t;
   spans : (int, int) Hashtbl.t;
+  is : (int, t) Hashtbl.t;
+      (** The term a variable is: its [Let], or the [Is] its function requires.
+      *)
   mutable fn : string;
 }
 
@@ -479,6 +482,7 @@ let meets cx known name args =
               let e = subst arg e in
               match arg p with
               | Some a when a = e -> ()
+              | Some (Var x) when Hashtbl.find_opt cx.is x.id = Some e -> ()
               | _ ->
                   fail_wf cx "the call of %s passes %a no %a" name pp_var p pp e
               )
@@ -515,7 +519,12 @@ let rec check cx known e =
       go at;
       bind cx win;
       check cx (Imap.add win.id n known) in_
-  | Let (x, a, b) | Mut (x, a, b) ->
+  | Let (x, a, b) ->
+      go a;
+      bind cx x;
+      Hashtbl.replace cx.is x.id a;
+      go b
+  | Mut (x, a, b) ->
       go a;
       bind cx x;
       go b
@@ -584,7 +593,10 @@ let check_fn cx (f : fn) =
         | Spans (w, n) ->
             Hashtbl.replace cx.spans w.id n.id;
             k
-        | Is _ | Decreases _ -> k)
+        | Is (x, e) ->
+            Hashtbl.replace cx.is x.id e;
+            k
+        | Decreases _ -> k)
       Imap.empty f.requires
   in
   check cx known f.body;
@@ -602,6 +614,7 @@ let wf (m : modl) =
       fns = Hashtbl.create 16;
       bound = Hashtbl.create 64;
       spans = Hashtbl.create 16;
+      is = Hashtbl.create 16;
       fn = m.name;
     }
   in

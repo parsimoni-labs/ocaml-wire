@@ -64,6 +64,22 @@ let[@inline never] where_clause ~at =
 
 let[@inline never] relocate ~at ~field e = fail { e with Error.at; field }
 
+let[@inline never] window ~name ~validate ~min_size buf start off len =
+  let length = Bytes.length buf - start in
+  if off < 0 || off > length then
+    {
+      Error.at = off;
+      field = [];
+      kind = Unexpected_eof { expected = min_size; got = 0 };
+    }
+  else
+    let stop =
+      if len < 0 then off else if len > length - off then length else off + len
+    in
+    match validate (Bytes.sub buf (start + off) (stop - off)) ~off:0 with
+    | Error (e : Error.t) -> { e with at = e.at + off }
+    | Ok () -> invalid [ name; ": the generated code found no error to report" ]
+
 (* {1 Encoding} *)
 
 let[@inline never] encode_too_short ~name ~size ~len off =

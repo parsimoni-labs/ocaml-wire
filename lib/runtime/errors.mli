@@ -68,6 +68,24 @@ val relocate : at:int -> field:string list -> Error.t -> 'a
 (** [relocate ~at ~field e] raises [e] as found at [at] in [field]: where a
     codec reports an overflow in a field's constraint or a where clause. *)
 
+(** {1 Folds} *)
+
+val window :
+  name:string ->
+  validate:(bytes -> off:int -> (unit, Error.t) result) ->
+  min_size:int ->
+  bytes ->
+  int ->
+  int ->
+  int ->
+  Error.t
+(** [window ~name ~validate ~min_size buf start off len] is the error [validate]
+    answers on the [len] bytes at [off] of the bytes of [buf] from [start]
+    alone, at its offset in them: the end of input, expecting [min_size] bytes,
+    where [off] lies outside them, and the bytes up to their end where the
+    window passes it. Raises [Invalid_argument], naming the codec [name], where
+    [validate] accepts them. *)
+
 (** {1 Encoding}
 
     Each raises [Invalid_argument]. *)
