@@ -335,6 +335,21 @@ let regressions =
       input = "\005\001\002";
       property = "decode at offset 0";
     };
+    (* The OCaml and OxCaml encoder of a record without a specialised
+       layout writes field by field into a buffer too short for it, until
+       the standard library's bounds check raises; at a negative offset it
+       raises naming no codec. Codec.encode refuses both before it writes,
+       naming the bytes it needs or the codec. *)
+    {
+      codec = "smp1_arr5:f64be";
+      input = String.make 40 '\000';
+      property = "encode into 39 bytes at offset 0";
+    };
+    {
+      codec = "all_zeros";
+      input = "";
+      property = "encode into 0 bytes at offset -1";
+    };
   ]
 
 (* {1 Outcomes} *)
