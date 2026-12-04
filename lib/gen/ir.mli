@@ -1,0 +1,232 @@
+(** The code of a generated module before it is text: one tree that every
+    printer reads, so the OCaml, the OxCaml, the Rust and the F* proof are one
+    program.
+
+    Bytes are read through windows. A {!Guard} tests that a window's bytes lie
+    in its buffer and binds the window in its [ok] branch; a load or store names
+    a window and a constant offset inside it. Every elided bounds check is a
+    load that reuses an outer guard or a {!Within}, so a check removed wrongly
+    is a load outside its window, which {!wf} refuses and F* fails to prove. *)
+
+type rep =
+  | Int  (** The codec's 63-bit int: OCaml's [int], an [i64] in Rust. *)
+  | I32  (** [int32], which OCaml's 32-bit stores take. *)
+  | I64  (** [int64]. *)
+  | U64  (** OxCaml's unboxed [int64_u]. *)
+
+type width = W8 | W16 | W32 | W64
+type endian = Big | Little
+type sign = Signed | Unsigned
+
+(** The type a field's accessor answers: [Wire_runtime.UInt16.t], [u16]; a float
+    from its 32 or 64 bits. *)
+type carrier = U8 | U16 | U32 | U63 | U64 | F32 | F64
+
+(** How an argument is passed: positionally, labelled or optional. *)
+type label = Pos | Lab of string | Opt of string
+
+type ty =
+  | Rep of rep
+  | Bool
+  | Unit
+  | Carrier of carrier
+  | String
+  | Slice  (** Bytes of the buffer: [Bytesrw.Bytes.Slice.t], [&[u8]]. *)
+  | Window
+      (** Bytes and a range of them: in OCaml a buffer and an offset, in Rust a
+          slice. *)
+  | Array of ty  (** An index of frames: [offs], [lens]. *)
+  | Ref of ty  (** A mutable local a callee assigns: [~next] of a [_seq]. *)
+  | Option of ty
+  | List of ty
+  | Tuple of ty list
+  | Result of ty * ty
+  | Named of string  (** A type the module defines: a record, a view. *)
+  | Poly of string  (** A type the caller picks: a fold's ['acc]. *)
+  | Fun of (label * ty) list * ty  (** The caller's [f] and [invalid]. *)
+  | Lanes of int * width  (** A SIMD register of that many lanes. *)
+
+type var = private { name : string; ty : ty; id : int }
+
+val var : string -> ty -> var
+(** [var name ty] is a fresh variable; printers keep [name] where it is unique.
+*)
+
+type op =
+  | Add
+  | Sub
+  | Mul
+  | Div
+  | Rem
+  | And
+  | Or
+  | Xor
+  | Shl
+  | Shr
+  | Sar
+  | Min
+  | Max
+
+type cmp = Eq | Ne | Lt | Le | Gt | Ge
+
+(** An operation on {!Lanes}. *)
+type lane =
+  | Lop of op
+  | Lcmp of cmp  (** Each lane all ones where it holds, zero otherwise. *)
+  | Load_lanes
+  | Store_lanes
+  | Gather  (** The first four bytes of four records, a 32-bit lane each. *)
+  | Gather8  (** One byte of sixteen records. *)
+  | Splat
+  | Extract of int
+  | Sum
+  | Before  (** Each lane the one of the record before: [previous]. *)
+  | All_zero
+
+type t =
+  | Var of var
+  | Int of rep * int64
+  | Bool of bool
+  | Op of rep * op * t * t
+  | Checked of rep * op * t * t * t
+      (** The operation, or the last term where its result leaves its
+          {!type-rep}. *)
+  | Cmp of rep * sign * cmp * t * t
+  | Not of t
+  | And of t * t
+  | Or of t * t
+  | Conv of { from : rep; into : rep; sign : sign; e : t }
+  | Wrap of carrier * t  (** A value of the walk as its carrier. *)
+  | Unwrap of carrier * t
+  | Length of var  (** The bytes of a window's buffer, or an array's length. *)
+  | Index of var * t  (** An element of an array a test before covers. *)
+  | Load of {
+      win : var;
+      at : int;
+      width : width;
+      endian : endian;
+      sign : sign;
+      into : rep;
+    }
+  | Store of { win : var; at : int; width : width; endian : endian; value : t }
+  | Guard of {
+      win : var;
+      of_ : t;
+      at : t;
+      len : t;
+      fails : t;
+          (** The test that is [true] where the bytes leave [of_], as lowering
+              writes it: shared terms cancelled, or one [lor] of signs. *)
+      rest : var option;
+          (** The bytes after the window, on {!Target.slices}. *)
+      ok : t;
+      fail : t;
+    }
+      (** [ok] with [win] the [len] bytes at [at] of the window [of_] where they
+          lie in it, [fail] otherwise. *)
+  | Within of { win : var; of_ : t; at : t; known : int; in_ : t }
+      (** [in_] with [win] the window at [at] of [of_] that a test outside the
+          function proved to hold [known] bytes: a view's check, a frame loop's
+          bound. {!wf} takes it as given; the loops' proofs cover it. *)
+  | Let of var * t * t
+  | Mut of var * t * t
+      (** A mutable local: [let mutable], a [ref], [let mut]. *)
+  | Set of var * t
+  | Seq of t list
+  | If of t * t * t
+  | Switch of t * (int * t) list * t  (** On an integer tag, with a default. *)
+  | Match of t * (string * var list * t) list
+      (** On a constructor: [Some], [Ok], a case of Rust's [Records]. *)
+  | While of t * t  (** One poll an iteration on OCaml. *)
+  | Each of { vars : var list; over : over; body : t; collect : bool }
+      (** [body] on each frame of [over]; with [collect] the list of its values.
+      *)
+  | Join of { name : string; params : var list; body : t; in_ : t }
+      (** A local function the cases of a dispatch jump to; a loop where [body]
+          jumps to [name]. *)
+  | Jump of string * t list
+  | Lambda of (label * var) list * t  (** A closure the module passes on. *)
+  | Call of string * (label * t) list  (** A function of the module. *)
+  | Rt of string * (label * t) list
+      (** A function of the runtime, by its path in [Wire_runtime]. *)
+  | Extern of string  (** The caller's value at that path: a map. *)
+  | Apply of t * (label * t) list  (** The caller's [f], by field path. *)
+  | Make of string * t list
+      (** [Ok], [Some], a record or view of the module. *)
+  | Tuple of t list  (** Unboxed on OxCaml: [#(acc, next)]. *)
+  | Let_tuple of var list * t * t
+  | Get of t * string
+  | Err of { at : t; field : string list; error : error }
+      (** The codec's error, a value. *)
+  | Fail of t  (** Leave the walk that names the error with it. *)
+  | Catch of { body : t; err : var; eof : bool; handler : t }
+      (** [body], or [handler] where it fails, only by the end of input with
+          [eof]. *)
+  | Return of t  (** Leave the function with that answer. *)
+  | Invalid_arg of string  (** A misuse of the API: raise, panic. *)
+  | Lane of lane * t list
+
+and over =
+  | Chunks of var * t  (** The slots of that size of a window. *)
+  | Pairs of var * var  (** The frames an index's offsets and lengths give. *)
+
+(** The codec's error, its values read at run time. *)
+and error =
+  | Eof of { expected : t; got : t }
+  | Enum of t * int list
+  | Tag of t
+  | Range of t
+  | Constraint of Wire.Error.predicate * t option
+  | Static of Wire.Error.kind  (** One no value read at run time is in. *)
+
+type attr =
+  | Inline
+  | Inline_always
+  | Inline_never
+  | Zero_alloc
+  | Zero_alloc_assume_error
+  | Local of var
+
+(** What a caller establishes: [Holds (w, n)] that the window [w] holds [n]
+    bytes, [Is (x, e)] that [x] is [e], as [length] is [Length buf]. *)
+type req = Holds of var * int | Is of var * t
+
+type fn = {
+  name : string;
+  params : (label * var) list;  (** [[]] for a value. *)
+  requires : req list;
+  ret : ty;
+  attrs : attr list;
+  body : t;
+  doc : string option;  (** [None] for a function the interface hides. *)
+}
+
+(** A member of the module. *)
+type item =
+  | Fn of fn
+  | Rec of fn list
+  | Type of { name : string; def : ty; abstract : bool; doc : string }
+  | Record of {
+      name : string;
+      fields : (string * ty) list;
+      pp : bool;
+      doc : string;
+    }
+  | Sub of string * item list  (** The submodule of a record a field holds. *)
+
+type modl = {
+  name : string;
+  doc : string;
+  wide : bool;
+      (** Holds integers of more than 31 bits: refuses to load where ints have
+          32 bits or fewer. *)
+  items : item list;
+}
+
+val pp : Format.formatter -> t -> unit
+(** [pp ppf e] prints [e] as an S-expression, for tests. *)
+
+val wf : modl -> (unit, string) result
+(** [wf m] checks that each variable is bound once, each load and store lies
+    inside its window, and each call meets its callee's {!field-requires}; the
+    error names the first that does not. *)

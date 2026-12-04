@@ -1,6 +1,7 @@
 (library
  (name wire_ocaml)
  (public_name wire.ocaml)
+ (modules :standard \ print_ocaml wire_ocaml_next)
  (private_modules
   planner
   decision
@@ -19,3 +20,12 @@
   fstar_module
   interface)
  (libraries wire wire.runtime fmt))
+
+; The printer of the code tree and the API that replaces Wire_ocaml, beside
+; it until they are written: a library of their own, so nothing links them.
+
+(library
+ (name wire_ocaml_next)
+ (modules print_ocaml wire_ocaml_next)
+ (private_modules print_ocaml)
+ (libraries wire wire.gen))

@@ -1,0 +1,8 @@
+; The F* proof of a generated module, printed from its code tree. Only
+; test/fstar links it, to check that it raises until it is written.
+
+(library
+ (name wire_fstar)
+ (public_name wire.fstar)
+ (private_modules print_fstar)
+ (libraries wire wire.gen))

@@ -1,0 +1,53 @@
+type t = {
+  pos : Ir.rep;
+  wide : Ir.rep;
+  mutable_locals : bool;
+  local : bool;
+  labels : bool;
+  simd : bool;
+  slices : bool;
+  fused : bool;
+  copies : bool;
+}
+
+let ocaml =
+  {
+    pos = Int;
+    wide = I64;
+    mutable_locals = false;
+    local = false;
+    labels = true;
+    simd = false;
+    slices = false;
+    fused = true;
+    copies = true;
+  }
+
+let oxcaml =
+  {
+    ocaml with
+    pos = U64;
+    wide = U64;
+    mutable_locals = true;
+    local = true;
+    simd = true;
+  }
+
+let pp ppf t =
+  Fmt.pf ppf
+    "@[<hov 1>{slices=%b;@ fused=%b;@ copies=%b;@ mutable_locals=%b;@ \
+     local=%b;@ labels=%b;@ simd=%b}@]"
+    t.slices t.fused t.copies t.mutable_locals t.local t.labels t.simd
+
+let rust =
+  {
+    pos = Int;
+    wide = I64;
+    mutable_locals = true;
+    local = false;
+    labels = false;
+    simd = false;
+    slices = true;
+    fused = false;
+    copies = false;
+  }
