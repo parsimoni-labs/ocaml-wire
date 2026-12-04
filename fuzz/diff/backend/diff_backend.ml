@@ -375,6 +375,16 @@ let next =
        that offset to the end of the buffer, more than the buffer holds,
        where its check and its decoder answer that no byte is left. *)
     { codec = "smp2_u16"; input = "\000\000"; property = "set at offset -3" };
+    (* Open defect of the next form: on a record the buffer holds only part
+       of, the decoder Wire_rust_next prints answers the end of input before
+       the error of a field in the bytes it holds: here [c0], whose
+       constraint 1 breaks, in the first of the 3 bytes of the record. The
+       codec and Wire_ocaml_next answer the field's error. *)
+    {
+      codec = "smp4_flat:even,u16";
+      input = "\001\000";
+      property = "decode at offset 0";
+    };
   ]
 
 let regressions = today @ next
