@@ -370,10 +370,10 @@ let next =
       input = "\000\000\000\000\000\000\000\000\004\000";
       property = "validate at offset 0";
     };
-    (* Open defect of the next form: a setter Wire_rust_next prints, at a
-       negative offset, answers the end of input with [got] the bytes from
-       that offset to the end of the buffer, more than the buffer holds,
-       where its check and its decoder answer that no byte is left. *)
+    (* A setter Wire_rust_next printed, at a negative offset, answered the
+       end of input with [got] the bytes from that offset to the end of the
+       buffer, more than the buffer holds, where its check and its decoder
+       answer that no byte is left. *)
     { codec = "smp2_u16"; input = "\000\000"; property = "set at offset -3" };
     (* Open defect of the next form: on a record the buffer holds only part
        of, the decoder Wire_rust_next prints answers the end of input before
