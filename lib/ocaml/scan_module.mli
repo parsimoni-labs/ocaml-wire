@@ -5,15 +5,6 @@
 
 open Legacy_planner
 
-val codec_plan : 'a Wire.Codec.t -> plan
-(** [codec_plan c] is the plan of [c], with no check of the OCaml names its
-    outputs take. Raises {!Legacy_planner.Unsupported} on a shape the generator
-    does not handle. *)
-
-val scan_plan : 'a Wire.Codec.t -> plan
-(** [scan_plan c] is the plan a scanner of [c] follows. Raises
-    {!Legacy_planner.Unsupported} on a shape the generator does not handle. *)
-
 val scanner_fields : 'a Wire.Codec.t -> (string * bool) list
 (** [scanner_fields c] is the scalars a scanner of [c] hands out; see
     {!Wire_ocaml.outputs}. *)
@@ -103,14 +94,6 @@ type fold = {
   args : arg list;  (** What it hands [f], in order. *)
 }
 (** A fold a module declares. *)
-
-val iter_of : string -> string
-(** [iter_of name] is the name of the iter beside the fold [name]: [iter] beside
-    [fold], [<name>_iter] beside any other. *)
-
-val step_names : string -> string list
-(** [step_names name] is the names of the walks of the fold [name]: those of
-    [fold] are {!step} and its suffixes. *)
 
 val walks :
   ?decide:(Decision.t -> unit) ->

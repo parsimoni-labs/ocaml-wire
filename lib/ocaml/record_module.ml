@@ -1278,79 +1278,12 @@ let pp_body ?(simd = false) ?views ~maps ppf ~target ~plan ~size =
   if simd then pp_x4 ~src ppf ~plan ~size;
   pp_encode ~src ppf fields
 
-let refuse ~codec reason =
-  Fmt.invalid_arg "Wire_ocaml: cannot specialise %s: %s" codec reason
-
-(* The names the generated module defines for itself. *)
-let own_names =
-  [
-    "codec_name";
-    "cast";
-    "no_error";
-    "fail";
-    "too_short";
-    "size";
-    "is_valid";
-    "validate";
-    "validate_written";
-    "rejected";
-    "decode";
-    "first_error";
-    "error";
-    "write";
-    "check";
-    "refused";
-    "encode";
-    "min_size";
-    "t";
-    "Field";
-    "Global";
-    "mask32";
-    "pp";
-  ]
+let refuse ~codec reason = Wire_gen.Parts.refuse ~by:"Wire_ocaml" ~codec reason
 
 (* The accessor of each of [fields] in a module with no walk: its label,
    suffixed with ['_'] where it is a name the module defines. *)
 let accessors ~reserved fields =
-  let reserved = own_names @ reserved in
+  let reserved = Wire_gen.Parts.own_names @ reserved in
   List.map (fun f -> (f.label, Names.escape reserved f.label)) fields
-
-(* The record module covers a fixed record of named scalars, each one
-   argument of [make]: a nested record, an optional field, a slice or an
-   anonymous field has no place in it. *)
-let record_scope (s : T.struct_) =
-  if s.params <> [] then fail_unsupported "the codec has parameters";
-  List.iter
-    (fun (T.Field f) ->
-      let rec scalar : type a. a T.typ -> bool = function
-        | T.Byte_slice _ -> false
-        | T.Where { inner; _ } -> scalar inner
-        | T.Enum { base; _ } -> scalar base
-        | T.Map { inner; _ } -> scalar inner
-        | t -> is_leaf t
-      in
-      match f.field_name with
-      | None -> fail_unsupported "an anonymous field"
-      | Some name -> (
-          if not (scalar f.field_typ) then
-            match f.field_typ with
-            | T.Optional _ | T.Optional_or _ ->
-                fail_unsupported "field %s: an optional field" name
-            | T.Repeat _ -> fail_unsupported "field %s: a repeated field" name
-            | T.Codec _ -> fail_unsupported "field %s: a nested record" name
-            | T.Single_elem _ ->
-                fail_unsupported "field %s: a sized region" name
-            | T.Byte_slice _ -> fail_unsupported "field %s: a byte slice" name
-            | t -> fail_unsupported "field %s: its type, %a" name T.pp_typ t))
-    s.fields
-
-let record_plan ~maps c =
-  let s = Gen.to_struct c in
-  record_scope s;
-  let plan = planned (fun () -> Wire_gen.Plan.v ~maps:(maps_of maps) c) in
-  match plan.nodes with
-  | [] | [ Test _ ] -> (plan, 0)
-  | [ Prefix (_, n) ] | [ Prefix (_, n); Test _ ] -> (plan, n)
-  | _ -> fail_unsupported "its size is not fixed"
 
 let ident = label
