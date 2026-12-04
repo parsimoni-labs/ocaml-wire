@@ -9,7 +9,17 @@ module T = Types
 module Layout = Wire.Private.Layout
 open Plan
 
-type mode = Check | Refused | Decode | Fold of output list
+(* What a placing walk finds, as [View_module]'s accessors place it. *)
+type target =
+  | Field of string
+  | Present of string
+  | Case of string
+  | Sub of string
+  | Node of node
+  | Assigned of string
+  | End
+
+type mode = Check | Refused | Decode | Fold of output list | Place of target
 
 (* A position in the current window: the plan variable a span's end binds,
    plus a constant. *)
@@ -48,6 +58,15 @@ type w = {
           cuts, which names the first field that fails in it. *)
   here : int;  (** The start of the prefix being read. *)
   fail : w -> failure -> Ir.t;
+  place : target option;
+      (** What a placing walk finds: it makes no check of the record, reads only
+          what places its target and answers there. *)
+  found : w -> pos -> Ir.t;  (** What a placing walk answers at its target. *)
+  subs : sub list;  (** The records the plan keeps apart, by their spans. *)
+  ends : (sub -> at:Ir.t -> limit:Ir.t -> Ir.t) option;
+      (** Where a record of variable size kept apart ends, or a negative [int].
+      *)
+  placed : Ir.t option;  (** The size of the span a placing walk found. *)
 }
 
 let unsupported fmt = fail_unsupported fmt
@@ -248,7 +267,6 @@ let unsigned w g ~words ~k ~bytes ~endian:e =
 
 (* {1 Bounds} *)
 
-(* The guard [g] covers [need] bytes from [p]: the offset of [p] in it. *)
 (* The bytes of the window past [p], held as its limit is. *)
 let room w p =
   let limit = Smap.find w.limit w.env in
@@ -429,8 +447,11 @@ let load_words w g ~k ~size ~constant ~lo ~hi ~later live body =
 
 (* {1 The walk} *)
 
+(* The checks of [f], none in a placing walk: the check that gave the view
+   made them, and the bytes may have been written since. *)
 let checks w f k =
   let rec go w = function
+    | _ when Option.is_some w.place -> k w
     | [] -> k (refine w (List.map (fun c -> c.cond) f.checks))
     | c :: rest ->
         check ~owner:f.id w (Check (f, c)) c.cond (fun w -> go w rest)
@@ -649,7 +670,6 @@ type bound =
   | Hoisted
   | Checked of bool * (int T.expr * int T.expr) option
 
-(* A span of [size] bytes at [p]: [k] with its size and where it ends. *)
 (* The test that a span of [n] bytes at [p] fails. *)
 let span_fails w n p ~negative ~cancelled =
   let upper =
@@ -908,9 +928,174 @@ let join_point w ~j outputs k body =
       in_ = body;
     }
 
+(* {2 Placing}
+
+   A placing walk reads only the fields a size or a condition reads, tests
+   each span and read against its window, and the conditions of the optional
+   fields around its target, but makes no check of the record: the check
+   that gave the view made them, and the bytes may have been written since.
+   It answers [fail] where its target is absent, as where a read leaves the
+   window. Its positions are those of the window it starts in: a region it
+   enters ends the window, and opens no other. *)
+
+let rec contains target node =
+  match (target, node) with
+  | Field id, Prefix (fields, _) ->
+      List.exists (fun (f : field) -> f.id = id) fields
+  | Node n, m when n == m -> true
+  | Sub v, Span (T.Ref (T.I, x)) -> x = v
+  | (Present id | Case id), Gate (_, p, _, _) when p.id = id -> true
+  | Assigned v, Act a -> List.mem v a.sets
+  | _, (Gate (_, _, _, body) | Region (_, _, body)) ->
+      List.exists (contains target) body
+  | _ -> false
+
+(* The variables a placing walk reads: no check reads one. *)
+let rec placing_refs nodes =
+  List.concat_map
+    (function
+      | Prefix _ | Test _ | Tail _ -> []
+      | Span e -> T.collect_refs e
+      | Gate (e, _, _, body) -> T.collect_refs e @ placing_refs body
+      | Region (e, _, body) -> T.collect_refs e @ placing_refs body
+      | Elems e -> T.collect_refs e.size
+      | Act a -> stmt_refs a.body)
+    nodes
+
+let chosen_refs nodes = function
+  | Field id ->
+      List.concat_map
+        (fun (f : field) ->
+          match f.chosen with
+          | Some (c, _) when f.id = id -> T.collect_refs c
+          | _ -> [])
+        (fields_of nodes)
+  | _ -> []
+
+let held w v = List.find_opt (fun (s : sub) -> s.var = v) w.subs
+
+(* The bytes of [fields] a placing walk reads, up to the end of the last it
+   binds. *)
+let needed w fields =
+  List.fold_left
+    (fun a (f : field) ->
+      if Sset.mem f.id w.live then max a (f.offset + Layout.width_bytes f.store)
+      else a)
+    0 fields
+
+(* [k] where [c], a condition as the walk lowers it, holds; [fail]
+   otherwise. *)
+let holds w c k =
+  match simplify w.facts c with
+  | T.Bool true -> k w
+  | T.Bool false -> w.fail w Bounds
+  | c -> Ir.If (expr w c, k (refine w [ c ]), w.fail w Bounds)
+
+(* The position past the record [s] of variable size at [p], which its own
+   walk finds. *)
+let sub_end w (s : sub) p k =
+  match w.ends with
+  | None -> unsupported "the end of %s, a record of variable size" s.codec_name
+  | Some ends ->
+      let e = var "e" (Rep w.pr) in
+      let ename = Fmt.str "e%d" e.id in
+      let limit = Smap.find w.limit w.env in
+      let w' =
+        {
+          (bind w ename (Ir.Var e)) with
+          ranges = Smap.add ename (0, max_int) w.ranges;
+          guard = None;
+        }
+      in
+      Ir.Let
+        ( e,
+          ends s ~at:(pos_term w p) ~limit,
+          Ir.If
+            ( Ir.Cmp (w.pr, Signed, Lt, Var e, int w.pr 0),
+              w.fail w Bounds,
+              k w' { var = Some ename; at = 0 } ) )
+
+(* The field [id] of a prefix at [p], where the condition that chooses its
+   value between its bytes and its default holds. *)
+let place_field w fields size id p =
+  let f = List.find (fun (f : field) -> f.id = id) fields in
+  let found w = w.found w { p with at = extent p.at f.offset } in
+  match f.chosen with
+  | None -> found w
+  | Some (c, _) -> (
+      let reads = T.collect_refs c in
+      let mine =
+        List.filter
+          (fun (g : field) -> List.mem g.id reads && not (Smap.mem g.id w.env))
+          fields
+      in
+      let test w = holds w (lower w c) found in
+      match needed w mine with
+      | 0 -> test w
+      | need -> prefix w mine size p ~need ~after:[] (fun w _ -> test w))
+
 (* {2 Nodes} *)
 
 let rec walk w nodes p k =
+  match (w.place, nodes) with
+  | _, [] -> k w p
+  | Some t, (Gate _ :: _ as nodes) -> (
+      let gates, _ = gates ~lower:(lower w) w.facts nodes in
+      match
+        List.find_opt
+          (fun (c, o, os, b) -> contains t (Gate (c, o, os, b)))
+          gates
+      with
+      | Some gate -> place_gate w t gate p
+      | None -> unplaced w nodes p k)
+  | Some t, node :: _ when contains t node -> place w t node p
+  | Some _, _ -> unplaced w nodes p k
+  | None, _ -> step w nodes p k
+
+(* The nodes before a placing walk's target: each span is tested, a region
+   is its span, and no check is made. *)
+and unplaced w nodes p k =
+  match nodes with
+  | Prefix (fields, size) :: rest -> (
+      match needed w fields with
+      | 0 -> walk w rest { p with at = extent p.at size } k
+      | need ->
+          prefix w fields size p ~need ~after:[] (fun w p -> walk w rest p k))
+  | Span (T.Ref (T.I, v)) :: rest when Option.is_some (held w v) -> (
+      let s = Option.get (held w v) in
+      match s.fixed_size with
+      | Some n -> walk w (Span (T.Int n) :: rest) p k
+      | None -> sub_end w s p (fun w p -> walk w rest p k))
+  | (Span size | Region (size, _, _) | Elems { size; _ }) :: rest ->
+      span w size p (fun w _ p -> walk w rest p k)
+  | Test _ :: rest -> walk w rest p k
+  | (Tail _ | Act _) :: _ ->
+      unsupported "a tail or an action before the target of a placing walk"
+  | _ -> step w nodes p k
+
+(* The walk at the node that holds its target. *)
+and place w t node p =
+  let absent w _ = w.fail w Bounds in
+  match (node, t) with
+  | Prefix (fields, size), Field id -> place_field w fields size id p
+  | Span _, Sub _ | Tail _, Node _ -> w.found w p
+  | (Span size | Elems { size; _ }), Node _ ->
+      span w size p (fun w' n _ ->
+          w.found { w' with placed = Some (Smap.find n w'.env) } p)
+  | Region (size, _, body), _ ->
+      span w size p (fun w' _ stop ->
+          let limit = Option.get stop.var in
+          walk { w' with limit; guard = None } body p absent)
+  | Act _, _ -> unsupported "an action in a placing walk"
+  | _ -> invalid_arg "Lower_walk.place: a node that holds no target"
+
+and place_gate w t (c, (present : output), _, body) p =
+  match t with
+  | Case id when present.id = id -> w.found w p
+  | Present id when present.id = id -> holds w c (fun w -> w.found w p)
+  | _ -> holds w c (fun w -> walk w body p (fun w _ -> w.fail w Bounds))
+
+and step w nodes p k =
   match nodes with
   | [] -> k w p
   | Prefix (fields, size) :: (Gate _ :: _ as rest)
@@ -1022,8 +1207,41 @@ and dispatch w gates tree p ~copy k =
 
 (* {1 Entry} *)
 
-let live (plan : Plan.t) ~outputs =
-  Sset.of_list (references plan.nodes @ outputs)
+(* The variables a walk in [mode] reads: those a check, a size, a condition
+   or an action reads, the outputs it hands out, and every field the decoder
+   returns and every checked field the error names; a placing walk's, those
+   that place its target. *)
+let live (plan : Plan.t) mode =
+  let ids l = Sset.of_list (List.map (fun (f : field) -> f.id) l) in
+  let fields = fields_of plan.nodes in
+  match mode with
+  | Place t -> Sset.of_list (chosen_refs plan.nodes t @ placing_refs plan.nodes)
+  | Decode -> Sset.union (ids fields) (Sset.of_list (references plan.nodes))
+  | Refused ->
+      Sset.union
+        (ids (List.filter (fun f -> f.checks <> []) fields))
+        (Sset.of_list (references plan.nodes))
+  | Check -> Sset.of_list (references plan.nodes)
+  | Fold os ->
+      Sset.of_list
+        (references plan.nodes @ List.map (fun (o : output) -> o.id) os)
+
+(* Raises unless the walk of [plan] in [mode] is one the code tree writes. *)
+let covers (plan : Plan.t) mode =
+  if plan.inputs <> [] || plan.results <> [] then
+    unsupported "a record with parameters in the walk of the code tree";
+  match mode with
+  | Place End -> ()
+  | Place t ->
+      if not (List.exists (contains t) plan.nodes) then
+        invalid_arg "Lower_walk.run: a target the plan does not hold"
+  | Fold os ->
+      if
+        slots plan.nodes
+        |> List.exists (fun (o : output) ->
+            List.exists (fun (x : output) -> x.id = o.id) os)
+      then unsupported "an output nested past slot_depth"
+  | Check | Refused | Decode -> ()
 
 let values (t : Target.t) = function
   | Fold _ when t.pos = Ir.Int && not t.slices -> t.wide
@@ -1031,33 +1249,14 @@ let values (t : Target.t) = function
 
 (* The walk of [plan] in the window [win], [limit] its length, the term of
    [limit] given. *)
-let run ?(short = false) (t : Target.t) (plan : Plan.t) mode ~win ~limit ~known
-    ~fail ~accept =
-  if plan.inputs <> [] || plan.results <> [] then
-    unsupported "a record with parameters in the walk of the code tree";
+let run ?(short = false) ?(subs = []) ?ends (t : Target.t) (plan : Plan.t) mode
+    ~win ~limit ~known ~fail ~accept =
+  covers plan mode;
+  let place = match mode with Place t -> Some t | _ -> None in
   let outputs =
     match mode with
     | Fold os -> List.map (fun (o : output) -> o.id) os
     | _ -> []
-  in
-  if
-    match mode with
-    | Fold os ->
-        slots plan.nodes
-        |> List.exists (fun (o : output) ->
-            List.exists (fun (x : output) -> x.id = o.id) os)
-    | _ -> false
-  then unsupported "an output nested past slot_depth";
-  let all =
-    match mode with
-    | Decode -> Sset.of_list (List.map (fun f -> f.id) (fields_of plan.nodes))
-    | Refused ->
-        (* The error names the value of the field whose check fails. *)
-        fields_of plan.nodes
-        |> List.filter (fun f -> f.checks <> [])
-        |> List.map (fun f -> f.id)
-        |> Sset.of_list
-    | _ -> Sset.empty
   in
   let vr = values t mode in
   let lname = "limit" in
@@ -1081,17 +1280,29 @@ let run ?(short = false) (t : Target.t) (plan : Plan.t) mode ~win ~limit ~known
       tail = true;
       copies = 1;
       settled = [];
-      live = Sset.union all (live plan ~outputs);
+      live = live plan mode;
       exported = Sset.of_list outputs;
       ranged =
-        (match mode with Check | Fold _ -> true | Refused | Decode -> false);
+        (match mode with
+        | Check | Fold _ -> true
+        | Refused | Decode | Place _ -> false);
       held = [];
       short;
       here = 0;
       fail;
+      place;
+      found = accept;
+      subs;
+      ends;
+      placed = None;
     }
   in
-  walk w plan.nodes { var = None; at = 0 } accept
+  let finish =
+    match place with
+    | None | Some End -> accept
+    | Some _ -> fun w _ -> w.fail w Bounds
+  in
+  walk w plan.nodes { var = None; at = 0 } finish
 
 (* {1 Size} *)
 
@@ -1200,3 +1411,8 @@ let callees e =
 let here w = w.here
 let value w id = Smap.find id w.env
 let values_rep w = w.vr
+let position w p = pos_term w p
+let room w p = snd (room w p)
+let guard w p need k = bound w p need k
+let placed w = w.placed
+let term w e = expr w e

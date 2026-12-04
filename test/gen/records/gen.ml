@@ -51,6 +51,8 @@ let entries =
     e "refined" "Schemas.refined" Schemas.refined;
     e "ipv4" "Schemas.ipv4" Schemas.ipv4;
     e ~maps:mapped "mapped" "Schemas.mapped" Schemas.mapped;
+    e "shared" "Schemas.shared" Schemas.shared;
+    e "defaults" "Schemas.defaults" Schemas.defaults;
   ]
 
 let get name =

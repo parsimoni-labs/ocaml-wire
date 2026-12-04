@@ -12,6 +12,7 @@ val types : Target.t -> Decl.t -> Ir.item list
 val members : Target.t -> Decl.t -> Ir.item list
 (** [members target d] is the accessors and setters of the views of [d]'s record
     and, for a record of constant size, [write], [encode] and [size]. Raises
-    {!Plan.Unsupported} for a member it does not write: an accessor that places
-    its field again, of a presence, a record, bytes, elements, a case or an
-    output parameter, and a [write] of a field of bytes or of an enum. *)
+    {!Plan.Unsupported} for a member it does not write: an accessor of a record,
+    bytes, elements, a case or an output parameter, of a field placed again
+    under a map, of a field placed again or a presence in Rust, and a [write] of
+    a field of bytes or of an enum. *)

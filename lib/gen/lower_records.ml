@@ -658,6 +658,55 @@ let setter_rs (name, (f : field)) =
     (Result (Unit, Err))
     (Let (k, plus (Var at) f.offset, body))
 
+(* {2 Placed again}
+
+   A member that is not one load from the view places its field again by the
+   placing walk of the record's plan, from the view's offset to the end of
+   its buffer: the fields that place it are read again, each span and read
+   tested against the buffer, the conditions of the optional fields around
+   it tested again, and none of the record's checks made. Where the bytes
+   written since the check move it out of the buffer, or turn it off, it is
+   absent. *)
+
+let place ~(target : Target.t) (r : Records.record) t ~off w ~absent ~accept =
+  Lower_walk.run target r.plan (Lower_walk.Place t) ~subs:r.subs ~win:w
+    ~limit:
+      (Lower_walk.conv ~from:Int ~into:target.pos
+         (Op (Int, Sub, Length w, off)))
+    ~known:r.fixed
+    ~fail:(fun _ _ -> absent)
+    ~accept
+
+(* The value of a field that is absent: its default, or its zero. *)
+let absent t (f : field) =
+  match f.default with
+  | Some d when f.bit -> Ir.Bool (not (Int64.equal d 0L))
+  | Some d -> typed t f (Int (rep f, d))
+  | None -> if f.bit then Bool false else typed t f (Int (rep f, 0L))
+
+(* The accessor of [f], placed again. *)
+let placed ~target (r : Records.record) ~name (f : field) =
+  if Option.is_some f.map then fail "the accessor %s of a map, placed" name;
+  let n = width_bytes f.store in
+  of_view ~known:r.fixed ~ret:(carrier target f)
+    ~attrs:(Inline_always :: (if boxed f then [] else [ Ir.Zero_alloc ]))
+    ~doc:(Fmt.str "[%s v] is the field [%s] of the record [v]." name name)
+    name
+    (fun ~off w ->
+      place ~target r (Field f.id) ~off w ~absent:(absent target f)
+        ~accept:(fun wk p ->
+          Lower_walk.guard wk p n (fun _ g d ->
+              typed target f (raw g { f with offset = d }))))
+
+(* [<name>_present v]: whether the optional field is there. *)
+let present ~target (r : Records.record) ~name (o : output) =
+  of_view ~known:r.fixed ~ret:Bool ~attrs:[ Inline_always; Zero_alloc ]
+    ~doc:
+      (Fmt.str "[%s v] is [true] iff the optional field is in the record [v]."
+         name) name (fun ~off w ->
+      place ~target r (Present o.id) ~off w ~absent:(Bool false)
+        ~accept:(fun _ _ -> Bool true))
+
 let member_kind : Records.member -> string = function
   | Scalar _ -> "a field placed again"
   | Present _ -> "a presence"
@@ -673,6 +722,10 @@ let view_members ~target ~maps (r : Records.record) =
     match m with
     | Scalar { name; field } when Records.direct r field ->
         accessor ~target ~maps ~known:r.fixed ~name field
+    | Scalar { name; field } when not target.Target.slices ->
+        placed ~target r ~name field
+    | Present { name; presence } when not target.Target.slices ->
+        present ~target r ~name presence
     | m ->
         fail "%s: the accessor %s, %s, is not written" r.codec_name
           (Records.member_name m) (member_kind m)
