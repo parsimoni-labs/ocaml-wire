@@ -218,10 +218,6 @@ let declared = v
 let name (T t) = t.name
 let to_ml t = Writer.ml (writer t)
 
-type codec = Codec : 'r Wire.Codec.t -> codec
-
-let codec (T t) = Codec t.codec
-
 let gen (T t) =
   let map m =
     let (Typ wire) = m.typ in

@@ -180,12 +180,6 @@ val gen : t -> Wire_gen.t
 (** [gen t] is [t] declared for every language: the same name, codec, folds,
     reductions, maps and [~simd], which {!Wire_gen.ir} lowers. *)
 
-(** A codec of any record. *)
-type codec = Codec : 'r Wire.Codec.t -> codec
-
-val codec : t -> codec
-(** [codec t] is the codec [t] writes the module of. *)
-
 val main : t list -> unit
 (** [main ts] is a generator's command line, [gen.exe FILE...]. It writes each
     [FILE], [<name>.ml] or [<name>.mli], the module of [ts] named [<name>] or

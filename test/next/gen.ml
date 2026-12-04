@@ -233,21 +233,22 @@ let slug s =
     (function ('a' .. 'z' | '0' .. '9') as c -> c | _ -> '_')
     (String.lowercase_ascii s)
 
+type codec = Codec : 'r Wire.Codec.t -> codec
+
 let rust dir =
   if not (Sys.file_exists dir) then Sys.mkdir dir 0o755;
   let codecs =
     List.filter_map
-      (fun (label, Fuzz_gen.Pack g) ->
-        Some (label, Wire_ocaml.Codec (Fuzz_gen.codec g)))
+      (fun (label, Fuzz_gen.Pack g) -> Some (label, Codec (Fuzz_gen.codec g)))
       Diff_ocaml.scan_codecs
     @ List.map
-        (fun (Diff_codecs.Scan c) -> (c.label, Wire_ocaml.Codec c.codec))
+        (fun (Diff_codecs.Scan c) -> (c.label, Codec c.codec))
         Diff_codecs.scan_cases
-    @ List.map (fun (label, Any c, _) -> (label, Wire_ocaml.Codec c)) schemas
+    @ List.map (fun (label, Any c, _) -> (label, Codec c)) schemas
   in
   let modules =
     List.filter_map
-      (fun (label, Wire_ocaml.Codec c) ->
+      (fun (label, Codec c) ->
         match declared c with
         | m, _ -> Some (label, m)
         | exception Invalid_argument _ -> None)
