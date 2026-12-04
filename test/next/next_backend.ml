@@ -16,6 +16,7 @@ type rust = {
   outputs : string list;
   names : (string * string) list;
   setters : string list;
+  fold : string list;
   refusals : (string * string) list;
 }
 
@@ -113,6 +114,5 @@ module Rust (I : INDEX) = struct
   let raw = op "raw" (fun _ -> Error not_indexed)
 
   let scans =
-    op "scans" (fun _ ->
-        Error "no glue drives the Rust fold of the next form yet")
+    op "scans" (fun c -> Ok (Next_bridge.scans ~id:c.id ~outputs:c.fold))
 end

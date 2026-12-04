@@ -30,3 +30,8 @@ val check :
 val set : id:int -> string -> bytes -> int -> (unit, string) result
 (** [set ~id s out off] writes at [off] in [out], through the setters of the
     case [id], each field they write of the view of [s]. *)
+
+val scans : id:int -> outputs:string list -> Diff_ocaml.scan_ops list
+(** [scans ~id ~outputs] is the [fold] of the case [id], handing out [outputs],
+    on one frame, the slots of a stride, an index and back to back, and the same
+    through its [for_each]. *)
