@@ -339,6 +339,7 @@
    lib/WireGen.Tables.fst
    lib/WireGen.Tac.fst
    lib/WireGen.Lib3d.fst
+   lib/WireGen.Runtime.fst
    WireGen.Vectors.fst
    WireGen.VectorsOx.fst)))
 
