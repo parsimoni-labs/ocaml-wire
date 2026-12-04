@@ -22,10 +22,6 @@ let any = function
   | [] -> Ir.Bool false
   | t :: ts -> List.fold_left (fun a b -> Ir.Or (a, b)) t ts
 
-(* A plan of fields at constant offsets only, in prefixes. *)
-let prefixes_only (plan : Plan.t) =
-  List.for_all (function Prefix _ -> true | _ -> false) plan.nodes
-
 (* {1 check'} *)
 
 (* [check' buf length ~off ~len], or [~off] alone for a codec of constant
@@ -119,7 +115,6 @@ let error ~off ~size ~length (w : W.w) (f : W.failure) =
    first field that fails inside the bytes the buffer holds where it cuts the
    record, else the first that fails. *)
 let refused (t : Target.t) ~codec (plan : Plan.t) ~size =
-  if not (prefixes_only plan) then W.unsupported "a record of variable shape";
   let buf = var "buf" Window and off = var "off" (Rep Int) in
   let length = var "length" (Rep Int) in
   let r = var "r" Window and s = var "s" Window in
@@ -312,7 +307,6 @@ let carrier_ty (f : field) : Ir.ty =
 
 (* [decode buf ~off]: the record, or the codec's error. *)
 let decode (t : Target.t) (plan : Plan.t) ~size =
-  if not (prefixes_only plan) then W.unsupported "a record of variable shape";
   let buf = var "buf" Window and off = var "off" (Rep Int) in
   let r = var "r" Window in
   let error =

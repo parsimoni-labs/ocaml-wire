@@ -669,6 +669,18 @@ let params_text env params ~body ~locals =
       (env, if text = "" then p else text ^ " " ^ p))
     (env, "") params
 
+(* The offset [a] of [rep] past the window [base]. *)
+let window_at cx base rep a =
+  let k = Int64.of_int base.k in
+  match base.off with
+  | None when base.k = 0 -> a
+  | None -> op cx rep Add a (lit cx rep k)
+  | Some o ->
+      let o =
+        if base.k = 0 then o else op cx base.orep Add o (lit cx base.orep k)
+      in
+      op cx rep Add (conv cx ~from:base.orep ~into:rep ~sign:Unsigned o) a
+
 (* [term env ~tail e] is the text of [e], in tail position of its function
    where [tail]. A binding or a test reads as a [let] or an [if] whose body
    follows; anything else is one expression. *)
@@ -704,10 +716,10 @@ let rec term env ~tail (e : Ir.t) =
       store cx (window env win) ~at ~width ~endian ~value:(expr env value) ~vrep
   | Guard { win; of_; at; fails; ok; fail; _ } ->
       let fails = expr env fails and fail = branch env ~tail fail in
-      let env', pre = open_window env win of_ at in
+      let env', pre = open_window env win of_ at ~in_:ok in
       Fmt.str "if %s then %s else\n%s%s" fails fail pre (term env' ~tail ok)
   | Within { win; of_; at; in_; _ } ->
-      let env', pre = open_window env win of_ at in
+      let env', pre = open_window env win of_ at ~in_ in
       pre ^ term env' ~tail in_
   | Let (v, x, body) ->
       let x = bound env v x in
@@ -983,44 +995,34 @@ and kind env (e : Ir.error) =
 (* The window [win] at [at] in [of_]: the environment that holds it, and the
    bindings it needs, of a buffer that is no variable and of an offset that
    is no variable nor a constant. *)
-and open_window env win of_ at =
-  let cx = env.cx in
-  let base, pre =
-    match (of_ : Ir.t) with
-    | Var v -> (window env v, "")
-    | e ->
-        let x = expr env e in
-        let n = fresh env "buf" in
-        ( { buf = n; off = None; orep = Int; k = 0 },
-          Fmt.str "let %s = %s in\n" n x )
-  in
-  match (at : Ir.t) with
-  | Int (_, k) ->
-      (bind env win (Win { base with k = base.k + Int64.to_int k }), pre)
-  | at -> (
-      let rep = Option.value ~default:Ir.Int (rep_of cx at) in
-      let a = expr env at in
-      match base with
-      | { off = None; k = 0; _ } when ident a ->
-          (bind env win (Win { base with off = Some a; orep = rep }), pre)
-      | _ ->
-          let k = Int64.of_int base.k in
-          let total =
-            match base.off with
-            | None when base.k = 0 -> a
-            | None -> op cx rep Add a (lit cx rep k)
-            | Some o ->
-                let o =
-                  if base.k = 0 then o
-                  else op cx base.orep Add o (lit cx base.orep k)
-                in
-                op cx rep Add
-                  (conv cx ~from:base.orep ~into:rep ~sign:Unsigned o)
-                  a
-          in
-          let n = fresh env win.name in
-          ( bind env win (Win { base with off = Some n; orep = rep; k = 0 }),
-            pre ^ Fmt.str "let %s = %s in\n" n total ))
+(* The window [win] at [at] of [of_] for [in_]; bound to nothing where
+   [in_] reads none of it. *)
+and open_window env win of_ at ~in_ =
+  if not (occurs win in_) then (env, "")
+  else
+    let base, pre =
+      match (of_ : Ir.t) with
+      | Var v -> (window env v, "")
+      | e ->
+          let x = expr env e in
+          let n = fresh env "buf" in
+          ( { buf = n; off = None; orep = Int; k = 0 },
+            Fmt.str "let %s = %s in\n" n x )
+    in
+    match (at : Ir.t) with
+    | Int (_, k) ->
+        (bind env win (Win { base with k = base.k + Int64.to_int k }), pre)
+    | at -> (
+        let rep = Option.value ~default:Ir.Int (rep_of env.cx at) in
+        let a = expr env at in
+        match base with
+        | { off = None; k = 0; _ } when ident a ->
+            (bind env win (Win { base with off = Some a; orep = rep }), pre)
+        | _ ->
+            let n = fresh env win.name in
+            ( bind env win (Win { base with off = Some n; orep = rep; k = 0 }),
+              pre ^ Fmt.str "let %s = %s in\n" n (window_at env.cx base rep a)
+            ))
 
 (* A mutable local: [let mutable] on OxCaml, a [Target.cell] there for an
    [int64_u] a local function reads, else a [ref], which the compiler makes
