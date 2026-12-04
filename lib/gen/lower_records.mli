@@ -3,6 +3,11 @@
     per record a field holds, and [write], [encode], [size] and [min_size].
     Internal to {!Wire_gen}. *)
 
+val carrier : Target.t -> Plan.field -> Ir.ty
+(** [carrier t f] is the type of [f]'s value as the codec decodes it: its
+    carrier, [bool] for a bit, and for a bitfield an [int] in OCaml, the
+    unsigned integer of its word in Rust. *)
+
 val types : Target.t -> Decl.t -> Ir.item list
 (** [types target d] is [min_size], the maps [d] calls by path, the record a
     codec of constant size decodes to and its printer, the submodule of each
