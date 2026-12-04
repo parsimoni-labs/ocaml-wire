@@ -8,6 +8,10 @@ val carrier : Target.t -> Plan.field -> Ir.ty
     carrier, [bool] for a bit, and for a bitfield an [int] in OCaml, the
     unsigned integer of its word in Rust. *)
 
+val map_dec : target:Target.t -> Plan.field -> at:Ir.t -> Ir.t -> Ir.t
+(** [map_dec ~target f ~at x] is the value the map of [f] decodes from [x], the
+    plain value of the field at [at] held as an [int]. *)
+
 val types : Target.t -> Decl.t -> Ir.item list
 (** [types target d] is [min_size], the maps [d] calls by path, the record a
     codec of constant size decodes to and its printer, the submodule of each

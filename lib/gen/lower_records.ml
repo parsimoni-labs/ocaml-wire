@@ -176,6 +176,19 @@ let map_raw ~(target : Target.t) win (f : field) : Ir.t =
       else x
   | _ -> raw win f
 
+(* The value the map of [f] decodes from [x], its plain value held as an
+   [int], of the field at [at]. *)
+let map_dec ~(target : Target.t) (f : field) ~at x : Ir.t =
+  let raw =
+    match f.store with
+    | Int { width = 32; _ } ->
+        let x = Lower_walk.conv ~from:Int ~into:I32 x in
+        if target.local then Ir.Apply (Extern "Int32_u.to_int32", [ (Pos, x) ])
+        else x
+    | _ -> x
+  in
+  Apply (Get (map_of f, "dec"), [ (Lab "at", at); (Pos, raw) ])
+
 (* The plain value a map encodes [x] to, as a store takes it. *)
 let map_enc ~(target : Target.t) (f : field) x : Ir.t =
   let v = Ir.Apply (Get (map_of f, "enc"), [ (Pos, x) ]) in

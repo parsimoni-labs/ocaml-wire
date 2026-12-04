@@ -330,6 +330,25 @@ let held (w : W.w) (f : field) =
   let vr = W.values_rep w in
   if Layout.is_word f.store then if vr = Ir.Int then Ir.I64 else vr else vr
 
+(* Where in the buffer each field under a map of [fields] lies, which its
+   map's [dec] takes: [off] and its constant offset, in a plan of prefixes
+   only. *)
+let mapped_at (plan : Plan.t) ~off fields =
+  let rec offsets base = function
+    | Prefix (fs, size) :: rest ->
+        List.map (fun (f : field) -> (f.id, base + f.offset)) fs
+        @ offsets (base + size) rest
+    | [] -> []
+    | _ :: _ ->
+        W.unsupported "a field under a map in a record of variable shape"
+  in
+  let offsets =
+    if List.exists (fun (f : field) -> Option.is_some f.map) fields then
+      offsets 0 plan.nodes
+    else []
+  in
+  fun (f : field) -> Ir.Op (Int, Add, Var off, int Int (List.assoc f.id offsets))
+
 (* [decode buf ~off]: the record, or the codec's error. *)
 let decode (t : Target.t) (plan : Plan.t) ~size =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
@@ -339,22 +358,21 @@ let decode (t : Target.t) (plan : Plan.t) ~size =
   let fields =
     List.filter (fun (f : field) -> f.name <> "") (fields_of plan.nodes)
   in
-  if List.exists (fun (f : field) -> Option.is_some f.map) fields then
-    W.unsupported "a field under a map";
+  let at = mapped_at plan ~off fields in
+  let value w (f : field) =
+    let x = W.value w f.id in
+    match f.map with
+    | Some _ ->
+        Lower_records.map_dec ~target:t f ~at:(at f)
+          (W.conv ~from:(held w f) ~into:Int x)
+    | None -> carried t (held w f) f x
+  in
   let walk =
     W.run ~inputs:(terms ins) t plan Decode ~win:r ~limit:(int t.pos size)
       ~known:size
       ~fail:(fun _ _ -> error)
       ~accept:(fun w _ ->
-        Ir.Make
-          ( "Ok",
-            [
-              Make
-                ( "record",
-                  List.map
-                    (fun (f : field) -> carried t (held w f) f (W.value w f.id))
-                    fields );
-            ] ))
+        Ir.Make ("Ok", [ Make ("record", List.map (value w) fields) ]))
   in
   let body =
     Ir.If
