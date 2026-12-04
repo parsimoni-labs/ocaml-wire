@@ -1,0 +1,482 @@
+module WireGen.Runtime
+
+(* The primitives the members of a generated module call beyond those of
+   its scanner (WireGen.OCaml, which this module leaves as it is, so that
+   the scanners' proofs keep the rules they were measured with): the
+   carriers' ranges, the OCaml operators the scanner does not use, the
+   little-endian, signed and int32 loads, and the stores of
+   Wire_runtime.Unchecked.
+
+   Each has OCaml's meaning on a 64-bit host, as WireGen.OCaml's do. An
+   operation that raises or wraps in OCaml requires it does not, so that a
+   member is typable only if it never does: [/] and [mod] by zero, [/] of
+   [min_int] by [-1]. But [-], which wraps as OCaml's does, its value exact
+   where it fits: the one test of a frame,
+   [off lor (length - n) lor (length - n - off) < 0], lets it wrap where
+   [off] is negative, the test then failing by [off]'s sign. A store answers the buffer it leaves, of the same
+   length: the model of a function that writes its buffer is the function
+   from the bytes before to the bytes after. *)
+
+open WireGen.Lib
+module P = WireGen.OCaml
+module U = FStar.UInt
+module M = FStar.Math.Lemmas
+module U8 = FStar.UInt8
+
+(* {1 Carriers} The value a carrier of Wire_runtime holds: its [v] raises
+   Invalid_argument outside the range, so a carrier is never out of it. *)
+
+type uint8 = x:P.int{0 <= x /\ x <= 255}
+type uint16 = x:P.int{0 <= x /\ x <= 65535}
+type uint32 = x:P.int{0 <= x /\ x <= 4294967295}
+type uint63 = x:P.int{0 <= x}
+type sint8 = x:P.int{-128 <= x /\ x <= 127}
+type sint16 = x:P.int{-32768 <= x /\ x <= 32767}
+type sint32 = x:P.int{-2147483648 <= x /\ x <= 2147483647}
+
+(* A branch no input reaches: the type of the function it is in requires
+   what makes it unreachable, as the Invalid_argument it stands for guards. *)
+let unreachable (#a:Type) (_:unit) : Pure a (requires False) (ensures fun _ -> False) =
+  false_elim ()
+
+(* {1 int} *)
+
+(* OCaml's [/] truncates toward zero, and [mod] answers the remainder with
+   the sign of the dividend. *)
+let tdiv (a:Prims.int) (b:Prims.int{b <> 0}) : Prims.int =
+  if a >= 0 then (if b > 0 then a / b else - (a / (- b)))
+  else (if b > 0 then - ((- a) / b) else (- a) / (- b))
+
+let trem (a:Prims.int) (b:Prims.int{b <> 0}) : Prims.int = a - b * tdiv a b
+
+let div (a b:P.int)
+  : Pure P.int (requires b <> 0 /\ P.fits (tdiv a b))
+               (ensures fun r -> r == tdiv a b /\ (a >= 0 /\ b > 0 ==> 0 <= r /\ r <= a))
+  = if a >= 0 && b > 0 then M.lemma_div_le a a b;
+    tdiv a b
+
+let rem (a b:P.int)
+  : Pure P.int (requires b <> 0)
+               (ensures fun r -> r == trem a b /\ (a >= 0 /\ b > 0 ==> 0 <= r /\ r < b))
+  = let q = tdiv a b in
+    if a >= 0 && b > 0 then M.euclidean_division_definition a b
+    else if a >= 0 then M.euclidean_division_definition a (- b)
+    else if b > 0 then M.euclidean_division_definition (- a) b
+    else M.euclidean_division_definition (- a) (- b);
+    P.int_range ();
+    a - b * q
+
+(* [lor] and [lxor] on the 63-bit patterns: [lor] is negative exactly
+   where an operand is, as the one test of a frame reads it. *)
+let sign_pattern (a:P.int) : Lemma ((a < 0) <==> P.pattern a >= pow2 62)
+  = P.int_range (); M.pow2_double_sum 62;
+    if a >= 0 then (M.pow2_lt_compat 63 62; M.small_mod a (pow2 63))
+    else M.lemma_mod_plus a 1 (pow2 63)
+
+(* [-] wraps, its value exact where it fits. *)
+let wrap_exact (x:P.int) : Lemma (P.of_pattern (x % pow2 63) == x)
+  = P.int_range (); M.pow2_double_sum 62; M.pow2_lt_compat 63 62;
+    if x >= 0 then M.small_mod x (pow2 63)
+    else (M.lemma_mod_plus x 1 (pow2 63); M.small_mod (x + pow2 63) (pow2 63))
+
+[@@"opaque_to_smt"]
+let sub (a b:P.int) : r:P.int{P.fits (a - b) ==> r == a - b} =
+  M.pow2_double_sum 62;
+  let r = P.of_pattern ((a - b) % pow2 63) in
+  if P.fits (a - b) then wrap_exact (a - b);
+  r
+
+[@@"opaque_to_smt"]
+let lor (a b:P.int) : r:P.int{r < 0 <==> (a < 0 \/ b < 0)} =
+  let pa = P.pattern a in
+  let pb = P.pattern b in
+  let r = U.logor #63 pa pb in
+  sign_pattern a; sign_pattern b;
+  U.lemma_msb_pow2 #63 pa;
+  U.lemma_msb_pow2 #63 pb;
+  U.lemma_msb_pow2 #63 r;
+  U.logor_definition #63 pa pb 0;
+  P.of_pattern r
+[@@"opaque_to_smt"]
+let lxor (a b:P.int) : P.int = P.of_pattern (U.logxor #63 (P.pattern a) (P.pattern b))
+
+(* [asr] rounds toward minus infinity, as F*'s [/] by a positive number
+   does. *)
+let asr (a:P.int) (k:nat{k < 63}) : r:P.int{r == a / pow2 k /\ (a >= 0 ==> 0 <= r /\ r <= a)} =
+  let p = pow2 k in
+  M.pow2_le_compat k 0;
+  M.lemma_div_mod a p;
+  if a >= 0 then M.lemma_div_le a a p
+  else begin
+    M.lemma_div_le (- a) (- a) p;
+    assert (a / p >= a)
+  end;
+  a / p
+
+(* [Int.min] and [Int.max]. *)
+let min (a b:P.int) : P.int = if a <= b then a else b
+let max (a b:P.int) : P.int = if a >= b then a else b
+
+(* The comparisons of two ints as unsigned, which OCaml writes with
+   [min_int] added to each side: their 63-bit patterns compared. *)
+let ult (a b:P.int) : bool = P.pattern a < P.pattern b
+let ule (a b:P.int) : bool = P.pattern a <= P.pattern b
+let ugt (a b:P.int) : bool = P.pattern a > P.pattern b
+let uge (a b:P.int) : bool = P.pattern a >= P.pattern b
+
+(* {1 int32} A 32-bit pattern, as WireGen.OCaml holds it. *)
+
+let pow2_32 () : Lemma (pow2 31 == 2147483648 /\ pow2 32 == 4294967296)
+  = assert_norm (pow2 31 == 2147483648 /\ pow2 32 == 4294967296)
+
+let signed32 (x:P.int32) : Prims.int =
+  pow2_32 (); if x >= 2147483648 then x - 4294967296 else x
+
+let int32_wrap (x:Prims.int) : P.int32 = pow2_32 (); x % 4294967296
+
+(* [Int32.of_int] and [Int64.to_int32] keep the low 32 bits. *)
+let int32_of_int (x:P.int) : P.int32 = int32_wrap x
+let int32_of_int64 (x:P.int64) : P.int32 = int32_wrap x
+
+let int32_add (a b:P.int32) : P.int32 = int32_wrap (a + b)
+let int32_sub (a b:P.int32) : P.int32 = int32_wrap (a - b)
+[@@"opaque_to_smt"]
+let int32_mul (a b:P.int32) : P.int32 = int32_wrap (a * b)
+[@@"opaque_to_smt"]
+let int32_logand (a b:P.int32) : P.int32 = pow2_32 (); U.logand #32 a b
+[@@"opaque_to_smt"]
+let int32_logor (a b:P.int32) : P.int32 = pow2_32 (); U.logor #32 a b
+[@@"opaque_to_smt"]
+let int32_logxor (a b:P.int32) : P.int32 = pow2_32 (); U.logxor #32 a b
+[@@"opaque_to_smt"]
+let int32_shift_left (a:P.int32) (k:nat{k < 32}) : P.int32 = int32_wrap (a * pow2 k)
+[@@"opaque_to_smt"]
+let int32_shift_right_logical (a:P.int32) (k:nat{k < 32}) : P.int32 =
+  pow2_32 (); M.pow2_le_compat k 0; M.lemma_div_le a 4294967295 (pow2 k); a / pow2 k
+[@@"opaque_to_smt"]
+let int32_shift_right (a:P.int32) (k:nat{k < 32}) : P.int32 = int32_wrap (signed32 a / pow2 k)
+let int32_div (a b:P.int32) : Pure P.int32 (requires b <> 0) (ensures fun _ -> True) =
+  int32_wrap (tdiv (signed32 a) (signed32 b))
+let int32_rem (a b:P.int32) : Pure P.int32 (requires b <> 0) (ensures fun _ -> True) =
+  int32_wrap (trem (signed32 a) (signed32 b))
+let int32_min (a b:P.int32) : P.int32 = if signed32 a <= signed32 b then a else b
+let int32_max (a b:P.int32) : P.int32 = if signed32 a >= signed32 b then a else b
+
+let int32_lt (a b:P.int32) : bool = signed32 a < signed32 b
+let int32_le (a b:P.int32) : bool = signed32 a <= signed32 b
+let int32_gt (a b:P.int32) : bool = signed32 a > signed32 b
+let int32_ge (a b:P.int32) : bool = signed32 a >= signed32 b
+let int32_eq (a b:P.int32) : bool = a = b
+let int32_ne (a b:P.int32) : bool = a <> b
+let int32_ult (a b:P.int32) : bool = a < b
+let int32_ule (a b:P.int32) : bool = a <= b
+let int32_ugt (a b:P.int32) : bool = a > b
+let int32_uge (a b:P.int32) : bool = a >= b
+
+(* {1 int64} The [Int64] operations the scanner does not use, on 64-bit
+   patterns. *)
+
+let int64_wrap (x:Prims.int) : P.int64 = P.pow2_64 (); x % 18446744073709551616
+
+[@@"opaque_to_smt"]
+let int64_logxor (a b:P.int64) : P.int64 = U.logxor #64 a b
+[@@"opaque_to_smt"]
+let int64_shift_right (a:P.int64) (k:nat{k < 64}) : P.int64 = int64_wrap (P.signed64 a / pow2 k)
+let int64_div (a b:P.int64) : Pure P.int64 (requires b <> 0) (ensures fun _ -> True) =
+  P.pow2_64 (); int64_wrap (tdiv (P.signed64 a) (P.signed64 b))
+let int64_rem (a b:P.int64) : Pure P.int64 (requires b <> 0) (ensures fun _ -> True) =
+  P.pow2_64 (); int64_wrap (trem (P.signed64 a) (P.signed64 b))
+let int64_min (a b:P.int64) : P.int64 = if P.int64_le a b then a else b
+let int64_max (a b:P.int64) : P.int64 = if P.int64_ge a b then a else b
+let int64_ult (a b:P.int64) : bool = a < b
+let int64_ule (a b:P.int64) : bool = a <= b
+let int64_uge (a b:P.int64) : bool = a >= b
+
+(* {1 Loads} Wire_runtime.Unchecked's little-endian loads at an [int]
+   position, its 64-bit one at an [int64_u] position, and the sign of a
+   field of [n] bits, which OCaml takes with [lsl] then [asr] by
+   [Sys.int_size - n]. *)
+
+[@@"opaque_to_smt"]
+let u16le (b:P.buf) (o:P.int{0 <= o /\ o + 2 <= P.length b}) : r:P.int{0 <= r /\ r <= 0xffff} =
+  assert_norm (pow2 16 == 0x10000); M.pow2_lt_compat 62 16; le b o 2
+[@@"opaque_to_smt"]
+let i32le (b:P.buf) (o:P.int{0 <= o /\ o + 4 <= P.length b}) : P.int32 = le b o 4
+[@@"opaque_to_smt"]
+let i64le (b:P.buf) (o:P.int{0 <= o /\ o + 8 <= P.length b}) : P.int64 = le b o 8
+[@@"opaque_to_smt"]
+let i64le_at (b:P.buf) (o:P.int64{o + 8 <= P.length b}) : P.int64 = le b o 8
+
+let sign_extend (x:P.int) (n:nat{n == 8 \/ n == 16})
+  : r:P.int{- pow2 (n - 1) <= r /\ r < pow2 (n - 1)} =
+  assert_norm (pow2 7 == 128 /\ pow2 8 == 256 /\ pow2 15 == 32768 /\ pow2 16 == 65536);
+  let p = x % pow2 n in
+  if p >= pow2 (n - 1) then p - pow2 n else p
+
+let u16le_eq (b:P.buf) (o:P.int{0 <= o /\ o + 2 <= P.length b})
+  : Lemma (u16le b o == le b o 2) [SMTPat (u16le b o)]
+  = reveal_opaque (`%u16le) (u16le b o)
+let i32le_eq (b:P.buf) (o:P.int{0 <= o /\ o + 4 <= P.length b})
+  : Lemma (i32le b o == le b o 4) [SMTPat (i32le b o)]
+  = reveal_opaque (`%i32le) (i32le b o)
+let i64le_eq (b:P.buf) (o:P.int{0 <= o /\ o + 8 <= P.length b})
+  : Lemma (i64le b o == le b o 8) [SMTPat (i64le b o)]
+  = reveal_opaque (`%i64le) (i64le b o)
+
+(* {1 Stores} The [n] bytes of [v] at [o], big-endian or little-endian, as
+   LowParse's [n_to_be] and [n_to_le] lay them out, the other bytes kept. *)
+
+let byte_mod (v:nat) : U8.t = assert_norm (pow2 8 == 256); U8.uint_to_t (v % 256)
+
+let rec set_be (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s}) (v:nat{v < pow2 (8 * n)})
+  : Tot (r:bytes{Seq.length r == Seq.length s}) (decreases n)
+  = if n = 0 then s
+    else begin
+      assert_norm (pow2 8 == 256);
+      M.lemma_div_lt_nat v (8 * n) 8;
+      set_be (Seq.upd s (o + n - 1) (byte_mod v)) o (n - 1) (v / 256)
+    end
+
+let rec set_le (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s}) (v:nat{v < pow2 (8 * n)})
+  : Tot (r:bytes{Seq.length r == Seq.length s}) (decreases n)
+  = if n = 0 then s
+    else begin
+      assert_norm (pow2 8 == 256);
+      M.lemma_div_lt_nat v (8 * n) 8;
+      set_le (Seq.upd s o (byte_mod v)) (o + 1) (n - 1) (v / 256)
+    end
+
+(* A store keeps every byte outside the ones it writes. *)
+let rec set_be_frame (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s}) (v:nat{v < pow2 (8 * n)}) (i:nat)
+  : Lemma (requires i < Seq.length s /\ (i < o \/ o + n <= i))
+          (ensures Seq.index (set_be s o n v) i == Seq.index s i)
+          (decreases n)
+  = if n = 0 then ()
+    else begin
+      assert_norm (pow2 8 == 256);
+      M.lemma_div_lt_nat v (8 * n) 8;
+      set_be_frame (Seq.upd s (o + n - 1) (byte_mod v)) o (n - 1) (v / 256) i
+    end
+
+let rec set_le_frame (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s}) (v:nat{v < pow2 (8 * n)}) (i:nat)
+  : Lemma (requires i < Seq.length s /\ (i < o \/ o + n <= i))
+          (ensures Seq.index (set_le s o n v) i == Seq.index s i)
+          (decreases n)
+  = if n = 0 then ()
+    else begin
+      assert_norm (pow2 8 == 256);
+      M.lemma_div_lt_nat v (8 * n) 8;
+      set_le_frame (Seq.upd s o (byte_mod v)) (o + 1) (n - 1) (v / 256) i
+    end
+
+(* The same, of the bytes as Plan.Word reads them. *)
+let set_be_byte (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s}) (v:nat{v < pow2 (8 * n)}) (i:nat)
+  : Lemma ((i < o \/ o + n <= i) ==> byte (set_be s o n v) i == byte s i)
+  = if i < Seq.length s && (i < o || o + n <= i) then set_be_frame s o n v i
+
+let set_le_byte (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s}) (v:nat{v < pow2 (8 * n)}) (i:nat)
+  : Lemma ((i < o \/ o + n <= i) ==> byte (set_le s o n v) i == byte s i)
+  = if i < Seq.length s && (i < o || o + n <= i) then set_le_frame s o n v i
+
+(* A big-endian or little-endian read depends on its bytes alone. *)
+let rec be_same (s1 s2:bytes) (k m:nat)
+  : Lemma (requires (forall (i:nat). k <= i /\ i < k + m ==> byte s1 i == byte s2 i))
+          (ensures be s1 k m == be s2 k m) (decreases m)
+  = if m = 0 then () else be_same s1 s2 k (m - 1)
+
+let rec le_same (s1 s2:bytes) (k m:nat)
+  : Lemma (requires (forall (i:nat). k <= i /\ i < k + m ==> byte s1 i == byte s2 i))
+          (ensures le s1 k m == le s2 k m) (decreases m)
+  = if m = 0 then () else le_same s1 s2 (k + 1) (m - 1)
+
+(* What a store writes reads back. *)
+let rec be_set_be (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s}) (v:nat{v < pow2 (8 * n)})
+  : Lemma (ensures be (set_be s o n v) o n == v) (decreases n)
+  = if n = 0 then assert_norm (pow2 0 == 1)
+    else begin
+      assert_norm (pow2 8 == 256);
+      M.lemma_div_lt_nat v (8 * n) 8;
+      let s' = Seq.upd s (o + n - 1) (byte_mod v) in
+      be_set_be s' o (n - 1) (v / 256);
+      set_be_frame s' o (n - 1) (v / 256) (o + n - 1);
+      M.euclidean_division_definition v 256
+    end
+
+let rec le_set_le (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s}) (v:nat{v < pow2 (8 * n)})
+  : Lemma (ensures le (set_le s o n v) o n == v) (decreases n)
+  = if n = 0 then assert_norm (pow2 0 == 1)
+    else begin
+      assert_norm (pow2 8 == 256);
+      M.lemma_div_lt_nat v (8 * n) 8;
+      let s' = Seq.upd s o (byte_mod v) in
+      le_set_le s' (o + 1) (n - 1) (v / 256);
+      set_le_frame s' (o + 1) (n - 1) (v / 256) o;
+      M.euclidean_division_definition v 256
+    end
+
+(* As rewrite rules: a read of the bytes a store wrote is its value, a read
+   of bytes it did not write is the read before it. *)
+let be_set_be_same (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s}) (v:nat{v < pow2 (8 * n)}) (k m:nat)
+  : Lemma (requires k == o /\ m == n) (ensures be (set_be s o n v) k m == v)
+          [SMTPat (be (set_be s o n v) k m)]
+  = be_set_be s o n v
+
+let be_set_be_apart (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s}) (v:nat{v < pow2 (8 * n)}) (k m:nat)
+  : Lemma (requires k + m <= o \/ o + n <= k)
+          (ensures be (set_be s o n v) k m == be s k m)
+          [SMTPat (be (set_be s o n v) k m)]
+  = FStar.Classical.forall_intro (set_be_byte s o n v);
+    be_same (set_be s o n v) s k m
+
+let le_set_le_same (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s}) (v:nat{v < pow2 (8 * n)}) (k m:nat)
+  : Lemma (requires k == o /\ m == n) (ensures le (set_le s o n v) k m == v)
+          [SMTPat (le (set_le s o n v) k m)]
+  = le_set_le s o n v
+
+let le_set_le_apart (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s}) (v:nat{v < pow2 (8 * n)}) (k m:nat)
+  : Lemma (requires k + m <= o \/ o + n <= k)
+          (ensures le (set_le s o n v) k m == le s k m)
+          [SMTPat (le (set_le s o n v) k m)]
+  = FStar.Classical.forall_intro (set_le_byte s o n v);
+    le_same (set_le s o n v) s k m
+
+let be_set_le_apart (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s}) (v:nat{v < pow2 (8 * n)}) (k m:nat)
+  : Lemma (requires k + m <= o \/ o + n <= k)
+          (ensures be (set_le s o n v) k m == be s k m)
+          [SMTPat (be (set_le s o n v) k m)]
+  = FStar.Classical.forall_intro (set_le_byte s o n v);
+    be_same (set_le s o n v) s k m
+
+(* The stores of Wire_runtime.Unchecked: [set_u8] and [set_u16*] write the
+   low 8 and 16 bits of an int, [set_i32*] an int32, [set_i64*] an
+   int64. *)
+
+[@@"opaque_to_smt"]
+let set_u8 (b:P.buf) (o:P.int{0 <= o /\ o + 1 <= P.length b}) (v:P.int)
+  : r:P.buf{P.length r == P.length b} =
+  assert_norm (pow2 8 == 256); set_be b o 1 (v % 256)
+[@@"opaque_to_smt"]
+let set_u16be (b:P.buf) (o:P.int{0 <= o /\ o + 2 <= P.length b}) (v:P.int)
+  : r:P.buf{P.length r == P.length b} =
+  assert_norm (pow2 16 == 65536); set_be b o 2 (v % 65536)
+[@@"opaque_to_smt"]
+let set_u16le (b:P.buf) (o:P.int{0 <= o /\ o + 2 <= P.length b}) (v:P.int)
+  : r:P.buf{P.length r == P.length b} =
+  assert_norm (pow2 16 == 65536); set_le b o 2 (v % 65536)
+[@@"opaque_to_smt"]
+let set_i32be (b:P.buf) (o:P.int{0 <= o /\ o + 4 <= P.length b}) (v:P.int32)
+  : r:P.buf{P.length r == P.length b} = set_be b o 4 v
+[@@"opaque_to_smt"]
+let set_i32le (b:P.buf) (o:P.int{0 <= o /\ o + 4 <= P.length b}) (v:P.int32)
+  : r:P.buf{P.length r == P.length b} = set_le b o 4 v
+[@@"opaque_to_smt"]
+let set_i64be (b:P.buf) (o:P.int{0 <= o /\ o + 8 <= P.length b}) (v:P.int64)
+  : r:P.buf{P.length r == P.length b} = set_be b o 8 v
+[@@"opaque_to_smt"]
+let set_i64le (b:P.buf) (o:P.int{0 <= o /\ o + 8 <= P.length b}) (v:P.int64)
+  : r:P.buf{P.length r == P.length b} = set_le b o 8 v
+
+let set_u8_eq (b:P.buf) (o:P.int{0 <= o /\ o + 1 <= P.length b}) (v:P.int)
+  : Lemma (set_u8 b o v == set_be b o 1 (v % 256)) [SMTPat (set_u8 b o v)]
+  = reveal_opaque (`%set_u8) (set_u8 b o v)
+let set_u16be_eq (b:P.buf) (o:P.int{0 <= o /\ o + 2 <= P.length b}) (v:P.int)
+  : Lemma (set_u16be b o v == set_be b o 2 (v % 65536)) [SMTPat (set_u16be b o v)]
+  = reveal_opaque (`%set_u16be) (set_u16be b o v)
+let set_u16le_eq (b:P.buf) (o:P.int{0 <= o /\ o + 2 <= P.length b}) (v:P.int)
+  : Lemma (set_u16le b o v == set_le b o 2 (v % 65536)) [SMTPat (set_u16le b o v)]
+  = reveal_opaque (`%set_u16le) (set_u16le b o v)
+let set_i32be_eq (b:P.buf) (o:P.int{0 <= o /\ o + 4 <= P.length b}) (v:P.int32)
+  : Lemma (set_i32be b o v == set_be b o 4 v) [SMTPat (set_i32be b o v)]
+  = reveal_opaque (`%set_i32be) (set_i32be b o v)
+let set_i32le_eq (b:P.buf) (o:P.int{0 <= o /\ o + 4 <= P.length b}) (v:P.int32)
+  : Lemma (set_i32le b o v == set_le b o 4 v) [SMTPat (set_i32le b o v)]
+  = reveal_opaque (`%set_i32le) (set_i32le b o v)
+let set_i64be_eq (b:P.buf) (o:P.int{0 <= o /\ o + 8 <= P.length b}) (v:P.int64)
+  : Lemma (set_i64be b o v == set_be b o 8 v) [SMTPat (set_i64be b o v)]
+  = reveal_opaque (`%set_i64be) (set_i64be b o v)
+let set_i64le_eq (b:P.buf) (o:P.int{0 <= o /\ o + 8 <= P.length b}) (v:P.int64)
+  : Lemma (set_i64le b o v == set_le b o 8 v) [SMTPat (set_i64le b o v)]
+  = reveal_opaque (`%set_i64le) (set_i64le b o v)
+
+(* The stores of Target.Local at an [int64_u] position, on OxCaml:
+   [set_u32*_at] writes the low 32 bits of an [int64_u]. *)
+
+[@@"opaque_to_smt"]
+let set_u16be_at (b:P.buf) (o:P.int64{o + 2 <= P.length b}) (v:P.int)
+  : r:P.buf{P.length r == P.length b} =
+  assert_norm (pow2 16 == 65536); set_be b o 2 (v % 65536)
+[@@"opaque_to_smt"]
+let set_u16le_at (b:P.buf) (o:P.int64{o + 2 <= P.length b}) (v:P.int)
+  : r:P.buf{P.length r == P.length b} =
+  assert_norm (pow2 16 == 65536); set_le b o 2 (v % 65536)
+[@@"opaque_to_smt"]
+let set_i32be_at (b:P.buf) (o:P.int64{o + 4 <= P.length b}) (v:P.int32)
+  : r:P.buf{P.length r == P.length b} = set_be b o 4 v
+[@@"opaque_to_smt"]
+let set_i32le_at (b:P.buf) (o:P.int64{o + 4 <= P.length b}) (v:P.int32)
+  : r:P.buf{P.length r == P.length b} = set_le b o 4 v
+[@@"opaque_to_smt"]
+let set_u32be_at (b:P.buf) (o:P.int64{o + 4 <= P.length b}) (v:P.int64)
+  : r:P.buf{P.length r == P.length b} =
+  assert_norm (pow2 32 == 4294967296); set_be b o 4 (v % 4294967296)
+[@@"opaque_to_smt"]
+let set_u32le_at (b:P.buf) (o:P.int64{o + 4 <= P.length b}) (v:P.int64)
+  : r:P.buf{P.length r == P.length b} =
+  assert_norm (pow2 32 == 4294967296); set_le b o 4 (v % 4294967296)
+[@@"opaque_to_smt"]
+let set_i64be_at (b:P.buf) (o:P.int64{o + 8 <= P.length b}) (v:P.int64)
+  : r:P.buf{P.length r == P.length b} = set_be b o 8 v
+[@@"opaque_to_smt"]
+let set_i64le_at (b:P.buf) (o:P.int64{o + 8 <= P.length b}) (v:P.int64)
+  : r:P.buf{P.length r == P.length b} = set_le b o 8 v
+
+let set_u16be_at_eq (b:P.buf) (o:P.int64{o + 2 <= P.length b}) (v:P.int)
+  : Lemma (set_u16be_at b o v == set_be b o 2 (v % 65536)) [SMTPat (set_u16be_at b o v)]
+  = reveal_opaque (`%set_u16be_at) (set_u16be_at b o v)
+let set_u16le_at_eq (b:P.buf) (o:P.int64{o + 2 <= P.length b}) (v:P.int)
+  : Lemma (set_u16le_at b o v == set_le b o 2 (v % 65536)) [SMTPat (set_u16le_at b o v)]
+  = reveal_opaque (`%set_u16le_at) (set_u16le_at b o v)
+let set_i32be_at_eq (b:P.buf) (o:P.int64{o + 4 <= P.length b}) (v:P.int32)
+  : Lemma (set_i32be_at b o v == set_be b o 4 v) [SMTPat (set_i32be_at b o v)]
+  = reveal_opaque (`%set_i32be_at) (set_i32be_at b o v)
+let set_i32le_at_eq (b:P.buf) (o:P.int64{o + 4 <= P.length b}) (v:P.int32)
+  : Lemma (set_i32le_at b o v == set_le b o 4 v) [SMTPat (set_i32le_at b o v)]
+  = reveal_opaque (`%set_i32le_at) (set_i32le_at b o v)
+let set_u32be_at_eq (b:P.buf) (o:P.int64{o + 4 <= P.length b}) (v:P.int64)
+  : Lemma (set_u32be_at b o v == set_be b o 4 (v % 4294967296)) [SMTPat (set_u32be_at b o v)]
+  = reveal_opaque (`%set_u32be_at) (set_u32be_at b o v)
+let set_u32le_at_eq (b:P.buf) (o:P.int64{o + 4 <= P.length b}) (v:P.int64)
+  : Lemma (set_u32le_at b o v == set_le b o 4 (v % 4294967296)) [SMTPat (set_u32le_at b o v)]
+  = reveal_opaque (`%set_u32le_at) (set_u32le_at b o v)
+let set_i64be_at_eq (b:P.buf) (o:P.int64{o + 8 <= P.length b}) (v:P.int64)
+  : Lemma (set_i64be_at b o v == set_be b o 8 v) [SMTPat (set_i64be_at b o v)]
+  = reveal_opaque (`%set_i64be_at) (set_i64be_at b o v)
+let set_i64le_at_eq (b:P.buf) (o:P.int64{o + 8 <= P.length b}) (v:P.int64)
+  : Lemma (set_i64le_at b o v == set_le b o 8 v) [SMTPat (set_i64le_at b o v)]
+  = reveal_opaque (`%set_i64le_at) (set_i64le_at b o v)
+
+(* {1 Errors} Wire_runtime.Error.t as a value, and a result. *)
+
+type predicate = | Where | Field | Action | Per_byte
+
+type kind =
+  | Unexpected_eof : expected:P.int -> got:P.int -> kind
+  | Trailing_bytes : P.int -> kind
+  | Invalid_enum : value:P.int -> valid:list P.int -> kind
+  | Invalid_tag : P.int -> kind
+  | Missing_terminator : kind
+  | Non_zero_padding : kind
+  | Value_out_of_range : P.int64 -> kind
+  | Zero_divisor : kind
+  | Constraint_failed : predicate -> option P.int64 -> kind
+  | Encoding_rule : string -> kind
+
+type error = { at : P.int; field : list string; kind : kind }
+
+type result (a b:Type) =
+  | Ok : a -> result a b
+  | Error : b -> result a b
+
+let is_ok (#a #b:Type) (r:result a b) : bool = Ok? r
+let ok_value (#a #b:Type) (r:result a b) : option a =
+  match r with Ok x -> Some x | Error _ -> None

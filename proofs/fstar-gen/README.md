@@ -145,7 +145,12 @@ rules of `WireGen.OCaml` at the literals the emitter prints, which
 that unfold a 3D denotation and a walk, and split the walk's proof at
 each of its tests and of the reading's, so that Z3 checks one path at a
 time, each output of a path that accepts a query of its own, with no fuel
-and linear arithmetic only). It uses
+and linear arithmetic only). `WireGen.Runtime` holds what the members of a
+module call beyond its scanner, which `Wire_fstar` prints from the code
+tree: the carriers' ranges, the operators and loads the scanner does not
+use, the stores of `Wire_runtime.Unchecked` as functions from the bytes
+before to the bytes after, with their rules, and the codec's error as a
+value. It uses
 `Plan.Word` from `../fstar`, and `Plan.Values`, whose `int64` operations
 `WireGen.Defs` proves those of `WireGen.OCaml` (`int64_add_is_plan` and
 the others), so what is assumed of `Int64` is stated once; a value of the
