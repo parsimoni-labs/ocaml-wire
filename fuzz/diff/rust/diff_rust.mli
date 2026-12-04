@@ -1,6 +1,6 @@
-(** The Rust backend of the differential fuzzer: the module {!Wire_rust}
-    generates from a codec, compiled into a static library and compared with the
-    codec on the same inputs, errors exactly. *)
+(** The Rust form of the differential fuzzer: the module {!Wire_rust} generates
+    from a codec, compiled into a static library and driven through its single C
+    entry point as {!Diff_backend.S}. *)
 
 type case = {
   id : int;  (** Its number in the library. *)
@@ -11,37 +11,38 @@ type case = {
       (** The outputs the fold of its module of every other field hands out. *)
   checks : bool;  (** It has a module whose fold hands out no field. *)
   fixed : bool;  (** Its codec has a constant size. *)
-  flat : bool;  (** Its setters write every byte of the record. *)
+  setters : string list;  (** The fields its setters write, in order. *)
+  names : (string * string) list;
+      (** Each scalar field of its root: the output its views name it by, and
+          its name in the codec. *)
 }
 (** The generated modules of a codec. *)
 
-val folds : case -> Diff_ocaml.scan_ops list
-(** [folds m] is the fold of each module of [m] as a scanner, through one frame
-    of an index, the slots of a stride and an index. *)
+(** The index test/diff/gen_rust.ml writes: the modules of each structured case,
+    schema and sampled shape, and the shapes the generator refused. *)
+module type INDEX = sig
+  val name : string
+  (** [name] names the form. *)
 
-val views : 'r Wire.Codec.t -> case -> Diff_ocaml.scan_ops
-(** [views c m] is [m]'s check and accessors, read as {!Diff_ocaml.view_scan}
-    reads the OCaml module's, against the codec [c] and the outputs
-    {!field-full} of [m]'s fold of every field. *)
+  val structured : (string * case) list
+  (** The modules of each structured case. *)
 
-val values : 'r Wire.Codec.t -> case -> Diff_ocaml.scan_ops
-(** [values c m] is [m]'s [decode], [encode], [size] and [validate], compared as
-    {!Diff_ocaml.values_scan} compares the OCaml module's, errors exactly. *)
+  val schemas : (string * case) list
+  (** The modules of each schema of test/ocaml. *)
 
-val check : string -> Fuzz_gen.packed -> case -> bytes -> unit
-(** [check label p m buf] compares [m], generated from [p]'s codec of constant
-    size, with the codec on [buf] at offsets from 0 to past its end: validate
-    and decode give the same error or the same record, the check and each
-    accessor read what {!Wire.View.check} and the decoder's readers read, encode
-    writes the same bytes into buffers around the record or both refuse, the
-    setters rebuild a flat record, and at the last offsets a [usize] holds every
-    decoder finds the buffer too short and the last setter the field past it.
-    Errors compare exactly, offset included. Fails with {!Alcobar.failf}. *)
+  val sampled : (string * case) list
+  (** The modules of each sampled shape the generator accepts. *)
 
-val raw : string -> 'r Wire.Codec.t -> case -> 'r -> unit
-(** [raw label c m v] compares [m], generated from [c] of constant size, with
-    [c] on encoding [v], which may break [c]'s constraints or its [where]
-    clause: into buffers around the record, at offsets from 0, both write the
-    same bytes or refuse with the same error, offset included. [m] reads [v],
-    with no check, from the bytes [c] writes before it refuses them. Fails with
-    {!Alcobar.failf}. *)
+  val refused : (string * string) list
+  (** The sampled shapes whose record module the generator refuses, with its
+      reason. *)
+
+  val scan_refused : (string * string) list
+  (** The codecs whose modules the generator refuses, with its reason. *)
+end
+
+(** The Rust form of an index. A Rust view borrows its bytes, so none of them
+    changes while it lives: it refuses {!Diff_backend.S.view}. Only the schema
+    [checked] has an unchecked reader, the others refuse {!Diff_backend.S.raw}.
+    Offsets are [usize]s. *)
+module Backend (_ : INDEX) : Diff_backend.S

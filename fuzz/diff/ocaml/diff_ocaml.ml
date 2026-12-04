@@ -9,9 +9,10 @@ type t = {
   validate : bytes -> int -> (unit, Wire.Error.t) result;
   encode : string -> bytes -> int -> unit;
   reads : string list;
-  valid : bytes -> (string list, Wire.Error.t) result;
-  view : bytes -> int -> (string list, Wire.Error.t) result;
   checked : bytes -> int -> bool * string list;
+  view : bytes -> int -> (unit -> unit) option;
+  setters : string list;
+  set : string -> bytes -> int -> unit;
 }
 
 (* {1 Rendering}
@@ -327,12 +328,6 @@ exception Refused of Wire.Error.t
 
 let ok = function Ok v -> v | Error e -> raise (Refused e)
 
-let outcome f =
-  match f () with
-  | s -> "ok " ^ s
-  | exception Refused e -> Fmt.str "parse error %a" Wire.Error.pp e
-  | exception Invalid_argument m -> "invalid " ^ m
-
 (* The decoder's reader of a field, its value shown. *)
 let reference codec name =
   let k typ read =
@@ -369,128 +364,6 @@ let param_outputs c =
     end
   in
   (List.map fst params, read)
-
-let same label what expected got =
-  if not (String.equal expected got) then
-    Alcobar.failf "%s: %s: Wire.Codec %s, but the generated code %s" label what
-      expected got
-
-(* One codec and its generated module, with the codec's reader of each field
-   staged once. *)
-type case = {
-  label : string;
-  m : t;
-  refs : (string * (bytes -> int -> string)) list;
-}
-
-(* [validate] then the accessors, and [check] at [off], against [View.check]
-   and each field's reader there. *)
-let views_at case c ~what m buf off =
-  let expected =
-    outcome (fun () ->
-        ok (view_check c buf ~off);
-        String.concat ","
-          (List.map (fun name -> List.assoc name case.refs buf off) m.reads))
-  in
-  (* The generated [validate] raises at a negative offset, where its [check]
-     and [View.check] answer an error. *)
-  if off >= 0 then
-    same case.label
-      (what "validate then each view read")
-      expected
-      (outcome (fun () -> String.concat "," (ok (m.view buf off))));
-  let checked =
-    outcome (fun () ->
-        match m.checked buf off with
-        | true, reads -> String.concat "," reads
-        | false, _ ->
-            ok (view_check c buf ~off);
-            "")
-  in
-  same case.label (what "check then each read") expected checked
-
-(* Decode, validate and the accessors at [off]. *)
-let reads_at case (Fuzz_gen.Pack g) buf off =
-  let c = Fuzz_gen.codec g in
-  let decoded =
-    outcome (fun () ->
-        Wire.Codec.to_string c (ok (Wire.Codec.decode c buf ~off)))
-  in
-  let validated =
-    outcome (fun () ->
-        ok (view_check c buf ~off);
-        "")
-  in
-  let m = case.m in
-  let what w = Fmt.str "%s at offset %d" w off in
-  same case.label (what "decode") decoded
-    (outcome (fun () -> ok (m.decode buf off)));
-  if off >= 0 then
-    same case.label (what "validate") validated
-      (outcome (fun () ->
-           ok (m.validate buf off);
-           ""));
-  views_at case c ~what m buf off
-
-(* The record [buf] holds at [off], when it decodes, encoded into buffers
-   around it, too short, and at an offset out of range. *)
-let encodes_at case (Fuzz_gen.Pack g) buf off =
-  let c = Fuzz_gen.codec g in
-  let size = Wire.Codec.min_size c in
-  match Wire.Codec.decode c buf ~off with
-  | Error _ | (exception Invalid_argument _) -> ()
-  | Ok v ->
-      let canonical = Wire.Codec.to_string c v in
-      let into (len, off) =
-        let run f =
-          outcome (fun () ->
-              let out = Bytes.make (max 0 len) '\xaa' in
-              f out off;
-              Bytes.to_string out)
-        in
-        let expected = run (fun out off -> Wire.Codec.encode c v out ~off) in
-        same case.label
-          (Fmt.str "encode into %d bytes at offset %d" len off)
-          expected
-          (run (case.m.encode canonical))
-      in
-      List.iter into
-        [
-          (size, 0);
-          (Bytes.length buf, off);
-          (size + 2, 1);
-          (size - 1, 0);
-          (size, -1);
-        ]
-
-(* [check] at offset 0 and each accessor, against [View.check] and each field's
-   reader there. *)
-let valid case (Fuzz_gen.Pack g) buf =
-  let c = Fuzz_gen.codec g in
-  let expected =
-    outcome (fun () ->
-        ok (view_check c buf ~off:0);
-        String.concat ","
-          (List.map (fun name -> List.assoc name case.refs buf 0) case.m.reads))
-  in
-  same case.label "check at 0 then each read" expected
-    (outcome (fun () -> String.concat "," (ok (case.m.valid buf))))
-
-let check label (Fuzz_gen.Pack g as codec) m =
-  let c = Fuzz_gen.codec g in
-  let size = Wire.Codec.min_size c in
-  let refs =
-    List.sort_uniq compare m.reads |> List.map (fun n -> (n, reference c n))
-  in
-  let case = { label; m; refs } in
-  fun buf ->
-    let n = Bytes.length buf in
-    List.iter
-      (fun off ->
-        reads_at case codec buf off;
-        encodes_at case codec buf off)
-      (List.sort_uniq compare [ 0; 1; -1; n - size; n - size + 1 ]);
-    valid case codec buf
 
 let pp ppf m = Fmt.pf ppf "@[<h>%a@]" Fmt.(list ~sep:sp string) m.reads
 

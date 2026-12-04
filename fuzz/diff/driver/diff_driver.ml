@@ -15,7 +15,7 @@ let report_oracle ?(sampled = false) name =
 
 open Fuzz_gen
 
-let run name cases =
+let run ?(replays = []) name cases =
   List.iter
     (fun (label, _, reason) ->
       Fmt.epr "%s: skipping %s (%s)@." name label
@@ -31,5 +31,11 @@ let run name cases =
           Alcobar.test_case label [ Alcobar.bytes ] (fun buf ->
               check (Bytes.of_string buf)))
         cases
+      @ List.map
+          (fun (label, input, check) ->
+            Alcobar.test_case label
+              [ Alcobar.const input ]
+              (fun buf -> check (Bytes.of_string buf)))
+          replays
   in
   Alcobar.run name [ (name, suite) ]

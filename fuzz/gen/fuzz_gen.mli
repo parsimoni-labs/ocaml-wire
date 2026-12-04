@@ -180,6 +180,20 @@ val equal : 'a t -> 'a -> 'a -> bool
 val codec : 'a t -> 'a Wire.Codec.t
 (** [codec g] is the codec [g] generates for. *)
 
+(** One addressable field of a record gen, its type packed away. *)
+type 'r field =
+  | Field : {
+      name : string;  (** The field's name. *)
+      field : ('a, 'r) Wire.Codec.field;  (** The field. *)
+      proj : 'r -> 'a;  (** Its value in a record. *)
+    }
+      -> 'r field
+
+val fields : 'a t -> 'a Wire.Codec.t * 'a field list
+(** [fields g] is a codec of [g]'s layout and its addressable fields: [g]'s own
+    codec and fields for a record, the one-field record [v] over [g]'s type
+    otherwise. *)
+
 val sample : seed:int -> count:int -> (string * packed) list
 (** [sample ~seed ~count] is a deterministic, well-distributed Boltzmann sample
     of [count] codecs in the fixed-size fragment (records and homogeneous
@@ -539,9 +553,15 @@ val case :
     discriminator equals [~index]. *)
 
 val default_case :
-  tag:int -> 'w t -> inject:('w -> 'a) -> project:('a -> 'w option) -> 'a case
+  tag:int ->
+  'w t ->
+  inject:(int -> 'w -> 'a) ->
+  project:('a -> (int * 'w) option) ->
+  'a case
 (** [default_case ~tag inner ~inject ~project] is the fallback case used when no
-    tagged case matches; [~tag] is the byte written on encode. *)
+    tagged case matches: [inject] takes the tag it caught, and the encoder
+    writes the tag [project] answers, as {!Wire.default}'s. Positives carry the
+    tag [tag]. *)
 
 val casetype_u8 : string -> 'a case list -> 'a t
 (** [casetype_u8 name cases] generates for

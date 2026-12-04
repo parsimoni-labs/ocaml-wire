@@ -434,8 +434,8 @@ let casetype_of (Any a) (Any b) =
           ~inject:(fun v -> `A v)
           ~project:(function `A v -> Some v | _ -> None);
         default_case ~tag:2 b.g
-          ~inject:(fun v -> `B v)
-          ~project:(function `B v -> Some v | _ -> None);
+          ~inject:(fun t v -> `B (t, v))
+          ~project:(function `B (t, v) -> Some (t, v) | _ -> None);
       ]
   in
   Any { g; size = None; label = "ct:" ^ a.label ^ "|" ^ b.label }

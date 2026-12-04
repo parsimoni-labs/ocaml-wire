@@ -1227,6 +1227,13 @@ let act w (a : act) =
    A run of optional fields is one dispatch over its decision tree
    ({!Dispatch_tree}). *)
 
+(* What follows a call of a local function in tail position. On OxCaml the
+   function closes over a buffer that may be [local], which only a call that
+   is not a tail call may apply: the compiler still makes the call a jump. *)
+let nontail = function
+  | Unboxed -> " [@nontail]"
+  | Tagged | Boxed | Fstar | Fstar64 | Fstar_u -> ""
+
 (* A jump to the join [j] from the case [fired] of [gates], or from none:
    the outputs of the case that ran, absent ones for the others. *)
 let jump w ~j ~exported gates ~fired p =
@@ -1244,13 +1251,7 @@ let jump w ~j ~exported gates ~fired p =
           (present :: children))
       gates
   in
-  (* On OxCaml the join closes over a buffer that may be [local], which only
-     a call that is not a tail call may apply: the compiler still makes the
-     join a jump. *)
-  pf w "%s %a %s%s@\n" j pp_list args (pos_expr num p)
-    (match num with
-    | Unboxed -> " [@nontail]"
-    | Tagged | Boxed | Fstar | Fstar64 | Fstar_u -> "")
+  pf w "%s %a %s%s@\n" j pp_list args (pos_expr num p) (nontail num)
 
 (* The outputs of [gates] a copied continuation reads: those of the case
    [fired], or of none, are absent. A walk cut into functions writes them as
@@ -1361,7 +1362,8 @@ let pp_tree w ~j ~shared ~leaf tree =
         let inner = { w with depth = w.depth + 1 } in
         let branch t =
           scoped w (fun () ->
-              if shared t then pf w "d%d_%s ()@\n" t.tid j else emit inner t)
+              if shared t then pf w "d%d_%s ()%s@\n" t.tid j (nontail w.m.num)
+              else emit inner t)
         in
         pp_branch w atom ~yes:(fun () -> branch yes) ~no:(fun () -> branch no)
   in
@@ -1383,7 +1385,8 @@ let pp_tree w ~j ~shared ~leaf tree =
     end
   in
   define tree;
-  if shared tree then pf w "d%d_%s ()@\n" tree.tid j else emit w tree
+  if shared tree then pf w "d%d_%s ()%s@\n" tree.tid j (nontail w.m.num)
+  else emit w tree
 
 (* The name of the function a case of [o] is cut into: its presence
    without the prefix that numbers it. *)
@@ -1673,7 +1676,9 @@ and dispatch w gates tree p ~copy k =
       indexed;
     pp_tree w ~j ~shared tree ~leaf:(fun w -> function
       | None -> finish ~fired:None w p
-      | Some i -> if case_shared i then pf w "c%d_%s ()@\n" i j else case w i)
+      | Some i ->
+          if case_shared i then pf w "c%d_%s ()%s@\n" i j (nontail w.m.num)
+          else case w i)
 
 (* The case [gate] of a dispatch, then [finish]: a function of its own when
    the branch copies the code after the dispatch. *)

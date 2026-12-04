@@ -7,8 +7,8 @@
    Writes [rust_index.ml] in the current directory: each codec's number,
    outputs and shape, and the codecs refused with the reason.
 
-   The codecs are those of [Diff_ocaml.scan_codecs], which hold the flat
-   records of [Diff_ocaml.codecs], the structured cases of
+   The codecs are those of {!Diff_backend.codecs}: the sampled shapes of
+   [Diff_ocaml.scan_codecs], the structured cases of
    [Diff_codecs.scan_cases], and schemas of test/ocaml whose arithmetic
    overflows the native int, whose decision tree shares a subtree, or whose
    [where] clause a record can break. *)
@@ -79,7 +79,10 @@ type case = {
   fixed : bool;
   settable : (string * string) list;
       (** Each root field a setter writes: its accessor and its setter. *)
-  flat : bool;  (** Every byte of the record is a setter's. *)
+  setters : string list;  (** The codec's names of the fields of [settable]. *)
+  names : (string * string) list;
+      (** Each scalar field of the root: its output and its name in the codec.
+      *)
   view : string;  (** The glue that reads the views into [res]. *)
 }
 
@@ -358,10 +361,6 @@ let case ~group ~structured ~id label c =
       (P.settable all.root)
   in
   let fixed = Option.is_some (Wire.Codec.fixed_size c) in
-  let flat =
-    fixed && Diff_ocaml.specialisable c
-    && List.length settable = List.length (Wire.Private.Gen.to_struct c).fields
-  in
   {
     group;
     label;
@@ -374,7 +373,12 @@ let case ~group ~structured ~id label c =
     checks = structured;
     fixed;
     settable;
-    flat;
+    setters = List.map (fun (_, (f : P.field)) -> f.name) (P.settable all.root);
+    names =
+      List.filter_map
+        (function
+          | P.Scalar { name; field } -> Some (name, field.name) | _ -> None)
+        all.root.members;
     view = view_glue all outputs;
   }
 
@@ -723,7 +727,7 @@ let pp_case ppf c =
   List.iter
     (fun (acc, set) ->
       Fmt.pf ppf
-        "                        if let Err(e) = m::%s(out, 0, v.%s()) { \
+        "                        if let Err(e) = m::%s(out, off, v.%s()) { \
          return err(e, res, txt); }@\n"
         set acc)
     c.settable;
@@ -743,7 +747,6 @@ let pp_case ppf c =
     \                    None => -4,@\n\
     \                }@\n\
     \            }@\n\
-    \            9 => %s,@\n\
     \            4 => {@\n\
     \                if neg { return 0; }@\n\
     \                let c = %s;@\n\
@@ -754,13 +757,6 @@ let pp_case ppf c =
     \                    0@\n\
     \                }@\n\
     \            }@\n"
-    (match List.rev c.settable with
-    | (_, set) :: _ ->
-        Fmt.str
-          "match m::%s(out, off, Default::default()) { Ok(()) => 0, Err(e) => \
-           err(e, res, txt) }"
-          set
-    | [] -> "-5")
     check c.view;
   Fmt.pf ppf "            _ => match sel {@\n";
   List.iteri (pp_fold_call ppf) c.folds;
@@ -811,9 +807,14 @@ let pp_index ppf ~cases ~refused ~scan_refused =
           if c.group = group then
             Fmt.pf ppf
               "    (%S, { Diff_rust.id = %d; outputs = %a; full = %a; selected \
-               = %a; checks = %b; fixed = %b; flat = %b });@\n"
+               = %a; checks = %b; fixed = %b; setters = %a; names = %a });@\n"
               c.label c.id strings c.outputs strings c.full strings c.selected
-              c.checks c.fixed c.flat)
+              c.checks c.fixed strings c.setters
+              Fmt.(
+                brackets
+                  (list ~sep:(any "; ") (fun ppf (a, b) ->
+                       pf ppf "(%S, %S)" a b)))
+              c.names)
         cases;
       Fmt.pf ppf "  ]@\n@\n")
     [ "structured"; "schemas"; "sampled" ];
@@ -889,7 +890,7 @@ let () =
             Right (s.label, msg))
       (structured @ schemas @ sampled)
   in
-  (* The codecs of [Diff_ocaml.codecs] the generator refuses. *)
+  (* The codecs of [Diff_ocaml.scan_codecs] the generator refuses. *)
   let fixed_refused =
     List.filter_map
       (fun (label, Fuzz_gen.Pack g) ->
@@ -899,7 +900,7 @@ let () =
           match Wire_rust.v (Fuzz_gen.codec g) with
           | _ -> None
           | exception Invalid_argument msg -> Some (label, msg))
-      Diff_ocaml.codecs
+      Diff_ocaml.scan_codecs
   in
   List.iter
     (fun c ->
