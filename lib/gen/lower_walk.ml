@@ -1051,6 +1051,12 @@ let run ?(short = false) (t : Target.t) (plan : Plan.t) mode ~win ~limit ~known
   let all =
     match mode with
     | Decode -> Sset.of_list (List.map (fun f -> f.id) (fields_of plan.nodes))
+    | Refused ->
+        (* The error names the value of the field whose check fails. *)
+        fields_of plan.nodes
+        |> List.filter (fun f -> f.checks <> [])
+        |> List.map (fun f -> f.id)
+        |> Sset.of_list
     | _ -> Sset.empty
   in
   let vr = values t mode in
