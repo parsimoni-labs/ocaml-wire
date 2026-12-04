@@ -1169,6 +1169,16 @@ and within cx b ~k (w : within) =
     line cx b "let %s: i64 = %s;" at (expr cx w.w_at);
     Hashtbl.replace cx.wins w.w.id (Pair { buf; at })
   end
+  else if w.known = 0 then begin
+    (* No byte proved: the rest of the window from [at], which the guards
+       inside test, empty where [at] is not in it. *)
+    line cx b
+      "let %s: &[u8] = match usize::try_from(%s) { Ok(k) => \
+       %s.get(k..).unwrap_or(&[]), Err(_) => &[] };"
+      wn (expr cx w.w_at)
+      (atom (expr cx w.w_of));
+    Hashtbl.replace cx.wins w.w.id Slice
+  end
   else begin
     line cx b "let %s: [u8; %d] = rd::<%d>(%s, %s);" wn w.known w.known
       (expr cx w.w_of) (expr cx w.w_at);
