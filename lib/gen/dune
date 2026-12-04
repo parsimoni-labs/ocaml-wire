@@ -5,5 +5,5 @@
 (library
  (name wire_gen)
  (public_name wire.gen)
- (private_modules lower)
+ (private_modules lower lower_walk lower_check)
  (libraries wire fmt))

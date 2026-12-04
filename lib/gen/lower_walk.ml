@@ -1,0 +1,1185 @@
+(* The one walk over a plan that writes every function that checks a record,
+   as a code tree: [check'], the walk that finds the codec's error, the
+   decoder and the steps of the folds. It is the walk of the OCaml emitter,
+   each node built where the emitter printed text, and each decision the
+   emitter made by reading its own text asked of the tree instead. *)
+
+open Wire.Private
+module T = Types
+module Layout = Wire.Private.Layout
+open Plan
+
+type mode = Check | Refused | Decode | Fold of output list
+
+(* A position in the current window: the plan variable a span's end binds,
+   plus a constant. *)
+type pos = { var : string option; at : int }
+
+(* How a failed walk answers: the value of [check'], the caller's [invalid],
+   or, in the walk that finds the error, the error at that place. *)
+type failure = Bounds | Check of field * check | Where
+
+type w = {
+  t : Target.t;
+  vr : Ir.rep;  (** How values are held. *)
+  pr : Ir.rep;  (** How positions and sizes are held. *)
+  env : Ir.t Smap.t;  (** The term of each variable of the plan. *)
+  ranges : (int * int) Smap.t;
+  facts : facts;
+  sums : (string * sum) list;
+  views : (string * int T.expr) list;  (** A bitfield over its word. *)
+  words : (string * int) list;  (** A bitfield word and its mask. *)
+  win : Ir.var;  (** The current window. *)
+  disp : int;  (** Where its position 0 lies in [win]. *)
+  limit : string;  (** The variable of its length. *)
+  guard : (Ir.var * pos * int) option;
+      (** The last guard: its window, the position it starts at and the bytes it
+          holds. *)
+  bounded : string list;  (** The spans a dispatch checked before it. *)
+  tail : bool;
+  copies : int;
+  settled : (string * bool) list;
+  live : Sset.t;
+  exported : Sset.t;
+  ranged : bool;
+  held : (int * Ir.var) list;  (** Shared words of the window, by offset. *)
+  short : bool;
+      (** Each field read in a guard of its own: the walk of a record its window
+          cuts, which names the first field that fails in it. *)
+  here : int;  (** The start of the prefix being read. *)
+  fail : w -> failure -> Ir.t;
+}
+
+let unsupported fmt = fail_unsupported fmt
+let int rep n = Ir.Int (rep, Int64.of_int n)
+let var name ty = Ir.var name ty
+
+(* {1 Expressions} *)
+
+let conv ~from ~into e =
+  if from = into then e else Ir.Conv { from; into; sign = Signed; e }
+
+let pos_term w p =
+  let base =
+    match p.var with
+    | None -> None
+    | Some v -> (
+        match Smap.find_opt v w.env with
+        | Some e -> Some e
+        | None -> unsupported "the position %s, which no node binds" v)
+  in
+  let at = p.at + w.disp in
+  match base with
+  | None -> int w.pr at
+  | Some b when at = 0 -> b
+  | Some b -> Ir.Op (w.pr, Add, b, int w.pr at)
+
+(* The rep a term is held as, where it says. *)
+let term_rep (e : Ir.t) : Ir.rep option =
+  match e with
+  | Var { ty = Rep r; _ }
+  | Int (r, _)
+  | Op (r, _, _, _)
+  | Checked (r, _, _, _, _) ->
+      Some r
+  | Conv { into; _ } | Load { into; _ } -> Some into
+  | Length _ -> Some Int
+  | _ -> None
+
+let as_rep rep e =
+  match term_rep e with
+  | Some r when r <> rep -> conv ~from:r ~into:rep e
+  | _ -> e
+
+let lookup w v =
+  match List.assoc_opt v w.settled with
+  | Some b -> `Settled b
+  | None -> (
+      match Smap.find_opt v w.env with
+      | Some e -> `Term e
+      | None -> unsupported "the variable %s, which no node binds" v)
+
+let rec expr : type a. w -> a T.expr -> Ir.t =
+ fun w e ->
+  let vr = w.vr in
+  let arith o (a : int T.expr) (b : int T.expr) =
+    let f = match o with Ir.Add -> ( + ) | Sub -> ( - ) | _ -> ( * ) in
+    let checked =
+      match o with
+      | Ir.Add -> T.checked_add
+      | Sub -> T.checked_sub
+      | _ -> T.checked_mul
+    in
+    ignore f;
+    if fits w.ranges checked a b then Ir.Op (vr, o, expr w a, expr w b)
+    else Ir.Checked (vr, o, expr w a, expr w b, w.fail w Bounds)
+  in
+  let divide o a (b : int T.expr) =
+    if fst (range w.ranges b) > 0 then Ir.Op (vr, o, expr w a, expr w b)
+    else Ir.Checked (vr, o, expr w a, expr w b, int vr 0)
+  in
+  let cmp : type b. Ir.cmp -> b T.expr -> b T.expr -> Ir.t =
+   fun c a b ->
+    match (as_int a, as_int b) with
+    | Some x, Some y when past_native w.ranges x || past_native w.ranges y ->
+        unsupported "a comparison past the native int"
+    | _ -> (
+        match (a, b) with
+        | ( ( T.Bool _ | T.Eq _ | T.Ne _ | T.Lt _ | T.Le _ | T.Gt _ | T.Ge _
+            | T.And _ | T.Or _ | T.Not _ ),
+            _ ) ->
+            Ir.Cmp (vr, Signed, c, expr w a, expr w b)
+        | _ -> Ir.Cmp (vr, Signed, c, expr w a, expr w b))
+  in
+  (match as_int e with
+  | Some x when reads_word w.ranges x -> unsupported "a field of 64 bits"
+  | _ -> ());
+  match e with
+  | T.Int n -> int vr n
+  | T.Bool b -> Ir.Bool b
+  | T.Ref (T.I, v) -> (
+      match lookup w v with `Settled _ -> int vr 0 | `Term t -> as_rep vr t)
+  | T.Add (a, b) -> arith Add a b
+  | T.Sub (a, b) -> arith Sub a b
+  | T.Mul (a, b) -> arith Mul a b
+  | T.Div (a, b) -> divide Div a b
+  | T.Mod (a, b) -> divide Rem a b
+  | T.Land (a, b) -> Ir.Op (vr, And, expr w a, expr w b)
+  | T.Lor (a, b) -> Ir.Op (vr, Or, expr w a, expr w b)
+  | T.Lxor (a, b) -> Ir.Op (vr, Xor, expr w a, expr w b)
+  | T.Lnot a -> Ir.Op (vr, Xor, expr w a, int vr (-1))
+  | T.Lsl (a, b) ->
+      let v = Ir.Op (vr, Shl, expr w a, expr w b) in
+      if vr = Ir.Int || fst (range w.ranges e) >= 0 then v
+      else Ir.Op (vr, Sar, Ir.Op (vr, Shl, v, int Int 1), int Int 1)
+  | T.Lsr (a, b) ->
+      let x =
+        if vr = Ir.Int || fst (range w.ranges a) >= 0 then expr w a
+        else Ir.Op (vr, And, expr w a, Ir.Int (vr, Int64.max_int))
+      in
+      Ir.Op (vr, Shr, x, expr w b)
+  | T.Eq (a, b) -> cmp Eq a b
+  | T.Ne (a, b) -> cmp Ne a b
+  | T.Lt (a, b) -> cmp Lt a b
+  | T.Le (a, b) -> cmp Le a b
+  | T.Gt (a, b) -> cmp Gt a b
+  | T.Ge (a, b) -> cmp Ge a b
+  | T.And (a, b) -> Ir.And (expr w a, expr w b)
+  | T.Or (a, b) -> Ir.Or (expr w a, expr w b)
+  | T.Not a -> Ir.Not (expr w a)
+  | T.Cast (`U8, a) -> Ir.Op (vr, And, expr w a, int vr 0xff)
+  | T.Cast (`U16, a) -> Ir.Op (vr, And, expr w a, int vr 0xffff)
+  | T.Cast (`U32, a) -> Ir.Op (vr, And, expr w a, int vr 0xffff_ffff)
+  | T.Cast (`U64, a) -> expr w a
+  | T.If_then_else (c, a, b) -> Ir.If (expr w c, expr w a, expr w b)
+  | _ -> unsupported "the expression %a" T.pp_expr e
+
+(* A value held as [w.vr], as a position. *)
+let to_pos w e = conv ~from:w.vr ~into:w.pr e
+
+(* {1 State} *)
+
+let bind w name e = { w with env = Smap.add name e w.env }
+
+let refine w conds =
+  let ranges, facts = refined w.ranges w.facts conds in
+  { w with ranges; facts }
+
+(* [cond] under what the walk knows, where every variable that leaves it is
+   one the walk fixed by a test. *)
+let fixed ?owner w (cond : bool T.expr) =
+  let c = specialise w.facts cond in
+  let refs e = Sset.of_list (T.collect_refs e) in
+  let read = refs cond in
+  let read = match owner with Some v -> Sset.add v read | None -> read in
+  let gone = Sset.diff read (refs c) in
+  if Sset.for_all (fun v -> List.mem_assoc v w.facts.integers) gone then c
+  else cond
+
+let check ?owner w failure cond k =
+  match fixed ?owner w cond with
+  | T.Bool true -> k w
+  | cond -> Ir.If (Ir.Not (expr w cond), w.fail w failure, k w)
+
+(* {1 Loads} *)
+
+let bytes_of_base = Bitfield.byte_size
+let endian : T.endian -> Ir.endian = function Big -> Big | Little -> Little
+
+let base_endian : T.bitfield_base -> Ir.endian = function
+  | T.U8 -> Big
+  | T.U16 e | T.U32 e -> endian e
+
+let mask bits = if bits >= 63 then -1 else (1 lsl bits) - 1
+
+(* The rep a word of 8 bytes is held as. *)
+let word_rep w = if w.vr = Ir.Int then Ir.I64 else w.vr
+
+(* The [bytes] bytes at [k] of the window, unsigned, from a shared word
+   [(a, x)] that holds them. *)
+let from_word w (a, x) ~k ~bytes =
+  let wr = word_rep w in
+  let s = 8 * (a + 8 - k - bytes) in
+  let v = if s = 0 then Ir.Var x else Ir.Op (wr, Shr, Var x, int Int s) in
+  let v =
+    if s + (8 * bytes) >= 64 then v
+    else Ir.Op (wr, And, v, Ir.Int (wr, Int64.of_int (mask (8 * bytes))))
+  in
+  conv ~from:wr ~into:w.vr v
+
+let word_holding ~words ~k ~bytes =
+  List.find_opt (fun (a, _) -> a <= k && k + bytes <= a + 8) words
+
+(* An unsigned value of [bytes] bytes at [k] of the guard window [g]. *)
+let unsigned w g ~words ~k ~bytes ~endian:e =
+  match (word_holding ~words ~k ~bytes, e) with
+  | Some word, Ir.Big when bytes > 1 || w.vr <> w.pr || w.vr = Int ->
+      from_word w word ~k ~bytes
+  | _ ->
+      let width : Ir.width =
+        match bytes with
+        | 1 -> W8
+        | 2 -> W16
+        | 4 -> W32
+        | n -> unsupported "a load of %d bytes" n
+      in
+      Ir.Load
+        { win = g; at = k; width; endian = e; sign = Unsigned; into = w.vr }
+
+(* {1 Bounds} *)
+
+(* The guard [g] covers [need] bytes from [p]: the offset of [p] in it. *)
+(* The bytes of the window past [p], held as its limit is. *)
+let room w p =
+  let limit = Smap.find w.limit w.env in
+  let lr = Option.value ~default:w.pr (term_rep limit) in
+  let room =
+    match p.var with
+    | None -> limit
+    | Some v -> Ir.Op (lr, Sub, limit, as_rep lr (Smap.find v w.env))
+  in
+  (lr, if p.at = 0 then room else Ir.Op (lr, Sub, room, int lr p.at))
+
+let covered w p need =
+  match w.guard with
+  | Some (g, gp, n)
+    when gp.var = p.var && gp.at <= p.at && p.at - gp.at + need <= n ->
+      Some (g, p.at - gp.at)
+  | _ -> None
+
+(* [k] with the guard of [need] bytes at [p]: the window [p] starts in a guard
+   already, or a new one. *)
+let bound w p need k =
+  match covered w p need with
+  | Some (g, d) -> k w g d
+  | None ->
+      let ends = extent p.at need in
+      let g = var "g" Window in
+      let lr, room = room w { p with at = 0 } in
+      let fails = Ir.Cmp (lr, Signed, Lt, room, int lr ends) in
+      let at = pos_term w { p with at = 0 } in
+      let len = if ends >= beyond then need else ends in
+      Ir.Guard
+        {
+          win = g;
+          of_ = Var w.win;
+          at;
+          len = int w.pr len;
+          fails;
+          rest = None;
+          ok = k { w with guard = Some (g, { p with at = 0 }, len) } g p.at;
+          fail = w.fail w Bounds;
+        }
+
+(* {1 Prefixes} *)
+
+(* The bytes a run of prefixes and tests from here needs, checked at once. *)
+let rec ahead = function
+  | Prefix (_, n) :: rest -> extent n (ahead rest)
+  | Test _ :: rest -> ahead rest
+  | _ -> 0
+
+let word_range_of w bitwords f g =
+  if not w.ranged then None
+  else
+    Option.bind (Plan.word_range f g) (fun (at, lo, hi) ->
+        Option.map (fun x -> (x, lo, hi)) (List.assoc_opt at bitwords))
+
+let outside_range w x ~lo ~hi =
+  let vr = w.vr in
+  match vr with
+  | Ir.U64 ->
+      let d = if lo = 0 then x else Ir.Op (vr, Sub, x, int vr lo) in
+      Ir.Cmp (vr, Unsigned, Gt, d, int vr (hi - lo))
+  | _ ->
+      Ir.Or
+        ( Ir.Cmp (vr, Signed, Lt, x, int vr lo),
+          Ir.Cmp (vr, Signed, Gt, x, int vr hi) )
+
+(* The value of a field [f] at [k] of the guard window [g]. *)
+let field_value w g ~words ~bitwords ~k (f : field) =
+  match f.store with
+  | Layout.Int { width = 8; signed; _ } ->
+      if signed then
+        Ir.Load
+          {
+            win = g;
+            at = k;
+            width = W8;
+            endian = Big;
+            sign = Signed;
+            into = w.vr;
+          }
+      else unsigned w g ~words ~k ~bytes:1 ~endian:Big
+  | Layout.Int { width = (16 | 32) as width; signed = false; endian = e } ->
+      unsigned w g ~words ~k ~bytes:(width / 8) ~endian:(endian e)
+  | Layout.Int { width = (16 | 32) as width; signed = true; endian = e } ->
+      Ir.Load
+        {
+          win = g;
+          at = k;
+          width = (if width = 16 then W16 else W32);
+          endian = endian e;
+          sign = Signed;
+          into = w.vr;
+        }
+  | Layout.Bits { base; shift; width } ->
+      let word = List.assoc (f.offset, base) bitwords in
+      let v =
+        if shift = 0 then Ir.Var word
+        else Ir.Op (w.vr, Shr, Var word, int Int shift)
+      in
+      if shift + width >= 8 * bytes_of_base base then v
+      else Ir.Op (w.vr, And, v, int w.vr (mask width))
+  | Layout.Int _ | Layout.Num _ -> unsupported "a field of 64 bits or a float"
+  | Layout.Bytes _ -> unsupported "a field of bytes read by the walk"
+
+(* The bitfield words of [live], each with the range of its value known. *)
+let bitwords w live =
+  let bases =
+    List.filter_map
+      (fun f ->
+        match f.store with
+        | Layout.Bits { base; _ } -> Some (f.offset, base)
+        | _ -> None)
+      live
+    |> List.sort_uniq compare
+  in
+  let bitwords =
+    List.map (fun (o, base) -> ((o, base), var "bw" (Rep w.vr))) bases
+  in
+  let know w ((_, base), (x : Ir.var)) =
+    let width = 8 * bytes_of_base base in
+    if width < 63 then
+      {
+        w with
+        env = Smap.add x.name (Ir.Var x) w.env;
+        ranges = Smap.add x.name (0, mask width) w.ranges;
+        words = (x.name, mask width) :: w.words;
+      }
+    else w
+  in
+  (List.fold_left know w bitwords, bitwords)
+
+let load_word w g (a, x) acc =
+  let load : Ir.t =
+    Load
+      {
+        win = g;
+        at = a;
+        width = W64;
+        endian = Big;
+        sign = Unsigned;
+        into = word_rep w;
+      }
+  in
+  Ir.Let (x, load, acc)
+
+(* The words of the live fields of a prefix at [k] of [g]: shared 64-bit
+   words, then the word of each live bitfield. *)
+let load_words w g ~k ~size ~constant ~lo ~hi ~later live body =
+  let at f = { f with offset = extent k f.offset } in
+  let fresh =
+    if w.vr = Ir.I64 then
+      Wide_loads.shared_words
+        ~held:(List.map fst (if constant then w.held else []))
+        ~lo ~hi ~later (List.map at live)
+    else
+      List.map
+        (fun a -> k + a)
+        (Wide_loads.words ~unboxed:(w.vr = Ir.U64) ~size live)
+  in
+  let fresh =
+    List.map (fun a -> (a, var (Fmt.str "w%d" a) (Rep (word_rep w)))) fresh
+  in
+  let words = (if constant then w.held else []) @ fresh in
+  let w = if constant && w.vr = Ir.I64 then { w with held = words } else w in
+  let w, bitwords = bitwords w live in
+  let inner =
+    List.fold_right
+      (fun ((o, base), x) acc ->
+        let v =
+          unsigned w g ~words ~k:(k + o) ~bytes:(bytes_of_base base)
+            ~endian:(base_endian base)
+        in
+        Ir.Let (x, v, acc))
+      bitwords (body w words bitwords)
+  in
+  List.fold_right (load_word w g) fresh inner
+
+(* {1 The walk} *)
+
+let checks w f k =
+  let rec go w = function
+    | [] -> k (refine w (List.map (fun c -> c.cond) f.checks))
+    | c :: rest ->
+        check ~owner:f.id w (Check (f, c)) c.cond (fun w -> go w rest)
+  in
+  go w f.checks
+
+let gate_tags nodes =
+  let rec tags acc : bool T.expr -> _ = function
+    | T.Eq (T.Ref (T.I, v), T.Int _) | T.Eq (T.Int _, T.Ref (T.I, v)) ->
+        Sset.add v acc
+    | T.And (a, b) | T.Or (a, b) -> tags (tags acc a) b
+    | T.Not a -> tags acc a
+    | _ -> acc
+  in
+  let rec go acc = function
+    | Gate (c, _, _, _) :: rest -> go (tags acc c) rest
+    | _ -> acc
+  in
+  go Sset.empty nodes
+
+let sinks fields after =
+  let tags = gate_tags after in
+  List.exists (fun f -> Sset.mem f.id tags && f.checks <> []) fields
+
+let sink fields after =
+  let tags = gate_tags after in
+  let tag f = Sset.mem f.id tags in
+  let moved =
+    List.concat_map (fun f -> if tag f then f.checks else []) fields
+  in
+  let keep f = if tag f then { f with checks = [] } else f in
+  let rec insert = function
+    | (Gate _ as g) :: rest -> g :: insert rest
+    | rest -> List.map (fun c -> Test c.cond) moved @ rest
+  in
+  (List.map keep fields, insert after)
+
+let known_after w p size =
+  match w.guard with
+  | Some (_, gp, n) when gp.var = p.var -> max 0 (n - (p.at - gp.at) - size)
+  | _ -> 0
+
+(* A prefix read field by field, each in a guard of the bytes up to its end,
+   whose failure is that of the bounds. *)
+let prefix_short w fields size p k =
+  let rec go w = function
+    | [] -> k w { p with at = extent p.at size }
+    | (f : field) :: rest when not (Sset.mem f.id w.live) -> go w rest
+    | f :: rest ->
+        let need = f.offset + Layout.width_bytes f.store in
+        bound w p need (fun w g d ->
+            let bitwords =
+              match f.store with
+              | Layout.Bits { base; _ } ->
+                  [ ((f.offset, base), var "bw" (Rep w.vr)) ]
+              | _ -> []
+            in
+            let x = var f.id (Rep w.vr) in
+            let v = field_value w g ~words:[] ~bitwords ~k:(d + f.offset) f in
+            let body =
+              Ir.Let (x, v, checks (bind w f.id (Var x)) f (fun w -> go w rest))
+            in
+            List.fold_right
+              (fun ((o, base), bw) acc ->
+                Ir.Let
+                  ( bw,
+                    unsigned w g ~words:[] ~k:(d + o)
+                      ~bytes:(bytes_of_base base) ~endian:(base_endian base),
+                    acc ))
+              bitwords body)
+  in
+  go { w with here = p.at + w.disp } fields
+
+(* The term of the field [f] read in [g] at [d], with [w] knowing it. *)
+let field_in w g ~words ~bitwords ~d f =
+  let v = field_value w g ~words ~bitwords ~k:(d + f.offset) f in
+  let x = var f.id (Rep w.vr) in
+  let w =
+    match f.store with
+    | Layout.Bits { base; shift; width } when 8 * bytes_of_base base < 63 ->
+        let word = List.assoc (f.offset, base) bitwords in
+        let view =
+          T.Land
+            (T.Lsr (T.Ref (T.I, word.name), T.Int shift), T.Int (mask width))
+        in
+        { w with views = (f.id, view) :: w.views }
+    | _ -> w
+  in
+  (x, v, bind w f.id (Ir.Var x))
+
+(* The fields of a prefix and their checks, two fields whose checks are one
+   range of their shared word tested at once. *)
+let rec prefix_fields w ~field_in ~bitwords ~finish = function
+  | [] -> finish w
+  | f :: rest -> (
+      let next w rest = prefix_fields w ~field_in ~bitwords ~finish rest in
+      let range =
+        match rest with g' :: _ -> word_range_of w bitwords f g' | [] -> None
+      in
+      match (range, rest) with
+      | Some (word, lo, hi), g' :: rest' ->
+          let w, binds =
+            List.fold_left
+              (fun (w, acc) f ->
+                if Sset.mem f.id w.live then
+                  let x, v, w = field_in w f in
+                  (w, (x, v) :: acc)
+                else (w, acc))
+              (w, []) [ f; g' ]
+          in
+          let conds = List.map (fun c -> c.cond) (f.checks @ g'.checks) in
+          let body =
+            Ir.If
+              ( outside_range w (Ir.Var word) ~lo ~hi,
+                w.fail w Bounds,
+                next (refine w conds) rest' )
+          in
+          List.fold_left (fun acc (x, v) -> Ir.Let (x, v, acc)) body binds
+      | _ ->
+          if Sset.mem f.id w.live then
+            let x, v, w = field_in w f in
+            Ir.Let (x, v, checks w f (fun w -> next w rest))
+          else checks w f (fun w -> next w rest))
+
+(* The fields that follow a prefix of constant offset, within the word past
+   its end, which its shared words may cover. *)
+let following w p size d after =
+  if Option.is_none p.var then
+    List.map
+      (fun f -> { f with offset = extent (d - p.at) f.offset })
+      (Wide_loads.following w.live
+         ~until:(extent (extent p.at size) 8)
+         (extent p.at size) after)
+  else []
+
+let prefix w fields size p ~need ~after k =
+  if w.short then prefix_short w fields size p k
+  else
+    bound
+      { w with here = p.at + w.disp }
+      p need
+      (fun w g d ->
+        let live = List.filter (fun f -> Sset.mem f.id w.live) fields in
+        let constant = Option.is_none p.var in
+        let lo = d - p.at and hi = extent d (known_after w p 0) in
+        let later = following w p size d after in
+        load_words w g ~k:d ~size ~constant ~lo ~hi ~later live
+          (fun w words bitwords ->
+            prefix_fields w
+              ~field_in:(fun w f -> field_in w g ~words ~bitwords ~d f)
+              ~bitwords
+              ~finish:(fun w -> k w { p with at = extent p.at size })
+              fields))
+
+(* {2 Spans} *)
+
+let span_key w size p =
+  String.concat "/"
+    [
+      w.limit;
+      key size;
+      (match p.var with Some v -> v | None -> "");
+      string_of_int p.at;
+    ]
+
+let pos_sum w ~expand p =
+  let v =
+    match p.var with
+    | None -> sum_int 0
+    | Some v -> (
+        match List.assoc_opt v w.sums with
+        | Some s when expand -> s
+        | _ -> sum_atom (T.Ref (T.I, v)))
+  in
+  sum_add v (sum_int p.at)
+
+let cancelled w size p =
+  if w.t.slices then None
+  else
+    let used expand =
+      match (pos_sum w ~expand p, sum_of size) with
+      | Some pos, Some n -> sum_add pos n
+      | _ -> None
+    in
+    let plain =
+      Option.fold ~none:0 ~some:sum_size (sum_of size)
+      + (if p.var = None then 0 else 1)
+      + if p.at = 0 then 0 else 1
+    in
+    let room u = sum_sub (sum_atom (T.Ref (T.I, w.limit))) u in
+    match
+      List.filter_map (fun e -> Option.bind (used e) room) [ false; true ]
+      |> List.sort (fun a b -> compare (sum_size a) (sum_size b))
+    with
+    | d :: _ when sum_size d - 1 < plain -> (
+        match sum_fails d with
+        | Some (l, r) when not (past_native w.ranges l || past_native w.ranges r)
+          ->
+            Some (l, r)
+        | _ -> None)
+    | _ -> None
+
+let end_range w n_range p =
+  let pos =
+    match p.var with
+    | None -> Some (p.at, p.at)
+    | Some v ->
+        corners T.checked_add
+          (Option.value ~default:(min_int, max_int) (Smap.find_opt v w.ranges))
+          (p.at, p.at)
+  in
+  Option.bind pos (fun r -> corners T.checked_add r n_range)
+
+type bound =
+  | Next
+  | Hoisted
+  | Checked of bool * (int T.expr * int T.expr) option
+
+(* A span of [size] bytes at [p]: [k] with its size and where it ends. *)
+(* The test that a span of [n] bytes at [p] fails. *)
+let span_fails w n p ~negative ~cancelled =
+  let upper =
+    match cancelled with
+    | Some (l, r) -> Ir.Cmp (w.vr, Signed, Gt, expr w l, expr w r)
+    | None -> Ir.Cmp (w.vr, Signed, Gt, Var n, as_rep w.vr (snd (room w p)))
+  in
+  if negative then Ir.Or (Ir.Cmp (w.vr, Signed, Lt, Var n, int w.vr 0), upper)
+  else upper
+
+let span_bound w size p ~implied ~nonneg =
+  if implied then Next
+  else if List.mem (span_key w size p) w.bounded then Hoisted
+  else Checked (not nonneg, cancelled w size p)
+
+let span ?(implied = false) w size p k =
+  let n = var "n" (Rep w.vr) in
+  let nonneg = nonnegative_in w.ranges w.facts size in
+  let lo, hi = range w.ranges size in
+  let n_range = (max 0 lo, max 0 hi) in
+  let ends = end_range w n_range p in
+  let implied = implied && nonneg && Option.is_some ends in
+  let e = var "e" (Rep w.pr) in
+  let nname = Fmt.str "n%d" n.id and ename = Fmt.str "e%d" e.id in
+  let w' = bind (bind w nname (Ir.Var n)) ename (Ir.Var e) in
+  let e_range =
+    match ends with
+    | Some r when implied -> r
+    | Some (lo, hi) -> (max 0 lo, hi)
+    | None -> (0, max_int)
+  in
+  let sum =
+    Option.bind (pos_sum w ~expand:true p) (fun pos ->
+        Option.bind (sum_of size) (sum_add pos))
+  in
+  let w' =
+    {
+      w' with
+      ranges = Smap.add ename e_range (Smap.add nname n_range w'.ranges);
+      sums = (match sum with Some s -> (ename, s) :: w.sums | None -> w.sums);
+      guard = None;
+    }
+  in
+  let rest =
+    Ir.Let
+      ( e,
+        Ir.Op (w.pr, Add, pos_term { w with disp = 0 } p, to_pos w (Var n)),
+        k w' nname { var = Some ename; at = 0 } )
+  in
+  let body =
+    match span_bound w size p ~implied ~nonneg with
+    | Next | Hoisted -> rest
+    | Checked (negative, cancelled) ->
+        Ir.If (span_fails w n p ~negative ~cancelled, w.fail w Bounds, rest)
+  in
+  Ir.Let (n, expr w size, body)
+
+(* {2 Optional fields} *)
+
+let rec copyable budget = function
+  | [] -> budget >= 0
+  | Gate _ :: _ -> false
+  | Prefix (fields, _) :: rest -> copyable (budget - List.length fields) rest
+  | (Span _ | Test _ | Tail _ | Elems _ | Act _) :: rest ->
+      copyable (budget - 1) rest
+  | Region (_, _, body) :: rest ->
+      copyable (budget - 1) body && copyable (budget - 1) rest
+
+let copyable = copyable 8
+let max_copies = 16
+
+let lower w cond =
+  let c = T.subst_expr w.views (simplify w.facts cond) in
+  simplify w.facts (Bit_tests.bit_predicate w.words c)
+
+let dispatch_tree w nodes =
+  let gates, rest = gates ~lower:(lower w) w.facts nodes in
+  let tree = decide w.facts (List.mapi (fun i (c, _, _, _) -> (i, c)) gates) in
+  (gates, rest, tree)
+
+let checks_next w = function
+  | Prefix _ :: _ as nodes -> ahead nodes > 0
+  | (Span _ | Region _ | Elems _) :: _ -> true
+  | Gate _ :: _ as nodes ->
+      let gates, _, tree = dispatch_tree w nodes in
+      Option.is_some (Dispatch_tree.hoisted gates tree)
+  | (Test _ | Tail _ | Act _) :: _ | [] -> false
+
+let rec reads_nothing w nodes =
+  List.for_all
+    (function
+      | Prefix (fields, _) ->
+          List.for_all (fun f -> not (Sset.mem f.id w.live)) fields
+      | Test _ | Act _ -> true
+      | Elems e -> reads_nothing w e.body
+      | Span _ | Gate _ | Region _ | Tail _ -> false)
+    nodes
+
+let output_value w (o : output) =
+  match List.assoc_opt o.id w.settled with
+  | Some b when o.is_bool -> Ir.Bool b
+  | Some _ -> int w.vr 0
+  | None -> (
+      match Smap.find_opt o.id w.env with
+      | Some e -> e
+      | None -> if o.is_bool then Ir.Bool false else int w.vr 0)
+
+(* {2 Regions} *)
+
+(* Where a region at [p] starts: a region that starts at one term plus a
+   constant takes the term as its window and the constant in each of its
+   loads. *)
+let region_start w p =
+  let whole = (pos_term w p, 0) in
+  match p.var with
+  | None -> whole
+  | Some v -> (
+      match Option.bind (List.assoc_opt v w.sums) sum_offset with
+      | Some (e, c) when c + p.at > 0 && not (past_native w.ranges e) ->
+          let s = to_pos w (expr w e) in
+          let s =
+            if w.disp = 0 then s else Ir.Op (w.pr, Add, s, int w.pr w.disp)
+          in
+          (s, w.disp + c + p.at)
+      | _ -> whole)
+
+(* The walk inside a region past it, back in the window [w] holds, with the
+   test that the region's body ends where its size says unless [close]. *)
+let region_end w n ~close ~next w'' cp =
+  if close then next w''
+  else
+    Ir.If
+      ( Ir.Cmp
+          (w.pr, Signed, Ne, pos_term w'' cp, to_pos w (Smap.find n w''.env)),
+        w.fail w Bounds,
+        next w'' )
+
+let outside w w'' =
+  {
+    w'' with
+    win = w.win;
+    disp = w.disp;
+    limit = w.limit;
+    guard = None;
+    tail = w.tail;
+    held = w.held;
+  }
+
+(* {2 Dispatch} *)
+
+(* The span a dispatch reads before its cases, checked once before them. *)
+let hoist w gates tree p k' =
+  match Dispatch_tree.hoisted gates tree with
+  | Some size when not (List.mem (span_key w size p) w.bounded) ->
+      span w size p (fun w' _ _ ->
+          k'
+            {
+              w with
+              bounded = span_key w size p :: w.bounded;
+              env = w'.env;
+              ranges = w'.ranges;
+            })
+  | _ -> k' w
+
+let outputs_of (_, (present : output), children, _) = present :: children
+
+(* The outputs a dispatch whose case [fired] fired hands its join point. *)
+let join_args w w' indexed ~fired =
+  let exported (o : output) = Sset.mem o.id w.exported in
+  List.concat_map
+    (fun (i, gate) ->
+      let _, present, _, _ = gate in
+      List.filter_map
+        (fun (o : output) ->
+          if not (exported o) then None
+          else if Some i = fired then
+            Some (if o == present then Ir.Bool true else output_value w' o)
+          else if o.is_bool then Some (Ir.Bool false)
+          else Some (int w.vr 0))
+        (outputs_of gate))
+    indexed
+
+(* The outputs a copied case [fired] settles. *)
+let settled_of w indexed ~fired =
+  let exported (o : output) = Sset.mem o.id w.exported in
+  List.concat_map
+    (fun (i, gate) ->
+      let _, present, _, _ = gate in
+      List.filter_map
+        (fun (o : output) ->
+          if not (exported o) then None
+          else if Some i = fired then
+            if o == present then Some (o.id, true) else None
+          else Some (o.id, false))
+        (outputs_of gate))
+    indexed
+
+(* The join points of the subtrees of [tree] reached more than once. *)
+let subtrees ~shared ~j ~emit tree =
+  let defined = Hashtbl.create 16 in
+  let rec define t acc =
+    if Hashtbl.mem defined t.tid then acc
+    else begin
+      Hashtbl.replace defined t.tid ();
+      match t.node with
+      | Leaf _ -> acc
+      | Branch (_, a, b) ->
+          let acc = define b (define a acc) in
+          if shared t then (Fmt.str "d%d_%s" t.tid j, fun () -> emit t) :: acc
+          else acc
+    end
+  in
+  List.rev (define tree [])
+
+let joins ~shared ~case_shared ~j ~emit ~case indexed tree =
+  let body =
+    if shared tree then Ir.Jump (Fmt.str "d%d_%s" tree.tid j, []) else emit tree
+  in
+  let body =
+    List.fold_right
+      (fun (name, f) acc ->
+        Ir.Join { name; params = []; body = f (); in_ = acc })
+      (subtrees ~shared ~j ~emit tree)
+      body
+  in
+  List.fold_right
+    (fun (i, _) acc ->
+      if case_shared i then
+        Ir.Join
+          { name = Fmt.str "c%d_%s" i j; params = []; body = case i; in_ = acc }
+      else acc)
+    indexed body
+
+(* The join point [j] the cases of a joined dispatch jump to, with its
+   exported outputs and the position past it. *)
+let join_point w ~j outputs k body =
+  let params =
+    List.map
+      (fun (o : output) -> (o, var o.id (if o.is_bool then Bool else Rep w.vr)))
+      outputs
+  in
+  let e = var "e" (Rep w.pr) in
+  let ename = Fmt.str "e%d" e.id in
+  let inner =
+    List.fold_left
+      (fun w ((o : output), (x : Ir.var)) -> bind w o.id (Ir.Var x))
+      { w with guard = None; held = [] }
+      params
+  in
+  let inner = bind inner ename (Ir.Var e) in
+  Ir.Join
+    {
+      name = j;
+      params = List.map snd params @ [ e ];
+      body = k inner { var = Some ename; at = 0 };
+      in_ = body;
+    }
+
+(* {2 Nodes} *)
+
+let rec walk w nodes p k =
+  match nodes with
+  | [] -> k w p
+  | Prefix (fields, size) :: (Gate _ :: _ as rest)
+    when w.ranged && sinks fields rest ->
+      let fields, rest = sink fields rest in
+      prefix w fields size p
+        ~need:(ahead (Prefix (fields, size) :: rest))
+        ~after:rest
+        (fun w p -> walk w rest p k)
+  | Prefix (fields, size) :: rest ->
+      prefix w fields size p ~need:(ahead nodes) ~after:rest (fun w p ->
+          walk w rest p k)
+  | Span size :: rest ->
+      span ~implied:(checks_next w rest) w size p (fun w _ p -> walk w rest p k)
+  | Test cond :: rest ->
+      check w Where cond (fun w -> walk (refine w [ cond ]) rest p k)
+  | Region (size, at_most, body) :: rest -> region w size ~at_most body rest p k
+  | Gate _ :: _ ->
+      let gates, rest, tree = dispatch_tree w nodes in
+      dispatch w gates tree p
+        ~copy:(w.t.copies && w.tail && copyable rest)
+        (fun w p -> walk w rest p k)
+  | (Tail _ | Elems _ | Act _) :: _ ->
+      unsupported "a tail, an array or an action in the walk of the code tree"
+
+and region w size ~at_most body rest p k =
+  span
+    ~implied:(reads_nothing w body && checks_next w rest)
+    w size p
+    (fun w' n stop ->
+      let lo, hi =
+        Option.value ~default:(0, max_int) (Smap.find_opt n w'.ranges)
+      in
+      let rw = var "r" Window in
+      let start, disp = region_start w p in
+      let known = disp + max 0 lo in
+      let inner =
+        {
+          w' with
+          win = rw;
+          disp;
+          limit = n;
+          guard =
+            (if known > 0 then Some (rw, { var = None; at = -disp }, known)
+             else None);
+          tail = w.tail && copyable rest;
+          held = [];
+        }
+      in
+      let next w'' = walk (outside w w'') rest stop k in
+      let in_ =
+        walk inner body { var = None; at = 0 } (fun w'' cp ->
+            let close =
+              at_most || (cp.var = None && lo = cp.at && hi = cp.at)
+            in
+            region_end w n ~close ~next w'' cp)
+      in
+      Ir.Within { win = rw; of_ = Var w.win; at = start; known; in_ })
+
+and dispatch w gates tree p ~copy k =
+  hoist w gates tree p @@ fun w ->
+  let indexed = List.mapi (fun i g -> (i, g)) gates in
+  let shared, case_shared, leaves = Dispatch_tree.reach tree in
+  let copy = copy && w.copies * leaves <= max_copies in
+  let j = Fmt.str "j%d" (var "j" Unit).id in
+  let finish ~fired w' p' =
+    if copy then
+      let settled = settled_of w indexed ~fired in
+      k
+        {
+          w' with
+          settled = settled @ w'.settled;
+          tail = w.tail;
+          copies = w.copies;
+          guard = None;
+        }
+        p'
+    else
+      Ir.Jump
+        (j, join_args w w' indexed ~fired @ [ pos_term { w' with disp = 0 } p' ])
+  in
+  let case i =
+    let cond, _, _, body = List.nth gates i in
+    let copies = if copy then w.copies * leaves else 1 in
+    walk
+      { (refine w [ cond ]) with tail = true; copies }
+      body p
+      (fun w' p' -> finish ~fired:(Some i) w' p')
+  in
+  let rec emit t =
+    match t.node with
+    | Leaf None -> finish ~fired:None w p
+    | Leaf (Some i) ->
+        if case_shared i then Ir.Jump (Fmt.str "c%d_%s" i j, []) else case i
+    | Branch (atom, yes, no) ->
+        let branch t =
+          if shared t then Ir.Jump (Fmt.str "d%d_%s" t.tid j, []) else emit t
+        in
+        Ir.If (expr w atom, branch yes, branch no)
+  in
+  let body = joins ~shared ~case_shared ~j ~emit ~case indexed tree in
+  if copy then body
+  else
+    let exported (o : output) = Sset.mem o.id w.exported in
+    let outputs =
+      List.concat_map (fun g -> List.filter exported (outputs_of g)) gates
+    in
+    join_point w ~j outputs k body
+
+(* {1 Entry} *)
+
+let live (plan : Plan.t) ~outputs =
+  Sset.of_list (references plan.nodes @ outputs)
+
+let values (t : Target.t) = function
+  | Fold _ when t.pos = Ir.Int && not t.slices -> t.wide
+  | _ -> t.pos
+
+(* The walk of [plan] in the window [win], [limit] its length, the term of
+   [limit] given. *)
+let run ?(short = false) (t : Target.t) (plan : Plan.t) mode ~win ~limit ~known
+    ~fail ~accept =
+  if plan.inputs <> [] || plan.results <> [] then
+    unsupported "a record with parameters in the walk of the code tree";
+  let outputs =
+    match mode with
+    | Fold os -> List.map (fun (o : output) -> o.id) os
+    | _ -> []
+  in
+  if
+    match mode with
+    | Fold os ->
+        slots plan.nodes
+        |> List.exists (fun (o : output) ->
+            List.exists (fun (x : output) -> x.id = o.id) os)
+    | _ -> false
+  then unsupported "an output nested past slot_depth";
+  let all =
+    match mode with
+    | Decode -> Sset.of_list (List.map (fun f -> f.id) (fields_of plan.nodes))
+    | _ -> Sset.empty
+  in
+  let vr = values t mode in
+  let lname = "limit" in
+  let w =
+    {
+      t;
+      vr;
+      pr = t.pos;
+      env = Smap.singleton lname limit;
+      ranges = Smap.add lname (0, max_int) plan.ranges;
+      facts = no_facts;
+      sums = [];
+      views = [];
+      words = [];
+      win;
+      disp = 0;
+      limit = lname;
+      guard =
+        (if known > 0 then Some (win, { var = None; at = 0 }, known) else None);
+      bounded = [];
+      tail = true;
+      copies = 1;
+      settled = [];
+      live = Sset.union all (live plan ~outputs);
+      exported = Sset.of_list outputs;
+      ranged =
+        (match mode with Check | Fold _ -> true | Refused | Decode -> false);
+      held = [];
+      short;
+      here = 0;
+      fail;
+    }
+  in
+  walk w plan.nodes { var = None; at = 0 } accept
+
+(* {1 Size} *)
+
+let rec size (e : Ir.t) =
+  let sum l = List.fold_left (fun n e -> n + size e) 1 l in
+  match e with
+  | Var _ | Int _ | Bool _ | Length _ | Extern _ | Invalid_arg _ -> 1
+  | Not a
+  | Conv { e = a; _ }
+  | Wrap (_, a)
+  | Unwrap (_, a)
+  | Index (_, a)
+  | Set (_, a)
+  | Get (a, _)
+  | Fail a
+  | Return a ->
+      sum [ a ]
+  | Op (_, _, a, b)
+  | Cmp (_, _, _, a, b)
+  | And (a, b)
+  | Or (a, b)
+  | While (a, b)
+  | Let (_, a, b)
+  | Mut (_, a, b)
+  | Let_tuple (_, a, b) ->
+      sum [ a; b ]
+  | Checked (_, _, a, b, c) | If (a, b, c) -> sum [ a; b; c ]
+  | Load _ -> 1
+  | Store { value; _ } -> sum [ value ]
+  | Guard g -> sum [ g.of_; g.at; g.len; g.fails; g.ok; g.fail ]
+  | Within x -> sum [ x.of_; x.at; x.in_ ]
+  | Seq l | Jump (_, l) | Make (_, l) | Tuple l | Lane (_, l) -> sum l
+  | Switch (a, cases, d) -> sum (a :: d :: List.map snd cases)
+  | Match (a, arms) -> sum (a :: List.map (fun (_, _, b) -> b) arms)
+  | Each { body; _ } -> sum [ body ]
+  | Join { body; in_; _ } -> sum [ body; in_ ]
+  | Lambda (_, b) -> sum [ b ]
+  | Call (_, l) | Rt (_, l) -> sum (List.map snd l)
+  | Apply (f, l) -> sum (f :: List.map snd l)
+  | Err { at; _ } -> sum [ at ]
+  | Catch { body; handler; _ } -> sum [ body; handler ]
+
+(* The terms [e] holds. *)
+let children (e : Ir.t) : Ir.t list =
+  match e with
+  | Var _ | Int _ | Bool _ | Length _ | Extern _ | Invalid_arg _ | Load _ -> []
+  | Not a
+  | Conv { e = a; _ }
+  | Wrap (_, a)
+  | Unwrap (_, a)
+  | Index (_, a)
+  | Set (_, a)
+  | Get (a, _)
+  | Fail a
+  | Return a
+  | Lambda (_, a)
+  | Each { body = a; _ } ->
+      [ a ]
+  | Op (_, _, a, b)
+  | Cmp (_, _, _, a, b)
+  | And (a, b)
+  | Or (a, b)
+  | While (a, b)
+  | Let (_, a, b)
+  | Mut (_, a, b)
+  | Let_tuple (_, a, b)
+  | Join { body = a; in_ = b; _ }
+  | Catch { body = a; handler = b; _ } ->
+      [ a; b ]
+  | Checked (_, _, a, b, c) | If (a, b, c) -> [ a; b; c ]
+  | Store { value; _ } -> [ value ]
+  | Guard g -> [ g.of_; g.at; g.len; g.fails; g.ok; g.fail ]
+  | Within x -> [ x.of_; x.at; x.in_ ]
+  | Seq l | Jump (_, l) | Make (_, l) | Tuple l | Lane (_, l) -> l
+  | Switch (a, cases, d) -> a :: d :: List.map snd cases
+  | Match (a, arms) -> a :: List.map (fun (_, _, b) -> b) arms
+  | Call (_, l) | Rt (_, l) -> List.map snd l
+  | Apply (f, l) -> f :: List.map snd l
+  | Err { at; error; _ } ->
+      at
+      ::
+      (match error with
+      | Eof { expected; got } -> [ expected; got ]
+      | Enum (a, _) | Tag a | Range a -> [ a ]
+      | Constraint (_, a) -> Option.to_list a
+      | Static _ -> [])
+
+let rec exists p e = p e || List.exists (exists p) (children e)
+
+(* Whether [e] loads from a window. *)
+let loads = exists (function Ir.Load _ -> true | _ -> false)
+
+(* Whether [e] calls the function [name] of the module. *)
+let calls name = exists (function Ir.Call (n, _) -> n = name | _ -> false)
+let here w = w.here
+let value w id = Smap.find id w.env
+let values_rep w = w.vr
