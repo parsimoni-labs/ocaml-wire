@@ -144,6 +144,24 @@ let test_carriers () =
     (body ~params:[ f ] (Unwrap (F64, Var f)));
   check "unwrap int" "(u as i64)" (body ~params:[ u ] (Unwrap (U8, Var u)))
 
+(* As Walk.read_at and Walk.scan_value: a signed field is loaded as its
+   signed type, and [as i64] extends its sign. *)
+let test_signed () =
+  let buf = var "buf" Window in
+  let signed c width =
+    body ~params:[ buf ] ~ret:(Carrier c)
+      (Wrap (c, load ~width ~sign:Signed buf 0))
+  in
+  check "s8" "(((buf[0] as i8) as i64) as i8)" (signed S8 W8);
+  check "s16" "((i16::from_be_bytes([buf[0], buf[1]]) as i64) as i16)"
+    (signed S16 W16);
+  check "s32"
+    "((i32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) as i64) as i32)"
+    (signed S32 W32);
+  let s = var "s" (Carrier S16) in
+  check "unwrap signed" "(s as i64)"
+    (body ~params:[ s ] ~ret:int_ (Unwrap (S16, Var s)))
+
 let test_arrays () =
   let buf = var "buf" Window and offs = var "offs" (Array int_) in
   check "length" "(buf.len() as i64)" (body ~params:[ buf ] (Length buf));
@@ -512,7 +530,13 @@ let test_call () =
       (print
          [
            Record
-             { name = "view"; fields = [ ("off", int_) ]; pp = false; doc = "" };
+             {
+               name = "view";
+               fields = [ ("off", int_) ];
+               pp = false;
+               abstract = false;
+               doc = "";
+             };
            Fn step;
            Fn get;
            Fn caller;
@@ -559,6 +583,7 @@ let test_make () =
                name = "pair";
                fields = [ ("a", int_); ("type", Bool) ];
                pp = true;
+               abstract = false;
                doc = "";
              };
            Fn
@@ -667,9 +692,13 @@ let test_lanes () =
   refused "a type of 4 lanes: Rust has no SIMD lanes" (fun () ->
       body ~params:[ var "l" (Lanes (4, W32)) ] (Seq []))
 
-(* {1 Items} *)
+(* {1 Items}
+
+   An abstract record's fields have no [pub]; the codec's error is the
+   module's [Error]. *)
 
 let test_items () =
+  let e = var "e" Err in
   let s =
     items_text
       (print
@@ -680,8 +709,18 @@ let test_items () =
                name = "values";
                fields = [ ("xs", List (Carrier F32)); ("raw", Slice) ];
                pp = true;
+               abstract = false;
                doc = "Values.";
              };
+           Record
+             {
+               name = "view";
+               fields = [ ("off", int_) ];
+               pp = false;
+               abstract = true;
+               doc = "A view.";
+             };
+           Fn (fn ~name:"why" ~params:(pos [ e ]) ~ret:Err (Var e));
            Sub
              ( "Inner",
                [
@@ -700,6 +739,14 @@ let test_items () =
      pub struct Values<'a> {\n\
     \    pub xs: Vec<f32>,\n\
     \    pub raw: &'a [u8],\n\
+     }\n\n\
+     /// A view.\n\
+     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]\n\
+     pub struct View {\n\
+    \    off: i64,\n\
+     }\n\n\
+     pub(crate) fn why(e: Error) -> Error {\n\
+    \    e\n\
      }\n\n\
      pub mod inner {\n\
     \    use super::*;\n\n\
@@ -768,6 +815,7 @@ let suite =
       Alcotest.test_case "comparisons" `Quick test_cmp;
       Alcotest.test_case "conversions" `Quick test_conv;
       Alcotest.test_case "carriers" `Quick test_carriers;
+      Alcotest.test_case "signed carriers" `Quick test_signed;
       Alcotest.test_case "arrays" `Quick test_arrays;
       Alcotest.test_case "guard" `Quick test_guard;
       Alcotest.test_case "store" `Quick test_store;
