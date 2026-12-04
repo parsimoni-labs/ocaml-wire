@@ -7,10 +7,15 @@
 ; outside the dune build so that dune never needs the network). `make
 ; bench-apps-rust` runs both and prints the tables.
 
+(library
+ (name apps_modules)
+ (modules apps_modules)
+ (libraries space finance wire wire.ocaml))
+
 (executable
  (name gen)
  (modules gen)
- (libraries space finance wire wire.ocaml wire.rust))
+ (libraries apps_modules space finance wire wire.ocaml wire.rust))
 
 (rule
  (targets g_space_packet.ml g_space_packet.mli)
