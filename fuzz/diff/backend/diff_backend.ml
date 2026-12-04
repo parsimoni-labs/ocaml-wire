@@ -735,7 +735,13 @@ module Make (B : S) = struct
                 names) ->
         Hashtbl.replace unaddressed label ()
     | _ -> ());
-    if Option.is_none f.decode then None
+    (* Each property runs the operations [B] has: a form with a check and no
+       decoder is driven on its check. *)
+    if
+      Option.(
+        is_none f.decode && is_none f.validate && is_none f.encode
+        && is_none f.check && is_none f.view && is_none f.set)
+    then None
     else
       Some
         (fun buf ->
@@ -955,6 +961,22 @@ end
    that no constraint, enum, size, presence or where clause reads. *)
 let no_setter = "no field a setter writes in place (Wire_gen.Records.settable)"
 
+let encoder encode s b o =
+  match encode s b o with
+  | () -> Ok ()
+  | exception Invalid_argument msg -> Error (refusal ~off:o msg)
+
+let checker reads checked b o =
+  match checked b o with
+  | true, values -> Some (List.combine reads values)
+  | false, _ -> None
+
+let setter set s b o =
+  match set s b o with
+  | () -> Ok ()
+  | exception Invalid_argument msg -> Error msg
+  | exception Diff_ocaml.Refused e -> Error (error_refusal e)
+
 (* Why a sampled shape the index lacks has no generated module: nothing the
    generator documents. *)
 let not_indexed = "not in the index"
@@ -998,32 +1020,14 @@ module Ocaml (I : OCAML_INDEX) = struct
 
   let validate = op (fun m -> m.Diff_ocaml.validate)
   let decode = op (fun m -> m.Diff_ocaml.decode)
-
-  let encode =
-    op (fun m s b o ->
-        match m.Diff_ocaml.encode s b o with
-        | () -> Ok ()
-        | exception Invalid_argument msg -> Error (refusal ~off:o msg))
-
-  let check =
-    op (fun m b o ->
-        match m.Diff_ocaml.checked b o with
-        | true, reads -> Some (List.combine m.reads reads)
-        | false, _ -> None)
-
+  let encode = op (fun m -> encoder m.Diff_ocaml.encode)
+  let check = op (fun m -> checker m.Diff_ocaml.reads m.checked)
   let view = op (fun m -> m.Diff_ocaml.view)
 
   let set t =
     Result.bind (op Fun.id t) (fun m ->
         if m.Diff_ocaml.setters = [] then Error no_setter
-        else
-          Ok
-            ( m.setters,
-              fun s b o ->
-                match m.set s b o with
-                | () -> Ok ()
-                | exception Invalid_argument msg -> Error msg
-                | exception Diff_ocaml.Refused e -> Error (error_refusal e) ))
+        else Ok (m.setters, setter m.set))
 
   let raw _ = Error no_raw
 

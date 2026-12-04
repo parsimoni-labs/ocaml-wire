@@ -57,6 +57,7 @@
   next_index_7)
  (libraries
   next_backend
+  diff_backend
   diff_ocaml
   diff_codecs
   fuzz_gen

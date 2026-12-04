@@ -1,8 +1,10 @@
 (* The glue between a module a generator writes and [Diff_ocaml], written as
    OCaml text: the visitor and the scanner of a fold, the fields a fold
-   takes, and the shards the glue is split into. test/diff/gen_ocaml.ml writes
-   it for the modules of [Wire_ocaml], test/next/gen.ml for those of
-   [Wire_ocaml_next], which have only the walk of each fold. *)
+   takes, the operations of its records, and the shards the glue is split
+   into. test/diff/gen_ocaml.ml writes it for the modules of [Wire_ocaml],
+   test/next/gen.ml for those of [Wire_ocaml_next], which have only the walk
+   of each fold, and each operation only where they hold the members it
+   calls. *)
 
 (* The value of [l], bound to [x], as the outputs it gives. *)
 let leaf_outputs (l : Fold_paths.leaf) x =
@@ -147,3 +149,228 @@ let schemas =
     ("shared", Any Schemas.shared, "Schemas.shared");
     ("skipped", Any Schemas.skipped, "Schemas.skipped");
   ]
+
+(* {1 Records}
+
+   The glue of the records of a module bound to [M]: its decoder, validator
+   and encoder, its check with an accessor per field, its views and its
+   setters, each written from the accessor of the same field of another
+   record. *)
+
+module Record = struct
+  module T = Wire.Private.Types
+
+  type field = {
+    name : string;
+    plain : string option;
+        (** The show of its value, where the glue can show its type. *)
+    acc : string;  (** Its accessor in the module's views. *)
+  }
+
+  (* The accessors of the views of [c], one per field of its fixed record, in
+   the order of its fields. *)
+  let accessors c =
+    List.map
+      (function
+        | Wire_ocaml.Views.Int { name; _ }
+        | Num { name; _ }
+        | Bool { name; _ }
+        | Record { name; _ }
+        | Bytes { name; _ }
+        | Uint { name }
+        | Elements { name }
+        | Cases { name; _ } ->
+            name)
+      (Wire_ocaml.Views.v c).members
+
+  (* The show of a case's body, as {!Diff_ocaml.show} shows the codec's. *)
+  let body_show = function
+    | None -> Some "(fun () -> \"()\")"
+    | Some (Wire_ocaml.Views.Int { carrier = Some "Bool"; _ }) ->
+        Some "string_of_bool"
+    | Some (Int { carrier; _ }) ->
+        Fmt.kstr Option.some "(fun x -> string_of_int (%s x))"
+          (match carrier with Some m -> m ^ ".to_int" | None -> "Fun.id")
+    | Some (Num { bits; _ }) ->
+        Fmt.kstr Option.some "(fun x -> string_of_int (Int64.to_int (%s x)))"
+          bits
+    | Some _ -> None
+
+  (* The show of the variant a casetype's or a union's accessor answers, of the
+   module [md], as {!Diff_ocaml.show} shows the codec's value: its tag and
+   its body. *)
+  let cases_show ~md ~tag (arms : Wire_ocaml.Views.case list) =
+    let arm (a : Wire_ocaml.Views.case) =
+      let ctor = Fmt.str "M.%s.%s" md a.ctor in
+      let shown tag x =
+        Fmt.str "%s ^ \":\" ^ %s %s" tag (Option.get (body_show a.body)) x
+      in
+      match (body_show a.body, a.tag, a.body) with
+      | None, _, _ -> None
+      | Some _, Some k, None ->
+          Some
+            ("Some " ^ ctor ^ " -> "
+            ^ shown (Fmt.str "%S" (string_of_int k)) "()")
+      | Some _, Some k, Some _ ->
+          Some
+            ("Some (" ^ ctor ^ " x) -> "
+            ^ shown (Fmt.str "%S" (string_of_int k)) "x")
+      | Some _, None, None ->
+          Some ("Some (" ^ ctor ^ " t) -> " ^ shown (tag ^ " t") "()")
+      | Some _, None, Some _ ->
+          Some ("Some (" ^ ctor ^ " (t, x)) -> " ^ shown (tag ^ " t") "x")
+    in
+    let arms = List.map arm arms in
+    if List.exists Option.is_none arms then None
+    else
+      Fmt.kstr Option.some "(function %s | None -> \"none\")"
+        (String.concat " | " (List.map Option.get arms))
+
+  (* The fields of [c] with an accessor of their own, each with its show where
+   the glue can show its type: a field it cannot show is read by the view
+   and left out of the check's outputs. *)
+  let fields c =
+    let accs = accessors c in
+    let cases =
+      List.filter_map
+        (function
+          | Wire_ocaml.Views.Cases { name; module_name; arms } ->
+              Some (name, (module_name, arms))
+          | _ -> None)
+        (Wire_ocaml.Views.v c).members
+    in
+    List.concat
+      (List.mapi
+         (fun i (T.Field f) ->
+           let name = Option.get f.field_name in
+           match List.nth_opt accs i with
+           | Some acc when acc = name || acc = name ^ "_" ->
+               let tag_show : type k. k T.typ -> string option =
+                fun tag -> Diff_ocaml.show_code tag
+               in
+               let plain =
+                 match (List.assoc_opt acc cases, f.field_typ) with
+                 | Some (md, arms), T.Casetype { tag; _ } ->
+                     Option.bind (tag_show tag) (fun tag ->
+                         cases_show ~md ~tag arms)
+                 | Some (md, arms), T.Union { tag; _ } ->
+                     Option.bind (tag_show tag) (fun tag ->
+                         cases_show ~md ~tag arms)
+                 | _ -> Diff_ocaml.show_code f.field_typ
+               in
+               [ { name; plain; acc } ]
+           | _ -> [])
+         (Wire.Private.Gen.to_struct c).fields)
+
+  (* A read of the view [v] through the module's accessor of [f], shown. *)
+  let pp_access ppf f = Fmt.pf ppf "%s (M.%s v)" (Option.get f.plain) f.acc
+
+  (* A read of the view [v] through the module's accessor of [f]. *)
+  let pp_read ppf f = Fmt.pf ppf "ignore (M.%s v);@ " f.acc
+
+  (* The fields of [c] the root's setters write, each with its accessor. *)
+  let setters c =
+    List.map
+      (fun (acc, (f : Wire_gen.Plan.field)) -> (f.name, acc))
+      (Wire_gen.Records.settable (Wire_gen.Records.v c).root)
+
+  type t = { fields : field list; setters : (string * string) list }
+
+  let v c = { fields = fields c; setters = setters c }
+
+  type op = Validate | Decode | Encode | Check | View | Set
+
+  let ops = [ Validate; Decode; Encode; Check; View; Set ]
+
+  let op_name = function
+    | Validate -> "validate"
+    | Decode -> "decode"
+    | Encode -> "encode"
+    | Check -> "check"
+    | View -> "view"
+    | Set -> "set"
+
+  let shown r = List.filter (fun f -> Option.is_some f.plain) r.fields
+
+  let calls r = function
+    | Validate -> [ "validate" ]
+    | Decode -> [ "decode"; "encode"; "size" ]
+    | Encode -> [ "decode"; "encode" ]
+    | Check -> "check" :: List.map (fun f -> f.acc) (shown r)
+    | View -> "check" :: List.map (fun f -> f.acc) r.fields
+    | Set ->
+        "check"
+        :: List.concat_map (fun (_, acc) -> [ "set_" ^ acc; acc ]) r.setters
+
+  let pp_names = Fmt.(list ~sep:(any "; ") (fun ppf n -> pf ppf "%S" n))
+
+  (* The view [v] bound where [l] reads it. *)
+  let bind l = if l = [] then "_" else "v"
+
+  let pp_op r ppf = function
+    | Validate -> Fmt.pf ppf "(fun b o -> M.validate b ~off:o)"
+    | Decode ->
+        Fmt.pf ppf
+          "(fun b o ->@\n\
+          \  Result.map (fun r ->@\n\
+          \      let out = Bytes.create (M.size r) in@\n\
+          \      M.encode r out ~off:0;@\n\
+          \      Bytes.to_string out)@\n\
+          \    (M.decode b ~off:o))"
+    | Encode ->
+        Fmt.pf ppf
+          "(fun s b o ->@\n\
+          \  let r = Result.get_ok (M.decode (Bytes.of_string s) ~off:0) in@\n\
+          \  M.encode r b ~off:o)"
+    | Check ->
+        let shown = shown r in
+        Fmt.pf ppf
+          "([ %a ],@\n\
+          \ fun b o ->@\n\
+          \  match M.check b ~off:o with@\n\
+          \  | Ok %s -> (true, [ %a ])@\n\
+          \  | Error _ -> (false, []))"
+          pp_names
+          (List.map (fun f -> f.name) shown)
+          (bind shown)
+          Fmt.(list ~sep:(any "; ") pp_access)
+          shown
+    | View ->
+        Fmt.pf ppf
+          "(fun b o ->@\n\
+          \  match M.check b ~off:o with@\n\
+          \  | Ok %s -> Some (fun () -> %a ())@\n\
+          \  | Error _ -> None)"
+          (bind r.fields)
+          Fmt.(list ~sep:nop pp_read)
+          r.fields
+    | Set ->
+        Fmt.pf ppf
+          "([ %a ],@\n\
+          \ fun s b o ->@\n\
+          \  match (M.check (Bytes.of_string s) ~off:0, M.check b ~off:o) with@\n\
+          \  | Error e, _ | _, Error e -> raise (Diff_ocaml.Refused e)@\n\
+          \  | Ok src, Ok v -> %a ignore (src, v))"
+          pp_names (List.map fst r.setters)
+          Fmt.(
+            list ~sep:nop (fun ppf (_, acc) ->
+                pf ppf "M.set_%s v (M.%s src);@ " acc acc))
+          r.setters
+
+  let pp ppf r =
+    Fmt.pf ppf
+      "(let reads, checked = %a@\n\
+       and setters, set = %a in@\n\
+       {@\n\
+      \  Diff_ocaml.decode = %a;@\n\
+      \  validate = %a;@\n\
+      \  encode = %a;@\n\
+      \  reads;@\n\
+      \  checked;@\n\
+      \  view = %a;@\n\
+      \  setters;@\n\
+      \  set;@\n\
+       })"
+      (pp_op r) Check (pp_op r) Set (pp_op r) Decode (pp_op r) Validate
+      (pp_op r) Encode (pp_op r) View
+end

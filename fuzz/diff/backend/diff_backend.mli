@@ -128,6 +128,44 @@ module type OCAML_INDEX = sig
   *)
 end
 
+(** {2 Glue}
+
+    The operations of {!S} from the functions of a generated OCaml module, as
+    {!Diff_ocaml.t} holds them. *)
+
+val no_setter : string
+(** [no_setter] is why a generated form refuses {!S.set} for a record:
+    {!Wire_gen.Records.settable} lists no field of it. *)
+
+val encoder :
+  (string -> bytes -> int -> unit) ->
+  string ->
+  bytes ->
+  int ->
+  (unit, refusal) result
+(** [encoder encode s b o] is [encode s b o], as {!S.encode} answers it: its
+    [Invalid_argument] is the refusal the interpreted form names. *)
+
+val checker :
+  string list ->
+  (bytes -> int -> bool * string list) ->
+  bytes ->
+  int ->
+  outputs option
+(** [checker reads checked b o] is each output of [reads] with the value
+    [checked b o] reads, as {!S.check} answers it, or [None] where its check
+    fails. *)
+
+val setter :
+  (string -> bytes -> int -> unit) ->
+  string ->
+  bytes ->
+  int ->
+  (unit, refusal) result
+(** [setter set s b o] is [set s b o], as the function of {!S.set} answers it:
+    its [Invalid_argument] or the error it raises as {!Diff_ocaml.Refused} is
+    its refusal. *)
+
 (** The OCaml form, or the OxCaml one, of an index. A generated module reads a
     record only through its check, so it refuses {!S.raw}; it has a setter only
     for a field {!Wire_gen.Records.settable} lists, so it refuses {!S.set} for a

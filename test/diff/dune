@@ -94,7 +94,7 @@
 (library
  (name diff_glue)
  (modules diff_glue)
- (libraries fold_paths schemas wire wire.ocaml fmt))
+ (libraries diff_ocaml fold_paths schemas wire wire.gen wire.ocaml fmt))
 
 (executable
  (name gen_ocaml)

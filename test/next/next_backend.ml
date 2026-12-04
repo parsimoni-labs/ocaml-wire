@@ -1,6 +1,13 @@
+type 'a op = 'a Diff_backend.op
+
 type members = {
   present : string list;
-  validate : (bytes -> int -> (unit, Wire.Error.t) result) option;
+  validate : (bytes -> int -> (unit, Wire.Error.t) result) op;
+  decode : (bytes -> int -> (string, Wire.Error.t) result) op;
+  encode : (string -> bytes -> int -> unit) op;
+  check : (string list * (bytes -> int -> bool * string list)) op;
+  view : (bytes -> int -> (unit -> unit) option) op;
+  set : (string list * (string -> bytes -> int -> unit)) op;
   scans : Diff_ocaml.scan_ops list;
 }
 
@@ -8,31 +15,23 @@ module type INDEX = sig
   val sampled : (string * (Fuzz_gen.packed -> members)) list
   val structured : (string * (unit -> members)) list
   val refused : (string * string) list
-  val rust : (string * string list) list
+  val rust : (string * (string * string) list) list
 end
 
-let lacks ms = "Wire_gen.ir lowers no " ^ String.concat ", " ms
+let lacks ?(dropped = []) ms =
+  let some what = function
+    | [] -> None
+    | l -> Some (what ^ String.concat ", " l)
+  in
+  String.concat "; "
+    (List.filter_map Fun.id
+       [
+         some "Wire_gen.ir lowers no " ms;
+         some "Wire_gen.closed drops, as they call a member it lacks, " dropped;
+       ])
+
 let not_indexed = "not in the index"
 let no_raw = "a generated module reads a record only through its check"
-
-(* The members each operation of {!Diff_backend.S} calls. *)
-let needs =
-  [
-    ("decode", [ "decode"; "encode"; "size" ]);
-    ("encode", [ "decode"; "encode" ]);
-    ("check", [ "check"; "accessors" ]);
-    ("view", [ "check"; "accessors" ]);
-    ("set", [ "check"; "setters" ]);
-  ]
-
-(* Why [what] is refused where the tree holds [present]: the members it
-   lacks, or, where it holds them all, the glue that does not drive them. *)
-let refusal ~glue present what =
-  match
-    List.filter (fun m -> not (List.mem m present)) (List.assoc what needs)
-  with
-  | [] -> glue what
-  | ms -> lacks ms
 
 module Ocaml (I : INDEX) = struct
   type t = { label : string; members : members option }
@@ -41,7 +40,7 @@ module Ocaml (I : INDEX) = struct
   let offsets = `Signed
   let refused = I.refused
   let scan_refused = I.refused
-  let scope = [ ("raw", no_raw) ]
+  let scope = [ ("raw", no_raw); ("set", Diff_backend.no_setter) ]
 
   let find label p =
     let members =
@@ -59,22 +58,24 @@ module Ocaml (I : INDEX) = struct
         Error
           (Option.value ~default:not_indexed (List.assoc_opt t.label I.refused))
 
-  let glue what = "the glue does not drive " ^ what ^ " yet"
+  let validate t = with_members t (fun m -> m.validate)
+  let decode t = with_members t (fun m -> m.decode)
 
-  let lacking what t =
-    with_members t (fun m -> Error (refusal ~glue m.present what))
+  let encode t =
+    with_members t (fun m -> Result.map Diff_backend.encoder m.encode)
 
-  let validate t =
+  let check t =
     with_members t (fun m ->
-        match m.validate with
-        | Some f -> Ok f
-        | None -> Error (lacks [ "validate" ]))
+        Result.map
+          (fun (reads, checked) -> Diff_backend.checker reads checked)
+          m.check)
 
-  let decode t = lacking "decode" t
-  let encode t = lacking "encode" t
-  let check t = lacking "check" t
-  let view t = lacking "view" t
-  let set t = lacking "set" t
+  let view t = with_members t (fun m -> m.view)
+
+  let set t =
+    with_members t (fun m ->
+        Result.map (fun (names, set) -> (names, Diff_backend.setter set)) m.set)
+
   let raw _ = Error no_raw
 
   let scans t =
@@ -85,32 +86,31 @@ module Ocaml (I : INDEX) = struct
 end
 
 module Rust (I : INDEX) = struct
-  type t = { label : string; present : string list option }
+  type t = { label : string; refusals : (string * string) list option }
 
   let name = "next-rust"
   let offsets = `Unsigned
   let refused = I.refused
   let scan_refused = I.refused
-  let scope = []
-  let find label _ = { label; present = List.assoc_opt label I.rust }
-  let glue what = "no glue drives the Rust " ^ what ^ " yet"
+  let scope = [ ("set", Diff_backend.no_setter) ]
+  let find label _ = { label; refusals = List.assoc_opt label I.rust }
 
-  let refuse what members t =
-    match t.present with
+  let refuse what t =
+    match t.refusals with
     | None ->
         Error
           (Option.value ~default:not_indexed (List.assoc_opt t.label I.refused))
-    | Some present -> (
-        match List.filter (fun m -> not (List.mem m present)) members with
-        | [] -> Error (glue what)
-        | ms -> Error (lacks ms))
+    | Some refusals -> (
+        match List.assoc_opt what refusals with
+        | Some why -> Error why
+        | None -> Error ("no glue drives the Rust " ^ what ^ " yet"))
 
-  let validate t = refuse "validate" [ "validate" ] t
-  let decode t = refuse "decode" (List.assoc "decode" needs) t
-  let encode t = refuse "encode" (List.assoc "encode" needs) t
-  let check t = refuse "check" (List.assoc "check" needs) t
-  let view t = refuse "view" (List.assoc "view" needs) t
-  let set t = refuse "set" (List.assoc "set" needs) t
-  let raw t = refuse "raw" [ "check" ] t
-  let scans t = refuse "scans" [ "fold_step" ] t
+  let validate t = refuse "validate" t
+  let decode t = refuse "decode" t
+  let encode t = refuse "encode" t
+  let check t = refuse "check" t
+  let view t = refuse "view" t
+  let set t = refuse "set" t
+  let raw t = refuse "raw" t
+  let scans t = refuse "scans" t
 end
