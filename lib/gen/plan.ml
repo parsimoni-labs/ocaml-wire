@@ -74,6 +74,7 @@ type field = {
   id : string;
   name : string;
   label : string;
+  path : string list;
   offset : int;
   store : store;
   checks : check list;
@@ -335,6 +336,9 @@ type st = {
   mutable inputs : field list;
   mutable results : field list;
   mutable rooted : bool;
+  mutable trail : string list;
+      (* The names of the fields that hold the record being planned, from the
+         outermost, as the codec's errors name them. *)
 }
 
 let fresh st prefix name =
@@ -544,6 +548,7 @@ let place st ~path ~env ~word ~off ~name ~own typ =
       id;
       name;
       label = lbl;
+      path = (st.trail @ if name = "" then [] else [ name ]);
       offset;
       store;
       checks;
@@ -695,6 +700,7 @@ let params st (s : T.struct_) =
           id;
           name = p.param_name;
           label = label p.param_name;
+          path = [ p.param_name ];
           offset = 0;
           store;
           checks = [];
@@ -832,7 +838,14 @@ and field_step st path env word off (T.Field f) =
       if own <> [] then fail_unsupported "a constraint on a composite field";
       if Option.is_some f.action then
         fail_unsupported "an action on a field of variable offset";
-      `Nodes (composite st path ~name:f.field_name env f.field_typ)
+      let trail = st.trail in
+      st.trail <- trail @ Option.to_list f.field_name;
+      let nodes =
+        Fun.protect
+          ~finally:(fun () -> st.trail <- trail)
+          (fun () -> composite st path ~name:f.field_name env f.field_typ)
+      in
+      `Nodes nodes
     end
   with Unsupported why ->
     fail_unsupported "field %s: %s"
@@ -1244,6 +1257,7 @@ let with_subs ?(maps = no_maps) ~subs (s : T.struct_) =
       inputs = [];
       results = [];
       rooted = false;
+      trail = [];
     }
   in
   params st s;

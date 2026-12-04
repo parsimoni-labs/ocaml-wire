@@ -24,6 +24,7 @@ type field = Wire_gen.Plan.field = {
   id : string;
   name : string;
   label : string;
+  path : string list;
   offset : int;
   store : Wire.Private.Layout.store;
   checks : Wire_gen.Plan.check list;
