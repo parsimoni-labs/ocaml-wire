@@ -448,7 +448,7 @@ let pp_case ppf c =
     \        let len = a[4] as usize;@\n\
     \        let neg = a[3] < 0 || a[4] < 0;@\n\
     \        match op {@\n\
-    \            0 => match m::validate(buf, off) { Ok(()) => 0, Err(e) => \
+    \            0 => match m::validate(buf, off%s) { Ok(()) => 0, Err(e) => \
      err(e, res, txt) },@\n\
     \            1 => match m::decode(buf, off) {@\n\
     \                Ok(r) => match m::size(&r) {@\n\
@@ -472,6 +472,7 @@ let pp_case ppf c =
     \                    let k = m::check(buf, 0%s);@\n\
     \                    if k.is_ok() {@\n\
     \                        let v = k.get();@\n"
+    (if c.fixed then "" else ", buf.len().saturating_sub(off)")
     (if c.fixed then "" else ", buf.len()");
   List.iter
     (fun (acc, set) ->

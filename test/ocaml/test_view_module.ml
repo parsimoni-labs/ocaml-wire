@@ -576,9 +576,6 @@ let test_params () =
       Alcotest.(check string)
         (what ^ ": decode") (show_error decoded)
         (show_error (P.decode buf ~off:0 ~n:un ~total:ut));
-      Alcotest.(check string)
-        (what ^ ": validate") (show_error decoded)
-        (show_error (P.validate buf ~off:0 ~n:un ~total:ut));
       match (decoded, generated, P.decode buf ~off:0 ~n:un ~total:ut) with
       | Ok want, Ok v, Ok r ->
           Alcotest.(check int)

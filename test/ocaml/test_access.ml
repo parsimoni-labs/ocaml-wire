@@ -53,7 +53,7 @@ let test_shared_word () =
       Alcotest.(check bool)
         what
         (Result.is_ok (View.check Schemas.tail buf ~off:0))
-        (Result.is_ok (G_tail.validate buf ~off:0)))
+        (Result.is_ok (G_tail.check buf ~off:0)))
     [ ("valid", 0, '\007'); ("c", 2, '\003'); ("d", 3, '\000') ]
 
 let suite =

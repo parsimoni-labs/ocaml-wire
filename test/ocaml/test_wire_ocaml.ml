@@ -1,5 +1,5 @@
 (* The generated modules against the codecs they come from: on random buffers
-   and offsets, decode and validate give the same value or raise the same
+   and offsets, decode and check give the same value or raise the same
    error, and write stores the same bytes or raises the same error. *)
 
 open Wire
@@ -76,7 +76,7 @@ let encoded size encode decode buf ~off =
   encode r out ~off:0;
   Bytes.to_string out
 
-let reads ?(fix = fun _ _ -> ()) codec ~decode ~validate =
+let reads ?(fix = fun _ _ -> ()) codec ~decode ~check =
   let size = Codec.min_size codec in
   let enc v = Codec.to_string codec v in
   for _ = 1 to 3000 do
@@ -85,16 +85,14 @@ let reads ?(fix = fun _ _ -> ()) codec ~decode ~validate =
       "decode"
       (outcome (fun () -> enc (ok (Codec.decode codec buf ~off))))
       (outcome (fun () -> decode buf ~off));
-    (* [View.check] answers a negative offset, a generated module raises. *)
-    if off >= 0 then
-      Alcotest.(check string)
-        "validate"
-        (outcome (fun () ->
-             ignore (ok (View.check codec buf ~off));
-             ""))
-        (outcome (fun () ->
-             ok (validate buf ~off);
-             ""))
+    Alcotest.(check string)
+      "check"
+      (outcome (fun () ->
+           ignore (ok (View.check codec buf ~off));
+           ""))
+      (outcome (fun () ->
+           ignore (ok (check buf ~off));
+           ""))
   done
 
 (* [write v] builds the field carriers of [v], then writes them. A value a
@@ -147,7 +145,7 @@ let fix_checked buf off =
 let test_ipv4 () =
   reads Schemas.ipv4
     ~decode:(encoded G_ipv4.min_size G_ipv4.encode G_ipv4.decode)
-    ~validate:G_ipv4.validate;
+    ~check:G_ipv4.check;
   writes Schemas.ipv4
     ~write:(fun (a, b, c, d, e, f, g, h, i, j) buf off ->
       G_ipv4.write buf ~off ~versionihl:a ~tos:b ~length:c ~id:d ~frag:e ~ttl:f
@@ -175,7 +173,7 @@ let test_ipv4_record () =
 let test_checked () =
   reads ~fix:fix_checked Schemas.checked
     ~decode:(encoded G_checked.min_size G_checked.encode G_checked.decode)
-    ~validate:G_checked.validate;
+    ~check:G_checked.check;
   let wild () =
     ( Random.State.int rand 20,
       Random.State.int rand 20,
@@ -192,7 +190,7 @@ let test_checked () =
 let test_mixed () =
   reads Schemas.mixed
     ~decode:(encoded G_mixed.min_size G_mixed.encode G_mixed.decode)
-    ~validate:G_mixed.validate;
+    ~check:G_mixed.check;
   let wild () =
     let a, b, c, d, e, f, _, _ =
       List.hd (decoded Schemas.mixed 1 @ decoded Schemas.mixed 5)
@@ -207,7 +205,7 @@ let test_mixed () =
 let test_small () =
   reads Schemas.small
     ~decode:(encoded G_small.min_size G_small.encode G_small.decode)
-    ~validate:G_small.validate;
+    ~check:G_small.check;
   writes Schemas.small
     ~write:(fun (a, b) buf off -> G_small.write buf ~off ~type_:a ~local__:b)
     (decoded Schemas.small 100)
@@ -215,7 +213,7 @@ let test_small () =
 let test_eth () =
   reads Schemas.eth
     ~decode:(encoded G_eth.min_size G_eth.encode G_eth.decode)
-    ~validate:G_eth.validate;
+    ~check:G_eth.check;
   let str n = String.init n (fun _ -> byte ()) in
   writes Schemas.eth
     ~write:(fun (a, b, c) buf off ->
@@ -296,7 +294,7 @@ let test_write_values () =
 let test_wide () =
   reads Schemas.wide
     ~decode:(encoded G_wide.min_size G_wide.encode G_wide.decode)
-    ~validate:G_wide.validate;
+    ~check:G_wide.check;
   let wild () =
     let w k = Random.State.full_int rand ((1 lsl k) + 4) in
     (w 1, w 8, w 23, w 3, w 29, w 31)
@@ -351,7 +349,7 @@ let test_signed () =
   ignore (Wire.Everparse.project Schemas.signed : Wire.Everparse.t);
   reads Schemas.signed
     ~decode:(encoded G_signed.min_size G_signed.encode G_signed.decode)
-    ~validate:G_signed.validate;
+    ~check:G_signed.check;
   writes Schemas.signed
     ~write:(fun (a, b) buf off -> G_signed.write buf ~off ~s:a ~t:b)
     (decoded Schemas.signed 200)
@@ -363,7 +361,7 @@ let test_packed () =
   let open Schemas in
   reads packed
     ~decode:(encoded G_packed.min_size G_packed.encode G_packed.decode)
-    ~validate:G_packed.validate;
+    ~check:G_packed.check;
   writes packed
     ~write:(fun r buf off ->
       G_packed.write buf ~off ~a:r.a ~b:r.b ~c:r.c ~d:r.d ~e:r.e ~f:r.f ~g:r.g
@@ -427,7 +425,7 @@ let fix_refined buf off =
 let test_refined () =
   reads ~fix:fix_refined Schemas.refined
     ~decode:(encoded G_refined.min_size G_refined.encode G_refined.decode)
-    ~validate:G_refined.validate;
+    ~check:G_refined.check;
   let wild () =
     ( Random.State.int rand 18,
       Random.State.int rand 18,
@@ -450,7 +448,7 @@ let test_overflow () =
   in
   reads ~fix Schemas.overflow
     ~decode:(encoded G_overflow.min_size G_overflow.encode G_overflow.decode)
-    ~validate:G_overflow.validate;
+    ~check:G_overflow.check;
   let u32 = UInt32.of_int32 in
   writes Schemas.overflow
     ~write:(fun (a, hi, lo, b, c) buf off ->
@@ -470,7 +468,7 @@ let test_remainder () =
   in
   reads ~fix Schemas.remainder
     ~decode:(encoded G_remainder.min_size G_remainder.encode G_remainder.decode)
-    ~validate:G_remainder.validate;
+    ~check:G_remainder.check;
   let u16 = UInt16.v and u32 = UInt32.of_int32 in
   writes Schemas.remainder
     ~write:(fun (even, word, lo, hi) buf off ->
@@ -805,11 +803,11 @@ let test_narrow_ints () =
     ]
 
 (* Every field under a map: over 16- and 32-bit integers, a lookup whose index
-   bound validate checks, and a bitfield. *)
+   bound check checks, and a bitfield. *)
 let test_mapped () =
   reads Schemas.mapped
     ~decode:(encoded G_mapped.min_size G_mapped.encode G_mapped.decode)
-    ~validate:G_mapped.validate;
+    ~check:G_mapped.check;
   writes Schemas.mapped
     ~write:(fun (a, b, c, d, e) buf off ->
       G_mapped.write buf ~off ~len:a ~addr:b ~proto:c ~flag:d ~rest:e)
@@ -961,9 +959,9 @@ let test_short_faults () =
         Alcotest.(check string) (Fmt.str "%s %S" name s) expected got
       in
       check "codec decode" (error (Codec.decode Schemas.checked buf ~off:0));
-      check "codec validate" (error (View.check Schemas.checked buf ~off:0));
+      check "codec check" (error (View.check Schemas.checked buf ~off:0));
       check "generated decode" (error (G_checked.decode buf ~off:0));
-      check "generated validate" (error (G_checked.validate buf ~off:0)))
+      check "generated check" (error (G_checked.check buf ~off:0)))
     [
       ("\x55", "Version@0: field constraint violated (value 5)");
       ("\x45\x00\x00\x00", "Length@1: field constraint violated (value 0)");
@@ -986,9 +984,9 @@ let test_where_bits () =
         Alcotest.(check string) (Fmt.str "%s %S" name s) expected got
       in
       check "codec decode" (error (Codec.decode Schemas.where_bits buf ~off:0));
-      check "codec validate" (error (View.check Schemas.where_bits buf ~off:0));
+      check "codec check" (error (View.check Schemas.where_bits buf ~off:0));
       check "generated decode" (error (G_where_bits.decode buf ~off:0));
-      check "generated validate" (error (G_where_bits.validate buf ~off:0)))
+      check "generated check" (error (G_where_bits.check buf ~off:0)))
     [
       ("\xff", "A@0: field constraint violated (value 15)");
       ("\xff\x00\x00", "A@0: field constraint violated (value 15)");
@@ -1005,31 +1003,34 @@ let test_cut_subs () =
     | Ok _ -> "ok"
     | Error (e : Error.t) -> Fmt.str "%a" Error.pp e
   in
-  let run name codec decode validate cases =
+  let run name codec decode check cases =
     List.iter
       (fun (s, expected) ->
         let buf = Bytes.of_string s in
-        let check what got =
+        let same what got =
           Alcotest.(check string) (Fmt.str "%s %s %S" name what s) expected got
         in
-        check "codec decode" (error (Codec.decode codec buf ~off:0));
-        check "codec validate" (error (View.check codec buf ~off:0));
-        check "generated decode" (error (decode buf ~off:0));
-        check "generated validate" (error (validate buf ~off:0)))
+        same "codec decode" (error (Codec.decode codec buf ~off:0));
+        same "codec check" (error (View.check codec buf ~off:0));
+        same "generated decode" (error (decode buf ~off:0));
+        same "generated check" (error (check buf ~off:0)))
       cases
   in
   let bad = "\x00\x00\x01\x00\x07" and good = "\x00\x00\x01\x00\x08" in
-  run "plain" Schemas.cut_plain G_cut_plain.decode G_cut_plain.validate
+  run "plain" Schemas.cut_plain G_cut_plain.decode
+    (fun b ~off -> G_cut_plain.check b ~off)
     [
       (bad, "X.B@3: field constraint violated (value 7)");
       (good, "@0: unexpected EOF: expected 7 bytes, got 5");
     ];
-  run "gated" Schemas.cut_gated G_cut_gated.decode G_cut_gated.validate
+  run "gated" Schemas.cut_gated G_cut_gated.decode
+    (fun b ~off -> G_cut_gated.check b ~off)
     [
       (bad, "X@1: unexpected EOF: expected 6 bytes, got 4");
       (good, "X@1: unexpected EOF: expected 6 bytes, got 4");
     ];
-  run "region" Schemas.cut_region G_cut_region.decode G_cut_region.validate
+  run "region" Schemas.cut_region G_cut_region.decode
+    (fun b ~off -> G_cut_region.check b ~off)
     [
       (bad, "X.B@3: field constraint violated (value 7)");
       (good, "X@1: unexpected EOF: expected 6 bytes, got 4");
@@ -1335,7 +1336,7 @@ let test_nested_fold () =
   | Error (e, 0) ->
       Alcotest.(check bool)
         "the error of the window" true
-        (Error.equal e (Result.get_error (S_nested.validate short ~off:0)))
+        (Error.equal e (Result.get_error (S_nested.check short ~off:0)))
   | _ -> Alcotest.fail "a refused record stops the fold back to back"
 
 (* A fold over fields that are no option allocates nothing, beyond the floats

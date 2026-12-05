@@ -10,7 +10,7 @@ type t = {
       (** The generated decoder, the record it returns written back at offset 0
           by the generated encoder, in the bytes its [size] measures. *)
   validate : bytes -> int -> (unit, Wire.Error.t) result;
-      (** The generated validator. *)
+      (** The error of the generated [check], its view dropped. *)
   encode : string -> bytes -> int -> unit;
       (** [encode s buf off] writes, through the generated encoder, the record
           the bytes [s] decode to. *)
@@ -145,7 +145,7 @@ type values = {
           generated encoder in the bytes the generated size measures, or the
           error. *)
   validate : bytes -> int -> (unit, Wire.Error.t) result;
-      (** The generated [validate]. *)
+      (** The error of the generated [check], its view dropped. *)
 }
 (** The values of a generated module of any shape. *)
 

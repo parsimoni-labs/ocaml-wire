@@ -66,10 +66,13 @@ val refused :
     walks [plan], each record inline, where [views] holds no record apart or
     where those walks are not written. *)
 
-val validate : Target.t -> Plan.t -> size:int option -> Ir.fn
-(** [validate t plan ~size] is [validate buf ~off], which calls the members
-    {!val-check'} and {!val-refused} write, over the rest of [buf] for a record
-    of variable size. *)
+val validate : Target.t -> Plan.t -> size:int option -> min_size:int -> Ir.fn
+(** [validate t plan ~size ~min_size] is [validate buf ~off], which calls the
+    members {!val-check'} and {!val-refused} write, over the rest of [buf] for a
+    record of variable size; where windows are slices, [validate buf off len]
+    for one, over the [len] bytes at [off], the end of input with [min_size]
+    bytes expected where [buf] does not hold them. Public where windows are
+    slices, whose {!val-check} answers no error, hidden otherwise. *)
 
 val frame_only : Plan.t -> bool
 (** [frame_only plan] is [true] iff only its frame refuses a record of [plan].

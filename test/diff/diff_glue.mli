@@ -98,15 +98,17 @@ module Record : sig
   (** [op_name op] is [op]'s name in {!Diff_backend.S}. *)
 
   val calls : t -> op -> string list
-  (** [calls r op] is the members of [M] the glue of [op] calls: [decode],
-      [encode] and [size] to decode; [check] and the accessors it reads; a
-      setter and the accessor of its field for each field set. *)
+  (** [calls r op] is the members of [M] the glue of [op] calls: [check] to
+      validate; [decode], [encode] and [size] to decode; [check] and the
+      accessors it reads; a setter and the accessor of its field for each field
+      set. *)
 
   val pp_op : t -> op Fmt.t
-  (** [pp_op r] writes the glue of an operation over [M]: [decode], [validate],
-      [encode] and [view] as {!Diff_ocaml.t} holds them, [check] as the pair of
-      the outputs it reads and the check that reads them, [set] as that of the
-      fields it writes and the function that writes them. *)
+  (** [pp_op r] writes the glue of an operation over [M]: [decode], [validate]
+      (the error of [check]), [encode] and [view] as {!Diff_ocaml.t} holds them,
+      [check] as the pair of the outputs it reads and the check that reads them,
+      [set] as that of the fields it writes and the function that writes them.
+  *)
 
   val pp : t Fmt.t
   (** [pp] writes the {!Diff_ocaml.t} of [M], every operation of {!pp_op}. *)
