@@ -55,6 +55,9 @@ type elem = {
   var : string option;
   size : int T.expr;
   conds : bool T.expr list;
+  typed : bool;
+      (** Its refinements are those of its 3D type, which 3D's value of the
+          struct does not pair with the fields after it. *)
   scalars : (string * (string -> string)) list;
   carrier : string;
 }
@@ -98,14 +101,45 @@ let big_endian = function
   | T.U16 T.Little | T.U32 T.Little ->
       fail_unsupported "the F* reading of a little-endian bitfield"
 
-(* A field's own type under the wrappers that do not change its bytes, and
-   the refinement a [Where] adds. *)
-let rec unwrap : type a. a T.typ -> T.packed_typ * bool T.expr list = function
+(* Whether the projection reads an enumeration of base [t] as a 3D enum
+   type, as [Pp_3d.enum_type_name] decides: not over a bitfield nor over a
+   big-endian integer. *)
+let enum_type : type a. a T.typ -> bool = function
+  | T.Bits _ -> false
+  | T.Uint16 Big | T.Uint32 Big | T.Uint64 Big -> false
+  | T.Int16 Big | T.Int32 Big | T.Int64 Big -> false
+  | T.Uint_var { endian = Big; _ } -> false
+  | _ -> true
+
+(* That the field [name]'s value is one of [cases], as [Pp_3d] states it. *)
+let member ?name cases =
+  match (name, List.map snd cases) with
+  | _, [] -> []
+  | None, _ -> fail_unsupported "the F* reading of an anonymous enumeration"
+  | Some n, c :: cs ->
+      let eq c : bool T.expr = T.Eq (T.Ref (T.I, n), T.Int c) in
+      [ List.fold_left (fun acc c -> T.Or (acc, eq c)) (eq c) cs ]
+
+(* A field's own type under the wrappers that do not change its bytes, the
+   refinements a [Where] adds and those of its type. *)
+let rec unwrap : type a.
+    ?name:string ->
+    a T.typ ->
+    T.packed_typ * bool T.expr list * bool T.expr list =
+ fun ?name -> function
   | T.Map _ -> fail_unsupported "the F* reading of a map"
   | T.Where { cond; inner } ->
-      let t, conds = unwrap inner in
-      (t, cond :: conds)
-  | t -> (T.Pack_typ t, [])
+      let t, conds, typed = unwrap ?name inner in
+      (t, cond :: conds, typed)
+  | T.Enum { base; cases; closed; _ } ->
+      (* The projection reads an enumeration as its base, a closed one
+         refined by the membership of its value in the cases: in the type,
+         a 3D enum, where it has one, else in the field. *)
+      let (T.Pack_typ b as t), conds, typed = unwrap ?name base in
+      let member = if closed then member ?name cases else [] in
+      if enum_type b then (t, conds, typed @ member)
+      else (t, conds @ member, typed)
+  | t -> (T.Pack_typ t, [], [])
 
 let scalar (T.Pack_typ t) =
   match t with
@@ -126,7 +160,7 @@ let codec_fields : type a. a T.typ -> T.field list option = function
    struct the projection names it in does. *)
 let region : type a. a T.typ -> region option = function
   | T.Single_elem { size; elem; at_most } -> (
-      let T.Pack_typ elem, _ = unwrap elem in
+      let T.Pack_typ elem, _, _ = unwrap elem in
       match codec_fields elem with
       | Some fields ->
           let where =
@@ -137,6 +171,11 @@ let region : type a. a T.typ -> region option = function
           fail_unsupported "the F* reading of a region of other than a codec")
   | _ -> None
 
+(* [size] bytes, with no variable. *)
+let bytes size =
+  Word
+    { var = None; size; conds = []; typed = false; scalars = []; carrier = "" }
+
 (* The items of the struct's [fields]: consecutive bitfields of one base
    and bit order that fit its word share one, the first declared at the most
    significant bits for [Msb_first]. *)
@@ -145,8 +184,9 @@ let rec layout group fields =
   | [], None -> []
   | [], Some _ -> close group []
   | (T.Field f :: rest as fields), _ -> (
-      let typ, wheres = unwrap f.field_typ in
-      let conds = wheres @ Option.to_list f.constraint_ in
+      let typ, wheres, typed = unwrap ?name:f.field_name f.field_typ in
+      let field = wheres @ Option.to_list f.constraint_ in
+      let conds = field @ typed in
       let named = Option.map ident f.field_name in
       let name () =
         match f.field_name with
@@ -176,8 +216,7 @@ let rec layout group fields =
       | _ when conds <> [] && Option.is_none (scalar typ) ->
           fail_unsupported "the F* reading of a refined composite field"
       | T.Pack_typ (T.Byte_array { size } | T.Byte_slice { size }) ->
-          Word { var = None; size; conds = []; scalars = []; carrier = "" }
-          :: layout None rest
+          bytes size :: layout None rest
       | T.Pack_typ (T.Codec _ as t) ->
           let fields = Option.get (codec_fields t) in
           Sub { name = name (); fields } :: layout None rest
@@ -185,7 +224,7 @@ let rec layout group fields =
           Region (Option.get (region t)) :: layout None rest
       | T.Pack_typ (T.Optional { present; inner }) -> (
           let name = name () in
-          let T.Pack_typ inner, _ = unwrap inner in
+          let T.Pack_typ inner, _, _ = unwrap inner in
           match (inner, codec_fields inner, region inner) with
           | T.Codec { codec_fixed_size = Some _; _ }, _, _ ->
               fail_unsupported
@@ -198,14 +237,7 @@ let rec layout group fields =
               Opt { name; present; body = Region_body r } :: layout None rest
           | (T.Byte_array { size } | T.Byte_slice { size }), _, _ ->
               Flag { name; cond = present }
-              :: Word
-                   {
-                     var = None;
-                     size = T.If_then_else (present, size, T.Int 0);
-                     conds = [];
-                     scalars = [];
-                     carrier = "";
-                   }
+              :: bytes (T.If_then_else (present, size, T.Int 0))
               :: layout None rest
           | _ ->
               fail_unsupported "the F* reading of the optional field %s, %s"
@@ -218,6 +250,7 @@ let rec layout group fields =
                   var = Some var;
                   size = T.Int size;
                   conds;
+                  typed = field = [];
                   scalars = [ (name, fun v -> v) ];
                   carrier;
                 }
@@ -253,6 +286,7 @@ and close group rest =
           var = Some var;
           size = T.Int (base_bytes base);
           conds;
+          typed = false;
           scalars;
           carrier = base_carrier base;
         }
@@ -459,8 +493,8 @@ and read_region r ~path ~env ~lim g pos outs k =
 (* {3 The answer}
 
    Each output read from the value 3d.exe's parser builds: a struct is a
-   pair for each item but the last, dependent where the item is refined or
-   a later one reads it; a casetype is [t_ite], an optional field present
+   pair for each item but the last, dependent where the item is refined, not
+   by its type, or a later one reads it; a casetype is [t_ite], an optional field present
    in its second case; a region's codec is the first of a pair. *)
 
 let names_read items =
@@ -491,7 +525,7 @@ let pattern fresh items =
         let read =
           match i with
           | Word e ->
-              e.conds <> []
+              (e.conds <> [] && not e.typed)
               || List.exists (fun (n, _) -> List.mem n later) e.scalars
           | _ -> false
         in
