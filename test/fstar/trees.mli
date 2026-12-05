@@ -6,6 +6,10 @@ val tiny : ox:bool -> Wire_gen.Ir.modl
     fold [fold_step], its [fold_step_within], the walks of a frame, an accessor,
     the setters [set_a] and [set_b], the writer [write], a size and a record. *)
 
+val tiny_check_len : Wire_gen.Ir.item
+(** [tiny_check_len] is Tiny's [check_len ?len buf ~off], the check of the [len]
+    bytes at [off], the rest of [buf] by default. *)
+
 val ethernet : Wire_gen.Ir.modl
 (** [ethernet] is the fold of the Ethernet header's [ether_type]. *)
 

@@ -188,6 +188,27 @@ let test_theorems () =
       "(fun x0 x1 -> Some (x0, x1))";
     ]
 
+(* A check of the [len] bytes at [off], the rest of the buffer by default,
+   is proved over that window. *)
+let test_check_len () =
+  let tiny = Trees.tiny ~ox:false in
+  let fs =
+    get
+      (files
+         [
+           ( Target.ocaml,
+             { tiny with items = tiny.items @ [ Trees.tiny_check_len ] } );
+         ])
+  in
+  has ~what:"Tiny.CheckProof.fst"
+    (file "Tiny.CheckProof.fst" fs)
+    [
+      "let check_len_is_3d (len:option P.int) (buf:P.buf) (off:P.int)";
+      "(ensures R.is_ok (check_len len buf off) ==";
+      "(Seq.slice buf off (off + (match len with Some l -> l | None -> \
+       P.length buf - off)))";
+    ]
+
 (* A function cut out of a walk takes as given what its caller holds: the
    bytes of a window it opens at its position, where a flag it takes is set
    if under one, and the range of a value it wraps in a carrier. *)
@@ -319,6 +340,54 @@ let test_refused_members () =
        model of the runtime";
     ]
 
+(* A raise under a match on an option is unreachable where the match's case
+   says so: the precondition is the match, each case's condition. *)
+let test_option_match () =
+  let tiny = Trees.tiny ~ox:false in
+  let buf = Ir.var "buf" Window
+  and len = Ir.var "len" (Option (Rep Int))
+  and l = Ir.var "l" (Rep Int) in
+  let body : Ir.t =
+    Match
+      ( Var len,
+        [
+          ( "Some",
+            [ l ],
+            If
+              ( Cmp (Int, Signed, Lt, Var l, Int (Int, 0L)),
+                Invalid_arg "pick",
+                Var l ) );
+          ("None", [], Int (Int, 0L));
+        ] )
+  in
+  let pick =
+    Ir.Fn
+      {
+        name = "pick";
+        params = [ (Pos, buf); (Opt "len", len) ];
+        requires = [];
+        ret = Rep Int;
+        attrs = [];
+        body;
+        doc = None;
+      }
+  in
+  let fs =
+    get (files [ (Target.ocaml, { tiny with items = pick :: tiny.items }) ])
+  in
+  has ~what:"Tiny.Step.fst" (file "Tiny.Step.fst" fs)
+    [
+      "let pick_pre (buf:P.buf) (len:(option P.int)) : bool =\n\
+       (match len with\n\
+       | Some l -> (\n\
+       if (P.lt l 0) then false else\n\
+       true\n\
+       )\n\
+       | None -> (\n\
+       true\n\
+       ))";
+    ]
+
 (* The fold refuses what F* has no model for, naming the node. *)
 let test_refused () =
   let tiny = Trees.tiny ~ox:false in
@@ -405,9 +474,11 @@ let suite =
       Alcotest.test_case "members" `Quick test_members;
       Alcotest.test_case "stores" `Quick test_stores;
       Alcotest.test_case "theorems" `Quick test_theorems;
+      Alcotest.test_case "check of a length" `Quick test_check_len;
       Alcotest.test_case "cut binders" `Quick test_cut_binders;
       Alcotest.test_case "refusals" `Quick test_refusals;
       Alcotest.test_case "refused members" `Quick test_refused_members;
+      Alcotest.test_case "option match" `Quick test_option_match;
       Alcotest.test_case "refused" `Quick test_refused;
       Alcotest.test_case "loops" `Quick test_loops;
       Alcotest.test_case "no measure" `Quick test_no_measure;
