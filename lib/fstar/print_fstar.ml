@@ -677,6 +677,15 @@ let frame_of ~codec ~kind ~index sc (f : Ir.fn) =
       f.requires
   in
   let buf = List.hd names in
+  (* The walk takes the stride where the loop names it: its binder is then
+     the one the theorem refines, after the base it bounds. *)
+  let bs, names_in_order =
+    match List.find_index (String.equal "stride") names with
+    | Some i when stop = None ->
+        let drop l = List.filteri (fun j _ -> j <> i) l in
+        (drop bs, drop names)
+    | _ -> (bs, names)
+  in
   let stride =
     match stop with
     | Some _ -> []
@@ -697,7 +706,9 @@ let frame_of ~codec ~kind ~index sc (f : Ir.fn) =
     fn = f;
     binders = String.concat " " (bs @ stride);
     call = Fmt.str "%s %s" f.name (String.concat " " names);
-    args = String.concat " " (names @ if stride = [] then [] else [ "stride" ]);
+    args =
+      String.concat " "
+        (names_in_order @ if stride = [] then [] else [ "stride" ]);
     slice = Fmt.str "(Seq.slice %s %s (%s + %s))" buf base base stop;
     current;
     need;
