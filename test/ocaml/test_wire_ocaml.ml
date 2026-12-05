@@ -1579,7 +1579,8 @@ let test_decisions () =
      let _e_2 = (e + (Int64.to_int n_2)) in\n\
      let[@local] c2_j2 () =";
   has src "the payload's bound hoisted in a case"
-    "let[@inline always] step_tcp_src_port (type a) (buf : bytes) (init : a)";
+    "let r_2 = (off + (Int64.to_int (Int64.shift_left f6_ipv4_ihl 2))) in\n\
+     if ((n_4 : int64) < 20L) then (invalid init) else";
   has src "four frames an iteration"
     "(acc := (fold_step_index_frame buf ~length:length_2 ~known:true \
      ~base:base_3 ~stop:stride ~current:!acc \

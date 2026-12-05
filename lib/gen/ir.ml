@@ -579,6 +579,19 @@ let holds_at cx known (w : var) at n =
          r = wr && ts = wts && cx' <= wc && wc + n <= cx' + m)
        known
 
+(* Whether the caller, in [known], holds a window at [at] of the window [w]
+   whose bytes the variable [n] counts. *)
+let spans_at cx known (w : var) at (n : var) =
+  let root, terms, c = place cx (Var w) in
+  let terms', c' = offset at in
+  let want = (root, List.sort compare (terms @ terms'), c + c') in
+  Option.is_some root
+  && Imap.exists
+       (fun x _ ->
+         Hashtbl.find_opt cx.spans x = Some n.id
+         && place cx (Var { w with id = x }) = want)
+       known
+
 (* The window a [Within] of [f]'s body binds as [v], and where. *)
 let opened (f : fn) (v : var) =
   let found = ref None in
@@ -596,6 +609,17 @@ let opened (f : fn) (v : var) =
   go f.body;
   !found
 
+(* The window parameter of [f] that the window [v] its body opens lies in,
+   and where: through each window [v] lies in that the body opens. *)
+let rec rooted (f : fn) (v : var) =
+  match opened f v with
+  | Some (Var b, at)
+    when List.exists (fun (_, (q : var)) -> q.id = b.id) f.params ->
+      Some (b, at)
+  | Some (Var b, at) ->
+      Option.map (fun (r, at') -> (r, Op (Int, Add, at', at))) (rooted f b)
+  | _ -> None
+
 let meets cx known name args =
   match Hashtbl.find_opt cx.fns name with
   | None -> ()
@@ -608,20 +632,25 @@ let meets cx known name args =
                 fail_wf cx "the call of %s passes %a no window of %d bytes" name
                   pp_var p n
               in
-              match (arg p, opened callee p) with
+              match (arg p, rooted callee p) with
               | Some (Var w), _ when holds known w n -> ()
-              | None, Some (Var b, at) -> (
+              | None, Some (b, at) -> (
                   match arg b with
                   | Some (Var w) when holds_at cx known w (subst arg at) n -> ()
                   | _ -> bad ())
               | _ -> bad ())
           | Spans (p, q) -> (
-              match (arg p, arg q) with
-              | Some (Var w), Some (Var n)
+              match (arg p, arg q, rooted callee p) with
+              | Some (Var w), Some (Var n), _
                 when Hashtbl.find_opt cx.spans w.id = Some n.id ->
                   ()
-              | Some (Var w), Some (Int (_, n))
+              | Some (Var w), Some (Int (_, n)), _
                 when holds known w (Int64.to_int n) ->
+                  ()
+              | None, Some (Var n), Some (b, at)
+                when match arg b with
+                     | Some (Var w) -> spans_at cx known w (subst arg at) n
+                     | _ -> false ->
                   ()
               | _ ->
                   fail_wf cx "the call of %s passes %a no window of %a bytes"

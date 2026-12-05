@@ -121,14 +121,27 @@ type kind =
           same offset of the same bytes. *)
   | Fixed  (** A window a cut cannot take: of a loop, a closure or a slice. *)
 
-type info = { kind : kind; order : int; known : int }
+(* [span] is the variable that counts the bytes a window holds, where a
+   guard or a [Spans] states it. *)
+(* What a cut requires of its windows: bytes, or the extent the parameter
+   at that index counts. *)
+type required = Bytes of int | Extent of int option
+type info = { kind : kind; order : int; known : int; span : Ir.var option }
 type scope = (int, info) Hashtbl.t
 
 let window_ty (v : Ir.var) =
   match v.ty with Window | Slice -> true | _ -> false
 
-let declare (sc : scope) ~order ?(known = 0) kind (v : Ir.var) =
-  Hashtbl.replace sc v.id { kind; order; known }
+let declare (sc : scope) ~order ?(known = 0) ?span kind (v : Ir.var) =
+  Hashtbl.replace sc v.id { kind; order; known; span }
+
+(* The variable that counts the bytes of a window at [at] of [of_]: that of
+   [of_], of a stated extent, at its start. *)
+let span_at (sc : scope) (of_ : Ir.t) (at : Ir.t) =
+  match (of_, at) with
+  | Var w, Int (_, 0L) ->
+      Option.bind (Hashtbl.find_opt sc w.id) (fun i -> i.span)
+  | _ -> None
 
 (* Every variable [f] binds, in the order it binds them. *)
 let scope (f : Ir.fn) =
@@ -142,9 +155,17 @@ let scope (f : Ir.fn) =
       (function Ir.Holds (w, n) -> Some (w.id, n) | _ -> None)
       f.requires
   in
+  let spans =
+    List.filter_map
+      (function Ir.Spans (w, n) -> Some (w.id, n) | _ -> None)
+      f.requires
+  in
   List.iter
     (fun (_, (v : Ir.var)) ->
-      declare sc ~order:(next ()) ?known:(List.assoc_opt v.id known) Value v)
+      declare sc ~order:(next ())
+        ?known:(List.assoc_opt v.id known)
+        ?span:(List.assoc_opt v.id spans)
+        Value v)
     f.params;
   let value (v : Ir.var) = if window_ty v then Fixed else Value in
   let rec go (e : Ir.t) =
@@ -155,10 +176,13 @@ let scope (f : Ir.fn) =
         declare sc ~order:(next ()) kind x
     | Guard { win; of_; at; len; rest; _ } ->
         let known = match len with Int (_, n) -> Int64.to_int n | _ -> 0 in
-        declare sc ~order:(next ()) ~known (Window { of_; at }) win;
+        let span = match len with Var n -> Some n | _ -> None in
+        declare sc ~order:(next ()) ~known ?span (Window { of_; at }) win;
         Option.iter (declare sc ~order:(next ()) Fixed) rest
     | Within { win; of_; at; known; _ } ->
-        declare sc ~order:(next ()) ~known (Window { of_; at }) win
+        declare sc ~order:(next ()) ~known ?span:(span_at sc of_ at)
+          (Window { of_; at })
+          win
     | e ->
         List.iter
           (fun x -> declare sc ~order:(next ()) (value x) x)
@@ -340,10 +364,25 @@ let entry sc vars =
           in
           Some (Some { win; root; at; known; inside }))
 
-(* Whether [body], cut out over [vars], opens a window of bytes that only
-   its caller's tests establish, other than those it binds again: at a
-   position it would take, not inside a window it binds again. *)
+(* The windows whose extent [e] reads: those it guards bytes in, and those
+   it opens a window in whose extent it reads, or of bytes at a position it
+   computes. *)
+let rec extents (e : Ir.t) =
+  let inner = List.concat_map extents (Tree.children e) in
+  match e with
+  | Guard { of_ = Var w; _ } -> w.id :: inner
+  | Within { win; of_ = Var w; at; known; _ }
+    when List.mem win.id inner
+         || (known > 0 && match at with Int _ -> false | _ -> true) ->
+      w.id :: inner
+  | _ -> inner
+
+(* Whether [body], cut out over [vars], opens a window of bytes, or one
+   whose extent it reads, that only its caller's tests establish, other than
+   those it binds again: at a position it would take, not inside a window
+   it binds again. *)
 let inherits (vars : (Ir.var * info) list) body =
+  let read = extents body in
   let taken (x : Ir.var) =
     List.exists (fun ((v : Ir.var), _) -> v.id = x.id) vars
   in
@@ -358,10 +397,34 @@ let inherits (vars : (Ir.var * info) list) body =
       | Within { of_ = Var w; at = Int (_, c); known; _ }
         when taken w && Int64.to_int c + known <= known_of w ->
           false
-      | Within { of_; at; known; _ } when known > 0 ->
+      | Within { win; of_; at; known; _ } when known > 0 || List.mem win.id read
+        ->
           List.for_all taken (Tree.free of_ @ Tree.free at)
       | _ -> false)
     body
+
+(* The windows a cut of [body] over [vars] binds again whose extent it
+   reads, of no constant size or guarded in, each with the variable that
+   counts its bytes: [None] where one has none the cut takes, whose extent
+   it could not require. *)
+let spans (vars : (Ir.var * info) list) body =
+  let free = Tree.free body and read = extents body in
+  let taken (x : Ir.var) =
+    List.exists (fun ((v : Ir.var), _) -> v.id = x.id) vars
+  in
+  List.fold_left
+    (fun acc ((v : Ir.var), (i : info)) ->
+      match (acc, i.kind) with
+      | None, _ -> None
+      | Some _, Window _
+        when List.mem v.id read
+             || i.known = 0
+                && List.exists (fun (x : Ir.var) -> x.id = v.id) free -> (
+          match i.span with
+          | Some n when taken n -> Option.map (fun l -> (v, n) :: l) acc
+          | _ -> None)
+      | Some _, _ -> acc)
+    (Some []) vars
 
 (* The type of [e], from a term in tail position that says it: [None] where
    none does. *)
@@ -464,7 +527,7 @@ type cx = {
   sc : scope;
   locals : (int, unit) Hashtbl.t;  (** The parameters taken [local]. *)
   out : Ir.fn list ref;  (** The cuts, in the order they are finished. *)
-  made : (string * Ir.ty list * Ir.ty * int list, string) Hashtbl.t;
+  made : (string * Ir.ty list * Ir.ty * required list, string) Hashtbl.t;
       (** Each cut by its {!key}. *)
 }
 
@@ -544,7 +607,8 @@ let rename cx vars =
         | Window { of_; at } -> Window { of_ = s of_; at = s at }
         | Value | Mutable | Fixed -> Value
       in
-      Hashtbl.replace cx.sc (renamed v).id { i with kind })
+      let span = Option.map renamed i.span in
+      Hashtbl.replace cx.sc (renamed v).id { i with kind; span })
     vars;
   (renamed, s)
 
@@ -613,7 +677,7 @@ let reopen renamed s vars entry pos body =
 (* The parameters of a cut of [vars] and the arguments of its call, what it
    requires and its parameters taken [local]. A function of no variable
    takes [()]: without parameters it would be a value, computed once. *)
-let signature cx renamed vars entry pos body =
+let signature cx renamed vars entry pos ~spanned body =
   let free = Tree.free body in
   let read (v : Ir.var) =
     let (v' : Ir.var) = renamed v in
@@ -634,10 +698,10 @@ let signature cx renamed vars entry pos body =
         if window_ty v' && i.known > 0 then Some (Ir.Holds (v', i.known))
         else None)
       params
-    @
-    match entry with
-    | Some e -> [ Ir.Holds (renamed e.win, e.known) ]
-    | None -> []
+    @ (match entry with
+      | Some e -> [ Ir.Holds (renamed e.win, e.known) ]
+      | None -> [])
+    @ List.map (fun (w, n) -> Ir.Spans (renamed w, renamed n)) spanned
   in
   let fresh =
     match (entry, pos) with
@@ -662,7 +726,7 @@ let signature cx renamed vars entry pos body =
   (formals, actuals, requires, locals)
 
 (* What makes two cuts one function: their {!shape}, the types of their
-   parameters, their answer and the bytes they require. *)
+   parameters, their answer and what they require. *)
 let key ~formals ~ret ~requires body =
   ( shape
       (List.fold_right
@@ -670,7 +734,14 @@ let key ~formals ~ret ~requires body =
          formals body),
     List.map (fun (_, (v : Ir.var)) -> v.ty) formals,
     ret,
-    List.filter_map (function Ir.Holds (_, n) -> Some n | _ -> None) requires )
+    List.filter_map
+      (function
+        | Ir.Holds (_, n) -> Some (Bytes n)
+        | Spans (_, n) ->
+            let param (_, (v : Ir.var)) = v.id = n.id in
+            Some (Extent (List.find_index param formals))
+        | Is _ | Decreases _ -> None)
+      requires )
 
 (* Where [body], the code of a cut of [vars], only calls a cut, as a record
    that starts where its case does, in the windows it binds again: that call
@@ -706,6 +777,7 @@ let forwards renamed vars pos (body : Ir.t) =
    cut is in tail position, into a function of the variables [vars] it
    takes: the call of it, or of the cut made before with its {!key}. *)
 let rec cut cx ~used ~ret label body vars entry =
+  let spanned = Option.value ~default:[] (spans vars body) in
   let renamed, s = rename cx vars in
   let pos = position renamed vars entry in
   (match (entry, pos) with
@@ -716,7 +788,7 @@ let rec cut cx ~used ~ret label body vars entry =
   let body, entry = reopen renamed s vars entry pos body in
   rebind cx.sc body;
   let formals, actuals, requires, locals =
-    signature cx renamed vars entry pos body
+    signature cx renamed vars entry pos ~spanned body
   in
   let body = go cx ~acc:(ref 0) ~used ~tail:true ~ret body in
   let key = key ~formals ~ret ~requires body in
@@ -747,7 +819,7 @@ and go cx ~acc ~used ~tail ~ret e =
       let vars = if due then takes cx.sc body else None in
       let plan =
         Option.bind vars (fun vars ->
-            if inherits vars body then None
+            if inherits vars body || Option.is_none (spans vars body) then None
             else Option.map (fun e -> (vars, e)) (entry cx.sc vars))
       in
       match (plan, ty) with

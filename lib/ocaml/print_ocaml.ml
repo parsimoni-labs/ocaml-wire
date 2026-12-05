@@ -191,11 +191,12 @@ let rec children (e : Ir.t) : Ir.t list =
   | Get (a, _)
   | Lambda (_, a) ->
       [ a ]
-  | Guard { win; of_; at; len; fails; ok; fail; _ } ->
-      opened win of_ ok @ [ at; len; fails; ok; fail ]
+  | Guard { win; of_; at; fails = Bool false; ok = in_; _ }
   | Within { win; of_; at; in_; _ } ->
       (* A window its body does not read prints nothing but the body. *)
       if read win in_ then [ of_; at; in_ ] else [ in_ ]
+  | Guard { win; of_; at; len; fails; ok; fail; _ } ->
+      opened win of_ ok @ [ at; len; fails; ok; fail ]
   | Let (_, a, b) | Mut (_, a, b) | Let_tuple (_, a, b) | While (a, b) ->
       [ a; b ]
   | Seq l | Tuple l | Make (_, l) | Jump (_, l) | Lane (_, l) -> l
@@ -795,6 +796,10 @@ let rec term env ~tail (e : Ir.t) =
   | Store { win; at; width; endian; value } ->
       let vrep = Option.value ~default:Ir.Int (rep_of cx value) in
       store cx (window env win) ~at ~width ~endian ~value:(expr env value) ~vrep
+  | Guard { win; of_; at; fails = Bool false; ok; _ } ->
+      (* The bytes a test before measured to fit: no test, as a [Within]. *)
+      let env', pre = open_window env win of_ at ~in_:ok in
+      pre ^ term env' ~tail ok
   | Guard { win; of_; at; fails; ok; fail; _ } ->
       let fails = expr env fails and fail = branch env ~tail fail in
       let env', pre = open_window env win of_ at ~in_:ok in

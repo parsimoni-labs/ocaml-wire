@@ -128,30 +128,40 @@ let record ?(ahead = []) ?origin (t : Target.t) c ~win ~limit ~known ~fail
 
 let apply c ~f ~init w : Ir.t = Apply (Var f, (Pos, init) :: c.args w)
 
-(* [acc] set to the walk of the record of [stride] bytes at [at] in [buf],
+(* [acc] set to the walk of the record of [limit] bytes at [at] in [buf],
    [known] of them in the buffer. [at] is bound first: the local functions
-   of the walk read no mutable variable on OxCaml. *)
+   of the walk read no mutable variable on OxCaml. A frame of a variable
+   [limit] is the guard of its bytes, which the loop's bound measured to
+   fit, so that a cut of its walk requires them. *)
 let frame (t : Target.t) c ~buf ~at ~limit ~known ~acc ~f ~invalid =
   let g = var "g" Window and cur = var "current" (Poly "a") in
   let base = var "base" (Rep t.pos) in
+  let invalid = Ir.Apply (Var invalid, [ (Pos, Var cur) ]) in
   let body, _ =
     record
       ~origin:(buf, to_int t (Var base))
-      t c ~win:g ~limit ~known
-      ~fail:(Apply (Var invalid, [ (Pos, Var cur) ]))
+      t c ~win:g ~limit ~known ~fail:invalid
       ~accept:(fun w _ -> apply c ~f ~init:(Var cur) w)
   in
-  Ir.Let
-    ( base,
-      at,
-      Let
-        ( cur,
-          Var acc,
-          Set
-            ( acc,
-              Within
-                { win = g; of_ = Var buf; at = Var base; known; in_ = body } )
-        ) )
+  let within of_ at = Ir.Within { win = g; of_; at; known; in_ = body } in
+  let frame =
+    match limit with
+    | Var _ when not t.slices ->
+        let fw = var "frame" Window in
+        Ir.Guard
+          {
+            win = fw;
+            of_ = Var buf;
+            at = Var base;
+            len = limit;
+            fails = Bool false;
+            rest = None;
+            ok = within (Var fw) (Int (t.pos, 0L));
+            fail = invalid;
+          }
+    | _ -> within (Var buf) (Var base)
+  in
+  Ir.Let (base, at, Let (cur, Var acc, Set (acc, frame)))
 
 (* [body] in the scope of [bindings], in order. *)
 let lets bindings body =

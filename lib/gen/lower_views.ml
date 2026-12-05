@@ -659,7 +659,9 @@ let choice ~target all (r : R.record) ~name ~md (sw : switch) arms =
 
 (* [end_at buf at limit], where the record at [at] in [buf] ends, its bytes
    ending at [limit] at most, or a negative position: the placing walk of
-   its end, which another record's accessor calls to place what follows it. *)
+   its end, which another record's accessor calls to place what follows it.
+   The walk tests its reads against [limit], which only its caller bounds:
+   its window is guarded in [buf] on every target, as a slice is. *)
 let end_at ~(target : Target.t) all (r : R.record) =
   if r.plan.inputs <> [] then fail "the end of a record with parameters";
   let buf = Ir.var "buf" Window and at = Ir.var "at" (Rep Int) in
@@ -687,8 +689,17 @@ let end_at ~(target : Target.t) all (r : R.record) =
             If
               ( Or (lt (Var at) (int 0), lt (Var len) (int 0)),
                 missing,
-                window target ~w ~buf ~at:(Var at) ~len:(Var len) ~known:0
-                  ~absent:missing walk ) );
+                Guard
+                  {
+                    win = w;
+                    of_ = Var buf;
+                    at = Var at;
+                    len = Var len;
+                    fails = lt (sub (Length buf) (Var len)) (Var at);
+                    rest = None;
+                    ok = walk;
+                    fail = missing;
+                  } ) );
       doc = None;
     }
 
