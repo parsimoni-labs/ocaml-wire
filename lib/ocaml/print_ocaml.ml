@@ -148,6 +148,7 @@ let reads (e : Ir.t) : Ir.var list =
   | Load { win; _ } | Store { win; _ } -> [ win ]
   | Each { over = Chunks (v, _); _ } -> [ v ]
   | Each { over = Pairs (a, b); _ } -> [ a; b ]
+  | Each { over = Items l; _ } -> [ l ]
   | _ -> []
 
 (* The terms [e] holds. A window over a variable that its body does not read
@@ -180,7 +181,7 @@ let rec children (e : Ir.t) : Ir.t list =
   | Switch (a, cases, d) -> (a :: List.map snd cases) @ [ d ]
   | Match (a, arms) -> a :: List.map (fun (_, _, b) -> b) arms
   | Each { over = Chunks (_, n); body; _ } -> [ n; body ]
-  | Each { over = Pairs _; body; _ } -> [ body ]
+  | Each { over = Pairs _ | Items _; body; _ } -> [ body ]
   | Join { body; in_; _ } -> [ body; in_ ]
   | Call (_, args) | Rt (_, args) -> List.map snd args
   | Apply (f, args) -> f :: List.map snd args
@@ -725,6 +726,8 @@ let rec term env ~tail (e : Ir.t) =
       match v.ty with
       | Array _ -> Fmt.str "(Array.length %s)" (var env v)
       | String -> Fmt.str "(String.length %s)" (var env v)
+      | Slice -> Fmt.str "(Bytesrw.Bytes.Slice.length %s)" (var env v)
+      | List _ -> Fmt.str "(List.length %s)" (var env v)
       | _ -> Fmt.str "(Bytes.length %s)" (var env v))
   | Index (a, i) -> Fmt.str "(Array.unsafe_get %s %s)" (var env a) (expr env i)
   | Load { win; at; width; endian; sign; into } ->
@@ -1122,6 +1125,33 @@ and construct env c l =
 (* [body] on each frame, the slots of a window or the frames of an index of
    offsets and lengths, or the list of its values. *)
 and each env ~vars ~over ~body ~collect =
+  match ((over : Ir.over), vars) with
+  | Items l, [ x ] -> items env ~l ~i:None ~x ~body ~collect
+  | Items l, [ i; x ] -> items env ~l ~i:(Some i) ~x ~body ~collect
+  | _ -> frames env ~vars ~over ~body ~collect
+
+(* [body] on each element of the list [l], [x] bound to it and [i] to its
+   index: [List.map] or [List.iter] of a closure, which a [Return] leaves by
+   raising. *)
+and items env ~l ~i ~x ~body ~collect =
+  let l = var env l in
+  let env' = { env with closure = true } in
+  let env', fi =
+    match i with
+    | None -> (env', "")
+    | Some i ->
+        let env', n = bind_var env' i in
+        (env', unused n i body ^ " ")
+  in
+  let env', fx = bind_var env' x in
+  Fmt.str "(List.%s%s (fun %s%s ->\n%s) %s)"
+    (if collect then "map" else "iter")
+    (if Option.is_some i then "i" else "")
+    fi (unused fx x body)
+    (term env' ~tail:false body)
+    l
+
+and frames env ~vars ~over ~body ~collect =
   let cx = env.cx in
   let index, frame =
     match ((over : Ir.over), vars) with

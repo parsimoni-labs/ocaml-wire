@@ -21,3 +21,14 @@ val end_at : target:Target.t -> Records.t -> Records.record -> Ir.item
 (** [end_at ~target all r] is [end_at buf at limit], where the record [r] at
     [at] in [buf] ends, reading no byte at [limit] or past it, or a negative
     position. Raises {!Plan.Unsupported} where the walk does not place it. *)
+
+val case_types :
+  target:Target.t ->
+  Records.t ->
+  Plan.switch ->
+  [ `View | `Value ] ->
+  Plan.arm * Records.body ->
+  string * Ir.ty list
+(** [case_types ~target all sw which (a, body)] is the constructor of the case
+    [a] of [sw] and the types it holds, the default's tag first: of the view of
+    its body with [`View], of its value with [`Value]. *)

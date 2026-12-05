@@ -123,7 +123,7 @@ type t =
   | Str of string
   | Lane of lane * t list
 
-and over = Chunks of var * t | Pairs of var * var
+and over = Chunks of var * t | Pairs of var * var | Items of var
 
 and error =
   | Eof of { expected : t; got : t }
@@ -325,6 +325,7 @@ let rec pp ppf e =
         match over with
         | Chunks (w, n) -> form ppf "chunks" [ sexp_var w; t n ]
         | Pairs (a, b) -> form ppf "pairs" [ sexp_var a; sexp_var b ]
+        | Items l -> form ppf "items" [ sexp_var l ]
       in
       form ppf
         (if collect then "collect" else "each")
@@ -546,7 +547,7 @@ let rec check cx known e =
           go b)
         arms
   | Each { vars; over; body; _ } ->
-      (match over with Chunks (_, n) -> go n | Pairs _ -> ());
+      (match over with Chunks (_, n) -> go n | Pairs _ | Items _ -> ());
       List.iter (bind cx) vars;
       go body
   | Join { params; body; in_; _ } ->

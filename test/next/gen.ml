@@ -344,7 +344,7 @@ let pp_rust_call ppf c =
   if does "decode" then
     Fmt.pf ppf
       "            1 => match m::decode(buf, off) {@\n\
-      \                Ok(r) => match m::size(r) {@\n\
+      \                Ok(r) => match m::size(r.clone()) {@\n\
       \                    Ok(n) if n >= 0 && n as usize <= out.len() => match \
        m::encode(r, &mut out[..n as usize], 0) {@\n\
       \                        Ok(()) => { res[0] = n; 0 }@\n\

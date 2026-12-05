@@ -1,0 +1,28 @@
+(** The values of a record of variable size as code: the record it decodes to,
+    [of_view], which reads it through the views' accessors, the walks that
+    measure and write it, [size], and the root's [decode] and [encode]. Internal
+    to {!Wire_gen}. *)
+
+val values :
+  Target.t ->
+  Decl.t ->
+  accessors:(Records.t -> Records.record -> Ir.fn list) ->
+  (string option * (Ir.item * Ir.item list)) list option
+(** [values target d ~accessors] is, for a codec of variable size, the type of
+    the values of each of its records and their members, [of_view], [size_at],
+    [encode_at] and [size], by the record's module, the root's under [None];
+    [None] for a codec of constant size or with no walk. [accessors all r] is
+    the accessors of the views of [r]. Raises {!Plan.Unsupported} for values it
+    does not write: a codec with parameters or actions, a value the walk cannot
+    bind. *)
+
+val decode : Target.t -> Ir.item
+(** [decode target] is [decode buf ~off]: the view {!Lower_check.check} gives,
+    read whole by [of_view]. *)
+
+val encode :
+  Target.t -> codec:string -> min_size:int -> size:int option -> Ir.item
+(** [encode target ~codec ~min_size ~size] is [encode r buf ~off]: [r] measured
+    first, so that nothing is written where it does not fit, then written, then
+    checked by [check'], over [size] bytes where the record has a constant size.
+*)

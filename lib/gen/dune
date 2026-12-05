@@ -12,6 +12,7 @@
   lower_fields
   lower_views
   lower_records
+  lower_values
   lower_reduce
   lower_loops
   lower_loops_rust)

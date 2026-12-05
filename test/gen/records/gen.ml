@@ -176,12 +176,13 @@ let old (E e) =
 let fns (m : Ir.modl) =
   List.filter_map (function Ir.Fn f -> Some f | _ -> None) m.items
 
-(* The accessors of the views: a function of [t] alone. *)
+(* The accessors of the views: a method of [t] alone. *)
 let accessors m =
   List.filter_map
     (fun (f : Ir.fn) ->
       match f.params with
-      | [ (Pos, { ty = Named "t"; _ }) ] -> Some f.name
+      | [ (Pos, { ty = Named "t"; _ }) ] when List.mem Ir.Method f.attrs ->
+          Some f.name
       | _ -> None)
     (fns m)
 
