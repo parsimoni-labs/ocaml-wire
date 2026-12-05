@@ -385,6 +385,16 @@ let next =
       input = "\001\000";
       property = "decode at offset 0";
     };
+    (* Wire_rust_next printed the 64-bit [n * n] of [skipped]'s condition on
+       [b] as an [i64] product, which overflows past [2^63] for [n] =
+       0xffffffff: built with overflow checks, as Rust's debug profile does,
+       the module panics, and the crate's panic aborts the test. The codec
+       and Wire_ocaml_next compute it as [Int64.mul] does, modulo [2^64]. *)
+    {
+      codec = "scan skipped";
+      input = "\255\255\255\255\003";
+      property = "fold on one frame";
+    };
   ]
 
 let regressions = today @ next
