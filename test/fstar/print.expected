@@ -131,8 +131,12 @@ let answer #r invalid valid o =
 
 #push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
 let flat_is_3d #r invalid valid s =
-  assert (answer invalid valid (spec s) == flat invalid valid s)
-    by (WireGen.Tac.unfold_flat ["Tiny"])
+  if Seq.length s < 3 then
+    assert (Seq.length s < 3 ==> answer invalid valid (spec s) == flat invalid valid s)
+      by (WireGen.Tac.unfold_flat ["Tiny"])
+  else
+    assert (Seq.length s >= 3 ==> answer invalid valid (spec s) == flat invalid valid s)
+      by (WireGen.Tac.unfold_flat ["Tiny"])
 #pop-options
 
 === Tiny.Visitor.fsti
@@ -1221,8 +1225,12 @@ let answer #r invalid valid o =
 
 #push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
 let flat_is_3d #r invalid valid s =
-  assert (answer invalid valid (spec s) == flat invalid valid s)
-    by (WireGen.Tac.unfold_flat ["Ethernet"])
+  if Seq.length s < 14 then
+    assert (Seq.length s < 14 ==> answer invalid valid (spec s) == flat invalid valid s)
+      by (WireGen.Tac.unfold_flat ["Ethernet"])
+  else
+    assert (Seq.length s >= 14 ==> answer invalid valid (spec s) == flat invalid valid s)
+      by (WireGen.Tac.unfold_flat ["Ethernet"])
 #pop-options
 
 === Ethernet.Visitor.fsti
@@ -1519,8 +1527,12 @@ let answer #r invalid valid o =
 
 #push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
 let flat_is_3d #r invalid valid s =
-  assert (answer invalid valid (spec s) == flat invalid valid s)
-    by (WireGen.Tac.unfold_flat ["Gate"])
+  if Seq.length s < 1 then
+    assert (Seq.length s < 1 ==> answer invalid valid (spec s) == flat invalid valid s)
+      by (WireGen.Tac.unfold_flat ["Gate"])
+  else
+    assert (Seq.length s >= 1 ==> answer invalid valid (spec s) == flat invalid valid s)
+      by (WireGen.Tac.unfold_flat ["Gate"])
 #pop-options
 
 === Gate.Visitor.fsti
@@ -1767,8 +1779,12 @@ let answer #r invalid valid o =
 
 #push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
 let flat_is_3d #r invalid valid s =
-  assert (answer invalid valid (spec s) == flat invalid valid s)
-    by (WireGen.Tac.unfold_flat ["Region"])
+  if Seq.length s < 2 then
+    assert (Seq.length s < 2 ==> answer invalid valid (spec s) == flat invalid valid s)
+      by (WireGen.Tac.unfold_flat ["Region"])
+  else
+    assert (Seq.length s >= 2 ==> answer invalid valid (spec s) == flat invalid valid s)
+      by (WireGen.Tac.unfold_flat ["Region"])
 #pop-options
 
 === Region.Visitor.fsti
