@@ -123,6 +123,7 @@ val run :
   ?ends:(Plan.sub -> at:Ir.t -> limit:Ir.t -> Ir.t) ->
   ?inputs:Ir.t Plan.Smap.t ->
   ?origin:Ir.var * Ir.t ->
+  ?below:int ->
   Target.t ->
   Plan.t ->
   mode ->
@@ -139,7 +140,8 @@ val run :
     [fail w Bounds] answers where the window ends inside it. With [~eofs:true],
     a walk read so answers {!Eof} in place of {!constructor-Bounds}, as the
     codec names that end of input, and raises {!Plan.Unsupported} for a plan
-    whose ends of input it does not name.
+    whose ends of input it does not name. [below] bounds [limit], the walk
+    failing where it needs bytes past it.
 
     A placing walk ([Place t]) answers [accept] at [t] and [fail] where [t] is
     absent. It reads the records [subs] holds apart over their spans: one of
@@ -155,6 +157,10 @@ val run :
     Raises {!Plan.Unsupported} for a plan the walk does not cover, and
     [Invalid_argument] for a target [plan] does not hold or an input [inputs]
     lacks. *)
+
+val answer : Ir.t -> Ir.t option
+(** [answer e] is the term every exit of [e] answers, where [e] only tests and
+    reads to choose among them and that term reads no variable [e] binds. *)
 
 val size : Ir.t -> int
 (** [size e] is the number of nodes of [e]. *)

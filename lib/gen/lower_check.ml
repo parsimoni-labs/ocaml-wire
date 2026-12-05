@@ -136,8 +136,10 @@ let check' (t : Target.t) (plan : Plan.t) ~size =
         fail = int Int (-1);
       }
   in
+  (* The walk answers an [int] and allocates nothing: OxCaml checks it, as
+     the emitter's [is_valid]. *)
   fn "check'"
-    ~attrs:[ Inline_always; Local buf ]
+    ~attrs:[ Inline_always; Zero_alloc; Local buf ]
     ~requires:[ Is (length, Length buf) ]
     ([ (Ir.Pos, buf); (Pos, length); (Lab "off", off) ]
     @ (match len with Some l -> [ (Ir.Lab "len", l) ] | None -> [])
@@ -231,6 +233,22 @@ let refused_body ~buf ~off ~len ~length ~min_size ~window checked =
             Ir.Let (length, stop, checked) ) )
   else Ir.Let (length, Length buf, Ir.If (negative, nothing, checked))
 
+(* The error of a window shorter than [min_size], walked in [win] only
+   where it is: a walk whose every exit is the frame's end of input [frame]
+   is that end of input, and a record that starts past the end of the
+   buffer holds no field. *)
+let short t ~subs ~ins plan ~off ~length ~frame ~win ~rest ~min_size ~within =
+  let walk =
+    W.run ~short:true ~subs ~inputs:(terms ins) ~below:min_size t plan Refused
+      ~win ~limit:rest ~known:0 ~fail:(error ~off ~frame) ~accept:(fun _ _ ->
+        frame)
+  in
+  match W.answer walk with
+  | Some e when e == frame -> frame
+  | answer ->
+      let walk = Option.value ~default:walk answer in
+      Ir.If (cmp Int Gt (Var off) (Var length), frame, within walk)
+
 (* [refused buf off], the codec's error on the record at [off], found out of
    line: the end of input where [off] is negative; where the buffer cuts the
    [min_size] bytes every record takes, the first field that fails inside
@@ -253,18 +271,14 @@ let refused (t : Target.t) ~codec ?(subs = []) (plan : Plan.t) ~size ~min_size =
   in
   let ins = inputs t plan in
   let rest = W.conv ~from:Int ~into:t.pos (sub (Var length) (Var off)) in
-  let short =
-    W.run ~short:true ~subs ~inputs:(terms ins) t plan Refused ~win:s
-      ~limit:rest ~known:0 ~fail:(error ~off ~frame) ~accept:(fun _ _ -> frame)
-  in
   let within win in_ =
     Ir.Within { win; of_ = Var buf; at = Var off; known = 0; in_ }
   in
   let cut = cmp Int Gt (Var off) (sub (Var length) (int Int min_size)) in
   let whole = whole t ~ins ~subs plan ~off ~frame ~none ~win:r ~rest size in
-  (* A record that starts past the end of the buffer holds no field. *)
   let short =
-    Ir.If (cmp Int Gt (Var off) (Var length), frame, within s short)
+    short t ~subs ~ins plan ~off ~length ~frame ~win:s ~rest ~min_size
+      ~within:(within s)
   in
   let checked =
     match size with

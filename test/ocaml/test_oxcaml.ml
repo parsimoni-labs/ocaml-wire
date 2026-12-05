@@ -40,12 +40,15 @@ let test_oxcaml () =
   List.iter
     (fun s -> Alcotest.(check bool) ("no " ^ s) false (contains src s))
     [ "check'"; "refused" ];
+  (* The walk of a record with checks answers an [int] and is checked to
+     allocate nothing, as the emitter's [is_valid] was; a write checks what
+     it wrote with it. *)
   let checked = ml ~target:`OxCaml Schemas.checked in
   List.iter
     (fun s -> Alcotest.(check bool) s true (contains checked s))
     [
-      "let[@inline always] check' (buf : bytes @ local) (length_2 : int) ~(off \
-       : int)";
+      "let[@inline always][@zero_alloc] check' (buf : bytes @ local) (length_2 \
+       : int) ~(off : int)";
       "let[@inline never] refused (buf : bytes @ local) (off : int)";
       "if ((c : int) >= 0) then (Ok { buf; off = c }) else\n\
        (Error (refused buf off))";

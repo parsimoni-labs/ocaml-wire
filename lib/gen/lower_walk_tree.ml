@@ -241,3 +241,47 @@ let rec rename s (e : Ir.t) : Ir.t =
       in
       Each { x with over }
   | e -> e
+
+(* The one term every exit of [e] answers, where [e] only tests and reads
+   to choose among its exits and each exit is the same term over variables
+   bound outside [e]: [e] answers that term. *)
+let answer (e : Ir.t) =
+  let pure x =
+    not
+      (exists
+         (function
+           | Ir.Call _ | Apply _ | Rt _ | Set _ | Store _ | Fail _ | Return _
+           | Catch _ | Mut _ | While _ | Each _ | Lambda _ | Invalid_arg _ ->
+               true
+           | _ -> false)
+         x)
+  in
+  let rec exits (e : Ir.t) =
+    match e with
+    | If (c, a, b) when pure c ->
+        Option.bind (exits a) (fun a -> Option.map (( @ ) a) (exits b))
+    | (Let (_, x, b) | Let_tuple (_, x, b)) when pure x -> exits b
+    | Within { of_; at; in_; _ } when pure of_ && pure at -> exits in_
+    | Guard { of_; at; len; fails; ok; fail; _ }
+      when pure of_ && pure at && pure len && pure fails ->
+        Option.bind (exits ok) (fun a -> Option.map (( @ ) a) (exits fail))
+    | Join { body; in_; _ } ->
+        Option.bind (exits body) (fun a -> Option.map (( @ ) a) (exits in_))
+    | Jump (_, args) when List.for_all pure args -> Some []
+    | Switch (c, cases, d) when pure c ->
+        List.fold_left
+          (fun acc (_, b) ->
+            Option.bind acc (fun a -> Option.map (( @ ) a) (exits b)))
+          (exits d) cases
+    | e when pure e -> Some [ e ]
+    | _ -> None
+  in
+  let same a b = try a = b with Invalid_argument _ -> false in
+  match exits e with
+  | Some (x :: rest) when List.for_all (same x) rest ->
+      let outside = free e in
+      let held (v : Ir.var) =
+        List.exists (fun (u : Ir.var) -> u.id = v.id) outside
+      in
+      if List.for_all held (free x) then Some x else None
+  | _ -> None
