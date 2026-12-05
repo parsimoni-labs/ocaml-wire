@@ -968,13 +968,26 @@ module View = struct
   let eof (t : _ codec) ~at ~got : Error.t =
     { at; field = []; kind = Unexpected_eof { expected = min_size t; got } }
 
+  (* [validate] of the record at [off] in the whole buffer; a codec of
+     variable size with a walk names its error with the walk, as [decode]
+     does, not with the general pass. *)
+  let validate_whole env (t : _ codec) buf off =
+    let c = compiled t in
+    match c.walk with
+    | Some w when plain env t && c.fixed_frame < 0 -> (
+        match Codec_walk.error w (validate_exn t) buf off with
+        | () -> validate t buf off
+        | exception exn when Types.is_parse_error exn ->
+            Error (Types.parse_error_of exn))
+    | _ -> validate ?env t buf off
+
   let error env (t : _ codec) buf off len : Error.t =
     let length = Bytes.length buf in
     if off < 0 || off > length then eof t ~at:off ~got:0
     else
       let len = min (length - off) (max 0 len) in
       let result =
-        if off + len = length then validate ?env t buf off
+        if off + len = length then validate_whole env t buf off
         else
           match validate ?env t (Bytes.sub buf off len) 0 with
           | Error e -> Error { e with at = e.at + off }
