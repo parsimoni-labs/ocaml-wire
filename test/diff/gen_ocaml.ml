@@ -398,8 +398,10 @@ let scanners ~codec c modules =
     (fun (m, t, selected) ->
       let ls = fold_leaves t c selected in
       let folds =
-        Wire_ocaml.
-          [ fold_paths (List.map (fun (l : Fold_paths.leaf) -> l.path) ls) ]
+        [
+          Wire_gen.fold_paths
+            (List.map (fun (l : Fold_paths.leaf) -> l.path) ls);
+        ]
       in
       (* The reduction of the codec, where the generator takes it. *)
       let g, reduce =

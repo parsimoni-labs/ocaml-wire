@@ -9,7 +9,7 @@
 (executable
  (name gen)
  (modules gen)
- (libraries wire wire.ocaml space net demo))
+ (libraries wire wire.gen wire.ocaml space net demo))
 
 ; The walk reads the Parsetree of stock OCaml, which OxCaml changes
 ; (Pexp_let, Pexp_constraint, Pexp_function and more take other arguments),

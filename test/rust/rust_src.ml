@@ -11,7 +11,8 @@ let contains s sub =
 let has what src sub =
   Alcotest.(check bool) (Fmt.str "%s: %S" what sub) true (contains src sub)
 
-let rs ?fold c = Wire_rust.(to_rs (v ?fold c))
+let folds fold = Option.map (fun paths -> [ Wire_gen.fold_paths paths ]) fold
+let rs ?fold c = Wire_rust.(to_rs (v ?folds:(folds fold) c))
 
 (* The path of every integer field of [c], as a fold names it. *)
 let paths c =

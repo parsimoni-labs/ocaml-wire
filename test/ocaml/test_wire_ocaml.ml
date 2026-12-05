@@ -47,8 +47,7 @@ let paths c =
 
 let scanner ?(target = `OCaml) ?fields c =
   let fold = match fields with Some f -> f | None -> paths c in
-  Wire_ocaml.to_ml
-    (Wire_ocaml.v ~target ~folds:[ Wire_ocaml.fold_paths fold ] c)
+  Wire_ocaml.to_ml (Wire_ocaml.v ~target ~folds:[ Wire_gen.fold_paths fold ] c)
 
 let rand = Random.State.make [| 7 |]
 let byte () = Char.chr (Random.State.int rand 256)
@@ -638,7 +637,9 @@ let test_fold_rejects_nothing () =
     Codec.v "Nothing" Fun.id
       Codec.[ Field.v "x" (byte_array ~size:(int 0)) $ Fun.id ]
   in
-  let src = Wire_ocaml.(to_ml (v ~target:`OCaml ~folds:[ fold_paths [] ] c)) in
+  let src =
+    Wire_ocaml.(to_ml (v ~target:`OCaml ~folds:[ Wire_gen.fold_paths [] ] c))
+  in
   let needle =
     "fold_step_frames (type a) (buf : bytes) (off : int) (len : int) ~(stride \
      : int) ~(init : a) ~f ~invalid:(_invalid : (a -> a)) : a ="
@@ -1397,7 +1398,7 @@ let test_scanner_refusals () =
     | exception Invalid_argument msg ->
         Alcotest.(check bool) (what ^ ": " ^ msg) true (contains msg needle)
   in
-  let fold c paths () = Wire_ocaml.(v ~folds:[ fold_paths paths ] c) in
+  let fold c paths () = Wire_ocaml.(v ~folds:[ Wire_gen.fold_paths paths ] c) in
   refused_path "an unknown field" (fold (pair "a" "b") [ "c" ]) "\"c\"";
   refused_path "through a byte" (fold (pair "a" "b") [ "a.b" ]) "\"a.b\"";
   refused_path "an empty path" (fold (pair "a" "b") [ "" ]) "\"\"";
@@ -1508,7 +1509,8 @@ let test_scanner_outputs () =
   (* A field under a layer is an option, whether the layer is optional or
      not, as [Codec.( / )] types it. *)
   let intf =
-    Wire_ocaml.(to_mli (v ~folds:[ fold_paths [ "tag"; "x.a"; "y.b" ] ] outer))
+    Wire_ocaml.(
+      to_mli (v ~folds:[ Wire_gen.fold_paths [ "tag"; "x.a"; "y.b" ] ] outer))
   in
   Alcotest.(check bool)
     "f takes the fields labelled by their paths" true

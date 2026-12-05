@@ -15,56 +15,6 @@ let write file s =
   output_string oc s;
   close_out oc
 
-(* The fields of the checksum and of the flow classifier as the fold of a
-   Wire_rust module names them, by their paths: a field under a layer is an
-   option, [None] where the layer is absent, which stands for the presences
-   of the outputs above. *)
-let checksum_paths =
-  [
-    "ether_type";
-    "ipv4.src";
-    "ipv4.dst";
-    "ipv4.ttl";
-    "ipv4.protocol";
-    "ipv4.total_length";
-    "ipv4.tcp.src_port";
-    "ipv4.tcp.dst_port";
-    "ipv4.tcp.seq";
-    "ipv4.tcp.ack";
-    "ipv4.tcp.window";
-    "ipv4.tcp.flags";
-    "ipv4.tcp.data_offset";
-    "ipv4.udp.src_port";
-    "ipv4.udp.dst_port";
-    "ipv4.udp.length";
-  ]
-
-let flow_paths =
-  [
-    "ipv4.total_length";
-    "ipv4.protocol";
-    "ipv4.src";
-    "ipv4.dst";
-    "ipv4.tcp.src_port";
-    "ipv4.tcp.dst_port";
-    "ipv4.udp.src_port";
-    "ipv4.udp.dst_port";
-    "ipv6.payload_length";
-    "ipv6.next_header";
-    "ipv6.src0";
-    "ipv6.src1";
-    "ipv6.src2";
-    "ipv6.src3";
-    "ipv6.dst0";
-    "ipv6.dst1";
-    "ipv6.dst2";
-    "ipv6.dst3";
-    "ipv6.tcp.src_port";
-    "ipv6.tcp.dst_port";
-    "ipv6.udp.src_port";
-    "ipv6.udp.dst_port";
-  ]
-
 (* The fixed header codecs, each written by [g name codec]. *)
 type g = { g : 'r. string -> 'r Wire.Codec.t -> unit }
 
@@ -82,8 +32,10 @@ let () =
         write (Filename.concat dir (name ^ ".rs")) (Wire_rust.to_rs m)
       in
       rs "stack_selected"
-        (Wire_rust.v ~name:"stack_selected" ~fold:checksum_paths
+        (Wire_rust.v ~name:"stack_selected" ~folds:[ Flow_modules.checksum ]
            Packet_stack.codec);
-      rs "flow" (Wire_rust.v ~name:"flow" ~fold:flow_paths Packet_stack.capture);
+      rs "flow"
+        (Wire_rust.v ~name:"flow" ~folds:[ Flow_modules.flow ]
+           Packet_stack.capture);
       headers { g = (fun name c -> rs name (Wire_rust.v ~name c)) }
   | _ -> Wire_ocaml.main Flow_modules.all

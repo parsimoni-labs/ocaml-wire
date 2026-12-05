@@ -167,7 +167,6 @@ let lang = function
 type 'r fold = 'r Wire_gen.fold
 
 let fold = Wire_gen.fold
-let fold_paths = Wire_gen.fold_paths
 
 type reduce = Wire_gen.reduce
 

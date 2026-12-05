@@ -64,7 +64,7 @@ let test_bytes () =
 
 (* A path that names no field of the codec is refused, naming it. *)
 let test_refused () =
-  match Wire_rust.v ~fold:[ "nope" ] pair with
+  match Wire_rust.v ~folds:[ Wire_gen.fold_paths [ "nope" ] ] pair with
   | _ -> Alcotest.fail "a fold of no field: generated"
   | exception Invalid_argument m ->
       Alcotest.(check bool) "names the path" true (contains m "nope")

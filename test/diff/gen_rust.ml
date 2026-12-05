@@ -325,7 +325,7 @@ let view_glue (all : V.t) full =
 (* The module [name] of [c] with a fold of [ls], each kept where the
    generator takes it. *)
 let module_of ~name c ls =
-  let make fold = Wire_rust.v ~name ~fold c in
+  let make paths = Wire_rust.v ~name ~folds:[ Wire_gen.fold_paths paths ] c in
   let ls = Fold_paths.accepted make ls in
   (ls, make (List.map (fun (l : Fold_paths.leaf) -> l.path) ls))
 
