@@ -15,7 +15,7 @@ open Lower_fields
 let accessor ~target ~maps ~known ~name (f : field) =
   let value ~view:_ ~off w =
     match f.map with
-    | None -> typed target f (raw w f)
+    | None -> typed target f (raw_in ~wide:target.local ~known w f)
     | Some _ ->
         Ir.Apply
           ( Get (map_of f, "dec"),
@@ -149,16 +149,15 @@ let out_of_range_test bad : Ir.t option =
   | [] -> None
   | ts -> Some (Cmp (Int, Signed, Ne, ors Int ts, int 0))
 
-(* [off lor (length - size) lor (length - size - off) < 0]: the one test
-   that the [size] bytes at [off] do not lie in a buffer of [length] bytes. *)
+(* [off < 0 || off > length - size]: that the [size] bytes at [off] do not
+   lie in a buffer of [length] bytes. A write in a loop over one buffer
+   tests [off] against [length - size], which the loop computes once: two
+   compares, where the one test [off lor (length - size) lor (length - size
+   - off) < 0] that {!View.check} takes adds two operations a write. *)
 let frame_fails ~length ~off ~size : Ir.t =
-  let room = Ir.Op (Int, Sub, length, int size) in
-  Cmp
-    ( Int,
-      Signed,
-      Lt,
-      Op (Int, Or, Op (Int, Or, off, room), Op (Int, Sub, room, off)),
-      int 0 )
+  Or
+    ( Cmp (Int, Signed, Lt, off, int 0),
+      Cmp (Int, Signed, Gt, off, Ir.Op (Int, Sub, length, int size)) )
 
 (* The raises of an OCaml write, each in a function of its own that the
    write calls out of line, so that the write allocates nothing: the record
