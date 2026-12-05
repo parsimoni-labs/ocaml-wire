@@ -230,11 +230,18 @@ let record_values vc =
         pp = true;
         abstract = false;
         doc =
-          Fmt.str
-            "The type for the records of [%s]: an optional field is an option, \
-             a field of bytes a slice of the buffer it was decoded from or a \
-             string, a record a field holds its module's."
-            vc.r.codec_name;
+          (if vc.target.rustdoc then
+             Fmt.str
+               "The records of `%s`, decoded: an optional field is an \
+                `Option`, a field of bytes borrows the buffer it was decoded \
+                from, a record a field holds is its module's `Record`."
+               vc.r.codec_name
+           else
+             Fmt.str
+               "The type for the records of [%s]: an optional field is an \
+                option, a field of bytes a slice of the buffer it was decoded \
+                from or a string, a record a field holds its module's."
+               vc.r.codec_name);
       },
     fn "of_view" [ (Pos, v) ] (Option (Named "record")) body )
 
@@ -1001,7 +1008,13 @@ let record_members vc ~codec =
   in
   let size =
     let r = r () and ins = ins () in
-    fn ~doc:"[size r] is the number of bytes {!val-encode} writes for [r]."
+    fn
+      ~doc:
+        (if vc.target.rustdoc then
+           "Answers the number of bytes [`encode`] writes for `r`, or the \
+            error [`encode`] answers where the values of `r` break a size, a \
+            presence or a check of the record."
+         else "[size r] is the number of bytes {!val-encode} writes for [r].")
       "size"
       (* Labelled, the inputs come first, as [~n r]; positional, after the
          record, as [size(r, n)]. *)
@@ -1065,11 +1078,13 @@ let decode (t : Target.t) (plan : Plan.t) ~size =
   in
   fn
     ~doc:
-      ("[decode buf ~off] is the record at [off] in [buf], checked to the end \
-        of [buf] as {!val-check} checks it, or the codec's error. "
-      ^
-      if t.slices then "A negative [off] is the end of input."
-      else "Raises [Invalid_argument] if [off] is negative.")
+      (if t.rustdoc then
+         "Decodes the record at `off` in `buf`, checked to the end of `buf` as \
+          [`check`] checks it, or answers the codec's error."
+       else
+         "[decode buf ~off] is the record at [off] in [buf], checked to the \
+          end of [buf] as {!val-check} checks it, or the codec's error. Raises \
+          [Invalid_argument] if [off] is negative.")
     "decode"
     ([ (Ir.Pos, buf); (Lab "off", off) ] @ C.formals ins)
     (Result (Named "record", Err))
@@ -1173,13 +1188,16 @@ let encode (t : Target.t) ~codec ~min_size ~size (plan : Plan.t) =
   (* The buffer is global, as the module's other members take it. *)
   fn
     ~doc:
-      (Fmt.str
-         "[encode r buf ~off] writes [r] at [off] in [buf]. %s if [r] does not \
-          fit, or if its values break a size, a presence or a check of the \
+      (if t.rustdoc then
+         "Writes `r` at `off` in `buf`. Answers the codec's error if `r` does \
+          not fit, or if its values break a size, a presence or a check of the \
           record, as the codec's encoder does; the bytes it wrote are then \
           scrap."
-         (if t.slices then "Answers the codec's error"
-          else "Raises [Invalid_argument]"))
+       else
+         "[encode r buf ~off] writes [r] at [off] in [buf]. Raises \
+          [Invalid_argument] if [r] does not fit, or if its values break a \
+          size, a presence or a check of the record, as the codec's encoder \
+          does; the bytes it wrote are then scrap.")
     "encode"
     ([ (Ir.Pos, r); (Pos, buf); (Lab "off", off) ] @ C.formals ins)
     (if t.slices then Result (Unit, Err) else Unit)

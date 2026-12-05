@@ -162,11 +162,15 @@ let placed ~target all (r : R.record) ~name (f : field) =
   let absent = absent target f in
   placing ~target all r ~ret:(carrier target f) ~attrs:(scalar_attrs f)
     ~doc:
-      (Fmt.str
-         "[%s v] is the field [%s] of the record [v]. If bytes of its buffer \
-          written since the check move it out of the buffer, it is read as \
-          absent."
-         name name) ~absent name (fun vw ->
+      (if target.rustdoc then Fmt.str "The field `%s` of the record." f.name
+       else
+         Fmt.str
+           "[%s v] is the field [%s] of the record [v]. If bytes of its buffer \
+            written since the check move it out of the buffer, it is read as \
+            absent."
+           name name)
+    ~absent name
+    (fun vw ->
       place vw (Field f.id) ~absent ~accept:(fun wk p ->
           W.guard wk p n (fun _ g d ->
               typed target f (raw g { f with offset = d }))))
@@ -174,10 +178,15 @@ let placed ~target all (r : R.record) ~name (f : field) =
 (* [<name>_present v]: whether the optional field is there. *)
 let present ~target all (r : R.record) ~name (o : output) =
   let absent = Ir.Bool false in
-  placing ~target all r ~ret:Bool ~attrs:[ Inline_always; Zero_alloc ]
+  placing ~target all r ~ret:Bool
+    ~attrs:[ Inline_always; Zero_alloc ]
     ~doc:
-      (Fmt.str "[%s v] is [true] iff the optional field is in the record [v]."
-         name) ~absent name (fun vw ->
+      (if target.rustdoc then "Whether the optional field is in the record."
+       else
+         Fmt.str "[%s v] is [true] iff the optional field is in the record [v]."
+           name)
+    ~absent name
+    (fun vw ->
       place vw (Present o.id) ~absent ~accept:(fun _ _ -> Ir.Bool true))
 
 (* The output parameter [f], from the actions run again over the fields
@@ -187,8 +196,16 @@ let result ~target all (r : R.record) ~name (f : field) =
   let absent = typed target f (Int (rep f, 0L)) in
   placing ~target all r ~ret:(carrier target f) ~attrs:(scalar_attrs f)
     ~doc:
-      (Fmt.str "[%s v] is the output parameter [%s] of the record [v]." name
-         name) ~absent name (fun vw ->
+      (if target.rustdoc then
+         Fmt.str
+           "The output parameter `%s` of the record, which its actions compute \
+            again."
+           f.name
+       else
+         Fmt.str "[%s v] is the output parameter [%s] of the record [v]." name
+           name)
+    ~absent name
+    (fun vw ->
       place vw (Assigned f.id) ~absent ~accept:(fun wk _ ->
           typed target f
             (W.conv ~from:(W.values_rep wk) ~into:(rep f) (W.value wk f.id))))
@@ -217,10 +234,14 @@ let held_record ~target all (r : R.record) ~name (s : sub) =
     ~ret:(Option (Named (md ^ ".t")))
     ~attrs:[ Inline_always ]
     ~doc:
-      (Fmt.str
-         "[%s v] is the view of the record [%s] of the record [v], [None] \
-          where it is absent."
-         name name)
+      (if target.rustdoc then
+         "The check of the record the field holds, in its module: it passes \
+          iff the record is present and its fixed bytes lie in the buffer."
+       else
+         Fmt.str
+           "[%s v] is the view of the record [%s] of the record [v], [None] \
+            where it is absent."
+           name name)
     ~absent:none name
     (fun vw ->
       place vw (Sub s.var) ~absent:none ~accept:(fun wk p ->
@@ -399,10 +420,15 @@ let bytes ~target all (r : R.record) ~name ~at ~slice ~uint =
   in
   placing ~target all r ~ret ~attrs:[ Inline ]
     ~doc:
-      (Fmt.str
-         "[%s v] is the bytes of the field [%s] of the record [v], none where \
-          bytes of its buffer written since the check move them out of it."
-         name name) ~absent name (fun vw ->
+      (if target.rustdoc then "The bytes of the field, from the buffer."
+       else
+         Fmt.str
+           "[%s v] is the bytes of the field [%s] of the record [v], none \
+            where bytes of its buffer written since the check move them out of \
+            it."
+           name name)
+    ~absent name
+    (fun vw ->
       match (at : R.bytes_at) with
       | Fixed f ->
           place vw (Field f.id) ~absent ~accept:(fun wk p ->
@@ -518,10 +544,14 @@ let elements ~target all (r : R.record) ~name ~slice (e : elems) node =
   in
   placing ~target all r ~ret:(List ty) ~attrs:[ Inline ]
     ~doc:
-      (Fmt.str
-         "[%s v] is the elements of the field [%s] of the record [v], as many \
-          as lie in its buffer."
-         name name) ~absent name (fun vw ->
+      (if target.rustdoc then "The elements of the field, in wire order."
+       else
+         Fmt.str
+           "[%s v] is the elements of the field [%s] of the record [v], as \
+            many as lie in its buffer."
+           name name)
+    ~absent name
+    (fun vw ->
       place vw (Node node) ~absent ~accept:(fun wk p ->
           let pos = pos_int target (W.position wk p) in
           let n =
@@ -629,12 +659,16 @@ let choice ~target all (r : R.record) ~name ~md (sw : switch) arms =
     ~ret:(Option (Named (md ^ ".t")))
     ~attrs:[ Inline ]
     ~doc:
-      (Fmt.str
-         "[%s v] is the case of the field [%s] of the record [v] its tag \
-          selects, with the view of its body, [None] where bytes of its buffer \
-          written since the check select no case or move the body out of the \
-          buffer."
-         name name)
+      (if target.rustdoc then
+         "The case of the field its tag selects, with the view of its body: \
+          `Some` of a variant of the module's `View`."
+       else
+         Fmt.str
+           "[%s v] is the case of the field [%s] of the record [v] its tag \
+            selects, with the view of its body, [None] where bytes of its \
+            buffer written since the check select no case or move the body out \
+            of the buffer."
+           name name)
     ~absent:none name
     (fun vw ->
       place vw (Case first.presence.id) ~absent:none ~accept:(fun wk p ->

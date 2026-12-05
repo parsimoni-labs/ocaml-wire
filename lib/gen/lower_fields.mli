@@ -81,10 +81,12 @@ val map_dec : target:Target.t -> field -> at:Ir.t -> Ir.t -> Ir.t
 val map_enc : target:Target.t -> field -> Ir.t -> Ir.t
 (** [map_enc ~target f x] is the plain value the map of [f] encodes [x] to. *)
 
-val view_type : head:int -> stop:bool -> inputs:field list -> Ir.item
-(** [view_type ~head ~stop ~inputs] is the type of the views of a record: its
-    buffer and offset, the [head] bytes from that offset its check proved where
-    [head > 0], the end of its window with [stop], and its [inputs]. *)
+val view_type :
+  target:Target.t -> head:int -> stop:bool -> inputs:field list -> Ir.item
+(** [view_type ~target ~head ~stop ~inputs] is the type of the views of a
+    record: its buffer and offset, the [head] bytes from that offset its check
+    proved where [head > 0], the end of its window with [stop], and its
+    [inputs], documented for [target]. *)
 
 val of_view :
   known:int ->
