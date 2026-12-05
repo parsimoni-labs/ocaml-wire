@@ -470,9 +470,12 @@ let covered w p need =
 (* [k] with the guard of [need] bytes at [p]: the window [p] starts in a guard
    already, or a new one. *)
 let bound ?(failure = Bounds) w p need k =
-  match covered w p need with
-  | Some (g, d) -> k w g d
-  | None ->
+  match (covered w p need, p.var, Smap.find_opt w.limit w.ranges) with
+  | Some (g, d), _, _ -> k w g d
+  | None, None, Some (lo, _) when need = 0 && p.at <= lo ->
+      (* No byte to read, at a position every window the walk is in holds. *)
+      k w w.win (p.at + w.disp)
+  | None, _, _ ->
       let ends = extent p.at need in
       let g = var "g" Window in
       let lr, room = room w { p with at = 0 } in
