@@ -78,11 +78,12 @@ let test_tails () =
   check ".iter().position(|&b| b == 0)";
   check ".iter().all(|&b| b == 0)";
   (* A view stops at the end of its window, and the view of a record it
-     holds at the end of the region around that record. *)
-  has "Some(View { buf: buf, off: c, stop: (off + len) })";
+     holds at the end of the region around that record. A view holds the
+     bytes at constant offsets its check proved, its head. *)
+  has "Some(View { buf: buf, off: c, head: head(buf, c), stop: (off + len) })";
   has
-    "Some(tails_body::View { buf: buf, off: ((*self).off + e), stop: \
-     (((*self).off + e) + (e_1 - e)) })";
+    "Some(tails_body::View { buf: buf, off: ((*self).off + e), head: head(buf, \
+     ((*self).off + e)), stop: (((*self).off + e) + (e_1 - e)) })";
   has "let body = match v.body().0 {";
   has "match tails_body::of_view(s) {";
   has "Kind::MissingTerminator";

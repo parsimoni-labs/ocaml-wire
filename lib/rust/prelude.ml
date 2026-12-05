@@ -291,6 +291,16 @@ fn fix<const N: usize>(s: &[u8]) -> &[u8; N] {
     }
 }
 
+// The `N` bytes at `at` of `b` a view holds, zeros past its end: the check
+// that made the view proved them.
+#[inline(always)]
+fn head<const N: usize>(b: &[u8], at: i64) -> &[u8; N] {
+    match usize::try_from(at) {
+        Ok(k) => fix::<N>(b.get(k..).unwrap_or(&[])),
+        Err(_) => Zeros::<N>::BYTES,
+    }
+}
+
 struct Zeros<const N: usize>;
 
 impl<const N: usize> Zeros<N> {

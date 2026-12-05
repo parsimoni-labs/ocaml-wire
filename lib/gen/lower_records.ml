@@ -631,15 +631,16 @@ let view_types (target : Target.t) ~maps ~vals (Decl.T { parts; _ }) =
     | Some (ty, members) -> (ty, members)
     | None -> ([], [])
   in
+  let head (r : Records.record) = if target.slices then r.fixed else 0 in
   match parts.walk with
-  | None -> [ view_type ~stop:false ~inputs:[] ]
+  | None -> [ view_type ~head:0 ~stop:false ~inputs:[] ]
   | Some w ->
       let t = w.views in
       let sub (r : Records.record) =
         let ty, members = of_module r.module_name in
         Ir.Sub
           ( Option.get r.module_name,
-            view_type ~stop:(Records.carries_stop t r) ~inputs:[]
+            view_type ~head:(head r) ~stop:(Records.carries_stop t r) ~inputs:[]
             ::
             (match r.fixed_size with
             | Some _ -> []
@@ -650,7 +651,7 @@ let view_types (target : Target.t) ~maps ~vals (Decl.T { parts; _ }) =
       in
       List.map sub t.records
       @ [
-          view_type
+          view_type ~head:(head t.root)
             ~stop:(Records.carries_stop t t.root)
             ~inputs:t.root.plan.inputs;
         ]

@@ -104,6 +104,7 @@ let helpers =
     "lsr";
     "arr";
     "fix";
+    "head";
   ]
 
 (* A function of the module, named apart from the prelude's helpers: the
@@ -1262,18 +1263,26 @@ and construct cx n args =
       | [] -> c
       | args -> Fmt.str "%s(%s)" c (String.concat ", " (List.mapi arg args)))
   | _ -> (
-      match find_record cx.m n with
-      | Some fields when List.length fields = List.length args ->
-          Fmt.str "%s { %s }" (type_name n)
-            (String.concat ", "
-               (List.map2
-                  (fun (f, t) a -> Fmt.str "%s: %s" (ident f) (coerce cx t a))
-                  fields args))
-      | Some fields ->
+      (* A view that holds its head is made of its buffer and offset, and
+         the head is that of the buffer at the offset. *)
+      let field (f, t) a = Fmt.str "%s: %s" (ident f) (coerce cx t a) in
+      let literal l =
+        Fmt.str "%s { %s }" (type_name n) (String.concat ", " l)
+      in
+      match (find_record cx.m n, args) with
+      | Some fields, _ when List.length fields = List.length args ->
+          literal (List.map2 field fields args)
+      | Some (b :: o :: ("head", _) :: fields), buf :: off :: rest
+        when List.length fields = List.length rest ->
+          literal
+            (field b buf :: field o off
+            :: Fmt.str "head: head(%s, %s)" (expr cx buf) (expr cx off)
+            :: List.map2 field fields rest)
+      | Some fields, _ ->
           refuse "Make %s of %d values: the record has %d fields" n
             (List.length args) (List.length fields)
-      | None when args = [] -> type_name n
-      | None -> Fmt.str "%s(%s)" (type_name n) (args_of cx args))
+      | None, [] -> type_name n
+      | None, _ -> Fmt.str "%s(%s)" (type_name n) (args_of cx args))
 
 (* As Errors: the module's [fail] at the field's path, why as [Kind]. *)
 and err cx at field (error : Ir.error) =
@@ -1396,9 +1405,24 @@ and split cx b ~k (g : guard) scrut pat =
     line cx b "%s"
       (finish k ~statement:true (arms cx scrut [ (pat, g.ok); ("_", g.fail) ]))
 
-(* As Rust_module's views: bytes a test outside proved are [rd]'s, which
-   reads zeros past the end, so no path panics; a window written is [put]'s
-   buffer and offset. *)
+(* The head of the view [v] where [w] is the [known] bytes at its offset
+   and the view holds them apart: their bounds are tested where the view is
+   made, which its check dominates, and not again at each read. *)
+and view_head cx (w : within) =
+  match (w.w_of, w.w_at) with
+  | Get ((Var v as e), "buf"), Get (Var v', "off") when v.id = v'.id -> (
+      match ty_of cx e with
+      | Some (Named n) -> (
+          match Option.bind (find_record cx.m n) (List.assoc_opt "head") with
+          | Some (Fixed (h, _)) when h >= w.known ->
+              Some (h, expr cx (Get (e, "head")))
+          | _ -> None)
+      | _ -> None)
+  | _ -> None
+
+(* As Rust_module's views: bytes a test outside proved are the view's head,
+   or [rd]'s, which reads zeros past the end, so no path panics; a window
+   written is [put]'s buffer and offset. *)
 and within cx b ~k (w : within) =
   let wn = name cx w.w in
   if writes cx w.w then begin
@@ -1425,8 +1449,11 @@ and within cx b ~k (w : within) =
     Hashtbl.replace cx.wins w.w.id Slice
   end
   else begin
-    line cx b "let %s: [u8; %d] = rd::<%d>(%s, %s);" wn w.known w.known
-      (expr cx w.w_of) (expr cx w.w_at);
+    (match view_head cx w with
+    | Some (h, head) -> line cx b "let %s: &[u8; %d] = %s;" wn h head
+    | None ->
+        line cx b "let %s: [u8; %d] = rd::<%d>(%s, %s);" wn w.known w.known
+          (expr cx w.w_of) (expr cx w.w_at));
     Hashtbl.replace cx.wins w.w.id Copy
   end;
   stmts cx b ~k w.in_

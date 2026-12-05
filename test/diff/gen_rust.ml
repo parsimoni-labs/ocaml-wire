@@ -406,7 +406,7 @@ let rust_only label c msg =
 
 (* Op 8, of [Schemas.checked] alone, whose records break its constraints:
    the record its accessors read with no check, from a view the crate
-   builds, then encoded. *)
+   builds, its head the bytes [buf] starts with or zeros, then encoded. *)
 let raw c =
   if c.label <> "checked" then ""
   else
@@ -415,7 +415,8 @@ let raw c =
     in
     Fmt.str
       "            8 => {\n\
-      \                let v = m::View { buf, off: 0 };\n\
+      \                let v = m::View { buf, off: 0, head: \
+       buf.first_chunk().unwrap_or(&[0; _]) };\n\
       \                let r = m::Record { %s };\n\
       \                match m::encode(&r, out, off) { Ok(()) => 0, Err(e) => \
        err(e, res, txt) }\n\
