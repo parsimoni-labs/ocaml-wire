@@ -2,7 +2,6 @@ Tiny OCaml
   min_size: printed
   check': printed
   refused: printed
-  validate: printed, CheckProof, RoundTrip
   decode: printed, CheckProof, RoundTrip
   check: printed, CheckProof, RoundTrip
   a: printed
@@ -13,6 +12,7 @@ Tiny OCaml
   write: printed, WriteProof, RoundTrip
   encode: printed, WriteProof, RoundTrip
   size: printed
+  validate: printed, CheckProof, RoundTrip
   fold_step_within: printed, StepProof
   fold_step: printed, StepProof
   fold_step_index_frame: printed, FramesProof
@@ -32,7 +32,6 @@ Tiny OxCaml
   min_size: printed
   check': printed
   refused: printed
-  validate: printed, OxCheckProof, OxRoundTrip
   decode: printed, OxCheckProof, OxRoundTrip
   check: printed, OxCheckProof, OxRoundTrip
   a: printed
@@ -43,6 +42,7 @@ Tiny OxCaml
   write: printed, OxWriteProof, OxRoundTrip
   encode: printed, OxWriteProof, OxRoundTrip
   size: printed
+  validate: printed, OxCheckProof, OxRoundTrip
   fold_step_within: printed, OxStepProof
   fold_step: printed, OxStepProof
   fold_step_index_frame: printed, OxFramesProof
@@ -61,7 +61,6 @@ Tiny files: Tiny.Flat.fsti Tiny.Flat.fst Tiny.Visitor.fsti Tiny.Step.fst Tiny.St
 Ethernet OCaml
   min_size: printed
   check': printed
-  validate: printed, CheckProof
   decode: refused, Named record: the type it names is not printed, refused for its own node
   check: printed, CheckProof
   dst: refused, String Fixed: F* has no model of an OCaml string
@@ -73,6 +72,7 @@ Ethernet OCaml
   write: refused, String Fixed: F* has no model of an OCaml string
   encode: refused, Named record: the type it names is not printed, refused for its own node
   size: refused, Named record: the type it names is not printed, refused for its own node
+  validate: printed, CheckProof
   fold_step_within: printed, StepProof
   fold_step: printed, StepProof
   fold_step_index_frame: printed, FramesProof
@@ -91,7 +91,6 @@ Ethernet OCaml
 Ethernet OxCaml
   min_size: printed
   check': printed
-  validate: printed, OxCheckProof
   decode: refused, Named record: the type it names is not printed, refused for its own node
   check: printed, OxCheckProof
   dst: refused, String Fixed: F* has no model of an OCaml string
@@ -103,6 +102,7 @@ Ethernet OxCaml
   write: refused, String Fixed: F* has no model of an OCaml string
   encode: refused, Named record: the type it names is not printed, refused for its own node
   size: refused, Named record: the type it names is not printed, refused for its own node
+  validate: printed, OxCheckProof
   fold_step_within: printed, OxStepProof
   fold_step: printed, OxStepProof
   fold_step_index_frame: printed, OxFramesProof
@@ -128,7 +128,6 @@ Gate OCaml
   refused_o_x2: printed
   refused_x2: printed
   refused: printed
-  validate: printed, CheckProof
   check: printed, CheckProof
   tag: printed
   o: refused, a window of a computed term: a window is a position in the function's buffer
@@ -139,6 +138,7 @@ Gate OCaml
   rejected: printed
   decode: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
   encode: refused, Named record: the type it names is not printed, refused for its own node
+  validate: printed, CheckProof
   step_o_x: printed
   step_o: printed
   step_x: printed
@@ -168,7 +168,6 @@ Gate OxCaml
   refused_o_x2: printed
   refused_x2: printed
   refused: printed
-  validate: printed, OxCheckProof
   check: printed, OxCheckProof
   tag: printed
   o: refused, a window of a computed term: a window is a position in the function's buffer
@@ -179,6 +178,7 @@ Gate OxCaml
   rejected: printed
   decode: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
   encode: refused, Named record: the type it names is not printed, refused for its own node
+  validate: printed, OxCheckProof
   step_o_x: printed
   step_o: printed
   step_x: printed
@@ -208,7 +208,6 @@ Region OCaml
   refused_o_x2: printed
   refused_x2: printed
   refused: printed
-  validate: printed, CheckProof
   check: printed, CheckProof
   tag: printed
   len: printed
@@ -220,6 +219,7 @@ Region OCaml
   rejected: printed
   decode: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
   encode: refused, Named record: the type it names is not printed, refused for its own node
+  validate: printed, CheckProof
   step_o_x: printed
   step_o_a: printed
   step_x: printed
@@ -250,7 +250,6 @@ Region OxCaml
   refused_o_x2: printed
   refused_x2: printed
   refused: printed
-  validate: printed, OxCheckProof
   check: printed, OxCheckProof
   tag: printed
   len: printed
@@ -262,6 +261,7 @@ Region OxCaml
   rejected: printed
   decode: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
   encode: refused, Named record: the type it names is not printed, refused for its own node
+  validate: printed, OxCheckProof
   step_o_x: printed
   step_o_a: printed
   step_x: printed

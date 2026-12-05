@@ -258,7 +258,6 @@ module type S = sig
   include RECORD
 
   val min_size : int
-  val validate : bytes -> off:int -> (unit, Wire.Error.t) result
   val decode : bytes -> off:int -> (record, Wire.Error.t) result
   val encode : record -> bytes -> off:int -> unit
 end

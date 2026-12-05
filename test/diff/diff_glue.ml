@@ -291,7 +291,7 @@ module Record = struct
   let shown r = List.filter (fun f -> Option.is_some f.plain) r.fields
 
   let calls r = function
-    | Validate -> [ "validate" ]
+    | Validate -> [ "check" ]
     | Decode -> [ "decode"; "encode"; "size" ]
     | Encode -> [ "decode"; "encode" ]
     | Check -> "check" :: List.map (fun f -> f.acc) (shown r)
@@ -306,7 +306,7 @@ module Record = struct
   let bind l = if l = [] then "_" else "v"
 
   let pp_op r ppf = function
-    | Validate -> Fmt.pf ppf "(fun b o -> M.validate b ~off:o)"
+    | Validate -> Fmt.pf ppf "(fun b o -> Result.map ignore (M.check b ~off:o))"
     | Decode ->
         Fmt.pf ppf
           "(fun b o ->@\n\

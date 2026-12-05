@@ -3,11 +3,11 @@
     [Wire_ocaml] writes the {e generated} form of a codec: an OCaml module with
     the concepts of the interpreted form, the views of {!Wire.View}, under the
     same names. [check], which answers a view of type [t] or the codec's error,
-    and [decode], [validate] and [encode] are values of the module; each field
-    is a function of a view named after it, its accessor, with [set_<field>]
-    beside it where a store keeps the record valid; and the module has the folds
-    named when it is generated, [fold] by default, each with its iter beside it,
-    [iter] by default. Switching from one form to the other is a rename:
+    and [decode] and [encode] are values of the module; each field is a function
+    of a view named after it, its accessor, with [set_<field>] beside it where a
+    store keeps the record valid; and the module has the folds named when it is
+    generated, [fold] by default, each with its iter beside it, [iter] by
+    default. Switching from one form to the other is a rename:
     [View.check packet buf ~off] is [Space_packet.check buf ~off], and
     [View.get v apid] is [Space_packet.apid v]. {{!modules}The generated module}
     gives the signatures every module meets.
@@ -53,9 +53,8 @@
 
 type target = [ `OCaml | `OxCaml ]
 (** The compiler the generated code is for. [`OxCaml] adds [[@zero_alloc]]
-    checks on [write] and on the check [validate] runs, holds the values its
-    walks read as unboxed [int64_u], and takes some buffers [local]
-    ({!modules}). *)
+    checks on [write] and on the walk [check] runs, holds the values its walks
+    read as unboxed [int64_u], and takes some buffers [local] ({!modules}). *)
 
 type map = Wire_gen.map
 (** The type for a {!Wire.map} the generated code calls by its OCaml path. *)
@@ -141,11 +140,11 @@ val v :
     for arm64 (NEON) and amd64 (SSE) only.
 
     Each input parameter of [c] ({!Wire.Param.input}) is a labelled argument,
-    after [~off], of [check], [validate], [decode], [encode] and [size], in the
-    carrier of its type; the view holds it. Each output parameter
-    ({!Wire.Param.output}) is an accessor of the view, which runs the actions of
-    the record again: it answers what {!Wire.Param.get} reads once
-    {!Wire.Codec.decode} has set it. [encode] runs no action.
+    after [~off], of [check], [decode], [encode] and [size], in the carrier of
+    its type; the view holds it. Each output parameter ({!Wire.Param.output}) is
+    an accessor of the view, which runs the actions of the record again: it
+    answers what {!Wire.Param.get} reads once {!Wire.Codec.decode} has set it.
+    [encode] runs no action.
 
     Raises [Invalid_argument], naming the field and the reason, for a codec no
     module covers: parameters of a record another holds, a parameter that is not
@@ -230,12 +229,12 @@ val main : t list -> unit
     where its answer is matched, builds neither the view nor its [Ok]; the error
     of a refused record is found out of line. Every accessor and setter takes
     [t @ local], and an accessor of an integer or a presence is [[@zero_alloc]].
-    [validate], [decode], [encode] and [write] of a module that holds a record
-    of constant size take [bytes @ local], so the buffer may be on the caller's
-    stack; [fold], and [validate], [decode] and [encode] of a module that walks
-    its record take their buffer global. A function of a [local] value is no
-    function of a global one, so such a module meets these signatures with those
-    modes, and a test ascribes it to that copy of them. *)
+    [decode], [encode] and [write] of a module that holds a record of constant
+    size take [bytes @ local], so the buffer may be on the caller's stack;
+    [fold], and [decode] and [encode] of a module that walks its record take
+    their buffer global. A function of a [local] value is no function of a
+    global one, so such a module meets these signatures with those modes, and a
+    test ascribes it to that copy of them. *)
 
 (** The records of a codec and their views, which every module and submodule
     has. *)
@@ -261,11 +260,6 @@ module type S = sig
 
   val min_size : int
   (** [min_size] is the fewest bytes a record takes. *)
-
-  val validate : bytes -> off:int -> (unit, Wire.Error.t) result
-  (** [validate buf ~off] is [Ok ()] if the record at [off] in [buf] passes the
-      codec's checks, and the codec's error otherwise. Raises [Invalid_argument]
-      if [off] is negative. *)
 
   val decode : bytes -> off:int -> (record, Wire.Error.t) result
   (** [decode buf ~off] is the record at [off] in [buf], or the codec's error.

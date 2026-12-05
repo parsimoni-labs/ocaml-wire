@@ -1476,10 +1476,10 @@ let fold_doc name =
      the whole slots of [stride] bytes, or in the frames of [lens.(i)] bytes \
      at [offs.(i)], each checked in its window alone. A refused record is \
      passed to [invalid], or stops the fold with [Error (e, acc)], [e] the \
-     error {!validate} answers on its window. Raises [Invalid_argument] for \
-     [~invalid] with records back to back, a [stride] that is not positive, \
-     [~stride] with [~offs] or [~lens], [~offs] without [~lens] and [offs] and \
-     [lens] of different lengths."
+     error {!check} answers on the bytes of its window alone. Raises \
+     [Invalid_argument] for [~invalid] with records back to back, a [stride] \
+     that is not positive, [~stride] with [~offs] or [~lens], [~offs] without \
+     [~lens] and [offs] and [lens] of different lengths."
     name
 
 (* The fold of records back to back, which takes no [invalid]. *)

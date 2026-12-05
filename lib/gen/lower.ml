@@ -127,6 +127,14 @@ let refused target (parts : Parts.t) ~min_size ~opt ~size =
   | Some (f, held) -> (Some f, held)
   | None -> (None, [])
 
+(* The members a module checks with and the folds' steps. OCaml's
+   [validate] is the loops' own, which find the error of a refused window
+   with it: it sits with the steps, after the views, and goes where nothing
+   calls it. *)
+let placed (target : Target.t) ~validate ~decode ~check folds =
+  if target.slices then ([ validate; decode; check ], folds)
+  else ([ decode; check ], Option.to_list validate @ folds)
+
 (* The members of [d] that check its records, [readers] the other members of
    the module. [check'], [check_written'] and [refused] are written only
    where a member reads them. A member built from a part Lower does not
@@ -134,18 +142,18 @@ let refused target (parts : Parts.t) ~min_size ~opt ~size =
 let items (target : Target.t) (Decl.T d) ~types ~readers ~left ~why =
   let parts = d.parts in
   let walk_plan, size = walked parts in
+  let min_size = min_size d.codec in
   let record_plan = Option.map fst parts.record in
   let opt name f = C.lowered ~left:(left name) f in
   let built = built ~left ~why in
   let check', check_written' = checks target walk_plan ~size ~opt in
   let stop = views_stop parts in
-  let refused, held =
-    refused target parts ~min_size:(min_size d.codec) ~opt ~size
-  in
+  let refused, held = refused target parts ~min_size ~opt ~size in
   let validate =
     built "validate"
       [ ("check'", Option.is_some check'); ("refused", Option.is_some refused) ]
-      (fun () -> Some (C.validate target (Option.get walk_plan) ~size))
+      (fun () ->
+        Some (C.validate target (Option.get walk_plan) ~size ~min_size))
   in
   let check =
     built "check"
@@ -154,9 +162,7 @@ let items (target : Target.t) (Decl.T d) ~types ~readers ~left ~why =
         ("refused", Option.is_some refused || frame_only walk_plan ~size);
       ]
       (fun () ->
-        Some
-          (C.check target (Option.get walk_plan) ~min_size:(min_size d.codec)
-             ~size ~stop))
+        Some (C.check target (Option.get walk_plan) ~min_size ~size ~stop))
   in
   (* A record of variable size decodes through its values, which
      {!Lower_records} writes. *)
@@ -173,12 +179,11 @@ let items (target : Target.t) (Decl.T d) ~types ~readers ~left ~why =
           opt "decode" (fun () ->
               C.decode target (Option.get record_plan) ~size:(Option.get size)))
   in
-  let folds = fold_steps target parts ~opt in
+  let own, steps =
+    placed target ~validate ~decode ~check (fold_steps target parts ~opt)
+  in
   let members, steps =
-    members ~readers
-      ~callees:[ check'; check_written'; refused ]
-      [ validate; decode; check ]
-      folds
+    members ~readers ~callees:[ check'; check_written'; refused ] own steps
   in
   (members, steps, held)
 

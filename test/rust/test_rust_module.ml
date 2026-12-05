@@ -218,7 +218,7 @@ let test_params () =
   has
     "pub fn check(buf: &[u8], off: usize, len: usize, n: u8, total: u16) -> \
      Check<'_> {";
-  has "pub fn validate(buf: &[u8], off: usize, n: u8, total: u16)";
+  has "pub fn validate(buf: &[u8], off: usize, len: usize, n: u8, total: u16)";
   has "pub fn decode(buf: &[u8], off: usize, n: u8, total: u16)";
   has "buf: &mut [u8], off: usize, n: u8, total: u16) -> Result<(), Error> {";
   has ", n: u8, total: u16) -> Result<usize, Error> {";

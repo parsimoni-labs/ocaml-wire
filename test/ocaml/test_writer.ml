@@ -135,32 +135,32 @@ let test_accessors () =
     ~read:(fun buf ->
       match G_ipv4.check buf ~off:0 with
       | Ok v -> [ u16 (G_ipv4.frag v); i32 (G_ipv4.src v); u32 (G_ipv4.dst v) ]
-      | Error _ ->
-          ok (G_ipv4.validate buf ~off:0);
+      | Error e ->
+          ok (Error e : (unit, Error.t) result);
           []);
   viewed ~fix:fix_checked Schemas.checked
     ~get:(fun (_, _, _, _, proto) -> [ string_of_int (UInt8.to_int proto) ])
     ~read:(fun buf ->
       match G_checked.check buf ~off:0 with
       | Ok v -> [ string_of_int (UInt8.to_int (G_checked.proto v)) ]
-      | Error _ ->
-          ok (G_checked.validate buf ~off:0);
+      | Error e ->
+          ok (Error e : (unit, Error.t) result);
           []);
   viewed Schemas.mixed
     ~get:(fun (_, _, _, _, _, f, _, h) -> [ i32 f; string_of_int h ])
     ~read:(fun buf ->
       match G_mixed.check buf ~off:0 with
       | Ok v -> [ i32 (G_mixed.f v); string_of_int (G_mixed.h v) ]
-      | Error _ ->
-          ok (G_mixed.validate buf ~off:0);
+      | Error e ->
+          ok (Error e : (unit, Error.t) result);
           []);
   viewed Schemas.eth
     ~get:(fun (_, src, _) -> [ src ])
     ~read:(fun buf ->
       match G_eth.check buf ~off:0 with
       | Ok v -> [ G_eth.src v ]
-      | Error _ ->
-          ok (G_eth.validate buf ~off:0);
+      | Error e ->
+          ok (Error e : (unit, Error.t) result);
           [])
 
 (* The module of [c] for the OCaml target, with no fold ([ml]) or with a

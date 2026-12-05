@@ -73,12 +73,16 @@
       buffer and the view's offset. The record still passes its check; a value
       its field cannot hold and a record past the end of [buf] are refused. Any
       other field is written by [encode].
-    - [MIN_SIZE], the fewest bytes a record takes; [validate(buf, off)], which
-      answers the codec's error; [decode(buf, off)], the record as the module's
-      [Record], a field of bytes borrowing [buf]; [encode(r, buf, off)]; and
-      [size(r)], the bytes [encode] writes. Each record a field holds has its
-      [Record] and [size]. A [Record] literal names each field, as the labels of
-      the OCaml [write] do, so [encode] takes the place of [write].
+    - [MIN_SIZE], the fewest bytes a record takes; [validate], which takes the
+      arguments [check] takes and answers the codec's error where [check]
+      refuses the record, the error a [Check] does not hold:
+      [validate(buf, off, len)] that of the [len] bytes at [off], the end of
+      input where [buf] does not hold them; [decode(buf, off)], the record as
+      the module's [Record], a field of bytes borrowing [buf];
+      [encode(r, buf, off)]; and [size(r)], the bytes [encode] writes. Each
+      record a field holds has its [Record] and [size]. A [Record] literal names
+      each field, as the labels of the OCaml [write] do, so [encode] takes the
+      place of [write].
     - With [~fold], [fold(buf, records, init, invalid, f)], the OCaml [fold]:
       [records] places the records, [Records::BackToBack],
       [Records::Slots(stride)] or [Records::Frames(offs, lens)], where the OCaml

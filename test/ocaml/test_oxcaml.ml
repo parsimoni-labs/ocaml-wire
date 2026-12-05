@@ -133,6 +133,7 @@ let test_interfaces () =
       "no_error";
       "cast";
       "codec_name";
+      "validate";
       "validate_written";
       "is_valid";
     ];

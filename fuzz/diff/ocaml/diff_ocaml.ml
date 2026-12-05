@@ -1,7 +1,7 @@
 open Wire.Private
 module T = Types
 
-(* [View.check], its view dropped: the answer a generated [validate] gives. *)
+(* [View.check], its view dropped: the error a generated [check] answers. *)
 let view_check c buf ~off = Result.map ignore (Wire.View.check c buf ~off)
 
 type t = {
