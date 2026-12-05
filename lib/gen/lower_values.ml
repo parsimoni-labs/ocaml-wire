@@ -187,7 +187,7 @@ and value_of : type a. vals -> Ir.t -> string -> a T.typ -> Ir.ty * Ir.t =
   | T.Enum { base; _ } -> value vc v l base
   | T.Map { inner; _ } -> value vc v l inner
   | T.Optional_or { inner; _ } -> value vc v l inner
-  | T.Unit -> fail "the unit field %s" l
+  | T.Unit -> (Unit, Seq [])
   | T.Codec { codec_id; _ } -> (
       match sub_of vc.r l with
       | Some m ->
@@ -1039,7 +1039,10 @@ let record_members vc ~codec =
     let r = r () and ins = ins () in
     fn ~doc:"[size r] is the number of bytes {!val-encode} writes for [r]."
       "size"
-      (C.formals ins @ [ (Ir.Pos, r) ])
+      (* Labelled, the inputs come first, as [~n r]; positional, after the
+         record, as [size(r, n)]. *)
+      (if vc.target.labels then C.formals ins @ [ (Ir.Pos, r) ]
+       else (Ir.Pos, r) :: C.formals ins)
       ret
       (Call ("size_at", [ (Ir.Pos, Ir.Var r); (Pos, int 0) ] @ C.actuals ins))
   in
