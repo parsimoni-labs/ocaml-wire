@@ -457,7 +457,15 @@ and pp_error ppf e =
    requires. A guard of a length known only at run time proves none of them;
    when that length is a variable, [spans] maps the window to it, as a
    [Spans] its function requires does. A window is bound once, so [spans] is
-   one table for the module. *)
+   one table for the module, as is [places], where each window lies.
+
+   A [Within] that claims bytes at a position its caller gives, one its
+   parameters make, holds them only where the function's [requires] say so,
+   [Holds] of its window, and each call checks it as it checks any
+   requirement: the caller holds a window of those bytes at that place. One
+   under a test of a [bool] parameter, the test its caller made, and one at
+   a position the function makes, at a loop's index or frame or past a field
+   it read, whose tests the loops' proofs cover, are taken as given. *)
 
 module Imap = Map.Make (Int)
 
@@ -470,7 +478,12 @@ type cx = {
   is : (int, t) Hashtbl.t;
       (** The term a variable is: its [Let], or the [Is] its function requires.
       *)
+  places : (int, t * t) Hashtbl.t;
+      (** The window and the position each window lies at. *)
+  params : (int, unit) Hashtbl.t;  (** Those of the function checked. *)
   mutable fn : string;
+  mutable held : (int * int) list;
+      (** The windows the function checked requires, and their bytes. *)
 }
 
 let fail_wf cx fmt = Fmt.kstr (fun s -> raise (Ill (cx.fn ^ ": " ^ s))) fmt
@@ -528,6 +541,60 @@ let rec subst arg e =
 let holds known (w : var) n =
   match Imap.find_opt w.id known with Some m -> m >= n | None -> false
 
+(* The terms of [e], a sum, that are not constants, and the sum of those
+   that are. *)
+let rec offset (e : t) =
+  match e with
+  | Int (_, c) -> ([], Int64.to_int c)
+  | Op (_, Add, a, b) ->
+      let ta, ca = offset a and tb, cb = offset b in
+      (ta @ tb, ca + cb)
+  | e -> ([ e ], 0)
+
+(* Where [e] lies: the window no other one holds, the terms of its offset in
+   it that are not constants, and the sum of those that are. *)
+let rec place cx (e : t) =
+  match e with
+  | Var w -> (
+      match Hashtbl.find_opt cx.places w.id with
+      | Some (of_, at) ->
+          let root, terms, c = place cx of_ in
+          let terms', c' = offset at in
+          (root, List.sort compare (terms @ terms'), c + c')
+      | None -> (Some w.id, [], 0))
+  | _ -> (None, [ e ], 0)
+
+(* Whether the caller, in [known], holds a window of [n] bytes at [at] of
+   the window [w]. *)
+let holds_at cx known (w : var) at n =
+  let root, terms, c = place cx (Var w) in
+  let terms', c' = offset at in
+  let want = (root, List.sort compare (terms @ terms'), c + c') in
+  Option.is_some root
+  && Imap.exists
+       (fun x m ->
+         let r, ts, cx' = place cx (Var { w with id = x }) in
+         let wr, wts, wc = want in
+         r = wr && ts = wts && cx' <= wc && wc + n <= cx' + m)
+       known
+
+(* The window a [Within] of [f]'s body binds as [v], and where. *)
+let opened (f : fn) (v : var) =
+  let found = ref None in
+  let rec go (e : t) =
+    match e with
+    | Within { win; of_; at; _ } when win.id = v.id -> found := Some (of_, at)
+    | e ->
+        ignore
+          (map
+             (fun c ->
+               go c;
+               c)
+             e)
+  in
+  go f.body;
+  !found
+
 let meets cx known name args =
   match Hashtbl.find_opt cx.fns name with
   | None -> ()
@@ -536,11 +603,17 @@ let meets cx known name args =
       List.iter
         (function
           | Holds (p, n) -> (
-              match arg p with
-              | Some (Var w) when holds known w n -> ()
-              | _ ->
-                  fail_wf cx "the call of %s passes %a no window of %d bytes"
-                    name pp_var p n)
+              let bad () =
+                fail_wf cx "the call of %s passes %a no window of %d bytes" name
+                  pp_var p n
+              in
+              match (arg p, opened callee p) with
+              | Some (Var w), _ when holds known w n -> ()
+              | None, Some (Var b, at) -> (
+                  match arg b with
+                  | Some (Var w) when holds_at cx known w (subst arg at) n -> ()
+                  | _ -> bad ())
+              | _ -> bad ())
           | Spans (p, q) -> (
               match (arg p, arg q) with
               | Some (Var w), Some (Var n)
@@ -563,6 +636,31 @@ let meets cx known name args =
           | Decreases _ -> ())
         callee.requires
 
+(* Whether [e], a position, is one the caller gives: it reads parameters of
+   the function checked and nothing else but constants. *)
+let given_by_caller cx (e : t) =
+  let rec go (e : t) =
+    match e with
+    | Var x -> if Hashtbl.mem cx.params x.id then Some true else None
+    | Int _ -> Some false
+    | Op (_, _, a, b) -> (
+        match (go a, go b) with Some a, Some b -> Some (a || b) | _ -> None)
+    | Conv { e; _ } -> go e
+    | _ -> None
+  in
+  go e = Some true
+
+(* That the [n] bytes a [Within] binds as [win] at [at] are established: at
+   a position the caller gives, by the function's [requires] or under a test
+   of a [bool] parameter, the caller's test. *)
+let justified cx ~tested (win : var) at n =
+  let required = List.exists (fun (x, m) -> x = win.id && m >= n) cx.held in
+  if given_by_caller cx at && not (required || tested) then
+    fail_wf cx
+      "a window of %d bytes at %a, a position its caller gives, which its \
+       requires do not establish"
+      n pp at
+
 let rec check cx known e =
   let go = check cx known in
   let args = List.iter (fun (_, a) -> go a) in
@@ -575,6 +673,11 @@ let rec check cx known e =
     ->
       go a;
       go b
+  | If ((Var k as a), (Within _ as b), c)
+    when k.ty = Bool && Hashtbl.mem cx.params k.id ->
+      go a;
+      within cx known ~tested:true b;
+      go c
   | Checked (_, _, a, b, c) | If (a, b, c) -> List.iter go [ a; b; c ]
   | Load { win; at; width; _ } -> access cx known "load" win at width
   | Store { win; at; width; value; _ } ->
@@ -583,16 +686,13 @@ let rec check cx known e =
   | Guard { win; of_; at; len; fails; rest; ok; fail } ->
       List.iter go [ of_; at; len; fails ];
       bind cx win;
+      Hashtbl.replace cx.places win.id (of_, at);
       Option.iter (bind cx) rest;
       (match len with Var n -> Hashtbl.replace cx.spans win.id n.id | _ -> ());
       let n = match len with Int (_, n) -> Int64.to_int n | _ -> 0 in
       check cx (Imap.add win.id n known) ok;
       go fail
-  | Within { win; of_; at; known = n; in_ } ->
-      go of_;
-      go at;
-      bind cx win;
-      check cx (Imap.add win.id n known) in_
+  | Within _ -> within cx known ~tested:false e
   | Let (x, a, b) ->
       go a;
       bind cx x;
@@ -651,6 +751,16 @@ let rec check cx known e =
       bind cx err;
       go handler
 
+and within cx known ~tested = function
+  | Within { win; of_; at; known = n; in_ } ->
+      check cx known of_;
+      check cx known at;
+      if n > 0 then justified cx ~tested win at n;
+      bind cx win;
+      Hashtbl.replace cx.places win.id (of_, at);
+      check cx (Imap.add win.id n known) in_
+  | e -> check cx known e
+
 let rec fns_of acc = function
   | Fn f -> f :: acc
   | Rec fs -> List.rev_append fs acc
@@ -659,7 +769,16 @@ let rec fns_of acc = function
 
 let check_fn cx (f : fn) =
   cx.fn <- f.name;
-  List.iter (fun (_, x) -> bind cx x) f.params;
+  Hashtbl.reset cx.params;
+  List.iter
+    (fun (_, (x : var)) ->
+      bind cx x;
+      Hashtbl.replace cx.params x.id ())
+    f.params;
+  cx.held <-
+    List.filter_map
+      (function Holds (w, n) -> Some (w.id, n) | _ -> None)
+      f.requires;
   let known =
     List.fold_left
       (fun k -> function
@@ -689,7 +808,10 @@ let wf (m : modl) =
       bound = Hashtbl.create 64;
       spans = Hashtbl.create 16;
       is = Hashtbl.create 16;
+      places = Hashtbl.create 64;
+      params = Hashtbl.create 16;
       fn = m.name;
+      held = [];
     }
   in
   List.iter (fun (f : fn) -> Hashtbl.replace cx.fns f.name f) fns;

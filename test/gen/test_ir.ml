@@ -128,10 +128,67 @@ let test_wf () =
   | Error e -> Alcotest.failf "a measure of no loop: refused as %S" e
   | Ok () -> Alcotest.fail "a measure of no loop: accepted"
 
+(* [opens] reads the two bytes at the position [p] of its buffer, which
+   only its caller's test establishes; [caller] guards four bytes at [off]
+   and calls it at [at off]. *)
+let opens ?(tested = false) requires : Ir.item =
+  let buf = Ir.var "buf" Window and p = Ir.var "p" (Rep Int) in
+  let w = Ir.var "w" Window and k = Ir.var "k" Bool in
+  let within : Ir.t =
+    Within { win = w; of_ = Var buf; at = Var p; known = 2; in_ = load w }
+  in
+  if tested then
+    fn "opens"
+      [ (Pos, buf); (Pos, k); (Pos, p) ]
+      (If (Var k, within, Int (Int, 0L)))
+  else fn "opens" [ (Pos, buf); (Pos, p) ] ~requires:(requires w) within
+
+let caller ~at : Ir.item =
+  let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
+  let win = Ir.var "win" Window in
+  fn "caller"
+    [ (Pos, buf); (Pos, off) ]
+    (Guard
+       {
+         win;
+         of_ = Var buf;
+         at = Var off;
+         len = Int (Int, 4L);
+         fails = Bool false;
+         rest = None;
+         ok = Call ("opens", [ (Pos, Var buf); (Pos, at off) ]);
+         fail = Int (Int, -1L);
+       })
+
+let test_within () =
+  let wf name ?why items =
+    let rec mem why i s =
+      i + String.length why <= String.length s
+      && (String.sub s i (String.length why) = why || mem why (i + 1) s)
+    in
+    match (Ir.wf { name = "m"; doc = ""; wide = false; items }, why) with
+    | Ok (), None -> ()
+    | Ok (), Some _ -> Alcotest.failf "%s: accepted" name
+    | Error e, Some why when mem why 0 e -> ()
+    | Error e, _ -> Alcotest.failf "%s: refused as %S" name e
+  in
+  let plus k off : Ir.t = Op (Int, Add, Var off, Int (Int, k)) in
+  let holds w = [ Ir.Holds (w, 2) ] in
+  wf "a window at a position the caller gives, which no requires state"
+    ~why:"opens: a window of 2 bytes at p/"
+    [ opens (fun _ -> []) ];
+  wf "the window its requires state, at a call that holds it"
+    [ opens holds; caller ~at:(plus 2L) ];
+  wf "a call that does not hold those bytes"
+    ~why:"caller: the call of opens passes w/"
+    [ opens holds; caller ~at:(plus 3L) ];
+  wf "a window under a test of a bool parameter" [ opens ~tested:true holds ]
+
 let suite =
   ( "ir",
     [
       Alcotest.test_case "fresh variables" `Quick test_fresh;
       Alcotest.test_case "pp" `Quick test_pp;
       Alcotest.test_case "wf" `Quick test_wf;
+      Alcotest.test_case "wf: a window the caller gives" `Quick test_within;
     ] )

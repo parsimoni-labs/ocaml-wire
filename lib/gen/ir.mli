@@ -138,7 +138,11 @@ type t =
   | Within of { win : var; of_ : t; at : t; known : int; in_ : t }
       (** [in_] with [win] the window at [at] of [of_] that a test outside the
           function proved to hold [known] bytes: a view's check, a frame loop's
-          bound. {!wf} takes it as given; the loops' proofs cover it. *)
+          bound, the caller's guard. At a position the caller gives, one only
+          the function's parameters make, the function {!constructor-Holds} the
+          window: {!wf} refuses it otherwise, unless a test of a [bool]
+          parameter holds it. Elsewhere {!wf} takes it as given; the loops'
+          proofs cover it. *)
   | Let of var * t * t
   | Mut of var * t * t
       (** A mutable local: [let mutable], a [ref], [let mut]. *)
@@ -216,13 +220,15 @@ type attr =
           is the brand. *)
 
 (** What a caller establishes: [Holds (w, n)] that the window [w] holds [n]
-    bytes, [Spans (w, n)] that it holds the [n] bytes the variable [n] counts,
-    as a frame its [stop], [Is (x, e)] that [x] is [e], as [length] is
-    [Length buf]: [e] itself, a variable a {!constructor-Let} binds to [e], or a
-    parameter its function requires to be [e]. And what the function's loops do,
-    which F* proves: [Decreases (x, m)] that the loop that steps [x], a
-    {!constructor-While} whose body sets it or a {!constructor-Join} that takes
-    it and jumps to itself, lowers [m], at least [0], each iteration. *)
+    bytes, [w] a parameter or the window a {!constructor-Within} of the body
+    opens at a position the caller gives, [Spans (w, n)] that it holds the [n]
+    bytes the variable [n] counts, as a frame its [stop], [Is (x, e)] that [x]
+    is [e], as [length] is [Length buf]: [e] itself, a variable a
+    {!constructor-Let} binds to [e], or a parameter its function requires to be
+    [e]. And what the function's loops do, which F* proves: [Decreases (x, m)]
+    that the loop that steps [x], a {!constructor-While} whose body sets it or a
+    {!constructor-Join} that takes it and jumps to itself, lowers [m], at least
+    [0], each iteration. *)
 type req =
   | Holds of var * int
   | Spans of var * var
@@ -275,5 +281,6 @@ val pp : Format.formatter -> t -> unit
 
 val wf : modl -> (unit, string) result
 (** [wf m] checks that each variable is bound once, each load and store lies
-    inside its window, and each call meets its callee's {!field-requires}; the
-    error names the first that does not. *)
+    inside its window, each {!constructor-Within} at a position the caller gives
+    holds the bytes the function's {!field-requires} state, and each call meets
+    its callee's {!field-requires}; the error names the first that does not. *)
