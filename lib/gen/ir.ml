@@ -542,13 +542,14 @@ let holds known (w : var) n =
   match Imap.find_opt w.id known with Some m -> m >= n | None -> false
 
 (* The terms of [e], a sum, that are not constants, and the sum of those
-   that are. *)
+   that are; a position is the same held as an [int] or an [int64_u]. *)
 let rec offset (e : t) =
   match e with
   | Int (_, c) -> ([], Int64.to_int c)
   | Op (_, Add, a, b) ->
       let ta, ca = offset a and tb, cb = offset b in
       (ta @ tb, ca + cb)
+  | Conv { e; _ } -> offset e
   | e -> ([ e ], 0)
 
 (* Where [e] lies: the window no other one holds, the terms of its offset in
