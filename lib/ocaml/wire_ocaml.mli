@@ -92,9 +92,12 @@ type reduce = Wire_gen.reduce
 val reduce : ?name:string -> 'a Wire.Reduce.t -> reduce
 (** [reduce ~name r] is the function [name] (defaults to ["reduce"]) of the
     module, {!Wire.View.reduce} of its codec and [r]:
-    [name : ?stride:int -> bytes -> ('a, Error.t * 'a) result]. Its expressions
-    are compiled into the module: the walk of each record hands the fields they
-    read to straight-line code, with no closure of the caller's. *)
+    [name : ?stride:int -> ?offs:int array -> ?lens:int array -> bytes -> ('a,
+     Error.t * 'a) result], the records back to back, in slots of [stride] bytes
+    or in the frames of [lens.(i)] bytes at [offs.(i)], as {!Wire.View.reduce}
+    places them. Its expressions are compiled into the module: the walk of each
+    record hands the fields they read to straight-line code, with no closure of
+    the caller's. *)
 
 type t
 (** The type for the module generated from a codec. *)
