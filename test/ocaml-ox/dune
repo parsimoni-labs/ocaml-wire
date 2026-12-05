@@ -8,6 +8,9 @@
  (files ../ocaml/test_wire_ocaml.{ml,mli}))
 
 (copy_files
+ (files ../ocaml/test_oxcaml.{ml,mli}))
+
+(copy_files
  (files ../ocaml/test_view_module.{ml,mli}))
 
 (copy_files
@@ -363,6 +366,7 @@
   (= %{ocaml-config:ox} true))
  (modules
   test_wire_ocaml
+  test_oxcaml
   test_view_module
   test_writer
   test_value_module

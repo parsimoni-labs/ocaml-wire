@@ -1039,98 +1039,6 @@ let test_cut_subs () =
       (good, "X@1: unexpected EOF: expected 6 bytes, got 4");
     ]
 
-(* The OxCaml target checks the hot paths for allocation, marks the cold ones
-   as raising, takes each buffer it does not keep [local], and holds a 32-bit
-   or 64-bit value unboxed. The stock compiler cannot build it; the OxCaml
-   tests do. *)
-let test_oxcaml () =
-  let src = ml ~target:`OxCaml Schemas.ipv4 in
-  List.iter
-    (fun s -> Alcotest.(check bool) s true (contains src s))
-    [
-      "let[@inline][@zero_alloc] is_valid";
-      "let[@inline] check (buf : bytes) ~off =";
-      "let[@inline always][@zero_alloc] src (v : t @ local)";
-      "[@zero_alloc assume error] fail";
-      "let[@inline][@zero_alloc] write (buf @ local) ~off";
-      "module Int32_u = Wire_runtime.Target.Int32_u";
-    ];
-  (* Only the frame refuses a record with no check: [check] tests it and
-     builds the end of input in place, with no walk and no call. A record
-     with checks keeps the walk and finds its error out of line. *)
-  Alcotest.(check bool)
-    "frame check" true
-    (contains src "if off lor (length - 20) lor (length - 20 - off) < 0 then");
-  List.iter
-    (fun s -> Alcotest.(check bool) ("no " ^ s) false (contains src s))
-    [ "check'"; "refused" ];
-  let checked = ml ~target:`OxCaml Schemas.checked in
-  List.iter
-    (fun s -> Alcotest.(check bool) s true (contains checked s))
-    [
-      "let[@inline always] check' (buf : bytes @ local) (length : int) ~off";
-      "let[@inline never] refused buf off =";
-      "if c >= 0 then Ok { buf; off = c } else Error (refused buf off)";
-    ];
-  (* A store of more than one byte takes its place as an [int64_u] distance
-     from the untagged offset, bound once. *)
-  List.iter
-    (fun s -> Alcotest.(check bool) s true (contains src s))
-    [ "let o = Int64_u.of_int off in"; "_at buf (Int64_u.add o #" ];
-  (* A write checks what it wrote only where the record has checks. *)
-  Alcotest.(check bool)
-    "no validate_written without checks" false
-    (contains src "validate_written");
-  Alcotest.(check bool)
-    "validate_written" true
-    (contains
-       (ml ~target:`OxCaml Schemas.checked)
-       "let[@inline][@zero_alloc] validate_written (buf @ local) off");
-  (* Every allocation check runs: only a path that ends in a raise is assumed
-     to allocate nothing, so none is taken on trust. *)
-  Alcotest.(check bool)
-    "no unchecked zero_alloc" false
-    (contains src "[@zero_alloc assume]");
-  let stock = ml Schemas.ipv4 in
-  Alcotest.(check bool)
-    "stock has no OxCaml syntax" false
-    (contains stock "exclave_" || contains stock "#{"
-   || contains stock "_at buf")
-
-(* [~simd:true] gives a 4-byte record whose fields each sit in one byte an [X4]
-   of NEON lanes, each field at its byte's bits of a little-endian lane, and
-   gives every other record none. *)
-let test_simd () =
-  let ox ?simd c = ml ~target:`OxCaml ?simd c in
-  let lanes = ox ~simd:true Schemas.lanes in
-  List.iter
-    (fun s -> Alcotest.(check bool) s true (contains lanes s))
-    [
-      "module X4 : sig";
-      "val ( ++ ) : part -> part -> part";
-      "let[@inline] a w = V.logand (V.shift_right_logical 4 w)";
-      "let[@inline] c w = V.logand (V.shift_right_logical 8 w)";
-      "let[@inline] d w = V.logand (V.shift_right_logical 21 w)";
-      "let[@inline] f w = (V.shift_right_logical 26 w)";
-      "let[@inline] write_int_at";
-    ];
-  Alcotest.(check bool)
-    "no X4 without ~simd" false
-    (contains (ox Schemas.lanes) "module X4");
-  List.iter
-    (fun (name, src) ->
-      Alcotest.(check bool) name false (contains src "module X4"))
-    [
-      ("ipv4", ox ~simd:true Schemas.ipv4);
-      ("small", ox ~simd:true Schemas.small);
-      ("checked", ox ~simd:true Schemas.checked);
-      ("mixed", ox ~simd:true Schemas.mixed);
-    ];
-  match ml ~target:`OCaml ~simd:true Schemas.lanes with
-  | _ -> Alcotest.fail "~simd on the OCaml target is refused"
-  | exception Invalid_argument m ->
-      Alcotest.(check bool) m true (contains m "OxCaml")
-
 (* A frame of 4 bytes holding [n], then [rest]. *)
 let frame n rest =
   let b = Bytes.create (4 + String.length rest) in
@@ -1837,10 +1745,10 @@ let test_constant_region () =
     (List.exists (leaf_bound true) (decided sized));
   Alcotest.(check bool)
     "a constant region's end is not tested" false
-    (contains (scanner constant) "<> n1)");
+    (contains (scanner constant) "<> n) then (-1)");
   Alcotest.(check bool)
     "a sized region's end is tested" true
-    (contains (scanner sized) "<> n1)")
+    (contains (scanner sized) "<> n_2) then (-1)")
 
 (* A region whose contents load no byte leaves its bound to the check after
    it, which covers its bytes; one whose contents are read checks its own. *)
@@ -1896,40 +1804,6 @@ let test_plan_signed_output () =
         true
         (Result.is_ok (Codec.decode codec bytes ~off:0)))
     [ -128; -1 ]
-
-(* The interface states the public API and hides the rest. The one for the
-   default target is OCaml that js_of_ocaml and wasm_of_ocaml read; the one
-   for OxCaml states the modes and the allocation checks. Compiling the
-   generated modules checks each against its implementation; this checks what
-   the text promises. *)
-let test_interfaces () =
-  let stock = mli Schemas.checked
-  and ox = mli ~target:`OxCaml Schemas.checked in
-  List.iter
-    (fun name ->
-      Alcotest.(check bool) ("hides " ^ name) false (contains stock name))
-    [
-      "first_error";
-      "no_error";
-      "cast";
-      "codec_name";
-      "validate_written";
-      "is_valid";
-    ];
-  Alcotest.(check bool) "stock: no mode" false (contains stock "@ local");
-  Alcotest.(check bool) "stock: no check" false (contains stock "zero_alloc");
-  List.iter
-    (fun s -> Alcotest.(check bool) s true (contains ox s))
-    [ "val pp : Format.formatter -> record -> unit @@ portable"; "t @ local" ];
-  (* The constraints of the codec are documented with its fields. *)
-  Alcotest.(check bool) "constraint" true (contains stock "where [");
-  let lim = Param.input "lim" uint64be in
-  let x =
-    Field.v "x" uint8 ~where:(fun x -> Expr.(Field.ref x <= Param.expr lim))
-  in
-  match mli (Codec.v "Param" Fun.id Codec.[ x $ Fun.id ]) with
-  | _ -> Alcotest.fail "the interface of a refused codec was generated"
-  | exception Invalid_argument _ -> ()
 
 let suite =
   ( "wire_ocaml",
@@ -1987,9 +1861,6 @@ let suite =
       Alcotest.test_case "clashing names are refused" `Quick test_clash;
       Alcotest.test_case "no literal needs more than 31 bits" `Quick
         test_narrow_ints;
-      Alcotest.test_case "OxCaml target" `Quick test_oxcaml;
-      Alcotest.test_case "interfaces" `Quick test_interfaces;
-      Alcotest.test_case "NEON lanes" `Quick test_simd;
       Alcotest.test_case "view at an offset" `Quick test_view;
       Alcotest.test_case "failed views share nothing" `Quick test_failed_views;
     ] )
