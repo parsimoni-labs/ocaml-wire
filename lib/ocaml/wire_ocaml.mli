@@ -57,7 +57,7 @@ type target = [ `OCaml | `OxCaml ]
     walks read as unboxed [int64_u], and takes some buffers [local]
     ({!modules}). *)
 
-type map
+type map = Wire_gen.map
 (** The type for a {!Wire.map} the generated code calls by its OCaml path. *)
 
 val map : string -> typ:string -> 'a Wire.typ -> map
@@ -67,7 +67,7 @@ val map : string -> typ:string -> 'a Wire.typ -> map
 
 (** {1:generating Generating} *)
 
-type 'r fold
+type 'r fold = 'r Wire_gen.fold
 (** The type for the folds of the module of a codec of records ['r]. *)
 
 val fold : ?name:string -> ('f, 'k, 'r) Wire.Codec.fields -> 'r fold
@@ -86,7 +86,7 @@ val fold : ?name:string -> ('f, 'k, 'r) Wire.Codec.fields -> 'r fold
     selected one: a constructor of its variant carrying the view of its body,
     which holds the buffer, or its bytes, a copy or a slice of the buffer. *)
 
-type reduce
+type reduce = Wire_gen.reduce
 (** The type for the reductions of a module. *)
 
 val reduce : ?name:string -> 'a Wire.Reduce.t -> reduce
@@ -341,16 +341,19 @@ end
 
 (** {1 Private}
 
-    The plan, the outputs and the views a module is written from, and the F*
-    proof of its fold, for [wire.rust] and the Hardcaml backend. Not part of the
-    API: it changes with them. *)
+    The printer, the plan, the outputs and the views a module is written from,
+    and the F* proof of its fold, for the tests and the Hardcaml backend. Not
+    part of the API: it changes with them. *)
 
-(** A reduction as data. *)
-type reduction =
-  | R : 'a Wire.Private.Reduce.t -> reduction  (** The reduction. *)
+(** The printer of a code tree, for the tests that print trees built by hand.
+*)
+module Print : sig
+  val ml : Wire_gen.Target.t -> Wire_gen.Ir.modl -> string
+  (** [ml target m] is the implementation of [m] for [target]. *)
 
-val reduction : reduce -> string * reduction
-(** [reduction r] is the name of [r] and its reduction. *)
+  val mli : Wire_gen.Target.t -> Wire_gen.Ir.modl -> string
+  (** [mli target m] is the interface of [ml target m]. *)
+end
 
 val fold_paths : ?name:string -> string list -> 'r fold
 (** [fold_paths ~name paths] is {!val-fold} of the fields [paths] name, each by
@@ -468,9 +471,9 @@ val fstar :
 
 module Plan = Wire_gen.Plan
 
-(** What the OCaml generator writes as text from the plan, and the decisions its
-    walks take: {!Wire_gen.Ir} replaces both, and this module goes with this
-    generator. *)
+(** The decisions of the emitter {!Wire_gen.Ir} replaced, which the F* model of
+    the plans in [proofs/fstar] checks: they go when that model reads the code
+    tree. *)
 module Legacy_planner : sig
   type syntax = {
     test : bool Wire.Private.Types.expr -> string;

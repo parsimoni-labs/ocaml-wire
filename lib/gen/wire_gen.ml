@@ -28,9 +28,3 @@ module Bit_tests = Bit_tests
 let plan _ = invalid_arg "Wire_gen.plan: not written"
 let struct_ _ = invalid_arg "Wire_gen.struct_: not written"
 let ir = Lower.modl
-let close = Lower.close
-let closed m = fst (close m)
-
-let left_out target m =
-  let tree, left = Lower.lowered target m in
-  left @ snd (close tree)

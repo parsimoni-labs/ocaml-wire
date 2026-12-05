@@ -1,6 +1,6 @@
 ; The generated form of a codec, declared once and planned once for every
 ; language: the plan, the code tree and the capabilities of each target. The
-; printers live in wire.ocaml, wire.rust and wire.fstar. Only test/gen links it.
+; printers live in wire.ocaml, wire.rust and wire.fstar.
 
 (library
  (name wire_gen)

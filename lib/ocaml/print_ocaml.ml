@@ -152,7 +152,8 @@ let reads (e : Ir.t) : Ir.var list =
   | _ -> []
 
 (* The terms [e] holds. A window over a variable that its body does not read
-   prints nothing of that variable, so its [of_] is not one of them. *)
+   prints nothing of that variable, so its [of_] is not one of them; nor are
+   the [of_] and [at] of a window its body does not read. *)
 let rec children (e : Ir.t) : Ir.t list =
   match e with
   | Var _ | Int _ | Bool _ | Length _ | Load _ | Extern _ | Invalid_arg _
@@ -174,7 +175,9 @@ let rec children (e : Ir.t) : Ir.t list =
       [ a ]
   | Guard { win; of_; at; len; fails; ok; fail; _ } ->
       opened win of_ ok @ [ at; len; fails; ok; fail ]
-  | Within { win; of_; at; in_; _ } -> opened win of_ in_ @ [ at; in_ ]
+  | Within { win; of_; at; in_; _ } ->
+      (* A window its body does not read prints nothing but the body. *)
+      if read win in_ then [ of_; at; in_ ] else [ in_ ]
   | Let (_, a, b) | Mut (_, a, b) | Let_tuple (_, a, b) | While (a, b) ->
       [ a; b ]
   | Seq l | Tuple l | Make (_, l) | Jump (_, l) | Lane (_, l) -> l

@@ -50,11 +50,22 @@ val frame_only : Plan.t -> bool
 (** [frame_only plan] is [true] iff only its frame refuses a record of [plan].
 *)
 
-val check : Target.t -> Plan.t -> size:int option -> stop:bool -> Ir.fn
-(** [check t plan ~size ~stop] is [check buf ~off], the view of type [t], which
-    holds the end of [buf] where [stop], or the error: one test for a record of
-    constant size only its frame refuses, otherwise a call to the member
-    {!val-check'} writes, then to the one {!val-refused} writes. *)
+val check :
+  Target.t ->
+  Plan.t ->
+  codec:string ->
+  min_size:int ->
+  size:int option ->
+  stop:bool ->
+  Ir.fn
+(** [check t plan ~codec ~min_size ~size ~stop] is [check buf ~off], the view of
+    type [t], which holds the end of [buf] where [stop], or the error: one test
+    for a record of constant size only its frame refuses, otherwise a call to
+    the member {!val-check'} writes, then to the one {!val-refused} writes. A
+    record of variable size where windows are not slices is checked in a window,
+    [check ?len buf ~off], whose end its view holds where [stop]; its error on a
+    window is [validate]'s on the window's bytes ([Errors.window]), [min_size]
+    bytes expected where [buf] does not hold it. *)
 
 val decode : Target.t -> Plan.t -> size:int -> Ir.fn
 (** [decode t plan ~size] is [decode buf ~off], the value of type [record] or

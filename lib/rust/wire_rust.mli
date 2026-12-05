@@ -150,3 +150,10 @@ val main : t list -> unit
 (** [main ts] is a generator's command line, [gen.exe FILE...]. It writes each
     [FILE], [<name>.rs], the module of [ts] named [<name>]. It exits with status
     2 and a message on a file that names no module of [ts]. *)
+
+(**/**)
+
+val print : Wire_gen.Ir.modl -> string
+(** [print m] is the source of the code tree [m], as {!to_rs} prints the tree
+    {!Wire_gen.ir} lowers, for the tests that print trees built by hand. Raises
+    [Invalid_argument] naming a node Rust cannot spell. *)

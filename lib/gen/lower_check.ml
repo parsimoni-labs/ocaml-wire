@@ -319,41 +319,116 @@ let walked t ~buf ~off ~size ~ins view =
       Ir.If (cmp Int Ge (Var c) (int Int 0), view (Ir.Var c), error_of t refused)
     )
 
+(* [check ?len buf ~off] of a record of variable size, where windows are not
+   slices: [check'] on the [len] bytes at [off] (the rest of [buf] by
+   default), the view holding their end where [stop]. The error is
+   [refused]'s on the rest of [buf]; on a window, the end of input where
+   [buf] does not hold it, else [validate]'s on its bytes alone, placed in
+   [buf], as [View.check] finds it. *)
+let in_window ~codec ~min_size ~buf ~off ~stop ~ins view =
+  let len_o = var "len" (Option (Rep Int)) and len = var "len" (Rep Int) in
+  let l = var "l" (Rep Int) and c = var "c" (Rep Int) in
+  let b = var "b" Window and o = var "off" (Rep Int) in
+  let rest = sub (Length buf) (Var off) in
+  let eof_got got = eof ~at:(Var off) ~expected:(int Int min_size) ~got in
+  let window =
+    Ir.If
+      ( Ir.Or
+          (cmp Int Lt (Var off) (int Int 0), cmp Int Gt (Var off) (Length buf)),
+        eof_got (int Int 0),
+        Ir.If
+          ( Ir.Or (cmp Int Lt (Var len) (int Int 0), cmp Int Gt (Var len) rest),
+            eof_got rest,
+            Ir.Rt
+              ( "Errors.window",
+                [
+                  (Ir.Lab "name", Ir.Str codec);
+                  ( Lab "validate",
+                    Lambda
+                      ( [ (Ir.Pos, b); (Lab "off", o) ],
+                        Call
+                          ( "validate",
+                            [ (Ir.Pos, Ir.Var b); (Lab "off", Var o) ]
+                            @ actuals ins ) ) );
+                  (Lab "min_size", int Int min_size);
+                  (Pos, Var buf);
+                  (Pos, int Int 0);
+                  (Pos, Var off);
+                  (Pos, Var len);
+                ] ) ) )
+  in
+  let error =
+    Ir.If (cmp Int Eq (Var len) rest, call_refused ~buf ~off ins, window)
+  in
+  let at = Ir.Op (Int, Add, Var off, Var len) in
+  let body =
+    Ir.Let
+      ( len,
+        Ir.Match (Var len_o, [ ("Some", [ l ], Ir.Var l); ("None", [], rest) ]),
+        Ir.Let
+          ( c,
+            Ir.Call
+              ( "check'",
+                [
+                  (Ir.Pos, Ir.Var buf);
+                  (Pos, Length buf);
+                  (Lab "off", Var off);
+                  (Lab "len", Var len);
+                ]
+                @ actuals ins ),
+            Ir.If
+              ( cmp Int Ge (Var c) (int Int 0),
+                view (Ir.Var c) (if stop then Some at else None),
+                Ir.Make ("Error", [ error ]) ) ) )
+  in
+  ([ (Ir.Opt "len", len_o); (Pos, buf); (Lab "off", off) ] @ formals ins, body)
+
 (* [check buf ~off]: the view of type [t], holding the end of [buf] where
-   [stop], or the codec's error. *)
-let check (t : Target.t) (plan : Plan.t) ~size ~stop =
+   [stop], or the codec's error; [check ?len buf ~off] for a record of
+   variable size where windows are not slices, which a window narrows. *)
+let check (t : Target.t) (plan : Plan.t) ~codec ~min_size ~size ~stop =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
+  let windowed = Option.is_none size && not t.slices in
   let doc =
-    Fmt.str
-      "[check buf ~off] is the view of the record at [off] in [buf], whose \
-       %s        must lie in [buf], as [View.check] makes it, or the codec's \
-       error. It        never raises: a negative [off] or a record [buf] does \
-       not hold is an        [Unexpected_eof] at [off]."
-      (match size with
-      | Some n -> Fmt.str "%d bytes" n
-      | None -> "bytes, up to the end of [buf],")
+    if windowed then
+      "[check ~len buf ~off] is the view of the record at [off] in the [len] \
+       bytes there (defaults to the bytes from [off] to the end of [buf]), as \
+       [View.check] makes it, or the codec's error on those bytes. It never \
+       raises: a negative [off] or a window [buf] does not hold is an \
+       [Unexpected_eof] at [off]."
+    else
+      Fmt.str
+        "[check buf ~off] is the view of the record at [off] in [buf], whose \
+         %s must lie in [buf], as [View.check] makes it, or the codec's error. \
+         It never raises: a negative [off] or a record [buf] does not hold is \
+         an [Unexpected_eof] at [off]."
+        (match size with
+        | Some n -> Fmt.str "%d bytes" n
+        | None -> "bytes, up to the end of [buf],")
   in
   let ins = inputs plan in
-  let view at =
+  let view at stop_at =
     Ir.Make
       ( "Ok",
         [
           Make
             ( "t",
-              [ Ir.Var buf; at ]
-              @ (if stop then [ Ir.Length buf ] else [])
+              [ Ir.Var buf; at ] @ Option.to_list stop_at
               @ List.map (fun (_, v) -> Ir.Var v) ins );
         ] )
   in
-  let body =
+  let whole at = view at (if stop then Some (Ir.Length buf) else None) in
+  let params, body =
     match size with
-    | Some size when frame_only plan -> one_test t ~buf ~off ~size view
-    | _ -> walked t ~buf ~off ~size ~ins view
+    | Some size when frame_only plan ->
+        ( [ (Ir.Pos, buf); (Lab "off", off) ] @ formals ins,
+          one_test t ~buf ~off ~size whole )
+    | _ when windowed -> in_window ~codec ~min_size ~buf ~off ~stop ~ins view
+    | _ ->
+        ( [ (Ir.Pos, buf); (Lab "off", off) ] @ formals ins,
+          walked t ~buf ~off ~size ~ins whole )
   in
-  fn "check" ~attrs:[ Inline ] ~doc
-    ([ (Ir.Pos, buf); (Lab "off", off) ] @ formals ins)
-    (Result (Named "t", Err))
-    body
+  fn "check" ~attrs:[ Inline ] ~doc params (Result (Named "t", Err)) body
 
 (* The value of a field in its carrier, from [x] held as [rep]: a field of 8
    bytes as the walk holds its word. *)

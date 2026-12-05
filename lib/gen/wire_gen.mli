@@ -7,7 +7,7 @@
     let () = Wire_ocaml.main [ packet ]
     v} *)
 
-type 'r fold
+type 'r fold = 'r Parts.fold
 (** The fields one fold hands its [f]. *)
 
 val fold : ?name:string -> ('f, 'k, 'r) Wire.Codec.fields -> 'r fold
@@ -18,7 +18,7 @@ val fold_paths : ?name:string -> string list -> 'r fold
 (** [fold_paths ~name paths] is {!fold} of the fields [paths] name by their
     accessors joined with ['.'], for fuzzers that build codecs at run time. *)
 
-type reduce
+type reduce = Parts.reduce
 
 val reduce : ?name:string -> 'a Wire.Reduce.t -> reduce
 (** [reduce ~name r] is the function [name] (defaults to ["reduce"]), the
@@ -68,18 +68,6 @@ val struct_ : t -> Wire.Private.Types.struct_
 val ir : Target.t -> t -> Ir.modl
 (** [ir target m] is every member of [m] for [target]: check, refused, validate,
     decode, encode, write, size, accessors, setters, folds with their iters,
-    reductions, submodules. {!Ir.wf} holds of it. *)
-
-val closed : Ir.modl -> Ir.modl
-(** [closed m] is [m] without the functions that call a function [m] does not
-    hold, and those that call them in turn: the module that compiles alone, as
-    [Wire_ocaml_next] and [Wire_rust_next] print it. A member whose callee is
-    not lowered yet (a reduction's loops, a walk member the walk refuses) is
-    left out. *)
-
-val left_out : Target.t -> t -> (string * string) list
-(** [left_out target m] is each member [closed (ir target m)] leaves out of [m],
-    with the reason: the walk does not lower it, or it calls a member that is
-    left out. A member is named as in the module; the records' types and members
-    together as [records], and every walk member of a target that lowers none as
-    [check']. *)
+    reductions, submodules. {!Ir.wf} holds of it. Raises [Invalid_argument],
+    naming the member and the reason, for a module [target] cannot write in
+    full. *)

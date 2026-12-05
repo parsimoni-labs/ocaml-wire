@@ -4,12 +4,9 @@
     {!Wire_gen}. *)
 
 val modl : Target.t -> Decl.t -> Ir.modl
-(** [modl target d] is every member of the module [d] declares, for [target]. *)
-
-val lowered : Target.t -> Decl.t -> Ir.modl * (string * string) list
-(** [lowered target d] is [modl target d] and the members it leaves out, each
-    with the reason: a member by its name, the records' types and members as
-    [records]. *)
+(** [modl target d] is every member of the module [d] declares, for [target].
+    Raises [Invalid_argument], naming the member and the reason, where it cannot
+    write one: the records' types and members as [records]. *)
 
 (** What a walk answers: the offset or a negative [int] ([check']), the codec's
     error, the record, a fold's outputs, or where a view's field lies. *)

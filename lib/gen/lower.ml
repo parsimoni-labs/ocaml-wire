@@ -139,7 +139,10 @@ let items (target : Target.t) (Decl.T d) ~types ~readers ~left ~why =
         ("records", defines "t" types);
         ("refused", Option.is_some refused || frame_only);
       ]
-      (fun () -> Some (C.check target (Option.get walk_plan) ~size ~stop))
+      (fun () ->
+        Some
+          (C.check target (Option.get walk_plan) ~codec
+             ~min_size:(min_size d.codec) ~size ~stop))
   in
   (* A record of variable size decodes through its values, which
      {!Lower_records} writes. *)
@@ -198,12 +201,52 @@ let close (m : Ir.modl) =
   let items, dropped = go [] m.items in
   ({ m with items }, dropped)
 
+(* [items] without the functions no member calls and no interface states,
+   a submodule's by its path or from inside it: an [end_at] no accessor
+   places a record with, which would be an unused value. *)
+let rec live items =
+  let fns = function Ir.Fn f -> [ f ] | Rec fs -> fs | _ -> [] in
+  let calls prefix l =
+    List.concat_map
+      (fun i ->
+        List.concat_map
+          (fun (f : Ir.fn) ->
+            List.concat_map
+              (fun n -> [ n; prefix ^ n ])
+              (Lower_walk.callees f.body))
+          (fns i))
+      l
+  in
+  let called =
+    calls "" items
+    @ List.concat_map
+        (function Ir.Sub (s, l) -> calls (s ^ ".") l | _ -> [])
+        items
+  in
+  let keep prefix = function
+    | Ir.Fn { doc = None; name; _ } -> List.mem (prefix ^ name) called
+    | _ -> true
+  in
+  let pruned =
+    List.filter_map
+      (function
+        | Ir.Sub (s, l) -> Some (Ir.Sub (s, List.filter (keep (s ^ ".")) l))
+        | i -> if keep "" i then Some i else None)
+      items
+  in
+  let count l =
+    List.length l
+    + List.fold_left
+        (fun n -> function Ir.Sub (_, l) -> n + List.length l | _ -> n)
+        0 l
+  in
+  if count pruned = count items then items else live pruned
+
 (* One concatenation, in this order: the types, these members, the members of
    the records, the loops, the reductions. Each lane adds its own line. The
    records' types and members are left out together where either is not
-   lowered. A member whose callee no lane writes yet, a reduction's loops or a
-   walk member the walk refuses, stays: {!Wire_gen.closed} leaves it out of a
-   module printed alone. *)
+   lowered. A member whose callee no lane writes, and the members that call
+   it, are each left out with the reason, which {!modl} refuses. *)
 let lowered target (Decl.T d as decl) =
   let out = ref [] in
   let left name why = out := (name, why) :: !out in
@@ -239,7 +282,8 @@ let lowered target (Decl.T d as decl) =
     fns_named m.items
   in
   let items =
-    Lower_walk_cuts.items target ~cut:(fun name -> List.mem name kept) items
+    live
+      (Lower_walk_cuts.items target ~cut:(fun name -> List.mem name kept) items)
   in
   let wide =
     (match d.parts.record with Some (p, _) -> p.wide | None -> false)
@@ -247,4 +291,10 @@ let lowered target (Decl.T d as decl) =
   in
   ({ Ir.name = d.parts.codec; doc = ""; wide; items }, List.rev !out)
 
-let modl target d = fst (lowered target d)
+let modl target (Decl.T d as decl) =
+  let tree, left = lowered target decl in
+  match left @ snd (close tree) with
+  | [] -> tree
+  | (member, why) :: _ ->
+      Parts.refuse ~by:"Wire_gen" ~codec:d.parts.codec
+        (Fmt.str "%s is not written: %s" member why)
