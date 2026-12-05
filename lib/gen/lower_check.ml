@@ -128,32 +128,41 @@ let eof ~at ~expected ~got =
 (* The error the walk of the record at [off] answers at a failure: where
    [frame] is given, it at every end of input, the record's own. *)
 let error ~off ?frame (w : W.w) (f : W.failure) =
-  let at k = Ir.Op (Int, Add, Var off, int Int (W.here w + k)) in
+  let at k = Ir.Op (Int, Add, Var off, W.field_at w k) in
   let value (fd : field) = W.value w fd.id in
   match (f, frame) with
-  | (Bounds | Eof _), Some frame -> frame
+  | (Bounds | Error { error = Eof _; _ }), Some frame -> frame
   | Bounds, None -> W.unsupported "an end of input the walk does not name"
-  | Eof { at; expected; got; field }, None ->
-      Ir.Err
-        {
-          at = Ir.Op (Int, Add, Var off, at);
-          field;
-          error = Eof { expected; got };
-        }
-  | Check (fd, c), _ ->
-      let error : Ir.error =
-        match c.kind with
-        | Constraint -> Constraint (Field, Some (value fd))
-        | Enum valid -> Enum (value fd, valid)
-        | Tag -> Tag (value fd)
-        | Where -> Constraint (Where, None)
+  | Error { at; field; error }, _ ->
+      Ir.Err { at = Ir.Op (Int, Add, Var off, at); field; error }
+  | Check (fd, c), _ -> (
+      let err error =
+        Ir.Err
+          {
+            at = at fd.offset;
+            field = (match fd.path with [] -> [ fd.name ] | p -> p);
+            error;
+          }
       in
-      Ir.Err
-        {
-          at = at fd.offset;
-          field = (match fd.path with [] -> [ fd.name ] | p -> p);
-          error;
-        }
+      (* A field of 8 bytes is held as its word: an enum names it where an
+         [int] holds it, out of range otherwise, and a tag names it, or 0. *)
+      let v = value fd in
+      let word = Layout.is_word fd.store in
+      let rep =
+        match W.values_rep w with Ir.Int when word -> Ir.I64 | r -> r
+      in
+      let fits =
+        Ir.Cmp (rep, Unsigned, Le, v, Ir.Int (rep, Int64.of_int max_int))
+      in
+      let int = W.conv ~from:rep ~into:Int v in
+      match c.kind with
+      | Constraint -> err (Constraint (Field, Some v))
+      | Enum valid when word ->
+          Ir.If (fits, err (Enum (int, valid)), err (Range v))
+      | Enum valid -> err (Enum (v, valid))
+      | Tag when word -> err (Tag (Ir.If (fits, int, W.int Int 0)))
+      | Tag -> err (Tag v)
+      | Where -> err (Constraint (Where, None)))
   | Where, _ -> W.unsupported "a where clause in the walk that finds the error"
   | Action _, _ -> W.unsupported "an action in the walk that finds the error"
 
@@ -197,6 +206,10 @@ let refused (t : Target.t) ~codec ?(subs = []) (plan : Plan.t) ~size ~min_size =
   in
   let cut = cmp Int Gt (Var off) (sub (Var length) (int Int min_size)) in
   let whole = whole t ~ins ~subs plan ~off ~frame ~none ~win:r ~rest size in
+  (* A record that starts past the end of the buffer holds no field. *)
+  let short =
+    Ir.If (cmp Int Gt (Var off) (Var length), frame, within s short)
+  in
   let checked =
     match size with
     | Some size ->
@@ -209,9 +222,9 @@ let refused (t : Target.t) ~codec ?(subs = []) (plan : Plan.t) ~size ~min_size =
             fails = cut;
             rest = None;
             ok = whole;
-            fail = within s short;
+            fail = short;
           }
-    | None -> Ir.If (cut, within s short, within r whole)
+    | None -> Ir.If (cut, short, within r whole)
   in
   let body =
     Ir.Let

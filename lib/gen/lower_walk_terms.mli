@@ -24,7 +24,7 @@ type pos = { var : string option; at : int }
     or, in the walk that finds the error, the error at that place. *)
 type failure =
   | Bounds
-  | Eof of { at : Ir.t; expected : Ir.t; got : Ir.t; field : string list }
+  | Error of { at : Ir.t; field : string list; error : Ir.error }
   | Check of field * check
   | Where
   | Action of field
@@ -58,14 +58,22 @@ type w = {
       (** Each field read in a guard of its own: the walk of a record its window
           cuts, which names the first field that fails in it. *)
   eofs : bool;
-      (** Each end of input met named as the codec names it ({!Eof}): where it
+      (** Each end of input met named as the codec names it ({!Error}): where it
           is, the bytes it needs and the field, every field of a prefix tested
           whether it is read or not. *)
   named : Sset.t;
       (** The fields an end of input names: those with a check of their own, and
           the tags of casetypes; any other names its record. *)
   switched : Sset.t;  (** The presences of the cases of casetypes and unions. *)
-  here : int;  (** The start of the prefix being read. *)
+  switches : switch list;  (** The casetypes and unions of the plan. *)
+  tails : string list Smap.t;  (** The path of each tail, {!Plan.t.tails}. *)
+  region : string list option;
+      (** Inside a region of one scalar, in a walk that finds the error, the
+          field an end of input names: the region's. *)
+  base : Ir.t option;
+      (** Where the window starts in the walk's first window, an [int]: inside a
+          region or an element of a walk that finds the error. *)
+  here : pos;  (** The start of the prefix being read. *)
   fail : w -> failure -> Ir.t;
   place : target option;
       (** What a placing walk finds: it makes no check of the record, reads only
@@ -160,10 +168,28 @@ val bound :
     [d] where [p] lies in it: the window [p] starts in a guard already, or a new
     one, which fails with [failure], {!Bounds} by default. *)
 
+val absolute : w -> Ir.t -> Ir.t
+(** [absolute w at] is [at], a position in [w]'s window, from the start of the
+    walk's first window, as an [int]. *)
+
+val field_at : w -> int -> Ir.t
+(** [field_at w k] is the offset [k] of the prefix [w] reads, from the start of
+    the walk's first window, as an [int]. *)
+
+val eof :
+  w -> at:Ir.t -> expected:Ir.t -> got:Ir.t -> field:string list -> failure
+(** [eof w ~at ~expected ~got ~field] is what a walk that names the end of input
+    answers where the [expected] bytes at [at] leave its window, of which it
+    holds [got], naming [field]: the codec's end of input there. Any other walk
+    fails on its bounds. *)
+
 val short_at : w -> pos -> expected:Ir.t -> field:string list -> failure
 (** [short_at w p ~expected ~field] is what a walk that names the end of input
     answers where the [expected] bytes at [p] leave its window, naming [field]:
     the codec's end of input there. Any other walk fails on its bounds. *)
+
+val record_of : field -> string list
+(** [record_of f] is the path of the record that holds [f]. *)
 
 val named_by : w -> field -> string list
 (** [named_by w f] is the field an end of input in [f] names: [f] itself where

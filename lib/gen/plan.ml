@@ -170,6 +170,7 @@ type t = {
   switches : switch list;
   inputs : field list;
   results : field list;
+  tails : string list Smap.t;
 }
 
 (* Whether [e] holds a value, or shifts by an amount, that only an [int] of 63
@@ -330,6 +331,7 @@ type st = {
   mutable ranges : (int * int) Smap.t;
   mutable subs : sub list option;
   mutable spans : (string list * node) list;
+  mutable tails : string list Smap.t;
   mutable this : int;
   mutable switches : switch list;
   mutable params : (string * string) list;
@@ -590,6 +592,7 @@ let flush off prefix acc =
 let tail st path ~name kind =
   let var = fresh st "t" (Option.fold ~none:"anon" ~some:label name) in
   st.ranges <- Smap.add var (0, beyond) st.ranges;
+  st.tails <- Smap.add var st.trail st.tails;
   let node = Tail (kind, var) in
   (match (st.subs, path) with
   | Some _, Some p -> st.spans <- (p, node) :: st.spans
@@ -838,8 +841,16 @@ and field_step st path env word off (T.Field f) =
       if own <> [] then fail_unsupported "a constraint on a composite field";
       if Option.is_some f.action then
         fail_unsupported "an action on a field of variable offset";
+      (* The scalar an optional field holds is the field: it carries its
+         name, under the record that holds the optional field. *)
+      let nests =
+        match f.field_typ with
+        | T.Optional { inner; _ } -> not (is_leaf inner)
+        | T.Optional_or { inner; _ } -> not (is_leaf inner)
+        | _ -> true
+      in
       let trail = st.trail in
-      st.trail <- trail @ Option.to_list f.field_name;
+      if nests then st.trail <- trail @ Option.to_list f.field_name;
       let nodes =
         Fun.protect
           ~finally:(fun () -> st.trail <- trail)
@@ -1251,6 +1262,7 @@ let with_subs ?(maps = no_maps) ~subs (s : T.struct_) =
       ranges = Smap.empty;
       subs;
       spans = [];
+      tails = Smap.empty;
       this = 0;
       switches = [];
       params = [];
@@ -1272,6 +1284,7 @@ let with_subs ?(maps = no_maps) ~subs (s : T.struct_) =
       switches = List.rev st.switches;
       inputs = st.inputs;
       results = st.results;
+      tails = st.tails;
     },
     List.rev (Option.value ~default:[] st.subs),
     List.rev st.spans )

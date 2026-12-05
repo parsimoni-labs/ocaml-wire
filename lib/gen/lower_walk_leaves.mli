@@ -45,6 +45,7 @@ val span_key : w -> 'a T.expr -> pos -> string
 
 val span :
   ?implied:bool ->
+  ?field:string list ->
   w ->
   int T.expr ->
   pos ->
@@ -52,7 +53,8 @@ val span :
   Ir.t
 (** [span w size p k] is [k w' n e] past the span of [size] bytes at [p], [n]
     the variable of its size and [e] its end, where it lies in the window; its
-    test left to the next node with [implied]. *)
+    test left to the next node with [implied]. A span short of its bytes names
+    [field], its record by default. *)
 
 val finds_error : w -> bool
 (** [finds_error w] is [true] iff [w] is a walk that answers the error where a
@@ -68,12 +70,12 @@ val while_all :
   step:int ->
   (Ir.t -> next:Ir.t -> stop:Ir.t -> Ir.t) ->
   ok:Ir.t ->
-  bad:Ir.t ->
+  bad:(Ir.t -> Ir.t) ->
   Ir.t
 (** [while_all ~rep ~first ~n ~step body ~ok ~bad] loops over [n] from [first]
     by [step] while [body i] holds, then answers [ok] where every one held,
-    [bad] otherwise. The body answers [stop] where it does not hold, and [next]
-    otherwise. *)
+    [bad i] at the first [i] that did not otherwise. The body answers [stop]
+    where it does not hold, and [next] otherwise. *)
 
 val each_byte :
   w -> Ir.var -> string -> bool T.expr -> n:Ir.t -> ok:Ir.t -> bad:Ir.t -> Ir.t
@@ -86,9 +88,9 @@ val tail : w -> tail -> string -> pos -> (w -> pos -> Ir.t) -> Ir.t
 
 (** {1 Actions} *)
 
-val act : w -> act -> (w -> Ir.t) -> Ir.t
-(** [act w a k] is [k] past the action [a]: [w]'s failure where it fails, and
-    each output it sets bound to its value. *)
+val act : w -> act -> pos -> (w -> Ir.t) -> Ir.t
+(** [act w a p k] is [k] past the action [a] after the prefix that ends at [p]:
+    [w]'s failure where it fails, and each output it sets bound to its value. *)
 
 val element : w -> Ir.var -> elems -> bad:Ir.t -> w
 (** [element w ew e ~bad] is the walk of an element of [e] in the window [ew] of

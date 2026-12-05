@@ -223,10 +223,12 @@ let known_after w p size =
   | _ -> 0
 
 (* A prefix read field by field, each in a guard of the bytes up to its end,
-   whose failure is that of the bounds. *)
+   whose failure is that of the bounds; then the guard of all its bytes,
+   which those of the fields it reads may not cover. *)
 let prefix_short w fields size p k =
   let rec go w = function
-    | [] -> k w { p with at = extent p.at size }
+    | [] when size = 0 -> k w p
+    | [] -> bound w p size (fun w _ _ -> k w { p with at = extent p.at size })
     | (f : field) :: rest when not (w.eofs || Sset.mem f.id w.live) -> go w rest
     | f :: rest ->
         let width = Layout.width_bytes f.store in
@@ -260,7 +262,7 @@ let prefix_short w fields size p k =
                       acc ))
                 bitwords body)
   in
-  go { w with here = p.at + w.disp } fields
+  go { w with here = p } fields
 
 (* The term of the field [f] read in [g] at [d], with [w] knowing it. *)
 let field_in w g ~words ~bitwords ~d f =
@@ -327,10 +329,7 @@ let following w p size d after =
 let prefix w fields size p ~need ~after k =
   if w.short then prefix_short w fields size p k
   else
-    bound
-      { w with here = p.at + w.disp }
-      p need
-      (fun w g d ->
+    bound { w with here = p } p need (fun w g d ->
         let live = List.filter (fun f -> Sset.mem f.id w.live) fields in
         let constant = Option.is_none p.var in
         let lo = d - p.at and hi = extent d (known_after w p 0) in
@@ -422,7 +421,7 @@ let span_bound w size p ~implied ~nonneg =
   else if List.mem (span_key w size p) w.bounded then Hoisted
   else Checked (not nonneg, cancelled w size p)
 
-let span ?(implied = false) w size p k =
+let span ?(implied = false) ?(field = []) w size p k =
   let n = var "n" (Rep w.vr) in
   let nonneg = nonnegative_in w.ranges w.facts size in
   let lo, hi = range w.ranges size in
@@ -460,11 +459,12 @@ let span ?(implied = false) w size p k =
     match span_bound w size p ~implied ~nonneg with
     | Next | Hoisted -> rest
     | Checked (negative, cancelled) ->
-        (* The codec names the record that holds a short span. *)
+        (* The codec names the record that holds a short span, or the field
+           [field] names. *)
         let expected =
           Ir.Op (Int, Max, int Int 0, conv ~from:w.vr ~into:Int (Var n))
         in
-        let failure = short_at w p ~expected ~field:[] in
+        let failure = short_at w p ~expected ~field in
         Ir.If (span_fails w n p ~negative ~cancelled, w.fail w failure, rest)
   in
   Ir.Let (n, expr w size, body)
@@ -484,8 +484,9 @@ let finds_error w = (not w.ranged) && Option.is_none w.place
    tests none of them, but finds the end of a [Nul] again. *)
 
 (* A loop over [n] from [first] by [step] while [body i] holds, then [ok]
-   where every one held, [bad] otherwise. The body answers [Set (ok, false)]
-   where it does not hold, and [next] otherwise. *)
+   where every one held, [bad i] at the first that did not otherwise. The
+   body answers [Set (ok, false)] where it does not hold, and [next]
+   otherwise. *)
 let while_all ~rep ~first ~n ~step body ~ok:k ~bad =
   let i = var "i" (Rep rep) and ok = var "ok" Bool in
   let next = Ir.Set (i, Ir.Op (rep, Add, Var i, int rep step)) in
@@ -500,7 +501,7 @@ let while_all ~rep ~first ~n ~step body ~ok:k ~bad =
               Ir.While
                 ( Ir.And (Var ok, Ir.Cmp (rep, Signed, Lt, Var i, n)),
                   body (Ir.Var i) ~next ~stop:(Ir.Set (ok, Bool false)) );
-              Ir.If (Var ok, k, bad);
+              Ir.If (Var ok, k, bad (Ir.Var i));
             ] ) )
 
 (* [k] past a tail at [p] of [n] bytes, its size bound to [v]. *)
@@ -521,8 +522,9 @@ let past_tail w v p n k =
       k w' { var = Some ename; at = 0 } )
 
 (* The loop that tests [cond] of each of the [n] bytes of [tw], the byte
-   bound to [byte]. *)
-let each_byte w tw byte cond ~n ~ok ~bad =
+   bound to [byte]: [ok] where each holds, [bad i] at the first byte [i]
+   where it does not. *)
+let each_byte_at w tw byte cond ~n ~ok ~bad =
   let b = var byte (Rep w.vr) in
   let wb =
     { (bind w byte (Ir.Var b)) with ranges = Smap.add byte (0, 255) w.ranges }
@@ -551,36 +553,56 @@ let each_byte w tw byte cond ~n ~ok ~bad =
   in
   while_all ~rep:w.pr ~first:(int w.pr 0) ~n ~step:1 body ~ok ~bad
 
+let each_byte w tw byte cond ~n ~ok ~bad =
+  each_byte_at w tw byte cond ~n ~ok ~bad:(fun _ -> bad)
+
+(* In a walk that finds the error, a tail names its field where a byte
+   fails: the first that is not zero, the first that breaks its condition,
+   or its start where no byte is zero. *)
 let tail w kind v p k =
-  (match kind with
-  | (Zeros | Nul | Each _) when finds_error w ->
-      unsupported "the error of a tail that is tested"
-  | _ -> ());
   let pr = w.pr in
   let n = var "n" (Rep pr) and tw = var "t" Window in
   let lr, room = room w p in
   let room = conv ~from:lr ~into:pr room in
   let int_ x = conv ~from:pr ~into:Int x in
-  let fail = w.fail w Bounds in
   let after = past_tail w v p n k in
-  let scan test = Ir.If (test, after, fail) in
+  let errors = finds_error w in
+  let fail error i =
+    if not errors then w.fail w Bounds
+    else
+      let at = absolute w (Ir.Op (pr, Add, pos_term w p, i)) in
+      let field = Option.value ~default:[] (Smap.find_opt v w.tails) in
+      w.fail w (Error { at; field; error })
+  in
+  let scan test error = Ir.If (test, after, fail error (int pr 0)) in
   let size, rest =
     match kind with
     | All -> (room, after)
     | (Zeros | Each _) when Option.is_some w.place -> (room, after)
+    | Zeros when errors ->
+        let z = Fmt.str "zero%d" n.id in
+        ( room,
+          each_byte_at w tw z
+            (T.Eq (T.Ref (T.I, z), T.Int 0))
+            ~n:(Var n) ~ok:after
+            ~bad:(fail (Static Non_zero_padding)) )
     | Zeros ->
         let zeros =
           Ir.Rt ("Unchecked.zeros", [ (Pos, Var tw); (Pos, int_ (Var n)) ])
         in
-        (room, scan zeros)
+        (room, scan zeros (Static Non_zero_padding))
     | Nul ->
         let ends =
           Ir.Rt ("Unchecked.nul_end", [ (Pos, Var tw); (Pos, int_ room) ])
         in
         ( conv ~from:Int ~into:pr ends,
-          scan (Ir.Cmp (pr, Signed, Ge, Var n, int pr 0)) )
+          scan
+            (Ir.Cmp (pr, Signed, Ge, Var n, int pr 0))
+            (Static Missing_terminator) )
     | Each (byte, cond) ->
-        (room, each_byte w tw byte cond ~n:(Var n) ~ok:after ~bad:fail)
+        ( room,
+          each_byte_at w tw byte cond ~n:(Var n) ~ok:after
+            ~bad:(fail (Constraint (Per_byte, None))) )
   in
   Ir.Within
     {
@@ -617,7 +639,7 @@ let act_text w ~leaf stmts =
   in
   go [] stmts
 
-let act w (a : act) k =
+let act w (a : act) p k =
   let ok = act_text w ~leaf:(fun _ ok -> Ir.Bool ok) a.body in
   let value v =
     act_text w
@@ -652,7 +674,20 @@ let act w (a : act) k =
   in
   match ok with
   | Ir.Bool true -> body
-  | ok -> Ir.If (Ir.Not ok, w.fail w (Action a.field), body)
+  | ok ->
+      (* The codec names the field of a failed action, where it starts. *)
+      let failure =
+        if not (finds_error w) then Action a.field
+        else
+          let at = absolute w (pos_term w p) in
+          Error
+            {
+              at = Ir.Op (Int, Sub, at, int Int a.back);
+              field = a.field.path;
+              error = Constraint (Action, None);
+            }
+      in
+      Ir.If (Ir.Not ok, w.fail w failure, body)
 
 (* The walk of an element of [e] in the window [ew] of its bytes, which
    knows nothing of the walk around it, hands out no output and answers
@@ -677,6 +712,7 @@ let element w ew (e : elems) ~bad =
     live = Sset.of_list (references e.body);
     exported = Sset.empty;
     held = [];
+    region = None;
     fail = (fun _ _ -> bad);
     place = None;
   }

@@ -110,6 +110,9 @@ type t = {
   switches : switch list;
   inputs : field list;
   results : field list;
+  tails : string list Smap.t;
+      (** The path of the field each {!Tail} is, by the variable of its size:
+          the field an error in its bytes names. *)
 }
 
 val pp : Format.formatter -> t -> unit
