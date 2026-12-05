@@ -160,18 +160,19 @@ let caller ~at : Ir.item =
          fail = Int (Int, -1L);
        })
 
-let test_within () =
-  let wf name ?why items =
-    let rec mem why i s =
-      i + String.length why <= String.length s
-      && (String.sub s i (String.length why) = why || mem why (i + 1) s)
-    in
-    match (Ir.wf { name = "m"; doc = ""; wide = false; items }, why) with
-    | Ok (), None -> ()
-    | Ok (), Some _ -> Alcotest.failf "%s: accepted" name
-    | Error e, Some why when mem why 0 e -> ()
-    | Error e, _ -> Alcotest.failf "%s: refused as %S" name e
+(* [wf] accepts [items], or refuses them with an error that holds [why]. *)
+let wf name ?why items =
+  let rec mem why i s =
+    i + String.length why <= String.length s
+    && (String.sub s i (String.length why) = why || mem why (i + 1) s)
   in
+  match (Ir.wf { name = "m"; doc = ""; wide = false; items }, why) with
+  | Ok (), None -> ()
+  | Ok (), Some _ -> Alcotest.failf "%s: accepted" name
+  | Error e, Some why when mem why 0 e -> ()
+  | Error e, _ -> Alcotest.failf "%s: refused as %S" name e
+
+let test_within () =
   let plus k off : Ir.t = Op (Int, Add, Var off, Int (Int, k)) in
   let holds w = [ Ir.Holds (w, 2) ] in
   wf "a window at a position the caller gives, which no requires state"
@@ -184,6 +185,287 @@ let test_within () =
     [ opens holds; caller ~at:(plus 3L) ];
   wf "a window under a test of a bool parameter" [ opens ~tested:true holds ]
 
+(* A guard of [k] bytes at [at] of [win], the bytes past [at] that [room]
+   counts: [-1] where they leave it. *)
+let guard ?(at : Ir.t = Int (Int, 0L)) ~room k win : Ir.t =
+  let g = Ir.var "g" Window in
+  Guard
+    {
+      win = g;
+      of_ = Var win;
+      at;
+      len = Int (Int, Int64.of_int k);
+      fails = Cmp (Int, Signed, Lt, room, Int (Int, Int64.of_int k));
+      rest = None;
+      ok = load g;
+      fail = Int (Int, -1L);
+    }
+
+(* [cut buf off len] guards two bytes of the record at [off] of [buf] that
+   [len] counts, the cut of a check out of its caller; [checks] guards [len]
+   bytes there and calls it. [requires] is what the cut requires of its
+   window. *)
+let cut requires : Ir.item =
+  let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
+  let len = Ir.var "len" (Rep Int) and r = Ir.var "r" Window in
+  fn "cut"
+    [ (Pos, buf); (Pos, off); (Pos, len) ]
+    ~requires:(requires r len)
+    (Within
+       {
+         win = r;
+         of_ = Var buf;
+         at = Var off;
+         known = 0;
+         in_ = guard ~room:(Var len) 2 r;
+       })
+
+let checks ?(passes = fun (len : Ir.var) : Ir.t -> Var len) () : Ir.item =
+  let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
+  let len = Ir.var "len" (Rep Int) and r = Ir.var "r" Window in
+  fn "checks"
+    [ (Pos, buf); (Pos, off); (Pos, len) ]
+    (Guard
+       {
+         win = r;
+         of_ = Var buf;
+         at = Var off;
+         len = Var len;
+         fails = Bool false;
+         rest = None;
+         ok = Call ("cut", [ (Pos, Var buf); (Pos, Var off); (Pos, passes len) ]);
+         fail = Int (Int, -1L);
+       })
+
+(* [refused buf off] walks the record at [off] up to the end of [buf]: in a
+   window of no stated extent where [guarded] is false, in the guard of the
+   [room] bytes there otherwise. *)
+let refused_walk ~guarded : Ir.item =
+  let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
+  let length = Ir.var "length" (Rep Int) and room = Ir.var "room" (Rep Int) in
+  let r = Ir.var "r" Window in
+  let walk = guard ~room:(Var room) 2 r in
+  let body : Ir.t =
+    if guarded then
+      Guard
+        {
+          win = r;
+          of_ = Var buf;
+          at = Var off;
+          len = Var room;
+          fails = Cmp (Int, Signed, Gt, Var off, Var length);
+          rest = None;
+          ok = walk;
+          fail = Int (Int, -1L);
+        }
+    else Within { win = r; of_ = Var buf; at = Var off; known = 0; in_ = walk }
+  in
+  fn "refused"
+    [ (Pos, buf); (Pos, off) ]
+    (Let
+       (length, Length buf, Let (room, Op (Int, Sub, Var length, Var off), body)))
+
+(* [record buf at] reads past the [14] bytes at [at] its requires hold: a
+   guard of the bytes after them, or a window of [14] bytes at [ihl] past a
+   window of no stated extent. *)
+let past_held ?(spans = false) ~nested () : Ir.item =
+  let buf = Ir.var "buf" Window and at = Ir.var "at" (Rep Int) in
+  let n = Ir.var "n" (Rep Int) and ihl = Ir.var "ihl" (Rep Int) in
+  let r = Ir.var "r" Window and s = Ir.var "s" Window in
+  let x = Ir.var "x" Window in
+  let body : Ir.t =
+    if nested then
+      Within
+        {
+          win = r;
+          of_ = Var buf;
+          at = Var at;
+          known = 14;
+          in_ =
+            Within
+              {
+                win = s;
+                of_ = Var buf;
+                at = Var at;
+                known = 0;
+                in_ =
+                  Let
+                    ( ihl,
+                      load r,
+                      Within
+                        {
+                          win = x;
+                          of_ = Var s;
+                          at = Var ihl;
+                          known = 14;
+                          in_ = load x;
+                        } );
+              };
+        }
+    else
+      Within
+        {
+          win = r;
+          of_ = Var buf;
+          at = Var at;
+          known = 14;
+          in_ = guard ~at:(Int (Int, 14L)) ~room:(Var n) 20 r;
+        }
+  in
+  fn "record"
+    [ (Pos, buf); (Pos, at); (Pos, n) ]
+    ~requires:(Holds (r, 14) :: (if spans then [ Spans (s, n) ] else []))
+    body
+
+(* [frame buf k base stop] guards a byte of the region at two bytes past the
+   frame at [base], under the test of [k] its caller made of the frame's
+   bytes: its extent is the caller's, as is that of the region in it. *)
+let tested_frame : Ir.item =
+  let buf = Ir.var "buf" Window and k = Ir.var "k" Bool in
+  let base = Ir.var "base" (Rep Int) and stop = Ir.var "stop" (Rep Int) in
+  let g = Ir.var "g" Window and r = Ir.var "r" Window in
+  fn "frame"
+    [ (Pos, buf); (Pos, k); (Pos, base); (Pos, stop) ]
+    (If
+       ( Var k,
+         Within
+           {
+             win = g;
+             of_ = Var buf;
+             at = Var base;
+             known = 2;
+             in_ =
+               Within
+                 {
+                   win = r;
+                   of_ = Var g;
+                   at = Int (Int, 2L);
+                   known = 0;
+                   in_ = guard ~room:(Var stop) 2 r;
+                 };
+           },
+         Int (Int, -1L) ))
+
+(* [region buf p] guards a byte of the window at the start of the two bytes
+   at [p] its requires hold, of no stated extent. *)
+let region_at_start : Ir.item =
+  let buf = Ir.var "buf" Window and p = Ir.var "p" (Rep Int) in
+  let n = Ir.var "n" (Rep Int) in
+  let w = Ir.var "w" Window and r = Ir.var "r" Window in
+  fn "region"
+    [ (Pos, buf); (Pos, p); (Pos, n) ]
+    ~requires:[ Holds (w, 2) ]
+    (Within
+       {
+         win = w;
+         of_ = Var buf;
+         at = Var p;
+         known = 2;
+         in_ =
+           Within
+             {
+               win = r;
+               of_ = Var w;
+               at = Int (Int, 0L);
+               known = 0;
+               in_ = guard ~room:(Var n) 2 r;
+             };
+       })
+
+(* [step buf base stride], the cut of the walk of a frame of [stride] bytes
+   at [base]: the frame [g] lies at the start of the four bytes [e] it opens
+   first. [loop] calls it on the frame at the start of [buf], in the guard
+   of the frame's bytes where [measured], in its first four bytes alone
+   otherwise. *)
+let step : Ir.item =
+  let buf = Ir.var "buf" Window and base = Ir.var "base" (Rep Int) in
+  let stride = Ir.var "stride" (Rep Int) in
+  let e = Ir.var "e" Window and g = Ir.var "g" Window in
+  fn "step"
+    [ (Pos, buf); (Pos, base); (Pos, stride) ]
+    ~requires:[ Holds (e, 4); Spans (g, stride) ]
+    (Within
+       {
+         win = e;
+         of_ = Var buf;
+         at = Var base;
+         known = 4;
+         in_ =
+           Within
+             {
+               win = g;
+               of_ = Var e;
+               at = Int (Int, 0L);
+               known = 2;
+               in_ = guard ~room:(Var stride) 2 g;
+             };
+       })
+
+let loop ~measured : Ir.item =
+  let buf = Ir.var "buf" Window and stride = Ir.var "stride" (Rep Int) in
+  let fw = Ir.var "frame" Window and g = Ir.var "g" Window in
+  let start : Ir.t = Int (Int, 0L) in
+  let call of_ : Ir.t =
+    Within
+      {
+        win = g;
+        of_;
+        at = start;
+        known = 4;
+        in_ = Call ("step", [ (Pos, Var buf); (Pos, start); (Pos, Var stride) ]);
+      }
+  in
+  fn "loop"
+    [ (Pos, buf); (Pos, stride) ]
+    (if measured then
+       Guard
+         {
+           win = fw;
+           of_ = Var buf;
+           at = start;
+           len = Var stride;
+           fails = Bool false;
+           rest = None;
+           ok = call (Var fw);
+           fail = Int (Int, -1L);
+         }
+     else call (Var buf))
+
+(* Each guard and each window of bytes past the bytes a function holds is
+   justified by a guard around it or by what the function requires. *)
+let test_extent () =
+  wf "a cut that guards in a window of no stated extent"
+    ~why:"cut: a guard in r/"
+    [ cut (fun _ _ -> []); checks () ];
+  wf "a cut that requires the extent of its window"
+    [ cut (fun r len -> [ Spans (r, len) ]); checks () ];
+  wf "a call that passes another extent"
+    ~why:"checks: the call of cut passes r/"
+    [
+      cut (fun r len -> [ Spans (r, len) ]);
+      checks ~passes:(fun len -> Op (Int, Sub, Var len, Int (Int, 1L))) ();
+    ];
+  wf "a walk to the end of the buffer in a window of no stated extent"
+    ~why:"refused: a guard in r/"
+    [ refused_walk ~guarded:false ];
+  wf "a walk in the guard of the bytes to the end of the buffer"
+    [ refused_walk ~guarded:true ];
+  wf "a guard past the bytes its requires hold" ~why:"record: a guard in r/"
+    [ past_held ~nested:false () ];
+  wf "a window past the bytes its requires hold"
+    ~why:"record: a window of 14 bytes at ihl/"
+    [ past_held ~nested:true () ];
+  wf "a window in one whose extent its requires state"
+    [ past_held ~spans:true ~nested:true () ];
+  wf "a region in a frame its caller's test holds" [ tested_frame ];
+  wf "a guard at the start of a window of no stated extent"
+    ~why:"region: a guard in r/" [ region_at_start ];
+  wf "a cut whose frame lies at the start of its window, in the frame's guard"
+    [ step; loop ~measured:true ];
+  wf "a cut whose frame lies at the start of its window, in its bytes alone"
+    ~why:"loop: the call of step passes g/"
+    [ step; loop ~measured:false ]
+
 let suite =
   ( "ir",
     [
@@ -191,4 +473,5 @@ let suite =
       Alcotest.test_case "pp" `Quick test_pp;
       Alcotest.test_case "wf" `Quick test_wf;
       Alcotest.test_case "wf: a window the caller gives" `Quick test_within;
+      Alcotest.test_case "wf: the extent of a window" `Quick test_extent;
     ] )

@@ -465,7 +465,16 @@ and pp_error ppf e =
    requirement: the caller holds a window of those bytes at that place. One
    under a test of a [bool] parameter, the test its caller made, and one at
    a position the function makes, at a loop's index or frame or past a field
-   it read, whose tests the loops' proofs cover, are taken as given. *)
+   it read, whose tests the loops' proofs cover, are taken as given.
+
+   Where such a window ends is stated only by a [Spans] its function
+   requires, or by the test of a [bool] parameter: otherwise its extent is
+   [open], and so is that of every window opened in it. A window parameter
+   of [Holds] and no [Spans] is [open] too; one of neither is a buffer,
+   whose extent is its length. A guard tests bytes against the extent of
+   the window it lies in, so a guard in an [open] window is refused, as is
+   a [Within] in one that claims bytes at a position the function makes
+   outside those its function requires it to hold. *)
 
 module Imap = Map.Make (Int)
 
@@ -484,6 +493,9 @@ type cx = {
   mutable fn : string;
   mutable held : (int * int) list;
       (** The windows the function checked requires, and their bytes. *)
+  mutable spanned : int list;
+      (** The windows whose extent the function checked requires. *)
+  open_ : (int, unit) Hashtbl.t;  (** The windows whose extent nothing states. *)
 }
 
 let fail_wf cx fmt = Fmt.kstr (fun s -> raise (Ill (cx.fn ^ ": " ^ s))) fmt
@@ -691,6 +703,41 @@ let justified cx ~tested (win : var) at n =
        requires do not establish"
       n pp at
 
+(* That the extent of the window [of_] is stated, where a guard tests bytes
+   against it. *)
+let sized cx what (of_ : t) =
+  match of_ with
+  | Var w when Hashtbl.mem cx.open_ w.id ->
+      fail_wf cx
+        "a %s in %a, a window whose extent no guard and no requires state" what
+        pp_var w
+  | _ -> ()
+
+(* That the [n] bytes at [at], a position the function makes, of [of_], a
+   window whose end nothing states, lie inside the bytes it holds. *)
+let inside cx known of_ at n =
+  match of_ with
+  | Var w when holds_at cx known w at n -> ()
+  | _ ->
+      fail_wf cx
+        "a window of %d bytes at %a of %a, a window whose extent no guard and \
+         no requires state"
+        n pp at pp of_
+
+(* That the [n] bytes a [Within] binds as [win] at [at] of [of_] lie in
+   [of_], where nothing states where [of_] ends, and whether [win] ends
+   where nothing states: in such a window, or at a position the caller
+   gives, unless the function requires its extent or the caller's test
+   holds it. *)
+let extent cx known ~tested (win : var) of_ at n =
+  let given = given_by_caller cx at in
+  let in_open =
+    match of_ with Var w -> Hashtbl.mem cx.open_ w.id | _ -> false
+  in
+  if in_open && n > 0 && not (given || tested) then inside cx known of_ at n;
+  if (in_open || given) && not (tested || List.mem win.id cx.spanned) then
+    Hashtbl.replace cx.open_ win.id ()
+
 let rec check cx known e =
   let go = check cx known in
   let args = List.iter (fun (_, a) -> go a) in
@@ -715,6 +762,7 @@ let rec check cx known e =
       go value
   | Guard { win; of_; at; len; fails; rest; ok; fail } ->
       List.iter go [ of_; at; len; fails ];
+      sized cx "guard" of_;
       bind cx win;
       Hashtbl.replace cx.places win.id (of_, at);
       Option.iter (bind cx) rest;
@@ -727,6 +775,9 @@ let rec check cx known e =
       go a;
       bind cx x;
       Hashtbl.replace cx.is x.id a;
+      (match a with
+      | Var w when Hashtbl.mem cx.open_ w.id -> Hashtbl.replace cx.open_ x.id ()
+      | _ -> ());
       go b
   | Mut (x, a, b) ->
       go a;
@@ -786,6 +837,7 @@ and within cx known ~tested = function
       check cx known of_;
       check cx known at;
       if n > 0 then justified cx ~tested win at n;
+      extent cx known ~tested win of_ at n;
       bind cx win;
       Hashtbl.replace cx.places win.id (of_, at);
       check cx (Imap.add win.id n known) in_
@@ -809,6 +861,18 @@ let check_fn cx (f : fn) =
     List.filter_map
       (function Holds (w, n) -> Some (w.id, n) | _ -> None)
       f.requires;
+  cx.spanned <-
+    List.filter_map
+      (function Spans (w, _) -> Some w.id | _ -> None)
+      f.requires;
+  List.iter
+    (fun (_, (x : var)) ->
+      if
+        x.ty = Window
+        && List.mem_assoc x.id cx.held
+        && not (List.mem x.id cx.spanned)
+      then Hashtbl.replace cx.open_ x.id ())
+    f.params;
   let known =
     List.fold_left
       (fun k -> function
@@ -842,6 +906,8 @@ let wf (m : modl) =
       params = Hashtbl.create 16;
       fn = m.name;
       held = [];
+      spanned = [];
+      open_ = Hashtbl.create 16;
     }
   in
   List.iter (fun (f : fn) -> Hashtbl.replace cx.fns f.name f) fns;
