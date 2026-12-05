@@ -223,6 +223,116 @@ let takes sc body =
       (List.sort (fun (_, a) (_, b) -> compare a.order b.order))
       (all [] (Tree.free body))
 
+(* {1 The window a cut opens}
+
+   A window a cut binds again holds bytes its caller's test proved, which
+   the cut requires ({!Ir.wf} refuses a [Within] its requirements do not
+   establish), as the F* printer reads it: one window, the cut's entry,
+   opened first at a position the cut takes, holding the bytes it
+   [Holds]; every other window that holds bytes lies at a constant offset
+   inside it. A cut that would bind again two windows of bytes apart is not
+   cut. *)
+
+(* The terms of [e], a sum, that are not constants, and the sum of those
+   that are. *)
+let rec offset (e : Ir.t) =
+  match e with
+  | Int (_, c) -> ([], Int64.to_int c)
+  | Op (_, Add, a, b) ->
+      let ta, ca = offset a and tb, cb = offset b in
+      (ta @ tb, ca + cb)
+  | e -> ([ e ], 0)
+
+(* Where the window [v] lies in [sc]: the window it lies in that the cut
+   takes as it is, the terms of its offset that are not constants and the
+   sum of those that are. *)
+let rec place (sc : scope) (v : Ir.var) =
+  match Hashtbl.find_opt sc v.id with
+  | Some { kind = Window { of_ = Var x; at }; _ } ->
+      let root, terms, c = place sc x in
+      let terms', c' = offset at in
+      (root, terms @ terms', c + c')
+  | _ -> (v, [], 0)
+
+type entry = {
+  win : Ir.var;  (** The window the cut opens first. *)
+  root : Ir.var;  (** The window it lies in, a parameter. *)
+  at : Ir.t;  (** Its position in [root], over the caller's variables. *)
+  known : int;
+  inside : (int * int) list;
+      (** Each other window of bytes, by id, and its offset in [win]. *)
+}
+
+let rep_of : Ir.t -> Ir.rep = function
+  | Var { ty = Rep r; _ } | Int (r, _) | Op (r, _, _, _) -> r
+  | Conv { into; _ } -> into
+  | _ -> Int
+
+(* The entry of a cut of [vars]: [Some None] where it binds again no window
+   of bytes, [None] where it cannot state those it does. *)
+let entry sc vars =
+  let wins =
+    List.filter_map
+      (fun ((v : Ir.var), i) ->
+        match i.kind with
+        | Window _ when i.known > 0 ->
+            let root, terms, c = place sc v in
+            Some (v, i.known, root, terms, c)
+        | _ -> None)
+      vars
+  in
+  match wins with
+  | [] -> Some None
+  | _ -> (
+      let same a b = List.sort compare a = List.sort compare b in
+      let contains (_, k, root, terms, c) (_, k', root', terms', c') =
+        root.Ir.id = root'.Ir.id && same terms terms' && c <= c'
+        && c' + k' <= c + k
+      in
+      match List.find_opt (fun e -> List.for_all (contains e) wins) wins with
+      | None -> None
+      | Some (win, known, root, terms, c) ->
+          let at =
+            match terms with
+            | [] -> Ir.Int (Int, Int64.of_int c)
+            | t :: rest ->
+                let r = rep_of t in
+                let sum =
+                  List.fold_left (fun a b -> Ir.Op (r, Add, a, b)) t rest
+                in
+                if c = 0 then sum else Op (r, Add, sum, Int (r, Int64.of_int c))
+          in
+          let inside =
+            List.filter_map
+              (fun ((v : Ir.var), _, _, _, c') ->
+                if v.id = win.id then None else Some (v.id, c' - c))
+              wins
+          in
+          Some (Some { win; root; at; known; inside }))
+
+(* Whether [body], cut out over [vars], opens a window of bytes that only
+   its caller's tests establish, other than those it binds again: at a
+   position it would take, not inside a window it binds again. *)
+let inherits (vars : (Ir.var * info) list) body =
+  let taken (x : Ir.var) =
+    List.exists (fun ((v : Ir.var), _) -> v.id = x.id) vars
+  in
+  let known_of (w : Ir.var) =
+    match List.find_opt (fun ((v : Ir.var), _) -> v.id = w.id) vars with
+    | Some (_, (i : info)) -> i.known
+    | None -> 0
+  in
+  Tree.exists
+    (function
+      | Ir.Within { of_ = Get _; _ } -> false
+      | Within { of_ = Var w; at = Int (_, c); known; _ }
+        when taken w && Int64.to_int c + known <= known_of w ->
+          false
+      | Within { of_; at; known; _ } when known > 0 ->
+          List.for_all taken (Tree.free of_ @ Tree.free at)
+      | _ -> false)
+    body
+
 (* The type of [e], from a term in tail position that says it: [None] where
    none does. *)
 let rec type_of (e : Ir.t) : Ir.ty option =
@@ -260,14 +370,24 @@ let rec type_of (e : Ir.t) : Ir.ty option =
    spaces and line breaks as one space: equal for two copies of one walk,
    whose variables a loop names after the record it walks, and whose
    numbers, of any length, break lines elsewhere. *)
+let digit c = c >= '0' && c <= '9'
+
+let ident c =
+  digit c || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '\''
+
+(* [b] without the name it ends with. *)
+let unname b =
+  let rec start k =
+    if k > 0 && (ident (Buffer.nth b (k - 1)) || Buffer.nth b (k - 1) = '_')
+    then start (k - 1)
+    else k
+  in
+  Buffer.truncate b (start (Buffer.length b))
+
 let shape e =
   let s = Fmt.str "%a" Ir.pp e in
   let n = String.length s and b = Buffer.create (String.length s) in
   let ids = Hashtbl.create 64 in
-  let digit c = c >= '0' && c <= '9' in
-  let ident c =
-    digit c || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '\''
-  in
   let rec digits i = if i < n && digit s.[i] then digits (i + 1) else i in
   let rec go i =
     if i < n then
@@ -278,16 +398,7 @@ let shape e =
         && digit s.[i + 1]
       in
       if numbered then begin
-        if c = '/' then begin
-          let rec start k =
-            if
-              k > 0
-              && (ident (Buffer.nth b (k - 1)) || Buffer.nth b (k - 1) = '_')
-            then start (k - 1)
-            else k
-          in
-          Buffer.truncate b (start (Buffer.length b))
-        end;
+        if c = '/' then unname b;
         let j = digits (i + 1) in
         let k = (c, String.sub s (i + 1) (j - i - 1)) in
         let id =
@@ -407,41 +518,101 @@ let rename cx vars =
     vars;
   (renamed, s)
 
-(* [body] renamed by [s], in the windows of [vars] it binds again. *)
-let reopen renamed s vars body =
-  List.fold_right
-    (fun ((v : Ir.var), i) body ->
-      match i.kind with
-      | Window { of_; at } ->
-          Ir.Within
-            {
-              win = renamed v;
-              of_ = s of_;
-              at = s at;
-              known = i.known;
-              in_ = body;
-            }
-      | Value | Mutable | Fixed -> body)
-    vars (s body)
+(* The parameter a cut opens its [entry] at, and its argument: a variable
+   the cut takes where that is the position, a parameter of its own
+   otherwise. *)
+let position renamed vars = function
+  | None -> None
+  | Some e -> (
+      match (e.at : Ir.t) with
+      | Var x when List.exists (fun ((v : Ir.var), _) -> v.id = x.id) vars ->
+          Some (renamed x, None)
+      | at ->
+          let p = Ir.var "at" (Rep (rep_of at)) in
+          Some (p, Some at))
+
+(* [body] renamed by [s], in the windows of [vars] it binds again and
+   reads: its [entry] first, at [pos], each other window of bytes inside it;
+   and the entry, where it reads it. *)
+let reopen renamed s vars entry pos body =
+  let read (v : Ir.var) body =
+    let (v' : Ir.var) = renamed v in
+    List.exists (fun (x : Ir.var) -> x.id = v'.id) (Tree.free body)
+  in
+  let inner =
+    List.fold_right
+      (fun ((v : Ir.var), i) body ->
+        match (i.kind, entry) with
+        | Window _, _ when not (read v body) -> body
+        | Window _, Some e when v.id = e.win.Ir.id -> body
+        | Window _, Some e when List.mem_assoc v.id e.inside ->
+            let c = List.assoc v.id e.inside in
+            Ir.Within
+              {
+                win = renamed v;
+                of_ = Var (renamed e.win);
+                at = Int (Int, Int64.of_int c);
+                known = i.known;
+                in_ = body;
+              }
+        | Window { of_; at }, _ ->
+            Ir.Within
+              {
+                win = renamed v;
+                of_ = s of_;
+                at = s at;
+                known = i.known;
+                in_ = body;
+              }
+        | (Value | Mutable | Fixed), _ -> body)
+      vars (s body)
+  in
+  match (entry, pos) with
+  | Some e, Some (p, _) when read e.win inner ->
+      ( Ir.Within
+          {
+            win = renamed e.win;
+            of_ = Var (renamed e.root);
+            at = Var p;
+            known = e.known;
+            in_ = inner;
+          },
+        entry )
+  | _ -> (inner, None)
 
 (* The parameters of a cut of [vars] and the arguments of its call, what it
    requires and its parameters taken [local]. A function of no variable
    takes [()]: without parameters it would be a value, computed once. *)
-let signature cx renamed vars =
+let signature cx renamed vars entry pos body =
+  let free = Tree.free body in
+  let read (v : Ir.var) =
+    let (v' : Ir.var) = renamed v in
+    List.exists (fun (x : Ir.var) -> x.id = v'.id) free
+  in
   let params =
     List.filter_map
       (fun ((v : Ir.var), i) ->
         match i.kind with
         | Window _ -> None
-        | Value | Mutable | Fixed -> Some (v, renamed v, i))
+        | (Value | Mutable | Fixed) when read v -> Some (v, renamed v, i)
+        | Value | Mutable | Fixed -> None)
       vars
   in
   let requires =
     List.filter_map
-      (fun (_, (v' : Ir.var), i) ->
+      (fun (_, (v' : Ir.var), (i : info)) ->
         if window_ty v' && i.known > 0 then Some (Ir.Holds (v', i.known))
         else None)
       params
+    @
+    match entry with
+    | Some e -> [ Ir.Holds (renamed e.win, e.known) ]
+    | None -> []
+  in
+  let fresh =
+    match (entry, pos) with
+    | Some _, Some (p, Some at) -> [ ((Ir.Pos, p), (Ir.Pos, at)) ]
+    | _ -> []
   in
   let locals =
     List.filter_map
@@ -451,10 +622,12 @@ let signature cx renamed vars =
   in
   let formals, actuals =
     match params with
-    | [] -> ([ (Ir.Pos, Ir.var "unit" Unit) ], [ (Ir.Pos, Ir.Seq []) ])
+    | [] when fresh = [] ->
+        ([ (Ir.Pos, Ir.var "unit" Unit) ], [ (Ir.Pos, Ir.Seq []) ])
     | l ->
-        ( List.map (fun (_, v', _) -> (Ir.Pos, v')) l,
-          List.map (fun (v, _, _) -> (Ir.Pos, Ir.Var v)) l )
+        ( List.map (fun (_, v', _) -> (Ir.Pos, v')) l @ List.map fst fresh,
+          List.map (fun (v, _, _) -> (Ir.Pos, Ir.Var v)) l @ List.map snd fresh
+        )
   in
   (formals, actuals, requires, locals)
 
@@ -472,12 +645,20 @@ let key ~formals ~ret ~requires body =
 (* [body], cut at [label] out of a function whose answer is [ret] where the
    cut is in tail position, into a function of the variables [vars] it
    takes: the call of it, or of the cut made before with its {!key}. *)
-let rec cut cx ~used ~ret label body vars =
+let rec cut cx ~used ~ret label body vars entry =
   let renamed, s = rename cx vars in
-  rebind cx.sc (s body);
-  let body = reopen renamed s vars body in
+  let pos = position renamed vars entry in
+  (match (entry, pos) with
+  | Some e, Some (p, Some _) ->
+      let order = (Hashtbl.find cx.sc e.win.id).order in
+      declare cx.sc ~order Value p
+  | _ -> ());
+  let body, entry = reopen renamed s vars entry pos body in
+  rebind cx.sc body;
+  let formals, actuals, requires, locals =
+    signature cx renamed vars entry pos body
+  in
   let body = go cx ~acc:(ref 0) ~used ~tail:true ~ret body in
-  let formals, actuals, requires, locals = signature cx renamed vars in
   let key = key ~formals ~ret ~requires body in
   match Hashtbl.find_opt cx.made key with
   | Some name -> Ir.Call (name, actuals)
@@ -502,9 +683,14 @@ and go cx ~acc ~used ~tail ~ret e =
       let used = if label = "" then ref 0 else used in
       let ty = if tail then Some ret else type_of body in
       let vars = if !acc > budget then takes cx.sc body else None in
-      match (vars, ty) with
-      | Some vars, Some ty ->
-          let call = cut cx ~used ~ret:ty label body vars in
+      let plan =
+        Option.bind vars (fun vars ->
+            if inherits vars body then None
+            else Option.map (fun e -> (vars, e)) (entry cx.sc vars))
+      in
+      match (plan, ty) with
+      | Some (vars, entry), Some ty ->
+          let call = cut cx ~used ~ret:ty label body vars entry in
           acc := !acc + Tree.size call;
           call
       | _ -> go cx ~acc ~used ~tail ~ret body)
