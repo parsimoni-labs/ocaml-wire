@@ -90,7 +90,10 @@ module Rust (I : INDEX) = struct
   let offsets = `Unsigned
   let refused = I.refused
   let scan_refused = I.refused
-  let scope = [ ("set", Diff_backend.no_setter); ("view", no_view) ]
+
+  let scope =
+    [ ("raw", no_raw); ("set", Diff_backend.no_setter); ("view", no_view) ]
+
   let find label _ = { label; case = List.assoc_opt label I.rust }
 
   let op what f t =
@@ -113,7 +116,7 @@ module Rust (I : INDEX) = struct
 
   let view _ = Error no_view
   let set = op "set" (fun c -> Ok (c.setters, Next_bridge.set ~id:c.id))
-  let raw = op "raw" (fun _ -> Error not_indexed)
+  let raw _ = Error no_raw
 
   let scans =
     op "scans" (fun c -> Ok (Next_bridge.scans ~id:c.id ~outputs:c.fold))
