@@ -4,8 +4,9 @@
    random inputs and on every input of {!Diff_backend.regressions}, and fails
    the test where it disagrees; each other is refused, and the refusals the
    report prints, per form and per operation, are the coverage of the next
-   form. The Rust form runs its crate, which links only with BUILD_RUST=1. The
-   modules of the generators' lists are compiled, and evaluated. *)
+   form. A FATAL line of either fails the test. The Rust form runs its crate,
+   which links only with BUILD_RUST=1. The modules of the generators' lists
+   are compiled, and evaluated. *)
 
 module Ocaml = Diff_backend.Make (Next_backend.Ocaml (Next_index))
 module Rust = Diff_backend.Make (Next_backend.Rust (Next_index))
@@ -67,6 +68,13 @@ let () =
     (List.length Next_index.refused)
     Fmt.(list ~sep:comma (pair ~sep:(any " ") string int))
     (present ());
-  Fmt.pr "next-ocaml: %s@.next-rust: %s@."
-    (if ocaml then "every operation driven" else "operations refused, as above")
-    (if rust then "every operation driven" else "operations refused, as above")
+  let verdict = function
+    | Diff_backend.Covered -> "every operation driven"
+    | Skipped -> "operations refused, as above"
+    | Fatal -> "FATAL, as above"
+  in
+  Fmt.pr "next-ocaml: %s@.next-rust: %s@." (verdict ocaml) (verdict rust);
+  (* A FATAL line fails the test. Without the crate the Rust form drives
+     nothing, and its scans are all refused for that. *)
+  if ocaml = Diff_backend.Fatal || (Next_backend.linked && rust = Fatal) then
+    exit 1

@@ -53,6 +53,10 @@ module type INDEX = sig
   (** The Rust module of each codec. *)
 end
 
+val linked : bool
+(** [linked] is [true] iff the Rust crate is linked, with [BUILD_RUST=1]:
+    without it the Rust form drives nothing. *)
+
 (** The OCaml form. It reads a record only through its check, so it refuses
     {!Diff_backend.S.raw}, as the OCaml form of today does, and
     {!Diff_backend.S.set} for a record with no field
