@@ -55,6 +55,11 @@ let members ~readers ~check' ~refused built folds =
        ([ read "check'" check'; read "refused" refused ] @ built)
     @ folds)
 
+(* The fewest bytes a record of [codec] takes. *)
+let min_size codec =
+  Wire.Private.struct_min_size
+    (Wire.Private.validator_of_struct (Wire.Private.Gen.to_struct codec))
+
 (* The plan the walk follows and the size of its record, where constant. *)
 let walked (parts : Parts.t) =
   match (parts.walk, parts.record) with
@@ -89,29 +94,32 @@ let items (target : Target.t) (Decl.T d) ~types ~readers ~left ~why =
   let error_plan =
     match record_plan with Some p -> Some p | None -> walk_plan
   in
+  let subs, stop =
+    match parts.walk with
+    | Some w -> (w.views.root.subs, Records.carries_stop w.views w.views.root)
+    | None -> ([], false)
+  in
   let refused =
-    built "refused"
-      [ ("size", Option.is_some size) ]
-      (fun () ->
-        opt "refused" (fun () ->
-            C.refused target ~codec (Option.get error_plan)
-              ~size:(Option.get size)))
+    opt "refused" (fun () ->
+        C.refused target ~codec ~subs (Option.get error_plan) ~size
+          ~min_size:(min_size d.codec))
   in
   let validate =
     built "validate"
       [ ("check'", Option.is_some check'); ("refused", Option.is_some refused) ]
-      (fun () -> Some (C.validate target (Option.get walk_plan)))
+      (fun () -> Some (C.validate target (Option.get walk_plan) ~size))
   in
   let check =
-    let frame_only = Option.fold ~none:false ~some:C.frame_only walk_plan in
+    let frame_only =
+      Option.is_some size
+      && Option.fold ~none:false ~some:C.frame_only walk_plan
+    in
     built "check"
       [
-        ("size", Option.is_some size);
         ("records", defines "t" types);
         ("refused", Option.is_some refused || frame_only);
       ]
-      (fun () ->
-        Some (C.check target (Option.get walk_plan) ~size:(Option.get size)))
+      (fun () -> Some (C.check target (Option.get walk_plan) ~size ~stop))
   in
   let decode =
     built "decode"
@@ -141,7 +149,6 @@ let lowered target (Decl.T d as decl) =
   let why part =
     match List.assoc_opt part (!out @ d.parts.absent) with
     | Some why -> why
-    | None when part = "size" -> "the error of a record of variable size"
     | None -> part ^ " is not written"
   in
   let types, records =

@@ -10,21 +10,32 @@ val check' : Target.t -> Plan.t -> size:int option -> Ir.fn
     is [None]: [off] for a record the walk accepts, [-1] otherwise. Each member
     takes each input parameter of [plan] as an [int] labelled by its id. *)
 
-val refused : Target.t -> codec:string -> Plan.t -> size:int -> Ir.fn
-(** [refused t ~codec plan ~size] is [refused buf off], the error of the record
-    of constant [size] at [off], written out of line. *)
+val refused :
+  Target.t ->
+  codec:string ->
+  ?subs:Plan.sub list ->
+  Plan.t ->
+  size:int option ->
+  min_size:int ->
+  Ir.fn
+(** [refused t ~codec plan ~size ~min_size] is [refused buf off], the error of
+    the record at [off], of constant [size] or of variable size where [size] is
+    [None], each record taking at least [min_size] bytes, written out of line.
+    [subs] are the records [plan] keeps apart. *)
 
-val validate : Target.t -> Plan.t -> Ir.fn
-(** [validate t plan] is [validate buf ~off], which calls the members
-    {!val-check'} and {!val-refused} write. *)
+val validate : Target.t -> Plan.t -> size:int option -> Ir.fn
+(** [validate t plan ~size] is [validate buf ~off], which calls the members
+    {!val-check'} and {!val-refused} write, over the rest of [buf] for a record
+    of variable size. *)
 
 val frame_only : Plan.t -> bool
 (** [frame_only plan] is [true] iff only its frame refuses a record of [plan].
 *)
 
-val check : Target.t -> Plan.t -> size:int -> Ir.fn
-(** [check t plan ~size] is [check buf ~off], the view of type [t] or the error:
-    one test for a record only its frame refuses, otherwise a call to the member
+val check : Target.t -> Plan.t -> size:int option -> stop:bool -> Ir.fn
+(** [check t plan ~size ~stop] is [check buf ~off], the view of type [t], which
+    holds the end of [buf] where [stop], or the error: one test for a record of
+    constant size only its frame refuses, otherwise a call to the member
     {!val-check'} writes, then to the one {!val-refused} writes. *)
 
 val decode : Target.t -> Plan.t -> size:int -> Ir.fn

@@ -35,6 +35,10 @@ type mode =
 (** Where a walk fails. *)
 type failure =
   | Bounds  (** The window ends before the bytes read. *)
+  | Eof of { at : Ir.t; expected : Ir.t; got : Ir.t; field : string list }
+      (** In a walk that names the end of input, the codec's: the [expected]
+          bytes at [at], from the start of the window, of which the window holds
+          [got], named [field]. *)
   | Check of Plan.field * Plan.check  (** A check of a field. *)
   | Where  (** A where clause. *)
   | Action of Plan.field  (** The action of a field. *)
@@ -108,6 +112,7 @@ val as_rep : Ir.rep -> Ir.t -> Ir.t
 
 val run :
   ?short:bool ->
+  ?eofs:bool ->
   ?subs:Plan.sub list ->
   ?ends:(Plan.sub -> at:Ir.t -> limit:Ir.t -> Ir.t) ->
   ?inputs:Ir.t Plan.Smap.t ->
@@ -124,7 +129,10 @@ val run :
     over the window [win] of [limit] bytes, of which [known] are known to be in
     the buffer. It answers [fail] where a check fails and [accept] where all
     pass. With [~short:true], each field is read in a guard of its own, so that
-    [fail w Bounds] answers where the window ends inside it.
+    [fail w Bounds] answers where the window ends inside it. With [~eofs:true],
+    a walk read so answers {!Eof} in place of {!constructor-Bounds}, as the
+    codec names that end of input, and raises {!Plan.Unsupported} for a plan
+    whose ends of input it does not name.
 
     A placing walk ([Place t]) answers [accept] at [t] and [fail] where [t] is
     absent. It reads the records [subs] holds apart over their spans: one of

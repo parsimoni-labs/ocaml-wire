@@ -27,7 +27,12 @@ type pos = { var : string option; at : int }
 
 (* How a failed walk answers: the value of [check'], the caller's [invalid],
    or, in the walk that finds the error, the error at that place. *)
-type failure = Bounds | Check of field * check | Where | Action of field
+type failure =
+  | Bounds
+  | Eof of { at : Ir.t; expected : Ir.t; got : Ir.t; field : string list }
+  | Check of field * check
+  | Where
+  | Action of field
 
 type w = {
   t : Target.t;
@@ -57,6 +62,14 @@ type w = {
   short : bool;
       (** Each field read in a guard of its own: the walk of a record its window
           cuts, which names the first field that fails in it. *)
+  eofs : bool;
+      (** Each end of input met named as the codec names it ({!Eof}): where it
+          is, the bytes it needs and the field, every field of a prefix tested
+          whether it is read or not. *)
+  named : Sset.t;
+      (** The fields an end of input names: those with a check of their own, and
+          the tags of casetypes; any other names its record. *)
+  switched : Sset.t;  (** The presences of the cases of casetypes and unions. *)
   here : int;  (** The start of the prefix being read. *)
   fail : w -> failure -> Ir.t;
   place : target option;
@@ -409,7 +422,7 @@ let covered w p need =
 
 (* [k] with the guard of [need] bytes at [p]: the window [p] starts in a guard
    already, or a new one. *)
-let bound w p need k =
+let bound ?(failure = Bounds) w p need k =
   match covered w p need with
   | Some (g, d) -> k w g d
   | None ->
@@ -428,8 +441,33 @@ let bound w p need k =
           fails;
           rest = None;
           ok = k { w with guard = Some (g, { p with at = 0 }, len) } g p.at;
-          fail = w.fail w Bounds;
+          fail = w.fail w failure;
         }
+
+(* What a walk that names the end of input ([eofs]) answers where the
+   [expected] bytes at [p] leave its window, naming [field]: the codec's end
+   of input there. Any other walk fails on its bounds. *)
+let short_at w p ~expected ~field =
+  if not w.eofs then Bounds
+  else
+    let lr, room = room w p in
+    Eof
+      {
+        at = conv ~from:w.pr ~into:Int (pos_term w p);
+        expected;
+        got = conv ~from:lr ~into:Int room;
+        field;
+      }
+
+(* The record that holds [f], by its path. *)
+let record_of (f : field) =
+  match List.rev f.path with _ :: r -> List.rev r | [] -> []
+
+(* The field an end of input in [f] names: [f] itself where it has a check
+   of its own or is a casetype's tag, its record otherwise. *)
+let named_by w (f : field) =
+  if Sset.mem f.id w.named then match f.path with [] -> [ f.name ] | p -> p
+  else record_of f
 
 (* {1 Prefixes} *)
 
@@ -651,29 +689,38 @@ let known_after w p size =
 let prefix_short w fields size p k =
   let rec go w = function
     | [] -> k w { p with at = extent p.at size }
-    | (f : field) :: rest when not (Sset.mem f.id w.live) -> go w rest
+    | (f : field) :: rest when not (w.eofs || Sset.mem f.id w.live) -> go w rest
     | f :: rest ->
-        let need = f.offset + Layout.width_bytes f.store in
-        bound w p need (fun w g d ->
-            let bitwords =
-              match f.store with
-              | Layout.Bits { base; _ } ->
-                  [ ((f.offset, base), var "bw" (Rep w.vr)) ]
-              | _ -> []
-            in
-            let x = var f.id (Rep (field_rep w f)) in
-            let v = field_value w g ~words:[] ~bitwords ~k:(d + f.offset) f in
-            let body =
-              Ir.Let (x, v, checks (bind w f.id (Var x)) f (fun w -> go w rest))
-            in
-            List.fold_right
-              (fun ((o, base), bw) acc ->
+        let width = Layout.width_bytes f.store in
+        let need = f.offset + width in
+        let failure =
+          short_at w
+            { p with at = p.at + f.offset }
+            ~expected:(int Int width) ~field:(named_by w f)
+        in
+        bound ~failure w p need (fun w g d ->
+            if not (Sset.mem f.id w.live) then go w rest
+            else
+              let bitwords =
+                match f.store with
+                | Layout.Bits { base; _ } ->
+                    [ ((f.offset, base), var "bw" (Rep w.vr)) ]
+                | _ -> []
+              in
+              let x = var f.id (Rep (field_rep w f)) in
+              let v = field_value w g ~words:[] ~bitwords ~k:(d + f.offset) f in
+              let body =
                 Ir.Let
-                  ( bw,
-                    unsigned w g ~words:[] ~k:(d + o)
-                      ~bytes:(bytes_of_base base) ~endian:(base_endian base),
-                    acc ))
-              bitwords body)
+                  (x, v, checks (bind w f.id (Var x)) f (fun w -> go w rest))
+              in
+              List.fold_right
+                (fun ((o, base), bw) acc ->
+                  Ir.Let
+                    ( bw,
+                      unsigned w g ~words:[] ~k:(d + o)
+                        ~bytes:(bytes_of_base base) ~endian:(base_endian base),
+                      acc ))
+                bitwords body)
   in
   go { w with here = p.at + w.disp } fields
 
@@ -843,7 +890,7 @@ let span ?(implied = false) w size p k =
   let lo, hi = range w.ranges size in
   let n_range = (max 0 lo, max 0 hi) in
   let ends = end_range w n_range p in
-  let implied = implied && nonneg && Option.is_some ends in
+  let implied = implied && nonneg && Option.is_some ends && not w.eofs in
   let e = var "e" (Rep w.pr) in
   let nname = Fmt.str "n%d" n.id and ename = Fmt.str "e%d" e.id in
   let w' = bind (bind w nname (Ir.Var n)) ename (Ir.Var e) in
@@ -875,7 +922,12 @@ let span ?(implied = false) w size p k =
     match span_bound w size p ~implied ~nonneg with
     | Next | Hoisted -> rest
     | Checked (negative, cancelled) ->
-        Ir.If (span_fails w n p ~negative ~cancelled, w.fail w Bounds, rest)
+        (* The codec names the record that holds a short span. *)
+        let expected =
+          Ir.Op (Int, Max, int Int 0, conv ~from:w.vr ~into:Int (Var n))
+        in
+        let failure = short_at w p ~expected ~field:[] in
+        Ir.If (span_fails w n p ~negative ~cancelled, w.fail w failure, rest)
   in
   Ir.Let (n, expr w size, body)
 
@@ -1401,6 +1453,19 @@ let place_field w fields size id p =
 
 (* {2 Nodes} *)
 
+(* Raises unless the walk that names the end of input covers the first of
+   [nodes]: the codec names the field of an array, of a region, of a record a
+   field holds and of a casetype where they do not fit, which its plan does
+   not say. *)
+let eofs_cover w = function
+  | Elems _ :: _ -> unsupported "the end of input of an array"
+  | Region _ :: _ -> unsupported "the end of input of a region"
+  | Span (T.Ref (T.I, v)) :: _ when Option.is_some (held w v) ->
+      unsupported "the end of input of a record a field holds"
+  | Gate (_, o, _, _) :: _ when Sset.mem o.id w.switched ->
+      unsupported "the end of input of a casetype"
+  | _ -> ()
+
 let rec walk w nodes p k =
   match (w.place, nodes) with
   | _, [] -> k w p
@@ -1467,6 +1532,7 @@ and place_gate w t (c, (present : output), _, body) p =
   | _ -> holds w c (fun w -> walk w body p (fun w _ -> w.fail w Bounds))
 
 and step w nodes p k =
+  if w.eofs then eofs_cover w nodes;
   match nodes with
   | [] -> k w p
   | Prefix (fields, size) :: (Gate _ :: _ as rest)
@@ -1692,10 +1758,28 @@ let values (t : Target.t) = function
   | Fold _ when t.pos = Ir.Int && not t.slices -> t.wide
   | _ -> t.pos
 
+(* The fields an end of input in [plan] names, {!w.named}. *)
+let named (plan : Plan.t) =
+  Sset.of_list
+    (List.map
+       (fun (f : field) -> f.id)
+       (List.filter checked (fields_of plan.nodes))
+    @ List.filter_map
+        (fun (sw : switch) -> if sw.own then Some sw.tag.id else None)
+        plan.switches)
+
+(* The presences of the cases of [plan]'s switches. *)
+let switched (plan : Plan.t) =
+  Sset.of_list
+    (List.concat_map
+       (fun (sw : switch) -> List.map (fun (a : arm) -> a.presence.id) sw.arms)
+       plan.switches)
+
 (* The walk of [plan] in the window [win], [limit] its length, the term of
    [limit] given. *)
-let run ?(short = false) ?(subs = []) ?ends ?(inputs = Smap.empty)
-    (t : Target.t) (plan : Plan.t) mode ~win ~limit ~known ~fail ~accept =
+let run ?(short = false) ?(eofs = false) ?(subs = []) ?ends
+    ?(inputs = Smap.empty) (t : Target.t) (plan : Plan.t) mode ~win ~limit
+    ~known ~fail ~accept =
   covers plan mode ~inputs;
   let place = match mode with Place t -> Some t | _ -> None in
   let outputs =
@@ -1733,7 +1817,10 @@ let run ?(short = false) ?(subs = []) ?ends ?(inputs = Smap.empty)
         | Check | Fold _ -> true
         | Refused | Decode | Place _ -> false);
       held = [];
-      short;
+      short = short || eofs;
+      eofs;
+      named = named plan;
+      switched = switched plan;
       here = 0;
       fail;
       place;
