@@ -1,0 +1,23 @@
+; Differential fuzzer: the F* form of the OxCaml tree of each codec, with the
+; index of fuzz/diff/fstar, over the OCaml form of fuzz/diff/ocaml.
+
+(executable
+ (name fuzz)
+ (modules fuzz)
+ (libraries diff_fstar diff_backend ocaml_index fstar_index fmt))
+
+(rule
+ (alias runtest)
+ (enabled_if
+  (<> %{profile} afl))
+ (action
+  (run
+   %{exe:fuzz.exe}
+   --timeout
+   %{read:../../alcobar-timeout}
+   -s
+   %{env:WIRE_FUZZ_SEED=42}
+   -r
+   %{env:WIRE_FUZZ_REPEAT=5000}
+   --budget
+   %{env:WIRE_FUZZ_BUDGET=1})))

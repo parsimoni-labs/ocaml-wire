@@ -221,7 +221,7 @@ let test_params () =
   has "pub fn decode(buf: &[u8], off: usize, n: u8, total: u16)";
   has "buf: &mut [u8], off: usize, n: u8, total: u16) -> Result<(), Error> {";
   has ", n: u8, total: u16) -> Result<usize, Error> {";
-  has "    i2_n: i64,\n    i3_total: i64,\n}";
+  has "    pub(crate) i2_n: i64,\n    pub(crate) i3_total: i64,\n}";
   has "pub fn score(&self) -> u16 {";
   has "Predicate::Action";
   Alcotest.(check bool)

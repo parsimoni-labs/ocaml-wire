@@ -1,9 +1,5 @@
-(* The OCaml and OxCaml text of a module's code tree. Each node has the
-   spelling the string generators gave the same construct (Num and Access for
-   the integers and the loads, Emitter for the slots and the joins,
-   Record_module and Writer for the module's layout, Interface for its
-   interface), so the compiled code is theirs. The tree takes every decision:
-   the printer names variables apart and spells. *)
+(* The OCaml and OxCaml text of a module's code tree, and its interface. The
+   tree takes every decision: the printer names variables apart and spells. *)
 
 module Ir = Wire_gen.Ir
 module Target = Wire_gen.Target
@@ -1573,8 +1569,7 @@ and sub_item_ml cx items = function
 (* {1 The interface} *)
 
 (* Whether [f] is [portable] on OxCaml: unless it calls the caller's code, a
-   map, [Bytesrw], or a function that does, as [Interface.pp_val] judged
-   it. *)
+   map, [Bytesrw], or a function that does. *)
 let portable items =
   let rec fns acc (i : Ir.item) =
     match i with

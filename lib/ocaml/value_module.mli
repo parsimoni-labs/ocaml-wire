@@ -27,19 +27,3 @@ val ml_root :
   unit
 (** [ml_root ppf ~target t r] writes the same for the codec's own record [r],
     then [min_size], [is_valid], [decode], [validate] and [encode]. *)
-
-val mli_record :
-  Format.formatter ->
-  target:[ `OCaml | `OxCaml ] ->
-  Wire_gen.Records.t ->
-  Wire_gen.Records.record ->
-  unit
-(** [mli_record ppf ~target t r] states the record type and [size] of [r]. *)
-
-val mli_root :
-  Format.formatter ->
-  target:[ `OCaml | `OxCaml ] ->
-  Wire_gen.Records.t ->
-  Wire_gen.Records.record ->
-  unit
-(** [mli_root ppf ~target t r] states the members {!ml_root} writes. *)

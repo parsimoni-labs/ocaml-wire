@@ -706,18 +706,3 @@ let pp_ml ?lanes ppf ~module_name ~size t fields =
      invalid_arg \"%s: ~offs without ~lens\"@\n\
      @\n"
     back fold slots step fold fold
-
-let pp_mli ppf t =
-  let (R r) = t.reduction in
-  let ty = ocaml_type r in
-  Fmt.pf ppf
-    "val %s :@\n\
-    \  ?stride:int -> ?offs:int array -> ?lens:int array -> bytes ->@\n\
-    \  (%s, Wire_runtime.Error.t * %s) result@\n\
-     (** [%s buf] is {!Wire.View.reduce} of the module's codec and of the \
-     reduction [%s] was generated from: the records lie back to back from \
-     offset [0], in the whole slots of [stride] bytes, or in the frames of \
-     [lens.(i)] bytes at [offs.(i)]; a refused record stops it with [Error (e, \
-     acc)]. Raises [Invalid_argument] as {!Wire.View.reduce} does. *)@\n\
-     @\n"
-    t.name ty ty t.name t.name

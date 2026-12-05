@@ -1,9 +1,8 @@
-(* A module's code tree as Rust. The spelling is the one Wire_rust writes
-   today: a guard is [split_first_chunk] on a slice, a checked operation is
-   [checked_*], a mutable local is [let mut], slots are [chunks_exact] and
-   frames a [zip] of their offsets and lengths, the error is the module's
-   [Error] with its [Path] and [Kind], and the prelude is [Prelude]'s,
-   Wire_rust's own. The printer decides nothing: a guard's [fails] is
+(* A module's code tree as Rust: a guard is [split_first_chunk] on a slice,
+   a checked operation is [checked_*], a mutable local is [let mut], slots
+   are [chunks_exact] and frames a [zip] of their offsets and lengths, the
+   error is the module's [Error] with its [Path] and [Kind], and the prelude
+   is [Prelude]'s. The printer decides nothing: a guard's [fails] is
    lowering's test for the targets that cancel bounds, and Rust's slices
    make the split the test. *)
 

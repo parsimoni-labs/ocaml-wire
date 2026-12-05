@@ -617,7 +617,7 @@
    %{dep:used.TinyOxMutant}
    %{dep:used.RegionIndexMutant})))
 
-;; The F* form of test/next: the modules test/next/gen.exe --fstar writes
+;; The F* form of fuzz/diff/fstar: the modules test/diff/gen_fstar.exe writes
 ;; for every codec the differential machine drives, each checked on its own,
 ;; a failure not stopping the others. fstar.results says, per module, ok or
 ;; F*'s first error; the machine reports a failure as a mismatch.
@@ -634,9 +634,9 @@
   ../fstar/Plan.Expr.fst
   ../fstar/Plan.Values.fst
   ../../scripts/fstar-gen/prove.exe
-  ../../test/next/fstar
+  ../../fuzz/diff/fstar/fstar
   (env_var WIRE_PROVE_TIMEOUT))
  (action
   (with-stdout-to
    fstar.results
-   (run sh prove.sh each ../../test/next/fstar))))
+   (run sh prove.sh each ../../fuzz/diff/fstar/fstar))))

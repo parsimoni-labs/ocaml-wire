@@ -319,8 +319,8 @@ let codecs =
 
 type regression = { codec : string; input : string; property : string }
 
-(* The inputs today's forms were found to fail on. *)
-let today =
+(* The inputs the generated forms were found to fail on. *)
+let generated =
   [
     (* A casetype's default case declares [~tag:0xFF] and its [project]
        answers that tag (Fuzz_gen.casetype_u8), so the codec writes 0xFF
@@ -358,8 +358,9 @@ let today =
     { codec = "zeroterm"; input = ""; property = "decode at offset 1" };
   ]
 
-(* The inputs the next form was found to fail on. *)
-let next =
+(* The inputs the modules printed from the code tree were found to fail
+   on. *)
+let printed =
   [
     (* The [refused] Wire_gen.ir lowered for a constraint on a field of a
        nested record named the field alone, [b], where the codec names its
@@ -370,26 +371,26 @@ let next =
       input = "\000\000\000\000\000\000\000\000\004\000";
       property = "validate at offset 0";
     };
-    (* A setter Wire_rust_next printed, at a negative offset, answered the
+    (* A setter Wire_rust printed, at a negative offset, answered the
        end of input with [got] the bytes from that offset to the end of the
        buffer, more than the buffer holds, where its check and its decoder
        answer that no byte is left. *)
     { codec = "smp2_u16"; input = "\000\000"; property = "set at offset -3" };
     (* On a record the buffer holds only part of, the decoder
-       Wire_rust_next printed answered the end of input before the error of
+       Wire_rust printed answered the end of input before the error of
        a field in the bytes it holds: here [c0], whose constraint 1 breaks,
        in the first of the 3 bytes of the record. The codec and
-       Wire_ocaml_next answer the field's error. *)
+       Wire_ocaml answer the field's error. *)
     {
       codec = "smp4_flat:even,u16";
       input = "\001\000";
       property = "decode at offset 0";
     };
-    (* Wire_rust_next printed the 64-bit [n * n] of [skipped]'s condition on
+    (* Wire_rust printed the 64-bit [n * n] of [skipped]'s condition on
        [b] as an [i64] product, which overflows past [2^63] for [n] =
        0xffffffff: built with overflow checks, as Rust's debug profile does,
        the module panics, and the crate's panic aborts the test. The codec
-       and Wire_ocaml_next compute it as [Int64.mul] does, modulo [2^64]. *)
+       and Wire_ocaml compute it as [Int64.mul] does, modulo [2^64]. *)
     {
       codec = "scan skipped";
       input = "\255\255\255\255\003";
@@ -436,7 +437,7 @@ let cut_short =
       };
     ]
 
-let regressions = today @ next @ cut_short
+let regressions = generated @ printed @ cut_short
 
 (* {1 Outcomes} *)
 

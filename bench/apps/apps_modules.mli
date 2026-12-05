@@ -1,5 +1,5 @@
 (** The modules the application benchmarks generate, which their generator
-    writes and test/next lowers for every language. *)
+    writes and fuzz/diff/fstar checks for every language. *)
 
 val frame_loss : Wire_ocaml.reduce
 (** [frame_loss] is the reduction {!Space.frame_loss} of the TM frame modules.

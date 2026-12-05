@@ -1,0 +1,86 @@
+; Differential fuzzer: the F* form of each codec of Diff_backend.codecs, the
+; proof Wire_fstar prints of the tree Wire_gen.ir lowers for the OCaml
+; target, gating the OCaml form of fuzz/diff/ocaml; fuzz/diff/fstar-ox drives
+; that of the OxCaml tree. test/diff/gen_fstar.exe writes the index and checks
+; every tree with Ir.wf, so it runs in the default [dune runtest]; F* proves
+; only under BUILD_EVERPARSE=1, as the Rust form links only under
+; BUILD_RUST=1.
+
+(library
+ (name diff_fstar)
+ (modules diff_fstar fstar_proofs)
+ (libraries
+  diff_backend
+  fmt
+  (select
+   fstar_proofs.ml
+   from
+   (fstar_results -> fstar_proofs.enabled.ml)
+   (-> fstar_proofs.disabled.ml))
+  (select
+   fstar_proofs.mli
+   from
+   (fstar_results -> fstar_proofs.enabled.mli)
+   (-> fstar_proofs.disabled.mli))))
+
+(rule
+ (targets fstar_index.ml)
+ (action
+  (run %{dep:../../../test/diff/gen_fstar.exe} %{targets})))
+
+(library
+ (name fstar_index)
+ (modules fstar_index)
+ (libraries diff_fstar))
+
+(executable
+ (name fuzz)
+ (modules fuzz)
+ (libraries diff_fstar diff_backend ocaml_index fstar_index fmt))
+
+(rule
+ (alias runtest)
+ (enabled_if
+  (<> %{profile} afl))
+ (action
+  (run
+   %{exe:fuzz.exe}
+   --timeout
+   %{read:../../alcobar-timeout}
+   -s
+   %{env:WIRE_FUZZ_SEED=42}
+   -r
+   %{env:WIRE_FUZZ_REPEAT=5000}
+   --budget
+   %{env:WIRE_FUZZ_BUDGET=1})))
+
+; The F* modules of every codec, which the F* lane of make
+; (proofs/fstar-gen) verifies, each on its own, with EverParse, so only under
+; BUILD_EVERPARSE=1. Its answers, ok or F*'s first error per module, become
+; Fstar_results.lines.
+
+(rule
+ (enabled_if
+  (= %{env:BUILD_EVERPARSE=} "1"))
+ (targets
+  (dir fstar))
+ (action
+  (run %{dep:../../../test/diff/gen_fstar.exe} --fstar fstar)))
+
+(rule
+ (enabled_if
+  (= %{env:BUILD_EVERPARSE=} "1"))
+ (targets fstar_results.ml)
+ (action
+  (with-stdout-to
+   fstar_results.ml
+   (progn
+    (echo "let lines = {|")
+    (cat %{dep:../../../proofs/fstar-gen/fstar.results})
+    (echo "|}\n")))))
+
+(library
+ (name fstar_results)
+ (modules fstar_results)
+ (enabled_if
+  (= %{env:BUILD_EVERPARSE=} "1")))

@@ -1,10 +1,8 @@
 (* The glue between a module a generator writes and [Diff_ocaml], written as
    OCaml text: the visitor and the scanner of a fold, the fields a fold
    takes, the operations of its records, and the shards the glue is split
-   into. test/diff/gen_ocaml.ml writes it for the modules of [Wire_ocaml],
-   test/next/gen.ml for those of [Wire_ocaml_next], which have only the walk
-   of each fold, and each operation only where they hold the members it
-   calls. *)
+   into, which test/diff/gen_ocaml.ml writes for the modules of
+   [Wire_ocaml]. *)
 
 (* The value of [l], bound to [x], as the outputs it gives. *)
 let leaf_outputs (l : Fold_paths.leaf) x =
@@ -619,8 +617,7 @@ let pp_closure ?(each = false) ppf (ls : Fold_paths.leaf list) =
    and its outputs, or 0 for a refused one, and answers the records it
    folded, or -1 for bounds or a stride it refuses; 10 answers [-2 - k] for
    an error after [k] records, which it writes from the cell [a[5]] with the
-   [err] of the module [name], since a module of today's form has its own
-   [Error]. Operations 15, 16, 17 and 20 are the same through [for_each], its
+   [err] of the module [name], since each module has its own [Error]. Operations 15, 16, 17 and 20 are the same through [for_each], its
    count in a cell. *)
 let pp_rust_fold ppf i (name, ls) =
   let w = List.length (Fold_paths.outputs ls) + 1 in

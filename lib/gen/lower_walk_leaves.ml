@@ -588,7 +588,7 @@ let tail w kind v p k =
     | All -> (room, after)
     | (Zeros | Each _) when Option.is_some w.place -> (room, after)
     | Zeros when errors ->
-        let z = Fmt.str "zero%d" n.id in
+        let z = "zero" in
         ( room,
           each_byte_at w tw z
             (T.Eq (T.Ref (T.I, z), T.Int 0))

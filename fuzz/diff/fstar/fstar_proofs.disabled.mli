@@ -1,5 +1,5 @@
-(** What F* answered of the modules test/next/gen.exe --fstar writes, which
-    make's F* lane verifies under BUILD_EVERPARSE=1. *)
+(** What F* answered of the modules test/diff/gen_fstar.exe --fstar writes,
+    which make's F* lane verifies under BUILD_EVERPARSE=1. *)
 
 val run : bool
 (** [run] is whether F* ran. *)
