@@ -239,9 +239,10 @@ experimental. everparse-asn1 and evercddl verify them.
 - A generated module meets `Wire_ocaml.FIXED` or `VARIABLE`: `check buf ~off`
   answers a view of the record or the codec's error, each field is a function
   of the view, a layer answers its view or `None`, `set_<field>` writes a field
-  that no check reads, and the codec's `validate`, `decode`, `encode` and
-  errors come with its record type `record` (#436, #442, #492, #493, #562,
-  #566, #568, #571, #585, #618, @samoht)
+  that no check reads, and the codec's `decode`, `encode` and errors come
+  with its record type `record`; the error of a refused record is the one
+  `check` answers, as `View.check` answers it, so there is no `validate`
+  (#436, #442, #492, #493, #562, #566, #568, #571, #585, #618, @samoht)
 
 - `Wire_ocaml.v ~folds:[ fold Codec.[ ipv4 // tcp / dst_port ] ]` gives the
   module a `fold` over the fields `View.fold` takes, which hands `f`
@@ -307,8 +308,9 @@ experimental. everparse-asn1 and evercddl verify them.
   (#637, @samoht)
 
 - The input parameters of a codec are labelled arguments of the generated
-  `check`, `validate`, `decode`, `encode` and `size`. Its output parameters
-  are accessors of the view. Its actions run in `check` (#638, @samoht)
+  `check`, `decode`, `encode` and `size` (and the Rust `validate`). Its
+  output parameters are accessors of the view. Its actions run in `check`
+  (#638, @samoht)
 
 - `wire_hardcaml` (`Wire_hardcaml`), experimental: a Hardcaml decoder for a
   bounded frame or an AXI4-Stream. It is built only with `BUILD_HARDCAML=1`
