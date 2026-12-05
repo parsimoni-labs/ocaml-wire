@@ -69,6 +69,16 @@ let walked (parts : Parts.t) =
   | None, Some (plan, size) -> (Some plan, Some size)
   | None, None -> (None, None)
 
+(* Whether only its frame refuses a record of [plan] of constant [size]. *)
+let frame_only plan ~size =
+  Option.is_some size && Option.fold ~none:false ~some:C.frame_only plan
+
+(* The records the walk keeps apart, and whether its view holds its end. *)
+let subs_stop (parts : Parts.t) =
+  match parts.walk with
+  | Some w -> (w.views.root.subs, Records.carries_stop w.views w.views.root)
+  | None -> ([], false)
+
 (* [f ()] where each part [needs] names is held, else [name] left out with
    the reason of the first that is not. *)
 let built ~left ~why name needs f =
@@ -114,11 +124,7 @@ let items (target : Target.t) (Decl.T d) ~types ~readers ~left ~why =
   let error_plan =
     match record_plan with Some p -> Some p | None -> walk_plan
   in
-  let subs, stop =
-    match parts.walk with
-    | Some w -> (w.views.root.subs, Records.carries_stop w.views w.views.root)
-    | None -> ([], false)
-  in
+  let subs, stop = subs_stop parts in
   let refused =
     opt "refused" (fun () ->
         C.refused target ~codec ~subs (Option.get error_plan) ~size
@@ -130,19 +136,15 @@ let items (target : Target.t) (Decl.T d) ~types ~readers ~left ~why =
       (fun () -> Some (C.validate target (Option.get walk_plan) ~size))
   in
   let check =
-    let frame_only =
-      Option.is_some size
-      && Option.fold ~none:false ~some:C.frame_only walk_plan
-    in
     built "check"
       [
         ("records", defines "t" types);
-        ("refused", Option.is_some refused || frame_only);
+        ("refused", Option.is_some refused || frame_only walk_plan ~size);
       ]
       (fun () ->
         Some
-          (C.check target (Option.get walk_plan) ~codec
-             ~min_size:(min_size d.codec) ~size ~stop))
+          (C.check target (Option.get walk_plan) ~min_size:(min_size d.codec)
+             ~size ~stop))
   in
   (* A record of variable size decodes through its values, which
      {!Lower_records} writes. *)
@@ -289,12 +291,27 @@ let lowered target (Decl.T d as decl) =
     (match d.parts.record with Some (p, _) -> p.wide | None -> false)
     || match d.parts.walk with Some w -> w.plan.wide | None -> false
   in
-  ({ Ir.name = d.parts.codec; doc = ""; wide; items }, List.rev !out)
+  let doc =
+    let record =
+      match (d.parts.record, d.parts.walk) with
+      | Some (p, _), _ -> p.record
+      | None, Some w -> w.plan.record
+      | None, None -> d.parts.codec
+    in
+    let maps =
+      List.map
+        (fun (m : Decl.map) -> (m.path, m.typ))
+        (Option.value ~default:[] d.maps)
+    in
+    Doc.modl ~codec:d.parts.codec ~record ~maps d.parts.record
+  in
+  ({ Ir.name = d.parts.codec; doc; wide; items }, List.rev !out)
 
 let modl target (Decl.T d as decl) =
   let tree, left = lowered target decl in
   match left @ snd (close tree) with
   | [] -> tree
   | (member, why) :: _ ->
-      Parts.refuse ~by:"Wire_gen" ~codec:d.parts.codec
-        (Fmt.str "%s is not written: %s" member why)
+      Fmt.kstr
+        (Parts.refuse ~by:"Wire_gen" ~codec:d.parts.codec)
+        "%s is not written: %s" member why

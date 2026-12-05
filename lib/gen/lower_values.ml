@@ -1024,7 +1024,7 @@ let record_members vc ~codec =
   let encode_at =
     let r = r () and p = Ir.var "p" (Rep Int) and buf = Ir.var "buf" Window in
     let ins = ins () in
-    fn ~attrs:[ Ir.Local buf ] "encode_at"
+    fn "encode_at"
       ([ (Ir.Pos, r); (Pos, buf); (Pos, p) ] @ C.formals ins)
       ret
       (walk vc ~codec ~buf:(Some buf) r ~p:(Var p) ~ins)
@@ -1040,13 +1040,13 @@ let record_members vc ~codec =
   (ty, chosen_values vc @ [ of_view; size_at; encode_at; size ])
 
 (* [decode buf ~off]: the view [check] gives, read whole. *)
-let decode (t : Target.t) (plan : Plan.t) =
+let decode (t : Target.t) (plan : Plan.t) ~size =
   let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
   let ins = C.inputs t plan in
   let v = Ir.var "v" (Named "t") and x = Ir.var "r" (Named "record") in
   let err = Ir.var "e" Err in
   let error_of e = if t.slices then Ir.Fail e else Make ("Error", [ e ]) in
-  let refused = C.call_refused ~buf ~off ins in
+  let refused = C.call_refused t ~size ~buf ~off:(Var off) ins in
   let read =
     Ir.Match
       ( Call
@@ -1173,7 +1173,8 @@ let encode (t : Target.t) ~codec ~min_size ~size (plan : Plan.t) =
                         Let (stop, q, If (lt checked (int 0), rejected, ok))) )
               )) )
   in
-  fn ~attrs:[ Ir.Local buf ]
+  (* The buffer is global, as the module's other members take it. *)
+  fn
     ~doc:
       (Fmt.str
          "[encode r buf ~off] writes [r] at [off] in [buf]. %s if [r] does not \

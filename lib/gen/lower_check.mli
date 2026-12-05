@@ -24,9 +24,21 @@ val formals : input list -> (Ir.label * Ir.var) list
 val actuals : input list -> (Ir.label * Ir.t) list
 (** [actuals ins] is [ins] passed on, as {!formals} takes them. *)
 
-val call_refused : buf:Ir.var -> off:Ir.var -> input list -> Ir.t
-(** [call_refused ~buf ~off ins] is the call of {!val-refused} for the record at
-    [off] in [buf] of the input parameters [ins]. *)
+val windowed : Target.t -> size:int option -> bool
+(** [windowed t ~size] is [true] iff the members of a record of [size] take a
+    window of their buffer: of variable size, where windows are not slices. *)
+
+val call_refused :
+  Target.t ->
+  size:int option ->
+  buf:Ir.var ->
+  off:Ir.t ->
+  ?len:Ir.t ->
+  input list ->
+  Ir.t
+(** [call_refused t ~size ~buf ~off ~len ins] is the call of {!val-refused} for
+    the record at [off] in [buf] of the input parameters [ins], in the [len]
+    bytes there where {!windowed} (defaults to the rest of [buf]). *)
 
 val check' : Target.t -> Plan.t -> size:int option -> Ir.fn
 (** [check' t plan ~size] is [check' buf length ~off], with [~len] where [size]
@@ -44,7 +56,8 @@ val refused :
 (** [refused t ~codec plan ~size ~min_size] is [refused buf off], the error of
     the record at [off], of constant [size] or of variable size where [size] is
     [None], each record taking at least [min_size] bytes, written out of line.
-    [subs] are the records [plan] keeps apart. *)
+    [refused buf off ~len] in the [len] bytes at [off] where {!windowed}. [subs]
+    are the records [plan] keeps apart. *)
 
 val validate : Target.t -> Plan.t -> size:int option -> Ir.fn
 (** [validate t plan ~size] is [validate buf ~off], which calls the members
@@ -56,21 +69,15 @@ val frame_only : Plan.t -> bool
 *)
 
 val check :
-  Target.t ->
-  Plan.t ->
-  codec:string ->
-  min_size:int ->
-  size:int option ->
-  stop:bool ->
-  Ir.fn
-(** [check t plan ~codec ~min_size ~size ~stop] is [check buf ~off], the view of
-    type [t], which holds the end of [buf] where [stop], or the error: one test
-    for a record of constant size only its frame refuses, otherwise a call to
-    the member {!val-check'} writes, then to the one {!val-refused} writes. A
-    record of variable size where windows are not slices is checked in a window,
+  Target.t -> Plan.t -> min_size:int -> size:int option -> stop:bool -> Ir.fn
+(** [check t plan ~min_size ~size ~stop] is [check buf ~off], the view of type
+    [t], which holds the end of [buf] where [stop], or the error: one test for a
+    record of constant size only its frame refuses, otherwise a call to the
+    member {!val-check'} writes, then to the one {!val-refused} writes. A record
+    of variable size where windows are not slices is checked in a window,
     [check ?len buf ~off], whose end its view holds where [stop]; its error on a
-    window is [validate]'s on the window's bytes ([Errors.window]), [min_size]
-    bytes expected where [buf] does not hold it. *)
+    window is {!val-refused}'s on the window, [min_size] bytes expected where
+    [buf] does not hold it. *)
 
 val decode : Target.t -> Plan.t -> size:int -> Ir.fn
 (** [decode t plan ~size] is [decode buf ~off], the value of type [record] or

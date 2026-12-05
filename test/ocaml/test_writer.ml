@@ -200,7 +200,7 @@ let test_escaped () =
   let intf = Wire_ocaml.(to_mli (v ~folds:[ fold Codec.[ size_f ] ] c)) in
   Alcotest.(check bool)
     "the field size is ~size_" true
-    (contains intf "f:('acc -> size_:Wire_runtime.UInt8.t -> 'acc)")
+    (contains intf "f:('a -> size_:Wire_runtime.UInt8.t -> 'a)")
 
 (* A record with views has no getters, so a field named as a getter's helper
    defines nothing twice. *)
@@ -326,7 +326,7 @@ let test_iters () =
       ("the iter", "let[@inline] iter ?stride ");
       ("the iter of count", "let[@inline] count_iter ?stride ");
       ( "the iter runs the fold",
-        "match count ?stride ?offs ?lens ?invalid buf ~init:()" );
+        "(match (count ?stride ?offs ?lens ?invalid buf ~init:()" );
     ]
 
 (* A module binds [mask32] where its own code reads it, and not where it reads
@@ -350,7 +350,7 @@ let test_mask32 () =
   let float = after_bytes float32be in
   Alcotest.(check bool)
     "a float32 reads the runtime's" true
-    (contains float "Wire_runtime.UInt32.mask32");
+    (contains float "Wire_runtime.Float32.to_bits");
   Alcotest.(check bool) "a float32 binds none" false (binds float)
 
 let suite =

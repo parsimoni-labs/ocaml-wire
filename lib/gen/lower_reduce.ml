@@ -1288,7 +1288,7 @@ let x4_with () =
   let ok = Ir.var "ok" (Fun ([ (Pos, v4) ], Poly "a"))
   and fail = Ir.var "fail" (Fun ([ (Pos, Unit) ], Poly "a")) in
   fn "with_"
-    ~attrs:[ Inline; Local buf; Local ok; Local fail ]
+    ~attrs:[ Inline; Local buf; Brand buf; Local ok; Local fail ]
     ~doc:
       "[with_ buf ~off ~ok ~fail] is [ok] of the four records of the 16 bytes \
        at [off] of [buf], or [fail ()] where they do not fit."
@@ -1401,7 +1401,8 @@ let x4_one_by_one fields =
 
 let x4_store () =
   let buf = x4_buf () and off = x4_off () and p = Ir.var "p" part in
-  fn "store" ~attrs:[ Inline; Local buf ]
+  fn "store"
+    ~attrs:[ Inline; Local buf; Brand buf ]
     ~doc:
       "[store buf ~off p] writes the four records of [p] at [off], one at a \
        time with [write] where the 16 bytes do not fit, which raises its \
@@ -1465,7 +1466,7 @@ let x4_fill () =
   let n = Ir.var "n" (Rep Int) in
   let at k = op Add (Var off) (op Mul (int 16) k) in
   fn "fill"
-    ~attrs:[ Inline; Local buf; Local f ]
+    ~attrs:[ Inline; Local buf; Brand buf; Local f ]
     ~doc:
       "[fill buf ~off ~count ~f] stores the part [f k] at [off + 16 * k] for \
        each [k] below [count]: the span is checked once and two parts stored a \
@@ -1531,7 +1532,8 @@ let x4_write_int_at fields =
          fields ids)
   in
   let o = Ir.var "over" v4 in
-  fn "write_int_at" ~attrs:[ Inline; Local buf ]
+  fn "write_int_at"
+    ~attrs:[ Inline; Local buf; Brand buf ]
     ~doc:
       "[write_int_at buf ~off] writes four records of the fields' lanes at \
        [off]: one range test over the fields of each width, then [store]; \

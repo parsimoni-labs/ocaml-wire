@@ -191,13 +191,9 @@ let too_short_fn ~codec ~size =
             (Pos, off);
           ] ))
 
-let rejected_fn ?(ins = []) ~codec () =
+let rejected_fn ?(ins = []) ~target ~size ~codec () =
   cold "rejected" ~ins (fun buf off ->
-      let error =
-        Ir.Call
-          ( "refused",
-            [ (Ir.Pos, Ir.Var buf); (Pos, off) ] @ Lower_check.actuals ins )
-      in
+      let error = Lower_check.call_refused target ~size ~buf ~off ins in
       Rt ("Errors.encode_rejected", [ (Lab "name", Str codec); (Pos, error) ]))
 
 let too_short buf off : Ir.t = Call ("too_short", [ (Pos, Var buf); (Pos, off) ])
@@ -540,7 +536,9 @@ let write (target : Target.t) ~codec ~maps ~(plan : Plan.t) ~size =
     if rust then []
     else
       too_short_fn ~codec ~size
-      :: (if checks then [ rejected_fn ~codec () ] else [])
+      ::
+      (if checks then [ rejected_fn ~target ~size:(Some size) ~codec () ]
+       else [])
   in
   cold
   @ (if tests = [] then [] else [ first_error target ~codec ~size xs ])
@@ -728,12 +726,18 @@ let members (target : Target.t) (Decl.T { parts; _ } as d) =
         @ [ encode target plan; size target n ]
     | None, Some vals ->
         let _, root = List.assoc None vals in
-        let plan = (Option.get parts.walk).plan in
+        let w = Option.get parts.walk in
+        let plan = w.plan and size = w.views.size in
         root
         @ (if target.slices then []
-           else [ rejected_fn ~ins:(Lower_check.inputs target plan) ~codec () ])
+           else
+             [
+               rejected_fn
+                 ~ins:(Lower_check.inputs target plan)
+                 ~target ~size ~codec ();
+             ])
         @ [
-            Lower_values.decode target plan;
+            Lower_values.decode target plan ~size;
             Lower_values.encode target ~codec ~min_size:(min_size d)
               ~size:(Option.bind parts.walk (fun w -> w.views.size))
               plan;

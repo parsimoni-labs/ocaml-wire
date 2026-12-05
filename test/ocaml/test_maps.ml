@@ -135,7 +135,7 @@ let test_source () =
     "val len : t -> Wire_runtime.UInt16.t";
   let src = ml Schemas.mapped in
   lacks "a map's functions" src "Wire.Private";
-  has "the bound of a lookup" src "Wire_runtime.Errors.invalid_tag";
+  has "the bound of a lookup" src "Wire_runtime.Error.Invalid_tag";
   has "OxCaml: a bit allocates nothing"
     (mli ~target:`OxCaml Schemas.flags)
     "val[@zero_alloc] ack : t @ local -> bool"

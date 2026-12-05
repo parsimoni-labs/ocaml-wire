@@ -205,6 +205,11 @@ type attr =
       (** A method of the type of its first parameter, which Rust calls as
           [v.apid()]; a function elsewhere. *)
   | Local of var
+  | Brand of var
+      (** The window [v] carries a brand that ties it to the proofs made on it,
+          which hold of it alone: [Wire_runtime.Buf]'s ['b], at no cost at run
+          time. Where a borrow ties a view to its window, as in Rust, the borrow
+          is the brand. *)
 
 (** What a caller establishes: [Holds (w, n)] that the window [w] holds [n]
     bytes, [Spans (w, n)] that it holds the [n] bytes the variable [n] counts,
