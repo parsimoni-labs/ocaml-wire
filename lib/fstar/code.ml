@@ -676,6 +676,19 @@ and term env ~tail (e : Ir.t) : string =
   | Rt (r, _) when List.mem r raisers ->
       Fmt.str "(%s ())" (rt env "unreachable")
   | Rt ("Errors.check_unsigned", _) -> "()"
+  | Rt ("Errors.is_eof", [ (Pos, e) ]) ->
+      Fmt.str "(%s %s)" (rt env "is_eof") (t e)
+  | Rt ("Errors.within", [ (Pos, name); (Pos, e) ]) ->
+      Fmt.str "(%s %s %s)" (rt env "within") (t name) (t e)
+  | Rt ("Errors.framed", args) -> (
+      let arg l = List.assoc_opt (Ir.Lab l) args in
+      match
+        (arg "at", arg "expected", arg "got", List.assoc_opt Ir.Pos args)
+      with
+      | Some at, Some expected, Some got, Some r ->
+          Fmt.str "(%s %s %s %s %s)" (rt env "framed") (t at) (t expected)
+            (t got) (t r)
+      | _ -> Refusal.refuse ~detail:"Errors.framed" Rt)
   | Rt (path, _) -> Refusal.refuse ~detail:path Rt
   | Extern path -> Refusal.refuse ~detail:path Extern
   | Apply (Var f, args) -> apply env f args
