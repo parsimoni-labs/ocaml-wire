@@ -155,22 +155,59 @@ let bytes_at vw ~pos ~n ~absent k : Ir.t =
 let scalar_attrs f =
   Ir.Inline_always :: (if boxed f then [] else [ Ir.Zero_alloc ])
 
+(* The presence of the optional field [id] among [nodes], [p] that of the
+   gate around them. *)
+let rec gate_of ~id ?p nodes =
+  List.find_map
+    (function
+      | Plan.Prefix (fs, _) when List.exists (fun (g : field) -> g.id = id) fs
+        ->
+          p
+      | Gate (_, q, _, body) -> gate_of ~id ~p:q body
+      | Region (_, _, body) -> gate_of ~id ?p body
+      | _ -> None)
+    nodes
+
+(* The accessor of [f]'s presence, where [f] is an optional field that has
+   one. *)
+let presence (r : R.record) (f : field) =
+  Option.bind (gate_of ~id:f.id r.plan.nodes) (fun (p : output) ->
+      List.find_map
+        (function
+          | R.Present { name; presence } when presence.id = p.id -> Some name
+          | _ -> None)
+        r.members)
+
+(* The doc of the accessor [name] of [f]: an optional field reads as 0, or
+   [false], where it is absent, as the codec's view reads it as [None]. *)
+let placed_doc (target : Target.t) (r : R.record) ~name (f : field) =
+  let zero = if f.bit then Doc.code target "false" else "0" in
+  match (presence r f, target.rustdoc) with
+  | Some p, true ->
+      Fmt.str
+        "The field `%s` of the record, %s where it is absent: see [`Self::%s`]."
+        f.name zero p
+  | None, true -> Fmt.str "The field `%s` of the record." f.name
+  | Some p, false ->
+      Fmt.str
+        "[%s v] is the field [%s] of the record [v], %s where it is absent: \
+         see {!val-%s}. If bytes of its buffer written since the check move it \
+         out of the buffer, it is read as absent."
+        name name zero p
+  | None, false ->
+      Fmt.str
+        "[%s v] is the field [%s] of the record [v]. If bytes of its buffer \
+         written since the check move it out of the buffer, it is read as \
+         absent."
+        name name
+
 (* The accessor of [f], placed again. *)
 let placed ~target all (r : R.record) ~name (f : field) =
   if Option.is_some f.map then fail "the accessor %s of a map, placed" name;
   let n = width_bytes f.store in
   let absent = absent target f in
   placing ~target all r ~ret:(carrier target f) ~attrs:(scalar_attrs f)
-    ~doc:
-      (if target.rustdoc then Fmt.str "The field `%s` of the record." f.name
-       else
-         Fmt.str
-           "[%s v] is the field [%s] of the record [v]. If bytes of its buffer \
-            written since the check move it out of the buffer, it is read as \
-            absent."
-           name name)
-    ~absent name
-    (fun vw ->
+    ~doc:(placed_doc target r ~name f) ~absent name (fun vw ->
       place vw (Field f.id) ~absent ~accept:(fun wk p ->
           W.guard wk p n (fun _ g d ->
               typed target f (raw g { f with offset = d }))))
