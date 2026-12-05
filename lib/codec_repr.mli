@@ -391,7 +391,7 @@ type (_, _) walk_readers =
     frame of [size] bytes. *)
 type walk_check =
   | Within of packed_scalar * (int * int) array
-  | Holds of (size:int -> Types.cursor -> bool)
+  | Holds of (size:int -> (Types.cursor -> bool) * (bytes -> int -> bool))
 
 (** How the cursor goes past a field once the record's checks have passed: it
     stays at a field of fixed offset, moves by the bytes a span or a region
@@ -399,15 +399,17 @@ type walk_check =
     itself. *)
 type walk_move =
   | Stays
-  | Moves of (Types.cursor -> int)
-  | Walks of (Types.cursor -> unit)
+  | Moves of (bytes -> int -> int)
+  | Walks of (bytes -> int -> int -> Input_end.t -> int)
 
 type walk_place = {
   pname : string;
-  pskip : (Types.cursor -> unit) option;
+  pskip : (bytes -> int -> int -> Input_end.t -> int) option;
       (** The checks of a field the cursor walks. *)
   pmove : walk_move;  (** How the cursor goes past it. *)
-  pgate : (Types.cursor -> bool) option;  (** The gate of an optional field. *)
+  pgate : (bytes -> int -> bool) option;
+      (** The gate of an optional field, of the buffer and the record's offset.
+      *)
 }
 (** A field of a walk. *)
 
@@ -525,10 +527,13 @@ type 'r compiled = {
   read : runtime -> Input_end.t -> bytes -> int -> 'r;
   plain_decode : (bytes -> int -> 'r) option;
   walk : 'r Types.walk option;
-  places : (string * (Types.cursor -> int)) list;
+  places : (string * (bytes -> int -> int)) list;
       (** Where the walk finds each field it walks or gates: the offset of the
           field in the record at the cursor's [wbase], or [-1] when it is
           absent. *)
+  prefix : (string * packed_scalar) list;
+      (** The fields at a fixed offset whose scalar the walk's sizes read
+          ({!Codec_walk.size}). *)
   encode : 'r -> runtime -> bytes -> int -> int;
   wire_size : wire_size_info;
   validate : ?env_slots:int array -> bytes -> int -> unit;
@@ -667,7 +672,8 @@ val clear_ints : slots -> int -> unit
 (** [clear_ints s n] zeroes the first [n] integer slots of [s], and leaves its
     [int64] half alone. *)
 
-val walk_skip : 'a walk_read -> (Types.cursor -> unit) option
+val walk_skip :
+  'a walk_read -> (bytes -> int -> int -> Input_end.t -> int) option
 (** [walk_skip r] is how the walk skips the field [r] reads: a sub-record's own
     skip, else [None]. *)
 

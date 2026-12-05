@@ -79,9 +79,12 @@ type 'r walk = {
   wvalue : cursor -> 'r;
       (** The record at the cursor's {!field-wpos}, within its {!field-wend}:
           its value, with the cursor moved to its end. *)
-  wskip : cursor -> unit;
-      (** The same walk making only its checks: it builds no value and moves the
-          cursor to the same end. *)
+  wskip : bytes -> int -> int -> Input_end.t -> int;
+      (** [wskip buf base pos stop] is the same walk making only its checks,
+          with no cursor: of the field at [pos] of the record at [base], or of
+          the record at [pos], within the bytes of [buf] before [stop]. It
+          builds no value and answers where {!field-wvalue} leaves the cursor.
+      *)
   wnames : cursor -> 'r;
       (** {!field-wvalue} with each field it moves over naming the errors under
           it, as the check pass names them: the walk that finds the error of a

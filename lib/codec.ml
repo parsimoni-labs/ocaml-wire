@@ -6,6 +6,7 @@ open Codec_elem
 open Codec_seal
 open Codec_fault
 open Codec_access
+open Codec_place
 
 (* The codec is built in phases, one module each, in dependency order:
    [Codec_leaf] (one field type at a fixed offset), [Codec_repr] (scratch,
@@ -181,6 +182,7 @@ let opaque_compiled ~name ~min_size ~check ~read ~extent ~write ~size_of_value =
     plain_decode = Some plain_decode;
     walk = None;
     places = [];
+    prefix = [];
     encode = (fun v _ buf off -> write v buf off);
     wire_size =
       Variable
@@ -799,32 +801,14 @@ type ('a, 'r) rfield = {
   wr : Param.env option -> int -> bytes -> int -> 'a -> (unit, Error.t) result;
 }
 
-(* A layer resolved in a codec: where its record starts in the record around
-   it, and the frame its views read in. A field at a constant offset with no
-   gate is [At] it; the walk of the record around it finds any other
-   ([Walked], [-1] when it is absent); without a walk, [Locate] and the
-   field's gate ([present]) evaluate it from the record's bytes. *)
-type place =
-  | At of int
-  | Walked of (Types.cursor -> int)
-  | Locate of (runtime -> Input_end.t -> bytes -> int -> int)
-
-type sub = {
-  place : place;
-  present : (runtime -> Input_end.t -> bytes -> int -> bool) option;
-  sub_frame : int;
-  region : (runtime -> Input_end.t -> bytes -> int -> int) option;
-      (** The size of the region that holds the record, read from the record
-          around it, for a field sized by {!Types.Single_elem}. *)
-}
-
-type sub_layer = One of sub | Chain of sub list
-
 (* The resolution of a definition or a layer in the codec that resolved it.
    Each definition keeps the last one, so a view resolves a field once per
    codec and not once per read; it is an atomic, so domains that resolve the
-   same definition race only to store equal answers. *)
-type ('a, 'r) entry = { ecodec : 'r t; erf : ('a, 'r) rfield }
+   same definition race only to store equal answers. An inline record, so a
+   read finds the codec and the resolution with no option to unwrap. *)
+type ('a, 'r) entry =
+  | Unresolved
+  | Resolved of { ecodec : 'r t; erf : ('a, 'r) rfield }
 
 type ('s, 'r) lentry = {
   lcodec : 'r t;
@@ -836,9 +820,9 @@ type ('s, 'r) lentry = {
 (* A definition as the public API holds it: a field bound to a record, or a
    path to a field of a record a layer holds. *)
 type ('a, 'r) def =
-  | Def : ('a, 'r) field * ('a, 'r) entry option Atomic.t -> ('a, 'r) def
+  | Def : ('a, 'r) field * ('a, 'r) entry Atomic.t -> ('a, 'r) def
   | Path :
-      ('s, 'r) layer * ('a, 's) def * ('a option, 'r) entry option Atomic.t
+      ('s, 'r) layer * ('a, 's) def * ('a option, 'r) entry Atomic.t
       -> ('a option, 'r) def
 
 and ('s, 'r) layer = {
@@ -851,7 +835,7 @@ and ('s, 'r) layer_shape =
   | Opt_layer : ('s option, 'r) field -> ('s, 'r) layer_shape
   | Under : ('s, 'r) layer * ('t, 's) layer -> ('t, 'r) layer_shape
 
-let def f = Def (f, Atomic.make None)
+let def f = Def (f, Atomic.make Unresolved)
 
 let def_field : type a r. (a, r) def -> (a, r) field option = function
   | Def (f, _) -> Some f
@@ -896,7 +880,7 @@ let opt_layer : type s r. (s option, r) def -> (s, r) layer = function
       Fmt.invalid_arg "Codec.opt_layer: field %S is not a Field.optional" f.name
   | Path _ -> invalid_arg "Codec.opt_layer: a path is not a layer; use ( // )"
 
-let path l f = Path (l, f, Atomic.make None)
+let path l f = Path (l, f, Atomic.make Unresolved)
 let under l l' = new_layer (Under (l, l'))
 
 (* The definitions a fold hands its function, in order, as the constructor of
@@ -968,11 +952,8 @@ module View = struct
     if plain env t && c.fixed_frame >= 0 then
       off <= stop - c.fixed_frame && passes c.plain_pass input_end buf off
     else
-      (* A whole buffer is checked by [validate]'s pass, which allocates no
-         cursor; a window by the walk, which stops at its end. *)
       match c.walk with
-      | Some w when plain env t && stop <> Bytes.length buf ->
-          Codec_walk.accepts w buf off input_end
+      | Some w when plain env t -> Codec_walk.accepts w buf off input_end
       | _ -> (
           match
             if stop = Bytes.length buf then validate_exn ?env t buf off
@@ -987,13 +968,26 @@ module View = struct
   let eof (t : _ codec) ~at ~got : Error.t =
     { at; field = []; kind = Unexpected_eof { expected = min_size t; got } }
 
+  (* [validate] of the record at [off] in the whole buffer; a codec of
+     variable size with a walk names its error with the walk, as [decode]
+     does, not with the general pass. *)
+  let validate_whole env (t : _ codec) buf off =
+    let c = compiled t in
+    match c.walk with
+    | Some w when plain env t && c.fixed_frame < 0 -> (
+        match Codec_walk.error w (validate_exn t) buf off with
+        | () -> validate t buf off
+        | exception exn when Types.is_parse_error exn ->
+            Error (Types.parse_error_of exn))
+    | _ -> validate ?env t buf off
+
   let error env (t : _ codec) buf off len : Error.t =
     let length = Bytes.length buf in
     if off < 0 || off > length then eof t ~at:off ~got:0
     else
       let len = min (length - off) (max 0 len) in
       let result =
-        if off + len = length then validate ?env t buf off
+        if off + len = length then validate_whole env t buf off
         else
           match validate ?env t (Bytes.sub buf off len) 0 with
           | Error e -> Error { e with at = e.at + off }
@@ -1473,7 +1467,13 @@ module View = struct
       sub_frame = frame_of (compiled held);
       region =
         Option.map
-          (compile_expr ~sizeof_this:c.fixed_prefix c.field_readers)
+          (fun e ->
+            match
+              if codec.n_params > 0 then None
+              else region ~frame:(frame_of c) ~prefix:c.prefix e
+            with
+            | Some size -> size
+            | None -> compile_expr ~sizeof_this:c.fixed_prefix c.field_readers e)
           (region_size f.typ);
     }
 
@@ -1516,90 +1516,6 @@ module View = struct
     | Some e when e.lcodec == codec -> e
     | _ -> layer_slow codec l
 
-  (* The check of the enclosing record ran the layer's checks where it is
-     present, so entering it tests only that its frame lies in the buffer: a
-     view reads its fields there with no check of their own. A record whose
-     bytes changed since may move the layer or raise in the reads that place
-     it; it is then refused. *)
-  let[@inline] walked at buf r =
-    at
-      {
-        wbuf = buf;
-        wbase = r;
-        wpos = r;
-        wend = Input_end.of_bytes buf;
-        wgates = 0;
-      }
-
-  let[@inline never] enter_slow s buf r =
-    let len = Bytes.length buf in
-    let input_end = Input_end.of_bytes buf in
-    match
-      match (s.present, s.place) with
-      | Some present, _ when not (present no_runtime input_end buf r) -> -1
-      | _, At off -> r + off
-      | _, Locate fn -> r + fn no_runtime input_end buf r
-      | _, Walked at -> walked at buf r
-    with
-    | o -> if o >= 0 && o <= len - s.sub_frame then o else -1
-    | exception Types.Unwalked -> -1
-    | exception exn when Types.is_parse_error exn -> -1
-
-  (* A layer the walk places, which has no gate of its own: one call with no
-     dispatch. *)
-  let[@inline never] enter_walked at buf r frame =
-    match walked at buf r with
-    | o -> if o >= 0 && o <= Bytes.length buf - frame then o else -1
-    | exception Types.Unwalked -> -1
-    | exception exn when Types.is_parse_error exn -> -1
-
-  let[@inline] enter s buf r =
-    match (s.place, s.present) with
-    | At off, None ->
-        let o = r + off in
-        if o <= Bytes.length buf - s.sub_frame then o else -1
-    | Walked at, None -> enter_walked at buf r s.sub_frame
-    | _ -> enter_slow s buf r
-
-  let rec enter_chain (subs : sub list) buf r =
-    match subs with
-    | [] -> r
-    | s :: rest ->
-        let o = enter s buf r in
-        if o < 0 then -1 else enter_chain rest buf o
-
-  let[@inline] sub_bytes l buf r =
-    match l with One s -> enter s buf r | Chain subs -> enter_chain subs buf r
-
-  (* Where the records of [l] under the record at [r] start, and the end of
-     the bytes the last one has: those its window [input_end] has, and no
-     more than each region around it holds. [-1] where one is absent, or
-     its frame does not lie in those bytes. *)
-  let[@inline never] enter_window l input_end buf r =
-    let rec go (subs : sub list) input_end r =
-      match subs with
-      | [] -> (r, input_end)
-      | s :: rest ->
-          let o = enter s buf r in
-          if o < 0 then (-1, input_end)
-          else
-            let input_end =
-              match s.region with
-              | None -> input_end
-              | Some size ->
-                  Input_end.narrow input_end
-                    (o + size no_runtime input_end buf r)
-            in
-            if o > Input_end.to_int input_end - s.sub_frame then (-1, input_end)
-            else go rest input_end o
-    in
-    match
-      go (match l with One s -> [ s ] | Chain subs -> subs) input_end r
-    with
-    | at -> at
-    | exception Types.Unwalked -> (-1, input_end)
-    | exception exn when Types.is_parse_error exn -> (-1, input_end)
-
   let[@inline] window v =
     Input_end.narrow (Input_end.of_bytes v.buf) (stop_of v)
 
@@ -1610,14 +1526,36 @@ module View = struct
       let ext = Ext { env = None; stop = Input_end.to_int input_end } in
       Some { codec = e.lheld; buf = v.buf; off = o; ext }
 
+  (* The view of the record of one sub [s] under [v], in [v]'s window or the
+     region [s] gives it, as [enter_window] places it. *)
+  let sub_one v held s =
+    let o = enter s v.buf v.off in
+    if o < 0 then None
+    else
+      let input_end = window v in
+      let stop =
+        match s.region with
+        | None -> Input_end.to_int input_end
+        | Some size -> region_stop size input_end v.buf v.off o
+      in
+      if o > stop - s.sub_frame then None
+      else
+        let ext =
+          match v.ext with
+          | Ext { env = None; stop = v_stop } when v_stop = stop -> v.ext
+          | _ -> Ext { env = None; stop }
+        in
+        Some { codec = held; buf = v.buf; off = o; ext }
+
   let sub v l =
     let e = layer_entry v.codec l in
-    match v.ext with
-    | Whole when not e.lregion ->
+    match (v.ext, e.lsub) with
+    | Whole, _ when not e.lregion ->
         let o = sub_bytes e.lsub v.buf v.off in
         if o < 0 then None
         else Some { codec = e.lheld; buf = v.buf; off = o; ext = Whole }
-    | _ -> sub_window v e
+    | _, One s -> sub_one v e.lheld s
+    | _, Chain _ -> sub_window v e
 
   (* {2 Fields} *)
 
@@ -1652,19 +1590,19 @@ module View = struct
               invalid_arg "View.set: a path is read, not written");
         }
 
-  let slot : type a r. (a, r) def -> (a, r) entry option Atomic.t = function
+  let slot : type a r. (a, r) def -> (a, r) entry Atomic.t = function
     | Def (_, s) -> s
     | Path (_, _, s) -> s
 
   let[@inline never] resolved_slow codec d =
     let erf = field codec d in
-    Atomic.set (slot d) (Some { ecodec = codec; erf });
+    Atomic.set (slot d) (Resolved { ecodec = codec; erf });
     erf
 
   (* The resolution of [d] in [codec], made once and kept in [d]. *)
   let[@inline] resolved codec d =
     match Atomic.get (slot d) with
-    | Some e when e.ecodec == codec -> e.erf
+    | Resolved e when e.ecodec == codec -> e.erf
     | _ -> resolved_slow codec d
 
   let[@inline never] get_env rd v =

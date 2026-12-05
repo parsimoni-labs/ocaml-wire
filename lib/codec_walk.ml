@@ -1,7 +1,9 @@
 (* The walk of a record without parameters: one pass over its fields that
-   checks and reads each once, in order. A size or a gate is a closure of one
-   argument, the cursor, so each is one direct call; a sub-codec hands back its
-   value and leaves the cursor at its end. *)
+   checks and reads each once, in order. A size or a condition is one closure
+   in each of two forms: of the cursor, for the walks that read, where a
+   sub-codec hands back its value and leaves the cursor at its end; and of the
+   buffer and the record's offset, for the walk that only checks, which
+   allocates no cursor. *)
 
 open Types
 open Codec_repr
@@ -9,24 +11,74 @@ module Slice = Bytesrw.Bytes.Slice
 
 let unwalked () = raise_notrace Unwalked
 
-(* A field at a fixed offset of the record being walked, as an int. *)
-let leaf : type a. a scalar -> cursor -> int = function
-  | Byte o -> fun c -> UInt8.to_int (UInt8.unsafe_get c.wbuf (c.wbase + o))
-  | U16le o -> fun c -> UInt16.to_int (UInt16.unsafe_le c.wbuf (c.wbase + o))
-  | U16be o -> fun c -> UInt16.to_int (UInt16.unsafe_be c.wbuf (c.wbase + o))
-  | U32le o -> fun c -> UInt32.to_int (UInt32.unsafe_le c.wbuf (c.wbase + o))
-  | U32be o -> fun c -> UInt32.to_int (UInt32.unsafe_be c.wbuf (c.wbase + o))
-  | Sbyte o -> fun c -> SInt8.to_int (SInt8.unsafe_get c.wbuf (c.wbase + o))
-  | I16le o -> fun c -> SInt16.to_int (SInt16.unsafe_le c.wbuf (c.wbase + o))
-  | I16be o -> fun c -> SInt16.to_int (SInt16.unsafe_be c.wbuf (c.wbase + o))
-  | I32le o -> fun c -> SInt32.to_int (SInt32.unsafe_le c.wbuf (c.wbase + o))
-  | I32be o -> fun c -> SInt32.to_int (SInt32.unsafe_be c.wbuf (c.wbase + o))
+(* A field at a fixed offset of the record being walked, as an int, shifted
+   left by [k] and offset by [a] in the same closure. *)
+let leaf : type a. a scalar -> int -> int -> bytes -> int -> int =
+ fun s k a ->
+  match s with
+  | Byte o -> fun b o' -> (UInt8.to_int (UInt8.unsafe_get b (o' + o)) lsl k) + a
+  | U16le o ->
+      fun b o' -> (UInt16.to_int (UInt16.unsafe_le b (o' + o)) lsl k) + a
+  | U16be o ->
+      fun b o' -> (UInt16.to_int (UInt16.unsafe_be b (o' + o)) lsl k) + a
+  | U32le o ->
+      fun b o' -> (UInt32.to_int (UInt32.unsafe_le b (o' + o)) lsl k) + a
+  | U32be o ->
+      fun b o' -> (UInt32.to_int (UInt32.unsafe_be b (o' + o)) lsl k) + a
+  | Sbyte o ->
+      fun b o' -> (SInt8.to_int (SInt8.unsafe_get b (o' + o)) lsl k) + a
+  | I16le o ->
+      fun b o' -> (SInt16.to_int (SInt16.unsafe_le b (o' + o)) lsl k) + a
+  | I16be o ->
+      fun b o' -> (SInt16.to_int (SInt16.unsafe_be b (o' + o)) lsl k) + a
+  | I32le o ->
+      fun b o' -> (SInt32.to_int (SInt32.unsafe_le b (o' + o)) lsl k) + a
+  | I32be o ->
+      fun b o' -> (SInt32.to_int (SInt32.unsafe_be b (o' + o)) lsl k) + a
   | Bits8 { off; shift; mask } ->
-      fun c -> (Unchecked.u8 c.wbuf (c.wbase + off) lsr shift) land mask
+      fun b o' -> (((Unchecked.u8 b (o' + off) lsr shift) land mask) lsl k) + a
   | Bits16le { off; shift; mask } ->
-      fun c -> (Unchecked.u16le c.wbuf (c.wbase + off) lsr shift) land mask
+      fun b o' ->
+        (((Unchecked.u16le b (o' + off) lsr shift) land mask) lsl k) + a
   | Bits16be { off; shift; mask } ->
-      fun c -> (Unchecked.u16be c.wbuf (c.wbase + off) lsr shift) land mask
+      fun b o' ->
+        (((Unchecked.u16be b (o' + off) lsr shift) land mask) lsl k) + a
+
+(* The same field read from the cursor's record. *)
+let cursor_leaf : type a. a scalar -> int -> int -> cursor -> int =
+ fun s k a ->
+  match s with
+  | Byte o ->
+      fun c -> (UInt8.to_int (UInt8.unsafe_get c.wbuf (c.wbase + o)) lsl k) + a
+  | U16le o ->
+      fun c -> (UInt16.to_int (UInt16.unsafe_le c.wbuf (c.wbase + o)) lsl k) + a
+  | U16be o ->
+      fun c -> (UInt16.to_int (UInt16.unsafe_be c.wbuf (c.wbase + o)) lsl k) + a
+  | U32le o ->
+      fun c -> (UInt32.to_int (UInt32.unsafe_le c.wbuf (c.wbase + o)) lsl k) + a
+  | U32be o ->
+      fun c -> (UInt32.to_int (UInt32.unsafe_be c.wbuf (c.wbase + o)) lsl k) + a
+  | Sbyte o ->
+      fun c -> (SInt8.to_int (SInt8.unsafe_get c.wbuf (c.wbase + o)) lsl k) + a
+  | I16le o ->
+      fun c -> (SInt16.to_int (SInt16.unsafe_le c.wbuf (c.wbase + o)) lsl k) + a
+  | I16be o ->
+      fun c -> (SInt16.to_int (SInt16.unsafe_be c.wbuf (c.wbase + o)) lsl k) + a
+  | I32le o ->
+      fun c -> (SInt32.to_int (SInt32.unsafe_le c.wbuf (c.wbase + o)) lsl k) + a
+  | I32be o ->
+      fun c -> (SInt32.to_int (SInt32.unsafe_be c.wbuf (c.wbase + o)) lsl k) + a
+  | Bits8 { off; shift; mask } ->
+      fun c ->
+        (((Unchecked.u8 c.wbuf (c.wbase + off) lsr shift) land mask) lsl k) + a
+  | Bits16le { off; shift; mask } ->
+      fun c ->
+        (((Unchecked.u16le c.wbuf (c.wbase + off) lsr shift) land mask) lsl k)
+        + a
+  | Bits16be { off; shift; mask } ->
+      fun c ->
+        (((Unchecked.u16be c.wbuf (c.wbase + off) lsr shift) land mask) lsl k)
+        + a
 
 (* {1 Expressions}
 
@@ -35,26 +87,26 @@ let leaf : type a. a scalar -> cursor -> int = function
    calls is the cost. A field of the frame, scaled and offset ([ihl * 4 - 20]),
    is read in the closure of the operator that uses it; a conjunction of
    interval tests of fields is the staged word test of the check pass, one
-   closure; the answers of earlier gates are bits of the cursor, tested
-   together. *)
+   closure; the answers of earlier gates are bits of the cursor's [wgates],
+   handed to a condition as its third argument and tested together. *)
 
 (* How a field of a frame of at least 8 bytes reads on a target whose [int]
    holds 63 bits: the 8-byte word at [q] of the record, shifted right by [s]
    and masked by [m]. *)
 type word = { q : int; s : int; m : int }
 
-let[@inline] word_value c q s m =
-  Int64.to_int (Int64.shift_right_logical (Codec_words.load c.wbuf c.wbase q) s)
-  land m
+let[@inline] word_value b o q s m =
+  Int64.to_int (Int64.shift_right_logical (Codec_words.load b o q) s) land m
 
 (* An integer operand: a literal, a fixed-offset field [f] of the record as
-   [(f lsl k) + a], or a closure. A field holds at most 32 bits, [k] is at
+   [(f lsl k) + a], or a closure in two forms, of the buffer and the record's
+   offset ([b]) and of the cursor ([c]). A field holds at most 32 bits, [k] is at
    most 16 and [abs a] under [2^40], so the value lies far inside the native
    int and the checked arithmetic it stands for cannot overflow. *)
 type operand =
   | Const of int
   | Lin of { f : packed_scalar; w : word option; k : int; a : int }
-  | Fn of (cursor -> int)
+  | Fn of { b : bytes -> int -> int; c : cursor -> int }
 
 let max_shift = 16
 let small n = n > -(1 lsl 40) && n < 1 lsl 40
@@ -86,17 +138,28 @@ let lin env f = Lin { f; w = word env f; k = 0; a = 0 }
 
 let lin_fn (Ps s) w k a =
   match (w, k, a) with
-  | Some { q; s; m }, 0, 0 -> fun c -> word_value c q s m
-  | Some { q; s; m }, _, _ -> fun c -> (word_value c q s m lsl k) + a
-  | None, 0, 0 -> leaf s
-  | None, _, _ ->
-      let l = leaf s in
-      fun c -> (l c lsl k) + a
+  | Some { q; s; m }, 0, 0 -> fun b o -> word_value b o q s m
+  | Some { q; s; m }, _, _ -> fun b o -> (word_value b o q s m lsl k) + a
+  | None, _, _ -> leaf s k a
 
 let fn = function
-  | Const n -> fun _ -> n
+  | Const n -> fun _ _ -> n
   | Lin { f; w; k; a } -> lin_fn f w k a
-  | Fn f -> f
+  | Fn { b; _ } -> b
+
+(* [lin_fn] and [fn] as closures of the cursor alone, each one call for a
+   literal and a field. *)
+let lin_cursor (Ps s) w k a : cursor -> int =
+  match (w, k, a) with
+  | Some { q; s; m }, 0, 0 -> fun c -> word_value c.wbuf c.wbase q s m
+  | Some { q; s; m }, _, _ ->
+      fun c -> (word_value c.wbuf c.wbase q s m lsl k) + a
+  | None, _, _ -> cursor_leaf s k a
+
+let at_cursor = function
+  | Const n -> fun _ -> n
+  | Lin { f; w; k; a } -> lin_cursor f w k a
+  | Fn { c; _ } -> c
 
 let field env name =
   match List.assoc_opt name env.prefix with
@@ -109,16 +172,20 @@ let add env o n =
   | Lin l when small n && small (l.a + n) -> Lin { l with a = l.a + n }
   | o ->
       env.checked <- true;
-      let f = fn o in
-      Fn (fun c -> checked_add (f c) n)
+      let f = fn o and g = at_cursor o in
+      Fn
+        {
+          b = (fun b o -> checked_add (f b o) n);
+          c = (fun c -> checked_add (g c) n);
+        }
 
 let shift o n =
   match o with
   | Lin l when l.a = 0 && n >= 0 && l.k + n <= max_shift ->
       Lin { l with k = l.k + n }
   | o ->
-      let f = fn o in
-      Fn (fun c -> f c lsl n)
+      let f = fn o and g = at_cursor o in
+      Fn { b = (fun b o -> f b o lsl n); c = (fun c -> g c lsl n) }
 
 let rec log2 n = if n <= 1 then 0 else 1 + log2 (n lsr 1)
 
@@ -129,8 +196,12 @@ let mul env o n =
       Lin { l with k = l.k + log2 n }
   | o ->
       env.checked <- true;
-      let f = fn o in
-      Fn (fun c -> checked_mul (f c) n)
+      let f = fn o and g = at_cursor o in
+      Fn
+        {
+          b = (fun b o -> checked_mul (f b o) n);
+          c = (fun c -> checked_mul (g c) n);
+        }
 
 (* [f land n] as a field of its own, when [f] is unsigned and the bits [n]
    keeps of it are its lowest. *)
@@ -155,18 +226,22 @@ let masked (Ps s) n =
         (bits (mask land n))
   | _ -> None
 
+let land_ o n =
+  let f = fn o and g = at_cursor o in
+  Fn { b = (fun b o -> f b o land n); c = (fun c -> g c land n) }
+
 let mask env o n =
   match o with
   | Lin { f; k = 0; a = 0; _ } when n >= 0 -> (
       match masked f n with
       | Some (Ps (Bits8 { mask = 0; _ } | Bits16be { mask = 0; _ })) -> Const 0
       | Some f -> lin env f
-      | None ->
-          let f = fn o in
-          Fn (fun c -> f c land n))
-  | o ->
-      let f = fn o in
-      Fn (fun c -> f c land n)
+      | None -> land_ o n)
+  | o -> land_ o n
+
+let binary op a b =
+  let fa = fn a and fb = fn b and ga = at_cursor a and gb = at_cursor b in
+  Fn { b = (fun b o -> op (fa b o) (fb b o)); c = (fun c -> op (ga c) (gb c)) }
 
 (* [a + b] or [a - b] of two fields read as words: plain arithmetic, their
    bounds keeping it exact. *)
@@ -174,27 +249,23 @@ let sum env ~neg a b checked =
   match (a, b) with
   | ( Lin { w = Some { q = q1; s = s1; m = m1 }; k = k1; a = a1; _ },
       Lin { w = Some { q = q2; s = s2; m = m2 }; k = k2; a = a2; _ } ) ->
+      let[@inline] x b o = (word_value b o q1 s1 m1 lsl k1) + a1
+      and[@inline] y b o = (word_value b o q2 s2 m2 lsl k2) + a2 in
       if neg then
         Fn
-          (fun c ->
-            (word_value c q1 s1 m1 lsl k1)
-            + a1
-            - ((word_value c q2 s2 m2 lsl k2) + a2))
+          {
+            b = (fun b o -> x b o - y b o);
+            c = (fun c -> x c.wbuf c.wbase - y c.wbuf c.wbase);
+          }
       else
         Fn
-          (fun c ->
-            (word_value c q1 s1 m1 lsl k1)
-            + a1
-            + (word_value c q2 s2 m2 lsl k2)
-            + a2)
+          {
+            b = (fun b o -> x b o + y b o);
+            c = (fun c -> x c.wbuf c.wbase + y c.wbuf c.wbase);
+          }
   | _ ->
       env.checked <- true;
-      let fa = fn a and fb = fn b in
-      Fn (fun c -> checked (fa c) (fb c))
-
-let binary op a b =
-  let fa = fn a and fb = fn b in
-  Fn (fun c -> op (fa c) (fb c))
+      binary checked a b
 
 let checked_binary env op a b =
   env.checked <- true;
@@ -202,12 +273,14 @@ let checked_binary env op a b =
 
 (* A condition: a literal; whether the answers of earlier gates in [mask] are
    not all false ([set]) or all false; a conjunction of interval tests of
-   fixed-offset fields, each one interval; or a closure. *)
+   fixed-offset fields, each one interval; or a closure in two forms, of the
+   buffer, the record's offset and the answers of the gates before it ([b]),
+   and of the cursor ([c]). *)
 type test =
   | Is of bool
   | Gates of { mask : int; set : bool }
   | Intervals of (packed_scalar * (int * int) array) list
-  | Cond of (cursor -> bool)
+  | Cond of { b : bytes -> int -> int -> bool; c : cursor -> bool }
 
 let max_tests = 8
 
@@ -219,22 +292,38 @@ let[@inline] answer (c : cursor) bit v =
   v
 
 let bit i = if i >= 0 then 1 lsl i else 0
-let[@inline] load (c : cursor) q = Codec_words.load c.wbuf c.wbase q
+let load = Codec_words.load
 let holds = Codec_intervals.holds
 
-(* The interval tests [tests] as tests of words of the frame, one closure of
+(* The interval tests [tests] as tests of words of the frame, one closure;
+   [None] when a test is not one of a word. One row per number of tests; the
+   formatter would staircase them. *)
+let staged ~size tests =
+  match Codec_intervals.word_tests ~size tests with
+  | Some [ (_, q1, s1, m1, lo1, n1) ] ->
+      Some (fun b o _ -> holds (load b o q1) s1 m1 lo1 n1)
+  | Some [ (_, q1, s1, m1, lo1, n1); (k2, q2, s2, m2, lo2, n2) ] ->
+      Some (fun b o _ -> let x1 = load b o q1 in holds x1 s1 m1 lo1 n1 && let x2 = if k2 then x1 else load b o q2 in holds x2 s2 m2 lo2 n2)
+  | Some [ (_, q1, s1, m1, lo1, n1); (k2, q2, s2, m2, lo2, n2); (k3, q3, s3, m3, lo3, n3) ] ->
+      Some (fun b o _ -> let x1 = load b o q1 in holds x1 s1 m1 lo1 n1 && let x2 = if k2 then x1 else load b o q2 in holds x2 s2 m2 lo2 n2 && let x3 = if k3 then x2 else load b o q3 in holds x3 s3 m3 lo3 n3)
+  | Some _ ->
+      Option.map (fun st b o _ -> st b o) (Codec_intervals.staged ~size tests)
+  | None -> None
+[@@ocamlformat "disable"]
+
+(* [staged] as one closure of
    the cursor, which records its answer as the bit [gate] when it is not
    negative; [None] when a test is not one of a word. One row per number of
    tests; the formatter would staircase them. *)
-let staged ~gate ~size tests =
+let staged_cursor ~gate ~size tests =
   let gate = bit gate in
   match Codec_intervals.word_tests ~size tests with
   | Some [ (_, q1, s1, m1, lo1, n1) ] ->
-      Some (fun c -> answer c gate (holds (load c q1) s1 m1 lo1 n1))
+      Some (fun c -> answer c gate (holds (load c.wbuf c.wbase q1) s1 m1 lo1 n1))
   | Some [ (_, q1, s1, m1, lo1, n1); (k2, q2, s2, m2, lo2, n2) ] ->
-      Some (fun c -> let x1 = load c q1 in answer c gate (holds x1 s1 m1 lo1 n1 && let x2 = if k2 then x1 else load c q2 in holds x2 s2 m2 lo2 n2))
+      Some (fun c -> let x1 = load c.wbuf c.wbase q1 in answer c gate (holds x1 s1 m1 lo1 n1 && let x2 = if k2 then x1 else load c.wbuf c.wbase q2 in holds x2 s2 m2 lo2 n2))
   | Some [ (_, q1, s1, m1, lo1, n1); (k2, q2, s2, m2, lo2, n2); (k3, q3, s3, m3, lo3, n3) ] ->
-      Some (fun c -> let x1 = load c q1 in answer c gate (holds x1 s1 m1 lo1 n1 && let x2 = if k2 then x1 else load c q2 in holds x2 s2 m2 lo2 n2 && let x3 = if k3 then x2 else load c q3 in holds x3 s3 m3 lo3 n3))
+      Some (fun c -> let x1 = load c.wbuf c.wbase q1 in answer c gate (holds x1 s1 m1 lo1 n1 && let x2 = if k2 then x1 else load c.wbuf c.wbase q2 in holds x2 s2 m2 lo2 n2 && let x3 = if k3 then x2 else load c.wbuf c.wbase q3 in holds x3 s3 m3 lo3 n3))
   | Some _ ->
       Option.map
         (fun st c -> answer c gate (st c.wbuf c.wbase))
@@ -243,42 +332,86 @@ let staged ~gate ~size tests =
 [@@ocamlformat "disable"]
 
 let test env = function
-  | Is b -> fun _ -> b
-  | Gates { mask; set = true } -> fun (c : cursor) -> c.wgates land mask <> 0
-  | Gates { mask; set = false } -> fun (c : cursor) -> c.wgates land mask = 0
+  | Is v -> fun _ _ _ -> v
+  | Gates { mask; set = true } -> fun _ _ g -> g land mask <> 0
+  | Gates { mask; set = false } -> fun _ _ g -> g land mask = 0
   | Intervals tests -> (
-      match staged ~gate:(-1) ~size:env.size (Array.of_list tests) with
+      match staged ~size:env.size (Array.of_list tests) with
       | Some st -> st
       | None ->
           let one (Ps s, set) =
-            let l = leaf s in
-            fun c -> Codec_intervals.in_set set (l c)
+            let l = leaf s 0 0 in
+            fun b o -> Codec_intervals.in_set set (l b o)
           in
           List.fold_right
             (fun t rest ->
               let t = one t in
-              fun c -> t c && rest c)
+              fun b o g -> t b o && rest b o g)
             tests
-            (fun _ -> true))
-  | Cond f -> f
+            (fun _ _ _ -> true))
+  | Cond { b; _ } -> b
+
+(* [test] as a closure of the cursor. *)
+let at_cursor_test env = function
+  | Is v -> fun _ -> v
+  | Gates { mask; set = true } -> fun (c : cursor) -> c.wgates land mask <> 0
+  | Gates { mask; set = false } -> fun (c : cursor) -> c.wgates land mask = 0
+  | Intervals tests as t -> (
+      match staged_cursor ~gate:(-1) ~size:env.size (Array.of_list tests) with
+      | Some st -> st
+      | None ->
+          let f = test env t in
+          fun c -> f c.wbuf c.wbase c.wgates)
+  | Cond { c; _ } -> c
+
+(* How two conditions join: [ta && tb], [ta || tb], or whether they agree or
+   differ. *)
+type join = Both | Either | Same | Differ
+
+(* The condition [ta join tb], in both forms; [&&] and [||] test [tb] only
+   where [ta] does not decide. *)
+let join env op ta tb =
+  let fa = test env ta and fb = test env tb in
+  let ga = at_cursor_test env ta and gb = at_cursor_test env tb in
+  match op with
+  | Both ->
+      Cond
+        { b = (fun b o g -> fa b o g && fb b o g); c = (fun c -> ga c && gb c) }
+  | Either ->
+      Cond
+        { b = (fun b o g -> fa b o g || fb b o g); c = (fun c -> ga c || gb c) }
+  | Same ->
+      Cond
+        { b = (fun b o g -> fa b o g = fb b o g); c = (fun c -> ga c = gb c) }
+  | Differ ->
+      Cond
+        { b = (fun b o g -> fa b o g <> fb b o g); c = (fun c -> ga c <> gb c) }
 
 let negate env = function
   | Is b -> Is (not b)
   | Gates b -> Gates { b with set = not b.set }
   | t ->
-      let f = test env t in
-      Cond (fun c -> not (f c))
+      let f = test env t and g = at_cursor_test env t in
+      Cond
+        { b = (fun b o gates -> not (f b o gates)); c = (fun c -> not (g c)) }
 
 let range v lo hi =
   match v with
   | Const n -> Is (n >= lo && n <= hi)
   | Lin { f; k = 0; a = 0; _ } -> Intervals [ (f, [| (lo, hi) |]) ]
   | v ->
-      let f = fn v in
+      let f = fn v and g = at_cursor v in
       Cond
-        (fun c ->
-          let x = f c in
-          x >= lo && x <= hi)
+        {
+          b =
+            (fun b o _ ->
+              let x = f b o in
+              x >= lo && x <= hi);
+          c =
+            (fun c ->
+              let x = g c in
+              x >= lo && x <= hi);
+        }
 
 (* How two operands compare. *)
 type order = Lt | Ge | Eq | Ne
@@ -289,22 +422,46 @@ let[@inline] ordered op (x : int) y =
 (* Two fields read as words compare in a closure of the comparison, which
    tests no [op] when it runs. *)
 let compare_words op q1 s1 m1 k1 a1 q2 s2 m2 k2 a2 =
-  let[@inline] x c = (word_value c q1 s1 m1 lsl k1) + a1
-  and[@inline] y c = (word_value c q2 s2 m2 lsl k2) + a2 in
+  let[@inline] x b o = (word_value b o q1 s1 m1 lsl k1) + a1
+  and[@inline] y b o = (word_value b o q2 s2 m2 lsl k2) + a2 in
   match op with
-  | Lt -> fun c -> x c < y c
-  | Ge -> fun c -> x c >= y c
-  | Eq -> fun c -> x c = y c
-  | Ne -> fun c -> x c <> y c
+  | Lt ->
+      Cond
+        {
+          b = (fun b o _ -> x b o < y b o);
+          c = (fun c -> x c.wbuf c.wbase < y c.wbuf c.wbase);
+        }
+  | Ge ->
+      Cond
+        {
+          b = (fun b o _ -> x b o >= y b o);
+          c = (fun c -> x c.wbuf c.wbase >= y c.wbuf c.wbase);
+        }
+  | Eq ->
+      Cond
+        {
+          b = (fun b o _ -> x b o = y b o);
+          c = (fun c -> x c.wbuf c.wbase = y c.wbuf c.wbase);
+        }
+  | Ne ->
+      Cond
+        {
+          b = (fun b o _ -> x b o <> y b o);
+          c = (fun c -> x c.wbuf c.wbase <> y c.wbuf c.wbase);
+        }
 
 let compare op a b =
   match (a, b) with
   | ( Lin { w = Some { q = q1; s = s1; m = m1 }; k = k1; a = a1; _ },
       Lin { w = Some { q = q2; s = s2; m = m2 }; k = k2; a = a2; _ } ) ->
-      Cond (compare_words op q1 s1 m1 k1 a1 q2 s2 m2 k2 a2)
+      compare_words op q1 s1 m1 k1 a1 q2 s2 m2 k2 a2
   | _ ->
-      let fa = fn a and fb = fn b in
-      Cond (fun c -> ordered op (fa c) (fb c))
+      let fa = fn a and fb = fn b and ga = at_cursor a and gb = at_cursor b in
+      Cond
+        {
+          b = (fun b o _ -> ordered op (fa b o) (fb b o));
+          c = (fun c -> ordered op (ga c) (gb c));
+        }
 
 (* An expression [Expr_compiler] evaluates on 64 bits raises [Exit]: the record
    then has no walk. *)
@@ -325,8 +482,9 @@ and int_expr env (e : int expr) : operand =
   | Lsl (a, Int k) -> shift (rec_ a) k
   | Land (a, Int k) -> mask env (rec_ a) k
   | Lsr (a, Int k) ->
-      let fa = fn (rec_ a) in
-      Fn (fun c -> fa c lsr k)
+      let a = rec_ a in
+      let fa = fn a and ga = at_cursor a in
+      Fn { b = (fun b o -> fa b o lsr k); c = (fun c -> ga c lsr k) }
   | Add (a, b) -> sum env ~neg:false (rec_ a) (rec_ b) checked_add
   | Sub (a, b) -> sum env ~neg:true (rec_ a) (rec_ b) checked_sub
   | Mul (a, b) -> checked_binary env checked_mul (rec_ a) (rec_ b)
@@ -336,22 +494,34 @@ and int_expr env (e : int expr) : operand =
   | Lor (a, b) -> binary ( lor ) (rec_ a) (rec_ b)
   | Lxor (a, b) -> binary ( lxor ) (rec_ a) (rec_ b)
   | Lnot a ->
-      let fa = fn (rec_ a) in
-      Fn (fun c -> lnot (fa c))
+      let a = rec_ a in
+      let fa = fn a and ga = at_cursor a in
+      Fn { b = (fun b o -> lnot (fa b o)); c = (fun c -> lnot (ga c)) }
   | Lsl (a, b) -> binary ( lsl ) (rec_ a) (rec_ b)
   | Lsr (a, b) -> binary ( lsr ) (rec_ a) (rec_ b)
   | Cast (w, a) -> (
-      let fa = fn (rec_ a) in
+      let a = rec_ a in
       match w with
-      | `U8 -> Fn (fun c -> fa c land 0xFF)
-      | `U16 -> Fn (fun c -> fa c land 0xFFFF)
-      | `U32 -> Fn (fun c -> fa c land UInt32.mask32)
-      | `U64 -> Fn fa)
+      | `U8 -> land_ a 0xFF
+      | `U16 -> land_ a 0xFFFF
+      | `U32 -> land_ a UInt32.mask32
+      | `U64 -> a)
   | If_then_else (b, t, e) ->
-      let fb = test env (bool_expr env b)
-      and ft = fn (rec_ t)
-      and fe = fn (rec_ e) in
-      Fn (fun c -> if fb c then ft c else fe c)
+      (* An answer of a gate is not at hand here: [b] is evaluated. *)
+      let fb, gb =
+        let env' = { env with known = [] } in
+        let t = bool_expr env' b in
+        let fb = test env' t and gb = at_cursor_test env' t in
+        if env'.checked then env.checked <- true;
+        (fb, gb)
+      and t = rec_ t
+      and e = rec_ e in
+      let ft = fn t and fe = fn e and gt = at_cursor t and ge = at_cursor e in
+      Fn
+        {
+          b = (fun b o -> if fb b o 0 then ft b o else fe b o);
+          c = (fun c -> if gb c then gt c else ge c);
+        }
 
 and as_int : type a. env -> a expr -> operand option =
  fun env e ->
@@ -408,11 +578,7 @@ and bool_expr env (e : bool expr) : test =
 and bools : type a. env -> a expr -> a expr -> same:bool -> test option =
  fun env a b ~same ->
   match (as_bool env a, as_bool env b) with
-  | Some ta, Some tb ->
-      let fa = test env ta and fb = test env tb in
-      Some
-        (if same then Cond (fun c -> fa c = fb c)
-         else Cond (fun c -> fa c <> fb c))
+  | Some ta, Some tb -> Some (join env (if same then Same else Differ) ta tb)
   | _ -> None
 
 and bool_cases env (e : bool expr) : test =
@@ -460,18 +626,14 @@ and bool_cases env (e : bool expr) : test =
           Intervals (ta @ tb)
       | Gates { mask = m1; set = false }, Gates { mask = m2; set = false } ->
           Gates { mask = m1 lor m2; set = false }
-      | ta, tb ->
-          let fa = test env ta and fb = test env tb in
-          Cond (fun c -> fa c && fb c))
+      | ta, tb -> join env Both ta tb)
   | Or (a, b) -> (
       match (bool_expr env a, bool_expr env b) with
       | Is true, _ -> Is true
       | Is false, t | t, Is false -> t
       | Gates { mask = m1; set = true }, Gates { mask = m2; set = true } ->
           Gates { mask = m1 lor m2; set = true }
-      | ta, tb ->
-          let fa = test env ta and fb = test env tb in
-          Cond (fun c -> fa c || fb c))
+      | ta, tb -> join env Either ta tb)
   | Not a -> negate env (bool_expr env a)
   | Ref _ -> .
 
@@ -480,23 +642,34 @@ let env ?(sizeof = false) ?(known = []) ~size prefix =
 
 let size ~size prefix e = fn (root (env ~sizeof:true ~size prefix) e)
 
+let size_cursor ~size prefix e =
+  at_cursor (root (env ~sizeof:true ~size prefix) e)
+
 (* A condition that raises leaves the record to the general path, whose check
    pass names its error at the field it constrains; a size that raises names
    its own, rebased to the record by [decode]. *)
 let guard env f =
   if not env.checked then f
+  else fun b o g ->
+    match f b o g with
+    | v -> v
+    | exception exn when is_parse_error exn -> unwalked ()
+
+let guard_cursor env f =
+  if not env.checked then f
   else fun c ->
     match f c with
-    | b -> b
+    | v -> v
     | exception exn when is_parse_error exn -> unwalked ()
 
 let cond ~size prefix e =
   let env = env ~size prefix in
-  let f = test env (bool_expr env e) in
-  guard env f
+  let t = bool_expr env e in
+  let f = guard env (test env t) in
+  (guard_cursor env (at_cursor_test env t), fun b o -> f b o 0)
 
 let cond_at prefix e =
-  ignore (cond ~size:0 prefix e : cursor -> bool);
+  ignore (cond ~size:0 prefix e : (cursor -> bool) * (bytes -> int -> bool));
   fun ~size -> cond ~size prefix e
 
 (* The gates a record has evaluated so far, each the bit of [wgates] that holds
@@ -506,35 +679,59 @@ type gates = (bool expr * int) list
 let no_gates = []
 
 let gate ~size ~gates prefix e =
-  let env = env ~sizeof:true ~known:gates ~size prefix in
-  let g = bool_expr env e in
+  let compile known =
+    let env = env ~sizeof:true ~known ~size prefix in
+    let g = bool_expr env e in
+    (g, guard env (test env g), guard_cursor env (at_cursor_test env g))
+  in
+  let g, t, tc = compile gates in
   let i = List.length gates in
-  let plain = guard env (test env g) in
-  if List.memq e (List.map fst gates) || i >= Sys.int_size - 1 then
-    (plain, plain, gates)
-  else
-    let staged =
-      match g with
-      | Intervals tests -> staged ~gate:i ~size:env.size (Array.of_list tests)
-      | _ -> None
+  let on_cursor ~gate =
+    match g with
+    | Intervals tests -> staged_cursor ~gate ~size (Array.of_list tests)
+    | _ -> None
+  in
+  (* The check of a gate in a walk that keeps no answers evaluates it. *)
+  let check =
+    let t =
+      if gates = [] then t
+      else
+        let _, t, _ = compile [] in
+        t
     in
+    fun b o -> t b o 0
+  in
+  if List.memq e (List.map fst gates) || i >= Sys.int_size - 1 then
+    (tc, check, gates)
+  else
     let b = bit i in
-    ( (match (staged, g) with
+    ( (match (on_cursor ~gate:i, g) with
       | Some st, _ -> st
       | None, Gates { mask; set } ->
           fun c -> answer c b (c.wgates land mask <> 0 = set)
-      | None, _ -> fun c -> answer c b (plain c)),
-      plain,
+      | None, _ -> fun c -> answer c b (tc c)),
+      check,
       (e, i) :: gates )
 
 (* {1 Fields the cursor moves over}
 
    Each starts where the cursor is ([wpos]) and leaves it where the field
    ends, after the checks the layout pass makes of the same field. Each is a
-   walk in its two modes: [wvalue] reads the field, [wskip] makes the same
-   checks and moves the cursor the same way, building nothing. *)
+   walk in its modes: [wvalue] reads the field, [wnames] names its errors, and
+   [wskip] makes the same checks with no cursor, from where the field starts
+   to where it ends, building nothing. *)
 
 type _ span = Slice_span : Slice.t span | String_span : string span
+
+(* A size in its two forms: of the cursor, for the walks that read, and of
+   the buffer and the record's offset, for [wskip]. *)
+type sized = { at : cursor -> int; of_bytes : bytes -> int -> int }
+
+let sized ~size:frame prefix e =
+  {
+    at = size_cursor ~size:frame prefix e;
+    of_bytes = size ~size:frame prefix e;
+  }
 
 (* A walk that does not accept a record stops at the first check that fails.
    Only the [wnames] walk, which finds the error of a record the others
@@ -552,11 +749,16 @@ let[@inline never] misfit ~at ~expected ~got = raise_eof ~at ~expected ~got
 
 (* A byte span of [size] bytes, which must fit before [wend]. *)
 let[@inline] bound ~errors size c =
-  let cur = c.wpos and sz = size c in
+  let cur = c.wpos and sz = size.at c in
   if sz < 0 || cur > Input_end.to_int c.wend - sz then
     if errors then overrun c.wend ~first:cur ~sz else unwalked ();
   c.wpos <- cur + sz;
   sz
+
+(* The end of a span of [sz] bytes at [pos], which must fit before [stop]. *)
+let[@inline] skip_span sz pos stop =
+  if sz < 0 || pos > Input_end.to_int stop - sz then unwalked ();
+  pos + sz
 
 let[@inline] span_value (type a) ~errors (kind : a span) size c : a =
   let cur = c.wpos in
@@ -569,7 +771,8 @@ let[@inline] span_value (type a) ~errors (kind : a span) size c : a =
 let span kind size : _ Types.walk =
   {
     wvalue = (fun c -> span_value ~errors:false kind size c);
-    wskip = (fun c -> ignore (bound ~errors:false size c : int));
+    wskip =
+      (fun buf base pos stop -> skip_span (size.of_bytes buf base) pos stop);
     wnames = (fun c -> span_value ~errors:true kind size c);
   }
 
@@ -591,8 +794,8 @@ let named name run =
    which it must reach unless [at_most]; the cursor goes on at the region's
    end. *)
 let[@inline] inside ~errors ~at_most size c run =
-  let cur = c.wpos and sz = size c and stop = c.wend and base = c.wbase in
-  let gates = c.wgates in
+  let cur = c.wpos and sz = size.at c and stop = c.wend in
+  let base = c.wbase and gates = c.wgates in
   if sz < 0 || cur > Input_end.to_int stop - sz then
     if errors then overrun stop ~first:cur ~sz else unwalked ();
   c.wend <- Input_end.narrow stop (cur + sz);
@@ -607,10 +810,20 @@ let[@inline] inside ~errors ~at_most size c run =
   c.wpos <- cur + sz;
   v
 
+(* [inside] with no cursor: the end of the region of [sz] bytes at [pos], whose
+   sub-codec [skip] checks. *)
+let[@inline] skip_inside ~at_most sz buf pos stop skip =
+  if sz < 0 || pos > Input_end.to_int stop - sz then unwalked ();
+  let n = skip buf pos pos (Input_end.narrow stop (pos + sz)) - pos in
+  if n > sz || ((not at_most) && n <> sz) then unwalked ();
+  pos + sz
+
 let region ~at_most ~name size (sub : 'a Types.walk) : 'a Types.walk =
   {
     wvalue = (fun c -> inside ~errors:false ~at_most size c sub.wvalue);
-    wskip = (fun c -> inside ~errors:false ~at_most size c sub.wskip);
+    wskip =
+      (fun buf base pos stop ->
+        skip_inside ~at_most (size.of_bytes buf base) buf pos stop sub.wskip);
     wnames =
       named name (fun c -> inside ~errors:true ~at_most size c sub.wnames);
   }
@@ -626,25 +839,29 @@ let[@inline] keep c run =
 let sub ~name (sub : 'a Types.walk) : 'a Types.walk =
   {
     wvalue = (fun c -> keep c sub.wvalue);
-    wskip = (fun c -> keep c sub.wskip);
+    (* A record's [wskip] starts the record at [pos]. *)
+    wskip = sub.wskip;
     wnames = named name (fun c -> keep c sub.wnames);
   }
 
 (* The same fields present when [present] holds, each one closure with its
-   gate; an absent one takes no bytes. *)
-let gated_span present kind size : _ option Types.walk =
+   gate; an absent one takes no bytes. [check] is [present] for [wskip], which
+   keeps no answers of gates. *)
+let gated_span present check kind size : _ option Types.walk =
   {
     wvalue =
       (fun c ->
         if present c then Some (span_value ~errors:false kind size c) else None);
     wskip =
-      (fun c -> if present c then ignore (bound ~errors:false size c : int));
+      (fun buf base pos stop ->
+        if check buf base then skip_span (size.of_bytes buf base) pos stop
+        else pos);
     wnames =
       (fun c ->
         if present c then Some (span_value ~errors:true kind size c) else None);
   }
 
-let gated_region present ~at_most ~name size (sub : 'a Types.walk) :
+let gated_region present check ~at_most ~name size (sub : 'a Types.walk) :
     'a option Types.walk =
   {
     wvalue =
@@ -652,8 +869,10 @@ let gated_region present ~at_most ~name size (sub : 'a Types.walk) :
         if present c then Some (inside ~errors:false ~at_most size c sub.wvalue)
         else None);
     wskip =
-      (fun c ->
-        if present c then inside ~errors:false ~at_most size c sub.wskip);
+      (fun buf base pos stop ->
+        if check buf base then
+          skip_inside ~at_most (size.of_bytes buf base) buf pos stop sub.wskip
+        else pos);
     wnames =
       named name (fun c ->
           if present c then
@@ -661,17 +880,19 @@ let gated_region present ~at_most ~name size (sub : 'a Types.walk) :
           else None);
   }
 
-let gated_sub present ~name (sub : 'a Types.walk) : 'a option Types.walk =
+let gated_sub present check ~name (sub : 'a Types.walk) : 'a option Types.walk =
   {
     wvalue = (fun c -> if present c then Some (keep c sub.wvalue) else None);
-    wskip = (fun c -> if present c then keep c sub.wskip);
+    wskip =
+      (fun buf base pos stop ->
+        if check buf base then sub.wskip buf base pos stop else pos);
     wnames =
       named name (fun c -> if present c then Some (keep c sub.wnames) else None);
   }
 
-(* The bytes a field takes under its gate [present]: none when it is
-   absent. *)
-let gated_moves present size = Moves (fun c -> if present c then size c else 0)
+(* The bytes a field takes under its gate [check]: none when it is absent. *)
+let gated_moves check size =
+  Moves (fun buf base -> if check buf base then size.of_bytes buf base else 0)
 
 (* A field the cursor moves over: a byte span, a sub-codec in a region, or one
    measuring itself, each with a walk of its own. *)
@@ -682,13 +903,14 @@ let moving : type a.
     a typ ->
     a Types.walk * walk_move =
  fun ~name ~frame prefix typ ->
-  let size = size ~size:frame prefix in
+  let size = sized ~size:frame prefix in
+  let moves e = Moves (size e).of_bytes in
   match typ with
-  | Byte_slice { size = e } -> (span Slice_span (size e), Moves (size e))
-  | Byte_array { size = e } -> (span String_span (size e), Moves (size e))
+  | Byte_slice { size = e } -> (span Slice_span (size e), moves e)
+  | Byte_array { size = e } -> (span String_span (size e), moves e)
   | Single_elem { size = e; elem = Codec { codec_walk = Some w; _ }; at_most }
     ->
-      (region ~at_most ~name (size e) w, Moves (size e))
+      (region ~at_most ~name (size e) w, moves e)
   | Codec { codec_walk = Some w; _ } ->
       let w = sub ~name w in
       (w, Walks w.wskip)
@@ -700,19 +922,22 @@ let gated_moving : type a.
     frame:int ->
     (string * packed_scalar) list ->
     (cursor -> bool) ->
+    (bytes -> int -> bool) ->
     a typ ->
     a option Types.walk * walk_move =
- fun ~name ~frame prefix present typ ->
-  let size = size ~size:frame prefix in
-  let moves e = gated_moves present (size e) in
+ fun ~name ~frame prefix present check typ ->
+  let size = sized ~size:frame prefix in
+  let moves e = gated_moves check (size e) in
   match typ with
-  | Byte_slice { size = e } -> (gated_span present Slice_span (size e), moves e)
-  | Byte_array { size = e } -> (gated_span present String_span (size e), moves e)
+  | Byte_slice { size = e } ->
+      (gated_span present check Slice_span (size e), moves e)
+  | Byte_array { size = e } ->
+      (gated_span present check String_span (size e), moves e)
   | Single_elem { size = e; elem = Codec { codec_walk = Some w; _ }; at_most }
     ->
-      (gated_region present ~at_most ~name (size e) w, moves e)
+      (gated_region present check ~at_most ~name (size e) w, moves e)
   | Codec { codec_walk = Some w; _ } ->
-      let w = gated_sub present ~name w in
+      let w = gated_sub present check ~name w in
       (w, Walks w.wskip)
   | _ -> raise Exit
 
@@ -721,6 +946,9 @@ let gated_moving : type a.
    the cursor stays where it was. *)
 let fixed_sub ?(at_most = true) ?(size = -1) ~name off (sub : 'a Types.walk) :
     'a Types.walk =
+  let[@inline] fits n =
+    if size >= 0 && (n > size || ((not at_most) && n <> size)) then unwalked ()
+  in
   let[@inline] at c run =
     let base = c.wbase and pos = c.wpos and stop = c.wend in
     let gates = c.wgates in
@@ -728,9 +956,7 @@ let fixed_sub ?(at_most = true) ?(size = -1) ~name off (sub : 'a Types.walk) :
     c.wpos <- cur;
     if size >= 0 then c.wend <- Input_end.narrow stop (cur + size);
     let v = run c in
-    (if size >= 0 then
-       let n = c.wpos - cur in
-       if n > size || ((not at_most) && n <> size) then unwalked ());
+    fits (c.wpos - cur);
     c.wbase <- base;
     c.wgates <- gates;
     c.wend <- stop;
@@ -739,7 +965,14 @@ let fixed_sub ?(at_most = true) ?(size = -1) ~name off (sub : 'a Types.walk) :
   in
   {
     wvalue = (fun c -> at c sub.wvalue);
-    wskip = (fun c -> at c sub.wskip);
+    wskip =
+      (fun buf base pos stop ->
+        let cur = base + off in
+        let stop =
+          if size >= 0 then Input_end.narrow stop (cur + size) else stop
+        in
+        fits (sub.wskip buf cur cur stop - cur);
+        pos);
     wnames = named name (fun c -> at c sub.wnames);
   }
 
@@ -913,7 +1146,7 @@ let with_where ~errors ~size where body =
   | Some f ->
       let where = f ~size in
       fun c ->
-        if not (where c) then
+        if not (fst where c) then
           if errors then raise_constraint ~at:c.wbase ~which:Where ()
           else unwalked ();
         body c
@@ -928,7 +1161,10 @@ let conditions ~size checks =
   with
   | [] -> None
   | [ f ] -> Some f
-  | fs -> Some (fun c -> List.for_all (fun f -> f c) fs)
+  | fs ->
+      Some
+        ( (fun c -> List.for_all (fun (f, _) -> f c) fs),
+          fun b o -> List.for_all (fun (_, f) -> f b o) fs )
 
 (* The walk tests the fixed-offset fields in the form the check pass picks:
    one word test, the staged word tests, or the scan of the flat tests. The
@@ -952,7 +1188,7 @@ let record_walk ~errors ~min_size ~start ~fail ~unfit ~where checks body =
   in
   let[@inline] rest c base =
     c.wbase <- base;
-    (match holds with Some f when not (f c) -> refuse c base | _ -> ());
+    (match holds with Some (f, _) when not (f c) -> refuse c base | _ -> ());
     c.wpos <- base + start;
     body c
   in
@@ -980,7 +1216,7 @@ let record_walk ~errors ~min_size ~start ~fail ~unfit ~where checks body =
             then refuse c base;
             rest c base
       | _ -> (
-          match staged ~gate:(-1) ~size:min_size within with
+          match staged_cursor ~gate:(-1) ~size:min_size within with
           | Some test ->
               fun c ->
                 let base = frame c in
@@ -998,37 +1234,66 @@ let record_walk ~errors ~min_size ~start ~fail ~unfit ~where checks body =
                 then refuse c base;
                 rest c base))
 
-(* The walks of a list in order, one closure per four. *)
-let rec seq = function
-  | [] -> fun _ -> ()
-  | [ a ] -> a
-  | [ a; b ] ->
-      fun c ->
-        a c;
-        b c
-  | [ a; b; d ] ->
-      fun c ->
-        a c;
-        b c;
-        d c
-  | [ a; b; d; e ] ->
-      fun c ->
-        a c;
-        b c;
-        d c;
-        e c
-  | a :: b :: d :: rest ->
-      let rest = seq rest in
-      fun c ->
-        a c;
-        b c;
-        d c;
-        rest c
+(* [record_walk ~errors:false] with no cursor: where the record at [pos]
+   ends, the bytes stopping at [stop], its fields checked by [body] from its
+   start. *)
+let record_skip ~min_size ~start ~where checks body =
+  let within =
+    Array.of_list
+      (List.filter_map
+         (function Within (s, set) -> Some (s, set) | Holds _ -> None)
+         checks)
+  and holds = conditions ~size:min_size checks
+  and where = Option.map (fun f -> f ~size:min_size) where in
+  let[@inline] rest buf base stop =
+    (match holds with
+    | Some (_, f) when not (f buf base) -> unwalked ()
+    | _ -> ());
+    (match where with
+    | Some (_, f) when not (f buf base) -> unwalked ()
+    | _ -> ());
+    body buf base (base + start) stop
+  in
+  let[@inline] frame base stop =
+    if base < 0 || base > Input_end.to_int stop - min_size then unwalked ()
+  in
+  match Codec_intervals.single ~size:min_size within with
+  | Some (q, l, r, m, lo, hi) ->
+      fun buf _ base stop ->
+        frame base stop;
+        if not (Codec_intervals.within buf base q l r m lo hi) then unwalked ();
+        rest buf base stop
+  | None when within = [||] ->
+      fun buf _ base stop ->
+        frame base stop;
+        rest buf base stop
+  | None -> (
+      match staged ~size:min_size within with
+      | Some test ->
+          fun buf _ base stop ->
+            frame base stop;
+            if not (test buf base 0) then unwalked ();
+            rest buf base stop
+      | None ->
+          let flat, tables = Codec_intervals.flatten_intervals within in
+          let n = Array.length flat in
+          fun buf _ base stop ->
+            frame base stop;
+            if Codec_intervals.scan_intervals flat tables buf base n 0 >= 0 then
+              unwalked ();
+            rest buf base stop)
 
-(* The checks of the fields of [places], in field order: those of each field
-   the cursor walks, as its walk makes them, and nothing for a field read in
-   place, whose checks the record's frame and tests make. *)
-let skips places = seq (List.filter_map (fun p -> p.pskip) places)
+(* The checks of [steps] in order, each from where the one before ends. *)
+let rec chain = function
+  | [] -> fun _ _ pos _ -> pos
+  | [ a ] -> a
+  | [ a; b ] -> fun buf base pos stop -> b buf base (a buf base pos stop) stop
+  | a :: b :: rest ->
+      let rest = chain rest in
+      fun buf base pos stop ->
+        rest buf base (b buf base (a buf base pos stop) stop) stop
+
+let skips places = chain (List.filter_map (fun p -> p.pskip) places)
 
 (* The offset [o], not negative, moved by a size [s] a check has passed: a
    negative one, which the bytes give when they changed since, refuses the
@@ -1042,19 +1307,18 @@ let[@inline] moved o s =
 (* The offset after the fields that take [sizes] bytes, from [o]: a closed
    form, one closure. *)
 let rec advance = function
-  | [] -> fun _ o -> o
-  | [ f ] -> fun c o -> moved o (f c)
-  | [ f; g ] -> fun c o -> moved (moved o (f c)) (g c)
+  | [] -> fun _ _ o -> o
+  | [ f ] -> fun b base o -> moved o (f b base)
+  | [ f; g ] -> fun b base o -> moved (moved o (f b base)) (g b base)
   | f :: g :: rest ->
       let rest = advance rest in
-      fun c o -> rest c (moved (moved o (f c)) (g c))
+      fun b base o -> rest b base (moved (moved o (f b base)) (g b base))
 
-(* Where each field the cursor walks, or a gate guards, starts in the record at
-   the cursor's [wbase]: past the fields before it, then its gate. The
-   record's checks have passed, so the cursor moves over a span or a region
-   by its size, with no test of its bounds, and walks only a sub-codec that
-   measures itself; [enter] tests that the place's frame lies in the
-   buffer. *)
+(* Where each field the walk moves over, or a gate guards, starts in the record
+   at [base]: past the fields before it, then its gate. The record's checks
+   have passed, so a span or a region is passed by its size, with no test of
+   its bounds, and only a sub-codec that measures itself is walked; [enter]
+   tests that the place's frame lies in the buffer. *)
 let place ~start before gate =
   let moves =
     List.filter
@@ -1069,40 +1333,39 @@ let place ~start before gate =
   in
   if List.length sizes = List.length moves then
     match (sizes, gate) with
-    | [], None -> fun c -> c.wbase + start
-    | [], Some gate -> fun c -> if gate c then c.wbase + start else -1
-    | [ f ], None -> fun c -> moved (c.wbase + start) (f c)
+    | [], None -> fun _ base -> base + start
+    | [], Some gate -> fun b base -> if gate b base then base + start else -1
+    | [ f ], None -> fun b base -> moved (base + start) (f b base)
     | [ f ], Some gate ->
-        fun c ->
-          let o = moved (c.wbase + start) (f c) in
-          if gate c then o else -1
+        fun b base ->
+          let o = moved (base + start) (f b base) in
+          if gate b base then o else -1
     | [ f; g ], Some gate ->
-        fun c ->
-          let o = moved (moved (c.wbase + start) (f c)) (g c) in
-          if gate c then o else -1
+        fun b base ->
+          let o = moved (moved (base + start) (f b base)) (g b base) in
+          if gate b base then o else -1
     | sizes, None ->
         let adv = advance sizes in
-        fun c -> adv c (c.wbase + start)
+        fun b base -> adv b base (base + start)
     | sizes, Some gate ->
         let adv = advance sizes in
-        fun c ->
-          let o = adv c (c.wbase + start) in
-          if gate c then o else -1
+        fun b base ->
+          let o = adv b base (base + start) in
+          if gate b base then o else -1
   else
     let walk =
-      seq
+      chain
         (List.map
            (function
-             | Moves f -> fun c -> c.wpos <- moved c.wpos (f c)
+             | Moves f -> fun b base pos _ -> moved pos (f b base)
              | Walks w -> w
-             | Stays -> fun _ -> ())
+             | Stays -> fun _ _ pos _ -> pos)
            moves)
     in
-    let gate = Option.value gate ~default:(fun _ -> true) in
-    fun c ->
-      c.wpos <- c.wbase + start;
-      walk c;
-      if gate c then c.wpos else -1
+    let gate = Option.value gate ~default:(fun _ _ -> true) in
+    fun b base ->
+      let o = walk b base (base + start) (Input_end.of_bytes b) in
+      if gate b base then o else -1
 
 let places ~start places =
   let rec go before acc = function
@@ -1130,6 +1393,9 @@ let record ~n_params ~min_size ~prefix ~where ~fail ~unfit make = function
           let walk ~errors body =
             record_walk ~errors ~min_size ~start ~fail ~unfit ~where checks body
           in
+          let skip =
+            record_skip ~min_size ~start ~where checks (skips fields)
+          in
           match
             ( stage make (readers ~names:false w.wreaders),
               stage make (readers ~names:true w.wreaders) )
@@ -1138,7 +1404,7 @@ let record ~n_params ~min_size ~prefix ~where ~fail ~unfit make = function
               Some
                 ( {
                     wvalue = walk ~errors:false value;
-                    wskip = walk ~errors:false (skips fields);
+                    wskip = skip;
                     wnames = walk ~errors:true names;
                   },
                   places ~start fields )
@@ -1170,12 +1436,23 @@ let decode walk general buf off =
   | exception Types.Unwalked -> named_error walk general buf off
   | exception exn when is_parse_error exn -> named_error walk general buf off
 
+(* The error of a record [walk] refuses, raised as [decode] raises it. *)
+let error walk general buf off =
+  match
+    named_error walk
+      (fun buf off ->
+        general buf off;
+        unwalked ())
+      buf off
+  with
+  | _ -> ()
+  | exception Types.Unwalked -> ()
+
 (* Where the record at [off] ends when [walk] accepts it, the bytes stopping
    at [wend], else [-1]. *)
 let end_of walk buf off wend =
-  let c = cursor buf off wend in
-  match walk.wskip c with
-  | () -> c.wpos
+  match walk.wskip buf off off wend with
+  | e -> e
   | exception Types.Unwalked -> -1
   | exception exn when Types.is_parse_error exn -> -1
 

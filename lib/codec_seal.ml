@@ -515,7 +515,7 @@ let field_walk : type a f r.
     * walk_check list
     * Codec_walk.gates
     * walk_move
-    * (cursor -> bool) option =
+    * (bytes -> int -> bool) option =
  fun (Record r) fld cf read ~min_wire_size ~gates ~named ->
   if Option.is_some fld.action then raise Exit;
   let name = if named then Some fld.name else None in
@@ -554,14 +554,14 @@ let field_walk : type a f r.
   | _, Dynamic _ when field_conds fld = [] -> (
       match fld.typ with
       | Optional { present; inner } ->
-          let present, plain, gates =
+          let present, check, gates =
             Codec_walk.gate ~size:min_wire_size ~gates r.prefix present
           in
           let w, move =
             Codec_walk.gated_moving ~name ~frame:min_wire_size r.prefix present
-              inner
+              check inner
           in
-          (Walk w, [], gates, move, Some plain)
+          (Walk w, [], gates, move, Some check)
       | typ ->
           let w, move =
             Codec_walk.moving ~name ~frame:min_wire_size r.prefix typ
@@ -1418,7 +1418,7 @@ let build_decoders : type r.
     (runtime -> Input_end.t -> bytes -> int -> r)
     * (runtime -> Input_end.t -> bytes -> int -> r)
     * (bytes -> int -> r) option
-    * (r Types.walk * (string * (cursor -> int)) list) option =
+    * (r Types.walk * (string * (bytes -> int -> int)) list) option =
  fun ~faults ~layout ~n_params (Record r) wire_size_info min_size ~check ->
   let fwd = to_fwd r.readers and checked = to_fwd r.checked_readers in
   let read runtime input_end buf off =
@@ -1802,6 +1802,7 @@ let seal : type r.
     plain_decode;
     walk = Option.map fst walk;
     places = Option.fold ~none:[] ~some:snd walk;
+    prefix = r.prefix;
     encode =
       record_encoder r.name writers wire_size_info size_of_value encode_check;
     wire_size = wire_size_info;
