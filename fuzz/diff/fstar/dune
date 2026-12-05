@@ -62,6 +62,36 @@
    --budget
    %{env:WIRE_FUZZ_BUDGET=1})))
 
+; An AFL campaign where F* proves, as runtest's. afl-fuzz searches PATH for a
+; target with no '/', so pass [./fuzz.exe] (the cwd is this dir in the build
+; tree, where fuzz.exe is built).
+
+(rule
+ (alias fuzz)
+ (enabled_if
+  (and
+   (= %{profile} afl)
+   (= %{env:BUILD_EVERPARSE=} "1")))
+ (deps fuzz.exe ../../afl.dict)
+ (action
+  (progn
+   (run %{exe:fuzz.exe} --gen-corpus corpus)
+   (run
+    afl-fuzz
+    -V
+    60
+    -t
+    8000
+    -x
+    ../../afl.dict
+    -i
+    corpus
+    -o
+    _fuzz
+    --
+    ./fuzz.exe
+    @@))))
+
 ; The F* modules of every codec, which the F* lane of make
 ; (proofs/fstar-gen) verifies, each on its own, with EverParse, so only under
 ; BUILD_EVERPARSE=1. Its answers, ok or F*'s first error per module, become

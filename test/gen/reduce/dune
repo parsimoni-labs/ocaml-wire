@@ -1,11 +1,10 @@
-; The same reductions lowered for Rust, after the module Wire_rust writes
-; today, run by a binary rustc builds on the cases gen_rs.exe writes, whose
+; The same reductions lowered for Rust, after the module Wire_rust writes,
+; run by a binary rustc builds on the cases gen_rs.exe writes, whose
 ; answers must be those of View.reduce. Needs rustc, so it runs with
 ; BUILD_RUST=1.
 
 (executable
  (name gen_rs)
- (modules gen_rs)
  (libraries schemas space gateway_workload wire wire.rust wire.gen fmt))
 
 (rule
