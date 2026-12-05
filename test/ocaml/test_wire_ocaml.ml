@@ -26,8 +26,7 @@ let outcome f =
 
 (* The module of [c] and its interface, for the OCaml target unless [target]
    says otherwise; [scanner] declares a fold of the fields [fields] (default:
-   every integer field, {!paths}), and [decided] gives the decisions that
-   module takes. *)
+   every integer field, {!paths}). *)
 let ml ?(target = `OCaml) ?simd ?maps c =
   Wire_ocaml.(to_ml (v ~target ?simd ?maps c))
 
@@ -50,12 +49,6 @@ let scanner ?(target = `OCaml) ?fields c =
   let fold = match fields with Some f -> f | None -> paths c in
   Wire_ocaml.to_ml
     (Wire_ocaml.v ~target ~folds:[ Wire_ocaml.fold_paths fold ] c)
-
-let decided ?target ?fields c =
-  let fold = match fields with Some f -> f | None -> paths c in
-  Wire_ocaml.Legacy_planner.decisions ?target
-    ~folds:[ Wire_ocaml.fold_paths fold ]
-    c
 
 let rand = Random.State.make [| 7 |]
 let byte () = Char.chr (Random.State.int rand 256)
@@ -1572,107 +1565,81 @@ let test_portable () =
   Alcotest.(check bool) "u8 scanner" false (guarded (scanner (one uint8)));
   Alcotest.(check bool) "u16 scanner" true (guarded (scanner (one uint16be)))
 
-(* The decisions the scanner of [Packet_stack.codec] takes, on each target and
-   with the step functions: the IPv4 header's two bitfields tested as one range
-   of their byte, the IPv4 options' bound left to the check of the bytes after
-   them, the payload's bound checked once before the dispatch on the protocol
-   and hoisted in each case, the frame loop's shape, in the step functions the
-   words the Ethernet and IPv4 headers share, and the TCP header's base.
-   Collecting them writes the scanner it describes and leaves the next one
-   written unchanged. *)
+(* The decisions the scanner of [Packet_stack.codec] takes, on each target,
+   read in the code it writes: the IPv4 header's two bitfields tested as one
+   range of their byte, the IPv4 options' bound left to the check of the bytes
+   after them, the payload's bound checked once before the dispatch on the
+   protocol and hoisted in each case, the frame loop's shape, in the step
+   functions the words the Ethernet and IPv4 headers share, and the TCP
+   header's base. Writing it twice writes the same scanner. *)
 let test_decisions () =
-  let open Wire_ocaml.Legacy_planner in
   let c = Packet_stack.codec in
-  let src = scanner c in
-  let ocaml = decided c in
+  let src = scanner c and ox = scanner ~target:`OxCaml c in
   Alcotest.(check string) "the scanner is unchanged" src (scanner c);
-  let has ds what p = Alcotest.(check bool) what true (List.exists p ds) in
-  let start = { var = None; at = 0 } in
-  has ocaml "fold holds int64s" (function
-    | Walk { name = "fold_step"; values = `Int64; known = 0 } -> true
-    | _ -> false);
-  has ocaml "Ethernet tested" (function
-    | Prefix_bound { at; window = "stop"; bytes = 14; tested = true } ->
-        at = start
-    | _ -> false);
-  has ocaml "Ethernet known in the frame loop" (function
-    | Prefix_bound { at; window = "stop"; bytes = 14; tested = false } ->
-        at = start
-    | _ -> false);
-  has ocaml "version and IHL as one range" (function
-    | Word_range { lo = 0x45; hi = 0x4f; _ } -> true
-    | _ -> false);
-  has ocaml "IPv4 options left to the next check" (function
-    | Span_bound { at = { var = None; at = 34 }; bound = Next; _ } -> true
-    | _ -> false);
-  has ocaml "the payload checked once, before the dispatch" (function
-    | Dispatch { cases = 3; hoisted = Some _; join = Copied; _ } -> true
-    | _ -> false);
-  has ocaml "the payload's bound hoisted in a case" (function
-    | Span_bound { bound = Hoisted; window = "stop"; _ } -> true
-    | _ -> false);
-  has ocaml "four frames an iteration, their dispatch fields read ahead"
-    (function
-    | Frame_loop
-        {
-          name = "fold_step_frames";
-          need = 34;
-          frames = 4;
-          short = Some Apart;
-          ahead = [ ("f14_ipv4_protocol", 23, 1) ];
-        } ->
-        true
-    | _ -> false);
-  has (decided ~target:`OxCaml c)
-    "four frames an iteration on OxCaml, their dispatch fields read ahead"
-    (function
-    | Frame_loop
-        {
-          name = "fold_step_frames";
-          need = 34;
-          frames = 4;
-          short = Some Inline;
-          ahead = [ ("f14_ipv4_protocol", 23, 1) ];
-        } ->
-        true
-    | _ -> false);
-  has (decided c) "the IPv4 header reads the word the Ethernet type is in"
-    (function
-    | Shared_words { at = 14; window = "stop"; held = [ 12 ]; _ } -> true
-    | _ -> false);
-  has ocaml "the IPv4 header cut into a function of its own" (function
-    | Cut { name = "step_ipv4"; window = "stop"; known = 0 } -> true
-    | _ -> false);
-  let index ahead = function
-    | Frame_loop
-        {
-          name = "fold_step_index";
-          need = 34;
-          frames = 2;
-          short = None;
-          ahead = a;
-        } ->
-        a = ahead
-    | _ -> false
+  let has src what needle =
+    Alcotest.(check bool) what true (contains src needle)
+  and lacks src what needle =
+    Alcotest.(check bool) what false (contains src needle)
   in
-  has (decided c)
+  has src "fold holds int64s" "(f3_ether_type : int64)";
+  has src "Ethernet tested" "if ((len : int) < 14) then (invalid init) else";
+  (* A frame of the loop is a window of [stride] bytes, which holds the
+     Ethernet header: its walk takes no length to test it against. *)
+  has src "Ethernet known in the frame loop"
+    "let[@inline never] step_frames_record (type a) (buf : bytes) (stride : \
+     int) (f : ";
+  has src "version and IHL as one range"
+    "if (((bw : int64) < 69L) || ((bw : int64) > 79L)) then (invalid init)";
+  has src "IPv4 options left to the next check"
+    "let e = (34 + (Int64.to_int n)) in\nlet n_2 = ";
+  has src "the payload checked once, before the dispatch"
+    "if ((f9_ipv4_total_length : int64) > (Int64.sub (Int64.of_int len) 14L)) \
+     then (invalid init) else\n\
+     let _e_2 = (e + (Int64.to_int n_2)) in\n\
+     (step_tcp_cases ";
+  has src "the payload's bound hoisted in a case"
+    "let[@inline always] step_tcp (type a) (buf : bytes) (off : int) (init : a)";
+  has src "four frames an iteration"
+    "(acc := (step_frames_record4 buf stride f invalid f14_ipv4_protocol_3";
+  has src "their dispatch fields read ahead"
+    "let f14_ipv4_protocol_3 = (Int64.of_int (Wire_runtime.Unchecked.u8 buf \
+     (base_3 + 23))) in";
+  has src "the short frames apart"
+    "(acc := (fold_step_frames_short buf ~stride ~last ~off";
+  has ox "four frames an iteration on OxCaml"
+    "(acc <- (step_frames_record4 buf f invalid stride_word f14_ipv4_protocol_3";
+  has ox "their dispatch fields read ahead on OxCaml"
+    "let f14_ipv4_protocol_0 = (U.of_int (L.u8 buf ((B.offset base_0) + 23))) \
+     in";
+  has ox "the short frames inline on OxCaml"
+    "if ((stride : int) < 34) then (while";
+  lacks ox "no function of the short frames on OxCaml" "fold_step_frames_short";
+  has src "the IPv4 header reads the word the Ethernet type is in"
+    "let w12 = (Wire_runtime.Unchecked.i64be buf (base + 12)) in\n\
+     let f3_ether_type = (Int64.shift_right_logical w12 48) in";
+  has src "the IPv4 total length from that word"
+    "let f9_ipv4_total_length = (Int64.logand (Int64.shift_right_logical w12 \
+     16) 0xffffL) in";
+  has src "the IPv4 header cut into a function of its own"
+    "let[@inline never] step_ipv4_version (type a) (buf : bytes) (off : int) \
+     (len : int)";
+  has src
     "the index loop, pipelined, the next frame's dispatch bytes read ahead"
-    (index [ ("f14_ipv4_protocol", 23, 1) ]);
-  has
-    (decided ~target:`OxCaml c)
-    "the index loop on OxCaml, the Ethernet type read ahead too"
-    (index [ ("f3_ether_type", 12, 2); ("f14_ipv4_protocol", 23, 1) ]);
+    "let f14_ipv4_protocol_1_2 = (fold_step_index_ahead buf ~known:known_1_2 \
+     base_1_2) in";
+  has src "the index loop reads the protocol alone ahead"
+    "if known then (Int64.of_int (Wire_runtime.Unchecked.u8 buf (base + 23))) \
+     else";
+  has ox "the index loop on OxCaml, the Ethernet type read ahead too"
+    "let #(f3_ether_type_0, f14_ipv4_protocol_0) = (fold_step_index_ahead buf \
+     ~known:known_0 base_0) in";
   (* The TCP header starts at [ihl * 4 - 20] bytes from 34: its base is the
      term and the constant is in each load. *)
-  Alcotest.(check bool)
-    "the TCP header's base" true
-    (contains src "i64be buf (r + 14)");
-  Alcotest.(check bool)
-    "the TCP header's base on OxCaml" true
-    (contains (scanner ~target:`OxCaml c) "(L.i64be_at buf (U.add r #14L))");
-  (* A codec the scanner refuses has no decisions either. *)
-  match decided (Schemas.deep 32 (Sys.max_string_length - 1)) with
-  | _ -> Alcotest.fail "decisions of a refused codec"
+  has src "the TCP header's base" "i64be buf (r + 14)";
+  has ox "the TCP header's base on OxCaml" "(L.i64be_at buf (U.add r #14L))";
+  (* A codec the generator refuses has no scanner either. *)
+  match scanner (Schemas.deep 32 (Sys.max_string_length - 1)) with
+  | _ -> Alcotest.fail "the scanner of a refused codec"
   | exception Invalid_argument _ -> ()
 
 (* The entry of a fold tests [len < 0] only when the walk does not start with
@@ -1718,7 +1685,6 @@ let test_entry_bounds () =
    of constant size, the record it holds checks no bound and its exact end is
    not tested, while a region whose size a field gives checks both. *)
 let test_constant_region () =
-  let open Wire_ocaml.Legacy_planner in
   let leaf = Codec.v "Leaf" Fun.id Codec.[ Field.v "v" uint32be $ Fun.id ] in
   let n = Field.v "n" uint8 in
   let constant =
@@ -1736,16 +1702,15 @@ let test_constant_region () =
       Codec.
         [ n $ fst; Field.v "a" (nested ~size:(Field.ref n) (codec leaf)) $ snd ]
   in
-  let leaf_bound tested = function
-    | Prefix_bound { window = "n1"; bytes = 4; tested = t; _ } -> t = tested
-    | _ -> false
-  in
+  (* The leaf takes 4 bytes of the region: a test of them is a test that the
+     region's size is under 4. *)
+  let leaf_tested = "if ((n_2 : int64) < 4L) then (invalid current) else" in
   Alcotest.(check bool)
-    "the record in a constant region is known" true
-    (List.exists (leaf_bound false) (decided constant));
+    "the record in a constant region is known" false
+    (contains (scanner constant) "< 4L) then");
   Alcotest.(check bool)
     "the record in a sized region is tested" true
-    (List.exists (leaf_bound true) (decided sized));
+    (contains (scanner sized) leaf_tested);
   Alcotest.(check bool)
     "a constant region's end is not tested" false
     (contains (scanner constant) "<> n) then (-1)");
@@ -1756,7 +1721,6 @@ let test_constant_region () =
 (* A region whose contents load no byte leaves its bound to the check after
    it, which covers its bytes; one whose contents are read checks its own. *)
 let test_region_left_to_next () =
-  let open Wire_ocaml.Legacy_planner in
   let size_f = Field.v "size" uint8 in
   let c =
     Codec.v "Exact"
@@ -1769,20 +1733,15 @@ let test_region_left_to_next () =
           (Field.v "tail" uint8 $ fun (_, _, x) -> x);
         ]
   in
-  let region bound = function
-    | Span_bound { size_var = "n1"; bound = b; _ } -> bound b
-    | _ -> false
-  in
+  let checked = "if ((n : int64) > (Int64.of_int (len - 1))) then" in
   Alcotest.(check bool)
     "left to the next check when its contents are not read" true
-    (List.exists
-       (region (function Next -> true | _ -> false))
-       (decided ~fields:[ "tail" ] c));
+    (contains
+       (scanner ~fields:[ "tail" ] c)
+       "let n = f1_size in\nlet e = (1 + (Int64.to_int n)) in");
   Alcotest.(check bool)
     "checked when its contents are read" true
-    (List.exists
-       (region (function Checked _ -> true | _ -> false))
-       (decided c))
+    (contains (scanner c) ("let n = f1_size in\n" ^ checked))
 
 (* A backend sizes its ports from the plan's outputs: a signed field keeps its
    width on the wire and says it is signed, so a negative value survives. *)

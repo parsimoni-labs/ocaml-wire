@@ -18,7 +18,7 @@
 #                                 the USED files list
 #
 # The generator that writes DIR lists each codec's modules in NAME.modules,
-# each after those it reads (scripts/fstar-gen/gen.exe, test/next/gen.exe).
+# each after those it reads (scripts/fstar-gen/gen.exe, test/diff/gen_fstar.exe).
 # lib writes used.lib, codec and refused used.NAME: the cache entries the
 # run read or wrote, relative to WIRE_FSTAR_CACHE. prune runs once they are
 # all written, so the cache holds only what the current sources need.
