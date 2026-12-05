@@ -1233,9 +1233,9 @@ let view_requires env (f : Ir.fn) (v : Ir.var) =
   match v.ty with Named _ -> List.sort_uniq compare (go [] f.body) | _ -> []
 
 (* The parameter at which the body of [f] opens a [Within] of its buffer,
-   the bytes it knows there, and the parameter of type [bool] the body tests
-   first where it opens it only where that holds: what the loop that calls
-   [f] tested. *)
+   past the bindings before it, the bytes it knows there, and the parameter
+   of type [bool] the body tests first where it opens it only where that
+   holds: what the loop that calls [f] tested. *)
 let guarded (f : Ir.fn) =
   let param (v : Ir.var) =
     List.exists (fun (_, (u : Ir.var)) -> u.id = v.id) f.params
@@ -1245,17 +1245,30 @@ let guarded (f : Ir.fn) =
       (fun (_, (v : Ir.var)) -> if v.ty = Window then Some v else None)
       f.params
   in
-  let within guard : Ir.t -> _ = function
-    | Within { of_ = Var w; at = Var p; known; _ } -> (
-        match buffer with
-        | Some b when w.id = b.id && known > 0 && param p ->
-            Some (p, known, guard)
-        | _ -> None)
+  (* [bufs] are the buffer and its aliases, [at] the windows opened at a
+     parameter, which a window at their start opens there too. *)
+  let rec within bufs at guard : Ir.t -> _ = function
+    | Within { of_ = Var w; at = Var p; known; _ }
+      when List.mem w.id bufs && known > 0 && param p ->
+        Some (p, known, guard)
+    | Within { win; of_ = Var w; at = Var p; known = 0; in_ }
+      when List.mem w.id bufs && param p ->
+        within bufs ((win.id, p) :: at) guard in_
+    | Within { of_ = Var w; at = Int (_, 0L); known; _ }
+      when known > 0 && List.mem_assoc w.id at ->
+        Some (List.assoc w.id at, known, guard)
+    | Let (v, Var u, b) when v.ty = Window && List.mem u.id bufs ->
+        within (v.id :: bufs) at guard b
+    | Let (_, _, b) | Mut (_, _, b) -> within bufs at guard b
     | _ -> None
   in
-  match f.body with
-  | If (Var k, body, _) when k.ty = Bool && param k -> within (Some k) body
-  | body -> within None body
+  match buffer with
+  | None -> None
+  | Some b -> (
+      match f.body with
+      | If (Var k, body, _) when k.ty = Bool && param k ->
+          within [ b.id ] [] (Some k) body
+      | body -> within [ b.id ] [] None body)
 
 let entry f =
   match guarded f with Some (p, n, None) -> Some (p, n) | _ -> None

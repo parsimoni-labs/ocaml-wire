@@ -217,6 +217,8 @@ let test_cut_binders () =
   let buf = Ir.var "buf" Window and known = Ir.var "known" Bool in
   let base = Ir.var "base" (Rep Int) and x = Ir.var "x" (Rep Int) in
   let g = Ir.var "g" Window in
+  let off = Ir.var "off" (Rep Int) in
+  let r = Ir.var "r" Window and h = Ir.var "h" Window in
   let u16 w : Ir.t =
     Load
       {
@@ -241,6 +243,25 @@ let test_cut_binders () =
         (Rep Int)
         (If (Var known, within g buf 2 (u16 g), Int (Int, 0L)));
       fn "wrapped" [ (Pos, x) ] (Carrier U8) (Wrap (U8, Var x));
+      fn "nested"
+        [ (Pos, buf); (Pos, off) ]
+        (Rep Int)
+        (Within
+           {
+             win = r;
+             of_ = Var buf;
+             at = Var off;
+             known = 0;
+             in_ =
+               Within
+                 {
+                   win = h;
+                   of_ = Var r;
+                   at = Int (Int, 0L);
+                   known = 2;
+                   in_ = u16 h;
+                 };
+           });
     ]
   in
   let fs =
@@ -250,6 +271,7 @@ let test_cut_binders () =
     [
       "(base:P.int{(known ==> (0 <= base /\\ base + 2 <= P.length buf))})";
       "let wrapped (x:R.uint8)";
+      "let nested (buf:P.buf) (off:P.int{0 <= off /\\ off + 2 <= P.length buf})";
     ]
 
 (* The refusals, each the node, type or shape F* has no model of and why,
