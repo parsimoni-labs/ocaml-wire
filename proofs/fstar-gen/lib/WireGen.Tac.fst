@@ -87,6 +87,18 @@ let rec congruence () : T.Tac unit =
       else smt_path ()
   | _ -> smt_path ()
 
+(* A test of type [bool] inside the arguments of an application, outside
+   any binder, so that its value can be rewritten where it stands. *)
+let rec inner_test (t:T.term) : T.Tac (option T.term) =
+  match T.inspect t with
+  | T.Tv_Match c _ _ ->
+      if T.term_eq (T.tc (T.cur_env ()) c) (`bool) then Some c else None
+  | T.Tv_App h (a, _) -> (
+      match inner_test a with
+      | Some c -> Some c
+      | None -> inner_test h)
+  | _ -> None
+
 (* The walk's tests and the reading's, each split into its two branches down
    to the answers, the test rewritten to its value in each, so that a query
    holds one path through both, not the whole walk. Where the two answer alike, each
@@ -95,22 +107,34 @@ let rec congruence () : T.Tac unit =
    the luck of its search when the record has many (IPv4's thirteen). The
    reading is unfolded again on each branch: the normaliser leaves it folded
    under the test of the window's bounds. *)
-let rec split_paths (names:list string) : T.Tac unit =
+let rec split (nested:bool) (names:list string) : T.Tac unit =
   match T.cur_formula () with
   | T.Comp (T.Eq _) l r -> (
       match (T.inspect l, T.inspect r) with
       | T.Tv_Match c _ _, _ | _, T.Tv_Match c _ _ ->
           T.cases_bool c;
-          T.iseq [ path names; path names ]
-      | _ -> congruence ())
+          T.iseq [ path nested names; path nested names ]
+      | _ -> (
+          match (if nested then inner_test l else None) with
+          | Some c ->
+              T.cases_bool c;
+              T.iseq [ path nested names; path nested names ]
+          | None -> congruence ()))
   | _ -> smt_path ()
 
-and path (names:list string) () : T.Tac unit =
+and path (nested:bool) (names:list string) () : T.Tac unit =
   T.or_else
     (fun () -> let h = T.implies_intro () in T.grewrite_eq h)
     T.idtac;
   T.norm [delta_only names; zeta; iota; primops];
-  split_paths names
+  split nested names
+
+let split_paths (names:list string) : T.Tac unit = split false names
+
+(* As [split_paths], also on a test inside the arguments of an application:
+   a writer's test of the value it takes, under the buffer it writes, which
+   its precondition decides. *)
+let split_writes (names:list string) : T.Tac unit = split true names
 
 (* For a proof of a walk, whose values are [int64] or [int64_u] (the step
    walk, on OCaml or OxCaml, the walks of a frame), against the Flat reading:

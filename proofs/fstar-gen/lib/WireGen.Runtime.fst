@@ -678,3 +678,219 @@ let pow2_lit (k:nat) : Lemma (pow2 k == pow2_value k) [SMTPat (pow2 k)]
     pow2 62 == 4611686018427387904 /\
     pow2 63 == 9223372036854775808 /\
     pow2 64 == 18446744073709551616)
+
+(* {1 Fields of a word} A setter of a bitfield writes [lor (land word m) y]:
+   the word with the field's bits cleared by the mask [m], or'ed with the
+   value [y] shifted into place. A reading of the word takes [w] bits from
+   bit [lo] up, which are [field] of what the setter wrote: the word's
+   where [m] keeps every bit of them, [y]'s where [m] keeps none. *)
+
+(* The [w] bits from bit [lo] up of an int, read in two's complement. *)
+let field (v:Prims.int) (lo w:nat) : nat = (v % pow2 (lo + w)) / pow2 lo
+
+let field_mod (v:Prims.int) (k:nat) (lo w:nat)
+  : Lemma (requires lo + w <= k) (ensures field (v % pow2 k) lo w == field v lo w)
+  = M.pow2_modulo_modulo_lemma_1 v (lo + w) k
+
+let field_nonneg (x:P.int) (lo w:nat)
+  : Lemma (requires x >= 0)
+          (ensures field x lo w == P.bits x lo w /\
+                   (x < pow2 lo ==> field x lo w == 0))
+          [SMTPat (field x lo w)]
+  = M.pow2_modulo_division_lemma_1 x lo (lo + w);
+    M.nat_over_pos_is_nat x (pow2 lo);
+    let q : nat = x / pow2 lo in
+    if q < pow2 w then M.small_mod q (pow2 w);
+    if x < pow2 lo then M.small_division_lemma_1 x (pow2 lo)
+
+let field_int32 (u:P.int32) (lo w:nat)
+  : Lemma (requires lo + w <= 32)
+          (ensures field (P.int32_to_int u) lo w == P.bits u lo w)
+          [SMTPat (field (P.int32_to_int u) lo w)]
+  = P.int32_to_int_def u;
+    M.pow2_lt_compat 62 32;
+    field_nonneg u lo w;
+    let k = lo + w in
+    if u >= pow2 31 then begin
+      let p = pow2 (32 - k) in
+      let q = pow2 k in
+      M.pow2_plus (32 - k) k;
+      assert (p * q == pow2 32);
+      M.neg_mul_left p q;
+      M.lemma_mod_plus u (- p) q;
+      assert (P.int32_to_int u % q == u % q)
+    end
+
+let field_shift (x:Prims.int) (k:nat) (lo w:nat)
+  : Lemma (requires 1 <= w)
+          (ensures (lo >= k ==> field (x * pow2 k) lo w == field x (lo - k) w) /\
+                   (lo + w <= k ==> field (x * pow2 k) lo w == 0))
+          [SMTPat (field (x * pow2 k) lo w)]
+  = if lo >= k then begin
+      let j = lo - k in
+      let r = x % pow2 (j + w) in
+      M.pow2_multiplication_modulo_lemma_2 x (lo + w) k;
+      assert ((x * pow2 k) % pow2 (lo + w) == r * pow2 k);
+      M.pow2_multiplication_division_lemma_2 r lo k;
+      assert ((r * pow2 k) / pow2 lo == r / pow2 j)
+    end
+    else if lo + w <= k then begin
+      M.pow2_multiplication_modulo_lemma_1 x (lo + w) k;
+      M.small_division_lemma_1 0 (pow2 lo)
+    end
+
+(* The field of a 63-bit pattern as the pattern's own operators take it. *)
+let fmask (w:nat{1 <= w /\ w < 63}) : U.uint_t 63 =
+  M.pow2_lt_compat 63 w; pow2 w - 1
+
+let fld (p:U.uint_t 63) (lo:nat) (w:nat{1 <= w /\ w < 63}) : U.uint_t 63 =
+  U.logand #63 (U.shift_right #63 p lo) (fmask w)
+
+let fld_field (p:U.uint_t 63) (lo:nat) (w:nat{1 <= w /\ lo + w <= 62})
+  : Lemma (fld p lo w == field p lo w /\ field p lo w < pow2 w)
+  = M.pow2_modulo_division_lemma_1 p lo (lo + w);
+    U.shift_right_value_lemma #63 p lo;
+    U.logand_mask #63 (U.shift_right #63 p lo) w;
+    M.lemma_mod_lt (p / pow2 lo) (pow2 w)
+
+let fld_logand (p q:U.uint_t 63) (lo:nat) (w:nat{1 <= w /\ w < 63})
+  : Lemma (fld (U.logand #63 p q) lo w == U.logand #63 (fld p lo w) (fld q lo w))
+  = let a = U.shift_right #63 p lo in
+    let b = U.shift_right #63 q lo in
+    let k = fmask w in
+    U.shift_right_logand_lemma #63 p q lo;
+    let bit (i:nat{i < 63})
+      : Lemma (U.nth (U.logand #63 (U.logand #63 a b) k) i =
+               U.nth (U.logand #63 (U.logand #63 a k) (U.logand #63 b k)) i)
+      = U.logand_definition #63 (U.logand #63 a b) k i;
+        U.logand_definition #63 a b i;
+        U.logand_definition #63 (U.logand #63 a k) (U.logand #63 b k) i;
+        U.logand_definition #63 a k i;
+        U.logand_definition #63 b k i
+    in
+    FStar.Classical.forall_intro bit;
+    U.nth_lemma #63 (U.logand #63 (U.logand #63 a b) k)
+      (U.logand #63 (U.logand #63 a k) (U.logand #63 b k))
+
+let fld_logor (p q:U.uint_t 63) (lo:nat) (w:nat{1 <= w /\ w < 63})
+  : Lemma (fld (U.logor #63 p q) lo w == U.logor #63 (fld p lo w) (fld q lo w))
+  = let a = U.shift_right #63 p lo in
+    let b = U.shift_right #63 q lo in
+    let k = fmask w in
+    U.shift_right_logor_lemma #63 p q lo;
+    let bit (i:nat{i < 63})
+      : Lemma (U.nth (U.logand #63 (U.logor #63 a b) k) i =
+               U.nth (U.logor #63 (U.logand #63 a k) (U.logand #63 b k)) i)
+      = U.logand_definition #63 (U.logor #63 a b) k i;
+        U.logor_definition #63 a b i;
+        U.logor_definition #63 (U.logand #63 a k) (U.logand #63 b k) i;
+        U.logand_definition #63 a k i;
+        U.logand_definition #63 b k i
+    in
+    FStar.Classical.forall_intro bit;
+    U.nth_lemma #63 (U.logand #63 (U.logor #63 a b) k)
+      (U.logor #63 (U.logand #63 a k) (U.logand #63 b k))
+
+(* [lor] on the patterns. *)
+let lor_pattern (a b:P.int)
+  : Lemma (lor a b == P.of_pattern (U.logor #63 (P.pattern a) (P.pattern b)))
+  = reveal_opaque (`%lor) (lor a b)
+
+(* A field of an int is the field of its pattern. *)
+let field_pattern (v:P.int) (lo:nat) (w:nat{1 <= w /\ lo + w <= 62})
+  : Lemma (field v lo w == fld (P.pattern v) lo w)
+  = field_mod v 63 lo w; fld_field (P.pattern v) lo w
+
+(* The field of what a setter writes, as the pattern's operators take it. *)
+let field_lor_land (a m y:P.int) (lo:nat) (w:nat{1 <= w /\ lo + w <= 62})
+  : Lemma (field (lor (P.land a m) y) lo w ==
+           U.logor #63 (U.logand #63 (fld (P.pattern a) lo w) (fld (P.pattern m) lo w))
+             (fld (P.pattern y) lo w))
+  = let t = lor (P.land a m) y in
+    lor_pattern (P.land a m) y;
+    P.land_def a m;
+    let pl = U.logand #63 (P.pattern a) (P.pattern m) in
+    let pt = U.logor #63 pl (P.pattern y) in
+    pattern_of_pattern pl;
+    assert (P.pattern (P.land a m) == pl);
+    pattern_of_pattern pt;
+    assert (P.pattern t == pt);
+    field_pattern t lo w;
+    fld_logor pl (P.pattern y) lo w;
+    fld_logand (P.pattern a) (P.pattern m) lo w
+
+(* The field a setter leaves: the word's where its mask keeps the field,
+   the value's where the mask clears it. *)
+let field_set (a m y:P.int) (lo w:nat)
+  : Lemma (requires 1 <= w /\ lo + w <= 62)
+          (ensures (field m lo w == pow2 w - 1 /\ field y lo w == 0 ==>
+                    field (lor (P.land a m) y) lo w == field a lo w) /\
+                   (field m lo w == 0 ==>
+                    field (lor (P.land a m) y) lo w == field y lo w))
+          [SMTPat (field (lor (P.land a m) y) lo w)]
+  = field_lor_land a m y lo w;
+    field_pattern a lo w; field_pattern m lo w; field_pattern y lo w;
+    fld_field (P.pattern a) lo w;
+    let fa = fld (P.pattern a) lo w in
+    let fy = fld (P.pattern y) lo w in
+    U.logand_mask #63 fa w;
+    M.small_mod fa (pow2 w);
+    U.logor_lemma_1 #63 fa;
+    U.logand_lemma_1 #63 fa;
+    U.logor_commutative #63 (U.zero 63) fy;
+    U.logor_lemma_1 #63 fy
+
+(* The field of values or'ed together: the one's where the other's is 0,
+   as a writer of every field of a word builds it. *)
+let field_lor (a b:P.int) (lo w:nat)
+  : Lemma (requires 1 <= w /\ lo + w <= 62)
+          (ensures (field a lo w == 0 ==> field (lor a b) lo w == field b lo w) /\
+                   (field b lo w == 0 ==> field (lor a b) lo w == field a lo w))
+          [SMTPat (field (lor a b) lo w)]
+  = let t = lor a b in
+    lor_pattern a b;
+    pattern_of_pattern (U.logor #63 (P.pattern a) (P.pattern b));
+    field_pattern t lo w;
+    field_pattern a lo w;
+    field_pattern b lo w;
+    fld_logor (P.pattern a) (P.pattern b) lo w;
+    let fa = fld (P.pattern a) lo w in
+    let fb = fld (P.pattern b) lo w in
+    U.logor_lemma_1 #63 fa;
+    U.logor_commutative #63 fa fb;
+    U.logor_lemma_1 #63 fb
+
+(* The bits of a word a store keeps: the low 8, 16 or 32 bits of an int. *)
+let bits_mod (v:Prims.int) (n:nat{n <= 32}) (lo w:nat)
+  : Lemma (requires lo + w <= n) (ensures P.fits (v % pow2 n) /\ P.bits (v % pow2 n) lo w == field v lo w)
+  = P.int_range (); M.pow2_le_compat 32 n; M.pow2_lt_compat 62 32;
+    field_nonneg (v % pow2 n) lo w; field_mod v n lo w
+
+let bits_mod8 (v:Prims.int) (lo w:nat)
+  : Lemma (requires lo + w <= 8) (ensures P.bits (v % 256) lo w == field v lo w)
+          [SMTPat (P.bits (v % 256) lo w)]
+  = assert_norm (pow2 8 == 256); bits_mod v 8 lo w
+
+let bits_mod16 (v:Prims.int) (lo w:nat)
+  : Lemma (requires lo + w <= 16) (ensures P.bits (v % 65536) lo w == field v lo w)
+          [SMTPat (P.bits (v % 65536) lo w)]
+  = assert_norm (pow2 16 == 65536); bits_mod v 16 lo w
+
+let bits_mod32 (v:Prims.int) (lo w:nat)
+  : Lemma (requires lo + w <= 32) (ensures P.bits (v % 4294967296) lo w == field v lo w)
+          [SMTPat (P.bits (v % 4294967296) lo w)]
+  = assert_norm (pow2 32 == 4294967296); bits_mod v 32 lo w
+
+(* The word a setter reads before it masks it, as the bytes a reading
+   takes. *)
+let word8 (b:P.buf) (o:P.int{0 <= o /\ o + 1 <= P.length b}) (m:P.int)
+  : Lemma (P.u8 b o == be b o 1) [SMTPat (P.land (P.u8 b o) m)]
+  = P.u8_def b o
+
+let word16 (b:P.buf) (o:P.int{0 <= o /\ o + 2 <= P.length b}) (m:P.int)
+  : Lemma (P.u16be b o == be b o 2) [SMTPat (P.land (P.u16be b o) m)]
+  = P.u16be_def b o
+
+let word32 (b:P.buf) (o:P.int{0 <= o /\ o + 4 <= P.length b})
+  : Lemma (P.i32be b o == be b o 4) [SMTPat (P.int32_to_int (P.i32be b o))]
+  = P.i32be_def b o
