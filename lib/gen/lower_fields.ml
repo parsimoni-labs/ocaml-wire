@@ -256,14 +256,18 @@ let map_enc ~(target : Target.t) (f : field) x : Ir.t =
 
 (* {1 Views} *)
 
-let view_doc =
-  "The type for the views of the records that passed their check: a buffer and \
-   the offset of a record in it."
+let view_doc (t : Target.t) =
+  if t.rustdoc then
+    "A view of a record that passed its check: it borrows the buffer and holds \
+     the offset of the record in it."
+  else
+    "The type for the views of the records that passed their check: a buffer \
+     and the offset of a record in it."
 
 (* The type of the views of a record: its buffer and its offset, the [head]
    bytes from it its check proved where it holds them apart, the end of its
    window where it reads to it ([stop]), and its inputs. *)
-let view_type ~head ~stop ~(inputs : field list) =
+let view_type ~target ~head ~stop ~(inputs : field list) =
   Ir.Record
     {
       name = "t";
@@ -274,7 +278,7 @@ let view_type ~head ~stop ~(inputs : field list) =
         @ List.map (fun (f : field) -> (f.id, Ir.Rep Int)) inputs;
       pp = false;
       abstract = true;
-      doc = view_doc;
+      doc = view_doc target;
     }
 
 (* The function [name] of a view [v] whose body reads the window [w], the

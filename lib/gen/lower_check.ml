@@ -59,10 +59,9 @@ let error_of (t : Target.t) e =
   if t.slices then Ir.Fail e else Ir.Make ("Error", [ e ])
 
 (* What a member answers at a negative offset: OCaml raises, as the codec
-   does; where windows are slices, the end of input. *)
+   does; a Rust offset is a [usize], which has none. *)
 let negative (t : Target.t) =
-  if t.slices then "A negative [off] is the end of input."
-  else "Raises [Invalid_argument] if [off] is negative."
+  if t.rustdoc then "" else " Raises [Invalid_argument] if [off] is negative."
 
 (* Whether the members of a record of [size] take a window of [buf], its
    offset and its length: of variable size, where windows are not slices. *)
@@ -797,14 +796,16 @@ let answer_doc ~size =
   match size with
   | Some n ->
       Fmt.str
-        "[check buf off] is the view of the record at [off] in [buf], whose %d \
-         bytes must lie in [buf], as [View.check] makes it, or [None] where \
-         the codec refuses it: [validate] answers why."
+        "Checks the record at `off` in `buf`, whose %d bytes must lie in \
+         `buf`, as the codec checks it: the [`Check`] holds the record's view \
+         where it passes, and none where it does not, which [`validate`] \
+         answers why."
         n
   | None ->
-      "[check buf off len] is the view of the record at [off] in the [len] \
-       bytes there, as [View.check] makes it, or [None] where the codec \
-       refuses them or [buf] does not hold them: [validate] answers why."
+      "Checks the record at `off` in the `len` bytes there, as the codec \
+       checks it: the [`Check`] holds the record's view where it passes, and \
+       none where it does not or `buf` does not hold the bytes, which \
+       [`validate`] answers why."
 
 (* [check buf ~off]: the view of type [t], holding the end of [buf] where
    [stop], or the codec's error; [check ?len buf ~off] for a record of
@@ -970,8 +971,11 @@ let decode (t : Target.t) (plan : Plan.t) ~size =
   in
   fn "decode" ~attrs:[ Local buf ]
     ~doc:
-      ("[decode buf ~off] is the record at [off] in [buf], or the codec's \
-        error. " ^ negative t)
+      (if t.rustdoc then
+         "Decodes the record at `off` in `buf`, or answers the codec's error."
+       else
+         "[decode buf ~off] is the record at [off] in [buf], or the codec's \
+          error." ^ negative t)
     ([ (Ir.Pos, buf); (Lab "off", off) ] @ formals ins)
     (Result (Named "record", Err))
     body
