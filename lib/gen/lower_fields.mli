@@ -95,3 +95,38 @@ val boxed : field -> bool
 
 val absent : Target.t -> field -> Ir.t
 (** [absent t f] is the value of [f] where it is absent: its default, or 0. *)
+
+(** {1 Stores} *)
+
+val store_field : ?target:Target.t -> Ir.var -> at:int -> field -> Ir.t -> Ir.t
+(** [store_field ~target w ~at f x] stores the plain value [x] of [f] at [at] in
+    [w], the bits of a bitfield into its word, which keeps its other bits. *)
+
+val too_wide : field -> Ir.t -> (int * Ir.t) option
+(** [too_wide f x] is the bits [f] has and the test that [x] does not fit them,
+    for a bitfield or a [uint]. *)
+
+val out_of_range_error : at:Ir.t -> field -> Ir.t -> Ir.t
+(** [out_of_range_error ~at f x] is the codec's error at [at] of [f] for the
+    value [x] it does not hold. *)
+
+type value = Plain of Ir.t | Bits of (Ir.t * int) list
+type part = { at : int; size : int; endian : T.endian option; value : value }
+
+val parts : (field * Ir.t) list -> part list
+(** [parts fields] is the stores of a write, in offset order: each integer field
+    and each bitfield word. *)
+
+val stores : Target.t -> Ir.var -> part list -> Ir.t list
+(** [stores target w ps] is the stores of [ps] into [w], adjacent ones merged
+    into one of 8 bytes, or of 4. *)
+
+val fn :
+  ?attrs:Ir.attr list ->
+  ?doc:string ->
+  string ->
+  (Ir.label * Ir.var) list ->
+  Ir.ty ->
+  Ir.t ->
+  Ir.item
+(** [fn ~attrs ~doc name params ret body] is the function [name]. *)

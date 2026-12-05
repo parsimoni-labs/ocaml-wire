@@ -253,3 +253,198 @@ let absent t (f : field) =
   | Some d when f.bit -> Ir.Bool (not (Int64.equal d 0L))
   | Some d -> typed t f (Int (rep f, d))
   | None -> if f.bit then Bool false else typed t f (Int (rep f, 0L))
+
+(* {1 Stores} *)
+
+(* The stores of the plain value [x] of [f] at [at] in [w], the bits of a
+   bitfield into its word, which keeps its other bits. *)
+let store_field ?(target = Target.ocaml) w ~at (f : field) (x : Ir.t) : Ir.t =
+  match f.store with
+  | Int { width; endian; _ } when width < 32 ->
+      let x = if f.bit then x else Op (Int, And, x, int (mask width)) in
+      store w at (width / 8) endian x
+  | Int { endian; _ } -> store w at 4 endian x
+  | Bits { base; shift; width = bits } ->
+      let n = Bitfield.byte_size base and e = bit_endian base in
+      let keep = lnot (mask bits lsl shift) in
+      let keep = if n = 4 then keep else keep land mask (8 * n) in
+      let word = Ir.var "word" (Rep Int) in
+      Let
+        ( word,
+          load ~sign:(if n = 4 then Signed else Unsigned) w at n e,
+          store w at n e
+            (Op (Int, Or, Op (Int, And, Var word, int keep), shl Int x shift))
+        )
+  | Num { bytes = 8; endian; _ } -> store w at 8 endian x
+  | Num { kind = Float; endian; _ } -> store w at 4 endian x
+  | Num { bytes; endian; _ } ->
+      Seq
+        (List.map
+           (fun (k, n, sh) ->
+             let v = if sh = 0 then x else Ir.Op (Int, Shr, x, int sh) in
+             let v =
+               if n = 4 then v else Op (Int, And, v, int (mask (8 * n)))
+             in
+             store w (at + k) n endian v)
+           (uint_chunks ~bytes ~endian))
+  | Bytes _ when target.slices ->
+      Rt ("put", [ (Pos, Var w); (Pos, int at); (Pos, x) ])
+  | Bytes n ->
+      let b = Ir.var "b" Window in
+      Within
+        {
+          win = b;
+          of_ = Var w;
+          at = int at;
+          known = n;
+          in_ = Rt ("Unchecked.blit_string", [ (Pos, x); (Pos, Var b) ]);
+        }
+
+(* The test that [x] does not fit the bits of a bitfield [f] or the bytes of
+   its [uint], and the bits it has. *)
+let too_wide (f : field) (x : Ir.t) =
+  let past bits =
+    Some (bits, Ir.Cmp (Int, Signed, Ne, Op (Int, Shr, x, int bits), int 0))
+  in
+  match f.store with
+  | _ when f.bit -> None
+  | Bits { width; _ } -> past width
+  | Num { kind = Uint; bytes; _ } -> past (8 * bytes)
+  | Int _ | Num _ | Bytes _ -> None
+
+(* The codec's error at [at] of the field [f] for the value [x] it does not
+   hold, which Rust's writers answer. *)
+let out_of_range_error ~at (f : field) x : Ir.t =
+  Err { at; field = [ f.name ]; error = Range x }
+
+(* A store of [size] bytes at [at]: an [int] whose low [size] bytes it
+   writes, or the values of a bitfield word's fields with their shifts. *)
+type value = Plain of Ir.t | Bits of (Ir.t * int) list
+type part = { at : int; size : int; endian : T.endian option; value : value }
+
+(* The stores of a write, in offset order: each integer field and each
+   bitfield word. A signed value is masked to its width, so that its sign
+   does not reach the bytes beside it when stores merge. *)
+let parts (fields : (field * Ir.t) list) =
+  let words =
+    List.filter_map
+      (fun ((f : field), _) ->
+        match f.store with
+        | Bits { base; _ } -> Some (f.offset, base)
+        | _ -> None)
+      fields
+    |> List.sort_uniq compare
+  in
+  let word (o, base) =
+    let bits =
+      List.filter_map
+        (fun ((f : field), x) ->
+          match f.store with
+          | Bits { shift; _ } when f.offset = o -> Some (x, shift)
+          | _ -> None)
+        fields
+    in
+    let at = o and value = Bits bits in
+    match (base : T.bitfield_base) with
+    | U8 -> { at; size = 1; endian = None; value }
+    | U16 e -> { at; size = 2; endian = Some e; value }
+    | U32 e -> { at; size = 4; endian = Some e; value }
+  in
+  let int ((f : field), x) =
+    let masked w signed =
+      Plain (if signed then Ir.Op (Int, And, x, int (mask w)) else x)
+    in
+    match f.store with
+    | Int { width = 8; signed; _ } ->
+        Some { at = f.offset; size = 1; endian = None; value = masked 8 signed }
+    | Int { width; endian; signed } ->
+        Some
+          {
+            at = f.offset;
+            size = width / 8;
+            endian = Some endian;
+            value = masked width signed;
+          }
+    | Bits _ | Bytes _ | Num _ -> None
+  in
+  List.map word words @ List.filter_map int fields
+  |> List.sort (fun a b -> compare a.at b.at)
+
+(* The parts from the head of [ps] that fill exactly [n] bytes from its
+   first, all in one byte order, and the rest. *)
+let take n ps =
+  match ps with
+  | [] -> None
+  | p0 :: _ ->
+      let base = p0.at in
+      let rec go acc endian next ps =
+        if next = base + n then Some (List.rev acc, endian, ps)
+        else
+          match ps with
+          | p :: rest when p.at = next && p.at + p.size <= base + n -> (
+              match (endian, p.endian) with
+              | Some e, Some e' when e <> e' -> None
+              | None, e | e, None -> go (p :: acc) e (next + p.size) rest
+              | e, _ -> go (p :: acc) e (next + p.size) rest)
+          | _ -> None
+      in
+      go [] None base ps
+
+(* The position of a part's low bit in the [n]-byte word at [base]. *)
+let shift_in (endian : T.endian) ~n base p =
+  let r = p.at - base in
+  match endian with Big -> (n - r - p.size) * 8 | Little -> r * 8
+
+let int_value = function
+  | Plain x -> x
+  | Bits bits -> ors Int (List.map (fun (x, s) -> shl Int x s) bits)
+
+(* A word of [n] bytes as the or of its parts, each widened to [rep] first,
+   so that no [int] holds more than one field. With [split], each bitfield
+   is widened alone, so that its untagging folds into its own shift. *)
+let word ~split (rep : Ir.rep) ~n endian base ps =
+  let widen x = Ir.Conv { from = Int; into = rep; sign = Unsigned; e = x } in
+  ors rep
+    (List.concat_map
+       (fun p ->
+         let sh = shift_in endian ~n base p in
+         match p.value with
+         | Bits bits when split ->
+             List.map (fun (x, s) -> shl rep (widen x) (sh + s)) bits
+         | v -> [ shl rep (widen (int_value v)) sh ])
+       ps)
+
+(* The stores of [parts], adjacent ones merged into one of 8 bytes, or of 4.
+   On OxCaml a word of 4 bytes is built in an [int64_u] and stored from
+   there, as the store of a 32-bit word takes it; elsewhere in an [int32]. *)
+let stores (target : Target.t) w ps =
+  let w32 : Ir.rep = if target.local then target.wide else I32 in
+  let merged ~n p ws endian =
+    let endian = Option.value endian ~default:T.Big in
+    let v =
+      if n = 8 then word ~split:false target.wide ~n endian p.at ws
+      else word ~split:target.local w32 ~n endian p.at ws
+    in
+    store w p.at n endian v
+  in
+  let single p =
+    let e = Option.value p.endian ~default:T.Big in
+    match p.size with
+    | 4 when target.local -> merged ~n:4 p [ p ] p.endian
+    | n -> store w p.at n e (int_value p.value)
+  in
+  let rec go acc = function
+    | [] -> List.rev acc
+    | p :: _ as ps -> (
+        match take 8 ps with
+        | Some (ws, endian, rest) -> go (merged ~n:8 p ws endian :: acc) rest
+        | None -> (
+            match take 4 ps with
+            | Some ((_ :: _ :: _ as ws), endian, rest) ->
+                go (merged ~n:4 p ws endian :: acc) rest
+            | _ -> go (single p :: acc) (List.tl ps)))
+  in
+  go [] ps
+
+let fn ?(attrs = []) ?doc name params ret body =
+  Ir.Fn { name; params; requires = []; ret; attrs; body; doc }

@@ -103,7 +103,9 @@ type t =
   | Conv of { from : rep; into : rep; sign : sign; e : t }
   | Wrap of carrier * t  (** A value of the walk as its carrier. *)
   | Unwrap of carrier * t
-  | Length of var  (** The bytes of a window's buffer, or an array's length. *)
+  | Length of var
+      (** The bytes of a window's buffer, of a string or of a slice, or the
+          length of an array or a list. *)
   | Index of var * t  (** An element of an array a test before covers. *)
   | Load of {
       win : var;
@@ -146,7 +148,8 @@ type t =
   | Each of { vars : var list; over : over; body : t; collect : bool }
       (** [body] on each frame of [over]; with [collect] the list of its values.
           [vars] are the frame, a window, of {!Chunks}, or the offset and the
-          length of {!Pairs}, after the frame's index where there is one more.
+          length of {!Pairs}, after the frame's index where there is one more,
+          or the element of {!Items}, after its index where there is one more.
       *)
   | Join of { name : string; params : var list; body : t; in_ : t }
       (** A local function the cases of a dispatch jump to; a loop where [body]
@@ -181,6 +184,7 @@ type t =
 and over =
   | Chunks of var * t  (** The slots of that size of a window. *)
   | Pairs of var * var  (** The frames an index's offsets and lengths give. *)
+  | Items of var  (** The elements of a list, in order. *)
 
 (** The codec's error, its values read at run time. *)
 and error =

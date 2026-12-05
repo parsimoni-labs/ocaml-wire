@@ -32,67 +32,6 @@ let accessor ~target ~maps ~known ~name (f : field) =
 
 let fits = function 1 -> "1 bit" | n -> Fmt.str "%d bits" n
 
-(* The stores of the plain value [x] of [f] at [at] in [w], the bits of a
-   bitfield into its word, which keeps its other bits. *)
-let store_field ?(target = Target.ocaml) w ~at (f : field) (x : Ir.t) : Ir.t =
-  match f.store with
-  | Int { width; endian; _ } when width < 32 ->
-      let x = if f.bit then x else Op (Int, And, x, int (mask width)) in
-      store w at (width / 8) endian x
-  | Int { endian; _ } -> store w at 4 endian x
-  | Bits { base; shift; width = bits } ->
-      let n = Bitfield.byte_size base and e = bit_endian base in
-      let keep = lnot (mask bits lsl shift) in
-      let keep = if n = 4 then keep else keep land mask (8 * n) in
-      let word = Ir.var "word" (Rep Int) in
-      Let
-        ( word,
-          load ~sign:(if n = 4 then Signed else Unsigned) w at n e,
-          store w at n e
-            (Op (Int, Or, Op (Int, And, Var word, int keep), shl Int x shift))
-        )
-  | Num { bytes = 8; endian; _ } -> store w at 8 endian x
-  | Num { kind = Float; endian; _ } -> store w at 4 endian x
-  | Num { bytes; endian; _ } ->
-      Seq
-        (List.map
-           (fun (k, n, sh) ->
-             let v = if sh = 0 then x else Ir.Op (Int, Shr, x, int sh) in
-             let v =
-               if n = 4 then v else Op (Int, And, v, int (mask (8 * n)))
-             in
-             store w (at + k) n endian v)
-           (uint_chunks ~bytes ~endian))
-  | Bytes _ when target.slices ->
-      Rt ("put", [ (Pos, Var w); (Pos, int at); (Pos, x) ])
-  | Bytes n ->
-      let b = Ir.var "b" Window in
-      Within
-        {
-          win = b;
-          of_ = Var w;
-          at = int at;
-          known = n;
-          in_ = Rt ("Unchecked.blit_string", [ (Pos, x); (Pos, Var b) ]);
-        }
-
-(* The test that [x] does not fit the bits of a bitfield [f] or the bytes of
-   its [uint], and the bits it has. *)
-let too_wide (f : field) (x : Ir.t) =
-  let past bits =
-    Some (bits, Ir.Cmp (Int, Signed, Ne, Op (Int, Shr, x, int bits), int 0))
-  in
-  match f.store with
-  | _ when f.bit -> None
-  | Bits { width; _ } -> past width
-  | Num { kind = Uint; bytes; _ } -> past (8 * bytes)
-  | Int _ | Num _ | Bytes _ -> None
-
-(* The codec's error at [at] of the field [f] for the value [x] it does not
-   hold, which Rust's writers answer. *)
-let out_of_range_error ~at (f : field) x : Ir.t =
-  Err { at; field = [ f.name ]; error = Range x }
-
 (* The codec's error for the [size] bytes at [at] that [buf] does not hold:
    [got] the bytes left from [at], none where [at] is negative or past the
    end. *)
@@ -151,135 +90,6 @@ let setter ~known (name, (f : field)) =
     sname body
 
 (* {1 Writing a record of constant size} *)
-
-(* A store of [size] bytes at [at]: an [int] whose low [size] bytes it
-   writes, or the values of a bitfield word's fields with their shifts. *)
-type value = Plain of Ir.t | Bits of (Ir.t * int) list
-type part = { at : int; size : int; endian : T.endian option; value : value }
-
-(* The stores of a write, in offset order: each integer field and each
-   bitfield word. A signed value is masked to its width, so that its sign
-   does not reach the bytes beside it when stores merge. *)
-let parts (fields : (field * Ir.t) list) =
-  let words =
-    List.filter_map
-      (fun ((f : field), _) ->
-        match f.store with
-        | Bits { base; _ } -> Some (f.offset, base)
-        | _ -> None)
-      fields
-    |> List.sort_uniq compare
-  in
-  let word (o, base) =
-    let bits =
-      List.filter_map
-        (fun ((f : field), x) ->
-          match f.store with
-          | Bits { shift; _ } when f.offset = o -> Some (x, shift)
-          | _ -> None)
-        fields
-    in
-    let at = o and value = Bits bits in
-    match (base : T.bitfield_base) with
-    | U8 -> { at; size = 1; endian = None; value }
-    | U16 e -> { at; size = 2; endian = Some e; value }
-    | U32 e -> { at; size = 4; endian = Some e; value }
-  in
-  let int ((f : field), x) =
-    let masked w signed =
-      Plain (if signed then Ir.Op (Int, And, x, int (mask w)) else x)
-    in
-    match f.store with
-    | Int { width = 8; signed; _ } ->
-        Some { at = f.offset; size = 1; endian = None; value = masked 8 signed }
-    | Int { width; endian; signed } ->
-        Some
-          {
-            at = f.offset;
-            size = width / 8;
-            endian = Some endian;
-            value = masked width signed;
-          }
-    | Bits _ | Bytes _ | Num _ -> None
-  in
-  List.map word words @ List.filter_map int fields
-  |> List.sort (fun a b -> compare a.at b.at)
-
-(* The parts from the head of [ps] that fill exactly [n] bytes from its
-   first, all in one byte order, and the rest. *)
-let take n ps =
-  match ps with
-  | [] -> None
-  | p0 :: _ ->
-      let base = p0.at in
-      let rec go acc endian next ps =
-        if next = base + n then Some (List.rev acc, endian, ps)
-        else
-          match ps with
-          | p :: rest when p.at = next && p.at + p.size <= base + n -> (
-              match (endian, p.endian) with
-              | Some e, Some e' when e <> e' -> None
-              | None, e | e, None -> go (p :: acc) e (next + p.size) rest
-              | e, _ -> go (p :: acc) e (next + p.size) rest)
-          | _ -> None
-      in
-      go [] None base ps
-
-(* The position of a part's low bit in the [n]-byte word at [base]. *)
-let shift_in (endian : T.endian) ~n base p =
-  let r = p.at - base in
-  match endian with Big -> (n - r - p.size) * 8 | Little -> r * 8
-
-let int_value = function
-  | Plain x -> x
-  | Bits bits -> ors Int (List.map (fun (x, s) -> shl Int x s) bits)
-
-(* A word of [n] bytes as the or of its parts, each widened to [rep] first,
-   so that no [int] holds more than one field. With [split], each bitfield
-   is widened alone, so that its untagging folds into its own shift. *)
-let word ~split (rep : Ir.rep) ~n endian base ps =
-  let widen x = Ir.Conv { from = Int; into = rep; sign = Unsigned; e = x } in
-  ors rep
-    (List.concat_map
-       (fun p ->
-         let sh = shift_in endian ~n base p in
-         match p.value with
-         | Bits bits when split ->
-             List.map (fun (x, s) -> shl rep (widen x) (sh + s)) bits
-         | v -> [ shl rep (widen (int_value v)) sh ])
-       ps)
-
-(* The stores of [parts], adjacent ones merged into one of 8 bytes, or of 4.
-   On OxCaml a word of 4 bytes is built in an [int64_u] and stored from
-   there, as the store of a 32-bit word takes it; elsewhere in an [int32]. *)
-let stores (target : Target.t) w ps =
-  let w32 : Ir.rep = if target.local then target.wide else I32 in
-  let merged ~n p ws endian =
-    let endian = Option.value endian ~default:T.Big in
-    let v =
-      if n = 8 then word ~split:false target.wide ~n endian p.at ws
-      else word ~split:target.local w32 ~n endian p.at ws
-    in
-    store w p.at n endian v
-  in
-  let single p =
-    let e = Option.value p.endian ~default:T.Big in
-    match p.size with
-    | 4 when target.local -> merged ~n:4 p [ p ] p.endian
-    | n -> store w p.at n e (int_value p.value)
-  in
-  let rec go acc = function
-    | [] -> List.rev acc
-    | p :: _ as ps -> (
-        match take 8 ps with
-        | Some (ws, endian, rest) -> go (merged ~n:8 p ws endian :: acc) rest
-        | None -> (
-            match take 4 ps with
-            | Some ((_ :: _ :: _ as ws), endian, rest) ->
-                go (merged ~n:4 p ws endian :: acc) rest
-            | _ -> go (single p :: acc) (List.tl ps)))
-  in
-  go [] ps
 
 (* The bits of a plain value that put it out of its field's range, for a
    value its carrier does not hold in range: a bitfield's, a [uint]'s, and
@@ -399,9 +209,6 @@ let carrier_module : Ir.carrier -> string = function
   | c ->
       fail "a carrier %s"
         (match c with U32 -> "UInt32" | _ -> "of no 16 bits")
-
-let fn ?(attrs = []) ?doc name params ret body =
-  Ir.Fn { name; params; requires = []; ret; attrs; body; doc }
 
 (* Rust's [set_<name> buf at x]: a view holds its bytes shared, so the
    setter takes the buffer and the record's offset, and answers the codec's
@@ -780,6 +587,21 @@ let maps_of (d : Decl.t) =
     (fun (m : Decl.map) -> (m.path, m.typ))
     (Option.value maps ~default:[])
 
+(* The values of [d], or [None] where they are not written: why, [left]
+   takes for [decode]. *)
+let lowered_values ?(left = fun _ _ -> ()) target d =
+  let maps = maps_of d in
+  let accessors all r =
+    List.filter_map
+      (function Ir.Fn f -> Some f | _ -> None)
+      (view_members ~target ~maps all r)
+  in
+  match Lower_values.values target d ~accessors with
+  | v -> v
+  | exception Unsupported why ->
+      left "decode" why;
+      None
+
 let min_size (Decl.T { codec; parts; _ }) =
   match parts.record with
   | Some (_, size) -> size
@@ -793,18 +615,27 @@ let accessor_names (plan : Plan.t) =
     (fun (f : field) -> (f, Names.escape reserved f.label))
     (fields_of plan.nodes)
 
-(* The modules of the casetypes and unions of [r]. *)
-let choices ~target all (r : Records.record) =
-  List.concat_map (Lower_views.choice_types ~target ~values:false all) r.members
+(* The modules of the casetypes and unions of [r], with the variants of
+   their values where [values]. *)
+let choices ~target ~values all (r : Records.record) =
+  List.concat_map (Lower_views.choice_types ~target ~values all) r.members
 
 (* The types of the views of [d]: each record a field holds in a module of
-   its own, with its members, then the root's. *)
-let view_types (target : Target.t) ~maps (Decl.T { parts; _ }) =
+   its own, with its members and its values', then the root's, with the type
+   of its values. *)
+let view_types (target : Target.t) ~maps ~vals (Decl.T { parts; _ }) =
+  let values = Option.is_some vals in
+  let of_module m =
+    match Option.bind vals (List.assoc_opt m) with
+    | Some (ty, members) -> (ty, members)
+    | None -> ([], [])
+  in
   match parts.walk with
   | None -> [ view_type ~stop:false ~inputs:[] ]
   | Some w ->
       let t = w.views in
       let sub (r : Records.record) =
+        let ty, members = of_module r.module_name in
         Ir.Sub
           ( Option.get r.module_name,
             view_type ~stop:(Records.carries_stop t r) ~inputs:[]
@@ -812,8 +643,9 @@ let view_types (target : Target.t) ~maps (Decl.T { parts; _ }) =
             (match r.fixed_size with
             | Some _ -> []
             | None -> [ Lower_views.end_at ~target t r ])
-            @ choices ~target t r
-            @ view_members ~target ~maps t r )
+            @ choices ~target ~values t r
+            @ view_members ~target ~maps t r
+            @ ty @ members )
       in
       List.map sub t.records
       @ [
@@ -821,10 +653,16 @@ let view_types (target : Target.t) ~maps (Decl.T { parts; _ }) =
             ~stop:(Records.carries_stop t t.root)
             ~inputs:t.root.plan.inputs;
         ]
-      @ choices ~target t t.root
+      @ choices ~target ~values t t.root
+      @ fst (of_module None)
 
-let types (target : Target.t) (Decl.T { parts; _ } as d) =
+let types ?left (target : Target.t) (Decl.T { parts; _ } as d) =
   let maps = maps_of d in
+  let vals =
+    Option.map
+      (List.map (fun (m, (ty, members)) -> (m, ([ ty ], members))))
+      (lowered_values ?left target d)
+  in
   let record =
     match parts.record with
     | None -> []
@@ -865,7 +703,7 @@ let types (target : Target.t) (Decl.T { parts; _ } as d) =
                   (min_size d));
       }
   in
-  (min_size :: record) @ view_types target ~maps d
+  (min_size :: record) @ view_types target ~maps ~vals d
 
 let members (target : Target.t) (Decl.T { parts; _ } as d) =
   let maps = maps_of d in
@@ -880,10 +718,19 @@ let members (target : Target.t) (Decl.T { parts; _ } as d) =
     | None, None -> []
   in
   let writes =
-    match parts.record with
-    | Some (plan, n) ->
+    match (parts.record, lowered_values target d) with
+    | Some (plan, n), _ ->
         write target ~codec ~maps ~plan ~size:n
         @ [ encode target plan; size target n ]
-    | None -> []
+    | None, Some vals ->
+        let _, root = List.assoc None vals in
+        root
+        @ (if target.slices then [] else [ rejected_fn ~codec ])
+        @ [
+            Lower_values.decode target;
+            Lower_values.encode target ~codec ~min_size:(min_size d)
+              ~size:(Option.bind parts.walk (fun w -> w.views.size));
+          ]
+    | None, None -> []
   in
   views @ writes

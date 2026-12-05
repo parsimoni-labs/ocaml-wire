@@ -121,16 +121,20 @@ let items (target : Target.t) (Decl.T d) ~types ~readers ~left ~why =
       ]
       (fun () -> Some (C.check target (Option.get walk_plan) ~size ~stop))
   in
+  (* A record of variable size decodes through its values, which
+     {!Lower_records} writes. *)
   let decode =
-    built "decode"
-      [
-        ("record", Option.is_some record_plan);
-        ("records", defines "record" types);
-        ("refused", Option.is_some refused);
-      ]
-      (fun () ->
-        opt "decode" (fun () ->
-            C.decode target (Option.get record_plan) ~size:(Option.get size)))
+    if Option.is_none record_plan && Option.is_some parts.walk then None
+    else
+      built "decode"
+        [
+          ("record", Option.is_some record_plan);
+          ("records", defines "record" types);
+          ("refused", Option.is_some refused);
+        ]
+        (fun () ->
+          opt "decode" (fun () ->
+              C.decode target (Option.get record_plan) ~size:(Option.get size)))
   in
   let folds = fold_steps target parts ~opt in
   members ~readers ~check' ~refused [ validate; decode; check ] folds
@@ -154,7 +158,8 @@ let lowered target (Decl.T d as decl) =
   let types, records =
     match
       C.lowered ~left:(left "records") (fun () ->
-          (Lower_records.types target decl, Lower_records.members target decl))
+          ( Lower_records.types ~left target decl,
+            Lower_records.members target decl ))
     with
     | Some (types, members) -> (types, members)
     | None -> ([], [])

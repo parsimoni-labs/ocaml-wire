@@ -152,7 +152,7 @@ let children : Ir.t -> Ir.t list = function
   | Switch (a, cases, d) -> a :: d :: List.map snd cases
   | Match (a, cases) -> a :: List.map (fun (_, _, e) -> e) cases
   | Each { over = Chunks (_, n); body; _ } -> [ n; body ]
-  | Each { over = Pairs _; body; _ } -> [ body ]
+  | Each { over = Pairs _ | Items _; body; _ } -> [ body ]
   | Join { body; in_; _ } -> [ body; in_ ]
   | Call (_, args) | Rt (_, args) -> List.map snd args
   | Apply (f, args) -> f :: List.map snd args
@@ -169,6 +169,16 @@ let rec fns_of items =
       | Ir.Fn f -> [ f ]
       | Rec fs -> fs
       | Sub (_, l) -> fns_of l
+      | Type _ | Record _ | Variant _ -> [])
+    items
+
+(* The functions of [items], by their paths. *)
+let rec paths_of ?(path = "") items =
+  List.concat_map
+    (function
+      | Ir.Fn f -> [ (path ^ f.name, f) ]
+      | Rec fs -> List.map (fun (f : Ir.fn) -> (path ^ f.name, f)) fs
+      | Sub (n, l) -> paths_of ~path:(path ^ n ^ ".") l
       | Type _ | Record _ | Variant _ -> [])
     items
 
@@ -311,6 +321,7 @@ let env (modl : Ir.modl) =
   in
   let fns = fns_of modl.items in
   List.iter (fun (f : Ir.fn) -> Hashtbl.replace m.fns f.name f) fns;
+  List.iter (fun (n, f) -> Hashtbl.replace m.fns n f) (paths_of modl.items);
   List.iter
     (fun (n, fs) -> Hashtbl.replace m.records n fs)
     (records_of modl.items);
@@ -704,6 +715,29 @@ let tuple_pat cx = function
   | [ v ] -> name cx v
   | vs -> Fmt.str "(%s)" (String.concat ", " (List.map (name cx) vs))
 
+(* Whether a value of [t] is [Copy]. *)
+let rec copyable m (t : Ir.ty) =
+  match t with
+  | List _ | Ref _ | Fun _ -> false
+  | Option t -> copyable m t
+  | Tuple l -> List.for_all (copyable m) l
+  | Result (a, c) -> copyable m a && copyable m c
+  | Named n -> (
+      match (find_record m n, find_variant m n) with
+      | Some fs, _ -> List.for_all (fun (_, t) -> copyable m t) fs
+      | None, Some cs ->
+          List.for_all (fun (_, ts) -> List.for_all (copyable m) ts) cs
+      | None, None -> true)
+  | _ -> true
+
+(* Whether the value of [v] moves where it is passed or matched: a record, a
+   list or a variant that is not [Copy]. OCaml's values do not move, so the
+   printer clones it. *)
+let moves m (v : Ir.var) =
+  match v.ty with
+  | Named _ | List _ | Option (Named _ | List _) -> not (copyable m v.ty)
+  | _ -> false
+
 let rec expr cx (e : Ir.t) =
   match e with
   | _ when is_block e -> block cx e
@@ -832,6 +866,7 @@ and match_ cx t cases =
   let scrut =
     match t with
     | Var ({ ty = Option (Fun _); _ } as v) -> Fmt.str "%s.as_mut()" (var cx v)
+    | Var v when moves cx.m v -> Fmt.str "%s.clone()" (var cx v)
     | _ -> expr cx t
   in
   let enum =
@@ -883,7 +918,8 @@ and converted cx conv e ~k =
   Fmt.str "{\n%s%s}" (Buffer.contents b) (indent cx.ind)
 
 (* As Fold: slots are [chunks_exact] of the stride, frames the [zip] of
-   their offsets and lengths; [collect] pushes each value on a [Vec]. *)
+   their offsets and lengths, the elements of a list a copy of each;
+   [collect] pushes each value on a [Vec]. *)
 and each cx { vars; over; e_body = body; collect } =
   let size (n : Ir.t) =
     match n with
@@ -912,6 +948,16 @@ and each cx { vars; over; e_body = body; collect } =
         ( Fmt.str "for (&%s, &%s) in %s.iter().zip(%s.iter())" ou lu
             (var cx offs) (var cx lens),
           [ (o, ou); (l, lu) ] )
+    | Items l, [ x ] ->
+        ( Fmt.str "for %s in %s.iter().cloned()" (name cx x) (atom (var cx l)),
+          [] )
+    | Items l, [ i; x ] ->
+        let u = fresh cx (i.name ^ "_u") in
+        ( Fmt.str "for (%s, %s) in %s.iter().cloned().enumerate()" u (name cx x)
+            (atom (var cx l)),
+          [ (i, u) ] )
+    | Items _, _ ->
+        refuse "Each over a list binds its element, or an index and it"
     | Chunks _, _ -> refuse "Each over chunks binds a frame, or an index and it"
     | Pairs _, _ -> refuse "Each over pairs binds an offset and a length"
   in
@@ -977,7 +1023,10 @@ and call cx f args =
   let arg i (_, a) =
     match param i with
     | Some (_, { ty = Ref _; _ }) -> "&mut " ^ expr cx a
-    | _ -> expr cx a
+    | _ -> (
+        match a with
+        | Var v when moves cx.m v -> expr cx a ^ ".clone()"
+        | _ -> expr cx a)
   in
   let args = List.mapi arg args in
   match (callee, args) with
@@ -1343,20 +1392,6 @@ let fn_ m b ind ~impl_lt (f : Ir.fn) =
     (match f.ret with Unit -> "" | r -> " -> " ^ ty m ~lt:"'a" ~top:false r);
   stmts cx b ~k:Value f.body;
   out b ind "}"
-
-let rec copyable m (t : Ir.ty) =
-  match t with
-  | List _ | Ref _ | Fun _ -> false
-  | Option t -> copyable m t
-  | Tuple l -> List.for_all (copyable m) l
-  | Result (a, c) -> copyable m a && copyable m c
-  | Named n -> (
-      match (find_record m n, find_variant m n) with
-      | Some fs, _ -> List.for_all (fun (_, t) -> copyable m t) fs
-      | None, Some cs ->
-          List.for_all (fun (_, ts) -> List.for_all (copyable m) ts) cs
-      | None, None -> true)
-  | _ -> true
 
 let rec floats m (t : Ir.ty) =
   match t with
