@@ -36,3 +36,9 @@ val rename : (Ir.var -> Ir.var) -> Ir.t -> Ir.t
 val answer : Ir.t -> Ir.t option
 (** [answer e] is the term every exit of [e] answers, where [e] only tests and
     reads to choose among them and that term reads no variable [e] binds. *)
+
+val sink : Ir.t -> Ir.t
+(** [sink e] is [e] with each [let] of a load that only reads moved down into
+    the one branch, window, join or later statement that reads it, never past a
+    call, a store or an assignment of what it reads, nor into a loop, a closure
+    or a join that jumps to itself. *)
