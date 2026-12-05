@@ -274,6 +274,58 @@ let land_mask (a:int) (k:nat)
     U.logand_mask #63 a k;
     M.lemma_mod_lt a (pow2 k)
 
+(* A shift right by [k] that leaves nothing holds a value between 0 and
+   [2^k]: the test a setter makes before it shifts a value left. *)
+let lsr_zero (a:int) (k:nat{k < 63})
+  : Lemma (requires k >= 1 /\ lsr a k == 0) (ensures 0 <= a /\ a < pow2 k)
+          [SMTPat (lsr a k)]
+  = lsr_def a k;
+    M.pow2_lt_compat 63 62;
+    M.pow2_le_compat 62 k;
+    M.pow2_double_sum 62;
+    M.lemma_div_lt_nat (pattern a) 63 k;
+    M.pow2_le_compat 62 (63 - k);
+    M.lemma_div_mod (pattern a) (pow2 k);
+    if a >= 0 then M.small_mod a (pow2 63)
+    else (M.lemma_mod_plus a 1 (pow2 63); M.small_mod (a + pow2 63) (pow2 63))
+
+(* A mask [m] that is negative and keeps nothing of [a] leaves [a] between
+   0 and [-m]: the test [x land (-8) <> 0] a setter makes before it shifts
+   [x] left. On the 63-bit patterns, [a]'s bits are those [m] clears. *)
+let land_neg_zero (a m:int)
+  : Lemma (requires m < 0 /\ land a m == 0) (ensures 0 <= a /\ a < - m)
+          [SMTPat (land a m)]
+  = land_def a m;
+    int_range ();
+    M.pow2_double_sum 62;
+    M.pow2_lt_compat 63 62;
+    let pa = pattern a in
+    let pm = pattern m in
+    let nb = U.lognot #63 pm in
+    assert (U.logand #63 pa pm == U.zero 63);
+    let bit (i:nat{i < 63}) : Lemma (U.nth #63 pa i = U.nth #63 (U.logand #63 pa nb) i) =
+      U.logand_definition #63 pa pm i;
+      U.zero_nth_lemma #63 i;
+      U.logand_definition #63 pa nb i;
+      U.lognot_definition #63 pm i
+    in
+    FStar.Classical.forall_intro bit;
+    U.nth_lemma #63 pa (U.logand #63 pa nb);
+    U.logand_le #63 pa nb;
+    U.lemma_lognot_value_mod #63 pm;
+    M.lemma_mod_plus m 1 (pow2 63);
+    M.small_mod (m + pow2 63) (pow2 63);
+    if a >= 0 then M.small_mod a (pow2 63)
+    else (M.lemma_mod_plus a 1 (pow2 63); M.small_mod (a + pow2 63) (pow2 63))
+
+(* A logical shift right by [k] of a 64-bit pattern holds [64 - k] bits:
+   [Int64.shift_right_logical w 32] is a 32-bit value. *)
+let shift_right_logical_lt (w:int64) (k:nat{k < 64})
+  : Lemma (shift_right_logical w k < pow2 (64 - k))
+          [SMTPat (shift_right_logical w k)]
+  = shift_right_logical_def w k;
+    M.lemma_div_lt_nat w 64 k
+
 (* A field taken out of a shared word: [to_int] keeps the low 63 bits,
    which a mask of at most 62 bits does not see. *)
 let land_to_int_mask (w:int64) (k:nat)
