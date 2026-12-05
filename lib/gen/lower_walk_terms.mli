@@ -89,6 +89,13 @@ type w = {
   placed : Ir.t option;  (** The size of the span a placing walk found. *)
   section : string;
       (** The case being walked, which names the functions cut in it. *)
+  frames : frame list;  (** The records fields hold, {!Plan.t.frames}. *)
+  framed : (string list * (w -> failure -> Ir.t)) list;
+      (** The records entered whose end of input is their frame's where they do
+          not fit, innermost first, each with the failure outside it. *)
+  record : string list;
+      (** The record of the field last read, or of the frame last entered: the
+          record an end of input in a span names. *)
 }
 (** The state of a walk. *)
 
@@ -202,6 +209,26 @@ val short_at : w -> pos -> expected:Ir.t -> field:string list -> failure
 (** [short_at w p ~expected ~field] is what a walk that names the end of input
     answers where the [expected] bytes at [p] leave its window, naming [field]:
     the codec's end of input there. Any other walk fails on its bounds. *)
+
+val frame_starts : w -> node -> frame list
+(** [frame_starts w n] are the records held inline whose nodes start at [n]. *)
+
+val starting_at : w -> field -> frame list
+(** [starting_at w f] are the records held inline whose first field is [f]. *)
+
+val body_of : w -> output -> frame list
+(** [body_of w p] is the optional record whose gate has the presence [p]. *)
+
+val leave : w -> string list -> w
+(** [leave w path] is [w] past the records it entered that do not hold the field
+    of [path]. *)
+
+val enter : w -> frame list -> pos -> (w -> Ir.t) -> Ir.t
+(** [enter w frames p k] is [k] in the records [frames] that start at [p], as
+    the codec frames them, in a walk that reads each field in a guard of its
+    own: an optional record of fixed size is measured first, and in a walk that
+    names the end of input, every end of input in any other that does not fit is
+    its frame's. *)
 
 val record_of : field -> string list
 (** [record_of f] is the path of the record that holds [f]. *)

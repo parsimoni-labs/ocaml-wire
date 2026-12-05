@@ -101,6 +101,16 @@ type switch = {
 }
 (** A casetype or a union: one {!Gate} per case, mutually exclusive. *)
 
+type frame_at =
+  | Body of string  (** The body of the gate of this presence. *)
+  | First of node  (** From this node, as planned. *)
+
+type frame = { path : string list; min_size : int; fixed : bool; at : frame_at }
+(** A record a field holds, planned inline: the field's [path], the [min_size]
+    bytes the codec frames it with, whether they are its [fixed] size, and where
+    its nodes start. The codec names that frame's end of input where the record
+    does not fit. *)
+
 type t = {
   record : string;
   nodes : node list;
@@ -113,6 +123,7 @@ type t = {
   tails : string list Smap.t;
       (** The path of the field each {!Tail} is, by the variable of its size:
           the field an error in its bytes names. *)
+  frames : frame list;  (** The records fields hold. *)
 }
 
 val pp : Format.formatter -> t -> unit
