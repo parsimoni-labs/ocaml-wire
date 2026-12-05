@@ -476,8 +476,10 @@ let rust_case ~label c (m, leaves) =
 
 (* What the F* proof says of each operation of a codec's tree for one target:
    refused, for the node F* has no model of or a member the tree lacks, or
-   stated by the proof modules of the members its glue calls, and by the
-   step module F* types them in, which keeps every read in bounds. *)
+   stated by the proof modules of the members its glue calls, by the step
+   module F* types them in, which keeps every read in bounds, and by the
+   reading they are stated against: F* checks a module whose dependency
+   failed against that dependency's text, so each must verify. *)
 type proof = Refuse of string | Prove of string list
 
 type fstar_case = {
@@ -489,7 +491,10 @@ type fstar_case = {
 }
 
 let fstar_ops ~ox h r coverage =
-  let step = if ox then "OxStep.fst" else "Step.fst" in
+  let base =
+    [ "Flat.fsti"; "Flat.fst"; "Visitor.fsti" ]
+    @ if ox then [ "OxStep.fst" ] else [ "Step.fst" ]
+  in
   let calls = function
     | "validate" -> Ok (Record.calls no_record Validate)
     | "decode" -> Ok (Record.calls no_record Decode)
@@ -521,14 +526,14 @@ let fstar_ops ~ox h r coverage =
             | None ->
                 Prove
                   (List.sort_uniq compare
-                     (step
-                     :: List.concat_map
-                          (fun m ->
-                            match status m with
-                            | Some (Proved ts) ->
-                                List.map (fun t -> t ^ ".fst") ts
-                            | _ -> [])
-                          calls))))
+                     (base
+                     @ List.concat_map
+                         (fun m ->
+                           match status m with
+                           | Some (Proved ts) ->
+                               List.map (fun t -> t ^ ".fst") ts
+                           | _ -> [])
+                         calls))))
   in
   List.map
     (fun op -> (op, proof op))
