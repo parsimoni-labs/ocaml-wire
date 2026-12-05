@@ -2,10 +2,9 @@ module Plan.Decide
 
 (* The decisions the model's walk takes for a plan's spans and region
    sizes, on every case of every dispatch, and when one of them justifies a
-   decision Wire_ocaml.Plan.spans reports the emitter took. Plan.Proof
-   proves the walk correct whatever it decides; this module only computes
-   what it decides, so the emitter's decisions can be checked against it
-   (make plans). *)
+   decision the planner takes. Plan.Proof proves the walk correct whatever
+   it decides; this module only computes what it decides, so the planner's
+   dispatch trees and ranges can be checked against it (make plans). *)
 
 open FStar.List.Tot
 open Plan.Expr
@@ -257,7 +256,7 @@ let rec gates_unjustified (ms:list gdecision) (es:list gdecision) : list gdecisi
   | [] -> []
   | e :: r -> if gate_justified ms e then gates_unjustified ms r else e :: gates_unjustified ms r
 
-(* Scan_module.fixed_need: the bytes of the leading runs of fields and of
+(* Lower_loops.fixed_need: the bytes of the leading runs of fields and of
    the first optional field's, which a frame loop knows a frame holds once
    its stride is at least that. The tests between them, a field's checks,
    read no byte. *)
@@ -273,7 +272,7 @@ let rec fixed_need (l:list node) : nat =
 
 (* The fields at constant offsets of the bytes [fixed_need] counts, each with
    its offset from the frame's start and its width: those
-   Scan_module.gated_fields finds, so those the OxCaml frame loop may load
+   Lower_loops.gated_fields finds, so those the OxCaml frame loop may load
    ahead of a frame's walk. *)
 let rec lead_fields (at:nat) (l:list node) : Tot (list (var & (nat & nat))) (decreases l) =
   match l with

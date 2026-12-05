@@ -2,7 +2,7 @@ module Plan.Index
 
 (* The [_index] loop of a visitor's fold over the frames of an index,
    [lens.(j)] bytes at [offs.(j)] of a buffer of [length] bytes, read once
-   before the loop (Scan_module.pp_fold_step_index).
+   before the loop (Lower_loops.index).
 
    The plain loop (pp_fold_step_index_plain) walks frame after frame
    through [_within], the walk of one frame, which tests that the frame
@@ -10,7 +10,7 @@ module Plan.Index
    frames an iteration, then the rest one by one.
 
    When the frames need [need > 0] bytes before their first variable offset
-   (Scan_module.fixed_need), the loop is pipelined one frame deep, two
+   (Lower_loops.fixed_need), the loop is pipelined one frame deep, two
    frames an iteration (pp_fold_index_ahead, pp_index_frames):
 
      <next 0>; c := 0; i := 1;
@@ -26,7 +26,7 @@ module Plan.Index
 
    (on OxCaml, the sign of one [logor] of [int64_u] differences), and only
    if it holds loads the fields [ahead] at their constant offsets from
-   [base]: those Scan_module.read_aheads ~leading finds, the fields of the
+   [base]: those Lower_loops.read_aheads ~leading finds, the fields of the
    leading prefixes among them. <walk j> (pp_index_walk) walks frame [j]
    knowing [need] bytes, reading the fields loaded ahead, if [known_j] held,
    and through [_within] otherwise.
