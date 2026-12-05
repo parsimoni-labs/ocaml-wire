@@ -402,7 +402,7 @@ let lowered target (Decl.T d as decl) =
         (fun (m : Decl.map) -> (m.path, m.typ))
         (Option.value ~default:[] d.maps)
     in
-    Doc.modl ~codec:d.parts.codec ~record ~maps d.parts.record
+    Doc.modl target ~codec:d.parts.codec ~record ~maps d.parts.record
   in
   ({ Ir.name = d.parts.codec; doc; wide; items }, List.rev !out)
 

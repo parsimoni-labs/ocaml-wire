@@ -29,7 +29,9 @@ let accessor ~target ~maps ~known ~name (f : field) =
   in
   of_view ~known ~ret:(value_ty target ~maps f)
     ~attrs:(Inline_always :: (if boxed f then [] else [ Ir.Zero_alloc ]))
-    ~doc:(Fmt.str "[%s v] is the field [%s] of the record [v]." name name)
+    ~doc:
+      (if target.rustdoc then Fmt.str "The field `%s` of the record." f.name
+       else Fmt.str "[%s v] is the field [%s] of the record [v]." name name)
     name value
 
 let fits = function 1 -> "1 bit" | n -> Fmt.str "%d bits" n
@@ -257,12 +259,11 @@ let setter_rs (name, (f : field)) =
   fn
     ~doc:
       (Fmt.str
-         "Writes [x] in place as the accessor [%s] reads it in the record at \
-          [at]. No check reads the field, so the record still passes its \
-          check. Answers the codec's error for a value the field cannot hold, \
-          and for a record past the end of [buf]: a negative [at] is the end \
-          of input."
-         name)
+         "Writes `x` in place as the field `%s` in the record at `at`, the \
+          [`offset`] of its view. No check reads the field, so the record \
+          still passes its check. Answers the codec's error for a value the \
+          field cannot hold, and for a record past the end of `buf`."
+         f.name)
     ~attrs:[ Ir.Inline ] ("set_" ^ name)
     [ (Pos, buf); (Pos, at); (Pos, x) ]
     (Result (Unit, Err))
@@ -455,7 +456,9 @@ let frame target ~size ~buf ~off ~after xs =
           fail = does_not_fit target ~size buf (Var off);
         } )
 
-let raises ~checks fields =
+(* When a write of [fields] refuses its values: "if it does not fit, if a
+   value does not fit its field, or if the record breaks a constraint". *)
+let refusals ~checks fields =
   let ranged =
     List.exists
       (fun (f : field) ->
@@ -496,7 +499,7 @@ let write_doc (target : Target.t) ~checks fields =
     (String.concat "" labels)
     (if target.slices then "Answers the codec's error"
      else "Raises [Invalid_argument]")
-    (raises ~checks fields)
+    (refusals ~checks fields)
 
 (* The raises of a write on OCaml, out of line: the record past the end of
    its buffer, and where it has [checks], one that fails them. *)
@@ -565,10 +568,14 @@ let encode (target : Target.t) (plan : Plan.t) =
   let field (f : field) = (Ir.Lab f.label, Ir.Get (Var r, f.label)) in
   fn ~attrs:[ Ir.Local buf ]
     ~doc:
-      (Fmt.str
-         "[encode r buf ~off] writes the record [r] at [off] in [buf]. %s as \
-          {!write} does."
-         (if target.slices then "Answers" else "Raises"))
+      (if target.rustdoc then
+         Fmt.str
+           "Writes the record `r` at `off` in `buf`. Answers the codec's error \
+            %s."
+           (refusals ~checks:(has_checks plan) (fields_of plan.nodes))
+       else
+         "[encode r buf ~off] writes the record [r] at [off] in [buf]. Raises \
+          as {!write} does.")
     "encode"
     [ (Pos, r); (Pos, buf); (Lab "off", off) ]
     (if target.slices then Result (Unit, Err) else Unit)
@@ -580,7 +587,10 @@ let encode (target : Target.t) (plan : Plan.t) =
 let size (target : Target.t) size =
   let n : Ir.t = Call ("min_size", []) in
   fn
-    ~doc:(Fmt.str "[size r] is {!min_size}: every record takes %d bytes." size)
+    ~doc:
+      (if target.rustdoc then
+         Fmt.str "Answers [`MIN_SIZE`]: every record takes %d bytes." size
+       else Fmt.str "[size r] is {!min_size}: every record takes %d bytes." size)
     "size"
     [ (Pos, Ir.var "r" (Named "record")) ]
     (if target.slices then Result (Rep Int, Err) else Rep Int)
@@ -639,14 +649,15 @@ let view_types (target : Target.t) ~maps ~vals (Decl.T { parts; _ }) =
   in
   let head (r : Records.record) = if target.slices then r.fixed else 0 in
   match parts.walk with
-  | None -> [ view_type ~head:0 ~stop:false ~inputs:[] ]
+  | None -> [ view_type ~target ~head:0 ~stop:false ~inputs:[] ]
   | Some w ->
       let t = w.views in
       let sub (r : Records.record) =
         let ty, members = of_module r.module_name in
         Ir.Sub
           ( Option.get r.module_name,
-            view_type ~head:(head r) ~stop:(Records.carries_stop t r) ~inputs:[]
+            view_type ~target ~head:(head r) ~stop:(Records.carries_stop t r)
+              ~inputs:[]
             ::
             (match r.fixed_size with
             | Some _ -> []
@@ -657,7 +668,7 @@ let view_types (target : Target.t) ~maps ~vals (Decl.T { parts; _ }) =
       in
       List.map sub t.records
       @ [
-          view_type ~head:(head t.root)
+          view_type ~target ~head:(head t.root)
             ~stop:(Records.carries_stop t t.root)
             ~inputs:t.root.plan.inputs;
         ]
@@ -687,7 +698,10 @@ let types ?left (target : Target.t) (Decl.T { parts; _ } as d) =
                     fields;
                 pp = true;
                 abstract = false;
-                doc = Fmt.str "The type for %s records." plan.record;
+                doc =
+                  (if target.rustdoc then
+                     Fmt.str "The records of `%s`, decoded." plan.record
+                   else Fmt.str "The type for %s records." plan.record);
               };
           ]
   in

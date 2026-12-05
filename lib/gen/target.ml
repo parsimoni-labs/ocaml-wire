@@ -11,6 +11,7 @@ type t = {
   fused : bool;
   copies : bool;
   cuts : bool;
+  rustdoc : bool;
   sinks : sink option;
 }
 
@@ -26,6 +27,7 @@ let ocaml =
     fused = true;
     copies = true;
     cuts = true;
+    rustdoc = false;
     sinks = Some Values;
   }
 
@@ -65,5 +67,6 @@ let rust =
     fused = false;
     copies = false;
     cuts = false;
+    rustdoc = true;
     sinks = None;
   }

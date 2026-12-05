@@ -28,6 +28,10 @@ type t = {
           budget and calls past it: ocamlopt's register allocator takes memory
           faster than a function grows. A Rust walk stays one function, as
           [Wire_rust] writes it. *)
+  rustdoc : bool;
+      (** Doc comments are rustdoc's Markdown, about Rust's names and types;
+          otherwise odoc's markup, about OCaml's. Each sentence is made for its
+          target where it is written, not rewritten by the printer. *)
   sinks : sink option;
       (** The [let]s moved down to the branch that reads them, and dropped where
           none does: ocamlopt and flambda2 compute a [let] where it stands,

@@ -3,6 +3,13 @@ open Layout
 module T = Types
 open Plan
 
+(* {1 Markup} *)
+
+let code (t : Target.t) s = if t.rustdoc then "`" ^ s ^ "`" else "[" ^ s ^ "]"
+
+let link (t : Target.t) s =
+  if t.rustdoc then "[`" ^ s ^ "`]" else "{!" ^ s ^ "}"
+
 (* {1 What the docs say of a field} *)
 
 let endian = function T.Big -> "big-endian" | T.Little -> "little-endian"
@@ -39,26 +46,32 @@ let where f =
         (sign (kind = Sint64))
         f.offset
 
-(* An expression of the codec in OCaml syntax, each variable under the name
-   [name] gives it. *)
-let rec pp_expr : type a. (string -> string) -> a T.expr Fmt.t =
- fun name ppf e ->
+(* An expression of the codec in OCaml syntax, or Rust's where [rust],
+   each variable under the name [name] gives it. *)
+let rec pp_expr : type a. ?rust:bool -> (string -> string) -> a T.expr Fmt.t =
+ fun ?(rust = false) name ppf e ->
+  let pp ppf e = pp_expr ~rust name ppf e in
   let operand : type b. b T.expr Fmt.t =
    fun ppf e ->
     match e with
-    | T.Int n when n >= 0 -> pp_expr name ppf e
+    | T.Int n when n >= 0 -> pp ppf e
     | T.Int64 _ | T.Bool _ | T.Ref _ | T.Param_ref _ | T.Sizeof _
     | T.Sizeof_this | T.Field_pos ->
-        pp_expr name ppf e
-    | _ -> Fmt.pf ppf "(%a)" (pp_expr name) e
+        pp ppf e
+    | _ -> Fmt.pf ppf "(%a)" pp e
   in
-  let infix : type b c. b T.expr -> string -> c T.expr -> unit =
-   fun a op b -> Fmt.pf ppf "%a %s %a" operand a op operand b
+  let infix : type b c. b T.expr -> string * string -> c T.expr -> unit =
+   fun a (ml, rs) b ->
+    Fmt.pf ppf "%a %s %a" operand a (if rust then rs else ml) operand b
+  in
+  let prefix ml rs a = Fmt.pf ppf "%s%a" (if rust then rs else ml) operand a in
+  let mask a m =
+    Fmt.pf ppf "%a %s %s" operand a (if rust then "&" else "land") m
   in
   match e with
   | T.Int n when n < 0 -> Fmt.pf ppf "(%d)" n
   | T.Int n -> Fmt.int ppf n
-  | T.Int64 n -> Fmt.pf ppf "%LdL" n
+  | T.Int64 n -> if rust then Fmt.pf ppf "%Ld" n else Fmt.pf ppf "%LdL" n
   | T.Bool b -> Fmt.bool ppf b
   | T.Ref (_, v) -> Fmt.string ppf (name v)
   | T.Param_ref p -> Fmt.string ppf p.name
@@ -68,34 +81,36 @@ let rec pp_expr : type a. (string -> string) -> a T.expr Fmt.t =
       | None -> Fmt.string ppf "size")
   | T.Sizeof_this -> Fmt.string ppf "size"
   | T.Field_pos -> Fmt.string ppf "offset"
-  | T.Add (a, b) -> infix a "+" b
-  | T.Sub (a, b) -> infix a "-" b
-  | T.Mul (a, b) -> infix a "*" b
-  | T.Div (a, b) -> infix a "/" b
-  | T.Mod (a, b) -> infix a "mod" b
-  | T.Land (a, b) -> infix a "land" b
-  | T.Land64 (a, b) -> infix a "land" b
-  | T.Lor (a, b) -> infix a "lor" b
-  | T.Lxor (a, b) -> infix a "lxor" b
-  | T.Lnot a -> Fmt.pf ppf "lnot %a" operand a
-  | T.Lsl (a, b) -> infix a "lsl" b
-  | T.Lsr (a, b) -> infix a "lsr" b
-  | T.Lsr64 (a, b) -> infix a "lsr" b
-  | T.Eq (a, b) -> infix a "=" b
-  | T.Ne (a, b) -> infix a "<>" b
-  | T.Lt (a, b) -> infix a "<" b
-  | T.Le (a, b) -> infix a "<=" b
-  | T.Gt (a, b) -> infix a ">" b
-  | T.Ge (a, b) -> infix a ">=" b
-  | T.And (a, b) -> infix a "&&" b
-  | T.Or (a, b) -> infix a "||" b
-  | T.Not a -> Fmt.pf ppf "not %a" operand a
-  | T.Cast (`U8, a) -> Fmt.pf ppf "%a land 0xff" operand a
-  | T.Cast (`U16, a) -> Fmt.pf ppf "%a land 0xffff" operand a
-  | T.Cast (`U32, a) -> Fmt.pf ppf "%a land 0xffffffff" operand a
-  | T.Cast (`U64, a) -> pp_expr name ppf a
+  | T.Add (a, b) -> infix a ("+", "+") b
+  | T.Sub (a, b) -> infix a ("-", "-") b
+  | T.Mul (a, b) -> infix a ("*", "*") b
+  | T.Div (a, b) -> infix a ("/", "/") b
+  | T.Mod (a, b) -> infix a ("mod", "%") b
+  | T.Land (a, b) -> infix a ("land", "&") b
+  | T.Land64 (a, b) -> infix a ("land", "&") b
+  | T.Lor (a, b) -> infix a ("lor", "|") b
+  | T.Lxor (a, b) -> infix a ("lxor", "^") b
+  | T.Lnot a -> prefix "lnot " "!" a
+  | T.Lsl (a, b) -> infix a ("lsl", "<<") b
+  | T.Lsr (a, b) -> infix a ("lsr", ">>") b
+  | T.Lsr64 (a, b) -> infix a ("lsr", ">>") b
+  | T.Eq (a, b) -> infix a ("=", "==") b
+  | T.Ne (a, b) -> infix a ("<>", "!=") b
+  | T.Lt (a, b) -> infix a ("<", "<") b
+  | T.Le (a, b) -> infix a ("<=", "<=") b
+  | T.Gt (a, b) -> infix a (">", ">") b
+  | T.Ge (a, b) -> infix a (">=", ">=") b
+  | T.And (a, b) -> infix a ("&&", "&&") b
+  | T.Or (a, b) -> infix a ("||", "||") b
+  | T.Not a -> prefix "not " "!" a
+  | T.Cast (`U8, a) -> mask a "0xff"
+  | T.Cast (`U16, a) -> mask a "0xffff"
+  | T.Cast (`U32, a) -> mask a "0xffffffff"
+  | T.Cast (`U64, a) -> pp ppf a
   | T.If_then_else (c, a, b) ->
-      Fmt.pf ppf "if %a then %a else %a" (pp_expr name) c operand a operand b
+      if rust then
+        Fmt.pf ppf "if %a { %a } else { %a }" pp c operand a operand b
+      else Fmt.pf ppf "if %a then %a else %a" pp c operand a operand b
   | T.Previous (first, a) ->
       Fmt.pf ppf "previous ~first:%a %a" operand first operand a
 
@@ -112,25 +127,33 @@ let or_list = function
       String.concat ", " (List.rev (List.tl rev)) ^ " or " ^ List.hd rev
 
 (* What a field holds: where it sits, then what the codec checks of it. *)
-let describe ~name ~maps f =
+let describe (t : Target.t) ~name ~maps f =
+  let rust = t.rustdoc in
   let checks =
     List.filter_map
       (fun c ->
         match c.kind with
         | Enum _ | Where -> None
-        | Constraint | Tag -> Fmt.kstr Option.some "[%a]" (pp_expr name) c.cond)
+        | Constraint | Tag ->
+            Some (code t (Fmt.str "%a" (pp_expr ~rust name) c.cond)))
       f.checks
   in
   let enum =
     match f.enum with
     | Some (_, valid) ->
-        [ "one of " ^ or_list (List.map (fun v -> Fmt.str "[%d]" v) valid) ]
+        [
+          "one of "
+          ^ or_list (List.map (fun v -> code t (string_of_int v)) valid);
+        ]
     | None -> []
   in
   let map =
     match f.map with
     | Some path ->
-        [ Fmt.str "read through [%s] as a [%s]" path (List.assoc path maps) ]
+        [
+          Fmt.str "read through %s as a %s" (code t path)
+            (code t (List.assoc path maps));
+        ]
     | None -> []
   in
   let clauses =
@@ -139,8 +162,11 @@ let describe ~name ~maps f =
       | cs -> [ "where " ^ String.concat " and " cs ])
     @ enum @ map
   in
-  Fmt.str "{- [%s], %s%s.}" f.label (where f)
-    (String.concat "" (List.map (( ^ ) ", ") clauses))
+  let item =
+    Fmt.str "%s, %s%s" (code t f.label) (where f)
+      (String.concat "" (List.map (( ^ ) ", ") clauses))
+  in
+  if rust then Fmt.str "- %s." item else Fmt.str "{- %s.}" item
 
 (* {1 The module} *)
 
@@ -148,7 +174,27 @@ let describe ~name ~maps f =
 let fields (plan : Plan.t) =
   List.concat_map (function Prefix (fs, _) -> fs | _ -> []) plan.nodes
 
-let modl ~codec ~record ~maps = function
+(* What the code of [t] needs to build. *)
+let needs (t : Target.t) =
+  if t.rustdoc then "needs nothing but `core`" else "links [wire.runtime] only"
+
+(* The list of [items] in [t]'s markup. *)
+let list (t : Target.t) items =
+  if t.rustdoc then "\n" ^ String.concat "\n" items
+  else "{ul\n" ^ String.concat "\n" items ^ "}"
+
+(* What the members of a module of [t] answer on bad input. *)
+let errors (t : Target.t) =
+  if t.rustdoc then
+    "A check or a decoder answers the codec's error, an [`Error`], and never \
+     panics on its input; [`encode`] answers the error the codec's encoder \
+     refuses a record with."
+  else
+    "A check or a decoder answers the codec's error, a [Wire_runtime.Error.t], \
+     and never raises it; a write raises [Invalid_argument] where the codec's \
+     encoder does."
+
+let modl (t : Target.t) ~codec ~record ~maps = function
   | Some ((plan : Plan.t), size) ->
       let fields = fields plan in
       let name = namer fields in
@@ -160,34 +206,35 @@ let modl ~codec ~record ~maps = function
       let wheres =
         List.filter_map (function Test e -> Some e | _ -> None) plan.nodes
       in
+      let valid =
+        List.map
+          (fun e ->
+            Fmt.str "A record is valid iff %s.\n"
+              (code t (Fmt.str "%a" (pp_expr ~rust:t.rustdoc name) e)))
+          wheres
+      in
       Fmt.str
         "%s records.\n\n\
-         The records of [%s], checked, decoded and encoded as the codec does, \
-         with its errors, by code that links [wire.runtime] only%s. A record \
-         is %d bytes; its fields, in wire order%s:\n\
-         {ul\n\
-         %s}\n\
+         The records of %s, checked, decoded and encoded as the codec does, \
+         with its errors, by code that %s%s. A record is %d bytes; its fields, \
+         in wire order%s:\n\
          %s\n\
-         A check or a decoder answers the codec's error, a \
-         [Wire_runtime.Error.t], and never raises it; a write raises \
-         [Invalid_argument] where the codec's encoder does."
-        record codec
+         %s\n\
+         %s"
+        record (code t codec) (needs t)
         (if maps = [] then "" else " and the maps of its fields")
         size
         (if bits then ", bits numbered from 0 the least significant" else "")
-        (String.concat "\n" (List.map (describe ~name ~maps) fields))
-        (String.concat ""
-           (List.map
-              (fun e ->
-                Fmt.str "A record is valid iff [%a].\n" (pp_expr name) e)
-              wheres))
+        (list t (List.map (describe t ~name ~maps) fields))
+        (String.concat "" valid) (errors t)
   | None ->
       Fmt.str
         "%s records.\n\n\
-         The records of [%s], checked, decoded and encoded as the codec does, \
-         with its errors, by code that links [wire.runtime] only: a check, its \
-         view and the accessor of each field, which read a record in place, \
-         and the decoder and encoder of whole records. A check, a decoder or \
-         an accessor never raises on bad input: a check refuses it, a decoder \
-         answers the codec's error."
-        record codec
+         The records of %s, checked, decoded and encoded as the codec does, \
+         with its errors, by code that %s: a check, its view and the accessor \
+         of each field, which read a record in place, and the decoder and \
+         encoder of whole records. A check, a decoder or an accessor never %s \
+         on bad input: a check refuses it, a decoder answers the codec's \
+         error."
+        record (code t codec) (needs t)
+        (if t.rustdoc then "panics" else "raises")
