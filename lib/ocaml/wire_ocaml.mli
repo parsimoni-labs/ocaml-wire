@@ -53,8 +53,9 @@
 
 type target = [ `OCaml | `OxCaml ]
 (** The compiler the generated code is for. [`OxCaml] adds [[@zero_alloc]]
-    checks on [write] and on the walk [check] runs, holds the values its walks
-    read as unboxed [int64_u], and takes some buffers [local] ({!modules}). *)
+    checks on the record write [encode] calls and on the walk [check] runs,
+    holds the values its walks read as unboxed [int64_u], and takes some buffers
+    [local] ({!modules}). *)
 
 type map = Wire_gen.map
 (** The type for a {!Wire.map} the generated code calls by its OCaml path. *)
@@ -217,8 +218,6 @@ val main : t list -> unit
     - One submodule per codec a field holds, named after that codec ([StackIPv4]
       is [Stack_ipv4]) and written once however many fields hold it. It meets
       {!RECORD} and has the accessors and the writers of its own fields.
-    - [write buf ~off ~f1 ... ~fn] for a codec of constant size, which writes
-      the record of these field values.
 
     An accessor named as a value the module defines ([size], [check], [decode],
     ...) takes a trailing ['_'], as a keyword does.
@@ -229,12 +228,14 @@ val main : t list -> unit
     where its answer is matched, builds neither the view nor its [Ok]; the error
     of a refused record is found out of line. Every accessor and setter takes
     [t @ local], and an accessor of an integer or a presence is [[@zero_alloc]].
-    [decode], [encode] and [write] of a module that holds a record of constant
-    size take [bytes @ local], so the buffer may be on the caller's stack;
-    [fold], and [decode] and [encode] of a module that walks its record take
-    their buffer global. A function of a [local] value is no function of a
-    global one, so such a module meets these signatures with those modes, and a
-    test ascribes it to that copy of them. *)
+    [decode] and [encode] of a module that holds a record of constant size take
+    [bytes @ local], so the buffer may be on the caller's stack, and its
+    [encode] takes its record [@ local] where every field is an immediate, so
+    the record a loop builds for it may be on the stack too; [fold], and
+    [decode] and [encode] of a module that walks its record take their buffer
+    global. A function of a [local] value is no function of a global one, so
+    such a module meets these signatures with those modes, and a test ascribes
+    it to that copy of them. *)
 
 (** The records of a codec and their views, which every module and submodule
     has. *)

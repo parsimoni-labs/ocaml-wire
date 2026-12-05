@@ -208,7 +208,7 @@ that finds the codec's error, and the folds the module declares
 (`Wire_ocaml.fold`), for a codec of any shape in scope. One writer
 (`Writer`) puts them in one module per codec, whatever its shape: the walks,
 the check and the views of every codec the walk covers, and the members of a
-fixed record of named scalars (its record, decoder and labelled `write`)
+fixed record of named scalars (its record, decoder and `encode`)
 where the codec is one. The views read the fields, with no second check nor
 second read beside them. A fixed record the walk does not cover, one with a
 field under a map `~maps` names, has views all the same: its `check` is the
@@ -402,6 +402,23 @@ is the first one's address and a constant, where an `int` offset is added,
 then untagged, for each store (oxcaml/oxcaml#8171): 79.7 instructions per
 packet against 82.2 on the routing loop that writes.
 
+A record is written by `encode`, the one record write; the labelled
+`write buf ~off ~f1 ... ~fn` it calls is not public. On OxCaml `encode`
+takes a record whose fields are all immediates `@ local`, and costs what the
+labelled `write` cost. Counted by `sh bench/count.sh` on inputs of 100,000
+items, median [range] of five runs, instructions per item, the bench/apps
+loops that build the record where they write it count, against the same
+loops calling the labelled `write`, on OxCaml 5.4.0-ox9 81.2 [80.1, 81.9]
+against 81.0 [79.9, 81.0] per packet on `routing_write` and 593.3 [589.2,
+601.9] against 590.7 [588.3, 593.5] per frame on `gateway_write`; on OCaml
+5.4.1, which allocates the record, 168.5 [167.9, 169.2] against 131.4
+[129.7, 134.6], and 1603.8 [1598.2, 1606.7] against 965.0 [961.6, 967.8].
+An OUCH order holds strings and 32-bit fields, so its record is on the heap
+on both compilers: the ITCH loop, which encodes one for 15,270 of 1,000,000
+messages, counts 208.7 [208.5, 208.9] against 207.2 [207.1, 207.6] per
+message on OxCaml, and 257.3 [256.7, 257.8] against 254.5 [254.2, 255.2] on
+OCaml.
+
 Each named integer field is an accessor named after
 it, each optional field that holds no record a presence `<name>_present`,
 and each field that holds a record an accessor that answers the view of
@@ -529,7 +546,8 @@ each record its module holds has a record type and a printer, `of_view`,
 which reads each field through its accessor, and `encode_at ~write`, which
 walks the plan from the values, writing them with `write`, and refuses a
 record whose values break a size, a presence or a check; `size` is the same
-walk with no write. The codec's own adds `decode`, `validate` and `encode`.
+walk with no write. The codec's own adds `decode` and `encode` (and Rust's
+`validate`).
 Each optional field of a record is a function of its own in `encode_at` and
 in the walk that finds the error, named with a prime that no accessor's
 name has, so each function stays small. `decode` is the check, then `of_view`; where the check fails,

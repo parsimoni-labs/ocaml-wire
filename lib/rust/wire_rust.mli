@@ -86,8 +86,7 @@
       the module's [Record], a field of bytes borrowing [buf];
       [encode(r, buf, off)]; and [size(r)], the bytes [encode] writes. Each
       record a field holds has its [Record] and [size]. A [Record] literal names
-      each field, as the labels of the OCaml [write] do, so [encode] takes the
-      place of [write].
+      each field.
     - For each of [~folds], [fold(buf, records, init, invalid, f)] under the
       fold's name, the OCaml [fold]: [records] places the records,
       [Records::BackToBack], [Records::Slots(stride)] or

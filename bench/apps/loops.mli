@@ -23,7 +23,7 @@ val frame_loss : bytes -> int
 
 val itch : Itch_workload.t -> bytes -> unit
 (** [itch t buf] is {!Itch_workload.drain} through the [iter] and the accessors
-    of the generated ITCH module, and [write] of the generated OUCH module for
+    of the generated ITCH module, and [encode] of the generated OUCH module for
     an order. *)
 
 val itch_stamped : Itch_workload.t -> bytes -> int array -> int
