@@ -11,11 +11,12 @@ module C = Lower_check
    its tree: it accepts with [()] and fails with [false]. *)
 let walk target p mode =
   let r = Ir.var "r" Window in
-  Lower_walk.run target p mode ~win:r
-    ~limit:(Lower_walk.int target.Target.pos 0)
-    ~known:0
-    ~fail:(fun _ _ -> Ir.Bool false)
-    ~accept:(fun _ _ -> Ir.Bool true)
+  Lower_walk_cuts.strip
+    (Lower_walk.run target p mode ~win:r
+       ~limit:(Lower_walk.int target.Target.pos 0)
+       ~known:0
+       ~fail:(fun _ _ -> Ir.Bool false)
+       ~accept:(fun _ _ -> Ir.Bool true))
 
 let size = Lower_walk.size
 
@@ -161,6 +162,42 @@ let items (target : Target.t) (Decl.T d) ~types ~readers ~left ~why =
     [ validate; decode; check ]
     folds
 
+(* The names of the functions of [items], a submodule's by its path. *)
+let fns_named items =
+  let fns = function Ir.Fn f -> [ f ] | Rec fs -> fs | _ -> [] in
+  let names prefix l =
+    List.concat_map
+      (fun i -> List.map (fun (f : Ir.fn) -> prefix ^ f.name) (fns i))
+      l
+  in
+  names "" items
+  @ List.concat_map
+      (function Ir.Sub (s, l) -> names (s ^ ".") l | _ -> [])
+      items
+
+(* [m] without the functions that call one it does not hold, and each of
+   those with the first callee it lacks. *)
+let close (m : Ir.modl) =
+  let fns = function Ir.Fn f -> [ f ] | Rec fs -> fs | _ -> [] in
+  let rec go dropped items =
+    let held = fns_named items in
+    let lacking (f : Ir.fn) =
+      List.find_opt (fun n -> not (List.mem n held)) (Lower_walk.callees f.body)
+      |> Option.map (fun n -> (f.name, "it calls " ^ n ^ ", which is left out"))
+    in
+    match List.concat_map (fun i -> List.filter_map lacking (fns i)) items with
+    | [] -> (items, dropped)
+    | ls ->
+        let kept =
+          List.filter
+            (fun i -> List.for_all (fun f -> lacking f = None) (fns i))
+            items
+        in
+        go (dropped @ ls) kept
+  in
+  let items, dropped = go [] m.items in
+  ({ m with items }, dropped)
+
 (* One concatenation, in this order: the types, these members, the members of
    the records, the loops, the reductions. Each lane adds its own line. The
    records' types and members are left out together where either is not
@@ -194,6 +231,15 @@ let lowered target (Decl.T d as decl) =
   let others = records @ loops @ reductions in
   let items =
     types @ items target decl ~types ~readers:others ~left ~why @ others
+  in
+  (* The functions the module keeps are cut; those {!close} leaves out keep
+     their walk whole, so that no function cut out of one is left behind. *)
+  let kept =
+    let m, _ = close { Ir.name = ""; doc = ""; wide = false; items } in
+    fns_named m.items
+  in
+  let items =
+    Lower_walk_cuts.items target ~cut:(fun name -> List.mem name kept) items
   in
   let wide =
     (match d.parts.record with Some (p, _) -> p.wide | None -> false)

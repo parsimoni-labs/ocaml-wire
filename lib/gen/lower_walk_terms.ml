@@ -90,6 +90,8 @@ type w = {
       (** Where a record of variable size kept apart ends, or a negative [int].
       *)
   placed : Ir.t option;  (** The size of the span a placing walk found. *)
+  section : string;
+      (** The case being walked, which names the functions cut in it. *)
 }
 
 let unsupported fmt = fail_unsupported fmt
@@ -320,6 +322,32 @@ let to_pos w e = conv ~from:w.vr ~into:w.pr e
 (* {1 State} *)
 
 let bind w name e = { w with env = Smap.add name e w.env }
+
+(* {1 Labels}
+
+   What a function cut out of a walk is named after, as the OCaml emitter
+   names it: the field it starts at, in the case it is in, or the case. *)
+
+let field_label w (f : field) =
+  let own = if f.name = "" then f.label else label f.name in
+  if w.section = "" then own else w.section ^ "_" ^ own
+
+let case_label (o : output) =
+  match String.index_opt o.id '_' with
+  | Some i when i > 1 && o.id.[0] = 'p' ->
+      String.sub o.id (i + 1) (String.length o.id - i - 1)
+  | _ -> label o.name
+
+let node_label w = function
+  | Prefix (f :: _, _) -> field_label w f
+  | Prefix ([], _) -> "prefix"
+  | Span _ -> "span"
+  | Tail _ -> "tail"
+  | Test _ -> "where"
+  | Region _ -> "region"
+  | Elems _ -> "elems"
+  | Act _ -> "action"
+  | Gate (_, o, _, _) -> case_label o ^ "_cases"
 
 let refine w conds =
   let ranges, facts = refined w.ranges w.facts conds in

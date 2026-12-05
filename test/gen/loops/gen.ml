@@ -61,9 +61,18 @@ let loops name =
   (match Ir.wf tree with Ok () -> () | Error e -> fail "%s: Ir.wf: %s" name e);
   let names = folds @ reduces in
   let iters = List.map Wire_gen.Parts.iter_of folds in
+  (* The functions Lower cuts out of a walk are named after it without
+     [fold_]: [step_tcp] out of [fold_step_frames]. *)
+  let cut n =
+    let s = step n in
+    if starts ~prefix:"fold_" s then String.sub s 5 (String.length s - 5) else s
+  in
   let mine (f : Ir.fn) =
     List.mem f.name (names @ iters @ helpers)
-    || List.exists (fun n -> starts ~prefix:(step n) f.name) names
+    || List.exists
+         (fun n ->
+           starts ~prefix:(step n) f.name || starts ~prefix:(cut n ^ "_") f.name)
+         names
   in
   let fns =
     List.concat_map

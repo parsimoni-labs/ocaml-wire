@@ -18,6 +18,11 @@ type t = {
   copies : bool;
       (** The code after a dispatch may be copied into its cases; otherwise it
           is joined, as Rust binds it in one [let]. *)
+  cuts : bool;
+      (** A long walk is cut into functions, which the compiler inlines up to a
+          budget and calls past it: ocamlopt's register allocator takes memory
+          faster than a function grows. A Rust walk stays one function, as
+          [Wire_rust] writes it. *)
 }
 
 val ocaml : t

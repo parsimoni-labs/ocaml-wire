@@ -10,6 +10,7 @@ module Layout = Wire.Private.Layout
 open Plan
 open Lower_walk_terms
 open Lower_walk_leaves
+module Cuts = Lower_walk_cuts
 
 type target = Lower_walk_terms.target =
   | Field of string
@@ -475,7 +476,7 @@ let rec walk w nodes p k =
           if List.exists (contains t) rest then walk w rest p k else w.found w p)
   | Some t, node :: _ when contains t node -> place w t node p
   | Some _, _ -> unplaced w nodes p k
-  | None, _ -> step w nodes p k
+  | None, node :: _ -> Cuts.mark (node_label w node) (step w nodes p k)
 
 (* The nodes before a placing walk's target: each span is tested, a region
    is its span, and no check is made. *)
@@ -678,11 +679,23 @@ and region w size ~at_most body rest p k =
 (* The case [gate] of a dispatch at [p], then [k]; measured to fit first in
    the walk that finds the error. *)
 and dispatch_case w (cond, presence, _, body) p ~copies k =
-  let go () = walk { (refine w [ cond ]) with tail = true; copies } body p k in
+  let go () =
+    walk
+      {
+        (refine w [ cond ]) with
+        tail = true;
+        copies;
+        section = case_label presence;
+      }
+      body p k
+  in
   if finds_error w then case_fits w presence body p go else go ()
 
 and dispatch w gates tree p ~copy k =
   hoist w gates tree p @@ fun w ->
+  let _, (first : output), _, _ = List.hd gates in
+  Cuts.mark (case_label first ^ "_cases")
+  @@
   let indexed = List.mapi (fun i g -> (i, g)) gates in
   let shared, case_shared, leaves = Dispatch_tree.reach tree in
   let copy = copy && w.copies * leaves <= max_copies in
@@ -705,7 +718,9 @@ and dispatch w gates tree p ~copy k =
   in
   let copies = if copy then w.copies * leaves else 1 in
   let case i =
-    dispatch_case w (List.nth gates i) p ~copies (finish ~fired:(Some i))
+    let ((_, (present : output), _, _) as gate) = List.nth gates i in
+    let case = dispatch_case w gate p ~copies (finish ~fired:(Some i)) in
+    if copy then Cuts.mark (case_label present) case else case
   in
   let rec emit t =
     match t.node with
@@ -871,6 +886,7 @@ let run ?(short = false) ?(eofs = false) ?(subs = []) ?ends
       subs;
       ends;
       placed = None;
+      section = "";
     }
   in
   let finish =
@@ -878,8 +894,9 @@ let run ?(short = false) ?(eofs = false) ?(subs = []) ?ends
     | None | Some End -> accept
     | Some _ -> fun w _ -> w.fail w Bounds
   in
-  params w plan ~inputs (fun w ->
-      walk w plan.nodes { var = None; at = 0 } finish)
+  Cuts.mark ""
+    (params w plan ~inputs (fun w ->
+         walk w plan.nodes { var = None; at = 0 } finish))
 
 let unsupported = unsupported
 let int = int

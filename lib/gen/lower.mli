@@ -27,3 +27,8 @@ val walk : Target.t -> Plan.t -> mode -> Ir.t
 val size : Ir.t -> int
 (** [size e] is the measure a cut is taken on, in place of the characters of
     text the OCaml emitter counts today. *)
+
+val close : Ir.modl -> Ir.modl * (string * string) list
+(** [close m] is [m] without the functions that call one it does not hold, and
+    those that call them in turn, and each function left out with the first
+    callee it lacks. *)

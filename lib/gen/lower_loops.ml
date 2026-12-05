@@ -35,78 +35,7 @@ let pcmp (t : Target.t) c a b : Ir.t = Cmp (t.pos, Signed, c, a, b)
 let pint (t : Target.t) n = int t.pos n
 let of_int (t : Target.t) e = W.conv ~from:Int ~into:t.pos e
 let to_int (t : Target.t) e = W.conv ~from:t.pos ~into:Int e
-
-(* The children of [e], each through [f]. *)
-let map f (e : Ir.t) : Ir.t =
-  let l = List.map f in
-  let args = List.map (fun (lab, a) -> (lab, f a)) in
-  match e with
-  | Var _ | Int _ | Bool _ | Length _ | Load _ | Extern _ | Invalid_arg _
-  | Str _ ->
-      e
-  | Op (r, o, a, b) -> Op (r, o, f a, f b)
-  | Checked (r, o, a, b, c) -> Checked (r, o, f a, f b, f c)
-  | Cmp (r, s, c, a, b) -> Cmp (r, s, c, f a, f b)
-  | Not a -> Not (f a)
-  | And (a, b) -> And (f a, f b)
-  | Or (a, b) -> Or (f a, f b)
-  | Conv c -> Conv { c with e = f c.e }
-  | Wrap (c, a) -> Wrap (c, f a)
-  | Unwrap (c, a) -> Unwrap (c, f a)
-  | Index (v, a) -> Index (v, f a)
-  | Store s -> Store { s with value = f s.value }
-  | Guard g ->
-      Guard
-        {
-          g with
-          of_ = f g.of_;
-          at = f g.at;
-          len = f g.len;
-          fails = f g.fails;
-          ok = f g.ok;
-          fail = f g.fail;
-        }
-  | Within w -> Within { w with of_ = f w.of_; at = f w.at; in_ = f w.in_ }
-  | Let (x, a, b) -> Let (x, f a, f b)
-  | Mut (x, a, b) -> Mut (x, f a, f b)
-  | Set (x, a) -> Set (x, f a)
-  | Seq es -> Seq (l es)
-  | If (a, b, c) -> If (f a, f b, f c)
-  | Switch (a, cases, d) ->
-      Switch (f a, List.map (fun (n, b) -> (n, f b)) cases, f d)
-  | Match (a, arms) ->
-      Match (f a, List.map (fun (c, xs, b) -> (c, xs, f b)) arms)
-  | While (a, b) -> While (f a, f b)
-  | Each e ->
-      let over : Ir.over =
-        match e.over with Chunks (v, n) -> Chunks (v, f n) | p -> p
-      in
-      Each { e with over; body = f e.body }
-  | Join j -> Join { j with body = f j.body; in_ = f j.in_ }
-  | Jump (n, es) -> Jump (n, l es)
-  | Lambda (ps, b) -> Lambda (ps, f b)
-  | Call (n, xs) -> Call (n, args xs)
-  | Rt (n, xs) -> Rt (n, args xs)
-  | Apply (g, xs) -> Apply (f g, args xs)
-  | Make (c, es) -> Make (c, l es)
-  | Tuple es -> Tuple (l es)
-  | Let_tuple (xs, a, b) -> Let_tuple (xs, f a, f b)
-  | Get (a, n) -> Get (f a, n)
-  | Err { at; field; error } ->
-      let error : Ir.error =
-        match error with
-        | Eof { expected; got } -> Eof { expected = f expected; got = f got }
-        | Enum (v, vs) -> Enum (f v, vs)
-        | Tag v -> Tag (f v)
-        | Range v -> Range (f v)
-        | Constraint (p, v) -> Constraint (p, Option.map f v)
-        | Static _ -> error
-      in
-      Err { at = f at; field; error }
-  | Fail a -> Fail (f a)
-  | Catch c -> Catch { c with body = f c.body; handler = f c.handler }
-  | Return a -> Return (f a)
-  | Lane (ln, es) -> Lane (ln, l es)
+let map = Lower_walk_tree.map
 
 (* The walk [e] with each field [ahead] names bound to the value given, as
    the walk binds a field it reads, and the fields so bound. *)

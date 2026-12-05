@@ -285,35 +285,41 @@ let field_in w g ~words ~bitwords ~d f =
    range of their shared word tested at once. *)
 let rec prefix_fields w ~field_in ~bitwords ~finish = function
   | [] -> finish w
-  | f :: rest -> (
-      let next w rest = prefix_fields w ~field_in ~bitwords ~finish rest in
-      let range =
-        match rest with g' :: _ -> word_range_of w bitwords f g' | [] -> None
-      in
-      match (range, rest) with
-      | Some (word, lo, hi), g' :: rest' ->
-          let w, binds =
-            List.fold_left
-              (fun (w, acc) f ->
-                if Sset.mem f.id w.live then
-                  let x, v, w = field_in w f in
-                  (w, (x, v) :: acc)
-                else (w, acc))
-              (w, []) [ f; g' ]
-          in
-          let conds = List.map (fun c -> c.cond) (f.checks @ g'.checks) in
-          let body =
-            Ir.If
-              ( outside_range w (Ir.Var word) ~lo ~hi,
-                w.fail w Bounds,
-                next (refine w conds) rest' )
-          in
-          List.fold_left (fun acc (x, v) -> Ir.Let (x, v, acc)) body binds
-      | _ ->
-          if Sset.mem f.id w.live then
-            let x, v, w = field_in w f in
-            Ir.Let (x, v, checks w f (fun w -> next w rest))
-          else checks w f (fun w -> next w rest))
+  | f :: rest ->
+      Lower_walk_cuts.mark (field_label w f)
+      @@ prefix_field w ~field_in ~bitwords ~finish f rest
+
+and prefix_field w ~field_in ~bitwords ~finish f rest =
+  begin
+    let next w rest = prefix_fields w ~field_in ~bitwords ~finish rest in
+    let range =
+      match rest with g' :: _ -> word_range_of w bitwords f g' | [] -> None
+    in
+    match (range, rest) with
+    | Some (word, lo, hi), g' :: rest' ->
+        let w, binds =
+          List.fold_left
+            (fun (w, acc) f ->
+              if Sset.mem f.id w.live then
+                let x, v, w = field_in w f in
+                (w, (x, v) :: acc)
+              else (w, acc))
+            (w, []) [ f; g' ]
+        in
+        let conds = List.map (fun c -> c.cond) (f.checks @ g'.checks) in
+        let body =
+          Ir.If
+            ( outside_range w (Ir.Var word) ~lo ~hi,
+              w.fail w Bounds,
+              next (refine w conds) rest' )
+        in
+        List.fold_left (fun acc (x, v) -> Ir.Let (x, v, acc)) body binds
+    | _ ->
+        if Sset.mem f.id w.live then
+          let x, v, w = field_in w f in
+          Ir.Let (x, v, checks w f (fun w -> next w rest))
+        else checks w f (fun w -> next w rest)
+  end
 
 (* The fields that follow a prefix of constant offset, within the word past
    its end, which its shared words may cover. *)

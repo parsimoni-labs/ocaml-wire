@@ -12,3 +12,23 @@ val calls : string -> Ir.t -> bool
 
 val callees : Ir.t -> string list
 (** [callees e] is the functions of the module [e] calls. *)
+
+val map : (Ir.t -> Ir.t) -> Ir.t -> Ir.t
+(** [map f e] is [e] with each of its children through [f]. *)
+
+val children : Ir.t -> Ir.t list
+(** [children e] is the terms [e] holds. *)
+
+val exists : (Ir.t -> bool) -> Ir.t -> bool
+(** [exists p e] is [true] iff [p] holds of [e] or of a term it holds. *)
+
+val binds : Ir.t -> Ir.var list
+(** [binds e] is the variables [e] binds for its children. *)
+
+val free : Ir.t -> Ir.var list
+(** [free e] is the variables [e] reads or assigns but does not bind, in the
+    order they first appear. *)
+
+val rename : (Ir.var -> Ir.var) -> Ir.t -> Ir.t
+(** [rename s e] is [e] with each variable it reads, assigns or iterates over
+    replaced by its image by [s]. *)
