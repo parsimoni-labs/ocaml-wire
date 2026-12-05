@@ -22,6 +22,8 @@ type cx = {
       (** Each variant's cases, by its path from the module's top. *)
   scope : string;  (** The path of the submodule printed, ending in a dot. *)
   fns : string list;  (** The module's functions, which no local shadows. *)
+  branded : (string * int list) list;
+      (** The positions of the branded windows each function takes. *)
 }
 
 (* The fields of the record [name], in the submodule printed or, by its
@@ -33,7 +35,15 @@ let record_fields cx name =
 
 (* A window is a buffer and the offset of its first byte: a variable held as
    [orep], or none, plus a constant. *)
-type win = { buf : string; off : string option; orep : Ir.rep; k : int }
+type win = {
+  buf : string;
+  off : string option;
+  orep : Ir.rep;
+  k : int;
+  untagged : string option;
+      (** On OxCaml, [off] as the [int64_u] a load of more than a byte takes,
+          bound once. *)
+}
 
 (* How a variable is read: as itself, through the [ref] of a slot on OCaml,
    as an OxCaml [let mutable], through a [Target.cell], or as a window. *)
@@ -51,6 +61,9 @@ type env = {
   loops : string list;  (** The joins in scope that jump to themselves. *)
   closure : bool;  (** Inside a closure, where a [Return] raises. *)
   raises : bool ref;  (** A [Return] raised: the function catches it. *)
+  brands : (int * string) list;
+      (** The branded windows of the function, by id: the names of their
+          ['b Buf.t], which a call passes on to a branded parameter. *)
 }
 
 (* {1 Names} *)
@@ -99,7 +112,7 @@ let bind_var env (v : Ir.var) =
   let n = fresh env v.name in
   let slot =
     match v.ty with
-    | Window -> Win { buf = n; off = None; orep = Int; k = 0 }
+    | Window -> Win { buf = n; off = None; orep = Int; k = 0; untagged = None }
     | _ -> Plain n
   in
   (bind env v slot, n)
@@ -201,6 +214,20 @@ and read (v : Ir.var) e =
   || List.exists (read v) (children e)
 
 let rec exists f e = f e || List.exists (exists f) (children e)
+
+(* The loads and stores of more than a byte in [e] of the windows [ids] or
+   of a window at a constant offset in one. *)
+let rec multi_byte ids (e : Ir.t) =
+  let below ids = List.fold_left (fun n c -> n + multi_byte ids c) 0 in
+  match e with
+  | (Load { win; width; _ } | Store { win; width; _ })
+    when width <> W8 && List.mem win.id ids ->
+      1 + below ids (children e)
+  | Guard { win = w; of_ = Var v; at = Int _; _ }
+  | Within { win = w; of_ = Var v; at = Int _; _ }
+    when List.mem v.id ids ->
+      below (w.id :: ids) (children e)
+  | _ -> below ids (children e)
 
 let occurs (v : Ir.var) e =
   exists (fun e -> List.exists (fun (w : Ir.var) -> w.id = v.id) (reads e)) e
@@ -444,9 +471,12 @@ let addr cx w ~at ~(width : Ir.width) =
   | Some o, Int, W8 -> `Int (plus o)
   | Some o, Int, _ when not cx.ox -> `Int (plus o)
   | Some o, Int, _ ->
-      `At
-        (if k = 0 then Fmt.str "(Int64_u.of_int %s)" o
-         else Fmt.str "(Int64_u.add (Int64_u.of_int %s) #%dL)" o k)
+      let u =
+        match w.untagged with
+        | Some u -> u
+        | None -> Fmt.str "(Int64_u.of_int %s)" o
+      in
+      `At (if k = 0 then u else Fmt.str "(Int64_u.add %s #%dL)" u k)
   | Some o, U64, W8 -> `Int (Fmt.kstr plus "(B.offset %s)" o)
   | Some o, U64, _ ->
       `At
@@ -646,7 +676,7 @@ let var env v =
 let window env (v : Ir.var) =
   match slot env v with
   | Win w -> w
-  | Plain n -> { buf = n; off = None; orep = Int; k = 0 }
+  | Plain n -> { buf = n; off = None; orep = Int; k = 0; untagged = None }
   | Deref _ | Mutable _ | Cell _ -> fail "the window %s is mutable" v.name
 
 let set env (v : Ir.var) x =
@@ -877,7 +907,23 @@ and args env l =
   String.concat " " (List.map one l)
 
 and call env f l =
-  match l with [] -> f | l -> Fmt.str "(%s %s)" f (args env l)
+  match l with
+  | [] -> f
+  | l -> (
+      match List.assoc_opt f env.cx.branded with
+      | None -> Fmt.str "(%s %s)" f (args env l)
+      | Some ks ->
+          (* A branded window passes on its ['b Buf.t]. *)
+          let one k ((lbl : Ir.label), e) =
+            match (e : Ir.t) with
+            | Var v when List.mem k ks && List.mem_assoc v.id env.brands -> (
+                let n = List.assoc v.id env.brands in
+                match lbl with
+                | Pos -> n
+                | Lab l | Opt l -> Fmt.str "~%s:%s" l n)
+            | _ -> args env [ (lbl, e) ]
+          in
+          Fmt.str "(%s %s)" f (String.concat " " (List.mapi one l)))
 
 (* A function of the runtime: [Unchecked]'s scans are [L]'s on OxCaml, as its
    loads are, and a window they take is its buffer and its offset. *)
@@ -1049,7 +1095,7 @@ and open_window env win of_ at ~in_ =
       | e ->
           let x = expr env e in
           let n = fresh env "buf" in
-          ( { buf = n; off = None; orep = Int; k = 0 },
+          ( { buf = n; off = None; orep = Int; k = 0; untagged = None },
             Fmt.str "let %s = %s in\n" n x )
     in
     match (at : Ir.t) with
@@ -1060,10 +1106,25 @@ and open_window env win of_ at ~in_ =
         let a = expr env at in
         match base with
         | { off = None; k = 0; _ } when ident a ->
-            (bind env win (Win { base with off = Some a; orep = rep }), pre)
+            (* On OxCaml, the offset of two loads of more than a byte or
+               more is untagged once. *)
+            if env.cx.ox && rep = Int && multi_byte [ win.id ] in_ >= 2 then
+              let u = fresh env "o" in
+              ( bind env win
+                  (Win { base with off = Some a; orep = rep; untagged = Some u }),
+                pre ^ Fmt.str "let %s = Int64_u.of_int %s in\n" u a )
+            else (bind env win (Win { base with off = Some a; orep = rep }), pre)
         | _ ->
             let n = fresh env win.name in
-            ( bind env win (Win { base with off = Some n; orep = rep; k = 0 }),
+            ( bind env win
+                (Win
+                   {
+                     base with
+                     off = Some n;
+                     orep = rep;
+                     k = 0;
+                     untagged = None;
+                   }),
               pre ^ Fmt.str "let %s = %s in\n" n (window_at env.cx base rep a)
             ))
 
@@ -1198,8 +1259,15 @@ and frames env ~vars ~over ~body ~collect =
         in
         ( Fmt.str "(%s / %s)" room size,
           Fmt.str "let %s = %s in\n" fname off,
-          bind env f (Win { buf = w.buf; off = Some fname; orep = Int; k = 0 })
-        )
+          bind env f
+            (Win
+               {
+                 buf = w.buf;
+                 off = Some fname;
+                 orep = Int;
+                 k = 0;
+                 untagged = None;
+               }) )
     | Pairs (offs, lens), [ off; len ] ->
         let o = var env offs and l = var env lens in
         let env, fo = bind_var env off in
@@ -1290,14 +1358,20 @@ let locals (f : Ir.fn) =
 let brands (f : Ir.fn) =
   List.filter_map (function Ir.Brand v -> Some v | _ -> None) f.attrs
 
-(* The windows [brands] as the [bytes] the body reads. *)
+(* The windows [brands] as the [bytes] the body reads, under names of
+   their own: the environment that reads them, and their bindings. *)
 let unbranded env brands =
-  String.concat ""
-    (List.map
-       (fun v ->
-         let n = var env v in
-         Fmt.str "let %s = (%s : _ %s.Buf.t :> bytes) in\n" n n rt)
-       brands)
+  List.fold_left
+    (fun (env, pre) (v : Ir.var) ->
+      let n = var env v in
+      let b = fresh env (n ^ "_bytes") in
+      let env =
+        bind env v
+          (Win { buf = b; off = None; orep = Int; k = 0; untagged = None })
+      in
+      ( { env with brands = (v.id, n) :: env.brands },
+        pre ^ Fmt.str "let %s = (%s : _ %s.Buf.t :> bytes) in\n" b n rt ))
+    (env, "") brands
 
 let fn cx ~kw ?(rec_ = false) (f : Ir.fn) =
   let names = Hashtbl.create 16 in
@@ -1312,6 +1386,7 @@ let fn cx ~kw ?(rec_ = false) (f : Ir.fn) =
       loops = [];
       closure = false;
       raises = ref false;
+      brands = [];
     }
   in
   let brands = brands f in
@@ -1325,7 +1400,8 @@ let fn cx ~kw ?(rec_ = false) (f : Ir.fn) =
   let attrs =
     if f.params = [] then "" else String.concat "" (List.map (attr cx) f.attrs)
   in
-  let body = unbranded env brands ^ term env ~tail:true f.body in
+  let env, pre = unbranded env brands in
+  let body = pre ^ term env ~tail:true f.body in
   let body =
     if !(env.raises) then
       Fmt.str
@@ -1641,6 +1717,27 @@ let cx target (m : Ir.modl) =
     | Sub (_, is) -> List.fold_left fns acc is
     | Record _ | Type _ | Variant _ -> acc
   in
+  let rec branded acc (i : Ir.item) =
+    match i with
+    | Fn f -> (
+        let ids =
+          List.filter_map
+            (function Ir.Brand v -> Some v.id | _ -> None)
+            f.attrs
+        in
+        match
+          List.filteri
+            (fun _ x -> x >= 0)
+            (List.mapi
+               (fun k (_, (v : Ir.var)) -> if List.mem v.id ids then k else -1)
+               f.params)
+        with
+        | [] -> acc
+        | ks -> (f.name, ks) :: acc)
+    | Rec fs -> List.fold_left branded acc (List.map (fun f -> Ir.Fn f) fs)
+    | Sub (_, is) -> List.fold_left branded acc is
+    | Record _ | Type _ | Variant _ -> acc
+  in
   {
     target;
     ox = target.Target.local;
@@ -1649,6 +1746,7 @@ let cx target (m : Ir.modl) =
     variants = List.fold_left (variants "") [] m.items;
     scope = "";
     fns = List.fold_left fns [] m.items;
+    branded = List.fold_left branded [] m.items;
   }
 
 (* What the body reads of the runtime under short names, the proofs that a
