@@ -282,5 +282,9 @@ val pp : Format.formatter -> t -> unit
 val wf : modl -> (unit, string) result
 (** [wf m] checks that each variable is bound once, each load and store lies
     inside its window, each {!constructor-Within} at a position the caller gives
-    holds the bytes the function's {!field-requires} state, and each call meets
-    its callee's {!field-requires}; the error names the first that does not. *)
+    holds the bytes the function's {!field-requires} state, each guard lies in a
+    window whose end a guard, the function's {!constructor-Spans} or its
+    caller's test states, as does each {!constructor-Within} at a position the
+    function makes in a window that holds bytes only its caller's tests
+    establish, and each call meets its callee's {!field-requires}; the error
+    names the first that does not. *)
