@@ -280,6 +280,26 @@ let prefix_short w fields size p k =
   in
   go { w with here = p } fields
 
+(* [w] knowing the load of the bytes of [f] at [k] of [g] little-endian
+   where [f] is of 16 bits read big-endian and values are [int64_u]
+   ({!w.raws}), which a test of [f] against a constant reads. *)
+let with_raw w g ~k (f : field) =
+  match (w.vr, f.store) with
+  | Ir.U64, Layout.Int { width = 16; signed = false; endian = T.Big } ->
+      let load : Ir.t =
+        Load
+          {
+            win = g;
+            at = k;
+            width = W16;
+            endian = Little;
+            sign = Unsigned;
+            into = U64;
+          }
+      in
+      { w with raws = (f.id, load) :: w.raws }
+  | _ -> w
+
 (* The term of the field [f] read in [g] at [d], with [w] knowing it. *)
 let field_in w g ~words ~bitwords ~d f =
   let v = field_value w g ~words ~bitwords ~k:(d + f.offset) f in
@@ -299,15 +319,15 @@ let field_in w g ~words ~bitwords ~d f =
 
 (* The fields of a prefix and their checks, two fields whose checks are one
    range of their shared word tested at once. *)
-let rec prefix_fields w ~field_in ~bitwords ~finish = function
+let rec prefix_fields w ~field_in ~raw ~bitwords ~finish = function
   | [] -> finish w
   | f :: rest ->
       Lower_walk_cuts.mark (field_label w f)
-      @@ prefix_field w ~field_in ~bitwords ~finish f rest
+      @@ prefix_field w ~field_in ~raw ~bitwords ~finish f rest
 
-and prefix_field w ~field_in ~bitwords ~finish f rest =
+and prefix_field w ~field_in ~raw ~bitwords ~finish f rest =
   begin
-    let next w rest = prefix_fields w ~field_in ~bitwords ~finish rest in
+    let next w rest = prefix_fields w ~field_in ~raw ~bitwords ~finish rest in
     let range =
       match rest with g' :: _ -> word_range_of w bitwords f g' | [] -> None
     in
@@ -333,6 +353,7 @@ and prefix_field w ~field_in ~bitwords ~finish f rest =
     | _ ->
         if Sset.mem f.id w.live then
           let x, v, w = field_in w f in
+          let w = raw w f in
           read_into w x v (checks w f (fun w -> next w rest))
         else checks w f (fun w -> next w rest)
   end
@@ -360,6 +381,7 @@ let prefix w fields size p ~need ~after k =
           (fun w words bitwords ->
             prefix_fields w
               ~field_in:(fun w f -> field_in w g ~words ~bitwords ~d f)
+              ~raw:(fun w f -> with_raw w g ~k:(d + f.offset) f)
               ~bitwords
               ~finish:(fun w -> k w { p with at = extent p.at size })
               fields))

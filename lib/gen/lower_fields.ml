@@ -112,6 +112,38 @@ let raw win (f : field) : Ir.t =
            (uint_chunks ~bytes ~endian))
   | Bytes _ -> fail "the field of bytes %s: not written" f.name
 
+(* The plain value of [f] in [win], which holds [known] bytes, where integers
+   are held as OxCaml holds them ([wide]): a word of 16 bits read through the
+   32-bit load that ends or starts on it inside those bytes, one load and one
+   swap with none of the extensions a 16-bit swap costs, and one that the
+   accessors of the fields beside it load too. *)
+let raw_in ~wide ~known win (f : field) : Ir.t =
+  let word16 at (e : T.endian) =
+    let load32 k = load ~sign:Signed win k 4 e in
+    let high x = Ir.Op (Int, Shr, x, int 16) in
+    match e with
+    | (Big | Little) when not wide -> None
+    | Big when at >= 2 -> Some (load32 (at - 2))
+    | Big when at + 4 <= known -> Some (high (load32 at))
+    | Little when at + 4 <= known -> Some (load32 at)
+    | Little when at >= 2 -> Some (high (load32 (at - 2)))
+    | _ -> None
+  in
+  let part x ~shift ~width =
+    let v = if shift = 0 then x else Ir.Op (Int, Shr, x, int shift) in
+    Ir.Op (Int, And, v, int (mask width))
+  in
+  match f.store with
+  | Int { width = 16; signed = false; endian } -> (
+      match word16 f.offset endian with
+      | Some x -> part x ~shift:0 ~width:16
+      | None -> raw win f)
+  | Bits { base = U16 e; shift; width } -> (
+      match word16 f.offset e with
+      | Some x -> part x ~shift ~width
+      | None -> raw win f)
+  | _ -> raw win f
+
 (* [x], the plain value of [f], typed. *)
 let typed t (f : field) (x : Ir.t) : Ir.t =
   if f.bit then Cmp (rep f, Unsigned, Ne, x, Int (rep f, 0L))

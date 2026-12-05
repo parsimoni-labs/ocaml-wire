@@ -957,6 +957,7 @@ let start ~short ~eofs ~subs ~ends ~origin (t : Target.t) (plan : Plan.t) mode
     record = [];
     joins = ref 0;
     slots = Smap.empty;
+    raws = [];
   }
 
 (* The slots of a walk of [plan] in [mode], {!w.slots}: the outputs it hands
