@@ -64,20 +64,18 @@ Tiny OxCaml
 Ethernet OCaml
   min_size: printed
   check': printed
-  refused_record: printed
-  refused: printed
   validate: printed, CheckProof
   decode: refused, Named record: the type it names is not printed, refused for its own node
   check: printed, CheckProof
   fold_step_within: printed, StepProof
   fold_step: printed, StepProof
-  dst: refused, String: F* has no model of an OCaml string
-  src: refused, String: F* has no model of an OCaml string
+  dst: refused, String Fixed: F* has no model of an OCaml string
+  src: refused, String Fixed: F* has no model of an OCaml string
   ether_type: printed
   set_ether_type: printed, WriteProof
   too_short: printed
-  first_error: refused, String: F* has no model of an OCaml string
-  write: refused, String: F* has no model of an OCaml string
+  first_error: refused, String Fixed: F* has no model of an OCaml string
+  write: refused, String Fixed: F* has no model of an OCaml string
   encode: refused, Named record: the type it names is not printed, refused for its own node
   size: refused, Named record: the type it names is not printed, refused for its own node
   fold_step_frames_short: refused, a While without a Decreases measure: F* cannot prove it ends
@@ -97,20 +95,18 @@ Ethernet OCaml
 Ethernet OxCaml
   min_size: printed
   check': printed
-  refused_record: printed
-  refused: printed
   validate: printed, OxCheckProof
   decode: refused, Named record: the type it names is not printed, refused for its own node
   check: printed, OxCheckProof
   fold_step_within: printed, OxStepProof
   fold_step: printed, OxStepProof
-  dst: refused, String: F* has no model of an OCaml string
-  src: refused, String: F* has no model of an OCaml string
+  dst: refused, String Fixed: F* has no model of an OCaml string
+  src: refused, String Fixed: F* has no model of an OCaml string
   ether_type: printed
   set_ether_type: printed, OxWriteProof
   too_short: printed
-  first_error: refused, String: F* has no model of an OCaml string
-  write: refused, String: F* has no model of an OCaml string
+  first_error: refused, String Fixed: F* has no model of an OCaml string
+  write: refused, String Fixed: F* has no model of an OCaml string
   encode: refused, Named record: the type it names is not printed, refused for its own node
   size: refused, Named record: the type it names is not printed, refused for its own node
   step_frames_record: printed, OxFramesProof
@@ -131,12 +127,12 @@ Gate OCaml
   check_o_a: printed
   check_x: printed
   check': printed
-  refused_o_x: printed
-  refused_x: printed
-  refused_o_cases: printed
   refused_span: printed
-  refused_x2: printed
+  refused_x: printed
   refused_record: printed
+  refused_span2: printed
+  refused_x2: printed
+  refused_record2: printed
   refused: printed
   validate: printed, CheckProof
   check: printed, CheckProof
@@ -178,12 +174,12 @@ Gate OxCaml
   check_o_a: printed
   check_x: printed
   check': printed
-  refused_o_x: printed
-  refused_x: printed
-  refused_o_cases: printed
   refused_span: printed
-  refused_x2: printed
+  refused_x: printed
   refused_record: printed
+  refused_span2: printed
+  refused_x2: printed
+  refused_record2: printed
   refused: printed
   validate: printed, OxCheckProof
   check: printed, OxCheckProof
@@ -228,11 +224,12 @@ Region OCaml
   refused_span: printed
   refused_x: printed
   refused_o_cases: printed
+  refused_record: printed
   refused_o_x: printed
   refused_o_a: printed
   refused_x2: printed
   refused_o_cases2: printed
-  refused_record: printed
+  refused_record2: printed
   refused: printed
   validate: printed, CheckProof
   check: printed, CheckProof
@@ -281,11 +278,12 @@ Region OxCaml
   refused_span: printed
   refused_x: printed
   refused_o_cases: printed
+  refused_record: printed
   refused_o_x: printed
   refused_o_a: printed
   refused_x2: printed
   refused_o_cases2: printed
-  refused_record: printed
+  refused_record2: printed
   refused: printed
   validate: printed, OxCheckProof
   check: printed, OxCheckProof

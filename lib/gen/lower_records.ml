@@ -499,7 +499,7 @@ let write_doc (target : Target.t) ~checks fields =
 
 (* The raises of a write on OCaml, out of line: the record past the end of
    its buffer, and where it has [checks], one that fails them. *)
-let cold (target : Target.t) ~codec ~size ~checks =
+let raises (target : Target.t) ~codec ~size ~checks =
   if target.slices then []
   else
     too_short_fn ~codec ~size
@@ -541,7 +541,7 @@ let write (target : Target.t) ~codec ~maps ~(plan : Plan.t) ~size =
   let body = List.fold_right (fun (_, _, x, v) b -> Ir.Let (x, v, b)) ps body in
   let mapped = List.exists (fun (f : field) -> Option.is_some f.map) fields in
   let doc = write_doc target ~checks fields in
-  cold target ~codec ~size ~checks
+  raises target ~codec ~size ~checks
   @ (if tests = [] then [] else [ first_error target ~codec ~size xs ])
   @ [
       (* Rust has no labelled arguments: a [Record] literal names the
