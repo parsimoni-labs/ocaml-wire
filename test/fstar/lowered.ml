@@ -1,6 +1,7 @@
 (* lowered.exe prints what the F* proof covers of the modules Lower writes
    for the proved codecs Tiny, Ethernet, Gate and Region, each folding the
-   fields their proofs read, for the OCaml and OxCaml targets: runtest
+   fields their proofs read, for the OCaml and OxCaml targets, and the files
+   of each proof: runtest
    compares it with lowered.expected. lowered.exe DIR writes their F* files
    and 3D in DIR, for F* to check; lowered.exe ir prints the trees. *)
 
@@ -63,7 +64,7 @@ let write dir =
 
 let coverage () =
   List.iter
-    (fun (name, (m, _, _)) ->
+    (fun (name, (m, st, _)) ->
       let ms =
         List.map
           (fun t -> (t, Wire_gen.ir t m))
@@ -80,7 +81,11 @@ let coverage () =
                   Fmt.pr "  %s: printed, %s@." f (String.concat ", " ts)
               | Refused why -> Fmt.pr "  %s: refused, %s@." f why)
             members)
-        (Wire_fstar.Private.coverage ms))
+        (Wire_fstar.Private.coverage ms);
+      match Wire_fstar.Private.files ~codec:name st ms with
+      | Ok files ->
+          Fmt.pr "%s files: %s@." name (String.concat " " (List.map fst files))
+      | Error why -> Fmt.pr "%s files: refused, %s@." name why)
     (modules ())
 
 let () =

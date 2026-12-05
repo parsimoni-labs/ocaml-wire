@@ -188,6 +188,49 @@ let test_theorems () =
       "(fun x0 x1 -> Some (x0, x1))";
     ]
 
+(* A function cut out of a walk takes as given what its caller holds: the
+   bytes of a window it opens at its position, where a flag it takes is set
+   if under one, and the range of a value it wraps in a carrier. *)
+let test_cut_binders () =
+  let tiny = Trees.tiny ~ox:false in
+  let buf = Ir.var "buf" Window and known = Ir.var "known" Bool in
+  let base = Ir.var "base" (Rep Int) and x = Ir.var "x" (Rep Int) in
+  let g = Ir.var "g" Window in
+  let u16 w : Ir.t =
+    Load
+      {
+        win = w;
+        at = 0;
+        width = W16;
+        endian = Big;
+        sign = Unsigned;
+        into = Int;
+      }
+  in
+  let within win of_ known in_ : Ir.t =
+    Within { win; of_ = Var of_; at = Var base; known; in_ }
+  in
+  let fn name params ret body =
+    Ir.Fn { name; params; requires = []; ret; attrs = []; body; doc = None }
+  in
+  let items =
+    [
+      fn "frame"
+        [ (Pos, buf); (Lab "known", known); (Pos, base) ]
+        (Rep Int)
+        (If (Var known, within g buf 2 (u16 g), Int (Int, 0L)));
+      fn "wrapped" [ (Pos, x) ] (Carrier U8) (Wrap (U8, Var x));
+    ]
+  in
+  let fs =
+    get (files [ (Target.ocaml, { tiny with items = items @ tiny.items }) ])
+  in
+  has ~what:"Tiny.Step.fst" (file "Tiny.Step.fst" fs)
+    [
+      "(base:P.int{(known ==> (0 <= base /\\ base + 2 <= P.length buf))})";
+      "let wrapped (x:R.uint8)";
+    ]
+
 (* The refusals, each the node, type or shape F* has no model of and why,
    in one list. *)
 let test_refusals () =
@@ -362,6 +405,7 @@ let suite =
       Alcotest.test_case "members" `Quick test_members;
       Alcotest.test_case "stores" `Quick test_stores;
       Alcotest.test_case "theorems" `Quick test_theorems;
+      Alcotest.test_case "cut binders" `Quick test_cut_binders;
       Alcotest.test_case "refusals" `Quick test_refusals;
       Alcotest.test_case "refused members" `Quick test_refused_members;
       Alcotest.test_case "refused" `Quick test_refused;

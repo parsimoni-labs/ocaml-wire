@@ -1276,12 +1276,46 @@ let entry_requires env (f : Ir.fn) (v : Ir.var) n =
       ]
   | _ -> []
 
+(* The carrier the int [v] is wrapped in, where [f] wraps it, or its
+   conversion, in one: what [v]'s binder states, which the caller that
+   computed it establishes, as a function cut out of a walk takes it. *)
+let carrier_of (f : Ir.fn) (v : Ir.var) =
+  let rec go acc (e : Ir.t) =
+    let acc =
+      match e with
+      | Wrap (c, (Var u | Conv { e = Var u; _ })) when u.id = v.id -> c :: acc
+      | _ -> acc
+    in
+    List.fold_left go acc (children e)
+  in
+  match List.sort_uniq compare (go [] f.body) with
+  | [ ((U8 | U16 | U32 | U63 | S8 | S16 | S32) as c) ] -> Some c
+  | _ -> None
+
+(* The bound below which an [int64] wrapped in the carrier [c] lies. *)
+let carrier_bound : Ir.carrier -> string option = function
+  | U8 -> Some "256"
+  | U16 -> Some "65536"
+  | U32 -> Some "4294967296"
+  | U63 -> Some "4611686018427387904"
+  | _ -> None
+
 let value_binder env (f : Ir.fn) (v : Ir.var) =
   let n = bind env v in
-  let t = ty env v.ty in
+  let carrier = carrier_of f v in
+  let t =
+    match (v.ty, carrier) with
+    | Rep Int, Some c -> ty env (Carrier c)
+    | _ -> ty env v.ty
+  in
+  let bound =
+    match (v.ty, Option.bind carrier carrier_bound) with
+    | Rep U64, Some b -> [ Fmt.str "%s < %s" n b ]
+    | _ -> []
+  in
   match
     List.filter_map (refinement env f v n) f.requires
-    @ view_requires env f v @ entry_requires env f v n
+    @ view_requires env f v @ entry_requires env f v n @ bound
   with
   | [] -> Fmt.str "(%s:%s)" n t
   | rs -> Fmt.str "(%s:%s{%s})" n t (String.concat " /\\ " rs)

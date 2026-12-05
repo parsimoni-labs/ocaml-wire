@@ -629,8 +629,24 @@ type frame = {
   args : string;
   slice : string;
   current : string;
+  need : int;  (** The bytes the loop knows the frame holds. *)
   facts : fact list;
+  cuts : Ir.fn list;
+      (** The functions of the scanner the walk calls, each after those it
+          calls: the pieces of a walk cut into functions. *)
 }
+
+(* The functions of [sc] that [f] calls, itself or through them, each after
+   those it calls. *)
+let called sc (f : Ir.fn) =
+  let rec go acc name =
+    if List.exists (fun (g : Ir.fn) -> g.name = name) acc then acc
+    else
+      match Hashtbl.find_opt sc.sfns name with
+      | None -> acc
+      | Some g -> g :: List.fold_left go acc (callees g)
+  in
+  List.rev (List.fold_left go [] (callees f))
 
 let param_of (f : Ir.fn) what pick =
   match List.find_map (fun (_, v) -> pick v) f.params with
@@ -684,7 +700,9 @@ let frame_of ~codec ~kind ~index sc (f : Ir.fn) =
     args = String.concat " " (names @ if stride = [] then [] else [ "stride" ]);
     slice = Fmt.str "(Seq.slice %s %s (%s + %s))" buf base base stop;
     current;
+    need;
     facts = fn_facts ~ox sc f;
+    cuts = called sc f;
   }
 
 let frame_header ppf fr =
@@ -692,7 +710,7 @@ let frame_header ppf fr =
     ~m:(fr.fcodec ^ "." ^ fr.walk ^ "Proof")
     (Fmt.str "that %s is the parser 3d.exe writes" fr.what)
 
-let frame_iface fr ~outs ~need =
+let frame_iface fr ~outs =
   Fmt.str "%a"
     (fun ppf () ->
       frame_header ppf fr;
@@ -706,7 +724,7 @@ let frame_iface fr ~outs ~need =
         \  : Lemma (%s ==@\n\
         \           Flat.answer (fun () -> S.invalid %s) (visit %s)@\n\
         \             (Flat.spec %s))@\n"
-        need fr.binders fr.call fr.current fr.current fr.slice)
+        fr.need fr.binders fr.call fr.current fr.current fr.slice)
     ()
 
 let frame_impl fr =
@@ -727,7 +745,7 @@ let frame_impl fr =
         \           %s)@\n\
         \  = assert (%s ==@\n\
         \           %s)@\n\
-        \      by (WireGen.Tac.unfold_step [`%%%s.%s.%s; `%%%s.Flat.flat; \
+        \      by (WireGen.Tac.unfold_step [%s`%%%s.%s.%s; `%%%s.Flat.flat; \
          `%%visit])@\n\
          #pop-options@\n\
          @\n\
@@ -735,21 +753,21 @@ let frame_impl fr =
         \  frame_is_flat %s;@\n\
         \  Flat.flat_is_3d (fun () -> S.invalid %s) (visit %s)@\n\
         \    %s@\n"
-        fr.binders fr.call flat fr.call flat fr.fcodec fr.walk fr.fn.name
-        fr.fcodec fr.args fr.args fr.current fr.current fr.slice)
+        fr.binders fr.call flat fr.call flat
+        (String.concat ""
+           (List.map
+              (fun (g : Ir.fn) ->
+                Fmt.str "`%%%s.%s.%s; " fr.fcodec fr.walk g.name)
+              fr.cuts))
+        fr.fcodec fr.walk fr.fn.name fr.fcodec fr.args fr.args fr.current
+        fr.current fr.slice)
     ()
 
 let frame_files ~codec ~kind ~outs ~index sc (f : Ir.fn) =
-  let text =
-    try print_fn ~ox:(kind = Ox) sc f
-    with Refused why -> fail_unsupported "%s: %s" f.name why
-  in
   let fr = frame_of ~codec ~kind ~index sc f in
-  let need =
-    Option.value ~default:0
-      (List.find_map
-         (function Ir.Holds (_, n) -> Some n | _ -> None)
-         f.requires)
+  let text (g : Ir.fn) =
+    try print_fn ~ox:(kind = Ox) sc g
+    with Refused why -> fail_unsupported "%s: %s" g.name why
   in
   let file name ext = Fmt.str "%s.%s.%s" codec name ext in
   [
@@ -757,8 +775,8 @@ let frame_files ~codec ~kind ~outs ~index sc (f : Ir.fn) =
       module_text ~codec
         ~m:(codec ^ "." ^ fr.walk)
         ~what:(fr.what ^ ", as F*") ~visitor:true ~runtime:!(sc.sruntime)
-        [ text ] );
-    (file (fr.walk ^ "Proof") "fsti", frame_iface fr ~outs ~need);
+        (List.map text (fr.cuts @ [ f ])) );
+    (file (fr.walk ^ "Proof") "fsti", frame_iface fr ~outs);
     (file (fr.walk ^ "Proof") "fst", frame_impl fr);
   ]
 
