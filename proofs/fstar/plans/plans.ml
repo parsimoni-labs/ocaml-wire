@@ -1,4 +1,4 @@
-(* Print the plans Wire_ocaml.Plan makes of the sampled codecs, the
+(* Print the plans Wire_gen.Plan makes of the sampled codecs, the
    structured scan cases and the packet stack as Plan.Scan nodes, with an
    F* check that each is well formed: every variable bound once and read
    after it is bound, every run of prefixes no longer than
@@ -8,31 +8,18 @@
    The conversion keeps what [wf] reads: the variables each expression and
    condition mentions, the size and field offsets of each prefix, the
    nesting of optional fields and regions. An expression keeps its
-   variables, not its value; a field's width is its bytes, at most 7. *)
+   variables, not its value; a field's width is its bytes, at most 7.
 
-module P = Wire_ocaml.Plan
-module Lp = Wire_ocaml.Legacy_planner
+   Beside the plans, the model as F* extracts it judges what Wire_gen.Plan
+   decides of them for the code Lower writes: the tree of each dispatch
+   (Plan.decide) and the range one test of a shared word replaces the checks
+   of two bitfields with (Plan.word_range). Where the code reads its bytes is
+   Ir.wf's to check, on every module Wire_gen lowers, and F*'s on those make
+   prove proves. *)
+
+module P = Wire_gen.Plan
 module T = Wire.Private.Types
 module L = Wire.Private.Layout
-
-(* The path of every integer field of [c], each under the records that hold
-   it: the fields of a fold that reads them all. *)
-let paths c =
-  let rec go prefix (view : Wire_ocaml.Views.t) =
-    List.concat_map
-      (function
-        | Wire_ocaml.Views.Int { name; _ } | Num { name; _ } ->
-            [ prefix ^ name ]
-        | Record { name; view; _ } -> go (prefix ^ name ^ ".") view
-        | Bool _ | Bytes _ | Uint _ | Elements _ | Cases _ -> [])
-      view.members
-  in
-  go "" (Wire_ocaml.Views.v c)
-
-(* The decisions of the module of [c] with a fold of every integer field,
-   whose walks are [fold_step], [fold_step_frames] and [fold_step_index]. *)
-let decisions ?target c =
-  Lp.decisions ?target ~folds:[ Wire_ocaml.fold_paths (paths c) ] c
 
 let ids : (string, int) Hashtbl.t = Hashtbl.create 64
 let next = ref 1
@@ -154,48 +141,16 @@ let rec node = function
 
 and nodes ns = Fmt.str "[ %s ]" (String.concat "; " (List.concat_map node ns))
 
-(* {1 The plan with its values, for the decisions}
+(* {1 The plan with its values}
 
    Here an expression keeps its value where the model's expressions can say
    it: literals, [sizeof] among them, which the planner writes as the
    constant it is, variables, [+], [-], [*], a shift left by a constant, a
    quotient, a remainder and a cast, that to 64 bits being the value it
-   casts, as Emitter.expr writes it. Any other expression is a variable of
-   its own, one per distinct expression, which the model knows nothing of
-   and no node binds, so its plan is not well formed. Field
-   ranges and constraints are tests after the prefix, as the planner's
-   ranges and Emitter.checks refine them. *)
-
-let rec key : type a. a T.expr -> string = function
-  | T.Int n -> string_of_int n
-  | T.Int64 n -> Int64.to_string n ^ "L"
-  | T.Bool b -> string_of_bool b
-  | T.Ref (_, id) -> id
-  | T.Add (a, b) -> Fmt.str "(+ %s %s)" (key a) (key b)
-  | T.Sub (a, b) -> Fmt.str "(- %s %s)" (key a) (key b)
-  | T.Mul (a, b) -> Fmt.str "(* %s %s)" (key a) (key b)
-  | T.Div (a, b) -> Fmt.str "(/ %s %s)" (key a) (key b)
-  | T.Mod (a, b) -> Fmt.str "(mod %s %s)" (key a) (key b)
-  | T.Land (a, b) -> Fmt.str "(land %s %s)" (key a) (key b)
-  | T.Lor (a, b) -> Fmt.str "(lor %s %s)" (key a) (key b)
-  | T.Lxor (a, b) -> Fmt.str "(lxor %s %s)" (key a) (key b)
-  | T.Lnot a -> Fmt.str "(lnot %s)" (key a)
-  | T.Lsl (a, b) -> Fmt.str "(lsl %s %s)" (key a) (key b)
-  | T.Lsr (a, b) -> Fmt.str "(lsr %s %s)" (key a) (key b)
-  | T.Land64 (a, b) -> Fmt.str "(land64 %s %s)" (key a) (key b)
-  | T.Lsr64 (a, b) -> Fmt.str "(lsr64 %s %s)" (key a) (key b)
-  | T.Cast (_, a) -> Fmt.str "(cast %s)" (key a)
-  | T.If_then_else (c, a, b) -> Fmt.str "(if %s %s %s)" (key c) (key a) (key b)
-  | T.Eq (a, b) -> Fmt.str "(= %s %s)" (key a) (key b)
-  | T.Ne (a, b) -> Fmt.str "(<> %s %s)" (key a) (key b)
-  | T.Lt (a, b) -> Fmt.str "(< %s %s)" (key a) (key b)
-  | T.Le (a, b) -> Fmt.str "(<= %s %s)" (key a) (key b)
-  | T.Gt (a, b) -> Fmt.str "(> %s %s)" (key a) (key b)
-  | T.Ge (a, b) -> Fmt.str "(>= %s %s)" (key a) (key b)
-  | T.And (a, b) -> Fmt.str "(&& %s %s)" (key a) (key b)
-  | T.Or (a, b) -> Fmt.str "(|| %s %s)" (key a) (key b)
-  | T.Not a -> Fmt.str "(not %s)" (key a)
-  | _ -> "?"
+   casts. Any other expression is a variable of its own, one per distinct
+   expression, which the model knows nothing of and no node binds, so its
+   plan is not well formed. Field ranges and constraints are tests after the
+   prefix, as the plan's ranges and checks refine them. *)
 
 module M = Plan_Expr
 module S = Plan_Scan
@@ -217,29 +172,7 @@ let rec value (e : int T.expr) : M.expr =
   | T.Cast (`U16, a) -> M.Low (value a, z 16)
   | T.Cast (`U32, a) -> M.Low (value a, z 32)
   | T.Cast (`U64, a) -> value a
-  | e -> M.V (z (var ("opaque " ^ key e)))
-
-let rec pp_value ppf (e : M.expr) =
-  match e with
-  | M.Lit n -> Fmt.string ppf (Prims.to_string n)
-  | M.V v -> Fmt.pf ppf "v%s" (Prims.to_string v)
-  | M.Add (a, b) -> Fmt.pf ppf "(%a + %a)" pp_value a pp_value b
-  | M.Sub (a, b) -> Fmt.pf ppf "(%a - %a)" pp_value a pp_value b
-  | M.Mul (a, b) -> Fmt.pf ppf "(%a * %a)" pp_value a pp_value b
-  | M.Shl (a, k) -> Fmt.pf ppf "(%a lsl %s)" pp_value a (Prims.to_string k)
-  | M.Div (a, b) -> Fmt.pf ppf "(%a / %a)" pp_value a pp_value b
-  | M.Rem (a, b) -> Fmt.pf ppf "(%a mod %a)" pp_value a pp_value b
-  | M.Low (a, k) -> Fmt.pf ppf "(u%s %a)" (Prims.to_string k) pp_value a
-
-(* [e] when it is an integer expression. *)
-let as_int : type a. a T.expr -> int T.expr option = function
-  | T.Int _ as e -> Some e
-  | T.Ref (T.I, _) as e -> Some e
-  | (T.Add _ | T.Sub _ | T.Mul _ | T.Div _ | T.Mod _) as e -> Some e
-  | (T.Land _ | T.Lor _ | T.Lxor _ | T.Lnot _ | T.Lsl _ | T.Lsr _) as e ->
-      Some e
-  | (T.Cast _ | T.If_then_else _) as e -> Some e
-  | _ -> None
+  | e -> M.V (z (var ("opaque " ^ P.key e)))
 
 let ge a b = [ S.Test (S.Ge (value a, value b)) ]
 
@@ -247,7 +180,9 @@ let ge a b = [ S.Test (S.Ge (value a, value b)) ]
    reduces to it. *)
 let rec tests (c : bool T.expr) =
   let ints a b =
-    match (as_int a, as_int b) with Some a, Some b -> Some (a, b) | _ -> None
+    match (P.as_int a, P.as_int b) with
+    | Some a, Some b -> Some (a, b)
+    | _ -> None
   in
   match c with
   | T.And (a, b) -> tests a @ tests b
@@ -334,21 +269,6 @@ and dnodes ~runs ~live ns =
   in
   go [] ns
 
-let kind (bound : Lp.bound) =
-  match bound with
-  | Lp.Next -> D.KNext
-  | Lp.Hoisted -> D.KHoisted
-  | Lp.Checked { negative; cancelled } ->
-      D.KChecked (negative, Option.is_some cancelled)
-
-let pp_kind ppf = function
-  | D.KNext -> Fmt.string ppf "left to the next check"
-  | D.KHoisted -> Fmt.string ppf "hoisted"
-  | D.KChecked (neg, c) ->
-      Fmt.pf ppf "checked%s%s"
-        (if neg then "" else ", no negative test")
-        (if c then ", cancelled" else "")
-
 (* {1 Dispatch trees}
 
    A condition as Plan.Tree reads it: [&&], [||] and [not] over atoms, each
@@ -359,7 +279,7 @@ module Tr = Plan_Tree
 let atoms : (string, int) Hashtbl.t = Hashtbl.create 16
 
 let atom e =
-  let k = key e in
+  let k = P.key e in
   match Hashtbl.find_opt atoms k with
   | Some a -> a
   | None ->
@@ -376,25 +296,18 @@ let rec formula (e : bool T.expr) : Tr.formula =
   | T.Not a -> Tr.FNot (formula a)
   | e -> Tr.FAtom (z (atom e))
 
-let rec tree (c : Lp.choice) : Tr.choice =
-  match c with
-  | Lp.Run i -> Tr.Run (Option.map z i)
-  | Lp.If (e, yes, no) -> Tr.If (z (atom e), tree yes, tree no)
+let rec tree (t : P.tree) : Tr.choice =
+  match t.node with
+  | P.Leaf i -> Tr.Run (Option.map z i)
+  | P.Branch (e, yes, no) -> Tr.If (z (atom e), tree yes, tree no)
 
 (* {1 Ranges of bitfields} *)
-
-let rec plan_fields = function
-  | [] -> []
-  | P.Prefix (fs, _) :: r -> fs @ plan_fields r
-  | (P.Gate (_, _, _, b) | P.Region (_, _, b)) :: r ->
-      plan_fields b @ plan_fields r
-  | (P.Span _ | P.Test _ | P.Tail _ | P.Elems _ | P.Act _) :: r -> plan_fields r
 
 (* A Word_range of the fields [first] and [second] of the plan [p], as
    Plan.Decide.range_justified reads it: their layout in their word and
    the constants of their one check each. *)
 let range_justified p ~first ~second ~lo ~hi =
-  let fields = plan_fields p.P.nodes in
+  let fields = P.fields_of p.P.nodes in
   let find id = List.find_opt (fun (f : P.field) -> f.id = id) fields in
   let bits = function T.U8 -> 8 | T.U16 _ -> 16 | T.U32 _ -> 32 in
   match (find first, find second) with
@@ -412,292 +325,42 @@ let range_justified p ~first ~second ~lo ~hi =
       | _ -> false)
   | _ -> false
 
-let ranges = ref 0
+(* {1 The checks} *)
 
-(* The walks whose values were checked. *)
-let walks = ref 0
 let planned = ref []
 let refused = ref []
-
-(* The shared words of the emitter's prefixes the model does not justify,
-   and the words held in a window that no prefix of that window loaded. *)
-let word_findings = ref []
 let not_wf = ref []
-let leaks = ref []
-let words = ref 0
-let held = ref 0
 
-(* The other decisions the model does not justify: checks of the bytes a
-   run of fields needs, dispatches, and walks or frame loops that know bytes
-   no frame loop's test ensures. *)
-let check_findings = ref []
-let checks = Array.make 5 0
-
-(* The frame loops, those of four frames an iteration, and the fields they
-   load ahead. *)
-let loops = Array.make 3 0
-
-(* The dispatch trees checked. *)
-let trees = ref 0
-
-(* Those that write the code after them once, in a join. *)
-let joined = ref 0
-
-(* The emitter's decisions for a codec the model does not justify. *)
+(* The plans with a decision the model does not justify. *)
 let findings = ref []
 
-(* The control: claim every bound is left to the next check, which the model
-   must refuse somewhere. *)
+(* The dispatch trees, those that hoist a bound, and the ranges checked. *)
+let trees = ref 0
+let hoisted = ref 0
+let ranges = ref 0
+
+(* The control: swap the branches of every tree and widen every range,
+   which the model must refuse somewhere. *)
 let fabricate = ref false
 
-(* A window's length is the size variable of the region that opened it, or
-   the record's own: so many regions deep. *)
-let rec depth all window =
-  match
-    List.find_map
-      (function
-        | Lp.Span_bound s when s.size_var = window -> Some s.window | _ -> None)
-      all
-  with
-  | Some outer -> 1 + depth all outer
-  | None -> 0
-
-let is_const (at : Lp.pos) = Option.is_none at.var
-let const_at (at : Lp.pos) = if is_const at then Some (z at.at) else None
-
-(* The outputs of the walk [name]: none for [check], every one for the
-   folds. *)
-let walk_outputs p name = if name = "check" then [] else p.P.outputs
-
 (* The plan as Plan.Scan nodes, and what Plan.Proof assumes of it, as F*
-   extracts it: the plan of the fields every output reads, and that of each
-   walk, with only the fields it binds (Wire_ocaml.Plan.live). *)
+   extracts it: the plan of the fields every output reads, and that of the
+   walks with no output and with all, with only the fields each binds
+   (Wire_gen.Plan.live). *)
 let well_formed name p =
   Hashtbl.reset ids;
   next := 1;
   let wf = nodes p.P.nodes in
   Hashtbl.reset ids;
   next := 1;
-  let all _ = true in
-  let d = dnodes ~runs:true ~live:all p.P.nodes in
-  let d' = dnodes ~runs:false ~live:all p.P.nodes in
   let sc v = v = z 0 in
-  if not (S.wf sc d && S.wf sc d') then not_wf := name :: !not_wf;
-  let walks = Hashtbl.create 2 in
-  let walk w =
-    let outputs = walk_outputs p w in
-    let key = List.map (fun (o : P.output) -> o.name) outputs in
-    match Hashtbl.find_opt walks key with
-    | Some m -> m
-    | None ->
-        let live = P.live p outputs in
-        let dw = dnodes ~runs:true ~live p.P.nodes in
-        let dw' = dnodes ~runs:false ~live p.P.nodes in
-        if not (S.wf sc dw && S.wf sc dw') then not_wf := name :: !not_wf;
-        let m = D.decisions (z 0) dw @ D.decisions (z 0) dw' in
-        Hashtbl.replace walks key m;
-        m
+  let ok live =
+    S.wf sc (dnodes ~runs:true ~live p.P.nodes)
+    && S.wf sc (dnodes ~runs:false ~live p.P.nodes)
   in
-  (wf, d, d', walk)
-
-(* The emitter's span bounds, each against the model's decisions for the
-   plan of the walk that takes it; the number of them. *)
-let span_bounds name ~walk runs =
-  let decision w = function
-    | Lp.Span_bound s ->
-        Some
-          ( w,
-            {
-              D.dsize = value s.size;
-              dkind = (if !fabricate then D.KNext else kind s.bound);
-              depth = z (depth (List.concat runs) s.window);
-              dat = const_at s.at;
-            } )
-    | _ -> None
-  in
-  let spans =
-    List.concat_map
-      (fun run ->
-        snd
-          (List.fold_left
-             (fun (w, acc) d ->
-               match d with
-               | Lp.Walk { name; _ } -> (name, acc)
-               | d -> (
-                   match decision w d with
-                   | Some s -> (w, s :: acc)
-                   | None -> (w, acc)))
-             ("", []) run)
-        |> List.rev)
-      runs
-  in
-  let bad =
-    List.concat_map (fun (w, s) -> D.unjustified (walk w) [ s ]) spans
-  in
-  if bad <> [] then begin
-    let model =
-      List.concat_map walk (List.sort_uniq compare (List.map fst spans))
-    in
-    findings := (name, bad, model) :: !findings
-  end;
-  List.length spans
-
-(* The model walks from each start the walks take: no byte known, or those a
-   frame loop's test of the stride ensures. *)
-let walk_events ~all d d' =
-  let knowns =
-    List.sort_uniq compare
-      (0
-      :: List.filter_map (function Lp.Walk w -> Some w.known | _ -> None) all)
-  in
-  List.concat_map
-    (fun known -> D.events (z 0) (z known) d @ D.events (z 0) (z known) d')
-    knowns
-
-(* The emitter's shared words against the words the model allows, which it
-   returns. *)
-let shared_words name ~all events =
-  let model = D.words_of events in
-  let records =
-    List.filter_map
-      (function
-        | Lp.Shared_words r ->
-            Some
-              {
-                D.edepth = z (depth all r.window);
-                econst = r.constant;
-                eat = z r.at;
-                elo = z r.lo;
-                efields = List.map (fun (o, w) -> (z o, z w)) r.fields;
-                ewords =
-                  List.map
-                    (fun a -> z (if !fabricate then a + 1 else a))
-                    r.loads;
-              }
-        | _ -> None)
-      all
-  in
-  List.iter
-    (function
-      | Lp.Shared_words r ->
-          words := !words + List.length r.loads;
-          held := !held + List.length r.held
-      | _ -> ())
-    all;
-  (match D.words_unjustified model records with
-  | [] -> ()
-  | bad -> word_findings := (name, bad, model) :: !word_findings);
-  model
-
-(* A prefix at a constant offset of a window reads only the words the
-   prefixes before it in that window, in the same walk, loaded. *)
-let held_words name runs =
-  List.iter
-    (fun run ->
-      let loaded = Hashtbl.create 8 in
-      List.iter
-        (function
-          | Lp.Walk _ -> Hashtbl.reset loaded
-          | Lp.Shared_words r when r.constant ->
-              let seen =
-                Option.value ~default:[] (Hashtbl.find_opt loaded r.window)
-              in
-              List.iter
-                (fun a ->
-                  if not (List.mem a seen) then
-                    leaks := (name, r.window, a) :: !leaks)
-                r.held;
-              Hashtbl.replace loaded r.window (seen @ r.loads)
-          | _ -> ())
-        run)
-    runs
-
-(* The checks of the bytes a run of fields needs, against the model's walk. *)
-let prefix_bounds ~found ~all model =
-  let prefixes =
-    List.filter_map
-      (function
-        | Lp.Prefix_bound b ->
-            Some
-              {
-                D.pdepth = z (depth all b.window);
-                pconst = is_const b.at;
-                pat = z b.at.at;
-                pbytes = z b.bytes;
-                ptested = b.tested && not !fabricate;
-              }
-        | _ -> None)
-      all
-  in
-  List.iter
-    (fun (e : D.precord) ->
-      Fmt.kstr found "%s bytes at %s%s, %s regions deep%s"
-        (Prims.to_string e.pbytes) (Prims.to_string e.pat)
-        (if e.pconst then "" else " from a variable")
-        (Prims.to_string e.pdepth)
-        (if e.ptested then ", tested" else ", untested"))
-    (D.prefixes_unjustified model prefixes);
-  prefixes
-
-(* The dispatches, against the model's walk. *)
-let dispatch_bounds ~found ~all events =
-  let gates =
-    List.filter_map
-      (function
-        | Lp.Dispatch g ->
-            Some
-              {
-                D.gdepth = z (depth all g.window);
-                gat = const_at g.at;
-                ghoisted = Option.map value g.hoisted;
-              }
-        | _ -> None)
-      all
-  in
-  List.iter
-    (fun (g : D.gdecision) ->
-      Fmt.kstr found "a dispatch %s regions deep hoisting %a"
-        (Prims.to_string g.gdepth)
-        Fmt.(option ~none:(any "nothing") pp_value)
-        g.ghoisted)
-    (D.gates_unjustified (D.gates_of events) gates);
-  gates
-
-let word_ranges ~found p all =
-  List.iter
-    (function
-      | Lp.Word_range r ->
-          incr ranges;
-          let hi = if !fabricate then r.hi + 1 else r.hi in
-          if
-            not (range_justified p ~first:r.first ~second:r.second ~lo:r.lo ~hi)
-          then
-            Fmt.kstr found "the range [%d, %d] of %s and %s" r.lo hi r.first
-              r.second
-      | _ -> ())
-    all
-
-(* How each walk holds values, by run: on OCaml [int64] in the walks of the
-   fold and [int] in [check]'s, [int64_u] in every walk on OxCaml. *)
-let walk_values ~found runs =
-  List.iteri
-    (fun i run ->
-      List.iter
-        (function
-          | Lp.Walk w ->
-              let expected =
-                match i with
-                | 1 -> `Int64_u
-                | _ -> if w.name = "check" then `Int else `Int64
-              in
-              let values = if !fabricate then `Int else w.values in
-              walks := !walks + 1;
-              if values <> expected then
-                Fmt.kstr found "walk %s holds values as %a" w.name
-                  Lp.pp_decision (Lp.Walk w)
-          | _ -> ())
-        run)
-    runs
+  if not (ok (fun _ -> true) && ok (P.live p []) && ok (P.live p p.P.outputs))
+  then not_wf := name :: !not_wf;
+  wf
 
 (* The fields whose raw word Plan.Values masks or sign-extends: a signed
    integer of at most 64 bits, a bitfield inside its word. *)
@@ -715,259 +378,90 @@ let field_words ~found p =
           if width < 1 || width > 64 then
             Fmt.kstr found "signed field %s of %d bits" f.id width
       | _ -> ())
-    (plan_fields p.P.nodes)
+    (P.fields_of p.P.nodes)
 
-(* Each dispatch's tree against the conditions it decided, as Plan.Tree reads
-   them; the control swaps every test's branches. *)
-let dispatch_trees ~found all =
-  let rec swap = function
-    | Lp.If (e, yes, no) -> Lp.If (e, swap no, swap yes)
-    | Lp.Run _ as r -> r
+(* Each range Plan.word_range gives two fields of a prefix, one after the
+   other, against the constants of their checks; the control widens it. *)
+let word_ranges ~found p =
+  let rec pairs = function
+    | f :: (g :: _ as rest) -> (f, g) :: pairs rest
+    | _ -> []
+  in
+  let rec prefixes = function
+    | [] -> []
+    | P.Prefix (fs, _) :: r -> pairs fs @ prefixes r
+    | (P.Gate (_, _, _, b) | P.Region (_, _, b)) :: r -> prefixes b @ prefixes r
+    | P.Elems e :: r -> prefixes e.body @ prefixes r
+    | (P.Span _ | P.Test _ | P.Tail _ | P.Act _) :: r -> prefixes r
   in
   List.iter
-    (function
-      | Lp.Dispatch g ->
-          let choice = if !fabricate then swap g.choice else g.choice in
-          trees := !trees + 1;
-          if g.join = Lp.Joined then incr joined;
-          if
-            g.cases <> List.length g.conditions
-            || not
-                 (D.dispatch_justified
-                    (List.map formula g.conditions)
-                    (tree choice) (Option.is_some g.hoisted))
-          then
-            Fmt.kstr found "a tree that runs a case its conditions do not: %a"
-              Lp.pp_decision
-              (Lp.Dispatch { g with choice })
-      | _ -> ())
-    all
+    (fun ((f : P.field), (g : P.field)) ->
+      match P.word_range f g with
+      | None -> ()
+      | Some (_, lo, hi) ->
+          incr ranges;
+          let hi = if !fabricate then hi + 1 else hi in
+          if not (range_justified p ~first:f.id ~second:g.id ~lo ~hi) then
+            Fmt.kstr found "the range [%d, %d] of %s and %s" lo hi f.id g.id)
+    (prefixes p.P.nodes)
 
-(* The walks of a frame loop: those of its frames, knowing its [need]
-   bytes. *)
-let frame_loop_walks ~found run ~name ~need ~short =
-  let walks =
-    List.filter_map
-      (function Lp.Walk w when w.name = name -> Some w.known | _ -> None)
-      run
+(* The tree Plan.decide makes of each run of optional fields Plan.gates
+   finds, against the conditions it decides, as Plan.Tree reads them; a run
+   that hoists a bound before it (Wire_gen.Dispatch_tree.hoisted) must run a
+   case on every path. The control swaps every test's branches. *)
+let dispatch_trees ~found p =
+  let rec swap (t : P.tree) =
+    match t.node with
+    | P.Leaf _ -> t
+    | P.Branch (e, yes, no) -> { t with node = P.Branch (e, swap no, swap yes) }
   in
-  List.iter
-    (fun known ->
-      if known <> need then
-        Fmt.kstr found "frame loop %s walks a frame knowing %d bytes" name known)
-    walks;
-  if not (List.mem need walks) then
-    Fmt.kstr found "frame loop %s has no walk knowing its %d bytes" name need;
-  match short with
-  | Some (Lp.Apart | Lp.Inline)
-    when not
-           (List.exists
-              (function
-                | Lp.Walk { name = "fold_step"; known; _ } -> known = 0
-                | _ -> false)
-              run) ->
-      Fmt.kstr found "frame loop %s walks short frames by no fold" name
-  | _ -> ()
-
-(* Each field a frame loop loads ahead is one the walk reads at that offset
-   and width, inside the loop's [need] bytes. *)
-let ahead_in_need ~found d ~name ~need ahead =
-  if
-    not
-      (D.ahead_justified (z need) d
-         (List.map (fun (v, k, n) -> (z (var v), (z k, z n))) ahead))
-  then
-    Fmt.kstr found "frame loop %s reads %s ahead, not in its %d bytes" name
-      (String.concat ", "
-         (List.map (fun (v, k, n) -> Fmt.str "%s (%d at %d)" v n k) ahead))
-      need
-
-(* A frame loop's [need] bytes are within the [fixed] ones its leading
-   fields need. *)
-let need_fixed ~found ~fixed ~name need =
-  if Prims.op_Greater (z need) fixed then
-    Fmt.kstr found
-      "frame loop %s knows %d bytes, past the %s its leading fields need" name
-      need (Prims.to_string fixed)
-
-(* The fields a frame loop loads ahead, four frames an iteration, inside its
-   [need] bytes. *)
-let frame_loop_ahead ~found d ~name ~need ~frames ahead =
-  if ahead <> [] then begin
-    if frames <> 4 then
-      Fmt.kstr found "frame loop %s reads ahead one frame an iteration" name;
-    ahead_in_need ~found d ~name ~need ahead
-  end
-
-(* A frame loop as Plan.Loop.frame_walks models it: the frames shorter than
-   its [need] bytes walked by [fold], the others by a walk that knows [need], and [need] within the [fixed]
-   bytes the leading fields need. *)
-let frame_loop ~found ~fixed d run ~name ~need ~frames ~short ~ahead =
-  let short, ahead = if !fabricate then (None, []) else (short, ahead) in
-  loops.(0) <- loops.(0) + 1;
-  if frames = 4 then loops.(1) <- loops.(1) + 1;
-  loops.(2) <- loops.(2) + List.length ahead;
-  need_fixed ~found ~fixed ~name need;
-  if frames <> 1 && frames <> 4 then
-    Fmt.kstr found "frame loop %s walks %d frames an iteration" name frames;
-  if need = 0 <> Option.is_none short then
-    Fmt.kstr found "frame loop %s knows %d bytes and %s short frames" name need
-      (if need = 0 then "walks" else "does not walk");
-  frame_loop_walks ~found run ~name ~need ~short;
-  frame_loop_ahead ~found d ~name ~need ~frames ahead
-
-(* The [_index] loop [name] of a visitor's fold, as Plan.Index models it.
-   With no leading bytes it is the plain loop, which walks each frame
-   through the fold's [_within] (the walk [within], knowing no byte), one
-   frame an iteration or four (Plan.Index.unrolled_frames), and reads
-   nothing ahead. With [need] leading bytes, within the [fixed] ones the
-   leading fields need, it is pipelined, two frames an iteration
-   (Plan.Index.index_loop): a frame whose test passed is walked knowing
-   [need] bytes, any other through [_within], and each field it loads a frame ahead, those of the
-   leading prefixes among them, is one the walk reads at that offset and
-   width, inside the [need] bytes (Plan.Decide.ahead_justified, the premise
-   of Plan.Index.index_loop_correct). The control moves every field loaded
-   ahead past those bytes. *)
-let index_loop ~found ~fixed d run ~name ~within ~need ~frames ~short ~ahead =
-  let ahead =
-    if !fabricate then List.map (fun (v, k, n) -> (v, k + need, n)) ahead
-    else ahead
+  let rec walk = function
+    | [] -> ()
+    | P.Gate _ :: _ as ns ->
+        let gates, rest = P.gates P.no_facts ns in
+        let conds = List.mapi (fun i (c, _, _, _) -> (i, c)) gates in
+        let t = P.decide P.no_facts conds in
+        let hoists = Option.is_some (Wire_gen.Dispatch_tree.hoisted gates t) in
+        let t = if !fabricate then swap t else t in
+        incr trees;
+        if hoists then incr hoisted;
+        if
+          not
+            (D.dispatch_justified
+               (List.map (fun (_, c) -> formula c) conds)
+               (tree t) hoists)
+        then
+          Fmt.kstr found "a tree that runs a case its conditions do not: %a"
+            Fmt.(list ~sep:(any " | ") string)
+            (List.map (fun (_, c) -> P.key c) conds);
+        List.iter (fun (_, _, _, body) -> walk body) gates;
+        walk rest
+    | P.Region (_, _, body) :: rest ->
+        walk body;
+        walk rest
+    | P.Elems e :: rest ->
+        walk e.body;
+        walk rest
+    | _ :: rest -> walk rest
   in
-  loops.(0) <- loops.(0) + 1;
-  loops.(2) <- loops.(2) + List.length ahead;
-  if Option.is_some short then
-    Fmt.kstr found "frame loop %s walks short frames apart" name;
-  if
-    not
-      (List.exists
-         (function
-           | Lp.Walk { name; known = 0; _ } -> name = within | _ -> false)
-         run)
-  then Fmt.kstr found "frame loop %s has no walk %s knowing no byte" name within;
-  let walks =
-    List.filter_map
-      (function Lp.Walk w when w.name = name -> Some w.known | _ -> None)
-      run
-  in
-  if need = 0 then begin
-    if frames <> 1 && frames <> 4 then
-      Fmt.kstr found "frame loop %s walks %d frames an iteration" name frames;
-    if ahead <> [] then
-      Fmt.kstr found "frame loop %s reads ahead and knows no byte" name;
-    if walks <> [] then
-      Fmt.kstr found "frame loop %s walks a frame of its own" name
-  end
-  else begin
-    need_fixed ~found ~fixed ~name need;
-    if frames <> 2 then
-      Fmt.kstr found "frame loop %s pipelines %d frames an iteration" name
-        frames;
-    if walks = [] || List.exists (fun k -> k <> need) walks then
-      Fmt.kstr found "frame loop %s walks no frame knowing just its %d bytes"
-        name need;
-    ahead_in_need ~found d ~name ~need ahead
-  end
+  walk p.P.nodes
 
-(* The [_back] loop [name] of a fold over records of constant size back to
-   back, as Plan.Frames.back_records models it: the fold tests the whole
-   records' bytes once, then the loop walks [frames] records an iteration and
-   the rest one at a time, each a window of exactly its [need] bytes, the
-   record's whole size, the [fixed] bytes its fields need (Plan.Frames.
-   back_in_buffer). So it walks no short record, reads nothing ahead, and
-   each of its walks knows [need] bytes. The control claims a record knows
-   one byte more than it holds. *)
-let back_loop ~found ~fixed run ~name ~need ~frames ~short ~ahead =
-  let need = if !fabricate then need + 1 else need in
-  loops.(0) <- loops.(0) + 1;
-  if Prims.op_Greater (z need) fixed || Prims.op_Less (z need) fixed then
-    Fmt.kstr found "back loop %s knows %d bytes, not its record's %s" name need
-      (Prims.to_string fixed);
-  if need <= 0 || frames < 1 then
-    Fmt.kstr found "back loop %s knows %d bytes, %d records an iteration" name
-      need frames;
-  if Option.is_some short then
-    Fmt.kstr found "back loop %s walks short records" name;
-  if ahead <> [] then Fmt.kstr found "back loop %s reads ahead" name;
-  let walks =
-    List.filter_map
-      (function Lp.Walk w when w.name = name -> Some w.known | _ -> None)
-      run
-  in
-  if walks = [] || List.exists (fun k -> k <> need) walks then
-    Fmt.kstr found "back loop %s walks no record knowing just its %d bytes" name
-      need
-
-(* The frame loops, and the walks' known bytes against the frame loops'. *)
-let frame_loops ~found ~fixed d runs =
-  List.iter
-    (fun run ->
-      let loops =
-        List.filter_map
-          (function Lp.Frame_loop l -> Some l.need | _ -> None)
-          run
-      in
-      List.iter
-        (function
-          | Lp.Frame_loop { name; need; frames; short; ahead }
-            when Filename.check_suffix name "_index" ->
-              let within = Filename.chop_suffix name "_index" in
-              index_loop ~found ~fixed d run ~name ~within ~need ~frames ~short
-                ~ahead
-          | Lp.Frame_loop { name; need; frames; short; ahead }
-            when Filename.check_suffix name "_back" ->
-              back_loop ~found ~fixed run ~name ~need ~frames ~short ~ahead
-          | Lp.Frame_loop { name; need; frames; short; ahead } ->
-              frame_loop ~found ~fixed d run ~name ~need ~frames ~short ~ahead
-          | Lp.Walk w ->
-              if w.known <> 0 && not (List.mem w.known loops) then
-                Fmt.kstr found "walk %s knows %d bytes no frame loop tests"
-                  w.name w.known
-          | _ -> ())
-        run)
-    runs
-
-let count_checks ~all prefixes gates =
-  let count i l = checks.(i) <- checks.(i) + List.length l in
-  count 0 prefixes;
-  count 1 (List.filter (fun (e : D.precord) -> not e.ptested) prefixes);
-  count 2 gates;
-  count 3
-    (List.filter (fun (g : D.gdecision) -> Option.is_some g.ghoisted) gates);
-  count 4
-    (List.filter
-       (function Lp.Walk _ | Lp.Frame_loop _ -> true | _ -> false)
-       all)
-
-(* The plan of [c] and the decisions of its module with the fold [fold], on
-   OCaml and on OxCaml, each with the decisions of its own walks, against the
-   model. *)
-let check : type a. string -> a Wire.Codec.t -> P.t -> unit =
- fun name c p ->
-  let wf, d, d', walk = well_formed name p in
-  let runs = [ decisions c; decisions ~target:`OxCaml c ] in
-  let all = List.concat runs in
-  let spans = span_bounds name ~walk runs in
-  let events = walk_events ~all d d' in
-  let model = shared_words name ~all events in
-  held_words name runs;
+(* The plan [p] of [c] against the model. *)
+let check name p =
+  let wf = well_formed name p in
   let bad = ref [] in
   let found what = bad := what :: !bad in
-  let prefixes = prefix_bounds ~found ~all model in
-  let gates = dispatch_bounds ~found ~all events in
-  word_ranges ~found p all;
-  walk_values ~found runs;
   field_words ~found p;
-  dispatch_trees ~found all;
-  frame_loops ~found ~fixed:(D.fixed_need d) d runs;
-  count_checks ~all prefixes gates;
-  if !bad <> [] then check_findings := (name, List.rev !bad) :: !check_findings;
-  planned := (name, wf, spans) :: !planned
+  word_ranges ~found p;
+  dispatch_trees ~found p;
+  if !bad <> [] then findings := (name, List.rev !bad) :: !findings;
+  planned := (name, wf) :: !planned
 
-(* A codec the generator refuses, as its plan or as its module (two fields
-   that spell one OCaml name), is refused here too. *)
+(* A codec the planner refuses, or whose plan holds what the model omits,
+   is refused here. *)
 let add : type a. string -> a Wire.Codec.t -> unit =
  fun name c ->
-  match check name c (P.v c) with
+  match check name (P.v c) with
   | () -> ()
   | exception Invalid_argument why -> refused := (name, why) :: !refused
 
@@ -1019,91 +513,22 @@ module Deep = struct
       Codec.[ (body $ fun r -> r.body); (tail $ fun r -> r.tail) ]
 end
 
-(* The region of #504: a case's region of 4 bytes at offset 2 holds a region
-   of 4 bytes at its own offset 2, which a bound hoisted before the dispatch
-   is taken for. *)
-module Leak = struct
-  open Wire
-
-  type leaf = { l : UInt32.t }
-
-  let leaf =
-    let l = Field.v "l" uint32be in
-    Codec.v "Leaf" (fun l -> { l }) Codec.[ (l $ fun r -> r.l) ]
-
-  type inner = { x : UInt8.t; y : UInt8.t; w : leaf }
-
-  let inner =
-    let x = Field.v "x" uint8 and y = Field.v "y" uint8 in
-    let w = Field.v "w" (nested_at_most ~size:(int 4) (codec leaf)) in
-    Codec.v "Inner"
-      (fun x y w -> { x; y; w })
-      Codec.[ (x $ fun r -> r.x); (y $ fun r -> r.y); (w $ fun r -> r.w) ]
-
-  type outer = {
-    tag : UInt8.t;
-    pad : UInt8.t;
-    a : inner option;
-    b : inner option;
-  }
-
-  let codec =
-    let tag = Field.v "tag" uint8 and pad = Field.v "pad" uint8 in
-    let a =
-      Field.optional "a"
-        ~present:Expr.(Field.ref tag = int 0)
-        (nested_at_most ~size:(int 4) (codec inner))
-    in
-    let b =
-      Field.optional "b"
-        ~present:Expr.(not (Field.ref tag = int 0))
-        (nested_at_most ~size:(int 4) (codec inner))
-    in
-    Codec.v "Outer"
-      (fun tag pad a b -> { tag; pad; a; b })
-      Codec.
-        [
-          (tag $ fun r -> r.tag);
-          (pad $ fun r -> r.pad);
-          (a $ fun r -> r.a);
-          (b $ fun r -> r.b);
-        ]
-end
-
 let () =
   let module_name =
     if Array.length Sys.argv > 1 then Sys.argv.(1) else "Plans"
   in
-  let mode = if Array.length Sys.argv > 2 then Sys.argv.(2) else "wf" in
-  fabricate := mode = "control";
-  if mode = "dump" then begin
-    let dump name runs =
-      List.iter
-        (fun (target, ds) ->
-          Fmt.pr "@[<v2>%s, %s:@,%a@]@." name target
-            Fmt.(list ~sep:cut Lp.pp_decision)
-            ds)
-        runs
-    in
-    let c = Packet_stack.codec in
-    dump "packet stack"
-      [ ("ocaml", decisions c); ("oxcaml", decisions ~target:`OxCaml c) ];
-    exit 0
-  end;
-  if mode = "leak" then add "hoisted bound in a region (#504)" Leak.codec
-  else begin
-    List.iter
-      (fun (name, Fuzz_gen.Pack g) -> add name (Fuzz_gen.codec g))
-      Diff_codecs.candidates;
-    List.iter
-      (fun (Diff_codecs.Scan { label; codec; _ }) -> add label codec)
-      Diff_codecs.scan_cases;
-    build "prefix wrap (Defect.PrefixWrap)" Deep.codec;
-    add "packet stack" Packet_stack.codec;
-    add "s_huge" Schemas.huge;
-    build "s_deep" (fun () -> Schemas.deep 32 (Sys.max_string_length - 1));
-    add "s_nested" (Schemas.nested 12)
-  end;
+  fabricate := Array.length Sys.argv > 2 && Sys.argv.(2) = "control";
+  List.iter
+    (fun (name, Fuzz_gen.Pack g) -> add name (Fuzz_gen.codec g))
+    Diff_codecs.candidates;
+  List.iter
+    (fun (Diff_codecs.Scan { label; codec; _ }) -> add label codec)
+    Diff_codecs.scan_cases;
+  build "prefix wrap (Defect.PrefixWrap)" Deep.codec;
+  add "packet stack" Packet_stack.codec;
+  add "s_huge" Schemas.huge;
+  build "s_deep" (fun () -> Schemas.deep 32 (Sys.max_string_length - 1));
+  add "s_nested" (Schemas.nested 12);
   Fmt.pr "module %s@.@." module_name;
   Fmt.pr
     "(* Generated by proofs/fstar/plans/plans.exe: %d plans, %d codecs the@."
@@ -1112,93 +537,23 @@ let () =
   Fmt.pr "open Plan.Expr@.open Plan.Scan@.open Plan.Proof@.@.";
   Fmt.pr "#set-options \"--fuel 0 --ifuel 0\"@.@.";
   List.iteri
-    (fun i (name, wf, _) ->
+    (fun i (name, wf) ->
       Fmt.pr "(* %s *)@.let p%d : list node = %s@." name i wf;
       Fmt.pr "let _ = assert_norm (wf (start 0).sc p%d)@.@." i)
     (List.rev !planned);
-  (* The decisions, checked here by the model as F* extracts it. *)
-  let decisions = List.fold_left (fun n (_, _, k) -> n + k) 0 !planned in
-  let pp_decision ppf (d : D.decision) =
-    Fmt.pf ppf "%a bytes, %s regions deep%s: %a" pp_value d.dsize
-      (Prims.to_string d.depth)
-      (match d.dat with Some at -> ", at " ^ Prims.to_string at | None -> "")
-      pp_kind d.dkind
-  in
-  List.iter
-    (fun (name, bad, model) ->
-      Fmt.epr "@[<v2>%s: the emitter takes decisions the model does not:@,%a@,"
-        name
-        Fmt.(list ~sep:cut pp_decision)
-        bad;
-      Fmt.epr "@[<v2>the model takes:@,%a@]@]@."
-        Fmt.(list ~sep:cut pp_decision)
-        model)
-    (List.rev !findings);
-  let pp_record ppf (r : D.wrecord) =
-    Fmt.pf ppf "%s regions deep, %s at %s: words at %a for fields %a"
-      (Prims.to_string r.edepth)
-      (if r.econst then "constant" else "variable")
-      (Prims.to_string r.eat)
-      Fmt.(list ~sep:comma (using Prims.to_string string))
-      r.ewords
-      Fmt.(
-        list ~sep:comma
-          (pair ~sep:(any "+")
-             (using Prims.to_string string)
-             (using Prims.to_string string)))
-      r.efields
-  in
-  let pp_wdecision ppf (m : D.wdecision) =
-    Fmt.pf ppf "%s regions deep, %s at %s: words in [%s, %s]"
-      (Prims.to_string m.wdepth)
-      (if m.wconst then "constant" else "variable")
-      (Prims.to_string m.wat) (Prims.to_string m.wlo) (Prims.to_string m.whi)
-  in
-  List.iter
-    (fun (name, bad, model) ->
-      Fmt.epr "@[<v2>%s: the emitter loads words the model does not:@,%a@," name
-        Fmt.(list ~sep:cut pp_record)
-        bad;
-      Fmt.epr "@[<v2>the model allows:@,%a@]@]@."
-        Fmt.(list ~sep:cut pp_wdecision)
-        model)
-    (List.rev !word_findings);
-  List.iter
-    (fun (name, limit, a) ->
-      Fmt.epr
-        "%s: a prefix of the window %s reads the word at %d, which no prefix \
-         of it loaded@."
-        name limit a)
-    (List.rev !leaks);
   List.iter
     (fun name -> Fmt.epr "%s: the plan is not what Plan.Proof assumes@." name)
     (List.rev !not_wf);
-  Fmt.epr
-    "decisions: %d plans, %d not well formed, %d emitter decisions, %d plans \
-     with one the model does not justify@."
-    (List.length !planned) (List.length !not_wf) decisions
-    (List.length !findings);
   List.iter
     (fun (name, bad) ->
-      Fmt.epr "@[<v2>%s: the emitter decides what the model does not:@,%a@]@."
+      Fmt.epr "@[<v2>%s: the planner decides what the model does not:@,%a@]@."
         name
         Fmt.(list ~sep:cut string)
         bad)
-    (List.rev !check_findings);
+    (List.rev !findings);
+  Fmt.epr "plans: %d plans, %d not well formed@." (List.length !planned)
+    (List.length !not_wf);
   Fmt.epr
-    "checks: %d prefix bounds (%d untested), %d dispatches (%d hoisting a \
-     bound), %d walks and frame loops, %d plans with one the model does not \
-     justify@."
-    checks.(0) checks.(1) checks.(2) checks.(3) checks.(4)
-    (List.length !check_findings);
-  Fmt.epr "loops: %d frame loops, %d of four frames, %d fields read ahead@."
-    loops.(0) loops.(1) loops.(2);
-  Fmt.epr "trees: %d dispatch trees, %d atoms, %d joined@." !trees
-    (Hashtbl.length atoms) !joined;
-  Fmt.epr "ranges: %d ranges of bitfields; values: %d walks@." !ranges !walks;
-  Fmt.epr
-    "words: %d shared words, %d held over from a prefix before, %d plans with \
-     one the model does not justify, %d held across windows@."
-    !words !held
-    (List.length !word_findings)
-    (List.length !leaks)
+    "checks: %d dispatch trees (%d hoisting a bound), %d atoms, %d ranges of \
+     bitfields, %d plans with one the model does not justify@."
+    !trees !hoisted (Hashtbl.length atoms) !ranges (List.length !findings)

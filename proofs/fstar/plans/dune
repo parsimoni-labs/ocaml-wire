@@ -1,4 +1,4 @@
-; Prints the planner's plans as Plan.Scan nodes for `make -C proofs/fstar
+; Prints Wire_gen's plans as Plan.Scan nodes for `make -C proofs/fstar
 ; plans`, which checks them with F*. Building it needs no F*.
 
 (executable
@@ -7,7 +7,7 @@
   fmt
   bytesrw
   wire
-  wire.ocaml
+  wire.gen
   diff_codecs
   fuzz_gen
   net
