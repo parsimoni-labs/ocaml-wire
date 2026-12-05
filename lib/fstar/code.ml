@@ -1398,6 +1398,8 @@ let rec safe env (e : Ir.t) : Ir.t option =
     | Switch (x, cases, d) when not (raises x) ->
         Some
           (Switch (x, List.map (fun (n, c) -> (n, or_true c)) cases, or_true d))
+    | Match (x, cases) when not (raises x) ->
+        Some (Match (x, List.map (fun (c, vs, b) -> (c, vs, or_true b)) cases))
     | Seq es ->
         (* Each statement's condition holds before it runs; one after a
            statement that assigns reads what it assigned, as the store of

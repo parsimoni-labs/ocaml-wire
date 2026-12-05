@@ -1108,14 +1108,30 @@ let writer_files ~codec ~kind ~outs sc (m : Ir.modl) (fold : Ir.fn) ws =
    3d.exe's parser reads them; a decoder's value holds the outputs the fold
    hands out, each field by its name. *)
 
-type check = { cfn : Ir.fn; decoded : (string * string list) option }
+(* [len]: the check takes the length of the bytes it reads, the rest of the
+   buffer by default, as [check ?len buf ~off]. *)
+type check = {
+  cfn : Ir.fn;
+  len : bool;
+  decoded : (string * string list) option;
+}
 
 let checks (m : Ir.modl) outs sc =
   List.filter_map
     (fun (f : Ir.fn) ->
-      match (f.params, f.ret) with
-      | [ (Pos, { ty = Window; _ }); (_, { ty = Rep Int; _ }) ], Result (r, Err)
-        when Hashtbl.mem sc.sfns f.name -> (
+      let len =
+        match f.params with
+        | [ (Pos, { ty = Window; _ }); (_, { ty = Rep Int; _ }) ] -> Some false
+        | [
+         (Opt _, { ty = Option (Rep Int); _ });
+         (Pos, { ty = Window; _ });
+         (_, { ty = Rep Int; _ });
+        ] ->
+            Some true
+        | _ -> None
+      in
+      match (len, f.ret) with
+      | Some len, Result (r, Err) when Hashtbl.mem sc.sfns f.name -> (
           match r with
           | Named n -> (
               match Hashtbl.find_opt sc.stypes n with
@@ -1124,11 +1140,17 @@ let checks (m : Ir.modl) outs sc =
                      && List.for_all
                           (fun (fld, _) -> List.mem_assoc fld outs)
                           fields ->
-                  Some { cfn = f; decoded = Some (n, List.map fst fields) }
-              | _ -> Some { cfn = f; decoded = None })
-          | _ -> Some { cfn = f; decoded = None })
+                  Some { cfn = f; len; decoded = Some (n, List.map fst fields) }
+              | _ -> Some { cfn = f; len; decoded = None })
+          | _ -> Some { cfn = f; len; decoded = None })
       | _ -> None)
     (fns_of m)
+
+(* The arguments of a check, and its binders. *)
+let check_args c = if c.len then "len buf off" else "buf off"
+
+let check_binders c =
+  (if c.len then "(len:option P.int) " else "") ^ "(buf:P.buf) (off:P.int)"
 
 (* Whether [e] raises on a negative offset, the misuse a check or a decoder
    rules out. *)
@@ -1146,9 +1168,18 @@ let check_statement outs c =
     | [] -> Fmt.str "(fun () -> %s)" body
     | xs -> Fmt.str "(fun %s -> %s)" (String.concat " " (List.map snd xs)) body
   in
-  let slice = "(Seq.slice buf off (P.length buf))" in
-  let inside = "0 <= off && off <= P.length buf" in
-  let call = Fmt.str "(%s buf off)" (ident c.cfn.name) in
+  let slice, inside =
+    if c.len then
+      let n = "(match len with Some l -> l | None -> P.length buf - off)" in
+      ( Fmt.str "(Seq.slice buf off (off + %s))" n,
+        Fmt.str
+          "0 <= off && off <= P.length buf && 0 <= %s && off + %s <= P.length \
+           buf"
+          n n )
+    else
+      ("(Seq.slice buf off (P.length buf))", "0 <= off && off <= P.length buf")
+  in
+  let call = Fmt.str "(%s %s)" (ident c.cfn.name) (check_args c) in
   match c.decoded with
   | None ->
       ( Fmt.str "R.is_ok %s" call,
@@ -1172,16 +1203,17 @@ let check_statement outs c =
          hands out" )
 
 (* That a check raises no Invalid_argument where [req] holds. *)
-let safe_lemma (f : Ir.fn) ~req ~unfold =
+let safe_lemma c ~req ~unfold =
+  let f = c.cfn and args = check_args c in
   Fmt.str
     "(* %s raises no Invalid_argument%s. *)\n\
-     let %s_safe (buf:P.buf) (off:P.int)\n\
-    \  : Lemma (requires %s) (ensures %s_pre buf off)\n\
-    \  = assert (%s_pre buf off)\n\
+     let %s_safe %s\n\
+    \  : Lemma (requires %s) (ensures %s_pre %s)\n\
+    \  = assert (%s_pre %s)\n\
     \      by (T.norm [delta_only [%s]; zeta; iota; primops]; T.smt ())\n\n"
     f.name
     (if req = "True" then "" else " at an offset that is not negative")
-    f.name req f.name f.name unfold
+    f.name (check_binders c) req f.name args f.name args unfold
 
 let check_theorem ~codec ~kind sc outs c =
   let f = c.cfn in
@@ -1201,23 +1233,36 @@ let check_theorem ~codec ~kind sc outs c =
   in
   let safe, pre =
     if not (Hashtbl.mem sc.sfns (f.name ^ "_pre")) then ("", req)
-    else (safe_lemma f ~req ~unfold, Fmt.str "%s /\\ %s_pre buf off" req f.name)
+    else
+      ( safe_lemma c ~req ~unfold,
+        Fmt.str "%s /\\ %s_pre %s" req f.name (check_args c) )
   in
   Fmt.str
     "%s(* %s %s. *)\n\
-     let %s_is_3d (buf:P.buf) (off:P.int)\n\
+     let %s_is_3d %s\n\
     \  : Lemma (requires %s)\n\
     \          (ensures %s ==\n\
     \           %s)\n\
     \  = assert (%s ==\n\
     \            %s)\n\
     \      by (T.norm [delta_only [%s]; zeta; iota; primops]; T.smt ())\n"
-    safe f.name what f.name pre lhs rhs lhs rhs unfold
+    safe f.name what f.name (check_binders c) pre lhs rhs lhs rhs unfold
 
 let check_files ~codec ~kind ~outs sc (m : Ir.modl) =
   match checks m outs sc with
   | [] -> []
   | cs ->
+      (* What each value a check reads holds, as the walk's proof states
+         it: a check reads its fields through the masks the walk does. *)
+      let facts =
+        List.sort_uniq compare
+          (List.concat_map
+             (fun c ->
+               List.concat_map
+                 (fn_facts ~ox:(kind = Ox) sc)
+                 (c.cfn :: called sc c.cfn))
+             cs)
+      in
       let proof = (match kind with Stock -> "" | Ox -> "Ox") ^ "CheckProof" in
       let mname = codec ^ "." ^ proof in
       [
@@ -1236,9 +1281,10 @@ let check_files ~codec ~kind ~outs sc (m : Ir.modl) =
                  module P = WireGen.OCaml\n\
                  module R = WireGen.Runtime\n\
                  module Flat = %s.Flat\n\
-                 module T = FStar.Tactics\n\n\
-                 #push-options \"--z3rlimit 100 --fuel 1 --ifuel 1\"\n"
-                codec (step_name kind) codec)
+                 module T = FStar.Tactics\n\n"
+                codec (step_name kind) codec;
+              if facts <> [] then pp_facts ppf facts;
+              Fmt.pf ppf "#push-options \"--z3rlimit 100 --fuel 1 --ifuel 1\"\n")
             ()
             (String.concat "\n"
                (List.map (check_theorem ~codec ~kind sc outs) cs)

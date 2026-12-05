@@ -309,6 +309,36 @@ let tiny_view =
       doc = "";
     }
 
+(* [check_len ?len buf ~off]: [check] of the [len] bytes at [off], the rest
+   of [buf] by default, as Lower writes a check of a record of variable
+   size. *)
+let tiny_check_len : Ir.item =
+  let len_o = var "len" (Option (Rep Int)) and l = var "l" (Rep Int) in
+  let n = var "n" (Rep Int) in
+  match tiny_checked ~ox:false "check" with
+  | Fn ({ params = [ buf; offp ]; body = Let (length, e, Guard g); _ } as f) ->
+      let off = Ir.Var (snd offp) in
+      let rest = Ir.Op (Int, Sub, Var length, off) in
+      let fails : Ir.t =
+        Or (lt Int off (int 0), Or (lt Int (Var n) (int 3), lt Int rest (Var n)))
+      in
+      Fn
+        {
+          f with
+          name = "check_len";
+          params = [ (Opt "len", len_o); buf; offp ];
+          body =
+            Let
+              ( length,
+                e,
+                Let
+                  ( n,
+                    Match
+                      (Var len_o, [ ("Some", [ l ], Var l); ("None", [], rest) ]),
+                    Guard { g with len = Var n; fails } ) );
+        }
+  | _ -> assert false
+
 let tiny ~ox =
   {
     name = "Tiny";

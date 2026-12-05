@@ -264,6 +264,24 @@ let z3 = (R.int64_max (R.int64_div (R.int64_shift_right z2 3) 5) (R.int64_rem z2
 if ((R.ult o xo) && (R.int32_uge y2 (R.int32_of_int 4))) then (P.add sa (P.add q sh)) else
 (P.to_int z3)
 
+let check_len (len:(option P.int)) (buf:P.buf) (off:P.int) : (R.result t R.error) =
+let length = (P.length buf) in
+let n = (
+(match len with
+| Some l -> (
+l
+)
+| None -> (
+(R.sub length off)
+))
+) in
+if ((P.lt off 0) || ((P.lt n 3) || (P.lt (R.sub length off) n))) then (R.Error (refused buf off)) else
+let w : (w:P.int{0 <= w /\ w + n <= P.length buf}) = off in
+let a = (P.u8 buf w) in
+let b = (P.u16be buf (P.add w 1)) in
+if (P.lt b 4) then (R.Error (R.Mkerror ((P.add off 1)) ["b"] (R.Constraint_failed R.Where (Some (P.int64_of_int (b)))))) else
+(R.Ok (Mkt buf off))
+
 === Tiny.StepProof.fsti
 module Tiny.StepProof
 
@@ -291,7 +309,8 @@ let visit (init:S.t) (x0:P.int) (x1:P.int) : S.t = S.valid init (P.int64_of_int 
    - decode
    - count
    - last
-   - arith *)
+   - arith
+   - check_len *)
 
 (* The step walk rejects a bad window, and on a good one answers what
    3d.exe's parser answers on the window's bytes, each output as the
@@ -593,6 +612,24 @@ module R = WireGen.Runtime
 module Flat = Tiny.Flat
 module T = FStar.Tactics
 
+(* What each value of the walk holds, in bytes of the buffer, read off
+   its tree: Z3 proves each on its own, from the rules alone (no fuel)
+   and in linear arithmetic (its offsets and masks are constants). *)
+#push-options "--z3rlimit 50 --fuel 0 --ifuel 0 --z3smtopt '(set-option :smt.arith.nl false)'"
+let fact0 (buf:P.buf) (o0:P.int)
+  : Lemma (requires 0 <= o0 + 1 /\ o0 + 1 + 2 <= P.length buf)
+    (ensures ((P.u16be buf (P.add o0 1)) == be buf (o0 + 1) 2))
+    [SMTPat ((P.u16be buf (P.add o0 1)))]
+  = WireGen.Tables.tables64 ()
+
+let fact1 (buf:P.buf) (o0:P.int)
+  : Lemma (requires 0 <= o0 /\ o0 + 1 <= P.length buf)
+    (ensures ((P.u8 buf o0) == be buf (o0) 1))
+    [SMTPat ((P.u8 buf o0))]
+  = WireGen.Tables.tables64 ()
+
+#pop-options
+
 #push-options "--z3rlimit 100 --fuel 1 --ifuel 1"
 (* check accepts exactly the records the fold accepts. *)
 let check_is_3d (buf:P.buf) (off:P.int)
@@ -611,6 +648,15 @@ let decode_is_3d (buf:P.buf) (off:P.int)
   = assert ((match (decode buf off) with R.Ok r -> Some #(P.int & P.int) ((r).a, (r).b) | R.Error _ -> None) ==
             (if 0 <= off && off <= P.length buf then Flat.flat (fun () -> None) (fun x0 x1 -> Some (x0, x1)) (Seq.slice buf off (P.length buf)) else None))
       by (T.norm [delta_only [`%Tiny.Step.decode; `%Tiny.Step.refused; `%Flat.flat; `%R.is_ok; `%R.ok_value]; zeta; iota; primops]; T.smt ())
+
+(* check_len accepts exactly the records the fold accepts. *)
+let check_len_is_3d (len:option P.int) (buf:P.buf) (off:P.int)
+  : Lemma (requires True)
+          (ensures R.is_ok (check_len len buf off) ==
+           (0 <= off && off <= P.length buf && 0 <= (match len with Some l -> l | None -> P.length buf - off) && off + (match len with Some l -> l | None -> P.length buf - off) <= P.length buf && Flat.flat (fun () -> false) (fun x0 x1 -> true) (Seq.slice buf off (off + (match len with Some l -> l | None -> P.length buf - off)))))
+  = assert (R.is_ok (check_len len buf off) ==
+            (0 <= off && off <= P.length buf && 0 <= (match len with Some l -> l | None -> P.length buf - off) && off + (match len with Some l -> l | None -> P.length buf - off) <= P.length buf && Flat.flat (fun () -> false) (fun x0 x1 -> true) (Seq.slice buf off (off + (match len with Some l -> l | None -> P.length buf - off)))))
+      by (T.norm [delta_only [`%Tiny.Step.check_len; `%Tiny.Step.refused; `%Flat.flat; `%R.is_ok; `%R.ok_value]; zeta; iota; primops]; T.smt ())
 #pop-options
 
 === Tiny.OxStep.fst
@@ -1026,6 +1072,24 @@ module P = WireGen.OCaml
 module R = WireGen.Runtime
 module Flat = Tiny.Flat
 module T = FStar.Tactics
+
+(* What each value of the walk holds, in bytes of the buffer, read off
+   its tree: Z3 proves each on its own, from the rules alone (no fuel)
+   and in linear arithmetic (its offsets and masks are constants). *)
+#push-options "--z3rlimit 50 --fuel 0 --ifuel 0 --z3smtopt '(set-option :smt.arith.nl false)'"
+let fact0 (buf:P.buf) (o0:P.int64)
+  : Lemma (requires 0 <= o0 + 1 /\ o0 + 1 + 2 <= P.length buf)
+    (ensures ((P.u16be_at buf (P.int64_add o0 1)) == be buf (o0 + 1) 2))
+    [SMTPat ((P.u16be_at buf (P.int64_add o0 1)))]
+  = WireGen.Tables.tables64 ()
+
+let fact1 (buf:P.buf) (o0:P.int64)
+  : Lemma (requires 0 <= o0 /\ o0 + 1 <= P.length buf)
+    (ensures ((P.u8 buf (P.offset o0)) == be buf (o0) 1))
+    [SMTPat ((P.u8 buf (P.offset o0)))]
+  = WireGen.Tables.tables64 ()
+
+#pop-options
 
 #push-options "--z3rlimit 100 --fuel 1 --ifuel 1"
 (* check accepts exactly the records the fold accepts. *)

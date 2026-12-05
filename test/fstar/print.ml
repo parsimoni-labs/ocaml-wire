@@ -25,7 +25,9 @@ let modules =
           let m = Trees.tiny ~ox:false in
           {
             m with
-            items = m.items @ Trees.loops.items @ [ Trees.arith ~ox:false ];
+            items =
+              m.items @ Trees.loops.items
+              @ [ Trees.arith ~ox:false; Trees.tiny_check_len ];
           } );
         ( oxcaml,
           let m = Trees.tiny ~ox:true in
