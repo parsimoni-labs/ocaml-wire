@@ -125,15 +125,22 @@ let check' (t : Target.t) (plan : Plan.t) ~size =
 let eof ~at ~expected ~got =
   Ir.Err { at; field = []; error = Eof { expected; got } }
 
-(* The error the walk of the record at [off] answers at a failure. *)
-let error ~off ~size ~length (w : W.w) (f : W.failure) =
+(* The error the walk of the record at [off] answers at a failure: where
+   [frame] is given, it at every end of input, the record's own. *)
+let error ~off ?frame (w : W.w) (f : W.failure) =
   let at k = Ir.Op (Int, Add, Var off, int Int (W.here w + k)) in
   let value (fd : field) = W.value w fd.id in
-  match f with
-  | Bounds ->
-      eof ~at:(Var off) ~expected:(int Int size)
-        ~got:(Ir.Op (Int, Max, int Int 0, sub (Var length) (Var off)))
-  | Check (fd, c) ->
+  match (f, frame) with
+  | (Bounds | Eof _), Some frame -> frame
+  | Bounds, None -> W.unsupported "an end of input the walk does not name"
+  | Eof { at; expected; got; field }, None ->
+      Ir.Err
+        {
+          at = Ir.Op (Int, Add, Var off, at);
+          field;
+          error = Eof { expected; got };
+        }
+  | Check (fd, c), _ ->
       let error : Ir.error =
         match c.kind with
         | Constraint -> Constraint (Field, Some (value fd))
@@ -147,31 +154,64 @@ let error ~off ~size ~length (w : W.w) (f : W.failure) =
           field = (match fd.path with [] -> [ fd.name ] | p -> p);
           error;
         }
-  | Where -> W.unsupported "a where clause in the walk that finds the error"
-  | Action _ -> W.unsupported "an action in the walk that finds the error"
+  | Where, _ -> W.unsupported "a where clause in the walk that finds the error"
+  | Action _, _ -> W.unsupported "an action in the walk that finds the error"
 
-(* [refused buf off], the codec's error on the record of constant [size] at
-   [off], found out of line: the end of input where [off] is negative, the
-   first field that fails inside the bytes the buffer holds where it cuts the
-   record, else the first that fails. *)
-let refused (t : Target.t) ~codec (plan : Plan.t) ~size =
+(* The walk of the record at [off] that finds its first error in the window
+   [win] the buffer holds it in: of [size] bytes, or the [rest] of the
+   buffer where [size] is [None], naming each end of input as the codec
+   does. *)
+let whole t ~ins ~subs plan ~off ~frame ~none ~win ~rest = function
+  | Some size ->
+      W.run ~inputs:(terms ins) t plan Refused ~win ~limit:(int t.pos size)
+        ~known:size ~fail:(error ~off ~frame) ~accept:(fun _ _ -> none)
+  | None ->
+      W.run ~eofs:true ~subs ~inputs:(terms ins) t plan Refused ~win ~limit:rest
+        ~known:0 ~fail:(error ~off) ~accept:(fun _ _ -> none)
+
+(* [refused buf off], the codec's error on the record at [off], found out of
+   line: the end of input where [off] is negative; where the buffer cuts the
+   [min_size] bytes every record takes, the first field that fails inside
+   the bytes it holds, else the end of input of the record; else the first
+   that fails, a record of variable [size] naming each end of input as the
+   codec does. [subs] are the records the plan keeps apart. *)
+let refused (t : Target.t) ~codec ?(subs = []) (plan : Plan.t) ~size ~min_size =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
   let length = var "length" (Rep Int) in
   let r = var "r" Window and s = var "s" Window in
   let none =
     Ir.Invalid_arg (codec ^ ": the generated code found no error to report")
   in
-  let fail = error ~off ~size ~length in
-  let ins = inputs plan in
-  let whole =
-    W.run ~inputs:(terms ins) t plan Refused ~win:r ~limit:(int t.pos size)
-      ~known:size ~fail ~accept:(fun _ _ -> none)
+  let frame =
+    eof ~at:(Var off) ~expected:(int Int min_size)
+      ~got:(Ir.Op (Int, Max, int Int 0, sub (Var length) (Var off)))
   in
+  let ins = inputs plan in
+  let rest = W.conv ~from:Int ~into:t.pos (sub (Var length) (Var off)) in
   let short =
-    W.run ~short:true ~inputs:(terms ins) t plan Refused ~win:s
-      ~limit:(W.conv ~from:Int ~into:t.pos (sub (Var length) (Var off)))
-      ~known:0 ~fail
-      ~accept:(fun w _ -> fail w Bounds)
+    W.run ~short:true ~subs ~inputs:(terms ins) t plan Refused ~win:s
+      ~limit:rest ~known:0 ~fail:(error ~off ~frame) ~accept:(fun _ _ -> frame)
+  in
+  let within win in_ =
+    Ir.Within { win; of_ = Var buf; at = Var off; known = 0; in_ }
+  in
+  let cut = cmp Int Gt (Var off) (sub (Var length) (int Int min_size)) in
+  let whole = whole t ~ins ~subs plan ~off ~frame ~none ~win:r ~rest size in
+  let checked =
+    match size with
+    | Some size ->
+        Ir.Guard
+          {
+            win = r;
+            of_ = Var buf;
+            at = Var off;
+            len = int Int size;
+            fails = cut;
+            rest = None;
+            ok = whole;
+            fail = within s short;
+          }
+    | None -> Ir.If (cut, within s short, within r whole)
   in
   let body =
     Ir.Let
@@ -179,26 +219,8 @@ let refused (t : Target.t) ~codec (plan : Plan.t) ~size =
         Length buf,
         Ir.If
           ( cmp Int Lt (Var off) (int Int 0),
-            eof ~at:(Var off) ~expected:(int Int size) ~got:(int Int 0),
-            Ir.Guard
-              {
-                win = r;
-                of_ = Var buf;
-                at = Var off;
-                len = int Int size;
-                fails = cmp Int Gt (Var off) (sub (Var length) (int Int size));
-                rest = None;
-                ok = whole;
-                fail =
-                  Ir.Within
-                    {
-                      win = s;
-                      of_ = Var buf;
-                      at = Var off;
-                      known = 0;
-                      in_ = short;
-                    };
-              } ) )
+            eof ~at:(Var off) ~expected:(int Int min_size) ~got:(int Int 0),
+            checked ) )
   in
   fn "refused" ~attrs:[ Inline_never ]
     ([ (Ir.Pos, buf); (Pos, off) ] @ formals ins)
@@ -206,17 +228,21 @@ let refused (t : Target.t) ~codec (plan : Plan.t) ~size =
 
 (* {1 validate, check, decode} *)
 
-let validate (t : Target.t) plan =
+(* The call of [check'] on the record at [off] in [buf], over the rest of
+   [buf] for a record of variable size. *)
+let call_check ~buf ~off ~size ins =
+  Ir.Call
+    ( "check'",
+      [ (Ir.Pos, Ir.Var buf); (Pos, Length buf); (Lab "off", Var off) ]
+      @ (match size with
+        | Some _ -> []
+        | None -> [ (Ir.Lab "len", sub (Length buf) (Var off)) ])
+      @ actuals ins )
+
+let validate (t : Target.t) plan ~size =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
   let ins = inputs plan in
-  let accepted =
-    cmp Int Ge
-      (Ir.Call
-         ( "check'",
-           [ (Ir.Pos, Ir.Var buf); (Pos, Length buf); (Lab "off", Var off) ]
-           @ actuals ins ))
-      (int Int 0)
-  in
+  let accepted = cmp Int Ge (call_check ~buf ~off ~size ins) (int Int 0) in
   let body =
     Ir.If
       ( accepted,
@@ -271,42 +297,45 @@ let one_test t ~buf ~off ~size view =
   let error = eof ~at:(Var off) ~expected:(int Int size) ~got in
   Ir.Let (length, Length buf, Ir.If (test, error_of t error, view (Ir.Var off)))
 
-let walked t ~buf ~off ~ins view =
+let walked t ~buf ~off ~size ~ins view =
   let c = var "c" (Rep Int) in
-  let checked =
-    Ir.Call
-      ( "check'",
-        [ (Ir.Pos, Ir.Var buf); (Pos, Length buf); (Lab "off", Var off) ]
-        @ actuals ins )
-  in
   let refused = call_refused ~buf ~off ins in
   Ir.Let
     ( c,
-      checked,
+      call_check ~buf ~off ~size ins,
       Ir.If (cmp Int Ge (Var c) (int Int 0), view (Ir.Var c), error_of t refused)
     )
 
-let check (t : Target.t) (plan : Plan.t) ~size =
+(* [check buf ~off]: the view of type [t], holding the end of [buf] where
+   [stop], or the codec's error. *)
+let check (t : Target.t) (plan : Plan.t) ~size ~stop =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
   let doc =
     Fmt.str
-      "[check buf ~off] is the view of the record at [off] in [buf], whose %d \
-       bytes must lie in [buf], as [View.check] makes it, or the codec's \
-       error. It never raises: a negative [off] or a record [buf] does not \
-       hold is an [Unexpected_eof] at [off]."
-      size
+      "[check buf ~off] is the view of the record at [off] in [buf], whose \
+       %s        must lie in [buf], as [View.check] makes it, or the codec's \
+       error. It        never raises: a negative [off] or a record [buf] does \
+       not hold is an        [Unexpected_eof] at [off]."
+      (match size with
+      | Some n -> Fmt.str "%d bytes" n
+      | None -> "bytes, up to the end of [buf],")
   in
   let ins = inputs plan in
   let view at =
     Ir.Make
       ( "Ok",
         [
-          Make ("t", [ Ir.Var buf; at ] @ List.map (fun (_, v) -> Ir.Var v) ins);
+          Make
+            ( "t",
+              [ Ir.Var buf; at ]
+              @ (if stop then [ Ir.Length buf ] else [])
+              @ List.map (fun (_, v) -> Ir.Var v) ins );
         ] )
   in
   let body =
-    if frame_only plan then one_test t ~buf ~off ~size view
-    else walked t ~buf ~off ~ins view
+    match size with
+    | Some size when frame_only plan -> one_test t ~buf ~off ~size view
+    | _ -> walked t ~buf ~off ~size ~ins view
   in
   fn "check" ~attrs:[ Inline ] ~doc
     ([ (Ir.Pos, buf); (Lab "off", off) ] @ formals ins)
