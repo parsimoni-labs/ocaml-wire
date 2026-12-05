@@ -560,12 +560,17 @@ let shift (rep : Ir.rep) sym meth x y n =
       Fmt.str "(%s %s %Ld)" x sym n
   | _ -> Fmt.str "%s.%s(%s as u32)" (atom x) meth y
 
-(* An operation that cannot leave its rep; the shifts of [Int] are OCaml's,
-   on the 63-bit int, as Walk.expr writes them where no range shows Rust's
-   agree. *)
+(* An operation: one on [Int] cannot leave its rep, and the shifts of [Int]
+   are OCaml's, on the 63-bit int, as Walk.expr writes them where no range
+   shows Rust's agree; a sum, difference or product of a word wraps, as
+   OCaml's [Int32] and [Int64] do, where Rust's operator panics with overflow
+   checks. *)
 let op (rep : Ir.rep) (o : Ir.op) x y ~count =
   let unsigned = Fmt.str "u%d" (bits rep) in
   match (o, rep) with
+  | Add, (I32 | I64 | U64) -> Fmt.str "%s.wrapping_add(%s)" (atom x) y
+  | Sub, (I32 | I64 | U64) -> Fmt.str "%s.wrapping_sub(%s)" (atom x) y
+  | Mul, (I32 | I64 | U64) -> Fmt.str "%s.wrapping_mul(%s)" (atom x) y
   | (Add | Sub | Mul | Div | Rem | And | Or | Xor), _ ->
       Fmt.str "(%s %s %s)" x (op_sym o) y
   | (Min | Max), _ -> Fmt.str "%s.%s(%s)" (atom x) (op_sym o) y
