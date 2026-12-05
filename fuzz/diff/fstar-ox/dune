@@ -23,15 +23,14 @@
 
 ; An AFL campaign where F* proves, as runtest's. afl-fuzz searches PATH for a
 ; target with no '/', so pass [./fuzz.exe] (the cwd is this dir in the build
-; tree, where fuzz.exe is built).
+; tree, where fuzz.exe is built). As in fuzz/diff/rust, the alias gates on
+; the profile alone: fuzz.exe builds without F*, and then says F* did not
+; run.
 
 (rule
  (alias fuzz)
  (enabled_if
-  (and
-   (= %{profile} afl)
-   (= %{env:BUILD_EVERPARSE=} "1")
-   (= %{ocaml-config:ox} true)))
+  (= %{profile} afl))
  (deps fuzz.exe ../../afl.dict)
  (action
   (progn
