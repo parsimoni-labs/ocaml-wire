@@ -269,5 +269,6 @@ for the `X4` lanes of a module generated with `~simd:true`.
 | `Space_packet.apid b v`, `Space_packet.set_apid b v x` (generated) | `Space_packet.apid v`, `Space_packet.set_apid v x` (#618) |
 | `Space_packet.set_<field>` on a field a check reads (generated) | removed: `Space_packet.encode` (#618) |
 | `Space_packet.validate buf ~off` (generated OCaml) | `Space_packet.check buf ~off`, its error |
+| `Space_packet.write buf ~off ~version ... ~datalength` (generated OCaml) | `Space_packet.encode { version; ...; datalength } buf ~off`, which on OxCaml takes a record of immediates on the stack and costs what `write` cost ([execution.md](execution.md#generated-code)) |
 | `Wire_rust.v ~fold:[ "ipv4.tcp.dst_port" ]` | `Wire_rust.v ~folds:[ Wire_ocaml.fold Codec.[ ipv4 // tcp / dst_port ] ]`, as `Wire_ocaml.v` takes it |
 | `Wire_ocaml.fold_paths paths` | `Wire_ocaml.fold fields`; `Wire_gen.fold_paths paths` for a codec built at run time |

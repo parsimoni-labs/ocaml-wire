@@ -147,8 +147,20 @@ let test_ipv4 () =
     ~check:G_ipv4.check;
   writes Schemas.ipv4
     ~write:(fun (a, b, c, d, e, f, g, h, i, j) buf off ->
-      G_ipv4.write buf ~off ~versionihl:a ~tos:b ~length:c ~id:d ~frag:e ~ttl:f
-        ~proto:g ~sum:h ~src:i ~dst:j)
+      G_ipv4.encode
+        {
+          G_ipv4.versionihl = a;
+          tos = b;
+          length = c;
+          id = d;
+          frag = e;
+          ttl = f;
+          proto = g;
+          sum = h;
+          src = i;
+          dst = j;
+        }
+        buf ~off)
     (decoded Schemas.ipv4 200)
 
 let test_ipv4_record () =
@@ -182,7 +194,9 @@ let test_checked () =
   in
   writes Schemas.checked
     ~write:(fun (a, b, c, d, e) buf off ->
-      G_checked.write buf ~off ~version:a ~ihl:b ~length:c ~ttl:d ~proto:e)
+      G_checked.encode
+        { G_checked.version = a; ihl = b; length = c; ttl = d; proto = e }
+        buf ~off)
     (decoded ~fix:fix_checked Schemas.checked 200
     @ List.init 300 (fun _ -> wild ()))
 
@@ -198,7 +212,7 @@ let test_mixed () =
   in
   writes Schemas.mixed
     ~write:(fun (a, b, c, d, e, f, g, h) buf off ->
-      G_mixed.write buf ~off ~a ~b ~c ~d ~e ~f ~g ~h)
+      G_mixed.encode { G_mixed.a; b; c; d; e; f; g; h } buf ~off)
     (decoded Schemas.mixed 200 @ List.init 200 (fun _ -> wild ()))
 
 let test_small () =
@@ -206,7 +220,8 @@ let test_small () =
     ~decode:(encoded G_small.min_size G_small.encode G_small.decode)
     ~check:G_small.check;
   writes Schemas.small
-    ~write:(fun (a, b) buf off -> G_small.write buf ~off ~type_:a ~local__:b)
+    ~write:(fun (a, b) buf off ->
+      G_small.encode { G_small.type_ = a; local__ = b } buf ~off)
     (decoded Schemas.small 100)
 
 let test_eth () =
@@ -216,7 +231,7 @@ let test_eth () =
   let str n = String.init n (fun _ -> byte ()) in
   writes Schemas.eth
     ~write:(fun (a, b, c) buf off ->
-      G_eth.write buf ~off ~dst:a ~src:b ~type_:c)
+      G_eth.encode { G_eth.dst = a; src = b; type_ = c } buf ~off)
     (decoded Schemas.eth 100
     @ List.init 100 (fun _ ->
         ( str (4 + Random.State.int rand 4),
@@ -252,7 +267,9 @@ let test_write_values () =
            let c = UInt16.v c in
            let d = UInt8.v d in
            let e = UInt8.v e in
-           G_checked.write buf ~off ~version:a ~ihl:b ~length:c ~ttl:d ~proto:e))
+           G_checked.encode
+             { G_checked.version = a; ihl = b; length = c; ttl = d; proto = e }
+             buf ~off))
   done;
   let size = Codec.min_size Schemas.mixed in
   for _ = 1 to 2000 do
@@ -287,7 +304,7 @@ let test_write_values () =
            let d = SInt16.v d in
            let e = UInt32.of_int32 e in
            let f = SInt32.of_int32 f in
-           G_mixed.write buf ~off ~a ~b ~c ~d ~e ~f ~g ~h))
+           G_mixed.encode { G_mixed.a; b; c; d; e; f; g; h } buf ~off))
   done
 
 let test_wide () =
@@ -300,7 +317,7 @@ let test_wide () =
   in
   writes Schemas.wide
     ~write:(fun (a, b, c, d, e, f) buf off ->
-      G_wide.write buf ~off ~a ~b ~c ~d ~e ~f)
+      G_wide.encode { G_wide.a; b; c; d; e; f } buf ~off)
     (decoded Schemas.wide 200 @ List.init 300 (fun _ -> wild ()))
 
 (* The digest a generated module checks at load time changes with anything its
@@ -350,7 +367,8 @@ let test_signed () =
     ~decode:(encoded G_signed.min_size G_signed.encode G_signed.decode)
     ~check:G_signed.check;
   writes Schemas.signed
-    ~write:(fun (a, b) buf off -> G_signed.write buf ~off ~s:a ~t:b)
+    ~write:(fun (a, b) buf off ->
+      G_signed.encode { G_signed.s = a; t = b } buf ~off)
     (decoded Schemas.signed 200)
 
 (* [packed]'s fields store as a few wide words: each value, a negative one
@@ -363,8 +381,22 @@ let test_packed () =
     ~check:G_packed.check;
   writes packed
     ~write:(fun r buf off ->
-      G_packed.write buf ~off ~a:r.a ~b:r.b ~c:r.c ~d:r.d ~e:r.e ~f:r.f ~g:r.g
-        ~h:r.h ~i:r.i ~j:r.j ~k:r.k ~l:r.l)
+      G_packed.encode
+        {
+          G_packed.a = r.a;
+          b = r.b;
+          c = r.c;
+          d = r.d;
+          e = r.e;
+          f = r.f;
+          g = r.g;
+          h = r.h;
+          i = r.i;
+          j = r.j;
+          k = r.k;
+          l = r.l;
+        }
+        buf ~off)
     (decoded packed 300);
   let wild k = Random.State.int rand (k + 40) - 20 in
   let size = Codec.min_size packed in
@@ -410,7 +442,9 @@ let test_packed () =
            let j = UInt16.v j in
            let k = SInt8.v k in
            let l = UInt8.v l in
-           G_packed.write buf ~off ~a ~b ~c ~d ~e ~f ~g ~h ~i ~j ~k ~l))
+           G_packed.encode
+             { G_packed.a; b; c; d; e; f; g; h; i; j; k; l }
+             buf ~off))
   done
 
 (* Values that make each check of [refined] pass or fail, often several at
@@ -433,7 +467,7 @@ let test_refined () =
   in
   writes Schemas.refined
     ~write:(fun (a, b, c, d) buf off ->
-      G_refined.write buf ~off ~hi:a ~lo:b ~kind:c ~code:d)
+      G_refined.encode { G_refined.hi = a; lo = b; kind = c; code = d } buf ~off)
     (decoded ~fix:fix_refined Schemas.refined 200
     @ List.init 300 (fun _ -> wild ()))
 
@@ -451,7 +485,7 @@ let test_overflow () =
   let u32 = UInt32.of_int32 in
   writes Schemas.overflow
     ~write:(fun (a, hi, lo, b, c) buf off ->
-      G_overflow.write buf ~off ~a ~hi ~lo ~b ~c)
+      G_overflow.encode { G_overflow.a; hi; lo; b; c } buf ~off)
     (decoded ~fix Schemas.overflow 200
     @ [
         (u32 9l, 0, 0, u32 1l, u32 1l);
@@ -471,7 +505,7 @@ let test_remainder () =
   let u16 = UInt16.v and u32 = UInt32.of_int32 in
   writes Schemas.remainder
     ~write:(fun (even, word, lo, hi) buf off ->
-      G_remainder.write buf ~off ~even ~word ~lo ~hi)
+      G_remainder.encode { G_remainder.even; word; lo; hi } buf ~off)
     (decoded ~fix Schemas.remainder 200
     @ [
         (u16 1, u32 0l, 0, 0);
@@ -811,7 +845,9 @@ let test_mapped () =
     ~check:G_mapped.check;
   writes Schemas.mapped
     ~write:(fun (a, b, c, d, e) buf off ->
-      G_mapped.write buf ~off ~len:a ~addr:b ~proto:c ~flag:d ~rest:e)
+      G_mapped.encode
+        { G_mapped.len = a; addr = b; proto = c; flag = d; rest = e }
+        buf ~off)
     (decoded Schemas.mapped 300);
   let lookalike = map ~decode:UInt16.to_int ~encode:UInt16.v uint16be in
   Wire.Private.Gen.check_map Schemas.mapped "Len" Schemas.u16be_int;

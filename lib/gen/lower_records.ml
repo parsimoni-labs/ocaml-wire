@@ -491,16 +491,6 @@ let value_tests (target : Target.t) xs =
   if target.slices then []
   else List.filter_map (fun (f, x) -> not_a_case (f, Ir.Var x)) xs
 
-let write_doc (target : Target.t) ~checks fields =
-  let labels = List.map (fun (f : field) -> " ~" ^ f.label) fields in
-  Fmt.str
-    "[write buf ~off%s] writes the record of these fields at [off] in [buf]. \
-     %s %s."
-    (String.concat "" labels)
-    (if target.slices then "Answers the codec's error"
-     else "Raises [Invalid_argument]")
-    (refusals ~checks fields)
-
 (* The raises of a write on OCaml, out of line: the record past the end of
    its buffer, and where it has [checks], one that fails them. *)
 let raises (target : Target.t) ~codec ~size ~checks =
@@ -510,12 +500,15 @@ let raises (target : Target.t) ~codec ~size ~checks =
     ::
     (if checks then [ rejected_fn ~target ~size:(Some size) ~codec () ] else [])
 
-(* [write buf ~off ~f1 ... ~fn]: the values its carriers do not hold in
-   range, and an enum's that is none of its cases, are tested first, all at
-   once, and [first_error] raises for them; then the frame, which raises
-   [too_short]; then the stores, and where the record has checks, the check
-   of what was written. A map's functions are the caller's code, so a write
-   through one makes no promise about allocation. *)
+(* [write buf ~off ~f1 ... ~fn], which [encode] calls with the fields of its
+   record: the values its carriers do not hold in range, and an enum's that
+   is none of its cases, are tested first, all at once, and [first_error]
+   raises for them; then the frame, which raises [too_short]; then the
+   stores, and where the record has checks, the check of what was written. A
+   map's functions are the caller's code, so a write through one makes no
+   promise about allocation. It is not public: [encode] is the one record
+   write, and on OxCaml a record of immediates it takes on the stack costs
+   what the labelled write does. *)
 let write (target : Target.t) ~codec ~maps ~(plan : Plan.t) ~size =
   let fields = fields_of plan.nodes in
   let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
@@ -544,14 +537,10 @@ let write (target : Target.t) ~codec ~maps ~(plan : Plan.t) ~size =
   in
   let body = List.fold_right (fun (_, _, x, v) b -> Ir.Let (x, v, b)) ps body in
   let mapped = List.exists (fun (f : field) -> Option.is_some f.map) fields in
-  let doc = write_doc target ~checks fields in
   raises target ~codec ~size ~checks
   @ (if tests = [] then [] else [ first_error target ~codec ~size xs ])
   @ [
-      (* Rust has no labelled arguments: a [Record] literal names the
-         fields, so [encode] takes the place of [write] there. *)
       fn
-        ?doc:(if rust then None else Some doc)
         ~attrs:
           ((Ir.Inline :: (if mapped then [] else [ Ir.Zero_alloc ]))
           @ [ Ir.Local buf ])
@@ -562,11 +551,29 @@ let write (target : Target.t) ~codec ~maps ~(plan : Plan.t) ~size =
         body;
     ]
 
+(* Whether the values of [f] are immediates, which a record on the stack
+   hands to a function that takes them on the heap: OxCaml crosses their
+   mode. *)
+let immediate target (f : field) =
+  Option.is_none f.map
+  &&
+  match carrier target f with
+  | Rep Int | Bool | Carrier (U8 | U16 | S8 | S16) -> true
+  | _ -> false
+
+(* [encode r buf ~off], which takes [r] on the stack where its fields are
+   immediates, so a loop that builds the record it writes allocates
+   nothing. *)
 let encode (target : Target.t) (plan : Plan.t) =
   let r = Ir.var "r" (Named "record") in
   let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
   let field (f : field) = (Ir.Lab f.label, Ir.Get (Var r, f.label)) in
-  fn ~attrs:[ Ir.Local buf ]
+  let stack =
+    if List.for_all (immediate target) (fields_of plan.nodes) then
+      [ Ir.Local r ]
+    else []
+  in
+  fn ~attrs:(Ir.Local buf :: stack)
     ~doc:
       (if target.rustdoc then
          Fmt.str
@@ -574,8 +581,10 @@ let encode (target : Target.t) (plan : Plan.t) =
             %s."
            (refusals ~checks:(has_checks plan) (fields_of plan.nodes))
        else
-         "[encode r buf ~off] writes the record [r] at [off] in [buf]. Raises \
-          as {!write} does.")
+         Fmt.str
+           "[encode r buf ~off] writes the record [r] at [off] in [buf]. \
+            Raises [Invalid_argument] %s."
+           (refusals ~checks:(has_checks plan) (fields_of plan.nodes)))
     "encode"
     [ (Pos, r); (Pos, buf); (Lab "off", off) ]
     (if target.slices then Result (Unit, Err) else Unit)

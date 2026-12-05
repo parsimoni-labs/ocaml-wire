@@ -215,7 +215,7 @@ offset 0, the packets inside each gateway frame), `View.check` once per
 header, then `View.get` of each field; `Codec.encode` of the record per
 header written. The generated rows run the same loop over the generated
 module (its `fold`, or `check` matched on `Ok` and `Error` and an accessor
-per field, and `write` per header written, `bench/apps/loops.ml`).
+per field, and `encode` per header written, `bench/apps/loops.ml`).
 
 **Cross-language benchmark** (`bench/rust/`, `make bench-rust`) is the one
 exception to the three tiers: it measures the code generators against

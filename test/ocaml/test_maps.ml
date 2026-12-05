@@ -73,15 +73,21 @@ let test_flags () =
     ~expect:(fun (r : Schemas.flags) ->
       Fmt.str "%b %b %d %b %b %d" r.ack r.syn (kind_index r.kind) r.on r.wide
         (code_index r.code));
-  (* [write] stores what the codec encodes. *)
+  (* [encode] stores what the codec encodes. *)
   List.iter
     (fun (r : Schemas.flags) ->
       let buf = Bytes.make 6 '\xaa' and out = Bytes.make 6 '\xaa' in
       Codec.encode Schemas.flags r buf ~off:0;
-      G_flags.write out ~off:0 ~ack:r.ack ~syn:r.syn
-        ~kind:(UInt8.v (kind_index r.kind))
-        ~on:r.on ~wide:r.wide
-        ~code:(UInt8.v (code_index r.code));
+      G_flags.encode
+        {
+          G_flags.ack = r.ack;
+          syn = r.syn;
+          kind = UInt8.v (kind_index r.kind);
+          on = r.on;
+          wide = r.wide;
+          code = UInt8.v (code_index r.code);
+        }
+        out ~off:0;
       Alcotest.(check string)
         "write" (Bytes.to_string buf) (Bytes.to_string out))
     [
