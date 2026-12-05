@@ -773,10 +773,15 @@ let covers (plan : Plan.t) mode ~inputs =
 
 (* The walk's parameters, where it starts, as the emitter binds them: each
    input, which its caller passes as an [int], held as the walk holds
-   values, and each output 0, as [Codec.env] sets it. *)
+   values, or as the [int64] of a field of 8 bytes, held as the walk holds
+   its word; and each output 0, as [Codec.env] sets it. *)
 let params w (plan : Plan.t) ~inputs k =
   let input w (f : field) =
-    bind w f.id (conv ~from:Int ~into:w.vr (Smap.find f.id inputs))
+    let e = Smap.find f.id inputs in
+    bind w f.id
+      (match e with
+      | Ir.Var { ty = Rep I64; _ } -> as_rep (word_rep w) e
+      | _ -> conv ~from:Int ~into:w.vr e)
   in
   let w = List.fold_left input w plan.inputs in
   let result (f : field) k w =

@@ -5,6 +5,24 @@ val lowered : ?left:(string -> unit) -> (unit -> 'a) -> 'a option
 (** [lowered ~left f] is [Some (f ())], or [None] where [f] raises
     {!Plan.Unsupported}, whose reason [left] takes. *)
 
+val inputs : Plan.t -> (string * Ir.var) list
+(** [inputs plan] is a fresh variable for each input parameter of [plan], an
+    [int], by its id. *)
+
+val terms : (string * Ir.var) list -> Ir.t Plan.Smap.t
+(** [terms ins] is the term of each of [ins], by its id. *)
+
+val formals : (string * Ir.var) list -> (Ir.label * Ir.var) list
+(** [formals ins] is the parameters [ins] are, each labelled by its id, as every
+    member takes the input parameters of its record. *)
+
+val actuals : (string * Ir.var) list -> (Ir.label * Ir.t) list
+(** [actuals ins] is [ins] passed on, as {!formals} takes them. *)
+
+val call_refused : buf:Ir.var -> off:Ir.var -> (string * Ir.var) list -> Ir.t
+(** [call_refused ~buf ~off ins] is the call of {!val-refused} for the record at
+    [off] in [buf] of the input parameters [ins]. *)
+
 val check' : Target.t -> Plan.t -> size:int option -> Ir.fn
 (** [check' t plan ~size] is [check' buf length ~off], with [~len] where [size]
     is [None]: [off] for a record the walk accepts, [-1] otherwise. Each member
