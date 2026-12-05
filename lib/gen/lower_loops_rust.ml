@@ -22,13 +22,18 @@ let fn ?(attrs = []) ?doc name params ret body : Ir.fn =
 let iop o a b : Ir.t = Op (Int, o, a, b)
 let icmp c a b : Ir.t = Cmp (Int, Signed, c, a, b)
 
-(* [walk], refused where it calls a function of the OCaml runtime, a path
-   of [Wire_runtime]: Rust has only the helpers of its prelude. *)
+(* The functions of the OCaml runtime the Rust printer spells over a slice:
+   the scans of a tail. *)
+let spelled = [ "Unchecked.zeros"; "Unchecked.nul_end" ]
+
+(* [walk], refused where it calls any other function of the OCaml runtime, a
+   path of [Wire_runtime]: Rust has only the helpers of its prelude. *)
 let no_runtime walk =
   let paths = ref [] in
   let rec go (e : Ir.t) =
     (match e with
-    | Rt (n, _) when String.contains n '.' -> paths := n :: !paths
+    | Rt (n, _) when String.contains n '.' && not (List.mem n spelled) ->
+        paths := n :: !paths
     | _ -> ());
     L.map go e
   in
