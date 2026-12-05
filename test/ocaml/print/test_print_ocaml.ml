@@ -1468,7 +1468,7 @@ type record = {
 }
 (** The records. *)
 
-val pp : Format.formatter -> record -> unit @@ portable
+val pp : Format.formatter -> record -> unit
 (** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)
 
 module Inner : sig

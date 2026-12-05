@@ -1318,7 +1318,7 @@ let attr : Ir.attr -> string option = function
   | Inline -> Some "#[inline]"
   | Inline_always -> Some "#[inline(always)]"
   | Inline_never -> Some "#[inline(never)]"
-  | Zero_alloc | Zero_alloc_assume_error | Local _ | Method -> None
+  | Zero_alloc | Zero_alloc_assume_error | Local _ | Brand _ | Method -> None
 
 let exit_of (f : Ir.fn) =
   match f.ret with

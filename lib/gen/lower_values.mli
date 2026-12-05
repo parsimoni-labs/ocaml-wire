@@ -16,9 +16,10 @@ val values :
     does not write: a codec with parameters or actions, a value the walk cannot
     bind. *)
 
-val decode : Target.t -> Plan.t -> Ir.item
-(** [decode target plan] is [decode buf ~off], with the parameters of [plan]:
-    the view {!Lower_check.check} gives, read whole by [of_view]. *)
+val decode : Target.t -> Plan.t -> size:int option -> Ir.item
+(** [decode target plan ~size] is [decode buf ~off], with the parameters of
+    [plan], of records of [size]: the view {!Lower_check.check} gives, read
+    whole by [of_view]. *)
 
 val encode :
   Target.t ->

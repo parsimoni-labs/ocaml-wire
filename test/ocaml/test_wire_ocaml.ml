@@ -501,7 +501,7 @@ let test_refused () =
   let src = ml Schemas.variable in
   Alcotest.(check bool)
     "a variable-size codec: its field of bytes" true
-    (contains src "let[@inline always] rest ");
+    (contains src "let[@inline] rest ");
   let n = Field.v "n" uint8 in
   let decorated name field =
     let c =
@@ -545,20 +545,20 @@ let test_numbers () =
     has (what ^ ": the load") src load
   in
   accessor "uint64be" uint64be "Wire_runtime.UInt64.t"
-    "(Wire_runtime.UInt64.of_int64 (Wire_runtime.Unchecked.i64be buf (v + 1)))";
-  accessor "int64" int64 "int64" "(Wire_runtime.Unchecked.i64le buf (v + 1))";
+    "(Wire_runtime.UInt64.of_int64 (Wire_runtime.Unchecked.i64be buf (w + 1)))";
+  accessor "int64" int64 "int64" "(Wire_runtime.Unchecked.i64le buf (w + 1))";
   accessor "float64be" float64be "float"
-    "(Int64.float_of_bits (Wire_runtime.Unchecked.i64be buf (v + 1)))";
+    "(Int64.float_of_bits (Wire_runtime.Unchecked.i64be buf (w + 1)))";
   accessor "float32" float32 "float"
-    "(Wire_runtime.Float32.of_bits (Wire_runtime.Unchecked.i32le buf (v + 1)))";
+    "(Wire_runtime.Float32.of_bits (Wire_runtime.Unchecked.i32le buf (w + 1)))";
   accessor "uint 3" (uint 3) "Wire_runtime.UInt63.t"
-    "(Wire_runtime.UInt63.of_int (((Wire_runtime.Unchecked.u16be buf (v + 1)) \
-     lsl 8) lor (Wire_runtime.Unchecked.u8 buf (v + 3))))";
+    "(Wire_runtime.UInt63.of_int (((Wire_runtime.Unchecked.u16be buf (w + 1)) \
+     lsl 8) lor (Wire_runtime.Unchecked.u8 buf (w + 3))))";
   accessor "uint 7, little-endian" (uint ~endian:Little 7)
     "Wire_runtime.UInt63.t"
     "(Wire_runtime.UInt63.of_int (((Int32.to_int (Wire_runtime.Unchecked.i32le \
-     buf (v + 1)) land mask32) lor ((Wire_runtime.Unchecked.u16le buf (v + 5)) \
-     lsl 32)) lor ((Wire_runtime.Unchecked.u8 buf (v + 7)) lsl 48)))";
+     buf (w + 1)) land mask32) lor ((Wire_runtime.Unchecked.u16le buf (w + 5)) \
+     lsl 32)) lor ((Wire_runtime.Unchecked.u8 buf (w + 7)) lsl 48)))";
   let bounded =
     Codec.v "Bounded"
       (fun x -> x)
@@ -603,7 +603,7 @@ let test_bytes_where () =
       Alcotest.failf "%s: %S is not in the module" what needle
   in
   has "the accessor" (mli c) "val x : t -> string";
-  has "the loop" (ml c) "let rec each";
+  has "the loop" (ml c) "(while (!ok && ((!i : int) <";
   has "the codec's error" (ml c) "Per_byte";
   let xs = Field.v "xs" (array ~len:(int 2) (codec c)) in
   match ml (Codec.v "Xs" Fun.id Codec.[ xs $ Fun.id ]) with
@@ -632,7 +632,8 @@ let test_quotients () =
       (field (fun x -> Expr.(Field.ref n >= int 1 && x mod Field.ref n = int 0)))
   in
   has "a remainder by a field" guarded
-    "(let d' = f1_n in if ((d' : int) = 0) then 0 else (f2_x mod d'))";
+    "(let x_2 = f2_x and y = f1_n in if ((y : int) = 0) then 0 else (x_2 mod \
+     y))";
   has "sizeof"
     (src (field (fun x -> Expr.(x = sizeof_this + sizeof uint16be))))
     "((f2_x : int) = (2 + 2))"
@@ -664,21 +665,22 @@ let test_tails () =
   in
   let src = ml Schemas.tails in
   has "a string a zero byte ends" src "(Wire_runtime.Unchecked.nul_end buf ";
-  has "zeros to the end" src "if not (Wire_runtime.Unchecked.zeros buf ";
+  has "zeros to the end" src "(Wire_runtime.Unchecked.zeros buf ";
   has "a record in its region" src
-    "Some { Tails_body.buf = buf; off = (v + 6); stop = p2 }";
-  has "the end of a view's window" src "let len = v.stop in";
+    "(Some { Tails_body.buf = buf; off = (v.off + e); stop = ((v.off + e) + \
+     (e_2 - e)) })";
+  has "the end of a view's window" src "let limit = (v.stop - v.off) in";
   has "a view of its window" src
-    "type t = { buf : bytes; off : int; stop : int }";
+    "type t = {\n  buf : bytes;\n  off : int;\n  stop : int;\n}";
   has "a view of a record of constant size" (ml Schemas.ipv4)
-    "type t = { buf : bytes; off : int }";
+    "type t = {\n  buf : bytes;\n  off : int;\n}";
   let intf = mli Schemas.tails in
   has "name" intf "val name : t -> string";
   has "pad" intf "val pad : t -> string";
   has "rest" intf "val rest : t -> string";
   let ox = ml ~target:`OxCaml Schemas.tails in
   has "OxCaml: a string a zero byte ends" ox "(L.nul_end buf (B.offset ";
-  has "OxCaml: zeros to the end" ox "if not (L.zeros buf (B.offset "
+  has "OxCaml: zeros to the end" ox "(L.zeros buf (B.offset "
 
 (* Field names that spell one OCaml name twice, once lower-cased, escaped or
    suffixed, are refused naming both fields, as is a name the generated module
@@ -1625,8 +1627,8 @@ let test_scanner_outputs () =
   Alcotest.(check bool)
     "f takes the fields labelled by their paths" true
     (contains intf
-       "f:('acc -> tag:Wire_runtime.UInt8.t -> x_a:Wire_runtime.UInt8.t option \
-        -> y_b:Wire_runtime.UInt8.t option -> 'acc)");
+       "f:('a -> tag:Wire_runtime.UInt8.t -> x_a:Wire_runtime.UInt8.t option \
+        -> y_b:Wire_runtime.UInt8.t option -> 'a)");
   let padded =
     Wire.Private.Everparse.Raw.(
       struct_ "Padded" [ anon_field uint8; field "z" uint8 ])
@@ -1768,17 +1770,13 @@ let test_decisions () =
    [len > length - off] rejects it. On OxCaml the entry tests the bounds as
    the sign of one [logor]. *)
 let test_entry_bounds () =
-  let entries ~len =
-    [
-      ( `OCaml,
-        if len then "if off < 0 || len < 0 || len > length - off then"
-        else "if off < 0 || len > length - off then" );
-      ( `OxCaml,
-        if len then
-          "(U.logor (U.logor base stop) (U.sub (U.sub length base) stop))"
-        else "(U.logor base (U.sub (U.sub length base) stop))" );
-    ]
+  let entry ~len =
+    if len then
+      "if ((((off : int) < 0) || ((len : int) < 0)) || ((len : int) > (length \
+       - off))) then"
+    else "if (((off : int) < 0) || ((len : int) > (length_2 - off))) then"
   in
+  let entries ~len = [ (`OCaml, entry ~len); (`OxCaml, entry ~len) ] in
   let pasts = [ "off > length ||"; "off > Bytes.length buf ||" ] in
   let bounds what c ~len =
     List.iter

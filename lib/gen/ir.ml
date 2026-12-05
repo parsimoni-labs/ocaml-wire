@@ -141,6 +141,7 @@ type attr =
   | Zero_alloc_assume_error
   | Method
   | Local of var
+  | Brand of var
 
 type req =
   | Holds of var * int

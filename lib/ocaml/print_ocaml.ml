@@ -671,7 +671,14 @@ let unwrap cx (c : Ir.carrier) x =
 (* The parameters of a function or a closure, each named apart, an unused
    one with a leading [_], [local] where the function takes it so on
    OxCaml. *)
-let params_text env params ~body ~locals =
+(* Whether [v] is one of the windows [brands] that carry a brand, and the
+   type of one. *)
+let branded brands (v : Ir.var) =
+  List.exists (fun (w : Ir.var) -> w.id = v.id) brands
+
+let brand_ty = "'b " ^ rt ^ ".Buf.t"
+
+let params_text ?(brands = []) env params ~body ~locals =
   let cx = env.cx in
   List.fold_left
     (fun (env, text) ((l : Ir.label), (v : Ir.var)) ->
@@ -680,7 +687,10 @@ let params_text env params ~body ~locals =
       let local =
         cx.ox && List.exists (fun (w : Ir.var) -> w.id = v.id) locals
       in
-      let annot = ty cx v.ty ^ if local then " @ local" else "" in
+      let annot =
+        (if branded brands v then brand_ty else ty cx v.ty)
+        ^ if local then " @ local" else ""
+      in
       let p =
         match l with
         | Pos when v.ty = Unit && n.[0] = '_' -> "()"
@@ -1005,19 +1015,20 @@ and wrap env (c : Ir.carrier) x =
 
 and kind env (e : Ir.error) =
   let k = rt ^ ".Error." in
-  let i64 x =
+  let as_rep into x =
     match rep_of env.cx x with
-    | Some from -> conv env.cx ~from ~into:I64 ~sign:Signed (expr env x)
+    | Some from -> conv env.cx ~from ~into ~sign:Signed (expr env x)
     | None -> expr env x
   in
+  let i64 = as_rep I64 and int = as_rep Int in
   match e with
   | Eof { expected; got } ->
       Fmt.str "%sUnexpected_eof { expected = %s; got = %s }" k
         (expr env expected) (expr env got)
   | Enum (v, valid) ->
-      Fmt.str "%sInvalid_enum { value = %s; valid = [ %s ] }" k (expr env v)
+      Fmt.str "%sInvalid_enum { value = %s; valid = [ %s ] }" k (int v)
         (String.concat "; " (List.map string_of_int valid))
-  | Tag v -> Fmt.str "(%sInvalid_tag %s)" k (expr env v)
+  | Tag v -> Fmt.str "(%sInvalid_tag %s)" k (int v)
   | Range v -> Fmt.str "%sValue_out_of_range { value = %s }" k (i64 v)
   | Constraint (p, v) ->
       Fmt.str "%sConstraint_failed { which = %s; value = %s }" k (predicate p)
@@ -1269,10 +1280,24 @@ let attr cx (a : Ir.attr) =
   | Zero_alloc_assume_error ->
       if cx.ox then "[@zero_alloc assume error]" else ""
   (* OCaml has no methods: a method is a function of the module. *)
-  | Method | Local _ -> ""
+  | Method | Local _ | Brand _ -> ""
 
 let locals (f : Ir.fn) =
   List.filter_map (function Ir.Local v -> Some v | _ -> None) f.attrs
+
+(* The windows of [f] that carry a brand: ['b Wire_runtime.Buf.t], which
+   its body reads as [bytes]. *)
+let brands (f : Ir.fn) =
+  List.filter_map (function Ir.Brand v -> Some v | _ -> None) f.attrs
+
+(* The windows [brands] as the [bytes] the body reads. *)
+let unbranded env brands =
+  String.concat ""
+    (List.map
+       (fun v ->
+         let n = var env v in
+         Fmt.str "let %s = (%s : _ %s.Buf.t :> bytes) in\n" n n rt)
+       brands)
 
 let fn cx ~kw ?(rec_ = false) (f : Ir.fn) =
   let names = Hashtbl.create 16 in
@@ -1289,7 +1314,10 @@ let fn cx ~kw ?(rec_ = false) (f : Ir.fn) =
       raises = ref false;
     }
   in
-  let env, ps = params_text env f.params ~body:f.body ~locals:(locals f) in
+  let brands = brands f in
+  let env, ps =
+    params_text ~brands env f.params ~body:f.body ~locals:(locals f)
+  in
   let types =
     List.fold_left (fun acc (_, (v : Ir.var)) -> polys acc v.ty) [] f.params
   in
@@ -1297,7 +1325,7 @@ let fn cx ~kw ?(rec_ = false) (f : Ir.fn) =
   let attrs =
     if f.params = [] then "" else String.concat "" (List.map (attr cx) f.attrs)
   in
-  let body = term env ~tail:true f.body in
+  let body = unbranded env brands ^ term env ~tail:true f.body in
   let body =
     if !(env.raises) then
       Fmt.str
@@ -1467,7 +1495,8 @@ and sub_item_ml cx items = function
 (* {1 The interface} *)
 
 (* Whether [f] is [portable] on OxCaml: unless it calls the caller's code, a
-   map, or a function that does, as [Interface.pp_val] judged it. *)
+   map, [Bytesrw], or a function that does, as [Interface.pp_val] judged
+   it. *)
 let portable items =
   let rec fns acc (i : Ir.item) =
     match i with
@@ -1481,7 +1510,13 @@ let portable items =
     List.exists
       (fun (_, (v : Ir.var)) -> match v.ty with Fun _ -> true | _ -> false)
       f.params
-    || exists (function Ir.Apply _ | Extern _ -> true | _ -> false) f.body
+    || exists
+         (function
+           | Ir.Apply _ | Extern _ -> true
+           (* [Bytesrw]'s functions are not portable. *)
+           | Length { ty = Slice; _ } -> true
+           | _ -> false)
+         f.body
   in
   let rec fix bad =
     let calls bad (f : Ir.fn) =
@@ -1509,6 +1544,7 @@ let val_text cx ~portable (f : Ir.fn) doc =
     let local = cx.ox && List.exists (fun (w : Ir.var) -> w.id = v.id) locals in
     let t =
       (match (l, v.ty) with
+        | _ when branded (brands f) v -> brand_ty
         | Opt _, Option t -> ty ~quote:true cx t
         | _, t -> ty ~quote:true cx t)
       ^ if local then " @ local" else ""
@@ -1523,6 +1559,16 @@ let val_text cx ~portable (f : Ir.fn) doc =
     f.name typ
     (if cx.ox && portable f.name then " @@ portable" else "")
     doc
+
+(* Whether the printer of a value of type [t] is [portable] on OxCaml: not
+   where it prints a slice, whose [Bytesrw] conversion is not, or a record
+   of another module, whose printer may print one. *)
+let rec pp_portable (t : Ir.ty) =
+  match t with
+  | Slice | Named _ -> false
+  | Option t | List t | Array t | Ref t -> pp_portable t
+  | Tuple ts -> List.for_all pp_portable ts
+  | _ -> true
 
 let rec item_mli cx ~portable (i : Ir.item) =
   let val_ (f : Ir.fn) =
@@ -1547,7 +1593,9 @@ let rec item_mli cx ~portable (i : Ir.item) =
            (** [%s ppf r] prints an unspecified representation of [r] on \
            [ppf]. *)\n\n"
           (pp_name name) name
-          (if cx.ox then " @@ portable" else "")
+          (if cx.ox && List.for_all (fun (_, t) -> pp_portable t) fields then
+             " @@ portable"
+           else "")
           (pp_name name)
       else ""
   | Variant { name; cases; doc } ->

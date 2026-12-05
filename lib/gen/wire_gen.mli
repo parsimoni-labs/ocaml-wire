@@ -50,6 +50,7 @@ val name : t -> string
 (** {1 For backends} *)
 
 module Plan = Plan
+module Doc = Doc
 module Records = Records
 module Parts = Parts
 module Target = Target
