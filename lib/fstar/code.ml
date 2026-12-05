@@ -784,16 +784,18 @@ and bind_window env (win : Ir.var) ~outer ~pos ~len =
     (pos_ty env) n n len env.buf inside pos
 
 (* The window of a [Guard]: refined by the bytes it lies in, which the
-   guard's test establishes, where [ok] reads it; one nothing reads may lie
+   guard's test establishes, where [ok] reads it. One nothing reads may lie
    anywhere, as a test that leaves out a negative offset where no field is
-   read lets it, a position of the target's type (an [int] on OCaml, an
-   [int64] pattern on OxCaml). *)
+   read lets it: it is bound at the position it is given, of the type that
+   position has (an [int] offset of the caller's stays an [int] on OxCaml,
+   as [Print_ocaml] keeps it). *)
 and guard_window env (win : Ir.var) ~ok ~outer ~pos ~len =
   if reads_window win ok then bind_window env win ~outer ~pos ~len
   else
     let n = bind env win in
     env.wins <- (win.id, { pos = n; extent = None }) :: env.wins;
-    Fmt.str "let %s : %s = %s in\n" n (pos_ty env) pos
+    if env.ox then Fmt.str "let %s = %s in\n" n pos
+    else Fmt.str "let %s : %s = %s in\n" n (pos_ty env) pos
 
 (* The window of a [Within]: its first [known] bytes in the buffer, which
    its caller establishes, and none known after them, so that a guard in it
