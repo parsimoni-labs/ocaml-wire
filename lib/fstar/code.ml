@@ -773,13 +773,14 @@ and bind_window env (win : Ir.var) ~outer ~pos ~len =
 (* The window of a [Guard]: refined by the bytes it lies in, which the
    guard's test establishes, where [ok] reads it; one nothing reads may lie
    anywhere, as a test that leaves out a negative offset where no field is
-   read lets it, an [int] as the OCaml printer keeps it. *)
+   read lets it, a position of the target's type (an [int] on OCaml, an
+   [int64] pattern on OxCaml). *)
 and guard_window env (win : Ir.var) ~ok ~outer ~pos ~len =
   if reads_window win ok then bind_window env win ~outer ~pos ~len
   else
     let n = bind env win in
     env.wins <- (win.id, { pos = n; extent = None }) :: env.wins;
-    Fmt.str "let %s : P.int = %s in\n" n pos
+    Fmt.str "let %s : %s = %s in\n" n (pos_ty env) pos
 
 (* The window of a [Within]: its first [known] bytes in the buffer, which
    its caller establishes, and none known after them, so that a guard in it
@@ -1193,10 +1194,39 @@ let window_binder env (f : Ir.fn) (v : Ir.var) =
   Fmt.str "(%s:%s{0 <= %s /\\ %s + %d <= P.length %s})" n (pos_ty env) n n k
     env.buf
 
+(* The windows the body of [f] opens, past the bindings before them, at a
+   parameter of [f] or at the start of one opened there: each with that
+   parameter. *)
+let opened (f : Ir.fn) =
+  let param (v : Ir.var) =
+    List.exists (fun (_, (u : Ir.var)) -> u.id = v.id) f.params
+  in
+  let rec go bufs acc : Ir.t -> _ = function
+    | Within { win; of_ = Var w; at = Var p; in_; _ }
+      when List.mem w.id bufs && param p ->
+        go bufs ((win.id, p) :: acc) in_
+    | Within { win; of_ = Var w; at = Int (_, 0L); in_; _ }
+      when List.mem_assoc w.id acc ->
+        go bufs ((win.id, List.assoc w.id acc) :: acc) in_
+    | Let (v, Var u, b) when v.ty = Window && List.mem u.id bufs ->
+        go (v.id :: bufs) acc b
+    | Let (_, _, b) | Mut (_, _, b) -> go bufs acc b
+    | _ -> acc
+  in
+  match
+    List.find_map
+      (fun (_, (v : Ir.var)) -> if v.ty = Window then Some v else None)
+      f.params
+  with
+  | None -> []
+  | Some b -> go [ b.id ] [] f.body
+
+let opens_at_param f (w : Ir.var) = List.mem_assoc w.id (opened f)
+
 (* What [requires] states of the value [v], named [n]. *)
 let refinement env (f : Ir.fn) (v : Ir.var) n = function
   | Ir.Is (x, e) when x.id = v.id -> Some (n ^ " == " ^ term env ~tail:false e)
-  | Ir.Spans (w, s) when s.id = v.id ->
+  | Ir.Spans (w, s) when s.id = v.id && not (opens_at_param f w) ->
       let pos = (window env w).pos in
       let k = Option.value ~default:0 (holds f.requires w) in
       Fmt.kstr Option.some "%d <= %s /\\ %s + %s <= P.length %s" k n pos n
@@ -1289,6 +1319,41 @@ let entry_requires env (f : Ir.fn) (v : Ir.var) n =
       ]
   | _ -> []
 
+(* What [f] requires of a window it opens at a parameter [p] that spans the
+   [s] bytes a parameter counts: stated on the later of [p] and [s], once
+   both are bound. *)
+let entry_spans env (f : Ir.fn) (v : Ir.var) n =
+  let opened = opened f in
+  let index (u : Ir.var) =
+    let rec go i = function
+      | [] -> -1
+      | (_, (x : Ir.var)) :: r -> if x.id = u.id then i else go (i + 1) r
+    in
+    go 0 f.params
+  in
+  List.filter_map
+    (function
+      | Ir.Spans (w, s) -> (
+          match List.assoc_opt w.id opened with
+          | Some p when (if index p > index s then p else s).id = v.id ->
+              let nm (u : Ir.var) = if u.id = v.id then n else name env u in
+              let k = Option.value ~default:0 (holds f.requires w) in
+              Fmt.kstr Option.some
+                "%d <= %s /\\ 0 <= %s /\\ %s + %s <= P.length %s" k (nm s)
+                (nm p) (nm p) (nm s) env.buf
+          | _ -> None)
+      | _ -> None)
+    f.requires
+
+(* On OxCaml a position is an [int64]: the parameter a window is opened at
+   is not negative, as the caller that computed it established. *)
+let entry_position env (f : Ir.fn) (v : Ir.var) n =
+  if
+    env.ox && v.ty = Rep Int
+    && List.exists (fun (_, (p : Ir.var)) -> p.id = v.id) (opened f)
+  then [ Fmt.str "0 <= %s" n ]
+  else []
+
 (* The carrier the int [v] is wrapped in, where [f] wraps it, or its
    conversion, in one: what [v]'s binder states, which the caller that
    computed it establishes, as a function cut out of a walk takes it. *)
@@ -1326,9 +1391,14 @@ let value_binder env (f : Ir.fn) (v : Ir.var) =
     | Rep U64, Some b -> [ Fmt.str "%s < %s" n b ]
     | _ -> []
   in
+  let entry =
+    match entry_requires env f v n @ entry_spans env f v n with
+    | [] -> entry_position env f v n
+    | rs -> rs
+  in
   match
     List.filter_map (refinement env f v n) f.requires
-    @ view_requires env f v @ entry_requires env f v n @ bound
+    @ view_requires env f v @ entry @ bound
   with
   | [] -> Fmt.str "(%s:%s)" n t
   | rs -> Fmt.str "(%s:%s{%s})" n t (String.concat " /\\ " rs)
