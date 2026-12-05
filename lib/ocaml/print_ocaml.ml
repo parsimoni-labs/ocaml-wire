@@ -18,6 +18,8 @@ type cx = {
   wide : bool;  (** The module binds [mask32]. *)
   records : (string * (string * Ir.ty) list) list;
       (** Each record's fields, by its path from the module's top. *)
+  variants : (string * (string * Ir.ty list) list) list;
+      (** Each variant's cases, by its path from the module's top. *)
   scope : string;  (** The path of the submodule printed, ending in a dot. *)
   fns : string list;  (** The module's functions, which no local shadows. *)
 }
@@ -1317,7 +1319,15 @@ let fn cx ~kw ?(rec_ = false) (f : Ir.fn) =
 
 (* The printer of a record's field, as [Record_module.pp_printer] chose it:
    a carrier's own, or one of those [record_pp] binds. *)
-let rec printer (t : Ir.ty) =
+let rec printer variants (t : Ir.ty) =
+  let printer = printer variants in
+  (* [ctor (v)], [v] printed by [pp]. *)
+  let wrap ctor pp v =
+    Fmt.str
+      "Format.pp_print_string ppf \"%s (\"; %s ppf %s; Format.pp_print_char \
+       ppf ')'"
+      ctor pp v
+  in
   match t with
   | Rep Int -> "int"
   | Rep I64 -> "int64"
@@ -1325,17 +1335,39 @@ let rec printer (t : Ir.ty) =
   | Carrier (F32 | F64) -> "float"
   | Carrier c -> Fmt.str "%s.%s.pp" rt (carrier_module c)
   | String -> "string"
+  | Slice ->
+      "(fun ppf s -> Format.pp_print_string ppf (String.escaped \
+       (Bytesrw.Bytes.Slice.to_string s)))"
   | Option t ->
       Fmt.str
         "(fun ppf -> function None -> Format.pp_print_string ppf \"None\" | \
-         Some v -> Format.pp_print_string ppf \"Some \"; %s ppf v)"
-        (printer t)
+         Some x -> %s)"
+        (wrap "Some" (printer t) "x")
+  | Named n when String.ends_with ~suffix:".record" n -> (
+      let md = String.sub n 0 (String.length n - String.length ".record") in
+      match List.assoc_opt n variants with
+      | None -> md ^ ".pp"
+      | Some cases ->
+          let case (c, tys) =
+            match tys with
+            | [] -> Fmt.str "%s.%s -> Format.pp_print_string ppf %S" md c c
+            | [ t ] -> Fmt.str "%s.%s (x) -> %s" md c (wrap c (printer t) "x")
+            | [ tag; t ] ->
+                Fmt.str
+                  "%s.%s (t, x) -> Format.pp_print_string ppf \"%s (\"; %s ppf \
+                   t; Format.pp_print_string ppf \", \"; %s ppf x; \
+                   Format.pp_print_char ppf ')'"
+                  md c c (printer tag) (printer t)
+            | _ -> "_ -> opaque ppf ()"
+          in
+          Fmt.str "(fun ppf (c : %s) -> match c with %s)" n
+            (String.concat " | " (List.map case cases)))
   | _ -> "opaque"
 
 let pp_name name = if name = "record" then "pp" else "pp_" ^ name
 
-let record_pp name fields =
-  let pps = List.map (fun (_, t) -> printer t) fields in
+let record_pp variants name fields =
+  let pps = List.map (fun (_, t) -> printer variants t) fields in
   let all = String.concat " " pps in
   let line cond s = if uses all cond then s else "" in
   String.concat ""
@@ -1381,7 +1413,8 @@ let record_type cx ~mli name fields =
     (String.concat "" (List.map field fields))
 
 (* A sum type: each constructor with the types it holds. *)
-let variant_type cx name cases =
+(* [type name = ...], equal to the variant [same] declares, if any. *)
+let variant_type ?same cx name cases =
   let case (c, tys) =
     match tys with
     | [] -> Fmt.str "  | %s\n" c
@@ -1389,7 +1422,20 @@ let variant_type cx name cases =
         Fmt.str "  | %s of %s\n" c
           (String.concat " * " (List.map (ty ~quote:true ~boxed:true cx) tys))
   in
-  Fmt.str "type %s =\n%s" name (String.concat "" (List.map case cases))
+  Fmt.str "type %s =%s\n%s" name
+    (match same with Some s -> " " ^ s ^ " =" | None -> "")
+    (String.concat "" (List.map case cases))
+
+(* The variant of [items] before [name] with the same [cases], whose type a
+   variant [name] then equals, as [type t = record = ...]. *)
+let same_variant items name cases =
+  let rec go = function
+    | Ir.Variant v :: _ when v.name = name -> None
+    | Ir.Variant v :: _ when v.cases = cases -> Some v.name
+    | _ :: rest -> go rest
+    | [] -> None
+  in
+  go items
 
 let rec item_ml cx (i : Ir.item) =
   match i with
@@ -1404,12 +1450,19 @@ let rec item_ml cx (i : Ir.item) =
   | Record { name; fields; pp; _ } ->
       record_type cx ~mli:false name fields
       ^ "\n"
-      ^ if pp then record_pp name fields else ""
+      ^ if pp then record_pp cx.variants name fields else ""
   | Variant { name; cases; _ } -> variant_type cx name cases ^ "\n"
   | Sub (n, items) ->
       let cx = { cx with scope = cx.scope ^ n ^ "." } in
       Fmt.str "module %s = struct\n%send\n\n" n
-        (String.concat "" (List.map (item_ml cx) items))
+        (String.concat "" (List.map (sub_item_ml cx items) items))
+
+(* An item of the submodule of [items]: a variant equal to one before it is
+   declared equal to it. *)
+and sub_item_ml cx items = function
+  | Ir.Variant { name; cases; _ } ->
+      variant_type ?same:(same_variant items name cases) cx name cases ^ "\n"
+  | i -> item_ml cx i
 
 (* {1 The interface} *)
 
@@ -1501,7 +1554,13 @@ let rec item_mli cx ~portable (i : Ir.item) =
       variant_type cx name cases ^ Fmt.str "(** %s *)\n\n" doc
   | Sub (n, items) -> (
       let cx = { cx with scope = cx.scope ^ n ^ "." } in
-      match String.concat "" (List.map (item_mli cx ~portable) items) with
+      let item = function
+        | Ir.Variant { name; cases; doc } ->
+            variant_type ?same:(same_variant items name cases) cx name cases
+            ^ Fmt.str "(** %s *)\n\n" doc
+        | i -> item_mli cx ~portable i
+      in
+      match String.concat "" (List.map item items) with
       | "" -> ""
       | body -> Fmt.str "module %s : sig\n%send\n\n" n body)
 
@@ -1520,6 +1579,12 @@ let cx target (m : Ir.modl) =
     | Sub (n, is) -> List.fold_left (records (path ^ n ^ ".")) acc is
     | Fn _ | Rec _ | Type _ | Variant _ -> acc
   in
+  let rec variants path acc (i : Ir.item) =
+    match i with
+    | Variant { name; cases; _ } -> (path ^ name, cases) :: acc
+    | Sub (n, is) -> List.fold_left (variants (path ^ n ^ ".")) acc is
+    | Fn _ | Rec _ | Type _ | Record _ -> acc
+  in
   let rec fns acc (i : Ir.item) =
     match i with
     | Fn f -> f.name :: acc
@@ -1533,6 +1598,7 @@ let cx target (m : Ir.modl) =
     ox = target.Target.local;
     wide = m.wide;
     records = List.fold_left (records "") [] m.items;
+    variants = List.fold_left (variants "") [] m.items;
     scope = "";
     fns = List.fold_left fns [] m.items;
   }

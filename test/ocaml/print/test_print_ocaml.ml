@@ -22,10 +22,10 @@ let modl ?(wide = false) ?(doc = "") items : Ir.modl =
   { name = "T"; doc; wide; items }
 
 let ml ?(target = Target.ocaml) ?wide items =
-  strip (Print_ocaml.ml target (modl ?wide items))
+  strip (Wire_ocaml.Print.ml target (modl ?wide items))
 
 let mli ?(target = Target.ocaml) ?doc items =
-  strip (Print_ocaml.mli target (modl ?doc items))
+  strip (Wire_ocaml.Print.mli target (modl ?doc items))
 
 let fn ?(name = "f") ?(params = []) ?(attrs = []) ?(ret = Ir.Rep Int) ?doc body
     =
@@ -45,7 +45,7 @@ let refuses name ?(target = Target.ocaml) items reason =
   Alcotest.test_case name `Quick (fun () ->
       Alcotest.check_raises name
         (Invalid_argument ("Print_ocaml: " ^ reason))
-        (fun () -> ignore (Print_ocaml.ml target (modl items))))
+        (fun () -> ignore (Wire_ocaml.Print.ml target (modl items))))
 
 (* {1 Variables shared by the cases} *)
 
@@ -1315,7 +1315,6 @@ let pp ppf (r : record) =
   let int = Format.pp_print_int in
   let int64 ppf v = Format.pp_print_string ppf (Int64.to_string v) in
   let string ppf s = Format.pp_print_string ppf (String.escaped s) in
-  let opaque ppf _ = Format.pp_print_string ppf "_" in
   Format.pp_open_hvbox ppf 2;
   Format.pp_print_char ppf '{';
   field "a" int r.a;
@@ -1323,8 +1322,8 @@ let pp ppf (r : record) =
   field "c" int64 r.c;
   field "d" Format.pp_print_bool r.d;
   field "e" string r.e;
-  field "f" (fun ppf -> function None -> Format.pp_print_string ppf "None" | Some v -> Format.pp_print_string ppf "Some "; int ppf v) r.f;
-  field "g" opaque r.g;
+  field "f" (fun ppf -> function None -> Format.pp_print_string ppf "None" | Some x -> Format.pp_print_string ppf "Some ("; int ppf x; Format.pp_print_char ppf ')') r.f;
+  field "g" (fun ppf s -> Format.pp_print_string ppf (String.escaped (Bytesrw.Bytes.Slice.to_string s))) r.g;
   Format.pp_print_string ppf " }";
   Format.pp_close_box ppf ()
 
@@ -1418,7 +1417,6 @@ let pp ppf (r : record) =
   let int = Format.pp_print_int in
   let int64 ppf v = Format.pp_print_string ppf (Int64.to_string v) in
   let string ppf s = Format.pp_print_string ppf (String.escaped s) in
-  let opaque ppf _ = Format.pp_print_string ppf "_" in
   Format.pp_open_hvbox ppf 2;
   Format.pp_print_char ppf '{';
   field "a" int r.a;
@@ -1426,8 +1424,8 @@ let pp ppf (r : record) =
   field "c" int64 r.c;
   field "d" Format.pp_print_bool r.d;
   field "e" string r.e;
-  field "f" (fun ppf -> function None -> Format.pp_print_string ppf "None" | Some v -> Format.pp_print_string ppf "Some "; int ppf v) r.f;
-  field "g" opaque r.g;
+  field "f" (fun ppf -> function None -> Format.pp_print_string ppf "None" | Some x -> Format.pp_print_string ppf "Some ("; int ppf x; Format.pp_print_char ppf ')') r.f;
+  field "g" (fun ppf s -> Format.pp_print_string ppf (String.escaped (Bytesrw.Bytes.Slice.to_string s))) r.g;
   Format.pp_print_string ppf " }";
   Format.pp_close_box ppf ()
 

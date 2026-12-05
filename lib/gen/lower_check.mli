@@ -5,21 +5,26 @@ val lowered : ?left:(string -> unit) -> (unit -> 'a) -> 'a option
 (** [lowered ~left f] is [Some (f ())], or [None] where [f] raises
     {!Plan.Unsupported}, whose reason [left] takes. *)
 
-val inputs : Plan.t -> (string * Ir.var) list
-(** [inputs plan] is a fresh variable for each input parameter of [plan], an
-    [int], by its id. *)
+type input = private { id : string; label : string; v : Ir.var; term : Ir.t }
+(** The type for an input parameter of a record: the field [id] of its plan, the
+    [label] its caller passes it by, the variable [v] that holds it in its
+    carrier, and the [int] [term] the walks read. *)
 
-val terms : (string * Ir.var) list -> Ir.t Plan.Smap.t
-(** [terms ins] is the term of each of [ins], by its id. *)
+val inputs : Target.t -> Plan.t -> input list
+(** [inputs t plan] is a fresh variable for each input parameter of [plan], in
+    its carrier for [t]. *)
 
-val formals : (string * Ir.var) list -> (Ir.label * Ir.var) list
-(** [formals ins] is the parameters [ins] are, each labelled by its id, as every
-    member takes the input parameters of its record. *)
+val terms : input list -> Ir.t Plan.Smap.t
+(** [terms ins] is the [int] term of each of [ins], by its id. *)
 
-val actuals : (string * Ir.var) list -> (Ir.label * Ir.t) list
+val formals : input list -> (Ir.label * Ir.var) list
+(** [formals ins] is the parameters [ins] are, each labelled as [Param.input]
+    names it, as every member takes the input parameters of its record. *)
+
+val actuals : input list -> (Ir.label * Ir.t) list
 (** [actuals ins] is [ins] passed on, as {!formals} takes them. *)
 
-val call_refused : buf:Ir.var -> off:Ir.var -> (string * Ir.var) list -> Ir.t
+val call_refused : buf:Ir.var -> off:Ir.var -> input list -> Ir.t
 (** [call_refused ~buf ~off ins] is the call of {!val-refused} for the record at
     [off] in [buf] of the input parameters [ins]. *)
 

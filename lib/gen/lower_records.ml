@@ -731,7 +731,7 @@ let members (target : Target.t) (Decl.T { parts; _ } as d) =
         let plan = (Option.get parts.walk).plan in
         root
         @ (if target.slices then []
-           else [ rejected_fn ~ins:(Lower_check.inputs plan) ~codec () ])
+           else [ rejected_fn ~ins:(Lower_check.inputs target plan) ~codec () ])
         @ [
             Lower_values.decode target plan;
             Lower_values.encode target ~codec ~min_size:(min_size d)

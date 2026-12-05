@@ -397,7 +397,41 @@ let next =
     };
   ]
 
-let regressions = today @ next
+(* The inputs the error walk was found to fail on: a buffer that ends inside
+   an optional record. The codec reports the end of input of the record, at
+   its start and expecting its size; the walk Wire_gen.ir lowered reported
+   the first field the buffer cuts, or a check of a field it holds. *)
+let cut_short =
+  let capture =
+    (* The frame of test/ocaml's test_value_module: Ethernet, IPv4, TCP. *)
+    let b = Bytes.make 54 '\000' in
+    Bytes.set_uint16_be b 12 0x0800;
+    Bytes.set_uint8 b 14 0x45;
+    Bytes.set_uint16_be b 16 40;
+    Bytes.set_uint8 b 22 64;
+    Bytes.set_uint8 b 23 6;
+    Bytes.set_int32_be b 26 0x0a000001l;
+    Bytes.set_int32_be b 30 0x0a000002l;
+    Bytes.set_uint16_be b 34 1234;
+    Bytes.set_uint16_be b 36 80;
+    Bytes.set_uint8 b 46 0x50;
+    Bytes.to_string b
+  in
+  List.init 40 (fun i ->
+      {
+        codec = "scan scan_capture";
+        input = String.sub capture 0 (14 + i);
+        property = "validate at offset 0";
+      })
+  @ [
+      {
+        codec = "scan scan_cut_gated";
+        input = "\000\000\001\000\007";
+        property = "validate at offset 0";
+      };
+    ]
+
+let regressions = today @ next @ cut_short
 
 (* {1 Outcomes} *)
 

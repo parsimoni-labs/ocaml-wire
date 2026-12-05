@@ -13,8 +13,8 @@ let () =
     else target
   in
   match Array.to_list Sys.argv with
-  | _ :: "ml" :: _ -> print_string (Print_ocaml.ml target Word.modl)
-  | _ :: "mli" :: _ -> print_string (Print_ocaml.mli target Word.modl)
+  | _ :: "ml" :: _ -> print_string (Wire_ocaml.Print.ml target Word.modl)
+  | _ :: "mli" :: _ -> print_string (Wire_ocaml.Print.mli target Word.modl)
   | _ ->
       prerr_endline "usage: gen.exe (ml | mli) [--oxcaml]";
       exit 2

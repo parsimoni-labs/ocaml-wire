@@ -345,8 +345,7 @@ end
     and the F* proof of its fold, for the tests and the Hardcaml backend. Not
     part of the API: it changes with them. *)
 
-(** The printer of a code tree, for the tests that print trees built by hand.
-*)
+(** The printer of a code tree, for the tests that print trees built by hand. *)
 module Print : sig
   val ml : Wire_gen.Target.t -> Wire_gen.Ir.modl -> string
   (** [ml target m] is the implementation of [m] for [target]. *)

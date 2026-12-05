@@ -66,6 +66,9 @@ let all =
             reduce ~name:"nibbles" Schemas.lanes_nibbles;
           ]
         Schemas.lanes;
+      v ~name:"g_tm_frame" ~simd
+        ~reduces:[ reduce ~name:"frame_loss" Space.frame_loss ]
+        Space.tm_frame_codec;
       v ~name:"s_sized" ~folds:[ fold_paths [ "n"; "tail" ] ] Schemas.sized;
       v ~name:"s_overflow"
         ~folds:[ fold_paths [ "a"; "hi"; "lo"; "b"; "c" ] ]
