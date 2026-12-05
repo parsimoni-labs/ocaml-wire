@@ -20,7 +20,14 @@ type cx = {
   fns : string list;  (** The module's functions, which no local shadows. *)
   branded : (string * int list) list;
       (** The positions of the branded windows each function takes. *)
+  subs : string list;  (** The module's submodules, which no alias names. *)
 }
+
+(* The short name the module binds the runtime's module [a] to: [a], or [a]
+   with underscores where a submodule of the module is named [a]. *)
+let al cx a =
+  let rec go n = if List.mem n cx.subs then go (n ^ "_") else n in
+  go a
 
 (* The fields of the record [name], in the submodule printed or, by its
    path, from the top. *)
@@ -349,11 +356,11 @@ let lit cx (rep : Ir.rep) n =
 
 let modl cx : Ir.rep -> string = function
   | Int -> "Int"
-  | I32 -> if cx.ox then "Int32_u" else "Int32"
+  | I32 -> if cx.ox then al cx "Int32_u" else "Int32"
   | I64 -> "Int64"
   | U64 ->
       need_ox cx "int64_u";
-      "U"
+      al cx "U"
 
 let infix : Ir.op -> string = function
   | Add -> "+"
@@ -414,8 +421,8 @@ let cmp cx (rep : Ir.rep) (sign : Ir.sign) (c : Ir.cmp) a b =
   | (I32 | I64), _ ->
       let f = if unsigned then "unsigned_compare" else "compare" in
       Fmt.str "(%s.%s %s %s %s 0)" (modl cx rep) f a b s
-  | U64, false -> Fmt.str "(U.compare %s %s %s 0)" a b s
-  | U64, true -> Fmt.str "(B.unsigned_compare %s %s %s 0)" a b s
+  | U64, false -> Fmt.str "(%s.compare %s %s %s 0)" (al cx "U") a b s
+  | U64, true -> Fmt.str "(%s.unsigned_compare %s %s %s 0)" (al cx "B") a b s
 
 (* The value [x] held as [from], held as [into]: [sign] says how a narrower
    value widens. *)
@@ -432,20 +439,24 @@ let conv cx ~(from : Ir.rep) ~(into : Ir.rep) ~(sign : Ir.sign) x =
         Fmt.str "(%s.to_int %s land %s)" m32 x (lit cx Int 0xffff_ffffL)
       else Fmt.str "(%s.to_int %s)" m32 x
   | I32, I64 ->
-      let x = if cx.ox then Fmt.str "(Int32_u.to_int32 %s)" x else x in
+      let x =
+        if cx.ox then Fmt.str "(%s.to_int32 %s)" (al cx "Int32_u") x else x
+      in
       let v = Fmt.str "(Int64.of_int32 %s)" x in
       if unsigned then Fmt.str "(Int64.logand %s 0xffffffffL)" v else v
   | I32, U64 ->
       let v = Fmt.str "(%s.of_int32_u %s)" (modl cx U64) x in
-      if unsigned then Fmt.str "(U.logand %s #0xffffffffL)" v else v
+      if unsigned then Fmt.str "(%s.logand %s #0xffffffffL)" (al cx "U") v
+      else v
   | I64, Int -> Fmt.str "(Int64.to_int %s)" x
   | I64, I32 ->
-      if cx.ox then Fmt.str "(Int32_u.of_int32 (Int64.to_int32 %s))" x
+      if cx.ox then
+        Fmt.str "(%s.of_int32 (Int64.to_int32 %s))" (al cx "Int32_u") x
       else Fmt.str "(Int64.to_int32 %s)" x
   | I64, U64 -> Fmt.str "(%s.of_int64 %s)" (modl cx U64) x
-  | U64, Int -> Fmt.str "(U.to_int %s)" x
-  | U64, I32 -> Fmt.str "(U.to_int32_u %s)" x
-  | U64, I64 -> Fmt.str "(U.to_int64 %s)" x
+  | U64, Int -> Fmt.str "(%s.to_int %s)" (al cx "U") x
+  | U64, I32 -> Fmt.str "(%s.to_int32_u %s)" (al cx "U") x
+  | U64, I64 -> Fmt.str "(%s.to_int64 %s)" (al cx "U") x
 
 (* The rep of a carrier's value in the walk. *)
 let walk_rep : Ir.carrier -> Ir.rep = function
@@ -471,18 +482,20 @@ let addr cx w ~at ~(width : Ir.width) =
       let u =
         match w.untagged with
         | Some u -> u
-        | None -> Fmt.str "(Int64_u.of_int %s)" o
+        | None -> Fmt.str "(%s.of_int %s)" (al cx "Int64_u") o
       in
-      `At (if k = 0 then u else Fmt.str "(Int64_u.add %s #%dL)" u k)
-  | Some o, U64, W8 -> `Int (Fmt.kstr plus "(B.offset %s)" o)
+      `At
+        (if k = 0 then u else Fmt.str "(%s.add %s #%dL)" (al cx "Int64_u") u k)
+  | Some o, U64, W8 -> `Int (Fmt.kstr plus "(%s.offset %s)" (al cx "B") o)
   | Some o, U64, _ ->
       `At
         (if k = 0 then o
-         else Fmt.str "(U.add %s %s)" o (lit cx U64 (Int64.of_int k)))
+         else
+           Fmt.str "(%s.add %s %s)" (al cx "U") o (lit cx U64 (Int64.of_int k)))
   | Some _, (I32 | I64), _ -> fail "a window at an int32 or int64 offset"
 
 let int_addr cx w ~at = match addr cx w ~at ~width:W8 with `Int a | `At a -> a
-let unchecked cx = if cx.ox then "L" else rt ^ ".Unchecked"
+let unchecked cx = if cx.ox then al cx "L" else rt ^ ".Unchecked"
 
 let load_name (width : Ir.width) endian =
   let e = suffix endian in
@@ -667,7 +680,7 @@ let var env v =
   match slot env v with
   | Plain n | Mutable n -> n
   | Deref n -> "!" ^ n
-  | Cell n -> n ^ ".B.cell"
+  | Cell n -> Fmt.str "%s.%s.cell" n (al env.cx "B")
   | Win w -> w.buf
 
 let window env (v : Ir.var) =
@@ -680,7 +693,7 @@ let set env (v : Ir.var) x =
   match (slot env v, v.ty) with
   | (Deref n | Plain n), Ref _ | Deref n, _ -> Fmt.str "(%s := %s)" n x
   | Mutable n, _ -> Fmt.str "(%s <- %s)" n x
-  | Cell n, _ -> Fmt.str "(%s.B.cell <- %s)" n x
+  | Cell n, _ -> Fmt.str "(%s.%s.cell <- %s)" n (al env.cx "B") x
   | (Plain _ | Win _), _ ->
       fail "an assignment of %s, which is immutable" v.name
 
@@ -1046,7 +1059,7 @@ and wrap env (c : Ir.carrier) x =
   | F32 ->
       let bits =
         match from with
-        | I32 when cx.ox -> Fmt.str "(Int32_u.to_int32 %s)" x
+        | I32 when cx.ox -> Fmt.str "(%s.to_int32 %s)" (al cx "Int32_u") x
         | I32 -> x
         | from ->
             Fmt.str "(Int32.of_int %s)"
@@ -1110,7 +1123,9 @@ and open_window env win of_ at ~in_ =
               let u = fresh env "o" in
               ( bind env win
                   (Win { base with off = Some a; orep = rep; untagged = Some u }),
-                pre ^ Fmt.str "let %s = Int64_u.of_int %s in\n" u a )
+                pre
+                ^ Fmt.str "let %s = %s.of_int %s in\n" u (al env.cx "Int64_u") a
+              )
             else (bind env win (Win { base with off = Some a; orep = rep }), pre)
         | _ ->
             let n = fresh env win.name in
@@ -1138,7 +1153,7 @@ and mut env ~tail (v : Ir.var) x body =
     | Ref _ -> (Plain n, Fmt.str "ref %s" x)
     | _ when not cx.target.mutable_locals -> (Deref n, Fmt.str "ref %s" x)
     | _ when not (captured v body) -> (Mutable n, x)
-    | Rep U64 -> (Cell n, Fmt.str "{ B.cell = %s }" x)
+    | Rep U64 -> (Cell n, Fmt.str "{ %s.cell = %s }" (al cx "B") x)
     | _ -> (Deref n, Fmt.str "ref %s" x)
   in
   Fmt.str "let %s%s = %s in\n%s"
@@ -1308,7 +1323,7 @@ and lane env ?bits (l : Ir.lane) xs =
   let x (e : Ir.t) =
     match e with Lane (l, xs) -> paren (lane env ~bits l xs) | e -> expr env e
   in
-  let v f l = Fmt.str "(V.%s %s)" f (String.concat " " l) in
+  let v f l = Fmt.str "(%s.%s %s)" (al cx "V") f (String.concat " " l) in
   let at w = int_addr cx (window env w) ~at:0 and buf w = (window env w).buf in
   match (l, xs) with
   | Lop ((Add | Sub | Min | Max) as o), [ a; b ] ->
@@ -1714,6 +1729,11 @@ let cx target (m : Ir.modl) =
     | Sub (_, is) -> List.fold_left fns acc is
     | Record _ | Type _ | Variant _ -> acc
   in
+  let rec subs acc (i : Ir.item) =
+    match i with
+    | Sub (n, is) -> List.fold_left subs (n :: acc) is
+    | Fn _ | Rec _ | Type _ | Record _ | Variant _ -> acc
+  in
   let rec branded acc (i : Ir.item) =
     match i with
     | Fn f -> (
@@ -1744,6 +1764,7 @@ let cx target (m : Ir.modl) =
     scope = "";
     fns = List.fold_left fns [] m.items;
     branded = List.fold_left branded [] m.items;
+    subs = List.fold_left subs [] m.items;
   }
 
 (* What the body reads of the runtime under short names, the proofs that a
@@ -1758,8 +1779,10 @@ let preamble cx (m : Ir.modl) body =
       "let[@inline] cast : type a b. (a, b) Type.eq -> b -> a = fun eq v ->\n\
       \  match eq with Type.Equal -> v\n\n";
   let aliases =
-    List.filter
-      (fun (a, _) -> cx.ox && uses ~dot:true body a)
+    List.filter_map
+      (fun (a, p) ->
+        let a = al cx a in
+        if cx.ox && uses ~dot:true body a then Some (a, p) else None)
       [
         ("Int32_u", rt ^ ".Target.Int32_u");
         ("Int64_u", rt ^ ".Target.Int64_u");
