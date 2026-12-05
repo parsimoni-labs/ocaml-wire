@@ -92,6 +92,13 @@ type w = {
   placed : Ir.t option;  (** The size of the span a placing walk found. *)
   section : string;
       (** The case being walked, which names the functions cut in it. *)
+  frames : frame list;  (** The records fields hold, {!Plan.t.frames}. *)
+  framed : (string list * (w -> failure -> Ir.t)) list;
+      (** The records entered whose end of input is their frame's where they do
+          not fit, innermost first, each with the failure outside it. *)
+  record : string list;
+      (** The record of the field last read, or of the frame last entered: the
+          record an end of input in a span names. *)
 }
 
 let unsupported fmt = fail_unsupported fmt
@@ -506,6 +513,110 @@ let short_at w p ~expected ~field =
     eof w ~at:(pos_term w p) ~expected
       ~got:(conv ~from:lr ~into:Int room)
       ~field
+
+(* {1 Frames}
+
+   The codec frames a record a field holds before it walks it: where the
+   record's [min_size] bytes do not fit, it reports the first check that
+   fails on a field that fits, then the end of input of the record, at its
+   start. An optional record of fixed size is an array of its size, measured
+   first. A record that does not fit cannot be walked to its end, so every
+   end of input met in it is its frame's; one that fits names each as it
+   would. *)
+
+let frame_starts w (node : node) =
+  let at (fr : frame) =
+    match (fr.at, node) with
+    | First (Prefix (f :: _, _)), Prefix (g :: _, _) -> f.id = g.id
+    | First (Gate (_, p, _, _)), Gate (_, q, _, _) -> p.id = q.id
+    | First (Region (s, _, _)), Region (s', _, _) -> s == s'
+    | First n, m -> n == m
+    | Body _, _ -> false
+  in
+  List.filter at w.frames
+
+let starting_at w (f : field) =
+  List.filter
+    (fun (fr : frame) ->
+      match fr.at with First (Prefix (g :: _, _)) -> g.id = f.id | _ -> false)
+    w.frames
+
+let body_of w (o : output) =
+  List.filter
+    (fun (fr : frame) -> match fr.at with Body id -> id = o.id | _ -> false)
+    w.frames
+
+let rec under prefix path =
+  match (prefix, path) with
+  | [], _ :: _ -> true
+  | a :: p, b :: q -> a = b && under p q
+  | _ -> false
+
+(* [w] past the records entered that do not hold a field of [path]. *)
+let rec leave w path =
+  match w.framed with
+  | (fp, outer) :: rest when not (under fp path) ->
+      leave { w with fail = outer; framed = rest } path
+  | _ -> w
+
+(* The end of input of the frame [fr] at [p], of which the window holds
+   [got], an [int]. *)
+let frame_eof w (fr : frame) p ~got =
+  Error
+    {
+      at = absolute w (pos_term w p);
+      field = fr.path;
+      error =
+        Eof
+          {
+            expected = int Int fr.min_size;
+            got = Ir.Op (Int, Max, int Int 0, got);
+          };
+    }
+
+(* [k] in the record [fr] at [p] whose end of input, where it does not fit,
+   is its frame's. *)
+let framed w (fr : frame) p ~room k =
+  let r = var "room" (Rep Int) and s = var "short" Bool in
+  let frame = frame_eof w fr p ~got:(Var r) in
+  let outer = w.fail in
+  let fail w' = function
+    | (Bounds | Error { error = Eof _; _ }) as f ->
+        Ir.If (Var s, outer w' frame, outer w' f)
+    | f -> outer w' f
+  in
+  Ir.Let
+    ( r,
+      room,
+      Ir.Let
+        ( s,
+          Ir.Cmp (Int, Signed, Lt, Var r, int Int fr.min_size),
+          k { w with fail; framed = (fr.path, outer) :: w.framed } ) )
+
+(* [k] in the records [frames] that start at [p], in a walk that reads each
+   field in a guard of its own; the outermost first, whose end of input is
+   the one the codec names where two do not fit. *)
+let enter w frames p k =
+  let depth (fr : frame) = List.length fr.path in
+  let rec go w = function
+    | [] -> k w
+    | _ when not w.short -> k w
+    | (fr : frame) :: rest -> (
+        let w = { w with record = fr.path } in
+        let lr, room = room w p in
+        let room = conv ~from:lr ~into:Int room in
+        match fr.at with
+        | Body _ when fr.fixed ->
+            let failure =
+              if w.eofs then frame_eof w fr p ~got:room else Bounds
+            in
+            let short = Ir.Cmp (Int, Signed, Lt, room, int Int fr.min_size) in
+            Ir.If (short, w.fail w failure, go w rest)
+        | _ when not w.eofs -> go w rest
+        | _ -> framed w fr p ~room (fun w -> go w rest))
+  in
+  if frames = [] then k w
+  else go w (List.sort (fun a b -> compare (depth a) (depth b)) frames)
 
 (* The record that holds [f], by its path. *)
 let record_of (f : field) =

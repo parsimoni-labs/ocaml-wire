@@ -231,6 +231,8 @@ let prefix_short w fields size p k =
     | [] -> bound w p size (fun w _ _ -> k w { p with at = extent p.at size })
     | (f : field) :: rest when not (w.eofs || Sset.mem f.id w.live) -> go w rest
     | f :: rest ->
+        let w = { (leave w f.path) with record = record_of f } in
+        enter w (starting_at w f) { p with at = p.at + f.offset } @@ fun w ->
         let width = Layout.width_bytes f.store in
         let need = f.offset + width in
         let failure =
@@ -719,6 +721,7 @@ let element w ew (e : elems) ~bad =
     exported = Sset.empty;
     held = [];
     region = None;
+    framed = [];
     fail = (fun _ _ -> bad);
     place = None;
   }

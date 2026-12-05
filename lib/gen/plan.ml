@@ -161,6 +161,13 @@ type switch = {
   arms : arm list;
 }
 
+(* A record a field holds, planned inline: the field's [path], the
+   [min_size] bytes the codec frames it with, whether that is its [fixed]
+   size, and where its nodes start: the body of the gate of the optional
+   field it is, or the first of them. *)
+type frame_at = Body of string | First of node
+type frame = { path : string list; min_size : int; fixed : bool; at : frame_at }
+
 type t = {
   record : string;
   nodes : node list;
@@ -171,6 +178,7 @@ type t = {
   inputs : field list;
   results : field list;
   tails : string list Smap.t;
+  frames : frame list;
 }
 
 (* Whether [e] holds a value, or shifts by an amount, that only an [int] of 63
@@ -338,6 +346,7 @@ type st = {
   mutable inputs : field list;
   mutable results : field list;
   mutable rooted : bool;
+  mutable frames : frame list;
   mutable trail : string list;
       (* The names of the fields that hold the record being planned, from the
          outermost, as the codec's errors name them. *)
@@ -874,7 +883,7 @@ and composite : type a.
   match t with
   | T.Codec { codec_struct; codec_id; codec_name; codec_fixed_size; _ } -> (
       match st.subs with
-      | None -> record st path codec_struct
+      | None -> inline st path t
       | Some subs ->
           let var = fresh st "s" (Option.fold ~none:"anon" ~some:label name) in
           st.ranges <- Smap.add var (0, beyond) st.ranges;
@@ -902,12 +911,18 @@ and composite : type a.
           ~is_bool:true None
       in
       let before = st.outs in
+      let frames = st.frames in
       let body = element st path ~name env inner in
       let rec added acc = function
         | l when l == before -> acc
         | o :: l -> added (o :: acc) l
         | [] -> acc
       in
+      (* The record an optional field holds is framed as the gate's body. *)
+      (match (inner, st.frames) with
+      | T.Codec _, (fr :: rest as now) when now != frames ->
+          st.frames <- { fr with at = Body p.id } :: rest
+      | _ -> ());
       [ Gate (present, p, added [] st.outs, body) ]
   | T.Byte_slice { size } | T.Byte_array { size } | T.Uint_var { size; _ } ->
       let span = Span (bind st env size) in
@@ -945,6 +960,22 @@ and composite : type a.
   | T.Union { tag; on; cases; _ } ->
       union st path ~name env tag (bind st env on) cases
   | t -> fail_unsupported "its type, %a" T.pp_typ t
+
+(* The nodes of the record of type [t] a field holds, planned inline, its
+   frame recorded where they start. *)
+and inline : type a. st -> string list option -> a T.typ -> node list =
+ fun st path t ->
+  match t with
+  | T.Codec { codec_struct; codec_min_size = min_size; codec_fixed_size; _ } ->
+      let nodes = record st path codec_struct in
+      let fixed = Option.is_some codec_fixed_size in
+      (match nodes with
+      | first :: _ when min_size > 0 ->
+          st.frames <-
+            { path = st.trail; min_size; fixed; at = First first } :: st.frames
+      | _ -> ());
+      nodes
+  | _ -> invalid_arg "Plan.inline: a type that is not a record"
 
 (* A casetype: its tag, a field of its own read first, then the body of the
    case it selects. With no default, a tag no case has fails the check of
@@ -1142,11 +1173,15 @@ and optional_or : type a.
 and items : type a.
     st -> string list option -> (int -> int T.expr) -> a T.typ -> node =
  fun st path size elem ->
-  let subs = st.subs in
+  let subs = st.subs and frames = st.frames in
   st.subs <- None;
+  (* An element's bytes are measured whole before it is read: the record it
+     is has no frame of its own to name. *)
   let body =
     Fun.protect
-      ~finally:(fun () -> st.subs <- subs)
+      ~finally:(fun () ->
+        st.subs <- subs;
+        st.frames <- frames)
       (fun () -> element st None ~name:None [] elem)
   in
   (* Its fields, one run at constant offsets from its start, then its where
@@ -1269,6 +1304,7 @@ let with_subs ?(maps = no_maps) ~subs (s : T.struct_) =
       inputs = [];
       results = [];
       rooted = false;
+      frames = [];
       trail = [];
     }
   in
@@ -1285,6 +1321,7 @@ let with_subs ?(maps = no_maps) ~subs (s : T.struct_) =
       inputs = st.inputs;
       results = st.results;
       tails = st.tails;
+      frames = List.rev st.frames;
     },
     List.rev (Option.value ~default:[] st.subs),
     List.rev st.spans )

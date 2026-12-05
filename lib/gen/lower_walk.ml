@@ -370,6 +370,8 @@ let place_field w fields size id p =
 
 (* {2 Nodes} *)
 
+let is_prefix = function Prefix _ -> true | _ -> false
+
 (* Raises unless the walk that names the end of input covers the first of
    [nodes]: the codec names the fields of a record a field holds where they
    do not fit, which a plan that keeps it apart does not say. *)
@@ -526,6 +528,14 @@ and place_gate w t (c, (present : output), _, body) p =
 and step w nodes p k =
   if w.eofs then eofs_cover w nodes;
   match nodes with
+  | node :: _ when w.short && not (is_prefix node) -> (
+      match frame_starts w node with
+      | [] -> stepped w nodes p k
+      | frames -> enter w frames p (fun w -> stepped w nodes p k))
+  | _ -> stepped w nodes p k
+
+and stepped w nodes p k =
+  match nodes with
   | [] -> k w p
   | Prefix (fields, size) :: (Gate _ :: _ as rest)
     when w.ranged && sinks fields rest ->
@@ -538,7 +548,8 @@ and step w nodes p k =
       prefix w fields size p ~need:(ahead nodes) ~after:rest (fun w p ->
           walk w rest p k)
   | Span size :: rest ->
-      span ~implied:(checks_next w rest) w size p (fun w _ p -> walk w rest p k)
+      span ~implied:(checks_next w rest) ~field:w.record w size p (fun w _ p ->
+          walk w rest p k)
   | Test cond :: rest ->
       check w Where cond (fun w -> walk (refine w [ cond ]) rest p k)
   | Region (size, at_most, body) :: rest -> region w size ~at_most body rest p k
@@ -625,7 +636,11 @@ and region w size ~at_most body rest p k =
   let errors = finds_error w in
   let named = Option.value ~default:[] (region_field w body) in
   let record = match List.rev named with _ :: r -> List.rev r | [] -> [] in
-  let scalar = region_scalar body in
+  (* A record the region holds is named by its field, as its frame is. *)
+  let holds_record =
+    match body with n :: _ -> frame_starts w n <> [] | [] -> false
+  in
+  let scalar = if holds_record then None else region_scalar body in
   let field = if Option.is_some scalar then record else named in
   span
     ~implied:(reads_nothing w body && checks_next w rest)
@@ -679,7 +694,7 @@ and region w size ~at_most body rest p k =
 (* The case [gate] of a dispatch at [p], then [k]; measured to fit first in
    the walk that finds the error. *)
 and dispatch_case w (cond, presence, _, body) p ~copies k =
-  let go () =
+  let go w =
     walk
       {
         (refine w [ cond ]) with
@@ -689,6 +704,7 @@ and dispatch_case w (cond, presence, _, body) p ~copies k =
       }
       body p k
   in
+  let go () = enter w (body_of w presence) p (fun w -> go w) in
   if finds_error w then case_fits w presence body p go else go ()
 
 and dispatch w gates tree p ~copy k =
@@ -828,75 +844,87 @@ let switched (plan : Plan.t) =
        (fun (sw : switch) -> List.map (fun (a : arm) -> a.presence.id) sw.arms)
        plan.switches)
 
+(* The outputs a walk in [mode] hands out. *)
+let exported : mode -> Sset.t = function
+  | Fold os -> Sset.of_list (List.map (fun (o : output) -> o.id) os)
+  | Check | Refused | Decode | Place _ -> Sset.empty
+
+(* Whether a walk in [mode] may test ranges of a shared word at once. *)
+let ranged : mode -> bool = function
+  | Check | Fold _ -> true
+  | Refused | Decode | Place _ -> false
+
+(* What a walk answers past its last node: [accept], but a placing walk
+   that has not found its target fails. *)
+let finish place accept =
+  match place with
+  | None | Some End -> accept
+  | Some _ -> fun w _ -> w.fail w Bounds
+
+(* The state a walk of [plan] in [mode] starts in. *)
+let start ~short ~eofs ~subs ~ends ~origin (t : Target.t) (plan : Plan.t) mode
+    ~win ~limit ~known ~fail ~accept =
+  let place = match mode with Place t -> Some t | _ -> None in
+  let lname = "limit" in
+  {
+    t;
+    vr = values t mode;
+    pr = t.pos;
+    env = Smap.singleton lname limit;
+    ranges = Smap.add lname (0, max_int) plan.ranges;
+    planned = plan.ranges;
+    facts = no_facts;
+    sums = [];
+    views = [];
+    words = [];
+    win;
+    disp = 0;
+    limit = lname;
+    guard =
+      (if known > 0 then Some (win, { var = None; at = 0 }, known) else None);
+    bounded = [];
+    tail = true;
+    copies = 1;
+    settled = [];
+    live = live plan mode;
+    exported = exported mode;
+    ranged = ranged mode;
+    held = [];
+    short = short || eofs;
+    eofs;
+    named = named plan;
+    switched = switched plan;
+    switches = plan.switches;
+    tails = plan.tails;
+    region = None;
+    base = None;
+    here = { var = None; at = 0 };
+    origin;
+    fail;
+    place;
+    found = accept;
+    subs;
+    ends;
+    placed = None;
+    section = "";
+    frames = plan.frames;
+    framed = [];
+    record = [];
+  }
+
 (* The walk of [plan] in the window [win], [limit] its length, the term of
    [limit] given. *)
 let run ?(short = false) ?(eofs = false) ?(subs = []) ?ends
-    ?(inputs = Smap.empty) ?origin (t : Target.t) (plan : Plan.t) mode ~win
-    ~limit ~known ~fail ~accept =
+    ?(inputs = Smap.empty) ?origin t (plan : Plan.t) mode ~win ~limit ~known
+    ~fail ~accept =
   covers plan mode ~inputs;
-  let place = match mode with Place t -> Some t | _ -> None in
-  let outputs =
-    match mode with
-    | Fold os -> List.map (fun (o : output) -> o.id) os
-    | _ -> []
-  in
-  let vr = values t mode in
-  let lname = "limit" in
   let w =
-    {
-      t;
-      vr;
-      pr = t.pos;
-      env = Smap.singleton lname limit;
-      ranges = Smap.add lname (0, max_int) plan.ranges;
-      planned = plan.ranges;
-      facts = no_facts;
-      sums = [];
-      views = [];
-      words = [];
-      win;
-      disp = 0;
-      limit = lname;
-      guard =
-        (if known > 0 then Some (win, { var = None; at = 0 }, known) else None);
-      bounded = [];
-      tail = true;
-      copies = 1;
-      settled = [];
-      live = live plan mode;
-      exported = Sset.of_list outputs;
-      ranged =
-        (match mode with
-        | Check | Fold _ -> true
-        | Refused | Decode | Place _ -> false);
-      held = [];
-      short = short || eofs;
-      eofs;
-      named = named plan;
-      switched = switched plan;
-      switches = plan.switches;
-      tails = plan.tails;
-      region = None;
-      base = None;
-      here = { var = None; at = 0 };
-      origin;
-      fail;
-      place;
-      found = accept;
-      subs;
-      ends;
-      placed = None;
-      section = "";
-    }
-  in
-  let finish =
-    match place with
-    | None | Some End -> accept
-    | Some _ -> fun w _ -> w.fail w Bounds
+    start ~short ~eofs ~subs ~ends ~origin t plan mode ~win ~limit ~known ~fail
+      ~accept
   in
   Cuts.mark ""
     (params w plan ~inputs (fun w ->
-         walk w plan.nodes { var = None; at = 0 } finish))
+         walk w plan.nodes { var = None; at = 0 } (finish w.place accept)))
 
 let unsupported = unsupported
 let int = int

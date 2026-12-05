@@ -429,6 +429,11 @@ let cut_short =
         input = "\000\000\001\000\007";
         property = "validate at offset 0";
       };
+      {
+        codec = "scan scan_refined_sizes";
+        input = "\001\015\002";
+        property = "validate at offset 0";
+      };
     ]
 
 let regressions = today @ next @ cut_short
