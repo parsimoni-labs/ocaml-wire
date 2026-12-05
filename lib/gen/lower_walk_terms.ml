@@ -93,6 +93,9 @@ type w = {
   section : string;
       (** The case being walked, which names the functions cut in it. *)
   frames : frame list;  (** The records fields hold, {!Plan.t.frames}. *)
+  records : bool;
+      (** A fold's walk, marked where each record of {!field-frames} starts: cut
+          there, it is one function per record. *)
   framed :
     (string list
     * (w -> failure -> Ir.t)

@@ -527,7 +527,9 @@ let rec walk w nodes p k =
           if List.exists (contains t) rest then walk w rest p k else w.found w p)
   | Some t, node :: _ when contains t node -> place w t node p
   | Some _, _ -> unplaced w nodes p k
-  | None, node :: _ -> Cuts.mark (node_label w node) (step w nodes p k)
+  | None, node :: _ ->
+      let record = w.records && frame_starts w node <> [] in
+      Cuts.mark ~record (node_label w node) (step w nodes p k)
 
 (* The nodes before a placing walk's target: each span is tested, a region
    is its span, and no check is made. *)
@@ -753,7 +755,11 @@ and dispatch_case w (cond, presence, _, body) p ~copies k =
       }
       body p k
   in
-  let go () = enter w (body_of w presence) p (fun w -> go w) in
+  let frames = body_of w presence in
+  let record = w.records && frames <> [] in
+  let go () =
+    Cuts.mark ~record (case_label presence) (enter w frames p (fun w -> go w))
+  in
   if finds_error w then case_fits w presence body p go else go ()
 
 and dispatch w gates tree p ~copy k =
@@ -958,6 +964,7 @@ let start ~short ~eofs ~subs ~ends ~origin ~below (t : Target.t) (plan : Plan.t)
     placed = None;
     section = "";
     frames = plan.frames;
+    records = (match mode with Fold _ -> true | _ -> false);
     framed = [];
     record = [];
     joins = ref 0;

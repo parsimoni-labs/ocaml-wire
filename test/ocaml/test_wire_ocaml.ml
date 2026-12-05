@@ -1166,8 +1166,8 @@ let test_scan_deep () =
    lines and words, not bytes, measure the code, a word being a run of
    letters, digits and underscores, which a long line cannot hide. The fold
    writes three walks, of a record, of a frame of [fold_frames] and of a frame
-   of [fold_index], each cut into functions at places that move by a few lines
-   as it grows. *)
+   of [fold_index], each cut into a function where a record starts, and
+   inside a record at places that move by a few lines as it grows. *)
 let lines s = List.length (String.split_on_char '\n' s)
 
 let words s =
@@ -1602,8 +1602,8 @@ let test_decisions () =
     "let f9_ipv4_total_length = (Int64.logand (Int64.shift_right_logical w12 \
      16) 0xffffL) in";
   has src "the IPv4 header cut into a function of its own"
-    "let[@inline never] step_ipv4_version (type a) (buf : bytes) (off : int) \
-     (len : int)";
+    "let[@inline never] step_ipv4 (type a) (buf : bytes) (off : int) (len : \
+     int)";
   has src
     "the index loop, pipelined, the next frame's dispatch bytes read ahead"
     "let f14_ipv4_protocol_1_2 = (fold_step_index_ahead buf ~known:known_1_2 \
