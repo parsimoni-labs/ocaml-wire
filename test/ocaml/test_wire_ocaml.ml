@@ -1200,46 +1200,21 @@ let nested_budget target n =
   | `OCaml -> ((60 * n) + 160, (750 * n) + 740)
   | `OxCaml -> ((132 * n) + 72, (1386 * n) + 290)
 
-(* The scanner's text before its views, and its views, which start with the
-   walk of the check. A level of [gated] or [nested] costs the views a module
-   of some 133 lines and 860 words, on either target: its type, an accessor
-   per field, each of which tests the presence again and places
-   the field after the optional one, a setter per field at a constant offset,
-   the function that finds where the record ends, and its values: the record
-   type and its printer, [of_view], [encode_at], [size], and the checks and
-   the walk that find the codec's error, some 70 lines and 420 words of
-   these. *)
-let scan_and_views src =
-  let find ?(from = 0) marker =
-    let n = String.length marker in
-    let rec go i =
-      if i + n > String.length src then None
-      else if String.sub src i n = marker then Some i
-      else go (i + 1)
-    in
-    go from
-  in
-  let i =
-    match find "let[@inline always] check" with
-    | Some i -> i
-    | None -> Alcotest.failf "no views in the scanner"
-  in
-  (* The steps of the fold, the walks the loops call, are written after the
-     views and counted with the walks. *)
-  let j =
-    List.fold_left
-      (fun j marker ->
-        match find ~from:i marker with Some k -> min j k | None -> j)
-      (String.length src)
-      [
-        "let[@inline always] step_";
-        "let[@inline never] step_";
-        "let[@inline always] fold_step";
-        "let[@inline never] fold_step";
-      ]
-  in
-  ( String.sub src 0 i ^ String.sub src j (String.length src - j),
-    String.sub src i (j - i) )
+(* The fold of [fields] over [c], the text [scanner] adds after the module
+   [Wire_ocaml] writes of [c] without a fold, and that module, its views. A
+   level of [gated] or [nested] costs the views a module of some 133 lines
+   and 860 words, on either target: its type, an accessor per field, each of
+   which tests the presence again and places the field after the optional
+   one, a setter per field at a constant offset, the function that finds where
+   the record ends, and its values: the record type and its printer,
+   [of_view], [encode_at], [size], and the checks and the walk that find the
+   codec's error, some 70 lines and 420 words of these. *)
+let scan_and_views ~target ?fields c =
+  let views = ml ~target c and src = scanner ~target ?fields c in
+  if not (String.starts_with ~prefix:views src) then
+    Alcotest.failf "a fold changes the views it is written after";
+  let n = String.length views in
+  (String.sub src n (String.length src - n), views)
 
 let views_budget n = ((140 * n) + 120, (900 * n) + 400)
 
@@ -1249,9 +1224,7 @@ let test_size () =
       List.iter
         (fun target ->
           let size n =
-            let scan, views =
-              scan_and_views (scanner ~target ?fields (codec n))
-            in
+            let scan, views = scan_and_views ~target ?fields (codec n) in
             let max_lines, max_words = views_budget n in
             if lines views > max_lines || words views > max_words then
               Alcotest.failf
@@ -1279,7 +1252,7 @@ let test_size () =
     (fun (target, name) ->
       List.iter
         (fun n ->
-          let src, _ = scan_and_views (scanner ~target (Schemas.nested n)) in
+          let src, _ = scan_and_views ~target (Schemas.nested n) in
           let max_lines, max_words = nested_budget target n in
           if lines src > max_lines || words src > max_words then
             Alcotest.failf
