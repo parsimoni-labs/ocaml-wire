@@ -23,6 +23,10 @@ type t = {
           budget and calls past it: ocamlopt's register allocator takes memory
           faster than a function grows. A Rust walk stays one function, as
           [Wire_rust] writes it. *)
+  sinks : bool;
+      (** A [let] of a load moves down to the branch that reads it: ocamlopt and
+          flambda2 compute a [let] where it stands, where LLVM places loads
+          itself. *)
 }
 
 val ocaml : t

@@ -1573,10 +1573,14 @@ let test_decisions () =
     "if (((bw : int64) < 69L) || ((bw : int64) > 79L)) then (invalid init)";
   has src "IPv4 options left to the next check"
     "let e = (34 + (Int64.to_int n)) in\nlet n_2 = ";
+  (* The IPv4 destination, which both the dispatch and the code after it
+     read, is loaded past the payload's check, just before the dispatch. *)
   has src "the payload checked once, before the dispatch"
     "if ((f9_ipv4_total_length : int64) > (Int64.sub (Int64.of_int len) 14L)) \
      then (invalid init) else\n\
      let _e_2 = (e + (Int64.to_int n_2)) in\n\
+     let f17_ipv4_dst = (Int64.logand (Int64.of_int32 \
+     (Wire_runtime.Unchecked.i32be buf (off + 30))) 0xffffffffL) in\n\
      let[@local] c2_j2 () =";
   has src "the payload's bound hoisted in a case"
     "let r_2 = (off + (Int64.to_int (Int64.shift_left f6_ipv4_ihl 2))) in\n\

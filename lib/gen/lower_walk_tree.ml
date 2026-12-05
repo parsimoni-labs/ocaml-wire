@@ -285,3 +285,103 @@ let answer (e : Ir.t) =
       in
       if List.for_all held (free x) then Some x else None
   | _ -> None
+
+(* {1 Sinking} *)
+
+let reads (x : Ir.var) =
+  exists (fun e -> List.exists (fun (v : Ir.var) -> v.id = x.id) (named e))
+
+(* A load that only reads: no call, write, failure, jump or loop. *)
+let movable v =
+  loads v
+  && not
+       (exists
+          (function
+            | Ir.Call _ | Apply _ | Rt _ | Set _ | Store _ | Fail _ | Return _
+            | Catch _ | Mut _ | While _ | Each _ | Lambda _ | Invalid_arg _
+            | Checked _ | Err _ | Jump _ ->
+                true
+            | _ -> false)
+          v)
+
+(* Whether [e] jumps to the join [n]; a join named [n] inside [e] shadows
+   it. *)
+let rec jumps n = function
+  | Ir.Jump (m, _) when m = n -> true
+  | Join j when j.name = n -> false
+  | e -> List.exists (jumps n) (children e)
+
+(* Code a value reading [vs] may not move past: it calls out, stores, or
+   assigns one of [vs]. *)
+let barrier vs =
+  exists (function
+    | Ir.Call _ | Apply _ | Rt _ | Store _ -> true
+    | Set (u, _) -> List.exists (fun (v : Ir.var) -> v.id = u.id) vs
+    | _ -> false)
+
+(* The statements of [l] before the first that reads [x], that one, and
+   those after it. *)
+let split x l =
+  let rec go acc = function
+    | a :: rest when not (reads x a) -> go (a :: acc) rest
+    | a :: rest -> Some (List.rev acc, a, rest)
+    | [] -> None
+  in
+  go [] l
+
+(* [b] with [x], bound to [v], which reads [vs], bound where it is first
+   needed. *)
+let rec push x v vs (b : Ir.t) : Ir.t =
+  let here = Ir.Let (x, v, b) in
+  (* [k] of the one term of [inside] that reads [x], where none of
+     [before], the code [v] would move past, reads [x] or is a barrier. *)
+  let only before inside k =
+    if List.exists (fun e -> reads x e || barrier vs e) before then here
+    else match List.filter (reads x) inside with [ t ] -> k t | _ -> here
+  in
+  let push = push x v vs in
+  let into t a = if a == t then push a else a in
+  match b with
+  | Let (y, a, c) -> only [ a ] [ c ] (fun _ -> Let (y, a, push c))
+  | Let_tuple (ys, a, c) ->
+      only [ a ] [ c ] (fun _ -> Let_tuple (ys, a, push c))
+  | Mut (y, a, c) -> only [ a ] [ c ] (fun _ -> Mut (y, a, push c))
+  | If (c, a, d) -> only [ c ] [ a; d ] (fun t -> If (c, into t a, into t d))
+  | Switch (c, cases, d) ->
+      only [ c ] (d :: List.map snd cases) (fun t ->
+          Switch (c, List.map (fun (i, a) -> (i, into t a)) cases, into t d))
+  | Match (s, arms) ->
+      only [ s ]
+        (List.map (fun (_, _, a) -> a) arms)
+        (fun t ->
+          Match (s, List.map (fun (c, ys, a) -> (c, ys, into t a)) arms))
+  | Guard g ->
+      only [ g.of_; g.at; g.len; g.fails ] [ g.ok; g.fail ] (fun t ->
+          Guard { g with ok = into t g.ok; fail = into t g.fail })
+  | Within w ->
+      only [ w.of_; w.at ] [ w.in_ ] (fun _ ->
+          Within { w with in_ = push w.in_ })
+  | Join j when not (jumps j.name j.body) -> (
+      match List.filter (reads x) [ j.body; j.in_ ] with
+      | [ t ] when t == j.in_ -> Join { j with in_ = push j.in_ }
+      | [ _ ] ->
+          only [ j.in_ ] [ j.body ] (fun _ ->
+              Join { j with body = push j.body })
+      | _ -> here)
+  | Seq l -> (
+      match split x l with
+      | Some (before, t, after) ->
+          only before (t :: after) (fun _ -> Seq (before @ (push t :: after)))
+      | None -> here)
+  | _ -> here
+
+(* [e] with each [let] of a load that only reads moved down to the one
+   branch that uses it, past the bindings, tests, windows and joins on its
+   way: ocamlopt and flambda2 compute a [let] where it stands, so a load
+   bound above a test runs on the paths that never use it. A load is not
+   moved past a call, a store or an assignment of a variable it reads, nor
+   into a loop, a closure or a join that jumps to itself. *)
+let rec sink e =
+  match map sink e with
+  | Ir.Let (x, v, b) when movable v -> push x v (free v) b
+  | e -> e
