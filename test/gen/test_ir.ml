@@ -466,6 +466,90 @@ let test_extent () =
     ~why:"loop: the call of step passes g/"
     [ step; loop ~measured:false ]
 
+(* [adds x y] is [x + 1], under a test of [x] where [tested]; its requires
+   bound [y] to 0 and [x] to [bound]. *)
+let adds ?bound ?(tested = false) () : Ir.item =
+  let x = Ir.var "x" (Rep Int) and y = Ir.var "y" (Rep Int) in
+  let sum : Ir.t = Op (Int, Add, Var x, Int (Int, 1L)) in
+  let body : Ir.t =
+    if tested then If (Cmp (Int, Signed, Lt, Var x, Int (Int, 10L)), sum, Var y)
+    else sum
+  in
+  let bound =
+    match bound with Some (lo, hi) -> [ Ir.Bounded (x, lo, hi) ] | None -> []
+  in
+  fn "adds" [ (Pos, x); (Pos, y) ] ~requires:(Bounded (y, 0, 0) :: bound) body
+
+(* [calls buf off v] guards two bytes at [off] of [buf] and calls [adds]
+   with [arg ~win ~off ~v], as [around v] runs it, in that guard, or in its
+   failure where [outside]. *)
+let calls ?(outside = false) ?(around = fun _ c -> c) arg : Ir.item =
+  let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
+  let v = Ir.var "v" (Rep Int) and win = Ir.var "win" Window in
+  let call : Ir.t =
+    around v
+      (Ir.Call ("adds", [ (Pos, arg ~win ~off ~v); (Pos, Int (Int, 0L)) ]))
+  in
+  fn "calls"
+    [ (Pos, buf); (Pos, off); (Pos, v) ]
+    (Guard
+       {
+         win;
+         of_ = Var buf;
+         at = Var off;
+         len = Int (Int, 2L);
+         fails = Bool false;
+         rest = None;
+         ok = (if outside then Int (Int, -1L) else call);
+         fail = (if outside then call else Int (Int, -1L));
+       })
+
+let test_bounds () =
+  let loaded ~win ~off:_ ~v:_ = load win in
+  let three ~win:_ ~off:_ ~v:_ : Ir.t = Int (Int, 3L) in
+  let placed ~win:_ ~off ~v:_ : Ir.t = Var off in
+  let room = Sys.max_string_length - 2 in
+  wf "a sum of a parameter that nothing bounds" ~why:"adds: (add int x/"
+    [ adds (); calls loaded ];
+  wf "a sum of a parameter its requires bound"
+    [ adds ~bound:(0, 0xffff) (); calls loaded ];
+  wf "a sum of a parameter a test bounds" [ adds ~tested:true (); calls loaded ];
+  wf "a constant in the bounds" [ adds ~bound:(0, 10) (); calls three ];
+  wf "a load that may leave the bounds" ~why:"calls: the call of adds passes x/"
+    [ adds ~bound:(0, 10) (); calls loaded ];
+  wf "a position its guard places" [ adds ~bound:(0, room) (); calls placed ];
+  wf "a position outside its guard" ~why:"calls: the call of adds passes x/"
+    [ adds ~bound:(0, room) (); calls ~outside:true placed ];
+  let value ~win:_ ~off:_ ~v : Ir.t = Var v in
+  let tests v c : Ir.t =
+    If
+      ( And
+          ( Cmp (Int, Signed, Ge, Var v, Int (Int, 0L)),
+            Cmp (Int, Signed, Le, Var v, Int (Int, 10L)) ),
+        c,
+        Int (Int, 0L) )
+  in
+  let checks v c : Ir.t =
+    Seq
+      [
+        Rt
+          ( "Errors.check_unsigned",
+            [ (Lab "bits", Int (Int, 3L)); (Pos, Var v) ] );
+        c;
+      ]
+  in
+  wf "a value a test bounds"
+    [ adds ~bound:(0, 10) (); calls ~around:tests value ];
+  wf "a value a check of its width bounds"
+    [ adds ~bound:(0, 7) (); calls ~around:checks value ];
+  wf "a value nothing bounds" ~why:"calls: the call of adds passes x/"
+    [ adds ~bound:(0, 7) (); calls value ];
+  wf "an empty range" ~why:"bounded by an empty range"
+    [ adds ~bound:(10, 0) () ];
+  let x = Ir.var "x" (Rep Int) in
+  wf "a bound on no parameter" ~why:"which is not a parameter"
+    [ fn "f" [] ~requires:[ Bounded (x, 0, 1) ] (Int (Int, 0L)) ]
+
 let suite =
   ( "ir",
     [
@@ -474,4 +558,5 @@ let suite =
       Alcotest.test_case "wf" `Quick test_wf;
       Alcotest.test_case "wf: a window the caller gives" `Quick test_within;
       Alcotest.test_case "wf: the extent of a window" `Quick test_extent;
+      Alcotest.test_case "wf: bounded integer parameters" `Quick test_bounds;
     ] )
