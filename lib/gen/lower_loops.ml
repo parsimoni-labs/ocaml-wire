@@ -637,16 +637,23 @@ let back (t : Target.t) c ~size =
    accumulator and where the record ends as one unboxed pair, the end of a
    refused record at [base] past the buffer, [length + 1 + base], which ends
    the loop with no test of its own; an iteration walks two records. On
-   OCaml the walk sets [next], to [-1] where it refuses the record. *)
+   OCaml the walk sets [next] where it accepts the record; a refused record
+   leaves it where the record before ended, or sets it to [-1] where an
+   accepted record may hold no bytes. *)
 (* The record at [cursor] walked into [acc], [cursor] moved past it. *)
 let seq_boxed_step (t : Target.t) c ~buf ~refused ~f ~next ~length ~acc ~cursor
     =
   let base = var "base" (Rep Int) and stop = var "stop" (Rep Int) in
   let cur = var "init" (Poly "a") and n = var "n" (Rep Int) in
   let r = var "r" Window in
+  (* A record whose walk starts with the bound check of a prefix ends past
+     [base] where it is accepted, so a refused one leaves [next] at [base],
+     where the record before ended. *)
+  let moves = checks_len c.plan in
   let walk, _ =
     record ~origin:(buf, Var base) t c ~win:r ~limit:(Var stop) ~known:0
-      ~fail:(Seq [ Set (next, int Int (-1)); Var cur ])
+      ~fail:
+        (if moves then Var cur else Seq [ Set (next, int Int (-1)); Var cur ])
       ~accept:(fun w p ->
         Seq
           [
@@ -654,6 +661,7 @@ let seq_boxed_step (t : Target.t) c ~buf ~refused ~f ~next ~length ~acc ~cursor
             apply c ~f ~init:(Var cur) w;
           ])
   in
+  let refused_at = Ir.Set (refused, Var base) in
   lets
     [
       (base, Var cursor); (stop, iop Sub (Var length) (Var base)); (cur, Var acc);
@@ -673,10 +681,8 @@ let seq_boxed_step (t : Target.t) c ~buf ~refused ~f ~next ~length ~acc ~cursor
                  Set (cursor, Var n),
                  Seq
                    [
-                     If
-                       ( icmp Lt (Var n) (int Int 0),
-                         Set (refused, Var base),
-                         unit );
+                     (if moves then refused_at
+                      else If (icmp Lt (Var n) (int Int 0), refused_at, unit));
                      Set (cursor, Var length);
                    ] ) );
        ])
