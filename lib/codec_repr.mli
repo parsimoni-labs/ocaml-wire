@@ -529,6 +529,9 @@ type 'r compiled = {
       (** Where the walk finds each field it walks or gates: the offset of the
           field in the record at the cursor's [wbase], or [-1] when it is
           absent. *)
+  prefix : (string * packed_scalar) list;
+      (** The fields at a fixed offset whose scalar the walk's sizes read
+          ({!Codec_walk.size}). *)
   encode : 'r -> runtime -> bytes -> int -> int;
   wire_size : wire_size_info;
   validate : ?env_slots:int array -> bytes -> int -> unit;
