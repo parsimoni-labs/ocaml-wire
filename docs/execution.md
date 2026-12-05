@@ -516,7 +516,7 @@ walk checks the chunks of exactly an element's bytes and the accessor answers
 a `Vec`.
 
 A codec the walk covers whose record is not one of named scalars at
-constant offsets has its values written beside the views (`Value_module`):
+constant offsets has its values written beside the views (`Lower_values`):
 each record its module holds has a record type and a printer, `of_view`,
 which reads each field through its accessor, and `encode_at ~write`, which
 walks the plan from the values, writing them with `write`, and refuses a

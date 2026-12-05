@@ -254,7 +254,7 @@ fn apid(buf: &[u8], off: usize) -> Option<u16> {
 }
 ```
 
-`Wire_ocaml.fstar` writes an F\* proof that a generated fold accepts what
+`Wire_fstar.files` writes an F\* proof that a generated fold accepts what
 EverParse's parser accepts and hands its function the same values.
 
 [bench/README.md](bench/README.md) measures the interpreted codec and the

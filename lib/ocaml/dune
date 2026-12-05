@@ -1,24 +1,5 @@
-; The modules from [Writer] down are the emitter the code tree replaced:
-; Fstar_module and Wire_ocaml.Legacy_planner.decisions still read it, until
-; the F* proof and its plans are printed from the tree.
-
 (library
  (name wire_ocaml)
  (public_name wire.ocaml)
- (private_modules
-  print_ocaml
-  legacy_planner
-  decision
-  lines
-  num
-  access
-  emitter
-  record_module
-  scan_module
-  reduce_module
-  value_module
-  view_module
-  view_check
-  writer
-  fstar_module)
+ (private_modules print_ocaml)
  (libraries wire wire.gen wire.runtime fmt))

@@ -4,10 +4,7 @@ module T = Types
 open Wire_gen.Plan
 
 (* The module of a codec is the code tree {!Wire_gen.ir} lowers for the
-   target, printed by [Print_ocaml]. [Fstar_module] and the decisions of
-   {!Legacy_planner} still read the emitter the tree replaces ([Writer] and
-   the modules it puts together), until the F* proof is printed from the same
-   tree. *)
+   target, printed by [Print_ocaml]. *)
 
 type target = [ `OCaml | `OxCaml ]
 type map = Wire_gen.map
@@ -57,7 +54,9 @@ module Views = struct
   let carrier (f : field) =
     match f.store with
     | Int { width = (8 | 16 | 32) as w; signed; _ } ->
-        Some (Fmt.str "Wire_runtime.%sInt%d" (if signed then "S" else "U") w)
+        Fmt.kstr Option.some "Wire_runtime.%sInt%d"
+          (if signed then "S" else "U")
+          w
     | Int _ | Bits _ | Bytes _ | Num _ -> None
 
   (* The outputs of a record reached by the path [prefix] are named after it,
@@ -153,10 +152,6 @@ module Views = struct
     in
     view "" t.root
 end
-
-let fstar ?fields ~codec c =
-  try Fstar_module.modules ?fields ~codec c
-  with Unsupported why -> Wire_gen.Parts.refuse ~by:"Wire_ocaml" ~codec why
 
 (* {1 The generator} *)
 
@@ -307,86 +302,3 @@ end
 
 module Plan = Wire_gen.Plan
 module Print = Print_ocaml
-
-module Legacy_planner = struct
-  type syntax = Legacy_planner.syntax = {
-    test : bool T.expr -> string;
-    value : int T.expr -> string;
-    ite : string -> string -> string -> string;
-  }
-
-  let act_ok = Legacy_planner.act_ok
-  let act_value sx v stmts = fst (Legacy_planner.act_value sx v stmts)
-
-  type pos = Decision.pos = { var : string option; at : int }
-  type values = Decision.values
-
-  type bound = Decision.bound =
-    | Next
-    | Hoisted
-    | Checked of {
-        negative : bool;
-        cancelled : (int T.expr * int T.expr) option;
-      }
-
-  type choice = Decision.choice =
-    | Run of int option
-    | If of bool T.expr * choice * choice
-
-  type join = Decision.join = Joined | Copied
-  type short_frames = Decision.short_frames = Apart | Inline
-
-  type decision = Decision.t =
-    | Walk of { name : string; values : values; known : int }
-    | Prefix_bound of { at : pos; window : string; bytes : int; tested : bool }
-    | Span_bound of {
-        size : int T.expr;
-        at : pos;
-        window : string;
-        size_var : string;
-        bound : bound;
-      }
-    | Shared_words of {
-        at : int;
-        constant : bool;
-        lo : int;
-        hi : int;
-        window : string;
-        fields : (int * int) list;
-        held : int list;
-        loads : int list;
-      }
-    | Word_range of {
-        at : pos;
-        window : string;
-        first : string;
-        second : string;
-        lo : int;
-        hi : int;
-      }
-    | Dispatch of {
-        at : pos;
-        window : string;
-        cases : int;
-        conditions : bool T.expr list;
-        choice : choice;
-        join : join;
-        hoisted : int T.expr option;
-      }
-    | Cut of { name : string; window : string; known : int }
-    | Frame_loop of {
-        name : string;
-        need : int;
-        frames : int;
-        short : short_frames option;
-        ahead : (string * int * int) list;
-      }
-
-  let pp_decision = Decision.pp
-
-  let decisions ?(target = `OCaml) ?folds c =
-    let acc = ref [] in
-    let decide d = acc := d :: !acc in
-    ignore (Writer.ml ~decide (Writer.v ~target ?folds c));
-    List.rev !acc
-end

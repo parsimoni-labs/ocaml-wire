@@ -130,7 +130,8 @@ Gate OCaml
   refused_span: printed
   refused_x: printed
   refused_record: printed
-  refused_span2: printed
+  refused_o_x: printed
+  refused_o_a: printed
   refused_x2: printed
   refused_record2: printed
   refused: printed
@@ -177,7 +178,8 @@ Gate OxCaml
   refused_span: printed
   refused_x: printed
   refused_record: printed
-  refused_span2: printed
+  refused_o_x: printed
+  refused_o_a: printed
   refused_x2: printed
   refused_record2: printed
   refused: printed
@@ -225,7 +227,7 @@ Region OCaml
   refused_x: printed
   refused_o_cases: printed
   refused_record: printed
-  refused_o_x: printed
+  refused_span2: printed
   refused_o_a: printed
   refused_x2: printed
   refused_o_cases2: printed
@@ -279,7 +281,7 @@ Region OxCaml
   refused_x: printed
   refused_o_cases: printed
   refused_record: printed
-  refused_o_x: printed
+  refused_span2: printed
   refused_o_a: printed
   refused_x2: printed
   refused_o_cases2: printed

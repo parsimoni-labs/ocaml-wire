@@ -257,8 +257,9 @@ let index file =
       pp_entries ~qualify:(Fmt.str "%S") ~typ:"string" ppf ("refused", refused);
       Format.pp_print_flush ppf ())
 
-(* In [dir], the F* modules of every codec with a 3D projection, and the 3D
-   3d.exe reads them with. *)
+(* In [dir], the F* modules of every codec with a 3D projection, the 3D
+   3d.exe reads them with, and <prefix>.modules, the order F* checks them in,
+   for make's F* lane. *)
 let fstar dir =
   if not (Sys.file_exists dir) then Sys.mkdir dir 0o755;
   let cases, _ = cases () in
@@ -269,11 +270,14 @@ let fstar dir =
       | Some s ->
           Wire.Everparse.write ~mode:`Standalone ~outdir:dir ~name:f.prefix
             [ s ];
-          List.iter
-            (fun (file, text) ->
-              Out_channel.with_open_text (Filename.concat dir file) (fun oc ->
-                  output_string oc text))
-            f.files)
+          let write (file, text) =
+            Out_channel.with_open_text (Filename.concat dir file) (fun oc ->
+                output_string oc text)
+          in
+          List.iter write f.files;
+          write
+            ( f.prefix ^ ".modules",
+              String.concat "\n" (List.map fst f.files) ^ "\n" ))
     cases
 
 let () =
