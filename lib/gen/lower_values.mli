@@ -9,12 +9,12 @@ val values :
   accessors:(Records.t -> Records.record -> Ir.fn list) ->
   (string option * (Ir.item * Ir.item list)) list option
 (** [values target d ~accessors] is, for a codec of variable size, the type of
-    the values of each of its records and their members, [of_view], [size_at],
-    [encode_at] and [size], by the record's module, the root's under [None];
-    [None] for a codec of constant size or with no walk. [accessors all r] is
-    the accessors of the views of [r]. Raises {!Plan.Unsupported} for values it
-    does not write: a codec with parameters or actions, a value the walk cannot
-    bind. *)
+    the values of each of its records and their members, [of_view],
+    [encode_at ~write] and [size], by the record's module, the root's under
+    [None]; [None] for a codec of constant size or with no walk.
+    [accessors all r] is the accessors of the views of [r]. Raises
+    {!Plan.Unsupported} for values it does not write: a codec with parameters or
+    actions, a value the walk cannot bind. *)
 
 val decode : Target.t -> Plan.t -> size:int option -> Ir.item
 (** [decode target plan ~size] is [decode buf ~off], with the parameters of

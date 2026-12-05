@@ -138,7 +138,6 @@ Gate OCaml
   o: refused, Named Inner.t: the type it names is not printed, refused for its own node
   x: refused, a window of a computed term: a window is a position in the function's buffer
   of_view: refused, Named record: the type it names is not printed, refused for its own node
-  size_at: refused, Named record: the type it names is not printed, refused for its own node
   encode_at: refused, Named record: the type it names is not printed, refused for its own node
   size: refused, Named record: the type it names is not printed, refused for its own node
   rejected: printed
@@ -181,7 +180,6 @@ Gate OxCaml
   o: refused, Named Inner.t: the type it names is not printed, refused for its own node
   x: refused, a window of a computed term: a window is a position in the function's buffer
   of_view: refused, Named record: the type it names is not printed, refused for its own node
-  size_at: refused, Named record: the type it names is not printed, refused for its own node
   encode_at: refused, Named record: the type it names is not printed, refused for its own node
   size: refused, Named record: the type it names is not printed, refused for its own node
   rejected: printed
@@ -227,7 +225,6 @@ Region OCaml
   o: refused, Named Inner.t: the type it names is not printed, refused for its own node
   x: refused, a window of a computed term: a window is a position in the function's buffer
   of_view: refused, Named record: the type it names is not printed, refused for its own node
-  size_at: refused, Named record: the type it names is not printed, refused for its own node
   encode_at: refused, Named record: the type it names is not printed, refused for its own node
   size: refused, Named record: the type it names is not printed, refused for its own node
   rejected: printed
@@ -275,7 +272,6 @@ Region OxCaml
   o: refused, Named Inner.t: the type it names is not printed, refused for its own node
   x: refused, a window of a computed term: a window is a position in the function's buffer
   of_view: refused, Named record: the type it names is not printed, refused for its own node
-  size_at: refused, Named record: the type it names is not printed, refused for its own node
   encode_at: refused, Named record: the type it names is not printed, refused for its own node
   size: refused, Named record: the type it names is not printed, refused for its own node
   rejected: printed
