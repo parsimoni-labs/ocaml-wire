@@ -961,6 +961,33 @@ let byte_values =
    s)]]]\n\
   \  = WireGen.Ints.fldata_u8_value (U32.v n) s\n"
 
+(* The bytes of the words before the first item of a size the bytes
+   decide: every reading shorter than them is invalid. *)
+let rec fixed_prefix = function
+  | Word { size = T.Int n; _ } :: rest -> n + fixed_prefix rest
+  | _ -> 0
+
+(* [flat_is_3d], one query per side of the length of the fixed prefix: Z3
+   then needs not tell each short buffer from a long one in one query,
+   which costs IPv4 460 s of CPU in one query and 134 s in two. *)
+let pp_flat_is_3d ppf ~m items =
+  let goal = "answer invalid valid (spec s) == flat invalid valid s" in
+  let by = Fmt.str "by (WireGen.Tac.unfold_flat [\"%s\"])" m in
+  Fmt.pf ppf "@\n#push-options \"--z3rlimit 400 --fuel 1 --ifuel 1\"@\n";
+  Fmt.pf ppf "let flat_is_3d #r invalid valid s =@\n";
+  (match fixed_prefix items with
+  | 0 -> Fmt.pf ppf "  assert (%s)@\n    %s@\n" goal by
+  | n ->
+      Fmt.pf ppf
+        "  if Seq.length s < %d then@\n\
+        \    assert (Seq.length s < %d ==> %s)@\n\
+        \      %s@\n\
+        \  else@\n\
+        \    assert (Seq.length s >= %d ==> %s)@\n\
+        \      %s@\n"
+        n n goal by n goal by);
+  Fmt.pf ppf "#pop-options@\n"
+
 let implementation ~codec ~m ~tag ~outputs items =
   Fmt.str "%a"
     (fun ppf () ->
@@ -989,14 +1016,7 @@ let implementation ~codec ~m ~tag ~outputs items =
         (combinators ^ if reads is_bytes items then byte_values else "")
         m tag (value_steps ~m) m tag;
       pp_answer ppf ~outputs items;
-      Fmt.pf ppf
-        "@\n\
-         #push-options \"--z3rlimit 400 --fuel 1 --ifuel 1\"@\n\
-         let flat_is_3d #r invalid valid s =@\n\
-        \  assert (answer invalid valid (spec s) == flat invalid valid s)@\n\
-        \    by (WireGen.Tac.unfold_flat [\"%s\"])@\n\
-         #pop-options@\n"
-        m)
+      pp_flat_is_3d ppf ~m items)
     ()
 
 let files ~codec ~outputs ?(sets = []) (st : T.struct_) =
