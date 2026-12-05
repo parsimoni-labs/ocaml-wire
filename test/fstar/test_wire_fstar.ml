@@ -274,6 +274,47 @@ let test_cut_binders () =
       "let nested (buf:P.buf) (off:P.int{0 <= off /\\ off + 2 <= P.length buf})";
     ]
 
+(* A cut that opens its window at the position it takes requires, where
+   Lower states it, that the window spans the bytes a parameter counts; on
+   OxCaml, where a position is an [int64], the position is not negative. *)
+let test_entry_spans () =
+  let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
+  let n = Ir.var "n" (Rep Int) and r = Ir.var "r" Window in
+  let fn name =
+    Ir.Fn
+      {
+        name;
+        params = [ (Pos, buf); (Pos, off); (Pos, n) ];
+        requires = (if name = "spans" then [ Spans (r, n) ] else []);
+        ret = Rep Int;
+        attrs = [];
+        body =
+          Within
+            { win = r; of_ = Var buf; at = Var off; known = 0; in_ = Var n };
+        doc = None;
+      }
+  in
+  let step ~ox target =
+    let tiny = Trees.tiny ~ox in
+    let fs =
+      get
+        (files
+           [
+             (target, { tiny with items = fn "spans" :: fn "at" :: tiny.items });
+           ])
+    in
+    file (if ox then "Tiny.OxStep.fst" else "Tiny.Step.fst") fs
+  in
+  has ~what:"Tiny.Step.fst"
+    (step ~ox:false Target.ocaml)
+    [
+      "(n:P.int{0 <= n /\\ 0 <= off /\\ off + n <= P.length buf})";
+      "let at (buf:P.buf) (off:P.int) (n:P.int)";
+    ];
+  has ~what:"Tiny.OxStep.fst"
+    (step ~ox:true Target.oxcaml)
+    [ "let at (buf:P.buf) (off:P.int{0 <= off}) (n:P.int)" ]
+
 (* The refusals, each the node, type or shape F* has no model of and why,
    in one list. *)
 let test_refusals () =
@@ -498,6 +539,7 @@ let suite =
       Alcotest.test_case "theorems" `Quick test_theorems;
       Alcotest.test_case "check of a length" `Quick test_check_len;
       Alcotest.test_case "cut binders" `Quick test_cut_binders;
+      Alcotest.test_case "entry spans" `Quick test_entry_spans;
       Alcotest.test_case "refusals" `Quick test_refusals;
       Alcotest.test_case "refused members" `Quick test_refused_members;
       Alcotest.test_case "option match" `Quick test_option_match;
