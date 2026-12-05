@@ -296,9 +296,23 @@ let entry sc vars =
             match terms with
             | [] -> Ir.Int (Int, Int64.of_int c)
             | t :: rest ->
-                let r = rep_of t in
+                (* Terms held apart, the [int] offset of a window and an
+                   [int64_u] position in it on OxCaml, are summed as
+                   [int]s. *)
+                let r =
+                  if List.for_all (fun x -> rep_of x = rep_of t) rest then
+                    rep_of t
+                  else Int
+                in
+                let held x =
+                  if rep_of x = r then x
+                  else
+                    Ir.Conv { from = rep_of x; into = r; sign = Signed; e = x }
+                in
                 let sum =
-                  List.fold_left (fun a b -> Ir.Op (r, Add, a, b)) t rest
+                  List.fold_left
+                    (fun a b -> Ir.Op (r, Add, a, held b))
+                    (held t) rest
                 in
                 if c = 0 then sum else Op (r, Add, sum, Int (r, Int64.of_int c))
           in
