@@ -32,3 +32,7 @@ val free : Ir.t -> Ir.var list
 val rename : (Ir.var -> Ir.var) -> Ir.t -> Ir.t
 (** [rename s e] is [e] with each variable it reads, assigns or iterates over
     replaced by its image by [s]. *)
+
+val answer : Ir.t -> Ir.t option
+(** [answer e] is the term every exit of [e] answers, where [e] only tests and
+    reads to choose among them and that term reads no variable [e] binds. *)

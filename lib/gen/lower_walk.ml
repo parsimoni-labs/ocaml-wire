@@ -83,10 +83,12 @@ let output_value w (o : output) =
   match List.assoc_opt o.id w.settled with
   | Some b when o.is_bool -> Ir.Bool b
   | Some _ -> int w.vr 0
+  | None when o.is_bool -> (
+      match Smap.find_opt o.id w.env with Some e -> e | None -> Ir.Bool false)
   | None -> (
-      match Smap.find_opt o.id w.env with
-      | Some e -> e
-      | None -> if o.is_bool then Ir.Bool false else int w.vr 0)
+      match (Smap.mem o.id w.env, lookup w o.id) with
+      | true, `Term e -> e
+      | _ -> int w.vr 0)
 
 (* {2 Regions} *)
 
@@ -907,8 +909,8 @@ let finish place accept =
   | Some _ -> fun w _ -> w.fail w Bounds
 
 (* The state a walk of [plan] in [mode] starts in. *)
-let start ~short ~eofs ~subs ~ends ~origin (t : Target.t) (plan : Plan.t) mode
-    ~win ~limit ~known ~fail ~accept =
+let start ~short ~eofs ~subs ~ends ~origin ~below (t : Target.t) (plan : Plan.t)
+    mode ~win ~limit ~known ~fail ~accept =
   let place = match mode with Place t -> Some t | _ -> None in
   let lname = "limit" in
   {
@@ -916,7 +918,10 @@ let start ~short ~eofs ~subs ~ends ~origin (t : Target.t) (plan : Plan.t) mode
     vr = values t mode;
     pr = t.pos;
     env = Smap.singleton lname limit;
-    ranges = Smap.add lname (0, max_int) plan.ranges;
+    ranges =
+      Smap.add lname
+        (0, if below = max_int then max_int else below - 1)
+        plan.ranges;
     planned = plan.ranges;
     facts = no_facts;
     sums = [];
@@ -984,14 +989,14 @@ let bind_slots w slots k =
     slots (k w)
 
 (* The walk of [plan] in the window [win], [limit] its length, the term of
-   [limit] given. *)
+   [limit] given, below [below]. *)
 let run ?(short = false) ?(eofs = false) ?(subs = []) ?ends
-    ?(inputs = Smap.empty) ?origin t (plan : Plan.t) mode ~win ~limit ~known
-    ~fail ~accept =
+    ?(inputs = Smap.empty) ?origin ?(below = max_int) t (plan : Plan.t) mode
+    ~win ~limit ~known ~fail ~accept =
   covers plan mode ~inputs;
   let w =
-    start ~short ~eofs ~subs ~ends ~origin t plan mode ~win ~limit ~known ~fail
-      ~accept
+    start ~short ~eofs ~subs ~ends ~origin ~below t plan mode ~win ~limit ~known
+      ~fail ~accept
   in
   Cuts.mark ""
     (params w plan ~inputs (fun w ->
@@ -1006,6 +1011,7 @@ let pos_term = pos_term
 let each_byte = each_byte
 let size = Lower_walk_tree.size
 let loads = Lower_walk_tree.loads
+let answer = Lower_walk_tree.answer
 let calls = Lower_walk_tree.calls
 let callees = Lower_walk_tree.callees
 let field_at = field_at
