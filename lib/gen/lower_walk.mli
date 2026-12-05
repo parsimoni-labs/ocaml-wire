@@ -35,10 +35,11 @@ type mode =
 (** Where a walk fails. *)
 type failure =
   | Bounds  (** The window ends before the bytes read. *)
-  | Eof of { at : Ir.t; expected : Ir.t; got : Ir.t; field : string list }
-      (** In a walk that names the end of input, the codec's: the [expected]
-          bytes at [at], from the start of the window, of which the window holds
-          [got], named [field]. *)
+  | Error of { at : Ir.t; field : string list; error : Ir.error }
+      (** In a walk that finds the error, the codec's [error] at [at], from the
+          start of the walk's window, naming [field]: an end of input in a walk
+          that names it, or a byte of a field that takes the rest of its window,
+          or an action. *)
   | Check of Plan.field * Plan.check  (** A check of a field. *)
   | Where  (** A where clause. *)
   | Action of Plan.field  (** The action of a field. *)
@@ -49,8 +50,9 @@ type w
 type pos
 (** A position in the window of a walk. *)
 
-val here : w -> int
-(** [here w] is the offset, in the record, of the prefix [w] reads. *)
+val field_at : w -> int -> Ir.t
+(** [field_at w k] is the offset [k] of the prefix [w] reads, from the start of
+    the walk's window, as an [int]. *)
 
 val value : w -> string -> Ir.t
 (** [value w id] is the term of the variable [id] of the plan in [w]. *)

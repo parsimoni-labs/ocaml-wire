@@ -29,7 +29,7 @@ type mode = Lower_walk_terms.mode =
 
 type failure = Lower_walk_terms.failure =
   | Bounds
-  | Eof of { at : Ir.t; expected : Ir.t; got : Ir.t; field : string list }
+  | Error of { at : Ir.t; field : string list; error : Ir.error }
   | Check of field * check
   | Where
   | Action of field
@@ -106,16 +106,36 @@ let region_start w p =
           (s, w.disp + c + p.at)
       | _ -> whole)
 
-(* The walk inside a region past it, back in the window [w] holds, with the
-   test that the region's body ends where its size says unless [close]. *)
-let region_end w n ~close ~next w'' cp =
-  if close then next w''
-  else
-    Ir.If
-      ( Ir.Cmp
-          (w.pr, Signed, Ne, pos_term w'' cp, to_pos w (Smap.find n w''.env)),
-        w.fail w Bounds,
-        next w'' )
+(* [k] where the region of [n] bytes at [start] holds the [used] bytes its
+   body takes, all of them unless [at_most], as positions are held; the end
+   of input of the region's record [field] otherwise, as the codec names it
+   where it measures the body against the region. *)
+let fill w ~start ~n ~at_most ~field used k =
+  let pr = w.pr in
+  let fails = Ir.Cmp (pr, Signed, (if at_most then Gt else Ne), used, n) in
+  let at = Ir.Op (pr, Add, start, Ir.Op (pr, Min, used, n)) in
+  let int x = conv ~from:pr ~into:Int x in
+  let failure = eof w ~at ~expected:(int n) ~got:(int used) ~field in
+  Ir.If (fails, w.fail w failure, k)
+
+(* The path of the field an array's elements are, as an error names it. *)
+let elems_field (e : elems) =
+  match fields_of e.body with
+  | f :: _ when f.name = "" -> f.path
+  | f :: _ -> record_of f
+  | [] -> []
+
+(* The path of the field a region holds, as an error names it: that of the
+   first of its nodes that names one. *)
+let rec region_field w nodes =
+  List.find_map
+    (function
+      | Prefix (f :: _, _) when f.name <> "" -> Some (record_of f)
+      | Tail (_, v) -> Smap.find_opt v w.tails
+      | Elems e -> Some (elems_field e)
+      | Gate (_, _, _, body) | Region (_, _, body) -> region_field w body
+      | Prefix _ | Span _ | Test _ | Act _ -> None)
+    nodes
 
 let outside w w'' =
   {
@@ -126,6 +146,8 @@ let outside w w'' =
     guard = None;
     tail = w.tail;
     held = w.held;
+    region = w.region;
+    base = w.base;
   }
 
 (* {2 Dispatch} *)
@@ -133,7 +155,7 @@ let outside w w'' =
 (* The span a dispatch reads before its cases, checked once before them. *)
 let hoist w gates tree p k' =
   match Dispatch_tree.hoisted gates tree with
-  | Some size when not (List.mem (span_key w size p) w.bounded) ->
+  | Some size when not (w.eofs || List.mem (span_key w size p) w.bounded) ->
       span w size p (fun w' _ _ ->
           k'
             {
@@ -348,17 +370,92 @@ let place_field w fields size id p =
 (* {2 Nodes} *)
 
 (* Raises unless the walk that names the end of input covers the first of
-   [nodes]: the codec names the field of an array, of a region, of a record a
-   field holds and of a casetype where they do not fit, which its plan does
-   not say. *)
+   [nodes]: the codec names the fields of a record a field holds where they
+   do not fit, which a plan that keeps it apart does not say. *)
 let eofs_cover w = function
-  | Elems _ :: _ -> unsupported "the end of input of an array"
-  | Region _ :: _ -> unsupported "the end of input of a region"
   | Span (T.Ref (T.I, v)) :: _ when Option.is_some (held w v) ->
       unsupported "the end of input of a record a field holds"
-  | Gate (_, o, _, _) :: _ when Sset.mem o.id w.switched ->
-      unsupported "the end of input of a casetype"
   | _ -> ()
+
+(* The bytes of a case's [body], where they are constant. *)
+let case_size body =
+  List.fold_left
+    (fun n node ->
+      match (n, node) with
+      | Some n, Prefix (_, k) -> Some (n + k)
+      | Some n, Test _ -> Some n
+      | _ -> None)
+    (Some 0) body
+
+(* [k ()] where the case of [presence] at [p] fits, in a walk that finds the
+   error: the codec measures a case's body before it reads it, where its
+   size is constant or a span's, and names the casetype or the union where
+   it does not fit, from its tag on. *)
+let case_fits w (presence : output) body p k =
+  let arm (a : arm) = a.presence.id = presence.id in
+  match
+    List.find_opt (fun (sw : switch) -> List.exists arm sw.arms) w.switches
+  with
+  | None -> k ()
+  | Some sw -> (
+      let tw = if sw.own then Layout.width_bytes sw.tag.store else 0 in
+      let at = Ir.Op (w.pr, Sub, pos_term w p, int w.pr tw) in
+      let lr, room = room w p in
+      let room = conv ~from:lr ~into:Int room in
+      let got = Ir.Op (Int, Add, room, int Int tw) in
+      let short ~fails ~expected =
+        let failure = eof w ~at ~expected ~got ~field:sw.tag.path in
+        Ir.If (fails, w.fail w failure, k ())
+      in
+      let cmp c a b = Ir.Cmp (Int, Signed, c, a, b) in
+      match (case_size body, body) with
+      | Some 0, _ -> k ()
+      | Some n, _ ->
+          short ~fails:(cmp Lt room (int Int n)) ~expected:(int Int (tw + n))
+      | None, [ Span size ] ->
+          let s = var "s" (Rep Int) in
+          let expected =
+            Ir.If
+              ( cmp Lt (Var s) (int Int 0),
+                int Int 0,
+                Ir.Op (Int, Add, int Int tw, Var s) )
+          in
+          Ir.Let
+            ( s,
+              conv ~from:w.vr ~into:Int (expr w size),
+              short
+                ~fails:(Ir.Or (cmp Lt (Var s) (int Int 0), cmp Gt (Var s) room))
+                ~expected )
+      | None, _ -> k ())
+
+(* The element of [e] at [at] of [w]'s window, walked as [in_] in its
+   window [ew]. *)
+let in_element w ew e at in_ =
+  Ir.Within { win = ew; of_ = Var w.win; at; known = e.stride; in_ }
+
+(* The window [rw] of a region of [n] bytes at [start], walked as [in_]: a
+   slice is as long as its window, so a guard cuts the region's, which its
+   span measured to fit, and the walk inside guards each read. *)
+let region_window w ~rw ~start ~known ~n ~failure in_ =
+  if not w.t.slices then
+    Ir.Within { win = rw; of_ = Var w.win; at = start; known; in_ }
+  else
+    Ir.Guard
+      {
+        win = rw;
+        of_ = Var w.win;
+        at = start;
+        len = n;
+        fails = Bool false;
+        rest = None;
+        ok = in_;
+        fail = w.fail w (failure (conv ~from:w.pr ~into:Int n));
+      }
+
+(* The width of the one scalar a region holds, if it holds one. *)
+let region_scalar = function
+  | [ Prefix ([ { store = Int _ | Bits _ | Num _; _ } ], width) ] -> Some width
+  | _ -> None
 
 let rec walk w nodes p k =
   match (w.place, nodes) with
@@ -374,7 +471,7 @@ let rec walk w nodes p k =
       | None -> unplaced w nodes p k)
   | Some (Assigned _ as t), (Act a as node) :: rest when contains t node ->
       (* An output is read where the last action that binds it ends. *)
-      act w a (fun w ->
+      act w a p (fun w ->
           if List.exists (contains t) rest then walk w rest p k else w.found w p)
   | Some t, node :: _ when contains t node -> place w t node p
   | Some _, _ -> unplaced w nodes p k
@@ -400,7 +497,7 @@ and unplaced w nodes p k =
   | Tail (kind, v) :: rest -> tail w kind v p (fun w p -> walk w rest p k)
   | Act a :: rest -> (
       match w.place with
-      | Some (Assigned _) -> act w a (fun w -> walk w rest p k)
+      | Some (Assigned _) -> act w a p (fun w -> walk w rest p k)
       | _ -> walk w rest p k)
   | _ -> step w nodes p k
 
@@ -450,7 +547,7 @@ and step w nodes p k =
         ~copy:(w.t.copies && w.tail && copyable rest)
         (fun w p -> walk w rest p k)
   | Tail (kind, v) :: rest -> tail w kind v p (fun w p -> walk w rest p k)
-  | Act a :: rest -> act w a (fun w -> walk w rest p k)
+  | Act a :: rest -> act w a p (fun w -> walk w rest p k)
   | Elems e :: rest ->
       elems w e p ~implied:(checks_next w rest) (fun w p -> walk w rest p k)
 
@@ -460,11 +557,10 @@ and step w nodes p k =
    stops at the first that fails. The loop holds two mutable locals and
    closes over nothing, so no compiler allocates it. *)
 and elems w e p ~implied k =
-  if finds_error w && (elems_checked e || not (elems_whole e)) then
-    unsupported "the error of an element of an array";
+  let field = elems_field e in
   span
     ~implied:(implied && reads_nothing w e.body)
-    w e.size p
+    ~field w e.size p
     (fun w' n stop ->
       let n = Smap.find n w'.env in
       let rest = k w' stop in
@@ -474,41 +570,77 @@ and elems w e p ~implied k =
           let body at ~next ~stop:bad =
             let ew = var "el" Window in
             let inner = element w ew e ~bad in
-            Ir.Within
-              {
-                win = ew;
-                of_ = Var w.win;
-                at;
-                known = e.stride;
-                in_ = walk inner e.body { var = None; at = 0 } (fun _ _ -> next);
-              }
+            in_element w ew e at
+              (walk inner e.body { var = None; at = 0 } (fun _ _ -> next))
+          in
+          let bad at =
+            if finds_error w then refused_element w e p at else w.fail w Bounds
           in
           while_all ~rep:w.pr ~first:(pos_term w p) ~n:(pos_term w' stop)
-            ~step:e.stride body ~ok:rest ~bad:(w.fail w Bounds)
+            ~step:e.stride body ~ok:rest ~bad
       in
       if elems_whole e then checked
       else
+        (* Bytes that are not a whole number of elements are short before
+           any element is read, as the codec finds them. *)
+        let rem = Ir.Op (w.vr, Rem, as_rep w.vr n, int w.vr e.stride) in
+        let failure =
+          eof w
+            ~at:(Ir.Op (w.pr, Sub, pos_term w' stop, to_pos w rem))
+            ~expected:(int Int e.stride)
+            ~got:(conv ~from:w.vr ~into:Int rem)
+            ~field
+        in
         Ir.If
-          ( Ir.Cmp
-              ( w.vr,
-                Signed,
-                Ne,
-                Ir.Op (w.vr, Rem, as_rep w.vr n, int w.vr e.stride),
-                int w.vr 0 ),
-            w.fail w Bounds,
-            checked ))
+          (Ir.Cmp (w.vr, Signed, Ne, rem, int w.vr 0), w.fail w failure, checked))
 
+(* The element of [e] at [at] that fails, walked again by the walk that
+   finds the error to name its error. *)
+and refused_element w e p at =
+  let ew = var "el" Window in
+  let inner = element w ew e ~bad:(Ir.Bool false) in
+  let checked =
+    List.filter_map
+      (fun (f : field) -> if f.checks = [] then None else Some f.id)
+      (fields_of e.body)
+  in
+  let inner =
+    {
+      inner with
+      fail = w.fail;
+      base = Some (absolute w at);
+      live = Sset.union inner.live (Sset.of_list checked);
+    }
+  in
+  in_element w ew e at
+    (walk inner e.body { var = None; at = 0 } (fun w _ -> w.found w p))
+
+(* A region is measured to fit first, the error naming it, or its record for
+   a region of one scalar, which is then measured against the region before
+   it is read; in a walk that finds the error, its contents are then walked
+   in its window, an end of input in a region of one scalar naming the
+   region; and they must fill it, or fit in it. *)
 and region w size ~at_most body rest p k =
+  let errors = finds_error w in
+  let named = Option.value ~default:[] (region_field w body) in
+  let record = match List.rev named with _ :: r -> List.rev r | [] -> [] in
+  let scalar = region_scalar body in
+  let field = if Option.is_some scalar then record else named in
   span
     ~implied:(reads_nothing w body && checks_next w rest)
-    w size p
+    ~field w size p
     (fun w' n stop ->
       let lo, hi =
         Option.value ~default:(0, max_int) (Smap.find_opt n w'.ranges)
       in
       let rw = var "r" Window in
-      let start, disp = region_start w p in
-      let known = disp + max 0 lo in
+      let start, disp =
+        if errors || w.t.slices then (pos_term w p, 0) else region_start w p
+      in
+      let fill =
+        fill w ~start ~n:(to_pos w (Smap.find n w'.env)) ~at_most ~field:record
+      in
+      let known = if w.t.slices then 0 else disp + max 0 lo in
       let inner =
         {
           w' with
@@ -520,6 +652,9 @@ and region w size ~at_most body rest p k =
              else None);
           tail = w.tail && copyable rest;
           held = [];
+          region =
+            (if errors && Option.is_some scalar then Some named else None);
+          base = (if errors then Some (absolute w start) else w'.base);
         }
       in
       let next w'' = walk (outside w w'') rest stop k in
@@ -528,9 +663,23 @@ and region w size ~at_most body rest p k =
             let close =
               at_most || (cp.var = None && lo = cp.at && hi = cp.at)
             in
-            region_end w n ~close ~next w'' cp)
+            if close then next w'' else fill (pos_term w'' cp) (next w''))
       in
-      Ir.Within { win = rw; of_ = Var w.win; at = start; known; in_ })
+      let within =
+        region_window w ~rw ~start ~known
+          ~n:(to_pos w (Smap.find n w'.env))
+          ~failure:(fun expected -> short_at w p ~expected ~field)
+          in_
+      in
+      match scalar with
+      | Some width when errors -> fill (int w.pr width) within
+      | _ -> within)
+
+(* The case [gate] of a dispatch at [p], then [k]; measured to fit first in
+   the walk that finds the error. *)
+and dispatch_case w (cond, presence, _, body) p ~copies k =
+  let go () = walk { (refine w [ cond ]) with tail = true; copies } body p k in
+  if finds_error w then case_fits w presence body p go else go ()
 
 and dispatch w gates tree p ~copy k =
   hoist w gates tree p @@ fun w ->
@@ -554,13 +703,9 @@ and dispatch w gates tree p ~copy k =
       Ir.Jump
         (j, join_args w w' indexed ~fired @ [ pos_term { w' with disp = 0 } p' ])
   in
+  let copies = if copy then w.copies * leaves else 1 in
   let case i =
-    let cond, _, _, body = List.nth gates i in
-    let copies = if copy then w.copies * leaves else 1 in
-    walk
-      { (refine w [ cond ]) with tail = true; copies }
-      body p
-      (fun w' p' -> finish ~fired:(Some i) w' p')
+    dispatch_case w (List.nth gates i) p ~copies (finish ~fired:(Some i))
   in
   let rec emit t =
     match t.node with
@@ -715,7 +860,11 @@ let run ?(short = false) ?(eofs = false) ?(subs = []) ?ends
       eofs;
       named = named plan;
       switched = switched plan;
-      here = 0;
+      switches = plan.switches;
+      tails = plan.tails;
+      region = None;
+      base = None;
+      here = { var = None; at = 0 };
       fail;
       place;
       found = accept;
@@ -742,7 +891,7 @@ let size = Lower_walk_tree.size
 let loads = Lower_walk_tree.loads
 let calls = Lower_walk_tree.calls
 let callees = Lower_walk_tree.callees
-let here w = w.here
+let field_at = field_at
 let value w id = Smap.find id w.env
 let values_rep w = w.vr
 let position w p = pos_term w p

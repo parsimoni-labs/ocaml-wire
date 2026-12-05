@@ -27,7 +27,7 @@ type pos = { var : string option; at : int }
    or, in the walk that finds the error, the error at that place. *)
 type failure =
   | Bounds
-  | Eof of { at : Ir.t; expected : Ir.t; got : Ir.t; field : string list }
+  | Error of { at : Ir.t; field : string list; error : Ir.error }
   | Check of field * check
   | Where
   | Action of field
@@ -61,14 +61,22 @@ type w = {
       (** Each field read in a guard of its own: the walk of a record its window
           cuts, which names the first field that fails in it. *)
   eofs : bool;
-      (** Each end of input met named as the codec names it ({!Eof}): where it
+      (** Each end of input met named as the codec names it ({!Error}): where it
           is, the bytes it needs and the field, every field of a prefix tested
           whether it is read or not. *)
   named : Sset.t;
       (** The fields an end of input names: those with a check of their own, and
           the tags of casetypes; any other names its record. *)
   switched : Sset.t;  (** The presences of the cases of casetypes and unions. *)
-  here : int;  (** The start of the prefix being read. *)
+  switches : switch list;  (** The casetypes and unions of the plan. *)
+  tails : string list Smap.t;  (** The path of each tail, {!Plan.t.tails}. *)
+  region : string list option;
+      (** Inside a region of one scalar, in a walk that finds the error, the
+          field an end of input names: the region's. *)
+  base : Ir.t option;
+      (** Where the window starts in the walk's first window, an [int]: inside a
+          region or an element of a walk that finds the error. *)
+  here : pos;  (** The start of the prefix being read. *)
   fail : w -> failure -> Ir.t;
   place : target option;
       (** What a placing walk finds: it makes no check of the record, reads only
@@ -442,20 +450,31 @@ let bound ?(failure = Bounds) w p need k =
           fail = w.fail w failure;
         }
 
+(* [at], a position in [w]'s window, from the start of the walk's first
+   window, as an [int]. *)
+let absolute w at =
+  let at = conv ~from:w.pr ~into:Int at in
+  match w.base with None -> at | Some b -> Ir.Op (Int, Add, b, at)
+
+(* The offset [k] of the prefix being read, from the start of the walk's
+   first window. *)
+let field_at w k = absolute w (pos_term w { w.here with at = w.here.at + k })
+
 (* What a walk that names the end of input ([eofs]) answers where the
-   [expected] bytes at [p] leave its window, naming [field]: the codec's end
-   of input there. Any other walk fails on its bounds. *)
+   [expected] bytes at [at] leave its window, of which it holds [got],
+   naming [field]: the codec's end of input there. Any other walk fails on
+   its bounds. *)
+let eof w ~at ~expected ~got ~field =
+  if not w.eofs then Bounds
+  else Error { at = absolute w at; field; error = Eof { expected; got } }
+
 let short_at w p ~expected ~field =
   if not w.eofs then Bounds
   else
     let lr, room = room w p in
-    Eof
-      {
-        at = conv ~from:w.pr ~into:Int (pos_term w p);
-        expected;
-        got = conv ~from:lr ~into:Int room;
-        field;
-      }
+    eof w ~at:(pos_term w p) ~expected
+      ~got:(conv ~from:lr ~into:Int room)
+      ~field
 
 (* The record that holds [f], by its path. *)
 let record_of (f : field) =
@@ -464,5 +483,7 @@ let record_of (f : field) =
 (* The field an end of input in [f] names: [f] itself where it has a check
    of its own or is a casetype's tag, its record otherwise. *)
 let named_by w (f : field) =
-  if Sset.mem f.id w.named then match f.path with [] -> [ f.name ] | p -> p
+  if Option.is_some w.region then Option.get w.region
+  else if Sset.mem f.id w.named then
+    match f.path with [] -> [ f.name ] | p -> p
   else record_of f
