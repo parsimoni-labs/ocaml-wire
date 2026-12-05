@@ -1,8 +1,7 @@
 module Plan.Loop
 
 (* Which walk the frame loop of fold_frames gives each frame, and the fields
-   the OxCaml loop loads ahead of a frame's walk (Scan_module.pp_frames,
-   pp_frames_loop, 922e2bce).
+   the OxCaml loop loads ahead of a frame's walk (Lower_loops.frames).
 
      if stride < need then <each frame by fold, or by a walk knowing 0 bytes>
      else <each frame by the walk knowing [need] bytes>

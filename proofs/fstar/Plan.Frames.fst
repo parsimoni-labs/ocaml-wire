@@ -1,6 +1,6 @@
 module Plan.Frames
 
-(* The frame loop of fold_frames (Scan_module.pp_frames): after the guard
+(* The frame loop of fold_frames (Lower_loops.frames): after the guard
 
      stride <= 0 || off < 0 || len < 0 || off > Bytes.length buf
      || len > Bytes.length buf - off  ->  invalid_arg
@@ -136,7 +136,7 @@ let four_frames_in_buffer (buflen:nat) (off len:int) (s:int) (b:int)
   = four_frames_loop off len s;
     counted_in off len s 0 b
 
-(* {1 Records back to back (Scan_module.pp_back)}
+(* {1 Records back to back (Lower_loops.back)}
 
    A fold over records of constant size [s] back to back from offset 0 walks
    the [whole = length / s * s] bytes that hold whole records, which it tests
