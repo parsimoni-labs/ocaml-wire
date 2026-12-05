@@ -100,6 +100,20 @@ let signed64_of_int (x:P.int)
     signed64_is_plan (P.int64_of_int x);
     V.signed_of_int x
 
+(* An int held as an [int64] and handed out by [Int64.to_int] is itself,
+   a negative one included. *)
+let to_int_of_int (x:P.int)
+  : Lemma (P.to_int (P.int64_of_int x) == x) [SMTPat (P.to_int (P.int64_of_int x))]
+  = P.to_int_def (P.int64_of_int x);
+    P.pow2_64 ();
+    P.int_range ();
+    assert_norm (pow2 62 == 4611686018427387904);
+    if x >= 0 then FStar.Math.Lemmas.small_mod x (pow2 63)
+    else begin
+      FStar.Math.Lemmas.lemma_mod_plus (x + pow2 63) 1 (pow2 63);
+      FStar.Math.Lemmas.small_mod (x + pow2 63) (pow2 63)
+    end
+
 let shift_left_eq (w:P.int64) (k:nat{k < 64})
   : Lemma (P.shift_left w k == (w * pow2 k) % pow2 64) [SMTPat (P.shift_left w k)]
   = P.shift_left_def w k
@@ -118,3 +132,41 @@ let u16le_at_eq (b:P.buf) (o:P.int64{o + 2 <= P.length b})
 let i32le_at_eq (b:P.buf) (o:P.int64{o + 4 <= P.length b})
   : Lemma (P.i32le_at b o == le b o 4) [SMTPat (P.i32le_at b o)]
   = P.i32le_at_def b o
+
+(* The low [k] bytes of a word of [n] and its high ones, in either order:
+   what a mask or a shift of a load keeps of its bytes. A fact of a walk
+   names the one each of its steps takes. *)
+let be_low (s:bytes) (o:nat) (n:nat) (k:nat{k <= n})
+  : Lemma (be s o n % pow2 (8 * k) == be s (o + n - k) k)
+  = Plan.Word.be_split (byte s) o (n - k) k;
+    FStar.Math.Lemmas.lemma_mod_plus (be s (o + n - k) k) (be s o (n - k)) (pow2 (8 * k));
+    FStar.Math.Lemmas.small_mod (be s (o + n - k) k) (pow2 (8 * k))
+
+let be_high (s:bytes) (o:nat) (n:nat) (k:nat{k <= n})
+  : Lemma (be s o n / pow2 (8 * k) == be s o (n - k))
+  = Plan.Word.be_split (byte s) o (n - k) k;
+    FStar.Math.Lemmas.lemma_div_plus (be s (o + n - k) k) (be s o (n - k)) (pow2 (8 * k));
+    FStar.Math.Lemmas.small_div (be s (o + n - k) k) (pow2 (8 * k))
+
+let le_low (s:bytes) (o:nat) (n:nat) (k:nat{k <= n})
+  : Lemma (le s o n % pow2 (8 * k) == le s o k)
+  = Plan.Word.le_split (byte s) o k (n - k);
+    FStar.Math.Lemmas.lemma_mod_plus (le s o k) (le s (o + k) (n - k)) (pow2 (8 * k));
+    FStar.Math.Lemmas.small_mod (le s o k) (pow2 (8 * k))
+
+let le_high (s:bytes) (o:nat) (n:nat) (k:nat{k <= n})
+  : Lemma (le s o n / pow2 (8 * k) == le s (o + k) (n - k))
+  = Plan.Word.le_split (byte s) o k (n - k);
+    FStar.Math.Lemmas.lemma_div_plus (le s o k) (le s (o + k) (n - k)) (pow2 (8 * k));
+    FStar.Math.Lemmas.small_div (le s o k) (pow2 (8 * k))
+
+(* Two bytes read in both orders, as a walk tests a little-endian load
+   against the byte-swapped cases of a big-endian field: each is the sum
+   of the same two bytes. *)
+let le_be_2 (s:P.buf) (o:nat)
+  : Lemma (le s o 2 == be s o 1 + 256 * be s (o + 1) 1 /\
+           be s o 2 == 256 * be s o 1 + be s (o + 1) 1)
+          [SMTPat (le s o 2); SMTPat (be s o 2)]
+  = P.le2 s o;
+    Plan.Word.be_split (byte s) o 1 1;
+    assert_norm (pow2 8 == 256)

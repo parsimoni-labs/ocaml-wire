@@ -111,6 +111,48 @@ let lor_zero (a b:P.int)
     if b >= 0 then M.small_mod b (pow2 63)
     else M.lemma_mod_plus b 1 (pow2 63)
 
+(* Two values of a word assembled with [lor], one shifted past the bits
+   of the other: their sum, as a walk assembles an integer of a computed
+   width from its loads. *)
+let lor_lsl (a c:P.int) (k:pos{k < 62})
+  : Lemma (requires 0 <= a /\ a < pow2 k /\ 0 <= c /\ P.fits (c * pow2 k))
+          (ensures lor a (P.lsl c k) == a + c * pow2 k /\
+                   lor (P.lsl c k) a == a + c * pow2 k)
+          [SMTPatOr [[SMTPat (lor a (P.lsl c k))]; [SMTPat (lor (P.lsl c k) a)]]]
+  = reveal_opaque (`%lor) (lor a (P.lsl c k));
+    reveal_opaque (`%lor) (lor (P.lsl c k) a);
+    let b = c * pow2 k in
+    P.int_range (); M.pow2_lt_compat 63 62; M.pow2_lt_compat 62 k;
+    M.small_mod a (pow2 63);
+    M.small_mod b (pow2 63);
+    M.cancel_mul_mod c (pow2 k);
+    U.logor_disjoint #63 b a k;
+    U.logor_commutative #63 b a;
+    M.small_mod (a + b) (pow2 63)
+
+(* The same, of a value whose low bytes are clear and one that fits in
+   them: the last load of a big-endian integer of a computed width, or'ed
+   into those before it. *)
+let lor_disjoint (a b:P.int) (k:pos{k < 62})
+  : Lemma (requires 0 <= a /\ 0 <= b /\ b < pow2 k /\ a % pow2 k == 0)
+          (ensures lor a b == a + b)
+  = reveal_opaque (`%lor) (lor a b);
+    P.int_range (); M.pow2_lt_compat 63 62; M.pow2_lt_compat 62 k;
+    M.small_mod a (pow2 63);
+    M.small_mod b (pow2 63);
+    U.logor_disjoint #63 a b k;
+    M.small_mod (a + b) (pow2 63)
+
+let lor_bytes (a b:P.int)
+  : Lemma ((0 <= a /\ 0 <= b /\ b < 256 /\ a % 256 == 0 ==> lor a b == a + b) /\
+           (0 <= a /\ 0 <= b /\ b < 65536 /\ a % 65536 == 0 ==> lor a b == a + b) /\
+           (0 <= a /\ 0 <= b /\ b < 4294967296 /\ a % 4294967296 == 0 ==> lor a b == a + b))
+          [SMTPat (lor a b)]
+  = assert_norm (pow2 8 == 256 /\ pow2 16 == 65536 /\ pow2 32 == 4294967296);
+    if 0 <= a && 0 <= b && b < 256 && a % 256 = 0 then lor_disjoint a b 8;
+    if 0 <= a && 0 <= b && b < 65536 && a % 65536 = 0 then lor_disjoint a b 16;
+    if 0 <= a && 0 <= b && b < 4294967296 && a % 4294967296 = 0 then lor_disjoint a b 32
+
 (* The pattern of an int is the pattern it was made of. *)
 let pattern_of_pattern (r:nat{r < pow2 63})
   : Lemma (P.pattern (P.of_pattern r) == r)
@@ -246,6 +288,53 @@ let int64_ult (a b:P.int64) : bool = a < b
 let int64_ule (a b:P.int64) : bool = a <= b
 let int64_uge (a b:P.int64) : bool = a >= b
 
+(* {2 Integers of a computed width} as the OxCaml walk assembles one from
+   its loads: shifts that lose nothing, and the [logor] of values whose
+   bits do not meet, their sum. *)
+
+let shift_left_small (w:P.int64) (k:nat{k < 64})
+  : Lemma (requires w * pow2 k < pow2 64) (ensures P.shift_left w k == w * pow2 k)
+          [SMTPat (P.shift_left w k)]
+  = P.shift_left_def w k;
+    M.small_mod (w * pow2 k) (pow2 64)
+
+let shift_right_logical_le (w:P.int64) (k:nat{k < 64})
+  : Lemma (P.shift_right_logical w k * pow2 k <= w)
+          [SMTPat (P.shift_right_logical w k)]
+  = P.shift_right_logical_def w k;
+    M.lemma_div_mod w (pow2 k)
+
+(* Two [int64] values assembled with [Int64.logor], one shifted past the
+   bits of the other: their sum, as the OxCaml walk assembles an integer of
+   a computed width from its loads. *)
+let int64_logor_shift (a c:P.int64) (k:pos{k < 64})
+  : Lemma (requires a < pow2 k /\ c * pow2 k < pow2 64)
+          (ensures P.int64_logor a (P.shift_left c k) == a + c * pow2 k /\
+                   P.int64_logor (P.shift_left c k) a == a + c * pow2 k)
+          [SMTPatOr [[SMTPat (P.int64_logor a (P.shift_left c k))];
+                     [SMTPat (P.int64_logor (P.shift_left c k) a)]]]
+  = P.int64_logor_def a (P.shift_left c k);
+    P.int64_logor_def (P.shift_left c k) a;
+    P.shift_left_def c k;
+    M.small_mod (c * pow2 k) (pow2 64);
+    M.cancel_mul_mod c (pow2 k);
+    U.logor_disjoint #64 (c * pow2 k) a k;
+    U.logor_commutative #64 (c * pow2 k) a
+
+(* The same, of a value whose low bytes are clear and one that fits in
+   them: the last load of a big-endian integer of a computed width, or'ed
+   into those before it. *)
+let int64_logor_bytes (a b:P.int64)
+  : Lemma ((b < 256 /\ a % 256 == 0 ==> P.int64_logor a b == a + b) /\
+           (b < 65536 /\ a % 65536 == 0 ==> P.int64_logor a b == a + b) /\
+           (b < 4294967296 /\ a % 4294967296 == 0 ==> P.int64_logor a b == a + b))
+          [SMTPat (P.int64_logor a b)]
+  = P.int64_logor_def a b;
+    assert_norm (pow2 8 == 256 /\ pow2 16 == 65536 /\ pow2 32 == 4294967296);
+    if b < 256 && a % 256 = 0 then U.logor_disjoint #64 a b 8;
+    if b < 65536 && a % 65536 = 0 then U.logor_disjoint #64 a b 16;
+    if b < 4294967296 && a % 4294967296 = 0 then U.logor_disjoint #64 a b 32
+
 (* {1 Loads} Wire_runtime.Unchecked's little-endian loads at an [int]
    position, its 64-bit one at an [int64_u] position, and the sign of a
    field of [n] bits, which OCaml takes with [lsl] then [asr] by
@@ -267,6 +356,42 @@ let sign_extend (x:P.int) (n:nat{n == 8 \/ n == 16})
   let p = x % pow2 n in
   if p >= pow2 (n - 1) then p - pow2 n else p
 
+(* A signed load is the two's complement value of its bytes, as the
+   reading of a signed field states it. *)
+let sign_extend_signed (x:P.int) (n:nat{n == 8 \/ n == 16})
+  : Lemma (sign_extend x n == P.signed x n) [SMTPat (sign_extend x n)]
+  = ()
+
+(* The two's complement value at the widths of a field, its moduli
+   written out, as a writer's read-back is checked without unfolding
+   [pow2]. *)
+let signed_lit (x:Prims.int) (w:pos{w == 8 \/ w == 16 \/ w == 32})
+  : Lemma (P.signed x w ==
+           (if w = 8 then (if x % 256 >= 128 then x % 256 - 256 else x % 256)
+            else if w = 16 then (if x % 65536 >= 32768 then x % 65536 - 65536 else x % 65536)
+            else (if x % 4294967296 >= 2147483648 then x % 4294967296 - 4294967296
+                  else x % 4294967296)))
+          [SMTPat (P.signed x w)]
+  = assert_norm (pow2 7 == 128 /\ pow2 8 == 256 /\ pow2 15 == 32768 /\ pow2 16 == 65536 /\
+                 pow2 31 == 2147483648 /\ pow2 32 == 4294967296)
+
+(* A negative value masked to the bits of its field, as a writer of a
+   signed field stores it: the low bits of its two's complement. *)
+let land_signed (a:P.int) (m:Prims.int)
+  : Lemma (requires a < 0 /\ (m == 255 \/ m == 65535 \/ m == 4294967295))
+          (ensures P.land a m == a % (m + 1))
+          [SMTPat (P.land a m)]
+  = assert_norm (pow2 8 == 256 /\ pow2 16 == 65536 /\ pow2 32 == 4294967296);
+    if m = 255 then P.land_low a 8
+    else if m = 65535 then P.land_low a 16
+    else P.land_low a 32
+
+let int32_to_int_signed (x:P.int32)
+  : Lemma (P.int32_to_int x == P.signed x 32) [SMTPat (P.signed x 32)]
+  = P.int32_to_int_def x;
+    assert_norm (pow2 31 == 2147483648 /\ pow2 32 == 4294967296);
+    M.small_mod x (pow2 32)
+
 let u16le_eq (b:P.buf) (o:P.int{0 <= o /\ o + 2 <= P.length b})
   : Lemma (u16le b o == le b o 2) [SMTPat (u16le b o)]
   = reveal_opaque (`%u16le) (u16le b o)
@@ -276,6 +401,9 @@ let i32le_eq (b:P.buf) (o:P.int{0 <= o /\ o + 4 <= P.length b})
 let i64le_eq (b:P.buf) (o:P.int{0 <= o /\ o + 8 <= P.length b})
   : Lemma (i64le b o == le b o 8) [SMTPat (i64le b o)]
   = reveal_opaque (`%i64le) (i64le b o)
+let i64le_at_eq (b:P.buf) (o:P.int64{o + 8 <= P.length b})
+  : Lemma (i64le_at b o == le b o 8) [SMTPat (i64le_at b o)]
+  = reveal_opaque (`%i64le_at) (i64le_at b o)
 
 (* {1 Stores} The [n] bytes of [v] at [o], big-endian or little-endian, as
    LowParse's [n_to_be] and [n_to_le] lay them out, the other bytes kept. *)
@@ -400,6 +528,68 @@ let be_set_le_apart (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s}) (v:nat{v < 
           [SMTPat (be (set_le s o n v) k m)]
   = FStar.Classical.forall_intro (set_le_byte s o n v);
     be_same (set_le s o n v) s k m
+
+let le_set_be_apart (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s}) (v:nat{v < pow2 (8 * n)}) (k m:nat)
+  : Lemma (requires k + m <= o \/ o + n <= k)
+          (ensures le (set_be s o n v) k m == le s k m)
+          [SMTPat (le (set_be s o n v) k m)]
+  = FStar.Classical.forall_intro (set_be_byte s o n v);
+    le_same (set_be s o n v) s k m
+
+(* A read of some of the bytes one store wrote, as a writer stores two
+   adjacent fields as one word: those bits of its value. *)
+let be_set_be_part (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s}) (v:nat{v < pow2 (8 * n)}) (k m:nat)
+  : Lemma (requires o <= k /\ k + m <= o + n /\ (o < k \/ k + m < o + n))
+          (ensures be (set_be s o n v) k m == (v / pow2 (8 * (o + n - k - m))) % pow2 (8 * m))
+          [SMTPat (be (set_be s o n v) k m)]
+  = let s' = set_be s o n v in
+    let h = k - o in
+    let r = o + n - k - m in
+    be_set_be s o n v;
+    Plan.Word.be_split (byte s') o (h + m) r;
+    Plan.Word.be_split (byte s') o h m;
+    let a = be s' o h in
+    let b = be s' k m in
+    let c = be s' (k + m) r in
+    M.lemma_div_plus c (a * pow2 (8 * m) + b) (pow2 (8 * r));
+    M.small_div c (pow2 (8 * r));
+    M.lemma_mod_plus b a (pow2 (8 * m));
+    M.small_mod b (pow2 (8 * m))
+
+(* A read of [k] bytes whose last [n] a store wrote, as a writer of an
+   integer of a computed width stores it in parts: the bytes before, then
+   the value. *)
+let be_set_be_tail (s:bytes) (p:nat) (n:nat{p + n <= Seq.length s}) (v:nat{v < pow2 (8 * n)}) (o k:nat)
+  : Lemma (requires o < p /\ p + n == o + k)
+          (ensures be (set_be s p n v) o k == be s o (k - n) * pow2 (8 * n) + v)
+          [SMTPat (be (set_be s p n v) o k)]
+  = Plan.Word.be_split (byte (set_be s p n v)) o (k - n) n;
+    be_set_be_apart s p n v o (k - n);
+    be_set_be s p n v
+
+let le_set_le_tail (s:bytes) (p:nat) (n:nat{p + n <= Seq.length s}) (v:nat{v < pow2 (8 * n)}) (o k:nat)
+  : Lemma (requires o < p /\ p + n == o + k)
+          (ensures le (set_le s p n v) o k == le s o (k - n) + pow2 (8 * (k - n)) * v)
+          [SMTPat (le (set_le s p n v) o k)]
+  = Plan.Word.le_split (byte (set_le s p n v)) o (k - n) n;
+    le_set_le_apart s p n v o (k - n);
+    le_set_le s p n v
+
+(* A byte reads the same in either order. *)
+#push-options "--fuel 2"
+let le_be_one (s:bytes) (o:nat) : Lemma (le s o 1 == be s o 1) = ()
+#pop-options
+
+let le_set_be_tail (s:bytes) (p:nat{p + 1 <= Seq.length s}) (v:nat{v < pow2 8}) (o k:nat)
+  : Lemma (requires o < p /\ p + 1 == o + k)
+          (ensures le (set_be s p 1 v) o k == le s o (k - 1) + pow2 (8 * (k - 1)) * v)
+          [SMTPat (le (set_be s p 1 v) o k)]
+  = let s' = set_be s p 1 v in
+    Plan.Word.le_split (byte s') o (k - 1) 1;
+    FStar.Classical.forall_intro (set_be_byte s p 1 v);
+    le_same s' s o (k - 1);
+    be_set_be s p 1 v;
+    le_be_one s' p
 
 (* The stores of Wire_runtime.Unchecked: [set_u8] and [set_u16*] write the
    low 8 and 16 bits of an int, [set_i32*] an int32, [set_i64*] an

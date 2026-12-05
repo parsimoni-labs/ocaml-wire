@@ -28,9 +28,10 @@ module Private : sig
   type status = Proved of string list | Refused of string
 
   val coverage :
+    Wire.Private.Types.struct_ ->
     (Wire_gen.Target.t * Wire_gen.Ir.modl) list ->
     (string * (string * status) list) list
-  (** [coverage modules] is, for each target, each function of its module and
+  (** [coverage s modules] is, for each target, each function of its module and
       what the proof covers of it. *)
 
   val refusals : (string * string) list

@@ -537,7 +537,7 @@ let rec raises env (e : Ir.t) =
   match e with
   | Invalid_arg _ -> true
   | Rt (r, _) when List.mem r raisers -> true
-  | Rt ("Errors.check_unsigned", _) -> true
+  | Rt (("Errors.check_unsigned" | "UInt63.check_encode"), _) -> true
   | Call (g, _) when Hashtbl.mem env.fns (g ^ "_pre") -> true
   | e -> List.exists (raises env) (children e)
 
@@ -675,7 +675,7 @@ and term env ~tail (e : Ir.t) : string =
   | Call (f, args) -> call env f args
   | Rt (r, _) when List.mem r raisers ->
       Fmt.str "(%s ())" (rt env "unreachable")
-  | Rt ("Errors.check_unsigned", _) -> "()"
+  | Rt (("Errors.check_unsigned" | "UInt63.check_encode"), _) -> "()"
   | Rt ("Errors.is_eof", [ (Pos, e) ]) ->
       Fmt.str "(%s %s)" (rt env "is_eof") (t e)
   | Rt ("Errors.within", [ (Pos, name); (Pos, e) ]) ->
@@ -948,6 +948,8 @@ and state env (vs : Ir.var list) (s : Ir.t) : string =
       let vrep = Option.value ~default:Ir.Int (rep_of value) in
       let prim, want, where = store_prim env ~w ~at width endian vrep in
       let v = conv env vrep want Unsigned (term env ~tail:false value) in
+      (* A value that is a test, as a [bool] map stores 1 or 0. *)
+      let v = match value with If _ -> Fmt.str "(%s)" v | _ -> v in
       let after = Fmt.str "(%s %s %s %s)" (rt env prim) env.buf where v in
       tuple (List.map (fun u -> if is_buffer u then after else name env u) vs)
   | Call _ when mem buffer_var (assigned_in env s) ->
@@ -1508,6 +1510,24 @@ let rec safe env (e : Ir.t) : Ir.t option =
                    Lt,
                    x,
                    Int (Int, Int64.shift_left 1L (Int64.to_int bits)) ) ))
+    | Rt
+        ( "UInt63.check_encode",
+          [
+            (_, Int (_, size));
+            (_, ((Var _ | Rt ("UInt63.of_int", [ (_, Var _) ])) as v));
+          ] )
+      when size >= 1L && size <= 7L ->
+        (* Raises unless the carrier's value [x] holds in [size] bytes. *)
+        let x = match v with Rt (_, [ (_, x) ]) -> x | x -> x in
+        Some
+          (And
+             ( Cmp (Int, Signed, Ge, x, Int (Int, 0L)),
+               Cmp
+                 ( Int,
+                   Signed,
+                   Lt,
+                   x,
+                   Int (Int, Int64.shift_left 1L (8 * Int64.to_int size)) ) ))
     | Call (g, args) when not (List.exists (fun (_, a) -> raises a) args) ->
         if always_raises env g then Some (Bool false)
         else Some (Call (g ^ "_pre", args))
@@ -1517,6 +1537,9 @@ let rec safe env (e : Ir.t) : Ir.t option =
         safe env a
     | Rt ("Errors.check_unsigned", _) ->
         Refusal.refuse ~detail:"Errors.check_unsigned of no literal width" Rt
+    | Rt ("UInt63.check_encode", _) ->
+        Refusal.refuse
+          ~detail:"UInt63.check_encode of no literal size from 1 to 7 bytes" Rt
     | Call (_, args) | Rt (_, args) ->
         strict (List.map (fun (_, a) -> safe env a) args)
     | If (c, a, b) when not (raises c) -> Some (If (c, or_true a, or_true b))
