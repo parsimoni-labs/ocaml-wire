@@ -124,6 +124,12 @@ let byte ~from ~into : Ir.t -> Ir.t option = function
       Some (Load { l with at = into })
   | _ -> None
 
+(* A load of any width at [from] moved to [into]: a byte OxCaml reads as
+   the low bits of a wider load. *)
+let load ~from ~into : Ir.t -> Ir.t option = function
+  | Load ({ at; _ } as l) when at = from -> Some (Load { l with at = into })
+  | _ -> None
+
 let mutants =
   let walk = [ "fold_step_within" ] in
   [
@@ -149,15 +155,15 @@ let mutants =
       site = shift ~from:18L ~into:17L;
       refused = "StepProof.fst";
     };
-    (* Tiny's OxCaml step walk with [a] read from the byte after it: the
-       OxCaml step proof must fail. *)
+    (* Tiny's OxCaml step walk with [a], the low byte of the load at 0,
+       read from the byte after it: the OxCaml step proof must fail. *)
     {
       name = "TinyOxMutant";
       of_ = "Tiny";
       target = Wire_gen.Target.oxcaml;
       roots = walk;
       calls = true;
-      site = byte ~from:0 ~into:1;
+      site = load ~from:0 ~into:1;
       refused = "OxStepProof.fst";
     };
     (* The walk of a frame of Region's OxCaml frame loop with [tag] read
