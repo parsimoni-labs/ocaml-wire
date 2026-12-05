@@ -44,8 +44,8 @@ let fold_steps (target : Target.t) (parts : Parts.t) ~opt =
                  C.fold_steps target w.plan f)))
         w.folds
 
-(* The members [built] and the steps [folds], with each of [callees] where
-   one of them or of [readers] calls it. *)
+(* The members [built], with each of [callees] where one of them, of the
+   steps [folds] or of [readers] calls it; and the steps [folds]. *)
 let members ~readers ~callees built folds =
   let fns l = List.filter_map (function Ir.Fn f -> Some f | _ -> None) l in
   let readers = List.filter_map Fun.id built @ folds @ fns readers in
@@ -53,9 +53,10 @@ let members ~readers ~callees built folds =
     | Some (f : Ir.fn) when List.exists (calls f.name) readers -> Some f
     | _ -> None
   in
-  List.map
-    (fun f -> Ir.Fn f)
-    (List.filter_map Fun.id (List.map read callees @ built) @ folds)
+  ( List.map
+      (fun f -> Ir.Fn f)
+      (List.filter_map Fun.id (List.map read callees @ built)),
+    List.map (fun f -> Ir.Fn f) folds )
 
 (* The fewest bytes a record of [codec] takes. *)
 let min_size codec =
@@ -245,7 +246,9 @@ let rec live items =
   if count pruned = count items then items else live pruned
 
 (* One concatenation, in this order: the types, these members, the members of
-   the records, the loops, the reductions. Each lane adds its own line. The
+   the records, the steps of the folds, the loops, the reductions: a fold's
+   steps sit with the loops that call them, after the views. Each lane adds
+   its own line. The
    records' types and members are left out together where either is not
    lowered. A member whose callee no lane writes, and the members that call
    it, are each left out with the reason, which {!modl} refuses. *)
@@ -274,9 +277,8 @@ let lowered target (Decl.T d as decl) =
   in
   let reductions = Lower_reduce.items target decl in
   let others = records @ loops @ reductions in
-  let items =
-    types @ items target decl ~types ~readers:others ~left ~why @ others
-  in
+  let checks, steps = items target decl ~types ~readers:others ~left ~why in
+  let items = types @ checks @ records @ steps @ loops @ reductions in
   (* The functions the module keeps are cut; those {!close} leaves out keep
      their walk whole, so that no function cut out of one is left behind. *)
   let kept =

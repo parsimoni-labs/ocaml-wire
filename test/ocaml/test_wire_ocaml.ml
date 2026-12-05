@@ -1224,11 +1224,19 @@ let scan_and_views src =
     | Some i -> i
     | None -> Alcotest.failf "no views in the scanner"
   in
-  (* The fold the walks end with, its error found off the hot path, is
-     written after the views and counted with the walks. *)
+  (* The steps of the fold, the walks the loops call, are written after the
+     views and counted with the walks. *)
   let j =
-    Option.value ~default:(String.length src)
-      (find ~from:i "let[@inline never] window_error")
+    List.fold_left
+      (fun j marker ->
+        match find ~from:i marker with Some k -> min j k | None -> j)
+      (String.length src)
+      [
+        "let[@inline always] step_";
+        "let[@inline never] step_";
+        "let[@inline always] fold_step";
+        "let[@inline never] fold_step";
+      ]
   in
   ( String.sub src 0 i ^ String.sub src j (String.length src - j),
     String.sub src i (j - i) )
@@ -1596,21 +1604,21 @@ let test_decisions () =
     "if ((f9_ipv4_total_length : int64) > (Int64.sub (Int64.of_int len) 14L)) \
      then (invalid init) else\n\
      let _e_2 = (e + (Int64.to_int n_2)) in\n\
-     (step_tcp_cases ";
+     let[@local] c2_j2 () =";
   has src "the payload's bound hoisted in a case"
-    "let[@inline always] step_tcp (type a) (buf : bytes) (off : int) (init : a)";
+    "let[@inline always] step_tcp_src_port (type a) (buf : bytes) (init : a)";
   has src "four frames an iteration"
-    "(acc := (step_frames_record4 buf stride f invalid f14_ipv4_protocol_3";
+    "(acc := (step_frames_record buf stride f invalid f14_ipv4_protocol_3";
   has src "their dispatch fields read ahead"
     "let f14_ipv4_protocol_3 = (Int64.of_int (Wire_runtime.Unchecked.u8 buf \
      (base_3 + 23))) in";
   has src "the short frames apart"
     "(acc := (fold_step_frames_short buf ~stride ~last ~off";
   has ox "four frames an iteration on OxCaml"
-    "(acc <- (step_frames_record4 buf f invalid stride_word f14_ipv4_protocol_3";
+    "(acc <- (step_frames_record buf f invalid stride_word f14_ipv4_protocol_3";
   has ox "their dispatch fields read ahead on OxCaml"
-    "let f14_ipv4_protocol_0 = (U.of_int (L.u8 buf ((B.offset base_0) + 23))) \
-     in";
+    "let f14_ipv4_protocol_0 = (U.shift_right_logical (U.of_int (L.u16le_at \
+     buf (U.add base_0 #22L))) 8) in";
   has ox "the short frames inline on OxCaml"
     "if ((stride : int) < 34) then (while";
   lacks ox "no function of the short frames on OxCaml" "fold_step_frames_short";
