@@ -2,11 +2,7 @@
    decodes to and its printer, the views and their accessors and setters,
    the submodule of each record a field holds, and the writers of a record of
    constant size. Each load and store lies in a window that a [Within] or a
-   guard bounds, so [Ir.wf] holds of every member.
-
-   The decisions are those of the OCaml generator they replace: the carriers
-   and loads of [View_module] and [Access], the stores, merged words and
-   first errors of [Record_module]'s [write], and the docs of [Interface]. *)
+   guard bounds, so [Ir.wf] holds of every member. *)
 
 open Wire.Private
 open Layout

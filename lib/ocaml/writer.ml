@@ -12,13 +12,8 @@ open Record_module
 
 type target = [ `OCaml | `OxCaml ]
 
-(* A fold: the paths it hands [f], as its walk writes them and as its
-   interface types them. *)
-type fold = {
-  paths : string list;
-  scan : Scan_module.fold;
-  types : string list;
-}
+(* A fold, as its walk writes it. *)
+type fold = { scan : Scan_module.fold }
 
 type walk = {
   plan : plan;
@@ -116,11 +111,7 @@ let arg views : Wire_gen.Parts.arg -> Scan_module.arg * string = function
 
 let fold views (f : Wire_gen.Parts.resolved) =
   let args = List.map (arg views) f.args in
-  {
-    paths = f.paths;
-    scan = { name = f.name; selected = f.selected; args = List.map fst args };
-    types = List.map snd args;
-  }
+  { scan = { name = f.name; selected = f.selected; args = List.map fst args } }
 
 let v ?(target = `OCaml) ?(simd = false) ?maps ?folds ?reduces ?require c =
   let codec = (Gen.to_struct c).name in
@@ -326,47 +317,3 @@ let ml ?decide t =
               name m m t.name)
         [ ("uint32_eq", "UInt32"); ("sint32_eq", "SInt32") ];
       Fmt.pf ppf "%s" all)
-
-(* {1 The interface} *)
-
-let mli t =
-  text (fun ppf ->
-      (match (t.record, t.walk) with
-      | Some (plan, size), _ ->
-          Interface.record_preamble ppf ~target:t.target ~simd:t.simd
-            ~maps:t.maps ~codec:t.codec ~plan ~size
-      | None, Some w -> Interface.scan_preamble ppf ~codec:t.codec ~plan:w.plan
-      | None, None -> ());
-      Option.iter
-        (fun (plan, size) ->
-          let accessor =
-            if Option.is_some t.walk then None else Some (record_accessors plan)
-          in
-          Interface.record_members ?accessor ppf ~target:t.target ~simd:t.simd
-            ~maps:t.maps ~codec:t.codec ~plan ~size)
-        t.record;
-      Option.iter
-        (fun w ->
-          let values =
-            if Option.is_some t.record then None
-            else
-              Some
-                (fun ppf (r : Wire_gen.Records.record) ->
-                  if r.module_name = None then
-                    Value_module.mli_root ppf ~target:t.target w.views r
-                  else Value_module.mli_record ppf ~target:t.target w.views r)
-          in
-          View_interface.mli ?values ppf ~target:t.target w.views;
-          if w.folds <> [] then Interface.pp_folds_section ppf;
-          List.iter
-            (fun f ->
-              Interface.pp_fold ppf ~target:t.target ~name:f.scan.name
-                ~paths:f.paths ~types:f.types;
-              Interface.pp_iter ppf ~target:t.target ~name:f.scan.name
-                ~paths:f.paths ~types:f.types)
-            w.folds;
-          if w.reduces <> [] then Interface.pp_reduces_section ppf;
-          List.iter (fun (r, _) -> Reduce_module.pp_mli ppf r) w.reduces)
-        t.walk)
-
-let views t = Option.map (fun w -> w.views) t.walk

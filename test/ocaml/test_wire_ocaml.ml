@@ -1666,10 +1666,10 @@ let test_decisions () =
      term and the constant is in each load. *)
   Alcotest.(check bool)
     "the TCP header's base" true
-    (contains src "i64be buf (b14 + 14)");
+    (contains src "i64be buf (r + 14)");
   Alcotest.(check bool)
     "the TCP header's base on OxCaml" true
-    (contains (scanner ~target:`OxCaml c) "(L.i64be_at buf (U.add b14 #14L))");
+    (contains (scanner ~target:`OxCaml c) "(L.i64be_at buf (U.add r #14L))");
   (* A codec the scanner refuses has no decisions either. *)
   match decided (Schemas.deep 32 (Sys.max_string_length - 1)) with
   | _ -> Alcotest.fail "decisions of a refused codec"

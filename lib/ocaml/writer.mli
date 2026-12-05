@@ -29,9 +29,3 @@ val v :
 val ml : ?decide:(Decision.t -> unit) -> t -> string
 (** [ml ?decide t] is the source of [t]. [decide] is given each decision its
     walks take, in the order it writes them. *)
-
-val mli : t -> string
-(** [mli t] is the interface of [ml t]. *)
-
-val views : t -> Wire_gen.Records.t option
-(** [views t] is the views of [t], if its walk covers its codec. *)

@@ -19,8 +19,6 @@
   value_module
   view_module
   view_check
-  view_interface
-  interface
   writer
   fstar_module)
  (libraries wire wire.gen wire.runtime fmt))

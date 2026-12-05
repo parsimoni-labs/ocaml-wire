@@ -30,7 +30,3 @@ val pp_ml :
     check, [fst lanes] places a field in a SIMD lane ({!Record_module.lane}) and
     [snd lanes] is the range of an expression: the records go four at a time
     through the runtime's [Vec] where the reduction's expressions allow. *)
-
-val pp_mli : Format.formatter -> t -> unit
-(** [pp_mli ppf t] writes the declaration of the function named
-    {!type-t.field-name}. *)
