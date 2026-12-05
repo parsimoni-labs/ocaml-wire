@@ -225,14 +225,17 @@ type attr =
     bytes the variable [n] counts, as a frame its [stop], [Is (x, e)] that [x]
     is [e], as [length] is [Length buf]: [e] itself, a variable a
     {!constructor-Let} binds to [e], or a parameter its function requires to be
-    [e]. And what the function's loops do, which F* proves: [Decreases (x, m)]
-    that the loop that steps [x], a {!constructor-While} whose body sets it or a
-    {!constructor-Join} that takes it and jumps to itself, lowers [m], at least
-    [0], each iteration. *)
+    [e]. [Bounded (x, lo, hi)] that the integer [x] lies in [[lo, hi]], as a
+    field's value lies in what its width holds and a position in a buffer in
+    what a buffer's length allows ({!range}). And what the function's loops do,
+    which F* proves: [Decreases (x, m)] that the loop that steps [x], a
+    {!constructor-While} whose body sets it or a {!constructor-Join} that takes
+    it and jumps to itself, lowers [m], at least [0], each iteration. *)
 type req =
   | Holds of var * int
   | Spans of var * var
   | Is of var * t
+  | Bounded of var * int * int
   | Decreases of var * t
 
 type fn = {
@@ -279,6 +282,38 @@ val map : (t -> t) -> t -> t
 val pp : Format.formatter -> t -> unit
 (** [pp ppf e] prints [e] as an S-expression, for tests. *)
 
+val range : (var -> (int * int) option) -> t -> (int * int) option
+(** [range env e] is an interval that holds every value the integer [e] takes
+    where each variable [x] it reads lies in [env x], or [None] where none is
+    known: a load holds what its width does, a buffer's length is at most
+    [Sys.max_string_length], an operation spans the corners of its operands. An
+    interval stays within [2^60] of 0. *)
+
+val placed : t list -> int -> int -> (var * (int * int)) list
+(** [placed terms c n] is the range a window of [n] bytes at the sum of [terms]
+    and [c] in the window a parameter holds gives the variable [terms] is, where
+    it is one: the window lies in that window, which lies in a buffer. *)
+
+val assigned : t -> var list
+(** [assigned e] is the variables [e] assigns, by {!constructor-Set}. *)
+
+val jumped : string -> var list -> body:t -> in_:t -> (var * t list) list
+(** [jumped name params ~body ~in_] is, for each of [params], the arguments each
+    {!constructor-Jump} to the join [name] passes it, where none lies in [body]
+    and none reads [params]; [[]] otherwise. *)
+
+val checked : t -> (var * (int * int)) list
+(** [checked e] is the range of each variable [e] checks where [e] returns:
+    [Errors.check_unsigned ~bits x] raises unless [x] fits [bits] bits, and a
+    {!constructor-Seq} returns where each of its terms does. *)
+
+val tested :
+  (var -> (int * int) option) -> holds:bool -> t -> (var * (int * int)) list
+(** [tested env ~holds c] is the range the test [c] gives each variable it
+    compares with a term of a known range ({!range} over [env]), where [c] is
+    [holds]: an atom of a conjunction that holds or of a disjunction that fails.
+    A bound on one side only leaves the other at [min_int] or [max_int]. *)
+
 val wf : modl -> (unit, string) result
 (** [wf m] checks that each variable is bound once, each load and store lies
     inside its window, each {!constructor-Within} at a position the caller gives
@@ -286,5 +321,6 @@ val wf : modl -> (unit, string) result
     window whose end a guard, the function's {!constructor-Spans} or its
     caller's test states, as does each {!constructor-Within} at a position the
     function makes in a window that holds bytes only its caller's tests
-    establish, and each call meets its callee's {!field-requires}; the error
-    names the first that does not. *)
+    establish, each integer parameter that arithmetic reads is bounded, by the
+    function's {!field-requires} or a test of it, and each call meets its
+    callee's {!field-requires}; the error names the first that does not. *)

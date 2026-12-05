@@ -148,6 +148,7 @@ type req =
   | Holds of var * int
   | Spans of var * var
   | Is of var * t
+  | Bounded of var * int * int
   | Decreases of var * t
 
 type fn = {
@@ -450,6 +451,232 @@ and pp_error ppf e =
         :: Option.fold ~none:[] ~some:(fun e -> [ t e ]) e)
   | Static k -> form ppf "static" [ (fun ppf -> Wire.Error.pp_kind ppf k) ]
 
+(* {1 Ranges}
+
+   The values an integer term may take, from those of the variables it
+   reads: a load holds what its width does, a carrier what its type does, a
+   buffer is at most [Sys.max_string_length] bytes long, [nul_end] answers
+   at most the bytes it scans, and an operation spans the corners of its
+   operands. A range stays within [2^60] of 0, so that no corner wraps, and
+   within what its representation holds. *)
+
+let max_length = Sys.max_string_length
+let limit = 1 lsl 60
+
+let held (r : rep) (lo, hi) =
+  let within a b = lo >= a && hi <= b && lo <= hi in
+  match r with
+  | Int | I64 -> if within (-limit) limit then Some (lo, hi) else None
+  | I32 -> if within (-0x8000_0000) 0x7fff_ffff then Some (lo, hi) else None
+  | U64 -> None
+
+(* [a * b], or an end past [limit] of the sign it has where it would wrap. *)
+let mul a b =
+  if a = 0 || b = 0 then 0
+  else if abs a > limit / abs b then
+    if a > 0 = (b > 0) then max_int else min_int
+  else a * b
+
+let corners r f (a, b) (c, d) =
+  let xs = [ f a c; f a d; f b c; f b d ] in
+  held r (List.fold_left min max_int xs, List.fold_left max min_int xs)
+
+let constant c =
+  if
+    Int64.compare c (Int64.of_int (-limit)) >= 0
+    && Int64.compare c (Int64.of_int limit) <= 0
+  then Some (Int64.to_int c)
+  else None
+
+let of_width width sign =
+  let bits = 8 * bytes width in
+  match sign with
+  | Unsigned -> (0, (1 lsl bits) - 1)
+  | Signed -> (-(1 lsl (bits - 1)), (1 lsl (bits - 1)) - 1)
+
+let of_carrier : carrier -> (int * int) option = function
+  | U8 -> Some (0, 0xff)
+  | U16 -> Some (0, 0xffff)
+  | U32 -> Some (0, 0xffff_ffff)
+  | S8 -> Some (-0x80, 0x7f)
+  | S16 -> Some (-0x8000, 0x7fff)
+  | S32 -> Some (-0x8000_0000, 0x7fff_ffff)
+  | U63 | U64 | F32 | F64 -> None
+
+let op_range r (op : op) a b =
+  match (op, a, b) with
+  | Add, Some x, Some y -> corners r ( + ) x y
+  | Sub, Some x, Some y -> corners r ( - ) x y
+  | Mul, Some x, Some y -> corners r mul x y
+  | Min, Some x, Some y -> corners r min x y
+  | Max, Some x, Some y -> corners r max x y
+  | And, _, Some (lo, hi) when lo >= 0 -> held r (0, hi)
+  | And, Some (lo, hi), _ when lo >= 0 -> held r (0, hi)
+  | (Shr | Sar), Some (lo, hi), Some (k, k')
+    when lo >= 0 && k = k' && k >= 0 && k < 63 ->
+      held r (lo asr k, hi asr k)
+  | Shl, Some x, Some (k, k') when k = k' && k >= 0 && k < 61 ->
+      corners r mul x (1 lsl k, 1 lsl k)
+  | Div, Some (lo, hi), Some (c, c') when lo >= 0 && c > 0 ->
+      held r (lo / c', hi / c)
+  | Rem, Some (lo, hi), Some (c, c') when lo >= 0 && c > 0 ->
+      held r (0, min hi (c' - 1))
+  | _ -> None
+
+let rec range env (e : t) =
+  let go = range env in
+  match e with
+  | Int (r, c) -> Option.bind (constant c) (fun c -> held r (c, c))
+  | Var ({ ty = Carrier c; _ } as x) -> (
+      match (env x, of_carrier c) with
+      | Some (lo, hi), Some (lo', hi') -> held Int (max lo lo', min hi hi')
+      | r, None | None, r -> Option.bind r (held Int))
+  | Var x -> Option.bind (env x) (held Int)
+  | Rt ("Unchecked.nul_end", [ _; (_, n) ]) ->
+      let hi =
+        match go n with Some (_, hi) -> min hi max_length | None -> max_length
+      in
+      held Int (-1, max hi 0)
+  | Length _ -> Some (0, max_length)
+  | Load { width = W64; _ } -> None
+  | Load { width; sign; into; _ } -> held into (of_width width sign)
+  | Conv { into; sign; e; _ } -> (
+      match go e with
+      | Some (lo, hi) when sign = Signed || lo >= 0 -> held into (lo, hi)
+      | _ -> None)
+  | Wrap (c, a) | Unwrap (c, a) -> (
+      (* A value its carrier does not hold may wrap into it. *)
+      match (go a, of_carrier c) with
+      | Some (lo, hi), Some (lo', hi') when lo' <= lo && hi <= hi' ->
+          Some (lo, hi)
+      | _, r -> r)
+  | Op (r, op, a, b) -> op_range r op (go a) (go b)
+  | If (_, a, b) -> (
+      match (go a, go b) with
+      | Some (lo, hi), Some (lo', hi') -> Some (min lo lo', max hi hi')
+      | _ -> None)
+  | Let (x, a, b) ->
+      range (fun (v : var) -> if v.id = x.id then go a else env v) b
+  | _ -> None
+
+(* A window of [n] bytes at the sum of [terms] and [c] lies in a buffer. *)
+let placed terms c n =
+  let rec var (e : t) =
+    match e with Var x -> Some x | Conv { e; _ } -> var e | _ -> None
+  in
+  match terms with
+  | [ a ] -> (
+      match var a with
+      | Some x -> [ (x, (-c, max_length - n - c)) ]
+      | None -> [])
+  | _ -> []
+
+(* The variables [e] assigns. *)
+let assigned e =
+  let found = ref [] in
+  let rec go (e : t) =
+    (match e with Set (x, _) -> found := x :: !found | _ -> ());
+    ignore
+      (map
+         (fun c ->
+           go c;
+           c)
+         e)
+  in
+  go e;
+  !found
+
+(* The arguments each jump to the join [name] of [params] passes each of
+   them, where no jump lies in its [body] and none reads them: a join a
+   dispatch defines for the code after it. *)
+let jumped name params ~body ~in_ =
+  let found = ref [] and loops = ref false in
+  let rec go ~inside (e : t) =
+    (match e with
+    | Jump (n, args) when n = name ->
+        if inside then loops := true else found := args :: !found
+    | _ -> ());
+    ignore
+      (map
+         (fun c ->
+           go ~inside c;
+           c)
+         e)
+  in
+  go ~inside:true body;
+  go ~inside:false in_;
+  let reads (a : t) =
+    let r = ref false in
+    let rec go (e : t) =
+      (match e with
+      | Var x when List.exists (fun (p : var) -> p.id = x.id) params ->
+          r := true
+      | _ -> ());
+      ignore
+        (map
+           (fun c ->
+             go c;
+             c)
+           e)
+    in
+    go a;
+    !r
+  in
+  if !loops || !found = [] || List.exists (List.exists reads) !found then []
+  else
+    List.mapi
+      (fun i p -> (p, List.filter_map (fun args -> List.nth_opt args i) !found))
+      params
+
+(* What [e] returning states of the variables it checks: [check_unsigned
+   ~bits x] raises unless [x] fits [bits] bits, and a sequence returns
+   where each of its terms does. *)
+let rec checked (e : t) =
+  match e with
+  | Rt ("Errors.check_unsigned", [ (_, Int (_, bits)); (_, Var x) ])
+    when bits >= 0L && bits < 61L ->
+      [ (x, (0, (1 lsl Int64.to_int bits) - 1)) ]
+  | Seq es -> List.concat_map checked es
+  | _ -> []
+
+(* What [c] holding, or failing where [holds] is false, states of the
+   variables it compares with a term of a known range: an atom of a
+   conjunction that holds, or of a disjunction that fails. A bound on one
+   side leaves the other at [min_int] or [max_int]. *)
+let rec tested env ~holds (c : t) =
+  let rec var (e : t) =
+    match e with Var x -> Some x | Conv { e; _ } -> var e | _ -> None
+  in
+  let atom op x t =
+    match range env t with
+    | None -> []
+    | Some (lo, hi) -> (
+        let below k = [ (x, (min_int, k)) ]
+        and above k = [ (x, (k, max_int)) ] in
+        match (op, holds) with
+        | Lt, true | Ge, false -> below (hi - 1)
+        | Le, true | Gt, false -> below hi
+        | Gt, true | Le, false -> above (lo + 1)
+        | Ge, true | Lt, false -> above lo
+        | Eq, true | Ne, false -> [ (x, (lo, hi)) ]
+        | Eq, false | Ne, true -> [])
+  in
+  let flip : cmp -> cmp = function
+    | Lt -> Gt
+    | Le -> Ge
+    | Gt -> Lt
+    | Ge -> Le
+    | (Eq | Ne) as c -> c
+  in
+  match c with
+  | Not c -> tested env ~holds:(not holds) c
+  | And (a, b) when holds -> tested env ~holds a @ tested env ~holds b
+  | Or (a, b) when not holds -> tested env ~holds a @ tested env ~holds b
+  | Cmp (_, Signed, op, a, b) -> (
+      (match var a with Some x -> atom op x b | None -> [])
+      @ match var b with Some x -> atom (flip op) x a | None -> [])
+  | _ -> []
+
 (* {1 Well-formedness}
 
    [known] maps each window in scope to the bytes it is proved to hold: a
@@ -474,7 +701,17 @@ and pp_error ppf e =
    whose extent is its length. A guard tests bytes against the extent of
    the window it lies in, so a guard in an [open] window is refused, as is
    a [Within] in one that claims bytes at a position the function makes
-   outside those its function requires it to hold. *)
+   outside those its function requires it to hold.
+
+   An integer parameter that arithmetic reads, directly or through the
+   variables bound to it, is bounded: by what the function requires of it,
+   a [Bounded], [Is] or the extent of a [Spans], by a test of it in the
+   body, as an entry tests the offset it is given, or as the position of a
+   window that holds bytes. A call meets a [Bounded] where the range of its
+   argument ({!range}) lies inside: over [facts], the ranges the function
+   requires and the windows around the call establish, a window's position
+   in the bytes of the window it lies in, and over the ranges of the terms
+   the variables are bound to. *)
 
 module Imap = Map.Make (Int)
 
@@ -495,7 +732,15 @@ type cx = {
       (** The windows the function checked requires, and their bytes. *)
   mutable spanned : int list;
       (** The windows whose extent the function checked requires. *)
-  open_ : (int, unit) Hashtbl.t;  (** The windows whose extent nothing states. *)
+  open_ : (int, unit) Hashtbl.t;
+      (** The windows whose extent nothing states. *)
+  args : (int, t list) Hashtbl.t;
+      (** The arguments the jumps to a join pass each of its parameters. *)
+  assigned : (int, unit) Hashtbl.t;
+      (** The variables assigned so far, whose facts no longer hold. *)
+  mutable facts : (int * (int * int)) list;
+      (** The range of each variable the function checked requires, or the
+          windows around the node checked establish. *)
 }
 
 let fail_wf cx fmt = Fmt.kstr (fun s -> raise (Ill (cx.fn ^ ": " ^ s))) fmt
@@ -632,6 +877,47 @@ let rec rooted (f : fn) (v : var) =
       Option.map (fun (r, at') -> (r, Op (Int, Add, at', at))) (rooted f b)
   | _ -> None
 
+(* The range of [v] where it is read: what the facts state of it, within
+   that of the term it is bound to. *)
+let meet a b =
+  match (a, b) with
+  | Some (lo, hi), Some (lo', hi') -> Some (max lo lo', min hi hi')
+  | Some r, None | None, Some r -> Some r
+  | None, None -> None
+
+let rec bound cx (v : var) =
+  let facts =
+    List.fold_left
+      (fun r (x, r') -> if x = v.id then meet r (Some r') else r)
+      None cx.facts
+  in
+  let term = Option.bind (Hashtbl.find_opt cx.is v.id) (range (bound cx)) in
+  let args =
+    match Hashtbl.find_opt cx.args v.id with
+    | Some (a :: rest) ->
+        List.fold_left
+          (fun r a ->
+            match (r, range (bound cx) a) with
+            | Some (lo, hi), Some (lo', hi') -> Some (min lo lo', max hi hi')
+            | _ -> None)
+          (range (bound cx) a)
+          rest
+    | _ -> None
+  in
+  meet facts (meet term args)
+
+let under cx facts f =
+  let saved = cx.facts in
+  cx.facts <- facts @ saved;
+  f ();
+  cx.facts <- List.filter (fun (x, _) -> not (Hashtbl.mem cx.assigned x)) saved
+
+(* What the facts state of each of [xs] no longer holds: it is assigned. *)
+let forget cx (xs : var list) =
+  List.iter (fun (x : var) -> Hashtbl.replace cx.assigned x.id ()) xs;
+  cx.facts <-
+    List.filter (fun (x, _) -> not (Hashtbl.mem cx.assigned x)) cx.facts
+
 let meets cx known name args =
   match Hashtbl.find_opt cx.fns name with
   | None -> ()
@@ -675,6 +961,14 @@ let meets cx known name args =
               | _ ->
                   fail_wf cx "the call of %s passes %a no %a" name pp_var p pp e
               )
+          | Bounded (p, lo, hi) -> (
+              let r = Option.bind (arg p) (range (bound cx)) in
+              match r with
+              | Some (l, h) when lo <= l && h <= hi -> ()
+              | _ ->
+                  fail_wf cx
+                    "the call of %s passes %a a value that may leave [%d, %d]"
+                    name pp_var p lo hi)
           | Decreases _ -> ())
         callee.requires
 
@@ -738,6 +1032,9 @@ let extent cx known ~tested (win : var) of_ at n =
   if (in_open || given) && not (tested || List.mem win.id cx.spanned) then
     Hashtbl.replace cx.open_ win.id ()
 
+let facts_of cx ~holds c =
+  List.map (fun ((x : var), r) -> (x.id, r)) (tested (bound cx) ~holds c)
+
 let rec check cx known e =
   let go = check cx known in
   let args = List.iter (fun (_, a) -> go a) in
@@ -745,9 +1042,15 @@ let rec check cx known e =
   | Var _ | Int _ | Bool _ | Length _ | Extern _ | Invalid_arg _ | Str _ -> ()
   | Not a | Conv { e = a; _ } | Wrap (_, a) | Unwrap (_, a) | Index (_, a) ->
       go a
-  | Set (_, a) | Get (a, _) | Fail a | Return a -> go a
-  | Op (_, _, a, b) | Cmp (_, _, _, a, b) | And (a, b) | Or (a, b) | While (a, b)
-    ->
+  | Set (x, a) ->
+      go a;
+      forget cx [ x ]
+  | Get (a, _) | Fail a | Return a -> go a
+  | While (a, b) ->
+      forget cx (assigned e);
+      go a;
+      under cx (facts_of cx ~holds:true a) (fun () -> go b)
+  | Op (_, _, a, b) | Cmp (_, _, _, a, b) | And (a, b) | Or (a, b) ->
       go a;
       go b
   | If ((Var k as a), (Within _ as b), c)
@@ -755,7 +1058,12 @@ let rec check cx known e =
       go a;
       within cx known ~tested:true b;
       go c
-  | Checked (_, _, a, b, c) | If (a, b, c) -> List.iter go [ a; b; c ]
+  | Checked (_, _, a, b, c) -> List.iter go [ a; b; c ]
+  | If (a, b, c) ->
+      go a;
+      let t = facts_of cx ~holds:true a and f = facts_of cx ~holds:false a in
+      under cx t (fun () -> go b);
+      under cx f (fun () -> go c)
   | Load { win; at; width; _ } -> access cx known "load" win at width
   | Store { win; at; width; value; _ } ->
       access cx known "store" win at width;
@@ -768,7 +1076,13 @@ let rec check cx known e =
       Option.iter (bind cx) rest;
       (match len with Var n -> Hashtbl.replace cx.spans win.id n.id | _ -> ());
       let n = match len with Int (_, n) -> Int64.to_int n | _ -> 0 in
-      check cx (Imap.add win.id n known) ok;
+      let _, terms, c = place cx (Var win) and terms', c' = offset at in
+      let facts =
+        List.map
+          (fun ((x : var), r) -> (x.id, r))
+          (placed terms c n @ placed terms' c' n @ placed [ len ] 0 0)
+      in
+      under cx facts (fun () -> check cx (Imap.add win.id n known) ok);
       go fail
   | Within _ -> within cx known ~tested:false e
   | Let (x, a, b) ->
@@ -787,8 +1101,18 @@ let rec check cx known e =
       go a;
       List.iter (bind cx) xs;
       go b
-  | Seq es | Jump (_, es) | Make (_, es) | Tuple es | Lane (_, es) ->
-      List.iter go es
+  | Seq es ->
+      let rec seq = function
+        | [] -> ()
+        | e :: rest ->
+            go e;
+            let facts =
+              List.map (fun ((x : var), r) -> (x.id, r)) (checked e)
+            in
+            under cx facts (fun () -> seq rest)
+      in
+      seq es
+  | Jump (_, es) | Make (_, es) | Tuple es | Lane (_, es) -> List.iter go es
   | Switch (a, cases, d) ->
       go a;
       List.iter (fun (_, b) -> go b) cases;
@@ -801,13 +1125,19 @@ let rec check cx known e =
           go b)
         arms
   | Each { vars; over; body; _ } ->
+      forget cx (assigned body);
       (match over with Chunks (_, n) -> go n | Pairs _ | Items _ -> ());
       List.iter (bind cx) vars;
       go body
-  | Join { params; body; in_; _ } ->
+  | Join { name; params; body; in_ } ->
+      forget cx (assigned e);
       List.iter (bind cx) params;
-      go body;
-      go in_
+      List.iter
+        (fun ((x : var), args) -> Hashtbl.replace cx.args x.id args)
+        (jumped name params ~body ~in_);
+      (* The jumps first, which bind what they pass. *)
+      go in_;
+      go body
   | Lambda (ps, b) ->
       List.iter (fun (_, x) -> bind cx x) ps;
       go b
@@ -840,7 +1170,15 @@ and within cx known ~tested = function
       extent cx known ~tested win of_ at n;
       bind cx win;
       Hashtbl.replace cx.places win.id (of_, at);
-      check cx (Imap.add win.id n known) in_
+      let _, terms, c = place cx (Var win) and terms', c' = offset at in
+      let facts =
+        if n > 0 then
+          List.map
+            (fun ((x : var), r) -> (x.id, r))
+            (placed terms c n @ placed terms' c' n)
+        else []
+      in
+      under cx facts (fun () -> check cx (Imap.add win.id n known) in_)
   | e -> check cx known e
 
 let rec fns_of acc = function
@@ -848,6 +1186,108 @@ let rec fns_of acc = function
   | Rec fs -> List.rev_append fs acc
   | Sub (_, items) -> List.fold_left fns_of acc items
   | Type _ | Record _ | Variant _ -> acc
+
+(* The parameters among [ints] that [e] reads, through the variables bound
+   to them; a difference wraps, as OCaml's [-] does, and what it reads is
+   not followed. *)
+let rec reads cx ints (e : t) =
+  match e with
+  | Var x when List.exists (fun (p : var) -> p.id = x.id) ints -> [ x ]
+  | Var x -> (
+      match Hashtbl.find_opt cx.is x.id with
+      | Some a -> reads cx ints a
+      | None -> [])
+  | Op (_, Sub, _, _) -> []
+  | Op (_, _, a, b) | If (_, a, b) -> reads cx ints a @ reads cx ints b
+  | Conv { e; _ } | Wrap (_, e) | Unwrap (_, e) -> reads cx ints e
+  | _ -> []
+
+(* [test] each parameter an operand of a comparison reads through
+   operations that do not wrap. *)
+let rec compared cx ints test (e : t) =
+  match e with
+  | Var _ -> test (reads cx ints e)
+  | Conv { e; _ } | Wrap (_, e) | Unwrap (_, e) -> compared cx ints test e
+  | Op (_, (Shr | Sar | And | Or | Xor), a, b) ->
+      compared cx ints test a;
+      compared cx ints test b
+  | _ -> ()
+
+(* What the body of [f] does with its integer parameters [ints]: the ones a
+   test bounds, and each sum with the operand of it that reads one. *)
+let uses cx (f : fn) ints =
+  let param (e : t) =
+    match e with
+    | Var x -> List.exists (fun (_, (p : var)) -> p.id = x.id) f.params
+    | _ -> false
+  in
+  let reads = reads cx ints in
+  let tested = Hashtbl.create 8 in
+  let test e = List.iter (fun (x : var) -> Hashtbl.replace tested x.id ()) e in
+  let summed = ref [] in
+  let rec scan (e : t) =
+    (match e with
+    | Cmp (_, _, _, a, b) ->
+        compared cx ints test a;
+        compared cx ints test b
+    | Guard { of_; at; len; _ } when param of_ -> test (reads at @ reads len)
+    | Within { of_; at; _ } when param of_ -> test (reads at)
+    | Guard { at; _ } | Within { at; _ } -> summed := (at, at) :: !summed
+    | Op (Int, (Add | Mul | Shl), a, b) -> summed := (e, a) :: (e, b) :: !summed
+    | _ -> ());
+    ignore
+      (map
+         (fun c ->
+           scan c;
+           c)
+         e)
+  in
+  scan f.body;
+  (tested, !summed)
+
+(* That arithmetic in [f], a function whose callers meet its requires,
+   reads no integer parameter that nothing bounds: its requires, a test of
+   it, or the window it places in a window [f] takes, which a guard tests or
+   [f]'s requires hold. The position of a window in another one is a sum, as
+   the F* rendering writes it. *)
+let bounded_params cx (f : fn) =
+  let ints =
+    List.filter_map
+      (fun (_, (x : var)) ->
+        match x.ty with Rep (Int | I32 | I64) -> Some x | _ -> None)
+      f.params
+  in
+  let stated =
+    List.filter_map
+      (function
+        | Bounded (x, _, _) | Is (x, _) | Spans (_, x) -> Some x.id
+        | Holds _ | Decreases _ -> None)
+      f.requires
+  in
+  let tested, summed = uses cx f ints in
+  List.iter
+    (fun (e, a) ->
+      List.iter
+        (fun (x : var) ->
+          if not (List.mem x.id stated || Hashtbl.mem tested x.id) then
+            fail_wf cx
+              "%a reads %a, a parameter that neither its requires nor a test \
+               bound"
+              pp e pp_var x)
+        (reads cx ints a))
+    summed
+
+(* The range of each integer [f] requires: those it bounds, and the extent
+   of a window. *)
+let required_facts cx (f : fn) =
+  List.concat_map
+    (function
+      | Bounded (x, lo, hi) ->
+          if lo > hi then fail_wf cx "%a bounded by an empty range" pp_var x;
+          [ (x.id, (lo, hi)) ]
+      | Spans (_, n) -> [ (n.id, (0, max_length)) ]
+      | Holds _ | Is _ | Decreases _ -> [])
+    f.requires
 
 let check_fn cx (f : fn) =
   cx.fn <- f.name;
@@ -883,14 +1323,19 @@ let check_fn cx (f : fn) =
         | Is (x, e) ->
             Hashtbl.replace cx.is x.id e;
             k
-        | Decreases _ -> k)
+        | Bounded _ | Decreases _ -> k)
       Imap.empty f.requires
   in
+  Hashtbl.reset cx.assigned;
+  cx.facts <- required_facts cx f;
   check cx known f.body;
+  if f.requires <> [] then bounded_params cx f;
   List.iter
     (function
       | Decreases (x, _) when not (Hashtbl.mem cx.bound x.id) ->
           fail_wf cx "decreases %a, which it does not bind" pp_var x
+      | Bounded (x, _, _) when not (Hashtbl.mem cx.params x.id) ->
+          fail_wf cx "bounds %a, which is not a parameter" pp_var x
       | _ -> ())
     f.requires
 
@@ -908,6 +1353,9 @@ let wf (m : modl) =
       held = [];
       spanned = [];
       open_ = Hashtbl.create 16;
+      args = Hashtbl.create 16;
+      assigned = Hashtbl.create 16;
+      facts = [];
     }
   in
   List.iter (fun (f : fn) -> Hashtbl.replace cx.fns f.name f) fns;

@@ -121,19 +121,31 @@ type kind =
           same offset of the same bytes. *)
   | Fixed  (** A window a cut cannot take: of a loop, a closure or a slice. *)
 
-(* [span] is the variable that counts the bytes a window holds, where a
-   guard or a [Spans] states it. *)
 (* What a cut requires of its windows: bytes, or the extent the parameter
    at that index counts. *)
 type required = Bytes of int | Extent of int option
-type info = { kind : kind; order : int; known : int; span : Ir.var option }
+
+(* [span] is the variable that counts the bytes a window holds, where a
+   guard or a [Spans] states it; [range] the values an integer is required
+   to take, [def] the term it is bound to. *)
+type info = {
+  kind : kind;
+  order : int;
+  known : int;
+  span : Ir.var option;
+  range : (int * int) option;
+  def : Ir.t list;
+      (** The term it is bound to, or the arguments a join's jumps pass it. *)
+}
+
 type scope = (int, info) Hashtbl.t
 
 let window_ty (v : Ir.var) =
   match v.ty with Window | Slice -> true | _ -> false
 
-let declare (sc : scope) ~order ?(known = 0) ?span kind (v : Ir.var) =
-  Hashtbl.replace sc v.id { kind; order; known; span }
+let declare (sc : scope) ~order ?(known = 0) ?span ?range ?(def = []) kind
+    (v : Ir.var) =
+  Hashtbl.replace sc v.id { kind; order; known; span; range; def }
 
 (* The variable that counts the bytes of a window at [at] of [of_]: that of
    [of_], of a stated extent, at its start. *)
@@ -144,12 +156,27 @@ let span_at (sc : scope) (of_ : Ir.t) (at : Ir.t) =
   | _ -> None
 
 (* Every variable [f] binds, in the order it binds them. *)
-let scope (f : Ir.fn) =
-  let sc = Hashtbl.create 64 and n = ref 0 in
-  let next () =
-    incr n;
-    !n
-  in
+(* The range [f] requires of its parameter [v]: the one it bounds it to, or
+   that of an extent. *)
+let required_range (f : Ir.fn) (v : Ir.var) =
+  List.find_map
+    (function
+      | Ir.Bounded (x, lo, hi) when x.id = v.id -> Some (lo, hi)
+      | Spans (_, n) when n.id = v.id -> Some (0, Sys.max_string_length)
+      | _ -> None)
+    f.requires
+
+(* The terms [f] requires its parameter [v] to be. *)
+let required_def (f : Ir.fn) (v : Ir.var) =
+  List.filter_map
+    (function Ir.Is (x, e) when x.id = v.id -> Some e | _ -> None)
+    f.requires
+
+(* The terms the jumps to a join pass its parameter [x], of [args]. *)
+let passed args x = Option.value ~default:[] (List.assq_opt x args)
+
+(* The parameters of [f] in [sc], with what [f] requires of each. *)
+let declare_params sc ~next (f : Ir.fn) =
   let known =
     List.filter_map
       (function Ir.Holds (w, n) -> Some (w.id, n) | _ -> None)
@@ -165,12 +192,26 @@ let scope (f : Ir.fn) =
       declare sc ~order:(next ())
         ?known:(List.assoc_opt v.id known)
         ?span:(List.assoc_opt v.id spans)
-        Value v)
-    f.params;
+        ?range:(required_range f v) ~def:(required_def f v) Value v)
+    f.params
+
+let scope (f : Ir.fn) =
+  let sc = Hashtbl.create 64 and n = ref 0 in
+  let next () =
+    incr n;
+    !n
+  in
+  declare_params sc ~next f;
   let value (v : Ir.var) = if window_ty v then Fixed else Value in
   let rec go (e : Ir.t) =
     (match e with
-    | Let (x, _, _) -> declare sc ~order:(next ()) (value x) x
+    | Let (x, a, _) -> declare sc ~order:(next ()) ~def:[ a ] (value x) x
+    | Join { name; params; body; in_ } ->
+        let args = Ir.jumped name params ~body ~in_ in
+        List.iter
+          (fun x ->
+            declare sc ~order:(next ()) ~def:(passed args x) (value x) x)
+          params
     | Mut (x, _, _) ->
         let kind = match x.ty with Ref _ -> Value | _ -> Mutable in
         declare sc ~order:(next ()) kind x
@@ -529,7 +570,78 @@ type cx = {
   out : Ir.fn list ref;  (** The cuts, in the order they are finished. *)
   made : (string * Ir.ty list * Ir.ty * required list, string) Hashtbl.t;
       (** Each cut by its {!key}. *)
+  mutable facts : (int * (int * int)) list;
+      (** The range of each position the windows around the node give. *)
+  ranges : (int, (int * int) option) Hashtbl.t;
+      (** The range of each variable under [facts], once computed. *)
+  assigned : (int, unit) Hashtbl.t;
+      (** The variables assigned so far, whose facts no longer hold. *)
 }
+
+(* {1 Ranges}
+
+   The values a variable takes where a cut takes it, which the cut requires
+   ({!Ir.wf} computes them again at each call): what the windows around it
+   give it ({!Ir.placed}), within what its own function requires of it and
+   the range of the term it is bound to. *)
+
+let meet a b =
+  match (a, b) with
+  | Some (lo, hi), Some (lo', hi') -> Some (max lo lo', min hi hi')
+  | Some r, None | None, Some r -> Some r
+  | None, None -> None
+
+let rec range_of cx (v : Ir.var) =
+  match Hashtbl.find_opt cx.ranges v.id with
+  | Some r -> r
+  | None ->
+      let i = Hashtbl.find_opt cx.sc v.id in
+      let own = Option.bind i (fun i -> i.range) in
+      let def =
+        match Option.map (fun i -> i.def) i with
+        | Some (a :: rest) ->
+            List.fold_left
+              (fun r a ->
+                match (r, Ir.range (range_of cx) a) with
+                | Some (lo, hi), Some (lo', hi') -> Some (min lo lo', max hi hi')
+                | _ -> None)
+              (Ir.range (range_of cx) a)
+              rest
+        | _ -> None
+      in
+      let facts =
+        List.fold_left
+          (fun r (x, r') -> if x = v.id then meet r (Some r') else r)
+          None cx.facts
+      in
+      let r = meet facts (meet own def) in
+      Hashtbl.replace cx.ranges v.id r;
+      r
+
+let unassigned cx = List.filter (fun (x, _) -> not (Hashtbl.mem cx.assigned x))
+
+(* [k ()] where [placed] holds. *)
+let placing cx placed k =
+  let saved = cx.facts in
+  let placed = List.map (fun ((x : Ir.var), r) -> (x.id, r)) placed in
+  cx.facts <- placed @ saved;
+  Hashtbl.reset cx.ranges;
+  let r = k () in
+  cx.facts <- unassigned cx saved;
+  Hashtbl.reset cx.ranges;
+  r
+
+(* What the facts state of each of [xs] no longer holds: it is assigned. *)
+let forget cx (xs : Ir.var list) =
+  List.iter (fun (x : Ir.var) -> Hashtbl.replace cx.assigned x.id ()) xs;
+  cx.facts <- unassigned cx cx.facts;
+  Hashtbl.reset cx.ranges
+
+(* Where a window of [n] bytes at [at] in its window lies: the bytes of that
+   window, and those of the window its root holds. *)
+let placed cx (win : Ir.var) at n =
+  let _, terms, c = place cx.sc win and terms', c' = offset at in
+  Ir.placed terms c n @ Ir.placed terms' c' n
 
 (* The children of [e] through [f ~tail], in the order the printers write
    them, each in tail position where [e] is and it is in tail position of
@@ -608,7 +720,9 @@ let rename cx vars =
         | Value | Mutable | Fixed -> Value
       in
       let span = Option.map renamed i.span in
-      Hashtbl.replace cx.sc (renamed v).id { i with kind; span })
+      let range = range_of cx v in
+      Hashtbl.replace cx.sc (renamed v).id
+        { i with kind; span; range; def = [] })
     vars;
   (renamed, s)
 
@@ -702,6 +816,15 @@ let signature cx renamed vars entry pos ~spanned body =
       | Some e -> [ Ir.Holds (renamed e.win, e.known) ]
       | None -> [])
     @ List.map (fun (w, n) -> Ir.Spans (renamed w, renamed n)) spanned
+    @ List.filter_map
+        (fun (_, (v' : Ir.var), _) ->
+          match v'.ty with
+          | Rep (Int | I32 | I64) ->
+              Option.map
+                (fun (lo, hi) -> Ir.Bounded (v', lo, hi))
+                (range_of cx v')
+          | _ -> None)
+        params
   in
   let fresh =
     match (entry, pos) with
@@ -740,8 +863,43 @@ let key ~formals ~ret ~requires body =
         | Spans (_, n) ->
             let param (_, (v : Ir.var)) = v.id = n.id in
             Some (Extent (List.find_index param formals))
-        | Is _ | Decreases _ -> None)
+        | Is _ | Bounded _ | Decreases _ -> None)
       requires )
+
+(* The cut [name] called again where its parameters [formals] take the
+   ranges [requires] states: each range it requires widened to hold both. *)
+let widen cx name formals requires =
+  let index (v : Ir.var) params =
+    List.find_index (fun (_, (u : Ir.var)) -> u.id = v.id) params
+  in
+  let theirs =
+    List.filter_map
+      (function
+        | Ir.Bounded (v, lo, hi) ->
+            Option.map (fun i -> (i, (lo, hi))) (index v formals)
+        | _ -> None)
+      requires
+  in
+  let widened (f : Ir.fn) =
+    let requires =
+      List.filter_map
+        (function
+          | Ir.Bounded (v, lo, hi) -> (
+              match
+                Option.bind (index v f.params) (fun i ->
+                    List.assoc_opt i theirs)
+              with
+              | Some (lo', hi') -> Some (Ir.Bounded (v, min lo lo', max hi hi'))
+              | None -> None)
+          | r -> Some r)
+        f.requires
+    in
+    { f with requires }
+  in
+  cx.out :=
+    List.map
+      (fun (f : Ir.fn) -> if f.name = name then widened f else f)
+      !(cx.out)
 
 (* Where [body], the code of a cut of [vars], only calls a cut, as a record
    that starts where its case does, in the windows it binds again: that call
@@ -793,7 +951,9 @@ let rec cut cx ~used ~ret label body vars entry =
   let body = go cx ~acc:(ref 0) ~used ~tail:true ~ret body in
   let key = key ~formals ~ret ~requires body in
   match (Hashtbl.find_opt cx.made key, forwards renamed vars pos body) with
-  | Some name, _ -> Ir.Call (name, actuals)
+  | Some name, _ ->
+      widen cx name formals requires;
+      Ir.Call (name, actuals)
   | None, Some call -> call
   | None, None ->
       used := !used + Tree.size body;
@@ -828,9 +988,62 @@ and go cx ~acc ~used ~tail ~ret e =
           acc := !acc + Tree.size call;
           call
       | _ -> go cx ~acc ~used ~tail ~ret body)
-  | None ->
+  | None -> (
       incr acc;
-      map_tail ~tail (fun ~tail -> go cx ~acc ~used ~tail ~ret) e
+      let go ~tail = go cx ~acc ~used ~tail ~ret in
+      match e with
+      | Guard g ->
+          let of_ = go ~tail:false g.of_ in
+          let at = go ~tail:false g.at in
+          let len = go ~tail:false g.len in
+          let fails = go ~tail:false g.fails in
+          let fail = go ~tail g.fail in
+          let n = match g.len with Int (_, n) -> Int64.to_int n | _ -> 0 in
+          let placed = placed cx g.win g.at n @ Ir.placed [ g.len ] 0 0 in
+          let ok = placing cx placed (fun () -> go ~tail g.ok) in
+          Guard { g with of_; at; len; fails; fail; ok }
+      | Within w ->
+          let of_ = go ~tail:false w.of_ in
+          let at = go ~tail:false w.at in
+          let placed =
+            if w.known > 0 then placed cx w.win w.at w.known else []
+          in
+          let in_ = placing cx placed (fun () -> go ~tail w.in_) in
+          Within { w with of_; at; in_ }
+      | If (c, a, b) ->
+          let c = go ~tail:false c in
+          let t = Ir.tested (range_of cx) ~holds:true c in
+          let f = Ir.tested (range_of cx) ~holds:false c in
+          let a = placing cx t (fun () -> go ~tail a) in
+          let b = placing cx f (fun () -> go ~tail b) in
+          If (c, a, b)
+      | Seq l ->
+          let rec seq = function
+            | [] -> []
+            | [ x ] -> [ go ~tail x ]
+            | x :: r ->
+                let x = go ~tail:false x in
+                x :: placing cx (Ir.checked x) (fun () -> seq r)
+          in
+          Seq (seq l)
+      | Set (x, a) ->
+          let a = go ~tail:false a in
+          forget cx [ x ];
+          Set (x, a)
+      | While (c, b) ->
+          (* The body first, as {!map_tail} visits it, where its test
+             holds. *)
+          forget cx (Ir.assigned e);
+          let t = Ir.tested (range_of cx) ~holds:true c in
+          let b = placing cx t (fun () -> go ~tail:false b) in
+          While (go ~tail:false c, b)
+      | Each { body; _ } ->
+          forget cx (Ir.assigned body);
+          map_tail ~tail go e
+      | Join _ ->
+          forget cx (Ir.assigned e);
+          map_tail ~tail go e
+      | e -> map_tail ~tail go e)
 
 (* The function [f] with its marks resolved, after the functions cut out of
    it. *)
@@ -847,6 +1060,9 @@ let fn ~taken (f : Ir.fn) =
       locals;
       out = ref [];
       made = Hashtbl.create 16;
+      facts = [];
+      ranges = Hashtbl.create 64;
+      assigned = Hashtbl.create 16;
     }
   in
   let body = go cx ~acc:(ref 0) ~used:(ref 0) ~tail:true ~ret:f.ret f.body in
