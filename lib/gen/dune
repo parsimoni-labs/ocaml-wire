@@ -8,6 +8,9 @@
  (private_modules
   lower
   lower_walk
+  lower_walk_terms
+  lower_walk_leaves
+  lower_walk_tree
   lower_check
   lower_fields
   lower_views

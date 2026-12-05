@@ -1,0 +1,468 @@
+(* The state of the one walk over a plan and the terms it builds from it:
+   the codec's expressions, the loads of fields and the guards of their
+   bytes. *)
+
+open Wire.Private
+module T = Types
+module Layout = Wire.Private.Layout
+open Plan
+
+(* What a placing walk finds, as [View_module]'s accessors place it. *)
+type target =
+  | Field of string
+  | Present of string
+  | Case of string
+  | Sub of string
+  | Node of node
+  | Assigned of string
+  | End
+
+type mode = Check | Refused | Decode | Fold of output list | Place of target
+
+(* A position in the current window: the plan variable a span's end binds,
+   plus a constant. *)
+type pos = { var : string option; at : int }
+
+(* How a failed walk answers: the value of [check'], the caller's [invalid],
+   or, in the walk that finds the error, the error at that place. *)
+type failure =
+  | Bounds
+  | Eof of { at : Ir.t; expected : Ir.t; got : Ir.t; field : string list }
+  | Check of field * check
+  | Where
+  | Action of field
+
+type w = {
+  t : Target.t;
+  vr : Ir.rep;  (** How values are held. *)
+  pr : Ir.rep;  (** How positions and sizes are held. *)
+  env : Ir.t Smap.t;  (** The term of each variable of the plan. *)
+  ranges : (int * int) Smap.t;
+  planned : (int * int) Smap.t;  (** The ranges of the plan. *)
+  facts : facts;
+  sums : (string * sum) list;
+  views : (string * int T.expr) list;  (** A bitfield over its word. *)
+  words : (string * int) list;  (** A bitfield word and its mask. *)
+  win : Ir.var;  (** The current window. *)
+  disp : int;  (** Where its position 0 lies in [win]. *)
+  limit : string;  (** The variable of its length. *)
+  guard : (Ir.var * pos * int) option;
+      (** The last guard: its window, the position it starts at and the bytes it
+          holds. *)
+  bounded : string list;  (** The spans a dispatch checked before it. *)
+  tail : bool;
+  copies : int;
+  settled : (string * bool) list;
+  live : Sset.t;
+  exported : Sset.t;
+  ranged : bool;
+  held : (int * Ir.var) list;  (** Shared words of the window, by offset. *)
+  short : bool;
+      (** Each field read in a guard of its own: the walk of a record its window
+          cuts, which names the first field that fails in it. *)
+  eofs : bool;
+      (** Each end of input met named as the codec names it ({!Eof}): where it
+          is, the bytes it needs and the field, every field of a prefix tested
+          whether it is read or not. *)
+  named : Sset.t;
+      (** The fields an end of input names: those with a check of their own, and
+          the tags of casetypes; any other names its record. *)
+  switched : Sset.t;  (** The presences of the cases of casetypes and unions. *)
+  here : int;  (** The start of the prefix being read. *)
+  fail : w -> failure -> Ir.t;
+  place : target option;
+      (** What a placing walk finds: it makes no check of the record, reads only
+          what places its target and answers there. *)
+  found : w -> pos -> Ir.t;  (** What a placing walk answers at its target. *)
+  subs : sub list;  (** The records the plan keeps apart, by their spans. *)
+  ends : (sub -> at:Ir.t -> limit:Ir.t -> Ir.t) option;
+      (** Where a record of variable size kept apart ends, or a negative [int].
+      *)
+  placed : Ir.t option;  (** The size of the span a placing walk found. *)
+}
+
+let unsupported fmt = fail_unsupported fmt
+let int rep n = Ir.Int (rep, Int64.of_int n)
+let var name ty = Ir.var name ty
+
+(* {1 Expressions} *)
+
+let conv ~from ~into e =
+  if from = into then e else Ir.Conv { from; into; sign = Signed; e }
+
+let pos_term w p =
+  let base =
+    match p.var with
+    | None -> None
+    | Some v -> (
+        match Smap.find_opt v w.env with
+        | Some e -> Some e
+        | None -> unsupported "the position %s, which no node binds" v)
+  in
+  let at = p.at + w.disp in
+  match base with
+  | None -> int w.pr at
+  | Some b when at = 0 -> b
+  | Some b -> Ir.Op (w.pr, Add, b, int w.pr at)
+
+(* The rep a term is held as, where it says. *)
+let term_rep (e : Ir.t) : Ir.rep option =
+  match e with
+  | Var { ty = Rep r; _ }
+  | Int (r, _)
+  | Op (r, _, _, _)
+  | Checked (r, _, _, _, _) ->
+      Some r
+  | Conv { into; _ } | Load { into; _ } -> Some into
+  | Length _ -> Some Int
+  | _ -> None
+
+let as_rep rep e =
+  match term_rep e with
+  | Some r when r <> rep -> conv ~from:r ~into:rep e
+  | _ -> e
+
+(* The rep a word of 8 bytes is held as: [int64], [int64_u] on OxCaml. *)
+let word_rep w = if w.vr = Ir.Int then Ir.I64 else w.vr
+
+let lookup w v =
+  match List.assoc_opt v w.settled with
+  | Some b -> `Settled b
+  | None -> (
+      match Smap.find_opt v w.env with
+      | Some e -> `Term e
+      | None -> unsupported "the variable %s, which no node binds" v)
+
+(* The quotient ([Div]) or the remainder ([Rem]) of [a] and [b] read as
+   unsigned words, by signed operations as [Int64.unsigned_div] computes
+   them, and 0 for a zero divisor, which only bytes changed after their
+   check give. *)
+let unsigned_divide rep (o : Ir.op) a b =
+  let n = var "n" (Rep rep) and d = var "d" (Rep rep) in
+  let q = var "q" (Rep rep) and r = var "r" (Rep rep) in
+  let zero = int rep 0 and one = int rep 1 in
+  let below x y = Ir.Cmp (rep, Unsigned, Lt, x, y) in
+  let past x y ~ok ~over = Ir.If (below x y, ok, over) in
+  let large =
+    match o with
+    | Div -> past (Var n) (Var d) ~ok:zero ~over:one
+    | _ ->
+        past (Var n) (Var d) ~ok:(Var n) ~over:(Ir.Op (rep, Sub, Var n, Var d))
+  in
+  let small =
+    let half = Ir.Op (rep, Div, Ir.Op (rep, Shr, Var n, int Int 1), Var d) in
+    Ir.Let
+      ( q,
+        Ir.Op (rep, Shl, half, int Int 1),
+        Ir.Let
+          ( r,
+            Ir.Op (rep, Sub, Var n, Ir.Op (rep, Mul, Var q, Var d)),
+            match o with
+            | Div ->
+                past (Var r) (Var d) ~ok:(Var q)
+                  ~over:(Ir.Op (rep, Add, Var q, one))
+            | _ ->
+                past (Var r) (Var d) ~ok:(Var r)
+                  ~over:(Ir.Op (rep, Sub, Var r, Var d)) ) )
+  in
+  Ir.Let
+    ( n,
+      a,
+      Ir.Let
+        ( d,
+          b,
+          Ir.If
+            ( Ir.Cmp (rep, Signed, Eq, Var d, zero),
+              zero,
+              Ir.If (Ir.Cmp (rep, Signed, Lt, Var d, zero), large, small) ) ) )
+
+(* [e], an integer that reads a field of 64 bits or leaves the native int,
+   as the word it is computed on, unsigned, as the codec computes it
+   ([Expr_compiler.wide_of]): 3D proves it within 64 bits. *)
+let rec wide : w -> int T.expr -> Ir.t =
+ fun w e ->
+  let wr = word_rep w in
+  let op o a b = Ir.Op (wr, o, wide w a, wide w b) in
+  let distance (b : int T.expr) =
+    match b with
+    | T.Int n -> int Int n
+    | b -> conv ~from:w.vr ~into:Int (expr w b)
+  in
+  let mask m a = Ir.Op (wr, And, wide w a, Ir.Int (wr, m)) in
+  match e with
+  | T.Int n -> int wr n
+  | T.Ref (T.I, v) -> (
+      match lookup w v with `Settled _ -> int wr 0 | `Term t -> as_rep wr t)
+  | T.Add (a, b) -> op Add a b
+  | T.Sub (a, b) -> op Sub a b
+  | T.Mul (a, b) -> op Mul a b
+  | T.Div (a, b) -> unsigned_divide wr Div (wide w a) (wide w b)
+  | T.Mod (a, b) -> unsigned_divide wr Rem (wide w a) (wide w b)
+  | T.Land (a, b) -> op And a b
+  | T.Lor (a, b) -> op Or a b
+  | T.Lxor (a, b) -> op Xor a b
+  | T.Lnot a -> Ir.Op (wr, Xor, wide w a, int wr (-1))
+  | T.Lsl (a, b) -> Ir.Op (wr, Shl, wide w a, distance b)
+  | T.Lsr (a, b) -> Ir.Op (wr, Shr, wide w a, distance b)
+  | T.Cast (`U8, a) -> mask 0xffL a
+  | T.Cast (`U16, a) -> mask 0xffffL a
+  | T.Cast (`U32, a) -> mask 0xffff_ffffL a
+  | T.Cast (`U64, a) -> wide w a
+  | T.If_then_else (c, a, b) -> Ir.If (expr w c, wide w a, wide w b)
+  | _ -> unsupported "the expression %a on 64 bits" T.pp_expr e
+
+(* [e], over the 64 bits of fields, as its word. *)
+and wide64 : w -> int64 T.expr -> Ir.t =
+ fun w e ->
+  let wr = word_rep w in
+  match e with
+  | T.Int64 n -> Ir.Int (wr, n)
+  | T.Ref (T.I64, v) -> wide w (T.Ref (T.I, v))
+  | T.Land64 (a, b) -> Ir.Op (wr, And, wide64 w a, wide64 w b)
+  | T.Lsr64 (a, T.Int n) -> Ir.Op (wr, Shr, wide64 w a, int Int n)
+  | _ -> unsupported "the expression %a on 64 bits" T.pp_expr e
+
+and expr : type a. w -> a T.expr -> Ir.t =
+ fun w e ->
+  let vr = w.vr in
+  let arith o (a : int T.expr) (b : int T.expr) =
+    let f = match o with Ir.Add -> ( + ) | Sub -> ( - ) | _ -> ( * ) in
+    let checked =
+      match o with
+      | Ir.Add -> T.checked_add
+      | Sub -> T.checked_sub
+      | _ -> T.checked_mul
+    in
+    ignore f;
+    if fits w.ranges checked a b then Ir.Op (vr, o, expr w a, expr w b)
+    else Ir.Checked (vr, o, expr w a, expr w b, w.fail w Bounds)
+  in
+  let divide o a (b : int T.expr) =
+    if fst (range w.ranges b) > 0 then Ir.Op (vr, o, expr w a, expr w b)
+    else Ir.Checked (vr, o, expr w a, expr w b, int vr 0)
+  in
+  let cmp : type b. Ir.cmp -> b T.expr -> b T.expr -> Ir.t =
+   fun c a b ->
+    match (as_int a, as_int b, as_int64 a, as_int64 b) with
+    | Some x, Some y, _, _ when past_native w.ranges x || past_native w.ranges y
+      ->
+        Ir.Cmp (word_rep w, Unsigned, c, wide w x, wide w y)
+    | _, _, Some x, Some y ->
+        Ir.Cmp (word_rep w, Unsigned, c, wide64 w x, wide64 w y)
+    | _ -> (
+        match (a, b) with
+        | ( ( T.Bool _ | T.Eq _ | T.Ne _ | T.Lt _ | T.Le _ | T.Gt _ | T.Ge _
+            | T.And _ | T.Or _ | T.Not _ ),
+            _ ) ->
+            Ir.Cmp (vr, Signed, c, expr w a, expr w b)
+        | _ -> Ir.Cmp (vr, Signed, c, expr w a, expr w b))
+  in
+  match as_int e with
+  | Some x when reads_word w.ranges x ->
+      conv ~from:(word_rep w) ~into:vr (wide w x)
+  | _ -> (
+      match e with
+      | T.Int n -> int vr n
+      | T.Bool b -> Ir.Bool b
+      | T.Ref (T.I, v) -> (
+          match lookup w v with
+          | `Settled _ -> int vr 0
+          | `Term t -> as_rep vr t)
+      | T.Add (a, b) -> arith Add a b
+      | T.Sub (a, b) -> arith Sub a b
+      | T.Mul (a, b) -> arith Mul a b
+      | T.Div (a, b) -> divide Div a b
+      | T.Mod (a, b) -> divide Rem a b
+      | T.Land (a, b) -> Ir.Op (vr, And, expr w a, expr w b)
+      | T.Lor (a, b) -> Ir.Op (vr, Or, expr w a, expr w b)
+      | T.Lxor (a, b) -> Ir.Op (vr, Xor, expr w a, expr w b)
+      | T.Lnot a -> Ir.Op (vr, Xor, expr w a, int vr (-1))
+      | T.Lsl (a, b) ->
+          let v = Ir.Op (vr, Shl, expr w a, expr w b) in
+          if vr = Ir.Int || fst (range w.ranges e) >= 0 then v
+          else Ir.Op (vr, Sar, Ir.Op (vr, Shl, v, int Int 1), int Int 1)
+      | T.Lsr (a, b) ->
+          let x =
+            if vr = Ir.Int || fst (range w.ranges a) >= 0 then expr w a
+            else Ir.Op (vr, And, expr w a, Ir.Int (vr, Int64.max_int))
+          in
+          Ir.Op (vr, Shr, x, expr w b)
+      | T.Eq (a, b) -> cmp Eq a b
+      | T.Ne (a, b) -> cmp Ne a b
+      | T.Lt (a, b) -> cmp Lt a b
+      | T.Le (a, b) -> cmp Le a b
+      | T.Gt (a, b) -> cmp Gt a b
+      | T.Ge (a, b) -> cmp Ge a b
+      | T.And (a, b) -> Ir.And (expr w a, expr w b)
+      | T.Or (a, b) -> Ir.Or (expr w a, expr w b)
+      | T.Not a -> Ir.Not (expr w a)
+      | T.Cast (`U8, a) -> Ir.Op (vr, And, expr w a, int vr 0xff)
+      | T.Cast (`U16, a) -> Ir.Op (vr, And, expr w a, int vr 0xffff)
+      | T.Cast (`U32, a) -> Ir.Op (vr, And, expr w a, int vr 0xffff_ffff)
+      | T.Cast (`U64, a) -> expr w a
+      | T.If_then_else (c, a, b) -> Ir.If (expr w c, expr w a, expr w b)
+      | _ -> unsupported "the expression %a" T.pp_expr e)
+
+(* A value held as [w.vr], as a position. *)
+let to_pos w e = conv ~from:w.vr ~into:w.pr e
+
+(* {1 State} *)
+
+let bind w name e = { w with env = Smap.add name e w.env }
+
+let refine w conds =
+  let ranges, facts = refined w.ranges w.facts conds in
+  { w with ranges; facts }
+
+(* [cond] under what the walk knows, where every variable that leaves it is
+   one the walk fixed by a test. *)
+let fixed ?owner w (cond : bool T.expr) =
+  let c = specialise w.facts cond in
+  let refs e = Sset.of_list (T.collect_refs e) in
+  let read = refs cond in
+  let read = match owner with Some v -> Sset.add v read | None -> read in
+  let gone = Sset.diff read (refs c) in
+  if Sset.for_all (fun v -> List.mem_assoc v w.facts.integers) gone then c
+  else cond
+
+let check ?owner w failure cond k =
+  match fixed ?owner w cond with
+  | T.Bool true -> k w
+  | cond -> Ir.If (Ir.Not (expr w cond), w.fail w failure, k w)
+
+(* {1 Loads} *)
+
+let bytes_of_base = Bitfield.byte_size
+let endian : T.endian -> Ir.endian = function Big -> Big | Little -> Little
+
+let base_endian : T.bitfield_base -> Ir.endian = function
+  | T.U8 -> Big
+  | T.U16 e | T.U32 e -> endian e
+
+let mask bits = if bits >= 63 then -1 else (1 lsl bits) - 1
+
+(* The [bytes] bytes at [k] of the window, unsigned, from a shared word
+   [(a, x)] that holds them. *)
+let from_word w (a, x) ~k ~bytes =
+  let wr = word_rep w in
+  let s = 8 * (a + 8 - k - bytes) in
+  let v = if s = 0 then Ir.Var x else Ir.Op (wr, Shr, Var x, int Int s) in
+  let v =
+    if s + (8 * bytes) >= 64 then v
+    else Ir.Op (wr, And, v, Ir.Int (wr, Int64.of_int (mask (8 * bytes))))
+  in
+  conv ~from:wr ~into:w.vr v
+
+let word_holding ~words ~k ~bytes =
+  List.find_opt (fun (a, _) -> a <= k && k + bytes <= a + 8) words
+
+(* The bytes the guard window [g] holds, where [w]'s last guard opened it. *)
+let held_bytes w (g : Ir.var) =
+  match w.guard with Some (g', _, n) when g'.id = g.id -> Some n | _ -> None
+
+(* A 16-bit value at [k] of [g] read through the 32-bit load that ends or
+   starts on it inside the bytes [g] holds, as the emitter reads one where
+   values are [int64_u] ([Access.u16_in_word]): one load and one byte swap,
+   with none of the sign and zero extensions a 16-bit swap costs. *)
+let u16_in_word w g ~k ~endian =
+  let vr = w.vr in
+  let load at : Ir.t =
+    Load { win = g; at; width = W32; endian; sign = Signed; into = vr }
+  in
+  let low x = Ir.Op (vr, And, x, int vr 0xffff) in
+  let high x = low (Ir.Op (vr, Shr, x, int Int 16)) in
+  match (vr, held_bytes w g, endian) with
+  | Ir.U64, Some _, Ir.Big when k >= 2 -> Some (low (load (k - 2)))
+  | Ir.U64, Some n, Ir.Big when k + 4 <= n -> Some (high (load k))
+  | Ir.U64, Some n, Ir.Little when k + 4 <= n -> Some (low (load k))
+  | Ir.U64, Some _, Ir.Little when k >= 2 -> Some (high (load (k - 2)))
+  | _ -> None
+
+(* An unsigned value of [bytes] bytes at [k] of the guard window [g]. *)
+let unsigned w g ~words ~k ~bytes ~endian:e =
+  match (word_holding ~words ~k ~bytes, e) with
+  | Some word, Ir.Big when bytes > 1 || w.vr <> w.pr || w.vr = Int ->
+      from_word w word ~k ~bytes
+  | _ -> (
+      match if bytes = 2 then u16_in_word w g ~k ~endian:e else None with
+      | Some v -> v
+      | None ->
+          let width : Ir.width =
+            match bytes with
+            | 1 -> W8
+            | 2 -> W16
+            | 4 -> W32
+            | n -> unsupported "a load of %d bytes" n
+          in
+          Ir.Load
+            { win = g; at = k; width; endian = e; sign = Unsigned; into = w.vr }
+      )
+
+(* {1 Bounds} *)
+
+(* The bytes of the window past [p], held as its limit is. *)
+let room w p =
+  let limit = Smap.find w.limit w.env in
+  let lr = Option.value ~default:w.pr (term_rep limit) in
+  let room =
+    match p.var with
+    | None -> limit
+    | Some v -> Ir.Op (lr, Sub, limit, as_rep lr (Smap.find v w.env))
+  in
+  (lr, if p.at = 0 then room else Ir.Op (lr, Sub, room, int lr p.at))
+
+let covered w p need =
+  match w.guard with
+  | Some (g, gp, n)
+    when gp.var = p.var && gp.at <= p.at && p.at - gp.at + need <= n ->
+      Some (g, p.at - gp.at)
+  | _ -> None
+
+(* [k] with the guard of [need] bytes at [p]: the window [p] starts in a guard
+   already, or a new one. *)
+let bound ?(failure = Bounds) w p need k =
+  match covered w p need with
+  | Some (g, d) -> k w g d
+  | None ->
+      let ends = extent p.at need in
+      let g = var "g" Window in
+      let lr, room = room w { p with at = 0 } in
+      let fails = Ir.Cmp (lr, Signed, Lt, room, int lr ends) in
+      let at = pos_term w { p with at = 0 } in
+      let len = if ends >= beyond then need else ends in
+      Ir.Guard
+        {
+          win = g;
+          of_ = Var w.win;
+          at;
+          len = int w.pr len;
+          fails;
+          rest = None;
+          ok = k { w with guard = Some (g, { p with at = 0 }, len) } g p.at;
+          fail = w.fail w failure;
+        }
+
+(* What a walk that names the end of input ([eofs]) answers where the
+   [expected] bytes at [p] leave its window, naming [field]: the codec's end
+   of input there. Any other walk fails on its bounds. *)
+let short_at w p ~expected ~field =
+  if not w.eofs then Bounds
+  else
+    let lr, room = room w p in
+    Eof
+      {
+        at = conv ~from:w.pr ~into:Int (pos_term w p);
+        expected;
+        got = conv ~from:lr ~into:Int room;
+        field;
+      }
+
+(* The record that holds [f], by its path. *)
+let record_of (f : field) =
+  match List.rev f.path with _ :: r -> List.rev r | [] -> []
+
+(* The field an end of input in [f] names: [f] itself where it has a check
+   of its own or is a casetype's tag, its record otherwise. *)
+let named_by w (f : field) =
+  if Sset.mem f.id w.named then match f.path with [] -> [ f.name ] | p -> p
+  else record_of f
