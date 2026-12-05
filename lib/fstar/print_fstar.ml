@@ -1001,7 +1001,8 @@ let to_end_req st =
   Fmt.str "%s0 <= %s /\\ %s <= P.length %s" st.pre st.w.pos st.w.pos st.w.buf
 
 (* The theorem of a writer at an offset: the fold to the end of the buffer,
-   for any visitor. *)
+   for any visitor, one query per path and output (a record of fourteen
+   bitfields is past Z3 as one). *)
 let to_end_theorem st outs =
   let w = st.w in
   let vt =
@@ -1015,6 +1016,9 @@ let to_end_theorem st outs =
     Fmt.str "Flat.%s %s fl_invalid fl_valid %s" st.set (xs_of w)
       (to_end_slice w w.buf)
   in
+  let names =
+    unfold st st.names [ "`%Flat.flat"; Fmt.str "`%%Flat.%s" st.set ]
+  in
   Fmt.str
     "(* %s leaves a record the fold reads as the one before, with %s as its \
      value. *)\n\
@@ -1024,9 +1028,10 @@ let to_end_theorem st outs =
     \                   %s)\n\
     \  = assert (%s ==\n\
     \            %s)\n\
-    \      by (T.norm [delta_only [%s]; zeta; iota; primops]; T.smt ())\n"
+    \      by (T.norm [delta_only [%s]; zeta; iota; primops];\n\
+    \          WireGen.Tac.split_writes [%s])\n"
     w.wfn.name (with_ w) w.wfn.name vt st.bs (to_end_req st) lhs rhs lhs rhs
-    (unfold st st.names [ "`%Flat.flat"; Fmt.str "`%%Flat.%s" st.set ])
+    names names
 
 (* A writer of every output that raises where the record it wrote fails
    its check leaves one the fold reads back. *)
