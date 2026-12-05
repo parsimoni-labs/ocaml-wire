@@ -22,8 +22,8 @@ let test_fold () =
   let v = section (rs ~fold:[] Packet_stack.codec) "fn fold_frame" in
   let validation = has "validation only" v in
   validation "fn fold_frame(frame: &[u8]) -> Option<i64> {";
-  validation "if ((bw < 69i64) || (bw > 79i64)) { None }";
-  validation " >= 8i64)) { None }";
+  validation "if ((bw < 69i64) || (bw > 79i64)) { return None }";
+  validation " >= 8i64)) { return None }";
   validation " == 2048i64) {";
   validation " == 6i64) {";
   validation " == 17i64) {"
@@ -89,10 +89,11 @@ let test_arithmetic () =
     "(7i64.checked_rem(f1_x).unwrap_or(0i64) == 0i64)";
   let sized = src Schemas.sized in
   has "sized" sized "if ((lsr(f1_n, 16i64) * lsr(f1_n, 16i64)) != 1i64) {";
-  has "sized" sized "if (n > ((frame.len() as i64) - 4i64)) { None }";
+  has "sized" sized "if (n > ((frame.len() as i64) - 4i64)) { return None }";
   Alcotest.(check bool)
     "sized: no test for a negative size" false (contains sized "< 0");
-  has "packet" (src Packet_stack.codec) "if (n_5 > (n_3 - 8i64)) { None }"
+  has "packet" (src Packet_stack.codec)
+    "if (n_5 > (n_3 - 8i64)) { return None }"
 
 (* A closed enum's membership is a check like any other. *)
 let test_enum () =

@@ -12,6 +12,7 @@ let refuse fmt = Fmt.invalid_arg ("Print_rust.rs: " ^^ fmt)
 
 module Names = Wire.Private.Names
 open Rust_ops
+open Rust_tree
 
 (* The name a field was given, from the OCaml label lowering names it by:
    [type_] is the field [type], escaped for OCaml. *)
@@ -165,42 +166,6 @@ type m = {
       (** The path of [Cell]: its name, which the module imports, unless one of
           its types takes it. *)
 }
-
-let error_terms : Ir.error -> Ir.t list = function
-  | Eof { expected; got } -> [ expected; got ]
-  | Enum (t, _) | Tag t | Range t -> [ t ]
-  | Constraint (_, t) -> Option.to_list t
-  | Static _ -> []
-
-let children : Ir.t -> Ir.t list = function
-  | Var _ | Int _ | Bool _ | Length _ | Load _ | Extern _ | Invalid_arg _
-  | Str _ ->
-      []
-  | Op (_, _, a, b) | Cmp (_, _, _, a, b) | And (a, b) | Or (a, b) -> [ a; b ]
-  | Let (_, a, b) | Mut (_, a, b) | Let_tuple (_, a, b) | While (a, b) ->
-      [ a; b ]
-  | Checked (_, _, a, b, c) | If (a, b, c) -> [ a; b; c ]
-  | Not a | Wrap (_, a) | Unwrap (_, a) | Index (_, a) | Fail a | Return a ->
-      [ a ]
-  | Set (_, a) | Get (a, _) | Lambda (_, a) -> [ a ]
-  | Conv { e; _ } -> [ e ]
-  | Store { value; _ } -> [ value ]
-  | Guard g -> [ g.of_; g.at; g.len; g.ok; g.fail ]
-  | Within w -> [ w.of_; w.at; w.in_ ]
-  | Seq l | Tuple l | Make (_, l) | Lane (_, l) | Jump (_, l) -> l
-  | Switch (a, cases, d) -> a :: d :: List.map snd cases
-  | Match (a, cases) -> a :: List.map (fun (_, _, e) -> e) cases
-  | Each { over = Chunks (_, n); body; _ } -> [ n; body ]
-  | Each { over = Pairs _ | Items _; body; _ } -> [ body ]
-  | Join { body; in_; _ } -> [ body; in_ ]
-  | Call (_, args) | Rt (_, args) -> List.map snd args
-  | Apply (f, args) -> f :: List.map snd args
-  | Err { at; error; _ } -> at :: error_terms error
-  | Catch { body; handler; _ } -> [ body; handler ]
-
-let rec iter f e =
-  f e;
-  List.iter (iter f) (children e)
 
 let rec fns_of items =
   List.concat_map
@@ -556,6 +521,9 @@ type cx = {
       (** The type the value printed takes, where it holds bytes of a constant
           size: a tail of the function, a [let], an element. *)
   ret : Ir.ty;  (** The function's. *)
+  tails : (string, unit) Hashtbl.t;
+      (** The joins whose value is the function's: each other exit of the code
+          after one returns. *)
 }
 
 let fresh cx base =
@@ -1458,9 +1426,15 @@ and within cx b ~k (w : within) =
   end;
   stmts cx b ~k w.in_
 
-(* A join is a closure its cases call. A Rust closure cannot call itself,
-   so a join whose body jumps to it, a loop, is refused: lowering writes
-   that loop as a [While] for Rust. *)
+(* A join whose value is the function's, and whose jumps are all exits of
+   the code after it, binds its parameters to that code: a block in which
+   each jump is the tuple of its arguments and each other exit returns, as
+   Wire_rust bound the outputs of a dispatch. LLVM merges the paths into the
+   one copy of the join's body, where it keeps a closure the cases call
+   apart. Any other join, and one with a join inside that is a closure an
+   exit would return from, is that closure. A Rust closure cannot call
+   itself, so a join whose body jumps to it, a loop, is refused: lowering
+   writes that loop as a [While] for Rust. *)
 and join cx b ~k (j : join) =
   let rec jumps = function
     | Ir.Jump (n, _) when n = j.j -> true
@@ -1468,6 +1442,35 @@ and join cx b ~k (j : join) =
   in
   if jumps j.j_body then
     refuse "the join %s jumps to itself: a Rust closure cannot call itself" j.j;
+  let params : Ir.ty = Tuple (List.map (fun (v : Ir.var) -> v.ty) j.params) in
+  let returns = function
+    | Ir.Join x -> exists (function Ir.Return _ -> true | _ -> false) x.body
+    | _ -> false
+  in
+  let tail =
+    k = Value && (not cx.in_join) && Hashtbl.mem cx.tails j.j
+    && match cx.exit with Closure _ -> false | _ -> true
+  in
+  let bound =
+    if not tail then None
+    else
+      match
+        results j.j j.j_in
+          ~jump:(fun args -> Ir.Tuple args)
+          ~exit:(fun e -> Ir.Return e)
+      with
+      | Some in_ when not (exists returns in_) -> Some in_
+      | _ -> None
+  in
+  match bound with
+  | Some in_ ->
+      line cx b "let %s: %s = %s;" (tuple_pat cx j.params)
+        (ty cx.m ~lt:"'_" ~top:false params)
+        (block (plain cx) in_);
+      stmts cx b ~k j.j_body
+  | None -> closure cx b ~k j
+
+and closure cx b ~k (j : join) =
   let n = fresh cx j.j in
   let inner = { cx with exit = Closure ("the join " ^ j.j); in_join = true } in
   let p (v : Ir.var) =
@@ -1597,6 +1600,9 @@ let fn_cx m ind (f : Ir.fn) ~self =
       ind = ind + 1;
       want = (if has_fixed f.ret then Some f.ret else None);
       ret = f.ret;
+      tails =
+        (if Option.is_none (shown m f) then tail_joins f.body
+         else Hashtbl.create 0);
     }
   in
   Hashtbl.replace cx.used "self" ();

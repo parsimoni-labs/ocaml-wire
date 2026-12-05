@@ -459,6 +459,23 @@ let test_join () =
              body = Jump ("go", [ Var y ]);
              in_ = Jump ("go", [ Var x ]);
            }));
+  (* A join the code after it reaches only from an exit is that code bound
+     to its parameters, each other exit returning. *)
+  check "join at the tail"
+    "let y: i64 = { if (x < 0i64) { return None } else { x } };\nSome(y)"
+    (body ~params:[ x ] ~ret:(Option int_)
+       (Join
+          {
+            name = "j";
+            params = [ y ];
+            body = Make ("Some", [ Var y ]);
+            in_ =
+              If
+                ( Cmp (Int, Signed, Lt, Var x, int 0),
+                  Make ("None", []),
+                  Jump ("j", [ Var x ]) );
+          }));
+  let z = var "z" (Option int_) in
   refused "Fail inside the join j" (fun () ->
       body ~params:[ x ] ~ret:(Option int_)
         (Join
@@ -468,7 +485,7 @@ let test_join () =
              body =
                Fail
                  (Err { at = int 0; field = []; error = Static Zero_divisor });
-             in_ = Jump ("j", [ Var x ]);
+             in_ = Let (z, Jump ("j", [ Var x ]), Var z);
            }))
 
 let test_lambda () =

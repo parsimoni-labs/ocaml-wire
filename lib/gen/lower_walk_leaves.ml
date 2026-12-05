@@ -156,11 +156,15 @@ let load_word w g (a, x) acc =
   Ir.Let (x, load, acc)
 
 (* The words of the live fields of a prefix at [k] of [g]: shared 64-bit
-   words, then the word of each live bitfield. *)
+   words, then the word of each live bitfield. Rust shares none: a field is
+   read at its own width from the guard's array, and LLVM merges adjacent
+   loads itself, where the shifts and masks out of a shared word cost
+   instructions on every path. *)
 let load_words w g ~k ~size ~constant ~lo ~hi ~later live body =
   let at f = { f with offset = extent k f.offset } in
   let fresh =
-    if w.vr = Ir.I64 then
+    if w.t.slices then []
+    else if w.vr = Ir.I64 then
       Wide_loads.shared_words
         ~held:(List.map fst (if constant then w.held else []))
         ~lo ~hi ~later (List.map at live)
