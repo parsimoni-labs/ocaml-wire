@@ -611,7 +611,7 @@ let () =
   let ppf = Format.formatter_of_buffer lib in
   Fmt.pf ppf "%s@\n" Diff_glue.rust_prelude;
   List.iter (pp_case ppf) cases;
-  Diff_glue.pp_rust_dispatch ppf (List.map (fun c -> c.id) cases);
+  Diff_glue.pp_rust_dispatch ppf (List.map (fun c -> (c.id, c.label)) cases);
   Fmt.flush ppf ();
   write (Filename.concat dir "lib.rs") (Buffer.contents lib);
   let idx = Buffer.create 65536 in

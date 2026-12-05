@@ -601,7 +601,8 @@ let rust dir =
       List.iter (Fmt.pf ppf "mod %s;@\n") listed;
       Fmt.pf ppf "@\n";
       List.iter (pp_rust_call ppf) cases;
-      pp_rust_dispatch ppf (List.map (fun c -> c.id) cases);
+      pp_rust_dispatch ppf
+        (List.map (fun c -> (c.id, fst (List.nth codecs c.id))) cases);
       Fmt.pf ppf "@.")
 
 let usage () =

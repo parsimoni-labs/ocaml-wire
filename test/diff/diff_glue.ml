@@ -390,6 +390,7 @@ let rust_prelude =
 
 extern "C" {
     fn abort() -> !;
+    fn write(fd: i32, buf: *const u8, n: usize) -> isize;
     fn malloc(size: usize) -> *mut u8;
     fn posix_memalign(out: *mut *mut u8, align: usize, size: usize) -> i32;
     fn free(p: *mut u8);
@@ -416,8 +417,49 @@ unsafe impl core::alloc::GlobalAlloc for Malloc {
 #[global_allocator]
 static ALLOCATOR: Malloc = Malloc;
 
+// The call [wire_rs_call] runs: its arguments and its input, which a panic
+// names.
+static ARGS: core::sync::atomic::AtomicPtr<i64> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+static NARGS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+static INPUT: core::sync::atomic::AtomicPtr<u8> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+static LEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+struct Stderr;
+
+impl core::fmt::Write for Stderr {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        unsafe { write(2, s.as_ptr(), s.len()) };
+        Ok(())
+    }
+}
+
+// A module that panics fails the test: the crate cannot unwind, so the
+// panic names the codec, the operation and the input on stderr, as a
+// mismatch does, then aborts.
 #[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    use core::fmt::Write;
+    use core::sync::atomic::Ordering::Relaxed;
+    let mut e = Stderr;
+    let (args, nargs) = (ARGS.load(Relaxed), NARGS.load(Relaxed));
+    if !args.is_null() && nargs >= 4 {
+        let a = unsafe { core::slice::from_raw_parts(args, nargs) };
+        let input = unsafe { core::slice::from_raw_parts(INPUT.load(Relaxed), LEN.load(Relaxed)) };
+        let op = match a[0] {
+            0 => "validate",
+            1 => "decode",
+            2 => "encode",
+            3 => "set",
+            4 => "check",
+            _ => "fold",
+        };
+        let _ = write!(e, "{}: {} (operation {}) at offset {} panics on \"", label(a[1]), op, a[0], a[3]);
+        for b in input {
+            let _ = write!(e, "\\x{:02x}", b);
+        }
+        let _ = writeln!(e, "\"");
+    }
+    let _ = writeln!(e, "{}", info);
     unsafe { abort() }
 }
 
@@ -653,7 +695,22 @@ let pp_rust_fold ppf i (name, ls) =
     i w w name name name name name (pp_closure ~each:true) ls name name
     (pp_closure ~each:false) ls name
 
-let pp_rust_dispatch ppf ids =
+let pp_rust_dispatch ppf cases =
+  let rust_string l =
+    String.concat ""
+      (List.map
+         (function
+           | ('"' | '\\') as c -> Fmt.str "\\%c" c
+           | c when c < ' ' || c > '~' -> Fmt.str "\\x%02x" (Char.code c)
+           | c -> String.make 1 c)
+         (List.of_seq (String.to_seq l)))
+  in
+  Fmt.pf ppf "// The label of each case, which a panic names.@\n";
+  Fmt.pf ppf "fn label(id: i64) -> &'static str {@\n    match id {@\n";
+  List.iter
+    (fun (id, l) -> Fmt.pf ppf "        %d => \"%s\",@\n" id (rust_string l))
+    cases;
+  Fmt.pf ppf "        _ => \"no case\",@\n    }@\n}@\n@\n";
   Fmt.pf ppf
     "// The offsets and lengths of an index, as the [usize]s their bits are.@\n\
      fn usizes(a: &[i64]) -> &[usize] {@\n\
@@ -671,6 +728,11 @@ let pp_rust_dispatch ppf ids =
      pub unsafe extern \"C\" fn wire_rs_call(args: *const i64, nargs: usize, \
      buf: *const u8, len: usize, out: *mut u8, out_len: usize, res: *mut i64, \
      nres: usize, txt: *mut u8, txt_len: usize) -> i32 {@\n\
+    \    use core::sync::atomic::Ordering::Relaxed;@\n\
+    \    ARGS.store(args as *mut i64, Relaxed);@\n\
+    \    NARGS.store(nargs, Relaxed);@\n\
+    \    INPUT.store(buf as *mut u8, Relaxed);@\n\
+    \    LEN.store(len, Relaxed);@\n\
     \    let a = core::slice::from_raw_parts(args, nargs);@\n\
     \    let buf = core::slice::from_raw_parts(buf, len);@\n\
     \    let out = core::slice::from_raw_parts_mut(out, out_len);@\n\
@@ -678,7 +740,7 @@ let pp_rust_dispatch ppf ids =
     \    let txt = core::slice::from_raw_parts_mut(txt, txt_len);@\n\
     \    match a[1] {@\n";
   List.iter
-    (fun id ->
+    (fun (id, _) ->
       Fmt.pf ppf "        %d => g%d::call(a, buf, out, res, txt),@\n" id id)
-    ids;
+    cases;
   Fmt.pf ppf "        _ => -1,@\n    }@\n}@\n"

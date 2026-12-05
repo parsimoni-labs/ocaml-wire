@@ -117,8 +117,10 @@ end
 
 val rust_prelude : string
 (** [rust_prelude] is the head of the [lib.rs] of a Rust form: a [no_std] crate
-    on the C library's allocator, [Out], which writes a field as an [i64], and
-    [errors!], which writes a module's error in the cells of [Diff_rust]. *)
+    on the C library's allocator, whose panic writes the label, the operation
+    and the input of the call it stops on stderr before it aborts, [Out], which
+    writes a field as an [i64], and [errors!], which writes a module's error in
+    the cells of [Diff_rust]. *)
 
 val pp_rust_fold :
   Format.formatter -> int -> string * Fold_paths.leaf list -> unit
@@ -128,6 +130,7 @@ val pp_rust_fold :
     [Diff_rust] place, and 15, 16, 17 and 20 through [for_each]. It reads [op],
     [a], [buf], [off] and [len] as [usize]s, [neg], [res] and [txt]. *)
 
-val pp_rust_dispatch : int list Fmt.t
+val pp_rust_dispatch : (int * string) list Fmt.t
 (** [pp_rust_dispatch] writes [wire_rs_call], the C entry point that runs
-    operation [args[0]] of the case [args[1]], [g<id>::call], one per id. *)
+    operation [args[0]] of the case [args[1]], [g<id>::call], one per id and
+    label, and [label], the label a panic names. *)
