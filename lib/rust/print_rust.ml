@@ -2,7 +2,7 @@
    today: a guard is [split_first_chunk] on a slice, a checked operation is
    [checked_*], a mutable local is [let mut], slots are [chunks_exact] and
    frames a [zip] of their offsets and lengths, the error is the module's
-   [Error] with its [Path] and [Kind], and the prelude is [Rust_prelude]'s,
+   [Error] with its [Path] and [Kind], and the prelude is [Prelude]'s,
    Wire_rust's own. The printer decides nothing: a guard's [fails] is
    lowering's test for the targets that cancel bounds, and Rust's slices
    make the split the test. *)
@@ -1555,16 +1555,15 @@ let rs (modl : Ir.modl) =
     doc b 0 ~prefix:"//!" modl.doc;
     out b 0 "//!"
   end;
-  List.iter (out b 0 "%s")
-    (Rust_prelude.header ~codec:modl.name ~vec ~slots ~words);
+  List.iter (out b 0 "%s") (Prelude.header ~codec:modl.name ~vec ~slots ~words);
   out b 0 "";
   out b 0 "/// The most field names on the path to a field.";
   out b 0 "const DEPTH: usize = %d;" depth;
   out b 0 "";
-  Buffer.add_string b Rust_prelude.error;
+  Buffer.add_string b Prelude.error;
   Buffer.add_char b '\n';
-  Buffer.add_string b Rust_prelude.shifts;
+  Buffer.add_string b Prelude.shifts;
   Buffer.add_char b '\n';
-  if records then Buffer.add_string b Rust_prelude.records;
+  if records then Buffer.add_string b Prelude.records;
   items m b 0 modl.items;
   Buffer.contents b

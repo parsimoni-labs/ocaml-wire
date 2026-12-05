@@ -2,23 +2,23 @@ open Wire.Private
 open Layout
 module T = Types
 open Wire_gen.Plan
-open Legacy_planner
-open Record_module
-open Scan_module
 
-(* The generator is built in phases, one module each, in dependency order:
-   [Wire_gen.Plan] (a codec read as a plan of nodes), [Emitter] (the checks and reads
-   of a plan as OCaml text), then the parts of the one module of a codec,
-   [Record_module] (a fixed record's members), [Scan_module] (the walks and
-   folds) and [View_module] (the views), which [Writer] puts together with
-   their interface ([Interface]). This module holds the interface. *)
+(* The module of a codec is the code tree {!Wire_gen.ir} lowers for the
+   target, printed by [Print_ocaml]. [Fstar_module] and the decisions of
+   {!Legacy_planner} still read the emitter the tree replaces ([Writer] and
+   the modules it puts together), until the F* proof is printed from the same
+   tree. *)
 
 type target = [ `OCaml | `OxCaml ]
-type map = { path : string; ocaml : string; typ : Wire_gen.Plan.typ }
+type map = Wire_gen.map
 
-let map path ~typ m = { path; ocaml = typ; typ = Typ m }
-let named = Option.map (List.map (fun m -> (m.path, m.ocaml, m.typ)))
-let outputs = scanner_fields
+let map = Wire_gen.map
+
+let outputs c =
+  match Wire_gen.Parts.walk_plan c with
+  | plan -> List.map (fun (o : output) -> (o.name, o.is_bool)) plan.outputs
+  | exception Unsupported why ->
+      Wire_gen.Parts.refuse ~by:"Wire_ocaml" ~codec:(Gen.to_struct c).name why
 
 module Views = struct
   type t = { module_name : string option; members : member list }
@@ -52,10 +52,21 @@ module Views = struct
          x)) 0xFFFF_FFFFL)"
     | Float, _ -> "Int64.bits_of_float"
 
+  (* The module of the type of an integer field's accessor, where it is not
+     [int]. *)
+  let carrier (f : field) =
+    match f.store with
+    | Int { width = (8 | 16 | 32) as w; signed; _ } ->
+        Some (Fmt.str "Wire_runtime.%sInt%d" (if signed then "S" else "U") w)
+    | Int _ | Bits _ | Bytes _ | Num _ -> None
+
   (* The outputs of a record reached by the path [prefix] are named after it,
      with the field's name as the folds hand it out, unescaped. *)
   let v c =
-    let t = Option.get (Writer.views (Writer.v ~require:`Walk c)) in
+    let t =
+      (Option.get (Wire_gen.Parts.v ~by:"Wire_ocaml" ~require:`Walk c).walk)
+        .views
+    in
     let global prefix name =
       if prefix = "" then name else prefix ^ "_" ^ name
     in
@@ -68,12 +79,7 @@ module Views = struct
           Num
             { name; output = global prefix o.name; bits = bits_of kind ~bytes }
       | _ ->
-          Int
-            {
-              name;
-              output = global prefix o.name;
-              carrier = Option.map fst (View_module.carrier field);
-            }
+          Int { name; output = global prefix o.name; carrier = carrier field }
     in
     let rec view prefix (r : Wire_gen.Records.record) =
       {
@@ -150,7 +156,7 @@ end
 
 let fstar ?fields ~codec c =
   try Fstar_module.modules ?fields ~codec c
-  with Unsupported why -> refuse ~codec why
+  with Unsupported why -> Wire_gen.Parts.refuse ~by:"Wire_ocaml" ~codec why
 
 (* {1 The generator} *)
 
@@ -159,77 +165,44 @@ let fstar ?fields ~codec c =
 let building : target =
   match Sys.ocaml_release.extra with Some (_, "ox") -> `OxCaml | _ -> `OCaml
 
-(* A fold and a reduction as the writer reads them, and as declared for
-   every language ({!gen}). *)
-type 'r fold = { parts : 'r Wire_gen.Parts.fold; gen : 'r Wire_gen.fold }
+let lang = function
+  | `OCaml -> Wire_gen.Target.ocaml
+  | `OxCaml -> Wire_gen.Target.oxcaml
 
-let fold_paths ?name paths =
-  {
-    parts = Wire_gen.Parts.fold_paths ?name paths;
-    gen = Wire_gen.fold_paths ?name paths;
-  }
+type 'r fold = 'r Wire_gen.fold
 
-let fold ?name fields =
-  { parts = Wire_gen.Parts.fold ?name fields; gen = Wire_gen.fold ?name fields }
+let fold = Wire_gen.fold
+let fold_paths = Wire_gen.fold_paths
 
-type reduce = { reduce : Reduce_module.t; declared : Wire_gen.reduce }
+type reduce = Wire_gen.reduce
 
-type reduction = Reduce_module.packed =
-  | R : 'a Wire.Private.Reduce.t -> reduction
+let reduce = Wire_gen.reduce
 
-let reduce ?name r =
-  { reduce = Wire_gen.Parts.reduce ?name r; declared = Wire_gen.reduce ?name r }
+type t = { gen : Wire_gen.t; target : target; tree : Wire_gen.Ir.modl }
 
-let reduction r = (r.reduce.name, r.reduce.reduction)
-
-type t =
-  | T : {
-      name : string;
-      target : target;
-      simd : bool;
-      folds : 'r fold list;
-      reduces : reduce list;
-      maps : map list option;
-      codec : 'r Wire.Codec.t;
-    }
-      -> t
-
-let writer (T t) =
-  Writer.v ~target:t.target ~simd:t.simd ?maps:(named t.maps)
-    ~folds:(List.map (fun f -> f.parts) t.folds)
-    ~reduces:(List.map (fun r -> r.reduce) t.reduces)
-    t.codec
+(* [f ()], its refusal named after [by] where {!Wire_gen.v} names itself. *)
+let refusing ~by f =
+  let prefix = "Wire_gen:" in
+  try f ()
+  with Invalid_argument msg when String.starts_with ~prefix msg ->
+    let n = String.length prefix in
+    invalid_arg (by ^ ":" ^ String.sub msg n (String.length msg - n))
 
 let v ?name ?(target = building) ?(simd = false) ?(folds = []) ?(reduces = [])
     ?maps codec =
-  let name =
-    match name with
-    | Some n -> n
-    | None ->
-        String.lowercase_ascii
-          (Wire_gen.Records.module_of_codec (Gen.to_struct codec).name)
+  let gen =
+    refusing ~by:"Wire_ocaml" (fun () ->
+        Wire_gen.v ?name ~simd ~folds ~reduces ?maps codec)
   in
-  let t = T { name; target; simd; folds; reduces; maps; codec } in
-  (* Refused when declared, not when printed. *)
-  ignore (writer t : Writer.t);
-  t
+  if simd && target <> `OxCaml then
+    Wire_gen.Parts.refuse ~by:"Wire_ocaml" ~codec:(Gen.to_struct codec).name
+      "~simd needs the OxCaml target";
+  { gen; target; tree = Wire_gen.ir (lang target) gen }
 
-let declared = v
-let name (T t) = t.name
-let to_ml t = Writer.ml (writer t)
-
-let gen (T t) =
-  let map m =
-    let (Typ wire) = m.typ in
-    Wire_gen.map m.path ~typ:m.ocaml wire
-  in
-  Wire_gen.v ~name:t.name ~simd:t.simd
-    ~folds:(List.map (fun f -> f.gen) t.folds)
-    ~reduces:(List.map (fun r -> r.declared) t.reduces)
-    ?maps:(Option.map (List.map map) t.maps)
-    t.codec
-
-let to_mli t = Writer.mli (writer t)
+let name t = Wire_gen.name t.gen
+let gen t = t.gen
+let to_ml t = Print_ocaml.ml (lang t.target) t.tree
+let to_mli t = Print_ocaml.mli (lang t.target) t.tree
 
 (* {2 The generator's command line} *)
 
@@ -333,6 +306,7 @@ end
 (* {1 The plan, for other backends} *)
 
 module Plan = Wire_gen.Plan
+module Print = Print_ocaml
 
 module Legacy_planner = struct
   type syntax = Legacy_planner.syntax = {
@@ -413,6 +387,6 @@ module Legacy_planner = struct
   let decisions ?(target = `OCaml) ?folds c =
     let acc = ref [] in
     let decide d = acc := d :: !acc in
-    ignore (Writer.ml ~decide (writer (declared ~target ?folds c)));
+    ignore (Writer.ml ~decide (Writer.v ~target ?folds c));
     List.rev !acc
 end
