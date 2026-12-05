@@ -256,7 +256,9 @@ let rec type_of (e : Ir.t) : Ir.ty option =
    the names of its variables and joins, is a call of it. *)
 
 (* The text of [e] with each variable and each join of a dispatch named by
-   the order it first appears in: equal for two copies of one walk. *)
+   the order it first appears in, a variable without its name: equal for two
+   copies of one walk, whose variables a loop names after the record it
+   walks. *)
 let shape e =
   let s = Fmt.str "%a" Ir.pp e in
   let n = String.length s and b = Buffer.create (String.length s) in
@@ -275,6 +277,12 @@ let shape e =
         && digit s.[i + 1]
       in
       if numbered then begin
+        if c = '/' then begin
+          let rec start k =
+            if k > 0 && ident (Buffer.nth b (k - 1)) then start (k - 1) else k
+          in
+          Buffer.truncate b (start (Buffer.length b))
+        end;
         let j = digits (i + 1) in
         let k = (c, String.sub s (i + 1) (j - i - 1)) in
         let id =
