@@ -1,13 +1,10 @@
 Tiny OCaml
   min_size: printed
   check': printed
-  refused_record: printed
   refused: printed
   validate: printed, CheckProof, RoundTrip
   decode: printed, CheckProof, RoundTrip
   check: printed, CheckProof, RoundTrip
-  fold_step_within: printed, StepProof
-  fold_step: printed, StepProof
   a: printed
   b: printed
   set_a: printed, WriteProof
@@ -16,6 +13,8 @@ Tiny OCaml
   write: printed, WriteProof, RoundTrip
   encode: printed, WriteProof, RoundTrip
   size: printed
+  fold_step_within: printed, StepProof
+  fold_step: printed, StepProof
   fold_step_frames_short: refused, a While without a Decreases measure: F* cannot prove it ends
   step_frames_record: printed, FramesProof
   fold_step_frames: refused, Call of fold_step_frames_short, which F* does not model
@@ -33,13 +32,10 @@ Tiny OCaml
 Tiny OxCaml
   min_size: printed
   check': printed
-  refused_record: printed
   refused: printed
   validate: printed, OxCheckProof, OxRoundTrip
   decode: printed, OxCheckProof, OxRoundTrip
   check: printed, OxCheckProof, OxRoundTrip
-  fold_step_within: printed, OxStepProof
-  fold_step: printed, OxStepProof
   a: printed
   b: printed
   set_a: printed, OxWriteProof
@@ -48,6 +44,8 @@ Tiny OxCaml
   write: printed, OxWriteProof, OxRoundTrip
   encode: printed, OxWriteProof, OxRoundTrip
   size: printed
+  fold_step_within: printed, OxStepProof
+  fold_step: printed, OxStepProof
   step_frames_record: printed, OxFramesProof
   fold_step_frames: refused, a While without a Decreases measure: F* cannot prove it ends
   fold_step_index_known: printed
@@ -67,8 +65,6 @@ Ethernet OCaml
   validate: printed, CheckProof
   decode: refused, Named record: the type it names is not printed, refused for its own node
   check: printed, CheckProof
-  fold_step_within: printed, StepProof
-  fold_step: printed, StepProof
   dst: refused, String Fixed: F* has no model of an OCaml string
   src: refused, String Fixed: F* has no model of an OCaml string
   ether_type: printed
@@ -78,6 +74,8 @@ Ethernet OCaml
   write: refused, String Fixed: F* has no model of an OCaml string
   encode: refused, Named record: the type it names is not printed, refused for its own node
   size: refused, Named record: the type it names is not printed, refused for its own node
+  fold_step_within: printed, StepProof
+  fold_step: printed, StepProof
   fold_step_frames_short: refused, a While without a Decreases measure: F* cannot prove it ends
   step_frames_record: printed, FramesProof
   fold_step_frames: refused, Call of fold_step_frames_short, which F* does not model
@@ -98,8 +96,6 @@ Ethernet OxCaml
   validate: printed, OxCheckProof
   decode: refused, Named record: the type it names is not printed, refused for its own node
   check: printed, OxCheckProof
-  fold_step_within: printed, OxStepProof
-  fold_step: printed, OxStepProof
   dst: refused, String Fixed: F* has no model of an OCaml string
   src: refused, String Fixed: F* has no model of an OCaml string
   ether_type: printed
@@ -109,6 +105,8 @@ Ethernet OxCaml
   write: refused, String Fixed: F* has no model of an OCaml string
   encode: refused, Named record: the type it names is not printed, refused for its own node
   size: refused, Named record: the type it names is not printed, refused for its own node
+  fold_step_within: printed, OxStepProof
+  fold_step: printed, OxStepProof
   step_frames_record: printed, OxFramesProof
   fold_step_frames: refused, a While without a Decreases measure: F* cannot prove it ends
   fold_step_index_known: printed
@@ -127,21 +125,13 @@ Gate OCaml
   check_o_a: printed
   check_x: printed
   check': printed
-  refused_span: printed
-  refused_x: printed
-  refused_record: printed
   refused_o_x: printed
   refused_o_a: printed
-  refused_x2: printed
-  refused_record2: printed
+  refused_x: printed
+  refused_record: printed
   refused: printed
   validate: printed, CheckProof
   check: printed, CheckProof
-  step_o_x: printed
-  step_o_a: printed
-  step_x: printed
-  fold_step_within: printed, StepProof
-  fold_step: printed, StepProof
   tag: printed
   o: refused, Named Inner.t: the type it names is not printed, refused for its own node
   x: refused, a window of a computed term: a window is a position in the function's buffer
@@ -152,6 +142,11 @@ Gate OCaml
   rejected: printed
   decode: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
   encode: refused, Named record: the type it names is not printed, refused for its own node
+  step_o_x: printed
+  step_o_a: printed
+  step_x: printed
+  fold_step_within: printed, StepProof
+  fold_step: printed, StepProof
   fold_step_frames_short: refused, a While without a Decreases measure: F* cannot prove it ends
   step_frames_x: printed
   step_frames_record: printed, FramesProof
@@ -173,21 +168,13 @@ Gate OxCaml
   check_o_a: printed
   check_x: printed
   check': printed
-  refused_span: printed
-  refused_x: printed
-  refused_record: printed
   refused_o_x: printed
   refused_o_a: printed
-  refused_x2: printed
-  refused_record2: printed
+  refused_x: printed
+  refused_record: printed
   refused: printed
   validate: printed, OxCheckProof
   check: printed, OxCheckProof
-  step_o_x: printed
-  step_o_a: printed
-  step_x: printed
-  fold_step_within: printed, OxStepProof
-  fold_step: printed, OxStepProof
   tag: printed
   o: refused, Named Inner.t: the type it names is not printed, refused for its own node
   x: refused, a window of a computed term: a window is a position in the function's buffer
@@ -198,6 +185,11 @@ Gate OxCaml
   rejected: printed
   decode: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
   encode: refused, Named record: the type it names is not printed, refused for its own node
+  step_o_x: printed
+  step_o_a: printed
+  step_x: printed
+  fold_step_within: printed, OxStepProof
+  fold_step: printed, OxStepProof
   step_frames_x: printed
   step_frames_record: printed, OxFramesProof
   fold_step_frames: refused, a While without a Decreases measure: F* cannot prove it ends
@@ -220,22 +212,13 @@ Region OCaml
   check_x: printed
   check': printed
   refused_span: printed
+  refused_o_a: printed
   refused_x: printed
   refused_o_cases: printed
   refused_record: printed
-  refused_span2: printed
-  refused_o_a: printed
-  refused_x2: printed
-  refused_o_cases2: printed
-  refused_record2: printed
   refused: printed
   validate: printed, CheckProof
   check: printed, CheckProof
-  step_o_x: printed
-  step_o_a: printed
-  step_x: printed
-  fold_step_within: printed, StepProof
-  fold_step: printed, StepProof
   tag: printed
   len: printed
   o: refused, Named Inner.t: the type it names is not printed, refused for its own node
@@ -247,6 +230,11 @@ Region OCaml
   rejected: printed
   decode: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
   encode: refused, Named record: the type it names is not printed, refused for its own node
+  step_o_x: printed
+  step_o_a: printed
+  step_x: printed
+  fold_step_within: printed, StepProof
+  fold_step: printed, StepProof
   fold_step_frames_short: refused, a While without a Decreases measure: F* cannot prove it ends
   step_frames_span: printed
   step_frames_x: printed
@@ -272,22 +260,13 @@ Region OxCaml
   check_x: printed
   check': printed
   refused_span: printed
+  refused_o_a: printed
   refused_x: printed
   refused_o_cases: printed
   refused_record: printed
-  refused_span2: printed
-  refused_o_a: printed
-  refused_x2: printed
-  refused_o_cases2: printed
-  refused_record2: printed
   refused: printed
   validate: printed, OxCheckProof
   check: printed, OxCheckProof
-  step_o_x: printed
-  step_o_a: printed
-  step_x: printed
-  fold_step_within: printed, OxStepProof
-  fold_step: printed, OxStepProof
   tag: printed
   len: printed
   o: refused, Named Inner.t: the type it names is not printed, refused for its own node
@@ -299,6 +278,11 @@ Region OxCaml
   rejected: printed
   decode: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
   encode: refused, Named record: the type it names is not printed, refused for its own node
+  step_o_x: printed
+  step_o: printed
+  step_x: printed
+  fold_step_within: printed, OxStepProof
+  fold_step: printed, OxStepProof
   step_frames_span: printed
   step_frames_x: printed
   step_frames_record: printed, OxFramesProof
