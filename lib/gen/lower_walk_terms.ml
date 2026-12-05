@@ -93,9 +93,15 @@ type w = {
   section : string;
       (** The case being walked, which names the functions cut in it. *)
   frames : frame list;  (** The records fields hold, {!Plan.t.frames}. *)
-  framed : (string list * (w -> failure -> Ir.t)) list;
+  framed :
+    (string list
+    * (w -> failure -> Ir.t)
+    * (Ir.var * Ir.var * (w -> failure -> Ir.t)))
+    list;
       (** The records entered whose end of input is their frame's where they do
-          not fit, innermost first, each with the failure outside it. *)
+          not fit, innermost first: each with the failure outside it, whether it
+          or a record around it does not fit, the error of the outermost that
+          does not, and the failure outside them all. *)
   record : string list;
       (** The record of the field last read, or of the frame last entered: the
           record an end of input in a span names. *)
@@ -561,7 +567,7 @@ let rec under prefix path =
 (* [w] past the records entered that do not hold a field of [path]. *)
 let rec leave w path =
   match w.framed with
-  | (fp, outer) :: rest when not (under fp path) ->
+  | (fp, outer, _) :: rest when not (under fp path) ->
       leave { w with fail = outer; framed = rest } path
   | _ -> w
 
@@ -581,23 +587,29 @@ let frame_eof w (fr : frame) p ~got =
     }
 
 (* [k] in the record [fr] at [p] whose end of input, where it does not fit,
-   is its frame's. *)
+   is its frame's, or that of the outermost record around it that does not
+   fit: each end of input tests one flag and answers one error, bound where
+   the records start, so a walk of [n] nested records grows with [n]. *)
 let framed w (fr : frame) p ~room k =
   let r = var "room" (Rep Int) and s = var "short" Bool in
+  let e = var "frame" Err in
   let frame = frame_eof w fr p ~got:(Var r) in
   let outer = w.fail in
+  let short = Ir.Cmp (Int, Signed, Lt, Var r, int Int fr.min_size) in
+  let short, error, base =
+    match w.framed with
+    | [] -> (short, outer w frame, outer)
+    | (_, _, (s', e', base)) :: _ ->
+        (Ir.Or (Var s', short), Ir.If (Var s', Var e', base w frame), base)
+  in
   let fail w' = function
     | (Bounds | Error { error = Eof _; _ }) as f ->
-        Ir.If (Var s, outer w' frame, outer w' f)
-    | f -> outer w' f
+        Ir.If (Var s, Var e, base w' f)
+    | f -> base w' f
   in
+  let framed = (fr.path, outer, (s, e, base)) :: w.framed in
   Ir.Let
-    ( r,
-      room,
-      Ir.Let
-        ( s,
-          Ir.Cmp (Int, Signed, Lt, Var r, int Int fr.min_size),
-          k { w with fail; framed = (fr.path, outer) :: w.framed } ) )
+    (r, room, Ir.Let (s, short, Ir.Let (e, error, k { w with fail; framed })))
 
 (* [k] in the records [frames] that start at [p], in a walk that reads each
    field in a guard of its own; the outermost first, whose end of input is
