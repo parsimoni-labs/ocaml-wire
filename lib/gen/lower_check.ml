@@ -233,11 +233,10 @@ let refused_body ~buf ~off ~len ~length ~min_size ~window checked =
             Ir.Let (length, stop, checked) ) )
   else Ir.Let (length, Length buf, Ir.If (negative, nothing, checked))
 
-(* The error of a window shorter than [min_size], walked in [win] only
-   where it is: a walk whose every exit is the frame's end of input [frame]
-   is that end of input, and a record that starts past the end of the
-   buffer holds no field. *)
-let short t ~subs ~ins plan ~off ~length ~frame ~win ~rest ~min_size ~within =
+(* The error of a window shorter than [min_size], walked in [win], which
+   [within] opens: a walk whose every exit is the frame's end of input
+   [frame] is that end of input. *)
+let short t ~subs ~ins plan ~off ~frame ~win ~rest ~min_size ~within =
   let walk =
     W.run ~short:true ~subs ~inputs:(terms ins) ~below:min_size t plan Refused
       ~win ~limit:rest ~known:0 ~fail:(error ~off ~frame) ~accept:(fun _ _ ->
@@ -245,9 +244,23 @@ let short t ~subs ~ins plan ~off ~length ~frame ~win ~rest ~min_size ~within =
   in
   match W.answer walk with
   | Some e when e == frame -> frame
-  | answer ->
-      let walk = Option.value ~default:walk answer in
-      Ir.If (cmp Int Gt (Var off) (Var length), frame, within walk)
+  | answer -> within (Option.value ~default:walk answer)
+
+(* [ok] in the window [win] of the [room] bytes at [off] of [buf], which
+   leave it where [fails], the end of input [frame] otherwise: a window that
+   spans them, so that a cut of a walk in it requires them. *)
+let room_window ~buf ~off ~room ~frame win ~fails ok =
+  Ir.Guard
+    {
+      win;
+      of_ = Var buf;
+      at = Var off;
+      len = Var room;
+      fails;
+      rest = None;
+      ok;
+      fail = frame;
+    }
 
 (* [refused buf off], the codec's error on the record at [off], found out of
    line: the end of input where [off] is negative; where the buffer cuts the
@@ -270,15 +283,17 @@ let refused (t : Target.t) ~codec ?(subs = []) (plan : Plan.t) ~size ~min_size =
       ~got:(Ir.Op (Int, Max, int Int 0, sub (Var length) (Var off)))
   in
   let ins = inputs t plan in
-  let rest = W.conv ~from:Int ~into:t.pos (sub (Var length) (Var off)) in
-  let within win in_ =
-    Ir.Within { win; of_ = Var buf; at = Var off; known = 0; in_ }
-  in
+  (* The walks read the [room] bytes from [off] to [length]: [off] is not
+     negative, so they leave [buf] where [off] is past [length]. *)
+  let room = var "room" (Rep Int) in
+  let rest = W.conv ~from:Int ~into:t.pos (Var room) in
+  let spanned = room_window ~buf ~off ~room ~frame in
   let cut = cmp Int Gt (Var off) (sub (Var length) (int Int min_size)) in
   let whole = whole t ~ins ~subs plan ~off ~frame ~none ~win:r ~rest size in
+  (* A record that starts past the end of the buffer holds no field. *)
   let short =
-    short t ~subs ~ins plan ~off ~length ~frame ~win:s ~rest ~min_size
-      ~within:(within s)
+    short t ~subs ~ins plan ~off ~frame ~win:s ~rest ~min_size
+      ~within:(spanned s ~fails:(cmp Int Gt (Var off) (Var length)))
   in
   let checked =
     match size with
@@ -294,8 +309,11 @@ let refused (t : Target.t) ~codec ?(subs = []) (plan : Plan.t) ~size ~min_size =
             ok = whole;
             fail = short;
           }
-    | None -> Ir.If (cut, short, within r whole)
+    | None ->
+        (* Past the cut, the [min_size] bytes at [off] lie in [buf]. *)
+        Ir.If (cut, short, spanned r ~fails:(Bool false) whole)
   in
+  let checked = Ir.Let (room, sub (Var length) (Var off), checked) in
   fn "refused"
     ~attrs:[ Inline_never; Local buf ]
     ([ (Ir.Pos, buf); (Pos, off) ]
