@@ -1170,6 +1170,18 @@ let decode walk general buf off =
   | exception Types.Unwalked -> named_error walk general buf off
   | exception exn when is_parse_error exn -> named_error walk general buf off
 
+(* The error of a record [walk] refuses, raised as [decode] raises it. *)
+let error walk general buf off =
+  match
+    named_error walk
+      (fun buf off ->
+        general buf off;
+        unwalked ())
+      buf off
+  with
+  | _ -> ()
+  | exception Types.Unwalked -> ()
+
 (* Where the record at [off] ends when [walk] accepts it, the bytes stopping
    at [wend], else [-1]. *)
 let end_of walk buf off wend =
