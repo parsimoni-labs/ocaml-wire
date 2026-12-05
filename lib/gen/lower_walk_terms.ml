@@ -114,6 +114,11 @@ type w = {
           where the walk starts, which the case of a dispatch that reads it
           assigns before it jumps to the join point, so that no join point takes
           it. *)
+  raws : (string * Ir.t) list;
+      (** The fields of 16 bits read big-endian where values are [int64_u], each
+          with the load of its bytes little-endian: a test of the field against
+          a constant tests those bytes against the constant's, one load and no
+          swap, as the emitter's [raw_le] did. *)
 }
 
 let unsupported fmt = fail_unsupported fmt
@@ -160,13 +165,19 @@ let as_rep rep e =
 (* The rep a word of 8 bytes is held as: [int64], [int64_u] on OxCaml. *)
 let word_rep w = if w.vr = Ir.Int then Ir.I64 else w.vr
 
+(* The term of the variable [v]: where values are [int64_u], the constant a
+   test on the way fixed it to, as the emitter wrote a case's tag, so that
+   the walk holds no register for it and loads it nowhere. *)
 let lookup w v =
   match List.assoc_opt v w.settled with
   | Some b -> `Settled b
   | None -> (
-      match Smap.find_opt v w.env with
-      | Some e -> `Term e
-      | None -> unsupported "the variable %s, which no node binds" v)
+      match (w.vr, List.assoc_opt v w.facts.integers) with
+      | Ir.U64, Some n -> `Term (Ir.Int (U64, Int64.of_int n))
+      | _ -> (
+          match Smap.find_opt v w.env with
+          | Some e -> `Term e
+          | None -> unsupported "the variable %s, which no node binds" v))
 
 (* The quotient ([Div]) or the remainder ([Rem]) of [a] and [b] read as
    unsigned words, by signed operations as [Int64.unsigned_div] computes
@@ -276,21 +287,38 @@ and expr : type a. w -> a T.expr -> Ir.t =
     if fst (range w.ranges b) > 0 then Ir.Op (vr, o, expr w a, expr w b)
     else Ir.Checked (vr, o, expr w a, expr w b, int vr 0)
   in
+  let swapped v n =
+    match List.assoc_opt v w.raws with
+    | Some raw when n >= 0 && n <= 0xffff ->
+        let n = ((n land 0xff) lsl 8) lor (n lsr 8) in
+        Some (raw, Ir.Int (Ir.U64, Int64.of_int n))
+    | _ -> None
+  in
   let cmp : type b. Ir.cmp -> b T.expr -> b T.expr -> Ir.t =
    fun c a b ->
-    match (as_int a, as_int b, as_int64 a, as_int64 b) with
-    | Some x, Some y, _, _ when past_native w.ranges x || past_native w.ranges y
-      ->
-        Ir.Cmp (word_rep w, Unsigned, c, wide w x, wide w y)
-    | _, _, Some x, Some y ->
-        Ir.Cmp (word_rep w, Unsigned, c, wide64 w x, wide64 w y)
-    | _ -> (
-        match (a, b) with
-        | ( ( T.Bool _ | T.Eq _ | T.Ne _ | T.Lt _ | T.Le _ | T.Gt _ | T.Ge _
-            | T.And _ | T.Or _ | T.Not _ ),
-            _ ) ->
-            Ir.Cmp (vr, Signed, c, expr w a, expr w b)
-        | _ -> Ir.Cmp (vr, Signed, c, expr w a, expr w b))
+    let raw =
+      match (c, a, b) with
+      | (Eq | Ne), T.Ref (T.I, v), T.Int n | (Eq | Ne), T.Int n, T.Ref (T.I, v)
+        ->
+          swapped v n
+      | _ -> None
+    in
+    match raw with
+    | Some (x, y) -> Ir.Cmp (Ir.U64, Signed, c, x, y)
+    | None -> (
+        match (as_int a, as_int b, as_int64 a, as_int64 b) with
+        | Some x, Some y, _, _
+          when past_native w.ranges x || past_native w.ranges y ->
+            Ir.Cmp (word_rep w, Unsigned, c, wide w x, wide w y)
+        | _, _, Some x, Some y ->
+            Ir.Cmp (word_rep w, Unsigned, c, wide64 w x, wide64 w y)
+        | _ -> (
+            match (a, b) with
+            | ( ( T.Bool _ | T.Eq _ | T.Ne _ | T.Lt _ | T.Le _ | T.Gt _ | T.Ge _
+                | T.And _ | T.Or _ | T.Not _ ),
+                _ ) ->
+                Ir.Cmp (vr, Signed, c, expr w a, expr w b)
+            | _ -> Ir.Cmp (vr, Signed, c, expr w a, expr w b)))
   in
   match as_int e with
   | Some x when reads_word w.ranges x ->
@@ -439,13 +467,42 @@ let u16_in_word w g ~k ~endian =
   | Ir.U64, Some _, Ir.Little when k >= 2 -> Some (high (load (k - 2)))
   | _ -> None
 
+(* A byte at [k] of [g] where values are [int64_u], as the emitter reads one
+   ([Access.unsigned_u]): the top byte of a word that starts on it, one shift;
+   else the 16-bit little-endian load that ends on it, or the one that starts
+   on it, inside the bytes [g] holds, which needs no swap and, at an [int64_u]
+   position, no tagging of the address, as a load of one byte does. A load
+   that starts at a word's address is not taken: the compiler would share the
+   address rather than put the distance in the load. *)
+let u8_unboxed w g ~words ~k =
+  let le16 at : Ir.t =
+    Load
+      { win = g; at; width = W16; endian = Little; sign = Unsigned; into = U64 }
+  in
+  match (w.vr, held_bytes w g) with
+  | Ir.U64, _ when List.mem_assoc k words ->
+      Some (from_word w (k, List.assoc k words) ~k ~bytes:1)
+  | Ir.U64, Some n ->
+      let starts = k + 2 <= n and ends = k >= 1 && k + 1 <= n in
+      if ends && not (starts && List.mem_assoc (k - 1) words) then
+        Some (Ir.Op (U64, Shr, le16 (k - 1), int Int 8))
+      else if starts then Some (Ir.Op (U64, And, le16 k, Ir.Int (U64, 255L)))
+      else None
+  | _ -> None
+
 (* An unsigned value of [bytes] bytes at [k] of the guard window [g]. *)
 let unsigned w g ~words ~k ~bytes ~endian:e =
   match (word_holding ~words ~k ~bytes, e) with
   | Some word, Ir.Big when bytes > 1 || w.vr <> w.pr || w.vr = Int ->
       from_word w word ~k ~bytes
   | _ -> (
-      match if bytes = 2 then u16_in_word w g ~k ~endian:e else None with
+      let narrow =
+        match bytes with
+        | 1 -> u8_unboxed w g ~words ~k
+        | 2 -> u16_in_word w g ~k ~endian:e
+        | _ -> None
+      in
+      match narrow with
       | Some v -> v
       | None ->
           let width : Ir.width =
@@ -487,6 +544,9 @@ let bound ?(failure = Bounds) w p need k =
   | None, None, Some (lo, _) when need = 0 && p.at <= lo ->
       (* No byte to read, at a position every window the walk is in holds. *)
       k w w.win (p.at + w.disp)
+  | None, None, Some (_, hi) when hi < extent p.at need ->
+      (* Bytes past every window the walk is in. *)
+      w.fail w failure
   | None, _, _ ->
       let ends = extent p.at need in
       let g = var "g" Window in

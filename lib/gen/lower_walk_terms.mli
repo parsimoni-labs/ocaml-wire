@@ -111,6 +111,11 @@ type w = {
           where the walk starts, which the case of a dispatch that reads it
           assigns before it jumps to the join point, so that no join point takes
           it. *)
+  raws : (string * Ir.t) list;
+      (** The fields of 16 bits read big-endian where values are [int64_u], each
+          with the load of its bytes little-endian: a test of the field against
+          a constant tests those bytes against the constant's, one load and no
+          swap, as the emitter's [raw_le] did. *)
 }
 (** The state of a walk. *)
 
@@ -137,6 +142,11 @@ val as_rep : Ir.rep -> Ir.t -> Ir.t
 val word_rep : w -> Ir.rep
 (** [word_rep w] is the rep a word of 8 bytes is held as: [int64], [int64_u] on
     OxCaml. *)
+
+val lookup : w -> string -> [ `Settled of bool | `Term of Ir.t ]
+(** [lookup w v] is the term [w] binds the variable [v] to, or its truth where a
+    copied case settled it. Where values are [int64_u], a variable a test on the
+    way fixed is that constant. *)
 
 val expr : w -> 'a T.expr -> Ir.t
 (** [expr w e] is [e] over the variables [w] binds, held as {!type-w.field-vr}.

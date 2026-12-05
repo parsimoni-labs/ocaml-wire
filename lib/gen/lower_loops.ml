@@ -220,6 +220,17 @@ let ahead_load (t : Target.t) (f : Plan.field) ~k =
           Load { win; at = k; width; endian = Big; sign; into = vr } )
   in
   match f.store with
+  | Layout.Int { width = 8; signed = false; _ } when vr = Ir.U64 ->
+      (* The 16-bit little-endian load that ends on the byte, or starts on
+         it: at an [int64_u] position, one load with no tagging of the
+         address, as [Lower_walk_terms.unsigned] reads a byte. *)
+      let le16 win at : Ir.t =
+        Load
+          { win; at; width = W16; endian = Little; sign = Unsigned; into = vr }
+      in
+      if k >= 1 then
+        Some (1, fun win -> Ir.Op (vr, Shr, le16 win (k - 1), int Int 8))
+      else Some (2, fun win -> Ir.Op (vr, And, le16 win k, Ir.Int (vr, 255L)))
   | Layout.Int { width = 8; signed; _ } ->
       load W8 1 (if signed then Ir.Signed else Unsigned)
   | Layout.Int { width = (16 | 32) as width; signed = false; endian = T.Big }
