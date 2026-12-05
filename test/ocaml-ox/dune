@@ -424,6 +424,7 @@
   gateway_workload
   clcw
   wire
+  wire.gen
   wire.runtime
   wire.ocaml
   net
