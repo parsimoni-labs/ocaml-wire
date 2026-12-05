@@ -30,6 +30,9 @@ type map
 val map : string -> typ:string -> 'a Wire.typ -> map
 (** [map path ~typ m] is [m] at the OCaml path [path], of OCaml type [typ]. *)
 
+val map_path : map -> string
+(** [map_path m] is the OCaml path of [m]. *)
+
 type t
 (** A module: a codec and the folds, reductions and maps it is declared with. *)
 

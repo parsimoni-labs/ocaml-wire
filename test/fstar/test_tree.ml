@@ -68,7 +68,7 @@ let lang = function
 (* Whether [to_ml] of the module of [c] for [target] prints the tree its
    [Wire_gen.t] lowers to: [None] where Wire_ocaml refuses [c]. *)
 let same_tree target c =
-  match Wire_ocaml.(v ~target ~folds:[ fold_paths (paths c) ] c) with
+  match Wire_ocaml.(v ~target ~folds:[ Wire_gen.fold_paths (paths c) ] c) with
   | exception Invalid_argument _ -> None
   | m ->
       let tree = Wire_gen.ir (lang target) (Wire_ocaml.gen m) in

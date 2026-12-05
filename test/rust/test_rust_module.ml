@@ -39,7 +39,7 @@ let test_shape () =
   has "F: FnMut(A, u8, u8, u16, u8, u8) -> A,";
   Alcotest.(check bool) "no visitor" false (contains src "trait Visitor");
   Alcotest.(check bool)
-    "no fold without ~fold" false
+    "no fold without ~folds" false
     (contains (rs Schemas.checked) "pub fn fold");
   has "#![forbid(unsafe_code)]";
   Alcotest.(check bool) "no std" false (contains src "std::");

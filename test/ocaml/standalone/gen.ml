@@ -15,7 +15,7 @@ let stacked target =
     Wire_ocaml.v ~target
       ~folds:
         [
-          Wire_ocaml.fold_paths
+          Wire_gen.fold_paths
             [
               "kind";
               "flags";

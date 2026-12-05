@@ -4,11 +4,21 @@ type t = { gen : Wire_gen.t; rs : string }
 
 let print = Print_rust.rs
 
+(* A map's functions are OCaml's, which no Rust module can call. *)
+let refuse_maps c = function
+  | [] -> ()
+  | m :: _ ->
+      Fmt.kstr
+        (Wire_gen.Parts.refuse ~by:"Wire_rust"
+           ~codec:(Wire.Private.Gen.to_struct c).name)
+        "the map %s, whose functions are OCaml code, which a Rust module \
+         cannot call"
+        (Wire_gen.map_path m)
+
 (* What [Wire_gen.v] refuses, refused with the message of [Wire_ocaml.v],
    named after this generator. *)
-let declare ?name ?fold ~reduces c =
-  let folds = Option.map (fun paths -> [ Wire_gen.fold_paths paths ]) fold in
-  match Wire_gen.v ?name ?folds ~reduces c with
+let declare ?name ~folds ~reduces c =
+  match Wire_gen.v ?name ~folds ~reduces c with
   | m -> m
   | exception Invalid_argument msg ->
       let prefix = "Wire_gen:" in
@@ -19,8 +29,9 @@ let declare ?name ?fold ~reduces c =
               (String.length msg - String.length prefix))
       else invalid_arg msg
 
-let v ?name ?fold ?(reduces = []) codec =
-  let gen = declare ?name ?fold ~reduces codec in
+let v ?name ?(folds = []) ?(reduces = []) ?(maps = []) codec =
+  refuse_maps codec maps;
+  let gen = declare ?name ~folds ~reduces codec in
   (* Refused when declared, not when printed. *)
   { gen; rs = print (Wire_gen.ir Wire_gen.Target.rust gen) }
 

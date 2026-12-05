@@ -24,7 +24,8 @@ let paths c =
   go "" (Wire_ocaml.Views.v c)
 
 let scanner c =
-  Wire_ocaml.(to_ml (v ~target:`OCaml ~folds:[ fold_paths (paths c) ] c))
+  Wire_ocaml.(
+    to_ml (v ~target:`OCaml ~folds:[ Wire_gen.fold_paths (paths c) ] c))
 
 (* An Ethernet, IPv4 and TCP header of [Packet_stack.codec] in 64 bytes,
    which [edit] changes. *)

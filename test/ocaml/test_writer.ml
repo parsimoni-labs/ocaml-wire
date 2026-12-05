@@ -168,7 +168,7 @@ let test_accessors () =
 let ml c = Wire_ocaml.(to_ml (v ~target:`OCaml c))
 
 let scanner ~fold:paths c =
-  Wire_ocaml.(to_ml (v ~target:`OCaml ~folds:[ fold_paths paths ] c))
+  Wire_ocaml.(to_ml (v ~target:`OCaml ~folds:[ Wire_gen.fold_paths paths ] c))
 
 let pair n1 n2 =
   Codec.v "Pair"

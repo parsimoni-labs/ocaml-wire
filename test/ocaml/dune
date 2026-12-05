@@ -6,7 +6,7 @@
 (library
  (name ocaml_modules)
  (modules ocaml_modules)
- (libraries schemas net space wire wire.ocaml))
+ (libraries schemas net space wire wire.gen wire.ocaml))
 
 (executable
  (name gen)
@@ -317,6 +317,7 @@
   space
   gateway_workload
   wire
+  wire.gen
   wire.runtime
   wire.ocaml
   net
@@ -333,6 +334,7 @@
  (libraries
   generated
   wire
+  wire.gen
   wire.runtime
   wire.ocaml
   diff_codecs

@@ -351,13 +351,6 @@ module Print : sig
   (** [mli target m] is the interface of [ml target m]. *)
 end
 
-val fold_paths : ?name:string -> string list -> 'r fold
-(** [fold_paths ~name paths] is {!val-fold} of the fields [paths] name, each by
-    the accessor names from the codec down joined with ['.']
-    (["ipv4.tcp.dst_port"]), for the tests and the fuzzers that pick fields of
-    codecs they build. Raises [Invalid_argument] where {!v} does, and for a path
-    that names no field. *)
-
 val outputs : 'r Wire.Codec.t -> (string * bool) list
 (** [outputs c] is the outputs a fold of [c] hands out, in declaration order:
     each named scalar field, its name the path of field labels joined with
