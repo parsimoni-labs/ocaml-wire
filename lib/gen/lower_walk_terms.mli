@@ -90,9 +90,15 @@ type w = {
   section : string;
       (** The case being walked, which names the functions cut in it. *)
   frames : frame list;  (** The records fields hold, {!Plan.t.frames}. *)
-  framed : (string list * (w -> failure -> Ir.t)) list;
+  framed :
+    (string list
+    * (w -> failure -> Ir.t)
+    * (Ir.var * Ir.var * (w -> failure -> Ir.t)))
+    list;
       (** The records entered whose end of input is their frame's where they do
-          not fit, innermost first, each with the failure outside it. *)
+          not fit, innermost first: each with the failure outside it, whether it
+          or a record around it does not fit, the error of the outermost that
+          does not, and the failure outside them all. *)
   record : string list;
       (** The record of the field last read, or of the frame last entered: the
           record an end of input in a span names. *)
