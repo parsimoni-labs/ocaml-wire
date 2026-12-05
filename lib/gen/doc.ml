@@ -191,8 +191,8 @@ let errors (t : Target.t) =
      refuses a record with."
   else
     "A check or a decoder answers the codec's error, a [Wire_runtime.Error.t], \
-     and never raises it; a write raises [Invalid_argument] where the codec's \
-     encoder does."
+     and never raises it; {!val-encode} raises [Invalid_argument] where the \
+     codec's encoder does."
 
 let modl (t : Target.t) ~codec ~record ~maps = function
   | Some ((plan : Plan.t), size) ->

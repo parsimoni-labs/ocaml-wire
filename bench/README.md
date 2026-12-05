@@ -88,7 +88,7 @@ only reads, and ITCH writes its orders as it reads
 | Row | Implementation | API |
 |---|---|---|
 | `Wire.Codec` | the OCaml workload (OCaml 5, OxCaml) | Frame loss: `View.reduce ~stride:1115` of `Space.frame_loss`. Routing: `View.iter` of `Space.whole_packet_codec`, the header then the data field, handing `f` the APID. Gateway: `View.check` per header, then `View.get` per field. Writing: `Codec.encode` of the default header with the fields that vary, one call per header |
-| `wire.ocaml` | generated OCaml, the module `Wire_ocaml.v` declares for `Space.packet_codec`, `Space.whole_packet_codec` (with `~folds`, the APID) and `Space.tm_frame_codec` (with `~reduces`, the reduction `frame_loss`): default target on OCaml 5, ``~target:`OxCaml`` on OxCaml | Frame loss: `frame_loss ~stride:1115 buf`. Routing: `iter buf ~f` of the whole-packet module. Gateway: `check buf ~off` per header, the check of a codec of constant size, which takes no window, then an accessor per field. Writing: `write`, which takes the fields' values and tests each bitfield's range, per header |
+| `wire.ocaml` | generated OCaml, the module `Wire_ocaml.v` declares for `Space.packet_codec`, `Space.whole_packet_codec` (with `~folds`, the APID) and `Space.tm_frame_codec` (with `~reduces`, the reduction `frame_loss`): default target on OCaml 5, ``~target:`OxCaml`` on OxCaml | Frame loss: `frame_loss ~stride:1115 buf`. Routing: `iter buf ~f` of the whole-packet module. Gateway: `check buf ~off` per header, the check of a codec of constant size, which takes no window, then an accessor per field. Writing: `encode` of a record built per header, which tests each bitfield's range |
 | `wire.rust` | generated Rust, the module `Wire_rust.v` declares for the same codecs (with `~folds` and `~reduces`) | Frame loss: `frame_loss(buf, Records::Slots(1115))`. Routing: `for_each(buf, Records::BackToBack, None, f)` of the whole-packet module. Gateway: `check(buf, off)` and `get` per header, then an accessor per field. Writing: `encode` of a `Record` literal per header |
 | `spacepackets` 0.19 (routing, gateway packets) | hand-written, zerocopy-based | `SpHeader::from_be_bytes`, then `apid()`, `data_len()`, `seq_count()`. Writing: `SpHeader::new_from_fields`, then `write_to_slice` |
 | `ccsds_primary_header` 0.15 (routing) | hand-written | `PrimaryHeader::from_slice`, then `control.apid()` and `length.length_field()`. Writing: the setters of its three words, then their bytes |
@@ -179,6 +179,14 @@ instructions do not.
 | Wire.Codec, OCaml flambda | 103 / 53.4 | 1363 / 222 | not measured | 208 / 33.0 | 2169 / 264 |
 | Wire.Codec, OCaml | 100 / 55.6 | 1239 / 222 | 752 | 206 / 39.0 | 2194 / 295 |
 
+The `routing_write` and `gateway_write` cells of the `wire.ocaml` rows were
+measured with the labelled `write` the generated module no longer exports.
+The loops now write with `encode` of a record, which costs the same on
+OxCaml and allocates the record on OCaml, 37 more instructions per packet on
+`routing_write` and 639 more per frame on `gateway_write` on OCaml 5.4.1
+([docs/execution.md](../docs/execution.md#generated-code)); OCaml flambda is
+not measured.
+
 The `frame_loss` column is instructions only, measured at the commit that
 adds the workload on the same host: each row with 1 and with 201 timed
 passes (21 for `Wire.Codec`), as `bench/count.sh` does with 21, because a row
@@ -245,7 +253,7 @@ open OxCaml issue of each compiler item where one exists:
 | `routing` | route table address reloaded (`adrp`, `add`, `ldr`), 3: oxcaml/oxcaml#8175; the 11-bit APID's index into the 2048-entry table checked, 3: oxcaml/oxcaml#2436; the offset untagged, then added to the buffer for the loads, 2: oxcaml/oxcaml#8171; the frame test of `check` (`sub`, `sub`, `add`, `orr`, `orr`, `cmp`, `b.ge`) on a signed offset, with `length - size` computed again, where the crate compares an unsigned offset once, 5: oxcaml/oxcaml#8175 for the subtraction; the APID tagged, 1; an extra `b` on the back edge, 1: oxcaml/oxcaml#8177; the poll (`ldr`, `cmp`, `b.ls`), 3, and the `dmb ishld` before the count's store, 1: the runtime |
 | `routing_write` | the routing items above; the output's length read again for each write's frame test (`ldur`, `lsl`, `lsr`, `lsl`, `sub`, `add`, `ldrb`, `sub`), 8, and that test, with `off < 0` tested again after the read's check of the same offset, 4: oxcaml/oxcaml#8175 and oxcaml/oxcaml#8182; the range test of the APID and the sequence count, which LLVM proves, 5: oxcaml/oxcaml#2436; the 32-bit store's swap as `rev x` then `asr #32`, 1, and `uxth` after `rev16`, 1: oxcaml/oxcaml#8184; the data length tagged then untagged for its store, 3: oxcaml/oxcaml#8173; the APID and the count untagged for the header word, 2: tagging |
 | `gateway` | per packet, the FNV prime and basis rebuilt by `mov`/`movk`, 8: oxcaml/oxcaml#8183 and oxcaml/oxcaml#8175; the `ok` flag of the `while` taken through `cset` and `cbnz` twice, 4, and the `or #1` of `hash_int` on a tagged `int`, 2: no issue yet; the poll, 3: the runtime |
-| `gateway_write` | per packet, the range test of the APID and the count the loop masks, 5: oxcaml/oxcaml#2436; the 32-bit store's swap, 1: oxcaml/oxcaml#8184; APID and count masked and untagged from the tagged packet number, 4: tagging; `off + 70` and the frame end recomputed, 1: oxcaml/oxcaml#8175; the poll, 3: the runtime. Per frame, the range test of the four computed header fields `write` makes, 8: oxcaml/oxcaml#2436 |
+| `gateway_write` | per packet, the range test of the APID and the count the loop masks, 5: oxcaml/oxcaml#2436; the 32-bit store's swap, 1: oxcaml/oxcaml#8184; APID and count masked and untagged from the tagged packet number, 4: tagging; `off + 70` and the frame end recomputed, 1: oxcaml/oxcaml#8175; the poll, 3: the runtime. Per frame, the range test of the four computed header fields `encode` makes, 8: oxcaml/oxcaml#2436 |
 | `frame_loss` | none: the loop runs fewer instructions than the crate's. Per 32 frames, 110: each frame's byte loaded (`ldrsb`) and put in its lane (`mov.b`, `fmov` for the first of a register), 2 a frame; per register of 16, the offset untagged (`add`, `asr`), three bases four frames apart (two `add`s each, 4 times 1115 does not fit one immediate) and each added to the buffer (`add`), 12, as the loads take 1115 times 0 to 3 as their offset; `ext`, `add`, `cmeq` and `sub` on the lanes, 4, and the offset advanced by two `add`s; per two registers, a `mov.16b` for each carried register the register allocator adds, 2, the bound (`add`, `cmp`, `b.gt`, and a `mov` of the group count), the poll and the back edge, 8 |
 
 Frame loss is the one workload where the per-record logic is data the
@@ -286,7 +294,7 @@ On writing, the crates never branch on a field's value:
 `spacepackets`' `u11::new` and `u14::new` assert, which LLVM proves cannot
 fire, so no range branch is left in their loops. The generated OCaml checks
 a value against its field's width wherever the compiler cannot prove it
-fits: on `gateway_write`, every field of the frame header `write` takes; on
+fits: on `gateway_write`, every field of the frame header `encode` takes; on
 `routing_write`, the
 APID and the sequence count, where LLVM proves the `[u16; 4]` counts stay
 below 2^14 and drops `ccsds_primary_header`'s mask. Per packet of
@@ -367,7 +375,7 @@ in how it reads a message and writes an order:
 | Row | API |
 |---|---|
 | `Wire.Codec` | `View.iter` of `Itch.codec` over `Itch.f_message`, whose case it matches, and `Codec.encode` of an `Ouch.enter_order` record |
-| `wire.ocaml` | the generated `iter`, which hands `f` the case of each message (a variant of the views of the cases), the accessors of the case's view, and `write` of the generated OUCH module |
+| `wire.ocaml` | the generated `iter`, which hands `f` the case of each message (a variant of the views of the cases), the accessors of the case's view, and `encode` of the generated OUCH module |
 | `wire.rust` | `for_each(buf, Records::BackToBack, None, f)`, which hands `f` the case of each message, the accessors, and `encode` of an `ouch::Record` |
 | `itchy 0.3.4 + wire.rust OUCH` | `itchy::MessageStream::from_reader` over the bytes, as its documentation reads a file, matching `Message::body`, and the generated OUCH `encode` |
 
