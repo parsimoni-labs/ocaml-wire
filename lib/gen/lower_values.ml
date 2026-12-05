@@ -19,10 +19,11 @@ module C = Lower_check
    [Value_module] declared: an optional field is an option, bytes a string
    or a slice, an array or a repeat a list, a casetype or a union the variant
    of its module's values, a record a field holds its module's. [of_view]
-   reads them through the view's accessors. [size_at] and [encode_at] walk
-   the record's plan from a position with the plain value of every scalar
-   bound first, the first measuring, the second writing: one lowering writes
-   both, so the two cannot disagree on where a field goes. A size, a
+   reads them through the view's accessors. [encode_at ~write] walks the
+   record's plan from a position with the plain value of every scalar bound
+   first, writing where [write] holds; [size] is the walk that writes
+   nothing, so measuring and writing cannot disagree on where a field goes,
+   and each record has one walk of its values. A size, a
    presence or a where clause the values break is refused, as the codec's
    encoder refuses bytes its decoder would. *)
 
@@ -266,13 +267,15 @@ let record_values vc =
 
 (* {2 Encoding} *)
 
-(* The walk that measures ([buf] is [None]) or writes a record: [env] the
-   plain value of each scalar bound, [ins] those an expression reads, and
-   [vals] the value of each field the walk writes whole, by its label. *)
+(* The walk that measures a record and, where [write] holds, writes it in
+   [buf]: [env] the plain value of each scalar bound, [ins] those an
+   expression reads, and [vals] the value of each field the walk writes
+   whole, by its label. *)
 type enc = {
   vc : vals;
   codec : string;
-  buf : Ir.var option;
+  buf : Ir.var;
+  write : Ir.var;
   env : Ir.t Smap.t;
   ins : field list;
   vals : (string * Ir.t) list;
@@ -335,10 +338,9 @@ let cond_of e ~at (c : bool T.expr) k =
 (* [k w] with [w] the [len] bytes at [at] of the buffer, where the walk
    writes. *)
 let window e ~at ~len k : Ir.t =
-  match e.buf with
-  | None -> Seq []
-  | Some buf ->
-      let w = Ir.var "w" Window in
+  let w = Ir.var "w" Window and buf = e.buf in
+  If
+    ( Var e.write,
       Guard
         {
           win = w;
@@ -350,7 +352,14 @@ let window e ~at ~len k : Ir.t =
           rest = None;
           ok = k w;
           fail = refuse e ~at "a field leaves the buffer";
-        }
+        },
+      Seq [] )
+
+(* The walk of the record [md]'s module from [p], [x] its value. *)
+let sub_walk e md x ~p k =
+  call_pos e (md ^ ".encode_at")
+    [ (Lab "write", Var e.write); (Pos, x); (Pos, Var e.buf); (Pos, p) ]
+    k
 
 (* The [n] bytes of [w] from [at] set to zero, one at a time. *)
 let zeros w ~at n : Ir.t =
@@ -532,14 +541,12 @@ let prefix e ~p fields n k =
           @ List.map (store w) alone))
   in
   let checked =
-    if Option.is_none e.buf then writes
-    else
-      List.fold_right
-        (fun (f : field) k ->
-          let x = Option.value (plain f) ~default:(int 0) in
-          let b = Option.bind (named f) (fun (x, _, _) -> var_of x) in
-          value_checks e ~at:(plus p f.offset) f x b k)
-        fields writes
+    List.fold_right
+      (fun (f : field) k ->
+        let x = Option.value (plain f) ~default:(int 0) in
+        let b = Option.bind (named f) (fun (x, _, _) -> var_of x) in
+        value_checks e ~at:(plus p f.offset) f x b k)
+      fields writes
   in
   Ir.Seq [ checked; step (plus p n) k ]
 
@@ -574,26 +581,17 @@ let elem_label e node =
 let element e ~at (el : elems) x : Ir.t =
   match (el.elem, el.body) with
   | Some s, _ ->
-      let md = md_of_sub e.vc.all s in
-      let args =
-        (Ir.Pos, Ir.Var x)
-        :: (match e.buf with Some b -> [ (Ir.Pos, Ir.Var b) ] | None -> [])
-        @ [ (Pos, at) ]
-      in
-      let f = md ^ if Option.is_some e.buf then ".encode_at" else ".size_at" in
-      call_pos e f args (fun _ -> Seq [])
+      sub_walk e (md_of_sub e.vc.all s) (Var x) ~p:at (fun _ -> Seq [])
   | None, Prefix ([ f ], _) :: _ ->
       let b = match f.store with Bytes _ -> Some x | _ -> None in
       let plain = plain e.vc.target f (Var x) in
-      if Option.is_none e.buf then Seq []
-      else
-        value_checks e ~at f plain b
-          (window e ~at ~len:(int el.stride) (fun w ->
-               match f.store with
-               | Bytes _ -> blit e w ~at:(int 0) (Var x)
-               | _ ->
-                   store_field ~target:e.vc.target w ~at:0 { f with offset = 0 }
-                     plain))
+      value_checks e ~at f plain b
+        (window e ~at ~len:(int el.stride) (fun w ->
+             match f.store with
+             | Bytes _ -> blit e w ~at:(int 0) (Var x)
+             | _ ->
+                 store_field ~target:e.vc.target w ~at:0 { f with offset = 0 }
+                   plain))
   | None, _ -> fail "an element of more than one field"
 
 (* [k], refused where the value of a union's case [a] is not the one its tag
@@ -642,13 +640,7 @@ and node e ~p n k =
             List.assoc_opt (String.concat "_" l) e.vals)
       with
       | None -> fail "a record of no field"
-      | Some x -> (
-          match e.buf with
-          | Some buf ->
-              call_pos e (md ^ ".encode_at")
-                [ (Pos, x); (Pos, Var buf); (Pos, p) ]
-                (k e)
-          | None -> call_pos e (md ^ ".size_at") [ (Pos, x); (Pos, p) ] (k e)))
+      | Some x -> sub_walk e md x ~p (k e))
   | Span size ->
       int_of e ~at:p size (fun len ->
           negative e ~at:p len (span e ~p n len (k e)))
@@ -968,10 +960,10 @@ let tag_of e (sw, md, arms, l) =
   in
   Ir.Match (x, List.map case arms)
 
-let walk vc ~codec ~buf (rv : Ir.var) ~p ~ins =
+let walk vc ~codec ~buf ~write (rv : Ir.var) ~p ~ins =
   let r = vc.r in
   let e0 =
-    { vc; codec; buf; env = C.terms ins; ins = r.plan.inputs; vals = [] }
+    { vc; codec; buf; write; env = C.terms ins; ins = r.plan.inputs; vals = [] }
   in
   let tys =
     match record_values vc with Ir.Record { fields; _ }, _ -> fields | _ -> []
@@ -1011,29 +1003,28 @@ let walk vc ~codec ~buf (rv : Ir.var) ~p ~ins =
     (fun e -> nodes e ~p r.plan.nodes (fun _ q -> ret q))
     e0
 
+(* A buffer of no bytes, which the walk that only measures is given. *)
+let no_bytes (t : Target.t) =
+  if t.slices then Ir.Make ("[]", []) else Extern "Bytes.empty"
+
 (* The members of the values of [r]: its record type, then [of_view],
-   [size_at], [encode_at] and [size], which take the record's parameters. *)
+   [encode_at] and [size], the walk of [encode_at] that writes nothing,
+   which take the record's parameters. *)
 let record_members vc ~codec =
   let ty, of_view = record_values vc in
   let ins () = C.inputs vc.target vc.r.plan in
   let ret : Ir.ty =
     if vc.target.slices then Result (Rep Int, Err) else Rep Int
   in
-  let r () = Ir.var "r" (Named "record") and p = Ir.var "p" (Rep Int) in
-  let size_at =
-    let r = r () and ins = ins () in
-    fn "size_at"
-      ([ (Ir.Pos, r); (Pos, p) ] @ C.formals ins)
-      ret
-      (walk vc ~codec ~buf:None r ~p:(Var p) ~ins)
-  in
+  let r () = Ir.var "r" (Named "record") in
   let encode_at =
     let r = r () and p = Ir.var "p" (Rep Int) and buf = Ir.var "buf" Window in
-    let ins = ins () in
+    let write = Ir.var "write" Bool and ins = ins () in
     fn "encode_at"
-      ([ (Ir.Pos, r); (Pos, buf); (Pos, p) ] @ C.formals ins)
+      ([ (Ir.Lab "write", write); (Pos, r); (Pos, buf); (Pos, p) ]
+      @ C.formals ins)
       ret
-      (walk vc ~codec ~buf:(Some buf) r ~p:(Var p) ~ins)
+      (walk vc ~codec ~buf ~write r ~p:(Var p) ~ins)
   in
   let size =
     let r = r () and ins = ins () in
@@ -1044,9 +1035,17 @@ let record_members vc ~codec =
       (if vc.target.labels then C.formals ins @ [ (Ir.Pos, r) ]
        else (Ir.Pos, r) :: C.formals ins)
       ret
-      (Call ("size_at", [ (Ir.Pos, Ir.Var r); (Pos, int 0) ] @ C.actuals ins))
+      (Ir.Call
+         ( "encode_at",
+           [
+             (Ir.Lab "write", Ir.Bool false);
+             (Pos, Var r);
+             (Pos, no_bytes vc.target);
+             (Pos, int 0);
+           ]
+           @ C.actuals ins ))
   in
-  (ty, chosen_values vc @ [ of_view; size_at; encode_at; size ])
+  (ty, chosen_values vc @ [ of_view; encode_at; size ])
 
 (* [decode buf ~off]: the view [check] gives, read whole. Where windows are
    slices, [check] answers no error, so [refused] does, and a record of
@@ -1158,6 +1157,16 @@ let written_check (plan : Plan.t) ~ins ~size ~buf ~off ~stop =
         | None -> [ (Ir.Lab "len", sub (Var stop) (Var off)) ])
       @ C.actuals ins )
 
+(* The arguments of [encode_at ~write r buf off], the inputs [ins] after. *)
+let encode_at_args ~write r buf off ins =
+  [
+    (Ir.Lab "write", Ir.Bool write);
+    (Pos, Ir.Var r);
+    (Pos, Var buf);
+    (Pos, Var off);
+  ]
+  @ C.actuals ins
+
 let encode (t : Target.t) ~codec ~min_size ~size (plan : Plan.t) =
   let ins = C.inputs t plan in
   let r = Ir.var "r" (Named "record") in
@@ -1176,9 +1185,7 @@ let encode (t : Target.t) ~codec ~min_size ~size (plan : Plan.t) =
     Ir.If
       ( lt (Var off) (int 0),
         too_short (int min_size),
-        at_end "size_at"
-          ([ (Ir.Pos, Ir.Var r); (Pos, Var off) ] @ C.actuals ins)
-          (fun q ->
+        at_end "encode_at" (encode_at_args ~write:false r buf off ins) (fun q ->
             Let
               ( n,
                 sub q (Var off),
@@ -1186,9 +1193,7 @@ let encode (t : Target.t) ~codec ~min_size ~size (plan : Plan.t) =
                   ( Cmp (Int, Signed, Gt, Var off, sub (Length buf) (Var n)),
                     too_short (Var n),
                     at_end "encode_at"
-                      ([ (Ir.Pos, Ir.Var r); (Pos, Var buf); (Pos, Var off) ]
-                      @ C.actuals ins)
-                      (fun q ->
+                      (encode_at_args ~write:true r buf off ins) (fun q ->
                         Let (stop, q, If (lt checked (int 0), rejected, ok))) )
               )) )
   in
