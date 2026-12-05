@@ -535,6 +535,23 @@ let is_ok (#a #b:Type) (r:result a b) : bool = Ok? r
 let ok_value (#a #b:Type) (r:result a b) : option a =
   match r with Ok x -> Some x | Error _ -> None
 
+(* {2 Records a field holds} [Errors.is_eof], [Errors.within] and
+   [Errors.framed]: what the walk that finds the error of a record does to
+   the error found in a record one of its fields holds. *)
+
+let is_eof (e:error) : bool = Unexpected_eof? e.kind
+
+let within (name:string) (e:error) : error = { e with field = name :: e.field }
+
+let framed (at expected got:P.int) (r:result P.int error) : result P.int error =
+  match r with
+  | Error e ->
+      if got < expected && is_eof e then
+        Error ({ at = at; field = [];
+                 kind = Unexpected_eof expected (if got < 0 then 0 else got) })
+      else r
+  | _ -> r
+
 (* {1 Powers of two} at the literal exponents a member writes, as Z3 reads
    them: [pow2 k] is the decimal of [2^k] for [k] up to 64, so that a bound
    such as [x * pow2 16 <= max_int] or [r < pow2 32] is linear. Last, so
