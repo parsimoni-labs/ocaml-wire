@@ -1119,7 +1119,7 @@ type (_, _) walk_readers =
    [size] bytes. *)
 type walk_check =
   | Within of packed_scalar * (int * int) array
-  | Holds of (size:int -> Types.cursor -> bool)
+  | Holds of (size:int -> (Types.cursor -> bool) * (bytes -> int -> bool))
 
 (* How the cursor goes past a field once the record's checks have passed:
    it stays, for a field at a fixed offset; it moves by the bytes the field
@@ -1127,16 +1127,16 @@ type walk_check =
    field, a sub-codec that measures itself. *)
 type walk_move =
   | Stays
-  | Moves of (Types.cursor -> int)
-  | Walks of (Types.cursor -> unit)
+  | Moves of (bytes -> int -> int)
+  | Walks of (bytes -> int -> int -> Input_end.t -> int)
 
 (* A field of the walk: its name, the checks the walk makes of it when it is
    one the cursor walks, how the cursor goes past it, and its gate. *)
 type walk_place = {
   pname : string;
-  pskip : (Types.cursor -> unit) option;
+  pskip : (bytes -> int -> int -> Input_end.t -> int) option;
   pmove : walk_move;
-  pgate : (Types.cursor -> bool) option;
+  pgate : (bytes -> int -> bool) option;
 }
 
 type ('full, 'f) walk = {
@@ -1297,7 +1297,7 @@ type 'r compiled = {
       (* [decode] for a codec with no parameters and nothing to check after the
          reads: [Codec.decode] has only the bounds to check. *)
   walk : 'r Types.walk option;
-  places : (string * (Types.cursor -> int)) list;
+  places : (string * (bytes -> int -> int)) list;
       (* The decode that checks and reads each field once, for a codec without
          parameters whose fields all have a walk. *)
   prefix : (string * packed_scalar) list;

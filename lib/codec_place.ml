@@ -3,7 +3,7 @@ open Codec_repr
 
 type place =
   | At of int
-  | Walked of (Types.cursor -> int)
+  | Walked of (bytes -> int -> int)
   | Locate of (runtime -> Input_end.t -> bytes -> int -> int)
 
 type sub = {
@@ -15,15 +15,12 @@ type sub = {
 
 type sub_layer = One of sub | Chain of sub list
 
-let[@inline] cursor buf r wend =
-  { wbuf = buf; wbase = r; wpos = r; wend; wgates = 0 }
-
 let region ~frame ~prefix (e : int expr) =
   match e with
   | Types.Int n -> Some (fun _ _ _ _ -> n)
   | e -> (
       match Codec_walk.size ~size:frame prefix e with
-      | size -> Some (fun _ input_end buf r -> size (cursor buf r input_end))
+      | size -> Some (fun _ _ buf r -> size buf r)
       | exception Exit -> None)
 
 (* The check of the enclosing record ran the layer's checks where it is
@@ -31,8 +28,6 @@ let region ~frame ~prefix (e : int expr) =
    view reads its fields there with no check of their own. A record whose
    bytes changed since may move the layer or raise in the reads that place
    it; it is then refused. *)
-let[@inline] walked at buf r = at (cursor buf r (Input_end.of_bytes buf))
-
 let[@inline never] enter_slow s buf r =
   let len = Bytes.length buf in
   let input_end = Input_end.of_bytes buf in
@@ -41,7 +36,7 @@ let[@inline never] enter_slow s buf r =
     | Some present, _ when not (present no_runtime input_end buf r) -> -1
     | _, At off -> r + off
     | _, Locate fn -> r + fn no_runtime input_end buf r
-    | _, Walked at -> walked at buf r
+    | _, Walked at -> at buf r
   with
   | o -> if o >= 0 && o <= len - s.sub_frame then o else -1
   | exception Types.Unwalked -> -1
@@ -50,7 +45,7 @@ let[@inline never] enter_slow s buf r =
 (* A layer the walk places, which has no gate of its own: one call with no
    dispatch. *)
 let[@inline never] enter_walked at buf r frame =
-  match walked at buf r with
+  match at buf r with
   | o -> if o >= 0 && o <= Bytes.length buf - frame then o else -1
   | exception Types.Unwalked -> -1
   | exception exn when Types.is_parse_error exn -> -1
