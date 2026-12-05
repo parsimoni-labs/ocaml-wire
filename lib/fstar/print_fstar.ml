@@ -643,10 +643,13 @@ let frame_of ~codec ~kind ~index sc (f : Ir.fn) =
   let bs = binders env f in
   let names = param_names f in
   let base, need =
-    param_of f "window it holds bytes of" (fun (v : Ir.var) ->
-        match (v.ty, holds f.requires v) with
-        | Window, Some n -> Some (ident v.name, n)
-        | _ -> None)
+    match entry f with
+    | Some (p, known) -> (ident p.name, known)
+    | None ->
+        param_of f "window it holds bytes of" (fun (v : Ir.var) ->
+            match (v.ty, holds f.requires v) with
+            | Window, Some n -> Some (ident v.name, n)
+            | _ -> None)
   in
   let current =
     param_of f "accumulator" (fun (v : Ir.var) ->

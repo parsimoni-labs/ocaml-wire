@@ -267,6 +267,9 @@ type modl = {
   items : item list;
 }
 
+val map : (t -> t) -> t -> t
+(** [map f e] is [e] with each of its children through [f]. *)
+
 val pp : Format.formatter -> t -> unit
 (** [pp ppf e] prints [e] as an S-expression, for tests. *)
 

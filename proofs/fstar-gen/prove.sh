@@ -1,23 +1,24 @@
 #!/bin/sh
 # The F* lane of make prove, run by the rules of ./dune from the build
-# directory, which holds the generated modules, lib/ and ../fstar/.
+# directory, which holds lib/ and ../fstar/.
 #
 #   prove.sh lib FILE...          check the fixed library, in order
-#   prove.sh codec NAME           3d.exe on NAME.3d, then every module of
-#                                 NAME (MODULES below) must verify
-#   prove.sh refused NAME SED WALK [walk]
-#                                 SED applied to NAME.WALK.fst (Step, Frames,
-#                                 Index, or each with Ox): the walk and Flat
-#                                 verify, its proof must not; with walk, the
-#                                 walk itself must not
-#   prove.sh each DIR             3d.exe on each DIR/NAME.3d, then every
-#                                 module of NAME DIR holds (MODULES and
-#                                 PROOFS), each on its own: one line per
-#                                 module, ok or F*'s first error, and a
-#                                 failure does not stop the others
+#   prove.sh codec DIR NAME       3d.exe on DIR/NAME.3d, then every module
+#                                 DIR/NAME.modules lists must verify, in
+#                                 that order
+#   prove.sh refused DIR NAME     the modules DIR/NAME.modules lists before
+#                                 the one DIR/NAME.refused names verify,
+#                                 that one must not
+#   prove.sh each DIR             for each DIR/NAME.modules, 3d.exe on
+#                                 DIR/NAME.3d, then each module it lists on
+#                                 its own: one line per module, ok or F*'s
+#                                 first error, and a failure does not stop
+#                                 the others
 #   prove.sh prune USED...        remove from the cache all but the entries
 #                                 the USED files list
 #
+# The generator that writes DIR lists each codec's modules in NAME.modules,
+# each after those it reads (scripts/fstar-gen/gen.exe, test/next/gen.exe).
 # lib writes used.lib, codec and refused used.NAME: the cache entries the
 # run read or wrote, relative to WIRE_FSTAR_CACHE. prune runs once they are
 # all written, so the cache holds only what the current sources need.
@@ -81,7 +82,7 @@ verify() {
 # schema NAME: the directory of 3d.exe's F* module for NAME.3d, written and
 # checked once per digest of the .3d.
 schema() {
-  src=${2:-$HERE}
+  src=$2
   digest=$(cksum <"$src/$1.3d" | tr ' ' '-')
   out=$CACHE/3d/$1-$digest
   if [ ! -f "$out/done" ]; then
@@ -97,35 +98,9 @@ schema() {
   echo "$out"
 }
 
-# The modules of a codec, in the order F* checks them: the reading, then
-# the step functions and their proofs, then the walks of a frame and theirs.
-MODULES="Flat.fsti Flat.fst Visitor.fsti
-  Step.fst StepProof.fsti StepProof.fst
-  OxStep.fst OxStepProof.fsti OxStepProof.fst
-  Frames.fst FramesProof.fsti FramesProof.fst Index.fst IndexProof.fsti IndexProof.fst
-  OxFrames.fst OxFramesProof.fsti OxFramesProof.fst
-  OxIndex.fst OxIndexProof.fsti OxIndexProof.fst"
-
-# The theorems Wire_fstar states of a module's writers and checks, after
-# the modules they read.
-PROOFS="WriteProof.fst CheckProof.fst RoundTrip.fst
-  OxWriteProof.fst OxCheckProof.fst OxRoundTrip.fst"
-
-# work NAME SED WALK: a directory of NAME's modules, SED applied to its WALK.
-work() {
-  dir=$(mktemp -d "${TMPDIR:-/tmp}/wire-prove.XXXXXX")
-  for m in $MODULES; do
-    cp "$HERE/$1.$m" "$dir/"
-  done
-  chmod u+w "$dir"/*
-  if [ -n "$2" ]; then
-    sed "$2" "$HERE/$1.$3.fst" >"$dir/$1.$3.fst"
-    if cmp -s "$HERE/$1.$3.fst" "$dir/$1.$3.fst"; then
-      echo "FAIL $1: the mutation does not apply" >&2
-      exit 1
-    fi
-  fi
-  echo "$dir"
+# modules DIR NAME: the files of NAME's modules, in the order F* checks them.
+modules() {
+  cat "$1/$2.modules"
 }
 
 case $1 in
@@ -136,71 +111,55 @@ lib)
   for m in "$@"; do verify "$HERE/$m"; done
   ;;
 codec)
-  USED=$HERE/used.$2
+  USED=$HERE/used.$3
   : >"$USED"
-  out=$(schema "$2")
-  dir=$(work "$2" "" Step)
+  dir=$(cd "$2" && pwd)
+  out=$(schema "$3" "$dir")
   # An interface is checked on its own, so that its checked file is kept.
-  for m in $MODULES; do
-    verify "$dir/$2.$m" "$dir" "$out"
+  for m in $(modules "$dir" "$3"); do
+    verify "$dir/$m" "$dir" "$out"
   done
-  rm -rf "$dir"
   ;;
 each)
   USED=$HERE/used.each
   : >"$USED"
-  for f in "$2"/*.3d; do
-    name=$(basename "$f" .3d)
-    if ! out=$(schema "$name" "$2" 2>/dev/null); then
+  dir=$(cd "$2" && pwd)
+  for f in "$dir"/*.modules; do
+    name=$(basename "$f" .modules)
+    if ! out=$(schema "$name" "$dir" 2>/dev/null); then
       echo "$name.3d failed: 3d.exe refuses it"
       continue
     fi
-    for m in $MODULES $PROOFS; do
-      [ -f "$2/$name.$m" ] || continue
-      if log=$(verify "$2/$name.$m" "$2" "$out" 2>&1); then
-        echo "$name.$m ok"
+    for m in $(modules "$dir" "$name"); do
+      if log=$(verify "$dir/$m" "$dir" "$out" 2>&1); then
+        echo "$m ok"
       else
-        echo "$name.$m failed: $(printf '%s\n' "$log" |
+        echo "$m failed: $(printf '%s\n' "$log" |
           grep -m1 -A3 -e '^\* Error' -e 'timeout' | tr -s ' \n' ' ')"
       fi
     done
   done
   ;;
 refused)
-  USED=$HERE/used.$2
+  USED=$HERE/used.$3
   : >"$USED"
-  out=$(schema "$2")
-  walk=$4
-  case $walk in
-  Step | OxStep | Frames | OxFrames | Index | OxIndex)
-    proof=${walk}Proof
-    needed="Visitor.fsti $walk.fst Flat.fsti Flat.fst $proof.fsti"
-    ;;
-  *)
-    echo "prove.sh: unknown walk $walk" >&2
-    exit 2
-    ;;
-  esac
-  # With "walk", the mutated walk itself must not verify: a load its type
-  # does not allow, which F* refuses before any proof.
-  if [ "${5:-}" = walk ]; then
-    needed=$(echo "$needed" | sed "s/ *$walk.fst//; s/ *$proof.fsti//")
-    refused=$walk
-  else
-    refused=$proof
-  fi
-  dir=$(work "$2" "$3" "$walk")
-  for m in $needed; do
-    verify "$dir/$2.$m" "$dir" "$out"
+  dir=$(cd "$2" && pwd)
+  out=$(schema "$3" "$dir")
+  refused=$(cat "$dir/$3.refused")
+  for m in $(modules "$dir" "$3"); do
+    [ "$m" = "$refused" ] && break
+    verify "$dir/$m" "$dir" "$out"
   done
-  if verify "$dir/$2.$refused.fst" "$dir" "$out" >"$dir/log" 2>&1; then
-    cat "$dir/log"
-    echo "FAIL $2: the mutant verifies" >&2
+  log=$(mktemp "${TMPDIR:-/tmp}/wire-prove.XXXXXX")
+  if verify "$dir/$refused" "$dir" "$out" >"$log" 2>&1; then
+    cat "$log"
+    rm -f "$log"
+    echo "FAIL $3: the mutant verifies" >&2
     exit 1
   fi
-  echo "refused $2: $(grep -m1 -E '^\* Error|timeout' "$dir/log")"
-  grep "^$2.$refused.fst: wall" "$dir/log" >&2
-  rm -rf "$dir"
+  echo "refused $3: $(grep -m1 -E '^\* Error|timeout' "$log")"
+  grep "^$refused: wall" "$log" >&2
+  rm -f "$log"
   ;;
 *)
   echo "prove.sh: unknown command $1" >&2

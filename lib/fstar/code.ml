@@ -1232,11 +1232,56 @@ let view_requires env (f : Ir.fn) (v : Ir.var) =
   in
   match v.ty with Named _ -> List.sort_uniq compare (go [] f.body) | _ -> []
 
+(* The parameter at which the body of [f] opens a [Within] of its buffer,
+   the bytes it knows there, and the parameter of type [bool] the body tests
+   first where it opens it only where that holds: what the loop that calls
+   [f] tested. *)
+let guarded (f : Ir.fn) =
+  let param (v : Ir.var) =
+    List.exists (fun (_, (u : Ir.var)) -> u.id = v.id) f.params
+  in
+  let buffer =
+    List.find_map
+      (fun (_, (v : Ir.var)) -> if v.ty = Window then Some v else None)
+      f.params
+  in
+  let within guard : Ir.t -> _ = function
+    | Within { of_ = Var w; at = Var p; known; _ } -> (
+        match buffer with
+        | Some b when w.id = b.id && known > 0 && param p ->
+            Some (p, known, guard)
+        | _ -> None)
+    | _ -> None
+  in
+  match f.body with
+  | If (Var k, body, _) when k.ty = Bool && param k -> within (Some k) body
+  | body -> within None body
+
+let entry f =
+  match guarded f with Some (p, n, None) -> Some (p, n) | _ -> None
+
+(* What the body of [f] takes as given of the position [v] it opens its
+   window at: the window there holds the bytes it knows, where its guard
+   holds. *)
+let entry_requires env (f : Ir.fn) (v : Ir.var) n =
+  match guarded f with
+  | Some (p, known, guard) when p.id = v.id ->
+      let holds =
+        Fmt.str "0 <= %s /\\ %s + %d <= P.length %s" n n known env.buf
+      in
+      [
+        (match guard with
+        | None -> holds
+        | Some k -> Fmt.str "(%s ==> (%s))" (name env k) holds);
+      ]
+  | _ -> []
+
 let value_binder env (f : Ir.fn) (v : Ir.var) =
   let n = bind env v in
   let t = ty env v.ty in
   match
-    List.filter_map (refinement env f v n) f.requires @ view_requires env f v
+    List.filter_map (refinement env f v n) f.requires
+    @ view_requires env f v @ entry_requires env f v n
   with
   | [] -> Fmt.str "(%s:%s)" n t
   | rs -> Fmt.str "(%s:%s{%s})" n t (String.concat " /\\ " rs)
