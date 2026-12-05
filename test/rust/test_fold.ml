@@ -27,14 +27,16 @@ let test_fold () =
     "in buf.chunks_exact(3).enumerate() {"
 
 (* A union is handed as the case its tag selects, the view of its body
-   borrowing the record's window. *)
+   borrowing the record's window and holding the bytes of the body the
+   check proved. *)
 let test_union () =
   let src = rs ~fold:[ "body" ] Schemas.framed in
   let fold = has "fold" src in
   fold "fn fold_frame(frame: &[u8]) -> Option<(body::View<'_>, i64)>";
   fold "F: FnMut(A, body::View<'_>) -> A,";
   fold
-    "body::View::Case1(framed_short::View { buf: frame, off: (0i64 + 2i64) })";
+    "body::View::Case1(framed_short::View { buf: frame, off: (0i64 + 2i64), \
+     head: head(frame, (0i64 + 2i64)) })";
   fold "body::View::Default((f2_kind as u8))"
 
 (* A case of bytes is handed as the bytes the check found, borrowed from the

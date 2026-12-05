@@ -229,14 +229,16 @@ let view_doc =
   "The type for the views of the records that passed their check: a buffer and \
    the offset of a record in it."
 
-(* The type of the views of a record: its buffer and its offset, the end of
-   its window where it reads to it ([stop]), and its inputs. *)
-let view_type ~stop ~(inputs : field list) =
+(* The type of the views of a record: its buffer and its offset, the [head]
+   bytes from it its check proved where it holds them apart, the end of its
+   window where it reads to it ([stop]), and its inputs. *)
+let view_type ~head ~stop ~(inputs : field list) =
   Ir.Record
     {
       name = "t";
       fields =
         [ ("buf", (Window : Ir.ty)); ("off", Rep Int) ]
+        @ (if head > 0 then [ ("head", Ir.Fixed (head, Slice)) ] else [])
         @ (if stop then [ ("stop", Ir.Rep Int) ] else [])
         @ List.map (fun (f : field) -> (f.id, Ir.Rep Int)) inputs;
       pp = false;
