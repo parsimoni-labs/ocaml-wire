@@ -5,7 +5,10 @@
    members of a module, once built, are read top down, as the emitter writes
    them: at a mark, where the function written so far holds [budget] nodes,
    the code from there is cut into a function that takes the variables it
-   reads, defined before the function that calls it. Each is
+   reads, defined before the function that calls it. A fold's walk also
+   marks where each record it enters starts, and is cut there whatever the
+   size of the function before it: one function per record, as the codec has
+   one frame per record, so that the code is linear in the records. Each is
    [[@inline always]], so the compiled walk is the function it would be
    without the cuts, until the cuts of one walk hold [inlined] nodes; the
    cuts past it are [[@inline never]], since the register allocator's memory
@@ -16,24 +19,37 @@ module Tree = Lower_walk_tree
 (* {1 Marks} *)
 
 (* A mark is a join holding the code from the mark on, jumped to at once,
-   named [cut <label>]; a label holds no space, so no join a dispatch
-   defines is one. The walk's own mark, at its start, has the empty label. *)
+   named [cut <label>], or [cut* <label>] where a record starts; a label
+   holds no space, so no join a dispatch defines is one. The walk's own
+   mark, at its start, has the empty label. *)
 
 let mark_prefix = "cut "
+let record_prefix = "cut* "
 
-let mark label body =
-  let name = mark_prefix ^ label in
+let mark ?(record = false) label body =
+  let name = (if record then record_prefix else mark_prefix) ^ label in
   Ir.Join { name; params = []; body; in_ = Jump (name, []) }
 
-let marked : Ir.t -> (string * Ir.t) option = function
+(* The label of a mark, whether a record starts there, and the code it
+   holds. *)
+let marked : Ir.t -> (string * bool * Ir.t) option = function
   | Join { name; params = []; body; in_ = Jump (n, []) }
-    when String.equal n name && String.starts_with ~prefix:mark_prefix name ->
-      let k = String.length mark_prefix in
-      Some (String.sub name k (String.length name - k), body)
+    when String.equal n name ->
+      let after prefix =
+        let k = String.length prefix in
+        String.sub name k (String.length name - k)
+      in
+      if String.starts_with ~prefix:mark_prefix name then
+        Some (after mark_prefix, false, body)
+      else if String.starts_with ~prefix:record_prefix name then
+        Some (after record_prefix, true, body)
+      else None
   | _ -> None
 
 let rec strip e =
-  match marked e with Some (_, body) -> strip body | None -> Tree.map strip e
+  match marked e with
+  | Some (_, _, body) -> strip body
+  | None -> Tree.map strip e
 
 (* {1 Budgets}
 
@@ -656,6 +672,36 @@ let key ~formals ~ret ~requires body =
     ret,
     List.filter_map (function Ir.Holds (_, n) -> Some n | _ -> None) requires )
 
+(* Where [body], the code of a cut of [vars], only calls a cut, as a record
+   that starts where its case does, in the windows it binds again: that call
+   in its caller, of [vars] and the position [pos] it takes. *)
+let forwards renamed vars pos (body : Ir.t) =
+  let outer (x : Ir.var) =
+    match pos with
+    | Some ((p : Ir.var), Some at) when p.id = x.id -> Some at
+    | _ ->
+        List.find_map
+          (fun ((v : Ir.var), _) ->
+            if (renamed v : Ir.var).id = x.id then Some (Ir.Var v) else None)
+          vars
+  in
+  let rec call (e : Ir.t) =
+    match e with
+    | Within { win; in_; _ } when Option.is_some (outer win) -> call in_
+    | Call (name, args) ->
+        let arg (l, (e : Ir.t)) =
+          match e with
+          | Var x -> Option.map (fun a -> (l, a)) (outer x)
+          | _ -> None
+        in
+        let args' = List.filter_map arg args in
+        if List.length args' = List.length args then
+          Some (Ir.Call (name, args'))
+        else None
+    | _ -> None
+  in
+  call body
+
 (* [body], cut at [label] out of a function whose answer is [ret] where the
    cut is in tail position, into a function of the variables [vars] it
    takes: the call of it, or of the cut made before with its {!key}. *)
@@ -674,9 +720,10 @@ let rec cut cx ~used ~ret label body vars entry =
   in
   let body = go cx ~acc:(ref 0) ~used ~tail:true ~ret body in
   let key = key ~formals ~ret ~requires body in
-  match Hashtbl.find_opt cx.made key with
-  | Some name -> Ir.Call (name, actuals)
-  | None ->
+  match (Hashtbl.find_opt cx.made key, forwards renamed vars pos body) with
+  | Some name, _ -> Ir.Call (name, actuals)
+  | None, Some call -> call
+  | None, None ->
       used := !used + Tree.size body;
       let inline = if !used > inlined then Ir.Inline_never else Inline_always in
       let label = if label = "" then "record" else label in
@@ -693,10 +740,11 @@ let rec cut cx ~used ~ret label body vars entry =
    of that function where [e] is in tail position. *)
 and go cx ~acc ~used ~tail ~ret e =
   match marked e with
-  | Some (label, body) -> (
+  | Some (label, record, body) -> (
       let used = if label = "" then ref 0 else used in
       let ty = if tail then Some ret else type_of body in
-      let vars = if !acc > budget then takes cx.sc body else None in
+      let due = if record then !acc > 0 else !acc > budget in
+      let vars = if due then takes cx.sc body else None in
       let plan =
         Option.bind vars (fun vars ->
             if inherits vars body then None
