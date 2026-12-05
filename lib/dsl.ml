@@ -74,7 +74,7 @@ type _ cbor = ..
 
 type 'r walk = {
   wvalue : cursor -> 'r;
-  wskip : cursor -> unit;
+  wskip : bytes -> int -> int -> Input_end.t -> int;
   wnames : cursor -> 'r;
 }
 

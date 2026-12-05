@@ -10,7 +10,7 @@ open Codec_repr
 (** Where a layer's record starts in the record around it. *)
 type place =
   | At of int  (** At a constant offset, with no gate. *)
-  | Walked of (Types.cursor -> int)
+  | Walked of (bytes -> int -> int)
       (** Where the walk of the record around it finds it, [-1] when it is
           absent. *)
   | Locate of (runtime -> Input_end.t -> bytes -> int -> int)

@@ -954,11 +954,8 @@ module View = struct
     if plain env t && c.fixed_frame >= 0 then
       off <= stop - c.fixed_frame && passes c.plain_pass input_end buf off
     else
-      (* A whole buffer is checked by [validate]'s pass, which allocates no
-         cursor; a window by the walk, which stops at its end. *)
       match c.walk with
-      | Some w when plain env t && stop <> Bytes.length buf ->
-          Codec_walk.accepts w buf off input_end
+      | Some w when plain env t -> Codec_walk.accepts w buf off input_end
       | _ -> (
           match
             if stop = Bytes.length buf then validate_exn ?env t buf off
