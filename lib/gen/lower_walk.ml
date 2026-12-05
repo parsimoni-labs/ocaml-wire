@@ -769,13 +769,7 @@ let covers (plan : Plan.t) mode ~inputs =
   | Place t ->
       if not (List.exists (contains t) plan.nodes) then
         invalid_arg "Lower_walk.run: a target the plan does not hold"
-  | Fold os ->
-      if
-        slots plan.nodes
-        |> List.exists (fun (o : output) ->
-            List.exists (fun (x : output) -> x.id = o.id) os)
-      then unsupported "an output nested past slot_depth"
-  | Check | Refused | Decode -> ()
+  | Fold _ | Check | Refused | Decode -> ()
 
 (* The walk's parameters, where it starts, as the emitter binds them: each
    input, which its caller passes as an [int], held as the walk holds

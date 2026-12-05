@@ -478,10 +478,47 @@ let opt present v =
   | Ir.Bool false -> Ir.Make ("None", [])
   | p -> Ir.If (p, Make ("Some", [ v ]), Make ("None", []))
 
+(* The case of [c] the walk [w] selects, a constructor of the variant of
+   the views of its cases: the first case whose presence holds, the
+   presences the walk settled tested no more; one case holds where the
+   record passed its check, so the last one left needs no test. The default
+   case carries its tag first. *)
+let case_value (t : Target.t) (w : W.w) (c : Parts.cases) =
+  let scalar (s : Parts.scalar) =
+    carried t (held w s.field) s.field (W.output_value w s.out)
+  in
+  let ctor (k : Parts.case) =
+    let body =
+      match k.body with
+      | No_body -> []
+      | Scalar s -> [ scalar s ]
+      | View _ | Bytes_at _ ->
+          W.unsupported
+            "a fold that hands a case whose body is a record or bytes"
+    in
+    let tag =
+      match (k.default_case, c.tag) with
+      | true, Some s -> [ scalar s ]
+      | _ -> []
+    in
+    Ir.Make (c.variant ^ ".t." ^ k.ctor, tag @ body)
+  in
+  let rec go : Parts.case list -> Ir.t = function
+    | [] -> invalid_arg "Lower_check.case_value: no case"
+    | [ k ] -> ctor k
+    | k :: rest -> (
+        match W.output_value w k.present with
+        | Ir.Bool false -> go rest
+        | Ir.Bool true -> ctor k
+        | p -> Ir.If (p, ctor k, go rest))
+  in
+  go c.arms
+
 (* What [f] takes for [a] where the walk [w] accepts. *)
 let arg (t : Target.t) (w : W.w) (a : Parts.arg) =
   match a with
-  | Cases _ -> W.unsupported "a fold that hands the case of a union"
+  | Cases { label; cases; _ } ->
+      ((if t.labels then Ir.Lab label else Pos), case_value t w cases)
   | Value { label; field; value; own; default; layered; layer } ->
       let rep = held w field in
       let v = carried t rep field (W.output_value w value) in
@@ -515,7 +552,15 @@ let arg (t : Target.t) (w : W.w) (a : Parts.arg) =
 (* The type of [f]'s argument for [a]. *)
 let arg_ty (t : Target.t) (a : Parts.arg) : Ir.label * Ir.ty =
   match a with
-  | Cases _ -> W.unsupported "a fold that hands the case of a union"
+  | Cases { label; cases = c; _ } ->
+      if
+        List.exists
+          (fun (k : Parts.case) ->
+            match k.body with View _ | Bytes_at _ -> true | _ -> false)
+          c.arms
+      then
+        W.unsupported "a fold that hands a case whose body is a record or bytes";
+      ((if t.labels then Lab label else Pos), Named (c.variant ^ ".t"))
   | Value { label; field; own; default; layered; _ } ->
       let ty = Lower_fields.carrier t field in
       let ty = if Option.is_some own && not default then Ir.Option ty else ty in
