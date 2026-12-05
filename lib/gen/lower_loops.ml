@@ -344,16 +344,13 @@ let ahead_loads ~buf ~known ~base ~used bases loaded =
         vs)
     (List.combine bases loaded)
 
-(* The [unroll] frames at [cursor] and [stride_of j] past it, then [cursor]
-   moved past them. *)
-let unrolled_frames (t : Target.t) c ~buf ~stride_p ~stride_of ~cursor ~acc ~f
-    ~invalid ~known =
+(* The walks of the frames at [bases], in order, each knowing [known]
+   bytes: the read-ahead fields of each loaded first, then each walk given
+   its own. One frame of the loop over the rest is walked so too, so that its
+   walk is the one an iteration of [unroll] frames calls. *)
+let ahead_frames (t : Target.t) c ~buf ~stride_p ~acc ~f ~invalid ~known bases =
   let ahead = if known > 0 then read_aheads t c.plan ~need:known else [] in
-  let bases =
-    List.init unroll (fun j -> (j, var (Fmt.str "base_%d" j) (Rep t.pos)))
-  in
   let base j = Ir.Var (List.assoc j bases) in
-  (* Each frame's read-ahead fields, then its walk given them. *)
   let loaded =
     List.map
       (fun (j, _) ->
@@ -373,6 +370,18 @@ let unrolled_frames (t : Target.t) c ~buf ~stride_p ~stride_of ~cursor ~acc ~f
   in
   let loads =
     ahead_loads ~buf ~known ~base ~used:(List.concat used) bases loaded
+  in
+  (loads, walks)
+
+(* The [unroll] frames at [cursor] and [stride_of j] past it, then [cursor]
+   moved past them. *)
+let unrolled_frames (t : Target.t) c ~buf ~stride_p ~stride_of ~cursor ~acc ~f
+    ~invalid ~known =
+  let bases =
+    List.init unroll (fun j -> (j, var (Fmt.str "base_%d" j) (Rep t.pos)))
+  in
+  let loads, walks =
+    ahead_frames t c ~buf ~stride_p ~acc ~f ~invalid ~known bases
   in
   let at (j, b) =
     (b, if j = 0 then Ir.Var cursor else pop t Add (Var cursor) (stride_of j))
@@ -416,10 +425,12 @@ let slot_loops (t : Target.t) c ~buf ~off ~len ~stride ~stride_p ~cursor ~last
         unit )
   in
   let rest =
+    let b = var "base_0" (Rep t.pos) in
+    let loads, walks =
+      ahead_frames t c ~buf ~stride_p ~acc ~f ~invalid ~known [ (0, b) ]
+    in
     stepping t ~cursor ~last:(Var last) ~by:stride_p
-      [
-        frame_ t c ~buf ~at:(Var cursor) ~limit:stride_p ~known ~acc ~f ~invalid;
-      ]
+      [ Let (b, Var cursor, lets loads (Seq walks)) ]
   in
   Ir.Seq [ unrolled; rest ]
 
