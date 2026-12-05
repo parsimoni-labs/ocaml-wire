@@ -45,6 +45,14 @@ let bitfield32_msb_eq (x:U32.t) (lo:U32.t{U32.v lo < 32}) (hi:U32.t{U32.v lo < U
           [SMTPat (EverParse3d.Prelude.StaticHeader.get_bitfield32_msb_first x lo hi)]
   = BF.get_bitfield_eq #32 (U32.v x) (32 - U32.v hi) (32 - U32.v lo)
 
+(* 3D's bitfields of a little-endian 32-bit word, least significant bit
+   first, as WireGen.Lib states those of 8 and 16 bits. *)
+let bitfield32_eq (x:U32.t) (lo:U32.t{U32.v lo < 32}) (hi:U32.t{U32.v lo < U32.v hi /\ U32.v hi <= 32})
+  : Lemma (U32.v (EverParse3d.Prelude.StaticHeader.get_bitfield32 x lo hi) ==
+           (U32.v x / pow2 (U32.v lo)) % pow2 (U32.v hi - U32.v lo))
+          [SMTPat (EverParse3d.Prelude.StaticHeader.get_bitfield32 x lo hi)]
+  = BF.get_bitfield_eq #32 (U32.v x) (U32.v lo) (U32.v hi)
+
 (* 3D's shifts and masks on unsigned words, as arithmetic. *)
 let shift_left_eq (#n:pos) (a:UInt.uint_t n) (s:nat)
   : Lemma (requires s < n)

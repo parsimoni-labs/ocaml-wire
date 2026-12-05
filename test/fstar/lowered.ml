@@ -81,7 +81,7 @@ let coverage () =
                   Fmt.pr "  %s: printed, %s@." f (String.concat ", " ts)
               | Refused why -> Fmt.pr "  %s: refused, %s@." f why)
             members)
-        (Wire_fstar.Private.coverage ms);
+        (Wire_fstar.Private.coverage st ms);
       match Wire_fstar.Private.files ~codec:name st ms with
       | Ok files ->
           Fmt.pr "%s files: %s@." name (String.concat " " (List.map fst files))

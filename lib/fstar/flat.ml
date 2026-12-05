@@ -41,11 +41,15 @@ let rec shape : type a. a T.typ -> string = function
 
 let label name = Names.ocaml_label name
 
-type kind = Int | Bool | Option
+type kind = Int | Int64 | Bool | Option
 type output = { name : string; kind : kind }
 
 let type_of o =
-  match o.kind with Int -> "P.int" | Bool -> "bool" | Option -> "option P.int"
+  match o.kind with
+  | Int -> "P.int"
+  | Int64 -> "P.int64"
+  | Bool -> "bool"
+  | Option -> "option P.int"
 
 (* A field of the 3D struct, or a word of bitfields 3D packs into one: its
    variable in the reading, its size in bytes, its refinements and the
@@ -60,6 +64,12 @@ type elem = {
           struct does not pair with the fields after it. *)
   scalars : (string * (string -> string)) list;
   carrier : string;
+  load : string;  (** The reading of its bytes: [be] or [le]. *)
+  sign : int option;
+      (** Its scalar is the two's complement value of that many bits, which 3D
+          reads unsigned: its constraints are of the unsigned value. *)
+  bools : string list;
+      (** The scalars a [bool] map reads: [true] for any value but 0. *)
 }
 
 (* An item of a 3D struct: a word or a byte array; a nested codec, a struct
@@ -96,10 +106,11 @@ let base_carrier = function
   | T.U16 _ -> "P.of_u16"
   | T.U32 _ -> "P.of_u32"
 
-let big_endian = function
-  | T.U8 | T.U16 T.Big | T.U32 T.Big -> ()
-  | T.U16 T.Little | T.U32 T.Little ->
-      fail_unsupported "the F* reading of a little-endian bitfield"
+(* The reading of a word of bitfields: 3D reads it as the integer of its
+   bytes in their order. *)
+let base_load = function
+  | T.U8 | T.U16 T.Big | T.U32 T.Big -> "be"
+  | T.U16 T.Little | T.U32 T.Little -> "le"
 
 (* Whether the projection reads an enumeration of base [t] as a 3D enum
    type, as [Pp_3d.enum_type_name] decides: not over a bitfield nor over a
@@ -120,6 +131,25 @@ let member ?name cases =
       let eq c : bool T.expr = T.Eq (T.Ref (T.I, n), T.Int c) in
       [ List.fold_left (fun acc c -> T.Or (acc, eq c)) (eq c) cs ]
 
+(* The width in bits of a scalar, as [Pp_3d.bit_width_of] reads it. *)
+let rec bit_width : type a. a T.typ -> int option = function
+  | T.Bits { width; _ } -> Some width
+  | T.Uint8 | T.Int8 -> Some 8
+  | T.Uint16 _ | T.Int16 _ -> Some 16
+  | T.Uint32 _ | T.Int32 _ -> Some 32
+  | T.Uint64 _ | T.Int64 _ -> Some 64
+  | T.Map { inner; _ } -> bit_width inner
+  | T.Where { inner; _ } -> bit_width inner
+  | T.Apply { typ; _ } -> bit_width typ
+  | T.Enum { base; _ } -> bit_width base
+  | _ -> None
+
+(* Whether a field is a [bool] map, which the fold hands out as a [bool]. *)
+let rec is_bit : type a. a T.typ -> bool = function
+  | T.Map { kind = T.Bit; _ } -> true
+  | T.Where { inner; _ } -> is_bit inner
+  | _ -> false
+
 (* A field's own type under the wrappers that do not change its bytes, the
    refinements a [Where] adds and those of its type. *)
 let rec unwrap : type a.
@@ -127,7 +157,20 @@ let rec unwrap : type a.
     a T.typ ->
     T.packed_typ * bool T.expr list * bool T.expr list =
  fun ?name -> function
-  | T.Map _ -> fail_unsupported "the F* reading of a map"
+  | T.Map { inner; index_bound; _ } as t ->
+      (* The projection reads a map as its value on the wire, one of [n]
+         cases refined below [n] in the field, as [Pp_3d.lookup_bound_cond]
+         states it, unless the cases cover every value of its width. *)
+      let t', conds, typed = unwrap ?name inner in
+      let bound =
+        match (index_bound, name, bit_width t) with
+        | None, _, _ -> []
+        | Some n, _, Some w when w >= 1 && w < 62 && n = 1 lsl w -> []
+        | Some n, Some v, _ -> [ T.Lt (T.Ref (T.I, v), T.Int n) ]
+        | Some _, None, _ ->
+            fail_unsupported "the F* reading of an anonymous lookup"
+      in
+      (t', conds @ bound, typed)
   | T.Where { cond; inner } ->
       let t, conds, typed = unwrap ?name inner in
       (t, cond :: conds, typed)
@@ -141,11 +184,27 @@ let rec unwrap : type a.
       else (t, conds @ member, typed)
   | t -> (T.Pack_typ t, [], [])
 
+(* A whole-word field 3D reads as an unsigned integer: its size, the
+   carrier of 3D's value, the reading of its bytes and, for a signed field,
+   its width in bits. *)
 let scalar (T.Pack_typ t) =
   match t with
-  | T.Uint8 -> Some (1, "P.of_u8")
-  | T.Uint16 T.Big -> Some (2, "P.of_u16")
-  | T.Uint32 T.Big -> Some (4, "P.of_u32")
+  | T.Uint8 -> Some (1, "P.of_u8", "be", None)
+  | T.Uint16 T.Big -> Some (2, "P.of_u16", "be", None)
+  | T.Uint32 T.Big -> Some (4, "P.of_u32", "be", None)
+  | T.Int8 -> Some (1, "P.of_u8", "be", Some 8)
+  | T.Int16 T.Big -> Some (2, "P.of_u16", "be", Some 16)
+  | T.Int32 T.Big -> Some (4, "P.of_u32", "be", Some 32)
+  | T.Uint16 T.Little -> Some (2, "P.of_u16", "le", None)
+  | T.Uint32 T.Little -> Some (4, "P.of_u32", "le", None)
+  | T.Int16 T.Little -> Some (2, "P.of_u16", "le", Some 16)
+  | T.Int32 T.Little -> Some (4, "P.of_u32", "le", Some 32)
+  | T.Uint64 T.Big | T.Int64 T.Big -> Some (8, "P.of_u64", "be", None)
+  | T.Uint64 T.Little | T.Int64 T.Little -> Some (8, "P.of_u64", "le", None)
+  | T.Uint_var { size = T.Int n; endian } when n >= 1 && n <= 7 ->
+      (* 3D reads it as an array of its bytes. *)
+      let load = match endian with T.Big -> "be" | T.Little -> "le" in
+      Some (n, Fmt.str "P.of_bytes_%s %d" load n, load, None)
   | _ -> None
 
 let codec_fields : type a. a T.typ -> T.field list option = function
@@ -174,7 +233,17 @@ let region : type a. a T.typ -> region option = function
 (* [size] bytes, with no variable. *)
 let bytes size =
   Word
-    { var = None; size; conds = []; typed = false; scalars = []; carrier = "" }
+    {
+      var = None;
+      size;
+      conds = [];
+      typed = false;
+      scalars = [];
+      carrier = "";
+      load = "be";
+      sign = None;
+      bools = [];
+    }
 
 (* The items of the struct's [fields]: consecutive bitfields of one base
    and bit order that fit its word share one, the first declared at the most
@@ -195,14 +264,13 @@ let rec layout group fields =
       in
       match typ with
       | T.Pack_typ (T.Bits { width; base; bit_order }) -> (
-          big_endian base;
           let total = 8 * base_bytes base in
           match group with
           | Some (b, o, used, members, gconds)
             when T.equal_bitfield_base b base
                  && T.equal_bit_order o bit_order
                  && used + width <= total ->
-              let member = (f.field_name, used, width) in
+              let member = (f.field_name, used, width, is_bit f.field_typ) in
               layout
                 (Some (b, o, used + width, member :: members, gconds @ conds))
                 rest
@@ -210,7 +278,11 @@ let rec layout group fields =
           | None ->
               layout
                 (Some
-                   (base, bit_order, width, [ (f.field_name, 0, width) ], conds))
+                   ( base,
+                     bit_order,
+                     width,
+                     [ (f.field_name, 0, width, is_bit f.field_typ) ],
+                     conds ))
                 rest)
       | _ when Option.is_some group -> close group fields
       | _ when conds <> [] && Option.is_none (scalar typ) ->
@@ -244,7 +316,7 @@ let rec layout group fields =
                 name (shape inner))
       | t -> (
           match (scalar t, named, f.field_name) with
-          | Some (size, carrier), Some var, Some name ->
+          | Some (size, carrier, load, sign), Some var, Some name ->
               Word
                 {
                   var = Some var;
@@ -253,6 +325,9 @@ let rec layout group fields =
                   typed = field = [];
                   scalars = [ (name, fun v -> v) ];
                   carrier;
+                  load;
+                  sign;
+                  bools = (if is_bit f.field_typ then [ name ] else []);
                 }
               :: layout None rest
           | _ ->
@@ -266,11 +341,11 @@ and close group rest =
   | None -> layout None rest
   | Some (base, order, _, members, conds) ->
       let total = 8 * base_bytes base in
-      let first = List.find_map (fun (n, _, _) -> n) (List.rev members) in
+      let first = List.find_map (fun (n, _, _, _) -> n) (List.rev members) in
       let var = "b" ^ ident (Option.value ~default:"word" first) in
       let scalars =
         List.filter_map
-          (fun (name, used, width) ->
+          (fun (name, used, width, _) ->
             let lo =
               match order with
               | T.Msb_first -> total - used - width
@@ -289,6 +364,10 @@ and close group rest =
           typed = false;
           scalars;
           carrier = base_carrier base;
+          load = base_load base;
+          sign = None;
+          bools =
+            List.filter_map (fun (n, _, _, b) -> if b then n else None) members;
         }
       :: layout None rest
 
@@ -342,8 +421,12 @@ let rec fexpr : type a. (string -> string) -> a T.expr -> string =
   | T.Not a -> Fmt.str "(not %s)" (p a)
   | _ -> fail_unsupported "the F* reading of %a" T.pp_expr e
 
-(* The name of an output under [path]. *)
-let output_name path name = String.concat "_" (path @ [ label name ])
+(* The name of an output under [path], as the module names its accessor:
+   one that would name a value of the module takes a suffix. *)
+let output_name path name =
+  Names.escape
+    (Wire_gen.Parts.own_names @ Wire_gen.Records.root_names)
+    (String.concat "_" (path @ [ label name ]))
 
 let body_fields = function
   | Codec_body fields -> fields
@@ -389,15 +472,24 @@ type reader = {
           value written. *)
 }
 
-(* The outputs of a word read as [v]: each one a writer sets is the value
+(* The output of the scalar [n] of [e] whose unsigned value is [x]. *)
+let signed e n x =
+  if List.mem n e.bools then Fmt.str "(%s <> 0)" x
+  else match e.sign with None -> x | Some w -> Fmt.str "(P.signed %s %d)" x w
+
+(* The outputs of a word read as [v], each with its unsigned value, which
+   a constraint reads, and its output: each one a writer sets is the value
    it wrote. *)
-let scalars r ~path scalars v =
+let scalars r ~path e v =
   List.map
     (fun (n, f) ->
-      match List.assoc_opt (output_name path n) r.set with
-      | Some x -> (n, x)
-      | None -> (n, f v))
-    scalars
+      match (List.assoc_opt (output_name path n) r.set, e.sign) with
+      | Some x, _ when List.mem n e.bools ->
+          (n, Fmt.str "(if %s then 1 else 0)" x, x)
+      | Some x, None -> (n, x, x)
+      | Some x, Some w -> (n, Fmt.str "(%s %% %d)" x (1 lsl w), x)
+      | None, _ -> (n, f v, signed e n (f v)))
+    e.scalars
 
 let rec read r ~path ~env ~lim items pos outs k =
   let lookup n =
@@ -428,10 +520,11 @@ let rec read r ~path ~env ~lim items pos outs k =
         match (e.var, e.size) with
         | Some v, T.Int n ->
             let v = r.fresh v in
-            Fmt.pf r.ppf "let %s = be s %s %d in@\n" v (pos_text pos) n;
-            let values = scalars r ~path e.scalars v in
-            ( values @ env,
-              outs @ List.map (fun (n, x) -> (output_name path n, x)) values )
+            Fmt.pf r.ppf "let %s = %s s %s %d in@\n" v e.load (pos_text pos) n;
+            let values = scalars r ~path e v in
+            ( List.map (fun (n, x, _) -> (n, x)) values @ env,
+              outs @ List.map (fun (n, _, y) -> (output_name path n, y)) values
+            )
         | _ -> (env, outs)
       in
       let lookup n =
@@ -556,7 +649,7 @@ let rec answers fresh ~path x items =
           in
           let values = List.map read e.scalars in
           env := values @ !env;
-          List.map (fun (n, v) -> (output_name path n, v)) values
+          List.map (fun (n, v) -> (output_name path n, signed e n v)) values
       | Flag { name; cond } ->
           [ (output_name (path @ [ label name ]) "present", fexpr lookup cond) ]
       | Sub { name; fields } ->
@@ -626,7 +719,7 @@ let arguments outputs values =
     (fun (o : output) ->
       match o.kind with
       | Option -> optional o.name values
-      | Int | Bool -> (
+      | Int | Int64 | Bool -> (
           match List.assoc_opt o.name values with
           | Some v -> v
           | None -> fail_unsupported "the F* reading of the output %s" o.name))
@@ -655,13 +748,48 @@ let set_name names =
            | _ -> '_'))
          names)
 
+(* Whether a word is a 64-bit one, whose output is its pattern. *)
+let is_wide e = e.carrier = "P.of_u64"
+
+(* Whether a word is an integer 3D reads as an array of its bytes. *)
+let is_bytes e = String.starts_with ~prefix:"P.of_bytes_" e.carrier
+
+(* The outputs of [items] under [path] read as a 64-bit pattern. *)
+let rec wide_outputs path items =
+  List.concat_map
+    (function
+      | Word e when is_wide e ->
+          List.map (fun (n, _) -> output_name path n) e.scalars
+      | Word _ | Flag _ -> []
+      | Sub { name; fields } ->
+          wide_outputs (path @ [ label name ]) (layout None fields)
+      | Region r -> wide_outputs path (layout None r.fields)
+      | Opt { name; body; _ } ->
+          wide_outputs (path @ [ label name ]) (layout None (body_fields body)))
+    items
+
+let wide (st : T.struct_) = wide_outputs [] (layout None st.fields)
+
 let pp_flat ?(set = []) ppf ~outputs items =
   let xs = List.mapi (fun i n -> (n, Fmt.str "x%d" i)) set in
   Fmt.pf ppf
     "let %s (#r:Type) %s(invalid:unit -> r) (valid:%s) (s:bytes) : r =@\n\
     \  let len = Seq.length s in@\n"
     (if set = [] then "flat" else set_name set)
-    (String.concat "" (List.map (fun (_, x) -> Fmt.str "(%s:P.int) " x) xs))
+    (String.concat ""
+       (List.map
+          (fun (n, x) ->
+            let kind =
+              List.find_map
+                (fun o -> if o.name = n then Some o.kind else None)
+                outputs
+            in
+            Fmt.str "(%s:%s) " x
+              (match kind with
+              | Some Int64 -> "P.int64"
+              | Some Bool -> "bool"
+              | _ -> "P.int"))
+          xs))
     (valid_type outputs);
   let b = Buffer.create 4096 in
   let r = { ppf = Format.formatter_of_buffer b; fresh = fresh (); set = xs } in
@@ -696,6 +824,22 @@ let header ppf ~codec ~m what =
      @\n"
     m codec what
 
+(* Whether [items] read a word [p] holds of. *)
+let rec reads p items =
+  List.exists
+    (function
+      | Word e -> p e
+      | Flag _ -> false
+      | Sub { fields; _ } | Region { fields; _ } -> reads p (layout None fields)
+      | Opt { body; _ } -> reads p (layout None (body_fields body)))
+    items
+
+(* Whether [items] read a little-endian, a 64-bit or a byte array word,
+   whose rules are in WireGen.Ints: a reading loads that module only where
+   it needs it. *)
+let ints = reads (fun e -> e.load = "le" || is_wide e || is_bytes e)
+let open_ints ppf items = if ints items then Fmt.pf ppf "open WireGen.Ints@\n"
+
 (* The steps that write out the type of the value 3d.exe's parser builds,
    but for the types of [EverParse3d.Prelude]. *)
 let value_steps ~m =
@@ -714,9 +858,9 @@ let interface ~codec ~m ~tag ~outputs ~sets items =
     (fun ppf () ->
       header ppf ~codec ~m:(m ^ ".Flat")
         "the parser 3d.exe writes for its 3D projection, read field by field";
+      Fmt.pf ppf "open WireGen.Lib@\n%a" open_ints items;
       Fmt.pf ppf
-        "open WireGen.Lib@\n\
-         module P = WireGen.OCaml@\n\
+        "module P = WireGen.OCaml@\n\
          @\n\
          (* The value 3d.exe's parser builds, its type written out but for \
          Prelude's types. *)@\n\
@@ -753,7 +897,9 @@ let interface ~codec ~m ~tag ~outputs ~sets items =
    [n] bytes is [parse_nlist] of UINT8, which holds exactly when there are
    [n] bytes, and takes them; a region of at most [n] bytes parses its
    contents on its first [n] bytes, and takes them; a struct's precondition
-   is a unit, which takes no byte. *)
+   is a unit, which takes no byte. [Tac.unfold_flat] unfolds
+   [parse____UINT8] to [parse_u8], and a pair hands its second parser the
+   rest of the bytes as a bare parser, so a byte array is stated at each. *)
 let combinators =
   "let nlist_u8 (n:U32.t) (c:option nat{EP.memoizes_n_as_const c n}) \
    (s:LP.bytes)\n\
@@ -763,6 +909,18 @@ let combinators =
   \           (match r with Some (_, k) -> k == U32.v n | None -> True))\n\
   \          [SMTPat (LP.parse (EP.parse_nlist n c #_ #EP.kind____UINT8 \
    EP.parse____UINT8) s)]\n\
+  \  = fldata_u8_list (U32.v n) s\n\n\
+   let nlist_parse_u8 (n:U32.t) (c:option nat{EP.memoizes_n_as_const c n}) \
+   (s:LP.bytes)\n\
+  \  : Lemma (let r = LP.parse (EP.parse_nlist n c #_ #EP.kind____UINT8 \
+   LowParse.Spec.Int.parse_u8) s in\n\
+  \           (Some? r <==> Seq.length s >= U32.v n) /\\\n\
+  \           (match r with Some (_, k) -> k == U32.v n | None -> True))\n\
+  \          [SMTPatOr [[SMTPat (LP.parse (EP.parse_nlist n c #_ \
+   #EP.kind____UINT8 LowParse.Spec.Int.parse_u8) s)];\n\
+  \                     [SMTPat ((EP.parse_nlist n c #_ #EP.kind____UINT8 \
+   LowParse.Spec.Int.parse_u8 <: LP.bare_parser (EP.nlist n FStar.UInt8.t)) \
+   s)]]]\n\
   \  = fldata_u8_list (U32.v n) s\n\n\
    let at_most_eq (n:U32.t) #nz #wk (#k:EP.parser_kind nz wk) #t (p:EP.parser \
    k t) (s:LP.bytes)\n\
@@ -783,6 +941,26 @@ let combinators =
   \          [SMTPat ((EP.parse_unit <: LP.bare_parser unit) s)]\n\
   \  = ()\n"
 
+(* The value of a byte array, which a reading of an integer of a computed
+   width reads. *)
+let byte_values =
+  "\n\
+   let nlist_u8_value (n:U32.t) (c:option nat{EP.memoizes_n_as_const c n}) \
+   (s:LP.bytes)\n\
+  \  : Lemma (match LP.parse (EP.parse_nlist n c #_ #EP.kind____UINT8 \
+   LowParse.Spec.Int.parse_u8) s with\n\
+  \           | Some (l, _) -> be (Seq.seq_of_list l) 0 (U32.v n) == be s 0 \
+   (U32.v n) /\\\n\
+  \                            le (Seq.seq_of_list l) 0 (U32.v n) == le s 0 \
+   (U32.v n)\n\
+  \           | None -> True)\n\
+  \          [SMTPatOr [[SMTPat (LP.parse (EP.parse_nlist n c #_ \
+   #EP.kind____UINT8 LowParse.Spec.Int.parse_u8) s)];\n\
+  \                     [SMTPat ((EP.parse_nlist n c #_ #EP.kind____UINT8 \
+   LowParse.Spec.Int.parse_u8 <: LP.bare_parser (EP.nlist n FStar.UInt8.t)) \
+   s)]]]\n\
+  \  = WireGen.Ints.fldata_u8_value (U32.v n) s\n"
+
 let implementation ~codec ~m ~tag ~outputs items =
   Fmt.str "%a"
     (fun ppf () ->
@@ -793,7 +971,7 @@ let implementation ~codec ~m ~tag ~outputs items =
          friend %s@\n\
          @\n\
          open WireGen.Lib@\n\
-         module P = WireGen.OCaml@\n\
+         %amodule P = WireGen.OCaml@\n\
          module LP = LowParse.Spec.Base@\n\
          module EP = EverParse3d.Prelude@\n\
          module U32 = FStar.UInt32@\n\
@@ -807,7 +985,9 @@ let implementation ~codec ~m ~tag ~outputs items =
         \      (EverParse3d.Interpreter.as_type (%s.def'____%s ()));@\n\
         \    Some (coerce_eq () v)@\n\
          @\n"
-        m combinators m tag (value_steps ~m) m tag;
+        m open_ints items
+        (combinators ^ if reads is_bytes items then byte_values else "")
+        m tag (value_steps ~m) m tag;
       pp_answer ppf ~outputs items;
       Fmt.pf ppf
         "@\n\

@@ -190,7 +190,10 @@ let fstar_case ~id ~label c m =
     | Error why, _ | _, Error why -> all why
     | Ok tree, Ok _ ->
         let coverage =
-          List.concat_map snd (Wire_fstar.Private.coverage [ (t, tree) ])
+          List.concat_map snd
+            (Wire_fstar.Private.coverage
+               (Wire.Private.Gen.to_struct c)
+               [ (t, tree) ])
         in
         List.map
           (fun op -> (op, proof ~ox ~held:(names tree) ~coverage r op))

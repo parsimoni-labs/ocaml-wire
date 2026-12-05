@@ -37,6 +37,9 @@ let interp : list string = [
   `%EverParse3d.Prelude.parse____UINT16BE;
   `%EverParse3d.Prelude.parse____UINT32BE;
   `%EverParse3d.Prelude.parse____UINT64BE;
+  `%EverParse3d.Prelude.parse____UINT16;
+  `%EverParse3d.Prelude.parse____UINT32;
+  `%EverParse3d.Prelude.parse____UINT64;
 ]
 
 (* For a Flat lemma: the 3D parser against the field-by-field reading.

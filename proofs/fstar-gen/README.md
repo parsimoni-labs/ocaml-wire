@@ -144,7 +144,10 @@ of each opaque primitive as a rewrite rule, which each proof loads),
 `WireGen.Lib` (big-endian reads and the LowParse equations of the
 combinators 3d.exe builds from, as SMT patterns), `WireGen.Lib3d` (a
 casetype's value, 3D's bitfields most significant bit first, shifts and
-masks of its unsigned words), `WireGen.Tables` (the
+masks of its unsigned words), `WireGen.Ints` (3D's little-endian and
+64-bit integers and its byte arrays read as an integer, which a reading
+opens only where it reads one, so that the rules of the others stay out
+of Z3's context), `WireGen.Tables` (the
 rules of `WireGen.OCaml` at the literals the emitter prints, which
 `scripts/fstar-gen/tables.exe` writes) and `WireGen.Tac` (the tactics
 that unfold a 3D denotation and a walk, and split the walk's proof at
