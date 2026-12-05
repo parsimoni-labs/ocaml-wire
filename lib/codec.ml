@@ -804,8 +804,11 @@ type ('a, 'r) rfield = {
 (* The resolution of a definition or a layer in the codec that resolved it.
    Each definition keeps the last one, so a view resolves a field once per
    codec and not once per read; it is an atomic, so domains that resolve the
-   same definition race only to store equal answers. *)
-type ('a, 'r) entry = { ecodec : 'r t; erf : ('a, 'r) rfield }
+   same definition race only to store equal answers. An inline record, so a
+   read finds the codec and the resolution with no option to unwrap. *)
+type ('a, 'r) entry =
+  | Unresolved
+  | Resolved of { ecodec : 'r t; erf : ('a, 'r) rfield }
 
 type ('s, 'r) lentry = {
   lcodec : 'r t;
@@ -817,9 +820,9 @@ type ('s, 'r) lentry = {
 (* A definition as the public API holds it: a field bound to a record, or a
    path to a field of a record a layer holds. *)
 type ('a, 'r) def =
-  | Def : ('a, 'r) field * ('a, 'r) entry option Atomic.t -> ('a, 'r) def
+  | Def : ('a, 'r) field * ('a, 'r) entry Atomic.t -> ('a, 'r) def
   | Path :
-      ('s, 'r) layer * ('a, 's) def * ('a option, 'r) entry option Atomic.t
+      ('s, 'r) layer * ('a, 's) def * ('a option, 'r) entry Atomic.t
       -> ('a option, 'r) def
 
 and ('s, 'r) layer = {
@@ -832,7 +835,7 @@ and ('s, 'r) layer_shape =
   | Opt_layer : ('s option, 'r) field -> ('s, 'r) layer_shape
   | Under : ('s, 'r) layer * ('t, 's) layer -> ('t, 'r) layer_shape
 
-let def f = Def (f, Atomic.make None)
+let def f = Def (f, Atomic.make Unresolved)
 
 let def_field : type a r. (a, r) def -> (a, r) field option = function
   | Def (f, _) -> Some f
@@ -877,7 +880,7 @@ let opt_layer : type s r. (s option, r) def -> (s, r) layer = function
       Fmt.invalid_arg "Codec.opt_layer: field %S is not a Field.optional" f.name
   | Path _ -> invalid_arg "Codec.opt_layer: a path is not a layer; use ( // )"
 
-let path l f = Path (l, f, Atomic.make None)
+let path l f = Path (l, f, Atomic.make Unresolved)
 let under l l' = new_layer (Under (l, l'))
 
 (* The definitions a fold hands its function, in order, as the constructor of
@@ -1590,19 +1593,19 @@ module View = struct
               invalid_arg "View.set: a path is read, not written");
         }
 
-  let slot : type a r. (a, r) def -> (a, r) entry option Atomic.t = function
+  let slot : type a r. (a, r) def -> (a, r) entry Atomic.t = function
     | Def (_, s) -> s
     | Path (_, _, s) -> s
 
   let[@inline never] resolved_slow codec d =
     let erf = field codec d in
-    Atomic.set (slot d) (Some { ecodec = codec; erf });
+    Atomic.set (slot d) (Resolved { ecodec = codec; erf });
     erf
 
   (* The resolution of [d] in [codec], made once and kept in [d]. *)
   let[@inline] resolved codec d =
     match Atomic.get (slot d) with
-    | Some e when e.ecodec == codec -> e.erf
+    | Resolved e when e.ecodec == codec -> e.erf
     | _ -> resolved_slow codec d
 
   let[@inline never] get_env rd v =
