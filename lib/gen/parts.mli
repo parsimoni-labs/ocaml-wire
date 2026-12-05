@@ -63,8 +63,9 @@ type scalar = { field : field; out : output }
 type body =
   | No_body
   | Scalar of scalar
-  | View of { sub : sub; at : int }
-      (** The record [sub] at [at] bytes from the start of the record. *)
+  | View of { sub : sub; module_name : string; at : int }
+      (** The record [sub], of the module [module_name], at [at] bytes from the
+          start of the record. *)
   | Bytes_at of { slice : bool; at : int; size : int Wire.Private.Types.expr }
 
 type case = {

@@ -48,7 +48,9 @@ let frame_fn (t : Target.t) (c : L.consumer) ~size =
   let frame = var "frame" Window in
   let tys = List.map snd c.params @ if size then [ Ir.Rep Int ] else [] in
   let walk, _ =
-    L.record t c ~win:frame ~limit:(Length frame) ~known:0
+    L.record
+      ~origin:(frame, int Int 0)
+      t c ~win:frame ~limit:(Length frame) ~known:0
       ~fail:(Make ("None", []))
       ~accept:(fun w p ->
         let ends =
