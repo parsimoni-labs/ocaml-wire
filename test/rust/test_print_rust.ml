@@ -189,8 +189,7 @@ let test_guard () =
     (body ~params:[ frame ] ~ret:int_
        (guard ~of_:(Var frame) ~len:(int 2) ~ok:(load a 0) ~fail:(int 0) a));
   check "at an offset"
-    "let Some(a1) = (match usize::try_from(x) { Ok(k) => frame.get(k..), \
-     Err(_) => None }).and_then(|s| s.first_chunk::<4>()) else { return None };\n\
+    "let Some(a1) = get::<4>(frame, x) else { return None };\n\
      Some((i32::from_le_bytes([a1[0], a1[1], a1[2], a1[3]]) as i64))"
     (body ~params:[ frame; x ] ~ret:(Option int_)
        (guard ~at:(Var x) ~of_:(Var frame) ~len:(int 4)
