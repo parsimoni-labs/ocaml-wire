@@ -111,6 +111,46 @@ let lor_zero (a b:P.int)
     if b >= 0 then M.small_mod b (pow2 63)
     else M.lemma_mod_plus b 1 (pow2 63)
 
+(* The pattern of an int is the pattern it was made of. *)
+let pattern_of_pattern (r:nat{r < pow2 63})
+  : Lemma (P.pattern (P.of_pattern r) == r)
+  = P.int_range (); M.pow2_double_sum 62;
+    if r >= pow2 62 then M.lemma_mod_plus r (-1) (pow2 63)
+    else M.small_mod r (pow2 63)
+
+(* A mask that keeps nothing of an [lor] keeps nothing of either operand:
+   the test a writer makes that none of the values of a word's fields has
+   a bit their mask clears, those of one width or'ed together. *)
+let land_lor_zero (a b m:P.int)
+  : Lemma (requires P.land (lor a b) m == 0)
+          (ensures P.land a m == 0 /\ P.land b m == 0)
+          [SMTPat (P.land (lor a b) m)]
+  = reveal_opaque (`%lor) (lor a b);
+    let pa = P.pattern a in
+    let pb = P.pattern b in
+    let pm = P.pattern m in
+    let r = U.logor #63 pa pb in
+    pattern_of_pattern r;
+    P.land_def (lor a b) m;
+    P.land_def a m;
+    P.land_def b m;
+    pattern_of_pattern (U.logand #63 r pm);
+    P.int_range (); M.pow2_double_sum 62; M.pow2_lt_compat 63 62;
+    M.small_mod 0 (pow2 63);
+    assert (U.logand #63 r pm == U.zero 63);
+    let bit (i:nat{i < 63})
+      : Lemma (U.nth (U.logand #63 pa pm) i = U.nth (U.zero 63) i /\
+               U.nth (U.logand #63 pb pm) i = U.nth (U.zero 63) i)
+      = U.logand_definition #63 pa pm i;
+        U.logand_definition #63 pb pm i;
+        U.logand_definition #63 r pm i;
+        U.logor_definition #63 pa pb i;
+        U.zero_nth_lemma #63 i
+    in
+    FStar.Classical.forall_intro bit;
+    U.nth_lemma #63 (U.logand #63 pa pm) (U.zero 63);
+    U.nth_lemma #63 (U.logand #63 pb pm) (U.zero 63)
+
 [@@"opaque_to_smt"]
 let lxor (a b:P.int) : P.int = P.of_pattern (U.logxor #63 (P.pattern a) (P.pattern b))
 
