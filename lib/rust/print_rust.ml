@@ -1,16 +1,17 @@
 (* A module's code tree as Rust: a guard is [split_first_chunk] on a slice,
-   a checked operation is [checked_*], a mutable local is [let mut], slots
-   are [chunks_exact] and frames a [zip] of their offsets and lengths, the
-   error is the module's [Error] with its [Path] and [Kind], and the prelude
-   is [Prelude]'s. The printer decides nothing: a guard's [fails] is
-   lowering's test for the targets that cancel bounds, and Rust's slices
-   make the split the test. *)
+   a checked operation is [checked_*], a mutable local is [let mut], or a
+   [Cell] where a join reads it, slots are [chunks_exact] and frames a [zip]
+   of their offsets and lengths, the error is the module's [Error] with its
+   [Path] and [Kind], and the prelude is [Prelude]'s. The printer decides
+   nothing: a guard's [fails] is lowering's test for the targets that cancel
+   bounds, and Rust's slices make the split the test. *)
 
 module Ir = Wire_gen.Ir
 
 let refuse fmt = Fmt.invalid_arg ("Print_rust.rs: " ^^ fmt)
 
 module Names = Wire.Private.Names
+open Rust_ops
 
 (* The name a field was given, from the OCaml label lowering names it by:
    [type_] is the field [type], escaped for OCaml. *)
@@ -39,22 +40,6 @@ let member s =
   else ident s
 
 (* {1 Literals and types} *)
-
-let rep_ty : Ir.rep -> string = function
-  | Int | I64 -> "i64"
-  | I32 -> "i32"
-  | U64 -> "u64"
-
-let carrier_ty : Ir.carrier -> string = function
-  | U8 -> "u8"
-  | U16 -> "u16"
-  | U32 -> "u32"
-  | U63 | U64 -> "u64"
-  | S8 -> "i8"
-  | S16 -> "i16"
-  | S32 -> "i32"
-  | F32 -> "f32"
-  | F64 -> "f64"
 
 let bytes_of : Ir.width -> int = function
   | W8 -> 1
@@ -171,6 +156,13 @@ type m = {
   scope : string;  (** The path of the submodule printed, ending in a dot. *)
   writes : (int, unit) Hashtbl.t;  (** Windows stored into, and their bytes. *)
   sets : (int, unit) Hashtbl.t;  (** Variables assigned. *)
+  cells : (int, unit) Hashtbl.t;
+      (** The mutable locals a join reads or assigns, each a [Cell]: the closure
+          of a join borrows what it reads, which would keep the code around it
+          from assigning it. *)
+  cell : string;
+      (** The path of [Cell]: its name, which the module imports, unless one of
+          its types takes it. *)
 }
 
 let error_terms : Ir.error -> Ir.t list = function
@@ -385,6 +377,26 @@ let mark_writes m fns =
         f.body)
     fns
 
+(* The mutable locals a join reads or assigns, {!m.cells}; one a callee
+   assigns is passed as [&mut] and stays one. *)
+let mark_cells m fns =
+  let muts = Hashtbl.create 16 in
+  let mut : Ir.t -> unit = function
+    | Mut (v, _, _) -> (
+        match v.ty with Ref _ -> () | _ -> Hashtbl.replace muts v.id ())
+    | _ -> ()
+  in
+  let used : Ir.t -> unit = function
+    | (Var v | Set (v, _)) when Hashtbl.mem muts v.id ->
+        Hashtbl.replace m.cells v.id ()
+    | _ -> ()
+  in
+  List.iter (fun (f : Ir.fn) -> iter mut f.body) fns;
+  List.iter
+    (fun (f : Ir.fn) ->
+      iter (function Ir.Join { body; _ } -> iter used body | _ -> ()) f.body)
+    fns
+
 let env (modl : Ir.modl) =
   let m =
     {
@@ -395,6 +407,15 @@ let env (modl : Ir.modl) =
       scope = "";
       writes = Hashtbl.create 64;
       sets = Hashtbl.create 64;
+      cells = Hashtbl.create 16;
+      cell =
+        (let key (n, _) = type_key n = "Cell" in
+         if
+           List.exists key (records_of modl.items)
+           || List.exists key (variants_of modl.items)
+           || List.exists key (types_of modl.items)
+         then "core::cell::Cell"
+         else "Cell");
     }
   in
   let fns = fns_of modl.items in
@@ -408,6 +429,7 @@ let env (modl : Ir.modl) =
     (variants_of modl.items);
   mark_borrows m modl.items;
   mark_writes m fns;
+  mark_cells m fns;
   m
 
 (* {2 Types}
@@ -584,17 +606,8 @@ let var cx (v : Ir.var) =
         refuse "the window %s, which a Within binds to write, is no value"
           v.name
     | _, Ref _ -> Fmt.str "(*%s)" (name cx v)
+    | _ when Hashtbl.mem cx.m.cells v.id -> Fmt.str "%s.get()" (name cx v)
     | _ -> name cx v
-
-(* [s] as the receiver of a method or a call: in parentheses unless it is a
-   name or a literal. *)
-let atom s =
-  let simple = function
-    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true
-    | _ -> false
-  in
-  if String.for_all simple s || (s <> "" && s.[0] = '(') then s
-  else "(" ^ s ^ ")"
 
 let const : Ir.t -> int64 option = function Int (_, n) -> Some n | _ -> None
 
@@ -609,105 +622,6 @@ let is_block : Ir.t -> bool = function
   | Let _ | Mut _ | Let_tuple _ | Guard _ | Within _ | Join _ | Catch _ -> true
   | Seq (_ :: _ :: _) -> true
   | _ -> false
-
-(* {2 Arithmetic} *)
-
-let op_sym : Ir.op -> string = function
-  | Add -> "+"
-  | Sub -> "-"
-  | Mul -> "*"
-  | Div -> "/"
-  | Rem -> "%"
-  | And -> "&"
-  | Or -> "|"
-  | Xor -> "^"
-  | Shl -> "<<"
-  | Shr | Sar -> ">>"
-  | Min -> "min"
-  | Max -> "max"
-
-let cmp_sym : Ir.cmp -> string = function
-  | Eq -> "=="
-  | Ne -> "!="
-  | Lt -> "<"
-  | Le -> "<="
-  | Gt -> ">"
-  | Ge -> ">="
-
-let bits : Ir.rep -> int = function I32 -> 32 | Int | I64 | U64 -> 64
-
-(* A shift by [y], [n] when it is a constant the type's width bounds: Rust's
-   operator, or its wrapping method, which takes the count modulo the width
-   as the machine and OCaml's [Int64] do. *)
-let shift (rep : Ir.rep) sym meth x y n =
-  match n with
-  | Some n when Int64.compare n 0L >= 0 && Int64.to_int n < bits rep ->
-      Fmt.str "(%s %s %Ld)" x sym n
-  | _ -> Fmt.str "%s.%s(%s as u32)" (atom x) meth y
-
-(* An operation: one on [Int] cannot leave its rep, and the shifts of [Int]
-   are OCaml's, on the 63-bit int, as Walk.expr writes them where no range
-   shows Rust's agree; a sum, difference or product of a word wraps, as
-   OCaml's [Int32] and [Int64] do, where Rust's operator panics with overflow
-   checks. *)
-let op (rep : Ir.rep) (o : Ir.op) x y ~count =
-  let unsigned = Fmt.str "u%d" (bits rep) in
-  match (o, rep) with
-  | Add, (I32 | I64 | U64) -> Fmt.str "%s.wrapping_add(%s)" (atom x) y
-  | Sub, (I32 | I64 | U64) -> Fmt.str "%s.wrapping_sub(%s)" (atom x) y
-  | Mul, (I32 | I64 | U64) -> Fmt.str "%s.wrapping_mul(%s)" (atom x) y
-  | (Add | Sub | Mul | Div | Rem | And | Or | Xor), _ ->
-      Fmt.str "(%s %s %s)" x (op_sym o) y
-  | (Min | Max), _ -> Fmt.str "%s.%s(%s)" (atom x) (op_sym o) y
-  | Shl, Int -> Fmt.str "lsl(%s, %s)" x y
-  | Shr, Int -> Fmt.str "lsr(%s, %s)" x y
-  | Shl, _ | Sar, (Int | I64 | I32) | Shr, U64 ->
-      shift rep (op_sym o)
-        (if o = Shl then "wrapping_shl" else "wrapping_shr")
-        x y count
-  | Shr, (I64 | I32) ->
-      Fmt.str "(%s as %s)"
-        (shift rep ">>" "wrapping_shr"
-           (Fmt.str "(%s as %s)" x unsigned)
-           y count)
-        (rep_ty rep)
-  | Sar, U64 ->
-      Fmt.str "(%s as u64)"
-        (shift rep ">>" "wrapping_shr" (Fmt.str "(%s as i64)" x) y count)
-
-let cmp (rep : Ir.rep) (sign : Ir.sign) (c : Ir.cmp) x y =
-  match (sign, rep) with
-  | Unsigned, (Int | I64) ->
-      Fmt.str "((%s as u64) %s (%s as u64))" x (cmp_sym c) y
-  | Unsigned, I32 -> Fmt.str "((%s as u32) %s (%s as u32))" x (cmp_sym c) y
-  | _ -> Fmt.str "(%s %s %s)" x (cmp_sym c) y
-
-(* A conversion: a widening one extends the sign, or zeros past the source's
-   width when unsigned; one into [Int] keeps the low 63 bits, as
-   [Int64.to_int] does. *)
-let conv ~(from : Ir.rep) ~(into : Ir.rep) (sign : Ir.sign) x =
-  match (from, into, sign) with
-  | a, b, _ when a = b -> x
-  | (I64 | U64), Int, _ -> Fmt.str "(((%s as i64) << 1) >> 1)" x
-  | Int, I64, Signed -> x
-  | Int, (I64 | U64), Unsigned ->
-      Fmt.str "(((%s as u64) & 0x7fff_ffff_ffff_ffff) as %s)" x (rep_ty into)
-  | I32, _, Unsigned -> Fmt.str "((%s as u32) as %s)" x (rep_ty into)
-  | _ -> Fmt.str "(%s as %s)" x (rep_ty into)
-
-let wrap (c : Ir.carrier) x =
-  match c with
-  | F32 -> Fmt.str "f32::from_bits(%s as u32)" x
-  | F64 -> Fmt.str "f64::from_bits(%s as u64)" x
-  | c -> Fmt.str "(%s as %s)" x (carrier_ty c)
-
-(* The plain value of a carrier, in the rep the walk holds it: a 32-bit
-   float's bits as an [i32], as Print_ocaml holds them. *)
-let unwrap (c : Ir.carrier) x =
-  match c with
-  | F32 -> Fmt.str "(%s.to_bits() as i32)" (atom x)
-  | F64 -> Fmt.str "(%s.to_bits() as i64)" (atom x)
-  | _ -> Fmt.str "(%s as i64)" x
 
 (* {2 Bytes}
 
@@ -905,6 +819,8 @@ let rec expr cx (e : Ir.t) =
       store cx ~win ~at ~width ~endian (expr cx value)
   | Set (({ ty = Ref _; _ } as v), a) ->
       Fmt.str "*%s = %s" (name cx v) (expr cx a)
+  | Set (v, a) when Hashtbl.mem cx.m.cells v.id ->
+      Fmt.str "%s.set(%s)" (name cx v) (expr cx a)
   | Set (v, a) -> Fmt.str "%s = %s" (var cx v) (expr cx a)
   | Seq [] | Tuple [] -> "()"
   | Seq [ a ] | Tuple [ a ] -> expr cx a
@@ -978,6 +894,10 @@ and stmts cx b ~k (e : Ir.t) =
       let x = coerce cx v.ty a in
       alias cx v a;
       line cx b "let %s%s = %s;" (name cx v) (annot cx v) x;
+      stmts cx b ~k body
+  | Mut (v, a, body) when Hashtbl.mem cx.m.cells v.id ->
+      let x = coerce cx v.ty a in
+      line cx b "let %s = %s::new(%s);" (name cx v) cx.m.cell x;
       stmts cx b ~k body
   | Mut (v, a, body) ->
       let x = coerce cx v.ty a in
@@ -1416,6 +1336,10 @@ and guard cx b ~k (g : guard) =
       split cx b ~k g
         (Fmt.str "%s.split_first_chunk%s::<%Ld>()" of_ m n)
         (Fmt.str "Some((%s, %s))" w r)
+  | Some n, false, None when m = "" ->
+      split cx b ~k g
+        (Fmt.str "get::<%Ld>(%s, %s)" n of_ (expr cx g.at))
+        ("Some(" ^ w ^ ")")
   | Some n, false, None ->
       let s = fresh cx "s" in
       split cx b ~k g
@@ -1966,6 +1890,8 @@ let rs (modl : Ir.modl) =
     out b 0 "//!"
   end;
   List.iter (out b 0 "%s") (Prelude.header ~codec:modl.name ~vec ~slots ~words);
+  if Hashtbl.length m.cells > 0 && m.cell = "Cell" then
+    out b 0 "use core::cell::Cell;";
   out b 0 "";
   out b 0 "/// The most field names on the path to a field.";
   out b 0 "const DEPTH: usize = %d;" depth;
