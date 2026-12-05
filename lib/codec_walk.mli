@@ -200,6 +200,11 @@ val decode : 'r Types.walk -> (bytes -> int -> 'r) -> bytes -> int -> 'r
     A record [wvalue] refuses is walked again by [wnames], for its error and the
     field path of that error. *)
 
+val error : 'r Types.walk -> (bytes -> int -> unit) -> bytes -> int -> unit
+(** [error walk general buf off] raises the error {!decode} raises for the
+    record at [off]: the one [wnames] names, or [general buf off]'s where
+    [wnames] cannot name it. Returns when neither raises an error. *)
+
 val accepts : 'r Types.walk -> bytes -> int -> Input_end.t -> bool
 (** [accepts walk buf off stop] is [true] iff the [wskip] of [walk] accepts the
     record at [off] in the bytes of [buf] before [stop]. *)
