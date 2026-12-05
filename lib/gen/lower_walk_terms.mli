@@ -105,6 +105,12 @@ type w = {
   joins : int ref;
       (** The join points the walk has named, which number the next: the same
           plan always gives the same names. *)
+  slots : Ir.var Smap.t;
+      (** The outputs a fold hands out under more than {!Plan.slot_depth}
+          optional fields, by id: each a mutable local bound to its absent value
+          where the walk starts, which the case of a dispatch that reads it
+          assigns before it jumps to the join point, so that no join point takes
+          it. *)
 }
 (** The state of a walk. *)
 

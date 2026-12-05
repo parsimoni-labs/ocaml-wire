@@ -36,6 +36,20 @@ let outside_range w x ~lo ~hi =
 let field_rep w (f : field) =
   if Layout.is_word f.store then word_rep w else w.vr
 
+(* The variable [f] is read into: its slot, {!w.slots}, where it has one
+   that holds it as the walk does. *)
+let field_var w (f : field) =
+  let ty = Ir.Rep (field_rep w f) in
+  match Smap.find_opt f.id w.slots with
+  | Some (s : Ir.var) when s.ty = ty -> s
+  | _ -> var f.id ty
+
+(* [body] with [x] bound to [v]: a slot assigned. *)
+let read_into w (x : Ir.var) v body =
+  if Smap.exists (fun _ (s : Ir.var) -> s.id = x.id) w.slots then
+    Ir.Seq [ Ir.Set (x, v); body ]
+  else Ir.Let (x, v, body)
+
 (* The value of a field [f] at [k] of the guard window [g]. *)
 let field_value w g ~words ~bitwords ~k (f : field) =
   match f.store with
@@ -249,11 +263,11 @@ let prefix_short w fields size p k =
                     [ ((f.offset, base), var "bw" (Rep w.vr)) ]
                 | _ -> []
               in
-              let x = var f.id (Rep (field_rep w f)) in
+              let x = field_var w f in
               let v = field_value w g ~words:[] ~bitwords ~k:(d + f.offset) f in
               let body =
-                Ir.Let
-                  (x, v, checks (bind w f.id (Var x)) f (fun w -> go w rest))
+                read_into w x v
+                  (checks (bind w f.id (Var x)) f (fun w -> go w rest))
               in
               List.fold_right
                 (fun ((o, base), bw) acc ->
@@ -269,7 +283,7 @@ let prefix_short w fields size p k =
 (* The term of the field [f] read in [g] at [d], with [w] knowing it. *)
 let field_in w g ~words ~bitwords ~d f =
   let v = field_value w g ~words ~bitwords ~k:(d + f.offset) f in
-  let x = var f.id (Rep (field_rep w f)) in
+  let x = field_var w f in
   let w =
     match f.store with
     | Layout.Bits { base; shift; width } when 8 * bytes_of_base base < 63 ->
@@ -315,11 +329,11 @@ and prefix_field w ~field_in ~bitwords ~finish f rest =
               w.fail w Bounds,
               next (refine w conds) rest' )
         in
-        List.fold_left (fun acc (x, v) -> Ir.Let (x, v, acc)) body binds
+        List.fold_left (fun acc (x, v) -> read_into w x v acc) body binds
     | _ ->
         if Sset.mem f.id w.live then
           let x, v, w = field_in w f in
-          Ir.Let (x, v, checks w f (fun w -> next w rest))
+          read_into w x v (checks w f (fun w -> next w rest))
         else checks w f (fun w -> next w rest)
   end
 
@@ -588,10 +602,9 @@ let tail w kind v p k =
     | All -> (room, after)
     | (Zeros | Each _) when Option.is_some w.place -> (room, after)
     | Zeros when errors ->
-        let z = Fmt.str "zero%d" n.id in
         ( room,
-          each_byte_at w tw z
-            (T.Eq (T.Ref (T.I, z), T.Int 0))
+          each_byte_at w tw "zero"
+            (T.Eq (T.Ref (T.I, "zero"), T.Int 0))
             ~n:(Var n) ~ok:after
             ~bad:(fail (Static Non_zero_padding)) )
     | Zeros ->

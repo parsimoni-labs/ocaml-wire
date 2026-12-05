@@ -169,9 +169,12 @@ let hoist w gates tree p k' =
 
 let outputs_of (_, (present : output), children, _) = present :: children
 
-(* The outputs a dispatch whose case [fired] fired hands its join point. *)
+(* The outputs a dispatch whose case [fired] fired hands its join point: its
+   slots, the case assigns. *)
 let join_args w w' indexed ~fired =
-  let exported (o : output) = Sset.mem o.id w.exported in
+  let exported (o : output) =
+    Sset.mem o.id w.exported && not (Smap.mem o.id w.slots)
+  in
   List.concat_map
     (fun (i, gate) ->
       let _, present, _, _ = gate in
@@ -184,6 +187,37 @@ let join_args w w' indexed ~fired =
           else Some (int w.vr 0))
         (outputs_of gate))
     indexed
+
+(* What the case of [gate] assigns before it jumps to the join point: each
+   of its slots it holds a value of its own for, its presence [true]. A slot
+   a dispatch inside the case assigned is read from where it lies, and one
+   of a field absent keeps the absent value it was bound to, since a walk
+   reaches the case of a field once and no other assigns its slots. *)
+let slot_sets w' gate =
+  let _, present, _, _ = gate in
+  List.filter_map
+    (fun (o : output) ->
+      match (Smap.find_opt o.id w'.slots, List.assoc_opt o.id w'.settled) with
+      | None, _ -> None
+      | Some x, _ when o == present -> Some (Ir.Set (x, Ir.Bool true))
+      | Some x, Some true when o.is_bool -> Some (Ir.Set (x, Ir.Bool true))
+      | Some _, Some _ -> None
+      | Some x, None -> (
+          match output_value w' o with
+          | Ir.Var y when y.id = x.id -> None
+          | e -> Some (Ir.Set (x, e))))
+    (outputs_of gate)
+
+(* The jump to the join point [j] of a dispatch whose case [fired] fired,
+   at [p'] of [w'], after the slots the case assigns. *)
+let jump w w' ~j indexed ~fired p' =
+  let jump =
+    Ir.Jump
+      (j, join_args w w' indexed ~fired @ [ pos_term { w' with disp = 0 } p' ])
+  in
+  match Option.map (fun i -> slot_sets w' (List.assoc i indexed)) fired with
+  | None | Some [] -> jump
+  | Some sets -> Ir.Seq (sets @ [ jump ])
 
 (* The outputs a copied case [fired] settles. *)
 let settled_of w indexed ~fired =
@@ -244,6 +278,9 @@ let join_name w =
 (* The join point [j] the cases of a joined dispatch jump to, with its
    exported outputs and the position past it. *)
 let join_point w ~j outputs k body =
+  let slots, outputs =
+    List.partition (fun (o : output) -> Smap.mem o.id w.slots) outputs
+  in
   let params =
     List.map
       (fun (o : output) -> (o, var o.id (if o.is_bool then Bool else Rep w.vr)))
@@ -257,7 +294,12 @@ let join_point w ~j outputs k body =
       { w with guard = None; held = [] }
       params
   in
-  let inner = bind inner ename (Ir.Var e) in
+  let inner =
+    List.fold_left
+      (fun w (o : output) -> bind w o.id (Ir.Var (Smap.find o.id w.slots)))
+      (bind inner ename (Ir.Var e))
+      slots
+  in
   Ir.Join
     {
       name = j;
@@ -733,9 +775,7 @@ and dispatch w gates tree p ~copy k =
           guard = None;
         }
         p'
-    else
-      Ir.Jump
-        (j, join_args w w' indexed ~fired @ [ pos_term { w' with disp = 0 } p' ])
+    else jump w w' ~j indexed ~fired p'
   in
   let copies = if copy then w.copies * leaves else 1 in
   let case i =
@@ -916,7 +956,31 @@ let start ~short ~eofs ~subs ~ends ~origin (t : Target.t) (plan : Plan.t) mode
     framed = [];
     record = [];
     joins = ref 0;
+    slots = Smap.empty;
   }
+
+(* The slots of a walk of [plan] in [mode], {!w.slots}: the outputs it hands
+   out under more than {!Plan.slot_depth} optional fields. *)
+let slots w (plan : Plan.t) =
+  List.filter_map
+    (fun (o : output) ->
+      if Sset.mem o.id w.exported then
+        Some (o, var o.id (if o.is_bool then Bool else Rep w.vr))
+      else None)
+    (Plan.slots plan.nodes)
+
+(* [k w] with the slots [slots] bound to their absent values. *)
+let bind_slots w slots k =
+  let w =
+    {
+      w with
+      slots = Smap.of_list (List.map (fun ((o : output), x) -> (o.id, x)) slots);
+    }
+  in
+  List.fold_right
+    (fun ((o : output), x) body ->
+      Ir.Mut (x, (if o.is_bool then Ir.Bool false else int w.vr 0), body))
+    slots (k w)
 
 (* The walk of [plan] in the window [win], [limit] its length, the term of
    [limit] given. *)
@@ -930,7 +994,8 @@ let run ?(short = false) ?(eofs = false) ?(subs = []) ?ends
   in
   Cuts.mark ""
     (params w plan ~inputs (fun w ->
-         walk w plan.nodes { var = None; at = 0 } (finish w.place accept)))
+         bind_slots w (slots w plan) (fun w ->
+             walk w plan.nodes { var = None; at = 0 } (finish w.place accept))))
 
 let unsupported = unsupported
 let int = int
