@@ -178,7 +178,7 @@ let test_fold_literals () =
 let test_fold_union_refused () =
   let refused path why =
     match
-      Wire_ocaml.v ~folds:[ Wire_ocaml.fold_paths [ path ] ] Schemas.cases
+      Wire_ocaml.v ~folds:[ Wire_gen.fold_paths [ path ] ] Schemas.cases
     with
     | _ -> Alcotest.failf "a fold of %s: generated" path
     | exception Invalid_argument m ->

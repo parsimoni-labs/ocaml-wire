@@ -667,7 +667,7 @@ let test_params_refused () =
        Codec.[ Field.v "inner" (codec (input "lim" uint8)) $ Fun.id ])
     "inside another";
   refused "a fold of a codec with inputs"
-    ~folds:[ Wire_ocaml.fold_paths [ "x" ] ]
+    ~folds:[ Wire_gen.fold_paths [ "x" ] ]
     (input "lim" uint8) "a fold of a record with input parameters";
   let abort = Action.on_success [ Action.abort ] in
   refused "an action on a bitfield that shares its word"

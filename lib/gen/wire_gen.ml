@@ -10,6 +10,7 @@ let reduce = Decl.reduce
 type map = Decl.map
 
 let map = Decl.map
+let map_path (m : map) = m.path
 
 type t = Decl.t
 

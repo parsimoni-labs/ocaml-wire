@@ -89,7 +89,7 @@ let fold_leaves target c selected =
         List.filter (fun (l : Fold_paths.leaf) -> List.mem l.path paths) all
   in
   Fold_paths.accepted
-    (fun paths -> Wire_ocaml.(v ~target ~folds:[ fold_paths paths ] c))
+    (fun paths -> Wire_ocaml.(v ~target ~folds:[ Wire_gen.fold_paths paths ] c))
     wanted
 
 type def = { name : string; src : string }

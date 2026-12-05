@@ -29,8 +29,8 @@ let test_ident () =
       ("union", "union");
     ]
 
-let refused what ?fold c names =
-  match Wire_rust.v ?fold c with
+let refused what ?fold ?maps c names =
+  match Wire_rust.v ?folds:(Rust_src.folds fold) ?maps c with
   | _ -> Alcotest.failf "%s: generated" what
   | exception Invalid_argument m ->
       List.iter
@@ -52,6 +52,17 @@ let test_refused () =
     [ "UTF-8" ];
   refused "a fold of a codec with inputs" ~fold:[ "kind" ] Schemas.params
     [ "a fold of a record with input parameters" ];
+  (* A map's functions are OCaml code, which Rust cannot call: a map is
+     refused even where no field of the codec goes through it. *)
+  let m = map ~decode:UInt8.to_int ~encode:UInt8.v uint8 in
+  let mapped = Codec.v "Mapped" Fun.id Codec.[ Field.v "m" m $ Fun.id ] in
+  refused "a map"
+    ~maps:[ Wire_ocaml.map "M.m" ~typ:"int" m ]
+    mapped
+    [ "Wire_rust: cannot specialise Mapped"; "the map M.m"; "OCaml code" ];
+  refused "a map no field goes through"
+    ~maps:[ Wire_ocaml.map "M.m" ~typ:"int" m ]
+    Packet_stack.codec [ "the map M.m" ];
   refused "a repeat of strings that end at a zero byte"
     (Codec.v "Strings" Fun.id
        Codec.[ Field.repeat "w" ~size:(int 4) zeroterm $ Fun.id ])

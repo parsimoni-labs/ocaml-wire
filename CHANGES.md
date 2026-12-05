@@ -279,7 +279,11 @@ experimental. everparse-asn1 and evercddl verify them.
   OCaml module's names. Its `check` answers a `Check`, whose `is_ok` tests it
   and whose `get` answers the view; each field is a method of the view, with
   `set_<field>` beside it where a store keeps the record valid, and `fold`
-  takes a closure (#439, #448, #509, #572, #585, @samoht)
+  takes a closure. `Wire_rust.v` takes the `~folds`, `~reduces` and `~maps`
+  of `Wire_ocaml.v`, and refuses a map, whose functions are OCaml code; the
+  paths of `~fold` and `Wire_ocaml.fold_paths` are gone, `Wire_gen.fold_paths`
+  names a fold's fields by their paths for the tests and fuzzers that build
+  codecs at run time (#439, #448, #509, #572, #585, @samoht)
 
 - `wire.gen` (`Wire_gen`) declares a codec's generated module once for every
   language, with `Wire_gen.v` or `Wire_ocaml.gen`, and lowers it to one code

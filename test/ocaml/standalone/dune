@@ -7,7 +7,7 @@
 (executable
  (name gen)
  (modules gen)
- (libraries schemas wire.ocaml))
+ (libraries schemas wire.gen wire.ocaml))
 
 (rule
  (targets

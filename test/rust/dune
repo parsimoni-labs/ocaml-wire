@@ -1,7 +1,7 @@
 (executable
  (name gen)
  (modules gen)
- (libraries schemas diff_codecs net wire wire.ocaml wire.rust fmt))
+ (libraries schemas diff_codecs net wire wire.gen wire.ocaml wire.rust fmt))
 
 (test
  (name test)

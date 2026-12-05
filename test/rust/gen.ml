@@ -55,10 +55,11 @@ let paths c =
    with a fold of none too; the module of a codec with parameters with
    none. *)
 let modules =
-  let v n c = Wire_rust.v ~name:n ~fold:(paths c) c in
+  let v n c = Wire_rust.v ~name:n ~folds:[ Wire_gen.fold_paths (paths c) ] c in
   [
     v "ipv4" Schemas.ipv4;
-    Wire_rust.v ~name:"checked" ~fold:(paths Schemas.checked)
+    Wire_rust.v ~name:"checked"
+      ~folds:[ Wire_gen.fold_paths (paths Schemas.checked) ]
       ~reduces:[ Wire_ocaml.reduce ~name:"stats" Schemas.checked_stats ]
       Schemas.checked;
     v "mixed" Schemas.mixed;
@@ -76,12 +77,22 @@ let modules =
     v "nested" (Schemas.nested 8);
     v "shared" Schemas.shared;
     v "cases" Schemas.cases;
-    Wire_rust.v ~name:"framed" ~fold:[ "kind"; "body" ] Schemas.framed;
-    Wire_rust.v ~name:"texts" ~fold:[ "body"; "last" ] Schemas.texts;
-    Wire_rust.v ~name:"slices" ~fold:[ "body"; "last" ] Schemas.slices;
+    Wire_rust.v ~name:"framed"
+      ~folds:[ Wire_gen.fold_paths [ "kind"; "body" ] ]
+      Schemas.framed;
+    Wire_rust.v ~name:"texts"
+      ~folds:[ Wire_gen.fold_paths [ "body"; "last" ] ]
+      Schemas.texts;
+    Wire_rust.v ~name:"slices"
+      ~folds:[ Wire_gen.fold_paths [ "body"; "last" ] ]
+      Schemas.slices;
     v "stack" Packet_stack.codec;
-    Wire_rust.v ~name:"stack_checks" ~fold:[] Packet_stack.codec;
-    Wire_rust.v ~name:"literals" ~fold:[ "body" ] Schemas.literals;
+    Wire_rust.v ~name:"stack_checks"
+      ~folds:[ Wire_gen.fold_paths [] ]
+      Packet_stack.codec;
+    Wire_rust.v ~name:"literals"
+      ~folds:[ Wire_gen.fold_paths [ "body" ] ]
+      Schemas.literals;
     (* A fold takes no input parameter. *)
     Wire_rust.v ~name:"sized_by" Schemas.sized_by;
     Wire_rust.v ~name:"params" Schemas.params;
