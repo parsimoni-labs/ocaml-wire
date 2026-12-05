@@ -426,6 +426,8 @@ let pp_written = Fmt.(result ~ok:Dump.string ~error:string)
 
 (* {1 The fuzzer} *)
 
+type verdict = Covered | Skipped | Fatal
+
 module Make (B : S) = struct
   module R = Reference
 
@@ -956,7 +958,9 @@ module Make (B : S) = struct
               (scanned s.label (B.find s.label None))
         | Sampled _ | Checked -> ())
       codecs;
-    fixed && scans_ok && !undocumented = []
+    if not (fixed && scans_ok) then Fatal
+    else if !undocumented <> [] then Skipped
+    else Covered
 
   (* Each regression on its input, where [B] has a case for its codec. *)
   let replays cases =
@@ -969,7 +973,7 @@ module Make (B : S) = struct
       regressions
 
   let run () =
-    if not (Fuzz_gen.afl_mode ()) then if not (report ()) then exit 1;
+    if not (Fuzz_gen.afl_mode ()) then if report () <> Covered then exit 1;
     let cases = cases () in
     Diff_driver.run ~replays:(replays cases) B.name cases
 end

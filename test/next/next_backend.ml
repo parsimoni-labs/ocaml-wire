@@ -77,6 +77,8 @@ module Ocaml (I : INDEX) = struct
   let scans t = with_members t (fun m -> m.scans)
 end
 
+let linked = Next_bridge.linked
+
 (* Why the Rust form refuses an operation the crate would drive. *)
 let no_view = "a Rust view borrows its bytes: none changes while it lives"
 let no_crate = "the Rust crate links only with BUILD_RUST=1"

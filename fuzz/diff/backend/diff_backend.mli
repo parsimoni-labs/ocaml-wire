@@ -200,16 +200,25 @@ val regressions : regression list
 
 (** {1 The fuzzer} *)
 
+(** What a form's report found. *)
+type verdict =
+  | Covered  (** Every operation driven or refused with a documented reason. *)
+  | Skipped  (** An operation refused with no documented reason. *)
+  | Fatal
+      (** A codec in the generator's documented scope refused, or a shape
+          neither scanned nor refused. *)
+
 module Make (_ : S) : sig
   val cases : unit -> (string * (bytes -> unit)) list
   (** [cases ()] is one case per codec of {!codecs}: on each input, every
       property of the form of the codec, each compared with {!Reference}. *)
 
-  val report : unit -> bool
+  val report : unit -> verdict
   (** [report ()] prints every refusal of the form, for how many codecs and why,
-      runs each codec's boundary corpus, and is [false] when the form skips an
-      operation: refuses it where neither the interpreted form refuses nor its
-      generator documents the refusal. *)
+      runs each codec's boundary corpus, and is {!Fatal} where it prints a
+      [FATAL] line, {!Skipped} where the form skips an operation (refuses it
+      where neither the interpreted form refuses nor its generator documents the
+      refusal), and {!Covered} otherwise. *)
 
   val run : unit -> unit
   (** [run ()] is {!report}, outside AFL, then the suite of {!cases} and a case
