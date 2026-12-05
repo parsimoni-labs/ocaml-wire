@@ -1300,6 +1300,7 @@ type 'r compiled = {
   places : (string * (Types.cursor -> int)) list;
       (* The decode that checks and reads each field once, for a codec without
          parameters whose fields all have a walk. *)
+  prefix : (string * packed_scalar) list;
   encode : 'r -> runtime -> bytes -> int -> int;
       (* Public encode entry. [encode v runtime buf base] writes the record at
          [base], threads each per-field writer's return as the next

@@ -1802,6 +1802,7 @@ let seal : type r.
     plain_decode;
     walk = Option.map fst walk;
     places = Option.fold ~none:[] ~some:snd walk;
+    prefix = r.prefix;
     encode =
       record_encoder r.name writers wire_size_info size_of_value encode_check;
     wire_size = wire_size_info;
