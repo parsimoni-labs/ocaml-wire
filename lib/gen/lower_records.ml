@@ -167,12 +167,12 @@ let frame_fails ~length ~off ~size : Ir.t =
 (* The raises of an OCaml write, each in a function of its own that the
    write calls out of line, so that the write allocates nothing: the record
    past the end of its buffer, and the record that fails its own checks. *)
-let cold name body =
+let cold ?(ins = []) name body =
   let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
   Ir.Fn
     {
       name;
-      params = [ (Pos, buf); (Pos, off) ];
+      params = [ (Ir.Pos, buf); (Pos, off) ] @ Lower_check.formals ins;
       requires = [];
       ret = Unit;
       attrs = [ Inline_never; Zero_alloc_assume_error; Local buf ];
@@ -191,9 +191,13 @@ let too_short_fn ~codec ~size =
             (Pos, off);
           ] ))
 
-let rejected_fn ~codec =
-  cold "rejected" (fun buf off ->
-      let error = Ir.Call ("refused", [ (Pos, Var buf); (Pos, off) ]) in
+let rejected_fn ?(ins = []) ~codec () =
+  cold "rejected" ~ins (fun buf off ->
+      let error =
+        Ir.Call
+          ( "refused",
+            [ (Ir.Pos, Ir.Var buf); (Pos, off) ] @ Lower_check.actuals ins )
+      in
       Rt ("Errors.encode_rejected", [ (Lab "name", Str codec); (Pos, error) ]))
 
 let too_short buf off : Ir.t = Call ("too_short", [ (Pos, Var buf); (Pos, off) ])
@@ -536,7 +540,7 @@ let write (target : Target.t) ~codec ~maps ~(plan : Plan.t) ~size =
     if rust then []
     else
       too_short_fn ~codec ~size
-      :: (if checks then [ rejected_fn ~codec ] else [])
+      :: (if checks then [ rejected_fn ~codec () ] else [])
   in
   cold
   @ (if tests = [] then [] else [ first_error target ~codec ~size xs ])
@@ -724,12 +728,15 @@ let members (target : Target.t) (Decl.T { parts; _ } as d) =
         @ [ encode target plan; size target n ]
     | None, Some vals ->
         let _, root = List.assoc None vals in
+        let plan = (Option.get parts.walk).plan in
         root
-        @ (if target.slices then [] else [ rejected_fn ~codec ])
+        @ (if target.slices then []
+           else [ rejected_fn ~ins:(Lower_check.inputs plan) ~codec () ])
         @ [
-            Lower_values.decode target;
+            Lower_values.decode target plan;
             Lower_values.encode target ~codec ~min_size:(min_size d)
-              ~size:(Option.bind parts.walk (fun w -> w.views.size));
+              ~size:(Option.bind parts.walk (fun w -> w.views.size))
+              plan;
           ]
     | None, None -> []
   in

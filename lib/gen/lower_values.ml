@@ -11,6 +11,7 @@ open Plan
 open Lower_fields
 module R = Records
 module W = Lower_walk
+module C = Lower_check
 
 (* {1 The values}
 
@@ -366,6 +367,43 @@ let zeros w ~at n : Ir.t =
               Set (i, add (Var i) (int 1));
             ] ) )
 
+(* The [n] bytes of the window [w] holding [v], an [int] of 63 bits, in the
+   byte order [endian], as [UInt63.set_be] and [set_le] write it: byte [i]
+   of the [n] the bits from [8 * k] of [v], [k] counted from the last byte
+   for [Big], 0 from 64. *)
+let uint_bytes w ~endian n v : Ir.t =
+  let i = Ir.var "i" (Rep Int) and b = Ir.var "b" Window in
+  let k = Ir.var "k" (Rep Int) in
+  let shift = Ir.Op (Int, Mul, Var k, int 8) in
+  let byte =
+    Ir.If
+      ( Cmp (Int, Signed, Ge, Var k, int 8),
+        int 0,
+        Op (Int, And, Op (Int, Shr, v, shift), int 0xff) )
+  in
+  Mut
+    ( i,
+      int 0,
+      While
+        ( lt (Var i) n,
+          Seq
+            [
+              Let
+                ( k,
+                  (match (endian : T.endian) with
+                  | Big -> sub (sub n (int 1)) (Var i)
+                  | Little -> Var i),
+                  Within
+                    {
+                      win = b;
+                      of_ = Var w;
+                      at = Var i;
+                      known = 1;
+                      in_ = store b 0 1 Big byte;
+                    } );
+              Set (i, add (Var i) (int 1));
+            ] ) )
+
 (* The bytes [x] as a string or a slice, written at [at] of [w]. *)
 let blit e w ~at (x : Ir.t) : Ir.t =
   if rust e then Rt ("put", [ (Pos, Var w); (Pos, at); (Pos, x) ])
@@ -508,12 +546,14 @@ let rec gate_nodes nodes (presence : output) =
       match gate_nodes b presence with [] -> gate_nodes rest presence | r -> r)
   | _ :: rest -> gate_nodes rest presence
 
-(* [e] with the plain value [x] of [f] bound. *)
+(* [e] with the plain value [x] of [f] bound: an input of the walks of its
+   expressions, held as an [int], or the [int64] of a field of 8 bytes. *)
 let bind e (f : field) (x : Ir.t) k =
   let v = Ir.var f.id (Rep (rep f)) in
   let ins =
-    if rep f = Int then f :: List.filter (fun (g : field) -> g.id <> f.id) e.ins
-    else e.ins
+    match rep f with
+    | Int | I64 -> f :: List.filter (fun (g : field) -> g.id <> f.id) e.ins
+    | I32 | U64 -> e.ins
   in
   Ir.Let (v, x, k { e with env = Smap.add f.id (Ir.Var v) e.env; ins })
 
@@ -637,7 +677,22 @@ and span e ~p node len k =
     Ir.Seq [ window e ~at:p ~len (fun w -> f w); step (add p len) k ]
   in
   match bytes_value e here with
-  | Some (_, _, Some _) when rust e -> fail "a uint_var written in Rust"
+  | Some (x, _, Some endian) when rust e ->
+      (* As [UInt63.set_be] refuses a value its bytes do not hold. *)
+      let v = Ir.var "v" (Rep Int) in
+      Let
+        ( v,
+          Unwrap (U63, x),
+          refuse_if e ~at:p
+            (Or
+               ( lt (Var v) (int 0),
+                 And
+                   ( lt len (int 8),
+                     ne
+                       (Op (Int, Shr, Var v, Op (Int, Mul, len, int 8)))
+                       (int 0) ) ))
+            "a uint_var does not hold its value"
+            (write (fun w -> uint_bytes w ~endian len (Var v))) )
   | Some (x, _, Some endian) ->
       let set =
         match endian with Big -> "UInt63.set_be" | Little -> "UInt63.set_le"
@@ -907,9 +962,11 @@ let tag_of e (sw, md, arms, l) =
   in
   Ir.Match (x, List.map case arms)
 
-let walk vc ~codec ~buf (rv : Ir.var) ~p =
+let walk vc ~codec ~buf (rv : Ir.var) ~p ~ins =
   let r = vc.r in
-  let e0 = { vc; codec; buf; env = Smap.empty; ins = []; vals = [] } in
+  let e0 =
+    { vc; codec; buf; env = C.terms ins; ins = r.plan.inputs; vals = [] }
+  in
   let tys =
     match record_values vc with Ir.Record { fields; _ }, _ -> fields | _ -> []
   in
@@ -949,47 +1006,52 @@ let walk vc ~codec ~buf (rv : Ir.var) ~p =
     e0
 
 (* The members of the values of [r]: its record type, then [of_view],
-   [size_at], [encode_at] and [size]. *)
+   [size_at], [encode_at] and [size], which take the record's parameters. *)
 let record_members vc ~codec =
   let ty, of_view = record_values vc in
+  let ins () = C.inputs vc.r.plan in
   let ret : Ir.ty =
     if vc.target.slices then Result (Rep Int, Err) else Rep Int
   in
   let r () = Ir.var "r" (Named "record") and p = Ir.var "p" (Rep Int) in
   let size_at =
-    let r = r () in
+    let r = r () and ins = ins () in
     fn "size_at"
-      [ (Pos, r); (Pos, p) ]
+      ([ (Ir.Pos, r); (Pos, p) ] @ C.formals ins)
       ret
-      (walk vc ~codec ~buf:None r ~p:(Var p))
+      (walk vc ~codec ~buf:None r ~p:(Var p) ~ins)
   in
   let encode_at =
     let r = r () and p = Ir.var "p" (Rep Int) and buf = Ir.var "buf" Window in
+    let ins = ins () in
     fn ~attrs:[ Ir.Local buf ] "encode_at"
-      [ (Pos, r); (Pos, buf); (Pos, p) ]
+      ([ (Ir.Pos, r); (Pos, buf); (Pos, p) ] @ C.formals ins)
       ret
-      (walk vc ~codec ~buf:(Some buf) r ~p:(Var p))
+      (walk vc ~codec ~buf:(Some buf) r ~p:(Var p) ~ins)
   in
   let size =
-    let r = r () in
+    let r = r () and ins = ins () in
     fn ~doc:"[size r] is the number of bytes {!val-encode} writes for [r]."
       "size"
-      [ (Pos, r) ]
+      ((Ir.Pos, r) :: C.formals ins)
       ret
-      (Call ("size_at", [ (Pos, Var r); (Pos, int 0) ]))
+      (Call ("size_at", [ (Ir.Pos, Ir.Var r); (Pos, int 0) ] @ C.actuals ins))
   in
   (ty, chosen_values vc @ [ of_view; size_at; encode_at; size ])
 
 (* [decode buf ~off]: the view [check] gives, read whole. *)
-let decode (t : Target.t) =
+let decode (t : Target.t) (plan : Plan.t) =
   let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
+  let ins = C.inputs plan in
   let v = Ir.var "v" (Named "t") and x = Ir.var "r" (Named "record") in
   let err = Ir.var "e" Err in
   let error_of e = if t.slices then Ir.Fail e else Make ("Error", [ e ]) in
-  let refused = Ir.Call ("refused", [ (Pos, Var buf); (Pos, Var off) ]) in
+  let refused = C.call_refused ~buf ~off ins in
   let read =
     Ir.Match
-      ( Call ("check", [ (Pos, Var buf); (Lab "off", Var off) ]),
+      ( Call
+          ( "check",
+            [ (Ir.Pos, Ir.Var buf); (Lab "off", Var off) ] @ C.actuals ins ),
         [
           ( "Ok",
             [ v ],
@@ -1018,7 +1080,7 @@ let decode (t : Target.t) =
       if t.slices then "A negative [off] is the end of input."
       else "Raises [Invalid_argument] if [off] is negative.")
     "decode"
-    [ (Pos, buf); (Lab "off", off) ]
+    ([ (Ir.Pos, buf); (Lab "off", off) ] @ C.formals ins)
     (Result (Named "record", Err))
     body
 
@@ -1064,22 +1126,28 @@ let ends_at (t : Target.t) f args k =
         [ ("Ok", [ q ], k (Ir.Var q)); ("Err", [ e ], Fail (Var e)) ] )
   else Ir.Let (q, Call (f, args), k (Ir.Var q))
 
-let encode (t : Target.t) ~codec ~min_size ~size =
+(* The check of the record [encode] wrote from [off] to [stop]: [check'],
+   or [check_written'] for a record with actions, which [encode] runs none
+   of. *)
+let written_check (plan : Plan.t) ~ins ~size ~buf ~off ~stop =
+  let acts = without_acts plan.nodes != plan.nodes in
+  Ir.Call
+    ( (if acts then "check_written'" else "check'"),
+      [ (Ir.Pos, Ir.Var buf); (Pos, Length buf); (Lab "off", Var off) ]
+      @ (match size with
+        | Some _ -> []
+        | None -> [ (Ir.Lab "len", sub (Var stop) (Var off)) ])
+      @ C.actuals ins )
+
+let encode (t : Target.t) ~codec ~min_size ~size (plan : Plan.t) =
+  let ins = C.inputs plan in
   let r = Ir.var "r" (Named "record") in
   let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
   let n = Ir.var "n" (Rep Int) and stop = Ir.var "stop" (Rep Int) in
   let too_short = encode_too_short t ~codec ~buf ~off in
   let at_end = ends_at t in
-  let checked =
-    Ir.Call
-      ( "check'",
-        [ (Ir.Pos, Ir.Var buf); (Pos, Length buf); (Lab "off", Var off) ]
-        @
-        match size with
-        | Some _ -> []
-        | None -> [ (Ir.Lab "len", sub (Var stop) (Var off)) ] )
-  in
-  let args = [ (Ir.Pos, Ir.Var buf); (Pos, Var off) ] in
+  let checked = written_check plan ~ins ~size ~buf ~off ~stop in
+  let args = [ (Ir.Pos, Ir.Var buf); (Pos, Var off) ] @ C.actuals ins in
   let rejected =
     if t.slices then Ir.Fail (Call ("refused", args))
     else Call ("rejected", args)
@@ -1090,7 +1158,7 @@ let encode (t : Target.t) ~codec ~min_size ~size =
       ( lt (Var off) (int 0),
         too_short (int min_size),
         at_end "size_at"
-          [ (Pos, Var r); (Pos, Var off) ]
+          ([ (Ir.Pos, Ir.Var r); (Pos, Var off) ] @ C.actuals ins)
           (fun q ->
             Let
               ( n,
@@ -1099,7 +1167,8 @@ let encode (t : Target.t) ~codec ~min_size ~size =
                   ( Cmp (Int, Signed, Gt, Var off, sub (Length buf) (Var n)),
                     too_short (Var n),
                     at_end "encode_at"
-                      [ (Pos, Var r); (Pos, Var buf); (Pos, Var off) ]
+                      ([ (Ir.Pos, Ir.Var r); (Pos, Var buf); (Pos, Var off) ]
+                      @ C.actuals ins)
                       (fun q ->
                         Let (stop, q, If (lt checked (int 0), rejected, ok))) )
               )) )
@@ -1114,7 +1183,7 @@ let encode (t : Target.t) ~codec ~min_size ~size =
          (if t.slices then "Answers the codec's error"
           else "Raises [Invalid_argument]"))
     "encode"
-    [ (Pos, r); (Pos, buf); (Lab "off", off) ]
+    ([ (Ir.Pos, r); (Pos, buf); (Lab "off", off) ] @ C.formals ins)
     (if t.slices then Result (Unit, Err) else Unit)
     body
 
@@ -1126,9 +1195,6 @@ let values (target : Target.t) (Decl.T { parts; _ }) ~accessors =
   | Some _, _ | None, None -> None
   | None, Some w ->
       let all = w.views in
-      if all.root.plan.inputs <> [] then fail "the codec has parameters";
-      if w.plan.nodes != without_acts w.plan.nodes then
-        fail "an encoder of a record with actions";
       let one (r : R.record) =
         record_members
           { target; all; r; accessors = accessors all r }

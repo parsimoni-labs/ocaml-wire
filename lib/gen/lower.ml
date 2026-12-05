@@ -43,20 +43,18 @@ let fold_steps (target : Target.t) (parts : Parts.t) ~opt =
                  C.fold_steps target w.plan f)))
         w.folds
 
-(* The members [built] and the steps [folds], with [check'] and [refused]
-   where one of them or of [readers] calls them. *)
-let members ~readers ~check' ~refused built folds =
+(* The members [built] and the steps [folds], with each of [callees] where
+   one of them or of [readers] calls it. *)
+let members ~readers ~callees built folds =
   let fns l = List.filter_map (function Ir.Fn f -> Some f | _ -> None) l in
   let readers = List.filter_map Fun.id built @ folds @ fns readers in
-  let read name = function
-    | Some f when List.exists (calls name) readers -> Some f
+  let read = function
+    | Some (f : Ir.fn) when List.exists (calls f.name) readers -> Some f
     | _ -> None
   in
   List.map
     (fun f -> Ir.Fn f)
-    (List.filter_map Fun.id
-       ([ read "check'" check'; read "refused" refused ] @ built)
-    @ folds)
+    (List.filter_map Fun.id (List.map read callees @ built) @ folds)
 
 (* The fewest bytes a record of [codec] takes. *)
 let min_size codec =
@@ -79,10 +77,31 @@ let built ~left ~why name needs f =
       left name (why part);
       None
 
+(* [check'] of the walk's plan, and [check_written'], its checks without
+   its actions, which [encode] checks what it wrote with, as [Codec.encode]
+   runs no action. *)
+let checks target walk_plan ~size ~opt =
+  let check' =
+    Option.bind walk_plan (fun plan ->
+        opt "check'" (fun () -> C.check' target plan ~size))
+  in
+  let check_written' =
+    Option.bind walk_plan (fun (plan : Plan.t) ->
+        let plain = Plan.without_acts plan.nodes in
+        if plain == plan.nodes then None
+        else
+          opt "check_written'" (fun () ->
+              {
+                (C.check' target { plan with nodes = plain } ~size) with
+                name = "check_written'";
+              }))
+  in
+  (check', check_written')
+
 (* The members of [d] that check its records, [readers] the other members of
-   the module. [check'] and [refused] are written only where a member reads
-   them. A member built from a part Lower does not write is left out with
-   the reason of that part, which [why] gives. *)
+   the module. [check'], [check_written'] and [refused] are written only
+   where a member reads them. A member built from a part Lower does not
+   write is left out with the reason of that part, which [why] gives. *)
 let items (target : Target.t) (Decl.T d) ~types ~readers ~left ~why =
   let parts = d.parts in
   let codec = parts.codec in
@@ -90,10 +109,7 @@ let items (target : Target.t) (Decl.T d) ~types ~readers ~left ~why =
   let record_plan = Option.map fst parts.record in
   let opt name f = C.lowered ~left:(left name) f in
   let built = built ~left ~why in
-  let check' =
-    Option.bind walk_plan (fun plan ->
-        opt "check'" (fun () -> C.check' target plan ~size))
-  in
+  let check', check_written' = checks target walk_plan ~size ~opt in
   let error_plan =
     match record_plan with Some p -> Some p | None -> walk_plan
   in
@@ -140,7 +156,10 @@ let items (target : Target.t) (Decl.T d) ~types ~readers ~left ~why =
               C.decode target (Option.get record_plan) ~size:(Option.get size)))
   in
   let folds = fold_steps target parts ~opt in
-  members ~readers ~check' ~refused [ validate; decode; check ] folds
+  members ~readers
+    ~callees:[ check'; check_written'; refused ]
+    [ validate; decode; check ]
+    folds
 
 (* One concatenation, in this order: the types, these members, the members of
    the records, the loops, the reductions. Each lane adds its own line. The

@@ -16,13 +16,20 @@ val values :
     does not write: a codec with parameters or actions, a value the walk cannot
     bind. *)
 
-val decode : Target.t -> Ir.item
-(** [decode target] is [decode buf ~off]: the view {!Lower_check.check} gives,
-    read whole by [of_view]. *)
+val decode : Target.t -> Plan.t -> Ir.item
+(** [decode target plan] is [decode buf ~off], with the parameters of [plan]:
+    the view {!Lower_check.check} gives, read whole by [of_view]. *)
 
 val encode :
-  Target.t -> codec:string -> min_size:int -> size:int option -> Ir.item
-(** [encode target ~codec ~min_size ~size] is [encode r buf ~off]: [r] measured
-    first, so that nothing is written where it does not fit, then written, then
-    checked by [check'], over [size] bytes where the record has a constant size.
-*)
+  Target.t ->
+  codec:string ->
+  min_size:int ->
+  size:int option ->
+  Plan.t ->
+  Ir.item
+(** [encode target ~codec ~min_size ~size plan] is [encode r buf ~off], with the
+    parameters of [plan]: [r] measured first, so that nothing is written where
+    it does not fit, then written, then checked by [check'], over [size] bytes
+    where the record has a constant size. A record with actions is checked by
+    [check_written'], its checks without its actions, since [encode] runs none
+    of them, as [Codec.encode] does not. *)
