@@ -8,6 +8,7 @@ type t = {
   slices : bool;
   fused : bool;
   copies : bool;
+  cuts : bool;
 }
 
 let ocaml =
@@ -21,6 +22,7 @@ let ocaml =
     slices = false;
     fused = true;
     copies = true;
+    cuts = true;
   }
 
 let oxcaml =
@@ -36,8 +38,8 @@ let oxcaml =
 let pp ppf t =
   Fmt.pf ppf
     "@[<hov 1>{slices=%b;@ fused=%b;@ copies=%b;@ mutable_locals=%b;@ \
-     local=%b;@ labels=%b;@ simd=%b}@]"
-    t.slices t.fused t.copies t.mutable_locals t.local t.labels t.simd
+     local=%b;@ labels=%b;@ simd=%b;@ cuts=%b}@]"
+    t.slices t.fused t.copies t.mutable_locals t.local t.labels t.simd t.cuts
 
 let rust =
   {
@@ -50,4 +52,5 @@ let rust =
     slices = true;
     fused = false;
     copies = false;
+    cuts = false;
   }

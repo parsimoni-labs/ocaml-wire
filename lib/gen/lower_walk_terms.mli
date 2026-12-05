@@ -87,6 +87,8 @@ type w = {
       (** Where a record of variable size kept apart ends, or a negative [int].
       *)
   placed : Ir.t option;  (** The size of the span a placing walk found. *)
+  section : string;
+      (** The case being walked, which names the functions cut in it. *)
 }
 (** The state of a walk. *)
 
@@ -125,6 +127,16 @@ val to_pos : w -> Ir.t -> Ir.t
 
 val bind : w -> string -> Ir.t -> w
 (** [bind w name e] is [w] where the variable [name] is [e]. *)
+
+val field_label : w -> field -> string
+(** [field_label w f] names a function cut out of [w] at the field [f]. *)
+
+val case_label : output -> string
+(** [case_label o] names a function cut out of a walk at the case whose presence
+    is [o]. *)
+
+val node_label : w -> node -> string
+(** [node_label w n] names a function cut out of [w] at the node [n]. *)
 
 val refine : w -> bool T.expr list -> w
 (** [refine w conds] is [w] knowing that [conds] hold. *)

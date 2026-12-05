@@ -11,6 +11,7 @@
   lower_walk_terms
   lower_walk_leaves
   lower_walk_tree
+  lower_walk_cuts
   lower_check
   lower_fields
   lower_views

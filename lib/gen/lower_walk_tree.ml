@@ -55,8 +55,9 @@ let children (e : Ir.t) : Ir.t list =
   | Fail a
   | Return a
   | Lambda (_, a)
-  | Each { body = a; _ } ->
+  | Each { over = Pairs _ | Items _; body = a; _ } ->
       [ a ]
+  | Each { over = Chunks (_, n); body; _ } -> [ n; body ]
   | Op (_, _, a, b)
   | Cmp (_, _, _, a, b)
   | And (a, b)
@@ -101,3 +102,142 @@ let callees e =
     List.fold_left go acc (children e)
   in
   go [] e
+
+(* The children of [e], each through [f]. *)
+let map f (e : Ir.t) : Ir.t =
+  let l = List.map f in
+  let args = List.map (fun (lab, a) -> (lab, f a)) in
+  match e with
+  | Var _ | Int _ | Bool _ | Length _ | Load _ | Extern _ | Invalid_arg _
+  | Str _ ->
+      e
+  | Op (r, o, a, b) -> Op (r, o, f a, f b)
+  | Checked (r, o, a, b, c) -> Checked (r, o, f a, f b, f c)
+  | Cmp (r, s, c, a, b) -> Cmp (r, s, c, f a, f b)
+  | Not a -> Not (f a)
+  | And (a, b) -> And (f a, f b)
+  | Or (a, b) -> Or (f a, f b)
+  | Conv c -> Conv { c with e = f c.e }
+  | Wrap (c, a) -> Wrap (c, f a)
+  | Unwrap (c, a) -> Unwrap (c, f a)
+  | Index (v, a) -> Index (v, f a)
+  | Store s -> Store { s with value = f s.value }
+  | Guard g ->
+      Guard
+        {
+          g with
+          of_ = f g.of_;
+          at = f g.at;
+          len = f g.len;
+          fails = f g.fails;
+          ok = f g.ok;
+          fail = f g.fail;
+        }
+  | Within w -> Within { w with of_ = f w.of_; at = f w.at; in_ = f w.in_ }
+  | Let (x, a, b) -> Let (x, f a, f b)
+  | Mut (x, a, b) -> Mut (x, f a, f b)
+  | Set (x, a) -> Set (x, f a)
+  | Seq es -> Seq (l es)
+  | If (a, b, c) -> If (f a, f b, f c)
+  | Switch (a, cases, d) ->
+      Switch (f a, List.map (fun (n, b) -> (n, f b)) cases, f d)
+  | Match (a, arms) ->
+      Match (f a, List.map (fun (c, xs, b) -> (c, xs, f b)) arms)
+  | While (a, b) -> While (f a, f b)
+  | Each e ->
+      let over : Ir.over =
+        match e.over with Chunks (v, n) -> Chunks (v, f n) | p -> p
+      in
+      Each { e with over; body = f e.body }
+  | Join j -> Join { j with body = f j.body; in_ = f j.in_ }
+  | Jump (n, es) -> Jump (n, l es)
+  | Lambda (ps, b) -> Lambda (ps, f b)
+  | Call (n, xs) -> Call (n, args xs)
+  | Rt (n, xs) -> Rt (n, args xs)
+  | Apply (g, xs) -> Apply (f g, args xs)
+  | Make (c, es) -> Make (c, l es)
+  | Tuple es -> Tuple (l es)
+  | Let_tuple (xs, a, b) -> Let_tuple (xs, f a, f b)
+  | Get (a, n) -> Get (f a, n)
+  | Err { at; field; error } ->
+      let error : Ir.error =
+        match error with
+        | Eof { expected; got } -> Eof { expected = f expected; got = f got }
+        | Enum (v, vs) -> Enum (f v, vs)
+        | Tag v -> Tag (f v)
+        | Range v -> Range (f v)
+        | Constraint (p, v) -> Constraint (p, Option.map f v)
+        | Static _ -> error
+      in
+      Err { at = f at; field; error }
+  | Fail a -> Fail (f a)
+  | Catch c -> Catch { c with body = f c.body; handler = f c.handler }
+  | Return a -> Return (f a)
+  | Lane (ln, es) -> Lane (ln, l es)
+
+(* The variables [e] reads or assigns where it names them, not through a
+   child: those its binders bind are {!binds}'. *)
+let named (e : Ir.t) : Ir.var list =
+  match e with
+  | Var v | Length v | Index (v, _) | Set (v, _) -> [ v ]
+  | Load { win; _ } | Store { win; _ } -> [ win ]
+  | Each { over = Chunks (v, _) | Items v; _ } -> [ v ]
+  | Each { over = Pairs (a, b); _ } -> [ a; b ]
+  | _ -> []
+
+(* The variables [e] binds itself, for its children. *)
+let binds (e : Ir.t) : Ir.var list =
+  match e with
+  | Let (x, _, _) | Mut (x, _, _) -> [ x ]
+  | Let_tuple (xs, _, _) -> xs
+  | Guard { win; rest; _ } -> win :: Option.to_list rest
+  | Within { win; _ } -> [ win ]
+  | Match (_, arms) -> List.concat_map (fun (_, xs, _) -> xs) arms
+  | Each { vars; _ } -> vars
+  | Join { params; _ } -> params
+  | Lambda (ps, _) -> List.map snd ps
+  | Catch { err; _ } -> [ err ]
+  | _ -> []
+
+(* The variables [e] reads but does not bind, each once, in the order they
+   first appear. A variable is bound once in a module, so none is shadowed. *)
+let free e =
+  let bound = Hashtbl.create 64 and seen = Hashtbl.create 64 in
+  let rec bind e =
+    List.iter (fun (x : Ir.var) -> Hashtbl.replace bound x.id ()) (binds e);
+    List.iter bind (children e)
+  in
+  bind e;
+  let out = ref [] in
+  let rec go e =
+    List.iter
+      (fun (v : Ir.var) ->
+        if not (Hashtbl.mem bound v.id || Hashtbl.mem seen v.id) then begin
+          Hashtbl.replace seen v.id ();
+          out := v :: !out
+        end)
+      (named e);
+    List.iter go (children e)
+  in
+  go e;
+  List.rev !out
+
+(* [e] with each variable [s] maps replaced by its image, where it is read,
+   assigned or iterated over. *)
+let rec rename s (e : Ir.t) : Ir.t =
+  match map (rename s) e with
+  | Var v -> Var (s v)
+  | Length v -> Length (s v)
+  | Index (v, a) -> Index (s v, a)
+  | Set (v, a) -> Set (s v, a)
+  | Load l -> Load { l with win = s l.win }
+  | Store st -> Store { st with win = s st.win }
+  | Each ({ over; _ } as x) ->
+      let over : Ir.over =
+        match over with
+        | Chunks (v, n) -> Chunks (s v, n)
+        | Pairs (a, b) -> Pairs (s a, s b)
+        | Items v -> Items (s v)
+      in
+      Each { x with over }
+  | e -> e
