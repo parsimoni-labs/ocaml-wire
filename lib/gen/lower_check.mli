@@ -51,4 +51,5 @@ val arg_ty : Target.t -> Parts.arg -> Ir.label * Ir.ty
 
 val fold_steps : Target.t -> Plan.t -> Parts.resolved -> Ir.fn list
 (** [fold_steps t plan f] is the step of the fold [f] and the same step within a
-    buffer of a given length. *)
+    buffer of a given length, on a target whose walk calls [f] at each leaf
+    ({!Target.fused}). *)

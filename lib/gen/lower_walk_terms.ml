@@ -77,6 +77,9 @@ type w = {
       (** Where the window starts in the walk's first window, an [int]: inside a
           region or an element of a walk that finds the error. *)
   here : pos;  (** The start of the prefix being read. *)
+  origin : (Ir.var * Ir.t) option;
+      (** The buffer the walk's first window lies in and where that window
+          starts in it, an [int]: what a fold's view of a case starts from. *)
   fail : w -> failure -> Ir.t;
   place : target option;
       (** What a placing walk finds: it makes no check of the record, reads only

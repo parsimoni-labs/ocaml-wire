@@ -80,6 +80,10 @@ val guard : w -> pos -> int -> (w -> Ir.var -> int -> Ir.t) -> Ir.t
     [g] a window that holds them from [d], and [w]'s failure otherwise: no test
     where a test before covers them. *)
 
+val origin : w -> (Ir.var * Ir.t) option
+(** [origin w] is the buffer the window [w] started in lies in, and where that
+    window starts in it, as {!run}'s [origin] gives them. *)
+
 val placed : w -> Ir.t option
 (** [placed w] is the size of the span or array a placing walk found, tested not
     negative and inside the window, held as {!values_rep}. *)
@@ -118,6 +122,7 @@ val run :
   ?subs:Plan.sub list ->
   ?ends:(Plan.sub -> at:Ir.t -> limit:Ir.t -> Ir.t) ->
   ?inputs:Ir.t Plan.Smap.t ->
+  ?origin:Ir.var * Ir.t ->
   Target.t ->
   Plan.t ->
   mode ->
@@ -143,7 +148,9 @@ val run :
     as positions are.
 
     [inputs] is the term of each input parameter of [plan], an [int], by its id;
-    each output parameter starts at 0.
+    each output parameter starts at 0. [origin] is the buffer [win] lies in and
+    where [win] starts in it, an [int]: a fold that hands a case whose body is a
+    record or bytes builds its view from them.
 
     Raises {!Plan.Unsupported} for a plan the walk does not cover, and
     [Invalid_argument] for a target [plan] does not hold or an input [inputs]

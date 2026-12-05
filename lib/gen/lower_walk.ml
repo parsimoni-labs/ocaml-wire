@@ -811,8 +811,8 @@ let switched (plan : Plan.t) =
 (* The walk of [plan] in the window [win], [limit] its length, the term of
    [limit] given. *)
 let run ?(short = false) ?(eofs = false) ?(subs = []) ?ends
-    ?(inputs = Smap.empty) (t : Target.t) (plan : Plan.t) mode ~win ~limit
-    ~known ~fail ~accept =
+    ?(inputs = Smap.empty) ?origin (t : Target.t) (plan : Plan.t) mode ~win
+    ~limit ~known ~fail ~accept =
   covers plan mode ~inputs;
   let place = match mode with Place t -> Some t | _ -> None in
   let outputs =
@@ -859,6 +859,7 @@ let run ?(short = false) ?(eofs = false) ?(subs = []) ?ends
       region = None;
       base = None;
       here = { var = None; at = 0 };
+      origin;
       fail;
       place;
       found = accept;
@@ -892,4 +893,5 @@ let position w p = pos_term w p
 let room w p = snd (room w p)
 let guard w p need k = bound w p need k
 let placed w = w.placed
+let origin w = w.origin
 let term w e = expr w e

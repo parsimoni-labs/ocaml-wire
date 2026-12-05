@@ -28,9 +28,12 @@ let defines name items =
 
 let calls name (f : Ir.fn) = Lower_walk.calls name f.body
 
-(* The steps of each fold of [parts]. *)
-let fold_steps target (parts : Parts.t) ~opt =
+(* The steps of each fold of [parts], on a target whose walk calls [f]: on
+   any other the step of a record is [<name>_frame], which answers its
+   outputs, of {!Lower_loops_rust}. *)
+let fold_steps (target : Target.t) (parts : Parts.t) ~opt =
   match parts.walk with
+  | Some _ when not target.fused -> []
   | None -> []
   | Some w ->
       List.concat_map

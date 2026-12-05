@@ -33,6 +33,7 @@ val fty : consumer -> Ir.ty
 
 val record :
   ?ahead:(string * Ir.t) list ->
+  ?origin:Ir.var * Ir.t ->
   Target.t ->
   consumer ->
   win:Ir.var ->
@@ -44,7 +45,8 @@ val record :
 (** [record t c ~win ~limit ~known ~fail ~accept] is the walk of the record of
     [c] in [win], [limit] bytes long of which [known] lie in the buffer:
     [accept w p] where it accepts, [fail] where it does not, and the fields of
-    [ahead] given their values. *)
+    [ahead] given their values. [origin] is the buffer [win] lies in and where
+    [win] starts in it ({!Lower_walk.run}). *)
 
 val map : (Ir.t -> Ir.t) -> Ir.t -> Ir.t
 (** [map f e] is [e] with each of its children through [f]. *)

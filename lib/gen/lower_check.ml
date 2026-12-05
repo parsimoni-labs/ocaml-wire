@@ -478,6 +478,47 @@ let opt present v =
   | Ir.Bool false -> Ir.Make ("None", [])
   | p -> Ir.If (p, Make ("Some", [ v ]), Make ("None", []))
 
+(* The [n] bytes at [at] of [buf], which the record's check covered: the
+   slice of the buffer where windows are slices, else a slice or a copy. *)
+let case_bytes (t : Target.t) ~buf ~at ~n ~slice =
+  let g = var "g" Window in
+  let guard ~fails ~ok ~fail =
+    Ir.Guard
+      { win = g; of_ = Var buf; at; len = n; fails; rest = None; ok; fail }
+  in
+  if t.slices then guard ~fails:(Bool false) ~ok:(Var g) ~fail:(Make ("[]", []))
+  else if slice then
+    Ir.Apply
+      ( Extern "Bytesrw.Bytes.Slice.make_or_eod",
+        [ (Pos, Var buf); (Lab "first", at); (Lab "length", n) ] )
+  else
+    guard
+      ~fails:(Or (cmp Int Lt n (int Int 0), cmp Int Lt (sub (Length buf) n) at))
+      ~ok:(Rt ("Unchecked.sub_string", [ (Pos, Var g); (Pos, n) ]))
+      ~fail:(Str "")
+
+(* The body of a case the walk [w] hands out, a record's view or bytes at
+   their offset from the start of the record, where [w]'s window starts in
+   its buffer. *)
+let case_body (t : Target.t) (w : W.w) (body : Parts.body) =
+  let from at =
+    match W.origin w with
+    | Some (buf, off) -> (buf, Ir.Op (Int, Add, off, int Int at))
+    | None ->
+        W.unsupported
+          "a case whose body is a record or bytes, in a walk of no origin"
+  in
+  match body with
+  | No_body -> []
+  | Scalar s -> [ carried t (held w s.field) s.field (W.output_value w s.out) ]
+  | View { module_name; at; _ } ->
+      let buf, at = from at in
+      [ Ir.Make (module_name ^ ".t", [ Var buf; at ]) ]
+  | Bytes_at { slice; at; size } ->
+      let buf, at = from at in
+      let n = W.conv ~from:(W.values_rep w) ~into:Int (W.term w size) in
+      [ case_bytes t ~buf ~at ~n ~slice ]
+
 (* The case of [c] the walk [w] selects, a constructor of the variant of
    the views of its cases: the first case whose presence holds, the
    presences the walk settled tested no more; one case holds where the
@@ -488,14 +529,7 @@ let case_value (t : Target.t) (w : W.w) (c : Parts.cases) =
     carried t (held w s.field) s.field (W.output_value w s.out)
   in
   let ctor (k : Parts.case) =
-    let body =
-      match k.body with
-      | No_body -> []
-      | Scalar s -> [ scalar s ]
-      | View _ | Bytes_at _ ->
-          W.unsupported
-            "a fold that hands a case whose body is a record or bytes"
-    in
+    let body = case_body t w k.body in
     let tag =
       match (k.default_case, c.tag) with
       | true, Some s -> [ scalar s ]
@@ -553,13 +587,6 @@ let arg (t : Target.t) (w : W.w) (a : Parts.arg) =
 let arg_ty (t : Target.t) (a : Parts.arg) : Ir.label * Ir.ty =
   match a with
   | Cases { label; cases = c; _ } ->
-      if
-        List.exists
-          (fun (k : Parts.case) ->
-            match k.body with View _ | Bytes_at _ -> true | _ -> false)
-          c.arms
-      then
-        W.unsupported "a fold that hands a case whose body is a record or bytes";
       ((if t.labels then Lab label else Pos), Named (c.variant ^ ".t"))
   | Value { label; field; own; default; layered; _ } ->
       let ty = Lower_fields.carrier t field in
@@ -595,7 +622,6 @@ let step_fn ~step ~within fty =
          @ List.map pass consumer ))
 
 let fold_steps (t : Target.t) (plan : Plan.t) (f : Parts.resolved) =
-  if not t.fused then W.unsupported "a fold that answers its outputs";
   let step = Parts.step_of f.name in
   let within = step ^ "_within" in
   let buf = var "buf" Window and length = var "length" (Rep Int) in
@@ -605,7 +631,7 @@ let fold_steps (t : Target.t) (plan : Plan.t) (f : Parts.resolved) =
   let init, fv, invalid, consumer = consumer fty in
   let reject = Ir.Apply (Var invalid, [ (Pos, Var init) ]) in
   let walk =
-    W.run t plan (Fold f.selected) ~win:r
+    W.run ~origin:(buf, Var off) t plan (Fold f.selected) ~win:r
       ~limit:(W.conv ~from:Int ~into:t.pos (Var len))
       ~known:0
       ~fail:(fun _ _ -> reject)

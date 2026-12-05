@@ -188,9 +188,10 @@ let params (i, f, v) : (Ir.label * Ir.var) list =
    [known] lie in the buffer: [accept e app] where it accepts, [app] the call
    of [f] on [init] and [e] where the record ends, [fail] where it does not.
    Each field [ahead] names is given its value. *)
-let record ?(ahead = []) (t : Target.t) c ~win ~limit ~known ~fail ~accept =
+let record ?(ahead = []) ?origin (t : Target.t) c ~win ~limit ~known ~fail
+    ~accept =
   let body =
-    W.run t c.plan (Fold c.selected) ~win ~limit ~known
+    W.run ?origin t c.plan (Fold c.selected) ~win ~limit ~known
       ~fail:(fun _ _ -> fail)
       ~accept:(fun w p -> accept w p)
   in
@@ -203,12 +204,14 @@ let apply c ~f ~init w : Ir.t = Apply (Var f, (Pos, init) :: c.args w)
    of the walk read no mutable variable on OxCaml. *)
 let frame ?ahead (t : Target.t) c ~buf ~at ~limit ~known ~acc ~f ~invalid =
   let g = var "g" Window and cur = var "current" (Poly "a") in
+  let base = var "base" (Rep t.pos) in
   let body, used =
-    record ?ahead t c ~win:g ~limit ~known
+    record ?ahead
+      ~origin:(buf, to_int t (Var base))
+      t c ~win:g ~limit ~known
       ~fail:(Apply (Var invalid, [ (Pos, Var cur) ]))
       ~accept:(fun w _ -> apply c ~f ~init:(Var cur) w)
   in
-  let base = var "base" (Rep t.pos) in
   ( Ir.Let
       ( base,
         at,
@@ -323,8 +326,8 @@ let step_within (t : Target.t) c =
   let r = var "r" Window in
   let reject = Ir.Apply (Var invalid, [ (Pos, Var init) ]) in
   let walk, _ =
-    record t c ~win:r ~limit:(of_int t (Var len)) ~known:0 ~fail:reject
-      ~accept:(fun w _ -> apply c ~f ~init:(Var init) w)
+    record ~origin:(buf, Var off) t c ~win:r ~limit:(of_int t (Var len))
+      ~known:0 ~fail:reject ~accept:(fun w _ -> apply c ~f ~init:(Var init) w)
   in
   let fails =
     any
@@ -691,7 +694,7 @@ let seq_boxed_step (t : Target.t) c ~buf ~refused ~f ~next ~length ~acc ~cursor
   let cur = var "init" (Poly "a") and n = var "n" (Rep Int) in
   let r = var "r" Window in
   let walk, _ =
-    record t c ~win:r ~limit:(Var stop) ~known:0
+    record ~origin:(buf, Var base) t c ~win:r ~limit:(Var stop) ~known:0
       ~fail:(Seq [ Set (next, int Int (-1)); Var cur ])
       ~accept:(fun w p ->
         Seq
@@ -761,7 +764,9 @@ let seq_unboxed_step (t : Target.t) c ~buf ~f ~length ~acc ~cursor =
   let cur = var "init" (Poly "a") and r = var "r" Window in
   let a = var "a" (Poly "a") and next = var "next" (Rep t.pos) in
   let walk, _ =
-    record t c ~win:r ~limit:(Var stop) ~known:0
+    record
+      ~origin:(buf, to_int t (Var base))
+      t c ~win:r ~limit:(Var stop) ~known:0
       ~fail:
         (Tuple
            [ Var cur; pop t Add (Var length) (pop t Add (Var base) (pint t 1)) ])
@@ -934,7 +939,9 @@ let index_frame (t : Target.t) c l =
   let _, f, invalid = consumer c in
   let g = var "g" Window in
   let walk, _ =
-    record t c ~win:g ~limit:(Var stop) ~known:l.need
+    record
+      ~origin:(buf, to_int t (Var base))
+      t c ~win:g ~limit:(Var stop) ~known:l.need
       ~ahead:(List.map (fun (id, x) -> (id, Ir.Var x)) aheads)
       ~fail:(Apply (Var invalid, [ (Pos, Var current) ]))
       ~accept:(fun w _ -> apply c ~f ~init:(Var current) w)

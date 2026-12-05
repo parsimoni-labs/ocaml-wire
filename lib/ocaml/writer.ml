@@ -57,7 +57,8 @@ let case views (k : Wire_gen.Parts.case) =
     match k.body with
     | No_body -> No_body
     | Scalar s -> Scalar (scalar s)
-    | View { sub; at } -> View { view = View_module.module_name views sub; at }
+    | View { sub; at; _ } ->
+        View { view = View_module.module_name views sub; at }
     | Bytes_at { slice; at; size } -> Bytes_at { slice; at; size }
   in
   {

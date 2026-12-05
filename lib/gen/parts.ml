@@ -248,7 +248,7 @@ type scalar = { field : field; out : output }
 type body =
   | No_body
   | Scalar of scalar
-  | View of { sub : sub; at : int }
+  | View of { sub : sub; module_name : string; at : int }
   | Bytes_at of { slice : bool; at : int; size : int T.expr }
 
 type case = {
@@ -426,7 +426,12 @@ let case_of (plan : Plan.t) (views : Records.t) view_arms ~at path (a : arm) =
             "the fold path %S names a case holding a record that reads to the \
              end of its window"
             path;
-        View { sub; at }
+        let module_name =
+          match (Records.record_of_sub views sub).module_name with
+          | Some m -> m
+          | None -> fail "the fold path %S names a case holding the root" path
+        in
+        View { sub; module_name; at }
     | _, Span_bytes { slice; _ } ->
         (* Sized by the fields before it, as this plan binds them. *)
         Bytes_at
