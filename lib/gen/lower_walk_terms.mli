@@ -96,6 +96,9 @@ type w = {
   record : string list;
       (** The record of the field last read, or of the frame last entered: the
           record an end of input in a span names. *)
+  joins : int ref;
+      (** The join points the walk has named, which number the next: the same
+          plan always gives the same names. *)
 }
 (** The state of a walk. *)
 

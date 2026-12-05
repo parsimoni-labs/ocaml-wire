@@ -236,6 +236,11 @@ let joins ~shared ~case_shared ~j ~emit ~case indexed tree =
       else acc)
     indexed body
 
+(* The name of the next join point of the walk. *)
+let join_name w =
+  incr w.joins;
+  Fmt.str "j%d" !(w.joins)
+
 (* The join point [j] the cases of a joined dispatch jump to, with its
    exported outputs and the position past it. *)
 let join_point w ~j outputs k body =
@@ -715,7 +720,7 @@ and dispatch w gates tree p ~copy k =
   let indexed = List.mapi (fun i g -> (i, g)) gates in
   let shared, case_shared, leaves = Dispatch_tree.reach tree in
   let copy = copy && w.copies * leaves <= max_copies in
-  let j = Fmt.str "j%d" (var "j" Unit).id in
+  let j = join_name w in
   let finish ~fired w' p' =
     if copy then
       let settled = settled_of w indexed ~fired in
@@ -910,6 +915,7 @@ let start ~short ~eofs ~subs ~ends ~origin (t : Target.t) (plan : Plan.t) mode
     frames = plan.frames;
     framed = [];
     record = [];
+    joins = ref 0;
   }
 
 (* The walk of [plan] in the window [win], [limit] its length, the term of
