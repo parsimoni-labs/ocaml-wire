@@ -29,16 +29,29 @@ let any = function
   | [] -> Ir.Bool false
   | t :: ts -> List.fold_left (fun a b -> Ir.Or (a, b)) t ts
 
-(* The input parameters of [plan], each an [int] its caller passes labelled
-   by its id, as the emitter's members take them. *)
-let inputs (plan : Plan.t) =
-  List.map (fun (f : field) -> (f.id, var f.id (Rep Int))) plan.inputs
+type input = { id : string; label : string; v : Ir.var; term : Ir.t }
+
+(* The input parameters of [plan], each in its carrier, which its caller
+   passes labelled as [Param.input] names it; the walks read its [int]. *)
+let inputs t (plan : Plan.t) =
+  List.map
+    (fun (f : field) ->
+      let ty = Lower_fields.carrier t f in
+      let v = var f.label ty in
+      let term =
+        match ty with
+        | Carrier c -> Ir.Unwrap (c, Var v)
+        | Rep I64 -> W.conv ~from:I64 ~into:Int (Var v)
+        | _ -> Var v
+      in
+      { id = f.id; label = f.label; v; term })
+    plan.inputs
 
 let terms ins =
-  List.fold_left (fun m (id, v) -> Smap.add id (Ir.Var v) m) Smap.empty ins
+  List.fold_left (fun m i -> Smap.add i.id i.term m) Smap.empty ins
 
-let formals ins = List.map (fun (id, v) -> (Ir.Lab id, v)) ins
-let actuals ins = List.map (fun (id, v) -> (Ir.Lab id, Ir.Var v)) ins
+let formals ins = List.map (fun i -> (Ir.Lab i.label, i.v)) ins
+let actuals ins = List.map (fun i -> (Ir.Lab i.label, Ir.Var i.v)) ins
 
 (* The error [e] a member answers: [Error e] in OCaml, a return of it where
    windows are slices, as Rust's [Err]. *)
@@ -75,7 +88,7 @@ let check' (t : Target.t) (plan : Plan.t) ~size =
     | None, None -> assert false
   in
   let known = match size with Some n -> n | None -> 0 in
-  let ins = inputs plan in
+  let ins = inputs t plan in
   let walk =
     W.run ~inputs:(terms ins) t plan Check ~win:r ~limit ~known
       ~fail:(fun _ _ -> int Int (-1))
@@ -195,7 +208,7 @@ let refused (t : Target.t) ~codec ?(subs = []) (plan : Plan.t) ~size ~min_size =
     eof ~at:(Var off) ~expected:(int Int min_size)
       ~got:(Ir.Op (Int, Max, int Int 0, sub (Var length) (Var off)))
   in
-  let ins = inputs plan in
+  let ins = inputs t plan in
   let rest = W.conv ~from:Int ~into:t.pos (sub (Var length) (Var off)) in
   let short =
     W.run ~short:true ~subs ~inputs:(terms ins) t plan Refused ~win:s
@@ -254,7 +267,7 @@ let call_check ~buf ~off ~size ins =
 
 let validate (t : Target.t) plan ~size =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
-  let ins = inputs plan in
+  let ins = inputs t plan in
   let accepted = cmp Int Ge (call_check ~buf ~off ~size ins) (int Int 0) in
   let body =
     Ir.If
@@ -352,7 +365,6 @@ let in_window ~codec ~min_size ~buf ~off ~stop ~ins view =
                             @ actuals ins ) ) );
                   (Lab "min_size", int Int min_size);
                   (Pos, Var buf);
-                  (Pos, int Int 0);
                   (Pos, Var off);
                   (Pos, Var len);
                 ] ) ) )
@@ -406,7 +418,7 @@ let check (t : Target.t) (plan : Plan.t) ~codec ~min_size ~size ~stop =
         | Some n -> Fmt.str "%d bytes" n
         | None -> "bytes, up to the end of [buf],")
   in
-  let ins = inputs plan in
+  let ins = inputs t plan in
   let view at stop_at =
     Ir.Make
       ( "Ok",
@@ -414,7 +426,7 @@ let check (t : Target.t) (plan : Plan.t) ~codec ~min_size ~size ~stop =
           Make
             ( "t",
               [ Ir.Var buf; at ] @ Option.to_list stop_at
-              @ List.map (fun (_, v) -> Ir.Var v) ins );
+              @ List.map (fun i -> i.term) ins );
         ] )
   in
   let whole at = view at (if stop then Some (Ir.Length buf) else None) in
@@ -498,7 +510,7 @@ let bytes_of (t : Target.t) r ~at n =
 let decode (t : Target.t) (plan : Plan.t) ~size =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
   let r = var "r" Window in
-  let ins = inputs plan in
+  let ins = inputs t plan in
   let error = error_of t (call_refused ~buf ~off ins) in
   let fields =
     List.filter (fun (f : field) -> f.name <> "") (fields_of plan.nodes)

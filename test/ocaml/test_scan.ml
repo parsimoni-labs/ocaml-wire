@@ -259,8 +259,8 @@ let test_tag_checks () =
       let src = Wire_ocaml.(to_ml (v ~target c)) in
       let test n =
         match target with
-        | `OCaml -> Fmt.str "if not ((f1_len : int) = %d) then" n
-        | `OxCaml -> Fmt.str "if not (U.compare f1_len #%dL = 0) then" n
+        | `OCaml -> Fmt.str "if (not ((f1_len : int) = %d)) then" n
+        | `OxCaml -> Fmt.str "if (not (U.compare f1_len #%dL = 0)) then" n
       in
       Alcotest.(check bool)
         "len = 2 where the tag is 1" true

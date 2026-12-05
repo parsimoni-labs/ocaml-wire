@@ -6,7 +6,7 @@
 (library
  (name ocaml_modules)
  (modules ocaml_modules)
- (libraries schemas net wire wire.ocaml))
+ (libraries schemas net space wire wire.ocaml))
 
 (executable
  (name gen)
@@ -32,6 +32,11 @@
 
 (rule
  (targets g_checked.ml g_checked.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets g_tm_frame.ml g_tm_frame.mli)
  (action
   (run ./gen.exe %{targets})))
 
@@ -258,6 +263,7 @@
   g_overflow
   g_remainder
   g_lanes
+  g_tm_frame
   s_sized
   s_overflow
   s_skipped
@@ -297,6 +303,7 @@
   test_value_module
   test_scan
   test_reduce
+  test_frame_loss
   test_maps
   test_access
   test_cases
@@ -306,6 +313,8 @@
   generated
   clcw
   schemas
+  space
+  gateway_workload
   wire
   wire.runtime
   wire.ocaml

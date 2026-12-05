@@ -10,7 +10,7 @@
 (executable
  (name gen)
  (modules gen)
- (libraries word print_ocaml wire.gen))
+ (libraries word wire.ocaml wire.gen))
 
 (rule
  (with-stdout-to
@@ -30,4 +30,4 @@
 (test
  (name test)
  (modules test test_print_ocaml test_word)
- (libraries print_ocaml wire wire.runtime wire.gen word p_word fmt alcotest))
+ (libraries wire wire.ocaml wire.runtime wire.gen word p_word fmt alcotest))

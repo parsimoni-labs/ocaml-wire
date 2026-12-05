@@ -1714,6 +1714,45 @@ let elems_scan =
 
 (* The structured cases whose expressions the Hardcaml decoder does not
    write, and those of fields it does not read. *)
+(* {2 A record cut short}
+
+   [Schemas.cut_gated]: a byte count [N], [N] bytes, then a record of 6 bytes
+   present where [N] is 0, whose second field is at least 8. Each frame is cut
+   at every length, so that the buffer ends inside the optional record, where
+   the codec reports the end of input of the record before any check of a
+   field it holds. *)
+let cut_gated_scan =
+  let u16 = Wire.UInt16.to_int in
+  let project (n, _, x) =
+    ("n", Wire.UInt8.to_int n)
+    :: ("x_present", if Option.is_some x then 1 else 0)
+    ::
+    (match x with
+    | Some (a, b, c) -> [ ("x_a", u16 a); ("x_b", u16 b); ("x_c", u16 c) ]
+    | None -> [])
+  in
+  let corpus () =
+    List.concat_map
+      (fun s ->
+        List.init
+          (String.length s + 1)
+          (fun n -> Bytes.of_string (String.sub s 0 n)))
+      [
+        "\000\000\001\000\008\000\002";
+        "\000\000\001\000\007\000\002";
+        "\001\255\000\001\000\008\000\002";
+        "\002\255\255";
+      ]
+  in
+  Scan
+    {
+      label = "scan_cut_gated";
+      codec = Schemas.cut_gated;
+      project;
+      inputs = (fun b -> [ b ]);
+      corpus;
+    }
+
 let software_only = [ "scan_arith"; "scan_num"; "scan_tail"; "scan_elems" ]
 
 let scan_cases =
@@ -1750,6 +1789,7 @@ let scan_cases =
       num_scan;
       tail_scan;
       elems_scan;
+      cut_gated_scan;
     ]
 
 let hardware_cases =

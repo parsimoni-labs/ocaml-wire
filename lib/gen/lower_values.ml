@@ -1009,7 +1009,7 @@ let walk vc ~codec ~buf (rv : Ir.var) ~p ~ins =
    [size_at], [encode_at] and [size], which take the record's parameters. *)
 let record_members vc ~codec =
   let ty, of_view = record_values vc in
-  let ins () = C.inputs vc.r.plan in
+  let ins () = C.inputs vc.target vc.r.plan in
   let ret : Ir.ty =
     if vc.target.slices then Result (Rep Int, Err) else Rep Int
   in
@@ -1033,7 +1033,7 @@ let record_members vc ~codec =
     let r = r () and ins = ins () in
     fn ~doc:"[size r] is the number of bytes {!val-encode} writes for [r]."
       "size"
-      ((Ir.Pos, r) :: C.formals ins)
+      (C.formals ins @ [ (Ir.Pos, r) ])
       ret
       (Call ("size_at", [ (Ir.Pos, Ir.Var r); (Pos, int 0) ] @ C.actuals ins))
   in
@@ -1042,7 +1042,7 @@ let record_members vc ~codec =
 (* [decode buf ~off]: the view [check] gives, read whole. *)
 let decode (t : Target.t) (plan : Plan.t) =
   let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
-  let ins = C.inputs plan in
+  let ins = C.inputs t plan in
   let v = Ir.var "v" (Named "t") and x = Ir.var "r" (Named "record") in
   let err = Ir.var "e" Err in
   let error_of e = if t.slices then Ir.Fail e else Make ("Error", [ e ]) in
@@ -1140,7 +1140,7 @@ let written_check (plan : Plan.t) ~ins ~size ~buf ~off ~stop =
       @ C.actuals ins )
 
 let encode (t : Target.t) ~codec ~min_size ~size (plan : Plan.t) =
-  let ins = C.inputs plan in
+  let ins = C.inputs t plan in
   let r = Ir.var "r" (Named "record") in
   let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
   let n = Ir.var "n" (Rep Int) and stop = Ir.var "stop" (Rep Int) in
