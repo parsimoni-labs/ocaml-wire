@@ -3,9 +3,9 @@
    no function of a global one, so the signatures, which hold for the OCaml
    target (test/ocaml/test_signature.ml), are copied here with each mode the
    OxCaml target gives. A check answers its view and its error on the
-   caller's stack; the validator, decoder and encoder of a module that holds
-   a record of constant size take their buffer [local], those of a module
-   that walks its record and the fold take it global. The ascriptions are
+   caller's stack; the decoder and encoder of a module that holds a record
+   of constant size take their buffer [local], those of a module that walks
+   its record and the fold take it global. The ascriptions are
    checked when this file compiles, on an OxCaml compiler only. *)
 
 module U8 = Wire.UInt8
@@ -20,7 +20,6 @@ module type S_LOCAL = sig
   include RECORD
 
   val min_size : int
-  val validate : bytes @ local -> off:int -> (unit, Wire.Error.t) result
   val decode : bytes @ local -> off:int -> (record, Wire.Error.t) result
   val encode : record -> bytes @ local -> off:int -> unit
 end

@@ -192,7 +192,7 @@ interpreted ones and these differ:
 | Interpreted (`wire`) | Generated OCaml | Generated Rust | Why they differ |
 |---|---|---|---|
 | `View.check c buf ~off : ('r View.t, Error.t) result` | `M.check buf ~off : (M.t, Error.t) result` | `check(buf, off) -> Check`, then `is_ok()` and `get()` | the Rust `Check` holds no error, which `validate` answers |
-| the `Error` of `View.check` | the `Error` of `M.check`, or `M.validate buf ~off` | `validate(buf, off)` | the same in OCaml |
+| the `Error` of `View.check` | the `Error` of `M.check` | `validate(buf, off)`, with the arguments `check` takes: `validate(buf, off, len)` for a codec of variable size | the Rust `Check` holds no error, so `validate` answers the one `check` refused the same bytes with; in OCaml `M.check` answers it, and a second function would be a second way to check |
 | `View.get v apid` | `M.apid v` | `v.apid()` | a field is a function named after it, one load at a constant offset |
 | `View.set v apid x : (unit, Error.t) result` | `M.set_apid v x : unit` | `set_apid(buf, at, x)` | see below; a Rust view borrows its buffer, so a write takes the buffer and the view's offset |
 | `View.sub v l : 's View.t option` | `M.ipv4 v : M.Ipv4.t option` | `v.ipv4() -> Check` | as `check` |
@@ -206,10 +206,11 @@ interpreted ones and these differ:
 | `Param.get env out` once `Codec.decode ~env` set it | `M.out v` | `v.out()` | the view holds its inputs and runs the actions again: it holds no output |
 
 A codec of variable size checks a record in a window in both forms:
-`View.check ~len`, `M.check ~len buf ~off` and `check(buf, off, len)`.
+`View.check ~len`, `M.check ~len buf ~off` and `check(buf, off, len)`, whose
+error Rust's `validate(buf, off, len)` answers.
 
 A codec's input parameters are labelled arguments of the generated
-`check`, `validate`, `decode`, `encode` and `size`, after `~off`, each in
+`check`, `decode`, `encode` and `size` (and Rust's `validate`), after `~off`, each in
 the carrier of its type; in Rust they follow `off` (and `len`), in the order
 the codec declares them. The view holds them, as the interpreted view holds
 its environment, so a field that a parameter places is read like any other.
@@ -258,3 +259,4 @@ for the `X4` lanes of a module generated with `~simd:true`.
 | `Space_packet.check b length ~off`, `is_ok`, `get` (generated) | `Space_packet.check buf ~off : (t, Error.t) result` (#618) |
 | `Space_packet.apid b v`, `Space_packet.set_apid b v x` (generated) | `Space_packet.apid v`, `Space_packet.set_apid v x` (#618) |
 | `Space_packet.set_<field>` on a field a check reads (generated) | removed: `Space_packet.encode` (#618) |
+| `Space_packet.validate buf ~off` (generated OCaml) | `Space_packet.check buf ~off`, its error |

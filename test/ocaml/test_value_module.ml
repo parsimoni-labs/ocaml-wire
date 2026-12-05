@@ -55,13 +55,13 @@ let test_values () =
   for n = 0 to 53 do
     let short = Bytes.sub frame 0 n in
     Alcotest.(check bool)
-      (Fmt.str "validate %d bytes" n)
+      (Fmt.str "check %d bytes" n)
       true
       (Result.equal
          ~ok:(fun () () -> true)
          ~error:Error.equal
          (Result.map ignore (View.check Packet_stack.capture short ~off:0))
-         (S_capture.validate short ~off:0))
+         (Result.map ignore (S_capture.check short ~off:0)))
   done;
   (* A record whose values break its sizes is refused, as the codec's
      encoder refuses it. *)
@@ -70,7 +70,7 @@ let test_values () =
   | () -> Alcotest.fail "encode: an IHL of 4"
   | exception Invalid_argument _ -> ()
 
-(* Bad bytes never raise from decode or validate: they answer the codec's
+(* Bad bytes never raise from decode or check: they answer the codec's
    error. *)
 let test_bad_input () =
   for _ = 1 to 5000 do

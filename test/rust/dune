@@ -39,13 +39,15 @@
 
 ; The modules generated from the schemas and the structured cases, with a fold
 ; of every output and one of none, compile as one no_std crate, with every
-; warning an error. Needs rustc, so it runs with BUILD_RUST=1, as the
-; Rust lane of the differential fuzzer does.
+; warning an error; window.rs, linked with it, runs the check and the validate
+; of a record its window cuts. Needs rustc, so it runs with BUILD_RUST=1, as
+; the Rust lane of the differential fuzzer does.
 
 (rule
  (alias runtest)
  (enabled_if
   (= %{env:BUILD_RUST=} "1"))
+ (deps window.rs)
  (action
   (progn
    (run ./gen.exe rs)
@@ -60,7 +62,19 @@
     warnings
     -o
     rs/libschemas.rlib
-    rs/lib.rs))))
+    rs/lib.rs)
+   (run
+    rustc
+    --edition
+    2021
+    -D
+    warnings
+    --extern
+    schemas=rs/libschemas.rlib
+    -o
+    rs/window.exe
+    window.rs)
+   (system "./rs/window.exe"))))
 
 ; The Rust the printer of the code tree writes of the hand-built modules
 ; compiles as a no_std crate, with every warning an error. Needs rustc, as

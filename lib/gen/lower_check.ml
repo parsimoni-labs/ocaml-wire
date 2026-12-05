@@ -565,9 +565,20 @@ let error_at t (plan : Plan.t) ~size ~buf ~off ins =
    its encoder writes to. *)
 let fixed_local size buf = if Option.is_some size then [ Ir.Local buf ] else []
 
-let validate (t : Target.t) plan ~size =
-  let buf = var "buf" Window and off = var "off" (Rep Int) in
-  let ins = inputs t plan in
+(* The end of input of a window [buf] does not hold, at [off]:
+   [length - off] bytes there, none where [off] is negative. *)
+let window_eof ~buf ~off ~min_size =
+  let rest = sub (Length buf) (Var off) in
+  eof ~at:(Var off) ~expected:(int Int min_size)
+    ~got:
+      (Ir.If
+         ( cmp Int Lt (Var off) (int Int 0),
+           int Int 0,
+           Ir.Op (Int, Max, int Int 0, rest) ))
+
+(* Whether the record at [off] in [buf] passes its check: [Ok ()], or the
+   codec's error. *)
+let validated (t : Target.t) plan ~size ~buf ~off ins =
   let error = error_at t plan ~size ~buf ~off:(Var off) ins in
   let accepted =
     match size with
@@ -578,26 +589,80 @@ let validate (t : Target.t) plan ~size =
                cmp Int Gt (Var off) (sub (Length buf) (int Int n)) ))
     | _ -> cmp Int Ge (call_check ~buf ~off ~size ins) (int Int 0)
   in
+  Ir.If
+    ( accepted,
+      Ir.Make ("Ok", [ Seq [] ]),
+      (* Where windows are slices, [refused] answers a negative offset as
+         the end of input. *)
+      if t.slices then error_of t error
+      else
+        Ir.If
+          ( cmp Int Lt (Var off) (int Int 0),
+            Ir.Rt ("Errors.negative_offset", [ (Pos, Var off) ]),
+            error_of t error ) )
+
+(* Where windows are slices, the record of variable size in the [len] bytes
+   at [off], as [check buf off len] checks it: the end of input where [buf]
+   does not hold them, else the error of the bytes of [buf] up to their end,
+   at its offset in [buf]. *)
+let validate_window t plan ~min_size ~buf ~off ins =
+  let len = var "len" (Rep Int) and w = var "w" Window in
+  let eof = error_of t (window_eof ~buf ~off ~min_size) in
   let body =
     Ir.If
-      ( accepted,
-        Ir.Make ("Ok", [ Seq [] ]),
-        (* Where windows are slices, [refused] answers a negative offset as
-           the end of input. *)
-        if t.slices then error_of t error
-        else
-          Ir.If
-            ( cmp Int Lt (Var off) (int Int 0),
-              Ir.Rt ("Errors.negative_offset", [ (Pos, Var off) ]),
-              error_of t error ) )
+      ( any
+          [
+            cmp Int Lt (Var off) (int Int 0);
+            cmp Int Lt (Var len) (int Int 0);
+            cmp Int Gt (Var len) (sub (Length buf) (Var off));
+          ],
+        eof,
+        Ir.Guard
+          {
+            win = w;
+            of_ = Var buf;
+            at = int Int 0;
+            len = Ir.Op (Int, Add, Var off, Var len);
+            fails = Bool false;
+            rest = None;
+            ok = validated t plan ~size:None ~buf:w ~off ins;
+            fail = eof;
+          } )
   in
-  fn "validate" ~attrs:(fixed_local size buf)
+  fn "validate"
     ~doc:
-      ("[validate buf ~off] is [Ok ()] if the record at [off] in [buf] passes \
-        the codec's checks, and the codec's error otherwise. " ^ negative t)
-    ([ (Ir.Pos, buf); (Lab "off", off) ] @ formals ins)
+      "Answers `Ok(())` where [`check`] accepts the record at `off` in the \
+       `len` bytes there, and otherwise the codec's error on those bytes, \
+       which [`check`] does not hold: the end of input where `buf` does not \
+       hold them."
+    ([ (Ir.Pos, buf); (Pos, off); (Pos, len) ] @ formals ins)
     (Result (Unit, Err))
     body
+
+(* [validate buf ~off] answers the error [check] refuses a record with,
+   where [check] answers none: in Rust, whose [Check] holds no error, it is
+   public and takes the arguments [check] takes, the [len] bytes of the
+   window of a record of variable size among them. In OCaml [check] answers
+   the error, so [validate] is the fold's own, which finds the error of a
+   refused window off its hot path, and leaves the interface. *)
+let validate (t : Target.t) plan ~size ~min_size =
+  let buf = var "buf" Window and off = var "off" (Rep Int) in
+  let ins = inputs t plan in
+  match size with
+  | None when t.slices -> validate_window t plan ~min_size ~buf ~off ins
+  | _ ->
+      let doc =
+        if t.slices then
+          Some
+            "Answers `Ok(())` where [`check`] accepts the record at `off` in \
+             `buf`, and otherwise the codec's error, which [`check`] does not \
+             hold."
+        else None
+      in
+      fn "validate" ~attrs:(fixed_local size buf) ?doc
+        ([ (Ir.Pos, buf); (Lab "off", off) ] @ formals ins)
+        (Result (Unit, Err))
+        (validated t plan ~size ~buf ~off ins)
 
 (* [check buf ~off]: the view, or the error. A record only its frame refuses
    is one test, [off lor (length - size) lor (length - size - off) < 0], and
@@ -635,17 +700,6 @@ let walked t ~buf ~off ~size ~ins view =
    default), whose failure is the end of input at [off]; in it, [check'] on
    the window, the view holding its end where [stop], or [refused] on the
    window, as [View.check] makes them. *)
-(* The end of input of a window [buf] does not hold, at [off]:
-   [length - off] bytes there, none where [off] is negative. *)
-let window_eof ~buf ~off ~min_size =
-  let rest = sub (Length buf) (Var off) in
-  eof ~at:(Var off) ~expected:(int Int min_size)
-    ~got:
-      (Ir.If
-         ( cmp Int Lt (Var off) (int Int 0),
-           int Int 0,
-           Ir.Op (Int, Max, int Int 0, rest) ))
-
 let in_window ~min_size ~size ~buf ~off ~stop ~ins t view =
   let len_o = var "len" (Option (Rep Int)) and len = var "len" (Rep Int) in
   let l = var "l" (Rep Int) and c = var "c" (Rep Int) in

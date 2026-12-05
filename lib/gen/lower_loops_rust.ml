@@ -97,8 +97,9 @@ let end_at (t : Target.t) (c : L.consumer) =
 (* [window_error buf off len]: the error [validate] answers on the [len]
    bytes at [off] alone, those up to the end of [buf] where they pass it.
    [validate] at [off] of the bytes of [buf] up to the window's end reads
-   none before [off], so its error is at its offset in [buf]. *)
-let window_error ~min_size =
+   none before [off], so its error is at its offset in [buf]; it takes the
+   window's length too for a record of variable size, as [check] does. *)
+let window_error ~fixed ~min_size =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
   let len = var "len" (Rep Int) and w = var "w" Window in
   let stop = var "stop" (Rep Int) in
@@ -133,7 +134,12 @@ let window_error ~min_size =
                  rest = None;
                  ok =
                    Match
-                     ( Call ("validate", [ (Pos, Var w); (Lab "off", Var off) ]),
+                     ( Call
+                         ( "validate",
+                           [ (Pos, Var w); (Lab "off", Var off) ]
+                           @
+                           if fixed then []
+                           else [ (Pos, iop Sub (Var stop) (Var off)) ] ),
                        [ ("Err", [ e ], Var e); ("Ok", [ u ], none) ] );
                  fail = none;
                } ) ))
@@ -424,7 +430,10 @@ let items ~left (target : Target.t) (Decl.T d as decl) =
           List.map
             (fun f -> Fn f)
             (List.map snd all @ ends
-            @ [ window_error ~min_size:(Lower_records.min_size decl) ]
+            @ [
+                window_error ~fixed:(Option.is_some size)
+                  ~min_size:(Lower_records.min_size decl);
+              ]
             @ List.concat_map
                 (fun (c, _) -> [ fold c ~size; for_each c ~size ])
                 folds))

@@ -382,7 +382,7 @@ let pp_values_backend ppf ~m ~codec ~ls c =
        Diff_ocaml.decode = (fun b o -> match %s.decode b ~off:o with Error e \
        -> Error e | Ok r -> let out = Bytes.create (%s.size r) in %s.encode r \
        out ~off:0; Ok (Bytes.to_string out)); validate = (fun b o -> \
-       %s.validate b ~off:o) });@\n"
+       Result.map ignore (%s.check b ~off:o)) });@\n"
       wrap (m ^ " values") codec
       Fmt.(list ~sep:(any "; ") (fun ppf n -> pf ppf "%S" n))
       (Fold_paths.outputs ls) (pp_full ~m) ls m m m m
