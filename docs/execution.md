@@ -730,12 +730,13 @@ specification's. It also shows that the scanner makes no check it could do
 without: each check is taken out in turn, and the code without it must read
 out of bounds or raise on some input (the check is needed for safety), or
 answer differently from the code with it (needed for semantics).
-`fold_step` and `step_frames_record` answer accept or reject;
+`fold_step` and `fold_step_index_frame`, the walk of a frame whose header
+the loop has bounded, answer accept or reject;
 `fold_step_frames`, given any arguments, answers whether it raises
 `Invalid_argument`, which is what its argument checks decide. Runtest
 classifies every check of these three on OCaml, and fails if one is
 redundant or undecided, or if it finds none. `@verify/classify` does the
-same on OxCaml for `fold_step` and `step_frames_record`; the argument checks
+same on OxCaml for `fold_step` and `fold_step_index_frame`; the argument checks
 of the OxCaml frame loop, written by the same code as on OCaml, are not
 classified there. The classifier does not show that a loop ends, so
 `stride <= 0` is needed because a negative stride must raise, not because
