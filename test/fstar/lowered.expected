@@ -255,6 +255,7 @@ Region OxCaml
   check_o_a: printed
   check_x: printed
   check': printed
+  refused_o_x: printed
   refused_span: printed
   refused_x: printed
   refused: printed

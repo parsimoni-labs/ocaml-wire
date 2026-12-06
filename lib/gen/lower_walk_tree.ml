@@ -293,13 +293,13 @@ let reads (x : Ir.var) =
 
 (* A value that only loads and computes: no call, write, failure, jump,
    loop or allocation, nor a division, which raises on a zero divisor. *)
-let rec movable (v : Ir.t) =
+let rec pure (v : Ir.t) =
   match v with
   | Var _ | Int _ | Bool _ | Length _ | Load _ -> true
   | Op (_, (Div | Rem), _, _) -> false
   | Op (_, _, a, b) | Cmp (_, _, _, a, b) | And (a, b) | Or (a, b) ->
-      movable a && movable b
-  | Not a | Conv { e = a; _ } | Wrap (_, a) | Unwrap (_, a) -> movable a
+      pure a && pure b
+  | Not a | Conv { e = a; _ } | Wrap (_, a) | Unwrap (_, a) -> pure a
   | _ -> false
 
 (* Whether [e] jumps to the join [n]; a join named [n] inside [e] shadows
@@ -373,15 +373,16 @@ let rec push x v vs (b : Ir.t) : Ir.t =
       | None -> here)
   | _ -> here
 
-(* [e] with each [let] of a value that only loads and computes moved down
-   to the one branch that uses it, past the bindings, tests, windows and
+(* [e] with each [let] of a value that only loads and computes, and loads
+   where [s] is [Loads], moved down to the one branch that uses it, past the bindings, tests, windows and
    joins on its way, and dropped where nothing uses it: ocamlopt and
    flambda2 compute a [let] where it stands, so a value bound above a test
    is computed, and held in a register, on the paths that never use it. A
    value is not moved past a call, a store or an assignment of a variable it
    reads, nor into a loop, a closure or a join that jumps to itself. *)
-let rec sink e =
-  match map sink e with
+let rec sink s e =
+  let movable v = pure v && (s = Target.Values || loads v) in
+  match map (sink s) e with
   | Ir.Let (x, v, b) when movable v ->
       if reads x b then push x v (free v) b else b
   | e -> e

@@ -1005,7 +1005,7 @@ let run ?(short = false) ?(eofs = false) ?(subs = []) ?ends
     start ~short ~eofs ~subs ~ends ~origin ~below t plan mode ~win ~limit ~known
       ~fail ~accept
   in
-  (if t.sinks then Lower_walk_tree.sink else Fun.id)
+  (match t.sinks with Some s -> Lower_walk_tree.sink s | None -> Fun.id)
     (Cuts.mark ""
        (params w plan ~inputs (fun w ->
             bind_slots w (slots w plan) (fun w ->
