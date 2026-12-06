@@ -353,7 +353,7 @@ let well_formed name p =
   let wf = nodes p.P.nodes in
   Hashtbl.reset ids;
   next := 1;
-  let sc v = v = z 0 in
+  let sc v = Prims.Z.compare v (z 0) = 0 in
   let ok live =
     S.wf sc (dnodes ~runs:true ~live p.P.nodes)
     && S.wf sc (dnodes ~runs:false ~live p.P.nodes)
