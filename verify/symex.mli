@@ -178,7 +178,9 @@ val set_disabled : ctx -> string option -> unit
 
 val add_contract : ctx -> string -> string -> unit
 (** [add_contract ctx f pre] has a call to [f] check the precondition [pre]
-    instead of walking its body. *)
+    instead of walking its body.
+
+    @raise Invalid_argument if [f] is not a top-level function of the module. *)
 
 val loads : ctx -> string list
 (** [loads ctx] is the names of the loads the walk made, latest first. *)

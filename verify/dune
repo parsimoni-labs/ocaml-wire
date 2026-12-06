@@ -110,10 +110,11 @@
    reserved_fields.gen:record:ReservedFields.WireReservedFields:16)))
 
 ; The packet stack's fold, on OCaml and on OxCaml, its [f] and [invalid]
-; continuations: every read of fold_step,
-; step_frames_record and fold_step_frames in bounds, the fields
-; fold_step_frames loads ahead of step_frames_record included, and no input
-; raising.
+; continuations: every read of the one-frame fold (fold_step), the frame
+; loop (fold_step_frames) and the walk of a frame the loop bounded
+; (fold_step_index_frame) in bounds, the fields the loop loads ahead of the
+; walk included, and no input raising. main.exe finds the three by what
+; they take, and names each entry by its role: frame, frames, walk.
 
 (rule
  (alias runtest)
@@ -168,16 +169,22 @@
    stack_step.gen:step/34:Stack.WireEthernetStack:128
    stack_step_ox.gen:step-ox/34:Stack.WireEthernetStack:128)))
 
-; The checker finds defects planted in the fold: the header check of
-; fold_step removed (reads past the frame), the payload check off by one
-; (rejects a frame whose payload ends the window, which the specification
-; accepts), and fold_step_frames taking the walk without frame checks for
-; strides too short for it, which hands step_frames_record a frame shorter
-; than its precondition, the protocol loaded ahead for the third frame read
-; from the second, which hands step_frames_record a protocol its frame does
-; not hold, and the unrolled loop run while only three frames are left,
-; whose loads ahead read past the window. On OxCaml, the same three defects
-; of fold_step_frames.
+; The checker finds defects planted in the fold: the header check of the
+; one-frame fold removed (reads past the buffer), its payload check off by
+; one (rejects a frame whose payload ends the window, which the
+; specification accepts), and the frame loop taking the walk for strides
+; too short for it, which hands the walk a frame shorter than its
+; precondition, the protocol loaded ahead for the third frame read from the
+; second, which hands the walk a protocol its frame does not hold, and the
+; unrolled loop run while only three frames are left, whose loads ahead
+; read past the window. On OxCaml, the same three defects of the frame
+; loop. mutate.exe fails unless the text it replaces occurs once, so a
+; defect the generated code no longer holds fails the rule.
+
+(executable
+ (name mutate)
+ (modules mutate)
+ (libraries fmt))
 
 (rule
  (enabled_if
@@ -186,9 +193,10 @@
   (with-stdout-to
    no_header_check.mutant
    (run
-    sed
-    "s/if ((stop : int) < 34) then invalid init/if false then invalid init/"
-    %{dep:stack_step.gen}))))
+    ./mutate.exe
+    %{dep:stack_step.gen}
+    "if ((len : int) < 14) then (invalid init) else"
+    "if false then (invalid init) else"))))
 
 (rule
  (enabled_if
@@ -197,9 +205,10 @@
   (with-stdout-to
    payload_off_by_one.mutant
    (run
-    sed
-    "s/if ((f9_ipv4_total_length : int64) > (Int64.sub (Int64.of_int stop) 14L)) then invalid init/if ((f9_ipv4_total_length : int64) >= (Int64.sub (Int64.of_int stop) 14L)) then invalid init/"
-    %{dep:stack_step.gen}))))
+    ./mutate.exe
+    %{dep:stack_step.gen}
+    "if ((f9_ipv4_total_length : int64) > (Int64.sub (Int64.of_int len) 14L)) then (invalid init)"
+    "if ((f9_ipv4_total_length : int64) >= (Int64.sub (Int64.of_int len) 14L)) then (invalid init)"))))
 
 (rule
  (enabled_if
@@ -208,9 +217,10 @@
   (with-stdout-to
    stride_threshold.mutant
    (run
-    sed
-    "s/if stride < 34 then/if stride < 30 then/"
-    %{dep:stack_step.gen}))))
+    ./mutate.exe
+    %{dep:stack_step.gen}
+    "if ((stride : int) < 34) then"
+    "if ((stride : int) < 30) then"))))
 
 (rule
  (enabled_if
@@ -219,9 +229,10 @@
   (with-stdout-to
    ahead_wrong_frame.mutant
    (run
-    sed
-    "s/let f14_ipv4_protocol_2 = (Int64.of_int (Wire_runtime.Unchecked.u8 buf (base_2 + 23)))/let f14_ipv4_protocol_2 = (Int64.of_int (Wire_runtime.Unchecked.u8 buf (base_1 + 23)))/"
-    %{dep:stack_step.gen}))))
+    ./mutate.exe
+    %{dep:stack_step.gen}
+    "let f14_ipv4_protocol_2 = (Int64.of_int (Wire_runtime.Unchecked.u8 buf (base_2 + 23)))"
+    "let f14_ipv4_protocol_2 = (Int64.of_int (Wire_runtime.Unchecked.u8 buf (base_1 + 23)))"))))
 
 (rule
  (enabled_if
@@ -230,9 +241,10 @@
   (with-stdout-to
    ahead_past_window.mutant
    (run
-    sed
-    "s/let last_4 = off + len - (4 \\* stride) in/let last_4 = off + len - (3 * stride) in/"
-    %{dep:stack_step.gen}))))
+    ./mutate.exe
+    %{dep:stack_step.gen}
+    "let last_4 = ((off + len) - (4 * stride)) in"
+    "let last_4 = ((off + len) - (3 * stride)) in"))))
 
 (rule
  (enabled_if
@@ -241,9 +253,10 @@
   (with-stdout-to
    stride_threshold_ox.mutant
    (run
-    sed
-    "s/if stride < 34 then (/if stride < 30 then (/"
-    %{dep:stack_step_ox.gen}))))
+    ./mutate.exe
+    %{dep:stack_step_ox.gen}
+    "if ((stride : int) < 34) then"
+    "if ((stride : int) < 30) then"))))
 
 (rule
  (enabled_if
@@ -252,9 +265,10 @@
   (with-stdout-to
    ahead_wrong_frame_ox.mutant
    (run
-    sed
-    "s/let f14_ipv4_protocol_2 = (U.shift_right_logical (U.of_int (L.u16le_at buf (U.add base_2 #22L)))/let f14_ipv4_protocol_2 = (U.shift_right_logical (U.of_int (L.u16le_at buf (U.add base_1 #22L)))/"
-    %{dep:stack_step_ox.gen}))))
+    ./mutate.exe
+    %{dep:stack_step_ox.gen}
+    "let f14_ipv4_protocol_2 = (U.shift_right_logical (U.of_int (L.u16le_at buf (U.add base_2 #22L))) 8)"
+    "let f14_ipv4_protocol_2 = (U.shift_right_logical (U.of_int (L.u16le_at buf (U.add base_1 #22L))) 8)"))))
 
 (rule
  (enabled_if
@@ -263,9 +277,10 @@
   (with-stdout-to
    ahead_past_window_ox.mutant
    (run
-    sed
-    "s/let last_4 = U.of_int (off + len - (4 \\* stride)) in/let last_4 = U.of_int (off + len - (3 * stride)) in/"
-    %{dep:stack_step_ox.gen}))))
+    ./mutate.exe
+    %{dep:stack_step_ox.gen}
+    "let last_4 = (U.of_int ((off + len) - (4 * stride))) in"
+    "let last_4 = (U.of_int ((off + len) - (3 * stride))) in"))))
 
 (rule
  (alias runtest)
@@ -290,15 +305,15 @@
     ./main.exe
     --bounds-only
     --only
-    fold_step
+    frame
     --expect-refuted
-    "reads 8 bytes inside the buffer"
+    "inside the buffer"
     .
     no_header_check.mutant:step/34:Stack.WireEthernetStack:64)
    (run
     ./main.exe
     --only
-    fold_step
+    frame
     --expect-refuted
     "answers as"
     .
@@ -307,25 +322,25 @@
     ./main.exe
     --bounds-only
     --only
-    fold_step_frames
+    frames
     --expect-refuted
-    "frames_record meets its precondition"
+    "meets its precondition"
     .
     stride_threshold.mutant:step/34:Stack.WireEthernetStack:64)
    (run
     ./main.exe
     --bounds-only
     --only
-    fold_step_frames
+    frames
     --expect-refuted
-    "frames_record meets its precondition"
+    "meets its precondition"
     .
     ahead_wrong_frame.mutant:step/34:Stack.WireEthernetStack:64)
    (run
     ./main.exe
     --bounds-only
     --only
-    fold_step_frames
+    frames
     --expect-refuted
     "inside the window"
     .
@@ -334,25 +349,25 @@
     ./main.exe
     --bounds-only
     --only
-    fold_step_frames
+    frames
     --expect-refuted
-    "frames_record meets its precondition"
+    "meets its precondition"
     .
     stride_threshold_ox.mutant:step-ox/34:Stack.WireEthernetStack:64)
    (run
     ./main.exe
     --bounds-only
     --only
-    fold_step_frames
+    frames
     --expect-refuted
-    "frames_record meets its precondition"
+    "meets its precondition"
     .
     ahead_wrong_frame_ox.mutant:step-ox/34:Stack.WireEthernetStack:64)
    (run
     ./main.exe
     --bounds-only
     --only
-    fold_step_frames
+    frames
     --expect-refuted
     "inside the window"
     .
@@ -362,13 +377,12 @@
 ; out in turn. The code without it must read in bounds and raise nothing, or
 ; the check is needed for safety, and must answer as the code with it on
 ; every input, or the check is needed for semantics; otherwise it is
-; redundant. fold_step and step_frames_record answer accept or reject,
-; which the equivalence lane proves equal to the specification;
-; fold_step_frames with any arguments answers whether it raises
-; Invalid_argument, for its argument checks (its other checks are those of
-; fold_step and step_frames_record). Every check of the three on OCaml is
-; classified, and the run fails if one is redundant or undecided, or if it
-; finds none.
+; redundant. The one-frame fold and the walk answer accept or reject,
+; which the equivalence lane proves equal to the specification; the frame
+; loop with any arguments answers whether it raises Invalid_argument, for
+; its argument checks (its other checks are those of the fold and the
+; walk). Every check of the three on OCaml is classified, and the run fails
+; if one is redundant or undecided, or if it finds none.
 
 (rule
  (alias runtest)
@@ -387,7 +401,7 @@
    .
    stack_step.gen:step/34:Stack.WireEthernetStack:128)))
 
-; The same on OxCaml for fold_step and step_frames_record, which take
+; The same on OxCaml for the one-frame fold and the walk, which take
 ; minutes more: BUILD_EVERPARSE=1 dune build @verify/classify. The argument
 ; checks of the OxCaml frame loop are not classified: walking its unrolled
 ; loop without stride <= 0 takes over an hour; they are the checks of the
@@ -407,7 +421,7 @@
     ./main.exe
     --classify-checks
     --only
-    fold_step
+    frame
     --expect
     safety,semantics
     .
@@ -416,7 +430,7 @@
     ./main.exe
     --classify-checks
     --only
-    step_frames_record
+    walk
     --expect
     safety,semantics
     .
