@@ -114,9 +114,18 @@ let rec split (nested:bool) (names:list string) : T.Tac unit =
   match T.cur_formula () with
   | T.Comp (T.Eq _) l r -> (
       match (T.inspect l, T.inspect r) with
-      | T.Tv_Match c _ _, _ | _, T.Tv_Match c _ _ ->
-          T.cases_bool c;
-          T.iseq [ path nested names; path nested names ]
+      | T.Tv_Match c _ _, _ | _, T.Tv_Match c _ _ -> (
+          (* A match on a value a walk answers, as a decoder's [Ok] or
+             [Error], is split at the first test inside that value. *)
+          let c =
+            if T.term_eq (T.tc (T.cur_env ()) c) (`bool) then Some c
+            else inner_test c
+          in
+          match c with
+          | Some c ->
+              T.cases_bool c;
+              T.iseq [ path nested names; path nested names ]
+          | None -> congruence ())
       | _ -> (
           match (if nested then inner_test l else None) with
           | Some c ->

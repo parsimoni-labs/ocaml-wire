@@ -650,7 +650,8 @@ let check_is_3d (buf:P.buf) (off:P.int)
            (0 <= off && off <= P.length buf && Flat.flat (fun () -> false) (fun x0 x1 -> true) (Seq.slice buf off (P.length buf))))
   = assert (R.is_ok (check buf off) ==
             (0 <= off && off <= P.length buf && Flat.flat (fun () -> false) (fun x0 x1 -> true) (Seq.slice buf off (P.length buf))))
-      by (T.norm [delta_only [`%Tiny.Step.check; `%Tiny.Step.refused; `%Flat.flat; `%R.is_ok; `%R.ok_value]; zeta; iota; primops]; T.smt ())
+      by (T.norm [delta_only [`%Tiny.Step.check; `%Tiny.Step.refused; `%Flat.flat; `%R.is_ok; `%R.ok_value]; zeta; iota; primops];
+          T.smt ())
 
 (* decode decodes exactly the records the fold accepts, with the values it hands out. *)
 let decode_is_3d (buf:P.buf) (off:P.int)
@@ -659,7 +660,8 @@ let decode_is_3d (buf:P.buf) (off:P.int)
            (if 0 <= off && off <= P.length buf then Flat.flat (fun () -> None) (fun x0 x1 -> Some (x0, x1)) (Seq.slice buf off (P.length buf)) else None))
   = assert ((match (decode buf off) with R.Ok r -> Some #(P.int & P.int) ((r).a, (r).b) | R.Error _ -> None) ==
             (if 0 <= off && off <= P.length buf then Flat.flat (fun () -> None) (fun x0 x1 -> Some (x0, x1)) (Seq.slice buf off (P.length buf)) else None))
-      by (T.norm [delta_only [`%Tiny.Step.decode; `%Tiny.Step.refused; `%Flat.flat; `%R.is_ok; `%R.ok_value]; zeta; iota; primops]; T.smt ())
+      by (T.norm [delta_only [`%Tiny.Step.decode; `%Tiny.Step.refused; `%Flat.flat; `%R.is_ok; `%R.ok_value]; zeta; iota; primops];
+          WireGen.Tac.split_paths [`%Tiny.Step.decode; `%Tiny.Step.refused; `%Flat.flat; `%R.is_ok; `%R.ok_value])
 
 (* check_len accepts exactly the records the fold accepts. *)
 let check_len_is_3d (len:option P.int) (buf:P.buf) (off:P.int)
@@ -668,7 +670,8 @@ let check_len_is_3d (len:option P.int) (buf:P.buf) (off:P.int)
            (0 <= off && off <= P.length buf && 0 <= (match len with Some l -> l | None -> P.length buf - off) && off + (match len with Some l -> l | None -> P.length buf - off) <= P.length buf && Flat.flat (fun () -> false) (fun x0 x1 -> true) (Seq.slice buf off (off + (match len with Some l -> l | None -> P.length buf - off)))))
   = assert (R.is_ok (check_len len buf off) ==
             (0 <= off && off <= P.length buf && 0 <= (match len with Some l -> l | None -> P.length buf - off) && off + (match len with Some l -> l | None -> P.length buf - off) <= P.length buf && Flat.flat (fun () -> false) (fun x0 x1 -> true) (Seq.slice buf off (off + (match len with Some l -> l | None -> P.length buf - off)))))
-      by (T.norm [delta_only [`%Tiny.Step.check_len; `%Tiny.Step.refused; `%Flat.flat; `%R.is_ok; `%R.ok_value]; zeta; iota; primops]; T.smt ())
+      by (T.norm [delta_only [`%Tiny.Step.check_len; `%Tiny.Step.refused; `%Flat.flat; `%R.is_ok; `%R.ok_value]; zeta; iota; primops];
+          T.smt ())
 #pop-options
 
 === Tiny.OxStep.fst
@@ -1112,7 +1115,8 @@ let check_is_3d (buf:P.buf) (off:P.int)
            (0 <= off && off <= P.length buf && Flat.flat (fun () -> false) (fun x0 x1 -> true) (Seq.slice buf off (P.length buf))))
   = assert (R.is_ok (check buf off) ==
             (0 <= off && off <= P.length buf && Flat.flat (fun () -> false) (fun x0 x1 -> true) (Seq.slice buf off (P.length buf))))
-      by (T.norm [delta_only [`%Tiny.OxStep.check; `%Tiny.OxStep.refused; `%Flat.flat; `%R.is_ok; `%R.ok_value]; zeta; iota; primops]; T.smt ())
+      by (T.norm [delta_only [`%Tiny.OxStep.check; `%Tiny.OxStep.refused; `%Flat.flat; `%R.is_ok; `%R.ok_value]; zeta; iota; primops];
+          T.smt ())
 
 (* decode decodes exactly the records the fold accepts, with the values it hands out. *)
 let decode_is_3d (buf:P.buf) (off:P.int)
@@ -1121,7 +1125,8 @@ let decode_is_3d (buf:P.buf) (off:P.int)
            (if 0 <= off && off <= P.length buf then Flat.flat (fun () -> None) (fun x0 x1 -> Some (x0, x1)) (Seq.slice buf off (P.length buf)) else None))
   = assert ((match (decode buf off) with R.Ok r -> Some #(P.int & P.int) ((r).a, (r).b) | R.Error _ -> None) ==
             (if 0 <= off && off <= P.length buf then Flat.flat (fun () -> None) (fun x0 x1 -> Some (x0, x1)) (Seq.slice buf off (P.length buf)) else None))
-      by (T.norm [delta_only [`%Tiny.OxStep.decode; `%Tiny.OxStep.refused; `%Flat.flat; `%R.is_ok; `%R.ok_value]; zeta; iota; primops]; T.smt ())
+      by (T.norm [delta_only [`%Tiny.OxStep.decode; `%Tiny.OxStep.refused; `%Flat.flat; `%R.is_ok; `%R.ok_value]; zeta; iota; primops];
+          WireGen.Tac.split_paths [`%Tiny.OxStep.decode; `%Tiny.OxStep.refused; `%Flat.flat; `%R.is_ok; `%R.ok_value])
 #pop-options
 
 === Ethernet.Flat.fsti
