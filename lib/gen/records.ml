@@ -55,6 +55,14 @@ type record = {
 
 type t = { root : record; records : record list; size : int option }
 
+let pp_record ppf r =
+  Fmt.pf ppf "%s%a" r.codec_name
+    Fmt.(option (any " as " ++ string))
+    r.module_name
+
+let pp ppf t =
+  Fmt.pf ppf "@[<v>%a@]" Fmt.(list ~sep:cut pp_record) (t.root :: t.records)
+
 (* The values the module of every codec exports at its top level, and a
    view module in its own: an accessor of that name would be a second value
    of the module. *)
