@@ -733,6 +733,14 @@ let rec tested env ~holds (c : t) =
    requires their extent, a [Spans] of its window, or under the test of a
    [bool] parameter.
 
+   A call passes a window its callee opens at a position it is given, and
+   the count of its bytes, that a window of the caller's holds: the window
+   at that place, or the bytes past the first [d] of it, ending where it
+   ends, at a position that is not negative. A sum is compared once the
+   terms it adds and takes away cancel, through the variables bound to
+   them and the values a join's jumps pass, so the bytes past a field a
+   walk read, [off + e] and [room - e], are those of its window.
+
    An integer parameter that arithmetic reads, directly or through the
    variables bound to it, is bounded: by what the function requires of it,
    a [Bounded], [Is] or the extent of a [Spans], by a test of it in the
@@ -894,12 +902,15 @@ let spans_at cx known (w : var) at (n : var) =
          && place cx (Var { w with id = x }) = want)
        known
 
-(* The window a [Within] of [f]'s body binds as [v], and where. *)
+(* The window a [Within] or a [Guard] of [f]'s body binds as [v], and
+   where. *)
 let opened (f : fn) (v : var) =
   let found = ref None in
   let rec go (e : t) =
     match e with
-    | Within { win; of_; at; _ } when win.id = v.id -> found := Some (of_, at)
+    | (Within { win; of_; at; _ } | Guard { win; of_; at; _ })
+      when win.id = v.id ->
+        found := Some (of_, at)
     | e ->
         ignore
           (map
@@ -1060,6 +1071,130 @@ let forget cx (xs : var list) =
       (fun (x, _) -> not (List.exists (fun (v : var) -> v.id = x) xs))
       cx.facts
 
+(* [e] as a sum of terms, each with its sign, and a constant: through the
+   sums and differences of [int]s the variables are bound to, so that a
+   term added and taken away cancels. *)
+let rec linear cx (e : t) =
+  match e with
+  | Int (Int, c) -> ([], Int64.to_int c)
+  | Op (Int, Add, a, b) ->
+      let ta, ca = linear cx a and tb, cb = linear cx b in
+      (ta @ tb, ca + cb)
+  | Op (Int, Sub, a, b) ->
+      let ta, ca = linear cx a and tb, cb = linear cx b in
+      (ta @ List.map (fun (s, t) -> (not s, t)) tb, ca - cb)
+  | Var x -> (
+      match Hashtbl.find_opt cx.is x.id with
+      | Some (Op (Int, (Add | Sub), _, _) as a) -> linear cx a
+      | _ -> ([ (true, e) ], 0))
+  | e -> ([ (true, e) ], 0)
+
+(* Terms equal as the same variable, whatever its name says. *)
+let same_term (a : t) (b : t) =
+  match (a, b) with Var x, Var y -> x.id = y.id | _ -> a = b
+
+let rec cancel = function
+  | [] -> []
+  | (s, t) :: rest -> (
+      let rec drop = function
+        | [] -> None
+        | (s', t') :: r when s' <> s && same_term t t' -> Some r
+        | x :: r -> Option.map (fun r -> x :: r) (drop r)
+      in
+      match drop rest with
+      | Some rest -> cancel rest
+      | None -> (s, t) :: cancel rest)
+
+(* Whether the sum [e] is not negative: once the terms added and taken
+   away cancel, none is taken away and each added is not negative; a
+   variable a join binds is so where each value its jumps pass is. *)
+let natural cx e =
+  let nonneg t =
+    match range (bound cx) t with Some (lo, _) -> lo >= 0 | None -> false
+  in
+  let rec go depth (terms, c) =
+    let terms = cancel terms in
+    match List.filter (fun (s, t) -> not (s && nonneg t)) terms with
+    | [] -> c >= 0
+    | (s, (Var v as t)) :: _ when depth > 0 -> (
+        match Hashtbl.find_opt cx.args v.id with
+        | Some (_ :: _ as values) ->
+            let rest =
+              let rec drop = function
+                | [] -> []
+                | (s', t') :: r when s' = s && same_term t t' -> r
+                | x :: r -> x :: drop r
+              in
+              drop terms
+            in
+            List.for_all
+              (fun a ->
+                let ta, ca = linear cx a in
+                let ta =
+                  if s then ta else List.map (fun (s, t) -> (not s, t)) ta
+                in
+                go (depth - 1) (rest @ ta, if s then c + ca else c - ca))
+              values
+        | _ -> false)
+    | _ -> false
+  in
+  go 4 (linear cx e)
+
+(* Whether the sums [a] and [b] are equal once their terms cancel. *)
+let same cx a b =
+  let ta, ca = linear cx a and tb, cb = linear cx b in
+  ca = cb && cancel (ta @ List.map (fun (s, t) -> (not s, t)) tb) = []
+
+let sum terms c =
+  List.fold_left
+    (fun a t -> Op (Int, Add, a, t))
+    (Int (Int, Int64.of_int c))
+    terms
+
+(* [terms] without each of [ts], if it has them all. *)
+let rec without ts terms =
+  match ts with
+  | [] -> Some terms
+  | t :: ts' ->
+      let rec drop = function
+        | [] -> None
+        | t' :: r when same_term t' t -> Some r
+        | x :: r -> Option.map (fun r -> x :: r) (drop r)
+      in
+      Option.bind (drop terms) (without ts')
+
+(* Whether the caller, in [known], holds a window at [at] of the window [w]
+   whose bytes [n] counts: the bytes past the first [d] of a window whose
+   extent [n + d] is, a variable a guard or a [Spans] binds to it or a
+   constant it holds, so that both end at the same byte. The window starts
+   in the buffer: [d] is not negative, or the position of the window plus
+   [d] is not, as where [d] is the distance to the end of a record a callee
+   ensures lies in the buffer. *)
+let spans_past cx known (w : var) at (n : t) =
+  let root, terms, c = place cx (Var w) in
+  let terms', c' = offset at in
+  let terms = terms @ terms' and c = c + c' in
+  let ends x held d =
+    match Hashtbl.find_opt cx.spans x with
+    | Some m when same cx (Op (Int, Add, n, d)) (Var { w with id = m }) -> true
+    | _ -> (
+        match range (fun _ -> None) (Op (Int, Add, n, d)) with
+        | Some (lo, hi) -> lo = hi && lo <= held
+        | None -> same cx (Op (Int, Add, n, d)) (Int (Int, Int64.of_int held)))
+  in
+  Option.is_some root
+  && Imap.exists
+       (fun x held ->
+         let r, ts, cx' = place cx (Var { w with id = x }) in
+         r = root
+         &&
+         match without ts terms with
+         | None -> false
+         | Some dt ->
+             let d = sum dt (c - cx') in
+             ends x held d && (natural cx d || natural cx (sum (ts @ dt) c)))
+       known
+
 (* That the call of [name], [callee], whose arguments are [arg], passes a
    window [p] that spans the bytes [q] counts. *)
 let meets_spans cx known name callee arg p q =
@@ -1080,23 +1215,24 @@ let meets_spans cx known name callee arg p q =
          | Some (Var w) -> spans_at cx known w (subst arg at) n
          | _ -> false ->
       ()
+  | None, Some n, Some (b, at)
+    when match arg b with
+         | Some (Var w) -> spans_past cx known w (subst arg at) n
+         | _ -> false ->
+      ()
   | _ ->
       fail_wf cx "the call of %s passes %a no window of %a bytes" name pp_var p
         pp_var q
 
-(* That a call of [name] with [args] meets its callee's requires. The
-   windows a function of another submodule requires are left to F*: a walk
-   passes the bytes past a field it read, [off + e] and [room - e], a window
-   inside its own that [places] does not relate to it. *)
+(* That a call of [name] with [args] meets its callee's requires, a
+   function of the module's or of a submodule's alike. *)
 let meets cx known name args =
   match callee cx.fns ~in_:cx.path name with
   | None -> ()
   | Some callee ->
       let arg = arg_of callee args in
-      let other = String.contains name '.' in
       List.iter
         (function
-          | (Holds _ | Spans _) when other -> ()
           | Holds (p, n) -> (
               let bad () =
                 fail_wf cx "the call of %s passes %a no window of %d bytes" name
