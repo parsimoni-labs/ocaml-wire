@@ -129,6 +129,10 @@ type t = {
 (** The parts of the module of the codec [codec]: the plan of a fixed record and
     its size, and the walk, each where the codec has it. *)
 
+val pp : Format.formatter -> t -> unit
+(** [pp ppf t] prints the codec of [t], the parts it has and the reason for each
+    it has not. *)
+
 val walk_plan : 'a Wire.Codec.t -> Plan.t
 (** [walk_plan c] is the plan the walk of [c] follows. Raises
     {!Plan.Unsupported} when [c] has none. *)

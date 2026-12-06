@@ -607,6 +607,15 @@ type t = {
   absent : (string * string) list;
 }
 
+let pp ppf t =
+  let part ppf (name, has) = if has then Fmt.pf ppf "@,%s" name in
+  let absent ppf (name, reason) = Fmt.pf ppf "@,no %s: %s" name reason in
+  Fmt.pf ppf "@[<v 2>%s%a%a@]" t.codec
+    Fmt.(list ~sep:nop part)
+    [ ("record", Option.is_some t.record); ("walk", Option.is_some t.walk) ]
+    Fmt.(list ~sep:nop absent)
+    t.absent
+
 (* The walk's folds, reductions and views. Accessors are named apart from the
    module's values and from the walks of its folds. *)
 let checked_walk ~record ~folds ~reduces c = function
