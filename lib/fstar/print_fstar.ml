@@ -982,6 +982,8 @@ type stated = {
   names : string list;  (** The functions its proof unfolds. *)
   q : string -> string;  (** A function of the module, quoted. *)
   arg : Ir.var * Ir.t -> string;  (** The argument of a parameter. *)
+  tm : Ir.t -> string;  (** A term of its body. *)
+  ox : bool;
 }
 
 let stated ~codec ~kind sc (m : Ir.modl) w =
@@ -1022,6 +1024,8 @@ let stated ~codec ~kind sc (m : Ir.modl) w =
         match (p.ty, a) with
         | Window, Var v -> name env v
         | _ -> term env ~tail:false a);
+    tm = term env ~tail:false;
+    ox = kind = Ox;
   }
 
 let unfold st names extra = String.concat "; " (List.map st.q names @ extra)
@@ -1108,6 +1112,76 @@ let by_callee st lemma lhs rhs =
        :: (if st.pre = "" then [] else [ st.w.wfn.name ^ "_pre" ]))
        [])
 
+(* Each value [e] shifts left as an int ([P.lsl x k], whose type asks that
+   [x * pow2 k] fits), with the tests of the path to the shift, its lets
+   inlined. *)
+let shifts (e : Ir.t) =
+  let out = ref [] in
+  let rec inline s (e : Ir.t) : Ir.t =
+    match e with
+    | Var v -> Option.value ~default:e (List.assoc_opt v.id s)
+    | e -> Ir.map (inline s) e
+  in
+  let rec go s path (e : Ir.t) =
+    match e with
+    | Let (v, x, body) ->
+        go s path x;
+        go ((v.id, inline s x) :: s) path body
+    | If (c, a, b) ->
+        let c = inline s c in
+        go s path c;
+        go s ((c, true) :: path) a;
+        go s ((c, false) :: path) b
+    | Op (Int, Shl, x, Int (_, k)) ->
+        go s path x;
+        out := (List.rev path, (inline s x, k)) :: !out
+    | e ->
+        ignore
+          (Ir.map
+             (fun c ->
+               go s path c;
+               c)
+             e)
+  in
+  go [] [] e;
+  List.rev !out
+
+(* That each value [st]'s writer shifts fits shifted, on the path to the
+   shift: a fact of its precondition the split of the paths would ask Z3
+   to derive again at the type of each shift, on every path, in the
+   context of the whole walk. Each [pow2 k] is stated as its literal, by
+   the normaliser, so that the bound is linear. On OxCaml, the [2^64]
+   that bounds each [int64] too. *)
+let fits st =
+  let shifts = shifts st.w.wfn.body in
+  let paths = List.sort_uniq compare (List.map fst shifts) in
+  let pows =
+    List.sort_uniq compare (List.map (fun (_, (_, k)) -> Int64.to_int k) shifts)
+  in
+  let assert_ path =
+    let fits =
+      List.filter_map
+        (fun (p, (x, k)) ->
+          if p = path then
+            Fmt.kstr Option.some "P.fits (%s * pow2 %Ld)" (st.tm x) k
+          else None)
+        shifts
+    in
+    let tests = List.map (fun (c, b) -> Fmt.str "%s == %b" (st.tm c) b) path in
+    Fmt.str "assert (%s%s);\n    "
+      (String.concat "" (List.map (fun t -> t ^ " ==>\n            ") tests))
+      (String.concat " /\\ " (List.sort_uniq compare fits))
+  in
+  (if st.ox then "P.pow2_64 ();\n    " else "")
+  ^ (if pows = [] then ""
+     else
+       Fmt.str "assert_norm (%s);\n    "
+         (String.concat " /\\ "
+            (List.map
+               (fun k -> Fmt.str "pow2 %d == %Ld" k (Int64.shift_left 1L k))
+               pows)))
+  ^ String.concat "" (List.map assert_ paths)
+
 (* The theorem of a writer at an offset: the fold to the end of the buffer,
    for any visitor, one query per path and output (a record of fourteen
    bitfields is past Z3 as one), or its callee's theorem where it calls
@@ -1134,11 +1208,11 @@ let to_end_theorem st outs callee =
         by_callee st (Fmt.str "%s_is_3d fl_invalid fl_valid %s" g args) lhs rhs
     | None ->
         Fmt.str
-          "assert (%s ==\n\
+          "%sassert (%s ==\n\
           \            %s)\n\
           \      by (T.norm [delta_only [%s]; zeta; iota; primops];\n\
           \          WireGen.Tac.split_writes [%s])\n"
-          lhs rhs names names
+          (fits st) lhs rhs names names
   in
   Fmt.str
     "(* %s leaves a record the fold reads as the one before, with %s as its \
