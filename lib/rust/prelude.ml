@@ -269,18 +269,32 @@ let check =
   \    panic!(\"Check::get: the check failed\")\n\
    }\n\n"
 
-(* The root's error where its check fails: the first the codec finds. *)
-let first_error =
-  {|#[cold]
-#[inline(never)]
-fn first_error(buf: &[u8], length: usize, off: usize) -> Error {
-    if off > length {
-        return Error { at: off, field: Path::ROOT, kind: Kind::UnexpectedEof { expected: MIN_SIZE, got: 0 } };
+(* The bytes of a field of constant size as the arrays a module answers,
+   from the slices it reads: zeros where a slice is shorter, so no path
+   panics. *)
+let arrays =
+  {|// The `N` bytes `s` starts with, copied, zeros where it is shorter.
+#[inline(always)]
+fn arr<const N: usize>(s: &[u8]) -> [u8; N] {
+    match s.first_chunk::<N>() {
+        Some(a) => *a,
+        None => [0; N],
     }
-    match error_at(buf, length as i64, off as i64, Path::ROOT) {
-        Err(e) => e,
-        Ok(_) => Error { at: off, field: Path::ROOT, kind: Kind::ConstraintFailed { which: Predicate::Where, value: None } },
+}
+
+// The `N` bytes `s` starts with, zeros where it is shorter.
+#[inline(always)]
+fn fix<const N: usize>(s: &[u8]) -> &[u8; N] {
+    match s.first_chunk::<N>() {
+        Some(a) => a,
+        None => Zeros::<N>::BYTES,
     }
+}
+
+struct Zeros<const N: usize>;
+
+impl<const N: usize> Zeros<N> {
+    const BYTES: &'static [u8; N] = &[0; N];
 }
 
 |}

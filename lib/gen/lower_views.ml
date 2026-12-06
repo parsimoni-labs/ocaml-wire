@@ -391,7 +391,13 @@ let bytes_kind ~slice ~uint =
 let bytes ~target all (r : R.record) ~name ~at ~slice ~uint =
   let kind = bytes_kind ~slice ~uint in
   let absent = bytes_absent target kind in
-  placing ~target all r ~ret:(bytes_ty target kind) ~attrs:[ Inline ]
+  let ret : Ir.ty =
+    match (kind, (at : R.bytes_at)) with
+    | (Copy | Slice), Fixed f ->
+        Fixed (width_bytes f.store, bytes_ty target kind)
+    | _ -> bytes_ty target kind
+  in
+  placing ~target all r ~ret ~attrs:[ Inline ]
     ~doc:
       (Fmt.str
          "[%s v] is the bytes of the field [%s] of the record [v], none where \
@@ -442,7 +448,7 @@ let element (t : Target.t) all (e : elems) ~slice =
       in
       (Ir.Named (md ^ ".t"), value)
   | None, Prefix ([ { store = Bytes n; _ } ], _) :: _ ->
-      ( bytes_ty t kind,
+      ( Ir.Fixed (n, bytes_ty t kind),
         fun vw ~at ~chunk ew ->
           if t.slices then Ir.Var chunk
           else bytes_value vw kind ~pos:at ew (int n) )
@@ -544,7 +550,16 @@ let case_types ~(target : Target.t) all (sw : switch) which
         match which with
         | `View -> [ Ir.Named (md ^ ".t") ]
         | `Value -> [ Named (md ^ ".record") ])
-    | Span_bytes { slice; _ } -> [ bytes slice ]
+    | Span_bytes { at = Sized _; slice } -> [ bytes slice ]
+    | Span_bytes { at = Fixed f; slice } ->
+        (* Bytes of a literal size are an array in Rust: borrowed in the
+           view, a copy in the value of a [byte_array]. *)
+        let k =
+          match which with
+          | `Value when target.slices && not slice -> Ir.String
+          | _ -> bytes slice
+        in
+        [ Ir.Fixed (width_bytes f.store, k) ]
   in
   (a.ctor, tag @ body)
 

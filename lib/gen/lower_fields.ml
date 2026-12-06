@@ -56,24 +56,22 @@ let rep (f : field) : Ir.rep =
   | Num { kind = Float; _ } -> I32
   | Int _ | Bits _ | Bytes _ | Num _ -> Int
 
-(* The type of a field's value as the codec decodes it: its carrier, [bool]
-   for a {!Wire.bit}, and for a bitfield an [int] in OCaml, the unsigned
-   integer of its word in Rust. *)
+(* The type of a field's value as the codec decodes it: its carrier, a copy
+   of its bytes, [bool] for a {!Wire.bit}, and for a bitfield an [int] in OCaml, the narrowest
+   unsigned integer that holds its bits in Rust. *)
 let carrier (t : Target.t) (f : field) : Ir.ty =
   if f.bit then Bool
   else
     match f.store with
-    | Bits { base; _ } when t.slices -> (
-        match Bitfield.byte_size base with
-        | 1 -> Carrier U8
-        | 2 -> Carrier U16
-        | _ -> Carrier U32)
+    | Bits { width; _ } when t.slices ->
+        if width <= 8 then Carrier U8
+        else if width <= 16 then Carrier U16
+        else Carrier U32
     | Int { width = 8; signed; _ } -> Carrier (if signed then S8 else U8)
     | Int { width = 16; signed; _ } -> Carrier (if signed then S16 else U16)
     | Int { signed; _ } -> Carrier (if signed then S32 else U32)
     | Bits _ -> Rep Int
-    | Bytes _ when t.slices -> Slice
-    | Bytes _ -> String
+    | Bytes n -> Fixed (n, String)
     | Num { kind = Uint; _ } -> Carrier U63
     | Num { kind = Uint64; _ } -> Carrier U64
     | Num { kind = Sint64; _ } -> Rep I64

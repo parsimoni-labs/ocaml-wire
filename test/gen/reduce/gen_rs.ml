@@ -1,10 +1,9 @@
-(* The reductions Wire_gen lowers for Rust, printed by Wire_rust_next after
-   the module Wire_rust writes today, whose frame walks they call:
-   [gen_rs.exe DIR] writes in [DIR] a module a reduction's codec, today's
-   items then [pub mod next] with the next ones, a [main.rs] that runs each
-   next reduction on the cases of [cases.txt], the inputs of those cases,
-   and [expected.txt], what {!Wire.View.reduce} answers on each, in the
-   format [main.rs] prints. It fails unless Ir.wf holds of each code tree. *)
+(* The reductions Wire_gen lowers for Rust, in the module Wire_rust writes:
+   [gen_rs.exe DIR] writes in [DIR] the module of each reduction's codec
+   with its reductions, a [main.rs] that runs each reduction on the cases of
+   [cases.txt], the inputs of those cases, and [expected.txt], what
+   {!Wire.View.reduce} answers on each, in the format [main.rs] prints. It
+   fails unless Ir.wf holds of each code tree. *)
 
 open Wire
 module R = Wire.Private.Reduce
@@ -169,34 +168,15 @@ let cases () =
           ])
       [ "frames"; "frames_lost" ]
 
-let frame_loss = Wire_ocaml.reduce ~name:"frame_loss" Space.frame_loss
-
+(* Each module: its name, and the declaration Wire_rust prints. *)
 let modules =
-  [
-    ( "checked",
-      [ (Wire_gen.Parts.R (R.v Schemas.checked_stats), "stats") ],
-      Wire_rust.v ~name:"checked"
-        ~reduces:[ Wire_ocaml.reduce ~name:"stats" Schemas.checked_stats ]
-        Schemas.checked,
-      Wire_gen.(
+  Wire_gen.
+    [
+      ( "checked",
         v ~name:"checked"
           ~reduces:[ reduce ~name:"stats" Schemas.checked_stats ]
-          Schemas.checked) );
-    ( "lanes",
-      [
-        (Wire_gen.Parts.R (R.v Schemas.lanes_stats), "stats");
-        (Wire_gen.Parts.R (R.v Schemas.lanes_byte), "byte");
-        (Wire_gen.Parts.R (R.v Schemas.lanes_nibbles), "nibbles");
-      ],
-      Wire_rust.v ~name:"lanes"
-        ~reduces:
-          [
-            Wire_ocaml.reduce ~name:"stats" Schemas.lanes_stats;
-            Wire_ocaml.reduce ~name:"byte" Schemas.lanes_byte;
-            Wire_ocaml.reduce ~name:"nibbles" Schemas.lanes_nibbles;
-          ]
-        Schemas.lanes,
-      Wire_gen.(
+          Schemas.checked );
+      ( "lanes",
         v ~name:"lanes"
           ~reduces:
             [
@@ -204,49 +184,12 @@ let modules =
               reduce ~name:"byte" Schemas.lanes_byte;
               reduce ~name:"nibbles" Schemas.lanes_nibbles;
             ]
-          Schemas.lanes) );
-    ( "tm_frame",
-      [ (Wire_gen.Parts.R (R.v Space.frame_loss), "frame_loss") ],
-      Wire_rust.v ~name:"tm_frame" ~reduces:[ frame_loss ] Space.tm_frame_codec,
-      Wire_gen.(
+          Schemas.lanes );
+      ( "tm_frame",
         v ~name:"tm_frame"
           ~reduces:[ reduce ~name:"frame_loss" Space.frame_loss ]
-          Space.tm_frame_codec) );
-  ]
-
-(* The next module's items, after the prelude Wire_rust_next writes before
-   them, which today's module holds. *)
-let items text =
-  let marker = "/// The reduction `" in
-  let n = String.length marker in
-  let rec find i =
-    if i + n > String.length text then
-      Fmt.failwith "gen_rs: no reduction in the printed module"
-    else if String.sub text i n = marker then i
-    else find (i + 1)
-  in
-  let i = find 0 in
-  String.sub text i (String.length text - i)
-
-(* The walks as the next module calls them: [window_error] on the walk's
-   ints, and the frame of a reduction of one field answering it, not a tuple
-   of one. *)
-let glue reduces =
-  "    fn window_error(buf: &[u8], off: i64, len: i64) -> Error {\n\
-  \        super::window_error(buf, off as usize, len as usize)\n\
-  \    }\n"
-  ^ String.concat ""
-      (List.filter_map
-         (fun (Wire_gen.Parts.R r, name) ->
-           if List.length (R.reads r) <> 1 then None
-           else
-             Fmt.kstr Option.some
-               "\n\
-               \    fn %s_frame(frame: &[u8]) -> Option<i64> {\n\
-               \        super::%s_frame(frame).map(|(x,)| x)\n\
-               \    }\n"
-               name name)
-         reduces)
+          Space.tm_frame_codec );
+    ]
 
 let write file s =
   let oc = open_out_bin file in
@@ -265,7 +208,7 @@ let main_rs cases =
       \                Places::Slots(n) => %s::Records::Slots(*n),\n\
       \                Places::Frames(o, l) => %s::Records::Frames(o, l),\n\
       \            };\n\
-      \            match %s::next::%s(&buf, records) {\n\
+      \            match %s::%s(&buf, records) {\n\
       \                Ok(v) => format!(\"Ok {:?}\", v),\n\
       \                Err((e, v)) => format!(\"Err {} {:?}\", e.at, v),\n\
       \            }\n\
@@ -317,19 +260,14 @@ let () =
   if not (Sys.file_exists dir) then Sys.mkdir dir 0o755;
   let path f = Filename.concat dir f in
   List.iter
-    (fun (name, reduces, today, next) ->
-      let modl = Wire_gen.ir Wire_gen.Target.rust next in
+    (fun (name, gen) ->
+      let modl = Wire_gen.ir Wire_gen.Target.rust gen in
       (match Wire_gen.Ir.wf modl with
       | Ok () -> ()
       | Error e ->
           Fmt.epr "gen_rs.exe: %s: Ir.wf: %s@." name e;
           exit 1);
-      write
-        (path (name ^ ".rs"))
-        (Wire_rust.to_rs today ^ "\npub mod next {\n    use super::*;\n\n"
-       ^ glue reduces ^ "\n"
-        ^ items (Wire_rust_next.print modl)
-        ^ "}\n"))
+      write (path (name ^ ".rs")) (Wire_rust.print modl))
     modules;
   let inputs = inputs () in
   List.iter (fun (n, b) -> write (path (n ^ ".bin")) (Bytes.to_string b)) inputs;

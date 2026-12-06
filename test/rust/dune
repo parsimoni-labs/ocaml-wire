@@ -20,7 +20,6 @@
   wire.ocaml
   wire.rust
   wire.gen
-  wire_rust_next
   small_ir
   fmt
   alcotest))
@@ -36,7 +35,7 @@
 (executable
  (name print_small)
  (modules print_small)
- (libraries small_ir wire_rust_next))
+ (libraries small_ir wire.rust))
 
 ; The modules generated from the schemas and the structured cases, with a fold
 ; of every output and one of none, compile as one no_std crate, with every

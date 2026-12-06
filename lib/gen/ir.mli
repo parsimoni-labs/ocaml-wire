@@ -36,6 +36,10 @@ type ty =
   | Carrier of carrier
   | String
   | Slice  (** Bytes of the buffer: [Bytesrw.Bytes.Slice.t], [&[u8]]. *)
+  | Fixed of int * ty
+      (** The [n] bytes of a field of constant size, held as
+          {!constructor-String}, a copy ([[u8; n]] in Rust), or as
+          {!constructor-Slice}, bytes of the buffer ([&[u8; n]]). *)
   | Window
       (** Bytes and a range of them: in OCaml a buffer and an offset, in Rust a
           slice. *)

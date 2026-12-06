@@ -31,7 +31,7 @@ let test_shape () =
   has "pub fn encode(r: &Record, buf: &mut [u8], off: usize)";
   has "pub fn size(r: &Record) -> Result<usize, Error>";
   has "impl core::error::Error for Error {}";
-  has "path.push(\"TTL\")";
+  has ".push(\"TTL\")";
   has "Kind::InvalidEnum { value: f5_proto, valid: &[";
   has "Predicate::Where";
   has "pub enum Records<'r> {";
@@ -74,14 +74,17 @@ let test_tails () =
   has "pub fn pad(&self) -> &'a [u8] {";
   has "    pub name: &'a [u8],";
   has "    pub rest: &'a [u8],";
-  let check = Rust_src.has "check_frame" (section src "fn check_frame") in
-  check ".iter().position(|&b| b == 0)? + 1..)?;";
-  check ".iter().all(|&b| b == 0) { return None; }";
-  (* A view borrows the bytes of its window, and the view of a record it
-     holds those of the region around that record. *)
-  has "at(&buf[..off + len], off as i64)";
-  has "Some((p, self.buf.get(..usize::try_from(e).ok()?)?))";
-  has "tails_body::of_view(v.body().0?)?";
+  let check = Rust_src.has "check_" (section src "fn check_(") in
+  check ".iter().position(|&b| b == 0)";
+  check ".iter().all(|&b| b == 0)";
+  (* A view stops at the end of its window, and the view of a record it
+     holds at the end of the region around that record. *)
+  has "Some(View { buf: buf, off: c, stop: (off + len) })";
+  has
+    "Some(tails_body::View { buf: buf, off: ((*self).off + e), stop: \
+     (((*self).off + e) + (e_1 - e)) })";
+  has "let body = match v.body().0 {";
+  has "match tails_body::of_view(s) {";
   has "Kind::MissingTerminator";
   has "Kind::NonZeroPadding"
 
@@ -97,7 +100,7 @@ let test_unnamed_maps () =
   has "    pub wide: bool,";
   has "    pub code: u8,";
   has "pub fn set_on(buf: &mut [u8], at: usize, x: bool) -> Result<(), Error>";
-  has "    let x = x as u8;";
+  has "(if x { 1i64 } else { 0i64 }) as u8;";
   has "Kind::InvalidTag(";
   has "F: FnMut(A, bool, bool, u8, bool, bool, u8) -> A,";
   Rust_src.has "unmapped" (rs Schemas.mapped) "pub fn len(&self) -> u16 {"
@@ -129,13 +132,13 @@ let test_elems () =
   has "pub fn colours(&self) -> Vec<u8> {";
   has "pub fn points(&self) -> Vec<elems_point::View<'a>> {";
   has "    pub points: Vec<elems_point::Record>,";
-  has "points: v.points().into_iter().map(elems_point::of_view)";
+  has "elems_point::of_view(e)";
   has "#[derive(Clone, Debug, PartialEq, Eq, Hash)]\npub struct Record {";
-  has "use super::Vec;";
-  let check = Rust_src.has "check_frame" (section src "fn check_frame") in
-  check ".len() % 3 != 0 { return None; }";
-  check ".chunks_exact(1) {";
-  check ".chunks_exact(3) {"
+  has "    use super::*;";
+  let check = Rust_src.has "check_" (section src "fn check_(") in
+  check " % 3i64) != 0i64) { (-1i64) }";
+  check " = rd::<1>(r, ";
+  check " = rd::<3>(r, "
 
 (* A byte array whose bytes have a condition is checked byte by byte, in the
    walk, the accessor and the encoder, and its first byte that breaks it is
@@ -154,7 +157,7 @@ let test_bytes_where () =
   let src = rs c in
   let has = has "printable" src in
   has "pub fn w(&self) -> &'a [u8] {";
-  has ".iter().all(|&b| { let ";
+  has "if (b1_w >= 32i64) { i = (i + 1i64) } else { ok = false };";
   has "Predicate::PerByte"
 
 (* A casetype or a union answers an enum of the views of its cases, in a
@@ -201,7 +204,7 @@ let test_case_bytes () =
   texts "pub enum Record<'a> {\n        Case1(&'a [u8]),";
   let sized_by = has "sized_by" (rs Schemas.sized_by) in
   sized_by "Default(u8, &'a [u8]),";
-  sized_by "locate(self.buf, self.at as i64, self.i1_n)"
+  sized_by "(*self).i1_n"
 
 (* A codec's inputs follow [off] and [len] in each function that checks,
    decodes or encodes, in the carriers of their types, and the view holds
@@ -237,7 +240,7 @@ let test_literals () =
           $ Fun.id;
         ]
   in
-  has "escaped" (rs c) "path.push(\"a\\\"b\\\\c\\x0ad\")"
+  has "escaped" (rs c) ".push(\"a\\\"b\\\\c\\x0ad\")"
 
 let suite =
   ( "rust_module",

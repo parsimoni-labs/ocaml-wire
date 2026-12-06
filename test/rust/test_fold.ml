@@ -16,37 +16,49 @@ let pair =
 let test_fold () =
   let src = rs ~fold:[ "b"; "a" ] pair in
   let fold = has "fold" src in
-  fold "fn fold_frame(frame: &[u8]) -> Option<((u16, u8), usize)>";
+  fold "fn fold_frame(frame: &[u8]) -> Option<(u16, u8, i64)>";
   fold "F: FnMut(A, u16, u8) -> A,";
-  fold "let mut records = buf.chunks_exact(3);";
+  fold "in buf.chunks_exact(3).enumerate() {";
   fold "pub fn for_each<F>(";
   fold "invalid: Option<&mut dyn FnMut()>,";
   fold "F: FnMut(u16, u8),";
-  fold "fold(buf, records, (), invalid, |(), x0, x1| f(x0, x1))"
+  has "for_each"
+    (section src "pub fn for_each")
+    "in buf.chunks_exact(3).enumerate() {"
 
 (* A union is handed as the case its tag selects, the view of its body
    borrowing the record's window. *)
 let test_union () =
   let src = rs ~fold:[ "body" ] Schemas.framed in
   let fold = has "fold" src in
-  fold "fn fold_frame(frame: &[u8]) -> Option<((body::View<'_>,), usize)>";
+  fold "fn fold_frame(frame: &[u8]) -> Option<(body::View<'_>, i64)>";
   fold "F: FnMut(A, body::View<'_>) -> A,";
-  fold "body::View::Case1(framed_short::at(frame, 2).0?)";
+  fold
+    "body::View::Case1(framed_short::View { buf: frame, off: (0i64 + 2i64) })";
   fold "body::View::Default((f2_kind as u8))"
 
 (* A case of bytes is handed as the bytes the check found, borrowed from the
    record's window, the default after its tag. *)
 let test_bytes () =
-  let fold = has "fold" (rs ~fold:[ "body" ] Schemas.texts) in
-  fold "body::View::Case1(span(frame, 2, f1_len)?)";
-  fold "body::View::Default((f2_kind as u8), span(frame, 2, (f1_len - 1i64))?)";
+  let fold =
+    has "fold" (section (rs ~fold:[ "body" ] Schemas.texts) "fn fold_frame")
+  in
+  fold "body::View::Case1({";
+  fold "let n_1: i64 = f1_len;";
+  fold "body::View::Default((f2_kind as u8), {";
+  fold "let n: i64 = (f1_len - 1i64);";
+  fold "=> frame.get(";
   has "fold"
-    (rs ~fold:[ "body" ] Schemas.slices)
-    "body::View::Case1(span(frame, 2, (f1_n - 2i64))?)";
-  let fold = has "fold" (rs ~fold:[ "body" ] Schemas.literals) in
-  fold "body::View::Case1(get::<3>(frame, 1)?)";
-  fold "body::View::Case2(get::<2>(frame, 1)?)";
-  fold "body::View::Default((f1_kind as u8), get::<1>(frame, 1)?)"
+    (section (rs ~fold:[ "body" ] Schemas.slices) "fn fold_frame")
+    "let n: i64 = (f1_n - 2i64);";
+  let fold =
+    has "fold" (section (rs ~fold:[ "body" ] Schemas.literals) "fn fold_frame")
+  in
+  fold "body::View::Case1({";
+  fold "{ fix::<3>(&(";
+  fold "{ fix::<2>(&(";
+  fold "body::View::Default((f1_kind as u8), {";
+  fold "{ fix::<1>(&("
 
 (* A path that names no field of the codec is refused, naming it. *)
 let test_refused () =

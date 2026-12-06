@@ -3,8 +3,7 @@
 
 open Wire_gen.Ir
 
-let print items =
-  Wire_rust_next.print { name = "t"; doc = ""; wide = false; items }
+let print items = Wire_rust.print { name = "t"; doc = ""; wide = false; items }
 
 let index_from s i sub =
   let n = String.length sub in
@@ -266,7 +265,7 @@ let test_store () =
          ])
   in
   check "store"
-    "pub(crate) fn f<'a>(buf: &'a mut [u8], x: i64) {\n\
+    "pub(crate) fn f(buf: &mut [u8], x: i64) {\n\
     \    let Some(a) = buf.first_chunk_mut::<4>() else { panic!(\"{}\", \
      \"short\") };\n\
     \    a[0] = x as u8;\n\
@@ -551,8 +550,8 @@ let test_call () =
     \    *next = 0i64\n\
      }\n\n\
      impl View {\n\
-    \    pub(crate) fn get(self) -> i64 {\n\
-    \        self.off\n\
+    \    pub(crate) fn get(&self) -> i64 {\n\
+    \        (*self).off\n\
     \    }\n\
      }\n\n\
      pub(crate) fn caller(v: View) -> i64 {\n\
@@ -762,7 +761,7 @@ let test_items () =
    brings [Vec] where a list is built. *)
 let test_header () =
   let src =
-    Wire_rust_next.print
+    Wire_rust.print
       {
         name = "Hdr";
         doc = "A header.";
@@ -788,22 +787,29 @@ let test_header () =
 (* The hand-built module of a record of two 16-bit fields, which test/rust
    compiles with rustc: its check, its view's accessors and its fold. *)
 let test_small () =
-  let s = items_text (Wire_rust_next.print Small_ir.small) in
+  let s = items_text (Wire_rust.print Small_ir.small) in
   let has what sub =
     Alcotest.(check bool)
       what true
       (ignore (index_from s 0 sub);
        true)
   in
-  has "check" "pub fn check<'a>(buf: &'a [u8], off: i64) -> Option<View<'a>> {";
+  has "check" "pub fn check(buf: &[u8], off: usize) -> Option<View<'_>> {";
   has "accessor"
     "impl<'a> View<'a> {\n\
     \    /// The field [a].\n\
     \    #[inline(always)]\n\
-    \    pub fn a(self) -> u16 {";
+    \    pub fn a(&self) -> u16 {";
   has "fold"
-    "pub fn fold<'a, A>(buf: &'a [u8], records: Records<'a>, init: A, mut f: \
-     impl FnMut(A, u16) -> A) -> A {";
+    "pub fn fold<A, F>(\n\
+    \    buf: &[u8],\n\
+    \    records: Records<'_>,\n\
+    \    init: A,\n\
+    \    mut f: F,\n\
+     ) -> A\n\
+     where\n\
+    \    F: FnMut(A, u16) -> A,\n\
+     {";
   has "slots" "for frame in buf.chunks_exact((stride as usize)) {"
 
 let suite =
