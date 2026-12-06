@@ -97,6 +97,7 @@ type tail = All | Zeros | Nul | Each of string * bool T.expr
 type sub = {
   var : string;
   path : string list option;
+  names : string list;
   codec_id : int;
   codec_name : string;
   fixed_size : int option;
@@ -892,6 +893,7 @@ and composite : type a.
               ({
                  var;
                  path;
+                 names = st.trail;
                  codec_id;
                  codec_name;
                  fixed_size = codec_fixed_size;
@@ -1212,6 +1214,7 @@ and items : type a.
           {
             var;
             path = None;
+            names = st.trail;
             codec_id;
             codec_name;
             fixed_size = Some stride;

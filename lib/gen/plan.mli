@@ -52,6 +52,9 @@ type tail = All | Zeros | Nul | Each of string * bool T.expr
 type sub = {
   var : string;
   path : string list option;
+  names : string list;
+      (** The names of the fields from the record that holds it to it: the path
+          of an error that names it. *)
   codec_id : int;
   codec_name : string;
   fixed_size : int option;

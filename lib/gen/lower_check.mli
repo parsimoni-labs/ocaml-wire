@@ -48,16 +48,23 @@ val check' : Target.t -> Plan.t -> size:int option -> Ir.fn
 val refused :
   Target.t ->
   codec:string ->
-  ?subs:Plan.sub list ->
+  ?views:Records.t ->
   Plan.t ->
   size:int option ->
   min_size:int ->
-  Ir.fn
-(** [refused t ~codec plan ~size ~min_size] is [refused buf off], the error of
-    the record at [off], of constant [size] or of variable size where [size] is
-    [None], each record taking at least [min_size] bytes, written out of line.
-    [refused buf off ~len] in the [len] bytes at [off] where {!windowed}. [subs]
-    are the records [plan] keeps apart. *)
+  Ir.fn * (string * Ir.fn) list
+(** [refused t ~codec ~views plan ~size ~min_size] is [refused buf off], the
+    error of the record at [off], of constant [size] or of variable size where
+    [size] is [None], each record taking at least [min_size] bytes, written out
+    of line; [refused buf off ~len] in the [len] bytes at [off] where
+    {!windowed}. Where [views] keeps the records a field holds apart, it walks
+    the record alone and calls, where each record it holds starts, the member
+    [refused buf off room] of that record's module, returned with the name of
+    the module: where that record at [off] ends in the [room] bytes after it, or
+    its first error, which the caller names through its field. Each of those is
+    written once, so the walk grows with the records, not with their nesting. It
+    walks [plan], each record inline, where [views] holds no record apart or
+    where those walks are not written. *)
 
 val validate : Target.t -> Plan.t -> size:int option -> Ir.fn
 (** [validate t plan ~size] is [validate buf ~off], which calls the members

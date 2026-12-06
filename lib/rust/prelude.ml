@@ -223,6 +223,40 @@ fn lsr(a: i64, b: i64) -> i64 {
 }
 |}
 
+(* The helpers of the walk that finds the error of a record a field holds. *)
+let held =
+  {|// Whether `e` is an end of input.
+#[inline(always)]
+fn is_eof(e: Error) -> bool {
+    matches!(e.kind, Kind::UnexpectedEof { .. })
+}
+
+// `e`, found in the record the field `name` holds: its path starts there.
+#[inline(always)]
+fn within(name: &'static str, e: Error) -> Error {
+    let mut p = Path::ROOT.push(name);
+    for n in e.field.names() {
+        p = p.push(n);
+    }
+    Error { field: p, ..e }
+}
+
+// `r`, but where a record of at least `expected` bytes at `at` has `got`
+// bytes, fewer, an end of input in it is the record's.
+#[inline(always)]
+fn framed(at: i64, expected: i64, got: i64, r: Result<i64, Error>) -> Result<i64, Error> {
+    match r {
+        Err(e) if got < expected && is_eof(e) => Err(fail(
+            at,
+            Path::ROOT,
+            Kind::UnexpectedEof { expected: pos(expected), got: pos(got) },
+        )),
+        r => r,
+    }
+}
+
+|}
+
 (* Where the records of a fold or a reduction lie in its buffer. *)
 let records =
   "/// Where the records of a [`fold`] or a reduction lie in its buffer.\n\

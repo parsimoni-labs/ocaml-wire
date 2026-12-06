@@ -23,6 +23,10 @@ val shifts : string
 (** [shifts] defines [lsl] and [lsr], OCaml's shifts on the 63-bit int, which a
     walk calls where Rust's shifts do not agree with them. *)
 
+val held : string
+(** [held] is [is_eof], [within] and [framed], which the walk that finds the
+    error of a record calls on the error found in a record a field holds. *)
+
 val records : string
 (** [records] is [Records], where the records of a fold or a reduction lie in
     its buffer: back to back, in slots, or in frames. *)

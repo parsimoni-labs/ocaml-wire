@@ -28,6 +28,22 @@ type failure =
   | Check of field * check
   | Where
   | Action of field
+  | Found of Ir.t
+      (** The error, an [Ir.Err] term, that the walk of a record kept apart
+          found in it. *)
+
+type refuse =
+  sub ->
+  at:Ir.t ->
+  room:Ir.t ->
+  ok:(Ir.t -> Ir.t) ->
+  error:(Ir.t -> Ir.t) ->
+  Ir.t
+(** The error walk's call of the walk of a record kept apart:
+    [call s ~at ~room ~ok ~error] walks the record [s] at [at], an [int] from
+    the start of the walk's first window, in the [room] bytes after it, then
+    answers [ok e] with [e] where it ends, from that start, or [error x] with
+    the error [x] it found, its field path through [s]. *)
 
 type w = {
   t : Target.t;
@@ -86,6 +102,9 @@ type w = {
   ends : (sub -> at:Ir.t -> limit:Ir.t -> Ir.t) option;
       (** Where a record of variable size kept apart ends, or a negative [int].
       *)
+  refuse : refuse option;
+      (** In the walk that finds the error, the call of the walk of a record
+          kept apart. *)
   placed : Ir.t option;  (** The size of the span a placing walk found. *)
   section : string;
       (** The case being walked, which names the functions cut in it. *)

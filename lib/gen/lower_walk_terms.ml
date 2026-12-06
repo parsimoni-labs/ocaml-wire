@@ -31,6 +31,15 @@ type failure =
   | Check of field * check
   | Where
   | Action of field
+  | Found of Ir.t
+
+type refuse =
+  sub ->
+  at:Ir.t ->
+  room:Ir.t ->
+  ok:(Ir.t -> Ir.t) ->
+  error:(Ir.t -> Ir.t) ->
+  Ir.t
 
 type w = {
   t : Target.t;
@@ -89,6 +98,9 @@ type w = {
   ends : (sub -> at:Ir.t -> limit:Ir.t -> Ir.t) option;
       (** Where a record of variable size kept apart ends, or a negative [int].
       *)
+  refuse : refuse option;
+      (** In the walk that finds the error, the call of the walk of a record
+          kept apart. *)
   placed : Ir.t option;  (** The size of the span a placing walk found. *)
   section : string;
       (** The case being walked, which names the functions cut in it. *)

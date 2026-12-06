@@ -68,6 +68,29 @@ val relocate : at:int -> field:string list -> Error.t -> 'a
 (** [relocate ~at ~field e] raises [e] as found at [at] in [field]: where a
     codec reports an overflow in a field's constraint or a where clause. *)
 
+(** {1 Records a field holds}
+
+    What the walk that finds the error of a record calls on the error found in a
+    record one of its fields holds. *)
+
+val is_eof : Error.t -> bool
+(** [is_eof e] is [true] iff [e] is an {!Error.constructor-Unexpected_eof}. *)
+
+val within : string -> Error.t -> Error.t
+(** [within name e] is [e] found in the record the field [name] holds: its path
+    starts at [name]. *)
+
+val framed :
+  at:int ->
+  expected:int ->
+  got:int ->
+  (int, Error.t) result ->
+  (int, Error.t) result
+(** [framed ~at ~expected ~got r] is [r], but where a record of at least
+    [expected] bytes at [at] has [got] bytes, fewer, an end of input in it is
+    the record's: {!Error.constructor-Unexpected_eof} at [at], [expected] bytes
+    expected, [max 0 got] got. *)
+
 (** {1 Folds} *)
 
 val window :
