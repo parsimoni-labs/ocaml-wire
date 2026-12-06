@@ -718,7 +718,8 @@ let branded brands (v : Ir.var) =
 
 let brand_ty = "'b " ^ rt ^ ".Buf.t"
 
-let params_text ?(brands = []) env params ~body ~locals =
+let params_text ?(brands = []) ?(inferred = fun _ -> false) env params ~body
+    ~locals =
   let cx = env.cx in
   List.fold_left
     (fun (env, text) ((l : Ir.label), (v : Ir.var)) ->
@@ -734,7 +735,10 @@ let params_text ?(brands = []) env params ~body ~locals =
       let p =
         match l with
         | Pos when v.ty = Unit && n.[0] = '_' -> "()"
+        | Pos when inferred (l, v) -> n
         | Pos -> Fmt.str "(%s : %s)" n annot
+        | Lab l when inferred (Lab l, v) ->
+            if n = l then "~" ^ n else Fmt.str "~%s:%s" l n
         | Lab l when n = l -> Fmt.str "~(%s : %s)" n annot
         | Lab l -> Fmt.str "~%s:(%s : %s)" l n annot
         | Opt l when n = l -> "?" ^ l
@@ -1386,6 +1390,26 @@ let unbranded env brands =
         pre ^ Fmt.str "let %s = (%s : _ %s.Buf.t :> bytes) in\n" b n rt ))
     (env, "") brands
 
+(* Whether the parameter [(l, v)] of [f] is printed without its type: the
+   visitor of a function the interface does not declare, a function other
+   than [invalid] that no mode annotates, whose type OCaml infers from its
+   calls; written out, it spells every output of the fold again. *)
+let inferred (f : Ir.fn) ((l : Ir.label), (v : Ir.var)) =
+  let local = List.exists (function Ir.Local w -> w.id = v.id | _ -> false) in
+  f.doc = None
+  && (match v.ty with Fun _ -> true | _ -> false)
+  && (match l with Lab "invalid" | Opt "invalid" -> false | _ -> true)
+  && v.name <> "invalid"
+  && not (local f.attrs)
+
+(* The locally abstract types of [f]: the type variables of the types its
+   header states. *)
+let abstract_types (f : Ir.fn) ~inferred =
+  let stated acc ((_, (v : Ir.var)) as p) =
+    if inferred p then acc else polys acc v.ty
+  in
+  polys (List.fold_left stated [] f.params) f.ret
+
 let fn cx ~kw ?(rec_ = false) (f : Ir.fn) =
   let names = Hashtbl.create 16 in
   List.iter
@@ -1403,13 +1427,11 @@ let fn cx ~kw ?(rec_ = false) (f : Ir.fn) =
     }
   in
   let brands = brands f in
+  let inferred = inferred f in
   let env, ps =
-    params_text ~brands env f.params ~body:f.body ~locals:(locals f)
+    params_text ~brands ~inferred env f.params ~body:f.body ~locals:(locals f)
   in
-  let types =
-    List.fold_left (fun acc (_, (v : Ir.var)) -> polys acc v.ty) [] f.params
-  in
-  let types = polys types f.ret in
+  let types = abstract_types f ~inferred in
   let attrs =
     if f.params = [] then "" else String.concat "" (List.map (attr cx) f.attrs)
   in

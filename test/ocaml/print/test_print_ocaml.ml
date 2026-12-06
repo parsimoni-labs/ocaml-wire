@@ -767,10 +767,24 @@ go 0
                     Apply (Var f, [ (Pos, Var x); (Lab "n", int 1) ]) ),
                 int 0 ));
        ])
-      {|let f ~f:(f_2 : (int -> n:int -> int)) : int =
+      {|let f ~f:f_2 : int =
 let _g = (fun (x : int) ->
 (f_2 x ~n:1)) in
 0
+
+|};
+    (* The interface declares a documented function, and its visitor's
+       type: its implementation states it too, and a function the interface
+       does not declare leaves it to OCaml, which infers it from the calls. *)
+    case "the visitor of a documented function"
+      (let f = var "f" (Fun ([ (Pos, Rep Int) ], Rep Int)) in
+       [
+         fn ~doc:"[f ~f] is [f 0]."
+           ~params:[ (Lab "f", f) ]
+           (Apply (Var f, [ (Pos, int 0) ]));
+       ])
+      {|let f ~f:(f_2 : (int -> int)) : int =
+(f_2 0)
 
 |};
     case "call, rt, extern"
