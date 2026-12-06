@@ -382,3 +382,18 @@ The walk of a frame adds a proof per scanner, `FramesProof` and
 22 s, IPv4 28 s, Dispatch 32 and 33 s). `RegionFramesMutant` is refused
 in 5 s, its `OxStep` failing to type-check, and `RegionSwapMutant` in
 22 s, its `FramesProof` failing.
+
+A writer's theorem splits every path through the reading after its
+stores (`WireGen.Tac.split_writes`), one query per output on the path
+that accepts. A writer whose body only calls another, as `encode` calls
+`write`, takes that writer's theorems instead. Before the split, a
+writer asserts once that each value it shifts left as an int fits
+shifted, with each `pow2 k` as its literal and, on OxCaml, `2^64`:
+otherwise Z3 derives those bounds again at the type of each shift on
+every path, 8 to 14 s each in IPv4's `write`. Measured with the load
+near 9: Clcw's `WriteProof` 146 s of CPU (323 s with neither) and
+`OxWriteProof` 169 s, Tiny's 3 and 5 s, Ethernet's 2 s each. IPv4's
+`WriteProof` and `OxWriteProof` do not finish in 900 s: the ten setters
+take 3 to 10 s of Z3 each, and `write_is_3d` stops at its 246th query,
+comparing the outputs on the accepting path, which Z3 ran for more than
+11 minutes at rlimit 100.
