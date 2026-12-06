@@ -128,9 +128,9 @@ Gate OCaml
   check_x: printed
   check': printed
   refused_o_x: printed
-  refused_o_a: printed
   refused_x: printed
-  refused_record: printed
+  refused_o_x2: printed
+  refused_x2: printed
   refused: printed
   validate: printed, CheckProof
   check: printed, CheckProof
@@ -170,9 +170,9 @@ Gate OxCaml
   check_x: printed
   check': printed
   refused_o_x: printed
-  refused_o_a: printed
   refused_x: printed
-  refused_record: printed
+  refused_o_x2: printed
+  refused_x2: printed
   refused: printed
   validate: printed, OxCheckProof
   check: printed, OxCheckProof
@@ -211,8 +211,10 @@ Region OCaml
   check_o_a: printed
   check_x: printed
   check': printed
-  refused_span: printed
+  refused_o_x: printed
   refused_x: printed
+  refused_o_x2: printed
+  refused_x2: printed
   refused: printed
   validate: printed, CheckProof
   check: printed, CheckProof
@@ -254,8 +256,10 @@ Region OxCaml
   check_o_a: printed
   check_x: printed
   check': printed
-  refused_span: printed
+  refused_o_x: printed
   refused_x: printed
+  refused_o_x2: printed
+  refused_x2: printed
   refused: printed
   validate: printed, OxCheckProof
   check: printed, OxCheckProof
