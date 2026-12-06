@@ -209,18 +209,21 @@ let error ~off ?frame (w : W.w) (f : W.failure) =
       | Where -> err (Constraint (Where, None)))
   | Where, _ -> W.unsupported "a where clause in the walk that finds the error"
   | Action _, _ -> W.unsupported "an action in the walk that finds the error"
+  | Found x, None -> x
+  | Found x, Some frame -> Ir.If (Rt ("Errors.is_eof", [ (Pos, x) ]), frame, x)
 
 (* The walk of the record at [off] that finds its first error in the window
    [win] the buffer holds it in: of [size] bytes, or the [rest] of the
    buffer where [size] is [None], naming each end of input as the codec
    does. *)
-let whole t ~ins ~subs plan ~off ~frame ~none ~win ~rest = function
+let whole t ~ins ~subs ?refuse plan ~off ~frame ~none ~win ~rest = function
   | Some size ->
-      W.run ~inputs:(terms ins) t plan Refused ~win ~limit:(int t.pos size)
-        ~known:size ~fail:(error ~off ~frame) ~accept:(fun _ _ -> none)
+      W.run ~subs ?refuse ~inputs:(terms ins) t plan Refused ~win
+        ~limit:(int t.pos size) ~known:size ~fail:(error ~off ~frame)
+        ~accept:(fun _ _ -> none)
   | None ->
-      W.run ~eofs:true ~subs ~inputs:(terms ins) t plan Refused ~win ~limit:rest
-        ~known:0 ~fail:(error ~off) ~accept:(fun _ _ -> none)
+      W.run ~eofs:true ~subs ?refuse ~inputs:(terms ins) t plan Refused ~win
+        ~limit:rest ~known:0 ~fail:(error ~off) ~accept:(fun _ _ -> none)
 
 (* The body of [refused]: [checked] with [length] the end of the record's
    bytes, the end of input where [off] lies outside [buf]. Where [window],
@@ -255,11 +258,11 @@ let refused_body ~buf ~off ~len ~length ~min_size ~window checked =
    [within] opens: a walk whose every exit is the frame's end of input
    [frame] is that end of input. The walk's sink rebuilds the terms it
    leaves, so its exits are compared with [frame] by structure. *)
-let short t ~subs ~ins plan ~off ~frame ~win ~rest ~min_size ~within =
+let short t ~subs ?refuse ~ins plan ~off ~frame ~win ~rest ~min_size ~within =
   let walk =
-    W.run ~short:true ~subs ~inputs:(terms ins) ~below:min_size t plan Refused
-      ~win ~limit:rest ~known:0 ~fail:(error ~off ~frame) ~accept:(fun _ _ ->
-        frame)
+    W.run ~short:true ~subs ?refuse ~inputs:(terms ins) ~below:min_size t plan
+      Refused ~win ~limit:rest ~known:0 ~fail:(error ~off ~frame)
+      ~accept:(fun _ _ -> frame)
   in
   let is_frame e = try e = frame with Invalid_argument _ -> false in
   match W.answer walk with
@@ -290,8 +293,10 @@ let room_window ~buf ~off ~room ~frame win ~fails ok =
    codec does. Where {!windowed}, [refused buf off ~len] finds it in the
    [len] bytes at [off], those [buf] holds, as [View.check] does on a
    window. [subs] are the records the plan keeps apart. *)
-let refused (t : Target.t) ~codec ?(subs = []) (plan : Plan.t) ~size ~min_size =
+let refused_of (t : Target.t) ~codec ~subs ?held (plan : Plan.t) ~size ~min_size
+    =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
+  let refuse = Option.map (fun call -> call ~buf ~off) held in
   let length = var "length" (Rep Int) and len = var "len" (Rep Int) in
   let window = windowed t ~size in
   let r = var "r" Window and s = var "s" Window in
@@ -309,10 +314,12 @@ let refused (t : Target.t) ~codec ?(subs = []) (plan : Plan.t) ~size ~min_size =
   let rest = W.conv ~from:Int ~into:t.pos (Var room) in
   let spanned = room_window ~buf ~off ~room ~frame in
   let cut = cmp Int Gt (Var off) (sub (Var length) (int Int min_size)) in
-  let whole = whole t ~ins ~subs plan ~off ~frame ~none ~win:r ~rest size in
+  let whole =
+    whole t ~ins ~subs ?refuse plan ~off ~frame ~none ~win:r ~rest size
+  in
   (* A record that starts past the end of the buffer holds no field. *)
   let short =
-    short t ~subs ~ins plan ~off ~frame ~win:s ~rest ~min_size
+    short t ~subs ?refuse ~ins plan ~off ~frame ~win:s ~rest ~min_size
       ~within:(spanned s ~fails:(cmp Int Gt (Var off) (Var length)))
   in
   let checked =
@@ -334,13 +341,159 @@ let refused (t : Target.t) ~codec ?(subs = []) (plan : Plan.t) ~size ~min_size =
         Ir.If (cut, short, spanned r ~fails:(Bool false) whole)
   in
   let checked = Ir.Let (room, sub (Var length) (Var off), checked) in
+  let lens = if window then [ (Ir.Lab "len", len) ] else [] in
   fn "refused"
     ~attrs:[ Inline_never; Local buf ]
-    ([ (Ir.Pos, buf); (Pos, off) ]
-    @ (if window then [ (Ir.Lab "len", len) ] else [])
-    @ formals ins)
+    ([ (Ir.Pos, buf); (Pos, off) ] @ lens @ formals ins)
     Err
     (refused_body ~buf ~off ~len ~length ~min_size ~window checked)
+
+(* {2 The records a field holds}
+
+   Where the codec holds records, the error walk keeps each apart, as the
+   views do ({!Records}): the module of each has a member [refused buf off
+   room], the walk of that record alone, which the walk of a record that
+   holds it calls where the record starts. It answers where the record at
+   [off] ends in the [room] bytes after it, or the first error the codec
+   finds in it, the field path from the record: the caller names it
+   through the field that holds the record. Each record's walk is written
+   once, whatever holds it, so the error walk grows with the records, not
+   with how deep they nest. *)
+
+let error_ctor (t : Target.t) = if t.slices then "Err" else "Error"
+
+(* The error [x] found in a record named through the fields [path]. *)
+let within path x =
+  List.fold_right
+    (fun n e -> Ir.Rt ("Errors.within", [ (Pos, Ir.Str n); (Pos, e) ]))
+    path x
+
+(* The call of the member [refused] of the module of [s], from the walk of
+   a record at [off] in [buf]. *)
+let call_held (t : Target.t) (views : Records.t) ~buf ~off : W.refuse =
+ fun s ~at ~room ~ok ~error ->
+  let m = Option.get (Records.record_of_sub views s).module_name in
+  let q = var "q" (Rep Int) and x = var "x" Err in
+  Ir.Match
+    ( Call
+        ( m ^ ".refused",
+          [ (Pos, Var buf); (Pos, Ir.Op (Int, Add, Var off, at)); (Pos, room) ]
+        ),
+      [
+        ("Ok", [ q ], ok (sub (Var q) (Var off)));
+        (error_ctor t, [ x ], error (within s.names (Var x)));
+      ] )
+
+let struct_min_size s =
+  Wire.Private.struct_min_size (Wire.Private.validator_of_struct s)
+
+(* [body], an answer of the member [refused] of a record of [min_size]
+   bytes at [off], with the end of input of the record's own where the
+   [room] bytes after [off] are fewer. *)
+let framed ~off ~room ~min_size body =
+  if min_size = 0 then body
+  else
+    let res = var "res" (Result (Rep Int, Err)) in
+    Ir.Let
+      ( res,
+        body,
+        Rt
+          ( "Errors.framed",
+            [
+              (Lab "at", Var off);
+              (Lab "expected", int Int min_size);
+              (Lab "got", Var room);
+              (Pos, Var res);
+            ] ) )
+
+(* The member [refused] of the module of the record [r]: where the record at
+   [off] in [buf] ends in the [room] bytes after it, [off] and [room] in
+   [buf], or the codec's first error in it, an end of input the record's
+   own where it does not fit. *)
+let held (t : Target.t) views (r : Records.record) =
+  if r.plan.inputs <> [] then
+    W.unsupported "the error of %s, a record with parameters" r.codec_name;
+  let buf = var "buf" Window and off = var "off" (Rep Int) in
+  let room = var "room" (Rep Int) and w = var "r" Window in
+  let min_size = struct_min_size r.struct_ in
+  let fail e = Ir.Make (error_ctor t, [ e ]) in
+  let walk =
+    W.run ~eofs:true ~subs:r.subs
+      ~refuse:(call_held t views ~buf ~off)
+      t r.plan Refused ~win:w
+      ~limit:(W.conv ~from:Int ~into:t.pos (Var room))
+      ~known:0
+      ~fail:(fun wk f -> fail (error ~off wk f))
+      ~accept:(fun wk p ->
+        let at = W.conv ~from:t.pos ~into:Int (W.position wk p) in
+        Ir.Make ("Ok", [ Ir.Op (Int, Add, Var off, at) ]))
+  in
+  let frame got = eof ~at:(Var off) ~expected:(int Int min_size) ~got in
+  let body =
+    Ir.Guard
+      {
+        win = w;
+        of_ = Var buf;
+        at = Var off;
+        len = Var room;
+        fails = Bool false;
+        rest = None;
+        ok = walk;
+        fail = fail (frame (Var room));
+      }
+  in
+  fn "refused"
+    ~attrs:[ Inline_never; Local buf ]
+    [ (Pos, buf); (Pos, off); (Pos, room) ]
+    (Result (Rep Int, Err))
+    (framed ~off ~room ~min_size body)
+
+(* The members [refused] of the modules of the records [root] reaches,
+   each by the name of its module. *)
+let helds t (views : Records.t) (root : Ir.fn) =
+  let by_module =
+    List.filter_map
+      (fun (r : Records.record) -> Option.map (fun m -> (m, r)) r.module_name)
+      views.records
+  in
+  let built = Hashtbl.create 8 in
+  let rec reach (f : Ir.fn) =
+    List.iter
+      (fun callee ->
+        match String.split_on_char '.' callee with
+        | [ m; "refused" ] when not (Hashtbl.mem built m) -> (
+            match List.assoc_opt m by_module with
+            | Some r ->
+                let g = held t views r in
+                Hashtbl.replace built m g;
+                reach g
+            | None -> ())
+        | _ -> ())
+      (W.callees f.body)
+  in
+  reach root;
+  List.filter_map
+    (fun (m, _) -> Option.map (fun g -> (m, g)) (Hashtbl.find_opt built m))
+    by_module
+
+(* [refused buf off], and the members [refused] of the modules of the
+   records it reaches: the walk of the record alone where [views] keeps
+   records apart, the walk of [plan] otherwise, or where the walks of the
+   records kept apart are not written. *)
+let refused (t : Target.t) ~codec ?views (plan : Plan.t) ~size ~min_size =
+  let inline () = (refused_of t ~codec ~subs:[] plan ~size ~min_size, []) in
+  match views with
+  | Some (v : Records.t) when v.root.subs <> [] -> (
+      match
+        let root =
+          refused_of t ~codec ~subs:v.root.subs ~held:(call_held t v)
+            v.root.plan ~size ~min_size
+        in
+        (root, helds t v root)
+      with
+      | r -> r
+      | exception Unsupported _ -> inline ())
+  | _ -> inline ()
 
 (* {1 validate, check, decode} *)
 

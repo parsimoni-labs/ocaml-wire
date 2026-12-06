@@ -43,6 +43,22 @@ type failure =
   | Check of Plan.field * Plan.check  (** A check of a field. *)
   | Where  (** A where clause. *)
   | Action of Plan.field  (** The action of a field. *)
+  | Found of Ir.t
+      (** In a walk that finds the error, the error, an [Ir.Err] term, that the
+          walk of a record kept apart found in it. *)
+
+type refuse =
+  Plan.sub ->
+  at:Ir.t ->
+  room:Ir.t ->
+  ok:(Ir.t -> Ir.t) ->
+  error:(Ir.t -> Ir.t) ->
+  Ir.t
+(** The call of the walk that finds the error of a record kept apart:
+    [call s ~at ~room ~ok ~error] walks the record [s] at [at], an [int] from
+    the start of the window the walk started in, in the [room] bytes after it,
+    an [int], then answers [ok e] with [e] where it ends, from that start, or
+    [error x] with the error [x] found in it, its field path through [s]. *)
 
 type w
 (** The state of a walk where it fails or accepts. *)
@@ -121,6 +137,7 @@ val run :
   ?eofs:bool ->
   ?subs:Plan.sub list ->
   ?ends:(Plan.sub -> at:Ir.t -> limit:Ir.t -> Ir.t) ->
+  ?refuse:refuse ->
   ?inputs:Ir.t Plan.Smap.t ->
   ?origin:Ir.var * Ir.t ->
   ?below:int ->
@@ -147,7 +164,9 @@ val run :
     absent. It reads the records [subs] holds apart over their spans: one of
     constant size by its size, any other by [ends s ~at ~limit], where it ends
     or a negative position, from [at] in a window that ends at [limit], all held
-    as positions are.
+    as positions are. The walk that finds the error walks them by [refuse]
+    instead, and measures one of constant size that an optional field holds
+    before it calls that walk, as the codec does.
 
     [inputs] is the term of each input parameter of [plan], an [int], by its id;
     each output parameter starts at 0. [origin] is the buffer [win] lies in and

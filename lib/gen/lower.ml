@@ -74,11 +74,11 @@ let walked (parts : Parts.t) =
 let frame_only plan ~size =
   Option.is_some size && Option.fold ~none:false ~some:C.frame_only plan
 
-(* The records the walk keeps apart, and whether its view holds its end. *)
-let subs_stop (parts : Parts.t) =
+(* Whether the view of the walk holds its end. *)
+let views_stop (parts : Parts.t) =
   match parts.walk with
-  | Some w -> (w.views.root.subs, Records.carries_stop w.views w.views.root)
-  | None -> ([], false)
+  | Some w -> Records.carries_stop w.views w.views.root
+  | None -> false
 
 (* [f ()] where each part [needs] names is held, else [name] left out with
    the reason of the first that is not. *)
@@ -110,26 +110,37 @@ let checks target walk_plan ~size ~opt =
   in
   (check', check_written')
 
+(* [refused] of the records of [parts], by the plan of its record, else of
+   its walk, and the members [refused] of the modules of the records it
+   holds. *)
+let refused target (parts : Parts.t) ~min_size ~opt ~size =
+  let plan =
+    match (parts.record, walked parts) with
+    | Some (p, _), _ -> p
+    | None, (p, _) -> Option.get p
+  in
+  let views = Option.map (fun (w : Parts.walk) -> w.views) parts.walk in
+  match
+    opt "refused" (fun () ->
+        C.refused target ~codec:parts.codec ?views plan ~size ~min_size)
+  with
+  | Some (f, held) -> (Some f, held)
+  | None -> (None, [])
+
 (* The members of [d] that check its records, [readers] the other members of
    the module. [check'], [check_written'] and [refused] are written only
    where a member reads them. A member built from a part Lower does not
    write is left out with the reason of that part, which [why] gives. *)
 let items (target : Target.t) (Decl.T d) ~types ~readers ~left ~why =
   let parts = d.parts in
-  let codec = parts.codec in
   let walk_plan, size = walked parts in
   let record_plan = Option.map fst parts.record in
   let opt name f = C.lowered ~left:(left name) f in
   let built = built ~left ~why in
   let check', check_written' = checks target walk_plan ~size ~opt in
-  let error_plan =
-    match record_plan with Some p -> Some p | None -> walk_plan
-  in
-  let subs, stop = subs_stop parts in
-  let refused =
-    opt "refused" (fun () ->
-        C.refused target ~codec ~subs (Option.get error_plan) ~size
-          ~min_size:(min_size d.codec))
+  let stop = views_stop parts in
+  let refused, held =
+    refused target parts ~min_size:(min_size d.codec) ~opt ~size
   in
   let validate =
     built "validate"
@@ -163,10 +174,27 @@ let items (target : Target.t) (Decl.T d) ~types ~readers ~left ~why =
               C.decode target (Option.get record_plan) ~size:(Option.get size)))
   in
   let folds = fold_steps target parts ~opt in
-  members ~readers
-    ~callees:[ check'; check_written'; refused ]
-    [ validate; decode; check ]
-    folds
+  let members, steps =
+    members ~readers
+      ~callees:[ check'; check_written'; refused ]
+      [ validate; decode; check ]
+      folds
+  in
+  (members, steps, held)
+
+(* [types] with each function of [held] at the end of the module it names. *)
+let with_held held types =
+  List.map
+    (function
+      | Ir.Sub (m, l) ->
+          Ir.Sub
+            ( m,
+              l
+              @ List.filter_map
+                  (fun (n, f) -> if n = m then Some (Ir.Fn f) else None)
+                  held )
+      | i -> i)
+    types
 
 (* The names of the functions of [items], a submodule's by its path. *)
 let fns_named items =
@@ -277,7 +305,10 @@ let lowered target (Decl.T d as decl) =
   in
   let reductions = Lower_reduce.items target decl in
   let others = records @ loops @ reductions in
-  let checks, steps = items target decl ~types ~readers:others ~left ~why in
+  let checks, steps, held =
+    items target decl ~types ~readers:others ~left ~why
+  in
+  let types = with_held held types in
   let items = types @ checks @ records @ steps @ loops @ reductions in
   (* The functions the module keeps are cut; those {!close} leaves out keep
      their walk whole, so that no function cut out of one is left behind. *)

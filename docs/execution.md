@@ -434,6 +434,13 @@ variable size is placed by that record's `end_at`, the walk of its spans to
 its end. The views of a run of optional fields, or of optional fields nested
 inside each other, cost about 55 lines and 370 words of code per field, on
 either target: a module per level, each accessor walking only its record.
+The walk that finds the error is cut the same way: the module of each
+record a field holds has a member `refused buf off room`, which answers
+where the record at `off` ends in the `room` bytes after it, or the first
+error in it with its path from that record. The walk of the record that
+holds it calls it where the record starts and names the error through its
+field, so the error walk grows with the records, not with how deep they
+nest.
 An accessor returns the field's value as the codec decodes it: a 16-bit
 integer is a `UInt16.t`, typed at the accessor's end from the `int` it reads
 by `cast` and the carrier's `int_eq`, which the compilers inline to nothing,

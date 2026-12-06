@@ -96,6 +96,9 @@ let helpers =
     "eof_if";
     "sat";
     "refused";
+    "is_eof";
+    "within";
+    "framed";
     "get";
     "rd";
     "span";
@@ -1901,15 +1904,20 @@ let rec mentions p (t : Ir.ty) =
   | _ -> false
 
 (* What the header and the prelude need: whether a term [p] holds is in the
-   module, whether a type [q] holds is, the longest path of an error. *)
+   module, whether a type [q] holds is, the longest path of an error. A path
+   an error is named [within] a field holds one more name, and an error
+   passes each [within] of the module at most once, on its way from the
+   record it is found in, through the records that hold it, to the root. *)
 let survey (modl : Ir.modl) =
   let fns = fns_of modl.items in
-  let terms = ref [] and tys = ref [] and depth = ref 1 in
+  let terms = ref [] and tys = ref [] in
+  let depth = ref 1 and within = ref 0 in
   let see (e : Ir.t) =
     terms := e :: !terms;
     match e with
     | Var v -> tys := v.ty :: !tys
     | Err { field; _ } -> depth := max !depth (List.length field)
+    | Rt (f, _) when base f = "within" -> incr within
     | _ -> ()
   in
   List.iter
@@ -1923,7 +1931,7 @@ let survey (modl : Ir.modl) =
   List.iter (fun (_, t) -> tys := t :: !tys) (types_of modl.items);
   let term p = List.exists p !terms in
   let ty q = List.exists (mentions q) !tys in
-  (term, ty, !depth)
+  (term, ty, !depth + !within)
 
 let rs (modl : Ir.modl) =
   let m = env modl in
@@ -1955,6 +1963,11 @@ let rs (modl : Ir.modl) =
   Buffer.add_char b '\n';
   Buffer.add_string b Prelude.shifts;
   Buffer.add_char b '\n';
+  if
+    term (function
+      | Rt (f, _) -> List.mem (base f) [ "is_eof"; "within"; "framed" ]
+      | _ -> false)
+  then Buffer.add_string b Prelude.held;
   if records then Buffer.add_string b Prelude.records;
   if ty (function Fixed _ -> true | _ -> false) then
     Buffer.add_string b Prelude.arrays;

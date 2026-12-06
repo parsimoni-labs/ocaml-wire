@@ -34,7 +34,9 @@ type failure = Lower_walk_terms.failure =
   | Check of field * check
   | Where
   | Action of field
+  | Found of Ir.t
 
+type refuse = Lower_walk_terms.refuse
 type w = Lower_walk_terms.w
 type pos = Lower_walk_terms.pos
 
@@ -129,7 +131,8 @@ let elems_field (e : elems) =
   | [] -> []
 
 (* The path of the field a region holds, as an error names it: that of the
-   first of its nodes that names one. *)
+   first of its nodes that names one, a record kept apart that of the field
+   that holds it. *)
 let rec region_field w nodes =
   List.find_map
     (function
@@ -137,6 +140,10 @@ let rec region_field w nodes =
       | Tail (_, v) -> Smap.find_opt v w.tails
       | Elems e -> Some (elems_field e)
       | Gate (_, _, _, body) | Region (_, _, body) -> region_field w body
+      | Span (T.Ref (T.I, v)) when Option.is_some w.refuse ->
+          List.find_map
+            (fun (s : sub) -> if s.var = v then Some s.names else None)
+            w.subs
       | Prefix _ | Span _ | Test _ | Act _ -> None)
     nodes
 
@@ -423,11 +430,22 @@ let is_prefix = function Prefix _ -> true | _ -> false
 
 (* Raises unless the walk that names the end of input covers the first of
    [nodes]: the codec names the fields of a record a field holds where they
-   do not fit, which a plan that keeps it apart does not say. *)
+   do not fit, which a plan that keeps it apart says only through the walk
+   of that record, {!w.refuse}. *)
 let eofs_cover w = function
-  | Span (T.Ref (T.I, v)) :: _ when Option.is_some (held w v) ->
+  | Span (T.Ref (T.I, v)) :: _
+    when Option.is_some (held w v) && Option.is_none w.refuse ->
       unsupported "the end of input of a record a field holds"
   | _ -> ()
+
+(* The record [v] a field holds, kept apart, where the walk that finds the
+   error calls the walk of that record. *)
+let refused_sub w v =
+  match (w.refuse, held w v) with Some _, Some s -> Some s | _ -> None
+
+(* The nodes a record kept apart takes inline, which the codec measures a
+   case or an optional field holding it by. *)
+let inline_nodes (s : sub) = (Plan.of_struct s.codec).nodes
 
 (* The bytes of a case's [body], where they are constant. *)
 let case_size body =
@@ -438,6 +456,25 @@ let case_size body =
       | Some n, Test _ -> Some n
       | _ -> None)
     (Some 0) body
+
+(* The frame of the record of constant size an optional field of
+   [presence] holds kept apart, which the codec measures before it walks
+   it, as {!Plan.frame} says of one planned inline. *)
+let held_frame w (presence : output) = function
+  | [ Span (T.Ref (T.I, v)) ] when not (Sset.mem presence.id w.switched) -> (
+      match refused_sub w v with
+      | Some ({ fixed_size = Some _; _ } as s) ->
+          let min_size =
+            Wire.Private.struct_min_size
+              (Wire.Private.validator_of_struct s.codec)
+          in
+          if min_size = 0 then []
+          else
+            [
+              { path = s.names; min_size; fixed = true; at = Body presence.id };
+            ]
+      | _ -> [])
+  | _ -> []
 
 (* [k ()] where the case of [presence] at [p] fits, in a walk that finds the
    error: the codec measures a case's body before it reads it, where its
@@ -460,6 +497,12 @@ let case_fits w (presence : output) body p k =
         Ir.If (fails, w.fail w failure, k ())
       in
       let cmp c a b = Ir.Cmp (Int, Signed, c, a, b) in
+      let body =
+        match body with
+        | [ Span (T.Ref (T.I, v)) ] when Option.is_some (refused_sub w v) ->
+            inline_nodes (Option.get (refused_sub w v))
+        | body -> body
+      in
       match (case_size body, body) with
       | Some 0, _ -> k ()
       | Some n, _ ->
@@ -508,6 +551,31 @@ let region_window w ~rw ~start ~known ~n ~failure in_ =
 let region_scalar = function
   | [ Prefix ([ { store = Int _ | Bits _ | Num _; _ } ], width) ] -> Some width
   | _ -> None
+
+(* The record [s] a field holds at [p], refused by its own module: [k]
+   goes on at its end, and its error is the walk's. *)
+let held_refused w (s : sub) p k =
+  let call = Option.get w.refuse in
+  let lr, room = room w p in
+  call s
+    ~at:(absolute w (pos_term w p))
+    ~room:(conv ~from:lr ~into:Int room)
+    ~ok:(fun q ->
+      let e = var "e" (Rep w.pr) in
+      let ename = Fmt.str "e%d" e.id in
+      let q =
+        match w.base with None -> q | Some b -> Ir.Op (Int, Sub, q, b)
+      in
+      let q = if w.disp = 0 then q else Ir.Op (Int, Sub, q, int Int w.disp) in
+      let w' =
+        {
+          (bind w ename (Ir.Var e)) with
+          ranges = Smap.add ename (0, max_int) w.ranges;
+          guard = None;
+        }
+      in
+      Ir.Let (e, conv ~from:Int ~into:w.pr q, k w' { var = Some ename; at = 0 }))
+    ~error:(fun x -> w.fail w (Found x))
 
 let rec walk w nodes p k =
   match (w.place, nodes) with
@@ -598,6 +666,11 @@ and stepped w nodes p k =
   | Prefix (fields, size) :: rest ->
       prefix w fields size p ~need:(ahead nodes) ~after:rest (fun w p ->
           walk w rest p k)
+  | Span (T.Ref (T.I, v)) :: rest when Option.is_some (refused_sub w v) ->
+      held_refused w
+        (Option.get (refused_sub w v))
+        p
+        (fun w p -> walk w rest p k)
   | Span size :: rest ->
       span ~implied:(checks_next w rest) ~field:w.record w size p (fun w _ p ->
           walk w rest p k)
@@ -614,6 +687,9 @@ and stepped w nodes p k =
   | Elems e :: rest ->
       elems w e p ~implied:(checks_next w rest) (fun w p -> walk w rest p k)
 
+(* The record [s] kept apart at [p], walked by the walk of its own that
+   {!w.refuse} calls: the walk goes on where the record ends, or answers the
+   error found in it. *)
 (* The elements [e] at [p]: their bytes, a span checked as any is, whose
    check the next one covers with [implied] when no element is read; a whole
    number of elements; and the checks of each, by one loop over them that
@@ -755,7 +831,7 @@ and dispatch_case w (cond, presence, _, body) p ~copies k =
       }
       body p k
   in
-  let frames = body_of w presence in
+  let frames = body_of w presence @ held_frame w presence body in
   let record = w.records && frames <> [] in
   let go () =
     Cuts.mark ~record (case_label presence) (enter w frames p (fun w -> go w))
@@ -915,8 +991,8 @@ let finish place accept =
   | Some _ -> fun w _ -> w.fail w Bounds
 
 (* The state a walk of [plan] in [mode] starts in. *)
-let start ~short ~eofs ~subs ~ends ~origin ~below (t : Target.t) (plan : Plan.t)
-    mode ~win ~limit ~known ~fail ~accept =
+let start ~short ~eofs ~subs ~ends ~refuse ~origin ~below (t : Target.t)
+    (plan : Plan.t) mode ~win ~limit ~known ~fail ~accept =
   let place = match mode with Place t -> Some t | _ -> None in
   let lname = "limit" in
   {
@@ -961,6 +1037,7 @@ let start ~short ~eofs ~subs ~ends ~origin ~below (t : Target.t) (plan : Plan.t)
     found = accept;
     subs;
     ends;
+    refuse;
     placed = None;
     section = "";
     frames = plan.frames;
@@ -997,13 +1074,13 @@ let bind_slots w slots k =
 
 (* The walk of [plan] in the window [win], [limit] its length, the term of
    [limit] given, below [below]. *)
-let run ?(short = false) ?(eofs = false) ?(subs = []) ?ends
+let run ?(short = false) ?(eofs = false) ?(subs = []) ?ends ?refuse
     ?(inputs = Smap.empty) ?origin ?(below = max_int) t (plan : Plan.t) mode
     ~win ~limit ~known ~fail ~accept =
   covers plan mode ~inputs;
   let w =
-    start ~short ~eofs ~subs ~ends ~origin ~below t plan mode ~win ~limit ~known
-      ~fail ~accept
+    start ~short ~eofs ~subs ~ends ~refuse ~origin ~below t plan mode ~win
+      ~limit ~known ~fail ~accept
   in
   (match t.sinks with Some s -> Lower_walk_tree.sink s | None -> Fun.id)
     (Cuts.mark ""
