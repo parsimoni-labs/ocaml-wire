@@ -458,7 +458,8 @@ and pp_error ppf e =
    buffer is at most [Sys.max_string_length] bytes long, [nul_end] answers
    at most the bytes it scans, and an operation spans the corners of its
    operands. A range stays within [2^60] of 0, so that no corner wraps, and
-   within what its representation holds. *)
+   within what its representation holds; a [U64] holds 64 bits that its
+   signed comparisons read as an [int64], and so does its range. *)
 
 let max_length = Sys.max_string_length
 let limit = 1 lsl 60
@@ -466,9 +467,8 @@ let limit = 1 lsl 60
 let held (r : rep) (lo, hi) =
   let within a b = lo >= a && hi <= b && lo <= hi in
   match r with
-  | Int | I64 -> if within (-limit) limit then Some (lo, hi) else None
+  | Int | I64 | U64 -> if within (-limit) limit then Some (lo, hi) else None
   | I32 -> if within (-0x8000_0000) 0x7fff_ffff then Some (lo, hi) else None
-  | U64 -> None
 
 (* [a * b], or an end past [limit] of the sign it has where it would wrap. *)
 let mul a b =
@@ -503,6 +503,9 @@ let of_carrier : carrier -> (int * int) option = function
   | S32 -> Some (-0x8000_0000, 0x7fff_ffff)
   | U63 | U64 | F32 | F64 -> None
 
+(* The bits of a word of [r]. *)
+let bits : rep -> int = function Int -> 63 | I32 -> 32 | I64 | U64 -> 64
+
 let op_range r (op : op) a b =
   match (op, a, b) with
   | Add, Some x, Some y -> corners r ( + ) x y
@@ -515,6 +518,9 @@ let op_range r (op : op) a b =
   | (Shr | Sar), Some (lo, hi), Some (k, k')
     when lo >= 0 && k = k' && k >= 0 && k < 63 ->
       held r (lo asr k, hi asr k)
+  | Shr, _, Some (k, k') when k = k' && k >= 1 && bits r - k <= 60 ->
+      (* A logical shift of any word. *)
+      held r (0, (1 lsl (bits r - k)) - 1)
   | Shl, Some x, Some (k, k') when k = k' && k >= 0 && k < 61 ->
       corners r mul x (1 lsl k, 1 lsl k)
   | Div, Some (lo, hi), Some (c, c') when lo >= 0 && c > 0 ->
@@ -1254,7 +1260,7 @@ let bounded_params cx (f : fn) =
   let ints =
     List.filter_map
       (fun (_, (x : var)) ->
-        match x.ty with Rep (Int | I32 | I64) -> Some x | _ -> None)
+        match x.ty with Rep (Int | I32 | I64 | U64) -> Some x | _ -> None)
       f.params
   in
   let stated =
