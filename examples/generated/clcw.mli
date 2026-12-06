@@ -27,8 +27,6 @@
 val min_size : int
 (** [min_size] is the size of a record in bytes, [4]. *)
 
-(** {1:records Records} *)
-
 type record = {
   controlwordtype : int;
   clcwversion : int;
@@ -50,10 +48,9 @@ type record = {
 val pp : Format.formatter -> record -> unit
 (** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)
 
-val size : record -> int
-(** [size r] is {!min_size}: every record takes 4 bytes. *)
-
-(** {1:checks Validating and decoding} *)
+type t
+(** The type for the views of the records that passed their check: a buffer and
+    the offset of a record in it. *)
 
 val validate : bytes -> off:int -> (unit, Wire_runtime.Error.t) result
 (** [validate buf ~off] is [Ok ()] if the record at [off] in [buf] passes the
@@ -63,42 +60,6 @@ val validate : bytes -> off:int -> (unit, Wire_runtime.Error.t) result
 val decode : bytes -> off:int -> (record, Wire_runtime.Error.t) result
 (** [decode buf ~off] is the record at [off] in [buf], or the codec's error.
     Raises [Invalid_argument] if [off] is negative. *)
-
-(** {1:writes Writing} *)
-
-val encode : record -> bytes -> off:int -> unit
-(** [encode r buf ~off] writes the record [r] at [off] in [buf]. Raises as
-    {!write} does. *)
-
-val write :
-  bytes ->
-  off:int ->
-  controlwordtype:int ->
-  clcwversion:int ->
-  statusfield:int ->
-  copineffect:int ->
-  vcid:int ->
-  spare:int ->
-  norf:int ->
-  nobitlock:int ->
-  lockout:int ->
-  wait:int ->
-  retransmit:int ->
-  farmbcounter:int ->
-  spare2:int ->
-  reportvalue:int ->
-  unit
-(** [write buf ~off ~controlwordtype ~clcwversion ~statusfield ~copineffect
-     ~vcid ~spare ~norf ~nobitlock ~lockout ~wait ~retransmit ~farmbcounter
-     ~spare2 ~reportvalue] writes the record of these fields at [off] in [buf].
-    Raises [Invalid_argument] if it does not fit, or if a value does not fit its
-    field. *)
-
-(** {1:views Views} *)
-
-type t
-(** The type for the views of the records of [CLCW] that passed their check: a
-    buffer and the offset of a record in it. *)
 
 val check : bytes -> off:int -> (t, Wire_runtime.Error.t) result
 (** [check buf ~off] is the view of the record at [off] in [buf], whose 4 bytes
@@ -231,3 +192,34 @@ val set_reportvalue : t -> int -> unit
     reads in the record [v]. No constraint, enum, size or presence reads the
     field, so the record still passes its check. Raises [Invalid_argument] if
     [x] does not fit in 8 bits. *)
+
+val write :
+  bytes ->
+  off:int ->
+  controlwordtype:int ->
+  clcwversion:int ->
+  statusfield:int ->
+  copineffect:int ->
+  vcid:int ->
+  spare:int ->
+  norf:int ->
+  nobitlock:int ->
+  lockout:int ->
+  wait:int ->
+  retransmit:int ->
+  farmbcounter:int ->
+  spare2:int ->
+  reportvalue:int ->
+  unit
+(** [write buf ~off ~controlwordtype ~clcwversion ~statusfield ~copineffect
+     ~vcid ~spare ~norf ~nobitlock ~lockout ~wait ~retransmit ~farmbcounter
+     ~spare2 ~reportvalue] writes the record of these fields at [off] in [buf].
+    Raises [Invalid_argument] if it does not fit, or if a value does not fit its
+    field. *)
+
+val encode : record -> bytes -> off:int -> unit
+(** [encode r buf ~off] writes the record [r] at [off] in [buf]. Raises as
+    {!write} does. *)
+
+val size : record -> int
+(** [size r] is {!min_size}: every record takes 4 bytes. *)
