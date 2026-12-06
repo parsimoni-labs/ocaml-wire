@@ -14,8 +14,9 @@
 #                                 its own: one line per module, ok or F*'s
 #                                 first error, and a failure does not stop
 #                                 the others
-#   prove.sh prune USED...        remove from the cache all but the entries
-#                                 the USED files list
+#   prove.sh prune USED...        check that a USED file is there for each
+#                                 codec and mutant of gen/, then remove from
+#                                 the cache all but the entries they list
 #
 # The generator that writes DIR lists each codec's modules in NAME.modules,
 # each after those it reads (scripts/fstar-gen/gen.exe, test/diff/gen_fstar.exe).
@@ -47,6 +48,21 @@ TIMEOUT=${WIRE_PROVE_TIMEOUT:-900}
 PROVE=$HERE/../../scripts/fstar-gen/prove.exe
 if [ "$1" = prune ]; then
   shift
+  # Each codec and mutant gen/ holds is one a rule ran: a NAME.modules with
+  # no used.NAME among the runs is one make prove would pass unproved.
+  # dune passes each USED as a path (./used.NAME): compare their names.
+  ran=" "
+  for u in "$@"; do ran="$ran$(basename "$u") "; done
+  for f in "$HERE"/gen/*.modules; do
+    name=$(basename "$f" .modules)
+    case "$ran" in
+    *" used.$name "*) ;;
+    *)
+      echo "prove.sh: no rule proves $name: add used.$name to ./dune" >&2
+      exit 1
+      ;;
+    esac
+  done
   exec "$PROVE" prune "$ROOT" "$@"
 fi
 THREED=$("$PROVE" 3d "$EP")
