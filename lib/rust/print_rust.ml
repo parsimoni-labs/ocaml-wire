@@ -71,7 +71,27 @@ let path ~last name =
   | x :: up -> String.concat "::" (List.rev_map ident up @ [ last x ])
 
 let type_name n = path ~last:String.capitalize_ascii n
-let fn_name n = path ~last:ident n
+
+let helpers =
+  [
+    "pos";
+    "fail";
+    "eof_if";
+    "sat";
+    "refused";
+    "get";
+    "rd";
+    "span";
+    "put";
+    "zeros";
+    "lsl";
+    "lsr";
+  ]
+
+(* A function of the module, named apart from the prelude's helpers: the
+   walk's [refused] is [refused_] beside the prelude's [refused]. *)
+let fn_ident n = ident (if List.mem n helpers then n ^ "_" else n)
+let fn_name n = path ~last:fn_ident n
 
 (* The name at the end of the path [n]. *)
 let base n = List.hd (List.rev (String.split_on_char '.' n))
@@ -101,7 +121,9 @@ let error_terms : Ir.error -> Ir.t list = function
   | Static _ -> []
 
 let children : Ir.t -> Ir.t list = function
-  | Var _ | Int _ | Bool _ | Length _ | Load _ | Extern _ | Invalid_arg _ -> []
+  | Var _ | Int _ | Bool _ | Length _ | Load _ | Extern _ | Invalid_arg _
+  | Str _ ->
+      []
   | Op (_, _, a, b) | Cmp (_, _, _, a, b) | And (a, b) | Or (a, b) -> [ a; b ]
   | Let (_, a, b) | Mut (_, a, b) | Let_tuple (_, a, b) | While (a, b) ->
       [ a; b ]
@@ -525,9 +547,12 @@ let wrap (c : Ir.carrier) x =
   | F64 -> Fmt.str "f64::from_bits(%s as u64)" x
   | c -> Fmt.str "(%s as %s)" x (carrier_ty c)
 
+(* The plain value of a carrier, in the rep the walk holds it: a 32-bit
+   float's bits as an [i32], as Print_ocaml holds them. *)
 let unwrap (c : Ir.carrier) x =
   match c with
-  | F32 | F64 -> Fmt.str "(%s.to_bits() as i64)" (atom x)
+  | F32 -> Fmt.str "(%s.to_bits() as i32)" (atom x)
+  | F64 -> Fmt.str "(%s.to_bits() as i64)" (atom x)
   | _ -> Fmt.str "(%s as i64)" x
 
 (* {2 Bytes}
@@ -613,22 +638,6 @@ let path_of field =
 
 (* {2 Terms} *)
 
-let helpers =
-  [
-    "pos";
-    "fail";
-    "eof_if";
-    "sat";
-    "refused";
-    "get";
-    "rd";
-    "span";
-    "put";
-    "zeros";
-    "lsl";
-    "lsr";
-  ]
-
 let alias cx (v : Ir.var) (a : Ir.t) =
   match a with
   | Var o -> (
@@ -700,6 +709,7 @@ and control cx (e : Ir.t) =
   | Return a when cx.in_join -> refuse "Return inside a join: %s" (expr cx a)
   | Return a -> Fmt.str "return %s" (expr cx a)
   | Invalid_arg s -> Fmt.str "panic!(\"{}\", %s)" (rust_string s)
+  | Str s -> rust_string s
   | Lane _ -> refuse "a lane operation: Rust has no SIMD lanes"
   | _ -> block cx e
 
@@ -1237,7 +1247,7 @@ let fn_ m b ind ~impl_lt (f : Ir.fn) =
   List.iter (fun a -> Option.iter (out b ind "%s") (attr a)) f.attrs;
   out b ind "%sfn %s%s(%s)%s {"
     (if Option.is_some f.doc then "pub " else "pub(crate) ")
-    (ident f.name)
+    (if is_method f then ident f.name else fn_ident f.name)
     (match generics with [] -> "" | g -> "<" ^ String.concat ", " g ^ ">")
     (String.concat ", " params)
     (match f.ret with Unit -> "" | r -> " -> " ^ ty m ~lt:"'a" ~top:false r);

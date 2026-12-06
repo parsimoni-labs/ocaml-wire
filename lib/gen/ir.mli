@@ -159,7 +159,8 @@ type t =
   | Extern of string  (** The caller's value at that path: a map. *)
   | Apply of t * (label * t) list  (** The caller's [f], by field path. *)
   | Make of string * t list
-      (** [Ok], [Some], a record or view of the module. *)
+      (** [Ok], [Some], a list's [::] and [[]], a record or view of the module.
+      *)
   | Tuple of t list  (** Unboxed on OxCaml: [#(acc, next)]. *)
   | Let_tuple of var list * t * t
   | Get of t * string
@@ -171,6 +172,8 @@ type t =
           [eof]. *)
   | Return of t  (** Leave the function with that answer. *)
   | Invalid_arg of string  (** A misuse of the API: raise, panic. *)
+  | Str of string
+      (** A string literal: the codec's name in the message of a misuse. *)
   | Lane of lane * t list
 
 and over =

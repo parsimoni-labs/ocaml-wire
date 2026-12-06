@@ -52,3 +52,15 @@ let place_bits ~off ~word ~base ~order ~width =
   let shift = Bitfield.shift ~bit_order:order ~total ~bits_used:w.used ~width in
   let next = if w.used = 0 then off + Bitfield.byte_size base else off in
   (w, shift, next)
+
+let uint_chunks ~bytes ~endian =
+  let rec go at left =
+    if left = 0 then []
+    else
+      let n = if left >= 4 then 4 else if left >= 2 then 2 else 1 in
+      let shift =
+        8 * match endian with T.Big -> bytes - at - n | T.Little -> at
+      in
+      (at, n, shift) :: go (at + n) (left - n)
+  in
+  go 0 bytes

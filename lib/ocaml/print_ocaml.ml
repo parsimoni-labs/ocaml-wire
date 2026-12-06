@@ -123,9 +123,22 @@ let errors_of (e : Ir.error) : Ir.t list =
   | Enum (v, _) | Tag v | Range v | Constraint (_, Some v) -> [ v ]
   | Constraint (_, None) | Static _ -> []
 
-let children (e : Ir.t) : Ir.t list =
+(* The variables a node reads or assigns itself. *)
+let reads (e : Ir.t) : Ir.var list =
   match e with
-  | Var _ | Int _ | Bool _ | Length _ | Load _ | Extern _ | Invalid_arg _ -> []
+  | Var v | Set (v, _) | Length v | Index (v, _) -> [ v ]
+  | Load { win; _ } | Store { win; _ } -> [ win ]
+  | Each { over = Chunks (v, _); _ } -> [ v ]
+  | Each { over = Pairs (a, b); _ } -> [ a; b ]
+  | _ -> []
+
+(* The terms [e] holds. A window over a variable that its body does not read
+   prints nothing of that variable, so its [of_] is not one of them. *)
+let rec children (e : Ir.t) : Ir.t list =
+  match e with
+  | Var _ | Int _ | Bool _ | Length _ | Load _ | Extern _ | Invalid_arg _
+  | Str _ ->
+      []
   | Op (_, _, a, b) | Cmp (_, _, _, a, b) | And (a, b) | Or (a, b) -> [ a; b ]
   | Checked (_, _, a, b, c) | If (a, b, c) -> [ a; b; c ]
   | Not a
@@ -140,9 +153,9 @@ let children (e : Ir.t) : Ir.t list =
   | Get (a, _)
   | Lambda (_, a) ->
       [ a ]
-  | Guard { of_; at; len; fails; ok; fail; _ } ->
-      [ of_; at; len; fails; ok; fail ]
-  | Within { of_; at; in_; _ } -> [ of_; at; in_ ]
+  | Guard { win; of_; at; len; fails; ok; fail; _ } ->
+      opened win of_ ok @ [ at; len; fails; ok; fail ]
+  | Within { win; of_; at; in_; _ } -> opened win of_ in_ @ [ at; in_ ]
   | Let (_, a, b) | Mut (_, a, b) | Let_tuple (_, a, b) | While (a, b) ->
       [ a; b ]
   | Seq l | Tuple l | Make (_, l) | Jump (_, l) | Lane (_, l) -> l
@@ -156,14 +169,12 @@ let children (e : Ir.t) : Ir.t list =
   | Err { at; error; _ } -> at :: errors_of error
   | Catch { body; handler; _ } -> [ body; handler ]
 
-(* The variables a node reads or assigns itself. *)
-let reads (e : Ir.t) : Ir.var list =
-  match e with
-  | Var v | Set (v, _) | Length v | Index (v, _) -> [ v ]
-  | Load { win; _ } | Store { win; _ } -> [ win ]
-  | Each { over = Chunks (v, _); _ } -> [ v ]
-  | Each { over = Pairs (a, b); _ } -> [ a; b ]
-  | _ -> []
+and opened win of_ body =
+  match of_ with Var _ when not (read win body) -> [] | _ -> [ of_ ]
+
+and read (v : Ir.var) e =
+  List.exists (fun (w : Ir.var) -> w.id = v.id) (reads e)
+  || List.exists (read v) (children e)
 
 let rec exists f e = f e || List.exists (exists f) (children e)
 
@@ -279,7 +290,7 @@ let lit cx (rep : Ir.rep) n =
   | Int ->
       if cx.wide && n = 0xffff_ffffL then "mask32"
       else if Int64.compare n max31 > 0 || Int64.compare n min31 < 0 then
-        Fmt.str "(Int64.to_int %LdL)" n
+        Fmt.str "(Int64.to_int %s)" (neg (Int64.to_string n ^ "L"))
       else neg (digits n)
   | I32 -> neg ((if cx.ox then "#" else "") ^ digits n ^ "l")
   | I64 -> neg (digits n ^ "L")
@@ -778,6 +789,7 @@ let rec term env ~tail (e : Ir.t) =
         env.raises := true;
         Fmt.str "(raise_notrace (Return %s))" (expr env x))
   | Invalid_arg s -> Fmt.str "(invalid_arg %S)" s
+  | Str s -> Fmt.str "%S" s
   | Lane (l, xs) -> lane env l xs
 
 and expr env e = paren (term env ~tail:false e)
@@ -1013,6 +1025,10 @@ and construct env c l =
     match e with Tuple l -> tuple env ~boxed:true l | e -> expr env e
   in
   match List.assoc_opt c env.cx.records with
+  | _ when c = "::" -> (
+      match l with
+      | [ x; xs ] -> Fmt.str "(%s :: %s)" (expr env x) (expr env xs)
+      | _ -> fail "a cons of %d values" (List.length l))
   | Some fields when List.length fields = List.length l ->
       let field (f, _) e =
         let s = expr env e in
@@ -1399,7 +1415,7 @@ let cx target (m : Ir.modl) =
    bits, each written where the body needs it, as [Writer] wrote them. *)
 let preamble cx (m : Ir.modl) body =
   let b = Buffer.create 1024 in
-  let add = Buffer.add_string b in
+  let add s = Buffer.add_string b s in
   add (header m);
   if uses body "cast" then
     add

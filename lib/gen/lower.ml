@@ -104,14 +104,47 @@ let items (target : Target.t) (Decl.T d) ~types ~readers =
          ]
       @ folds)
 
+(* [items] without the functions that call a member of the walk it does not
+   hold, and without those that call them in turn. *)
+let closed items =
+  let held n =
+    List.exists (function Ir.Fn f -> f.name = n | _ -> false) items
+  in
+  let rec go items = function
+    | [] -> items
+    | missing ->
+        let drops = function
+          | Ir.Fn f -> List.exists (fun n -> calls n f) missing
+          | _ -> false
+        in
+        let gone, kept = List.partition drops items in
+        go kept
+          (List.filter_map (function Ir.Fn f -> Some f.name | _ -> None) gone)
+  in
+  go items
+    (List.filter
+       (fun n -> not (held n))
+       [ "check'"; "refused"; "validate"; "check"; "decode" ])
+
 (* One concatenation, in this order: the types, these members, the members of
-   the records, the loops, the reductions. Each lane adds its own line. *)
+   the records, the loops, the reductions. Each lane adds its own line. The
+   records' types and members are left out together where either is not
+   lowered. *)
 let modl target (Decl.T d as decl) =
-  let types = [] in
-  let others = [] in
+  let types, records =
+    match
+      C.lowered (fun () ->
+          (Lower_records.types target decl, Lower_records.members target decl))
+    with
+    | Some (types, members) -> (types, members)
+    | None -> ([], [])
+  in
+  (* Lower_loops.items: not written yet. *)
+  let loops = [] in
+  let others = records @ loops in
   let items = types @ items target decl ~types ~readers:others @ others in
   let wide =
     (match d.parts.record with Some (p, _) -> p.wide | None -> false)
     || match d.parts.walk with Some w -> w.plan.wide | None -> false
   in
-  { Ir.name = d.parts.codec; doc = ""; wide; items }
+  { Ir.name = d.parts.codec; doc = ""; wide; items = closed items }

@@ -264,7 +264,17 @@ let carriers () =
   fn "carriers" [ f; g ] ~ret:(Carrier F64)
     (Let
        ( x,
-         Op (Int, Add, Unwrap (F64, Var f), Unwrap (F32, Var g)),
+         Op
+           ( Int,
+             Add,
+             Unwrap (F64, Var f),
+             Conv
+               {
+                 from = I32;
+                 into = Int;
+                 sign = Signed;
+                 e = Unwrap (F32, Var g);
+               } ),
          Seq [ Wrap (F32, Var x); Wrap (U8, Var x); Wrap (F64, Var x) ] ))
 
 let arrays () =

@@ -203,19 +203,7 @@ let plain_num ~unboxed (kind : L.num) ~bytes x =
   | Uint64, _ -> Fmt.kstr word "(%s.UInt64.to_int64 %s)" rt x
   | Sint64, _ -> word x
 
-(* The loads of 4, 2 and 1 bytes that make an unsigned integer of [bytes]
-   bytes: the offset of each, its size and where its low bit goes. *)
-let uint_chunks ~bytes ~endian =
-  let rec go at left =
-    if left = 0 then []
-    else
-      let n = if left >= 4 then 4 else if left >= 2 then 2 else 1 in
-      let shift =
-        8 * match endian with T.Big -> bytes - at - n | T.Little -> at
-      in
-      (at, n, shift) :: go (at + n) (left - n)
-  in
-  go 0 bytes
+let uint_chunks = Wire.Private.Layout.uint_chunks
 
 (* {1 Bytes that each pass a condition} *)
 
