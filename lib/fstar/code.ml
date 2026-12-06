@@ -1260,6 +1260,12 @@ let refinement env (f : Ir.fn) (v : Ir.var) n = function
         env.buf
   | Ir.Holds (x, _) when x.id = v.id ->
       fail_unsupported "Holds of %s, which is not a window" v.name
+  | Ir.Bounded (x, lo, hi) when x.id = v.id && v.ty = Rep Int ->
+      (* An [int64] keeps its type alone: the Step modules see its
+         operations through their types, so no caller could prove a range
+         of one. *)
+      let lit k = lit Int (Int64.of_int k) in
+      Fmt.kstr Option.some "%s <= %s /\\ %s <= %s" (lit lo) n n (lit hi)
   | _ -> None
 
 (* What the body of [f] takes as given of the view [v]: each window a
@@ -1580,6 +1586,25 @@ let root_view env (f : Ir.fn) =
       env.buf0 <- src;
       Fmt.str "let %s = %s in\n" n src
 
+(* [ret], the type of what [f] answers, refined with what [f] ensures of the
+   integer of its [Ok]. *)
+let ensured env (f : Ir.fn) ret =
+  match
+    List.filter_map
+      (function Ir.Ensures (lo, hi) -> Some (lo, hi) | _ -> None)
+      f.requires
+  with
+  | [] -> ret
+  | ranges ->
+      let r = fresh env "answer" and q = fresh env "end" in
+      let within (lo, hi) =
+        Fmt.str "%s <= %s /\\ %s <= %s" (term env ~tail:false lo) q q
+          (term env ~tail:false hi)
+      in
+      Fmt.str "(%s:%s{(match %s with %s %s -> %s | _ -> True)})" r ret r
+        (rt env "Ok") q
+        (String.concat " /\\ " (List.map within ranges))
+
 (* [f] as F*: a function that writes its buffer answers the bytes it leaves,
    of the same length; one that may raise Invalid_argument is [Pure] and
    requires [<f>_pre], defined before it, under which it does not. *)
@@ -1616,7 +1641,7 @@ let print_fn ~ox sc (f : Ir.fn) =
       env.ret <- ret;
       (ret, state env [ buffer_var ] f.body))
     else
-      let ret = ty env f.ret in
+      let ret = ensured env f (ty env f.ret) in
       env.ret <- ret;
       (ret, term env ~tail:true f.body)
   in
