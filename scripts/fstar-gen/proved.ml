@@ -90,6 +90,7 @@ let all =
     Codec ("Ethernet", Headers.eth);
     Codec ("IPv4", Headers.ipv4);
     Codec ("Clcw", Space.clcw_codec);
+    Codec ("SpacePacket", Space.packet_codec);
     Codec ("Span", span);
     Codec ("Gate", gate);
     Codec ("Dispatch", dispatch);

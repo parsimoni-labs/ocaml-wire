@@ -102,6 +102,10 @@
   ../fstar/Plan.Values.fst
   ../../scripts/fstar-gen/prove.exe
   gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
   (env_var WIRE_PROVE_TIMEOUT))
  (action
   (run sh prove.sh codec gen Tiny)))
@@ -119,6 +123,10 @@
   ../fstar/Plan.Values.fst
   ../../scripts/fstar-gen/prove.exe
   gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
   (env_var WIRE_PROVE_TIMEOUT))
  (action
   (run sh prove.sh codec gen Ethernet)))
@@ -136,6 +144,10 @@
   ../fstar/Plan.Values.fst
   ../../scripts/fstar-gen/prove.exe
   gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
   (env_var WIRE_PROVE_TIMEOUT))
  (action
   (run sh prove.sh codec gen IPv4)))
@@ -153,9 +165,34 @@
   ../fstar/Plan.Values.fst
   ../../scripts/fstar-gen/prove.exe
   gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
   (env_var WIRE_PROVE_TIMEOUT))
  (action
   (run sh prove.sh codec gen Clcw)))
+
+(rule
+ (targets used.SpacePacket)
+ (enabled_if
+  (= %{env:BUILD_EVERPARSE=} "1"))
+ (deps
+  (sandbox none)
+  used.lib
+  (glob_files lib/*.fst)
+  ../fstar/Plan.Word.fst
+  ../fstar/Plan.Expr.fst
+  ../fstar/Plan.Values.fst
+  ../../scripts/fstar-gen/prove.exe
+  gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
+  (env_var WIRE_PROVE_TIMEOUT))
+ (action
+  (run sh prove.sh codec gen SpacePacket)))
 
 (rule
  (targets used.Span)
@@ -170,6 +207,10 @@
   ../fstar/Plan.Values.fst
   ../../scripts/fstar-gen/prove.exe
   gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
   (env_var WIRE_PROVE_TIMEOUT))
  (action
   (run sh prove.sh codec gen Span)))
@@ -187,6 +228,10 @@
   ../fstar/Plan.Values.fst
   ../../scripts/fstar-gen/prove.exe
   gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
   (env_var WIRE_PROVE_TIMEOUT))
  (action
   (run sh prove.sh codec gen Gate)))
@@ -204,6 +249,10 @@
   ../fstar/Plan.Values.fst
   ../../scripts/fstar-gen/prove.exe
   gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
   (env_var WIRE_PROVE_TIMEOUT))
  (action
   (run sh prove.sh codec gen Dispatch)))
@@ -221,6 +270,10 @@
   ../fstar/Plan.Values.fst
   ../../scripts/fstar-gen/prove.exe
   gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
   (env_var WIRE_PROVE_TIMEOUT))
  (action
   (run sh prove.sh codec gen Region)))
@@ -241,6 +294,10 @@
   ../fstar/Plan.Values.fst
   ../../scripts/fstar-gen/prove.exe
   gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
   (env_var WIRE_PROVE_TIMEOUT))
  (action
   (run sh prove.sh refused gen IPv4Mutant)))
@@ -258,6 +315,10 @@
   ../fstar/Plan.Values.fst
   ../../scripts/fstar-gen/prove.exe
   gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
   (env_var WIRE_PROVE_TIMEOUT))
  (action
   (run sh prove.sh refused gen ClcwStepMutant)))
@@ -275,6 +336,10 @@
   ../fstar/Plan.Values.fst
   ../../scripts/fstar-gen/prove.exe
   gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
   (env_var WIRE_PROVE_TIMEOUT))
  (action
   (run sh prove.sh refused gen TinyOxMutant)))
@@ -292,6 +357,10 @@
   ../fstar/Plan.Values.fst
   ../../scripts/fstar-gen/prove.exe
   gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
   (env_var WIRE_PROVE_TIMEOUT))
  (action
   (run sh prove.sh refused gen RegionFramesMutant)))
@@ -309,6 +378,10 @@
   ../fstar/Plan.Values.fst
   ../../scripts/fstar-gen/prove.exe
   gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
   (env_var WIRE_PROVE_TIMEOUT))
  (action
   (run sh prove.sh refused gen RegionSwapMutant)))
@@ -325,6 +398,7 @@
   (sandbox none)
   prove.sh
   ../../scripts/fstar-gen/prove.exe
+  gen
   (env_var WIRE_FSTAR_CACHE))
  (action
   (run
@@ -336,6 +410,7 @@
    %{dep:used.Ethernet}
    %{dep:used.IPv4}
    %{dep:used.Clcw}
+   %{dep:used.SpacePacket}
    %{dep:used.Span}
    %{dep:used.Gate}
    %{dep:used.Dispatch}
