@@ -742,8 +742,10 @@ type cx = {
       (** The windows whose extent nothing states. *)
   args : (int, t list) Hashtbl.t;
       (** The arguments the jumps to a join pass each of its parameters. *)
-  assigned : (int, unit) Hashtbl.t;
-      (** The variables assigned so far, whose facts no longer hold. *)
+  assigned : (int, int) Hashtbl.t;
+      (** The variables assigned so far, each with the count of {!field-writes}
+          at its last assignment: its facts stated before it no longer hold. *)
+  mutable writes : int;  (** The assignments so far. *)
   mutable facts : (int * (int * int)) list;
       (** The range of each variable the function checked requires, or the
           windows around the node checked establish. *)
@@ -912,17 +914,29 @@ let rec bound cx (v : var) =
   in
   meet facts (meet term args)
 
+(* [f ()] where [facts] hold. Past [f], the facts before it hold but those
+   of the variables [f] assigns: a fact of a variable assigned before [f]
+   was stated after that assignment, where {!forget} dropped the older ones. *)
 let under cx facts f =
-  let saved = cx.facts in
+  let saved = cx.facts and writes = cx.writes in
   cx.facts <- facts @ saved;
   f ();
-  cx.facts <- List.filter (fun (x, _) -> not (Hashtbl.mem cx.assigned x)) saved
+  cx.facts <-
+    List.filter
+      (fun (x, _) ->
+        match Hashtbl.find_opt cx.assigned x with
+        | Some w -> w <= writes
+        | None -> true)
+      saved
 
 (* What the facts state of each of [xs] no longer holds: it is assigned. *)
 let forget cx (xs : var list) =
-  List.iter (fun (x : var) -> Hashtbl.replace cx.assigned x.id ()) xs;
+  cx.writes <- cx.writes + 1;
+  List.iter (fun (x : var) -> Hashtbl.replace cx.assigned x.id cx.writes) xs;
   cx.facts <-
-    List.filter (fun (x, _) -> not (Hashtbl.mem cx.assigned x)) cx.facts
+    List.filter
+      (fun (x, _) -> not (List.exists (fun (v : var) -> v.id = x) xs))
+      cx.facts
 
 let meets cx known name args =
   match Hashtbl.find_opt cx.fns name with
@@ -1361,6 +1375,7 @@ let wf (m : modl) =
       open_ = Hashtbl.create 16;
       args = Hashtbl.create 16;
       assigned = Hashtbl.create 16;
+      writes = 0;
       facts = [];
     }
   in

@@ -253,15 +253,17 @@ let refused_body ~buf ~off ~len ~length ~min_size ~window checked =
 
 (* The error of a window shorter than [min_size], walked in [win], which
    [within] opens: a walk whose every exit is the frame's end of input
-   [frame] is that end of input. *)
+   [frame] is that end of input. The walk's sink rebuilds the terms it
+   leaves, so its exits are compared with [frame] by structure. *)
 let short t ~subs ~ins plan ~off ~frame ~win ~rest ~min_size ~within =
   let walk =
     W.run ~short:true ~subs ~inputs:(terms ins) ~below:min_size t plan Refused
       ~win ~limit:rest ~known:0 ~fail:(error ~off ~frame) ~accept:(fun _ _ ->
         frame)
   in
+  let is_frame e = try e = frame with Invalid_argument _ -> false in
   match W.answer walk with
-  | Some e when e == frame -> frame
+  | Some e when is_frame e -> frame
   | answer -> within (Option.value ~default:walk answer)
 
 (* [ok] in the window [win] of the [room] bytes at [off] of [buf], which

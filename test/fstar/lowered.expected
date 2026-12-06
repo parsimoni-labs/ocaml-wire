@@ -1,7 +1,6 @@
 Tiny OCaml
   min_size: printed
   check': printed
-  refused_record: printed
   refused: printed
   validate: printed, CheckProof, RoundTrip
   decode: printed, CheckProof, RoundTrip
@@ -33,7 +32,6 @@ Tiny OCaml
 Tiny OxCaml
   min_size: printed
   check': printed
-  refused_record: printed
   refused: printed
   validate: printed, OxCheckProof, OxRoundTrip
   decode: printed, OxCheckProof, OxRoundTrip
@@ -129,8 +127,7 @@ Gate OCaml
   check_o_a: printed
   check_x: printed
   check': printed
-  refused_o_x: printed
-  refused_o_a: printed
+  refused_span: printed
   refused_x: printed
   refused_record: printed
   refused: printed
@@ -234,7 +231,7 @@ Region OCaml
   fold_step_within: printed, StepProof
   fold_step: printed, StepProof
   fold_step_frames_short: refused, a While without a Decreases measure: F* cannot prove it ends
-  step_frames_o_x: printed
+  step_frames_span: printed
   step_frames_x: printed
   step_frames_record: printed, FramesProof
   fold_step_frames: refused, Call of fold_step_frames_short, which F* does not model
@@ -276,7 +273,7 @@ Region OxCaml
   step_x: printed
   fold_step_within: printed, OxStepProof
   fold_step: printed, OxStepProof
-  step_frames_o_x: printed
+  step_frames_span: printed
   step_frames_x: printed
   step_frames_record: printed, OxFramesProof
   fold_step_frames: refused, a While without a Decreases measure: F* cannot prove it ends

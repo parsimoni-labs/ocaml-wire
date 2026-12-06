@@ -1585,7 +1585,9 @@ let test_decisions () =
   lacks src "the end of the payload not computed" "let _e_";
   has src "the payload's bound hoisted in a case"
     "let r_2 = (off + (Int64.to_int (Int64.shift_left f6_ipv4_ihl 2))) in\n\
-     if ((n_4 : int64) < 20L) then (invalid init) else";
+     let n_2 = (Int64.sub f9_ipv4_total_length (Int64.shift_left f6_ipv4_ihl \
+     2)) in\n\
+     if ((n_2 : int64) < 20L) then (invalid init) else";
   has src "four frames an iteration"
     "(acc := (fold_step_index_frame buf ~length:length_2 ~known:true \
      ~base:base_3 ~stop:stride ~current:!acc \
@@ -1598,7 +1600,7 @@ let test_decisions () =
   has ox "four frames an iteration on OxCaml"
     "(acc <- (fold_step_index_frame buf ~length:length_2 ~known:true \
      ~base:base_3 ~stop:stride_word ~current:acc \
-     ~f3_ether_type:f3_ether_type_3 ~f14_ipv4_protocol:f14_ipv4_protocol_3";
+     ~f14_ipv4_protocol:f14_ipv4_protocol_3";
   has ox "their dispatch fields read ahead on OxCaml"
     "let f14_ipv4_protocol_0 = (U.shift_right_logical (U.of_int (L.u16le_at \
      buf (U.add base_0 #22L))) 8) in";
