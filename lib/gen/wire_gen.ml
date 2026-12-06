@@ -23,6 +23,7 @@ module Records = Records
 module Parts = Parts
 module Target = Target
 module Ir = Ir
+module Sections = Sections
 module Dispatch_tree = Dispatch_tree
 module Wide_loads = Wide_loads
 module Bit_tests = Bit_tests

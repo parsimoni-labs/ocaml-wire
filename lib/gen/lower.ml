@@ -386,6 +386,11 @@ let lowered target (Decl.T d as decl) =
     live
       (Lower_walk_cuts.items target ~cut:(fun name -> List.mem name kept) items)
   in
+  (* Rust declares an item anywhere, so the module reads in the order of its
+     interface; OCaml declares each before its use. *)
+  let items =
+    if target.rustdoc then Sections.items (Sections.v target items) else items
+  in
   let wide =
     (match d.parts.record with Some (p, _) -> p.wide | None -> false)
     || match d.parts.walk with Some w -> w.plan.wide | None -> false
