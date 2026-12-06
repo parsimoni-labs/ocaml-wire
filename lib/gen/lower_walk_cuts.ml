@@ -819,7 +819,7 @@ let signature cx renamed vars entry pos ~spanned body =
     @ List.filter_map
         (fun (_, (v' : Ir.var), _) ->
           match v'.ty with
-          | Rep (Int | I32 | I64) ->
+          | Rep (Int | I32 | I64 | U64) ->
               Option.map
                 (fun (lo, hi) -> Ir.Bounded (v', lo, hi))
                 (range_of cx v')

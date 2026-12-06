@@ -548,7 +548,42 @@ let test_bounds () =
     [ adds ~bound:(10, 0) () ];
   let x = Ir.var "x" (Rep Int) in
   wf "a bound on no parameter" ~why:"which is not a parameter"
-    [ fn "f" [] ~requires:[ Bounded (x, 0, 1) ] (Int (Int, 0L)) ]
+    [ fn "f" [] ~requires:[ Bounded (x, 0, 1) ] (Int (Int, 0L)) ];
+  (* A [U64] read as an [int] in a sum, the difference a test bounds. *)
+  let wide bound =
+    let x = Ir.var "x" (Rep U64) and y = Ir.var "y" (Rep Int) in
+    let at : Ir.t = Conv { from = U64; into = Int; sign = Signed; e = Var x } in
+    fn "wide"
+      [ (Pos, x); (Pos, y) ]
+      ~requires:(Bounded (y, 0, 0) :: bound x)
+      (Op (Int, Add, Var y, at))
+  in
+  let calls_wide v : Ir.item =
+    let w = Ir.var "w" (Rep U64) and n = Ir.var "n" (Rep U64) in
+    let two : Ir.t = Int (U64, 2L) in
+    fn "calls_wide"
+      [ (Pos, w) ]
+      (Let
+         ( n,
+           Op (U64, Sub, Op (U64, Shr, Var w, Int (U64, 56L)), two),
+           If
+             ( Cmp (U64, Signed, Lt, Var n, Int (U64, 0L)),
+               Int (Int, 0L),
+               Call ("wide", [ (Pos, v n); (Pos, Int (Int, 0L)) ]) ) ))
+  in
+  wf "a uint64 that nothing bounds" ~why:"wide: (add int y/"
+    [ wide (fun _ -> []); calls_wide (fun n -> Var n) ];
+  wf "a uint64 a shift and a test bound"
+    [
+      wide (fun x -> [ Bounded (x, 2, 255) ]);
+      calls_wide (fun n -> Op (U64, Add, Int (U64, 2L), Var n));
+    ];
+  wf "a uint64 that may fall below its bound"
+    ~why:"calls_wide: the call of wide passes x/"
+    [
+      wide (fun x -> [ Bounded (x, 0, 253) ]);
+      calls_wide (fun n -> Op (U64, Sub, Var n, Int (U64, 2L)));
+    ]
 
 let suite =
   ( "ir",
