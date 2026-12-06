@@ -127,7 +127,8 @@ type required = Bytes of int | Extent of int option
 
 (* [span] is the variable that counts the bytes a window holds, where a
    guard or a [Spans] states it; [range] the values an integer is required
-   to take, [def] the term it is bound to. *)
+   to take, [def] the term it is bound to, [answer] the call whose [Ok] it
+   holds. *)
 type info = {
   kind : kind;
   order : int;
@@ -136,6 +137,7 @@ type info = {
   range : (int * int) option;
   def : Ir.t list;
       (** The term it is bound to, or the arguments a join's jumps pass it. *)
+  answer : (Ir.fn * (Ir.label * Ir.t) list) option;
 }
 
 type scope = (int, info) Hashtbl.t
@@ -143,9 +145,9 @@ type scope = (int, info) Hashtbl.t
 let window_ty (v : Ir.var) =
   match v.ty with Window | Slice -> true | _ -> false
 
-let declare (sc : scope) ~order ?(known = 0) ?span ?range ?(def = []) kind
-    (v : Ir.var) =
-  Hashtbl.replace sc v.id { kind; order; known; span; range; def }
+let declare (sc : scope) ~order ?(known = 0) ?span ?range ?(def = []) ?answer
+    kind (v : Ir.var) =
+  Hashtbl.replace sc v.id { kind; order; known; span; range; def; answer }
 
 (* The variable that counts the bytes of a window at [at] of [of_]: that of
    [of_], of a stated extent, at its start. *)
@@ -198,7 +200,22 @@ let declare_params sc ~next (f : Ir.fn) =
         ?range:(required_range f v) ~def:(required_def f v) Value v)
     f.params
 
-let scope (f : Ir.fn) =
+(* The variables the [arms] of a match on a call of [callee] with [args]
+   bind, the one of its [Ok] that call's answer. *)
+let answers sc ~next ~value callee args arms =
+  List.iter
+    (fun (c, xs, _) ->
+      let answer =
+        match (c, xs) with
+        | "Ok", [ _ ] -> Option.map (fun (g : Ir.fn) -> (g, args)) callee
+        | _ -> None
+      in
+      List.iter (fun x -> declare sc ~order:(next ()) ?answer (value x) x) xs)
+    arms
+
+let value (v : Ir.var) = if window_ty v then Fixed else Value
+
+let scope ~fns ~path (f : Ir.fn) =
   let sc = Hashtbl.create 64 and n = ref 0 in
   let next () =
     incr n;
@@ -206,7 +223,6 @@ let scope (f : Ir.fn) =
   in
   declare_params sc ~next f;
   let spans = required_spans f in
-  let value (v : Ir.var) = if window_ty v then Fixed else Value in
   let rec go (e : Ir.t) =
     (match e with
     | Let (x, a, _) -> declare sc ~order:(next ()) ~def:[ a ] (value x) x
@@ -219,6 +235,8 @@ let scope (f : Ir.fn) =
     | Mut (x, _, _) ->
         let kind = match x.ty with Ref _ -> Value | _ -> Mutable in
         declare sc ~order:(next ()) kind x
+    | Match (Call (name, args), arms) ->
+        answers sc ~next ~value (Ir.callee fns ~in_:path name) args arms
     | Guard { win; of_; at; len; rest; _ } ->
         let known = match len with Int (_, n) -> Int64.to_int n | _ -> 0 in
         let span = match len with Var n -> Some n | _ -> None in
@@ -591,8 +609,9 @@ type cx = {
 
    The values a variable takes where a cut takes it, which the cut requires
    ({!Ir.wf} computes them again at each call): what the windows around it
-   give it ({!Ir.placed}), within what its own function requires of it and
-   the range of the term it is bound to. *)
+   give it ({!Ir.placed}), within what its own function requires of it, the
+   range of the term it is bound to and the one its callee ensures of the
+   [Ok] it holds ({!Ir.ensured}). *)
 
 let meet a b =
   match (a, b) with
@@ -618,12 +637,17 @@ let rec range_of cx (v : Ir.var) =
               rest
         | _ -> None
       in
+      let answer =
+        Option.bind
+          (Option.bind i (fun i -> i.answer))
+          (fun (f, args) -> Ir.ensured (range_of cx) f args)
+      in
       let facts =
         List.fold_left
           (fun r (x, r') -> if x = v.id then meet r (Some r') else r)
           None cx.facts
       in
-      let r = meet facts (meet own def) in
+      let r = meet facts (meet own (meet def answer)) in
       Hashtbl.replace cx.ranges v.id r;
       r
 
@@ -741,7 +765,7 @@ let rename cx vars =
       let span = Option.map renamed i.span in
       let range = range_of cx v in
       Hashtbl.replace cx.sc (renamed v).id
-        { i with kind; span; range; def = [] })
+        { i with kind; span; range; def = []; answer = None })
     vars;
   (renamed, s)
 
@@ -882,7 +906,7 @@ let key ~formals ~ret ~requires body =
         | Spans (_, n) ->
             let param (_, (v : Ir.var)) = v.id = n.id in
             Some (Extent (List.find_index param formals))
-        | Is _ | Bounded _ | Decreases _ -> None)
+        | Is _ | Bounded _ | Decreases _ | Ensures _ -> None)
       requires )
 
 (* The cut [name] called again where its parameters [formals] take the
@@ -1066,7 +1090,7 @@ and go cx ~acc ~used ~tail ~ret e =
 
 (* The function [f] with its marks resolved, after the functions cut out of
    it. *)
-let fn ~taken (f : Ir.fn) =
+let fn ~fns ~path ~taken (f : Ir.fn) =
   let locals = Hashtbl.create 4 in
   List.iter
     (function Ir.Local v -> Hashtbl.replace locals v.id () | _ -> ())
@@ -1075,7 +1099,7 @@ let fn ~taken (f : Ir.fn) =
     {
       prefix = cut_prefix f.name;
       taken;
-      sc = scope f;
+      sc = scope ~fns ~path f;
       locals;
       out = ref [];
       made = Hashtbl.create 16;
@@ -1097,11 +1121,11 @@ let rec fns acc = function
 let strip_fn (f : Ir.fn) = { f with body = strip f.body }
 
 let items (t : Target.t) ~cut items =
-  let taken = Hashtbl.create 64 in
+  let taken = Hashtbl.create 64 and fns' = Ir.functions items in
   List.iter (fun n -> Hashtbl.replace taken n ()) (List.fold_left fns [] items);
   let rec item path = function
     | Ir.Fn f when t.cuts && cut (path ^ f.name) ->
-        List.map (fun f -> Ir.Fn f) (fn ~taken f)
+        List.map (fun f -> Ir.Fn f) (fn ~fns:fns' ~path ~taken f)
     | Fn f -> [ Ir.Fn (strip_fn f) ]
     | Rec fs -> [ Ir.Rec (List.map strip_fn fs) ]
     | Sub (n, l) -> [ Ir.Sub (n, List.concat_map (item (n ^ ".")) l) ]

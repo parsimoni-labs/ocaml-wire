@@ -150,6 +150,7 @@ type req =
   | Is of var * t
   | Bounded of var * int * int
   | Decreases of var * t
+  | Ensures of t * t
 
 type fn = {
   name : string;
@@ -727,6 +728,11 @@ let rec tested env ~holds (c : t) =
    a [Within] in one that claims bytes at a position the function makes
    outside those its function requires it to hold.
 
+   A guard whose test is [false] tests nothing: at a position and of a
+   count its caller gives, it holds its bytes only where its function
+   requires their extent, a [Spans] of its window, or under the test of a
+   [bool] parameter.
+
    An integer parameter that arithmetic reads, directly or through the
    variables bound to it, is bounded: by what the function requires of it,
    a [Bounded], [Is] or the extent of a [Spans], by a test of it in the
@@ -741,13 +747,19 @@ module Imap = Map.Make (Int)
 
 exception Ill of string
 
+type functions = (string, fn) Hashtbl.t
+
 type cx = {
-  fns : (string, fn) Hashtbl.t;
+  fns : functions;
+  mutable path : string;
+      (** The path of the submodule of the function checked: [""] or ["M."]. *)
   bound : (int, unit) Hashtbl.t;
   spans : (int, int) Hashtbl.t;
   is : (int, t) Hashtbl.t;
       (** The term a variable is: its [Let], or the [Is] its function requires.
       *)
+  answers : (int, fn * (label * t) list) Hashtbl.t;
+      (** The call whose [Ok] a variable holds. *)
   places : (int, t * t) Hashtbl.t;
       (** The window and the position each window lies at. *)
   params : (int, unit) Hashtbl.t;  (** Those of the function checked. *)
@@ -929,6 +941,36 @@ let meet a b =
   | Some r, None | None, Some r -> Some r
   | None, None -> None
 
+(* Each function of [items], with the path of its submodule. *)
+let rec members path acc = function
+  | Fn f -> (path, f) :: acc
+  | Rec fs -> List.fold_left (fun acc f -> (path, f) :: acc) acc fs
+  | Sub (m, items) -> List.fold_left (members (path ^ m ^ ".")) acc items
+  | Type _ | Record _ | Variant _ -> acc
+
+let functions items =
+  let fns = Hashtbl.create 16 in
+  List.iter
+    (fun (path, (f : fn)) -> Hashtbl.replace fns (path ^ f.name) f)
+    (List.fold_left (members "") [] items);
+  fns
+
+let callee fns ~in_ name =
+  match Hashtbl.find_opt fns (in_ ^ name) with
+  | Some f -> Some f
+  | None -> Hashtbl.find_opt fns name
+
+let ensured env (f : fn) args =
+  let arg = arg_of f args in
+  List.fold_left
+    (fun r -> function
+      | Ensures (lo, hi) -> (
+          match (range env (subst arg lo), range env (subst arg hi)) with
+          | Some (l, _), Some (_, h) -> meet r (Some (l, h))
+          | _ -> r)
+      | Holds _ | Spans _ | Is _ | Bounded _ | Decreases _ -> r)
+    None f.requires
+
 let hull a b =
   match (a, b) with
   | Some (lo, hi), Some (lo', hi') -> Some (min lo lo', max hi hi')
@@ -941,7 +983,7 @@ let rec part cx i (e : t) =
   | If (_, a, b) -> hull (part cx i a) (part cx i b)
   | Within { in_; _ } -> part cx i in_
   | Call (name, _) ->
-      Option.bind (Hashtbl.find_opt cx.fns name) (fun f -> part cx i f.body)
+      Option.bind (callee cx.fns ~in_:cx.path name) (fun f -> part cx i f.body)
   | _ -> None
 
 (* The range of [v], [None] while it is being computed: a variable whose
@@ -980,13 +1022,17 @@ and bound_of cx (v : var) =
         cx.facts <- facts;
         r)
   in
-  meet facts (meet term (meet args (meet part values)))
+  let answer =
+    Option.bind (Hashtbl.find_opt cx.answers v.id) (fun (f, xs) ->
+        ensured (bound cx) f xs)
+  in
+  meet facts (meet term (meet args (meet part (meet values answer))))
 
 (* The range of [e]: a call's is what its callee's body answers. *)
 and value cx (e : t) =
   match e with
   | Call (name, _) ->
-      Option.bind (Hashtbl.find_opt cx.fns name) (fun f ->
+      Option.bind (callee cx.fns ~in_:cx.path name) (fun f ->
           range (fun _ -> None) f.body)
   | e -> range (bound cx) e
 
@@ -1038,13 +1084,19 @@ let meets_spans cx known name callee arg p q =
       fail_wf cx "the call of %s passes %a no window of %a bytes" name pp_var p
         pp_var q
 
+(* That a call of [name] with [args] meets its callee's requires. The
+   windows a function of another submodule requires are left to F*: a walk
+   passes the bytes past a field it read, [off + e] and [room - e], a window
+   inside its own that [places] does not relate to it. *)
 let meets cx known name args =
-  match Hashtbl.find_opt cx.fns name with
+  match callee cx.fns ~in_:cx.path name with
   | None -> ()
   | Some callee ->
       let arg = arg_of callee args in
+      let other = String.contains name '.' in
       List.iter
         (function
+          | (Holds _ | Spans _) when other -> ()
           | Holds (p, n) -> (
               let bad () =
                 fail_wf cx "the call of %s passes %a no window of %d bytes" name
@@ -1074,7 +1126,7 @@ let meets cx known name args =
                   fail_wf cx
                     "the call of %s passes %a a value that may leave [%d, %d]"
                     name pp_var p lo hi)
-          | Decreases _ -> ())
+          | Decreases _ | Ensures _ -> ())
         callee.requires
 
 (* Whether [e], a position, is one the caller gives: it reads parameters of
@@ -1179,7 +1231,7 @@ let rec check cx known e =
   | Op (_, _, a, b) | Cmp (_, _, _, a, b) | And (a, b) | Or (a, b) ->
       go a;
       go b
-  | If ((Var k as a), (Within _ as b), c)
+  | If ((Var k as a), ((Within _ | Guard { fails = Bool false; _ }) as b), c)
     when k.ty = Bool && Hashtbl.mem cx.params k.id ->
       go a;
       within cx known ~tested:true b;
@@ -1194,22 +1246,8 @@ let rec check cx known e =
   | Store { win; at; width; value; _ } ->
       access cx known "store" win at width;
       go value
-  | Guard { win; of_; at; len; fails; rest; ok; fail } ->
-      List.iter go [ of_; at; len; fails ];
-      sized cx "guard" of_;
-      bind cx win;
-      Hashtbl.replace cx.places win.id (of_, at);
-      Option.iter (bind cx) rest;
-      (match len with Var n -> Hashtbl.replace cx.spans win.id n.id | _ -> ());
-      let n = match len with Int (_, n) -> Int64.to_int n | _ -> 0 in
-      let _, terms, c = place cx (Var win) and terms', c' = offset at in
-      let facts =
-        List.map
-          (fun ((x : var), r) -> (x.id, r))
-          (placed terms c n @ placed terms' c' n @ placed [ len ] 0 0)
-      in
-      under cx facts (fun () -> check cx (Imap.add win.id n known) ok);
-      go fail
+  | Guard { fails = Bool false; _ } -> within cx known ~tested:false e
+  | Guard _ -> guard cx known e
   | Within _ -> within cx known ~tested:false e
   | Let (x, a, b) ->
       go a;
@@ -1245,9 +1283,19 @@ let rec check cx known e =
       go d
   | Match (a, arms) ->
       go a;
+      let call =
+        match a with
+        | Call (name, xs) ->
+            Option.map (fun f -> (f, xs)) (callee cx.fns ~in_:cx.path name)
+        | _ -> None
+      in
       List.iter
-        (fun (_, xs, b) ->
+        (fun (c, xs, b) ->
           List.iter (bind cx) xs;
+          (match (c, xs, call) with
+          | "Ok", [ (q : var) ], Some call ->
+              Hashtbl.replace cx.answers q.id call
+          | _ -> ());
           go b)
         arms
   | Each { vars; over; body; _ } ->
@@ -1269,6 +1317,8 @@ let rec check cx known e =
       go b
   | Call (name, xs) ->
       args xs;
+      if Option.is_none (callee cx.fns ~in_:cx.path name) then
+        fail_wf cx "calls %s, a function the module does not define" name;
       meets cx known name xs
   | Rt (_, xs) -> args xs
   | Apply (f, xs) ->
@@ -1305,13 +1355,37 @@ and within cx known ~tested = function
         else []
       in
       under cx facts (fun () -> check cx (Imap.add win.id n known) in_)
+  | Guard { win; at; len; fails = Bool false; _ } as e ->
+      (match len with
+      | Var n
+        when given_by_caller cx at && Hashtbl.mem cx.params n.id
+             && not (tested || List.mem win.id cx.spanned) ->
+          fail_wf cx
+            "a guard that tests nothing of %a bytes at %a, which its caller \
+             gives and its requires do not span"
+            pp_var n pp at
+      | _ -> ());
+      guard cx known e
   | e -> check cx known e
 
-let rec fns_of acc = function
-  | Fn f -> f :: acc
-  | Rec fs -> List.rev_append fs acc
-  | Sub (_, items) -> List.fold_left fns_of acc items
-  | Type _ | Record _ | Variant _ -> acc
+and guard cx known = function
+  | Guard { win; of_; at; len; fails; rest; ok; fail } ->
+      List.iter (check cx known) [ of_; at; len; fails ];
+      sized cx "guard" of_;
+      bind cx win;
+      Hashtbl.replace cx.places win.id (of_, at);
+      Option.iter (bind cx) rest;
+      (match len with Var n -> Hashtbl.replace cx.spans win.id n.id | _ -> ());
+      let n = match len with Int (_, n) -> Int64.to_int n | _ -> 0 in
+      let _, terms, c = place cx (Var win) and terms', c' = offset at in
+      let facts =
+        List.map
+          (fun ((x : var), r) -> (x.id, r))
+          (placed terms c n @ placed terms' c' n @ placed [ len ] 0 0)
+      in
+      under cx facts (fun () -> check cx (Imap.add win.id n known) ok);
+      check cx known fail
+  | e -> check cx known e
 
 (* The parameters among [ints] that [e] reads, through the variables bound
    to them; a difference wraps, as OCaml's [-] does, and what it reads is
@@ -1387,7 +1461,7 @@ let bounded_params cx (f : fn) =
     List.filter_map
       (function
         | Bounded (x, _, _) | Is (x, _) | Spans (_, x) -> Some x.id
-        | Holds _ | Decreases _ -> None)
+        | Holds _ | Decreases _ | Ensures _ -> None)
       f.requires
   in
   let tested, summed = uses cx f ints in
@@ -1412,11 +1486,44 @@ let required_facts cx (f : fn) =
           if lo > hi then fail_wf cx "%a bounded by an empty range" pp_var x;
           [ (x.id, (lo, hi)) ]
       | Spans (_, n) -> [ (n.id, (0, max_length)) ]
-      | Holds _ | Is _ | Decreases _ -> [])
+      | Holds _ | Is _ | Decreases _ | Ensures _ -> [])
     f.requires
 
-let check_fn cx (f : fn) =
-  cx.fn <- f.name;
+(* That an [Ensures (lo, hi)] of [f] states the range of the integer of an
+   [Ok] it answers, over its parameters alone. *)
+let ensures cx (f : fn) lo hi =
+  (match f.ret with
+  | Result (Rep _, _) -> ()
+  | _ -> fail_wf cx "ensures the range of an answer that is no Ok of an integer");
+  let rec go (e : t) =
+    match e with
+    | Var x | Length x ->
+        if not (Hashtbl.mem cx.params x.id) then
+          fail_wf cx "ensures a range over %a, which is not a parameter" pp_var
+            x
+    | e ->
+        ignore
+          (map
+             (fun c ->
+               go c;
+               c)
+             e)
+  in
+  go lo;
+  go hi
+
+(* That the requirement [r] of [f], checked, is about what [f] binds. *)
+let stated cx (f : fn) = function
+  | Decreases (x, _) when not (Hashtbl.mem cx.bound x.id) ->
+      fail_wf cx "decreases %a, which it does not bind" pp_var x
+  | Bounded (x, _, _) when not (Hashtbl.mem cx.params x.id) ->
+      fail_wf cx "bounds %a, which is not a parameter" pp_var x
+  | Ensures (lo, hi) -> ensures cx f lo hi
+  | Holds _ | Spans _ | Is _ | Bounded _ | Decreases _ -> ()
+
+let check_fn cx (path, (f : fn)) =
+  cx.fn <- path ^ f.name;
+  cx.path <- path;
   Hashtbl.reset cx.params;
   List.iter
     (fun (_, (x : var)) ->
@@ -1449,7 +1556,7 @@ let check_fn cx (f : fn) =
         | Is (x, e) ->
             Hashtbl.replace cx.is x.id e;
             k
-        | Bounded _ | Decreases _ -> k)
+        | Bounded _ | Decreases _ | Ensures _ -> k)
       Imap.empty f.requires
   in
   Hashtbl.reset cx.assigned;
@@ -1457,23 +1564,18 @@ let check_fn cx (f : fn) =
   terms cx f.body;
   check cx known f.body;
   if f.requires <> [] then bounded_params cx f;
-  List.iter
-    (function
-      | Decreases (x, _) when not (Hashtbl.mem cx.bound x.id) ->
-          fail_wf cx "decreases %a, which it does not bind" pp_var x
-      | Bounded (x, _, _) when not (Hashtbl.mem cx.params x.id) ->
-          fail_wf cx "bounds %a, which is not a parameter" pp_var x
-      | _ -> ())
-    f.requires
+  List.iter (stated cx f) f.requires
 
 let wf (m : modl) =
-  let fns = List.rev (List.fold_left fns_of [] m.items) in
+  let fns = List.rev (List.fold_left (members "") [] m.items) in
   let cx =
     {
-      fns = Hashtbl.create 16;
+      fns = functions m.items;
+      path = "";
       bound = Hashtbl.create 64;
       spans = Hashtbl.create 16;
       is = Hashtbl.create 16;
+      answers = Hashtbl.create 16;
       places = Hashtbl.create 64;
       params = Hashtbl.create 16;
       fn = m.name;
@@ -1489,7 +1591,6 @@ let wf (m : modl) =
       facts = [];
     }
   in
-  List.iter (fun (f : fn) -> Hashtbl.replace cx.fns f.name f) fns;
   match List.iter (check_fn cx) fns with
   | () -> Ok ()
   | exception Ill why -> Error why
