@@ -93,6 +93,12 @@ let rec meaning ?(hints = ref []) env (e : Ir.t) =
       | Little -> Some (Le (o, bytes_of width)))
   | Var v -> Option.bind (Hashtbl.find_opt env.subst v.id) (meaning env)
   | Conv { from = Int; into = I64 | U64; e; _ } -> meaning env e
+  | Conv { from = I64 | U64; into = Int; e; _ } -> (
+      (* [to_int] keeps a pattern below 2^62 as it is. *)
+      match meaning env e with
+      | Some (Be (_, n) | Le (_, n)) as m when n <= 7 -> m
+      | Some (Bits (_, _, w)) as m when w <= 62 -> m
+      | _ -> None)
   | Op ((I64 | U64), Shr, x, Int (_, s)) -> (
       let s = Int64.to_int s in
       match meaning env x with
