@@ -1565,10 +1565,10 @@ let test_decisions () =
   has src "fold holds int64s" "(f3_ether_type : int64)";
   has src "Ethernet tested" "if ((len : int) < 14) then (invalid init) else";
   (* A frame of the loop is a window of [stride] bytes, which holds the
-     Ethernet header: its walk takes no length to test it against. *)
+     Ethernet header: its walk, that of a frame known to hold it, reads it
+     with no length to test it against. *)
   has src "Ethernet known in the frame loop"
-    "let[@inline never] step_frames_record (type a) (buf : bytes) (stride : \
-     int) (f : ";
+    "if known then (let w12 = (Wire_runtime.Unchecked.i64be buf (base + 12)) in";
   has src "version and IHL as one range"
     "if (((bw : int64) < 69L) || ((bw : int64) > 79L)) then (invalid init)";
   has src "IPv4 options left to the next check"
@@ -1581,14 +1581,18 @@ let test_decisions () =
   has src "the payload's bound hoisted in a case"
     "let[@inline always] step_tcp_src_port (type a) (buf : bytes) (init : a)";
   has src "four frames an iteration"
-    "(acc := (step_frames_record buf stride f invalid f14_ipv4_protocol_3";
+    "(acc := (fold_step_index_frame buf ~length:length_2 ~known:true \
+     ~base:base_3 ~stop:stride ~current:!acc \
+     ~f14_ipv4_protocol:f14_ipv4_protocol_3";
   has src "their dispatch fields read ahead"
     "let f14_ipv4_protocol_3 = (Int64.of_int (Wire_runtime.Unchecked.u8 buf \
      (base_3 + 23))) in";
   has src "the short frames apart"
     "(acc := (fold_step_frames_short buf ~stride ~last ~off";
   has ox "four frames an iteration on OxCaml"
-    "(acc <- (step_frames_record buf f invalid stride_word f14_ipv4_protocol_3";
+    "(acc <- (fold_step_index_frame buf ~length:length_2 ~known:true \
+     ~base:base_3 ~stop:stride_word ~current:acc \
+     ~f3_ether_type:f3_ether_type_3 ~f14_ipv4_protocol:f14_ipv4_protocol_3";
   has ox "their dispatch fields read ahead on OxCaml"
     "let f14_ipv4_protocol_0 = (U.shift_right_logical (U.of_int (L.u16le_at \
      buf (U.add base_0 #22L))) 8) in";
