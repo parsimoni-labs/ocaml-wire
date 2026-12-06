@@ -574,8 +574,10 @@ type cx = {
       (** The range of each position the windows around the node give. *)
   ranges : (int, (int * int) option) Hashtbl.t;
       (** The range of each variable under [facts], once computed. *)
-  assigned : (int, unit) Hashtbl.t;
-      (** The variables assigned so far, whose facts no longer hold. *)
+  assigned : (int, int) Hashtbl.t;
+      (** The variables assigned so far, each with the count of {!field-writes}
+          at its last assignment: its facts stated before it no longer hold. *)
+  mutable writes : int;  (** The assignments so far. *)
 }
 
 (* {1 Ranges}
@@ -618,23 +620,33 @@ let rec range_of cx (v : Ir.var) =
       Hashtbl.replace cx.ranges v.id r;
       r
 
-let unassigned cx = List.filter (fun (x, _) -> not (Hashtbl.mem cx.assigned x))
-
-(* [k ()] where [placed] holds. *)
+(* [k ()] where [placed] holds. Past [k], the facts before it hold but those
+   of the variables [k] assigns: a fact of a variable assigned before [k]
+   was stated after that assignment, where {!forget} dropped the older ones. *)
 let placing cx placed k =
-  let saved = cx.facts in
+  let saved = cx.facts and writes = cx.writes in
   let placed = List.map (fun ((x : Ir.var), r) -> (x.id, r)) placed in
   cx.facts <- placed @ saved;
   Hashtbl.reset cx.ranges;
   let r = k () in
-  cx.facts <- unassigned cx saved;
+  cx.facts <-
+    List.filter
+      (fun (x, _) ->
+        match Hashtbl.find_opt cx.assigned x with
+        | Some w -> w <= writes
+        | None -> true)
+      saved;
   Hashtbl.reset cx.ranges;
   r
 
 (* What the facts state of each of [xs] no longer holds: it is assigned. *)
 let forget cx (xs : Ir.var list) =
-  List.iter (fun (x : Ir.var) -> Hashtbl.replace cx.assigned x.id ()) xs;
-  cx.facts <- unassigned cx cx.facts;
+  cx.writes <- cx.writes + 1;
+  List.iter (fun (x : Ir.var) -> Hashtbl.replace cx.assigned x.id cx.writes) xs;
+  cx.facts <-
+    List.filter
+      (fun (x, _) -> not (List.exists (fun (v : Ir.var) -> v.id = x) xs))
+      cx.facts;
   Hashtbl.reset cx.ranges
 
 (* Where a window of [n] bytes at [at] in its window lies: the bytes of that
@@ -1063,6 +1075,7 @@ let fn ~taken (f : Ir.fn) =
       facts = [];
       ranges = Hashtbl.create 64;
       assigned = Hashtbl.create 16;
+      writes = 0;
     }
   in
   let body = go cx ~acc:(ref 0) ~used:(ref 0) ~tail:true ~ret:f.ret f.body in
