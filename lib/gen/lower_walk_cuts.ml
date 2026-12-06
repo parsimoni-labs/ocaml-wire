@@ -175,6 +175,13 @@ let required_def (f : Ir.fn) (v : Ir.var) =
 (* The terms the jumps to a join pass its parameter [x], of [args]. *)
 let passed args x = Option.value ~default:[] (List.assq_opt x args)
 
+(* The windows [f] requires an extent of, each with the variable that
+   counts its bytes. *)
+let required_spans (f : Ir.fn) =
+  List.filter_map
+    (function Ir.Spans (w, n) -> Some (w.id, n) | _ -> None)
+    f.requires
+
 (* The parameters of [f] in [sc], with what [f] requires of each. *)
 let declare_params sc ~next (f : Ir.fn) =
   let known =
@@ -182,11 +189,7 @@ let declare_params sc ~next (f : Ir.fn) =
       (function Ir.Holds (w, n) -> Some (w.id, n) | _ -> None)
       f.requires
   in
-  let spans =
-    List.filter_map
-      (function Ir.Spans (w, n) -> Some (w.id, n) | _ -> None)
-      f.requires
-  in
+  let spans = required_spans f in
   List.iter
     (fun (_, (v : Ir.var)) ->
       declare sc ~order:(next ())
@@ -202,6 +205,7 @@ let scope (f : Ir.fn) =
     !n
   in
   declare_params sc ~next f;
+  let spans = required_spans f in
   let value (v : Ir.var) = if window_ty v then Fixed else Value in
   let rec go (e : Ir.t) =
     (match e with
@@ -221,9 +225,12 @@ let scope (f : Ir.fn) =
         declare sc ~order:(next ()) ~known ?span (Window { of_; at }) win;
         Option.iter (declare sc ~order:(next ()) Fixed) rest
     | Within { win; of_; at; known; _ } ->
-        declare sc ~order:(next ()) ~known ?span:(span_at sc of_ at)
-          (Window { of_; at })
-          win
+        let span =
+          match List.assoc_opt win.id spans with
+          | Some n -> Some n
+          | None -> span_at sc of_ at
+        in
+        declare sc ~order:(next ()) ~known ?span (Window { of_; at }) win
     | e ->
         List.iter
           (fun x -> declare sc ~order:(next ()) (value x) x)
