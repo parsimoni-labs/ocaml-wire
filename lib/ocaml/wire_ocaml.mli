@@ -269,7 +269,7 @@ module type S = sig
 
   val encode : record -> bytes -> off:int -> unit
   (** [encode r buf ~off] writes [r] at [off] in [buf]. Raises
-      [Invalid_argument] where the codec's encoder does. *)
+      [Invalid_argument] where {!Wire.Codec.encode} does. *)
 end
 
 (** A module of a codec of constant size. *)
@@ -277,9 +277,9 @@ module type FIXED = sig
   include S
 
   val check : bytes -> off:int -> (t, Wire.Error.t) result
-  (** [check buf ~off] is the view of the record at [off] in [buf], as
-      {!Wire.View.check} makes it, or the codec's error. It never raises: a
-      negative [off] or a record [buf] does not hold is an
+  (** [check buf ~off] is the view of the record at [off] in [buf], or the error
+      {!Wire.View.check} answers for the same bytes. It never raises: a negative
+      [off] or a record [buf] does not hold is an
       {!Wire.Error.constructor-Unexpected_eof} at [off]. *)
 end
 
@@ -291,9 +291,9 @@ module type VARIABLE = sig
   val check : ?len:int -> bytes -> off:int -> (t, Wire.Error.t) result
   (** [check ~len buf ~off] is the view of the record at [off] in the [len]
       bytes there (defaults to the bytes from [off] to the end of [buf]), or the
-      codec's error on those bytes. It never raises: a negative [off] or a
-      window [buf] does not hold is an {!Wire.Error.constructor-Unexpected_eof}
-      at [off]. *)
+      error {!Wire.View.check} answers for those bytes. It never raises: a
+      negative [off] or a window [buf] does not hold is an
+      {!Wire.Error.constructor-Unexpected_eof} at [off]. *)
 end
 
 (** The fold [fold] of a module generated with [~folds:[ fold fields ]], and the

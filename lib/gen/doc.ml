@@ -186,13 +186,15 @@ let list (t : Target.t) items =
 (* What the members of a module of [t] answer on bad input. *)
 let errors (t : Target.t) =
   if t.rustdoc then
-    "A check or a decoder answers the codec's error, an [`Error`], and never \
-     panics on its input; [`encode`] answers the error the codec's encoder \
-     refuses a record with."
+    "A check or a decoder answers the error of bad bytes as an [`Error`], the \
+     one `Wire.View.check` answers for the codec, and never panics on its \
+     input; [`encode`] answers an [`Error`] for a record `Wire.Codec.encode` \
+     refuses."
   else
-    "A check or a decoder answers the codec's error, a [Wire_runtime.Error.t], \
-     and never raises it; {!val-encode} raises [Invalid_argument] where the \
-     codec's encoder does."
+    "A check or a decoder answers the error of bad bytes as a \
+     {!Wire_runtime.Error.t}, the one [Wire.View.check] answers for the codec, \
+     and never raises; {!val-encode} raises [Invalid_argument] where \
+     [Wire.Codec.encode] does."
 
 let modl (t : Target.t) ~codec ~record ~maps = function
   | Some ((plan : Plan.t), size) ->
@@ -234,7 +236,9 @@ let modl (t : Target.t) ~codec ~record ~maps = function
          with its errors, by code that %s: a check, its view and the accessor \
          of each field, which read a record in place, and the decoder and \
          encoder of whole records. A check, a decoder or an accessor never %s \
-         on bad input: a check refuses it, a decoder answers the codec's \
-         error."
+         on bad input: a check or a decoder answers its error as %s, the one \
+         %s answers for the codec."
         record (code t codec) (needs t)
         (if t.rustdoc then "panics" else "raises")
+        (if t.rustdoc then "an [`Error`]" else "a {!Wire_runtime.Error.t}")
+        (code t "Wire.View.check")
