@@ -115,13 +115,25 @@ let test_decode_scalars_agree_with_get () =
     [ ("bits u8", U8); ("bits u16", U16); ("bits u16be", U16be) ]
 
 (* The fixed fields are read with no check of their own, so the offset is
-   checked first, in a way that cannot overflow. *)
+   checked first, in a way that cannot overflow. A negative offset is the end
+   of input there, as [View.check] answers it. *)
 let test_decode_offset_out_of_range () =
   let c = Codec.v "Two" Fun.id Codec.[ Field.v "x" uint16be $ Fun.id ] in
   let buf = Bytes.make 4 '\x00' in
-  (match Codec.decode c buf ~off:(-1) with
-  | exception Invalid_argument _ -> ()
-  | _ -> Alcotest.fail "decode at -1: expected Invalid_argument");
+  let eof =
+    Error.
+      { at = -1; field = []; kind = Unexpected_eof { expected = 2; got = 0 } }
+  in
+  let error = function
+    | Ok _ -> Alcotest.fail "at -1: expected an error"
+    | Error e -> e
+  in
+  Alcotest.(check bool)
+    "decode at -1" true
+    (Error.equal eof (error (Codec.decode c buf ~off:(-1))));
+  Alcotest.(check bool)
+    "check at -1" true
+    (Error.equal eof (error (View.check c buf ~off:(-1))));
   match Codec.decode c buf ~off:(max_int - 1) with
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "decode at max_int - 1: expected an error"
