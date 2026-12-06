@@ -707,17 +707,19 @@ let rec case_pattern loc v p locals =
 let closure cname env e =
   match e.pexp_desc with
   | Pexp_function (params, _, Pfunction_body body) ->
+      (* A locally abstract type, as [(type a)], only types the
+         parameters after it: the walk does not read types. *)
       let params =
-        List.map
+        List.filter_map
           (fun p ->
             match p.pparam_desc with
-            | Pparam_val (((Nolabel | Labelled _) as l), None, pat) -> (l, pat)
+            | Pparam_val (((Nolabel | Labelled _) as l), None, pat) ->
+                Some (l, pat)
             | Pparam_val (Optional l, _, _) ->
                 fail_unsupported p.pparam_loc "optional parameter ?%s" l
             | Pparam_val (_, Some _, _) ->
                 fail_unsupported p.pparam_loc "parameter with a default"
-            | Pparam_newtype _ ->
-                fail_unsupported p.pparam_loc "locally abstract type parameter")
+            | Pparam_newtype _ -> None)
           params
       in
       Closure { cname; params; body; locals = env.locals; scope = env.scope }
