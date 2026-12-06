@@ -6,16 +6,7 @@
 (executable
  (name gen_rs)
  (modules gen_rs)
- (libraries
-  schemas
-  space
-  gateway_workload
-  wire
-  wire.ocaml
-  wire.rust
-  wire.gen
-  wire_rust_next
-  fmt))
+ (libraries schemas space gateway_workload wire wire.rust wire.gen fmt))
 
 (rule
  (enabled_if

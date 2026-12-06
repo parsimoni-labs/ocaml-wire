@@ -215,6 +215,7 @@ let rec ty env : Ir.ty -> string = function
   | Named n -> Refusal.refuse ~detail:n Named
   | String -> Refusal.refuse String
   | Slice -> Refusal.refuse Slice
+  | Fixed _ -> Refusal.refuse ~detail:"Fixed, the bytes of a field" String
   | Array _ -> Refusal.refuse Array
   | Ref _ -> Refusal.refuse Ref
   | List _ -> Refusal.refuse List

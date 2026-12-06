@@ -55,6 +55,13 @@ val root_names : string list
 (** [root_names] is the values the module of every codec defines at its top
     level. *)
 
+val sub_names : string list
+(** [sub_names] is the values the module of a record a field holds defines. *)
+
+val helper_names : string list
+(** [helper_names] is the helpers the module binds at its top level, which an
+    accessor of that name would shadow. *)
+
 val module_of_codec : string -> string
 (** [module_of_codec name] is the module of the records of the codec [name]:
     [CapturedIPv4] is [Captured_ipv4]. *)

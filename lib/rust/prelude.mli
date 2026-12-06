@@ -30,6 +30,6 @@ val records : string
 val check : string
 (** [check] is [Check], the answer of a check, with its [is_ok] and [get]. *)
 
-val first_error : string
-(** [first_error] is the function of that name of a codec's own module: the
-    error of the record a check refused, the first the codec finds. *)
+val arrays : string
+(** [arrays] is [arr] and [fix], the bytes of a field of constant size as an
+    array and as a borrowed array, from a slice. *)

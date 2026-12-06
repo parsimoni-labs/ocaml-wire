@@ -284,6 +284,7 @@ let rec ty ?(quote = false) ?(boxed = false) cx (t : Ir.ty) =
   | Carrier c -> Fmt.str "%s.%s.t" rt (carrier_module c)
   | String -> "string"
   | Slice -> "Bytesrw.Bytes.Slice.t"
+  | Fixed (_, t) -> ty ~quote ~boxed cx t
   | Window -> "bytes"
   | Array t -> arg t ^ " array"
   | Ref t -> arg t ^ " ref"
@@ -318,8 +319,8 @@ let rec polys acc (t : Ir.ty) =
   | Tuple ts -> List.fold_left polys acc ts
   | Result (a, b) -> polys (polys acc a) b
   | Fun (args, r) -> polys (List.fold_left polys acc (List.map snd args)) r
-  | Rep _ | Bool | Unit | Carrier _ | String | Slice | Window | Named _
-  | Lanes _ | Err ->
+  | Rep _ | Bool | Unit | Carrier _ | String | Slice | Fixed _ | Window
+  | Named _ | Lanes _ | Err ->
       acc
 
 (* {1 Integers} *)
@@ -770,8 +771,9 @@ let rec term env ~tail (e : Ir.t) =
   | Length v -> (
       match v.ty with
       | Array _ -> Fmt.str "(Array.length %s)" (var env v)
-      | String -> Fmt.str "(String.length %s)" (var env v)
-      | Slice -> Fmt.str "(Bytesrw.Bytes.Slice.length %s)" (var env v)
+      | String | Fixed (_, String) -> Fmt.str "(String.length %s)" (var env v)
+      | Slice | Fixed (_, Slice) ->
+          Fmt.str "(Bytesrw.Bytes.Slice.length %s)" (var env v)
       | List _ -> Fmt.str "(List.length %s)" (var env v)
       | _ -> Fmt.str "(Bytes.length %s)" (var env v))
   | Index (a, i) -> Fmt.str "(Array.unsafe_get %s %s)" (var env a) (expr env i)
@@ -1438,7 +1440,7 @@ let rec printer variants (t : Ir.ty) =
   | Bool -> "Format.pp_print_bool"
   | Carrier (F32 | F64) -> "float"
   | Carrier c -> Fmt.str "%s.%s.pp" rt (carrier_module c)
-  | String -> "string"
+  | String | Fixed (_, String) -> "string"
   | Slice ->
       "(fun ppf s -> Format.pp_print_string ppf (String.escaped \
        (Bytesrw.Bytes.Slice.to_string s)))"

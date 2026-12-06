@@ -404,7 +404,26 @@ let rust_only label c msg =
            %s"
           label msg
 
+(* Op 8, of [Schemas.checked] alone, whose records break its constraints:
+   the record its accessors read with no check, from a view the crate
+   builds, then encoded. *)
+let raw c =
+  if c.label <> "checked" then ""
+  else
+    let fields =
+      List.map (fun (_, n) -> Fmt.str "%s: v.%s()" (ident n) (ident n)) c.names
+    in
+    Fmt.str
+      "            8 => {\n\
+      \                let v = m::View { buf, off: 0 };\n\
+      \                let r = m::Record { %s };\n\
+      \                match m::encode(&r, out, off) { Ok(()) => 0, Err(e) => \
+       err(e, res, txt) }\n\
+      \            }\n"
+      (String.concat ", " fields)
+
 let pp_case ppf c =
+  let raw = raw c in
   let m = Fmt.str "c%d" c.id in
   List.iter
     (fun (name, _) ->
@@ -468,15 +487,7 @@ let pp_case ppf c =
     \                }@\n\
     \                Err(e) => 200 + err(e, res, txt),@\n\
     \            },@\n\
-    \            8 => {@\n\
-    \                let k = m::at(buf, 0);@\n\
-    \                match if k.is_ok() { m::of_view(k.get()) } else { None } {@\n\
-    \                    Some(r) => match m::encode(&r, out, off) { Ok(()) => \
-     0, Err(e) => err(e, res, txt) },@\n\
-    \                    None => -4,@\n\
-    \                }@\n\
-    \            }@\n\
-    \            4 => {@\n\
+     %s            4 => {@\n\
     \                if neg { return 0; }@\n\
     \                let c = %s;@\n\
     \                if c.is_ok() {@\n\
@@ -486,7 +497,7 @@ let pp_case ppf c =
     \                    0@\n\
     \                }@\n\
     \            }@\n"
-    check c.view;
+    raw check c.view;
   Fmt.pf ppf "            _ => match sel {@\n";
   List.iteri (Diff_glue.pp_rust_fold ppf) c.folds;
   Fmt.pf ppf

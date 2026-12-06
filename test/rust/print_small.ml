@@ -3,5 +3,5 @@
 
 let () =
   match Sys.argv with
-  | [| _; "nodes" |] -> print_string (Wire_rust_next.print Small_ir.nodes)
-  | _ -> print_string (Wire_rust_next.print Small_ir.small)
+  | [| _; "nodes" |] -> print_string (Wire_rust.print Small_ir.nodes)
+  | _ -> print_string (Wire_rust.print Small_ir.small)

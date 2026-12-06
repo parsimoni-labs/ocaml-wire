@@ -10,7 +10,34 @@
 module Ir = Wire_gen.Ir
 
 let refuse fmt = Fmt.invalid_arg ("Print_rust.rs: " ^^ fmt)
-let ident = Wire.Private.Names.rust_ident
+
+module Names = Wire.Private.Names
+
+(* The name a field was given, from the OCaml label lowering names it by:
+   [type_] is the field [type], escaped for OCaml. *)
+let unlabel s =
+  let n = String.length s in
+  let stem = if n > 0 then String.sub s 0 (n - 1) else s in
+  if
+    n > 0
+    && s.[n - 1] = '_'
+    && Names.escapes (Names.ocaml_keywords @ Names.oxcaml_keywords) stem
+  then stem
+  else s
+
+(* As Wire_rust documents: the field's name, escaped for Rust. *)
+let ident s = Names.rust_ident (unlabel s)
+
+(* The name of an accessor, which Records escapes where it is a value of the
+   OCaml module: Rust's are methods, which no value shadows, and [size] is
+   [size]. *)
+let member s =
+  let module Rc = Wire_gen.Records in
+  let n = String.length s in
+  let reserved = Rc.helper_names @ Rc.root_names @ Rc.sub_names in
+  if n > 1 && s.[n - 1] = '_' && Names.escapes reserved (String.sub s 0 (n - 1))
+  then ident (String.sub s 0 (n - 1))
+  else ident s
 
 (* {1 Literals and types} *)
 
@@ -70,7 +97,12 @@ let path ~last name =
   | [] -> last name
   | x :: up -> String.concat "::" (List.rev_map ident up @ [ last x ])
 
-let type_name n = path ~last:String.capitalize_ascii n
+(* A type of the module: a view, [t], is [View], as Wire_rust names it. *)
+let type_ident = function "t" -> "View" | n -> String.capitalize_ascii n
+let type_name n = path ~last:type_ident n
+
+(* The [Check] of the view [n]: [ipv4.t] is [ipv4::Check]. *)
+let check_name n = path ~last:(fun _ -> "Check") n
 
 let helpers =
   [
@@ -86,11 +118,17 @@ let helpers =
     "zeros";
     "lsl";
     "lsr";
+    "arr";
+    "fix";
   ]
 
 (* A function of the module, named apart from the prelude's helpers: the
    walk's [refused] is [refused_] beside the prelude's [refused]. *)
-let fn_ident n = ident (if List.mem n helpers then n ^ "_" else n)
+let fn_ident n =
+  if String.starts_with ~prefix:"set_" n then
+    "set_" ^ member (String.sub n 4 (String.length n - 4))
+  else ident (if List.mem n helpers then n ^ "_" else n)
+
 let fn_name n = path ~last:fn_ident n
 
 (* The name at the end of the path [n]. *)
@@ -99,15 +137,24 @@ let base n = List.hd (List.rev (String.split_on_char '.' n))
 (* The key of a type of the module: its own name, without the path. *)
 let type_key n = String.capitalize_ascii (base n)
 
-(* The constructor [n] of a variant of the module, named by its type's path,
-   [Body.t.Case_1], as [body::T::Case_1]. *)
-let constructor n =
-  match List.rev (String.split_on_char '.' n) with
-  | c :: t :: up when t <> "" && Char.lowercase_ascii t.[0] = t.[0] ->
-      Some
-        (String.concat "::"
-           (List.rev_map ident up @ [ String.capitalize_ascii t; c ]))
-  | _ -> None
+(* A case of a variant in CamelCase, as Wire_rust names it: [Add_order] is
+   [AddOrder], each name of [cases] made apart from the ones before. *)
+let case_names cases =
+  let camel c =
+    let v =
+      String.concat ""
+        (List.map String.capitalize_ascii (String.split_on_char '_' c))
+    in
+    if v = "Self" then "Self_" else v
+  in
+  let rec go taken = function
+    | [] -> []
+    | c :: rest ->
+        let rec unique v = if List.mem v taken then unique (v ^ "_") else v in
+        let v = unique (camel c) in
+        (c, v) :: go (v :: taken) rest
+  in
+  go [] cases
 
 (* {1 The module}
 
@@ -217,6 +264,26 @@ let key m tbl n =
 let find_record m n = Hashtbl.find_opt m.records (key m m.records n)
 let find_variant m n = Hashtbl.find_opt m.variants (key m m.variants n)
 
+(* The case [c] of the variant [v]. *)
+let case m v c =
+  match find_variant m v with
+  | Some cases -> (
+      match List.assoc_opt c (case_names (List.map fst cases)) with
+      | Some c -> c
+      | None -> c)
+  | None -> c
+
+(* The constructor [n] of a variant of the module, named by its type's path,
+   [body.t.Add_order], as [body::View::AddOrder]. *)
+let constructor m n =
+  match List.rev (String.split_on_char '.' n) with
+  | c :: t :: up when t <> "" && Char.lowercase_ascii t.[0] = t.[0] ->
+      let v = String.concat "." (List.rev (t :: up)) in
+      Some
+        (String.concat "::"
+           (List.rev_map ident up @ [ type_ident t; case m v c ]))
+  | _ -> None
+
 (* Whether the type [n] borrows: the submodule's own where it defines one,
    borrowing or not. *)
 let borrowed m n =
@@ -225,9 +292,21 @@ let borrowed m n =
     Hashtbl.mem m.borrows own
   else Hashtbl.mem m.borrows (key m m.borrows n)
 
+(* The type [n] in a signature of the submodule printed: one of another
+   submodule by its path from the top, as Wire_rust writes it. *)
+let outer m n =
+  let own =
+    Hashtbl.mem m.records (m.scope ^ n) || Hashtbl.mem m.variants (m.scope ^ n)
+  in
+  if m.scope = "" || own || not (String.contains n '.') then type_name n
+  else
+    let depth = List.length (String.split_on_char '.' m.scope) - 1 in
+    String.concat "" (List.init depth (fun _ -> "super::")) ^ type_name n
+
 let rec borrows m (t : Ir.ty) =
   match t with
   | Slice | Window | Array _ -> true
+  | Fixed (_, t) -> borrows m t
   | Named n -> borrowed m n
   | Option t | List t | Ref t -> borrows m t
   | Tuple l -> List.exists (borrows m) l
@@ -348,6 +427,8 @@ let rec ty m ~lt ~top (t : Ir.ty) =
   | Carrier c -> carrier_ty c
   | String -> "&'static str"
   | Slice | Window -> Fmt.str "&%s [u8]" lt
+  | Fixed (n, String) -> Fmt.str "[u8; %d]" n
+  | Fixed (n, _) -> Fmt.str "&%s [u8; %d]" lt n
   | Array (Rep Int) -> Fmt.str "&%s [usize]" lt
   | Array t -> Fmt.str "&%s [%s]" lt (ty' t)
   | Ref t -> Fmt.str "&mut %s" (ty' t)
@@ -357,8 +438,8 @@ let rec ty m ~lt ~top (t : Ir.ty) =
   | Tuple [ t ] -> ty' t
   | Tuple l -> Fmt.str "(%s)" (String.concat ", " (List.map ty' l))
   | Result (a, b) -> Fmt.str "Result<%s, %s>" (ty' a) (ty' b)
-  | Named n when borrowed m n -> Fmt.str "%s<%s>" (type_name n) lt
-  | Named n -> type_name n
+  | Named n when borrowed m n -> Fmt.str "%s<%s>" (outer m n) lt
+  | Named n -> outer m n
   | Poly s -> String.uppercase_ascii s
   | Fun (args, r) ->
       let args = String.concat ", " (List.map (fun (_, t) -> ty' t) args) in
@@ -375,8 +456,8 @@ let rec polys (t : Ir.ty) =
   | Tuple l -> List.concat_map polys l
   | Result (a, b) -> polys a @ polys b
   | Fun (args, r) -> List.concat_map (fun (_, t) -> polys t) args @ polys r
-  | Rep _ | Bool | Unit | Carrier _ | String | Slice | Window | Named _
-  | Lanes _ | Err ->
+  | Rep _ | Bool | Unit | Carrier _ | String | Slice | Fixed _ | Window
+  | Named _ | Lanes _ | Err ->
       []
 
 let is_fun : Ir.ty -> bool = function
@@ -449,6 +530,10 @@ type cx = {
   exit : exit;
   in_join : bool;
   ind : int;
+  want : Ir.ty option;
+      (** The type the value printed takes, where it holds bytes of a constant
+          size: a tail of the function, a [let], an element. *)
+  ret : Ir.ty;  (** The function's. *)
 }
 
 let fresh cx base =
@@ -487,11 +572,12 @@ let line cx b fmt =
 (* A local's annotation: the scalars', so a literal takes its type. *)
 let annot cx (v : Ir.var) =
   match v.ty with
-  | Rep _ | Bool | Carrier _ -> ": " ^ ty cx.m ~lt:"'_" ~top:false v.ty
+  | Rep _ | Bool | Carrier _ | Fixed _ ->
+      ": " ^ ty cx.m ~lt:"'_" ~top:false v.ty
   | _ -> ""
 
 let var cx (v : Ir.var) =
-  if cx.self = Some v.id then "self"
+  if cx.self = Some v.id then "(*self)"
   else
     match (Hashtbl.find_opt cx.wins v.id, v.ty) with
     | Some Copy, _ -> Fmt.str "(&%s[..])" (name cx v)
@@ -743,9 +829,63 @@ let moves m (v : Ir.var) =
   | Named _ | List _ | Option (Named _ | List _) -> not (copyable m v.ty)
   | _ -> false
 
+(* Whether [n] is a view of a record, which a check answers. *)
+let is_view m n = base n = "t" && Option.is_some (find_record m n)
+
+let rec returns : Ir.t -> bool = function
+  | Return _ | Fail _ -> true
+  | Lambda _ -> false
+  | e -> List.exists returns (children e)
+
+(* The signature a public function shows, as Wire_rust documents it, where
+   it is not the tree's: positions and sizes are [usize]s, a record is
+   borrowed, and an optional view is the [Check] of its record, which
+   answers the record's [View]. [`Ret] is the type the function shows and
+   how its body's value becomes one. *)
+let shown m (f : Ir.fn) =
+  match f.ret with
+  | Option (Named n) when is_view m n ->
+      Some (Fmt.str "%s<'a>" (check_name n), Fmt.str "%s(%s)" (check_name n))
+  | Result (Rep Int, Err) when not (List.mem Ir.Method f.attrs) ->
+      Some ("Result<usize, Error>", Fmt.str "%s.map(|n| n as usize)")
+  | _ -> None
+
+let plain cx = { cx with want = None }
+
+let has_fixed t =
+  let rec go (t : Ir.ty) =
+    match t with
+    | Fixed _ -> true
+    | Array t | Ref t | Option t | List t -> go t
+    | Tuple l -> List.exists go l
+    | Result (a, c) -> go a || go c
+    | _ -> false
+  in
+  go t
+
+(* The [n] bytes [s] starts with, a copy or borrowed as [k] says. *)
+let array n (k : Ir.ty) s =
+  match k with
+  | String -> Fmt.str "arr::<%d>(&(%s)[..])" n s
+  | _ -> Fmt.str "fix::<%d>(&(%s)[..])" n s
+
+(* The type of [e] where the module states it. *)
+let rec ty_of cx (e : Ir.t) : Ir.ty option =
+  match e with
+  | Var v -> Some v.ty
+  | Call (f, _) ->
+      Option.map (fun (c : Ir.fn) -> c.ret) (Hashtbl.find_opt cx.m.fns f)
+  | Get (a, f) -> (
+      match ty_of cx a with
+      | Some (Named n) -> Option.bind (find_record cx.m n) (List.assoc_opt f)
+      | _ -> None)
+  | _ -> None
+
 let rec expr cx (e : Ir.t) =
   match e with
   | _ when is_block e -> block cx e
+  | If _ | Switch _ | Match _ | Each _ -> control cx e
+  | _ when Option.is_some cx.want -> expr { cx with want = None } e
   | Var v -> var cx v
   | Int (r, n) -> int_lit r n
   | Bool b -> string_of_bool b
@@ -775,9 +915,10 @@ let rec expr cx (e : Ir.t) =
 and control cx (e : Ir.t) =
   match e with
   | If (c, a, b) ->
-      Fmt.str "if %s %s else %s" (expr cx c) (block cx a) (block cx b)
+      Fmt.str "if %s %s else %s" (expr (plain cx) c) (block cx a) (block cx b)
   | Switch (t, cases, d) ->
-      arms cx (expr cx t)
+      arms cx
+        (expr (plain cx) t)
         (List.map (fun (k, e) -> (string_of_int k, e)) cases @ [ ("_", d) ])
   | Match (t, cases) -> match_ cx t cases
   | While (c, body) ->
@@ -793,13 +934,25 @@ and control cx (e : Ir.t) =
   | Rt (f, args) -> rt cx f args
   | Extern p -> refuse "the extern map %s: Rust cannot call OCaml" p
   | Apply (f, args) ->
-      Fmt.str "%s(%s)" (atom (expr cx f)) (args_of cx (List.map snd args))
+      let params =
+        match f with
+        | Var { ty = Fun (ps, _) | Option (Fun (ps, _)); _ } -> List.map snd ps
+        | _ -> []
+      in
+      let arg i (_, a) =
+        match List.nth_opt params i with
+        | Some t -> coerce cx t a
+        | None -> expr cx a
+      in
+      Fmt.str "%s(%s)"
+        (atom (expr cx f))
+        (String.concat ", " (List.mapi arg args))
   | Make (n, args) -> construct cx n args
   | Get (a, f) -> Fmt.str "%s.%s" (atom (expr cx a)) (ident f)
   | Err { at; field; error } -> err cx at field error
   | Fail a -> leave cx a
   | Return a when cx.in_join -> refuse "Return inside a join: %s" (expr cx a)
-  | Return a -> Fmt.str "return %s" (expr cx a)
+  | Return a -> Fmt.str "return %s" (coerce cx cx.ret a)
   | Invalid_arg s -> Fmt.str "panic!(\"{}\", %s)" (rust_string s)
   | Str s -> rust_string s
   | Lane _ -> refuse "a lane operation: Rust has no SIMD lanes"
@@ -820,18 +973,19 @@ and block cx e =
 
 (* The statements of [e], its value [k] of the last. *)
 and stmts cx b ~k (e : Ir.t) =
+  let cx = if k = Discard then plain cx else cx in
   match e with
   | Let (v, a, body) ->
-      let x = expr cx a in
+      let x = coerce cx v.ty a in
       alias cx v a;
       line cx b "let %s%s = %s;" (name cx v) (annot cx v) x;
       stmts cx b ~k body
   | Mut (v, a, body) ->
-      let x = expr cx a in
+      let x = coerce cx v.ty a in
       line cx b "let mut %s%s = %s;" (name cx v) (annot cx v) x;
       stmts cx b ~k body
   | Let_tuple (vs, a, body) ->
-      let x = expr cx a in
+      let x = expr (plain cx) a in
       line cx b "let %s = %s;" (tuple_pat cx vs) x;
       stmts cx b ~k body
   | Seq [] -> ()
@@ -852,7 +1006,36 @@ and stmts cx b ~k (e : Ir.t) =
       join cx b ~k { j = name; params; j_body = body; j_in = in_ }
   | Catch { body; err; eof; handler } ->
       catch cx b ~k { c_body = body; err; eof; handler }
-  | e -> line cx b "%s" (finish k ~statement:(is_effect e) (expr cx e))
+  | e ->
+      let x =
+        match cx.want with Some t -> coerce cx t e | None -> expr cx e
+      in
+      line cx b "%s" (finish k ~statement:(is_effect e) x)
+
+(* [e] as a value of [t]: where [t] holds bytes of a constant size, the
+   arrays the module's functions answer and its records hold, made of the
+   slices that lowering reads them as. A branch of [e] takes the type
+   itself. *)
+and coerce cx (t : Ir.ty) (e : Ir.t) =
+  let x () = expr (plain cx) e in
+  if (not (has_fixed t)) || ty_of cx e = Some t then x ()
+  else
+    match (t, e) with
+    | _, (If _ | Switch _ | Match _ | Each _) ->
+        expr { cx with want = Some t } e
+    | _, _ when is_block e -> expr { cx with want = Some t } e
+    | Fixed (n, String), Make ("[]", []) -> Fmt.str "[0u8; %d]" n
+    | Fixed (n, _), Make ("[]", []) -> Fmt.str "&[0u8; %d]" n
+    | Fixed (n, k), _ -> array n k (x ())
+    | Option t', Make ("Some", [ a ]) -> Fmt.str "Some(%s)" (coerce cx t' a)
+    | Option _, Make ("None", []) -> "None"
+    | Option (Fixed (n, k)), _ ->
+        Fmt.str "(%s).map(|a| %s)" (x ()) (array n k "a")
+    | Result (a, _), Make ("Ok", [ v ]) -> Fmt.str "Ok(%s)" (coerce cx a v)
+    | Result (_, c), Make ("Err", [ v ]) -> Fmt.str "Err(%s)" (coerce cx c v)
+    | Tuple ts, Tuple es when List.length ts = List.length es ->
+        Fmt.str "(%s)" (String.concat ", " (List.map2 (coerce cx) ts es))
+    | _ -> x ()
 
 (* The arms of a [match] on [scrut]. *)
 and arms cx scrut cases =
@@ -872,19 +1055,19 @@ and match_ cx t cases =
     match t with
     | Var ({ ty = Option (Fun _); _ } as v) -> Fmt.str "%s.as_mut()" (var cx v)
     | Var v when moves cx.m v -> Fmt.str "%s.clone()" (var cx v)
-    | _ -> expr cx t
+    | _ -> expr (plain cx) t
   in
   let enum =
-    match t with Var { ty = Named n; _ } -> Some (type_name n) | _ -> None
+    match t with Var { ty = Named n; _ } -> Some (n, type_name n) | _ -> None
   in
   let case (c, vs, body) =
     let ctor =
-      match (c, enum, constructor c) with
+      match (c, enum, constructor cx.m c) with
       | _, _, Some c -> c
       | ("Some" | "None" | "Ok" | "Err"), _, _ | _, None, _ -> c
-      | _, Some e, _ -> Fmt.str "%s::%s" e c
+      | _, Some (n, e), _ -> Fmt.str "%s::%s" e (case cx.m n c)
     in
-    let usize = enum = Some "Records" in
+    let usize = Option.map snd enum = Some "Records" in
     let bind (v : Ir.var) =
       match v.ty with
       | Rep Int when usize ->
@@ -926,6 +1109,11 @@ and converted cx conv e ~k =
    their offsets and lengths, the elements of a list a copy of each;
    [collect] pushes each value on a [Vec]. *)
 and each cx { vars; over; e_body = body; collect } =
+  let cx =
+    match (collect, cx.want) with
+    | true, Some (List t) -> { cx with want = Some t }
+    | _ -> plain cx
+  in
   let size (n : Ir.t) =
     match n with
     | Int (_, n) -> Int64.to_string n
@@ -1021,22 +1209,79 @@ and lambda cx params body =
 (* A call of a function of the module: a method on its receiver, a mutable
    local by [&mut] where the callee takes a [Ref]. *)
 and call cx f args =
-  let callee = Hashtbl.find_opt cx.m.fns f in
+  (* The function [f] names: a method of its receiver's module, else the
+     module printed's own, else the one of that path from the top. *)
+  let callee =
+    let find k = Hashtbl.find_opt cx.m.fns k in
+    let scope n =
+      let own = cx.m.scope ^ n in
+      let n =
+        if Hashtbl.mem cx.m.records own || not (String.contains n '.') then own
+        else n
+      in
+      match String.rindex_opt n '.' with
+      | Some i -> String.sub n 0 (i + 1)
+      | None -> ""
+    in
+    let meth =
+      match args with
+      | (_, Ir.Var { ty = Named n; _ }) :: _ -> (
+          match find (scope n ^ f) with
+          | Some c when List.mem Ir.Method c.attrs -> Some c
+          | _ -> None)
+      | _ -> None
+    in
+    match meth with
+    | Some _ -> meth
+    | None -> (
+        match find (cx.m.scope ^ f) with Some c -> Some c | None -> find f)
+  in
   let param i =
     Option.bind callee (fun (c : Ir.fn) -> List.nth_opt c.params i)
   in
   let arg i (_, a) =
     match param i with
     | Some (_, { ty = Ref _; _ }) -> "&mut " ^ expr cx a
+    | Some (_, p) when has_fixed p.ty -> coerce cx p.ty a
     | _ -> (
         match a with
         | Var v when moves cx.m v -> expr cx a ^ ".clone()"
         | _ -> expr cx a)
   in
   let args = List.mapi arg args in
+  (* A public function takes and answers what {!shown} says: the tree's
+     values go in and come back. *)
+  let args, back =
+    match callee with
+    | Some c when Option.is_some c.doc ->
+        let meth = List.mem Ir.Method c.attrs in
+        let shown_arg i a =
+          match List.nth_opt c.params i with
+          | _ when meth -> a
+          | Some (_, { ty = Rep Int; _ }) -> Fmt.str "((%s) as usize)" a
+          | Some (_, { ty = Named r; _ }) when base r = "record" -> "&" ^ atom a
+          | _ -> a
+        in
+        let back =
+          match shown cx.m c with
+          | Some (t, _) when String.length t > 5 && String.sub t 0 6 = "Result"
+            ->
+              Fmt.str "%s.map(|n| n as i64)"
+          | Some _ -> Fmt.str "%s.0"
+          | None -> Fun.id
+        in
+        (List.mapi shown_arg args, back)
+    | _ -> (args, Fun.id)
+  in
+  let p = fn_name f in
+  back
+  @@
   match (callee, args) with
+  | Some { body = Int _; params = []; _ }, [] when base f = "min_size" ->
+      Fmt.str "(%sMIN_SIZE as i64)"
+        (String.sub p 0 (String.length p - String.length "min_size"))
   | Some c, recv :: rest when List.mem Ir.Method c.attrs ->
-      Fmt.str "%s.%s(%s)" (atom recv) (ident c.name) (String.concat ", " rest)
+      Fmt.str "%s.%s(%s)" (atom recv) (member c.name) (String.concat ", " rest)
   | _ -> Fmt.str "%s(%s)" (fn_name f) (String.concat ", " args)
 
 and rt cx f args =
@@ -1045,8 +1290,8 @@ and rt cx f args =
       (* [put] into a window that is a buffer and an offset. *)
       match Hashtbl.find_opt cx.wins w.id with
       | Some (Pair { buf; at = a }) ->
-          Fmt.str "put(%s, %s + %s, %s)" buf a (expr cx at) (expr cx v)
-      | _ -> Fmt.str "put(%s, %s, %s)" (var cx w) (expr cx at) (expr cx v))
+          Fmt.str "put(%s, %s + %s, %s)" buf a (expr cx at) (bytes cx v)
+      | _ -> Fmt.str "put(%s, %s, %s)" (var cx w) (expr cx at) (bytes cx v))
   | "zeros", [ (_, (Var { ty = Window; _ } as w)); (_, n) ]
     when f = "Unchecked.zeros" ->
       (* Whether the [n] first bytes of a window are zero. *)
@@ -1061,6 +1306,12 @@ and rt cx f args =
         (expr cx w) (expr cx n)
   | _ -> rt_helper cx f args
 
+(* Bytes as a slice: an array of a record is one [put] writes. *)
+and bytes cx v =
+  match ty_of cx v with
+  | Some (Fixed (_, String)) -> Fmt.str "&%s[..]" (atom (expr cx v))
+  | _ -> expr cx v
+
 and rt_helper cx f args =
   if List.mem (base f) helpers then
     Fmt.str "%s(%s)" (base f) (args_of cx (List.map snd args))
@@ -1071,16 +1322,33 @@ and construct cx n args =
   | ("Some" | "Ok" | "Err"), [ a ] -> Fmt.str "%s(%s)" n (expr cx a)
   | "None", [] -> "None"
   | "[]", [] -> "Default::default()"
-  | _ when Option.is_some (constructor n) -> (
-      let c = Option.get (constructor n) in
-      match args with [] -> c | args -> Fmt.str "%s(%s)" c (args_of cx args))
+  | _ when Option.is_some (constructor cx.m n) -> (
+      let c = Option.get (constructor cx.m n) in
+      let tys =
+        match String.rindex_opt n '.' with
+        | None -> []
+        | Some i -> (
+            let v = String.sub n 0 i
+            and ctor = String.sub n (i + 1) (String.length n - i - 1) in
+            match Option.bind (find_variant cx.m v) (List.assoc_opt ctor) with
+            | Some tys when List.length tys = List.length args -> tys
+            | _ -> [])
+      in
+      let arg i a =
+        match List.nth_opt tys i with
+        | Some t -> coerce cx t a
+        | None -> expr cx a
+      in
+      match args with
+      | [] -> c
+      | args -> Fmt.str "%s(%s)" c (String.concat ", " (List.mapi arg args)))
   | _ -> (
       match find_record cx.m n with
       | Some fields when List.length fields = List.length args ->
           Fmt.str "%s { %s }" (type_name n)
             (String.concat ", "
                (List.map2
-                  (fun (f, _) a -> Fmt.str "%s: %s" (ident f) (expr cx a))
+                  (fun (f, t) a -> Fmt.str "%s: %s" (ident f) (coerce cx t a))
                   fields args))
       | Some fields ->
           refuse "Make %s of %d values: the record has %d fields" n
@@ -1338,15 +1606,34 @@ let receiver (f : Ir.fn) =
 
 let is_method (f : Ir.fn) = List.mem Ir.Method f.attrs
 
+(* [s] with each [sub] made [by]. *)
+let replace sub by s =
+  let n = String.length sub and b = Buffer.create (String.length s) in
+  let rec go i =
+    if i >= String.length s then ()
+    else if i + n <= String.length s && String.sub s i n = sub then begin
+      Buffer.add_string b by;
+      go (i + n)
+    end
+    else begin
+      Buffer.add_char b s.[i];
+      go (i + 1)
+    end
+  in
+  go 0;
+  Buffer.contents b
+
 let uniq l =
   List.fold_left (fun acc x -> if List.mem x acc then acc else x :: acc) [] l
   |> List.rev
 
 (* A function: [pub] where the interface shows it, [pub(crate)] where it
    hides it, so the module's other functions still call it. In an [impl] of
-   a type that borrows, the lifetime is the [impl]'s. *)
-let fn_ m b ind ~impl_lt (f : Ir.fn) =
-  let self = if is_method f then Some (snd (List.hd f.params)).id else None in
+   a type that borrows, the lifetime is the [impl]'s. A public function
+   takes the values {!shown} says and makes them the tree's first. A closure
+   the caller passes is a type parameter, as Rust's iterators take one. *)
+(* The context of the body of [f], indented once more than [ind]. *)
+let fn_cx m ind (f : Ir.fn) ~self =
   let cx =
     {
       m;
@@ -1358,44 +1645,135 @@ let fn_ m b ind ~impl_lt (f : Ir.fn) =
       exit = exit_of f;
       in_join = false;
       ind = ind + 1;
+      want = (if has_fixed f.ret then Some f.ret else None);
+      ret = f.ret;
     }
   in
   Hashtbl.replace cx.used "self" ();
-  let param (_, (v : Ir.var)) =
-    let set =
-      Hashtbl.mem m.sets v.id && match v.ty with Ref _ -> false | _ -> true
-    in
-    if self = Some v.id then if set then "mut self" else "self"
-    else
-      let t =
-        match v.ty with
-        | (Window | Slice) when writes cx v -> "&'a mut [u8]"
-        | t -> ty m ~lt:"'a" ~top:true t
-      in
-      Fmt.str "%s%s: %s"
-        (if set || is_fun v.ty then "mut " else "")
-        (name cx v) t
+  cx
+
+(* The parameter [v] of [f] as Rust declares it: a public function takes an
+   offset as [usize] and a record by reference, which [prologue] binds back;
+   a closure is a generic, which [closures] names. *)
+let fn_param cx (f : Ir.fn) ~public ~prologue ~closures (_, (v : Ir.var)) =
+  let m = cx.m in
+  let set =
+    Hashtbl.mem m.sets v.id && match v.ty with Ref _ -> false | _ -> true
   in
-  let params = List.map param f.params in
+  let mut_ = if set then "mut " else "" in
+  if cx.self = Some v.id then if set then "&mut self" else "&self"
+  else
+    let n = name cx v in
+    match v.ty with
+    | Rep Int when public && not (is_method f) ->
+        prologue := Fmt.str "let %s%s: i64 = %s as i64;" mut_ n n :: !prologue;
+        Fmt.str "%s: usize" n
+    | Named r when public && base r = "record" ->
+        let copy = if copyable m v.ty then "*" ^ n else n ^ ".clone()" in
+        prologue := Fmt.str "let %s%s = %s;" mut_ n copy :: !prologue;
+        Fmt.str "%s: &%s" n (ty m ~lt:"'_" ~top:false v.ty)
+    | Named r when type_key r = "Records" -> Fmt.str "%s: Records<'_>" n
+    | Fun _ as t ->
+        let g =
+          String.make 1 (Char.chr (Char.code 'F' + List.length !closures))
+        in
+        closures := (g, ty m ~lt:"'a" ~top:true t) :: !closures;
+        Fmt.str "mut %s: %s" n g
+    | t ->
+        let t =
+          match t with
+          | (Window | Slice) when writes cx v -> "&'a mut [u8]"
+          | t -> ty m ~lt:"'a" ~top:true t
+        in
+        Fmt.str "%s%s: %s" (if set || is_fun v.ty then "mut " else "") n t
+
+let mentions_a s =
+  let rec go i =
+    i + 2 <= String.length s && (String.sub s i 2 = "'a" || go (i + 1))
+  in
+  go 0
+
+(* Whether the signature takes ['a], and the signature with it elided where
+   it borrows one parameter, as Rust writes it: a closure that takes what it
+   borrows takes it for any lifetime, unless the function answers it too. *)
+let elided ~impl_lt params ret closures =
+  let lt = (not impl_lt) && List.exists mentions_a (ret :: params) in
+  let elide =
+    lt
+    && List.length (List.filter mentions_a params) = 1
+    && not (mentions_a ret && List.exists (fun (_, t) -> mentions_a t) closures)
+  in
+  if not elide then (lt, params, ret, closures)
+  else
+    let drop s = replace "'a" "'_" (replace "&'a " "&" s) in
+    ( false,
+      List.map drop params,
+      drop ret,
+      List.map (fun (g, t) -> (g, drop t)) closures )
+
+(* The head of a function: on one line, or with each closure's bound in a
+   [where] clause, as rustfmt lays it out. *)
+let fn_head b ind head params ret = function
+  | [] -> out b ind "%s(%s)%s {" head (String.concat ", " params) ret
+  | l ->
+      out b ind "%s(" head;
+      List.iter (out b (ind + 1) "%s,") params;
+      out b ind ")%s" ret;
+      out b ind "where";
+      List.iter
+        (fun (g, t) ->
+          (* [impl FnMut(..)] as a bound. *)
+          out b (ind + 1) "%s: %s," g (String.sub t 5 (String.length t - 5)))
+        l;
+      out b ind "{"
+
+let fn_ m b ind ~impl_lt (f : Ir.fn) =
+  let self = if is_method f then Some (snd (List.hd f.params)).id else None in
+  let public = Option.is_some f.doc in
+  let cx = fn_cx m ind f ~self in
+  let prologue = ref [] and closures = ref [] in
+  let params = List.map (fn_param cx f ~public ~prologue ~closures) f.params in
+  let shown = if public then shown m f else None in
+  let ret =
+    match (shown, f.ret) with
+    | Some (t, _), _ -> " -> " ^ t
+    | None, Unit -> ""
+    | None, r -> " -> " ^ ty m ~lt:"'a" ~top:false r
+  in
   let others =
     List.filter_map
       (fun (_, (v : Ir.var)) -> if self = Some v.id then None else Some v.ty)
       f.params
   in
-  let lt = (not impl_lt) && List.exists (borrows m) (f.ret :: others) in
+  let lt, params, ret, closures =
+    elided ~impl_lt params ret (List.rev !closures)
+  in
   let generics =
     (if lt then [ "'a" ] else [])
     @ uniq (List.concat_map polys (f.ret :: others))
+    @ List.map fst closures
   in
   Option.iter (doc b ind ~prefix:"///") f.doc;
   List.iter (fun a -> Option.iter (out b ind "%s") (attr a)) f.attrs;
-  out b ind "%sfn %s%s(%s)%s {"
-    (if Option.is_some f.doc then "pub " else "pub(crate) ")
-    (if is_method f then ident f.name else fn_ident f.name)
-    (match generics with [] -> "" | g -> "<" ^ String.concat ", " g ^ ">")
-    (String.concat ", " params)
-    (match f.ret with Unit -> "" | r -> " -> " ^ ty m ~lt:"'a" ~top:false r);
-  stmts cx b ~k:Value f.body;
+  let head =
+    Fmt.str "%sfn %s%s"
+      (if public then "pub " else "pub(crate) ")
+      (if is_method f then member f.name else fn_ident f.name)
+      (match generics with [] -> "" | g -> "<" ^ String.concat ", " g ^ ">")
+  in
+  fn_head b ind head params ret closures;
+  List.iter (line cx b "%s") (List.rev !prologue);
+  (match shown with
+  | None -> stmts cx b ~k:Value f.body
+  | Some (_, wrap) ->
+      let body =
+        if returns f.body then
+          Fmt.str "(|| -> %s %s)()"
+            (ty m ~lt:"'a" ~top:false f.ret)
+            (block cx f.body)
+        else block cx f.body
+      in
+      line cx b "%s" (wrap body));
   out b ind "}"
 
 let rec floats m (t : Ir.ty) =
@@ -1420,9 +1798,11 @@ let lifetime m n = if borrowed m n then "<'a>" else ""
 let record m b ind ~name ~fields ~abstract ~doc:d =
   let t = Ir.Named name in
   doc b ind ~prefix:"///" d;
-  out b ind "#[derive(Clone%s, Debug, PartialEq%s)]"
-    (if copyable m t then ", Copy" else "")
-    (if floats m t then "" else ", Eq, Hash");
+  if is_view m name then out b ind "#[derive(Clone, Copy, Debug)]"
+  else
+    out b ind "#[derive(Clone%s, Debug, PartialEq%s)]"
+      (if copyable m t then ", Copy" else "")
+      (if floats m t then "" else ", Eq, Hash");
   out b ind "pub struct %s%s {" (type_name name) (lifetime m name);
   List.iter
     (fun (f, t) ->
@@ -1433,16 +1813,42 @@ let record m b ind ~name ~fields ~abstract ~doc:d =
     fields;
   out b ind "}"
 
+(* The [Check] of the view [name], which [check] and the accessor of a
+   record a field holds answer, and the [offset] of a view, which the
+   setters take. *)
+let check m b ind ~name ~fields =
+  let lt = lifetime m name and v = type_name name in
+  List.iter
+    (fun l -> if l = "" then Buffer.add_char b '\n' else out b ind "%s" l)
+    (String.split_on_char '\n' (String.trim Prelude.check));
+  if List.mem_assoc "off" fields then
+    List.iter (out b ind "%s")
+      [
+        "";
+        "/// The offset in its buffer of the record `v`, which the setters \
+         take.";
+        "#[inline(always)]";
+        Fmt.str "pub fn offset(v: &%s%s) -> usize {" v
+          (if lt = "" then "" else "<'_>");
+        "    v.off as usize";
+        "}";
+      ]
+
 (* A sum type, an [enum] with the traits [record] derives. *)
 let variant m b ind ~name ~cases ~doc:d =
   let t = Ir.Named name in
   doc b ind ~prefix:"///" d;
-  out b ind "#[derive(Clone%s, Debug, PartialEq%s)]"
-    (if copyable m t then ", Copy" else "")
-    (if floats m t then "" else ", Eq, Hash");
+  (* A view is compared by its accessors' values, not its buffer. *)
+  if base name = "t" then out b ind "#[derive(Clone, Copy, Debug)]"
+  else
+    out b ind "#[derive(Clone%s, Debug, PartialEq%s)]"
+      (if copyable m t then ", Copy" else "")
+      (if floats m t then "" else ", Eq, Hash");
   out b ind "pub enum %s%s {" (type_name name) (lifetime m name);
+  let names = case_names (List.map fst cases) in
   List.iter
     (fun (c, tys) ->
+      let c = List.assoc c names in
       match tys with
       | [] -> out b (ind + 1) "%s," c
       | tys ->
@@ -1477,6 +1883,10 @@ let rec items m b ind = function
       items m b ind rest
 
 and item m b ind = function
+  | Fn { name = "min_size"; params = []; body = Int (_, n); _ } ->
+      List.iter
+        (fun l -> if l = "" then () else out b ind "%s" l)
+        (Prelude.min_size (Int64.to_int n))
   | Fn f -> fn_ m b ind ~impl_lt:false f
   | Rec fs ->
       List.iteri
@@ -1489,7 +1899,8 @@ and item m b ind = function
       out b ind "pub type %s%s = %s;" (type_name name) (lifetime m name)
         (ty m ~lt:"'a" ~top:false def)
   | Record { name; fields; pp = _; abstract; doc = d } ->
-      record m b ind ~name ~fields ~abstract ~doc:d
+      record m b ind ~name ~fields ~abstract ~doc:d;
+      if is_view m name then check m b ind ~name ~fields
   | Variant { name; cases; doc = d } -> variant m b ind ~name ~cases ~doc:d
   | Sub (n, l) ->
       out b ind "pub mod %s {" (ident n);
@@ -1565,5 +1976,7 @@ let rs (modl : Ir.modl) =
   Buffer.add_string b Prelude.shifts;
   Buffer.add_char b '\n';
   if records then Buffer.add_string b Prelude.records;
+  if ty (function Fixed _ -> true | _ -> false) then
+    Buffer.add_string b Prelude.arrays;
   items m b 0 modl.items;
   Buffer.contents b

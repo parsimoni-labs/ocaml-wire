@@ -12,6 +12,7 @@ type ty =
   | Carrier of carrier
   | String
   | Slice
+  | Fixed of int * ty
   | Window
   | Array of ty
   | Ref of ty

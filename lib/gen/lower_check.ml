@@ -470,6 +470,61 @@ let in_window ~min_size ~size ~buf ~off ~stop ~ins t view =
   in
   ([ (Ir.Opt "len", len_o); (Pos, buf); (Lab "off", off) ] @ formals ins, body)
 
+(* Where windows are slices, [check buf off] of a record of constant size
+   and [check buf off len] of any other answer the view or [None], with no
+   error: [validate] answers it. The view holds the end of the [len] bytes
+   where [stop]. *)
+let answer ~buf ~off ~size ~stop ~ins view =
+  let c = var "c" (Rep Int) and len = var "len" (Rep Int) in
+  let some at stop_at =
+    match view at stop_at with
+    | Ir.Make ("Ok", [ v ]) -> Ir.Make ("Some", [ v ])
+    | _ -> assert false
+  in
+  let call, stop_at, params =
+    match size with
+    | Some _ ->
+        ( Ir.Call
+            ( "check'",
+              [ (Ir.Pos, Ir.Var buf); (Pos, Length buf); (Lab "off", Var off) ]
+              @ actuals ins ),
+          Ir.Length buf,
+          [] )
+    | None ->
+        ( Ir.Call
+            ( "check'",
+              [
+                (Ir.Pos, Ir.Var buf);
+                (Pos, Length buf);
+                (Lab "off", Var off);
+                (Lab "len", Var len);
+              ]
+              @ actuals ins ),
+          Ir.Op (Int, Add, Var off, Var len),
+          [ (Ir.Pos, len) ] )
+  in
+  ( [ (Ir.Pos, buf); (Lab "off", off) ] @ params @ formals ins,
+    Ir.Let
+      ( c,
+        call,
+        Ir.If
+          ( cmp Int Ge (Var c) (int Int 0),
+            some (Ir.Var c) (if stop then Some stop_at else None),
+            Ir.Make ("None", []) ) ) )
+
+let answer_doc ~size =
+  match size with
+  | Some n ->
+      Fmt.str
+        "[check buf off] is the view of the record at [off] in [buf], whose %d \
+         bytes must lie in [buf], as [View.check] makes it, or [None] where \
+         the codec refuses it: [validate] answers why."
+        n
+  | None ->
+      "[check buf off len] is the view of the record at [off] in the [len] \
+       bytes there, as [View.check] makes it, or [None] where the codec \
+       refuses them or [buf] does not hold them: [validate] answers why."
+
 (* [check buf ~off]: the view of type [t], holding the end of [buf] where
    [stop], or the codec's error; [check ?len buf ~off] for a record of
    variable size where windows are not slices, which a window narrows. *)
@@ -507,6 +562,7 @@ let check (t : Target.t) (plan : Plan.t) ~min_size ~size ~stop =
   let whole at = view at (if stop then Some (Ir.Length buf) else None) in
   let params, body =
     match size with
+    | _ when t.slices -> answer ~buf ~off ~size ~stop ~ins view
     | Some size when frame_only plan ->
         ( [ (Ir.Pos, buf); (Lab "off", off) ] @ formals ins,
           one_test t ~buf ~off ~size whole )
@@ -515,7 +571,11 @@ let check (t : Target.t) (plan : Plan.t) ~min_size ~size ~stop =
         ( [ (Ir.Pos, buf); (Lab "off", off) ] @ formals ins,
           walked t ~buf ~off ~size ~ins whole )
   in
-  fn "check" ~attrs:[ Inline ] ~doc params (Result (Named "t", Err)) body
+  let doc = if t.slices then answer_doc ~size else doc in
+  let ret : Ir.ty =
+    if t.slices then Option (Named "t") else Result (Named "t", Err)
+  in
+  fn "check" ~attrs:[ Inline ] ~doc params ret body
 
 (* The value of a field in its carrier, from [x] held as [rep]: a field of 8
    bytes as the walk holds its word. *)
@@ -526,7 +586,7 @@ let carried t rep (f : field) x =
     | Carrier ((U64 | F32 | F64) as c) -> Ir.Wrap (c, x)
     | Carrier c -> Ir.Wrap (c, W.conv ~from:rep ~into:Int x)
     | Rep I64 -> W.as_rep I64 x
-    | String -> W.unsupported "a field of bytes"
+    | Fixed _ -> W.unsupported "a field of bytes"
     | _ -> W.conv ~from:rep ~into:Int x
 
 (* How the walk [w] holds the value of [f]. *)
@@ -600,9 +660,8 @@ let decode (t : Target.t) (plan : Plan.t) ~size =
   let error =
     error_of t (error_at t plan ~size:(Some size) ~buf ~off:(Var off) ins)
   in
-  let fields =
-    List.filter (fun (f : field) -> f.name <> "") (fields_of plan.nodes)
-  in
+  (* A record plan has no anonymous field: a field named [""] is [f_]. *)
+  let fields = fields_of plan.nodes in
   let value = decoded t ~off ~r ~at:(offsets plan fields) in
   let walk =
     W.run ~inputs:(terms ins) t plan Decode ~win:r ~limit:(int t.pos size)

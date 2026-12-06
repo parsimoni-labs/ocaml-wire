@@ -224,6 +224,12 @@ and value_of : type a. vals -> Ir.t -> string -> a T.typ -> Ir.ty * Ir.t =
       match (scalar_of vc.r l, bytes_of vc.r l) with
       | Some (R.Scalar { name; field } as m), _ when chosen vc.r field ->
           (accessor_ty vc m, Call (name ^ "'", [ (Pos, v) ]))
+      | None, Some (R.Bytes { slice = false; _ } as m) -> (
+          (* A byte array's value is a copy of its bytes, which a Rust
+             accessor lends. *)
+          match read m with
+          | Fixed (n, Slice), x -> (Fixed (n, String), x)
+          | r -> r)
       | Some m, _ | None, Some m -> read m
       | None, None -> missing ())
 
@@ -410,7 +416,7 @@ let blit e w ~at (x : Ir.t) : Ir.t =
   else
     let s =
       match x with
-      | Var { ty = Slice; _ } ->
+      | Var { ty = Slice | Fixed (_, Slice); _ } ->
           Ir.Apply (Extern "Bytesrw.Bytes.Slice.to_string", [ (Pos, x) ])
       | x -> x
     in
@@ -1039,7 +1045,9 @@ let record_members vc ~codec =
   in
   (ty, chosen_values vc @ [ of_view; size_at; encode_at; size ])
 
-(* [decode buf ~off]: the view [check] gives, read whole. *)
+(* [decode buf ~off]: the view [check] gives, read whole. Where windows are
+   slices, [check] answers no error, so [refused] does, and a record of
+   variable [size] is checked over the rest of [buf]. *)
 let decode (t : Target.t) (plan : Plan.t) ~size =
   let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
   let ins = C.inputs t plan in
@@ -1047,13 +1055,20 @@ let decode (t : Target.t) (plan : Plan.t) ~size =
   let err = Ir.var "e" Err in
   let error_of e = if t.slices then Ir.Fail e else Make ("Error", [ e ]) in
   let refused = C.call_refused t ~size ~buf ~off:(Var off) ins in
+  let len =
+    match size with
+    | Some _ -> []
+    | None when t.slices -> [ (Ir.Pos, sub (Length buf) (Var off)) ]
+    | None -> []
+  in
   let read =
     Ir.Match
       ( Call
           ( "check",
-            [ (Ir.Pos, Ir.Var buf); (Lab "off", Var off) ] @ C.actuals ins ),
+            [ (Ir.Pos, Ir.Var buf); (Lab "off", Var off) ] @ len @ C.actuals ins
+          ),
         [
-          ( "Ok",
+          ( (if t.slices then "Some" else "Ok"),
             [ v ],
             Match
               ( Call ("of_view", [ (Pos, Var v) ]),
@@ -1061,7 +1076,8 @@ let decode (t : Target.t) (plan : Plan.t) ~size =
                   ("Some", [ x ], Make ("Ok", [ Var x ]));
                   ("None", [], error_of refused);
                 ] ) );
-          ((if t.slices then "Err" else "Error"), [ err ], error_of (Var err));
+          (if t.slices then ("None", [], error_of refused)
+           else ("Error", [ err ], error_of (Var err)));
         ] )
   in
   let body =

@@ -497,6 +497,15 @@ let write_doc (target : Target.t) ~checks fields =
      else "Raises [Invalid_argument]")
     (raises ~checks fields)
 
+(* The raises of a write on OCaml, out of line: the record past the end of
+   its buffer, and where it has [checks], one that fails them. *)
+let cold (target : Target.t) ~codec ~size ~checks =
+  if target.slices then []
+  else
+    too_short_fn ~codec ~size
+    ::
+    (if checks then [ rejected_fn ~target ~size:(Some size) ~codec () ] else [])
+
 (* [write buf ~off ~f1 ... ~fn]: the values its carriers do not hold in
    range, and an enum's that is none of its cases, are tested first, all at
    once, and [first_error] raises for them; then the frame, which raises
@@ -532,18 +541,13 @@ let write (target : Target.t) ~codec ~maps ~(plan : Plan.t) ~size =
   let body = List.fold_right (fun (_, _, x, v) b -> Ir.Let (x, v, b)) ps body in
   let mapped = List.exists (fun (f : field) -> Option.is_some f.map) fields in
   let doc = write_doc target ~checks fields in
-  let cold =
-    if rust then []
-    else
-      too_short_fn ~codec ~size
-      ::
-      (if checks then [ rejected_fn ~target ~size:(Some size) ~codec () ]
-       else [])
-  in
-  cold
+  cold target ~codec ~size ~checks
   @ (if tests = [] then [] else [ first_error target ~codec ~size xs ])
   @ [
-      fn ~doc
+      (* Rust has no labelled arguments: a [Record] literal names the
+         fields, so [encode] takes the place of [write] there. *)
+      fn
+        ?doc:(if rust then None else Some doc)
         ~attrs:
           ((Ir.Inline :: (if mapped then [] else [ Ir.Zero_alloc ]))
           @ [ Ir.Local buf ])
