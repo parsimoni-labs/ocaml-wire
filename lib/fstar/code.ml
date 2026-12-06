@@ -1,0 +1,1437 @@
+module Ir = Wire_gen.Ir
+module Target = Wire_gen.Target
+
+(* {1 The code tree as F*}
+
+   Each function of a module is printed as F* over the primitives of
+   [WireGen.OCaml] ([proofs/fstar-gen/lib]): an operation, a comparison, a
+   conversion and a load as the primitive that means what the OCaml or
+   OxCaml one means, so that F* checks the very tree the other printers
+   print. A function's windows are positions into its buffer, the first
+   window it takes: a guard binds a window at a position refined by the
+   bytes it lies in, which F* proves from the test, and a load requires its
+   bytes in the buffer, so the code is typable only if no load leaves it. *)
+
+exception Refused = Flat.Refused
+
+let fail_unsupported fmt = Fmt.kstr (fun s -> raise (Refused s)) fmt
+
+(* F*'s keywords, which an identifier of the tree may spell. *)
+let keywords =
+  [
+    "and";
+    "as";
+    "assert";
+    "assume";
+    "attributes";
+    "begin";
+    "by";
+    "calc";
+    "class";
+    "decreases";
+    "default";
+    "effect";
+    "else";
+    "end";
+    "ensures";
+    "exception";
+    "exists";
+    "false";
+    "forall";
+    "fun";
+    "function";
+    "if";
+    "in";
+    "include";
+    "inline";
+    "instance";
+    "introduce";
+    "irreducible";
+    "let";
+    "logic";
+    "match";
+    "module";
+    "new";
+    "noeq";
+    "of";
+    "open";
+    "opaque";
+    "private";
+    "rec";
+    "requires";
+    "returns";
+    "then";
+    "total";
+    "true";
+    "try";
+    "type";
+    "unfold";
+    "val";
+    "when";
+    "with";
+    "friend";
+    "eliminate";
+  ]
+
+let ident s = if List.mem s keywords then s ^ "_" else s
+
+(* {2 Scope} *)
+
+(* A window: its position in the buffer and, where known, the bytes it
+   holds, both as F* text. *)
+type win = { pos : string; extent : string option }
+type visitor = Valid of (Ir.label * Ir.ty) list | Invalid
+
+type env = {
+  ox : bool;  (** Positions are [int64_u] patterns. *)
+  mutable buf : string;
+  names : (int, string) Hashtbl.t;
+  used : (string, unit) Hashtbl.t;
+  mutable wins : (int * win) list;
+  mutable visitors : (int * visitor) list;
+  mutable joins : string list;
+  fns : (string, Ir.fn) Hashtbl.t;  (** The functions printed before. *)
+  types : (string, (string * Ir.ty) list) Hashtbl.t;
+      (** The records printed before, with their fields. *)
+  runtime : bool ref;
+      (** Whether a primitive of [WireGen.Runtime] is called. *)
+  mutable rooted : bool;  (** Whether [buf] is the function's buffer. *)
+  mutable view_src : string option;
+      (** The field of a view [buf] was bound to, once at the start. *)
+  mutable buf0 : string;  (** The buffer the function took. *)
+  mutable ret : string;
+  mutable measures : (Ir.var * Ir.t) list;
+      (** Each loop's measure, by a variable it steps. *)
+  mutable fresh : int;
+  subst : (int, Ir.t) Hashtbl.t;
+      (** The values a fact reads in place of their variables. *)
+}
+
+type scope = {
+  sfns : (string, Ir.fn) Hashtbl.t;
+  stypes : (string, (string * Ir.ty) list) Hashtbl.t;
+  sruntime : bool ref;
+}
+
+let scope () =
+  { sfns = Hashtbl.create 16; stypes = Hashtbl.create 16; sruntime = ref false }
+
+let env ~ox sc =
+  {
+    ox;
+    buf = "buf";
+    names = Hashtbl.create 16;
+    used = Hashtbl.create 16;
+    wins = [];
+    visitors = [];
+    joins = [];
+    fns = sc.sfns;
+    types = sc.stypes;
+    runtime = sc.sruntime;
+    rooted = false;
+    view_src = None;
+    buf0 = "buf";
+    ret = "_";
+    measures = [];
+    fresh = 0;
+    subst = Hashtbl.create 16;
+  }
+
+let bind env (v : Ir.var) =
+  let base = ident v.name in
+  let rec free k =
+    let n = Fmt.str "%s_%d" base k in
+    if Hashtbl.mem env.used n then free (k + 1) else n
+  in
+  let name = if Hashtbl.mem env.used base then free 1 else base in
+  Hashtbl.replace env.used name ();
+  Hashtbl.replace env.names v.id name;
+  name
+
+(* The buffer as a mutable local, which a store assigns: a function that
+   writes its buffer answers the bytes it leaves. *)
+let buffer_var = Ir.var "buf" Window
+let is_buffer (v : Ir.var) = v.id = buffer_var.id
+
+let name env (v : Ir.var) =
+  if is_buffer v then env.buf
+  else
+    match Hashtbl.find_opt env.names v.id with
+    | Some n -> n
+    | None -> fail_unsupported "the variable %s, read before it is bound" v.name
+
+let fresh env prefix =
+  env.fresh <- env.fresh + 1;
+  let n = Fmt.str "%s_%d" prefix env.fresh in
+  Hashtbl.replace env.used n ();
+  n
+
+(* A primitive of [WireGen.Runtime]. *)
+let rt env name =
+  env.runtime := true;
+  "R." ^ name
+
+(* The functions of the runtime that raise Invalid_argument whatever their
+   arguments, a misuse of the API: [Errors.negative_offset] and the
+   others. *)
+let raisers =
+  [
+    "Errors.negative_offset";
+    "Errors.encode_too_short";
+    "Errors.encode_rejected";
+    "Errors.unsigned_too_wide";
+  ]
+
+let window env (v : Ir.var) =
+  match List.assoc_opt v.id env.wins with
+  | Some w -> w
+  | None -> fail_unsupported "the window %s, which no guard binds" v.name
+
+(* {2 Types} *)
+
+let pos_ty env = if env.ox then "P.int64" else "P.int"
+
+let rec ty env : Ir.ty -> string = function
+  | Rep Int -> "P.int"
+  | Rep (I64 | U64) -> "P.int64"
+  | Rep I32 -> "P.int32"
+  | Bool -> "bool"
+  | Unit -> "unit"
+  | Carrier U8 -> rt env "uint8"
+  | Carrier U16 -> rt env "uint16"
+  | Carrier U32 -> rt env "uint32"
+  | Carrier U63 -> rt env "uint63"
+  | Carrier S8 -> rt env "sint8"
+  | Carrier S16 -> rt env "sint16"
+  | Carrier S32 -> rt env "sint32"
+  | Carrier U64 -> "P.int64"
+  | Carrier (F32 | F64) -> Refusal.refuse Float
+  | Window -> pos_ty env
+  | Poly _ -> "S.t"
+  | Option t -> Fmt.str "(option %s)" (ty env t)
+  | Tuple [] -> "unit"
+  | Tuple ts -> Fmt.str "(%s)" (String.concat " & " (List.map (ty env) ts))
+  | Named n when Hashtbl.mem env.types n -> ident n
+  | Named n -> Refusal.refuse ~detail:n Named
+  | String -> Refusal.refuse String
+  | Slice -> Refusal.refuse Slice
+  | Array _ -> Refusal.refuse Array
+  | Ref _ -> Refusal.refuse Ref
+  | List _ -> Refusal.refuse List
+  | Result (a, b) ->
+      Fmt.str "(%s %s %s)" (rt env "result") (ty env a) (ty env b)
+  | Fun _ -> Refusal.refuse Closure
+  | Lanes _ -> Refusal.refuse Lanes
+  | Err -> rt env "error"
+
+(* {2 Terms} *)
+
+let rep_name : Ir.rep -> string = function
+  | Int -> "Int"
+  | I32 -> "I32"
+  | I64 -> "I64"
+  | U64 -> "U64"
+
+let op_name : Ir.op -> string = function
+  | Add -> "Add"
+  | Sub -> "Sub"
+  | Mul -> "Mul"
+  | Div -> "Div"
+  | Rem -> "Rem"
+  | And -> "And"
+  | Or -> "Or"
+  | Xor -> "Xor"
+  | Shl -> "Shl"
+  | Shr -> "Shr"
+  | Sar -> "Sar"
+  | Min -> "Min"
+  | Max -> "Max"
+
+(* A literal of [rep]: an [int64] is the decimal of its 64-bit pattern. *)
+let lit (rep : Ir.rep) n =
+  match rep with
+  | Int ->
+      if Int64.compare n 0L < 0 then Fmt.str "(%Ld)" n else Int64.to_string n
+  | I64 | U64 -> Fmt.str "%Lu" n
+  | I32 -> Fmt.str "%Lu" (Int64.logand n 0xFFFF_FFFFL)
+
+(* The rep of an integer term, where the tree says it. *)
+let rec rep_of : Ir.t -> Ir.rep option = function
+  | Var { ty = Rep r; _ } -> Some r
+  | Var { ty = Carrier (U8 | U16 | U32 | U63 | S8 | S16 | S32); _ } -> Some Int
+  | Var { ty = Carrier U64; _ } -> Some I64
+  | Var { ty = Window; _ } -> None
+  | Int (r, _) | Op (r, _, _, _) | Checked (r, _, _, _, _) -> Some r
+  | Conv { into; _ } -> Some into
+  | Load { into; _ } -> Some into
+  | Unwrap ((U8 | U16 | U32 | U63 | S8 | S16 | S32), _) -> Some Int
+  | Unwrap (U64, _) -> Some I64
+  | Let (_, _, b) | Mut (_, _, b) | Let_tuple (_, _, b) -> rep_of b
+  | If (_, a, b) -> ( match rep_of a with Some r -> Some r | None -> rep_of b)
+  | _ -> None
+
+(* A shift's count, an [int]: a literal, or a term F* proves in range. *)
+let shift_count = function
+  | Ir.Int (_, k) when Int64.compare k 0L >= 0 && Int64.compare k 63L < 0 ->
+      `Lit (Int64.to_string k)
+  | e -> `Term e
+
+(* The position [at] bytes into the window [w]. *)
+let pos_at env (w : win) at =
+  if at = "0" then w.pos
+  else if w.pos = "0" then at
+  else if env.ox then Fmt.str "(P.int64_add %s %s)" w.pos at
+  else Fmt.str "(P.add %s %s)" w.pos at
+
+let bytes_of : Ir.width -> int = function
+  | W8 -> 1
+  | W16 -> 2
+  | W32 -> 4
+  | W64 -> 8
+
+(* The primitive that loads [width] bytes of [endian] order, as
+   [Print_ocaml.load] calls it, and the rep of what it answers: an [int] of
+   the unsigned value, an [int32] or an [int64] pattern. A byte on OxCaml is
+   loaded at an [int] position, the window's offset as an [int]. *)
+let load_raw env ~(w : win) ~at (width : Ir.width) (endian : Ir.endian) =
+  let at_int () =
+    if w.pos = "0" then string_of_int at
+    else
+      let o = if env.ox then Fmt.str "(P.offset %s)" w.pos else w.pos in
+      if at = 0 then o else Fmt.str "(P.add %s %d)" o at
+  in
+  let pos () = pos_at env w (string_of_int at) in
+  let prim, natural, where =
+    match (env.ox, width, endian) with
+    | _, W8, _ -> ("P.u8", (Int : Ir.rep), at_int ())
+    | false, W16, Big -> ("P.u16be", Int, pos ())
+    | false, W16, Little -> (rt env "u16le", Int, pos ())
+    | false, W32, Big -> ("P.i32be", I32, pos ())
+    | false, W32, Little -> (rt env "i32le", I32, pos ())
+    | false, W64, Big -> ("P.i64be", I64, pos ())
+    | false, W64, Little -> (rt env "i64le", I64, pos ())
+    | true, W16, Big -> ("P.u16be_at", Int, pos ())
+    | true, W16, Little -> ("P.u16le_at", Int, pos ())
+    | true, W32, Big -> ("P.i32be_at", I32, pos ())
+    | true, W32, Little -> ("P.i32le_at", I32, pos ())
+    | true, W64, Big -> ("P.i64be_at", I64, pos ())
+    | true, W64, Little -> (rt env "i64le_at", I64, pos ())
+  in
+  (Fmt.str "(%s %s %s)" prim env.buf where, natural)
+
+let int_op env (op : Ir.op) a b k =
+  match op with
+  | Add -> Fmt.str "(P.add %s %s)" a b
+  | Sub -> Fmt.str "(%s %s %s)" (rt env "sub") a b
+  | Mul -> Fmt.str "(P.mul %s %s)" a b
+  | And -> Fmt.str "(P.land %s %s)" a b
+  | Shr -> Fmt.str "(P.lsr %s %s)" a (k ())
+  | Shl -> Fmt.str "(P.lsl %s %s)" a (k ())
+  | Min -> Fmt.str "(if P.le %s %s then %s else %s)" a b a b
+  | Max -> Fmt.str "(if P.ge %s %s then %s else %s)" a b a b
+  | Div -> Fmt.str "(%s %s %s)" (rt env "div") a b
+  | Rem -> Fmt.str "(%s %s %s)" (rt env "rem") a b
+  | Or -> Fmt.str "(%s %s %s)" (rt env "lor") a b
+  | Xor -> Fmt.str "(%s %s %s)" (rt env "lxor") a b
+  | Sar -> Fmt.str "(%s %s %s)" (rt env "asr") a (k ())
+
+let int64_op env (op : Ir.op) a b k =
+  match op with
+  | Add -> Fmt.str "(P.int64_add %s %s)" a b
+  | Sub -> Fmt.str "(P.int64_sub %s %s)" a b
+  | Mul -> Fmt.str "(P.int64_mul %s %s)" a b
+  | And -> Fmt.str "(P.int64_logand %s %s)" a b
+  | Or -> Fmt.str "(P.int64_logor %s %s)" a b
+  | Shr -> Fmt.str "(P.shift_right_logical %s %s)" a (k ())
+  | Shl -> Fmt.str "(P.shift_left %s %s)" a (k ())
+  | Xor -> Fmt.str "(%s %s %s)" (rt env "int64_logxor") a b
+  | Sar -> Fmt.str "(%s %s %s)" (rt env "int64_shift_right") a (k ())
+  | Div -> Fmt.str "(%s %s %s)" (rt env "int64_div") a b
+  | Rem -> Fmt.str "(%s %s %s)" (rt env "int64_rem") a b
+  | Min -> Fmt.str "(%s %s %s)" (rt env "int64_min") a b
+  | Max -> Fmt.str "(%s %s %s)" (rt env "int64_max") a b
+
+let int32_op env (op : Ir.op) a b k =
+  let name =
+    match op with
+    | Add -> "int32_add"
+    | Sub -> "int32_sub"
+    | Mul -> "int32_mul"
+    | And -> "int32_logand"
+    | Or -> "int32_logor"
+    | Xor -> "int32_logxor"
+    | Shl -> "int32_shift_left"
+    | Shr -> "int32_shift_right_logical"
+    | Sar -> "int32_shift_right"
+    | Div -> "int32_div"
+    | Rem -> "int32_rem"
+    | Min -> "int32_min"
+    | Max -> "int32_max"
+  in
+  let b = match op with Shl | Shr | Sar -> k () | _ -> b in
+  Fmt.str "(%s %s %s)" (rt env name) a b
+
+let cmp_name : Ir.cmp -> string = function
+  | Eq -> "eq"
+  | Ne -> "ne"
+  | Lt -> "lt"
+  | Le -> "le"
+  | Gt -> "gt"
+  | Ge -> "ge"
+
+(* A comparison as [Print_ocaml.cmp] writes it: an unsigned [=] or [<>] is
+   the signed one. *)
+let compare_ env (rep : Ir.rep) (sign : Ir.sign) (c : Ir.cmp) a b =
+  let sign : Ir.sign = match c with Eq | Ne -> Signed | _ -> sign in
+  match (rep, sign, c) with
+  | Int, Signed, c -> Fmt.str "(P.%s %s %s)" (cmp_name c) a b
+  | Int, Unsigned, c -> Fmt.str "(%s %s %s)" (rt env ("u" ^ cmp_name c)) a b
+  | (I64 | U64), Signed, c -> Fmt.str "(P.int64_%s %s %s)" (cmp_name c) a b
+  | (I64 | U64), Unsigned, Gt -> Fmt.str "(P.int64_unsigned_gt %s %s)" a b
+  | (I64 | U64), Unsigned, Lt -> Fmt.str "(P.int64_unsigned_gt %s %s)" b a
+  | (I64 | U64), Unsigned, Ge -> Fmt.str "(not (P.int64_unsigned_gt %s %s))" b a
+  | (I64 | U64), Unsigned, _ -> Fmt.str "(not (P.int64_unsigned_gt %s %s))" a b
+  | I32, Signed, c -> Fmt.str "(%s %s %s)" (rt env ("int32_" ^ cmp_name c)) a b
+  | I32, Unsigned, c ->
+      Fmt.str "(%s %s %s)" (rt env ("int32_u" ^ cmp_name c)) a b
+
+(* A conversion as [Print_ocaml.conv] writes it: [Int64.of_int] widens an
+   [int] whatever [sign] says. *)
+let conv env (from : Ir.rep) (into : Ir.rep) (sign : Ir.sign) e =
+  match (from, into, sign) with
+  | Int, Int, _ | I64, I64, _ | U64, U64, _ | I32, I32, _ -> e
+  | Int, (I64 | U64), _ -> Fmt.str "(P.int64_of_int %s)" e
+  | U64, Int, _ -> Fmt.str "(P.offset %s)" e
+  | I64, Int, _ -> Fmt.str "(P.to_int %s)" e
+  | I64, U64, _ | U64, I64, _ -> Fmt.str "(P.to_int64 %s)" e
+  | I32, (I64 | U64), Signed -> Fmt.str "(P.int64_of_int32 %s)" e
+  | I32, (I64 | U64), Unsigned ->
+      Fmt.str "(P.int64_logand (P.int64_of_int32 %s) 0xffffffff)" e
+  | I32, Int, Signed -> Fmt.str "(P.int32_to_int %s)" e
+  | I32, Int, Unsigned -> Fmt.str "(P.land (P.int32_to_int %s) 4294967295)" e
+  | Int, I32, _ -> Fmt.str "(%s %s)" (rt env "int32_of_int") e
+  | (I64 | U64), I32, _ -> Fmt.str "(%s %s)" (rt env "int32_of_int64") e
+
+(* A load as [Print_ocaml.load] writes it: the raw load, the sign of a
+   narrow signed field taken, then the conversion into [into]. *)
+let load env ~(w : win) ~at ~width ~endian ~(sign : Ir.sign) ~into =
+  let raw, natural = load_raw env ~w ~at width endian in
+  let raw =
+    match ((width : Ir.width), sign) with
+    | (W8 | W16), Signed ->
+        Fmt.str "(%s %s %d)" (rt env "sign_extend") raw (8 * bytes_of width)
+    | _ -> raw
+  in
+  conv env natural into sign raw
+
+(* The terms [e] holds, in order. *)
+let children : Ir.t -> Ir.t list = function
+  | Var _ | Int _ | Bool _ | Length _ | Extern _ | Invalid_arg _ | Str _
+  | Load _ ->
+      []
+  | Op (_, _, a, b) | Cmp (_, _, _, a, b) | And (a, b) | Or (a, b) -> [ a; b ]
+  | Let (_, a, b) | Mut (_, a, b) | Let_tuple (_, a, b) -> [ a; b ]
+  | Checked (_, _, a, b, c) | If (a, b, c) -> [ a; b; c ]
+  | Not a | Wrap (_, a) | Unwrap (_, a) | Conv { e = a; _ } | Index (_, a) ->
+      [ a ]
+  | Get (a, _) | Fail a | Return a | Set (_, a) | Lambda (_, a) -> [ a ]
+  | Store { value; _ } -> [ value ]
+  | Guard { of_; at; len; fails; ok; fail; _ } ->
+      [ of_; at; len; fails; ok; fail ]
+  | Within { of_; at; in_; _ } -> [ of_; at; in_ ]
+  | Seq es | Make (_, es) | Tuple es | Lane (_, es) | Jump (_, es) -> es
+  | Switch (s, cases, d) -> (s :: List.map snd cases) @ [ d ]
+  | Match (s, cases) -> s :: List.map (fun (_, _, c) -> c) cases
+  | While (test, body) -> [ test; body ]
+  | Each { body; _ } -> [ body ]
+  | Join { body; in_; _ } -> [ body; in_ ]
+  | Call (_, args) | Rt (_, args) -> List.map snd args
+  | Apply (f, args) -> f :: List.map snd args
+  | Err { at; _ } -> [ at ]
+  | Catch { body; handler; _ } -> [ body; handler ]
+
+let mem (v : Ir.var) = List.exists (fun (u : Ir.var) -> u.id = v.id)
+
+(* The variables a statement assigns, in order, but those it binds itself:
+   the buffer where it stores or calls a function [stores] says writes it. *)
+let assigned ?(stores = fun _ -> false) e =
+  let add v (bound, out) =
+    if mem v bound || mem v out then (bound, out) else (bound, v :: out)
+  in
+  let rec go (bound, out) (e : Ir.t) =
+    match e with
+    | Set (v, x) -> add v (go (bound, out) x)
+    | Store { value; _ } -> add buffer_var (go (bound, out) value)
+    | Call (g, args) when stores g ->
+        add buffer_var (List.fold_left go (bound, out) (List.map snd args))
+    | Mut (v, i, b) ->
+        let bound, out = go (bound, out) i in
+        go (v :: bound, out) b
+    | e -> List.fold_left go (bound, out) (children e)
+  in
+  List.rev (snd (go ([], []) e))
+
+(* [assigned] in [env]: a call of a function printed before that writes its
+   buffer assigns it. *)
+let rec assigned_in env e =
+  let stores g =
+    match Hashtbl.find_opt env.fns g with
+    | Some (f : Ir.fn) ->
+        (* A writer answers unit; a precondition, a bool, writes nothing. *)
+        f.ret = Unit && List.exists is_buffer (assigned_in env f.body)
+    | None -> false
+  in
+  assigned ~stores e
+
+let writes env (f : Ir.fn) = List.exists is_buffer (assigned_in env f.body)
+
+(* Whether [e] jumps to the join [j]. *)
+let rec jumps_to j (e : Ir.t) =
+  match e with
+  | Jump (k, _) when k = j -> true
+  | e -> List.exists (jumps_to j) (children e)
+
+(* The variables [e] sets outside the loops it holds. *)
+let rec stepped (e : Ir.t) =
+  match e with
+  | Set (v, x) -> v :: stepped x
+  | While _ -> []
+  | e -> List.concat_map stepped (children e)
+
+let measure env (vs : Ir.var list) what =
+  match List.find_opt (fun (v, _) -> mem v vs) env.measures with
+  | Some (_, m) -> m
+  | None ->
+      fail_unsupported "%s without a Decreases measure: F* cannot prove it ends"
+        what
+
+let while_measure env body = measure env (stepped body) "a While"
+
+let join_measure env j params =
+  measure env params (Fmt.str "the Join %s, which jumps to itself," j)
+
+(* Whether [e] reads the window [w], or binds a window in it. *)
+let rec reads_window (w : Ir.var) (e : Ir.t) =
+  let is v = v.Ir.id = w.id in
+  match e with
+  | Load { win; _ } | Store { win; _ } -> is win
+  | (Guard { of_ = Var v; _ } | Within { of_ = Var v; _ }) when is v -> true
+  | Let (_, Var v, _) when is v -> true
+  | Each { over = Chunks (v, _); _ } when is v -> true
+  | (Length v | Index (v, _)) when is v -> true
+  | Call (_, args)
+    when List.exists (function _, Ir.Var v -> is v | _ -> false) args ->
+      true
+  | e -> List.exists (reads_window w) (children e)
+
+(* Whether [g] raises Invalid_argument whatever its arguments. *)
+let always_raises env g =
+  match Hashtbl.find_opt env.fns (g ^ "_pre") with
+  | Some { body = Bool false; _ } -> true
+  | _ -> false
+
+(* Whether [e] may raise Invalid_argument: itself, by a raiser of the
+   runtime, by [Errors.check_unsigned] or by calling a function that may. *)
+let rec raises env (e : Ir.t) =
+  match e with
+  | Invalid_arg _ -> true
+  | Rt (r, _) when List.mem r raisers -> true
+  | Rt ("Errors.check_unsigned", _) -> true
+  | Call (g, _) when Hashtbl.mem env.fns (g ^ "_pre") -> true
+  | e -> List.exists (raises env) (children e)
+
+(* An integer term as F* arithmetic on [Prims.int], for a refinement and a
+   measure: each variable is the integer it holds, an [int64] its pattern. *)
+let rec math env (e : Ir.t) =
+  match e with
+  | Var v -> (
+      match List.assoc_opt v.id env.wins with
+      | Some w -> w.pos
+      | None -> name env v)
+  | Int (_, n) ->
+      if Int64.compare n 0L < 0 then Fmt.str "(%Ld)" n else Fmt.str "%Lu" n
+  | Op (_, Add, a, b) -> Fmt.str "(%s + %s)" (math env a) (math env b)
+  | Op (_, Sub, a, b) -> Fmt.str "(%s - %s)" (math env a) (math env b)
+  | Op (_, Mul, a, b) -> Fmt.str "(%s * %s)" (math env a) (math env b)
+  | Length _ -> Fmt.str "(P.length %s)" env.buf
+  | Conv { from = Int; into = I64 | U64; e; _ }
+  | Conv { from = I64 | U64; into = Int; e; _ }
+  | Conv { from = I64; into = U64; e; _ }
+  | Conv { from = U64; into = I64; e; _ }
+  | Wrap (_, e)
+  | Unwrap (_, e) ->
+      math env e
+  | _ -> term env ~tail:false e
+
+(* [e] as an F* term; [tail] where it is the function's answer. *)
+and term env ~tail (e : Ir.t) : string =
+  let t x = term env ~tail:false x in
+  match e with
+  | Var v -> (
+      match Hashtbl.find_opt env.subst v.id with
+      | Some x -> t x
+      | None -> (
+          match List.assoc_opt v.id env.wins with
+          | Some w -> w.pos
+          | None -> name env v))
+  | Int (rep, n) -> lit rep n
+  | Bool b -> string_of_bool b
+  | Op (rep, op, a, b) -> (
+      let k () =
+        match shift_count b with
+        | `Lit n -> n
+        | `Term e -> (
+            match rep_of e with
+            | None | Some Int -> t e
+            | Some from -> conv env from Int Signed (t e))
+      in
+      match rep with
+      | Int -> int_op env op (t a) (t b) k
+      | I64 | U64 -> int64_op env op (t a) (t b) k
+      | I32 -> int32_op env op (t a) (t b) k)
+  | Checked (rep, op, a, b, e) -> checked env rep op (t a) (t b) (t e)
+  | Cmp (rep, sign, c, a, b) -> compare_ env rep sign c (t a) (t b)
+  | Not a -> Fmt.str "(not %s)" (t a)
+  | And (a, b) -> Fmt.str "(%s && %s)" (t a) (t b)
+  | Or (a, b) -> Fmt.str "(%s || %s)" (t a) (t b)
+  | Conv { from; into; sign; e } -> conv env from into sign (t e)
+  | Wrap (c, e) | Unwrap (c, e) ->
+      ignore (ty env (Carrier c));
+      t e
+  | Length v -> (
+      match v.ty with
+      | Window -> Fmt.str "(P.length %s)" env.buf
+      | _ -> Refusal.refuse Length_array)
+  | Index _ -> Refusal.refuse Index
+  | Load { win; at; width; endian; sign; into } ->
+      load env ~w:(window env win) ~at ~width ~endian ~sign ~into
+  | Store _ -> fail_unsupported "a Store outside a statement"
+  | Guard { rest = Some _; _ } -> Refusal.refuse Guard_rest
+  | Guard { win; of_; at; len; fails; rest = None; ok; fail } ->
+      let outer = outer_window env of_ in
+      let fails = t fails and fail = term env ~tail fail in
+      let pos = pos_at env outer (t at) in
+      let b = guard_window env win ~ok ~outer ~pos ~len:(math env len) in
+      branch ~test:fails ~yes:fail ~no:(b ^ term env ~tail ok)
+  | Within { win; of_; at; known; in_ } ->
+      let outer = outer_window env of_ in
+      let pos = pos_at env outer (t at) in
+      let b = within_window env win ~outer ~pos ~known in
+      b ^ term env ~tail in_
+  | Let (v, x, b) when v.ty = Window ->
+      let w = window_of env x in
+      env.wins <- (v.id, w) :: env.wins;
+      term env ~tail b
+  | Let (v, x, b) ->
+      no_assign env "Let" x;
+      let x = t x in
+      let v = bind env v in
+      Fmt.str "let %s = %s in\n%s" v (block x) (term env ~tail b)
+  | Mut (v, x, b) ->
+      no_assign env "Mut" x;
+      let x = t x in
+      let v = bind env v in
+      Fmt.str "let %s = %s in\n%s" v (block x) (term env ~tail b)
+  | Set (v, _) ->
+      fail_unsupported "Set of %s outside a statement: its value is lost" v.name
+  | Seq [] -> "()"
+  | Seq es -> seq env ~tail es
+  | If (c, a, b) ->
+      let test = t c in
+      let yes = term env ~tail a in
+      branch ~test ~yes ~no:(term env ~tail b)
+  | Switch (s, cases, d) -> switch env ~tail s cases d (term env ~tail)
+  | Match (s, cases) -> match_ env ~tail s cases
+  | While _ -> fail_unsupported "While outside a statement: it answers no value"
+  | Each _ -> Refusal.refuse Each
+  | Join { name = j; params; body; in_ } ->
+      let j' = ident j in
+      let decreases =
+        if jumps_to j body then Some (join_measure env j params) else None
+      in
+      env.joins <- j :: env.joins;
+      let params =
+        List.map
+          (fun (p : Ir.var) -> Fmt.str "(%s:%s)" (bind env p) (ty env p.ty))
+          params
+      in
+      let params = if params = [] then [ "()" ] else params in
+      let head =
+        match decreases with
+        | None -> Fmt.str "let %s %s =" j' (String.concat " " params)
+        | Some m ->
+            Fmt.str "let rec %s %s : Tot %s (decreases %s) =" j'
+              (String.concat " " params) env.ret (math env m)
+      in
+      let body = term env ~tail body in
+      Fmt.str "%s\n%s in\n%s" head body (term env ~tail in_)
+  | Jump (j, args) ->
+      if not (List.mem j env.joins) then
+        fail_unsupported "Jump to %s, which no Join binds" j;
+      let args = if args = [] then [ "()" ] else List.map t args in
+      Fmt.str "(%s %s)" (ident j) (String.concat " " args)
+  | Lambda _ -> Refusal.refuse Lambda
+  | Call (f, args) -> call env f args
+  | Rt (r, _) when List.mem r raisers ->
+      Fmt.str "(%s ())" (rt env "unreachable")
+  | Rt ("Errors.check_unsigned", _) -> "()"
+  | Rt (path, _) -> Refusal.refuse ~detail:path Rt
+  | Extern path -> Refusal.refuse ~detail:path Extern
+  | Apply (Var f, args) -> apply env f args
+  | Apply _ -> Refusal.refuse Apply_computed
+  | Make ("Some", [ x ]) -> Fmt.str "(Some %s)" (t x)
+  | Make ((("Ok" | "Error") as c), [ x ]) -> Fmt.str "(%s %s)" (rt env c) (t x)
+  | Make ("None", []) -> "None"
+  | Make (n, args) -> (
+      match Hashtbl.find_opt env.types n with
+      | Some fields when List.length fields = List.length args ->
+          (* A view holds its buffer: the function's. *)
+          let arg (_, (fty : Ir.ty)) (a : Ir.t) =
+            match (fty, a) with
+            | Window, Var v when (window env v).pos = "0" -> env.buf
+            | Window, _ -> Refusal.refuse Window_computed
+            | _ -> t a
+          in
+          Fmt.str "(Mk%s %s)" (ident n)
+            (String.concat " " (List.map2 arg fields args))
+      | _ -> Refusal.refuse ~detail:n Make)
+  | Tuple [] -> "()"
+  | Tuple es -> Fmt.str "(%s)" (String.concat ", " (List.map t es))
+  | Let_tuple (vs, x, b) ->
+      no_assign env "Let_tuple" x;
+      let x = t x in
+      let vs = List.map (bind env) vs in
+      Fmt.str "let (%s) = %s in\n%s" (String.concat ", " vs) (block x)
+        (term env ~tail b)
+  | Get (x, f) -> Fmt.str "(%s).%s" (t x) (ident f)
+  | Err { at; field; error } ->
+      Fmt.str "(%s (%s) [%s] %s)" (rt env "Mkerror") (t at)
+        (String.concat "; " (List.map (Fmt.str "%S") field))
+        (error_kind env error)
+  | Fail _ -> Refusal.refuse Fail
+  | Catch _ -> Refusal.refuse Catch
+  | Return x -> if tail then t x else Refusal.refuse Return_early
+  | Invalid_arg _ -> Fmt.str "(%s ())" (rt env "unreachable")
+  | Str s -> Fmt.str "%S" s
+  | Lane _ -> Refusal.refuse Lanes
+
+and block x = if String.contains x '\n' then "(\n" ^ x ^ "\n)" else x
+
+and branch ~test ~yes ~no =
+  if String.contains yes '\n' then
+    Fmt.str "if %s then (\n%s\n) else (\n%s\n)" test yes no
+  else Fmt.str "if %s then %s else\n%s" test yes no
+
+and no_assign env what x =
+  match assigned_in env x with
+  | [] -> ()
+  | v :: _ ->
+      fail_unsupported "Set of %s inside the value a %s binds" v.name what
+
+and outer_window env (of_ : Ir.t) =
+  match of_ with
+  | Var v -> window env v
+  | Get (x, f) when field_ty env x f = Some Ir.Window ->
+      (* The buffer of a view: the function's buffer. *)
+      let b = term env ~tail:false of_ in
+      if env.view_src = Some b then ()
+      else if not env.rooted then (
+        env.buf <- b;
+        env.rooted <- true;
+        env.view_src <- Some b)
+      else Refusal.refuse ~detail:"of a second buffer" Window_computed;
+      { pos = "0"; extent = Some ("P.length " ^ env.buf) }
+  | _ -> Refusal.refuse Window_computed
+
+(* The type of the field [f] of [x], a value of a record of the module. *)
+and field_ty env (x : Ir.t) f =
+  match x with
+  | Var { ty = Named n; _ } ->
+      Option.bind (Hashtbl.find_opt env.types n) (List.assoc_opt f)
+  | _ -> None
+
+and window_of env (x : Ir.t) =
+  match x with Var v -> window env v | _ -> Refusal.refuse Window_computed
+
+(* [win] the [len] bytes at [pos] of [outer]: its refinement, which F*
+   proves where it is bound, states that it lies in the buffer and in
+   [outer]. *)
+and bind_window env (win : Ir.var) ~outer ~pos ~len =
+  let n = bind env win in
+  let inside =
+    match outer.extent with
+    | Some x when outer.pos <> "0" ->
+        Fmt.str " /\\ %s <= %s /\\ %s + %s <= %s + %s" outer.pos n n len
+          outer.pos x
+    | _ -> ""
+  in
+  env.wins <- (win.id, { pos = n; extent = Some len }) :: env.wins;
+  Fmt.str "let %s : (%s:%s{0 <= %s /\\ %s + %s <= P.length %s%s}) = %s in\n" n n
+    (pos_ty env) n n len env.buf inside pos
+
+(* The window of a [Guard]: refined by the bytes it lies in, which the
+   guard's test establishes, where [ok] reads it; one nothing reads may lie
+   anywhere, as a test that leaves out a negative offset where no field is
+   read lets it, an [int] as the OCaml printer keeps it. *)
+and guard_window env (win : Ir.var) ~ok ~outer ~pos ~len =
+  if reads_window win ok then bind_window env win ~outer ~pos ~len
+  else
+    let n = bind env win in
+    env.wins <- (win.id, { pos = n; extent = None }) :: env.wins;
+    Fmt.str "let %s : P.int = %s in\n" n pos
+
+(* The window of a [Within]: its first [known] bytes in the buffer, which
+   its caller establishes, and none known after them, so that a guard in it
+   reaches to the end of the buffer. One of no known bytes may lie anywhere,
+   past the end of the buffer too: no load reads it. *)
+and within_window env (win : Ir.var) ~outer ~pos ~known =
+  if known = 0 then (
+    let n = bind env win in
+    env.wins <- (win.id, { pos = n; extent = None }) :: env.wins;
+    Fmt.str "let %s : %s = %s in\n" n (pos_ty env) pos)
+  else
+    let b = bind_window env win ~outer ~pos ~len:(string_of_int known) in
+    let w = window env win in
+    env.wins <- (win.id, { w with extent = None }) :: env.wins;
+    b
+
+and checked env (rep : Ir.rep) (op : Ir.op) a b e =
+  let x = fresh env "x" and y = fresh env "y" in
+  let exact, prim =
+    match (rep, op) with
+    | Int, Add -> (Fmt.str "%s + %s" x y, "P.add")
+    | Int, Sub -> (Fmt.str "%s - %s" x y, "P.sub")
+    | Int, Mul -> (Fmt.str "%s * %s" x y, "P.mul")
+    | (I64 | U64), Add ->
+        (Fmt.str "P.signed64 %s + P.signed64 %s" x y, "P.int64_add")
+    | (I64 | U64), Sub ->
+        (Fmt.str "P.signed64 %s - P.signed64 %s" x y, "P.int64_sub")
+    | (I64 | U64), Mul ->
+        (Fmt.str "P.signed64 %s * P.signed64 %s" x y, "P.int64_mul")
+    | _ ->
+        Refusal.refuse ~detail:(op_name op ^ " at " ^ rep_name rep) Checked_op
+  in
+  let test =
+    match rep with
+    | Int -> Fmt.str "P.fits (%s)" exact
+    | _ ->
+        Fmt.str "(-9223372036854775808 <= %s && %s <= 9223372036854775807)"
+          exact exact
+  in
+  Fmt.str "(let %s = %s in let %s = %s in if %s then %s %s %s else %s)" x a y b
+    test prim x y e
+
+and seq env ~tail es =
+  match es with
+  | [] -> "()"
+  | [ last ] -> term env ~tail last
+  | s :: rest -> (
+      match assigned_in env s with
+      | [] -> (
+          match s with
+          | Seq _ | If _ | Let _ | Switch _ | Store _ | Apply _ | Call _
+          | Guard _ | Within _ | Mut _ | Join _ | While _ ->
+              (* A statement that assigns nothing and answers [unit] has
+                 no effect in F*, but for an exit, refused where it is. *)
+              ignore (term env ~tail:false s);
+              seq env ~tail rest
+          | _ -> seq env ~tail rest)
+      | vs ->
+          let b = bind_state env vs (state env vs s) in
+          b ^ seq env ~tail rest)
+
+and tuple = function [ x ] -> x | xs -> "(" ^ String.concat ", " xs ^ ")"
+
+(* The F* type of a variable a statement assigns: the buffer keeps its
+   length. *)
+and var_ty env (v : Ir.var) =
+  if is_buffer v then Fmt.str "(b:P.buf{P.length b == P.length %s})" env.buf
+  else ty env v.ty
+
+(* [let (vs) = st in], each variable typed, so that a branch's facts reach
+   the code after it. *)
+and bind_state env vs st =
+  let tys = List.map (var_ty env) vs in
+  let names = List.map (name env) vs in
+  let ty =
+    match tys with [ t ] -> t | ts -> "(" ^ String.concat " & " ts ^ ")"
+  in
+  Fmt.str "let %s : %s = %s in\n" (tuple names) ty (block st)
+
+(* A store as [Print_ocaml.store] writes it: the primitive, the rep of the
+   value it takes and the position, an [int] for a byte. *)
+and store_prim env ~(w : win) ~at (width : Ir.width) (endian : Ir.endian)
+    (vrep : Ir.rep) =
+  let e = match endian with Big -> "be" | Little -> "le" in
+  let pos () = pos_at env w (string_of_int at) in
+  let at_int () =
+    if w.pos = "0" then string_of_int at
+    else
+      let o = if env.ox then Fmt.str "(P.offset %s)" w.pos else w.pos in
+      if at = 0 then o else Fmt.str "(P.add %s %d)" o at
+  in
+  let suffix = if env.ox then "_at" else "" in
+  match width with
+  | W8 -> ("set_u8", (Int : Ir.rep), at_int ())
+  | W16 -> ("set_u16" ^ e ^ suffix, Int, pos ())
+  | W32 when env.ox && vrep = U64 -> ("set_u32" ^ e ^ suffix, U64, pos ())
+  | W32 -> ("set_i32" ^ e ^ suffix, I32, pos ())
+  | W64 -> ("set_i64" ^ e ^ suffix, (if env.ox then U64 else I64), pos ())
+
+(* [s] as the values of [vs] after it: a [Set] is the value it gives, a
+   [While] a recursive function of the variables its body assigns. *)
+and state env (vs : Ir.var list) (s : Ir.t) : string =
+  let now () = tuple (List.map (name env) vs) in
+  let st = state env vs in
+  match s with
+  | Set (v, x) ->
+      no_assign env "Set" x;
+      let x = term env ~tail:false x in
+      tuple
+        (List.map
+           (fun (u : Ir.var) -> if u.id = v.id then x else name env u)
+           vs)
+  | Seq [] -> now ()
+  | Seq (s :: rest) -> (
+      match assigned_in env s with
+      | [] when raises env s ->
+          let x = term env ~tail:false s in
+          Fmt.str "let _ = %s in\n%s" (block x) (st (Seq rest))
+      | [] -> st (Seq rest)
+      | ws ->
+          let b = bind_state env ws (state env ws s) in
+          b ^ st (Seq rest))
+  | If (c, a, b) ->
+      let c = term env ~tail:false c in
+      let a = st a in
+      Fmt.str "if %s then (\n%s\n) else (\n%s\n)" c a (st b)
+  | Switch (s, cases, d) -> switch env ~tail:false s cases d st
+  | Let (v, x, b) when v.ty = Window ->
+      env.wins <- (v.id, window_of env x) :: env.wins;
+      st b
+  | Let (v, x, b) | Mut (v, x, b) ->
+      no_assign env "Let" x;
+      let x = term env ~tail:false x in
+      let v = bind env v in
+      Fmt.str "let %s = %s in\n%s" v (block x) (st b)
+  | Within { win; of_; at; known; in_ } ->
+      let outer = outer_window env of_ in
+      let pos = pos_at env outer (term env ~tail:false at) in
+      let b = within_window env win ~outer ~pos ~known in
+      b ^ st in_
+  | Guard { rest = Some _; _ } -> Refusal.refuse Guard_rest
+  | Guard { win; of_; at; len; fails; rest = None; ok; fail } ->
+      let outer = outer_window env of_ in
+      let fails = term env ~tail:false fails and fail = st fail in
+      let pos = pos_at env outer (term env ~tail:false at) in
+      let b = guard_window env win ~ok ~outer ~pos ~len:(math env len) in
+      Fmt.str "if %s then (\n%s\n) else (\n%s%s\n)" fails fail b (st ok)
+  | Store { win; at; width; endian; value } ->
+      let w = window env win in
+      let vrep = Option.value ~default:Ir.Int (rep_of value) in
+      let prim, want, where = store_prim env ~w ~at width endian vrep in
+      let v = conv env vrep want Unsigned (term env ~tail:false value) in
+      let after = Fmt.str "(%s %s %s %s)" (rt env prim) env.buf where v in
+      tuple (List.map (fun u -> if is_buffer u then after else name env u) vs)
+  | Call _ when mem buffer_var (assigned_in env s) ->
+      (* A function that writes the buffer answers the bytes it leaves. *)
+      let after = term env ~tail:false s in
+      tuple (List.map (fun u -> if is_buffer u then after else name env u) vs)
+  | Invalid_arg _ -> Fmt.str "(%s ())" (rt env "unreachable")
+  | While (test, body) ->
+      let decreases = while_measure env body in
+      let ls = assigned_in env body in
+      let loop = fresh env "loop" in
+      let names = List.map (name env) ls in
+      let tys = List.map (var_ty env) ls in
+      let params =
+        String.concat " "
+          (List.map2 (fun n t -> Fmt.str "(%s:%s)" n t) names tys)
+      in
+      let rty =
+        match tys with [ t ] -> t | ts -> "(" ^ String.concat " & " ts ^ ")"
+      in
+      let test = term env ~tail:false test in
+      let m = math env decreases in
+      let step = state env ls body in
+      Fmt.str
+        "let %s = (\n\
+         let rec %s %s : Tot %s (decreases %s) =\n\
+         if %s then (\n\
+         let %s = %s in\n\
+         %s %s\n\
+         ) else %s in\n\
+         %s %s\n\
+         ) in\n\
+         %s"
+        (tuple names) loop params rty m test (tuple names) (block step) loop
+        (String.concat " " names) (tuple names) loop (String.concat " " names)
+        (now ())
+  | Join _ | Jump _ -> Refusal.refuse Join_assigns
+  | _ -> (
+      match assigned_in env s with
+      | [] when raises env s ->
+          (* A raise its precondition rules out, called as it is. *)
+          Fmt.str "let _ = %s in\n%s" (term env ~tail:false s) (now ())
+      | [] -> now ()
+      | v :: _ -> fail_unsupported "Set of %s inside a %s" v.name (node_name s))
+
+and node_name : Ir.t -> string = function
+  | Guard _ -> "Guard"
+  | Match _ -> "Match"
+  | Each _ -> "Each"
+  | Catch _ -> "Catch"
+  | Lambda _ -> "Lambda"
+  | Call _ -> "Call"
+  | Apply _ -> "Apply"
+  | _ -> "term"
+
+and switch env ~tail s cases d k =
+  let rep = match rep_of s with Some r -> r | None -> Int in
+  let s' = term env ~tail:false s in
+  let bind_s, sv =
+    match s with
+    | Var _ -> ("", s')
+    | _ ->
+        let v = fresh env "tag" in
+        (Fmt.str "let %s = %s in\n" v s', v)
+  in
+  ignore tail;
+  let rec go = function
+    | [] -> k d
+    | (n, c) :: rest ->
+        let test = compare_ env rep Signed Eq sv (lit rep (Int64.of_int n)) in
+        let c = k c in
+        Fmt.str "if %s then (\n%s\n) else (\n%s\n)" test c (go rest)
+  in
+  bind_s ^ go cases
+
+(* The codec's error as [Print_ocaml.kind] writes it, an [int64] value
+   widened as it does. *)
+and error_kind env (e : Ir.error) =
+  let t x = Fmt.str "(%s)" (term env ~tail:false x) in
+  let i64 x =
+    match rep_of x with
+    | Some from -> conv env from I64 Signed (t x)
+    | None -> t x
+  in
+  let k c = rt env c in
+  match e with
+  | Eof { expected; got } ->
+      Fmt.str "(%s %s %s)" (k "Unexpected_eof") (t expected) (t got)
+  | Enum (v, valid) ->
+      Fmt.str "(%s %s [%s])" (k "Invalid_enum") (t v)
+        (String.concat "; " (List.map string_of_int valid))
+  | Tag v -> Fmt.str "(%s %s)" (k "Invalid_tag") (t v)
+  | Range v -> Fmt.str "(%s %s)" (k "Value_out_of_range") (i64 v)
+  | Constraint (p, v) ->
+      Fmt.str "(%s %s %s)" (k "Constraint_failed") (predicate env p)
+        (match v with None -> "None" | Some v -> Fmt.str "(Some %s)" (i64 v))
+  | Static kind -> static_kind env kind
+
+and predicate env (p : Wire.Error.predicate) =
+  rt env
+    (match p with
+    | Where -> "Where"
+    | Field -> "Field"
+    | Action -> "Action"
+    | Per_byte -> "Per_byte")
+
+and static_kind env (k : Wire.Error.kind) =
+  let c = rt env in
+  let i64 v = Fmt.str "%Lu" v in
+  match k with
+  | Unexpected_eof { expected; got } ->
+      Fmt.str "(%s %d %d)" (c "Unexpected_eof") expected got
+  | Trailing_bytes n -> Fmt.str "(%s %d)" (c "Trailing_bytes") n
+  | Invalid_enum { value; valid } ->
+      Fmt.str "(%s %d [%s])" (c "Invalid_enum") value
+        (String.concat "; " (List.map string_of_int valid))
+  | Invalid_tag n -> Fmt.str "(%s %d)" (c "Invalid_tag") n
+  | Missing_terminator -> c "Missing_terminator"
+  | Non_zero_padding -> c "Non_zero_padding"
+  | Value_out_of_range { value } ->
+      Fmt.str "(%s %s)" (c "Value_out_of_range") (i64 value)
+  | Zero_divisor -> c "Zero_divisor"
+  | Constraint_failed { which; value } ->
+      Fmt.str "(%s %s %s)" (c "Constraint_failed") (predicate env which)
+        (match value with
+        | None -> "None"
+        | Some v -> Fmt.str "(Some %s)" (i64 v))
+  | Encoding_rule s -> Fmt.str "(%s %S)" (c "Encoding_rule") s
+
+and match_ env ~tail s cases =
+  let s = term env ~tail:false s in
+  let case (c, vs, body) =
+    match (c, vs) with
+    | "Some", [ v ] ->
+        let v = bind env v in
+        Fmt.str "| Some %s -> (\n%s\n)" v (term env ~tail body)
+    | "None", [] -> Fmt.str "| None -> (\n%s\n)" (term env ~tail body)
+    | (("Ok" | "Error") as c), [ v ] ->
+        let v = bind env v in
+        Fmt.str "| %s %s -> (\n%s\n)" (rt env c) v (term env ~tail body)
+    | c, _ -> Refusal.refuse ~detail:("on " ^ c) Match
+  in
+  Fmt.str "(match %s with\n%s)" s (String.concat "\n" (List.map case cases))
+
+(* The arguments of a call in the order of the callee's parameters. *)
+and call env f args =
+  match Hashtbl.find_opt env.fns f with
+  | None -> fail_unsupported "Call of %s, which F* does not model" f
+  | Some callee ->
+      let pos_args = ref (List.filter (fun (l, _) -> l = Ir.Pos) args) in
+      let take (l : Ir.label) =
+        match l with
+        | Pos -> (
+            match !pos_args with
+            | (_, a) :: rest ->
+                pos_args := rest;
+                a
+            | [] -> fail_unsupported "Call of %s with too few arguments" f)
+        | Lab n | Opt n -> (
+            match
+              List.find_opt
+                (fun ((l : Ir.label), _) -> l = Lab n || l = Opt n)
+                args
+            with
+            | Some (_, a) -> a
+            | None -> fail_unsupported "Call of %s without ~%s" f n)
+      in
+      let first_window = ref true in
+      let arg (l, (p : Ir.var)) =
+        match p.ty with
+        | Fun _ ->
+            (* A visitor is [S]'s, not an argument; a positional one still
+               takes its place among the arguments. *)
+            if l = Ir.Pos then ignore (take l);
+            None
+        | Window ->
+            let a = take l in
+            let root = !first_window in
+            first_window := false;
+            if root then Some env.buf else Some (term env ~tail:false a)
+        | _ -> Some (term env ~tail:false (take l))
+      in
+      let args = List.filter_map arg callee.params in
+      if args = [] then ident f
+      else Fmt.str "(%s %s)" (ident f) (String.concat " " args)
+
+and apply env (f : Ir.var) args =
+  match List.assoc_opt f.id env.visitors with
+  | Some Invalid ->
+      Fmt.str "(S.invalid %s)"
+        (String.concat " "
+           (List.map (fun (_, a) -> term env ~tail:false a) args))
+  | Some (Valid labels) ->
+      let pos = List.filter (fun (l, _) -> l = Ir.Pos) args in
+      let named (l : Ir.label) =
+        List.find_map
+          (fun ((l' : Ir.label), a) ->
+            match (l, l') with
+            | (Lab n | Opt n), (Lab m | Opt m) when n = m -> Some a
+            | _ -> None)
+          args
+      in
+      let rec order pos = function
+        | [] -> []
+        | ((Ir.Pos : Ir.label), _) :: rest -> (
+            match pos with
+            | (_, a) :: pos -> a :: order pos rest
+            | [] -> fail_unsupported "Apply of %s with too few arguments" f.name
+            )
+        | (l, _) :: rest -> (
+            match named l with
+            | Some a -> a :: order pos rest
+            | None -> fail_unsupported "Apply of %s without an output" f.name)
+      in
+      Fmt.str "(S.valid %s)"
+        (String.concat " " (List.map (term env ~tail:false) (order pos labels)))
+  | None ->
+      fail_unsupported "Apply of %s, which is not the fold's visitor" f.name
+
+(* {2 Functions} *)
+
+let is_fun (v : Ir.var) = match v.ty with Fun _ -> true | _ -> false
+
+(* The visitor a [Fun] parameter is: [invalid] is called on a window the
+   codec refuses, any other on the outputs. *)
+let visitor_of (l, (v : Ir.var)) =
+  match (v.ty, l) with
+  | Fun _, (Ir.Lab "invalid" | Opt "invalid") -> Invalid
+  | Fun _, _ when v.name = "invalid" -> Invalid
+  | Fun (labels, _), _ -> Valid labels
+  | _ -> assert false
+
+let holds reqs (v : Ir.var) =
+  List.find_map
+    (function Ir.Holds (w, n) when w.id = v.id -> Some n | _ -> None)
+    reqs
+
+(* The buffer, the first window a function takes. *)
+let buffer_binder env (v : Ir.var) =
+  let n = bind env v in
+  env.buf <- n;
+  env.buf0 <- n;
+  env.rooted <- true;
+  env.wins <- (v.id, { pos = "0"; extent = Some ("P.length " ^ n) }) :: env.wins;
+  Fmt.str "(%s:P.buf)" n
+
+(* A window a caller establishes holds bytes of the buffer: its position. *)
+let window_binder env (f : Ir.fn) (v : Ir.var) =
+  let n = bind env v in
+  let k = Option.value ~default:0 (holds f.requires v) in
+  let spans =
+    List.find_map
+      (function
+        | Ir.Spans (w, s) when w.id = v.id -> Some (ident s.name) | _ -> None)
+      f.requires
+  in
+  let extent = Option.value ~default:(string_of_int k) spans in
+  env.wins <- (v.id, { pos = n; extent = Some extent }) :: env.wins;
+  Fmt.str "(%s:%s{0 <= %s /\\ %s + %d <= P.length %s})" n (pos_ty env) n n k
+    env.buf
+
+(* What [requires] states of the value [v], named [n]. *)
+let refinement env (f : Ir.fn) (v : Ir.var) n = function
+  | Ir.Is (x, e) when x.id = v.id -> Some (n ^ " == " ^ term env ~tail:false e)
+  | Ir.Spans (w, s) when s.id = v.id ->
+      let pos = (window env w).pos in
+      let k = Option.value ~default:0 (holds f.requires w) in
+      Fmt.kstr Option.some "%d <= %s /\\ %s + %s <= P.length %s" k n pos n
+        env.buf
+  | Ir.Holds (x, _) when x.id = v.id ->
+      fail_unsupported "Holds of %s, which is not a window" v.name
+  | _ -> None
+
+(* What the body of [f] takes as given of the view [v]: each window a
+   [Within] binds in its buffer at a position that only [v] gives holds the
+   bytes it knows, as the view's check ensured. *)
+let view_requires env (f : Ir.fn) (v : Ir.var) =
+  let rec only_v (e : Ir.t) =
+    match e with
+    | Get (Var u, _) -> u.id = v.id
+    | Int _ -> true
+    | Op (_, (Add | Sub), a, b) -> only_v a && only_v b
+    | Conv { e; _ } -> only_v e
+    | _ -> false
+  in
+  let rec go acc (e : Ir.t) =
+    let acc =
+      match e with
+      | Within { of_ = Get (Var u, b); at; known; _ }
+        when u.id = v.id && only_v at ->
+          let at = term env ~tail:false at in
+          Fmt.str "0 <= %s /\\ %s + %d <= P.length (%s).%s" at at known
+            (name env v) (ident b)
+          :: acc
+      | _ -> acc
+    in
+    List.fold_left go acc (children e)
+  in
+  match v.ty with Named _ -> List.sort_uniq compare (go [] f.body) | _ -> []
+
+let value_binder env (f : Ir.fn) (v : Ir.var) =
+  let n = bind env v in
+  let t = ty env v.ty in
+  match
+    List.filter_map (refinement env f v n) f.requires @ view_requires env f v
+  with
+  | [] -> Fmt.str "(%s:%s)" n t
+  | rs -> Fmt.str "(%s:%s{%s})" n t (String.concat " /\\ " rs)
+
+(* The parameters of [f] as F* binders, each with the refinement its
+   [requires] gives: the first window is the buffer, any other a position
+   in it; the visitor's are [S]'s. *)
+let binders env (f : Ir.fn) =
+  let first = ref true in
+  List.filter_map
+    (fun (l, (v : Ir.var)) ->
+      match v.ty with
+      | Fun _ ->
+          env.visitors <- (v.id, visitor_of (l, v)) :: env.visitors;
+          None
+      | Window when !first ->
+          first := false;
+          Some (buffer_binder env v)
+      | Window -> Some (window_binder env f v)
+      | _ -> Some (value_binder env f v))
+    f.params
+
+let measures (f : Ir.fn) =
+  List.filter_map
+    (function Ir.Decreases (v, m) -> Some (v, m) | _ -> None)
+    f.requires
+
+(* {2 Invalid_argument}
+
+   A raise of Invalid_argument is a misuse of the API the function's caller
+   must avoid: the function requires the condition under which it raises
+   none, read off its tree, and F* proves the raise unreachable under it. *)
+
+(* The condition, a [bool] tree, under which [e] raises no Invalid_argument;
+   [None] where it never does. *)
+(* The condition of terms all evaluated: each one's. *)
+let strict conds =
+  match List.filter_map Fun.id conds with
+  | [] -> None
+  | c :: cs -> Some (List.fold_left (fun a c -> Ir.And (a, c)) c cs)
+
+let rec safe env (e : Ir.t) : Ir.t option =
+  let raises = raises env in
+  let or_true x = Option.value ~default:(Ir.Bool true) (safe env x) in
+  if not (raises e) then None
+  else
+    match e with
+    | Invalid_arg _ -> Some (Bool false)
+    | Rt (r, _) when List.mem r raisers -> Some (Bool false)
+    | Rt ("Errors.check_unsigned", [ (_, Int (_, bits)); (_, x) ])
+      when not (raises x) ->
+        (* Raises unless [x] holds in [bits] bits. *)
+        Some
+          (And
+             ( Cmp (Int, Signed, Ge, x, Int (Int, 0L)),
+               Cmp
+                 ( Int,
+                   Signed,
+                   Lt,
+                   x,
+                   Int (Int, Int64.shift_left 1L (Int64.to_int bits)) ) ))
+    | Call (g, args) when not (List.exists (fun (_, a) -> raises a) args) ->
+        if always_raises env g then Some (Bool false)
+        else Some (Call (g ^ "_pre", args))
+    | Make (_, xs) | Tuple xs -> strict (List.map (safe env) xs)
+    | Op (_, _, a, b) | Cmp (_, _, _, a, b) -> strict [ safe env a; safe env b ]
+    | Not a | Wrap (_, a) | Unwrap (_, a) | Conv { e = a; _ } | Get (a, _) ->
+        safe env a
+    | Rt ("Errors.check_unsigned", _) ->
+        Refusal.refuse ~detail:"Errors.check_unsigned of no literal width" Rt
+    | Call (_, args) | Rt (_, args) ->
+        strict (List.map (fun (_, a) -> safe env a) args)
+    | If (c, a, b) when not (raises c) -> Some (If (c, or_true a, or_true b))
+    | Let (v, x, b) when not (raises x) ->
+        Option.map (fun b -> Ir.Let (v, x, b)) (safe env b)
+    | Guard g when not (raises g.fails || raises g.at || raises g.len) ->
+        Some (Guard { g with ok = or_true g.ok; fail = or_true g.fail })
+    | Within w when not (raises w.at) ->
+        Option.map (fun b -> Ir.Within { w with in_ = b }) (safe env w.in_)
+    | Switch (x, cases, d) when not (raises x) ->
+        Some
+          (Switch (x, List.map (fun (n, c) -> (n, or_true c)) cases, or_true d))
+    | Seq es ->
+        (* Each statement's condition holds before it runs; one after a
+           statement that assigns reads what it assigned, as the store of
+           a buffer is a value. *)
+        let rec go = function
+          | [] -> Ir.Bool true
+          | s :: rest when not (List.exists raises (s :: rest)) ->
+              ignore s;
+              Bool true
+          | s :: rest -> (
+              let rest' = go rest in
+              let assigns = assigned_in env s <> [] in
+              match safe env s with
+              | None -> if assigns then Seq [ s; rest' ] else rest'
+              | Some c when assigns -> If (c, Seq [ s; rest' ], Bool false)
+              | Some c -> And (c, rest'))
+        in
+        Some (go es)
+    | _ -> Refusal.refuse ~detail:"in a test or a bound value" Invalid_arg
+
+let header_of f bs ret =
+  match bs with
+  | [] -> Fmt.str "let %s : %s =" (ident f) ret
+  | bs -> Fmt.str "let %s %s : %s =" (ident f) (String.concat " " bs) ret
+
+(* The buffer a function takes: its first window, or the buffer of its first
+   view, which the body then binds once as [buf]. *)
+let view_buffer env (f : Ir.fn) =
+  if List.exists (fun (_, (v : Ir.var)) -> v.ty = Window) f.params then None
+  else
+    List.find_map
+      (fun (_, (v : Ir.var)) ->
+        match v.ty with
+        | Named n -> (
+            match Hashtbl.find_opt env.types n with
+            | Some fields ->
+                List.find_map
+                  (fun (fld, (t : Ir.ty)) ->
+                    if t = Window then
+                      Fmt.kstr Option.some "(%s).%s" (name env v) (ident fld)
+                    else None)
+                  fields
+            | None -> None)
+        | _ -> None)
+      f.params
+
+let root_view env (f : Ir.fn) =
+  match view_buffer env f with
+  | None -> ""
+  | Some src ->
+      let n = bind env (Ir.var "buf" Window) in
+      env.buf <- n;
+      env.rooted <- true;
+      env.view_src <- Some src;
+      env.buf0 <- src;
+      Fmt.str "let %s = %s in\n" n src
+
+(* [f] as F*: a function that writes its buffer answers the bytes it leaves,
+   of the same length; one that may raise Invalid_argument is [Pure] and
+   requires [<f>_pre], defined before it, under which it does not. *)
+let print_fn ~ox sc (f : Ir.fn) =
+  let pre =
+    let env = env ~ox sc in
+    let bs = binders env f in
+    match safe env f.body with
+    | None -> None
+    | Some cond ->
+        let root = root_view env f in
+        let args =
+          List.filter_map
+            (fun (_, (v : Ir.var)) ->
+              if is_fun v then None else Some (name env v))
+            f.params
+        in
+        let text = root ^ term env ~tail:false cond in
+        Hashtbl.replace sc.sfns (f.name ^ "_pre")
+          { f with name = f.name ^ "_pre"; ret = Bool; body = cond };
+        Some
+          ( Fmt.str "%s\n%s\n" (header_of (f.name ^ "_pre") bs "bool") text,
+            Fmt.str "%s_pre %s" (ident f.name) (String.concat " " args) )
+  in
+  let env = env ~ox sc in
+  env.measures <- measures f;
+  let bs = binders env f in
+  let root = root_view env f in
+  let writes = writes env f in
+  let ret, body =
+    if writes then (
+      if f.ret <> Unit then Refusal.refuse Store_answers;
+      let ret = Fmt.str "(b:P.buf{P.length b == P.length %s})" env.buf0 in
+      env.ret <- ret;
+      (ret, state env [ buffer_var ] f.body))
+    else
+      let ret = ty env f.ret in
+      env.ret <- ret;
+      (ret, term env ~tail:true f.body)
+  in
+  let ret =
+    match pre with
+    | None -> ret
+    | Some (_, call) ->
+        Fmt.str "Pure %s (requires %s) (ensures fun _ -> True)" ret call
+  in
+  let pre_text = match pre with None -> "" | Some (t, _) -> t ^ "\n" in
+  Fmt.str "%s%s\n%s%s\n" pre_text (header_of f.name bs ret) root body
+
+(* The functions [f] calls, by name. *)
+let callees (f : Ir.fn) =
+  let rec go acc (e : Ir.t) =
+    let acc =
+      match e with
+      | Call (g, _) when not (List.mem g acc) -> g :: acc
+      | _ -> acc
+    in
+    List.fold_left go acc (children e)
+  in
+  List.rev (go [] f.body)

@@ -31,5 +31,9 @@ let main ms =
     ms
 
 module Private = struct
+  type status = Print_fstar.status = Proved of string list | Refused of string
+
+  let coverage = Print_fstar.coverage
   let files = Print_fstar.files
+  let refusals = List.map (fun r -> (Refusal.name r, Refusal.why r)) Refusal.all
 end

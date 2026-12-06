@@ -6,8 +6,15 @@
 exception Refused of string
 (** A field or a test the reading has no model for, named. *)
 
-type output = { name : string; is_bool : bool }
+(** What an output is: an integer, a presence, or an integer of an optional
+    field, [None] where it is absent. *)
+type kind = Int | Bool | Option
+
+type output = { name : string; kind : kind }
 (** An output the fold hands its visitor: a field by its path, or a presence. *)
+
+val type_of : output -> string
+(** [type_of o] is the F* type of [o]. *)
 
 val header : Format.formatter -> codec:string -> m:string -> string -> unit
 (** [header ppf ~codec ~m what] starts the module [m] generated from [codec],
@@ -17,11 +24,18 @@ val valid_type : output list -> string
 (** [valid_type outputs] is the F* type of the reading's [valid]: a [P.int] per
     output, a [bool] per presence. *)
 
+val set_name : string list -> string
+(** [set_name names] is the name of the reading of a record a writer set the
+    outputs [names] of. *)
+
 val files :
   codec:string ->
   outputs:output list ->
+  ?sets:string list list ->
   Wire.Private.Types.struct_ ->
   (string * string) list
-(** [files ~codec ~outputs s] is [<codec>.Flat.fsti] and [<codec>.Flat.fst]: the
-    reading of [s] handing [outputs] to [valid], and [flat_is_3d]. Raises
-    {!Refused} for a field the reading has no model for. *)
+(** [files ~codec ~outputs ~sets s] is [<codec>.Flat.fsti] and
+    [<codec>.Flat.fst]: the reading of [s] handing [outputs] to [valid], and
+    [flat_is_3d]; for each of [sets], the reading [set_name names] of a record a
+    writer set the outputs [names] of, each the value of a parameter of its own,
+    in order. Raises {!Refused} for a field the reading has no model for. *)

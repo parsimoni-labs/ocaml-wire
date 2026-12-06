@@ -9,9 +9,43 @@ module T = Types
 exception Refused of string
 
 let fail_unsupported fmt = Fmt.kstr (fun s -> raise (Refused s)) fmt
+
+(* The kind of a field's type, as a refusal names it. *)
+let rec shape : type a. a T.typ -> string = function
+  | T.Uint8 | Uint16 Big | Uint32 Big -> "an integer"
+  | Uint16 Little | Uint32 Little | Uint64 Little -> "a little-endian integer"
+  | Uint64 Big -> "a 64-bit integer"
+  | Int8 | Int16 _ | Int32 _ | Int64 _ -> "a signed integer"
+  | Uint_var _ -> "an integer of a computed width"
+  | Float32 _ | Float64 _ -> "a float"
+  | Bits _ -> "a bitfield"
+  | Unit -> "a unit"
+  | All_bytes | All_zeros -> "the remaining bytes"
+  | Zeroterm | Zeroterm_at_most _ -> "a NUL-terminated string"
+  | Where { inner; _ } -> shape inner ^ " under a constraint"
+  | Array _ -> "an array"
+  | Byte_array _ | Byte_array_where _ | Byte_slice _ -> "a byte string"
+  | Single_elem _ -> "a region"
+  | Enum _ -> "an enumeration"
+  | Casetype _ -> "a casetype"
+  | Union _ -> "a union"
+  | Struct _ -> "a struct"
+  | Type_ref _ | Qualified_ref _ -> "a type reference"
+  | Map { inner; _ } -> "a map of " ^ shape inner
+  | Apply _ -> "a parameterised type"
+  | Codec _ -> "a codec"
+  | Optional _ | Optional_or _ -> "an optional field"
+  | Repeat _ -> "a repetition"
+  | Der _ -> "a DER type"
+  | Cbor _ -> "a CBOR type"
+
 let label name = Names.ocaml_label name
 
-type output = { name : string; is_bool : bool }
+type kind = Int | Bool | Option
+type output = { name : string; kind : kind }
+
+let type_of o =
+  match o.kind with Int -> "P.int" | Bool -> "bool" | Option -> "option P.int"
 
 (* A field of the 3D struct, or a word of bitfields 3D packs into one: its
    variable in the reading, its size in bytes, its refinements and the
@@ -173,8 +207,9 @@ let rec layout group fields =
                      carrier = "";
                    }
               :: layout None rest
-          | _ -> fail_unsupported "the F* reading of the optional field %s" name
-          )
+          | _ ->
+              fail_unsupported "the F* reading of the optional field %s, %s"
+                name (shape inner))
       | t -> (
           match (scalar t, named, f.field_name) with
           | Some (size, carrier), Some var, Some name ->
@@ -188,8 +223,10 @@ let rec layout group fields =
                 }
               :: layout None rest
           | _ ->
-              fail_unsupported "the F* reading of the field %s"
-                (Option.value ~default:"_" f.field_name)))
+              let (T.Pack_typ t) = t in
+              fail_unsupported "the F* reading of the field %s, %s"
+                (Option.value ~default:"_" f.field_name)
+                (shape t)))
 
 and close group rest =
   match group with
@@ -310,7 +347,23 @@ let pos_text = function
    is not negative where 3D reads it, as an unsigned word; the reading
    refuses one that is, which its proof shows never happens, so that each
    position is plainly one. *)
-type reader = { ppf : Format.formatter; fresh : string -> string }
+type reader = {
+  ppf : Format.formatter;
+  fresh : string -> string;
+  set : (string * string) list;
+      (** The outputs a writer sets, each read as the variable that holds the
+          value written. *)
+}
+
+(* The outputs of a word read as [v]: each one a writer sets is the value
+   it wrote. *)
+let scalars r ~path scalars v =
+  List.map
+    (fun (n, f) ->
+      match List.assoc_opt (output_name path n) r.set with
+      | Some x -> (n, x)
+      | None -> (n, f v))
+    scalars
 
 let rec read r ~path ~env ~lim items pos outs k =
   let lookup n =
@@ -342,7 +395,7 @@ let rec read r ~path ~env ~lim items pos outs k =
         | Some v, T.Int n ->
             let v = r.fresh v in
             Fmt.pf r.ppf "let %s = be s %s %d in@\n" v (pos_text pos) n;
-            let values = List.map (fun (n, f) -> (n, f v)) e.scalars in
+            let values = scalars r ~path e.scalars v in
             ( values @ env,
               outs @ List.map (fun (n, x) -> (output_name path n, x)) values )
         | _ -> (env, outs)
@@ -517,12 +570,32 @@ and optional fresh ~path ~under ~name ~body ~absent c =
 (* {3 The modules' text} *)
 
 (* The valid arguments: each output, by its name. *)
+(* An optional output [p_x] is [Some] of [x] read where the optional
+   field [p] is present, [None] where it is absent. *)
+let optional name values =
+  let rec prefixes i =
+    match String.rindex_from_opt name i '_' with
+    | None -> []
+    | Some j -> String.sub name 0 j :: (if j = 0 then [] else prefixes (j - 1))
+  in
+  let present =
+    List.find_map
+      (fun p -> List.assoc_opt (p ^ "_present") values)
+      (prefixes (String.length name - 1))
+  in
+  match (present, List.assoc_opt name values) with
+  | Some p, Some v -> Fmt.str "(if %s then Some (%s) else None)" p v
+  | _ -> fail_unsupported "the F* reading of the optional output %s" name
+
 let arguments outputs values =
   List.map
     (fun (o : output) ->
-      match List.assoc_opt o.name values with
-      | Some v -> v
-      | None -> fail_unsupported "the F* reading of the output %s" o.name)
+      match o.kind with
+      | Option -> optional o.name values
+      | Int | Bool -> (
+          match List.assoc_opt o.name values with
+          | Some v -> v
+          | None -> fail_unsupported "the F* reading of the output %s" o.name))
     outputs
 
 (* The type of [valid]: an [int] for each output, a [bool] for a
@@ -530,12 +603,7 @@ let arguments outputs values =
 let valid_type outputs =
   match outputs with
   | [] -> "unit -> r"
-  | outputs ->
-      String.concat " -> "
-        (List.map
-           (fun (o : output) -> if o.is_bool then "bool" else "P.int")
-           outputs
-        @ [ "r" ])
+  | outputs -> String.concat " -> " (List.map type_of outputs @ [ "r" ])
 
 let fresh () =
   let n = ref 0 in
@@ -543,13 +611,26 @@ let fresh () =
     incr n;
     Fmt.str "%s%d" s !n
 
-let pp_flat ppf ~outputs items =
+(* The name of the reading of a record a writer set [names] of. *)
+let set_name names =
+  "flat_set_"
+  ^ String.concat "_"
+      (List.map
+         (String.map (function
+           | ('a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_') as c -> c
+           | _ -> '_'))
+         names)
+
+let pp_flat ?(set = []) ppf ~outputs items =
+  let xs = List.mapi (fun i n -> (n, Fmt.str "x%d" i)) set in
   Fmt.pf ppf
-    "let flat (#r:Type) (invalid:unit -> r) (valid:%s) (s:bytes) : r =@\n\
+    "let %s (#r:Type) %s(invalid:unit -> r) (valid:%s) (s:bytes) : r =@\n\
     \  let len = Seq.length s in@\n"
+    (if set = [] then "flat" else set_name set)
+    (String.concat "" (List.map (fun (_, x) -> Fmt.str "(%s:P.int) " x) xs))
     (valid_type outputs);
   let b = Buffer.create 4096 in
-  let r = { ppf = Format.formatter_of_buffer b; fresh = fresh () } in
+  let r = { ppf = Format.formatter_of_buffer b; fresh = fresh (); set = xs } in
   read r ~path:[] ~env:[] ~lim:"len" items (None, 0) [] (fun _ outs ->
       Fmt.pf r.ppf "valid %s@\n"
         (match arguments outputs outs with
@@ -594,7 +675,7 @@ let value_steps ~m =
     \        delta_namespace [\"%s\"]; zeta; iota; primops]"
     m
 
-let interface ~codec ~m ~tag ~outputs items =
+let interface ~codec ~m ~tag ~outputs ~sets items =
   Fmt.str "%a"
     (fun ppf () ->
       header ppf ~codec ~m:(m ^ ".Flat")
@@ -616,6 +697,15 @@ let interface ~codec ~m ~tag ~outputs items =
          @\n"
         (value_steps ~m) m tag (valid_type outputs);
       pp_flat ppf ~outputs items;
+      List.iter
+        (fun set ->
+          Fmt.pf ppf
+            "@\n\
+             (* The reading of a record whose %s a writer set: what it wrote \
+             in place of what it read. *)@\n"
+            (String.concat ", " set);
+          pp_flat ~set ppf ~outputs items)
+        sets;
       Fmt.pf ppf
         "@\n\
          val flat_is_3d (#r:Type) (invalid:unit -> r) (valid:%s) (s:bytes)@\n\
@@ -695,7 +785,7 @@ let implementation ~codec ~m ~tag ~outputs items =
         m)
     ()
 
-let files ~codec ~outputs (st : T.struct_) =
+let files ~codec ~outputs ?(sets = []) (st : T.struct_) =
   if st.params <> [] || Option.is_some st.where then
     fail_unsupported "the F* reading of a parameterised struct";
   if not (Names.is_identifier st.name) then
@@ -703,6 +793,6 @@ let files ~codec ~outputs (st : T.struct_) =
   let items = layout None st.fields in
   let tag = Types.struct_tag_name st.name in
   [
-    (codec ^ ".Flat.fsti", interface ~codec ~m:codec ~tag ~outputs items);
+    (codec ^ ".Flat.fsti", interface ~codec ~m:codec ~tag ~outputs ~sets items);
     (codec ^ ".Flat.fst", implementation ~codec ~m:codec ~tag ~outputs items);
   ]

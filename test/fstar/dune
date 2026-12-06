@@ -46,3 +46,18 @@
  (alias runtest)
  (action
   (diff print.expected print.out)))
+
+(executable
+ (name lowered)
+ (modules lowered)
+ (libraries proved wire wire.gen wire.fstar fmt))
+
+(rule
+ (with-stdout-to
+  lowered.out
+  (run ./lowered.exe)))
+
+(rule
+ (alias runtest)
+ (action
+  (diff lowered.expected lowered.out)))

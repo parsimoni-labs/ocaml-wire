@@ -25,7 +25,7 @@ let file name fs =
       Alcotest.failf "no file %s among %s" name
         (String.concat ", " (List.map fst fs))
 
-(* The OCaml and OxCaml trees of Tiny give the twenty-one files of the
+(* The OCaml and OxCaml trees of Tiny give the twenty-five files of the
    proof's layout, the Visitor and the Flat reading shared. *)
 let test_layout () =
   let fs =
@@ -63,6 +63,10 @@ let test_layout () =
            "OxIndex.fst";
            "OxIndexProof.fsti";
            "OxIndexProof.fst";
+           "WriteProof.fst";
+           "OxWriteProof.fst";
+           "CheckProof.fst";
+           "OxCheckProof.fst";
          ])
   in
   Alcotest.(check (list string)) "files" expected names
@@ -99,20 +103,178 @@ let test_facts () =
        1) 2))";
     ]
 
-(* What F* has no model for leaves the member out, named with the node. *)
-let test_members () =
-  let fs = get (files [ (Target.ocaml, Trees.tiny ~ox:false) ]) in
-  let step = file "Tiny.Step.fst" fs in
+let has ~what text subs =
   List.iter
     (fun sub ->
-      if not (contains ~sub step) then Alcotest.failf "lacks %S:\n%s" sub step)
+      if not (contains ~sub text) then
+        Alcotest.failf "%s lacks %S:\n%s" what sub text)
+    subs
+
+(* A member is printed beside the fold; one with a node F* has no model of
+   is left out, named with the node. *)
+let test_members () =
+  let tiny = Trees.tiny ~ox:false in
+  let lane =
+    Ir.Fn
+      {
+        name = "lanes";
+        params = [];
+        requires = [];
+        ret = Rep Int;
+        attrs = [];
+        body = Lane (Sum, []);
+        doc = None;
+      }
+  in
+  let fs =
+    get (files [ (Target.ocaml, { tiny with items = lane :: tiny.items }) ])
+  in
+  let step = file "Tiny.Step.fst" fs in
+  has ~what:"Tiny.Step.fst" step
     [
-      "   - set_a: Store: WireGen.OCaml has no primitive that writes the buffer";
+      "   - lanes: Lane: F* has no model of a SIMD register";
       "let a (buf:P.buf) (v:P.int{0 <= v /\\ v + 3 <= P.length buf}) : P.int =";
       "type record = { a : P.int; b : P.int }";
     ];
   let iface = file "Tiny.StepProof.fsti" fs in
   if not (contains ~sub:"   - a" iface) then Alcotest.failf "lacks a:\n%s" iface
+
+(* A store answers the buffer it leaves; a writer threads it through the
+   setters it calls; a raise of Invalid_argument is unreachable under the
+   precondition read off its tests. *)
+let test_stores () =
+  let fs = get (files [ (Target.ocaml, Trees.tiny ~ox:false) ]) in
+  has ~what:"Tiny.Step.fst" (file "Tiny.Step.fst" fs)
+    [
+      "let set_a_pre (buf:P.buf) (v:P.int{0 <= v /\\ v + 3 <= P.length buf}) \
+       (x:P.int) : bool =";
+      ": Pure (b:P.buf{P.length b == P.length buf}) (requires set_a_pre buf v \
+       x) (ensures fun _ -> True) =";
+      "(R.unreachable ())";
+      "(R.set_u8 buf v x)";
+      "(R.set_u16be buf (P.add v 1) x)";
+      "let buf : (b:P.buf{P.length b == P.length buf}) = (set_a buf v a) in";
+    ];
+  let fs = get (files [ (Target.oxcaml, Trees.tiny ~ox:true) ]) in
+  has ~what:"Tiny.OxStep.fst"
+    (file "Tiny.OxStep.fst" fs)
+    [ "(R.set_u16be_at buf (P.int64_add v 1) x)" ]
+
+(* Each writer is proved to leave a record the fold reads with the values it
+   wrote; each check and decoder to accept what the fold accepts. *)
+let test_theorems () =
+  let fs = get (files [ (Target.ocaml, Trees.tiny ~ox:false) ]) in
+  has ~what:"Tiny.WriteProof.fst"
+    (file "Tiny.WriteProof.fst" fs)
+    [
+      "(requires set_a_pre buf v x /\\ 3 <= len /\\ v + len <= P.length buf)";
+      "(ensures fold_step (set_a buf v x) v len init ==";
+      "Flat.flat_set_a x (fun () -> S.invalid init) (SP.visit init)";
+      "Flat.flat_set_a_b a b (fun () -> S.invalid init) (SP.visit init)";
+    ];
+  has ~what:"Tiny.Flat.fsti" (file "Tiny.Flat.fsti" fs)
+    [
+      "let flat_set_b (#r:Type) (x0:P.int) (invalid:unit -> r)";
+      "if not ((x0 >= 4)) then invalid () else\n  valid f_a1 x0";
+    ];
+  has ~what:"Tiny.CheckProof.fst"
+    (file "Tiny.CheckProof.fst" fs)
+    [
+      "(ensures R.is_ok (check buf off) ==";
+      "(0 <= off && off <= P.length buf && Flat.flat (fun () -> false) (fun x0 \
+       x1 -> true) (Seq.slice buf off (P.length buf))))";
+      "(ensures (match (decode buf off) with R.Ok r -> Some #(P.int & P.int) \
+       ((r).a, (r).b) | R.Error _ -> None) ==";
+      "(fun x0 x1 -> Some (x0, x1))";
+    ]
+
+(* The refusals, each the node, type or shape F* has no model of and why,
+   in one list. *)
+let test_refusals () =
+  Alcotest.(check (list string))
+    "refusals"
+    [
+      "Carrier F32/F64";
+      "String";
+      "Slice";
+      "Array";
+      "Ref";
+      "List";
+      "Fun";
+      "Lane";
+      "Checked";
+      "Length of an array";
+      "Index";
+      "a Store in a function that answers a value";
+      "Guard.rest";
+      "Each";
+      "Lambda";
+      "Rt";
+      "Extern";
+      "Apply of a computed closure";
+      "Make";
+      "Match";
+      "Fail";
+      "Catch";
+      "Return before the end of its function";
+      "Invalid_arg";
+      "a Join that assigns a mutable local";
+      "a window of a computed term";
+      "Rec";
+      "Named";
+      "Variant";
+      "Sub";
+      "the Rust target";
+    ]
+    (List.map fst Wire_fstar.Private.refusals)
+
+(* A writer that answers a value is refused, named; a raise after a store
+   is ruled out by a precondition that reads the stored bytes. *)
+let test_refused_members () =
+  let tiny = Trees.tiny ~ox:false in
+  let with_member f =
+    let fs =
+      get (files [ (Target.ocaml, { tiny with items = f :: tiny.items }) ])
+    in
+    file "Tiny.Step.fst" fs
+  in
+  let buf = Ir.var "buf" Window and v = Ir.var "v" Window in
+  let store : Ir.t =
+    Store { win = v; at = 0; width = W8; endian = Big; value = Int (Int, 1L) }
+  in
+  let fn name ret body =
+    Ir.Fn
+      {
+        name;
+        params = [ (Pos, buf); (Pos, v) ];
+        requires = [ Holds (v, 3) ];
+        ret;
+        attrs = [];
+        body;
+        doc = None;
+      }
+  in
+  has ~what:"Tiny.Step.fst"
+    (with_member (fn "answers" (Rep Int) (Seq [ store; Int (Int, 0L) ])))
+    [
+      "   - answers: a Store in a function that answers a value: F* models a \
+       function that writes as the bytes it leaves";
+    ];
+  has ~what:"Tiny.Step.fst"
+    (with_member (fn "late" Unit (Seq [ store; Invalid_arg "late" ])))
+    [
+      "let late_pre (buf:P.buf) (v:P.int{0 <= v /\\ v + 3 <= P.length buf}) : \
+       bool =\n\
+       let buf : (b:P.buf{P.length b == P.length buf}) = (R.set_u8 buf v 1) in";
+      "let _ = (R.unreachable ()) in";
+    ];
+  has ~what:"Tiny.Step.fst"
+    (with_member
+       (fn "unread" Unit (Rt ("Errors.check_unsigned", [ (Pos, Var v) ]))))
+    [
+      "   - unread: Rt Errors.check_unsigned of no literal width: F* has no \
+       model of the runtime";
+    ]
 
 (* The fold refuses what F* has no model for, naming the node. *)
 let test_refused () =
@@ -138,8 +300,8 @@ let test_refused () =
     (swap (fun _ -> Ir.Lane (Sum, [])) tiny)
     "fold_step_within: Lane: F* has no model of a SIMD register";
   refused "runtime"
-    (swap (fun _ -> Ir.Rt ("Errors.check_unsigned", [])) tiny)
-    "fold_step_within: Rt Errors.check_unsigned: F* has no model of the runtime";
+    (swap (fun _ -> Ir.Rt ("Errors.check_enum", [])) tiny)
+    "fold_step_within: Rt Errors.check_enum: F* has no model of the runtime";
   refused "slices"
     (swap
        (function
@@ -198,6 +360,10 @@ let suite =
       Alcotest.test_case "guards" `Quick test_guard;
       Alcotest.test_case "facts" `Quick test_facts;
       Alcotest.test_case "members" `Quick test_members;
+      Alcotest.test_case "stores" `Quick test_stores;
+      Alcotest.test_case "theorems" `Quick test_theorems;
+      Alcotest.test_case "refusals" `Quick test_refusals;
+      Alcotest.test_case "refused members" `Quick test_refused_members;
       Alcotest.test_case "refused" `Quick test_refused;
       Alcotest.test_case "loops" `Quick test_loops;
       Alcotest.test_case "no measure" `Quick test_no_measure;

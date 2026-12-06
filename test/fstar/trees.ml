@@ -44,6 +44,11 @@ let step ~ox outs body =
   let f, invalid, vis = visitor outs in
   let base = var "base" Window in
   let stop = var "stop" (Rep pos) in
+  (* The length of the buffer, an [int], held as [pos]. *)
+  let length_of b : Ir.t =
+    if ox then Conv { from = Int; into = U64; sign = Signed; e = Length b }
+    else Length b
+  in
   let fails, at, size =
     if ox then
       let b = Conv { from = Int; into = U64; sign = Signed; e = Var off } in
@@ -63,7 +68,7 @@ let step ~ox outs body =
   let within =
     fn "fold_step_within"
       ([ (Pos, buf); (Pos, length); (Pos, off); (Pos, len); (Pos, init) ] @ vis)
-      ~requires:[ Is (length, Length buf) ]
+      ~requires:[ Is (length, length_of buf) ]
       acc
       (Guard
          {
@@ -88,7 +93,7 @@ let step ~ox outs body =
          ( "fold_step_within",
            [
              (Pos, Var buf');
-             (Pos, Length buf');
+             (Pos, length_of buf');
              (Pos, Var off');
              (Pos, Var len');
              (Pos, Var init');
@@ -155,8 +160,9 @@ let tiny_frames ~ox name =
   frame ~name ~need:3 tiny_outs (fun ~base ~current ~f ~invalid ->
       tiny_fields ~ox base ~init:current ~f ~invalid)
 
-(* What a module holds beside the fold: an accessor of a view, a setter, a
-   size and a record. *)
+(* What a module holds beside the fold: a record, a size, an accessor of a
+   window, a setter that raises Invalid_argument out of range, a setter of a
+   carrier, and a writer of both fields through the setters. *)
 let members () =
   let buf = var "buf" Window and v = var "v" Window in
   let buf' = var "buf" Window and v' = var "v" Window in
@@ -179,9 +185,129 @@ let members () =
       [ (Pos, buf'); (Pos, v'); (Pos, x) ]
       ~requires:[ Holds (v', 3) ]
       Unit
-      (Store { win = v'; at = 0; width = W8; endian = Big; value = Var x })
+      (If
+         ( Or (lt Int (Var x) (int 0), gt Int (Var x) (int 255)),
+           Invalid_arg "Tiny.set_a",
+           Store { win = v'; at = 0; width = W8; endian = Big; value = Var x }
+         ))
       ~doc:"";
+    (let buf = var "buf" Window and v = var "v" Window in
+     let x = var "x" (Carrier U16) in
+     fn "set_b"
+       [ (Pos, buf); (Pos, v); (Pos, x) ]
+       ~requires:[ Holds (v, 3) ]
+       Unit
+       (Store
+          {
+            win = v;
+            at = 1;
+            width = W16;
+            endian = Big;
+            value = Unwrap (U16, Var x);
+          })
+       ~doc:"");
+    (let buf = var "buf" Window and v = var "v" Window in
+     let a = var "a" (Carrier U8) and b = var "b" (Carrier U16) in
+     fn "write"
+       [ (Pos, buf); (Pos, v); (Pos, a); (Pos, b) ]
+       ~requires:[ Holds (v, 3) ]
+       Unit
+       (Seq
+          [
+            Call
+              ( "set_a",
+                [ (Pos, Var buf); (Pos, Var v); (Pos, Unwrap (U8, Var a)) ] );
+            Call ("set_b", [ (Pos, Var buf); (Pos, Var v); (Pos, Var b) ]);
+          ])
+       ~doc:"");
   ]
+
+(* The error of a record the buffer holds too few bytes of, as Lower
+   writes it. *)
+let tiny_refused =
+  let buf = var "buf" Window and off = var "off" (Rep Int) in
+  let got : Ir.t =
+    If
+      ( lt Int (Var off) (int 0),
+        int 0,
+        Op (Int, Max, Op (Int, Sub, Length buf, Var off), int 0) )
+  in
+  fn "refused"
+    [ (Pos, buf); (Pos, off) ]
+    Err
+    (Err { at = Var off; field = []; error = Eof { expected = int 3; got } })
+    ~doc:""
+
+(* [check] answers the view of the record at [off], [decode] the record:
+   the one test of a frame, the fields and the constraint, an error as a
+   value. *)
+let tiny_checked ~ox name =
+  let buf = var "buf" Window and off = var "off" (Rep Int) in
+  let length = var "length" (Rep Int) and w = var "w" Window in
+  let a = var "a" (Rep Int) and b = var "b" (Rep Int) in
+  let room = Op (Int, Sub, Var length, int 3) in
+  let fails =
+    lt Int
+      (Op (Int, Or, Op (Int, Or, Var off, room), Op (Int, Sub, room, Var off)))
+      (int 0)
+  in
+  let ok : Ir.t =
+    if name = "check" then Make ("t", [ Var buf; Var off ])
+    else Make ("record", [ Var a; Var b ])
+  in
+  fn name
+    [ (Pos, buf); (Lab "off", off) ]
+    (Result (Named (if name = "check" then "t" else "record"), Err))
+    (Let
+       ( length,
+         Length buf,
+         Guard
+           {
+             win = w;
+             of_ = Var buf;
+             at =
+               (if ox then
+                  Conv { from = Int; into = U64; sign = Signed; e = Var off }
+                else Var off);
+             len = (if ox then u64 3 else int 3);
+             fails;
+             rest = None;
+             ok =
+               Let
+                 ( a,
+                   load ~into:Int w 0 W8,
+                   Let
+                     ( b,
+                       load ~into:Int w 1 W16,
+                       If
+                         ( lt Int (Var b) (int 4),
+                           Make
+                             ( "Error",
+                               [
+                                 Err
+                                   {
+                                     at = Op (Int, Add, Var off, int 1);
+                                     field = [ "b" ];
+                                     error = Constraint (Where, Some (Var b));
+                                   };
+                               ] ),
+                           Make ("Ok", [ ok ]) ) ) );
+             fail =
+               Make
+                 ( "Error",
+                   [ Call ("refused", [ (Pos, Var buf); (Pos, Var off) ]) ] );
+           } ))
+    ~doc:""
+
+let tiny_view =
+  Record
+    {
+      name = "t";
+      fields = [ ("buf", Window); ("off", Rep Int) ];
+      pp = false;
+      abstract = true;
+      doc = "";
+    }
 
 let tiny ~ox =
   {
@@ -189,7 +315,14 @@ let tiny ~ox =
     doc = "";
     wide = false;
     items =
-      members () @ tiny_step ~ox
+      members ()
+      @ [
+          tiny_view;
+          tiny_refused;
+          tiny_checked ~ox "check";
+          tiny_checked ~ox "decode";
+        ]
+      @ tiny_step ~ox
       @ [
           tiny_frames ~ox "step_frames_record";
           tiny_frames ~ox "step_index_record";
@@ -389,6 +522,97 @@ let region =
     wide = false;
     items = step ~ox:false region_outs body;
   }
+
+(* {1 Arithmetic} *)
+
+(* The operations, comparisons, conversions and loads the scanner does not
+   use, in one function over the 8 bytes of a window: OCaml's [/], [mod],
+   [lor], [lxor], [asr], an unsigned comparison, a shift by a variable,
+   [Int32] and [Int64] arithmetic, little-endian and signed loads, and on
+   OxCaml a byte and a little-endian 64-bit word at an [int64_u]
+   position. *)
+let arith ~ox =
+  let buf = var "buf" Window and v = var "v" Window in
+  let x = var "x" (Rep Int) and y = var "y" (Rep I32) in
+  let z = var "z" (Rep I64) and s8 = var "s8" (Rep Int) in
+  let s16 = var "s16" (Rep Int) and q = var "q" (Rep Int) in
+  let r = var "r" (Rep Int) and o = var "o" (Rep Int) in
+  let xo = var "xo" (Rep Int) and sa = var "sa" (Rep Int) in
+  let y2 = var "y2" (Rep I32) and z2 = var "z2" (Rep I64) in
+  let z3 = var "z3" (Rep I64) and sh = var "sh" (Rep Int) in
+  let ld ?(endian = Big) ?(sign = Unsigned) into at width =
+    Load { win = v; at; width; endian; sign; into }
+  in
+  let i32 e = Conv { from = Int; into = I32; sign = Signed; e } in
+  let lets l body = List.fold_right (fun (x, e) b -> Let (x, e, b)) l body in
+  fn "arith"
+    [ (Pos, buf); (Pos, v) ]
+    ~requires:[ Holds (v, 8) ]
+    (Rep Int)
+    (lets
+       [
+         (x, ld ~endian:Little Int 0 W16);
+         (y, ld ~endian:Little I32 2 W32);
+         (z, ld ~endian:Little I64 0 W64);
+         (s8, ld ~sign:Signed Int 6 W8);
+         (s16, ld ~sign:Signed Int 6 W16);
+         (q, Op (Int, Div, Var x, int 3));
+         (r, Op (Int, Rem, Var x, int 7));
+         (o, Op (Int, Or, Var x, Var s8));
+         (xo, Op (Int, Xor, Var q, Var r));
+         (sa, Op (Int, Sar, Var s16, int 2));
+         (sh, Op (Int, Shr, Var x, Op (Int, And, Var s8, int 7)));
+         (y2, Op (I32, Add, Var y, i32 (Var x)));
+         ( z2,
+           Op
+             ( I64,
+               Xor,
+               Var z,
+               Conv { from = I32; into = I64; sign = Signed; e = Var y2 } ) );
+         ( z3,
+           Op
+             ( I64,
+               Max,
+               Op (I64, Div, Op (I64, Sar, Var z2, int 3), i64 5),
+               Op (I64, Rem, Var z2, i64 (-7)) ) );
+       ]
+       (If
+          ( And
+              ( Cmp (Int, Unsigned, Lt, Var o, Var xo),
+                Cmp (I32, Unsigned, Ge, Var y2, i32 (int 4)) ),
+            Op (Int, Add, Var sa, Op (Int, Add, Var q, Var sh)),
+            Conv { from = I64; into = Int; sign = Signed; e = Var z3 } )))
+  |> fun f ->
+  if not ox then f
+  else
+    (* On OxCaml, a byte and a little-endian 64-bit word at the window's
+       [int64_u] position. *)
+    let buf = var "buf" Window and v = var "v" Window in
+    let b = var "b" (Rep Int) and w = var "w" (Rep U64) in
+    let ld into at width endian =
+      Load { win = v; at; width; endian; sign = Unsigned; into }
+    in
+    fn "arith"
+      [ (Pos, buf); (Pos, v) ]
+      ~requires:[ Holds (v, 8) ]
+      (Rep Int)
+      (Let
+         ( b,
+           ld Int 7 W8 Big,
+           Let
+             ( w,
+               ld U64 0 W64 Little,
+               Op
+                 ( Int,
+                   Add,
+                   Var b,
+                   Conv
+                     {
+                       from = U64;
+                       into = Int;
+                       sign = Unsigned;
+                       e = Op (U64, And, Op (U64, Shr, Var w, int 56), u64 255);
+                     } ) ) ))
 
 (* {1 Loops} *)
 

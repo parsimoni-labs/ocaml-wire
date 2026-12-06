@@ -17,14 +17,19 @@ let struct_of name =
 let modules =
   let open Wire_gen.Target in
   [
-    (* Tiny's OCaml module holds the loops of Trees too, for F* to check
-       their measures. *)
+    (* Tiny's modules hold the members of Trees too: the loops, for F* to
+       check their measures, and the arithmetic. *)
     ( "Tiny",
       [
         ( ocaml,
           let m = Trees.tiny ~ox:false in
-          { m with items = m.items @ Trees.loops.items } );
-        (oxcaml, Trees.tiny ~ox:true);
+          {
+            m with
+            items = m.items @ Trees.loops.items @ [ Trees.arith ~ox:false ];
+          } );
+        ( oxcaml,
+          let m = Trees.tiny ~ox:true in
+          { m with items = m.items @ [ Trees.arith ~ox:true ] } );
       ] );
     ("Ethernet", [ (ocaml, Trees.ethernet) ]);
     ("Gate", [ (ocaml, Trees.gate) ]);

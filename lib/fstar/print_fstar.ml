@@ -1,998 +1,6 @@
 module Ir = Wire_gen.Ir
 module Target = Wire_gen.Target
-
-(* {1 The code tree as F*}
-
-   Each function of a module is printed as F* over the primitives of
-   [WireGen.OCaml] ([proofs/fstar-gen/lib]): an operation, a comparison, a
-   conversion and a load as the primitive that means what the OCaml or
-   OxCaml one means, so that F* checks the very tree the other printers
-   print. A function's windows are positions into its buffer, the first
-   window it takes: a guard binds a window at a position refined by the
-   bytes it lies in, which F* proves from the test, and a load requires its
-   bytes in the buffer, so the code is typable only if no load leaves it. *)
-
-exception Refused = Flat.Refused
-
-let fail_unsupported fmt = Fmt.kstr (fun s -> raise (Refused s)) fmt
-
-(* F*'s keywords, which an identifier of the tree may spell. *)
-let keywords =
-  [
-    "and";
-    "as";
-    "assert";
-    "assume";
-    "attributes";
-    "begin";
-    "by";
-    "calc";
-    "class";
-    "decreases";
-    "default";
-    "effect";
-    "else";
-    "end";
-    "ensures";
-    "exception";
-    "exists";
-    "false";
-    "forall";
-    "fun";
-    "function";
-    "if";
-    "in";
-    "include";
-    "inline";
-    "instance";
-    "introduce";
-    "irreducible";
-    "let";
-    "logic";
-    "match";
-    "module";
-    "new";
-    "noeq";
-    "of";
-    "open";
-    "opaque";
-    "private";
-    "rec";
-    "requires";
-    "returns";
-    "then";
-    "total";
-    "true";
-    "try";
-    "type";
-    "unfold";
-    "val";
-    "when";
-    "with";
-    "friend";
-    "eliminate";
-  ]
-
-let ident s = if List.mem s keywords then s ^ "_" else s
-
-(* {2 Scope} *)
-
-(* A window: its position in the buffer and, where known, the bytes it
-   holds, both as F* text. *)
-type win = { pos : string; extent : string option }
-type visitor = Valid of (Ir.label * Ir.ty) list | Invalid
-
-type env = {
-  ox : bool;  (** Positions are [int64_u] patterns. *)
-  mutable buf : string;
-  names : (int, string) Hashtbl.t;
-  used : (string, unit) Hashtbl.t;
-  mutable wins : (int * win) list;
-  mutable visitors : (int * visitor) list;
-  mutable joins : string list;
-  fns : (string, Ir.fn) Hashtbl.t;  (** The functions printed before. *)
-  types : (string, unit) Hashtbl.t;  (** The records printed before. *)
-  mutable ret : string;
-  mutable measures : (Ir.var * Ir.t) list;
-      (** Each loop's measure, by a variable it steps. *)
-  mutable fresh : int;
-  subst : (int, Ir.t) Hashtbl.t;
-      (** The values a fact reads in place of their variables. *)
-}
-
-type scope = {
-  sfns : (string, Ir.fn) Hashtbl.t;
-  stypes : (string, unit) Hashtbl.t;
-}
-
-let scope () = { sfns = Hashtbl.create 16; stypes = Hashtbl.create 16 }
-
-let env ~ox sc =
-  {
-    ox;
-    buf = "buf";
-    names = Hashtbl.create 16;
-    used = Hashtbl.create 16;
-    wins = [];
-    visitors = [];
-    joins = [];
-    fns = sc.sfns;
-    types = sc.stypes;
-    ret = "_";
-    measures = [];
-    fresh = 0;
-    subst = Hashtbl.create 16;
-  }
-
-let bind env (v : Ir.var) =
-  let base = ident v.name in
-  let rec free k =
-    let n = Fmt.str "%s_%d" base k in
-    if Hashtbl.mem env.used n then free (k + 1) else n
-  in
-  let name = if Hashtbl.mem env.used base then free 1 else base in
-  Hashtbl.replace env.used name ();
-  Hashtbl.replace env.names v.id name;
-  name
-
-let name env (v : Ir.var) =
-  match Hashtbl.find_opt env.names v.id with
-  | Some n -> n
-  | None -> fail_unsupported "the variable %s, read before it is bound" v.name
-
-let fresh env prefix =
-  env.fresh <- env.fresh + 1;
-  let n = Fmt.str "%s_%d" prefix env.fresh in
-  Hashtbl.replace env.used n ();
-  n
-
-let window env (v : Ir.var) =
-  match List.assoc_opt v.id env.wins with
-  | Some w -> w
-  | None -> fail_unsupported "the window %s, which no guard binds" v.name
-
-(* {2 Types} *)
-
-let pos_ty env = if env.ox then "P.int64" else "P.int"
-
-let rec ty env : Ir.ty -> string = function
-  | Rep Int -> "P.int"
-  | Rep (I64 | U64) -> "P.int64"
-  | Rep I32 -> "P.int32"
-  | Bool -> "bool"
-  | Unit -> "unit"
-  | Carrier (U8 | U16 | U32 | U63 | S8 | S16 | S32) -> "P.int"
-  | Carrier U64 -> "P.int64"
-  | Carrier (F32 | F64) ->
-      fail_unsupported "Carrier F32/F64: F* has no model of a float"
-  | Window -> pos_ty env
-  | Poly _ -> "S.t"
-  | Option t -> Fmt.str "(option %s)" (ty env t)
-  | Tuple [] -> "unit"
-  | Tuple ts -> Fmt.str "(%s)" (String.concat " & " (List.map (ty env) ts))
-  | Named n -> ident n
-  | String -> fail_unsupported "String: F* has no model of an OCaml string"
-  | Slice -> fail_unsupported "Slice: F* has no model of a slice"
-  | Array _ -> fail_unsupported "Array: F* has no model of an index of frames"
-  | Ref _ ->
-      fail_unsupported "Ref: F* has no model of a reference a callee assigns"
-  | List _ -> fail_unsupported "List: F* has no model of a collected list"
-  | Result _ -> fail_unsupported "Result: F* has no model of the codec's error"
-  | Fun _ ->
-      fail_unsupported
-        "Fun: F* has no model of a closure but the fold's visitor"
-  | Lanes _ -> fail_unsupported "Lanes: F* has no model of a SIMD register"
-  | Err -> fail_unsupported "Err: F* has no model of the codec's error"
-
-(* {2 Terms} *)
-
-let rep_name : Ir.rep -> string = function
-  | Int -> "Int"
-  | I32 -> "I32"
-  | I64 -> "I64"
-  | U64 -> "U64"
-
-let op_name : Ir.op -> string = function
-  | Add -> "Add"
-  | Sub -> "Sub"
-  | Mul -> "Mul"
-  | Div -> "Div"
-  | Rem -> "Rem"
-  | And -> "And"
-  | Or -> "Or"
-  | Xor -> "Xor"
-  | Shl -> "Shl"
-  | Shr -> "Shr"
-  | Sar -> "Sar"
-  | Min -> "Min"
-  | Max -> "Max"
-
-(* A literal of [rep]: an [int64] is the decimal of its 64-bit pattern. *)
-let lit (rep : Ir.rep) n =
-  match rep with
-  | Int ->
-      if Int64.compare n 0L < 0 then Fmt.str "(%Ld)" n else Int64.to_string n
-  | I64 | U64 -> Fmt.str "%Lu" n
-  | I32 -> Fmt.str "%Lu" (Int64.logand n 0xFFFF_FFFFL)
-
-(* The rep of an integer term, where the tree says it. *)
-let rec rep_of : Ir.t -> Ir.rep option = function
-  | Var { ty = Rep r; _ } -> Some r
-  | Var { ty = Carrier (U8 | U16 | U32 | U63 | S8 | S16 | S32); _ } -> Some Int
-  | Var { ty = Carrier U64; _ } -> Some I64
-  | Var { ty = Window; _ } -> None
-  | Int (r, _) | Op (r, _, _, _) | Checked (r, _, _, _, _) -> Some r
-  | Conv { into; _ } -> Some into
-  | Load { into; _ } -> Some into
-  | Unwrap ((U8 | U16 | U32 | U63 | S8 | S16 | S32), _) -> Some Int
-  | Unwrap (U64, _) -> Some I64
-  | Let (_, _, b) | Mut (_, _, b) | Let_tuple (_, _, b) -> rep_of b
-  | If (_, a, b) -> ( match rep_of a with Some r -> Some r | None -> rep_of b)
-  | _ -> None
-
-let shift_amount what = function
-  | Ir.Int (_, k) when Int64.compare k 0L >= 0 && Int64.compare k 63L < 0 ->
-      Int64.to_string k
-  | _ ->
-      fail_unsupported "%s by a variable: its primitive takes a constant" what
-
-(* The position [at] bytes into the window [w]. *)
-let pos_at env (w : win) at =
-  if at = "0" then w.pos
-  else if w.pos = "0" then at
-  else if env.ox then Fmt.str "(P.int64_add %s %s)" w.pos at
-  else Fmt.str "(P.add %s %s)" w.pos at
-
-(* The primitive that loads [width] bytes of [endian] order at a position,
-   and the rep of what it answers: an [int] of the unsigned value, an
-   [int32] or an [int64] pattern. *)
-let load_prim env (width : Ir.width) (endian : Ir.endian) =
-  match (env.ox, width, endian) with
-  | false, W8, _ -> ("P.u8", `Int)
-  | false, W16, Big -> ("P.u16be", `Int)
-  | false, W32, Big -> ("P.i32be", `I32)
-  | false, W64, Big -> ("P.i64be", `I64)
-  | true, W16, Little -> ("P.u16le_at", `Int)
-  | true, W16, Big -> ("P.u16be_at", `Int)
-  | true, W32, Big -> ("P.i32be_at", `I32)
-  | true, W32, Little -> ("P.i32le_at", `I32)
-  | true, W64, Big -> ("P.i64be_at", `I64)
-  | true, W8, _ ->
-      fail_unsupported
-        "Load W8 at an int64_u position: WireGen.OCaml has no u8_at"
-  | false, (W16 | W32 | W64), Little ->
-      fail_unsupported
-        "Load of a little-endian word at an int position: WireGen.OCaml has no \
-         primitive for it"
-  | true, W64, Little ->
-      fail_unsupported
-        "Load of a little-endian 64-bit word: WireGen.OCaml has no primitive \
-         for it"
-
-let bytes_of : Ir.width -> int = function
-  | W8 -> 1
-  | W16 -> 2
-  | W32 -> 4
-  | W64 -> 8
-
-(* The loaded value as [into]. *)
-let load_as raw natural (sign : Ir.sign) (width : Ir.width) (into : Ir.rep) =
-  match (natural, sign, into) with
-  | `Int, Signed, _ when width <> W64 ->
-      fail_unsupported
-        "Load of a signed %d-bit field: WireGen.OCaml has no primitive that \
-         sign-extends it"
-        (8 * bytes_of width)
-  | `Int, _, Int -> raw
-  | `Int, _, (I64 | U64) -> Fmt.str "(P.int64_of_int %s)" raw
-  | `I32, Unsigned, Int -> Fmt.str "(P.land (P.int32_to_int %s) 4294967295)" raw
-  | `I32, Unsigned, (I64 | U64) ->
-      Fmt.str "(P.int64_logand (P.int64_of_int32 %s) 0xffffffff)" raw
-  | `I32, Signed, Int -> Fmt.str "(P.int32_to_int %s)" raw
-  | `I32, Signed, (I64 | U64) -> Fmt.str "(P.int64_of_int32 %s)" raw
-  | `I32, _, I32 -> raw
-  | `I64, _, (I64 | U64) -> raw
-  | `I64, _, Int -> Fmt.str "(P.to_int %s)" raw
-  | (`Int | `I64), _, I32 ->
-      fail_unsupported "Load into I32 of other than a 32-bit word"
-
-let load env ~win ~at ~width ~endian ~sign ~into =
-  let w = window env win in
-  let prim, natural = load_prim env width endian in
-  let raw =
-    Fmt.str "(%s %s %s)" prim env.buf (pos_at env w (string_of_int at))
-  in
-  load_as raw natural sign width into
-
-let int_op (op : Ir.op) a b k =
-  match op with
-  | Add -> Fmt.str "(P.add %s %s)" a b
-  | Sub -> Fmt.str "(P.sub %s %s)" a b
-  | Mul -> Fmt.str "(P.mul %s %s)" a b
-  | And -> Fmt.str "(P.land %s %s)" a b
-  | Shr -> Fmt.str "(P.lsr %s %s)" a (k ())
-  | Shl -> Fmt.str "(P.lsl %s %s)" a (k ())
-  | Min -> Fmt.str "(if P.le %s %s then %s else %s)" a b a b
-  | Max -> Fmt.str "(if P.ge %s %s then %s else %s)" a b a b
-  | Div | Rem | Or | Xor | Sar ->
-      fail_unsupported "Op %s at Int: WireGen.OCaml has no primitive for it"
-        (op_name op)
-
-let int64_op (op : Ir.op) a b k =
-  match op with
-  | Add -> Fmt.str "(P.int64_add %s %s)" a b
-  | Sub -> Fmt.str "(P.int64_sub %s %s)" a b
-  | Mul -> Fmt.str "(P.int64_mul %s %s)" a b
-  | And -> Fmt.str "(P.int64_logand %s %s)" a b
-  | Or -> Fmt.str "(P.int64_logor %s %s)" a b
-  | Shr -> Fmt.str "(P.shift_right_logical %s %s)" a (k ())
-  | Shl -> Fmt.str "(P.shift_left %s %s)" a (k ())
-  | Min | Max | Div | Rem | Xor | Sar ->
-      fail_unsupported "Op %s at I64: WireGen.OCaml has no primitive for it"
-        (op_name op)
-
-let cmp_name : Ir.cmp -> string = function
-  | Eq -> "eq"
-  | Ne -> "ne"
-  | Lt -> "lt"
-  | Le -> "le"
-  | Gt -> "gt"
-  | Ge -> "ge"
-
-let compare_ (rep : Ir.rep) (sign : Ir.sign) (c : Ir.cmp) a b =
-  match (rep, sign, c) with
-  | Int, Signed, c -> Fmt.str "(P.%s %s %s)" (cmp_name c) a b
-  | (I64 | U64), _, ((Eq | Ne) as c) | (I64 | U64), Signed, c ->
-      Fmt.str "(P.int64_%s %s %s)" (cmp_name c) a b
-  | (I64 | U64), Unsigned, Gt -> Fmt.str "(P.int64_unsigned_gt %s %s)" a b
-  | (I64 | U64), Unsigned, Lt -> Fmt.str "(P.int64_unsigned_gt %s %s)" b a
-  | (I64 | U64), Unsigned, Ge -> Fmt.str "(not (P.int64_unsigned_gt %s %s))" b a
-  | (I64 | U64), Unsigned, Le -> Fmt.str "(not (P.int64_unsigned_gt %s %s))" a b
-  | Int, Unsigned, _ ->
-      fail_unsupported "Cmp Unsigned at Int: OCaml's int is signed"
-  | I32, _, _ -> fail_unsupported "Cmp at I32: WireGen.OCaml compares no int32"
-
-let conv (from : Ir.rep) (into : Ir.rep) (sign : Ir.sign) e =
-  match (from, into, sign) with
-  | Int, Int, _ | I64, I64, _ | U64, U64, _ | I32, I32, _ -> e
-  | Int, (I64 | U64), Signed -> Fmt.str "(P.int64_of_int %s)" e
-  | (I64 | U64), Int, _ -> (
-      match from with
-      | U64 -> Fmt.str "(P.offset %s)" e
-      | _ -> Fmt.str "(P.to_int %s)" e)
-  | I64, U64, _ | U64, I64, _ -> Fmt.str "(P.to_int64 %s)" e
-  | I32, (I64 | U64), Signed -> Fmt.str "(P.int64_of_int32 %s)" e
-  | I32, (I64 | U64), Unsigned ->
-      Fmt.str "(P.int64_logand (P.int64_of_int32 %s) 0xffffffff)" e
-  | I32, Int, Signed -> Fmt.str "(P.int32_to_int %s)" e
-  | I32, Int, Unsigned -> Fmt.str "(P.land (P.int32_to_int %s) 4294967295)" e
-  | Int, (I64 | U64), Unsigned ->
-      fail_unsupported "Conv Unsigned of an int: OCaml's int is signed"
-  | _, I32, _ -> fail_unsupported "Conv into I32: WireGen.OCaml makes no int32"
-
-(* The terms [e] holds, in order. *)
-let children : Ir.t -> Ir.t list = function
-  | Var _ | Int _ | Bool _ | Length _ | Extern _ | Invalid_arg _ | Str _
-  | Load _ ->
-      []
-  | Op (_, _, a, b) | Cmp (_, _, _, a, b) | And (a, b) | Or (a, b) -> [ a; b ]
-  | Let (_, a, b) | Mut (_, a, b) | Let_tuple (_, a, b) -> [ a; b ]
-  | Checked (_, _, a, b, c) | If (a, b, c) -> [ a; b; c ]
-  | Not a | Wrap (_, a) | Unwrap (_, a) | Conv { e = a; _ } | Index (_, a) ->
-      [ a ]
-  | Get (a, _) | Fail a | Return a | Set (_, a) | Lambda (_, a) -> [ a ]
-  | Store { value; _ } -> [ value ]
-  | Guard { of_; at; len; fails; ok; fail; _ } ->
-      [ of_; at; len; fails; ok; fail ]
-  | Within { of_; at; in_; _ } -> [ of_; at; in_ ]
-  | Seq es | Make (_, es) | Tuple es | Lane (_, es) | Jump (_, es) -> es
-  | Switch (s, cases, d) -> (s :: List.map snd cases) @ [ d ]
-  | Match (s, cases) -> s :: List.map (fun (_, _, c) -> c) cases
-  | While (test, body) -> [ test; body ]
-  | Each { body; _ } -> [ body ]
-  | Join { body; in_; _ } -> [ body; in_ ]
-  | Call (_, args) | Rt (_, args) -> List.map snd args
-  | Apply (f, args) -> f :: List.map snd args
-  | Err { at; _ } -> [ at ]
-  | Catch { body; handler; _ } -> [ body; handler ]
-
-let mem (v : Ir.var) = List.exists (fun (u : Ir.var) -> u.id = v.id)
-
-(* The variables a statement assigns, in order, but those it binds itself. *)
-let assigned e =
-  let rec go (bound, out) (e : Ir.t) =
-    match e with
-    | Set (v, x) ->
-        let bound, out = go (bound, out) x in
-        if mem v bound || mem v out then (bound, out) else (bound, v :: out)
-    | Mut (v, i, b) ->
-        let bound, out = go (bound, out) i in
-        go (v :: bound, out) b
-    | e -> List.fold_left go (bound, out) (children e)
-  in
-  List.rev (snd (go ([], []) e))
-
-(* Whether [e] jumps to the join [j]. *)
-let rec jumps_to j (e : Ir.t) =
-  match e with
-  | Jump (k, _) when k = j -> true
-  | e -> List.exists (jumps_to j) (children e)
-
-(* The variables [e] sets outside the loops it holds. *)
-let rec stepped (e : Ir.t) =
-  match e with
-  | Set (v, x) -> v :: stepped x
-  | While _ -> []
-  | e -> List.concat_map stepped (children e)
-
-let measure env (vs : Ir.var list) what =
-  match List.find_opt (fun (v, _) -> mem v vs) env.measures with
-  | Some (_, m) -> m
-  | None ->
-      fail_unsupported "%s without a Decreases measure: F* cannot prove it ends"
-        what
-
-let while_measure env body = measure env (stepped body) "a While"
-
-let join_measure env j params =
-  measure env params (Fmt.str "the Join %s, which jumps to itself," j)
-
-(* An integer term as F* arithmetic on [Prims.int], for a refinement and a
-   measure: each variable is the integer it holds, an [int64] its pattern. *)
-let rec math env (e : Ir.t) =
-  match e with
-  | Var v -> (
-      match List.assoc_opt v.id env.wins with
-      | Some w -> w.pos
-      | None -> name env v)
-  | Int (_, n) ->
-      if Int64.compare n 0L < 0 then Fmt.str "(%Ld)" n else Fmt.str "%Lu" n
-  | Op (_, Add, a, b) -> Fmt.str "(%s + %s)" (math env a) (math env b)
-  | Op (_, Sub, a, b) -> Fmt.str "(%s - %s)" (math env a) (math env b)
-  | Op (_, Mul, a, b) -> Fmt.str "(%s * %s)" (math env a) (math env b)
-  | Length _ -> Fmt.str "(P.length %s)" env.buf
-  | Conv { from = Int; into = I64 | U64; e; _ }
-  | Conv { from = I64 | U64; into = Int; e; _ }
-  | Conv { from = I64; into = U64; e; _ }
-  | Conv { from = U64; into = I64; e; _ }
-  | Wrap (_, e)
-  | Unwrap (_, e) ->
-      math env e
-  | _ -> term env ~tail:false e
-
-(* [e] as an F* term; [tail] where it is the function's answer. *)
-and term env ~tail (e : Ir.t) : string =
-  let t x = term env ~tail:false x in
-  match e with
-  | Var v -> (
-      match Hashtbl.find_opt env.subst v.id with
-      | Some x -> t x
-      | None -> (
-          match List.assoc_opt v.id env.wins with
-          | Some w -> w.pos
-          | None -> name env v))
-  | Int (rep, n) -> lit rep n
-  | Bool b -> string_of_bool b
-  | Op (rep, op, a, b) -> (
-      let k () = shift_amount ("Op " ^ op_name op) b in
-      match rep with
-      | Int -> int_op op (t a) (t b) k
-      | I64 | U64 -> int64_op op (t a) (t b) k
-      | I32 ->
-          fail_unsupported "Op %s at I32: WireGen.OCaml computes on no int32"
-            (op_name op))
-  | Checked (rep, op, a, b, e) -> checked env rep op (t a) (t b) (t e)
-  | Cmp (rep, sign, c, a, b) -> compare_ rep sign c (t a) (t b)
-  | Not a -> Fmt.str "(not %s)" (t a)
-  | And (a, b) -> Fmt.str "(%s && %s)" (t a) (t b)
-  | Or (a, b) -> Fmt.str "(%s || %s)" (t a) (t b)
-  | Conv { from; into; sign; e } -> conv from into sign (t e)
-  | Wrap (c, e) | Unwrap (c, e) ->
-      ignore (ty env (Carrier c));
-      t e
-  | Length v -> (
-      match v.ty with
-      | Window ->
-          if env.ox then Fmt.str "(P.int64_of_int (P.length %s))" env.buf
-          else Fmt.str "(P.length %s)" env.buf
-      | _ ->
-          fail_unsupported
-            "Length of an array: F* has no model of an index of frames")
-  | Index _ -> fail_unsupported "Index: F* has no model of an index of frames"
-  | Load { win; at; width; endian; sign; into } ->
-      load env ~win ~at ~width ~endian ~sign ~into
-  | Store _ ->
-      fail_unsupported
-        "Store: WireGen.OCaml has no primitive that writes the buffer"
-  | Guard { rest = Some _; _ } ->
-      fail_unsupported "Guard.rest: F* has no model of a slice a guard splits"
-  | Guard { win; of_; at; len; fails; rest = None; ok; fail } ->
-      let outer = outer_window env of_ in
-      let fails = t fails and fail = term env ~tail fail in
-      let pos = pos_at env outer (t at) in
-      let b = bind_window env win ~outer ~pos ~len:(math env len) in
-      branch ~test:fails ~yes:fail ~no:(b ^ term env ~tail ok)
-  | Within { win; of_; at; known; in_ } ->
-      let outer = outer_window env of_ in
-      let pos = pos_at env outer (t at) in
-      let b = bind_window env win ~outer ~pos ~len:(string_of_int known) in
-      b ^ term env ~tail in_
-  | Let (v, x, b) when v.ty = Window ->
-      let w = window_of env x in
-      env.wins <- (v.id, w) :: env.wins;
-      term env ~tail b
-  | Let (v, x, b) ->
-      no_assign "Let" x;
-      let x = t x in
-      let v = bind env v in
-      Fmt.str "let %s = %s in\n%s" v (block x) (term env ~tail b)
-  | Mut (v, x, b) ->
-      no_assign "Mut" x;
-      let x = t x in
-      let v = bind env v in
-      Fmt.str "let %s = %s in\n%s" v (block x) (term env ~tail b)
-  | Set (v, _) ->
-      fail_unsupported "Set of %s outside a statement: its value is lost" v.name
-  | Seq [] -> "()"
-  | Seq es -> seq env ~tail es
-  | If (c, a, b) ->
-      let test = t c in
-      let yes = term env ~tail a in
-      branch ~test ~yes ~no:(term env ~tail b)
-  | Switch (s, cases, d) -> switch env ~tail s cases d (term env ~tail)
-  | Match (s, cases) -> match_ env ~tail s cases
-  | While _ -> fail_unsupported "While outside a statement: it answers no value"
-  | Each _ -> fail_unsupported "Each: F* has no model of the frames of an index"
-  | Join { name = j; params; body; in_ } ->
-      let j' = ident j in
-      let decreases =
-        if jumps_to j body then Some (join_measure env j params) else None
-      in
-      env.joins <- j :: env.joins;
-      let params =
-        List.map
-          (fun (p : Ir.var) -> Fmt.str "(%s:%s)" (bind env p) (ty env p.ty))
-          params
-      in
-      let params = if params = [] then [ "()" ] else params in
-      let head =
-        match decreases with
-        | None -> Fmt.str "let %s %s =" j' (String.concat " " params)
-        | Some m ->
-            Fmt.str "let rec %s %s : Tot %s (decreases %s) =" j'
-              (String.concat " " params) env.ret (math env m)
-      in
-      let body = term env ~tail body in
-      Fmt.str "%s\n%s in\n%s" head body (term env ~tail in_)
-  | Jump (j, args) ->
-      if not (List.mem j env.joins) then
-        fail_unsupported "Jump to %s, which no Join binds" j;
-      let args = if args = [] then [ "()" ] else List.map t args in
-      Fmt.str "(%s %s)" (ident j) (String.concat " " args)
-  | Lambda _ ->
-      fail_unsupported
-        "Lambda: F* has no model of a closure the module passes on"
-  | Call (f, args) -> call env f args
-  | Rt (path, _) ->
-      fail_unsupported "Rt %s: F* has no model of the runtime" path
-  | Extern path ->
-      fail_unsupported "Extern %s: F* has no model of the caller's map" path
-  | Apply (Var f, args) -> apply env f args
-  | Apply _ -> fail_unsupported "Apply of a computed closure"
-  | Make ("Some", [ x ]) -> Fmt.str "(Some %s)" (t x)
-  | Make ("None", []) -> "None"
-  | Make (n, args) ->
-      if Hashtbl.mem env.types n then
-        Fmt.str "(Mk%s %s)" (ident n) (String.concat " " (List.map t args))
-      else fail_unsupported "Make %s: F* has no model of it" n
-  | Tuple [] -> "()"
-  | Tuple es -> Fmt.str "(%s)" (String.concat ", " (List.map t es))
-  | Let_tuple (vs, x, b) ->
-      no_assign "Let_tuple" x;
-      let x = t x in
-      let vs = List.map (bind env) vs in
-      Fmt.str "let (%s) = %s in\n%s" (String.concat ", " vs) (block x)
-        (term env ~tail b)
-  | Get (x, f) -> Fmt.str "(%s).%s" (t x) (ident f)
-  | Err _ -> fail_unsupported "Err: F* has no model of the codec's error"
-  | Fail _ ->
-      fail_unsupported
-        "Fail: F* has no model of a walk that leaves with an error"
-  | Catch _ ->
-      fail_unsupported "Catch: F* has no model of an error raised and caught"
-  | Return x ->
-      if tail then t x
-      else fail_unsupported "Return before the end of its function"
-  | Invalid_arg _ -> fail_unsupported "Invalid_arg: F* has no model of a raise"
-  | Str _ -> fail_unsupported "Str: F* has no model of a string"
-  | Lane _ -> fail_unsupported "Lane: F* has no model of a SIMD register"
-
-and block x = if String.contains x '\n' then "(\n" ^ x ^ "\n)" else x
-
-and branch ~test ~yes ~no =
-  if String.contains yes '\n' then
-    Fmt.str "if %s then (\n%s\n) else (\n%s\n)" test yes no
-  else Fmt.str "if %s then %s else\n%s" test yes no
-
-and no_assign what x =
-  match assigned x with
-  | [] -> ()
-  | v :: _ ->
-      fail_unsupported "Set of %s inside the value a %s binds" v.name what
-
-and outer_window env (of_ : Ir.t) =
-  match of_ with
-  | Var v -> window env v
-  | _ -> fail_unsupported "a window of a computed window"
-
-and window_of env (x : Ir.t) =
-  match x with
-  | Var v -> window env v
-  | _ -> fail_unsupported "a window bound to a computed term"
-
-(* [win] the [len] bytes at [pos] of [outer]: its refinement, which F*
-   proves where it is bound, states that it lies in the buffer and in
-   [outer]. *)
-and bind_window env (win : Ir.var) ~outer ~pos ~len =
-  let n = bind env win in
-  let inside =
-    match outer.extent with
-    | Some x when outer.pos <> "0" ->
-        Fmt.str " /\\ %s <= %s /\\ %s + %s <= %s + %s" outer.pos n n len
-          outer.pos x
-    | _ -> ""
-  in
-  env.wins <- (win.id, { pos = n; extent = Some len }) :: env.wins;
-  Fmt.str "let %s : (%s:%s{0 <= %s /\\ %s + %s <= P.length %s%s}) = %s in\n" n n
-    (pos_ty env) n n len env.buf inside pos
-
-and checked env (rep : Ir.rep) (op : Ir.op) a b e =
-  let x = fresh env "x" and y = fresh env "y" in
-  let exact, prim =
-    match (rep, op) with
-    | Int, Add -> (Fmt.str "%s + %s" x y, "P.add")
-    | Int, Sub -> (Fmt.str "%s - %s" x y, "P.sub")
-    | Int, Mul -> (Fmt.str "%s * %s" x y, "P.mul")
-    | (I64 | U64), Add ->
-        (Fmt.str "P.signed64 %s + P.signed64 %s" x y, "P.int64_add")
-    | (I64 | U64), Sub ->
-        (Fmt.str "P.signed64 %s - P.signed64 %s" x y, "P.int64_sub")
-    | (I64 | U64), Mul ->
-        (Fmt.str "P.signed64 %s * P.signed64 %s" x y, "P.int64_mul")
-    | _ ->
-        fail_unsupported "Checked %s at %s: no overflow test is modelled"
-          (op_name op) (rep_name rep)
-  in
-  let test =
-    match rep with
-    | Int -> Fmt.str "P.fits (%s)" exact
-    | _ ->
-        Fmt.str "(-9223372036854775808 <= %s && %s <= 9223372036854775807)"
-          exact exact
-  in
-  Fmt.str "(let %s = %s in let %s = %s in if %s then %s %s %s else %s)" x a y b
-    test prim x y e
-
-and seq env ~tail es =
-  match es with
-  | [] -> "()"
-  | [ last ] -> term env ~tail last
-  | s :: rest -> (
-      match assigned s with
-      | [] -> (
-          match s with
-          | Seq _ | If _ | Let _ | Switch _ | Store _ | Apply _ | Call _
-          | Guard _ | Within _ | Mut _ | Join _ | While _ ->
-              (* A statement that assigns nothing and answers [unit] has
-                 no effect in F*, but for an exit, refused where it is. *)
-              ignore (term env ~tail:false s);
-              seq env ~tail rest
-          | _ -> seq env ~tail rest)
-      | vs ->
-          let names = List.map (name env) vs in
-          let st = state env vs s in
-          Fmt.str "let %s = %s in\n%s" (tuple names) (block st)
-            (seq env ~tail rest))
-
-and tuple = function [ x ] -> x | xs -> "(" ^ String.concat ", " xs ^ ")"
-
-(* [s] as the values of [vs] after it: a [Set] is the value it gives, a
-   [While] a recursive function of the variables its body assigns. *)
-and state env (vs : Ir.var list) (s : Ir.t) : string =
-  let now () = tuple (List.map (name env) vs) in
-  let st = state env vs in
-  match s with
-  | Set (v, x) ->
-      no_assign "Set" x;
-      let x = term env ~tail:false x in
-      tuple
-        (List.map
-           (fun (u : Ir.var) -> if u.id = v.id then x else name env u)
-           vs)
-  | Seq [] -> now ()
-  | Seq (s :: rest) -> (
-      match assigned s with
-      | [] -> st (Seq rest)
-      | ws ->
-          let names = List.map (name env) ws in
-          let x = state env ws s in
-          Fmt.str "let %s = %s in\n%s" (tuple names) (block x) (st (Seq rest)))
-  | If (c, a, b) ->
-      let c = term env ~tail:false c in
-      let a = st a in
-      Fmt.str "if %s then (\n%s\n) else (\n%s\n)" c a (st b)
-  | Switch (s, cases, d) -> switch env ~tail:false s cases d st
-  | Let (v, x, b) when v.ty = Window ->
-      env.wins <- (v.id, window_of env x) :: env.wins;
-      st b
-  | Let (v, x, b) | Mut (v, x, b) ->
-      no_assign "Let" x;
-      let x = term env ~tail:false x in
-      let v = bind env v in
-      Fmt.str "let %s = %s in\n%s" v (block x) (st b)
-  | Within { win; of_; at; known; in_ } ->
-      let outer = outer_window env of_ in
-      let pos = pos_at env outer (term env ~tail:false at) in
-      bind_window env win ~outer ~pos ~len:(string_of_int known) ^ st in_
-  | While (test, body) ->
-      let decreases = while_measure env body in
-      let ls = assigned body in
-      let loop = fresh env "loop" in
-      let names = List.map (name env) ls in
-      let tys = List.map (fun (v : Ir.var) -> ty env v.ty) ls in
-      let params =
-        String.concat " "
-          (List.map2 (fun n t -> Fmt.str "(%s:%s)" n t) names tys)
-      in
-      let rty =
-        match tys with [ t ] -> t | ts -> "(" ^ String.concat " & " ts ^ ")"
-      in
-      let test = term env ~tail:false test in
-      let m = math env decreases in
-      let step = state env ls body in
-      Fmt.str
-        "let %s = (\n\
-         let rec %s %s : Tot %s (decreases %s) =\n\
-         if %s then (\n\
-         let %s = %s in\n\
-         %s %s\n\
-         ) else %s in\n\
-         %s %s\n\
-         ) in\n\
-         %s"
-        (tuple names) loop params rty m test (tuple names) (block step) loop
-        (String.concat " " names) (tuple names) loop (String.concat " " names)
-        (now ())
-  | Join _ | Jump _ ->
-      fail_unsupported
-        "a Join that assigns a mutable local: F* has no model of it"
-  | Store _ ->
-      fail_unsupported
-        "Store: WireGen.OCaml has no primitive that writes the buffer"
-  | _ -> (
-      match assigned s with
-      | [] -> now ()
-      | v :: _ -> fail_unsupported "Set of %s inside a %s" v.name (node_name s))
-
-and node_name : Ir.t -> string = function
-  | Guard _ -> "Guard"
-  | Match _ -> "Match"
-  | Each _ -> "Each"
-  | Catch _ -> "Catch"
-  | Lambda _ -> "Lambda"
-  | Call _ -> "Call"
-  | Apply _ -> "Apply"
-  | _ -> "term"
-
-and switch env ~tail s cases d k =
-  let rep = match rep_of s with Some r -> r | None -> Int in
-  let s' = term env ~tail:false s in
-  let bind_s, sv =
-    match s with
-    | Var _ -> ("", s')
-    | _ ->
-        let v = fresh env "tag" in
-        (Fmt.str "let %s = %s in\n" v s', v)
-  in
-  ignore tail;
-  let rec go = function
-    | [] -> k d
-    | (n, c) :: rest ->
-        let test = compare_ rep Signed Eq sv (lit rep (Int64.of_int n)) in
-        let c = k c in
-        Fmt.str "if %s then (\n%s\n) else (\n%s\n)" test c (go rest)
-  in
-  bind_s ^ go cases
-
-and match_ env ~tail s cases =
-  let s = term env ~tail:false s in
-  let case (c, vs, body) =
-    match (c, vs) with
-    | "Some", [ v ] ->
-        let v = bind env v in
-        Fmt.str "| Some %s -> (\n%s\n)" v (term env ~tail body)
-    | "None", [] -> Fmt.str "| None -> (\n%s\n)" (term env ~tail body)
-    | c, _ -> fail_unsupported "Match on %s: F* has no model of it" c
-  in
-  Fmt.str "(match %s with\n%s)" s (String.concat "\n" (List.map case cases))
-
-(* The arguments of a call in the order of the callee's parameters. *)
-and call env f args =
-  match Hashtbl.find_opt env.fns f with
-  | None -> fail_unsupported "Call of %s, which F* does not model" f
-  | Some callee ->
-      let pos_args = ref (List.filter (fun (l, _) -> l = Ir.Pos) args) in
-      let take (l : Ir.label) =
-        match l with
-        | Pos -> (
-            match !pos_args with
-            | (_, a) :: rest ->
-                pos_args := rest;
-                a
-            | [] -> fail_unsupported "Call of %s with too few arguments" f)
-        | Lab n | Opt n -> (
-            match
-              List.find_opt
-                (fun ((l : Ir.label), _) -> l = Lab n || l = Opt n)
-                args
-            with
-            | Some (_, a) -> a
-            | None -> fail_unsupported "Call of %s without ~%s" f n)
-      in
-      let first_window = ref true in
-      let arg (l, (p : Ir.var)) =
-        match p.ty with
-        | Fun _ -> None
-        | Window ->
-            let a = take l in
-            let root = !first_window in
-            first_window := false;
-            if root then Some env.buf else Some (term env ~tail:false a)
-        | _ -> Some (term env ~tail:false (take l))
-      in
-      let args = List.filter_map arg callee.params in
-      if args = [] then ident f
-      else Fmt.str "(%s %s)" (ident f) (String.concat " " args)
-
-and apply env (f : Ir.var) args =
-  match List.assoc_opt f.id env.visitors with
-  | Some Invalid ->
-      Fmt.str "(S.invalid %s)"
-        (String.concat " "
-           (List.map (fun (_, a) -> term env ~tail:false a) args))
-  | Some (Valid labels) ->
-      let pos = List.filter (fun (l, _) -> l = Ir.Pos) args in
-      let named (l : Ir.label) =
-        List.find_map
-          (fun ((l' : Ir.label), a) ->
-            match (l, l') with
-            | (Lab n | Opt n), (Lab m | Opt m) when n = m -> Some a
-            | _ -> None)
-          args
-      in
-      let rec order pos = function
-        | [] -> []
-        | ((Ir.Pos : Ir.label), _) :: rest -> (
-            match pos with
-            | (_, a) :: pos -> a :: order pos rest
-            | [] -> fail_unsupported "Apply of %s with too few arguments" f.name
-            )
-        | (l, _) :: rest -> (
-            match named l with
-            | Some a -> a :: order pos rest
-            | None -> fail_unsupported "Apply of %s without an output" f.name)
-      in
-      Fmt.str "(S.valid %s)"
-        (String.concat " " (List.map (term env ~tail:false) (order pos labels)))
-  | None ->
-      fail_unsupported "Apply of %s, which is not the fold's visitor" f.name
-
-(* {2 Functions} *)
-
-let is_fun (v : Ir.var) = match v.ty with Fun _ -> true | _ -> false
-
-(* The visitor a [Fun] parameter is: [invalid] is called on a window the
-   codec refuses, any other on the outputs. *)
-let visitor_of (l, (v : Ir.var)) =
-  match (v.ty, l) with
-  | Fun _, (Ir.Lab "invalid" | Opt "invalid") -> Invalid
-  | Fun _, _ when v.name = "invalid" -> Invalid
-  | Fun (labels, _), _ -> Valid labels
-  | _ -> assert false
-
-let holds reqs (v : Ir.var) =
-  List.find_map
-    (function Ir.Holds (w, n) when w.id = v.id -> Some n | _ -> None)
-    reqs
-
-(* The buffer, the first window a function takes. *)
-let buffer_binder env (v : Ir.var) =
-  let n = bind env v in
-  env.buf <- n;
-  env.wins <- (v.id, { pos = "0"; extent = Some ("P.length " ^ n) }) :: env.wins;
-  Fmt.str "(%s:P.buf)" n
-
-(* A window a caller establishes holds bytes of the buffer: its position. *)
-let window_binder env (f : Ir.fn) (v : Ir.var) =
-  let n = bind env v in
-  let k = Option.value ~default:0 (holds f.requires v) in
-  let spans =
-    List.find_map
-      (function
-        | Ir.Spans (w, s) when w.id = v.id -> Some (ident s.name) | _ -> None)
-      f.requires
-  in
-  let extent = Option.value ~default:(string_of_int k) spans in
-  env.wins <- (v.id, { pos = n; extent = Some extent }) :: env.wins;
-  Fmt.str "(%s:%s{0 <= %s /\\ %s + %d <= P.length %s})" n (pos_ty env) n n k
-    env.buf
-
-(* What [requires] states of the value [v], named [n]. *)
-let refinement env (f : Ir.fn) (v : Ir.var) n = function
-  | Ir.Is (x, e) when x.id = v.id -> Some (n ^ " == " ^ term env ~tail:false e)
-  | Ir.Spans (w, s) when s.id = v.id ->
-      let pos = (window env w).pos in
-      let k = Option.value ~default:0 (holds f.requires w) in
-      Fmt.kstr Option.some "%d <= %s /\\ %s + %s <= P.length %s" k n pos n
-        env.buf
-  | Ir.Holds (x, _) when x.id = v.id ->
-      fail_unsupported "Holds of %s, which is not a window" v.name
-  | _ -> None
-
-let value_binder env (f : Ir.fn) (v : Ir.var) =
-  let n = bind env v in
-  let t = ty env v.ty in
-  match List.filter_map (refinement env f v n) f.requires with
-  | [] -> Fmt.str "(%s:%s)" n t
-  | rs -> Fmt.str "(%s:%s{%s})" n t (String.concat " /\\ " rs)
-
-(* The parameters of [f] as F* binders, each with the refinement its
-   [requires] gives: the first window is the buffer, any other a position
-   in it; the visitor's are [S]'s. *)
-let binders env (f : Ir.fn) =
-  let first = ref true in
-  List.filter_map
-    (fun (l, (v : Ir.var)) ->
-      match v.ty with
-      | Fun _ ->
-          env.visitors <- (v.id, visitor_of (l, v)) :: env.visitors;
-          None
-      | Window when !first ->
-          first := false;
-          Some (buffer_binder env v)
-      | Window -> Some (window_binder env f v)
-      | _ -> Some (value_binder env f v))
-    f.params
-
-let measures (f : Ir.fn) =
-  List.filter_map
-    (function Ir.Decreases (v, m) -> Some (v, m) | _ -> None)
-    f.requires
-
-let print_fn ~ox sc (f : Ir.fn) =
-  let env = env ~ox sc in
-  env.measures <- measures f;
-  let bs = binders env f in
-  let ret = ty env f.ret in
-  env.ret <- ret;
-  let body = term env ~tail:true f.body in
-  match bs with
-  | [] -> Fmt.str "let %s : %s =\n%s\n" (ident f.name) ret body
-  | bs ->
-      Fmt.str "let %s %s : %s =\n%s\n" (ident f.name) (String.concat " " bs) ret
-        body
-
-(* The functions [f] calls, by name. *)
-let callees (f : Ir.fn) =
-  let rec go acc (e : Ir.t) =
-    let acc =
-      match e with
-      | Call (g, _) when not (List.mem g acc) -> g :: acc
-      | _ -> acc
-    in
-    List.fold_left go acc (children e)
-  in
-  List.rev (go [] f.body)
+open Code
 
 (* {1 The proof's modules} *)
 
@@ -1061,6 +69,7 @@ let outputs (fold : Ir.fn) =
             | Bool -> `Bool
             | Rep Int | Carrier (U8 | U16 | U32 | U63) -> `Int
             | Rep (I64 | U64) | Carrier U64 -> `Int64
+            | Option (Rep Int | Carrier (U8 | U16 | U32 | U63)) -> `Opt
             | _ ->
                 fail_unsupported "the output %s of %s: not an integer or a bool"
                   name fold.name
@@ -1070,8 +79,20 @@ let outputs (fold : Ir.fn) =
   | Some _ ->
       fail_unsupported "the visitor of %s takes no accumulator first" fold.name
 
+(* An output as the reading hands it. *)
+let flat_output (name, r) =
+  {
+    Flat.name;
+    kind = (match r with `Bool -> Flat.Bool | `Opt -> Option | _ -> Int);
+  }
+
 let visitor_module ~codec outs =
-  let ty = function `Bool -> "bool" | `Int -> "P.int" | `Int64 -> "P.int64" in
+  let ty = function
+    | `Bool -> "bool"
+    | `Int -> "P.int"
+    | `Int64 -> "P.int64"
+    | `Opt -> "option P.int"
+  in
   let valid =
     match outs with
     | [] -> "t -> unit -> t"
@@ -1103,7 +124,7 @@ let pp_visit ppf outs =
         ( String.concat " "
             (List.map
                (fun (x, (_, r)) ->
-                 Fmt.str "(%s:%s)" x (if r = `Bool then "bool" else "P.int"))
+                 Fmt.str "(%s:%s)" x (Flat.type_of (flat_output ("", r))))
                xs),
           String.concat " "
             (List.map
@@ -1321,11 +342,12 @@ let fn_facts ~ox sc (f : Ir.fn) =
 
 (* {2 Modules} *)
 
-let module_text ~codec ~m ~what ~visitor items =
+let module_text ~codec ~m ~what ~visitor ~runtime items =
   Fmt.str "%a%s"
     (fun ppf () ->
       header ppf ~codec ~m what;
       Fmt.pf ppf "module P = WireGen.OCaml@\n";
+      if runtime then Fmt.pf ppf "module R = WireGen.Runtime@\n";
       if visitor then Fmt.pf ppf "module S = %s.Visitor@\n" codec;
       Fmt.pf ppf "@\n")
     ()
@@ -1350,15 +372,13 @@ let step_items ~ox ~skip (m : Ir.modl) =
       | Rec fs ->
           List.iter
             (fun (f : Ir.fn) ->
-              refused :=
-                (f.name, "Rec: mutually recursive functions have no measure")
-                :: !refused)
+              refused := (f.name, Refusal.message Rec) :: !refused)
             fs
       | Type { name; def; _ } -> (
           let env = env ~ox sc in
           match ty env def with
           | t ->
-              Hashtbl.replace sc.stypes name ();
+              Hashtbl.replace sc.stypes name [];
               printed :=
                 (name, Fmt.str "type %s = %s\n" (ident name) t) :: !printed
           | exception Refused why -> refused := (name, why) :: !refused)
@@ -1366,11 +386,14 @@ let step_items ~ox ~skip (m : Ir.modl) =
           let env = env ~ox sc in
           match
             List.map
-              (fun (f, t) -> Fmt.str "%s : %s" (ident f) (ty env t))
+              (fun (f, (t : Ir.ty)) ->
+                (* A view holds its buffer. *)
+                let t = match t with Window -> "P.buf" | t -> ty env t in
+                Fmt.str "%s : %s" (ident f) t)
               fields
           with
           | fs ->
-              Hashtbl.replace sc.stypes name ();
+              Hashtbl.replace sc.stypes name fields;
               printed :=
                 ( name,
                   Fmt.str "type %s = { %s }\n" (ident name)
@@ -1378,10 +401,8 @@ let step_items ~ox ~skip (m : Ir.modl) =
                 :: !printed
           | exception Refused why -> refused := (name, why) :: !refused)
       | Variant { name; _ } ->
-          refused :=
-            (name, "Variant: F* has no model of a case's value") :: !refused
-      | Sub (name, _) ->
-          refused := (name, "Sub: an F* module holds no submodule") :: !refused)
+          refused := (name, Refusal.message Variant) :: !refused
+      | Sub (name, _) -> refused := (name, Refusal.message Sub) :: !refused)
     m.items;
   (sc, List.rev !printed, List.rev !refused)
 
@@ -1589,7 +610,7 @@ let step_files ~codec ~kind ~outs (m : Ir.modl) =
           ~what:
             (Fmt.str "the functions of its %s module, written as F*"
                (scanner_name kind))
-          ~visitor:true
+          ~visitor:true ~runtime:!(sc.sruntime)
           (refusals_comment refused :: List.map snd printed) );
       (file proof "fsti", step_iface st ~outs members);
       (file proof "fst", step_impl st);
@@ -1732,19 +753,614 @@ let frame_files ~codec ~kind ~outs ~index sc (f : Ir.fn) =
     ( file fr.walk "fst",
       module_text ~codec
         ~m:(codec ^ "." ^ fr.walk)
-        ~what:(fr.what ^ ", as F*") ~visitor:true [ text ] );
+        ~what:(fr.what ^ ", as F*") ~visitor:true ~runtime:!(sc.sruntime)
+        [ text ] );
     (file (fr.walk ^ "Proof") "fsti", frame_iface fr ~outs ~need);
     (file (fr.walk ^ "Proof") "fst", frame_impl fr);
   ]
+
+(* {1 Writers}
+
+   A function that writes its buffer, a setter [set_<o>] of the output [o]
+   or a writer whose parameters name outputs, is proved to leave a record
+   the fold reads as the one before with those outputs replaced by what it
+   wrote: the walk after the write answers the reading of the bytes before
+   it in which each output it set is its value ([Flat.flat_set_<o>...]).
+   So a check after a write accepts exactly when the record's constraints
+   hold of the values written, and hands them back, each other output
+   unchanged. *)
+
+(* Whether [e] stores, itself or through a function of [m] it calls. *)
+let rec stores_in (m : Ir.modl) (e : Ir.t) =
+  match e with
+  | Store _ -> true
+  | Call (g, args) -> (
+      List.exists (fun (_, a) -> stores_in m a) args
+      || match fn_named m g with Some f -> stores_in m f.body | None -> false)
+  | e -> List.exists (stores_in m) (children e)
+
+(* Where a writer's record lies: in a window of [need] bytes its caller
+   establishes, the fold walking [len] bytes of it, or at an offset the
+   record reaches to the end of the buffer from. *)
+type region = Need of int | To_end
+
+type writer = {
+  wfn : Ir.fn;
+  sets : (string * string) list;  (** Each output it sets, by its value. *)
+  buf : string;
+  pos : string;
+  region : region;
+}
+
+let record_fields (m : Ir.modl) n =
+  List.find_map
+    (function
+      | Ir.Record r when r.name = n -> Some (List.map fst r.fields) | _ -> None)
+    m.items
+
+(* The outputs [f] sets, each by the value it writes: a setter [set_<o>]
+   by its last parameter, a writer by the parameters that name outputs or
+   the fields of a record that do. *)
+let sets_of (m : Ir.modl) names (f : Ir.fn) =
+  let values =
+    List.filter
+      (fun (_, (v : Ir.var)) ->
+        match v.ty with Window | Fun _ -> false | _ -> true)
+      f.params
+  in
+  let setter =
+    if String.starts_with ~prefix:"set_" f.name then
+      Some (String.sub f.name 4 (String.length f.name - 4))
+    else None
+  in
+  let of_param (_, (v : Ir.var)) =
+    match v.ty with
+    | _ when List.mem v.name names -> [ (v.name, ident v.name) ]
+    | Named n -> (
+        match record_fields m n with
+        | Some fs when List.for_all (fun x -> List.mem x names) fs ->
+            List.map
+              (fun x -> (x, Fmt.str "(%s).%s" (ident v.name) (ident x)))
+              fs
+        | _ -> [])
+    | _ -> []
+  in
+  match (setter, List.rev values) with
+  | Some o, (_, x) :: _ when List.mem o names -> [ (o, ident x.name) ]
+  | _ -> List.concat_map of_param values
+
+(* Where [f]'s record lies: a window its caller says holds it, a buffer and
+   [off], or a view. *)
+let place (m : Ir.modl) (f : Ir.fn) =
+  let windows = List.filter (fun (_, (v : Ir.var)) -> v.ty = Window) f.params in
+  let view =
+    List.find_map
+      (fun (_, (v : Ir.var)) ->
+        match v.ty with
+        | Named n -> (
+            match record_fields m n with
+            | Some fs when List.mem "buf" fs && List.mem "off" fs ->
+                Some (ident v.name)
+            | _ -> None)
+        | _ -> None)
+      f.params
+  in
+  let offset =
+    List.exists
+      (fun (_, (v : Ir.var)) -> v.name = "off" && v.ty = Rep Int)
+      f.params
+  in
+  match (windows, view) with
+  | [ (_, b); (_, w) ], _ ->
+      Option.map
+        (fun need -> (ident b.name, ident w.name, Need need))
+        (holds f.requires w)
+  | [ (_, b) ], _ when offset -> Some (ident b.name, "off", To_end)
+  | [], Some v -> Some (Fmt.str "(%s).buf" v, Fmt.str "(%s).off" v, To_end)
+  | _ -> None
+
+(* The writers of [m], with the outputs they set: a setter [set_<o>] of a
+   view or of a window, a function of a buffer and an offset whose
+   parameters name outputs, or of a record whose fields do. *)
+let writers (m : Ir.modl) outs =
+  let names = List.map fst outs in
+  List.filter_map
+    (fun (f : Ir.fn) ->
+      let sets = sets_of m names f in
+      if sets = [] || not (stores_in m f.body) then None
+      else
+        Option.map
+          (fun (buf, pos, region) -> { wfn = f; sets; buf; pos; region })
+          (place m f))
+    (fns_of m)
+
+let rec writer_callees (m : Ir.modl) (f : Ir.fn) =
+  List.concat_map
+    (fun g ->
+      match fn_named m g with
+      | Some h when stores_in m h.body -> g :: writer_callees m h
+      | _ -> [])
+    (callees f)
+
+(* What the theorems of a writer [w] are stated with. *)
+type stated = {
+  w : writer;
+  bs : string;  (** Its binders. *)
+  args : string;
+  call : string;
+  pre : string;  (** Its precondition, a conjunct, or nothing. *)
+  set : string;  (** The reading of the record it sets. *)
+  names : string list;  (** The functions its proof unfolds. *)
+  q : string -> string;  (** A function of the module, quoted. *)
+}
+
+let stated ~codec ~kind sc (m : Ir.modl) w =
+  let env = env ~ox:(kind = Ox) sc in
+  let bs = String.concat " " (binders env w.wfn) in
+  let args =
+    String.concat " "
+      (List.filter_map
+         (fun (_, (v : Ir.var)) -> if is_fun v then None else Some (name env v))
+         w.wfn.params)
+  in
+  let pre =
+    if Hashtbl.mem sc.sfns (w.wfn.name ^ "_pre") then
+      Fmt.str "%s_pre %s /\\ " (ident w.wfn.name) args
+    else ""
+  in
+  let names =
+    let ws = w.wfn.name :: writer_callees m w.wfn in
+    let pres =
+      List.filter_map (fun n -> Hashtbl.find_opt sc.sfns (n ^ "_pre")) ws
+    in
+    List.sort_uniq compare
+      (ws
+      @ List.map (fun (f : Ir.fn) -> f.name) pres
+      @ List.concat_map callees pres)
+  in
+  {
+    w;
+    bs;
+    args;
+    call = Fmt.str "(%s %s)" (ident w.wfn.name) args;
+    pre;
+    set = Flat.set_name (List.map fst w.sets);
+    names;
+    q = (fun n -> Fmt.str "`%%%s.%s.%s" codec (step_name kind) n);
+  }
+
+let unfold st names extra = String.concat "; " (List.map st.q names @ extra)
+
+let with_ w =
+  String.concat ", " (List.map (fun (o, x) -> Fmt.str "%s %s" o x) w.sets)
+
+let xs_of w = String.concat " " (List.map snd w.sets)
+
+(* The theorem of a writer into a window of [need] bytes: the fold over
+   [len] of its bytes. *)
+let need_theorem st (fold : Ir.fn) need =
+  let w = st.w in
+  let slice b = Fmt.str "(Seq.slice %s %s (%s + len))" b w.pos w.pos in
+  let reading b f =
+    Fmt.str "Flat.%s%s (fun () -> S.invalid init) (SP.visit init)\n      %s" f
+      (if f = "flat" then "" else " " ^ xs_of w)
+      (slice b)
+  in
+  Fmt.str
+    "(* %s leaves a record the fold reads as the one before, with %s as its \
+     value. *)\n\
+     let %s_is_3d %s (len:P.int) (init:S.t)\n\
+    \  : Lemma (requires %s%d <= len /\\ %s + len <= P.length %s)\n\
+    \          (ensures %s %s %s len init ==\n\
+    \                   %s)\n\
+    \  = SP.%s_is_3d %s %s len init;\n\
+    \    Flat.flat_is_3d (fun () -> S.invalid init) (SP.visit init) %s;\n\
+    \    assert (%s ==\n\
+    \            %s)\n\
+    \      by (T.norm [delta_only [%s]; zeta; iota; primops]; T.smt ())\n"
+    w.wfn.name (with_ w) w.wfn.name st.bs st.pre need w.pos w.buf fold.name
+    st.call w.pos (reading w.buf st.set) fold.name st.call w.pos (slice st.call)
+    (reading st.call "flat") (reading w.buf st.set)
+    (unfold st st.names [ "`%Flat.flat"; Fmt.str "`%%Flat.%s" st.set ])
+
+let to_end_slice w b = Fmt.str "(Seq.slice %s %s (P.length %s))" b w.pos w.buf
+
+let to_end_req st =
+  Fmt.str "%s0 <= %s /\\ %s <= P.length %s" st.pre st.w.pos st.w.pos st.w.buf
+
+(* The theorem of a writer at an offset: the fold to the end of the buffer,
+   for any visitor. *)
+let to_end_theorem st outs =
+  let w = st.w in
+  let vt =
+    String.concat " -> "
+      (List.map (fun o -> Flat.type_of (flat_output o)) outs @ [ "res" ])
+  in
+  let lhs =
+    Fmt.str "Flat.flat fl_invalid fl_valid %s" (to_end_slice w st.call)
+  in
+  let rhs =
+    Fmt.str "Flat.%s %s fl_invalid fl_valid %s" st.set (xs_of w)
+      (to_end_slice w w.buf)
+  in
+  Fmt.str
+    "(* %s leaves a record the fold reads as the one before, with %s as its \
+     value. *)\n\
+     let %s_is_3d (#res:Type) (fl_invalid:unit -> res) (fl_valid:%s) %s\n\
+    \  : Lemma (requires %s)\n\
+    \          (ensures %s ==\n\
+    \                   %s)\n\
+    \  = assert (%s ==\n\
+    \            %s)\n\
+    \      by (T.norm [delta_only [%s]; zeta; iota; primops]; T.smt ())\n"
+    w.wfn.name (with_ w) w.wfn.name vt st.bs (to_end_req st) lhs rhs lhs rhs
+    (unfold st st.names [ "`%Flat.flat"; Fmt.str "`%%Flat.%s" st.set ])
+
+(* A writer of every output that raises where the record it wrote fails
+   its check leaves one the fold reads back. *)
+let reads_back st (m : Ir.modl) outs =
+  let w = st.w in
+  let xs = List.mapi (fun i _ -> Fmt.str "x%d" i) outs in
+  let ints = String.concat " & " (List.map (fun _ -> "P.int") outs) in
+  let tuple = function [ x ] -> x | xs -> "(" ^ String.concat ", " xs ^ ")" in
+  let lams =
+    Fmt.str "(fun () -> None) (fun %s -> Some #(%s) %s)" (String.concat " " xs)
+      ints (tuple xs)
+  in
+  let back = Fmt.str "Flat.flat %s %s" lams (to_end_slice w st.call) in
+  let values =
+    Fmt.str "Some #(%s) %s" ints
+      (tuple (List.map (fun (o, _) -> List.assoc o w.sets) outs))
+  in
+  let before =
+    Fmt.str "Flat.%s %s %s %s" st.set (xs_of w) lams (to_end_slice w w.buf)
+  in
+  let pres =
+    List.filter
+      (fun n -> n <> w.wfn.name && not (List.mem n (writer_callees m w.wfn)))
+      st.names
+  in
+  Fmt.str
+    "\n\
+     (* %s leaves a record the fold accepts and reads back the values it \
+     wrote. *)\n\
+     let %s_reads_back %s\n\
+    \  : Lemma (requires %s)\n\
+    \          (ensures %s ==\n\
+    \                   %s)\n\
+    \  = %s_is_3d %s %s;\n\
+    \    assert (%s_pre %s ==> %s ==\n\
+    \            %s)\n\
+    \      by (T.norm [delta_only [%s]; zeta; iota; primops]; T.smt ())\n"
+    w.wfn.name w.wfn.name st.bs (to_end_req st) back values w.wfn.name lams
+    st.args (ident w.wfn.name) st.args before values
+    (unfold st pres [ Fmt.str "`%%Flat.%s" st.set ])
+
+let writer_theorem ~codec ~kind sc (m : Ir.modl) (fold : Ir.fn) outs w =
+  let st = stated ~codec ~kind sc m w in
+  match w.region with
+  | Need need -> need_theorem st fold need
+  | To_end ->
+      let all = List.for_all (fun (o, _) -> List.mem_assoc o w.sets) outs in
+      to_end_theorem st outs
+      ^ if all && st.pre <> "" then reads_back st m outs else ""
+
+let writer_files ~codec ~kind ~outs sc (m : Ir.modl) (fold : Ir.fn) ws =
+  let ws = List.filter (fun w -> Hashtbl.mem sc.sfns w.wfn.name) ws in
+  match ws with
+  | [] -> []
+  | ws ->
+      let proof = (match kind with Stock -> "" | Ox -> "Ox") ^ "WriteProof" in
+      let mname = codec ^ "." ^ proof in
+      [
+        ( mname ^ ".fst",
+          Fmt.str "%a%s"
+            (fun ppf () ->
+              header ppf ~codec ~m:mname
+                (Fmt.str
+                   "that each writer of its %s leaves the record the fold \
+                    reads with what it wrote"
+                   (scanner_name kind));
+              Fmt.pf ppf
+                "open WireGen.Lib\n\
+                 open WireGen.Defs\n\
+                 open %s.%s\n\
+                 module P = WireGen.OCaml\n\
+                 module R = WireGen.Runtime\n\
+                 module S = %s.Visitor\n\
+                 module Flat = %s.Flat\n\
+                 module SP = %s.%s\n\
+                 module T = FStar.Tactics\n\n\
+                 #push-options \"--z3rlimit 100 --fuel 1 --ifuel 1\"\n"
+                codec (step_name kind) codec codec codec (step_proof_name kind))
+            ()
+            (String.concat "\n"
+               (List.map (writer_theorem ~codec ~kind sc m fold outs) ws)
+            ^ "#pop-options\n") );
+      ]
+
+(* {1 Checks}
+
+   A function of a buffer and an offset that answers a value or the codec's
+   error, a check or a decoder, is proved to accept exactly the records the
+   fold accepts, the bytes from the offset to the end of the buffer read as
+   3d.exe's parser reads them; a decoder's value holds the outputs the fold
+   hands out, each field by its name. *)
+
+type check = { cfn : Ir.fn; decoded : (string * string list) option }
+
+let checks (m : Ir.modl) outs sc =
+  List.filter_map
+    (fun (f : Ir.fn) ->
+      match (f.params, f.ret) with
+      | [ (Pos, { ty = Window; _ }); (_, { ty = Rep Int; _ }) ], Result (r, Err)
+        when Hashtbl.mem sc.sfns f.name -> (
+          match r with
+          | Named n -> (
+              match Hashtbl.find_opt sc.stypes n with
+              | Some fields
+                when fields <> []
+                     && List.for_all
+                          (fun (fld, _) -> List.mem_assoc fld outs)
+                          fields ->
+                  Some { cfn = f; decoded = Some (n, List.map fst fields) }
+              | _ -> Some { cfn = f; decoded = None })
+          | _ -> Some { cfn = f; decoded = None })
+      | _ -> None)
+    (fns_of m)
+
+(* Whether [e] raises on a negative offset, the misuse a check or a decoder
+   rules out. *)
+let rec negative_offset (e : Ir.t) =
+  match e with
+  | Rt ("Errors.negative_offset", _) -> true
+  | e -> List.exists negative_offset (children e)
+
+(* What a check states: its answer, the fold's, and in words. *)
+let check_statement outs c =
+  let tuple = function [ x ] -> x | xs -> "(" ^ String.concat ", " xs ^ ")" in
+  let xs = List.mapi (fun i (o, _) -> (o, Fmt.str "x%d" i)) outs in
+  let lam body =
+    match xs with
+    | [] -> Fmt.str "(fun () -> %s)" body
+    | xs -> Fmt.str "(fun %s -> %s)" (String.concat " " (List.map snd xs)) body
+  in
+  let slice = "(Seq.slice buf off (P.length buf))" in
+  let inside = "0 <= off && off <= P.length buf" in
+  let call = Fmt.str "(%s buf off)" (ident c.cfn.name) in
+  match c.decoded with
+  | None ->
+      ( Fmt.str "R.is_ok %s" call,
+        Fmt.str "(%s && Flat.flat (fun () -> false) %s %s)" inside (lam "true")
+          slice,
+        "accepts exactly the records the fold accepts" )
+  | Some (_, fields) ->
+      let make =
+        Fmt.str "Some %s"
+          (tuple (List.map (fun fld -> List.assoc fld xs) fields))
+      in
+      let read =
+        tuple (List.map (fun fld -> Fmt.str "(r).%s" (ident fld)) fields)
+      in
+      let ints = String.concat " & " (List.map (fun _ -> "P.int") fields) in
+      ( Fmt.str "(match %s with R.Ok r -> Some #(%s) %s | R.Error _ -> None)"
+          call ints read,
+        Fmt.str "(if %s then Flat.flat (fun () -> None) %s %s else None)" inside
+          (lam make) slice,
+        "decodes exactly the records the fold accepts, with the values it \
+         hands out" )
+
+(* That a check raises no Invalid_argument where [req] holds. *)
+let safe_lemma (f : Ir.fn) ~req ~unfold =
+  Fmt.str
+    "(* %s raises no Invalid_argument%s. *)\n\
+     let %s_safe (buf:P.buf) (off:P.int)\n\
+    \  : Lemma (requires %s) (ensures %s_pre buf off)\n\
+    \  = assert (%s_pre buf off)\n\
+    \      by (T.norm [delta_only [%s]; zeta; iota; primops]; T.smt ())\n\n"
+    f.name
+    (if req = "True" then "" else " at an offset that is not negative")
+    f.name req f.name f.name unfold
+
+let check_theorem ~codec ~kind sc outs c =
+  let f = c.cfn in
+  let req = if negative_offset f.body then "0 <= off" else "True" in
+  let lhs, rhs, what = check_statement outs c in
+  let unfold =
+    String.concat "; "
+      (List.map
+         (fun n -> Fmt.str "`%%%s.%s.%s" codec (step_name kind) n)
+         (List.concat_map
+            (fun n ->
+              n
+              ::
+              (if Hashtbl.mem sc.sfns (n ^ "_pre") then [ n ^ "_pre" ] else []))
+            (f.name :: callees f))
+      @ [ "`%Flat.flat"; "`%R.is_ok"; "`%R.ok_value" ])
+  in
+  let safe, pre =
+    if not (Hashtbl.mem sc.sfns (f.name ^ "_pre")) then ("", req)
+    else (safe_lemma f ~req ~unfold, Fmt.str "%s /\\ %s_pre buf off" req f.name)
+  in
+  Fmt.str
+    "%s(* %s %s. *)\n\
+     let %s_is_3d (buf:P.buf) (off:P.int)\n\
+    \  : Lemma (requires %s)\n\
+    \          (ensures %s ==\n\
+    \           %s)\n\
+    \  = assert (%s ==\n\
+    \            %s)\n\
+    \      by (T.norm [delta_only [%s]; zeta; iota; primops]; T.smt ())\n"
+    safe f.name what f.name pre lhs rhs lhs rhs unfold
+
+let check_files ~codec ~kind ~outs sc (m : Ir.modl) =
+  match checks m outs sc with
+  | [] -> []
+  | cs ->
+      let proof = (match kind with Stock -> "" | Ox -> "Ox") ^ "CheckProof" in
+      let mname = codec ^ "." ^ proof in
+      [
+        ( mname ^ ".fst",
+          Fmt.str "%a%s"
+            (fun ppf () ->
+              header ppf ~codec ~m:mname
+                (Fmt.str
+                   "that each check of its %s accepts what 3d.exe's parser \
+                    accepts"
+                   (scanner_name kind));
+              Fmt.pf ppf
+                "open WireGen.Lib\n\
+                 open WireGen.Defs\n\
+                 open %s.%s\n\
+                 module P = WireGen.OCaml\n\
+                 module R = WireGen.Runtime\n\
+                 module Flat = %s.Flat\n\
+                 module T = FStar.Tactics\n\n\
+                 #push-options \"--z3rlimit 100 --fuel 1 --ifuel 1\"\n"
+                codec (step_name kind) codec)
+            ()
+            (String.concat "\n"
+               (List.map (check_theorem ~codec ~kind sc outs) cs)
+            ^ "#pop-options\n") );
+      ]
+
+(* {1 Round trips}
+
+   A writer of every output, whose read-back is proved, composed with each
+   check and decoder: check accepts what it writes, and decode reads back
+   the values it wrote. *)
+
+let ints_of outs = String.concat " & " (List.map (fun _ -> "P.int") outs)
+let tuple_of = function [ x ] -> x | xs -> "(" ^ String.concat ", " xs ^ ")"
+
+(* That a record the fold reads back is one it accepts. *)
+let accepts_lemma outs =
+  let xs = String.concat " " (List.mapi (fun i _ -> Fmt.str "x%d" i) outs) in
+  let back =
+    Fmt.str "Flat.flat (fun () -> None) (fun %s -> Some #(%s) %s) s == Some v"
+      xs (ints_of outs)
+      (tuple_of (List.mapi (fun i _ -> Fmt.str "x%d" i) outs))
+  in
+  let accepts = Fmt.str "Flat.flat (fun () -> false) (fun %s -> true) s" xs in
+  Fmt.str
+    "(* A record the fold reads back is one it accepts. *)\n\
+     let accepts_what_it_reads (s:bytes) (v:(%s))\n\
+    \  : Lemma (requires %s)\n\
+    \          (ensures %s)\n\
+    \  = assert (%s ==>\n\
+    \            %s)\n\
+    \      by (T.norm [delta_only [`%%Flat.flat]; zeta; iota; primops]; T.smt \
+     ())\n"
+    (ints_of outs) back accepts back accepts
+
+let round_trip sc st outs c =
+  let w = st.w in
+  let f = c.cfn.name in
+  let call = Fmt.str "(%s %s %s)" (ident f) st.call w.pos in
+  let pre, safe =
+    match Hashtbl.mem sc.sfns (f ^ "_pre") with
+    | false -> ("", "")
+    | true ->
+        ( Fmt.str "%s_pre %s %s /\\ " (ident f) st.call w.pos,
+          Fmt.str "    CP.%s_safe %s %s;\n" f st.call w.pos )
+  in
+  let value fld = List.assoc fld w.sets in
+  let ensures, what =
+    match c.decoded with
+    | None -> (Fmt.str "%sR.is_ok %s" pre call, "accepts")
+    | Some (_, fields) ->
+        ( Fmt.str "%s(match %s with R.Ok d -> %s | R.Error _ -> False)" pre call
+            (String.concat " /\\ "
+               (List.map
+                  (fun fld -> Fmt.str "(d).%s == %s" (ident fld) (value fld))
+                  fields)),
+          "reads back" )
+  in
+  let accepts =
+    match c.decoded with
+    | Some _ -> ""
+    | None ->
+        Fmt.str
+          "    accepts_what_it_reads (Seq.slice %s %s (P.length %s)) %s;\n"
+          st.call w.pos st.call
+          (tuple_of (List.map (fun (o, _) -> List.assoc o w.sets) outs))
+  in
+  Fmt.str
+    "(* %s %s what %s writes. *)\n\
+     let %s_%s %s\n\
+    \  : Lemma (requires %s)\n\
+    \          (ensures %s)\n\
+    \  = WP.%s_reads_back %s;\n\
+     %s%s    CP.%s_is_3d %s %s\n"
+    f what w.wfn.name w.wfn.name f st.bs (to_end_req st) ensures w.wfn.name
+    st.args accepts safe f st.call w.pos
+
+(* The writers of [m] composed with its checks: a writer of every output,
+   each an integer, under a precondition, so its read-back is proved, and a
+   check or a decoder of the outputs it writes. *)
+let round_trips (m : Ir.modl) outs sc =
+  let ints = List.for_all (fun o -> (flat_output o).kind = Flat.Int) outs in
+  let back w =
+    w.region = To_end
+    && Hashtbl.mem sc.sfns w.wfn.name
+    && Hashtbl.mem sc.sfns (w.wfn.name ^ "_pre")
+    && List.for_all (fun (o, _) -> List.mem_assoc o w.sets) outs
+  in
+  let reads w c =
+    match c.decoded with
+    | None -> true
+    | Some (_, fields) -> List.for_all (fun f -> List.mem_assoc f w.sets) fields
+  in
+  if (not ints) || outs = [] then []
+  else
+    List.concat_map
+      (fun w ->
+        List.filter_map
+          (fun c -> if reads w c then Some (w, c) else None)
+          (checks m outs sc))
+      (List.filter back (writers m outs))
+
+let round_trip_files ~codec ~kind ~outs sc (m : Ir.modl) =
+  let pairs =
+    List.map
+      (fun (w, c) -> round_trip sc (stated ~codec ~kind sc m w) outs c)
+      (round_trips m outs sc)
+  in
+  if pairs = [] then []
+  else
+    let pre = match kind with Stock -> "" | Ox -> "Ox" in
+    let mname = codec ^ "." ^ pre ^ "RoundTrip" in
+    [
+      ( mname ^ ".fst",
+        Fmt.str "%a%s"
+          (fun ppf () ->
+            header ppf ~codec ~m:mname
+              (Fmt.str
+                 "that each check of its %s accepts what its writers write, \
+                  and each decoder reads back what they wrote"
+                 (scanner_name kind));
+            Fmt.pf ppf
+              "open WireGen.Lib\n\
+               open WireGen.Defs\n\
+               open %s.%s\n\
+               module P = WireGen.OCaml\n\
+               module R = WireGen.Runtime\n\
+               module Flat = %s.Flat\n\
+               module CP = %s.%sCheckProof\n\
+               module WP = %s.%sWriteProof\n\
+               module T = FStar.Tactics\n\n\
+               #push-options \"--z3rlimit 100 --fuel 1 --ifuel 1\"\n"
+              codec (step_name kind) codec codec pre codec pre)
+          ()
+          (String.concat "\n" (accepts_lemma outs :: pairs) ^ "#pop-options\n")
+      );
+    ]
 
 let kind_of (t : Target.t) =
   match t.pos with
   | Int when not t.slices -> Stock
   | U64 -> Ox
-  | _ ->
-      fail_unsupported
-        "the Rust target: the F* proof covers the modules of the OCaml and \
-         OxCaml targets"
+  | _ -> Refusal.refuse Rust
 
 let files ~codec (s : Wire.Private.Types.struct_) modules =
   match
@@ -1757,10 +1373,15 @@ let files ~codec (s : Wire.Private.Types.struct_) modules =
           | None -> fail_unsupported "%s: no fold with a visitor" m.Ir.name)
     in
     let outs = outputs fold in
-    let flat_outputs =
-      List.map (fun (name, r) -> { Flat.name; is_bool = r = `Bool }) outs
+    let flat_outputs = List.map flat_output outs in
+    let sets =
+      List.sort_uniq compare
+        (List.concat_map
+           (fun (_, m) ->
+             List.map (fun w -> List.map fst w.sets) (writers m outs))
+           modules)
     in
-    let flat = Flat.files ~codec ~outputs:flat_outputs s in
+    let flat = Flat.files ~codec ~outputs:flat_outputs ~sets s in
     let visitor = (codec ^ ".Visitor.fsti", visitor_module ~codec outs) in
     let per_target (t, (m : Ir.modl)) =
       let kind = kind_of t in
@@ -1769,10 +1390,88 @@ let files ~codec (s : Wire.Private.Types.struct_) modules =
         | None -> []
         | Some f -> frame_files ~codec ~kind ~outs ~index sc f
       in
-      step @ frame ~index:false (frames_of m) @ frame ~index:true (index_of m)
+      let fold, _ = Option.get (fold_of m) in
+      step
+      @ frame ~index:false (frames_of m)
+      @ frame ~index:true (index_of m)
+      @ writer_files ~codec ~kind ~outs sc m fold (writers m outs)
+      @ check_files ~codec ~kind ~outs sc m
+      @ round_trip_files ~codec ~kind ~outs sc m
     in
     let targets = List.concat_map per_target modules in
     flat @ [ visitor ] @ targets
   with
   | files -> Ok files
   | exception Refused why -> Error why
+
+(* {1 Coverage} *)
+
+type status = Proved of string list | Refused of string
+
+(* The modules that state theorems of [f]. *)
+let member_theorems ~kind (m : Ir.modl) sc outs (f : Ir.fn) =
+  let proof name = (match kind with Stock -> "" | Ox -> "Ox") ^ name in
+  let fold =
+    match fold_of m with
+    | Some (fold, within) when f.name = fold.name || f.name = within.name ->
+        [ proof "StepProof" ]
+    | _ -> []
+  in
+  let frame =
+    List.filter_map
+      (fun (o, n) ->
+        match o with
+        | Some (g : Ir.fn) when g.name = f.name -> Some (proof n)
+        | _ -> None)
+      [ (frames_of m, "FramesProof"); (index_of m, "IndexProof") ]
+  in
+  let writes =
+    if List.exists (fun w -> w.wfn.name = f.name) (writers m outs) then
+      [ proof "WriteProof" ]
+    else []
+  in
+  let checks =
+    if List.exists (fun c -> c.cfn.name = f.name) (checks m outs sc) then
+      [ proof "CheckProof" ]
+    else []
+  in
+  let round_trips =
+    if
+      List.exists
+        (fun (w, c) -> w.wfn.name = f.name || c.cfn.name = f.name)
+        (round_trips m outs sc)
+    then [ proof "RoundTrip" ]
+    else []
+  in
+  fold @ frame @ writes @ checks @ round_trips
+
+let coverage modules =
+  List.map
+    (fun (t, (m : Ir.modl)) ->
+      match kind_of t with
+      | exception Refused why -> ("Rust", [ (m.name, Refused why) ])
+      | kind ->
+          let sc, _, refused = step_items ~ox:(kind = Ox) ~skip:[] m in
+          let outs =
+            match fold_of m with
+            | Some (f, _) -> ( try outputs f with Refused _ -> [])
+            | None -> []
+          in
+          let theorems = member_theorems ~kind m sc outs in
+          ( (match kind with Stock -> "OCaml" | Ox -> "OxCaml"),
+            List.filter_map
+              (function
+                | Ir.Fn f ->
+                    Some
+                      ( f.name,
+                        match List.assoc_opt f.name refused with
+                        | Some why -> Refused why
+                        | None -> Proved (theorems f) )
+                | Rec fs ->
+                    Some
+                      ( String.concat ","
+                          (List.map (fun (f : Ir.fn) -> f.name) fs),
+                        Refused (Refusal.message Rec) )
+                | _ -> None)
+              m.items ))
+    modules
