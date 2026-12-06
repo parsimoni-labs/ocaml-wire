@@ -473,11 +473,13 @@ let record_of_sub t (sub : sub) =
   List.find (fun r -> r.id = sub.codec_id) t.records
 
 (* A field read with one load and no check: at a constant offset inside the
-   bytes a view of [r] holds. *)
+   bytes a view of [r] holds, and not chosen against its default by a
+   condition, which its accessor reads too. *)
 let direct (r : record) (f : field) =
   match r.plan.nodes with
   | Prefix (fields, _) :: _ ->
-      List.memq f fields && f.offset + width_bytes f.store <= r.fixed
+      Option.is_none f.chosen && List.memq f fields
+      && f.offset + width_bytes f.store <= r.fixed
   | _ -> false
 
 (* Whether the views of [r] hold where their window ends: [r] has a field

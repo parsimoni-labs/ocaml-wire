@@ -78,7 +78,8 @@ val record_of_sub : t -> sub -> record
 
 val direct : record -> field -> bool
 (** [direct r f] is [true] when [f] is read with one load and no check: at a
-    constant offset inside the bytes a view of [r] holds. *)
+    constant offset inside the bytes a view of [r] holds, and not chosen against
+    its default by a condition. *)
 
 val settable : record -> (string * field) list
 (** [settable r] is the fields of [r] a setter writes in place. *)
