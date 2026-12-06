@@ -298,12 +298,6 @@ let shift_left_small (w:P.int64) (k:nat{k < 64})
   = P.shift_left_def w k;
     M.small_mod (w * pow2 k) (pow2 64)
 
-let shift_right_logical_le (w:P.int64) (k:nat{k < 64})
-  : Lemma (P.shift_right_logical w k * pow2 k <= w)
-          [SMTPat (P.shift_right_logical w k)]
-  = P.shift_right_logical_def w k;
-    M.lemma_div_mod w (pow2 k)
-
 (* Two [int64] values assembled with [Int64.logor], one shifted past the
    bits of the other: their sum, as the OxCaml walk assembles an integer of
    a computed width from its loads. *)

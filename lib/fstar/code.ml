@@ -1301,12 +1301,19 @@ let refinement env (f : Ir.fn) (v : Ir.var) n = function
         env.buf
   | Ir.Holds (x, _) when x.id = v.id ->
       fail_unsupported "Holds of %s, which is not a window" v.name
-  | Ir.Bounded (x, lo, hi) when x.id = v.id && v.ty = Rep Int ->
-      (* An [int64] keeps its type alone: the Step modules see its
-         operations through their types, so no caller could prove a range
-         of one. *)
+  | Ir.Bounded (x, lo, hi) when x.id = v.id ->
+      (* An [int64] is its 64-bit pattern, which a range from 0 bounds as
+         the value; one below 0 is two ranges of patterns, not stated. *)
+      let stated =
+        match v.ty with
+        | Rep Int -> true
+        | Rep (I64 | U64) -> lo >= 0
+        | _ -> false
+      in
       let lit k = lit Int (Int64.of_int k) in
-      Fmt.kstr Option.some "%s <= %s /\\ %s <= %s" (lit lo) n n (lit hi)
+      if stated then
+        Fmt.kstr Option.some "%s <= %s /\\ %s <= %s" (lit lo) n n (lit hi)
+      else None
   | _ -> None
 
 (* What the body of [f] takes as given of the view [v]: each window a
@@ -1714,7 +1721,17 @@ let print_fn ~ox sc (f : Ir.fn) =
         Fmt.str "Pure %s (requires %s) (ensures fun _ -> True)" ret call
   in
   let pre_text = match pre with None -> "" | Some (t, _) -> t ^ "\n" in
-  Fmt.str "%s%s\n%s%s\n" pre_text (header_of f.name bs ret) root body
+  let text = Fmt.str "%s\n%s%s\n" (header_of f.name bs ret) root body in
+  (* A writer's precondition is that the check it makes of what it wrote
+     passes, so the body of that walk is in the context of each query of
+     the writer, and an overflow of the value it packs takes Z3 past its
+     default limit (IPv4's write, 8 where 5 is the default). *)
+  let text =
+    if writes && Option.is_some pre then
+      Fmt.str "#push-options \"--z3rlimit 20\"\n%s#pop-options\n" text
+    else text
+  in
+  pre_text ^ text
 
 (* The functions [f] calls, by name. *)
 let callees (f : Ir.fn) =

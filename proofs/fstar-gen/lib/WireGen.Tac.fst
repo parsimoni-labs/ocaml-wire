@@ -71,22 +71,39 @@ let same_head (l r:T.term) : T.Tac bool =
   let hr, ar = T.collect_app r in
   Cons? al && length al = length ar && T.term_eq hl hr
 
-(* An equation of two terms, by Z3 unless they are the same. *)
-let same_or_smt () : T.Tac unit =
-  match T.cur_formula () with
-  | T.Comp (T.Eq _) l r -> if T.term_eq l r then T.trefl () else smt_path ()
-  | _ -> smt_path ()
+(* Whether [l] and [r] are values of one constructor of an option or a
+   tuple, which are equal exactly when their fields are. *)
+let same_constructor (l r:T.term) : T.Tac bool =
+  same_head l r &&
+  (match T.inspect (fst (T.collect_app l)) with
+   | T.Tv_FVar fv | T.Tv_UInst fv _ ->
+       let n = T.implode_qn (T.inspect_fv fv) in
+       let tuple = "FStar.Pervasives.Native.Mktuple" in
+       let k = FStar.String.length tuple in
+       if n = `%Some then true
+       else if FStar.String.length n <= k then false
+       else FStar.String.sub n 0 k = tuple
+   | _ -> false)
 
 (* An equation of two applications of one function, one query per pair of
-   arguments that differ; a goal of another shape goes to Z3 whole. *)
+   arguments that differ, an argument a tuple or an option split again
+   field by field; a goal of another shape goes to Z3 whole. *)
 let rec congruence () : T.Tac unit =
   match T.cur_formula () with
   | T.Comp (T.Eq _) l r ->
       if T.term_eq l r then T.trefl ()
       else if same_head l r then begin
         T.apply_lemma (`congr);
-        T.iseq [ congruence; same_or_smt ]
+        T.iseq [ congruence; argument ]
       end
+      else smt_path ()
+  | _ -> smt_path ()
+
+and argument () : T.Tac unit =
+  match T.cur_formula () with
+  | T.Comp (T.Eq _) l r ->
+      if T.term_eq l r then T.trefl ()
+      else if same_constructor l r then congruence ()
       else smt_path ()
   | _ -> smt_path ()
 
@@ -100,6 +117,7 @@ let rec inner_test (t:T.term) : T.Tac (option T.term) =
       match inner_test a with
       | Some c -> Some c
       | None -> inner_test h)
+  | T.Tv_AscribedT e _ _ _ | T.Tv_AscribedC e _ _ _ -> inner_test e
   | _ -> None
 
 (* The walk's tests and the reading's, each split into its two branches down

@@ -617,7 +617,15 @@ let module_text ~codec ~m ~what ~visitor ~runtime items =
       Fmt.pf ppf "module P = WireGen.OCaml@\n";
       if runtime then Fmt.pf ppf "module R = WireGen.Runtime@\n";
       if visitor then Fmt.pf ppf "module S = %s.Visitor@\n" codec;
-      Fmt.pf ppf "@\n")
+      (* A query in a Z3 that answered the queries before it searches
+         differently, and may time out where a fresh one does not (IPv4's
+         write, after its reads). *)
+      Fmt.pf ppf
+        "@\n\
+         (* Each query to a fresh Z3, whose answer does not depend on the \
+         queries before it. *)@\n\
+         #set-options \"--z3refresh\"@\n\
+         @\n")
     ()
     (String.concat "\n" (List.filter (fun s -> s <> "") items))
 
@@ -1591,10 +1599,16 @@ let check_theorem ~codec ~kind sc outs c =
     \          %s)\n"
     safe f.name what f.name (check_binders c) pre lhs rhs lhs rhs unfold
     (* A decoder's answer, a query per output (a word of fourteen
-       bitfields is past Z3 as one). *)
+       bitfields is past Z3 as one); on OxCaml, with the rules of the masks
+       its int64 fields are read with. *)
     (match c.decoded with
     | None -> "T.smt ()"
-    | Some _ -> Fmt.str "WireGen.Tac.split_paths [%s]" unfold)
+    | Some _ ->
+        Fmt.str "%sWireGen.Tac.split_paths [%s]"
+          (if kind = Ox then
+             "ignore (T.pose_lemma (`WireGen.Tables.tables64 ()));\n          "
+           else "")
+          unfold)
 
 let check_files ~codec ~kind ~outs sc (m : Ir.modl) =
   match checks m outs sc with
