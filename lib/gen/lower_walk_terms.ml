@@ -456,19 +456,24 @@ let held_bytes w (g : Ir.var) =
    starts on it inside the bytes [g] holds, as the emitter reads one where
    values are [int64_u] ([Access.u16_in_word]): one load and one byte swap,
    with none of the sign and zero extensions a 16-bit swap costs. *)
-let u16_in_word w g ~k ~endian =
-  let vr = w.vr in
-  let load at : Ir.t =
+let u16_word (vr : Ir.rep) ~held ~k ~endian =
+  let load g at : Ir.t =
     Load { win = g; at; width = W32; endian; sign = Signed; into = vr }
   in
   let low x = Ir.Op (vr, And, x, int vr 0xffff) in
   let high x = low (Ir.Op (vr, Shr, x, int Int 16)) in
-  match (vr, held_bytes w g, endian) with
-  | Ir.U64, Some _, Ir.Big when k >= 2 -> Some (low (load (k - 2)))
-  | Ir.U64, Some n, Ir.Big when k + 4 <= n -> Some (high (load k))
-  | Ir.U64, Some n, Ir.Little when k + 4 <= n -> Some (low (load k))
-  | Ir.U64, Some _, Ir.Little when k >= 2 -> Some (high (load (k - 2)))
+  match (vr, held, endian) with
+  | Ir.U64, Some _, Ir.Big when k >= 2 -> Some (fun g -> low (load g (k - 2)))
+  | Ir.U64, Some n, Ir.Big when k + 4 <= n -> Some (fun g -> high (load g k))
+  | Ir.U64, Some n, Ir.Little when k + 4 <= n -> Some (fun g -> low (load g k))
+  | Ir.U64, Some _, Ir.Little when k >= 2 ->
+      Some (fun g -> high (load g (k - 2)))
   | _ -> None
+
+let u16_in_word w g ~k ~endian =
+  Option.map
+    (fun read -> read g)
+    (u16_word w.vr ~held:(held_bytes w g) ~k ~endian)
 
 (* A byte at [k] of [g] where values are [int64_u], as the emitter reads one
    ([Access.unsigned_u]): the top byte of a word that starts on it, one shift;

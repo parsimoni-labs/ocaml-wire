@@ -205,9 +205,10 @@ let rec tested = function
 let values_rep (t : Target.t) : Ir.rep =
   if t.pos = Int && not t.slices then t.wide else t.pos
 
-(* The load of the field [f] at [k] of a window: a byte on every target, a
-   big-endian unsigned word of 16 or 32 bits where values are [int64_u]. *)
-let ahead_load (t : Target.t) (f : Plan.field) ~k =
+(* The load of the field [f] at [k] of a window holding [need] bytes: a byte on
+   every target, a big-endian unsigned word of 16 or 32 bits where values are
+   [int64_u], one of 16 bits through a 32-bit load as a walk reads it. *)
+let ahead_load (t : Target.t) (f : Plan.field) ~k ~need =
   let vr = values_rep t in
   let load width bytes sign =
     Some
@@ -215,8 +216,9 @@ let ahead_load (t : Target.t) (f : Plan.field) ~k =
         fun win : Ir.t ->
           Load { win; at = k; width; endian = Big; sign; into = vr } )
   in
-  match f.store with
-  | Layout.Int { width = 8; signed = false; _ } when vr = Ir.U64 ->
+  let word = Lower_walk_terms.u16_word vr ~held:(Some need) ~k ~endian:Big in
+  match (f.store, word) with
+  | Layout.Int { width = 8; signed = false; _ }, _ when vr = Ir.U64 ->
       (* The 16-bit little-endian load that ends on the byte, or starts on
          it: at an [int64_u] position, one load with no tagging of the
          address, as [Lower_walk_terms.unsigned] reads a byte. *)
@@ -227,9 +229,11 @@ let ahead_load (t : Target.t) (f : Plan.field) ~k =
       if k >= 1 then
         Some (1, fun win -> Ir.Op (vr, Shr, le16 win (k - 1), int Int 8))
       else Some (2, fun win -> Ir.Op (vr, And, le16 win k, Ir.Int (vr, 255L)))
-  | Layout.Int { width = 8; signed; _ } ->
+  | Layout.Int { width = 8; signed; _ }, _ ->
       load W8 1 (if signed then Ir.Signed else Unsigned)
-  | Layout.Int { width = (16 | 32) as width; signed = false; endian = T.Big }
+  | Layout.Int { width = 16; signed = false; endian = T.Big }, Some read ->
+      Some (2, read)
+  | Layout.Int { width = (16 | 32) as width; signed = false; endian = T.Big }, _
     when vr = Ir.U64 ->
       load (if width = 16 then W16 else W32) (width / 8) Unsigned
   | _ -> None
@@ -245,7 +249,7 @@ let read_aheads ?(leading = false) (t : Target.t) (plan : Plan.t) ~need =
     (fun ((f : Plan.field), k) ->
       if not (List.mem f.id tested) then None
       else
-        match ahead_load t f ~k with
+        match ahead_load t f ~k ~need with
         | Some (bytes, load) when k + bytes <= need -> Some (f.id, load)
         | _ -> None)
     (gated_fields ~gated:leading 0 plan.nodes)
