@@ -24,8 +24,7 @@
     and never raises it; {!val-encode} raises [Invalid_argument] where the
     codec's encoder does. *)
 
-val min_size : int
-(** [min_size] is the size of a record in bytes, [4]. *)
+(** {1:records Records} *)
 
 type record = {
   controlwordtype : int;
@@ -45,21 +44,22 @@ type record = {
 }
 (** The type for CLCW records. *)
 
-val pp : Format.formatter -> record -> unit
-(** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)
+val min_size : int
+(** [min_size] is the size of a record in bytes, [4]. *)
+
+(** {1:checks Checks} *)
 
 type t
 (** The type for the views of the records that passed their check: a buffer and
     the offset of a record in it. *)
-
-val decode : bytes -> off:int -> (record, Wire_runtime.Error.t) result
-(** [decode buf ~off] is the record at [off] in [buf], or the codec's error. *)
 
 val check : bytes -> off:int -> (t, Wire_runtime.Error.t) result
 (** [check buf ~off] is the view of the record at [off] in [buf], whose 4 bytes
     must lie in [buf], as [View.check] makes it, or the codec's error. It never
     raises: a negative [off] or a record [buf] does not hold is an
     [Unexpected_eof] at [off]. *)
+
+(** {1:fields Fields} *)
 
 val controlwordtype : t -> int
 (** [controlwordtype v] is the field [controlwordtype] of the record [v]. *)
@@ -187,6 +187,11 @@ val set_reportvalue : t -> int -> unit
     field, so the record still passes its check. Raises [Invalid_argument] if
     [x] does not fit in 8 bits. *)
 
+(** {1:values Values} *)
+
+val decode : bytes -> off:int -> (record, Wire_runtime.Error.t) result
+(** [decode buf ~off] is the record at [off] in [buf], or the codec's error. *)
+
 val encode : record -> bytes -> off:int -> unit
 (** [encode r buf ~off] writes the record [r] at [off] in [buf]. Raises
     [Invalid_argument] if it does not fit, or if a value does not fit its field.
@@ -194,3 +199,6 @@ val encode : record -> bytes -> off:int -> unit
 
 val size : record -> int
 (** [size r] is {!min_size}: every record takes 4 bytes. *)
+
+val pp : Format.formatter -> record -> unit
+(** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)

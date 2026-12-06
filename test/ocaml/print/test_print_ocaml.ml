@@ -1359,17 +1359,22 @@ end
     case_mli "items in the interface" ~doc:"The module T." items
       {|(** The module T. *)
 
-val size : int
-(** [size] is 4. *)
+(** {1:modules Modules} *)
 
-val even : int -> bool
-(** [even x] is [true] for an even [x]. *)
+module Inner : sig
+(** {1:checks Checks} *)
 
-type 'a visitor = ('a -> x:int -> 'a)
-(** The function of the fields. *)
+type t
+(** The views. *)
 
-type part
-(** A part. *)
+(** {1:fields Fields} *)
+
+val off : t -> int
+(** [off v] is the offset of [v]. *)
+
+end
+
+(** {1:records Records} *)
 
 type record = {
   a : int;
@@ -1382,17 +1387,22 @@ type record = {
 }
 (** The records. *)
 
+(** {1:values Values} *)
+
+val size : int
+(** [size] is 4. *)
+
 val pp : Format.formatter -> record -> unit
 (** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)
 
-module Inner : sig
-type t
-(** The views. *)
+val even : int -> bool
+(** [even x] is [true] for an even [x]. *)
 
-val off : t -> int
-(** [off v] is the offset of [v]. *)
+type 'a visitor = ('a -> x:int -> 'a)
+(** The function of the fields. *)
 
-end
+type part
+(** A part. *)
 
 |};
     case "items on OxCaml" ~target:ox items
@@ -1459,17 +1469,22 @@ end
 
 |};
     case_mli "items in the interface on OxCaml" ~target:ox items
-      {|val size : int @@ portable
-(** [size] is 4. *)
+      {|(** {1:modules Modules} *)
 
-val even : int -> bool @@ portable
-(** [even x] is [true] for an even [x]. *)
+module Inner : sig
+(** {1:checks Checks} *)
 
-type 'a visitor = ('a -> x:int -> 'a)
-(** The function of the fields. *)
+type t
+(** The views. *)
 
-type part
-(** A part. *)
+(** {1:fields Fields} *)
+
+val off : t -> int @@ portable
+(** [off v] is the offset of [v]. *)
+
+end
+
+(** {1:records Records} *)
 
 type record = {
   a : int;
@@ -1482,17 +1497,22 @@ type record = {
 }
 (** The records. *)
 
+(** {1:values Values} *)
+
+val size : int @@ portable
+(** [size] is 4. *)
+
 val pp : Format.formatter -> record -> unit
 (** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)
 
-module Inner : sig
-type t
-(** The views. *)
+val even : int -> bool @@ portable
+(** [even x] is [true] for an even [x]. *)
 
-val off : t -> int @@ portable
-(** [off v] is the offset of [v]. *)
+type 'a visitor = ('a -> x:int -> 'a)
+(** The function of the fields. *)
 
-end
+type part
+(** A part. *)
 
 |};
   ]
@@ -1696,8 +1716,12 @@ let w = v.off in
 |};
     case_mli "a view and its accessor in the interface on OxCaml" ~target:ox
       [ Word.view; Word.tag ]
-      {|type t
+      {|(** {1:checks Checks} *)
+
+type t
 (** The views of the records that passed their check. *)
+
+(** {1:fields Fields} *)
 
 val[@zero_alloc] tag : t @ local -> Wire_runtime.UInt16.t @@ portable
 (** [tag v] is the field [tag] of [v]. *)
