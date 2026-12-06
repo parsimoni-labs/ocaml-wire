@@ -453,19 +453,29 @@ let int_value = function
   | Plain x -> x
   | Bits bits -> ors Int (List.map (fun (x, s) -> shl Int x s) bits)
 
+(* The [lor] of [xs], the last innermost. *)
+let ors_right rep xs =
+  match List.rev xs with
+  | [] -> Ir.Int (rep, 0L)
+  | x :: xs -> List.fold_left (fun a b -> Ir.Op (rep, Or, b, a)) x xs
+
 (* A word of [n] bytes as the or of its parts, each widened to [rep] first,
    so that no [int] holds more than one field. With [split], each bitfield
-   is widened alone, so that its untagging folds into its own shift. *)
+   is widened alone, so that its untagging folds into its own shift, and the
+   bitfields of a part are ored apart from the other parts': flambda2 folds
+   the constant fields of one chain into one constant, which arm64 then
+   builds in two instructions where each alone is an immediate of [orr]. *)
 let word ~split (rep : Ir.rep) ~n endian base ps =
   let widen x = Ir.Conv { from = Int; into = rep; sign = Unsigned; e = x } in
   ors rep
-    (List.concat_map
+    (List.map
        (fun p ->
          let sh = shift_in endian ~n base p in
          match p.value with
          | Bits bits when split ->
-             List.map (fun (x, s) -> shl rep (widen x) (sh + s)) bits
-         | v -> [ shl rep (widen (int_value v)) sh ])
+             ors_right rep
+               (List.map (fun (x, s) -> shl rep (widen x) (sh + s)) bits)
+         | v -> shl rep (widen (int_value v)) sh)
        ps)
 
 (* The stores of [parts], adjacent ones merged into one of 8 bytes, or of 4.
