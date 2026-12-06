@@ -819,9 +819,11 @@ module Make (B : S) = struct
         let records = record b label p in
         let scans =
           Option.map
-            (Diff_ocaml.check_scan
-               ?oracle:(Diff_sampled.oracle label)
-               (Diff_ocaml.of_sampled label p))
+            (fun ops ->
+              Diff_ocaml.check_scan
+                ?oracle:(Diff_sampled.oracle label)
+                (Diff_ocaml.of_sampled label p)
+                ops)
             (scanned label b)
         in
         if Option.is_none records && Option.is_none scans then None
