@@ -70,6 +70,10 @@ val name : env -> Ir.var -> string
 val window : env -> Ir.var -> win
 (** [window env w] is the window [w] is bound to. *)
 
+val pos_of : win -> Ir.t -> string -> string * Ir.rep
+(** [pos_of w at a] is the position [at], printed [a], inside the window [w],
+    and the rep the code holds it in. *)
+
 val pos_ty : env -> string
 (** [pos_ty env] is the F* type of a position the tree does not type: an [int64]
     on OxCaml. *)
