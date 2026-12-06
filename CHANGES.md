@@ -451,8 +451,10 @@ experimental. everparse-asn1 and evercddl verify them.
 - `SInt32.of_int` and `SInt32.to_int` keep negative values under js_of_ocaml
   (#467, @samoht)
 
-- A negative offset raises `Invalid_argument`; one near `max_int` is a parse
-  error (#435, @samoht)
+- A negative offset is the end of input to a decoder, as it is to `check`:
+  `Codec.decode` and the generated `decode` answer an error there, where they
+  raised `Invalid_argument`. An encoder still raises on one. An offset near
+  `max_int` is a parse error (#435, #657, @samoht)
 
 - Errors name a renamed codec by its new name, and give the right offset for a
   wide enum and for a bitfield (#435, #439, @samoht)
