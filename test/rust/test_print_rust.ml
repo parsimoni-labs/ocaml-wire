@@ -118,7 +118,17 @@ let test_cmp () =
   check "signed" "(x < y)" (c Int Signed Lt);
   check "unsigned" "((x as u64) >= (y as u64))" (c Int Unsigned Ge);
   check "u32" "((x as u32) != (y as u32))" (c I32 Unsigned Ne);
-  check "u64" "(x == y)" (c U64 Unsigned Eq)
+  check "u64" "(x == y)" (c U64 Unsigned Eq);
+  (* A value outside a constant range is one unsigned comparison. *)
+  let outside lo hi =
+    body ~params:[ x ] ~ret:Bool
+      (Or
+         ( Cmp (Int, Signed, Lt, Var x, int lo),
+           Cmp (Int, Signed, Gt, Var x, int hi) ))
+  in
+  check "outside a range" "((x.wrapping_sub(69i64) as u64) > 10u64)"
+    (outside 69 79);
+  check "outside an empty range" "((x < 79i64) || (x > 69i64))" (outside 79 69)
 
 let test_conv () =
   let c from into sign =
@@ -144,19 +154,28 @@ let test_carriers () =
   check "unwrap int" "(u as i64)" (body ~params:[ u ] (Unwrap (U8, Var u)))
 
 (* As Walk.read_at and Walk.scan_value: a signed field is loaded as its
-   signed type, and [as i64] extends its sign. *)
+   signed type, and [as i64] extends its sign; a field read in its carrier is
+   that load, not widened and narrowed back. *)
 let test_signed () =
   let buf = var "buf" Window in
   let signed c width =
     body ~params:[ buf ] ~ret:(Carrier c)
       (Wrap (c, load ~width ~sign:Signed buf 0))
   in
-  check "s8" "(((buf[0] as i8) as i64) as i8)" (signed S8 W8);
-  check "s16" "((i16::from_be_bytes([buf[0], buf[1]]) as i64) as i16)"
-    (signed S16 W16);
-  check "s32"
-    "((i32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) as i64) as i32)"
+  let widened width = body ~params:[ buf ] (load ~width ~sign:Signed buf 0) in
+  check "s8" "(buf[0] as i8)" (signed S8 W8);
+  check "s16" "i16::from_be_bytes([buf[0], buf[1]])" (signed S16 W16);
+  check "s32" "i32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]])"
     (signed S32 W32);
+  check "s8 widened" "((buf[0] as i8) as i64)" (widened W8);
+  check "s16 widened" "(i16::from_be_bytes([buf[0], buf[1]]) as i64)"
+    (widened W16);
+  check "s32 widened"
+    "(i32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) as i64)"
+    (widened W32);
+  check "u16 in a wider carrier"
+    "((u16::from_be_bytes([buf[0], buf[1]]) as i64) as u32)"
+    (body ~params:[ buf ] ~ret:(Carrier U32) (Wrap (U32, load buf 0)));
   let s = var "s" (Carrier S16) in
   check "unwrap signed" "(s as i64)"
     (body ~params:[ s ] ~ret:int_ (Unwrap (S16, Var s)))

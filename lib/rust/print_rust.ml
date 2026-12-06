@@ -603,9 +603,14 @@ let load_bytes w k n endian t =
     Fmt.str "%s::from_%s_bytes([%s])" t (suffix endian)
       (String.concat ", " (List.init n (fun i -> Fmt.str "%s[%d]" w (k + i))))
 
-let load cx ~(win : Ir.var) ~at ~width ~endian ~(sign : Ir.sign) ~into =
+(* The Rust type a load of [width] bytes reads, before it widens. *)
+let loaded width (sign : Ir.sign) =
+  Fmt.str "%s%d" (if sign = Signed then "i" else "u") (8 * bytes_of width)
+
+(* The integer a load reads, in {!loaded}'s type. *)
+let raw_load cx ~(win : Ir.var) ~at ~width ~endian ~(sign : Ir.sign) =
   let n = bytes_of width in
-  let t = Fmt.str "%s%d" (if sign = Signed then "i" else "u") (8 * n) in
+  let t = loaded width sign in
   let raw =
     match Hashtbl.find_opt cx.wins win.id with
     | Some (Pair { buf; at = a }) when n = 1 ->
@@ -615,8 +620,10 @@ let load cx ~(win : Ir.var) ~at ~width ~endian ~(sign : Ir.sign) ~into =
           buf a at
     | _ -> load_bytes (name cx win) at n endian t
   in
-  let raw = if n = 1 && sign = Signed then Fmt.str "(%s as i8)" raw else raw in
-  Fmt.str "(%s as %s)" raw (rep_ty into)
+  if n = 1 && sign = Signed then Fmt.str "(%s as i8)" raw else raw
+
+let load cx ~win ~at ~width ~endian ~sign ~into =
+  Fmt.str "(%s as %s)" (raw_load cx ~win ~at ~width ~endian ~sign) (rep_ty into)
 
 (* As Rust_module's [encode]: [put] where the window is a buffer and an
    offset, an array's bytes copied where it is an array. *)
@@ -776,8 +783,23 @@ let rec expr cx (e : Ir.t) =
   | Cmp (r, s, c, a, b) -> cmp r s c (expr cx a) (expr cx b)
   | Not a -> Fmt.str "(!%s)" (atom (expr cx a))
   | And (a, b) -> Fmt.str "(%s && %s)" (expr cx a) (expr cx b)
+  | Or
+      ( Cmp (((Int | I64) as r), Signed, Lt, Var x, Int (_, lo)),
+        Cmp (r', Signed, Gt, Var x', Int (_, hi)) )
+    when r = r' && x.id = x'.id && Int64.compare lo hi <= 0 ->
+      (* A value outside [lo, hi] as one unsigned comparison: LLVM keeps the
+         two tests of [x < lo || x > hi] on a byte as a range of the byte,
+         which costs a mask more. *)
+      Fmt.str "((%s.wrapping_sub(%s) as u64) > %Luu64)" (var cx x)
+        (int_lit r lo) (Int64.sub hi lo)
   | Or (a, b) -> Fmt.str "(%s || %s)" (expr cx a) (expr cx b)
   | Conv { from; into; sign; e } -> conv ~from ~into sign (expr cx e)
+  | Wrap (c, Load { win; at; width; endian; sign; into = _ })
+    when carrier_ty c = loaded width sign ->
+      (* A field read in its own type, not widened into the walk's and
+         narrowed back: LLVM then loses that an IPv4 frame's [ether_type],
+         tested against 0x0800 on the raw bytes, is 0x0800. *)
+      raw_load cx ~win ~at ~width ~endian ~sign
   | Wrap (c, a) -> wrap c (expr cx a)
   | Unwrap (c, a) -> unwrap c (expr cx a)
   | Length v -> Fmt.str "(%s.len() as i64)" (atom (var cx v))
