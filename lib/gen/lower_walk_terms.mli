@@ -194,6 +194,18 @@ val endian : T.endian -> Ir.endian
 val mask : int -> int
 (** [mask bits] is the mask of the low [bits] bits. *)
 
+val u16_word :
+  Ir.rep ->
+  held:int option ->
+  k:int ->
+  endian:Ir.endian ->
+  (Ir.var -> Ir.t) option
+(** [u16_word vr ~held ~k ~endian] reads the 16-bit value at [k] of a window
+    holding [held] bytes through the 32-bit load that ends or starts on it,
+    where values of rep [vr] are [int64_u] and that load stays in those bytes:
+    one load and one byte swap, with no 16-bit swap's sign and zero extensions.
+    It is [None] otherwise. *)
+
 val unsigned :
   w ->
   Ir.var ->
