@@ -155,6 +155,38 @@ let load_word w g (a, x) acc =
   in
   Ir.Let (x, load, acc)
 
+(* Whether the live bitfields of the big-endian 16-bit word at [o] all lie
+   in its first byte, which each reads shifted down past the second. *)
+let first_byte live o base =
+  base = T.U16 T.Big
+  && List.for_all
+       (fun (f : field) ->
+         match f.store with
+         | Layout.Bits { base = b; shift; _ } when f.offset = o && b = base ->
+             shift >= 8
+         | _ -> true)
+       live
+
+(* The word of the bitfields at [o] of a prefix at [k] of [g]. Where values
+   are [int64_u] and they lie in its first byte, the 16-bit little-endian
+   load that ends on that byte, as {!u8_unboxed} reads a byte: it holds the
+   byte where the word does, with no swap, and the byte below it, which the
+   shift of each field drops. *)
+let bitword w g ~words ~k live (o, base) =
+  if w.vr = Ir.U64 && k + o >= 1 && first_byte live o base then
+    Ir.Load
+      {
+        win = g;
+        at = k + o - 1;
+        width = W16;
+        endian = Little;
+        sign = Unsigned;
+        into = U64;
+      }
+  else
+    unsigned w g ~words ~k:(k + o) ~bytes:(bytes_of_base base)
+      ~endian:(base_endian base)
+
 (* The words of the live fields of a prefix at [k] of [g]: shared 64-bit
    words, then the word of each live bitfield. Rust shares none: a field is
    read at its own width from the guard's array, and LLVM merges adjacent
@@ -182,11 +214,7 @@ let load_words w g ~k ~size ~constant ~lo ~hi ~later live body =
   let inner =
     List.fold_right
       (fun ((o, base), x) acc ->
-        let v =
-          unsigned w g ~words ~k:(k + o) ~bytes:(bytes_of_base base)
-            ~endian:(base_endian base)
-        in
-        Ir.Let (x, v, acc))
+        Ir.Let (x, bitword w g ~words ~k live (o, base), acc))
       bitwords (body w words bitwords)
   in
   List.fold_right (load_word w g) fresh inner

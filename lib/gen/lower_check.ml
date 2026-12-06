@@ -80,6 +80,35 @@ let call_refused t ~size ~buf ~off ?len ins =
 
 (* {1 check'} *)
 
+(* The test that [check'] refuses the bytes of the record at [off] on:
+   [off] negative where [signed], past the end of the [length] bytes, or a
+   negative [len] the walk does not test. *)
+let fails (t : Target.t) ~off ~length ~len ~limit ~glen ~signed ~checks_len =
+  match len with
+  | None when signed && t.pos = U64 ->
+      (* Where positions are [int64_u], [off < 0 || off > length - size] as
+         one test of a sign, untagged: one branch where the two take two.
+         An [off] of 63 bits leaves no overflow there, where an [int]
+         wraps. *)
+      let p = t.pos in
+      let pos x = W.conv ~from:Int ~into:p x in
+      let room = Ir.Op (p, Sub, pos (Var length), limit) in
+      cmp p Lt
+        (Ir.Op (p, Or, pos (Var off), Ir.Op (p, Sub, room, pos (Var off))))
+        (int p 0)
+  | _ ->
+      let past =
+        match len with
+        | None -> cmp Int Gt (Var off) (sub (Var length) glen)
+        | Some l -> cmp Int Gt (Var off) (sub (Var length) (Var l))
+      in
+      any
+        ((if signed then [ cmp Int Lt (Var off) (int Int 0) ] else [])
+        @ (match len with
+          | Some l when not checks_len -> [ cmp Int Lt (Var l) (int Int 0) ]
+          | _ -> [])
+        @ [ past ])
+
 (* [check' buf length ~off ~len], or [~off] alone for a codec of constant
    [size]: [off] for a record the walk accepts, [-1] otherwise. A walk that
    loads nothing answers a negative [off] itself where its first check rejects
@@ -107,21 +136,10 @@ let check' (t : Target.t) (plan : Plan.t) ~size =
   let checks_len =
     match plan.nodes with Prefix (_, n) :: _ -> n > 0 | _ -> false
   in
-  let negative = cmp Int Lt (Var off) (int Int 0) in
-  let past =
-    match len with
-    | None -> cmp Int Gt (Var off) (sub (Var length) glen)
-    | Some l -> cmp Int Gt (Var off) (sub (Var length) (Var l))
-  in
   let fails =
-    let tests =
-      (if W.loads walk || not checks_len then [ negative ] else [])
-      @ (match len with
-        | Some l when not checks_len -> [ cmp Int Lt (Var l) (int Int 0) ]
-        | _ -> [])
-      @ [ past ]
-    in
-    any tests
+    fails t ~off ~length ~len ~limit ~glen
+      ~signed:(W.loads walk || not checks_len)
+      ~checks_len
   in
   let body =
     Ir.Guard
