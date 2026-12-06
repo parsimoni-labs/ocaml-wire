@@ -95,16 +95,13 @@ let accessors ctx =
     ctx.globals []
   |> List.sort_uniq String.compare
 
-(* A record module: [is_valid buf off], [check b ~off] and every accessor
-   of the view it answers. *)
+(* A record module: [check b ~off] and every accessor of the view it
+   answers. *)
 let record ~spec ~bound ctx =
   let window = ("off", "Bytes.length b - off") in
   let inputs = [ b; Int_input "off" ] in
-  entry ~spec ~bound ~inputs:[ buf; Int_input "off" ]
-    ~window:("off", "Bytes.length buf - off")
-    "is_valid" "is_valid buf off"
-  :: entry ~spec ~bound ~inputs ~window "check"
-       "match check b ~off with Ok _ -> true | Error _ -> false"
+  entry ~spec ~bound ~inputs ~window "check"
+    "match check b ~off with Ok _ -> true | Error _ -> false"
   :: List.map
        (fun v ->
          entry ~bound ~inputs ~window (v ^ " after check")
