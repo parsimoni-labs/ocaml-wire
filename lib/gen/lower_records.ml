@@ -11,11 +11,17 @@ open Plan
 open Lower_fields
 
 (* The accessor of [f], at a constant offset inside the [known] bytes of the
-   view: one load. *)
+   view: one load. OCaml's 32-bit loads answer an [int32], extended and
+   masked, so a word of 32 bits is read out of a 64-bit one; Rust's windows
+   are slices, whose [u32] needs neither. *)
 let accessor ~target ~maps ~known ~name (f : field) =
   let value ~view:_ ~off w =
     match f.map with
-    | None -> typed target f (raw_in ~wide:target.local ~known w f)
+    | None ->
+        typed target f
+          (raw_in ~wide:target.local
+             ~words:(if target.slices then None else Some target.wide)
+             ~known w f)
     | Some _ ->
         Ir.Apply
           ( Get (map_of f, "dec"),

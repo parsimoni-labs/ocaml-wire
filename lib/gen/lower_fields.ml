@@ -112,12 +112,13 @@ let raw win (f : field) : Ir.t =
            (uint_chunks ~bytes ~endian))
   | Bytes _ -> fail "the field of bytes %s: not written" f.name
 
-(* The plain value of [f] in [win], which holds [known] bytes, where integers
-   are held as OxCaml holds them ([wide]): a word of 16 bits read through the
-   32-bit load that ends or starts on it inside those bytes, one load and one
-   swap with none of the extensions a 16-bit swap costs, and one that the
-   accessors of the fields beside it load too. *)
-let raw_in ~wide ~known win (f : field) : Ir.t =
+(* The plain value of [f] in [win], which holds [known] bytes. Where
+   integers are held as OxCaml holds them ([wide]), a word of 16 bits is read
+   through the 32-bit load that ends or starts on it inside those bytes, one
+   load and one swap with none of the extensions a 16-bit swap costs, and one
+   that the accessors of the fields beside it load too; with [words], a word
+   of 32 bits through the 64-bit load held in that rep. *)
+let raw_in ~wide ~words ~known win (f : field) : Ir.t =
   let word16 at (e : T.endian) =
     let load32 k = load ~sign:Signed win k 4 e in
     let high x = Ir.Op (Int, Shr, x, int 16) in
@@ -133,11 +134,32 @@ let raw_in ~wide ~known win (f : field) : Ir.t =
     let v = if shift = 0 then x else Ir.Op (Int, Shr, x, int shift) in
     Ir.Op (Int, And, v, int (mask width))
   in
+  (* A word of 32 bits as a half of the 64-bit load that starts or ends on
+     it inside the [known] bytes: OCaml loads an [int32], which it extends
+     and masks, where a 64-bit word gives it with a shift or a mask, and the
+     accessor of the field beside it loads the same word. *)
+  let word32 at (e : T.endian) =
+    match words with
+    | None -> None
+    | Some (r : Ir.rep) -> (
+        let load64 k = load ~into:r win k 8 e in
+        let to_int x = Lower_walk.conv ~from:r ~into:Int x in
+        let high x = to_int (Ir.Op (r, Shr, x, int 32)) in
+        let low x = Ir.Op (Int, And, to_int x, int (mask 32)) in
+        match e with
+        | Big when at + 8 <= known -> Some (high (load64 at))
+        | Big when at >= 4 -> Some (low (load64 (at - 4)))
+        | Little when at + 8 <= known -> Some (low (load64 at))
+        | Little when at >= 4 -> Some (high (load64 (at - 4)))
+        | _ -> None)
+  in
   match f.store with
   | Int { width = 16; signed = false; endian } -> (
       match word16 f.offset endian with
       | Some x -> part x ~shift:0 ~width:16
       | None -> raw win f)
+  | Int { width = 32; signed = false; endian } -> (
+      match word32 f.offset endian with Some x -> x | None -> raw win f)
   | Bits { base = U16 e; shift; width } -> (
       match word16 f.offset e with
       | Some x -> part x ~shift ~width
