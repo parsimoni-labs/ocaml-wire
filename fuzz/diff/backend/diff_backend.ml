@@ -356,6 +356,16 @@ let generated =
        field, where its own validator and the codec's decoder answer the end
        of input at that offset. *)
     { codec = "zeroterm"; input = ""; property = "decode at offset 1" };
+    (* Where its gate is 0, an [optional_or] reads as its default, 0xCAFE,
+       in View.get as in the codec's decoder; the accessor of the generated
+       view read the bytes of the field, which only the decoder and the
+       fold chose against the gate. *)
+    {
+      codec = "optional_or_dynamic";
+      input =
+        "\000L\177Q4\139\198i\222\226\202\238'\r)!)4\218\231(\186\165\011<>\136\152\211\237~\163?\1474\127Sy\139\1798\004\016\031\165\005\191&b\030\"e\214~\230\242\026\156\127\183(\002g\251";
+      property = "the views against the fold";
+    };
   ]
 
 (* The inputs the modules printed from the code tree were found to fail
