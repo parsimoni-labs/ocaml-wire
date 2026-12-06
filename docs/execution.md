@@ -203,10 +203,11 @@ the codec once into a plan: runs of fields at constant offsets (prefixes),
 spans whose size an expression gives, optional fields (gates), sized windows
 (regions) and where clauses, in the order the codec checks them, over
 variables unique in the plan. One walk over the plan writes every function
-that checks a record: `check`, `validate`, the decoders and the function
+that checks a record: `check`, the decoders and `refused`, the function
 that finds the codec's error, and the folds the module declares
-(`Wire_ocaml.fold`), for a codec of any shape in scope. One writer
-(`Writer`) puts them in one module per codec, whatever its shape: the walks,
+(`Wire_ocaml.fold`), for a codec of any shape in scope. One lowering
+(`Wire_gen.Lower`) puts them in one module per codec, whatever its shape, as
+the typed tree `Wire_gen.Ir` that `Print_ocaml` prints: the walks,
 the check and the views of every codec the walk covers, and the members of a
 fixed record of named scalars (its record, decoder and `encode`)
 where the codec is one. The views read the fields, with no second check nor
@@ -326,11 +327,11 @@ accepts and a negative `int` otherwise, so the check accepts exactly what
 the fold accepts. A codec of variable size checks a record in a window,
 `check ~len buf ~off`, the bytes to the end of `buf` by default; a codec of
 constant size takes none, and its bounds fold into one test of `off`
-against `length - size`. The error is found off the hot path, by `validate`
+against `length - size`. The error is found off the hot path, by `refused`
 on the window's bytes; a negative `off` or a window the buffer does not hold
 is an `Unexpected_eof` at `off`, and the check never raises. `check'` stays
 inside the module, with the buffer's length an argument, as `fold`,
-`decode`, `validate` and `encode` read it once; only the view leaves the
+`decode`, `refused` and `encode` read it once; only the view leaves the
 module.
 
 The view holds its buffer, so a program checks a record and reads its
@@ -374,7 +375,7 @@ program reads it would need a lazy value in `Error`, which is not the
 interpreted API's type.
 
 A record only its frame refuses has no such call. Its size is constant and
-no field has a constraint, an enum or a map, so the one error `validate`
+no field has a constraint, an enum or a map, so the one error `refused`
 can answer is the end of input. `check` builds that error in place from
 `off` and the buffer's length, and a program that drops it keeps nothing of
 it. The frame is one test,
@@ -731,7 +732,7 @@ The differential lanes compare every generated module with the codec on
 random bytes: the fixed records' members on the sampled fixed records, the
 walks and views on every sampled shape and on hand-written structured cases,
 the values of the modules with no fixed record on the same frames (decode
-written back by encode, validate and its error exactly), and, with
+written back by encode, check and its error exactly), and, with
 `BUILD_EVERPARSE=1`, those cases with the EverParse C validators of their
 standalone and FFI projections for acceptance and the bytes consumed, and
 with every scalar member of the FFI projection's default visitor, nested fields
