@@ -53,15 +53,13 @@ let rec rename_calls rn (e : Ir.t) : Ir.t =
       Call (g, List.map (fun (l, a) -> (l, rename_calls rn a)) args)
   | e -> Ir.map (rename_calls rn) e
 
-(* The functions of the submodule [n] F* can print, by their names in
-   the module: none of their types is one the submodule defines. *)
+(* The records and types of the submodule [n], by their paths, and the
+   functions F* can print, by their names in the module: none of their
+   types is a variant the submodule defines. *)
 let sub_items n items =
   let types =
     List.filter_map
-      (function
-        | Ir.Record { name; _ } | Type { name; _ } | Variant { name; _ } ->
-            Some name
-        | _ -> None)
+      (function Ir.Variant { name; _ } -> Some name | _ -> None)
       items
   in
   let own =
@@ -85,6 +83,8 @@ let sub_items n items =
   in
   List.filter_map
     (function
+      | Ir.Record r -> Some (Ir.Record { r with name = n ^ "." ^ r.name })
+      | Type t -> Some (Type { t with name = n ^ "." ^ t.name })
       | Ir.Fn f when printable f ->
           Some
             (Ir.Fn
@@ -275,11 +275,35 @@ let module_text ~codec ~m ~what ~visitor ~runtime items =
     ()
     (String.concat "\n" (List.filter (fun s -> s <> "") items))
 
+(* The printing of the record or type at [path]: one of a submodule means
+   its own types first. *)
+let item_env ~ox sc path =
+  let env = env ~ox sc in
+  env.sub <-
+    Option.map (fun i -> String.sub path 0 i) (String.index_opt path '.');
+  env
+
+(* The submodule of each function of [m] printed from one. *)
+let owners sc (m : Ir.modl) =
+  List.iter
+    (function
+      | Ir.Sub (n, items) ->
+          List.iter
+            (function
+              | Ir.Fn (f : Ir.fn) ->
+                  Hashtbl.replace sc.sowners (sub_fn n f.name) n
+              | _ -> ())
+            items
+      | _ -> ())
+    m.items
+
 (* Each item of [m] the F* model covers, in order, and those it leaves out
    with the node it has no model for. A function the fold or a walk of a
    frame calls must be covered. *)
 let step_items ~ox (m : Ir.modl) =
   let sc = scope () in
+  owners sc m;
+  let env = item_env ~ox sc in
   let printed = ref [] and refused = ref [] in
   List.iter
     (fun (item : Ir.item) ->
@@ -296,15 +320,15 @@ let step_items ~ox (m : Ir.modl) =
               refused := (f.name, Refusal.message Rec) :: !refused)
             fs
       | Type { name; def; _ } -> (
-          let env = env ~ox sc in
+          let env = env name in
           match ty env def with
           | t ->
               Hashtbl.replace sc.stypes name [];
               printed :=
-                (name, Fmt.str "type %s = %s\n" (ident name) t) :: !printed
+                (name, Fmt.str "type %s = %s\n" (type_name name) t) :: !printed
           | exception Refused why -> refused := (name, why) :: !refused)
       | Record { name; fields; _ } -> (
-          let env = env ~ox sc in
+          let env = env name in
           match
             List.map
               (fun (f, (t : Ir.ty)) ->
@@ -317,7 +341,7 @@ let step_items ~ox (m : Ir.modl) =
               Hashtbl.replace sc.stypes name fields;
               printed :=
                 ( name,
-                  Fmt.str "type %s = { %s }\n" (ident name)
+                  Fmt.str "type %s = { %s }\n" (type_name name)
                     (String.concat "; " fs) )
                 :: !printed
           | exception Refused why -> refused := (name, why) :: !refused)

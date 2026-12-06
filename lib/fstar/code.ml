@@ -105,16 +105,25 @@ type env = {
   mutable fresh : int;
   subst : (int, Ir.t) Hashtbl.t;
       (** The values a fact reads in place of their variables. *)
+  mutable sub : string option;
+      (** The submodule of the function or record printed, whose own types its
+          names mean first. *)
 }
 
 type scope = {
   sfns : (string, Ir.fn) Hashtbl.t;
   stypes : (string, (string * Ir.ty) list) Hashtbl.t;
+  sowners : (string, string) Hashtbl.t;
   sruntime : bool ref;
 }
 
 let scope () =
-  { sfns = Hashtbl.create 16; stypes = Hashtbl.create 16; sruntime = ref false }
+  {
+    sfns = Hashtbl.create 16;
+    stypes = Hashtbl.create 16;
+    sowners = Hashtbl.create 16;
+    sruntime = ref false;
+  }
 
 let env ~ox sc =
   {
@@ -135,7 +144,26 @@ let env ~ox sc =
     measures = [];
     fresh = 0;
     subst = Hashtbl.create 16;
+    sub = None;
   }
+
+(* The path of the record [n] names: in a submodule, its own first. *)
+let record_path env n =
+  match env.sub with
+  | Some s when Hashtbl.mem env.types (s ^ "." ^ n) -> s ^ "." ^ n
+  | _ -> n
+
+(* The F* name of the type at [path]: [inner__record] for [Inner.record], as
+   a function of a submodule is printed. *)
+let type_name path =
+  match String.index_opt path '.' with
+  | None -> ident path
+  | Some i ->
+      String.uncapitalize_ascii (String.sub path 0 i)
+      ^ "__"
+      ^ String.sub path (i + 1) (String.length path - i - 1)
+
+let records env n = Hashtbl.find_opt env.types (record_path env n)
 
 let bind env (v : Ir.var) =
   let base = ident v.name in
@@ -219,7 +247,8 @@ let rec ty env : Ir.ty -> string = function
   | Option t -> Fmt.str "(option %s)" (ty env t)
   | Tuple [] -> "unit"
   | Tuple ts -> Fmt.str "(%s)" (String.concat " & " (List.map (ty env) ts))
-  | Named n when Hashtbl.mem env.types n -> ident n
+  | Named n when Hashtbl.mem env.types (record_path env n) ->
+      type_name (record_path env n)
   | Named n -> Refusal.refuse ~detail:n Named
   | String -> Refusal.refuse String
   | Slice -> Refusal.refuse Slice
@@ -724,6 +753,8 @@ and term env ~tail (e : Ir.t) : string =
             (t got) (t r)
       | _ -> Refusal.refuse ~detail:"Errors.framed" Rt)
   | Rt (path, _) -> Refusal.refuse ~detail:path Rt
+  (* With nothing to write, the store of a size needs no bytes. *)
+  | Extern "Bytes.empty" -> "(Seq.empty <: P.buf)"
   | Extern path -> Refusal.refuse ~detail:path Extern
   | Apply (Var f, args) -> apply env f args
   | Apply _ -> Refusal.refuse Apply_computed
@@ -731,7 +762,7 @@ and term env ~tail (e : Ir.t) : string =
   | Make ((("Ok" | "Error") as c), [ x ]) -> Fmt.str "(%s %s)" (rt env c) (t x)
   | Make ("None", []) -> "None"
   | Make (n, args) -> (
-      match Hashtbl.find_opt env.types n with
+      match records env n with
       | Some fields when List.length fields = List.length args ->
           (* A view holds its buffer: the function's. *)
           let arg (_, (fty : Ir.ty)) (a : Ir.t) =
@@ -740,7 +771,8 @@ and term env ~tail (e : Ir.t) : string =
             | Window, _ -> Refusal.refuse Window_computed
             | _ -> t a
           in
-          Fmt.str "(Mk%s %s)" (ident n)
+          Fmt.str "(Mk%s %s)"
+            (type_name (record_path env n))
             (String.concat " " (List.map2 arg fields args))
       | _ -> Refusal.refuse ~detail:n Make)
   | Tuple [] -> "()"
@@ -794,8 +826,7 @@ and outer_window env (of_ : Ir.t) =
 (* The type of the field [f] of [x], a value of a record of the module. *)
 and field_ty env (x : Ir.t) f =
   match x with
-  | Var { ty = Named n; _ } ->
-      Option.bind (Hashtbl.find_opt env.types n) (List.assoc_opt f)
+  | Var { ty = Named n; _ } -> Option.bind (records env n) (List.assoc_opt f)
   | _ -> None
 
 and window_of env (x : Ir.t) =
@@ -1666,7 +1697,7 @@ let view_buffer env (f : Ir.fn) =
       (fun (_, (v : Ir.var)) ->
         match v.ty with
         | Named n -> (
-            match Hashtbl.find_opt env.types n with
+            match records env n with
             | Some fields ->
                 List.find_map
                   (fun (fld, (t : Ir.ty)) ->
@@ -1712,6 +1743,11 @@ let ensured env (f : Ir.fn) ret =
    of the same length; one that may raise Invalid_argument is [Pure] and
    requires [<f>_pre], defined before it, under which it does not. *)
 let print_fn ~ox sc (f : Ir.fn) =
+  let env ~ox sc =
+    let env = env ~ox sc in
+    env.sub <- Hashtbl.find_opt sc.sowners f.name;
+    env
+  in
   let pre =
     let env = env ~ox sc in
     let bs = binders env f in
