@@ -479,8 +479,11 @@ let helds t (views : Records.t) (root : Ir.fn) =
 (* [refused buf off], and the members [refused] of the modules of the
    records it reaches: the walk of the record alone where [views] keeps
    records apart, the walk of [plan] otherwise, or where the walks of the
-   records kept apart are not written. *)
+   records kept apart are not written. The walks run only on a refused
+   record and allocate the error they answer: they hold positions as [int]
+   on every target. *)
 let refused (t : Target.t) ~codec ?views (plan : Plan.t) ~size ~min_size =
+  let t = { t with pos = Int } in
   let inline () = (refused_of t ~codec ~subs:[] plan ~size ~min_size, []) in
   match views with
   | Some (v : Records.t) when v.root.subs <> [] -> (

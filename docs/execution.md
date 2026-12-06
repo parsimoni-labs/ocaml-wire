@@ -646,7 +646,12 @@ The invariants above hold for the generated code as follows.
 
 On OCaml, the fold's walks hold each field value as an
 `int64` and each position as an `int`. The other functions hold both as
-`int`, and on OxCaml every function holds both as `int64_u`.
+`int`, and on OxCaml every function holds both as `int64_u` but `refused`
+and the members `refused` of the records a field holds. That walk runs
+once, on a record already refused, and allocates the error it answers, so
+it holds both as `int` on every target: written with `int64_u`, the
+error walk of 32 nested optional fields took 6,502 words, 1,795 more than
+on OCaml.
 
 The stock compiler tags an `int`, so each field taken out of a word and each
 operation on it costs an instruction or two for the tag. An `int64` that is
