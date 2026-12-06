@@ -166,6 +166,18 @@ let split_paths (names:list string) : T.Tac unit = split false names
    its precondition decides. *)
 let split_writes (names:list string) : T.Tac unit = split true names
 
+(* Each read of a conjunction its own goal, split as [split_writes]. *)
+let rec reads (names:list string) () : T.Tac unit =
+  match T.cur_formula () with
+  | T.And _ _ -> T.split (); T.iseq [ reads names; reads names ]
+  | _ -> split true names
+
+(* For the bytes a writer leaves, each read back: [names] unfolded and
+   each read a goal of its own, split through its tests. *)
+let split_stores (names:list string) : T.Tac unit =
+  T.norm [delta_only names; zeta; iota; primops];
+  reads names ()
+
 (* For a proof of a walk, whose values are [int64] or [int64_u] (the step
    walk, on OCaml or OxCaml, the walks of a frame), against the Flat reading:
    with the rules of WireGen.OCaml at the emitter's literals and of its
@@ -174,3 +186,12 @@ let unfold_step (names:list string) : T.Tac unit =
   ignore (T.pose_lemma (`WireGen.Tables.tables64 ()));
   T.norm [delta_only names; zeta; iota; primops];
   split_paths names
+
+(* As [unfold_step], with [k], which the theorem requires, rewritten to
+   [true] first: a frame's theorem requires that its loop knows the frame,
+   and the split would otherwise also take the path where it does not, each
+   of whose leaves Z3 refutes from that hypothesis only after a search of
+   the whole context (one of IPv4's OxCaml frame: past rlimit 200, 78 s). *)
+let unfold_step_known (k:T.term) (names:list string) : T.Tac unit =
+  T.grewrite k (`true);
+  T.iseq [ (fun () -> unfold_step names); (fun () -> T.smt ()) ]

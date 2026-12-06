@@ -471,7 +471,8 @@ let frame_is_flat (buf:P.buf) (length:P.int{length == (P.length buf)}) (known:bo
   = assert (fold_step_index_frame buf length known base stop current ==
            Flat.flat (fun () -> S.invalid current) (visit current)
              (Seq.slice buf base (base + stop)))
-      by (WireGen.Tac.unfold_step [`%Tiny.Step.fold_step_index_frame; `%Tiny.Flat.flat; `%visit])
+      by (WireGen.Tac.unfold_step_known (quote (known))
+            [`%Tiny.Step.fold_step_index_frame; `%Tiny.Flat.flat; `%visit])
 #pop-options
 
 let frame_is_within buf length known base stop current =
@@ -865,7 +866,8 @@ let frame_is_flat (buf:P.buf) (length:P.int64{length == (P.int64_of_int (P.lengt
   = assert (fold_step_index_frame buf length known base stop current ==
            Flat.flat (fun () -> S.invalid current) (visit current)
              (Seq.slice buf base (base + stop)))
-      by (WireGen.Tac.unfold_step [`%Tiny.OxStep.fold_step_index_frame; `%Tiny.Flat.flat; `%visit])
+      by (WireGen.Tac.unfold_step_known (quote (known))
+            [`%Tiny.OxStep.fold_step_index_frame; `%Tiny.Flat.flat; `%visit])
 #pop-options
 
 let frame_is_within buf length known base stop current =
@@ -1278,7 +1280,8 @@ let frame_is_flat (buf:P.buf) (length:P.int{length == (P.length buf)}) (known:bo
   = assert (fold_step_index_frame buf length known base stop current ==
            Flat.flat (fun () -> S.invalid current) (visit current)
              (Seq.slice buf base (base + stop)))
-      by (WireGen.Tac.unfold_step [`%Ethernet.Step.fold_step_index_frame; `%Ethernet.Flat.flat; `%visit])
+      by (WireGen.Tac.unfold_step_known (quote (known))
+            [`%Ethernet.Step.fold_step_index_frame; `%Ethernet.Flat.flat; `%visit])
 #pop-options
 
 let frame_is_within buf length known base stop current =

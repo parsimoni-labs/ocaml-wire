@@ -922,12 +922,51 @@ and store_prim env ~(w : win) ~at (width : Ir.width) (endian : Ir.endian)
       if at = 0 then o else Fmt.str "(P.add %s %d)" o at
   in
   let suffix = if env.ox then "_at" else "" in
+  let want = store_rep env width vrep in
   match width with
-  | W8 -> ("set_u8", (Int : Ir.rep), at_int ())
-  | W16 -> ("set_u16" ^ e ^ suffix, Int, pos ())
-  | W32 when env.ox && vrep = U64 -> ("set_u32" ^ e ^ suffix, U64, pos ())
-  | W32 -> ("set_i32" ^ e ^ suffix, I32, pos ())
-  | W64 -> ("set_i64" ^ e ^ suffix, (if env.ox then U64 else I64), pos ())
+  | W8 -> ("set_u8", want, at_int ())
+  | W16 -> ("set_u16" ^ e ^ suffix, want, pos ())
+  | W32 when want = U64 -> ("set_u32" ^ e ^ suffix, want, pos ())
+  | W32 -> ("set_i32" ^ e ^ suffix, want, pos ())
+  | W64 -> ("set_i64" ^ e ^ suffix, want, pos ())
+
+(* The rep the store of [width] takes a value of rep [vrep] in. *)
+and store_rep env (width : Ir.width) (vrep : Ir.rep) : Ir.rep =
+  match width with
+  | W8 | W16 -> Int
+  | W32 when env.ox && vrep = U64 -> U64
+  | W32 -> I32
+  | W64 -> if env.ox then U64 else I64
+
+(* The store of [value] at [at] into the window at [pos] of [buf]. *)
+and store_into env ~buf ~pos ~at ~width value =
+  let w = { pos; extent = None; rep = Int } in
+  let vrep = Option.value ~default:Ir.Int (rep_of value) in
+  let prim, _, where = store_prim env ~w ~at width Big vrep in
+  Fmt.str "(%s %s %s %s)" (rt env prim) buf where (stored env ~width value)
+
+(* The value a store of [width] writes, as its primitive takes it. *)
+and stored env ~(width : Ir.width) (value : Ir.t) =
+  let vrep = Option.value ~default:Ir.Int (rep_of value) in
+  let v =
+    conv env vrep (store_rep env width vrep) Unsigned
+      (term env ~tail:false value)
+  in
+  (* A value that is a test, as a [bool] map stores 1 or 0. *)
+  match value with
+  | If _ -> Fmt.str "(%s)" v
+  | _ -> v
+
+(* The value [R.set_be] writes for a store of [width]: a store that keeps
+   the low bytes of its value writes it modulo their range. *)
+and set_be_value env ~(width : Ir.width) (value : Ir.t) =
+  let v = stored env ~width value in
+  let vrep = Option.value ~default:Ir.Int (rep_of value) in
+  match (width, store_rep env width vrep) with
+  | W8, _ -> Fmt.str "(%s %% 256)" v
+  | W16, _ -> Fmt.str "(%s %% 65536)" v
+  | W32, U64 -> Fmt.str "(%s %% 4294967296)" v
+  | _ -> v
 
 (* [s] as the values of [vs] after it: a [Set] is the value it gives, a
    [While] a recursive function of the variables its body assigns. *)
@@ -980,10 +1019,8 @@ and state env (vs : Ir.var list) (s : Ir.t) : string =
   | Store { win; at; width; endian; value } ->
       let w = window env win in
       let vrep = Option.value ~default:Ir.Int (rep_of value) in
-      let prim, want, where = store_prim env ~w ~at width endian vrep in
-      let v = conv env vrep want Unsigned (term env ~tail:false value) in
-      (* A value that is a test, as a [bool] map stores 1 or 0. *)
-      let v = match value with If _ -> Fmt.str "(%s)" v | _ -> v in
+      let prim, _, where = store_prim env ~w ~at width endian vrep in
+      let v = stored env ~width value in
       let after = Fmt.str "(%s %s %s %s)" (rt env prim) env.buf where v in
       tuple (List.map (fun u -> if is_buffer u then after else name env u) vs)
   | Call _ when mem buffer_var (assigned_in env s) ->
