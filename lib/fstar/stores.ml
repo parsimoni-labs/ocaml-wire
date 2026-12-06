@@ -99,7 +99,7 @@ let of_int (e : Ir.t) =
    and the range of each value packed, which the call requires. *)
 type bits = { by : string; facts : string list; ranges : string list }
 
-let bits (tm : Ir.t -> string) top (c : Ir.t) =
+let bits_of (tm : Ir.t -> string) top (c : Ir.t) =
   match chain Int ~value:Option.some c with
   | Some (p :: (_ :: _ as ps)) when top < 62 && below top (p :: ps) ->
       let call =
@@ -127,48 +127,168 @@ let bits (tm : Ir.t -> string) top (c : Ir.t) =
       Some { by = call; facts = List.rev facts; ranges = List.rev ranges }
   | _ -> None
 
-(* What one store is read back as: each read [(j, m, c)], the [m] bytes at
-   [j] of the store holding [c] of [bits] bits, and the calls that prove
-   it of the bytes [s] the store leaves at [o]. *)
+(* The pieces of [e] at [rep] in any grouping of its [Or]s, left to right,
+   the tree [WireGen.Pack.eval] reads as [e], and the groups the writer
+   makes: the bit at which its outer [Or]s split their pieces, as long as
+   they split them on a byte boundary. *)
+let rec tree (tm : Ir.t -> string) (rep : Ir.rep) (e : Ir.t) =
+  let leaf x k =
+    Option.map
+      (fun c ->
+        (Fmt.str "(Pk.Leaf (%s, %d))" (tm x) k, [ { term = x; c; k } ], []))
+      (of_int x)
+  in
+  match e with
+  | Op (r, Or, a, b) when r = rep -> (
+      match (tree tm rep a, tree tm rep b) with
+      | Some (ta, pa, ca), Some (tb, pb, cb) ->
+          let at = (List.nth pa (List.length pa - 1)).k in
+          let cuts = if at mod 8 = 0 then (at :: ca) @ cb else [] in
+          Some (Fmt.str "(Pk.Node %s %s)" ta tb, pa @ pb, cuts)
+      | _ -> None)
+  | Op (r, Shl, x, Int (_, k)) when r = rep -> leaf x (Int64.to_int k)
+  | x -> leaf x 0
+
+(* The spans of a word of [bits] bits, each [(lo, w)]: the whole word and
+   each group between the [cuts] of the writer. *)
+let spans bits cuts =
+  let bounds = List.sort_uniq compare (0 :: bits :: cuts) in
+  let rec pairs = function
+    | a :: (b :: _ as t) -> (a, b - a) :: pairs t
+    | _ -> []
+  in
+  let fine = pairs bounds in
+  (if List.length fine > 1 then [ (0, bits) ] else []) @ List.rev fine
+
+(* Each piece of a word of [bits] bits with its width: up to the one above. *)
+let widths bits ps =
+  List.rev
+    (snd
+       (List.fold_left
+          (fun (top, acc) q -> (q.k, (q, top - q.k) :: acc))
+          (bits, []) ps))
+
+(* The calls that state the bits of each piece of [ws] in each of [spans]
+   of the word [x], stored as [v]. *)
+let bits_calls ~bits x v spans ws =
+  (* The bits [R.set_be] keeps of a value it stores modulo their range are
+     the value's. *)
+  let wrapped = v <> x && v <> "(" ^ x ^ ")" in
+  let field_mod lo w =
+    if wrapped then [ Fmt.str "R.field_mod %s %d %d %d;\n    " x bits lo w ]
+    else []
+  in
+  List.sort_uniq compare
+    (List.concat_map
+       (fun (lo, w) ->
+         field_mod lo w
+         @ List.concat_map
+             (fun (q, qw) ->
+               if lo <= q.k && q.k + qw <= lo + w then
+                 Fmt.str "Pk.bits_field %s %d %d %d %d;\n    " x lo w (q.k - lo)
+                   qw
+                 :: field_mod q.k qw
+               else [])
+             ws)
+       spans)
+
+(* The [m] bytes at [j] of a store of [n] bytes of [v], read back. *)
+let set_be_field ~n v (j, m) =
+  Fmt.str "Pk.be_set_be_field s o %d %s %d %d;\n    " n v j m
+
+(* Each read [(j, m, c, top)] with its value printed, and the bitfields
+   of each value the writer packs with [lor]. *)
+let packed tm rs =
+  let subs = List.filter_map (fun (_, _, c, top) -> bits_of tm top c) rs in
+  (List.map (fun (j, m, c, _) -> (j, m, tm c)) rs, subs)
+
+(* A word of several values a byte apart, each shifted to its place and
+   or'ed in, on [int64] or on [int32]: the bytes of each are its own. *)
+let read_word tm ~n ~set_be p ps =
+  let bits = 8 * n in
+  let rs, _ =
+    List.fold_left
+      (fun (acc, top) q ->
+        (((bits - top) / 8, (top - q.k) / 8, q.c, top - q.k) :: acc, q.k))
+      ([], bits) (p :: ps)
+  in
+  let rs = List.rev rs in
+  (* An [int64] word's lemma takes its pieces as [int64] values, an
+     [int32] one's as the [int] values the writer converts. *)
+  let piece q = tm (if bits = 32 then q.c else q.term) in
+  let call =
+    Fmt.str "Pk.word%d_fields %s %d [%s];\n    %s" bits (piece p) p.k
+      (String.concat "; "
+         (List.map (fun q -> Fmt.str "(%s, %d)" (piece q) q.k) ps))
+      (String.concat "" (List.map (fun (j, m, _, _) -> set_be (j, m)) rs))
+  in
+  let rs, subs = packed tm rs in
+  Some (rs, call, subs)
+
+(* A word of [int64] values in any grouping and at any bit, as the OxCaml
+   writer packs one: read as the fields of its byte spans, each value as
+   the bits of its span. *)
+let read_fields tm v st ~n ~set_be (text, ps, cuts) =
+  let bits = 8 * n in
+  let ws = widths bits ps in
+  let spans = spans bits cuts in
+  let rs =
+    List.map
+      (fun (lo, w) ->
+        ((bits - lo - w) / 8, w / 8, Fmt.str "(R.field %s %d %d)" v lo w))
+      spans
+  in
+  let by =
+    Fmt.str "Pk.tree_fields %d %s;\n    %s" bits text
+      (String.concat "" (bits_calls ~bits (tm st.value) v spans ws))
+  in
+  let facts =
+    List.concat_map
+      (fun (lo, w) ->
+        List.filter_map
+          (fun (q, qw) ->
+            if lo <= q.k && q.k + qw <= lo + w then
+              Fmt.kstr Option.some "P.bits (R.field %s %d %d) %d %d == %s" v lo
+                w (q.k - lo) qw (tm q.c)
+            else None)
+          ws)
+      spans
+  in
+  let ranges =
+    List.map
+      (fun (q, qw) ->
+        Fmt.str "0 <= %s /\\ %s < %d" (tm q.c) (tm q.c) (1 lsl qw))
+      ws
+  in
+  Some
+    ( rs,
+      String.concat "" (List.map (fun (j, m, _) -> set_be (j, m)) rs),
+      [ { by; facts; ranges } ] )
+
+(* What one store is read back as: each read [(j, m, x)], the [m] bytes at
+   [j] of the store holding [x], the calls that prove it of the bytes [s]
+   the store leaves at [o], and the bitfields of the values read. *)
 let reads (tm : Ir.t -> string) v st =
   let n = Code.bytes_of st.width in
+  let bits = 8 * n in
+  let set_be = set_be_field ~n v in
   let whole () =
     let c = Option.value ~default:st.value (of_int st.value) in
-    Some
-      ([ (0, n, c, 8 * n) ], Fmt.str "Pk.be_set_be_whole s o %d %s;\n    " n v)
+    let rs, subs = packed tm [ (0, n, c, bits) ] in
+    Some (rs, Fmt.str "Pk.be_set_be_whole s o %d %s;\n    " n v, subs)
   in
   let rep = match st.value with Op (r, _, _, _) -> r | _ -> Int in
-  (* A word of several values a byte apart, each shifted to its place and
-     or'ed in, on [int64] or on [int32]: the bytes of each are its own. *)
-  let bits = 8 * n in
-  let word p ps =
-    let rs, _ =
-      List.fold_left
-        (fun (acc, top) q ->
-          (((bits - top) / 8, (top - q.k) / 8, q.c, top - q.k) :: acc, q.k))
-        ([], bits) (p :: ps)
-    in
-    let rs = List.rev rs in
-    (* An [int64] word's lemma takes its pieces as [int64] values, an
-       [int32] one's as the [int] values the writer converts. *)
-    let piece q = tm (if bits = 32 then q.c else q.term) in
-    let call =
-      Fmt.str "Pk.word%d_fields %s %d [%s];\n    %s" bits (piece p) p.k
-        (String.concat "; "
-           (List.map (fun q -> Fmt.str "(%s, %d)" (piece q) q.k) ps))
-        (String.concat ""
-           (List.map
-              (fun (j, m, _, _) ->
-                Fmt.str "Pk.be_set_be_field s o %d %s %d %d;\n    " n v j m)
-              rs))
-    in
-    Some (rs, call)
-  in
   let bytewise ps = below bits ps && List.for_all (fun q -> q.k mod 8 = 0) ps in
   match (st.width, chain rep ~value:of_int st.value) with
-  | (W32 | W64), Some (p :: (_ :: _ as ps)) when bytewise (p :: ps) -> word p ps
-  | W64, Some (_ :: _ :: _) -> None
-  | _ -> whole ()
+  | (W32 | W64), Some (p :: (_ :: _ as ps)) when bytewise (p :: ps) ->
+      read_word tm ~n ~set_be p ps
+  | _ -> (
+      match (st.width, rep, tree tm rep st.value) with
+      | _, (I64 | U64), Some ((_, (_ :: _ :: _ as ps), _) as t)
+        when below bits ps && bits <= 62 ->
+          read_fields tm v st ~n ~set_be t
+      | W64, _, Some (_, _ :: _ :: _, _) -> None
+      | _ -> whole ())
 
 type writer = {
   name : string;  (** The writer, as F* names it. *)
@@ -208,7 +328,7 @@ let at_ pos k = if k = 0 then pos else Fmt.str "(%s + %d)" pos k
 (* The lemmas of one store [i]: at any bytes and offset, then for all of
    them, with the store as the pattern, so that the reads of the writer's
    stores need no instance but the store. *)
-let store_lemmas w i st (rs, call) subs =
+let store_lemmas w i st (rs, call, _) subs =
   let calls = String.concat "" (List.map (fun b -> b.by) subs) in
   let n = Code.bytes_of st.width in
   let v = w.stored ~width:st.width st.value in
@@ -216,8 +336,7 @@ let store_lemmas w i st (rs, call) subs =
   let ens =
     conj
       (List.map
-         (fun (j, m, c, _) ->
-           Fmt.str "be %s %s %d == %s" set (at_ "o" j) m (w.tm c))
+         (fun (j, m, x) -> Fmt.str "be %s %s %d == %s" set (at_ "o" j) m x)
          rs)
   in
   let req =
@@ -276,9 +395,9 @@ let apart w sts chains reads =
   let sts = Array.of_list sts and chains = Array.of_list chains in
   let calls = ref [] in
   List.iteri
-    (fun i (rs, _) ->
+    (fun i (rs, _, _) ->
       List.iter
-        (fun (j, m, _, _) ->
+        (fun (j, m, _) ->
           for k = i + 1 to Array.length sts - 1 do
             let sk = sts.(k) in
             calls :=
@@ -330,12 +449,10 @@ let chains w sts =
 let back w sts reads b =
   List.concat
     (List.map2
-       (fun st (rs, _) ->
+       (fun st (rs, _, _) ->
          List.map
-           (fun (j, m, c, _) ->
-             Fmt.str "be %s %s %d == %s" b
-               (at_ (w.tm st.pos) (st.at + j))
-               m (w.tm c))
+           (fun (j, m, x) ->
+             Fmt.str "be %s %s %d == %s" b (at_ (w.tm st.pos) (st.at + j)) m x)
            rs)
        sts reads)
 
@@ -355,15 +472,10 @@ let lemmas w body =
         Some (r :: acc))
       sts (Some [])
   in
-  if not (List.exists (function _ :: _ :: _, _ -> true | _ -> false) reads)
+  if not (List.exists (function _ :: _ :: _, _, _ -> true | _ -> false) reads)
   then None
   else
-    let subs =
-      List.concat_map
-        (fun (rs, _) ->
-          List.filter_map (fun (_, _, c, top) -> bits w.tm top c) rs)
-        reads
-    in
+    let subs = List.concat_map (fun (_, _, subs) -> subs) reads in
     let stores =
       String.concat ""
         (List.mapi

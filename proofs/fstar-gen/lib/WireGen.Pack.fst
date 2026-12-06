@@ -14,6 +14,7 @@ module P = WireGen.OCaml
 module R = WireGen.Runtime
 module M = FStar.Math.Lemmas
 module U = FStar.UInt
+module L = FStar.List.Tot
 
 (* The proofs below are of any exponent: the rule of WireGen.Runtime that
    gives [pow2 k] as its literal splits on [k] in 65 cases. *)
@@ -255,6 +256,167 @@ let word32_fields (c:P.int) (k:nat{k < 32}) (ps:list ipiece32)
     of_ints_fit 32 ((c, k) :: ps);
     word32_go (R.int32_of_int c) k (of_ints ps);
     of_ints_fields (word32 (shifted32 (R.int32_of_int c, k)) (of_ints ps)) 32 ((c, k) :: ps)
+
+(* {1 Trees} A word the writer or's in any grouping, as the OxCaml one
+   does: a tree of pieces, read left to right from the highest. *)
+
+noeq type tree = | Leaf : piece64 -> tree | Node : tree -> tree -> tree
+
+let rec eval (t:tree) : Tot P.int64 (decreases t) =
+  match t with
+  | Leaf p -> shifted64 p
+  | Node a b -> P.int64_logor (eval a) (eval b)
+
+let rec leaves (t:tree) : Tot (list piece64) (decreases t) =
+  match t with
+  | Leaf p -> [p]
+  | Node a b -> leaves a @ leaves b
+
+(* The bit below the pieces [ps] fitting from [top]. *)
+let rec low (top:nat) (ps:list piece64) : Tot nat (decreases ps) =
+  match ps with [] -> top | (_, k) :: t -> low k t
+
+let rec sum64 (ps:list piece64) : Tot nat (decreases ps) =
+  match ps with [] -> 0 | (c, k) :: t -> c * pow2 k + sum64 t
+
+#push-options "--fuel 1 --ifuel 1 --z3rlimit 40"
+let rec fit_append (top:nat) (a b:list piece64)
+  : Lemma (fit64 top (a @ b) <==> (fit64 top a /\ fit64 (low top a) b))
+          (decreases a)
+  = match a with [] -> () | (_, k) :: t -> fit_append k t b
+
+let rec low_le (top:nat) (ps:list piece64)
+  : Lemma (requires fit64 top ps) (ensures low top ps <= top) (decreases ps)
+  = match ps with [] -> () | (_, k) :: t -> low_le k t
+
+(* The pieces' sum lies below [top], its bits below their lowest clear. *)
+let rec sum_range (top:nat) (ps:list piece64)
+  : Lemma (requires fit64 top ps)
+          (ensures sum64 ps < pow2 top /\ sum64 ps % pow2 (low top ps) == 0)
+          (decreases ps)
+  = match ps with
+    | [] -> M.small_mod 0 (pow2 top)
+    | (c, k) :: t ->
+        sum_range k t;
+        low_le k t;
+        M.pow2_plus (top - k) k;
+        M.lemma_mult_le_right (pow2 k) c (pow2 (top - k) - 1);
+        M.pow2_le_compat k (low k t);
+        let l = low k t in
+        M.pow2_plus (k - l) l;
+        M.paren_mul_right c (pow2 (k - l)) (pow2 l);
+        M.lemma_mod_plus (sum64 t) (c * pow2 (k - l)) (pow2 l)
+
+let rec low_lt (top:nat) (ps:list piece64)
+  : Lemma (requires Cons? ps) (ensures low top ps < 64) (decreases ps)
+  = match ps with
+    | [(_, k)] -> assert (low k [] == k)
+    | (_, k) :: t -> low_lt k t
+
+let fit_pos (top:nat) (ps:list piece64)
+  : Lemma (requires fit64 top ps /\ Cons? ps) (ensures top > 0)
+  = match ps with (_, k) :: _ -> ()
+
+let rec nonempty (t:tree) : Lemma (Cons? (leaves t)) =
+  match t with Leaf _ -> () | Node a _ -> nonempty a
+
+let rec sum_append (a b:list piece64)
+  : Lemma (sum64 (a @ b) == sum64 a + sum64 b) (decreases a)
+  = match a with [] -> () | _ :: t -> sum_append t b
+
+(* A tree is the sum of its pieces. *)
+let rec eval_sum (top:nat) (t:tree)
+  : Lemma (requires top <= 64 /\ fit64 top (leaves t)) (ensures eval t == sum64 (leaves t))
+          (decreases t)
+  = match t with
+    | Leaf (c, k) ->
+        piece_fits (c, k) top;
+        assert (sum64 [(c, k)] == c * pow2 k + sum64 [])
+    | Node a b ->
+        fit_append top (leaves a) (leaves b);
+        let m = low top (leaves a) in
+        low_le top (leaves a);
+        eval_sum top a;
+        eval_sum m b;
+        sum_range top (leaves a);
+        sum_range m (leaves b);
+        nonempty a;
+        low_lt top (leaves a);
+        nonempty b;
+        fit_pos m (leaves b);
+        sum_append (leaves a) (leaves b);
+        P.int64_logor_def (eval a) (eval b);
+        U.logor_disjoint #64 (eval a) (eval b) m
+#pop-options
+
+#push-options "--fuel 1 --ifuel 1 --z3rlimit 40"
+(* Each piece is the field of the sum at its bits, whatever lies above. *)
+let rec fields_of (hi:Prims.int) (top:nat) (ps:list piece64)
+  : Lemma (requires fit64 top ps /\ hi % pow2 top == 0 /\ 0 <= hi /\ hi + pow2 top <= pow2 64)
+          (ensures (sum_range top ps; fields64 (hi + sum64 ps) top ps))
+          (decreases ps)
+  = sum_range top ps;
+    match ps with
+    | [] -> ()
+    | (c, k) :: t ->
+        sum_range k t;
+        M.pow2_plus (top - k) k;
+        M.lemma_mult_le_right (pow2 k) c (pow2 (top - k) - 1);
+        let lo = c * pow2 k + sum64 t in
+        assert (0 <= lo /\ lo < pow2 top);
+        R.field_def (hi + lo) k (top - k);
+        M.lemma_div_mod hi (pow2 top);
+        M.lemma_mod_plus lo (hi / pow2 top) (pow2 top);
+        M.small_mod lo (pow2 top);
+        M.lemma_div_plus (sum64 t) c (pow2 k);
+        M.small_div (sum64 t) (pow2 k);
+        M.pow2_le_compat top k;
+        M.lemma_mod_plus 0 (hi / pow2 top * pow2 (top - k)) (pow2 k);
+        M.paren_mul_right (hi / pow2 top) (pow2 (top - k)) (pow2 k);
+        M.cancel_mul_mod c (pow2 k);
+        M.lemma_mod_plus_distr_l hi (c * pow2 k) (pow2 k);
+        M.pow2_modulo_modulo_lemma_1 hi k top;
+        fields_of (hi + c * pow2 k) k t
+#pop-options
+
+(* The fields of a tree of pieces fitting below [top], and its range. *)
+let tree_fields (top:nat) (t:tree)
+  : Lemma (requires top <= 64 /\ norm [delta_only [`%leaves; `%fit64; `%pow2; `%L.append]; zeta; iota; primops] (fit64 top (leaves t)))
+          (ensures eval t < pow2 top /\
+                   norm [delta_only [`%leaves; `%fields64; `%L.append]; zeta; iota; primops] (fields64 (eval t) top (leaves t)))
+  = norm_spec [delta_only [`%leaves; `%fit64; `%pow2; `%L.append]; zeta; iota; primops] (fit64 top (leaves t));
+    norm_spec [delta_only [`%leaves; `%fields64; `%L.append]; zeta; iota; primops] (fields64 (eval t) top (leaves t));
+    eval_sum top t;
+    sum_range top (leaves t);
+    M.small_mod 0 (pow2 top);
+    M.pow2_le_compat 64 top;
+    fields_of 0 top (leaves t)
+
+let field_lt (x:Prims.int) (lo w:nat)
+  : Lemma (requires w <= 62) (ensures P.fits (R.field x lo w))
+  = R.field_def x lo w;
+    M.lemma_div_lt_nat (x % pow2 (lo + w)) (lo + w) lo;
+    M.pow2_le_compat 62 w;
+    P.int_range ()
+
+(* The bits of a field of [x] are a field of [x]. *)
+let bits_field (x:P.int64) (lo w a n:nat)
+  : Lemma (requires a + n <= w /\ w <= 62)
+          (ensures (field_lt x lo w; P.bits (R.field x lo w) a n == R.field x (lo + a) n))
+  = field_lt x lo w;
+    R.field_nonneg (R.field x lo w) a n;
+    R.field_def x lo w;
+    R.field_def (R.field x lo w) a n;
+    R.field_def x (lo + a) n;
+    M.pow2_plus lo a;
+    M.pow2_le_compat w (a + n);
+    M.pow2_modulo_modulo_lemma_1 (x % pow2 (lo + w)) (lo + a + n) (lo + w);
+    M.pow2_le_compat (lo + w) (lo + a + n);
+    M.pow2_modulo_modulo_lemma_1 x (lo + a + n) (lo + w);
+    M.pow2_modulo_division_lemma_1 (x % pow2 (lo + w)) lo (lo + a + n);
+    M.division_multiplication_lemma (x % pow2 (lo + w)) (pow2 lo) (pow2 a);
+    M.pow2_modulo_division_lemma_1 (x % pow2 (lo + w) / pow2 lo) a (a + n);
+    M.division_multiplication_lemma (x % pow2 (lo + a + n)) (pow2 lo) (pow2 a)
 
 (* The same of [int] values, or'ed with [lor] and shifted with [lsl], as
    a writer builds a byte of several bitfields or a word of an [int32]
