@@ -1223,10 +1223,24 @@ let opened (f : Ir.fn) =
 
 let opens_at_param f (w : Ir.var) = List.mem_assoc w.id (opened f)
 
+(* The windows the body of [f] opens, as {!opened} does, only where the
+   parameter of type [bool] it tests first holds: each with its parameter
+   and that test. *)
+let opened_under (f : Ir.fn) =
+  match f.body with
+  | If (Var k, body, _)
+    when k.ty = Bool
+         && List.exists (fun (_, (u : Ir.var)) -> u.id = k.id) f.params ->
+      List.map (fun (w, p) -> (w, (p, k))) (opened { f with body })
+  | _ -> []
+
 (* What [requires] states of the value [v], named [n]. *)
 let refinement env (f : Ir.fn) (v : Ir.var) n = function
   | Ir.Is (x, e) when x.id = v.id -> Some (n ^ " == " ^ term env ~tail:false e)
-  | Ir.Spans (w, s) when s.id = v.id && not (opens_at_param f w) ->
+  | Ir.Spans (w, s)
+    when s.id = v.id
+         && (not (opens_at_param f w))
+         && not (List.mem_assoc w.id (opened_under f)) ->
       let pos = (window env w).pos in
       let k = Option.value ~default:0 (holds f.requires w) in
       Fmt.kstr Option.some "%d <= %s /\\ %s + %s <= P.length %s" k n pos n
@@ -1331,16 +1345,29 @@ let entry_spans env (f : Ir.fn) (v : Ir.var) n =
     in
     go 0 f.params
   in
+  let later p s = (if index p > index s then p else s).id = v.id in
+  let nm (u : Ir.var) = if u.id = v.id then n else name env u in
+  let spans k p s =
+    Fmt.str "%d <= %s /\\ 0 <= %s /\\ %s + %s <= P.length %s" k (nm s) (nm p)
+      (nm p) (nm s) env.buf
+  in
+  (* A window opened where the caller's test holds spans its bytes there:
+     those it knows, as {!entry_requires} states. *)
+  let under (p : Ir.var) =
+    match guarded f with
+    | Some (p', known, _) when p'.id = p.id -> known
+    | _ -> 0
+  in
   List.filter_map
     (function
       | Ir.Spans (w, s) -> (
-          match List.assoc_opt w.id opened with
-          | Some p when (if index p > index s then p else s).id = v.id ->
-              let nm (u : Ir.var) = if u.id = v.id then n else name env u in
-              let k = Option.value ~default:0 (holds f.requires w) in
-              Fmt.kstr Option.some
-                "%d <= %s /\\ 0 <= %s /\\ %s + %s <= P.length %s" k (nm s)
-                (nm p) (nm p) (nm s) env.buf
+          match
+            (List.assoc_opt w.id opened, List.assoc_opt w.id (opened_under f))
+          with
+          | Some p, _ when later p s ->
+              Some (spans (Option.value ~default:0 (holds f.requires w)) p s)
+          | None, Some (p, g) when later p s ->
+              Fmt.kstr Option.some "(%s ==> (%s))" (nm g) (spans (under p) p s)
           | _ -> None)
       | _ -> None)
     f.requires

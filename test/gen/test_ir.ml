@@ -585,6 +585,133 @@ let test_bounds () =
       calls_wide (fun n -> Op (U64, Sub, Var n, Int (U64, 2L)));
     ]
 
+(* [spans buf k base stop] reads two bytes of the frame at [base] where
+   [k] holds, whose extent it requires to be [stop] there. *)
+let spans : Ir.item =
+  let buf = Ir.var "buf" Window and k = Ir.var "k" Bool in
+  let base = Ir.var "base" (Rep Int) and stop = Ir.var "stop" (Rep Int) in
+  let g = Ir.var "g" Window in
+  fn "spans"
+    [ (Pos, buf); (Pos, k); (Pos, base); (Pos, stop) ]
+    ~requires:[ Spans (g, stop) ]
+    (If
+       ( Var k,
+         Within
+           { win = g; of_ = Var buf; at = Var base; known = 2; in_ = load g },
+         Int (Int, -1L) ))
+
+(* [frames buf base stop b] calls [spans] with what [k] makes of [b], in a
+   guard of the [stop] bytes at [base] where [guarded]. *)
+let frames ~guarded k : Ir.item =
+  let buf = Ir.var "buf" Window and base = Ir.var "base" (Rep Int) in
+  let stop = Ir.var "stop" (Rep Int) and b = Ir.var "b" Bool in
+  let call : Ir.t =
+    Call
+      ("spans", [ (Pos, Var buf); (Pos, k b); (Pos, Var base); (Pos, Var stop) ])
+  in
+  let body : Ir.t =
+    if guarded then
+      Guard
+        {
+          win = Ir.var "frame" Window;
+          of_ = Var buf;
+          at = Var base;
+          len = Var stop;
+          fails = Bool false;
+          rest = None;
+          ok = call;
+          fail = Int (Int, -1L);
+        }
+    else call
+  in
+  fn "frames" [ (Pos, buf); (Pos, base); (Pos, stop); (Pos, b) ] body
+
+let test_guarded () =
+  let yes _ : Ir.t = Bool true and tested (b : Ir.var) : Ir.t = Var b in
+  wf "a frame its caller's test holds" [ spans; frames ~guarded:false tested ];
+  wf "a frame a guard of its bytes holds" [ spans; frames ~guarded:true yes ];
+  wf "a frame nothing holds" ~why:"frames: the call of spans passes g/"
+    [ spans; frames ~guarded:false yes ]
+
+(* [ahead buf k p] is the field at [p] of [buf] where [k] holds, [0]
+   otherwise; [pair] is it twice. *)
+let ahead ~pair : Ir.item =
+  let buf = Ir.var "buf" Window and k = Ir.var "k" Bool in
+  let p = Ir.var "p" (Rep Int) and a = Ir.var "a" Window in
+  let value : Ir.t = if pair then Tuple [ load a; load a ] else load a in
+  let zero : Ir.t =
+    if pair then Tuple [ Int (Int, 0L); Int (Int, 0L) ] else Int (Int, 0L)
+  in
+  Fn
+    {
+      name = "ahead";
+      params = [ (Pos, buf); (Pos, k); (Pos, p) ];
+      requires = [];
+      ret = (if pair then Tuple [ Rep Int; Rep Int ] else Rep Int);
+      attrs = [];
+      body =
+        If
+          ( Var k,
+            Within
+              { win = a; of_ = Var buf; at = Var p; known = 2; in_ = value },
+            zero );
+      doc = None;
+    }
+
+(* [loops buf k p] passes [adds] what [arg] makes of a call of [ahead]. *)
+let loops arg : Ir.item =
+  let buf = Ir.var "buf" Window and k = Ir.var "k" Bool in
+  let p = Ir.var "p" (Rep Int) in
+  let call : Ir.t =
+    Call ("ahead", [ (Pos, Var buf); (Pos, Var k); (Pos, Var p) ])
+  in
+  let adds v : Ir.t = Call ("adds", [ (Pos, v); (Pos, Int (Int, 0L)) ]) in
+  fn "loops" [ (Pos, buf); (Pos, k); (Pos, p) ] (arg ~call ~adds)
+
+let test_values () =
+  let let_ ~call ~adds =
+    let x = Ir.var "x" (Rep Int) in
+    Ir.Let (x, call, adds (Ir.Var x))
+  in
+  let tuple ~call ~adds =
+    let x = Ir.var "x" (Rep Int) and y = Ir.var "y" (Rep Int) in
+    Ir.Let_tuple ([ x; y ], call, adds (Ir.Var y))
+  in
+  (* [c] starts at 0 and takes each value [set] makes of a call of
+     [ahead] and of [c], read after [adds] reads [c] where [test] holds. *)
+  let mut ?(test = fun _ c -> c) set ~call ~adds =
+    let c = Ir.var "c" (Rep Int) and x = Ir.var "x" (Rep Int) in
+    Ir.Mut
+      ( c,
+        Int (Int, 0L),
+        While
+          ( Bool true,
+            Let (x, call, Seq [ test x (adds (Ir.Var c)); Set (c, set ~x ~c) ])
+          ) )
+  in
+  let field ~x ~c:_ = Ir.Var x in
+  let wide ~x:_ ~c:_ = Ir.Int (Int, 0x10000L) in
+  let counts ~x:_ ~c = Ir.Op (Int, Add, Var c, Int (Int, 1L)) in
+  let small x c : Ir.t =
+    If (Cmp (Int, Signed, Le, Var x, Int (Int, 10L)), c, Int (Int, 0L))
+  in
+  let bounded = adds ~bound:(0, 0xffff) () in
+  wf "the value of a call" [ bounded; ahead ~pair:false; loops let_ ];
+  wf "a value past what a call answers" ~why:"loops: the call of adds passes x/"
+    [ adds ~bound:(0, 10) (); ahead ~pair:false; loops let_ ];
+  wf "a part of a call's tuple" [ bounded; ahead ~pair:true; loops tuple ];
+  wf "each value of a mutable variable"
+    [ bounded; ahead ~pair:false; loops (mut field) ];
+  wf "a mutable variable assigned past the bound"
+    ~why:"loops: the call of adds passes x/"
+    [ bounded; ahead ~pair:false; loops (mut wide) ];
+  wf "a mutable variable each value of which reads it"
+    ~why:"loops: the call of adds passes x/"
+    [ bounded; ahead ~pair:false; loops (mut counts) ];
+  wf "a fact of the value read, not the one assigned before"
+    ~why:"loops: the call of adds passes x/"
+    [ adds ~bound:(0, 10) (); ahead ~pair:false; loops (mut ~test:small field) ]
+
 let suite =
   ( "ir",
     [
@@ -594,4 +721,7 @@ let suite =
       Alcotest.test_case "wf: a window the caller gives" `Quick test_within;
       Alcotest.test_case "wf: the extent of a window" `Quick test_extent;
       Alcotest.test_case "wf: bounded integer parameters" `Quick test_bounds;
+      Alcotest.test_case "wf: a frame its caller's test holds" `Quick
+        test_guarded;
+      Alcotest.test_case "wf: the values a variable takes" `Quick test_values;
     ] )

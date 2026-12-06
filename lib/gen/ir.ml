@@ -563,6 +563,7 @@ let rec range env (e : t) =
       | _ -> None)
   | Let (x, a, b) ->
       range (fun (v : var) -> if v.id = x.id then go a else env v) b
+  | Within { in_; _ } -> go in_
   | _ -> None
 
 (* A window of [n] bytes at the sum of [terms] and [c] lies in a buffer. *)
@@ -582,6 +583,23 @@ let assigned e =
   let found = ref [] in
   let rec go (e : t) =
     (match e with Set (x, _) -> found := x :: !found | _ -> ());
+    ignore
+      (map
+         (fun c ->
+           go c;
+           c)
+         e)
+  in
+  go e;
+  !found
+
+(* The values each [Set] of [x] in [e] assigns. *)
+let set_values (x : var) e =
+  let found = ref [] in
+  let rec go (e : t) =
+    (match e with
+    | Set (y, v) when y.id = x.id -> found := v :: !found
+    | _ -> ());
     ignore
       (map
          (fun c ->
@@ -742,6 +760,13 @@ type cx = {
       (** The windows whose extent nothing states. *)
   args : (int, t list) Hashtbl.t;
       (** The arguments the jumps to a join pass each of its parameters. *)
+  values : (int, t list) Hashtbl.t;
+      (** The values a mutable variable takes: its first and each one a [Set] of
+          it assigns. *)
+  parts : (int, int * t) Hashtbl.t;
+      (** The term a variable a [Let_tuple] binds is a part of, and which. *)
+  visiting : (int, unit) Hashtbl.t;
+      (** The variables whose range is being computed. *)
   assigned : (int, int) Hashtbl.t;
       (** The variables assigned so far, each with the count of {!field-writes}
           at its last assignment: its facts stated before it no longer hold. *)
@@ -874,6 +899,17 @@ let opened (f : fn) (v : var) =
   go f.body;
   !found
 
+(* The [bool] parameter of [f] whose test its body starts with, where the
+   window [v] its body binds is opened only where that parameter holds. *)
+let guard_of (f : fn) (v : var) =
+  match f.body with
+  | If ((Var k : t), body, _)
+    when k.ty = Bool
+         && List.exists (fun (_, (p : var)) -> p.id = k.id) f.params
+         && Option.is_some (opened { f with body } v) ->
+      Some k
+  | _ -> None
+
 (* The window parameter of [f] that the window [v] its body opens lies in,
    and where: through each window [v] lies in that the body opens. *)
 let rec rooted (f : fn) (v : var) =
@@ -893,26 +929,66 @@ let meet a b =
   | Some r, None | None, Some r -> Some r
   | None, None -> None
 
+let hull a b =
+  match (a, b) with
+  | Some (lo, hi), Some (lo', hi') -> Some (min lo lo', max hi hi')
+  | _ -> None
+
+(* The range of the part [i] of the tuple [e] answers. *)
+let rec part cx i (e : t) =
+  match e with
+  | Tuple es -> Option.bind (List.nth_opt es i) (range (fun _ -> None))
+  | If (_, a, b) -> hull (part cx i a) (part cx i b)
+  | Within { in_; _ } -> part cx i in_
+  | Call (name, _) ->
+      Option.bind (Hashtbl.find_opt cx.fns name) (fun f -> part cx i f.body)
+  | _ -> None
+
+(* The range of [v], [None] while it is being computed: a variable whose
+   values read it is not bounded by them. *)
 let rec bound cx (v : var) =
+  if Hashtbl.mem cx.visiting v.id then None
+  else (
+    Hashtbl.replace cx.visiting v.id ();
+    let r = bound_of cx v in
+    Hashtbl.remove cx.visiting v.id;
+    r)
+
+and bound_of cx (v : var) =
   let facts =
     List.fold_left
       (fun r (x, r') -> if x = v.id then meet r (Some r') else r)
       None cx.facts
   in
-  let term = Option.bind (Hashtbl.find_opt cx.is v.id) (range (bound cx)) in
-  let args =
-    match Hashtbl.find_opt cx.args v.id with
-    | Some (a :: rest) ->
-        List.fold_left
-          (fun r a ->
-            match (r, range (bound cx) a) with
-            | Some (lo, hi), Some (lo', hi') -> Some (min lo lo', max hi hi')
-            | _ -> None)
-          (range (bound cx) a)
-          rest
-    | _ -> None
+  let term = Option.bind (Hashtbl.find_opt cx.is v.id) (value cx) in
+  let hull_of = function
+    | a :: rest ->
+        List.fold_left (fun r a -> hull r (value cx a)) (value cx a) rest
+    | [] -> None
   in
-  meet facts (meet term args)
+  let args = Option.bind (Hashtbl.find_opt cx.args v.id) hull_of in
+  let part =
+    Option.bind (Hashtbl.find_opt cx.parts v.id) (fun (i, a) -> part cx i a)
+  in
+  (* A value assigned before holds of a variable read then, which a fact
+     about it now need not: the values are ranged with no facts. *)
+  let values =
+    Option.bind (Hashtbl.find_opt cx.values v.id) (fun vs ->
+        let facts = cx.facts in
+        cx.facts <- [];
+        let r = hull_of vs in
+        cx.facts <- facts;
+        r)
+  in
+  meet facts (meet term (meet args (meet part values)))
+
+(* The range of [e]: a call's is what its callee's body answers. *)
+and value cx (e : t) =
+  match e with
+  | Call (name, _) ->
+      Option.bind (Hashtbl.find_opt cx.fns name) (fun f ->
+          range (fun _ -> None) f.body)
+  | e -> range (bound cx) e
 
 (* [f ()] where [facts] hold. Past [f], the facts before it hold but those
    of the variables [f] assigns: a fact of a variable assigned before [f]
@@ -938,6 +1014,30 @@ let forget cx (xs : var list) =
       (fun (x, _) -> not (List.exists (fun (v : var) -> v.id = x) xs))
       cx.facts
 
+(* That the call of [name], [callee], whose arguments are [arg], passes a
+   window [p] that spans the bytes [q] counts. *)
+let meets_spans cx known name callee arg p q =
+  match (arg p, arg q, rooted callee p) with
+  | _
+    when match guard_of callee p with
+         | Some k -> arg k <> Some (Bool true)
+         | None -> false ->
+      (* The window opens where the caller's test holds, which establishes
+         its bytes, as it does a [Within]'s there. *)
+      ()
+  | Some (Var w), Some (Var n), _
+    when Hashtbl.find_opt cx.spans w.id = Some n.id ->
+      ()
+  | Some (Var w), Some (Int (_, n)), _ when holds known w (Int64.to_int n) -> ()
+  | None, Some (Var n), Some (b, at)
+    when match arg b with
+         | Some (Var w) -> spans_at cx known w (subst arg at) n
+         | _ -> false ->
+      ()
+  | _ ->
+      fail_wf cx "the call of %s passes %a no window of %a bytes" name pp_var p
+        pp_var q
+
 let meets cx known name args =
   match Hashtbl.find_opt cx.fns name with
   | None -> ()
@@ -957,22 +1057,7 @@ let meets cx known name args =
                   | Some (Var w) when holds_at cx known w (subst arg at) n -> ()
                   | _ -> bad ())
               | _ -> bad ())
-          | Spans (p, q) -> (
-              match (arg p, arg q, rooted callee p) with
-              | Some (Var w), Some (Var n), _
-                when Hashtbl.find_opt cx.spans w.id = Some n.id ->
-                  ()
-              | Some (Var w), Some (Int (_, n)), _
-                when holds known w (Int64.to_int n) ->
-                  ()
-              | None, Some (Var n), Some (b, at)
-                when match arg b with
-                     | Some (Var w) -> spans_at cx known w (subst arg at) n
-                     | _ -> false ->
-                  ()
-              | _ ->
-                  fail_wf cx "the call of %s passes %a no window of %a bytes"
-                    name pp_var p pp_var q)
+          | Spans (p, q) -> meets_spans cx known name callee arg p q
           | Is (p, e) -> (
               let e = subst arg e in
               match arg p with
@@ -1051,6 +1136,27 @@ let extent cx known ~tested (win : var) of_ at n =
   if in_open && n > 0 && not (given || tested) then inside cx known of_ at n;
   if (in_open || given) && not (tested || List.mem win.id cx.spanned) then
     Hashtbl.replace cx.open_ win.id ()
+
+(* The term each variable [e] binds with a [Let] or a [Let_tuple] is, and
+   the values each mutable variable it binds takes, known before [e] is
+   checked: a value a mutable variable takes later in a loop may be bound
+   after a read of it. A variable is bound once. *)
+let terms cx e =
+  let rec go (e : t) =
+    (match e with
+    | Let (x, a, _) -> Hashtbl.replace cx.is x.id a
+    | Mut (x, a, b) -> Hashtbl.replace cx.values x.id (a :: set_values x b)
+    | Let_tuple (xs, a, _) ->
+        List.iteri (fun i (x : var) -> Hashtbl.replace cx.parts x.id (i, a)) xs
+    | _ -> ());
+    ignore
+      (map
+         (fun c ->
+           go c;
+           c)
+         e)
+  in
+  go e
 
 let facts_of cx ~holds c =
   List.map (fun ((x : var), r) -> (x.id, r)) (tested (bound cx) ~holds c)
@@ -1348,6 +1454,7 @@ let check_fn cx (f : fn) =
   in
   Hashtbl.reset cx.assigned;
   cx.facts <- required_facts cx f;
+  terms cx f.body;
   check cx known f.body;
   if f.requires <> [] then bounded_params cx f;
   List.iter
@@ -1374,6 +1481,9 @@ let wf (m : modl) =
       spanned = [];
       open_ = Hashtbl.create 16;
       args = Hashtbl.create 16;
+      values = Hashtbl.create 16;
+      parts = Hashtbl.create 16;
+      visiting = Hashtbl.create 16;
       assigned = Hashtbl.create 16;
       writes = 0;
       facts = [];

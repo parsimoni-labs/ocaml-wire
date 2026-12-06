@@ -119,8 +119,9 @@ let shift ~from ~into : Ir.t -> Ir.t option = function
       Some (Op (r, Shr, x, Int (r', into)))
   | _ -> None
 
-let byte ~from ~into : Ir.t -> Ir.t option = function
-  | Load ({ at; width = W8; _ } as l) when at = from ->
+(* A 16-bit load at [from] moved to [into]. *)
+let word ~from ~into : Ir.t -> Ir.t option = function
+  | Load ({ at; width = W16; _ } as l) when at = from ->
       Some (Load { l with at = into })
   | _ -> None
 
@@ -166,17 +167,17 @@ let mutants =
       site = load ~from:0 ~into:1;
       refused = "OxStepProof.fst";
     };
-    (* The walk of a frame of Region's OxCaml frame loop with [tag] read
-       past the two bytes the loop knows: the walk itself must not
-       verify. *)
+    (* The walk of a frame Region's OxCaml loops know to hold two bytes,
+       its [tag] read ahead, with the 16-bit load [len] is the high byte of
+       read past those two bytes: the walk itself must not verify. *)
     {
       name = "RegionFramesMutant";
       of_ = "Region";
       target = Wire_gen.Target.oxcaml;
-      roots = [ "step_frames_record" ];
+      roots = [ "fold_step_index_frame" ];
       calls = false;
-      site = byte ~from:0 ~into:2;
-      refused = "OxFrames.fst";
+      site = word ~from:0 ~into:2;
+      refused = "OxStep.fst";
     };
   ]
 
