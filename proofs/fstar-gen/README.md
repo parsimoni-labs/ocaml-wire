@@ -75,32 +75,30 @@ parser's, which the proof excludes. The sign of one `logor` that tests
 `off` and `len` in its `fold_step_within` rejects exactly the windows that
 leave the buffer.
 
-### The walks of the frame loops
+### The walk of a frame of the frame loops
 
-The loops of `fold_step_frames` and `fold_step_index` walk a frame that
-holds the bytes they test (`need`, the leading prefixes) with a walk of
-their own, which the OCaml cuts out as `step_frames_record` and
-`step_index_record`: it knows those bytes, so it checks none of their
-bounds, and on the index loop it reads the fields the loop loaded ahead
-(the IPv4 protocol, a tag) from variables instead of the buffer. `M.Frames`
-and `M.Index`, and `M.OxFrames` and `M.OxIndex` on OxCaml, render each as
-a function of the same name and parameters, printed by the same walk, each
-parameter typed with what the loop ensures of it: the frame at `base`
-lies in the buffer and holds `need` bytes, its length `stop` at least
-those, and each field loaded ahead is its load at `base`.
-`M.FramesProof.frame_is_3d` (and `M.IndexProof`, `M.OxFramesProof`,
-`M.OxIndexProof`), for every such frame:
+The loops of `fold_step_frames` (over slots) and `fold_step_index` (over
+an index) walk each frame with one function of `M.Step`,
+`fold_step_index_frame buf length known base stop current`, given the
+fields its loop read ahead for it (the IPv4 protocol, a tag): where
+`known`, the frame at `base` lies in the buffer and holds the `need` bytes
+before its first variable offset, which the walk reads with no test, and
+its `stop` bytes lie in the buffer; otherwise it calls `fold_step_within`
+on the frame's window. Its type in `M.Step` states those facts under
+`known`, and each field read ahead in the range its load holds.
+`M.FramesProof.frame_is_within` (and `M.OxFramesProof` of the OxCaml
+walk), for every frame and every field read ahead as the loop loads it,
+`fold_step_index_ahead buf known base`:
 
 ```
-step_frames_record buf base stop current ==
-  Flat.answer (fun () -> S.invalid current) (visit current)
-    (Flat.spec (Seq.slice buf base (base + stop)))
+fold_step_index_frame buf length known base stop current f1_tag ==
+  fold_step_within buf length base stop current
 ```
 
-so the walk of a frame answers what 3d.exe's parser answers on the
-frame's bytes, reads no byte outside the buffer, and reads none before
-it is known. A walk that reads none of `stop` is stated for every frame
-length `stride` of at least `need` bytes.
+so, by `fold_step_within_is_3d`, the walk of a frame the loop knows
+answers what 3d.exe's parser answers on the frame's bytes, and reads no
+byte outside the buffer. Its proof unfolds the walk of the known frame
+against `Flat.flat` of the frame's bytes, as `fold_step_within`'s does.
 
 The loops themselves (the cursor, `last`, four frames an iteration, the
 batch too short for the loop, the index's offsets and lengths, the test
@@ -110,11 +108,12 @@ batch too short for the loop, the index's offsets and lengths, the test
 visits the frames `len / stride` counts, in order, each in the buffer,
 and that a field it loads ahead lies in its frame; the model of
 `fold_step_index`'s pipelined loop is being written apart. What the
-frames' theorems above leave to the loop is exactly their premises: that
-the frame lies in the buffer and holds `need` bytes when walked with this
-walk, and that a field passed in was loaded at the frame's start. The
-theorem the loops call for, their result as the fold of the frames'
-answers in order, is not stated here.
+frame's theorem leaves to the loops is exactly its premises: the types of
+`base`, `stop` and the fields read ahead, and that each field read ahead
+is what `fold_step_index_ahead` loads (the loop over slots loads it with
+the same term, `known` being `true`). The theorem the loops call for,
+their result as the fold of the frames' answers in order, is not stated
+here.
 
 ## What is generated
 
@@ -130,12 +129,9 @@ each after those it reads, which `prove.sh` checks in that order:
 | `M.Visitor.fsti` | the module the step functions call by name: an abstract `t`, `invalid` and `valid` (an `int64` per output, a `bool` per presence), none defined, so the proof holds of every module |
 | `M.Step.fst` | the functions of the OCaml module F* has a model of, `fold_step_within` and `fold_step` with each function the walk is cut into among them, values held as `int64` in the walks: F* checks a function on its own, without the tests on the path to its call |
 | `M.StepProof.fsti`, `M.StepProof.fst` | `visit`; one lemma per value of the walk that reads bytes, stating it in bytes of the buffer; then `fold_step_within_is_3d` and `fold_step_is_3d` |
-| `M.Frames.fst`, `M.FramesProof.fsti`, `M.FramesProof.fst` | `step_frames_record`, the walk of a frame of the loop of `fold_step_frames`, its position typed with the bytes the loop tested there, and `frame_is_3d` |
+| `M.FramesProof.fsti`, `M.FramesProof.fst` | one lemma per value the walk of a known frame and the loads ahead read; then `frame_is_within`, of `fold_step_index_frame` in `M.Step` |
 | `M.WriteProof.fst`, `M.CheckProof.fst`, `M.RoundTrip.fst` | the theorems of the setters and writers, of `check`, `validate` and `decode`, and of their round trip, for the codecs whose module has them |
 | `M.Ox...` | the same of the OxCaml module |
-
-The index loop's frame walk, `fold_step_index_frame`, is not proved: it
-tests `known` itself, so it has no walk that holds the bytes as its type.
 
 The library in `lib/` is written once: `WireGen.OCaml` (the primitives,
 those whose meaning is more than linear arithmetic opaque to Z3, so that
@@ -204,8 +200,8 @@ promote` writes it again.
   there, a 16-bit or 32-bit little-endian one included.
   `WireGen.VectorsOx` checks it on its operands, as computed on OxCaml.
 - The token table: `M.Step.fst` and the OCaml `fold_step_within` and
-  `fold_step`, the walks of a frame and the OCaml `step_frames_record` and
-  `step_index_record`, and the same of the OxCaml scanner, are one tree up
+  `fold_step`, the walk of a frame and the OCaml `fold_step_index_frame`,
+  and the same of the OxCaml scanner, are one tree up
   to it, which `test/fstar` checks (below), so of the printer only the
   table is trusted.
 
@@ -219,8 +215,7 @@ promote` writes it again.
 `test/fstar` (part of `dune runtest`, no F* needed) reads the module
 `Wire_ocaml.to_ml` writes with the fold `fold_step`, whose visitor is a
 module `S`: its `fold_step` and the functions it calls, and `M.Step.fst`,
-then `step_frames_record` and
-`step_index_record` and `M.Frames.fst` and `M.Index.fst`, then the same
+with `fold_step_index_frame` among them, then the same
 of the module for `` ~target:`OxCaml `` and the `M.Ox*.fst`, with
 the OCaml parser: the bodies of the F* functions keep to the F* that is
 also OCaml (`let x = e in`, a local function `let f () = e in`,
@@ -276,10 +271,8 @@ the proved ones, the packet stack of `examples/net`, the headers of
 `bench/rust` and `examples/space`, the schemas of `test/ocaml`, the
 fuzzers' registry and the codecs the differential fuzzer samples. Five
 mutants of the IPv4 step walk (a mask, an operator, a shift, an `int64`
-comparison, two labels swapped), three of the OxCaml one (a literal, a
-comparison, an output given another field's value) and two of the walk of
-a frame of the index loop (two labels swapped; on OxCaml, a shift) must
-fail it.
+comparison, two labels swapped) and three of the OxCaml one (a literal, a
+comparison, an output given another field's value) must fail it.
 
 ## Scope
 
@@ -322,9 +315,12 @@ with `ihl` masked with three bits instead of four, and `ClcwStepMutant`
 the CLCW step walk with `vcid` shifted out of its word by 17 bits instead
 of 18: their `StepProof` fails. `TinyOxMutant` is Tiny's OxCaml step walk
 with `a` read from the byte after it: its `OxStepProof` fails.
-`RegionFramesMutant` is the walk of a frame of Region's OxCaml frame loop
-with `tag` read two bytes on, past the two the loop tested: its `OxFrames`
-itself does not verify, as the load's type refuses it.
+`RegionFramesMutant` is Region's OxCaml `fold_step_index_frame` with the
+16-bit load whose high byte is `len` moved two bytes on, past the two the
+frame knows: its `OxStep` does not verify, as the load's type refuses it
+at that line. `RegionSwapMutant` is Region's OCaml `step_index_x`, the
+step the frame's walk calls, handing the visitor `tag` and `len` in each
+other's place: it type-checks and its `FramesProof` fails.
 
 ## Cost
 
@@ -380,7 +376,9 @@ of Z3 in all, none over 3 s or over 2 units of rlimit. IPv4's `Flat` is
 not split: its one query uses 359 of its 400 units of rlimit, and took
 1110 s on a Mac loaded to 540.
 
-The walks of a frame add four proofs per codec, `FramesProof`,
-`IndexProof` and their OxCaml twins, of 9 to 19 s of CPU each (IPv4 50 to
-65 s), their walks under 1 s each; the index mutant is refused in 1 s, its
-walk failing to type-check.
+The walk of a frame adds a proof per scanner, `FramesProof` and
+`OxFramesProof`, measured with the load near 7: 6 to 33 s of CPU each
+(Ethernet 6 s, Span 7 s, Tiny 9 s, Gate 13 s, Clcw 16 and 18 s, Region
+22 s, IPv4 28 s, Dispatch 32 and 33 s). `RegionFramesMutant` is refused
+in 5 s, its `OxStep` failing to type-check, and `RegionSwapMutant` in
+22 s, its `FramesProof` failing.

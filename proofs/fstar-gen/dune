@@ -295,6 +295,23 @@
  (action
   (run sh prove.sh refused gen RegionFramesMutant)))
 
+(rule
+ (targets used.RegionSwapMutant)
+ (enabled_if
+  (= %{env:BUILD_EVERPARSE=} "1"))
+ (deps
+  (sandbox none)
+  used.lib
+  (glob_files lib/*.fst)
+  ../fstar/Plan.Word.fst
+  ../fstar/Plan.Expr.fst
+  ../fstar/Plan.Values.fst
+  ../../scripts/fstar-gen/prove.exe
+  gen
+  (env_var WIRE_PROVE_TIMEOUT))
+ (action
+  (run sh prove.sh refused gen RegionSwapMutant)))
+
 ;; Once every run has listed the cache entries it used, the rest of
 ;; WIRE_FSTAR_CACHE goes: other F* versions, the 3d.exe output of a .3d that
 ;; changed, modules no codec has any more.
@@ -325,7 +342,8 @@
    %{dep:used.IPv4Mutant}
    %{dep:used.ClcwStepMutant}
    %{dep:used.TinyOxMutant}
-   %{dep:used.RegionFramesMutant})))
+   %{dep:used.RegionFramesMutant}
+   %{dep:used.RegionSwapMutant})))
 
 ;; The F* form of fuzz/diff/fstar: the modules test/diff/gen_fstar.exe writes
 ;; for every codec the differential machine drives, each checked on its own,

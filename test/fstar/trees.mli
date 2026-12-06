@@ -3,7 +3,7 @@
 
 val tiny : ox:bool -> Wire_gen.Ir.modl
 (** [tiny ~ox] is Tiny's module for OxCaml with [ox], for OCaml otherwise: the
-    fold [fold_step], its [fold_step_within], the walks of a frame, an accessor,
+    fold [fold_step], its [fold_step_within], the walk of a frame, an accessor,
     the setters [set_a] and [set_b], the writer [write], a size and a record. *)
 
 val tiny_check_len : Wire_gen.Ir.item

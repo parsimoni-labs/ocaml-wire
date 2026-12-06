@@ -103,12 +103,6 @@ val visitor_of : Ir.label * Ir.var -> visitor
 val holds : Ir.req list -> Ir.var -> int option
 (** [holds reqs w] is the bytes [reqs] says the window [w] holds. *)
 
-val entry : Ir.fn -> (Ir.var * int) option
-(** [entry f] is the parameter at which the body of [f] opens a [Within] of its
-    buffer, and the bytes it knows there, which [f] requires. A body that opens
-    it only where a [bool] parameter holds requires it there, and has no
-    [entry]. *)
-
 (** {1 Functions} *)
 
 val binders : env -> Ir.fn -> string list
