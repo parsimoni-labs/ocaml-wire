@@ -131,31 +131,27 @@ let apply c ~f ~init w : Ir.t = Apply (Var f, (Pos, init) :: c.args w)
 (* [acc] set to the walk of the record of [stride] bytes at [at] in [buf],
    [known] of them in the buffer. [at] is bound first: the local functions
    of the walk read no mutable variable on OxCaml. *)
-let frame ?ahead (t : Target.t) c ~buf ~at ~limit ~known ~acc ~f ~invalid =
+let frame (t : Target.t) c ~buf ~at ~limit ~known ~acc ~f ~invalid =
   let g = var "g" Window and cur = var "current" (Poly "a") in
   let base = var "base" (Rep t.pos) in
-  let body, used =
-    record ?ahead
+  let body, _ =
+    record
       ~origin:(buf, to_int t (Var base))
       t c ~win:g ~limit ~known
       ~fail:(Apply (Var invalid, [ (Pos, Var cur) ]))
       ~accept:(fun w _ -> apply c ~f ~init:(Var cur) w)
   in
-  ( Ir.Let
-      ( base,
-        at,
-        Let
-          ( cur,
-            Var acc,
-            Set
-              ( acc,
-                Within
-                  { win = g; of_ = Var buf; at = Var base; known; in_ = body }
-              ) ) ),
-    used )
-
-let frame_ ?ahead t c ~buf ~at ~limit ~known ~acc ~f ~invalid =
-  fst (frame ?ahead t c ~buf ~at ~limit ~known ~acc ~f ~invalid)
+  Ir.Let
+    ( base,
+      at,
+      Let
+        ( cur,
+          Var acc,
+          Set
+            ( acc,
+              Within
+                { win = g; of_ = Var buf; at = Var base; known; in_ = body } )
+        ) )
 
 (* [body] in the scope of [bindings], in order. *)
 let lets bindings body =
@@ -254,6 +250,69 @@ let read_aheads ?(leading = false) (t : Target.t) (plan : Plan.t) ~need =
         | _ -> None)
     (gated_fields ~gated:leading 0 plan.nodes)
 
+(* {1 The walk of a frame}
+
+   A frame known to hold the [need] bytes before the first variable offset
+   of its record, and so every frame of the loop over slots at least [need]
+   bytes apart and each frame the loop over an index tests to hold them, is
+   walked by one function, [<step>_index_frame], given the fields in those
+   bytes that choose an optional field. *)
+
+type index = {
+  idx : string;
+  need : int;
+  ahead : (string * (Ir.var -> Ir.t)) list;  (** The fields read ahead. *)
+  tuple : bool;  (** One function reads them all, as an unboxed tuple. *)
+}
+
+let ahead_name l k =
+  match l.ahead with
+  | [ _ ] -> l.idx ^ "_ahead"
+  | _ when l.tuple -> l.idx ^ "_ahead"
+  | _ -> Fmt.str "%s_ahead_%d" l.idx k
+
+(* The walk of a frame of [c] known to hold its leading bytes, where it has
+   any: the bytes it knows, and the fields read ahead for it that its walk
+   reads. *)
+let index_of (t : Target.t) c =
+  match fixed_need c.plan.nodes with
+  | 0 -> None
+  | need ->
+      let ahead = read_aheads ~leading:true t c.plan ~need in
+      let _, used =
+        record t c ~win:(var "g" Window) ~limit:(pint t need) ~known:need
+          ~ahead:(List.map (fun (id, _) -> (id, int (values_rep t) 0)) ahead)
+          ~fail:unit
+          ~accept:(fun _ _ -> unit)
+      in
+      let ahead = List.filter (fun (id, _) -> List.mem id used) ahead in
+      Some
+        {
+          idx = c.step ^ "_index";
+          need;
+          ahead;
+          tuple = t.mutable_locals && List.length ahead >= 2;
+        }
+
+(* [acc] set to [<idx>_frame] of the frame at [base], [stop] bytes long,
+   [known] whether it holds [need] bytes, given the read-ahead fields
+   [fields]. *)
+let frame_call l ~buf ~length ~known ~base ~stop ~acc ~f ~invalid fields =
+  Ir.Set
+    ( acc,
+      Call
+        ( l.idx ^ "_frame",
+          [
+            (Ir.Pos, Ir.Var buf);
+            (Lab "length", Var length);
+            (Lab "known", known);
+            (Lab "base", base);
+            (Lab "stop", stop);
+            (Lab "current", Var acc);
+          ]
+          @ List.map2 (fun (id, _) x -> (Ir.Lab id, x)) l.ahead fields
+          @ [ (Lab "f", Var f); (Lab "invalid", Var invalid) ] ) )
+
 (* {1 A reduction's steps}
 
    The walk of one record of a reduction, in a window of its own, as
@@ -344,44 +403,62 @@ let ahead_loads ~buf ~known ~base ~used bases loaded =
         vs)
     (List.combine bases loaded)
 
+(* The read-ahead fields [ahead] of each frame at [bases], each named after
+   its frame. *)
+let ahead_vars (t : Target.t) ahead bases =
+  List.map
+    (fun (j, _) ->
+      List.map
+        (fun (id, load) ->
+          (id, var (Fmt.str "%s_%d" id j) (Rep (values_rep t)), load))
+        ahead)
+    bases
+
 (* The walks of the frames at [bases], in order, each knowing [known]
-   bytes: the read-ahead fields of each loaded first, then each walk given
-   its own. One frame of the loop over the rest is walked so too, so that its
-   walk is the one an iteration of [unroll] frames calls. *)
-let ahead_frames (t : Target.t) c ~buf ~stride_p ~acc ~f ~invalid ~known bases =
-  let ahead = if known > 0 then read_aheads t c.plan ~need:known else [] in
+   bytes, and the loads before them. With [index], each is [<idx>_frame],
+   given its read-ahead fields: those that choose an optional field after
+   the leading prefixes loaded for every frame before the walk of the first,
+   those of the prefixes before its own walk. One frame of the loop over the
+   rest is walked so too, so that its walk is the one an iteration of
+   [unroll] frames calls. *)
+let ahead_frames ?index (t : Target.t) c ~buf ~length ~stride_p ~acc ~f ~invalid
+    ~known bases =
   let base j = Ir.Var (List.assoc j bases) in
-  let loaded =
-    List.map
-      (fun (j, _) ->
+  match index with
+  | None ->
+      ( [],
         List.map
-          (fun (id, load) ->
-            (id, var (Fmt.str "%s_%d" id j) (Rep (values_rep t)), load))
-          ahead)
-      bases
-  in
-  let walks, used =
-    List.split
-      (List.map2
-         (fun (j, _) vs ->
-           frame t c ~buf ~at:(base j) ~limit:stride_p ~known ~acc ~f ~invalid
-             ~ahead:(List.map (fun (id, x, _) -> (id, Ir.Var x)) vs))
-         bases loaded)
-  in
-  let loads =
-    ahead_loads ~buf ~known ~base ~used:(List.concat used) bases loaded
-  in
-  (loads, walks)
+          (fun (j, _) ->
+            frame t c ~buf ~at:(base j) ~limit:stride_p ~known ~acc ~f ~invalid)
+          bases )
+  | Some l ->
+      let early = read_aheads t c.plan ~need:known in
+      let loaded = ahead_vars t l.ahead bases in
+      let all = List.map fst l.ahead in
+      let is_early (id, _, _) = List.mem_assoc id early in
+      let walk ((j, _) as b) vs =
+        let late = List.filter (fun x -> not (is_early x)) vs in
+        lets
+          (ahead_loads ~buf ~known ~base ~used:all [ b ] [ late ])
+          (frame_call l ~buf ~length ~known:(Bool true) ~base:(base j)
+             ~stop:stride_p ~acc ~f ~invalid
+             (List.map (fun (_, x, _) -> Ir.Var x) vs))
+      in
+      let loads =
+        ahead_loads ~buf ~known ~base ~used:all bases
+          (List.map (List.filter is_early) loaded)
+      in
+      (loads, List.map2 walk bases loaded)
 
 (* The [unroll] frames at [cursor] and [stride_of j] past it, then [cursor]
    moved past them. *)
-let unrolled_frames (t : Target.t) c ~buf ~stride_p ~stride_of ~cursor ~acc ~f
-    ~invalid ~known =
+let unrolled_frames ?index (t : Target.t) c ~buf ~length ~stride_p ~stride_of
+    ~cursor ~acc ~f ~invalid ~known =
   let bases =
     List.init unroll (fun j -> (j, var (Fmt.str "base_%d" j) (Rep t.pos)))
   in
   let loads, walks =
-    ahead_frames t c ~buf ~stride_p ~acc ~f ~invalid ~known bases
+    ahead_frames ?index t c ~buf ~length ~stride_p ~acc ~f ~invalid ~known bases
   in
   let at (j, b) =
     (b, if j = 0 then Ir.Var cursor else pop t Add (Var cursor) (stride_of j))
@@ -395,8 +472,9 @@ let unrolled_frames (t : Target.t) c ~buf ~stride_p ~stride_of ~cursor ~acc ~f
    [off + len - unroll * stride] from overflowing or falling below [off],
    the read-ahead fields of each loaded before the walk of the first; then
    the rest one by one. *)
-let slot_loops (t : Target.t) c ~buf ~off ~len ~stride ~stride_p ~cursor ~last
-    ~acc ~f ~invalid ~known =
+let slot_loops ?index (t : Target.t) c ~buf ~off ~len ~stride ~stride_p ~cursor
+    ~last ~acc ~f ~invalid ~known =
+  let length = var "length" (Rep Int) in
   let last_n = var (Fmt.str "last_%d" unroll) (Rep t.pos) in
   let strides =
     List.init (unroll - 1) (fun i ->
@@ -405,8 +483,8 @@ let slot_loops (t : Target.t) c ~buf ~off ~len ~stride ~stride_p ~cursor ~last
   in
   let stride_of j = if j = 1 then stride_p else Ir.Var (List.assoc j strides) in
   let iteration =
-    unrolled_frames t c ~buf ~stride_p ~stride_of ~cursor ~acc ~f ~invalid
-      ~known
+    unrolled_frames ?index t c ~buf ~length ~stride_p ~stride_of ~cursor ~acc ~f
+      ~invalid ~known
   in
   let unrolled =
     Ir.If
@@ -427,12 +505,17 @@ let slot_loops (t : Target.t) c ~buf ~off ~len ~stride ~stride_p ~cursor ~last
   let rest =
     let b = var "base_0" (Rep t.pos) in
     let loads, walks =
-      ahead_frames t c ~buf ~stride_p ~acc ~f ~invalid ~known [ (0, b) ]
+      ahead_frames ?index t c ~buf ~length ~stride_p ~acc ~f ~invalid ~known
+        [ (0, b) ]
     in
     stepping t ~cursor ~last:(Var last) ~by:stride_p
       [ Let (b, Var cursor, lets loads (Seq walks)) ]
   in
-  Ir.Seq [ unrolled; rest ]
+  (* [<idx>_frame] takes the length of the buffer. *)
+  let bound =
+    if Option.is_some index then [ (length, Ir.Length buf) ] else []
+  in
+  lets bound (Seq [ unrolled; rest ])
 
 (* The loop of [<step>] over frames too short to hold the bytes the frame
    loop knows. *)
@@ -528,8 +611,8 @@ let frames (t : Target.t) c =
   let stride_w = var "stride_word" (Rep t.pos) in
   let stride_p = if t.pos = Int then Ir.Var stride else Var stride_w in
   let loops known =
-    slot_loops t c ~buf ~off ~len ~stride ~stride_p ~cursor ~last ~acc ~f
-      ~invalid ~known
+    slot_loops ?index:(index_of t c) t c ~buf ~off ~len ~stride ~stride_p
+      ~cursor ~last ~acc ~f ~invalid ~known
   in
   let short =
     if short_apart t then short_call t ~name ~buf ~stride ~last ~off ~acc cs
@@ -592,7 +675,7 @@ let back (t : Target.t) c ~size =
     if j = 0 then Ir.Var cursor else pop t Add (Var cursor) (pint t (j * size))
   in
   let one j =
-    frame_ t c ~buf ~at:(at j) ~limit:(pint t size) ~known:size ~acc ~f ~invalid
+    frame t c ~buf ~at:(at j) ~limit:(pint t size) ~known:size ~acc ~f ~invalid
   in
   let past n = of_int t (iop Sub (Var whole) (int Int n)) in
   fn (c.step ^ "_back") ~attrs:[ Inline_always ]
@@ -807,19 +890,6 @@ let seq (t : Target.t) c =
    optional field. A frame so tested is walked knowing those bytes, with
    those fields given; any other goes through [<step>_within]. *)
 
-type index = {
-  idx : string;
-  need : int;
-  ahead : (string * (Ir.var -> Ir.t)) list;  (** The fields read ahead. *)
-  tuple : bool;  (** One function reads them all, as an unboxed tuple. *)
-}
-
-let ahead_name l k =
-  match l.ahead with
-  | [ _ ] -> l.idx ^ "_ahead"
-  | _ when l.tuple -> l.idx ^ "_ahead"
-  | _ -> Fmt.str "%s_ahead_%d" l.idx k
-
 (* [<idx>_known ~length base stop]: the frame lies in the buffer and holds
    [need] bytes. On OxCaml the bounds are the sign of one [logor] of
    [int64_u]s, which hold the differences of two [int]s without wrapping. *)
@@ -1007,20 +1077,9 @@ let index_next (t : Target.t) l ~buf ~offs ~lens ~length_p s at k =
 
 (* [acc] set to the walk of the frame [s] of [l]. *)
 let index_walk l ~buf ~length ~acc ~f ~invalid s =
-  Ir.Set
-    ( acc,
-      Call
-        ( l.idx ^ "_frame",
-          [
-            (Pos, Var buf);
-            (Lab "length", Var length);
-            (Lab "known", Var s.known);
-            (Lab "base", Var s.base);
-            (Lab "stop", Var s.stop);
-            (Lab "current", Var acc);
-          ]
-          @ List.map2 (fun (id, _) x -> (Ir.Lab id, Ir.Var x)) l.ahead s.fields
-          @ [ (Lab "f", Var f); (Lab "invalid", Var invalid) ] ) )
+  frame_call l ~buf ~length ~known:(Var s.known) ~base:(Var s.base)
+    ~stop:(Var s.stop) ~acc ~f ~invalid
+    (List.map (fun x -> Ir.Var x) s.fields)
 
 (* The variables of a frame of [l], named with the suffix [x]. *)
 let index_slot (t : Target.t) l x =
@@ -1130,30 +1189,14 @@ let index_plain (t : Target.t) c =
   in
   index_fn idx ~buf ~offs ~lens ~n cs ~length ~acc (Mut (i, int Int 0, loops))
 
+(* The walk of a frame, which the loop over slots calls too, then the loop
+   over an index. *)
 let index (t : Target.t) c =
-  let need = fixed_need c.plan.nodes in
-  if need = 0 then [ index_plain t c ]
-  else
-    let ahead = read_aheads ~leading:true t c.plan ~need in
-    let l = { idx = c.step ^ "_index"; need; ahead; tuple = false } in
-    (* Only the fields the walk of a known frame reads are read ahead. *)
-    let used =
-      let g = var "g" Window in
-      let _, used =
-        record t c ~win:g ~limit:(pint t need) ~known:need
-          ~ahead:(List.map (fun (id, _) -> (id, int (values_rep t) 0)) ahead)
-          ~fail:unit
-          ~accept:(fun _ _ -> unit)
-      in
-      used
-    in
-    let ahead = List.filter (fun (id, _) -> List.mem id used) ahead in
-    let l =
-      { l with ahead; tuple = t.mutable_locals && List.length ahead >= 2 }
-    in
-    [ index_known t l ]
-    @ index_ahead t l
-    @ [ index_frame t c l; index_main t c l ]
+  match index_of t c with
+  | None -> ([], [ index_plain t c ])
+  | Some l ->
+      ( [ index_frame t c l ],
+        (index_known t l :: index_ahead t l) @ [ index_main t c l ] )
 
 (* {1 The errors}
 
@@ -1539,8 +1582,8 @@ let iter_fn c =
 
 (* {1 The items} *)
 
-(* The loops of [c]: a reduction's steps, then the walks over slots, an
-   index and records back to back. *)
+(* The loops of [c]: a reduction's steps, the walk of a frame, then the
+   walks over slots, an index and records back to back. *)
 let loops (t : Target.t) c ~size =
   let own = if c.fold then [] else steps t c in
   let short =
@@ -1553,7 +1596,8 @@ let loops (t : Target.t) c ~size =
     | Some n -> [ back t c ~size:n ]
     | None -> [ seq t c ]
   in
-  own @ short @ [ frames t c ] @ index t c @ placed
+  let frame, index = index t c in
+  own @ frame @ short @ [ frames t c ] @ index @ placed
 
 (* A fold or reduction whose walk this lowering does not cover yet has no
    loops, and a fold none of its members. *)
