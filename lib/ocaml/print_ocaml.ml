@@ -213,9 +213,20 @@ let rec children (e : Ir.t) : Ir.t list =
 and opened win of_ body =
   match of_ with Var _ when not (read win body) -> [] | _ -> [ of_ ]
 
-and read (v : Ir.var) e =
+(* Whether [e] reads [v] where it prints it: {!children} of a window, whose
+   test of its body is asked only where [v] is in its [of_] or [at], so
+   that nested windows are not each walked again at every level. *)
+and read (v : Ir.var) (e : Ir.t) =
   List.exists (fun (w : Ir.var) -> w.id = v.id) (reads e)
-  || List.exists (read v) (children e)
+  ||
+  match e with
+  | Guard { win; of_; at; fails = Bool false; ok = in_; _ }
+  | Within { win; of_; at; in_; _ } ->
+      read v in_ || ((read v of_ || read v at) && read win in_)
+  | Guard { win; of_; at; len; fails; ok; fail; _ } -> (
+      List.exists (read v) [ at; len; fails; ok; fail ]
+      || (read v of_ && match of_ with Var _ -> read win ok | _ -> true))
+  | e -> List.exists (read v) (children e)
 
 let rec exists f e = f e || List.exists (exists f) (children e)
 
