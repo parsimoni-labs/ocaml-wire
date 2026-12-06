@@ -22,7 +22,7 @@ let test_fold () =
   let v = section (rs ~fold:[] Packet_stack.codec) "fn fold_frame" in
   let validation = has "validation only" v in
   validation "fn fold_frame(frame: &[u8]) -> Option<i64> {";
-  validation "if ((bw < 69i64) || (bw > 79i64)) { return None }";
+  validation "if ((bw.wrapping_sub(69i64) as u64) > 10u64) { return None }";
   validation " >= 8i64)) { return None }";
   validation " == 2048i64) {";
   validation " == 6i64) {";
