@@ -104,6 +104,10 @@ val writes : env -> Ir.fn -> bool
 (** [writes env f] is whether [f] writes its buffer, itself or through a
     function printed before it. *)
 
+val body : env -> Ir.fn -> string
+(** [body env f] is the body of [f] as F*, its parameters bound by {!binders}:
+    of a function that {!writes}, the buffer it leaves. *)
+
 val set_be_value : env -> width:Ir.width -> Ir.t -> string
 (** [set_be_value env ~width v] is the value [R.set_be] writes for the store of
     [v] of [width], its primitive taking it as {!store_into} prints it. *)

@@ -13,6 +13,7 @@ open WireGen.Lib
 module P = WireGen.OCaml
 module R = WireGen.Runtime
 module M = FStar.Math.Lemmas
+module U = FStar.UInt
 
 (* The proofs below are of any exponent: the rule of WireGen.Runtime that
    gives [pow2 k] as its literal splits on [k] in 65 cases. *)
@@ -123,6 +124,137 @@ let word64_fields (c:P.int64) (k:nat{k < 64}) (ps:list piece64)
     piece_fits (c, k) 64;
     piece_field (c, k) 64;
     word64_go s k ps k (64 - k)
+
+(* The same of [int32] values, or'ed with [Int32.logor] and shifted with
+   [Int32.shift_left]: as a writer stores two 16-bit words of bitfields in
+   one 32-bit store. Each such word is the [int64] one of the same pieces,
+   whose fields the lemmas above give. *)
+
+type piece32 = P.int32 & k:nat{k < 32}
+
+let shifted32 (p:piece32) : P.int32 =
+  let (c, k) = p in if k = 0 then c else R.int32_shift_left c k
+
+let rec word32 (acc:P.int32) (ps:list piece32) : Tot P.int32 (decreases ps) =
+  match ps with
+  | [] -> acc
+  | p :: t -> word32 (R.int32_logor acc (shifted32 p)) t
+
+let rec as64 (ps:list piece32) : Tot (list piece64) (decreases ps) =
+  match ps with
+  | [] -> []
+  | (c, k) :: t -> M.pow2_lt_compat 64 32; (c, k) :: as64 t
+
+let shifted32_is_64 (p:piece32) (top:nat)
+  : Lemma (requires (let (c, k) = p in k < top /\ top <= 32 /\ c < pow2 (top - k)))
+          (ensures (M.pow2_lt_compat 64 32; let (c, k) = p in
+                    shifted32 p == shifted64 (c, k)))
+  = let (c, k) = p in
+    M.pow2_lt_compat 64 32;
+    piece_fits (c, k) top;
+    if k > 0 then begin
+      reveal_opaque (`%R.int32_shift_left) (R.int32_shift_left c k);
+      R.pow2_32 ();
+      M.pow2_le_compat 32 top;
+      M.small_mod (c * pow2 k) (pow2 32)
+    end
+
+#push-options "--fuel 1 --ifuel 1 --z3rlimit 40"
+let rec word32_is_64 (acc:P.int32) (top:nat) (ps:list piece32)
+  : Lemma (requires top < 32 /\ acc % pow2 top == 0 /\ fit64 top (as64 ps))
+          (ensures (M.pow2_lt_compat 64 32; word32 acc ps == word64 acc (as64 ps)))
+          (decreases ps)
+  = M.pow2_lt_compat 64 32;
+    match ps with
+    | [] -> ()
+    | (c, k) :: t ->
+        shifted32_is_64 (c, k) top;
+        piece_fits (c, k) top;
+        let s = shifted32 (c, k) in
+        reveal_opaque (`%R.int32_logor) (R.int32_logor acc s);
+        R.pow2_32 ();
+        M.pow2_le_compat 32 top;
+        U.logor_disjoint #32 acc s top;
+        P.int64_logor_def acc s;
+        U.logor_disjoint #64 acc s top;
+        M.pow2_modulo_modulo_lemma_1 acc k top;
+        M.lemma_mod_plus_distr_l acc s (pow2 k);
+        word32_is_64 (acc + s) k t
+#pop-options
+
+(* The same of [int] values, each taken to an [int32] with [Int32.of_int],
+   as the writer packs them: the fields are the values. *)
+
+type ipiece32 = P.int & k:nat{k < 32}
+
+let rec of_ints (ps:list ipiece32) : Tot (list piece32) (decreases ps) =
+  match ps with
+  | [] -> []
+  | (c, k) :: t -> (R.int32_of_int c, k) :: of_ints t
+
+let rec ifit (top:nat) (ps:list ipiece32) : Tot prop (decreases ps) =
+  match ps with
+  | [] -> True
+  | (c, k) :: t -> k < top /\ 0 <= c /\ c < pow2 (top - k) /\ ifit k t
+
+let rec ifields (w:P.int32) (top:nat) (ps:list ipiece32) : Tot prop (decreases ps) =
+  match ps with
+  | [] -> True
+  | (c, k) :: t -> (if k < top then R.field w k (top - k) == c else True) /\ ifields w k t
+
+let small32 (c:P.int) (top k:nat)
+  : Lemma (requires k < top /\ top <= 32 /\ 0 <= c /\ c < pow2 (top - k))
+          (ensures R.int32_of_int c == c)
+  = R.pow2_32 ();
+    M.pow2_le_compat 32 (top - k);
+    M.small_mod c (pow2 32)
+
+#push-options "--fuel 1 --ifuel 1 --z3rlimit 20"
+let rec of_ints_fit (top:nat) (ps:list ipiece32)
+  : Lemma (requires top <= 32 /\ ifit top ps)
+          (ensures (M.pow2_lt_compat 64 32; fit64 top (as64 (of_ints ps))))
+          (decreases ps)
+  = M.pow2_lt_compat 64 32;
+    match ps with
+    | [] -> ()
+    | (c, k) :: t -> small32 c top k; of_ints_fit k t
+
+let rec of_ints_fields (w:P.int32) (top:nat) (ps:list ipiece32)
+  : Lemma (requires top <= 32 /\ ifit top ps /\
+                    (M.pow2_lt_compat 64 32; fields64 w top (as64 (of_ints ps))))
+          (ensures ifields w top ps)
+          (decreases ps)
+  = M.pow2_lt_compat 64 32;
+    match ps with
+    | [] -> ()
+    | (c, k) :: t -> small32 c top k; of_ints_fields w k t
+#pop-options
+
+let word32_go (c:P.int32) (k:nat{k < 32}) (ps:list piece32)
+  : Lemma (requires (M.pow2_lt_compat 64 32; fit64 32 (as64 ((c, k) :: ps))))
+          (ensures (M.pow2_lt_compat 64 32;
+                    fields64 (word32 (shifted32 (c, k)) ps) 32 (as64 ((c, k) :: ps))))
+  = M.pow2_lt_compat 64 32;
+    shifted32_is_64 (c, k) 32;
+    let s = shifted64 (c, k) in
+    piece_fits (c, k) 32;
+    piece_field (c, k) 32;
+    word32_is_64 (shifted32 (c, k)) k ps;
+    word64_go s k (as64 ps) k (32 - k)
+
+(* The fields of a word of [int] values stored as an [int32], the first
+   [(c, k)]: each bound [pow2 (top - k)] it requires is normalised to its
+   literal. *)
+let word32_fields (c:P.int) (k:nat{k < 32}) (ps:list ipiece32)
+  : Lemma (requires norm [delta_only [`%ifit; `%pow2]; zeta; iota; primops] (ifit 32 ((c, k) :: ps)))
+          (ensures norm [delta_only [`%ifields; `%word32; `%shifted32; `%of_ints]; zeta; iota; primops]
+                     (ifields (word32 (shifted32 (R.int32_of_int c, k)) (of_ints ps)) 32 ((c, k) :: ps)))
+  = norm_spec [delta_only [`%ifit; `%pow2]; zeta; iota; primops] (ifit 32 ((c, k) :: ps));
+    norm_spec [delta_only [`%ifields; `%word32; `%shifted32; `%of_ints]; zeta; iota; primops]
+      (ifields (word32 (shifted32 (R.int32_of_int c, k)) (of_ints ps)) 32 ((c, k) :: ps));
+    of_ints_fit 32 ((c, k) :: ps);
+    word32_go (R.int32_of_int c) k (of_ints ps);
+    of_ints_fields (word32 (shifted32 (R.int32_of_int c, k)) (of_ints ps)) 32 ((c, k) :: ps)
 
 (* The same of [int] values, or'ed with [lor] and shifted with [lsl], as
    a writer builds a byte of several bitfields or a word of an [int32]

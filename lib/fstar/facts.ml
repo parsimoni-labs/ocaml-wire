@@ -405,5 +405,5 @@ let fn_facts ~ox sc (f : Ir.fn) =
   let env = env ~ox sc in
   ignore (binders env f);
   (* Bind the variables of the body as the printer does. *)
-  ignore (term env ~tail:true f.body);
+  ignore (body env f);
   of_body env f.body
