@@ -21,8 +21,8 @@
     - [reportvalue], bits 0 to 7 of the big-endian 32-bit word at offset 0.
 
     A check or a decoder answers the codec's error, a [Wire_runtime.Error.t],
-    and never raises it; a write raises [Invalid_argument] where the codec's
-    encoder does. *)
+    and never raises it; {!val-encode} raises [Invalid_argument] where the
+    codec's encoder does. *)
 
 val min_size : int
 (** [min_size] is the size of a record in bytes, [4]. *)
@@ -51,11 +51,6 @@ val pp : Format.formatter -> record -> unit
 type t
 (** The type for the views of the records that passed their check: a buffer and
     the offset of a record in it. *)
-
-val validate : bytes -> off:int -> (unit, Wire_runtime.Error.t) result
-(** [validate buf ~off] is [Ok ()] if the record at [off] in [buf] passes the
-    codec's checks, and the codec's error otherwise. Raises [Invalid_argument]
-    if [off] is negative. *)
 
 val decode : bytes -> off:int -> (record, Wire_runtime.Error.t) result
 (** [decode buf ~off] is the record at [off] in [buf], or the codec's error.
@@ -193,33 +188,10 @@ val set_reportvalue : t -> int -> unit
     field, so the record still passes its check. Raises [Invalid_argument] if
     [x] does not fit in 8 bits. *)
 
-val write :
-  bytes ->
-  off:int ->
-  controlwordtype:int ->
-  clcwversion:int ->
-  statusfield:int ->
-  copineffect:int ->
-  vcid:int ->
-  spare:int ->
-  norf:int ->
-  nobitlock:int ->
-  lockout:int ->
-  wait:int ->
-  retransmit:int ->
-  farmbcounter:int ->
-  spare2:int ->
-  reportvalue:int ->
-  unit
-(** [write buf ~off ~controlwordtype ~clcwversion ~statusfield ~copineffect
-     ~vcid ~spare ~norf ~nobitlock ~lockout ~wait ~retransmit ~farmbcounter
-     ~spare2 ~reportvalue] writes the record of these fields at [off] in [buf].
-    Raises [Invalid_argument] if it does not fit, or if a value does not fit its
-    field. *)
-
 val encode : record -> bytes -> off:int -> unit
-(** [encode r buf ~off] writes the record [r] at [off] in [buf]. Raises as
-    {!write} does. *)
+(** [encode r buf ~off] writes the record [r] at [off] in [buf]. Raises
+    [Invalid_argument] if it does not fit, or if a value does not fit its field.
+*)
 
 val size : record -> int
 (** [size r] is {!min_size}: every record takes 4 bytes. *)

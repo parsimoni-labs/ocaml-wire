@@ -1576,14 +1576,6 @@ let[@inline never] refused (buf : bytes) (off : int) ~(len : int) :
       else
         invalid_arg "EthernetStack: the generated code found no error to report"
 
-let validate (buf : bytes) ~(off : int) : (unit, Wire_runtime.Error.t) result =
-  if
-    (check' buf (Bytes.length buf) ~off ~len:(Bytes.length buf - off) : int)
-    >= 0
-  then Ok ()
-  else if (off : int) < 0 then Wire_runtime.Errors.negative_offset off
-  else Error (refused buf off ~len:(Bytes.length buf - off))
-
 let[@inline] check ?len (buf : bytes) ~(off : int) :
     (t, Wire_runtime.Error.t) result =
   let len_2 = match len with Some l -> l | None -> Bytes.length buf - off in
@@ -1730,6 +1722,14 @@ let encode (r : record) (buf : bytes) ~(off : int) : unit =
       if (check' buf (Bytes.length buf) ~off ~len:(stop - off) : int) < 0 then
         rejected buf off
       else ()
+
+let validate (buf : bytes) ~(off : int) : (unit, Wire_runtime.Error.t) result =
+  if
+    (check' buf (Bytes.length buf) ~off ~len:(Bytes.length buf - off) : int)
+    >= 0
+  then Ok ()
+  else if (off : int) < 0 then Wire_runtime.Errors.negative_offset off
+  else Error (refused buf off ~len:(Bytes.length buf - off))
 
 let[@inline always] step_opaque (type a) (init : a) f
     (f14_ipv4_protocol : int64) : a =
