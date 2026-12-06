@@ -392,8 +392,21 @@ shifted, with each `pow2 k` as its literal and, on OxCaml, `2^64`:
 otherwise Z3 derives those bounds again at the type of each shift on
 every path, 8 to 14 s each in IPv4's `write`. Measured with the load
 near 9: Clcw's `WriteProof` 146 s of CPU (323 s with neither) and
-`OxWriteProof` 169 s, Tiny's 3 and 5 s, Ethernet's 2 s each. IPv4's
-`WriteProof` and `OxWriteProof` do not finish in 900 s: the ten setters
-take 3 to 10 s of Z3 each, and `write_is_3d` stops at its 246th query,
-comparing the outputs on the accepting path, which Z3 ran for more than
-11 minutes at rlimit 100.
+`OxWriteProof` 169 s, Tiny's 3 and 5 s, Ethernet's 2 s each.
+
+A writer that packs several fields into one 64-bit word, as IPv4's
+`write` packs version to fragment offset into its first eight bytes,
+is read back through its stores rather than through the bit-vector terms
+of the word. `WireGen.Pack` proves once that a word built from disjoint
+shifted values by `lor` gives back each value at its bytes, and that the
+same holds of an `int` packed by `lsl` and `lor`; the writer module
+states, with no fuel, a lemma per store of the bytes each value lands in
+(`<w>_store<i>`), one that its tests pass and its shifts fit (`<w>_path`),
+one that the bytes it leaves are its stores in order (`<w>_bytes`), and
+one reading each field back from them (`<w>_stored`), each read its own
+query. The theorem then splits the reading with the writer folded, so
+that no query holds the word's terms. Measured with the load between 7
+and 30, IPv4's `WriteProof` takes 221 s of CPU and `OxWriteProof` 402 s,
+where both ran past 900 s before: `write_stored`'s reads had taken 26 to
+175 s each with fuel 1, a read's offset typed by unrolling `be`, and
+take 10 to 13 s in all with none.

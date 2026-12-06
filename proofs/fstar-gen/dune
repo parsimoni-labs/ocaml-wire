@@ -85,6 +85,7 @@
    lib/WireGen.Ints.fsti
    lib/WireGen.Ints.fst
    lib/WireGen.Runtime.fst
+   lib/WireGen.Pack.fst
    WireGen.Vectors.fst
    WireGen.VectorsOx.fst)))
 

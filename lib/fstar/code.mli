@@ -91,6 +91,15 @@ val writes : env -> Ir.fn -> bool
 (** [writes env f] is whether [f] writes its buffer, itself or through a
     function printed before it. *)
 
+val set_be_value : env -> width:Ir.width -> Ir.t -> string
+(** [set_be_value env ~width v] is the value [R.set_be] writes for the store of
+    [v] of [width], its primitive taking it as {!store_into} prints it. *)
+
+val store_into :
+  env -> buf:string -> pos:string -> at:int -> width:Ir.width -> Ir.t -> string
+(** [store_into env ~buf ~pos ~at ~width v] is the big-endian store of [v] at
+    [at] into the window at [pos], an [int], of the bytes [buf]. *)
+
 val state : env -> Ir.var list -> Ir.t -> string
 (** [state env vs s] is [s] as the values of [vs] after it. *)
 

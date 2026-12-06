@@ -801,7 +801,8 @@ let frame_impl fr =
         \           %s)@\n\
         \  = assert (%s ==@\n\
         \           %s)@\n\
-        \      by (WireGen.Tac.unfold_step [%s`%%%s.Flat.flat; `%%visit])@\n\
+        \      by (WireGen.Tac.unfold_step_known (quote (%s))@\n\
+        \            [%s`%%%s.Flat.flat; `%%visit])@\n\
          #pop-options@\n\
          @\n\
          let frame_is_within %s =@\n\
@@ -813,7 +814,7 @@ let frame_impl fr =
         \  end@\n"
         fr.binders
         (String.concat " /\\ " (fr.known :: fr.premises))
-        fr.call flat fr.call flat
+        fr.call flat fr.call flat fr.known
         (String.concat ""
            (List.map
               (fun n ->
@@ -983,6 +984,7 @@ type stated = {
   q : string -> string;  (** A function of the module, quoted. *)
   arg : Ir.var * Ir.t -> string;  (** The argument of a parameter. *)
   tm : Ir.t -> string;  (** A term of its body. *)
+  env : env;
   ox : bool;
 }
 
@@ -1025,6 +1027,7 @@ let stated ~codec ~kind sc (m : Ir.modl) w =
         | Window, Var v -> name env v
         | _ -> term env ~tail:false a);
     tm = term env ~tail:false;
+    env;
     ox = kind = Ox;
   }
 
@@ -1182,11 +1185,53 @@ let fits st =
                pows)))
   ^ String.concat "" (List.map assert_ paths)
 
+(* That each value [st]'s writer shifts on a path that [path] extends fits
+   shifted. *)
+let shifted st path =
+  let rec prefix a b =
+    match (a, b) with
+    | [], _ -> true
+    | x :: a, y :: b -> x = y && prefix a b
+    | _ -> false
+  in
+  List.sort_uniq compare
+    (List.filter_map
+       (fun (p, (x, k)) ->
+         if prefix p path then
+           Fmt.kstr Option.some "P.fits (%s * pow2 %Ld)" (st.tm x) k
+         else None)
+       (shifts st.w.wfn.body))
+
+(* What [st]'s writer stores, read back ({!Stores}), where it stores in
+   its own body. *)
+let stores st (m : Ir.modl) callee =
+  let w = st.w in
+  if callee <> None || writer_callees m w.wfn <> [] then None
+  else
+    Stores.lemmas
+      {
+        name = ident w.wfn.name;
+        bs = st.bs;
+        args = st.args;
+        call = st.call;
+        req = to_end_req st;
+        unfold = st.q w.wfn.name;
+        fits = fits st;
+        shifted = shifted st;
+        buf = w.buf;
+        tm = st.tm;
+        stored = set_be_value st.env;
+        put = store_into st.env;
+      }
+      w.wfn.body
+
 (* The theorem of a writer at an offset: the fold to the end of the buffer,
    for any visitor, one query per path and output (a record of fourteen
    bitfields is past Z3 as one), or its callee's theorem where it calls
-   another writer ({!delegate}). *)
-let to_end_theorem st outs callee =
+   another writer ({!delegate}). Where it stores words of several values,
+   the bytes it leaves are read back first ({!stores}) and the split keeps
+   the writer folded. *)
+let to_end_theorem st stored outs callee =
   let w = st.w in
   let vt =
     String.concat " -> "
@@ -1207,26 +1252,68 @@ let to_end_theorem st outs callee =
     | Some (g, args) ->
         by_callee st (Fmt.str "%s_is_3d fl_invalid fl_valid %s" g args) lhs rhs
     | None ->
+        (* Where its stores are read back, their path lemma states the
+           shifts' bounds. *)
+        let stored, names =
+          match stored with
+          | Some (_, call) ->
+              let flat = [ "`%Flat.flat"; Fmt.str "`%%Flat.%s" st.set ] in
+              (call, String.concat "; " flat)
+          | None -> (fits st, names)
+        in
         Fmt.str
           "%sassert (%s ==\n\
           \            %s)\n\
           \      by (T.norm [delta_only [%s]; zeta; iota; primops];\n\
           \          WireGen.Tac.split_writes [%s])\n"
-          (fits st) lhs rhs names names
+          stored lhs rhs names names
   in
   Fmt.str
-    "(* %s leaves a record the fold reads as the one before, with %s as its \
+    "%s(* %s leaves a record the fold reads as the one before, with %s as its \
      value. *)\n\
      let %s_is_3d (#res:Type) (fl_invalid:unit -> res) (fl_valid:%s) %s\n\
     \  : Lemma (requires %s)\n\
     \          (ensures %s ==\n\
     \                   %s)\n\
     \  = %s"
+    (match stored with Some (lemmas, _) -> lemmas | None -> "")
     w.wfn.name (with_ w) w.wfn.name vt st.bs (to_end_req st) lhs rhs proof
 
 (* A writer of every output that raises where the record it wrote fails
    its check leaves one the fold reads back. *)
-let reads_back st (m : Ir.modl) outs callee =
+(* The proof that [st]'s writer reads back: its theorem at the values
+   [lams] hand out, then the reading [before] of the values it sets, under
+   its precondition unfolded. With what it stores read back ([stored]),
+   each path of the reading is a query, the precondition (the check of the
+   bytes written) its hypothesis. *)
+let reads_back_by st (m : Ir.modl) stored lams before values =
+  let w = st.w in
+  let pres =
+    List.filter
+      (fun n -> n <> w.wfn.name && not (List.mem n (writer_callees m w.wfn)))
+      st.names
+  in
+  let set = Fmt.str "`%%Flat.%s" st.set in
+  let split, call =
+    match stored with
+    | Some (_, call) ->
+        ( Fmt.str
+            "let _ = T.implies_intro () in\n\
+            \          WireGen.Tac.split_writes [%s]"
+            set,
+          call )
+    | None -> ("T.smt ()", "")
+  in
+  Fmt.str
+    "%s_is_3d %s %s;\n\
+    \    %sassert (%s_pre %s ==> %s ==\n\
+    \            %s)\n\
+    \      by (T.norm [delta_only [%s]; zeta; iota; primops];\n\
+    \          %s)\n"
+    w.wfn.name lams st.args call (ident w.wfn.name) st.args before values
+    (unfold st pres [ set ]) split
+
+let reads_back st (m : Ir.modl) stored outs callee =
   let w = st.w in
   let xs = List.mapi (fun i _ -> Fmt.str "x%d" i) outs in
   let ints =
@@ -1245,23 +1332,11 @@ let reads_back st (m : Ir.modl) outs callee =
   let before =
     Fmt.str "Flat.%s %s %s %s" st.set (xs_of w) lams (to_end_slice w w.buf)
   in
-  let pres =
-    List.filter
-      (fun n -> n <> w.wfn.name && not (List.mem n (writer_callees m w.wfn)))
-      st.names
-  in
   let proof =
     match callee with
     | Some (g, args) ->
         by_callee st (Fmt.str "%s_reads_back %s" g args) back values
-    | None ->
-        Fmt.str
-          "%s_is_3d %s %s;\n\
-          \    assert (%s_pre %s ==> %s ==\n\
-          \            %s)\n\
-          \      by (T.norm [delta_only [%s]; zeta; iota; primops]; T.smt ())\n"
-          w.wfn.name lams st.args (ident w.wfn.name) st.args before values
-          (unfold st pres [ Fmt.str "`%%Flat.%s" st.set ])
+    | None -> reads_back_by st m stored lams before values
   in
   Fmt.str
     "\n\
@@ -1281,14 +1356,35 @@ let writer_theorem ~codec ~kind sc (m : Ir.modl) (fold : Ir.fn) outs ws w =
   | To_end ->
       let all = List.for_all (fun (o, _) -> List.mem_assoc o w.sets) outs in
       let callee = delegate st ws in
-      to_end_theorem st outs callee
-      ^ if all && st.pre <> "" then reads_back st m outs callee else ""
+      let stored = stores st m callee in
+      to_end_theorem st stored outs callee
+      ^ if all && st.pre <> "" then reads_back st m stored outs callee else ""
+
+(* The writers of [ws] whose stores are read back ({!stores}). *)
+let packed ~codec ~kind sc (m : Ir.modl) ws =
+  List.filter
+    (fun w ->
+      let st = stated ~codec ~kind sc m w in
+      w.region = To_end && stores st m (delegate st ws) <> None)
+    ws
 
 let writer_files ~codec ~kind ~outs sc (m : Ir.modl) (fold : Ir.fn) ws =
   let ws = List.filter (fun w -> Hashtbl.mem sc.sfns w.wfn.name) ws in
   match ws with
   | [] -> []
   | ws ->
+      (* What each value of a writer whose stores are read back holds:
+         its reads-back unfolds the check of the bytes it wrote. *)
+      let packed = packed ~codec ~kind sc m ws in
+      let facts =
+        List.sort_uniq compare
+          (List.concat_map
+             (fun w ->
+               List.concat_map
+                 (fn_facts ~ox:(kind = Ox) sc)
+                 (w.wfn :: called sc w.wfn))
+             packed)
+      in
       let proof = (match kind with Stock -> "" | Ox -> "Ox") ^ "WriteProof" in
       let mname = codec ^ "." ^ proof in
       [
@@ -1309,9 +1405,12 @@ let writer_files ~codec ~kind ~outs sc (m : Ir.modl) (fold : Ir.fn) ws =
                  module S = %s.Visitor\n\
                  module Flat = %s.Flat\n\
                  module SP = %s.%s\n\
-                 module T = FStar.Tactics\n\n\
-                 #push-options \"--z3rlimit 100 --fuel 1 --ifuel 1\"\n"
-                codec (step_name kind) codec codec codec (step_proof_name kind))
+                 module T = FStar.Tactics\n\
+                 %s\n"
+                codec (step_name kind) codec codec codec (step_proof_name kind)
+                (if packed = [] then "" else "module Pk = WireGen.Pack\n");
+              if facts <> [] then pp_facts ppf facts;
+              Fmt.pf ppf "#push-options \"--z3rlimit 100 --fuel 1 --ifuel 1\"\n")
             ()
             (String.concat "\n"
                (List.map (writer_theorem ~codec ~kind sc m fold outs ws) ws)
