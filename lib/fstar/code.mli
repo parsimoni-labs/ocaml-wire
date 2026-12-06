@@ -42,6 +42,7 @@ type env = {
   mutable measures : (Ir.var * Ir.t) list;
   mutable fresh : int;
   subst : (int, Ir.t) Hashtbl.t;
+  mutable sub : string option;
 }
 (** What printing a function knows: its names, windows, visitors and joins, and
     the functions and types printed before it. *)
@@ -49,6 +50,10 @@ type env = {
 type scope = {
   sfns : (string, Ir.fn) Hashtbl.t;
   stypes : (string, (string * Ir.ty) list) Hashtbl.t;
+      (** Each record by its path: [Inner.record] for one of the submodule
+          [Inner]. *)
+  sowners : (string, string) Hashtbl.t;
+      (** The submodule of each function printed from one, by its name. *)
   sruntime : bool ref;  (** Whether a function used [WireGen.Runtime]. *)
 }
 (** The functions and types of a module printed so far. *)
@@ -68,6 +73,10 @@ val window : env -> Ir.var -> win
 val pos_ty : env -> string
 (** [pos_ty env] is the F* type of a position the tree does not type: an [int64]
     on OxCaml. *)
+
+val type_name : string -> string
+(** [type_name path] is the F* name of the type at [path]: [inner__record] for
+    [Inner.record]. *)
 
 val ty : env -> Ir.ty -> string
 (** [ty env t] is [t] as an F* type. *)

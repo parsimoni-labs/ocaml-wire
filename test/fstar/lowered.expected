@@ -131,7 +131,7 @@ Gate OCaml
   validate: printed, CheckProof
   check: printed, CheckProof
   tag: printed
-  o: refused, Named Inner.t: the type it names is not printed, refused for its own node
+  o: refused, a window of a computed term: a window is a position in the function's buffer
   x: refused, a window of a computed term: a window is a position in the function's buffer
   of_view: refused, Named record: the type it names is not printed, refused for its own node
   encode_at: refused, Named record: the type it names is not printed, refused for its own node
@@ -171,7 +171,7 @@ Gate OxCaml
   validate: printed, OxCheckProof
   check: printed, OxCheckProof
   tag: printed
-  o: refused, Named Inner.t: the type it names is not printed, refused for its own node
+  o: refused, a window of a computed term: a window is a position in the function's buffer
   x: refused, a window of a computed term: a window is a position in the function's buffer
   of_view: refused, Named record: the type it names is not printed, refused for its own node
   encode_at: refused, Named record: the type it names is not printed, refused for its own node
@@ -212,7 +212,7 @@ Region OCaml
   check: printed, CheckProof
   tag: printed
   len: printed
-  o: refused, Named Inner.t: the type it names is not printed, refused for its own node
+  o: refused, a window of a computed term: a window is a position in the function's buffer
   x: refused, a window of a computed term: a window is a position in the function's buffer
   of_view: refused, Named record: the type it names is not printed, refused for its own node
   encode_at: refused, Named record: the type it names is not printed, refused for its own node
@@ -254,7 +254,7 @@ Region OxCaml
   check: printed, OxCheckProof
   tag: printed
   len: printed
-  o: refused, Named Inner.t: the type it names is not printed, refused for its own node
+  o: refused, a window of a computed term: a window is a position in the function's buffer
   x: refused, a window of a computed term: a window is a position in the function's buffer
   of_view: refused, Named record: the type it names is not printed, refused for its own node
   encode_at: refused, Named record: the type it names is not printed, refused for its own node
