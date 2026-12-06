@@ -264,7 +264,11 @@ experimental. everparse-asn1 and evercddl verify them.
 
 - `make prove` proves in F* that the fold `Wire_ocaml` generates accepts the
   same bytes as EverParse's parser and passes the same values to its visitor,
-  for the codecs listed in `proofs/fstar-gen` (#571, @samoht)
+  for the codecs listed in `proofs/fstar-gen`. It also proves that the
+  generated `check` and `decode` accept what that parser accepts, and that
+  the fold reads back what a setter or `encode` wrote;
+  `test/fstar/lowered.expected` lists the proof of each generated function,
+  or why F* has none (#571, #655, @samoht)
 
 - On OxCaml, generated code takes `@ local` buffers and views, is `portable`,
   allocates nothing (`[@zero_alloc]`) where its check is inlined, keeps
@@ -276,6 +280,13 @@ experimental. everparse-asn1 and evercddl verify them.
   and whose `get` answers the view; each field is a method of the view, with
   `set_<field>` beside it where a store keeps the record valid, and `fold`
   takes a closure (#439, #448, #509, #572, #585, @samoht)
+
+- `wire.gen` (`Wire_gen`) declares a codec's generated module once for every
+  language, with `Wire_gen.v` or `Wire_ocaml.gen`, and lowers it to one code
+  tree. `Wire_ocaml` and `Wire_rust` print that tree, and `wire.fstar`
+  (`Wire_fstar`) prints it as the F* that `make prove` checks. Before it is
+  printed, each tree is checked: every load and store lies in bytes that a
+  test established (#655, @samoht)
 
 - `Wire_ocaml` and `Wire_rust` generate code for the whole DSL. This
   includes integer expressions, 64-bit fields, floats, variable widths,
