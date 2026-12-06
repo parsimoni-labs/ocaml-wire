@@ -818,6 +818,90 @@ let test_ensures () =
     ~why:"answers: ensures a range over y/"
     [ Fn (answers (fun _ _ -> [ Ensures (Int (Int, 0L), Var y) ])) ]
 
+(* [M.refused buf off room] walks the window of the [room] bytes at [off] of
+   [buf], whose extent its requires state. *)
+let sub_refused : Ir.item =
+  let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
+  let room = Ir.var "room" (Rep Int) and r = Ir.var "r" Window in
+  Sub
+    ( "M",
+      [
+        fn "refused"
+          [ (Pos, buf); (Pos, off); (Pos, room) ]
+          ~requires:[ Spans (r, room) ]
+          (Within
+             { win = r; of_ = Var buf; at = Var off; known = 0; in_ = Var room });
+      ] )
+
+(* [top buf off] guards the [room] bytes from [off] to the end of [buf],
+   then the first [k] of them, and passes [M.refused] what [at] and [count]
+   make of [off] and [room]: the bytes past the first [k] are [off + k] and
+   [room - k]. *)
+let top ~k ~at ~count : Ir.item =
+  let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
+  let length = Ir.var "length" (Rep Int) and room = Ir.var "room" (Rep Int) in
+  let r = Ir.var "r" Window and g = Ir.var "g" Window in
+  let int n : Ir.t = Int (Int, Int64.of_int n) in
+  fn "top"
+    [ (Pos, buf); (Pos, off) ]
+    (Let
+       ( length,
+         Length buf,
+         If
+           ( Or
+               ( Cmp (Int, Signed, Lt, Var off, int 0),
+                 Cmp (Int, Signed, Gt, Var off, Var length) ),
+             int (-1),
+             Let
+               ( room,
+                 Op (Int, Sub, Var length, Var off),
+                 Guard
+                   {
+                     win = r;
+                     of_ = Var buf;
+                     at = Var off;
+                     len = Var room;
+                     fails = Bool false;
+                     rest = None;
+                     ok =
+                       Guard
+                         {
+                           win = g;
+                           of_ = Var r;
+                           at = int 0;
+                           len = int k;
+                           fails = Cmp (Int, Signed, Lt, Var room, int k);
+                           rest = None;
+                           ok =
+                             Call
+                               ( "M.refused",
+                                 [
+                                   (Pos, Var buf);
+                                   (Pos, at off);
+                                   (Pos, count room);
+                                 ] );
+                           fail = int (-1);
+                         };
+                     fail = int (-1);
+                   } ) ) ))
+
+(* A call of a function of a submodule meets the window its requires span,
+   as a call of the module's own does. *)
+let test_submodule () =
+  let plus k (x : Ir.var) : Ir.t = Op (Int, Add, Var x, Int (Int, k)) in
+  let minus k (x : Ir.var) : Ir.t = Op (Int, Sub, Var x, Int (Int, k)) in
+  wf "the bytes past a field, passed to a function of a submodule"
+    [ sub_refused; top ~k:14 ~at:(plus 14L) ~count:(minus 14L) ];
+  wf "a window past the end of the caller's, passed to a submodule"
+    ~why:"top: the call of M.refused passes r/"
+    [ sub_refused; top ~k:14 ~at:(plus 14L) ~count:(minus 13L) ];
+  wf "the caller's extent at another position, passed to a submodule"
+    ~why:"top: the call of M.refused passes r/"
+    [ sub_refused; top ~k:14 ~at:(plus 14L) ~count:(fun x -> Var x) ];
+  wf "a window before the caller's, passed to a submodule"
+    ~why:"top: the call of M.refused passes r/"
+    [ sub_refused; top ~k:14 ~at:(minus 1L) ~count:(plus 1L) ]
+
 let suite =
   ( "ir",
     [
@@ -831,4 +915,6 @@ let suite =
         test_guarded;
       Alcotest.test_case "wf: the values a variable takes" `Quick test_values;
       Alcotest.test_case "wf: the range a function ensures" `Quick test_ensures;
+      Alcotest.test_case "wf: a call of a function of a submodule" `Quick
+        test_submodule;
     ] )
