@@ -1567,7 +1567,10 @@ let check_theorem ~codec ~kind sc outs c =
               n
               ::
               (if Hashtbl.mem sc.sfns (n ^ "_pre") then [ n ^ "_pre" ] else []))
-            (f.name :: callees f))
+            (f.name
+            :: List.sort_uniq compare
+                 (callees f @ List.map (fun (g : Ir.fn) -> g.name) (called sc f))
+            ))
       @ [ "`%Flat.flat"; "`%R.is_ok"; "`%R.ok_value" ])
   in
   let safe, pre =
@@ -1584,8 +1587,14 @@ let check_theorem ~codec ~kind sc outs c =
     \           %s)\n\
     \  = assert (%s ==\n\
     \            %s)\n\
-    \      by (T.norm [delta_only [%s]; zeta; iota; primops]; T.smt ())\n"
+    \      by (T.norm [delta_only [%s]; zeta; iota; primops];\n\
+    \          %s)\n"
     safe f.name what f.name (check_binders c) pre lhs rhs lhs rhs unfold
+    (* A decoder's answer, a query per output (a word of fourteen
+       bitfields is past Z3 as one). *)
+    (match c.decoded with
+    | None -> "T.smt ()"
+    | Some _ -> Fmt.str "WireGen.Tac.split_paths [%s]" unfold)
 
 let check_files ~codec ~kind ~outs sc (m : Ir.modl) =
   match checks m outs sc with
