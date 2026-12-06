@@ -230,13 +230,18 @@ type attr =
     what a buffer's length allows ({!range}). And what the function's loops do,
     which F* proves: [Decreases (x, m)] that the loop that steps [x], a
     {!constructor-While} whose body sets it or a {!constructor-Join} that takes
-    it and jumps to itself, lowers [m], at least [0], each iteration. *)
+    it and jumps to itself, lowers [m], at least [0], each iteration; and what
+    it answers, which F* proves of it and each caller takes of the answer:
+    [Ensures (lo, hi)] that the integer of the [Ok] it answers lies in
+    [[lo, hi]], two terms over its parameters, as a held record's end lies in
+    its buffer ({!ensured}). *)
 type req =
   | Holds of var * int
   | Spans of var * var
   | Is of var * t
   | Bounded of var * int * int
   | Decreases of var * t
+  | Ensures of t * t
 
 type fn = {
   name : string;
@@ -289,6 +294,25 @@ val range : (var -> (int * int) option) -> t -> (int * int) option
     [Sys.max_string_length], an operation spans the corners of its operands. An
     interval stays within [2^60] of 0. *)
 
+type functions
+(** The functions of a module, each by its path. *)
+
+val functions : item list -> functions
+(** [functions items] is each function of [items] by its path: [M.f] for the
+    function [f] of the submodule [M]. *)
+
+val callee : functions -> in_:string -> string -> fn option
+(** [callee fns ~in_ name] is the function a call of [name] names from the
+    submodule of path [in_], [""] at the top and ["M."] in [M]: a function of
+    that submodule, else the one of that path. *)
+
+val ensured :
+  (var -> (int * int) option) -> fn -> (label * t) list -> (int * int) option
+(** [ensured env f args] is the range of the integer of the [Ok] that a call of
+    [f] with [args] answers, where an {!constructor-Ensures} of [f] states one:
+    from [lo] to [hi] over [args], each of the range it takes over [env]; the
+    meet of every such range. *)
+
 val placed : t list -> int -> int -> (var * (int * int)) list
 (** [placed terms c n] is the range a window of [n] bytes at the sum of [terms]
     and [c] in the window a parameter holds gives the variable [terms] is, where
@@ -322,5 +346,7 @@ val wf : modl -> (unit, string) result
     caller's test states, as does each {!constructor-Within} at a position the
     function makes in a window that holds bytes only its caller's tests
     establish, each integer parameter that arithmetic reads is bounded, by the
-    function's {!field-requires} or a test of it, and each call meets its
-    callee's {!field-requires}; the error names the first that does not. *)
+    function's {!field-requires}, a test of it or the {!constructor-Ensures} of
+    the call it is the answer of, and each call names a function of the module
+    ({!callee}) and meets its {!field-requires}; the error names the first that
+    does not. *)

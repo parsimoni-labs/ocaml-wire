@@ -84,7 +84,7 @@ let ok ~win ~buf : Ir.t =
     [
       load ~at:2 win;
       Call ("read", [ (Pos, Var win) ]);
-      Call ("sized", [ (Lab "buf", Var buf); (Lab "length", Length buf) ]);
+      Call ("S.sized", [ (Lab "buf", Var buf); (Lab "length", Length buf) ]);
       Call ("frame", [ (Pos, Var win); (Pos, Int (Int, 4L)) ]);
       framed ~buf;
     ]
@@ -113,7 +113,11 @@ let test_wf () =
     (fun ~win:_ ~buf -> Call ("read", [ (Pos, Var buf) ]));
   refused "a call without the length it requires" ~why:"passes length/"
     (fun ~win:_ ~buf ->
-      Call ("sized", [ (Lab "buf", Var buf); (Lab "length", Int (Int, 4L)) ]));
+      Call ("S.sized", [ (Lab "buf", Var buf); (Lab "length", Int (Int, 4L)) ]));
+  refused "a call of a function the module does not define"
+    ~why:"calls sized, a function the module does not define"
+    (fun ~win:_ ~buf ->
+      Call ("sized", [ (Lab "buf", Var buf); (Lab "length", Length buf) ]));
   refused "a call without the frame it requires" ~why:"no window of n/"
     (fun ~win ~buf -> Call ("frame", [ (Pos, Var win); (Pos, Length buf) ]));
   refused "a frame longer than its window" ~why:"no window of n/"
@@ -231,7 +235,7 @@ let checks ?(passes = fun (len : Ir.var) : Ir.t -> Var len) () : Ir.item =
          of_ = Var buf;
          at = Var off;
          len = Var len;
-         fails = Bool false;
+         fails = Cmp (Int, Signed, Gt, Var len, Length buf);
          rest = None;
          ok = Call ("cut", [ (Pos, Var buf); (Pos, Var off); (Pos, passes len) ]);
          fail = Int (Int, -1L);
@@ -264,6 +268,27 @@ let refused_walk ~guarded : Ir.item =
     [ (Pos, buf); (Pos, off) ]
     (Let
        (length, Length buf, Let (room, Op (Int, Sub, Var length, Var off), body)))
+
+(* [held buf off room] walks the record at [off] of [buf] in the [room]
+   bytes after it, which its caller gives, in a guard that tests nothing:
+   [requires] is what it requires of their window. *)
+let held requires : Ir.item =
+  let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
+  let room = Ir.var "room" (Rep Int) and r = Ir.var "r" Window in
+  fn "held"
+    [ (Pos, buf); (Pos, off); (Pos, room) ]
+    ~requires:(requires r room)
+    (Guard
+       {
+         win = r;
+         of_ = Var buf;
+         at = Var off;
+         len = Var room;
+         fails = Bool false;
+         rest = None;
+         ok = guard ~room:(Var room) 2 r;
+         fail = Int (Int, -1L);
+       })
 
 (* [record buf at] reads past the [14] bytes at [at] its requires hold: a
    guard of the bytes after them, or a window of [14] bytes at [ihl] past a
@@ -450,6 +475,11 @@ let test_extent () =
     [ refused_walk ~guarded:false ];
   wf "a walk in the guard of the bytes to the end of the buffer"
     [ refused_walk ~guarded:true ];
+  wf "a guard that tests nothing, of bytes its caller gives"
+    ~why:"held: a guard that tests nothing of room/"
+    [ held (fun _ _ -> []) ];
+  wf "a guard that tests nothing, of bytes its requires span"
+    [ held (fun r room -> [ Spans (r, room) ]) ];
   wf "a guard past the bytes its requires hold" ~why:"record: a guard in r/"
     [ past_held ~nested:false () ];
   wf "a window past the bytes its requires hold"
@@ -601,7 +631,8 @@ let spans : Ir.item =
          Int (Int, -1L) ))
 
 (* [frames buf base stop b] calls [spans] with what [k] makes of [b], in a
-   guard of the [stop] bytes at [base] where [guarded]. *)
+   guard that tests the [stop] bytes at [base] where [guarded]: a guard
+   that tests nothing of bytes its caller gives holds none. *)
 let frames ~guarded k : Ir.item =
   let buf = Ir.var "buf" Window and base = Ir.var "base" (Rep Int) in
   let stop = Ir.var "stop" (Rep Int) and b = Ir.var "b" Bool in
@@ -617,7 +648,8 @@ let frames ~guarded k : Ir.item =
           of_ = Var buf;
           at = Var base;
           len = Var stop;
-          fails = Bool false;
+          fails =
+            Cmp (Int, Signed, Gt, Var base, Op (Int, Sub, Length buf, Var stop));
           rest = None;
           ok = call;
           fail = Int (Int, -1L);
@@ -712,6 +744,80 @@ let test_values () =
     ~why:"loops: the call of adds passes x/"
     [ adds ~bound:(0, 10) (); ahead ~pair:false; loops (mut ~test:small field) ]
 
+(* [answers buf off] answers [Ok (off + 1)], the end of a record at [off],
+   in [0, 10], of [buf], and [ensures buf off] of it; [ret] is what it
+   answers. *)
+let answers ?(ret : Ir.ty = Result (Rep Int, Err)) ensures : Ir.fn =
+  let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
+  {
+    name = "answers";
+    params = [ (Pos, buf); (Pos, off) ];
+    requires = Bounded (off, 0, 10) :: ensures buf off;
+    ret;
+    attrs = [];
+    body = Make ("Ok", [ Op (Int, Add, Var off, Int (Int, 1L)) ]);
+    doc = None;
+  }
+
+(* [ends buf off] calls [callee] on the record at [off], which a test puts
+   in [0, 10], and passes [adds] where the record ends past [off]. *)
+let ends callee : Ir.item =
+  let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
+  let q = Ir.var "q" (Rep Int) and x = Ir.var "x" Err in
+  let call : Ir.t =
+    Match
+      ( Call (callee, [ (Pos, Var buf); (Pos, Var off) ]),
+        [
+          ( "Ok",
+            [ q ],
+            Call
+              ( "adds",
+                [ (Pos, Op (Int, Sub, Var q, Var off)); (Pos, Int (Int, 0L)) ]
+              ) );
+          ("Error", [ x ], Int (Int, -1L));
+        ] )
+  in
+  fn "ends"
+    [ (Pos, buf); (Pos, off) ]
+    (If
+       ( And
+           ( Cmp (Int, Signed, Ge, Var off, Int (Int, 0L)),
+             Cmp (Int, Signed, Le, Var off, Int (Int, 10L)) ),
+         call,
+         Int (Int, 0L) ))
+
+let test_ensures () =
+  let max = Sys.max_string_length in
+  let in_buf buf _ = [ Ir.Ensures (Int (Int, 0L), Length buf) ] in
+  wf "the end a callee ensures"
+    [ Fn (answers in_buf); adds ~bound:(-10, max) (); ends "answers" ];
+  wf "the end of a callee that ensures nothing"
+    ~why:"ends: the call of adds passes x/"
+    [ Fn (answers (fun _ _ -> [])); adds ~bound:(-10, max) (); ends "answers" ];
+  wf "a range narrower than its callee ensures"
+    ~why:"ends: the call of adds passes x/"
+    [ Fn (answers in_buf); adds ~bound:(0, max) (); ends "answers" ];
+  wf "the end a callee of a submodule ensures"
+    [
+      Sub ("M", [ Fn (answers in_buf) ]);
+      adds ~bound:(-10, max) ();
+      ends "M.answers";
+    ];
+  wf "a call of a function of a submodule by its name alone"
+    ~why:"ends: calls answers, a function the module does not define"
+    [
+      Sub ("M", [ Fn (answers in_buf) ]);
+      adds ~bound:(-10, max) ();
+      ends "answers";
+    ];
+  wf "an ensures of an answer that is no Ok"
+    ~why:"answers: ensures the range of an answer that is no Ok"
+    [ Fn (answers ~ret:(Rep Int) in_buf) ];
+  let y = Ir.var "y" (Rep Int) in
+  wf "an ensures over a variable that is not a parameter"
+    ~why:"answers: ensures a range over y/"
+    [ Fn (answers (fun _ _ -> [ Ensures (Int (Int, 0L), Var y) ])) ]
+
 let suite =
   ( "ir",
     [
@@ -724,4 +830,5 @@ let suite =
       Alcotest.test_case "wf: a frame its caller's test holds" `Quick
         test_guarded;
       Alcotest.test_case "wf: the values a variable takes" `Quick test_values;
+      Alcotest.test_case "wf: the range a function ensures" `Quick test_ensures;
     ] )

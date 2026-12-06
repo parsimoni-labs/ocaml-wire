@@ -440,7 +440,8 @@ let record_window (t : Target.t) ~buf ~off ~room ~min_size w walk =
 (* The member [refused] of the module of the record [r]: where the record at
    [off] in [buf] ends in the [room] bytes after it, or the codec's first
    error in it, an end of input the record's own where it does not fit. It
-   requires the window of those bytes, which its caller's own holds. *)
+   requires the window of those bytes, which its caller's own holds, and
+   ensures that the end lies in [buf], so that its caller may add to it. *)
 let held (t : Target.t) views (r : Records.record) =
   if r.plan.inputs <> [] then
     W.unsupported "the error of %s, a record with parameters" r.codec_name;
@@ -461,7 +462,7 @@ let held (t : Target.t) views (r : Records.record) =
   in
   fn "refused"
     ~attrs:[ Inline_never; Local buf ]
-    ~requires:[ Spans (w, room) ]
+    ~requires:[ Spans (w, room); Ensures (int Int 0, Length buf) ]
     [ (Pos, buf); (Pos, off); (Pos, room) ]
     (Result (Rep Int, Err))
     (record_window t ~buf ~off ~room ~min_size w walk)
