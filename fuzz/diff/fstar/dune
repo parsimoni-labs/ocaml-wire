@@ -6,10 +6,18 @@
 ; only under BUILD_EVERPARSE=1, as the Rust form links only under
 ; BUILD_RUST=1.
 
+; The index's types, apart from what reads the proofs' results: the
+; generator links them, and F* computes the results from its output.
+
+(library
+ (name fstar_case)
+ (modules fstar_case))
+
 (library
  (name diff_fstar)
  (modules diff_fstar fstar_proofs)
  (libraries
+  fstar_case
   diff_backend
   fmt
   (select
@@ -31,7 +39,7 @@
 (library
  (name fstar_index)
  (modules fstar_index)
- (libraries diff_fstar))
+ (libraries fstar_case))
 
 (executable
  (name fuzz)
