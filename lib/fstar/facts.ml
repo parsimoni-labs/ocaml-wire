@@ -10,7 +10,8 @@ open Code
 type meaning =
   | Be of string * int  (** Big-endian bytes at a position. *)
   | Le of string * int  (** Little-endian bytes at a position. *)
-  | Bits of string * int * int  (** Bits of a value, from the low one. *)
+  | Bits of Ir.rep * string * int * int
+      (** Bits of a value of that rep, from the low one. *)
   | Shifted of meaning * int
       (** Bytes shifted up by that many bytes, which a [logor] joins to the
           bytes below them. *)
@@ -63,6 +64,15 @@ let rec unsign ~bits (x : Ir.t) : Ir.t =
       Op (r, Shr, unsign ~bits:(bits + Int64.to_int s) y, k)
   | x -> x
 
+(* [x], each variable read as the value it was bound to. *)
+let rec resolve env (x : Ir.t) =
+  match x with
+  | Var v -> (
+      match Hashtbl.find_opt env.subst v.id with
+      | Some y -> resolve env y
+      | None -> x)
+  | x -> x
+
 (* The meaning of [e], each step from the bytes of a load to fewer of them,
    or of two runs of bytes to the one they make, named in [hints] as the
    lemma that takes it: Z3 then needs no split of a word into its bytes of
@@ -97,16 +107,18 @@ let rec meaning ?(hints = ref []) env (e : Ir.t) =
       (* [to_int] keeps a pattern below 2^62 as it is. *)
       match meaning env e with
       | Some (Be (_, n) | Le (_, n)) as m when n <= 7 -> m
-      | Some (Bits (_, _, w)) as m when w <= 62 -> m
+      | Some (Bits (_, _, _, w)) as m when w <= 62 -> m
       | _ -> None)
-  | Op ((I64 | U64), Shr, x, Int (_, s)) -> (
+  (* A cut of an [int] is one of its pattern: the loads an [int] cut holds
+     are unsigned and narrower than 63 bits, so no sign comes in. *)
+  | Op (((I64 | U64 | Int) as r), Shr, x, Int (_, s)) -> (
       let s = Int64.to_int s in
       match meaning env x with
       | Some (Be (o, n)) when s mod 8 = 0 && s / 8 < n ->
           hint "be_high" o n (s / 8);
           Some (Be (o, n - (s / 8)))
       | Some (Be (_, n)) when s < 8 * n ->
-          Some (Bits (term env ~tail:false x, s, (8 * n) - s))
+          Some (Bits (r, term env ~tail:false x, s, (8 * n) - s))
       | Some (Le (o, n)) when s mod 8 = 0 && s / 8 < n ->
           hint "le_high" o n (s / 8);
           Some (Le (add_off o (s / 8), n - (s / 8)))
@@ -140,24 +152,35 @@ let rec meaning ?(hints = ref []) env (e : Ir.t) =
       | Some (Shifted (hi, k)), Some lo | Some lo, Some (Shifted (hi, k)) ->
           joined hi k lo
       | _ -> None)
-  | Op ((I64 | U64), And, x, Int (_, m)) -> (
+  | Op (((I64 | U64 | Int) as r), And, x, Int (_, m)) -> (
       match pow2_minus_1 m with
       | None -> None
       | Some k -> (
+          (* An [int] cut of a signed 32-bit load: the mask drops the sign
+             its [int] carries. *)
+          (match (r, resolve env x) with
+          | Int, Load ({ width = W32; sign = Signed; into = Int; _ } as l)
+            when k <= 32 ->
+              hints :=
+                Fmt.str "WireGen.OCaml.land_int32_low (%s) %d %Ld"
+                  (term env ~tail:false (Load { l with into = I32 }))
+                  k m
+                :: !hints
+          | _ -> ());
           let x = unsign ~bits:k x in
           match (x, meaning env x) with
           | _, Some (Be (o, n)) when k mod 8 = 0 && k / 8 < n ->
               hint "be_low" o n (k / 8);
               Some (Be (add_off o (n - (k / 8)), k / 8))
           | _, Some (Be (_, n)) when k mod 8 = 0 && k / 8 >= n -> meaning env x
-          | _, Some (Be _) -> Some (Bits (term env ~tail:false x, 0, k))
+          | _, Some (Be _) -> Some (Bits (r, term env ~tail:false x, 0, k))
           | _, Some (Le (o, n)) when k mod 8 = 0 && k / 8 <= n ->
               if k / 8 < n then hint "le_low" o n (k / 8);
               Some (Le (o, k / 8))
-          | Op ((I64 | U64), Shr, y, Int (_, s)), _ -> (
+          | Op ((I64 | U64 | Int), Shr, y, Int (_, s)), _ -> (
               match meaning env y with
               | Some (Be _) ->
-                  Some (Bits (term env ~tail:false y, Int64.to_int s, k))
+                  Some (Bits (r, term env ~tail:false y, Int64.to_int s, k))
               | _ -> None)
           | _ -> None))
   | _ -> None
@@ -165,7 +188,8 @@ let rec meaning ?(hints = ref []) env (e : Ir.t) =
 let rec meaning_text env = function
   | Be (o, n) | Le (o, (1 as n)) -> Fmt.str "be %s (%s) %d" env.buf o n
   | Le (o, n) -> Fmt.str "le %s (%s) %d" env.buf o n
-  | Bits (x, lo, w) -> Fmt.str "P.bits64 %s %d %d" x lo w
+  | Bits (Int, x, lo, w) -> Fmt.str "P.bits %s %d %d" x lo w
+  | Bits (_, x, lo, w) -> Fmt.str "P.bits64 %s %d %d" x lo w
   | Shifted (m, k) -> Fmt.str "(%s * %d)" (meaning_text env m) (1 lsl (8 * k))
 
 (* The loads of [e], each value it reads in place of its variable: the
@@ -188,6 +212,15 @@ type fact = {
   requires : string list;
   hints : string list;  (** The lemmas that split its word, in order. *)
 }
+
+(* What the loads [ls] of a fact require: that each lies in the buffer. *)
+let in_buffer env ls =
+  List.sort_uniq compare
+    (List.concat_map
+       (fun ((w : Ir.var), at, n) ->
+         let a = at_text (window env w) at in
+         [ Fmt.str "0 <= %s" a; Fmt.str "%s + %d <= P.length %s" a n env.buf ])
+       ls)
 
 (* The fact of [x], the windows it reads named [o0], [o1], ... in the
    order it reads them, so that two walks state one fact once. *)
@@ -212,24 +245,19 @@ let fact env (x : Ir.t) =
   let result =
     Option.map
       (fun m ->
+        (* A byte read little-endian is stated as the big-endian one. *)
+        (match m with
+        | Le (o, 1) ->
+            hints :=
+              Fmt.str "WireGen.Runtime.le_be_one %s (%s)" env.buf o :: !hints
+        | _ -> ());
         let about = term env ~tail:false x in
-        let requires =
-          List.sort_uniq compare
-            (List.concat_map
-               (fun ((w : Ir.var), at, n) ->
-                 let a = at_text (window env w) at in
-                 [
-                   Fmt.str "0 <= %s" a;
-                   Fmt.str "%s + %d <= P.length %s" a n env.buf;
-                 ])
-               ls)
-        in
         let roots = List.rev_map (fun (_, o) -> (o, pos_ty env)) wins in
         {
           about;
           holds = meaning_text env m;
           roots;
-          requires;
+          requires = in_buffer env ls;
           hints =
             List.fold_left
               (fun acc h -> if List.mem h acc then acc else acc @ [ h ])
@@ -275,6 +303,30 @@ let bind_args env (callee : Ir.fn) args =
       | _ -> Hashtbl.replace env.subst p.id a)
     (call_args callee args)
 
+(* The window [win] at [at] of [of_], where a callee binds it and printing
+   the caller does not: a fact names its position anew, so only its rep
+   counts. *)
+let bind_inner env (win : Ir.var) (of_ : Ir.t) at =
+  match of_ with
+  | Var o
+    when List.mem_assoc o.id env.wins && not (List.mem_assoc win.id env.wins) ->
+      let _, rep = pos_of (window env o) at "_" in
+      env.wins <- (win.id, { pos = win.name; extent = None; rep }) :: env.wins
+  | _ -> ()
+
+(* The window [v], another name of [w], where a callee binds it. *)
+let bind_alias env (v : Ir.var) (w : Ir.var) =
+  if List.mem_assoc w.id env.wins && not (List.mem_assoc v.id env.wins) then
+    env.wins <- (v.id, window env w) :: env.wins
+
+(* The facts of the values handed to the visitor in [args], cut where they
+   are handed and so bound to no variable: each is stated of its term. *)
+let arg_facts fact args =
+  List.filter_map
+    (fun (_, (a : Ir.t)) ->
+      match a with Wrap (_, (Op _ as x)) | (Op _ as x) -> fact x | _ -> None)
+    args
+
 (* The facts of the values [body] binds, and of those the functions it
    calls bind, each parameter read as its argument: the proof of a walk
    cut into functions unfolds them. *)
@@ -282,6 +334,7 @@ let of_body env (body : Ir.t) =
   let out = ref [] in
   let visiting = ref [] in
   let fact env x = try fact env x with Refused _ -> None in
+  let inner = bind_inner env in
   let rec go (e : Ir.t) =
     match e with
     | Let (v, x, b) when v.ty <> Window ->
@@ -299,12 +352,15 @@ let of_body env (body : Ir.t) =
             go callee.body;
             visiting := List.tl !visiting
         | None -> ())
-    | Let (_, _, b)
-    | Mut (_, _, b)
-    | Let_tuple (_, _, b)
-    | Within { in_ = b; _ } ->
+    | Let (v, Var w, b) when v.ty = Window ->
+        bind_alias env v w;
         go b
-    | Guard { ok; fail; _ } ->
+    | Let (_, _, b) | Mut (_, _, b) | Let_tuple (_, _, b) -> go b
+    | Within { win; of_; at; in_; _ } ->
+        inner win of_ at;
+        go in_
+    | Guard { win; of_; at; ok; fail; _ } ->
+        inner win of_ at;
         go ok;
         go fail
     | If (_, a, b) ->
@@ -317,6 +373,7 @@ let of_body env (body : Ir.t) =
     | Join { body; in_; _ } ->
         go body;
         go in_
+    | Apply (_, args) -> out := arg_facts (fact env) args @ !out
     | _ -> ()
   in
   go body;

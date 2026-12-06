@@ -379,6 +379,18 @@ let land_int32 (x:int32) (m:Prims.int)
     if x >= pow2 31 then M.lemma_mod_plus x (-1) (pow2 32);
     M.small_mod x (pow2 32)
 
+(* A 32-bit word sign-extended, then masked to its low [k] bits, is those
+   bits of the word: its sign lies above them. *)
+let land_int32_low (x:int32) (k:nat) (m:Prims.int)
+  : Lemma (requires 1 <= k /\ k <= 32 /\ m == pow2 k - 1)
+          (ensures land (int32_to_int x) m == x % pow2 k)
+  = int32_to_int_def x;
+    land_low (int32_to_int x) k;
+    if x >= pow2 31 then begin
+      M.pow2_plus (32 - k) k;
+      M.lemma_mod_plus x (- (pow2 (32 - k))) (pow2 k)
+    end
+
 let to_int_small (w:int64)
   : Lemma (requires w < pow2 62) (ensures to_int w == w) [SMTPat (to_int w)]
   = to_int_def w; M.pow2_lt_compat 63 62; M.small_mod w (pow2 63)

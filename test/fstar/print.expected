@@ -775,7 +775,8 @@ let fact0 (buf:P.buf) (o0:P.int64)
     (ensures ((P.int64_logand (P.int64_of_int (P.u16le_at buf o0)) 255) == be buf (o0) 1))
     [SMTPat ((P.int64_logand (P.int64_of_int (P.u16le_at buf o0)) 255))]
   = WireGen.Tables.tables64 ();
-    WireGen.Defs.le_low buf (o0) 2 1
+    WireGen.Defs.le_low buf (o0) 2 1;
+    WireGen.Runtime.le_be_one buf (o0)
 
 let fact1 (buf:P.buf) (o0:P.int64)
   : Lemma (requires 0 <= o0 + 1 /\ o0 + 1 + 2 <= P.length buf)
@@ -847,7 +848,8 @@ let fact0 (buf:P.buf) (o0:P.int64)
     (ensures ((P.int64_logand (P.int64_of_int (P.u16le_at buf o0)) 255) == be buf (o0) 1))
     [SMTPat ((P.int64_logand (P.int64_of_int (P.u16le_at buf o0)) 255))]
   = WireGen.Tables.tables64 ();
-    WireGen.Defs.le_low buf (o0) 2 1
+    WireGen.Defs.le_low buf (o0) 2 1;
+    WireGen.Runtime.le_be_one buf (o0)
 
 let fact1 (buf:P.buf) (o0:P.int64)
   : Lemma (requires 0 <= o0 + 1 /\ o0 + 1 + 2 <= P.length buf)
