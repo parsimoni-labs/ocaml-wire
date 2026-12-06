@@ -108,7 +108,7 @@ built-in integer `*`, so an older one no longer checks them.
 - `Plan.Proof.o1_preserves`: with and without O1 and the shared words,
   the same answer.
 - Shared words (M5, `Plan.Proof.prefix_words`): each word
-  `Emitter.shared_words` keeps for a prefix lies in `[lo, hi]`, `lo` the
+  `Wire_gen.Wide_loads.shared_words` keeps for a prefix lies in `[lo, hi]`, `lo` the
   window's start for a prefix at a constant offset and the prefix's address
   otherwise, `hi` the end of the bytes the last check covered
   (`extent at known`), so its 8 bytes are in the window; every field a word
@@ -126,9 +126,9 @@ built-in integer `*`, so an older one no longer checks them.
   `sum_of_ok`, `sum_fails_ok`), and `Plan.Proof.cancelled_ok`: the
   cancelled test `lhs > rhs` holds exactly when `pos + size > limit`.
 - `Plan.Word.word_field`: a field of `m` bytes read out of a shared 64-bit
-  big-endian load, as `Emitter.unsigned` writes it, equals the narrow
+  big-endian load, as `Lower_walk_terms.unsigned` writes it, equals the narrow
   big-endian load; `u16_be_low`, `u16_be_high`, `u16_le_low`, `u16_le_high`
-  do the same for `Emitter.u16_in_word`; `word_range` proves the range test
+  do the same for `Lower_walk_terms.u16_in_word`; `word_range` proves the range test
   of c35f9b0e (`version = 4 && ihl >= 5` is the byte in `[0x45, 0x4f]`).
 - `Plan.Frames.cursor_loop`: the cursor loop of 73591041 visits the same
   frames as the counted loop it replaced; `frames_in_buffer`: behind the
@@ -166,7 +166,7 @@ built-in integer `*`, so an older one no longer checks them.
 - `Plan.Join.join_correct`: the code after a dispatch written once, in a
   join every case jumps to with the position it ended at (`Joined`), walks
   from the state before the cases, its position a fresh variable `e` and
-  no byte known (`join_state`, Emitter.define_join), and accepts what the
+  no byte known (`join_state`, `Lower_walk.join_point`), and accepts what the
   codec accepts from that position, binding the same values and `e`, never
   faulting. Its premises are that the case bound only variables the walk
   before it had not, which `wf` gives, and that the walk's ranges name only
@@ -187,7 +187,7 @@ built-in integer `*`, so an older one no longer checks them.
 - `Plan.Expr.range_sound`: a range the model gives an expression holds of
   its value, which stays in the native int. A quotient or a remainder
   (`quot`, `rem`) is OCaml's, rounded towards zero, and 0 where the divisor
-  is 0, as `Emitter.divide` writes it. Its range is `Wire_gen.Plan.range`'s: for
+  is 0, as `Lower_walk_terms.unsigned_divide` writes it. Its range is `Wire_gen.Plan.range`'s: for
   a dividend that is not negative, `[lo / hi', hi / lo']` and
   `[0, min hi (hi' - 1)]` by a positive divisor, and `[0, hi]` by one that
   may be 0. A span whose size divides is then left to the next check, or
@@ -214,25 +214,26 @@ built-in integer `*`, so an older one no longer checks them.
 
 ## How the model maps to the code
 
-The functions are those of `lib/ocaml/emitter.ml` and `lib/gen/plan.ml` on the
-O1 lane's branch at 114c5dc3; this branch starts before it.
+The functions are those of `lib/gen/plan.ml` and of the lowering of a walk,
+`lib/gen/lower_walk.ml`, `lower_walk_leaves.ml` and `lower_walk_terms.ml`,
+named below without their `Wire_gen.` prefix.
 
 | Model | Code |
 | --- | --- |
-| `Plan.Scan.node`: `Prefix`, `Span`, `Test`, `Tail`, `Gate`, `Region`, `Join`, `Close` | `Wire_gen.Plan` nodes `Prefix`, `Span`, `Test`, `Tail`, `Gate` runs and `Region`; `Join` marks where `Emitter.dispatch` joins, `Close` where a region's contents end |
-| `tail_size`, `zeros`, `nul_end`, `bind_tail` | `Emitter.tail`, `Wire_runtime.Unchecked.zeros` and `nul_end`, the range `Wire_gen.Plan.tail` gives a tail's size |
-| `exec` | `Emitter.walk` / `step` |
-| `win`, `frame` | the walk's `base` and `limit`, and those `step`'s `Region` case restores |
-| `ahead`, the `Prefix` guard, `known` | `Emitter.ahead`, `Emitter.bound`, the `known` field |
-| `choose`, `load_words`, `prefix_reads`, `held` | `Emitter.shared_words`, `Emitter.load_words`, `Emitter.prefix`, the `held` field |
-| `from_words`, `word_field` | `Emitter.unsigned` with a word (`Boxed`) |
-| `span_size`, `outside`, `room_expr` | `Emitter.span`, `Emitter.outside` |
-| `cancelled`, `pos_sum` | `Emitter.cancelled`, `Emitter.pos_sum` |
-| `checks_next`, `hoisted`, the `Gate` case | `Emitter.checks_next`, `Emitter.hoisted`, `Emitter.hoist_bound` |
-| `end_range`, `size_range`, `bind_span` | `Emitter.end_range`, `Emitter.bind_span` |
-| `region_range`, `ends_exact`, `region_start` | the `lo, hi` of `Emitter.step`'s `Region` case, `Emitter.close_region`, `Emitter.region_start` |
+| `Plan.Scan.node`: `Prefix`, `Span`, `Test`, `Tail`, `Gate`, `Region`, `Join`, `Close` | `Wire_gen.Plan` nodes `Prefix`, `Span`, `Test`, `Tail`, `Gate` runs and `Region`; `Join` marks where `Lower_walk.dispatch` joins, `Close` where a region's contents end |
+| `tail_size`, `zeros`, `nul_end`, `bind_tail` | `Lower_walk_leaves.tail`, `Wire_runtime.Unchecked.zeros` and `nul_end`, the range `Wire_gen.Plan.tail` gives a tail's size |
+| `exec` | `Lower_walk.walk` / `step` |
+| `win`, `frame` | the walk's `base` and `limit`, and those `Lower_walk.region` restores |
+| `ahead`, the `Prefix` guard, `known` | `Lower_walk_leaves.ahead`, `Lower_walk_terms.bound`, the `known` field |
+| `choose`, `load_words`, `prefix_reads`, `held` | `Wide_loads.shared_words`, `Lower_walk_leaves.load_words`, `Lower_walk_leaves.prefix`, the `held` field |
+| `from_words`, `word_field` | `Lower_walk_terms.unsigned` with a word (`Boxed`) |
+| `span_size`, `outside`, `room_expr` | `Lower_walk_leaves.span`, `Lower_walk.outside` |
+| `cancelled`, `pos_sum` | `Lower_walk_leaves.cancelled`, `Lower_walk_leaves.pos_sum` |
+| `checks_next`, `hoisted`, the `Gate` case | `Lower_walk.checks_next`, `Dispatch_tree.hoisted`, `Lower_walk.hoist` |
+| `end_range`, `size_range`, `bind_span` | `Lower_walk_leaves.end_range`, `Lower_walk_leaves.span` |
+| `region_range`, `ends_exact`, `region_start` | the `lo, hi` of `Lower_walk.region`, its test of where the contents end (`close`), `Lower_walk.region_start` |
 | `nonnegative`, `refine`, `range` | `Wire_gen.Plan.nonnegative_in`, `Wire_gen.Plan.refined`, `Wire_gen.Plan.range` / `corners` |
-| `quot`, `rem`, `divides_plain`, `Low` | `Emitter.divide`, its test of `Wire_gen.Plan.range`, `Emitter.expr`'s casts |
+| `quot`, `rem`, `divides_plain`, `Low` | `Lower_walk_terms.unsigned_divide`, its test of `Wire_gen.Plan.range`, `Lower_walk_terms.expr`'s casts |
 | `Plan.Sum` | `Wire_gen.Plan.sum_*` |
 | `ev` | `Wire_runtime.Arith` (checked); plain code where `fits` |
 | `Plan.Index`: `index_loop`, `next`, `known`, `known_u`, `within`, `unrolled` | `Lower_loops.index_main`, `index_next`, `index_known`, `_within`, `index_plain` |
@@ -321,7 +322,7 @@ O1 lane's branch at 114c5dc3; this branch starts before it.
   decides on `Wire_gen.Plan.range`, which bounds more expressions. A quotient or
   a remainder with an operand that may be negative has no range in the
   model, and the 64-bit unsigned division of a value past the native int
-  (`Emitter.wide`) is not modelled.
+  (`Lower_walk_terms.wide`) is not modelled.
 - That a `sizeof` is the constant 3D gives it (`Wire_gen.Plan.sizeof_this`): the
   plan holds the literal, and the differential tests compare it.
 - The int64 form of the step scanner (`Boxed`) runs `exec` over
@@ -376,7 +377,7 @@ at offset 2. `bind_span_ok` then fails: the invariant
 `position + known <= len` no longer holds after a span.
 
 The mutants `word-past-check`, `word-before-window` and `held-leak` take
-out of `Emitter.shared_words` and the region walk, in turn, the test that
+out of `Wire_gen.Wide_loads.shared_words` and the region walk, in turn, the test that
 a word ends by the last checked byte, the `max lo` that keeps it from
 starting before the window or the prefix, and the clearing of `held` on
 entering a region. Each makes `Plan.Proof` fail, and its witness runs the
