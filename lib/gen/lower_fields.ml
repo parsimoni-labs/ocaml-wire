@@ -119,15 +119,24 @@ let raw win (f : field) : Ir.t =
    that the accessors of the fields beside it load too; with [words], a word
    of 32 bits through the 64-bit load held in that rep. *)
 let raw_in ~wide ~words ~known win (f : field) : Ir.t =
-  let word16 at (e : T.endian) =
+  let word16 ~whole at (e : T.endian) =
     let load32 k = load ~sign:Signed win k 4 e in
-    let high x = Ir.Op (Int, Shr, x, int 16) in
+    (* The high half of a whole word shifted down in the 32-bit word before
+       it is widened, which leaves its mask to [part]; a bitfield's shifted
+       down in the widened [int], where ocamlopt folds the two shifts and
+       the tag into one. *)
+    let high k =
+      if whole then
+        Lower_walk.conv ~from:I32 ~into:Int
+          (Ir.Op (I32, Shr, load ~sign:Signed ~into:I32 win k 4 e, int 16))
+      else Ir.Op (Int, Shr, load32 k, int 16)
+    in
     match e with
     | (Big | Little) when not wide -> None
     | Big when at >= 2 -> Some (load32 (at - 2))
-    | Big when at + 4 <= known -> Some (high (load32 at))
+    | Big when at + 4 <= known -> Some (high at)
     | Little when at + 4 <= known -> Some (load32 at)
-    | Little when at >= 2 -> Some (high (load32 (at - 2)))
+    | Little when at >= 2 -> Some (high (at - 2))
     | _ -> None
   in
   let part x ~shift ~width =
@@ -155,13 +164,13 @@ let raw_in ~wide ~words ~known win (f : field) : Ir.t =
   in
   match f.store with
   | Int { width = 16; signed = false; endian } -> (
-      match word16 f.offset endian with
+      match word16 ~whole:true f.offset endian with
       | Some x -> part x ~shift:0 ~width:16
       | None -> raw win f)
   | Int { width = 32; signed = false; endian } -> (
       match word32 f.offset endian with Some x -> x | None -> raw win f)
   | Bits { base = U16 e; shift; width } -> (
-      match word16 f.offset e with
+      match word16 ~whole:false f.offset e with
       | Some x -> part x ~shift ~width
       | None -> raw win f)
   | _ -> raw win f
