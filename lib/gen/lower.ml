@@ -273,6 +273,63 @@ let rec live items =
   in
   if count pruned = count items then items else live pruned
 
+(* {1 Conversions}
+
+   A function takes its positions as [int] and a load answers one, which a
+   walk widens where it holds values as [int64] or [int64_u]. A constant
+   widened or narrowed is the constant, an [int] widened and narrowed back
+   is the [int], and a signed comparison of [int]s widened, or of one and a
+   constant, compares the [int]s: sign extension keeps their order. The
+   tree says each once, so every printer writes the shorter code. The
+   fold's walks keep their comparisons as they hold them: compared as
+   [int]s, the OxCaml fold of the stack counts 0.3 more instructions a
+   packet. *)
+
+(* A constant every rep holds alike, where an [int] has 31 bits too. *)
+let small n =
+  Int64.compare n (-0x4000_0000L) >= 0 && Int64.compare n 0x4000_0000L < 0
+
+(* [e], held as [r], as the [int] it widens, where it is one. *)
+let widened (r : Ir.rep) : Ir.t -> Ir.t option = function
+  | Conv { from = Int; into; e; _ } when into = r -> Some e
+  | Int (_, n) when small n -> Some (Ir.Int (Int, n))
+  | _ -> None
+
+let rec narrow ~cmp (e : Ir.t) : Ir.t =
+  match Ir.map (narrow ~cmp) e with
+  | Conv { into; sign; e = Int (_, n); _ }
+    when small n && (sign = Signed || Int64.compare n 0L >= 0) ->
+      Int (into, n)
+  | Conv
+      {
+        from = (I64 | U64) as w;
+        into = Int;
+        e = Conv { from = Int; into; e; _ };
+        _;
+      }
+    when into = w ->
+      e
+  | Cmp (((I64 | U64) as r), Signed, c, a, b) as e when cmp -> (
+      match (a, b, widened r a, widened r b) with
+      | Int _, Int _, _, _ -> e
+      | _, _, Some x, Some y -> Cmp (Int, Signed, c, x, y)
+      | _ -> e)
+  | e -> e
+
+let narrow_fn ~cmp (f : Ir.fn) =
+  let req : Ir.req -> Ir.req = function
+    | Is (x, e) -> Is (x, narrow ~cmp e)
+    | Decreases (x, e) -> Decreases (x, narrow ~cmp e)
+    | r -> r
+  in
+  { f with body = narrow ~cmp f.body; requires = List.map req f.requires }
+
+let rec narrow_item ~cmp : Ir.item -> Ir.item = function
+  | Fn f -> Fn (narrow_fn ~cmp f)
+  | Rec fs -> Rec (List.map (narrow_fn ~cmp) fs)
+  | Sub (m, l) -> Sub (m, List.map (narrow_item ~cmp) l)
+  | i -> i
+
 (* One concatenation, in this order: the types, these members, the members of
    the records, the steps of the folds, the loops, the reductions: a fold's
    steps sit with the loops that call them, after the views. Each lane adds
@@ -309,7 +366,10 @@ let lowered target (Decl.T d as decl) =
     items target decl ~types ~readers:others ~left ~why
   in
   let types = with_held held types in
-  let items = types @ checks @ records @ steps @ loops @ reductions in
+  let items =
+    List.map (narrow_item ~cmp:true) (types @ checks @ records)
+    @ List.map (narrow_item ~cmp:false) (steps @ loops @ reductions)
+  in
   (* The functions the module keeps are cut; those {!close} leaves out keep
      their walk whole, so that no function cut out of one is left behind. *)
   let kept =

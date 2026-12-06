@@ -432,8 +432,9 @@ values the tests read are `int64_u`, as in the check, and the value an
 accessor returns is read as an `int`. A record placed after a record of
 variable size is placed by that record's `end_at`, the walk of its spans to
 its end. The views of a run of optional fields, or of optional fields nested
-inside each other, cost about 55 lines and 370 words of code per field, on
-either target: a module per level, each accessor walking only its record.
+inside each other, cost about 130 lines and 750 to 880 words of code per
+field, on either target: a module per level, each accessor walking only
+its record.
 The walk that finds the error is cut the same way: the module of each
 record a field holds has a member `refused buf off room`, which answers
 where the record at `off` ends in the `room` bytes after it, or the first
@@ -651,7 +652,15 @@ and the members `refused` of the records a field holds. That walk runs
 once, on a record already refused, and allocates the error it answers, so
 it holds both as `int` on every target: written with `int64_u`, the
 error walk of 32 nested optional fields took 6,502 words, 1,795 more than
-on OCaml.
+on OCaml. A function takes its positions as `int`, and a load
+answers one, so a walk that holds `int64_u` widens them. The tree drops
+a conversion that changes nothing: a constant converted is the constant,
+an `int` widened and narrowed back is the `int`, and a signed comparison
+of `int`s widened, or of one and a constant, compares the `int`s, as sign
+extension keeps their order. The fold's walks keep their comparisons as
+they hold them: compared as `int`s, the OxCaml fold of the stack counts
+0.3 more instructions a packet (`bench-rust-count`, `fold, selected
+fields`, 75.5 against 75.2 on `fixed64-random`).
 
 The stock compiler tags an `int`, so each field taken out of a word and each
 operation on it costs an instruction or two for the tag. An `int64` that is
