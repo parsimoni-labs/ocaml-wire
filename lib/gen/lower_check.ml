@@ -406,10 +406,41 @@ let framed ~off ~room ~min_size body =
               (Pos, Var res);
             ] ) )
 
+(* [walk], an answer of the member [refused] of a record of [min_size]
+   bytes, in the window [w] of the [room] bytes at [off] of [buf] that the
+   member requires. *)
+let record_window (t : Target.t) ~buf ~off ~room ~min_size w walk =
+  if t.slices then
+    (* A slice is as long as its window: a guard cuts the record's. *)
+    let frame =
+      eof ~at:(Var off) ~expected:(int Int min_size) ~got:(Var room)
+    in
+    framed ~off ~room ~min_size
+      (Ir.Guard
+         {
+           win = w;
+           of_ = Var buf;
+           at = Var off;
+           len = Var room;
+           fails = Bool false;
+           rest = None;
+           ok = walk;
+           fail = Ir.Make (error_ctor t, [ frame ]);
+         })
+  else
+    Ir.Within
+      {
+        win = w;
+        of_ = Var buf;
+        at = Var off;
+        known = 0;
+        in_ = framed ~off ~room ~min_size walk;
+      }
+
 (* The member [refused] of the module of the record [r]: where the record at
-   [off] in [buf] ends in the [room] bytes after it, [off] and [room] in
-   [buf], or the codec's first error in it, an end of input the record's
-   own where it does not fit. *)
+   [off] in [buf] ends in the [room] bytes after it, or the codec's first
+   error in it, an end of input the record's own where it does not fit. It
+   requires the window of those bytes, which its caller's own holds. *)
 let held (t : Target.t) views (r : Records.record) =
   if r.plan.inputs <> [] then
     W.unsupported "the error of %s, a record with parameters" r.codec_name;
@@ -428,25 +459,12 @@ let held (t : Target.t) views (r : Records.record) =
         let at = W.conv ~from:t.pos ~into:Int (W.position wk p) in
         Ir.Make ("Ok", [ Ir.Op (Int, Add, Var off, at) ]))
   in
-  let frame got = eof ~at:(Var off) ~expected:(int Int min_size) ~got in
-  let body =
-    Ir.Guard
-      {
-        win = w;
-        of_ = Var buf;
-        at = Var off;
-        len = Var room;
-        fails = Bool false;
-        rest = None;
-        ok = walk;
-        fail = fail (frame (Var room));
-      }
-  in
   fn "refused"
     ~attrs:[ Inline_never; Local buf ]
+    ~requires:[ Spans (w, room) ]
     [ (Pos, buf); (Pos, off); (Pos, room) ]
     (Result (Rep Int, Err))
-    (framed ~off ~room ~min_size body)
+    (record_window t ~buf ~off ~room ~min_size w walk)
 
 (* The members [refused] of the modules of the records [root] reaches,
    each by the name of its module. *)
