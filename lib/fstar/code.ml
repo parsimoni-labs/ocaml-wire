@@ -1381,9 +1381,6 @@ let guarded (f : Ir.fn) =
           within [ b.id ] [] (Some k) body
       | body -> within [ b.id ] [] None body)
 
-let entry f =
-  match guarded f with Some (p, n, None) -> Some (p, n) | _ -> None
-
 (* What the body of [f] takes as given of the position [v] it opens its
    window at: the window there holds the bytes it knows, where its guard
    holds. *)

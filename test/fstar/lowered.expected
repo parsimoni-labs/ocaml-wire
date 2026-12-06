@@ -15,11 +15,10 @@ Tiny OCaml
   size: printed
   fold_step_within: printed, StepProof
   fold_step: printed, StepProof
+  fold_step_index_frame: printed, FramesProof
   fold_step_frames_short: refused, a While without a Decreases measure: F* cannot prove it ends
-  step_frames_record: printed, FramesProof
   fold_step_frames: refused, Call of fold_step_frames_short, which F* does not model
   fold_step_index_known: printed
-  fold_step_index_frame: printed
   fold_step_index: refused, Array: F* has no model of an index of frames
   step_back_record: printed
   fold_step_back: refused, a While without a Decreases measure: F* cannot prove it ends
@@ -46,10 +45,9 @@ Tiny OxCaml
   size: printed
   fold_step_within: printed, OxStepProof
   fold_step: printed, OxStepProof
-  step_frames_record: printed, OxFramesProof
+  fold_step_index_frame: printed, OxFramesProof
   fold_step_frames: refused, a While without a Decreases measure: F* cannot prove it ends
   fold_step_index_known: printed
-  fold_step_index_frame: printed
   fold_step_index: refused, Array: F* has no model of an index of frames
   step_back_record: printed
   fold_step_back: refused, a While without a Decreases measure: F* cannot prove it ends
@@ -59,7 +57,7 @@ Tiny OxCaml
   frame_error: refused, Array: F* has no model of an index of frames
   fold: refused, Array: F* has no model of an index of frames
   iter: refused, Array: F* has no model of an index of frames
-Tiny files: Tiny.Flat.fsti Tiny.Flat.fst Tiny.Visitor.fsti Tiny.Step.fst Tiny.StepProof.fsti Tiny.StepProof.fst Tiny.Frames.fst Tiny.FramesProof.fsti Tiny.FramesProof.fst Tiny.WriteProof.fst Tiny.CheckProof.fst Tiny.RoundTrip.fst Tiny.OxStep.fst Tiny.OxStepProof.fsti Tiny.OxStepProof.fst Tiny.OxFrames.fst Tiny.OxFramesProof.fsti Tiny.OxFramesProof.fst Tiny.OxWriteProof.fst Tiny.OxCheckProof.fst Tiny.OxRoundTrip.fst
+Tiny files: Tiny.Flat.fsti Tiny.Flat.fst Tiny.Visitor.fsti Tiny.Step.fst Tiny.StepProof.fsti Tiny.StepProof.fst Tiny.FramesProof.fsti Tiny.FramesProof.fst Tiny.WriteProof.fst Tiny.CheckProof.fst Tiny.RoundTrip.fst Tiny.OxStep.fst Tiny.OxStepProof.fsti Tiny.OxStepProof.fst Tiny.OxFramesProof.fsti Tiny.OxFramesProof.fst Tiny.OxWriteProof.fst Tiny.OxCheckProof.fst Tiny.OxRoundTrip.fst
 Ethernet OCaml
   min_size: printed
   check': printed
@@ -77,11 +75,10 @@ Ethernet OCaml
   size: refused, Named record: the type it names is not printed, refused for its own node
   fold_step_within: printed, StepProof
   fold_step: printed, StepProof
+  fold_step_index_frame: printed, FramesProof
   fold_step_frames_short: refused, a While without a Decreases measure: F* cannot prove it ends
-  step_frames_record: printed, FramesProof
   fold_step_frames: refused, Call of fold_step_frames_short, which F* does not model
   fold_step_index_known: printed
-  fold_step_index_frame: printed
   fold_step_index: refused, Array: F* has no model of an index of frames
   step_back_record: printed
   fold_step_back: refused, a While without a Decreases measure: F* cannot prove it ends
@@ -108,10 +105,9 @@ Ethernet OxCaml
   size: refused, Named record: the type it names is not printed, refused for its own node
   fold_step_within: printed, OxStepProof
   fold_step: printed, OxStepProof
-  step_frames_record: printed, OxFramesProof
+  fold_step_index_frame: printed, OxFramesProof
   fold_step_frames: refused, a While without a Decreases measure: F* cannot prove it ends
   fold_step_index_known: printed
-  fold_step_index_frame: printed
   fold_step_index: refused, Array: F* has no model of an index of frames
   step_back_record: printed
   fold_step_back: refused, a While without a Decreases measure: F* cannot prove it ends
@@ -121,7 +117,7 @@ Ethernet OxCaml
   frame_error: refused, Array: F* has no model of an index of frames
   fold: refused, Array: F* has no model of an index of frames
   iter: refused, Array: F* has no model of an index of frames
-Ethernet files: Ethernet.Flat.fsti Ethernet.Flat.fst Ethernet.Visitor.fsti Ethernet.Step.fst Ethernet.StepProof.fsti Ethernet.StepProof.fst Ethernet.Frames.fst Ethernet.FramesProof.fsti Ethernet.FramesProof.fst Ethernet.WriteProof.fst Ethernet.CheckProof.fst Ethernet.OxStep.fst Ethernet.OxStepProof.fsti Ethernet.OxStepProof.fst Ethernet.OxFrames.fst Ethernet.OxFramesProof.fsti Ethernet.OxFramesProof.fst Ethernet.OxWriteProof.fst Ethernet.OxCheckProof.fst
+Ethernet files: Ethernet.Flat.fsti Ethernet.Flat.fst Ethernet.Visitor.fsti Ethernet.Step.fst Ethernet.StepProof.fsti Ethernet.StepProof.fst Ethernet.FramesProof.fsti Ethernet.FramesProof.fst Ethernet.WriteProof.fst Ethernet.CheckProof.fst Ethernet.OxStep.fst Ethernet.OxStepProof.fsti Ethernet.OxStepProof.fst Ethernet.OxFramesProof.fsti Ethernet.OxFramesProof.fst Ethernet.OxWriteProof.fst Ethernet.OxCheckProof.fst
 Gate OCaml
   min_size: printed
   check_o_a: printed
@@ -148,14 +144,12 @@ Gate OCaml
   step_x: printed
   fold_step_within: printed, StepProof
   fold_step: printed, StepProof
+  step_index_o: printed
+  fold_step_index_frame: printed, FramesProof
   fold_step_frames_short: refused, a While without a Decreases measure: F* cannot prove it ends
-  step_frames_o: printed
-  step_frames_record: printed, FramesProof
   fold_step_frames: refused, Call of fold_step_frames_short, which F* does not model
   fold_step_index_known: printed
   fold_step_index_ahead: printed
-  step_index_o: printed
-  fold_step_index_frame: printed
   fold_step_index: refused, Array: F* has no model of an index of frames
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
   window_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
@@ -190,13 +184,11 @@ Gate OxCaml
   step_x: printed
   fold_step_within: printed, OxStepProof
   fold_step: printed, OxStepProof
-  step_frames_o: printed
-  step_frames_record: printed, OxFramesProof
+  step_index_o: printed
+  fold_step_index_frame: printed, OxFramesProof
   fold_step_frames: refused, a While without a Decreases measure: F* cannot prove it ends
   fold_step_index_known: printed
   fold_step_index_ahead: printed
-  step_index_o: printed
-  fold_step_index_frame: printed
   fold_step_index: refused, Array: F* has no model of an index of frames
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
   window_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
@@ -205,7 +197,7 @@ Gate OxCaml
   frame_error: refused, Array: F* has no model of an index of frames
   fold: refused, Array: F* has no model of an index of frames
   iter: refused, Array: F* has no model of an index of frames
-Gate files: Gate.Flat.fsti Gate.Flat.fst Gate.Visitor.fsti Gate.Step.fst Gate.StepProof.fsti Gate.StepProof.fst Gate.Frames.fst Gate.FramesProof.fsti Gate.FramesProof.fst Gate.CheckProof.fst Gate.OxStep.fst Gate.OxStepProof.fsti Gate.OxStepProof.fst Gate.OxFrames.fst Gate.OxFramesProof.fsti Gate.OxFramesProof.fst Gate.OxCheckProof.fst
+Gate files: Gate.Flat.fsti Gate.Flat.fst Gate.Visitor.fsti Gate.Step.fst Gate.StepProof.fsti Gate.StepProof.fst Gate.FramesProof.fsti Gate.FramesProof.fst Gate.CheckProof.fst Gate.OxStep.fst Gate.OxStepProof.fsti Gate.OxStepProof.fst Gate.OxFramesProof.fsti Gate.OxFramesProof.fst Gate.OxCheckProof.fst
 Region OCaml
   min_size: printed
   check_o_a: printed
@@ -233,16 +225,13 @@ Region OCaml
   step_x: printed
   fold_step_within: printed, StepProof
   fold_step: printed, StepProof
+  step_index_o_x: printed
+  step_index_x: printed
+  fold_step_index_frame: printed, FramesProof
   fold_step_frames_short: refused, a While without a Decreases measure: F* cannot prove it ends
-  step_frames_span: printed
-  step_frames_x: printed
-  step_frames_record: printed, FramesProof
   fold_step_frames: refused, Call of fold_step_frames_short, which F* does not model
   fold_step_index_known: printed
   fold_step_index_ahead: printed
-  step_index_o_x: printed
-  step_index_x: printed
-  fold_step_index_frame: printed
   fold_step_index: refused, Array: F* has no model of an index of frames
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
   window_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
@@ -278,15 +267,12 @@ Region OxCaml
   step_x: printed
   fold_step_within: printed, OxStepProof
   fold_step: printed, OxStepProof
-  step_frames_span: printed
-  step_frames_x: printed
-  step_frames_record: printed, OxFramesProof
+  step_index_o_x: printed
+  step_index_x: printed
+  fold_step_index_frame: printed, OxFramesProof
   fold_step_frames: refused, a While without a Decreases measure: F* cannot prove it ends
   fold_step_index_known: printed
   fold_step_index_ahead: printed
-  step_index_o_x: printed
-  step_index_x: printed
-  fold_step_index_frame: printed
   fold_step_index: refused, Array: F* has no model of an index of frames
   fold_step_seq: refused, Ref: F* has no model of a reference a callee assigns
   window_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
@@ -295,4 +281,4 @@ Region OxCaml
   frame_error: refused, Array: F* has no model of an index of frames
   fold: refused, Array: F* has no model of an index of frames
   iter: refused, Array: F* has no model of an index of frames
-Region files: Region.Flat.fsti Region.Flat.fst Region.Visitor.fsti Region.Step.fst Region.StepProof.fsti Region.StepProof.fst Region.Frames.fst Region.FramesProof.fsti Region.FramesProof.fst Region.CheckProof.fst Region.OxStep.fst Region.OxStepProof.fsti Region.OxStepProof.fst Region.OxFrames.fst Region.OxFramesProof.fsti Region.OxFramesProof.fst Region.OxCheckProof.fst
+Region files: Region.Flat.fsti Region.Flat.fst Region.Visitor.fsti Region.Step.fst Region.StepProof.fsti Region.StepProof.fst Region.FramesProof.fsti Region.FramesProof.fst Region.CheckProof.fst Region.OxStep.fst Region.OxStepProof.fsti Region.OxStepProof.fst Region.OxFramesProof.fsti Region.OxFramesProof.fst Region.OxCheckProof.fst

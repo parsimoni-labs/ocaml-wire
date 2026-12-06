@@ -51,18 +51,10 @@ let test_layout () =
            "OxStep.fst";
            "OxStepProof.fsti";
            "OxStepProof.fst";
-           "Frames.fst";
            "FramesProof.fsti";
            "FramesProof.fst";
-           "Index.fst";
-           "IndexProof.fsti";
-           "IndexProof.fst";
-           "OxFrames.fst";
            "OxFramesProof.fsti";
            "OxFramesProof.fst";
-           "OxIndex.fst";
-           "OxIndexProof.fsti";
-           "OxIndexProof.fst";
            "WriteProof.fst";
            "OxWriteProof.fst";
            "CheckProof.fst";

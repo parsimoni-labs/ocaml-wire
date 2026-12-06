@@ -103,16 +103,59 @@ let step ~ox outs body =
   in
   [ within; fold ]
 
-(* A walk of a frame of [need] bytes at [base] that the loop knows. *)
-let frame ~name ~need outs body =
-  let buf = var "buf" Window and base = var "base" Window in
+(* The walk of a frame the loops over slots and over an index share: the
+   [stop] bytes at [base], where [known] a frame the loop knows to hold
+   [need] bytes, which [body] reads as the window [g], and the walk of
+   [fold_step_within] otherwise. *)
+let frame ~ox ~need outs body =
+  let pos : rep = if ox then U64 else Int in
+  let buf = var "buf" Window and length = var "length" (Rep pos) in
+  let known = var "known" Bool in
+  let base = var "base" (Rep pos) and stop = var "stop" (Rep pos) in
   let current = var "current" acc in
   let f, invalid, vis = visitor outs in
-  fn name
-    ([ (Pos, buf); (Pos, base); (Pos, current) ] @ vis)
-    ~requires:[ Holds (base, need) ]
+  let g = var "g" Window in
+  let length_of b : Ir.t =
+    if ox then Conv { from = Int; into = U64; sign = Signed; e = Length b }
+    else Length b
+  in
+  let to_int x : Ir.t =
+    if ox then Conv { from = U64; into = Int; sign = Signed; e = Var x }
+    else Var x
+  in
+  fn "fold_step_index_frame"
+    ([
+       (Pos, buf);
+       (Lab "length", length);
+       (Lab "known", known);
+       (Lab "base", base);
+       (Lab "stop", stop);
+       (Lab "current", current);
+     ]
+    @ vis)
+    ~requires:[ Is (length, length_of buf); Spans (g, stop) ]
     acc
-    (body ~base ~current ~f ~invalid)
+    (If
+       ( Var known,
+         Within
+           {
+             win = g;
+             of_ = Var buf;
+             at = Var base;
+             known = need;
+             in_ = body ~base:g ~current ~f ~invalid;
+           },
+         Call
+           ( "fold_step_within",
+             [
+               (Pos, Var buf);
+               (Pos, Var length);
+               (Pos, to_int base);
+               (Pos, to_int stop);
+               (Pos, Var current);
+               (Lab "f", Var f);
+               (Opt "invalid", Var invalid);
+             ] ) ))
 
 let guard ~win ~of_ ~at ~len ~fails ~fail ok =
   Guard { win; of_ = Var of_; at; len; fails; rest = None; ok; fail }
@@ -156,8 +199,8 @@ let tiny_step ~ox =
         ~fail:(refuse invalid init)
         (tiny_fields ~ox w ~init ~f ~invalid))
 
-let tiny_frames ~ox name =
-  frame ~name ~need:3 tiny_outs (fun ~base ~current ~f ~invalid ->
+let tiny_frame ~ox =
+  frame ~ox ~need:3 tiny_outs (fun ~base ~current ~f ~invalid ->
       tiny_fields ~ox base ~init:current ~f ~invalid)
 
 (* What a module holds beside the fold: a record, a size, an accessor of a
@@ -353,10 +396,7 @@ let tiny ~ox =
           tiny_checked ~ox "decode";
         ]
       @ tiny_step ~ox
-      @ [
-          tiny_frames ~ox "step_frames_record";
-          tiny_frames ~ox "step_index_record";
-        ];
+      @ [ tiny_frame ~ox ];
   }
 
 (* {1 Ethernet} *)
@@ -379,8 +419,8 @@ let ethernet =
             ~fails:(lt Int (Var stop) (int 14))
             ~fail:(refuse invalid init) (fields w ~init ~f))
       @ [
-          frame ~name:"step_frames_record" ~need:14 eth_outs
-            (fun ~base ~current ~f ~invalid:_ -> fields base ~init:current ~f);
+          frame ~ox:false ~need:14 eth_outs (fun ~base ~current ~f ~invalid:_ ->
+              fields base ~init:current ~f);
         ];
   }
 

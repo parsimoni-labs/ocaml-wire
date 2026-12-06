@@ -131,7 +131,24 @@ let load ~from ~into : Ir.t -> Ir.t option = function
   | Load ({ at; _ } as l) when at = from -> Some (Load { l with at = into })
   | _ -> None
 
-let mutants =
+(* The values the visitor is handed as the outputs [a] and [b], swapped. *)
+let swap a b : Ir.t -> Ir.t option = function
+  | Apply (f, args)
+    when List.mem_assoc (Ir.Lab a) args && List.mem_assoc (Ir.Lab b) args ->
+      let x = List.assoc (Ir.Lab a) args and y = List.assoc (Ir.Lab b) args in
+      Some
+        (Apply
+           ( f,
+             List.map
+               (function
+                 | Ir.Lab l, _ when l = a -> (Ir.Lab l, y)
+                 | Ir.Lab l, _ when l = b -> (Ir.Lab l, x)
+                 | arg -> arg)
+               args ))
+  | _ -> None
+
+(* Mutants of the step walk. *)
+let step_mutants =
   let walk = [ "fold_step_within" ] in
   [
     (* IPv4's step walk with ihl the low three bits of its byte, not four:
@@ -167,6 +184,12 @@ let mutants =
       site = load ~from:0 ~into:1;
       refused = "OxStepProof.fst";
     };
+  ]
+
+(* Mutants of the walk of a frame the loops over slots and over an index
+   share. *)
+let frame_mutants =
+  [
     (* The walk of a frame Region's OxCaml loops know to hold two bytes,
        its [tag] read ahead, with the 16-bit load [len] is the high byte of
        read past those two bytes: the walk itself must not verify. *)
@@ -178,6 +201,18 @@ let mutants =
       calls = false;
       site = word ~from:0 ~into:2;
       refused = "OxStep.fst";
+    };
+    (* The walk of a frame of Region's loops, where o is absent, handing
+       the visitor tag as len and len as tag: the walk types, and the
+       frame's proof must fail. *)
+    {
+      name = "RegionSwapMutant";
+      of_ = "Region";
+      target = Wire_gen.Target.ocaml;
+      roots = [ "step_index_x" ];
+      calls = false;
+      site = swap "tag" "len";
+      refused = "FramesProof.fst";
     };
   ]
 
@@ -208,4 +243,4 @@ let () =
     (fun (Proved.Codec (name, c)) ->
       emit dir name c (Wire_fstar.files ~codec:name (declared name c)))
     Proved.all;
-  List.iter (emit_mutant dir) mutants
+  List.iter (emit_mutant dir) (step_mutants @ frame_mutants)
