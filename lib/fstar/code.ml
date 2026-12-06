@@ -1742,6 +1742,11 @@ let ensured env (f : Ir.fn) ret =
 (* [f] as F*: a function that writes its buffer answers the bytes it leaves,
    of the same length; one that may raise Invalid_argument is [Pure] and
    requires [<f>_pre], defined before it, under which it does not. *)
+(* [f]'s body as F*: a writer's is the state of its buffer after it. *)
+let body env (f : Ir.fn) =
+  if writes env f then state env [ buffer_var ] f.body
+  else term env ~tail:true f.body
+
 let print_fn ~ox sc (f : Ir.fn) =
   let env ~ox sc =
     let env = env ~ox sc in
@@ -1773,17 +1778,14 @@ let print_fn ~ox sc (f : Ir.fn) =
   let bs = binders env f in
   let root = root_view env f in
   let writes = writes env f in
-  let ret, body =
+  let ret =
     if writes then (
       if f.ret <> Unit then Refusal.refuse Store_answers;
-      let ret = Fmt.str "(b:P.buf{P.length b == P.length %s})" env.buf0 in
-      env.ret <- ret;
-      (ret, state env [ buffer_var ] f.body))
-    else
-      let ret = ensured env f (ty env f.ret) in
-      env.ret <- ret;
-      (ret, term env ~tail:true f.body)
+      Fmt.str "(b:P.buf{P.length b == P.length %s})" env.buf0)
+    else ensured env f (ty env f.ret)
   in
+  env.ret <- ret;
+  let body = body env f in
   let ret =
     match pre with
     | None -> ret

@@ -138,28 +138,35 @@ let reads (tm : Ir.t -> string) v st =
       ([ (0, n, c, 8 * n) ], Fmt.str "Pk.be_set_be_whole s o %d %s;\n    " n v)
   in
   let rep = match st.value with Op (r, _, _, _) -> r | _ -> Int in
+  (* A word of several values a byte apart, each shifted to its place and
+     or'ed in, on [int64] or on [int32]: the bytes of each are its own. *)
+  let bits = 8 * n in
+  let word p ps =
+    let rs, _ =
+      List.fold_left
+        (fun (acc, top) q ->
+          (((bits - top) / 8, (top - q.k) / 8, q.c, top - q.k) :: acc, q.k))
+        ([], bits) (p :: ps)
+    in
+    let rs = List.rev rs in
+    (* An [int64] word's lemma takes its pieces as [int64] values, an
+       [int32] one's as the [int] values the writer converts. *)
+    let piece q = tm (if bits = 32 then q.c else q.term) in
+    let call =
+      Fmt.str "Pk.word%d_fields %s %d [%s];\n    %s" bits (piece p) p.k
+        (String.concat "; "
+           (List.map (fun q -> Fmt.str "(%s, %d)" (piece q) q.k) ps))
+        (String.concat ""
+           (List.map
+              (fun (j, m, _, _) ->
+                Fmt.str "Pk.be_set_be_field s o %d %s %d %d;\n    " n v j m)
+              rs))
+    in
+    Some (rs, call)
+  in
+  let bytewise ps = below bits ps && List.for_all (fun q -> q.k mod 8 = 0) ps in
   match (st.width, chain rep ~value:of_int st.value) with
-  | W64, Some (p :: (_ :: _ as ps))
-    when below 64 (p :: ps) && List.for_all (fun q -> q.k mod 8 = 0) (p :: ps)
-    ->
-      let rs, _ =
-        List.fold_left
-          (fun (acc, top) q ->
-            (((64 - top) / 8, (top - q.k) / 8, q.c, top - q.k) :: acc, q.k))
-          ([], 64) (p :: ps)
-      in
-      let rs = List.rev rs in
-      let call =
-        Fmt.str "Pk.word64_fields %s %d [%s];\n    %s" (tm p.term) p.k
-          (String.concat "; "
-             (List.map (fun q -> Fmt.str "(%s, %d)" (tm q.term) q.k) ps))
-          (String.concat ""
-             (List.map
-                (fun (j, m, _, _) ->
-                  Fmt.str "Pk.be_set_be_field s o 8 %s %d %d;\n    " v j m)
-                rs))
-      in
-      Some (rs, call)
+  | (W32 | W64), Some (p :: (_ :: _ as ps)) when bytewise (p :: ps) -> word p ps
   | W64, Some (_ :: _ :: _) -> None
   | _ -> whole ()
 
