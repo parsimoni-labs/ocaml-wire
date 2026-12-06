@@ -472,6 +472,124 @@ let rust_case ~label c (m, leaves) =
     refusals = rust_refusals h f;
   }
 
+(* {1 F*} *)
+
+(* What the F* proof says of each operation of a codec's tree for one target:
+   refused, for the node F* has no model of or a member the tree lacks, or
+   stated by the proof modules of the members its glue calls, and by the
+   step module F* types them in, which keeps every read in bounds. *)
+type proof = Refuse of string | Prove of string list
+
+type fstar_case = {
+  prefix : string;
+  ocaml : (string * proof) list;
+  oxcaml : (string * proof) list;
+  files : (string * string) list;
+  schema : Wire.Everparse.t option;  (** 3d.exe's input. *)
+}
+
+let fstar_ops ~ox h r coverage =
+  let step = if ox then "OxStep.fst" else "Step.fst" in
+  let calls = function
+    | "validate" -> Ok (Record.calls no_record Validate)
+    | "decode" -> Ok (Record.calls no_record Decode)
+    | "encode" -> Ok (Record.calls no_record Encode)
+    | "scans" -> Ok [ Wire_gen.Parts.step_of "fold" ]
+    | op -> (
+        let op : Record.op =
+          match op with "check" -> Check | "view" -> View | _ -> Set
+        in
+        match r with Ok r -> Ok (Record.calls r op) | Error why -> Error why)
+  in
+  let proof op : proof =
+    match calls op with
+    | Error why -> Refuse why
+    | Ok calls -> (
+        match lacks h calls with
+        | Some why -> Refuse (Scanf.sscanf why "%S" Fun.id)
+        | None -> (
+            let status m = List.assoc_opt m coverage in
+            match
+              List.find_map
+                (fun m ->
+                  match status m with
+                  | Some (Wire_fstar.Private.Refused why) -> Some why
+                  | _ -> None)
+                calls
+            with
+            | Some why -> Refuse why
+            | None ->
+                Prove
+                  (List.sort_uniq compare
+                     (step
+                     :: List.concat_map
+                          (fun m ->
+                            match status m with
+                            | Some (Proved ts) ->
+                                List.map (fun t -> t ^ ".fst") ts
+                            | _ -> [])
+                          calls))))
+  in
+  List.map
+    (fun op -> (op, proof op))
+    [ "validate"; "decode"; "encode"; "check"; "view"; "set"; "scans" ]
+
+(* The F* modules of the codec [c] of [label], declared as [m], for the
+   OCaml and OxCaml targets, with 3d.exe's input, and what they prove of each
+   operation; every operation refused where no 3D projection or no fold
+   reading prints. *)
+let fstar_case ~label c m =
+  let prefix = Fmt.str "C%d" (case_id label) in
+  let r = record c in
+  let targets = Wire_gen.Target.[ (false, ocaml); (true, oxcaml) ] in
+  let trees = List.map (fun (ox, t) -> (ox, t, tree ~what:label t m)) targets in
+  let all why = List.map (fun op -> (op, Refuse why)) in
+  let files =
+    match Wire.Everparse.project ~mode:`Standalone c with
+    | exception (Invalid_argument why | Failure why) -> Error ("3D: " ^ why)
+    | s -> (
+        match
+          Wire_fstar.Private.files ~codec:prefix
+            (Wire.Private.Gen.to_struct c)
+            (List.map (fun (_, t, tree) -> (t, tree)) trees)
+        with
+        | Error why -> Error why
+        | Ok files -> Ok (s, files))
+  in
+  let ops (ox, t, tree) =
+    match files with
+    | Error why ->
+        all why
+          [ "validate"; "decode"; "encode"; "check"; "view"; "set"; "scans" ]
+    | Ok _ ->
+        let coverage =
+          List.concat_map snd (Wire_fstar.Private.coverage [ (t, tree) ])
+        in
+        fstar_ops ~ox (held t m tree) r coverage
+  in
+  match trees with
+  | [ o; x ] ->
+      {
+        prefix;
+        ocaml = ops o;
+        oxcaml = ops x;
+        files = (match files with Ok (_, f) -> f | Error _ -> []);
+        schema = (match files with Ok (s, _) -> Some s | Error _ -> None);
+      }
+  | _ -> assert false
+
+let pp_proof ppf = function
+  | Refuse why -> Fmt.pf ppf "Next_backend.Refuse %S" why
+  | Prove ms -> Fmt.pf ppf "Next_backend.Prove %a" pp_strings ms
+
+let pp_fstar_case ppf c =
+  let ops =
+    Fmt.(
+      list ~sep:(any "; ") (fun ppf (o, p) -> pf ppf "(%S, %a)" o pp_proof p))
+  in
+  Fmt.pf ppf "{ Next_backend.prefix = %S; ocaml = [ %a ]; oxcaml = [ %a ] }"
+    c.prefix ops c.ocaml ops c.oxcaml
+
 (* The next form of the codec [c] of [label], the source of its members
    under [head] and its Rust glue; or the refusal of [Wire_gen.v]. *)
 let codec_def ~label ~name ~head c =
@@ -483,11 +601,12 @@ let codec_def ~label ~name ~head c =
       note "ocaml" h.left_out;
       let rust = rust_case ~label c (m, leaves) in
       note "rust" (Wire_gen.left_out Wire_gen.Target.rust m);
+      let fstar = fstar_case ~label c m in
       let src =
         Fmt.str "%s%a%a@\n@\n" head pp_module m pp_members
           (ocaml, h, leaves, record c)
       in
-      Ok ((label, { name; src }), (label, rust))
+      Ok ((label, { name; src }), (label, rust), (label, fstar))
 
 let sampled () =
   List.mapi
@@ -536,7 +655,8 @@ let header =
   "(* Generated by test/next/gen.exe: the modules of the next form and the \
    glue that hands them to Next_backend. *)\n\n"
 
-let write_index file ~qualify ~sampled ~structured ~refused ~rust ~listed =
+let write_index file ~qualify ~sampled ~structured ~refused ~rust ~fstar ~listed
+    =
   Out_channel.with_open_text file (fun oc ->
       let ppf = Format.formatter_of_out_channel oc in
       Fmt.pf ppf "%s" header;
@@ -548,6 +668,9 @@ let write_index file ~qualify ~sampled ~structured ~refused ~rust ~listed =
       pp_entries
         ~qualify:(Fmt.str "%a" pp_rust_case)
         ~typ:"Next_backend.rust" ppf ("rust", rust);
+      pp_entries
+        ~qualify:(Fmt.str "%a" pp_fstar_case)
+        ~typ:"Next_backend.fstar" ppf ("fstar", fstar);
       Fmt.pf ppf "let listed : (unit -> unit) list =@\n  [@\n";
       List.iter (fun d -> Fmt.pf ppf "    %s;@\n" (qualify d)) listed;
       Fmt.pf ppf "  ]@.")
@@ -605,13 +728,39 @@ let rust dir =
         (List.map (fun c -> (c.id, fst (List.nth codecs c.id))) cases);
       Fmt.pf ppf "@.")
 
+(* {1 The F* modules} *)
+
+(* In [dir], the F* modules of every codec with a 3D projection and a fold
+   reading, and the 3D 3d.exe reads them with, for make's F* lane. *)
+let fstar dir =
+  if not (Sys.file_exists dir) then Sys.mkdir dir 0o755;
+  List.iter
+    (fun (label, Codec c) ->
+      match declared c with
+      | exception Invalid_argument _ -> ()
+      | m, _ -> (
+          let f = fstar_case ~label c m in
+          match f.schema with
+          | None -> ()
+          | Some s ->
+              Wire.Everparse.write ~mode:`Standalone ~outdir:dir ~name:f.prefix
+                [ s ];
+              List.iter
+                (fun (file, text) ->
+                  Out_channel.with_open_text (Filename.concat dir file)
+                    (fun oc -> output_string oc text))
+                f.files))
+    codecs
+
 let usage () =
-  Fmt.epr "usage: %s INDEX.ml SHARD.ml... | --rust DIR@." Sys.argv.(0);
+  Fmt.epr "usage: %s INDEX.ml SHARD.ml... | --rust DIR | --fstar DIR@."
+    Sys.argv.(0);
   exit 2
 
 let () =
   match List.tl (Array.to_list Sys.argv) with
   | [ "--rust"; dir ] -> rust dir
+  | [ "--fstar"; dir ] -> fstar dir
   | [] | [ _ ] -> usage ()
   | index :: shards ->
       let split l =
@@ -620,7 +769,7 @@ let () =
       let sampled, sampled_refused = split (sampled ()) in
       let structured, structured_refused = split (structured ()) in
       let listed = listed () in
-      let defs l = List.map (fun ((_, d), _) -> d) l in
+      let defs l = List.map (fun ((_, d), _, _) -> d) l in
       let all = defs sampled @ defs structured @ listed in
       let shards = Array.of_list shards in
       let owner = assign (Array.length shards) all in
@@ -630,9 +779,11 @@ let () =
             (List.filter (fun d -> owner d.name = k) all))
         shards;
       let qualify d = module_name shards.(owner d.name) ^ "." ^ d.name in
-      write_index index ~qualify ~sampled:(List.map fst sampled)
-        ~structured:(List.map fst structured)
+      let fst3 (a, _, _) = a and snd3 (_, b, _) = b and thd3 (_, _, c) = c in
+      write_index index ~qualify ~sampled:(List.map fst3 sampled)
+        ~structured:(List.map fst3 structured)
         ~refused:(sampled_refused @ structured_refused)
-        ~rust:(List.map snd (sampled @ structured))
+        ~rust:(List.map snd3 (sampled @ structured))
+        ~fstar:(List.map thd3 (sampled @ structured))
         ~listed;
       pp_left ()

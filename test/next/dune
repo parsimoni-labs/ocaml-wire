@@ -7,12 +7,23 @@
 
 (library
  (name next_backend)
- (modules next_backend next_bridge)
+ (modules next_backend next_bridge next_proofs)
  (libraries
   diff_backend
   diff_ocaml
   fuzz_gen
   wire
+  fmt
+  (select
+   next_proofs.ml
+   from
+   (next_fstar_results -> next_proofs.enabled.ml)
+   (-> next_proofs.disabled.ml))
+  (select
+   next_proofs.mli
+   from
+   (next_fstar_results -> next_proofs.enabled.mli)
+   (-> next_proofs.disabled.mli))
   (select
    next_bridge.ml
    from
@@ -94,6 +105,7 @@
   example_modules
   wire.gen
   wire.ocaml
+  wire.fstar
   wire_ocaml_next
   wire_rust_next
   fmt))
@@ -140,3 +152,35 @@
  (name test)
  (modules test)
  (libraries next_index next_backend diff_backend diff_ocaml fmt))
+
+;; The F* form: the modules Wire_fstar prints of every codec's tree, which
+;; the F* lane of make (proofs/fstar-gen) verifies, each on its own, with
+;; EverParse, so only under BUILD_EVERPARSE=1, as the Rust form needs
+;; BUILD_RUST=1. Its answers, ok or F*'s first error per module, become
+;; Fstar_results.lines.
+
+(rule
+ (enabled_if
+  (= %{env:BUILD_EVERPARSE=} "1"))
+ (targets
+  (dir fstar))
+ (action
+  (run ./gen.exe --fstar fstar)))
+
+(rule
+ (enabled_if
+  (= %{env:BUILD_EVERPARSE=} "1"))
+ (targets fstar_results.ml)
+ (action
+  (with-stdout-to
+   fstar_results.ml
+   (progn
+    (echo "let lines = {|")
+    (cat %{dep:../../proofs/fstar-gen/fstar.results})
+    (echo "|}\n")))))
+
+(library
+ (name next_fstar_results)
+ (modules fstar_results)
+ (enabled_if
+  (= %{env:BUILD_EVERPARSE=} "1")))

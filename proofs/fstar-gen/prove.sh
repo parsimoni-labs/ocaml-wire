@@ -10,6 +10,11 @@
 #                                 Index, or each with Ox): the walk and Flat
 #                                 verify, its proof must not; with walk, the
 #                                 walk itself must not
+#   prove.sh each DIR             3d.exe on each DIR/NAME.3d, then every
+#                                 module of NAME DIR holds (MODULES and
+#                                 PROOFS), each on its own: one line per
+#                                 module, ok or F*'s first error, and a
+#                                 failure does not stop the others
 #   prove.sh prune USED...        remove from the cache all but the entries
 #                                 the USED files list
 #
@@ -76,12 +81,13 @@ verify() {
 # schema NAME: the directory of 3d.exe's F* module for NAME.3d, written and
 # checked once per digest of the .3d.
 schema() {
-  digest=$(cksum <"$HERE/$1.3d" | tr ' ' '-')
+  src=${2:-$HERE}
+  digest=$(cksum <"$src/$1.3d" | tr ' ' '-')
   out=$CACHE/3d/$1-$digest
   if [ ! -f "$out/done" ]; then
     rm -rf "$out"
     mkdir -p "$out"
-    cp "$HERE/$1.3d" "$out/"
+    cp "$src/$1.3d" "$out/"
     "$PROVE" run "$TIMEOUT" "$1.3d" \
       "$THREED" --batch --odir "$out" "$out/$1.3d" >"$out/3d.log" 2>&1 ||
       { cat "$out/3d.log" >&2; exit 1; }
@@ -99,6 +105,11 @@ MODULES="Flat.fsti Flat.fst Visitor.fsti
   Frames.fst FramesProof.fsti FramesProof.fst Index.fst IndexProof.fsti IndexProof.fst
   OxFrames.fst OxFramesProof.fsti OxFramesProof.fst
   OxIndex.fst OxIndexProof.fsti OxIndexProof.fst"
+
+# The theorems Wire_fstar states of a module's writers and checks, after
+# the modules they read.
+PROOFS="WriteProof.fst CheckProof.fst RoundTrip.fst
+  OxWriteProof.fst OxCheckProof.fst OxRoundTrip.fst"
 
 # work NAME SED WALK: a directory of NAME's modules, SED applied to its WALK.
 work() {
@@ -134,6 +145,26 @@ codec)
     verify "$dir/$2.$m" "$dir" "$out"
   done
   rm -rf "$dir"
+  ;;
+each)
+  USED=$HERE/used.each
+  : >"$USED"
+  for f in "$2"/*.3d; do
+    name=$(basename "$f" .3d)
+    if ! out=$(schema "$name" "$2" 2>/dev/null); then
+      echo "$name.3d failed: 3d.exe refuses it"
+      continue
+    fi
+    for m in $MODULES $PROOFS; do
+      [ -f "$2/$name.$m" ] || continue
+      if log=$(verify "$2/$name.$m" "$2" "$out" 2>&1); then
+        echo "$name.$m ok"
+      else
+        echo "$name.$m failed: $(printf '%s\n' "$log" |
+          grep -m1 -A3 -e '^\* Error' -e 'timeout' | tr -s ' \n' ' ')"
+      fi
+    done
+  done
   ;;
 refused)
   USED=$HERE/used.$2
