@@ -981,6 +981,7 @@ type stated = {
   set : string;  (** The reading of the record it sets. *)
   names : string list;  (** The functions its proof unfolds. *)
   q : string -> string;  (** A function of the module, quoted. *)
+  arg : Ir.var * Ir.t -> string;  (** The argument of a parameter. *)
 }
 
 let stated ~codec ~kind sc (m : Ir.modl) w =
@@ -1016,6 +1017,11 @@ let stated ~codec ~kind sc (m : Ir.modl) w =
     set = Flat.set_name (List.map fst w.sets);
     names;
     q = (fun n -> Fmt.str "`%%%s.%s.%s" codec (step_name kind) n);
+    arg =
+      (fun ((p : Ir.var), a) ->
+        match (p.ty, a) with
+        | Window, Var v -> name env v
+        | _ -> term env ~tail:false a);
   }
 
 let unfold st names extra = String.concat "; " (List.map st.q names @ extra)
@@ -1057,10 +1063,56 @@ let to_end_slice w b = Fmt.str "(Seq.slice %s %s (P.length %s))" b w.pos w.buf
 let to_end_req st =
   Fmt.str "%s0 <= %s /\\ %s <= P.length %s" st.pre st.w.pos st.w.pos st.w.buf
 
+(* The writer [w'] the body of [st]'s writer calls, with the arguments of
+   the call, where it passes each output [w'] sets the value [st]'s writer
+   sets it to: [w']'s theorems at those arguments are then its own. *)
+let delegate st ws =
+  match st.w.wfn.body with
+  | Call (g, args) ->
+      List.find_map
+        (fun w' ->
+          let args = call_args w'.wfn args in
+          let passed (o, x) =
+            match
+              List.find_opt (fun ((p : Ir.var), _) -> ident p.name = x) args
+            with
+            | Some pa -> List.assoc_opt o st.w.sets = Some (st.arg pa)
+            | None -> false
+          in
+          if
+            w'.wfn.name = g && w'.region = To_end && List.for_all passed w'.sets
+          then
+            Some
+              ( w'.wfn.name,
+                String.concat " "
+                  (List.filter_map
+                     (fun ((p : Ir.var), a) ->
+                       if is_fun p then None else Some (st.arg (p, a)))
+                     args) )
+          else None)
+        ws
+  | _ -> None
+
+(* The proof of [lhs == rhs], a theorem of [st]'s writer, by [lemma], the
+   theorem of its callee at the arguments it passes, once the writer is
+   unfolded. *)
+let by_callee st lemma lhs rhs =
+  Fmt.str
+    "%s;\n\
+    \    assert (%s ==\n\
+    \            %s)\n\
+    \      by (T.norm [delta_only [%s]; zeta; iota; primops]; T.smt ())\n"
+    lemma lhs rhs
+    (unfold st
+       (st.w.wfn.name
+       :: (if st.pre = "" then [] else [ st.w.wfn.name ^ "_pre" ]))
+       [])
+
 (* The theorem of a writer at an offset: the fold to the end of the buffer,
    for any visitor, one query per path and output (a record of fourteen
-   bitfields is past Z3 as one). *)
-let to_end_theorem st outs =
+   bitfields is past Z3 as one), or its callee's theorem where it calls
+   another writer ({!delegate}). *)
+let to_end_theorem st outs callee =
   let w = st.w in
   let vt =
     String.concat " -> "
@@ -1076,6 +1128,18 @@ let to_end_theorem st outs =
   let names =
     unfold st st.names [ "`%Flat.flat"; Fmt.str "`%%Flat.%s" st.set ]
   in
+  let proof =
+    match callee with
+    | Some (g, args) ->
+        by_callee st (Fmt.str "%s_is_3d fl_invalid fl_valid %s" g args) lhs rhs
+    | None ->
+        Fmt.str
+          "assert (%s ==\n\
+          \            %s)\n\
+          \      by (T.norm [delta_only [%s]; zeta; iota; primops];\n\
+          \          WireGen.Tac.split_writes [%s])\n"
+          lhs rhs names names
+  in
   Fmt.str
     "(* %s leaves a record the fold reads as the one before, with %s as its \
      value. *)\n\
@@ -1083,16 +1147,12 @@ let to_end_theorem st outs =
     \  : Lemma (requires %s)\n\
     \          (ensures %s ==\n\
     \                   %s)\n\
-    \  = assert (%s ==\n\
-    \            %s)\n\
-    \      by (T.norm [delta_only [%s]; zeta; iota; primops];\n\
-    \          WireGen.Tac.split_writes [%s])\n"
-    w.wfn.name (with_ w) w.wfn.name vt st.bs (to_end_req st) lhs rhs lhs rhs
-    names names
+    \  = %s"
+    w.wfn.name (with_ w) w.wfn.name vt st.bs (to_end_req st) lhs rhs proof
 
 (* A writer of every output that raises where the record it wrote fails
    its check leaves one the fold reads back. *)
-let reads_back st (m : Ir.modl) outs =
+let reads_back st (m : Ir.modl) outs callee =
   let w = st.w in
   let xs = List.mapi (fun i _ -> Fmt.str "x%d" i) outs in
   let ints =
@@ -1116,6 +1176,19 @@ let reads_back st (m : Ir.modl) outs =
       (fun n -> n <> w.wfn.name && not (List.mem n (writer_callees m w.wfn)))
       st.names
   in
+  let proof =
+    match callee with
+    | Some (g, args) ->
+        by_callee st (Fmt.str "%s_reads_back %s" g args) back values
+    | None ->
+        Fmt.str
+          "%s_is_3d %s %s;\n\
+          \    assert (%s_pre %s ==> %s ==\n\
+          \            %s)\n\
+          \      by (T.norm [delta_only [%s]; zeta; iota; primops]; T.smt ())\n"
+          w.wfn.name lams st.args (ident w.wfn.name) st.args before values
+          (unfold st pres [ Fmt.str "`%%Flat.%s" st.set ])
+  in
   Fmt.str
     "\n\
      (* %s leaves a record the fold accepts and reads back the values it \
@@ -1124,22 +1197,18 @@ let reads_back st (m : Ir.modl) outs =
     \  : Lemma (requires %s)\n\
     \          (ensures %s ==\n\
     \                   %s)\n\
-    \  = %s_is_3d %s %s;\n\
-    \    assert (%s_pre %s ==> %s ==\n\
-    \            %s)\n\
-    \      by (T.norm [delta_only [%s]; zeta; iota; primops]; T.smt ())\n"
-    w.wfn.name w.wfn.name st.bs (to_end_req st) back values w.wfn.name lams
-    st.args (ident w.wfn.name) st.args before values
-    (unfold st pres [ Fmt.str "`%%Flat.%s" st.set ])
+    \  = %s"
+    w.wfn.name w.wfn.name st.bs (to_end_req st) back values proof
 
-let writer_theorem ~codec ~kind sc (m : Ir.modl) (fold : Ir.fn) outs w =
+let writer_theorem ~codec ~kind sc (m : Ir.modl) (fold : Ir.fn) outs ws w =
   let st = stated ~codec ~kind sc m w in
   match w.region with
   | Need need -> need_theorem st fold need
   | To_end ->
       let all = List.for_all (fun (o, _) -> List.mem_assoc o w.sets) outs in
-      to_end_theorem st outs
-      ^ if all && st.pre <> "" then reads_back st m outs else ""
+      let callee = delegate st ws in
+      to_end_theorem st outs callee
+      ^ if all && st.pre <> "" then reads_back st m outs callee else ""
 
 let writer_files ~codec ~kind ~outs sc (m : Ir.modl) (fold : Ir.fn) ws =
   let ws = List.filter (fun w -> Hashtbl.mem sc.sfns w.wfn.name) ws in
@@ -1171,7 +1240,7 @@ let writer_files ~codec ~kind ~outs sc (m : Ir.modl) (fold : Ir.fn) ws =
                 codec (step_name kind) codec codec codec (step_proof_name kind))
             ()
             (String.concat "\n"
-               (List.map (writer_theorem ~codec ~kind sc m fold outs) ws)
+               (List.map (writer_theorem ~codec ~kind sc m fold outs ws) ws)
             ^ "#pop-options\n") );
       ]
 
