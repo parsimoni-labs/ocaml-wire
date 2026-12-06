@@ -1,6 +1,11 @@
 (** What a language offers generated code. Lowering reads it; the language's
     spelling is the printer's alone. *)
 
+(** What a walk moves down to the branch that reads it. *)
+type sink =
+  | Loads  (** A [let] of a value that loads. *)
+  | Values  (** A [let] of any value that only loads and computes. *)
+
 type t = {
   pos : Ir.rep;
       (** How positions and sizes are held: [Int], [U64] on OxCaml. *)
@@ -23,10 +28,12 @@ type t = {
           budget and calls past it: ocamlopt's register allocator takes memory
           faster than a function grows. A Rust walk stays one function, as
           [Wire_rust] writes it. *)
-  sinks : bool;
-      (** A [let] of a load moves down to the branch that reads it: ocamlopt and
-          flambda2 compute a [let] where it stands, where LLVM places loads
-          itself. *)
+  sinks : sink option;
+      (** The [let]s moved down to the branch that reads them, and dropped where
+          none does: ocamlopt and flambda2 compute a [let] where it stands,
+          where LLVM places loads itself. OxCaml moves loads only: a mask
+          computed past a test there is built in a register, one instruction
+          more a packet in the routing loop. *)
 }
 
 val ocaml : t
