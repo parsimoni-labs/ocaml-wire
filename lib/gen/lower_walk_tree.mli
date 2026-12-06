@@ -38,7 +38,8 @@ val answer : Ir.t -> Ir.t option
     reads to choose among them and that term reads no variable [e] binds. *)
 
 val sink : Ir.t -> Ir.t
-(** [sink e] is [e] with each [let] of a load that only reads moved down into
-    the one branch, window, join or later statement that reads it, never past a
-    call, a store or an assignment of what it reads, nor into a loop, a closure
-    or a join that jumps to itself. *)
+(** [sink e] is [e] with each [let] of a value that only loads and computes
+    moved down into the one branch, window, join or later statement that reads
+    it, never past a call, a store or an assignment of what it reads, nor into a
+    loop, a closure or a join that jumps to itself, and dropped where nothing
+    reads it. *)
