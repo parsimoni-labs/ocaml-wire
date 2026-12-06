@@ -383,8 +383,8 @@ let oracle ~set schema_dir units entries =
       Fmt.pf ppf "]@.";
       Format.pp_print_flush ppf ())
 
-(* The structured cases, each with its visitor members under their own
-   name. *)
+(* The structured cases, each with its visitor members under their OCaml
+   label, as a fold hands them out and the case projects its values. *)
 let scanners schema_dir =
   let units =
     List.map
@@ -392,7 +392,9 @@ let scanners schema_dir =
         let schema = Wire.Everparse.project ~mode:`Ffi c.codec in
         ( schema,
           standalone c.codec,
-          List.map (fun (n, bits) -> (n, n, bits)) (scalar_members schema),
+          List.map
+            (fun (n, bits) -> (n, Wire.Private.Names.ocaml_label n, bits))
+            (scalar_members schema),
           output_params c.codec ))
       Diff_codecs.scan_cases
   in
