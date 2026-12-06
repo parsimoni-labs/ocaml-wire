@@ -618,9 +618,9 @@ let validate_window t plan ~min_size ~buf ~off ins =
   fn "validate"
     ~doc:
       "Answers `Ok(())` where [`check`] accepts the record at `off` in the \
-       `len` bytes there, and otherwise the codec's error on those bytes, \
-       which [`check`] does not hold: the end of input where `buf` does not \
-       hold them."
+       `len` bytes there, and otherwise the [`Error`] `Wire.View.check` \
+       answers for those bytes, which a [`Check`] does not hold: the end of \
+       input where `buf` does not hold them."
     ([ (Ir.Pos, buf); (Pos, off); (Pos, len) ] @ formals ins)
     (Result (Unit, Err))
     body
@@ -641,8 +641,8 @@ let validate (t : Target.t) plan ~size ~min_size =
         if t.slices then
           Some
             "Answers `Ok(())` where [`check`] accepts the record at `off` in \
-             `buf`, and otherwise the codec's error, which [`check`] does not \
-             hold."
+             `buf`, and otherwise the [`Error`] `Wire.View.check` answers for \
+             the same bytes, which a [`Check`] does not hold."
         else None
       in
       fn "validate" ~attrs:(fixed_local size buf) ?doc
@@ -784,15 +784,15 @@ let answer_doc ~size =
   | Some n ->
       Fmt.str
         "Checks the record at `off` in `buf`, whose %d bytes must lie in \
-         `buf`, as the codec checks it: the [`Check`] holds the record's view \
-         where it passes, and none where it does not, which [`validate`] \
-         answers why."
+         `buf`, as `Wire.View.check` checks it: the [`Check`] holds the \
+         record's view where it passes, and none where it does not; \
+         [`validate`] answers its error."
         n
   | None ->
-      "Checks the record at `off` in the `len` bytes there, as the codec \
-       checks it: the [`Check`] holds the record's view where it passes, and \
-       none where it does not or `buf` does not hold the bytes, which \
-       [`validate`] answers why."
+      "Checks the record at `off` in the `len` bytes there, as \
+       `Wire.View.check` checks it: the [`Check`] holds the record's view \
+       where it passes, and none where it does not or `buf` does not hold the \
+       bytes; [`validate`] answers its error."
 
 (* [check buf ~off]: the view of type [t], holding the end of [buf] where
    [stop], or the codec's error; [check ?len buf ~off] for a record of
@@ -803,16 +803,17 @@ let check (t : Target.t) (plan : Plan.t) ~min_size ~size ~stop =
   let doc =
     if windowed then
       "[check ~len buf ~off] is the view of the record at [off] in the [len] \
-       bytes there (defaults to the bytes from [off] to the end of [buf]), as \
-       [View.check] makes it, or the codec's error on those bytes. It never \
-       raises: a negative [off] or a window [buf] does not hold is an \
-       [Unexpected_eof] at [off]."
+       bytes there (defaults to the bytes from [off] to the end of [buf]), or \
+       the error [Wire.View.check] answers for those bytes. It never raises: a \
+       negative [off] or a window [buf] does not hold is an \
+       {!Wire_runtime.Error.constructor-Unexpected_eof} at [off]."
     else
       Fmt.str
         "[check buf ~off] is the view of the record at [off] in [buf], whose \
-         %s must lie in [buf], as [View.check] makes it, or the codec's error. \
-         It never raises: a negative [off] or a record [buf] does not hold is \
-         an [Unexpected_eof] at [off]."
+         %s must lie in [buf], or the error [Wire.View.check] answers for the \
+         same bytes. It never raises: a negative [off] or a record [buf] does \
+         not hold is an {!Wire_runtime.Error.constructor-Unexpected_eof} at \
+         [off]."
         (match size with
         | Some n -> Fmt.str "%d bytes" n
         | None -> "bytes, up to the end of [buf],")
@@ -962,10 +963,11 @@ let decode (t : Target.t) (plan : Plan.t) ~size =
   fn "decode" ~attrs:[ Local buf ]
     ~doc:
       (if t.rustdoc then
-         "Decodes the record at `off` in `buf`, or answers the codec's error."
+         "Decodes the record at `off` in `buf`, or answers the [`Error`] \
+          [`validate`] answers for the same bytes."
        else
-         "[decode buf ~off] is the record at [off] in [buf], or the codec's \
-          error.")
+         "[decode buf ~off] is the record at [off] in [buf], or the error \
+          {!val-check} answers for the same bytes.")
     ([ (Ir.Pos, buf); (Lab "off", off) ] @ formals ins)
     (Result (Named "record", Err))
     body
