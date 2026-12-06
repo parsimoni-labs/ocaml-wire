@@ -4,12 +4,16 @@
 
 ; Seed, repeat and budget as in ../dune, so a fuzz/3d failure replays with
 ; [fuzz.exe test <suite> <n> -s <seed>] and CI's seed reaches it too.
+; WIRE_3D_BATCH=1 has fuzz.exe run 3d.exe on the schemas it samples, so a
+; change to it runs the rule again.
 
 (rule
  (alias runtest)
  (enabled_if
   (<> %{profile} afl))
- (deps fuzz.exe)
+ (deps
+  fuzz.exe
+  (env_var WIRE_3D_BATCH))
  (action
   (run
    %{exe:fuzz.exe}
