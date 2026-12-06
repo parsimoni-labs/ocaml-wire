@@ -334,6 +334,16 @@ let shift_right_logical_lt (w:int64) (k:nat{k < 64})
   = shift_right_logical_def w k;
     M.lemma_div_lt_nat w 64 k
 
+(* It is the word it shifts over [2^k], rounded down: a field read from a
+   word a mask, a parameter or a test bounds is in the range a callee
+   states. *)
+let shift_right_logical_le (w:int64) (k:nat{k < 64})
+  : Lemma (shift_right_logical w k * pow2 k <= w /\
+           w - shift_right_logical w k * pow2 k < pow2 k)
+          [SMTPat (shift_right_logical w k)]
+  = shift_right_logical_def w k;
+    M.lemma_div_mod w (pow2 k)
+
 (* A field taken out of a shared word: [to_int] keeps the low 63 bits,
    which a mask of at most 62 bits does not see. *)
 let land_to_int_mask (w:int64) (k:nat)
