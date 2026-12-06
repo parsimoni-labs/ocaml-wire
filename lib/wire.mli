@@ -1204,9 +1204,9 @@ module Codec : sig
       {!Error.constructor-Trailing_bytes} otherwise. [env] supplies the input
       parameters of [c], and receives its output parameters on success.
 
-      Raises [Invalid_argument] if [off] is negative, if [env] was made for
-      another codec, or if [c] has input parameters and [env] is omitted or
-      leaves one unbound: an unbound parameter would size a field as empty. *)
+      Raises [Invalid_argument] if [env] was made for another codec, or if [c]
+      has input parameters and [env] is omitted or leaves one unbound: an
+      unbound parameter would size a field as empty. *)
 
   val encode : ?env:Param.env -> 'r t -> 'r -> bytes -> off:int -> unit
   (** [encode c r buf ~off] writes the record [r] at [off] in [buf]. A codec

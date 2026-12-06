@@ -25,7 +25,7 @@ checks many records in a row.
 
 Bad bytes never raise. A decoder returns an `Error.t` and a check fails.
 `Invalid_argument` means a mistake in the calling code, such as a negative
-offset given to `Codec.decode`, or a codec whose layout 3D cannot express.
+offset given to `Codec.encode`, or a codec whose layout 3D cannot express.
 
 ## Install
 

@@ -158,12 +158,14 @@ let opaque_compiled ~name ~min_size ~check ~read ~extent ~write ~size_of_value =
     read input_end buf off
   in
   let plain_validate buf off =
-    if off < 0 then Errors.negative_offset off
-    else check (Input_end.of_bytes buf) buf off
+    let input_end = Input_end.of_bytes buf in
+    if off < 0 then frame_error min_size input_end off
+    else check input_end buf off
   in
   let plain_decode buf off =
-    if off < 0 then Errors.negative_offset off
-    else checked no_runtime (Input_end.of_bytes buf) buf off
+    let input_end = Input_end.of_bytes buf in
+    if off < 0 then frame_error min_size input_end off
+    else checked no_runtime input_end buf off
   in
   let write v buf off =
     if off < 0 then

@@ -124,12 +124,11 @@ val decode :
     If [?env] is supplied, input params are read from it and output params are
     written back to it after decoding.
 
-    Raises [Invalid_argument] when [off] is negative, when [?env] was created
-    for a different codec, when the codec has input params and no env is
-    supplied, or when the env left any input param unbound (the error names the
-    offending param). An unbound input param would resolve a parametric field
-    size to 0 and silently truncate the field, so it is rejected up front the
-    same way {!encode} does. *)
+    Raises [Invalid_argument] when [?env] was created for a different codec,
+    when the codec has input params and no env is supplied, or when the env left
+    any input param unbound (the error names the offending param). An unbound
+    input param would resolve a parametric field size to 0 and silently truncate
+    the field, so it is rejected up front the same way {!encode} does. *)
 
 val encode : ?env:Param.env -> 'r t -> 'r -> bytes -> int -> unit
 (** [encode ?env c r buf off] encodes record [r] into [buf] at offset [off].
@@ -207,8 +206,8 @@ val validate :
     assigned output parameters are not written back to [?env]. [?env] supplies
     bindings for any [Param.input] referenced in those clauses.
 
-    Raises [Invalid_argument] if [off] is negative or if [?env] belongs to
-    another codec or leaves an input parameter unbound. *)
+    Raises [Invalid_argument] if [?env] belongs to another codec or leaves an
+    input parameter unbound. *)
 
 val get :
   ?env:Param.env ->

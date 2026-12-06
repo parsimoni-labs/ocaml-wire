@@ -56,8 +56,7 @@ let pp ppf (r : record) =
 type t = { buf : bytes; off : int }
 
 let decode (buf : bytes) ~(off : int) : (record, Wire_runtime.Error.t) result =
-  if (off : int) < 0 then Wire_runtime.Errors.negative_offset off
-  else if (off : int) > Bytes.length buf - 4 then
+  if (off : int) < 0 || (off : int) > Bytes.length buf - 4 then
     Error
       {
         Wire_runtime.Error.at = off;

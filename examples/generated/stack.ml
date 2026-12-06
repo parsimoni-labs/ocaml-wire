@@ -1697,14 +1697,12 @@ let[@inline never] rejected (buf : bytes) (off : int) : unit =
     (refused buf off ~len:(Bytes.length buf - off))
 
 let decode (buf : bytes) ~(off : int) : (record, Wire_runtime.Error.t) result =
-  if (off : int) < 0 then Wire_runtime.Errors.negative_offset off
-  else
-    match check buf ~off with
-    | Ok v -> (
-        match of_view v with
-        | Some r -> Ok r
-        | None -> Error (refused buf off ~len:(Bytes.length buf - off)))
-    | Error e -> Error e
+  match check buf ~off with
+  | Ok v -> (
+      match of_view v with
+      | Some r -> Ok r
+      | None -> Error (refused buf off ~len:(Bytes.length buf - off)))
+  | Error e -> Error e
 
 let encode (r : record) (buf : bytes) ~(off : int) : unit =
   if (off : int) < 0 then
@@ -1728,7 +1726,6 @@ let validate (buf : bytes) ~(off : int) : (unit, Wire_runtime.Error.t) result =
     (check' buf (Bytes.length buf) ~off ~len:(Bytes.length buf - off) : int)
     >= 0
   then Ok ()
-  else if (off : int) < 0 then Wire_runtime.Errors.negative_offset off
   else Error (refused buf off ~len:(Bytes.length buf - off))
 
 let[@inline always] step_opaque (type a) (init : a) f

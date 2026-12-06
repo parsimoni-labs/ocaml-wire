@@ -25,9 +25,9 @@ let[@inline] bytes_from input_end off =
   let stop = Input_end.to_int input_end in
   if off < 0 || off > stop then 0 else stop - off
 
-(* A record of [min_size] bytes at [off] does not fit before [input_end]. *)
+(* A record of [min_size] bytes at [off] does not fit before [input_end]:
+   the end of input at [off], a negative one included. *)
 let frame_error min_size input_end off =
-  if off < 0 then Errors.negative_offset off;
   raise_eof ~at:off ~expected:min_size ~got:(bytes_from input_end off)
 
 (* The structural bounds check decode runs before reading any field: the buffer

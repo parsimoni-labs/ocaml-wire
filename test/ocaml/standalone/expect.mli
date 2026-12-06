@@ -29,7 +29,7 @@ val round_trip :
   unit
 (** [round_trip what ~size ~decode ~encode good] checks that the record [good]
     holds decodes and encodes back to [good], and that a buffer one byte short
-    or a negative offset is refused. *)
+    and a negative offset are the end of input. *)
 
 val sources : unit -> unit
 (** [sources ()] checks that no generated source in the current directory

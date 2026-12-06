@@ -82,7 +82,7 @@ Ethernet OCaml
   fold_step_index: refused, Array: F* has no model of an index of frames
   step_back_record: printed
   fold_step_back: refused, a While without a Decreases measure: F* cannot prove it ends
-  window_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  window_error: refused, Rt Errors.window: F* has no model of the runtime
   window_ok: printed
   slot_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
   frame_error: refused, Array: F* has no model of an index of frames
@@ -111,7 +111,7 @@ Ethernet OxCaml
   fold_step_index: refused, Array: F* has no model of an index of frames
   step_back_record: printed
   fold_step_back: refused, a While without a Decreases measure: F* cannot prove it ends
-  window_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
+  window_error: refused, Rt Errors.window: F* has no model of the runtime
   window_ok: printed
   slot_error: refused, Invalid_arg in a test or a bound value: its precondition is read only off tests, bindings and statements that assign nothing
   frame_error: refused, Array: F* has no model of an index of frames

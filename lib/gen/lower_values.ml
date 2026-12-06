@@ -1068,14 +1068,6 @@ let decode (t : Target.t) (plan : Plan.t) ~size =
            else ("Error", [ err ], error_of (Var err)));
         ] )
   in
-  let body =
-    if t.slices then read
-    else
-      Ir.If
-        ( lt (Var off) (int 0),
-          Rt ("Errors.negative_offset", [ (Pos, Var off) ]),
-          read )
-  in
   fn
     ~doc:
       (if t.rustdoc then
@@ -1083,12 +1075,11 @@ let decode (t : Target.t) (plan : Plan.t) ~size =
           [`check`] checks it, or answers the codec's error."
        else
          "[decode buf ~off] is the record at [off] in [buf], checked to the \
-          end of [buf] as {!val-check} checks it, or the codec's error. Raises \
-          [Invalid_argument] if [off] is negative.")
+          end of [buf] as {!val-check} checks it, or the codec's error.")
     "decode"
     ([ (Ir.Pos, buf); (Lab "off", off) ] @ C.formals ins)
     (Result (Named "record", Err))
-    body
+    read
 
 (* [encode r buf ~off]: the record measured first, so that nothing is
    written where it does not fit; then written, then checked. *)

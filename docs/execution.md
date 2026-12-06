@@ -164,12 +164,12 @@ codec is built, so no input can break it.
   overflow.
 - **Input never raises `Invalid_argument`.** Bad bytes give a parse error;
   `Invalid_argument` is for misuse of the API (a negative offset to
-  `decode`, a missing `env`, a field the codec does not hold). A check takes its record's offset from the caller and
-  refuses a negative offset and a record the buffer cuts (`View.check`, the
-  generated `check`); `View.check` and `decode` answer a buffer that cuts the
-  record with the end of input of the first field cut. `View.check` answers
-  a negative offset with the end of input at that offset, and `decode` raises
-  on it.
+  `encode`, a missing `env`, a field the codec does not hold). A check and
+  a decoder take their record's offset from the caller and refuse a
+  negative offset and a record the buffer cuts (`View.check`,
+  `Codec.decode`, the generated `check` and `decode`): a negative offset is
+  the end of input at that offset, and a buffer that cuts the record the
+  end of input of the first field cut.
 - **Bytes rewritten after a check are input.** A read of a checked record
   (a view's accessor, `View.get`) reads its bytes again with no check
   of their own, and never raises on them but for a field under a map whose

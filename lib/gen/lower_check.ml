@@ -60,9 +60,6 @@ let error_of (t : Target.t) e =
 
 (* What a member answers at a negative offset: OCaml raises, as the codec
    does; a Rust offset is a [usize], which has none. *)
-let negative (t : Target.t) =
-  if t.rustdoc then "" else " Raises [Invalid_argument] if [off] is negative."
-
 (* Whether the members of a record of [size] take a window of [buf], its
    offset and its length: of variable size, where windows are not slices. *)
 let windowed (t : Target.t) ~size = Option.is_none size && not t.slices
@@ -588,17 +585,7 @@ let validated (t : Target.t) plan ~size ~buf ~off ins =
                cmp Int Gt (Var off) (sub (Length buf) (int Int n)) ))
     | _ -> cmp Int Ge (call_check ~buf ~off ~size ins) (int Int 0)
   in
-  Ir.If
-    ( accepted,
-      Ir.Make ("Ok", [ Seq [] ]),
-      (* Where windows are slices, [refused] answers a negative offset as
-         the end of input. *)
-      if t.slices then error_of t error
-      else
-        Ir.If
-          ( cmp Int Lt (Var off) (int Int 0),
-            Ir.Rt ("Errors.negative_offset", [ (Pos, Var off) ]),
-            error_of t error ) )
+  Ir.If (accepted, Ir.Make ("Ok", [ Seq [] ]), error_of t error)
 
 (* Where windows are slices, the record of variable size in the [len] bytes
    at [off], as [check buf off len] checks it: the end of input where [buf]
@@ -952,22 +939,25 @@ let decode (t : Target.t) (plan : Plan.t) ~size =
       ~accept:(fun w _ ->
         Ir.Make ("Ok", [ Make ("record", List.map (value w) fields) ]))
   in
+  let negative = cmp Int Lt (Var off) (int Int 0) in
+  let short = cmp Int Gt (Var off) (sub (Length buf) (int Int size)) in
+  let guard fails =
+    Ir.Guard
+      {
+        win = r;
+        of_ = Var buf;
+        at = Var off;
+        len = int Int size;
+        fails;
+        rest = None;
+        ok = walk;
+        fail = error;
+      }
+  in
+  (* A negative [off] is the end of input, as [check] answers it. *)
   let body =
-    Ir.If
-      ( cmp Int Lt (Var off) (int Int 0),
-        (if t.slices then error
-         else Ir.Rt ("Errors.negative_offset", [ (Pos, Var off) ])),
-        Ir.Guard
-          {
-            win = r;
-            of_ = Var buf;
-            at = Var off;
-            len = int Int size;
-            fails = cmp Int Gt (Var off) (sub (Length buf) (int Int size));
-            rest = None;
-            ok = walk;
-            fail = error;
-          } )
+    if t.slices then Ir.If (negative, error, guard short)
+    else guard (Ir.Or (negative, short))
   in
   fn "decode" ~attrs:[ Local buf ]
     ~doc:
@@ -975,7 +965,7 @@ let decode (t : Target.t) (plan : Plan.t) ~size =
          "Decodes the record at `off` in `buf`, or answers the codec's error."
        else
          "[decode buf ~off] is the record at [off] in [buf], or the codec's \
-          error." ^ negative t)
+          error.")
     ([ (Ir.Pos, buf); (Lab "off", off) ] @ formals ins)
     (Result (Named "record", Err))
     body

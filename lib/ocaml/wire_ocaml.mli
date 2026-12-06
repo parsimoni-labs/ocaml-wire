@@ -263,8 +263,9 @@ module type S = sig
   (** [min_size] is the fewest bytes a record takes. *)
 
   val decode : bytes -> off:int -> (record, Wire.Error.t) result
-  (** [decode buf ~off] is the record at [off] in [buf], or the codec's error.
-      Raises [Invalid_argument] if [off] is negative. *)
+  (** [decode buf ~off] is the record at [off] in [buf], or the error
+      {!Wire.Codec.decode} answers for the same bytes: a negative [off] is an
+      {!Wire.Error.constructor-Unexpected_eof} at [off]. *)
 
   val encode : record -> bytes -> off:int -> unit
   (** [encode r buf ~off] writes [r] at [off] in [buf]. Raises

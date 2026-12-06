@@ -351,8 +351,7 @@ val size : record -> int
 
 val decode : bytes -> off:int -> (record, Wire_runtime.Error.t) result
 (** [decode buf ~off] is the record at [off] in [buf], checked to the end of
-    [buf] as {!val-check} checks it, or the codec's error. Raises
-    [Invalid_argument] if [off] is negative. *)
+    [buf] as {!val-check} checks it, or the codec's error. *)
 
 val encode : record -> bytes -> off:int -> unit
 (** [encode r buf ~off] writes [r] at [off] in [buf]. Raises [Invalid_argument]
