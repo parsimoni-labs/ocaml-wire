@@ -324,11 +324,6 @@ type record = {
 val pp : Format.formatter -> record -> unit
 (** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)
 
-val validate : bytes -> off:int -> (unit, Wire_runtime.Error.t) result
-(** [validate buf ~off] is [Ok ()] if the record at [off] in [buf] passes the
-    codec's checks, and the codec's error otherwise. Raises [Invalid_argument]
-    if [off] is negative. *)
-
 val check : ?len:int -> bytes -> off:int -> (t, Wire_runtime.Error.t) result
 (** [check ~len buf ~off] is the view of the record at [off] in the [len] bytes
     there (defaults to the bytes from [off] to the end of [buf]), as
@@ -382,11 +377,11 @@ val fold :
     of [buf] its check accepts, from [init]: back to back from offset [0], in
     the whole slots of [stride] bytes, or in the frames of [lens.(i)] bytes at
     [offs.(i)], each checked in its window alone. A refused record is passed to
-    [invalid], or stops the fold with [Error (e, acc)], [e] the error
-    {!validate} answers on its window. Raises [Invalid_argument] for [~invalid]
-    with records back to back, a [stride] that is not positive, [~stride] with
-    [~offs] or [~lens], [~offs] without [~lens] and [offs] and [lens] of
-    different lengths. *)
+    [invalid], or stops the fold with [Error (e, acc)], [e] the error {!check}
+    answers on the bytes of its window alone. Raises [Invalid_argument] for
+    [~invalid] with records back to back, a [stride] that is not positive,
+    [~stride] with [~offs] or [~lens], [~offs] without [~lens] and [offs] and
+    [lens] of different lengths. *)
 
 val iter :
   ?stride:int ->
