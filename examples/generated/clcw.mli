@@ -20,9 +20,10 @@
     - [spare2], bit 8 of the big-endian 32-bit word at offset 0.
     - [reportvalue], bits 0 to 7 of the big-endian 32-bit word at offset 0.
 
-    A check or a decoder answers the codec's error, a [Wire_runtime.Error.t],
-    and never raises it; {!val-encode} raises [Invalid_argument] where the
-    codec's encoder does. *)
+    A check or a decoder answers the error of bad bytes as a
+    {!Wire_runtime.Error.t}, the one [Wire.View.check] answers for the codec,
+    and never raises; {!val-encode} raises [Invalid_argument] where
+    [Wire.Codec.encode] does. *)
 
 (** {1:records Records} *)
 
@@ -45,7 +46,8 @@ type record = {
 (** The type for CLCW records. *)
 
 val min_size : int
-(** [min_size] is the size of a record in bytes, [4]. *)
+(** [min_size] is [4], the fewest bytes a record takes: every record takes that
+    many. *)
 
 (** {1:checks Checks} *)
 
@@ -55,9 +57,9 @@ type t
 
 val check : bytes -> off:int -> (t, Wire_runtime.Error.t) result
 (** [check buf ~off] is the view of the record at [off] in [buf], whose 4 bytes
-    must lie in [buf], as [View.check] makes it, or the codec's error. It never
-    raises: a negative [off] or a record [buf] does not hold is an
-    [Unexpected_eof] at [off]. *)
+    must lie in [buf], or the error [Wire.View.check] answers for the same
+    bytes. It never raises: a negative [off] or a record [buf] does not hold is
+    an {!Wire_runtime.Error.constructor-Unexpected_eof} at [off]. *)
 
 (** {1:fields Fields} *)
 
@@ -190,12 +192,13 @@ val set_reportvalue : t -> int -> unit
 (** {1:values Values} *)
 
 val decode : bytes -> off:int -> (record, Wire_runtime.Error.t) result
-(** [decode buf ~off] is the record at [off] in [buf], or the codec's error. *)
+(** [decode buf ~off] is the record at [off] in [buf], or the error {!val-check}
+    answers for the same bytes. *)
 
 val encode : record -> bytes -> off:int -> unit
 (** [encode r buf ~off] writes the record [r] at [off] in [buf]. Raises
-    [Invalid_argument] if it does not fit, or if a value does not fit its field.
-*)
+    [Invalid_argument] if [off] is negative or the record does not fit in [buf]
+    there, or if a value does not fit its field, as [Wire.Codec.encode] does. *)
 
 val size : record -> int
 (** [size r] is {!min_size}: every record takes 4 bytes. *)

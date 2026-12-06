@@ -6,7 +6,7 @@
    next record. Rust, which has no closure the walk inlines, loops over the
    records itself and calls the walk of one record, [<name>_frame], which
    answers those fields. A minimum's identity is OCaml's [max_int], a
-   maximum's [min_int], so the answers are {!Wire.View.reduce}'s. *)
+   maximum's [min_int], so the answers are [Wire.View.reduce]'s. *)
 
 open Wire.Private
 module T = Types
@@ -760,11 +760,11 @@ let lanes r fields ~range =
 
 let doc name =
   Fmt.str
-    "[%s buf] is {!Wire.View.reduce} of the module's codec and of the \
-     reduction [%s] was generated from: the records lie back to back from \
-     offset [0], in the whole slots of [stride] bytes, or in the frames of \
-     [lens.(i)] bytes at [offs.(i)]; a refused record stops it with [Error (e, \
-     acc)]. Raises [Invalid_argument] as {!Wire.View.reduce} does."
+    "[%s buf] is [Wire.View.reduce] of the module's codec and of the reduction \
+     [%s] was generated from: the records lie back to back from offset [0], in \
+     the whole slots of [stride] bytes, or in the frames of [lens.(i)] bytes \
+     at [offs.(i)]; a refused record stops it with [Error (e, acc)]. Raises \
+     [Invalid_argument] as [Wire.View.reduce] does."
     name name
 
 type ocaml = {

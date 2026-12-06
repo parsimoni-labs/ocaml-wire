@@ -261,8 +261,8 @@ let setter_rs (name, (f : field)) =
       (Fmt.str
          "Writes `x` in place as the field `%s` in the record at `at`, the \
           [`offset`] of its view. No check reads the field, so the record \
-          still passes its check. Answers the codec's error for a value the \
-          field cannot hold, and for a record past the end of `buf`."
+          still passes its check. Answers an [`Error`] for a value the field \
+          cannot hold, and for a record past the end of `buf`."
          f.name)
     ~attrs:[ Ir.Inline ] ("set_" ^ name)
     [ (Pos, buf); (Pos, at); (Pos, x) ]
@@ -458,7 +458,7 @@ let frame target ~size ~buf ~off ~after xs =
 
 (* When a write of [fields] refuses its values: "if it does not fit, if a
    value does not fit its field, or if the record breaks a constraint". *)
-let refusals ~checks fields =
+let refusals (target : Target.t) ~checks fields =
   let ranged =
     List.exists
       (fun (f : field) ->
@@ -471,7 +471,8 @@ let refusals ~checks fields =
   in
   let clauses =
     List.map (( ^ ) "if ")
-      ("it does not fit"
+      ((if target.rustdoc then "the record does not fit in `buf` there"
+        else "[off] is negative or the record does not fit in [buf] there")
        :: (if ranged then [ "a value does not fit its field" ] else [])
       @ if checks then [ "the record breaks a constraint" ] else [])
   in
@@ -577,14 +578,14 @@ let encode (target : Target.t) (plan : Plan.t) =
     ~doc:
       (if target.rustdoc then
          Fmt.str
-           "Writes the record `r` at `off` in `buf`. Answers the codec's error \
-            %s."
-           (refusals ~checks:(has_checks plan) (fields_of plan.nodes))
+           "Writes the record `r` at `off` in `buf`. Answers an [`Error`] %s, \
+            as `Wire.Codec.encode` refuses it."
+           (refusals target ~checks:(has_checks plan) (fields_of plan.nodes))
        else
          Fmt.str
            "[encode r buf ~off] writes the record [r] at [off] in [buf]. \
-            Raises [Invalid_argument] %s."
-           (refusals ~checks:(has_checks plan) (fields_of plan.nodes)))
+            Raises [Invalid_argument] %s, as [Wire.Codec.encode] does."
+           (refusals target ~checks:(has_checks plan) (fields_of plan.nodes)))
     "encode"
     [ (Pos, r); (Pos, buf); (Lab "off", off) ]
     (if target.slices then Result (Unit, Err) else Unit)
@@ -727,10 +728,12 @@ let types ?left (target : Target.t) (Decl.T { parts; _ } as d) =
           Some
             (match parts.record with
             | Some (_, size) ->
-                Fmt.str "[min_size] is the size of a record in bytes, [%d]."
+                Fmt.str
+                  "[min_size] is [%d], the fewest bytes a record takes: every \
+                   record takes that many."
                   size
             | None ->
-                Fmt.str "[min_size] is the fewest bytes a record takes, [%d]."
+                Fmt.str "[min_size] is [%d], the fewest bytes a record takes."
                   (min_size d));
       }
   in

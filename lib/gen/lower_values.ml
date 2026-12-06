@@ -1008,13 +1008,27 @@ let record_members vc ~codec =
   in
   let size =
     let r = r () and ins = ins () in
+    (* A record a field holds has no [encode] of its own. *)
+    let held = Option.is_some vc.r.module_name in
     fn
       ~doc:
-        (if vc.target.rustdoc then
-           "Answers the number of bytes [`encode`] writes for `r`, or the \
-            error [`encode`] answers where the values of `r` break a size, a \
-            presence or a check of the record."
-         else "[size r] is the number of bytes {!val-encode} writes for [r].")
+        (match (vc.target.rustdoc, held) with
+        | true, false ->
+            "Answers the number of bytes [`encode`] writes for `r`, or the \
+             [`Error`] [`encode`] answers where the values of `r` break a \
+             size, a presence or a check of the record."
+        | true, true ->
+            "Answers the number of bytes `r` takes in the record that holds \
+             it, or an [`Error`] where the values of `r` break a size, a \
+             presence or a check of the record."
+        | false, false ->
+            "[size r] is the number of bytes {!val-encode} writes for [r]. \
+             Raises [Invalid_argument] if the values of [r] break a size, a \
+             presence or a check of the record."
+        | false, true ->
+            "[size r] is the number of bytes [r] takes in the record that \
+             holds it. Raises [Invalid_argument] if the values of [r] break a \
+             size, a presence or a check of the record.")
       "size"
       (* Labelled, the inputs come first, as [~n r]; positional, after the
          record, as [size(r, n)]. *)
@@ -1071,11 +1085,11 @@ let decode (t : Target.t) (plan : Plan.t) ~size =
   fn
     ~doc:
       (if t.rustdoc then
-         "Decodes the record at `off` in `buf`, checked to the end of `buf` as \
-          [`check`] checks it, or answers the codec's error."
+         "Decodes the record at `off` in the bytes from `off` to the end of \
+          `buf`, or answers the [`Error`] [`validate`] answers for them."
        else
-         "[decode buf ~off] is the record at [off] in [buf], checked to the \
-          end of [buf] as {!val-check} checks it, or the codec's error.")
+         "[decode buf ~off] is the record at [off] in the bytes from [off] to \
+          the end of [buf], or the error {!val-check} answers for them.")
     "decode"
     ([ (Ir.Pos, buf); (Lab "off", off) ] @ C.formals ins)
     (Result (Named "record", Err))
@@ -1180,15 +1194,16 @@ let encode (t : Target.t) ~codec ~min_size ~size (plan : Plan.t) =
   fn
     ~doc:
       (if t.rustdoc then
-         "Writes `r` at `off` in `buf`. Answers the codec's error if `r` does \
-          not fit, or if its values break a size, a presence or a check of the \
-          record, as the codec's encoder does; the bytes it wrote are then \
-          scrap."
+         "Writes `r` at `off` in `buf`. Answers an [`Error`] if `r` does not \
+          fit in `buf` there, or if its values break a size, a presence or a \
+          check of the record, as `Wire.Codec.encode` refuses it; the bytes it \
+          wrote are then unspecified."
        else
          "[encode r buf ~off] writes [r] at [off] in [buf]. Raises \
-          [Invalid_argument] if [r] does not fit, or if its values break a \
-          size, a presence or a check of the record, as the codec's encoder \
-          does; the bytes it wrote are then scrap.")
+          [Invalid_argument] if [off] is negative or [r] does not fit in [buf] \
+          there, or if its values break a size, a presence or a check of the \
+          record, as [Wire.Codec.encode] does; the bytes it wrote are then \
+          unspecified.")
     "encode"
     ([ (Ir.Pos, r); (Pos, buf); (Lab "off", off) ] @ C.formals ins)
     (if t.slices then Result (Unit, Err) else Unit)
