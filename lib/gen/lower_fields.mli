@@ -51,10 +51,12 @@ val value_ty : Target.t -> maps:(string * string) list -> field -> Ir.ty
 val raw : Ir.var -> field -> Ir.t
 (** [raw win f] is the plain value of [f] at its offset in [win]. *)
 
-val raw_in : wide:bool -> known:int -> Ir.var -> field -> Ir.t
-(** [raw_in ~wide ~known win f] is [raw win f], but with [wide] a word of 16
-    bits is read through the 32-bit load that ends or starts on it inside the
-    [known] bytes of [win]. *)
+val raw_in :
+  wide:bool -> words:Ir.rep option -> known:int -> Ir.var -> field -> Ir.t
+(** [raw_in ~wide ~words ~known win f] is [raw win f], but with [wide] a word of
+    16 bits is read through the 32-bit load that ends or starts on it inside the
+    [known] bytes of [win], and with [words] [Some r] a word of 32 bits through
+    the 64-bit load that starts or ends on it there, held as [r]. *)
 
 val typed : Target.t -> field -> Ir.t -> Ir.t
 (** [typed t f x] is the plain value [x] of [f] in its carrier. *)
