@@ -164,7 +164,8 @@ one-to-one rename:
   {tr {td [~f:(fun acc apid -> ...)], positional}
       {td [~f:(fun acc ~apid -> ...)], labelled by path}}
   {tr {td [Codec.decode packet buf ~off], the [Error] of [View.check]}
-      {td [Space_packet.decode buf ~off], [Space_packet.validate buf ~off]}}
+      {td [Space_packet.decode buf ~off], the [Error] of
+          [Space_packet.check]}}
 }
 
 A generated module has its own record type and its fields are functions,
