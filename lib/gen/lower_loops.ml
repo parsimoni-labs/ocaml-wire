@@ -327,6 +327,25 @@ let frame_call l ~buf ~length ~known ~base ~stop ~acc ~f ~invalid fields =
           @ List.map2 (fun (id, _) x -> (Ir.Lab id, x)) l.ahead fields
           @ [ (Lab "f", Var f); (Lab "invalid", Var invalid) ] ) )
 
+(* [call] where the [stop] bytes at [base] of [buf] lie in it: the guard of
+   those bytes, which the loop's bound measured to fit, as a frame of a
+   variable limit is ({!frame}), which OCaml prints as [call] alone. A slice
+   holds its own length. *)
+let spanned (t : Target.t) ~buf ~base ~stop call =
+  if t.slices then call
+  else
+    Ir.Guard
+      {
+        win = var "frame" Window;
+        of_ = Var buf;
+        at = base;
+        len = stop;
+        fails = Bool false;
+        rest = None;
+        ok = call;
+        fail = unit;
+      }
+
 (* {1 A reduction's steps}
 
    The walk of one record of a reduction, in a window of its own, as
@@ -454,9 +473,10 @@ let ahead_frames ?index (t : Target.t) c ~buf ~length ~stride_p ~acc ~f ~invalid
         let late = List.filter (fun x -> not (is_early x)) vs in
         lets
           (ahead_loads ~buf ~known ~base ~used:all [ b ] [ late ])
-          (frame_call l ~buf ~length ~known:(Bool true) ~base:(base j)
-             ~stop:stride_p ~acc ~f ~invalid
-             (List.map (fun (_, x, _) -> Ir.Var x) vs))
+          (spanned t ~buf ~base:(base j) ~stop:stride_p
+             (frame_call l ~buf ~length ~known:(Bool true) ~base:(base j)
+                ~stop:stride_p ~acc ~f ~invalid
+                (List.map (fun (_, x, _) -> Ir.Var x) vs)))
       in
       let loads =
         ahead_loads ~buf ~known ~base ~used:all bases
@@ -968,6 +988,20 @@ let index_ahead (t : Target.t) l =
   if l.tuple then [ one (ahead_name l 0) (List.map snd l.ahead) ]
   else List.mapi (fun k (_, load) -> one (ahead_name l k) [ load ]) l.ahead
 
+(* What [<idx>_frame] requires of the frame [g] it walks where [known]: its
+   [stop] bytes lie in the buffer, as the caller tested or its loop's bound
+   measured, and each field read ahead, [aheads], lies in what its load
+   holds. *)
+let frame_requires (t : Target.t) l ~g ~stop aheads =
+  let spans = if t.slices then [] else [ Ir.Spans (g, stop) ] in
+  spans
+  @ List.filter_map
+      (fun ((_, load), (_, x)) ->
+        Option.map
+          (fun (lo, hi) -> Ir.Bounded (x, lo, hi))
+          (Ir.range (fun _ -> None) (load g)))
+      (List.combine l.ahead aheads)
+
 (* [<idx>_frame]: the walk of a frame, knowing [need] bytes where [known],
    through [<step>_within] otherwise. *)
 let index_frame (t : Target.t) c l =
@@ -988,7 +1022,7 @@ let index_frame (t : Target.t) c l =
       ~accept:(fun w _ -> apply c ~f ~init:(Var current) w)
   in
   fn (l.idx ^ "_frame") ~attrs:[ Inline_always ]
-    ~requires:[ Is (length, Length buf) ]
+    ~requires:(Is (length, Length buf) :: frame_requires t l ~g ~stop aheads)
     ([
        (Ir.Pos, buf);
        (Lab "length", length);
