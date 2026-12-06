@@ -291,18 +291,16 @@ let answer (e : Ir.t) =
 let reads (x : Ir.var) =
   exists (fun e -> List.exists (fun (v : Ir.var) -> v.id = x.id) (named e))
 
-(* A load that only reads: no call, write, failure, jump or loop. *)
-let movable v =
-  loads v
-  && not
-       (exists
-          (function
-            | Ir.Call _ | Apply _ | Rt _ | Set _ | Store _ | Fail _ | Return _
-            | Catch _ | Mut _ | While _ | Each _ | Lambda _ | Invalid_arg _
-            | Checked _ | Err _ | Jump _ ->
-                true
-            | _ -> false)
-          v)
+(* A value that only loads and computes: no call, write, failure, jump,
+   loop or allocation, nor a division, which raises on a zero divisor. *)
+let rec movable (v : Ir.t) =
+  match v with
+  | Var _ | Int _ | Bool _ | Length _ | Load _ -> true
+  | Op (_, (Div | Rem), _, _) -> false
+  | Op (_, _, a, b) | Cmp (_, _, _, a, b) | And (a, b) | Or (a, b) ->
+      movable a && movable b
+  | Not a | Conv { e = a; _ } | Wrap (_, a) | Unwrap (_, a) -> movable a
+  | _ -> false
 
 (* Whether [e] jumps to the join [n]; a join named [n] inside [e] shadows
    it. *)
@@ -375,13 +373,15 @@ let rec push x v vs (b : Ir.t) : Ir.t =
       | None -> here)
   | _ -> here
 
-(* [e] with each [let] of a load that only reads moved down to the one
-   branch that uses it, past the bindings, tests, windows and joins on its
-   way: ocamlopt and flambda2 compute a [let] where it stands, so a load
-   bound above a test runs on the paths that never use it. A load is not
-   moved past a call, a store or an assignment of a variable it reads, nor
-   into a loop, a closure or a join that jumps to itself. *)
+(* [e] with each [let] of a value that only loads and computes moved down
+   to the one branch that uses it, past the bindings, tests, windows and
+   joins on its way, and dropped where nothing uses it: ocamlopt and
+   flambda2 compute a [let] where it stands, so a value bound above a test
+   is computed, and held in a register, on the paths that never use it. A
+   value is not moved past a call, a store or an assignment of a variable it
+   reads, nor into a loop, a closure or a join that jumps to itself. *)
 let rec sink e =
   match map sink e with
-  | Ir.Let (x, v, b) when movable v -> push x v (free v) b
+  | Ir.Let (x, v, b) when movable v ->
+      if reads x b then push x v (free v) b else b
   | e -> e

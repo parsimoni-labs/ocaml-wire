@@ -1572,16 +1572,17 @@ let test_decisions () =
   has src "version and IHL as one range"
     "if (((bw : int64) < 69L) || ((bw : int64) > 79L)) then (invalid init)";
   has src "IPv4 options left to the next check"
-    "let e = (34 + (Int64.to_int n)) in\nlet n_2 = ";
+    "let e = (34 + (Int64.to_int n_2)) in\nlet f17_ipv4_dst = ";
   (* The IPv4 destination, which both the dispatch and the code after it
-     read, is loaded past the payload's check, just before the dispatch. *)
+     read, is loaded past the payload's check, with the fields the cases of
+     the dispatch share; the end of the payload, which none reads, is not
+     computed. *)
   has src "the payload checked once, before the dispatch"
     "if ((f9_ipv4_total_length : int64) > (Int64.sub (Int64.of_int len) 14L)) \
      then (invalid init) else\n\
-     let _e_2 = (e + (Int64.to_int n_2)) in\n\
      let f17_ipv4_dst = (Int64.logand (Int64.of_int32 \
-     (Wire_runtime.Unchecked.i32be buf (off + 30))) 0xffffffffL) in\n\
-     let[@local] c2_j2 () =";
+     (Wire_runtime.Unchecked.i32be buf (off + 30))) 0xffffffffL) in\n";
+  lacks src "the end of the payload not computed" "let _e_";
   has src "the payload's bound hoisted in a case"
     "let r_2 = (off + (Int64.to_int (Int64.shift_left f6_ipv4_ihl 2))) in\n\
      if ((n_4 : int64) < 20L) then (invalid init) else";
@@ -1611,7 +1612,7 @@ let test_decisions () =
     "let f9_ipv4_total_length = (Int64.logand (Int64.shift_right_logical w12 \
      16) 0xffffL) in";
   has src "the IPv4 header cut into a function of its own"
-    "let[@inline never] step_ipv4 (type a) (buf : bytes) (off : int) (len : \
+    "let[@inline always] step_ipv4 (type a) (buf : bytes) (off : int) (len : \
      int)";
   has src
     "the index loop, pipelined, the next frame's dispatch bytes read ahead"
@@ -1620,9 +1621,12 @@ let test_decisions () =
   has src "the index loop reads the protocol alone ahead"
     "if known then (Int64.of_int (Wire_runtime.Unchecked.u8 buf (base + 23))) \
      else";
-  has ox "the index loop on OxCaml, the Ethernet type read ahead too"
-    "let #(f3_ether_type_0, f14_ipv4_protocol_0) = (fold_step_index_ahead buf \
-     ~known:known_0 base_0) in";
+  (* A known frame tests its Ethernet type on the bytes and reads it only
+     where it is not IPv4: the index loop reads the protocol alone ahead. *)
+  has ox "the index loop on OxCaml reads the protocol alone ahead"
+    "let f14_ipv4_protocol_0 = (fold_step_index_ahead buf ~known:known_0 \
+     base_0) in";
+  lacks ox "the Ethernet type not read ahead" "#(f3_ether_type_0,";
   (* The TCP header starts at [ihl * 4 - 20] bytes from 34: its base is the
      term and the constant is in each load. *)
   has src "the TCP header's base" "i64be buf (r + 14)";
@@ -1728,7 +1732,9 @@ let test_region_left_to_next () =
     "left to the next check when its contents are not read" true
     (contains
        (scanner ~fields:[ "tail" ] c)
-       "let n = f1_size in\nlet e = (1 + (Int64.to_int n)) in");
+       "(invalid current) else\n\
+        let e = (1 + (Int64.to_int n)) in\n\
+        if (((stop - e) : int) < 1)");
   Alcotest.(check bool)
     "checked when its contents are read" true
     (contains (scanner c) ("let n = f1_size in\n" ^ checked))
