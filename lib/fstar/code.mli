@@ -16,9 +16,9 @@ val ident : string -> string
 
 (** {1 Scope} *)
 
-type win = { pos : string; extent : string option }
-(** A window: its position in the buffer, and the bytes it lies in where known.
-*)
+type win = { pos : string; extent : string option; rep : Ir.rep }
+(** A window: its position in the buffer, the bytes it lies in where known, and
+    the rep the code holds its position in. *)
 
 (** A parameter of a walk: the visitor's [f], of the outputs it takes, or its
     [invalid]. *)
@@ -66,7 +66,8 @@ val window : env -> Ir.var -> win
 (** [window env w] is the window [w] is bound to. *)
 
 val pos_ty : env -> string
-(** [pos_ty env] is the F* type of a position. *)
+(** [pos_ty env] is the F* type of a position the tree does not type: an [int64]
+    on OxCaml. *)
 
 val ty : env -> Ir.ty -> string
 (** [ty env t] is [t] as an F* type. *)

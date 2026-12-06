@@ -78,8 +78,8 @@ let ident s = if List.mem s keywords then s ^ "_" else s
 (* {2 Scope} *)
 
 (* A window: its position in the buffer and, where known, the bytes it
-   holds, both as F* text. *)
-type win = { pos : string; extent : string option }
+   holds, both as F* text, and the rep the code holds its position in. *)
+type win = { pos : string; extent : string option; rep : Ir.rep }
 type visitor = Valid of (Ir.label * Ir.ty) list | Invalid
 
 type env = {
@@ -189,7 +189,15 @@ let window env (v : Ir.var) =
 
 (* {2 Types} *)
 
-let pos_ty env = if env.ox then "P.int64" else "P.int"
+(* The rep of a position the tree does not type: an [int64_u] on OxCaml. *)
+let pos_rep env : Ir.rep = if env.ox then I64 else Int
+
+let rep_ty : Ir.rep -> string = function
+  | Int | I32 -> "P.int"
+  | I64 | U64 -> "P.int64"
+
+let pos_ty env = rep_ty (pos_rep env)
+let wide : Ir.rep -> bool = function I64 | U64 -> true | Int | I32 -> false
 
 let rec ty env : Ir.ty -> string = function
   | Rep Int -> "P.int"
@@ -277,12 +285,38 @@ let shift_count = function
       `Lit (Int64.to_string k)
   | e -> `Term e
 
-(* The position [at] bytes into the window [w]. *)
-let pos_at env (w : win) at =
+(* The position [at] bytes into the window [w], in [w]'s rep. *)
+let pos_at (w : win) at =
   if at = "0" then w.pos
   else if w.pos = "0" then at
-  else if env.ox then Fmt.str "(P.int64_add %s %s)" w.pos at
+  else if wide w.rep then Fmt.str "(P.int64_add %s %s)" w.pos at
   else Fmt.str "(P.add %s %s)" w.pos at
+
+(* [w]'s position held in [rep], as [Print_ocaml.window_at] converts it. *)
+let pos_in (w : win) (rep : Ir.rep) =
+  if w.pos = "0" || wide w.rep = wide rep then w.pos
+  else if wide w.rep then Fmt.str "(P.offset %s)" w.pos
+  else Fmt.str "(P.int64_of_int %s)" w.pos
+
+(* The position [at] (of the tree's term [e]) into the window [w], and its
+   rep: that of [e], as [Print_ocaml.open_window] holds it, or [w]'s for a
+   literal. *)
+let pos_of (w : win) (e : Ir.t) at =
+  match e with
+  | Int _ -> (pos_at w at, w.rep)
+  | _ ->
+      let rep =
+        match rep_of e with
+        | Some (I32 | Int) -> (Int : Ir.rep)
+        | Some r -> r
+        | None -> w.rep
+      in
+      let o = pos_in w rep in
+      ( (if at = "0" then o
+         else if o = "0" then at
+         else if wide rep then Fmt.str "(P.int64_add %s %s)" o at
+         else Fmt.str "(P.add %s %s)" o at),
+        rep )
 
 let bytes_of : Ir.width -> int = function
   | W8 -> 1
@@ -298,10 +332,10 @@ let load_raw env ~(w : win) ~at (width : Ir.width) (endian : Ir.endian) =
   let at_int () =
     if w.pos = "0" then string_of_int at
     else
-      let o = if env.ox then Fmt.str "(P.offset %s)" w.pos else w.pos in
+      let o = pos_in w Int in
       if at = 0 then o else Fmt.str "(P.add %s %d)" o at
   in
-  let pos () = pos_at env w (string_of_int at) in
+  let pos () = pos_at w (string_of_int at) in
   let prim, natural, where =
     match (env.ox, width, endian) with
     | _, W8, _ -> ("P.u8", (Int : Ir.rep), at_int ())
@@ -611,13 +645,13 @@ and term env ~tail (e : Ir.t) : string =
   | Guard { win; of_; at; len; fails; rest = None; ok; fail } ->
       let outer = outer_window env of_ in
       let fails = t fails and fail = term env ~tail fail in
-      let pos = pos_at env outer (t at) in
-      let b = guard_window env win ~ok ~outer ~pos ~len:(math env len) in
+      let pos, rep = pos_of outer at (t at) in
+      let b = guard_window env win ~ok ~outer ~pos ~rep ~len:(math env len) in
       branch ~test:fails ~yes:fail ~no:(b ^ term env ~tail ok)
   | Within { win; of_; at; known; in_ } ->
       let outer = outer_window env of_ in
-      let pos = pos_at env outer (t at) in
-      let b = within_window env win ~outer ~pos ~known in
+      let pos, rep = pos_of outer at (t at) in
+      let b = within_window env win ~outer ~pos ~rep ~known in
       b ^ term env ~tail in_
   | Let (v, x, b) when v.ty = Window ->
       let w = window_of env x in
@@ -754,7 +788,7 @@ and outer_window env (of_ : Ir.t) =
         env.rooted <- true;
         env.view_src <- Some b)
       else Refusal.refuse ~detail:"of a second buffer" Window_computed;
-      { pos = "0"; extent = Some ("P.length " ^ env.buf) }
+      { pos = "0"; extent = Some ("P.length " ^ env.buf); rep = pos_rep env }
   | _ -> Refusal.refuse Window_computed
 
 (* The type of the field [f] of [x], a value of a record of the module. *)
@@ -770,7 +804,7 @@ and window_of env (x : Ir.t) =
 (* [win] the [len] bytes at [pos] of [outer]: its refinement, which F*
    proves where it is bound, states that it lies in the buffer and in
    [outer]. *)
-and bind_window env (win : Ir.var) ~outer ~pos ~len =
+and bind_window env (win : Ir.var) ~outer ~pos ~rep ~len =
   let n = bind env win in
   let inside =
     match outer.extent with
@@ -779,9 +813,9 @@ and bind_window env (win : Ir.var) ~outer ~pos ~len =
           outer.pos x
     | _ -> ""
   in
-  env.wins <- (win.id, { pos = n; extent = Some len }) :: env.wins;
+  env.wins <- (win.id, { pos = n; extent = Some len; rep }) :: env.wins;
   Fmt.str "let %s : (%s:%s{0 <= %s /\\ %s + %s <= P.length %s%s}) = %s in\n" n n
-    (pos_ty env) n n len env.buf inside pos
+    (rep_ty rep) n n len env.buf inside pos
 
 (* The window of a [Guard]: refined by the bytes it lies in, which the
    guard's test establishes, where [ok] reads it. One nothing reads may lie
@@ -789,25 +823,25 @@ and bind_window env (win : Ir.var) ~outer ~pos ~len =
    read lets it: it is bound at the position it is given, of the type that
    position has (an [int] offset of the caller's stays an [int] on OxCaml,
    as [Print_ocaml] keeps it). *)
-and guard_window env (win : Ir.var) ~ok ~outer ~pos ~len =
-  if reads_window win ok then bind_window env win ~outer ~pos ~len
+and guard_window env (win : Ir.var) ~ok ~outer ~pos ~rep ~len =
+  if reads_window win ok then bind_window env win ~outer ~pos ~rep ~len
   else
     let n = bind env win in
-    env.wins <- (win.id, { pos = n; extent = None }) :: env.wins;
+    env.wins <- (win.id, { pos = n; extent = None; rep }) :: env.wins;
     if env.ox then Fmt.str "let %s = %s in\n" n pos
-    else Fmt.str "let %s : %s = %s in\n" n (pos_ty env) pos
+    else Fmt.str "let %s : %s = %s in\n" n (rep_ty rep) pos
 
 (* The window of a [Within]: its first [known] bytes in the buffer, which
    its caller establishes, and none known after them, so that a guard in it
    reaches to the end of the buffer. One of no known bytes may lie anywhere,
    past the end of the buffer too: no load reads it. *)
-and within_window env (win : Ir.var) ~outer ~pos ~known =
+and within_window env (win : Ir.var) ~outer ~pos ~rep ~known =
   if known = 0 then (
     let n = bind env win in
-    env.wins <- (win.id, { pos = n; extent = None }) :: env.wins;
-    Fmt.str "let %s : %s = %s in\n" n (pos_ty env) pos)
+    env.wins <- (win.id, { pos = n; extent = None; rep }) :: env.wins;
+    Fmt.str "let %s : %s = %s in\n" n (rep_ty rep) pos)
   else
-    let b = bind_window env win ~outer ~pos ~len:(string_of_int known) in
+    let b = bind_window env win ~outer ~pos ~rep ~len:(string_of_int known) in
     let w = window env win in
     env.wins <- (win.id, { w with extent = None }) :: env.wins;
     b
@@ -880,11 +914,11 @@ and bind_state env vs st =
 and store_prim env ~(w : win) ~at (width : Ir.width) (endian : Ir.endian)
     (vrep : Ir.rep) =
   let e = match endian with Big -> "be" | Little -> "le" in
-  let pos () = pos_at env w (string_of_int at) in
+  let pos () = pos_at w (string_of_int at) in
   let at_int () =
     if w.pos = "0" then string_of_int at
     else
-      let o = if env.ox then Fmt.str "(P.offset %s)" w.pos else w.pos in
+      let o = pos_in w Int in
       if at = 0 then o else Fmt.str "(P.add %s %d)" o at
   in
   let suffix = if env.ox then "_at" else "" in
@@ -933,15 +967,15 @@ and state env (vs : Ir.var list) (s : Ir.t) : string =
       Fmt.str "let %s = %s in\n%s" v (block x) (st b)
   | Within { win; of_; at; known; in_ } ->
       let outer = outer_window env of_ in
-      let pos = pos_at env outer (term env ~tail:false at) in
-      let b = within_window env win ~outer ~pos ~known in
+      let pos, rep = pos_of outer at (term env ~tail:false at) in
+      let b = within_window env win ~outer ~pos ~rep ~known in
       b ^ st in_
   | Guard { rest = Some _; _ } -> Refusal.refuse Guard_rest
   | Guard { win; of_; at; len; fails; rest = None; ok; fail } ->
       let outer = outer_window env of_ in
       let fails = term env ~tail:false fails and fail = st fail in
-      let pos = pos_at env outer (term env ~tail:false at) in
-      let b = guard_window env win ~ok ~outer ~pos ~len:(math env len) in
+      let pos, rep = pos_of outer at (term env ~tail:false at) in
+      let b = guard_window env win ~ok ~outer ~pos ~rep ~len:(math env len) in
       Fmt.str "if %s then (\n%s\n) else (\n%s%s\n)" fails fail b (st ok)
   | Store { win; at; width; endian; value } ->
       let w = window env win in
@@ -1193,7 +1227,9 @@ let buffer_binder env (v : Ir.var) =
   env.buf <- n;
   env.buf0 <- n;
   env.rooted <- true;
-  env.wins <- (v.id, { pos = "0"; extent = Some ("P.length " ^ n) }) :: env.wins;
+  env.wins <-
+    (v.id, { pos = "0"; extent = Some ("P.length " ^ n); rep = pos_rep env })
+    :: env.wins;
   Fmt.str "(%s:P.buf)" n
 
 (* A window a caller establishes holds bytes of the buffer: its position. *)
@@ -1207,7 +1243,8 @@ let window_binder env (f : Ir.fn) (v : Ir.var) =
       f.requires
   in
   let extent = Option.value ~default:(string_of_int k) spans in
-  env.wins <- (v.id, { pos = n; extent = Some extent }) :: env.wins;
+  env.wins <-
+    (v.id, { pos = n; extent = Some extent; rep = pos_rep env }) :: env.wins;
   Fmt.str "(%s:%s{0 <= %s /\\ %s + %d <= P.length %s})" n (pos_ty env) n n k
     env.buf
 
