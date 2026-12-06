@@ -9,13 +9,35 @@
     never raises on bad input: a check refuses it, a decoder answers the codec's
     error. *)
 
-val min_size : int
-(** [min_size] is the fewest bytes a record takes, [14]. *)
+(** {1:modules Modules} *)
 
 module Stack_tcp : sig
+  (** {1:records Records} *)
+
+  type record = {
+    src_port : Wire_runtime.UInt16.t;
+    dst_port : Wire_runtime.UInt16.t;
+    seq : Wire_runtime.UInt32.t;
+    ack : Wire_runtime.UInt32.t;
+    data_offset : int;
+    reserved : int;
+    flags : int;
+    window : Wire_runtime.UInt16.t;
+    checksum : Wire_runtime.UInt16.t;
+    urgent : Wire_runtime.UInt16.t;
+    options : Bytesrw.Bytes.Slice.t;
+  }
+  (** The type for the records of [StackTCP]: an optional field is an option, a
+      field of bytes a slice of the buffer it was decoded from or a string, a
+      record a field holds its module's. *)
+
+  (** {1:checks Checks} *)
+
   type t
   (** The type for the views of the records that passed their check: a buffer
       and the offset of a record in it. *)
+
+  (** {1:fields Fields} *)
 
   val src_port : t -> Wire_runtime.UInt16.t
   (** [src_port v] is the field [src_port] of the record [v]. *)
@@ -98,34 +120,36 @@ module Stack_tcp : sig
       the record [v]. No constraint, enum, size or presence reads the field, so
       the record still passes its check. *)
 
-  type record = {
-    src_port : Wire_runtime.UInt16.t;
-    dst_port : Wire_runtime.UInt16.t;
-    seq : Wire_runtime.UInt32.t;
-    ack : Wire_runtime.UInt32.t;
-    data_offset : int;
-    reserved : int;
-    flags : int;
-    window : Wire_runtime.UInt16.t;
-    checksum : Wire_runtime.UInt16.t;
-    urgent : Wire_runtime.UInt16.t;
-    options : Bytesrw.Bytes.Slice.t;
-  }
-  (** The type for the records of [StackTCP]: an optional field is an option, a
-      field of bytes a slice of the buffer it was decoded from or a string, a
-      record a field holds its module's. *)
-
-  val pp : Format.formatter -> record -> unit
-  (** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)
+  (** {1:values Values} *)
 
   val size : record -> int
   (** [size r] is the number of bytes {!val-encode} writes for [r]. *)
+
+  val pp : Format.formatter -> record -> unit
+  (** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)
 end
 
 module Stack_udp : sig
+  (** {1:records Records} *)
+
+  type record = {
+    src_port : Wire_runtime.UInt16.t;
+    dst_port : Wire_runtime.UInt16.t;
+    length : Wire_runtime.UInt16.t;
+    checksum : Wire_runtime.UInt16.t;
+    payload : Bytesrw.Bytes.Slice.t;
+  }
+  (** The type for the records of [StackUDP]: an optional field is an option, a
+      field of bytes a slice of the buffer it was decoded from or a string, a
+      record a field holds its module's. *)
+
+  (** {1:checks Checks} *)
+
   type t
   (** The type for the views of the records that passed their check: a buffer
       and the offset of a record in it. *)
+
+  (** {1:fields Fields} *)
 
   val src_port : t -> Wire_runtime.UInt16.t
   (** [src_port v] is the field [src_port] of the record [v]. *)
@@ -158,28 +182,48 @@ module Stack_udp : sig
       in the record [v]. No constraint, enum, size or presence reads the field,
       so the record still passes its check. *)
 
-  type record = {
-    src_port : Wire_runtime.UInt16.t;
-    dst_port : Wire_runtime.UInt16.t;
-    length : Wire_runtime.UInt16.t;
-    checksum : Wire_runtime.UInt16.t;
-    payload : Bytesrw.Bytes.Slice.t;
-  }
-  (** The type for the records of [StackUDP]: an optional field is an option, a
-      field of bytes a slice of the buffer it was decoded from or a string, a
-      record a field holds its module's. *)
-
-  val pp : Format.formatter -> record -> unit
-  (** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)
+  (** {1:values Values} *)
 
   val size : record -> int
   (** [size r] is the number of bytes {!val-encode} writes for [r]. *)
+
+  val pp : Format.formatter -> record -> unit
+  (** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)
 end
 
 module Stack_ipv4 : sig
+  (** {1:records Records} *)
+
+  type record = {
+    version : int;
+    ihl : int;
+    dscp : int;
+    ecn : int;
+    total_length : Wire_runtime.UInt16.t;
+    identification : Wire_runtime.UInt16.t;
+    flags : int;
+    fragment_offset : int;
+    ttl : Wire_runtime.UInt8.t;
+    protocol : Wire_runtime.UInt8.t;
+    checksum : Wire_runtime.UInt16.t;
+    src : Wire_runtime.UInt32.t;
+    dst : Wire_runtime.UInt32.t;
+    options : Bytesrw.Bytes.Slice.t;
+    tcp : Stack_tcp.record option;
+    udp : Stack_udp.record option;
+    opaque : Bytesrw.Bytes.Slice.t option;
+  }
+  (** The type for the records of [StackIPv4]: an optional field is an option, a
+      field of bytes a slice of the buffer it was decoded from or a string, a
+      record a field holds its module's. *)
+
+  (** {1:checks Checks} *)
+
   type t
   (** The type for the views of the records that passed their check: a buffer
       and the offset of a record in it. *)
+
+  (** {1:fields Fields} *)
 
   val version : t -> int
   (** [version v] is the field [version] of the record [v]. *)
@@ -277,39 +321,16 @@ module Stack_ipv4 : sig
       record [v]. No constraint, enum, size or presence reads the field, so the
       record still passes its check. *)
 
-  type record = {
-    version : int;
-    ihl : int;
-    dscp : int;
-    ecn : int;
-    total_length : Wire_runtime.UInt16.t;
-    identification : Wire_runtime.UInt16.t;
-    flags : int;
-    fragment_offset : int;
-    ttl : Wire_runtime.UInt8.t;
-    protocol : Wire_runtime.UInt8.t;
-    checksum : Wire_runtime.UInt16.t;
-    src : Wire_runtime.UInt32.t;
-    dst : Wire_runtime.UInt32.t;
-    options : Bytesrw.Bytes.Slice.t;
-    tcp : Stack_tcp.record option;
-    udp : Stack_udp.record option;
-    opaque : Bytesrw.Bytes.Slice.t option;
-  }
-  (** The type for the records of [StackIPv4]: an optional field is an option, a
-      field of bytes a slice of the buffer it was decoded from or a string, a
-      record a field holds its module's. *)
-
-  val pp : Format.formatter -> record -> unit
-  (** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)
+  (** {1:values Values} *)
 
   val size : record -> int
   (** [size r] is the number of bytes {!val-encode} writes for [r]. *)
+
+  val pp : Format.formatter -> record -> unit
+  (** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)
 end
 
-type t
-(** The type for the views of the records that passed their check: a buffer and
-    the offset of a record in it. *)
+(** {1:records Records} *)
 
 type record = {
   dst : Bytesrw.Bytes.Slice.t;
@@ -321,8 +342,14 @@ type record = {
     a field of bytes a slice of the buffer it was decoded from or a string, a
     record a field holds its module's. *)
 
-val pp : Format.formatter -> record -> unit
-(** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)
+val min_size : int
+(** [min_size] is the fewest bytes a record takes, [14]. *)
+
+(** {1:checks Checks} *)
+
+type t
+(** The type for the views of the records that passed their check: a buffer and
+    the offset of a record in it. *)
 
 val check : ?len:int -> bytes -> off:int -> (t, Wire_runtime.Error.t) result
 (** [check ~len buf ~off] is the view of the record at [off] in the [len] bytes
@@ -330,6 +357,8 @@ val check : ?len:int -> bytes -> off:int -> (t, Wire_runtime.Error.t) result
     [View.check] makes it, or the codec's error on those bytes. It never raises:
     a negative [off] or a window [buf] does not hold is an [Unexpected_eof] at
     [off]. *)
+
+(** {1:fields Fields} *)
 
 val dst : t -> Bytesrw.Bytes.Slice.t
 (** [dst v] is the bytes of the field [dst] of the record [v], none where bytes
@@ -346,8 +375,7 @@ val ipv4 : t -> Stack_ipv4.t option
 (** [ipv4 v] is the view of the record [ipv4] of the record [v], [None] where it
     is absent. *)
 
-val size : record -> int
-(** [size r] is the number of bytes {!val-encode} writes for [r]. *)
+(** {1:values Values} *)
 
 val decode : bytes -> off:int -> (record, Wire_runtime.Error.t) result
 (** [decode buf ~off] is the record at [off] in [buf], checked to the end of
@@ -358,6 +386,14 @@ val encode : record -> bytes -> off:int -> unit
     if [r] does not fit, or if its values break a size, a presence or a check of
     the record, as the codec's encoder does; the bytes it wrote are then scrap.
 *)
+
+val size : record -> int
+(** [size r] is the number of bytes {!val-encode} writes for [r]. *)
+
+val pp : Format.formatter -> record -> unit
+(** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)
+
+(** {1:folds Folds} *)
 
 val fold :
   ?stride:int ->

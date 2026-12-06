@@ -1696,7 +1696,9 @@ let rec pp_portable (t : Ir.ty) =
   | Tuple ts -> List.for_all pp_portable ts
   | _ -> true
 
-let rec item_mli cx ~portable (i : Ir.item) =
+(* [items] are those of the submodule [i] is in, where a variant may be
+   another's, none at the top. *)
+let item_mli cx ~portable ~items (i : Ir.item) =
   let val_ (f : Ir.fn) =
     match f.doc with Some d -> val_text cx ~portable f d | None -> ""
   in
@@ -1707,36 +1709,40 @@ let rec item_mli cx ~portable (i : Ir.item) =
       Fmt.str "type %s%s%s\n(** %s *)\n\n" (type_params [ def ]) name
         (if abstract then "" else " = " ^ ty ~quote:true cx def)
         doc
-  | Record { name; fields; pp; abstract; doc } ->
+  | Record { name; fields; abstract; doc; _ } ->
       (if abstract then
          Fmt.str "type %s%s\n" (type_params (List.map snd fields)) name
        else record_type cx ~mli:true name fields)
       ^ Fmt.str "(** %s *)\n\n" doc
-      ^
-      if pp then
-        Fmt.str
-          "val %s : Format.formatter -> %s -> unit%s\n\
-           (** [%s ppf r] prints an unspecified representation of [r] on \
-           [ppf]. *)\n\n"
-          (pp_name name) name
+  | Variant { name; cases; doc } ->
+      let same = Option.bind items (fun l -> same_variant l name cases) in
+      variant_type ?same cx name cases ^ Fmt.str "(** %s *)\n\n" doc
+  | Sub _ -> ""
+
+(* The interface of [items], in the parts {!Wire_gen.Sections} orders them
+   in: each section's heading, then its members. *)
+let rec parts_mli cx ~portable ~items parts =
+  let part : Wire_gen.Sections.part -> string = function
+    | Heading { anchor; title } -> Fmt.str "(** {1:%s %s} *)\n\n" anchor title
+    | Item i -> item_mli cx ~portable ~items i
+    | Printer { name; record; doc } ->
+        let fields =
+          Option.value ~default:[]
+            (List.assoc_opt (cx.scope ^ record) cx.records)
+        in
+        Fmt.str "val %s : Format.formatter -> %s -> unit%s\n(** %s *)\n\n" name
+          record
           (if cx.ox && List.for_all (fun (_, t) -> pp_portable t) fields then
              " @@ portable"
            else "")
-          (pp_name name)
-      else ""
-  | Variant { name; cases; doc } ->
-      variant_type cx name cases ^ Fmt.str "(** %s *)\n\n" doc
-  | Sub (n, items) -> (
-      let cx = { cx with scope = cx.scope ^ n ^ "." } in
-      let item = function
-        | Ir.Variant { name; cases; doc } ->
-            variant_type ?same:(same_variant items name cases) cx name cases
-            ^ Fmt.str "(** %s *)\n\n" doc
-        | i -> item_mli cx ~portable i
-      in
-      match String.concat "" (List.map item items) with
-      | "" -> ""
-      | body -> Fmt.str "module %s : sig\n%send\n\n" n body)
+          doc
+    | Module { name; items; parts } -> (
+        let cx = { cx with scope = cx.scope ^ name ^ "." } in
+        match parts_mli cx ~portable ~items:(Some items) parts with
+        | "" -> ""
+        | body -> Fmt.str "module %s : sig\n%send\n\n" name body)
+  in
+  String.concat "" (List.map part parts)
 
 (* {1 The module} *)
 
@@ -1862,6 +1868,8 @@ let mli target (m : Ir.modl) =
   let cx = cx target m in
   let portable = portable m.items in
   String.concat ""
-    (header m
-    :: (if m.doc = "" then "" else Fmt.str "(** %s *)\n\n" m.doc)
-    :: List.map (item_mli cx ~portable) m.items)
+    [
+      header m;
+      (if m.doc = "" then "" else Fmt.str "(** %s *)\n\n" m.doc);
+      parts_mli cx ~portable ~items:None (Wire_gen.Sections.v target m.items);
+    ]
