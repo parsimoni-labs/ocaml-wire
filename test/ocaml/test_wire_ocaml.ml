@@ -643,7 +643,7 @@ let test_fold_rejects_nothing () =
   let src = Wire_ocaml.(to_ml (v ~target:`OCaml ~folds:[ fold_paths [] ] c)) in
   let needle =
     "fold_step_frames (type a) (buf : bytes) (off : int) (len : int) ~(stride \
-     : int) ~(init : a) ~(f : (a -> a)) ~invalid:(_invalid : (a -> a)) : a ="
+     : int) ~(init : a) ~f ~invalid:(_invalid : (a -> a)) : a ="
   in
   if not (contains src needle) then
     Alcotest.failf "%S is not in the module" needle
