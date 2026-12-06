@@ -55,24 +55,6 @@ let pp ppf (r : record) =
 
 type t = { buf : bytes; off : int }
 
-let validate (buf : bytes) ~(off : int) : (unit, Wire_runtime.Error.t) result =
-  if not ((off : int) < 0 || (off : int) > Bytes.length buf - 4) then Ok ()
-  else if (off : int) < 0 then Wire_runtime.Errors.negative_offset off
-  else
-    Error
-      {
-        Wire_runtime.Error.at = off;
-        field = [];
-        kind =
-          Wire_runtime.Error.Unexpected_eof
-            {
-              expected = 4;
-              got =
-                (if (off : int) < 0 || (off : int) > Bytes.length buf then 0
-                 else Bytes.length buf - off);
-            };
-      }
-
 let decode (buf : bytes) ~(off : int) : (record, Wire_runtime.Error.t) result =
   if (off : int) < 0 then Wire_runtime.Errors.negative_offset off
   else if (off : int) > Bytes.length buf - 4 then
