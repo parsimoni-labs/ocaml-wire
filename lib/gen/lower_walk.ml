@@ -1098,7 +1098,7 @@ let run ?(short = false) (t : Target.t) (plan : Plan.t) mode ~win ~limit ~known
 let rec size (e : Ir.t) =
   let sum l = List.fold_left (fun n e -> n + size e) 1 l in
   match e with
-  | Var _ | Int _ | Bool _ | Length _ | Extern _ | Invalid_arg _ -> 1
+  | Var _ | Int _ | Bool _ | Length _ | Extern _ | Invalid_arg _ | Str _ -> 1
   | Not a
   | Conv { e = a; _ }
   | Wrap (_, a)
@@ -1137,7 +1137,9 @@ let rec size (e : Ir.t) =
 (* The terms [e] holds. *)
 let children (e : Ir.t) : Ir.t list =
   match e with
-  | Var _ | Int _ | Bool _ | Length _ | Extern _ | Invalid_arg _ | Load _ -> []
+  | Var _ | Int _ | Bool _ | Length _ | Extern _ | Invalid_arg _ | Str _
+  | Load _ ->
+      []
   | Not a
   | Conv { e = a; _ }
   | Wrap (_, a)

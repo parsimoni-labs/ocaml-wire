@@ -51,3 +51,8 @@ val place_bits :
     bit order and still has room, as the codec packs it, else it opens a new
     word at [off]. The result is the word, the field's shift in it and the
     offset of the field after it. *)
+
+val uint_chunks : bytes:int -> endian:Types.endian -> (int * int * int) list
+(** [uint_chunks ~bytes ~endian] is the loads of 4, 2 and 1 bytes that make an
+    unsigned integer of [bytes] bytes ({!Wire.uint}): the offset of each, its
+    size and where its low bit goes. *)

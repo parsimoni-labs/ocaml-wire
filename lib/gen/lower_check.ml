@@ -293,6 +293,8 @@ let decode (t : Target.t) (plan : Plan.t) ~size =
   let fields =
     List.filter (fun (f : field) -> f.name <> "") (fields_of plan.nodes)
   in
+  if List.exists (fun (f : field) -> Option.is_some f.map) fields then
+    W.unsupported "a field under a map";
   let walk =
     W.run t plan Decode ~win:r ~limit:(int t.pos size) ~known:size
       ~fail:(fun _ _ -> error)

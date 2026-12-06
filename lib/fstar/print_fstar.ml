@@ -372,7 +372,9 @@ let conv (from : Ir.rep) (into : Ir.rep) (sign : Ir.sign) e =
 
 (* The terms [e] holds, in order. *)
 let children : Ir.t -> Ir.t list = function
-  | Var _ | Int _ | Bool _ | Length _ | Extern _ | Invalid_arg _ | Load _ -> []
+  | Var _ | Int _ | Bool _ | Length _ | Extern _ | Invalid_arg _ | Str _
+  | Load _ ->
+      []
   | Op (_, _, a, b) | Cmp (_, _, _, a, b) | And (a, b) | Or (a, b) -> [ a; b ]
   | Let (_, a, b) | Mut (_, a, b) | Let_tuple (_, a, b) -> [ a; b ]
   | Checked (_, _, a, b, c) | If (a, b, c) -> [ a; b; c ]
@@ -602,6 +604,7 @@ and term env ~tail (e : Ir.t) : string =
       if tail then t x
       else fail_unsupported "Return before the end of its function"
   | Invalid_arg _ -> fail_unsupported "Invalid_arg: F* has no model of a raise"
+  | Str _ -> fail_unsupported "Str: F* has no model of a string"
   | Lane _ -> fail_unsupported "Lane: F* has no model of a SIMD register"
 
 and block x = if String.contains x '\n' then "(\n" ^ x ^ "\n)" else x

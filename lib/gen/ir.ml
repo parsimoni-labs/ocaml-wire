@@ -120,6 +120,7 @@ type t =
   | Catch of { body : t; err : var; eof : bool; handler : t }
   | Return of t
   | Invalid_arg of string
+  | Str of string
   | Lane of lane * t list
 
 and over = Chunks of var * t | Pairs of var * var
@@ -356,6 +357,7 @@ let rec pp ppf e =
   | Return e -> form ppf "return" [ t e ]
   | Invalid_arg msg ->
       form ppf "invalid_arg" [ (fun ppf -> Fmt.pf ppf "%S" msg) ]
+  | Str s -> Fmt.pf ppf "%S" s
   | Lane (l, es) -> form ppf "lane" (sexp_str (lane l) :: ts es)
 
 and pp_error ppf e =
@@ -486,7 +488,7 @@ let rec check cx known e =
   let go = check cx known in
   let args = List.iter (fun (_, a) -> go a) in
   match e with
-  | Var _ | Int _ | Bool _ | Length _ | Extern _ | Invalid_arg _ -> ()
+  | Var _ | Int _ | Bool _ | Length _ | Extern _ | Invalid_arg _ | Str _ -> ()
   | Not a | Conv { e = a; _ } | Wrap (_, a) | Unwrap (_, a) | Index (_, a) ->
       go a
   | Set (_, a) | Get (a, _) | Fail a | Return a -> go a

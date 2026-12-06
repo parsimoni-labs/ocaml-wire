@@ -95,9 +95,7 @@ val plain_num :
 
 val uint_chunks :
   bytes:int -> endian:Wire.Private.Types.endian -> (int * int * int) list
-(** [uint_chunks ~bytes ~endian] is the loads of 4, 2 and 1 bytes that make an
-    unsigned integer of [bytes] bytes: the offset of each, its size and where
-    its low bit goes. *)
+(** [uint_chunks] is {!Wire.Private.Layout.uint_chunks}. *)
 
 (** {1 Bytes that each pass a condition} *)
 
