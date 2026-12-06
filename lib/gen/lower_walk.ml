@@ -528,12 +528,43 @@ let case_fits w (presence : output) body p k =
 let in_element w ew e at in_ =
   Ir.Within { win = ew; of_ = Var w.win; at; known = e.stride; in_ }
 
+(* Whether [e] calls a function of another module. *)
+let rec calls_sub (e : Ir.t) =
+  match e with
+  | Call (name, _) when String.contains name '.' -> true
+  | e ->
+      let found = ref false in
+      ignore
+        (Ir.map
+           (fun c ->
+             if calls_sub c then found := true;
+             c)
+           e);
+      !found
+
 (* The window [rw] of a region of [n] bytes at [start], walked as [in_]: a
    slice is as long as its window, so a guard cuts the region's, which its
-   span measured to fit, and the walk inside guards each read. *)
+   span measured to fit, and the walk inside guards each read. Elsewhere a
+   guard that tests nothing states the region's extent where a function of
+   another module requires it ({!Ir.wf} checks the call against it); it
+   prints nothing. *)
 let region_window w ~rw ~start ~known ~n ~failure in_ =
   if not w.t.slices then
-    Ir.Within { win = rw; of_ = Var w.win; at = start; known; in_ }
+    let within at of_ = Ir.Within { win = rw; of_; at; known; in_ } in
+    if not (calls_sub in_) then within start (Var w.win)
+    else
+      let sw = var "s" Window in
+      Ir.Guard
+        {
+          win = sw;
+          of_ = Var w.win;
+          at = start;
+          len = n;
+          fails = Bool false;
+          rest = None;
+          ok = within (int Int 0) (Var sw);
+          fail = w.fail w (failure (conv ~from:w.pr ~into:Int n));
+        }
   else
     Ir.Guard
       {
