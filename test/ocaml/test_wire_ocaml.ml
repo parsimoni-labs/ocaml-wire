@@ -980,6 +980,58 @@ let test_failed_views () =
             (Fmt.str "%a" Error.pp e))
     [ (min_int, 0); (-1, 0); (27, 13); (39, 1); (40, 0); (41, 0); (max_int, 0) ]
 
+(* Every reader of a generated module answers a negative offset with the
+   error its check answers, the end of input at that offset, and never
+   raises: the decoder of a record of constant size and of one of variable
+   size, the fold, the iteration and the reduction of a frame placed there. *)
+let test_negative_offsets () =
+  let error = function
+    | Ok _ -> "ok"
+    | Error (e : Error.t) -> Fmt.str "%a" Error.pp e
+  in
+  let buf = Bytes.make 64 '\x45' in
+  List.iter
+    (fun off ->
+      let same name check decode =
+        Alcotest.(check string)
+          (Fmt.str "%s decode at %d" name off)
+          (error (check ()))
+          (error (decode ()))
+      in
+      same "constant size"
+        (fun () -> G_checked.check buf ~off)
+        (fun () -> G_checked.decode buf ~off);
+      same "variable size"
+        (fun () -> S_sized.check buf ~off)
+        (fun () -> S_sized.decode buf ~off);
+      Alcotest.(check string)
+        (Fmt.str "codec decode at %d" off)
+        (error (View.check Schemas.checked buf ~off))
+        (error (Codec.decode Schemas.checked buf ~off));
+      let offs = [| off |] and lens = [| 20 |] in
+      let at = function
+        | Ok _ -> None
+        | Error ((e : Error.t), _) -> (
+            match e.kind with Unexpected_eof _ -> Some e.at | _ -> None)
+      in
+      Alcotest.(check (option int))
+        (Fmt.str "fold at %d" off) (Some off)
+        (at
+           (G_checked.fold buf ~offs ~lens ~init:()
+              ~f:(fun () ~version:_ ~ihl:_ ~length:_ ~ttl:_ ~proto:_ -> ())));
+      Alcotest.(check (option int))
+        (Fmt.str "iter at %d" off) (Some off)
+        (at
+           (Result.map_error
+              (fun e -> (e, ()))
+              (G_checked.iter buf ~offs ~lens
+                 ~f:(fun ~version:_ ~ihl:_ ~length:_ ~ttl:_ ~proto:_ -> ()))));
+      Alcotest.(check (option int))
+        (Fmt.str "reduction at %d" off)
+        (Some off)
+        (at (G_checked.stats buf ~offs ~lens)))
+    [ min_int; -20; -1 ]
+
 (* A record that does not fit reports the first field in order that fails a
    check where it fits, before the end of input, as the validator 3d.exe
    generates does: the constraint of [Checked]'s [Length], which reads [IHL],
@@ -1862,4 +1914,6 @@ let suite =
         test_narrow_ints;
       Alcotest.test_case "view at an offset" `Quick test_view;
       Alcotest.test_case "failed views share nothing" `Quick test_failed_views;
+      Alcotest.test_case "negative offsets are the end of input" `Quick
+        test_negative_offsets;
     ] )

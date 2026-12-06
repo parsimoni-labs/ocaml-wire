@@ -53,8 +53,7 @@ type t
     the offset of a record in it. *)
 
 val decode : bytes -> off:int -> (record, Wire_runtime.Error.t) result
-(** [decode buf ~off] is the record at [off] in [buf], or the codec's error.
-    Raises [Invalid_argument] if [off] is negative. *)
+(** [decode buf ~off] is the record at [off] in [buf], or the codec's error. *)
 
 val check : bytes -> off:int -> (t, Wire_runtime.Error.t) result
 (** [check buf ~off] is the view of the record at [off] in [buf], whose 4 bytes
