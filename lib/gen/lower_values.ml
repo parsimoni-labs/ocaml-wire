@@ -95,31 +95,6 @@ let accessor_ty vc m =
   | Some f -> f.ret
   | None -> fail "the accessor %s" n
 
-(* Whether the value of [f] is chosen between its bytes and its default, which
-   its accessor, one load, does not choose: the codec decodes it so. *)
-let chosen (r : R.record) (f : field) = Option.is_some f.chosen && R.direct r f
-
-(* The value of each such field of [r], [<name>'], placed again. *)
-let chosen_values vc =
-  List.filter_map
-    (function
-      | R.Scalar { name; field } when chosen vc.r field -> (
-          match
-            Lower_views.accessor ~target:vc.target vc.all vc.r
-              (R.Scalar { name = name ^ "'"; field })
-          with
-          | Ir.Fn f ->
-              Some
-                (Ir.Fn
-                   {
-                     f with
-                     doc = None;
-                     attrs = List.filter (fun a -> a <> Ir.Method) f.attrs;
-                   })
-          | _ -> None)
-      | _ -> None)
-    vc.r.members
-
 (* [e] where it is [Some x]: [x], else the [None] of the function. *)
 let got e ty =
   let x = Ir.var "x" ty in
@@ -223,8 +198,6 @@ and value_of : type a. vals -> Ir.t -> string -> a T.typ -> Ir.ty * Ir.t =
       | None -> missing ())
   | _ -> (
       match (scalar_of vc.r l, bytes_of vc.r l) with
-      | Some (R.Scalar { name; field } as m), _ when chosen vc.r field ->
-          (accessor_ty vc m, Call (name ^ "'", [ (Pos, v) ]))
       | None, Some (R.Bytes { slice = false; _ } as m) -> (
           (* A byte array's value is a copy of its bytes, which a Rust
              accessor lends. *)
@@ -1045,7 +1018,7 @@ let record_members vc ~codec =
            ]
            @ C.actuals ins ))
   in
-  (ty, chosen_values vc @ [ of_view; encode_at; size ])
+  (ty, [ of_view; encode_at; size ])
 
 (* [decode buf ~off]: the view [check] gives, read whole. Where windows are
    slices, [check] answers no error, so [refused] does, and a record of
