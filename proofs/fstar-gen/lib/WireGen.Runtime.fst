@@ -1226,3 +1226,16 @@ let word16 (b:P.buf) (o:P.int{0 <= o /\ o + 2 <= P.length b}) (m:P.int)
 let word32 (b:P.buf) (o:P.int{0 <= o /\ o + 4 <= P.length b})
   : Lemma (P.i32be b o == be b o 4) [SMTPat (P.int32_to_int (P.i32be b o))]
   = P.i32be_def b o
+
+(* A signed value masked to the bits of its field reads back as itself:
+   Z3 otherwise searches the two's complement of the mask in the context
+   of the whole reading of a writer. Last, so that no proof above has it
+   in its context. *)
+let signed_land (a:P.int) (m:Prims.int) (w:pos{w == 8 \/ w == 16 \/ w == 32})
+  : Lemma (requires (w == 8 /\ m == 255 /\ -128 <= a /\ a < 128) \/
+                    (w == 16 /\ m == 65535 /\ -32768 <= a /\ a < 32768) \/
+                    (w == 32 /\ m == 4294967295 /\ -2147483648 <= a /\ a < 2147483648))
+          (ensures P.signed (P.land a m) w == a)
+          [SMTPat (P.signed (P.land a m) w)]
+  = assert_norm (pow2 8 == 256 /\ pow2 16 == 65536 /\ pow2 32 == 4294967296);
+    P.land_low a w
