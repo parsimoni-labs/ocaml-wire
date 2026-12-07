@@ -68,12 +68,16 @@ val pack : 'a Wire.Codec.t -> packed
 
 val run : ?quiet:bool -> outdir:string -> Wire.Everparse.t list -> unit
 (** [run ?quiet ~outdir schemas] runs the full pipeline: writes [.3d] files,
-    invokes EverParse, and produces C validators. The [quiet] flag is passed
-    through to EverParse execution. *)
+    invokes EverParse, and produces C validators. Each EverParse run's output is
+    shown only for a failed run if [quiet] (the default), else for every run
+    once all have succeeded.
+
+    Raises [Failure] if [everparse-3d.exe] is missing ({!tool}), or naming each
+    schema EverParse refuses, with its output. *)
 
 val main :
   ?name:string ->
-  mode:[ `Ffi | `Standalone ] ->
+  mode:Wire.Everparse.mode ->
   package:string ->
   packed list ->
   unit
