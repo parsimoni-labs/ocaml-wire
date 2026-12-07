@@ -113,11 +113,11 @@ val parse_3d : ?batch:bool -> outdir:string -> string -> (unit, string) result
 
     Requires [everparse-3d.exe] in PATH. *)
 
-val locate_3d_exe : unit -> string option
-(** [locate_3d_exe ()] is the path of EverParse's 3D compiler,
-    [everparse-3d.exe], that the library runs: the first one in the directories
-    of [PATH], else the one in [.local/everparse/bin] under [HOME], then under
-    [USERPROFILE]. [None] when it is in none of them. *)
+val tool : unit -> string option
+(** [tool ()] is the path of EverParse's 3D compiler, [everparse-3d.exe], that
+    the library runs: the first one in the directories of [PATH], else the one
+    in [.local/everparse/bin] under [HOME], then under [USERPROFILE]. [None]
+    when it is in none of them. *)
 
 (**/**)
 
@@ -394,19 +394,67 @@ module Private : sig
       [<Name>Wrapper.h], so {!generate_standalone} (or [everparse-3d.exe]) must
       have run before [agree.c] is compiled. *)
 
-  val tool : string -> string option
-  (** [tool name] is the path of the EverParse executable [name], found as
-      {!locate_3d_exe} finds the 3D compiler: in PATH, then in
-      [~/.local/everparse/bin/]. [None] when it is in neither. [Wire_asn1] finds
-      [everparse-asn1.exe] with it. *)
+  val tool :
+    ?win32:bool ->
+    ?getenv:(string -> string option) ->
+    ?executable:(string -> bool) ->
+    string ->
+    string option
+  (** [tool ?win32 ?getenv ?executable name] is the EverParse executable [name],
+      found as {!Wire_3d.tool} finds the 3D compiler: the first that
+      [executable] accepts in a directory of [PATH] (split on [';'] when
+      [win32], on [':'] otherwise), then in [.local/everparse/bin] under [HOME]
+      and under [USERPROFILE]. [win32], [getenv] and [executable] default to
+      those of this process. [Wire_asn1] and [Wire_cbor] find their tools with
+      it. *)
 
-  val fstar_wrapper : string -> string
-  (** [fstar_wrapper fstar] is the path of a script that runs the F* executable
-      [fstar] with a larger [--custard_norm_budget]: since v2026.10, EverParse
-      extracts C through Custard, whose default budget stops on records that
-      earlier releases compiled. The script lives in the temporary directory,
-      under a name derived from its contents. [Wire_asn1] passes it to
-      everparse-asn1 as [--fstar]. *)
+  val get_tool : string -> string
+  (** [get_tool name] is [tool name]. Raises [Failure] naming [name] and where
+      it was looked for when it is nowhere. *)
+
+  val everparse_fstar : string -> string
+  (** [everparse_fstar exe] is the [fstar.exe] beside the EverParse tool [exe]
+      when it is executable, else [fstar.exe], which PATH resolves. *)
+
+  val custard_flags : string -> string list
+  (** [custard_flags fstar] are the flags that make an EverParse tool run the F*
+      executable [fstar] through a script that adds a larger
+      [--custard_norm_budget]: since v2026.10, EverParse extracts C through
+      Custard, whose default budget stops on records that earlier releases
+      compiled. The script lives in the temporary directory, under a name
+      derived from its contents. None on Windows, where the script cannot run.
+  *)
+
+  val copy_file : src:string -> dst:string -> unit
+  (** [copy_file ~src ~dst] writes the contents of [src] to [dst]. *)
+
+  val absolute_path : string -> string
+  (** [absolute_path path] is [path], made absolute against the current
+      directory when it is relative. *)
+
+  val run_pool : ?quiet:bool -> (string * (string -> unit)) list -> unit
+  (** [run_pool ?quiet jobs] runs {!pool}[ jobs] and prints every job's log
+      unless [quiet] (the default). Raises [Failure] with the error of {!pool}.
+  *)
+
+  val verify :
+    ?env:string array ->
+    outdir:string ->
+    name:string ->
+    input:string ->
+    missing:(string -> string option) ->
+    string ->
+    string list ->
+    unit
+  (** [verify ?env ~outdir ~name ~input ~missing exe args] runs [exe] with
+      [args] and the environment [env] (by default this process's), without a
+      shell, in a {!pool} job, and prints its standard output and error, then
+      [<name>: <verdict>]: [refused with code <n>] when it exits with [n <> 0],
+      [why] when [missing output] is [Some why], else [verified in <s>s]. The
+      output and the verdict are also written to [<name>.log] in [outdir], which
+      outlives a failed run. Raises [Failure] naming [exe], [input] and the
+      verdict unless it is [verified]. [Wire_asn1] and [Wire_cbor] run their
+      tools with it. *)
 
   val ensure_dir : string -> unit
   (** [ensure_dir path] creates the directory [path] if it does not exist. *)
@@ -434,17 +482,6 @@ module Private : sig
     (string * (string -> unit)) list -> (string list, string) result
   (** [pool_in_process jobs] runs [jobs] one after the other in this process and
       is what {!pool} would be where [Unix.fork] is missing (Windows). *)
-
-  val locate_3d_exe :
-    win32:bool ->
-    getenv:(string -> string option) ->
-    executable:(string -> bool) ->
-    string option
-  (** [locate_3d_exe ~win32 ~getenv ~executable] is the 3D compiler the library
-      runs, found with the given environment: the first that [executable]
-      accepts in a directory of [PATH] (split on [';'] when [win32], on [':']
-      otherwise), then in [.local/everparse/bin] under [HOME] and under
-      [USERPROFILE]. *)
 
   val has_custard : string -> bool
   (** [has_custard version] is [true] when [version], as [3d.exe --version]

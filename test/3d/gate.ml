@@ -4,6 +4,6 @@
    that never ran. With the variable set, a missing [3d.exe] is a failure. *)
 let needs_3d_exe () =
   if Sys.getenv_opt "BUILD_EVERPARSE" <> Some "1" then Alcotest.skip ()
-  else if Option.is_none (Wire_3d.locate_3d_exe ()) then
+  else if Option.is_none (Wire_3d.tool ()) then
     Alcotest.fail
       "BUILD_EVERPARSE=1 but no 3d.exe in PATH or ~/.local/everparse/bin"

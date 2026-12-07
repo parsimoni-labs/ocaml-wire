@@ -30,10 +30,8 @@ let path_dirs ~win32 path =
     String.split_on_char ':' path
     |> List.map (fun dir -> if dir = "" then "." else dir)
 
-let not_found_3d_exe =
-  "EverParse's everparse-3d.exe not found in PATH or ~/.local/everparse/bin/"
-
-let locate ~name ~win32 ~getenv ~executable =
+let tool ?(win32 = Sys.win32) ?(getenv = Sys.getenv_opt)
+    ?(executable = executable) name =
   let found dir =
     let candidate = Filename.concat dir name in
     if executable candidate then Some candidate else None
@@ -58,7 +56,14 @@ let locate ~name ~win32 ~getenv ~executable =
   | Some _ as exe -> exe
   | None -> List.find_map in_home [ "HOME"; "USERPROFILE" ]
 
-let locate_3d_exe = locate ~name:"everparse-3d.exe"
+let get_tool name =
+  match tool name with
+  | Some exe -> exe
+  | None ->
+      Fmt.failwith
+        "EverParse's %s not found in PATH or ~/.local/everparse/bin/: install \
+         EverParse"
+        name
 
 type process_output = Inherit | Dev_null | File of string
 
@@ -77,14 +82,17 @@ let open_output = function
 (* Run [exe] without a shell, in the parent's directory: the child of
    [Unix.create_process] starts where its parent is, and the parent stays
    where it is, since moving it would move every other domain too. *)
-let spawn ?(output = Inherit) exe args =
+let spawn ?env ?(output = Inherit) exe args =
   let output_fd = open_output output in
   let out = Option.value output_fd ~default:Unix.stdout in
+  let argv = Array.of_list (exe :: args) in
   let pid =
     Fun.protect
       ~finally:(fun () -> Option.iter Unix.close output_fd)
       (fun () ->
-        Unix.create_process exe (Array.of_list (exe :: args)) Unix.stdin out out)
+        match env with
+        | None -> Unix.create_process exe argv Unix.stdin out out
+        | Some env -> Unix.create_process_env exe argv env Unix.stdin out out)
   in
   snd (Unix.waitpid [] pid)
 
@@ -123,6 +131,27 @@ let rec rm_rf path =
 let read_file path =
   try In_channel.with_open_bin path In_channel.input_all
   with Sys_error _ -> ""
+
+let copy_file ~src ~dst =
+  let contents = In_channel.with_open_bin src In_channel.input_all in
+  Out_channel.with_open_bin dst (fun oc ->
+      Out_channel.output_string oc contents)
+
+let run ?env exe args =
+  let log = Filename.temp_file "wire_run" ".log" in
+  Fun.protect
+    ~finally:(fun () -> try Sys.remove log with Sys_error _ -> ())
+    (fun () ->
+      let status = spawn ?env ~output:(File log) exe args in
+      (process_status_code status, read_file log))
+
+let refused exe ~input why =
+  Fmt.failwith "%s on %s: %s" (Filename.basename exe) input why
+
+let check_exit exe ~input status =
+  match process_status_code status with
+  | 0 -> ()
+  | n -> refused exe ~input (Fmt.str "refused with code %d" n)
 
 let max_jobs () =
   match Sys.getenv_opt "WIRE_3D_JOBS" with
@@ -258,3 +287,29 @@ let pool jobs =
   else pool_with (forked ~max_jobs:(max_jobs ())) jobs
 
 let pool_in_process jobs = pool_with in_process jobs
+
+let run_pool ?(quiet = true) jobs =
+  match pool jobs with
+  | Ok logs -> if not quiet then List.iter print_string logs
+  | Error failed -> failwith failed
+
+let verify ?env ~outdir ~name ~input ~missing exe args =
+  let start = Unix.gettimeofday () in
+  let code, output = run ?env exe args in
+  let verdict =
+    if code <> 0 then Fmt.kstr Result.error "refused with code %d" code
+    else
+      match missing output with
+      | Some why -> Error why
+      | None ->
+          Fmt.kstr Result.ok "verified in %.0fs" (Unix.gettimeofday () -. start)
+  in
+  let summary =
+    Fmt.str "%s: %s" name (match verdict with Ok v | Error v -> v)
+  in
+  Out_channel.with_open_bin
+    (Filename.concat outdir (name ^ ".log"))
+    (fun oc -> Out_channel.output_string oc (output ^ summary ^ "\n"));
+  print_string output;
+  Fmt.pr "%s@." summary;
+  match verdict with Ok _ -> () | Error why -> refused exe ~input why
