@@ -280,11 +280,14 @@ let read_fields tm v st ~n ~set_be (text, ps, cuts) =
   let bits = 8 * n in
   let ws = widths bits ps in
   let spans = spans bits cuts in
+  (* A span one value fills is read as the value. *)
+  let value (lo, w) =
+    match List.find_opt (fun (q, qw) -> q.k = lo && qw = w) ws with
+    | Some (q, _) -> tm q.c
+    | None -> Fmt.str "(R.field %s %d %d)" v lo w
+  in
   let rs =
-    List.map
-      (fun (lo, w) ->
-        ((bits - lo - w) / 8, w / 8, Fmt.str "(R.field %s %d %d)" v lo w))
-      spans
+    List.map (fun (lo, w) -> ((bits - lo - w) / 8, w / 8, value (lo, w))) spans
   in
   let by =
     Fmt.str "Pk.tree_fields %d %s;\n    %s" bits text

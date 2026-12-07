@@ -599,7 +599,7 @@ let test_le_word64 () =
 
 (* A big-endian word of bytes is read back by the lemma of its carrier: an
    [int32] word by [word32_fields], the OxCaml [int64] one stored in four
-   bytes as a tree. *)
+   bytes as a tree, each byte read as the value that fills it. *)
 let test_be_stores () =
   let c =
     Wire.Codec.(
@@ -626,7 +626,8 @@ let test_be_stores () =
     (file "Be.WriteProof.fst" fs)
     [ "Pk.word32_fields a 24 [(b, 16); (c, 8); (d, 0)];" ];
   let ox = file "Be.OxWriteProof.fst" fs in
-  has ~what:"Be.OxWriteProof.fst" ox [ "Pk.tree_fields 32 " ];
+  has ~what:"Be.OxWriteProof.fst" ox
+    [ "Pk.tree_fields 32 "; "% 4294967296)) (o + 3) 1 == d" ];
   if contains ~sub:"Pk.word32_fields" ox then
     Alcotest.failf "an int64 word read as an int32 one:\n%s" ox
 
