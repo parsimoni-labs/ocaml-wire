@@ -235,7 +235,7 @@ named below without their `Wire_gen.` prefix.
 | `nonnegative`, `refine`, `range` | `Wire_gen.Plan.nonnegative_in`, `Wire_gen.Plan.refined`, `Wire_gen.Plan.range` / `corners` |
 | `quot`, `rem`, `divides_plain`, `Low` | `Lower_walk_terms.unsigned_divide`, its test of `Wire_gen.Plan.range`, `Lower_walk_terms.expr`'s casts |
 | `Plan.Sum` | `Wire_gen.Plan.sum_*` |
-| `ev` | `Wire_runtime.Arith` (checked); plain code where `fits` |
+| `ev` | the overflow tests `Print_ocaml` writes for an `Ir.Checked` operation; plain code where `fits` |
 | `Plan.Index`: `index_loop`, `next`, `known`, `known_u`, `within`, `unrolled` | `Lower_loops.index_main`, `index_next`, `index_known`, `_within`, `index_plain` |
 
 ## What is assumed
@@ -329,8 +329,8 @@ named below without their `Wire_gen.` prefix.
   mathematical integers: `Plan.Values` proves each operation the emitter
   writes holds the value `exec` computes, operation by operation, but
   `exec` is not run over patterns. The `int` form's sign extension on
-  63 bits (`Sys.int_size - w`) and Wire_runtime.Arith's overflow tests
-  are not proved; `ev` assumes the latter.
+  63 bits (`Sys.int_size - w`) and the overflow tests of a checked
+  operation are not proved; `ev` assumes the latter.
 
 ## Past defects
 
