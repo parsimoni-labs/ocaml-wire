@@ -334,6 +334,14 @@ let le_spans bits ps =
   in
   (spans, widths ps)
 
+(* Each span of [le_spans] and each width up to the next piece is one a
+   [P.int] holds, whatever the width of the word: as of two 32-bit values
+   in one 64-bit store. *)
+let le_narrow bits ps =
+  let spans, ws = le_spans bits ps in
+  List.for_all (fun (_, w) -> w <= 62) spans
+  && List.for_all (fun (_, full, _, _) -> full <= 62) ws
+
 (* The calls that state each piece of [ws] as the bits of its bytes of the
    word [x], stored as [v]: below its width up to the next piece, the
    value is the field of its bytes'. *)
@@ -419,7 +427,7 @@ let reads (tm : Ir.t -> string) v st =
   | Little, _, _ -> (
       match (rep, tree tm rep st.value) with
       | (I64 | U64), Some (text, (_ :: _ :: _ as ps), _)
-        when above bits ps && bits <= 62 ->
+        when above bits ps && le_narrow bits ps ->
           read_fields_le tm v st ~n (text, ps)
       | _ -> whole ())
   | Big, _, _ -> (

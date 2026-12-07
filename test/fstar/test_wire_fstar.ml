@@ -564,6 +564,39 @@ let test_le_stores () =
       "0 9 8 x;";
     ]
 
+(* Two little-endian 32-bit values a writer stores as one 64-bit word are
+   read back as the fields of their own bytes, though the word is wider
+   than a [P.int]. *)
+let test_le_word64 () =
+  let c =
+    Wire.Codec.(
+      v "Le64"
+        (fun x y -> (x, y))
+        [
+          (Wire.Field.v "x" Wire.uint32 $ fun (x, _) -> x);
+          (Wire.Field.v "y" Wire.uint32 $ fun (_, y) -> y);
+        ])
+  in
+  let m = Wire_gen.v ~folds:[ Wire_gen.fold_paths [ "x"; "y" ] ] c in
+  let fs =
+    get
+      (Wire_fstar.Private.files ~codec:"Le64"
+         (Wire.Private.Gen.to_struct c)
+         [
+           (Target.ocaml, Wire_gen.ir Target.ocaml m);
+           (Target.oxcaml, Wire_gen.ir Target.oxcaml m);
+         ])
+  in
+  List.iter
+    (fun name ->
+      has ~what:name (file name fs)
+        [
+          "Pk.tree_fields_le 64 (Pk.Node (Pk.Leaf ((P.int64_of_int x), 0)) \
+           (Pk.Leaf ((P.int64_of_int y), 32)));";
+          "Pk.le_set_le_field s o 8";
+        ])
+    [ "Le64.WriteProof.fst"; "Le64.OxWriteProof.fst" ]
+
 (* A big-endian word of bytes is read back by the lemma of its carrier: an
    [int32] word by [word32_fields], the OxCaml [int64] one stored in four
    bytes as a tree. *)
@@ -616,5 +649,6 @@ let suite =
       Alcotest.test_case "loops" `Quick test_loops;
       Alcotest.test_case "no measure" `Quick test_no_measure;
       Alcotest.test_case "little-endian stores" `Quick test_le_stores;
+      Alcotest.test_case "little-endian 64-bit word" `Quick test_le_word64;
       Alcotest.test_case "big-endian stores" `Quick test_be_stores;
     ] )
