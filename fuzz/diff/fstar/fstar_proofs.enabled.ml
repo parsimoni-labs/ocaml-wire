@@ -1,5 +1,6 @@
-(* Fstar_results.lines holds one line per module: its name, then [ok] or
-   [failed:] and F*'s first error. *)
+(* Fstar_results.lines holds one line per module: its name, then [ok],
+   [elsewhere] where another shard checks it, or [failed:] and F*'s first
+   error. *)
 let results =
   List.filter_map
     (fun line ->
@@ -12,6 +13,7 @@ let results =
     (String.split_on_char '\n' Fstar_results.lines)
 
 let run = true
+let elsewhere m = List.assoc_opt m results = Some (Some "elsewhere")
 
 let failed m =
   match List.assoc_opt m results with

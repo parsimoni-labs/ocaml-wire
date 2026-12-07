@@ -509,17 +509,62 @@ jobs:
 
       # Name the aliases explicitly so this lane documents every suite which
       # needs generated C and cannot run in the ordinary build matrix (the
-      # CDDL and ASN.1 suites, hours of F* between them, have their own
-      # jobs, cddl and asn1).
+      # CDDL and ASN.1 suites and the F* form of the differential machine,
+      # hours of F* each, have their own jobs, cddl, asn1 and fstar-diff).
       - name: Run the suites that need EverParse-generated C
         run: |
           opam exec -- dune build \
             @test/3d/runtest @test/stubs/runtest @test/diff/runtest \
-            @fuzz/diff/runtest \
+            @@fuzz/diff/runtest @fuzz/diff/reference/runtest \
+            @fuzz/diff/ocaml-ox/runtest @fuzz/diff/rust/runtest \
+            @fuzz/diff/hardcaml/runtest @fuzz/diff/hardcaml-stream/runtest \
             @test/bench-diff/runtest @test/bench/runtest @test/ocaml/runtest \
             @fuzz/diff/ocaml/runtest
         env:
           BUILD_EVERPARSE: 1
+
+  # fuzz/diff/fstar and fuzz/diff/fstar-ox: F* checks every module
+  # test/diff/gen_fstar.exe writes for the codecs the differential machine
+  # drives (proofs/fstar-gen/fstar.results), after the library make prove
+  # checks. One codec at a time, 43 of the 134 took 148 minutes on an
+  # 18-core arm64 Mac under a load of 40, so all of them nearly eight hours:
+  # inside everparse-c they ran it past its 180 minutes. Four jobs check a
+  # quarter of the codecs each (WIRE_PROVE_SHARD), two at a time: one module
+  # can take 10 GB of the runner's 16 (C254.Flat.fst did on that Mac before
+  # its 900 s ran out), and three at a time lost a runner.
+  fstar-diff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: '5.3'
+
+      - run: opam install . --deps-only --with-test
+
+      - name: Install EverParse
+        run: |
+          source .github/ci-dependencies.env
+          bash .github/scripts/install-archive \
+            "$EVERPARSE_LINUX_X86_64_URL" \
+            "$EVERPARSE_LINUX_X86_64_SHA256" \
+            "$HOME/.local"
+          echo "$HOME/.local/everparse/bin" >> "$GITHUB_PATH"
+
+      - name: Check the F* form of every codec the machine drives
+        run: |
+          opam exec -- dune build \
+            @fuzz/diff/fstar/runtest @fuzz/diff/fstar-ox/runtest
+        env:
+          BUILD_EVERPARSE: 1
+          WIRE_PROVE_JOBS: 2
+          WIRE_PROVE_SHARD: ${{ matrix.shard }}/4
 
   # evercddl verifies in full, with no --admit, every CDDL module test/cbor
   # prints, and the C it extracts compiles with -Werror (test/cbor/dune).

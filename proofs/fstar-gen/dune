@@ -439,7 +439,9 @@
   ../fstar/Plan.Values.fst
   ../../scripts/fstar-gen/prove.exe
   ../../fuzz/diff/fstar/fstar
-  (env_var WIRE_PROVE_TIMEOUT))
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_JOBS)
+  (env_var WIRE_PROVE_SHARD))
  (action
   (with-stdout-to
    fstar.results
