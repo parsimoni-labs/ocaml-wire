@@ -1065,10 +1065,16 @@ module Raw = struct
       | Cbor _ ->
           Offset
 
+  (* A field absent in every record projects to a [unit] 3D never parses
+     ([rewrite_absent_optional]), so the visitor has no member for it
+     ([own_slot]) and it has no kind. *)
   let field_kinds (s : Types.struct_) =
     List.filter_map
       (fun (Types.Field f) ->
-        Option.map (fun name -> (name, ocaml_kind f.field_typ)) f.field_name)
+        match f.field_name with
+        | Some name when not (absent f.field_typ) ->
+            Some (name, ocaml_kind f.field_typ)
+        | Some _ | None -> None)
       s.fields
 
   type int_slot = Types.int_slot = { width : int; endian : Types.endian }

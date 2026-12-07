@@ -2399,7 +2399,8 @@ module Private : sig
       type ocaml_kind = Int | Int64 | Float32 | Float64 | Offset
 
       val field_kinds : struct_ -> (string * ocaml_kind) list
-      (** Named field names with what their visitor member holds. *)
+      (** The fields with a visitor member, each with what its member holds. A
+          field absent in every record ([~present:false]) has none. *)
 
       type int_slot = { width : int; endian : endian }
       (** Byte width and order of a whole-byte integer field on the wire. *)
