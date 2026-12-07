@@ -96,27 +96,6 @@ let spawn ?env ?(output = Inherit) exe args =
   in
   snd (Unix.waitpid [] pid)
 
-(* Run [exe] without a shell, in [cwd]. Redirection is opened in the parent,
-   then the child changes directory and receives each argument literally
-   through [execv]. Needs [fork]. *)
-let run_process ?(output = Inherit) ~cwd exe args =
-  let output_fd = open_output output in
-  match Unix.fork () with
-  | 0 -> (
-      try
-        Unix.chdir cwd;
-        Option.iter
-          (fun fd ->
-            Unix.dup2 fd Unix.stdout;
-            Unix.dup2 fd Unix.stderr;
-            Unix.close fd)
-          output_fd;
-        Unix.execv exe (Array.of_list (exe :: args))
-      with Unix.Unix_error _ -> Unix._exit 127)
-  | pid ->
-      Option.iter Unix.close output_fd;
-      snd (Unix.waitpid [] pid)
-
 (* [path] and everything under it, ignoring errors. A symbolic link is
    removed, never followed. *)
 let rec rm_rf path =
