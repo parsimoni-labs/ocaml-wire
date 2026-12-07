@@ -357,6 +357,14 @@ experimental. everparse-asn1 and evercddl verify them.
 
 ### Fixed
 
+- `View.get` never raises on bytes written after the check. A field whose
+  bytes no longer decode reads as the zero of its type, where it raised
+  `Invalid_argument`: the first case of a casetype or a union, a sub-record
+  each of whose fields holds its zero, and the zero of a component of an
+  `Asn1` or `Cbor` codec. A `map` decoder that raises on a value those bytes
+  hold now raises to the caller, where `View.get` hid it and answered the map
+  of the wire zero (@samoht)
+
 - In the stubs `Wire_stubs` generates, reading a byte span crashed: the field
   was a `string` (a `unit` for `all_bytes` and `all_zeros`) holding the
   visitor's offset. A byte span and a `uint n` are now an `int`, that offset

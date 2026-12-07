@@ -63,9 +63,9 @@ val extend_scope :
     loses its name to a newer one keeps its place, which numbers a slot, and has
     no name. *)
 
-val build_idx : (string option * 'a) list -> string -> int
-(** [build_idx readers name] is the slot of [name], in declaration order. Raises
-    [Invalid_argument] on an unbound name. *)
+val build_idx : (string option * 'a) list -> string -> int option
+(** [build_idx readers name] is the slot of [name], in declaration order, or
+    [None] for an unbound name. *)
 
 val action_vars : string list -> Types.action_stmt -> string list
 (** [action_vars acc s] adds the local variables [s] declares to [acc]. *)
@@ -125,8 +125,8 @@ val unbound_check_ref : string -> 'a
 (** [unbound_check_ref name] raises [Invalid_argument]: a field constraint or
     action refers to [name], which no field binds. *)
 
-val used_idx : ('a, unit) Hashtbl.t -> ('b -> 'a) -> 'b -> 'a
-(** [used_idx used idx name] is [idx name], after noting the slot in [used]. *)
+val used_idx : ('a, unit) Hashtbl.t -> ('b -> 'a option) -> 'b -> 'a option
+(** [used_idx used idx name] is [idx name], after noting its slot in [used]. *)
 
 val mask32 : int
 (** [mask32] is the low 32 bits set, built from an [int64] literal so a 31-bit

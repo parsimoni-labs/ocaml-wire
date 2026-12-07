@@ -687,9 +687,12 @@ let test_view_field () =
   let other = Asn1.required "other" Asn1.bool in
   rejects ~msg:"has no field" (fun () ->
       View.get v Codec.(other $ fun _ -> true));
-  (* Bytes written after the check that no longer decode are misuse. *)
+  (* Bytes written after the check that no longer decode read as the zero of
+     the component. *)
   Bytes.set bytes 4 '\x02';
-  rejects ~msg:"no longer decodes" (fun () -> View.get v l)
+  Alcotest.(check int)
+    "a list that no longer decodes" 0
+    (List.length (View.get v l))
 
 let test_fold () =
   let c, _, l, s, m = ints_record in

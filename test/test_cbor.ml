@@ -791,9 +791,12 @@ let test_codec_views () =
       View.set v n (UInt64.of_int64 6L));
   let other = Cbor.mem "other" (`Int 9) Cbor.uint in
   rejects ~msg:"has no field" (fun () -> View.get v Codec.(other $ snd));
-  (* bytes written after the check that no longer decode are misuse *)
+  (* bytes written after the check that no longer decode read as the zero of
+     the member *)
   Bytes.set bytes 7 '\x18';
-  rejects ~msg:"no longer decodes" (fun () -> View.get v n);
+  Alcotest.(check int64)
+    "n no longer decodes" 0L
+    (UInt64.to_int64 (View.get v n));
   (* a refused check *)
   let bad = Bytes.of_string (of_hex "c6a2616e050441aa") in
   Alcotest.(check bool)

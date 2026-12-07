@@ -415,16 +415,19 @@ val opaque :
   write:('r -> bytes -> int -> int) ->
   size_of_value:('r -> int) ->
   components:'r components ->
+  zero:(unit -> 'r) ->
   'r t
 (** [opaque ~name f ~min_size ~check ~read ~extent ~write ~size_of_value
-     ~components] is the codec [name] whose bytes another module reads, such as
-    {!Asn1}'s DER: [f] stands for the whole record, [check] raises the parse
-    error of a record that does not hold before its [Input_end.t], [read] reads
-    a record [check] accepted, [extent] is where the record at an offset ends,
-    [write] writes a value and returns where it ends, raising [Invalid_argument]
-    on a value [check] would refuse, [size_of_value] is how many bytes [write]
-    writes, and [components] reads its fields for {!get} and {!View.get}.
-    Internal use. *)
+     ~components ~zero] is the codec [name] whose bytes another module reads,
+    such as {!Asn1}'s DER: [f] stands for the whole record, [check] raises the
+    parse error of a record that does not hold before its [Input_end.t], [read]
+    reads a record [check] accepted, [extent] is where the record at an offset
+    ends, [write] writes a value and returns where it ends, raising
+    [Invalid_argument] on a value [check] would refuse, [size_of_value] is how
+    many bytes [write] writes, [components] reads its fields for {!get} and
+    {!View.get}, and [zero ()] is the value each of whose components holds its
+    zero, which {!View.get} reads a component of where the bytes written after
+    the check no longer decode. Internal use. *)
 
 val wire_size_info : 'r t -> [ `Fixed of int | `Variable of bytes -> int -> int ]
 (** Wire size information for embedding. *)

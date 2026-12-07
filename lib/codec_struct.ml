@@ -114,7 +114,8 @@ let build_field_checks acc ~populate ~access ~name ~action ~constraint_ =
   let idx = build_idx cc_readers in
   let cc =
     mk_ctx ~sizeof_this:acc.fixed_prefix ~field_pos:acc.n_fields
-      ~param_slots:acc.param_slots ~slot_typs:acc.slot_typs idx
+      ~param_slots:acc.param_slots ~slot_typs:acc.slot_typs
+      ~unbound:unbound_check_ref idx
   in
   let check = Option.map (compile_bool_arr cc) constraint_ in
   let act = compile_action cc action in

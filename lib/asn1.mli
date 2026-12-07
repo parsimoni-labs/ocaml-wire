@@ -293,10 +293,11 @@ val map : decode:('w -> 'a) -> encode:('a -> 'w) -> 'w t -> 'a t
 
 val codec : 'a t -> 'a Codec.t
 (** [codec t] is the codec of the DER encoding of [t]. A view of it reads each
-    component with [Wire.View.get], which raises [Invalid_argument] only on
-    bytes written after the check that no longer decode, and sets none in place:
-    [Wire.View.set] raises [Invalid_argument], since a DER length moves every
-    later offset. *)
+    component with [Wire.View.get], which answers the zero of the component's
+    type on bytes written after the check that no longer decode: [false], [0],
+    empty contents, [None] for an OPTIONAL, the value of a DEFAULT, the first
+    alternative of a CHOICE. It sets none in place: [Wire.View.set] raises
+    [Invalid_argument], since a DER length moves every later offset. *)
 
 val fold :
   ('a list, 'r) Codec.def ->

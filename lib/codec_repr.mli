@@ -71,13 +71,27 @@ val is_extent_fallback : Types.eval_ctx -> bool
 (** [is_extent_fallback ctx] is [true] when [ctx] is {!extent_fallback_runtime}.
 *)
 
+val unbound_param : string -> 'a
+(** [unbound_param name] raises [Invalid_argument] naming the parameter [name],
+    which a context does not hold. *)
+
+val param_slot : (string, int) Hashtbl.t -> string -> int
+(** [param_slot slots name] is the slot [slots] gives the parameter [name].
+    Raises [Invalid_argument] naming [name] when [slots] has none: the table of
+    a sealed codec holds every parameter its expressions read. *)
+
+val slots_ctx : (string -> int) -> slots -> Types.eval_ctx
+(** [slots_ctx slot arr] is the context whose parameter [name] is the slot
+    [slot name] of [arr], at full width in its {!field-int64s}. *)
+
 val validation_runtime : (string, int) Hashtbl.t -> slots -> Types.eval_ctx
 (** [validation_runtime param_slots arr] is the context a check pass over the
     scratch [arr] runs field checks in: its parameters are the slots
     [param_slots] names, and {!no_runtime} when there are none. *)
 
 val runtime : ?env:Types.param_env -> unit -> Types.eval_ctx
-(** [runtime ?env ()] resolves parameters through [env], or is {!no_runtime}. *)
+(** [runtime ?env ()] resolves parameters through [env], or is {!no_runtime}. A
+    parameter [env] does not hold raises [Invalid_argument]. *)
 
 (** Where a field's bytes are, relative to the record's base. *)
 type field_access =
@@ -229,11 +243,13 @@ val compile_bool_expr :
     read at full width, and an expression {!Types.wide_expr} finds over the
     types of [wide] is evaluated on 64 bits. *)
 
-type idx = string -> int
-(** Slot index of a field or action-local name. *)
+type idx = string -> int option
+(** Slot index of a field or action-local name, [None] for a name the scope does
+    not hold. *)
 
 type compile_ctx = {
   idx : idx;
+  unbound : string -> int;
   sizeof_this : int ref;
   field_pos : int;
   param_slots : (string, int) Hashtbl.t;
@@ -246,10 +262,12 @@ val mk_ctx :
   ?field_pos:int ->
   param_slots:(string, int) Hashtbl.t ->
   slot_typs:(int, Types.packed_typ) Hashtbl.t ->
+  unbound:(string -> int) ->
   idx ->
   compile_ctx
-(** [mk_ctx ~sizeof_this ~param_slots ~slot_typs idx] is a compile context whose
-    [Sizeof_this] is the value [sizeof_this] holds, the record's fixed prefix.
+(** [mk_ctx ~sizeof_this ~param_slots ~slot_typs ~unbound idx] is a compile
+    context whose [Sizeof_this] is the value [sizeof_this] holds, the record's
+    fixed prefix, and which refuses with [unbound] a name [idx] does not hold.
 *)
 
 val params_wide : Param.packed list -> bool array
@@ -536,7 +554,7 @@ type 'r compiled = {
           ({!Codec_walk.size}). *)
   encode : 'r -> runtime -> bytes -> int -> int;
   wire_size : wire_size_info;
-  validate : ?env_slots:int array -> bytes -> int -> unit;
+  validate : ?env:Types.param_env -> bytes -> int -> unit;
   plain_validate : bytes -> int -> unit;
   plain_encode : ('r -> bytes -> int -> unit) option;
   fixed_frame : int;
@@ -552,6 +570,7 @@ type 'r compiled = {
   has_checks : bool;
   decode_scratch : unit -> slots;
   param_base : int;
+  param_slot : string -> int;
   paths : string list;
 }
 (** What {!Codec_seal.seal} builds from a field list; built on first use. *)
@@ -575,6 +594,7 @@ type 'r t = {
   compiled : 'r compiled option Atomic.t;
   compile : string -> 'r compiled;
   components : 'r components option;
+  zero : unit -> 'r;
 }
 (** A sealed codec. *)
 
@@ -583,6 +603,10 @@ and 'r components = {
 }
 (** The readers of the fields of a codec whose bytes another module reads: a
     field's reader, or [None] for a field not of the codec. *)
+
+type _ Types.codec_ref +=
+  | Codec_ref : 'r t -> 'r Types.codec_ref
+        (** The codec of a sub-codec field. *)
 
 val pp : Format.formatter -> 'r t -> unit
 (** [pp ppf c] prints the name of [c]. *)
