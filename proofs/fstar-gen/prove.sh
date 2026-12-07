@@ -13,7 +13,11 @@
 #                                 DIR/NAME.3d, then each module it lists on
 #                                 its own: one line per module, ok or F*'s
 #                                 first error, and a failure does not stop
-#                                 the others
+#                                 the others; WIRE_PROVE_JOBS codecs
+#                                 (default 1) at a time and, where
+#                                 WIRE_PROVE_SHARD is I/N, only the Ith of
+#                                 every N codecs, the modules of the others
+#                                 each on a line "elsewhere"
 #   prove.sh prune USED...        check that a USED file is there for each
 #                                 codec and mutant of gen/, then remove from
 #                                 the cache all but the entries they list
@@ -140,20 +144,42 @@ each)
   USED=$HERE/used.each
   : >"$USED"
   dir=$(cd "$2" && pwd)
+  # Each codec writes its lines to a file of its own, printed in the order
+  # of the codecs once all have run.
+  lines=$(mktemp -d "${TMPDIR:-/tmp}/wire-prove.XXXXXX")
+  shard=${WIRE_PROVE_SHARD:-1/1}
+  i=0
   for f in "$dir"/*.modules; do
     name=$(basename "$f" .modules)
-    if ! out=$(schema "$name" "$dir" 2>/dev/null); then
-      echo "$name.3d failed: 3d.exe refuses it"
-      continue
+    i=$((i + 1))
+    if [ $(((i - 1) % ${shard#*/} + 1)) = "${shard%/*}" ]; then
+      echo "$name"
+    else
+      for m in $(modules "$dir" "$name"); do echo "$m elsewhere"; done \
+        >"$lines/$name"
     fi
-    for m in $(modules "$dir" "$name"); do
-      if log=$(verify "$dir/$m" "$dir" "$out" 2>&1); then
-        echo "$m ok"
-      else
-        echo "$m failed: $(printf '%s\n' "$log" |
-          grep -m1 -A3 -e '^\* Error' -e 'timeout' | tr -s ' \n' ' ')"
-      fi
-    done
+  done |
+    xargs -P "${WIRE_PROVE_JOBS:-1}" -I NAME sh "$0" one "$dir" NAME "$lines"
+  for f in "$dir"/*.modules; do cat "$lines/$(basename "$f" .modules)"; done
+  rm -rf "$lines"
+  ;;
+one)
+  # One codec of each: its lines in $4/$3.
+  USED=$HERE/used.each
+  dir=$2
+  name=$3
+  exec >"$4/$name"
+  if ! out=$(schema "$name" "$dir" 2>/dev/null); then
+    echo "$name.3d failed: 3d.exe refuses it"
+    exit 0
+  fi
+  for m in $(modules "$dir" "$name"); do
+    if log=$(verify "$dir/$m" "$dir" "$out" 2>&1); then
+      echo "$m ok"
+    else
+      echo "$m failed: $(printf '%s\n' "$log" |
+        grep -m1 -A3 -e '^\* Error' -e 'timeout' | tr -s ' \n' ' ')"
+    fi
   done
   ;;
 refused)

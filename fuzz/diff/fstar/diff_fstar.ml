@@ -35,11 +35,32 @@ struct
                (ops c))
            I.cases)
 
+  (* The codecs whose proofs another shard's job checks, named once. *)
+  let () =
+    let theirs (_, c) =
+      List.exists
+        (function
+          | _, Prove ms ->
+              List.exists
+                (fun m -> Fstar_proofs.elsewhere (c.prefix ^ "." ^ m))
+                ms
+          | _, Refuse _ -> false)
+        (ops c)
+    in
+    match List.length (List.filter theirs I.cases) with
+    | 0 -> ()
+    | n ->
+        Fmt.epr
+          "%s: the F* proofs of %d of the %d codecs are another shard's \
+           (WIRE_PROVE_SHARD)@."
+          name n (List.length I.cases)
+
   let find label p =
     { o = O.find label p; label; case = List.assoc_opt label I.cases }
 
   (* [op] of the OCaml form where F* proved it, [failing why] of it where
-     a proof fails, or the refusal. *)
+     a proof fails, or the refusal. A module another shard's job checks
+     (WIRE_PROVE_SHARD) counts as proved here: that job reports its proof. *)
   let gate what failing op t =
     match t.case with
     | None ->
@@ -52,9 +73,12 @@ struct
         | Some (Prove _) when not Fstar_proofs.run -> Error no_prover
         | Some (Prove ms) -> (
             let failed m =
-              Option.map
-                (fun e -> Fmt.str "%s.%s: %s" c.prefix m e)
-                (Fstar_proofs.failed (c.prefix ^ "." ^ m))
+              let m = c.prefix ^ "." ^ m in
+              if Fstar_proofs.elsewhere m then None
+              else
+                Option.map
+                  (fun e -> Fmt.str "%s: %s" m e)
+                  (Fstar_proofs.failed m)
             in
             match List.filter_map failed ms with
             | [] -> op t.o
