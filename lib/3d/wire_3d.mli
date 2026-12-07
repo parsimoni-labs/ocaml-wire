@@ -474,14 +474,6 @@ module Private : sig
       the wrapper of a parameterized validator (whose parameters EverParse types
       with the 3D names). Harmless for non-parameterized wrappers. *)
 
-  val run_3d_spawned :
-    outdir:string -> log:string -> string -> string list -> string -> int
-  (** [run_3d_spawned ~outdir ~log exe flags file] starts [exe] with
-      [Unix.create_process] in the current directory, which it never changes,
-      with [flags], then [--odir] and [outdir], then [file] in [outdir], both by
-      absolute path and each argument passed literally. Both output streams go
-      to [log]. Returns the exit code. *)
-
   val pool_in_process :
     (string * (string -> unit)) list -> (string list, string) result
   (** [pool_in_process jobs] runs [jobs] one after the other in this process and

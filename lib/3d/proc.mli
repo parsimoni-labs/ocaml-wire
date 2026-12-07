@@ -34,16 +34,6 @@ val process_status_code : Unix.process_status -> int
 (** [process_status_code s] is the exit code of [s], or [128] plus the signal
     number as a shell reports it. *)
 
-val run_process :
-  ?output:process_output ->
-  cwd:string ->
-  string ->
-  string list ->
-  Unix.process_status
-(** [run_process ?output ~cwd exe args] runs [exe] with [args] in [cwd], without
-    a shell, and waits for it. The directory changes in the child only. Needs
-    [Unix.fork]. *)
-
 val spawn :
   ?env:string array ->
   ?output:process_output ->

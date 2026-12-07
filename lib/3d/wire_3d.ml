@@ -569,18 +569,6 @@ let fields_c_files schemas =
 
 include Check_wrapper
 
-(* Without [fork] nothing can start 3d.exe in [outdir] short of moving this
-   process there, so 3d.exe is told its output directory and its input by
-   absolute path and runs where the process is. *)
-let run_3d_spawned ?output ~outdir exe flags file =
-  let outdir = absolute_path outdir in
-  let output =
-    match output with
-    | Some (File log) -> Some (File (absolute_path log))
-    | (Some (Inherit | Dev_null) | None) as o -> o
-  in
-  spawn ?output exe (flags @ [ "--odir"; outdir; Filename.concat outdir file ])
-
 (* Workaround for an EverParse regression, reproduced on v2026.10.27 and
    v2026.11.13. Since v2026.10, F* extracts the validators through Custard,
    which gives up on a flat record of 16 fields (Error 365, "Custard exceeded
@@ -649,11 +637,18 @@ let fstar_flags exe =
   | exception (Failure _ | Unix.Unix_error _) -> []
 
 (* Run 3d.exe with [fstar], then [flags], on [file], a name in [outdir],
-   writing there. *)
+   writing there. It runs where this process is, which never moves, since
+   moving it would move every other domain too: it is told its output
+   directory and its input by absolute path. *)
 let run_3d ?output ~fstar ~outdir exe flags file =
-  let flags = fstar @ flags in
-  if Sys.win32 then run_3d_spawned ?output ~outdir exe flags file
-  else run_process ?output ~cwd:outdir exe (flags @ [ file ])
+  let outdir = absolute_path outdir in
+  let output =
+    match output with
+    | Some (File log) -> Some (File (absolute_path log))
+    | (Some (Inherit | Dev_null) | None) as o -> o
+  in
+  spawn ?output exe
+    (fstar @ flags @ [ "--odir"; outdir; Filename.concat outdir file ])
 
 (* The headers every 3d.exe run writes, the same for every module. *)
 let everparse_headers = [ "EverParse.h"; "EverParseEndianness.h" ]
@@ -1652,11 +1647,6 @@ module Private = struct
   let ensure_dir = ensure_dir
   let strict_cc_flags = strict_cc_flags
   let everparse_type_defines = everparse_type_defines
-
-  let run_3d_spawned ~outdir ~log exe flags file =
-    process_status_code
-      (run_3d_spawned ~output:(File log) ~outdir exe flags file)
-
   let pool_in_process = pool_in_process
   let has_custard = has_custard
 end
