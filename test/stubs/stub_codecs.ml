@@ -230,6 +230,21 @@ module Wide = struct
         ]
 end
 
+module Absent = struct
+  type r = UInt8.t * UInt8.t option * UInt16.t
+
+  let codec =
+    Codec.v "Absent"
+      (fun x gone y -> (x, gone, y))
+      Codec.
+        [
+          (Field.v "x" uint8 $ fun (x, _, _) -> x);
+          ( Field.optional "gone" ~present:(bool false) uint8 $ fun (_, g, _) ->
+            g );
+          (Field.v "y" uint16be $ fun (_, _, y) -> y);
+        ]
+end
+
 module Floats = struct
   type r = float * float * float * float
 

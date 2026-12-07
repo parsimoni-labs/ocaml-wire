@@ -785,6 +785,25 @@ let () =
 |}
     ()
 
+(* A field absent in every record ([~present:false]) is never parsed, so the
+   visitor has no member for it and the stub's record has no field for it:
+   the stubs compile, and the fields around it answer their values. *)
+let test_e2e_absent_optional () =
+  e2e ~name:"Absent"
+    ~codecs:[ Wire_3d.pack Stub_codecs.Absent.codec ]
+    ~test_ml:
+      {|module S = Stubs.Absent.Make (Stub_codecs.Absent)
+
+let () =
+  let buf = Bytes.of_string "\x07\x00\x2a" in
+  let { Stubs.Absent.x; y } = Result.get_ok (S.parse buf 0) in
+  if (x, y) <> (7, 42) then begin
+    Printf.eprintf "x %d, y %d\n" x y;
+    exit 1
+  end
+|}
+    ()
+
 (* -- The stub's error is the codec's --
 
    A stub and [View.check] read the same bytes with the same codec, so
@@ -996,12 +1015,14 @@ let check_setter_declarations codec =
           f.Wire.Private.Everparse.name setter)
     (Wire.Private.Everparse.visitor_fields schema)
 
-(* Invariant 5: a field's kind is what its visitor member holds, an offset
-   exactly where the validator passes the field's position to
-   [<Name>SetBytes]. Catches a stub typing an offset as the field's value. *)
+(* Invariant 5: a field has a kind only where it has a visitor member, and
+   its kind is what that member holds, an offset exactly where the validator
+   passes the field's position to [<Name>SetBytes]. Catches a stub reading a
+   member the visitor lacks, or typing an offset as the field's value. *)
 let check_kinds_follow_visitor codec =
   let schema = Wire.Everparse.project ~mode:`Ffi codec in
   let source = Option.get (Wire.Private.Everparse.source schema) in
+  let members = visitor_field_names schema in
   let by_position =
     List.filter_map
       (fun (f : Wire.Private.Everparse.visitor_field) ->
@@ -1011,6 +1032,8 @@ let check_kinds_follow_visitor codec =
   in
   List.iter
     (fun (name, kind) ->
+      if not (List.mem name members) then
+        Alcotest.failf "field %s has a kind but no visitor member" name;
       Alcotest.(check bool)
         (name ^ " is an offset where SetBytes sets it")
         (List.mem name by_position)
@@ -1113,7 +1136,8 @@ let test_kinds_follow_visitor () =
   check_kinds_follow_visitor mixed_codec;
   check_kinds_follow_visitor byte_array_codec;
   check_kinds_follow_visitor Stub_codecs.Spans.codec;
-  check_kinds_follow_visitor Stub_codecs.Wide.codec
+  check_kinds_follow_visitor Stub_codecs.Wide.codec;
+  check_kinds_follow_visitor Stub_codecs.Absent.codec
 
 (* -- Full pipeline e2e: 3D -> EverParse -> WireSet* -> compile -> call -- *)
 
@@ -1553,6 +1577,8 @@ let suite =
         test_e2e_spans;
       Alcotest.test_case "e2e: a uint n answers its offset" `Slow
         test_e2e_uint_offset;
+      Alcotest.test_case "e2e: a field absent in every record" `Slow
+        test_e2e_absent_optional;
       Alcotest.test_case "e2e: a stub answers the codec's error" `Slow
         test_e2e_differential;
       (* output pattern invariants *)

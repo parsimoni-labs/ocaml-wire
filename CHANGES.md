@@ -356,10 +356,12 @@ experimental. everparse-asn1 and evercddl verify them.
 
 ### Fixed
 
-- Reading a byte span of the stubs `Wire_stubs` generates crashed: the field
+- In the stubs `Wire_stubs` generates, reading a byte span crashed: the field
   was a `string` (a `unit` for `all_bytes` and `all_zeros`) holding the
-  visitor's offset. It is now an `int`, that offset from the start of the
-  record (@samoht)
+  visitor's offset. A byte span and a `uint n` are now an `int`, that offset
+  from the start of the record, where a `uint n` passed its offset as its
+  value. A field absent in every record (`~present:false`) has no field in
+  the record, where the stubs did not compile (@samoht)
 
 - The `parse` function of the stubs that `Wire_stubs` generates returned the
   bit pattern of a float field instead of its value. For example, it read 1.0
