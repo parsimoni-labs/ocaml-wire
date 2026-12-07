@@ -18,10 +18,18 @@ type writer = {
   buf : string;  (** Its buffer. *)
   tm : Ir.t -> string;  (** A term over its parameters. *)
   stored : width:Ir.width -> Ir.t -> string;
-      (** A value as the [R.set_be] of a store of [width] writes it. *)
-  put : buf:string -> pos:string -> at:int -> width:Ir.width -> Ir.t -> string;
-      (** The store of a value at an offset into the window at a position of
-          some bytes. *)
+      (** A value as the [R.set_be] or [R.set_le] of a store of [width] writes
+          it. *)
+  put :
+    buf:string ->
+    pos:string ->
+    at:int ->
+    width:Ir.width ->
+    endian:Ir.endian ->
+    Ir.t ->
+    string;
+      (** The store of a value in an order at an offset into the window at a
+          position of some bytes. *)
 }
 (** A writer, as its theorems state it. *)
 
@@ -29,5 +37,4 @@ val lemmas : writer -> Ir.t -> (string * string) option
 (** [lemmas w body] is the lemmas that read back what [w], of body [body],
     stores, the bytes it leaves equal to its stores in order, and the call its
     theorems make of them; [None] where [w] stores no word of several values
-    whose bytes are each one value's, or stores off one path, in a loop or
-    little-endian. *)
+    whose bytes are each one value's, or stores off one path or in a loop. *)
