@@ -564,6 +564,39 @@ let test_le_stores () =
       "0 9 8 x;";
     ]
 
+(* A big-endian word of bytes is read back by the lemma of its carrier: an
+   [int32] word by [word32_fields], the OxCaml [int64] one stored in four
+   bytes as a tree. *)
+let test_be_stores () =
+  let c =
+    Wire.Codec.(
+      v "Be"
+        (fun a b c d -> (a, b, c, d))
+        [
+          (Wire.Field.v "a" Wire.uint8 $ fun (a, _, _, _) -> a);
+          (Wire.Field.v "b" Wire.uint8 $ fun (_, b, _, _) -> b);
+          (Wire.Field.v "c" Wire.uint8 $ fun (_, _, c, _) -> c);
+          (Wire.Field.v "d" Wire.uint8 $ fun (_, _, _, d) -> d);
+        ])
+  in
+  let m = Wire_gen.v ~folds:[ Wire_gen.fold_paths [ "a"; "b"; "c"; "d" ] ] c in
+  let fs =
+    get
+      (Wire_fstar.Private.files ~codec:"Be"
+         (Wire.Private.Gen.to_struct c)
+         [
+           (Target.ocaml, Wire_gen.ir Target.ocaml m);
+           (Target.oxcaml, Wire_gen.ir Target.oxcaml m);
+         ])
+  in
+  has ~what:"Be.WriteProof.fst"
+    (file "Be.WriteProof.fst" fs)
+    [ "Pk.word32_fields a 24 [(b, 16); (c, 8); (d, 0)];" ];
+  let ox = file "Be.OxWriteProof.fst" fs in
+  has ~what:"Be.OxWriteProof.fst" ox [ "Pk.tree_fields 32 " ];
+  if contains ~sub:"Pk.word32_fields" ox then
+    Alcotest.failf "an int64 word read as an int32 one:\n%s" ox
+
 let suite =
   ( "wire_fstar",
     [
@@ -583,4 +616,5 @@ let suite =
       Alcotest.test_case "loops" `Quick test_loops;
       Alcotest.test_case "no measure" `Quick test_no_measure;
       Alcotest.test_case "little-endian stores" `Quick test_le_stores;
+      Alcotest.test_case "big-endian stores" `Quick test_be_stores;
     ] )
