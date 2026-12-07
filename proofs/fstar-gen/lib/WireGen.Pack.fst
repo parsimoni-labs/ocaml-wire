@@ -418,11 +418,49 @@ let bits_field (x:P.int64) (lo w a n:nat)
     M.pow2_modulo_division_lemma_1 (x % pow2 (lo + w) / pow2 lo) a (a + n);
     M.division_multiplication_lemma (x % pow2 (lo + a + n)) (pow2 lo) (pow2 a)
 
+(* A tree read right to left, from the highest: as a little-endian
+   writer or's its pieces, from the lowest. Its value is the tree's. *)
+let rec mirror (t:tree) : Tot tree (decreases t) =
+  match t with
+  | Leaf p -> Leaf p
+  | Node a b -> Node (mirror b) (mirror a)
+
+let rec eval_mirror (t:tree) : Lemma (ensures eval (mirror t) == eval t) (decreases t) =
+  match t with
+  | Leaf _ -> ()
+  | Node a b ->
+      eval_mirror a;
+      eval_mirror b;
+      P.int64_logor_def (eval a) (eval b);
+      P.int64_logor_def (eval (mirror b)) (eval (mirror a));
+      U.logor_commutative #64 (eval a) (eval b)
+
+(* The fields of a tree whose pieces, read right to left, fit below
+   [top], and its range. *)
+let tree_fields_le (top:nat) (t:tree)
+  : Lemma (requires top <= 64 /\ norm [delta_only [`%mirror; `%leaves; `%fit64; `%pow2; `%L.append]; zeta; iota; primops] (fit64 top (leaves (mirror t))))
+          (ensures eval t < pow2 top /\
+                   norm [delta_only [`%mirror; `%leaves; `%fields64; `%L.append]; zeta; iota; primops] (fields64 (eval t) top (leaves (mirror t))))
+  = norm_spec [delta_only [`%mirror; `%leaves; `%fit64; `%pow2; `%L.append]; zeta; iota; primops] (fit64 top (leaves (mirror t)));
+    norm_spec [delta_only [`%mirror; `%leaves; `%fields64; `%L.append]; zeta; iota; primops] (fields64 (eval t) top (leaves (mirror t)));
+    norm_spec [delta_only [`%leaves; `%fit64; `%pow2; `%L.append]; zeta; iota; primops] (fit64 top (leaves (mirror t)));
+    norm_spec [delta_only [`%leaves; `%fields64; `%L.append]; zeta; iota; primops] (fields64 (eval (mirror t)) top (leaves (mirror t)));
+    eval_mirror t;
+    tree_fields top (mirror t)
+
+(* A field of a value below its width: the value. *)
+let field_narrow (x:P.int64) (k w n:nat) (c:P.int)
+  : Lemma (requires n <= w /\ w <= 62 /\ R.field x k w == c /\ 0 <= c /\ c < pow2 n)
+          (ensures R.field x k n == c)
+  = bits_field x k w 0 n;
+    R.field_nonneg c 0 n;
+    R.field_small c n
+
 (* The same of [int] values, or'ed with [lor] and shifted with [lsl], as
    a writer builds a byte of several bitfields or a word of an [int32]
    store, read back as a reading takes a bitfield, with [P.bits]. *)
 
-type piece = (c:P.int & k:nat{k < 62 /\ (k > 0 ==> P.fits (c * pow2 k))})
+type piece =(c:P.int & k:nat{k < 62 /\ (k > 0 ==> P.fits (c * pow2 k))})
 
 let shifted (p:piece) : P.int =
   let (| c, k |) = p in if k = 0 then c else P.lsl c k
@@ -528,4 +566,166 @@ let be_set_be_whole (s:bytes) (o:nat) (n:nat{1 <= n /\ o + n <= Seq.length s}) (
     R.field_def v 0 (8 * n);
     assert_norm (pow2 0 == 1);
     M.small_mod v (pow2 (8 * n))
+
+(* The same of a little-endian store: the [m] bytes at [j], read
+   little-endian, or big-endian where they are one byte. *)
+let le_set_le_field (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s}) (v:nat{v < pow2 (8 * n)}) (j m:nat)
+  : Lemma (requires 1 <= m /\ j + m <= n)
+          (ensures le (R.set_le s o n v) (o + j) m == R.field v (8 * j) (8 * m) /\
+                   (m == 1 ==> be (R.set_le s o n v) (o + j) 1 == R.field v (8 * j) 8))
+  = let s' = R.set_le s o n v in
+    let r = n - j - m in
+    R.le_set_le s o n v;
+    Plan.Word.le_split (byte s') o j (m + r);
+    Plan.Word.le_split (byte s') (o + j) m r;
+    let a = le s' o j in
+    let b = le s' (o + j) m in
+    let c = le s' (o + j + m) r in
+    let low = b * pow2 (8 * j) + a in
+    assert (v == a + pow2 (8 * j) * (b + pow2 (8 * m) * c));
+    M.distributivity_add_right (pow2 (8 * j)) b (pow2 (8 * m) * c);
+    M.paren_mul_right (pow2 (8 * j)) (pow2 (8 * m)) c;
+    M.pow2_plus (8 * j) (8 * m);
+    M.swap_mul (pow2 (8 * j + 8 * m)) c;
+    M.swap_mul (pow2 (8 * j)) b;
+    assert (v == a + pow2 (8 * j) * b + pow2 (8 * j + 8 * m) * c);
+    assert (v == c * pow2 (8 * j + 8 * m) + low);
+    M.lemma_mult_le_right (pow2 (8 * j)) b (pow2 (8 * m) - 1);
+    Plan.Word.mod_shift c low (8 * j + 8 * m);
+    Plan.Word.div_shift b a (8 * j);
+    R.field_def v (8 * j) (8 * m);
+    if m = 1 then R.le_be_one s' (o + j)
+
+(* {1 Little-endian words} A little-endian writer or's a word's pieces
+   from the lowest up, each [(c, k)] an [int] value converted with
+   [Int32.of_int] and shifted to bit [k]: its fields are the values, each
+   up to the bit of the next, [top] above the last. *)
+
+let next (top:nat) (ps:list ipiece32) : nat =
+  match ps with [] -> top | (_, k) :: _ -> k
+
+let rec ufit (top:nat) (ps:list ipiece32) : Tot prop (decreases ps) =
+  match ps with
+  | [] -> True
+  | (c, k) :: t ->
+      next top t <= top /\ 0 <= c /\ ufit top t /\
+      (if k < next top t then c < pow2 (next top t - k) else False)
+
+let rec ufields (w:Prims.int) (top:nat) (ps:list ipiece32) : Tot prop (decreases ps) =
+  match ps with
+  | [] -> True
+  | (c, k) :: t ->
+      (if k < next top t then R.field w k (next top t - k) == c else True) /\ ufields w top t
+
+let rec usum (ps:list ipiece32) : Tot Prims.int (decreases ps) =
+  match ps with [] -> 0 | (c, k) :: t -> c * pow2 k + usum t
+
+#push-options "--fuel 1 --ifuel 1 --z3rlimit 40"
+(* The pieces' sum: below [top], a multiple of the bit of the first. *)
+let rec usum_range (top:nat) (ps:list ipiece32)
+  : Lemma (requires ufit top ps)
+          (ensures 0 <= usum ps /\ usum ps < pow2 top /\ usum ps % pow2 (next top ps) == 0)
+          (decreases ps)
+  = match ps with
+    | [] -> M.small_mod 0 (pow2 top)
+    | (c, k) :: t ->
+        let k' = next top t in
+        usum_range top t;
+        M.pow2_plus (k' - k) k;
+        M.lemma_mult_le_right (pow2 k) c (pow2 (k' - k) - 1);
+        M.pow2_le_compat top k';
+        (* usum t is a multiple of 2^k', so of 2^k *)
+        M.pow2_le_compat k' k;
+        M.pow2_plus (k' - k) k;
+        M.lemma_div_mod (usum t) (pow2 k');
+        M.paren_mul_right (usum t / pow2 k') (pow2 (k' - k)) (pow2 k);
+        M.lemma_mod_plus (c * pow2 k) (usum t / pow2 k' * pow2 (k' - k)) (pow2 k);
+        M.cancel_mul_mod c (pow2 k);
+        (* below 2^top: c 2^k < 2^k', usum t < 2^top, usum t a multiple of 2^k' *)
+        if t = [] then ()
+        else begin
+          let u = usum t / pow2 k' in
+          M.lemma_div_lt_nat (usum t) top k';
+          M.pow2_plus (top - k') k';
+          M.lemma_mult_le_right (pow2 k') u (pow2 (top - k') - 1)
+        end
+
+(* The fields of [a + usum ps], [a] the pieces below them. *)
+let rec usum_fields (a:Prims.int) (top:nat) (ps:list ipiece32)
+  : Lemma (requires ufit top ps /\ 0 <= a /\ a < pow2 (next top ps))
+          (ensures ufields (a + usum ps) top ps)
+          (decreases ps)
+  = match ps with
+    | [] -> ()
+    | (c, k) :: t ->
+        let k' = next top t in
+        usum_range top t;
+        let x = a + c * pow2 k in
+        M.pow2_plus (k' - k) k;
+        M.lemma_mult_le_right (pow2 k) c (pow2 (k' - k) - 1);
+        assert (0 <= x /\ x < pow2 k');
+        usum_fields x top t;
+        (* the field at k *)
+        R.field_def (x + usum t) k (k' - k);
+        M.lemma_div_mod (usum t) (pow2 k');
+        M.lemma_mod_plus x (usum t / pow2 k') (pow2 k');
+        M.small_mod x (pow2 k');
+        M.lemma_div_plus a c (pow2 k);
+        M.small_div a (pow2 k)
+
+(* A word of pieces or'ed from the lowest up is their sum. *)
+let rec word32_usum (acc:P.int32) (top:nat) (ps:list ipiece32)
+  : Lemma (requires top <= 32 /\ ufit top ps /\ acc < pow2 (next top ps))
+          (ensures word32 acc (of_ints ps) == acc + usum ps)
+          (decreases ps)
+  = match ps with
+    | [] -> ()
+    | (c, k) :: t ->
+        let k' = next top t in
+        small32 c k' k;
+        M.pow2_plus (k' - k) k;
+        M.lemma_mult_le_right (pow2 k) c (pow2 (k' - k) - 1);
+        M.pow2_le_compat 32 k';
+        R.pow2_32 ();
+        let s = shifted32 (R.int32_of_int c, k) in
+        if k > 0 then begin
+          reveal_opaque (`%R.int32_shift_left) (R.int32_shift_left c k);
+          M.small_mod (c * pow2 k) (pow2 32);
+          reveal_opaque (`%R.int32_logor) (R.int32_logor acc s);
+          M.cancel_mul_mod c (pow2 k);
+          U.logor_commutative #32 acc s;
+          U.logor_disjoint #32 s acc k
+        end else begin
+          (* nothing below the lowest piece *)
+          assert_norm (pow2 0 == 1);
+          reveal_opaque (`%R.int32_logor) (R.int32_logor acc s);
+          U.logor_commutative #32 acc s;
+          U.logor_lemma_1 #32 s
+        end;
+        word32_usum (R.int32_logor acc s) top t
+#pop-options
+
+(* The fields of a word of [int] values a little-endian writer stores as an
+   [int32], the first [(c, k)] the lowest: each bound it requires is
+   normalised to its literal. *)
+let word32_fields_le (c:P.int) (k:nat{k < 32}) (ps:list ipiece32)
+  : Lemma (requires norm [delta_only [`%ufit; `%next; `%pow2]; zeta; iota; primops] (ufit 32 ((c, k) :: ps)))
+          (ensures norm [delta_only [`%ufields; `%next; `%word32; `%shifted32; `%of_ints]; zeta; iota; primops]
+                     (ufields (word32 (shifted32 (R.int32_of_int c, k)) (of_ints ps)) 32 ((c, k) :: ps)))
+  = norm_spec [delta_only [`%ufit; `%next; `%pow2]; zeta; iota; primops] (ufit 32 ((c, k) :: ps));
+    norm_spec [delta_only [`%ufields; `%next; `%word32; `%shifted32; `%of_ints]; zeta; iota; primops]
+      (ufields (word32 (shifted32 (R.int32_of_int c, k)) (of_ints ps)) 32 ((c, k) :: ps));
+    let k' = next 32 ps in
+    small32 c k' k;
+    M.pow2_plus (k' - k) k;
+    M.lemma_mult_le_right (pow2 k) c (pow2 (k' - k) - 1);
+    R.pow2_32 ();
+    M.pow2_le_compat 32 k';
+    let s = shifted32 (R.int32_of_int c, k) in
+    if k > 0 then begin
+      reveal_opaque (`%R.int32_shift_left) (R.int32_shift_left c k);
+      M.small_mod (c * pow2 k) (pow2 32)
+    end else assert_norm (pow2 0 == 1);
+    word32_usum s 32 ps;
+    usum_fields 0 32 ((c, k) :: ps)
 #pop-options

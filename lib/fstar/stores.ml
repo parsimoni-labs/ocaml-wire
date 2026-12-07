@@ -2,23 +2,33 @@ module Ir = Wire_gen.Ir
 
 (* A store of a writer's body, its lets inlined: the tests of the path to
    it, the position of its window in the buffer, its offset there, its
-   bytes and the value it writes. *)
+   bytes, their order and the value it writes. *)
 type store = {
   path : (Ir.t * bool) list;
   pos : Ir.t;
   at : int;
   width : Ir.width;
+  endian : Ir.endian;
   value : Ir.t;
 }
+
+(* The order [R.set_be] or [R.set_le] writes the bytes of [st] in: a byte
+   is stored as [R.set_be]. *)
+let order st : Ir.endian = match st.width with W8 -> Big | _ -> st.endian
+let set_fn st = match order st with Big -> "R.set_be" | Little -> "R.set_le"
+
+(* How a reading reads [m] bytes of a store in [order]: a byte as [be]. *)
+let read_fn (order : Ir.endian) m =
+  match order with Little when m > 1 -> "le" | _ -> "be"
 
 let rec inline s (e : Ir.t) : Ir.t =
   match e with
   | Var v -> Option.value ~default:e (List.assoc_opt v.id s)
   | e -> Ir.map (inline s) e
 
-(* The stores of [body], or nothing where one is little-endian, in a loop,
-   in a window not bound by a guard of the body, or on a path of its own:
-   the proof reads back the stores of one path. *)
+(* The stores of [body], or nothing where one is in a loop, in a window
+   not bound by a guard of the body, or on a path of its own: the proof
+   reads back the stores of one path. *)
 let collect (body : Ir.t) =
   let out = ref [] and ok = ref true in
   let wins = Hashtbl.create 7 in
@@ -47,14 +57,21 @@ let collect (body : Ir.t) =
         let f = inline s fails in
         go s ((f, true) :: path) fail;
         go s ((f, false) :: path) k
-    | Store { win; at; width; endian = Big; value } -> (
+    | Store { win; at; width; endian; value } -> (
         match Hashtbl.find_opt wins win.id with
         | Some pos ->
             out :=
-              { path = List.rev path; pos; at; width; value = inline s value }
+              {
+                path = List.rev path;
+                pos;
+                at;
+                width;
+                endian;
+                value = inline s value;
+              }
               :: !out
         | None -> ok := false)
-    | Store _ | Mut _ | While _ | Each _ | Join _ -> ok := false
+    | Mut _ | While _ | Each _ | Join _ -> ok := false
     | e -> List.iter (go s path) (Code.children e)
   in
   go [] [] body;
@@ -91,6 +108,10 @@ let rec below top = function
   | [] -> true
   | p :: ps -> 0 <= p.k && p.k < top && below p.k ps
 
+(* Each piece above the one before, below [top]: as a little-endian
+   writer or's them, from the lowest. *)
+let above top ps = below top (List.rev ps)
+
 let of_int (e : Ir.t) =
   match e with Conv { from = Int; e = c; _ } -> Some c | _ -> None
 
@@ -101,7 +122,8 @@ type bits = { by : string; facts : string list; ranges : string list }
 
 let bits_of (tm : Ir.t -> string) top (c : Ir.t) =
   match chain Int ~value:Option.some c with
-  | Some (p :: (_ :: _ as ps)) when top < 62 && below top (p :: ps) ->
+  | Some (p :: ps) when top < 62 && below top (p :: ps) && (ps <> [] || p.k > 0)
+    ->
       let call =
         Fmt.str "Pk.word_fields %d %s %d [%s];\n    " top (tm p.term) p.k
           (String.concat "; "
@@ -196,6 +218,9 @@ let bits_calls ~bits x v spans ws =
 let set_be_field ~n v (j, m) =
   Fmt.str "Pk.be_set_be_field s o %d %s %d %d;\n    " n v j m
 
+let set_le_field ~n v (j, m) =
+  Fmt.str "Pk.le_set_le_field s o %d %s %d %d;\n    " n v j m
+
 (* Each read [(j, m, c, top)] with its value printed, and the bitfields
    of each value the writer packs with [lor]. *)
 let packed tm rs =
@@ -221,6 +246,28 @@ let read_word tm ~n ~set_be p ps =
       (String.concat "; "
          (List.map (fun q -> Fmt.str "(%s, %d)" (piece q) q.k) ps))
       (String.concat "" (List.map (fun (j, m, _, _) -> set_be (j, m)) rs))
+  in
+  let rs, subs = packed tm rs in
+  Some (rs, call, subs)
+
+(* A word of [int] values a byte apart, each converted to an [int32],
+   shifted to its place and or'ed in from the lowest, as a little-endian
+   writer packs one: the bytes of each are its own, from the byte of its
+   bit up to that of the next. *)
+let read_word_le tm ~n ~set p ps =
+  let bits = 8 * n in
+  let rec go = function
+    | [] -> []
+    | q :: t ->
+        let up = match t with [] -> bits | r :: _ -> r.k in
+        (q.k / 8, (up - q.k) / 8, q.c, up - q.k) :: go t
+  in
+  let rs = go (p :: ps) in
+  let call =
+    Fmt.str "Pk.word32_fields_le %s %d [%s];\n    %s" (tm p.c) p.k
+      (String.concat "; "
+         (List.map (fun q -> Fmt.str "(%s, %d)" (tm q.c) q.k) ps))
+      (String.concat "" (List.map (fun (j, m, _, _) -> set (j, m)) rs))
   in
   let rs, subs = packed tm rs in
   Some (rs, call, subs)
@@ -265,6 +312,83 @@ let read_fields tm v st ~n ~set_be (text, ps, cuts) =
       String.concat "" (List.map (fun (j, m, _) -> set_be (j, m)) rs),
       [ { by; facts; ranges } ] )
 
+(* The bytes of a word of [bits] bits a little-endian writer packs from
+   the pieces [ps], the lowest first: from the byte of each piece's bit up
+   to that of the next. Each piece with its width up to the next piece, up
+   to the end of its bytes, and its bytes. *)
+let le_spans bits ps =
+  let floors = List.sort_uniq compare (List.map (fun q -> 8 * (q.k / 8)) ps) in
+  let rec pairs = function
+    | a :: (b :: _ as t) -> (a, b - a) :: pairs t
+    | _ -> []
+  in
+  let spans = pairs (floors @ [ bits ]) in
+  let span q = List.find (fun (lo, w) -> lo <= q.k && q.k < lo + w) spans in
+  let rec widths = function
+    | [] -> []
+    | q :: t ->
+        let up = match t with [] -> bits | r :: _ -> r.k in
+        let lo, w = span q in
+        (q, up - q.k, min up (lo + w) - q.k, (lo, w)) :: widths t
+  in
+  (spans, widths ps)
+
+(* The calls that state each piece of [ws] as the bits of its bytes of the
+   word [x], stored as [v]: below its width up to the next piece, the
+   value is the field of its bytes'. *)
+let le_calls tm ~bits x v ws =
+  let wrapped = v <> x && v <> "(" ^ x ^ ")" in
+  let field_mod lo w =
+    if wrapped then [ Fmt.str "R.field_mod %s %d %d %d;\n    " x bits lo w ]
+    else []
+  in
+  List.sort_uniq compare
+    (List.concat_map
+       (fun (q, full, qw, (lo, w)) ->
+         (if qw < full then
+            [
+              Fmt.str "Pk.field_narrow %s %d %d %d %s;\n    " x q.k full qw
+                (tm q.c);
+            ]
+          else [])
+         @ Fmt.str "Pk.bits_field %s %d %d %d %d;\n    " x lo w (q.k - lo) qw
+           :: field_mod lo w
+         @ field_mod q.k qw)
+       ws)
+
+(* A word of [int64] values in any grouping, or'ed from the lowest, as the
+   OxCaml writer of a little-endian store packs one: read as the fields of
+   its bytes ({!le_spans}), each value as the bits of its bytes. *)
+let read_fields_le tm v st ~n (text, ps) =
+  let bits = 8 * n in
+  let spans, ws = le_spans bits ps in
+  let by =
+    Fmt.str "Pk.tree_fields_le %d %s;\n    %s" bits text
+      (String.concat "" (le_calls tm ~bits (tm st.value) v ws))
+  in
+  let facts =
+    List.map
+      (fun (q, _, qw, (lo, w)) ->
+        Fmt.str "P.bits (R.field %s %d %d) %d %d == %s" v lo w (q.k - lo) qw
+          (tm q.c))
+      ws
+  in
+  let ranges =
+    List.map
+      (fun (q, _, qw, _) ->
+        Fmt.str "0 <= %s /\\ %s < %d" (tm q.c) (tm q.c) (1 lsl qw))
+      ws
+  in
+  let rs =
+    List.map
+      (fun (lo, w) -> (lo / 8, w / 8, Fmt.str "(R.field %s %d %d)" v lo w))
+      spans
+  in
+  Some
+    ( rs,
+      String.concat "" (List.map (fun (j, m, _) -> set_le_field ~n v (j, m)) rs),
+      [ { by; facts; ranges } ] )
+
 (* What one store is read back as: each read [(j, m, x)], the [m] bytes at
    [j] of the store holding [x], the calls that prove it of the bytes [s]
    the store leaves at [o], and the bitfields of the values read. *)
@@ -275,14 +399,29 @@ let reads (tm : Ir.t -> string) v st =
   let whole () =
     let c = Option.value ~default:st.value (of_int st.value) in
     let rs, subs = packed tm [ (0, n, c, bits) ] in
-    Some (rs, Fmt.str "Pk.be_set_be_whole s o %d %s;\n    " n v, subs)
+    let by =
+      match order st with
+      | Big -> Fmt.str "Pk.be_set_be_whole s o %d %s;\n    " n v
+      | Little -> Fmt.str "R.le_set_le s o %d %s;\n    " n v
+    in
+    Some (rs, by, subs)
   in
   let rep = match st.value with Op (r, _, _, _) -> r | _ -> Int in
-  let bytewise ps = below bits ps && List.for_all (fun q -> q.k mod 8 = 0) ps in
-  match (st.width, chain rep ~value:of_int st.value) with
-  | (W32 | W64), Some (p :: (_ :: _ as ps)) when bytewise (p :: ps) ->
+  let bytes ps = List.for_all (fun q -> q.k mod 8 = 0) ps in
+  match (order st, st.width, chain rep ~value:of_int st.value) with
+  | Big, (W32 | W64), Some (p :: (_ :: _ as ps))
+    when below bits (p :: ps) && bytes (p :: ps) ->
       read_word tm ~n ~set_be p ps
-  | _ -> (
+  | Little, W32, Some (p :: (_ :: _ as ps))
+    when rep = I32 && above bits (p :: ps) && bytes (p :: ps) ->
+      read_word_le tm ~n ~set:(set_le_field ~n v) p ps
+  | Little, _, _ -> (
+      match (rep, tree tm rep st.value) with
+      | (I64 | U64), Some (text, (_ :: _ :: _ as ps), _)
+        when above bits ps && bits <= 62 ->
+          read_fields_le tm v st ~n (text, ps)
+      | _ -> whole ())
+  | Big, _, _ -> (
       match (st.width, rep, tree tm rep st.value) with
       | _, (I64 | U64), Some ((_, (_ :: _ :: _ as ps), _) as t)
         when below bits ps && bits <= 62 ->
@@ -303,7 +442,14 @@ type writer = {
   buf : string;  (** Its buffer. *)
   tm : Ir.t -> string;
   stored : width:Ir.width -> Ir.t -> string;
-  put : buf:string -> pos:string -> at:int -> width:Ir.width -> Ir.t -> string;
+  put :
+    buf:string ->
+    pos:string ->
+    at:int ->
+    width:Ir.width ->
+    endian:Ir.endian ->
+    Ir.t ->
+    string;
 }
 
 let test w (c, b) = Fmt.str "%s == %b" (w.tm c) b
@@ -332,11 +478,14 @@ let store_lemmas w i st (rs, call, _) subs =
   let calls = String.concat "" (List.map (fun b -> b.by) subs) in
   let n = Code.bytes_of st.width in
   let v = w.stored ~width:st.width st.value in
-  let set = Fmt.str "(R.set_be s o %d %s)" n v in
+  let set = Fmt.str "(%s s o %d %s)" (set_fn st) n v in
   let ens =
     conj
       (List.map
-         (fun (j, m, x) -> Fmt.str "be %s %s %d == %s" set (at_ "o" j) m x)
+         (fun (j, m, x) ->
+           Fmt.str "%s %s %s %d == %s"
+             (read_fn (order st) m)
+             set (at_ "o" j) m x)
          rs)
   in
   let req =
@@ -400,8 +549,11 @@ let apart w sts chains reads =
         (fun (j, m, _) ->
           for k = i + 1 to Array.length sts - 1 do
             let sk = sts.(k) in
+            let e = function Ir.Big -> "be" | Little -> "le" in
             calls :=
-              Fmt.str "R.be_set_be_apart %s %s %d %s %s %d;\n    "
+              Fmt.str "R.%s_set_%s_apart %s %s %d %s %s %d;\n    "
+                (read_fn (order sts.(i)) m)
+                (e (order sk))
                 chains.(k - 1)
                 (at_ (w.tm sk.pos) sk.at)
                 (Code.bytes_of sk.width)
@@ -442,7 +594,9 @@ let chains w sts =
     (List.fold_left
        (fun acc st ->
          let buf = match acc with [] -> w.buf | b :: _ -> b in
-         w.put ~buf ~pos:(w.tm st.pos) ~at:st.at ~width:st.width st.value :: acc)
+         w.put ~buf ~pos:(w.tm st.pos) ~at:st.at ~width:st.width
+           ~endian:(order st) st.value
+         :: acc)
        [] sts)
 
 (* Each read of [sts] in the bytes [b]: its [reads]' values. *)
@@ -452,7 +606,11 @@ let back w sts reads b =
        (fun st (rs, _, _) ->
          List.map
            (fun (j, m, x) ->
-             Fmt.str "be %s %s %d == %s" b (at_ (w.tm st.pos) (st.at + j)) m x)
+             Fmt.str "%s %s %s %d == %s"
+               (read_fn (order st) m)
+               b
+               (at_ (w.tm st.pos) (st.at + j))
+               m x)
            rs)
        sts reads)
 

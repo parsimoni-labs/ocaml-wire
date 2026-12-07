@@ -109,13 +109,22 @@ val body : env -> Ir.fn -> string
     of a function that {!writes}, the buffer it leaves. *)
 
 val set_be_value : env -> width:Ir.width -> Ir.t -> string
-(** [set_be_value env ~width v] is the value [R.set_be] writes for the store of
-    [v] of [width], its primitive taking it as {!store_into} prints it. *)
+(** [set_be_value env ~width v] is the value [R.set_be] or [R.set_le] writes for
+    the store of [v] of [width], its primitive taking it as {!store_into} prints
+    it. *)
 
 val store_into :
-  env -> buf:string -> pos:string -> at:int -> width:Ir.width -> Ir.t -> string
-(** [store_into env ~buf ~pos ~at ~width v] is the big-endian store of [v] at
-    [at] into the window at [pos], an [int], of the bytes [buf]. *)
+  env ->
+  buf:string ->
+  pos:string ->
+  at:int ->
+  width:Ir.width ->
+  endian:Ir.endian ->
+  Ir.t ->
+  string
+(** [store_into env ~buf ~pos ~at ~width ~endian v] is the store of [v] in
+    [endian] order at [at] into the window at [pos], an [int], of the bytes
+    [buf]. *)
 
 val state : env -> Ir.var list -> Ir.t -> string
 (** [state env vs s] is [s] as the values of [vs] after it. *)

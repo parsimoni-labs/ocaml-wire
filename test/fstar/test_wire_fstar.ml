@@ -520,6 +520,50 @@ let test_no_measure () =
        measure: F* cannot prove it ends";
     ]
 
+(* A little-endian writer of a word of several values, the lowest first,
+   reads each back at its bytes: little-endian, or as a byte; on OxCaml,
+   each value as the bits of the bytes from its own up to the next's. *)
+let test_le_stores () =
+  let c =
+    Wire.Codec.(
+      v "Le"
+        (fun x w y -> (x, w, y))
+        [
+          (Wire.Field.v "x" Wire.uint8 $ fun (x, _, _) -> x);
+          (Wire.Field.v "w" (Wire.bits ~width:15 Wire.U16) $ fun (_, w, _) -> w);
+          (Wire.Field.v "y" Wire.uint8 $ fun (_, _, y) -> y);
+        ])
+  in
+  let m = Wire_gen.v ~folds:[ Wire_gen.fold_paths [ "x"; "w"; "y" ] ] c in
+  let fs =
+    get
+      (Wire_fstar.Private.files ~codec:"Le"
+         (Wire.Private.Gen.to_struct c)
+         [
+           (Target.ocaml, Wire_gen.ir Target.ocaml m);
+           (Target.oxcaml, Wire_gen.ir Target.oxcaml m);
+         ])
+  in
+  has ~what:"Le.WriteProof.fst"
+    (file "Le.WriteProof.fst" fs)
+    [
+      "Pk.word32_fields_le x 0 [((P.lsl w 1), 8); (y, 24)];";
+      "Pk.le_set_le_field s o 4";
+      "be (R.set_le s o 4";
+      "le (R.set_le s o 4";
+      "Pk.word_fields 16 w 1 [];";
+    ];
+  has ~what:"Le.OxWriteProof.fst"
+    (file "Le.OxWriteProof.fst" fs)
+    [
+      "Pk.tree_fields_le 32 (Pk.Node (Pk.Node (Pk.Leaf ((P.int64_of_int x), \
+       0)) (Pk.Leaf ((P.int64_of_int w), 9))) (Pk.Leaf ((P.int64_of_int y), \
+       24)));";
+      "0 8 0 8;";
+      "8 16 1 15;";
+      "0 9 8 x;";
+    ]
+
 let suite =
   ( "wire_fstar",
     [
@@ -538,4 +582,5 @@ let suite =
       Alcotest.test_case "refused" `Quick test_refused;
       Alcotest.test_case "loops" `Quick test_loops;
       Alcotest.test_case "no measure" `Quick test_no_measure;
+      Alcotest.test_case "little-endian stores" `Quick test_le_stores;
     ] )

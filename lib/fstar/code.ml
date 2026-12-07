@@ -970,10 +970,10 @@ and store_rep env (width : Ir.width) (vrep : Ir.rep) : Ir.rep =
   | W64 -> if env.ox then U64 else I64
 
 (* The store of [value] at [at] into the window at [pos] of [buf]. *)
-and store_into env ~buf ~pos ~at ~width value =
+and store_into env ~buf ~pos ~at ~width ~endian value =
   let w = { pos; extent = None; rep = Int } in
   let vrep = Option.value ~default:Ir.Int (rep_of value) in
-  let prim, _, where = store_prim env ~w ~at width Big vrep in
+  let prim, _, where = store_prim env ~w ~at width endian vrep in
   Fmt.str "(%s %s %s %s)" (rt env prim) buf where (stored env ~width value)
 
 (* The value a store of [width] writes, as its primitive takes it. *)
