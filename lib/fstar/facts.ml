@@ -320,11 +320,18 @@ let bind_alias env (v : Ir.var) (w : Ir.var) =
     env.wins <- (v.id, window env w) :: env.wins
 
 (* The facts of the values handed to the visitor in [args], cut where they
-   are handed and so bound to no variable: each is stated of its term. *)
+   are handed and so bound to no variable: each is stated of its term, and
+   of each operation in it, which no variable names either: the byte a
+   mask keeps of a shifted load is the shift's fact. *)
 let arg_facts fact args =
-  List.filter_map
-    (fun (_, (a : Ir.t)) ->
-      match a with Wrap (_, (Op _ as x)) | (Op _ as x) -> fact x | _ -> None)
+  let rec ops acc (x : Ir.t) =
+    match x with
+    | Op (_, _, a, b) -> ops (ops (x :: acc) a) b
+    | Conv { e; _ } | Wrap (_, e) -> ops acc e
+    | _ -> acc
+  in
+  List.concat_map
+    (fun (_, (a : Ir.t)) -> List.filter_map fact (List.rev (ops [] a)))
     args
 
 (* The facts of the values [body] binds, and of those the functions it
