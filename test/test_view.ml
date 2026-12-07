@@ -494,6 +494,123 @@ let test_sub_frame_in_region () =
   Bytes.set_uint8 buf 0 1;
   present "its region one byte" false
 
+(* Bytes written after the check are input: a read never raises on them, and
+   a field they no longer hold reads as the zero of its type. *)
+type body = Short of UInt16.t | Long of UInt32.t
+
+let f_head = Field.v "head" uint8
+
+let f_body =
+  Field.v "body"
+    (casetype "Body" uint8
+       [
+         case ~index:(UInt8.v 1) uint16be
+           ~inject:(fun v -> Short v)
+           ~project:(function Short v -> Some v | Long _ -> None);
+         case ~index:(UInt8.v 2) uint32be
+           ~inject:(fun v -> Long v)
+           ~project:(function Long v -> Some v | Short _ -> None);
+       ])
+
+let tagged =
+  Codec.v "Tagged" (fun h b -> (h, b)) Codec.[ f_head $ fst; f_body $ snd ]
+
+let pp_body ppf = function
+  | Short v -> Fmt.pf ppf "Short %d" (UInt16.to_int v)
+  | Long v -> Fmt.pf ppf "Long %d" (UInt32.to_int v)
+
+let body_t = Alcotest.testable pp_body ( = )
+
+let test_get_case_after_write () =
+  let buf = Bytes.of_string "\x09\x02\x00\x00\x00\x07" in
+  let v = view tagged buf in
+  let body = Codec.(f_body $ snd) in
+  Alcotest.check body_t "checked" (Long (UInt32.of_int 7)) (View.get v body);
+  Bytes.set_uint8 buf 1 3;
+  Alcotest.check body_t "a tag no case has: the first case, its zero"
+    (Short UInt16.zero) (View.get v body)
+
+let f_x = Field.v "x" uint8 ~where:(fun x -> Expr.(Field.ref x <= int 9))
+let inner = Codec.v "Inner" (fun x -> x) Codec.[ (f_x $ fun x -> x) ]
+let f_inner = Field.v "inner" (codec inner)
+
+let outer =
+  Codec.v "Outer" (fun h i -> (h, i)) Codec.[ f_head $ fst; f_inner $ snd ]
+
+let test_get_sub_record_after_write () =
+  let buf = Bytes.of_string "\x01\x05" in
+  let v = view outer buf in
+  let held = Codec.(f_inner $ snd) in
+  Alcotest.(check int) "checked" 5 (UInt8.to_int (View.get v held));
+  Bytes.set_uint8 buf 1 200;
+  Alcotest.(check int)
+    "a record its check refuses: each field its zero" 0
+    (UInt8.to_int (View.get v held))
+
+(* A map's decode is the program's: what it raises on a value bytes written
+   after the check hold is its own, not a read that left the buffer. *)
+let f_n = Field.v "n" uint8
+let f_span = Field.v "span" (byte_array ~size:(Field.ref f_n))
+
+let f_m =
+  Field.v "m"
+    (map
+       ~decode:(fun x ->
+         if UInt8.to_int x = 7 then invalid_arg "seven" else UInt8.to_int x)
+       ~encode:UInt8.v uint8)
+
+let mapped =
+  Codec.v "Mapped"
+    (fun n s m -> (n, s, m))
+    Codec.
+      [
+        (f_n $ fun (n, _, _) -> n);
+        (f_span $ fun (_, s, _) -> s);
+        (f_m $ fun (_, _, m) -> m);
+      ]
+
+let test_get_map_raises_its_own () =
+  let buf = Bytes.of_string "\x01a\x05" in
+  let v = view mapped buf in
+  let m = Codec.(f_m $ fun (_, _, m) -> m) in
+  Alcotest.(check int) "checked" 5 (View.get v m);
+  Bytes.set_uint8 buf 2 7;
+  Alcotest.check_raises "the decoder's own exception" (Invalid_argument "seven")
+    (fun () -> ignore (View.get v m : int))
+
+type colour = Red | Green
+
+let f_colour =
+  Field.v "colour" (variants "Colour" [ ("Red", Red); ("Green", Green) ] uint8)
+
+let coloured = Codec.v "Coloured" (fun c -> c) Codec.[ (f_colour $ fun c -> c) ]
+
+let test_get_variants_after_write () =
+  let buf = Bytes.of_string "\x01" in
+  let v = view coloured buf in
+  let c = Codec.(f_colour $ fun c -> c) in
+  Alcotest.(check bool) "checked" true (View.get v c = Green);
+  Bytes.set_uint8 buf 0 9;
+  Alcotest.(check bool)
+    "a value no case has: the first case" true
+    (View.get v c = Red)
+
+(* A parameter is found in the slots of its codec, and a context that does
+   not hold one is refused by name rather than read or written as 0. *)
+let test_unbound_param () =
+  let n = Param.input "n" uint8 in
+  let f_d = Field.v "d" (byte_array ~size:(Param.expr n)) in
+  let c = Codec.v "Sized" (fun d -> d) Codec.[ (f_d $ fun d -> d) ] in
+  let env = Codec.env c |> Param.bind n (UInt8.v 2) in
+  let buf = Bytes.of_string "ab" in
+  (match Codec.decode ~env c buf ~off:0 with
+  | Ok d -> Alcotest.(check string) "d" "ab" d
+  | Error e -> Alcotest.failf "decode: %a" Error.pp e);
+  let env = { env with Private.Types.names = [| "renamed" |] } in
+  Alcotest.check_raises "a context without the parameter"
+    (Invalid_argument "Codec: unbound parameter \"n\"") (fun () ->
+      match Codec.decode ~env c buf ~off:0 with Ok _ | Error _ -> ())
+
 let suite =
   ( "view",
     List.map
@@ -519,4 +636,10 @@ let suite =
         ("check: a window names the error of its copy", test_check_window_error);
         ("fold: a frame ends a field", test_fold_window);
         ("sub: a record lies in its region", test_sub_frame_in_region);
+        ("get: a case written after the check", test_get_case_after_write);
+        ( "get: a sub-record written after the check",
+          test_get_sub_record_after_write );
+        ("get: a map raises its own", test_get_map_raises_its_own);
+        ("get: a variant written after the check", test_get_variants_after_write);
+        ("params: a context without one", test_unbound_param);
       ] )

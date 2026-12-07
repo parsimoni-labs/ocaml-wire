@@ -1308,6 +1308,59 @@ let components (type r) (t : r t) : r Codec.components =
   in
   { Codec.find }
 
+(* The zero of a type, which a view reads a member as where the bytes written
+   after the check no longer decode: [0], [false], empty contents, an absent
+   optional member, the first case, and a record or a tuple each of whose
+   members holds its zero. *)
+let rec zero : type a. a t -> a = function
+  | Uint -> UInt64.zero
+  | Nint -> UInt64.zero
+  | Int -> Uint UInt64.zero
+  | Range { min; max } ->
+      if Int64.compare min 0L > 0 then min
+      else if Int64.compare max 0L < 0 then max
+      else 0L
+  | Bytes -> ""
+  | Text -> ""
+  | Any -> ""
+  | Bool -> false
+  | Null -> ()
+  | Literal _ -> ()
+  | Size { inner; _ } -> zero inner
+  | Tag { inner; _ } -> zero inner
+  | Array _ -> []
+  | Assoc _ -> []
+  | Tuple g -> zero_group g
+  | Record g -> zero_group g
+  | Choice (Case { typ; inject; _ } :: _) -> inject (zero typ)
+  | Choice [] -> invalid_arg "Cbor.choice: no case"
+  | Nullable _ -> None
+  | Encoded t -> zero t
+  | Containing typ -> Codec_access.zero typ
+  | Keep_bytes t -> (zero t, "")
+  | Map { inner; decode; _ } -> decode (zero inner)
+
+and zero_group : type r. r group -> r =
+ fun (Group { make; fields; name; _ }) ->
+  let rec apply : type f. f -> (f, r) Codec.fields -> r =
+   fun make -> function
+     | [] -> make
+     | f :: rest -> (
+         match Codec.field_typ f with
+         | Types.Cbor (Member_of kind) -> apply (make (zero_kind kind)) rest
+         | _ -> Fmt.invalid_arg "Cbor: %S has a field that is not a member" name
+         )
+  in
+  apply make fields
+
+and zero_kind : type a. a kind -> a = function
+  | Elem t -> zero t
+  | Mem (_, t) -> zero t
+  | Elem_opt _ -> None
+  | Mem_opt _ -> None
+  | Exclusive _ -> None
+  | Keep_unknown _ -> []
+
 let codec (type a) (t : a t) : a Codec.t =
   let name = type_name t in
   let field =
@@ -1335,6 +1388,7 @@ let codec (type a) (t : a t) : a Codec.t =
       off + len)
     ~size_of_value:(fun v -> String.length (to_string t v))
     ~components:(components t)
+    ~zero:(fun () -> zero t)
 
 (* The projection to evercddl: the CDDL of each type, which Cbor_cddl names
    and prints. *)

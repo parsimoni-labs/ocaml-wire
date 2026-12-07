@@ -20,9 +20,11 @@
     check. The generated form has the same steps: its check answers a view that
     holds its buffer too, and each field is a function named after it.
 
-    Bad bytes are a value: a check, a decoder or a read answers an {!Error.t}
-    for any input and never raises. [Invalid_argument] is a misuse by the
-    program.
+    Bad bytes are a value: a check or a decoder answers an {!Error.t} for any
+    input and never raises, and a read of a view answers a value of the field's
+    type for any bytes, those written after the check included. Only a function
+    of the program, such as the [decode] of a {!map}, raises on them.
+    [Invalid_argument] is a misuse by the program.
 
     The model is shown on one running example in {{!page-api}the API guide}. *)
 
@@ -817,7 +819,10 @@ val map : decode:('w -> 'a) -> encode:('a -> 'w) -> 'w typ -> 'a typ
 
     [decode] must be total over the wire values [t] and its constraints admit.
     {!View.val-check} does not call it, so a [decode] that raises on such a
-    value makes {!Codec.decode} raise on a buffer the check accepts. For a table
+    value makes {!Codec.decode} raise on a buffer the check accepts. {!View.get}
+    calls it on the value the bytes hold when it reads them, bytes written after
+    the check included, and on the zero of [t] where they no longer hold the
+    field: what [decode] raises on those values {!View.get} raises. For a table
     indexed by the wire value use {!lookup}, whose bound they check. *)
 
 val bool : bool -> bool expr
@@ -1293,8 +1298,8 @@ module View : sig
       A view answers for the bytes [check] accepted: {!get}, {!sub} and {!fold}
       read what {!Codec.decode} of the window reads. A caller that writes those
       bytes by any other means than {!set} checks them again before it reads
-      them: until then a read stays in the buffer, and what it answers is not
-      specified beyond that. *)
+      them: until then a read stays in the buffer and answers what {!get} says
+      of such bytes. *)
 
   (** {1:fields Fields} *)
 
@@ -1314,12 +1319,18 @@ module View : sig
       a field that takes the rest of its bytes ({!all_bytes}, {!all_zeros},
       {!zeroterm}) ends where the window does, whatever bytes follow it in the
       buffer. [get] never reads outside the buffer of [v]. Bytes written to the
-      buffer after the check by any other means than {!set} are input: a field
-      they move out of the buffer reads as absent, [0] for an integer, an empty
-      slice or string for bytes. Raises [Invalid_argument] only when such bytes
-      leave a field with no absent value no longer decoding, as a map whose
-      decoder refuses its wire zero, or a component of an {!Asn1} codec its
-      bytes no longer encode. *)
+      buffer after the check by any other means than {!set} are input, and [get]
+      never raises on them: a field they move out of the buffer, or whose value
+      they no longer encode, reads as the zero of its type. The zero is [0] for
+      a number, the first case of {!variants}, [false] for a bit, an empty slice
+      or string for bytes, [None] for an optional field, an empty list for an
+      array, the first case of a casetype or a union with the zero of its body,
+      a record each of whose fields holds its zero for a sub-record, and the
+      zero of its type for a component of an {!Asn1} or a {!Cbor} codec. Those
+      types have a zero whatever the description, so one read answers every
+      field, as a generated accessor reads an absent field as [0]. A field under
+      a {!map} reads as [decode] of what its wire type reads, and raises what
+      [decode] raises on it. *)
 
   val set : 'r t -> ('a, 'r) Codec.field -> 'a -> (unit, Error.t) result
   (** [set v f x] writes [x] in place as the field [f] of the record [v], so
@@ -1812,10 +1823,11 @@ module Asn1 : sig
 
   val codec : 'a t -> 'a Codec.t
   (** [codec t] is the codec of the DER encoding of [t]. A view of it reads each
-      component with {!View.get}, which raises [Invalid_argument] only on bytes
-      written after the check that no longer decode, and sets none in place:
-      {!View.set} raises [Invalid_argument], since a DER length moves every
-      later offset. *)
+      component with {!View.get}, which answers the zero of the component's type
+      on bytes written after the check that no longer decode: [false], [0],
+      empty contents, [None] for an OPTIONAL, the value of a DEFAULT, the first
+      alternative of a CHOICE. It sets none in place: {!View.set} raises
+      [Invalid_argument], since a DER length moves every later offset. *)
 
   val fold :
     ('a list, 'r) Codec.field ->

@@ -25,79 +25,95 @@ let span_reader : type a. a typ -> bytes -> first:int -> len:int -> a = function
       refined_span_reader ~elt_var ~cond ~test
   | _ -> invalid_arg "Gen.with_field_reader: not a byte field"
 
-(* Build a staged reader from field type and access info. Each read checks
-   that the bytes it takes lie in the input, so bytes too short for the field
-   are a [Parse_error] like any other bad input.
-   For Fixed: use build_field_reader which handles Where/Enum/Map.
-   For Bitfield: the GADT ensures 'a = int via Bits constructor.
-   For Dynamic: compute offset at read time. *)
+(* The staged reader of a span of bytes whose size the record gives. *)
+let span_staged_reader : type a.
+    a typ ->
+    field_access ->
+    (runtime -> Input_end.t -> bytes -> int -> a) option =
+ fun typ access ->
+  match access with
+  | Variable { off; size_fn } ->
+      let read = span_reader typ in
+      Some
+        (fun runtime input_end buf base ->
+          let first = base + off and sz = size_fn runtime input_end buf base in
+          check_span_bounds input_end ~first ~sz;
+          read buf ~first ~len:sz)
+  | Variable_dynamic { off_fn; size_fn } ->
+      let read = span_reader typ in
+      Some
+        (fun runtime input_end buf base ->
+          let first = base + off_fn runtime input_end buf base in
+          let sz = size_fn runtime input_end buf base in
+          check_span_bounds input_end ~first ~sz;
+          read buf ~first ~len:sz)
+  | Fixed _ | Dynamic _ | Bitfield _ -> None
+
+(* The staged reader of a field of type [typ] that [access] places, or [None]
+   for a shape with none, which only the compiled record reads. Each read
+   checks that the bytes it takes lie in the input, so bytes too short for the
+   field are a [Parse_error] like any other bad input. *)
 let rec build_staged_reader : type a.
-    a typ -> field_access -> runtime -> Input_end.t -> bytes -> int -> a =
+    a typ ->
+    field_access ->
+    (runtime -> Input_end.t -> bytes -> int -> a) option =
  fun typ access ->
   match (typ, access) with
   | Bits _, Bitfield { base; byte_off; shift; width } ->
       let read = build_bf_accessor_reader base byte_off shift width in
       let n = bf_base_byte_size base in
-      fun _runtime input_end buf base ->
-        check_read_bounds input_end ~at:(base + byte_off) ~width:n;
-        read buf base
+      Some
+        (fun _runtime input_end buf base ->
+          check_read_bounds input_end ~at:(base + byte_off) ~width:n;
+          read buf base)
   | _, Fixed off ->
-      let read = build_field_reader_ctx typ off in
       let bounds = field_bounds typ in
-      fun runtime input_end buf base ->
-        bounds input_end (base + off);
-        read runtime input_end buf base
+      Option.map
+        (fun read runtime input_end buf base ->
+          bounds input_end (base + off);
+          read runtime input_end buf base)
+        (field_reader_ctx typ off)
   | _, Dynamic fn ->
-      let reader_at_0 = build_field_reader_ctx typ 0 in
       let bounds = field_bounds typ in
-      fun runtime input_end buf base ->
-        let at = base + fn runtime input_end buf base in
-        bounds input_end at;
-        reader_at_0 runtime input_end buf at
+      Option.map
+        (fun reader_at_0 runtime input_end buf base ->
+          let at = base + fn runtime input_end buf base in
+          bounds input_end at;
+          reader_at_0 runtime input_end buf at)
+        (field_reader_ctx typ 0)
   | ( (Byte_slice _ | Byte_array _ | Byte_array_where _),
-      Variable { off; size_fn } ) ->
-      let read = span_reader typ in
-      fun runtime input_end buf base ->
-        let first = base + off and sz = size_fn runtime input_end buf base in
-        check_span_bounds input_end ~first ~sz;
-        read buf ~first ~len:sz
-  | ( (Byte_slice _ | Byte_array _ | Byte_array_where _),
-      Variable_dynamic { off_fn; size_fn } ) ->
-      let read = span_reader typ in
-      fun runtime input_end buf base ->
-        let first = base + off_fn runtime input_end buf base in
-        let sz = size_fn runtime input_end buf base in
-        check_span_bounds input_end ~first ~sz;
-        read buf ~first ~len:sz
+      (Variable _ | Variable_dynamic _) ) ->
+      span_staged_reader typ access
   | Where { inner; _ }, _ -> build_staged_reader inner access
   | Enum { base; cases; closed; _ }, _ ->
-      let read = build_staged_reader base access in
       let check =
         enum_check ~base ~to_int:(Types.int_of_exn base) cases closed
       in
       let at = access_at access in
-      fun runtime input_end buf base ->
-        check
-          ~at:(at runtime input_end buf base)
-          (read runtime input_end buf base)
+      Option.map
+        (fun read runtime input_end buf base ->
+          check
+            ~at:(at runtime input_end buf base)
+            (read runtime input_end buf base))
+        (build_staged_reader base access)
   | Map { inner; decode; index_bound; _ }, _ -> (
       let read = build_staged_reader inner access in
       match index_bound with
       | None ->
-          fun runtime input_end buf base ->
-            decode (read runtime input_end buf base)
+          Option.map
+            (fun read runtime input_end buf base ->
+              decode (read runtime input_end buf base))
+            read
       | Some _ ->
           let decode = Types.map_decode ~index_bound decode in
           let at = access_at access in
-          fun runtime input_end buf base ->
-            decode
-              ~at:(at runtime input_end buf base)
-              (read runtime input_end buf base))
-  | _, Bitfield _ ->
-      invalid_arg
-        "Gen.with_field_reader: non-bitfield type with bitfield access"
-  | _, Variable _ | _, Variable_dynamic _ ->
-      invalid_arg "Gen.with_field_reader: unsupported variable-size field type"
+          Option.map
+            (fun read runtime input_end buf base ->
+              decode
+                ~at:(at runtime input_end buf base)
+                (read runtime input_end buf base))
+            read)
+  | _, (Bitfield _ | Variable _ | Variable_dynamic _) -> None
 
 (* Every leaf encoder checks the value before it writes a byte, so it puts
    down the whole field or nothing. A composite one writes part by part: a
@@ -325,50 +341,58 @@ let rec build_immediate_get : type a.
 
 (* {1 What a view reads and writes a type as} *)
 
-(* What a read answers where the bytes written after the check move its
-   field out of the buffer: [0] for an integer, empty bytes, an absent
-   option. [None] for a type with no such value, such as a map whose decoder
-   refuses its wire zero. *)
-let rec zero_of : type a. a typ -> a option = function
-  | Uint8 -> Some UInt8.zero
-  | Uint16 _ -> Some UInt16.zero
-  | Uint32 _ -> Some UInt32.zero
-  | Uint64 _ -> Some UInt64.zero
-  | Int8 -> Some SInt8.zero
-  | Int16 _ -> Some SInt16.zero
-  | Int32 _ -> Some SInt32.zero
-  | Int64 _ -> Some 0L
-  | Float32 _ -> Some 0.
-  | Float64 _ -> Some 0.
-  | Uint_var _ -> Some Optint.Int63.zero
-  | Bits _ -> Some 0
-  | Unit -> Some ()
-  | All_bytes -> Some ""
-  | All_zeros -> Some ""
-  | Zeroterm -> Some ""
-  | Zeroterm_at_most _ -> Some ""
-  | Byte_array _ -> Some ""
-  | Byte_array_where _ -> Some ""
-  | Byte_slice _ -> Some Slice.eod
-  | Where { inner; _ } -> zero_of inner
-  | Enum { base; _ } -> zero_of base
-  | Single_elem { elem; _ } -> zero_of elem
-  | Apply { typ; _ } -> zero_of typ
-  | Optional _ -> Some None
-  | Optional_or { default; _ } -> Some default
-  | Array { seq = Seq_map { empty; finish; _ }; _ } -> Some (finish empty)
-  | Repeat { seq = Seq_map { empty; finish; _ }; _ } -> Some (finish empty)
-  | Map { inner; decode; _ } -> (
-      match zero_of inner with
-      | Some w -> (
-          match decode w with
-          | v -> Some v
-          | exception (Invalid_argument _ | Failure _ | Not_found) -> None
-          | exception exn when Types.is_parse_error exn -> None)
-      | None -> None)
-  | Casetype _ | Union _ | Struct _ | Type_ref _ | Qualified_ref _ | Codec _
-  | Der _ | Cbor _ ->
-      None
+(* The zero of a type: what a view reads a field as where the bytes written
+   after its check no longer hold it. [0] for a number, the first value a
+   closed enum lists, empty bytes, an absent
+   option, an empty sequence, the first case of a casetype or a union, a
+   sub-record each of whose fields holds its zero, and a map's decode of the
+   zero of its wire type, which raises what that decode raises. A type no
+   binary record reads has none. *)
+let rec zero : type a. a typ -> a = function
+  | Uint8 -> UInt8.zero
+  | Uint16 _ -> UInt16.zero
+  | Uint32 _ -> UInt32.zero
+  | Uint64 _ -> UInt64.zero
+  | Int8 -> SInt8.zero
+  | Int16 _ -> SInt16.zero
+  | Int32 _ -> SInt32.zero
+  | Int64 _ -> 0L
+  | Float32 _ -> 0.
+  | Float64 _ -> 0.
+  | Uint_var _ -> Optint.Int63.zero
+  | Bits _ -> 0
+  | Unit -> ()
+  | Struct _ -> ()
+  | All_bytes -> ""
+  | All_zeros -> ""
+  | Zeroterm -> ""
+  | Zeroterm_at_most _ -> ""
+  | Byte_array _ -> ""
+  | Byte_array_where _ -> ""
+  | Byte_slice _ -> Slice.eod
+  | Where { inner; _ } -> zero inner
+  | Enum { base; cases = (_, n) :: _; closed = true; _ } -> Types.of_int base n
+  | Enum { base; _ } -> zero base
+  | Single_elem { elem; _ } -> zero elem
+  | Apply { typ; _ } -> zero typ
+  | Optional _ -> None
+  | Optional_or { default; _ } -> default
+  | Array { seq = Seq_map { empty; finish; _ }; _ } -> finish empty
+  | Repeat { seq = Seq_map { empty; finish; _ }; _ } -> finish empty
+  | Map { inner; decode; _ } -> decode (zero inner)
+  | Casetype { tag; cases; name } -> first_case ~name tag cases
+  | Union { tag; cases; name; _ } -> first_case ~name tag cases
+  | Codec { codec_ref = Codec_ref c; _ } -> c.zero ()
+  | (Codec _ | Type_ref _ | Qualified_ref _ | Der _ | Cbor _) as typ ->
+      no_field_reader typ
+
+and first_case : type a k. name:string -> k typ -> (a, k) case_branch list -> a
+    =
+ fun ~name tag -> function
+  | Case_branch { cb_tag; cb_inner; cb_inject; _ } :: _ ->
+      let k = match cb_tag with Some k -> k | None -> zero tag in
+      cb_inject k (zero cb_inner)
+  | [] -> Fmt.invalid_arg "casetype %S has no case" name
 
 (* The type a view reads a field as, under the [where] and [enum] the check
    made: a view reads what is there, as the module [Wire_ocaml] writes does. *)
@@ -421,20 +445,49 @@ let rec region_size : type s. s typ -> int expr option = function
   | Optional_or { inner; _ } -> region_size inner
   | _ -> None
 
-(* A read that answers [zero] where its field has left the buffer, or
-   refuses with [Invalid_argument] for a type with no zero. *)
-let[@inline never] no_zero name =
-  Fmt.invalid_arg
-    "View.get: field %S no longer lies in the buffer, and its type has no zero"
-    name
-
-(* A staged read raises [Invalid_argument] on bytes outside the buffer. *)
-let left_the_buffer = function
-  | Invalid_argument _ | Types.Unwalked -> true
+(* Whether [exn] is what a read raises on bytes that no longer hold its
+   field: the end of input, a check its value fails, a walk that does not
+   take it. A [map]'s decode raises its own exceptions, which are not. *)
+let no_longer_held = function
+  | Types.Unwalked -> true
   | exn -> Types.is_parse_error exn
 
-let or_zero name zero read buf r =
+(* The decode a view reads a map over a closed [enum] through, where bytes
+   written after the check may hold a value the enum does not list, which a
+   [variants] decode refuses: such a value reads as [zero ()]. A dense enum
+   decodes its cases once, into a table a read indexes. *)
+let rec view_decode : type w a. w typ -> (w -> a) -> (unit -> a) -> w -> a =
+ fun inner decode zero ->
+  match inner with
+  | Where { inner; _ } -> view_decode inner decode zero
+  | Enum { base; cases; closed = true; _ } -> (
+      let valid = List.map snd cases in
+      let lo = List.fold_left min max_int valid
+      and hi = List.fold_left max min_int valid in
+      if lo <= hi && hi - lo < 4096 && Types.int_view_is_total base then (
+        let z = zero () and of_int = Types.of_int base in
+        let values = Array.make (hi - lo + 1) z in
+        List.iter (fun n -> values.(n - lo) <- decode (of_int n)) valid;
+        match base with
+        | Bits _ -> fun n -> if n >= lo && n <= hi then values.(n - lo) else z
+        | Uint8 ->
+            fun w ->
+              let n = UInt8.to_int w in
+              if n >= lo && n <= hi then values.(n - lo) else z
+        | _ ->
+            let to_int = Types.int_of_exn base in
+            fun w ->
+              let n = to_int w in
+              if n >= lo && n <= hi then values.(n - lo) else z)
+      else fun w ->
+        match decode w with
+        | v -> v
+        | exception exn when no_longer_held exn -> zero ())
+  | _ -> decode
+
+(* [read buf r], or the zero of [typ] where the bytes no longer hold the
+   field. *)
+let or_zero typ read buf r =
   match read buf r with
   | v -> v
-  | exception exn when left_the_buffer exn -> (
-      match zero with Some z -> z | None -> no_zero name)
+  | exception exn when no_longer_held exn -> zero typ

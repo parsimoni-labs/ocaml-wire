@@ -592,7 +592,8 @@ let field_check_ctx : type a f r.
   let idx = used_idx r.used_slots (build_idx cc_readers) in
   ( action_vanames,
     mk_ctx ~sizeof_this:r.fixed_prefix ~field_pos:r.n_fields
-      ~param_slots:r.param_slots ~slot_typs:r.slot_typs idx )
+      ~param_slots:r.param_slots ~slot_typs:r.slot_typs
+      ~unbound:unbound_check_ref idx )
 
 (* A field's checks as the walk for a fault runs them: its validator, its
    reads bounded by the input. A sub-codec frames itself, and the walk for its
@@ -890,8 +891,8 @@ let rec apply_fwd : type mid result.
 
 let lookup_reader_idx rev_readers name =
   let rec find i = function
-    | [] -> unbound_where_ref name
-    | (n, _) :: _ when n = Some name -> i
+    | [] -> None
+    | (n, _) :: _ when n = Some name -> Some i
     | _ :: rest -> find (i + 1) rest
   in
   find 0 rev_readers
@@ -902,7 +903,10 @@ let compile_where_clause ?(used = Hashtbl.create 0) ~sizeof_this ~slot_typs
   | None -> None
   | Some cond ->
       let idx = used_idx used (lookup_reader_idx (List.rev field_readers)) in
-      let cc = mk_ctx ~sizeof_this ~param_slots ~slot_typs idx in
+      let cc =
+        mk_ctx ~sizeof_this ~param_slots ~slot_typs ~unbound:unbound_where_ref
+          idx
+      in
       Some (compile_bool_arr cc cond)
 
 (* A field whose size the data decides: its own bounds check refuses a size
@@ -924,9 +928,10 @@ let has_validation_checks compiled_where struct_fields =
 
 let seed_param_slots arr n_total = function
   | None -> ()
-  | Some slots ->
-      let n = Array.length slots in
-      Array.blit slots 0 arr.ints (n_total - n) n
+  | Some (env : Types.param_env) ->
+      let n = Array.length env.slots in
+      Array.blit env.slots 0 arr.ints (n_total - n) n;
+      Array.blit env.wides 0 arr.int64s (n_total - n) n
 
 (* A failed [Check], off the hot path. *)
 let check_failed ~name ~slot ~voff arr base =
@@ -1050,15 +1055,15 @@ let build_validators ?used ~faults validators_rev checkers_rev compiled_where
      [Codec.get] preceded by [validate]) stays cheap. *)
   let has_checks = has_validation_checks compiled_where struct_fields in
   let validate =
-    if not has_checks then fun ?env_slots:_ _buf _off -> ()
+    if not has_checks then fun ?env:_ _buf _off -> ()
     else
       let get_arr = domain_local_slots n_total in
-      fun ?env_slots buf off ->
+      fun ?env buf off ->
         let arr = get_arr () in
         clear arr;
         (* Seed param slots so [where] clauses referencing [Param.input]
            evaluate correctly. *)
-        seed_param_slots arr n_total env_slots;
+        seed_param_slots arr n_total env;
         let runtime = validation_runtime param_slots arr in
         validate_arr arr runtime (Input_end.of_bytes buf) buf off
   in
@@ -1310,21 +1315,12 @@ let build_checked_decode ~faults raw_decode wire_size_info min_size =
    untrusted input, so it must run decode's structural bounds check even for a
    constraint-free codec (whose constraint validator [validate_checks] is a
    no-op), or a [get] on a truncated buffer would read out of bounds. *)
-let validate_with_bounds ~faults wire_size_info min_size param_slots param_base
-    validate_checks =
- fun ?env_slots buf off ->
-  let runtime =
-    match env_slots with
-    | None -> no_runtime
-    | Some slots ->
-        Types.eval_ctx (fun name ->
-            match Hashtbl.find_opt param_slots name with
-            | Some idx -> slots.(idx - param_base)
-            | None -> 0)
-  in
+let validate_with_bounds ~faults wire_size_info min_size validate_checks =
+ fun ?env buf off ->
+  let runtime = runtime ?env () in
   let input_end = Input_end.of_bytes buf in
   check_frame ~faults min_size runtime input_end buf off;
-  validate_checks ?env_slots buf off;
+  validate_checks ?env buf off;
   check_extent wire_size_info min_size runtime input_end buf off
 
 let build_size_of_value size_funcs =
@@ -1817,8 +1813,7 @@ let seal : type r.
     plain_pass = check;
     faults;
     validate =
-      validate_with_bounds ~faults wire_size_info min_size r.param_slots
-        param_base validate_checks;
+      validate_with_bounds ~faults wire_size_info min_size validate_checks;
     validate_ctx;
     check_end;
     validate_sized;
@@ -1829,5 +1824,6 @@ let seal : type r.
     has_checks;
     decode_scratch = scratch;
     param_base;
+    param_slot = param_slot r.param_slots;
     paths = selected_paths wire_size_info n_params layout ~walk check r.puts_rev;
   }

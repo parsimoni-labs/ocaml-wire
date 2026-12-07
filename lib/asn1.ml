@@ -908,6 +908,69 @@ let components (type r) (t : r t) (n : r node) : r Codec.components =
   in
   { Codec.find }
 
+(* The zero of a type, which a view reads a component as where the bytes
+   written after the check no longer decode: [false], [0], empty contents, an
+   absent OPTIONAL, a DEFAULT's value, the first alternative or case, and a
+   SEQUENCE or SET each of whose components holds its zero. *)
+let zero_prim : type a. a prim -> a = function
+  | Bool -> false
+  | Integer -> "\000"
+  | Bounded_integer { min; max } ->
+      if Int64.compare min 0L > 0 then min
+      else if Int64.compare max 0L < 0 then max
+      else 0L
+  | Enumerated cases -> ( match cases with (_, v) :: _ -> v | [] -> 0)
+  | Null -> ()
+  | Oid -> Oid.base 0 0
+  | Relative_oid -> Relative_oid.v [ 0 ]
+  | Bit_string -> (0, "")
+  | Octet_string -> ""
+  | Chars _ -> ""
+  | Time _ -> ""
+  | Iri _ -> ""
+
+let rec zero : type a. a t -> a = function
+  | Prim p -> zero_prim p
+  | Any -> ""
+  | Size { inner; _ } -> zero inner
+  | Implicit { inner; _ } -> zero inner
+  | Explicit { inner; _ } -> zero inner
+  | Sequence r -> zero_record r
+  | Set r -> zero_record r
+  | Sequence_of _ -> []
+  | Set_of _ -> []
+  | Choice (Alternative { typ; inject; _ } :: _) -> inject (zero typ)
+  | Choice [] -> invalid_arg "Asn1.choice: no alternative"
+  | Keep_bytes t -> (zero t, "")
+  | Containing typ -> Codec_access.zero typ
+  | Map { inner; decode; _ } -> decode (zero inner)
+
+and zero_record : type r. r record -> r =
+ fun (Record { make; fields; name; _ }) ->
+  let rec apply : type f. f -> (f, r) Codec.fields -> r =
+   fun make -> function
+     | [] -> make
+     | f :: rest -> (
+         match Codec.field_typ f with
+         | Types.Der (Component_of d) -> apply (make (zero_decorated d)) rest
+         | _ ->
+             Fmt.invalid_arg "Asn1: %S has a field that is not a component" name
+         )
+  in
+  apply make fields
+
+and zero_decorated : type a. a decorated -> a = function
+  | Required t -> zero t
+  | Optional _ -> None
+  | Default { value; _ } -> value
+  | Defined_by { key_typ; cases; key_name; _ } -> (
+      match cases with
+      | Case { typ; inject; _ } :: _ -> inject (zero typ)
+      | Absent { inject; _ } :: _ -> inject
+      | Fallback { optional; typ; inject; _ } :: _ ->
+          inject (zero key_typ) (if optional then None else Some (zero typ))
+      | [] -> Fmt.invalid_arg "Asn1: %S selects no case" key_name)
+
 let codec (type a) (t : a t) : a Codec.t =
   let n = compile t in
   let name = type_name t in
@@ -936,6 +999,7 @@ let codec (type a) (t : a t) : a Codec.t =
       off + len)
     ~size_of_value:(fun v -> String.length (n.der v))
     ~components:(components t n)
+    ~zero:(fun () -> zero t)
 
 (* [fold]: the elements of a SEQUENCE OF or SET OF component of the record a
    view holds, each read as a value (docs/asn1.md Q1). *)

@@ -61,7 +61,7 @@ val build_validators :
   int ->
   (slots -> runtime -> Input_end.t -> bytes -> int -> unit)
   * ('d -> 'e -> 'f -> 'g -> 'h -> unit)
-  * (?env_slots:int array -> bytes -> int -> unit)
+  * (?env:Types.param_env -> bytes -> int -> unit)
   * (slots -> unit)
   * (step array * bool)
 (** [build_validators ?used ~faults validators_rev checkers_rev where fields
