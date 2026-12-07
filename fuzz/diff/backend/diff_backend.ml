@@ -701,9 +701,8 @@ module Make (B : S) = struct
                 expected got)
 
   (* Bytes changed after the check are input the view reads again: no read
-     raises on them. The interpreted form may raise where a field under a map
-     no longer decodes, as {!Wire.View.get} documents. *)
-  let views_after_writes label f buf =
+     raises on them, in any form, and an exception fails the property. *)
+  let views_after_writes f buf =
     Option.iter
       (fun view ->
         let buf = Bytes.copy buf in
@@ -714,20 +713,7 @@ module Make (B : S) = struct
             for i = 0 to min n 32 - 1 do
               let old = Bytes.get buf i in
               Bytes.set buf i (Char.chr (Char.code old lxor 0xff));
-              (match read () with
-              | () -> ()
-              | exception e
-                when B.name = R.name
-                     && (Wire_runtime.Errors.is_error e
-                        ||
-                        match e with
-                        | Invalid_argument _ -> true
-                        | _ -> false) ->
-                  ()
-              | exception Invalid_argument m ->
-                  Alcobar.failf
-                    "%s: %s: a read of the view raised once byte %d changed: %s"
-                    label B.name i m);
+              read ();
               Bytes.set buf i old
             done)
       f.view
@@ -857,7 +843,7 @@ module Make (B : S) = struct
                  max_int;
                ]);
           sets label f buf;
-          views_after_writes label f buf;
+          views_after_writes f buf;
           metamorphic label f buf)
 
   (* The scans are refused by the interpreted form, the reference of every

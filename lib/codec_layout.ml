@@ -286,11 +286,10 @@ let layout_extent ~min_size items compute runtime input_end buf off =
   if is_extent_fallback runtime || off < 0 || off > len - min_size then
     compute runtime input_end buf off
   else
+    (* The walk has been tried: the general extent does not try the walks of
+       the records under it again. *)
+    let general () = compute extent_fallback_runtime input_end buf off in
     match extent items input_end buf off with
     | e -> e
-    | exception exn
-      when Types.is_parse_error exn
-           || match exn with Exit | Invalid_argument _ -> true | _ -> false ->
-        (* The walk has been tried: the general extent does not try the walks
-           of the records under it again. *)
-        compute extent_fallback_runtime input_end buf off
+    | exception Exit -> general ()
+    | exception exn when Types.is_parse_error exn -> general ()

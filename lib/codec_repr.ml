@@ -355,58 +355,51 @@ let is_fallback runtime = runtime == fallback_runtime
 let extent_fallback_runtime = Types.eval_ctx (fun _ -> 0)
 let is_extent_fallback runtime = runtime == extent_fallback_runtime
 
-(* A codec with no parameters gets the constant context: with an empty slot
-   table the two lookups below can only answer 0 and drop the write, which is
-   what an unbound context already does, and an unbound context is an immediate
-   rather than two closures, a record and a block. The saving is per
-   [Codec.validate_exn] call, and a validate is what a server runs per packet. *)
+let[@inline never] unbound_param name =
+  Fmt.invalid_arg "Codec: unbound parameter %S" name
+
+(* The slot of the parameter [name] in a table its codec filled when it was
+   sealed, with every parameter its expressions read. *)
+let param_slot slots name =
+  match Hashtbl.find_opt slots name with
+  | Some i -> i
+  | None -> unbound_param name
+
+(* The context of a codec's parameters, the parameter [name] in the slot
+   [slot name] of [arr], at full width in its [int64s]. *)
+let slots_ctx slot arr =
+  Types.eval_ctx
+    ~set_param:(fun name value -> arr.ints.(slot name) <- value)
+    ~param64:(fun name -> arr.int64s.(slot name))
+    ~set_param64:(fun name value -> arr.int64s.(slot name) <- value)
+    (fun name -> arr.ints.(slot name))
+
+(* A codec with no parameters gets the constant context, an immediate rather
+   than four closures and a record. The saving is per [Codec.validate_exn]
+   call, and a validate is what a server runs per packet. *)
 let validation_runtime param_slots arr =
   if Hashtbl.length param_slots = 0 then no_runtime
-  else
-    Types.eval_ctx
-      ~set_param:(fun name value ->
-        match Hashtbl.find_opt param_slots name with
-        | Some idx -> arr.ints.(idx) <- value
-        | None -> ())
-      ~param64:(fun name ->
-        match Hashtbl.find_opt param_slots name with
-        | Some idx -> arr.int64s.(idx)
-        | None -> 0L)
-      ~set_param64:(fun name value ->
-        match Hashtbl.find_opt param_slots name with
-        | Some idx -> arr.int64s.(idx) <- value
-        | None -> ())
-      (fun name ->
-        match Hashtbl.find_opt param_slots name with
-        | Some idx -> arr.ints.(idx)
-        | None -> 0)
+  else slots_ctx (param_slot param_slots) arr
 
 (* The context of a read after the check pass: a sub-codec read through it
    builds its record and leaves the checks to the pass that ran them. *)
 let checked_runtime = Types.checked_eval_ctx no_runtime
 
+(* The slot of the parameter [name] in [env], which holds every parameter of
+   its codec. *)
+let env_slot (env : Types.param_env) name =
+  let rec find i =
+    if i >= Array.length env.names then unbound_param name
+    else if String.equal env.names.(i) name then i
+    else find (i + 1)
+  in
+  find 0
+
 let runtime ?env () =
   match env with
   | None -> no_runtime
-  | Some env ->
-      let rec find name i =
-        if i >= Array.length env.Types.names then -1
-        else if env.names.(i) = name then i
-        else find name (i + 1)
-      in
-      Types.eval_ctx
-        ~set_param:(fun name value ->
-          let i = find name 0 in
-          if i >= 0 then env.slots.(i) <- value)
-        ~param64:(fun name ->
-          let i = find name 0 in
-          if i < 0 then 0L else env.wides.(i))
-        ~set_param64:(fun name value ->
-          let i = find name 0 in
-          if i >= 0 then env.wides.(i) <- value)
-        (fun name ->
-          let i = find name 0 in
-          if i < 0 then 0 else env.slots.(i))
+  | Some (env : Types.param_env) ->
+      slots_ctx (env_slot env) { ints = env.slots; int64s = env.wides }
 
 type field_access =
   | Fixed of int
@@ -814,10 +807,11 @@ let compile_bool_expr ~sizeof_this ?wide env e =
 (* Int-array access layer: zero-alloc per decode. Used by field
    constraints / where clauses where the validator has already populated
    the per-decode int_array. *)
-type idx = string -> int
+type idx = string -> int option
 
 type compile_ctx = {
   idx : idx;
+  unbound : string -> int;
   sizeof_this : int ref;
   field_pos : int;
   param_slots : (string, int) Hashtbl.t;
@@ -829,13 +823,15 @@ type compile_ctx = {
       (* Per-codec map from the slot of a [wide_kind] field to its kind. *)
 }
 
-let mk_ctx ~sizeof_this ?(field_pos = 0) ~param_slots ~slot_typs idx =
-  { idx; sizeof_this; field_pos; param_slots; slot_typs }
+let mk_ctx ~sizeof_this ?(field_pos = 0) ~param_slots ~slot_typs ~unbound idx =
+  { idx; unbound; sizeof_this; field_pos; param_slots; slot_typs }
+
+(* The slot of [name], which an expression of the codec reads. *)
+let slot cc name =
+  match cc.idx name with Some i -> i | None -> cc.unbound name
 
 let slot_typ cc name =
-  match cc.idx name with
-  | slot -> Hashtbl.find_opt cc.slot_typs slot
-  | exception Invalid_argument _ -> None
+  Option.bind (cc.idx name) (fun slot -> Hashtbl.find_opt cc.slot_typs slot)
 
 let wide_ref cc name =
   Option.bind (slot_typ cc name) (fun (Pack_typ t) -> wide_kind t)
@@ -847,11 +843,11 @@ let array_leaves (cc : compile_ctx) :
   {
     ref_ =
       (fun name ->
-        let i = cc.idx name in
+        let i = slot cc name in
         fun a () () () -> a.ints.(i));
     i64 =
       (fun name ->
-        let i = cc.idx name in
+        let i = slot cc name in
         fun a () () () -> a.int64s.(i));
     wide = wide_ref cc;
     wide_expr = wide_expr (slot_typ cc);
@@ -859,9 +855,7 @@ let array_leaves (cc : compile_ctx) :
       (fun (Expr_compiler.Pack_param p) a () () () ->
         (* The per-codec slot map is filled at seal, after these leaves are
            built, so it must be consulted per call. *)
-        match Hashtbl.find_opt cc.param_slots p.Types.name with
-        | Some i -> a.ints.(i)
-        | None -> Fmt.invalid_arg "Codec: unbound parameter %S" p.Types.name);
+        a.ints.(param_slot cc.param_slots p.Types.name));
     sizeof_typ =
       (fun (Pack_typ t) ->
         let n = field_wire_size t |> Option.value ~default:0 in
@@ -921,10 +915,10 @@ let rec compile_bool_arr cc (e : bool expr) : slots -> bool =
    fun op x y ->
     let narrow a = Option.is_none (wide_ref cc a) in
     match (x, y) with
-    | Ref (I, a), Int n when narrow a -> cmp_slot_const op (cc.idx a) n
-    | Int n, Ref (I, a) when narrow a -> cmp_slot_const (flip op) (cc.idx a) n
+    | Ref (I, a), Int n when narrow a -> cmp_slot_const op (slot cc a) n
+    | Int n, Ref (I, a) when narrow a -> cmp_slot_const (flip op) (slot cc a) n
     | Ref (I, a), Ref (I, b) when narrow a && narrow b ->
-        cmp_slots op (cc.idx a) (cc.idx b)
+        cmp_slots op (slot cc a) (slot cc b)
     | _ -> general ()
   in
   match e with
@@ -964,21 +958,17 @@ exception Return_true
 let rec compile_stmt (cc : compile_ctx) (s : Types.action_stmt) :
     compiled_action =
   match s with
-  | Assign (p, e) when Option.is_some (wide_of p.Types.typ) -> (
+  | Assign (p, e) when Option.is_some (wide_of p.Types.typ) ->
       (* An output a native int cannot hold keeps all 64 bits the C stores. *)
       let fe = compile_int64_arr cc e in
       fun arr ->
         let v = fe arr in
-        match Hashtbl.find_opt cc.param_slots p.Types.name with
-        | Some slot -> set_int64_slot arr slot v
-        | None -> Fmt.invalid_arg "Codec: unbound parameter %S" p.Types.name)
-  | Assign (p, e) -> (
+        set_int64_slot arr (param_slot cc.param_slots p.Types.name) v
+  | Assign (p, e) ->
       let fe = compile_int_arr cc e in
       fun arr ->
         let v = fe arr in
-        match Hashtbl.find_opt cc.param_slots p.Types.name with
-        | Some slot -> set_int_slot arr slot v
-        | None -> Fmt.invalid_arg "Codec: unbound parameter %S" p.Types.name)
+        set_int_slot arr (param_slot cc.param_slots p.Types.name) v
   | Field_assign (_, _, _) | Extern_call (_, _) | Field_pos_32 _ -> fun _ -> ()
   | Return e ->
       let fe = compile_bool_arr cc e in
@@ -998,11 +988,11 @@ let rec compile_stmt (cc : compile_ctx) (s : Types.action_stmt) :
   | Var (name, e) ->
       (* [Action.var name e] writes [e]'s value to the int_array slot for
          [name]. The slot is auto-registered by [action_vars] before the
-         index is built, so [cc.idx name] always resolves; it is left
+         index is built, so [slot cc name] always resolves; it is left
          uncaught on purpose -- a raise here would mean a missing slot
          registration (a real bug), and we want it to surface rather than
          silently write to nowhere. *)
-      let i = cc.idx name in
+      let i = slot cc name in
       let fe = compile_int_arr cc e in
       fun arr -> set_int_slot arr i (fe arr)
 
@@ -1306,7 +1296,7 @@ type 'r compiled = {
          [base], threads each per-field writer's return as the next
          writer's [write_off], and returns the final offset. *)
   wire_size : wire_size_info;
-  validate : ?env_slots:int array -> bytes -> int -> unit;
+  validate : ?env:Types.param_env -> bytes -> int -> unit;
   plain_validate : bytes -> int -> unit;
   plain_encode : ('r -> bytes -> int -> unit) option;
       (* [encode] of a fixed-size codec without parameters whose fields all
@@ -1350,6 +1340,9 @@ type 'r compiled = {
          Domain-local so concurrent decode of one codec value on separate
          domains does not share the scratch. *)
   param_base : int;
+  param_slot : string -> int;
+      (* The slot of each parameter in [validate_arr]'s slots, by name:
+         [param_base] and the parameter's place in the codec's own. *)
   paths : string list;
       (* The fast paths [seal] selected, by name: read by [Testing.paths]. *)
 }
@@ -1377,11 +1370,17 @@ type 'r t = {
       (* The readers of the fields of a codec whose bytes another module
          reads ([Codec.opaque]): its fields have no access a binary path
          places. *)
+  zero : unit -> 'r;
+      (* The record each of whose fields holds its zero: what a view reads a
+         field of this codec as where the bytes written after its check no
+         longer hold one. Made on demand, as a map's decode makes it. *)
 }
 
 and 'r components = {
   find : 'a. ('a, 'r) field -> (bytes -> int -> ('a, Error.t) result) option;
 }
+
+type _ Types.codec_ref += Codec_ref : 'r t -> 'r Types.codec_ref
 
 let pp ppf (t : _ t) = Fmt.string ppf t.name
 

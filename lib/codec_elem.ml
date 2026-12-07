@@ -276,15 +276,15 @@ let unbound_where_ref name =
 (* [idx], noting each slot it hands out in [used]. *)
 let used_idx used idx name =
   let i = idx name in
-  Hashtbl.replace used i ();
+  Option.iter (fun i -> Hashtbl.replace used i ()) i;
   i
 
 let build_idx readers =
   let rev_readers = List.rev readers in
   fun name ->
     let rec find i = function
-      | [] -> unbound_check_ref name
-      | (n, _) :: _ when n = Some name -> i
+      | [] -> None
+      | (n, _) :: _ when n = Some name -> Some i
       | _ :: rest -> find (i + 1) rest
     in
     find 0 rev_readers

@@ -172,15 +172,24 @@ codec is built, so no input can break it.
   end of input of the first field cut.
 - **Bytes rewritten after a check are input.** A read of a checked record
   (a view's accessor, `View.get`) reads its bytes again with no check
-  of their own, and never raises on them but for a field under a map whose
-  decoder refuses the value they now hold, such as a lookup index past its
-  table: no value is made up for it, since a map's type has no absent value,
-  and the read raises without leaving the buffer.
+  of their own, and never raises on them.
   A field those bytes move out of the buffer, placed again after a span,
   reads as absent, as an optional field they turn off does: 0 for an
   integer, `false` for a presence, an empty slice or string for bytes. The
   accessor keeps its type, in the generated views and through `View`
   alike, so a generated view still reads it with no allocation.
+  `View.get` answers a field whose bytes no longer decode the same way, with
+  the zero of its type, which every type has: the first case of a casetype
+  or a union, a sub-record each of whose fields holds its zero, the zero of
+  an ASN.1 or CBOR component, a lookup's first entry. It is the default
+  instance Protocol Buffers and Cap'n Proto readers answer for a message
+  they cannot read, and it keeps one read, `View.get : 'r t -> ('a, 'r)
+  Codec.field -> 'a`, where an error would need a second, result-returning
+  read of every field. The read decides it on the error a bounded read or a
+  check raises, never on an exception of the standard library. A map's
+  decode is the program's: the read hands it the value the bytes hold, or
+  the zero of its wire type, and what it raises on them reaches the
+  caller.
   `View.sub`, and the accessor of a field that holds a record, refuse a
   sub-record those bytes move.
 - **Field order.** Reads and checks run in declaration order, so the error
