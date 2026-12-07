@@ -155,7 +155,7 @@ let test_schemas () =
   | Error failed -> Alcotest.failf "EverParse rejected:\n%s" failed
 
 let () =
-  if Option.is_none (Wire_3d.locate_3d_exe ()) then begin
+  if Option.is_none (Wire_3d.tool ()) then begin
     Fmt.pr "everparse-3d.exe not found, skipping validation\n";
     exit 0
   end;

@@ -619,7 +619,7 @@ let () =
   let z3 =
     match locate "z3" with Some z -> z | None -> failwith "z3 is not in PATH"
   and threed =
-    match Wire_3d.locate_3d_exe () with
+    match Wire_3d.tool () with
     | Some t -> t
     | None ->
         failwith

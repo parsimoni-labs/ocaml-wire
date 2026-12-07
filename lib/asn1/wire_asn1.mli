@@ -6,10 +6,10 @@
     DER writers. See docs/asn1.md. *)
 
 val tool : unit -> string option
-(** [tool ()] is the path of [everparse-asn1.exe], found as [everparse-3d.exe]
-    is ({!Wire_3d.locate_3d_exe}): the first one in the directories of [PATH],
-    else the one in [.local/everparse/bin] under [HOME], then under
-    [USERPROFILE]. [None] when it is in none of them. *)
+(** [tool ()] is the path of [everparse-asn1.exe], found as {!Wire_3d.tool}
+    finds [everparse-3d.exe]: the first one in the directories of [PATH], else
+    the one in [.local/everparse/bin] under [HOME], then under [USERPROFILE].
+    [None] when it is in none of them. *)
 
 val run_everparse :
   ?quiet:bool -> outdir:string -> Wire.Asn1.schema list -> unit
