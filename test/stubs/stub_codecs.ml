@@ -216,6 +216,20 @@ module Spans = struct
         ]
 end
 
+module Wide = struct
+  type r = UInt8.t * Optint.Int63.t * UInt16.t
+
+  let codec =
+    Codec.v "Wide"
+      (fun tag id tail -> (tag, id, tail))
+      Codec.
+        [
+          (Field.v "tag" uint8 $ fun (t, _, _) -> t);
+          (Field.v "id" (uint 3) $ fun (_, i, _) -> i);
+          (Field.v "tail" uint16be $ fun (_, _, t) -> t);
+        ]
+end
+
 module Floats = struct
   type r = float * float * float * float
 
