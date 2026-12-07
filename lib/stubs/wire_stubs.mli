@@ -23,7 +23,8 @@
     byte span ([byte_array], [byte_slice], [zeroterm], [all_bytes],
     [all_zeros]), a [uint], an array, a repeat, a casetype or an embedded codec.
     The bytes of such a field [r.f] of the record at [off] in [buf] start at
-    [off + r.f].
+    [off + r.f]. A field absent in every record ([~present:false]) is never
+    parsed and has no field in [t].
 
     [Make] raises [Invalid_argument] when applied to a codec other than the one
     {!generate} wrote the stubs from (the codec's digest differs).
