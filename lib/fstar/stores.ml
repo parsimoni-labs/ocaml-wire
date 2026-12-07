@@ -228,7 +228,8 @@ let packed tm rs =
   (List.map (fun (j, m, c, _) -> (j, m, tm c)) rs, subs)
 
 (* A word of several values a byte apart, each shifted to its place and
-   or'ed in, on [int64] or on [int32]: the bytes of each are its own. *)
+   or'ed in, an [int64] of 8 bytes or an [int32] of 4: the bytes of each
+   are its own. An [int64] stored in 4 bytes is a tree ({!read_fields}). *)
 let read_word tm ~n ~set_be p ps =
   let bits = 8 * n in
   let rs, _ =
@@ -409,8 +410,8 @@ let reads (tm : Ir.t -> string) v st =
   let rep = match st.value with Op (r, _, _, _) -> r | _ -> Int in
   let bytes ps = List.for_all (fun q -> q.k mod 8 = 0) ps in
   match (order st, st.width, chain rep ~value:of_int st.value) with
-  | Big, (W32 | W64), Some (p :: (_ :: _ as ps))
-    when below bits (p :: ps) && bytes (p :: ps) ->
+  | Big, ((W32 | W64) as w), Some (p :: (_ :: _ as ps))
+    when (w = W64 || rep = I32) && below bits (p :: ps) && bytes (p :: ps) ->
       read_word tm ~n ~set_be p ps
   | Little, W32, Some (p :: (_ :: _ as ps))
     when rep = I32 && above bits (p :: ps) && bytes (p :: ps) ->
