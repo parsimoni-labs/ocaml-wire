@@ -2,7 +2,7 @@
 ; generated module, executes it symbolically to bit-vector formulas, and has
 ; Z3 prove its reads in bounds and its answers equal to those of the EverParse
 ; 3D specification of the same codec (main.std.ml says what each check states).
-; It needs EverParse's 3D compiler, found as Wire_3d.locate_3d_exe finds it,
+; It needs EverParse's 3D compiler, found as Wire_3d.tool finds it,
 ; for the specification's SMT encoding, and z3, so it runs only with
 ; BUILD_EVERPARSE=1, as the other EverParse lanes do.
 

@@ -26,7 +26,9 @@ let executable path =
 let three_d everparse =
   let bin = Filename.concat everparse "bin" in
   let getenv = function "PATH" -> Some bin | _ -> None in
-  match Wire_3d.Private.locate_3d_exe ~win32:false ~getenv ~executable with
+  match
+    Wire_3d.Private.tool ~win32:false ~getenv ~executable "everparse-3d.exe"
+  with
   | Some exe -> print_endline exe
   | None ->
       Fmt.epr "prove.exe: no 3D compiler in %s@." bin;

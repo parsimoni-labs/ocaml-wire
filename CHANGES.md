@@ -117,15 +117,16 @@ experimental. everparse-asn1 and evercddl verify them.
   are `parse` and `parse_k` of `Stubs.Name.Make (C)`, applied to the codec
   (#570, @samoht)
 
-- `Wire_3d` is `packed`, `pack`, `run`, `main`, `parse_3d` and `locate_3d_exe`,
+- `Wire_3d` is `packed`, `pack`, `run`, `main`, `parse_3d` and `tool`,
   and `Wire_stubs` is `generate` and `build_codec_archive`; the rest is
   internal, among it the steps `main` runs, `Wire_stubs.validator_name`,
   `Wire_3d.fork_pool` and `batch_check`. Write `Wire_3d.pack c` for
   `Wire_stubs.C c` (#574, #575, #591, @samoht)
 
-- `Wire_3d.has_3d_exe` is removed: `Wire_3d.locate_3d_exe ()` is the path of
-  EverParse's 3D compiler, or `None` where `has_3d_exe ()` was `false` (#570,
-  @samoht)
+- `Wire_3d.has_3d_exe` is removed: `Wire_3d.tool ()` is the path of
+  EverParse's 3D compiler, or `None` where `has_3d_exe ()` was `false`, as
+  `Wire_asn1.tool ()` and `Wire_cbor.tool ()` are the paths of
+  everparse-asn1 and evercddl (#570, @samoht)
 
 - `Wire_3d.run` and `main` verify up to `WIRE_3D_JOBS` modules at once (at most
   4 by default) and fail naming every module EverParse rejected, with its

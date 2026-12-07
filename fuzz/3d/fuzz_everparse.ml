@@ -63,8 +63,7 @@ let batch_module_name i tag label =
   Buffer.contents b
 
 let batch_enabled () =
-  Option.is_some (Wire_3d.locate_3d_exe ())
-  && normal_mode () && batch_requested ()
+  Option.is_some (Wire_3d.tool ()) && normal_mode () && batch_requested ()
 
 (* Every registry entry projected under [mode], each schema named apart from its
    sibling in the other mode. *)

@@ -133,9 +133,10 @@ let test_spawn_keeps_cwd () =
 (* The search for everparse-3d.exe, with the environment and the file system
    given. *)
 let locate ~win32 env exes =
-  Wire_3d.Private.locate_3d_exe ~win32
+  Wire_3d.Private.tool ~win32
     ~getenv:(fun var -> List.assoc_opt var env)
     ~executable:(fun path -> List.mem path exes)
+    "everparse-3d.exe"
 
 let exe_in dir = Filename.concat dir "everparse-3d.exe"
 
@@ -143,7 +144,7 @@ let home_exe home =
   List.fold_left Filename.concat home
     [ ".local"; "everparse"; "bin"; "everparse-3d.exe" ]
 
-let test_locate_3d_exe () =
+let test_tool () =
   let check name expected found =
     Alcotest.(check (option string)) name expected found
   in
@@ -194,7 +195,7 @@ let test_locate_3d_exe () =
 
 (* In a real directory on PATH, everparse-3d.exe is found and 3d.exe, the name
    of EverParse's 3D compiler before v2026.10, is not. *)
-let test_locate_3d_exe_names () =
+let test_tool_names () =
   let dir = Filename.temp_dir "wire_3d_names" "" in
   Fun.protect
     ~finally:(fun () -> Wire_3d.Private.rm_rf dir)
@@ -207,9 +208,9 @@ let test_locate_3d_exe_names () =
         path
       in
       let locate () =
-        Wire_3d.Private.locate_3d_exe ~win32:Sys.win32
+        Wire_3d.Private.tool ~win32:Sys.win32
           ~getenv:(function "PATH" -> Some dir | _ -> None)
-          ~executable:Sys.file_exists
+          ~executable:Sys.file_exists "everparse-3d.exe"
       in
       let old = touch "3d.exe" in
       Alcotest.(check (option string)) "3d.exe alone" None (locate ());
@@ -219,6 +220,56 @@ let test_locate_3d_exe_names () =
       Sys.remove old;
       Alcotest.(check (option string))
         "everparse-3d.exe alone" (Some current) (locate ()))
+
+(* A tool that is nowhere is refused by a message naming it. *)
+let test_get_tool_missing () =
+  let name = "wire-no-such-tool.exe" in
+  match Wire_3d.Private.get_tool name with
+  | exe -> Alcotest.failf "found %s" exe
+  | exception Failure msg ->
+      Alcotest.(check bool)
+        "names the tool" true
+        (Re.execp (Re.compile (Re.str name)) msg)
+
+(* [verify] runs a tool without a shell, keeps its standard output and error
+   with its verdict in [<name>.log], and fails naming the tool, the input and
+   the verdict: an exit code that is not 0, or output that lacks what
+   [missing] asks for. *)
+let test_verify () =
+  needs_posix ();
+  let dir = Filename.temp_dir "wire 3d;verify " "" in
+  Fun.protect
+    ~finally:(fun () -> Wire_3d.Private.rm_rf dir)
+    (fun () ->
+      let exe = Filename.concat dir "fake-tool.exe" in
+      Out_channel.with_open_text exe (fun oc ->
+          output_string oc
+            "#!/bin/sh\necho \"out $1\"\necho \"err $2\" >&2\nexit \"$3\"\n");
+      Unix.chmod exe 0o755;
+      let log () = read_file (Filename.concat dir "M.log") in
+      let verify ?(missing = fun _ -> None) code =
+        Wire_3d.Private.verify ~outdir:dir ~name:"M" ~input:"m.in" ~missing exe
+          [ "a;b"; "$HOME"; code ]
+      in
+      let refused ~why f =
+        match f () with
+        | () -> Alcotest.failf "verified, expected %S" why
+        | exception Failure msg ->
+            Alcotest.(check string)
+              "the failure"
+              ("fake-tool.exe on m.in: " ^ why)
+              msg
+      in
+      refused ~why:"refused with code 3" (fun () -> verify "3");
+      Alcotest.(check string)
+        "the log of a refused run"
+        "out a;b\nerr $HOME\nM: refused with code 3\n" (log ());
+      refused ~why:"no marker" (fun () ->
+          verify ~missing:(fun _ -> Some "no marker") "0");
+      verify ~missing:(fun out -> if out = "" then Some "empty" else None) "0";
+      Alcotest.(check bool)
+        "the log of a verified run" true
+        (Re.execp (Re.compile (Re.str "M: verified in ")) (log ())))
 
 (* A job that raises fails alone, whatever it raises, in both pools, and the
    failure names it with its output and the message of what it raised. Each
@@ -321,11 +372,7 @@ let test_max_jobs () =
    does started in its output directory. *)
 let test_spawned_3d_same_c () =
   Gate.needs_3d_exe ();
-  let exe =
-    Wire_3d.Private.locate_3d_exe ~win32:Sys.win32 ~getenv:Sys.getenv_opt
-      ~executable:Sys.file_exists
-    |> Option.get
-  in
+  let exe = Wire_3d.tool () |> Option.get in
   let s = Wire.Private.Everparse.Raw.project_struct ~mode:`Ffi simple_struct in
   let generated run =
     let outdir = Filename.temp_dir "wire_3d_spawned" "" in
@@ -377,9 +424,11 @@ let suite =
         test_run_3d_spawned;
       Alcotest.test_case "two spawns leave the parent's cwd alone" `Quick
         test_spawn_keeps_cwd;
-      Alcotest.test_case "locate everparse-3d.exe" `Quick test_locate_3d_exe;
+      Alcotest.test_case "locate everparse-3d.exe" `Quick test_tool;
       Alcotest.test_case "locate the 3D compiler by its one name" `Quick
-        test_locate_3d_exe_names;
+        test_tool_names;
+      Alcotest.test_case "a missing tool is named" `Quick test_get_tool_missing;
+      Alcotest.test_case "verify reports a tool's refusal" `Quick test_verify;
       Alcotest.test_case "pools give the same results" `Quick test_pools_agree;
       Alcotest.test_case "pools remove each job's tree" `Quick
         test_pool_removes_job_trees;

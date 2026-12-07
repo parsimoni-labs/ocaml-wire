@@ -6,9 +6,10 @@
     each and extracts and compiles its C. See docs/cbor.md. *)
 
 val tool : unit -> string option
-(** [tool ()] is the path of [everparse-cddl.exe], found as [everparse-3d.exe]
-    is ({!Wire_3d.locate_3d_exe}): in [PATH], then in [~/.local/everparse/bin].
-    [None] when it is in neither. *)
+(** [tool ()] is the path of [everparse-cddl.exe], found as {!Wire_3d.tool}
+    finds [everparse-3d.exe]: the first one in the directories of [PATH], else
+    the one in [.local/everparse/bin] under [HOME], then under [USERPROFILE].
+    [None] when it is in none of them. *)
 
 val postlude : string -> string
 (** [postlude exe] is the [postlude.cddl] that defines the CDDL prelude names
