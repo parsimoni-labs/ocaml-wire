@@ -1515,42 +1515,6 @@ let struct_project s ~name ~keep =
   in
   { s with name; fields }
 
-(* What kind of OCaml value a field produces -- used by Wire_stubs to
-   generate the right C-to-OCaml conversion in output stubs. *)
-type ocaml_kind = Int | Int64 | Float32 | Float64 | Bool | String | Unit
-
-let rec ocaml_kind_of : type a. a typ -> ocaml_kind = function
-  | Uint8 | Uint16 _ | Uint32 _ | Uint_var _ -> Int
-  | Uint64 _ -> Int64
-  | Int8 | Int16 _ | Int32 _ -> Int
-  | Int64 _ -> Int64
-  | Float32 _ -> Float32
-  | Float64 _ -> Float64
-  | Bits _ -> Int
-  | Map { inner = Bits _; decode = _; encode = _; _ } ->
-      (* bool (bits ~width:1 ...) maps to bool; other maps stay int *)
-      (* We can't distinguish bool from other maps here without checking
-         the decode function. Use Int as safe default -- the EverParse
-         output struct stores the raw int anyway. *)
-      Int
-  | Map { inner; _ } -> ocaml_kind_of inner
-  | Enum { base; _ } -> ocaml_kind_of base
-  | Where { inner; _ } -> ocaml_kind_of inner
-  | Byte_array _ -> String
-  | Byte_array_where _ -> String
-  | Byte_slice _ -> String (* approximate: slice becomes string in output *)
-  | Zeroterm | Zeroterm_at_most _ -> String
-  | Unit | All_bytes | All_zeros -> Unit
-  | _ -> Int (* fallback *)
-
-let field_kinds s =
-  List.filter_map
-    (fun (Field f) ->
-      match f.field_name with
-      | Some name -> Some (name, ocaml_kind_of f.field_typ)
-      | None -> None)
-    s.fields
-
 (* Parameters *)
 let param name typ =
   { param_name = name; param_typ = Pack_typ typ; mutable_ = false }

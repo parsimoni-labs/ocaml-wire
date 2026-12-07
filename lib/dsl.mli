@@ -966,11 +966,6 @@ val struct_project : struct_ -> name:string -> keep:field list -> struct_
 (** [struct_project s ~name ~keep] keeps only the fields in [keep], making all
     others anonymous. *)
 
-type ocaml_kind = Int | Int64 | Float32 | Float64 | Bool | String | Unit
-
-val field_kinds : struct_ -> (string * ocaml_kind) list
-(** Return the struct name. *)
-
 val struct_typ : struct_ -> unit typ
 (** Return the struct wrapped as a type. *)
 

@@ -356,6 +356,11 @@ experimental. everparse-asn1 and evercddl verify them.
 
 ### Fixed
 
+- Reading a byte span of the stubs `Wire_stubs` generates crashed: the field
+  was a `string` (a `unit` for `all_bytes` and `all_zeros`) holding the
+  visitor's offset. It is now an `int`, that offset from the start of the
+  record (@samoht)
+
 - The `parse` function of the stubs that `Wire_stubs` generates returned the
   bit pattern of a float field instead of its value. For example, it read 1.0
   as 1065353216.0 (#634, @samoht)

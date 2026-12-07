@@ -258,17 +258,13 @@ module Raw : sig
   (** [struct_project s ~name ~keep] keeps only the fields in [keep], making all
       others anonymous. *)
 
-  type ocaml_kind = Types.ocaml_kind =
-    | Int
-    | Int64
-    | Float32
-    | Float64
-    | Bool
-    | String
-    | Unit
+  (** What the [Ffi] visitor member of a field holds: an integer, a 64-bit
+      integer, the bits of a float, or the offset of the field from the start of
+      the record. *)
+  type ocaml_kind = Int | Int64 | Float32 | Float64 | Offset
 
   val field_kinds : struct_ -> (string * ocaml_kind) list
-  (** Field names with their OCaml kind. *)
+  (** Field names with what their visitor member holds. *)
 
   type int_slot = Types.int_slot = { width : int; endian : Types.endian }
   (** Byte width and order of a whole-byte integer field on the wire. *)
