@@ -38,8 +38,9 @@ let pp_c_stub_bounds ppf ~lower =
    keywords ([Wire.Private.Everparse.visitor_member]), and stores it in
    [args[i]]. A float member holds the bit pattern 3D sees, a [uint32_t] or a
    [uint64_t], so its bits are copied into a [float] or a [double]: a cast would
-   convert the integer. *)
-let pp_field_arg ppf i (fname, kind) =
+   convert the integer. A byte span holds its offset from the start of the
+   record, a [uint32_t], and so is an [int] too. *)
+let pp_field_arg ppf i (fname, (kind : Wire.Private.Everparse.Raw.ocaml_kind)) =
   let fname = Wire.Private.Everparse.visitor_member fname in
   let float c_type =
     Fmt.pf ppf
@@ -48,11 +49,11 @@ let pp_field_arg ppf i (fname, kind) =
       c_type fname i
   in
   match kind with
-  | Wire.Private.Everparse.Raw.Int64 ->
+  | Int | Offset -> Fmt.pf ppf "  args[%d] = Val_long(fields.%s);@\n" i fname
+  | Int64 ->
       Fmt.pf ppf "  args[%d] = caml_copy_int64((int64_t) fields.%s);@\n" i fname
   | Float32 -> float "float"
   | Float64 -> float "double"
-  | _ -> Fmt.pf ppf "  args[%d] = Val_long(fields.%s);@\n" i fname
 
 let pp_c_stub_output ppf ~lower ~ep ~validator
     (s : Wire.Private.Everparse.Raw.struct_) =
@@ -236,12 +237,9 @@ let check_labels (s : Wire.Private.Everparse.Raw.struct_) kinds =
         a b label
 
 let ml_kind_string = function
-  | Wire.Private.Everparse.Raw.Int -> "int"
+  | Wire.Private.Everparse.Raw.Int | Offset -> "int"
   | Int64 -> "int64"
   | Float32 | Float64 -> "float"
-  | Bool -> "int"
-  | String -> "string"
-  | Unit -> "unit"
 
 let gen_ml_record ppf ~type_name kinds =
   Fmt.pf ppf "type %s = {" type_name;

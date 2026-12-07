@@ -719,6 +719,40 @@ let () =
 |}
     ()
 
+(* A byte span reaches the visitor as its offset from the start of the
+   record, a [uint32_t] member, so the stub answers that offset as an [int]:
+   the bytes at it, in the caller's buffer, are the ones the codec decodes.
+   The record starts past the start of the buffer, so an offset from the
+   buffer would be off by one. *)
+let test_e2e_spans () =
+  e2e ~name:"Spans"
+    ~codecs:[ Wire_3d.pack Stub_codecs.Spans.codec ]
+    ~test_ml:
+      {|module S = Stubs.Spans.Make (Stub_codecs.Spans)
+
+let () =
+  let buf = Bytes.of_string "\xee\x03abcxy\x00\x00tail" in
+  let off = 1 in
+  let r = Result.get_ok (S.parse buf off) in
+  let len, payload, name, rest =
+    Result.get_ok (Wire.Codec.decode Stub_codecs.Spans.codec buf ~off)
+  in
+  let span at s = Bytes.sub_string buf (off + at) (String.length s) in
+  let got =
+    ( r.Stubs.Spans.payload, r.Stubs.Spans.name, r.Stubs.Spans.rest,
+      span r.Stubs.Spans.payload payload, span r.Stubs.Spans.name name,
+      span r.Stubs.Spans.rest rest )
+  in
+  if r.Stubs.Spans.len <> (len :> int) || got <> (1, 4, 8, "abc", "xy", "tail")
+  then begin
+    let p, n, t, sp, sn, st = got in
+    Printf.eprintf "len %d, offsets %d %d %d, spans %S %S %S\n" r.Stubs.Spans.len
+      p n t sp sn st;
+    exit 1
+  end
+|}
+    ()
+
 (* -- The stub's error is the codec's --
 
    A stub and [View.check] read the same bytes with the same codec, so
@@ -1455,6 +1489,8 @@ let suite =
         test_e2e_gc_stress;
       Alcotest.test_case "e2e: float fields answer their value" `Slow
         test_e2e_floats;
+      Alcotest.test_case "e2e: byte spans answer their offset" `Slow
+        test_e2e_spans;
       Alcotest.test_case "e2e: a stub answers the codec's error" `Slow
         test_e2e_differential;
       (* output pattern invariants *)

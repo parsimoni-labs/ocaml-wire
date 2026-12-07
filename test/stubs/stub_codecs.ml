@@ -197,6 +197,25 @@ module Test_parse = struct
         ]
 end
 
+module Spans = struct
+  type r = UInt8.t * string * string * string
+
+  let f_len = Field.v "len" uint8
+
+  let codec =
+    Codec.v "Spans"
+      (fun len payload name rest -> (len, payload, name, rest))
+      Codec.
+        [
+          (f_len $ fun (l, _, _, _) -> l);
+          ( Field.v "payload" (byte_array ~size:(Field.ref f_len))
+          $ fun (_, p, _, _) -> p );
+          ( Field.v "name" (zeroterm_at_most ~size:(int 4)) $ fun (_, _, n, _) ->
+            n );
+          (Field.v "rest" all_bytes $ fun (_, _, _, r) -> r);
+        ]
+end
+
 module Floats = struct
   type r = float * float * float * float
 

@@ -17,6 +17,14 @@
     [Constraint_failed { which = Where; value = None }] at the offset, with no
     field. A negative offset is misuse and raises [Invalid_argument].
 
+    A field of [t] is what its visitor member holds. An integer is an [int], or
+    an [int64] for 64 bits, and a float is a [float]. A field the validator does
+    not read as a value is an [int], its offset from the start of the record: a
+    byte span ([byte_array], [byte_slice], [zeroterm], [all_bytes],
+    [all_zeros]), a [uint], an array, a repeat, a casetype or an embedded codec.
+    The bytes of such a field [r.f] of the record at [off] in [buf] start at
+    [off + r.f].
+
     [Make] raises [Invalid_argument] when applied to a codec other than the one
     {!generate} wrote the stubs from (the codec's digest differs).
 
