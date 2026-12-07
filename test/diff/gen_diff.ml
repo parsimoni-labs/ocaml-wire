@@ -56,10 +56,10 @@ let value_reader label (Fuzz_gen.Pack g as p) ppf =
     match kind with
     | Wire.Private.Everparse.Raw.Int -> Fmt.str "Int64.of_int a%d" i
     | Int64 -> Fmt.str "a%d" i
-    | Float32 | Float64 | Bool | String | Unit ->
+    | Float32 | Float64 | Offset ->
         Fmt.failwith
-          "gen_diff: %s field %s is compared by value, but the FFI hands it \
-           back as a non-integer"
+          "gen_diff: %s field %s is compared by value, but the FFI hands back \
+           a float or the field's offset"
           label name
   in
   let arg ppf (i, name, _) =

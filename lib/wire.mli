@@ -2393,11 +2393,13 @@ module Private : sig
       val field_names : struct_ -> string list
       (** Named field names in declaration order. *)
 
-      (** The OCaml representation kind of a field (for FFI stub generation). *)
-      type ocaml_kind = Int | Int64 | Float32 | Float64 | Bool | String | Unit
+      (** What the [Ffi] visitor member of a field holds: an integer, a 64-bit
+          integer, the bits of a float, or the offset of the field from the
+          start of the record (for FFI stub generation). *)
+      type ocaml_kind = Int | Int64 | Float32 | Float64 | Offset
 
       val field_kinds : struct_ -> (string * ocaml_kind) list
-      (** Named field names with their OCaml type kind. *)
+      (** Named field names with what their visitor member holds. *)
 
       type int_slot = { width : int; endian : endian }
       (** Byte width and order of a whole-byte integer field on the wire. *)
