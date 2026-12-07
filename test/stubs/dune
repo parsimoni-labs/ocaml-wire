@@ -5,4 +5,4 @@
  (deps
   stub_codecs.ml
   (package wire))
- (libraries wire wire.3d wire.stubs net alcotest re unix fmt))
+ (libraries wire wire.3d wire.stubs net optint alcotest re unix fmt))
