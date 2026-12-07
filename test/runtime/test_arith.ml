@@ -1,5 +1,6 @@
-(* Tests for Arith: each operation is the native one when the exact result
-   fits the native int, and otherwise fails as it documents. The exact result
+(* Tests for Arith: an overflow test answers whether the exact result leaves
+   the native int, and each checked operation is the native one when it fits
+   and otherwise fails as it documents. The exact result
    is computed on [int64], which holds every sum and difference of two
    63-bit ints, and every product whose [Int64.div] check passes. *)
 
@@ -47,10 +48,11 @@ let exact op a b =
 
 let name = function `Add -> "add" | `Sub -> "sub" | `Mul -> "mul"
 
+(* The wrapped operation, its overflow test and its checked form. *)
 let ops = function
-  | `Add -> (Arith.add, Arith.checked_add)
-  | `Sub -> (Arith.sub, Arith.checked_sub)
-  | `Mul -> (Arith.mul, Arith.checked_mul)
+  | `Add -> (( + ), Arith.add_overflows, Arith.checked_add)
+  | `Sub -> (( - ), Arith.sub_overflows, Arith.checked_sub)
+  | `Mul -> (( * ), Arith.mul_overflows, Arith.checked_mul)
 
 (* The value a checked overflow carries: just past the side it went over. *)
 let past op a b =
@@ -61,16 +63,15 @@ let past op a b =
   else Int64.pred (Int64.of_int min_int)
 
 let one op a b =
-  let hot, checked = ops op in
+  let wrapped, overflows, checked = ops op in
   let what = Fmt.str "%s %d %d" (name op) a b in
+  let overflowed = overflows a b (wrapped a b) in
   match exact op a b with
   | Some n when fits n ->
-      Alcotest.(check int) what (Int64.to_int n) (hot a b);
+      Alcotest.(check bool) (what ^ ", overflows") false overflowed;
       Alcotest.(check int) (what ^ ", checked") (Int64.to_int n) (checked a b)
   | _ -> (
-      (match hot a b with
-      | v -> Alcotest.failf "%s: %d, not an overflow" what v
-      | exception Arith.Overflow -> ());
+      Alcotest.(check bool) (what ^ ", overflows") true overflowed;
       match checked a b with
       | v -> Alcotest.failf "%s, checked: %d, not an overflow" what v
       | exception exn when Errors.is_error exn -> (
