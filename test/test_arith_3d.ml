@@ -111,7 +111,8 @@ let test_arith_refused () =
   check_refused "a land lnot 2 over uint16" true
     (u16 Expr.(fun a l -> l >= a land lnot (int 2)));
   check_refused "a negative literal" true (u8 Expr.(fun a _ -> a <> int (-1)));
-  check_refused "field_pos" true (u8 Expr.(fun _ l -> l >= field_pos));
+  check_refused "field_pos" true
+    (u8 Expr.(fun _ l -> l >= Wire.Private.Types.field_pos));
   check_refused "a shift by 64" true (u8 Expr.(fun a l -> l >= a lsl int 64));
   check_refused "a shift by an unbounded field" true
     (u8 Expr.(fun a l -> l >= l lsl a));
@@ -392,7 +393,7 @@ let test_arith_assignments () =
     (after x8 (fun _ -> [ Action.assign out32 sizeof_this ]) ())
     "*out = sizeof (this);";
   check_refused "field_pos into a uint32 output" true
-    (after x8 (fun _ -> [ Action.assign out32 field_pos ]));
+    (after x8 (fun _ -> [ Action.assign out32 Wire.Private.Types.field_pos ]));
   projects_to "a uint8 field into a uint32 output"
     (after x8 (fun x -> [ Action.assign out32 x ]) ())
     "*out = x;"

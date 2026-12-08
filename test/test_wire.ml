@@ -752,9 +752,9 @@ let test_field_pos () =
   let s =
     struct_ "FieldPos"
       [
-        field "a" ~constraint_:Expr.(field_pos = int 0) uint8;
-        field "b" ~constraint_:Expr.(field_pos = int 1) uint8;
-        field "c" ~constraint_:Expr.(field_pos = int 2) uint8;
+        field "a" ~constraint_:Expr.(Wire.Private.Types.field_pos = int 0) uint8;
+        field "b" ~constraint_:Expr.(Wire.Private.Types.field_pos = int 1) uint8;
+        field "c" ~constraint_:Expr.(Wire.Private.Types.field_pos = int 2) uint8;
       ]
   in
   match validate_struct s "\x01\x02\x03" with
@@ -767,7 +767,8 @@ let test_field_pos_fail () =
       [
         field "a" uint8;
         field "b"
-          ~constraint_:Expr.(field_pos = int 0) (* wrong: should be 1 *)
+          ~constraint_:Expr.(Wire.Private.Types.field_pos = int 0)
+            (* wrong: should be 1 *)
           uint8;
       ]
   in

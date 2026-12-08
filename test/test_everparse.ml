@@ -1492,7 +1492,10 @@ let test_3d_field_pos_rejected () =
   (* EverParse has no [field_pos] keyword, so a codec using it is refused when
      it is built, not emitted as an undefined identifier. *)
   let codec () =
-    let f = Field.v "a" uint8 ~where:(fun _ -> Expr.(field_pos = int 0)) in
+    let f =
+      Field.v "a" uint8 ~where:(fun _ ->
+          Expr.(Wire.Private.Types.field_pos = int 0))
+    in
     Codec.v "FieldPos" (fun a -> a) Codec.[ (f $ fun a -> a) ]
   in
   Alcotest.(check bool) "field_pos refused" true (projects_or_raises codec)

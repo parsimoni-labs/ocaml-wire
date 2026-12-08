@@ -220,13 +220,6 @@ val sizeof_this : int expr
     [Param.expr total - sizeof_this] for a trailing payload; see
     {!val-rest_bytes}. *)
 
-val field_pos : int expr
-(** Zero-based index of the current field in the enclosing sequential
-    description.
-
-    EverParse 3D has no form for it, so {!Codec.v} refuses it in a constraint,
-    size or presence condition. *)
-
 module Expr : sig
   (** Arithmetic, bitwise, and comparison operators on expressions.
 
@@ -330,11 +323,6 @@ module Expr : sig
 
   val to_uint32 : int expr -> int expr
   (** Truncate to unsigned 32-bit range (mask [0xFFFFFFFF]). *)
-
-  val to_uint64 : int expr -> int expr
-  (** 3D codegen cast. At runtime this is the identity, since OCaml integers
-      cannot represent the full unsigned 64-bit range. Use only for 3D output
-      where EverParse needs an explicit [(UINT64)] cast annotation. *)
 end
 
 (** {1 Reductions}
@@ -885,9 +873,6 @@ type ('elt, 'seq) seq_map = ('elt, 'seq) Types.seq_map =
       iter : ('elt -> unit) -> 'seq -> unit;
     }
       -> ('elt, 'seq) seq_map
-
-val seq_list : ('a, 'a list) seq_map
-(** Default builder: accumulate into a list. *)
 
 val array : len:int expr -> 'a typ -> 'a list typ
 (** [array ~len t] parses exactly [len] elements of type [t], where [len] is an

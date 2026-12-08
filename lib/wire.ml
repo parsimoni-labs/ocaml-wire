@@ -154,7 +154,6 @@ let byte_array_where ~size ~per_byte =
   | _ -> ());
   t
 
-let seq_list = Types.seq_list
 let array_seq = Types.array_seq
 
 let rest_bytes total =

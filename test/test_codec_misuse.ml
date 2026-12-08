@@ -657,7 +657,9 @@ let test_negative_literal_region_raises () =
       ignore (nested_at_most ~size:(int (-1)) uint8));
   raises "repeat" (fun () -> ignore (Field.repeat "xs" ~size:(int (-2)) uint8));
   raises "repeat_seq" (fun () ->
-      ignore (Field.repeat_seq "xs" ~seq:seq_list ~size:(int (-2)) uint8));
+      ignore
+        (Field.repeat_seq "xs" ~seq:Wire.Private.Types.seq_list ~size:(int (-2))
+           uint8));
   raises "folded" (fun () -> ignore (nested ~size:Expr.(int 1 - int 2) uint8))
 
 (* A size the header decides can come out negative or run past the buffer, in

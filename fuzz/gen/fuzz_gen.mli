@@ -472,11 +472,11 @@ val lookup : 'a list -> int t -> 'a t
 
 val array_seq : int -> 'a t -> 'a list t
 (** [array_seq n inner] generates for
-    [Wire.array_seq Wire.seq_list ~len:(Wire.int n) inner.typ]. *)
+    [Wire.array_seq Wire.Private.Types.seq_list ~len:(Wire.int n) inner.typ]. *)
 
 val repeat_seq : ?name:string -> bytes:int -> 'a t -> 'a list t
 (** [repeat_seq ~bytes inner] generates for
-    [Field.repeat_seq ~seq:seq_list ~size:(...)]. *)
+    [Field.repeat_seq ~seq:Wire.Private.Types.seq_list ~size:(...)]. *)
 
 val field_anon : (Wire.UInt8.t * Wire.UInt8.t) t
 (** [field_anon] exercises [Wire.Field.anon]. *)

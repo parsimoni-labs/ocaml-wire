@@ -189,6 +189,15 @@ experimental. everparse-asn1 and evercddl verify them.
 - `Wire.bool`, `Wire.Expr.true_` and `Wire.Expr.false_` are removed: use
   `Expr.bool b`, the same constant (@samoht)
 
+- `Wire.field_pos` is removed: `Codec.v` refused it in every position a codec
+  reads an expression, as 3D has no form for it (@samoht)
+
+- `Wire.Expr.to_uint64` is removed: it was the identity on an OCaml integer,
+  and the projection writes the casts 3D needs (@samoht)
+
+- `Wire.seq_list` is removed: use `array` for `array_seq seq_list` and
+  `Field.repeat` for `Field.repeat_seq ~seq:seq_list` (@samoht)
+
 ### Added
 
 - The size of a case body in `Wire.casetype` or `Field.union` can depend on
