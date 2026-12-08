@@ -1376,9 +1376,6 @@ let scan_corpus ?oracle (Diff_codecs.Scan c as case) backends =
    element's its own fields only. *)
 let rec elements_free : type a. a T.typ -> bool = function
   | T.Array _ | T.Repeat _ -> false
-  (* An element is a run of fields at constant offsets: the bytes of a
-     [byte_array_where] are a loop of their own, which no element holds. *)
-  | T.Byte_array_where _ -> false
   | T.Codec { codec_struct; _ } ->
       List.for_all
         (fun (T.Field f) -> elements_free f.field_typ)

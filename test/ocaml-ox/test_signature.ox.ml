@@ -75,6 +75,8 @@ module _ : RECORD = S_tails.Tails_note
 module _ : VARIABLE = S_elems
 module _ : RECORD = S_elems.Elems_point
 module _ : RECORD = S_elems.Elems_level
+module _ : VARIABLE = S_elems_where
+module _ : RECORD = S_elems_where.Elems_name
 module _ : VARIABLE = S_cases
 module _ : RECORD = S_cases.Elems_point
 module _ : VARIABLE = S_nested
@@ -121,6 +123,10 @@ module _ :
     with type 'acc visitor :=
       'acc -> count:U8.t -> pairs:U8.t -> last:U8.t -> 'acc =
   S_elems
+
+module _ :
+  FOLD with type 'acc visitor := 'acc -> named:U8.t -> closing:U8.t -> 'acc =
+  S_elems_where
 
 module _ :
   FOLD
