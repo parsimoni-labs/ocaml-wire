@@ -376,6 +376,7 @@ and close group rest =
 let rec refs : type a. a T.expr -> string list = function
   | T.Ref (_, v) -> [ v ]
   | T.Add (a, b) | T.Sub (a, b) | T.Mul (a, b) -> refs a @ refs b
+  | T.Div (a, b) | T.Mod (a, b) -> refs a @ refs b
   | T.Land (a, b) | T.Lsl (a, b) | T.Lsr (a, b) -> refs a @ refs b
   | T.If_then_else (c, a, b) -> refs c @ refs a @ refs b
   | T.Eq (a, b) -> refs a @ refs b
@@ -404,6 +405,8 @@ let rec fexpr : type a. (string -> string) -> a T.expr -> string =
   | T.Add (a, b) -> op "+" a b
   | T.Sub (a, b) -> op "-" a b
   | T.Mul (a, b) -> op "*" a b
+  | T.Div (a, b) -> op "/" a b
+  | T.Mod (a, b) -> op "%" a b
   | T.Lsl (a, T.Int k) when k >= 0 && k < 62 ->
       Fmt.str "(%s * %d)" (p a) (1 lsl k)
   | T.Land (a, T.Int m) when Option.is_some (mask m) ->

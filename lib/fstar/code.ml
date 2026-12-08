@@ -879,6 +879,19 @@ and within_window env (win : Ir.var) ~outer ~pos ~rep ~known =
 
 and checked env (rep : Ir.rep) (op : Ir.op) a b e =
   let x = fresh env "x" and y = fresh env "y" in
+  match op with
+  | Div | Rem ->
+      (* A division by zero answers [e], as OCaml tests it before it
+         divides. *)
+      let prim =
+        match rep with Int -> int_op | I64 | U64 -> int64_op | I32 -> int32_op
+      in
+      Fmt.str "(let %s = %s in let %s = %s in if %s = 0 then %s else %s)" x a y
+        b y e
+        (prim env op x y (fun () -> y))
+  | _ -> checked_overflow rep op a b e ~x ~y
+
+and checked_overflow (rep : Ir.rep) (op : Ir.op) a b e ~x ~y =
   let exact, prim =
     match (rep, op) with
     | Int, Add -> (Fmt.str "%s + %s" x y, "P.add")
