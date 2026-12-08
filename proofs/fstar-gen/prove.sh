@@ -12,7 +12,8 @@
 #   prove.sh each DIR             for each DIR/NAME.modules, 3d.exe on
 #                                 DIR/NAME.3d, then each module it lists on
 #                                 its own: one line per module, ok or F*'s
-#                                 first error, and a failure does not stop
+#                                 first error, its time and memory on
+#                                 stderr, and a failure does not stop
 #                                 the others; WIRE_PROVE_JOBS codecs
 #                                 (default 1) at a time and, where
 #                                 WIRE_PROVE_SHARD is I/N, only the Ith of
@@ -182,6 +183,7 @@ one)
       echo "$m failed: $(printf '%s\n' "$log" |
         grep -m1 -A3 -e '^\* Error' -e 'timeout' -e 'memory' | tr -s ' \n' ' ')"
     fi
+    printf '%s\n' "$log" | grep "^$m: wall" >&2 || true
   done
   ;;
 refused)
