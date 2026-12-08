@@ -79,10 +79,11 @@ type elem = {
       (** Its scalar is an optional field's of a default: the bytes are read
           whatever the condition says, which hands out their value where it
           holds and the default, this F* text, where it does not. *)
-  elems : (int * string) option;
+  elems : (int * string option) option;
       (** Its bytes are a list of elements of that many bytes each, of that 3D
-          type, any of whose values is valid: 3D's list of them holds exactly
-          when its size is a multiple of their width. *)
+          type, or of a struct of words where there is none, any of whose values
+          is valid: 3D's list of them holds exactly when its size is a multiple
+          of their width. *)
 }
 
 (* An item of a 3D struct: a word or a byte array; a nested codec, a struct
@@ -310,37 +311,71 @@ let rec default_text : type a. a T.typ -> a -> string option =
         (fun n -> if n < 0 then Fmt.str "(%d)" n else string_of_int n)
         (T.int_of t v)
 
+(* The width and the 3D type of an element of a list of [t] any bytes
+   fill, which 3D reads as its bits for a float and as its bytes for an
+   integer of a computed width. *)
+let elem_type : type a. a T.typ -> (int * string) option = function
+  | T.Uint8 | T.Int8 -> Some (1, "UINT8")
+  | T.Uint_var { size = T.Int n; _ } when n >= 1 && n <= 7 -> Some (1, "UINT8")
+  | T.Uint16 T.Big | T.Int16 T.Big -> Some (2, "UINT16BE")
+  | T.Uint32 T.Big | T.Int32 T.Big | T.Float32 T.Big -> Some (4, "UINT32BE")
+  | T.Uint64 T.Big | T.Int64 T.Big | T.Float64 T.Big -> Some (8, "UINT64BE")
+  | T.Uint16 T.Little | T.Int16 T.Little -> Some (2, "UINT16")
+  | T.Uint32 T.Little | T.Int32 T.Little | T.Float32 T.Little ->
+      Some (4, "UINT32")
+  | T.Uint64 T.Little | T.Int64 T.Little | T.Float64 T.Little ->
+      Some (8, "UINT64")
+  | _ -> None
+
 (* A list of elements in [size k] bytes, its elements [k] bytes each: one
    of elements of a fixed width with no condition, any bytes of the right
-   size. 3D reads an integer of a computed width as its bytes. *)
+   size, a scalar or a record of [words] whose items are words of no
+   condition. 3D reads an integer of a computed width as its bytes. *)
 let list : type a.
-    name:string -> what:string -> (int -> int T.expr) -> a T.typ -> item =
- fun ~name ~what size elem ->
+    words:(T.field list -> item list) ->
+    name:string ->
+    what:string ->
+    (int -> int T.expr) ->
+    a T.typ ->
+    item =
+ fun ~words ~name ~what size elem ->
   let T.Pack_typ t, conds, typed = unwrap ~name elem in
   let refuse () =
     fail_unsupported "the F* reading of the field %s, %s" name what
   in
-  if conds <> [] || typed <> [] then refuse ();
-  let width, base =
-    match t with
-    | T.Uint8 | T.Int8 -> (1, "UINT8")
-    | T.Uint_var { size = T.Int n; _ } when n >= 1 && n <= 7 -> (1, "UINT8")
-    | T.Uint16 T.Big | T.Int16 T.Big -> (2, "UINT16BE")
-    | T.Uint32 T.Big | T.Int32 T.Big -> (4, "UINT32BE")
-    | T.Uint64 T.Big | T.Int64 T.Big -> (8, "UINT64BE")
-    | T.Uint16 T.Little | T.Int16 T.Little -> (2, "UINT16")
-    | T.Uint32 T.Little | T.Int32 T.Little -> (4, "UINT32")
-    | T.Uint64 T.Little | T.Int64 T.Little -> (8, "UINT64")
+  let free = function
+    | Word { conds = []; size = T.Int _; elems = None; _ } -> true
+    | _ -> false
+  in
+  let fixed = function
+    | Word { size = T.Int _; elems = None; _ } -> true
+    | _ -> false
+  in
+  (* The fields of an element: those of its record, or itself as a field
+     of the list's name, which its conditions read. *)
+  let fields, stride =
+    match (t, scalar (T.Pack_typ t)) with
+    | T.Codec { codec_fixed_size = Some k; _ }, _ when k > 0 ->
+        (Option.get (codec_fields t), k)
+    | _, Some (k, _, _, _) -> ([ T.field name elem ], k)
     | _ -> refuse ()
   in
-  let size =
-    match scalar (T.Pack_typ t) with
-    | Some (k, _, _, _) -> size k
-    | None -> refuse ()
+  (* The width and the 3D type of an element: a record is a struct; an
+     integer of a computed width is not read as a list. *)
+  let width, base =
+    match (elem_type t, t) with
+    | Some (w, b), _ -> (w, Some b)
+    | None, T.Codec _ -> (stride, None)
+    | None, _ -> refuse ()
   in
-  match bytes size with
-  | Word e when width > 1 -> Word { e with elems = Some (width, base) }
-  | item -> item
+  let items = words fields in
+  if not (List.for_all fixed items) then refuse ();
+  if conds <> [] || typed <> [] || not (List.for_all free items) then refuse ()
+  else
+    match bytes (size stride) with
+    | Word e when width > 1 || Option.is_none base ->
+        Word { e with elems = Some (width, base) }
+    | item -> item
 
 (* The size 3D gives the body of a case, as [Lower_3d] writes it: one of
    [a - b] bytes is a struct that holds when [a >= b]. *)
@@ -418,11 +453,14 @@ let rec layout group fields =
       | T.Pack_typ (T.Single_elem _ as t) ->
           Region (Option.get (region t)) :: layout None rest
       | T.Pack_typ (T.Repeat { size; elem; _ }) ->
-          list ~name:(name ()) ~what:"a repetition" (fun _ -> size) elem
+          list ~words:(layout None) ~name:(name ()) ~what:"a repetition"
+            (fun _ -> size)
+            elem
           :: layout None rest
       | T.Pack_typ (T.Array { len; elem; _ }) ->
           let size k = T.Mul (len, T.Int k) in
-          list ~name:(name ()) ~what:"an array" size elem :: layout None rest
+          list ~words:(layout None) ~name:(name ()) ~what:"an array" size elem
+          :: layout None rest
       | T.Pack_typ (T.Casetype { tag; cases; _ }) ->
           casetype ~name:(name ()) tag cases :: layout None rest
       | T.Pack_typ (T.Optional { present; inner }) -> (
@@ -1476,12 +1514,13 @@ let byte_values =
    s)]]]\n\
   \  = WireGen.Ints.fldata_u8_value (U32.v n) s\n"
 
-(* The lists of [items] of elements wider than a byte, by their 3D type
-   and width. *)
+(* The lists of [items] of elements wider than a byte, by their width and
+   3D type; those of structs, whose lemma is one, as one. *)
 let rec lists items =
   List.sort_uniq compare
     (List.concat_map
        (function
+         | Word { elems = Some (_, None); _ } -> [ (0, None) ]
          | Word e -> Option.to_list e.elems
          | Flag _ | Const _ | Scan _ -> []
          | Sub { fields; _ } | Region { fields; _ } ->
@@ -1493,9 +1532,29 @@ let rec lists items =
                arms)
        items)
 
+(* A list of [n] bytes of the elements of any parser that any [w] bytes
+   fill, a struct of words 3D reads with no condition. *)
+let nlist_total =
+  "\n\
+   let nlist_total (n:U32.t) (c:option nat{EP.memoizes_n_as_const c n})\n\
+  \  #wk (#k:EP.parser_kind true wk) #t (p:EP.parser k t) (s:LP.bytes)\n\
+  \  : Lemma (requires LowParse.Spec.List.serialize_list_precond k /\\\n\
+  \                    k.LP.parser_kind_high == Some k.LP.parser_kind_low /\\\n\
+  \                    k.LP.parser_kind_metadata == Some \
+   LP.ParserKindMetadataTotal)\n\
+  \          (ensures (let r = LP.parse (EP.parse_nlist n c p) s in\n\
+  \                    (Some? r <==> Seq.length s >= U32.v n /\\\n\
+  \                                  U32.v n % k.LP.parser_kind_low == 0) /\\\n\
+  \                    (match r with Some (_, l) -> l == U32.v n | None -> \
+   True)))\n\
+  \          [SMTPatOr [[SMTPat (LP.parse (EP.parse_nlist n c p) s)];\n\
+  \                     [SMTPat ((EP.parse_nlist n c p <: LP.bare_parser \
+   (EP.nlist n t)) s)]]]\n\
+  \  = fldata_list_total p (U32.v n) s\n"
+
 (* A list of [n] bytes of elements of the 3D type [base], [w] bytes each,
    at the two forms a reading meets, as [nlist_u8] states that of bytes. *)
-let list_values (w, base) =
+let list_base w base =
   let lowparse, value =
     match base with
     | "UINT16BE" -> ("LowParse.Spec.Int.parse_u16", "FStar.UInt16.t")
@@ -1524,6 +1583,12 @@ let list_values (w, base) =
     w
     (nlist ("EP.parse____" ^ base))
     (nlist lowparse) (nlist lowparse) value base
+
+(* The lemma of a list of the reading: of elements of a 3D type, or of a
+   struct, any list of a total parser of a constant size. *)
+let list_values = function
+  | _, None -> nlist_total
+  | w, Some base -> list_base w base
 
 (* The bytes of the words before the first item of a size the bytes
    decide: every reading shorter than them is invalid. *)
