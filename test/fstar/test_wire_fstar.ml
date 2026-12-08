@@ -896,6 +896,17 @@ let test_all_zeros () =
   has ~what:"Zeros.Flat.fst" (file "Zeros.Flat.fst" fs)
     [ "let rec zeros_parse"; "--ifuel 2" ];
   has ~what:"Zeros.Step.fst" (file "Zeros.Step.fst" fs) [ "(R.zeros buf " ]
+(* A list of elements of a fixed width that any bytes fill is read as its
+   bytes, its size a multiple of the width, as 3D's list of them is. *)
+let test_lists () =
+  let c = Fuzz_gen.(codec (repeat ~bytes:7 uint16be)) in
+  let fs = codec_files "Rep" c [ "_total" ] in
+  has ~what:"Rep.Flat.fsti" (file "Rep.Flat.fsti" fs)
+    [
+      "let p2 = 2 + f__total1 in"; "if f__total1 % 2 <> 0 then invalid () else";
+    ];
+  has ~what:"Rep.Flat.fst" (file "Rep.Flat.fst" fs)
+    [ "let nlist_uint16be"; "fldata_list_total EP.parse____UINT16BE" ]
 
 let suite =
   ( "wire_fstar",
@@ -927,4 +938,5 @@ let suite =
       Alcotest.test_case "all bytes" `Quick test_all_bytes;
       Alcotest.test_case "NUL-terminated" `Quick test_nul_terminated;
       Alcotest.test_case "all zeros" `Quick test_all_zeros;
+      Alcotest.test_case "lists" `Quick test_lists;
     ] )
