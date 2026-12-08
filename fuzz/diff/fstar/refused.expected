@@ -55,7 +55,7 @@ scan_optional_scalar: the F* reading of the optional field value, an integer
 scan_refined_sizes: the F* reading of the optional output inner_size_
 scan_region_after_cases: the F* reading of a region of other than a codec
 scan_region_in_case: the F* reading of a region of other than a codec
-scan_tail: the F* reading of the field name, a NUL-terminated string
+scan_tail: the F* reading of the field pad, the remaining bytes
 self_int64: the F* reading of 1000uL
 shared: the F* reading of the optional field x, an integer
 sized: the F* reading of (n >> 16)
@@ -89,10 +89,7 @@ smp63_((f64be,bp8m),baw3,((enum,bp32bel),arr1:bnd,(i8,f32be)),bnd32): the F* rea
 smp6_(arr6:(enum_esc,uv3le,uv3,i16be),bp32m,arr3:enum_kw,flat:u8,u16,: the F* reading of the field x, an array
 smp8_arr4:bnd: the F* reading of the field v, an array
 subcodec_var(repeat): the F* reading of the field items, a repetition
-subcodec_ztonly(zeroterm): the F* reading of the field f0, a NUL-terminated string
+subcodec_ztonly(zeroterm): the F* reading of a scan past the start of its record, which the check reads at an offset whose sign it leaves to its caller
 union_after_span: the F* reading of the field body, a union
 union_literal: the F* reading of the field body, a union
 union_sized: the F* reading of the field body, a union
-zeroterm: the F* reading of the field v, a NUL-terminated string
-zeroterm_at_most(1): the F* reading of the field v, a NUL-terminated string
-zeroterm_at_most(8): the F* reading of the field v, a NUL-terminated string

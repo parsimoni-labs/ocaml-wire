@@ -85,11 +85,12 @@ type elem = {
    of its own; an optional codec, a casetype on its condition whose case
    holds the codec or the region it lies in; a region holding a codec; a
    presence, which 3D folds into the size of the bytes after it; a field
-   that is never on the wire, a unit in 3D, whose value is a constant; the
-   bytes to the end of the window, which 3D reads as [all_bytes]. *)
+   that is never on the wire, a unit in 3D, whose value is a constant; a
+   scan of the bytes from where it starts, which has no value a reading
+   hands out. *)
 type item =
   | Word of elem
-  | Rest
+  | Scan of scan
   | Sub of { name : string; fields : T.field list }
   | Opt of { name : string; present : bool T.expr; body : body }
   | Region of region
@@ -97,6 +98,11 @@ type item =
   | Const of { name : string; value : string }
 
 and body = Codec_body of T.field list | Region_body of region
+
+(* The bytes to the end of the window, which 3D reads as [all_bytes]; a
+   NUL-terminated string, which 3D reads as [zeroterm], or in a region of
+   [n] bytes as [zeroterm-byte-size-at-most n]. *)
+and scan = All | Nul of int option
 
 and region = {
   size : int T.expr;
@@ -329,7 +335,10 @@ let rec layout group fields =
           fail_unsupported "the F* reading of a refined composite field"
       | T.Pack_typ (T.Byte_array { size } | T.Byte_slice { size }) ->
           bytes size :: layout None rest
-      | T.Pack_typ T.All_bytes -> Rest :: layout None rest
+      | T.Pack_typ T.All_bytes -> Scan All :: layout None rest
+      | T.Pack_typ T.Zeroterm -> Scan (Nul None) :: layout None rest
+      | T.Pack_typ (T.Zeroterm_at_most { size = T.Int n }) ->
+          Scan (Nul (Some n)) :: layout None rest
       | T.Pack_typ (T.Codec _ as t) ->
           let fields = Option.get (codec_fields t) in
           Sub { name = name (); fields } :: layout None rest
@@ -524,7 +533,7 @@ let rec absent path items =
   List.concat_map
     (function
       | Word e -> List.map (fun (n, _) -> (output_name path n, "0")) e.scalars
-      | Rest -> []
+      | Scan _ -> []
       | Flag { name; _ } ->
           [ (output_name (path @ [ label name ]) "present", "false") ]
       | Const { name; value } -> [ (output_name path name, value) ]
@@ -601,6 +610,29 @@ let bounds r ~lookup ~lim (e : elem) pos =
         (pos_text pos) lim p;
       (Some p, 0)
 
+(* The position after the scan [c] at [pos], whose bytes the reading
+   tests as 3D does. *)
+let scan r ~lim c pos =
+  let at = pos_text pos in
+  match c with
+  | All -> (Some lim, 0)
+  | Nul None ->
+      let q = r.fresh "q" and p = r.fresh "p" in
+      Fmt.pf r.ppf
+        "let %s = R.nul_in s %s (%s - %s) in@\n\
+         if %s < 0 then invalid () else@\n\
+         let %s = %s + %s in@\n"
+        q at lim at q p at q;
+      (Some p, 0)
+  | Nul (Some n) ->
+      let var, k = pos in
+      let next = (var, k + n) in
+      Fmt.pf r.ppf
+        "if %s < %s then invalid () else@\n\
+         if R.nul_in s %s %d < 0 then invalid () else@\n"
+        lim (pos_text next) at n;
+      next
+
 let rec read r ~path ~env ~lim items pos outs k =
   let lookup n =
     match List.assoc_opt n env with
@@ -633,7 +665,7 @@ let rec read r ~path ~env ~lim items pos outs k =
         Fmt.pf r.ppf "if not (%s) then invalid () else@\n"
           (String.concat " && " (List.map (fexpr lookup) e.conds));
       read r ~path ~env ~lim rest next outs k
-  | Rest :: rest -> read r ~path ~env ~lim rest (Some lim, 0) outs k
+  | Scan c :: rest -> read r ~path ~env ~lim rest (scan r ~lim c pos) outs k
   | Flag { name; cond } :: rest ->
       let outs =
         outs
@@ -697,7 +729,7 @@ let names_read items =
     (function
       | Word e -> refs e.size @ List.concat_map refs e.conds
       | Flag { cond; _ } -> refs cond
-      | Rest -> []
+      | Scan _ -> []
       | Opt { present; body = Region_body g; _ } ->
           refs present @ refs g.size @ Option.fold ~none:[] ~some:refs g.where
       | Opt { present; _ } -> refs present
@@ -745,7 +777,7 @@ let rec answers fresh ~path x items =
   List.concat_map
     (fun i ->
       match i with
-      | Word { var = None; _ } | Rest -> []
+      | Word { var = None; _ } | Scan _ -> []
       | Word e ->
           let read (n, f) =
             (n, Fmt.kstr (fun c -> under (f c)) "(%s %s)" e.carrier (comp i))
@@ -866,7 +898,7 @@ let rec wide_outputs path items =
     (function
       | Word e when is_wide e && Option.is_none e.float ->
           List.map (fun (n, _) -> output_name path n) e.scalars
-      | Word _ | Flag _ | Const _ | Rest -> []
+      | Word _ | Flag _ | Const _ | Scan _ -> []
       | Sub { name; fields } ->
           wide_outputs (path @ [ label name ]) (layout None fields)
       | Region r -> wide_outputs path (layout None r.fields)
@@ -935,7 +967,7 @@ let rec reads p items =
   List.exists
     (function
       | Word e -> p e
-      | Flag _ | Const _ | Rest -> false
+      | Flag _ | Const _ | Scan _ -> false
       | Sub { fields; _ } | Region { fields; _ } -> reads p (layout None fields)
       | Opt { body; _ } -> reads p (layout None (body_fields body)))
     items
@@ -944,7 +976,42 @@ let rec reads p items =
    whose rules are in WireGen.Ints: a reading loads that module only where
    it needs it. *)
 let ints = reads (fun e -> e.load = "le" || is_wide e || is_bytes e)
+
+(* Whether [items] read the scan [p] holds of. *)
+let rec scans p items =
+  List.exists
+    (function
+      | Scan c -> p c
+      | Word _ | Flag _ | Const _ -> false
+      | Sub { fields; _ } | Region { fields; _ } -> scans p (layout None fields)
+      | Opt { body; _ } -> scans p (layout None (body_fields body)))
+    items
+
+(* Whether [items] read a scan that tests its bytes, which the reading
+   states with WireGen.Runtime's [nul_in]. *)
+let tests items = scans (function Nul _ -> true | All -> false) items
+
+(* Whether the check the generated code walks tests the sign of the
+   record's offset before the scans of [items] that test their bytes: it
+   does where a scan starts the record, or where it loads the field that
+   does, but not where it only scans, so a scan past the start of a record
+   none of whose fields it loads reads at an offset F* cannot take to be in
+   the buffer. *)
+let scans_first items =
+  let read = names_read items in
+  let rec go = function
+    | Scan _ :: rest -> not (tests rest)
+    | Word e :: _ when List.exists (fun (n, _) -> List.mem n read) e.scalars ->
+        true
+    | Sub { fields; _ } :: rest -> go (layout None fields) && not (tests rest)
+    | items -> not (tests items)
+  in
+  go items
+
 let open_ints ppf items = if ints items then Fmt.pf ppf "open WireGen.Ints@\n"
+
+let open_runtime ppf items =
+  if tests items then Fmt.pf ppf "module R = WireGen.Runtime@\n"
 
 (* The steps that write out the type of the value 3d.exe's parser builds,
    but for the types of [EverParse3d.Prelude]. *)
@@ -964,7 +1031,7 @@ let interface ~codec ~m ~tag ~outputs ~sets items =
     (fun ppf () ->
       header ppf ~codec ~m:(m ^ ".Flat")
         "the parser 3d.exe writes for its 3D projection, read field by field";
-      Fmt.pf ppf "open WireGen.Lib@\n%a" open_ints items;
+      Fmt.pf ppf "open WireGen.Lib@\n%a%a" open_ints items open_runtime items;
       Fmt.pf ppf
         "module P = WireGen.OCaml@\n\
          @\n\
@@ -1056,15 +1123,59 @@ let all_bytes =
   \          [SMTPat ((EP.parse_all_bytes <: LP.bare_parser EP.all_bytes) s)]\n\
   \  = ()\n"
 
-(* Whether [items] take the bytes to the end of a window. *)
-let rec rests items =
-  List.exists
-    (function
-      | Rest -> true
-      | Word _ | Flag _ | Const _ -> false
-      | Sub { fields; _ } | Region { fields; _ } -> rests (layout None fields)
-      | Opt { body; _ } -> rests (layout None (body_fields body)))
-    items
+(* [zeroterm], the bytes up to the first zero, that one included, for a
+   reading that reads it: by induction on the bytes, as LowParse's list up
+   to a terminator, which [string_prf] names once for Z3. *)
+let nul_terminated =
+  "\n\
+   let string_prf\n\
+  \  : LowParse.Spec.ListUpTo.consumes_if_not_cond (EP.cond_string_up_to 0uy)\n\
+  \      LowParse.Spec.Int.parse_u8\n\
+  \  = fun _ _ _ -> ()\n\n\
+   let string_up_to (s:LP.bytes)\n\
+  \  : Lemma (LP.parse (EP.parse_string #EverParse3d.Kinds.kind____UINT8 \
+   #EP.___UINT8 LowParse.Spec.Int.parse_u8 0uy) s ==\n\
+  \           LP.parse (LowParse.Spec.ListUpTo.parse_list_up_to \
+   (EP.cond_string_up_to 0uy)\n\
+  \             LowParse.Spec.Int.parse_u8 string_prf) s)\n\
+  \  = assert (EP.parse_string #EverParse3d.Kinds.kind____UINT8 #EP.___UINT8 \
+   LowParse.Spec.Int.parse_u8 0uy ==\n\
+  \            LP.weaken EverParse3d.Kinds.parse_string_kind\n\
+  \              (LowParse.Spec.ListUpTo.parse_list_up_to \
+   (EP.cond_string_up_to 0uy)\n\
+  \                 LowParse.Spec.Int.parse_u8 string_prf))\n\
+  \      by (FStar.Tactics.norm [delta_only [`%EP.parse_string; `%string_prf]];\n\
+  \          FStar.Tactics.trefl ())\n\n\
+   #push-options \"--fuel 1 --ifuel 2 --z3rlimit 50\"\n\
+   let rec string_parse (s:LP.bytes)\n\
+  \  : Lemma (ensures (match LP.parse (EP.parse_string \
+   #EverParse3d.Kinds.kind____UINT8 #EP.___UINT8 LowParse.Spec.Int.parse_u8 \
+   0uy) s with\n\
+  \                    | None -> R.nul_in s 0 (Seq.length s) < 0\n\
+  \                    | Some (_, k) -> k == R.nul_in s 0 (Seq.length s)))\n\
+  \          (decreases (Seq.length s))\n\
+  \  = string_up_to s;\n\
+  \    LowParse.Spec.ListUpTo.parse_list_up_to_eq (EP.cond_string_up_to 0uy)\n\
+  \      LowParse.Spec.Int.parse_u8 string_prf s;\n\
+  \    if Seq.length s > 0 then begin\n\
+  \      LowParse.Spec.Int.parse_u8_spec' s;\n\
+  \      string_parse (Seq.slice s 1 (Seq.length s));\n\
+  \      string_up_to (Seq.slice s 1 (Seq.length s))\n\
+  \    end\n\
+   #pop-options\n\n\
+   let string_eq (s:LP.bytes)\n\
+  \  : Lemma (ensures (match LP.parse (EP.parse_string \
+   #EverParse3d.Kinds.kind____UINT8 #EP.___UINT8 LowParse.Spec.Int.parse_u8 \
+   0uy) s with\n\
+  \                    | None -> R.nul_in s 0 (Seq.length s) < 0\n\
+  \                    | Some (_, k) -> k == R.nul_in s 0 (Seq.length s)))\n\
+  \          [SMTPatOr [[SMTPat (LP.parse (EP.parse_string \
+   #EverParse3d.Kinds.kind____UINT8 #EP.___UINT8 LowParse.Spec.Int.parse_u8 \
+   0uy) s)];\n\
+  \                     [SMTPat ((EP.parse_string \
+   #EverParse3d.Kinds.kind____UINT8 #EP.___UINT8 LowParse.Spec.Int.parse_u8 \
+   0uy <: LP.bare_parser (EP.cstring EP.___UINT8 0uy)) s)]]]\n\
+  \  = string_parse s\n"
 
 (* The value of a byte array, which a reading of an integer of a computed
    width reads. *)
@@ -1099,7 +1210,10 @@ let rec fixed_prefix = function
 let pp_flat_is_3d ppf ~m items =
   let goal = "answer invalid valid (spec s) == flat invalid valid s" in
   let by = Fmt.str "by (WireGen.Tac.unfold_flat [\"%s\"])" m in
-  Fmt.pf ppf "@\n#push-options \"--z3rlimit 400 --fuel 1 --ifuel 1\"@\n";
+  (* A scan's value is a list of bytes, which Z3 takes apart with one more
+     inversion. *)
+  Fmt.pf ppf "@\n#push-options \"--z3rlimit 400 --fuel 1 --ifuel %d\"@\n"
+    (if tests items then 2 else 1);
   Fmt.pf ppf "let flat_is_3d #r invalid valid s =@\n";
   (match fixed_prefix items with
   | 0 -> Fmt.pf ppf "  assert (%s)@\n    %s@\n" goal by
@@ -1124,7 +1238,7 @@ let implementation ~codec ~m ~tag ~outputs items =
          friend %s@\n\
          @\n\
          open WireGen.Lib@\n\
-         %amodule P = WireGen.OCaml@\n\
+         %a%amodule P = WireGen.OCaml@\n\
          module LP = LowParse.Spec.Base@\n\
          module EP = EverParse3d.Prelude@\n\
          module U32 = FStar.UInt32@\n\
@@ -1138,10 +1252,13 @@ let implementation ~codec ~m ~tag ~outputs items =
         \      (EverParse3d.Interpreter.as_type (%s.def'____%s ()));@\n\
         \    Some (coerce_eq () v)@\n\
          @\n"
-        m open_ints items
+        m open_ints items open_runtime items
         (combinators
         ^ (if reads is_bytes items then byte_values else "")
-        ^ if rests items then all_bytes else "")
+        ^ (if scans (( = ) All) items then all_bytes else "")
+        ^
+        if scans (function Nul _ -> true | _ -> false) items then nul_terminated
+        else "")
         m tag (value_steps ~m) m tag;
       pp_answer ppf ~outputs items;
       pp_flat_is_3d ppf ~m items)
@@ -1153,6 +1270,10 @@ let files ~codec ~outputs ?(sets = []) (st : T.struct_) =
   if not (Names.is_identifier st.name) then
     fail_unsupported "the F* reading of the struct %S" st.name;
   let items = layout None st.fields in
+  if not (scans_first items) then
+    fail_unsupported
+      "the F* reading of a scan past the start of its record, which the check \
+       reads at an offset whose sign it leaves to its caller";
   let tag = Types.struct_tag_name st.name in
   [
     (codec ^ ".Flat.fsti", interface ~codec ~m:codec ~tag ~outputs ~sets items);

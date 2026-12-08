@@ -1254,3 +1254,26 @@ let sub_string (b:P.buf) (o n:P.int)
   : Pure string (requires 0 <= o /\ 0 <= n /\ o + n <= P.length b)
                 (ensures fun r -> r == Seq.slice b o (o + n))
   = Seq.slice b o (o + n)
+
+(* {1 Scans} [Unchecked.nul_end b o n], how many of the [n] bytes at [o]
+   the first zero ends, that byte included, or [-1]: of bytes in the
+   buffer, as [nul_in] reads them of a sequence, which the reading of 3D's
+   [zeroterm] reads too. *)
+
+let rec nul_in (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s})
+  : Tot (r:int{r == -1 \/ (1 <= r /\ r <= n)}) (decreases n)
+  = if n = 0 then -1
+    else if U8.v (Seq.index s o) = 0 then 1
+    else (let r = nul_in s (o + 1) (n - 1) in if r < 0 then -1 else r + 1)
+
+let rec nul_in_slice (s:bytes) (a:nat) (b:nat{a <= b /\ b <= Seq.length s})
+    (o:nat) (n:nat{o + n <= b - a})
+  : Lemma (ensures nul_in (Seq.slice s a b) o n == nul_in s (a + o) n)
+          (decreases n)
+          [SMTPat (nul_in (Seq.slice s a b) o n)]
+  = if n = 0 then () else nul_in_slice s a b (o + 1) (n - 1)
+
+let nul_end (b:P.buf) (o n:P.int)
+  : Pure P.int (requires 0 <= o /\ 0 <= n /\ o + n <= P.length b)
+               (ensures fun r -> r == nul_in b o n)
+  = nul_in b o n
