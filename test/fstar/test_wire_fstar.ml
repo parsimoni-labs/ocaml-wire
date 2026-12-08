@@ -774,6 +774,33 @@ let test_optional_or () =
   let fs = codec_files "Absent" c [ "v" ] in
   has ~what:"Absent.Flat.fsti" (file "Absent.Flat.fsti" fs) [ "  valid 42\n" ]
 
+(* The view of a byte string answers an OCaml string, the sequence of the
+   bytes it copies out of the buffer; the empty one where it lies past the
+   buffer. *)
+let test_strings () =
+  let c =
+    Wire.Codec.(
+      v "Str"
+        (fun a s -> (a, s))
+        [
+          (Wire.Field.v "a" Wire.uint16 $ fun (a, _) -> a);
+          ( Wire.Field.v "s" (Wire.byte_array ~size:(Wire.int 3)) $ fun (_, s) ->
+            s );
+        ])
+  in
+  let fs = codec_files "Str" c [ "a" ] in
+  List.iter
+    (fun name ->
+      has ~what:name (file name fs)
+        [
+          "let s (v:t{0 <= (v).off /\\ (v).off + 5 <= P.length (v).buf}) : \
+           R.string =";
+          "then R.empty_string else";
+          "let s : (s:P.int{0 <= s /\\ s + 3 <= P.length buf}) =";
+          "(R.sub_string buf s 3)";
+        ])
+    [ "Str.Step.fst"; "Str.OxStep.fst" ]
+
 let suite =
   ( "wire_fstar",
     [
@@ -799,4 +826,5 @@ let suite =
       Alcotest.test_case "floats" `Quick test_floats;
       Alcotest.test_case "optional of a default" `Quick test_optional_or;
       Alcotest.test_case "reads-back of a check" `Quick test_checked_back;
+      Alcotest.test_case "strings" `Quick test_strings;
     ] )
