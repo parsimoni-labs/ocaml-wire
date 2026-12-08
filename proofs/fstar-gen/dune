@@ -106,7 +106,8 @@
   (glob_files lib/*.fsti)
   (env_var EVERPARSE)
   (env_var WIRE_FSTAR_CACHE)
-  (env_var WIRE_PROVE_TIMEOUT))
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
  (action
   (run sh prove.sh codec gen Tiny)))
 
@@ -127,7 +128,8 @@
   (glob_files lib/*.fsti)
   (env_var EVERPARSE)
   (env_var WIRE_FSTAR_CACHE)
-  (env_var WIRE_PROVE_TIMEOUT))
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
  (action
   (run sh prove.sh codec gen Ethernet)))
 
@@ -148,7 +150,8 @@
   (glob_files lib/*.fsti)
   (env_var EVERPARSE)
   (env_var WIRE_FSTAR_CACHE)
-  (env_var WIRE_PROVE_TIMEOUT))
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
  (action
   (run sh prove.sh codec gen IPv4)))
 
@@ -169,7 +172,8 @@
   (glob_files lib/*.fsti)
   (env_var EVERPARSE)
   (env_var WIRE_FSTAR_CACHE)
-  (env_var WIRE_PROVE_TIMEOUT))
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
  (action
   (run sh prove.sh codec gen Clcw)))
 
@@ -190,7 +194,8 @@
   (glob_files lib/*.fsti)
   (env_var EVERPARSE)
   (env_var WIRE_FSTAR_CACHE)
-  (env_var WIRE_PROVE_TIMEOUT))
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
  (action
   (run sh prove.sh codec gen SpacePacket)))
 
@@ -211,7 +216,8 @@
   (glob_files lib/*.fsti)
   (env_var EVERPARSE)
   (env_var WIRE_FSTAR_CACHE)
-  (env_var WIRE_PROVE_TIMEOUT))
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
  (action
   (run sh prove.sh codec gen Span)))
 
@@ -232,7 +238,8 @@
   (glob_files lib/*.fsti)
   (env_var EVERPARSE)
   (env_var WIRE_FSTAR_CACHE)
-  (env_var WIRE_PROVE_TIMEOUT))
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
  (action
   (run sh prove.sh codec gen Gate)))
 
@@ -253,7 +260,8 @@
   (glob_files lib/*.fsti)
   (env_var EVERPARSE)
   (env_var WIRE_FSTAR_CACHE)
-  (env_var WIRE_PROVE_TIMEOUT))
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
  (action
   (run sh prove.sh codec gen Dispatch)))
 
@@ -274,7 +282,8 @@
   (glob_files lib/*.fsti)
   (env_var EVERPARSE)
   (env_var WIRE_FSTAR_CACHE)
-  (env_var WIRE_PROVE_TIMEOUT))
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
  (action
   (run sh prove.sh codec gen Region)))
 
@@ -298,7 +307,8 @@
   (glob_files lib/*.fsti)
   (env_var EVERPARSE)
   (env_var WIRE_FSTAR_CACHE)
-  (env_var WIRE_PROVE_TIMEOUT))
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
  (action
   (run sh prove.sh refused gen IPv4Mutant)))
 
@@ -319,7 +329,8 @@
   (glob_files lib/*.fsti)
   (env_var EVERPARSE)
   (env_var WIRE_FSTAR_CACHE)
-  (env_var WIRE_PROVE_TIMEOUT))
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
  (action
   (run sh prove.sh refused gen ClcwStepMutant)))
 
@@ -340,7 +351,8 @@
   (glob_files lib/*.fsti)
   (env_var EVERPARSE)
   (env_var WIRE_FSTAR_CACHE)
-  (env_var WIRE_PROVE_TIMEOUT))
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
  (action
   (run sh prove.sh refused gen TinyOxMutant)))
 
@@ -361,7 +373,8 @@
   (glob_files lib/*.fsti)
   (env_var EVERPARSE)
   (env_var WIRE_FSTAR_CACHE)
-  (env_var WIRE_PROVE_TIMEOUT))
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
  (action
   (run sh prove.sh refused gen RegionFramesMutant)))
 
@@ -382,7 +395,8 @@
   (glob_files lib/*.fsti)
   (env_var EVERPARSE)
   (env_var WIRE_FSTAR_CACHE)
-  (env_var WIRE_PROVE_TIMEOUT))
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
  (action
   (run sh prove.sh refused gen RegionSwapMutant)))
 
@@ -440,6 +454,7 @@
   ../../scripts/fstar-gen/prove.exe
   ../../fuzz/diff/fstar/fstar
   (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY)
   (env_var WIRE_PROVE_JOBS)
   (env_var WIRE_PROVE_SHARD))
  (action
