@@ -48,6 +48,15 @@ val ocaml_label : ?oxcaml:bool -> string -> string
     the keywords. [oxcaml] (default [true]) escapes OxCaml's keywords too, so
     the name is valid on either compiler. *)
 
+val labels : string option list -> string option list
+(** [labels names] is the label of each field of a record, [names] its fields'
+    names in order ([None] for an anonymous field, which has no label): the
+    {!ocaml_label} of its name, unless a field before it in [names] has that
+    label, in which case the first of [<label>_2], [<label>_3], ... that is the
+    {!ocaml_label} of no name of [names] and the label of no field before it. A
+    field's label is distinct from those of the other fields, and a field no
+    other one shares its {!ocaml_label} with keeps it. *)
+
 val rust_ident : string -> string
 (** [rust_ident name] is the Rust field or function name for [name]:
     lower-cased, with any character outside a Rust identifier replaced by [_],

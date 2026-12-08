@@ -635,6 +635,24 @@ and close group rest =
         }
       :: layout None rest
 
+(* The reading names an output after its field's name alone, so it has no
+   model of a record two of whose fields' names lower-case alike, which the
+   module labels apart ({!Names.labels}). *)
+let layout group fields =
+  let named =
+    List.concat
+      (List.mapi
+         (fun i (T.Field f) ->
+           Option.to_list (Option.map (fun n -> ((i, n), label n)) f.field_name))
+         fields)
+  in
+  (match Names.clash named with
+  | Some ((_, a), (_, b), _) ->
+      fail_unsupported "the F* reading of the fields %s and %s, of one label" a
+        b
+  | None -> ());
+  layout group fields
+
 (* {2 Printing} *)
 
 let rec refs : type a. a T.expr -> string list = function

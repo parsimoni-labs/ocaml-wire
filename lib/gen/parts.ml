@@ -128,36 +128,7 @@ let record_plan ~maps c =
   | [ Prefix (_, n) ] | [ Prefix (_, n); Test _ ] -> (plan, n)
   | _ -> fail_unsupported "its size is not fixed"
 
-(* The records a field of type [t] holds. *)
-let rec held : type a. a T.typ -> T.struct_ list = function
-  | T.Codec { codec_struct; _ } -> [ codec_struct ]
-  | T.Optional { inner; _ } -> held inner
-  | T.Single_elem { elem; _ } -> held elem
-  | T.Where { inner; _ } -> held inner
-  | T.Array { elem; _ } -> held elem
-  | T.Repeat { elem; _ } -> held elem
-  | _ -> []
-
-(* Two fields of one record whose labels are one OCaml name would define it
-   twice, as accessors and in the record type of its values, whatever their
-   types. *)
-let rec labels_apart (s : T.struct_) =
-  let named =
-    List.filter_map
-      (fun (i, T.Field f) ->
-        Option.map (fun n -> ((i, n), label n)) f.field_name)
-      (List.mapi (fun i f -> (i, f)) s.fields)
-  in
-  (match Names.clash named with
-  | Some ((_, g), (_, f), n) ->
-      fail_unsupported "fields %S and %S both define %s" g f n
-  | None -> ());
-  List.iter
-    (fun (T.Field f) -> List.iter labels_apart (held f.field_typ))
-    s.fields
-
 let walk_plan c =
-  labels_apart (Gen.to_struct c);
   let plan = planned (fun () -> Plan.v c) in
   (match
      Names.clash (List.map (fun (o : output) -> (o.id, o.name)) plan.outputs)
@@ -296,15 +267,15 @@ let rec placed around = function
 
 (* A step of a path matches a member by its accessor's name, or by the
    codec's name of its field. *)
-let matches ~fields c m =
+let matches ~fields (r : Records.record) c m =
   if not fields then Records.member_name m = c
   else
     match m with
     | Records.Scalar { field; _ } -> field.name = c
     | Sub { sub = { path = Some p; _ }; _ } ->
-        List.nth_opt (List.rev p) 0 = Some (label c)
+        List.nth_opt (List.rev p) 0 = Some (field_label r.struct_ c)
     | Choice { switch = { path = Some p; _ }; _ } ->
-        List.nth_opt (List.rev p) 0 = Some (label c)
+        List.nth_opt (List.rev p) 0 = Some (field_label r.struct_ c)
     | Present _ | Sub _ | Bytes _ | Elements _ | Choice _ | Result _ -> false
 
 (* The output of the scalar body of the case of the casetype or union [m] a
@@ -329,7 +300,7 @@ let case_output ~path m leaf =
 let resolve_path ~fields (views : Records.t) path steps =
   let global prefix n = if prefix = "" then n else prefix ^ "_" ^ n in
   let member (r : Records.record) c =
-    List.find_opt (matches ~fields c) r.members
+    List.find_opt (matches ~fields r c) r.members
   in
   let rec go prefix r layers names = function
     | [] -> fail "the fold path %S names no field" path
@@ -530,7 +501,7 @@ let fold_arg plan (views : Records.t) path =
   let text, steps, fields = path_steps path in
   match steps with
   | [ c ] -> (
-      match List.find_opt (matches ~fields c) views.root.members with
+      match List.find_opt (matches ~fields views.root c) views.root.members with
       | Some (Records.Choice _ as m) -> choice_arg plan views text m
       | _ -> scalar_arg plan views path)
   | _ -> scalar_arg plan views path
@@ -560,19 +531,20 @@ let fold_of (plan : Plan.t) views (spec : spec) =
 
 (* {1 The reductions} *)
 
-(* The fields at the top of [plan] that hand out a value, by codec name: a
-   field of a record the codec holds is named after its path. *)
-let rec top = function
+(* The fields at the top of the plan of [s] that hand out a value, by codec
+   name: a field of a record the codec holds is named after its path. *)
+let rec top s = function
   | [] -> []
   | Prefix (fields, _) :: rest ->
       List.filter_map
         (fun (f : field) ->
           match f.output with
-          | Some (o : output) when o.name = label f.name -> Some (f.name, (f, o))
+          | Some (o : output) when o.name = field_label s f.name ->
+              Some (f.name, (f, o))
           | _ -> None)
         fields
-      @ top rest
-  | _ :: rest -> top rest
+      @ top s rest
+  | _ :: rest -> top s rest
 
 (* Each field [t] reads, by codec name, with its field and output in
    [plan]. *)
@@ -581,7 +553,7 @@ let reads (s : T.struct_) (plan : Plan.t) (t : reduce) =
   let ranges = Reduce.fields s in
   (try Reduce.check ~field:(fun n -> List.assoc_opt n ranges) r
    with Invalid_argument why -> fail "the reduction %s: %s" t.name why);
-  let top = top plan.nodes in
+  let top = top s plan.nodes in
   List.map
     (fun n ->
       match List.assoc_opt n top with

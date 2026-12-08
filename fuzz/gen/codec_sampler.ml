@@ -226,9 +226,9 @@ let sample_leaf rng drawn =
    sub-codecs apart, since a projection keys its typedefs by name. *)
 (* Field names a code generator can trip on, in groups. Every generator
    escapes the keywords of its target injectively and folds case where its
-   target does, and refuses, naming both fields, two names that still spell
-   one identifier (see [Wire.Private.Names]); which lane refuses a group
-   is noted against it. The EverParse lane drops what it refuses with
+   target does; the OCaml lane labels two names that still spell one
+   identifier apart, the others refuse them, naming both fields (see
+   [Wire.Private.Names]); which lane refuses a group is noted against it. The EverParse lane drops what it refuses with
    [Diff_codecs.Name_clash]; the OCaml lane counts a name clash as an expected
    refusal. *)
 let sampler_name_groups =
@@ -247,8 +247,9 @@ let sampler_name_groups =
     [ "cast" ];
     (* Keywords of 3D, F* and C, escaped apart: accepted by both lanes. *)
     [ "end"; "typeof"; "int"; "string" ];
-    (* Two names one case fold spells alike: refused by both lanes (the visitor's
-       [_IDX_] macro, the stubs' and the OCaml lane's label). *)
+    (* Two names one case fold spells alike: refused by the EverParse lane (the
+       visitor's [_IDX_] macro and the stubs' label), labelled apart by the
+       OCaml lane ([x] and [x_2], [Names.labels]). *)
     [ "X"; "x" ];
     (* A keyword next to its escape, which the escape keeps apart ([done_]
        and [done__]): accepted by both lanes. *)

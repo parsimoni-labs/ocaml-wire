@@ -341,6 +341,11 @@ experimental. everparse-asn1 and evercddl verify them.
   tag has no enum. The default case is `Default`, which also carries the tag
   (#637, @samoht)
 
+- `Wire_ocaml` and `Wire_rust` generate a record with two fields whose names
+  lower-case alike, such as `X` and `x`, which they refused. The later field
+  is named `x_2`, or the next free `x_<n>`, in the record type, the accessors,
+  the setters and the fold labels (@samoht)
+
 - The input parameters of a codec are labelled arguments of the generated
   `check`, `decode`, `encode` and `size` (and the Rust `validate`). Its
   output parameters are accessors of the view. Its actions run in `check`

@@ -23,27 +23,41 @@ let write file s =
 
 let ident = Wire.Private.Names.rust_ident
 
+(* Each field name of [r] with its label, {!Wire.Private.Names.labels}. *)
+let labels (r : V.record) =
+  let names =
+    List.map (fun (Wire.Private.Types.Field f) -> f.field_name) r.struct_.fields
+  in
+  List.filter_map
+    (function Some n, Some l -> Some (n, l) | _ -> None)
+    (List.combine names (Wire.Private.Names.labels names))
+
 (* The codec name of the field of [r] whose OCaml label is [label]. *)
-let name_of (r : V.record) label =
-  List.find_map
-    (fun (Wire.Private.Types.Field f) ->
-      match f.field_name with
-      | Some n when Wire.Private.Names.ocaml_label n = label -> Some n
-      | _ -> None)
-    r.struct_.fields
+let name_of r label =
+  List.find_map (fun (n, l) -> if l = label then Some n else None) (labels r)
   |> Option.get
 
+(* The Rust name of the field [n] of [r], as {!Wire_rust} documents: [ident n],
+   or [ident] of its label where an earlier field's name lower-cases alike, and
+   [suffix] after it. *)
+let rust_name ?(suffix = "") r n =
+  match List.assoc_opt n (labels r) with
+  | Some l when l <> Wire.Private.Names.ocaml_label n -> ident (l ^ suffix)
+  | _ -> ident (n ^ suffix)
+
 (* The Rust accessor of [m], named after its field as {!Wire_rust} documents:
-   [ident n] for the field [n], [ident (n ^ "_present")] for its presence. *)
+   [rust_name n] for the field [n], [rust_name ~suffix:"_present" n] for its
+   presence. *)
 let accessor (r : V.record) (m : V.member) =
   match m with
-  | Scalar { field; _ } -> ident field.name
-  | Bytes { label; _ } | Elements { label; _ } -> ident (name_of r label)
-  | Sub { sub; _ } -> ident (name_of r (List.hd (Option.get sub.path)))
+  | Scalar { field; _ } -> rust_name r field.name
+  | Bytes { label; _ } | Elements { label; _ } -> rust_name r (name_of r label)
+  | Sub { sub; _ } -> rust_name r (name_of r (List.hd (Option.get sub.path)))
   | Present { presence; _ } ->
       let l = Filename.chop_suffix presence.name "_present" in
-      ident (name_of r l ^ "_present")
-  | Choice { switch; _ } -> ident (name_of r (List.hd (Option.get switch.path)))
+      rust_name ~suffix:"_present" r (name_of r l)
+  | Choice { switch; _ } ->
+      rust_name r (name_of r (List.hd (Option.get switch.path)))
   | Result { field; _ } -> ident field.name
 
 (* The Rust variant of each case of a casetype or a union, as {!Wire_rust}
@@ -110,7 +124,8 @@ let element_int (all : V.t) (e : P.elems) x =
         List.filter_map
           (function
             | V.Scalar { field; _ } when is_int field ->
-                Fmt.kstr Option.some "%s.%s() as i64" x (ident field.name)
+                Fmt.kstr Option.some "%s.%s() as i64" x
+                  (rust_name sr field.name)
             | _ -> None)
           sr.members
       in
@@ -358,7 +373,9 @@ let case ~group ~structured ~id label c =
   in
   let settable =
     List.map
-      (fun (_, (f : P.field)) -> (ident f.name, "set_" ^ ident f.name))
+      (fun (_, (f : P.field)) ->
+        let n = rust_name all.root f.name in
+        (n, "set_" ^ n))
       (V.settable all.root)
   in
   let fixed = Option.is_some (Wire.Codec.fixed_size c) in

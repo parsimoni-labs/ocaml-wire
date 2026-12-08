@@ -363,7 +363,11 @@ val outputs : 'r Wire.Codec.t -> (string * bool) list
     lower-cased, any character other than a letter, a digit or ['_'] turned into
     ['_'], prefixed with ["f_"] when that is empty or starts with a digit, and
     suffixed with ['_'] when it is a keyword of OCaml or of OxCaml, so the code
-    for the default target compiles on an OxCaml compiler too. Raises
+    for the default target compiles on an OxCaml compiler too. Where two fields
+    of one record get one label, as [X] and [x] do, the first keeps it and each
+    later one takes the first of [<label>_2], [<label>_3], ... that no field of
+    the record gets: [X] and [x] are [x] and [x_2], in its record type, its
+    accessors, its setters and the labels of its folds. Raises
     [Invalid_argument] for a codec no fold covers. *)
 
 (** The views of a module, its accessors as the tests and the proofs name them.

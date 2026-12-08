@@ -29,9 +29,8 @@ module C = Lower_check
 
 let named (s : T.struct_) =
   List.filter_map
-    (fun (T.Field f as fld) ->
-      Option.map (fun n -> (Names.ocaml_label n, fld)) f.field_name)
-    s.fields
+    (fun (fld, l) -> Option.map (fun l -> (l, fld)) l)
+    (List.combine s.fields (Plan.labels s))
 
 let member (r : R.record) p = List.find_opt p r.members
 
