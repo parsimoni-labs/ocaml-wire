@@ -619,11 +619,11 @@ let param_size =
   let data_len = 4 in
   let strategy =
     {
-      positive = (fun env -> Wire.Param.bind_by_name "n" data_len env);
+      positive = (fun env -> Wire.Private.Param.bind_by_name "n" data_len env);
       fuzz =
         Alcobar.map
           Alcobar.[ Alcobar.uint8 ]
-          (fun k env -> Wire.Param.bind_by_name "n" k env);
+          (fun k env -> Wire.Private.Param.bind_by_name "n" k env);
     }
   in
   let positive =

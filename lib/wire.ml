@@ -208,6 +208,10 @@ module Private = struct
   module Input_end = Input_end
   module Types = Types
 
+  module Param = struct
+    let bind_by_name = Param.bind_by_name
+  end
+
   module Reduce = struct
     include Reduce_impl
 

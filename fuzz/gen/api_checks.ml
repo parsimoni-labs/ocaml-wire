@@ -340,8 +340,11 @@ let check_param_codec f_meta =
   in
   let env = Wire.Codec.env codec |> Param.bind p_in (UInt8.v 9) in
   check_int "Param.get input" 9 (UInt8.to_int (Param.get env p_in));
-  let env_by_name = Wire.Codec.env codec |> Param.bind_by_name "Limit" 8 in
-  check_int "Param.bind_by_name" 8 (UInt8.to_int (Param.get env_by_name p_in));
+  let env_by_name =
+    Wire.Codec.env codec |> Wire.Private.Param.bind_by_name "Limit" 8
+  in
+  check_int "Wire.Private.Param.bind_by_name" 8
+    (UInt8.to_int (Param.get env_by_name p_in));
   let buf = bytes_of_octets [ 7; 1 ] in
   (match Wire.Codec.decode ~env codec buf ~off:0 with
   | Ok _ -> check_int "Param.get output" 7 (UInt8.to_int (Param.get env p_out))
