@@ -219,12 +219,13 @@ let bit inner =
     adversarial_value = None;
   }
 
-let array_seq n inner = array_sized (Wire.array_seq Wire.seq_list) n inner
+let array_seq n inner =
+  array_sized (Wire.array_seq Wire.Private.Types.seq_list) n inner
 
 let repeat_seq ?(name = "_rep_seq") ~bytes inner =
   repeat_sized name
     (fun ~size typ ->
-      Wire.Field.repeat_seq "_items" ~seq:Wire.seq_list ~size typ)
+      Wire.Field.repeat_seq "_items" ~seq:Wire.Private.Types.seq_list ~size typ)
     ~bytes inner
 
 (* Two-uint8 record where the second field's [~where] references
@@ -492,7 +493,11 @@ let build_expr_ops_pred a b =
   in
   let bw = E.(a land Wire.int 0xFF lor (a lxor a)) in
   let shifted = E.((a lsl Wire.int 0) lsr Wire.int 0) in
-  let casts = E.(to_uint8 a + to_uint16 b + to_uint32 a + to_uint64 b) in
+  let casts =
+    E.(
+      to_uint8 a + to_uint16 b + to_uint32 a
+      + Wire.Private.Types.Expr.to_uint64 b)
+  in
   E.(
     arith >= Wire.int 0
     && bw >= Wire.int 0

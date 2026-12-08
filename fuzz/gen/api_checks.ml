@@ -40,8 +40,8 @@ let construction_guard_cases label =
             Wire.Field.repeat "Empty" ~size:(Wire.int 1) Wire.empty));
     const_case (label ^ " repeat_seq empty") (fun () ->
         expect_invalid "repeat_seq empty" (fun () ->
-            Wire.Field.repeat_seq "Empty" ~seq:Wire.seq_list ~size:(Wire.int 1)
-              Wire.empty));
+            Wire.Field.repeat_seq "Empty" ~seq:Wire.Private.Types.seq_list
+              ~size:(Wire.int 1) Wire.empty));
   ]
 
 let check_all_zeros_semantic label () =

@@ -61,11 +61,11 @@ val bit : 'a t -> bool t
 
 val array_seq : int -> 'a t -> 'a list t
 (** [array_seq n inner] generates for
-    [Wire.array_seq Wire.seq_list ~len:(Wire.int n) inner.typ]. *)
+    [Wire.array_seq Wire.Private.Types.seq_list ~len:(Wire.int n) inner.typ]. *)
 
 val repeat_seq : ?name:string -> bytes:int -> 'a t -> 'a list t
 (** [repeat_seq ~bytes inner] generates for
-    [Field.repeat_seq ~seq:seq_list ~size:(...)]. *)
+    [Field.repeat_seq ~seq:Wire.Private.Types.seq_list ~size:(...)]. *)
 
 val field_anon : (Wire.UInt8.t * Wire.UInt8.t) t
 (** [field_anon] exercises [Wire.Field.anon]. *)
@@ -107,7 +107,7 @@ val if_then_else : (Wire.UInt8.t * string) t
 
 val sizeof : (Wire.UInt8.t * Wire.UInt8.t) t
 (** [sizeof] is a two-uint8 codec whose second field's [~where] references
-    [Wire.sizeof_this] / [Wire.field_pos] / [Wire.sizeof]. *)
+    [Wire.sizeof_this] and [Wire.sizeof]. *)
 
 val optional_dynamic : (Wire.UInt8.t * Wire.UInt16.t option) t
 (** [optional_dynamic] is a codec with

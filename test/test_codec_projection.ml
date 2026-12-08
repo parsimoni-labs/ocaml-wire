@@ -27,7 +27,8 @@ let test_reject_zero_width_element () =
     (raises_invalid (fun () -> array ~len:(int 3) empty));
   Alcotest.(check bool)
     "array_seq over empty rejected" true
-    (raises_invalid (fun () -> array_seq seq_list ~len:(int 3) empty));
+    (raises_invalid (fun () ->
+         array_seq Wire.Private.Types.seq_list ~len:(int 3) empty));
   (* A byte-budget list of a 0-width element does not extract either, so
      [Field.repeat] over [empty] is rejected like [array], not silently built. *)
   Alcotest.(check bool)
@@ -61,7 +62,10 @@ let test_array_rejects_zero_width_span () =
     (array_rejects (byte_array ~size:Expr.(int 1 - int 1)));
   Alcotest.(check bool)
     "array_seq over byte_array of size 0" true
-    (match array_seq seq_list ~len:(int 2) (byte_array ~size:(int 0)) with
+    (match
+       array_seq Wire.Private.Types.seq_list ~len:(int 2)
+         (byte_array ~size:(int 0))
+     with
     | _ -> false
     | exception Invalid_argument _ -> true);
   (* A varint sized by [sizeof] stays symbolic (constant folding leaves [Sizeof]
@@ -173,7 +177,7 @@ let test_nested_at_most_over_array () =
         [
           Field.v "xs"
             (nested_at_most ~size:(int 16)
-               (array_seq seq_list ~len:(int 2) uint64be))
+               (array_seq Wire.Private.Types.seq_list ~len:(int 2) uint64be))
           $ Fun.id;
         ]
   in
@@ -309,7 +313,7 @@ let test_repeat_rejects_zero_width_span () =
   Alcotest.(check bool)
     "repeat_seq over byte_array of size 0" true
     (match
-       Field.repeat_seq "items" ~seq:seq_list ~size:(int 4)
+       Field.repeat_seq "items" ~seq:Wire.Private.Types.seq_list ~size:(int 4)
          (byte_array ~size:(int 0))
      with
     | _ -> false
@@ -363,7 +367,8 @@ let test_array_reject_nonprojectable_element () =
   Alcotest.(check bool)
     "array_seq over nested_at_most rejected" true
     (raises_invalid (fun () ->
-         array_seq seq_list ~len:(int 2) (nested_at_most ~size:(int 4) uint8)));
+         array_seq Wire.Private.Types.seq_list ~len:(int 2)
+           (nested_at_most ~size:(int 4) uint8)));
   Alcotest.(check bool)
     "array over byte_array_where rejected" true
     (raises_invalid (fun () ->

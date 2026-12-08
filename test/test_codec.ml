@@ -1078,7 +1078,8 @@ let test_size_misuse_reports_itself () =
         [
           (f_diag_len $ fun x -> UInt8.v (String.length x));
           Field.v "body"
-            (byte_array ~size:Expr.(Field.ref f_diag_len + field_pos))
+            (byte_array
+               ~size:Expr.(Field.ref f_diag_len + Wire.Private.Types.field_pos))
           $ Fun.id;
         ]
   with

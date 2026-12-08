@@ -588,8 +588,8 @@ let repeat_seq_budget_codec =
     Codec.
       [
         (f_total $ fun xs -> UInt16.v (2 * List.length xs));
-        ( Field.repeat_seq "items" ~seq:seq_list ~size:(Field.ref f_total)
-            uint16be
+        ( Field.repeat_seq "items" ~seq:Wire.Private.Types.seq_list
+            ~size:(Field.ref f_total) uint16be
         $ fun xs -> xs );
       ]
 

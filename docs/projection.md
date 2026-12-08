@@ -92,7 +92,7 @@ a 4-bit field stays as written, `a << 2` over a `UINT8` becomes
 is refused when 3d.exe would reject it: a range past 64 bits, a subtraction
 that can go below zero, a divisor that can be zero, a shift amount that can
 reach the width of its type, a narrowing cast that can lose bits, a negative
-literal, `field_pos`. It is also refused where the C and OCaml would
+literal. It is also refused where the C and OCaml would
 disagree: `lnot`, which 3D complements within its type and OCaml over a
 native int, except in `x land lnot m` with `x` inside the type of `m`; any
 use of a signed field but a comparison with a literal, which projects in
@@ -133,8 +133,7 @@ narrowed (`*out = ((UINT8) x)` after `x <= 200`), and any other is refused:
 constant F* knows: it is narrowed the same way when the bytes of the fields
 before the first of variable size fit the output (a bitfield counts its whole
 word, so this bounds it from above), and refused past them. No
-expression reads an output, which 3D holds as a pointer, nor `field_pos`,
-which 3D reads only into a `var`. 3D declares the bitfields of a word from
+expression reads an output, which 3D holds as a pointer. 3D declares the bitfields of a word from
 its least significant bit, so where the codec's bit order is the reverse an
 action reads only the bitfields the codec declares after its own, and one that
 reads an earlier one is refused. A 3D `if` ends its action, so the
