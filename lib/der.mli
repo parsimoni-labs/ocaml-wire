@@ -23,9 +23,6 @@ val eof : at:int -> expected:int -> int -> 'a
 (** [eof ~at ~expected lim] stops at [expected] bytes needed at [at], before the
     limit [lim]. *)
 
-val in_component : string -> (unit -> 'a) -> 'a
-(** [in_component name f] is [f ()], its parse error named under [name]. *)
-
 val cannot_write : ('a, Format.formatter, unit, 'b) format4 -> 'a
 (** [cannot_write fmt] raises [Invalid_argument] for a value DER cannot write.
 *)

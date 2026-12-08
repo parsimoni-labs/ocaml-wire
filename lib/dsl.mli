@@ -788,6 +788,10 @@ val place : at:int -> parse_error -> 'a
 (** [place ~at e] stops at [e], at byte [at] when [e] is {!unplaced}: an error
     already placed keeps its offset. *)
 
+val within : string -> (unit -> 'a) -> 'a
+(** [within name f] is [f ()], the error it stops at found under the field
+    [name]. *)
+
 val relocate_at : at:int -> (unit -> 'a) -> 'a
 (** [relocate_at ~at f] runs [f], and {!place}s at [at] the error it stops at.
 *)

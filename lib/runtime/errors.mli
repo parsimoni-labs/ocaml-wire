@@ -64,10 +64,6 @@ val invalid_tag : at:int -> field:string -> int -> 'a
 val where_clause : at:int -> 'a
 (** [where_clause ~at] raises a violated where clause of the record at [at]. *)
 
-val relocate : at:int -> field:string list -> Error.t -> 'a
-(** [relocate ~at ~field e] raises [e] as found at [at] in [field]: where a
-    codec reports an overflow in a field's constraint or a where clause. *)
-
 (** {1 Records a field holds}
 
     What the walk that finds the error of a record calls on the error found in a

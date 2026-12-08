@@ -174,6 +174,13 @@ let map_decode ~index_bound decode =
         try decode v
         with exn when is_parse_error exn -> place ~at (parse_error_of exn))
 
+(* [within name f] runs [f], the error it stops at found under the field
+   [name]. *)
+let within name f =
+  try f ()
+  with exn when is_parse_error exn ->
+    raise_parse_error (Errors.within name (parse_error_of exn))
+
 (* Only a carrier wider than the native int can raise on the way to its
    integer view, and the handler is installed only for those, so a byte- or
    word-wide read pays nothing. *)

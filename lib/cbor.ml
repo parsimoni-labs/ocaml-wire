@@ -677,12 +677,6 @@ let int64_of_head (h : Cbor_det.head) =
   | 1 when Int64.compare h.arg 0L >= 0 -> Some (Int64.lognot h.arg)
   | _ -> None
 
-let in_member name f =
-  try f ()
-  with exn when Types.is_parse_error exn ->
-    let e = Types.parse_error_of exn in
-    Types.raise_parse_error (Errors.within name e)
-
 let attempt f =
   match f () with
   | v -> Some v
@@ -823,7 +817,7 @@ and locate_tuple : type r. r group -> bytes -> int -> int -> slot array * int =
       match e.kind with
       | Elem t ->
           if left = 0 then fail ~at:p;
-          let p' = in_member e.name (fun () -> check t buf p lim) in
+          let p' = Types.within e.name (fun () -> check t buf p lim) in
           slots.(i) <- Span (p, p');
           go (i + 1) p' (left - 1)
       | Elem_opt t -> (
@@ -863,7 +857,7 @@ and locate_record : type r. r group -> bytes -> int -> int -> slot array * int =
     (fun i (Entry en) ->
       match en.kind with
       | Mem _ when match slots.(i) with Absent -> true | _ -> false ->
-          in_member en.name (fun () -> fail ~at:s)
+          Types.within en.name (fun () -> fail ~at:s)
       | Keep_unknown _ -> slots.(i) <- Pairs (List.rev !unknown)
       | _ -> ())
     entries;
@@ -908,7 +902,7 @@ and take_exclusive : type a.
     | Member m :: rest ->
         if is_literal buf ks ke m.key then begin
           (match slots.(i) with Absent -> () | _ -> fail ~at:ks);
-          ignore (in_member name (fun () -> check m.typ buf ke ve) : int);
+          ignore (Types.within name (fun () -> check m.typ buf ke ve) : int);
           slots.(i) <- Chosen (j, ke, ve);
           true
         end
