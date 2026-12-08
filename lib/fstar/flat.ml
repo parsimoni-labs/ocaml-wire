@@ -501,6 +501,7 @@ and optional_or ~name present field value =
       | _ ->
           fail_unsupported "the F* reading of the field %s, an optional field"
             name)
+
 (* A casetype: its tag, a word 3D reads first, then the body the tag
    selects, as 3D's casetype on it tests its cases in order; one with no
    default refuses every other tag. *)
@@ -771,6 +772,7 @@ let scan r ~lim c pos =
          if R.nul_in s %s %d < 0 then invalid () else@\n"
         lim (pos_text next) at n;
       next
+
 (* The value [env] binds to the name [n]. *)
 let bound env n =
   match List.assoc_opt n env with

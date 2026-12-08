@@ -896,6 +896,7 @@ let test_all_zeros () =
   has ~what:"Zeros.Flat.fst" (file "Zeros.Flat.fst" fs)
     [ "let rec zeros_parse"; "--ifuel 2" ];
   has ~what:"Zeros.Step.fst" (file "Zeros.Step.fst" fs) [ "(R.zeros buf " ]
+
 (* A casetype is read as its tag, then the body of the case the tag
    selects, tested in order; the value 3D's parser builds of it holds each
    case as the casetype on its test, with a value in both cases. *)
