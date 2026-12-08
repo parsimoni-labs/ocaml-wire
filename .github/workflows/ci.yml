@@ -529,9 +529,11 @@ jobs:
   # checks. One codec at a time, 43 of the 134 took 148 minutes on an
   # 18-core arm64 Mac under a load of 40, so all of them nearly eight hours:
   # inside everparse-c they ran it past its 180 minutes. Four jobs check a
-  # quarter of the codecs each (WIRE_PROVE_SHARD), two at a time: one module
-  # can take 10 GB of the runner's 16 (C254.Flat.fst did on that Mac before
-  # its 900 s ran out), and three at a time lost a runner.
+  # quarter of the codecs each (WIRE_PROVE_SHARD), two at a time. Each module
+  # gets its share of the runner's memory, 6 GB of the 16 at two at a time
+  # (prove.exe share): C254.Flat.fst held 11 GB in F* alone, and a module
+  # past its share fails by name with "memory" where two such lost the
+  # runner with no word of either.
   fstar-diff:
     runs-on: ubuntu-latest
     timeout-minutes: 360
