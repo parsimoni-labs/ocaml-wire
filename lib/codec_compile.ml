@@ -1278,16 +1278,30 @@ let union_case_plain : type a k w.
   let encode = build_field_encoder_ctx cb_inner in
   let check = elem_check cb_inner in
   let is_default = Option.is_none cb_tag in
+  (* [read_elem] reads where it is told, so the body is bounded first, as a
+     bound case's is: bytes written after a check can select a case, or place
+     the union, past their end. *)
+  let body =
+    match field_wire_size cb_inner with
+    | Some sz ->
+        fun runtime input_end buf off ->
+          check_span_bounds input_end ~first:off ~sz;
+          read_elem cb_inner runtime input_end buf off
+    | None ->
+        fun runtime input_end buf off ->
+          check_span_bounds input_end ~first:off
+            ~sz:(elem_size_of cb_inner runtime input_end buf off);
+          read_elem cb_inner runtime input_end buf off
+  in
   {
     read =
       (match cb_tag with
       | Some t ->
           fun _n runtime input_end buf _base off ->
-            cb_inject t (read_elem cb_inner runtime input_end buf off)
+            cb_inject t (body runtime input_end buf off)
       | None ->
           fun n runtime input_end buf _base off ->
-            cb_inject (Types.of_int tag n)
-              (read_elem cb_inner runtime input_end buf off));
+            cb_inject (Types.of_int tag n) (body runtime input_end buf off));
     size =
       (fun runtime input_end buf _base off ->
         elem_size_of cb_inner runtime input_end buf off);
