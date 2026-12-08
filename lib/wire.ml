@@ -18,7 +18,6 @@ let param_c_type (p : param) =
   let (Types.Pack_typ t) = p.param_typ in
   Types.c_type_of t
 
-let _field_ref = Types.ref
 let map ~decode ~encode inner = Types.map decode encode inner
 let bit = Types.bool
 let empty = Types.unit
@@ -109,47 +108,30 @@ let codec (c : 'r Codec.t) : 'r typ =
   let codec_size_of_value = Codec.encoded_size_ctx c in
   let codec_min_size = Codec.min_size c in
   let codec_ref = Codec.embed_ref c in
-  match Codec.wire_size_info_ctx c with
-  | `Fixed n ->
-      Codec
-        {
-          codec_name = Codec.name c;
-          codec_id = Codec.id c;
-          codec_decode;
-          codec_validate;
-          codec_validate_sized;
-          codec_check_end;
-          codec_walk;
-          codec_encode;
-          codec_fixed_size = Some n;
-          codec_min_size;
-          codec_size_of = (fun _ctx _input_end _buf _off -> n);
-          codec_size_of_value;
-          codec_field_readers;
-          codec_returns_slice;
-          codec_struct;
-          codec_ref;
-        }
-  | `Variable size_of ->
-      Codec
-        {
-          codec_name = Codec.name c;
-          codec_id = Codec.id c;
-          codec_decode;
-          codec_validate;
-          codec_validate_sized;
-          codec_check_end;
-          codec_walk;
-          codec_encode;
-          codec_fixed_size = None;
-          codec_min_size;
-          codec_size_of = size_of;
-          codec_size_of_value;
-          codec_field_readers;
-          codec_returns_slice;
-          codec_struct;
-          codec_ref;
-        }
+  let codec_fixed_size, codec_size_of =
+    match Codec.wire_size_info_ctx c with
+    | `Fixed n -> (Some n, fun _ctx _input_end _buf _off -> n)
+    | `Variable size_of -> (None, size_of)
+  in
+  Codec
+    {
+      codec_name = Codec.name c;
+      codec_id = Codec.id c;
+      codec_decode;
+      codec_validate;
+      codec_validate_sized;
+      codec_check_end;
+      codec_walk;
+      codec_encode;
+      codec_fixed_size;
+      codec_min_size;
+      codec_size_of;
+      codec_size_of_value;
+      codec_field_readers;
+      codec_returns_slice;
+      codec_struct;
+      codec_ref;
+    }
 
 type ('elt, 'seq) seq_map = ('elt, 'seq) Types.seq_map =
   | Seq_map : {
