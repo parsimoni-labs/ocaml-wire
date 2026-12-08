@@ -11,8 +11,8 @@ type t =
   | Closure  (** A [Fun] but the fold's visitor. *)
   | Lanes  (** The type [Lanes] and the node [Lane]. *)
   | Checked_op
-      (** [Checked] of an operation but addition, subtraction and
-          multiplication. *)
+      (** [Checked] of an operation but addition, subtraction and multiplication
+          at [int] and [int64], division and remainder. *)
   | Length_array
   | Index
   | Store_answers  (** A function that writes its buffer and answers a value. *)

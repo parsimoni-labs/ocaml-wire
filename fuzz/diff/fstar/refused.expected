@@ -37,7 +37,7 @@ repeat(7,uint16be): the F* reading of the field _items, a repetition
 repeat(8,uint8): the F* reading of the field _items, a repetition
 repeat_seq(7,uint16be): the F* reading of the field _items, a repetition
 repeat_seq(8,uint8): the F* reading of the field _items, a repetition
-scan_arith: the F* reading of (a / (b + 1))
+scan_arith: the F* reading of sizeof (UINT16BE)
 scan_at_most: the F* reading of a region of other than a codec
 scan_bit_guards_U16BELsb: the F* reading of the optional field zero, an integer
 scan_bit_guards_U16BEMsb: the F* reading of the optional field zero, an integer
@@ -82,17 +82,14 @@ smp1_arr5:f64be: Smp1arr5f64be: no fold with a visitor
 smp2257_(uv3,f64be,u16,enum_kw): the F* reading of the field f1, a float
 smp2300_(u16be,f64be): the F* reading of the field f1, a float
 smp2393_(f64be,uv3): the F* reading of the field f0, a float
-smp23_flat:even,u16: the F* reading of (c0 % 2)
 smp24_(enum_esc,arr2:uv3,i16,bp32m): the F* reading of the field f1, an array
 smp2559_(f64be,i64,i16): the F* reading of the field f0, a float
 smp2628_(ba3,lkp,baw3): the F* reading of the field f2, a byte string
 smp26_(arr6:u16be,arr4:(u32be,flat:even,u16,fconstraint,i64)): Smp26arr6u16bearr4u32beflatevenu16fconstrainti64: no fold with a visitor
-smp27_flat:even,u16: the F* reading of (c0 % 2)
 smp2896_(u32,f64be): the F* reading of the field f1, a float
 smp28_(((f32be,u16be,baw3),bp32bel,ba3),arr6:enum_open,(u8,u16,enum,u1: the F* reading of the field f1, an array
 smp2994_(f64be,enum_dup): the F* reading of the field f0, a float
 smp29_arr1:flat:bits3_5c,u8: Smp29arr1flatbits35cu8: no fold with a visitor
-smp32_flat:even,u16: the F* reading of (c0 % 2)
 smp3536_(baw3,bits15u16belsb): Smp3536baw3bits15u16belsb: no fold with a visitor
 smp3627_(f32be,i64be): the F* reading of the field cast, a float
 smp36_arr4:flat:u8,u16,i8,u16le,u32,i16: Smp36arr4flatu8u16i8u16leu32i16: no fold with a visitor
@@ -103,7 +100,6 @@ smp40_(arr1:flat:u8,u16,i8,u16le,u32,i16,arr1:flat:bits3_5c,u8): Smp40arr1flatu8
 smp41_(arr3:enum,bits15u16): Smp41arr3enumbits15u16: no fold with a visitor
 smp43_(u64be,fconstraint): the F* reading of the optional output f1_a
 smp48_arr4:u8: Smp48arr4u8: no fold with a visitor
-smp4_flat:even,u16: the F* reading of (c0 % 2)
 smp50_(arr3:(flat:even,u16,flat:even,u16),u16be,u16,(arr2:i64,arr1:enu: Smp50arr3flatevenu16flatevenu16u16beu16arr2i64arr1enu: no fold with a visitor
 smp512_(baw3,u64,enum_kw): Smp512baw3u64enumkw: no fold with a visitor
 smp51_arr1:uv3le: Smp51arr1uv3le: no fold with a visitor

@@ -631,6 +631,59 @@ let test_be_stores () =
   if contains ~sub:"Pk.word32_fields" ox then
     Alcotest.failf "an int64 word read as an int32 one:\n%s" ox
 
+(* The F* files of the codec [c] whose fold hands out [paths], for both
+   targets. *)
+let codec_files name c paths =
+  let m = Wire_gen.v ~folds:[ Wire_gen.fold_paths paths ] c in
+  get
+    (Wire_fstar.Private.files ~codec:name
+       (Wire.Private.Gen.to_struct c)
+       [
+         (Target.ocaml, Wire_gen.ir Target.ocaml m);
+         (Target.oxcaml, Wire_gen.ir Target.oxcaml m);
+       ])
+
+(* A constraint's remainder and quotient read as F*'s on the unsigned
+   values 3D reads, and the walk's checked ones answer their default where
+   the divisor is zero, as OCaml does. *)
+let test_div_rem () =
+  let c0 =
+    Wire.Field.v "c0" Wire.uint8 ~where:(fun r ->
+        Wire.Expr.(Wire.Field.ref r mod Wire.int 2 = Wire.int 0))
+  in
+  let c1 =
+    Wire.Field.v "c1" Wire.uint8 ~where:(fun r ->
+        Wire.Expr.(Wire.Field.ref r / Wire.int 3 < Wire.int 50))
+  in
+  let c2 =
+    Wire.Field.v "c2" Wire.uint8 ~where:(fun r ->
+        Wire.Expr.(
+          Wire.Field.ref c1 = Wire.int 0
+          || Wire.Field.ref r = Wire.Field.ref c0 mod Wire.Field.ref c1))
+  in
+  let c =
+    Wire.Codec.(
+      v "Even"
+        (fun a b c -> (a, b, c))
+        [
+          (c0 $ fun (a, _, _) -> a);
+          (c1 $ fun (_, b, _) -> b);
+          (c2 $ fun (_, _, c) -> c);
+        ])
+  in
+  let fs = codec_files "Even" c [ "c0"; "c1"; "c2" ] in
+  has ~what:"Even.Flat.fsti" (file "Even.Flat.fsti" fs)
+    [
+      "if not (((f_c01 % 2) = 0)) then invalid () else";
+      "if not (((f_c12 / 3) < 50)) then invalid () else";
+    ];
+  has ~what:"Even.Step.fst" (file "Even.Step.fst" fs)
+    [
+      "(R.int64_rem f1_c0 2)";
+      "(let x_1 = f1_c0 in let y_2 = f2_c1 in if y_2 = 0 then 0 else (R.rem \
+       x_1 y_2))";
+    ]
+
 let suite =
   ( "wire_fstar",
     [
@@ -652,4 +705,5 @@ let suite =
       Alcotest.test_case "little-endian stores" `Quick test_le_stores;
       Alcotest.test_case "little-endian 64-bit word" `Quick test_le_word64;
       Alcotest.test_case "big-endian stores" `Quick test_be_stores;
+      Alcotest.test_case "division and remainder" `Quick test_div_rem;
     ] )
