@@ -71,6 +71,10 @@ let test_accepted () =
               map "Schemas.flag_bit" ~typ:"bool" Schemas.flag_bit;
             ]
           Schemas.mapped));
+  (* Two names one case fold spells alike: the later field is [x_2]. *)
+  accepted "pair" (fun () -> Wire_gen.v (pair "X" "x"));
+  accepted "pair" (fun () ->
+      Wire_gen.(v ~folds:[ fold_paths [ "a_b"; "a_b_2" ] ] (pair "a_b" "a_B")));
   accepted "lanes" (fun () ->
       Wire_gen.(
         v ~name:"lanes" ~simd:true
@@ -83,9 +87,6 @@ let test_refused () =
   let paths c paths () = Wire_gen.(v ~folds:[ fold_paths paths ] c) in
   let named folds () = Wire_gen.v ~folds ab in
   let f = Codec.[ a_f ] in
-  refused "two outputs of one name"
-    (paths (pair "a_b" "a_B") [ "a_b" ])
-    ~codec:"Pair" {|fields "a_b" and "a_B" both define a_b|};
   refused "an unknown field"
     (paths (pair "a" "b") [ "c" ])
     ~codec:"Pair" {|the fold path "c" names no field "c"|};
@@ -133,9 +134,6 @@ let test_refused () =
   refused "a fold named as the iter of the fold"
     Wire_gen.(named [ fold f; fold ~name:"iter" f ])
     ~codec:"Pair" {|the folds "fold" and "iter" both define iter|};
-  refused "two fields of one OCaml name"
-    (fun () -> Wire_gen.v (pair "X" "x"))
-    ~codec:"Pair" {|fields "X" and "x" both define x|};
   refused "a parameter of 64 bits"
     (fun () -> Wire_gen.v (input "lim" uint64be))
     ~codec:"In" "the parameter lim, which is not an integer of at most 32 bits";

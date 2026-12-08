@@ -50,9 +50,14 @@ smp2628_(ba3,lkp,baw3): the F* reading of the field f2, a byte string
 smp26_(arr6:u16be,arr4:(u32be,flat:even,u16,fconstraint,i64)): the F* reading of the field x_word, an array
 smp28_(((f32be,u16be,baw3),bp32bel,ba3),arr6:enum_open,(u8,u16,enum,u1: the F* reading of the field f2, a byte string
 smp3536_(baw3,bits15u16belsb): the F* reading of the field f0, a byte string
+smp38_arr4:((u32be,bits3),i8,(enum_kw,bp8l,u64be,bp8m)): the F* reading of the field v, an array
 smp3950_(lkp,i64,baw3): the F* reading of the field f2, a byte string
 smp3980_(u32,baw3): the F* reading of the field f1, a byte string
+smp3998_(bits15u16,enum_dup): the F* reading of the fields X and x, of one label
 smp43_(u64be,fconstraint): the F* reading of the optional output f1_a
+smp44_((bits3,(u32be,enum),i16be,flat:bits3_5c,u8),arr4:bnd16,(flat:u8: the F* reading of the fields X and x, of one label
+smp460_(enum,u16,i64be,enum): the F* reading of the fields X and x, of one label
+smp47_(lkp,flat:bits3_5c,u8,bnd16,enum_open): the F* reading of the fields X and x, of one label
 smp50_(arr3:(flat:even,u16,flat:even,u16),u16be,u16,(arr2:i64,arr1:enu: the F* reading of the field f0, an array
 smp512_(baw3,u64,enum_kw): the F* reading of the field end, a byte string
 smp53_arr2:(enum,baw3,bp8m): the F* reading of the field f1, a byte string

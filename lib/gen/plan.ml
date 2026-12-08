@@ -26,6 +26,21 @@ let maps_of named =
    the default target compiles on an OxCaml compiler too. *)
 let label name = Names.ocaml_label name
 
+(* The labels of the fields of [s], in order, kept apart as {!Names.labels}
+   keeps them: [None] for an anonymous field. *)
+let labels (s : T.struct_) =
+  Names.labels (List.map (fun (T.Field f) -> f.field_name) s.fields)
+
+(* The label [s] gives its first field named [name]. *)
+let field_label (s : T.struct_) name =
+  let rec go fields labels =
+    match (fields, labels) with
+    | T.Field { field_name = Some n; _ } :: _, Some l :: _ when n = name -> l
+    | _ :: fields, _ :: labels -> go fields labels
+    | _ -> label name
+  in
+  go s.fields (labels s)
+
 (* The generated code is compiled for its target, whose [int] may have 31 bits
    (wasm_of_ocaml) or 32 (js_of_ocaml): a plan with a value wider than 31 bits
    is [wide]. *)
@@ -859,10 +874,9 @@ let rec record st path (s : T.struct_) =
         match s.where with
         | None -> acc
         | Some e -> acc @ [ Test (bind st env e) ])
-    | (T.Field f as fd) :: rest -> (
+    | ((T.Field _ as fd), l) :: rest -> (
         let path =
-          Option.bind path (fun p ->
-              Option.map (fun n -> p @ [ label n ]) f.field_name)
+          Option.bind path (fun p -> Option.map (fun l -> p @ [ l ]) l)
         in
         let step = field_step st path env word off fd in
         match step with
@@ -874,7 +888,7 @@ let rec record st path (s : T.struct_) =
             go env None 0 [] (flush next (fld :: prefix) acc @ [ Act act ]) rest
         | `Nodes nodes -> go env None 0 [] (flush off prefix acc @ nodes) rest)
   in
-  let nodes = go [] None 0 [] [] s.fields in
+  let nodes = go [] None 0 [] [] (List.combine s.fields (labels s)) in
   st.this <- outer;
   nodes
 

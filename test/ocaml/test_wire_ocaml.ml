@@ -712,25 +712,30 @@ let test_tails () =
   has "OxCaml: a string a zero byte ends" ox "(L.nul_end buf (B.offset ";
   has "OxCaml: zeros to the end" ox "(L.zeros buf (B.offset "
 
-(* Field names that spell one OCaml name twice, once lower-cased, escaped or
-   suffixed, are refused naming both fields, as is a name the generated module
-   uses for itself: a later definition would silently shadow the first. *)
+(* Field names that spell one OCaml name once lower-cased or made an
+   identifier are labelled apart, the later one taking [_2]; an accessor
+   takes a trailing ['_'] where it would be a name the generated module uses
+   for itself: a later definition would silently shadow the first. *)
 let test_clash () =
   let pair n1 t1 n2 t2 =
     Codec.v "C"
       (fun a b -> (a, b))
       Codec.[ Field.v n1 t1 $ fst; Field.v n2 t2 $ snd ]
   in
-  let refused ?(target = `OCaml) ?maps what c names =
-    match ml ~target ?maps c with
-    | _ -> Alcotest.failf "%s: generated" what
-    | exception Invalid_argument m ->
-        List.iter
-          (fun n ->
-            Alcotest.(check bool)
-              (Fmt.str "%s: names %s" what n)
-              true (contains m n))
-          names
+  let apart what c l1 l2 =
+    let src = ml c and intf = mli c in
+    List.iter
+      (fun needle ->
+        Alcotest.(check bool)
+          (Fmt.str "%s: %s" what needle)
+          true
+          (contains src needle || contains intf needle))
+      [
+        Fmt.str "  %s :" l1;
+        Fmt.str "  %s :" l2;
+        Fmt.str "val %s :" l2;
+        Fmt.str "val set_%s :" l2;
+      ]
   in
   (* A module with no walk, one with a field under a map, has an accessor per
      field, named apart from the module's own values. *)
@@ -742,9 +747,9 @@ let test_clash () =
       (fun _ _ -> ())
       Codec.[ (Field.v n (bits ~width:8 U8) $ fun () -> 0); mapped ]
   in
-  refused "X and x" (pair "X" uint8 "x" uint8) [ "\"X\""; "\"x\"" ];
-  refused "a-b and a_b" (pair "a-b" uint8 "a_b" uint8) [ "\"a-b\""; "\"a_b\"" ];
-  refused "1 and f_1" (pair "1" uint8 "f_1" uint8) [ "\"1\""; "\"f_1\"" ];
+  apart "X and x" (pair "X" uint8 "x" uint8) "x" "x_2";
+  apart "a-b and a_b" (pair "a-b" uint8 "a_b" uint8) "a_b" "a_b_2";
+  apart "1 and f_1" (pair "1" uint8 "f_1" uint8) "f_1" "f_1_2";
   (* The keyword escape is injective: a keyword next to its escape is two
      labels. *)
   let src = ml (pair "end" uint8 "end_" uint8) in
@@ -1500,7 +1505,6 @@ let test_scanner_refusals () =
       (fun a b -> (a, b))
       Codec.[ Field.v n1 uint8 $ fst; Field.v n2 uint8 $ snd ]
   in
-  refused "two outputs of one name" (fun () -> scanner (pair "a_b" "a_B"));
   (* A fold names each field by its path: one that names no field, a field
      no fold reads or goes through a field that holds no record is refused,
      naming the path, and so are two paths [f] would take under one label. *)
@@ -1935,7 +1939,7 @@ let suite =
       Alcotest.test_case "fields to the end and to a zero byte" `Quick
         test_tails;
       Alcotest.test_case "unsupported codecs are refused" `Quick test_refused;
-      Alcotest.test_case "clashing names are refused" `Quick test_clash;
+      Alcotest.test_case "clashing names are labelled apart" `Quick test_clash;
       Alcotest.test_case "no literal needs more than 31 bits" `Quick
         test_narrow_ints;
       Alcotest.test_case "view at an offset" `Quick test_view;

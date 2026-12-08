@@ -100,15 +100,14 @@ let place w ~live ~word pos = function
       in
       (Some (Int64.of_int v), Some { wd with used = wd.used + width }, next)
 
-let child path name =
-  Option.bind path (fun p ->
-      Option.map (fun n -> p @ [ Names.ocaml_label n ]) name)
+let child path label =
+  Option.bind path (fun p -> Option.map (fun l -> p @ [ l ]) label)
 
 let rec record w ~live path (s : T.struct_) pos =
   let rec go ctx word pos = function
     | [] -> pos
-    | T.Field f :: rest -> (
-        let path = child path f.field_name in
+    | (T.Field f, label) :: rest -> (
+        let path = child path label in
         match leaf f.field_typ with
         | Some l ->
             let v, word, next = place w ~live ~word pos l in
@@ -122,7 +121,10 @@ let rec record w ~live path (s : T.struct_) pos =
             go ctx word next rest
         | None -> go ctx None (composite w ~live path ctx f.field_typ pos) rest)
   in
-  go Eval.empty None pos s.fields
+  let labels =
+    Names.labels (List.map (fun (T.Field f) -> f.field_name) s.fields)
+  in
+  go Eval.empty None pos (List.combine s.fields labels)
 
 and composite : type a.
     walk -> live:bool -> string list option -> Eval.ctx -> a T.typ -> int -> int
