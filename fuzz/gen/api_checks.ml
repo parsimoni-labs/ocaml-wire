@@ -599,11 +599,7 @@ let check_write_helpers_once () =
    complementing the round-trip and projection coverage the registry gives. This
    is not a complete mirror of every public symbol: it targets the surfaces with
    non-trivial behaviour worth asserting directly, while the simple scalar
-   round-trips stay in the registry suite. The internal codec helpers
-   ([raw_decode]/[raw_encode], [embed_encode]/[embed_decode], [field_readers],
-   [wire_size_info], the padded blit helpers) are not part of the public facade
-   and are not counted as API coverage; they are only exercised transitively by
-   the round-trip suite. *)
+   round-trips stay in the registry suite. *)
 let api_cases label =
   [
     Alcobar.test_case (label ^ " accessors")

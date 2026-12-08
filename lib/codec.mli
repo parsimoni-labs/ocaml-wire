@@ -51,7 +51,7 @@ val v : string -> ?doc:string -> 'f -> ('f, 'r) fields -> 'r t
     [v] checks the description and compiles nothing. The layout, readers,
     writers and validators are compiled by the first operation that needs them,
     on whichever domain calls it first: every function of this module that takes
-    a codec except {!name}, {!rename}, {!doc}, {!pp}, {!to_struct} and {!env}.
+    a codec except {!name}, {!rename}, {!doc}, {!to_struct} and {!env}.
     Embedding a codec with {!Wire.codec} compiles it. Domains that use a new
     codec at the same time may each compile it: the compile is pure, and one
     result is kept.
@@ -336,37 +336,14 @@ module View : sig
   (** [reduce c r buf] is [Wire.View.reduce]. *)
 end
 
-val zeroterm_nul_pos : bytes -> first:int -> limit:int -> int
-(** [zeroterm_nul_pos buf ~first ~limit] is the index of the first NUL byte in
-    [\[first, limit)], stopping at a parse error on an unterminated run.
-    Internal use (shared with the streaming decoders). *)
-
-val raw_decode : 'r t -> bytes -> int -> 'r
-(** [raw_decode c buf off] decodes without validation. Internal use. *)
-
-val raw_encode : ?env:Param.env -> 'r t -> 'r -> bytes -> int -> int
-(** [raw_encode ?env c r buf off] encodes a record without [where]-clause
-    validation and returns the offset after the written bytes. Same env
-    semantics as {!encode}. Internal use. *)
-
-val embed_encode : 'r t -> 'r -> bytes -> int -> int
-(** Encode a parameter-free sub-codec embedded as a field/element, skipping the
-    env check {!encode} performs. Internal use. *)
-
 val embed_encode_ctx : 'r t -> 'r -> Types.eval_ctx -> bytes -> int -> int
 (** Context-threaded embedded encode. Internal use. *)
-
-val embed_decode : 'r t -> bytes -> int -> 'r
-(** Decode a sub-codec embedded as a field/element, enforcing its [where] and
-    field constraints against param values seeded by the enclosing codec.
-    Internal use. *)
 
 val embed_decode_ctx :
   'r t -> Types.eval_ctx -> Input_end.t -> bytes -> int -> 'r
 (** Context-threaded embedded decode. Under a context made by
     {!Types.checked_eval_ctx} it only builds the record, the enclosing check
-    pass having checked it; otherwise it checks the record too, as
-    {!embed_decode} does. Internal use. *)
+    pass having checked it; otherwise it checks the record too. Internal use. *)
 
 val embed_validate_ctx :
   'r t -> Types.eval_ctx -> Input_end.t -> bytes -> int -> unit
@@ -465,9 +442,6 @@ val field_readers_ctx :
   'r t -> (string * (Types.eval_ctx -> Input_end.t -> bytes -> int -> int)) list
 (** Context-threaded field readers for embedding. Internal use. *)
 
-val pp : Format.formatter -> 'r t -> unit
-(** Pretty-print a codec (shows its name). *)
-
 val pp_value : 'r t -> 'r Fmt.t
 (** [pp_value c] prints a record of [c] field by field, each integer field with
     its value as {!field_readers} reads it from the record's encoding. *)
@@ -499,17 +473,6 @@ val struct_min_size : validator -> int
 val wire_size_info_of_validator :
   validator -> [ `Fixed of int | `Variable of bytes -> int -> int ]
 (** Wire-size info (parallels {!wire_size_info} for codecs). *)
-
-val blit_string_exact : int -> bytes -> int -> string -> int
-(** [blit_string_exact n buf off s] writes [s] into [buf] at [off] and returns
-    [off + n]. Raises [Invalid_argument] unless [String.length s = n]: a
-    fixed-size byte field is exact. Shared helper for both record and top-level
-    encoders. *)
-
-val blit_slice_exact : int -> bytes -> int -> Bytesrw.Bytes.Slice.t -> int
-(** [blit_slice_exact n buf off src] is like {!blit_string_exact} but copies
-    from a {!Bytesrw.Bytes.Slice.t}. Top-level [encode_direct] uses it for
-    [byte_slice] fields. *)
 
 (**/**)
 
