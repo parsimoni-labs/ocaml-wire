@@ -61,17 +61,17 @@ Tiny files: Tiny.Flat.fsti Tiny.Flat.fst Tiny.Visitor.fsti Tiny.Step.fst Tiny.St
 Ethernet OCaml
   min_size: printed
   check': printed
-  decode: refused, Named record: the type it names is not printed, refused for its own node
+  decode: printed, CheckProof
   check: printed, CheckProof
-  dst: refused, String Fixed: F* has no model of an OCaml string
-  src: refused, String Fixed: F* has no model of an OCaml string
+  dst: printed
+  src: printed
   ether_type: printed
   set_ether_type: printed, WriteProof
   too_short: printed
-  first_error: refused, String Fixed: F* has no model of an OCaml string
-  write: refused, String Fixed: F* has no model of an OCaml string
-  encode: refused, Named record: the type it names is not printed, refused for its own node
-  size: refused, Named record: the type it names is not printed, refused for its own node
+  first_error: printed
+  write: refused, Length of an array: F* has no model of an index of frames
+  encode: refused, Call of write, which F* does not model
+  size: printed
   validate: printed, CheckProof
   fold_step_within: printed, StepProof
   fold_step: printed, StepProof
@@ -91,17 +91,17 @@ Ethernet OCaml
 Ethernet OxCaml
   min_size: printed
   check': printed
-  decode: refused, Named record: the type it names is not printed, refused for its own node
+  decode: printed, OxCheckProof
   check: printed, OxCheckProof
-  dst: refused, String Fixed: F* has no model of an OCaml string
-  src: refused, String Fixed: F* has no model of an OCaml string
+  dst: printed
+  src: printed
   ether_type: printed
   set_ether_type: printed, OxWriteProof
   too_short: printed
-  first_error: refused, String Fixed: F* has no model of an OCaml string
-  write: refused, String Fixed: F* has no model of an OCaml string
-  encode: refused, Named record: the type it names is not printed, refused for its own node
-  size: refused, Named record: the type it names is not printed, refused for its own node
+  first_error: printed
+  write: refused, Length of an array: F* has no model of an index of frames
+  encode: refused, Call of write, which F* does not model
+  size: printed
   validate: printed, OxCheckProof
   fold_step_within: printed, OxStepProof
   fold_step: printed, OxStepProof
@@ -130,8 +130,8 @@ Gate OCaml
   refused: printed
   check: printed, CheckProof
   tag: printed
-  o: refused, a window of a computed term: a window is a position in the function's buffer
-  x: refused, a window of a computed term: a window is a position in the function's buffer
+  o: printed
+  x: printed
   of_view: refused, Named record: the type it names is not printed, refused for its own node
   encode_at: refused, Named record: the type it names is not printed, refused for its own node
   size: refused, Named record: the type it names is not printed, refused for its own node
@@ -170,8 +170,8 @@ Gate OxCaml
   refused: printed
   check: printed, OxCheckProof
   tag: printed
-  o: refused, a window of a computed term: a window is a position in the function's buffer
-  x: refused, a window of a computed term: a window is a position in the function's buffer
+  o: printed
+  x: printed
   of_view: refused, Named record: the type it names is not printed, refused for its own node
   encode_at: refused, Named record: the type it names is not printed, refused for its own node
   size: refused, Named record: the type it names is not printed, refused for its own node
@@ -211,8 +211,8 @@ Region OCaml
   check: printed, CheckProof
   tag: printed
   len: printed
-  o: refused, a window of a computed term: a window is a position in the function's buffer
-  x: refused, a window of a computed term: a window is a position in the function's buffer
+  o: printed
+  x: printed
   of_view: refused, Named record: the type it names is not printed, refused for its own node
   encode_at: refused, Named record: the type it names is not printed, refused for its own node
   size: refused, Named record: the type it names is not printed, refused for its own node
@@ -253,8 +253,8 @@ Region OxCaml
   check: printed, OxCheckProof
   tag: printed
   len: printed
-  o: refused, a window of a computed term: a window is a position in the function's buffer
-  x: refused, a window of a computed term: a window is a position in the function's buffer
+  o: printed
+  x: printed
   of_view: refused, Named record: the type it names is not printed, refused for its own node
   encode_at: refused, Named record: the type it names is not printed, refused for its own node
   size: refused, Named record: the type it names is not printed, refused for its own node

@@ -1239,3 +1239,18 @@ let signed_land (a:P.int) (m:Prims.int) (w:pos{w == 8 \/ w == 16 \/ w == 32})
           [SMTPat (P.signed (P.land a m) w)]
   = assert_norm (pow2 8 == 256 /\ pow2 16 == 65536 /\ pow2 32 == 4294967296);
     P.land_low a w
+
+(* {1 Strings} An OCaml string a member answers, a copy of bytes of the
+   buffer: the sequence of its bytes, as long as a Bytes.t may be.
+   [Unchecked.sub_string b o n] requires its bytes in the buffer. After
+   the errors, whose field names are F*'s strings, and after the proofs,
+   so that none has these in its context. *)
+
+type string = P.buf
+
+let empty_string : string = Seq.empty
+
+let sub_string (b:P.buf) (o n:P.int)
+  : Pure string (requires 0 <= o /\ 0 <= n /\ o + n <= P.length b)
+                (ensures fun r -> r == Seq.slice b o (o + n))
+  = Seq.slice b o (o + n)
