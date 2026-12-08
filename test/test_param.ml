@@ -257,12 +257,12 @@ let test_bind_by_name () =
   in
   let buf = Bytes.of_string "\x00\x32" in
   (* max_val=100 (>= 50): accepts *)
-  let env = Codec.env c |> Param.bind_by_name "max_val" 100 in
+  let env = Codec.env c |> Wire.Private.Param.bind_by_name "max_val" 100 in
   Alcotest.(check int)
     "value" 50
     (UInt16.to_int (decode_ok (Codec.decode ~env c buf ~off:0)).bv_value);
   (* max_val=10 (< 50): the constraint fails *)
-  let env = Codec.env c |> Param.bind_by_name "max_val" 10 in
+  let env = Codec.env c |> Wire.Private.Param.bind_by_name "max_val" 10 in
   (match Codec.decode ~env c buf ~off:0 with
   | Ok _ -> Alcotest.fail "expected where failure"
   | Error { Error.kind = Constraint_failed { which = Field; _ }; _ } -> ()
@@ -270,7 +270,7 @@ let test_bind_by_name () =
   (* an unreferenced name is a no-op, not an error *)
   let env =
     Codec.env c
-    |> Param.bind_by_name "nope" 7
+    |> Wire.Private.Param.bind_by_name "nope" 7
     |> Param.bind max_val (UInt16.v 100)
   in
   Alcotest.(check int)
@@ -452,7 +452,9 @@ let test_param_size_bind_by_name () =
   (* A param-driven size resolves through the field reader (the cell), not the
      [where]/constraint path. [bind_by_name] must drive it exactly as the typed
      [bind] does, otherwise the size reads as 0 and the field is truncated. *)
-  let env = Codec.env param_size_codec |> Param.bind_by_name "data_size" 4 in
+  let env =
+    Codec.env param_size_codec |> Wire.Private.Param.bind_by_name "data_size" 4
+  in
   let buf = Bytes.create 5 in
   Bytes.blit_string "ABCD" 0 buf 0 4;
   Bytes.set_uint8 buf 4 0xFF;
@@ -460,7 +462,9 @@ let test_param_size_bind_by_name () =
   Alcotest.(check string) "data" "ABCD" r.data;
   Alcotest.(check int) "tag" 0xFF (UInt8.to_int r.tag);
   (* same codec, a different bound size *)
-  let env2 = Codec.env param_size_codec |> Param.bind_by_name "data_size" 2 in
+  let env2 =
+    Codec.env param_size_codec |> Wire.Private.Param.bind_by_name "data_size" 2
+  in
   let buf2 = Bytes.create 3 in
   Bytes.blit_string "XY" 0 buf2 0 2;
   Bytes.set_uint8 buf2 2 0xAA;

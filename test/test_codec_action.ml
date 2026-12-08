@@ -146,7 +146,7 @@ let test_check_action_inputparam_noenv () =
   | exception Invalid_argument msg ->
       Alcotest.(check bool)
         "the refusal names the remedy" true (contains ~sub:"?env" msg));
-  let env = Param.bind_by_name "lim2" 4 (Codec.env codec) in
+  let env = Wire.Private.Param.bind_by_name "lim2" 4 (Codec.env codec) in
   let get_v = reader ~env codec cf_v in
   Alcotest.(check int)
     "within the bound the value reads back" 4

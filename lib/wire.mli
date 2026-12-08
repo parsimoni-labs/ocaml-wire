@@ -144,11 +144,6 @@ module Param : sig
       Raises [Invalid_argument] naming [p] if [v] cannot fit the platform's
       native integer representation used by parameter environments. *)
 
-  val bind_by_name : string -> int -> env -> env
-  (** [bind_by_name name v env] binds the input parameter called [name] to the
-      integer value [v] without its typed handle (for tooling that has the codec
-      but not the {!t} handles). A no-op if [name] is not referenced. *)
-
   val get : env -> ('a, 'k) t -> 'a
   (** [get env p] reads param [p]. For outputs, call after decode. *)
 
@@ -2085,6 +2080,13 @@ module Private : sig
   module UInt63 = UInt63
   module Input_end = Input_end
   module Types = Types
+
+  (** Parameters bound by name, for the corpus and the fuzzers. *)
+  module Param : sig
+    val bind_by_name : string -> int -> Param.env -> Param.env
+    (** [bind_by_name name v env] binds the input parameter called [name] to
+        [v], without its typed handle. A no-op if [name] is not referenced. *)
+  end
 
   (** The reductions of {!Wire.Reduce} as data, for the generators. *)
   module Reduce : sig

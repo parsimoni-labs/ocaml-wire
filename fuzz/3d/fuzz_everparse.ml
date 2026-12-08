@@ -299,7 +299,8 @@ let env_of codec pnames pvals =
   | _ ->
       Some
         (List.fold_left2
-           (fun env name value -> Wire.Param.bind_by_name name value env)
+           (fun env name value ->
+             Wire.Private.Param.bind_by_name name value env)
            (Wire.Codec.env codec) pnames pvals)
 
 let record_spans codec env b =

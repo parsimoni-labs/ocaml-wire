@@ -198,6 +198,9 @@ experimental. everparse-asn1 and evercddl verify them.
 - `Wire.seq_list` is removed: use `array` for `array_seq seq_list` and
   `Field.repeat` for `Field.repeat_seq ~seq:seq_list` (@samoht)
 
+- `Wire.Param.bind_by_name` moves to `Wire.Private`, which is not API: bind an
+  input with `Param.bind p v`, through its typed handle (@samoht)
+
 ### Added
 
 - The size of a case body in `Wire.casetype` or `Field.union` can depend on

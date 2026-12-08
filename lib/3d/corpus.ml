@@ -304,7 +304,8 @@ let v ~count ppf c =
     | _ ->
         Some
           (List.fold_left2
-             (fun env name value -> Wire.Param.bind_by_name name value env)
+             (fun env name value ->
+               Wire.Private.Param.bind_by_name name value env)
              (Wire.Codec.env c) pnames pvals)
   in
   let accepts = ref 0 and rejects = ref 0 in
