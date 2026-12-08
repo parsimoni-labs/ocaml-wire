@@ -608,7 +608,8 @@ let test_numbers () =
 
 (* A byte array whose bytes have a condition is a loop over its bytes in
    the check, and its accessor answers a copy of them, [""] where one breaks
-   the condition. *)
+   the condition. An element that holds it tests that loop for each element.
+*)
 let test_bytes_where () =
   let c =
     Codec.v "Printable"
@@ -630,9 +631,9 @@ let test_bytes_where () =
   has "the loop" (ml c) "(while (!ok && ((!i : int) <";
   has "the codec's error" (ml c) "Per_byte";
   let xs = Field.v "xs" (array ~len:(int 2) (codec c)) in
-  match ml (Codec.v "Xs" Fun.id Codec.[ xs $ Fun.id ]) with
-  | _ -> Alcotest.fail "an element that holds it was generated"
-  | exception Invalid_argument m -> has "its refusal" m "byte_array_where"
+  let xs = Codec.v "Xs" Fun.id Codec.[ xs $ Fun.id ] in
+  has "the elements' accessor" (mli xs) "val xs : t -> Printable.t list";
+  has "the element's loop" (ml xs) "Per_byte"
 
 (* A division and a remainder divide as written by a divisor the ranges prove
    positive. By any other, which the codec accepts under a guard, the code
@@ -1209,6 +1210,29 @@ let test_scan_skipped () =
             [ ""; "\007"; "\007\008" ])
         [ 3; 4; 5 ])
     [ 0l; 1l; 46341l; 0x5a827999l; 0x7fffffffl; -1l ]
+
+(* A fold over a record whose elements hold a byte_array_where accepts what
+   the codec accepts: each byte of each element passes its condition, and
+   the elements fill their bytes. *)
+let test_scan_elems_where () =
+  let fold =
+    one (fun buf ~offs ~lens ~invalid ->
+        S_elems_where.fold buf ~offs ~lens ~invalid ~init:[]
+          ~f:(fun acc ~named ~closing -> Some [ u8 named; u8 closing ] :: acc))
+  in
+  List.iter
+    (fun s ->
+      check_fold Schemas.elems_where
+        ~project:(fun (r : Schemas.elems_where) -> [ u8 r.named; u8 r.closing ])
+        ~fold (Bytes.of_string s))
+    [
+      "\008abc\001xyz\002ABC\003 ~!\004\x55";
+      "\008abc\001x\x7fz\002ABC\003 ~!\004\x55";
+      "\008abc\001xyz\002A\x1fC\003 ~!\004\x55";
+      "\004abc\001xyz\002ABC\003\x55";
+      "\006abc\001xyz\002ABC\003 ~\x55";
+      "\000\000bc\001xyz\002\x55";
+    ]
 
 (* Generating code for a prefix takes time in its number of fields, whatever
    its size in bytes. *)
@@ -1867,6 +1891,8 @@ let suite =
         test_scan_overflow;
       Alcotest.test_case "wide arithmetic in a condition the facts decide"
         `Quick test_scan_skipped;
+      Alcotest.test_case "a fold over elements that hold a byte_array_where"
+        `Quick test_scan_elems_where;
       Alcotest.test_case "offsets past the largest buffer" `Quick test_scan_deep;
       Alcotest.test_case "prefix of a huge fixed slice" `Quick test_huge_prefix;
       Alcotest.test_case "code size of optional fields" `Quick test_size;

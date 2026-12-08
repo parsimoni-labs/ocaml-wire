@@ -637,6 +637,31 @@ let rec holds_each nodes =
       | Prefix _ | Span _ | Test _ | Tail _ | Elems _ | Act _ -> false)
     nodes
 
+(* The nodes of an element, planned as [body], and its size: its runs of
+   fields at constant offsets and the regions of constant size of its
+   byte_array_wheres, in codec order, the fields between two regions one
+   run, then its where clauses. *)
+let element_runs body =
+  let runs, tests, stride =
+    List.fold_left
+      (fun (runs, tests, n) -> function
+        | Prefix (fs, k) -> (
+            match runs with
+            | Prefix (gs, m) :: rest ->
+                let fs =
+                  List.map (fun f -> { f with offset = f.offset + m }) fs
+                in
+                (Prefix (gs @ fs, m + k) :: rest, tests, n + k)
+            | _ -> (Prefix (fs, k) :: runs, tests, n + k))
+        | Test _ as t -> (runs, tests @ [ t ], n)
+        | Region (T.Int k, false, nodes) as r when holds_each nodes ->
+            (r :: runs, tests, n + k)
+        | _ -> fail_unsupported "an element of variable size")
+      ([], [], 0) body
+  in
+  if stride <= 0 then fail_unsupported "an element of no byte";
+  (List.rev_append runs tests, stride)
+
 (* The disjunction of [conds], [false] when there is none. *)
 let any_of (conds : bool T.expr list) : bool T.expr =
   match conds with
@@ -1188,8 +1213,9 @@ and optional_or : type a.
 (* The node of the elements of an array or a repeat of [elem], whose bytes
    [size] gives from the bytes of one element. An element reads no field
    outside it and names no output, and its record, when it is one, is planned
-   inline, as a run of fields at constant offsets; a plan that keeps records
-   apart also keeps that record, and the node by the field's path. *)
+   inline, as runs of fields at constant offsets between the regions of its
+   byte_array_wheres; a plan that keeps records apart also keeps that record,
+   and the node by the field's path. *)
 and items : type a.
     st -> string list option -> (int -> int T.expr) -> a T.typ -> node =
  fun st path size elem ->
@@ -1204,26 +1230,7 @@ and items : type a.
         st.frames <- frames)
       (fun () -> element st None ~name:None [] elem)
   in
-  (* Its fields, one run at constant offsets from its start, then its where
-     clauses. *)
-  let fields, tests, stride =
-    List.fold_left
-      (fun (fields, tests, n) -> function
-        | Prefix (fs, k) ->
-            ( fields @ List.map (fun f -> { f with offset = f.offset + n }) fs,
-              tests,
-              n + k )
-        | Test _ as t -> (fields, tests @ [ t ], n)
-        | Region (_, _, nodes) when holds_each nodes ->
-            fail_unsupported
-              "an element that holds a byte_array_where, whose bytes are a \
-               loop of their own where an element is fields at constant \
-               offsets"
-        | _ -> fail_unsupported "an element of variable size")
-      ([], [], 0) body
-  in
-  if stride <= 0 then fail_unsupported "an element of no byte";
-  let body = Prefix (fields, stride) :: tests in
+  let body, stride = element_runs body in
   let elem =
     match (subs, elem) with
     | Some held, T.Codec { codec_struct; codec_id; codec_name; _ } ->
@@ -1448,13 +1455,14 @@ let where_placed nodes =
 (* Whether a field has checks of its own, the record's where clause aside. *)
 let checked f = List.exists (fun c -> c.kind <> Where) f.checks
 
-(* Whether an element of [e] has a check: one of a field, or a where
-   clause. *)
+(* Whether an element of [e] has a check: one of a field, a byte that
+   passes a condition, or a where clause. *)
 let elems_checked e =
   List.exists
     (function
       | Prefix (fields, _) -> List.exists (fun f -> f.checks <> []) fields
       | Test _ -> true
+      | Region (_, _, nodes) -> holds_each nodes
       | _ -> false)
     e.body
 

@@ -484,6 +484,31 @@ val elems : elems Codec.t
     not be a whole number of them, and two records of a byte between 10 and 100.
 *)
 
+type elems_name = UInt8.t * string
+(** A {!val-elems_name} record. *)
+
+type elems_where = {
+  named : UInt8.t;
+  names : elems_name list;
+  more : elems_name list;
+  closing : UInt8.t;
+}
+(** An {!val-elems_where} record. *)
+
+val elems_name : elems_name Codec.t
+(** [elems_name] is three bytes each printable ASCII, then a byte. *)
+
+val elems_where_names : (elems_name list, elems_where) Codec.field
+(** [elems_where_names] is the field {!field-names} of {!val-elems_where}. *)
+
+val elems_where_more : (elems_name list, elems_where) Codec.field
+(** [elems_where_more] is the field {!field-more} of {!val-elems_where}. *)
+
+val elems_where : elems_where Codec.t
+(** [elems_where] has elements that hold a byte_array_where: two
+    {!val-elems_name} records, then {!val-elems_name} records over the bytes
+    {!field-named} gives, which need not be a whole number of them. *)
+
 (** A {!val-cases_body} value. *)
 type cases_body =
   | Short of UInt16.t

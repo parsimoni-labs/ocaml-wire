@@ -329,10 +329,11 @@ experimental. everparse-asn1 and evercddl verify them.
 - `Wire_ocaml` and `Wire_rust` generate code for the whole DSL. This
   includes integer expressions, 64-bit fields, floats, variable widths,
   fields that take the rest of the bytes, optional fields with a default,
-  arrays and repeats, `byte_array_where`, casetypes and unions. Each accessor
-  returns the same value as `View.get`. The accessor of a mapped field returns
-  the wire value, unless `~maps` names the map (#585, #629, #630, #633, #635,
-  #636, #637, #638, #648, @samoht)
+  arrays and repeats, `byte_array_where` (in the elements of an array or a
+  repeat too), casetypes and unions. Each accessor returns the same value as
+  `View.get`. The accessor of a mapped field returns the wire value, unless
+  `~maps` names the map (#585, #629, #630, #633, #635, #636, #637, #638,
+  #648, @samoht)
 
 - The generated accessor of a casetype or a union returns an option of a
   variant, with one constructor per case. Each constructor carries the view of

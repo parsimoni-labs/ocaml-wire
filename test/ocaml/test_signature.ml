@@ -41,6 +41,8 @@ module _ : Wire_ocaml.RECORD = S_tails.Tails_note
 module _ : Wire_ocaml.VARIABLE = S_elems
 module _ : Wire_ocaml.RECORD = S_elems.Elems_point
 module _ : Wire_ocaml.RECORD = S_elems.Elems_level
+module _ : Wire_ocaml.VARIABLE = S_elems_where
+module _ : Wire_ocaml.RECORD = S_elems_where.Elems_name
 module _ : Wire_ocaml.VARIABLE = S_cases
 module _ : Wire_ocaml.RECORD = S_cases.Elems_point
 module _ : Wire_ocaml.VARIABLE = S_nested
@@ -81,6 +83,9 @@ module _ : FOLD with type 'r visitor := tag:U8.t -> len:U8.t -> 'r = S_tails
 module _ :
   FOLD with type 'r visitor := count:U8.t -> pairs:U8.t -> last:U8.t -> 'r =
   S_elems
+
+module _ : FOLD with type 'r visitor := named:U8.t -> closing:U8.t -> 'r =
+  S_elems_where
 
 module _ :
   FOLD

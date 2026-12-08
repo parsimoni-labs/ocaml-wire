@@ -795,6 +795,49 @@ let elems =
         (Field.v "last" uint8 $ fun r -> r.last);
       ]
 
+type elems_name = UInt8.t * string
+
+type elems_where = {
+  named : UInt8.t;
+  names : elems_name list;
+  more : elems_name list;
+  closing : UInt8.t;
+}
+
+let elems_name =
+  Codec.v "ElemsName"
+    (fun name id -> (id, name))
+    Codec.
+      [
+        Field.v "name"
+          (byte_array_where ~size:(int 3) ~per_byte:(fun b ->
+               Expr.(b >= int 32 && b <= int 126)))
+        $ snd;
+        Field.v "id" uint8 $ fst;
+      ]
+
+let elems_where_named = Field.v "named" uint8
+
+let elems_where_names =
+  Codec.(
+    Field.v "names" (array ~len:(int 2) (codec elems_name)) $ fun r -> r.names)
+
+let elems_where_more =
+  Codec.(
+    Field.repeat "more" ~size:(Field.ref elems_where_named) (codec elems_name)
+    $ fun r -> r.more)
+
+let elems_where =
+  Codec.v "ElemsWhere"
+    (fun named names more closing -> { named; names; more; closing })
+    Codec.
+      [
+        (elems_where_named $ fun r -> r.named);
+        elems_where_names;
+        elems_where_more;
+        (Field.v "closing" uint8 $ fun r -> r.closing);
+      ]
+
 type cases_body =
   | Short of UInt16.t
   | Point of elems_point

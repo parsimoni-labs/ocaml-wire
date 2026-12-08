@@ -42,6 +42,7 @@ sizeof: the F* reading of sizeof (UINT8)
 skipped: the F* reading of the optional field a, an integer
 smp0_(bits15u16,(arr2:enum_esc,(ba3,enum_dup)),fconstraint): the F* reading of the optional output f1_done___typeof
 smp1012_(ba3,baw3): the F* reading of the field done_, a byte string
+smp13_(bp32bel,bnd16,arr1:(enum_esc,enum_esc,baw3)): the F* reading of the field f2, a byte string
 smp1403_(baw3,bits3lsb): the F* reading of the field f0, a byte string
 smp19_(baw3,arr4:(ba3,enum_open),((bnd16,uv3),bnd16,bits15u16belsb)): the F* reading of the field x, a byte string
 smp24_(enum_esc,arr2:uv3,i16,bp32m): the F* reading of the optional output f3_a
@@ -54,6 +55,7 @@ smp3980_(u32,baw3): the F* reading of the field f1, a byte string
 smp43_(u64be,fconstraint): the F* reading of the optional output f1_a
 smp50_(arr3:(flat:even,u16,flat:even,u16),u16be,u16,(arr2:i64,arr1:enu: the F* reading of the field f0, an array
 smp512_(baw3,u64,enum_kw): the F* reading of the field end, a byte string
+smp53_arr2:(enum,baw3,bp8m): the F* reading of the field f1, a byte string
 smp58_(enum,(bp32bel,(enum_open,lkp)),arr5:i16be): the F* reading of the optional output local___restrict_a
 smp5_(flat:u8,u16,i8,u16le,u32,i16,arr4:enum): the F* reading of the optional output f0_c0
 smp63_((f64be,bp8m),baw3,((enum,bp32bel),arr1:bnd,(i8,f32be)),bnd32): the F* reading of the field f1, a byte string

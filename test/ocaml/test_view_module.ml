@@ -529,6 +529,87 @@ let test_elems_rewritten () =
       Bytes.set_uint8 buf 1 4;
       Alcotest.(check int) "points of 4 bytes" 1 (List.length (E.points v))
 
+(* An {!Schemas.elems_where} record: the names [(1, "abc"); (2, "xyz")],
+   more names [(3, "ABC"); (4, " ~!")] and [0x55]. *)
+let elems_where_frame () =
+  Bytes.of_string "\008abc\001xyz\002ABC\003 ~!\004\x55"
+
+module EW = S_elems_where
+
+let names l = List.map (fun (id, name) -> (UInt8.to_int id, name)) l
+
+let ew_names l =
+  List.map
+    (fun n -> (UInt8.to_int (EW.Elems_name.id n), EW.Elems_name.name n))
+    l
+
+(* The elements of a record whose elements hold a byte_array_where read as
+   [View.get] reads them, and [decode] and [encode] as the codec does; an
+   element with a byte that breaks its condition is refused. *)
+let test_elems_where () =
+  let buf = elems_where_frame () in
+  let pairs = Alcotest.(list (pair int string)) in
+  (match (EW.check buf ~off:0, View.check Schemas.elems_where buf ~off:0) with
+  | Error e, _ | _, Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok v, Ok i ->
+      Alcotest.check pairs "names"
+        (names (View.get i Schemas.elems_where_names))
+        (ew_names (EW.names v));
+      Alcotest.check pairs "more"
+        (names (View.get i Schemas.elems_where_more))
+        (ew_names (EW.more v)));
+  let want = Result.get_ok (Codec.decode Schemas.elems_where buf ~off:0) in
+  match EW.decode buf ~off:0 with
+  | Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok r -> (
+      let record (n : EW.Elems_name.record) = (UInt8.to_int n.id, n.name) in
+      Alcotest.check pairs "decoded names" (names want.names)
+        (List.map record r.names);
+      Alcotest.check pairs "decoded more" (names want.more)
+        (List.map record r.more);
+      let out = Bytes.make (Bytes.length buf) '\xaa' in
+      EW.encode r out ~off:0;
+      Alcotest.(check string)
+        "encode" (Bytes.to_string buf) (Bytes.to_string out);
+      let bad =
+        {
+          r with
+          names = [ List.hd r.names; { (List.hd r.names) with name = "a\tb" } ];
+        }
+      in
+      match EW.encode bad (Bytes.make 64 '\xaa') ~off:0 with
+      | () -> Alcotest.fail "a name with a tab: encoded"
+      | exception Invalid_argument _ -> ())
+
+(* The check refuses what [View.check] refuses, with its error: a byte that
+   breaks its condition in an element of the array, then of the repeat,
+   elements that are not a whole number of them, and bytes the record does
+   not have. *)
+let test_elems_where_errors () =
+  let changed at x =
+    let b = elems_where_frame () in
+    Bytes.set_uint8 b at x;
+    b
+  in
+  List.iter
+    (fun (what, buf) ->
+      let show = function Ok _ -> "ok" | Error e -> Fmt.str "%a" Error.pp e in
+      Alcotest.(check string)
+        what
+        (show (View.check Schemas.elems_where buf ~off:0))
+        (show (EW.check buf ~off:0));
+      Alcotest.(check string)
+        what
+        (show (Codec.decode Schemas.elems_where buf ~off:0))
+        (show (EW.decode buf ~off:0)))
+    [
+      ("a byte of the second name", changed 6 0x7f);
+      ("a byte of the first more", changed 10 0x1f);
+      ("more of 6 bytes", changed 0 6);
+      ("more past the record", changed 0 60);
+      ("a short record", Bytes.sub (elems_where_frame ()) 0 6);
+    ]
+
 (* {!Schemas.params} with its inputs: the generated module takes each as a
    label, the interpreted one in its environment. *)
 module P = S_params
@@ -724,6 +805,10 @@ let suite =
       Alcotest.test_case "errors of arrays and repeats" `Quick test_elems_errors;
       Alcotest.test_case "arrays and repeats, written after the check" `Quick
         test_elems_rewritten;
+      Alcotest.test_case "elements that hold a byte_array_where" `Quick
+        test_elems_where;
+      Alcotest.test_case "errors of elements that hold a byte_array_where"
+        `Quick test_elems_where_errors;
       Alcotest.test_case "optional fields with a default" `Quick test_defaults;
       Alcotest.test_case "views of a capture" `Quick test_views;
       Alcotest.test_case "tails of held records in a window" `Quick

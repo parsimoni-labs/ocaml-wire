@@ -76,6 +76,7 @@ let modules =
     v "gated" (Schemas.gated 8);
     v "nested" (Schemas.nested 8);
     v "shared" Schemas.shared;
+    v "elems_where" Schemas.elems_where;
     v "cases" Schemas.cases;
     Wire_rust.v ~name:"framed"
       ~folds:[ Wire_gen.fold_paths [ "kind"; "body" ] ]

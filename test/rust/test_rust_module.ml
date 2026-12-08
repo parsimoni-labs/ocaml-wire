@@ -143,7 +143,7 @@ let test_elems () =
 
 (* A byte array whose bytes have a condition is checked byte by byte, in the
    walk, the accessor and the encoder, and its first byte that breaks it is
-   the codec's error. *)
+   the codec's error; in an element, by the check of each element. *)
 let test_bytes_where () =
   let c =
     Codec.v "Printable" Fun.id
@@ -159,7 +159,13 @@ let test_bytes_where () =
   let has = has "printable" src in
   has "pub fn w(&self) -> &'a [u8] {";
   has "if (b1_w >= 32i64) { i = (i + 1i64) } else { ok = false };";
-  has "Predicate::PerByte"
+  has "Predicate::PerByte";
+  let src = rs Schemas.elems_where in
+  let has = Rust_src.has "elements" src in
+  has "pub fn names(&self) -> Vec<elems_name::View<'a>> {";
+  has
+    "Path::ROOT.push(\"names\").push(\"name\"), Kind::ConstraintFailed { \
+     which: Predicate::PerByte"
 
 (* A casetype or a union answers an enum of the views of its cases, in a
    module of its own with the enum of their values, and its tag no case has

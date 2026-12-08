@@ -251,6 +251,13 @@
 (rule
  (enabled_if
   (= %{ocaml-config:ox} true))
+ (targets s_elems_where.ml s_elems_where.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
  (targets s_cases.ml s_cases.mli)
  (action
   (run %{dep:../ocaml/gen.exe} %{targets})))
@@ -404,6 +411,7 @@
   s_skipped
   s_tails
   s_elems
+  s_elems_where
   s_cases
   s_slices
   s_framed
