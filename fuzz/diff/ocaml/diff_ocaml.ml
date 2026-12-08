@@ -1488,7 +1488,7 @@ let scan_codecs =
   @ List.filter (fun (label, _) -> not (List.mem_assoc label sampled)) codecs
   @ List.filter (fun (label, _) -> not (List.mem_assoc label codecs)) registry
 
-let scan_report name ~scanned refused =
+let scan_report ?(documented = fun _ -> false) name ~scanned refused =
   let total = List.length scan_codecs in
   Fmt.epr "%s: %d of the %d sampled shapes scanned, %d refused@." name
     (List.length scanned) total (List.length refused);
@@ -1509,7 +1509,8 @@ let scan_report name ~scanned refused =
       (fun (_, Fuzz_gen.Pack g, msg) ->
         scannable (Fuzz_gen.codec g)
         && Option.is_none (find "ambiguous" msg)
-        && not (name_clash msg))
+        && (not (name_clash msg))
+        && not (documented msg))
       refused
   in
   List.iter

@@ -1,0 +1,123 @@
+action: the F* reading of a parameterised struct
+action_on_act: the F* reading of a parameterised struct
+all_bytes: Allbytes: no fold with a visitor
+all_zeros: Allzeros: no fold with a visitor
+array(0,uint8): Array0uint8: no fold with a visitor
+array(2,enum_u16be): Array2enumu16be: no fold with a visitor
+array(2,record): Array2record: no fold with a visitor
+array(3,bounded_u8): Array3boundedu8: no fold with a visitor
+array(3,uint16be): Array3uint16be: no fold with a visitor
+array_seq(0,uint8): Arrayseq0uint8: no fold with a visitor
+array_seq(3,uint16be): Arrayseq3uint16be: no fold with a visitor
+byte_array_where(4): Bytearraywhere4: no fold with a visitor
+casetype_enum_tag: the F* reading of the field v, a casetype
+casetype_keyword_tag: the F* reading of the field v, a casetype
+casetype_literal: the F* reading of the field v, a casetype
+casetype_lookup_tag: the F* reading of the field v, a casetype
+casetype_sized: the F* reading of the field body, a casetype
+casetype_u16be_default: the F* reading of the field v, a casetype
+casetype_u64_tag: the F* reading of the field v, a casetype
+casetype_u8: the F* reading of the field v, a casetype
+expr_ops: the F* reading of ((UINT64) b)
+finite_float64: the F* reading of a refined composite field
+float32: the F* reading of the field v, a float
+float32be: the F* reading of the field v, a float
+float64: the F* reading of the field v, a float
+float64be: the F* reading of the field v, a float
+nan_float64: the F* reading of a refined composite field
+nested(4,byte_array_where4): Nested4bytearraywhere4: no fold with a visitor
+nested(8,zeroterm_at_most8): Nested8zerotermatmost8: no fold with a visitor
+optional_dyn_after_span: the F* reading of the optional field payload, an integer
+optional_or(false): the F* reading of the field v, an optional field
+optional_or(uint8): the F* reading of the field v, an optional field
+optional_or_dynamic: the F* reading of the field payload, an optional field
+repeat(0,uint8): the F* reading of the field _items, a repetition
+repeat(6,enum): the F* reading of the field _items, a repetition
+repeat(7,uint16be): the F* reading of the field _items, a repetition
+repeat(8,uint8): the F* reading of the field _items, a repetition
+repeat_seq(7,uint16be): the F* reading of the field _items, a repetition
+repeat_seq(8,uint8): the F* reading of the field _items, a repetition
+scan_arith: the F* reading of (a / (b + 1))
+scan_at_most: the F* reading of a region of other than a codec
+scan_bit_guards_U16BELsb: the F* reading of the optional field zero, an integer
+scan_bit_guards_U16BEMsb: the F* reading of the optional field zero, an integer
+scan_bit_guards_U16LELsb: the F* reading of the optional field zero, an integer
+scan_bit_guards_U16LEMsb: the F* reading of the optional field zero, an integer
+scan_bit_guards_U32BELsb: the F* reading of the optional field zero, an integer
+scan_bit_guards_U32BEMsb: the F* reading of the optional field zero, an integer
+scan_bit_guards_U32LELsb: the F* reading of the optional field zero, an integer
+scan_bit_guards_U32LEMsb: the F* reading of the optional field zero, an integer
+scan_bit_guards_U8Lsb: the F* reading of the optional field zero, an integer
+scan_bit_guards_U8Msb: the F* reading of the optional field zero, an integer
+scan_branches: the F* reading of the optional field two, an integer
+scan_capture: the F* reading of an optional codec of a fixed size, which 3D reads as a list
+scan_const_at_most: the F* reading of the output t
+scan_const_exact: the F* reading of the output t
+scan_cut_gated: the F* reading of an optional codec of a fixed size, which 3D reads as a list
+scan_elems: the F* reading of the field words, an array
+scan_exact: the F* reading of a region of other than a codec
+scan_nested_optional: the F* reading of the optional field value, an integer
+scan_num: the F* reading of a refined composite field
+scan_optional_region: the F* reading of a region of other than a codec
+scan_optional_scalar: the F* reading of the optional field value, an integer
+scan_refined_sizes: the F* reading of the optional output inner_size_
+scan_region_after_cases: the F* reading of a region of other than a codec
+scan_region_in_case: the F* reading of a region of other than a codec
+scan_tail: the F* reading of the field name, a NUL-terminated string
+self_int64: the F* reading of 1000uL
+shared: the F* reading of the optional field x, an integer
+sized: the F* reading of (n >> 16)
+sizeof: the F* reading of sizeof (UINT8)
+skipped: the F* reading of the optional field a, an integer
+smp0_(bits15u16,(arr2:enum_esc,(ba3,enum_dup)),fconstraint): the F* reading of the field done, an array
+smp1012_(ba3,baw3): the F* reading of the field done_, a byte string
+smp1115_(f32be,u16be,enum_dup): the F* reading of the field f0, a float
+smp1190_(f64be,bits3,f64be,i16): the F* reading of the field cast, a float
+smp1403_(baw3,bits3lsb): Smp1403baw3bits3lsb: no fold with a visitor
+smp1438_(f32be,u16): the F* reading of the field done, a float
+smp1567_(enum_esc,bits15u16belsb,f64be,i32be): the F* reading of the field f2, a float
+smp1724_(f64be,bits15u16belsb,bits3lsb,enum_kw): the F* reading of the field f0, a float
+smp19_(baw3,arr4:(ba3,enum_open),((bnd16,uv3),bnd16,bits15u16belsb)): Smp19baw3arr4ba3enumopenbnd16uv3bnd16bits15u16belsb: no fold with a visitor
+smp1_arr5:f64be: Smp1arr5f64be: no fold with a visitor
+smp2257_(uv3,f64be,u16,enum_kw): the F* reading of the field f1, a float
+smp2300_(u16be,f64be): the F* reading of the field f1, a float
+smp2393_(f64be,uv3): the F* reading of the field f0, a float
+smp23_flat:even,u16: the F* reading of (c0 % 2)
+smp24_(enum_esc,arr2:uv3,i16,bp32m): the F* reading of the field f1, an array
+smp2559_(f64be,i64,i16): the F* reading of the field f0, a float
+smp2628_(ba3,lkp,baw3): the F* reading of the field f2, a byte string
+smp26_(arr6:u16be,arr4:(u32be,flat:even,u16,fconstraint,i64)): Smp26arr6u16bearr4u32beflatevenu16fconstrainti64: no fold with a visitor
+smp27_flat:even,u16: the F* reading of (c0 % 2)
+smp2896_(u32,f64be): the F* reading of the field f1, a float
+smp28_(((f32be,u16be,baw3),bp32bel,ba3),arr6:enum_open,(u8,u16,enum,u1: the F* reading of the field f1, an array
+smp2994_(f64be,enum_dup): the F* reading of the field f0, a float
+smp29_arr1:flat:bits3_5c,u8: Smp29arr1flatbits35cu8: no fold with a visitor
+smp32_flat:even,u16: the F* reading of (c0 % 2)
+smp3536_(baw3,bits15u16belsb): Smp3536baw3bits15u16belsb: no fold with a visitor
+smp3627_(f32be,i64be): the F* reading of the field cast, a float
+smp36_arr4:flat:u8,u16,i8,u16le,u32,i16: Smp36arr4flatu8u16i8u16leu32i16: no fold with a visitor
+smp3923_(enum,f32be): the F* reading of the field f1, a float
+smp3950_(lkp,i64,baw3): the F* reading of the field f2, a byte string
+smp3980_(u32,baw3): the F* reading of the field f1, a byte string
+smp40_(arr1:flat:u8,u16,i8,u16le,u32,i16,arr1:flat:bits3_5c,u8): Smp40arr1flatu8u16i8u16leu32i16arr1flatbits35cu8: no fold with a visitor
+smp41_(arr3:enum,bits15u16): Smp41arr3enumbits15u16: no fold with a visitor
+smp43_(u64be,fconstraint): the F* reading of the optional output f1_a
+smp48_arr4:u8: Smp48arr4u8: no fold with a visitor
+smp4_flat:even,u16: the F* reading of (c0 % 2)
+smp50_(arr3:(flat:even,u16,flat:even,u16),u16be,u16,(arr2:i64,arr1:enu: Smp50arr3flatevenu16flatevenu16u16beu16arr2i64arr1enu: no fold with a visitor
+smp512_(baw3,u64,enum_kw): Smp512baw3u64enumkw: no fold with a visitor
+smp51_arr1:uv3le: Smp51arr1uv3le: no fold with a visitor
+smp58_(enum,(bp32bel,(enum_open,lkp)),arr5:i16be): the F* reading of the field exclave_, an array
+smp5_(flat:u8,u16,i8,u16le,u32,i16,arr4:enum): the F* reading of the field f1, an array
+smp61_arr4:u64be: Smp61arr4u64be: no fold with a visitor
+smp63_((f64be,bp8m),baw3,((enum,bp32bel),arr1:bnd,(i8,f32be)),bnd32): the F* reading of the field f1, a byte string
+smp6_(arr6:(enum_esc,uv3le,uv3,i16be),bp32m,arr3:enum_kw,flat:u8,u16,: Smp6arr6enumescuv3leuv3i16bebp32marr3enumkwflatu8u16: no fold with a visitor
+smp8_arr4:bnd: Smp8arr4bnd: no fold with a visitor
+subcodec_var(repeat): the F* reading of the field items, a repetition
+subcodec_ztonly(zeroterm): the F* reading of the field f0, a NUL-terminated string
+union_after_span: the F* reading of the field body, a union
+union_literal: the F* reading of the field body, a union
+union_sized: the F* reading of the field body, a union
+zeroterm: Zeroterm: no fold with a visitor
+zeroterm_at_most(1): Zerotermatmost1: no fold with a visitor
+zeroterm_at_most(8): Zerotermatmost8: no fold with a visitor

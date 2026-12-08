@@ -50,3 +50,16 @@
     --
     ./fuzz.exe
     @@))))
+
+; The scans the F* printer refuses of the OxCaml tree, as fuzz/diff/fstar
+; checks those of the OCaml tree.
+
+(rule
+ (with-stdout-to
+  refused.out
+  (run %{dep:../../../test/diff/gen_fstar.exe} --refused oxcaml)))
+
+(rule
+ (alias runtest)
+ (action
+  (diff refused.expected refused.out)))

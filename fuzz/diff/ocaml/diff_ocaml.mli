@@ -216,6 +216,7 @@ val scan_codecs : (string * Fuzz_gen.packed) list
     have output parameters and no input ones: no lane binds an env. *)
 
 val scan_report :
+  ?documented:(string -> bool) ->
   string ->
   scanned:string list ->
   (string * Fuzz_gen.packed * string) list ->
@@ -224,4 +225,4 @@ val scan_report :
     scanner took, the labels [scanned], and is [false] when one of
     {!scan_codecs} is neither in [scanned] nor in [refused], or when one it
     refused is {!scannable} and was refused for another reason than an ambiguous
-    output name. *)
+    output name or one [documented] accepts (none by default). *)

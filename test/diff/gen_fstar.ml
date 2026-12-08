@@ -3,7 +3,10 @@
    [Diff_backend.codecs], what the F* proof {!Wire_fstar} prints of the tree
    of each target says of each operation. With [--fstar DIR], in [DIR]
    instead: the F* modules of every codec and the 3D 3d.exe reads them with,
-   which the F* lane of make (proofs/fstar-gen) verifies.
+   which the F* lane of make (proofs/fstar-gen) verifies. With [--refused
+   TARGET] ([ocaml] or [oxcaml]), the scans the printer refuses in the trees
+   of TARGET, which fuzz/diff/fstar and fuzz/diff/fstar-ox check against
+   their refused.expected.
 
    Every tree, OCaml, OxCaml and Rust, of every codec and of every module the
    generators of test/ocaml, bench/apps, bench/rust and examples/generated
@@ -283,10 +286,31 @@ let fstar dir =
               String.concat "\n" (List.map fst f.files) ^ "\n" ))
     cases
 
+(* One line per scan the printer refuses in the trees of [target], the
+   codec's label then the reason, sorted. *)
+let refused target =
+  let ops c =
+    match target with
+    | "ocaml" -> c.ocaml
+    | "oxcaml" -> c.oxcaml
+    | _ -> fail ~what:target "not a target: ocaml or oxcaml"
+  in
+  let cases, _ = cases () in
+  List.filter_map
+    (fun (label, c) ->
+      match List.assoc_opt "scans" (ops c) with
+      | Some (Fstar_case.Refuse why) -> Some (label ^ ": " ^ why)
+      | _ -> None)
+    cases
+  |> List.sort_uniq String.compare
+  |> List.iter print_endline
+
 let () =
   match List.tl (Array.to_list Sys.argv) with
   | [ "--fstar"; dir ] -> fstar dir
+  | [ "--refused"; target ] -> refused target
   | [ file ] -> index file
   | _ ->
-      Fmt.epr "usage: %s INDEX.ml | --fstar DIR@." Sys.argv.(0);
+      Fmt.epr "usage: %s INDEX.ml | --fstar DIR | --refused (ocaml | oxcaml)@."
+        Sys.argv.(0);
       exit 2
