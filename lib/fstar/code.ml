@@ -210,6 +210,12 @@ let raisers =
     "Errors.unsigned_too_wide";
   ]
 
+(* The runtime's functions of the [n] bytes at a window's position, each
+   with the WireGen.Runtime function of the same name, which requires them in
+   the buffer. *)
+let of_window =
+  [ ("Unchecked.sub_string", "sub_string"); ("Unchecked.nul_end", "nul_end") ]
+
 let window env (v : Ir.var) =
   match List.assoc_opt v.id env.wins with
   | Some w -> w
@@ -587,9 +593,10 @@ let rec reads_window (w : Ir.var) (e : Ir.t) =
   | Let (_, Var v, _) when is v -> true
   | Each { over = Chunks (v, _); _ } when is v -> true
   | (Length v | Index (v, _)) when is v -> true
-  | (Call (_, args) | Rt ("Unchecked.sub_string", args))
+  | Call (_, args)
     when List.exists (function _, Ir.Var v -> is v | _ -> false) args ->
       true
+  | Rt (f, (_, Var v) :: _) when List.mem_assoc f of_window && is v -> true
   | e -> List.exists (reads_window w) (children e)
 
 (* Whether [g] raises Invalid_argument whatever its arguments. *)
@@ -761,9 +768,11 @@ and term env ~tail (e : Ir.t) : string =
       Fmt.str "(%s %s)" (rt env "is_eof") (t e)
   | Rt ("Errors.within", [ (Pos, Str name); (Pos, e) ]) ->
       Fmt.str "(%s %S %s)" (rt env "within") name (t e)
-  | Rt ("Unchecked.sub_string", [ (Pos, Var g); (Pos, n) ]) ->
+  | Rt (f, [ (Pos, Var g); (Pos, n) ]) when List.mem_assoc f of_window ->
       let w = window env g in
-      Fmt.str "(%s %s %s %s)" (rt env "sub_string") env.buf (pos_in w Int) (t n)
+      Fmt.str "(%s %s %s %s)"
+        (rt env (List.assoc f of_window))
+        env.buf (pos_in w Int) (t n)
   | Rt ("Errors.framed", args) -> (
       let arg l = List.assoc_opt (Ir.Lab l) args in
       match
