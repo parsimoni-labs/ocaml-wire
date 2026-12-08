@@ -5,7 +5,6 @@
    its model is in proofs/fstar-gen and F* checks a tree that holds it. *)
 
 type t =
-  | Float
   | String
   | Slice
   | Array
@@ -39,7 +38,6 @@ type t =
 
 let all =
   [
-    Float;
     String;
     Slice;
     Array;
@@ -73,7 +71,6 @@ let all =
   ]
 
 let name = function
-  | Float -> "Carrier F32/F64"
   | String -> "String"
   | Slice -> "Slice"
   | Array -> "Array"
@@ -106,7 +103,6 @@ let name = function
   | Rust -> "the Rust target"
 
 let why = function
-  | Float -> "F* has no model of a float"
   | String -> "F* has no model of an OCaml string"
   | Slice -> "F* has no model of a slice"
   | Array | Length_array | Index -> "F* has no model of an index of frames"

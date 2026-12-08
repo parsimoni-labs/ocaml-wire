@@ -177,12 +177,15 @@ let outputs (fold : Ir.fn) =
             | Bool -> `Bool
             | Rep Int | Carrier (U8 | U16 | U32 | U63 | S8 | S16 | S32) -> `Int
             | Rep (I64 | U64) | Carrier U64 -> `Int64
+            | Carrier F32 -> `F32
+            | Carrier F64 -> `F64
             | Option (Rep Int | Carrier (U8 | U16 | U32 | U63 | S8 | S16 | S32))
               ->
                 `Opt
             | _ ->
-                fail_unsupported "the output %s of %s: not an integer or a bool"
-                  name fold.name
+                fail_unsupported
+                  "the output %s of %s: not an integer, a float or a bool" name
+                  fold.name
           in
           (name, rep))
         outs
@@ -198,6 +201,8 @@ let flat_output (name, r) =
       | `Bool -> Flat.Bool
       | `Opt -> Option
       | `Wide -> Int64
+      | `F32 -> Float32
+      | `F64 -> Float64
       | `Int | `Int64 -> Int);
   }
 
@@ -207,6 +212,8 @@ let visitor_module ~codec outs =
     | `Int -> "P.int"
     | `Int64 | `Wide -> "P.int64"
     | `Opt -> "option P.int"
+    | `F32 -> "P.float32"
+    | `F64 -> "P.float64"
   in
   let valid =
     match outs with

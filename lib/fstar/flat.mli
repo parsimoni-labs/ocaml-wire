@@ -6,9 +6,10 @@
 exception Refused of string
 (** A field or a test the reading has no model for, named. *)
 
-(** What an output is: an integer, the pattern of a 64-bit field, a presence, or
-    an integer of an optional field, [None] where it is absent. *)
-type kind = Int | Int64 | Bool | Option
+(** What an output is: an integer, the pattern of a 64-bit field, a presence, an
+    integer of an optional field, [None] where it is absent, or a float of 32 or
+    64 bits. *)
+type kind = Int | Int64 | Bool | Option | Float32 | Float64
 
 type output = { name : string; kind : kind }
 (** An output the fold hands its visitor: a field by its path, or a presence. *)
@@ -26,7 +27,7 @@ val valid_type : output list -> string
 
 val wide : Wire.Private.Types.struct_ -> string list
 (** [wide s] are the outputs of [s] the reading hands out as the 64-bit pattern
-    of their bytes, a [P.int64]: its 64-bit fields. *)
+    of their bytes, a [P.int64]: its 64-bit integer fields. *)
 
 val set_name : string list -> string
 (** [set_name names] is the name of the reading of a record a writer set the

@@ -163,6 +163,30 @@ let int64_ge (a b:int64) : bool = signed64 a >= signed64 b
 let int64_eq (a b:int64) : bool = a = b
 let int64_ne (a b:int64) : bool = a <> b
 
+(* {1 Floats} A float field goes from the wire to the visitor and back
+   through [Float32.of_bits] and [Int64.float_of_bits] and their inverses,
+   which keep every bit ([Wire_runtime.Float32] keeps those of a NaN, which
+   the hardware conversion would quiet): F* holds a float as its bit
+   pattern, with no arithmetic on it. *)
+
+type float32 = | Float32 : bits:int32 -> float32
+type float64 = | Float64 : bits:int64 -> float64
+
+let float32_of_bits (b:int32) : float32 = Float32 b
+let float32_bits (x:float32) : int32 = Float32?.bits x
+let float64_of_bits (b:int64) : float64 = Float64 b
+let float64_bits (x:float64) : int64 = Float64?.bits x
+
+(* A float written and read back is itself. *)
+let float32_of_bits_bits (x:float32)
+  : Lemma (float32_of_bits (float32_bits x) == x)
+          [SMTPat (float32_of_bits (float32_bits x))]
+  = ()
+let float64_of_bits_bits (x:float64)
+  : Lemma (float64_of_bits (float64_bits x) == x)
+          [SMTPat (float64_of_bits (float64_bits x))]
+  = ()
+
 (* {1 OxCaml} The OxCaml scanner holds values and positions as [int64_u],
    whose operations are those of [Int64] on the same 64-bit pattern: F*
    holds an [int64_u] as that pattern, an [int64], and reads [U.add] as

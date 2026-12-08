@@ -313,7 +313,6 @@ let test_refusals () =
   Alcotest.(check (list string))
     "refusals"
     [
-      "Carrier F32/F64";
       "String";
       "Slice";
       "Array";
@@ -684,6 +683,33 @@ let test_div_rem () =
        x_1 y_2))";
     ]
 
+(* A float is read as its bits, which [P.<float>_of_bits] hands out and
+   [P.<float>_bits] writes back. *)
+let test_floats () =
+  let c =
+    Wire.Codec.(
+      v "Floats"
+        (fun a b -> (a, b))
+        [
+          (Wire.Field.v "a" Wire.float32be $ fun (a, _) -> a);
+          (Wire.Field.v "b" Wire.float64 $ fun (_, b) -> b);
+        ])
+  in
+  let fs = codec_files "Floats" c [ "a"; "b" ] in
+  has ~what:"Floats.Flat.fsti"
+    (file "Floats.Flat.fsti" fs)
+    [ "valid (P.float32_of_bits f_a1) (P.float64_of_bits f_b2)" ];
+  has ~what:"Floats.Visitor.fsti"
+    (file "Floats.Visitor.fsti" fs)
+    [ "val valid : t -> P.float32 -> P.float64 -> t" ];
+  has ~what:"Floats.Step.fst"
+    (file "Floats.Step.fst" fs)
+    [
+      "(S.valid init (P.float32_of_bits (R.int32_of_int (P.to_int f1_a))) \
+       (P.float64_of_bits f2_b))";
+      "(R.set_i32be buf w (P.float32_bits x))";
+    ]
+
 (* An optional field of a default hands out the bytes 3D reads where its
    condition holds and the default where it does not; one the codec never
    reads is its default, a unit in 3D. *)
@@ -739,5 +765,6 @@ let suite =
       Alcotest.test_case "little-endian 64-bit word" `Quick test_le_word64;
       Alcotest.test_case "big-endian stores" `Quick test_be_stores;
       Alcotest.test_case "division and remainder" `Quick test_div_rem;
+      Alcotest.test_case "floats" `Quick test_floats;
       Alcotest.test_case "optional of a default" `Quick test_optional_or;
     ] )
