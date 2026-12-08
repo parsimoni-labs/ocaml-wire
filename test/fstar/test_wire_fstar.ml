@@ -881,6 +881,22 @@ let test_nul_terminated () =
   has ~what:"Ztm.Flat.fsti" (file "Ztm.Flat.fsti" fs)
     [ "if len < 8 then invalid () else"; "if R.nul_in s 0 8 < 0 then" ]
 
+(* The bytes left in a window, each zero, are tested as 3D's [all_zeros]
+   reads them; the walk's scan is the same test. *)
+let test_all_zeros () =
+  let c =
+    Wire.Codec.v "Zeros"
+      (fun v -> v)
+      Wire.Codec.[ (Wire.Field.v "v" Wire.all_zeros $ fun v -> v) ]
+  in
+  let fs = codec_files "Zeros" c [] in
+  has ~what:"Zeros.Flat.fsti"
+    (file "Zeros.Flat.fsti" fs)
+    [ "module R = WireGen.Runtime"; "if not (R.zeros_in s 0 (len - 0))" ];
+  has ~what:"Zeros.Flat.fst" (file "Zeros.Flat.fst" fs)
+    [ "let rec zeros_parse"; "--ifuel 2" ];
+  has ~what:"Zeros.Step.fst" (file "Zeros.Step.fst" fs) [ "(R.zeros buf " ]
+
 let suite =
   ( "wire_fstar",
     [
@@ -910,4 +926,5 @@ let suite =
       Alcotest.test_case "walk alone" `Quick test_walk_alone;
       Alcotest.test_case "all bytes" `Quick test_all_bytes;
       Alcotest.test_case "NUL-terminated" `Quick test_nul_terminated;
+      Alcotest.test_case "all zeros" `Quick test_all_zeros;
     ] )

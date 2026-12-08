@@ -1277,3 +1277,23 @@ let nul_end (b:P.buf) (o n:P.int)
   : Pure P.int (requires 0 <= o /\ 0 <= n /\ o + n <= P.length b)
                (ensures fun r -> r == nul_in b o n)
   = nul_in b o n
+
+(* [Unchecked.zeros b o n], whether each of the [n] bytes at [o] is zero:
+   of bytes in the buffer, as [zeros_in] reads them of a sequence, which the
+   reading of 3D's [all_zeros] reads too. *)
+
+let rec zeros_in (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s})
+  : Tot bool (decreases n)
+  = n = 0 || (U8.v (Seq.index s o) = 0 && zeros_in s (o + 1) (n - 1))
+
+let rec zeros_in_slice (s:bytes) (a:nat) (b:nat{a <= b /\ b <= Seq.length s})
+    (o:nat) (n:nat{o + n <= b - a})
+  : Lemma (ensures zeros_in (Seq.slice s a b) o n == zeros_in s (a + o) n)
+          (decreases n)
+          [SMTPat (zeros_in (Seq.slice s a b) o n)]
+  = if n = 0 then () else zeros_in_slice s a b (o + 1) (n - 1)
+
+let zeros (b:P.buf) (o n:P.int)
+  : Pure bool (requires 0 <= o /\ 0 <= n /\ o + n <= P.length b)
+              (ensures fun r -> r == zeros_in b o n)
+  = zeros_in b o n

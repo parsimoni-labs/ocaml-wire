@@ -214,7 +214,11 @@ let raisers =
    with the WireGen.Runtime function of the same name, which requires them in
    the buffer. *)
 let of_window =
-  [ ("Unchecked.sub_string", "sub_string"); ("Unchecked.nul_end", "nul_end") ]
+  [
+    ("Unchecked.sub_string", "sub_string");
+    ("Unchecked.nul_end", "nul_end");
+    ("Unchecked.zeros", "zeros");
+  ]
 
 let window env (v : Ir.var) =
   match List.assoc_opt v.id env.wins with
