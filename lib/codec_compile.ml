@@ -996,13 +996,13 @@ let prepend_field name f runtime input_end buf base =
   try f runtime input_end buf base
   with exn when Types.is_parse_error exn ->
     let e = Types.parse_error_of exn in
-    Types.raise_parse_error { e with field = name :: e.field }
+    Types.raise_parse_error (Errors.within name e)
 
 let prepend_field_check name f arr runtime input_end buf base =
   try f arr runtime input_end buf base
   with exn when Types.is_parse_error exn ->
     let e = Types.parse_error_of exn in
-    Types.raise_parse_error { e with field = name :: e.field }
+    Types.raise_parse_error (Errors.within name e)
 
 let compile_var_bytes : type a r.
     layout_ctx -> (a, r) field -> (a, r) compiled_field =
@@ -1555,8 +1555,8 @@ let absent_optional_or : type a r.
     ~size_delta:0 ~next_off:ctx.next_off ~populate:no_populate ()
 
 (* [check] applied to what [read] reads, a failure named at [cf]'s offset. A
-   field after a variable-size one has no fixed offset: its check reports at
-   the base and [relocate] finds the field only once the check has failed, so
+   field after a variable-size one has no fixed offset: its check fails
+   unplaced and [relocate] finds the field only once the check has failed, so
    a read that passes does not walk the record again. *)
 let checked_read cf check read =
   match cf.validator_off with
@@ -1567,14 +1567,14 @@ let checked_read cf check read =
       let at = access_at cf.field_access in
       fun runtime input_end buf base ->
         let v = read runtime input_end buf base in
-        try check ~at:base v
+        try check ~at:Types.unplaced v
         with exn when Types.is_parse_error exn ->
           let e = Types.parse_error_of exn in
           relocate at runtime input_end buf base e)
 
 (* An enum's populate: the base's, then membership on the slot's int. A wide
-   carrier's value can be refused by the conversion to that int, which reports
-   byte 0, so name the field instead, as the reader does. *)
+   carrier's value can be refused by the conversion to that int, which knows
+   no offset, so place it at the field, as the reader does. *)
 let enum_populate ~base cf int_check =
   if Types.int_view_is_total base then (
     let check = checked_read cf int_check cf.int_reader in
@@ -1585,7 +1585,10 @@ let enum_populate ~base cf int_check =
     let at = access_at cf.field_access in
     fun arr runtime input_end buf base ->
       cf.populate arr runtime input_end buf base;
-      try ignore (int_check ~at:base (cf.int_reader runtime input_end buf base))
+      try
+        ignore
+          (int_check ~at:Types.unplaced
+             (cf.int_reader runtime input_end buf base))
       with exn when Types.is_parse_error exn ->
         let e = Types.parse_error_of exn in
         relocate at runtime input_end buf base e

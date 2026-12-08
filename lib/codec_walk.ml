@@ -776,8 +776,7 @@ let span kind size : _ Types.walk =
     wnames = (fun c -> span_value ~errors:true kind size c);
   }
 
-let with_name name (e : parse_error) =
-  raise_parse_error { e with field = name :: e.field }
+let with_name name (e : parse_error) = raise_parse_error (Errors.within name e)
 
 (* [run], naming the errors under it with [name] as the check pass does. Only
    the [wnames] walks call it, so the walk that accepts sets up no handler. *)
@@ -1422,11 +1421,8 @@ let named_error walk general buf off =
   match walk.wnames c with
   | v -> v
   | exception Types.Unwalked -> general buf off
-  | exception exn when is_parse_error exn -> (
-      match parse_error_of exn with
-      | { kind = Value_out_of_range _ | Zero_divisor; at = 0; _ } as e ->
-          raise_parse_error { e with at = c.wbase }
-      | _ -> raise exn)
+  | exception exn when is_parse_error exn ->
+      Types.place ~at:c.wbase (parse_error_of exn)
 
 (* A decode through [walk], or [general] when the walk can neither accept nor
    name an error. *)

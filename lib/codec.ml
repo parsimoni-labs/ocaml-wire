@@ -623,7 +623,7 @@ let field_access ~op (codec : _ t) (f : (_, _) field) =
 (* What a read of the field [name] answers: its value, or the error of the
    bytes it read, under the field's name. A negative offset is misuse. *)
 let[@inline never] field_error name (e : parse_error) =
-  Error { e with field = name :: e.field }
+  Error (Errors.within name e)
 
 let[@inline never] field_eof name ~at ~width len =
   Error

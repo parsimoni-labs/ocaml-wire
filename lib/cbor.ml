@@ -681,7 +681,7 @@ let in_member name f =
   try f ()
   with exn when Types.is_parse_error exn ->
     let e = Types.parse_error_of exn in
-    Types.raise_parse_error { e with field = name :: e.field }
+    Types.raise_parse_error (Errors.within name e)
 
 let attempt f =
   match f () with

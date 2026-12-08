@@ -938,7 +938,7 @@ let check_failed ~name ~slot ~voff arr base =
   try raise_field_constraint ~field_idx:slot ~at:(at_of base voff) arr
   with exn when Types.is_parse_error exn ->
     let e = Types.parse_error_of exn in
-    Types.raise_parse_error { e with field = name :: e.field }
+    Types.raise_parse_error (Errors.within name e)
 
 (* A failed [Range], with the value it read. *)
 let range_failed ~name ~voff v base =
@@ -947,14 +947,13 @@ let range_failed ~name ~voff v base =
       ()
   with exn when Types.is_parse_error exn ->
     let e = Types.parse_error_of exn in
-    Types.raise_parse_error { e with field = name :: e.field }
+    Types.raise_parse_error (Errors.within name e)
 
 let check_cond ~name ~voff cond arr base =
   try cond arr
   with exn when Types.is_parse_error exn ->
-    let e = Types.parse_error_of exn in
-    Types.raise_parse_error
-      { e with at = at_of base voff; field = name :: e.field }
+    Types.place ~at:(at_of base voff)
+      (Errors.within name (Types.parse_error_of exn))
 
 (* A failed set test: the field's general validator raises the field's own
    error. It always does, as the set is what its checks accept; the constraint

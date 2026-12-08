@@ -430,12 +430,12 @@ let access_at : field_access -> runtime -> Input_end.t -> bytes -> int -> int =
   | Dynamic off_fn | Variable_dynamic { off_fn; _ } ->
       fun runtime input_end buf base -> base + off_fn runtime input_end buf base
 
-(* [relocate at runtime input_end buf base e] raises [e] at the offset [at]
-   resolves for the field that failed. A check calls it only once it has
+(* [relocate at runtime input_end buf base e] raises [e], when unplaced, at
+   the offset [at] resolves for the field that failed. A check calls it only once it has
    failed, so a field an earlier variable-size one moves pays nothing to locate
    itself when the check passes. *)
 let[@inline never] relocate at runtime input_end buf base e =
-  raise_parse_error { e with at = at runtime input_end buf base }
+  place ~at:(at runtime input_end buf base) e
 
 (* [access_at] for the environment-free readers, which never see an offset that
    depends on the buffer: [build_immediate_staged_reader] hands back [None] for
@@ -786,11 +786,7 @@ let bytes_leaves ~(sizeof_this : int ref) ?(wide = []) (env : field_reader list)
 
 let eval_buffer_expr f runtime input_end buf base =
   try f runtime input_end buf base
-  with exn when is_parse_error exn -> (
-    match parse_error_of exn with
-    | { kind = Value_out_of_range _ | Zero_divisor; _ } as e ->
-        raise_parse_error { e with at = base }
-    | _ -> raise exn)
+  with exn when is_parse_error exn -> place ~at:base (parse_error_of exn)
 
 let compile_expr ~sizeof_this env e =
   let f = Expr_compiler.compile_int (bytes_leaves ~sizeof_this env) e in
@@ -938,9 +934,7 @@ let rec compile_bool_arr cc (e : bool expr) : slots -> bool =
   | _ -> general ()
 
 let eval_arr_at ~at f arr =
-  try f arr
-  with exn when is_parse_error exn ->
-    raise_parse_error { (parse_error_of exn) with at }
+  try f arr with exn when is_parse_error exn -> place ~at (parse_error_of exn)
 
 (* Compile action statements to operate on an int array instead of Eval.ctx.
    Assign updates the mutable parameter's array slot.
@@ -972,8 +966,10 @@ let rec compile_stmt (cc : compile_ctx) (s : Types.action_stmt) :
       let fe = compile_bool_arr cc e in
       fun arr ->
         if fe arr then raise_notrace Return_true
-        else raise_constraint ~at:0 ~which:Action ()
-  | Types.Abort -> fun _ -> raise_constraint ~at:0 ~which:Action ()
+        else raise_unplaced (Constraint_failed { which = Action; value = None })
+  | Types.Abort ->
+      fun _ ->
+        raise_unplaced (Constraint_failed { which = Action; value = None })
   | If (cond, then_, else_) ->
       let fc = compile_bool_arr cc cond in
       let ft = compile_stmts cc then_ in

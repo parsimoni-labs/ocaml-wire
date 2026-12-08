@@ -22,7 +22,7 @@ let in_component name f =
   try f ()
   with exn when Types.is_parse_error exn ->
     let e = Types.parse_error_of exn in
-    Types.raise_parse_error { e with field = name :: e.field }
+    Types.raise_parse_error (Errors.within name e)
 
 (* Identifiers (X.690 8.1.2). The first octet holds the class, the
    constructed bit and a number below 31; 31 announces a base-128 number of

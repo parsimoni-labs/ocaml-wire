@@ -174,7 +174,7 @@ let map_get decode ~at ~field x =
   | a -> Ok a
   | exception exn when Types.is_parse_error exn ->
       let e = Types.parse_error_of exn in
-      Error { e with field = field :: e.field }
+      Error (Errors.within field e)
 
 type 'w view = { of_raw : int -> 'w; to_raw : 'w -> int }
 type 'w view32 = { of_raw32 : int32 -> 'w; to_raw32 : 'w -> int32 }

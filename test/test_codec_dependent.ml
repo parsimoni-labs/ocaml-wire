@@ -677,10 +677,18 @@ let test_size_names_mapped_field () =
   | Error e -> Alcotest.failf "lookup: %a" Error.pp e);
   match Codec.decode refusing (Bytes.of_string "\x05abcde") ~off:0 with
   | Ok _ -> Alcotest.fail "lookup: a refused index decoded"
-  | Error e ->
+  | Error e -> (
       Alcotest.(check string)
         "the refusal names the field" "len@0: invalid tag: 5"
-        (Fmt.str "%a" Error.pp e)
+        (Fmt.str "%a" Error.pp e);
+      (* The lookup sees the value alone: the reader places its refusal at the
+         field, wherever the record starts. *)
+      match Codec.decode refusing (Bytes.of_string "zz\x05abcde") ~off:2 with
+      | Ok _ -> Alcotest.fail "lookup: a refused index decoded at 2"
+      | Error e ->
+          Alcotest.(check string)
+            "placed at the field" "len@2: invalid tag: 5"
+            (Fmt.str "%a" Error.pp e))
 
 let suite =
   ( "codec_dependent",
