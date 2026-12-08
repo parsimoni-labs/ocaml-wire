@@ -24,9 +24,13 @@ val at_of : int -> int -> int
 (** [at_of base field_off] is the absolute offset of a field, or [base] when
     [field_off] is the dynamic sentinel [-1]. *)
 
+val field_constraint : field_idx:int -> at:int -> slots -> Error.t
+(** [field_constraint ~field_idx ~at arr] is the field constraint error at [at]
+    carrying the value in slot [field_idx]. *)
+
 val raise_field_constraint : field_idx:int -> at:int -> slots -> 'a
-(** [raise_field_constraint ~field_idx ~at arr] raises a field constraint error
-    at [at] carrying the value in slot [field_idx]. *)
+(** [raise_field_constraint ~field_idx ~at arr] stops at
+    {!field_constraint}[ ~field_idx ~at arr]. *)
 
 val build_populate :
   'a Types.typ ->

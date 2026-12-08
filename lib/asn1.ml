@@ -441,10 +441,10 @@ let locate_sequence ~check parts buf cs ce =
     (fun i part ->
       match part with
       | Plain { iname; mandatory; body; default } ->
-          in_component iname (fun () ->
+          Types.within iname (fun () ->
               if mandatory || present body then take i body ~default)
       | By_key { iname; key; keys; other } ->
-          in_component iname (fun () ->
+          Types.within iname (fun () ->
               let ks = loc.first.(key) and ke = loc.last.(key) in
               let rec find j =
                 if j = Array.length keys then None
@@ -482,7 +482,7 @@ let locate_set ~check parts buf cs ce =
           | Plain _ | By_key _ -> find (i + 1)
       in
       let i, iname, body, default = find 0 in
-      in_component iname (fun () ->
+      Types.within iname (fun () ->
           let order = order_of id in
           if check then begin
             (match prev with
@@ -508,7 +508,7 @@ let locate_set ~check parts buf cs ce =
     (fun i part ->
       match part with
       | Plain { mandatory = true; iname; _ } when loc.first.(i) < 0 ->
-          in_component iname (fun () -> constraint_failed ~at:ce)
+          Types.within iname (fun () -> constraint_failed ~at:ce)
       | Plain _ | By_key _ -> ())
     parts;
   loc

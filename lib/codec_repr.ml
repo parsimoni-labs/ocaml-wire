@@ -84,12 +84,12 @@ let set_int64_slot s idx v = s.int64s.(idx) <- v
    [access_at] and [relocate] instead. *)
 let at_of base field_off = if field_off >= 0 then base + field_off else base
 
-(* Raise a field-constraint failure, reporting the offending field's value so a
+(* A field-constraint failure, reporting the offending field's value so a
    demux can route on it (e.g. a version field that failed [self = N]).
    [field_idx] is the field's slot; [at] is the field's byte offset. Only a
    field read at full width writes its [int64s] slot, so a non-zero one holds
    the value, which its int slot may be too narrow for. *)
-let raise_field_constraint ~field_idx ~at arr =
+let field_constraint ~field_idx ~at arr : Error.t =
   let value =
     if field_idx >= 0 && field_idx < Array.length arr.ints then
       let full = arr.int64s.(field_idx) in
@@ -97,7 +97,10 @@ let raise_field_constraint ~field_idx ~at arr =
         (if Int64.equal full 0L then Int64.of_int arr.ints.(field_idx) else full)
     else None
   in
-  raise_constraint ~at ~which:Field ?value ()
+  { at; field = []; kind = Constraint_failed { which = Field; value } }
+
+let raise_field_constraint ~field_idx ~at arr =
+  raise_parse_error (field_constraint ~field_idx ~at arr)
 
 (* How a field reads at full width when a native int cannot hold all its
    values on this platform: EverParse reads its whole bit pattern, so a

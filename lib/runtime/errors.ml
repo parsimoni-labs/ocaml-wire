@@ -62,8 +62,6 @@ let[@inline never] where_clause ~at =
   raise_at ~at ~field:[]
     (Error.Constraint_failed { which = Where; value = None })
 
-let[@inline never] relocate ~at ~field e = fail { e with Error.at; field }
-
 (* {1 Records a field holds} *)
 
 let is_eof (e : Error.t) =
