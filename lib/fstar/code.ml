@@ -1316,9 +1316,9 @@ and apply env (f : Ir.var) args =
             | Some a -> a :: order pos rest
             | None -> fail_unsupported "Apply of %s without an output" f.name)
       in
-      (* With no outputs, [S.valid] takes [()] after the accumulator. *)
+      (* With no outputs, [S.valid] takes the accumulator alone, as the
+         visitor declares it. *)
       let args = List.map (term env ~tail:false) (order pos labels) in
-      let args = match args with [ acc ] -> [ acc; "()" ] | args -> args in
       Fmt.str "(S.valid %s)" (String.concat " " args)
   | None ->
       fail_unsupported "Apply of %s, which is not the fold's visitor" f.name
