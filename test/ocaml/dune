@@ -176,6 +176,11 @@
   (run ./gen.exe %{targets})))
 
 (rule
+ (targets s_elems_nested.ml s_elems_nested.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
  (targets s_cases.ml s_cases.mli)
  (action
   (run ./gen.exe %{targets})))
@@ -275,6 +280,7 @@
   s_tails
   s_elems
   s_elems_where
+  s_elems_nested
   s_cases
   s_slices
   s_framed

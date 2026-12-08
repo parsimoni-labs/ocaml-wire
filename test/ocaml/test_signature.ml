@@ -43,6 +43,10 @@ module _ : Wire_ocaml.RECORD = S_elems.Elems_point
 module _ : Wire_ocaml.RECORD = S_elems.Elems_level
 module _ : Wire_ocaml.VARIABLE = S_elems_where
 module _ : Wire_ocaml.RECORD = S_elems_where.Elems_name
+module _ : Wire_ocaml.VARIABLE = S_elems_nested
+module _ : Wire_ocaml.RECORD = S_elems_nested.Elems_row
+module _ : Wire_ocaml.RECORD = S_elems_nested.Elems_point
+module _ : Wire_ocaml.RECORD = S_elems_nested.Elems_level
 module _ : Wire_ocaml.VARIABLE = S_cases
 module _ : Wire_ocaml.RECORD = S_cases.Elems_point
 module _ : Wire_ocaml.VARIABLE = S_nested
@@ -86,6 +90,9 @@ module _ :
 
 module _ : FOLD with type 'r visitor := named:U8.t -> closing:U8.t -> 'r =
   S_elems_where
+
+module _ : FOLD with type 'r visitor := rowed:U8.t -> final:U8.t -> 'r =
+  S_elems_nested
 
 module _ :
   FOLD

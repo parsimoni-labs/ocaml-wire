@@ -527,10 +527,12 @@ scans its slice with `position` and `all`.
 An array or a repeat is a node of its own too, its elements: their bytes, a
 span checked as any is (an array's count times the bytes of an element, a
 repeat's budget), and the nodes of one element, its fields at constant
-offsets from the element's start and its where clauses, over variables no
-node outside reads. The generators read elements of a constant size, which
-`Wire.array` requires, and refuse a repeat of elements of variable size
-(`zeroterm`, a record of variable size, a `casetype`). The walk tests that a
+offsets from the element's start, the arrays of a constant size it holds and
+its where clauses, over variables no node outside reads. The generators read
+elements of a constant size, which `Wire.array` requires, and refuse a
+repeat of elements of variable size (`zeroterm`, a record of variable size,
+a record holding a repeat its own field sizes, a `casetype`): each element
+is the slot of `stride` bytes after the one before. The walk tests that a
 repeat's budget is a whole number of elements, unless the sizes prove it,
 and where an element has a check, a constraint, an enum or a where clause,
 runs them in one loop over the elements, a local function of the buffer and

@@ -63,6 +63,7 @@ smp512_(baw3,u64,enum_kw): the F* reading of the field end, a byte string
 smp53_arr2:(enum,baw3,bp8m): the F* reading of the field f1, a byte string
 smp58_(enum,(bp32bel,(enum_open,lkp)),arr5:i16be): the F* reading of the optional output local___restrict_a
 smp5_(flat:u8,u16,i8,u16le,u32,i16,arr4:enum): the F* reading of the optional output f0_c0
+smp62_arr4:(i16be,(bp32m,bp16bel,baw3,bits15u16belsb),arr5:enum_dup,i1: the F* reading of the field v, an array
 smp63_((f64be,bp8m),baw3,((enum,bp32bel),arr1:bnd,(i8,f32be)),bnd32): the F* reading of the field f1, a byte string
 smp6_(arr6:(enum_esc,uv3le,uv3,i16be),bp32m,arr3:enum_kw,flat:u8,u16,: the F* reading of the optional output x_int_a
 subcodec_var(repeat): the F* reading of the optional output f0__total

@@ -1370,20 +1370,10 @@ let scan_corpus ?oracle (Diff_codecs.Scan c as case) backends =
    64-bit host), floats, [uint]s, bitfields, byte arrays and slices of any
    size, fields that take the rest of their bytes or end at a zero byte,
    nested codecs, optional fields and sized regions, arrays and repeats of
-   elements of a constant size that hold no array nor repeat, with no input
+   elements of a constant size, which may hold arrays, with no input
    parameter, a fold taking none, and actions on integer fields only, whose
    expressions read the integer fields before them in their own record, an
    element's its own fields only. *)
-let rec elements_free : type a. a T.typ -> bool = function
-  | T.Array _ | T.Repeat _ -> false
-  | T.Codec { codec_struct; _ } ->
-      List.for_all
-        (fun (T.Field f) -> elements_free f.field_typ)
-        codec_struct.fields
-  | T.Where { inner; _ } -> elements_free inner
-  | T.Enum { base; _ } -> elements_free base
-  | _ -> true
-
 let rec scan_typ_ok : type a. string list -> a T.typ -> bool =
  fun scope t ->
   let e : type b. b T.expr -> bool =
@@ -1415,7 +1405,7 @@ let rec scan_typ_ok : type a. string list -> a T.typ -> bool =
 and elem_ok : type a. a T.typ -> bool =
  fun t ->
   match T.field_wire_size t with
-  | Some n -> n > 0 && elements_free t && scan_typ_ok [] t
+  | Some n -> n > 0 && scan_typ_ok [] t
   | None -> false
 
 (* A field's type: a casetype or a union whose tag is an integer and whose
