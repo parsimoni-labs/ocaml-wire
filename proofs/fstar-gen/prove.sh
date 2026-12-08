@@ -36,9 +36,10 @@
 # removes every other version and digest. The default is fstar-cache in the
 # build directory, beside default/: each tree has its own, so a prune never
 # touches another tree's, and dune neither digests nor removes it (dune
-# clean does). Each module gets WIRE_PROVE_TIMEOUT seconds (default 900); a
-# module that runs out fails, so a mutant refused by a timeout counts as
-# refused.
+# clean does). Each module gets WIRE_PROVE_TIMEOUT seconds (default 900) and
+# WIRE_PROVE_MEMORY megabytes (default its share of the machine, prove.exe
+# share WIRE_PROVE_JOBS); a module that runs out of either fails, so a mutant
+# refused by a timeout counts as refused.
 set -eu
 
 EP=${EVERPARSE:-$HOME/.local/everparse}
@@ -50,6 +51,7 @@ ROOT=${WIRE_FSTAR_CACHE:-$(cd "$HERE/../../.." && pwd)/fstar-cache}
 CACHE=$ROOT/$VERSION
 TIMEOUT=${WIRE_PROVE_TIMEOUT:-900}
 PROVE=$HERE/../../scripts/fstar-gen/prove.exe
+MEMORY=${WIRE_PROVE_MEMORY:-$("$PROVE" share "${WIRE_PROVE_JOBS:-1}")}
 if [ "$1" = prune ]; then
   shift
   # Each codec and mutant gen/ holds is one a rule ran: a NAME.modules with
@@ -88,7 +90,7 @@ verify() {
   includes=""
   for d in "$@"; do includes="$includes --include $d"; done
   # shellcheck disable=SC2086
-  (cd "$(dirname "$file")" && "$PROVE" run "$TIMEOUT" "$(basename "$file")" \
+  (cd "$(dirname "$file")" && "$PROVE" run "$TIMEOUT" "$MEMORY" "$(basename "$file")" \
     "$FSTAR" --z3version "${Z3DIR##*z3-}" --smt "$Z3DIR/bin/z3" \
     --message_format human \
     --already_cached 'Prims,LowStar,FStar,LowParse,C,PulseCore,Pulse,EverParse3d.*,Spec' \
@@ -109,7 +111,7 @@ schema() {
     rm -rf "$out"
     mkdir -p "$out"
     cp "$src/$1.3d" "$out/"
-    "$PROVE" run "$TIMEOUT" "$1.3d" \
+    "$PROVE" run "$TIMEOUT" "$MEMORY" "$1.3d" \
       "$THREED" --batch --odir "$out" "$out/$1.3d" >"$out/3d.log" 2>&1 ||
       { cat "$out/3d.log" >&2; exit 1; }
     touch "$out/done"
@@ -178,7 +180,7 @@ one)
       echo "$m ok"
     else
       echo "$m failed: $(printf '%s\n' "$log" |
-        grep -m1 -A3 -e '^\* Error' -e 'timeout' | tr -s ' \n' ' ')"
+        grep -m1 -A3 -e '^\* Error' -e 'timeout' -e 'memory' | tr -s ' \n' ' ')"
     fi
   done
   ;;
@@ -199,7 +201,7 @@ refused)
     echo "FAIL $3: the mutant verifies" >&2
     exit 1
   fi
-  echo "refused $3: $(grep -m1 -E '^\* Error|timeout' "$log")"
+  echo "refused $3: $(grep -m1 -E '^\* Error|timeout|memory' "$log")"
   grep "^$refused: wall" "$log" >&2
   rm -f "$log"
   ;;

@@ -67,3 +67,13 @@
 (cram
  (applies_to prune)
  (deps prove.exe))
+
+; run.t bounds a command's memory, which prove.exe reads with ps: a sandbox
+; may deny ps (macOS's seatbelt does), so the test runs on Linux, where CI
+; bounds the proofs.
+
+(cram
+ (applies_to run)
+ (enabled_if
+  (= %{system} linux))
+ (deps prove.exe))

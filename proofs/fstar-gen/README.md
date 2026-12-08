@@ -336,7 +336,14 @@ that changed, modules no codec has any more. The cache so holds what the
 current sources need and nothing else.
 Each module gets `WIRE_PROVE_TIMEOUT` seconds (default 900); a module that
 runs out fails, so the mutant refused by a timeout counts as refused and
-the job stays bounded. CI runs `make prove` in the `prove` job of
+the job stays bounded. It also gets `WIRE_PROVE_MEMORY` megabytes for F*
+and the Z3 it runs together, by default three quarters of the machine's
+memory split between the `WIRE_PROVE_JOBS` modules checked at a time
+(`prove.exe share`): a module that grows past them is killed and fails
+with `memory`, its name on its line, instead of exhausting the machine,
+which on a hosted runner loses the whole job with no word of the module.
+`prove.exe` reads the memory with `ps` each second; where `ps` is denied,
+as in a macOS sandbox, nothing is bounded. CI runs `make prove` in the `prove` job of
 `.github/workflows/ci.yml`, with the cache kept by `actions/cache`.
 
 Measured on a loaded Mac with EverParse v2026.10.27 and two F* at once:
