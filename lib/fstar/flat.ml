@@ -79,6 +79,10 @@ type elem = {
       (** Its scalar is an optional field's of a default: the bytes are read
           whatever the condition says, which hands out their value where it
           holds and the default, this F* text, where it does not. *)
+  elems : (int * string) option;
+      (** Its bytes are a list of elements of that many bytes each, of that 3D
+          type, any of whose values is valid: 3D's list of them holds exactly
+          when its size is a multiple of their width. *)
 }
 
 (* An item of a 3D struct: a word or a byte array; a nested codec, a struct
@@ -276,6 +280,7 @@ let bytes size =
       bools = [];
       float = None;
       chosen = None;
+      elems = None;
     }
 
 (* The F* text of the value [v] of an integer or a [bool] field. *)
@@ -291,6 +296,38 @@ let rec default_text : type a. a T.typ -> a -> string option =
       Option.map
         (fun n -> if n < 0 then Fmt.str "(%d)" n else string_of_int n)
         (T.int_of t v)
+
+(* A list of elements in [size k] bytes, its elements [k] bytes each: one
+   of elements of a fixed width with no condition, any bytes of the right
+   size. 3D reads an integer of a computed width as its bytes. *)
+let list : type a.
+    name:string -> what:string -> (int -> int T.expr) -> a T.typ -> item =
+ fun ~name ~what size elem ->
+  let T.Pack_typ t, conds, typed = unwrap ~name elem in
+  let refuse () =
+    fail_unsupported "the F* reading of the field %s, %s" name what
+  in
+  if conds <> [] || typed <> [] then refuse ();
+  let width, base =
+    match t with
+    | T.Uint8 | T.Int8 -> (1, "UINT8")
+    | T.Uint_var { size = T.Int n; _ } when n >= 1 && n <= 7 -> (1, "UINT8")
+    | T.Uint16 T.Big | T.Int16 T.Big -> (2, "UINT16BE")
+    | T.Uint32 T.Big | T.Int32 T.Big -> (4, "UINT32BE")
+    | T.Uint64 T.Big | T.Int64 T.Big -> (8, "UINT64BE")
+    | T.Uint16 T.Little | T.Int16 T.Little -> (2, "UINT16")
+    | T.Uint32 T.Little | T.Int32 T.Little -> (4, "UINT32")
+    | T.Uint64 T.Little | T.Int64 T.Little -> (8, "UINT64")
+    | _ -> refuse ()
+  in
+  let size =
+    match scalar (T.Pack_typ t) with
+    | Some (k, _, _, _) -> size k
+    | None -> refuse ()
+  in
+  match bytes size with
+  | Word e when width > 1 -> Word { e with elems = Some (width, base) }
+  | item -> item
 
 (* The items of the struct's [fields]: consecutive bitfields of one base
    and bit order that fit its word share one, the first declared at the most
@@ -346,6 +383,12 @@ let rec layout group fields =
           Sub { name = name (); fields } :: layout None rest
       | T.Pack_typ (T.Single_elem _ as t) ->
           Region (Option.get (region t)) :: layout None rest
+      | T.Pack_typ (T.Repeat { size; elem; _ }) ->
+          list ~name:(name ()) ~what:"a repetition" (fun _ -> size) elem
+          :: layout None rest
+      | T.Pack_typ (T.Array { len; elem; _ }) ->
+          let size k = T.Mul (len, T.Int k) in
+          list ~name:(name ()) ~what:"an array" size elem :: layout None rest
       | T.Pack_typ (T.Optional { present; inner }) -> (
           let name = name () in
           let T.Pack_typ inner, _, _ = unwrap inner in
@@ -388,6 +431,7 @@ let rec layout group fields =
                   bools = (if is_bit f.field_typ then [ name ] else []);
                   float = float_name t;
                   chosen = None;
+                  elems = None;
                 }
               :: layout None rest
           | _ ->
@@ -456,6 +500,7 @@ and close group rest =
             List.filter_map (fun (n, _, _, b) -> if b then n else None) members;
           float = None;
           chosen = None;
+          elems = None;
         }
       :: layout None rest
 
@@ -638,13 +683,14 @@ let scan r ~lim c pos =
          if R.nul_in s %s %d < 0 then invalid () else@\n"
         lim (pos_text next) at n;
       next
+(* The value [env] binds to the name [n]. *)
+let bound env n =
+  match List.assoc_opt n env with
+  | Some v -> v
+  | None -> fail_unsupported "the F* reading of %s" n
 
 let rec read r ~path ~env ~lim items pos outs k =
-  let lookup n =
-    match List.assoc_opt n env with
-    | Some v -> v
-    | None -> fail_unsupported "the F* reading of %s" n
-  in
+  let lookup = bound env in
   match items with
   | [] -> k pos outs
   | Word e :: rest ->
@@ -662,14 +708,15 @@ let rec read r ~path ~env ~lim items pos outs k =
                   values )
         | _ -> (env, outs)
       in
-      let lookup n =
-        match List.assoc_opt n env with
-        | Some v -> v
-        | None -> fail_unsupported "the F* reading of %s" n
-      in
+      let lookup = bound env in
       if e.conds <> [] then
         Fmt.pf r.ppf "if not (%s) then invalid () else@\n"
           (String.concat " && " (List.map (fexpr lookup) e.conds));
+      Option.iter
+        (fun (w, _) ->
+          Fmt.pf r.ppf "if %s %% %d <> 0 then invalid () else@\n"
+            (fexpr lookup e.size) w)
+        e.elems;
       read r ~path ~env ~lim rest next outs k
   | Scan c :: rest -> read r ~path ~env ~lim rest (scan r ~lim c pos) outs k
   | Flag { name; cond } :: rest ->
@@ -706,11 +753,7 @@ let rec read r ~path ~env ~lim items pos outs k =
 (* A region of [g.size] bytes at [pos], its codec read in a window that
    ends where the region does, the walk going on after it. *)
 and read_region r ~path ~env ~lim g pos outs k =
-  let lookup n =
-    match List.assoc_opt n env with
-    | Some v -> v
-    | None -> fail_unsupported "the F* reading of %s" n
-  in
+  let lookup = bound env in
   Option.iter
     (fun w -> Fmt.pf r.ppf "if not %s then invalid () else@\n" (fexpr lookup w))
     g.where;
@@ -1236,6 +1279,51 @@ let byte_values =
    s)]]]\n\
   \  = WireGen.Ints.fldata_u8_value (U32.v n) s\n"
 
+(* The lists of [items] of elements wider than a byte, by their 3D type
+   and width. *)
+let rec lists items =
+  List.sort_uniq compare
+    (List.concat_map
+       (function
+         | Word e -> Option.to_list e.elems
+         | Flag _ | Const _ | Scan _ -> []
+         | Sub { fields; _ } | Region { fields; _ } ->
+             lists (layout None fields)
+         | Opt { body; _ } -> lists (layout None (body_fields body)))
+       items)
+
+(* A list of [n] bytes of elements of the 3D type [base], [w] bytes each,
+   at the two forms a reading meets, as [nlist_u8] states that of bytes. *)
+let list_values (w, base) =
+  let lowparse, value =
+    match base with
+    | "UINT16BE" -> ("LowParse.Spec.Int.parse_u16", "FStar.UInt16.t")
+    | "UINT32BE" -> ("LowParse.Spec.Int.parse_u32", "FStar.UInt32.t")
+    | "UINT64BE" -> ("LowParse.Spec.Int.parse_u64", "FStar.UInt64.t")
+    | "UINT16" -> ("LowParse.Spec.BoundedInt.parse_u16_le", "FStar.UInt16.t")
+    | "UINT32" -> ("LowParse.Spec.BoundedInt.parse_u32_le", "FStar.UInt32.t")
+    | "UINT64" -> ("LowParse.Spec.Int.parse_u64_le", "FStar.UInt64.t")
+    | b -> fail_unsupported "the F* reading of a list of %s" b
+  in
+  let nlist p = Fmt.str "EP.parse_nlist n c #_ #EP.kind____%s %s" base p in
+  Fmt.str
+    "\n\
+     let nlist_%s (n:U32.t) (c:option nat{EP.memoizes_n_as_const c n}) \
+     (s:LP.bytes)\n\
+    \  : Lemma (let r = LP.parse (%s) s in\n\
+    \           (Some? r <==> Seq.length s >= U32.v n /\\ U32.v n %% %d == 0) \
+     /\\\n\
+    \           (match r with Some (_, k) -> k == U32.v n | None -> True))\n\
+    \          [SMTPatOr [[SMTPat (LP.parse (%s) s)];\n\
+    \                     [SMTPat (LP.parse (%s) s)];\n\
+    \                     [SMTPat ((%s <: LP.bare_parser (EP.nlist n %s)) s)]]]\n\
+    \  = fldata_list_total EP.parse____%s (U32.v n) s\n"
+    (String.lowercase_ascii base)
+    (nlist ("EP.parse____" ^ base))
+    w
+    (nlist ("EP.parse____" ^ base))
+    (nlist lowparse) (nlist lowparse) value base
+
 (* The bytes of the words before the first item of a size the bytes
    decide: every reading shorter than them is invalid. *)
 let rec fixed_prefix = function
@@ -1296,9 +1384,10 @@ let implementation ~codec ~m ~tag ~outputs items =
         ^ (if reads is_bytes items then byte_values else "")
         ^ (if scans (( = ) All) items then all_bytes else "")
         ^ (if scans (( = ) Zeros) items then all_zeros else "")
-        ^
-        if scans (function Nul _ -> true | _ -> false) items then nul_terminated
-        else "")
+        ^ (if scans (function Nul _ -> true | _ -> false) items then
+             nul_terminated
+           else "")
+        ^ String.concat "" (List.map list_values (lists items)))
         m tag (value_steps ~m) m tag;
       pp_answer ppf ~outputs items;
       pp_flat_is_3d ppf ~m items)

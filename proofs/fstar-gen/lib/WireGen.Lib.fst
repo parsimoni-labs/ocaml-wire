@@ -189,3 +189,29 @@ let fldata_u8_list (n:nat) (s:bytes)
       LP.parser_kind_prop_equiv (LowParse.Spec.List.parse_list_kind false) p;
       LP.parser_kind_prop_equiv (LowParse.Spec.List.parse_list_kind true) p
     end
+
+(* A list of [n] bytes of elements of [w] bytes each, any of whose values
+   is valid (3d.exe's array of UINT16BE, UINT32, ...): it holds exactly when
+   there are [n] bytes and [w] divides [n], and takes them. *)
+let fldata_list_total #k #t (p:LP.parser k t) (n:nat) (s:bytes)
+  : Lemma (requires LowParse.Spec.List.serialize_list_precond k /\
+                    k.LP.parser_kind_high == Some k.LP.parser_kind_low /\
+                    k.LP.parser_kind_metadata == Some LP.ParserKindMetadataTotal)
+          (ensures (let r = LowParse.Spec.FLData.parse_fldata (LowParse.Spec.List.parse_list p) n s in
+                    (Some? r <==> Seq.length s >= n /\ n % k.LP.parser_kind_low == 0) /\
+                    (match r with Some (_, c) -> c == n | None -> True)))
+  = let l = LowParse.Spec.List.parse_list p in
+    let w = k.LP.parser_kind_low in
+    LP.parser_kind_prop_equiv (LowParse.Spec.List.parse_list_kind k.LP.parser_kind_injective) l;
+    if Seq.length s >= n then begin
+      let x = Seq.slice s 0 n in
+      if n % w = 0 then begin
+        FStar.Math.Lemmas.lemma_div_exact n w;
+        LowParse.Spec.List.parse_list_total_constant_size p (n / w) x
+      end
+      else if Some? (LP.parse l x) then begin
+        LowParse.Spec.List.list_length_constant_size_parser_correct p x;
+        let Some (v, _) = LP.parse l x in
+        FStar.Math.Lemmas.cancel_mul_mod (List.Tot.length v) w
+      end
+    end
