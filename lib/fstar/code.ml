@@ -251,8 +251,10 @@ let rec ty env : Ir.ty -> string = function
   | Named n when Hashtbl.mem env.types (record_path env n) ->
       type_name (record_path env n)
   | Named n -> Refusal.refuse ~detail:n Named
-  | String -> Refusal.refuse String
-  | Slice -> Refusal.refuse Slice
+  (* An OCaml string, a copy of bytes of the buffer: the sequence of its
+     bytes. *)
+  | String | Fixed (_, String) -> rt env "string"
+  | Slice | Fixed (_, Slice) -> Refusal.refuse Slice
   | Fixed _ -> Refusal.refuse ~detail:"Fixed" String
   | Array _ -> Refusal.refuse Array
   | Ref _ -> Refusal.refuse Ref
@@ -585,7 +587,7 @@ let rec reads_window (w : Ir.var) (e : Ir.t) =
   | Let (_, Var v, _) when is v -> true
   | Each { over = Chunks (v, _); _ } when is v -> true
   | (Length v | Index (v, _)) when is v -> true
-  | Call (_, args)
+  | (Call (_, args) | Rt ("Unchecked.sub_string", args))
     when List.exists (function _, Ir.Var v -> is v | _ -> false) args ->
       true
   | e -> List.exists (reads_window w) (children e)
@@ -757,8 +759,11 @@ and term env ~tail (e : Ir.t) : string =
   | Rt (("Errors.check_unsigned" | "UInt63.check_encode"), _) -> "()"
   | Rt ("Errors.is_eof", [ (Pos, e) ]) ->
       Fmt.str "(%s %s)" (rt env "is_eof") (t e)
-  | Rt ("Errors.within", [ (Pos, name); (Pos, e) ]) ->
-      Fmt.str "(%s %s %s)" (rt env "within") (t name) (t e)
+  | Rt ("Errors.within", [ (Pos, Str name); (Pos, e) ]) ->
+      Fmt.str "(%s %S %s)" (rt env "within") name (t e)
+  | Rt ("Unchecked.sub_string", [ (Pos, Var g); (Pos, n) ]) ->
+      let w = window env g in
+      Fmt.str "(%s %s %s %s)" (rt env "sub_string") env.buf (pos_in w Int) (t n)
   | Rt ("Errors.framed", args) -> (
       let arg l = List.assoc_opt (Ir.Lab l) args in
       match
@@ -785,7 +790,7 @@ and term env ~tail (e : Ir.t) : string =
             match (fty, a) with
             | Window, Var v when (window env v).pos = "0" -> env.buf
             | Window, _ -> Refusal.refuse Window_computed
-            | _ -> t a
+            | _ -> block (t a)
           in
           Fmt.str "(Mk%s %s)"
             (type_name (record_path env n))
@@ -808,7 +813,10 @@ and term env ~tail (e : Ir.t) : string =
   | Catch _ -> Refusal.refuse Catch
   | Return x -> if tail then t x else Refusal.refuse Return_early
   | Invalid_arg _ -> Fmt.str "(%s ())" (rt env "unreachable")
-  | Str s -> Fmt.str "%S" s
+  (* A string literal is a value only as the empty bytes of a field that is
+     absent. *)
+  | Str "" -> rt env "empty_string"
+  | Str _ -> Refusal.refuse ~detail:"literal" String
   | Lane _ -> Refusal.refuse Lanes
 
 and block x = if String.contains x '\n' then "(\n" ^ x ^ "\n)" else x
@@ -845,8 +853,8 @@ and field_ty env (x : Ir.t) f =
   | Var { ty = Named n; _ } -> Option.bind (records env n) (List.assoc_opt f)
   | _ -> None
 
-and window_of env (x : Ir.t) =
-  match x with Var v -> window env v | _ -> Refusal.refuse Window_computed
+(* The window a [Let] binds: another, or the buffer of a view. *)
+and window_of env (x : Ir.t) = outer_window env x
 
 (* [win] the [len] bytes at [pos] of [outer]: its refinement, which F*
    proves where it is bound, states that it lies in the buffer and in
@@ -1425,20 +1433,35 @@ let view_requires env (f : Ir.fn) (v : Ir.var) =
     | Conv { e; _ } -> only_v e
     | _ -> false
   in
-  let rec go acc (e : Ir.t) =
+  (* [bufs]: the windows a [Let] binds to the view's buffer. *)
+  let rec go bufs acc (e : Ir.t) =
+    let of_view : Ir.t -> _ = function
+      | Get (Var u, b) when u.id = v.id -> Some b
+      | Var w -> List.assoc_opt w.id bufs
+      | _ -> None
+    in
     let acc =
       match e with
-      | Within { of_ = Get (Var u, b); at; known; _ }
-        when u.id = v.id && only_v at ->
+      | Within { of_; at; known; _ }
+        when Option.is_some (of_view of_) && only_v at ->
           let at = term env ~tail:false at in
           Fmt.str "0 <= %s /\\ %s + %d <= P.length (%s).%s" at at known
-            (name env v) (ident b)
+            (name env v)
+            (ident (Option.get (of_view of_)))
           :: acc
       | _ -> acc
     in
-    List.fold_left go acc (children e)
+    let bufs =
+      match e with
+      | Let (w, x, _) when w.ty = Window -> (
+          match of_view x with Some b -> (w.id, b) :: bufs | None -> bufs)
+      | _ -> bufs
+    in
+    List.fold_left (go bufs) acc (children e)
   in
-  match v.ty with Named _ -> List.sort_uniq compare (go [] f.body) | _ -> []
+  match v.ty with
+  | Named _ -> List.sort_uniq compare (go [] [] f.body)
+  | _ -> []
 
 (* The parameter at which the body of [f] opens a [Within] of its buffer,
    past the bindings before it, the bytes it knows there, and the parameter
