@@ -770,6 +770,22 @@ let test_strings () =
         ])
     [ "Str.Step.fst"; "Str.OxStep.fst" ]
 
+(* Where the module leaves the fold out, its loops calling the walk of a
+   window itself, as for a codec with no output, the proof is of the walk
+   alone. *)
+let test_walk_alone () =
+  let tiny = Trees.tiny ~ox:false in
+  let items =
+    List.filter
+      (function Ir.Fn (f : Ir.fn) -> f.name <> "fold_step" | _ -> true)
+      tiny.items
+  in
+  let fs = get (files [ (Target.ocaml, { tiny with items }) ]) in
+  let proof = file "Tiny.StepProof.fsti" fs in
+  has ~what:"Tiny.StepProof.fsti" proof [ "val fold_step_within_is_3d" ];
+  if contains ~sub:"val fold_step_is_3d" proof then
+    Alcotest.failf "a theorem of the fold the module leaves out:\n%s" proof
+
 let suite =
   ( "wire_fstar",
     [
@@ -795,4 +811,5 @@ let suite =
       Alcotest.test_case "floats" `Quick test_floats;
       Alcotest.test_case "optional of a default" `Quick test_optional_or;
       Alcotest.test_case "strings" `Quick test_strings;
+      Alcotest.test_case "walk alone" `Quick test_walk_alone;
     ] )
