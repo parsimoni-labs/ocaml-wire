@@ -999,17 +999,21 @@ let scratch_clear ~int64s steps n_total =
   else if int64s then fun arr -> clear_slots arr n_total
   else fun arr -> clear_ints arr n_total
 
+let check_where where arr off =
+  match where with
+  | Some f when not (eval_arr_at ~at:off f arr) ->
+      raise_constraint ~at:off ~which:Where ()
+  | _ -> ()
+
 (* The check pass: the steps, then the [where] clause. 3D checks the clause
    with the last field it reads, so a step that fails after that field does
    not name the error: [faults], which runs the checks in that order, does. *)
 let run_pass ~faults steps where arr runtime input_end buf off =
   match where with
   | None -> run_steps steps arr runtime input_end buf off
-  | Some f -> (
+  | Some _ -> (
       match run_steps steps arr runtime input_end buf off with
-      | () ->
-          if not (eval_arr_at ~at:off f arr) then
-            raise_constraint ~at:off ~which:Where ()
+      | () -> check_where where arr off
       | exception exn when Types.is_parse_error exn ->
           faults runtime input_end buf off;
           raise exn)
@@ -1345,19 +1349,22 @@ let has_encode_checks struct_fields where =
 (* Replay the decode-side check pass over the record encode just assembled, so a
    cond that reads sibling fields is enforced on both halves. Field actions are
    deliberately excluded: [populate] runs the check-only validators, so encoding
-   never fires an [~action]'s side effects. *)
+   never fires an [~action]'s side effects. A record that fails answers the
+   error decode answers: the first check 3D runs that fails, which [faults]
+   finds as [run_pass] does. *)
 let encode_checker ~scratch ~n_total ~param_base ~param_handles ~populate
-    ~compiled_where =
+    ~faults ~compiled_where =
   let wide = params_wide param_handles in
   fun runtime buf off ->
     let arr = scratch () in
     clear_slots arr n_total;
     seed_params arr runtime ~wide param_base 0 param_handles;
-    populate arr runtime (Input_end.of_bytes buf) buf off;
-    match compiled_where with
-    | Some f when not (eval_arr_at ~at:off f arr) ->
-        raise_constraint ~at:off ~which:Where ()
-    | _ -> ()
+    let input_end = Input_end.of_bytes buf in
+    match populate arr runtime input_end buf off with
+    | () -> check_where compiled_where arr off
+    | exception exn when Types.is_parse_error exn ->
+        faults runtime input_end buf off;
+        raise exn
 
 (* The check pass over one codec's fields at [off], with its parameters bound
    from the caller's context. Taken apart from [validate_runtime] so [seal] can
@@ -1386,15 +1393,15 @@ let build_record_encoder name writers size_of_value ~check =
       write_off := writers.(i) value runtime buf off !write_off
     done;
     (match check with
-    | None -> ()
-    | Some f -> (
+    | Some f when not (Types.is_rechecked runtime) -> (
         try f runtime buf off
         with exn when Types.is_parse_error exn ->
           let e = Types.parse_error_of exn in
           Fmt.invalid_arg
             "Codec.encode %s: the encoded record is rejected by its own \
              constraints (%a)"
-            name Error.pp e));
+            name Error.pp e)
+    | _ -> ());
     !write_off
 
 (* The decoders of a sealed record, and its walk. *)
@@ -1674,12 +1681,12 @@ let selected_paths wire_size_info n_params layout ~walk check puts =
 
 (* The check an encoder runs on what it wrote, when the record has any. *)
 let encode_check_of ~scratch ~n_total ~param_base ~param_handles ~populate
-    ~compiled_where struct_fields where =
+    ~faults ~compiled_where struct_fields where =
   if not (has_encode_checks struct_fields where) then None
   else
     Some
       (encode_checker ~scratch ~n_total ~param_base ~param_handles ~populate
-         ~compiled_where)
+         ~faults ~compiled_where)
 
 (* The layout items of a record without parameters, and its size: measured
    by their walk when it has some. *)
@@ -1762,7 +1769,7 @@ let seal : type r.
   let scratch = domain_local_slots n_total in
   let encode_check =
     encode_check_of ~scratch ~n_total ~param_base ~param_handles ~populate
-      ~compiled_where struct_fields r.where
+      ~faults ~compiled_where struct_fields r.where
   in
   let size_of_value =
     build_size_of_value (Array.of_list (List.rev r.size_of_value_rev))

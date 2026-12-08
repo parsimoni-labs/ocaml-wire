@@ -1181,18 +1181,6 @@ module View = struct
         let put = putter (write_as inner) in
         fun rt buf at -> function Some v -> put rt buf at v | None -> ())
     | None, Optional_or { inner; _ } -> putter (write_as inner)
-    | None, Codec { codec_ref = Codec_ref c; _ } -> (
-        let encode = build_field_encoder_ctx typ in
-        fun rt buf at x ->
-          (* The encoder refuses a record its own checks refuse once it has
-             written it: the check of the record around it answers that
-             error. Any other refusal is a value the type cannot hold. *)
-          match encode rt buf at x with
-          | (_ : int) -> ()
-          | exception (Invalid_argument _ as e) -> (
-              match validate_exn c buf at with
-              | () -> raise e
-              | exception exn when Types.is_parse_error exn -> ()))
     | None, _ ->
         let encode = build_field_encoder_ctx typ in
         fun rt buf at x -> ignore (encode rt buf at x : int)
@@ -1286,7 +1274,9 @@ module View = struct
           if at < 0 || at > Bytes.length buf - w then out_of_buffer f.name;
           let saved = Bytes.sub buf at w in
           let restore () = Bytes.blit saved 0 buf at w in
-          (match put rt buf r at x with
+          (* The record is checked whole below, so the records the write puts
+             down skip their own check. *)
+          (match put (Types.rechecked_eval_ctx rt) buf r at x with
           | () -> ()
           | exception e ->
               restore ();

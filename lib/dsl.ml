@@ -38,8 +38,14 @@ type bindings = {
    constant, it is an immediate: an encode or decode without parameters builds
    no context block and allocates nothing. [Checked] carries the same bindings
    over bytes a check pass has accepted; [checked_unbound] is a static block,
-   so a parameter-free read through it allocates nothing either. *)
-type eval_ctx = Unbound | Bound of bindings | Checked of eval_ctx
+   so a parameter-free read through it allocates nothing either. [Rechecked]
+   carries them into a write whose caller checks the whole record after it:
+   the records written under it skip their own check. *)
+type eval_ctx =
+  | Unbound
+  | Bound of bindings
+  | Checked of eval_ctx
+  | Rechecked of eval_ctx
 
 let unbound_eval_ctx = Unbound
 
@@ -52,9 +58,24 @@ let checked_unbound = Checked Unbound
 let checked_eval_ctx = function
   | Unbound -> checked_unbound
   | Checked _ as ctx -> ctx
-  | Bound _ as ctx -> Checked ctx
+  | (Bound _ | Rechecked _) as ctx -> Checked ctx
 
-let is_checked = function Checked _ -> true | Unbound | Bound _ -> false
+let rec is_checked = function
+  | Checked _ -> true
+  | Rechecked ctx -> is_checked ctx
+  | Unbound | Bound _ -> false
+
+let rechecked_unbound = Rechecked Unbound
+
+let rechecked_eval_ctx = function
+  | Unbound -> rechecked_unbound
+  | Rechecked _ as ctx -> ctx
+  | (Bound _ | Checked _) as ctx -> Rechecked ctx
+
+let rec is_rechecked = function
+  | Rechecked _ -> true
+  | Checked ctx -> is_rechecked ctx
+  | Unbound | Bound _ -> false
 
 type cursor = {
   wbuf : bytes;
@@ -84,25 +105,25 @@ let rec eval_param ctx name =
   match ctx with
   | Unbound -> 0
   | Bound b -> b.param name
-  | Checked ctx -> eval_param ctx name
+  | Checked ctx | Rechecked ctx -> eval_param ctx name
 
 let rec eval_set_param ctx name value =
   match ctx with
   | Unbound -> ()
   | Bound b -> b.set_param name value
-  | Checked ctx -> eval_set_param ctx name value
+  | Checked ctx | Rechecked ctx -> eval_set_param ctx name value
 
 let rec eval_param64 ctx name =
   match ctx with
   | Unbound -> 0L
   | Bound b -> b.param64 name
-  | Checked ctx -> eval_param64 ctx name
+  | Checked ctx | Rechecked ctx -> eval_param64 ctx name
 
 let rec eval_set_param64 ctx name value =
   match ctx with
   | Unbound -> ()
   | Bound b -> b.set_param64 name value
-  | Checked ctx -> eval_set_param64 ctx name value
+  | Checked ctx | Rechecked ctx -> eval_set_param64 ctx name value
 
 (* Parse errors, defined before [typ] so [typ]'s own [Where] / [Field]
    constructors win type-directed disambiguation everywhere below; the
@@ -635,7 +656,7 @@ let const_int_expr e = int_expr_with (fun _ -> None) e
 let rec param_in_ctx ctx name =
   match ctx with
   | Unbound -> None
-  | Checked ctx -> param_in_ctx ctx name
+  | Checked ctx | Rechecked ctx -> param_in_ctx ctx name
   | Bound _ -> Some (eval_param ctx name)
 
 let size_in_ctx ?(field = fun _ -> None) ctx e =
