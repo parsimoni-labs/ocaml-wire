@@ -653,9 +653,10 @@ let rec holds_each nodes =
     nodes
 
 (* The nodes of an element, planned as [body], and its size: its runs of
-   fields at constant offsets and the regions of constant size of its
-   byte_array_wheres, in codec order, the fields between two regions one
-   run, then its where clauses. *)
+   fields at constant offsets, the regions of constant size of its
+   byte_array_wheres and the elements of its arrays of constant size, in
+   codec order, the fields between two of them one run, then its where
+   clauses. *)
 let element_runs body =
   let runs, tests, stride =
     List.fold_left
@@ -671,6 +672,7 @@ let element_runs body =
         | Test _ as t -> (runs, tests @ [ t ], n)
         | Region (T.Int k, false, nodes) as r when holds_each nodes ->
             (r :: runs, tests, n + k)
+        | Elems { size = T.Int k; _ } as r -> (r :: runs, tests, n + k)
         | _ -> fail_unsupported "an element of variable size")
       ([], [], 0) body
   in
@@ -1228,8 +1230,8 @@ and optional_or : type a.
    [size] gives from the bytes of one element. An element reads no field
    outside it and names no output, and its record, when it is one, is planned
    inline, as runs of fields at constant offsets between the regions of its
-   byte_array_wheres; a plan that keeps records apart also keeps that record,
-   and the node by the field's path. *)
+   byte_array_wheres and the elements of its arrays; a plan that keeps records
+   apart also keeps that record, and the node by the field's path. *)
 and items : type a.
     st -> string list option -> (int -> int T.expr) -> a T.typ -> node =
  fun st path size elem ->
@@ -1469,21 +1471,23 @@ let where_placed nodes =
 (* Whether a field has checks of its own, the record's where clause aside. *)
 let checked f = List.exists (fun c -> c.kind <> Where) f.checks
 
+(* Whether the bytes of [e] are a whole number of elements whatever the
+   input: a constant that is, or elements of one byte. *)
+let elems_whole e =
+  match e.size with T.Int k -> k mod e.stride = 0 | _ -> e.stride = 1
+
 (* Whether an element of [e] has a check: one of a field, a byte that
-   passes a condition, or a where clause. *)
-let elems_checked e =
+   passes a condition, a where clause, or one of an array it holds, whose
+   bytes may not be a whole number of its elements. *)
+let rec elems_checked e =
   List.exists
     (function
       | Prefix (fields, _) -> List.exists (fun f -> f.checks <> []) fields
       | Test _ -> true
       | Region (_, _, nodes) -> holds_each nodes
+      | Elems e -> elems_checked e || not (elems_whole e)
       | _ -> false)
     e.body
-
-(* Whether the bytes of [e] are a whole number of elements whatever the
-   input: a constant that is, or elements of one byte. *)
-let elems_whole e =
-  match e.size with T.Int k -> k mod e.stride = 0 | _ -> e.stride = 1
 
 (* The variables the statements [stmts] read. *)
 let rec stmt_refs stmts =

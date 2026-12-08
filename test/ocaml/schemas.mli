@@ -509,6 +509,40 @@ val elems_where : elems_where Codec.t
     {!val-elems_name} records, then {!val-elems_name} records over the bytes
     {!field-named} gives, which need not be a whole number of them. *)
 
+type elems_row = {
+  tag : UInt8.t;
+  levels : UInt8.t list;
+  hues : UInt8.t list;
+  spots : elems_point list;
+}
+(** An {!val-elems_row} record. *)
+
+type elems_nested = {
+  rowed : UInt8.t;
+  rows : elems_row list;
+  extra : elems_row list;
+  final : UInt8.t;
+}
+(** An {!val-elems_nested} record. *)
+
+val elems_row_levels : (UInt8.t list, elems_row) Codec.field
+(** [elems_row_levels] is the field {!field-levels} of {!val-elems_row}. *)
+
+val elems_row : elems_row Codec.t
+(** [elems_row] is a byte, then arrays: two records of a byte between 10 and
+    100, two colours of a closed enum of a byte, and one {!val-elems_point}. *)
+
+val elems_nested_rows : (elems_row list, elems_nested) Codec.field
+(** [elems_nested_rows] is the field {!field-rows} of {!val-elems_nested}. *)
+
+val elems_nested_extra : (elems_row list, elems_nested) Codec.field
+(** [elems_nested_extra] is the field {!field-extra} of {!val-elems_nested}. *)
+
+val elems_nested : elems_nested Codec.t
+(** [elems_nested] has elements that hold arrays: two {!val-elems_row} records,
+    then {!val-elems_row} records over the bytes {!field-rowed} gives, which
+    need not be a whole number of them. *)
+
 (** A {!val-cases_body} value. *)
 type cases_body =
   | Short of UInt16.t

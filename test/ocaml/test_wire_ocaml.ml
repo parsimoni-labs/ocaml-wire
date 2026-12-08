@@ -539,7 +539,17 @@ let test_refused () =
           true (contains m "xs")
   in
   decorated "a repeat of elements of variable size"
-    (Field.repeat "xs" ~size:(Field.ref n) zeroterm)
+    (Field.repeat "xs" ~size:(Field.ref n) zeroterm);
+  (* An element that holds a repeat its own field sizes has no constant
+     size, which the slots of its elements need. *)
+  let k = Field.v "k" uint8 in
+  let row =
+    Codec.v "Row"
+      (fun k ys -> (k, ys))
+      Codec.[ k $ fst; Field.repeat "ys" ~size:(Field.ref k) uint8 $ snd ]
+  in
+  decorated "a repeat of records that hold a repeat of their own size"
+    (Field.repeat "xs" ~size:(Field.ref n) (codec row))
 
 (* A 64-bit integer, a float and an integer of [n] bytes are read in the
    carrier the codec decodes them to, which [wire.runtime] holds: one load for
@@ -1239,6 +1249,35 @@ let test_scan_elems_where () =
       "\000\000bc\001xyz\002\x55";
     ]
 
+(* A fold over a record whose elements hold arrays accepts what the codec
+   accepts: each element of each array an element holds passes its checks,
+   and the elements fill their bytes. *)
+let test_scan_elems_nested () =
+  let fold =
+    one (fun buf ~offs ~lens ~invalid ->
+        S_elems_nested.fold buf ~offs ~lens ~invalid ~init:[]
+          ~f:(fun acc ~rowed ~final -> Some [ u8 rowed; u8 final ] :: acc))
+  in
+  let row1 = "\001\x0a\x64\001\002\005\x00\x07"
+  and row2 = "\002\x20\x30\003\001\006\x03\xe7"
+  and row3 = "\003\x11\x12\002\002\009\x00\x01" in
+  List.iter
+    (fun s ->
+      check_fold Schemas.elems_nested
+        ~project:(fun (r : Schemas.elems_nested) -> [ u8 r.rowed; u8 r.final ])
+        ~fold (Bytes.of_string s))
+    [
+      "\008" ^ row1 ^ row2 ^ row3 ^ "\x55";
+      "\000" ^ row1 ^ row2 ^ "\x55";
+      "\016" ^ row1 ^ row2 ^ row3 ^ row1 ^ "\x55";
+      "\008" ^ row1 ^ "\002\x09" ^ String.sub row2 2 6 ^ row3 ^ "\x55";
+      "\008" ^ row1 ^ row2 ^ "\003\x11\x12\002\004" ^ String.sub row3 5 3
+      ^ "\x55";
+      "\008" ^ row1 ^ row2 ^ "\003\x11\x12\002\002\009\x04\x00\x55";
+      "\004" ^ row1 ^ row2 ^ "\x55\x55\x55\x55\x55";
+      "\008" ^ row1 ^ row2 ^ "\003";
+    ]
+
 (* Generating code for a prefix takes time in its number of fields, whatever
    its size in bytes. *)
 let test_huge_prefix () =
@@ -1897,6 +1936,8 @@ let suite =
         `Quick test_scan_skipped;
       Alcotest.test_case "a fold over elements that hold a byte_array_where"
         `Quick test_scan_elems_where;
+      Alcotest.test_case "a fold over elements that hold arrays" `Quick
+        test_scan_elems_nested;
       Alcotest.test_case "offsets past the largest buffer" `Quick test_scan_deep;
       Alcotest.test_case "prefix of a huge fixed slice" `Quick test_huge_prefix;
       Alcotest.test_case "code size of optional fields" `Quick test_size;

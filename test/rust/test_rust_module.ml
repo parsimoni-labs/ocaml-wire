@@ -123,8 +123,8 @@ let test_defaults () =
 (* An array and a repeat answer the [Vec] of their elements, [alloc]'s, a
    record's each its [View]; the check tests that a repeat of elements of
    two bytes or more is a whole number of them, and runs each element's
-   checks over the chunks of exactly its bytes. A record that holds a list is
-   no [Copy]. *)
+   checks over the chunks of exactly its bytes, those of the arrays it holds
+   among them. A record that holds a list is no [Copy]. *)
 let test_elems () =
   let src = rs Schemas.elems in
   let has = has "elems" src in
@@ -139,7 +139,15 @@ let test_elems () =
   let check = Rust_src.has "check_" (section src "fn check_(") in
   check " % 3i64) != 0i64) { (-1i64) }";
   check " = rd::<1>(r, ";
-  check " = rd::<3>(r, "
+  check " = rd::<3>(r, ";
+  (* An element that holds arrays answers each as the [Vec] of its elements,
+     and the check of each element checks the elements of its arrays. *)
+  let src = rs Schemas.elems_nested in
+  let has = Rust_src.has "elements that hold arrays" src in
+  has "pub fn rows(&self) -> Vec<elems_row::View<'a>> {";
+  has "pub fn levels(&self) -> Vec<super::elems_level::View<'a>> {";
+  has "pub fn hues(&self) -> Vec<u8> {";
+  has "Path::ROOT.push(\"extra\").push(\"hues\"), Kind::InvalidEnum { value: "
 
 (* A byte array whose bytes have a condition is checked byte by byte, in the
    walk, the accessor and the encoder, and its first byte that breaks it is

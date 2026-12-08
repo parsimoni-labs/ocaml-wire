@@ -610,6 +610,114 @@ let test_elems_where_errors () =
       ("a short record", Bytes.sub (elems_where_frame ()) 0 6);
     ]
 
+(* An {!Schemas.elems_nested} record: the rows [1], [2] and the extra row
+   [3], each with two levels, two colours and one point, then [0x55]. *)
+let elems_nested_frame () =
+  Bytes.of_string
+    "\008\001\x0a\x64\001\002\005\x00\x07\002\x20\x30\003\001\006\x03\xe7\003\x11\x12\002\002\009\x00\x01\x55"
+
+module EN = S_elems_nested
+
+let row (r : Schemas.elems_row) =
+  ( UInt8.to_int r.tag,
+    ( List.map UInt8.to_int r.levels,
+      ( List.map UInt8.to_int r.hues,
+        List.map (fun (x, y) -> (UInt8.to_int x, UInt16.to_int y)) r.spots ) )
+  )
+
+let en_row v =
+  ( UInt8.to_int (EN.Elems_row.tag v),
+    ( List.map
+        (fun l -> UInt8.to_int (EN.Elems_level.v l))
+        (EN.Elems_row.levels v),
+      ( List.map UInt8.to_int (EN.Elems_row.hues v),
+        List.map
+          (fun p ->
+            ( UInt8.to_int (EN.Elems_point.x p),
+              UInt16.to_int (EN.Elems_point.y p) ))
+          (EN.Elems_row.spots v) ) ) )
+
+let rows_t =
+  Alcotest.(
+    list (pair int (pair (list int) (pair (list int) (list (pair int int))))))
+
+(* The elements of a record whose elements hold arrays read as [View.get]
+   reads them, and [decode] and [encode] as the codec does; an element whose
+   array breaks a check is refused. *)
+let test_elems_nested () =
+  let buf = elems_nested_frame () in
+  let want = Result.get_ok (Codec.decode Schemas.elems_nested buf ~off:0) in
+  (match (EN.check buf ~off:0, View.check Schemas.elems_nested buf ~off:0) with
+  | Error e, _ | _, Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok v, Ok i ->
+      Alcotest.check rows_t "rows"
+        (List.map row (View.get i Schemas.elems_nested_rows))
+        (List.map en_row (EN.rows v));
+      Alcotest.check rows_t "extra"
+        (List.map row (View.get i Schemas.elems_nested_extra))
+        (List.map en_row (EN.extra v));
+      Alcotest.check rows_t "decoded rows" (List.map row want.rows)
+        (List.map en_row (EN.rows v)));
+  match EN.decode buf ~off:0 with
+  | Error e -> Alcotest.failf "refused: %a" Error.pp e
+  | Ok r -> (
+      let record (n : EN.Elems_row.record) =
+        ( UInt8.to_int n.tag,
+          ( List.map
+              (fun (l : EN.Elems_level.record) -> UInt8.to_int l.v)
+              n.levels,
+            ( List.map UInt8.to_int n.hues,
+              List.map
+                (fun (p : EN.Elems_point.record) ->
+                  (UInt8.to_int p.x, UInt16.to_int p.y))
+                n.spots ) ) )
+      in
+      Alcotest.check rows_t "decoded" (List.map row want.rows)
+        (List.map record r.rows);
+      Alcotest.check rows_t "decoded extra" (List.map row want.extra)
+        (List.map record r.extra);
+      let out = Bytes.make (Bytes.length buf) '\xaa' in
+      EN.encode r out ~off:0;
+      Alcotest.(check string)
+        "encode" (Bytes.to_string buf) (Bytes.to_string out);
+      let first = List.hd r.rows in
+      let bad =
+        { r with rows = [ first; { first with hues = [ UInt8.v 9 ] } ] }
+      in
+      match EN.encode bad (Bytes.make 64 '\xaa') ~off:0 with
+      | () -> Alcotest.fail "a row of one colour: encoded"
+      | exception Invalid_argument _ -> ())
+
+(* The check refuses what [View.check] refuses, with its error: a level out
+   of its range in an element of the array, a colour no case has in an
+   element of the repeat, a point out of its range, elements that are not a
+   whole number of them, and bytes the record does not have. *)
+let test_elems_nested_errors () =
+  let changed at x =
+    let b = elems_nested_frame () in
+    Bytes.set_uint8 b at x;
+    b
+  in
+  List.iter
+    (fun (what, buf) ->
+      let show = function Ok _ -> "ok" | Error e -> Fmt.str "%a" Error.pp e in
+      Alcotest.(check string)
+        what
+        (show (View.check Schemas.elems_nested buf ~off:0))
+        (show (EN.check buf ~off:0));
+      Alcotest.(check string)
+        what
+        (show (Codec.decode Schemas.elems_nested buf ~off:0))
+        (show (EN.decode buf ~off:0)))
+    [
+      ("a level of the second row", changed 10 5);
+      ("a colour of the extra row", changed 20 7);
+      ("a point of the first row", changed 6 0x10);
+      ("extra of 10 bytes", changed 0 10);
+      ("extra past the record", changed 0 60);
+      ("a short record", Bytes.sub (elems_nested_frame ()) 0 12);
+    ]
+
 (* {!Schemas.params} with its inputs: the generated module takes each as a
    label, the interpreted one in its environment. *)
 module P = S_params
@@ -809,6 +917,9 @@ let suite =
         test_elems_where;
       Alcotest.test_case "errors of elements that hold a byte_array_where"
         `Quick test_elems_where_errors;
+      Alcotest.test_case "elements that hold arrays" `Quick test_elems_nested;
+      Alcotest.test_case "errors of elements that hold arrays" `Quick
+        test_elems_nested_errors;
       Alcotest.test_case "optional fields with a default" `Quick test_defaults;
       Alcotest.test_case "views of a capture" `Quick test_views;
       Alcotest.test_case "tails of held records in a window" `Quick
