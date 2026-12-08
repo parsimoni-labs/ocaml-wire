@@ -1036,7 +1036,34 @@ let test_checked_lists () =
           $ snd;
         ]
   in
-  checked "Bounds" (codec_files "Bounds" c [ "n" ])
+  checked "Bounds" (codec_files "Bounds" c [ "n" ]);
+  (* Where the bytes decide both the start and the size of the list, Z3
+     does not take 3D's list for the test: refused. *)
+  let k = Wire.Field.v "k" Wire.uint8 in
+  let c =
+    Wire.Codec.v "Late"
+      (fun n k b items -> (n, k, b, items))
+      Wire.Codec.
+        [
+          (n $ fun (n, _, _, _) -> n);
+          (k $ fun (_, k, _, _) -> k);
+          ( Wire.Field.v "b" (Wire.byte_array ~size:(Wire.Field.ref n))
+          $ fun (_, _, b, _) -> b );
+          ( Wire.Field.repeat "items" ~size:(Wire.Field.ref k)
+              (Wire.codec bounded)
+          $ fun (_, _, _, items) -> items );
+        ]
+  in
+  let m = Wire_gen.v ~folds:[ Wire_gen.fold_paths [ "n"; "k" ] ] c in
+  match
+    Wire_fstar.Private.files ~codec:"Late"
+      (Wire.Private.Gen.to_struct c)
+      [ (Target.ocaml, Wire_gen.ir Target.ocaml m) ]
+  with
+  | Ok _ -> Alcotest.fail "a list read where Z3 does not prove it"
+  | Error e ->
+      if not (contains ~sub:"whose start and size the bytes decide" e) then
+        Alcotest.failf "refused for %s" e
 
 let suite =
   ( "wire_fstar",

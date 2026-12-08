@@ -104,7 +104,12 @@ type item =
   | Flag of { name : string; cond : bool T.expr }
   | Const of { name : string; value : string }
   | Cases of { name : string; tag : elem; arms : arm list }
-  | Elems of { size : int T.expr; stride : int; fields : T.field list }
+  | Elems of {
+      name : string;
+      size : int T.expr;
+      stride : int;
+      fields : T.field list;
+    }
 
 and body = Codec_body of T.field list | Region_body of region
 
@@ -377,7 +382,7 @@ let list : type a.
   if not (List.for_all fixed items) then refuse ();
   if conds <> [] || typed <> [] || not (List.for_all free items) then
     (* Elements with checks: 3D's list holds where each passes them. *)
-    Elems { size = size stride; stride; fields }
+    Elems { name; size = size stride; stride; fields }
   else
     match bytes (size stride) with
     | Word e when width > 1 || Option.is_none base ->
@@ -749,7 +754,13 @@ type reader = {
   set : (string * string) list;
       (** The outputs a writer sets, each read as the variable that holds the
           value written. *)
+  fixed : (string, unit) Hashtbl.t;
+      (** The positions no byte decides: a constant offset past items of
+          constant sizes. *)
 }
+
+(* Whether no byte decides [pos]. *)
+let fixed r = function None, _ -> true | Some v, _ -> Hashtbl.mem r.fixed v
 
 (* The output of the scalar [n] of [e] whose unsigned value is [x]. *)
 let signed e n x =
@@ -787,6 +798,7 @@ let bounds r ~lookup ~lim (e : elem) pos =
       next
   | size ->
       let p = r.fresh "p" in
+      if fixed r pos && refs size = [] then Hashtbl.replace r.fixed p ();
       Fmt.pf r.ppf "let %s = %s + %s in@\n" p (pos_text pos) (fexpr lookup size);
       Fmt.pf r.ppf "if %s < %s || %s < %s then invalid () else@\n" p
         (pos_text pos) lim p;
@@ -888,15 +900,23 @@ let rec read r ~path ~env ~lim items pos outs k =
   | Cases { name; tag; arms } :: rest ->
       read_cases r ~path ~env ~lim ~name ~tag arms pos outs (fun pos outs ->
           read r ~path ~env ~lim rest pos outs k)
-  | Elems { size; stride; fields } :: rest ->
-      let next = read_elems r ~lookup ~lim ~size ~stride fields pos in
+  | Elems { name; size; stride; fields } :: rest ->
+      let next = read_elems r ~lookup ~lim ~name ~size ~stride fields pos in
       read r ~path ~env ~lim rest next outs k
 
 (* A list of [size] bytes at [pos] of elements of [stride] bytes, each
    read in its own bytes as [fields]: a whole number of them, each passing
    its checks, as WireGen.Loop.all tests them. *)
-and read_elems r ~lookup ~lim ~size ~stride fields pos =
+and read_elems r ~lookup ~lim ~name ~size ~stride fields pos =
+  (* Z3 takes 3D's list for this test where its start or its size is a
+     constant, and not where the bytes decide both (scan_elems's points). *)
+  if (not (fixed r pos)) && refs size <> [] then
+    fail_unsupported
+      "the F* reading of the field %s, a list of elements with checks whose \
+       start and size the bytes decide"
+      name;
   let p = r.fresh "p" and e = r.fresh "e" in
+  if fixed r pos && refs size = [] then Hashtbl.replace r.fixed p ();
   let at = pos_text pos and n = fexpr lookup size in
   Fmt.pf r.ppf "let %s = %s + %s in@\n" p at n;
   Fmt.pf r.ppf "if %s < %s || %s < %s then invalid () else@\n" p at lim p;
@@ -1240,7 +1260,14 @@ let pp_flat ?(set = []) ppf ~outputs items =
           xs))
     (valid_type outputs);
   let b = Buffer.create 4096 in
-  let r = { ppf = Format.formatter_of_buffer b; fresh = fresh (); set = xs } in
+  let r =
+    {
+      ppf = Format.formatter_of_buffer b;
+      fresh = fresh ();
+      set = xs;
+      fixed = Hashtbl.create 8;
+    }
+  in
   read r ~path:[] ~env:[] ~lim:"len" items (None, 0) [] (fun _ outs ->
       Fmt.pf r.ppf "valid %s@\n"
         (match arguments outputs outs with
