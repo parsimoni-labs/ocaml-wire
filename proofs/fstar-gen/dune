@@ -82,6 +82,7 @@
    lib/WireGen.Tables.fst
    lib/WireGen.Tac.fst
    lib/WireGen.Lib3d.fst
+   lib/WireGen.Loop.fst
    lib/WireGen.Ints.fsti
    lib/WireGen.Ints.fst
    lib/WireGen.Runtime.fst

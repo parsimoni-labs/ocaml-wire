@@ -277,7 +277,9 @@ experimental. everparse-asn1 and evercddl verify them.
 - The F* proofs cover byte strings: a string a view copies, `all_bytes`,
   `all_zeros`, `zeroterm` and `zeroterm_at_most`, and the walk of a module
   that leaves out its fold. They cover arrays and repetitions of integers,
-  floats and records read as their bytes (#664, @samoht)
+  floats and records read as their bytes, and those of elements with
+  checks, whose loop is proved against 3D's list element by element (#664,
+  @samoht)
 
 - On OxCaml, generated code takes `@ local` buffers and views, is `portable`,
   allocates nothing (`[@zero_alloc]`) where its check is inlined, keeps

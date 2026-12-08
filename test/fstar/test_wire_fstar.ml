@@ -985,6 +985,59 @@ let test_record_lists () =
     (file "Floats.Flat.fst" fs)
     [ "let nlist_uint64be" ]
 
+(* A list of elements with checks: the reading tests each with
+   WireGen.Loop.all, which 3D's list is where each element's parser holds,
+   and the scanner's loop over them is WireGen.Loop.elems. *)
+let test_checked_lists () =
+  let bounded =
+    Wire.Codec.v "Bounded"
+      (fun v -> v)
+      Wire.Codec.
+        [
+          ( Wire.Field.v "x" Wire.uint8 ~where:(fun r ->
+                Wire.Expr.(Wire.Field.ref r >= Wire.int 10))
+          $ fun v -> v );
+        ]
+  in
+  let checked name fs =
+    has ~what:(name ^ ".Flat.fsti")
+      (file (name ^ ".Flat.fsti") fs)
+      [
+        "if not (WireGen.Loop.all ";
+        "if not ((f_x";
+        ">= 10)) then invalid () else";
+      ];
+    has ~what:(name ^ ".Flat.fst")
+      (file (name ^ ".Flat.fst") fs)
+      [ "let nlist_all"; "WireGen.Loop.fldata_all p (U32.v n) s" ];
+    has ~what:(name ^ ".Step.fst")
+      (file (name ^ ".Step.fst") fs)
+      [ "WireGen.Loop.elems " ]
+  in
+  let c =
+    Wire.Codec.v "Boundeds"
+      (fun v -> v)
+      Wire.Codec.
+        [
+          ( Wire.Field.v "v" (Wire.array ~len:(Wire.int 3) (Wire.codec bounded))
+          $ fun v -> v );
+        ]
+  in
+  checked "Boundeds" (codec_files "Boundeds" c []);
+  let n = Wire.Field.v "n" Wire.uint8 in
+  let c =
+    Wire.Codec.v "Bounds"
+      (fun n items -> (n, items))
+      Wire.Codec.
+        [
+          n $ fst;
+          Wire.Field.repeat "items" ~size:(Wire.Field.ref n)
+            (Wire.codec bounded)
+          $ snd;
+        ]
+  in
+  checked "Bounds" (codec_files "Bounds" c [ "n" ])
+
 let suite =
   ( "wire_fstar",
     [
@@ -1018,4 +1071,5 @@ let suite =
       Alcotest.test_case "casetype" `Quick test_casetype;
       Alcotest.test_case "lists" `Quick test_lists;
       Alcotest.test_case "lists of records" `Quick test_record_lists;
+      Alcotest.test_case "lists of checked elements" `Quick test_checked_lists;
     ] )
