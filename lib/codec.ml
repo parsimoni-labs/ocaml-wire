@@ -27,10 +27,6 @@ let field_name (f : _ field) = f.name
 let field_id (f : _ field) = f.id
 let field_typ (f : _ field) = f.typ
 let field_proj (f : _ field) = f.get
-let zeroterm_nul_pos = zeroterm_nul_pos
-let blit_string_exact = blit_string_exact
-let blit_slice_exact = blit_slice_exact
-let pp = pp
 
 type validator = Codec_struct.t
 
@@ -264,9 +260,6 @@ let min_size (t : _ t) =
 
 let encoded_size_ctx (t : _ t) = (compiled t).size_of_value
 
-let raw_decode (t : _ t) buf off =
-  (compiled t).decode no_runtime (Input_end.of_bytes buf) buf off
-
 (* Reject [encode] on a parametric codec without an env, and reject envs
    that left an input param unbound. Either case would silently resolve
    parametric sizes to 0 (the cell init value), producing zero-byte
@@ -339,14 +332,8 @@ let encoded_size ?env:e (t : _ t) v =
   (match e with None -> () | Some _ -> require_env ~op:"Codec.size" t e);
   (compiled t).size_of_value (runtime ?env:e ()) v
 
-let raw_encode ?env:e t v buf off =
-  require_env ~op:"Codec.encode" t e;
-  (compiled t).encode v (runtime ?env:e ()) buf off
-
 let embed_encode_ctx (t : 'r t) v runtime buf off =
   (compiled t).encode v runtime buf off
-
-let embed_encode (t : 'r t) v buf off = embed_encode_ctx t v no_runtime buf off
 
 (* A sub-codec read inside the read phase of an enclosing decode builds its
    record and nothing else: the enclosing check pass has run this codec's
@@ -367,9 +354,6 @@ let embed_decode_ctx (t : 'r t) runtime input_end buf off =
         let v = c.decode runtime input_end buf off in
         c.validate_ctx runtime input_end buf off;
         v
-
-let embed_decode (t : 'r t) buf off =
-  embed_decode_ctx t no_runtime (Input_end.of_bytes buf) buf off
 
 (* [embed_decode_ctx] with the record construction dropped: the same bounds
    check and the same field pass, and nothing built. *)
