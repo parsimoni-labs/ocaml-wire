@@ -683,6 +683,36 @@ let test_get_union_literal_after_write () =
     "a literal size past the bytes: the first case, its zero" true
     (View.get v body = Copy "")
 
+let f_dtag = Field.v "dtag" uint8
+
+let f_dbody =
+  Field.union "dbody" ~on:f_dtag ~casetype:"DBody"
+    [
+      case ~index:(UInt8.v 1) uint16be
+        ~inject:(fun v -> Short v)
+        ~project:(function Short v -> Some v | Long _ -> None);
+    ]
+
+let tag_after_span =
+  Codec.v "TagAfterSpan"
+    (fun _ s _ b -> (s, b))
+    Codec.
+      [
+        (f_ulen $ fun (s, _) -> UInt8.v (String.length s));
+        (f_uspan $ fun (s, _) -> s);
+        (f_dtag $ fun _ -> UInt8.v 1);
+        (f_dbody $ fun (_, b) -> b);
+      ]
+
+let test_get_union_tag_after_write () =
+  let buf = Bytes.of_string "\x00\x01\x00\x07" in
+  let v = view tag_after_span buf in
+  let body = Codec.(f_dbody $ fun (_, b) -> b) in
+  Alcotest.check body_t "checked" (Short (UInt16.v 7)) (View.get v body);
+  Bytes.set_uint8 buf 0 3;
+  Alcotest.check body_t "a span that moves the tag past the bytes"
+    (Short UInt16.zero) (View.get v body)
+
 (* A parameter is found in the slots of its codec, and a context that does
    not hold one is refused by name rather than read or written as 0. *)
 let test_unbound_param () =
@@ -732,5 +762,7 @@ let suite =
         ("get: a union written after the check", test_get_union_after_write);
         ( "get: a literal union written after the check",
           test_get_union_literal_after_write );
+        ( "get: a union whose tag moves after the check",
+          test_get_union_tag_after_write );
         ("params: a context without one", test_unbound_param);
       ] )
