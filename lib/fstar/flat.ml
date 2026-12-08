@@ -85,9 +85,11 @@ type elem = {
    of its own; an optional codec, a casetype on its condition whose case
    holds the codec or the region it lies in; a region holding a codec; a
    presence, which 3D folds into the size of the bytes after it; a field
-   that is never on the wire, a unit in 3D, whose value is a constant. *)
+   that is never on the wire, a unit in 3D, whose value is a constant; the
+   bytes to the end of the window, which 3D reads as [all_bytes]. *)
 type item =
   | Word of elem
+  | Rest
   | Sub of { name : string; fields : T.field list }
   | Opt of { name : string; present : bool T.expr; body : body }
   | Region of region
@@ -327,6 +329,7 @@ let rec layout group fields =
           fail_unsupported "the F* reading of a refined composite field"
       | T.Pack_typ (T.Byte_array { size } | T.Byte_slice { size }) ->
           bytes size :: layout None rest
+      | T.Pack_typ T.All_bytes -> Rest :: layout None rest
       | T.Pack_typ (T.Codec _ as t) ->
           let fields = Option.get (codec_fields t) in
           Sub { name = name (); fields } :: layout None rest
@@ -521,6 +524,7 @@ let rec absent path items =
   List.concat_map
     (function
       | Word e -> List.map (fun (n, _) -> (output_name path n, "0")) e.scalars
+      | Rest -> []
       | Flag { name; _ } ->
           [ (output_name (path @ [ label name ]) "present", "false") ]
       | Const { name; value } -> [ (output_name path name, value) ]
@@ -629,6 +633,7 @@ let rec read r ~path ~env ~lim items pos outs k =
         Fmt.pf r.ppf "if not (%s) then invalid () else@\n"
           (String.concat " && " (List.map (fexpr lookup) e.conds));
       read r ~path ~env ~lim rest next outs k
+  | Rest :: rest -> read r ~path ~env ~lim rest (Some lim, 0) outs k
   | Flag { name; cond } :: rest ->
       let outs =
         outs
@@ -692,6 +697,7 @@ let names_read items =
     (function
       | Word e -> refs e.size @ List.concat_map refs e.conds
       | Flag { cond; _ } -> refs cond
+      | Rest -> []
       | Opt { present; body = Region_body g; _ } ->
           refs present @ refs g.size @ Option.fold ~none:[] ~some:refs g.where
       | Opt { present; _ } -> refs present
@@ -739,7 +745,7 @@ let rec answers fresh ~path x items =
   List.concat_map
     (fun i ->
       match i with
-      | Word { var = None; _ } -> []
+      | Word { var = None; _ } | Rest -> []
       | Word e ->
           let read (n, f) =
             (n, Fmt.kstr (fun c -> under (f c)) "(%s %s)" e.carrier (comp i))
@@ -860,7 +866,7 @@ let rec wide_outputs path items =
     (function
       | Word e when is_wide e && Option.is_none e.float ->
           List.map (fun (n, _) -> output_name path n) e.scalars
-      | Word _ | Flag _ | Const _ -> []
+      | Word _ | Flag _ | Const _ | Rest -> []
       | Sub { name; fields } ->
           wide_outputs (path @ [ label name ]) (layout None fields)
       | Region r -> wide_outputs path (layout None r.fields)
@@ -929,7 +935,7 @@ let rec reads p items =
   List.exists
     (function
       | Word e -> p e
-      | Flag _ | Const _ -> false
+      | Flag _ | Const _ | Rest -> false
       | Sub { fields; _ } | Region { fields; _ } -> reads p (layout None fields)
       | Opt { body; _ } -> reads p (layout None (body_fields body)))
     items
@@ -1041,6 +1047,25 @@ let combinators =
   \          [SMTPat ((EP.parse_unit <: LP.bare_parser unit) s)]\n\
   \  = ()\n"
 
+(* [all_bytes], which takes every byte left, for a reading that reads it. *)
+let all_bytes =
+  "\n\
+   let all_bytes_eq (s:LP.bytes)\n\
+  \  : Lemma ((EP.parse_all_bytes <: LP.bare_parser EP.all_bytes) s == Some \
+   (s, Seq.length s))\n\
+  \          [SMTPat ((EP.parse_all_bytes <: LP.bare_parser EP.all_bytes) s)]\n\
+  \  = ()\n"
+
+(* Whether [items] take the bytes to the end of a window. *)
+let rec rests items =
+  List.exists
+    (function
+      | Rest -> true
+      | Word _ | Flag _ | Const _ -> false
+      | Sub { fields; _ } | Region { fields; _ } -> rests (layout None fields)
+      | Opt { body; _ } -> rests (layout None (body_fields body)))
+    items
+
 (* The value of a byte array, which a reading of an integer of a computed
    width reads. *)
 let byte_values =
@@ -1114,7 +1139,9 @@ let implementation ~codec ~m ~tag ~outputs items =
         \    Some (coerce_eq () v)@\n\
          @\n"
         m open_ints items
-        (combinators ^ if reads is_bytes items then byte_values else "")
+        (combinators
+        ^ (if reads is_bytes items then byte_values else "")
+        ^ if rests items then all_bytes else "")
         m tag (value_steps ~m) m tag;
       pp_answer ppf ~outputs items;
       pp_flat_is_3d ppf ~m items)

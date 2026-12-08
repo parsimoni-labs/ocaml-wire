@@ -1303,8 +1303,10 @@ and apply env (f : Ir.var) args =
             | Some a -> a :: order pos rest
             | None -> fail_unsupported "Apply of %s without an output" f.name)
       in
-      Fmt.str "(S.valid %s)"
-        (String.concat " " (List.map (term env ~tail:false) (order pos labels)))
+      (* With no outputs, [S.valid] takes [()] after the accumulator. *)
+      let args = List.map (term env ~tail:false) (order pos labels) in
+      let args = match args with [ acc ] -> [ acc; "()" ] | args -> args in
+      Fmt.str "(S.valid %s)" (String.concat " " args)
   | None ->
       fail_unsupported "Apply of %s, which is not the fold's visitor" f.name
 
@@ -1421,46 +1423,89 @@ let refinement env (f : Ir.fn) (v : Ir.var) n = function
       else None
   | _ -> None
 
+(* Whether [e] is a position only the view [u] gives. *)
+let rec only_view (u : Ir.var) (e : Ir.t) =
+  match e with
+  | Get (Var w, _) -> w.id = u.id
+  | Int _ -> true
+  | Op (_, (Add | Sub), a, b) -> only_view u a && only_view u b
+  | Conv { e; _ } -> only_view u e
+  | _ -> false
+
+(* [e], a position only the view [u] gives, as given by [v]. *)
+let rec as_view (u : Ir.var) (v : Ir.var) (e : Ir.t) : Ir.t =
+  match e with
+  | Get (Var w, fld) when w.id = u.id -> Get (Var v, fld)
+  | Op (r, o, a, b) -> Op (r, o, as_view u v a, as_view u v b)
+  | Conv c -> Conv { c with e = as_view u v c.e }
+  | e -> e
+
+(* Each parameter of [callee] with the argument [args] give it. *)
+let arguments (callee : Ir.fn) args =
+  let rec pair ps pos =
+    match ps with
+    | [] -> []
+    | ((Ir.Pos : Ir.label), p) :: ps -> (
+        match pos with
+        | (_, a) :: pos -> (p, a) :: pair ps pos
+        | [] -> pair ps [])
+    | (l, p) :: ps -> (
+        match List.assoc_opt l args with
+        | Some a -> (p, a) :: pair ps pos
+        | None -> pair ps pos)
+  in
+  pair callee.params (List.filter (fun ((l : Ir.label), _) -> l = Pos) args)
+
 (* What the body of [f] takes as given of the view [v]: each window a
    [Within] binds in its buffer at a position that only [v] gives holds the
-   bytes it knows, as the view's check ensured. *)
+   bytes it knows, and the end of its window, where it reads it, lies in
+   its buffer, as the view's check ensured; and what each function it
+   hands [v] takes as given of it. *)
 let view_requires env (f : Ir.fn) (v : Ir.var) =
-  let rec only_v (e : Ir.t) =
-    match e with
-    | Get (Var u, _) -> u.id = v.id
-    | Int _ -> true
-    | Op (_, (Add | Sub), a, b) -> only_v a && only_v b
-    | Conv { e; _ } -> only_v e
-    | _ -> false
-  in
-  (* [bufs]: the windows a [Let] binds to the view's buffer. *)
-  let rec go bufs acc (e : Ir.t) =
+  let x = name env v in
+  (* The facts the body [e] takes of the view [u], [seen] the functions on
+     the way, [bufs] the windows a [Let] binds to the view's buffer. *)
+  let rec go seen (u : Ir.var) bufs acc (e : Ir.t) =
     let of_view : Ir.t -> _ = function
-      | Get (Var u, b) when u.id = v.id -> Some b
+      | Get (Var w, b) when w.id = u.id -> Some b
       | Var w -> List.assoc_opt w.id bufs
       | _ -> None
     in
     let acc =
       match e with
+      | Get (Var w, "stop") when w.id = u.id ->
+          Fmt.str "(%s).off <= (%s).stop /\\ (%s).stop <= P.length (%s).buf" x x
+            x x
+          :: acc
       | Within { of_; at; known; _ }
-        when Option.is_some (of_view of_) && only_v at ->
-          let at = term env ~tail:false at in
-          Fmt.str "0 <= %s /\\ %s + %d <= P.length (%s).%s" at at known
-            (name env v)
+        when Option.is_some (of_view of_) && only_view u at ->
+          let at = term env ~tail:false (as_view u v at) in
+          Fmt.str "0 <= %s /\\ %s + %d <= P.length (%s).%s" at at known x
             (ident (Option.get (of_view of_)))
           :: acc
+      | Call (g, args) when not (List.mem g seen) -> (
+          match Hashtbl.find_opt env.fns g with
+          | Some callee ->
+              List.fold_left
+                (fun acc ((p : Ir.var), (a : Ir.t)) ->
+                  match a with
+                  | Var w when w.id = u.id && p.ty = v.ty ->
+                      go (g :: seen) p [] acc callee.body
+                  | _ -> acc)
+                acc (arguments callee args)
+          | None -> acc)
       | _ -> acc
     in
     let bufs =
       match e with
-      | Let (w, x, _) when w.ty = Window -> (
-          match of_view x with Some b -> (w.id, b) :: bufs | None -> bufs)
+      | Let (w, y, _) when w.ty = Window -> (
+          match of_view y with Some b -> (w.id, b) :: bufs | None -> bufs)
       | _ -> bufs
     in
-    List.fold_left (go bufs) acc (children e)
+    List.fold_left (go seen u bufs) acc (children e)
   in
   match v.ty with
-  | Named _ -> List.sort_uniq compare (go [] [] f.body)
+  | Named _ -> List.sort_uniq compare (go [ f.name ] v [] [] f.body)
   | _ -> []
 
 (* The parameter at which the body of [f] opens a [Within] of its buffer,
@@ -1799,10 +1844,24 @@ let body env (f : Ir.fn) =
   if writes env f then state env [ buffer_var ] f.body
   else term env ~tail:true f.body
 
+(* The functions [f] calls, by name. *)
+let callees (f : Ir.fn) =
+  let rec go acc (e : Ir.t) =
+    let acc =
+      match e with
+      | Call (g, _) when not (List.mem g acc) -> g :: acc
+      | _ -> acc
+    in
+    List.fold_left go acc (children e)
+  in
+  List.rev (go [] f.body)
+
 let print_fn ~ox sc (f : Ir.fn) =
+  (* A local named after a function the body calls would hide it. *)
   let env ~ox sc =
     let env = env ~ox sc in
     env.sub <- Hashtbl.find_opt sc.sowners f.name;
+    List.iter (fun g -> Hashtbl.replace env.used (ident g) ()) (callees f);
     env
   in
   let pre =
@@ -1856,15 +1915,3 @@ let print_fn ~ox sc (f : Ir.fn) =
     else text
   in
   pre_text ^ text
-
-(* The functions [f] calls, by name. *)
-let callees (f : Ir.fn) =
-  let rec go acc (e : Ir.t) =
-    let acc =
-      match e with
-      | Call (g, _) when not (List.mem g acc) -> g :: acc
-      | _ -> acc
-    in
-    List.fold_left go acc (children e)
-  in
-  List.rev (go [] f.body)
