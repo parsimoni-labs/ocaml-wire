@@ -762,10 +762,7 @@ let test_optional_or () =
     (file "Gated.Flat.fsti" fs)
     [ "valid f_gate1 (if (f_gate1 <> 0) then f_payload2 else 51966)" ];
   has ~what:"Gated.Flat.fst" (file "Gated.Flat.fst" fs)
-    [
-      "(if ((let (c1, c2) = v in (P.of_u8 c1)) <> 0) then (let (c1, c2) = v in \
-       (P.of_u16 c2)) else 51966)";
-    ];
+    [ "(if ((P.of_u8 c1) <> 0) then (P.of_u16 c2) else 51966)" ];
   let absent =
     Wire.Field.optional_or "v" ~present:(Wire.Expr.bool false)
       ~default:(Wire.UInt8.v 42) Wire.uint8
@@ -773,6 +770,43 @@ let test_optional_or () =
   let c = Wire.Codec.(v "Absent" (fun v -> v) [ (absent $ fun v -> v) ]) in
   let fs = codec_files "Absent" c [ "v" ] in
   has ~what:"Absent.Flat.fsti" (file "Absent.Flat.fsti" fs) [ "  valid 42\n" ]
+
+(* The Flat answer destructures the 3D value once, at [value_nf], the type
+   normalised once: a pattern typed at [value] normalises all of it again,
+   which a record of many optional fields does at each output. *)
+let test_answer_once () =
+  let gate = Wire.Field.v "gate" Wire.uint8 in
+  let opt name =
+    Wire.Field.optional_or name
+      ~present:Wire.Expr.(Wire.Field.ref gate <> Wire.int 0)
+      ~default:(Wire.UInt16.v 0) Wire.uint16be
+  in
+  let c =
+    Wire.Codec.(
+      v "Twice"
+        (fun g a b -> (g, a, b))
+        [
+          (gate $ fun (g, _, _) -> g);
+          (opt "a" $ fun (_, a, _) -> a);
+          (opt "b" $ fun (_, _, b) -> b);
+        ])
+  in
+  let fs = codec_files "Twice" c [ "gate"; "a"; "b" ] in
+  let fst = file "Twice.Flat.fst" fs in
+  has ~what:"Twice.Flat.fst" fst
+    [
+      "let value_nf : Type0 =";
+      "(FStar.Tactics.norm_term [delta_only [`%value]] (`value))";
+      "    let v : value_nf = coerce_eq () v in\n\
+      \    let (c1, (c2, c3)) = v in\n";
+    ];
+  let sub = " = v in" in
+  let k = String.length sub in
+  let rec count i n =
+    if i + k > String.length fst then n
+    else count (i + 1) (if String.sub fst i k = sub then n + 1 else n)
+  in
+  Alcotest.(check int) "the value destructured once" 1 (count 0 0)
 
 (* The view of a byte string answers an OCaml string, the sequence of the
    bytes it copies out of the buffer; the empty one where it lies past the
@@ -1089,6 +1123,7 @@ let suite =
       Alcotest.test_case "division and remainder" `Quick test_div_rem;
       Alcotest.test_case "floats" `Quick test_floats;
       Alcotest.test_case "optional of a default" `Quick test_optional_or;
+      Alcotest.test_case "answer destructured once" `Quick test_answer_once;
       Alcotest.test_case "reads-back of a check" `Quick test_checked_back;
       Alcotest.test_case "strings" `Quick test_strings;
       Alcotest.test_case "walk alone" `Quick test_walk_alone;

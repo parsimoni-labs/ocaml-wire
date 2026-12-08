@@ -1046,7 +1046,12 @@ let pattern fresh items =
    expression that destructures [x]. *)
 let rec answers fresh ~path x items =
   let pat, comps = pattern fresh items in
-  let under e = Fmt.str "(let %s = %s in %s)" pat x e in
+  read_outputs fresh ~path
+    ~under:(fun e -> Fmt.str "(let %s = %s in %s)" pat x e)
+    comps items
+
+(* Each output of [items], whose components [comps] bind, under [under]. *)
+and read_outputs fresh ~path ~under comps items =
   let env = ref [] in
   let lookup n =
     match List.assoc_opt n !env with
@@ -1278,14 +1283,22 @@ let pp_flat ?(set = []) ppf ~outputs items =
     (fun line -> if line <> "" then Fmt.pf ppf "  %s@\n" line)
     (String.split_on_char '\n' (Buffer.contents b))
 
+(* [answer], the value read at [value_nf] and destructured once at the top:
+   each pattern typed at [value] normalises the whole of [value] again,
+   which is most of the cost of a record of many fields. *)
 let pp_answer ppf ~outputs items =
-  let outs = answers (fresh ()) ~path:[] "v" items in
+  let fresh = fresh () in
+  let pat, comps = pattern fresh items in
+  let outs = read_outputs fresh ~path:[] ~under:Fun.id comps items in
   Fmt.pf ppf
     "let answer #r invalid valid o =@\n\
     \  match o with@\n\
     \  | None -> invalid ()@\n\
     \  | Some v ->@\n\
+    \    let v : value_nf = coerce_eq () v in@\n\
+    \    let %s = v in@\n\
     \    valid %s@\n"
+    pat
     (match arguments outputs outs with
     | [] -> "()"
     | args -> String.concat "\n      " args)
@@ -1692,6 +1705,18 @@ let list_values = function
   | w, None -> nlist_total w
   | w, Some base -> list_base w base
 
+(* [value] normalised once, here where [friend] shows 3d.exe's definitions:
+   [value] itself is the normalisation of the 3D type, done again at each
+   use. Its rlimit is for the arithmetic of 3D's types, checked again in
+   their normal form. *)
+let value_nf =
+  "#push-options \"--z3rlimit 50 --fuel 0 --ifuel 0\"\n\
+   let value_nf : Type0 =\n\
+  \  FStar.Tactics.synth_by_tactic (fun () ->\n\
+  \    FStar.Tactics.exact\n\
+  \      (FStar.Tactics.norm_term [delta_only [`%value]] (`value)))\n\
+   #pop-options\n"
+
 (* The bytes of the words before the first item of a size the bytes
    decide: every reading shorter than them is invalid. *)
 let rec fixed_prefix = function
@@ -1746,7 +1771,8 @@ let implementation ~codec ~m ~tag ~outputs items =
         \    norm_spec %s@\n\
         \      (EverParse3d.Interpreter.as_type (%s.def'____%s ()));@\n\
         \    Some (coerce_eq () v)@\n\
-         @\n"
+         @\n\
+         %s@\n"
         m open_ints items open_runtime items
         (combinators
         ^ (if reads is_bytes items then byte_values else "")
@@ -1757,7 +1783,7 @@ let implementation ~codec ~m ~tag ~outputs items =
            else "")
         ^ String.concat "" (List.map list_values (lists items))
         ^ String.concat "" (List.map nlist_all (checked_lists items)))
-        m tag (value_steps ~m) m tag;
+        m tag (value_steps ~m) m tag value_nf;
       pp_answer ppf ~outputs items;
       pp_flat_is_3d ppf ~m items)
     ()

@@ -122,12 +122,21 @@ let spec (s:bytes) : GTot (option value) =
       (EverParse3d.Interpreter.as_type (Tiny.def'____WireTiny ()));
     Some (coerce_eq () v)
 
+#push-options "--z3rlimit 50 --fuel 0 --ifuel 0"
+let value_nf : Type0 =
+  FStar.Tactics.synth_by_tactic (fun () ->
+    FStar.Tactics.exact
+      (FStar.Tactics.norm_term [delta_only [`%value]] (`value)))
+#pop-options
+
 let answer #r invalid valid o =
   match o with
   | None -> invalid ()
   | Some v ->
-    valid (let (c1, c2) = v in (P.of_u8 c1))
-      (let (c1, c2) = v in (P.of_u16 c2))
+    let v : value_nf = coerce_eq () v in
+    let (c1, c2) = v in
+    valid (P.of_u8 c1)
+      (P.of_u16 c2)
 
 #push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
 let flat_is_3d #r invalid valid s =
@@ -1087,11 +1096,20 @@ let spec (s:bytes) : GTot (option value) =
       (EverParse3d.Interpreter.as_type (Ethernet.def'____WireEthernet ()));
     Some (coerce_eq () v)
 
+#push-options "--z3rlimit 50 --fuel 0 --ifuel 0"
+let value_nf : Type0 =
+  FStar.Tactics.synth_by_tactic (fun () ->
+    FStar.Tactics.exact
+      (FStar.Tactics.norm_term [delta_only [`%value]] (`value)))
+#pop-options
+
 let answer #r invalid valid o =
   match o with
   | None -> invalid ()
   | Some v ->
-    valid (let (c1, (c2, c3)) = v in (P.of_u16 c3))
+    let v : value_nf = coerce_eq () v in
+    let (c1, (c2, c3)) = v in
+    valid (P.of_u16 c3)
 
 #push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
 let flat_is_3d #r invalid valid s =
@@ -1397,14 +1415,23 @@ let spec (s:bytes) : GTot (option value) =
       (EverParse3d.Interpreter.as_type (Gate.def'____WireGate ()));
     Some (coerce_eq () v)
 
+#push-options "--z3rlimit 50 --fuel 0 --ifuel 0"
+let value_nf : Type0 =
+  FStar.Tactics.synth_by_tactic (fun () ->
+    FStar.Tactics.exact
+      (FStar.Tactics.norm_term [delta_only [`%value]] (`value)))
+#pop-options
+
 let answer #r invalid valid o =
   match o with
   | None -> invalid ()
   | Some v ->
-    valid (let (| c1, (c2, c3) |) = v in (P.of_u8 c1))
-      (let (| c1, (c2, c3) |) = v in (WireGen.Lib3d.ite_case c2 (fun _ -> false) (fun _ b4 -> true)))
-      (let (| c1, (c2, c3) |) = v in (WireGen.Lib3d.ite_case c2 (fun _ -> 0) (fun _ b4 -> (let (| c5, c6 |) = b4 in (P.of_u8 c5)))))
-      (let (| c1, (c2, c3) |) = v in (P.of_u8 c3))
+    let v : value_nf = coerce_eq () v in
+    let (| c1, (c2, c3) |) = v in
+    valid (P.of_u8 c1)
+      (WireGen.Lib3d.ite_case c2 (fun _ -> false) (fun _ b4 -> true))
+      (WireGen.Lib3d.ite_case c2 (fun _ -> 0) (fun _ b4 -> (let (| c5, c6 |) = b4 in (P.of_u8 c5))))
+      (P.of_u8 c3)
 
 #push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
 let flat_is_3d #r invalid valid s =
@@ -1651,15 +1678,24 @@ let spec (s:bytes) : GTot (option value) =
       (EverParse3d.Interpreter.as_type (Region.def'____WireRegion ()));
     Some (coerce_eq () v)
 
+#push-options "--z3rlimit 50 --fuel 0 --ifuel 0"
+let value_nf : Type0 =
+  FStar.Tactics.synth_by_tactic (fun () ->
+    FStar.Tactics.exact
+      (FStar.Tactics.norm_term [delta_only [`%value]] (`value)))
+#pop-options
+
 let answer #r invalid valid o =
   match o with
   | None -> invalid ()
   | Some v ->
-    valid (let (| c1, (| c2, (c3, c4) |) |) = v in (P.of_u8 c1))
-      (let (| c1, (| c2, (c3, c4) |) |) = v in (P.of_u8 c2))
-      (let (| c1, (| c2, (c3, c4) |) |) = v in (WireGen.Lib3d.ite_case c3 (fun _ -> false) (fun _ b5 -> (let (v6, _) = b5 in true))))
-      (let (| c1, (| c2, (c3, c4) |) |) = v in (WireGen.Lib3d.ite_case c3 (fun _ -> 0) (fun _ b5 -> (let (v6, _) = b5 in (let (| c7, c8 |) = v6 in (P.of_u8 c7))))))
-      (let (| c1, (| c2, (c3, c4) |) |) = v in (P.of_u8 c4))
+    let v : value_nf = coerce_eq () v in
+    let (| c1, (| c2, (c3, c4) |) |) = v in
+    valid (P.of_u8 c1)
+      (P.of_u8 c2)
+      (WireGen.Lib3d.ite_case c3 (fun _ -> false) (fun _ b5 -> (let (v6, _) = b5 in true)))
+      (WireGen.Lib3d.ite_case c3 (fun _ -> 0) (fun _ b5 -> (let (v6, _) = b5 in (let (| c7, c8 |) = v6 in (P.of_u8 c7)))))
+      (P.of_u8 c4)
 
 #push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
 let flat_is_3d #r invalid valid s =
