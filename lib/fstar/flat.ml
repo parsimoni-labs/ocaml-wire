@@ -92,7 +92,9 @@ type elem = {
    presence, which 3D folds into the size of the bytes after it; a field
    that is never on the wire, a unit in 3D, whose value is a constant; a
    scan of the bytes from where it starts, which has no value a reading
-   hands out. *)
+   hands out; a list of [size] bytes of elements of [stride] bytes each,
+   the words of [fields] at constant offsets, which each must pass the
+   checks of. *)
 type item =
   | Word of elem
   | Scan of scan
@@ -102,6 +104,7 @@ type item =
   | Flag of { name : string; cond : bool T.expr }
   | Const of { name : string; value : string }
   | Cases of { name : string; tag : elem; arms : arm list }
+  | Elems of { size : int T.expr; stride : int; fields : T.field list }
 
 and body = Codec_body of T.field list | Region_body of region
 
@@ -330,7 +333,9 @@ let elem_type : type a. a T.typ -> (int * string) option = function
 (* A list of elements in [size k] bytes, its elements [k] bytes each: one
    of elements of a fixed width with no condition, any bytes of the right
    size, a scalar or a record of [words] whose items are words of no
-   condition. 3D reads an integer of a computed width as its bytes. *)
+   condition; otherwise [Elems], each element a scalar or a record of
+   words of a constant size, read with its conditions. 3D reads an integer
+   of a computed width as its bytes. *)
 let list : type a.
     words:(T.field list -> item list) ->
     name:string ->
@@ -370,7 +375,9 @@ let list : type a.
   in
   let items = words fields in
   if not (List.for_all fixed items) then refuse ();
-  if conds <> [] || typed <> [] || not (List.for_all free items) then refuse ()
+  if conds <> [] || typed <> [] || not (List.for_all free items) then
+    (* Elements with checks: 3D's list holds where each passes them. *)
+    Elems { size = size stride; stride; fields }
   else
     match bytes (size stride) with
     | Word e when width > 1 || Option.is_none base ->
@@ -711,7 +718,8 @@ let rec absent path items =
           (output_name path "present", "false")
           :: absent path (layout None (body_fields body))
       | Cases { name; arms; _ } ->
-          List.concat_map (absent_arm (path @ [ label name ])) arms)
+          List.concat_map (absent_arm (path @ [ label name ])) arms
+      | Elems _ -> [])
     items
 
 (* The outputs of the case [a] of a casetype under [path] where the tag
@@ -880,6 +888,27 @@ let rec read r ~path ~env ~lim items pos outs k =
   | Cases { name; tag; arms } :: rest ->
       read_cases r ~path ~env ~lim ~name ~tag arms pos outs (fun pos outs ->
           read r ~path ~env ~lim rest pos outs k)
+  | Elems { size; stride; fields } :: rest ->
+      let next = read_elems r ~lookup ~lim ~size ~stride fields pos in
+      read r ~path ~env ~lim rest next outs k
+
+(* A list of [size] bytes at [pos] of elements of [stride] bytes, each
+   read in its own bytes as [fields]: a whole number of them, each passing
+   its checks, as WireGen.Loop.all tests them. *)
+and read_elems r ~lookup ~lim ~size ~stride fields pos =
+  let p = r.fresh "p" and e = r.fresh "e" in
+  let at = pos_text pos and n = fexpr lookup size in
+  Fmt.pf r.ppf "let %s = %s + %s in@\n" p at n;
+  Fmt.pf r.ppf "if %s < %s || %s < %s then invalid () else@\n" p at lim p;
+  Fmt.pf r.ppf "if %s %% %d <> 0 then invalid () else@\n" n stride;
+  Fmt.pf r.ppf
+    "if not (WireGen.Loop.all %s %s %d () (fun (%s:WireGen.Loop.at %s %s %d) ->@\n\
+     let invalid () = false in@\n"
+    at p stride e at p stride;
+  read r ~path:[] ~env:[] ~lim:(Fmt.str "(%s + %d)" e stride)
+    (layout None fields) (Some e, 0) [] (fun _ _ -> Fmt.pf r.ppf "true@\n");
+  Fmt.pf r.ppf ") %s) then invalid () else@\n" at;
+  (Some p, 0)
 
 (* A casetype at [pos]: its tag, then the body of the case it selects,
    the walk going on with [after] after it. *)
@@ -964,6 +993,7 @@ let rec names_read items =
               Option.fold ~none:[] ~some:refs a.guard
               @ names_read (layout None a.fields))
             arms
+      | Elems { size; _ } -> refs size
       | Sub _ | Const _ -> [])
     items
 
@@ -1038,7 +1068,8 @@ let rec answers fresh ~path x items =
       | Cases { name; arms; _ } ->
           List.map
             (fun (n, e) -> (n, under e))
-            (switch fresh ~path:(path @ [ label name ]) arms (comp i)))
+            (switch fresh ~path:(path @ [ label name ]) arms (comp i))
+      | Elems _ -> [])
     items
 
 (* The outputs of a casetype whose value is [c]: its tag and the value of
@@ -1172,7 +1203,7 @@ let rec wide_outputs path items =
     (function
       | Word e when is_wide e && Option.is_none e.float ->
           List.map (fun (n, _) -> output_name path n) e.scalars
-      | Word _ | Flag _ | Const _ | Scan _ -> []
+      | Word _ | Flag _ | Const _ | Scan _ | Elems _ -> []
       | Sub { name; fields } ->
           wide_outputs (path @ [ label name ]) (layout None fields)
       | Region r -> wide_outputs path (layout None r.fields)
@@ -1247,7 +1278,8 @@ let rec reads p items =
     (function
       | Word e -> p e
       | Flag _ | Const _ | Scan _ -> false
-      | Sub { fields; _ } | Region { fields; _ } -> reads p (layout None fields)
+      | Sub { fields; _ } | Region { fields; _ } | Elems { fields; _ } ->
+          reads p (layout None fields)
       | Opt { body; _ } -> reads p (layout None (body_fields body))
       | Cases { tag; arms; _ } ->
           p tag
@@ -1264,7 +1296,7 @@ let rec scans p items =
   List.exists
     (function
       | Scan c -> p c
-      | Word _ | Flag _ | Const _ -> false
+      | Word _ | Flag _ | Const _ | Elems _ -> false
       | Sub { fields; _ } | Region { fields; _ } -> scans p (layout None fields)
       | Opt { body; _ } -> scans p (layout None (body_fields body))
       | Cases { arms; _ } ->
@@ -1522,7 +1554,7 @@ let rec lists items =
        (function
          | Word { elems = Some (_, None); _ } -> [ (0, None) ]
          | Word e -> Option.to_list e.elems
-         | Flag _ | Const _ | Scan _ -> []
+         | Flag _ | Const _ | Scan _ | Elems _ -> []
          | Sub { fields; _ } | Region { fields; _ } ->
              lists (layout None fields)
          | Opt { body; _ } -> lists (layout None (body_fields body))
@@ -1551,6 +1583,37 @@ let nlist_total =
   \                     [SMTPat ((EP.parse_nlist n c p <: LP.bare_parser \
    (EP.nlist n t)) s)]]]\n\
   \  = fldata_list_total p (U32.v n) s\n"
+
+(* Whether [items] read a list of elements with checks. *)
+let rec checked_lists items =
+  List.exists
+    (function
+      | Elems _ -> true
+      | Word _ | Flag _ | Const _ | Scan _ -> false
+      | Sub { fields; _ } | Region { fields; _ } ->
+          checked_lists (layout None fields)
+      | Opt { body; _ } -> checked_lists (layout None (body_fields body))
+      | Cases { arms; _ } ->
+          List.exists
+            (fun (a : arm) -> checked_lists (layout None a.fields))
+            arms)
+    items
+
+(* A list of [n] bytes of the elements of any parser of a constant size,
+   which holds where each element does. *)
+let nlist_all =
+  "\n\
+   let nlist_all (n:U32.t) (c:option nat{EP.memoizes_n_as_const c n})\n\
+  \  #wk (#k:EP.parser_kind true wk) #t (p:EP.parser k t) (s:LP.bytes)\n\
+  \  : Lemma (requires WireGen.Loop.const_size k)\n\
+  \          (ensures (let r = LP.parse (EP.parse_nlist n c p) s in\n\
+  \                    (Some? r <==> WireGen.Loop.each p (U32.v n) s) /\\\n\
+  \                    (match r with Some (_, l) -> l == U32.v n | None -> \
+   True)))\n\
+  \          [SMTPatOr [[SMTPat (LP.parse (EP.parse_nlist n c p) s)];\n\
+  \                     [SMTPat ((EP.parse_nlist n c p <: LP.bare_parser \
+   (EP.nlist n t)) s)]]]\n\
+  \  = WireGen.Loop.fldata_all p (U32.v n) s\n"
 
 (* A list of [n] bytes of elements of the 3D type [base], [w] bytes each,
    at the two forms a reading meets, as [nlist_u8] states that of bytes. *)
@@ -1653,7 +1716,8 @@ let implementation ~codec ~m ~tag ~outputs items =
         ^ (if scans (function Nul _ -> true | _ -> false) items then
              nul_terminated
            else "")
-        ^ String.concat "" (List.map list_values (lists items)))
+        ^ String.concat "" (List.map list_values (lists items))
+        ^ if checked_lists items then nlist_all else "")
         m tag (value_steps ~m) m tag;
       pp_answer ppf ~outputs items;
       pp_flat_is_3d ppf ~m items)

@@ -585,6 +585,40 @@ let measure env (vs : Ir.var list) what =
 
 let while_measure env body = measure env (stepped body) "a While"
 
+(* The loop a walk runs over the elements of a list ([Lower_walk_leaves.
+   while_all]): [while ok && i < n], whose body walks the element of [k]
+   bytes at [i], each of its paths ending in [i := i + k] or in
+   [ok := false], and assigning nothing else. Its variables [i] and [ok],
+   [n], [k] and the rep of positions, [int] or, on OxCaml, [int64]:
+   WireGen.Loop.elems is that loop. *)
+let elems_loop (vs : Ir.var list) (test : Ir.t) (body : Ir.t) =
+  let is (v : Ir.var) (u : Ir.var) = v.id = u.id in
+  match (test, body) with
+  | ( And (Var ok, Cmp (((Int | U64) as rep), Signed, Lt, Var i, n)),
+      Within { at = Var i'; known = k; in_; _ } )
+    when is i i' && k > 0
+         && (not (is i ok))
+         && List.length vs = 2
+         && List.for_all (fun v -> is v i || is v ok) vs ->
+      (* Each path of [e], to the statement it ends in. *)
+      let rec ends (e : Ir.t) =
+        match e with
+        | If (_, a, b) -> ends a && ends b
+        | Seq [] -> false
+        | Seq es ->
+            let rev = List.rev es in
+            List.for_all (fun s -> stepped s = []) (List.tl rev)
+            && ends (List.hd rev)
+        | Let (_, x, b) | Mut (_, x, b) -> stepped x = [] && ends b
+        | Within { in_; _ } -> ends in_
+        | Set (v, Bool false) -> is v ok
+        | Set (v, Op (r, Add, Var u, Int (r', s))) ->
+            r = rep && r' = rep && is v i && is u i && Int64.to_int s = k
+        | _ -> false
+      in
+      if ends in_ then Some (i, ok, n, k, rep) else None
+  | _ -> None
+
 let join_measure env j params =
   measure env params (Fmt.str "the Join %s, which jumps to itself," j)
 
@@ -1109,6 +1143,9 @@ and state env (vs : Ir.var list) (s : Ir.t) : string =
       let after = term env ~tail:false s in
       tuple (List.map (fun u -> if is_buffer u then after else name env u) vs)
   | Invalid_arg _ -> Fmt.str "(%s ())" (rt env "unreachable")
+  | While (test, body) when Option.is_some (elems_loop vs test body) ->
+      let loop = elems_state env (Option.get (elems_loop vs test body)) body in
+      loop ^ now ()
   | While (test, body) ->
       let decreases = while_measure env body in
       let ls = assigned_in env body in
@@ -1146,6 +1183,31 @@ and state env (vs : Ir.var list) (s : Ir.t) : string =
           Fmt.str "let _ = %s in\n%s" (term env ~tail:false s) (now ())
       | [] -> now ()
       | v :: _ -> fail_unsupported "Set of %s inside a %s" v.name (node_name s))
+
+(* The loop [elems_loop] recognises, as WireGen.Loop.elems from [i], its
+   body the test of the element at [i]: [true] where it steps to the next
+   one. *)
+and elems_state env (i, ok, n, k, (rep : Ir.rep)) body =
+  let lo = fresh env "lo" and r = fresh env "r" in
+  let iv = name env i and okv = name env ok in
+  (* An [int64] position is the [int] it holds, under 2{^63}. *)
+  let n =
+    match rep with
+    | U64 -> Fmt.str "(P.signed64 %s)" (term env ~tail:false n)
+    | _ -> term env ~tail:false n
+  in
+  let step = state env [ i; ok ] body in
+  Fmt.str
+    "let (%s, %s) = (\n\
+     if %s then (\n\
+     let %s = %s in\n\
+     let %s = WireGen.Loop.elems %s %s %d () (fun (%s:WireGen.Loop.at %s %s \
+     %d) ->\n\
+     let %s = true in\n\
+     snd %s) %s in\n\
+     (fst %s, snd %s)\n\
+     ) else (%s, %s)) in\n"
+    iv okv okv lo iv r lo n k iv lo n k okv (block step) lo r r iv okv
 
 and node_name : Ir.t -> string = function
   | Guard _ -> "Guard"
