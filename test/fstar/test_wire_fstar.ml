@@ -842,6 +842,45 @@ let test_all_bytes () =
   let fs = codec_files "Rest" c [] in
   has ~what:"Rest.Step.fst" (file "Rest.Step.fst" fs) [ "(S.valid init ())" ]
 
+(* A NUL-terminated string, alone in its window or in a region of its own,
+   is read up to its first zero, as 3D's [zeroterm] is; the walk's scan is
+   the same count. One past a byte the check does not load is refused: the
+   check scans it at an offset whose sign it does not test. *)
+let test_nul_terminated () =
+  let one n t =
+    Wire.Codec.v n (fun v -> v) Wire.Codec.[ (Wire.Field.v "v" t $ fun v -> v) ]
+  in
+  let past =
+    Wire.Codec.v "Past"
+      (fun tag s -> (tag, s))
+      Wire.Codec.
+        [
+          Wire.Field.v "tag" Wire.uint8 $ fst;
+          Wire.Field.v "s" (Wire.codec (one "PastS" Wire.zeroterm)) $ snd;
+        ]
+  in
+  let m = Wire_gen.v ~folds:[ Wire_gen.fold_paths [] ] past in
+  (match
+     Wire_fstar.Private.files ~codec:"Past"
+       (Wire.Private.Gen.to_struct past)
+       [ (Target.ocaml, Wire_gen.ir Target.ocaml m) ]
+   with
+  | Ok _ -> Alcotest.fail "a scan past a byte the check does not load proves"
+  | Error e ->
+      if not (contains ~sub:"a scan past the start of its record" e) then
+        Alcotest.failf "refused for %s" e);
+  let fs = codec_files "Zt" (one "Zt" Wire.zeroterm) [] in
+  has ~what:"Zt.Flat.fsti" (file "Zt.Flat.fsti" fs)
+    [ "module R = WireGen.Runtime"; "let q1 = R.nul_in s 0 (len - 0) in" ];
+  has ~what:"Zt.Flat.fst" (file "Zt.Flat.fst" fs)
+    [ "let rec string_parse"; "--ifuel 2" ];
+  has ~what:"Zt.Step.fst" (file "Zt.Step.fst" fs) [ "(R.nul_end buf " ];
+  let fs =
+    codec_files "Ztm" (one "Ztm" (Wire.zeroterm_at_most ~size:(Wire.int 8))) []
+  in
+  has ~what:"Ztm.Flat.fsti" (file "Ztm.Flat.fsti" fs)
+    [ "if len < 8 then invalid () else"; "if R.nul_in s 0 8 < 0 then" ]
+
 let suite =
   ( "wire_fstar",
     [
@@ -870,4 +909,5 @@ let suite =
       Alcotest.test_case "strings" `Quick test_strings;
       Alcotest.test_case "walk alone" `Quick test_walk_alone;
       Alcotest.test_case "all bytes" `Quick test_all_bytes;
+      Alcotest.test_case "NUL-terminated" `Quick test_nul_terminated;
     ] )
