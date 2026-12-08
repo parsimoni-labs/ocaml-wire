@@ -811,6 +811,28 @@ let test_all_bytes () =
   let fs = codec_files "Rest" c [] in
   has ~what:"Rest.Step.fst" (file "Rest.Step.fst" fs) [ "(S.valid init ())" ]
 
+(* A 64-bit literal is its unsigned value, as 3D's [uL] one is, and a
+   shift right and a mask of a power of two less one of 64 bits are a
+   quotient and a remainder. *)
+let test_wide_literals () =
+  let w =
+    Wire.Field.v "v" Wire.uint64be ~where:(fun v ->
+        Wire.Expr.(Wire.Field.int64 v <= Wire.Expr.int64 1000L))
+  in
+  let g = Wire.Field.v "g" ~where:Wire.is_finite Wire.float64 in
+  let c =
+    Wire.Codec.(
+      v "Wide"
+        (fun v g -> (v, g))
+        [ (w $ fun (v, _) -> v); (g $ fun (_, g) -> g) ])
+  in
+  let fs = codec_files "Wide" c [ "v"; "g" ] in
+  has ~what:"Wide.Flat.fsti" (file "Wide.Flat.fsti" fs)
+    [
+      "if not ((f_v1 <= 1000)) then invalid () else";
+      "if not ((((f_g2 / pow2 52) % 2048) <> 2047)) then invalid () else";
+    ]
+
 let suite =
   ( "wire_fstar",
     [
@@ -838,4 +860,5 @@ let suite =
       Alcotest.test_case "strings" `Quick test_strings;
       Alcotest.test_case "walk alone" `Quick test_walk_alone;
       Alcotest.test_case "all bytes" `Quick test_all_bytes;
+      Alcotest.test_case "64-bit literals and shifts" `Quick test_wide_literals;
     ] )

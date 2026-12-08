@@ -450,25 +450,46 @@ and close group rest =
 
 (* {2 Printing} *)
 
-let rec refs : type a. a T.expr -> string list = function
-  | T.Ref (_, v) -> [ v ]
-  | T.Add (a, b) | T.Sub (a, b) | T.Mul (a, b) -> refs a @ refs b
-  | T.Div (a, b) | T.Mod (a, b) -> refs a @ refs b
-  | T.Land (a, b) | T.Lsl (a, b) | T.Lsr (a, b) -> refs a @ refs b
-  | T.If_then_else (c, a, b) -> refs c @ refs a @ refs b
-  | T.Eq (a, b) -> refs a @ refs b
-  | T.Ne (a, b) -> refs a @ refs b
-  | T.Lt (a, b) -> refs a @ refs b
-  | T.Le (a, b) -> refs a @ refs b
-  | T.Gt (a, b) -> refs a @ refs b
-  | T.Ge (a, b) -> refs a @ refs b
-  | T.And (a, b) | T.Or (a, b) -> refs a @ refs b
-  | T.Not a -> refs a
-  | _ -> []
-
 (* The power of two [m + 1], when [m] is one less than it. *)
 let mask m =
   if m > 0 && m < max_int && m land (m + 1) = 0 then Some (m + 1) else None
+
+(* The power of two [m + 1] of 64 bits, as an unsigned decimal, when [m]
+   is one less than it. *)
+let mask64 m =
+  if
+    (not (Int64.equal m 0L))
+    && (not (Int64.equal m (-1L)))
+    && Int64.equal (Int64.logand m (Int64.add m 1L)) 0L
+  then Fmt.kstr Option.some "%Lu" (Int64.add m 1L)
+  else None
+
+(* What an expression reads, and the masks of 64 bits it applies, which
+   its reading states a lemma of. *)
+type leaf = Name of string | Mask64 of int64
+
+let rec leaves : type a. a T.expr -> leaf list = function
+  | T.Ref (_, v) -> [ Name v ]
+  | T.Land64 (a, T.Int64 m) when Option.is_some (mask64 m) ->
+      Mask64 m :: leaves a
+  | T.Add (a, b) | T.Sub (a, b) | T.Mul (a, b) -> leaves a @ leaves b
+  | T.Div (a, b) | T.Mod (a, b) -> leaves a @ leaves b
+  | T.Land (a, b) | T.Lsl (a, b) | T.Lsr (a, b) -> leaves a @ leaves b
+  | T.Land64 (a, b) -> leaves a @ leaves b
+  | T.Lsr64 (a, b) -> leaves a @ leaves b
+  | T.If_then_else (c, a, b) -> leaves c @ leaves a @ leaves b
+  | T.Eq (a, b) -> leaves a @ leaves b
+  | T.Ne (a, b) -> leaves a @ leaves b
+  | T.Lt (a, b) -> leaves a @ leaves b
+  | T.Le (a, b) -> leaves a @ leaves b
+  | T.Gt (a, b) -> leaves a @ leaves b
+  | T.Ge (a, b) -> leaves a @ leaves b
+  | T.And (a, b) | T.Or (a, b) -> leaves a @ leaves b
+  | T.Not a -> leaves a
+  | _ -> []
+
+let refs e =
+  List.filter_map (function Name n -> Some n | Mask64 _ -> None) (leaves e)
 
 (* [e] as F* over the reading, each field [v] read as [env v]. *)
 let rec fexpr : type a. (string -> string) -> a T.expr -> string =
@@ -477,6 +498,7 @@ let rec fexpr : type a. (string -> string) -> a T.expr -> string =
   let op o a b = Fmt.str "(%s %s %s)" (p a) o (p b) in
   match e with
   | T.Int n -> if n < 0 then Fmt.str "(%d)" n else string_of_int n
+  | T.Int64 n -> Fmt.str "%Lu" n
   | T.Bool b -> string_of_bool b
   | T.Ref (_, v) -> env v
   | T.Add (a, b) -> op "+" a b
@@ -488,6 +510,10 @@ let rec fexpr : type a. (string -> string) -> a T.expr -> string =
       Fmt.str "(%s * %d)" (p a) (1 lsl k)
   | T.Land (a, T.Int m) when Option.is_some (mask m) ->
       Fmt.str "(%s %% %d)" (p a) (Option.get (mask m))
+  | T.Land64 (a, T.Int64 m) when Option.is_some (mask64 m) ->
+      Fmt.str "(%s %% %s)" (p a) (Option.get (mask64 m))
+  | T.Lsr64 (a, T.Int k) when k >= 0 && k < 64 ->
+      Fmt.str "(%s / pow2 %d)" (p a) k
   | T.If_then_else (c, a, b) ->
       Fmt.str "(if %s then %s else %s)" (p c) (p a) (p b)
   | T.Eq (a, b) -> op "=" a b
@@ -959,15 +985,55 @@ let value_steps ~m =
     \        delta_namespace [\"%s\"]; zeta; iota; primops]"
     m
 
+(* The masks of 64 bits the expressions of [items] apply, those of their
+   structs included. *)
+let rec masks items =
+  let of_leaves l =
+    List.filter_map (function Mask64 m -> Some m | Name _ -> None) l
+  in
+  let region (g : region) =
+    of_leaves (leaves g.size @ Option.fold ~none:[] ~some:leaves g.where)
+    @ masks (layout None g.fields)
+  in
+  List.concat_map
+    (function
+      | Word e -> of_leaves (leaves e.size @ List.concat_map leaves e.conds)
+      | Flag { cond; _ } -> of_leaves (leaves cond)
+      | Const _ | Rest -> []
+      | Sub { fields; _ } -> masks (layout None fields)
+      | Region g -> region g
+      | Opt { present; body = Codec_body fields; _ } ->
+          of_leaves (leaves present) @ masks (layout None fields)
+      | Opt { present; body = Region_body g; _ } ->
+          of_leaves (leaves present) @ region g)
+    items
+
+(* A mask [m] of the low bits of a 64-bit word is the remainder by
+   [m + 1], as both 3D's [&] and OCaml's [Int64.logand] apply it. *)
+let pp_mask ppf m =
+  let rec bits n m =
+    if Int64.equal m 0L then n else bits (n + 1) (Int64.shift_right_logical m 1)
+  in
+  let p = Option.get (mask64 m) in
+  Fmt.pf ppf
+    "@\n\
+     let logand_%Lu (a:FStar.UInt.uint_t 64)@\n\
+    \  : Lemma (FStar.UInt.logand #64 a %Lu == a %% %s)@\n\
+    \          [SMTPat (FStar.UInt.logand #64 a %Lu)]@\n\
+    \  = assert_norm (pow2 %d == %s);@\n\
+    \    FStar.UInt.logand_mask #64 a %d@\n"
+    m m p m (bits 0 m) p (bits 0 m)
+
 let interface ~codec ~m ~tag ~outputs ~sets items =
   Fmt.str "%a"
     (fun ppf () ->
       header ppf ~codec ~m:(m ^ ".Flat")
         "the parser 3d.exe writes for its 3D projection, read field by field";
       Fmt.pf ppf "open WireGen.Lib@\n%a" open_ints items;
+      Fmt.pf ppf "module P = WireGen.OCaml@\n";
+      List.iter (pp_mask ppf) (List.sort_uniq Int64.compare (masks items));
       Fmt.pf ppf
-        "module P = WireGen.OCaml@\n\
-         @\n\
+        "@\n\
          (* The value 3d.exe's parser builds, its type written out but for \
          Prelude's types. *)@\n\
          let value : Type0 =@\n\
