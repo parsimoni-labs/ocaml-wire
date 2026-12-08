@@ -6,10 +6,6 @@
     and the compilation of constraints and actions onto the scratch. Internal to
     {!Codec}. *)
 
-val int_of_typ_value : 'a Types.typ -> 'a -> int
-(** [int_of_typ_value t v] is the integer view of [v]; see {!Eval.int_of_exn}.
-*)
-
 type slots = { ints : int array; int64s : int64 array }
 (** Per-decode validation scratch: one int slot and one int64 slot per field,
     action-local variable and parameter. *)

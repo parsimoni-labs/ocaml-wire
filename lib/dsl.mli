@@ -769,9 +769,10 @@ val map : ('w -> 'a) -> ('a -> 'w) -> 'w typ -> 'a typ
     all agree on it. *)
 
 val int_of : 'a typ -> 'a -> int option
-(** [int_of typ v] converts a typed value to [int]. [None] for a value that does
-    not fit the native int (a {!val-uint64} over 2{^ 62}) and for a type with no
-    integer view. *)
+(** [int_of typ v] is the integer 3D reads from the bytes of [v]: a signed field
+    of 64 bits reads as its unsigned bit pattern. [None] for a value that does
+    not fit the native int (a {!val-uint64} over [max_int], a negative [int64])
+    and for a type with no integer view. *)
 
 val relocate_at : at:int -> (unit -> 'a) -> 'a
 (** [relocate_at ~at f] runs [f], moving any parse error it raises to byte [at].

@@ -201,6 +201,11 @@ experimental. everparse-asn1 and evercddl verify them.
 - `Wire.Param.bind_by_name` moves to `Wire.Private`, which is not API: bind an
   input with `Param.bind p v`, through its typed handle (@samoht)
 
+- `Param.bind` raises `Invalid_argument` on a negative `int64`, as on a
+  `uint64` over `max_int`: 3D reads the parameter as a `UINT64`, which no
+  native int holds, and OCaml compared it as a negative number, so
+  `Param.expr p >= int 0` failed where the C accepted it (@samoht)
+
 ### Added
 
 - The size of a case body in `Wire.casetype` or `Field.union` can depend on
@@ -380,6 +385,10 @@ experimental. everparse-asn1 and evercddl verify them.
   a key (`a`, `b`, ...) explained in a legend under the diagram (#615, @samoht)
 
 ### Fixed
+
+- `Wire.bit` over a `uint64` or `int64` whose value no native int holds
+  decodes as `true`, as `View.check` and 3D accept it, where decode failed with
+  a value out of range at byte 0 (@samoht)
 
 - `View.get` never raises on bytes written after the check. A field whose
   bytes no longer decode reads as the zero of its type, where it raised

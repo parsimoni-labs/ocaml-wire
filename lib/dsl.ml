@@ -737,36 +737,68 @@ let is_set n = n <> 0
    codec's enum checks, [Param]'s environments and the 3D projection agreeing
    on which types have an integer view and what it is. *)
 
-(* Convert a typed value to [int]. Returns [None] for types that don't
-   fit in OCaml int (uint64 over 2^63, non-numeric). *)
-let rec int_of : type a. a typ -> a -> int option =
- fun typ v ->
+(* The integer a typed value reads as: the one 3D reads from the same bytes,
+   the unsigned bit pattern of a 64-bit field whatever its sign. A narrower
+   signed field reads as its signed value, which the projection compares in
+   two's-complement form. [fail] answers for a value with no native [int]:
+   [Some v] with its 64 bits when it is out of the native range (a [uint64]
+   over [max_int], a negative [int64], a [uint32] on a 32-bit target), [None]
+   for a type with no integer view. The numeric path returns the [int] itself,
+   with no [Some] box. *)
+let rec int_view : type a. fail:(int64 option -> int) -> a typ -> a -> int =
+ fun ~fail typ v ->
   match typ with
-  | Uint8 -> Some (UInt8.to_int v)
-  | Uint16 _ -> Some (UInt16.to_int v)
-  | Uint_var _ -> Int64.unsigned_to_int (Optint.Int63.to_int64 v)
-  (* On a narrow-int platform a u32 value may not fit either; the unsigned
-     conversion returns [None] exactly then and is identity-exact on a 64-bit
-     host. *)
-  | Uint32 _ -> Int32.unsigned_to_int (UInt32.to_int32 v)
-  | Uint64 _ -> UInt64.to_int_opt v
-  | Int8 -> Some (SInt8.to_int v)
-  | Int16 _ -> Some (SInt16.to_int v)
-  | Int32 _ -> SInt32.to_int_opt v
-  | Int64 _ -> Int64.unsigned_to_int v
-  | Float32 _ -> None
-  | Float64 _ -> None
-  | Bits _ -> Some v
-  | Enum { base; _ } -> int_of base v
-  | Where { inner; _ } -> int_of inner v
-  | Single_elem { elem; _ } -> int_of elem v
-  | Apply { typ; _ } -> int_of typ v
-  | Map { inner; encode; _ } -> int_of inner (encode v)
-  | Unit | All_bytes | All_zeros | Zeroterm | Zeroterm_at_most _ | Array _
-  | Byte_array _ | Byte_array_where _ | Byte_slice _ | Casetype _ | Union _
-  | Struct _ | Type_ref _ | Qualified_ref _ | Codec _ | Optional _
-  | Optional_or _ | Repeat _ | Der _ | Cbor _ ->
-      None
+  | Uint8 -> UInt8.to_int v
+  | Uint16 _ -> UInt16.to_int v
+  | Uint_var _ -> (
+      if Sys.int_size > 56 then UInt63.to_int v
+      else
+        let w = Optint.Int63.to_int64 v in
+        match Int64.unsigned_to_int w with Some n -> n | None -> fail (Some w))
+  | Uint32 _ -> (
+      if Sys.int_size > 32 then UInt32.to_int v
+      else
+        match Int32.unsigned_to_int (UInt32.to_int32 v) with
+        | Some n -> n
+        | None ->
+            fail
+              (Some
+                 (Int64.logand
+                    (Int64.of_int32 (UInt32.to_int32 v))
+                    0xFFFF_FFFFL)))
+  | Uint64 _ -> (
+      match UInt64.to_int_opt v with
+      | Some n -> n
+      | None -> fail (Some (UInt64.to_int64 v)))
+  | Int8 -> SInt8.to_int v
+  | Int16 _ -> SInt16.to_int v
+  | Int32 _ -> (
+      match SInt32.to_int_opt v with
+      | Some n -> n
+      | None -> fail (Some (Int64.of_int32 (SInt32.to_int32 v))))
+  | Int64 _ -> (
+      match Int64.unsigned_to_int v with Some n -> n | None -> fail (Some v))
+  | Bits _ -> v
+  | Enum { base; _ } -> int_view ~fail base v
+  | Where { inner; _ } -> int_view ~fail inner v
+  | Single_elem { elem; _ } -> int_view ~fail elem v
+  | Apply { typ; _ } -> int_view ~fail typ v
+  | Map { inner; encode; _ } -> int_view ~fail inner (encode v)
+  | Float32 _ | Float64 _ | Unit | All_bytes | All_zeros | Zeroterm
+  | Zeroterm_at_most _ | Array _ | Byte_array _ | Byte_array_where _
+  | Byte_slice _ | Casetype _ | Union _ | Struct _ | Type_ref _
+  | Qualified_ref _ | Codec _ | Optional _ | Optional_or _ | Repeat _ | Der _
+  | Cbor _ ->
+      fail None
+
+exception No_int_view
+
+let no_int_view _ = raise_notrace No_int_view
+
+let int_of typ v =
+  match int_view ~fail:no_int_view typ v with
+  | n -> Some n
+  | exception No_int_view -> None
 
 (* Whether every value of a carrier fits the native int, so its integer view
    cannot fail. A reader over one of these needs no relocating handler: the
@@ -799,64 +831,17 @@ let rec has_int64_slot : type a. a typ -> bool = function
   | Enum { base; _ } -> has_int64_slot base
   | _ -> false
 
-(* Hot-path variant of [int_of] for the cross-field size/offset/present
-   readers, which need a plain [int]. Returns it directly (no [Some] box on the
-   numeric path). A [uint64]/[int64] beyond the native int range is adversarial
-   input and raises [Parse_error] ([Value_out_of_range]); a non-integer field
-   referenced where an integer is required is a schema error and raises
-   [Invalid_argument]. *)
-let int_overflow v = raise_out_of_range ~at:0 v
-
+(* A value beyond the native range is adversarial input and stops at
+   [Value_out_of_range]; a non-integer field referenced where an integer is
+   required is a schema error and raises [Invalid_argument]. *)
 let not_an_integer () =
   invalid_arg "Wire: non-integer field referenced where an integer is required"
 
-let rec int_of_exn : type a. a typ -> a -> int =
- fun typ v ->
-  match typ with
-  | Uint8 -> UInt8.to_int v
-  | Uint16 _ -> UInt16.to_int v
-  | Uint_var _ -> (
-      if Sys.int_size > 56 then UInt63.to_int v
-      else
-        match Int64.unsigned_to_int (Optint.Int63.to_int64 v) with
-        | Some n -> n
-        | None -> int_overflow (Optint.Int63.to_int64 v))
-  (* The narrow-int branches raise the typed overflow error instead of
-     letting [Optint.to_int]'s [Failure] escape; a 64-bit host keeps the
-     direct allocation-free conversion. *)
-  | Uint32 _ -> (
-      if Sys.int_size > 32 then UInt32.to_int v
-      else
-        match Int32.unsigned_to_int (UInt32.to_int32 v) with
-        | Some n -> n
-        | None ->
-            int_overflow
-              (Int64.logand (Int64.of_int32 (UInt32.to_int32 v)) 0xFFFF_FFFFL))
-  | Uint64 _ -> (
-      match UInt64.to_int_opt v with
-      | Some n -> n
-      | None -> int_overflow (UInt64.to_int64 v))
-  | Int8 -> SInt8.to_int v
-  | Int16 _ -> SInt16.to_int v
-  | Int32 _ -> (
-      match SInt32.to_int_opt v with
-      | Some n -> n
-      | None -> int_overflow (Int64.of_int32 (SInt32.to_int32 v)))
-  | Int64 _ -> (
-      match Int64.unsigned_to_int v with Some n -> n | None -> int_overflow v)
-  | Float32 _ -> not_an_integer ()
-  | Float64 _ -> not_an_integer ()
-  | Bits _ -> v
-  | Enum { base; _ } -> int_of_exn base v
-  | Where { inner; _ } -> int_of_exn inner v
-  | Single_elem { elem; _ } -> int_of_exn elem v
-  | Apply { typ; _ } -> int_of_exn typ v
-  | Map { inner; encode; _ } -> int_of_exn inner (encode v)
-  | Unit | All_bytes | All_zeros | Zeroterm | Zeroterm_at_most _ | Array _
-  | Byte_array _ | Byte_array_where _ | Byte_slice _ | Casetype _ | Union _
-  | Struct _ | Type_ref _ | Qualified_ref _ | Codec _ | Optional _
-  | Optional_or _ | Repeat _ | Der _ | Cbor _ ->
-      not_an_integer ()
+let int_failed = function
+  | Some v -> raise_out_of_range ~at:0 v
+  | None -> not_an_integer ()
+
+let int_of_exn typ v = int_view ~fail:int_failed typ v
 
 (* The other direction: the value a type carries for a given integer. The
    narrow constructors raise [Invalid_argument] on a number their field cannot
@@ -963,7 +948,9 @@ let map decode encode inner =
 let bit_conv : type w. w typ -> (w -> bool) * (bool -> w) = function
   | Bits _ -> (is_set, bit)
   | inner ->
-      let to_int = int_of_exn inner and of_int = of_int inner in
+      (* A value with no native [int] is beyond its range, so not zero. *)
+      let to_int = int_view ~fail:(fun _ -> 1) inner
+      and of_int = of_int inner in
       ((fun v -> is_set (to_int v)), fun b -> of_int (bit b))
 
 let bool inner =

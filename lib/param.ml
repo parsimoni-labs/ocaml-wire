@@ -3,57 +3,7 @@ type output = Types.param_output
 type ('a, 'k) t = ('a, 'k) Types.param_handle
 
 let pp ppf (p : (_, _) t) = Fmt.string ppf p.Types.name
-
-(* Reading a bound value as the [int] an environment slot holds. The other
-   direction is [Types.of_int], shared with every other integer view of a type;
-   this one stays separate because a parameter that does not fit the native int
-   is a caller error [bind] reports as [Invalid_argument], not the malformed
-   input the decode-path conversion raises a parse error on. *)
-exception Unfittable_native_int
-
 let id_counter = Atomic.make 0
-
-let optint_to_int to_int value =
-  match to_int value with
-  | value -> value
-  | exception (Failure _ | Invalid_argument _) -> raise Unfittable_native_int
-
-let rec to_int : type a. a Types.typ -> a -> int =
- fun typ v ->
-  match typ with
-  | Uint8 -> UInt8.to_int v
-  | Uint16 _ -> UInt16.to_int v
-  | Uint_var _ -> optint_to_int UInt63.to_int v
-  | Uint32 _ -> optint_to_int UInt32.to_int v
-  | Uint64 _ -> (
-      match UInt64.to_int_opt v with
-      | Some value -> value
-      | None -> raise Unfittable_native_int)
-  | Int8 -> SInt8.to_int v
-  | Int16 _ -> SInt16.to_int v
-  | Int32 _ -> (
-      match SInt32.to_int_opt v with
-      | Some value -> value
-      | None -> raise Unfittable_native_int)
-  | Int64 _ ->
-      let value = Int64.to_int v in
-      if not (Int64.equal (Int64.of_int value) v) then
-        raise Unfittable_native_int;
-      value
-  | Float32 _ -> invalid_arg "Param: floats are not integer-representable"
-  | Float64 _ -> invalid_arg "Param: floats are not integer-representable"
-  | Bits _ -> v
-  | Enum { base; _ } -> to_int base v
-  | Where { inner; _ } -> to_int inner v
-  | Single_elem { elem; _ } -> to_int elem v
-  | Map { inner; encode; _ } -> to_int inner (encode v)
-  | Apply { typ; _ } -> to_int typ v
-  | Unit | All_bytes | All_zeros | Zeroterm | Zeroterm_at_most _ | Array _
-  | Byte_array _ | Byte_array_where _ | Byte_slice _ | Casetype _ | Union _
-  | Struct _ | Type_ref _ | Qualified_ref _ | Codec _ | Optional _
-  | Optional_or _ | Repeat _ | Der _ | Cbor _ ->
-      invalid_arg "Param: unsupported parameter type"
-
 let of_int = Types.of_int
 
 (* A [uint] or [uint_var] renders as [UINTBE(n)], which is an array suffix rather
@@ -108,10 +58,12 @@ let env_idx (env : env) name =
   find 0
 
 let bind (p : ('a, input) t) (v : 'a) (env : env) : env =
+  (* The value as 3D reads the parameter: a negative [int64] is a [UINT64]
+     over [max_int], which no native int holds. *)
   let iv =
-    match to_int p.Types.typ v with
-    | value -> value
-    | exception Unfittable_native_int ->
+    match Types.int_of p.Types.typ v with
+    | Some value -> value
+    | None ->
         Fmt.invalid_arg
           "Param.bind %S: value does not fit this platform's native int"
           p.Types.name

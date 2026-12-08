@@ -1038,14 +1038,14 @@ let compile_var_bytes : type a r.
           write_off + sz
         in
         let int_reader runtime input_end buf base =
-          int_of_typ_value typ (raw_reader runtime input_end buf base)
+          Types.int_of_exn typ (raw_reader runtime input_end buf base)
         in
         (raw_reader, raw_writer, int_reader)
     | _ ->
         let raw_reader = var_bytes_reader typ off_fn size_fn in
         let raw_writer = var_bytes_writer typ fld.get size_fn in
         let int_reader runtime input_end buf base =
-          int_of_typ_value typ (raw_reader runtime input_end buf base)
+          Types.int_of_exn typ (raw_reader runtime input_end buf base)
         in
         (raw_reader, raw_writer, int_reader)
   in
@@ -1260,7 +1260,7 @@ let union_write : type a k w.
   match project v with
   | None -> -1
   | Some (t, body) ->
-      let value = int_of_typ_value tag t in
+      let value = Types.int_of_exn tag t in
       if value <> expected then union_tag_mismatch ~value ~field:expected;
       if is_default && Array.mem value claimed then union_default_claimed value;
       encode body
@@ -1394,7 +1394,7 @@ let union_dispatch : type a k.
     Array.of_list
       (List.filter_map
          (fun (Case_branch { cb_tag; _ }) ->
-           Option.map (int_of_typ_value tag) cb_tag)
+           Option.map (Types.int_of_exn tag) cb_tag)
          explicit)
   in
   let default, last =
@@ -1489,7 +1489,7 @@ let compile_scalar_or_var : type a r.
        fun v runtime buf _base write_off -> encode runtime buf write_off (get v)
       in
       let int_reader runtime input_end buf base =
-        int_of_typ_value typ (raw_reader runtime input_end buf base)
+        Types.int_of_exn typ (raw_reader runtime input_end buf base)
       in
       let populate =
         match
@@ -1550,7 +1550,7 @@ let absent_optional_or : type a r.
   optional_compiled ctx
     ~raw_reader:(fun _runtime _input_end _buf _base -> default)
     ~int_reader:(fun _runtime _input_end _buf _base ->
-      int_of_typ_value inner default)
+      Types.int_of_exn inner default)
     ~raw_writer:(fun _v _runtime _buf _base write_off -> write_off)
     ~size_delta:0 ~next_off:ctx.next_off ~populate:no_populate ()
 
@@ -1816,7 +1816,7 @@ and compile_optional_or : type a r.
       in
       optional_compiled ctx ~raw_reader:inner_reader
         ~int_reader:(fun runtime input_end buf base ->
-          int_of_typ_value inner (inner_reader runtime input_end buf base))
+          Types.int_of_exn inner (inner_reader runtime input_end buf base))
         ~raw_writer:(fun v runtime buf _base write_off ->
           inner_writer runtime buf write_off (get v))
         ~size_delta:fsize
@@ -1852,7 +1852,7 @@ and compile_optional_or : type a r.
       in
       optional_compiled ctx ~raw_reader
         ~int_reader:(fun runtime input_end buf base ->
-          int_of_typ_value inner (raw_reader runtime input_end buf base))
+          Types.int_of_exn inner (raw_reader runtime input_end buf base))
         ~raw_writer ~size_delta:fsize
         ~next_off:(advance_next_off ctx.next_off fsize)
         ~populate ()

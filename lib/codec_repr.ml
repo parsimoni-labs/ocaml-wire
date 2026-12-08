@@ -1,8 +1,6 @@
 open Types
 open Codec_leaf
 
-let int_of_typ_value = Eval.int_of_exn
-
 type slots = { ints : int array; int64s : int64 array }
 type runtime = Types.eval_ctx
 
