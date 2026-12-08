@@ -4,14 +4,6 @@ array(2,enum_u16be): the F* reading of the field v, an array
 array(2,record): the F* reading of the field v, an array
 array(3,bounded_u8): the F* reading of the field v, an array
 byte_array_where(4): the F* reading of the field v, a byte string
-casetype_enum_tag: the F* reading of the field v, a casetype
-casetype_keyword_tag: the F* reading of the field v, a casetype
-casetype_literal: the F* reading of the field v, a casetype
-casetype_lookup_tag: the F* reading of the field v, a casetype
-casetype_sized: the F* reading of the field body, a casetype
-casetype_u16be_default: the F* reading of the field v, a casetype
-casetype_u64_tag: the F* reading of the field v, a casetype
-casetype_u8: the F* reading of the field v, a casetype
 expr_ops: the F* reading of ((UINT64) b)
 finite_float64: the F* reading of 2047uL
 nan_float64: the F* reading of 0uL

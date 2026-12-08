@@ -25,6 +25,15 @@ let ite_case (#e:bool) (#a:squash e -> Type) (#b:squash (not e) -> Type) (#r:Typ
   (v:EP.t_ite e a b) (no:squash e -> r) (yes:(h:squash (not e)) -> b h -> r) : r =
   if e then no () else yes () (get_b v ())
 
+(* The value of a casetype on [e] with a value in both cases, as 3D's switch
+   on a tag is: [yes] of its value in the first, [no] in the second. *)
+let get_a (#e:bool) (#a:squash e -> Type) (#b:squash (not e) -> Type)
+  (v:EP.t_ite e a b) (_:squash e) : a () = v
+
+let ite_split (#e:bool) (#a:squash e -> Type) (#b:squash (not e) -> Type) (#r:Type)
+  (v:EP.t_ite e a b) (yes:(h:squash e) -> a h -> r) (no:(h:squash (not e)) -> b h -> r) : r =
+  if e then yes () (get_a v ()) else no () (get_b v ())
+
 (* 3D's bitfields of a big-endian word, most significant bit first. *)
 let bitfield8_msb_eq (x:U8.t) (lo:U32.t{U32.v lo < 8}) (hi:U32.t{U32.v lo < U32.v hi /\ U32.v hi <= 8})
   : Lemma (U8.v (EverParse3d.Prelude.StaticHeader.get_bitfield8_msb_first x lo hi) ==

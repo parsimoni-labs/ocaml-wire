@@ -157,6 +157,15 @@ val apart : T.struct_ -> t * sub list * (string list * node) list
 val label : string -> string
 (** [label name] is the OCaml label of the field [name]. *)
 
+val case_labels :
+  'k T.typ ->
+  ('a, 'k) T.case_branch list ->
+  (string * int option * T.packed_typ) list
+(** [case_labels tag cases] is each case of [cases] the codec tries, in order:
+    its constructor, its tag as the value of its tag field, [None] for the
+    default, and its body. A case whose tag an earlier one claims, or after the
+    default, is never selected and is left out. *)
+
 val is_leaf : 'a T.typ -> bool
 (** [is_leaf typ] is [true] when [typ] is read at a constant offset, in a
     prefix. *)

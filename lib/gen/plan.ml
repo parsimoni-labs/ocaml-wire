@@ -679,6 +679,30 @@ let case_cond on claimed : int option -> bool T.expr = function
       | [] -> T.Bool true
       | _ -> T.Not (any_of (List.map (fun k -> T.(Eq (on, Int k))) claimed)))
 
+(* The cases of [cases] the codec tries, in order, each with its
+   constructor, its tag and its body: a case whose tag an earlier one
+   claims, or after the default, is never selected and is left out. *)
+let case_labels : type a k.
+    k T.typ ->
+    (a, k) T.case_branch list ->
+    (string * int option * T.packed_typ) list =
+ fun tag cases ->
+  let names = enum_names tag in
+  let rec go claimed taken acc = function
+    | [] -> List.rev acc
+    | T.Case_branch { cb_tag; cb_inner; _ } :: rest -> (
+        let k = Option.map (case_tag tag) cb_tag in
+        match k with
+        | Some k when List.mem k claimed -> go claimed taken acc rest
+        | _ -> (
+            let ctor = unique taken (case_ctor names k) in
+            let acc = (ctor, k, T.Pack_typ cb_inner) :: acc in
+            match k with
+            | None -> List.rev acc
+            | Some k -> go (k :: claimed) (ctor :: taken) acc rest))
+  in
+  go [] [] [] cases
+
 (* The parameters of the record a plan starts from, each a variable of the
    plan: an input ranges over its type, and an output, which starts at 0 as
    [Codec.env] sets it, over the values its actions assign. *)
@@ -1058,24 +1082,18 @@ and case_arms : type a k.
     (a, k) T.case_branch list ->
     arm list * node list =
  fun st path ~name env tag on cases ->
-  let names = enum_names tag in
-  let rec go claimed taken acc = function
-    | [] -> List.rev acc
-    | T.Case_branch { cb_tag; cb_inner; _ } :: rest -> (
-        let k = Option.map (case_tag tag) cb_tag in
-        match k with
-        | Some k when List.mem k claimed -> go claimed taken acc rest
-        | _ ->
-            let ctor = unique taken (case_ctor names k) in
-            let arm, gate =
-              case_gate st path ~name env ~ctor ~k (case_cond on claimed k)
-                cb_inner
-            in
-            let acc = (arm, gate) :: acc in
-            if Option.is_none k then List.rev acc
-            else go (Option.get k :: claimed) (ctor :: taken) acc rest)
+  let rec go claimed = function
+    | [] -> []
+    | (ctor, k, T.Pack_typ inner) :: rest ->
+        let arm =
+          case_gate st path ~name env ~ctor ~k (case_cond on claimed k) inner
+        in
+        let claimed =
+          Option.fold ~none:claimed ~some:(fun k -> k :: claimed) k
+        in
+        arm :: go claimed rest
   in
-  List.split (go [] [] [] cases)
+  List.split (go [] (case_labels tag cases))
 
 (* The arm of the case [ctor] of tag [k] and its gate, of condition [cond],
    whose body is [inner] under the path of the field and the constructor,

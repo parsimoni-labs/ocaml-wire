@@ -134,7 +134,7 @@ let visitor_module ~codec outs =
   in
   let valid =
     match outs with
-    | [] -> "t -> unit -> t"
+    | [] -> "t -> t"
     | outs ->
         String.concat " -> "
           (("t" :: List.map (fun (_, r) -> ty r) outs) @ [ "t" ])
@@ -158,7 +158,7 @@ let pp_visit ppf outs =
   let xs = List.mapi (fun i o -> (Fmt.str "x%d" i, o)) outs in
   let params, args =
     match xs with
-    | [] -> ("()", "()")
+    | [] -> ("()", "")
     | xs ->
         ( String.concat " "
             (List.map
@@ -174,9 +174,10 @@ let pp_visit ppf outs =
   Fmt.pf ppf
     "(* [S.valid init] on the outputs, each [int] as the value the walk hands \
      out. *)@\n\
-     let visit (init:S.t) %s : S.t = S.valid init %s@\n\
+     let visit (init:S.t) %s : S.t = S.valid init%s@\n\
      @\n"
-    params args
+    params
+    (if args = "" then "" else " " ^ args)
 
 (* {2 Modules} *)
 
