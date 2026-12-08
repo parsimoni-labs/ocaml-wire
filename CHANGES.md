@@ -274,6 +274,10 @@ experimental. everparse-asn1 and evercddl verify them.
   `test/fstar/lowered.expected` lists the proof of each generated function,
   or why F* has none (#571, #655, @samoht)
 
+- The F* proofs cover byte strings: a string a view copies, `all_bytes`,
+  `all_zeros`, `zeroterm` and `zeroterm_at_most`, and the walk of a module
+  that leaves out its fold (#664, @samoht)
+
 - On OxCaml, generated code takes `@ local` buffers and views, is `portable`,
   allocates nothing (`[@zero_alloc]`) where its check is inlined, keeps
   integers unboxed and with `~simd:true` uses NEON or SSE (#492, #493, #498,
