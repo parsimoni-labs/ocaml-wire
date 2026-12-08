@@ -17,6 +17,8 @@ and {{:https://www.rust-lang.org}Rust}, and a C validator verified by
 {ul
 {- {!Wire}: codecs, values, views and folds.}
 {- [Wire_ocaml]: the generated form, an OCaml module per codec.}
+{- [wire.runtime]: the library a generated OCaml module links in place of
+   [wire].}
 {- [Wire_rust]: the same module as dependency-free Rust, with no unsafe code,
    for [#![no_std]].}
 {- [Wire_3d]: the EverParse 3D pipeline, from codecs to [.3d] files and
