@@ -1547,12 +1547,11 @@ let byte_values =
   \  = WireGen.Ints.fldata_u8_value (U32.v n) s\n"
 
 (* The lists of [items] of elements wider than a byte, by their width and
-   3D type; those of structs, whose lemma is one, as one. *)
+   3D type, [None] for a struct. *)
 let rec lists items =
   List.sort_uniq compare
     (List.concat_map
        (function
-         | Word { elems = Some (_, None); _ } -> [ (0, None) ]
          | Word e -> Option.to_list e.elems
          | Flag _ | Const _ | Scan _ | Elems _ -> []
          | Sub { fields; _ } | Region { fields; _ } ->
@@ -1565,55 +1564,68 @@ let rec lists items =
        items)
 
 (* A list of [n] bytes of the elements of any parser that any [w] bytes
-   fill, a struct of words 3D reads with no condition. *)
-let nlist_total =
-  "\n\
-   let nlist_total (n:U32.t) (c:option nat{EP.memoizes_n_as_const c n})\n\
-  \  #wk (#k:EP.parser_kind true wk) #t (p:EP.parser k t) (s:LP.bytes)\n\
-  \  : Lemma (requires LowParse.Spec.List.serialize_list_precond k /\\\n\
-  \                    k.LP.parser_kind_high == Some k.LP.parser_kind_low /\\\n\
-  \                    k.LP.parser_kind_metadata == Some \
-   LP.ParserKindMetadataTotal)\n\
-  \          (ensures (let r = LP.parse (EP.parse_nlist n c p) s in\n\
-  \                    (Some? r <==> Seq.length s >= U32.v n /\\\n\
-  \                                  U32.v n % k.LP.parser_kind_low == 0) /\\\n\
-  \                    (match r with Some (_, l) -> l == U32.v n | None -> \
-   True)))\n\
-  \          [SMTPatOr [[SMTPat (LP.parse (EP.parse_nlist n c p) s)];\n\
-  \                     [SMTPat ((EP.parse_nlist n c p <: LP.bare_parser \
-   (EP.nlist n t)) s)]]]\n\
-  \  = fldata_list_total p (U32.v n) s\n"
+   fill, a struct of words 3D reads with no condition. The lemma names [w],
+   which the reading's test of [n] names: Z3 takes [n % w] for the same
+   remainder by the parser's size only where that size is [w] itself. *)
+let nlist_total w =
+  Fmt.str
+    "\n\
+     let nlist_total_%d (n:U32.t) (c:option nat{EP.memoizes_n_as_const c n})\n\
+    \  #wk (#k:EP.parser_kind true wk) #t (p:EP.parser k t) (s:LP.bytes)\n\
+    \  : Lemma (requires LowParse.Spec.List.serialize_list_precond k /\\\n\
+    \                    k.LP.parser_kind_low == %d /\\\n\
+    \                    k.LP.parser_kind_high == Some k.LP.parser_kind_low /\\\n\
+    \                    k.LP.parser_kind_metadata == Some \
+     LP.ParserKindMetadataTotal)\n\
+    \          (ensures (let r = LP.parse (EP.parse_nlist n c p) s in\n\
+    \                    (Some? r <==> Seq.length s >= U32.v n /\\ U32.v n %% \
+     %d == 0) /\\\n\
+    \                    (match r with Some (_, l) -> l == U32.v n | None -> \
+     True)))\n\
+    \          [SMTPatOr [[SMTPat (LP.parse (EP.parse_nlist n c p) s)];\n\
+    \                     [SMTPat ((EP.parse_nlist n c p <: LP.bare_parser \
+     (EP.nlist n t)) s)]]]\n\
+    \  = fldata_list_total p (U32.v n) s\n"
+    w w w
 
-(* Whether [items] read a list of elements with checks. *)
+(* The strides of the lists of [items] of elements with checks. *)
 let rec checked_lists items =
-  List.exists
-    (function
-      | Elems _ -> true
-      | Word _ | Flag _ | Const _ | Scan _ -> false
-      | Sub { fields; _ } | Region { fields; _ } ->
-          checked_lists (layout None fields)
-      | Opt { body; _ } -> checked_lists (layout None (body_fields body))
-      | Cases { arms; _ } ->
-          List.exists
-            (fun (a : arm) -> checked_lists (layout None a.fields))
-            arms)
-    items
+  List.sort_uniq compare
+    (List.concat_map
+       (function
+         | Elems { stride; _ } -> [ stride ]
+         | Word _ | Flag _ | Const _ | Scan _ -> []
+         | Sub { fields; _ } | Region { fields; _ } ->
+             checked_lists (layout None fields)
+         | Opt { body; _ } -> checked_lists (layout None (body_fields body))
+         | Cases { arms; _ } ->
+             List.concat_map
+               (fun (a : arm) -> checked_lists (layout None a.fields))
+               arms)
+       items)
 
-(* A list of [n] bytes of the elements of any parser of a constant size,
-   which holds where each element does. *)
-let nlist_all =
-  "\n\
-   let nlist_all (n:U32.t) (c:option nat{EP.memoizes_n_as_const c n})\n\
-  \  #wk (#k:EP.parser_kind true wk) #t (p:EP.parser k t) (s:LP.bytes)\n\
-  \  : Lemma (requires WireGen.Loop.const_size k)\n\
-  \          (ensures (let r = LP.parse (EP.parse_nlist n c p) s in\n\
-  \                    (Some? r <==> WireGen.Loop.each p (U32.v n) s) /\\\n\
-  \                    (match r with Some (_, l) -> l == U32.v n | None -> \
-   True)))\n\
-  \          [SMTPatOr [[SMTPat (LP.parse (EP.parse_nlist n c p) s)];\n\
-  \                     [SMTPat ((EP.parse_nlist n c p <: LP.bare_parser \
-   (EP.nlist n t)) s)]]]\n\
-  \  = WireGen.Loop.fldata_all p (U32.v n) s\n"
+(* A list of [n] bytes of the elements of [w] bytes of any parser of a
+   constant size, which holds where each element does, named by [w] as
+   [nlist_total] is. *)
+let nlist_all w =
+  Fmt.str
+    "\n\
+     let nlist_all_%d (n:U32.t) (c:option nat{EP.memoizes_n_as_const c n})\n\
+    \  #wk (#k:EP.parser_kind true wk) #t (p:EP.parser k t) (s:LP.bytes)\n\
+    \  : Lemma (requires WireGen.Loop.const_size k /\\ k.LP.parser_kind_low == \
+     %d)\n\
+    \          (ensures (let r = LP.parse (EP.parse_nlist n c p) s in\n\
+    \                    (Some? r <==>\n\
+    \                     (U32.v n <= Seq.length s && U32.v n %% %d = 0 &&\n\
+    \                      WireGen.Loop.holds 0 (U32.v n) %d ()\n\
+    \                        (WireGen.Loop.parsed p s 0 (U32.v n) %d) 0)) /\\\n\
+    \                    (match r with Some (_, l) -> l == U32.v n | None -> \
+     True)))\n\
+    \          [SMTPatOr [[SMTPat (LP.parse (EP.parse_nlist n c p) s)];\n\
+    \                     [SMTPat ((EP.parse_nlist n c p <: LP.bare_parser \
+     (EP.nlist n t)) s)]]]\n\
+    \  = WireGen.Loop.fldata_all p (U32.v n) s\n"
+    w w w w w
 
 (* A list of [n] bytes of elements of the 3D type [base], [w] bytes each,
    at the two forms a reading meets, as [nlist_u8] states that of bytes. *)
@@ -1650,7 +1662,7 @@ let list_base w base =
 (* The lemma of a list of the reading: of elements of a 3D type, or of a
    struct, any list of a total parser of a constant size. *)
 let list_values = function
-  | _, None -> nlist_total
+  | w, None -> nlist_total w
   | w, Some base -> list_base w base
 
 (* The bytes of the words before the first item of a size the bytes
@@ -1717,7 +1729,7 @@ let implementation ~codec ~m ~tag ~outputs items =
              nul_terminated
            else "")
         ^ String.concat "" (List.map list_values (lists items))
-        ^ if checked_lists items then nlist_all else "")
+        ^ String.concat "" (List.map nlist_all (checked_lists items)))
         m tag (value_steps ~m) m tag;
       pp_answer ppf ~outputs items;
       pp_flat_is_3d ppf ~m items)
