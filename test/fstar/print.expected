@@ -1428,9 +1428,10 @@ let answer #r invalid valid o =
   | Some v ->
     let v : value_nf = coerce_eq () v in
     let (| c1, (c2, c3) |) = v in
+    let (o7, o8) = WireGen.Lib3d.ite_case #_ #_ #_ #(bool & P.int) c2 (fun _ -> (false, 0)) (fun _ b4 -> let (| c5, c6 |) = b4 in (true, (P.of_u8 c5))) in
     valid (P.of_u8 c1)
-      (WireGen.Lib3d.ite_case c2 (fun _ -> false) (fun _ b4 -> true))
-      (WireGen.Lib3d.ite_case c2 (fun _ -> 0) (fun _ b4 -> (let (| c5, c6 |) = b4 in (P.of_u8 c5))))
+      o7
+      o8
       (P.of_u8 c3)
 
 #push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
@@ -1691,10 +1692,11 @@ let answer #r invalid valid o =
   | Some v ->
     let v : value_nf = coerce_eq () v in
     let (| c1, (| c2, (c3, c4) |) |) = v in
+    let (o9, o10) = WireGen.Lib3d.ite_case #_ #_ #_ #(bool & P.int) c3 (fun _ -> (false, 0)) (fun _ b5 -> let (v6, _) = b5 in let (| c7, c8 |) = v6 in (true, (P.of_u8 c7))) in
     valid (P.of_u8 c1)
       (P.of_u8 c2)
-      (WireGen.Lib3d.ite_case c3 (fun _ -> false) (fun _ b5 -> (let (v6, _) = b5 in true)))
-      (WireGen.Lib3d.ite_case c3 (fun _ -> 0) (fun _ b5 -> (let (v6, _) = b5 in (let (| c7, c8 |) = v6 in (P.of_u8 c7)))))
+      o9
+      o10
       (P.of_u8 c4)
 
 #push-options "--z3rlimit 400 --fuel 1 --ifuel 1"

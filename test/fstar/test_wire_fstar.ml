@@ -772,41 +772,54 @@ let test_optional_or () =
   has ~what:"Absent.Flat.fsti" (file "Absent.Flat.fsti" fs) [ "  valid 42\n" ]
 
 (* The Flat answer destructures the 3D value once, at [value_nf], the type
-   normalised once: a pattern typed at [value] normalises all of it again,
-   which a record of many optional fields does at each output. *)
+   normalised once, and reads all the outputs of an optional codec in one
+   binding: a pattern typed at [value] normalises all of it again, and each
+   output read under the case of its own destructures the case again. *)
 let test_answer_once () =
-  let gate = Wire.Field.v "gate" Wire.uint8 in
-  let opt name =
-    Wire.Field.optional_or name
-      ~present:Wire.Expr.(Wire.Field.ref gate <> Wire.int 0)
-      ~default:(Wire.UInt16.v 0) Wire.uint16be
+  let tag = Wire.Field.v "tag" Wire.uint8 in
+  let a = Wire.Field.v "a" Wire.uint8 in
+  let inner =
+    Wire.Codec.(
+      v "Pair"
+        (fun a b _ -> (a, b))
+        [
+          (a $ fun (a, _) -> a);
+          (Wire.Field.v "b" Wire.uint8 $ fun (_, b) -> b);
+          ( Wire.Field.v "c" (Wire.byte_array ~size:(Wire.Field.ref a))
+          $ fun _ -> "" );
+        ])
   in
   let c =
     Wire.Codec.(
-      v "Twice"
-        (fun g a b -> (g, a, b))
+      v "Once"
+        (fun t o -> (t, o))
         [
-          (gate $ fun (g, _, _) -> g);
-          (opt "a" $ fun (_, a, _) -> a);
-          (opt "b" $ fun (_, _, b) -> b);
+          (tag $ fun (t, _) -> t);
+          ( Wire.Field.optional "o"
+              ~present:Wire.Expr.(Wire.Field.ref tag = Wire.int 1)
+              (Wire.codec inner)
+          $ fun (_, o) -> o );
         ])
   in
-  let fs = codec_files "Twice" c [ "gate"; "a"; "b" ] in
-  let fst = file "Twice.Flat.fst" fs in
-  has ~what:"Twice.Flat.fst" fst
+  let fs = codec_files "Once" c [ "tag"; "o.a"; "o.b" ] in
+  let fst = file "Once.Flat.fst" fs in
+  has ~what:"Once.Flat.fst" fst
     [
       "let value_nf : Type0 =";
       "(FStar.Tactics.norm_term [delta_only [`%value]] (`value))";
-      "    let v : value_nf = coerce_eq () v in\n\
-      \    let (c1, (c2, c3)) = v in\n";
+      "    let v : value_nf = coerce_eq () v in\n    let (| c1, c2 |) = v in\n";
+      "= WireGen.Lib3d.ite_case #_ #_ #_ #(bool & (P.int & P.int)) c2";
     ];
-  let sub = " = v in" in
-  let k = String.length sub in
-  let rec count i n =
-    if i + k > String.length fst then n
-    else count (i + 1) (if String.sub fst i k = sub then n + 1 else n)
+  let count sub =
+    let k = String.length sub in
+    let rec go i n =
+      if i + k > String.length fst then n
+      else go (i + 1) (if String.sub fst i k = sub then n + 1 else n)
+    in
+    go 0 0
   in
-  Alcotest.(check int) "the value destructured once" 1 (count 0 0)
+  Alcotest.(check int) "the value destructured once" 1 (count " = v in");
+  Alcotest.(check int) "the case read once" 1 (count "ite_case")
 
 (* The view of a byte string answers an OCaml string, the sequence of the
    bytes it copies out of the buffer; the empty one where it lies past the

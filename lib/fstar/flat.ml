@@ -1042,16 +1042,23 @@ let pattern fresh items =
   in
   (go (List.combine items vars), List.combine items vars)
 
-(* Each output of [items], read from the struct value [x], as an
-   expression that destructures [x]. *)
-let rec answers fresh ~path x items =
-  let pat, comps = pattern fresh items in
-  read_outputs fresh ~path
-    ~under:(fun e -> Fmt.str "(let %s = %s in %s)" pat x e)
-    comps items
+(* The F* text of [xs] as nested pairs, [sep] between two. *)
+let rec nest sep = function
+  | [] -> "()"
+  | [ x ] -> x
+  | x :: rest -> Fmt.str "(%s%s%s)" x sep (nest sep rest)
 
-(* Each output of [items], whose components [comps] bind, under [under]. *)
-and read_outputs fresh ~path ~under comps items =
+(* The outputs of [items], read from the struct value [x]: the bindings that
+   destructure [x], each [let ... in], and each output as an expression of
+   the variables they bind. [types] gives the F* type of an output by its
+   name. *)
+let rec answers fresh ~types ~path x items =
+  let pat, comps = pattern fresh items in
+  let binds, outs = read_outputs fresh ~types ~path comps items in
+  (Fmt.str "let %s = %s in" pat x :: binds, outs)
+
+(* The bindings and outputs of [items], whose components [comps] bind. *)
+and read_outputs fresh ~types ~path comps items =
   let env = ref [] in
   let lookup n =
     match List.assoc_opt n !env with
@@ -1059,48 +1066,51 @@ and read_outputs fresh ~path ~under comps items =
     | None -> fail_unsupported "the F* reading of %s" n
   in
   let comp i = List.assq i comps in
-  List.concat_map
-    (fun i ->
-      match i with
-      | Word { var = None; _ } | Scan _ -> []
-      | Word e ->
-          let read (n, f) =
-            (n, Fmt.kstr (fun c -> under (f c)) "(%s %s)" e.carrier (comp i))
-          in
-          let values = List.map read e.scalars in
-          env := values @ !env;
-          List.map
-            (fun (n, v) -> (output_name path n, choose lookup e (signed e n v)))
-            values
-      | Flag { name; cond } ->
-          [ (output_name (path @ [ label name ]) "present", fexpr lookup cond) ]
-      | Const { name; value } -> [ (output_name path name, value) ]
-      | Sub { name; fields } ->
-          List.map
-            (fun (n, v) -> (n, under v))
-            (answers fresh
-               ~path:(path @ [ label name ])
-               (comp i) (layout None fields))
-      | Region g ->
-          let v = fresh "v" in
-          List.map
-            (fun (n, e) ->
-              (n, Fmt.kstr under "(let (%s, _) = %s in %s)" v (comp i) e))
-            (answers fresh ~path v (layout None g.fields))
-      | Opt { name; body; _ } ->
-          optional fresh ~path ~under ~name ~body ~absent:(absent path [ i ])
-            (comp i)
-      | Cases { name; arms; _ } ->
-          List.map
-            (fun (n, e) -> (n, under e))
-            (switch fresh ~path:(path @ [ label name ]) arms (comp i))
-      | Elems _ -> [])
-    items
+  let parts =
+    List.map
+      (fun i ->
+        match i with
+        | Word { var = None; _ } | Scan _ -> ([], [])
+        | Word e ->
+            let read (n, f) = (n, Fmt.kstr f "(%s %s)" e.carrier (comp i)) in
+            let values = List.map read e.scalars in
+            env := values @ !env;
+            ( [],
+              List.map
+                (fun (n, v) ->
+                  (output_name path n, choose lookup e (signed e n v)))
+                values )
+        | Flag { name; cond } ->
+            ( [],
+              [
+                ( output_name (path @ [ label name ]) "present",
+                  fexpr lookup cond );
+              ] )
+        | Const { name; value } -> ([], [ (output_name path name, value) ])
+        | Sub { name; fields } ->
+            answers fresh ~types
+              ~path:(path @ [ label name ])
+              (comp i) (layout None fields)
+        | Region g ->
+            let v = fresh "v" in
+            let binds, outs =
+              answers fresh ~types ~path v (layout None g.fields)
+            in
+            (Fmt.str "let (%s, _) = %s in" v (comp i) :: binds, outs)
+        | Opt { name; body; _ } ->
+            optional fresh ~types ~path ~name ~body ~absent:(absent path [ i ])
+              (comp i)
+        | Cases { name; arms; _ } ->
+            ([], switch fresh ~types ~path:(path @ [ label name ]) arms (comp i))
+        | Elems _ -> ([], []))
+      items
+  in
+  (List.concat_map fst parts, List.concat_map snd parts)
 
 (* The outputs of a casetype whose value is [c]: its tag and the value of
    its cases, a [t_ite] on the test of each case in turn, the default's
    value the last. *)
-and switch fresh ~path arms c =
+and switch fresh ~types ~path arms c =
   let t = fresh "t" and b = fresh "b" in
   let under e = Fmt.str "(let (| %s, %s |) = %s in %s)" t b c e in
   (* The value of the case [a] in [x], the value of the cases from [arms]
@@ -1125,9 +1135,10 @@ and switch fresh ~path arms c =
            (fun (n, _) ->
              let hit x =
                let v = fresh "v" in
-               let e =
-                 List.assoc n (answers fresh ~path v (layout None a.fields))
+               let binds, outs =
+                 answers fresh ~types ~path v (layout None a.fields)
                in
+               let e = String.concat " " (binds @ [ List.assoc n outs ]) in
                match a.guard with
                | None -> Fmt.str "(let %s = %s in %s)" v x e
                | Some _ -> Fmt.str "(let (| _, %s |) = %s in %s)" v x e
@@ -1137,29 +1148,47 @@ and switch fresh ~path arms c =
     arms
 
 (* The outputs of an optional field whose casetype value is [c]: present
-   in its second case, whose value holds the codec or its region. *)
-and optional fresh ~path ~under ~name ~body ~absent c =
+   in its second case, whose value holds the codec or its region. One
+   binding reads them all, a tuple of the presence and each output used, so
+   that the case's value is destructured once, not once per output. *)
+and optional fresh ~types ~path ~name ~body ~absent c =
   let inner = path @ [ label name ] in
   let b = fresh "b" in
-  let v, fields, wrap =
+  let v, fields, region =
     match body with
-    | Codec_body fields -> (b, fields, Fun.id)
+    | Codec_body fields -> (b, fields, [])
     | Region_body g ->
         let v = fresh "v" in
         let pat =
           if Option.is_some g.where then Fmt.str "(| _, (%s, _) |)" v
           else Fmt.str "(%s, _)" v
         in
-        (v, g.fields, fun e -> Fmt.str "(let %s = %s in %s)" pat b e)
+        (v, g.fields, [ Fmt.str "let %s = %s in" pat b ])
   in
-  let case default e =
-    Fmt.kstr under "(WireGen.Lib3d.ite_case %s (fun _ -> %s) (fun _ %s -> %s))"
-      c default b (wrap e)
+  let binds, outs = answers fresh ~types ~path:inner v (layout None fields) in
+  let present = output_name inner "present" in
+  let used =
+    (present, "bool", "false", "true")
+    :: List.filter_map
+         (fun (n, e) ->
+           Option.map (fun t -> (n, t, List.assoc n absent, e)) (types n))
+         outs
   in
-  (output_name inner "present", case "false" "true")
-  :: List.map
-       (fun (n, e) -> (n, case (List.assoc n absent) e))
-       (answers fresh ~path:inner v (layout None fields))
+  let vars = List.map (fun (n, _, _, _) -> (n, fresh "o")) used in
+  let field f = List.map f used in
+  let bind =
+    Fmt.str
+      "let %s = WireGen.Lib3d.ite_case #_ #_ #_ #%s %s (fun _ -> %s) (fun _ %s \
+       -> %s) in"
+      (nest ", " (List.map snd vars))
+      (nest " & " (field (fun (_, t, _, _) -> t)))
+      c
+      (nest ", " (field (fun (_, _, d, _) -> d)))
+      b
+      (String.concat " "
+         (region @ binds @ [ nest ", " (field (fun (_, _, _, e) -> e)) ]))
+  in
+  ([ bind ], vars)
 
 (* {3 The modules' text} *)
 
@@ -1288,8 +1317,14 @@ let pp_flat ?(set = []) ppf ~outputs items =
    which is most of the cost of a record of many fields. *)
 let pp_answer ppf ~outputs items =
   let fresh = fresh () in
+  let types n =
+    match List.find_opt (fun (o : output) -> o.name = n) outputs with
+    | Some { kind = Option; _ } -> Some "P.int"
+    | Some o -> Some (type_of o)
+    | None -> if String.ends_with ~suffix:"present" n then Some "bool" else None
+  in
   let pat, comps = pattern fresh items in
-  let outs = read_outputs fresh ~path:[] ~under:Fun.id comps items in
+  let binds, outs = read_outputs fresh ~types ~path:[] comps items in
   Fmt.pf ppf
     "let answer #r invalid valid o =@\n\
     \  match o with@\n\
@@ -1297,8 +1332,10 @@ let pp_answer ppf ~outputs items =
     \  | Some v ->@\n\
     \    let v : value_nf = coerce_eq () v in@\n\
     \    let %s = v in@\n\
-    \    valid %s@\n"
+     %a    valid %s@\n"
     pat
+    Fmt.(list ~sep:nop (fun ppf b -> pf ppf "    %s@\n" b))
+    binds
     (match arguments outputs outs with
     | [] -> "()"
     | args -> String.concat "\n      " args)
