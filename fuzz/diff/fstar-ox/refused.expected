@@ -1,6 +1,5 @@
 action: the F* reading of a parameterised struct
 action_on_act: the F* reading of a parameterised struct
-all_bytes: the F* reading of the field v, the remaining bytes
 all_zeros: the F* reading of the field v, the remaining bytes
 array(0,uint8): the F* reading of the field v, an array
 array(2,enum_u16be): the F* reading of the field v, an array

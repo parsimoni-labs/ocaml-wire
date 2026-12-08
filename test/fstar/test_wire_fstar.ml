@@ -817,6 +817,31 @@ let test_walk_alone () =
   if contains ~sub:"val fold_step_is_3d" proof then
     Alcotest.failf "a theorem of the fold the module leaves out:\n%s" proof
 
+(* All the bytes left in the window, which 3D reads as [all_bytes], are
+   read as taking them; their view, the string up to the end its check
+   found, takes that end in the buffer, and so does each function that
+   hands it the view. *)
+let test_all_bytes () =
+  let c =
+    Wire.Codec.(
+      v "Rest"
+        (fun a r -> (a, r))
+        [
+          (Wire.Field.v "a" Wire.uint8 $ fun (a, _) -> a);
+          (Wire.Field.v "r" Wire.all_bytes $ fun (_, r) -> r);
+        ])
+  in
+  let fs = codec_files "Rest" c [ "a" ] in
+  has ~what:"Rest.Flat.fst" (file "Rest.Flat.fst" fs) [ "let all_bytes_eq" ];
+  has ~what:"Rest.Step.fst" (file "Rest.Step.fst" fs)
+    [
+      "let r (v:t{(v).off <= (v).stop /\\ (v).stop <= P.length (v).buf";
+      "let of_view (v:t{(v).off <= (v).stop /\\ (v).stop <= P.length (v).buf";
+    ];
+  (* A fold of no field hands its visitor [()] after the accumulator. *)
+  let fs = codec_files "Rest" c [] in
+  has ~what:"Rest.Step.fst" (file "Rest.Step.fst" fs) [ "(S.valid init ())" ]
+
 let suite =
   ( "wire_fstar",
     [
@@ -844,4 +869,5 @@ let suite =
       Alcotest.test_case "reads-back of a check" `Quick test_checked_back;
       Alcotest.test_case "strings" `Quick test_strings;
       Alcotest.test_case "walk alone" `Quick test_walk_alone;
+      Alcotest.test_case "all bytes" `Quick test_all_bytes;
     ] )
