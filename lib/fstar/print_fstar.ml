@@ -1310,6 +1310,19 @@ let to_end_theorem st stored outs callee =
     (match stored with Some (lemmas, _) -> lemmas | None -> "")
     w.wfn.name (with_ w) w.wfn.name vt st.bs (to_end_req st) lhs rhs proof
 
+(* The functions the reads-back of [st]'s writer unfolds: its
+   precondition and the check of the bytes it wrote. *)
+let pres st (m : Ir.modl) =
+  let w = st.w in
+  List.filter
+    (fun n -> n <> w.wfn.name && not (List.mem n (writer_callees m w.wfn)))
+    st.names
+
+(* Whether [st]'s writer reads back: it sets every output of [outs] and
+   raises where the record it wrote fails its check. *)
+let reads_all st outs =
+  st.pre <> "" && List.for_all (fun (o, _) -> List.mem_assoc o st.w.sets) outs
+
 (* A writer of every output that raises where the record it wrote fails
    its check leaves one the fold reads back. *)
 (* The proof that [st]'s writer reads back: its theorem at the values
@@ -1319,11 +1332,7 @@ let to_end_theorem st stored outs callee =
    bytes written) its hypothesis. *)
 let reads_back_by st (m : Ir.modl) stored lams before values =
   let w = st.w in
-  let pres =
-    List.filter
-      (fun n -> n <> w.wfn.name && not (List.mem n (writer_callees m w.wfn)))
-      st.names
-  in
+  let pres = pres st m in
   let set = Fmt.str "`%%Flat.%s" st.set in
   let split, call =
     match stored with
@@ -1385,11 +1394,10 @@ let writer_theorem ~codec ~kind sc (m : Ir.modl) (fold : Ir.fn) outs ws w =
   match w.region with
   | Need need -> need_theorem st fold need
   | To_end ->
-      let all = List.for_all (fun (o, _) -> List.mem_assoc o w.sets) outs in
       let callee = delegate st ws in
       let stored = stores st m callee in
       to_end_theorem st stored outs callee
-      ^ if all && st.pre <> "" then reads_back st m stored outs callee else ""
+      ^ if reads_all st outs then reads_back st m stored outs callee else ""
 
 (* The writers of [ws] whose stores are read back ({!stores}). *)
 let packed ~codec ~kind sc (m : Ir.modl) ws =
@@ -1398,6 +1406,31 @@ let packed ~codec ~kind sc (m : Ir.modl) ws =
       let st = stated ~codec ~kind sc m w in
       w.region = To_end && stores st m (delegate st ws) <> None)
     ws
+
+(* On OxCaml, what each value of the check holds that the reads-back of a
+   writer of [ws] unfolds as one query of Z3 ({!reads_back_by}, its stores
+   not read back): the check loads a word wider than a field and masks it,
+   which Z3 reads as the field's bytes only through these facts. The OCaml
+   check loads each field's bytes as they are. *)
+let check_facts ~codec ~kind sc (m : Ir.modl) outs ws =
+  if kind <> Ox then []
+  else
+    List.concat_map
+      (fun w ->
+        let st = stated ~codec ~kind sc m w in
+        let callee = delegate st ws in
+        if
+          w.region = To_end && callee = None && reads_all st outs
+          && stores st m callee = None
+        then
+          List.concat_map
+            (fun n ->
+              match Hashtbl.find_opt sc.sfns n with
+              | Some f -> fn_facts ~ox:true sc f
+              | None -> [])
+            (pres st m)
+        else [])
+      ws
 
 let writer_files ~codec ~kind ~outs sc (m : Ir.modl) (fold : Ir.fn) ws =
   let ws = List.filter (fun w -> Hashtbl.mem sc.sfns w.wfn.name) ws in
@@ -1414,7 +1447,8 @@ let writer_files ~codec ~kind ~outs sc (m : Ir.modl) (fold : Ir.fn) ws =
                List.concat_map
                  (fn_facts ~ox:(kind = Ox) sc)
                  (w.wfn :: called sc w.wfn))
-             packed)
+             packed
+          @ check_facts ~codec ~kind sc m outs ws)
       in
       let proof = (match kind with Stock -> "" | Ox -> "Ox") ^ "WriteProof" in
       let mname = codec ^ "." ^ proof in

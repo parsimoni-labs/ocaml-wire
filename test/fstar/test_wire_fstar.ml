@@ -710,6 +710,37 @@ let test_floats () =
       "(R.set_i32be buf w (P.float32_bits x))";
     ]
 
+(* A writer that reads back a word of constrained bitfields unfolds the
+   check of the bytes it wrote: on OxCaml the check loads two bytes and
+   masks the low one, which the module states first as a fact; the OCaml
+   check loads the byte itself. *)
+let test_checked_back () =
+  let bits name ~width hi =
+    Wire.Field.v name (Wire.bits ~width Wire.U8) ~where:(fun r ->
+        Wire.Expr.(Wire.Field.ref r <= Wire.int hi))
+  in
+  let c =
+    Wire.Codec.(
+      v "Bits"
+        (fun a b c -> (a, b, c))
+        [
+          (bits "a" ~width:3 5 $ fun (a, _, _) -> a);
+          (bits "b" ~width:5 20 $ fun (_, b, _) -> b);
+          (Wire.Field.v "c" Wire.uint8 $ fun (_, _, c) -> c);
+        ])
+  in
+  let fs = codec_files "Bits" c [ "a"; "b"; "c" ] in
+  let ox = file "Bits.OxWriteProof.fst" fs in
+  has ~what:"Bits.OxWriteProof.fst" ox
+    [
+      "let write_reads_back";
+      "(ensures ((P.int64_logand (P.int64_of_int (P.u16le_at buf o0)) 255) == \
+       be buf (o0) 1))";
+    ];
+  if contains ~sub:"let fact" (file "Bits.WriteProof.fst" fs) then
+    Alcotest.failf "the OCaml reads-back states facts:\n%s"
+      (file "Bits.WriteProof.fst" fs)
+
 (* An optional field of a default hands out the bytes 3D reads where its
    condition holds and the default where it does not; one the codec never
    reads is its default, a unit in 3D. *)
@@ -767,4 +798,5 @@ let suite =
       Alcotest.test_case "division and remainder" `Quick test_div_rem;
       Alcotest.test_case "floats" `Quick test_floats;
       Alcotest.test_case "optional of a default" `Quick test_optional_or;
+      Alcotest.test_case "reads-back of a check" `Quick test_checked_back;
     ] )
