@@ -24,6 +24,7 @@ scan_capture: the F* reading of an optional codec of a fixed size, which 3D read
 scan_const_at_most: the F* reading of the output t
 scan_const_exact: the F* reading of the output t
 scan_cut_gated: the F* reading of an optional codec of a fixed size, which 3D reads as a list
+scan_elems: the F* reading of the field points, a list of elements with checks whose start and size the bytes decide
 scan_exact: the F* reading of a region of other than a codec
 scan_nested_optional: the F* reading of the optional field value, an integer
 scan_num: the F* reading of the optional field o, a little-endian integer
