@@ -595,6 +595,94 @@ let test_get_variants_after_write () =
     "a value no case has: the first case" true
     (View.get v c = Red)
 
+(* A union's case is the tag field's: a tag written after the check selects
+   a case whose body the bytes no longer hold, and a length written after it
+   moves the union past them. Either reads as the union's zero. *)
+let f_utag = Field.v "utag" uint8
+let f_ulen = Field.v "ulen" uint8
+let f_uspan = Field.v "uspan" (byte_array ~size:(Field.ref f_ulen))
+
+let f_ubody =
+  Field.union "ubody" ~on:f_utag ~casetype:"UBody"
+    [
+      case ~index:(UInt8.v 1) uint16be
+        ~inject:(fun v -> Short v)
+        ~project:(function Short v -> Some v | Long _ -> None);
+      case ~index:(UInt8.v 2) uint32be
+        ~inject:(fun v -> Long v)
+        ~project:(function Long v -> Some v | Short _ -> None);
+    ]
+
+let f_utail = Field.v "utail" uint8
+
+let short_or_long (_, b, _) =
+  match b with Short _ -> UInt8.v 1 | Long _ -> UInt8.v 2
+
+let union_after_span =
+  Codec.v "UnionAfterSpan"
+    (fun _ _ s b t -> (s, b, t))
+    Codec.
+      [
+        f_utag $ short_or_long;
+        (f_ulen $ fun (s, _, _) -> UInt8.v (String.length s));
+        (f_uspan $ fun (s, _, _) -> s);
+        (f_ubody $ fun (_, b, _) -> b);
+        (f_utail $ fun (_, _, t) -> t);
+      ]
+
+let test_get_union_after_write () =
+  let buf = Bytes.of_string "\x01\x00\x00\x07\x09" in
+  let v = view union_after_span buf in
+  let body = Codec.(f_ubody $ fun (_, b, _) -> b) in
+  Alcotest.check body_t "checked" (Short (UInt16.v 7)) (View.get v body);
+  Bytes.set_uint8 buf 0 2;
+  Alcotest.check body_t "a case longer than the bytes: the first case, its zero"
+    (Short UInt16.zero) (View.get v body);
+  Bytes.set_uint8 buf 0 1;
+  Bytes.set_uint8 buf 1 9;
+  Alcotest.check body_t "a span that moves the union past the bytes"
+    (Short UInt16.zero) (View.get v body)
+
+type literal = Copy of string | Filler of UInt8.t * string
+
+let f_lbody =
+  Field.union "lbody" ~on:f_utag ~casetype:"LBody"
+    [
+      case ~index:(UInt8.v 1)
+        (byte_array ~size:(int 3))
+        ~inject:(fun v -> Copy v)
+        ~project:(function Copy v -> Some v | Filler _ -> None);
+      default
+        (byte_array ~size:(int 1))
+        ~inject:(fun t v -> Filler (t, v))
+        ~project:(function Filler (t, v) -> Some (t, v) | Copy _ -> None);
+    ]
+
+let copy_or_filler (b, _) =
+  match b with Copy _ -> UInt8.v 1 | Filler (t, _) -> t
+
+let union_literal =
+  Codec.v "UnionLiteral"
+    (fun _ b t -> (b, t))
+    Codec.
+      [
+        f_utag $ copy_or_filler;
+        (f_lbody $ fun (b, _) -> b);
+        (f_utail $ fun (_, t) -> t);
+      ]
+
+let test_get_union_literal_after_write () =
+  let buf = Bytes.of_string "\xfeg\xe3" in
+  let v = view union_literal buf in
+  let body = Codec.(f_lbody $ fun (b, _) -> b) in
+  Alcotest.(check bool)
+    "checked" true
+    (View.get v body = Filler (UInt8.v 0xfe, "g"));
+  Bytes.set_uint8 buf 0 1;
+  Alcotest.(check bool)
+    "a literal size past the bytes: the first case, its zero" true
+    (View.get v body = Copy "")
+
 (* A parameter is found in the slots of its codec, and a context that does
    not hold one is refused by name rather than read or written as 0. *)
 let test_unbound_param () =
@@ -641,5 +729,8 @@ let suite =
           test_get_sub_record_after_write );
         ("get: a map raises its own", test_get_map_raises_its_own);
         ("get: a variant written after the check", test_get_variants_after_write);
+        ("get: a union written after the check", test_get_union_after_write);
+        ( "get: a literal union written after the check",
+          test_get_union_literal_after_write );
         ("params: a context without one", test_unbound_param);
       ] )
