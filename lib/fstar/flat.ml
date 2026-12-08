@@ -70,18 +70,24 @@ type elem = {
           reads unsigned: its constraints are of the unsigned value. *)
   bools : string list;
       (** The scalars a [bool] map reads: [true] for any value but 0. *)
+  chosen : (bool T.expr * string) option;
+      (** Its scalar is an optional field's of a default: the bytes are read
+          whatever the condition says, which hands out their value where it
+          holds and the default, this F* text, where it does not. *)
 }
 
 (* An item of a 3D struct: a word or a byte array; a nested codec, a struct
    of its own; an optional codec, a casetype on its condition whose case
    holds the codec or the region it lies in; a region holding a codec; a
-   presence, which 3D folds into the size of the bytes after it. *)
+   presence, which 3D folds into the size of the bytes after it; a field
+   that is never on the wire, a unit in 3D, whose value is a constant. *)
 type item =
   | Word of elem
   | Sub of { name : string; fields : T.field list }
   | Opt of { name : string; present : bool T.expr; body : body }
   | Region of region
   | Flag of { name : string; cond : bool T.expr }
+  | Const of { name : string; value : string }
 
 and body = Codec_body of T.field list | Region_body of region
 
@@ -243,7 +249,22 @@ let bytes size =
       load = "be";
       sign = None;
       bools = [];
+      chosen = None;
     }
+
+(* The F* text of the value [v] of an integer or a [bool] field. *)
+let rec default_text : type a. a T.typ -> a -> string option =
+ fun t v ->
+  match t with
+  | T.Map { kind = T.Bit; _ } -> Some (string_of_bool v)
+  | T.Map { inner; encode; _ } -> default_text inner (encode v)
+  | T.Where { inner; _ } -> default_text inner v
+  | T.Enum { base; _ } -> default_text base v
+  | T.Uint64 _ | T.Int64 _ -> None
+  | t ->
+      Option.map
+        (fun n -> if n < 0 then Fmt.str "(%d)" n else string_of_int n)
+        (T.int_of t v)
 
 (* The items of the struct's [fields]: consecutive bitfields of one base
    and bit order that fit its word share one, the first declared at the most
@@ -314,6 +335,12 @@ let rec layout group fields =
           | _ ->
               fail_unsupported "the F* reading of the optional field %s, %s"
                 name (shape inner))
+      | T.Pack_typ (T.Optional_or { present; inner; default }) ->
+          let name = name () in
+          optional_or ~name present
+            (T.Field { f with field_typ = inner })
+            (default_text inner default)
+          :: layout None rest
       | t -> (
           match (scalar t, named, f.field_name) with
           | Some (size, carrier, load, sign), Some var, Some name ->
@@ -328,6 +355,7 @@ let rec layout group fields =
                   load;
                   sign;
                   bools = (if is_bit f.field_typ then [ name ] else []);
+                  chosen = None;
                 }
               :: layout None rest
           | _ ->
@@ -335,6 +363,32 @@ let rec layout group fields =
               fail_unsupported "the F* reading of the field %s, %s"
                 (Option.value ~default:"_" f.field_name)
                 (shape t)))
+
+(* An optional field of a default whose inner field is [field]: its bytes
+   are on the wire whatever [present] says, as 3D reads them, but where
+   [present] is [false], which 3D reads as a unit. *)
+and optional_or ~name present field value =
+  let value =
+    match value with
+    | Some d -> d
+    | None ->
+        fail_unsupported
+          "the F* reading of the field %s, an optional field of a default \
+           other than an integer of up to 63 bits"
+          name
+  in
+  match present with
+  | T.Bool false -> Const { name; value }
+  | _ -> (
+      let chosen =
+        match present with T.Bool true -> None | _ -> Some (present, value)
+      in
+      match layout None [ field ] with
+      | [ Word ({ scalars = [ (n, _) ]; _ } as e) ] when n = name ->
+          Word { e with chosen }
+      | _ ->
+          fail_unsupported "the F* reading of the field %s, an optional field"
+            name)
 
 and close group rest =
   match group with
@@ -368,6 +422,7 @@ and close group rest =
           sign = None;
           bools =
             List.filter_map (fun (n, _, _, b) -> if b then n else None) members;
+          chosen = None;
         }
       :: layout None rest
 
@@ -424,6 +479,12 @@ let rec fexpr : type a. (string -> string) -> a T.expr -> string =
   | T.Not a -> Fmt.str "(not %s)" (p a)
   | _ -> fail_unsupported "the F* reading of %a" T.pp_expr e
 
+(* The output [y] of a scalar of [e], its default where [e] chooses one. *)
+let choose env e y =
+  match e.chosen with
+  | None -> y
+  | Some (c, d) -> Fmt.str "(if %s then %s else %s)" (fexpr env c) y d
+
 (* The name of an output under [path], as the module names its accessor:
    one that would name a value of the module takes a suffix. *)
 let output_name path name =
@@ -443,6 +504,7 @@ let rec absent path items =
       | Word e -> List.map (fun (n, _) -> (output_name path n, "0")) e.scalars
       | Flag { name; _ } ->
           [ (output_name (path @ [ label name ]) "present", "false") ]
+      | Const { name; value } -> [ (output_name path name, value) ]
       | Sub { name; fields } ->
           absent (path @ [ label name ]) (layout None fields)
       | Region r -> absent path (layout None r.fields)
@@ -494,6 +556,22 @@ let scalars r ~path e v =
       | None, _ -> (n, f v, signed e n (f v)))
     e.scalars
 
+(* The position after the word [e] at [pos], which the reading tests is in
+   the window that ends at [lim]. *)
+let bounds r ~lookup ~lim (e : elem) pos =
+  match e.size with
+  | T.Int n ->
+      let var, at = pos in
+      let next = (var, at + n) in
+      Fmt.pf r.ppf "if %s < %s then invalid () else@\n" lim (pos_text next);
+      next
+  | size ->
+      let p = r.fresh "p" in
+      Fmt.pf r.ppf "let %s = %s + %s in@\n" p (pos_text pos) (fexpr lookup size);
+      Fmt.pf r.ppf "if %s < %s || %s < %s then invalid () else@\n" p
+        (pos_text pos) lim p;
+      (Some p, 0)
+
 let rec read r ~path ~env ~lim items pos outs k =
   let lookup n =
     match List.assoc_opt n env with
@@ -503,22 +581,7 @@ let rec read r ~path ~env ~lim items pos outs k =
   match items with
   | [] -> k pos outs
   | Word e :: rest ->
-      let next =
-        match e.size with
-        | T.Int n ->
-            let var, at = pos in
-            let next = (var, at + n) in
-            Fmt.pf r.ppf "if %s < %s then invalid () else@\n" lim
-              (pos_text next);
-            next
-        | size ->
-            let p = r.fresh "p" in
-            Fmt.pf r.ppf "let %s = %s + %s in@\n" p (pos_text pos)
-              (fexpr lookup size);
-            Fmt.pf r.ppf "if %s < %s || %s < %s then invalid () else@\n" p
-              (pos_text pos) lim p;
-            (Some p, 0)
-      in
+      let next = bounds r ~lookup ~lim e pos in
       let env, outs =
         match (e.var, e.size) with
         | Some v, T.Int n ->
@@ -526,8 +589,10 @@ let rec read r ~path ~env ~lim items pos outs k =
             Fmt.pf r.ppf "let %s = %s s %s %d in@\n" v e.load (pos_text pos) n;
             let values = scalars r ~path e v in
             ( List.map (fun (n, x, _) -> (n, x)) values @ env,
-              outs @ List.map (fun (n, _, y) -> (output_name path n, y)) values
-            )
+              outs
+              @ List.map
+                  (fun (n, _, y) -> (output_name path n, choose lookup e y))
+                  values )
         | _ -> (env, outs)
       in
       let lookup n =
@@ -545,6 +610,10 @@ let rec read r ~path ~env ~lim items pos outs k =
         @ [ (output_name (path @ [ label name ]) "present", fexpr lookup cond) ]
       in
       read r ~path ~env ~lim rest pos outs k
+  | Const { name; value } :: rest ->
+      read r ~path ~env ~lim rest pos
+        (outs @ [ (output_name path name, value) ])
+        k
   | Sub { name; fields } :: rest ->
       read r
         ~path:(path @ [ label name ])
@@ -602,7 +671,7 @@ let names_read items =
           refs present @ refs g.size @ Option.fold ~none:[] ~some:refs g.where
       | Opt { present; _ } -> refs present
       | Region g -> refs g.size @ Option.fold ~none:[] ~some:refs g.where
-      | Sub _ -> [])
+      | Sub _ | Const _ -> [])
     items
 
 (* The items with a component in the value: a presence has none. *)
@@ -652,9 +721,12 @@ let rec answers fresh ~path x items =
           in
           let values = List.map read e.scalars in
           env := values @ !env;
-          List.map (fun (n, v) -> (output_name path n, signed e n v)) values
+          List.map
+            (fun (n, v) -> (output_name path n, choose lookup e (signed e n v)))
+            values
       | Flag { name; cond } ->
           [ (output_name (path @ [ label name ]) "present", fexpr lookup cond) ]
+      | Const { name; value } -> [ (output_name path name, value) ]
       | Sub { name; fields } ->
           List.map
             (fun (n, v) -> (n, under v))
@@ -763,7 +835,7 @@ let rec wide_outputs path items =
     (function
       | Word e when is_wide e ->
           List.map (fun (n, _) -> output_name path n) e.scalars
-      | Word _ | Flag _ -> []
+      | Word _ | Flag _ | Const _ -> []
       | Sub { name; fields } ->
           wide_outputs (path @ [ label name ]) (layout None fields)
       | Region r -> wide_outputs path (layout None r.fields)
@@ -832,7 +904,7 @@ let rec reads p items =
   List.exists
     (function
       | Word e -> p e
-      | Flag _ -> false
+      | Flag _ | Const _ -> false
       | Sub { fields; _ } | Region { fields; _ } -> reads p (layout None fields)
       | Opt { body; _ } -> reads p (layout None (body_fields body)))
     items
@@ -968,6 +1040,7 @@ let byte_values =
    decide: every reading shorter than them is invalid. *)
 let rec fixed_prefix = function
   | Word { size = T.Int n; _ } :: rest -> n + fixed_prefix rest
+  | Const _ :: rest -> fixed_prefix rest
   | _ -> 0
 
 (* [flat_is_3d], one query per side of the length of the fixed prefix: Z3
