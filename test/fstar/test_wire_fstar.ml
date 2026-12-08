@@ -838,9 +838,13 @@ let test_all_bytes () =
       "let r (v:t{(v).off <= (v).stop /\\ (v).stop <= P.length (v).buf";
       "let of_view (v:t{(v).off <= (v).stop /\\ (v).stop <= P.length (v).buf";
     ];
-  (* A fold of no field hands its visitor [()] after the accumulator. *)
+  (* A fold of no field hands its visitor the accumulator alone, as its
+     visitor declares [valid]. *)
   let fs = codec_files "Rest" c [] in
-  has ~what:"Rest.Step.fst" (file "Rest.Step.fst" fs) [ "(S.valid init ())" ]
+  has ~what:"Rest.Visitor.fsti"
+    (file "Rest.Visitor.fsti" fs)
+    [ "val valid : t -> t" ];
+  has ~what:"Rest.Step.fst" (file "Rest.Step.fst" fs) [ "(S.valid init)" ]
 
 (* A NUL-terminated string, alone in its window or in a region of its own,
    is read up to its first zero, as 3D's [zeroterm] is; the walk's scan is
