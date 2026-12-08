@@ -684,6 +684,39 @@ let test_div_rem () =
        x_1 y_2))";
     ]
 
+(* An optional field of a default hands out the bytes 3D reads where its
+   condition holds and the default where it does not; one the codec never
+   reads is its default, a unit in 3D. *)
+let test_optional_or () =
+  let gate = Wire.Field.v "gate" Wire.uint8 in
+  let payload =
+    Wire.Field.optional_or "payload"
+      ~present:Wire.Expr.(Wire.Field.ref gate <> Wire.int 0)
+      ~default:(Wire.UInt16.v 0xCAFE) Wire.uint16be
+  in
+  let c =
+    Wire.Codec.(
+      v "Gated"
+        (fun g p -> (g, p))
+        [ (gate $ fun (g, _) -> g); (payload $ fun (_, p) -> p) ])
+  in
+  let fs = codec_files "Gated" c [ "gate"; "payload" ] in
+  has ~what:"Gated.Flat.fsti"
+    (file "Gated.Flat.fsti" fs)
+    [ "valid f_gate1 (if (f_gate1 <> 0) then f_payload2 else 51966)" ];
+  has ~what:"Gated.Flat.fst" (file "Gated.Flat.fst" fs)
+    [
+      "(if ((let (c1, c2) = v in (P.of_u8 c1)) <> 0) then (let (c1, c2) = v in \
+       (P.of_u16 c2)) else 51966)";
+    ];
+  let absent =
+    Wire.Field.optional_or "v" ~present:Wire.Expr.false_
+      ~default:(Wire.UInt8.v 42) Wire.uint8
+  in
+  let c = Wire.Codec.(v "Absent" (fun v -> v) [ (absent $ fun v -> v) ]) in
+  let fs = codec_files "Absent" c [ "v" ] in
+  has ~what:"Absent.Flat.fsti" (file "Absent.Flat.fsti" fs) [ "  valid 42\n" ]
+
 let suite =
   ( "wire_fstar",
     [
@@ -706,4 +739,5 @@ let suite =
       Alcotest.test_case "little-endian 64-bit word" `Quick test_le_word64;
       Alcotest.test_case "big-endian stores" `Quick test_be_stores;
       Alcotest.test_case "division and remainder" `Quick test_div_rem;
+      Alcotest.test_case "optional of a default" `Quick test_optional_or;
     ] )

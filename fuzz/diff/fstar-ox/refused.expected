@@ -28,9 +28,6 @@ nan_float64: the F* reading of a refined composite field
 nested(4,byte_array_where4): Nested4bytearraywhere4: no fold with a visitor
 nested(8,zeroterm_at_most8): Nested8zerotermatmost8: no fold with a visitor
 optional_dyn_after_span: the F* reading of the optional field payload, an integer
-optional_or(false): the F* reading of the field v, an optional field
-optional_or(uint8): the F* reading of the field v, an optional field
-optional_or_dynamic: the F* reading of the field payload, an optional field
 repeat(0,uint8): the F* reading of the field _items, a repetition
 repeat(6,enum): the F* reading of the field _items, a repetition
 repeat(7,uint16be): the F* reading of the field _items, a repetition
