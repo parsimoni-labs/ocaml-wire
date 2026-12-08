@@ -386,6 +386,11 @@ experimental. everparse-asn1 and evercddl verify them.
 
 ### Fixed
 
+- `Codec.encode` of a record that fails several checks names the error
+  `Codec.decode` gives for its bytes, the first check 3D runs, where it named
+  the first field constraint that failed, past a field action that fails
+  before it (@samoht)
+
 - `Wire.bit` over a `uint64` or `int64` whose value no native int holds
   decodes as `true`, as `View.check` and 3D accept it, where decode failed with
   a value out of range at byte 0 (@samoht)

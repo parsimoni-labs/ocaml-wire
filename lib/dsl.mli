@@ -40,6 +40,16 @@ val is_checked : eval_ctx -> bool
 (** [is_checked ctx] is [true] on a context made by {!checked_eval_ctx}.
     Internal use. *)
 
+val rechecked_eval_ctx : eval_ctx -> eval_ctx
+(** [rechecked_eval_ctx ctx] is [ctx] for a write whose caller checks the whole
+    record after it: a sub-codec written through it skips its own check, which
+    the caller's makes. Allocates nothing for a context without bindings.
+    Internal use. *)
+
+val is_rechecked : eval_ctx -> bool
+(** [is_rechecked ctx] is [true] on a context made by {!rechecked_eval_ctx}.
+    Internal use. *)
+
 val eval_param : eval_ctx -> string -> int
 (** Look up a parameter, returning 0 in an unbound context. Internal use. *)
 
