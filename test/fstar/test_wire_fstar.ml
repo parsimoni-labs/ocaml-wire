@@ -896,6 +896,34 @@ let test_all_zeros () =
   has ~what:"Zeros.Flat.fst" (file "Zeros.Flat.fst" fs)
     [ "let rec zeros_parse"; "--ifuel 2" ];
   has ~what:"Zeros.Step.fst" (file "Zeros.Step.fst" fs) [ "(R.zeros buf " ]
+(* A casetype is read as its tag, then the body of the case the tag
+   selects, tested in order; the value 3D's parser builds of it holds each
+   case as the casetype on its test, with a value in both cases. *)
+let test_casetype () =
+  let c =
+    Fuzz_gen.(
+      codec
+        (casetype_u8 "Pay"
+           [
+             case ~index:1 uint16be
+               ~inject:(fun v -> `A v)
+               ~project:(function `A v -> Some v | _ -> None);
+             default_case ~tag:0xFF uint8
+               ~inject:(fun t v -> `B (t, v))
+               ~project:(function `B (t, v) -> Some (t, v) | _ -> None);
+           ]))
+  in
+  let fs = codec_files "Pay" c [ "v.case_1"; "v.default" ] in
+  has ~what:"Pay.Flat.fsti" (file "Pay.Flat.fsti" fs)
+    [
+      "if f_v1 = 1 then (";
+      "let f_case_12 = be s 1 2 in";
+      "valid (if true then Some (f_case_12) else None) (if false then Some (0) \
+       else None)";
+    ];
+  has ~what:"Pay.Flat.fst" (file "Pay.Flat.fst" fs)
+    [ "(WireGen.Lib3d.ite_split b3 (fun _ y4 -> true) (fun _ y4 -> false))" ]
+
 (* A list of elements of a fixed width that any bytes fill is read as its
    bytes, its size a multiple of the width, as 3D's list of them is. *)
 let test_lists () =
@@ -938,5 +966,6 @@ let suite =
       Alcotest.test_case "all bytes" `Quick test_all_bytes;
       Alcotest.test_case "NUL-terminated" `Quick test_nul_terminated;
       Alcotest.test_case "all zeros" `Quick test_all_zeros;
+      Alcotest.test_case "casetype" `Quick test_casetype;
       Alcotest.test_case "lists" `Quick test_lists;
     ] )

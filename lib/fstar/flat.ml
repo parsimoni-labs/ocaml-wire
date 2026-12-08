@@ -100,6 +100,7 @@ type item =
   | Region of region
   | Flag of { name : string; cond : bool T.expr }
   | Const of { name : string; value : string }
+  | Cases of { name : string; tag : elem; arms : arm list }
 
 and body = Codec_body of T.field list | Region_body of region
 
@@ -114,6 +115,18 @@ and region = {
   at_most : bool;
   fields : T.field list;
   where : bool T.expr option;
+}
+
+(* A case of a casetype the codec tries, in order: its label, as the module
+   names its outputs, its tag, [None] for the default, and its body, a
+   field whose label is that one; a body of a size [a - b] is a struct of
+   its own, under the [where] [a >= b], as [Lower_3d.case_guard] declares
+   it. *)
+and arm = {
+  label : string;
+  k : int option;
+  fields : T.field list;
+  guard : bool T.expr option;
 }
 
 let ident name =
@@ -329,6 +342,27 @@ let list : type a.
   | Word e when width > 1 -> Word { e with elems = Some (width, base) }
   | item -> item
 
+(* The size 3D gives the body of a case, as [Lower_3d] writes it: one of
+   [a - b] bytes is a struct that holds when [a >= b]. *)
+let rec case_size : type w. w T.typ -> int T.expr option = function
+  | T.Byte_array { size } | T.Byte_slice { size } -> Some size
+  | T.Zeroterm_at_most { size } | T.Byte_array_where { size; _ } -> Some size
+  | T.Uint_var { size; _ } | T.Single_elem { size; _ } -> Some size
+  | T.Array { len; _ } -> Some len
+  | T.Map { inner; _ } -> case_size inner
+  | T.Where { inner; _ } -> case_size inner
+  | T.Enum { base; _ } -> case_size base
+  | _ -> None
+
+(* The name of the field of a case labelled [l] in the casetype [name]: a
+   keyword escaped is the label of the keyword. *)
+let case_field name l =
+  let n = String.length l in
+  if label l = l then l
+  else if n > 1 && l.[n - 1] = '_' && label (String.sub l 0 (n - 1)) = l then
+    String.sub l 0 (n - 1)
+  else fail_unsupported "the F* reading of the case %s of %s" l name
+
 (* The items of the struct's [fields]: consecutive bitfields of one base
    and bit order that fit its word share one, the first declared at the most
    significant bits for [Msb_first]. *)
@@ -389,6 +423,8 @@ let rec layout group fields =
       | T.Pack_typ (T.Array { len; elem; _ }) ->
           let size k = T.Mul (len, T.Int k) in
           list ~name:(name ()) ~what:"an array" size elem :: layout None rest
+      | T.Pack_typ (T.Casetype { tag; cases; _ }) ->
+          casetype ~name:(name ()) tag cases :: layout None rest
       | T.Pack_typ (T.Optional { present; inner }) -> (
           let name = name () in
           let T.Pack_typ inner, _, _ = unwrap inner in
@@ -465,6 +501,50 @@ and optional_or ~name present field value =
       | _ ->
           fail_unsupported "the F* reading of the field %s, an optional field"
             name)
+(* A casetype: its tag, a word 3D reads first, then the body the tag
+   selects, as 3D's casetype on it tests its cases in order; one with no
+   default refuses every other tag. *)
+and casetype : type a k.
+    name:string -> k T.typ -> (a, k) T.case_branch list -> item =
+ fun ~name tag cases ->
+  let word =
+    match
+      layout None
+        [
+          T.Field
+            {
+              field_name = Some name;
+              field_typ = tag;
+              constraint_ = None;
+              action = None;
+              field_doc = None;
+            };
+        ]
+    with
+    | [ Word ({ var = Some _; scalars = [ _ ]; _ } as e) ] -> e
+    | _ -> fail_unsupported "the F* reading of the tag of the casetype %s" name
+  in
+  let arm (ctor, k, T.Pack_typ inner) =
+    let label = String.lowercase_ascii ctor in
+    let field =
+      T.Field
+        {
+          field_name = Some (case_field name label);
+          field_typ = inner;
+          constraint_ = None;
+          action = None;
+          field_doc = None;
+        }
+    in
+    let guard =
+      match case_size inner with
+      | Some (T.Sub (a, b)) -> Some (T.Ge (a, b))
+      | _ -> None
+    in
+    { label; k; fields = [ field ]; guard }
+  in
+  let arms = List.map arm (Wire_gen.Plan.case_labels tag cases) in
+  Cases { name; tag = word; arms }
 
 and close group rest =
   match group with
@@ -590,8 +670,16 @@ let rec absent path items =
       | Opt { name; body; _ } ->
           let path = path @ [ label name ] in
           (output_name path "present", "false")
-          :: absent path (layout None (body_fields body)))
+          :: absent path (layout None (body_fields body))
+      | Cases { name; arms; _ } ->
+          List.concat_map (absent_arm (path @ [ label name ])) arms)
     items
+
+(* The outputs of the case [a] of a casetype under [path] where the tag
+   selects another. *)
+and absent_arm path a =
+  (output_name (path @ [ a.label ]) "present", "false")
+  :: absent path (layout None a.fields)
 
 (* {3 The reading} *)
 
@@ -749,6 +837,53 @@ let rec read r ~path ~env ~lim items pos outs k =
       Fmt.pf r.ppf ") else (@\n";
       after pos (outs @ absent path [ Opt { name; present; body } ]);
       Fmt.pf r.ppf ")@\n"
+  | Cases { name; tag; arms } :: rest ->
+      read_cases r ~path ~env ~lim ~name ~tag arms pos outs (fun pos outs ->
+          read r ~path ~env ~lim rest pos outs k)
+
+(* A casetype at [pos]: its tag, then the body of the case it selects,
+   the walk going on with [after] after it. *)
+and read_cases r ~path ~env ~lim ~name ~tag arms pos outs after =
+  let lookup = bound env in
+  let inner = path @ [ label name ] in
+  let n = match tag.size with T.Int n -> n | _ -> assert false in
+  let var, at = pos in
+  let next = (var, at + n) in
+  Fmt.pf r.ppf "if %s < %s then invalid () else@\n" lim (pos_text next);
+  let v = r.fresh (Option.get tag.var) in
+  Fmt.pf r.ppf "let %s = %s s %s %d in@\n" v tag.load (pos_text pos) n;
+  let t = List.map (fun (n, f) -> (n, f v)) tag.scalars in
+  if tag.conds <> [] then
+    Fmt.pf r.ppf "if not (%s) then invalid () else@\n"
+      (String.concat " && "
+         (List.map (fexpr (fun n -> List.assoc n t)) tag.conds));
+  let tv = snd (List.hd t) in
+  let others a =
+    List.concat_map (absent_arm inner) (List.filter (( != ) a) arms)
+  in
+  let body a =
+    let outs =
+      outs
+      @ [ (output_name (inner @ [ a.label ]) "present", "true") ]
+      @ others a
+    in
+    Option.iter
+      (fun w ->
+        Fmt.pf r.ppf "if not %s then invalid () else@\n" (fexpr lookup w))
+      a.guard;
+    read r ~path:inner ~env ~lim (layout None a.fields) next outs after
+  in
+  let rec go = function
+    | [] -> Fmt.pf r.ppf "invalid ()@\n"
+    | ({ k = None; _ } as a) :: _ -> body a
+    | ({ k = Some c; _ } as a) :: rest ->
+        Fmt.pf r.ppf "if %s = %d then (@\n" tv c;
+        body a;
+        Fmt.pf r.ppf ") else (@\n";
+        go rest;
+        Fmt.pf r.ppf ")@\n"
+  in
+  go arms
 
 (* A region of [g.size] bytes at [pos], its codec read in a window that
    ends where the region does, the walk going on after it. *)
@@ -773,7 +908,7 @@ and read_region r ~path ~env ~lim g pos outs k =
    by its type, or a later one reads it; a casetype is [t_ite], an optional field present
    in its second case; a region's codec is the first of a pair. *)
 
-let names_read items =
+let rec names_read items =
   List.concat_map
     (function
       | Word e -> refs e.size @ List.concat_map refs e.conds
@@ -783,6 +918,12 @@ let names_read items =
           refs present @ refs g.size @ Option.fold ~none:[] ~some:refs g.where
       | Opt { present; _ } -> refs present
       | Region g -> refs g.size @ Option.fold ~none:[] ~some:refs g.where
+      | Cases { arms; _ } ->
+          List.concat_map
+            (fun (a : arm) ->
+              Option.fold ~none:[] ~some:refs a.guard
+              @ names_read (layout None a.fields))
+            arms
       | Sub _ | Const _ -> [])
     items
 
@@ -853,8 +994,51 @@ let rec answers fresh ~path x items =
             (answers fresh ~path v (layout None g.fields))
       | Opt { name; body; _ } ->
           optional fresh ~path ~under ~name ~body ~absent:(absent path [ i ])
-            (comp i))
+            (comp i)
+      | Cases { name; arms; _ } ->
+          List.map
+            (fun (n, e) -> (n, under e))
+            (switch fresh ~path:(path @ [ label name ]) arms (comp i)))
     items
+
+(* The outputs of a casetype whose value is [c]: its tag and the value of
+   its cases, a [t_ite] on the test of each case in turn, the default's
+   value the last. *)
+and switch fresh ~path arms c =
+  let t = fresh "t" and b = fresh "b" in
+  let under e = Fmt.str "(let (| %s, %s |) = %s in %s)" t b c e in
+  (* The value of the case [a] in [x], the value of the cases from [arms]
+     on: [hit] of its value where it holds, [miss] elsewhere. *)
+  let rec select a ~hit ~miss x = function
+    | [] -> miss
+    | [ ({ k = None; _ } as d) ] -> if d == a then hit x else miss
+    | arm :: rest ->
+        let y = fresh "y" in
+        let here = if arm == a then hit y else miss in
+        let next = if arm == a then miss else select a ~hit ~miss y rest in
+        Fmt.str "(WireGen.Lib3d.ite_split %s (fun _ %s -> %s) (fun _ %s -> %s))"
+          x y here y next
+  in
+  List.concat_map
+    (fun a ->
+      let inner = path @ [ a.label ] in
+      let absent = absent path (layout None a.fields) in
+      let present = select a ~hit:(fun _ -> "true") ~miss:"false" b arms in
+      (output_name inner "present", under present)
+      :: List.map
+           (fun (n, _) ->
+             let hit x =
+               let v = fresh "v" in
+               let e =
+                 List.assoc n (answers fresh ~path v (layout None a.fields))
+               in
+               match a.guard with
+               | None -> Fmt.str "(let %s = %s in %s)" v x e
+               | Some _ -> Fmt.str "(let (| _, %s |) = %s in %s)" v x e
+             in
+             (n, under (select a ~hit ~miss:(List.assoc n absent) b arms)))
+           absent)
+    arms
 
 (* The outputs of an optional field whose casetype value is [c]: present
    in its second case, whose value holds the codec or its region. *)
@@ -885,7 +1069,8 @@ and optional fresh ~path ~under ~name ~body ~absent c =
 
 (* The valid arguments: each output, by its name. *)
 (* An optional output [p_x] is [Some] of [x] read where the optional
-   field [p] is present, [None] where it is absent. *)
+   field [p] is present, [None] where it is absent; the output of a case
+   of a casetype, [Some] where its own presence holds. *)
 let optional name values =
   let rec prefixes i =
     match String.rindex_from_opt name i '_' with
@@ -895,7 +1080,7 @@ let optional name values =
   let present =
     List.find_map
       (fun p -> List.assoc_opt (p ^ "_present") values)
-      (prefixes (String.length name - 1))
+      (name :: prefixes (String.length name - 1))
   in
   match (present, List.assoc_opt name values) with
   | Some p, Some v -> Fmt.str "(if %s then Some (%s) else None)" p v
@@ -952,7 +1137,12 @@ let rec wide_outputs path items =
           wide_outputs (path @ [ label name ]) (layout None fields)
       | Region r -> wide_outputs path (layout None r.fields)
       | Opt { name; body; _ } ->
-          wide_outputs (path @ [ label name ]) (layout None (body_fields body)))
+          wide_outputs (path @ [ label name ]) (layout None (body_fields body))
+      | Cases { name; arms; _ } ->
+          List.concat_map
+            (fun (a : arm) ->
+              wide_outputs (path @ [ label name ]) (layout None a.fields))
+            arms)
     items
 
 let wide (st : T.struct_) = wide_outputs [] (layout None st.fields)
@@ -1018,7 +1208,10 @@ let rec reads p items =
       | Word e -> p e
       | Flag _ | Const _ | Scan _ -> false
       | Sub { fields; _ } | Region { fields; _ } -> reads p (layout None fields)
-      | Opt { body; _ } -> reads p (layout None (body_fields body)))
+      | Opt { body; _ } -> reads p (layout None (body_fields body))
+      | Cases { tag; arms; _ } ->
+          p tag
+          || List.exists (fun (a : arm) -> reads p (layout None a.fields)) arms)
     items
 
 (* Whether [items] read a little-endian, a 64-bit or a byte array word,
@@ -1033,7 +1226,9 @@ let rec scans p items =
       | Scan c -> p c
       | Word _ | Flag _ | Const _ -> false
       | Sub { fields; _ } | Region { fields; _ } -> scans p (layout None fields)
-      | Opt { body; _ } -> scans p (layout None (body_fields body)))
+      | Opt { body; _ } -> scans p (layout None (body_fields body))
+      | Cases { arms; _ } ->
+          List.exists (fun (a : arm) -> scans p (layout None a.fields)) arms)
     items
 
 (* Whether [items] read a scan that tests its bytes, which the reading
@@ -1289,7 +1484,11 @@ let rec lists items =
          | Flag _ | Const _ | Scan _ -> []
          | Sub { fields; _ } | Region { fields; _ } ->
              lists (layout None fields)
-         | Opt { body; _ } -> lists (layout None (body_fields body)))
+         | Opt { body; _ } -> lists (layout None (body_fields body))
+         | Cases { arms; _ } ->
+             List.concat_map
+               (fun (a : arm) -> lists (layout None a.fields))
+               arms)
        items)
 
 (* A list of [n] bytes of elements of the 3D type [base], [w] bytes each,
