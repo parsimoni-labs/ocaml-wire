@@ -979,6 +979,7 @@ module Make (B : S) = struct
     let scans_ok =
       B.name = R.name
       || Diff_ocaml.scan_report B.name
+           ~documented:(fun msg -> List.mem ("scans", msg) B.scope)
            ~scanned:
              (List.filter_map
                 (fun (l, _) ->

@@ -21,7 +21,18 @@ struct
   let offsets = `Signed
   let ops c = if X.ox then c.oxcaml else c.ocaml
   let refused = O.refused @ I.refused
-  let scan_refused = O.scan_refused @ I.refused
+
+  (* A scan the printer refuses is documented with its reason, as the index
+     gives it; refused.expected holds the list, so that it never grows
+     unseen. *)
+  let scan_refused =
+    O.scan_refused @ I.refused
+    @ List.filter_map
+        (fun (label, c) ->
+          match List.assoc_opt "scans" (ops c) with
+          | Some (Refuse why) -> Some (label, why)
+          | _ -> None)
+        I.cases
 
   (* The printer documents each operation it refuses, with the node F* has
      no model of, as the generator documents what it leaves out. *)

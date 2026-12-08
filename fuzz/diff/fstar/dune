@@ -46,6 +46,21 @@
  (modules fuzz)
  (libraries diff_fstar diff_backend ocaml_index fstar_index fmt))
 
+; The scans the F* printer refuses, which the machine accepts as
+; documented: a refusal that appears or goes fails runtest until
+; refused.expected is updated (dune promote), so the list never grows
+; unseen. fuzz/diff/fstar-ox checks that of the OxCaml tree.
+
+(rule
+ (with-stdout-to
+  refused.out
+  (run %{dep:../../../test/diff/gen_fstar.exe} --refused ocaml)))
+
+(rule
+ (alias runtest)
+ (action
+  (diff refused.expected refused.out)))
+
 (rule
  (alias runtest)
  (enabled_if
