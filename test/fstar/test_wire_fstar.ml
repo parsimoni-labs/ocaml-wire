@@ -970,7 +970,7 @@ let test_record_lists () =
     (file "Pairs.Flat.fsti" fs)
     [ "let p2 = 1 + f_n1 in"; "if f_n1 % 3 <> 0 then invalid () else" ];
   has ~what:"Pairs.Flat.fst" (file "Pairs.Flat.fst" fs)
-    [ "let nlist_total"; "fldata_list_total p (U32.v n) s" ];
+    [ "let nlist_total_3"; "k.LP.parser_kind_low == 3"; "U32.v n % 3 == 0" ];
   let c =
     Wire.Codec.v "Floats"
       (fun v -> v)
@@ -1009,7 +1009,7 @@ let test_checked_lists () =
       ];
     has ~what:(name ^ ".Flat.fst")
       (file (name ^ ".Flat.fst") fs)
-      [ "let nlist_all"; "WireGen.Loop.fldata_all p (U32.v n) s" ];
+      [ "let nlist_all_1"; "WireGen.Loop.fldata_all p (U32.v n) s" ];
     has ~what:(name ^ ".Step.fst")
       (file (name ^ ".Step.fst") fs)
       [ "WireGen.Loop.elems " ]
