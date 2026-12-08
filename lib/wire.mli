@@ -319,14 +319,8 @@ module Expr : sig
       that depends on another field, e.g. a size where [0] means a maximum:
       [if_then_else Expr.(field = int 0) (int 65536) field]. *)
 
-  val true_ : bool expr
-  (** Constant [true]. *)
-
-  val false_ : bool expr
-  (** Constant [false]. *)
-
   val bool : bool -> bool expr
-  (** Constant boolean expression. *)
+  (** [bool b] is the constant [b]. *)
 
   val to_uint8 : int expr -> int expr
   (** Truncate to unsigned 8-bit range (mask [0xFF]). *)
@@ -625,7 +619,7 @@ module Field : sig
       A case body may be sized by the fields declared before the union and by
       the codec's parameters: an ITCH message's unclaimed types take one byte
       fewer than its length field gives,
-      [byte_array ~size:Expr.(Field.int length - int 1)]. A body sized below
+      [byte_array ~size:Expr.(Field.ref length - int 1)]. A body sized below
       zero fails to decode.
 
       Projects to a 3D [casetype] named [casetype], taking the tag as its
@@ -640,9 +634,6 @@ module Field : sig
   (** [ref f] returns the expression referencing this field's underlying integer
       value. Works on any field whose wire type is or wraps an integer,
       including boolean fields created with {!bit}. *)
-
-  val int : 'a t -> int expr
-  (** [int f] returns this field as a native-integer expression. *)
 
   val int64 : 'a t -> int64 expr
   (** [int64 f] returns the expression referencing this field's full 64-bit
@@ -824,9 +815,6 @@ val map : decode:('w -> 'a) -> encode:('a -> 'w) -> 'w typ -> 'a typ
     the check included, and on the zero of [t] where they no longer hold the
     field: what [decode] raises on those values {!View.get} raises. For a table
     indexed by the wire value use {!lookup}, whose bound they check. *)
-
-val bool : bool -> bool expr
-(** Constant boolean expression. *)
 
 val bit : 'a typ -> bool typ
 (** [bit t] views an integer wire value as a boolean. Zero is [false], non-zero

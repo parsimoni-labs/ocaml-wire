@@ -288,7 +288,7 @@ let test_repeat_rejects_unprojectable () =
   Alcotest.(check bool)
     "byte_array_where element" true
     (repeat_rejects
-       (byte_array_where ~size:(int 2) ~per_byte:(fun _ -> Expr.true_)))
+       (byte_array_where ~size:(int 2) ~per_byte:(fun _ -> Expr.bool true)))
 
 (* A byte span of literal size zero carries no bytes, so a byte-budget list of
    it has nothing for EverParse to extract and the decoder's loop would never
@@ -344,11 +344,12 @@ let test_repeat_rejects_greedy_tail_codec () =
 let test_optional_reject_unprojectable () =
   Alcotest.(check bool)
     "optional over all_bytes rejected" true
-    (raises_invalid (fun () -> Field.optional "x" ~present:Expr.true_ all_bytes));
+    (raises_invalid (fun () ->
+         Field.optional "x" ~present:(Expr.bool true) all_bytes));
   Alcotest.(check bool)
     "optional_or over all_bytes rejected" true
     (raises_invalid (fun () ->
-         Field.optional_or "x" ~present:Expr.true_ ~default:"" all_bytes))
+         Field.optional_or "x" ~present:(Expr.bool true) ~default:"" all_bytes))
 
 (* An [array] / [array_seq] element must be a fixed-width type the array loop
    can read one element at a time. A [nested] region, a refined byte span, and
@@ -367,7 +368,7 @@ let test_array_reject_nonprojectable_element () =
     "array over byte_array_where rejected" true
     (raises_invalid (fun () ->
          array ~len:(int 2)
-           (byte_array_where ~size:(int 2) ~per_byte:(fun _ -> Expr.true_))));
+           (byte_array_where ~size:(int 2) ~per_byte:(fun _ -> Expr.bool true))));
   Alcotest.(check bool)
     "array over array rejected" true
     (raises_invalid (fun () -> array ~len:(int 2) (array ~len:(int 2) uint8)))
@@ -452,11 +453,12 @@ let test_optional_reject_bitfield () =
   Alcotest.(check bool)
     "optional over bits rejected" true
     (raises_invalid (fun () ->
-         Field.optional "x" ~present:Expr.true_ (bits ~width:3 U8)));
+         Field.optional "x" ~present:(Expr.bool true) (bits ~width:3 U8)));
   Alcotest.(check bool)
     "optional_or over bits rejected" true
     (raises_invalid (fun () ->
-         Field.optional_or "x" ~present:Expr.true_ ~default:0 (bits ~width:3 U8)))
+         Field.optional_or "x" ~present:(Expr.bool true) ~default:0
+           (bits ~width:3 U8)))
 
 (* A bare greedy field ([all_bytes] / [all_zeros]) reads the rest of the buffer;
    it has no determinate type, so it cannot be a casetype case body (a sub-codec
@@ -584,12 +586,12 @@ let test_optional_greedy_not_last_rejected () =
              Codec.[ field $ fst; Field.v "tail" uint8 $ snd ]))
   in
   check_rejected "present optional greedy body before tail rejected"
-    (Field.optional "body" ~present:Expr.true_ (codec greedy));
+    (Field.optional "body" ~present:(Expr.bool true) (codec greedy));
   check_rejected "dynamic optional greedy body before tail rejected"
     (Field.optional "body" ~present:Expr.(int 1 = int 1) (codec greedy));
   check_rejected "optional_or greedy body before tail rejected"
-    (Field.optional_or "body" ~present:Expr.true_ ~default:(UInt8.zero, "")
-       (codec greedy));
+    (Field.optional_or "body" ~present:(Expr.bool true)
+       ~default:(UInt8.zero, "") (codec greedy));
   Alcotest.(check bool)
     "statically absent optional greedy body before tail accepted" false
     (raises_invalid (fun () ->
@@ -597,7 +599,8 @@ let test_optional_greedy_not_last_rejected () =
            (fun body tail -> (body, tail))
            Codec.
              [
-               Field.optional "body" ~present:Expr.false_ (codec greedy) $ fst;
+               Field.optional "body" ~present:(Expr.bool false) (codec greedy)
+               $ fst;
                Field.v "tail" uint8 $ snd;
              ]))
 

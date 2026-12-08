@@ -155,7 +155,7 @@ let expected_registry_labels =
     "sizeof";
     "codec_where";
     "field_constraint";
-    "field_int";
+    "field_sum";
     "self_int64";
     "rest_bytes";
     "param_input";
@@ -208,7 +208,7 @@ let expected_fixed_labels =
     "var";
     "var16";
     "fconstraint";
-    "fint";
+    "fsum";
     "self64";
   ]
 

@@ -485,8 +485,9 @@ val field_constraint : (Wire.UInt8.t * Wire.UInt8.t) t
 (** [field_constraint] exercises [Wire.Field.v ~where] with a constraint
     referencing a previous field. *)
 
-val field_int : (Wire.UInt8.t * Wire.UInt8.t) t
-(** [field_int] exercises {!Wire.Field.int} in a field self constraint. *)
+val field_sum : (Wire.UInt8.t * Wire.UInt8.t) t
+(** [field_sum] exercises [Wire.Field.v ~where] with a constraint over the field
+    and a previous one. *)
 
 val self_int64 : Wire.UInt64.t t
 (** [self_int64] exercises [Wire.Field.v ~where] over a 64-bit field read with

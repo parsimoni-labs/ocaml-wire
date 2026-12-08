@@ -162,7 +162,6 @@ let union name ?action ?doc ~on ~casetype cases =
 
 let anon typ = { anon_typ = typ }
 let ref f = Types.Ref (Types.I, f.name)
-let int f = Types.Ref (Types.I, f.name)
 
 let int64 f =
   reject_no_int64_slot ~combinator:"int64" f.name f.typ;

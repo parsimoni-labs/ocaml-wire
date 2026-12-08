@@ -590,7 +590,7 @@ let test_param_through_typ_wrappers () =
   in
   let inner = Codec.v "ParamWrappedBody" Fun.id Codec.[ value $ Fun.id ] in
   let wrapped = map ~decode:Fun.id ~encode:Fun.id (codec inner) in
-  let field = Field.optional "body" ~present:Expr.true_ wrapped in
+  let field = Field.optional "body" ~present:(Expr.bool true) wrapped in
   let outer = Codec.v "ParamWrappedOuter" Fun.id Codec.[ field $ Fun.id ] in
   let env = Codec.env outer |> Param.bind limit (UInt8.v 100) in
   let buf = Bytes.of_string "\x2d" in

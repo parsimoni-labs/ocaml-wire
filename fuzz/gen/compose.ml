@@ -243,7 +243,7 @@ let fixed_constraint_leaves : any list =
   [
     Any { g = bounded_u8 ~min:10 ~max:100; size = Some 1; label = "bnd" };
     Any { g = field_constraint; size = Some 2; label = "fconstraint" };
-    Any { g = field_int; size = Some 2; label = "fint" };
+    Any { g = field_sum; size = Some 2; label = "fsum" };
     Any { g = self_int64; size = Some 8; label = "self64" };
     Any { g = finite_float64; size = Some 8; label = "finf" };
     Any { g = nan_float64; size = Some 8; label = "nanf" };

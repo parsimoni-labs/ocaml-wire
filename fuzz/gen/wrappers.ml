@@ -343,8 +343,8 @@ let action =
        [
          Wire.Action.var "local" (Wire.Field.ref f_v);
          Wire.Action.assign out (Wire.Field.ref f_v);
-         Wire.Action.if_ Wire.Expr.true_
-           [ Wire.Action.return_bool Wire.Expr.true_ ]
+         Wire.Action.if_ (Wire.Expr.bool true)
+           [ Wire.Action.return_bool (Wire.Expr.bool true) ]
            None;
        ])
 
@@ -383,7 +383,7 @@ let action_on_act =
     (Wire.Action.on_act
        [
          Wire.Action.assign out (Wire.Field.ref f_v);
-         Wire.Action.return_bool Wire.Expr.true_;
+         Wire.Action.return_bool (Wire.Expr.bool true);
        ])
 
 (* Single-float codec whose field carries [~where:is_nan]. Positives are
@@ -503,7 +503,7 @@ let build_expr_ops_pred a b =
     && a >= Wire.int 0
     && b <= Wire.int 0xFF
     && not (bool false)
-    || true_)
+    || bool true)
 
 let expr_ops =
   let f_a = Wire.Field.v "a" Wire.uint8 in
@@ -977,11 +977,11 @@ let union_sized_body f_len f_kind =
   Wire.Field.union "body" ~on:f_kind ~casetype:"_union_sized_body"
     [
       Wire.case ~index:(Wire.UInt8.v 1)
-        (Wire.byte_array ~size:(Wire.Field.int f_len))
+        (Wire.byte_array ~size:(Wire.Field.ref f_len))
         ~inject:(fun v -> Known v)
         ~project:(function Known v -> Some v | _ -> None);
       Wire.default
-        (Wire.byte_array ~size:Wire.Expr.(Wire.Field.int f_len - Wire.int 1))
+        (Wire.byte_array ~size:Wire.Expr.(Wire.Field.ref f_len - Wire.int 1))
         ~inject:(fun tag v -> Unclaimed (tag, v))
         ~project:(function Unclaimed (tag, v) -> Some (tag, v) | _ -> None);
     ]
@@ -1048,7 +1048,7 @@ let casetype_sized_body f_n =
   Wire.casetype "_casetype_sized_body" Wire.uint8
     [
       Wire.case ~index:(Wire.UInt8.v 1)
-        (Wire.byte_array ~size:Wire.Expr.(Wire.Field.int f_n - Wire.int 2))
+        (Wire.byte_array ~size:Wire.Expr.(Wire.Field.ref f_n - Wire.int 2))
         ~inject:(fun v -> Span v)
         ~project:(function Span v -> Some v | _ -> None);
       Wire.case ~index:(Wire.UInt8.v 2) Wire.uint16be

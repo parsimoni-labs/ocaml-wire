@@ -153,7 +153,7 @@ let opt_inner_codec ~present =
     Codec.
       [
         (Field.v "Hdr" uint8 $ fun r -> r.hdr);
-        ( Field.optional "Inner" ~present:(bool present) (codec inner_codec)
+        ( Field.optional "Inner" ~present:(Expr.bool present) (codec inner_codec)
         $ fun r -> r.inner );
         (Field.v "Trail" uint8 $ fun r -> r.trail);
       ]
@@ -202,11 +202,9 @@ let multi_opt_codec ~ocf ~fecf =
     Codec.
       [
         (Field.v "Data" uint16be $ fun r -> r.data);
-        ( Field.optional "OCF"
-            ~present:(if ocf then Expr.true_ else Expr.false_)
-            uint32be
-        $ fun r -> r.ocf );
-        (Field.optional "FECF" ~present:(bool fecf) uint16be $ fun r -> r.fecf);
+        (Field.optional "OCF" ~present:(Expr.bool ocf) uint32be $ fun r -> r.ocf);
+        ( Field.optional "FECF" ~present:(Expr.bool fecf) uint16be $ fun r ->
+          r.fecf );
       ]
 
 let test_optional_both_present () =
@@ -499,7 +497,7 @@ let test_optional_lor_predicate () =
 
 type ref_opt = { x : UInt8.t option; check : UInt8.t }
 
-let f_ro_x = Field.optional "X" ~present:Expr.true_ uint8
+let f_ro_x = Field.optional "X" ~present:(Expr.bool true) uint8
 
 let ref_opt_codec =
   let f_check =

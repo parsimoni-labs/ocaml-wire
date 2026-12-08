@@ -345,7 +345,7 @@ let action_schema () =
             (Wire.Action.on_success
                [
                  Wire.Action.assign outx (Wire.Field.ref f_x);
-                 Wire.Action.return_bool Wire.Expr.true_;
+                 Wire.Action.return_bool (Wire.Expr.bool true);
                ])
           Wire.uint8;
         Wire.Private.Everparse.Raw.field "y" Wire.uint8;

@@ -249,13 +249,13 @@ let sized_cases group =
       case "optional_or"
         (sized_source ~of_len:Wire.UInt8.v "OptOr"
            (fun () ->
-             Wire.Field.optional_or "Len" ~present:Wire.Expr.true_
+             Wire.Field.optional_or "Len" ~present:(Wire.Expr.bool true)
                ~default:Wire.UInt8.zero Wire.uint8)
            u8_size_bytes);
       case "where"
         (sized_source ~of_len:Wire.UInt8.v "Where"
            (fun () ->
-             Wire.Field.v "Len" ~where:(fun _ -> Wire.Expr.true_) Wire.uint8)
+             Wire.Field.v "Len" ~where:(fun _ -> Wire.Expr.bool true) Wire.uint8)
            u8_size_bytes);
       case "nested"
         (region_source "Nested"

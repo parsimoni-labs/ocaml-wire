@@ -30,11 +30,9 @@ let tm_like_codec ~ocf ~fecf =
         ( Field.repeat "Packets" ~size:(Field.ref f_tm_data_len)
             (codec packet_codec)
         $ fun r -> r.packets );
-        ( Field.optional "OCF"
-            ~present:(if ocf then Expr.true_ else Expr.false_)
-            uint32be
-        $ fun r -> r.ocf );
-        (Field.optional "FECF" ~present:(bool fecf) uint16be $ fun r -> r.fecf);
+        (Field.optional "OCF" ~present:(Expr.bool ocf) uint32be $ fun r -> r.ocf);
+        ( Field.optional "FECF" ~present:(Expr.bool fecf) uint16be $ fun r ->
+          r.fecf );
       ]
 
 (* -- 3D extraction tests -- *)

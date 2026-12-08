@@ -430,7 +430,7 @@ let param_action_gens =
     ("sizeof", Pack sizeof);
     ("codec_where", Pack codec_where);
     ("field_constraint", Pack field_constraint);
-    ("field_int", Pack field_int);
+    ("field_sum", Pack field_sum);
     ("self_int64", Pack self_int64);
     ("rest_bytes", Pack rest_bytes);
     ("param_input", Pack param_input);

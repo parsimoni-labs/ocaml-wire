@@ -155,7 +155,7 @@ let member_c_type mk =
 
 let test_visitor_member_c_types () =
   let id t = map ~decode:Fun.id ~encode:Fun.id t in
-  let static t _ = Field.optional "a" ~present:Expr.true_ t in
+  let static t _ = Field.optional "a" ~present:(Expr.bool true) t in
   let gated t g = Field.optional "a" ~present:Expr.(g <> int 0) t in
   let gated_or t d g =
     Field.optional_or "a" ~present:Expr.(g <> int 0) ~default:d t
@@ -168,7 +168,7 @@ let test_visitor_member_c_types () =
   check "map uint64" "uint64_t" (member_c_type (plain (id uint64)));
   check "enum uint8" "uint8_t" (member_c_type (plain (enum "E" ev uint8)));
   check "enum uint16" "uint16_t" (member_c_type (plain (enum "E" ev uint16be)));
-  let refined t _ = Field.v "a" ~where:(fun _ -> Expr.true_) t in
+  let refined t _ = Field.v "a" ~where:(fun _ -> Expr.bool true) t in
   check "where uint16" "uint16_t" (member_c_type (refined uint16));
   check "where uint64" "uint64_t" (member_c_type (refined uint64));
   check "static optional uint8" "uint8_t" (member_c_type (static uint8));

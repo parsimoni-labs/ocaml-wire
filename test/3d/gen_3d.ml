@@ -29,7 +29,7 @@ let bitfields () =
             (Action.on_success
                [
                  Action.assign outx (field_ref f_x);
-                 Action.return_bool Expr.true_;
+                 Action.return_bool (Expr.bool true);
                ])
           (type_ref "BF");
       ]

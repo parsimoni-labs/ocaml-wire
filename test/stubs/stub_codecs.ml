@@ -239,8 +239,8 @@ module Absent = struct
       Codec.
         [
           (Field.v "x" uint8 $ fun (x, _, _) -> x);
-          ( Field.optional "gone" ~present:(bool false) uint8 $ fun (_, g, _) ->
-            g );
+          ( Field.optional "gone" ~present:(Expr.bool false) uint8
+          $ fun (_, g, _) -> g );
           (Field.v "y" uint16be $ fun (_, _, y) -> y);
         ]
 end

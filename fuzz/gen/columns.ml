@@ -283,7 +283,7 @@ let where8_group =
           columns =
             [
               int_column p
-                ~where:(fun _ -> Wire.Expr.true_)
+                ~where:(fun _ -> Wire.Expr.bool true)
                 Wire.uint8 ~of_int:Wire.UInt8.v ~to_int:Wire.UInt8.to_int;
             ];
           cells = one_int 0 256;

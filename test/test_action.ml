@@ -103,7 +103,7 @@ let test_return_true () =
     v "RetTrue" Fun.id
       [
         Field.v "x"
-          ~action:(Action.on_success [ Action.return_bool Expr.true_ ])
+          ~action:(Action.on_success [ Action.return_bool (Expr.bool true) ])
           uint8
         $ Fun.id;
       ]
@@ -117,7 +117,7 @@ let test_return_false () =
     v "RetFalse" Fun.id
       [
         Field.v "x"
-          ~action:(Action.on_success [ Action.return_bool Expr.false_ ])
+          ~action:(Action.on_success [ Action.return_bool (Expr.bool false) ])
           uint8
         $ Fun.id;
       ]
@@ -397,7 +397,8 @@ let test_return_short_circuits () =
       [
         Field.v "x"
           ~action:
-            (Action.on_success [ Action.return_bool Expr.true_; Action.abort ])
+            (Action.on_success
+               [ Action.return_bool (Expr.bool true); Action.abort ])
           uint8
         $ Fun.id;
       ]

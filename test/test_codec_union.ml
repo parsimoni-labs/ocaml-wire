@@ -247,11 +247,11 @@ let sized_codec ~length =
         ( Field.union "Body" ~on:f_kind ~casetype:"UnionSizedBody"
             [
               case ~index:(UInt8.v 1)
-                (byte_array ~size:(Field.int f_length))
+                (byte_array ~size:(Field.ref f_length))
                 ~inject:(fun v -> `Known v)
                 ~project:(function `Known v -> Some v | _ -> None);
               default
-                (byte_array ~size:Expr.(Field.int f_length - int 1))
+                (byte_array ~size:Expr.(Field.ref f_length - int 1))
                 ~inject:(fun tag v -> `Other (tag, v))
                 ~project:(function
                   | `Other (tag, v) -> Some (tag, v) | _ -> None);
@@ -327,7 +327,7 @@ let test_inline_sized () =
             (casetype "InlineBody" uint8
                [
                  case ~index:(UInt8.v 1)
-                   (byte_array ~size:Expr.(Field.int f_n - int 2))
+                   (byte_array ~size:Expr.(Field.ref f_n - int 2))
                    ~inject:(fun v -> `A v)
                    ~project:(function `A v -> Some v | _ -> None);
                  case ~index:(UInt8.v 2) uint16be
@@ -363,7 +363,7 @@ let test_sized_misplaced () =
     casetype "Reads" uint8
       [
         case ~index:(UInt8.v 1)
-          (byte_array ~size:(Field.int f_n))
+          (byte_array ~size:(Field.ref f_n))
           ~inject:Fun.id ~project:Option.some;
       ]
   in
