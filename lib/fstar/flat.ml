@@ -99,10 +99,11 @@ type item =
 
 and body = Codec_body of T.field list | Region_body of region
 
-(* The bytes to the end of the window, which 3D reads as [all_bytes]; a
-   NUL-terminated string, which 3D reads as [zeroterm], or in a region of
-   [n] bytes as [zeroterm-byte-size-at-most n]. *)
-and scan = All | Nul of int option
+(* The bytes to the end of the window, which 3D reads as [all_bytes], or
+   as [all_zeros] where each must be zero; a NUL-terminated string, which
+   3D reads as [zeroterm], or in a region of [n] bytes as
+   [zeroterm-byte-size-at-most n]. *)
+and scan = All | Zeros | Nul of int option
 
 and region = {
   size : int T.expr;
@@ -336,6 +337,7 @@ let rec layout group fields =
       | T.Pack_typ (T.Byte_array { size } | T.Byte_slice { size }) ->
           bytes size :: layout None rest
       | T.Pack_typ T.All_bytes -> Scan All :: layout None rest
+      | T.Pack_typ T.All_zeros -> Scan Zeros :: layout None rest
       | T.Pack_typ T.Zeroterm -> Scan (Nul None) :: layout None rest
       | T.Pack_typ (T.Zeroterm_at_most { size = T.Int n }) ->
           Scan (Nul (Some n)) :: layout None rest
@@ -616,6 +618,10 @@ let scan r ~lim c pos =
   let at = pos_text pos in
   match c with
   | All -> (Some lim, 0)
+  | Zeros ->
+      Fmt.pf r.ppf "if not (R.zeros_in s %s (%s - %s)) then invalid () else@\n"
+        at lim at;
+      (Some lim, 0)
   | Nul None ->
       let q = r.fresh "q" and p = r.fresh "p" in
       Fmt.pf r.ppf
@@ -988,8 +994,8 @@ let rec scans p items =
     items
 
 (* Whether [items] read a scan that tests its bytes, which the reading
-   states with WireGen.Runtime's [nul_in]. *)
-let tests items = scans (function Nul _ -> true | All -> false) items
+   states with WireGen.Runtime's [nul_in] or [zeros_in]. *)
+let tests items = scans (function Nul _ | Zeros -> true | All -> false) items
 
 (* Whether the check the generated code walks tests the sign of the
    record's offset before the scans of [items] that test their bytes: it
@@ -1122,6 +1128,39 @@ let all_bytes =
    (s, Seq.length s))\n\
   \          [SMTPat ((EP.parse_all_bytes <: LP.bare_parser EP.all_bytes) s)]\n\
   \  = ()\n"
+
+(* [all_zeros], every byte left where each is zero, for a reading that
+   reads it: by induction on the bytes, as LowParse's list of bytes each
+   filtered. *)
+let all_zeros =
+  "\n\
+   let zero_u8 = LowParse.Spec.Combinators.parse_filter \
+   LowParse.Spec.Int.parse_u8 EP.is_zero\n\n\
+   #push-options \"--fuel 1 --ifuel 2 --z3rlimit 50\"\n\
+   let rec zeros_parse (s:LP.bytes)\n\
+  \  : Lemma (ensures (match LP.parse (LowParse.Spec.List.parse_list zero_u8) \
+   s with\n\
+  \                    | None -> R.zeros_in s 0 (Seq.length s) == false\n\
+  \                    | Some (_, k) -> R.zeros_in s 0 (Seq.length s) == true \
+   /\\ k == Seq.length s))\n\
+  \          (decreases (Seq.length s))\n\
+  \  = LowParse.Spec.List.parse_list_eq zero_u8 s;\n\
+  \    if Seq.length s > 0 then begin\n\
+  \      LowParse.Spec.Combinators.parse_filter_eq LowParse.Spec.Int.parse_u8 \
+   EP.is_zero s;\n\
+  \      LowParse.Spec.Int.parse_u8_spec' s;\n\
+  \      zeros_parse (Seq.slice s 1 (Seq.length s))\n\
+  \    end\n\
+   #pop-options\n\n\
+   let zeros_eq (s:LP.bytes)\n\
+  \  : Lemma (ensures (match LP.parse EP.parse_all_zeros s with\n\
+  \                    | None -> R.zeros_in s 0 (Seq.length s) == false\n\
+  \                    | Some (_, k) -> R.zeros_in s 0 (Seq.length s) == true \
+   /\\ k == Seq.length s))\n\
+  \          [SMTPatOr [[SMTPat (LP.parse EP.parse_all_zeros s)];\n\
+  \                     [SMTPat ((EP.parse_all_zeros <: LP.bare_parser \
+   EP.all_zeros) s)]]]\n\
+  \  = zeros_parse s\n"
 
 (* [zeroterm], the bytes up to the first zero, that one included, for a
    reading that reads it: by induction on the bytes, as LowParse's list up
@@ -1256,6 +1295,7 @@ let implementation ~codec ~m ~tag ~outputs items =
         (combinators
         ^ (if reads is_bytes items then byte_values else "")
         ^ (if scans (( = ) All) items then all_bytes else "")
+        ^ (if scans (( = ) Zeros) items then all_zeros else "")
         ^
         if scans (function Nul _ -> true | _ -> false) items then nul_terminated
         else "")
