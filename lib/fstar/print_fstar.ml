@@ -16,133 +16,50 @@ let header = Flat.header
 let fns_of (m : Ir.modl) =
   List.filter_map (function Ir.Fn f -> Some f | _ -> None) m.items
 
-(* {2 Submodules} An F* module holds no submodule: a function of the
-   submodule of a record a field holds is printed in the module, as
-   [inner__refused] for [Inner.refused], where none of its types is one the
-   submodule defines (which the module would read as its own). Its calls
-   into the submodule, and the module's, call it by that name. *)
-
-let sub_fn sub f = String.uncapitalize_ascii sub ^ "__" ^ f
-
-let rec mentions names (t : Ir.ty) =
-  match t with
-  | Named n -> List.mem n names
-  | Array t | Ref t | Option t | List t -> mentions names t
-  | Tuple ts -> List.exists (mentions names) ts
-  | Result (a, b) -> mentions names a || mentions names b
-  | Fun (ps, r) ->
-      List.exists (fun (_, t) -> mentions names t) ps || mentions names r
-  | _ -> false
-
-let rec exists_node p (e : Ir.t) =
-  p e
-  ||
-  let found = ref false in
-  ignore
-    (Ir.map
-       (fun c ->
-         if (not !found) && exists_node p c then found := true;
-         c)
-       e);
-  !found
-
-let rec rename_calls rn (e : Ir.t) : Ir.t =
-  match e with
-  | Call (g, args) ->
-      let g = Option.value ~default:g (rn g) in
-      Call (g, List.map (fun (l, a) -> (l, rename_calls rn a)) args)
-  | e -> Ir.map (rename_calls rn) e
-
-(* The records and types of the submodule [n], by their paths, and the
-   functions F* can print, by their names in the module: none of their
-   types is a variant the submodule defines. *)
-let sub_items n items =
-  let types =
-    List.filter_map
-      (function Ir.Variant { name; _ } -> Some name | _ -> None)
-      items
-  in
-  let own =
-    List.filter_map
-      (function Ir.Fn (f : Ir.fn) -> Some f.name | _ -> None)
-      items
-  in
-  let local g = if List.mem g own then Some (sub_fn n g) else None in
-  let printable (f : Ir.fn) =
-    (not (mentions types f.ret))
-    && List.for_all
-         (fun (_, (v : Ir.var)) -> not (mentions types v.ty))
-         f.params
-    && not
-         (exists_node
-            (function
-              | Ir.Var v | Let (v, _, _) | Mut (v, _, _) -> mentions types v.ty
-              | Make (c, _) -> List.mem c types
-              | _ -> false)
-            f.body)
-  in
-  List.filter_map
-    (function
-      | Ir.Record r -> Some (Ir.Record { r with name = n ^ "." ^ r.name })
-      | Type t -> Some (Type { t with name = n ^ "." ^ t.name })
-      | Ir.Fn f when printable f ->
-          Some
-            (Ir.Fn
-               {
-                 f with
-                 name = sub_fn n f.name;
-                 body = rename_calls local f.body;
-               })
-      | _ -> None)
-    items
-
-(* The name in the module of [Sub.f], a function of one of [subs]. *)
-let qualified subs g =
-  match String.index_opt g '.' with
-  | None -> None
-  | Some i ->
-      let n = String.sub g 0 i in
-      let f = String.sub g (i + 1) (String.length g - i - 1) in
-      List.find_map
-        (fun (n', items) ->
-          if
-            n' = n
-            && List.exists
-                 (function Ir.Fn (x : Ir.fn) -> x.name = f | _ -> false)
-                 items
-          then Some (sub_fn n f)
-          else None)
-        subs
-
-(* [m] with the functions of its submodules F* can print among its own. *)
-let flatten (m : Ir.modl) =
-  let subs =
-    List.filter_map
-      (function Ir.Sub (n, items) -> Some (n, items) | _ -> None)
-      m.items
-  in
-  let items =
-    List.concat_map
-      (function
-        | Ir.Sub (n, items) as sub -> sub_items n items @ [ sub ]
-        | Ir.Fn f ->
-            [ Ir.Fn { f with body = rename_calls (qualified subs) f.body } ]
-        | item -> [ item ])
-      m.items
-  in
-  { m with items }
-
 let fn_named m name =
   List.find_opt (fun (f : Ir.fn) -> f.name = name) (fns_of m)
 
-(* The fold with a visitor and its walk of a window, [<fold>_within]. *)
+(* The fold with a visitor and its walk of a window, [<fold>_within]. The
+   module leaves out a fold no member calls, as where the loops call the
+   walk itself: the proof is then of the walk alone. *)
 let fold_of (m : Ir.modl) =
-  List.find_map
-    (fun (f : Ir.fn) ->
-      if List.exists (fun (_, v) -> is_fun v) f.params then
-        Option.map (fun w -> (f, w)) (fn_named m (f.name ^ "_within"))
-      else None)
-    (fns_of m)
+  let visits (f : Ir.fn) = List.exists (fun (_, v) -> is_fun v) f.params in
+  match
+    List.find_map
+      (fun (f : Ir.fn) ->
+        if visits f then
+          Option.map (fun w -> (Some f, w)) (fn_named m (f.name ^ "_within"))
+        else None)
+      (fns_of m)
+  with
+  | Some _ as fw -> fw
+  | None ->
+      List.find_map
+        (fun (w : Ir.fn) ->
+          match String.ends_with ~suffix:"_within" w.name with
+          | true when visits w ->
+              let fold = String.sub w.name 0 (String.length w.name - 7) in
+              if Option.is_none (fn_named m fold) then Some (None, w) else None
+          | _ -> None)
+        (fns_of m)
+
+(* The fold of [fw] applied to the buffer [b], and its lemma: its walk at
+   the buffer's length where the module leaves the fold out. *)
+let fold_app ~ox fw b =
+  match fw with
+  | Some (f : Ir.fn), _ -> Fmt.str "%s %s" f.name b
+  | None, (w : Ir.fn) ->
+      Fmt.str "%s %s %s" w.name b
+        (if ox then Fmt.str "(P.int64_of_int (P.length %s))" b
+         else Fmt.str "(P.length %s)" b)
+
+let fold_lemma ~ox fw b =
+  match fw with
+  | Some (f : Ir.fn), _ -> Fmt.str "%s_is_3d %s" f.name b
+  | None, (w : Ir.fn) ->
+      Fmt.str "%s_is_3d %s %s" w.name b
+        (if ox then Fmt.str "(P.int64_of_int (P.length %s))" b
+         else Fmt.str "(P.length %s)" b)
 
 let ends_with ~suffix s = String.ends_with ~suffix s
 
@@ -298,7 +215,7 @@ let owners sc (m : Ir.modl) =
           List.iter
             (function
               | Ir.Fn (f : Ir.fn) ->
-                  Hashtbl.replace sc.sowners (sub_fn n f.name) n
+                  Hashtbl.replace sc.sowners (Submodules.sub_fn n f.name) n
               | _ -> ())
             items
       | _ -> ())
@@ -406,7 +323,7 @@ type step = {
   codec : string;
   kind : kind;
   sc : scope;
-  fold : Ir.fn;
+  fold : Ir.fn option;  (** None where the module leaves it out. *)
   within : Ir.fn;
   args : string * string * string * string;
   wlength : string;
@@ -431,9 +348,9 @@ let names_runtime text =
   in
   go 0
 
-let step_of ~codec ~kind sc (fold : Ir.fn) (within : Ir.fn) =
-  match (param_names fold, param_names within) with
-  | [ _; _; _; _ ], [ buf; length; off; len; init ] ->
+let step_of ~codec ~kind sc (fold : Ir.fn option) (within : Ir.fn) =
+  match (Option.map param_names fold, param_names within) with
+  | (None | Some [ _; _; _; _ ]), [ buf; length; off; len; init ] ->
       {
         codec;
         kind;
@@ -448,7 +365,8 @@ let step_of ~codec ~kind sc (fold : Ir.fn) (within : Ir.fn) =
       fail_unsupported
         "the fold %s and %s: the theorem quantifies over (buf off len init) \
          and (buf length off len init)"
-        fold.name within.name
+        (match fold with Some f -> f.name | None -> "-")
+        within.name
 
 let step_theorem st =
   let ox = st.kind = Ox in
@@ -461,15 +379,21 @@ let step_theorem st =
      val %s_is_3d (%s:P.buf) (%s:%s{%s == %s})\n\
     \    (%s %s:P.int) (%s:S.t)\n\
     \  : Lemma (%s %s %s %s %s %s ==\n\
-    \           %s)\n\n\
-     val %s_is_3d (%s:P.buf) (%s %s:P.int) (%s:S.t)\n\
-    \  : Lemma (%s %s %s %s %s ==\n\
-    \           %s)\n"
+    \           %s)\n\
+     %s"
     st.within.name buf st.wlength
     (if ox then "P.int64" else "P.int")
     st.wlength (length_of ~ox buf) off len init st.within.name buf st.wlength
-    off len init statement st.fold.name buf off len init st.fold.name buf off
-    len init statement
+    off len init statement
+    (match st.fold with
+    | None -> ""
+    | Some fold ->
+        Fmt.str
+          "\n\
+           val %s_is_3d (%s:P.buf) (%s %s:P.int) (%s:S.t)\n\
+          \  : Lemma (%s %s %s %s %s ==\n\
+          \           %s)\n"
+          fold.name buf off len init fold.name buf off len init statement)
 
 let members_comment st members =
   let step = step_name st.kind in
@@ -499,17 +423,19 @@ let step_iface st ~outs members =
     (members_comment st members)
     (step_theorem st)
 
+(* The definitions the proof of the walk unfolds. *)
+let step_unfold st =
+  String.concat "; "
+    (List.map
+       (fun n -> Fmt.str "`%%%s.%s.%s" st.codec (step_name st.kind) n)
+       (st.within.name :: callees st.within)
+    @ [ Fmt.str "`%%%s.Flat.flat" st.codec; "`%visit" ])
+
 let step_impl st =
   let ox = st.kind = Ox in
   let buf, off, len, init = st.args in
   let step = step_name st.kind in
-  let unfold =
-    String.concat "; "
-      (List.map
-         (fun n -> Fmt.str "`%%%s.%s.%s" st.codec step n)
-         (st.within.name :: callees st.within)
-      @ [ Fmt.str "`%%%s.Flat.flat" st.codec; "`%visit" ])
-  in
+  let unfold = step_unfold st in
   (* The walk, and its lemma the fold's is, at the buffer's length. *)
   let at_length f =
     Fmt.str "%s %s %s %s %s %s" f buf (length_of ~ox buf) off len init
@@ -540,13 +466,15 @@ let step_impl st =
         \  step_is_flat %s %s %s %s;@\n\
         \  if %s < 0 || %s < 0 || %s + %s > P.length %s then ()@\n\
         \  else Flat.flat_is_3d (fun () -> S.invalid %s) (visit %s)@\n\
-        \         (Seq.slice %s %s (%s + %s))@\n\
-         @\n\
-         let %s_is_3d %s %s %s %s =@\n\
-        \  %s@\n"
+        \         (Seq.slice %s %s (%s + %s))@\n"
         buf off len init call flat call flat unfold st.within.name buf
         st.wlength off len init buf off len init off len off len buf init init
-        buf off off len st.fold.name buf off len init lemma)
+        buf off off len;
+      Option.iter
+        (fun (fold : Ir.fn) ->
+          Fmt.pf ppf "@\nlet %s_is_3d %s %s %s %s =@\n  %s@\n" fold.name buf off
+            len init lemma)
+        st.fold)
     ()
 
 let step_files ~codec ~kind ~outs (m : Ir.modl) =
@@ -560,7 +488,10 @@ let step_files ~codec ~kind ~outs (m : Ir.modl) =
   in
   let sc, printed, refused = step_items ~ox m in
   let st = step_of ~codec ~kind sc fold within in
-  let needed = (fold.name :: within.name :: callees fold) @ callees within in
+  let needed =
+    (match fold with Some f -> f.name :: callees f | None -> [])
+    @ (within.name :: callees within)
+  in
   let st =
     {
       st with
@@ -1071,7 +1002,7 @@ let xs_of w = String.concat " " (List.map snd w.sets)
 
 (* The theorem of a writer into a window of [need] bytes: the fold over
    [len] of its bytes. *)
-let need_theorem st (fold : Ir.fn) need =
+let need_theorem st fw need =
   let w = st.w in
   let slice b = Fmt.str "(Seq.slice %s %s (%s + len))" b w.pos w.pos in
   let reading b f =
@@ -1084,16 +1015,18 @@ let need_theorem st (fold : Ir.fn) need =
      value. *)\n\
      let %s_is_3d %s (len:P.int) (init:S.t)\n\
     \  : Lemma (requires %s%d <= len /\\ %s + len <= P.length %s)\n\
-    \          (ensures %s %s %s len init ==\n\
+    \          (ensures %s %s len init ==\n\
     \                   %s)\n\
-    \  = SP.%s_is_3d %s %s len init;\n\
+    \  = SP.%s %s len init;\n\
     \    Flat.flat_is_3d (fun () -> S.invalid init) (SP.visit init) %s;\n\
     \    assert (%s ==\n\
     \            %s)\n\
     \      by (T.norm [delta_only [%s]; zeta; iota; primops]; T.smt ())\n"
-    w.wfn.name (with_ w) w.wfn.name st.bs st.pre need w.pos w.buf fold.name
-    st.call w.pos (reading w.buf st.set) fold.name st.call w.pos (slice st.call)
-    (reading st.call "flat") (reading w.buf st.set)
+    w.wfn.name (with_ w) w.wfn.name st.bs st.pre need w.pos w.buf
+    (fold_app ~ox:st.ox fw st.call)
+    w.pos (reading w.buf st.set)
+    (fold_lemma ~ox:st.ox fw st.call)
+    w.pos (slice st.call) (reading st.call "flat") (reading w.buf st.set)
     (unfold st st.names [ "`%Flat.flat"; Fmt.str "`%%Flat.%s" st.set ])
 
 let to_end_slice w b = Fmt.str "(Seq.slice %s %s (P.length %s))" b w.pos w.buf
@@ -1389,7 +1322,7 @@ let reads_back st (m : Ir.modl) stored outs callee =
     \  = %s"
     w.wfn.name w.wfn.name st.bs (to_end_req st) back values proof
 
-let writer_theorem ~codec ~kind sc (m : Ir.modl) (fold : Ir.fn) outs ws w =
+let writer_theorem ~codec ~kind sc (m : Ir.modl) fold outs ws w =
   let st = stated ~codec ~kind sc m w in
   match w.region with
   | Need need -> need_theorem st fold need
@@ -1432,7 +1365,7 @@ let check_facts ~codec ~kind sc (m : Ir.modl) outs ws =
         else [])
       ws
 
-let writer_files ~codec ~kind ~outs sc (m : Ir.modl) (fold : Ir.fn) ws =
+let writer_files ~codec ~kind ~outs sc (m : Ir.modl) fold ws =
   let ws = List.filter (fun w -> Hashtbl.mem sc.sfns w.wfn.name) ws in
   match ws with
   | [] -> []
@@ -1844,14 +1777,14 @@ let fold_outputs ~wide fold =
     (outputs fold)
 
 let files ~codec (s : Wire.Private.Types.struct_) modules =
-  let modules = List.map (fun (t, m) -> (t, flatten m)) modules in
+  let modules = List.map (fun (t, m) -> (t, Submodules.flatten m)) modules in
   match
     let fold =
       match modules with
       | [] -> fail_unsupported "no module to prove"
       | (_, m) :: _ -> (
           match fold_of m with
-          | Some (f, _) -> f
+          | Some (_, within) -> within
           | None -> fail_unsupported "%s: no fold with a visitor" m.Ir.name)
     in
     let outs = fold_outputs ~wide:(Flat.wide s) fold in
@@ -1868,7 +1801,7 @@ let files ~codec (s : Wire.Private.Types.struct_) modules =
     let per_target (t, (m : Ir.modl)) =
       let kind = kind_of t in
       let sc, step = step_files ~codec ~kind ~outs m in
-      let fold, _ = Option.get (fold_of m) in
+      let fold = Option.get (fold_of m) in
       step
       @ frame_files ~codec ~kind sc m
       @ writer_files ~codec ~kind ~outs sc m fold (writers m outs)
@@ -1890,7 +1823,11 @@ let member_theorems ~kind (m : Ir.modl) sc outs (f : Ir.fn) =
   let proof name = (match kind with Stock -> "" | Ox -> "Ox") ^ name in
   let fold =
     match fold_of m with
-    | Some (fold, within) when f.name = fold.name || f.name = within.name ->
+    | Some (fold, within)
+      when f.name = within.name
+           || Option.fold ~none:false
+                ~some:(fun (g : Ir.fn) -> f.name = g.name)
+                fold ->
         [ proof "StepProof" ]
     | _ -> []
   in
@@ -1932,11 +1869,11 @@ let coverage (s : Wire.Private.Types.struct_) modules =
       | exception Refused why -> ("Rust", [ (m.name, Refused why) ])
       | kind ->
           let listed = m in
-          let m = flatten m in
+          let m = Submodules.flatten m in
           let sc, _, refused = step_items ~ox:(kind = Ox) m in
           let outs =
             match fold_of m with
-            | Some (f, _) -> ( try fold_outputs ~wide f with Refused _ -> [])
+            | Some (_, w) -> ( try fold_outputs ~wide w with Refused _ -> [])
             | None -> []
           in
           let theorems = member_theorems ~kind m sc outs in

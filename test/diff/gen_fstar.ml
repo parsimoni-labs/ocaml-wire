@@ -123,6 +123,17 @@ let proof ~ox ~held ~coverage r op : Fstar_case.proof =
   match calls r op with
   | Error why -> Refuse why
   | Ok calls -> (
+      (* The module leaves out a fold no member calls, its loops calling
+         the walk of a window itself, which the scans then call. *)
+      let calls =
+        List.map
+          (fun n ->
+            let within = n ^ "_within" in
+            if op = "scans" && (not (List.mem n held)) && List.mem within held
+            then within
+            else n)
+          calls
+      in
       match
         List.filter
           (fun n -> not (List.mem n held))
