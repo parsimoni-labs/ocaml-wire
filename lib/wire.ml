@@ -20,10 +20,6 @@ let param_c_type (p : param) =
 
 let _field_ref = Types.ref
 let map ~decode ~encode inner = Types.map decode encode inner
-
-let bool (b : Stdlib.Bool.t) : _ Types.expr =
-  if b then Types.true_ else Types.false_
-
 let bit = Types.bool
 let empty = Types.unit
 let fixed_size = Types.field_wire_size
@@ -196,8 +192,6 @@ let bits ?(bit_order = Types.Msb_first) ~width bf =
 module Expr = struct
   include Types.Expr
 
-  let true_ = Types.true_
-  let false_ = Types.false_
   let bool b = if b then Types.true_ else Types.false_
 end
 

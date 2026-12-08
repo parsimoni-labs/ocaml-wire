@@ -16,7 +16,7 @@ returning a typ.
 
   $ cat > probe.ml << 'EOF'
   > open Wire
-  > let _ = array ~len:(int 4) (Wire.optional Expr.true_ uint8)
+  > let _ = array ~len:(int 4) (Wire.optional (Expr.bool true) uint8)
   > EOF
   $ dune build probe.exe 2>&1 | grep 'Unbound value' | tr -d '"'
   Error: Unbound value Wire.optional
@@ -25,7 +25,7 @@ returning a typ.
 
   $ cat > probe.ml << 'EOF'
   > open Wire
-  > let _ = array ~len:(int 2) (Wire.optional_or Expr.true_ ~default:0 uint8)
+  > let _ = array ~len:(int 2) (Wire.optional_or (Expr.bool true) ~default:0 uint8)
   > EOF
   $ dune build probe.exe 2>&1 | grep 'Unbound value' | tr -d '"'
   Error: Unbound value Wire.optional_or

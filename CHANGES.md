@@ -184,6 +184,11 @@ experimental. everparse-asn1 and evercddl verify them.
   failed in `Everparse.project` or 3d.exe, or gave the C and OCaml different
   answers (#526, #527, #529, @samoht)
 
+- `Wire.Field.int` is removed: use `Field.ref`, the same expression (@samoht)
+
+- `Wire.bool`, `Wire.Expr.true_` and `Wire.Expr.false_` are removed: use
+  `Expr.bool b`, the same constant (@samoht)
+
 ### Added
 
 - The size of a case body in `Wire.casetype` or `Field.union` can depend on

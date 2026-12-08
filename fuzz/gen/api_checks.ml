@@ -393,9 +393,10 @@ let check_metadata_helpers () =
 
 let public_raw_struct () =
   let len_field =
-    Wire.Private.Everparse.Raw.field "Len" ~constraint_:Wire.Expr.true_
+    Wire.Private.Everparse.Raw.field "Len" ~constraint_:(Wire.Expr.bool true)
       ~action:
-        (Wire.Action.on_success [ Wire.Action.return_bool Wire.Expr.true_ ])
+        (Wire.Action.on_success
+           [ Wire.Action.return_bool (Wire.Expr.bool true) ])
       Wire.uint8
   in
   let data_field = Wire.Private.Everparse.Raw.field "Data" Wire.all_bytes in

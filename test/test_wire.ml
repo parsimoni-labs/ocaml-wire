@@ -1237,7 +1237,7 @@ let test_of_string_truncated_variable_codec () =
    offset that depends on a length; [decode] bounds-checks before validating,
    but [View.check] runs the check kernel directly. *)
 let test_validate_short_buffer_no_crash () =
-  let len = Field.v "Len" ~where:(fun _ -> Expr.true_) uint8 in
+  let len = Field.v "Len" ~where:(fun _ -> Expr.bool true) uint8 in
   let data = Field.v "Data" (byte_array ~size:(Field.ref len)) in
   let c =
     Codec.v "VShort" (fun l d -> (l, d)) Codec.[ len $ fst; data $ snd ]

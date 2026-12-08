@@ -807,7 +807,7 @@ let test_der_outside_nested () =
         Codec.[ Field.v "b" (nested_at_most ~size:(int 3) der) $ Fun.id ]);
   rejects ~msg:"holds a DER codec outside nested ~size" (fun () ->
       Codec.v "Opt" Fun.id
-        Codec.[ Field.optional "b" ~present:(bool true) der $ Fun.id ]);
+        Codec.[ Field.optional "b" ~present:(Expr.bool true) der $ Fun.id ]);
   builds (fun () ->
       Codec.v "Nested" Fun.id
         Codec.[ Field.v "b" (nested ~size:(int 3) der) $ Fun.id ])

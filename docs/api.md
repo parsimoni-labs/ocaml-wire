@@ -27,8 +27,8 @@ reads at a constant offset, and that shape is what makes the module fast
 | Step | Values |
 |---|---|
 | Describe: types | `uint8` ... `uint64be`, `int8` ... `int64be`, `float32` ... `float64be`, `uint`, `uint_var`, `bits`, `bit`, `map`, `lookup`, `enum`, `enum_open`, `variants`, `casetype`, `case`, `default`, `array`, `array_seq`, `byte_array`, `byte_array_where`, `byte_slice`, `rest_bytes`, `zeroterm`, `zeroterm_at_most`, `all_bytes`, `all_zeros`, `empty`, `nested`, `nested_at_most`, `codec`, `fixed_size` |
-| Describe: fields | `Field.v`, `Field.optional`, `Field.optional_or`, `Field.repeat`, `Field.repeat_seq`, `Field.union`, `Field.anon`, `Field.ref`, `Field.int`, `Field.int64`, `Field.name`, `Field.typ`, `Field.where`, `Field.action`, `Field.doc` |
-| Describe: constraints and sizes | `Field.v ~where`, `Expr.*`, `int`, `bool`, `sizeof`, `sizeof_this`, `is_finite`, `is_nan`, `Param.input`, `Param.output`, `Param.expr`, `Action.*` |
+| Describe: fields | `Field.v`, `Field.optional`, `Field.optional_or`, `Field.repeat`, `Field.repeat_seq`, `Field.union`, `Field.anon`, `Field.ref`, `Field.int64`, `Field.name`, `Field.typ`, `Field.where`, `Field.action`, `Field.doc` |
+| Describe: constraints and sizes | `Field.v ~where`, `Expr.*`, `int`, `sizeof`, `sizeof_this`, `is_finite`, `is_nan`, `Param.input`, `Param.output`, `Param.expr`, `Action.*` |
 | Describe: the record | `Codec.( $ )`, `Codec.v`, `Codec.layer`, `Codec.opt_layer`, `Codec.( / )`, `Codec.( // )`, `Codec.name`, `Codec.rename`, `Codec.doc`, `Codec.min_size`, `Codec.fixed_size`, `Ascii.of_codec` |
 | Check | `View.check`, `Codec.env`, `Param.bind`, `Error.t` |
 | Use: in place | `View.get`, `View.set`, `View.sub` |

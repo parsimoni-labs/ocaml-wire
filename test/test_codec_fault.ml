@@ -307,7 +307,7 @@ let test_after_span () =
   check (span_then v) "\001a\007" "v@2 enum";
   let l = Field.v "l" (lookup [ `A; `B ] uint8) in
   check (span_then l) "\001a\007" "l@2 invalid tag: 7";
-  let w = Field.v "w" ~where:(fun _ -> Expr.false_) uint16be in
+  let w = Field.v "w" ~where:(fun _ -> Expr.bool false) uint16be in
   check (span_then w) "\001a\000\000" "w@2 field";
   let c = Field.v "c" ~where:(fun _ -> Expr.(Field.ref f_slen = int 5)) uint8 in
   check (span_then c) "\001a\000" "c@2 field";

@@ -767,7 +767,7 @@ let test_optional_or () =
        (P.of_u16 c2)) else 51966)";
     ];
   let absent =
-    Wire.Field.optional_or "v" ~present:Wire.Expr.false_
+    Wire.Field.optional_or "v" ~present:(Wire.Expr.bool false)
       ~default:(Wire.UInt8.v 42) Wire.uint8
   in
   let c = Wire.Codec.(v "Absent" (fun v -> v) [ (absent $ fun v -> v) ]) in

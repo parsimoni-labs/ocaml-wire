@@ -710,14 +710,15 @@ let gated_span_cases n =
     (fun (name, typ, payload) ->
       [
         validate_case ("optional(true)/" ^ name)
-          (fun n -> optional_family "OptT" ~present:Expr.true_ (typ n))
+          (fun n -> optional_family "OptT" ~present:(Expr.bool true) (typ n))
           payload n;
         validate_case ("optional(gate)/" ^ name)
           (fun n -> optional_family "OptG" ~present:gate_is_set (typ n))
           payload n;
         validate_case
           ("optional_or(true)/" ^ name)
-          (fun n -> optional_or_family "OptOrT" ~present:Expr.true_ (typ n))
+          (fun n ->
+            optional_or_family "OptOrT" ~present:(Expr.bool true) (typ n))
           payload n;
         validate_case
           ("optional_or(gate)/" ^ name)

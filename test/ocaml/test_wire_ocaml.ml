@@ -352,11 +352,11 @@ let test_digest () =
   in
   differ "lsr and lsr64"
     (two uint64 uint64 (fun x y ->
-         Expr.(Field.int x lsr int 1 = Field.int y lsr int 1)))
+         Expr.(Field.ref x lsr int 1 = Field.ref y lsr int 1)))
     (two uint64 uint64 (fun x y ->
          Expr.(lsr64 (Field.int64 x) (int 1) = lsr64 (Field.int64 y) (int 1))));
   differ "a reference as an int and as an int64"
-    (two uint64 uint64 (fun x y -> Expr.(Field.int x = Field.int y)))
+    (two uint64 uint64 (fun x y -> Expr.(Field.ref x = Field.ref y)))
     (two uint64 uint64 (fun x y -> Expr.(Field.int64 x = Field.int64 y)))
 
 (* A signed field refined against a negative literal projects to 3D, so the

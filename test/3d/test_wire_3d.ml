@@ -922,7 +922,7 @@ let diff_union_sized_codec =
   let open Wire in
   let f_length = Field.v "length" uint8 in
   let f_kind = Field.v "kind" uint8 in
-  let body_size = Expr.(Field.int f_length - int 1) in
+  let body_size = Expr.(Field.ref f_length - int 1) in
   Codec.v "UnionSized"
     (fun length kind body tail -> (length, kind, body, tail))
     Codec.
@@ -932,7 +932,7 @@ let diff_union_sized_codec =
         ( Field.union "body" ~on:f_kind ~casetype:"UnionSizedBody"
             [
               case ~index:(UInt8.v 1)
-                (byte_array ~size:(Field.int f_length))
+                (byte_array ~size:(Field.ref f_length))
                 ~inject:(fun v -> `Known v)
                 ~project:(function `Known v -> Some v | _ -> None);
               default
@@ -957,7 +957,7 @@ let diff_inline_sized_codec =
             (casetype "InlineBody" uint8
                [
                  case ~index:(UInt8.v 1)
-                   (byte_array ~size:Expr.(Field.int f_n - int 2))
+                   (byte_array ~size:Expr.(Field.ref f_n - int 2))
                    ~inject:(fun v -> `A v)
                    ~project:(function `A v -> Some v | _ -> None);
                  case ~index:(UInt8.v 2) uint16be

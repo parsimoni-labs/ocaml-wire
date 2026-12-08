@@ -331,12 +331,13 @@ let test_set_refusal_leaves_buffer_untouched () =
    both flavours and both gates against what decode returns. *)
 let test_view_static_optional_agrees_with_decode () =
   let f_len =
-    Field.optional_or "Len" ~present:Expr.true_ ~default:UInt8.zero uint8
+    Field.optional_or "Len" ~present:(Expr.bool true) ~default:UInt8.zero uint8
   in
-  let f_on = Field.optional "On" ~present:Expr.true_ uint8 in
-  let f_off = Field.optional "Off" ~present:Expr.false_ uint8 in
+  let f_on = Field.optional "On" ~present:(Expr.bool true) uint8 in
+  let f_off = Field.optional "Off" ~present:(Expr.bool false) uint8 in
   let f_or_off =
-    Field.optional_or "OrOff" ~present:Expr.false_ ~default:(UInt8.v 7) uint8
+    Field.optional_or "OrOff" ~present:(Expr.bool false) ~default:(UInt8.v 7)
+      uint8
   in
   let f_data = Field.v "Data" (byte_array ~size:(Field.ref f_len)) in
   let cf_len = Codec.(f_len $ fun (l, _, _, _, _) -> l) in

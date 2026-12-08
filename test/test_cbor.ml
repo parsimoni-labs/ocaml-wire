@@ -863,7 +863,7 @@ let test_cbor_outside_nested () =
         Codec.[ Field.v "b" (nested_at_most ~size:(int 1) cbor) $ Fun.id ]);
   rejects ~msg:"holds a CBOR codec outside nested ~size" (fun () ->
       Codec.v "Opt" Fun.id
-        Codec.[ Field.optional "b" ~present:(bool true) cbor $ Fun.id ]);
+        Codec.[ Field.optional "b" ~present:(Expr.bool true) cbor $ Fun.id ]);
   builds (fun () ->
       Codec.v "Nested" Fun.id
         Codec.[ Field.v "b" (nested ~size:(int 1) cbor) $ Fun.id ])

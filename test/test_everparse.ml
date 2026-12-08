@@ -204,7 +204,7 @@ let test_3d_arith_constraint_widens () =
   let f_a = Field.v "a" uint8 in
   let f_b =
     Field.v "b" uint8 ~where:(fun b ->
-        Expr.(Field.int f_a + Field.ref b <= int 10))
+        Expr.(Field.ref f_a + Field.ref b <= int 10))
   in
   let c = Codec.v "Arith" (fun a b -> (a, b)) Codec.[ f_a $ fst; f_b $ snd ] in
   let output =
@@ -719,7 +719,8 @@ let test_3d_static_optional_transparent () =
   let opt inner =
     Codec.v "Opt"
       (fun v -> v)
-      Codec.[ (Field.optional "o" ~present:Expr.true_ inner $ fun v -> v) ]
+      Codec.
+        [ (Field.optional "o" ~present:(Expr.bool true) inner $ fun v -> v) ]
   in
   let out_ba =
     to_3d
@@ -747,7 +748,8 @@ let test_3d_absent_optional_projects_to_unit () =
   let c inner =
     Codec.v "AbsentOpt"
       (fun v -> v)
-      Codec.[ (Field.optional "o" ~present:Expr.false_ inner $ fun v -> v) ]
+      Codec.
+        [ (Field.optional "o" ~present:(Expr.bool false) inner $ fun v -> v) ]
   in
   let out =
     to_3d
@@ -1202,7 +1204,10 @@ let test_3d_on_act_drops_bool_return () =
     Field.v "v" uint8
       ~action:
         (Action.on_act
-           [ Action.assign out (Field.ref f_v); Action.return_bool Expr.true_ ])
+           [
+             Action.assign out (Field.ref f_v);
+             Action.return_bool (Expr.bool true);
+           ])
   in
   let codec = Codec.v "ActOnAct" (fun v -> v) Codec.[ (f $ fun v -> v) ] in
   let out3d =
@@ -1237,7 +1242,9 @@ let test_3d_on_success_conditional_return () =
         (Action.on_success
            [
              Action.assign out (Field.ref f_v);
-             Action.if_ Expr.true_ [ Action.return_bool Expr.true_ ] None;
+             Action.if_ (Expr.bool true)
+               [ Action.return_bool (Expr.bool true) ]
+               None;
            ])
   in
   let codec = Codec.v "ActIf" (fun v -> v) Codec.[ (f $ fun v -> v) ] in
@@ -1341,7 +1348,7 @@ let test_schema_authoritative () =
         [
           f $ fst;
           Field.v "b" uint8 ~where:(fun b ->
-              Expr.(Field.int f + Field.ref b <> int (-1)))
+              Expr.(Field.ref f + Field.ref b <> int (-1)))
           $ snd;
         ]
   in

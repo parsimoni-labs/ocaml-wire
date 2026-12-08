@@ -78,7 +78,9 @@ let test_identities () =
     Reduce.(
       pair
         (pair (sum (Field.ref f_seq)) (min (Field.ref f_seq)))
-        (pair (max (Field.ref f_seq)) (pair (any Expr.true_) (all Expr.false_))))
+        (pair
+           (max (Field.ref f_seq))
+           (pair (any (Expr.bool true)) (all (Expr.bool false)))))
   in
   match View.reduce codec r Bytes.empty with
   | Ok ((sum, min), (max, (any, all))) ->

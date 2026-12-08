@@ -695,11 +695,13 @@ let test_no_setter_e2e () =
           [ name ^ ".c"; name ^ "_Fields.c"; name ^ "Wrapper.c"; "test.c" ])
   in
   check "NoSetterOpt"
-    Codec.[ (Field.optional "x" ~present:Expr.false_ uint8 $ fun () -> None) ];
+    Codec.
+      [ (Field.optional "x" ~present:(Expr.bool false) uint8 $ fun () -> None) ];
   check "NoSetterOr"
     Codec.
       [
-        ( Field.optional_or "x" ~present:Expr.false_ ~default:UInt8.zero uint8
+        ( Field.optional_or "x" ~present:(Expr.bool false) ~default:UInt8.zero
+            uint8
         $ fun () -> UInt8.zero );
       ]
 

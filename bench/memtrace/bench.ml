@@ -87,7 +87,7 @@ let opt_codec_present =
       [
         (Wire.Field.v "Hdr" Wire.uint16be $ fun r -> r.hdr);
         (Wire.Field.v "Data" Wire.uint16be $ fun r -> r.data);
-        ( Wire.Field.optional "FECF" ~present:(Wire.bool true) Wire.uint16be
+        ( Wire.Field.optional "FECF" ~present:(Wire.Expr.bool true) Wire.uint16be
         $ fun r -> r.fecf );
       ]
 

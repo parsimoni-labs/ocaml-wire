@@ -725,11 +725,7 @@ let uint_var7_big_edges =
     ]
 
 let optional ?(name = "_opt") ?(present = true) inner =
-  let f =
-    Wire.Field.optional
-      ~present:(if present then Wire.Expr.true_ else Wire.Expr.false_)
-      "v" inner.typ
-  in
+  let f = Wire.Field.optional ~present:(Wire.Expr.bool present) "v" inner.typ in
   let codec = Wire.Codec.v name (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ] in
   let typ = Wire.codec codec in
   let wrap = if present then fun v -> Some v else fun _ -> None in
@@ -752,9 +748,8 @@ let optional ?(name = "_opt") ?(present = true) inner =
 
 let optional_or ?(name = "_opt_or") ?(present = true) ~default inner =
   let f =
-    Wire.Field.optional_or
-      ~present:(if present then Wire.Expr.true_ else Wire.Expr.false_)
-      ~default "v" inner.typ
+    Wire.Field.optional_or ~present:(Wire.Expr.bool present) ~default "v"
+      inner.typ
   in
   let codec = Wire.Codec.v name (fun v -> v) Wire.Codec.[ (f $ fun v -> v) ] in
   let typ = Wire.codec codec in
@@ -1311,15 +1306,14 @@ let field_constraint =
     ~positive:Alcobar.[ Alcobar.range ~min:0 4; Alcobar.uint8 ]
     ~adversarial:Alcobar.[ Alcobar.range ~min:4 0xFC; Alcobar.uint8 ]
 
-(* [Field.int] is a second public way to reference an integer-valued field in
-   expressions. Keep it separate from the [Field.ref]-heavy cases. *)
-let field_int =
+(* A field's [~where] may read the field itself and an earlier field. *)
+let field_sum =
   let f_a = Wire.Field.v "a" Wire.uint8 in
   let f_b =
     Wire.Field.v "b" Wire.uint8 ~where:(fun b ->
-        Wire.Expr.(Wire.Field.int f_a + Wire.Field.ref b < Wire.int 10))
+        Wire.Expr.(Wire.Field.ref f_a + Wire.Field.ref b < Wire.int 10))
   in
-  u8_pair_record "_field_int" f_a f_b
+  u8_pair_record "_field_sum" f_a f_b
     ~positive:Alcobar.[ Alcobar.range ~min:0 5; Alcobar.range ~min:0 5 ]
     ~adversarial:Alcobar.[ Alcobar.range ~min:10 0xF6; Alcobar.uint8 ]
 
