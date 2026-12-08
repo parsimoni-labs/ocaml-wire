@@ -100,15 +100,54 @@ let test_int64_input_binding_range () =
          (-1L, false);
          (Int64.min_int, false);
        ]);
+  (* 3D reads an [int64] parameter as a [UINT64]: a negative one is over
+     [max_int], as a [uint64] with its top bit set is. *)
   check int64be
     [
       (0L, true);
-      (-1L, true);
-      (Int64.of_int min_int, true);
       (Int64.of_int max_int, true);
       (too_large, false);
-      (Int64.pred (Int64.of_int min_int), false);
+      (-1L, false);
+      (Int64.of_int min_int, false);
+      (Int64.min_int, false);
     ]
+
+(* A negative [int64] has one integer view, the one 3D reads from its eight
+   bytes: the unsigned bit pattern, which no native int holds. A constraint
+   compares those bits, and a parameter cannot be bound to one. *)
+let test_negative_int64 () =
+  let x =
+    Field.v "x" int64be ~where:(fun x -> Expr.(Field.int64 x = int64 (-1L)))
+  in
+  let c = Codec.v "Neg" Fun.id Codec.[ x $ Fun.id ] in
+  let ones = Bytes.make 8 '\xff' in
+  Alcotest.(check (result int64 string))
+    "constraint on -1" (Ok (-1L))
+    (string_error (Codec.decode c ones ~off:0));
+  let projected =
+    to_3d (Wire.Private.Everparse.module_ (Everparse.project c))
+  in
+  Alcotest.(check bool)
+    "3D compares the bit pattern" true
+    (contains ~sub:"(x == 18446744073709551615uL)" projected);
+  Alcotest.(check (option int))
+    "no native int view" None
+    (Wire.Private.Eval.int_of int64be (-1L));
+  let p = Param.input "neg" int64be in
+  let field =
+    Field.v "value" uint8 ~where:(fun _ -> Expr.(Param.expr p >= int 0))
+  in
+  let codec = Codec.v "NegParam" Fun.id Codec.[ field $ Fun.id ] in
+  Alcotest.(check bool)
+    "3D reads the parameter unsigned" true
+    (contains ~sub:"(UINT64BE neg)"
+       (to_3d (Wire.Private.Everparse.module_ (Everparse.project codec))));
+  match Param.bind p (-1L) (Codec.env codec) with
+  | _ -> Alcotest.fail "bound a parameter no native int holds"
+  | exception Invalid_argument message ->
+      Alcotest.(check bool)
+        "names the parameter" true
+        (contains ~sub:"neg" message)
 
 let test_signed32_input_binding_range () =
   let p = Param.input "signed_limit" int32be in
@@ -735,6 +774,7 @@ let suite =
         test_wide_input_binding_error;
       Alcotest.test_case "int64 input binding range" `Quick
         test_int64_input_binding_range;
+      Alcotest.test_case "negative int64" `Quick test_negative_int64;
       Alcotest.test_case "signed32 input binding range" `Quick
         test_signed32_input_binding_range;
       Alcotest.test_case "output binding" `Quick test_output_binding;

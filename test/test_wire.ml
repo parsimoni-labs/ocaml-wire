@@ -1177,6 +1177,15 @@ let test_bit_over_carrier_base () =
   Alcotest.(check string) "encode true" "\x00\x00\x00\x01" (encode_typ t true);
   Alcotest.(check string) "encode false" "\x00\x00\x00\x00" (encode_typ t false)
 
+(* A [bit] over a 64-bit base whose value no native int holds is set: decode
+   answers [true], as [View.check] accepts it and 3D, which reads a plain
+   [UINT64], does. *)
+let test_bit_over_wide_base () =
+  let t = bit uint64be in
+  match decode_typ t "\x80\x00\x00\x00\x00\x00\x00\x00" with
+  | Ok v -> Alcotest.(check bool) "top bit decodes true" true v
+  | Error e -> Alcotest.failf "%a" Error.pp e
+
 let test_lookup_over_carrier_base () =
   let t = lookup [ "a"; "b"; "c" ] uint32be in
   (match decode_typ t "\x00\x00\x00\x02" with
@@ -1330,6 +1339,7 @@ let suite =
         test_enum_open_of_string_accepts_unlisted;
       Alcotest.test_case "bit: over a non-int carrier base" `Quick
         test_bit_over_carrier_base;
+      Alcotest.test_case "bit over a wide base" `Quick test_bit_over_wide_base;
       Alcotest.test_case "lookup: over a non-int carrier base" `Quick
         test_lookup_over_carrier_base;
       Alcotest.test_case "enum: over a non-int carrier base" `Quick
