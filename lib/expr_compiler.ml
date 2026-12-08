@@ -95,7 +95,7 @@ let width l e =
   | Some w -> Some w
   | None -> if l.wide_expr e then Some Unsigned else None
 
-let out_of_range v = raise_out_of_range ~at:0 v
+let out_of_range value = raise_unplaced (Value_out_of_range { value })
 
 let of_int w n =
   match w with
@@ -146,7 +146,7 @@ let mul_wide w a b =
   if overflows then out_of_range p else p
 
 let div_wide w a b =
-  if Int64.equal b 0L then raise_zero_divisor ~at:0
+  if Int64.equal b 0L then raise_unplaced Zero_divisor
   else
     match w with
     | Unsigned -> Int64.unsigned_div a b
@@ -156,7 +156,7 @@ let div_wide w a b =
         else Int64.div a b
 
 let rem_wide w a b =
-  if Int64.equal b 0L then raise_zero_divisor ~at:0
+  if Int64.equal b 0L then raise_unplaced Zero_divisor
   else
     match w with Unsigned -> Int64.unsigned_rem a b | Signed -> Int64.rem a b
 

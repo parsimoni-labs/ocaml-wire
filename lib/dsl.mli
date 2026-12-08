@@ -774,10 +774,23 @@ val int_of : 'a typ -> 'a -> int option
     not fit the native int (a {!val-uint64} over [max_int], a negative [int64])
     and for a type with no integer view. *)
 
+val unplaced : int
+(** [unplaced] is the offset of an error raised where its offset is not known: a
+    conversion handed a value alone, a {!constructor-Map}'s [decode], an
+    expression over a record's values, an action. No byte of an input has it,
+    and the innermost reader that knows where the value lies gives the error its
+    offset with {!place}. *)
+
+val raise_unplaced : error_kind -> 'a
+(** [raise_unplaced kind] stops at the error [kind] at {!unplaced}. *)
+
+val place : at:int -> parse_error -> 'a
+(** [place ~at e] stops at [e], at byte [at] when [e] is {!unplaced}: an error
+    already placed keeps its offset. *)
+
 val relocate_at : at:int -> (unit -> 'a) -> 'a
-(** [relocate_at ~at f] runs [f], moving any parse error it raises to byte [at].
-    A conversion handed a value alone has no offset to name and reports 0; the
-    reader that found the value does. *)
+(** [relocate_at ~at f] runs [f], and {!place}s at [at] the error it stops at.
+*)
 
 val int_view_is_total : 'a typ -> bool
 (** [int_view_is_total typ] is [true] when every value of [typ] fits the native
@@ -1103,12 +1116,9 @@ val raise_invalid_tag : at:int -> int -> 'a
 (** Stop at the parse error for a tag or lookup index with no matching case. *)
 
 val map_decode : index_bound:int option -> ('w -> 'a) -> at:int -> 'w -> 'a
-(** [map_decode ~index_bound decode ~at v] is [decode v], with any parse error
-    it stops at moved to [at]. A {!constructor-Map}'s [decode] sees only the
-    value, so the bound a {!cases} map enforces can only be reported at offset
-    0; [at] is the absolute offset the reader took [v] from, which is what
-    {!parse_error} promises. Maps with no [index_bound] reject nothing and are
-    called directly. *)
+(** [map_decode ~index_bound decode ~at v] is [decode v], the error it stops at
+    {!place}d at [at], the absolute offset the reader took [v] from. Maps with
+    no [index_bound] reject nothing and are called directly. *)
 
 val raise_invalid_enum : at:int -> value:int -> valid:int list -> 'a
 (** Stop at the parse error for an enum value outside its named set. *)
@@ -1122,9 +1132,6 @@ val raise_non_zero_padding : at:int -> 'a
 
 val raise_out_of_range : at:int -> int64 -> 'a
 (** Stop at the parse error for an integer beyond the native integer range. *)
-
-val raise_zero_divisor : at:int -> 'a
-(** Stop at the parse error for division or modulo by zero. *)
 
 val raise_constraint : at:int -> which:predicate -> ?value:int64 -> unit -> 'a
 (** Stop at the parse error for a violated predicate [which], optionally

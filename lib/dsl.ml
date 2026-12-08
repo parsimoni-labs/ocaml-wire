@@ -152,31 +152,33 @@ let raise_eof ~at ~expected ~got =
 
 let raise_invalid_tag ~at tag = raise_error ~at (Invalid_tag tag)
 
-(* A [Map]'s [decode] is handed a value and nothing else, so a lookup that
-   rejects an out-of-range index has no offset to name and reports 0. Every
-   reader knows where the value it just read sits, and [at] is documented as
-   the failing field's absolute offset, so relocate the failure there: a caller
-   that seeks to [at] otherwise lands on the start of the buffer whatever the
-   frame's base. [index_bound] marks exactly the maps whose [decode] rejects
-   anything, so every other map keeps the bare call. *)
+(* An error raised where its offset is not known: a conversion handed a value
+   alone, a [Map]'s [decode], an expression over a record's values, an action.
+   Its offset is [unplaced], which no byte of an input has, until the innermost
+   reader that knows where the value lies places it with [place]; an error
+   already placed keeps its offset. *)
+let unplaced = -1
+let raise_unplaced kind = raise_error ~at:unplaced kind
+
+let place ~at (e : parse_error) =
+  if e.at = unplaced then raise_parse_error { e with at }
+  else raise_parse_error e
+
+(* [index_bound] marks exactly the maps whose [decode] rejects anything, so
+   every other map keeps the bare call. *)
 let map_decode ~index_bound decode =
   match index_bound with
   | None -> fun ~at:_ v -> decode v
   | Some _ -> (
       fun ~at v ->
         try decode v
-        with exn when is_parse_error exn ->
-          raise_parse_error { (parse_error_of exn) with at })
+        with exn when is_parse_error exn -> place ~at (parse_error_of exn))
 
-(* [int_of_exn] is handed a value and nothing else, so an out-of-range one has
-   no offset to name and reports 0, the same blind spot [map_decode] covers for
-   a lookup. A reader knows where it found the value, so relocate the failure
-   there; only a carrier wider than the native int can raise, and the handler is
-   installed only for those, so a byte- or word-wide read pays nothing. *)
+(* Only a carrier wider than the native int can raise on the way to its
+   integer view, and the handler is installed only for those, so a byte- or
+   word-wide read pays nothing. *)
 let relocate_at ~at f =
-  try f ()
-  with exn when is_parse_error exn ->
-    raise_parse_error { (parse_error_of exn) with at }
+  try f () with exn when is_parse_error exn -> place ~at (parse_error_of exn)
 
 let raise_invalid_enum ~at ~value ~valid =
   raise_error ~at (Invalid_enum { value; valid })
@@ -186,8 +188,6 @@ let raise_non_zero_padding ~at = raise_error ~at Non_zero_padding
 
 let raise_out_of_range ~at value =
   raise_error ~at (Value_out_of_range { value })
-
-let raise_zero_divisor ~at = raise_error ~at Zero_divisor
 
 let raise_constraint ~at ~which ?value () =
   raise_error ~at (Constraint_failed { which; value })
@@ -559,10 +559,12 @@ let const_mul a b =
 let checked_add = Arith.checked_add
 let checked_sub = Arith.checked_sub
 let checked_mul = Arith.checked_mul
-let[@inline] checked_div a b = if b = 0 then raise_zero_divisor ~at:0 else a / b
+
+let[@inline] checked_div a b =
+  if b = 0 then raise_unplaced Zero_divisor else a / b
 
 let[@inline] checked_mod a b =
-  if b = 0 then raise_zero_divisor ~at:0 else a mod b
+  if b = 0 then raise_unplaced Zero_divisor else a mod b
 
 (* [min_int / -1] is the one division whose true result is not representable;
    OCaml returns [min_int] for it rather than trapping. *)
@@ -838,7 +840,7 @@ let not_an_integer () =
   invalid_arg "Wire: non-integer field referenced where an integer is required"
 
 let int_failed = function
-  | Some v -> raise_out_of_range ~at:0 v
+  | Some value -> raise_unplaced (Value_out_of_range { value })
   | None -> not_an_integer ()
 
 let int_of_exn typ v = int_view ~fail:int_failed typ v
@@ -980,10 +982,10 @@ let cases variants inner =
   let arr = Array.of_list variants in
   let len = Array.length arr in
   let decode v =
-    (* Offset 0 is relative to the value handed in; [map_decode] moves the
-       failure to where the reader found that value. *)
+    (* The value comes alone: [map_decode] places the failure where the reader
+       found it. *)
     let n = to_int v in
-    if n >= 0 && n < len then arr.(n) else raise_invalid_tag ~at:0 n
+    if n >= 0 && n < len then arr.(n) else raise_unplaced (Invalid_tag n)
   in
   let encode v =
     let i = variants_lookup arr v 0 in
@@ -1345,7 +1347,8 @@ let variants name cases base =
   let decode v =
     let n = to_int v in
     if n >= 0 && n < len then arr.(n)
-    else raise_invalid_enum ~at:0 ~value:n ~valid:(List.init len Fun.id)
+    else
+      raise_unplaced (Invalid_enum { value = n; valid = List.init len Fun.id })
   in
   let encode v =
     let i = variants_lookup arr v 0 in

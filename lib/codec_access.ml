@@ -333,7 +333,7 @@ let rec build_immediate_get : type a.
                 | d -> Ok d
                 | exception exn when Types.is_parse_error exn ->
                     let e = Types.parse_error_of exn in
-                    Error { e with field = name :: e.field })
+                    Error (Errors.within name e))
       | _ -> None)
   | Enum _, _ -> None
   | _, Fixed off -> Codec_leaf.build_immediate_get ~name typ off
