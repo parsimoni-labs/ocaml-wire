@@ -41,7 +41,7 @@ let rec shape : type a. a T.typ -> string = function
 
 let label name = Names.ocaml_label name
 
-type kind = Int | Int64 | Bool | Option
+type kind = Int | Int64 | Bool | Option | Float32 | Float64
 type output = { name : string; kind : kind }
 
 let type_of o =
@@ -50,6 +50,8 @@ let type_of o =
   | Int64 -> "P.int64"
   | Bool -> "bool"
   | Option -> "option P.int"
+  | Float32 -> "P.float32"
+  | Float64 -> "P.float64"
 
 (* A field of the 3D struct, or a word of bitfields 3D packs into one: its
    variable in the reading, its size in bytes, its refinements and the
@@ -70,6 +72,9 @@ type elem = {
           reads unsigned: its constraints are of the unsigned value. *)
   bools : string list;
       (** The scalars a [bool] map reads: [true] for any value but 0. *)
+  float : string option;
+      (** Its scalar is a float of 32 or 64 bits, [float32] or [float64]: 3D
+          reads its bits, which [P.<float>_of_bits] hands out. *)
   chosen : (bool T.expr * string) option;
       (** Its scalar is an optional field's of a default: the bytes are read
           whatever the condition says, which hands out their value where it
@@ -207,10 +212,21 @@ let scalar (T.Pack_typ t) =
   | T.Int32 T.Little -> Some (4, "P.of_u32", "le", Some 32)
   | T.Uint64 T.Big | T.Int64 T.Big -> Some (8, "P.of_u64", "be", None)
   | T.Uint64 T.Little | T.Int64 T.Little -> Some (8, "P.of_u64", "le", None)
+  | T.Float32 T.Big -> Some (4, "P.of_u32", "be", None)
+  | T.Float32 T.Little -> Some (4, "P.of_u32", "le", None)
+  | T.Float64 T.Big -> Some (8, "P.of_u64", "be", None)
+  | T.Float64 T.Little -> Some (8, "P.of_u64", "le", None)
   | T.Uint_var { size = T.Int n; endian } when n >= 1 && n <= 7 ->
       (* 3D reads it as an array of its bytes. *)
       let load = match endian with T.Big -> "be" | T.Little -> "le" in
       Some (n, Fmt.str "P.of_bytes_%s %d" load n, load, None)
+  | _ -> None
+
+(* The float a field of type [t] is, which 3D reads as its bits. *)
+let float_name (T.Pack_typ t) =
+  match t with
+  | T.Float32 _ -> Some "float32"
+  | T.Float64 _ -> Some "float64"
   | _ -> None
 
 let codec_fields : type a. a T.typ -> T.field list option = function
@@ -249,6 +265,7 @@ let bytes size =
       load = "be";
       sign = None;
       bools = [];
+      float = None;
       chosen = None;
     }
 
@@ -355,6 +372,7 @@ let rec layout group fields =
                   load;
                   sign;
                   bools = (if is_bit f.field_typ then [ name ] else []);
+                  float = float_name t;
                   chosen = None;
                 }
               :: layout None rest
@@ -422,6 +440,7 @@ and close group rest =
           sign = None;
           bools =
             List.filter_map (fun (n, _, _, b) -> if b then n else None) members;
+          float = None;
           chosen = None;
         }
       :: layout None rest
@@ -540,7 +559,11 @@ type reader = {
 (* The output of the scalar [n] of [e] whose unsigned value is [x]. *)
 let signed e n x =
   if List.mem n e.bools then Fmt.str "(%s <> 0)" x
-  else match e.sign with None -> x | Some w -> Fmt.str "(P.signed %s %d)" x w
+  else
+    match (e.float, e.sign) with
+    | Some f, _ -> Fmt.str "(P.%s_of_bits %s)" f x
+    | None, None -> x
+    | None, Some w -> Fmt.str "(P.signed %s %d)" x w
 
 (* The outputs of a word read as [v], each with its unsigned value, which
    a constraint reads, and its output: each one a writer sets is the value
@@ -551,6 +574,8 @@ let scalars r ~path e v =
       match (List.assoc_opt (output_name path n) r.set, e.sign) with
       | Some x, _ when List.mem n e.bools ->
           (n, Fmt.str "(if %s then 1 else 0)" x, x)
+      | Some x, _ when Option.is_some e.float ->
+          (n, Fmt.str "(P.%s_bits %s)" (Option.get e.float) x, x)
       | Some x, None -> (n, x, x)
       | Some x, Some w -> (n, Fmt.str "(%s %% %d)" x (1 lsl w), x)
       | None, _ -> (n, f v, signed e n (f v)))
@@ -794,7 +819,7 @@ let arguments outputs values =
     (fun (o : output) ->
       match o.kind with
       | Option -> optional o.name values
-      | Int | Int64 | Bool -> (
+      | Int | Int64 | Bool | Float32 | Float64 -> (
           match List.assoc_opt o.name values with
           | Some v -> v
           | None -> fail_unsupported "the F* reading of the output %s" o.name))
@@ -823,7 +848,7 @@ let set_name names =
            | _ -> '_'))
          names)
 
-(* Whether a word is a 64-bit one, whose output is its pattern. *)
+(* Whether a word is a 64-bit one. *)
 let is_wide e = e.carrier = "P.of_u64"
 
 (* Whether a word is an integer 3D reads as an array of its bytes. *)
@@ -833,7 +858,7 @@ let is_bytes e = String.starts_with ~prefix:"P.of_bytes_" e.carrier
 let rec wide_outputs path items =
   List.concat_map
     (function
-      | Word e when is_wide e ->
+      | Word e when is_wide e && Option.is_none e.float ->
           List.map (fun (n, _) -> output_name path n) e.scalars
       | Word _ | Flag _ | Const _ -> []
       | Sub { name; fields } ->
@@ -861,8 +886,8 @@ let pp_flat ?(set = []) ppf ~outputs items =
             in
             Fmt.str "(%s:%s) " x
               (match kind with
-              | Some Int64 -> "P.int64"
-              | Some Bool -> "bool"
+              | Some ((Int64 | Bool | Float32 | Float64) as kind) ->
+                  type_of { name = n; kind }
               | _ -> "P.int"))
           xs))
     (valid_type outputs);

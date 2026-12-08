@@ -2,7 +2,6 @@
     printer refuses, with the reason, in one list. Internal to {!Wire_fstar}. *)
 
 type t =
-  | Float  (** [Carrier F32], [Carrier F64]. *)
   | String
   | Slice
   | Array
