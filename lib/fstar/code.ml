@@ -241,7 +241,8 @@ let rec ty env : Ir.ty -> string = function
   | Carrier S16 -> rt env "sint16"
   | Carrier S32 -> rt env "sint32"
   | Carrier U64 -> "P.int64"
-  | Carrier (F32 | F64) -> Refusal.refuse Float
+  | Carrier F32 -> "P.float32"
+  | Carrier F64 -> "P.float64"
   | Window -> pos_ty env
   | Poly _ -> "S.t"
   | Option t -> Fmt.str "(option %s)" (ty env t)
@@ -303,7 +304,8 @@ let rec rep_of : Ir.t -> Ir.rep option = function
   | Conv { into; _ } -> Some into
   | Load { into; _ } -> Some into
   | Unwrap ((U8 | U16 | U32 | U63 | S8 | S16 | S32), _) -> Some Int
-  | Unwrap (U64, _) -> Some I64
+  | Unwrap ((U64 | F64), _) -> Some I64
+  | Unwrap (F32, _) -> Some I32
   | Let (_, _, b) | Mut (_, _, b) | Let_tuple (_, _, b) -> rep_of b
   | If (_, a, b) -> ( match rep_of a with Some r -> Some r | None -> rep_of b)
   | _ -> None
@@ -622,8 +624,8 @@ let rec math env (e : Ir.t) =
   | Conv { from = I64 | U64; into = Int; e; _ }
   | Conv { from = I64; into = U64; e; _ }
   | Conv { from = U64; into = I64; e; _ }
-  | Wrap (_, e)
-  | Unwrap (_, e) ->
+  | Wrap ((U8 | U16 | U32 | U63 | U64 | S8 | S16 | S32), e)
+  | Unwrap ((U8 | U16 | U32 | U63 | U64 | S8 | S16 | S32), e) ->
       math env e
   | _ -> term env ~tail:false e
 
@@ -659,6 +661,20 @@ and term env ~tail (e : Ir.t) : string =
   | And (a, b) -> Fmt.str "(%s && %s)" (t a) (t b)
   | Or (a, b) -> Fmt.str "(%s || %s)" (t a) (t b)
   | Conv { from; into; sign; e } -> conv env from into sign (t e)
+  | Wrap (F32, e) ->
+      (* [Float32.of_bits] of the value as an [int32], as OCaml converts
+         it. *)
+      let bits =
+        match Option.value ~default:Ir.I32 (rep_of e) with
+        | I32 -> t e
+        | from -> conv env Int I32 Unsigned (conv env from Int Unsigned (t e))
+      in
+      Fmt.str "(P.float32_of_bits %s)" bits
+  | Wrap (F64, e) ->
+      let from = Option.value ~default:Ir.I64 (rep_of e) in
+      Fmt.str "(P.float64_of_bits %s)" (conv env from I64 Unsigned (t e))
+  | Unwrap (F32, e) -> Fmt.str "(P.float32_bits %s)" (t e)
+  | Unwrap (F64, e) -> Fmt.str "(P.float64_bits %s)" (t e)
   | Wrap (c, e) | Unwrap (c, e) ->
       ignore (ty env (Carrier c));
       t e
