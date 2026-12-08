@@ -941,6 +941,50 @@ let test_lists () =
   has ~what:"Rep.Flat.fst" (file "Rep.Flat.fst" fs)
     [ "let nlist_uint16be"; "fldata_list_total EP.parse____UINT16BE" ]
 
+(* A list of records of words with no condition, which any bytes fill, is
+   read as its bytes, as 3D's list of any parser that is total and of a
+   constant size is; one of floats as that of their bits. *)
+let test_record_lists () =
+  let pair =
+    Wire.Codec.v "Pair"
+      (fun a b -> (a, b))
+      Wire.Codec.
+        [
+          Wire.Field.v "a" Wire.uint8 $ fst;
+          Wire.Field.v "b" Wire.uint16be $ snd;
+        ]
+  in
+  let n = Wire.Field.v "n" Wire.uint8 in
+  let c =
+    Wire.Codec.v "Pairs"
+      (fun n items -> (n, items))
+      Wire.Codec.
+        [
+          n $ fst;
+          Wire.Field.repeat "items" ~size:(Wire.Field.ref n) (Wire.codec pair)
+          $ snd;
+        ]
+  in
+  let fs = codec_files "Pairs" c [ "n" ] in
+  has ~what:"Pairs.Flat.fsti"
+    (file "Pairs.Flat.fsti" fs)
+    [ "let p2 = 1 + f_n1 in"; "if f_n1 % 3 <> 0 then invalid () else" ];
+  has ~what:"Pairs.Flat.fst" (file "Pairs.Flat.fst" fs)
+    [ "let nlist_total"; "fldata_list_total p (U32.v n) s" ];
+  let c =
+    Wire.Codec.v "Floats"
+      (fun v -> v)
+      Wire.Codec.
+        [
+          ( Wire.Field.v "v" (Wire.array ~len:(Wire.int 5) Wire.float64be)
+          $ fun v -> v );
+        ]
+  in
+  let fs = codec_files "Floats" c [] in
+  has ~what:"Floats.Flat.fst"
+    (file "Floats.Flat.fst" fs)
+    [ "let nlist_uint64be" ]
+
 let suite =
   ( "wire_fstar",
     [
@@ -973,4 +1017,5 @@ let suite =
       Alcotest.test_case "all zeros" `Quick test_all_zeros;
       Alcotest.test_case "casetype" `Quick test_casetype;
       Alcotest.test_case "lists" `Quick test_lists;
+      Alcotest.test_case "lists of records" `Quick test_record_lists;
     ] )

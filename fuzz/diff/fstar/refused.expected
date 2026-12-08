@@ -1,7 +1,6 @@
 action: the F* reading of a parameterised struct
 action_on_act: the F* reading of a parameterised struct
 array(2,enum_u16be): the F* reading of the field v, an array
-array(2,record): the F* reading of the field v, an array
 array(3,bounded_u8): the F* reading of the field v, an array
 byte_array_where(4): the F* reading of the field v, a byte string
 expr_ops: the F* reading of ((UINT64) b)
@@ -47,14 +46,12 @@ smp0_(bits15u16,(arr2:enum_esc,(ba3,enum_dup)),fconstraint): the F* reading of t
 smp1012_(ba3,baw3): the F* reading of the field done_, a byte string
 smp1403_(baw3,bits3lsb): the F* reading of the field f0, a byte string
 smp19_(baw3,arr4:(ba3,enum_open),((bnd16,uv3),bnd16,bits15u16belsb)): the F* reading of the field x, a byte string
-smp1_arr5:f64be: the F* reading of the field v, an array
 smp24_(enum_esc,arr2:uv3,i16,bp32m): the F* reading of the optional output f3_a
 smp2628_(ba3,lkp,baw3): the F* reading of the field f2, a byte string
 smp26_(arr6:u16be,arr4:(u32be,flat:even,u16,fconstraint,i64)): the F* reading of the field x_word, an array
 smp28_(((f32be,u16be,baw3),bp32bel,ba3),arr6:enum_open,(u8,u16,enum,u1: the F* reading of the field f2, a byte string
 smp29_arr1:flat:bits3_5c,u8: the F* reading of the field v, an array
 smp3536_(baw3,bits15u16belsb): the F* reading of the field f0, a byte string
-smp36_arr4:flat:u8,u16,i8,u16le,u32,i16: the F* reading of the field v, an array
 smp3950_(lkp,i64,baw3): the F* reading of the field f2, a byte string
 smp3980_(u32,baw3): the F* reading of the field f1, a byte string
 smp40_(arr1:flat:u8,u16,i8,u16le,u32,i16,arr1:flat:bits3_5c,u8): the F* reading of the field x, an array
