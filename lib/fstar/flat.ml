@@ -206,101 +206,21 @@ let node_outs nd =
   Fmt.str "outs_%d %s v" nd.id
     (String.concat " " (List.map (( ^ ) "#") (keys nd @ values nd)))
 
-(* The tactic of a node's lemma: its parser unfolded but the structs of the
-   optional fields inside it. *)
-let by_node cx nd ~name =
+(* The lemma that the function [name] of the node [nd] reads, on the bytes
+   of [s] from [start] to [lim], what the parser of its struct reads there,
+   where it ends [off] past where the parser stops: [WireGen.Compose.at] of
+   the parser, proved a combinator at a time ([WireGen.Compose.peel]), the
+   parsers of the structs of the optional fields inside it folded, so that
+   no query holds the parser and each holds one test of the reading. *)
+let peel_text cx nd ~name ~window ~start ~off ~call =
   Fmt.str
-    "by (WireGen.Compose.unfold_node \"%s\" [%s] [`%%%s; `%%outs_%d; \
+    "assert (%s ==>\n\
+    \        WireGen.Compose.at %s s %s lim (%s == None)\n\
+    \          (fun v q -> %s == Some (%s, q - %d)))\n\
+    \      by (WireGen.Compose.peel \"%s\" [%s] [`%%%s; `%%outs_%d; \
      `%%value_%d])"
-    cx.m (folded cx nd.children) name nd.id nd.id
-
-(* [goal] proved with [by], one query per side of the length [len] against
-   the fixed prefix, as the record's own lemma, under [window]. *)
-let by_prefix ~window ~len ~prefix ~goal ~by =
-  let case side =
-    Fmt.str "assert (%s%s ==>\n        %s)\n      %s" window side goal by
-  in
-  match prefix with
-  | 0 -> case (if window = "" then "True" else "")
-  | n ->
-      let side op =
-        Fmt.str "%s%s %s %d" (if window = "" then "" else " /\\ ") len op n
-      in
-      Fmt.str "if %s < %d then\n      %s\n    else\n      %s" len n
-        (case (side "<"))
-        (case (side ">="))
-
-(* That the reader [name] in a window of the buffer is the reader in the
-   buffer there, which no parser is unfolded to prove. *)
-let moves_text nd ~name ~pv =
-  let formals = formal_names nd in
-  let app b p l = Fmt.str "%s%s %s %s %s" name (spaced formals) b p l in
-  let pre =
-    Fmt.str "i <= j /\\ j <= Seq.length s /\\ %s <= lim /\\ lim <= j - i" pv
-  in
-  let post =
-    Fmt.str
-      "%s == (match %s with\n\
-      \             | None -> None\n\
-      \             | Some (o, p) -> Some (o, p - i))"
-      (app "(Seq.slice s i j)" pv "lim")
-      (app "s" (Fmt.str "(i + %s)" pv) "(i + lim)")
-  in
-  Fmt.str
-    "let %s_moves %s(s:bytes) (i:nat) (j:nat) (%s:nat) (lim:int)\n\
-    \  : Lemma (requires %s)\n\
-    \          (ensures %s)\n\
-    \          [SMTPat (%s)]\n\
-    \  = assert (%s ==>\n\
-    \            %s)\n\
-    \      by (WireGen.Compose.unfold_moves [`%%%s])\n"
-    name
-    (String.concat "" (List.map (Fmt.str "(%s:int) ") formals))
-    pv pre post
-    (app "(Seq.slice s i j)" pv "lim")
-    pre post name
-
-(* That the reader [name] of a node on its own bytes, read from 0 as a
-   record is, is the parser of the node's struct. *)
-let own_text cx nd ~name ~off ~prefix =
-  let own = Fmt.str "%s%s b 0 (Seq.length b)" name (spaced (of_values nd)) in
-  let goal =
-    Fmt.str
-      "(match %s b with\n\
-      \             | None -> %s == None\n\
-      \             | Some (v, c) -> %s == Some (%s, c - %d))"
-      (node_parser cx nd) own own (node_outs nd) off
-  in
-  Fmt.str "let %s_own %s(b:bytes)\n  : Lemma %s\n  = %s\n" name (binders nd)
-    goal
-    (by_prefix ~window:"" ~len:"Seq.length b" ~prefix ~goal
-       ~by:(by_node cx nd ~name))
-
-(* The function that reads a node, and the lemma that it is the parser of
-   the node's struct on the bytes from [start] to [lim]: [body] is its text,
-   [pos] the variable its position is read from, if any, and [off] how far
-   past the position it returns the node ends. Two patterns state the lemma
-   for Z3, the parser on its bytes and the reading at its position. A node
-   at a position the bytes decide ([moves]) is proved on its own bytes, then
-   moved; a region, its bounds around the node of its codec, where it is.
-   A region's lemma holds where each shift of its size or its condition is
-   the product the reading takes, as its record's fields make it. *)
-(* The lemma of the node [nd] at [pv] from its lemma on its own bytes and
-   its function moved there. *)
-let own_at_text cx nd ~name ~pv =
-  Fmt.str
-    "%s_own%s (Seq.slice s %s lim);\n\
-    \    %s_moves%s s %s lim 0 (lim - %s);\n\
-    \    WireGen.Compose.own_at %s (%s%s) (outs_%d%s) s %s lim"
-    name
-    (spaced (keys nd @ values nd))
-    pv name
-    (spaced (of_values nd))
-    pv pv (node_parser cx nd) name
-    (spaced (of_values nd))
-    nd.id
-    (spaced (List.map (( ^ ) "#") (keys nd @ values nd)))
-    pv
+    window (node_parser cx nd) start call call (node_outs nd) off cx.m
+    (folded cx nd.children) name nd.id nd.id
 
 let window_text nd ~start ~region =
   String.concat " /\\ "
@@ -312,7 +232,14 @@ let window_text nd ~start ~region =
           (shifts g.size @ Option.fold ~none:[] ~some:shifts g.where)
     | None -> []))
 
-let reader_text cx nd ~name ~body ~pos ~start ~off ~prefix ~moves ~region =
+(* The function that reads a node, and the lemma that it is the parser of
+   the node's struct on the bytes from [start] to [lim]: [body] is its text,
+   [pos] the variable its position is read from, if any, and [off] how far
+   past the position it returns the node ends. Two patterns state the lemma
+   for Z3, the parser on its bytes and the reading at its position. A
+   region's lemma holds where each shift of its size or its condition is
+   the product the reading takes, as its record's fields make it. *)
+let reader_text cx nd ~name ~body ~pos ~start ~off ~region =
   let formals = formal_names nd in
   let ints = String.concat "" (List.map (Fmt.str "(%s:int) ") formals) in
   let posb = match pos with None -> "" | Some v -> Fmt.str "(%s:nat) " v in
@@ -320,7 +247,6 @@ let reader_text cx nd ~name ~body ~pos ~start ~off ~prefix ~moves ~region =
   let ret = Fmt.str "option (%s & int)" (tuple_type nd.kept) in
   let call args = Fmt.str "%s%s s%s lim" name (spaced args) posa in
   let window = window_text nd ~start ~region in
-  let region = Option.is_some region in
   let ensures bytes args =
     Fmt.str
       "(match %s %s with\n\
@@ -329,29 +255,13 @@ let reader_text cx nd ~name ~body ~pos ~start ~off ~prefix ~moves ~region =
       (node_parser cx nd) bytes (call args) (call args) (node_outs nd) start off
   in
   let slice = Fmt.str "(Seq.slice s %s lim)" start in
-  let direct () =
-    by_prefix ~window ~len:(Fmt.str "lim - %s" start) ~prefix
-      ~goal:(ensures slice (of_values nd))
-      ~by:(by_node cx nd ~name)
-  in
-  let options = "#push-options \"--z3rlimit 400 --fuel 1 --ifuel 1\"\n" in
-  let moved, proof =
-    match pos with
-    | Some pv when moves && region ->
-        (options ^ moves_text nd ~name ~pv ^ "#pop-options\n\n", direct ())
-    | Some pv when moves ->
-        ( options ^ moves_text nd ~name ~pv ^ "\n"
-          ^ own_text cx nd ~name ~off ~prefix
-          ^ "#pop-options\n\n",
-          own_at_text cx nd ~name ~pv )
-    | _ -> ("", direct ())
-  in
   ( Fmt.str
       "[@@@@\"opaque_to_smt\"]\nlet %s %s(s:bytes) %s(lim:int) : %s =\n%s\n"
       name ints posb ret
       (Fmt.str "  let invalid (_:unit) : %s = None in\n%s" ret body),
     Fmt.str
-      "%s%slet %s_at %s(s:bytes) %s(lim:int)\n\
+      "#push-options \"--z3rlimit 400 --fuel 1 --ifuel 1\"\n\
+       let %s_at %s(s:bytes) %s(lim:int)\n\
       \  : Lemma (requires %s)\n\
       \          (ensures %s)\n\
       \  = %s\n\
@@ -361,9 +271,10 @@ let reader_text cx nd ~name ~body ~pos ~start ~off ~prefix ~moves ~region =
       \          (ensures %s)\n\
       \          [SMTPat (%s s'); SMTPat (%s)]\n\
       \  = %s_at%s s%s lim\n"
-      moved options name (binders nd) posb window
+      name (binders nd) posb window
       (ensures slice (of_values nd))
-      proof name (binders nd) ints posb window slice
+      (peel_text cx nd ~name ~window ~start ~off ~call:(call (of_values nd)))
+      name (binders nd) ints posb window slice
       (String.concat ""
          (List.map2 (Fmt.str " /\\ %s == %s") formals (of_values nd)))
       (ensures "s'" formals) (node_parser cx nd) (call formals) name
@@ -654,16 +565,10 @@ and node_reader cx r ~inner ~key nd body (base, at) =
       let off =
         match ends with Either.Left _ -> 0 | Either.Right (o, _) -> o
       in
-      let prefix =
-        match body with
-        | Codec_body fields -> fixed_prefix (layout None fields)
-        | Region_body _ -> 0
-      in
       let def, lemmas =
         reader_text cx nd ~name ~body:text ~pos
           ~start:(pos_text (pos, at))
-          ~off ~prefix
-          ~moves:(at = 0 && Either.is_right ends)
+          ~off
           ~region:
             (match body with Region_body g -> Some g | Codec_body _ -> None)
       in
