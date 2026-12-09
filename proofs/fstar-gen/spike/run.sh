@@ -39,9 +39,8 @@ one() {
 # no checked file.
 for m in "$@"; do
   case $m in
-  only/*) one "$m" "" >"$X/out.$(echo "$m" | tr / _)" 2>&1 & ;;
+  only/*) (o=$X/out.$(echo "$m" | tr / _); one "$m" "" >"$o" 2>&1; cat "$o") & ;;
   *) one "$m" --cache_checked_modules ;;
   esac
 done
 wait
-cat "$X"/out.* 2>/dev/null
