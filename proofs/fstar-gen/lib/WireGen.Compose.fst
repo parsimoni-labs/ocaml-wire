@@ -177,15 +177,16 @@ let rest (s:bytes) (q e:int) : bytes =
   else Seq.empty
 
 (* Any other parser, a node's own among them: what Z3 knows of it, by the
-   lemma of its node. *)
+   lemma of its node. Its value and the bytes it takes are variables of the
+   goals left, so that no term of them is a projection Z3 must show
+   defined. *)
 let node_step (#t:Type) (p:LP.bare_parser t) (s:bytes) (pos lim:int)
     (none:prop) (some:t -> int -> prop)
   : Lemma
     (requires 0 <= pos /\ pos <= lim /\ lim <= Seq.length s ==>
        (None? (p (Seq.slice s pos lim)) ==> none) /\
-       (Some? (p (Seq.slice s pos lim)) ==>
-          some (fst (Some?.v (p (Seq.slice s pos lim))))
-               (pos + snd (Some?.v (p (Seq.slice s pos lim))))))
+       (forall (v:t) (c:nat). p (Seq.slice s pos lim) == Some (v, c) ==>
+          some v (pos + c)))
     (ensures at p s pos lim none some)
   = ()
 
@@ -278,9 +279,12 @@ let peeled : list string = [
 (* For a node's lemma stated as [at] of its struct's parser: the parser
    unfolded to its combinators but the structs [folded], then a lemma per
    combinator, [names] (the node's function, outputs and value) unfolded
-   only in the queries left to Z3. *)
+   only in the queries left to Z3. The guards of a lemma's application, the
+   types of the struct as the parser and as the function name them, are
+   goals of the walk too, equal once unfolded, never left to Z3 folded. *)
 let peel (m:string) (folded:list string) (names:list string) : T.Tac unit =
   let own = own m folded in
   let interp = filter (fun n -> not (mem n peeled)) WireGen.Tac.interp in
   T.norm [delta_only (interp @ own); zeta_full; iota; primops];
+  T.set_guard_policy T.Goal;
   peel_goals (WireGen.Tac.interp @ own @ names) 100000
