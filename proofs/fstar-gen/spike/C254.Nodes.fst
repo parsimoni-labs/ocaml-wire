@@ -57,7 +57,7 @@ let outs_udp  (v:(EverParse3d.Interpreter.as_type (C254.def'____WireStackUDP ())
   { u_src = P.of_u16 c1; u_dst = P.of_u16 c2; u_len = P.of_u16 c3; u_ck = P.of_u16 c4 }
 
 #push-options "--z3rlimit 100 --fuel 1 --ifuel 1"
-let udp_is_3d  (s:bytes)
+let node_udp  (s:bytes)
   : Lemma (requires True)
           (ensures (match (C254.parser____WireStackUDP () <: LP.bare_parser (EverParse3d.Interpreter.as_type (C254.def'____WireStackUDP ()))) s with
                     | None -> read_udp s == None
@@ -85,7 +85,7 @@ let outs_tcp  (v:(EverParse3d.Interpreter.as_type (C254.def'____WireStackTCP ())
     t_win = P.of_u16 c6; t_ck = P.of_u16 c7; t_urg = P.of_u16 c8 }
 
 #push-options "--z3rlimit 100 --fuel 1 --ifuel 1"
-let tcp_is_3d  (s:bytes)
+let node_tcp  (s:bytes)
   : Lemma (requires True)
           (ensures (match (C254.parser____WireStackTCP () <: LP.bare_parser (EverParse3d.Interpreter.as_type (C254.def'____WireStackTCP ()))) s with
                     | None -> read_tcp s == None
@@ -111,7 +111,7 @@ let outs_region_udp (#k1 #k2:FStar.Ghost.erased string) (#tl #ihl:FStar.UInt32.t
   outs_udp x
 
 #push-options "--z3rlimit 100 --fuel 1 --ifuel 1"
-let region_udp_is_3d (k1 k2:FStar.Ghost.erased string) (tl ihl:FStar.UInt32.t) (s:bytes)
+let node_region_udp (k1 k2:FStar.Ghost.erased string) (tl ihl:FStar.UInt32.t) (s:bytes)
   : Lemma (requires FStar.UInt32.v ihl < 16 /\ FStar.UInt32.v tl < 65536)
           (ensures (match (C254.parser____WireOptRegion_seamsub_total_length_lsl_ihl_2_StackUDP k1 k2 tl ihl () <: LP.bare_parser (EverParse3d.Interpreter.as_type (C254.def'____WireOptRegion_seamsub_total_length_lsl_ihl_2_StackUDP k1 k2 tl ihl ()))) s with
                     | None -> read_region_udp (U32.v tl) (U32.v ihl) s == None
@@ -137,7 +137,7 @@ let outs_region_tcp (#k1 #k2:FStar.Ghost.erased string) (#tl #ihl:FStar.UInt32.t
   outs_tcp x
 
 #push-options "--z3rlimit 100 --fuel 1 --ifuel 1"
-let region_tcp_is_3d (k1 k2:FStar.Ghost.erased string) (tl ihl:FStar.UInt32.t) (s:bytes)
+let node_region_tcp (k1 k2:FStar.Ghost.erased string) (tl ihl:FStar.UInt32.t) (s:bytes)
   : Lemma (requires FStar.UInt32.v ihl < 16 /\ FStar.UInt32.v tl < 65536)
           (ensures (match (C254.parser____WireOptRegion_seamsub_total_length_lsl_ihl_2_StackTCP k1 k2 tl ihl () <: LP.bare_parser (EverParse3d.Interpreter.as_type (C254.def'____WireOptRegion_seamsub_total_length_lsl_ihl_2_StackTCP k1 k2 tl ihl ()))) s with
                     | None -> read_region_tcp (U32.v tl) (U32.v ihl) s == None
@@ -163,7 +163,7 @@ let outs_opt_udp (#k0 #k1 #k2:FStar.Ghost.erased string) (#present:FStar.UInt8.t
   WireGen.Lib3d.ite_case c (fun _ -> None) (fun _ b -> Some (outs_region_udp b))
 
 #push-options "--z3rlimit 100 --fuel 1 --ifuel 1"
-let opt_udp_is_3d (k0 k1 k2:FStar.Ghost.erased string) (present:FStar.UInt8.t) (tl ihl:FStar.UInt32.t) (s:bytes)
+let node_opt_udp (k0 k1 k2:FStar.Ghost.erased string) (present:FStar.UInt8.t) (tl ihl:FStar.UInt32.t) (s:bytes)
   : Lemma (requires FStar.UInt32.v ihl < 16 /\ FStar.UInt32.v tl < 65536)
           (ensures (match (C254.parser__Opt_seamsub_total_length_lsl_ihl_2_StackUDP k0 k1 k2 present tl ihl () <: LP.bare_parser (EverParse3d.Interpreter.as_type (C254.def'__Opt_seamsub_total_length_lsl_ihl_2_StackUDP k0 k1 k2 present tl ihl ()))) s with
                     | None -> read_opt_udp (present <> 0uy) (U32.v tl) (U32.v ihl) s == None
@@ -189,7 +189,7 @@ let outs_opt_tcp (#k0 #k1 #k2:FStar.Ghost.erased string) (#present:FStar.UInt8.t
   WireGen.Lib3d.ite_case c (fun _ -> None) (fun _ b -> Some (outs_region_tcp b))
 
 #push-options "--z3rlimit 100 --fuel 1 --ifuel 1"
-let opt_tcp_is_3d (k0 k1 k2:FStar.Ghost.erased string) (present:FStar.UInt8.t) (tl ihl:FStar.UInt32.t) (s:bytes)
+let node_opt_tcp (k0 k1 k2:FStar.Ghost.erased string) (present:FStar.UInt8.t) (tl ihl:FStar.UInt32.t) (s:bytes)
   : Lemma (requires FStar.UInt32.v ihl < 16 /\ FStar.UInt32.v tl < 65536)
           (ensures (match (C254.parser__Opt_seamsub_total_length_lsl_ihl_2_StackTCP k0 k1 k2 present tl ihl () <: LP.bare_parser (EverParse3d.Interpreter.as_type (C254.def'__Opt_seamsub_total_length_lsl_ihl_2_StackTCP k0 k1 k2 present tl ihl ()))) s with
                     | None -> read_opt_tcp (present <> 0uy) (U32.v tl) (U32.v ihl) s == None
@@ -221,7 +221,7 @@ let outs_ipv4  (v:(EverParse3d.Interpreter.as_type (C254.def'____WireStackIPv4 (
     i_tcp = outs_opt_tcp c17; i_udp = outs_opt_udp c18 }
 
 #push-options "--z3rlimit 400 --fuel 1 --ifuel 1"
-let ipv4_is_3d  (s:bytes)
+let node_ipv4  (s:bytes)
   : Lemma (requires True)
           (ensures (match (C254.parser____WireStackIPv4 () <: LP.bare_parser (EverParse3d.Interpreter.as_type (C254.def'____WireStackIPv4 ()))) s with
                     | None -> read_ipv4 s == None
@@ -247,7 +247,7 @@ let outs_opt_ipv4 (#k0:FStar.Ghost.erased string) (#present:FStar.UInt8.t) (v:(E
   WireGen.Lib3d.ite_case c (fun _ -> None) (fun _ b -> Some (outs_ipv4 b))
 
 #push-options "--z3rlimit 100 --fuel 1 --ifuel 1"
-let opt_ipv4_is_3d (k0:FStar.Ghost.erased string) (present:FStar.UInt8.t) (s:bytes)
+let node_opt_ipv4 (k0:FStar.Ghost.erased string) (present:FStar.UInt8.t) (s:bytes)
   : Lemma (requires True)
           (ensures (match (C254.parser__Opt_StackIPv4 k0 present () <: LP.bare_parser (EverParse3d.Interpreter.as_type (C254.def'__Opt_StackIPv4 k0 present ()))) s with
                     | None -> read_opt_ipv4 (present <> 0uy) s == None
@@ -273,7 +273,7 @@ let outs_eth  (v:(EverParse3d.Interpreter.as_type (C254.def'____WireEthernetStac
   { e_type = P.of_u16 c3; e_ip = outs_opt_ipv4 c4 }
 
 #push-options "--z3rlimit 100 --fuel 1 --ifuel 1"
-let eth_is_3d  (s:bytes)
+let node_eth  (s:bytes)
   : Lemma (requires True)
           (ensures (match (C254.parser____WireEthernetStack () <: LP.bare_parser (EverParse3d.Interpreter.as_type (C254.def'____WireEthernetStack ()))) s with
                     | None -> read_eth s == None
@@ -289,17 +289,11 @@ let eth_is_3d  (s:bytes)
 let spec (s:bytes) : GTot (option value) =
   match LP.parse (C254.parser____WireEthernetStack ()) s with
   | None -> None
-  | Some (v, _) ->
-    norm_spec [delta_only [`%EverParse3d.Interpreter.as_type; `%EverParse3d.Interpreter.dtyp_as_type; `%EverParse3d.Interpreter.itype_as_type; `%EverParse3d.Interpreter.type_of_binding; `%EverParse3d.Interpreter.mk_dtyp_app; `%EverParse3d.Interpreter.coerce; `%C254.def'____WireEthernetStack; `%C254.def____WireEthernetStack; `%C254.dtyp__Opt_StackIPv4]; zeta; iota; primops]
-      (EverParse3d.Interpreter.as_type (C254.def'____WireEthernetStack ()));
-    Some (coerce_eq () v)
+  | Some (v, _) -> Some v
 
 let answer #r invalid valid o =
   match o with
   | None -> invalid ()
-  | Some v ->
-    norm_spec [delta_only [`%EverParse3d.Interpreter.as_type; `%EverParse3d.Interpreter.dtyp_as_type; `%EverParse3d.Interpreter.itype_as_type; `%EverParse3d.Interpreter.type_of_binding; `%EverParse3d.Interpreter.mk_dtyp_app; `%EverParse3d.Interpreter.coerce; `%C254.def'____WireEthernetStack; `%C254.def____WireEthernetStack; `%C254.dtyp__Opt_StackIPv4]; zeta; iota; primops]
-      (EverParse3d.Interpreter.as_type (C254.def'____WireEthernetStack ()));
-    valid (outs_eth (coerce_eq () v))
+  | Some v -> valid (outs_eth v)
 
-let eth_is_3d #r invalid valid s = eth_is_3d s
+let eth_is_3d #r invalid valid s = node_eth s

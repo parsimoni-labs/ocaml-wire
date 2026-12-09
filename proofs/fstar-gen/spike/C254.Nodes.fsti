@@ -105,11 +105,7 @@ let read_eth (s:bytes) : option (eth_o & nat) =
   | None -> None
   | Some (ip, c) -> Some ({ e_type = et; e_ip = ip }, (14 + c <: nat))
 
-(* The value 3d.exe's parser builds, its own type written out, the types
-   it names left as 3d.exe names them. *)
-let value : Type0 =
-  norm [delta_only [`%EverParse3d.Interpreter.as_type; `%EverParse3d.Interpreter.dtyp_as_type; `%EverParse3d.Interpreter.itype_as_type; `%EverParse3d.Interpreter.type_of_binding; `%EverParse3d.Interpreter.mk_dtyp_app; `%EverParse3d.Interpreter.coerce; `%C254.def'____WireEthernetStack; `%C254.def____WireEthernetStack; `%C254.dtyp__Opt_StackIPv4]; zeta; iota; primops]
-    (EverParse3d.Interpreter.as_type (C254.def'____WireEthernetStack ()))
+let value : Type0 = EverParse3d.Interpreter.as_type (C254.def'____WireEthernetStack ())
 
 val spec (s:bytes) : GTot (option value)
 

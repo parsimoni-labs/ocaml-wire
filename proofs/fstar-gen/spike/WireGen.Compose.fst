@@ -2,6 +2,9 @@ module WireGen.Compose
 
 friend EverParse3d.Prelude
 
+module LP = LowParse.Spec.Base
+module EP = EverParse3d.Prelude
+
 let parsed #nz #wk #k #t p s =
   match LP.parse p s with
   | None -> None
