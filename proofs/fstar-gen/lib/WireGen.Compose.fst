@@ -229,6 +229,7 @@ let local (n:string) : T.Tac T.term =
 (* The lemma of the combinator [p] is. *)
 let step (p:T.term) : T.Tac unit =
   let n = head_name p in
+  if T.ext_getv "wire:peel" <> "" then T.print ("peel step " ^ n);
   if n = `%LPC.parse_dtuple2 then T.apply_lemma (`dtuple2_step)
   else if n = `%LPC.nondep_then then T.apply_lemma (`nondep_step)
   else if n = `%LPC.parse_filter then T.apply_lemma (`filter_step)
@@ -248,6 +249,7 @@ let step (p:T.term) : T.Tac unit =
    reading and the outputs unfolded, [unf], then Z3, a query each. *)
 let leaf (unf:list string) : T.Tac unit =
   T.norm [delta_only unf; zeta_full; iota; primops];
+  if T.ext_getv "wire:peel" <> "" then T.dump "peel leaf";
   T.smt ()
 
 let rec peel_goals (unf:list string) (fuel:nat) : T.Tac unit =
