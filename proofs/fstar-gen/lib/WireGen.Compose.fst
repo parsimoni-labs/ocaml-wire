@@ -133,43 +133,60 @@ let nondep_step (#k1:LP.parser_kind) (#t1:Type) (p1:LP.parser k1 t1)
       | Some (_, c1) -> Seq.slice_slice s pos lim c1 (lim - pos)
     end
 
-(* A refinement, at the type 3d.exe gives it. *)
+(* A refinement, at the type 3d.exe gives it. The value is a variable of
+   the refined type in the goals left, so that no term of the parser that
+   depends on it needs the refinement shown again. *)
 let filter_step (#k:LP.parser_kind) (#t:Type) (p:LP.parser k t) (f:t -> bool)
     (s:bytes) (pos lim:int) (none:prop) (some:EP.refine t f -> int -> prop)
   : Lemma
     (requires at p s pos lim none (fun x q ->
-       (f x ==> some x q) /\ (~(f x) ==> none)))
+       (f x ==> (forall (y:EP.refine t f). y == x ==> some y q)) /\
+       (~(f x) ==> none)))
     (ensures at (LPC.parse_filter p f <: LP.bare_parser (EP.refine t f))
                s pos lim none some)
   = if 0 <= pos && pos <= lim && lim <= Seq.length s then
       LPC.parse_filter_eq p f (Seq.slice s pos lim)
 
+(* A word: its value a variable in the goals left, equal to the bytes it
+   reads. *)
 let u8_step (s:bytes) (pos lim:int) (none:prop) (some:U8.t -> int -> prop)
   : Lemma
     (requires 0 <= pos /\ pos <= lim /\ lim <= Seq.length s ==>
        (lim - pos < 1 ==> none) /\
-       (lim - pos >= 1 ==> some (U8.uint_to_t (be s pos 1)) (pos + 1)))
+       (lim - pos >= 1 ==>
+          (forall (x:U8.t). U8.v x == be s pos 1 ==> some x (pos + 1))))
     (ensures at LPI.parse_u8 s pos lim none some)
-  = if 0 <= pos && pos <= lim && lim <= Seq.length s then
-      u8_eq (Seq.slice s pos lim)
+  = if 0 <= pos && pos <= lim && lim <= Seq.length s then begin
+      u8_eq (Seq.slice s pos lim);
+      if lim - pos >= 1 then
+        assert (U8.v (U8.uint_to_t (be s pos 1)) == be s pos 1)
+    end
 
 let u16_step (s:bytes) (pos lim:int) (none:prop) (some:U16.t -> int -> prop)
   : Lemma
     (requires 0 <= pos /\ pos <= lim /\ lim <= Seq.length s ==>
        (lim - pos < 2 ==> none) /\
-       (lim - pos >= 2 ==> some (U16.uint_to_t (be s pos 2)) (pos + 2)))
+       (lim - pos >= 2 ==>
+          (forall (x:U16.t). U16.v x == be s pos 2 ==> some x (pos + 2))))
     (ensures at LPI.parse_u16 s pos lim none some)
-  = if 0 <= pos && pos <= lim && lim <= Seq.length s then
-      u16_eq (Seq.slice s pos lim)
+  = if 0 <= pos && pos <= lim && lim <= Seq.length s then begin
+      u16_eq (Seq.slice s pos lim);
+      if lim - pos >= 2 then
+        assert (U16.v (U16.uint_to_t (be s pos 2)) == be s pos 2)
+    end
 
 let u32_step (s:bytes) (pos lim:int) (none:prop) (some:U32.t -> int -> prop)
   : Lemma
     (requires 0 <= pos /\ pos <= lim /\ lim <= Seq.length s ==>
        (lim - pos < 4 ==> none) /\
-       (lim - pos >= 4 ==> some (U32.uint_to_t (be s pos 4)) (pos + 4)))
+       (lim - pos >= 4 ==>
+          (forall (x:U32.t). U32.v x == be s pos 4 ==> some x (pos + 4))))
     (ensures at LPI.parse_u32 s pos lim none some)
-  = if 0 <= pos && pos <= lim && lim <= Seq.length s then
-      u32_eq (Seq.slice s pos lim)
+  = if 0 <= pos && pos <= lim && lim <= Seq.length s then begin
+      u32_eq (Seq.slice s pos lim);
+      if lim - pos >= 4 then
+        assert (U32.v (U32.uint_to_t (be s pos 4)) == be s pos 4)
+    end
 
 (* The bytes of a region its codec leaves, any where [q] is not inside. *)
 let rest (s:bytes) (q e:int) : bytes =
