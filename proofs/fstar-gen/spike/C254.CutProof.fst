@@ -97,11 +97,12 @@ and path (via:list T.term) (names:list string) () : T.Tac unit =
 (* A lemma of [via] is [requires side /\ spec == x, ensures call == x]. *)
 and leaf (via:list T.term) : T.Tac unit =
   match via with
-  | [] -> WireGen.Tac.congruence ()
+  | [] -> T.print "LEAF"; WireGen.Tac.congruence ()
   | v :: rest ->
       T.or_else
         (fun () ->
           T.apply_lemma v;
+          T.print "VIA";
           T.split ();
           T.iseq [ WireGen.Tac.smt_path; WireGen.Tac.congruence ])
         (fun () -> leaf rest)

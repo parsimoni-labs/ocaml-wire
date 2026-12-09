@@ -31,6 +31,7 @@ one() {
     --cache_dir "$X/cache" $2 "$m" >"$X/$n.log" 2>&1)
   cat "$X/$n.time"
   grep -E "profiled" "$X/$n.log" | sort -t"	" -k2 -n -r | head -${TOP:-8}
+  echo "leaves $(grep -c LEAF "$X/$n.log") via $(grep -c VIA "$X/$n.log")"
   grep -m1 -A25 -E "^\* Error" "$X/$n.log"
 }
 # A module named only/KEY/M is a variant of M that proves one lemma and
