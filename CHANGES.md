@@ -300,8 +300,9 @@ experimental. everparse-asn1 and evercddl verify them.
   `all_zeros`, `zeroterm` and `zeroterm_at_most`, and the walk of a module
   that leaves out its fold. They cover arrays and repetitions of integers,
   floats and records read as their bytes, and those of elements with
-  checks, whose loop is proved against 3D's list element by element (#664,
-  @samoht)
+  checks, whose loop is proved against 3D's list element by element. An
+  optional field inside another is refused by name: F* ran past an hour on
+  3d.exe's parser of one (#664, @samoht)
 
 - On OxCaml, generated code takes `@ local` buffers and views, is `portable`,
   allocates nothing (`[@zero_alloc]`) where its check is inlined, keeps

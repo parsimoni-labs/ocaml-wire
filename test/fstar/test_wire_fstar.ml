@@ -771,6 +771,57 @@ let test_optional_or () =
   let fs = codec_files "Absent" c [ "v" ] in
   has ~what:"Absent.Flat.fsti" (file "Absent.Flat.fsti" fs) [ "  valid 42\n" ]
 
+(* An optional field inside another is refused, named: F* ran past an hour
+   on 3d.exe's parser of the Ethernet, IPv4 and TCP or UDP stack. *)
+let test_nested_optional () =
+  let tag = Wire.Field.v "tag" Wire.uint8 in
+  let a = Wire.Field.v "a" Wire.uint8 in
+  let inner =
+    Wire.Codec.(
+      v "Inner"
+        (fun a _ -> a)
+        [
+          (a $ fun a -> a);
+          ( Wire.Field.v "b" (Wire.byte_array ~size:(Wire.Field.ref a))
+          $ fun _ -> "" );
+        ])
+  in
+  let k = Wire.Field.v "k" Wire.uint8 in
+  let mid =
+    Wire.Codec.(
+      v "Mid"
+        (fun k o -> (k, o))
+        [
+          (k $ fun (k, _) -> k);
+          ( Wire.Field.optional "i"
+              ~present:Wire.Expr.(Wire.Field.ref k = Wire.int 1)
+              (Wire.codec inner)
+          $ fun (_, o) -> o );
+        ])
+  in
+  let c =
+    Wire.Codec.(
+      v "Outer"
+        (fun t o -> (t, o))
+        [
+          (tag $ fun (t, _) -> t);
+          ( Wire.Field.optional "m"
+              ~present:Wire.Expr.(Wire.Field.ref tag = Wire.int 1)
+              (Wire.codec mid)
+          $ fun (_, o) -> o );
+        ])
+  in
+  let m = Wire_gen.v ~folds:[ Wire_gen.fold_paths [ "tag" ] ] c in
+  match
+    Wire_fstar.Private.files ~codec:"Outer"
+      (Wire.Private.Gen.to_struct c)
+      [ (Target.ocaml, Wire_gen.ir Target.ocaml m) ]
+  with
+  | Ok _ -> Alcotest.fail "an optional inside an optional, read"
+  | Error e ->
+      if not (contains ~sub:"an optional field inside another" e) then
+        Alcotest.failf "refused for %s" e
+
 (* The Flat answer destructures the 3D value once, at [value_nf], the type
    normalised once, and reads all the outputs of an optional codec in one
    binding: a pattern typed at [value] normalises all of it again, and each
@@ -1137,6 +1188,7 @@ let suite =
       Alcotest.test_case "floats" `Quick test_floats;
       Alcotest.test_case "optional of a default" `Quick test_optional_or;
       Alcotest.test_case "answer destructured once" `Quick test_answer_once;
+      Alcotest.test_case "nested optional" `Quick test_nested_optional;
       Alcotest.test_case "reads-back of a check" `Quick test_checked_back;
       Alcotest.test_case "strings" `Quick test_strings;
       Alcotest.test_case "walk alone" `Quick test_walk_alone;

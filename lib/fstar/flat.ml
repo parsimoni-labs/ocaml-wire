@@ -1384,6 +1384,23 @@ let rec scans p items =
    states with WireGen.Runtime's [nul_in] or [zeros_in]. *)
 let tests items = scans (function Nul _ | Zeros -> true | All -> false) items
 
+(* Whether [items] hold an optional field inside another, [inside] one
+   already. *)
+let rec nested_optional ~inside items =
+  List.exists
+    (function
+      | Opt { body; _ } ->
+          inside
+          || nested_optional ~inside:true (layout None (body_fields body))
+      | Word _ | Flag _ | Const _ | Scan _ | Elems _ -> false
+      | Sub { fields; _ } | Region { fields; _ } ->
+          nested_optional ~inside (layout None fields)
+      | Cases { arms; _ } ->
+          List.exists
+            (fun (a : arm) -> nested_optional ~inside (layout None a.fields))
+            arms)
+    items
+
 (* Whether the check the generated code walks tests the sign of the
    record's offset before the scans of [items] that test their bytes: it
    does where a scan starts the record, or where it loads the field that
@@ -1835,6 +1852,11 @@ let files ~codec ~outputs ?(sets = []) (st : T.struct_) =
     fail_unsupported
       "the F* reading of a scan past the start of its record, which the check \
        reads at an offset whose sign it leaves to its caller";
+  if nested_optional ~inside:false items then
+    fail_unsupported
+      "the F* reading of an optional field inside another: F* ran past an hour \
+       on the parser 3d.exe writes for one (an Ethernet frame of an IPv4 \
+       packet of TCP or UDP)";
   let tag = Types.struct_tag_name st.name in
   [
     (codec ^ ".Flat.fsti", interface ~codec ~m:codec ~tag ~outputs ~sets items);

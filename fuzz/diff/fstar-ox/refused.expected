@@ -30,6 +30,7 @@ scan_nested_optional: the F* reading of the optional field value, an integer
 scan_num: the F* reading of the optional field o, a little-endian integer
 scan_optional_region: the F* reading of a region of other than a codec
 scan_optional_scalar: the F* reading of the optional field value, an integer
+scan_packet: the F* reading of an optional field inside another: F* ran past an hour on the parser 3d.exe writes for one (an Ethernet frame of an IPv4 packet of TCP or UDP)
 scan_refined_sizes: the F* reading of the optional output inner_size_
 scan_region_after_cases: the F* reading of a region of other than a codec
 scan_region_in_case: the F* reading of a region of other than a codec
