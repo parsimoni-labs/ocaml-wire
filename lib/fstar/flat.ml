@@ -1310,6 +1310,83 @@ let combinators =
   \          [SMTPat ((EP.parse_unit <: LP.bare_parser unit) s)]\n\
   \  = ()\n"
 
+(* The lemmas of [WireGen.Compose.peel] on the combinators of 3D only a
+   friend of [EverParse3d.Prelude] states: a casetype, whose value in either
+   case is that of the case's parser as [WireGen.Lib3d] hands it out, a
+   kind weakened, and a region, its codec read in the window of its size
+   and the rest of the window skipped. *)
+let steps =
+  "let ite_step (#nz:bool) (#wk:_) (#k:EP.parser_kind nz wk) (e:bool)\n\
+  \    (#a:squash e -> Type) (#b:squash (not e) -> Type)\n\
+  \    (p1:squash e -> EP.parser k (a ())) (p2:squash (not e) -> EP.parser k \
+   (b ()))\n\
+  \    (s:bytes) (pos lim:int) (none:Type0) (some:EP.t_ite e a b -> int -> \
+   Type0)\n\
+  \  : Lemma\n\
+  \    (requires\n\
+  \       (e ==> WireGen.Compose.at (p1 () <: LP.bare_parser (a ())) s pos lim \
+   none (fun v q ->\n\
+  \          forall (w:EP.t_ite e a b).{:pattern (WireGen.Lib3d.get_a w ())}\n\
+  \            WireGen.Lib3d.get_a w () == v ==> some w q)) /\\\n\
+  \       (~e ==> WireGen.Compose.at (p2 () <: LP.bare_parser (b ())) s pos \
+   lim none (fun v q ->\n\
+  \          forall (w:EP.t_ite e a b).{:pattern (WireGen.Lib3d.get_b w ())}\n\
+  \            WireGen.Lib3d.get_b w () == v ==> some w q)))\n\
+  \    (ensures WireGen.Compose.at (EP.parse_ite e p1 p2 <: LP.bare_parser \
+   (EP.t_ite e a b))\n\
+  \               s pos lim none some)\n\
+  \  = if 0 <= pos && pos <= lim && lim <= Seq.length s then begin\n\
+  \      let bs = Seq.slice s pos lim in\n\
+  \      match (EP.parse_ite e p1 p2 <: LP.bare_parser (EP.t_ite e a b)) bs with\n\
+  \      | None -> ()\n\
+  \      | Some (w, _) ->\n\
+  \        if e then\n\
+  \          assert (WireGen.Lib3d.get_a w () ==\n\
+  \                  fst (Some?.v ((p1 () <: LP.bare_parser (a ())) bs)))\n\
+  \        else\n\
+  \          assert (WireGen.Lib3d.get_b w () ==\n\
+  \                  fst (Some?.v ((p2 () <: LP.bare_parser (b ())) bs)))\n\
+  \    end\n\n\
+   let weaken_left_step (#nz:bool) (#wk:_) (#k:EP.parser_kind nz wk) (#t:Type)\n\
+  \    (p:EP.parser k t) (#nz':bool) (#wk':_) (k':EP.parser_kind nz' wk')\n\
+  \    (s:bytes) (pos lim:int) (none:Type0) (some:t -> int -> Type0)\n\
+  \  : Lemma (requires WireGen.Compose.at (p <: LP.bare_parser t) s pos lim \
+   none some)\n\
+  \          (ensures WireGen.Compose.at (EP.parse_weaken_left p k' <: \
+   LP.bare_parser t)\n\
+  \                     s pos lim none some)\n\
+  \  = ()\n\n\
+   let weaken_right_step (#nz:bool) (#wk:_) (#k:EP.parser_kind nz wk) (#t:Type)\n\
+  \    (p:EP.parser k t) (#nz':bool) (#wk':_) (k':EP.parser_kind nz' wk')\n\
+  \    (s:bytes) (pos lim:int) (none:Type0) (some:t -> int -> Type0)\n\
+  \  : Lemma (requires WireGen.Compose.at (p <: LP.bare_parser t) s pos lim \
+   none some)\n\
+  \          (ensures WireGen.Compose.at (EP.parse_weaken_right p k' <: \
+   LP.bare_parser t)\n\
+  \                     s pos lim none some)\n\
+  \  = ()\n\n\
+   let at_most_step (n:U32.t) (#nz:bool) (#wk:_) (#k:EP.parser_kind nz wk) \
+   (#t:Type)\n\
+  \    (p:EP.parser k t) (s:bytes) (pos lim:int) (none:Type0)\n\
+  \    (some:EP.t_at_most n t -> int -> Type0)\n\
+  \  : Lemma\n\
+  \    (requires 0 <= pos /\\ pos <= lim /\\ lim <= Seq.length s ==>\n\
+  \       (lim - pos < U32.v n ==> none) /\\\n\
+  \       (lim - pos >= U32.v n ==>\n\
+  \          WireGen.Compose.at (p <: LP.bare_parser t) s pos (pos + U32.v n) \
+   none (fun v q ->\n\
+  \            some (v, WireGen.Compose.rest s q (pos + U32.v n)) (pos + U32.v \
+   n))))\n\
+  \    (ensures WireGen.Compose.at (EP.parse_t_at_most n p <: LP.bare_parser \
+   (EP.t_at_most n t))\n\
+  \               s pos lim none some)\n\
+  \  = if 0 <= pos && pos <= lim && lim <= Seq.length s then begin\n\
+  \      let b = Seq.slice s pos lim in\n\
+  \      at_most_eq n p b;\n\
+  \      if Seq.length b >= U32.v n then\n\
+  \        Seq.slice_slice s pos lim 0 (U32.v n)\n\
+  \    end\n"
+
 (* [all_bytes], which takes every byte left, for a reading that reads it. *)
 let all_bytes =
   "\n\
@@ -1737,6 +1814,7 @@ let composition ~codec ~m ~tag ~outputs items =
     Fmt.str "%a"
       (fun ppf () ->
         pp_prelude ppf ~codec ~m items;
+        Fmt.pf ppf "%s@\n" steps;
         List.iter (Fmt.pf ppf "%s@\n") (List.rev cx.texts);
         pp_root ppf cx ~m ~tag ~children ~pat ~binds ~args;
         pp_nodes_are_3d ppf cx ~m ~children ~outputs items)

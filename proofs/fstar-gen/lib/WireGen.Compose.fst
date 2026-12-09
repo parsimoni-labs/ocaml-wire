@@ -7,8 +7,6 @@ module WireGen.Compose
    the optional fields inside it, [folded], which their own lemmas read: no
    proof unfolds the parser of the whole record. *)
 
-friend EverParse3d.Prelude
-
 module T = FStar.Tactics
 module R = FStar.Stubs.Reflection.V2.Builtins
 module Seq = FStar.Seq
@@ -44,27 +42,6 @@ let rec le_in (s:bytes) (a b o w:nat)
           (decreases w)
           [SMTPat (le (Seq.slice s a b) o w)]
   = if w = 0 then () else le_in s a b (o + 1) (w - 1)
-
-(* A node read on its own bytes, [p] its struct's parser and [r] its
-   function, and its function moved to a window of the buffer: the node
-   read there, the parser on the window's bytes. Stated for any [p] and [r],
-   so that no query sees the parser's or the function's definition. *)
-let own_at (#t #o:Type) (p:LowParse.Spec.Base.bare_parser t)
-    (r:bytes -> nat -> int -> option (o & int)) (outs:t -> o)
-    (s:bytes) (pos:nat) (lim:int)
-  : Lemma
-    (requires pos <= lim /\ lim <= Seq.length s /\
-      (match p (Seq.slice s pos lim) with
-       | None -> r (Seq.slice s pos lim) 0 (lim - pos) == None
-       | Some (v, c) -> r (Seq.slice s pos lim) 0 (lim - pos) == Some (outs v, c - 0)) /\
-      r (Seq.slice s pos lim) 0 (lim - pos) ==
-        (match r s (pos + 0) (pos + (lim - pos)) with
-         | None -> None
-         | Some (o, q) -> Some (o, q - pos)))
-    (ensures (match p (Seq.slice s pos lim) with
-      | None -> r s pos lim == None
-      | Some (v, c) -> r s pos lim == Some (outs v, pos + c - 0)))
-  = ()
 
 (* The definitions of the module [m] 3d.exe writes, but [folded]. *)
 let own (m:string) (folded:list string) : T.Tac (list string) =
@@ -106,13 +83,6 @@ let same_type (m:string) (folded:list string) (names:list string) : T.Tac unit =
 let unfold_node (m:string) (folded:list string) (names:list string) : T.Tac unit =
   let own = own m folded in
   T.norm [delta_only (WireGen.Tac.interp @ own @ names); zeta_full; iota; primops];
-  T.smt ()
-
-(* For a node read in a window of the buffer against the node read in the
-   buffer there: its function, [names], unfolded on both sides, then Z3
-   with [be_in], [le_in] and the same lemma of the nodes inside it. *)
-let unfold_moves (names:list string) : T.Tac unit =
-  T.norm [delta_only names; zeta; iota; primops];
   T.smt ()
 
 (* {3 A node's lemma, a combinator at a time}
@@ -203,91 +173,13 @@ let u32_step (s:bytes) (pos lim:int) (none:Type0) (some:U32.t -> int -> Type0)
 let unit_step (s:bytes) (pos lim:int) (none:Type0) (some:unit -> int -> Type0)
   : Lemma (requires some () pos)
           (ensures at (EP.parse_unit <: LP.bare_parser unit) s pos lim none some)
-  = ()
-
-(* A casetype: its value in either case is the value of the case's parser,
-   as WireGen.Lib3d's [get_a] and [get_b] hand it out. *)
-let ite_step (#nz:bool) (#wk:_) (#k:EP.parser_kind nz wk) (e:bool)
-    (#a:squash e -> Type) (#b:squash (not e) -> Type)
-    (p1:squash e -> EP.parser k (a ())) (p2:squash (not e) -> EP.parser k (b ()))
-    (s:bytes) (pos lim:int) (none:Type0) (some:EP.t_ite e a b -> int -> Type0)
-  : Lemma
-    (requires
-       (e ==> at (p1 () <: LP.bare_parser (a ())) s pos lim none (fun v q ->
-          forall (w:EP.t_ite e a b).{:pattern (WireGen.Lib3d.get_a w ())}
-            WireGen.Lib3d.get_a w () == v ==> some w q)) /\
-       (~e ==> at (p2 () <: LP.bare_parser (b ())) s pos lim none (fun v q ->
-          forall (w:EP.t_ite e a b).{:pattern (WireGen.Lib3d.get_b w ())}
-            WireGen.Lib3d.get_b w () == v ==> some w q)))
-    (ensures at (EP.parse_ite e p1 p2 <: LP.bare_parser (EP.t_ite e a b))
-               s pos lim none some)
-  = if 0 <= pos && pos <= lim && lim <= Seq.length s then begin
-      let bs = Seq.slice s pos lim in
-      match (EP.parse_ite e p1 p2 <: LP.bare_parser (EP.t_ite e a b)) bs with
-      | None -> ()
-      | Some (w, _) ->
-        if e then
-          assert (WireGen.Lib3d.get_a w () ==
-                  fst (Some?.v ((p1 () <: LP.bare_parser (a ())) bs)))
-        else
-          assert (WireGen.Lib3d.get_b w () ==
-                  fst (Some?.v ((p2 () <: LP.bare_parser (b ())) bs)))
-    end
-
-let weaken_left_step (#nz:bool) (#wk:_) (#k:EP.parser_kind nz wk) (#t:Type)
-    (p:EP.parser k t) (#nz':bool) (#wk':_) (k':EP.parser_kind nz' wk')
-    (s:bytes) (pos lim:int) (none:Type0) (some:t -> int -> Type0)
-  : Lemma (requires at (p <: LP.bare_parser t) s pos lim none some)
-          (ensures at (EP.parse_weaken_left p k' <: LP.bare_parser t)
-                     s pos lim none some)
-  = assert_norm ((EP.parse_weaken_left p k' <: LP.bare_parser t) ==
-                 (p <: LP.bare_parser t))
-
-let weaken_right_step (#nz:bool) (#wk:_) (#k:EP.parser_kind nz wk) (#t:Type)
-    (p:EP.parser k t) (#nz':bool) (#wk':_) (k':EP.parser_kind nz' wk')
-    (s:bytes) (pos lim:int) (none:Type0) (some:t -> int -> Type0)
-  : Lemma (requires at (p <: LP.bare_parser t) s pos lim none some)
-          (ensures at (EP.parse_weaken_right p k' <: LP.bare_parser t)
-                     s pos lim none some)
-  = assert_norm ((EP.parse_weaken_right p k' <: LP.bare_parser t) ==
-                 (p <: LP.bare_parser t))
+  = assert_norm (forall (b:bytes).
+      (EP.parse_unit <: LP.bare_parser unit) b == Some ((), 0))
 
 (* The bytes of a region its codec leaves, any where [q] is not inside. *)
-let rest (s:bytes) (q e:int) : EP.all_bytes =
+let rest (s:bytes) (q e:int) : bytes =
   if 0 <= q && q <= e && e <= Seq.length s then Seq.slice s q e
   else Seq.empty
-
-let at_most_eq (n:U32.t) #nz #wk (#k:EP.parser_kind nz wk) #t (p:EP.parser k t)
-    (b:bytes)
-  : Lemma ((EP.parse_t_at_most n p <: LP.bare_parser (EP.t_at_most n t)) b ==
-           (if Seq.length b < U32.v n then None
-            else match (p <: LP.bare_parser t) (Seq.slice b 0 (U32.v n)) with
-              | None -> None
-              | Some (v, c) ->
-                Some ((v, Seq.slice (Seq.slice b 0 (U32.v n)) c (U32.v n)),
-                      U32.v n)))
-  = if Seq.length b >= U32.v n then
-      LPC.nondep_then_eq p EP.parse_all_bytes (Seq.slice b 0 (U32.v n))
-
-(* A region: its codec read in the window of its size, the rest of the
-   window skipped. *)
-let at_most_step (n:U32.t) (#nz:bool) (#wk:_) (#k:EP.parser_kind nz wk)
-    (#t:Type) (p:EP.parser k t)
-    (s:bytes) (pos lim:int) (none:Type0) (some:EP.t_at_most n t -> int -> Type0)
-  : Lemma
-    (requires 0 <= pos /\ pos <= lim /\ lim <= Seq.length s ==>
-       (lim - pos < U32.v n ==> none) /\
-       (lim - pos >= U32.v n ==>
-          at (p <: LP.bare_parser t) s pos (pos + U32.v n) none (fun v q ->
-            some (v, rest s q (pos + U32.v n)) (pos + U32.v n))))
-    (ensures at (EP.parse_t_at_most n p <: LP.bare_parser (EP.t_at_most n t))
-               s pos lim none some)
-  = if 0 <= pos && pos <= lim && lim <= Seq.length s then begin
-      let b = Seq.slice s pos lim in
-      at_most_eq n p b;
-      if Seq.length b >= U32.v n then
-        Seq.slice_slice s pos lim 0 (U32.v n)
-    end
 
 (* Any other parser, a node's own among them: what Z3 knows of it, by the
    lemma of its node. *)
@@ -332,6 +224,13 @@ let at_parser () : T.Tac (option T.term) =
     | p :: _ -> Some p
     | [] -> None
 
+(* The lemma [n] of the reading being proved: those of the combinators of
+   3D only a friend of [EverParse3d.Prelude] states, which each reading
+   states (Flat's [ite_step], [weaken_left_step], [weaken_right_step] and
+   [at_most_step]). *)
+let local (n:string) : T.Tac T.term =
+  T.pack (T.Tv_FVar (T.pack_fv (T.cur_module () @ [n])))
+
 (* The lemma of the combinator [p] is. *)
 let step (p:T.term) : T.Tac unit =
   let n = head_name p in
@@ -342,10 +241,12 @@ let step (p:T.term) : T.Tac unit =
   else if n = `%LPI.parse_u16 then T.apply_lemma (`u16_step)
   else if n = `%LPI.parse_u32 then T.apply_lemma (`u32_step)
   else if n = `%EP.parse_unit then T.apply_lemma (`unit_step)
-  else if n = `%EP.parse_ite then T.apply_lemma (`ite_step)
-  else if n = `%EP.parse_weaken_left then T.apply_lemma (`weaken_left_step)
-  else if n = `%EP.parse_weaken_right then T.apply_lemma (`weaken_right_step)
-  else if n = `%EP.parse_t_at_most then T.apply_lemma (`at_most_step)
+  else if n = `%EP.parse_ite then T.apply_lemma (local "ite_step")
+  else if n = `%EP.parse_weaken_left then
+    T.apply_lemma (local "weaken_left_step")
+  else if n = `%EP.parse_weaken_right then
+    T.apply_lemma (local "weaken_right_step")
+  else if n = `%EP.parse_t_at_most then T.apply_lemma (local "at_most_step")
   else T.apply_lemma (`node_step)
 
 (* The goals [peel] leaves, each a test of the reading on one path: the
