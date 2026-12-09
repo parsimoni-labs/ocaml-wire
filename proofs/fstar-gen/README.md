@@ -149,7 +149,11 @@ rules of `WireGen.OCaml` at the literals the emitter prints, which
 that unfold a 3D denotation and a walk, and split the walk's proof at
 each of its tests and of the reading's, so that Z3 checks one path at a
 time, each output of a path that accepts a query of its own, with no fuel
-and linear arithmetic only). `WireGen.Runtime` holds what the members of a
+and linear arithmetic only). `WireGen.Compose` holds the tactics and the
+lemmas of a reading proved one 3D struct at a time (a read in a window of
+the buffer is a read of the buffer there), which no reading the generator
+writes today uses: one with an optional field inside another is still
+refused. `WireGen.Runtime` holds what the members of a
 module call beyond its scanner, which `Wire_fstar` prints from the code
 tree: the carriers' ranges, the operators and loads the scanner does not
 use, the stores of `Wire_runtime.Unchecked` as functions from the bytes
