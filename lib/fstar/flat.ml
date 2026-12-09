@@ -1311,17 +1311,21 @@ let combinators =
   \  = ()\n"
 
 (* The lemmas of [WireGen.Compose.peel] on the combinators of 3D only a
-   friend of [EverParse3d.Prelude] states: a casetype, whose value in either
+   friend of [EverParse3d.Prelude] states: a unit, a casetype, whose value in either
    case is that of the case's parser as [WireGen.Lib3d] hands it out, a
    kind weakened, and a region, its codec read in the window of its size
    and the rest of the window skipped. *)
 let steps =
-  "let ite_step (#nz:bool) (#wk:_) (#k:EP.parser_kind nz wk) (e:bool)\n\
+  "let unit_step (s:bytes) (pos lim:int) (none:prop) (some:unit -> int -> prop)\n\
+  \  : Lemma (requires some () pos)\n\
+  \          (ensures WireGen.Compose.at (EP.parse_unit <: LP.bare_parser \
+   unit) s pos lim none some)\n\
+  \  = ()\n\n\
+   let ite_step (#nz:bool) (#wk:_) (#k:EP.parser_kind nz wk) (e:bool)\n\
   \    (#a:squash e -> Type) (#b:squash (not e) -> Type)\n\
   \    (p1:squash e -> EP.parser k (a ())) (p2:squash (not e) -> EP.parser k \
    (b ()))\n\
-  \    (s:bytes) (pos lim:int) (none:Type0) (some:EP.t_ite e a b -> int -> \
-   Type0)\n\
+  \    (s:bytes) (pos lim:int) (none:prop) (some:EP.t_ite e a b -> int -> prop)\n\
   \  : Lemma\n\
   \    (requires\n\
   \       (e ==> WireGen.Compose.at (p1 () <: LP.bare_parser (a ())) s pos lim \
@@ -1349,7 +1353,7 @@ let steps =
   \    end\n\n\
    let weaken_left_step (#nz:bool) (#wk:_) (#k:EP.parser_kind nz wk) (#t:Type)\n\
   \    (p:EP.parser k t) (#nz':bool) (#wk':_) (k':EP.parser_kind nz' wk')\n\
-  \    (s:bytes) (pos lim:int) (none:Type0) (some:t -> int -> Type0)\n\
+  \    (s:bytes) (pos lim:int) (none:prop) (some:t -> int -> prop)\n\
   \  : Lemma (requires WireGen.Compose.at (p <: LP.bare_parser t) s pos lim \
    none some)\n\
   \          (ensures WireGen.Compose.at (EP.parse_weaken_left p k' <: \
@@ -1358,7 +1362,7 @@ let steps =
   \  = ()\n\n\
    let weaken_right_step (#nz:bool) (#wk:_) (#k:EP.parser_kind nz wk) (#t:Type)\n\
   \    (p:EP.parser k t) (#nz':bool) (#wk':_) (k':EP.parser_kind nz' wk')\n\
-  \    (s:bytes) (pos lim:int) (none:Type0) (some:t -> int -> Type0)\n\
+  \    (s:bytes) (pos lim:int) (none:prop) (some:t -> int -> prop)\n\
   \  : Lemma (requires WireGen.Compose.at (p <: LP.bare_parser t) s pos lim \
    none some)\n\
   \          (ensures WireGen.Compose.at (EP.parse_weaken_right p k' <: \
@@ -1367,8 +1371,8 @@ let steps =
   \  = ()\n\n\
    let at_most_step (n:U32.t) (#nz:bool) (#wk:_) (#k:EP.parser_kind nz wk) \
    (#t:Type)\n\
-  \    (p:EP.parser k t) (s:bytes) (pos lim:int) (none:Type0)\n\
-  \    (some:EP.t_at_most n t -> int -> Type0)\n\
+  \    (p:EP.parser k t) (s:bytes) (pos lim:int) (none:prop)\n\
+  \    (some:EP.t_at_most n t -> int -> prop)\n\
   \  : Lemma\n\
   \    (requires 0 <= pos /\\ pos <= lim /\\ lim <= Seq.length s ==>\n\
   \       (lim - pos < U32.v n ==> none) /\\\n\

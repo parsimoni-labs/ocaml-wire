@@ -9,6 +9,7 @@ module WireGen.Compose
 
 module T = FStar.Tactics
 module R = FStar.Stubs.Reflection.V2.Builtins
+module F = FStar.Reflection.V2.Formula
 module Seq = FStar.Seq
 module LP = LowParse.Spec.Base
 module LPC = LowParse.Spec.Combinators
@@ -95,8 +96,8 @@ let unfold_node (m:string) (folded:list string) (names:list string) : T.Tac unit
    made of, so that [peel] proves a node's lemma by applying them, by name,
    one combinator at a time, and Z3 sees one test of the reading per query,
    never the parser. *)
-let at (#t:Type) (p:LP.bare_parser t) (s:bytes) (pos lim:int) (none:Type0)
-    (some:t -> int -> Type0) : Type0 =
+let at (#t:Type) (p:LP.bare_parser t) (s:bytes) (pos lim:int) (none:prop)
+    (some:t -> int -> prop) : prop =
   0 <= pos /\ pos <= lim /\ lim <= Seq.length s ==>
   (match p (Seq.slice s pos lim) with
    | None -> none
@@ -104,7 +105,7 @@ let at (#t:Type) (p:LP.bare_parser t) (s:bytes) (pos lim:int) (none:Type0)
 
 let dtuple2_step (#k1:LP.parser_kind) (#t1:Type) (p1:LP.parser k1 t1)
     (#k2:LP.parser_kind) (#t2:t1 -> Type) (p2:(x:t1 -> LP.parser k2 (t2 x)))
-    (s:bytes) (pos lim:int) (none:Type0) (some:dtuple2 t1 t2 -> int -> Type0)
+    (s:bytes) (pos lim:int) (none:prop) (some:dtuple2 t1 t2 -> int -> prop)
   : Lemma
     (requires at p1 s pos lim none (fun x1 q1 ->
        at (p2 x1) s q1 lim none (fun x2 q2 -> some (| x1, x2 |) q2)))
@@ -119,7 +120,7 @@ let dtuple2_step (#k1:LP.parser_kind) (#t1:Type) (p1:LP.parser k1 t1)
 
 let nondep_step (#k1:LP.parser_kind) (#t1:Type) (p1:LP.parser k1 t1)
     (#k2:LP.parser_kind) (#t2:Type) (p2:LP.parser k2 t2)
-    (s:bytes) (pos lim:int) (none:Type0) (some:(t1 & t2) -> int -> Type0)
+    (s:bytes) (pos lim:int) (none:prop) (some:(t1 & t2) -> int -> prop)
   : Lemma
     (requires at p1 s pos lim none (fun x1 q1 ->
        at p2 s q1 lim none (fun x2 q2 -> some (x1, x2) q2)))
@@ -134,7 +135,7 @@ let nondep_step (#k1:LP.parser_kind) (#t1:Type) (p1:LP.parser k1 t1)
 
 (* A refinement, at the type 3d.exe gives it. *)
 let filter_step (#k:LP.parser_kind) (#t:Type) (p:LP.parser k t) (f:t -> bool)
-    (s:bytes) (pos lim:int) (none:Type0) (some:EP.refine t f -> int -> Type0)
+    (s:bytes) (pos lim:int) (none:prop) (some:EP.refine t f -> int -> prop)
   : Lemma
     (requires at p s pos lim none (fun x q ->
        (f x ==> some x q) /\ (~(f x) ==> none)))
@@ -143,7 +144,7 @@ let filter_step (#k:LP.parser_kind) (#t:Type) (p:LP.parser k t) (f:t -> bool)
   = if 0 <= pos && pos <= lim && lim <= Seq.length s then
       LPC.parse_filter_eq p f (Seq.slice s pos lim)
 
-let u8_step (s:bytes) (pos lim:int) (none:Type0) (some:U8.t -> int -> Type0)
+let u8_step (s:bytes) (pos lim:int) (none:prop) (some:U8.t -> int -> prop)
   : Lemma
     (requires 0 <= pos /\ pos <= lim /\ lim <= Seq.length s ==>
        (lim - pos < 1 ==> none) /\
@@ -152,7 +153,7 @@ let u8_step (s:bytes) (pos lim:int) (none:Type0) (some:U8.t -> int -> Type0)
   = if 0 <= pos && pos <= lim && lim <= Seq.length s then
       u8_eq (Seq.slice s pos lim)
 
-let u16_step (s:bytes) (pos lim:int) (none:Type0) (some:U16.t -> int -> Type0)
+let u16_step (s:bytes) (pos lim:int) (none:prop) (some:U16.t -> int -> prop)
   : Lemma
     (requires 0 <= pos /\ pos <= lim /\ lim <= Seq.length s ==>
        (lim - pos < 2 ==> none) /\
@@ -161,7 +162,7 @@ let u16_step (s:bytes) (pos lim:int) (none:Type0) (some:U16.t -> int -> Type0)
   = if 0 <= pos && pos <= lim && lim <= Seq.length s then
       u16_eq (Seq.slice s pos lim)
 
-let u32_step (s:bytes) (pos lim:int) (none:Type0) (some:U32.t -> int -> Type0)
+let u32_step (s:bytes) (pos lim:int) (none:prop) (some:U32.t -> int -> prop)
   : Lemma
     (requires 0 <= pos /\ pos <= lim /\ lim <= Seq.length s ==>
        (lim - pos < 4 ==> none) /\
@@ -169,12 +170,6 @@ let u32_step (s:bytes) (pos lim:int) (none:Type0) (some:U32.t -> int -> Type0)
     (ensures at LPI.parse_u32 s pos lim none some)
   = if 0 <= pos && pos <= lim && lim <= Seq.length s then
       u32_eq (Seq.slice s pos lim)
-
-let unit_step (s:bytes) (pos lim:int) (none:Type0) (some:unit -> int -> Type0)
-  : Lemma (requires some () pos)
-          (ensures at (EP.parse_unit <: LP.bare_parser unit) s pos lim none some)
-  = assert_norm (forall (b:bytes).
-      (EP.parse_unit <: LP.bare_parser unit) b == Some ((), 0))
 
 (* The bytes of a region its codec leaves, any where [q] is not inside. *)
 let rest (s:bytes) (q e:int) : bytes =
@@ -184,7 +179,7 @@ let rest (s:bytes) (q e:int) : bytes =
 (* Any other parser, a node's own among them: what Z3 knows of it, by the
    lemma of its node. *)
 let node_step (#t:Type) (p:LP.bare_parser t) (s:bytes) (pos lim:int)
-    (none:Type0) (some:t -> int -> Type0)
+    (none:prop) (some:t -> int -> prop)
   : Lemma
     (requires 0 <= pos /\ pos <= lim /\ lim <= Seq.length s ==>
        (None? (p (Seq.slice s pos lim)) ==> none) /\
@@ -203,7 +198,7 @@ let rec unascribe (t:T.term) : T.Tac T.term =
 let head_name (t:T.term) : T.Tac string =
   let h, _ = T.collect_app (unascribe t) in
   match T.inspect (unascribe h) with
-  | T.Tv_FVar fv | T.Tv_UInst fv _ -> T.implode_qn (T.inspect_fv fv)
+  | T.Tv_FVar fv | T.Tv_UInst fv _ -> R.implode_qn (R.inspect_fv fv)
   | _ -> ""
 
 let rec explicit (l:list T.argv) : list T.term =
@@ -226,10 +221,10 @@ let at_parser () : T.Tac (option T.term) =
 
 (* The lemma [n] of the reading being proved: those of the combinators of
    3D only a friend of [EverParse3d.Prelude] states, which each reading
-   states (Flat's [ite_step], [weaken_left_step], [weaken_right_step] and
-   [at_most_step]). *)
+   states (Flat's [unit_step], [ite_step], [weaken_left_step],
+   [weaken_right_step] and [at_most_step]). *)
 let local (n:string) : T.Tac T.term =
-  T.pack (T.Tv_FVar (T.pack_fv (T.cur_module () @ [n])))
+  T.pack (T.Tv_FVar (R.pack_fv (T.cur_module () @ [n])))
 
 (* The lemma of the combinator [p] is. *)
 let step (p:T.term) : T.Tac unit =
@@ -240,7 +235,7 @@ let step (p:T.term) : T.Tac unit =
   else if n = `%LPI.parse_u8 then T.apply_lemma (`u8_step)
   else if n = `%LPI.parse_u16 then T.apply_lemma (`u16_step)
   else if n = `%LPI.parse_u32 then T.apply_lemma (`u32_step)
-  else if n = `%EP.parse_unit then T.apply_lemma (`unit_step)
+  else if n = `%EP.parse_unit then T.apply_lemma (local "unit_step")
   else if n = `%EP.parse_ite then T.apply_lemma (local "ite_step")
   else if n = `%EP.parse_weaken_left then
     T.apply_lemma (local "weaken_left_step")
@@ -261,12 +256,11 @@ let rec peel_goals (unf:list string) (fuel:nat) : T.Tac unit =
   | [] -> ()
   | _ ->
     T.norm [iota; primops];
-    begin match T.cur_formula () with
-    | T.And _ _ -> T.split ()
-    | T.Implies _ _ -> ignore (T.implies_intro ())
-    | T.Forall _ _ _ -> ignore (T.forall_intro ())
-    | _ ->
-      match at_parser () with
+    let f = T.cur_formula () in
+    if F.And? f then T.split ()
+    else if F.Implies? f then ignore (T.implies_intro ())
+    else if F.Forall? f then ignore (T.forall_intro ())
+    else begin match at_parser () with
       | Some p -> step p
       | None -> leaf unf
     end;
