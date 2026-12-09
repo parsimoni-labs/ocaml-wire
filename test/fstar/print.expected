@@ -305,7 +305,7 @@ if ((R.ult o xo) && (R.int32_uge y2 (R.int32_of_int 4))) then (P.add sa (P.add q
 
 let check_len (len:(option P.int)) (buf:P.buf) (off:P.int) : (R.result t R.error) =
 let length = (P.length buf) in
-let n = (
+let n : P.int = (
 (match len with
 | Some l -> (
 l

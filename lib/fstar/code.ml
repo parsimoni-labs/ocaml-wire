@@ -749,16 +749,10 @@ and term env ~tail (e : Ir.t) : string =
       let w = window_of env x in
       env.wins <- (v.id, w) :: env.wins;
       term env ~tail b
-  | Let (v, x, b) ->
-      no_assign env "Let" x;
-      let x = t x in
-      let v = bind env v in
-      Fmt.str "let %s = %s in\n%s" v (block x) (term env ~tail b)
-  | Mut (v, x, b) ->
-      no_assign env "Mut" x;
-      let x = t x in
-      let v = bind env v in
-      Fmt.str "let %s = %s in\n%s" v (block x) (term env ~tail b)
+  | Let (v, x, b) | Mut (v, x, b) ->
+      no_assign env (node_name e) x;
+      let head = let_in env v (t x) in
+      head ^ term env ~tail b
   | Set (v, _) ->
       fail_unsupported "Set of %s outside a statement: its value is lost" v.name
   | Seq [] -> "()"
@@ -867,6 +861,15 @@ and term env ~tail (e : Ir.t) : string =
   | Lane _ -> Refusal.refuse Lanes
 
 and block x = if String.contains x '\n' then "(\n" ^ x ^ "\n)" else x
+
+(* [let v = x in], a value of many lines at its type where F* models it:
+   F* infers an unannotated [if] from each branch in turn, 1400 s and a
+   checked module of 6.4 GB for the eleven tests of a TCP header. *)
+and let_in env (v : Ir.var) x =
+  let name = bind env v in
+  match if String.contains x '\n' then Some (ty env v.ty) else None with
+  | Some t -> Fmt.str "let %s : %s = %s in\n" name t (block x)
+  | None | (exception Refused _) -> Fmt.str "let %s = %s in\n" name (block x)
 
 and branch ~test ~yes ~no =
   if String.contains yes '\n' then
@@ -1116,9 +1119,8 @@ and state env (vs : Ir.var list) (s : Ir.t) : string =
       st b
   | Let (v, x, b) | Mut (v, x, b) ->
       no_assign env "Let" x;
-      let x = term env ~tail:false x in
-      let v = bind env v in
-      Fmt.str "let %s = %s in\n%s" v (block x) (st b)
+      let head = let_in env v (term env ~tail:false x) in
+      head ^ st b
   | Within { win; of_; at; known; in_ } ->
       let outer = outer_window env of_ in
       let pos, rep = pos_of outer at (term env ~tail:false at) in
