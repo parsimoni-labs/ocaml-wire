@@ -340,6 +340,95 @@ let test_get_window () =
         (View.get v Codec.(note / w_text)))
     [ ""; "zz"; "\000\000zz"; "\000\000\000" ]
 
+(* A record of variable size whose sub-record does not fit its window: the
+   check of the window names the first check that fails on a field that fits,
+   as the check and the decode of a copy of the window name it. *)
+let w_inner =
+  Codec.v "WInner"
+    (fun a b -> (a, b))
+    Codec.
+      [
+        Field.v "a" uint8 ~where:(fun a -> Expr.(Field.ref a <= int 200)) $ fst;
+        Field.v "b" uint32 $ snd;
+      ]
+
+let w_outer =
+  Codec.v "WOuter"
+    (fun h i -> (h, i))
+    Codec.
+      [
+        Field.v "h" (nested ~size:(int 1) uint8) $ fst;
+        Field.v "i" (codec w_inner) $ snd;
+      ]
+
+(* The composition the fuzzer refused it on: a bitpack in a region, then a
+   record of eight scalars whose seventh holds 243 where it allows 200. *)
+let w_pack =
+  let a = Field.v "a" (bits ~bit_order:Msb_first ~width:5 U8) in
+  let b = Field.v "b" (bits ~bit_order:Msb_first ~width:5 U8) in
+  Codec.v "WPack" (fun a b -> (a, b)) Codec.[ a $ fst; b $ snd ]
+
+let w_wide =
+  let rng =
+    Field.v "c6" uint8 ~where:(fun r ->
+        Expr.(Field.ref r >= int 0 && Field.ref r <= int 200))
+  in
+  Codec.v "WWide"
+    (fun a b c d e f g h -> (a, b, c, d, e, f, g, h))
+    Codec.
+      [
+        (Field.v "c0" uint8 $ fun (a, _, _, _, _, _, _, _) -> a);
+        (Field.v "c1" uint16be $ fun (_, b, _, _, _, _, _, _) -> b);
+        (Field.v "c2" int8 $ fun (_, _, c, _, _, _, _, _) -> c);
+        (Field.v "c3" uint16 $ fun (_, _, _, d, _, _, _, _) -> d);
+        (Field.v "c4" uint32be $ fun (_, _, _, _, e, _, _, _) -> e);
+        (Field.v "c5" int16be $ fun (_, _, _, _, _, f, _, _) -> f);
+        (rng $ fun (_, _, _, _, _, _, g, _) -> g);
+        (Field.v "c7" uint32 $ fun (_, _, _, _, _, _, _, h) -> h);
+      ]
+
+let w_composed =
+  Codec.v "WComposed"
+    (fun x y z -> (x, y, z))
+    Codec.
+      [
+        (Field.v "x" (byte_array ~size:(int 0)) $ fun (x, _, _) -> x);
+        (Field.v "y" (nested ~size:(int 2) (codec w_pack)) $ fun (_, y, _) -> y);
+        (Field.v "z" (codec w_wide) $ fun (_, _, z) -> z);
+      ]
+
+let window_errors name c buf ~at ~field lens =
+  let answer what = function
+    | Ok _ -> Alcotest.failf "%s: a refused record is accepted" what
+    | Error e -> e
+  in
+  List.iter
+    (fun len ->
+      let what = Fmt.str "%s, a window of %d bytes" name len in
+      let copy = Bytes.sub buf 0 len in
+      let viewed = answer what (View.check ~len c buf ~off:0) in
+      Alcotest.check error (what ^ ": its copy")
+        (answer what (View.check c copy ~off:0))
+        viewed;
+      Alcotest.check error (what ^ ": decode")
+        (answer what (Codec.decode c copy ~off:0))
+        viewed;
+      match viewed with
+      | { kind = Constraint_failed { which = Field; _ }; at = a; field = f; _ }
+        when a = at ->
+          Alcotest.(check (list string)) (what ^ ": field") field f
+      | e -> Alcotest.failf "%s: %a" what Error.pp e)
+    lens
+
+let test_check_window_error () =
+  window_errors "sub-record" w_outer
+    (Bytes.of_string "\000\243\001\002\003\004\005\006")
+    ~at:1 ~field:[ "i"; "a" ] [ 2; 3; 4; 5; 6 ];
+  window_errors "composed" w_composed
+    (Bytes.of_string
+       "\243\161\201(\017\189\2422\128\012\237_\232\180\243\247I\024\193~\248")
+    ~at:14 ~field:[ "z"; "c6" ] [ 15; 16; 17; 18; 19; 21 ]
+
 (* A fold reads each record in its frame: the fields that take the rest of
    their bytes end where the frame does, as [decode] of the frame reads
    them, whatever bytes follow it, in a frame of an index and in a slot. *)
@@ -427,6 +516,7 @@ let suite =
         ("paths and sub", test_set_path);
         ("get: field a parameter places", test_get_param_placed);
         ("get: a window and a region end a field", test_get_window);
+        ("check: a window names the error of its copy", test_check_window_error);
         ("fold: a frame ends a field", test_fold_window);
         ("sub: a record lies in its region", test_sub_frame_in_region);
       ] )

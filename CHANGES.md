@@ -406,6 +406,11 @@ experimental. everparse-asn1 and evercddl verify them.
   as a failed check, as 3D does. In 1.3.0 it reported `unexpected EOF`
   (#519, @samoht)
 
+- `View.check` of a record whose sub-record does not fit its input names the
+  first check that fails on a field that fits, as 3D does, where it reported
+  `unexpected EOF` at the sub-record; with `~len`, it names the error the
+  check of a copy of the window names (@samoht)
+
 - A nested record is checked against its region: its errors count the region's
   bytes, and a sub-codec ending in `all_bytes`, `all_zeros` or `zeroterm` takes
   the rest of the region, as 3D does (#522, @samoht)

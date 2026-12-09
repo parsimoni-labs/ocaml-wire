@@ -983,6 +983,8 @@ module View = struct
             Error (Types.parse_error_of exn))
     | _ -> validate ?env t buf off
 
+  (* A window is checked as the whole buffer of a copy of its bytes, so it
+     names the error the check of that copy names. *)
   let error env (t : _ codec) buf off len : Error.t =
     let length = Bytes.length buf in
     if off < 0 || off > length then eof t ~at:off ~got:0
@@ -991,7 +993,7 @@ module View = struct
       let result =
         if off + len = length then validate_whole env t buf off
         else
-          match validate ?env t (Bytes.sub buf off len) 0 with
+          match validate_whole env t (Bytes.sub buf off len) 0 with
           | Error e -> Error { e with at = e.at + off }
           | Ok () -> Ok ()
       in

@@ -154,7 +154,9 @@ let guarded_dynamic_reader : type a r.
    end by an overlong variable-size predecessor is read at its computed offset
    with nothing in between to notice. Guard it with the same extent check the
    expression readers use, so validating truncated input ends in a located
-   end-of-input rather than a raw out-of-bounds [Invalid_argument]. *)
+   end-of-input rather than a raw out-of-bounds [Invalid_argument]. A sub-codec
+   frames itself and names the first check that fails on a field that fits,
+   as [field_fault] has it, so it takes no guard. *)
 let guarded_populate : type a r.
     (a, r) compiled_field ->
     a typ ->
@@ -166,9 +168,9 @@ let guarded_populate : type a r.
     unit =
  fun cf typ ->
   let populate = cf.populate in
-  match read_guard cf typ with
-  | None -> populate
-  | Some guard ->
+  match (typ, read_guard cf typ) with
+  | Codec _, _ | _, None -> populate
+  | _, Some guard ->
       fun arr runtime input_end buf base ->
         guard runtime input_end buf base;
         populate arr runtime input_end buf base
