@@ -60,6 +60,9 @@ and compose = {
       (** The structs of the optional fields met so far in the node being built.
       *)
   mutable texts : string list;  (** The F* of each node, the last first. *)
+  mutable defs : string list;
+      (** The function of each node, the last first, which the interface holds
+          and Z3 sees only through the node's lemma. *)
 }
 
 (* The bytes of the words before the first item of a size the bytes
@@ -87,6 +90,62 @@ let uint (p : T.param) =
       fail_unsupported
         "the F* reading of an optional region over the parameter %s"
         p.param_name
+
+(* The bits of the unsigned integers a parameter of a 3D struct is one of. *)
+let width (p : T.param) =
+  match uint p with
+  | "FStar.UInt8" -> 8
+  | "FStar.UInt16" -> 16
+  | "FStar.UInt32" -> 32
+  | _ -> 64
+
+(* The shifts [a << k] of [e]. *)
+let rec shifts : type a. a T.expr -> (int T.expr * int) list = function
+  | T.Lsl (a, T.Int k) -> (a, k) :: shifts a
+  | T.Add (a, b) | T.Sub (a, b) | T.Mul (a, b) -> shifts a @ shifts b
+  | T.Div (a, b) | T.Mod (a, b) -> shifts a @ shifts b
+  | T.Land (a, b) | T.Lsl (a, b) | T.Lsr (a, b) -> shifts a @ shifts b
+  | T.If_then_else (c, a, b) -> shifts c @ shifts a @ shifts b
+  | T.Eq (a, b) -> shifts a @ shifts b
+  | T.Ne (a, b) -> shifts a @ shifts b
+  | T.Lt (a, b) -> shifts a @ shifts b
+  | T.Le (a, b) -> shifts a @ shifts b
+  | T.Gt (a, b) -> shifts a @ shifts b
+  | T.Ge (a, b) -> shifts a @ shifts b
+  | T.And (a, b) | T.Or (a, b) -> shifts a @ shifts b
+  | T.Not a -> shifts a
+  | _ -> []
+
+(* What a region's struct over [formals] takes of the values [vals] it is
+   applied to, for each of its [shifts] [a << k]: 3D shifts a word of the
+   widest parameter [a] reads, which keeps [a * 2^k] modulo the word, and
+   the reading takes the product. *)
+let shift_bounds formals vals shifts =
+  let env =
+    List.map2 (fun (f : T.param) v -> (f.param_name, (f, v))) formals vals
+  in
+  let bits a =
+    List.fold_left
+      (fun w n ->
+        match List.assoc_opt n env with
+        | Some (f, _) -> max w (width f)
+        | None -> w)
+      0 (refs a)
+  in
+  let lookup n = snd (List.assoc n env) in
+  List.filter_map
+    (fun (a, k) ->
+      let word =
+        match bits a with
+        | 0 -> None
+        | 8 -> Some "256"
+        | 16 -> Some "65536"
+        | 32 -> Some "4294967296"
+        | _ -> Some "18446744073709551616"
+      in
+      Option.map (Fmt.str "%s < %s" (fexpr lookup (T.Lsl (a, T.Int k)))) word)
+    shifts
+  |> List.sort_uniq String.compare
 
 (* The parameters of the 3D struct of [nd]: 3d.exe gives it a name for
    each, then each, and [applied] is the struct's definition [d] at them. *)
@@ -223,7 +282,36 @@ let own_text cx nd ~name ~off ~prefix =
    past the position it returns the node ends. Two patterns state the lemma
    for Z3, the parser on its bytes and the reading at its position. A node
    at a position the bytes decide ([moves]) is proved on its own bytes, then
-   moved; a region, its bounds around the node of its codec, where it is. *)
+   moved; a region, its bounds around the node of its codec, where it is.
+   A region's lemma holds where each shift of its size or its condition is
+   the product the reading takes, as its record's fields make it. *)
+(* The lemma of the node [nd] at [pv] from its lemma on its own bytes and
+   its function moved there. *)
+let own_at_text cx nd ~name ~pv =
+  Fmt.str
+    "%s_own%s (Seq.slice s %s lim);\n\
+    \    %s_moves%s s %s lim 0 (lim - %s);\n\
+    \    WireGen.Compose.own_at %s (%s%s) (outs_%d%s) s %s lim"
+    name
+    (spaced (keys nd @ values nd))
+    pv name
+    (spaced (of_values nd))
+    pv pv (node_parser cx nd) name
+    (spaced (of_values nd))
+    nd.id
+    (spaced (List.map (( ^ ) "#") (keys nd @ values nd)))
+    pv
+
+let window_text nd ~start ~region =
+  String.concat " /\\ "
+    (Fmt.str "0 <= %s /\\ %s <= lim /\\ lim <= Seq.length s" start start
+    ::
+    (match region with
+    | Some (g : region) ->
+        shift_bounds nd.node.formals (of_values nd)
+          (shifts g.size @ Option.fold ~none:[] ~some:shifts g.where)
+    | None -> []))
+
 let reader_text cx nd ~name ~body ~pos ~start ~off ~prefix ~moves ~region =
   let formals = formal_names nd in
   let ints = String.concat "" (List.map (Fmt.str "(%s:int) ") formals) in
@@ -231,9 +319,8 @@ let reader_text cx nd ~name ~body ~pos ~start ~off ~prefix ~moves ~region =
   let posa = match pos with None -> "" | Some v -> " " ^ v in
   let ret = Fmt.str "option (%s & int)" (tuple_type nd.kept) in
   let call args = Fmt.str "%s%s s%s lim" name (spaced args) posa in
-  let window =
-    Fmt.str "0 <= %s /\\ %s <= lim /\\ lim <= Seq.length s" start start
-  in
+  let window = window_text nd ~start ~region in
+  let region = Option.is_some region in
   let ensures bytes args =
     Fmt.str
       "(match %s %s with\n\
@@ -256,38 +343,32 @@ let reader_text cx nd ~name ~body ~pos ~start ~off ~prefix ~moves ~region =
         ( options ^ moves_text nd ~name ~pv ^ "\n"
           ^ own_text cx nd ~name ~off ~prefix
           ^ "#pop-options\n\n",
-          Fmt.str
-            "%s_own%s (Seq.slice s %s lim);\n\
-            \    %s_moves%s s %s lim 0 (lim - %s)"
-            name
-            (spaced (keys nd @ values nd))
-            pv name
-            (spaced (of_values nd))
-            pv pv )
+          own_at_text cx nd ~name ~pv )
     | _ -> ("", direct ())
   in
-  Fmt.str
-    "let %s %s(s:bytes) %s(lim:int) : %s =\n\
-    \  let invalid (_:unit) : %s = None in\n\
-     %s\n\
-     %s%slet %s_at %s(s:bytes) %s(lim:int)\n\
-    \  : Lemma (requires %s)\n\
-    \          (ensures %s)\n\
-    \  = %s\n\
-     #pop-options\n\n\
-     let %s_is_3d %s%s(s:bytes) %s(lim:int) (s':bytes)\n\
-    \  : Lemma (requires %s /\\ s' == %s%s)\n\
-    \          (ensures %s)\n\
-    \          [SMTPat (%s s'); SMTPat (%s)]\n\
-    \  = %s_at%s s%s lim\n"
-    name ints posb ret ret body moved options name (binders nd) posb window
-    (ensures slice (of_values nd))
-    proof name (binders nd) ints posb window slice
-    (String.concat ""
-       (List.map2 (Fmt.str " /\\ %s == %s") formals (of_values nd)))
-    (ensures "s'" formals) (node_parser cx nd) (call formals) name
-    (spaced (keys nd @ values nd))
-    posa
+  ( Fmt.str
+      "[@@@@\"opaque_to_smt\"]\nlet %s %s(s:bytes) %s(lim:int) : %s =\n%s\n"
+      name ints posb ret
+      (Fmt.str "  let invalid (_:unit) : %s = None in\n%s" ret body),
+    Fmt.str
+      "%s%slet %s_at %s(s:bytes) %s(lim:int)\n\
+      \  : Lemma (requires %s)\n\
+      \          (ensures %s)\n\
+      \  = %s\n\
+       #pop-options\n\n\
+       let %s_is_3d %s%s(s:bytes) %s(lim:int) (s':bytes)\n\
+      \  : Lemma (requires %s /\\ s' == %s%s)\n\
+      \          (ensures %s)\n\
+      \          [SMTPat (%s s'); SMTPat (%s)]\n\
+      \  = %s_at%s s%s lim\n"
+      moved options name (binders nd) posb window
+      (ensures slice (of_values nd))
+      proof name (binders nd) ints posb window slice
+      (String.concat ""
+         (List.map2 (Fmt.str " /\\ %s == %s") formals (of_values nd)))
+      (ensures "s'" formals) (node_parser cx nd) (call formals) name
+      (spaced (keys nd @ values nd))
+      posa )
 
 (* The type of the value of a node's struct, the structs of the optional
    fields inside it folded, and the node's outputs read from a value [b] of
@@ -578,14 +659,16 @@ and node_reader cx r ~inner ~key nd body (base, at) =
         | Codec_body fields -> fixed_prefix (layout None fields)
         | Region_body _ -> 0
       in
-      cx.texts <-
+      let def, lemmas =
         reader_text cx nd ~name ~body:text ~pos
           ~start:(pos_text (pos, at))
           ~off ~prefix
           ~moves:(at = 0 && Either.is_right ends)
           ~region:
-            (match body with Region_body _ -> true | Codec_body _ -> false)
-        :: cx.texts;
+            (match body with Region_body g -> Some g | Codec_body _ -> None)
+      in
+      cx.defs <- def :: cx.defs;
+      cx.texts <- lemmas :: cx.texts;
       Hashtbl.replace cx.readers shape (name, ends);
       (name, ends)
 
@@ -1062,10 +1145,7 @@ let pp_flat ?(set = []) ?compose ppf ~outputs items =
   Fmt.pf ppf
     "let %s (#r:Type) %s(invalid:unit -> r) (valid:%s) (s:bytes) : r =@\n\
     \  let len = Seq.length s in@\n"
-    (match (compose, set) with
-    | Some _, _ -> "flat_nodes"
-    | None, [] -> "flat"
-    | None, set -> set_name set)
+    (match set with [] -> "flat" | set -> set_name set)
     (String.concat ""
        (List.map
           (fun (n, x) ->
@@ -1241,22 +1321,24 @@ let interface ~codec ~m ~tag ~outputs ~sets ~composed items =
          val answer (#r:Type) (invalid:unit -> r) (valid:%s) (o:option value) \
          : r@\n\
          @\n"
-        (if composed then
-           Fmt.str
-             "(* The value 3d.exe's parser builds. *)\n\
-              let value : Type0 =\n\
-             \  EverParse3d.Interpreter.as_type (%s.def'____%s ())"
-             m tag
-         else
-           Fmt.str
-             "(* The value 3d.exe's parser builds, its type written out but \
-              for Prelude's types. *)\n\
-              let value : Type0 =\n\
-             \  norm %s\n\
-             \    (EverParse3d.Interpreter.as_type (%s.def'____%s ()))"
-             (value_steps ~m) m tag)
+        (match composed with
+        | Some reading ->
+            Fmt.str
+              "(* The value 3d.exe's parser builds. *)\n\
+               let value : Type0 =\n\
+              \  EverParse3d.Interpreter.as_type (%s.def'____%s ())\n\n\
+               %s"
+              m tag (String.trim reading)
+        | None ->
+            Fmt.str
+              "(* The value 3d.exe's parser builds, its type written out but \
+               for Prelude's types. *)\n\
+               let value : Type0 =\n\
+              \  norm %s\n\
+              \    (EverParse3d.Interpreter.as_type (%s.def'____%s ()))"
+              (value_steps ~m) m tag)
         (valid_type outputs);
-      pp_flat ppf ~outputs items;
+      if Option.is_none composed then pp_flat ppf ~outputs items;
       List.iter
         (fun set ->
           Fmt.pf ppf
@@ -1670,18 +1752,12 @@ let pp_root ppf cx ~m ~tag ~children ~pat ~binds ~args =
    reading in one function is that one: each node unfolded where the record
    calls it. *)
 let pp_nodes_are_3d ppf cx ~m ~children ~outputs items =
-  let goal = "answer invalid valid (spec s) == flat_nodes invalid valid s" in
+  let goal = "answer invalid valid (spec s) == flat invalid valid s" in
   let by =
     Fmt.str
       "by (WireGen.Compose.unfold_node \"%s\" [%s] [`%%answer; `%%spec; \
-       `%%flat_nodes; `%%value; `%%value_root])"
+       `%%flat; `%%value; `%%value_root])"
       m (folded cx children)
-  in
-  let readers =
-    Hashtbl.fold
-      (fun _ (name, _) acc -> Fmt.str "`%%%s" name :: acc)
-      cx.readers []
-    |> List.sort compare
   in
   Fmt.pf ppf
     "@\n\
@@ -1705,23 +1781,18 @@ let pp_nodes_are_3d ppf cx ~m ~children ~outputs items =
   Fmt.pf ppf
     "#pop-options@\n\
      @\n\
-     let flat_is_3d #r invalid valid s =@\n\
-    \  nodes_are_3d invalid valid s;@\n\
-    \  assert (flat invalid valid s == flat_nodes invalid valid s)@\n\
-    \    by (WireGen.Compose.unfold_nodes [`%%flat; `%%flat_nodes; %s])@\n"
-    (String.concat "; " readers)
+     let flat_is_3d #r invalid valid s = nodes_are_3d invalid valid s@\n"
 
 (* The implementation of a reading with optional fields, a 3D struct at a
    time: each optional field's codec or region is a node, a function that
    reads it and a lemma that the function is the parser of its struct, the
    structs of the optional fields inside it left folded and read by their
-   own lemmas; the record's own struct is the last node, [flat_nodes]. The
-   reading of the interface, [flat], is [flat_nodes] with each function
-   unfolded, which a split of its tests shows with no query where the two
-   walks are the same. No proof then unfolds more than one optional field's
-   struct, where the parser of the whole record, unfolded at once, ran F*
-   past an hour on an optional field inside another. Raises [Refused] for a
-   reading it has no nodes for. *)
+   own lemmas; the record's own struct is the last node, [flat]. The
+   functions and [flat] go in the interface, the functions opaque to Z3, and
+   the lemmas in the implementation, the pair returned. No proof then
+   unfolds more than one optional field's struct, where the parser of the
+   whole record, unfolded at once, ran F* past an hour on an optional field
+   inside another. Raises [Refused] for a reading it has no nodes for. *)
 let composition ~codec ~m ~tag ~outputs items =
   let cx =
     {
@@ -1731,6 +1802,7 @@ let composition ~codec ~m ~tag ~outputs items =
       count = 0;
       inside = [];
       texts = [];
+      defs = [];
     }
   in
   let fresh = fresh () in
@@ -1753,17 +1825,17 @@ let composition ~codec ~m ~tag ~outputs items =
     | [] -> "()"
     | args -> String.concat "\n      " args
   in
-  let flat_nodes =
+  let flat =
     Fmt.str "%a" (fun ppf () -> pp_flat ~compose:cx ppf ~outputs items) ()
   in
-  Fmt.str "%a"
-    (fun ppf () ->
-      pp_prelude ppf ~codec ~m items;
-      List.iter (Fmt.pf ppf "%s@\n") (List.rev cx.texts);
-      pp_root ppf cx ~m ~tag ~children ~pat ~binds ~args;
-      Fmt.pf ppf "%s" flat_nodes;
-      pp_nodes_are_3d ppf cx ~m ~children ~outputs items)
-    ()
+  ( String.concat "\n" (List.rev cx.defs) ^ "\n" ^ flat,
+    Fmt.str "%a"
+      (fun ppf () ->
+        pp_prelude ppf ~codec ~m items;
+        List.iter (Fmt.pf ppf "%s@\n") (List.rev cx.texts);
+        pp_root ppf cx ~m ~tag ~children ~pat ~binds ~args;
+        pp_nodes_are_3d ppf cx ~m ~children ~outputs items)
+      () )
 
 (* Whether a reading with an optional field inside another is refused. It
    is: composed of a node per optional field, the lemma of a region of a
@@ -1798,9 +1870,9 @@ let files ~codec ~outputs ?(sets = []) (st : T.struct_) =
   [
     ( codec ^ ".Flat.fsti",
       interface ~codec ~m:codec ~tag ~outputs ~sets
-        ~composed:(Option.is_some composed) items );
+        ~composed:(Option.map fst composed) items );
     ( codec ^ ".Flat.fst",
       match composed with
-      | Some text -> text
+      | Some (_, text) -> text
       | None -> implementation ~codec ~m:codec ~tag ~outputs items );
   ]

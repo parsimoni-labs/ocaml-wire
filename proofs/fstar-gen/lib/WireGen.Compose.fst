@@ -36,6 +36,27 @@ let rec le_in (s:bytes) (a b o w:nat)
           [SMTPat (le (Seq.slice s a b) o w)]
   = if w = 0 then () else le_in s a b (o + 1) (w - 1)
 
+(* A node read on its own bytes, [p] its struct's parser and [r] its
+   function, and its function moved to a window of the buffer: the node
+   read there, the parser on the window's bytes. Stated for any [p] and [r],
+   so that no query sees the parser's or the function's definition. *)
+let own_at (#t #o:Type) (p:LowParse.Spec.Base.bare_parser t)
+    (r:bytes -> nat -> int -> option (o & int)) (outs:t -> o)
+    (s:bytes) (pos:nat) (lim:int)
+  : Lemma
+    (requires pos <= lim /\ lim <= Seq.length s /\
+      (match p (Seq.slice s pos lim) with
+       | None -> r (Seq.slice s pos lim) 0 (lim - pos) == None
+       | Some (v, c) -> r (Seq.slice s pos lim) 0 (lim - pos) == Some (outs v, c - 0)) /\
+      r (Seq.slice s pos lim) 0 (lim - pos) ==
+        (match r s (pos + 0) (pos + (lim - pos)) with
+         | None -> None
+         | Some (o, q) -> Some (o, q - pos)))
+    (ensures (match p (Seq.slice s pos lim) with
+      | None -> r s pos lim == None
+      | Some (v, c) -> r s pos lim == Some (outs v, pos + c - 0)))
+  = ()
+
 (* The definitions of the module [m] 3d.exe writes, but [folded]. *)
 let own (m:string) (folded:list string) : T.Tac (list string) =
   let names =
@@ -77,13 +98,6 @@ let unfold_node (m:string) (folded:list string) (names:list string) : T.Tac unit
   let own = own m folded in
   T.norm [delta_only (WireGen.Tac.interp @ own @ names); zeta_full; iota; primops];
   T.smt ()
-
-(* For the reading in one function against the nodes, [names]: each node
-   unfolded where the record calls it, the two walks then split test by
-   test, which leaves no query where they are the same walk. *)
-let unfold_nodes (names:list string) : T.Tac unit =
-  T.norm [delta_only names; zeta; iota; primops];
-  WireGen.Tac.split_paths names
 
 (* For a node read in a window of the buffer against the node read in the
    buffer there: its function, [names], unfolded on both sides, then Z3
