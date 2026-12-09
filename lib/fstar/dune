@@ -3,5 +3,13 @@
 (library
  (name wire_fstar)
  (public_name wire.fstar)
- (private_modules flat refusal code facts stores submodules print_fstar)
+ (private_modules
+  flat
+  items
+  refusal
+  code
+  facts
+  stores
+  submodules
+  print_fstar)
  (libraries wire wire.gen fmt))

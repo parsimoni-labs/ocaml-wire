@@ -53,6 +53,10 @@ val repeat_elem_struct : 'a typ -> string option
 (** [repeat_elem_struct elem] is the wrapper struct a self-delimiting [repeat]
     element with no named 3D type is wrapped in, if any. *)
 
+val optional_region_name : 'a typ -> string
+(** [optional_region_name inner] is the name of the struct an optional region
+    [inner] is declared in, which the optional's casetype applies. *)
+
 val wrap_formals : 'a typ -> param list
 (** [wrap_formals t] is the formals a synthesised wrapper over [t] declares, in
     first-occurrence order. *)

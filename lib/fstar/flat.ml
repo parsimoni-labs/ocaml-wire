@@ -6,732 +6,7 @@ module T = Types
    depends on the schema alone. Moved from [Fstar_module], which goes with
    [Wire_ocaml.fstar]. *)
 
-exception Refused of string
-
-let fail_unsupported fmt = Fmt.kstr (fun s -> raise (Refused s)) fmt
-
-(* The kind of a field's type, as a refusal names it. *)
-let rec shape : type a. a T.typ -> string = function
-  | T.Uint8 | Uint16 Big | Uint32 Big -> "an integer"
-  | Uint16 Little | Uint32 Little | Uint64 Little -> "a little-endian integer"
-  | Uint64 Big -> "a 64-bit integer"
-  | Int8 | Int16 _ | Int32 _ | Int64 _ -> "a signed integer"
-  | Uint_var _ -> "an integer of a computed width"
-  | Float32 _ | Float64 _ -> "a float"
-  | Bits _ -> "a bitfield"
-  | Unit -> "a unit"
-  | All_bytes | All_zeros -> "the remaining bytes"
-  | Zeroterm | Zeroterm_at_most _ -> "a NUL-terminated string"
-  | Where { inner; _ } -> shape inner ^ " under a constraint"
-  | Array _ -> "an array"
-  | Byte_array _ | Byte_array_where _ | Byte_slice _ -> "a byte string"
-  | Single_elem _ -> "a region"
-  | Enum _ -> "an enumeration"
-  | Casetype _ -> "a casetype"
-  | Union _ -> "a union"
-  | Struct _ -> "a struct"
-  | Type_ref _ | Qualified_ref _ -> "a type reference"
-  | Map { inner; _ } -> "a map of " ^ shape inner
-  | Apply _ -> "a parameterised type"
-  | Codec _ -> "a codec"
-  | Optional _ | Optional_or _ -> "an optional field"
-  | Repeat _ -> "a repetition"
-  | Der _ -> "a DER type"
-  | Cbor _ -> "a CBOR type"
-
-let label name = Names.ocaml_label name
-
-type kind = Int | Int64 | Bool | Option | Float32 | Float64
-type output = { name : string; kind : kind }
-
-let type_of o =
-  match o.kind with
-  | Int -> "P.int"
-  | Int64 -> "P.int64"
-  | Bool -> "bool"
-  | Option -> "option P.int"
-  | Float32 -> "P.float32"
-  | Float64 -> "P.float64"
-
-(* A field of the 3D struct, or a word of bitfields 3D packs into one: its
-   variable in the reading, its size in bytes, its refinements and the
-   scalars it holds, each as a name and the F* text of its value from the
-   variable. A byte array has no variable. *)
-type elem = {
-  var : string option;
-  size : int T.expr;
-  conds : bool T.expr list;
-  typed : bool;
-      (** Its refinements are those of its 3D type, which 3D's value of the
-          struct does not pair with the fields after it. *)
-  scalars : (string * (string -> string)) list;
-  carrier : string;
-  load : string;  (** The reading of its bytes: [be] or [le]. *)
-  sign : int option;
-      (** Its scalar is the two's complement value of that many bits, which 3D
-          reads unsigned: its constraints are of the unsigned value. *)
-  bools : string list;
-      (** The scalars a [bool] map reads: [true] for any value but 0. *)
-  float : string option;
-      (** Its scalar is a float of 32 or 64 bits, [float32] or [float64]: 3D
-          reads its bits, which [P.<float>_of_bits] hands out. *)
-  chosen : (bool T.expr * string) option;
-      (** Its scalar is an optional field's of a default: the bytes are read
-          whatever the condition says, which hands out their value where it
-          holds and the default, this F* text, where it does not. *)
-  elems : (int * string option) option;
-      (** Its bytes are a list of elements of that many bytes each, of that 3D
-          type, or of a struct of words where there is none, any of whose values
-          is valid: 3D's list of them holds exactly when its size is a multiple
-          of their width. *)
-}
-
-(* An item of a 3D struct: a word or a byte array; a nested codec, a struct
-   of its own; an optional codec, a casetype on its condition whose case
-   holds the codec or the region it lies in; a region holding a codec; a
-   presence, which 3D folds into the size of the bytes after it; a field
-   that is never on the wire, a unit in 3D, whose value is a constant; a
-   scan of the bytes from where it starts, which has no value a reading
-   hands out; a list of [size] bytes of elements of [stride] bytes each,
-   the words of [fields] at constant offsets, which each must pass the
-   checks of. *)
-type item =
-  | Word of elem
-  | Scan of scan
-  | Sub of { name : string; fields : T.field list }
-  | Opt of { name : string; present : bool T.expr; body : body }
-  | Region of region
-  | Flag of { name : string; cond : bool T.expr }
-  | Const of { name : string; value : string }
-  | Cases of { name : string; tag : elem; arms : arm list }
-  | Elems of {
-      name : string;
-      size : int T.expr;
-      stride : int;
-      fields : T.field list;
-    }
-
-and body = Codec_body of T.field list | Region_body of region
-
-(* The bytes to the end of the window, which 3D reads as [all_bytes], or
-   as [all_zeros] where each must be zero; a NUL-terminated string, which
-   3D reads as [zeroterm], or in a region of [n] bytes as
-   [zeroterm-byte-size-at-most n]. *)
-and scan = All | Zeros | Nul of int option
-
-and region = {
-  size : int T.expr;
-  at_most : bool;
-  fields : T.field list;
-  where : bool T.expr option;
-}
-
-(* A case of a casetype the codec tries, in order: its label, as the module
-   names its outputs, its tag, [None] for the default, and its body, a
-   field whose label is that one; a body of a size [a - b] is a struct of
-   its own, under the [where] [a >= b], as [Lower_3d.case_guard] declares
-   it. *)
-and arm = {
-  label : string;
-  k : int option;
-  fields : T.field list;
-  guard : bool T.expr option;
-}
-
-let ident name =
-  "f_"
-  ^ String.map
-      (function
-        | ('a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_') as c -> c | _ -> '_')
-      name
-
-let base_bytes = function T.U8 -> 1 | T.U16 _ -> 2 | T.U32 _ -> 4
-
-let base_carrier = function
-  | T.U8 -> "P.of_u8"
-  | T.U16 _ -> "P.of_u16"
-  | T.U32 _ -> "P.of_u32"
-
-(* The reading of a word of bitfields: 3D reads it as the integer of its
-   bytes in their order. *)
-let base_load = function
-  | T.U8 | T.U16 T.Big | T.U32 T.Big -> "be"
-  | T.U16 T.Little | T.U32 T.Little -> "le"
-
-(* Whether the projection reads an enumeration of base [t] as a 3D enum
-   type, as [Pp_3d.enum_type_name] decides: not over a bitfield nor over a
-   big-endian integer. *)
-let enum_type : type a. a T.typ -> bool = function
-  | T.Bits _ -> false
-  | T.Uint16 Big | T.Uint32 Big | T.Uint64 Big -> false
-  | T.Int16 Big | T.Int32 Big | T.Int64 Big -> false
-  | T.Uint_var { endian = Big; _ } -> false
-  | _ -> true
-
-(* That the field [name]'s value is one of [cases], as [Pp_3d] states it. *)
-let member ?name cases =
-  match (name, List.map snd cases) with
-  | _, [] -> []
-  | None, _ -> fail_unsupported "the F* reading of an anonymous enumeration"
-  | Some n, c :: cs ->
-      let eq c : bool T.expr = T.Eq (T.Ref (T.I, n), T.Int c) in
-      [ List.fold_left (fun acc c -> T.Or (acc, eq c)) (eq c) cs ]
-
-(* The width in bits of a scalar, as [Pp_3d.bit_width_of] reads it. *)
-let rec bit_width : type a. a T.typ -> int option = function
-  | T.Bits { width; _ } -> Some width
-  | T.Uint8 | T.Int8 -> Some 8
-  | T.Uint16 _ | T.Int16 _ -> Some 16
-  | T.Uint32 _ | T.Int32 _ -> Some 32
-  | T.Uint64 _ | T.Int64 _ -> Some 64
-  | T.Map { inner; _ } -> bit_width inner
-  | T.Where { inner; _ } -> bit_width inner
-  | T.Apply { typ; _ } -> bit_width typ
-  | T.Enum { base; _ } -> bit_width base
-  | _ -> None
-
-(* Whether a field is a [bool] map, which the fold hands out as a [bool]. *)
-let rec is_bit : type a. a T.typ -> bool = function
-  | T.Map { kind = T.Bit; _ } -> true
-  | T.Where { inner; _ } -> is_bit inner
-  | _ -> false
-
-(* A field's own type under the wrappers that do not change its bytes, the
-   refinements a [Where] adds and those of its type. *)
-let rec unwrap : type a.
-    ?name:string ->
-    a T.typ ->
-    T.packed_typ * bool T.expr list * bool T.expr list =
- fun ?name -> function
-  | T.Map { inner; index_bound; _ } as t ->
-      (* The projection reads a map as its value on the wire, one of [n]
-         cases refined below [n] in the field, as [Pp_3d.lookup_bound_cond]
-         states it, unless the cases cover every value of its width. *)
-      let t', conds, typed = unwrap ?name inner in
-      let bound =
-        match (index_bound, name, bit_width t) with
-        | None, _, _ -> []
-        | Some n, _, Some w when w >= 1 && w < 62 && n = 1 lsl w -> []
-        | Some n, Some v, _ -> [ T.Lt (T.Ref (T.I, v), T.Int n) ]
-        | Some _, None, _ ->
-            fail_unsupported "the F* reading of an anonymous lookup"
-      in
-      (t', conds @ bound, typed)
-  | T.Where { cond; inner } ->
-      let t, conds, typed = unwrap ?name inner in
-      (t, cond :: conds, typed)
-  | T.Enum { base; cases; closed; _ } ->
-      (* The projection reads an enumeration as its base, a closed one
-         refined by the membership of its value in the cases: in the type,
-         a 3D enum, where it has one, else in the field. *)
-      let (T.Pack_typ b as t), conds, typed = unwrap ?name base in
-      let member = if closed then member ?name cases else [] in
-      if enum_type b then (t, conds, typed @ member)
-      else (t, conds @ member, typed)
-  | t -> (T.Pack_typ t, [], [])
-
-(* A whole-word field 3D reads as an unsigned integer: its size, the
-   carrier of 3D's value, the reading of its bytes and, for a signed field,
-   its width in bits. *)
-let scalar (T.Pack_typ t) =
-  match t with
-  | T.Uint8 -> Some (1, "P.of_u8", "be", None)
-  | T.Uint16 T.Big -> Some (2, "P.of_u16", "be", None)
-  | T.Uint32 T.Big -> Some (4, "P.of_u32", "be", None)
-  | T.Int8 -> Some (1, "P.of_u8", "be", Some 8)
-  | T.Int16 T.Big -> Some (2, "P.of_u16", "be", Some 16)
-  | T.Int32 T.Big -> Some (4, "P.of_u32", "be", Some 32)
-  | T.Uint16 T.Little -> Some (2, "P.of_u16", "le", None)
-  | T.Uint32 T.Little -> Some (4, "P.of_u32", "le", None)
-  | T.Int16 T.Little -> Some (2, "P.of_u16", "le", Some 16)
-  | T.Int32 T.Little -> Some (4, "P.of_u32", "le", Some 32)
-  | T.Uint64 T.Big | T.Int64 T.Big -> Some (8, "P.of_u64", "be", None)
-  | T.Uint64 T.Little | T.Int64 T.Little -> Some (8, "P.of_u64", "le", None)
-  | T.Float32 T.Big -> Some (4, "P.of_u32", "be", None)
-  | T.Float32 T.Little -> Some (4, "P.of_u32", "le", None)
-  | T.Float64 T.Big -> Some (8, "P.of_u64", "be", None)
-  | T.Float64 T.Little -> Some (8, "P.of_u64", "le", None)
-  | T.Uint_var { size = T.Int n; endian } when n >= 1 && n <= 7 ->
-      (* 3D reads it as an array of its bytes. *)
-      let load = match endian with T.Big -> "be" | T.Little -> "le" in
-      Some (n, Fmt.str "P.of_bytes_%s %d" load n, load, None)
-  | _ -> None
-
-(* The float a field of type [t] is, which 3D reads as its bits. *)
-let float_name (T.Pack_typ t) =
-  match t with
-  | T.Float32 _ -> Some "float32"
-  | T.Float64 _ -> Some "float64"
-  | _ -> None
-
-let codec_fields : type a. a T.typ -> T.field list option = function
-  | T.Codec { codec_struct; _ } ->
-      if codec_struct.params <> [] || Option.is_some codec_struct.where then
-        fail_unsupported "the F* reading of a parameterised codec";
-      Some codec_struct.fields
-  | _ -> None
-
-(* The region of [size] bytes holding a codec; one whose size is a
-   difference states that the difference is not negative, as the wrapper
-   struct the projection names it in does. *)
-let region : type a. a T.typ -> region option = function
-  | T.Single_elem { size; elem; at_most } -> (
-      let T.Pack_typ elem, _, _ = unwrap elem in
-      match codec_fields elem with
-      | Some fields ->
-          let where =
-            match size with T.Sub (a, b) -> Some (T.Ge (a, b)) | _ -> None
-          in
-          Some { size; at_most; fields; where }
-      | None ->
-          fail_unsupported "the F* reading of a region of other than a codec")
-  | _ -> None
-
-(* [size] bytes, with no variable. *)
-let bytes size =
-  Word
-    {
-      var = None;
-      size;
-      conds = [];
-      typed = false;
-      scalars = [];
-      carrier = "";
-      load = "be";
-      sign = None;
-      bools = [];
-      float = None;
-      chosen = None;
-      elems = None;
-    }
-
-(* The F* text of the value [v] of an integer or a [bool] field. *)
-let rec default_text : type a. a T.typ -> a -> string option =
- fun t v ->
-  match t with
-  | T.Map { kind = T.Bit; _ } -> Some (string_of_bool v)
-  | T.Map { inner; encode; _ } -> default_text inner (encode v)
-  | T.Where { inner; _ } -> default_text inner v
-  | T.Enum { base; _ } -> default_text base v
-  | T.Uint64 _ | T.Int64 _ -> None
-  | t ->
-      Option.map
-        (fun n -> if n < 0 then Fmt.str "(%d)" n else string_of_int n)
-        (T.int_of t v)
-
-(* The width and the 3D type of an element of a list of [t] any bytes
-   fill, which 3D reads as its bits for a float and as its bytes for an
-   integer of a computed width. *)
-let elem_type : type a. a T.typ -> (int * string) option = function
-  | T.Uint8 | T.Int8 -> Some (1, "UINT8")
-  | T.Uint_var { size = T.Int n; _ } when n >= 1 && n <= 7 -> Some (1, "UINT8")
-  | T.Uint16 T.Big | T.Int16 T.Big -> Some (2, "UINT16BE")
-  | T.Uint32 T.Big | T.Int32 T.Big | T.Float32 T.Big -> Some (4, "UINT32BE")
-  | T.Uint64 T.Big | T.Int64 T.Big | T.Float64 T.Big -> Some (8, "UINT64BE")
-  | T.Uint16 T.Little | T.Int16 T.Little -> Some (2, "UINT16")
-  | T.Uint32 T.Little | T.Int32 T.Little | T.Float32 T.Little ->
-      Some (4, "UINT32")
-  | T.Uint64 T.Little | T.Int64 T.Little | T.Float64 T.Little ->
-      Some (8, "UINT64")
-  | _ -> None
-
-(* A list of elements in [size k] bytes, its elements [k] bytes each: one
-   of elements of a fixed width with no condition, any bytes of the right
-   size, a scalar or a record of [words] whose items are words of no
-   condition; otherwise [Elems], each element a scalar or a record of
-   words of a constant size, read with its conditions. 3D reads an integer
-   of a computed width as its bytes. *)
-let list : type a.
-    words:(T.field list -> item list) ->
-    name:string ->
-    what:string ->
-    (int -> int T.expr) ->
-    a T.typ ->
-    item =
- fun ~words ~name ~what size elem ->
-  let T.Pack_typ t, conds, typed = unwrap ~name elem in
-  let refuse () =
-    fail_unsupported "the F* reading of the field %s, %s" name what
-  in
-  let free = function
-    | Word { conds = []; size = T.Int _; elems = None; _ } -> true
-    | _ -> false
-  in
-  let fixed = function
-    | Word { size = T.Int _; elems = None; _ } -> true
-    | _ -> false
-  in
-  (* The fields of an element: those of its record, or itself as a field
-     of the list's name, which its conditions read. *)
-  let fields, stride =
-    match (t, scalar (T.Pack_typ t)) with
-    | T.Codec { codec_fixed_size = Some k; _ }, _ when k > 0 ->
-        (Option.get (codec_fields t), k)
-    | _, Some (k, _, _, _) -> ([ T.field name elem ], k)
-    | _ -> refuse ()
-  in
-  (* The width and the 3D type of an element: a record is a struct; an
-     integer of a computed width is not read as a list. *)
-  let width, base =
-    match (elem_type t, t) with
-    | Some (w, b), _ -> (w, Some b)
-    | None, T.Codec _ -> (stride, None)
-    | None, _ -> refuse ()
-  in
-  let items = words fields in
-  if not (List.for_all fixed items) then refuse ();
-  if conds <> [] || typed <> [] || not (List.for_all free items) then
-    (* Elements with checks: 3D's list holds where each passes them. *)
-    Elems { name; size = size stride; stride; fields }
-  else
-    match bytes (size stride) with
-    | Word e when width > 1 || Option.is_none base ->
-        Word { e with elems = Some (width, base) }
-    | item -> item
-
-(* The size 3D gives the body of a case, as [Lower_3d] writes it: one of
-   [a - b] bytes is a struct that holds when [a >= b]. *)
-let rec case_size : type w. w T.typ -> int T.expr option = function
-  | T.Byte_array { size } | T.Byte_slice { size } -> Some size
-  | T.Zeroterm_at_most { size } | T.Byte_array_where { size; _ } -> Some size
-  | T.Uint_var { size; _ } | T.Single_elem { size; _ } -> Some size
-  | T.Array { len; _ } -> Some len
-  | T.Map { inner; _ } -> case_size inner
-  | T.Where { inner; _ } -> case_size inner
-  | T.Enum { base; _ } -> case_size base
-  | _ -> None
-
-(* The name of the field of a case labelled [l] in the casetype [name]: a
-   keyword escaped is the label of the keyword. *)
-let case_field name l =
-  let n = String.length l in
-  if label l = l then l
-  else if n > 1 && l.[n - 1] = '_' && label (String.sub l 0 (n - 1)) = l then
-    String.sub l 0 (n - 1)
-  else fail_unsupported "the F* reading of the case %s of %s" l name
-
-(* The items of the struct's [fields]: consecutive bitfields of one base
-   and bit order that fit its word share one, the first declared at the most
-   significant bits for [Msb_first]. *)
-let rec layout group fields =
-  match (fields, group) with
-  | [], None -> []
-  | [], Some _ -> close group []
-  | (T.Field f :: rest as fields), _ -> (
-      let typ, wheres, typed = unwrap ?name:f.field_name f.field_typ in
-      let field = wheres @ Option.to_list f.constraint_ in
-      let conds = field @ typed in
-      let named = Option.map ident f.field_name in
-      let name () =
-        match f.field_name with
-        | Some n -> n
-        | None -> fail_unsupported "the F* reading of an anonymous field"
-      in
-      match typ with
-      | T.Pack_typ (T.Bits { width; base; bit_order }) -> (
-          let total = 8 * base_bytes base in
-          match group with
-          | Some (b, o, used, members, gconds)
-            when T.equal_bitfield_base b base
-                 && T.equal_bit_order o bit_order
-                 && used + width <= total ->
-              let member = (f.field_name, used, width, is_bit f.field_typ) in
-              layout
-                (Some (b, o, used + width, member :: members, gconds @ conds))
-                rest
-          | Some _ -> close group fields
-          | None ->
-              layout
-                (Some
-                   ( base,
-                     bit_order,
-                     width,
-                     [ (f.field_name, 0, width, is_bit f.field_typ) ],
-                     conds ))
-                rest)
-      | _ when Option.is_some group -> close group fields
-      | _ when conds <> [] && Option.is_none (scalar typ) ->
-          fail_unsupported "the F* reading of a refined composite field"
-      | T.Pack_typ (T.Byte_array { size } | T.Byte_slice { size }) ->
-          bytes size :: layout None rest
-      | T.Pack_typ T.All_bytes -> Scan All :: layout None rest
-      | T.Pack_typ T.All_zeros -> Scan Zeros :: layout None rest
-      | T.Pack_typ T.Zeroterm -> Scan (Nul None) :: layout None rest
-      | T.Pack_typ (T.Zeroterm_at_most { size = T.Int n }) ->
-          Scan (Nul (Some n)) :: layout None rest
-      | T.Pack_typ (T.Codec _ as t) ->
-          let fields = Option.get (codec_fields t) in
-          Sub { name = name (); fields } :: layout None rest
-      | T.Pack_typ (T.Single_elem _ as t) ->
-          Region (Option.get (region t)) :: layout None rest
-      | T.Pack_typ (T.Repeat { size; elem; _ }) ->
-          list ~words:(layout None) ~name:(name ()) ~what:"a repetition"
-            (fun _ -> size)
-            elem
-          :: layout None rest
-      | T.Pack_typ (T.Array { len; elem; _ }) ->
-          let size k = T.Mul (len, T.Int k) in
-          list ~words:(layout None) ~name:(name ()) ~what:"an array" size elem
-          :: layout None rest
-      | T.Pack_typ (T.Casetype { tag; cases; _ }) ->
-          casetype ~name:(name ()) tag cases :: layout None rest
-      | T.Pack_typ (T.Optional { present; inner }) -> (
-          let name = name () in
-          let T.Pack_typ inner, _, _ = unwrap inner in
-          match (inner, codec_fields inner, region inner) with
-          | T.Codec { codec_fixed_size = Some _; _ }, _, _ ->
-              fail_unsupported
-                "the F* reading of an optional codec of a fixed size, which 3D \
-                 reads as a list"
-          | _, Some fields, _ ->
-              Opt { name; present; body = Codec_body fields }
-              :: layout None rest
-          | _, _, Some r ->
-              Opt { name; present; body = Region_body r } :: layout None rest
-          | (T.Byte_array { size } | T.Byte_slice { size }), _, _ ->
-              Flag { name; cond = present }
-              :: bytes (T.If_then_else (present, size, T.Int 0))
-              :: layout None rest
-          | _ ->
-              fail_unsupported "the F* reading of the optional field %s, %s"
-                name (shape inner))
-      | T.Pack_typ (T.Optional_or { present; inner; default }) ->
-          let name = name () in
-          optional_or ~name present
-            (T.Field { f with field_typ = inner })
-            (default_text inner default)
-          :: layout None rest
-      | t -> (
-          match (scalar t, named, f.field_name) with
-          | Some (size, carrier, load, sign), Some var, Some name ->
-              Word
-                {
-                  var = Some var;
-                  size = T.Int size;
-                  conds;
-                  typed = field = [];
-                  scalars = [ (name, fun v -> v) ];
-                  carrier;
-                  load;
-                  sign;
-                  bools = (if is_bit f.field_typ then [ name ] else []);
-                  float = float_name t;
-                  chosen = None;
-                  elems = None;
-                }
-              :: layout None rest
-          | _ ->
-              let (T.Pack_typ t) = t in
-              fail_unsupported "the F* reading of the field %s, %s"
-                (Option.value ~default:"_" f.field_name)
-                (shape t)))
-
-(* An optional field of a default whose inner field is [field]: its bytes
-   are on the wire whatever [present] says, as 3D reads them, but where
-   [present] is [false], which 3D reads as a unit. *)
-and optional_or ~name present field value =
-  let value =
-    match value with
-    | Some d -> d
-    | None ->
-        fail_unsupported
-          "the F* reading of the field %s, an optional field of a default \
-           other than an integer of up to 63 bits"
-          name
-  in
-  match present with
-  | T.Bool false -> Const { name; value }
-  | _ -> (
-      let chosen =
-        match present with T.Bool true -> None | _ -> Some (present, value)
-      in
-      match layout None [ field ] with
-      | [ Word ({ scalars = [ (n, _) ]; _ } as e) ] when n = name ->
-          Word { e with chosen }
-      | _ ->
-          fail_unsupported "the F* reading of the field %s, an optional field"
-            name)
-
-(* A casetype: its tag, a word 3D reads first, then the body the tag
-   selects, as 3D's casetype on it tests its cases in order; one with no
-   default refuses every other tag. *)
-and casetype : type a k.
-    name:string -> k T.typ -> (a, k) T.case_branch list -> item =
- fun ~name tag cases ->
-  let word =
-    match
-      layout None
-        [
-          T.Field
-            {
-              field_name = Some name;
-              field_typ = tag;
-              constraint_ = None;
-              action = None;
-              field_doc = None;
-            };
-        ]
-    with
-    | [ Word ({ var = Some _; scalars = [ _ ]; _ } as e) ] -> e
-    | _ -> fail_unsupported "the F* reading of the tag of the casetype %s" name
-  in
-  let arm (ctor, k, T.Pack_typ inner) =
-    let label = String.lowercase_ascii ctor in
-    let field =
-      T.Field
-        {
-          field_name = Some (case_field name label);
-          field_typ = inner;
-          constraint_ = None;
-          action = None;
-          field_doc = None;
-        }
-    in
-    let guard =
-      match case_size inner with
-      | Some (T.Sub (a, b)) -> Some (T.Ge (a, b))
-      | _ -> None
-    in
-    { label; k; fields = [ field ]; guard }
-  in
-  let arms = List.map arm (Wire_gen.Plan.case_labels tag cases) in
-  Cases { name; tag = word; arms }
-
-and close group rest =
-  match group with
-  | None -> layout None rest
-  | Some (base, order, _, members, conds) ->
-      let total = 8 * base_bytes base in
-      let first = List.find_map (fun (n, _, _, _) -> n) (List.rev members) in
-      let var = "b" ^ ident (Option.value ~default:"word" first) in
-      let scalars =
-        List.filter_map
-          (fun (name, used, width, _) ->
-            let lo =
-              match order with
-              | T.Msb_first -> total - used - width
-              | T.Lsb_first -> used
-            in
-            Option.map
-              (fun n -> (n, fun v -> Fmt.str "(P.bits %s %d %d)" v lo width))
-              name)
-          (List.rev members)
-      in
-      Word
-        {
-          var = Some var;
-          size = T.Int (base_bytes base);
-          conds;
-          typed = false;
-          scalars;
-          carrier = base_carrier base;
-          load = base_load base;
-          sign = None;
-          bools =
-            List.filter_map (fun (n, _, _, b) -> if b then n else None) members;
-          float = None;
-          chosen = None;
-          elems = None;
-        }
-      :: layout None rest
-
-(* {2 Printing} *)
-
-let rec refs : type a. a T.expr -> string list = function
-  | T.Ref (_, v) -> [ v ]
-  | T.Add (a, b) | T.Sub (a, b) | T.Mul (a, b) -> refs a @ refs b
-  | T.Div (a, b) | T.Mod (a, b) -> refs a @ refs b
-  | T.Land (a, b) | T.Lsl (a, b) | T.Lsr (a, b) -> refs a @ refs b
-  | T.If_then_else (c, a, b) -> refs c @ refs a @ refs b
-  | T.Eq (a, b) -> refs a @ refs b
-  | T.Ne (a, b) -> refs a @ refs b
-  | T.Lt (a, b) -> refs a @ refs b
-  | T.Le (a, b) -> refs a @ refs b
-  | T.Gt (a, b) -> refs a @ refs b
-  | T.Ge (a, b) -> refs a @ refs b
-  | T.And (a, b) | T.Or (a, b) -> refs a @ refs b
-  | T.Not a -> refs a
-  | _ -> []
-
-(* The power of two [m + 1], when [m] is one less than it. *)
-let mask m =
-  if m > 0 && m < max_int && m land (m + 1) = 0 then Some (m + 1) else None
-
-(* [e] as F* over the reading, each field [v] read as [env v]. *)
-let rec fexpr : type a. (string -> string) -> a T.expr -> string =
- fun env e ->
-  let p : type b. b T.expr -> string = fun x -> fexpr env x in
-  let op o a b = Fmt.str "(%s %s %s)" (p a) o (p b) in
-  match e with
-  | T.Int n -> if n < 0 then Fmt.str "(%d)" n else string_of_int n
-  | T.Bool b -> string_of_bool b
-  | T.Ref (_, v) -> env v
-  | T.Add (a, b) -> op "+" a b
-  | T.Sub (a, b) -> op "-" a b
-  | T.Mul (a, b) -> op "*" a b
-  | T.Div (a, b) -> op "/" a b
-  | T.Mod (a, b) -> op "%" a b
-  | T.Lsl (a, T.Int k) when k >= 0 && k < 62 ->
-      Fmt.str "(%s * %d)" (p a) (1 lsl k)
-  | T.Land (a, T.Int m) when Option.is_some (mask m) ->
-      Fmt.str "(%s %% %d)" (p a) (Option.get (mask m))
-  | T.If_then_else (c, a, b) ->
-      Fmt.str "(if %s then %s else %s)" (p c) (p a) (p b)
-  | T.Eq (a, b) -> op "=" a b
-  | T.Ne (a, b) -> op "<>" a b
-  | T.Lt (a, b) -> op "<" a b
-  | T.Le (a, b) -> op "<=" a b
-  | T.Gt (a, b) -> op ">" a b
-  | T.Ge (a, b) -> op ">=" a b
-  | T.And (a, b) -> op "&&" a b
-  | T.Or (a, b) -> op "||" a b
-  | T.Not a -> Fmt.str "(not %s)" (p a)
-  | _ -> fail_unsupported "the F* reading of %a" T.pp_expr e
-
-(* The output [y] of a scalar of [e], its default where [e] chooses one. *)
-let choose env e y =
-  match e.chosen with
-  | None -> y
-  | Some (c, d) -> Fmt.str "(if %s then %s else %s)" (fexpr env c) y d
-
-(* The name of an output under [path], as the module names its accessor:
-   one that would name a value of the module takes a suffix. *)
-let output_name path name =
-  Names.escape
-    (Wire_gen.Parts.own_names @ Wire_gen.Records.root_names)
-    (String.concat "_" (path @ [ label name ]))
-
-let body_fields = function
-  | Codec_body fields -> fields
-  | Region_body r -> r.fields
-
-(* The outputs of [items] under [path], each with its value where the
-   optional field they lie under is absent. *)
-let rec absent path items =
-  List.concat_map
-    (function
-      | Word e -> List.map (fun (n, _) -> (output_name path n, "0")) e.scalars
-      | Scan _ -> []
-      | Flag { name; _ } ->
-          [ (output_name (path @ [ label name ]) "present", "false") ]
-      | Const { name; value } -> [ (output_name path name, value) ]
-      | Sub { name; fields } ->
-          absent (path @ [ label name ]) (layout None fields)
-      | Region r -> absent path (layout None r.fields)
-      | Opt { name; body; _ } ->
-          let path = path @ [ label name ] in
-          (output_name path "present", "false")
-          :: absent path (layout None (body_fields body))
-      | Cases { name; arms; _ } ->
-          List.concat_map (absent_arm (path @ [ label name ])) arms
-      | Elems _ -> [])
-    items
-
-(* The outputs of the case [a] of a casetype under [path] where the tag
-   selects another. *)
-and absent_arm path a =
-  (output_name (path @ [ a.label ]) "present", "false")
-  :: absent path (layout None a.fields)
+include Items
 
 (* {3 The reading} *)
 
@@ -757,10 +32,309 @@ type reader = {
   fixed : (string, unit) Hashtbl.t;
       (** The positions no byte decides: a constant offset past items of
           constant sizes. *)
+  compose : compose option;
+      (** Where each optional field is read by a function of its own. *)
 }
+
+(* A reading composed of one function per optional field, each proved the
+   parser of its own 3D struct, [node], on its own: the outputs [kept] it
+   hands out, by name and F* type, and the structs of the optional fields
+   directly inside it, [children], whose parsers its proof leaves folded. *)
+and outs_node = {
+  id : int;
+  node : node;
+  kept : (string * string) list;
+  children : string list;
+}
+
+(* [outs] holds the node of each optional field by the path of its
+   outputs; [readers] the function that reads one from a position of a
+   given shape, a variable or a constant and an offset, with where it ends:
+   at a constant, or that far past the position it returns. *)
+and compose = {
+  m : string;
+  outs : (string, outs_node) Hashtbl.t;
+  readers : (string * int * int, string * (int, int * bool) Either.t) Hashtbl.t;
+  mutable count : int;
+  mutable inside : string list;
+      (** The structs of the optional fields met so far in the node being built.
+      *)
+  mutable texts : string list;  (** The F* of each node, the last first. *)
+}
+
+(* The bytes of the words before the first item of a size the bytes
+   decide: every reading shorter than them is invalid. *)
+let rec fixed_prefix = function
+  | Word { size = T.Int n; _ } :: rest -> n + fixed_prefix rest
+  | Const _ :: rest -> fixed_prefix rest
+  | _ -> 0
+
+(* The F* text of [xs] as nested pairs, [sep] between two. *)
+let rec nest sep = function
+  | [] -> "()"
+  | [ x ] -> x
+  | x :: rest -> Fmt.str "(%s%s%s)" x sep (nest sep rest)
+
+(* The F* module of the unsigned integers a parameter of a 3D struct is one
+   of. *)
+let uint (p : T.param) =
+  match p.param_typ with
+  | T.Pack_typ T.Uint8 when not p.mutable_ -> "FStar.UInt8"
+  | T.Pack_typ (T.Uint16 _) when not p.mutable_ -> "FStar.UInt16"
+  | T.Pack_typ (T.Uint32 _) when not p.mutable_ -> "FStar.UInt32"
+  | T.Pack_typ (T.Uint64 _) when not p.mutable_ -> "FStar.UInt64"
+  | _ ->
+      fail_unsupported
+        "the F* reading of an optional region over the parameter %s"
+        p.param_name
+
+(* The parameters of the 3D struct of [nd]: 3d.exe gives it a name for
+   each, then each, and [applied] is the struct's definition [d] at them. *)
+let keys nd = List.mapi (fun i _ -> Fmt.str "k%d" (i + 1)) nd.node.formals
+let values nd = List.mapi (fun i _ -> Fmt.str "u%d" (i + 1)) nd.node.formals
+
+let binders ?(implicit = false) nd =
+  let h = if implicit then "#" else "" in
+  String.concat ""
+    (List.map (Fmt.str "(%s%s:FStar.Ghost.erased string) " h) (keys nd)
+    @ List.map2
+        (fun u f -> Fmt.str "(%s%s:%s.t) " h u (uint f))
+        (values nd) nd.node.formals)
+
+let applied cx nd d =
+  Fmt.str "%s.%s____%s%s ()" cx.m d nd.node.struct_
+    (String.concat "" (List.map (( ^ ) " ") (keys nd @ values nd)))
+
+(* The name of the node of the optional field whose outputs lie under
+   [inner], or of the codec of its region. *)
+let node_key ~codec inner = String.concat "/" inner ^ if codec then "/" else ""
+
+(* The definitions of the structs [children] a proof leaves folded. *)
+let folded cx children =
+  String.concat "; "
+    (List.concat_map
+       (fun c ->
+         List.map
+           (fun d -> Fmt.str "`%%%s.%s____%s" cx.m d c)
+           [ "parser"; "type"; "def'"; "def" ])
+       children)
+
+(* The type of the outputs [kept] of a node, nested pairs. *)
+let tuple_type = function
+  | [] -> "unit"
+  | kept -> nest " & " (List.map snd kept)
+
+(* [xs], each after a space. *)
+let spaced xs = String.concat "" (List.map (( ^ ) " ") xs)
+
+(* The integer a reader takes for each value of the enclosing struct, by
+   name, and each as the 3D value it is read from. *)
+let formal_names nd =
+  List.mapi (fun i _ -> Fmt.str "a%d" (i + 1)) nd.node.formals
+
+let of_values nd =
+  List.map2
+    (fun u f -> Fmt.str "(%s.v %s)" (uint f) u)
+    (values nd) nd.node.formals
+
+(* The parser of a node's struct, and the outputs of the value [v] it
+   builds. *)
+let node_parser cx nd =
+  Fmt.str "(%s <: LP.bare_parser (%s))" (applied cx nd "parser")
+    (applied cx nd "type")
+
+let node_outs nd =
+  Fmt.str "outs_%d %s v" nd.id
+    (String.concat " " (List.map (( ^ ) "#") (keys nd @ values nd)))
+
+(* The tactic of a node's lemma: its parser unfolded but the structs of the
+   optional fields inside it. *)
+let by_node cx nd ~name =
+  Fmt.str
+    "by (WireGen.Compose.unfold_node \"%s\" [%s] [`%%%s; `%%outs_%d; \
+     `%%value_%d])"
+    cx.m (folded cx nd.children) name nd.id nd.id
+
+(* [goal] proved with [by], one query per side of the length [len] against
+   the fixed prefix, as the record's own lemma, under [window]. *)
+let by_prefix ~window ~len ~prefix ~goal ~by =
+  let case side =
+    Fmt.str "assert (%s%s ==>\n        %s)\n      %s" window side goal by
+  in
+  match prefix with
+  | 0 -> case (if window = "" then "True" else "")
+  | n ->
+      let side op =
+        Fmt.str "%s%s %s %d" (if window = "" then "" else " /\\ ") len op n
+      in
+      Fmt.str "if %s < %d then\n      %s\n    else\n      %s" len n
+        (case (side "<"))
+        (case (side ">="))
+
+(* That the reader [name] in a window of the buffer is the reader in the
+   buffer there, which no parser is unfolded to prove. *)
+let moves_text nd ~name ~pv =
+  let formals = formal_names nd in
+  let app b p l = Fmt.str "%s%s %s %s %s" name (spaced formals) b p l in
+  let pre =
+    Fmt.str "i <= j /\\ j <= Seq.length s /\\ %s <= lim /\\ lim <= j - i" pv
+  in
+  let post =
+    Fmt.str
+      "%s == (match %s with\n\
+      \             | None -> None\n\
+      \             | Some (o, p) -> Some (o, p - i))"
+      (app "(Seq.slice s i j)" pv "lim")
+      (app "s" (Fmt.str "(i + %s)" pv) "(i + lim)")
+  in
+  Fmt.str
+    "let %s_moves %s(s:bytes) (i:nat) (j:nat) (%s:nat) (lim:int)\n\
+    \  : Lemma (requires %s)\n\
+    \          (ensures %s)\n\
+    \          [SMTPat (%s)]\n\
+    \  = assert (%s ==>\n\
+    \            %s)\n\
+    \      by (WireGen.Compose.unfold_moves [`%%%s])\n"
+    name
+    (String.concat "" (List.map (Fmt.str "(%s:int) ") formals))
+    pv pre post
+    (app "(Seq.slice s i j)" pv "lim")
+    pre post name
+
+(* That the reader [name] of a node on its own bytes, read from 0 as a
+   record is, is the parser of the node's struct. *)
+let own_text cx nd ~name ~off ~prefix =
+  let own = Fmt.str "%s%s b 0 (Seq.length b)" name (spaced (of_values nd)) in
+  let goal =
+    Fmt.str
+      "(match %s b with\n\
+      \             | None -> %s == None\n\
+      \             | Some (v, c) -> %s == Some (%s, c - %d))"
+      (node_parser cx nd) own own (node_outs nd) off
+  in
+  Fmt.str "let %s_own %s(b:bytes)\n  : Lemma %s\n  = %s\n" name (binders nd)
+    goal
+    (by_prefix ~window:"" ~len:"Seq.length b" ~prefix ~goal
+       ~by:(by_node cx nd ~name))
+
+(* The function that reads a node, and the lemma that it is the parser of
+   the node's struct on the bytes from [start] to [lim]: [body] is its text,
+   [pos] the variable its position is read from, if any, and [off] how far
+   past the position it returns the node ends. Two patterns state the lemma
+   for Z3, the parser on its bytes and the reading at its position. A node
+   at a position the bytes decide ([moves]) is proved on its own bytes, then
+   moved; a region, its bounds around the node of its codec, where it is. *)
+let reader_text cx nd ~name ~body ~pos ~start ~off ~prefix ~moves ~region =
+  let formals = formal_names nd in
+  let ints = String.concat "" (List.map (Fmt.str "(%s:int) ") formals) in
+  let posb = match pos with None -> "" | Some v -> Fmt.str "(%s:nat) " v in
+  let posa = match pos with None -> "" | Some v -> " " ^ v in
+  let ret = Fmt.str "option (%s & int)" (tuple_type nd.kept) in
+  let call args = Fmt.str "%s%s s%s lim" name (spaced args) posa in
+  let window =
+    Fmt.str "0 <= %s /\\ %s <= lim /\\ lim <= Seq.length s" start start
+  in
+  let ensures bytes args =
+    Fmt.str
+      "(match %s %s with\n\
+      \                    | None -> %s == None\n\
+      \                    | Some (v, c) -> %s == Some (%s, %s + c - %d))"
+      (node_parser cx nd) bytes (call args) (call args) (node_outs nd) start off
+  in
+  let slice = Fmt.str "(Seq.slice s %s lim)" start in
+  let direct () =
+    by_prefix ~window ~len:(Fmt.str "lim - %s" start) ~prefix
+      ~goal:(ensures slice (of_values nd))
+      ~by:(by_node cx nd ~name)
+  in
+  let options = "#push-options \"--z3rlimit 400 --fuel 1 --ifuel 1\"\n" in
+  let moved, proof =
+    match pos with
+    | Some pv when moves && region ->
+        (options ^ moves_text nd ~name ~pv ^ "#pop-options\n\n", direct ())
+    | Some pv when moves ->
+        ( options ^ moves_text nd ~name ~pv ^ "\n"
+          ^ own_text cx nd ~name ~off ~prefix
+          ^ "#pop-options\n\n",
+          Fmt.str
+            "%s_own%s (Seq.slice s %s lim);\n\
+            \    %s_moves%s s %s lim 0 (lim - %s)"
+            name
+            (spaced (keys nd @ values nd))
+            pv name
+            (spaced (of_values nd))
+            pv pv )
+    | _ -> ("", direct ())
+  in
+  Fmt.str
+    "let %s %s(s:bytes) %s(lim:int) : %s =\n\
+    \  let invalid (_:unit) : %s = None in\n\
+     %s\n\
+     %s%slet %s_at %s(s:bytes) %s(lim:int)\n\
+    \  : Lemma (requires %s)\n\
+    \          (ensures %s)\n\
+    \  = %s\n\
+     #pop-options\n\n\
+     let %s_is_3d %s%s(s:bytes) %s(lim:int) (s':bytes)\n\
+    \  : Lemma (requires %s /\\ s' == %s%s)\n\
+    \          (ensures %s)\n\
+    \          [SMTPat (%s s'); SMTPat (%s)]\n\
+    \  = %s_at%s s%s lim\n"
+    name ints posb ret ret body moved options name (binders nd) posb window
+    (ensures slice (of_values nd))
+    proof name (binders nd) ints posb window slice
+    (String.concat ""
+       (List.map2 (Fmt.str " /\\ %s == %s") formals (of_values nd)))
+    (ensures "s'" formals) (node_parser cx nd) (call formals) name
+    (spaced (keys nd @ values nd))
+    posa
+
+(* The type of the value of a node's struct, the structs of the optional
+   fields inside it folded, and the node's outputs read from a value [b] of
+   it: [lines] bind what [result] reads. *)
+let outs_text cx nd ~b ~lines ~result =
+  let typ = applied cx nd "type" in
+  let params = spaced (keys nd @ values nd) in
+  Fmt.str
+    "let value_%d %s: Type0 =\n\
+    \  _ by (WireGen.Compose.node_type \"%s\" [%s] [] (quote (%s)))\n\n\
+     #push-options \"--fuel 1 --ifuel 2 --z3rlimit 50\"\n\
+     let outs_%d %s(%s:%s) : %s =\n\
+    \  assert (%s == value_%d%s)\n\
+    \    by (WireGen.Compose.same_type \"%s\" [%s] [`%%value_%d]);\n\
+    \  let %s : value_%d%s = coerce_eq () %s in\n\
+     %s  %s\n\
+     #pop-options\n"
+    nd.id (binders nd) cx.m (folded cx nd.children) typ nd.id
+    (binders ~implicit:true nd)
+    b typ (tuple_type nd.kept) typ nd.id params cx.m (folded cx nd.children)
+    nd.id b nd.id params b
+    (String.concat "" (List.map (fun l -> "  " ^ l ^ "\n") lines))
+    result
 
 (* Whether no byte decides [pos]. *)
 let fixed r = function None, _ -> true | Some v, _ -> Hashtbl.mem r.fixed v
+
+(* Where the node of the optional field [key] ends, from where each of its
+   paths does: at a constant, or at one offset past a position, which no
+   byte decides where the flag holds. *)
+let node_ends r ~key = function
+  | (None, c) :: rest when List.for_all (( = ) (None, c)) rest -> Either.Left c
+  | (Some _, off) :: _ as all
+    when List.for_all (function Some _, o -> o = off | None, _ -> false) all ->
+      Either.Right (off, List.for_all (fixed r) all)
+  | _ ->
+      fail_unsupported
+        "the F* reading of the optional field %s, which ends at offsets of \
+         more than one shape"
+        key
+
+(* The lines of [text] but the empty ones, each two columns in. *)
+let indented text =
+  String.concat "\n"
+    (List.filter_map
+       (fun l -> if l = "" then None else Some ("  " ^ l))
+       (String.split_on_char '\n' text))
 
 (* The output of the scalar [n] of [e] whose unsigned value is [x]. *)
 let signed e n x =
@@ -877,7 +451,7 @@ let rec read r ~path ~env ~lim items pos outs k =
       read r ~path ~env ~lim rest pos
         (outs @ [ (output_name path name, value) ])
         k
-  | Sub { name; fields } :: rest ->
+  | Sub { name; fields; _ } :: rest ->
       read r
         ~path:(path @ [ label name ])
         ~env:[] ~lim (layout None fields) pos outs
@@ -885,17 +459,19 @@ let rec read r ~path ~env ~lim items pos outs k =
   | Region g :: rest ->
       read_region r ~path ~env ~lim g pos outs (fun pos outs ->
           read r ~path ~env ~lim rest pos outs k)
-  | Opt { name; present; body } :: rest ->
+  | (Opt { name; present; body; _ } as opt) :: rest ->
       let inner = path @ [ label name ] in
       let after pos outs = read r ~path ~env ~lim rest pos outs k in
       Fmt.pf r.ppf "if %s then (@\n" (fexpr lookup present);
       let outs' = outs @ [ (output_name inner "present", "true") ] in
-      (match body with
-      | Codec_body fields ->
+      (match (r.compose, body) with
+      | Some cx, _ -> read_node cx r ~inner ~env ~lim body pos outs' after
+      | None, Codec_body fields ->
           read r ~path:inner ~env:[] ~lim (layout None fields) pos outs' after
-      | Region_body g -> read_region r ~path:inner ~env ~lim g pos outs' after);
+      | None, Region_body g ->
+          read_region r ~path:inner ~env ~lim g pos outs' after);
       Fmt.pf r.ppf ") else (@\n";
-      after pos (outs @ absent path [ Opt { name; present; body } ]);
+      after pos (outs @ absent path [ opt ]);
       Fmt.pf r.ppf ")@\n"
   | Cases { name; tag; arms } :: rest ->
       read_cases r ~path ~env ~lim ~name ~tag arms pos outs (fun pos outs ->
@@ -903,6 +479,115 @@ let rec read r ~path ~env ~lim items pos outs k =
   | Elems { name; size; stride; fields } :: rest ->
       let next = read_elems r ~lookup ~lim ~name ~size ~stride fields pos in
       read r ~path ~env ~lim rest next outs k
+
+(* The codec or the region of an optional field at [pos], read by the
+   function of its node, the walk going on with [after] from where it
+   ends. *)
+and read_node ?(codec = false) cx r ~inner ~env ~lim body pos outs after =
+  let lookup = bound env in
+  let key = node_key ~codec inner in
+  let nd =
+    match Hashtbl.find_opt cx.outs key with
+    | Some nd -> nd
+    | None -> fail_unsupported "the F* reading of the optional field %s" key
+  in
+  let name, ends = node_reader cx r ~inner ~key nd body pos in
+  let vars = List.map (fun (n, _) -> (n, r.fresh "o")) nd.kept in
+  let p = r.fresh "p" in
+  let args =
+    List.map
+      (fun (f : T.param) -> Fmt.str " (%s)" (lookup f.param_name))
+      nd.node.formals
+  in
+  Fmt.pf r.ppf
+    "match %s%s s%s %s with@\n| None -> invalid ()@\n| Some (%s, %s) ->@\n" name
+    (String.concat "" args)
+    (match pos with None, _ -> "" | Some v, _ -> " " ^ v)
+    lim
+    (nest ", " (List.map snd vars))
+    p;
+  let next =
+    match ends with
+    | Either.Left c -> (None, c)
+    | Either.Right (off, known) ->
+        if known then Hashtbl.replace r.fixed p ();
+        (Some p, off)
+  in
+  after next (outs @ vars)
+
+(* The function that reads the node [nd] of the optional field [key] from a
+   position of the shape of [pos], written once per shape, and where the
+   node ends: at a constant, or at an offset past the position the function
+   returns, which no byte decides where the flag holds. The walk inside is
+   the one the reading in a single function writes there, so that each
+   unfolds to the other. *)
+and node_reader cx r ~inner ~key nd body (base, at) =
+  let base_shape =
+    match base with
+    | None -> 0
+    | Some v -> if Hashtbl.mem r.fixed v then 1 else 2
+  in
+  let shape = (key, base_shape, at) in
+  match Hashtbl.find_opt cx.readers shape with
+  | Some found -> found
+  | None ->
+      let b = Buffer.create 1024 in
+      let r' = { r with ppf = Format.formatter_of_buffer b } in
+      let pos =
+        Option.map
+          (fun v ->
+            let pv = r.fresh "pos" in
+            if Hashtbl.mem r.fixed v then Hashtbl.replace r.fixed pv ();
+            pv)
+          base
+      in
+      let formals =
+        List.mapi
+          (fun i (f : T.param) -> (f.param_name, Fmt.str "a%d" (i + 1)))
+          nd.node.formals
+      in
+      let ends = ref [] in
+      let k cp outs =
+        ends := cp :: !ends;
+        let value (n, t) =
+          match List.assoc_opt n outs with
+          | Some v -> Fmt.str "(%s <: %s)" v t
+          | None -> fail_unsupported "the F* reading of the output %s" n
+        in
+        Fmt.pf r'.ppf "Some (%s, %s)@\n"
+          (nest ", " (List.map value nd.kept))
+          (match cp with None, c -> string_of_int c | Some v, _ -> v)
+      in
+      (match body with
+      | Codec_body fields ->
+          read r' ~path:inner ~env:[] ~lim:"lim" (layout None fields) (pos, at)
+            [] k
+      | Region_body g ->
+          read_region ~node:cx r' ~path:inner ~env:formals ~lim:"lim" g
+            (pos, at) [] k);
+      Format.pp_print_flush r'.ppf ();
+      let ends = node_ends r ~key !ends in
+      cx.count <- cx.count + 1;
+      let name = Fmt.str "read_%d" cx.count in
+      let text = indented (Buffer.contents b) in
+      let off =
+        match ends with Either.Left _ -> 0 | Either.Right (o, _) -> o
+      in
+      let prefix =
+        match body with
+        | Codec_body fields -> fixed_prefix (layout None fields)
+        | Region_body _ -> 0
+      in
+      cx.texts <-
+        reader_text cx nd ~name ~body:text ~pos
+          ~start:(pos_text (pos, at))
+          ~off ~prefix
+          ~moves:(at = 0 && Either.is_right ends)
+          ~region:
+            (match body with Region_body _ -> true | Codec_body _ -> false)
+        :: cx.texts;
+      Hashtbl.replace cx.readers shape (name, ends);
+      (name, ends)
 
 (* A list of [size] bytes at [pos] of elements of [stride] bytes, each
    read in its own bytes as [fields]: a whole number of them, each passing
@@ -976,7 +661,7 @@ and read_cases r ~path ~env ~lim ~name ~tag arms pos outs after =
 
 (* A region of [g.size] bytes at [pos], its codec read in a window that
    ends where the region does, the walk going on after it. *)
-and read_region r ~path ~env ~lim g pos outs k =
+and read_region ?node r ~path ~env ~lim g pos outs k =
   let lookup = bound env in
   Option.iter
     (fun w -> Fmt.pf r.ppf "if not %s then invalid () else@\n" (fexpr lookup w))
@@ -985,10 +670,16 @@ and read_region r ~path ~env ~lim g pos outs k =
   Fmt.pf r.ppf "let %s = %s + %s in@\n" e (pos_text pos) (fexpr lookup g.size);
   Fmt.pf r.ppf "if %s < %s || %s < %s then invalid () else@\n" e (pos_text pos)
     lim e;
-  read r ~path ~env:[] ~lim:e (layout None g.fields) pos outs (fun cp outs ->
-      if not g.at_most then
-        Fmt.pf r.ppf "if %s <> %s then invalid () else@\n" (pos_text cp) e;
-      k (Some e, 0) outs)
+  let after cp outs =
+    if not g.at_most then
+      Fmt.pf r.ppf "if %s <> %s then invalid () else@\n" (pos_text cp) e;
+    k (Some e, 0) outs
+  in
+  match node with
+  | Some cx ->
+      read_node ~codec:true cx r ~inner:path ~env:[] ~lim:e
+        (Codec_body g.fields) pos outs after
+  | None -> read r ~path ~env:[] ~lim:e (layout None g.fields) pos outs after
 
 (* {3 The answer}
 
@@ -1017,6 +708,20 @@ let rec names_read items =
       | Sub _ | Const _ -> [])
     items
 
+(* The structs of the codecs [items] read in place: those of the nested
+   codecs and of the regions, not those of the optional fields. *)
+let rec own_structs items =
+  List.concat_map
+    (function
+      | Sub { tag; fields; _ } -> tag :: own_structs (layout None fields)
+      | Region g -> g.tag :: own_structs (layout None g.fields)
+      | Cases { arms; _ } ->
+          List.concat_map
+            (fun (a : arm) -> own_structs (layout None a.fields))
+            arms
+      | Word _ | Scan _ | Flag _ | Const _ | Elems _ | Opt _ -> [])
+    items
+
 (* The items with a component in the value: a presence has none. *)
 let components = List.filter (function Flag _ -> false | _ -> true)
 
@@ -1042,23 +747,17 @@ let pattern fresh items =
   in
   (go (List.combine items vars), List.combine items vars)
 
-(* The F* text of [xs] as nested pairs, [sep] between two. *)
-let rec nest sep = function
-  | [] -> "()"
-  | [ x ] -> x
-  | x :: rest -> Fmt.str "(%s%s%s)" x sep (nest sep rest)
-
 (* The outputs of [items], read from the struct value [x]: the bindings that
    destructure [x], each [let ... in], and each output as an expression of
    the variables they bind. [types] gives the F* type of an output by its
    name. *)
-let rec answers fresh ~types ~path x items =
+let rec answers ?compose fresh ~types ~path x items =
   let pat, comps = pattern fresh items in
-  let binds, outs = read_outputs fresh ~types ~path comps items in
+  let binds, outs = read_outputs ?compose fresh ~types ~path comps items in
   (Fmt.str "let %s = %s in" pat x :: binds, outs)
 
 (* The bindings and outputs of [items], whose components [comps] bind. *)
-and read_outputs fresh ~types ~path comps items =
+and read_outputs ?compose fresh ~types ~path comps items =
   let env = ref [] in
   let lookup n =
     match List.assoc_opt n !env with
@@ -1081,27 +780,27 @@ and read_outputs fresh ~types ~path comps items =
                   (output_name path n, choose lookup e (signed e n v)))
                 values )
         | Flag { name; cond } ->
-            ( [],
-              [
-                ( output_name (path @ [ label name ]) "present",
-                  fexpr lookup cond );
-              ] )
+            let present = output_name (path @ [ label name ]) "present" in
+            ([], [ (present, fexpr lookup cond) ])
         | Const { name; value } -> ([], [ (output_name path name, value) ])
-        | Sub { name; fields } ->
-            answers fresh ~types
+        | Sub { name; fields; _ } ->
+            answers ?compose fresh ~types
               ~path:(path @ [ label name ])
               (comp i) (layout None fields)
         | Region g ->
             let v = fresh "v" in
             let binds, outs =
-              answers fresh ~types ~path v (layout None g.fields)
+              answers ?compose fresh ~types ~path v (layout None g.fields)
             in
             (Fmt.str "let (%s, _) = %s in" v (comp i) :: binds, outs)
-        | Opt { name; body; _ } ->
-            optional fresh ~types ~path ~name ~body ~absent:(absent path [ i ])
-              (comp i)
+        | Opt { name; body; node; _ } ->
+            optional ?compose fresh ~types ~path ~name ~body ~node
+              ~absent:(absent path [ i ]) (comp i)
         | Cases { name; arms; _ } ->
-            ([], switch fresh ~types ~path:(path @ [ label name ]) arms (comp i))
+            ( [],
+              switch ?compose fresh ~types
+                ~path:(path @ [ label name ])
+                arms (comp i) )
         | Elems _ -> ([], []))
       items
   in
@@ -1110,7 +809,7 @@ and read_outputs fresh ~types ~path comps items =
 (* The outputs of a casetype whose value is [c]: its tag and the value of
    its cases, a [t_ite] on the test of each case in turn, the default's
    value the last. *)
-and switch fresh ~types ~path arms c =
+and switch ?compose fresh ~types ~path arms c =
   let t = fresh "t" and b = fresh "b" in
   let under e = Fmt.str "(let (| %s, %s |) = %s in %s)" t b c e in
   (* The value of the case [a] in [x], the value of the cases from [arms]
@@ -1136,7 +835,7 @@ and switch fresh ~types ~path arms c =
              let hit x =
                let v = fresh "v" in
                let binds, outs =
-                 answers fresh ~types ~path v (layout None a.fields)
+                 answers ?compose fresh ~types ~path v (layout None a.fields)
                in
                let e = String.concat " " (binds @ [ List.assoc n outs ]) in
                match a.guard with
@@ -1151,7 +850,12 @@ and switch fresh ~types ~path arms c =
    in its second case, whose value holds the codec or its region. One
    binding reads them all, a tuple of the presence and each output used, so
    that the case's value is destructured once, not once per output. *)
-and optional fresh ~types ~path ~name ~body ~absent c =
+and optional ?compose fresh ~types ~path ~name ~body ~node ~absent c =
+  match compose with
+  | None -> optional_inline fresh ~types ~path ~name ~body ~absent c
+  | Some cx -> optional_node cx fresh ~types ~path ~name ~body ~node ~absent c
+
+and optional_inline fresh ~types ~path ~name ~body ~absent c =
   let inner = path @ [ label name ] in
   let b = fresh "b" in
   let v, fields, region =
@@ -1189,6 +893,87 @@ and optional fresh ~types ~path ~name ~body ~absent c =
          (region @ binds @ [ nest ", " (field (fun (_, _, _, e) -> e)) ]))
   in
   ([ bind ], vars)
+
+(* The outputs of an optional field whose casetype value is [c], read by
+   the function of its node from the value of the second case. *)
+and optional_node cx fresh ~types ~path ~name ~body ~node ~absent c =
+  let inner = path @ [ label name ] in
+  let nd = outs_node cx fresh ~types ~inner ~body ~node in
+  let o = fresh "o" in
+  let vars = List.map (fun (n, _) -> (n, fresh "o")) nd.kept in
+  let bind =
+    Fmt.str
+      "let (%s, %s) = WireGen.Lib3d.ite_case #_ #_ #_ #(bool & %s) %s (fun _ \
+       -> (false, %s)) (fun _ b -> (true, outs_%d b)) in"
+      o
+      (nest ", " (List.map snd vars))
+      (tuple_type nd.kept) c
+      (nest ", " (List.map (fun (n, _) -> List.assoc n absent) nd.kept))
+      nd.id
+  in
+  ([ bind ], (output_name inner "present", o) :: vars)
+
+(* The node of the optional field whose outputs lie under [inner], written
+   once: the type of the value of its struct, the structs of the optional
+   fields inside left folded, and the outputs read from that value. A struct
+   it would both read and leave folded has no node. *)
+and outs_node ?(codec = false) cx fresh ~types ~inner ~body ~node =
+  let key = node_key ~codec inner in
+  let nd =
+    match Hashtbl.find_opt cx.outs key with
+    | Some nd -> nd
+    | None ->
+        let outer = cx.inside in
+        cx.inside <- [];
+        let b = fresh "b" in
+        let lines, kept, result, own =
+          match body with
+          | Codec_body fields ->
+              let items = layout None fields in
+              let binds, outs =
+                answers ~compose:cx fresh ~types ~path:inner b items
+              in
+              let kept =
+                List.filter_map
+                  (fun (n, e) -> Option.map (fun t -> (n, t, e)) (types n))
+                  outs
+              in
+              ( binds,
+                List.map (fun (n, t, _) -> (n, t)) kept,
+                nest ", " (List.map (fun (_, _, e) -> e) kept),
+                node.struct_ :: own_structs items )
+          | Region_body g ->
+              (* The region's codec is a node of its own: the region's
+                 proof is then its bounds alone. *)
+              let v = fresh "v" in
+              let pat =
+                if Option.is_some g.where then Fmt.str "(| _, (%s, _) |)" v
+                else Fmt.str "(%s, _)" v
+              in
+              let child =
+                outs_node ~codec:true cx fresh ~types ~inner
+                  ~body:(Codec_body g.fields)
+                  ~node:{ struct_ = g.tag; formals = [] }
+              in
+              ( [ Fmt.str "let %s = %s in" pat b ],
+                child.kept,
+                Fmt.str "outs_%d %s" child.id v,
+                [] )
+        in
+        let children = List.sort_uniq compare cx.inside in
+        cx.inside <- outer;
+        if List.exists (fun c -> List.mem c own) children then
+          fail_unsupported
+            "the F* reading of an optional field whose struct the struct \
+             around it also holds";
+        cx.count <- cx.count + 1;
+        let nd = { id = cx.count; node; kept; children } in
+        cx.texts <- outs_text cx nd ~b ~lines ~result :: cx.texts;
+        Hashtbl.replace cx.outs key nd;
+        nd
+  in
+  cx.inside <- node.struct_ :: cx.inside;
+  nd
 
 (* {3 The modules' text} *)
 
@@ -1258,7 +1043,7 @@ let rec wide_outputs path items =
       | Word e when is_wide e && Option.is_none e.float ->
           List.map (fun (n, _) -> output_name path n) e.scalars
       | Word _ | Flag _ | Const _ | Scan _ | Elems _ -> []
-      | Sub { name; fields } ->
+      | Sub { name; fields; _ } ->
           wide_outputs (path @ [ label name ]) (layout None fields)
       | Region r -> wide_outputs path (layout None r.fields)
       | Opt { name; body; _ } ->
@@ -1272,12 +1057,15 @@ let rec wide_outputs path items =
 
 let wide (st : T.struct_) = wide_outputs [] (layout None st.fields)
 
-let pp_flat ?(set = []) ppf ~outputs items =
+let pp_flat ?(set = []) ?compose ppf ~outputs items =
   let xs = List.mapi (fun i n -> (n, Fmt.str "x%d" i)) set in
   Fmt.pf ppf
     "let %s (#r:Type) %s(invalid:unit -> r) (valid:%s) (s:bytes) : r =@\n\
     \  let len = Seq.length s in@\n"
-    (if set = [] then "flat" else set_name set)
+    (match (compose, set) with
+    | Some _, _ -> "flat_nodes"
+    | None, [] -> "flat"
+    | None, set -> set_name set)
     (String.concat ""
        (List.map
           (fun (n, x) ->
@@ -1300,6 +1088,7 @@ let pp_flat ?(set = []) ppf ~outputs items =
       fresh = fresh ();
       set = xs;
       fixed = Hashtbl.create 8;
+      compose;
     }
   in
   read r ~path:[] ~env:[] ~lim:"len" items (None, 0) [] (fun _ outs ->
@@ -1436,7 +1225,7 @@ let value_steps ~m =
     \        delta_namespace [\"%s\"]; zeta; iota; primops]"
     m
 
-let interface ~codec ~m ~tag ~outputs ~sets items =
+let interface ~codec ~m ~tag ~outputs ~sets ~composed items =
   Fmt.str "%a"
     (fun ppf () ->
       header ppf ~codec ~m:(m ^ ".Flat")
@@ -1445,18 +1234,28 @@ let interface ~codec ~m ~tag ~outputs ~sets items =
       Fmt.pf ppf
         "module P = WireGen.OCaml@\n\
          @\n\
-         (* The value 3d.exe's parser builds, its type written out but for \
-         Prelude's types. *)@\n\
-         let value : Type0 =@\n\
-        \  norm %s@\n\
-        \    (EverParse3d.Interpreter.as_type (%s.def'____%s ()))@\n\
+         %s@\n\
          @\n\
          val spec (s:bytes) : GTot (option value)@\n\
          @\n\
          val answer (#r:Type) (invalid:unit -> r) (valid:%s) (o:option value) \
          : r@\n\
          @\n"
-        (value_steps ~m) m tag (valid_type outputs);
+        (if composed then
+           Fmt.str
+             "(* The value 3d.exe's parser builds. *)\n\
+              let value : Type0 =\n\
+             \  EverParse3d.Interpreter.as_type (%s.def'____%s ())"
+             m tag
+         else
+           Fmt.str
+             "(* The value 3d.exe's parser builds, its type written out but \
+              for Prelude's types. *)\n\
+              let value : Type0 =\n\
+             \  norm %s\n\
+             \    (EverParse3d.Interpreter.as_type (%s.def'____%s ()))"
+             (value_steps ~m) m tag)
+        (valid_type outputs);
       pp_flat ppf ~outputs items;
       List.iter
         (fun set ->
@@ -1771,13 +1570,6 @@ let value_nf =
   \      (FStar.Tactics.norm_term [delta_only [`%value]] (`value)))\n\
    #pop-options\n"
 
-(* The bytes of the words before the first item of a size the bytes
-   decide: every reading shorter than them is invalid. *)
-let rec fixed_prefix = function
-  | Word { size = T.Int n; _ } :: rest -> n + fixed_prefix rest
-  | Const _ :: rest -> fixed_prefix rest
-  | _ -> 0
-
 (* [flat_is_3d], one query per side of the length of the fixed prefix: Z3
    then needs not tell each short buffer from a long one in one query,
    which costs IPv4 460 s of CPU in one query and 134 s in two. *)
@@ -1802,23 +1594,38 @@ let pp_flat_is_3d ppf ~m items =
         n n goal by n goal by);
   Fmt.pf ppf "#pop-options@\n"
 
+(* The start of [<M>.Flat]'s implementation: its friends and the
+   combinators the reading of [items] needs. *)
+let pp_prelude ppf ~codec ~m items =
+  header ppf ~codec ~m:(m ^ ".Flat")
+    "the parser 3d.exe writes for its 3D projection, read field by field";
+  Fmt.pf ppf
+    "friend EverParse3d.Prelude@\n\
+     friend %s@\n\
+     @\n\
+     open WireGen.Lib@\n\
+     %a%amodule P = WireGen.OCaml@\n\
+     module LP = LowParse.Spec.Base@\n\
+     module EP = EverParse3d.Prelude@\n\
+     module U32 = FStar.UInt32@\n\
+     @\n\
+     %s@\n"
+    m open_ints items open_runtime items
+    (combinators
+    ^ (if reads is_bytes items then byte_values else "")
+    ^ (if scans (( = ) All) items then all_bytes else "")
+    ^ (if scans (( = ) Zeros) items then all_zeros else "")
+    ^ (if scans (function Nul _ -> true | _ -> false) items then nul_terminated
+       else "")
+    ^ String.concat "" (List.map list_values (lists items))
+    ^ String.concat "" (List.map nlist_all (checked_lists items)))
+
 let implementation ~codec ~m ~tag ~outputs items =
   Fmt.str "%a"
     (fun ppf () ->
-      header ppf ~codec ~m:(m ^ ".Flat")
-        "the parser 3d.exe writes for its 3D projection, read field by field";
+      pp_prelude ppf ~codec ~m items;
       Fmt.pf ppf
-        "friend EverParse3d.Prelude@\n\
-         friend %s@\n\
-         @\n\
-         open WireGen.Lib@\n\
-         %a%amodule P = WireGen.OCaml@\n\
-         module LP = LowParse.Spec.Base@\n\
-         module EP = EverParse3d.Prelude@\n\
-         module U32 = FStar.UInt32@\n\
-         @\n\
-         %s@\n\
-         let spec (s:bytes) : GTot (option value) =@\n\
+        "let spec (s:bytes) : GTot (option value) =@\n\
         \  match LP.parse (%s.parser____%s ()) s with@\n\
         \  | None -> None@\n\
         \  | Some (v, _) ->@\n\
@@ -1827,20 +1634,143 @@ let implementation ~codec ~m ~tag ~outputs items =
         \    Some (coerce_eq () v)@\n\
          @\n\
          %s@\n"
-        m open_ints items open_runtime items
-        (combinators
-        ^ (if reads is_bytes items then byte_values else "")
-        ^ (if scans (( = ) All) items then all_bytes else "")
-        ^ (if scans (( = ) Zeros) items then all_zeros else "")
-        ^ (if scans (function Nul _ -> true | _ -> false) items then
-             nul_terminated
-           else "")
-        ^ String.concat "" (List.map list_values (lists items))
-        ^ String.concat "" (List.map nlist_all (checked_lists items)))
         m tag (value_steps ~m) m tag value_nf;
       pp_answer ppf ~outputs items;
       pp_flat_is_3d ppf ~m items)
     ()
+
+(* The record's own node of a composed reading: the type of its value, the
+   structs of its optional fields folded, and [answer] reading it. *)
+let pp_root ppf cx ~m ~tag ~children ~pat ~binds ~args =
+  Fmt.pf ppf
+    "let value_root : Type0 =@\n\
+    \  _ by (WireGen.Compose.node_type \"%s\" [%s] [`%%value] (quote value))@\n\
+     @\n\
+     let spec (s:bytes) : GTot (option value) =@\n\
+    \  match LP.parse (%s.parser____%s ()) s with@\n\
+    \  | None -> None@\n\
+    \  | Some (v, _) -> Some v@\n\
+     @\n\
+     let answer #r invalid valid o =@\n\
+    \  match o with@\n\
+    \  | None -> invalid ()@\n\
+    \  | Some v ->@\n\
+    \    assert (value == value_root)@\n\
+    \      by (WireGen.Compose.same_type \"%s\" [%s] [`%%value; \
+     `%%value_root]);@\n\
+    \    let v : value_root = coerce_eq () v in@\n\
+    \    let %s = v in@\n\
+     %a    valid %s@\n\
+     @\n"
+    m (folded cx children) m tag m (folded cx children) pat
+    Fmt.(list ~sep:nop (fun ppf b -> pf ppf "    %s@\n" b))
+    binds args
+
+(* That the record read through its nodes is 3d.exe's parser, and that the
+   reading in one function is that one: each node unfolded where the record
+   calls it. *)
+let pp_nodes_are_3d ppf cx ~m ~children ~outputs items =
+  let goal = "answer invalid valid (spec s) == flat_nodes invalid valid s" in
+  let by =
+    Fmt.str
+      "by (WireGen.Compose.unfold_node \"%s\" [%s] [`%%answer; `%%spec; \
+       `%%flat_nodes; `%%value; `%%value_root])"
+      m (folded cx children)
+  in
+  let readers =
+    Hashtbl.fold
+      (fun _ (name, _) acc -> Fmt.str "`%%%s" name :: acc)
+      cx.readers []
+    |> List.sort compare
+  in
+  Fmt.pf ppf
+    "@\n\
+     #push-options \"--z3rlimit 400 --fuel 1 --ifuel %d\"@\n\
+     let nodes_are_3d (#r:Type) (invalid:unit -> r) (valid:%s) (s:bytes)@\n\
+    \  : Lemma (%s)@\n\
+    \  =@\n"
+    (if tests items then 2 else 1)
+    (valid_type outputs) goal;
+  (match fixed_prefix items with
+  | 0 -> Fmt.pf ppf "  assert (%s)@\n    %s@\n" goal by
+  | n ->
+      Fmt.pf ppf
+        "  if Seq.length s < %d then@\n\
+        \    assert (Seq.length s < %d ==> %s)@\n\
+        \      %s@\n\
+        \  else@\n\
+        \    assert (Seq.length s >= %d ==> %s)@\n\
+        \      %s@\n"
+        n n goal by n goal by);
+  Fmt.pf ppf
+    "#pop-options@\n\
+     @\n\
+     let flat_is_3d #r invalid valid s =@\n\
+    \  nodes_are_3d invalid valid s;@\n\
+    \  assert (flat invalid valid s == flat_nodes invalid valid s)@\n\
+    \    by (WireGen.Compose.unfold_nodes [`%%flat; `%%flat_nodes; %s])@\n"
+    (String.concat "; " readers)
+
+(* The implementation of a reading with optional fields, a 3D struct at a
+   time: each optional field's codec or region is a node, a function that
+   reads it and a lemma that the function is the parser of its struct, the
+   structs of the optional fields inside it left folded and read by their
+   own lemmas; the record's own struct is the last node, [flat_nodes]. The
+   reading of the interface, [flat], is [flat_nodes] with each function
+   unfolded, which a split of its tests shows with no query where the two
+   walks are the same. No proof then unfolds more than one optional field's
+   struct, where the parser of the whole record, unfolded at once, ran F*
+   past an hour on an optional field inside another. Raises [Refused] for a
+   reading it has no nodes for. *)
+let composition ~codec ~m ~tag ~outputs items =
+  let cx =
+    {
+      m;
+      outs = Hashtbl.create 8;
+      readers = Hashtbl.create 8;
+      count = 0;
+      inside = [];
+      texts = [];
+    }
+  in
+  let fresh = fresh () in
+  let types n =
+    match List.find_opt (fun (o : output) -> o.name = n) outputs with
+    | Some { kind = Option; _ } -> Some "P.int"
+    | Some o -> Some (type_of o)
+    | None -> if String.ends_with ~suffix:"present" n then Some "bool" else None
+  in
+  let pat, comps = pattern fresh items in
+  let binds, outs =
+    read_outputs ~compose:cx fresh ~types ~path:[] comps items
+  in
+  let children = List.sort_uniq compare cx.inside in
+  if List.exists (fun c -> List.mem c (own_structs items)) children then
+    fail_unsupported
+      "the F* reading of an optional field whose struct the record also holds";
+  let args =
+    match arguments outputs outs with
+    | [] -> "()"
+    | args -> String.concat "\n      " args
+  in
+  let flat_nodes =
+    Fmt.str "%a" (fun ppf () -> pp_flat ~compose:cx ppf ~outputs items) ()
+  in
+  Fmt.str "%a"
+    (fun ppf () ->
+      pp_prelude ppf ~codec ~m items;
+      List.iter (Fmt.pf ppf "%s@\n") (List.rev cx.texts);
+      pp_root ppf cx ~m ~tag ~children ~pat ~binds ~args;
+      Fmt.pf ppf "%s" flat_nodes;
+      pp_nodes_are_3d ppf cx ~m ~children ~outputs items)
+    ()
+
+(* Whether a reading with an optional field inside another is refused. It
+   is: composed of a node per optional field, the lemma of a region of a
+   size its record computes still runs Z3 past its limit, and the proofs of
+   the walks unfold the whole reading. WIRE_FSTAR_NESTED writes the composed
+   reading, to work on those. *)
+let refuse_nested = Sys.getenv_opt "WIRE_FSTAR_NESTED" = None
 
 let files ~codec ~outputs ?(sets = []) (st : T.struct_) =
   if st.params <> [] || Option.is_some st.where then
@@ -1852,13 +1782,25 @@ let files ~codec ~outputs ?(sets = []) (st : T.struct_) =
     fail_unsupported
       "the F* reading of a scan past the start of its record, which the check \
        reads at an offset whose sign it leaves to its caller";
-  if nested_optional ~inside:false items then
+  let tag = Types.struct_tag_name st.name in
+  let nested = nested_optional ~inside:false items in
+  if nested && refuse_nested then
     fail_unsupported
       "the F* reading of an optional field inside another: F* ran past an hour \
        on the parser 3d.exe writes for one (an Ethernet frame of an IPv4 \
        packet of TCP or UDP)";
-  let tag = Types.struct_tag_name st.name in
+  (* A reading with an optional field inside another is composed; any other
+     is proved in one piece, which is as fast or faster there. *)
+  let composed =
+    if nested then Some (composition ~codec ~m:codec ~tag ~outputs items)
+    else None
+  in
   [
-    (codec ^ ".Flat.fsti", interface ~codec ~m:codec ~tag ~outputs ~sets items);
-    (codec ^ ".Flat.fst", implementation ~codec ~m:codec ~tag ~outputs items);
+    ( codec ^ ".Flat.fsti",
+      interface ~codec ~m:codec ~tag ~outputs ~sets
+        ~composed:(Option.is_some composed) items );
+    ( codec ^ ".Flat.fst",
+      match composed with
+      | Some text -> text
+      | None -> implementation ~codec ~m:codec ~tag ~outputs items );
   ]

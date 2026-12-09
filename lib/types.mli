@@ -1409,6 +1409,15 @@ val collect_refs : 'a expr -> string list
 val subst_expr : (string * int expr) list -> 'a expr -> 'a expr
 (** Substitute integer references without evaluating the expression. *)
 
+val optional_region_name : 'a typ -> string
+(** [optional_region_name inner] is the name of the 3D struct that holds the
+    region [inner] of an optional field, which the field's casetype applies
+    where the field is present. *)
+
+val wrap_formals : 'a typ -> param list
+(** [wrap_formals t] is what a struct declared around [t] reads from the
+    enclosing struct, its parameters in the order it declares them. *)
+
 val case_args : ('a, 'k) case_branch list -> packed_expr list
 (** [case_args cases] is what the bodies of [cases] read from the enclosing
     struct, each by name: the fields before the casetype that size them and the
