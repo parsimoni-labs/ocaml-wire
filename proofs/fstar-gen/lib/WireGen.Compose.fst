@@ -185,7 +185,8 @@ let node_step (#t:Type) (p:LP.bare_parser t) (s:bytes) (pos lim:int)
   : Lemma
     (requires 0 <= pos /\ pos <= lim /\ lim <= Seq.length s ==>
        (None? (p (Seq.slice s pos lim)) ==> none) /\
-       (forall (v:t) (c:nat). p (Seq.slice s pos lim) == Some (v, c) ==>
+       (forall (v:t) (c:LP.consumed_length (Seq.slice s pos lim)).
+          p (Seq.slice s pos lim) == Some (v, c) ==>
           some v (pos + c)))
     (ensures at p s pos lim none some)
   = ()
