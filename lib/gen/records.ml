@@ -13,8 +13,7 @@ open Plan
    fields only. *)
 
 type member =
-  | Scalar of { name : string; field : field }
-  | Present of { name : string; presence : output }
+  | Scalar of { name : string; field : field; presence : output option }
   | Sub of { name : string; sub : sub; presence : output option }
   | Bytes of {
       name : string;
@@ -22,8 +21,15 @@ type member =
       at : bytes_at;
       slice : bool;
       uint : T.endian option;
+      presence : output option;
     }
-  | Elements of { name : string; label : string; node : node; slice : bool }
+  | Elements of {
+      name : string;
+      label : string;
+      node : node;
+      slice : bool;
+      presence : output option;
+    }
   | Choice of {
       name : string;
       module_name : string;
@@ -208,9 +214,11 @@ let uint_of (s : T.struct_) label = typ_of s label { read = bytes_uint }
 let bytes_member s label at =
   match (slice_of s label, uint_of s label) with
   | Some slice, _ ->
-      Some (Bytes { name = label; label; at; slice; uint = None })
+      Some
+        (Bytes { name = label; label; at; slice; uint = None; presence = None })
   | None, (Some _ as uint) ->
-      Some (Bytes { name = label; label; at; slice = false; uint })
+      Some
+        (Bytes { name = label; label; at; slice = false; uint; presence = None })
   | None, None -> None
 
 (* Whether the elements of the array or the repeat [label] of [s] are
@@ -223,7 +231,7 @@ let rec elems_slice : type a. a T.typ -> bool option = function
 
 let elements_member s label node =
   let slice = typ_of s label { read = elems_slice } = Some true in
-  Elements { name = label; label; node; slice }
+  Elements { name = label; label; node; slice; presence = None }
 
 (* What the gate of the case [a] of [nodes] holds. *)
 let case_nodes nodes (a : arm) =
@@ -318,6 +326,15 @@ let switch_member ~top subs (plan : Plan.t) nodes (p : output) =
       choice_member ~top ~bound subs nodes sw
   | _ -> []
 
+(* The member [m] of the optional field of presence [p]: its accessor
+   answers an option, as [View.get] does. *)
+let optional p = function
+  | Scalar s -> Scalar { s with presence = Some p }
+  | Bytes b -> Bytes { b with presence = Some p }
+  | Elements e -> Elements { e with presence = Some p }
+  | Sub _ | Choice _ | Result _ ->
+      fail_unsupported "an optional field inside another"
+
 let rec members_of ?(top = true) s subs spans (plan : Plan.t) nodes =
   let members_of = members_of ~top:false s subs spans plan in
   List.concat_map
@@ -327,7 +344,7 @@ let rec members_of ?(top = true) s subs spans (plan : Plan.t) nodes =
             (fun (f : field) ->
               match (f.output, f.store) with
               | Some o, _ when o.name <> "" ->
-                  Some (Scalar { name = o.name; field = f })
+                  Some (Scalar { name = o.name; field = f; presence = None })
               | None, Layout.Bytes _ when f.name <> "" && f.label <> "anon" ->
                   bytes_member s f.label (Fixed f)
               | _ -> None)
@@ -359,14 +376,13 @@ let rec members_of ?(top = true) s subs spans (plan : Plan.t) nodes =
               | Some name -> [ Sub { name; sub; presence = Some p } ]
               | None -> [])
           | None ->
-              (if p.name = "" || defaulted body || chooses nodes p then []
-               else [ Present { name = p.name; presence = p } ])
-              @ members_of body))
+              let members = members_of body in
+              if p.name = "" || defaulted body || chooses nodes p then members
+              else List.map (optional p) members))
     nodes
 
 let member_name = function
   | Scalar { name; _ }
-  | Present { name; _ }
   | Sub { name; _ }
   | Bytes { name; _ }
   | Elements { name; _ }
@@ -414,7 +430,6 @@ let rec rust_member s =
    [size__], so no two fields take one name. *)
 let escape reserved = function
   | Scalar s -> Scalar { s with name = Names.escape reserved s.name }
-  | Present p -> Present { p with name = Names.escape reserved p.name }
   | Sub s -> Sub { s with name = Names.escape reserved s.name }
   | Bytes b -> Bytes { b with name = Names.escape reserved b.name }
   | Elements e -> Elements { e with name = Names.escape reserved e.name }
@@ -574,7 +589,7 @@ let settable (r : record) =
   in
   List.filter_map
     (function
-      | Scalar { name; field = f } when direct r f && free f -> (
+      | Scalar { name; field = f; _ } when direct r f && free f -> (
           match f.store with
           | Int _ | Bits _ | Num _ -> Some (name, f)
           | Bytes _ -> None)

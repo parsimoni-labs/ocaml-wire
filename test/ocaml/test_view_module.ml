@@ -252,22 +252,78 @@ let test_views_moved_field () =
   match S_sized.check buf ~off:0 ~len:9 with
   | Error e -> Alcotest.failf "refused at %d" e.at
   | Ok v ->
-      Alcotest.(check bool) "body" true (S_sized.body_present v);
+      Alcotest.(check bool) "body" true (Option.is_some (S_sized.body v));
       Alcotest.(check int) "tail" 7 (UInt8.to_int (S_sized.tail v));
       Bytes.set_int32_be buf 0 0x0001_0000l;
-      Alcotest.(check bool) "no body" false (S_sized.body_present v);
+      Alcotest.(check bool) "no body" true (Option.is_none (S_sized.body v));
       Alcotest.(check int)
         "tail without the body" 0
         (UInt8.to_int (S_sized.tail v));
       Bytes.set_int32_be buf 0 0x0010_0000l;
       Alcotest.(check bool)
-        "a body past the buffer" true (S_sized.body_present v);
-      Alcotest.(check int)
-        "a body past the buffer reads empty" 0
-        (Bytesrw.Bytes.Slice.length (S_sized.body v));
+        "a body past the buffer reads absent" true
+        (Option.is_none (S_sized.body v));
       Alcotest.(check int)
         "a tail past the buffer reads absent" 0
         (UInt8.to_int (S_sized.tail v))
+
+(* An optional field's accessor answers the option [View.get] answers:
+   [Some] where the field is present, [None] where it is absent, and [None]
+   where bytes written since the check turn it off. *)
+let test_views_optional () =
+  let int8 = Option.map UInt8.to_int in
+  let check_skipped name buf =
+    match
+      (S_skipped.check buf ~off:0, View.check Schemas.skipped buf ~off:0)
+    with
+    | Error e, _ | _, Error e -> Alcotest.failf "%s: refused at %d" name e.at
+    | Ok v, Ok i ->
+        let agree () =
+          Alcotest.(check (option int))
+            (name ^ ": a")
+            (int8 (View.get i Schemas.skipped_a))
+            (int8 (S_skipped.a v));
+          Alcotest.(check (option int))
+            (name ^ ": b")
+            (int8 (View.get i Schemas.skipped_b))
+            (int8 (S_skipped.b v))
+        in
+        agree ();
+        (* [x] rewritten turns [a] off, or on. *)
+        Bytes.set_uint8 buf 4 (if Bytes.get_uint8 buf 4 = 4 then 0 else 4);
+        agree ()
+  in
+  let skipped ~n ~x =
+    let b = Bytes.make 7 '\000' in
+    Bytes.set_int32_be b 0 n;
+    Bytes.set_uint8 b 4 x;
+    Bytes.set_uint8 b 5 0xa5;
+    Bytes.set_uint8 b 6 0x5a;
+    b
+  in
+  check_skipped "a present" (skipped ~n:1l ~x:4);
+  check_skipped "both absent" (skipped ~n:1l ~x:0);
+  check_skipped "b present" (skipped ~n:0x8000_0000l ~x:3);
+  let slice = Option.map Bytesrw.Bytes.Slice.to_string in
+  let check_sized name buf =
+    match
+      ( S_sized.check buf ~off:0 ~len:(Bytes.length buf),
+        View.check Schemas.sized buf ~off:0 )
+    with
+    | Error e, _ | _, Error e -> Alcotest.failf "%s: refused at %d" name e.at
+    | Ok v, Ok i ->
+        Alcotest.(check (option string))
+          (name ^ ": body")
+          (slice (View.get i Schemas.sized_body))
+          (slice (S_sized.body v))
+  in
+  let sized n =
+    let b = Bytes.make 9 '\007' in
+    Bytes.set_int32_be b 0 n;
+    b
+  in
+  check_sized "body present" (sized 0x0002_0000l);
+  check_sized "body absent" (sized 0x0001_0000l)
 
 (* A {!Schemas.tails} record: the name [ab], a body of 3 bytes, the note
    [hi] and 2 zeros. *)
@@ -814,6 +870,7 @@ let suite =
       Alcotest.test_case "views of bytes written after the check" `Quick
         test_views_rewritten;
       Alcotest.test_case "a field placed again" `Quick test_views_moved_field;
+      Alcotest.test_case "optional fields as options" `Quick test_views_optional;
       Alcotest.test_case "fields to the end and to a zero byte" `Quick
         test_tails;
       Alcotest.test_case "values of fields to the end" `Quick test_tails_values;

@@ -305,7 +305,7 @@ let matches ~fields c m =
         List.nth_opt (List.rev p) 0 = Some (label c)
     | Choice { switch = { path = Some p; _ }; _ } ->
         List.nth_opt (List.rev p) 0 = Some (label c)
-    | Present _ | Sub _ | Bytes _ | Elements _ | Choice _ | Result _ -> false
+    | Sub _ | Bytes _ | Elements _ | Choice _ | Result _ -> false
 
 (* The output of the scalar body of the case of the casetype or union [m] a
    step names, by its constructor lower-cased. *)

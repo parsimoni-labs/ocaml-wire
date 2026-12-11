@@ -7,23 +7,11 @@ type leaf = {
   layered : bool;
 }
 
-(* An optional field's presence is a [Bool] member of the same record, its
-   output the field's followed by [_present]. *)
-let presence (view : Wire_ocaml.Views.t) output =
-  let p = output ^ "_present" in
-  if
-    List.exists
-      (function
-        | Wire_ocaml.Views.Bool { output; _ } -> output = p | _ -> false)
-      view.members
-  then Some p
-  else None
-
 let leaves c =
   let rec go steps (view : Wire_ocaml.Views.t) =
     List.concat_map
       (function
-        | Wire_ocaml.Views.Int { name; output; carrier } ->
+        | Wire_ocaml.Views.Int { name; output; carrier; presence } ->
             let steps = steps @ [ name ] in
             [
               {
@@ -34,11 +22,11 @@ let leaves c =
                   (match carrier with
                   | Some m -> m ^ ".to_int"
                   | None -> "Fun.id");
-                own = presence view output;
+                own = presence;
                 layered = List.length steps > 1;
               };
             ]
-        | Num { name; output; bits } ->
+        | Num { name; output; bits; presence } ->
             let steps = steps @ [ name ] in
             [
               {
@@ -46,7 +34,7 @@ let leaves c =
                 label = String.concat "_" steps;
                 output;
                 conv = "(fun x -> Int64.to_int (" ^ bits ^ " x))";
-                own = presence view output;
+                own = presence;
                 layered = List.length steps > 1;
               };
             ]
@@ -79,7 +67,7 @@ let leaves c =
                       (leaf output ("(fun x -> Int64.to_int (" ^ bits ^ " x))"))
                 | _ -> None)
               arms
-        | Bool _ | Bytes _ | Uint _ | Elements _ -> [])
+        | Bytes _ | Uint _ | Elements _ -> [])
       view.members
   in
   go [] (Wire_ocaml.Views.v c)

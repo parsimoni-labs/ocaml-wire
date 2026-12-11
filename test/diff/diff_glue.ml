@@ -172,11 +172,10 @@ module Record = struct
       (function
         | Wire_ocaml.Views.Int { name; _ }
         | Num { name; _ }
-        | Bool { name; _ }
         | Record { name; _ }
         | Bytes { name; _ }
-        | Uint { name }
-        | Elements { name }
+        | Uint { name; _ }
+        | Elements { name; _ }
         | Cases { name; _ } ->
             name)
       (Wire_ocaml.Views.v c).members

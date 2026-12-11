@@ -10,11 +10,11 @@ val accessors :
   Records.member ->
   Ir.item list
 (** [accessors ~target all r m] is the accessors of the member [m] of [r]'s
-    views: a field placed again, a presence, bytes, elements, a case or an
-    output parameter; for a field that holds a record, the view of that record,
-    [sub_<field>], then the record copied, [<field>]. Absent where bytes written
-    since the check move it or turn it off. Raises {!Plan.Unsupported} for one
-    it does not write. *)
+    views: a field placed again, bytes, elements, a case or an output parameter,
+    an option for an optional field; for a field that holds a record, the view
+    of that record, [sub_<field>], then the record copied, [<field>]. Absent
+    where bytes written since the check move it or turn it off. Raises
+    {!Plan.Unsupported} for one it does not write. *)
 
 val choice_types :
   target:Target.t -> values:bool -> Records.t -> Records.member -> Ir.item list

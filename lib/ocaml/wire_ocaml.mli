@@ -10,9 +10,7 @@
     default. Most of a switch from one form to the other is a rename:
     [View.check packet buf ~off] is [Space_packet.check buf ~off],
     [View.get v apid] is [Space_packet.apid v], and the view {!Wire.View.sub}
-    answers of the record a field holds is [sub_<field> v]. One shape differs:
-    the accessor of an optional field reads [0] where the field is absent,
-    beside [<field>_present], where [View.get] answers an option.
+    answers of the record a field holds is [sub_<field> v].
     {{:https://github.com/parsimoni-labs/ocaml-wire/blob/main/docs/api.md#the-generated-module}docs/api.md}
     lists each difference with its reason, and {{!modules}the generated module}
     gives the signatures every module meets.
@@ -202,22 +200,24 @@ val main : t list -> unit
     name comes from the codec's fields:
     - [<field> v], the accessor of each named field, returning its value as the
       codec decodes it: one load for a field at a constant place inside the
-      bytes the check guarantees. A field that holds a record answers that
-      record, copied as {!Wire.View.get} copies it, of its submodule's [record]
-      type, and [sub_<field> v] its view, as {!Wire.View.sub} does, without a
-      copy: both are [None] where the layer is absent. A field that takes the
-      rest of its bytes ({!Wire.all_bytes}, {!Wire.all_zeros}) or ends at a zero
-      byte ({!Wire.zeroterm}, {!Wire.zeroterm_at_most}) answers a [string], as
-      {!Wire.View.get} does: the bytes to the end of the view's window, or of
-      the region of its record that holds it, or those before the first zero
-      byte, and [""] where they are not what the field holds. A view of a record
-      with such a field, or that holds a record with one, holds the end of its
-      window, the [len] bytes [check] was given, and the view of a record it
-      holds the end of the region around that record; a view of any other record
-      holds its buffer and its offset alone. An array or a repeat
-      ({!Wire.array}, {!Wire.Field.repeat}) answers the list of its elements, as
-      {!Wire.View.get} does, an element that is a record the view of its
-      submodule; [check] runs the checks of every element.
+      bytes the check guarantees. An optional field answers an option, [None]
+      where it is absent, as {!Wire.View.get} does. A field that holds a record
+      answers that record, copied as {!Wire.View.get} copies it, of its
+      submodule's [record] type, and [sub_<field> v] its view, as
+      {!Wire.View.sub} does, without a copy: both are [None] where the layer is
+      absent. A field that takes the rest of its bytes ({!Wire.all_bytes},
+      {!Wire.all_zeros}) or ends at a zero byte ({!Wire.zeroterm},
+      {!Wire.zeroterm_at_most}) answers a [string], as {!Wire.View.get} does:
+      the bytes to the end of the view's window, or of the region of its record
+      that holds it, or those before the first zero byte, and [""] where they
+      are not what the field holds. A view of a record with such a field, or
+      that holds a record with one, holds the end of its window, the [len] bytes
+      [check] was given, and the view of a record it holds the end of the region
+      around that record; a view of any other record holds its buffer and its
+      offset alone. An array or a repeat ({!Wire.array}, {!Wire.Field.repeat})
+      answers the list of its elements, as {!Wire.View.get} does, an element
+      that is a record the view of its submodule; [check] runs the checks of
+      every element.
     - [set_<field> v x] for each field at a constant place that no constraint,
       enum, size, presence or where clause reads, which writes [x] in place, so
       the record still passes its check, and raises [Invalid_argument] on a
@@ -382,31 +382,42 @@ module Views : sig
 
   (** An accessor and the output of {!outputs} it reads. *)
   and member =
-    | Int of { name : string; output : string; carrier : string option }
+    | Int of {
+        name : string;
+        output : string;
+        carrier : string option;
+        presence : string option;
+      }
         (** An integer field of up to 32 bits, and the module of its accessor's
             type when that is not [int]: ["Wire_runtime.UInt16"] for a 16-bit
-            integer, ["Bool"] for a {!Wire.bit}. *)
-    | Num of { name : string; output : string; bits : string }
+            integer, ["Bool"] for a {!Wire.bit}. With the output of its
+            [presence], the field is optional and its accessor answers an
+            option. *)
+    | Num of {
+        name : string;
+        output : string;
+        bits : string;
+        presence : string option;
+      }
         (** A 64-bit integer, a float or a [uint] field, whose accessor answers
             a [Wire_runtime.UInt64.t], an [int64], a [float] or a
-            [Wire_runtime.UInt63.t]: [bits] is the OCaml function from that
-            value to the [int64] a fold holds the field as, its bits for a
-            float. *)
-    | Bool of { name : string; output : string }
-        (** The presence of an optional field that holds no record. *)
+            [Wire_runtime.UInt63.t], in an option where it has a [presence]:
+            [bits] is the OCaml function from that value to the [int64] a fold
+            holds the field as, its bits for a float. *)
     | Record of { name : string; presence : string option; view : t }
         (** A field that holds a record, with the output of its presence when it
             is optional: its accessor [name] answers the record copied, and
             [sub_<name>] its view. *)
-    | Bytes of { name : string; slice : bool }
+    | Bytes of { name : string; slice : bool; presence : string option }
         (** A named field of bytes, which no fold hands out: a
-            [Bytesrw.Bytes.Slice.t] when [slice], a [string] otherwise. *)
-    | Uint of { name : string }
+            [Bytesrw.Bytes.Slice.t] when [slice], a [string] otherwise, in an
+            option where it has a [presence]. *)
+    | Uint of { name : string; presence : string option }
         (** A [uint_var] whose size the record gives, which no fold hands out: a
-            [Wire_runtime.UInt63.t]. *)
-    | Elements of { name : string }
+            [Wire_runtime.UInt63.t], in an option where it has a [presence]. *)
+    | Elements of { name : string; presence : string option }
         (** An array or a repeat, which no fold hands out: the list of its
-            elements. *)
+            elements, in an option where it has a [presence]. *)
     | Cases of { name : string; module_name : string; arms : case list }
         (** A casetype or a union: the module of the variant its accessor
             answers in an option, and its cases. *)

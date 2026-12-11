@@ -58,11 +58,6 @@ let elements_of r l =
 let sub_of r l =
   member r (function R.Sub { sub; _ } -> sub.path = Some [ l ] | _ -> false)
 
-let present_of r l =
-  member r (function
-    | R.Present { presence; _ } -> label_of_presence presence = Some l
-    | _ -> false)
-
 let some x = Ir.Make ("Some", [ x ])
 let none = Ir.Make ("None", [])
 let lt a b = Ir.Cmp (Int, Signed, Lt, a, b)
@@ -160,11 +155,10 @@ and value_of : type a. vals -> Ir.t -> string -> a T.typ -> Ir.ty * Ir.t =
                   ("None", [], none);
                 ] ) )
       | _ -> (
-          match present_of vc.r l with
-          | Some p ->
-              let ty, x = value vc v l inner in
-              (Option ty, If (acc p, some x, none))
-          | None -> missing ()))
+          (* Its accessor answers the option. *)
+          match value vc v l inner with
+          | (Option _, _) as r -> r
+          | _ -> missing ()))
   | T.Single_elem { elem; _ } -> value vc v l elem
   | T.Where { inner; _ } -> value vc v l inner
   | T.Enum { base; _ } -> value vc v l base
@@ -186,21 +180,32 @@ and value_of : type a. vals -> Ir.t -> string -> a T.typ -> Ir.ty * Ir.t =
       | None -> missing ())
   | T.Array _ | T.Repeat _ -> (
       match elements_of vc.r l with
-      | Some (R.Elements { node = Elems { elem = Some s; _ }; _ } as m) ->
+      | Some
+          (R.Elements { node = Elems { elem = Some s; _ }; presence; _ } as m)
+        -> (
           let md = md_of_sub vc.all s in
-          let xs = Ir.var "xs" (accessor_ty vc m) in
           let x = Ir.var "e" (Named (md ^ ".t")) in
-          ( List (Named (md ^ ".record")),
-            Let
-              ( xs,
-                acc m,
-                Each
-                  {
-                    vars = [ x ];
-                    over = Items xs;
-                    body = record_of md (Var x);
-                    collect = true;
-                  } ) )
+          let records xs : Ir.t =
+            Each
+              {
+                vars = [ x ];
+                over = Items xs;
+                body = record_of md (Var x);
+                collect = true;
+              }
+          in
+          let ty = Ir.List (Named (md ^ ".record")) in
+          let xs =
+            Ir.var "xs" (match accessor_ty vc m with Option t | t -> t)
+          in
+          match presence with
+          | None -> (ty, Let (xs, acc m, records xs))
+          | Some _ ->
+              ( Option ty,
+                Match
+                  ( acc m,
+                    [ ("Some", [ xs ], some (records xs)); ("None", [], none) ]
+                  ) ))
       | Some m -> read m
       | None -> missing ())
   | _ -> (
@@ -210,6 +215,7 @@ and value_of : type a. vals -> Ir.t -> string -> a T.typ -> Ir.ty * Ir.t =
              accessor lends. *)
           match read m with
           | Fixed (n, Slice), x -> (Fixed (n, String), x)
+          | Option (Fixed (n, Slice)), x -> (Option (Fixed (n, String)), x)
           | r -> r)
       | Some m, _ | None, Some m -> read m
       | None, None -> missing ())

@@ -1,5 +1,5 @@
 (* The accessors of a view that are not one load from it, as code: a field
-   placed again, a presence, a record a field holds, bytes, elements, a case
+   placed again, a record a field holds, bytes, elements, a case
    and an output parameter, each read by the placing walk of the record's
    plan ([Lower_walk.Place]), as [View_module]'s locate read them.
 
@@ -8,8 +8,9 @@
    again, each span and read tested against that end, the conditions of the
    optional fields around it tested again, and none of the record's checks
    made, which the check that gave the view made. Where the bytes written
-   since the check move the member out of the buffer, or turn it off, it is
-   absent: 0, [false], [None], an empty string or list. *)
+   since the check move the member out of the buffer, it is absent: 0,
+   [false], an empty string or list, and [None] for an optional field, a
+   record or a case, which bytes that turn it off make absent too. *)
 
 open Wire.Private
 open Layout
@@ -155,92 +156,56 @@ let bytes_at vw ~pos ~n ~absent k : Ir.t =
 let scalar_attrs f =
   Ir.Inline_always :: (if boxed f then [] else [ Ir.Zero_alloc ])
 
-(* The presence of the optional field [id] among [nodes], [p] that of the
-   gate around them. *)
-let rec gate_where holds ?p nodes =
-  List.find_map
-    (function
-      | n when holds n -> p
-      | Plan.Gate (_, q, _, body) -> gate_where holds ~p:q body
-      | Region (_, _, body) -> gate_where holds ?p body
-      | _ -> None)
-    nodes
+(* What an accessor answers: [ty], or its option for an optional field, of
+   presence [presence]; [absent] where the field is absent and [value v]
+   where it reads [v]. An option is no [[@zero_alloc]]: its [Some] is a block
+   where the accessor is not inlined, and none where flambda2 inlines it into
+   a caller that matches it at once. *)
+type answer = { ret : Ir.ty; absent : Ir.t; value : Ir.t -> Ir.t }
 
-let gate_of ~id =
-  gate_where (function
-    | Plan.Prefix (fs, _) -> List.exists (fun (g : field) -> g.id = id) fs
-    | _ -> false)
+let answer (presence : output option) ty ~absent =
+  match presence with
+  | None -> { ret = ty; absent; value = Fun.id }
+  | Some _ -> { ret = Option ty; absent = none; value = some }
 
-(* The accessor of the presence [p] gates, where it has one. *)
-let present_name (r : R.record) p =
-  Option.bind p (fun (p : output) ->
-      List.find_map
-        (function
-          | R.Present { name; presence } when presence.id = p.id -> Some name
-          | _ -> None)
-        r.members)
-
-(* The accessor of [f]'s presence, where [f] is an optional field that has
-   one. *)
-let presence (r : R.record) (f : field) =
-  present_name r (gate_of ~id:f.id r.plan.nodes)
-
-(* The doc of the accessor [name] of [f]: an optional field reads as 0, or
-   [false], where it is absent, as the codec's view reads it as [None]. *)
-let placed_doc (target : Target.t) (r : R.record) ~name (f : field) =
+(* The doc of the accessor [name] of [f]: [None] where an optional field is
+   absent, as [View.get] answers; 0, or [false], where bytes written since
+   the check move it out of the buffer. *)
+let placed_doc (target : Target.t) ~name ~optional (f : field) =
   let zero = if f.bit then "false" else "0" in
-  match (presence r f, target.rustdoc) with
-  | Some p, true ->
+  match (optional, target.rustdoc) with
+  | true, true ->
       Fmt.str
-        "The field `%s` of the record, %s where it is absent: see [`Self::%s`]."
+        "The optional field `%s` of the record, `None` where it is absent."
         f.name
-        (if f.bit then Doc.code target zero else zero)
-        p
-  | None, true -> Fmt.str "The field `%s` of the record." f.name
-  | Some p, false ->
+  | false, true -> Fmt.str "The field `%s` of the record." f.name
+  | true, false ->
       Fmt.str
-        "[%s v] is the field [%s] of the record [v], or [%s] where it is \
-         absent (see {!val-%s}) or where bytes written in its buffer since the \
-         check move it out of the buffer."
-        name name zero p
-  | None, false ->
+        "[%s v] is the optional field [%s] of the record [v], [None] where it \
+         is absent or where bytes written in its buffer since the check turn \
+         it off or move it out of the buffer."
+        name name
+  | false, false ->
       Fmt.str
         "[%s v] is the field [%s] of the record [v], or [%s] where bytes \
          written in its buffer since the check move it out of the buffer."
         name name zero
 
 (* The accessor of [f], placed again. *)
-let placed ~target all (r : R.record) ~name (f : field) =
+let placed ~target all (r : R.record) ~name ~presence (f : field) =
   if Option.is_some f.map then fail "the accessor %s of a map, placed" name;
   let n = width_bytes f.store in
-  let absent = absent target f in
-  placing ~target all r ~ret:(carrier target f) ~attrs:(scalar_attrs f)
-    ~doc:(placed_doc target r ~name f) ~absent name (fun vw ->
-      place vw (Field f.id) ~absent ~accept:(fun wk p ->
-          W.guard wk p n (fun _ g d ->
-              typed target f (raw g { f with offset = d }))))
-
-(* [<name>_present v]: whether the optional field is there. *)
-let present ~target all (r : R.record) ~name (o : output) =
-  let absent = Ir.Bool false in
-  let field =
-    let suffix = "_present" in
-    if String.ends_with ~suffix o.name then
-      String.sub o.name 0 (String.length o.name - String.length suffix)
-    else o.name
+  let a = answer presence (carrier target f) ~absent:(absent target f) in
+  let attrs =
+    if Option.is_some presence then [ Ir.Inline_always ] else scalar_attrs f
   in
-  placing ~target all r ~ret:Bool
-    ~attrs:[ Inline_always; Zero_alloc ]
-    ~doc:
-      (if target.rustdoc then
-         Fmt.str "Whether the optional field `%s` is in the record." field
-       else
-         Fmt.str
-           "[%s v] is [true] iff the optional field [%s] is in the record [v]."
-           name field)
-    ~absent name
+  placing ~target all r ~ret:a.ret ~attrs
+    ~doc:(placed_doc target ~name ~optional:(Option.is_some presence) f)
+    ~absent:a.absent name
     (fun vw ->
-      place vw (Present o.id) ~absent ~accept:(fun _ _ -> Ir.Bool true))
+      place vw (Field f.id) ~absent:a.absent ~accept:(fun wk p ->
+          W.guard wk p n (fun _ g d ->
+              a.value (typed target f (raw g { f with offset = d })))))
 
 (* The output parameter [f], from the actions run again over the fields
    they read and the inputs the view holds: the view holds no output. Where
@@ -484,10 +449,9 @@ let tail vw wk kind ~pos ~room ~absent ~value =
     }
 
 (* The value of the bytes [at] places from [p] of the walk [wk]. *)
-let placed_bytes vw wk p kind ~absent (at : R.bytes_at) =
+let placed_bytes vw wk p ~absent ~value (at : R.bytes_at) =
   let t = vw.target in
   let pos = pos_int t (W.position wk p) in
-  let value ~pos g n = bytes_value vw kind ~pos g n in
   match at with
   | Fixed f ->
       let pos = add pos (int f.offset) in
@@ -502,13 +466,9 @@ let bytes_kind ~slice ~uint =
   match uint with Some e -> Uint e | None -> if slice then Slice else Copy
 
 (* The doc of the accessor [name] of a field of bytes, with the value it
-   reads where the field is absent, which [bytes_absent] gives. *)
-let bytes_doc (target : Target.t) (r : R.record) ~name ~(at : R.bytes_at) kind =
-  let p =
-    match at with
-    | Fixed f -> presence r f
-    | Sized node -> present_name r (gate_where (( == ) node) r.plan.nodes)
-  in
+   reads where the field is absent, which [bytes_absent] gives, or [None]
+   for an optional field. *)
+let bytes_doc (target : Target.t) ~name ~optional kind =
   if target.rustdoc then
     let what =
       match kind with
@@ -517,10 +477,8 @@ let bytes_doc (target : Target.t) (r : R.record) ~name ~(at : R.bytes_at) kind =
       | Copy | Slice ->
           Fmt.str "The bytes of the field `%s`, from the buffer" name
     in
-    let absent = match kind with Uint _ -> "0" | _ -> "empty" in
-    Option.fold ~none:(what ^ ".")
-      ~some:(Fmt.str "%s, %s where it is absent: see [`Self::%s`]." what absent)
-      p
+    if optional then what ^ ", `None` where the field is absent."
+    else what ^ "."
   else
     let what =
       match kind with
@@ -535,47 +493,50 @@ let bytes_doc (target : Target.t) (r : R.record) ~name ~(at : R.bytes_at) kind =
     in
     let absent =
       match kind with
+      | _ when optional -> "[None]"
       | Uint _ -> "[0]"
       | Copy -> "[\"\"]"
       | Slice -> "{!Bytesrw.Bytes.Slice.eod}"
     in
-    let where =
-      "where bytes written in its buffer since the check move them out of the \
-       buffer"
-    in
-    Option.fold
-      ~none:(Fmt.str "%s, or %s %s." what absent where)
-      ~some:(fun p ->
-        Fmt.str "%s, or %s where it is absent (see {!val-%s}) or %s." what
-          absent p where)
-      p
+    if optional then
+      Fmt.str
+        "%s, or %s where it is absent or where bytes written in its buffer \
+         since the check turn it off or move them out of the buffer."
+        what absent
+    else
+      Fmt.str
+        "%s, or %s where bytes written in its buffer since the check move them \
+         out of the buffer."
+        what absent
 
 (* The accessor of a field of bytes. *)
-let bytes ~target all (r : R.record) ~name ~at ~slice ~uint =
+let bytes ~target all (r : R.record) ~name ~at ~slice ~uint ~presence =
   let kind = bytes_kind ~slice ~uint in
-  let absent = bytes_absent target kind in
-  let ret : Ir.ty =
+  let ty : Ir.ty =
     match (kind, (at : R.bytes_at)) with
     | (Copy | Slice), Fixed f ->
         Fixed (width_bytes f.store, bytes_ty target kind)
     | _ -> bytes_ty target kind
   in
-  placing ~target all r ~ret ~attrs:[ Inline ]
-    ~doc:(bytes_doc target r ~name ~at kind) ~absent name (fun vw ->
+  let a = answer presence ty ~absent:(bytes_absent target kind) in
+  let absent = a.absent in
+  let value vw ~pos g n = a.value (bytes_value vw kind ~pos g n) in
+  placing ~target all r ~ret:a.ret ~attrs:[ Inline ]
+    ~doc:(bytes_doc target ~name ~optional:(Option.is_some presence) kind)
+    ~absent name
+    (fun vw ->
       match (at : R.bytes_at) with
       | Fixed f ->
           place vw (Field f.id) ~absent ~accept:(fun wk p ->
-              placed_bytes vw wk p kind ~absent (Fixed { f with offset = 0 }))
+              placed_bytes vw wk p ~absent ~value:(value vw)
+                (Fixed { f with offset = 0 }))
       | Sized (Tail (k, _) as node) ->
           place vw (Node node) ~absent ~accept:(fun wk p ->
               tail vw wk k
                 ~pos:(pos_int target (W.position wk p))
                 ~room:(pos_int target (W.room wk p))
                 ~absent
-                ~value:(fun g n ->
-                  bytes_value vw kind
-                    ~pos:(pos_int target (W.position wk p))
-                    g n))
+                ~value:(value vw ~pos:(pos_int target (W.position wk p))))
       | Sized node ->
           place vw (Node node) ~absent ~accept:(fun wk p ->
               let pos = pos_int target (W.position wk p) in
@@ -583,8 +544,7 @@ let bytes ~target all (r : R.record) ~name ~at ~slice ~uint =
                 W.conv ~from:(W.values_rep wk) ~into:Int
                   (Option.get (W.placed wk))
               in
-              bytes_at vw ~pos ~n ~absent (fun g ->
-                  bytes_value vw kind ~pos g n)))
+              bytes_at vw ~pos ~n ~absent (fun g -> value vw ~pos g n)))
 
 (* {1 Elements} *)
 
@@ -638,15 +598,34 @@ let backwards ~ty ~n ~stride elem : Ir.t =
               Var acc;
             ] ) )
 
+(* The doc of the accessor [name] of an array or a repeat. *)
+let elements_doc (target : Target.t) ~name ~optional =
+  match (target.rustdoc, optional) with
+  | true, false -> "The elements of the field, in wire order."
+  | true, true ->
+      "The elements of the field, in wire order, `None` where it is absent."
+  | false, false ->
+      Fmt.str
+        "[%s v] is the elements of the field [%s] of the record [v], as many \
+         as lie in its buffer."
+        name name
+  | false, true ->
+      Fmt.str
+        "[%s v] is the elements of the field [%s] of the record [v], as many \
+         as lie in its buffer, [None] where it is absent."
+        name name
+
 (* The accessor of an array or a repeat: the list of its elements, as
    [View.get] answers it. Its bytes are found again, a size not negative
    and an end in the buffer, so the bytes written after the check read as
    some elements of the buffer, never past it. In OCaml the list is built
    from the last element down; in Rust it is the [Vec] of the elements of
    the slice of their bytes. *)
-let elements ~target all (r : R.record) ~name ~slice (e : elems) node =
-  let absent = Ir.Make ("[]", []) in
+let elements ~target all (r : R.record) ~name ~slice ~presence (e : elems) node
+    =
   let ty, value = element target all e ~slice in
+  let a = answer presence (List ty) ~absent:(Ir.Make ("[]", [])) in
+  let absent = a.absent in
   let stride = int e.stride in
   let each vw ~pos ~n =
     let ew = Ir.var "e" Window in
@@ -663,26 +642,22 @@ let elements ~target all (r : R.record) ~name ~slice (e : elems) node =
     if target.slices then
       let f = Ir.var "f" Window in
       bytes_at vw ~pos ~n ~absent (fun s ->
-          Each
-            {
-              vars = [ f ];
-              over = Chunks (s, stride);
-              body = within ~of_:f ~at:(int 0) ~chunk:f;
-              collect = true;
-            })
+          a.value
+            (Each
+               {
+                 vars = [ f ];
+                 over = Chunks (s, stride);
+                 body = within ~of_:f ~at:(int 0) ~chunk:f;
+                 collect = true;
+               }))
     else
-      backwards ~ty ~n ~stride (fun i ->
-          let at = add pos (Op (Int, Mul, Var i, stride)) in
-          within ~of_:vw.w ~at ~chunk:ew)
+      a.value
+        (backwards ~ty ~n ~stride (fun i ->
+             let at = add pos (Op (Int, Mul, Var i, stride)) in
+             within ~of_:vw.w ~at ~chunk:ew))
   in
-  placing ~target all r ~ret:(List ty) ~attrs:[ Inline ]
-    ~doc:
-      (if target.rustdoc then "The elements of the field, in wire order."
-       else
-         Fmt.str
-           "[%s v] is the elements of the field [%s] of the record [v], as \
-            many as lie in its buffer."
-           name name)
+  placing ~target all r ~ret:a.ret ~attrs:[ Inline ]
+    ~doc:(elements_doc target ~name ~optional:(Option.is_some presence))
     ~absent name
     (fun vw ->
       place vw (Node node) ~absent ~accept:(fun wk p ->
@@ -876,15 +851,15 @@ let end_at ~(target : Target.t) all (r : R.record) =
    field that holds a record, whose view and copy are two. *)
 let accessors ~target all (r : R.record) (m : R.member) =
   match m with
-  | Scalar { name; field } -> [ placed ~target all r ~name field ]
-  | Present { name; presence } -> [ present ~target all r ~name presence ]
+  | Scalar { name; field; presence } ->
+      [ placed ~target all r ~name ~presence field ]
   | Result { name; field } -> [ result ~target all r ~name field ]
   | Sub { name; sub; _ } ->
       [ held_view ~target all r ~name sub; held_record ~target all ~name sub ]
-  | Bytes { name; at; slice; uint; _ } ->
-      [ bytes ~target all r ~name ~at ~slice ~uint ]
-  | Elements { name; node = Elems e as node; slice; _ } ->
-      [ elements ~target all r ~name ~slice e node ]
+  | Bytes { name; at; slice; uint; presence; _ } ->
+      [ bytes ~target all r ~name ~at ~slice ~uint ~presence ]
+  | Elements { name; node = Elems e as node; slice; presence; _ } ->
+      [ elements ~target all r ~name ~slice ~presence e node ]
   | Elements { name; _ } -> fail "the accessor %s of no elements" name
   | Choice { name; module_name = md; switch = sw; arms } ->
       [ choice ~target all r ~name ~md sw arms ]
