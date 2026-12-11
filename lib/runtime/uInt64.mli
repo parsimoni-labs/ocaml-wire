@@ -30,19 +30,6 @@ val compare : t -> t -> int
 val equal : t -> t -> bool
 (** [equal a b] is [true] when [a] and [b] are the same value. *)
 
-val le : bytes -> int -> t
-(** [le buf off] reads a little-endian value from [buf] at offset [off]. *)
-
-val be : bytes -> int -> t
-(** [be buf off] reads a big-endian value from [buf] at offset [off]. *)
-
-val set_le : bytes -> int -> t -> unit
-(** [set_le buf off v] writes [v] as little-endian into [buf] at offset [off].
-*)
-
-val set_be : bytes -> int -> t -> unit
-(** [set_be buf off v] writes [v] as big-endian into [buf] at offset [off]. *)
-
 val [@zero_alloc] to_int64 : t -> int64
 (** [to_int64 t] is the value's bit pattern as an [int64]. Exact, but read as a
     signed number: a value above 2{^ 63} - 1 comes back negative. *)
@@ -59,7 +46,26 @@ val to_int_opt : t -> int option
 (** [to_int_opt t] is the value as a native [int], or [None] where that [int] is
     too narrow to hold it. *)
 
-val of_int : int -> t
-(** [of_int n] is [n] as an unsigned 64-bit value. Raises [Invalid_argument] on
-    a negative [n], rather than reinterpreting it as the large value its two's
+val v : int -> t
+(** [v n] is [n] as an unsigned 64-bit value. Raises [Invalid_argument] on a
+    negative [n], rather than reinterpreting it as the large value its two's
     complement spells. Use {!of_int64} to reinterpret a bit pattern. *)
+
+val v_opt : int -> t option
+(** [v_opt n] is {!v} as an option, for a caller testing a number rather than
+    asserting it. *)
+
+(**/**)
+
+val le : bytes -> int -> t
+(** [le buf off] reads a little-endian value from [buf] at offset [off]. *)
+
+val be : bytes -> int -> t
+(** [be buf off] reads a big-endian value from [buf] at offset [off]. *)
+
+val set_le : bytes -> int -> t -> unit
+(** [set_le buf off v] writes [v] as little-endian into [buf] at offset [off].
+*)
+
+val set_be : bytes -> int -> t -> unit
+(** [set_be buf off v] writes [v] as big-endian into [buf] at offset [off]. *)

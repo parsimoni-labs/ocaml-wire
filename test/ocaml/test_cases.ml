@@ -138,7 +138,7 @@ let test_values () =
   refused "a case its tag field does not select"
     { r with extra = Case_2 (UInt16.v 1) };
   refused "a default whose tag a case claims"
-    { r with extra = Default (UInt8.v 1, UInt32.of_int 1) };
+    { r with extra = Default (UInt8.v 1, UInt32.v 1) };
   let other = { r with body = Default (UInt8.v 0x42, UInt8.v 7) } in
   let out = Bytes.make (C.size other) '\xaa' in
   C.encode other out ~off:0;

@@ -403,6 +403,13 @@ module UInt64 = UInt64
     0xFFFF_FFFF_FFFF_FFFF, the largest value here, below 1, on every target. The
     carrier holds the eight bytes exactly, so there is no range to enforce. *)
 
+module UInt63 = UInt63
+(** Unsigned integers of 1 to 7 bytes, the carrier of {!uint} and {!uint_var}.
+
+    Seven bytes need 56 bits, so every value of every width it serves is held
+    exactly. A value is an [Optint.Int63.t]: an unboxed native [int] on a 64-bit
+    host, a boxed [int64] where the native [int] is narrower. *)
+
 module UInt32 = UInt32
 (** Unsigned 32-bit integers, the carrier of {!uint32} and {!uint32be}.
 
@@ -688,7 +695,7 @@ val uint32 : UInt32.t typ
 (** Unsigned 32-bit little-endian integer. Encodes [0] to [2{^32} - 1], and
     carries the value as a {!UInt32.t} so a word with bit 31 set survives on a
     target whose native [int] is narrower than the field. Build one with
-    {!UInt32.of_int32} from a bit pattern, or {!UInt32.of_int}. *)
+    {!UInt32.of_int32} from a bit pattern, or {!UInt32.v}. *)
 
 val uint32be : UInt32.t typ
 (** Unsigned 32-bit big-endian integer. Encodes [0] to [2{^32} - 1]. *)
@@ -770,7 +777,7 @@ val is_nan : float Field.t -> bool expr
     Raises [Invalid_argument] naming [f] if [f] is not a {!float32} or a
     {!float64} field. *)
 
-val uint : ?endian:endian -> int -> Optint.Int63.t typ
+val uint : ?endian:endian -> int -> UInt63.t typ
 (** [uint size] is an unsigned integer occupying [size] bytes (1-7) with the
     given byte order (default {!Big}). Decodes to an [Optint.Int63.t]: a 7-byte
     value needs 56 bits, which does not fit an int on a narrow-int target
@@ -780,7 +787,7 @@ val uint : ?endian:endian -> int -> Optint.Int63.t typ
     rather than dropping its high bytes: the truncated result is itself a legal
     [size]-byte number, so nothing downstream could tell the two apart. *)
 
-val uint_var : ?endian:endian -> int expr -> Optint.Int63.t typ
+val uint_var : ?endian:endian -> int expr -> UInt63.t typ
 (** [uint_var size] is like {!uint}, with a dynamic size expression for
     parameter-driven widths. *)
 
@@ -2090,7 +2097,6 @@ end
 module Private : sig
   module UInt32 = UInt32
   module Unchecked = Unchecked
-  module UInt63 = UInt63
   module Input_end = Input_end
   module Types = Types
 

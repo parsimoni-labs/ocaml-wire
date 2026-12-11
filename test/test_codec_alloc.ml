@@ -597,7 +597,7 @@ let test_set_no_allocation () =
   in
   (* Built once: the point of the check is the setter's own cost, not the
      carrier's constructor. *)
-  let i32_v = SInt32.of_int 70_000 in
+  let i32_v = SInt32.v 70_000 in
   let u16_v = UInt16.v 513 in
   set "bits" alloc_bf_hi 3;
   set "uint8" alloc_bf_u8 (UInt8.v 7);

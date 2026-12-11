@@ -59,7 +59,7 @@ let test_int_of_exn_ok () =
   (* [max_int] is the largest value [Int64.unsigned_to_int] accepts. *)
   Alcotest.(check int)
     "uint64 = max_int" max_int
-    (Eval.int_of_exn Types.uint64be (Wire.UInt64.of_int max_int))
+    (Eval.int_of_exn Types.uint64be (Wire.UInt64.v max_int))
 
 let test_int_of_exn_overflow () =
   (* Adversarial 64-bit lengths that do not fit a native int must fail the

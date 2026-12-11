@@ -31,9 +31,10 @@ let to_int_opt = Int64.unsigned_to_int
    2^63 as an unsigned 64-bit number, which is not what a caller writing a
    negative literal meant; [of_int64] is where a bit pattern is reinterpreted
    on purpose. *)
-let of_int n =
+let v n =
   if n < 0 then
     invalid_arg
-      ("Wire.UInt64.of_int: " ^ string_of_int n
-     ^ " is not an unsigned 64-bit value");
+      ("Wire.UInt64.v: " ^ string_of_int n ^ " is not an unsigned 64-bit value");
   Int64.of_int n
+
+let v_opt n = if n < 0 then None else Some (Int64.of_int n)

@@ -883,11 +883,11 @@ let rec of_int : type a. a typ -> int -> a =
   | Uint8 -> UInt8.v n
   | Uint16 _ -> UInt16.v n
   | Uint_var _ -> UInt63.of_int n
-  | Uint32 _ -> UInt32.of_int n
-  | Uint64 _ -> UInt64.of_int n
+  | Uint32 _ -> UInt32.v n
+  | Uint64 _ -> UInt64.v n
   | Int8 -> SInt8.v n
   | Int16 _ -> SInt16.v n
-  | Int32 _ -> SInt32.of_int n
+  | Int32 _ -> SInt32.v n
   | Int64 _ -> Int64.of_int n
   | Float32 _ -> not_an_integer ()
   | Float64 _ -> not_an_integer ()
