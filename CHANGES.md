@@ -111,6 +111,10 @@ experimental. everparse-asn1 and evercddl verify them.
   and the type alias `Wire.codec` is removed: write `Wire.Codec.t`; `Wire.codec`
   is the value that embeds a codec as a field type (#570, @samoht)
 
+- `Wire.Action.if_` takes its else branch as `?else_`: write
+  `Action.if_ c t ~else_:e` for `Action.if_ c t (Some e)` and
+  `Action.if_ c t` for `Action.if_ c t None` (@samoht)
+
 - The stubs `Wire_stubs` generates answer `(record, Wire.Error.t) result`, with
   the error `View.check` answers, where a refused record, a buffer that cuts
   it or an offset past the buffer raised. `<name>_parse` and `<name>_parse_k`

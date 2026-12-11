@@ -599,7 +599,7 @@ let action_full_struct =
                Action.if_
                  Expr.(field_ref f_x > int 0)
                  [ Action.assign out_value (field_ref f_x) ]
-                 (Some [ Action.abort ]);
+                 ~else_:[ Action.abort ];
              ])
         uint16be;
     ]

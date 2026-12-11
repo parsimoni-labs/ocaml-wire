@@ -1242,9 +1242,7 @@ let test_3d_on_success_conditional_return () =
         (Action.on_success
            [
              Action.assign out (Field.ref f_v);
-             Action.if_ (Expr.bool true)
-               [ Action.return_bool (Expr.bool true) ]
-               None;
+             Action.if_ (Expr.bool true) [ Action.return_bool (Expr.bool true) ];
            ])
   in
   let codec = Codec.v "ActIf" (fun v -> v) Codec.[ (f $ fun v -> v) ] in

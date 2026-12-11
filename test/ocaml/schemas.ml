@@ -897,12 +897,12 @@ let params_action =
   Action.on_success
     [
       Action.var "twice" Expr.(params_kind_ref * int 2);
-      Action.if_ Expr.(params_kind_ref = int 0) [ Action.abort ] None;
+      Action.if_ Expr.(params_kind_ref = int 0) [ Action.abort ];
       Action.assign params_score Expr.(params_twice + Param.expr params_n);
       Action.if_
         Expr.(params_kind_ref > int 200)
         [ Action.return_bool (Expr.bool false) ]
-        (Some [ Action.assign params_score Expr.(params_twice + int 1) ]);
+        ~else_:[ Action.assign params_score Expr.(params_twice + int 1) ];
       Action.return_bool Expr.(params_kind_ref <> int 7);
     ]
 

@@ -169,7 +169,7 @@ let test_previous_elsewhere () =
   let out = Param.output "out" uint8 in
   raises "Action.assign" (fun () -> Action.assign out lag);
   raises "Action.var" (fun () -> Action.var "v" lag);
-  raises "Action.if_" (fun () -> Action.if_ Expr.(lag = int 0) [] None);
+  raises "Action.if_" (fun () -> Action.if_ Expr.(lag = int 0) []);
   raises "Action.return_bool" (fun () -> Action.return_bool Expr.(lag = int 0));
   raises "Codec.v, a size" (fun () ->
       Codec.v "S" Fun.id Codec.[ Field.v "d" (byte_array ~size:lag) $ Fun.id ])

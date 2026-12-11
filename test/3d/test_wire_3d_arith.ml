@@ -30,8 +30,7 @@ let assign_codec =
                  Action.assign wide (Field.ref y);
                  Action.if_
                    Expr.(Field.ref y < int 255)
-                   [ Action.assign next Expr.(Field.ref y + int 1) ]
-                   None;
+                   [ Action.assign next Expr.(Field.ref y + int 1) ];
                ])
         $ snd;
       ]
@@ -187,8 +186,7 @@ let bits_act_codec =
                [
                  Action.if_
                    Expr.(Field.ref a > int 3)
-                   [ Action.assign bit_act (Field.ref a) ]
-                   None;
+                   [ Action.assign bit_act (Field.ref a) ];
                ])
         $ fst;
         Field.v "b" (bits ~width:4 U8)
@@ -198,7 +196,7 @@ let bits_act_codec =
                  Action.if_
                    Expr.(Field.ref b < int 8)
                    [ Action.assign bit_ok (Field.ref b) ]
-                   (Some [ Action.assign bit_ok (int 15) ]);
+                   ~else_:[ Action.assign bit_ok (int 15) ];
                ])
         $ snd;
       ]
