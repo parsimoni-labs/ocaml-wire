@@ -1227,10 +1227,11 @@ module Codec : sig
       such as a length field [buf] cuts. It does not check that the record fits
       in [buf]. Raises [Invalid_argument] as {!decode} does. *)
 
-  val pp_value : 'r t -> 'r Fmt.t
-  (** [pp_value c] formats a record of [c] field by field: an integer-valued
-      field as [name = value], the others not at all. Raises [Invalid_argument]
-      on a codec with input parameters, which it has no environment to bind. *)
+  val pp : 'r t -> 'r Fmt.t
+  (** [pp c] formats a record of [c] field by field: an integer-valued field as
+      [name = value], the others not at all. A record {!encode} refuses, or one
+      of a codec with input parameters, which [pp] has no environment to bind,
+      prints the reason in place of its fields. *)
 end
 
 (** {1:views Views}
