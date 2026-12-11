@@ -67,14 +67,16 @@ let struct_returns_slice s =
    [(v >> N) & M] / [== M] checks on wire's OCaml decoder and EverParse's
    verified C decoder. *)
 
-let is_float64 f =
+let is_float64 fn f =
   match Field.typ f with
   | Types.Float32 _ -> false
   | Types.Float64 _ -> true
-  | _ -> invalid_arg "Wire: not a float field"
+  | _ ->
+      Fmt.invalid_arg "Wire.%s: field %S is not a float32 or a float64" fn
+        (Field.name f)
 
 let is_finite (f : float Field.t) : bool Types.expr =
-  if is_float64 f then
+  if is_float64 "is_finite" f then
     let r = Types.Ref (Types.I64, Field.name f) in
     Ne (Land64 (Lsr64 (r, Int 52), Int64 0x7FFL), Int64 0x7FFL)
   else
@@ -82,7 +84,7 @@ let is_finite (f : float Field.t) : bool Types.expr =
     Expr.(Land (Lsr (r, Int 23), Int 0xFF) <> Int 0xFF)
 
 let is_nan (f : float Field.t) : bool Types.expr =
-  if is_float64 f then
+  if is_float64 "is_nan" f then
     let r = Types.Ref (Types.I64, Field.name f) in
     And
       ( Eq (Land64 (Lsr64 (r, Int 52), Int64 0x7FFL), Int64 0x7FFL),

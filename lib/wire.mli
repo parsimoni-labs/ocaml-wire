@@ -694,13 +694,13 @@ val uint32be : UInt32.t typ
 (** Unsigned 32-bit big-endian integer. Encodes [0] to [2{^32} - 1]. *)
 
 val uint64 : UInt64.t typ
-(** [uint64] is an unsigned 64-bit little-endian integer represented as an OCaml
-    64-bit integer. The representation is exactly the eight bytes written, so
-    every [int64] encodes and none is out of range. *)
+(** [uint64] is an unsigned 64-bit little-endian integer, carried as a
+    {!UInt64.t}. The representation is exactly the eight bytes written, so every
+    {!UInt64.t} encodes and none is out of range. *)
 
 val uint64be : UInt64.t typ
-(** [uint64be] is an unsigned 64-bit big-endian integer represented as an OCaml
-    64-bit integer. *)
+(** [uint64be] is an unsigned 64-bit big-endian integer, carried as a
+    {!UInt64.t}. *)
 
 val int8 : SInt8.t typ
 (** Signed 8-bit two's-complement integer. Holds [-128] to [127]: [200] is not
@@ -726,8 +726,8 @@ val int32 : SInt32.t typ
     whose native [int] is narrower than the field. *)
 
 val int32be : SInt32.t typ
-(** [int32be] is a signed 32-bit big-endian integer, returned as an OCaml
-    integer. *)
+(** [int32be] is a signed 32-bit big-endian integer, carried as a {!SInt32.t}.
+*)
 
 val int64 : int64 typ
 (** Signed 64-bit little-endian integer. Like {!uint64}, the representation is
@@ -758,11 +758,17 @@ val is_finite : float Field.t -> bool expr
     field's exponent (against [0x7F80_0000] for binary32 and
     [0x7FF0_0000_0000_0000] for binary64); the same expression is emitted into
     the 3D output, so wire's OCaml decoder and EverParse's verified C decoder
-    reject the same set of inputs. *)
+    reject the same set of inputs.
+
+    Raises [Invalid_argument] naming [f] if [f] is not a {!float32} or a
+    {!float64} field (a mapped float, say). *)
 
 val is_nan : float Field.t -> bool expr
 (** [is_nan f] holds iff [f] decodes to a NaN bit pattern (exponent all-ones AND
-    mantissa non-zero). *)
+    mantissa non-zero).
+
+    Raises [Invalid_argument] naming [f] if [f] is not a {!float32} or a
+    {!float64} field. *)
 
 val uint : ?endian:endian -> int -> Optint.Int63.t typ
 (** [uint size] is an unsigned integer occupying [size] bytes (1-7) with the
