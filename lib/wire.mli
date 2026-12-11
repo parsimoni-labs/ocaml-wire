@@ -142,10 +142,10 @@ module Param : sig
   (** [output name typ] declares an output parameter. *)
 
   val decl : ('a, 'k) t -> param
-  (** Project to an untyped formal declaration (for 3D rendering). *)
+  (** [decl p] is the untyped formal declaration of [p], for 3D rendering. *)
 
   val name : ('a, 'k) t -> string
-  (** Parameter name. *)
+  (** [name p] is the name of [p]. *)
 
   type env = Param.env
   (** Parameter environment. Create with {!Codec.env}, bind inputs with {!bind},
@@ -170,7 +170,7 @@ module Param : sig
   (** [expr p] returns the expression referencing this param. *)
 
   val pp : Format.formatter -> ('a, 'k) t -> unit
-  (** Pretty-print the parameter's name. *)
+  (** [pp ppf p] prints the name of [p] on [ppf]. *)
 end
 
 module Action : sig
@@ -187,10 +187,10 @@ module Action : sig
   (** A statement inside an action block. *)
 
   val on_success : stmt list -> t
-  (** Action run after successful validation of the annotated field. *)
+  (** [on_success stmts] runs [stmts] after the annotated field validates. *)
 
   val on_act : stmt list -> t
-  (** Action block for the 3D [:act] form. *)
+  (** [on_act stmts] is the block of the 3D [:act] form. *)
 
   val assign : ('a, Param.output) Param.t -> int expr -> stmt
   (** [assign out e] assigns expression [e] to the mutable output parameter
@@ -198,32 +198,33 @@ module Action : sig
       assigned to: the type system prevents assigning to input parameters. *)
 
   val return_bool : bool expr -> stmt
-  (** Boolean return: [true] continues, [false] fails validation. *)
+  (** [return_bool e] continues validation when [e] holds and fails it
+      otherwise. *)
 
   val abort : stmt
-  (** Unconditional validation failure. *)
+  (** [abort] fails validation. *)
 
   val if_ : ?else_:stmt list -> bool expr -> stmt list -> stmt
   (** [if_ c t ~else_] runs [t] when [c] holds, else [else_] (default: nothing).
   *)
 
   val var : string -> int expr -> stmt
-  (** Local variable binding inside an action block. *)
+  (** [var name e] binds the local variable [name] to [e] in an action block. *)
 
   val pp : Format.formatter -> t -> unit
-  (** Pretty-print an action block. *)
+  (** [pp ppf a] prints the action block [a] on [ppf]. *)
 end
 
 val int : int -> int expr
-(** Constant integer expression. *)
+(** [int n] is the constant [n]. *)
 
 val sizeof : 'a typ -> int expr
-(** Size of a fixed-size wire description. *)
+(** [sizeof t] is the size in bytes of the fixed-size description [t]. *)
 
 val sizeof_this : int expr
-(** Size in bytes of the enclosing description's fixed prefix: the bytes before
-    its first field whose extent is not statically known, or its whole size when
-    every field is fixed.
+(** [sizeof_this] is the size in bytes of the enclosing description's fixed
+    prefix: the bytes before its first field whose extent is not statically
+    known, or its whole size when every field is fixed.
 
     One constant for the description, the same wherever it is read, and not the
     number of bytes consumed up to the reading field. A field after a
@@ -242,7 +243,7 @@ module Expr : sig
       [Expr.(Field.ref f + int 1)]. *)
 
   val int64 : int64 -> int64 expr
-  (** Constant 64-bit integer expression. *)
+  (** [int64 n] is the 64-bit constant [n]. *)
 
   val ( + ) : int expr -> int expr -> int expr
   (** Addition. *)
@@ -263,15 +264,16 @@ module Expr : sig
   (** Bitwise AND. *)
 
   val land64 : int64 expr -> int64 expr -> int64 expr
-  (** Bitwise AND on full-width 64-bit operands, for masking a 64-bit field such
-      as a sign-magnitude offset before a comparison. The plain machine-word AND
-      truncates the field, so it cannot be used here. Projects to 3D as [&]. *)
+  (** [land64 a b] is the bitwise AND of the full-width 64-bit [a] and [b], for
+      masking a 64-bit field such as a sign-magnitude offset before a
+      comparison. The plain machine-word AND truncates the field, so it cannot
+      be used here. Projects to 3D as [&]. *)
 
   val lsr64 : int64 expr -> int expr -> int64 expr
-  (** Logical shift right on a full-width 64-bit operand, for isolating high
-      bits (a float64 exponent) that the plain machine-word shift would lose on
-      a narrow-int platform. The shift amount must be a constant. Projects to 3D
-      as [>>]. *)
+  (** [lsr64 a n] shifts the full-width 64-bit [a] right by [n] bits, logically,
+      for isolating high bits (a float64 exponent) that the plain machine-word
+      shift would lose on a narrow-int platform. The shift amount must be a
+      constant. Projects to 3D as [>>]. *)
 
   val ( lor ) : int expr -> int expr -> int expr
   (** Bitwise OR. *)
@@ -280,7 +282,7 @@ module Expr : sig
   (** Bitwise XOR. *)
 
   val lnot : int expr -> int expr
-  (** Bitwise NOT. *)
+  (** [lnot e] is the bitwise NOT of [e]. *)
 
   val ( lsl ) : int expr -> int expr -> int expr
   (** Logical shift left. *)
@@ -313,7 +315,7 @@ module Expr : sig
   (** Boolean disjunction. *)
 
   val not : bool expr -> bool expr
-  (** Boolean negation. *)
+  (** [not e] is the negation of [e]. *)
 
   val previous : first:int expr -> int expr -> int expr
   (** [previous ~first e] is [e] over the record before the current one, and
@@ -331,13 +333,13 @@ module Expr : sig
   (** [bool b] is the constant [b]. *)
 
   val to_uint8 : int expr -> int expr
-  (** Truncate to unsigned 8-bit range (mask [0xFF]). *)
+  (** [to_uint8 e] is [e] masked to 8 bits ([0xFF]). *)
 
   val to_uint16 : int expr -> int expr
-  (** Truncate to unsigned 16-bit range (mask [0xFFFF]). *)
+  (** [to_uint16 e] is [e] masked to 16 bits ([0xFFFF]). *)
 
   val to_uint32 : int expr -> int expr
-  (** Truncate to unsigned 32-bit range (mask [0xFFFFFFFF]). *)
+  (** [to_uint32 e] is [e] masked to 32 bits ([0xFFFFFFFF]). *)
 end
 
 (** {1 Reductions}
@@ -601,8 +603,8 @@ module Field : sig
     size:int expr ->
     'a typ ->
     'seq t
-  (** Like {!repeat} but accumulates into a custom sequence via [seq], with the
-      same exact byte-budget requirement. *)
+  (** [repeat_seq name ~seq ~size t] is {!repeat} accumulating into a custom
+      sequence via [seq], with the same exact byte-budget requirement. *)
 
   val union :
     string ->
@@ -650,22 +652,22 @@ module Field : sig
       value, without truncating to OCaml's native integer range. *)
 
   val name : 'a t -> string
-  (** Field name. *)
+  (** [name f] is the name of [f]. *)
 
   val typ : 'a t -> 'a typ
-  (** Wire type. *)
+  (** [typ f] is the wire type of [f]. *)
 
   val pp : Format.formatter -> 'a t -> unit
-  (** Pretty-print the field's name. *)
+  (** [pp ppf f] prints the name of [f] on [ppf]. *)
 
   val where : 'a t -> bool expr option
   (** [where f] is the constraint {!v}'s [where] gives [f], if any. *)
 
   val action : 'a t -> Action.t option
-  (** Field action attached via {!v}'s [?action], if any. *)
+  (** [action f] is the action {!v}'s [?action] attached to [f], if any. *)
 
   val doc : 'a t -> string option
-  (** Field note attached via {!v}'s [?doc], if any. *)
+  (** [doc f] is the note {!v}'s [?doc] attached to [f], if any. *)
 end
 
 (** {1 Type Descriptions}
@@ -689,30 +691,32 @@ end
     caller meant something else. *)
 
 val uint8 : UInt8.t typ
-(** Unsigned 8-bit integer. Holds [0] to [255]: [511] is not a [uint8], even
-    though its low byte is a legal one, and would come back from the decoder as
-    [255]. The range is the carrier's, so {!UInt8.v} refuses it where the value
-    is built and every encode path takes only values the field holds. *)
+(** [uint8] is an unsigned 8-bit integer. Holds [0] to [255]: [511] is not a
+    [uint8], even though its low byte is a legal one, and would come back from
+    the decoder as [255]. The range is the carrier's, so {!UInt8.v} refuses it
+    where the value is built and every encode path takes only values the field
+    holds. *)
 
 val uint16 : UInt16.t typ
-(** Unsigned 16-bit little-endian integer. Holds [0] to [65535]: [70000] is not
-    a [uint16], even though its low two bytes are legal ones, and would come
-    back from the decoder as [4464]. The range is the carrier's, so {!UInt16.v}
-    refuses it where the value is built and every encode path takes only values
-    the field holds. *)
+(** [uint16] is an unsigned 16-bit little-endian integer. Holds [0] to [65535]:
+    [70000] is not a [uint16], even though its low two bytes are legal ones, and
+    would come back from the decoder as [4464]. The range is the carrier's, so
+    {!UInt16.v} refuses it where the value is built and every encode path takes
+    only values the field holds. *)
 
 val uint16be : UInt16.t typ
-(** Unsigned 16-bit big-endian integer. Same range and same carrier as
-    {!uint16}. *)
+(** [uint16be] is an unsigned 16-bit big-endian integer. Same range and same
+    carrier as {!uint16}. *)
 
 val uint32 : UInt32.t typ
-(** Unsigned 32-bit little-endian integer. Encodes [0] to [2{^32} - 1], and
-    carries the value as a {!UInt32.t} so a word with bit 31 set survives on a
-    target whose native [int] is narrower than the field. Build one with
-    {!UInt32.of_int32} from a bit pattern, or {!UInt32.v}. *)
+(** [uint32] is an unsigned 32-bit little-endian integer. Encodes [0] to
+    [2{^32} - 1], and carries the value as a {!UInt32.t} so a word with bit 31
+    set survives on a target whose native [int] is narrower than the field.
+    Build one with {!UInt32.of_int32} from a bit pattern, or {!UInt32.v}. *)
 
 val uint32be : UInt32.t typ
-(** Unsigned 32-bit big-endian integer. Encodes [0] to [2{^32} - 1]. *)
+(** [uint32be] is an unsigned 32-bit big-endian integer. Encodes [0] to
+    [2{^32} - 1]. *)
 
 val uint64 : UInt64.t typ
 (** [uint64] is an unsigned 64-bit little-endian integer, carried as a
@@ -724,38 +728,39 @@ val uint64be : UInt64.t typ
     {!UInt64.t}. *)
 
 val int8 : SInt8.t typ
-(** Signed 8-bit two's-complement integer. Holds [-128] to [127]: [200] is not
-    an [int8], even though its low byte is a legal one, and would come back from
-    the decoder as [-56]. The range is the carrier's, so {!SInt8.v} refuses it
-    where the value is built and every encode path takes only values the byte
-    holds. *)
+(** [int8] is a signed 8-bit two's-complement integer. Holds [-128] to [127]:
+    [200] is not an [int8], even though its low byte is a legal one, and would
+    come back from the decoder as [-56]. The range is the carrier's, so
+    {!SInt8.v} refuses it where the value is built and every encode path takes
+    only values the byte holds. *)
 
 val int16 : SInt16.t typ
-(** Signed 16-bit little-endian integer. Holds [-32768] to [32767]: [40000] is
-    not an [int16], even though its low two bytes are legal ones, and would come
-    back from the decoder as [-25536]. The range is the carrier's, so
+(** [int16] is a signed 16-bit little-endian integer. Holds [-32768] to [32767]:
+    [40000] is not an [int16], even though its low two bytes are legal ones, and
+    would come back from the decoder as [-25536]. The range is the carrier's, so
     {!SInt16.v} refuses it where the value is built and every encode path takes
     only values the field holds. *)
 
 val int16be : SInt16.t typ
-(** Signed 16-bit big-endian integer. Same range and same carrier as {!int16}.
-*)
+(** [int16be] is a signed 16-bit big-endian integer. Same range and same carrier
+    as {!int16}. *)
 
 val int32 : SInt32.t typ
-(** Signed 32-bit little-endian integer. Encodes [-2{^31}] to [2{^31} - 1], and
-    carries the value as a {!SInt32.t} so the whole range survives on a target
-    whose native [int] is narrower than the field. *)
+(** [int32] is a signed 32-bit little-endian integer. Encodes [-2{^31}] to
+    [2{^31} - 1], and carries the value as a {!SInt32.t} so the whole range
+    survives on a target whose native [int] is narrower than the field. *)
 
 val int32be : SInt32.t typ
 (** [int32be] is a signed 32-bit big-endian integer, carried as a {!SInt32.t}.
 *)
 
 val int64 : int64 typ
-(** Signed 64-bit little-endian integer. Like {!uint64}, the representation is
-    exactly the eight bytes written, so no value is out of range. *)
+(** [int64] is a signed 64-bit little-endian integer. Like {!uint64}, the
+    representation is exactly the eight bytes written, so no value is out of
+    range. *)
 
 val int64be : int64 typ
-(** Signed 64-bit big-endian integer. *)
+(** [int64be] is a signed 64-bit big-endian integer. *)
 
 val float32 : float typ
 (** [float32] is an IEEE 754 binary32 little-endian, widened to OCaml [float] by
@@ -854,14 +859,15 @@ val empty : unit typ
 (** [empty] is a description carrying no bytes and producing [()]. *)
 
 val all_bytes : string typ
-(** All remaining bytes of the enclosing sequential description as a string.
+(** [all_bytes] is all remaining bytes of the enclosing sequential description
+    as a string.
 
     This is mainly useful as the final field of a struct or record-shaped
     layout. *)
 
 val all_zeros : string typ
-(** All remaining bytes of the enclosing sequential description, requiring each
-    of them to be zero.
+(** [all_zeros] is all remaining bytes of the enclosing sequential description,
+    requiring each of them to be zero.
 
     This is mainly useful as the final field of a struct or record-shaped
     layout. Encoding a value with a non-zero byte raises [Invalid_argument]:
@@ -903,12 +909,12 @@ val array : len:int expr -> 'a typ -> 'a list typ
     take more bytes than a buffer can hold. *)
 
 val array_seq : ('a, 'seq) seq_map -> len:int expr -> 'a typ -> 'seq typ
-(** Like {!array} but accumulates into a custom sequence via a {!type-seq_map}.
-    Encoding enforces the same exact cardinality, and a literal [len] raises as
-    for {!array}. *)
+(** [array_seq seq ~len t] is {!array} accumulating into a custom sequence via a
+    {!type-seq_map}. Encoding enforces the same exact cardinality, and a literal
+    [len] raises as for {!array}. *)
 
 val byte_array : size:int expr -> string typ
-(** Fixed-size byte sequence copied as a string.
+(** [byte_array ~size] is a byte sequence of [size] bytes, copied as a string.
 
     Encoding raises [Invalid_argument] unless the string is exactly [size]
     bytes: the field is an exact byte span, so a shorter or longer value is a
@@ -947,10 +953,11 @@ val byte_array_where :
     {!val-sizeof_this} is [1]. *)
 
 val byte_slice : size:int expr -> Bytesrw.Bytes.Slice.t typ
-(** Fixed-size byte sequence exposed as a zero-copy slice of the decoded bytes.
-    Encoding raises [Invalid_argument] unless the slice is exactly [size] bytes,
-    as for {!byte_array}. Raises [Invalid_argument] on a literal [size] that is
-    negative or more than a buffer can hold. *)
+(** [byte_slice ~size] is a byte sequence of [size] bytes exposed as a zero-copy
+    slice of the decoded bytes. Encoding raises [Invalid_argument] unless the
+    slice is exactly [size] bytes, as for {!byte_array}. Raises
+    [Invalid_argument] on a literal [size] that is negative or more than a
+    buffer can hold. *)
 
 val rest_bytes : (_, _) Param.t -> string typ
 (** [rest_bytes total] is the trailing payload of a record whose total decoded
@@ -1018,7 +1025,8 @@ val case :
   inject:('w -> 'a) ->
   project:('a -> 'w option) ->
   ('a, 'k) case_def
-(** Tagged branch of a casetype. *)
+(** [case ?index t ~inject ~project] is the branch of a {!casetype} or a
+    {!Field.union} for the tag [index], of type [t]. *)
 
 val default :
   'w typ ->
