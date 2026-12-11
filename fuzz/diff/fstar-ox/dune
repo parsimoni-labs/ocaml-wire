@@ -1,0 +1,65 @@
+; Differential fuzzer: the F* form of the OxCaml tree of each codec, with the
+; index of fuzz/diff/fstar, over the OCaml form of fuzz/diff/ocaml.
+
+(executable
+ (name fuzz)
+ (libraries diff_fstar diff_backend ocaml_index fstar_index fmt))
+
+(rule
+ (alias runtest)
+ (enabled_if
+  (<> %{profile} afl))
+ (action
+  (run
+   %{exe:fuzz.exe}
+   --timeout
+   %{read:../../alcobar-timeout}
+   -s
+   %{env:WIRE_FUZZ_SEED=42}
+   -r
+   %{env:WIRE_FUZZ_REPEAT=5000}
+   --budget
+   %{env:WIRE_FUZZ_BUDGET=1})))
+
+; An AFL campaign where F* proves, as runtest's. afl-fuzz searches PATH for a
+; target with no '/', so pass [./fuzz.exe] (the cwd is this dir in the build
+; tree, where fuzz.exe is built). As in fuzz/diff/rust, the alias gates on
+; the profile alone: fuzz.exe builds without F*, and then says F* did not
+; run.
+
+(rule
+ (alias fuzz)
+ (enabled_if
+  (= %{profile} afl))
+ (deps fuzz.exe ../../afl.dict)
+ (action
+  (progn
+   (run %{exe:fuzz.exe} --gen-corpus corpus)
+   (run
+    afl-fuzz
+    -V
+    60
+    -t
+    8000
+    -x
+    ../../afl.dict
+    -i
+    corpus
+    -o
+    _fuzz
+    --
+    ./fuzz.exe
+    @@))))
+
+; The scans the F* printer refuses of the OxCaml tree, as fuzz/diff/fstar
+; checks those of the OCaml tree.
+
+(rule
+ (with-stdout-to
+  refused.out
+  (run %{dep:../../../test/diff/gen_fstar.exe} --refused oxcaml)))
+
+(rule
+ (alias runtest)
+ (action
+  (diff refused.expected refused.out)))

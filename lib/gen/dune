@@ -1,0 +1,23 @@
+; The generated form of a codec, declared once and planned once for every
+; language: the plan, the code tree and the capabilities of each target. The
+; printers live in wire.ocaml, wire.rust and wire.fstar.
+
+(library
+ (name wire_gen)
+ (public_name wire.gen)
+ (private_modules
+  lower
+  lower_walk
+  lower_walk_terms
+  lower_walk_leaves
+  lower_walk_tree
+  lower_walk_cuts
+  lower_check
+  lower_fields
+  lower_views
+  lower_records
+  lower_values
+  lower_reduce
+  lower_loops
+  lower_loops_rust)
+ (libraries wire fmt))

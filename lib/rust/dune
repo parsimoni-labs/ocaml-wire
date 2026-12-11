@@ -1,5 +1,5 @@
 (library
  (name wire_rust)
  (public_name wire.rust)
- (private_modules walk records errors rust_module prelude reduce_rs)
- (libraries wire wire.ocaml fmt))
+ (private_modules print_rust rust_ops rust_tree prelude)
+ (libraries wire wire.gen wire.ocaml fmt))

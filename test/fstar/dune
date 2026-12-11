@@ -1,12 +1,23 @@
 ; The F* a scanner is proved in and the OCaml that runs are one tree up to a
-; fixed token table (proofs/fstar-gen/README.md). Needs no F*.
+; fixed token table (proofs/fstar-gen/README.md); the F* Wire_fstar prints
+; from code trees built by hand (Trees). Needs no F*.
+
+(library
+ (name fstar_trees)
+ (wrapped false)
+ (modules trees)
+ (libraries wire.gen))
 
 (test
  (name test)
+ (modules test test_tree test_wire_fstar)
  (libraries
   proved
+  fstar_trees
   wire
+  wire.gen
   wire.ocaml
+  wire.fstar
   headers
   space
   net
@@ -16,3 +27,37 @@
   compiler-libs.common
   fmt
   alcotest))
+
+; print.exe prints the F* of the trees of Trees: runtest compares it with
+; print.expected (dune promote writes it again); print.exe DIR writes the
+; files and the codecs' 3D for F* to check.
+
+(executable
+ (name print)
+ (modules print)
+ (libraries proved fstar_trees wire wire.gen wire.fstar fmt))
+
+(rule
+ (with-stdout-to
+  print.out
+  (run ./print.exe)))
+
+(rule
+ (alias runtest)
+ (action
+  (diff print.expected print.out)))
+
+(executable
+ (name lowered)
+ (modules lowered)
+ (libraries proved wire wire.gen wire.fstar fmt))
+
+(rule
+ (with-stdout-to
+  lowered.out
+  (run ./lowered.exe)))
+
+(rule
+ (alias runtest)
+ (action
+  (diff lowered.expected lowered.out)))

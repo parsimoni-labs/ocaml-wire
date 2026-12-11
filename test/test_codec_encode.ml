@@ -397,6 +397,65 @@ let test_encode_rejects_where_violation () =
   Alcotest.(check string)
     "satisfied codec where" "\001\000" (Bytes.to_string buf)
 
+(* A record failing two checks answers on encode the error decode answers:
+   the first check in the order 3D runs them, here the action of the first
+   field rather than the constraint of the second. *)
+let test_encode_rejects_in_decode_order () =
+  let a = Field.v "A" uint8 in
+  let codec =
+    Codec.v "EncodeOrder"
+      (fun a b -> (a, b))
+      Codec.
+        [
+          Field.v "A" uint8
+            ~action:
+              (Action.on_success
+                 [ Action.return_bool Expr.(Field.ref a <> int 1) ])
+          $ fst;
+          Field.v "B" uint8 ~where:(fun b -> Expr.(Field.ref b < int 10)) $ snd;
+        ]
+  in
+  (match Codec.decode codec (Bytes.of_string "\001\020") ~off:0 with
+  | Error e ->
+      Alcotest.(check string)
+        "decode names the action" "A@0: field action violated"
+        (Fmt.str "%a" Error.pp e)
+  | Ok _ -> Alcotest.fail "decode accepted a record its checks refuse");
+  expect_encode_rejects "two failing checks"
+    ~names:[ "EncodeOrder"; "A@0: field action violated" ] (fun () ->
+      Codec.encode codec (UInt8.v 1, UInt8.v 20) (Bytes.create 2) ~off:0)
+
+(* A record held two levels down that breaks its own constraint is refused by
+   [View.set] with the check's error, the buffer unchanged. *)
+let test_set_nested_record_rejected () =
+  let inner =
+    Codec.v "SetInner" Fun.id
+      Codec.
+        [
+          Field.v "x" uint8 ~where:(fun x -> Expr.(Field.ref x < int 10))
+          $ Fun.id;
+        ]
+  in
+  let middle =
+    Codec.v "SetMiddle" Fun.id Codec.[ Field.v "inner" (codec inner) $ Fun.id ]
+  in
+  let middle_field = Field.v "middle" (codec middle) in
+  let outer =
+    Codec.v "SetOuter"
+      (fun m t -> (m, t))
+      Codec.[ middle_field $ fst; Field.v "t" uint8 $ snd ]
+  in
+  let cf = Codec.(middle_field $ fst) in
+  let buf = Bytes.of_string "\003\007" in
+  let v = decode_ok (View.check outer buf ~off:0) in
+  (match View.set v cf (UInt8.v 42) with
+  | Error e ->
+      Alcotest.(check bool)
+        "a constraint violation" true
+        (match e.kind with Constraint_failed _ -> true | _ -> false)
+  | Ok () -> Alcotest.fail "set a record its own constraint refuses");
+  Alcotest.(check string) "buffer unchanged" "\003\007" (Bytes.to_string buf)
+
 (* [View.set] writes in place, so a byte field whose size is only known at
    run time still owns exactly that many bytes: an oversized value that fits in
    the buffer would otherwise land on the fields that follow, with nothing to
@@ -1202,6 +1261,10 @@ let suite =
         test_refined_byte_decode_validate_agree;
       Alcotest.test_case "encode rejects: where violation" `Quick
         test_encode_rejects_where_violation;
+      Alcotest.test_case "encode rejects: in decode order" `Quick
+        test_encode_rejects_in_decode_order;
+      Alcotest.test_case "set: a nested record its check refuses" `Quick
+        test_set_nested_record_rejected;
       Alcotest.test_case "constant size expression folds" `Quick
         test_constant_size_expression_folds;
       Alcotest.test_case "exact byte field: set var byte_array" `Quick

@@ -1,21 +1,27 @@
 (* {1 The module of a codec} *)
 
-type t =
-  | T : {
-      name : string;
-      fold : string list option;
-      reduces : Wire_ocaml.reduce list;
-      codec : 'r Wire.Codec.t;
-    }
-      -> t
+type t = { gen : Wire_gen.t; rs : string }
 
-(* What [Wire_ocaml] refuses, refused with its message. *)
-let ocaml_refuses ?fold ~reduces c =
-  let folds = Option.map (fun paths -> [ Wire_ocaml.fold_paths paths ]) fold in
-  match Wire_ocaml.v ~target:`OCaml ?folds ~reduces c with
-  | m -> Wire_ocaml.name m
+let print = Print_rust.rs
+
+(* A map's functions are OCaml's, which no Rust module can call. *)
+let refuse_maps c = function
+  | [] -> ()
+  | m :: _ ->
+      Fmt.kstr
+        (Wire_gen.Parts.refuse ~by:"Wire_rust"
+           ~codec:(Wire.Private.Gen.to_struct c).name)
+        "the map %s, whose functions are OCaml code, which a Rust module \
+         cannot call"
+        (Wire_gen.map_path m)
+
+(* What [Wire_gen.v] refuses, refused with the message of [Wire_ocaml.v],
+   named after this generator. *)
+let declare ?name ~folds ~reduces c =
+  match Wire_gen.v ?name ~folds ~reduces c with
+  | m -> m
   | exception Invalid_argument msg ->
-      let prefix = "Wire_ocaml:" in
+      let prefix = "Wire_gen:" in
       if String.starts_with ~prefix msg then
         invalid_arg
           ("Wire_rust:"
@@ -23,21 +29,14 @@ let ocaml_refuses ?fold ~reduces c =
               (String.length msg - String.length prefix))
       else invalid_arg msg
 
-let source (T t) =
-  Rust_module.rs ~codec:(Wire.Private.Gen.to_struct t.codec).name ?fold:t.fold
-    ~reduces:(List.map Wire_ocaml.reduction t.reduces)
-    t.codec
-
-let v ?name ?fold ?(reduces = []) codec =
-  let default = ocaml_refuses ?fold ~reduces codec in
-  let name = Option.value ~default name in
-  let t = T { name; fold; reduces; codec } in
+let v ?name ?(folds = []) ?(reduces = []) ?(maps = []) codec =
+  refuse_maps codec maps;
+  let gen = declare ?name ~folds ~reduces codec in
   (* Refused when declared, not when printed. *)
-  ignore (source t : string);
-  t
+  { gen; rs = print (Wire_gen.ir Wire_gen.Target.rust gen) }
 
-let name (T t) = t.name
-let to_rs t = source t
+let name t = Wire_gen.name t.gen
+let to_rs t = t.rs
 
 (* {2 The generator's command line} *)
 
@@ -52,9 +51,7 @@ let fail fmt =
     fmt
 
 let write file text =
-  let oc = open_out_bin file in
-  output_string oc text;
-  close_out oc
+  Out_channel.with_open_bin file (fun oc -> output_string oc text)
 
 let main ts =
   let files = List.tl (Array.to_list Sys.argv) in

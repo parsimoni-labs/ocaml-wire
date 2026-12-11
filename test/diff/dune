@@ -88,10 +88,27 @@
  (modules fold_paths)
  (libraries wire wire.ocaml))
 
+; The glue of a generated module, written as OCaml text, which the
+; generators of the differential lanes share.
+
+(library
+ (name diff_glue)
+ (modules diff_glue)
+ (libraries diff_ocaml fold_paths schemas wire wire.gen wire.ocaml fmt))
+
 (executable
  (name gen_ocaml)
  (modules gen_ocaml)
- (libraries diff_ocaml diff_codecs fold_paths fuzz_gen wire wire.ocaml fmt))
+ (libraries
+  diff_glue
+  diff_ocaml
+  diff_codecs
+  fold_paths
+  fuzz_gen
+  wire
+  wire.gen
+  wire.ocaml
+  fmt))
 
 ; Generate the Rust backend's modules, one per sampled codec, and its
 ; scanners, three per structured case and two per sampled shape, with
@@ -102,14 +119,40 @@
  (name gen_rust)
  (modules gen_rust)
  (libraries
+  diff_glue
   diff_ocaml
   diff_codecs
   fold_paths
   fuzz_gen
   schemas
   wire
+  wire.gen
   wire.ocaml
   wire.rust
+  fmt))
+
+; Write what the F* proof of each codec's trees says of each operation, the
+; index of fuzz/diff/fstar and fuzz/diff/fstar-ox, or the F* modules the F*
+; lane of make verifies, and check every tree with Ir.wf.
+
+(executable
+ (name gen_fstar)
+ (modules gen_fstar)
+ (libraries
+  wire
+  diff_glue
+  diff_ocaml
+  diff_codecs
+  fstar_case
+  fold_paths
+  fuzz_gen
+  ocaml_modules
+  apps_modules
+  flow_modules
+  example_modules
+  wire.gen
+  wire.ocaml
+  wire.fstar
   fmt))
 
 ; Differential test: compile C stubs (includes EverParse generated C)

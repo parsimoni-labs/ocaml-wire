@@ -3,9 +3,8 @@
    main.exe [OPTION]... SPECS FILE:KIND:PARSER:BOUND...
 
    For each entry of the generated module FILE (KIND says which: record, or
-   step/N and step-ox/N for the walks of the fold, [fold_step], on OCaml and
-   on OxCaml, N the shortest stride fold_step_frames walks without frame
-   checks), proves
+   step/N and step-ox/N for the walks of a fold on OCaml and on OxCaml, N
+   the shortest stride its frame loop walks without frame checks), proves
    with Z3
    that every unchecked read is inside the buffer and inside the window the
    entry is given, that every shift amount is in range, that no input
@@ -14,7 +13,8 @@
    [3d.exe --emit_smt_encoding] states it, for windows of up to BOUND bytes
    (any size with --any-size). SPECS is the directory of the .3d files.
 
-   --bounds-only skips the specification, --only ENTRY keeps one entry,
+   --bounds-only skips the specification, --only ENTRY keeps one entry, by
+   its name or, for a fold, its role (frame, frames, walk),
    --expect-refuted P succeeds when a property holding P is refuted, --jobs
    and --timeout set the Z3 processes and their seconds, --keep keeps the
    scripts.
@@ -95,153 +95,307 @@ let accessors ctx =
     ctx.globals []
   |> List.sort_uniq String.compare
 
-(* A record module: [is_valid buf off], [check b ~off] and every accessor
-   of the view it answers. *)
+(* A record module: [check b ~off] and every accessor of the view it
+   answers. *)
 let record ~spec ~bound ctx =
   let window = ("off", "Bytes.length b - off") in
   let inputs = [ b; Int_input "off" ] in
-  entry ~spec ~bound ~inputs:[ buf; Int_input "off" ]
-    ~window:("off", "Bytes.length buf - off")
-    "is_valid" "is_valid buf off"
-  :: entry ~spec ~bound ~inputs ~window "check"
-       "match check b ~off with Ok _ -> true | Error _ -> false"
+  entry ~spec ~bound ~inputs ~window "check"
+    "match check b ~off with Ok _ -> true | Error _ -> false"
   :: List.map
        (fun v ->
          entry ~bound ~inputs ~window (v ^ " after check")
            (Fmt.str "match check b ~off with Ok v -> %s v | Error _ -> 0" v))
        (accessors ctx)
 
-(* What fold_frames must establish of each frame it hands frames_record,
+(* The parameters of the top-level function [name], each its label ([""] in
+   position) and the name it binds; a locally abstract type is left out. *)
+let signature ctx name =
+  List.filter_map
+    (fun (p : Parsetree.function_param) ->
+      match p.pparam_desc with
+      | Pparam_val (l, _, pat) ->
+          let label =
+            match l with Nolabel -> "" | Labelled l | Optional l -> l
+          in
+          let rec var (pat : Parsetree.pattern) =
+            match pat.ppat_desc with
+            | Ppat_var { txt; _ } -> txt
+            | Ppat_constraint (p, _) -> var p
+            | _ -> label
+          in
+          Some (label, var pat)
+      | Pparam_newtype _ -> None)
+    (function_params ctx name)
+
+let labels ctx name = List.map fst (signature ctx name)
+
+let body ctx name =
+  match Hashtbl.find_opt ctx.globals name with
+  | Some (Unevaluated (e, _)) -> e
+  | _ -> Fmt.failwith "%s is not a top-level function" name
+
+(* The one top-level function whose parameters have the labels [shape], in
+   order: the walks are found by what they take, not by their names. *)
+let by_shape ctx ~what shape =
+  let found =
+    Hashtbl.fold
+      (fun k _ acc ->
+        if (not (String.contains k '.')) && labels ctx k = shape then k :: acc
+        else acc)
+      ctx.globals []
+  in
+  match List.sort_uniq String.compare found with
+  | [ f ] -> f
+  | fs ->
+      Fmt.failwith "%d top-level functions (%s) are %s, taking (%s), not one"
+        (List.length fs) (String.concat ", " fs) what
+        (String.concat ", " (List.map (fun l -> "~" ^ l) shape))
+
+(* The top-level functions [caller]'s body applies, each with the arguments
+   of every application. *)
+let calls ctx caller =
+  let found = Hashtbl.create 7 in
+  let expr it (e : Parsetree.expression) =
+    (match e.pexp_desc with
+    | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident g; _ }; _ }, args)
+      when Hashtbl.mem ctx.globals g ->
+        Hashtbl.replace found g
+          (args :: Option.value ~default:[] (Hashtbl.find_opt found g))
+    | _ -> ());
+    Ast_iterator.default_iterator.expr it e
+  in
+  let it = { Ast_iterator.default_iterator with expr } in
+  it.expr it (body ctx caller);
+  found
+
+(* The one function [frames] calls that takes a frame by its start and its
+   size, [~base] and [~stop]: the walk of a frame whose header the loop
+   has bounded. *)
+let frame_walk ctx ~frames =
+  let found =
+    Hashtbl.fold
+      (fun g _ acc ->
+        let ls = labels ctx g in
+        if List.mem "base" ls && List.mem "stop" ls then g :: acc else acc)
+      (calls ctx frames) []
+  in
+  match found with
+  | [ g ] -> g
+  | gs ->
+      Fmt.failwith "%s calls %d functions taking ~base and ~stop (%s), not one"
+        frames (List.length gs) (String.concat ", " gs)
+
+(* The labels of the walk the loop gives a frame, all but the fields it
+   loads ahead of it. *)
+let framing =
+  [ ""; "length"; "known"; "base"; "stop"; "current"; "f"; "invalid" ]
+
+let ident (e : Parsetree.expression) =
+  match e.pexp_desc with
+  | Pexp_ident { txt = Lident x; _ } -> Some x
+  | _ -> None
+
+(* The names [caller] binds, its parameters included, and the expression
+   each [let] of its body binds a name to. *)
+let bindings ctx caller =
+  let exprs = Hashtbl.create 17 in
+  let bound = ref (List.map snd (signature ctx caller)) in
+  let expr it (e : Parsetree.expression) =
+    (match e.pexp_desc with
+    | Pexp_let (_, vbs, _) ->
+        List.iter
+          (fun (vb : Parsetree.value_binding) ->
+            match vb.pvb_pat.ppat_desc with
+            | Ppat_var { txt; _ } ->
+                Hashtbl.add exprs txt vb.pvb_expr;
+                bound := txt :: !bound
+            | _ -> ())
+          vbs
+    | _ -> ());
+    Ast_iterator.default_iterator.expr it e
+  in
+  let it = { Ast_iterator.default_iterator with expr } in
+  it.expr it (body ctx caller);
+  (!bound, exprs)
+
+(* The name an application passes as its argument [~l]. *)
+let labelled l args =
+  List.find_map
+    (fun (l', e) ->
+      match l' with
+      | Asttypes.Labelled l' when String.equal l l' -> ident e
+      | _ -> None)
+    args
+
+(* [e] with the name [base] renamed [base]. *)
+let rename ~base e =
+  let expr m (e : Parsetree.expression) =
+    match e.pexp_desc with
+    | Pexp_ident ({ txt = Lident x; _ } as id) when String.equal x base ->
+        { e with pexp_desc = Pexp_ident { id with txt = Lident "base" } }
+    | _ -> Ast_mapper.default_mapper.expr m e
+  in
+  let m = { Ast_mapper.default_mapper with expr } in
+  m.expr m e
+
+(* Whether [e] reads none of the names [bound] but [buf] and [base]. *)
+let closed ~bound e =
+  let ok = ref true in
+  let expr it (e : Parsetree.expression) =
+    (match ident e with
+    | Some x when (not (List.mem x [ "buf"; "base" ])) && List.mem x bound ->
+        ok := false
+    | _ -> ());
+    Ast_iterator.default_iterator.expr it e
+  in
+  let it = { Ast_iterator.default_iterator with expr } in
+  it.expr it e;
+  !ok
+
+(* The fields [frames] loads ahead of [walk], each with the expression of
+   the frame start [base] it is loaded by. At each call of [walk], the
+   argument is a name the loop binds, and its binding, with the call's
+   [~base] renamed [base], is that expression where it reads nothing else
+   the loop binds: the expressions must be one. The call whose binding
+   reads another of the loop's names is still checked against it, through
+   the contract. *)
+let loaded_ahead ctx ~walk ~frames =
+  let ahead =
+    List.filter (fun l -> not (List.mem l framing)) (labels ctx walk)
+  in
+  let bound, exprs = bindings ctx frames in
+  let calls =
+    Option.value ~default:[] (Hashtbl.find_opt (calls ctx frames) walk)
+  in
+  let at_call x args =
+    match (labelled "base" args, labelled x args) with
+    | Some base, Some v -> (
+        match Hashtbl.find_all exprs v with
+        | [ e ] ->
+            let e = rename ~base e in
+            if closed ~bound e then Some (Pprintast.string_of_expression e)
+            else None
+        | _ -> None)
+    | _ -> None
+  in
+  List.map
+    (fun x ->
+      match
+        List.sort_uniq String.compare (List.filter_map (at_call x) calls)
+      with
+      | [ e ] -> (x, e)
+      | es ->
+          Fmt.failwith
+            "%s loads %s, which %s takes, by %d expressions of its frame start \
+             instead of one"
+            frames x walk (List.length es))
+    ahead
+
+(* What the frame loop must establish of each frame it hands the walk,
    which is proved as an entry of its own from it. *)
 let frame_pre min_stride =
   Fmt.str "stop >= %d && base >= 0 && base <= Bytes.length buf - stop"
     min_stride
 
-(* The same, on OxCaml, where frames_record takes positions as int64_u. *)
+(* The same, on OxCaml, where the walk takes positions as int64_u. *)
 let frame_pre_ox min_stride =
   Fmt.str
     "stop >= %dL && base >= 0L && base <= Int64.sub (Int64.of_int \
      (Bytes.length buf)) stop"
     min_stride
 
-(* The arguments the frame loop loads ahead of [record]'s walk, each with
-   the expression of the frame start [base] that the loop binds it to for a
-   frame it walks alone (the unrolled loop binds the same load at each of
-   its frame starts, then renames it): frames_record is proved for frames
-   whose arguments hold what those expressions read, and each call of the
-   loop is checked to pass that. *)
-let loaded_ahead ctx ~record ~frames =
-  let standard = [ "buf"; "base"; "stop"; "current"; "f"; "invalid" ] in
-  let ahead =
-    List.filter_map
-      (fun (p : Parsetree.function_param) ->
-        match p.pparam_desc with
-        | Pparam_val (Labelled l, _, _) when not (List.mem l standard) -> Some l
-        | _ -> None)
-      (function_params ctx record)
-  in
-  let body () =
-    match Hashtbl.find_opt ctx.globals frames with
-    | Some (Unevaluated (e, _)) -> e
-    | _ -> Fmt.failwith "%s is not a top-level function" frames
-  in
-  List.map
-    (fun x ->
-      let found = ref [] in
-      let expr it (e : Parsetree.expression) =
-        (match e.pexp_desc with
-        | Pexp_let (_, vbs, _) ->
-            List.iter
-              (fun (vb : Parsetree.value_binding) ->
-                match (vb.pvb_pat.ppat_desc, vb.pvb_expr.pexp_desc) with
-                | Ppat_var _, Pexp_ident _ ->
-                    (* the unrolled loop renames what it loaded *) ()
-                | Ppat_var { txt; _ }, _ when String.equal txt x ->
-                    found :=
-                      Pprintast.string_of_expression vb.pvb_expr :: !found
-                | _ -> ())
-              vbs
-        | _ -> ());
-        Ast_iterator.default_iterator.expr it e
-      in
-      let it = { Ast_iterator.default_iterator with expr } in
-      it.expr it (body ());
-      match List.sort_uniq String.compare !found with
-      | [ e ] -> (x, e)
-      | _ ->
-          Fmt.failwith "%s binds %s, which %s takes, %d times instead of once"
-            frames x record (List.length !found))
-    ahead
-
-(* The precondition of the frame loop's body, as its calls state it (on
-   OxCaml over int64_u positions) and as its entry states it over int
-   positions: the frame and the fields loaded ahead of it, which the entry
-   takes as inputs of their own type. *)
-let frame_contract ~ox ~min_stride ahead =
+(* The precondition of the walk, as the loop's calls must meet it, stated
+   in the walk's own parameters (on OxCaml over int64_u positions): the
+   buffer's length it is given, the header known to be in bounds, the
+   frame, and the fields loaded ahead of it; and as its entry states it
+   over int positions, which takes the fields as inputs of their own type
+   and passes the length and [known] itself. *)
+let frame_contract ~ox ~min_stride ~signature ahead =
   let holds = List.map (fun (x, e) -> Fmt.str " && %s = (%s)" x e) ahead in
-  if not ox then
-    let pre = String.concat "" (frame_pre min_stride :: holds) in
-    (pre, pre)
-  else
-    let record_pre =
+  let has l = List.mem_assoc l signature in
+  let given =
+    (if has "length" then [ "length = Bytes.length buf && " ] else [])
+    @ if has "known" then [ "known && " ] else []
+  in
+  (* The contract reads the callee's parameters by their labels. *)
+  let names =
+    List.filter_map
+      (fun (l, v) ->
+        if l = "" || String.equal l v then None
+        else Fmt.kstr Option.some "let %s = %s in " l v)
+      signature
+  in
+  let walk_pre =
+    if not ox then String.concat "" (frame_pre min_stride :: holds)
+    else
       String.concat ""
         (frame_pre min_stride
         :: List.map
              (fun (x, e) ->
                Fmt.str " && %s = (let base = Int64.of_int base in %s)" x e)
              ahead)
-    in
-    (String.concat "" (frame_pre_ox min_stride :: holds), record_pre)
+  in
+  let pre = if ox then frame_pre_ox min_stride else frame_pre min_stride in
+  (String.concat "" (names @ given @ (pre :: holds)), walk_pre)
 
 let valid_arguments =
   "stride > 0 && off >= 0 && len >= 0 && off <= Bytes.length buf && len <= \
    Bytes.length buf - off"
 
-(* The walks of the fold, [fold_step], which answer through the functions
-   [f] and [invalid] they are given: its one-frame entry, the body of its frame loop for a
-   stride the loop walks without frame checks, from what the loop
-   establishes (with the fields the loop loads ahead of the body, each an
-   input of 64 bits, any of which the load can give), and the frame loop
-   itself with valid and with any arguments, its calls to the body checked
-   against that. *)
+(* The walks of the fold, found by what they take: [frame], the one-frame
+   entry that takes any window; [frames], the frame loop, with valid and
+   with any arguments, its calls to [walk] checked against the walk's
+   contract; and [walk], the walk of one frame the loop gives with its
+   header known in bounds, for a stride the loop walks without frame checks,
+   from what the loop establishes (with the fields the loop loads ahead of
+   it, each an input of 64 bits, any of which the load can give). Each
+   entry is named by its role, the function after it. *)
 let scanner ~ox ~spec ~bound ~min_stride ctx =
   let at x = if ox then Fmt.str "~%s:(Int64.of_int %s)" x x else "~" ^ x in
-  let fold = "fold_step"
-  and fold_expr = "fold_step buf off len ~init:0 ~f ~invalid"
-  and record = "step_frames_record"
-  and record_args = "~current ~f ~invalid"
-  and frames = "fold_step_frames"
-  and frames_expr =
-    "fold_step_frames buf off len ~stride ~init:0 ~f ~invalid"
+  let fold =
+    by_shape ctx ~what:"the one-frame fold"
+      [ ""; ""; ""; "init"; "f"; "invalid" ]
+  and frames =
+    by_shape ctx ~what:"the frame loop"
+      [ ""; ""; ""; "stride"; "init"; "f"; "invalid" ]
   in
-  let ahead = loaded_ahead ctx ~record ~frames in
-  let contract, record_pre = frame_contract ~ox ~min_stride ahead in
-  let record_args =
-    String.concat " " (record_args :: List.map (fun (x, _) -> "~" ^ x) ahead)
+  let walk = frame_walk ctx ~frames in
+  let signature = signature ctx walk in
+  let ahead = loaded_ahead ctx ~walk ~frames in
+  let contract, walk_pre = frame_contract ~ox ~min_stride ~signature ahead in
+  let walk_args =
+    List.map
+      (fun (l, v) ->
+        match l with
+        | "" -> v
+        | "length" -> "~length:(Bytes.length buf)"
+        | "known" -> "~known:true"
+        | "base" | "stop" -> at l
+        | l -> "~" ^ l)
+      signature
   in
-  let contracts = [ (record, contract) ] in
+  let named role f = Fmt.str "%s (%s)" role f in
+  let contracts = [ (walk, contract) ] in
   let framed = [ buf; Int_input "off"; Int_input "len"; Int_input "stride" ] in
-  let loops =
-    [
-      entry ~pre:valid_arguments ~contracts ~bound ~inputs:framed
-        ~window:("off", "len") frames frames_expr;
-      entry ~misuse:true ~contracts ~bound ~inputs:framed ~window:("off", "len")
-        (frames ^ ", any arguments")
-        frames_expr;
-    ]
-  in
-  loops
-  @ [
-      entry ~spec ~bound
-        ~inputs:[ buf; Int_input "off"; Int_input "len" ]
-        ~window:("off", "len") fold fold_expr;
-      entry ~pre:record_pre ~spec ~bound
-        ~inputs:
-          ([ buf; Int_input "base"; Int_input "stop"; Int_input "current" ]
-          @ List.map (fun (x, _) -> I64_input x) ahead)
-        ~window:("base", "stop") record
-        (Fmt.str "%s ~buf %s %s %s" record (at "base") (at "stop") record_args);
-    ]
+  let frames_expr = frames ^ " buf off len ~stride ~init:0 ~f ~invalid" in
+  [
+    entry ~pre:valid_arguments ~contracts ~bound ~inputs:framed
+      ~window:("off", "len") (named "frames" frames) frames_expr;
+    entry ~misuse:true ~contracts ~bound ~inputs:framed ~window:("off", "len")
+      (named "frames, any arguments" frames)
+      frames_expr;
+    entry ~spec ~bound
+      ~inputs:[ buf; Int_input "off"; Int_input "len" ]
+      ~window:("off", "len") (named "frame" fold)
+      (fold ^ " buf off len ~init:0 ~f ~invalid");
+    entry ~pre:walk_pre ~spec ~bound
+      ~inputs:
+        ([ buf; Int_input "base"; Int_input "stop"; Int_input "current" ]
+        @ List.map (fun (x, _) -> I64_input x) ahead)
+      ~window:("base", "stop") (named "walk" walk)
+      (String.concat " " (walk :: walk_args));
+  ]
 
 type target = {
   file : string;
@@ -275,6 +429,14 @@ type options = {
   expect_refuted : string option;
 }
 
+(* Whether [--only] keeps [e]: its name, or its role, the name of an entry
+   of the fold before its function. *)
+let selected o (e : Check.entry) =
+  match o.only with
+  | None -> true
+  | Some n ->
+      String.equal n e.name || String.starts_with ~prefix:(n ^ " (") e.name
+
 (* The results of the entries of [t]; an entry outside the subset is a
    result that is not proved. *)
 let check_target ~z3 ~threed ~specs o t =
@@ -287,10 +449,7 @@ let check_target ~z3 ~threed ~specs o t =
     | _ -> [ Spec.bitvectors raw; Spec.integers raw ]
   in
   let entries =
-    List.filter
-      (fun (e : Check.entry) ->
-        match o.only with None -> true | Some n -> String.equal n e.name)
-      (t.entries (Symex.v ~file:t.file (read t.file)))
+    List.filter (selected o) (t.entries (Symex.v ~file:t.file (read t.file)))
   in
   List.concat_map
     (fun (e : Check.entry) ->
@@ -335,9 +494,6 @@ let class_name = function
   | Check.Semantics _ -> "semantics"
   | Check.Redundant | Check.Redundant_for_safety -> "redundant"
   | Check.Undecided _ -> "undecided"
-
-let selected o (e : Check.entry) =
-  match o.only with None -> true | Some n -> String.equal n e.name
 
 (* Each check of each entry of [t], disabled in turn and classified; the
    names of the classes. *)
@@ -463,7 +619,7 @@ let () =
   let z3 =
     match locate "z3" with Some z -> z | None -> failwith "z3 is not in PATH"
   and threed =
-    match Wire_3d.locate_3d_exe () with
+    match Wire_3d.tool () with
     | Some t -> t
     | None ->
         failwith

@@ -1,0 +1,5 @@
+; wire.gen while its members are stubs: each raises, until it is written.
+
+(test
+ (name test)
+ (libraries wire wire.gen schemas fmt alcotest))

@@ -1,0 +1,52 @@
+; The interpreted form through the differential fuzzer: the properties every
+; generated form is held to, on Wire.Codec and Wire.View alone.
+
+(executable
+ (name fuzz)
+ (libraries diff_backend))
+
+; The timeout, seed, repeat and budget knobs of fuzz/dune, with a budget of
+; one second per codec by default.
+
+(rule
+ (alias runtest)
+ (enabled_if
+  (<> %{profile} afl))
+ (action
+  (run
+   %{exe:fuzz.exe}
+   --timeout
+   %{read:../../alcobar-timeout}
+   -s
+   %{env:WIRE_FUZZ_SEED=42}
+   -r
+   %{env:WIRE_FUZZ_REPEAT=5000}
+   --budget
+   %{env:WIRE_FUZZ_BUDGET=1})))
+
+; afl-fuzz searches PATH for a target with no '/', so pass [./fuzz.exe] (the
+; cwd is this dir in the build tree, where fuzz.exe is built).
+
+(rule
+ (alias fuzz)
+ (enabled_if
+  (= %{profile} afl))
+ (deps fuzz.exe ../../afl.dict)
+ (action
+  (progn
+   (run %{exe:fuzz.exe} --gen-corpus corpus)
+   (run
+    afl-fuzz
+    -V
+    %{env:WIRE_AFL_SECONDS=60}
+    -t
+    8000
+    -x
+    ../../afl.dict
+    -i
+    corpus
+    -o
+    _fuzz
+    --
+    ./fuzz.exe
+    @@))))

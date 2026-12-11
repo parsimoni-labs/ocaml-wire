@@ -12,96 +12,51 @@ EverParse and is outside the dune build.
 ```
 make -C proofs/fstar verify        # the model and its theorems
 make -C proofs/fstar -j4 defects   # past defects and mutants are refused
-make -C proofs/fstar plans         # the emitter decides as the model does
+make -C proofs/fstar plans         # the planner decides as the model does
 make -C proofs/fstar check-extract # plans/extracted is the model
 ```
 
 `make plans` builds `plans/plans.exe`, which takes the plans
-`Wire_ocaml.Plan` makes of the sampled codecs of the differential fuzzer,
+`Wire_gen.Plan` makes of the sampled codecs of the differential fuzzer,
 its structured scan cases, the `Defect.PrefixWrap` codec, the packet stack
 of `examples/net` and the `huge`, `deep` and `nested` schemas of
-`test/ocaml`, and the decisions of their module with a fold and its
-visitor, on OCaml and on OxCaml, and checks three things of each.
+`test/ocaml`, and checks three things of each.
 
 - `wf` holds of the plan: every variable bound once and read after it is
-  bound, the premise `scanner_correct` takes of the planner. F* evaluates
-  it on the plans up to the packet stack; plans.exe evaluates it, as F*
-  extracts it, on all.
-- Every bound decision `Wire_ocaml.Plan.decisions` reports (`Span_bound`)
-  (left to the next check, hoisted, checked with or without the negative
-  test, cancelled) is one the model's walk takes for the same size, region
-  depth and constant position (`Plan.Decide.justified`). The walk is
-  `Plan.Decide.walk`, run as F* extracts it (`plans/extracted`, over exact
-  integers instead of zarith), on two readings of each run of optional
-  fields: one that may run no case, one where a case always runs. Each
-  walk's decisions are checked against the plan of the fields that walk
-  binds (`Wire_ocaml.Plan.live`): every field for the folds, those a check,
-  a size or a condition reads for `check`, whose answer has no output. A
-  field the walk does not bind is no field of its plan, which must still
-  be well formed, so no node reads it.
-- Every shared word `Wire_ocaml.Plan.decisions` reports (`Shared_words`)
-  a prefix of the step scanner loads is one `Plan.Scan.choose` may keep for
-  one of the prefix's fields, between the bounds the model's walk gives the same prefix
-  (`Plan.Decide.words_justified`), from a window start of no known bytes or
-  of the bytes the frame loop's `stride` test ensures (`fixed_need`). The
-  emitter counts a word's offset from the base it gives the window, the
-  displacement `Plan.Scan.region_start` takes out of a region's start
-  before it (b633f225); the check takes the model's displacement off the
-  emitter's offsets, and a prefix at a constant offset must report that
-  displacement as its first byte. And a
-  prefix at a constant offset reads only words the prefixes before it in
-  the same window, in the same walk, loaded: none crosses into a region or
-  out of it.
-- Every check of the bytes a run of fields needs (`Prefix_bound`) needs
-  what the model's guard needs at the same prefix, the sizes saturated as
-  `Planner.extent` saturates them, and leaves the window's length untested
-  only where the model does (`Plan.Decide.prefix_justified`); after a join,
-  where the emitter's position is a variable, a tested check is justified
-  by the bytes alone. Every dispatch that checks a bound once before its
-  cases (`Dispatch`) hoists the size the model's `hoisted` does at the same
-  place. Every walk
-  starts with no byte known, or with the bytes its frame loop's `stride`
-  test ensures (`Frame_loop`), which are no more than the model's
-  `fixed_need`, and walks one frame or four an iteration, the loops
-  `Plan.Frames` proves. A frame loop is the one `Plan.Loop.frame_walks`
-  models: it walks the frames shorter than its bytes (`short`) by `fold`
-  or by a walk of its own that knows no byte, and only when it knows some,
-  the others by a walk that knows them all; each field it loads ahead
-  (`ahead`), only four frames an iteration, is one of the model's
-  `lead_fields`, at the offset and of the width the walk reads it at,
-  inside the bytes the loop knows (`Plan.Decide.ahead_justified`). The
-  `_index` loop of a visitor's fold is the one `Plan.Index` models: with no leading
-  bytes, the plain loop, one frame an iteration or four, every frame
-  through `_within` (the walk named after the fold, knowing no byte) and nothing
-  loaded ahead; with some, the pipelined loop, two frames an iteration, a
-  walk of its own that knows just those bytes, `_within` for the frames
-  whose test fails, and each field it loads one frame ahead, those of the
-  leading prefixes included, justified as above.
-- Every dispatch's tree (`Dispatch.choice`), read over the atoms of the
-  conditions it reports it decided (`conditions`), runs the first case whose
-  condition the tests on its path decide holds, after those that decide every
-  condition before it fails, tests no atom twice on a path, and runs a case
-  on every path where the dispatch hoists a bound
+  bound, the premise `scanner_correct` takes of the planner, of the plan
+  of every field and of those the walks with no output and with all of
+  them bind (`Wire_gen.Plan.live`), each on two readings of each run of
+  optional fields: one that may run no case, one where a case always
+  runs. F* evaluates it on the plans up to the packet stack; plans.exe
+  evaluates it, as F* extracts it (`plans/extracted`, over exact integers
+  instead of zarith), on all.
+- Every tree `Wire_gen.Plan.decide` makes of a run of optional fields
+  `Wire_gen.Plan.gates` finds, read over the atoms of their conditions,
+  runs the first case whose condition the tests on its path decide holds,
+  after those that decide every condition before it fails, tests no atom
+  twice on a path, and runs a case on every path where
+  `Wire_gen.Dispatch_tree.hoisted` checks a bound once before its cases
   (`Plan.Decide.dispatch_justified`). An atom is any test other than `&&`,
   `||` and `not`, numbered by its text, so two atoms the planner knows to
-  depend on each other (`f = 6`, `f = 17`) are independent here.
-- Every range of two bitfields a walk tests as one (`Word_range`) is of
-  two fields of one word, the first its top bits and the second the bits
-  right below, each with a single check `f = c` and `g >= d`, and its
-  bounds are `c * 2^shift + d * 2^shift'` and `(c + 1) * 2^shift - 1`
-  (`Plan.Decide.range_justified`), which `Plan.Range.range_correct` proves
-  test exactly the two checks.
-- Every walk holds values as `Plan.Values` models for its run: `int` in
-  the scanner, `int64` in its step functions, `int64_u` on OxCaml
-  (`Walk.values`); every signed field is at most 64 bits wide and every
-  bitfield lies inside its word, the premises of `sign_extend` and
-  `view_raw`.
+  depend on each other (`f = 6`, `f = 17`) are independent here. The trees
+  are decided with no facts: Lower decides them with what the walk knows
+  there, which only simplifies the conditions.
+- Every range `Wire_gen.Plan.word_range` gives two bitfields a walk tests
+  as one is of two fields of one word, the first its top bits and the
+  second the bits right below, each with a single check `f = c` and
+  `g >= d`, and its bounds are `c * 2^shift + d * 2^shift'` and
+  `(c + 1) * 2^shift - 1` (`Plan.Decide.range_justified`), which
+  `Plan.Range.range_correct` proves test exactly the two checks; every
+  signed field is at most 64 bits wide and every bitfield lies inside its
+  word, the premises of `sign_extend` and `view_raw`.
 
-The control claims every bound is left to the next check, moves every word
-one byte on and every tested run untested, which the model must refuse for
-some plan. Run against
-emitters mutated to keep `held` into a region, and to keep a word past the
-checked bytes, the check reports each.
+Where the code reads its bytes is not decided here: `Wire_gen.Ir.wf`
+checks every load and store of every module Wire_gen lowers lies inside a
+window a guard tested, and `make prove` (`proofs/fstar-gen`) proves the
+walks of its codecs in bounds and equal to 3d.exe's parser.
+
+The control swaps the branches of every tree and widens every range by
+one, which the model must refuse for some plan.
 
 `EVERPARSE` defaults to `~/.local/everparse`, an EverParse from v2026.10.27
 (F* 2026.10.25~dev, Z3 5.3.0); the sources use its F*'s syntax and
@@ -153,7 +108,7 @@ built-in integer `*`, so an older one no longer checks them.
 - `Plan.Proof.o1_preserves`: with and without O1 and the shared words,
   the same answer.
 - Shared words (M5, `Plan.Proof.prefix_words`): each word
-  `Emitter.shared_words` keeps for a prefix lies in `[lo, hi]`, `lo` the
+  `Wire_gen.Wide_loads.shared_words` keeps for a prefix lies in `[lo, hi]`, `lo` the
   window's start for a prefix at a constant offset and the prefix's address
   otherwise, `hi` the end of the bytes the last check covered
   (`extent at known`), so its 8 bytes are in the window; every field a word
@@ -171,9 +126,9 @@ built-in integer `*`, so an older one no longer checks them.
   `sum_of_ok`, `sum_fails_ok`), and `Plan.Proof.cancelled_ok`: the
   cancelled test `lhs > rhs` holds exactly when `pos + size > limit`.
 - `Plan.Word.word_field`: a field of `m` bytes read out of a shared 64-bit
-  big-endian load, as `Emitter.unsigned` writes it, equals the narrow
+  big-endian load, as `Lower_walk_terms.unsigned` writes it, equals the narrow
   big-endian load; `u16_be_low`, `u16_be_high`, `u16_le_low`, `u16_le_high`
-  do the same for `Emitter.u16_in_word`; `word_range` proves the range test
+  do the same for `Lower_walk_terms.u16_in_word`; `word_range` proves the range test
   of c35f9b0e (`version = 4 && ihl >= 5` is the byte in `[0x45, 0x4f]`).
 - `Plan.Frames.cursor_loop`: the cursor loop of 73591041 visits the same
   frames as the counted loop it replaced; `frames_in_buffer`: behind the
@@ -211,7 +166,7 @@ built-in integer `*`, so an older one no longer checks them.
 - `Plan.Join.join_correct`: the code after a dispatch written once, in a
   join every case jumps to with the position it ended at (`Joined`), walks
   from the state before the cases, its position a fresh variable `e` and
-  no byte known (`join_state`, Emitter.define_join), and accepts what the
+  no byte known (`join_state`, `Lower_walk.join_point`), and accepts what the
   codec accepts from that position, binding the same values and `e`, never
   faulting. Its premises are that the case bound only variables the walk
   before it had not, which `wf` gives, and that the walk's ranges name only
@@ -232,7 +187,7 @@ built-in integer `*`, so an older one no longer checks them.
 - `Plan.Expr.range_sound`: a range the model gives an expression holds of
   its value, which stays in the native int. A quotient or a remainder
   (`quot`, `rem`) is OCaml's, rounded towards zero, and 0 where the divisor
-  is 0, as `Emitter.divide` writes it. Its range is `Planner.range`'s: for
+  is 0, as `Lower_walk_terms.unsigned_divide` writes it. Its range is `Wire_gen.Plan.range`'s: for
   a dividend that is not negative, `[lo / hi', hi / lo']` and
   `[0, min hi (hi' - 1)]` by a positive divisor, and `[0, hi]` by one that
   may be 0. A span whose size divides is then left to the next check, or
@@ -259,28 +214,29 @@ built-in integer `*`, so an older one no longer checks them.
 
 ## How the model maps to the code
 
-The functions are those of `lib/ocaml/emitter.ml` and `planner.ml` on the
-O1 lane's branch at 114c5dc3; this branch starts before it.
+The functions are those of `lib/gen/plan.ml` and of the lowering of a walk,
+`lib/gen/lower_walk.ml`, `lower_walk_leaves.ml` and `lower_walk_terms.ml`,
+named below without their `Wire_gen.` prefix.
 
 | Model | Code |
 | --- | --- |
-| `Plan.Scan.node`: `Prefix`, `Span`, `Test`, `Tail`, `Gate`, `Region`, `Join`, `Close` | `Planner` nodes `Prefix`, `Span`, `Test`, `Tail`, `Gate` runs and `Region`; `Join` marks where `Emitter.dispatch` joins, `Close` where a region's contents end |
-| `tail_size`, `zeros`, `nul_end`, `bind_tail` | `Emitter.tail`, `Wire_runtime.Unchecked.zeros` and `nul_end`, the range `Planner.tail` gives a tail's size |
-| `exec` | `Emitter.walk` / `step` |
-| `win`, `frame` | the walk's `base` and `limit`, and those `step`'s `Region` case restores |
-| `ahead`, the `Prefix` guard, `known` | `Emitter.ahead`, `Emitter.bound`, the `known` field |
-| `choose`, `load_words`, `prefix_reads`, `held` | `Emitter.shared_words`, `Emitter.load_words`, `Emitter.prefix`, the `held` field |
-| `from_words`, `word_field` | `Emitter.unsigned` with a word (`Boxed`) |
-| `span_size`, `outside`, `room_expr` | `Emitter.span`, `Emitter.outside` |
-| `cancelled`, `pos_sum` | `Emitter.cancelled`, `Emitter.pos_sum` |
-| `checks_next`, `hoisted`, the `Gate` case | `Emitter.checks_next`, `Emitter.hoisted`, `Emitter.hoist_bound` |
-| `end_range`, `size_range`, `bind_span` | `Emitter.end_range`, `Emitter.bind_span` |
-| `region_range`, `ends_exact`, `region_start` | the `lo, hi` of `Emitter.step`'s `Region` case, `Emitter.close_region`, `Emitter.region_start` |
-| `nonnegative`, `refine`, `range` | `Planner.nonnegative_in`, `Planner.refined`, `Planner.range` / `corners` |
-| `quot`, `rem`, `divides_plain`, `Low` | `Emitter.divide`, its test of `Planner.range`, `Emitter.expr`'s casts |
-| `Plan.Sum` | `Planner.sum_*` |
-| `ev` | `Wire_runtime.Arith` (checked); plain code where `fits` |
-| `Plan.Index`: `index_loop`, `next`, `known`, `known_u`, `within`, `unrolled` | `Scan_module.pp_index_frames`, `pp_index_next`, its OCaml and OxCaml tests, `_within`, `pp_fold_step_index_plain` |
+| `Plan.Scan.node`: `Prefix`, `Span`, `Test`, `Tail`, `Gate`, `Region`, `Join`, `Close` | `Wire_gen.Plan` nodes `Prefix`, `Span`, `Test`, `Tail`, `Gate` runs and `Region`; `Join` marks where `Lower_walk.dispatch` joins, `Close` where a region's contents end |
+| `tail_size`, `zeros`, `nul_end`, `bind_tail` | `Lower_walk_leaves.tail`, `Wire_runtime.Unchecked.zeros` and `nul_end`, the range `Wire_gen.Plan.tail` gives a tail's size |
+| `exec` | `Lower_walk.walk` / `step` |
+| `win`, `frame` | the walk's `base` and `limit`, and those `Lower_walk.region` restores |
+| `ahead`, the `Prefix` guard, `known` | `Lower_walk_leaves.ahead`, `Lower_walk_terms.bound`, the `known` field |
+| `choose`, `load_words`, `prefix_reads`, `held` | `Wide_loads.shared_words`, `Lower_walk_leaves.load_words`, `Lower_walk_leaves.prefix`, the `held` field |
+| `from_words`, `word_field` | `Lower_walk_terms.unsigned` with a word (`Boxed`) |
+| `span_size`, `outside`, `room_expr` | `Lower_walk_leaves.span`, `Lower_walk.outside` |
+| `cancelled`, `pos_sum` | `Lower_walk_leaves.cancelled`, `Lower_walk_leaves.pos_sum` |
+| `checks_next`, `hoisted`, the `Gate` case | `Lower_walk.checks_next`, `Dispatch_tree.hoisted`, `Lower_walk.hoist` |
+| `end_range`, `size_range`, `bind_span` | `Lower_walk_leaves.end_range`, `Lower_walk_leaves.span` |
+| `region_range`, `ends_exact`, `region_start` | the `lo, hi` of `Lower_walk.region`, its test of where the contents end (`close`), `Lower_walk.region_start` |
+| `nonnegative`, `refine`, `range` | `Wire_gen.Plan.nonnegative_in`, `Wire_gen.Plan.refined`, `Wire_gen.Plan.range` / `corners` |
+| `quot`, `rem`, `divides_plain`, `Low` | `Lower_walk_terms.unsigned_divide`, its test of `Wire_gen.Plan.range`, `Lower_walk_terms.expr`'s casts |
+| `Plan.Sum` | `Wire_gen.Plan.sum_*` |
+| `ev` | the overflow tests `Print_ocaml` writes for an `Ir.Checked` operation; plain code where `fits` |
+| `Plan.Index`: `index_loop`, `next`, `known`, `known_u`, `within`, `unrolled` | `Lower_loops.index_main`, `index_next`, `index_known`, `_within`, `index_plain` |
 
 ## What is assumed
 
@@ -292,10 +248,10 @@ O1 lane's branch at 114c5dc3; this branch starts before it.
   `int64` is a 64-bit pattern, `Int64.shift_right_logical` shifts it as
   unsigned, `Int64.to_int` keeps its low 63 bits. `Plan.Word` states these
   as `FStar.UInt` operations (`ocaml_*`) and proves the word extraction and
-  `Planner.word_range`'s `lor` on them.
+  `Wire_gen.Plan.word_range`'s `lor` on them.
 - A window is no longer than `Sys.max_string_length` (it lies in a
   `Bytes`). The constant the emitter adds at generation time, `p.at +
-  need`, goes through `Planner.extent` (1883d145), which stops at
+  need`, goes through `Wire_gen.Plan.extent` (1883d145), which stops at
   `Sys.max_string_length + 1`: where a run of prefixes needs more, the
   check rejects every frame, as the codec does, so a run needs no bound.
 - The top window lies in the buffer, so adding a window's base cannot
@@ -333,7 +289,7 @@ O1 lane's branch at 114c5dc3; this branch starts before it.
 - That the walk's ranges name only variables it bound, the premise
   `join_correct` takes: `inv` does not carry it, so it is not proved of
   the state `exec` reaches before a dispatch.
-- `Planner.nonnegative_in` beyond a range or a passed `a >= b`; products in
+- `Wire_gen.Plan.nonnegative_in` beyond a range or a passed `a >= b`; products in
   ranges (the planner bounds them by their corners, the model does not).
 - That a walk reads a field loaded ahead of it from the variable the loop
   bound instead of loading it: `make plans` checks the loop loads the field
@@ -360,37 +316,21 @@ O1 lane's branch at 114c5dc3; this branch starts before it.
   keep the model's unsigned range; whether a
   run of optional fields always runs a case is not decided, both readings
   are walked.
-- Which divisions the emitter wrote with no test of the divisor:
-  `Wire_ocaml.Plan.decisions` does not report it, so `make plans` checks
-  the bounds decided on a quotient's range, not that choice.
+- Which divisions the emitter writes with no test of the divisor:
+  `make plans` does not check that choice.
   `divides_plain_ok` is the rule over the model's ranges; the emitter
-  decides on `Planner.range`, which bounds more expressions. A quotient or
+  decides on `Wire_gen.Plan.range`, which bounds more expressions. A quotient or
   a remainder with an operand that may be negative has no range in the
   model, and the 64-bit unsigned division of a value past the native int
-  (`Emitter.wide`) is not modelled.
-- That a `sizeof` is the constant 3D gives it (`Planner.sizeof_this`): the
+  (`Lower_walk_terms.wide`) is not modelled.
+- That a `sizeof` is the constant 3D gives it (`Wire_gen.Plan.sizeof_this`): the
   plan holds the literal, and the differential tests compare it.
 - The int64 form of the step scanner (`Boxed`) runs `exec` over
   mathematical integers: `Plan.Values` proves each operation the emitter
   writes holds the value `exec` computes, operation by operation, but
   `exec` is not run over patterns. The `int` form's sign extension on
-  63 bits (`Sys.int_size - w`) and Wire_runtime.Arith's overflow tests
-  are not proved; `ev` assumes the latter.
-
-## Next proof targets
-
-`Wire_ocaml.Plan.decisions` hands out decisions the model has no notion of
-yet; each is the next thing to model and check against the plans.
-
-- Cuts (`Cut`): a function cut out of a walk keeps its window and the
-  bytes known there. `Emitter.cut` walks the rest with the walk's own
-  state, so in the model a cut is the identity on `exec`, and what it can
-  break lies outside the plan: a variable its body reads that is not one
-  of its parameters, or one a parameter shadows, is a property of the
-  text. The decision carries no position, so `make plans` cannot tie its
-  `known` to the model's walk at the same place; that needs the position
-  in `Decision.Cut` and the model's walk to report its state before each
-  node.
+  63 bits (`Sys.int_size - w`) and the overflow tests of a checked
+  operation are not proved; `ev` assumes the latter.
 
 ## Past defects
 
@@ -437,7 +377,7 @@ at offset 2. `bind_span_ok` then fails: the invariant
 `position + known <= len` no longer holds after a span.
 
 The mutants `word-past-check`, `word-before-window` and `held-leak` take
-out of `Emitter.shared_words` and the region walk, in turn, the test that
+out of `Wire_gen.Wide_loads.shared_words` and the region walk, in turn, the test that
 a word ends by the last checked byte, the `max lo` that keeps it from
 starting before the window or the prefix, and the clearing of `held` on
 entering a region. Each makes `Plan.Proof` fail, and its witness runs the

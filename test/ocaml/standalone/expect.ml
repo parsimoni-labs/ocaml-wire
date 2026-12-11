@@ -32,7 +32,7 @@ let ok what = function
   | Error e -> Fmt.failwith "%s: %a" what Error.pp e
 
 (* A record decoded from [good] and encoded again gives back [good]; a buffer
-   one byte short is refused. *)
+   one byte short and a negative offset are the end of input. *)
 let round_trip what ~size ~decode ~encode good =
   let buf = bytes_of good in
   let out = Bytes.make size '\000' in
@@ -41,7 +41,11 @@ let round_trip what ~size ~decode ~encode good =
   parse_error (what ^ ": short") ~at:0
     (Unexpected_eof { expected = size; got = size - 1 })
     (decode (Bytes.sub buf 0 (size - 1)) 0);
-  invalid (what ^ ": negative offset") (fun () -> decode buf (-1))
+  parse_error
+    (what ^ ": negative offset")
+    ~at:(-1)
+    (Unexpected_eof { expected = size; got = 0 })
+    (decode buf (-1))
 
 (* The generated sources in the current directory name nothing of wire's but
    wire.runtime. *)

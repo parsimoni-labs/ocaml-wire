@@ -56,10 +56,10 @@ let value_reader label (Fuzz_gen.Pack g as p) ppf =
     match kind with
     | Wire.Private.Everparse.Raw.Int -> Fmt.str "Int64.of_int a%d" i
     | Int64 -> Fmt.str "a%d" i
-    | Float32 | Float64 | Bool | String | Unit ->
+    | Float32 | Float64 | Offset ->
         Fmt.failwith
-          "gen_diff: %s field %s is compared by value, but the FFI hands it \
-           back as a non-integer"
+          "gen_diff: %s field %s is compared by value, but the FFI hands back \
+           a float or the field's offset"
           label name
   in
   let arg ppf (i, name, _) =
@@ -383,8 +383,8 @@ let oracle ~set schema_dir units entries =
       Fmt.pf ppf "]@.";
       Format.pp_print_flush ppf ())
 
-(* The structured cases, each with its visitor members under their own
-   name. *)
+(* The structured cases, each with its visitor members under their OCaml
+   label, as a fold hands them out and the case projects its values. *)
 let scanners schema_dir =
   let units =
     List.map
@@ -392,7 +392,9 @@ let scanners schema_dir =
         let schema = Wire.Everparse.project ~mode:`Ffi c.codec in
         ( schema,
           standalone c.codec,
-          List.map (fun (n, bits) -> (n, n, bits)) (scalar_members schema),
+          List.map
+            (fun (n, bits) -> (n, Wire.Private.Names.ocaml_label n, bits))
+            (scalar_members schema),
           output_params c.codec ))
       Diff_codecs.scan_cases
   in

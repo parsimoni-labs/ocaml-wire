@@ -707,17 +707,19 @@ let rec case_pattern loc v p locals =
 let closure cname env e =
   match e.pexp_desc with
   | Pexp_function (params, _, Pfunction_body body) ->
+      (* A locally abstract type, as [(type a)], only types the
+         parameters after it: the walk does not read types. *)
       let params =
-        List.map
+        List.filter_map
           (fun p ->
             match p.pparam_desc with
-            | Pparam_val (((Nolabel | Labelled _) as l), None, pat) -> (l, pat)
+            | Pparam_val (((Nolabel | Labelled _) as l), None, pat) ->
+                Some (l, pat)
             | Pparam_val (Optional l, _, _) ->
                 fail_unsupported p.pparam_loc "optional parameter ?%s" l
             | Pparam_val (_, Some _, _) ->
                 fail_unsupported p.pparam_loc "parameter with a default"
-            | Pparam_newtype _ ->
-                fail_unsupported p.pparam_loc "locally abstract type parameter")
+            | Pparam_newtype _ -> None)
           params
       in
       Closure { cname; params; body; locals = env.locals; scope = env.scope }
@@ -1626,7 +1628,11 @@ let declared ctx = List.rev ctx.declared
 let checks ctx = List.rev ctx.checks
 let set_disabled ctx d = ctx.disabled <- d
 
+(* A contract on a name the module does not define would leave every call
+   walked, which only shows as a walk that does not end. *)
 let add_contract ctx name pre =
+  if not (Hashtbl.mem ctx.globals name) then
+    Fmt.invalid_arg "add_contract: %s is not a top-level function" name;
   ctx.contracts <- (name, parse_expression pre) :: ctx.contracts
 
 let loads ctx = ctx.loads

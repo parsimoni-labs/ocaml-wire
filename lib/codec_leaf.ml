@@ -25,9 +25,9 @@ let[@inline] bytes_from input_end off =
   let stop = Input_end.to_int input_end in
   if off < 0 || off > stop then 0 else stop - off
 
-(* A record of [min_size] bytes at [off] does not fit before [input_end]. *)
+(* A record of [min_size] bytes at [off] does not fit before [input_end]:
+   the end of input at [off], a negative one included. *)
 let frame_error min_size input_end off =
-  if off < 0 then Errors.negative_offset off;
   raise_eof ~at:off ~expected:min_size ~got:(bytes_from input_end off)
 
 (* The structural bounds check decode runs before reading any field: the buffer
@@ -405,133 +405,175 @@ let enum_encode_check ~name ~cases ~closed ~to_int =
     let valid = Types.enum_values cases in
     fun v -> Types.check_enum_encode ~name ~valid (to_int v)
 
-(* No reader exists for this shape. [Codec.get] is the only caller that can
-   reach it, since every field the record decoder reads has a case in the table
-   below, and [get] documents [Invalid_argument]. Refuse while the accessor is
-   being staged rather than let a [Failure] escape from inside it on every
-   read. *)
+(* No reader exists for this shape: [Gen.with_field_reader] refuses it while
+   the accessor is staged. *)
 let no_field_reader : type a b. a typ -> b =
  fun typ ->
   Fmt.invalid_arg "Gen.with_field_reader: no reader for %s" (field_shape typ)
 
-(** Build a direct field reader that reads at a fixed offset. No tuples, no refs
-    \- just pure value read. Caller must ensure the buffer is large enough. *)
-let rec build_field_reader_ctx : type a.
-    a typ -> int -> Types.eval_ctx -> Input_end.t -> bytes -> int -> a =
+(* The reader of a number at a fixed offset, with no bounds check of its
+   own; [None] for any other type. *)
+let number_reader_ctx : type a.
+    a typ -> int -> (Types.eval_ctx -> Input_end.t -> bytes -> int -> a) option
+    =
  fun typ field_off ->
   match typ with
-  | Uint8 -> fun _runtime _input_end buf base -> UInt8.get buf (base + field_off)
+  | Uint8 ->
+      Some
+        (fun _runtime _input_end buf base -> UInt8.get buf (base + field_off))
   | Uint16 Little ->
-      fun _runtime _input_end buf base -> UInt16.le buf (base + field_off)
+      Some
+        (fun _runtime _input_end buf base -> UInt16.le buf (base + field_off))
   | Uint16 Big ->
-      fun _runtime _input_end buf base -> UInt16.be buf (base + field_off)
+      Some
+        (fun _runtime _input_end buf base -> UInt16.be buf (base + field_off))
   | Uint32 Little ->
-      fun _runtime _input_end buf base -> UInt32.le buf (base + field_off)
+      Some
+        (fun _runtime _input_end buf base -> UInt32.le buf (base + field_off))
   | Uint32 Big ->
-      fun _runtime _input_end buf base -> UInt32.be buf (base + field_off)
+      Some
+        (fun _runtime _input_end buf base -> UInt32.be buf (base + field_off))
   | Uint64 Little ->
-      fun _runtime _input_end buf base -> UInt64.le buf (base + field_off)
+      Some
+        (fun _runtime _input_end buf base -> UInt64.le buf (base + field_off))
   | Uint64 Big ->
-      fun _runtime _input_end buf base -> UInt64.be buf (base + field_off)
-  | Int8 -> fun _runtime _input_end buf base -> SInt8.get buf (base + field_off)
+      Some
+        (fun _runtime _input_end buf base -> UInt64.be buf (base + field_off))
+  | Int8 ->
+      Some
+        (fun _runtime _input_end buf base -> SInt8.get buf (base + field_off))
   | Int16 Little ->
-      fun _runtime _input_end buf base -> SInt16.le buf (base + field_off)
+      Some
+        (fun _runtime _input_end buf base -> SInt16.le buf (base + field_off))
   | Int16 Big ->
-      fun _runtime _input_end buf base -> SInt16.be buf (base + field_off)
+      Some
+        (fun _runtime _input_end buf base -> SInt16.be buf (base + field_off))
   | Int32 Little ->
-      fun _runtime _input_end buf base -> SInt32.le buf (base + field_off)
+      Some
+        (fun _runtime _input_end buf base -> SInt32.le buf (base + field_off))
   | Int32 Big ->
-      fun _runtime _input_end buf base -> SInt32.be buf (base + field_off)
+      Some
+        (fun _runtime _input_end buf base -> SInt32.be buf (base + field_off))
   | Int64 Little ->
-      fun _runtime _input_end buf base ->
-        Bytes.get_int64_le buf (base + field_off)
+      Some
+        (fun _runtime _input_end buf base ->
+          Bytes.get_int64_le buf (base + field_off))
   | Int64 Big ->
-      fun _runtime _input_end buf base ->
-        Bytes.get_int64_be buf (base + field_off)
+      Some
+        (fun _runtime _input_end buf base ->
+          Bytes.get_int64_be buf (base + field_off))
   | Float32 Little ->
-      fun _runtime _input_end buf base ->
-        Float32.of_bits (Bytes.get_int32_le buf (base + field_off))
+      Some
+        (fun _runtime _input_end buf base ->
+          Float32.of_bits (Bytes.get_int32_le buf (base + field_off)))
   | Float32 Big ->
-      fun _runtime _input_end buf base ->
-        Float32.of_bits (Bytes.get_int32_be buf (base + field_off))
+      Some
+        (fun _runtime _input_end buf base ->
+          Float32.of_bits (Bytes.get_int32_be buf (base + field_off)))
   | Float64 Little ->
-      fun _runtime _input_end buf base ->
-        Int64.float_of_bits (Bytes.get_int64_le buf (base + field_off))
+      Some
+        (fun _runtime _input_end buf base ->
+          Int64.float_of_bits (Bytes.get_int64_le buf (base + field_off)))
   | Float64 Big ->
-      fun _runtime _input_end buf base ->
-        Int64.float_of_bits (Bytes.get_int64_be buf (base + field_off))
+      Some
+        (fun _runtime _input_end buf base ->
+          Int64.float_of_bits (Bytes.get_int64_be buf (base + field_off)))
   | Uint_var { size = Int n; endian } ->
-      fun _runtime _input_end buf base ->
-        Uint_var.read endian buf (base + field_off) n
+      Some
+        (fun _runtime _input_end buf base ->
+          Uint_var.read endian buf (base + field_off) n)
+  | _ -> None
+
+(* A direct field reader at a fixed offset, with no bounds check of its own:
+   the caller has checked the frame. [None] for a shape with none, which only
+   the compiled record reads. *)
+let rec field_reader_ctx : type a.
+    a typ -> int -> (Types.eval_ctx -> Input_end.t -> bytes -> int -> a) option
+    =
+ fun typ field_off ->
+  match typ with
   | Byte_array { size = Int n } ->
-      const_span_reader ~field_off n (fun _runtime _input_end buf base ->
-          Bytes.sub_string buf (base + field_off) n)
+      Some
+        (const_span_reader ~field_off n (fun _runtime _input_end buf base ->
+             Bytes.sub_string buf (base + field_off) n))
   | Byte_array_where { size = Int n; elt_var; cond; test } ->
       let read = refined_span_reader ~elt_var ~cond ~test in
-      const_span_reader ~field_off n (fun _runtime _input_end buf base ->
-          read buf ~first:(base + field_off) ~len:n)
+      Some
+        (const_span_reader ~field_off n (fun _runtime _input_end buf base ->
+             read buf ~first:(base + field_off) ~len:n))
   | Byte_slice { size = Int n } ->
-      const_span_reader ~field_off n (fun _runtime _input_end buf base ->
-          Slice.make_or_eod buf ~first:(base + field_off) ~length:n)
+      Some
+        (const_span_reader ~field_off n (fun _runtime _input_end buf base ->
+             Slice.make_or_eod buf ~first:(base + field_off) ~length:n))
   (* The region is fixed, so the field compiles on this path like any other
      constant span; the value is the bytes up to the NUL within it, and
      [zeroterm_nul_pos] refuses a region with no terminator. *)
   | Zeroterm_at_most { size = Int n } ->
-      const_span_reader ~field_off n (fun _runtime _input_end buf base ->
-          let first = base + field_off in
-          let nul = zeroterm_nul_pos buf ~first ~limit:(first + n) in
-          Bytes.sub_string buf first (nul - first))
-  | Where { inner; _ } -> build_field_reader_ctx inner field_off
+      Some
+        (const_span_reader ~field_off n (fun _runtime _input_end buf base ->
+             let first = base + field_off in
+             let nul = zeroterm_nul_pos buf ~first ~limit:(first + n) in
+             Bytes.sub_string buf first (nul - first)))
+  | Where { inner; _ } -> field_reader_ctx inner field_off
   | Enum { base; cases; closed; _ } ->
-      let read = build_field_reader_ctx base field_off in
-      let check =
-        enum_check ~base ~to_int:(Types.int_of_exn base) cases closed
-      in
-      fun runtime input_end buf base ->
-        check ~at:(base + field_off) (read runtime input_end buf base)
+      Option.map
+        (fun read ->
+          let check =
+            enum_check ~base ~to_int:(Types.int_of_exn base) cases closed
+          in
+          fun runtime input_end buf base ->
+            check ~at:(base + field_off) (read runtime input_end buf base))
+        (field_reader_ctx base field_off)
   | Map { inner; decode; index_bound; _ } ->
-      let read = build_field_reader_ctx inner field_off in
-      let decode = Types.map_decode ~index_bound decode in
-      fun runtime input_end buf base ->
-        decode ~at:(base + field_off) (read runtime input_end buf base)
-  | Unit -> fun _runtime _input_end _buf _base -> ()
+      Option.map
+        (fun read ->
+          let decode = Types.map_decode ~index_bound decode in
+          fun runtime input_end buf base ->
+            decode ~at:(base + field_off) (read runtime input_end buf base))
+        (field_reader_ctx inner field_off)
+  | Unit -> Some (fun _runtime _input_end _buf _base -> ())
   (* A fixed-size sub-record / sub-codec as an array or nested element: decode
      it at the element offset. The element must be fixed-width (the Array case
      already gates on [field_wire_size]), so the sub-codec is too. *)
   | Codec { codec_decode; _ } ->
-      fun runtime input_end buf base ->
-        codec_decode runtime input_end buf (base + field_off)
+      Some
+        (fun runtime input_end buf base ->
+          codec_decode runtime input_end buf (base + field_off))
   | Array { len = Int n; elem; seq = Seq_map s } -> (
-      match field_wire_size elem with
-      | Some elem_sz ->
-          let read_elem = build_field_reader_ctx elem 0 in
-          fun runtime input_end buf base ->
-            let acc = Stdlib.ref s.empty in
-            for i = 0 to n - 1 do
-              let v =
-                read_elem runtime input_end buf
-                  (base + field_off + (i * elem_sz))
-              in
-              acc := s.add !acc v
-            done;
-            s.finish !acc
-      | None -> no_field_reader typ)
-  (* A statically gated optional is transparent: present is the inner at the
-     same offset, absent is no bytes at all and the value is fixed. That is
-     what [compile_optional] / [compile_optional_or] read on the decode path,
-     so an accessor over the same field agrees with {!decode}. A runtime gate
-     is not readable here: deciding presence means evaluating an expression
-     over sibling fields, which only the compiled record plan holds. *)
+      match (field_wire_size elem, field_reader_ctx elem 0) with
+      | Some elem_sz, Some read_elem ->
+          Some
+            (fun runtime input_end buf base ->
+              let acc = Stdlib.ref s.empty in
+              for i = 0 to n - 1 do
+                let v =
+                  read_elem runtime input_end buf
+                    (base + field_off + (i * elem_sz))
+                in
+                acc := s.add !acc v
+              done;
+              s.finish !acc)
+      | _ -> None)
+  (* A statically gated optional is transparent, as [compile_optional] reads
+     it: the inner at the same offset, or no bytes and a fixed value. A runtime
+     gate reads sibling fields, which only the compiled record holds. *)
   | Optional { present = Bool true; inner } ->
-      let read = build_field_reader_ctx inner field_off in
-      fun runtime input_end buf base -> Some (read runtime input_end buf base)
+      Option.map
+        (fun read runtime input_end buf base ->
+          Some (read runtime input_end buf base))
+        (field_reader_ctx inner field_off)
   | Optional { present = Bool false; _ } ->
-      fun _runtime _input_end _buf _base -> None
+      Some (fun _runtime _input_end _buf _base -> None)
   | Optional_or { present = Bool true; inner; _ } ->
-      build_field_reader_ctx inner field_off
+      field_reader_ctx inner field_off
   | Optional_or { present = Bool false; default; _ } ->
-      fun _runtime _input_end _buf _base -> default
-  | _ -> no_field_reader typ
+      Some (fun _runtime _input_end _buf _base -> default)
+  | _ -> number_reader_ctx typ field_off
+
+let build_field_reader_ctx typ field_off =
+  match field_reader_ctx typ field_off with
+  | Some read -> read
+  | None -> no_field_reader typ
 
 (* [eval_ctx] is necessary for parameter-dependent layouts, but routing every
    fixed scalar access through it costs an extra argument and a match per read.

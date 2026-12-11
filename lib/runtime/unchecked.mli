@@ -70,3 +70,6 @@ val nul_end : bytes -> int -> int -> int
 
 val blit_string : string -> bytes -> int -> unit
 (** [blit_string s buf off] copies [s] into [buf] at [off]. *)
+
+val sub_string : bytes -> int -> int -> string
+(** [sub_string buf off n] is a copy of the [n] bytes at [off]. *)

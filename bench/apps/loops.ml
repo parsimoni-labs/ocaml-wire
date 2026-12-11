@@ -5,8 +5,8 @@
    checked once ([check], at its offset, as [View.check] takes one)
    and then read through the accessors of its view, plain checked indexing,
    and a record that fails its check ends the loop, as the Rust rows' [break]
-   does. A record is written by [write], which takes its fields' values and
-   tests the range of each bitfield. A record's size is the generated
+   does. A record is written by [encode] of a record built where it is
+   written, which tests the range of each bitfield. A record's size is the generated
    module's [min_size] and a gateway packet [P.min_size + 64] bytes
    ([Gateway_workload.pkt_size]), as the Rust rows' [PKT_SIZE] is, so the
    compiler folds both. *)
@@ -73,8 +73,17 @@ let restamp buf n out =
         let route = Routing_workload.route_of_apid apid in
         let seq = seqs.(route) in
         seqs.(route) <- (seq + 1) land 0x3FFF;
-        P.write out ~off:!off ~version:0 ~type_:0 ~sechdrflag:1 ~apid
-          ~seqflags:3 ~seqcount:seq ~datalength:dlen;
+        P.encode
+          {
+            version = 0;
+            type_ = 0;
+            sechdrflag = 1;
+            apid;
+            seqflags = 3;
+            seqcount = seq;
+            datalength = dlen;
+          }
+          out ~off:!off;
         off := !off + hdr + (dlen :> int) + 1;
         incr i
     | Error _ -> i := n
@@ -90,15 +99,34 @@ let frame n out =
   let carry = ref 0 and p = ref 0 in
   for f = 0 to n - 1 do
     let base = f * cadu_size in
-    F.write out ~off:base ~version:0 ~scid:0x1FF ~vcid:(f land 7) ~ocfflag:1
-      ~mccount:(f land 0xFF)
-      ~vccount:((f lsr 3) land 0xFF)
-      ~sechdrflag:0 ~syncflag:0 ~packetorder:0 ~seglenid:3 ~firsthdrptr:!carry;
+    F.encode
+      {
+        version = 0;
+        scid = 0x1FF;
+        vcid = f land 7;
+        ocfflag = 1;
+        mccount = f land 0xFF;
+        vccount = (f lsr 3) land 0xFF;
+        sechdrflag = 0;
+        syncflag = 0;
+        packetorder = 0;
+        seglenid = 3;
+        firsthdrptr = !carry;
+      }
+      out ~off:base;
     let off = ref (base + hdr + !carry) in
     while !off + pkt_size <= base + cadu_size do
-      P.write out ~off:!off ~version:0 ~type_:0 ~sechdrflag:1
-        ~apid:(!p land 0x7FF) ~seqflags:3 ~seqcount:(!p land 0x3FFF)
-        ~datalength:dlen;
+      P.encode
+        {
+          version = 0;
+          type_ = 0;
+          sechdrflag = 1;
+          apid = !p land 0x7FF;
+          seqflags = 3;
+          seqcount = !p land 0x3FFF;
+          datalength = dlen;
+        }
+        out ~off:!off;
       off := !off + pkt_size;
       incr p
     done;
@@ -116,7 +144,7 @@ let frame_loss buf =
 
 (* The ITCH handler over the generated modules: [iter] of the framed
    messages, which hands [f] the case of each, its fields through the
-   accessors of the case's view, and [write] of an OUCH Enter Order on an
+   accessors of the case's view, and [encode] of an OUCH Enter Order on an
    execution of a watched stock; the book and the rest are those of the
    [Wire.Codec] row. *)
 
@@ -133,20 +161,24 @@ let send t s ~shares ~price =
   let b = W.book t in
   let order_token = W.token t in
   let off = W.order t in
-  O.write (W.out t) ~off
-    ~message_type:(Wire_runtime.UInt8.v (Char.code 'O'))
-    ~order_token
-    ~side:(Wire_runtime.UInt8.v (W.opposite (W.side b s)))
-    ~shares:(Wire_runtime.UInt32.of_int shares)
-    ~stock:(W.stock t s)
-    ~price:(Wire_runtime.UInt32.of_int price)
-    ~time_in_force:Wire_runtime.UInt32.zero ~firm:"WIRE"
-    ~display:(Wire_runtime.UInt8.v (Char.code 'Y'))
-    ~capacity:(Wire_runtime.UInt8.v (Char.code 'P'))
-    ~intermarket_sweep:(Wire_runtime.UInt8.v (Char.code 'N'))
-    ~minimum_quantity:Wire_runtime.UInt32.zero
-    ~cross_type:(Wire_runtime.UInt8.v (Char.code 'N'))
-    ~customer_type:(Wire_runtime.UInt8.v (Char.code 'N'))
+  O.encode
+    {
+      message_type = Wire_runtime.UInt8.v (Char.code 'O');
+      order_token;
+      side = Wire_runtime.UInt8.v (W.opposite (W.side b s));
+      shares = Wire_runtime.UInt32.of_int shares;
+      stock = W.stock t s;
+      price = Wire_runtime.UInt32.of_int price;
+      time_in_force = Wire_runtime.UInt32.zero;
+      firm = "WIRE";
+      display = Wire_runtime.UInt8.v (Char.code 'Y');
+      capacity = Wire_runtime.UInt8.v (Char.code 'P');
+      intermarket_sweep = Wire_runtime.UInt8.v (Char.code 'N');
+      minimum_quantity = Wire_runtime.UInt32.zero;
+      cross_type = Wire_runtime.UInt8.v (Char.code 'N');
+      customer_type = Wire_runtime.UInt8.v (Char.code 'N');
+    }
+    (W.out t) ~off
 
 let executed t s ~shares ~price =
   if W.watched t s then send t s ~shares ~price;

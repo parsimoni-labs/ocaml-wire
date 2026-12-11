@@ -300,7 +300,9 @@ let expr_cases =
     ("sizeof", sizeof uint32be, "data (4 bytes)");
     ("sizeof of a variable type", sizeof (byte_array ~size:len_ref), "sizeof");
     ("sizeof_this", Expr.(len_ref - sizeof_this), "len - sizeof(this)");
-    ("field_pos", Expr.(len_ref + field_pos), "len + field_pos");
+    ( "field_pos",
+      Expr.(len_ref + Wire.Private.Types.field_pos),
+      "len + field_pos" );
     ("negative literal", Expr.(len_ref + int (-1)), "-1");
   ]
 

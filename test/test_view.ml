@@ -340,6 +340,95 @@ let test_get_window () =
         (View.get v Codec.(note / w_text)))
     [ ""; "zz"; "\000\000zz"; "\000\000\000" ]
 
+(* A record of variable size whose sub-record does not fit its window: the
+   check of the window names the first check that fails on a field that fits,
+   as the check and the decode of a copy of the window name it. *)
+let w_inner =
+  Codec.v "WInner"
+    (fun a b -> (a, b))
+    Codec.
+      [
+        Field.v "a" uint8 ~where:(fun a -> Expr.(Field.ref a <= int 200)) $ fst;
+        Field.v "b" uint32 $ snd;
+      ]
+
+let w_outer =
+  Codec.v "WOuter"
+    (fun h i -> (h, i))
+    Codec.
+      [
+        Field.v "h" (nested ~size:(int 1) uint8) $ fst;
+        Field.v "i" (codec w_inner) $ snd;
+      ]
+
+(* The composition the fuzzer refused it on: a bitpack in a region, then a
+   record of eight scalars whose seventh holds 243 where it allows 200. *)
+let w_pack =
+  let a = Field.v "a" (bits ~bit_order:Msb_first ~width:5 U8) in
+  let b = Field.v "b" (bits ~bit_order:Msb_first ~width:5 U8) in
+  Codec.v "WPack" (fun a b -> (a, b)) Codec.[ a $ fst; b $ snd ]
+
+let w_wide =
+  let rng =
+    Field.v "c6" uint8 ~where:(fun r ->
+        Expr.(Field.ref r >= int 0 && Field.ref r <= int 200))
+  in
+  Codec.v "WWide"
+    (fun a b c d e f g h -> (a, b, c, d, e, f, g, h))
+    Codec.
+      [
+        (Field.v "c0" uint8 $ fun (a, _, _, _, _, _, _, _) -> a);
+        (Field.v "c1" uint16be $ fun (_, b, _, _, _, _, _, _) -> b);
+        (Field.v "c2" int8 $ fun (_, _, c, _, _, _, _, _) -> c);
+        (Field.v "c3" uint16 $ fun (_, _, _, d, _, _, _, _) -> d);
+        (Field.v "c4" uint32be $ fun (_, _, _, _, e, _, _, _) -> e);
+        (Field.v "c5" int16be $ fun (_, _, _, _, _, f, _, _) -> f);
+        (rng $ fun (_, _, _, _, _, _, g, _) -> g);
+        (Field.v "c7" uint32 $ fun (_, _, _, _, _, _, _, h) -> h);
+      ]
+
+let w_composed =
+  Codec.v "WComposed"
+    (fun x y z -> (x, y, z))
+    Codec.
+      [
+        (Field.v "x" (byte_array ~size:(int 0)) $ fun (x, _, _) -> x);
+        (Field.v "y" (nested ~size:(int 2) (codec w_pack)) $ fun (_, y, _) -> y);
+        (Field.v "z" (codec w_wide) $ fun (_, _, z) -> z);
+      ]
+
+let window_errors name c buf ~at ~field lens =
+  let answer what = function
+    | Ok _ -> Alcotest.failf "%s: a refused record is accepted" what
+    | Error e -> e
+  in
+  List.iter
+    (fun len ->
+      let what = Fmt.str "%s, a window of %d bytes" name len in
+      let copy = Bytes.sub buf 0 len in
+      let viewed = answer what (View.check ~len c buf ~off:0) in
+      Alcotest.check error (what ^ ": its copy")
+        (answer what (View.check c copy ~off:0))
+        viewed;
+      Alcotest.check error (what ^ ": decode")
+        (answer what (Codec.decode c copy ~off:0))
+        viewed;
+      match viewed with
+      | { kind = Constraint_failed { which = Field; _ }; at = a; field = f; _ }
+        when a = at ->
+          Alcotest.(check (list string)) (what ^ ": field") field f
+      | e -> Alcotest.failf "%s: %a" what Error.pp e)
+    lens
+
+let test_check_window_error () =
+  window_errors "sub-record" w_outer
+    (Bytes.of_string "\000\243\001\002\003\004\005\006")
+    ~at:1 ~field:[ "i"; "a" ] [ 2; 3; 4; 5; 6 ];
+  window_errors "composed" w_composed
+    (Bytes.of_string
+       "\243\161\201(\017\189\2422\128\012\237_\232\180\243\247I\024\193~\248")
+    ~at:14 ~field:[ "z"; "c6" ] [ 15; 16; 17; 18; 19; 21 ]
+
 (* A fold reads each record in its frame: the fields that take the rest of
    their bytes end where the frame does, as [decode] of the frame reads
    them, whatever bytes follow it, in a frame of an index and in a slot. *)
@@ -405,6 +494,241 @@ let test_sub_frame_in_region () =
   Bytes.set_uint8 buf 0 1;
   present "its region one byte" false
 
+(* Bytes written after the check are input: a read never raises on them, and
+   a field they no longer hold reads as the zero of its type. *)
+type body = Short of UInt16.t | Long of UInt32.t
+
+let f_head = Field.v "head" uint8
+
+let f_body =
+  Field.v "body"
+    (casetype "Body" uint8
+       [
+         case ~index:(UInt8.v 1) uint16be
+           ~inject:(fun v -> Short v)
+           ~project:(function Short v -> Some v | Long _ -> None);
+         case ~index:(UInt8.v 2) uint32be
+           ~inject:(fun v -> Long v)
+           ~project:(function Long v -> Some v | Short _ -> None);
+       ])
+
+let tagged =
+  Codec.v "Tagged" (fun h b -> (h, b)) Codec.[ f_head $ fst; f_body $ snd ]
+
+let pp_body ppf = function
+  | Short v -> Fmt.pf ppf "Short %d" (UInt16.to_int v)
+  | Long v -> Fmt.pf ppf "Long %d" (UInt32.to_int v)
+
+let body_t = Alcotest.testable pp_body ( = )
+
+let test_get_case_after_write () =
+  let buf = Bytes.of_string "\x09\x02\x00\x00\x00\x07" in
+  let v = view tagged buf in
+  let body = Codec.(f_body $ snd) in
+  Alcotest.check body_t "checked" (Long (UInt32.of_int 7)) (View.get v body);
+  Bytes.set_uint8 buf 1 3;
+  Alcotest.check body_t "a tag no case has: the first case, its zero"
+    (Short UInt16.zero) (View.get v body)
+
+let f_x = Field.v "x" uint8 ~where:(fun x -> Expr.(Field.ref x <= int 9))
+let inner = Codec.v "Inner" (fun x -> x) Codec.[ (f_x $ fun x -> x) ]
+let f_inner = Field.v "inner" (codec inner)
+
+let outer =
+  Codec.v "Outer" (fun h i -> (h, i)) Codec.[ f_head $ fst; f_inner $ snd ]
+
+let test_get_sub_record_after_write () =
+  let buf = Bytes.of_string "\x01\x05" in
+  let v = view outer buf in
+  let held = Codec.(f_inner $ snd) in
+  Alcotest.(check int) "checked" 5 (UInt8.to_int (View.get v held));
+  Bytes.set_uint8 buf 1 200;
+  Alcotest.(check int)
+    "a record its check refuses: each field its zero" 0
+    (UInt8.to_int (View.get v held))
+
+(* A map's decode is the program's: what it raises on a value bytes written
+   after the check hold is its own, not a read that left the buffer. *)
+let f_n = Field.v "n" uint8
+let f_span = Field.v "span" (byte_array ~size:(Field.ref f_n))
+
+let f_m =
+  Field.v "m"
+    (map
+       ~decode:(fun x ->
+         if UInt8.to_int x = 7 then invalid_arg "seven" else UInt8.to_int x)
+       ~encode:UInt8.v uint8)
+
+let mapped =
+  Codec.v "Mapped"
+    (fun n s m -> (n, s, m))
+    Codec.
+      [
+        (f_n $ fun (n, _, _) -> n);
+        (f_span $ fun (_, s, _) -> s);
+        (f_m $ fun (_, _, m) -> m);
+      ]
+
+let test_get_map_raises_its_own () =
+  let buf = Bytes.of_string "\x01a\x05" in
+  let v = view mapped buf in
+  let m = Codec.(f_m $ fun (_, _, m) -> m) in
+  Alcotest.(check int) "checked" 5 (View.get v m);
+  Bytes.set_uint8 buf 2 7;
+  Alcotest.check_raises "the decoder's own exception" (Invalid_argument "seven")
+    (fun () -> ignore (View.get v m : int))
+
+type colour = Red | Green
+
+let f_colour =
+  Field.v "colour" (variants "Colour" [ ("Red", Red); ("Green", Green) ] uint8)
+
+let coloured = Codec.v "Coloured" (fun c -> c) Codec.[ (f_colour $ fun c -> c) ]
+
+let test_get_variants_after_write () =
+  let buf = Bytes.of_string "\x01" in
+  let v = view coloured buf in
+  let c = Codec.(f_colour $ fun c -> c) in
+  Alcotest.(check bool) "checked" true (View.get v c = Green);
+  Bytes.set_uint8 buf 0 9;
+  Alcotest.(check bool)
+    "a value no case has: the first case" true
+    (View.get v c = Red)
+
+(* A union's case is the tag field's: a tag written after the check selects
+   a case whose body the bytes no longer hold, and a length written after it
+   moves the union past them. Either reads as the union's zero. *)
+let f_utag = Field.v "utag" uint8
+let f_ulen = Field.v "ulen" uint8
+let f_uspan = Field.v "uspan" (byte_array ~size:(Field.ref f_ulen))
+
+let f_ubody =
+  Field.union "ubody" ~on:f_utag ~casetype:"UBody"
+    [
+      case ~index:(UInt8.v 1) uint16be
+        ~inject:(fun v -> Short v)
+        ~project:(function Short v -> Some v | Long _ -> None);
+      case ~index:(UInt8.v 2) uint32be
+        ~inject:(fun v -> Long v)
+        ~project:(function Long v -> Some v | Short _ -> None);
+    ]
+
+let f_utail = Field.v "utail" uint8
+
+let short_or_long (_, b, _) =
+  match b with Short _ -> UInt8.v 1 | Long _ -> UInt8.v 2
+
+let union_after_span =
+  Codec.v "UnionAfterSpan"
+    (fun _ _ s b t -> (s, b, t))
+    Codec.
+      [
+        f_utag $ short_or_long;
+        (f_ulen $ fun (s, _, _) -> UInt8.v (String.length s));
+        (f_uspan $ fun (s, _, _) -> s);
+        (f_ubody $ fun (_, b, _) -> b);
+        (f_utail $ fun (_, _, t) -> t);
+      ]
+
+let test_get_union_after_write () =
+  let buf = Bytes.of_string "\x01\x00\x00\x07\x09" in
+  let v = view union_after_span buf in
+  let body = Codec.(f_ubody $ fun (_, b, _) -> b) in
+  Alcotest.check body_t "checked" (Short (UInt16.v 7)) (View.get v body);
+  Bytes.set_uint8 buf 0 2;
+  Alcotest.check body_t "a case longer than the bytes: the first case, its zero"
+    (Short UInt16.zero) (View.get v body);
+  Bytes.set_uint8 buf 0 1;
+  Bytes.set_uint8 buf 1 9;
+  Alcotest.check body_t "a span that moves the union past the bytes"
+    (Short UInt16.zero) (View.get v body)
+
+type literal = Copy of string | Filler of UInt8.t * string
+
+let f_lbody =
+  Field.union "lbody" ~on:f_utag ~casetype:"LBody"
+    [
+      case ~index:(UInt8.v 1)
+        (byte_array ~size:(int 3))
+        ~inject:(fun v -> Copy v)
+        ~project:(function Copy v -> Some v | Filler _ -> None);
+      default
+        (byte_array ~size:(int 1))
+        ~inject:(fun t v -> Filler (t, v))
+        ~project:(function Filler (t, v) -> Some (t, v) | Copy _ -> None);
+    ]
+
+let copy_or_filler (b, _) =
+  match b with Copy _ -> UInt8.v 1 | Filler (t, _) -> t
+
+let union_literal =
+  Codec.v "UnionLiteral"
+    (fun _ b t -> (b, t))
+    Codec.
+      [
+        f_utag $ copy_or_filler;
+        (f_lbody $ fun (b, _) -> b);
+        (f_utail $ fun (_, t) -> t);
+      ]
+
+let test_get_union_literal_after_write () =
+  let buf = Bytes.of_string "\xfeg\xe3" in
+  let v = view union_literal buf in
+  let body = Codec.(f_lbody $ fun (b, _) -> b) in
+  Alcotest.(check bool)
+    "checked" true
+    (View.get v body = Filler (UInt8.v 0xfe, "g"));
+  Bytes.set_uint8 buf 0 1;
+  Alcotest.(check bool)
+    "a literal size past the bytes: the first case, its zero" true
+    (View.get v body = Copy "")
+
+let f_dtag = Field.v "dtag" uint8
+
+let f_dbody =
+  Field.union "dbody" ~on:f_dtag ~casetype:"DBody"
+    [
+      case ~index:(UInt8.v 1) uint16be
+        ~inject:(fun v -> Short v)
+        ~project:(function Short v -> Some v | Long _ -> None);
+    ]
+
+let tag_after_span =
+  Codec.v "TagAfterSpan"
+    (fun _ s _ b -> (s, b))
+    Codec.
+      [
+        (f_ulen $ fun (s, _) -> UInt8.v (String.length s));
+        (f_uspan $ fun (s, _) -> s);
+        (f_dtag $ fun _ -> UInt8.v 1);
+        (f_dbody $ fun (_, b) -> b);
+      ]
+
+let test_get_union_tag_after_write () =
+  let buf = Bytes.of_string "\x00\x01\x00\x07" in
+  let v = view tag_after_span buf in
+  let body = Codec.(f_dbody $ fun (_, b) -> b) in
+  Alcotest.check body_t "checked" (Short (UInt16.v 7)) (View.get v body);
+  Bytes.set_uint8 buf 0 3;
+  Alcotest.check body_t "a span that moves the tag past the bytes"
+    (Short UInt16.zero) (View.get v body)
+
+(* A parameter is found in the slots of its codec, and a context that does
+   not hold one is refused by name rather than read or written as 0. *)
+let test_unbound_param () =
+  let n = Param.input "n" uint8 in
+  let f_d = Field.v "d" (byte_array ~size:(Param.expr n)) in
+  let c = Codec.v "Sized" (fun d -> d) Codec.[ (f_d $ fun d -> d) ] in
+  let env = Codec.env c |> Param.bind n (UInt8.v 2) in
+  let buf = Bytes.of_string "ab" in
+  (match Codec.decode ~env c buf ~off:0 with
+  | Ok d -> Alcotest.(check string) "d" "ab" d
+  | Error e -> Alcotest.failf "decode: %a" Error.pp e);
+  let env = { env with Private.Types.names = [| "renamed" |] } in
+  Alcotest.check_raises "a context without the parameter"
+    (Invalid_argument "Codec: unbound parameter \"n\"") (fun () ->
+      match Codec.decode ~env c buf ~off:0 with Ok _ | Error _ -> ())
+
 let suite =
   ( "view",
     List.map
@@ -427,6 +751,18 @@ let suite =
         ("paths and sub", test_set_path);
         ("get: field a parameter places", test_get_param_placed);
         ("get: a window and a region end a field", test_get_window);
+        ("check: a window names the error of its copy", test_check_window_error);
         ("fold: a frame ends a field", test_fold_window);
         ("sub: a record lies in its region", test_sub_frame_in_region);
+        ("get: a case written after the check", test_get_case_after_write);
+        ( "get: a sub-record written after the check",
+          test_get_sub_record_after_write );
+        ("get: a map raises its own", test_get_map_raises_its_own);
+        ("get: a variant written after the check", test_get_variants_after_write);
+        ("get: a union written after the check", test_get_union_after_write);
+        ( "get: a literal union written after the check",
+          test_get_union_literal_after_write );
+        ( "get: a union whose tag moves after the check",
+          test_get_union_tag_after_write );
+        ("params: a context without one", test_unbound_param);
       ] )

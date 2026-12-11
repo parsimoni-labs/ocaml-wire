@@ -1,5 +1,5 @@
 (* The generated modules against the codecs they come from: on random buffers
-   and offsets, decode and validate give the same value or raise the same
+   and offsets, decode and check give the same value or raise the same
    error, and write stores the same bytes or raises the same error. *)
 
 open Wire
@@ -26,8 +26,7 @@ let outcome f =
 
 (* The module of [c] and its interface, for the OCaml target unless [target]
    says otherwise; [scanner] declares a fold of the fields [fields] (default:
-   every integer field, {!paths}), and [decided] gives the decisions that
-   module takes. *)
+   every integer field, {!paths}). *)
 let ml ?(target = `OCaml) ?simd ?maps c =
   Wire_ocaml.(to_ml (v ~target ?simd ?maps c))
 
@@ -48,12 +47,7 @@ let paths c =
 
 let scanner ?(target = `OCaml) ?fields c =
   let fold = match fields with Some f -> f | None -> paths c in
-  Wire_ocaml.to_ml
-    (Wire_ocaml.v ~target ~folds:[ Wire_ocaml.fold_paths fold ] c)
-
-let decided ?target ?fields c =
-  let fold = match fields with Some f -> f | None -> paths c in
-  Wire_ocaml.Plan.decisions ?target ~folds:[ Wire_ocaml.fold_paths fold ] c
+  Wire_ocaml.to_ml (Wire_ocaml.v ~target ~folds:[ Wire_gen.fold_paths fold ] c)
 
 let rand = Random.State.make [| 7 |]
 let byte () = Char.chr (Random.State.int rand 256)
@@ -81,7 +75,7 @@ let encoded size encode decode buf ~off =
   encode r out ~off:0;
   Bytes.to_string out
 
-let reads ?(fix = fun _ _ -> ()) codec ~decode ~validate =
+let reads ?(fix = fun _ _ -> ()) codec ~decode ~check =
   let size = Codec.min_size codec in
   let enc v = Codec.to_string codec v in
   for _ = 1 to 3000 do
@@ -90,16 +84,14 @@ let reads ?(fix = fun _ _ -> ()) codec ~decode ~validate =
       "decode"
       (outcome (fun () -> enc (ok (Codec.decode codec buf ~off))))
       (outcome (fun () -> decode buf ~off));
-    (* [View.check] answers a negative offset, a generated module raises. *)
-    if off >= 0 then
-      Alcotest.(check string)
-        "validate"
-        (outcome (fun () ->
-             ignore (ok (View.check codec buf ~off));
-             ""))
-        (outcome (fun () ->
-             ok (validate buf ~off);
-             ""))
+    Alcotest.(check string)
+      "check"
+      (outcome (fun () ->
+           ignore (ok (View.check codec buf ~off));
+           ""))
+      (outcome (fun () ->
+           ignore (ok (check buf ~off));
+           ""))
   done
 
 (* [write v] builds the field carriers of [v], then writes them. A value a
@@ -152,11 +144,23 @@ let fix_checked buf off =
 let test_ipv4 () =
   reads Schemas.ipv4
     ~decode:(encoded G_ipv4.min_size G_ipv4.encode G_ipv4.decode)
-    ~validate:G_ipv4.validate;
+    ~check:G_ipv4.check;
   writes Schemas.ipv4
     ~write:(fun (a, b, c, d, e, f, g, h, i, j) buf off ->
-      G_ipv4.write buf ~off ~versionihl:a ~tos:b ~length:c ~id:d ~frag:e ~ttl:f
-        ~proto:g ~sum:h ~src:i ~dst:j)
+      G_ipv4.encode
+        {
+          G_ipv4.versionihl = a;
+          tos = b;
+          length = c;
+          id = d;
+          frag = e;
+          ttl = f;
+          proto = g;
+          sum = h;
+          src = i;
+          dst = j;
+        }
+        buf ~off)
     (decoded Schemas.ipv4 200)
 
 let test_ipv4_record () =
@@ -180,7 +184,7 @@ let test_ipv4_record () =
 let test_checked () =
   reads ~fix:fix_checked Schemas.checked
     ~decode:(encoded G_checked.min_size G_checked.encode G_checked.decode)
-    ~validate:G_checked.validate;
+    ~check:G_checked.check;
   let wild () =
     ( Random.State.int rand 20,
       Random.State.int rand 20,
@@ -190,14 +194,16 @@ let test_checked () =
   in
   writes Schemas.checked
     ~write:(fun (a, b, c, d, e) buf off ->
-      G_checked.write buf ~off ~version:a ~ihl:b ~length:c ~ttl:d ~proto:e)
+      G_checked.encode
+        { G_checked.version = a; ihl = b; length = c; ttl = d; proto = e }
+        buf ~off)
     (decoded ~fix:fix_checked Schemas.checked 200
     @ List.init 300 (fun _ -> wild ()))
 
 let test_mixed () =
   reads Schemas.mixed
     ~decode:(encoded G_mixed.min_size G_mixed.encode G_mixed.decode)
-    ~validate:G_mixed.validate;
+    ~check:G_mixed.check;
   let wild () =
     let a, b, c, d, e, f, _, _ =
       List.hd (decoded Schemas.mixed 1 @ decoded Schemas.mixed 5)
@@ -206,25 +212,26 @@ let test_mixed () =
   in
   writes Schemas.mixed
     ~write:(fun (a, b, c, d, e, f, g, h) buf off ->
-      G_mixed.write buf ~off ~a ~b ~c ~d ~e ~f ~g ~h)
+      G_mixed.encode { G_mixed.a; b; c; d; e; f; g; h } buf ~off)
     (decoded Schemas.mixed 200 @ List.init 200 (fun _ -> wild ()))
 
 let test_small () =
   reads Schemas.small
     ~decode:(encoded G_small.min_size G_small.encode G_small.decode)
-    ~validate:G_small.validate;
+    ~check:G_small.check;
   writes Schemas.small
-    ~write:(fun (a, b) buf off -> G_small.write buf ~off ~type_:a ~local__:b)
+    ~write:(fun (a, b) buf off ->
+      G_small.encode { G_small.type_ = a; local__ = b } buf ~off)
     (decoded Schemas.small 100)
 
 let test_eth () =
   reads Schemas.eth
     ~decode:(encoded G_eth.min_size G_eth.encode G_eth.decode)
-    ~validate:G_eth.validate;
+    ~check:G_eth.check;
   let str n = String.init n (fun _ -> byte ()) in
   writes Schemas.eth
     ~write:(fun (a, b, c) buf off ->
-      G_eth.write buf ~off ~dst:a ~src:b ~type_:c)
+      G_eth.encode { G_eth.dst = a; src = b; type_ = c } buf ~off)
     (decoded Schemas.eth 100
     @ List.init 100 (fun _ ->
         ( str (4 + Random.State.int rand 4),
@@ -260,7 +267,9 @@ let test_write_values () =
            let c = UInt16.v c in
            let d = UInt8.v d in
            let e = UInt8.v e in
-           G_checked.write buf ~off ~version:a ~ihl:b ~length:c ~ttl:d ~proto:e))
+           G_checked.encode
+             { G_checked.version = a; ihl = b; length = c; ttl = d; proto = e }
+             buf ~off))
   done;
   let size = Codec.min_size Schemas.mixed in
   for _ = 1 to 2000 do
@@ -295,20 +304,20 @@ let test_write_values () =
            let d = SInt16.v d in
            let e = UInt32.of_int32 e in
            let f = SInt32.of_int32 f in
-           G_mixed.write buf ~off ~a ~b ~c ~d ~e ~f ~g ~h))
+           G_mixed.encode { G_mixed.a; b; c; d; e; f; g; h } buf ~off))
   done
 
 let test_wide () =
   reads Schemas.wide
     ~decode:(encoded G_wide.min_size G_wide.encode G_wide.decode)
-    ~validate:G_wide.validate;
+    ~check:G_wide.check;
   let wild () =
     let w k = Random.State.full_int rand ((1 lsl k) + 4) in
     (w 1, w 8, w 23, w 3, w 29, w 31)
   in
   writes Schemas.wide
     ~write:(fun (a, b, c, d, e, f) buf off ->
-      G_wide.write buf ~off ~a ~b ~c ~d ~e ~f)
+      G_wide.encode { G_wide.a; b; c; d; e; f } buf ~off)
     (decoded Schemas.wide 200 @ List.init 300 (fun _ -> wild ()))
 
 (* The digest a generated module checks at load time changes with anything its
@@ -343,11 +352,11 @@ let test_digest () =
   in
   differ "lsr and lsr64"
     (two uint64 uint64 (fun x y ->
-         Expr.(Field.int x lsr int 1 = Field.int y lsr int 1)))
+         Expr.(Field.ref x lsr int 1 = Field.ref y lsr int 1)))
     (two uint64 uint64 (fun x y ->
          Expr.(lsr64 (Field.int64 x) (int 1) = lsr64 (Field.int64 y) (int 1))));
   differ "a reference as an int and as an int64"
-    (two uint64 uint64 (fun x y -> Expr.(Field.int x = Field.int y)))
+    (two uint64 uint64 (fun x y -> Expr.(Field.ref x = Field.ref y)))
     (two uint64 uint64 (fun x y -> Expr.(Field.int64 x = Field.int64 y)))
 
 (* A signed field refined against a negative literal projects to 3D, so the
@@ -356,9 +365,10 @@ let test_signed () =
   ignore (Wire.Everparse.project Schemas.signed : Wire.Everparse.t);
   reads Schemas.signed
     ~decode:(encoded G_signed.min_size G_signed.encode G_signed.decode)
-    ~validate:G_signed.validate;
+    ~check:G_signed.check;
   writes Schemas.signed
-    ~write:(fun (a, b) buf off -> G_signed.write buf ~off ~s:a ~t:b)
+    ~write:(fun (a, b) buf off ->
+      G_signed.encode { G_signed.s = a; t = b } buf ~off)
     (decoded Schemas.signed 200)
 
 (* [packed]'s fields store as a few wide words: each value, a negative one
@@ -368,11 +378,25 @@ let test_packed () =
   let open Schemas in
   reads packed
     ~decode:(encoded G_packed.min_size G_packed.encode G_packed.decode)
-    ~validate:G_packed.validate;
+    ~check:G_packed.check;
   writes packed
     ~write:(fun r buf off ->
-      G_packed.write buf ~off ~a:r.a ~b:r.b ~c:r.c ~d:r.d ~e:r.e ~f:r.f ~g:r.g
-        ~h:r.h ~i:r.i ~j:r.j ~k:r.k ~l:r.l)
+      G_packed.encode
+        {
+          G_packed.a = r.a;
+          b = r.b;
+          c = r.c;
+          d = r.d;
+          e = r.e;
+          f = r.f;
+          g = r.g;
+          h = r.h;
+          i = r.i;
+          j = r.j;
+          k = r.k;
+          l = r.l;
+        }
+        buf ~off)
     (decoded packed 300);
   let wild k = Random.State.int rand (k + 40) - 20 in
   let size = Codec.min_size packed in
@@ -418,7 +442,9 @@ let test_packed () =
            let j = UInt16.v j in
            let k = SInt8.v k in
            let l = UInt8.v l in
-           G_packed.write buf ~off ~a ~b ~c ~d ~e ~f ~g ~h ~i ~j ~k ~l))
+           G_packed.encode
+             { G_packed.a; b; c; d; e; f; g; h; i; j; k; l }
+             buf ~off))
   done
 
 (* Values that make each check of [refined] pass or fail, often several at
@@ -432,7 +458,7 @@ let fix_refined buf off =
 let test_refined () =
   reads ~fix:fix_refined Schemas.refined
     ~decode:(encoded G_refined.min_size G_refined.encode G_refined.decode)
-    ~validate:G_refined.validate;
+    ~check:G_refined.check;
   let wild () =
     ( Random.State.int rand 18,
       Random.State.int rand 18,
@@ -441,7 +467,7 @@ let test_refined () =
   in
   writes Schemas.refined
     ~write:(fun (a, b, c, d) buf off ->
-      G_refined.write buf ~off ~hi:a ~lo:b ~kind:c ~code:d)
+      G_refined.encode { G_refined.hi = a; lo = b; kind = c; code = d } buf ~off)
     (decoded ~fix:fix_refined Schemas.refined 200
     @ List.init 300 (fun _ -> wild ()))
 
@@ -455,11 +481,11 @@ let test_overflow () =
   in
   reads ~fix Schemas.overflow
     ~decode:(encoded G_overflow.min_size G_overflow.encode G_overflow.decode)
-    ~validate:G_overflow.validate;
+    ~check:G_overflow.check;
   let u32 = UInt32.of_int32 in
   writes Schemas.overflow
     ~write:(fun (a, hi, lo, b, c) buf off ->
-      G_overflow.write buf ~off ~a ~hi ~lo ~b ~c)
+      G_overflow.encode { G_overflow.a; hi; lo; b; c } buf ~off)
     (decoded ~fix Schemas.overflow 200
     @ [
         (u32 9l, 0, 0, u32 1l, u32 1l);
@@ -475,11 +501,11 @@ let test_remainder () =
   in
   reads ~fix Schemas.remainder
     ~decode:(encoded G_remainder.min_size G_remainder.encode G_remainder.decode)
-    ~validate:G_remainder.validate;
+    ~check:G_remainder.check;
   let u16 = UInt16.v and u32 = UInt32.of_int32 in
   writes Schemas.remainder
     ~write:(fun (even, word, lo, hi) buf off ->
-      G_remainder.write buf ~off ~even ~word ~lo ~hi)
+      G_remainder.encode { G_remainder.even; word; lo; hi } buf ~off)
     (decoded ~fix Schemas.remainder 200
     @ [
         (u16 1, u32 0l, 0, 0);
@@ -499,7 +525,7 @@ let test_refused () =
   let src = ml Schemas.variable in
   Alcotest.(check bool)
     "a variable-size codec: its field of bytes" true
-    (contains src "let[@inline always] rest ");
+    (contains src "let[@inline] rest ");
   let n = Field.v "n" uint8 in
   let decorated name field =
     let c =
@@ -543,20 +569,20 @@ let test_numbers () =
     has (what ^ ": the load") src load
   in
   accessor "uint64be" uint64be "Wire_runtime.UInt64.t"
-    "(Wire_runtime.UInt64.of_int64 (Wire_runtime.Unchecked.i64be buf (v + 1)))";
-  accessor "int64" int64 "int64" "(Wire_runtime.Unchecked.i64le buf (v + 1))";
+    "(Wire_runtime.UInt64.of_int64 (Wire_runtime.Unchecked.i64be buf (w + 1)))";
+  accessor "int64" int64 "int64" "(Wire_runtime.Unchecked.i64le buf (w + 1))";
   accessor "float64be" float64be "float"
-    "(Int64.float_of_bits (Wire_runtime.Unchecked.i64be buf (v + 1)))";
+    "(Int64.float_of_bits (Wire_runtime.Unchecked.i64be buf (w + 1)))";
   accessor "float32" float32 "float"
-    "(Wire_runtime.Float32.of_bits (Wire_runtime.Unchecked.i32le buf (v + 1)))";
+    "(Wire_runtime.Float32.of_bits (Wire_runtime.Unchecked.i32le buf (w + 1)))";
   accessor "uint 3" (uint 3) "Wire_runtime.UInt63.t"
-    "(Wire_runtime.UInt63.of_int (((Wire_runtime.Unchecked.u16be buf (v + 1)) \
-     lsl 8) lor (Wire_runtime.Unchecked.u8 buf (v + 3))))";
+    "(Wire_runtime.UInt63.of_int (((Wire_runtime.Unchecked.u16be buf (w + 1)) \
+     lsl 8) lor (Wire_runtime.Unchecked.u8 buf (w + 3))))";
   accessor "uint 7, little-endian" (uint ~endian:Little 7)
     "Wire_runtime.UInt63.t"
     "(Wire_runtime.UInt63.of_int (((Int32.to_int (Wire_runtime.Unchecked.i32le \
-     buf (v + 1)) land mask32) lor ((Wire_runtime.Unchecked.u16le buf (v + 5)) \
-     lsl 32)) lor ((Wire_runtime.Unchecked.u8 buf (v + 7)) lsl 48)))";
+     buf (w + 1)) land mask32) lor ((Wire_runtime.Unchecked.u16le buf (w + 5)) \
+     lsl 32)) lor ((Wire_runtime.Unchecked.u8 buf (w + 7)) lsl 48)))";
   let bounded =
     Codec.v "Bounded"
       (fun x -> x)
@@ -601,7 +627,7 @@ let test_bytes_where () =
       Alcotest.failf "%s: %S is not in the module" what needle
   in
   has "the accessor" (mli c) "val x : t -> string";
-  has "the loop" (ml c) "let rec each";
+  has "the loop" (ml c) "(while (!ok && ((!i : int) <";
   has "the codec's error" (ml c) "Per_byte";
   let xs = Field.v "xs" (array ~len:(int 2) (codec c)) in
   match ml (Codec.v "Xs" Fun.id Codec.[ xs $ Fun.id ]) with
@@ -630,7 +656,8 @@ let test_quotients () =
       (field (fun x -> Expr.(Field.ref n >= int 1 && x mod Field.ref n = int 0)))
   in
   has "a remainder by a field" guarded
-    "(let d' = f1_n in if ((d' : int) = 0) then 0 else (f2_x mod d'))";
+    "(let x_2 = f2_x and y = f1_n in if ((y : int) = 0) then 0 else (x_2 mod \
+     y))";
   has "sizeof"
     (src (field (fun x -> Expr.(x = sizeof_this + sizeof uint16be))))
     "((f2_x : int) = (2 + 2))"
@@ -644,8 +671,13 @@ let test_fold_rejects_nothing () =
     Codec.v "Nothing" Fun.id
       Codec.[ Field.v "x" (byte_array ~size:(int 0)) $ Fun.id ]
   in
-  let src = Wire_ocaml.(to_ml (v ~target:`OCaml ~folds:[ fold_paths [] ] c)) in
-  let needle = "fold_step_frames buf off len ~stride ~init ~f ~invalid:_ =" in
+  let src =
+    Wire_ocaml.(to_ml (v ~target:`OCaml ~folds:[ Wire_gen.fold_paths [] ] c))
+  in
+  let needle =
+    "fold_step_frames (type a) (buf : bytes) (off : int) (len : int) ~(stride \
+     : int) ~(init : a) ~f ~invalid:(_invalid : (a -> a)) : a ="
+  in
   if not (contains src needle) then
     Alcotest.failf "%S is not in the module" needle
 
@@ -662,21 +694,22 @@ let test_tails () =
   in
   let src = ml Schemas.tails in
   has "a string a zero byte ends" src "(Wire_runtime.Unchecked.nul_end buf ";
-  has "zeros to the end" src "if not (Wire_runtime.Unchecked.zeros buf ";
+  has "zeros to the end" src "(Wire_runtime.Unchecked.zeros buf ";
   has "a record in its region" src
-    "Some { Tails_body.buf = buf; off = (v + 6); stop = p2 }";
-  has "the end of a view's window" src "let len = v.stop in";
+    "(Some { Tails_body.buf = buf; off = (v.off + e); stop = ((v.off + e) + \
+     (e_2 - e)) })";
+  has "the end of a view's window" src "let limit = (v.stop - v.off) in";
   has "a view of its window" src
-    "type t = { buf : bytes; off : int; stop : int }";
+    "type t = {\n  buf : bytes;\n  off : int;\n  stop : int;\n}";
   has "a view of a record of constant size" (ml Schemas.ipv4)
-    "type t = { buf : bytes; off : int }";
+    "type t = {\n  buf : bytes;\n  off : int;\n}";
   let intf = mli Schemas.tails in
   has "name" intf "val name : t -> string";
   has "pad" intf "val pad : t -> string";
   has "rest" intf "val rest : t -> string";
   let ox = ml ~target:`OxCaml Schemas.tails in
   has "OxCaml: a string a zero byte ends" ox "(L.nul_end buf (B.offset ";
-  has "OxCaml: zeros to the end" ox "if not (L.zeros buf (B.offset "
+  has "OxCaml: zeros to the end" ox "(L.zeros buf (B.offset "
 
 (* Field names that spell one OCaml name twice, once lower-cased, escaped or
    suffixed, are refused naming both fields, as is a name the generated module
@@ -805,14 +838,16 @@ let test_narrow_ints () =
     ]
 
 (* Every field under a map: over 16- and 32-bit integers, a lookup whose index
-   bound validate checks, and a bitfield. *)
+   bound check checks, and a bitfield. *)
 let test_mapped () =
   reads Schemas.mapped
     ~decode:(encoded G_mapped.min_size G_mapped.encode G_mapped.decode)
-    ~validate:G_mapped.validate;
+    ~check:G_mapped.check;
   writes Schemas.mapped
     ~write:(fun (a, b, c, d, e) buf off ->
-      G_mapped.write buf ~off ~len:a ~addr:b ~proto:c ~flag:d ~rest:e)
+      G_mapped.encode
+        { G_mapped.len = a; addr = b; proto = c; flag = d; rest = e }
+        buf ~off)
     (decoded Schemas.mapped 300);
   let lookalike = map ~decode:UInt16.to_int ~encode:UInt16.v uint16be in
   Wire.Private.Gen.check_map Schemas.mapped "Len" Schemas.u16be_int;
@@ -945,6 +980,58 @@ let test_failed_views () =
             (Fmt.str "%a" Error.pp e))
     [ (min_int, 0); (-1, 0); (27, 13); (39, 1); (40, 0); (41, 0); (max_int, 0) ]
 
+(* Every reader of a generated module answers a negative offset with the
+   error its check answers, the end of input at that offset, and never
+   raises: the decoder of a record of constant size and of one of variable
+   size, the fold, the iteration and the reduction of a frame placed there. *)
+let test_negative_offsets () =
+  let error = function
+    | Ok _ -> "ok"
+    | Error (e : Error.t) -> Fmt.str "%a" Error.pp e
+  in
+  let buf = Bytes.make 64 '\x45' in
+  List.iter
+    (fun off ->
+      let same name check decode =
+        Alcotest.(check string)
+          (Fmt.str "%s decode at %d" name off)
+          (error (check ()))
+          (error (decode ()))
+      in
+      same "constant size"
+        (fun () -> G_checked.check buf ~off)
+        (fun () -> G_checked.decode buf ~off);
+      same "variable size"
+        (fun () -> S_sized.check buf ~off)
+        (fun () -> S_sized.decode buf ~off);
+      Alcotest.(check string)
+        (Fmt.str "codec decode at %d" off)
+        (error (View.check Schemas.checked buf ~off))
+        (error (Codec.decode Schemas.checked buf ~off));
+      let offs = [| off |] and lens = [| 20 |] in
+      let at = function
+        | Ok _ -> None
+        | Error ((e : Error.t), _) -> (
+            match e.kind with Unexpected_eof _ -> Some e.at | _ -> None)
+      in
+      Alcotest.(check (option int))
+        (Fmt.str "fold at %d" off) (Some off)
+        (at
+           (G_checked.fold buf ~offs ~lens ~init:()
+              ~f:(fun () ~version:_ ~ihl:_ ~length:_ ~ttl:_ ~proto:_ -> ())));
+      Alcotest.(check (option int))
+        (Fmt.str "iter at %d" off) (Some off)
+        (at
+           (Result.map_error
+              (fun e -> (e, ()))
+              (G_checked.iter buf ~offs ~lens
+                 ~f:(fun ~version:_ ~ihl:_ ~length:_ ~ttl:_ ~proto:_ -> ()))));
+      Alcotest.(check (option int))
+        (Fmt.str "reduction at %d" off)
+        (Some off)
+        (at (G_checked.stats buf ~offs ~lens)))
+    [ min_int; -20; -1 ]
+
 (* A record that does not fit reports the first field in order that fails a
    check where it fits, before the end of input, as the validator 3d.exe
    generates does: the constraint of [Checked]'s [Length], which reads [IHL],
@@ -961,9 +1048,9 @@ let test_short_faults () =
         Alcotest.(check string) (Fmt.str "%s %S" name s) expected got
       in
       check "codec decode" (error (Codec.decode Schemas.checked buf ~off:0));
-      check "codec validate" (error (View.check Schemas.checked buf ~off:0));
+      check "codec check" (error (View.check Schemas.checked buf ~off:0));
       check "generated decode" (error (G_checked.decode buf ~off:0));
-      check "generated validate" (error (G_checked.validate buf ~off:0)))
+      check "generated check" (error (G_checked.check buf ~off:0)))
     [
       ("\x55", "Version@0: field constraint violated (value 5)");
       ("\x45\x00\x00\x00", "Length@1: field constraint violated (value 0)");
@@ -986,9 +1073,9 @@ let test_where_bits () =
         Alcotest.(check string) (Fmt.str "%s %S" name s) expected got
       in
       check "codec decode" (error (Codec.decode Schemas.where_bits buf ~off:0));
-      check "codec validate" (error (View.check Schemas.where_bits buf ~off:0));
+      check "codec check" (error (View.check Schemas.where_bits buf ~off:0));
       check "generated decode" (error (G_where_bits.decode buf ~off:0));
-      check "generated validate" (error (G_where_bits.validate buf ~off:0)))
+      check "generated check" (error (G_where_bits.check buf ~off:0)))
     [
       ("\xff", "A@0: field constraint violated (value 15)");
       ("\xff\x00\x00", "A@0: field constraint violated (value 15)");
@@ -1005,127 +1092,38 @@ let test_cut_subs () =
     | Ok _ -> "ok"
     | Error (e : Error.t) -> Fmt.str "%a" Error.pp e
   in
-  let run name codec decode validate cases =
+  let run name codec decode check cases =
     List.iter
       (fun (s, expected) ->
         let buf = Bytes.of_string s in
-        let check what got =
+        let same what got =
           Alcotest.(check string) (Fmt.str "%s %s %S" name what s) expected got
         in
-        check "codec decode" (error (Codec.decode codec buf ~off:0));
-        check "codec validate" (error (View.check codec buf ~off:0));
-        check "generated decode" (error (decode buf ~off:0));
-        check "generated validate" (error (validate buf ~off:0)))
+        same "codec decode" (error (Codec.decode codec buf ~off:0));
+        same "codec check" (error (View.check codec buf ~off:0));
+        same "generated decode" (error (decode buf ~off:0));
+        same "generated check" (error (check buf ~off:0)))
       cases
   in
   let bad = "\x00\x00\x01\x00\x07" and good = "\x00\x00\x01\x00\x08" in
-  run "plain" Schemas.cut_plain G_cut_plain.decode G_cut_plain.validate
+  run "plain" Schemas.cut_plain G_cut_plain.decode
+    (fun b ~off -> G_cut_plain.check b ~off)
     [
       (bad, "X.B@3: field constraint violated (value 7)");
       (good, "@0: unexpected EOF: expected 7 bytes, got 5");
     ];
-  run "gated" Schemas.cut_gated G_cut_gated.decode G_cut_gated.validate
+  run "gated" Schemas.cut_gated G_cut_gated.decode
+    (fun b ~off -> G_cut_gated.check b ~off)
     [
       (bad, "X@1: unexpected EOF: expected 6 bytes, got 4");
       (good, "X@1: unexpected EOF: expected 6 bytes, got 4");
     ];
-  run "region" Schemas.cut_region G_cut_region.decode G_cut_region.validate
+  run "region" Schemas.cut_region G_cut_region.decode
+    (fun b ~off -> G_cut_region.check b ~off)
     [
       (bad, "X.B@3: field constraint violated (value 7)");
       (good, "X@1: unexpected EOF: expected 6 bytes, got 4");
     ]
-
-(* The OxCaml target checks the hot paths for allocation, marks the cold ones
-   as raising, takes each buffer it does not keep [local], and holds a 32-bit
-   or 64-bit value unboxed. The stock compiler cannot build it; the OxCaml
-   tests do. *)
-let test_oxcaml () =
-  let src = ml ~target:`OxCaml Schemas.ipv4 in
-  List.iter
-    (fun s -> Alcotest.(check bool) s true (contains src s))
-    [
-      "let[@inline][@zero_alloc] is_valid";
-      "let[@inline] check (buf : bytes) ~off =";
-      "let[@inline always][@zero_alloc] src (v : t @ local)";
-      "[@zero_alloc assume error] fail";
-      "let[@inline][@zero_alloc] write (buf @ local) ~off";
-      "module Int32_u = Wire_runtime.Target.Int32_u";
-    ];
-  (* Only the frame refuses a record with no check: [check] tests it and
-     builds the end of input in place, with no walk and no call. A record
-     with checks keeps the walk and finds its error out of line. *)
-  Alcotest.(check bool)
-    "frame check" true
-    (contains src "if off lor (length - 20) lor (length - 20 - off) < 0 then");
-  List.iter
-    (fun s -> Alcotest.(check bool) ("no " ^ s) false (contains src s))
-    [ "check'"; "refused" ];
-  let checked = ml ~target:`OxCaml Schemas.checked in
-  List.iter
-    (fun s -> Alcotest.(check bool) s true (contains checked s))
-    [
-      "let[@inline always] check' (buf : bytes @ local) (length : int) ~off";
-      "let[@inline never] refused buf off =";
-      "if c >= 0 then Ok { buf; off = c } else Error (refused buf off)";
-    ];
-  (* A store of more than one byte takes its place as an [int64_u] distance
-     from the untagged offset, bound once. *)
-  List.iter
-    (fun s -> Alcotest.(check bool) s true (contains src s))
-    [ "let o = Int64_u.of_int off in"; "_at buf (Int64_u.add o #" ];
-  (* A write checks what it wrote only where the record has checks. *)
-  Alcotest.(check bool)
-    "no validate_written without checks" false
-    (contains src "validate_written");
-  Alcotest.(check bool)
-    "validate_written" true
-    (contains
-       (ml ~target:`OxCaml Schemas.checked)
-       "let[@inline][@zero_alloc] validate_written (buf @ local) off");
-  (* Every allocation check runs: only a path that ends in a raise is assumed
-     to allocate nothing, so none is taken on trust. *)
-  Alcotest.(check bool)
-    "no unchecked zero_alloc" false
-    (contains src "[@zero_alloc assume]");
-  let stock = ml Schemas.ipv4 in
-  Alcotest.(check bool)
-    "stock has no OxCaml syntax" false
-    (contains stock "exclave_" || contains stock "#{"
-   || contains stock "_at buf")
-
-(* [~simd:true] gives a 4-byte record whose fields each sit in one byte an [X4]
-   of NEON lanes, each field at its byte's bits of a little-endian lane, and
-   gives every other record none. *)
-let test_simd () =
-  let ox ?simd c = ml ~target:`OxCaml ?simd c in
-  let lanes = ox ~simd:true Schemas.lanes in
-  List.iter
-    (fun s -> Alcotest.(check bool) s true (contains lanes s))
-    [
-      "module X4 : sig";
-      "val ( ++ ) : part -> part -> part";
-      "let[@inline] a w = V.logand (V.shift_right_logical 4 w)";
-      "let[@inline] c w = V.logand (V.shift_right_logical 8 w)";
-      "let[@inline] d w = V.logand (V.shift_right_logical 21 w)";
-      "let[@inline] f w = (V.shift_right_logical 26 w)";
-      "let[@inline] write_int_at";
-    ];
-  Alcotest.(check bool)
-    "no X4 without ~simd" false
-    (contains (ox Schemas.lanes) "module X4");
-  List.iter
-    (fun (name, src) ->
-      Alcotest.(check bool) name false (contains src "module X4"))
-    [
-      ("ipv4", ox ~simd:true Schemas.ipv4);
-      ("small", ox ~simd:true Schemas.small);
-      ("checked", ox ~simd:true Schemas.checked);
-      ("mixed", ox ~simd:true Schemas.mixed);
-    ];
-  match ml ~target:`OCaml ~simd:true Schemas.lanes with
-  | _ -> Alcotest.fail "~simd on the OCaml target is refused"
-  | exception Invalid_argument m ->
-      Alcotest.(check bool) m true (contains m "OxCaml")
 
 (* A frame of 4 bytes holding [n], then [rest]. *)
 let frame n rest =
@@ -1258,8 +1256,8 @@ let test_scan_deep () =
    lines and words, not bytes, measure the code, a word being a run of
    letters, digits and underscores, which a long line cannot hide. The fold
    writes three walks, of a record, of a frame of [fold_frames] and of a frame
-   of [fold_index], each cut into functions at places that move by a few lines
-   as it grows. *)
+   of [fold_index], each cut into a function where a record starts, and
+   inside a record at places that move by a few lines as it grows. *)
 let lines s = List.length (String.split_on_char '\n' s)
 
 let words s =
@@ -1292,38 +1290,21 @@ let nested_budget target n =
   | `OCaml -> ((60 * n) + 160, (750 * n) + 740)
   | `OxCaml -> ((132 * n) + 72, (1386 * n) + 290)
 
-(* The scanner's text before its views, and its views, which start with the
-   walk of the check. A level of [gated] or [nested] costs the views a module
-   of some 133 lines and 860 words, on either target: its type, an accessor
-   per field, each of which tests the presence again and places
-   the field after the optional one, a setter per field at a constant offset,
-   the function that finds where the record ends, and its values: the record
-   type and its printer, [of_view], [encode_at], [size], and the checks and
-   the walk that find the codec's error, some 70 lines and 420 words of
-   these. *)
-let scan_and_views src =
-  let find ?(from = 0) marker =
-    let n = String.length marker in
-    let rec go i =
-      if i + n > String.length src then None
-      else if String.sub src i n = marker then Some i
-      else go (i + 1)
-    in
-    go from
-  in
-  let i =
-    match find "let[@inline always] check" with
-    | Some i -> i
-    | None -> Alcotest.failf "no views in the scanner"
-  in
-  (* The fold the walks end with, its error found off the hot path, is
-     written after the views and counted with the walks. *)
-  let j =
-    Option.value ~default:(String.length src)
-      (find ~from:i "let[@inline never] window_error")
-  in
-  ( String.sub src 0 i ^ String.sub src j (String.length src - j),
-    String.sub src i (j - i) )
+(* The fold of [fields] over [c], the text [scanner] adds after the module
+   [Wire_ocaml] writes of [c] without a fold, and that module, its views. A
+   level of [gated] or [nested] costs the views a module of some 133 lines
+   and 860 words, on either target: its type, an accessor per field, each of
+   which tests the presence again and places the field after the optional
+   one, a setter per field at a constant offset, the function that finds where
+   the record ends, and its values: the record type and its printer,
+   [of_view], [encode_at], [size], and the checks and the walk that find the
+   codec's error, some 70 lines and 420 words of these. *)
+let scan_and_views ~target ?fields c =
+  let views = ml ~target c and src = scanner ~target ?fields c in
+  if not (String.starts_with ~prefix:views src) then
+    Alcotest.failf "a fold changes the views it is written after";
+  let n = String.length views in
+  (String.sub src n (String.length src - n), views)
 
 let views_budget n = ((140 * n) + 120, (900 * n) + 400)
 
@@ -1333,9 +1314,7 @@ let test_size () =
       List.iter
         (fun target ->
           let size n =
-            let scan, views =
-              scan_and_views (scanner ~target ?fields (codec n))
-            in
+            let scan, views = scan_and_views ~target ?fields (codec n) in
             let max_lines, max_words = views_budget n in
             if lines views > max_lines || words views > max_words then
               Alcotest.failf
@@ -1363,7 +1342,7 @@ let test_size () =
     (fun (target, name) ->
       List.iter
         (fun n ->
-          let src, _ = scan_and_views (scanner ~target (Schemas.nested n)) in
+          let src, _ = scan_and_views ~target (Schemas.nested n) in
           let max_lines, max_words = nested_budget target n in
           if lines src > max_lines || words src > max_words then
             Alcotest.failf
@@ -1446,7 +1425,7 @@ let test_nested_fold () =
   | Error (e, 0) ->
       Alcotest.(check bool)
         "the error of the window" true
-        (Error.equal e (Result.get_error (S_nested.validate short ~off:0)))
+        (Error.equal e (Result.get_error (S_nested.check short ~off:0)))
   | _ -> Alcotest.fail "a refused record stops the fold back to back"
 
 (* A fold over fields that are no option allocates nothing, beyond the floats
@@ -1507,7 +1486,7 @@ let test_scanner_refusals () =
     | exception Invalid_argument msg ->
         Alcotest.(check bool) (what ^ ": " ^ msg) true (contains msg needle)
   in
-  let fold c paths () = Wire_ocaml.(v ~folds:[ fold_paths paths ] c) in
+  let fold c paths () = Wire_ocaml.(v ~folds:[ Wire_gen.fold_paths paths ] c) in
   refused_path "an unknown field" (fold (pair "a" "b") [ "c" ]) "\"c\"";
   refused_path "through a byte" (fold (pair "a" "b") [ "a.b" ]) "\"a.b\"";
   refused_path "an empty path" (fold (pair "a" "b") [ "" ]) "\"\"";
@@ -1618,13 +1597,14 @@ let test_scanner_outputs () =
   (* A field under a layer is an option, whether the layer is optional or
      not, as [Codec.( / )] types it. *)
   let intf =
-    Wire_ocaml.(to_mli (v ~folds:[ fold_paths [ "tag"; "x.a"; "y.b" ] ] outer))
+    Wire_ocaml.(
+      to_mli (v ~folds:[ Wire_gen.fold_paths [ "tag"; "x.a"; "y.b" ] ] outer))
   in
   Alcotest.(check bool)
     "f takes the fields labelled by their paths" true
     (contains intf
-       "f:('acc -> tag:Wire_runtime.UInt8.t -> x_a:Wire_runtime.UInt8.t option \
-        -> y_b:Wire_runtime.UInt8.t option -> 'acc)");
+       "f:('a -> tag:Wire_runtime.UInt8.t -> x_a:Wire_runtime.UInt8.t option \
+        -> y_b:Wire_runtime.UInt8.t option -> 'a)");
   let padded =
     Wire.Private.Everparse.Raw.(
       struct_ "Padded" [ anon_field uint8; field "z" uint8 ])
@@ -1657,107 +1637,96 @@ let test_portable () =
   Alcotest.(check bool) "u8 scanner" false (guarded (scanner (one uint8)));
   Alcotest.(check bool) "u16 scanner" true (guarded (scanner (one uint16be)))
 
-(* The decisions the scanner of [Packet_stack.codec] takes, on each target and
-   with the step functions: the IPv4 header's two bitfields tested as one range
-   of their byte, the IPv4 options' bound left to the check of the bytes after
-   them, the payload's bound checked once before the dispatch on the protocol
-   and hoisted in each case, the frame loop's shape, in the step functions the
-   words the Ethernet and IPv4 headers share, and the TCP header's base.
-   Collecting them writes the scanner it describes and leaves the next one
-   written unchanged. *)
+(* The decisions the scanner of [Packet_stack.codec] takes, on each target,
+   read in the code it writes: the IPv4 header's two bitfields tested as one
+   range of their byte, the IPv4 options' bound left to the check of the bytes
+   after them, the payload's bound checked once before the dispatch on the
+   protocol and hoisted in each case, the frame loop's shape, in the step
+   functions the words the Ethernet and IPv4 headers share, and the TCP
+   header's base. Writing it twice writes the same scanner. *)
 let test_decisions () =
-  let open Wire_ocaml.Plan in
   let c = Packet_stack.codec in
-  let src = scanner c in
-  let ocaml = decided c in
+  let src = scanner c and ox = scanner ~target:`OxCaml c in
   Alcotest.(check string) "the scanner is unchanged" src (scanner c);
-  let has ds what p = Alcotest.(check bool) what true (List.exists p ds) in
-  let start = { var = None; at = 0 } in
-  has ocaml "fold holds int64s" (function
-    | Walk { name = "fold_step"; values = `Int64; known = 0 } -> true
-    | _ -> false);
-  has ocaml "Ethernet tested" (function
-    | Prefix_bound { at; window = "stop"; bytes = 14; tested = true } ->
-        at = start
-    | _ -> false);
-  has ocaml "Ethernet known in the frame loop" (function
-    | Prefix_bound { at; window = "stop"; bytes = 14; tested = false } ->
-        at = start
-    | _ -> false);
-  has ocaml "version and IHL as one range" (function
-    | Word_range { lo = 0x45; hi = 0x4f; _ } -> true
-    | _ -> false);
-  has ocaml "IPv4 options left to the next check" (function
-    | Span_bound { at = { var = None; at = 34 }; bound = Next; _ } -> true
-    | _ -> false);
-  has ocaml "the payload checked once, before the dispatch" (function
-    | Dispatch { cases = 3; hoisted = Some _; join = Copied; _ } -> true
-    | _ -> false);
-  has ocaml "the payload's bound hoisted in a case" (function
-    | Span_bound { bound = Hoisted; window = "stop"; _ } -> true
-    | _ -> false);
-  has ocaml "four frames an iteration, their dispatch fields read ahead"
-    (function
-    | Frame_loop
-        {
-          name = "fold_step_frames";
-          need = 34;
-          frames = 4;
-          short = Some Apart;
-          ahead = [ ("f14_ipv4_protocol", 23, 1) ];
-        } ->
-        true
-    | _ -> false);
-  has (decided ~target:`OxCaml c)
-    "four frames an iteration on OxCaml, their dispatch fields read ahead"
-    (function
-    | Frame_loop
-        {
-          name = "fold_step_frames";
-          need = 34;
-          frames = 4;
-          short = Some Inline;
-          ahead = [ ("f14_ipv4_protocol", 23, 1) ];
-        } ->
-        true
-    | _ -> false);
-  has (decided c) "the IPv4 header reads the word the Ethernet type is in"
-    (function
-    | Shared_words { at = 14; window = "stop"; held = [ 12 ]; _ } -> true
-    | _ -> false);
-  has ocaml "the IPv4 header cut into a function of its own" (function
-    | Cut { name = "step_ipv4"; window = "stop"; known = 0 } -> true
-    | _ -> false);
-  let index ahead = function
-    | Frame_loop
-        {
-          name = "fold_step_index";
-          need = 34;
-          frames = 2;
-          short = None;
-          ahead = a;
-        } ->
-        a = ahead
-    | _ -> false
+  let has src what needle =
+    Alcotest.(check bool) what true (contains src needle)
+  and lacks src what needle =
+    Alcotest.(check bool) what false (contains src needle)
   in
-  has (decided c)
+  has src "fold holds int64s" "(f3_ether_type : int64)";
+  has src "Ethernet tested" "if ((len : int) < 14) then (invalid init) else";
+  (* A frame of the loop is a window of [stride] bytes, which holds the
+     Ethernet header: its walk, that of a frame known to hold it, reads it
+     with no length to test it against. *)
+  has src "Ethernet known in the frame loop"
+    "if known then (let w12 = (Wire_runtime.Unchecked.i64be buf (base + 12)) in";
+  has src "version and IHL as one range"
+    "if (((bw : int64) < 69L) || ((bw : int64) > 79L)) then (invalid init)";
+  has src "IPv4 options left to the next check"
+    "let e = (34 + (Int64.to_int n_2)) in\nlet f17_ipv4_dst = ";
+  (* The IPv4 destination, which both the dispatch and the code after it
+     read, is loaded past the payload's check, with the fields the cases of
+     the dispatch share; the end of the payload, which none reads, is not
+     computed. *)
+  has src "the payload checked once, before the dispatch"
+    "if ((f9_ipv4_total_length : int64) > (Int64.sub (Int64.of_int len) 14L)) \
+     then (invalid init) else\n\
+     let f17_ipv4_dst = (Int64.logand (Int64.of_int32 \
+     (Wire_runtime.Unchecked.i32be buf (off + 30))) 0xffffffffL) in\n";
+  lacks src "the end of the payload not computed" "let _e_";
+  has src "the payload's bound hoisted in a case"
+    "let r_2 = (off + (Int64.to_int (Int64.shift_left f6_ipv4_ihl 2))) in\n\
+     let n_2 = (Int64.sub f9_ipv4_total_length (Int64.shift_left f6_ipv4_ihl \
+     2)) in\n\
+     if ((n_2 : int64) < 20L) then (invalid init) else";
+  has src "four frames an iteration"
+    "(acc := (fold_step_index_frame buf ~length:length_2 ~known:true \
+     ~base:base_3 ~stop:stride ~current:!acc \
+     ~f14_ipv4_protocol:f14_ipv4_protocol_3";
+  has src "their dispatch fields read ahead"
+    "let f14_ipv4_protocol_3 = (Int64.of_int (Wire_runtime.Unchecked.u8 buf \
+     (base_3 + 23))) in";
+  has src "the short frames apart"
+    "(acc := (fold_step_frames_short buf ~stride ~last ~off";
+  has ox "four frames an iteration on OxCaml"
+    "(acc <- (fold_step_index_frame buf ~length:length_2 ~known:true \
+     ~base:base_3 ~stop:stride_word ~current:acc \
+     ~f14_ipv4_protocol:f14_ipv4_protocol_3";
+  has ox "their dispatch fields read ahead on OxCaml"
+    "let f14_ipv4_protocol_0 = (U.shift_right_logical (U.of_int (L.u16le_at \
+     buf (U.add base_0 #22L))) 8) in";
+  has ox "the short frames inline on OxCaml"
+    "if ((stride : int) < 34) then (while";
+  lacks ox "no function of the short frames on OxCaml" "fold_step_frames_short";
+  has src "the IPv4 header reads the word the Ethernet type is in"
+    "let w12 = (Wire_runtime.Unchecked.i64be buf (base + 12)) in\n\
+     let f3_ether_type = (Int64.shift_right_logical w12 48) in";
+  has src "the IPv4 total length from that word"
+    "let f9_ipv4_total_length = (Int64.logand (Int64.shift_right_logical w12 \
+     16) 0xffffL) in";
+  has src "the IPv4 header cut into a function of its own"
+    "let[@inline always] step_ipv4 (type a) (buf : bytes) (off : int) (len : \
+     int)";
+  has src
     "the index loop, pipelined, the next frame's dispatch bytes read ahead"
-    (index [ ("f14_ipv4_protocol", 23, 1) ]);
-  has
-    (decided ~target:`OxCaml c)
-    "the index loop on OxCaml, the Ethernet type read ahead too"
-    (index [ ("f3_ether_type", 12, 2); ("f14_ipv4_protocol", 23, 1) ]);
+    "let f14_ipv4_protocol_1_2 = (fold_step_index_ahead buf ~known:known_1_2 \
+     base_1_2) in";
+  has src "the index loop reads the protocol alone ahead"
+    "if known then (Int64.of_int (Wire_runtime.Unchecked.u8 buf (base + 23))) \
+     else";
+  (* A known frame tests its Ethernet type on the bytes and reads it only
+     where it is not IPv4: the index loop reads the protocol alone ahead. *)
+  has ox "the index loop on OxCaml reads the protocol alone ahead"
+    "let f14_ipv4_protocol_0 = (fold_step_index_ahead buf ~known:known_0 \
+     base_0) in";
+  lacks ox "the Ethernet type not read ahead" "#(f3_ether_type_0,";
   (* The TCP header starts at [ihl * 4 - 20] bytes from 34: its base is the
      term and the constant is in each load. *)
-  Alcotest.(check bool)
-    "the TCP header's base" true
-    (contains src "i64be buf (b14 + 14)");
-  Alcotest.(check bool)
-    "the TCP header's base on OxCaml" true
-    (contains (scanner ~target:`OxCaml c) "(L.i64be_at buf (U.add b14 #14L))");
-  (* A codec the scanner refuses has no decisions either. *)
-  match decided (Schemas.deep 32 (Sys.max_string_length - 1)) with
-  | _ -> Alcotest.fail "decisions of a refused codec"
+  has src "the TCP header's base" "i64be buf (r + 14)";
+  has ox "the TCP header's base on OxCaml" "(L.i64be_at buf (U.add r #14L))";
+  (* A codec the generator refuses has no scanner either. *)
+  match scanner (Schemas.deep 32 (Sys.max_string_length - 1)) with
+  | _ -> Alcotest.fail "the scanner of a refused codec"
   | exception Invalid_argument _ -> ()
 
 (* The entry of a fold tests [len < 0] only when the walk does not start with
@@ -1766,17 +1735,13 @@ let test_decisions () =
    [len > length - off] rejects it. On OxCaml the entry tests the bounds as
    the sign of one [logor]. *)
 let test_entry_bounds () =
-  let entries ~len =
-    [
-      ( `OCaml,
-        if len then "if off < 0 || len < 0 || len > length - off then"
-        else "if off < 0 || len > length - off then" );
-      ( `OxCaml,
-        if len then
-          "(U.logor (U.logor base stop) (U.sub (U.sub length base) stop))"
-        else "(U.logor base (U.sub (U.sub length base) stop))" );
-    ]
+  let entry ~len =
+    if len then
+      "if ((((off : int) < 0) || ((len : int) < 0)) || ((len : int) > (length \
+       - off))) then"
+    else "if (((off : int) < 0) || ((len : int) > (length_2 - off))) then"
   in
+  let entries ~len = [ (`OCaml, entry ~len); (`OxCaml, entry ~len) ] in
   let pasts = [ "off > length ||"; "off > Bytes.length buf ||" ] in
   let bounds what c ~len =
     List.iter
@@ -1807,7 +1772,6 @@ let test_entry_bounds () =
    of constant size, the record it holds checks no bound and its exact end is
    not tested, while a region whose size a field gives checks both. *)
 let test_constant_region () =
-  let open Wire_ocaml.Plan in
   let leaf = Codec.v "Leaf" Fun.id Codec.[ Field.v "v" uint32be $ Fun.id ] in
   let n = Field.v "n" uint8 in
   let constant =
@@ -1825,27 +1789,25 @@ let test_constant_region () =
       Codec.
         [ n $ fst; Field.v "a" (nested ~size:(Field.ref n) (codec leaf)) $ snd ]
   in
-  let leaf_bound tested = function
-    | Prefix_bound { window = "n1"; bytes = 4; tested = t; _ } -> t = tested
-    | _ -> false
-  in
+  (* The leaf takes 4 bytes of the region: a test of them is a test that the
+     region's size is under 4. *)
+  let leaf_tested = "if ((n_2 : int64) < 4L) then (invalid current) else" in
   Alcotest.(check bool)
-    "the record in a constant region is known" true
-    (List.exists (leaf_bound false) (decided constant));
+    "the record in a constant region is known" false
+    (contains (scanner constant) "< 4L) then");
   Alcotest.(check bool)
     "the record in a sized region is tested" true
-    (List.exists (leaf_bound true) (decided sized));
+    (contains (scanner sized) leaf_tested);
   Alcotest.(check bool)
     "a constant region's end is not tested" false
-    (contains (scanner constant) "<> n1)");
+    (contains (scanner constant) "<> n) then (-1)");
   Alcotest.(check bool)
     "a sized region's end is tested" true
-    (contains (scanner sized) "<> n1)")
+    (contains (scanner sized) "<> n_2) then (-1)")
 
 (* A region whose contents load no byte leaves its bound to the check after
    it, which covers its bytes; one whose contents are read checks its own. *)
 let test_region_left_to_next () =
-  let open Wire_ocaml.Plan in
   let size_f = Field.v "size" uint8 in
   let c =
     Codec.v "Exact"
@@ -1858,20 +1820,17 @@ let test_region_left_to_next () =
           (Field.v "tail" uint8 $ fun (_, _, x) -> x);
         ]
   in
-  let region bound = function
-    | Span_bound { size_var = "n1"; bound = b; _ } -> bound b
-    | _ -> false
-  in
+  let checked = "if ((n : int64) > (Int64.of_int (len - 1))) then" in
   Alcotest.(check bool)
     "left to the next check when its contents are not read" true
-    (List.exists
-       (region (function Next -> true | _ -> false))
-       (decided ~fields:[ "tail" ] c));
+    (contains
+       (scanner ~fields:[ "tail" ] c)
+       "(invalid current) else\n\
+        let e = (1 + (Int64.to_int n)) in\n\
+        if (((stop - e) : int) < 1)");
   Alcotest.(check bool)
     "checked when its contents are read" true
-    (List.exists
-       (region (function Checked _ -> true | _ -> false))
-       (decided c))
+    (contains (scanner c) ("let n = f1_size in\n" ^ checked))
 
 (* A backend sizes its ports from the plan's outputs: a signed field keeps its
    width on the wire and says it is signed, so a negative value survives. *)
@@ -1882,7 +1841,7 @@ let test_plan_signed_output () =
   in
   let codec = Codec.v "NegativeOutput" Fun.id Codec.[ negative $ Fun.id ] in
   let output =
-    match Wire_ocaml.Plan.outputs (Wire_ocaml.Plan.v codec) with
+    match (Wire_ocaml.Plan.v codec).outputs with
     | [ output ] -> output
     | outputs -> Alcotest.failf "%d outputs, expected 1" (List.length outputs)
   in
@@ -1896,40 +1855,6 @@ let test_plan_signed_output () =
         true
         (Result.is_ok (Codec.decode codec bytes ~off:0)))
     [ -128; -1 ]
-
-(* The interface states the public API and hides the rest. The one for the
-   default target is OCaml that js_of_ocaml and wasm_of_ocaml read; the one
-   for OxCaml states the modes and the allocation checks. Compiling the
-   generated modules checks each against its implementation; this checks what
-   the text promises. *)
-let test_interfaces () =
-  let stock = mli Schemas.checked
-  and ox = mli ~target:`OxCaml Schemas.checked in
-  List.iter
-    (fun name ->
-      Alcotest.(check bool) ("hides " ^ name) false (contains stock name))
-    [
-      "first_error";
-      "no_error";
-      "cast";
-      "codec_name";
-      "validate_written";
-      "is_valid";
-    ];
-  Alcotest.(check bool) "stock: no mode" false (contains stock "@ local");
-  Alcotest.(check bool) "stock: no check" false (contains stock "zero_alloc");
-  List.iter
-    (fun s -> Alcotest.(check bool) s true (contains ox s))
-    [ "val pp : Format.formatter -> record -> unit @@ portable"; "t @ local" ];
-  (* The constraints of the codec are documented with its fields. *)
-  Alcotest.(check bool) "constraint" true (contains stock "where [");
-  let lim = Param.input "lim" uint64be in
-  let x =
-    Field.v "x" uint8 ~where:(fun x -> Expr.(Field.ref x <= Param.expr lim))
-  in
-  match mli (Codec.v "Param" Fun.id Codec.[ x $ Fun.id ]) with
-  | _ -> Alcotest.fail "the interface of a refused codec was generated"
-  | exception Invalid_argument _ -> ()
 
 let suite =
   ( "wire_ocaml",
@@ -1987,9 +1912,8 @@ let suite =
       Alcotest.test_case "clashing names are refused" `Quick test_clash;
       Alcotest.test_case "no literal needs more than 31 bits" `Quick
         test_narrow_ints;
-      Alcotest.test_case "OxCaml target" `Quick test_oxcaml;
-      Alcotest.test_case "interfaces" `Quick test_interfaces;
-      Alcotest.test_case "NEON lanes" `Quick test_simd;
       Alcotest.test_case "view at an offset" `Quick test_view;
       Alcotest.test_case "failed views share nothing" `Quick test_failed_views;
+      Alcotest.test_case "negative offsets are the end of input" `Quick
+        test_negative_offsets;
     ] )

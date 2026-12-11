@@ -1,22 +1,53 @@
 (executable
  (name gen)
  (modules gen)
- (libraries schemas diff_codecs net wire wire.ocaml wire.rust fmt))
+ (libraries schemas diff_codecs net wire wire.gen wire.ocaml wire.rust fmt))
 
 (test
  (name test)
- (modules test test_wire_rust test_rust_module test_walk test_fold rust_src)
- (libraries schemas net wire wire.ocaml wire.rust fmt alcotest))
+ (modules
+  test
+  test_wire_rust
+  test_rust_module
+  test_walk
+  test_fold
+  test_print_rust
+  rust_src)
+ (libraries
+  schemas
+  net
+  wire
+  wire.ocaml
+  wire.rust
+  wire.gen
+  small_ir
+  fmt
+  alcotest))
+
+; A module built by hand as a code tree, which the printer's tests and the
+; compile check below print.
+
+(library
+ (name small_ir)
+ (modules small_ir)
+ (libraries wire.gen))
+
+(executable
+ (name print_small)
+ (modules print_small)
+ (libraries small_ir wire.rust))
 
 ; The modules generated from the schemas and the structured cases, with a fold
 ; of every output and one of none, compile as one no_std crate, with every
-; warning an error. Needs rustc, so it runs with BUILD_RUST=1, as the
-; Rust lane of the differential fuzzer does.
+; warning an error; window.rs, linked with it, runs the check and the validate
+; of a record its window cuts. Needs rustc, so it runs with BUILD_RUST=1, as
+; the Rust lane of the differential fuzzer does.
 
 (rule
  (alias runtest)
  (enabled_if
   (= %{env:BUILD_RUST=} "1"))
+ (deps window.rs)
  (action
   (progn
    (run ./gen.exe rs)
@@ -31,4 +62,47 @@
     warnings
     -o
     rs/libschemas.rlib
-    rs/lib.rs))))
+    rs/lib.rs)
+   (run
+    rustc
+    --edition
+    2021
+    -D
+    warnings
+    --extern
+    schemas=rs/libschemas.rlib
+    -o
+    rs/window.exe
+    window.rs)
+   (system "./rs/window.exe"))))
+
+; The Rust the printer of the code tree writes of the hand-built modules
+; compiles as a no_std crate, with every warning an error. Needs rustc, as
+; above.
+
+(rule
+ (alias runtest)
+ (enabled_if
+  (= %{env:BUILD_RUST=} "1"))
+ (action
+  (progn
+   (with-stdout-to
+    small.rs
+    (run ./print_small.exe))
+   (with-stdout-to
+    nodes.rs
+    (run ./print_small.exe nodes))
+   (with-stdout-to
+    small_lib.rs
+    (echo "#![no_std]\npub mod small;\npub mod nodes;\n"))
+   (run
+    rustc
+    --edition
+    2021
+    --crate-type
+    lib
+    -D
+    warnings
+    -o
+    libsmall.rlib
+    small_lib.rs))))

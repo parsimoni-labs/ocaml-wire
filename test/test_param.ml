@@ -100,15 +100,54 @@ let test_int64_input_binding_range () =
          (-1L, false);
          (Int64.min_int, false);
        ]);
+  (* 3D reads an [int64] parameter as a [UINT64]: a negative one is over
+     [max_int], as a [uint64] with its top bit set is. *)
   check int64be
     [
       (0L, true);
-      (-1L, true);
-      (Int64.of_int min_int, true);
       (Int64.of_int max_int, true);
       (too_large, false);
-      (Int64.pred (Int64.of_int min_int), false);
+      (-1L, false);
+      (Int64.of_int min_int, false);
+      (Int64.min_int, false);
     ]
+
+(* A negative [int64] has one integer view, the one 3D reads from its eight
+   bytes: the unsigned bit pattern, which no native int holds. A constraint
+   compares those bits, and a parameter cannot be bound to one. *)
+let test_negative_int64 () =
+  let x =
+    Field.v "x" int64be ~where:(fun x -> Expr.(Field.int64 x = int64 (-1L)))
+  in
+  let c = Codec.v "Neg" Fun.id Codec.[ x $ Fun.id ] in
+  let ones = Bytes.make 8 '\xff' in
+  Alcotest.(check (result int64 string))
+    "constraint on -1" (Ok (-1L))
+    (string_error (Codec.decode c ones ~off:0));
+  let projected =
+    to_3d (Wire.Private.Everparse.module_ (Everparse.project c))
+  in
+  Alcotest.(check bool)
+    "3D compares the bit pattern" true
+    (contains ~sub:"(x == 18446744073709551615uL)" projected);
+  Alcotest.(check (option int))
+    "no native int view" None
+    (Wire.Private.Eval.int_of int64be (-1L));
+  let p = Param.input "neg" int64be in
+  let field =
+    Field.v "value" uint8 ~where:(fun _ -> Expr.(Param.expr p >= int 0))
+  in
+  let codec = Codec.v "NegParam" Fun.id Codec.[ field $ Fun.id ] in
+  Alcotest.(check bool)
+    "3D reads the parameter unsigned" true
+    (contains ~sub:"(UINT64BE neg)"
+       (to_3d (Wire.Private.Everparse.module_ (Everparse.project codec))));
+  match Param.bind p (-1L) (Codec.env codec) with
+  | _ -> Alcotest.fail "bound a parameter no native int holds"
+  | exception Invalid_argument message ->
+      Alcotest.(check bool)
+        "names the parameter" true
+        (contains ~sub:"neg" message)
 
 let test_signed32_input_binding_range () =
   let p = Param.input "signed_limit" int32be in
@@ -257,12 +296,12 @@ let test_bind_by_name () =
   in
   let buf = Bytes.of_string "\x00\x32" in
   (* max_val=100 (>= 50): accepts *)
-  let env = Codec.env c |> Param.bind_by_name "max_val" 100 in
+  let env = Codec.env c |> Wire.Private.Param.bind_by_name "max_val" 100 in
   Alcotest.(check int)
     "value" 50
     (UInt16.to_int (decode_ok (Codec.decode ~env c buf ~off:0)).bv_value);
   (* max_val=10 (< 50): the constraint fails *)
-  let env = Codec.env c |> Param.bind_by_name "max_val" 10 in
+  let env = Codec.env c |> Wire.Private.Param.bind_by_name "max_val" 10 in
   (match Codec.decode ~env c buf ~off:0 with
   | Ok _ -> Alcotest.fail "expected where failure"
   | Error { Error.kind = Constraint_failed { which = Field; _ }; _ } -> ()
@@ -270,7 +309,7 @@ let test_bind_by_name () =
   (* an unreferenced name is a no-op, not an error *)
   let env =
     Codec.env c
-    |> Param.bind_by_name "nope" 7
+    |> Wire.Private.Param.bind_by_name "nope" 7
     |> Param.bind max_val (UInt16.v 100)
   in
   Alcotest.(check int)
@@ -452,7 +491,9 @@ let test_param_size_bind_by_name () =
   (* A param-driven size resolves through the field reader (the cell), not the
      [where]/constraint path. [bind_by_name] must drive it exactly as the typed
      [bind] does, otherwise the size reads as 0 and the field is truncated. *)
-  let env = Codec.env param_size_codec |> Param.bind_by_name "data_size" 4 in
+  let env =
+    Codec.env param_size_codec |> Wire.Private.Param.bind_by_name "data_size" 4
+  in
   let buf = Bytes.create 5 in
   Bytes.blit_string "ABCD" 0 buf 0 4;
   Bytes.set_uint8 buf 4 0xFF;
@@ -460,7 +501,9 @@ let test_param_size_bind_by_name () =
   Alcotest.(check string) "data" "ABCD" r.data;
   Alcotest.(check int) "tag" 0xFF (UInt8.to_int r.tag);
   (* same codec, a different bound size *)
-  let env2 = Codec.env param_size_codec |> Param.bind_by_name "data_size" 2 in
+  let env2 =
+    Codec.env param_size_codec |> Wire.Private.Param.bind_by_name "data_size" 2
+  in
   let buf2 = Bytes.create 3 in
   Bytes.blit_string "XY" 0 buf2 0 2;
   Bytes.set_uint8 buf2 2 0xAA;
@@ -590,7 +633,7 @@ let test_param_through_typ_wrappers () =
   in
   let inner = Codec.v "ParamWrappedBody" Fun.id Codec.[ value $ Fun.id ] in
   let wrapped = map ~decode:Fun.id ~encode:Fun.id (codec inner) in
-  let field = Field.optional "body" ~present:Expr.true_ wrapped in
+  let field = Field.optional "body" ~present:(Expr.bool true) wrapped in
   let outer = Codec.v "ParamWrappedOuter" Fun.id Codec.[ field $ Fun.id ] in
   let env = Codec.env outer |> Param.bind limit (UInt8.v 100) in
   let buf = Bytes.of_string "\x2d" in
@@ -731,6 +774,7 @@ let suite =
         test_wide_input_binding_error;
       Alcotest.test_case "int64 input binding range" `Quick
         test_int64_input_binding_range;
+      Alcotest.test_case "negative int64" `Quick test_negative_int64;
       Alcotest.test_case "signed32 input binding range" `Quick
         test_signed32_input_binding_range;
       Alcotest.test_case "output binding" `Quick test_output_binding;

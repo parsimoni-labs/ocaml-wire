@@ -92,14 +92,16 @@ let u8 (b:buf) (o:int{0 <= o /\ o + 1 <= length b}) : r:int{0 <= r /\ r <= 0xff}
 let u16be (b:buf) (o:int{0 <= o /\ o + 2 <= length b}) : r:int{0 <= r /\ r <= 0xffff} =
   assert_norm (pow2 16 == 0x10000); M.pow2_lt_compat 62 16; be b o 2
 
-(* Int32: a 32-bit pattern, which Int32.to_int sign-extends. *)
+(* Int32: a 32-bit pattern, which Int32.to_int sign-extends: its type
+   states the range of a signed 32-bit value. *)
 type int32 = w:nat{w < pow2 32}
 
 [@@"opaque_to_smt"]
 let i32be (b:buf) (o:int{0 <= o /\ o + 4 <= length b}) : int32 = be b o 4
 [@@"opaque_to_smt"]
-let int32_to_int (x:int32) : int =
+let int32_to_int (x:int32) : r:int{-2147483648 <= r /\ r <= 2147483647} =
   M.pow2_lt_compat 62 32;
+  assert_norm (pow2 31 == 2147483648 /\ pow2 32 == 4294967296);
   if x >= pow2 31 then x - pow2 32 else x
 
 (* Int64: a 64-bit pattern. *)
@@ -161,6 +163,30 @@ let int64_ge (a b:int64) : bool = signed64 a >= signed64 b
 let int64_eq (a b:int64) : bool = a = b
 let int64_ne (a b:int64) : bool = a <> b
 
+(* {1 Floats} A float field goes from the wire to the visitor and back
+   through [Float32.of_bits] and [Int64.float_of_bits] and their inverses,
+   which keep every bit ([Wire_runtime.Float32] keeps those of a NaN, which
+   the hardware conversion would quiet): F* holds a float as its bit
+   pattern, with no arithmetic on it. *)
+
+type float32 = | Float32 : bits:int32 -> float32
+type float64 = | Float64 : bits:int64 -> float64
+
+let float32_of_bits (b:int32) : float32 = Float32 b
+let float32_bits (x:float32) : int32 = Float32?.bits x
+let float64_of_bits (b:int64) : float64 = Float64 b
+let float64_bits (x:float64) : int64 = Float64?.bits x
+
+(* A float written and read back is itself. *)
+let float32_of_bits_bits (x:float32)
+  : Lemma (float32_of_bits (float32_bits x) == x)
+          [SMTPat (float32_of_bits (float32_bits x))]
+  = ()
+let float64_of_bits_bits (x:float64)
+  : Lemma (float64_of_bits (float64_bits x) == x)
+          [SMTPat (float64_of_bits (float64_bits x))]
+  = ()
+
 (* {1 OxCaml} The OxCaml scanner holds values and positions as [int64_u],
    whose operations are those of [Int64] on the same 64-bit pattern: F*
    holds an [int64_u] as that pattern, an [int64], and reads [U.add] as
@@ -172,10 +198,16 @@ let int64_ne (a b:int64) : bool = a <> b
 
 let to_int64 (x:int64) : int64 = x
 
-let offset (x:int64) : r:int{x < 4611686018427387904 ==> r == x} =
+let offset (x:int64)
+  : r:int{(x < 4611686018427387904 ==> r == x) /\
+          (x >= 13835058055282163712 ==> r == x - 18446744073709551616)} =
   assert_norm (pow2 62 == 4611686018427387904);
+  assert_norm (pow2 63 == 9223372036854775808);
   reveal_opaque (`%to_int) (to_int x);
   if x < pow2 62 then begin M.pow2_lt_compat 63 62; M.small_mod x (pow2 63) end;
+  if x >= 13835058055282163712 then begin
+    pow2_64 (); M.lemma_mod_plus x (-1) (pow2 63)
+  end;
   to_int x
 
 let int64_unsigned_gt (a b:int64) : bool = a > b
@@ -274,6 +306,68 @@ let land_mask (a:int) (k:nat)
     U.logand_mask #63 a k;
     M.lemma_mod_lt a (pow2 k)
 
+(* A shift right by [k] that leaves nothing holds a value between 0 and
+   [2^k]: the test a setter makes before it shifts a value left. *)
+let lsr_zero (a:int) (k:nat{k < 63})
+  : Lemma (requires k >= 1 /\ lsr a k == 0) (ensures 0 <= a /\ a < pow2 k)
+          [SMTPat (lsr a k)]
+  = lsr_def a k;
+    M.pow2_lt_compat 63 62;
+    M.pow2_le_compat 62 k;
+    M.pow2_double_sum 62;
+    M.lemma_div_lt_nat (pattern a) 63 k;
+    M.pow2_le_compat 62 (63 - k);
+    M.lemma_div_mod (pattern a) (pow2 k);
+    if a >= 0 then M.small_mod a (pow2 63)
+    else (M.lemma_mod_plus a 1 (pow2 63); M.small_mod (a + pow2 63) (pow2 63))
+
+(* A mask [m] that is negative and keeps nothing of [a] leaves [a] between
+   0 and [-m]: the test [x land (-8) <> 0] a setter makes before it shifts
+   [x] left. On the 63-bit patterns, [a]'s bits are those [m] clears. *)
+let land_neg_zero (a m:int)
+  : Lemma (requires m < 0 /\ land a m == 0) (ensures 0 <= a /\ a < - m)
+          [SMTPat (land a m)]
+  = land_def a m;
+    int_range ();
+    M.pow2_double_sum 62;
+    M.pow2_lt_compat 63 62;
+    let pa = pattern a in
+    let pm = pattern m in
+    let nb = U.lognot #63 pm in
+    assert (U.logand #63 pa pm == U.zero 63);
+    let bit (i:nat{i < 63}) : Lemma (U.nth #63 pa i = U.nth #63 (U.logand #63 pa nb) i) =
+      U.logand_definition #63 pa pm i;
+      U.zero_nth_lemma #63 i;
+      U.logand_definition #63 pa nb i;
+      U.lognot_definition #63 pm i
+    in
+    FStar.Classical.forall_intro bit;
+    U.nth_lemma #63 pa (U.logand #63 pa nb);
+    U.logand_le #63 pa nb;
+    U.lemma_lognot_value_mod #63 pm;
+    M.lemma_mod_plus m 1 (pow2 63);
+    M.small_mod (m + pow2 63) (pow2 63);
+    if a >= 0 then M.small_mod a (pow2 63)
+    else (M.lemma_mod_plus a 1 (pow2 63); M.small_mod (a + pow2 63) (pow2 63))
+
+(* A logical shift right by [k] of a 64-bit pattern holds [64 - k] bits:
+   [Int64.shift_right_logical w 32] is a 32-bit value. *)
+let shift_right_logical_lt (w:int64) (k:nat{k < 64})
+  : Lemma (shift_right_logical w k < pow2 (64 - k))
+          [SMTPat (shift_right_logical w k)]
+  = shift_right_logical_def w k;
+    M.lemma_div_lt_nat w 64 k
+
+(* It is the word it shifts over [2^k], rounded down: a field read from a
+   word a mask, a parameter or a test bounds is in the range a callee
+   states. *)
+let shift_right_logical_le (w:int64) (k:nat{k < 64})
+  : Lemma (shift_right_logical w k * pow2 k <= w /\
+           w - shift_right_logical w k * pow2 k < pow2 k)
+          [SMTPat (shift_right_logical w k)]
+  = shift_right_logical_def w k;
+    M.lemma_div_mod w (pow2 k)
+
 (* A field taken out of a shared word: [to_int] keeps the low 63 bits,
    which a mask of at most 62 bits does not see. *)
 let land_to_int_mask (w:int64) (k:nat)
@@ -308,6 +402,18 @@ let land_int32 (x:int32) (m:Prims.int)
     land_low (int32_to_int x) 32;
     if x >= pow2 31 then M.lemma_mod_plus x (-1) (pow2 32);
     M.small_mod x (pow2 32)
+
+(* A 32-bit word sign-extended, then masked to its low [k] bits, is those
+   bits of the word: its sign lies above them. *)
+let land_int32_low (x:int32) (k:nat) (m:Prims.int)
+  : Lemma (requires 1 <= k /\ k <= 32 /\ m == pow2 k - 1)
+          (ensures land (int32_to_int x) m == x % pow2 k)
+  = int32_to_int_def x;
+    land_low (int32_to_int x) k;
+    if x >= pow2 31 then begin
+      M.pow2_plus (32 - k) k;
+      M.lemma_mod_plus x (- (pow2 (32 - k))) (pow2 k)
+    end
 
 let to_int_small (w:int64)
   : Lemma (requires w < pow2 62) (ensures to_int w == w) [SMTPat (to_int w)]
@@ -524,12 +630,60 @@ let i32_low16 (b:buf) (o:int64{o + 4 <= length b})
     M.lemma_mod_plus (be b (o + 2) 2) (be b o 2) 65536;
     M.small_mod (be b (o + 2) 2) 65536
 
+(* The same of a little-endian load: its low bytes are its first ones, as
+   the OxCaml scanner reads a 16-bit or an 8-bit field from a 32-bit load. *)
+let i32le_low16 (b:buf) (o:int64{o + 4 <= length b})
+  : Lemma (int64_logand (int64_of_int32 (i32le_at b o)) 65535 == le b o 2)
+          [SMTPat (int64_logand (int64_of_int32 (i32le_at b o)) 65535)]
+  = reveal_opaque (`%i32le_at) (i32le_at b o);
+    pow2_64 ();
+    assert_norm (pow2 16 == 65536 /\ pow2 32 == 4294967296);
+    let x = i32le_at b o in
+    int64_mask (int64_of_int32 x) 16;
+    if x >= 2147483648 then M.lemma_mod_plus x 281474976645120 65536;
+    Plan.Word.le_split (byte b) o 2 2;
+    M.lemma_mod_plus (le b o 2) (le b (o + 2) 2) 65536;
+    M.small_mod (le b o 2) 65536
+
+let i32le_low8 (b:buf) (o:int64{o + 4 <= length b})
+  : Lemma (int64_logand (int64_of_int32 (i32le_at b o)) 255 == be b o 1)
+          [SMTPat (int64_logand (int64_of_int32 (i32le_at b o)) 255)]
+  = reveal_opaque (`%i32le_at) (i32le_at b o);
+    pow2_64 ();
+    assert_norm (pow2 8 == 256 /\ pow2 32 == 4294967296);
+    let x = i32le_at b o in
+    int64_mask (int64_of_int32 x) 8;
+    if x >= 2147483648 then M.lemma_mod_plus x 72057594021150720 256;
+    Plan.Word.le_split (byte b) o 1 3;
+    assert (Plan.Word.le (byte b) o 1 == byte b o);
+    assert (Plan.Word.be (byte b) o 1 == byte b o);
+    M.lemma_mod_plus (be b o 1) (le b (o + 1) 3) 256;
+    M.small_mod (be b o 1) 256
+
 (* {1 The 3D value as ints} for the statement: a scanner output is the
    value 3d.exe parses, or bits of it. *)
 
 let of_u8 (x:FStar.UInt8.t) : int = M.pow2_lt_compat 62 8; FStar.UInt8.v x
 let of_u16 (x:FStar.UInt16.t) : int = M.pow2_lt_compat 62 16; FStar.UInt16.v x
 let of_u32 (x:FStar.UInt32.t) : int = M.pow2_lt_compat 62 32; FStar.UInt32.v x
+
+(* An integer of a computed width, which 3D reads as an array of its [w]
+   bytes: the integer of those bytes, in their order or reversed. *)
+let of_bytes_be (w:nat{w <= 7}) (l:list FStar.UInt8.t) : int =
+  M.pow2_le_compat 62 (8 * w); be (Seq.seq_of_list l) 0 w
+let of_bytes_le (w:nat{w <= 7}) (l:list FStar.UInt8.t) : int =
+  M.pow2_le_compat 62 (8 * w); le (Seq.seq_of_list l) 0 w
+
+(* A 64-bit field: the pattern of its bytes, which the walk hands out. *)
+let of_u64 (x:FStar.UInt64.t) : int64 = FStar.UInt64.v x
+
+(* The integer the low [w] bits of [x] stand for in two's complement: a
+   signed field, which 3D reads as the unsigned word of its bytes. *)
+let signed (x:Prims.int) (w:pos{w <= 32}) : int =
+  M.pow2_le_compat 32 w; M.pow2_le_compat 62 32; assert_norm (pow2 32 == 4294967296);
+  M.pow2_double_sum (w - 1);
+  let p = x % pow2 w in
+  if p >= pow2 (w - 1) then p - pow2 w else p
 
 (* The [w] bits from bit [lo] up of a value that is not negative, bit 0
    the least significant (0 for a negative one, which no 3D value is). *)

@@ -30,10 +30,9 @@ let kind_index = function `A -> 0 | `B -> 1 | `C -> 2
 let code_index c = Char.code c - Char.code 'a'
 
 (* The record at [off] in random bytes, as the codec decodes it and writes
-   it back, and as the generated [decode] and [encode] do; [validate] against
-   [View.check]; and [check] then [show], against [expect] of the codec's
-   record. *)
-let compare codec ~decode ~encode ~validate ~check ~show ~expect =
+   it back, and as the generated [decode] and [encode] do; [check] against
+   [View.check], then [show], against [expect] of the codec's record. *)
+let compare codec ~decode ~encode ~check ~show ~expect =
   let size = Codec.min_size codec in
   for _ = 1 to 3000 do
     let len = size + Random.State.int rand 4 in
@@ -50,12 +49,12 @@ let compare codec ~decode ~encode ~validate ~check ~show ~expect =
       (written (Codec.decode codec) (Codec.encode codec))
       (written decode encode);
     Alcotest.(check string)
-      "validate"
+      "check"
       (outcome (fun () ->
            ignore (ok (View.check codec buf ~off));
            ""))
       (outcome (fun () ->
-           ok (validate buf ~off);
+           ignore (ok (check buf ~off));
            ""));
     Alcotest.(check string)
       "check then each accessor"
@@ -65,7 +64,7 @@ let compare codec ~decode ~encode ~validate ~check ~show ~expect =
 
 let test_flags () =
   compare Schemas.flags ~decode:G_flags.decode ~encode:G_flags.encode
-    ~validate:G_flags.validate ~check:G_flags.check
+    ~check:G_flags.check
     ~show:(fun v ->
       Fmt.str "%b %b %d %b %b %d" (G_flags.ack v) (G_flags.syn v)
         (UInt8.to_int (G_flags.kind v))
@@ -74,15 +73,21 @@ let test_flags () =
     ~expect:(fun (r : Schemas.flags) ->
       Fmt.str "%b %b %d %b %b %d" r.ack r.syn (kind_index r.kind) r.on r.wide
         (code_index r.code));
-  (* [write] stores what the codec encodes. *)
+  (* [encode] stores what the codec encodes. *)
   List.iter
     (fun (r : Schemas.flags) ->
       let buf = Bytes.make 6 '\xaa' and out = Bytes.make 6 '\xaa' in
       Codec.encode Schemas.flags r buf ~off:0;
-      G_flags.write out ~off:0 ~ack:r.ack ~syn:r.syn
-        ~kind:(UInt8.v (kind_index r.kind))
-        ~on:r.on ~wide:r.wide
-        ~code:(UInt8.v (code_index r.code));
+      G_flags.encode
+        {
+          G_flags.ack = r.ack;
+          syn = r.syn;
+          kind = UInt8.v (kind_index r.kind);
+          on = r.on;
+          wide = r.wide;
+          code = UInt8.v (code_index r.code);
+        }
+        out ~off:0;
       Alcotest.(check string)
         "write" (Bytes.to_string buf) (Bytes.to_string out))
     [
@@ -106,7 +111,7 @@ let test_flags () =
 
 let test_unmapped () =
   compare Schemas.mapped ~decode:G_unmapped.decode ~encode:G_unmapped.encode
-    ~validate:G_unmapped.validate ~check:G_unmapped.check
+    ~check:G_unmapped.check
     ~show:(fun v ->
       Fmt.str "%d %d"
         (UInt16.to_int (G_unmapped.len v))
@@ -135,7 +140,7 @@ let test_source () =
     "val len : t -> Wire_runtime.UInt16.t";
   let src = ml Schemas.mapped in
   lacks "a map's functions" src "Wire.Private";
-  has "the bound of a lookup" src "Wire_runtime.Errors.invalid_tag";
+  has "the bound of a lookup" src "Wire_runtime.Error.Invalid_tag";
   has "OxCaml: a bit allocates nothing"
     (mli ~target:`OxCaml Schemas.flags)
     "val[@zero_alloc] ack : t @ local -> bool"

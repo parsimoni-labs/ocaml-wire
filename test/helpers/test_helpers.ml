@@ -61,7 +61,7 @@ let opt_codec ~present =
     Codec.
       [
         (Field.v "Hdr" uint8 $ fun (r : opt_record) -> r.hdr);
-        ( Field.optional "Payload" ~present:(bool present) uint16be
+        ( Field.optional "Payload" ~present:(Expr.bool present) uint16be
         $ fun (r : opt_record) -> r.payload );
         (Field.v "Trail" uint8 $ fun (r : opt_record) -> r.trail);
       ]

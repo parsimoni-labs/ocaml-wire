@@ -34,6 +34,16 @@ val is_checked : eval_ctx -> bool
 (** [is_checked ctx] is [true] on a context made by {!checked_eval_ctx}.
     Internal use. *)
 
+val rechecked_eval_ctx : eval_ctx -> eval_ctx
+(** [rechecked_eval_ctx ctx] is [ctx] for a write whose caller checks the whole
+    record after it: a sub-codec written through it skips its own check, which
+    the caller's makes. Allocates nothing for a context without bindings.
+    Internal use. *)
+
+val is_rechecked : eval_ctx -> bool
+(** [is_rechecked ctx] is [true] on a context made by {!rechecked_eval_ctx}.
+    Internal use. *)
+
 val eval_param : eval_ctx -> string -> int
 (** Look up a parameter, returning 0 in an unbound context. Internal use. *)
 
@@ -79,9 +89,12 @@ type 'r walk = {
   wvalue : cursor -> 'r;
       (** The record at the cursor's {!field-wpos}, within its {!field-wend}:
           its value, with the cursor moved to its end. *)
-  wskip : cursor -> unit;
-      (** The same walk making only its checks: it builds no value and moves the
-          cursor to the same end. *)
+  wskip : bytes -> int -> int -> Input_end.t -> int;
+      (** [wskip buf base pos stop] is the same walk making only its checks,
+          with no cursor: of the field at [pos] of the record at [base], or of
+          the record at [pos], within the bytes of [buf] before [stop]. It
+          builds no value and answers where {!field-wvalue} leaves the cursor.
+      *)
   wnames : cursor -> 'r;
       (** {!field-wvalue} with each field it moves over naming the errors under
           it, as the check pass names them: the walk that finds the error of a
@@ -821,14 +834,32 @@ val map : ('w -> 'a) -> ('a -> 'w) -> 'w typ -> 'a typ
     all agree on it. *)
 
 val int_of : 'a typ -> 'a -> int option
-(** [int_of typ v] converts a typed value to [int]. [None] for a value that does
-    not fit the native int (a {!val-uint64} over 2{^ 62}) and for a type with no
-    integer view. *)
+(** [int_of typ v] is the integer 3D reads from the bytes of [v]: a signed field
+    of 64 bits reads as its unsigned bit pattern. [None] for a value that does
+    not fit the native int (a {!val-uint64} over [max_int], a negative [int64])
+    and for a type with no integer view. *)
+
+val unplaced : int
+(** [unplaced] is the offset of an error raised where its offset is not known: a
+    conversion handed a value alone, a {!constructor-Map}'s [decode], an
+    expression over a record's values, an action. No byte of an input has it,
+    and the innermost reader that knows where the value lies gives the error its
+    offset with {!place}. *)
+
+val raise_unplaced : error_kind -> 'a
+(** [raise_unplaced kind] stops at the error [kind] at {!unplaced}. *)
+
+val place : at:int -> parse_error -> 'a
+(** [place ~at e] stops at [e], at byte [at] when [e] is {!unplaced}: an error
+    already placed keeps its offset. *)
+
+val within : string -> (unit -> 'a) -> 'a
+(** [within name f] is [f ()], the error it stops at found under the field
+    [name]. *)
 
 val relocate_at : at:int -> (unit -> 'a) -> 'a
-(** [relocate_at ~at f] runs [f], moving any parse error it raises to byte [at].
-    A conversion handed a value alone has no offset to name and reports 0; the
-    reader that found the value does. *)
+(** [relocate_at ~at f] runs [f], and {!place}s at [at] the error it stops at.
+*)
 
 val int_view_is_total : 'a typ -> bool
 (** [int_view_is_total typ] is [true] when every value of [typ] fits the native
@@ -1056,11 +1087,6 @@ val struct_project : struct_ -> name:string -> keep:field list -> struct_
 (** [struct_project s ~name ~keep] keeps only the fields in [keep], making all
     others anonymous. *)
 
-type ocaml_kind = Int | Int64 | Float32 | Float64 | Bool | String | Unit
-
-val field_kinds : struct_ -> (string * ocaml_kind) list
-(** Return the struct name. *)
-
 val struct_typ : struct_ -> unit typ
 (** Return the struct wrapped as a type. *)
 
@@ -1266,12 +1292,9 @@ val raise_invalid_tag : at:int -> int -> 'a
 (** Stop at the parse error for a tag or lookup index with no matching case. *)
 
 val map_decode : index_bound:int option -> ('w -> 'a) -> at:int -> 'w -> 'a
-(** [map_decode ~index_bound decode ~at v] is [decode v], with any parse error
-    it stops at moved to [at]. A {!constructor-Map}'s [decode] sees only the
-    value, so the bound a {!cases} map enforces can only be reported at offset
-    0; [at] is the absolute offset the reader took [v] from, which is what
-    {!parse_error} promises. Maps with no [index_bound] reject nothing and are
-    called directly. *)
+(** [map_decode ~index_bound decode ~at v] is [decode v], the error it stops at
+    {!place}d at [at], the absolute offset the reader took [v] from. Maps with
+    no [index_bound] reject nothing and are called directly. *)
 
 val raise_invalid_enum : at:int -> value:int -> valid:int list -> 'a
 (** Stop at the parse error for an enum value outside its named set. *)
@@ -1285,9 +1308,6 @@ val raise_non_zero_padding : at:int -> 'a
 
 val raise_out_of_range : at:int -> int64 -> 'a
 (** Stop at the parse error for an integer beyond the native integer range. *)
-
-val raise_zero_divisor : at:int -> 'a
-(** Stop at the parse error for division or modulo by zero. *)
 
 val raise_constraint : at:int -> which:predicate -> ?value:int64 -> unit -> 'a
 (** Stop at the parse error for a violated predicate [which], optionally

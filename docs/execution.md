@@ -164,23 +164,32 @@ codec is built, so no input can break it.
   overflow.
 - **Input never raises `Invalid_argument`.** Bad bytes give a parse error;
   `Invalid_argument` is for misuse of the API (a negative offset to
-  `decode`, a missing `env`, a field the codec does not hold). A check takes its record's offset from the caller and
-  refuses a negative offset and a record the buffer cuts (`View.check`, the
-  generated `check`); `View.check` and `decode` answer a buffer that cuts the
-  record with the end of input of the first field cut. `View.check` answers
-  a negative offset with the end of input at that offset, and `decode` raises
-  on it.
+  `encode`, a missing `env`, a field the codec does not hold). A check and
+  a decoder take their record's offset from the caller and refuse a
+  negative offset and a record the buffer cuts (`View.check`,
+  `Codec.decode`, the generated `check` and `decode`): a negative offset is
+  the end of input at that offset, and a buffer that cuts the record the
+  end of input of the first field cut.
 - **Bytes rewritten after a check are input.** A read of a checked record
   (a view's accessor, `View.get`) reads its bytes again with no check
-  of their own, and never raises on them but for a field under a map whose
-  decoder refuses the value they now hold, such as a lookup index past its
-  table: no value is made up for it, since a map's type has no absent value,
-  and the read raises without leaving the buffer.
+  of their own, and never raises on them.
   A field those bytes move out of the buffer, placed again after a span,
   reads as absent, as an optional field they turn off does: 0 for an
   integer, `false` for a presence, an empty slice or string for bytes. The
   accessor keeps its type, in the generated views and through `View`
   alike, so a generated view still reads it with no allocation.
+  `View.get` answers a field whose bytes no longer decode the same way, with
+  the zero of its type, which every type has: the first case of a casetype
+  or a union, a sub-record each of whose fields holds its zero, the zero of
+  an ASN.1 or CBOR component, a lookup's first entry. It is the default
+  instance Protocol Buffers and Cap'n Proto readers answer for a message
+  they cannot read, and it keeps one read, `View.get : 'r t -> ('a, 'r)
+  Codec.field -> 'a`, where an error would need a second, result-returning
+  read of every field. The read decides it on the error a bounded read or a
+  check raises, never on an exception of the standard library. A map's
+  decode is the program's: the read hands it the value the bytes hold, or
+  the zero of its wire type, and what it raises on them reaches the
+  caller.
   `View.sub`, and the accessor of a field that holds a record, refuse a
   sub-record those bytes move.
 - **Field order.** Reads and checks run in declaration order, so the error
@@ -203,12 +212,13 @@ the codec once into a plan: runs of fields at constant offsets (prefixes),
 spans whose size an expression gives, optional fields (gates), sized windows
 (regions) and where clauses, in the order the codec checks them, over
 variables unique in the plan. One walk over the plan writes every function
-that checks a record: `check`, `validate`, the decoders and the function
+that checks a record: `check`, the decoders and `refused`, the function
 that finds the codec's error, and the folds the module declares
-(`Wire_ocaml.fold`), for a codec of any shape in scope. One writer
-(`Writer`) puts them in one module per codec, whatever its shape: the walks,
+(`Wire_ocaml.fold`), for a codec of any shape in scope. One lowering
+(`Wire_gen.Lower`) puts them in one module per codec, whatever its shape, as
+the typed tree `Wire_gen.Ir` that `Print_ocaml` prints: the walks,
 the check and the views of every codec the walk covers, and the members of a
-fixed record of named scalars (its record, decoder and labelled `write`)
+fixed record of named scalars (its record, decoder and `encode`)
 where the codec is one. The views read the fields, with no second check nor
 second read beside them. A fixed record the walk does not cover, one with a
 field under a map `~maps` names, has views all the same: its `check` is the
@@ -326,11 +336,11 @@ accepts and a negative `int` otherwise, so the check accepts exactly what
 the fold accepts. A codec of variable size checks a record in a window,
 `check ~len buf ~off`, the bytes to the end of `buf` by default; a codec of
 constant size takes none, and its bounds fold into one test of `off`
-against `length - size`. The error is found off the hot path, by `validate`
+against `length - size`. The error is found off the hot path, by `refused`
 on the window's bytes; a negative `off` or a window the buffer does not hold
 is an `Unexpected_eof` at `off`, and the check never raises. `check'` stays
 inside the module, with the buffer's length an argument, as `fold`,
-`decode`, `validate` and `encode` read it once; only the view leaves the
+`decode`, `refused` and `encode` read it once; only the view leaves the
 module.
 
 The view holds its buffer, so a program checks a record and reads its
@@ -374,7 +384,7 @@ program reads it would need a lazy value in `Error`, which is not the
 interpreted API's type.
 
 A record only its frame refuses has no such call. Its size is constant and
-no field has a constraint, an enum or a map, so the one error `validate`
+no field has a constraint, an enum or a map, so the one error `refused`
 can answer is the end of input. `check` builds that error in place from
 `off` and the buffer's length, and a program that drops it keeps nothing of
 it. The frame is one test,
@@ -402,13 +412,30 @@ is the first one's address and a constant, where an `int` offset is added,
 then untagged, for each store (oxcaml/oxcaml#8171): 79.7 instructions per
 packet against 82.2 on the routing loop that writes.
 
+A record is written by `encode`, the one record write; the labelled
+`write buf ~off ~f1 ... ~fn` it calls is not public. On OxCaml `encode`
+takes a record whose fields are all immediates `@ local`, and costs what the
+labelled `write` cost. Counted by `sh bench/count.sh` on inputs of 100,000
+items, median [range] of five runs, instructions per item, the bench/apps
+loops that build the record where they write it count, against the same
+loops calling the labelled `write`, on OxCaml 5.4.0-ox9 81.2 [80.1, 81.9]
+against 81.0 [79.9, 81.0] per packet on `routing_write` and 593.3 [589.2,
+601.9] against 590.7 [588.3, 593.5] per frame on `gateway_write`; on OCaml
+5.4.1, which allocates the record, 168.5 [167.9, 169.2] against 131.4
+[129.7, 134.6], and 1603.8 [1598.2, 1606.7] against 965.0 [961.6, 967.8].
+An OUCH order holds strings and 32-bit fields, so its record is on the heap
+on both compilers: the ITCH loop, which encodes one for 15,270 of 1,000,000
+messages, counts 208.7 [208.5, 208.9] against 207.2 [207.1, 207.6] per
+message on OxCaml, and 257.3 [256.7, 257.8] against 254.5 [254.2, 255.2] on
+OCaml.
+
 Each named integer field is an accessor named after
 it, each optional field that holds no record a presence `<name>_present`,
 and each field that holds a record an accessor that answers the view of
 that record's module, or `None` where the record is absent, one module per
 codec, named after it (`CapturedIPv4` is
 `Captured_ipv4`, written once for the IPv4 and IPv6 fields that hold
-`StackTCP`). Each record is planned on its own (`Planner.plan_apart`), each
+`StackTCP`). Each record is planned on its own (`Wire_gen.Plan.apart`), each
 record a field holds kept as a span of a variable for its size, so an
 accessor walks its record's own nodes only. A field at a constant offset
 inside the bytes a view of its record is known to hold, the leading prefix of
@@ -432,8 +459,16 @@ values the tests read are `int64_u`, as in the check, and the value an
 accessor returns is read as an `int`. A record placed after a record of
 variable size is placed by that record's `end_at`, the walk of its spans to
 its end. The views of a run of optional fields, or of optional fields nested
-inside each other, cost about 55 lines and 370 words of code per field, on
-either target: a module per level, each accessor walking only its record.
+inside each other, cost about 130 lines and 750 to 880 words of code per
+field, on either target: a module per level, each accessor walking only
+its record.
+The walk that finds the error is cut the same way: the module of each
+record a field holds has a member `refused buf off room`, which answers
+where the record at `off` ends in the `room` bytes after it, or the first
+error in it with its path from that record. The walk of the record that
+holds it calls it where the record starts and names the error through its
+field, so the error walk grows with the records, not with how deep they
+nest.
 An accessor returns the field's value as the codec decodes it: a 16-bit
 integer is a `UInt16.t`, typed at the accessor's end from the `int` it reads
 by `cast` and the carrier's `int_eq`, which the compilers inline to nothing,
@@ -516,12 +551,13 @@ walk checks the chunks of exactly an element's bytes and the accessor answers
 a `Vec`.
 
 A codec the walk covers whose record is not one of named scalars at
-constant offsets has its values written beside the views (`Value_module`):
+constant offsets has its values written beside the views (`Lower_values`):
 each record its module holds has a record type and a printer, `of_view`,
 which reads each field through its accessor, and `encode_at ~write`, which
 walks the plan from the values, writing them with `write`, and refuses a
 record whose values break a size, a presence or a check; `size` is the same
-walk with no write. The codec's own adds `decode`, `validate` and `encode`.
+walk with no write. The codec's own adds `decode` and `encode` (and Rust's
+`validate`).
 Each optional field of a record is a function of its own in `encode_at` and
 in the walk that finds the error, named with a prime that no accessor's
 name has, so each function stays small. `decode` is the check, then `of_view`; where the check fails,
@@ -639,7 +675,20 @@ The invariants above hold for the generated code as follows.
 
 On OCaml, the fold's walks hold each field value as an
 `int64` and each position as an `int`. The other functions hold both as
-`int`, and on OxCaml every function holds both as `int64_u`.
+`int`, and on OxCaml every function holds both as `int64_u` but `refused`
+and the members `refused` of the records a field holds. That walk runs
+once, on a record already refused, and allocates the error it answers, so
+it holds both as `int` on every target: written with `int64_u`, the
+error walk of 32 nested optional fields took 6,502 words, 1,795 more than
+on OCaml. A function takes its positions as `int`, and a load
+answers one, so a walk that holds `int64_u` widens them. The tree drops
+a conversion that changes nothing: a constant converted is the constant,
+an `int` widened and narrowed back is the `int`, and a signed comparison
+of `int`s widened, or of one and a constant, compares the `int`s, as sign
+extension keeps their order. The fold's walks keep their comparisons as
+they hold them: compared as `int`s, the OxCaml fold of the stack counts
+0.3 more instructions a packet (`bench-rust-count`, `fold, selected
+fields`, 75.5 against 75.2 on `fixed64-random`).
 
 The stock compiler tags an `int`, so each field taken out of a word and each
 operation on it costs an instruction or two for the tag. An `int64` that is
@@ -692,7 +741,7 @@ The differential lanes compare every generated module with the codec on
 random bytes: the fixed records' members on the sampled fixed records, the
 walks and views on every sampled shape and on hand-written structured cases,
 the values of the modules with no fixed record on the same frames (decode
-written back by encode, validate and its error exactly), and, with
+written back by encode, check and its error exactly), and, with
 `BUILD_EVERPARSE=1`, those cases with the EverParse C validators of their
 standalone and FFI projections for acceptance and the bytes consumed, and
 with every scalar member of the FFI projection's default visitor, nested fields
@@ -709,12 +758,13 @@ specification's. It also shows that the scanner makes no check it could do
 without: each check is taken out in turn, and the code without it must read
 out of bounds or raise on some input (the check is needed for safety), or
 answer differently from the code with it (needed for semantics).
-`fold_step` and `step_frames_record` answer accept or reject;
+`fold_step` and `fold_step_index_frame`, the walk of a frame whose header
+the loop has bounded, answer accept or reject;
 `fold_step_frames`, given any arguments, answers whether it raises
 `Invalid_argument`, which is what its argument checks decide. Runtest
 classifies every check of these three on OCaml, and fails if one is
 redundant or undecided, or if it finds none. `@verify/classify` does the
-same on OxCaml for `fold_step` and `step_frames_record`; the argument checks
+same on OxCaml for `fold_step` and `fold_step_index_frame`; the argument checks
 of the OxCaml frame loop, written by the same code as on OCaml, are not
 classified there. The classifier does not show that a loop ends, so
 `stride <= 0` is needed because a negative stride must raise, not because

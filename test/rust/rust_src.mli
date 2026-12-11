@@ -7,6 +7,10 @@ val has : string -> string -> string -> unit
 (** [has what src sub] checks that [sub] occurs in [src], [what] naming [src].
 *)
 
+val folds : string list option -> 'r Wire_ocaml.fold list option
+(** [folds fold] is the fold of the fields [fold] names by their paths, if any.
+*)
+
 val rs : ?fold:string list -> 'r Wire.Codec.t -> string
 (** [rs ?fold c] is the source of the module of [c], with a fold of the fields
     [fold] names. *)

@@ -946,7 +946,7 @@ let test_size_of_value_resolves_param_sizes () =
         "the refusal names Codec.size" true
         (contains ~sub:"Codec.size:" msg));
   (* And the record really is the width the parameter names. *)
-  let env = Param.bind_by_name "n" 2 (Codec.env c) in
+  let env = Wire.Private.Param.bind_by_name "n" 2 (Codec.env c) in
   let buf = Bytes.create 2 in
   Codec.encode ~env c (UInt16.v 7) buf ~off:0
 
@@ -959,7 +959,7 @@ let test_view_reads_a_param_placed_field () =
   let f_v = Codec.(Field.v "v" uint16be $ snd) in
   let c = Codec.v "ParamOffset" (fun pad v -> (pad, v)) [ f_pad; f_v ] in
   let buf = Bytes.of_string "AAAA\x12\x34" in
-  let env = Param.bind_by_name "n" 4 (Codec.env c) in
+  let env = Wire.Private.Param.bind_by_name "n" 4 (Codec.env c) in
   let _, v = decode_ok (Codec.decode ~env c buf ~off:0) in
   Alcotest.(check int) "decode reads it" 0x1234 (UInt16.to_int v);
   let view = decode_ok (View.check ~env c buf ~off:0) in
@@ -1078,7 +1078,8 @@ let test_size_misuse_reports_itself () =
         [
           (f_diag_len $ fun x -> UInt8.v (String.length x));
           Field.v "body"
-            (byte_array ~size:Expr.(Field.ref f_diag_len + field_pos))
+            (byte_array
+               ~size:Expr.(Field.ref f_diag_len + Wire.Private.Types.field_pos))
           $ Fun.id;
         ]
   with

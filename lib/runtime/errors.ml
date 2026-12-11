@@ -62,7 +62,38 @@ let[@inline never] where_clause ~at =
   raise_at ~at ~field:[]
     (Error.Constraint_failed { which = Where; value = None })
 
-let[@inline never] relocate ~at ~field e = fail { e with Error.at; field }
+(* {1 Records a field holds} *)
+
+let is_eof (e : Error.t) =
+  match e.kind with Unexpected_eof _ -> true | _ -> false
+
+let within name (e : Error.t) = { e with field = name :: e.field }
+
+let framed ~at ~expected ~got = function
+  | Error e when got < expected && is_eof e ->
+      Error
+        {
+          Error.at;
+          field = [];
+          kind = Unexpected_eof { expected; got = max 0 got };
+        }
+  | r -> r
+
+let[@inline never] window ~name ~validate ~min_size buf start off len =
+  let length = Bytes.length buf - start in
+  if off < 0 || off > length then
+    {
+      Error.at = off;
+      field = [];
+      kind = Unexpected_eof { expected = min_size; got = 0 };
+    }
+  else
+    let stop =
+      if len < 0 then off else if len > length - off then length else off + len
+    in
+    match validate (Bytes.sub buf (start + off) (stop - off)) ~off:0 with
+    | Error (e : Error.t) -> { e with at = e.at + off }
+    | Ok () -> invalid [ name; ": the generated code found no error to report" ]
 
 (* {1 Encoding} *)
 

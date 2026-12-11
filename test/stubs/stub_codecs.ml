@@ -197,6 +197,54 @@ module Test_parse = struct
         ]
 end
 
+module Spans = struct
+  type r = UInt8.t * string * string * string
+
+  let f_len = Field.v "len" uint8
+
+  let codec =
+    Codec.v "Spans"
+      (fun len payload name rest -> (len, payload, name, rest))
+      Codec.
+        [
+          (f_len $ fun (l, _, _, _) -> l);
+          ( Field.v "payload" (byte_array ~size:(Field.ref f_len))
+          $ fun (_, p, _, _) -> p );
+          ( Field.v "name" (zeroterm_at_most ~size:(int 4)) $ fun (_, _, n, _) ->
+            n );
+          (Field.v "rest" all_bytes $ fun (_, _, _, r) -> r);
+        ]
+end
+
+module Wide = struct
+  type r = UInt8.t * Optint.Int63.t * UInt16.t
+
+  let codec =
+    Codec.v "Wide"
+      (fun tag id tail -> (tag, id, tail))
+      Codec.
+        [
+          (Field.v "tag" uint8 $ fun (t, _, _) -> t);
+          (Field.v "id" (uint 3) $ fun (_, i, _) -> i);
+          (Field.v "tail" uint16be $ fun (_, _, t) -> t);
+        ]
+end
+
+module Absent = struct
+  type r = UInt8.t * UInt8.t option * UInt16.t
+
+  let codec =
+    Codec.v "Absent"
+      (fun x gone y -> (x, gone, y))
+      Codec.
+        [
+          (Field.v "x" uint8 $ fun (x, _, _) -> x);
+          ( Field.optional "gone" ~present:(Expr.bool false) uint8
+          $ fun (_, g, _) -> g );
+          (Field.v "y" uint16be $ fun (_, _, y) -> y);
+        ]
+end
+
 module Floats = struct
   type r = float * float * float * float
 

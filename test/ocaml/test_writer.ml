@@ -135,32 +135,32 @@ let test_accessors () =
     ~read:(fun buf ->
       match G_ipv4.check buf ~off:0 with
       | Ok v -> [ u16 (G_ipv4.frag v); i32 (G_ipv4.src v); u32 (G_ipv4.dst v) ]
-      | Error _ ->
-          ok (G_ipv4.validate buf ~off:0);
+      | Error e ->
+          ok (Error e : (unit, Error.t) result);
           []);
   viewed ~fix:fix_checked Schemas.checked
     ~get:(fun (_, _, _, _, proto) -> [ string_of_int (UInt8.to_int proto) ])
     ~read:(fun buf ->
       match G_checked.check buf ~off:0 with
       | Ok v -> [ string_of_int (UInt8.to_int (G_checked.proto v)) ]
-      | Error _ ->
-          ok (G_checked.validate buf ~off:0);
+      | Error e ->
+          ok (Error e : (unit, Error.t) result);
           []);
   viewed Schemas.mixed
     ~get:(fun (_, _, _, _, _, f, _, h) -> [ i32 f; string_of_int h ])
     ~read:(fun buf ->
       match G_mixed.check buf ~off:0 with
       | Ok v -> [ i32 (G_mixed.f v); string_of_int (G_mixed.h v) ]
-      | Error _ ->
-          ok (G_mixed.validate buf ~off:0);
+      | Error e ->
+          ok (Error e : (unit, Error.t) result);
           []);
   viewed Schemas.eth
     ~get:(fun (_, src, _) -> [ src ])
     ~read:(fun buf ->
       match G_eth.check buf ~off:0 with
       | Ok v -> [ G_eth.src v ]
-      | Error _ ->
-          ok (G_eth.validate buf ~off:0);
+      | Error e ->
+          ok (Error e : (unit, Error.t) result);
           [])
 
 (* The module of [c] for the OCaml target, with no fold ([ml]) or with a
@@ -168,7 +168,7 @@ let test_accessors () =
 let ml c = Wire_ocaml.(to_ml (v ~target:`OCaml c))
 
 let scanner ~fold:paths c =
-  Wire_ocaml.(to_ml (v ~target:`OCaml ~folds:[ fold_paths paths ] c))
+  Wire_ocaml.(to_ml (v ~target:`OCaml ~folds:[ Wire_gen.fold_paths paths ] c))
 
 let pair n1 n2 =
   Codec.v "Pair"
@@ -200,7 +200,7 @@ let test_escaped () =
   let intf = Wire_ocaml.(to_mli (v ~folds:[ fold Codec.[ size_f ] ] c)) in
   Alcotest.(check bool)
     "the field size is ~size_" true
-    (contains intf "f:('acc -> size_:Wire_runtime.UInt8.t -> 'acc)")
+    (contains intf "f:('a -> size_:Wire_runtime.UInt8.t -> 'a)")
 
 (* A record with views has no getters, so a field named as a getter's helper
    defines nothing twice. *)
@@ -326,7 +326,7 @@ let test_iters () =
       ("the iter", "let[@inline] iter ?stride ");
       ("the iter of count", "let[@inline] count_iter ?stride ");
       ( "the iter runs the fold",
-        "match count ?stride ?offs ?lens ?invalid buf ~init:()" );
+        "(match (count ?stride ?offs ?lens ?invalid buf ~init:()" );
     ]
 
 (* A module binds [mask32] where its own code reads it, and not where it reads
@@ -350,7 +350,7 @@ let test_mask32 () =
   let float = after_bytes float32be in
   Alcotest.(check bool)
     "a float32 reads the runtime's" true
-    (contains float "Wire_runtime.UInt32.mask32");
+    (contains float "Wire_runtime.Float32.to_bits");
   Alcotest.(check bool) "a float32 binds none" false (binds float)
 
 let suite =

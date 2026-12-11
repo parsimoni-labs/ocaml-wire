@@ -121,11 +121,23 @@ val enum_encode_check :
 (** [enum_encode_check] is the encode-side twin of {!enum_check}; it raises
     [Invalid_argument] on a value a closed enum does not list. *)
 
+val field_reader_ctx :
+  'a Types.typ ->
+  int ->
+  (Types.eval_ctx -> Input_end.t -> bytes -> int -> 'a) option
+(** [field_reader_ctx t off] is the reader of a value of type [t] at
+    [base + off], with no bounds check: the caller has checked the frame. [None]
+    when [t] has no reader of its own, which only the compiled record reads. *)
+
+val no_field_reader : 'a Types.typ -> 'b
+(** [no_field_reader t] raises [Invalid_argument]: [t] has no reader of its own.
+*)
+
 val build_field_reader_ctx :
   'a Types.typ -> int -> Types.eval_ctx -> Input_end.t -> bytes -> int -> 'a
-(** [build_field_reader_ctx t off runtime input_end buf base] reads a value of
-    type [t] at [base + off] with no bounds check: the caller has checked the
-    frame. Raises [Invalid_argument] when [t] has no reader. *)
+(** [build_field_reader_ctx t off runtime input_end buf base] reads as the
+    reader {!field_reader_ctx} gives, and raises {!no_field_reader} when [t] has
+    no reader. *)
 
 val build_immediate_reader : 'a Types.typ -> int -> (bytes -> int -> 'a) option
 (** [build_immediate_reader t off] is a reader that needs no evaluation context,

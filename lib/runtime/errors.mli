@@ -64,9 +64,46 @@ val invalid_tag : at:int -> field:string -> int -> 'a
 val where_clause : at:int -> 'a
 (** [where_clause ~at] raises a violated where clause of the record at [at]. *)
 
-val relocate : at:int -> field:string list -> Error.t -> 'a
-(** [relocate ~at ~field e] raises [e] as found at [at] in [field]: where a
-    codec reports an overflow in a field's constraint or a where clause. *)
+(** {1 Records a field holds}
+
+    What the walk that finds the error of a record calls on the error found in a
+    record one of its fields holds. *)
+
+val is_eof : Error.t -> bool
+(** [is_eof e] is [true] iff [e] is an {!Error.constructor-Unexpected_eof}. *)
+
+val within : string -> Error.t -> Error.t
+(** [within name e] is [e] found in the record the field [name] holds: its path
+    starts at [name]. *)
+
+val framed :
+  at:int ->
+  expected:int ->
+  got:int ->
+  (int, Error.t) result ->
+  (int, Error.t) result
+(** [framed ~at ~expected ~got r] is [r], but where a record of at least
+    [expected] bytes at [at] has [got] bytes, fewer, an end of input in it is
+    the record's: {!Error.constructor-Unexpected_eof} at [at], [expected] bytes
+    expected, [max 0 got] got. *)
+
+(** {1 Folds} *)
+
+val window :
+  name:string ->
+  validate:(bytes -> off:int -> (unit, Error.t) result) ->
+  min_size:int ->
+  bytes ->
+  int ->
+  int ->
+  int ->
+  Error.t
+(** [window ~name ~validate ~min_size buf start off len] is the error [validate]
+    answers on the [len] bytes at [off] of the bytes of [buf] from [start]
+    alone, at its offset in them: the end of input, expecting [min_size] bytes,
+    where [off] lies outside them, and the bytes up to their end where the
+    window passes it. Raises [Invalid_argument], naming the codec [name], where
+    [validate] accepts them. *)
 
 (** {1 Encoding}
 

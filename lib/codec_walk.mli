@@ -1,10 +1,11 @@
 (** The walk of a record without parameters.
 
     One pass over a record's fields that checks and reads each once, in field
-    order, with a cursor ({!Types.cursor}) that a sub-codec leaves at its end.
-    Sizes, gates and conditions are closures of the cursor alone, each one
-    direct call. A walk that does not accept raises the error the check pass
-    raises, in the same order. Internal to {!Codec}. *)
+    order, with a cursor ({!Types.cursor}) that a sub-codec leaves at its end,
+    or with none when it only checks. Sizes and conditions are closures of the
+    buffer and the record's offset, each one direct call. A walk that does not
+    accept raises the error the check pass raises, in the same order. Internal
+    to {!Codec}. *)
 
 open Codec_repr
 
@@ -15,14 +16,15 @@ val size :
   size:int ->
   (string * packed_scalar) list ->
   int Types.expr ->
-  Types.cursor ->
+  bytes ->
+  int ->
   int
-(** [size ~size prefix e c] is [e] over the fixed-offset fields [prefix] names,
-    in the record at [c], whose frame of [size] bytes the walk has checked, as
-    the layout pass evaluates a size. An unsigned big-endian field of a frame of
-    at least 8 bytes is read as bits of a word of the frame, in the operator
-    that reads it. [size ~size prefix e] raises [Exit] when [e] reads anything
-    else. *)
+(** [size ~size prefix e buf base] is [e] over the fixed-offset fields [prefix]
+    names, in the record at [base] of [buf], whose frame of [size] bytes the
+    walk has checked, as the layout pass evaluates a size. An unsigned
+    big-endian field of a frame of at least 8 bytes is read as bits of a word of
+    the frame, in the operator that reads it. [size ~size prefix e] raises
+    [Exit] when [e] reads anything else. *)
 
 type gates = (bool Types.expr * int) list
 (** The gates of a record evaluated so far, in field order. *)
@@ -35,23 +37,23 @@ val gate :
   gates:gates ->
   (string * packed_scalar) list ->
   bool Types.expr ->
-  (Types.cursor -> bool) * (Types.cursor -> bool) * gates
-(** [gate ~size ~gates prefix e] is [(g, plain, gates')]: [g c] is {!size} for
+  (Types.cursor -> bool) * (bytes -> int -> bool) * gates
+(** [gate ~size ~gates prefix e] is [(g, check, gates')]: [g c] is {!size} for
     the presence condition [e], reading the answer of each gate of [gates] it
     holds from the cursor's {!Types.field-wgates} rather than evaluating it
-    again, and recording its own answer there; [plain] is [g] recording nothing,
-    for a test no later gate reads; [gates'] is [gates] with [e]. Every gate of
-    a record is evaluated in field order, so a gate is evaluated before any
-    other reads its answer. *)
+    again, and recording its own answer there; [check buf base] is [e] evaluated
+    whole, for a walk with no cursor and a place; [gates'] is [gates] with [e].
+    Every gate of a record is evaluated in field order, so a gate is evaluated
+    before any other reads its answer. *)
 
 val cond :
   size:int ->
   (string * packed_scalar) list ->
   bool Types.expr ->
-  Types.cursor ->
-  bool
-(** [cond ~size prefix e c] is a constraint or a [where] clause over the fields
-    [prefix] names, in the record at [c], read as {!size} reads them.
+  (Types.cursor -> bool) * (bytes -> int -> bool)
+(** [cond ~size prefix e] is a constraint or a [where] clause over the fields
+    [prefix] names, read as {!size} reads them, in its two forms: in the record
+    at the cursor, and in the record at an offset of a buffer.
     [cond ~size prefix e] raises [Exit] when [e] reads anything else, a [sizeof]
     included. *)
 
@@ -59,48 +61,61 @@ val cond_at :
   (string * packed_scalar) list ->
   bool Types.expr ->
   size:int ->
-  Types.cursor ->
-  bool
-(** [cond_at prefix e ~size c] is [cond ~size prefix e c], for a record whose
-    frame size is known later. [cond_at prefix e] raises [Exit] where {!cond}
-    does. *)
+  (Types.cursor -> bool) * (bytes -> int -> bool)
+(** [cond_at prefix e ~size] is [cond ~size prefix e], for a record whose frame
+    size is known later. [cond_at prefix e] raises [Exit] where {!cond} does. *)
 
 (** The kind of value a byte span reads as. *)
 type _ span =
   | Slice_span : Bytesrw.Bytes.Slice.t span
   | String_span : string span
 
-val span : 'a span -> (Types.cursor -> int) -> 'a Types.walk
-(** [span kind size] walks the span of [size c] bytes at the cursor [c]. Raises
+type sized = {
+  at : Types.cursor -> int;  (** The size in the record at the cursor. *)
+  of_bytes : bytes -> int -> int;
+      (** The size in the record at an offset of a buffer. *)
+}
+(** A size in its two forms: of the cursor, for the walks that read, and of the
+    buffer and the record's offset, for [wskip]. *)
+
+val sized : size:int -> (string * packed_scalar) list -> int Types.expr -> sized
+(** [sized ~size prefix e] is {!size}[ ~size prefix e] in its two forms. *)
+
+val span : 'a span -> sized -> 'a Types.walk
+(** [span kind size] walks the span of [size] bytes at the cursor. Raises
     [Parse_error] when it does not fit before the cursor's [wend]. *)
 
 val gated_span :
   (Types.cursor -> bool) ->
+  (bytes -> int -> bool) ->
   'a span ->
-  (Types.cursor -> int) ->
+  sized ->
   'a option Types.walk
-(** [gated_span present kind size] walks {!span}[ kind size] at the cursor [c]
-    when [present c] holds, in one closure with the test; an absent field takes
-    no bytes, here and in the two below. *)
+(** [gated_span present check kind size] walks {!span}[ kind size] at the cursor
+    [c] when [present c] holds, in one closure with the test, and checks it with
+    no cursor when [check buf base] holds; an absent field takes no bytes, here
+    and in the two below. *)
 
 val gated_region :
   (Types.cursor -> bool) ->
+  (bytes -> int -> bool) ->
   at_most:bool ->
   name:string option ->
-  (Types.cursor -> int) ->
+  sized ->
   'a Types.walk ->
   'a option Types.walk
-(** [gated_region present ~at_most ~name size sub] walks
+(** [gated_region present check ~at_most ~name size sub] walks
     {!region}[ ~at_most ~name size sub] at the cursor [c] when [present c]
     holds, in one closure with the test. *)
 
 val gated_sub :
   (Types.cursor -> bool) ->
+  (bytes -> int -> bool) ->
   name:string option ->
   'a Types.walk ->
   'a option Types.walk
-(** [gated_sub present ~name w] walks {!sub}[ ~name w] when [present c] holds,
-    in one closure with the test. *)
+(** [gated_sub present check ~name w] walks {!sub}[ ~name w] when [present c]
+    holds, in one closure with the test. *)
 
 val moving :
   name:string option ->
@@ -120,20 +135,17 @@ val gated_moving :
   frame:int ->
   (string * packed_scalar) list ->
   (Types.cursor -> bool) ->
+  (bytes -> int -> bool) ->
   'a Types.typ ->
   'a option Types.walk * walk_move
-(** [gated_moving ~name ~frame prefix present typ] is {!moving} under the gate
-    [present]: an absent field takes no bytes. *)
+(** [gated_moving ~name ~frame prefix present check typ] is {!moving} under the
+    gate [present], [check] with no cursor: an absent field takes no bytes. *)
 
 val region :
-  at_most:bool ->
-  name:string option ->
-  (Types.cursor -> int) ->
-  'a Types.walk ->
-  'a Types.walk
+  at_most:bool -> name:string option -> sized -> 'a Types.walk -> 'a Types.walk
 (** [region ~at_most ~name size sub] walks the sub-codec [sub] in the region of
-    [size c] bytes at the cursor [c], against the region's end: it must end
-    there, or before it when [at_most]. [c] goes on at the region's end. With
+    [size] bytes at the cursor [c], against the region's end: it must end there,
+    or before it when [at_most]. [c] goes on at the region's end. With
     [name = Some n], an error under its [wnames] walk carries [n] in its field
     path; {!val-sub} and {!val-fixed_sub} name theirs alike. *)
 
@@ -180,7 +192,7 @@ val record :
   unfit:(Input_end.t -> bytes -> int -> unit) ->
   'full ->
   ('full, 'r) walk option ->
-  ('r Types.walk * (string * (Types.cursor -> int)) list) option
+  ('r Types.walk * (string * (bytes -> int -> int)) list) option
 (** [record ~n_params ~min_size ~prefix ~where ~fail ~unfit make w] is the walk
     of a sealed record of at least [min_size] bytes, built by [make] from the
     fields [w] reads: its frame, the checks of its fixed-offset fields, its
@@ -199,6 +211,11 @@ val decode : 'r Types.walk -> (bytes -> int -> 'r) -> bytes -> int -> 'r
     [general buf off] when [walk] cannot name the error of a record it refuses.
     A record [wvalue] refuses is walked again by [wnames], for its error and the
     field path of that error. *)
+
+val error : 'r Types.walk -> (bytes -> int -> unit) -> bytes -> int -> unit
+(** [error walk general buf off] raises the error {!decode} raises for the
+    record at [off]: the one [wnames] names, or [general buf off]'s where
+    [wnames] cannot name it. Returns when neither raises an error. *)
 
 val accepts : 'r Types.walk -> bytes -> int -> Input_end.t -> bool
 (** [accepts walk buf off stop] is [true] iff the [wskip] of [walk] accepts the

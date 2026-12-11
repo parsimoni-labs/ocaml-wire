@@ -17,34 +17,21 @@ let write file s =
   output_string oc s;
   close_out oc
 
-let frame_loss = Wire_ocaml.reduce ~name:"frame_loss" Space.frame_loss
-
 let () =
   match Sys.argv with
   | [| _; "--rust"; dir |] ->
-      let rs name ?fold ?reduces c =
+      let rs name ?folds ?reduces c =
         write
           (Filename.concat dir (name ^ ".rs"))
-          (Wire_rust.to_rs (Wire_rust.v ~name ?fold ?reduces c))
+          (Wire_rust.to_rs (Wire_rust.v ~name ?folds ?reduces c))
       in
       rs "space_packet" Space.packet_codec;
-      rs "whole_packet" ~fold:[ "apid" ] Space.whole_packet_codec;
-      rs "tm_frame" ~reduces:[ frame_loss ] Space.tm_frame_codec;
-      rs "itch" ~fold:[ "body" ] Itch.codec;
+      rs "whole_packet"
+        ~folds:[ Wire_ocaml.fold Wire.Codec.[ Space.bf_wp_apid ] ]
+        Space.whole_packet_codec;
+      rs "tm_frame" ~reduces:[ Apps_modules.frame_loss ] Space.tm_frame_codec;
+      rs "itch"
+        ~folds:[ Wire_ocaml.fold Wire.Codec.[ Itch.f_message ] ]
+        Itch.codec;
       rs "ouch" Ouch.enter_order
-  | _ ->
-      let simd = Sys.getenv_opt "WIRE_SIMD" = Some "1" in
-      Wire_ocaml.(
-        main
-          [
-            v ~name:"g_space_packet" Space.packet_codec;
-            v ~name:"g_whole_packet"
-              ~folds:[ fold Wire.Codec.[ Space.bf_wp_apid ] ]
-              Space.whole_packet_codec;
-            v ~name:"g_tm_frame" ~simd ~reduces:[ frame_loss ]
-              Space.tm_frame_codec;
-            v ~name:"g_itch"
-              ~folds:[ fold Wire.Codec.[ Itch.f_message ] ]
-              Itch.codec;
-            v ~name:"g_ouch" Ouch.enter_order;
-          ])
+  | _ -> Wire_ocaml.main Apps_modules.all

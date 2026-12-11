@@ -38,8 +38,14 @@ type bindings = {
    constant, it is an immediate: an encode or decode without parameters builds
    no context block and allocates nothing. [Checked] carries the same bindings
    over bytes a check pass has accepted; [checked_unbound] is a static block,
-   so a parameter-free read through it allocates nothing either. *)
-type eval_ctx = Unbound | Bound of bindings | Checked of eval_ctx
+   so a parameter-free read through it allocates nothing either. [Rechecked]
+   carries them into a write whose caller checks the whole record after it:
+   the records written under it skip their own check. *)
+type eval_ctx =
+  | Unbound
+  | Bound of bindings
+  | Checked of eval_ctx
+  | Rechecked of eval_ctx
 
 let unbound_eval_ctx = Unbound
 
@@ -52,9 +58,24 @@ let checked_unbound = Checked Unbound
 let checked_eval_ctx = function
   | Unbound -> checked_unbound
   | Checked _ as ctx -> ctx
-  | Bound _ as ctx -> Checked ctx
+  | (Bound _ | Rechecked _) as ctx -> Checked ctx
 
-let is_checked = function Checked _ -> true | Unbound | Bound _ -> false
+let rec is_checked = function
+  | Checked _ -> true
+  | Rechecked ctx -> is_checked ctx
+  | Unbound | Bound _ -> false
+
+let rechecked_unbound = Rechecked Unbound
+
+let rechecked_eval_ctx = function
+  | Unbound -> rechecked_unbound
+  | Rechecked _ as ctx -> ctx
+  | (Bound _ | Checked _) as ctx -> Rechecked ctx
+
+let rec is_rechecked = function
+  | Rechecked _ -> true
+  | Checked ctx -> is_rechecked ctx
+  | Unbound | Bound _ -> false
 
 type cursor = {
   wbuf : bytes;
@@ -74,7 +95,7 @@ type _ cbor = ..
 
 type 'r walk = {
   wvalue : cursor -> 'r;
-  wskip : cursor -> unit;
+  wskip : bytes -> int -> int -> Input_end.t -> int;
   wnames : cursor -> 'r;
 }
 
@@ -84,25 +105,25 @@ let rec eval_param ctx name =
   match ctx with
   | Unbound -> 0
   | Bound b -> b.param name
-  | Checked ctx -> eval_param ctx name
+  | Checked ctx | Rechecked ctx -> eval_param ctx name
 
 let rec eval_set_param ctx name value =
   match ctx with
   | Unbound -> ()
   | Bound b -> b.set_param name value
-  | Checked ctx -> eval_set_param ctx name value
+  | Checked ctx | Rechecked ctx -> eval_set_param ctx name value
 
 let rec eval_param64 ctx name =
   match ctx with
   | Unbound -> 0L
   | Bound b -> b.param64 name
-  | Checked ctx -> eval_param64 ctx name
+  | Checked ctx | Rechecked ctx -> eval_param64 ctx name
 
 let rec eval_set_param64 ctx name value =
   match ctx with
   | Unbound -> ()
   | Bound b -> b.set_param64 name value
-  | Checked ctx -> eval_set_param64 ctx name value
+  | Checked ctx | Rechecked ctx -> eval_set_param64 ctx name value
 
 (* Parse errors, defined before [typ] so [typ]'s own [Where] / [Field]
    constructors win type-directed disambiguation everywhere below; the
@@ -152,31 +173,40 @@ let raise_eof ~at ~expected ~got =
 
 let raise_invalid_tag ~at tag = raise_error ~at (Invalid_tag tag)
 
-(* A [Map]'s [decode] is handed a value and nothing else, so a lookup that
-   rejects an out-of-range index has no offset to name and reports 0. Every
-   reader knows where the value it just read sits, and [at] is documented as
-   the failing field's absolute offset, so relocate the failure there: a caller
-   that seeks to [at] otherwise lands on the start of the buffer whatever the
-   frame's base. [index_bound] marks exactly the maps whose [decode] rejects
-   anything, so every other map keeps the bare call. *)
+(* An error raised where its offset is not known: a conversion handed a value
+   alone, a [Map]'s [decode], an expression over a record's values, an action.
+   Its offset is [unplaced], which no byte of an input has, until the innermost
+   reader that knows where the value lies places it with [place]; an error
+   already placed keeps its offset. *)
+let unplaced = -1
+let raise_unplaced kind = raise_error ~at:unplaced kind
+
+let place ~at (e : parse_error) =
+  if e.at = unplaced then raise_parse_error { e with at }
+  else raise_parse_error e
+
+(* [index_bound] marks exactly the maps whose [decode] rejects anything, so
+   every other map keeps the bare call. *)
 let map_decode ~index_bound decode =
   match index_bound with
   | None -> fun ~at:_ v -> decode v
   | Some _ -> (
       fun ~at v ->
         try decode v
-        with exn when is_parse_error exn ->
-          raise_parse_error { (parse_error_of exn) with at })
+        with exn when is_parse_error exn -> place ~at (parse_error_of exn))
 
-(* [int_of_exn] is handed a value and nothing else, so an out-of-range one has
-   no offset to name and reports 0, the same blind spot [map_decode] covers for
-   a lookup. A reader knows where it found the value, so relocate the failure
-   there; only a carrier wider than the native int can raise, and the handler is
-   installed only for those, so a byte- or word-wide read pays nothing. *)
-let relocate_at ~at f =
+(* [within name f] runs [f], the error it stops at found under the field
+   [name]. *)
+let within name f =
   try f ()
   with exn when is_parse_error exn ->
-    raise_parse_error { (parse_error_of exn) with at }
+    raise_parse_error (Errors.within name (parse_error_of exn))
+
+(* Only a carrier wider than the native int can raise on the way to its
+   integer view, and the handler is installed only for those, so a byte- or
+   word-wide read pays nothing. *)
+let relocate_at ~at f =
+  try f () with exn when is_parse_error exn -> place ~at (parse_error_of exn)
 
 let raise_invalid_enum ~at ~value ~valid =
   raise_error ~at (Invalid_enum { value; valid })
@@ -186,8 +216,6 @@ let raise_non_zero_padding ~at = raise_error ~at Non_zero_padding
 
 let raise_out_of_range ~at value =
   raise_error ~at (Value_out_of_range { value })
-
-let raise_zero_divisor ~at = raise_error ~at Zero_divisor
 
 let raise_constraint ~at ~which ?value () =
   raise_error ~at (Constraint_failed { which; value })
@@ -559,10 +587,12 @@ let const_mul a b =
 let checked_add = Arith.checked_add
 let checked_sub = Arith.checked_sub
 let checked_mul = Arith.checked_mul
-let[@inline] checked_div a b = if b = 0 then raise_zero_divisor ~at:0 else a / b
+
+let[@inline] checked_div a b =
+  if b = 0 then raise_unplaced Zero_divisor else a / b
 
 let[@inline] checked_mod a b =
-  if b = 0 then raise_zero_divisor ~at:0 else a mod b
+  if b = 0 then raise_unplaced Zero_divisor else a mod b
 
 (* [min_int / -1] is the one division whose true result is not representable;
    OCaml returns [min_int] for it rather than trapping. *)
@@ -626,7 +656,7 @@ let const_int_expr e = int_expr_with (fun _ -> None) e
 let rec param_in_ctx ctx name =
   match ctx with
   | Unbound -> None
-  | Checked ctx -> param_in_ctx ctx name
+  | Checked ctx | Rechecked ctx -> param_in_ctx ctx name
   | Bound _ -> Some (eval_param ctx name)
 
 let size_in_ctx ?(field = fun _ -> None) ctx e =
@@ -737,36 +767,68 @@ let is_set n = n <> 0
    codec's enum checks, [Param]'s environments and the 3D projection agreeing
    on which types have an integer view and what it is. *)
 
-(* Convert a typed value to [int]. Returns [None] for types that don't
-   fit in OCaml int (uint64 over 2^63, non-numeric). *)
-let rec int_of : type a. a typ -> a -> int option =
- fun typ v ->
+(* The integer a typed value reads as: the one 3D reads from the same bytes,
+   the unsigned bit pattern of a 64-bit field whatever its sign. A narrower
+   signed field reads as its signed value, which the projection compares in
+   two's-complement form. [fail] answers for a value with no native [int]:
+   [Some v] with its 64 bits when it is out of the native range (a [uint64]
+   over [max_int], a negative [int64], a [uint32] on a 32-bit target), [None]
+   for a type with no integer view. The numeric path returns the [int] itself,
+   with no [Some] box. *)
+let rec int_view : type a. fail:(int64 option -> int) -> a typ -> a -> int =
+ fun ~fail typ v ->
   match typ with
-  | Uint8 -> Some (UInt8.to_int v)
-  | Uint16 _ -> Some (UInt16.to_int v)
-  | Uint_var _ -> Int64.unsigned_to_int (Optint.Int63.to_int64 v)
-  (* On a narrow-int platform a u32 value may not fit either; the unsigned
-     conversion returns [None] exactly then and is identity-exact on a 64-bit
-     host. *)
-  | Uint32 _ -> Int32.unsigned_to_int (UInt32.to_int32 v)
-  | Uint64 _ -> UInt64.to_int_opt v
-  | Int8 -> Some (SInt8.to_int v)
-  | Int16 _ -> Some (SInt16.to_int v)
-  | Int32 _ -> SInt32.to_int_opt v
-  | Int64 _ -> Int64.unsigned_to_int v
-  | Float32 _ -> None
-  | Float64 _ -> None
-  | Bits _ -> Some v
-  | Enum { base; _ } -> int_of base v
-  | Where { inner; _ } -> int_of inner v
-  | Single_elem { elem; _ } -> int_of elem v
-  | Apply { typ; _ } -> int_of typ v
-  | Map { inner; encode; _ } -> int_of inner (encode v)
-  | Unit | All_bytes | All_zeros | Zeroterm | Zeroterm_at_most _ | Array _
-  | Byte_array _ | Byte_array_where _ | Byte_slice _ | Casetype _ | Union _
-  | Struct _ | Type_ref _ | Qualified_ref _ | Codec _ | Optional _
-  | Optional_or _ | Repeat _ | Der _ | Cbor _ ->
-      None
+  | Uint8 -> UInt8.to_int v
+  | Uint16 _ -> UInt16.to_int v
+  | Uint_var _ -> (
+      if Sys.int_size > 56 then UInt63.to_int v
+      else
+        let w = Optint.Int63.to_int64 v in
+        match Int64.unsigned_to_int w with Some n -> n | None -> fail (Some w))
+  | Uint32 _ -> (
+      if Sys.int_size > 32 then UInt32.to_int v
+      else
+        match Int32.unsigned_to_int (UInt32.to_int32 v) with
+        | Some n -> n
+        | None ->
+            fail
+              (Some
+                 (Int64.logand
+                    (Int64.of_int32 (UInt32.to_int32 v))
+                    0xFFFF_FFFFL)))
+  | Uint64 _ -> (
+      match UInt64.to_int_opt v with
+      | Some n -> n
+      | None -> fail (Some (UInt64.to_int64 v)))
+  | Int8 -> SInt8.to_int v
+  | Int16 _ -> SInt16.to_int v
+  | Int32 _ -> (
+      match SInt32.to_int_opt v with
+      | Some n -> n
+      | None -> fail (Some (Int64.of_int32 (SInt32.to_int32 v))))
+  | Int64 _ -> (
+      match Int64.unsigned_to_int v with Some n -> n | None -> fail (Some v))
+  | Bits _ -> v
+  | Enum { base; _ } -> int_view ~fail base v
+  | Where { inner; _ } -> int_view ~fail inner v
+  | Single_elem { elem; _ } -> int_view ~fail elem v
+  | Apply { typ; _ } -> int_view ~fail typ v
+  | Map { inner; encode; _ } -> int_view ~fail inner (encode v)
+  | Float32 _ | Float64 _ | Unit | All_bytes | All_zeros | Zeroterm
+  | Zeroterm_at_most _ | Array _ | Byte_array _ | Byte_array_where _
+  | Byte_slice _ | Casetype _ | Union _ | Struct _ | Type_ref _
+  | Qualified_ref _ | Codec _ | Optional _ | Optional_or _ | Repeat _ | Der _
+  | Cbor _ ->
+      fail None
+
+exception No_int_view
+
+let no_int_view _ = raise_notrace No_int_view
+
+let int_of typ v =
+  match int_view ~fail:no_int_view typ v with
+  | n -> Some n
+  | exception No_int_view -> None
 
 (* Whether every value of a carrier fits the native int, so its integer view
    cannot fail. A reader over one of these needs no relocating handler: the
@@ -799,64 +861,17 @@ let rec has_int64_slot : type a. a typ -> bool = function
   | Enum { base; _ } -> has_int64_slot base
   | _ -> false
 
-(* Hot-path variant of [int_of] for the cross-field size/offset/present
-   readers, which need a plain [int]. Returns it directly (no [Some] box on the
-   numeric path). A [uint64]/[int64] beyond the native int range is adversarial
-   input and raises [Parse_error] ([Value_out_of_range]); a non-integer field
-   referenced where an integer is required is a schema error and raises
-   [Invalid_argument]. *)
-let int_overflow v = raise_out_of_range ~at:0 v
-
+(* A value beyond the native range is adversarial input and stops at
+   [Value_out_of_range]; a non-integer field referenced where an integer is
+   required is a schema error and raises [Invalid_argument]. *)
 let not_an_integer () =
   invalid_arg "Wire: non-integer field referenced where an integer is required"
 
-let rec int_of_exn : type a. a typ -> a -> int =
- fun typ v ->
-  match typ with
-  | Uint8 -> UInt8.to_int v
-  | Uint16 _ -> UInt16.to_int v
-  | Uint_var _ -> (
-      if Sys.int_size > 56 then UInt63.to_int v
-      else
-        match Int64.unsigned_to_int (Optint.Int63.to_int64 v) with
-        | Some n -> n
-        | None -> int_overflow (Optint.Int63.to_int64 v))
-  (* The narrow-int branches raise the typed overflow error instead of
-     letting [Optint.to_int]'s [Failure] escape; a 64-bit host keeps the
-     direct allocation-free conversion. *)
-  | Uint32 _ -> (
-      if Sys.int_size > 32 then UInt32.to_int v
-      else
-        match Int32.unsigned_to_int (UInt32.to_int32 v) with
-        | Some n -> n
-        | None ->
-            int_overflow
-              (Int64.logand (Int64.of_int32 (UInt32.to_int32 v)) 0xFFFF_FFFFL))
-  | Uint64 _ -> (
-      match UInt64.to_int_opt v with
-      | Some n -> n
-      | None -> int_overflow (UInt64.to_int64 v))
-  | Int8 -> SInt8.to_int v
-  | Int16 _ -> SInt16.to_int v
-  | Int32 _ -> (
-      match SInt32.to_int_opt v with
-      | Some n -> n
-      | None -> int_overflow (Int64.of_int32 (SInt32.to_int32 v)))
-  | Int64 _ -> (
-      match Int64.unsigned_to_int v with Some n -> n | None -> int_overflow v)
-  | Float32 _ -> not_an_integer ()
-  | Float64 _ -> not_an_integer ()
-  | Bits _ -> v
-  | Enum { base; _ } -> int_of_exn base v
-  | Where { inner; _ } -> int_of_exn inner v
-  | Single_elem { elem; _ } -> int_of_exn elem v
-  | Apply { typ; _ } -> int_of_exn typ v
-  | Map { inner; encode; _ } -> int_of_exn inner (encode v)
-  | Unit | All_bytes | All_zeros | Zeroterm | Zeroterm_at_most _ | Array _
-  | Byte_array _ | Byte_array_where _ | Byte_slice _ | Casetype _ | Union _
-  | Struct _ | Type_ref _ | Qualified_ref _ | Codec _ | Optional _
-  | Optional_or _ | Repeat _ | Der _ | Cbor _ ->
-      not_an_integer ()
+let int_failed = function
+  | Some value -> raise_unplaced (Value_out_of_range { value })
+  | None -> not_an_integer ()
+
+let int_of_exn typ v = int_view ~fail:int_failed typ v
 
 (* The other direction: the value a type carries for a given integer. The
    narrow constructors raise [Invalid_argument] on a number their field cannot
@@ -963,7 +978,9 @@ let map decode encode inner =
 let bit_conv : type w. w typ -> (w -> bool) * (bool -> w) = function
   | Bits _ -> (is_set, bit)
   | inner ->
-      let to_int = int_of_exn inner and of_int = of_int inner in
+      (* A value with no native [int] is beyond its range, so not zero. *)
+      let to_int = int_view ~fail:(fun _ -> 1) inner
+      and of_int = of_int inner in
       ((fun v -> is_set (to_int v)), fun b -> of_int (bit b))
 
 let bool inner =
@@ -993,10 +1010,10 @@ let cases variants inner =
   let arr = Array.of_list variants in
   let len = Array.length arr in
   let decode v =
-    (* Offset 0 is relative to the value handed in; [map_decode] moves the
-       failure to where the reader found that value. *)
+    (* The value comes alone: [map_decode] places the failure where the reader
+       found it. *)
     let n = to_int v in
-    if n >= 0 && n < len then arr.(n) else raise_invalid_tag ~at:0 n
+    if n >= 0 && n < len then arr.(n) else raise_unplaced (Invalid_tag n)
   in
   let encode v =
     let i = variants_lookup arr v 0 in
@@ -1358,7 +1375,8 @@ let variants name cases base =
   let decode v =
     let n = to_int v in
     if n >= 0 && n < len then arr.(n)
-    else raise_invalid_enum ~at:0 ~value:n ~valid:(List.init len Fun.id)
+    else
+      raise_unplaced (Invalid_enum { value = n; valid = List.init len Fun.id })
   in
   let encode v =
     let i = variants_lookup arr v 0 in
@@ -1514,42 +1532,6 @@ let struct_project s ~name ~keep =
       s.fields
   in
   { s with name; fields }
-
-(* What kind of OCaml value a field produces -- used by Wire_stubs to
-   generate the right C-to-OCaml conversion in output stubs. *)
-type ocaml_kind = Int | Int64 | Float32 | Float64 | Bool | String | Unit
-
-let rec ocaml_kind_of : type a. a typ -> ocaml_kind = function
-  | Uint8 | Uint16 _ | Uint32 _ | Uint_var _ -> Int
-  | Uint64 _ -> Int64
-  | Int8 | Int16 _ | Int32 _ -> Int
-  | Int64 _ -> Int64
-  | Float32 _ -> Float32
-  | Float64 _ -> Float64
-  | Bits _ -> Int
-  | Map { inner = Bits _; decode = _; encode = _; _ } ->
-      (* bool (bits ~width:1 ...) maps to bool; other maps stay int *)
-      (* We can't distinguish bool from other maps here without checking
-         the decode function. Use Int as safe default -- the EverParse
-         output struct stores the raw int anyway. *)
-      Int
-  | Map { inner; _ } -> ocaml_kind_of inner
-  | Enum { base; _ } -> ocaml_kind_of base
-  | Where { inner; _ } -> ocaml_kind_of inner
-  | Byte_array _ -> String
-  | Byte_array_where _ -> String
-  | Byte_slice _ -> String (* approximate: slice becomes string in output *)
-  | Zeroterm | Zeroterm_at_most _ -> String
-  | Unit | All_bytes | All_zeros -> Unit
-  | _ -> Int (* fallback *)
-
-let field_kinds s =
-  List.filter_map
-    (fun (Field f) ->
-      match f.field_name with
-      | Some name -> Some (name, ocaml_kind_of f.field_typ)
-      | None -> None)
-    s.fields
 
 (* Parameters *)
 let param name typ =

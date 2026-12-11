@@ -219,7 +219,7 @@ let test_corpus_verdict_resolves_params () =
   Alcotest.(check bool) "the corpus is non-empty" true (lines <> []);
   List.iter
     (fun (p, hex, verdict) ->
-      let env = Param.bind_by_name "size" p (Codec.env c) in
+      let env = Wire.Private.Param.bind_by_name "size" p (Codec.env c) in
       let b = bytes_of_hex hex in
       (* Sized from the decoded value, not from [size_at]: an oracle that
          went back through the extent reader would be re-using the thing it is

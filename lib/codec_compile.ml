@@ -996,13 +996,13 @@ let prepend_field name f runtime input_end buf base =
   try f runtime input_end buf base
   with exn when Types.is_parse_error exn ->
     let e = Types.parse_error_of exn in
-    Types.raise_parse_error { e with field = name :: e.field }
+    Types.raise_parse_error (Errors.within name e)
 
 let prepend_field_check name f arr runtime input_end buf base =
   try f arr runtime input_end buf base
   with exn when Types.is_parse_error exn ->
     let e = Types.parse_error_of exn in
-    Types.raise_parse_error { e with field = name :: e.field }
+    Types.raise_parse_error (Errors.within name e)
 
 let compile_var_bytes : type a r.
     layout_ctx -> (a, r) field -> (a, r) compiled_field =
@@ -1038,14 +1038,14 @@ let compile_var_bytes : type a r.
           write_off + sz
         in
         let int_reader runtime input_end buf base =
-          int_of_typ_value typ (raw_reader runtime input_end buf base)
+          Types.int_of_exn typ (raw_reader runtime input_end buf base)
         in
         (raw_reader, raw_writer, int_reader)
     | _ ->
         let raw_reader = var_bytes_reader typ off_fn size_fn in
         let raw_writer = var_bytes_writer typ fld.get size_fn in
         let int_reader runtime input_end buf base =
-          int_of_typ_value typ (raw_reader runtime input_end buf base)
+          Types.int_of_exn typ (raw_reader runtime input_end buf base)
         in
         (raw_reader, raw_writer, int_reader)
   in
@@ -1260,7 +1260,7 @@ let union_write : type a k w.
   match project v with
   | None -> -1
   | Some (t, body) ->
-      let value = int_of_typ_value tag t in
+      let value = Types.int_of_exn tag t in
       if value <> expected then union_tag_mismatch ~value ~field:expected;
       if is_default && Array.mem value claimed then union_default_claimed value;
       encode body
@@ -1278,16 +1278,30 @@ let union_case_plain : type a k w.
   let encode = build_field_encoder_ctx cb_inner in
   let check = elem_check cb_inner in
   let is_default = Option.is_none cb_tag in
+  (* [read_elem] reads where it is told, so the body is bounded first, as a
+     bound case's is: bytes written after a check can select a case, or place
+     the union, past their end. *)
+  let body =
+    match field_wire_size cb_inner with
+    | Some sz ->
+        fun runtime input_end buf off ->
+          check_span_bounds input_end ~first:off ~sz;
+          read_elem cb_inner runtime input_end buf off
+    | None ->
+        fun runtime input_end buf off ->
+          check_span_bounds input_end ~first:off
+            ~sz:(elem_size_of cb_inner runtime input_end buf off);
+          read_elem cb_inner runtime input_end buf off
+  in
   {
     read =
       (match cb_tag with
       | Some t ->
           fun _n runtime input_end buf _base off ->
-            cb_inject t (read_elem cb_inner runtime input_end buf off)
+            cb_inject t (body runtime input_end buf off)
       | None ->
           fun n runtime input_end buf _base off ->
-            cb_inject (Types.of_int tag n)
-              (read_elem cb_inner runtime input_end buf off));
+            cb_inject (Types.of_int tag n) (body runtime input_end buf off));
     size =
       (fun runtime input_end buf _base off ->
         elem_size_of cb_inner runtime input_end buf off);
@@ -1380,7 +1394,7 @@ let union_dispatch : type a k.
     Array.of_list
       (List.filter_map
          (fun (Case_branch { cb_tag; _ }) ->
-           Option.map (int_of_typ_value tag) cb_tag)
+           Option.map (Types.int_of_exn tag) cb_tag)
          explicit)
   in
   let default, last =
@@ -1475,7 +1489,7 @@ let compile_scalar_or_var : type a r.
        fun v runtime buf _base write_off -> encode runtime buf write_off (get v)
       in
       let int_reader runtime input_end buf base =
-        int_of_typ_value typ (raw_reader runtime input_end buf base)
+        Types.int_of_exn typ (raw_reader runtime input_end buf base)
       in
       let populate =
         match
@@ -1536,13 +1550,13 @@ let absent_optional_or : type a r.
   optional_compiled ctx
     ~raw_reader:(fun _runtime _input_end _buf _base -> default)
     ~int_reader:(fun _runtime _input_end _buf _base ->
-      int_of_typ_value inner default)
+      Types.int_of_exn inner default)
     ~raw_writer:(fun _v _runtime _buf _base write_off -> write_off)
     ~size_delta:0 ~next_off:ctx.next_off ~populate:no_populate ()
 
 (* [check] applied to what [read] reads, a failure named at [cf]'s offset. A
-   field after a variable-size one has no fixed offset: its check reports at
-   the base and [relocate] finds the field only once the check has failed, so
+   field after a variable-size one has no fixed offset: its check fails
+   unplaced and [relocate] finds the field only once the check has failed, so
    a read that passes does not walk the record again. *)
 let checked_read cf check read =
   match cf.validator_off with
@@ -1553,14 +1567,14 @@ let checked_read cf check read =
       let at = access_at cf.field_access in
       fun runtime input_end buf base ->
         let v = read runtime input_end buf base in
-        try check ~at:base v
+        try check ~at:Types.unplaced v
         with exn when Types.is_parse_error exn ->
           let e = Types.parse_error_of exn in
           relocate at runtime input_end buf base e)
 
 (* An enum's populate: the base's, then membership on the slot's int. A wide
-   carrier's value can be refused by the conversion to that int, which reports
-   byte 0, so name the field instead, as the reader does. *)
+   carrier's value can be refused by the conversion to that int, which knows
+   no offset, so place it at the field, as the reader does. *)
 let enum_populate ~base cf int_check =
   if Types.int_view_is_total base then (
     let check = checked_read cf int_check cf.int_reader in
@@ -1571,7 +1585,10 @@ let enum_populate ~base cf int_check =
     let at = access_at cf.field_access in
     fun arr runtime input_end buf base ->
       cf.populate arr runtime input_end buf base;
-      try ignore (int_check ~at:base (cf.int_reader runtime input_end buf base))
+      try
+        ignore
+          (int_check ~at:Types.unplaced
+             (cf.int_reader runtime input_end buf base))
       with exn when Types.is_parse_error exn ->
         let e = Types.parse_error_of exn in
         relocate at runtime input_end buf base e
@@ -1802,7 +1819,7 @@ and compile_optional_or : type a r.
       in
       optional_compiled ctx ~raw_reader:inner_reader
         ~int_reader:(fun runtime input_end buf base ->
-          int_of_typ_value inner (inner_reader runtime input_end buf base))
+          Types.int_of_exn inner (inner_reader runtime input_end buf base))
         ~raw_writer:(fun v runtime buf _base write_off ->
           inner_writer runtime buf write_off (get v))
         ~size_delta:fsize
@@ -1838,7 +1855,7 @@ and compile_optional_or : type a r.
       in
       optional_compiled ctx ~raw_reader
         ~int_reader:(fun runtime input_end buf base ->
-          int_of_typ_value inner (raw_reader runtime input_end buf base))
+          Types.int_of_exn inner (raw_reader runtime input_end buf base))
         ~raw_writer ~size_delta:fsize
         ~next_off:(advance_next_off ctx.next_off fsize)
         ~populate ()

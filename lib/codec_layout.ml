@@ -132,45 +132,40 @@ let span_size prefix leaves (e : int expr) =
   | _ -> general ()
 
 (* The extent walk's items: the same fields, with sizes and gates as closures
-   of a cursor ([Codec_walk]), each a direct call. A region adds its size. *)
+   of the buffer and the record's offset ([Codec_walk]), each a direct call. A
+   region adds its size. *)
 type eitem =
   | EFix of int
-  | ESpan of (cursor -> int)
+  | ESpan of (bytes -> int -> int)
   | ERest
-  | EOpt of (cursor -> bool) * eitem
+  | EOpt of (bytes -> int -> bool) * eitem
   | ESub of sub
 
 type items = { walk : item list; extent : eitem list option }
 
 (* The extent walk's items of a layout given in reverse field order, compiled
-   in field order, so a gate can reuse the answers of the gates before it. *)
+   in field order. *)
 let extent_items ~min_size prefix layout =
-  let rec extent_item gates = function
-    | Lfix k -> (EFix k, gates)
+  let rec extent_item = function
+    | Lfix k -> EFix k
     | Lspan e | Lregion { size = e; _ } ->
-        (ESpan (Codec_walk.size ~size:min_size prefix e), gates)
-    | Lrest -> (ERest, gates)
+        ESpan (Codec_walk.size ~size:min_size prefix e)
+    | Lrest -> ERest
     | Lopt (present, i) ->
-        let present, _, gates =
-          Codec_walk.gate ~size:min_size ~gates prefix present
+        let _, check, _ =
+          Codec_walk.gate ~size:min_size ~gates:Codec_walk.no_gates prefix
+            present
         in
-        let i, gates = extent_item gates i in
-        (EOpt (present, i), gates)
-    | Lsub sub -> (ESub sub, gates)
+        EOpt (check, extent_item i)
+    | Lsub sub -> ESub sub
   in
-  let items, _ =
-    List.fold_left
-      (fun (items, gates) l ->
-        let item, gates = extent_item gates l in
-        let items =
-          match (item, items) with
-          | EFix a, EFix b :: rest -> EFix (b + a) :: rest
-          | _ -> item :: items
-        in
-        (items, gates))
-      ([], Codec_walk.no_gates) (List.rev layout)
-  in
-  List.rev items
+  List.fold_left
+    (fun items l ->
+      match (extent_item l, items) with
+      | EFix a, EFix b :: rest -> EFix (b + a) :: rest
+      | item, _ -> item :: items)
+    [] (List.rev layout)
+  |> List.rev
 
 (* The layout items of a variable-size record without parameters whose
    variable fields are byte spans, gated fields and sub-codecs sized by earlier
@@ -262,30 +257,26 @@ let rec layout_end items input_end buf off cur =
       layout_end rest input_end buf off
         (checked_add cur (sub.size_of no_runtime input_end buf cur))
 
-(* [layout_end] on the cursor's closures. *)
-let rec extent_end items c input_end buf cur =
+(* [layout_end] on the walk's closures. *)
+let rec extent_end items input_end buf off cur =
   match items with
   | [] -> cur
-  | EFix k :: rest -> extent_end rest c input_end buf (checked_add cur k)
+  | EFix k :: rest -> extent_end rest input_end buf off (checked_add cur k)
   | ESpan size :: rest ->
-      extent_end rest c input_end buf (checked_add cur (size c))
+      extent_end rest input_end buf off (checked_add cur (size buf off))
   | ERest :: rest ->
-      extent_end rest c input_end buf (Input_end.to_int input_end)
+      extent_end rest input_end buf off (Input_end.to_int input_end)
   | EOpt (present, item) :: rest ->
-      if present c then extent_end (item :: rest) c input_end buf cur
-      else extent_end rest c input_end buf cur
+      if present buf off then extent_end (item :: rest) input_end buf off cur
+      else extent_end rest input_end buf off cur
   | ESub sub :: rest ->
-      extent_end rest c input_end buf
+      extent_end rest input_end buf off
         (checked_add cur (sub.size_of no_runtime input_end buf cur))
 
 let extent items input_end buf off =
   match items.extent with
   | None -> layout_end items.walk input_end buf off off
-  | Some e ->
-      let c =
-        { wbuf = buf; wbase = off; wpos = off; wend = input_end; wgates = 0 }
-      in
-      extent_end e c input_end buf off
+  | Some e -> extent_end e input_end buf off off
 
 (* The record's extent through the extent walk, when its length fields are in
    the bytes and it answers; anything else is the general extent's to answer,
@@ -295,11 +286,10 @@ let layout_extent ~min_size items compute runtime input_end buf off =
   if is_extent_fallback runtime || off < 0 || off > len - min_size then
     compute runtime input_end buf off
   else
+    (* The walk has been tried: the general extent does not try the walks of
+       the records under it again. *)
+    let general () = compute extent_fallback_runtime input_end buf off in
     match extent items input_end buf off with
     | e -> e
-    | exception exn
-      when Types.is_parse_error exn
-           || match exn with Exit | Invalid_argument _ -> true | _ -> false ->
-        (* The walk has been tried: the general extent does not try the walks
-           of the records under it again. *)
-        compute extent_fallback_runtime input_end buf off
+    | exception Exit -> general ()
+    | exception exn when Types.is_parse_error exn -> general ()

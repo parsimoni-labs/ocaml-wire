@@ -375,14 +375,15 @@ let defaults =
     Codec.
       [
         (defaults_kind $ fun r -> r.kind);
-        ( Field.optional_or "Small" ~present:Expr.true_ ~default:(UInt8.v 42)
-            uint8
+        ( Field.optional_or "Small" ~present:(Expr.bool true)
+            ~default:(UInt8.v 42) uint8
         $ fun r -> r.small );
         ( Field.optional_or "Wide"
             ~present:Expr.(Field.ref defaults_kind land int 2 <> int 0)
             ~default:(UInt16.v 0xCAFE) uint16be
         $ fun r -> r.wide );
-        ( Field.optional_or "On" ~present:Expr.true_ ~default:false (bit uint8)
+        ( Field.optional_or "On" ~present:(Expr.bool true) ~default:false
+            (bit uint8)
         $ fun r -> r.on );
       ]
 
@@ -900,7 +901,7 @@ let params_action =
       Action.assign params_score Expr.(params_twice + Param.expr params_n);
       Action.if_
         Expr.(params_kind_ref > int 200)
-        [ Action.return_bool Expr.false_ ]
+        [ Action.return_bool (Expr.bool false) ]
         (Some [ Action.assign params_score Expr.(params_twice + int 1) ]);
       Action.return_bool Expr.(params_kind_ref <> int 7);
     ]

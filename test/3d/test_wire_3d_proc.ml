@@ -11,17 +11,16 @@ let read_file path = In_channel.with_open_text path In_channel.input_all
 (* The fake EverParse below is a shell script, which only a POSIX system runs. *)
 let needs_posix () = if Sys.win32 then Alcotest.skip ()
 
-(* [with_fake_3d f] puts a fake [everparse-3d.exe] first on PATH, one that reports no
-   version, so it is run with no flag of Wire's own, and otherwise writes its cwd
-   and then each argument on a line of [observed], in the directory [--odir]
-   names or else in that cwd, and calls [f ~outdir ~exe ~observed] with an
-   output directory whose name needs quoting. *)
+(* [with_fake_3d f] puts a fake [everparse-3d.exe] first on PATH, one that
+   reports no version, so it is run with no flag of Wire's own, and otherwise
+   writes its cwd and then each argument on a line of [observed] in the
+   directory [--odir] names, and calls [f ~outdir] with an output directory
+   whose name needs quoting. *)
 let with_fake_3d f =
   needs_posix ();
   let outdir = Filename.temp_dir "wire 3d;out " "" in
   let bindir = Filename.temp_dir "wire 3d;bin " "" in
   let exe = Filename.concat bindir "everparse-3d.exe" in
-  let observed = Filename.concat outdir "observed" in
   let old_path = Sys.getenv_opt "PATH" in
   Fun.protect
     ~finally:(fun () ->
@@ -33,9 +32,8 @@ let with_fake_3d f =
           output_string oc
             "#!/bin/sh\n\
              if [ \"$1\" = --version ]; then exit 1; fi\n\
-             out=observed\n\
-             if [ \"$2\" = --odir ]; then out=\"$3/observed\"; fi\n\
-             { pwd -P; for arg do printf '%s\\n' \"$arg\"; done; } > \"$out\"\n");
+             { pwd -P; for arg do printf '%s\\n' \"$arg\"; done; } > \
+             \"$3/observed\"\n");
       Unix.chmod exe 0o755;
       (* The fake must come first, but the rest of PATH stays: [printf] is not
          a builtin of every /bin/sh (OpenBSD's ksh runs /usr/bin/printf). *)
@@ -43,34 +41,21 @@ let with_fake_3d f =
         (match old_path with
         | Some p when p <> "" -> bindir ^ ":" ^ p
         | _ -> bindir);
-      f ~outdir ~exe ~observed)
+      f ~outdir)
 
 let fake_schema = "schema name;literal.3d"
 
-let test_parse_3d_uses_argv_and_cwd () =
-  with_fake_3d (fun ~outdir ~exe:_ ~observed ->
-      (match Wire_3d.parse_3d ~batch:true ~outdir fake_schema with
-      | Ok () -> ()
-      | Error e -> Alcotest.failf "fake EverParse failed: %s" e);
-      Alcotest.(check (list string))
-        "cwd and literal argv"
-        [ Unix.realpath outdir; "--batch"; fake_schema ]
-        (In_channel.with_open_text observed In_channel.input_lines))
-
-(* Windows has no [fork]: there 3d.exe is spawned where the process is, with
-   its output directory and its input by absolute path. *)
-let spawn_fake ~exe outdir =
-  let log = Filename.concat outdir "log" in
-  let code =
-    Wire_3d.Private.run_3d_spawned ~outdir ~log exe [ "--batch" ] fake_schema
-  in
-  ( code,
+(* 3d.exe runs where this process is, which never moves, with its output
+   directory and its input by absolute path and each argument literally. *)
+let parse_fake outdir =
+  let result = Wire_3d.parse_3d ~batch:true ~outdir fake_schema in
+  ( result,
     In_channel.with_open_text
       (Filename.concat outdir "observed")
       In_channel.input_lines )
 
-let spawned ~here outdir =
-  ( 0,
+let expected ~here outdir =
+  ( Ok (),
     [
       Unix.realpath here;
       "--batch";
@@ -79,20 +64,20 @@ let spawned ~here outdir =
       Filename.concat outdir fake_schema;
     ] )
 
-let observation = Alcotest.(pair int (list string))
+let observation = Alcotest.(pair (result unit string) (list string))
 
-let test_run_3d_spawned () =
-  with_fake_3d (fun ~outdir ~exe ~observed:_ ->
+let test_parse_3d_uses_argv () =
+  with_fake_3d (fun ~outdir ->
       let here = Sys.getcwd () in
-      Alcotest.check observation "exit code, cwd and literal argv"
-        (spawned ~here outdir) (spawn_fake ~exe outdir))
+      Alcotest.check observation "result, cwd and literal argv"
+        (expected ~here outdir) (parse_fake outdir))
 
 (* Two threads spawn at once while a third reads the directory. Each child
    reports the directory it started in, which is the parent's if the parent
    never moved. Threads, since [Unix.fork] refuses to run once a domain has
    been spawned and the tests after this one fork. *)
 let test_spawn_keeps_cwd () =
-  with_fake_3d (fun ~outdir ~exe ~observed:_ ->
+  with_fake_3d (fun ~outdir ->
       let here = Sys.getcwd () in
       let stop = Atomic.make false and moved = Atomic.make false in
       let watcher =
@@ -110,7 +95,7 @@ let test_spawn_keeps_cwd () =
         Unix.mkdir outdir 0o700;
         let thread =
           Thread.create
-            (fun () -> runs := List.init 5 (fun _ -> spawn_fake ~exe outdir))
+            (fun () -> runs := List.init 5 (fun _ -> parse_fake outdir))
             ()
         in
         (name, outdir, runs, thread)
@@ -126,16 +111,17 @@ let test_spawn_keeps_cwd () =
           Wire_3d.Private.rm_rf outdir;
           Alcotest.(check int) (name ^ ": runs") 5 (List.length !runs);
           List.iter
-            (Alcotest.check observation name (spawned ~here outdir))
+            (Alcotest.check observation name (expected ~here outdir))
             !runs)
         all)
 
 (* The search for everparse-3d.exe, with the environment and the file system
    given. *)
 let locate ~win32 env exes =
-  Wire_3d.Private.locate_3d_exe ~win32
+  Wire_3d.Private.tool ~win32
     ~getenv:(fun var -> List.assoc_opt var env)
     ~executable:(fun path -> List.mem path exes)
+    "everparse-3d.exe"
 
 let exe_in dir = Filename.concat dir "everparse-3d.exe"
 
@@ -143,7 +129,7 @@ let home_exe home =
   List.fold_left Filename.concat home
     [ ".local"; "everparse"; "bin"; "everparse-3d.exe" ]
 
-let test_locate_3d_exe () =
+let test_tool () =
   let check name expected found =
     Alcotest.(check (option string)) name expected found
   in
@@ -194,7 +180,7 @@ let test_locate_3d_exe () =
 
 (* In a real directory on PATH, everparse-3d.exe is found and 3d.exe, the name
    of EverParse's 3D compiler before v2026.10, is not. *)
-let test_locate_3d_exe_names () =
+let test_tool_names () =
   let dir = Filename.temp_dir "wire_3d_names" "" in
   Fun.protect
     ~finally:(fun () -> Wire_3d.Private.rm_rf dir)
@@ -207,9 +193,9 @@ let test_locate_3d_exe_names () =
         path
       in
       let locate () =
-        Wire_3d.Private.locate_3d_exe ~win32:Sys.win32
+        Wire_3d.Private.tool ~win32:Sys.win32
           ~getenv:(function "PATH" -> Some dir | _ -> None)
-          ~executable:Sys.file_exists
+          ~executable:Sys.file_exists "everparse-3d.exe"
       in
       let old = touch "3d.exe" in
       Alcotest.(check (option string)) "3d.exe alone" None (locate ());
@@ -219,6 +205,56 @@ let test_locate_3d_exe_names () =
       Sys.remove old;
       Alcotest.(check (option string))
         "everparse-3d.exe alone" (Some current) (locate ()))
+
+(* A tool that is nowhere is refused by a message naming it. *)
+let test_get_tool_missing () =
+  let name = "wire-no-such-tool.exe" in
+  match Wire_3d.Private.get_tool name with
+  | exe -> Alcotest.failf "found %s" exe
+  | exception Failure msg ->
+      Alcotest.(check bool)
+        "names the tool" true
+        (Re.execp (Re.compile (Re.str name)) msg)
+
+(* [verify] runs a tool without a shell, keeps its standard output and error
+   with its verdict in [<name>.log], and fails naming the tool, the input and
+   the verdict: an exit code that is not 0, or output that lacks what
+   [missing] asks for. *)
+let test_verify () =
+  needs_posix ();
+  let dir = Filename.temp_dir "wire 3d;verify " "" in
+  Fun.protect
+    ~finally:(fun () -> Wire_3d.Private.rm_rf dir)
+    (fun () ->
+      let exe = Filename.concat dir "fake-tool.exe" in
+      Out_channel.with_open_text exe (fun oc ->
+          output_string oc
+            "#!/bin/sh\necho \"out $1\"\necho \"err $2\" >&2\nexit \"$3\"\n");
+      Unix.chmod exe 0o755;
+      let log () = read_file (Filename.concat dir "M.log") in
+      let verify ?(missing = fun _ -> None) code =
+        Wire_3d.Private.verify ~outdir:dir ~name:"M" ~input:"m.in" ~missing exe
+          [ "a;b"; "$HOME"; code ]
+      in
+      let refused ~why f =
+        match f () with
+        | () -> Alcotest.failf "verified, expected %S" why
+        | exception Failure msg ->
+            Alcotest.(check string)
+              "the failure"
+              ("fake-tool.exe on m.in: " ^ why)
+              msg
+      in
+      refused ~why:"refused with code 3" (fun () -> verify "3");
+      Alcotest.(check string)
+        "the log of a refused run"
+        "out a;b\nerr $HOME\nM: refused with code 3\n" (log ());
+      refused ~why:"no marker" (fun () ->
+          verify ~missing:(fun _ -> Some "no marker") "0");
+      verify ~missing:(fun out -> if out = "" then Some "empty" else None) "0";
+      Alcotest.(check bool)
+        "the log of a verified run" true
+        (Re.execp (Re.compile (Re.str "M: verified in ")) (log ())))
 
 (* A job that raises fails alone, whatever it raises, in both pools, and the
    failure names it with its output and the message of what it raised. Each
@@ -317,41 +353,27 @@ let test_max_jobs () =
           | exception Failure _ -> ())
         [ "0"; "-2"; "four" ])
 
-(* The real 3d.exe writes the same C spawned from here with [--odir] as it
-   does started in its output directory. *)
-let test_spawned_3d_same_c () =
+(* The real 3d.exe writes its output, its intermediate files included, in
+   the directory it is given and nothing where this process runs, so jobs
+   running at once never meet. *)
+let test_3d_leaves_cwd () =
   Gate.needs_3d_exe ();
-  let exe =
-    Wire_3d.Private.locate_3d_exe ~win32:Sys.win32 ~getenv:Sys.getenv_opt
-      ~executable:Sys.file_exists
-    |> Option.get
-  in
   let s = Wire.Private.Everparse.Raw.project_struct ~mode:`Ffi simple_struct in
-  let generated run =
-    let outdir = Filename.temp_dir "wire_3d_spawned" "" in
-    Fun.protect
-      ~finally:(fun () -> Wire_3d.Private.rm_rf outdir)
-      (fun () ->
-        Wire_3d.Private.generate_3d ~outdir [ s ];
-        run ~outdir;
-        List.map
-          (fun file -> read_file (Filename.concat outdir file))
-          [ "TestSimple.c"; "TestSimple.h"; "TestSimpleWrapper.c" ])
-  in
-  let in_outdir ~outdir =
-    match Wire_3d.parse_3d ~batch:true ~outdir "TestSimple.3d" with
-    | Ok () -> ()
-    | Error e -> Alcotest.failf "3d.exe in its output directory: %s" e
-  in
-  let spawned ~outdir =
-    let log = Filename.concat outdir "log" in
-    Alcotest.(check int)
-      "exit code" 0
-      (Wire_3d.Private.run_3d_spawned ~outdir ~log exe [ "--batch" ]
-         "TestSimple.3d")
-  in
-  Alcotest.(check (list string))
-    "generated C" (generated in_outdir) (generated spawned)
+  let outdir = Filename.temp_dir "wire_3d_spawned" "" in
+  Fun.protect
+    ~finally:(fun () -> Wire_3d.Private.rm_rf outdir)
+    (fun () ->
+      Wire_3d.Private.generate_3d ~outdir [ s ];
+      let listing () = List.sort compare (Array.to_list (Sys.readdir ".")) in
+      let before = listing () in
+      (match Wire_3d.parse_3d ~batch:true ~outdir "TestSimple.3d" with
+      | Ok () -> ()
+      | Error e -> Alcotest.failf "3d.exe: %s" e);
+      Alcotest.(check (list string))
+        "the process's directory" before (listing ());
+      Alcotest.(check bool)
+        "the C in the output directory" true
+        (Sys.file_exists (Filename.concat outdir "TestSimple.c")))
 
 (* Only a release that extracts through Custard gets the larger budget, so
    v2026.08.21 runs F* as it always did. *)
@@ -371,21 +393,21 @@ let test_has_custard () =
 let suite =
   ( "wire_3d_proc",
     [
-      Alcotest.test_case "parse_3d uses argv and cwd" `Quick
-        test_parse_3d_uses_argv_and_cwd;
-      Alcotest.test_case "run_3d_spawned uses argv, not cwd" `Quick
-        test_run_3d_spawned;
+      Alcotest.test_case "parse_3d uses argv, not cwd" `Quick
+        test_parse_3d_uses_argv;
       Alcotest.test_case "two spawns leave the parent's cwd alone" `Quick
         test_spawn_keeps_cwd;
-      Alcotest.test_case "locate everparse-3d.exe" `Quick test_locate_3d_exe;
+      Alcotest.test_case "locate everparse-3d.exe" `Quick test_tool;
       Alcotest.test_case "locate the 3D compiler by its one name" `Quick
-        test_locate_3d_exe_names;
+        test_tool_names;
+      Alcotest.test_case "a missing tool is named" `Quick test_get_tool_missing;
+      Alcotest.test_case "verify reports a tool's refusal" `Quick test_verify;
       Alcotest.test_case "pools give the same results" `Quick test_pools_agree;
       Alcotest.test_case "pools remove each job's tree" `Quick
         test_pool_removes_job_trees;
       Alcotest.test_case "WIRE_3D_JOBS" `Quick test_max_jobs;
       Alcotest.test_case "a larger Custard budget from v2026.10" `Quick
         test_has_custard;
-      Alcotest.test_case "spawned 3d.exe writes the same C (needs 3d.exe)"
-        `Quick test_spawned_3d_same_c;
+      Alcotest.test_case "3d.exe writes nothing in the cwd (needs 3d.exe)"
+        `Quick test_3d_leaves_cwd;
     ] )

@@ -752,9 +752,9 @@ let test_field_pos () =
   let s =
     struct_ "FieldPos"
       [
-        field "a" ~constraint_:Expr.(field_pos = int 0) uint8;
-        field "b" ~constraint_:Expr.(field_pos = int 1) uint8;
-        field "c" ~constraint_:Expr.(field_pos = int 2) uint8;
+        field "a" ~constraint_:Expr.(Wire.Private.Types.field_pos = int 0) uint8;
+        field "b" ~constraint_:Expr.(Wire.Private.Types.field_pos = int 1) uint8;
+        field "c" ~constraint_:Expr.(Wire.Private.Types.field_pos = int 2) uint8;
       ]
   in
   match validate_struct s "\x01\x02\x03" with
@@ -767,7 +767,8 @@ let test_field_pos_fail () =
       [
         field "a" uint8;
         field "b"
-          ~constraint_:Expr.(field_pos = int 0) (* wrong: should be 1 *)
+          ~constraint_:Expr.(Wire.Private.Types.field_pos = int 0)
+            (* wrong: should be 1 *)
           uint8;
       ]
   in
@@ -1176,6 +1177,15 @@ let test_bit_over_carrier_base () =
   Alcotest.(check string) "encode true" "\x00\x00\x00\x01" (encode_typ t true);
   Alcotest.(check string) "encode false" "\x00\x00\x00\x00" (encode_typ t false)
 
+(* A [bit] over a 64-bit base whose value no native int holds is set: decode
+   answers [true], as [View.check] accepts it and 3D, which reads a plain
+   [UINT64], does. *)
+let test_bit_over_wide_base () =
+  let t = bit uint64be in
+  match decode_typ t "\x80\x00\x00\x00\x00\x00\x00\x00" with
+  | Ok v -> Alcotest.(check bool) "top bit decodes true" true v
+  | Error e -> Alcotest.failf "%a" Error.pp e
+
 let test_lookup_over_carrier_base () =
   let t = lookup [ "a"; "b"; "c" ] uint32be in
   (match decode_typ t "\x00\x00\x00\x02" with
@@ -1237,7 +1247,7 @@ let test_of_string_truncated_variable_codec () =
    offset that depends on a length; [decode] bounds-checks before validating,
    but [View.check] runs the check kernel directly. *)
 let test_validate_short_buffer_no_crash () =
-  let len = Field.v "Len" ~where:(fun _ -> Expr.true_) uint8 in
+  let len = Field.v "Len" ~where:(fun _ -> Expr.bool true) uint8 in
   let data = Field.v "Data" (byte_array ~size:(Field.ref len)) in
   let c =
     Codec.v "VShort" (fun l d -> (l, d)) Codec.[ len $ fst; data $ snd ]
@@ -1329,6 +1339,7 @@ let suite =
         test_enum_open_of_string_accepts_unlisted;
       Alcotest.test_case "bit: over a non-int carrier base" `Quick
         test_bit_over_carrier_base;
+      Alcotest.test_case "bit over a wide base" `Quick test_bit_over_wide_base;
       Alcotest.test_case "lookup: over a non-int carrier base" `Quick
         test_lookup_over_carrier_base;
       Alcotest.test_case "enum: over a non-int carrier base" `Quick

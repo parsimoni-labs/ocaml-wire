@@ -8,6 +8,9 @@
  (files ../ocaml/test_wire_ocaml.{ml,mli}))
 
 (copy_files
+ (files ../ocaml/test_oxcaml.{ml,mli}))
+
+(copy_files
  (files ../ocaml/test_view_module.{ml,mli}))
 
 (copy_files
@@ -18,6 +21,9 @@
 
 (copy_files
  (files ../ocaml/test_maps.{ml,mli}))
+
+(copy_files
+ (files ../ocaml/test_frame_loss.{ml,mli}))
 
 (copy_files
  (files ../ocaml/test_writer.{ml,mli}))
@@ -50,6 +56,13 @@
  (enabled_if
   (= %{ocaml-config:ox} true))
  (targets g_ipv4.ml g_ipv4.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
+ (targets g_tm_frame.ml g_tm_frame.mli)
  (action
   (run %{dep:../ocaml/gen.exe} %{targets})))
 
@@ -353,11 +366,13 @@
   (= %{ocaml-config:ox} true))
  (modules
   test_wire_ocaml
+  test_oxcaml
   test_view_module
   test_writer
   test_value_module
   test_scan
   test_reduce
+  test_frame_loss
   test_maps
   test_access
   test_cases
@@ -401,11 +416,15 @@
   s_huge
   s_nested
   g_lanes
+  g_tm_frame
   boxed_loads)
  (libraries
   schemas
+  space
+  gateway_workload
   clcw
   wire
+  wire.gen
   wire.runtime
   wire.ocaml
   net

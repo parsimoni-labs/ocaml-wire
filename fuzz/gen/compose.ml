@@ -243,7 +243,7 @@ let fixed_constraint_leaves : any list =
   [
     Any { g = bounded_u8 ~min:10 ~max:100; size = Some 1; label = "bnd" };
     Any { g = field_constraint; size = Some 2; label = "fconstraint" };
-    Any { g = field_int; size = Some 2; label = "fint" };
+    Any { g = field_sum; size = Some 2; label = "fsum" };
     Any { g = self_int64; size = Some 8; label = "self64" };
     Any { g = finite_float64; size = Some 8; label = "finf" };
     Any { g = nan_float64; size = Some 8; label = "nanf" };
@@ -434,8 +434,8 @@ let casetype_of (Any a) (Any b) =
           ~inject:(fun v -> `A v)
           ~project:(function `A v -> Some v | _ -> None);
         default_case ~tag:2 b.g
-          ~inject:(fun v -> `B v)
-          ~project:(function `B v -> Some v | _ -> None);
+          ~inject:(fun t v -> `B (t, v))
+          ~project:(function `B (t, v) -> Some (t, v) | _ -> None);
       ]
   in
   Any { g; size = None; label = "ct:" ^ a.label ^ "|" ^ b.label }

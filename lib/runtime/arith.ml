@@ -6,20 +6,6 @@ let[@inline] sub_overflows a b difference =
 let[@inline] mul_overflows a b product =
   a <> 0 && ((a = -1 && b = min_int) || product / a <> b)
 
-exception Overflow
-
-let[@inline] add a b =
-  let sum = a + b in
-  if add_overflows a b sum then raise_notrace Overflow else sum
-
-let[@inline] sub a b =
-  let difference = a - b in
-  if sub_overflows a b difference then raise_notrace Overflow else difference
-
-let[@inline] mul a b =
-  let product = a * b in
-  if mul_overflows a b product then raise_notrace Overflow else product
-
 (* [Value_out_of_range] carries an [int64], but a product may overflow that as
    well as the native int. The first value on the overflowing side is enough
    to report the failed range check without wrapping its diagnostic too. *)

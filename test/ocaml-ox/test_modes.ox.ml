@@ -109,9 +109,7 @@ let (portable_runtime @ portable) =
   let c = UInt32.to_int (UInt32.of_int32 (Unchecked.i32be buf 12)) in
   let d = SInt32.to_int (SInt32.of_int32 (Unchecked.i32be buf 16)) in
   let e = (SInt8.v 0 :> int) + (SInt16.v 0 :> int) in
-  match Arith.add a b with
-  | n -> n + c + d + e
-  | exception Arith.Overflow -> Errors.where_clause ~at:0
+  a + b + c + d + e
 
 let test_portable () =
   let b = Bytes.of_string packet in

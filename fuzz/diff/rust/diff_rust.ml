@@ -5,11 +5,9 @@ type case = {
   selected : string list;
   checks : bool;
   fixed : bool;
-  flat : bool;
+  setters : string list;
+  names : (string * string) list;
 }
-
-(* [View.check], its view dropped: the answer a generated [validate] gives. *)
-let view_check c buf ~off = Result.map ignore (Wire.View.check c buf ~off)
 
 (* The operations of [wire_rs_call], numbered as test/diff/gen_rust.ml
    numbers them, and its folds. *)
@@ -22,7 +20,6 @@ let op_fold = 5
 let op_frames = 6
 let op_index = 7
 let op_raw = 8
-let op_set_last = 9
 let op_back = 10
 
 (* The folds' operations through [for_each] are theirs plus [each]. *)
@@ -199,241 +196,123 @@ let values c m =
     ~full:(full m)
     { Diff_ocaml.decode = decode m; validate = validate m }
 
-(* {1 Records of constant size} *)
+(* {1 The Rust form} *)
 
-(* What a comparison of written bytes states for a Rust error or outcome. *)
 let err_error e = Fmt.kstr (fun s -> Error s) "%a" Wire.Error.pp e
 let err_outcome n = Fmt.kstr (fun s -> Error s) "outcome %d" n
 
-let same label what pp expected got =
-  if expected <> got then
-    Alcobar.failf "%s: %s: Wire.Codec %a, but the Rust code %a" label what pp
-      expected pp got
-
-let pp_result pp_ok =
-  Fmt.result ~ok:pp_ok ~error:(fun ppf e ->
-      Fmt.pf ppf "error %a" Wire.Error.pp e)
-
-let same_result label what pp_ok expected got =
-  if not (Result.equal ~ok:( = ) ~error:Wire.Error.equal expected got) then
-    Alcobar.failf "%s: %s: Wire.Codec %a, but the Rust code %a" label what
-      (pp_result pp_ok) expected (pp_result pp_ok) got
-
-(* The fields of [c] the views hand out, each with the codec's reader. *)
-let readers c m =
-  List.concat_map
-    (function
-      | Wire_ocaml.Plan.Prefix (fs, _) ->
-          List.filter_map
-            (fun (f : Wire_ocaml.Plan.field) ->
-              match f.output with
-              | Some o when List.mem o.name m.outputs ->
-                  let read = Diff_ocaml.reference c f.name in
-                  (* The views hand out a bit as the [i64] of its [bool]. *)
-                  let read =
-                    if not f.bit then read
-                    else fun buf off ->
-                      match read buf off with
-                      | "true" -> "1"
-                      | "false" -> "0"
-                      | v -> v
-                  in
-                  Some (o.name, read)
-              | _ -> None)
-            fs
-      | Span _ | Gate _ | Region _ | Test _ | Tail _ | Elems _ | Act _ -> [])
-    (Wire_ocaml.Plan.nodes (Wire_ocaml.Plan.records c).root.plan)
-
-let reads_at label c m refs buf off =
-  let what w = Fmt.str "%s at offset %d" w off in
-  (* [View.check] answers a negative offset with an error, where the
-     generated [validate] raises: the generated module keeps its own shape. *)
-  if off >= 0 then
-    same_result label (what "validate") Fmt.nop (view_check c buf ~off)
-      (validate m buf off);
-  same_result label (what "decode") Fmt.Dump.string
-    (Result.map (Wire.Codec.to_string c) (Wire.Codec.decode c buf ~off))
-    (decode m buf off);
-  let expected =
-    match view_check c buf ~off with
-    | Error _ -> None
-    | Ok () ->
-        Some
-          (List.sort compare
-             (List.map (fun (n, read) -> (n, read buf off)) refs))
-  in
-  let got =
-    Option.map
-      (fun l ->
-        List.sort compare
-          (List.filter_map
-             (fun (n, v) ->
-               if List.mem_assoc n refs then Some (n, string_of_int v) else None)
-             l))
-      (view m buf off (Bytes.length buf - off))
-  in
-  same label
-    (what "check then each accessor")
-    Fmt.(option ~none:(any "nothing") (list (pair string string)))
-    expected got
-
-(* The text after [prefix] in [s], up to its last character. *)
-let inside prefix s =
-  let n = String.length prefix and len = String.length s in
-  let rec go i =
-    if i + n > len then None
-    else if String.sub s i n = prefix then
-      Some (String.sub s (i + n) (len - i - n - 1))
-    else go (i + 1)
-  in
-  go 0
-
-(* What [Wire.Codec.encode c v] does into [len] bytes at [off]: the bytes it
-   writes, or its refusal as the error the Rust module names it. A buffer too
-   short is the end of input at [off]; a record its own checks refuse, the
-   error they name. *)
-let codec_encode c v ~len ~off =
-  let out = Bytes.make len '\xaa' in
-  match Wire.Codec.encode c v out ~off with
-  | () -> Ok (Bytes.to_string out)
-  | exception Invalid_argument msg -> (
-      match inside "constraints (" msg with
-      | Some e -> Error e
-      | None -> (
-          match
-            Option.bind (inside "buffer too short (" msg) (fun s ->
-                Scanf.sscanf_opt s "need %d, got %d" (fun n g -> (n, g)))
-          with
-          | Some (expected, got) ->
-              err_error
-                {
-                  at = off;
-                  field = [];
-                  kind = Unexpected_eof { expected; got = max 0 got };
-                }
-          | None -> Error msg))
-
-(* [encode] of the module [m] into [len] bytes at [off], of the record [op]
-   reads in [src]. *)
-let rust_encode m ~op src ~len ~off =
-  let out = Bytes.make len '\xaa' in
+(* [op] of [m] writing into [out] at [off], from [src]. *)
+let write m ~op src out off =
   match run m ~op ~off ~out src with
-  | 0, _ -> Ok (Bytes.to_string out)
+  | 0, _ -> Ok ()
   | 1, res -> err_error (error res)
   | n, _ -> err_outcome n
 
-(* [v] encoded by the codec and by [m], which reads it with [op] in [src],
-   into buffers around the record: the same bytes, or the same error,
-   offset included. *)
-let encodes label c m ~op src v placements =
-  List.iter
-    (fun (len, off) ->
-      let len = max 0 len in
-      same label
-        (Fmt.str "encode into %d bytes at offset %d" len off)
-        Fmt.(result ~ok:Dump.string ~error:string)
-        (codec_encode c v ~len ~off)
-        (rust_encode m ~op src ~len ~off))
-    placements
+let encode m s out off = write m ~op:op_encode (Bytes.of_string s) out off
+let set m s out off = write m ~op:op_set (Bytes.of_string s) out off
 
-let encodes_at label c m buf off =
-  match Wire.Codec.decode c buf ~off with
-  | Error _ | (exception Invalid_argument _) -> ()
-  | Ok v ->
-      let size = Wire.Codec.min_size c in
-      let canonical = Bytes.of_string (Wire.Codec.to_string c v) in
-      encodes label c m ~op:op_encode canonical v
-        [ (size, 0); (Bytes.length buf, off); (size + 2, 1); (size - 1, 0) ];
-      if m.flat then begin
-        let out = Bytes.make size '\000' in
-        let got =
-          match run m ~op:op_set ~out canonical with
-          | 0, _ -> Ok (Bytes.to_string out)
-          | 1, res -> err_error (error res)
-          | n, _ -> err_outcome n
-        in
-        same label "set each field"
-          Fmt.(result ~ok:Dump.string ~error:string)
-          (Ok (Bytes.to_string canonical))
-          got
-      end
+(* The outputs of the root's scalar fields the views read, each named as the
+   codec names its field. *)
+let check m b o =
+  Option.map
+    (List.filter_map (fun (n, v) ->
+         Option.map
+           (fun name -> (name, string_of_int v))
+           (List.assoc_opt n m.names)))
+    (view m b o (Bytes.length b - o))
 
-let raw label c m v =
-  let size = Wire.Codec.min_size c in
-  (* The codec writes a record before its own checks refuse it, so the
-     bytes hold it for the module to read with no check. *)
-  let src = Bytes.make size '\000' in
-  (try Wire.Codec.encode c v src ~off:0 with Invalid_argument _ -> ());
-  encodes label c m ~op:op_raw src v
-    [ (size + 3, 3); (size + 2, 1); (size, 0); (size + 1, 2); (size - 1, 0) ]
+type any = Any : 'a Wire.Codec.t -> any
 
-(* The last field a setter of [c] writes, if any. *)
-let last_settable c =
-  match
-    List.rev (Wire_ocaml.Plan.settable (Wire_ocaml.Plan.records c).root)
-  with
-  | (_, f) :: _ -> Some f
-  | [] -> None
+(* The schemas of test/ocaml the index holds. *)
+let schemas =
+  [
+    ("sized", Any Schemas.sized);
+    ("overflow", Any Schemas.overflow);
+    ("shared", Any Schemas.shared);
+    ("skipped", Any Schemas.skipped);
+    ("checked", Any Schemas.checked);
+  ]
 
-(* The setter of [f] at [off] in [size] bytes: a field past the end of the
-   address space is past the end of the buffer, at the largest [usize] (-1
-   here), as the codec saturates an offset past the native int. *)
-let set_past_the_end label m size (f : Wire_ocaml.Plan.field) off =
-  let at = if off + f.offset >= 0 then -1 else off + f.offset in
-  let expected : Wire.Error.t =
-    {
-      at;
-      field = (if f.name = "" then [] else [ f.name ]);
-      kind =
-        Unexpected_eof
-          { expected = Wire.Private.Layout.width_bytes f.store; got = 0 };
-    }
-  in
-  let got =
-    match
-      run m ~op:op_set_last ~off ~out:(Bytes.make size '\000') Bytes.empty
-    with
-    | 0, _ -> Ok ()
-    | 1, res -> Error (error res)
-    | n, _ -> Alcobar.failf "%s: set_%s: outcome %d" label f.name n
-  in
-  same_result label
-    (Fmt.str "set_%s at offset usize::MAX - %d" f.name (-off - 1))
-    Fmt.nop (Error expected) got
+module type INDEX = sig
+  val name : string
+  val structured : (string * case) list
+  val schemas : (string * case) list
+  val sampled : (string * case) list
+  val refused : (string * string) list
+  val scan_refused : (string * string) list
+end
 
-(* An offset the address space ends before: [-k] reaches Rust as
-   [usize::MAX - k + 1]. Every decoder must find the buffer too short, and
-   none may wrap or overflow on the way; nor may the last setter. *)
-let past_the_end label c m size buf =
-  List.iter
-    (fun off ->
-      let short what = function
-        | Error { Wire.Error.kind = Unexpected_eof _; _ } -> ()
-        | Error e ->
-            Alcobar.failf "%s: %s at offset usize::MAX - %d: %a" label what
-              (-off - 1) Wire.Error.pp e
-        | Ok _ ->
-            Alcobar.failf "%s: %s at offset usize::MAX - %d accepts" label what
-              (-off - 1)
-      in
-      short "validate" (validate m buf off);
-      short "decode" (decode m buf off);
-      Option.iter
-        (fun f -> set_past_the_end label m size f off)
-        (last_settable c))
-    [ -1; -size; -size - 1 ]
+(* Why a form refuses: the setters {!Wire_gen.Records.settable} documents, the
+   borrow a Rust view holds, a codec the index lacks. *)
+let no_setter = "no field a setter writes in place (Wire_gen.Records.settable)"
+let no_view = "a Rust view borrows its bytes: none changes while it lives"
+let no_raw = "only the schema checked has an unchecked reader"
+let not_indexed = "not in the index"
 
-let check label (Fuzz_gen.Pack g) m =
-  let c = Fuzz_gen.codec g in
-  let size = Wire.Codec.min_size c in
-  let refs = readers c m in
-  fun buf ->
-    let n = Bytes.length buf in
-    List.iter
-      (fun off ->
-        if off >= 0 then begin
-          reads_at label c m refs buf off;
-          encodes_at label c m buf off
-        end)
-      (List.sort_uniq compare [ 0; 1; n - size; n - size + 1; max_int ]);
-    past_the_end label c m size buf
+module Backend (I : INDEX) = struct
+  type t = { label : string; m : case option; codec : any option }
+
+  let name = I.name
+  let offsets = `Unsigned
+  let refused = I.refused
+  let scan_refused = I.scan_refused
+  let scope = [ ("set", no_setter); ("view", no_view); ("raw", no_raw) ]
+
+  let structured label =
+    List.find_map
+      (fun (Diff_codecs.Scan c) ->
+        if c.label = label then Some (Any c.codec) else None)
+      Diff_codecs.scan_cases
+
+  let find label p =
+    match p with
+    | Some (Fuzz_gen.Pack g) ->
+        {
+          label;
+          m = List.assoc_opt label I.sampled;
+          codec = Some (Any (Fuzz_gen.codec g));
+        }
+    | None -> (
+        match List.assoc_opt label I.structured with
+        | Some m -> { label; m = Some m; codec = structured label }
+        | None ->
+            {
+              label;
+              m = List.assoc_opt label I.schemas;
+              codec = List.assoc_opt label schemas;
+            })
+
+  let op f t =
+    match t.m with
+    | Some m -> Ok (f m)
+    | None ->
+        Error
+          (Option.value ~default:not_indexed (List.assoc_opt t.label I.refused))
+
+  let validate = op validate
+  let decode = op decode
+  let encode = op encode
+  let check = op check
+  let view _ = Error no_view
+
+  let set t =
+    Result.bind (op Fun.id t) (fun m ->
+        if m.setters = [] then Error no_setter else Ok (m.setters, set m))
+
+  (* The schema [checked] is the one whose records break its constraints. *)
+  let raw t =
+    match t.m with
+    | Some m when t.label = "checked" ->
+        Ok (fun src out off -> write m ~op:op_raw src out off)
+    | Some _ -> Error no_raw
+    | None -> Error not_indexed
+
+  let scans t =
+    match (t.m, t.codec) with
+    | Some m, Some (Any c) -> Ok (folds m @ [ views c m; values c m ])
+    | Some m, None -> Ok (folds m)
+    | None, _ ->
+        Error
+          (Option.value ~default:not_indexed
+             (List.assoc_opt t.label I.scan_refused))
+end

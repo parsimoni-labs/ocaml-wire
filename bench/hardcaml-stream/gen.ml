@@ -18,7 +18,7 @@ let ports plan direction xs =
                 List.find
                   (fun (o : Wire_ocaml.Plan.output) ->
                     String.equal o.name field_name)
-                  (Wire_ocaml.Plan.outputs plan)
+                  plan.Wire_ocaml.Plan.outputs
               in
               (field.wire_width, field.signed)
             else if

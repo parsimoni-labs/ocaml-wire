@@ -6,6 +6,7 @@ open Codec_elem
 open Codec_seal
 open Codec_fault
 open Codec_access
+open Codec_place
 
 (* The codec is built in phases, one module each, in dependency order:
    [Codec_leaf] (one field type at a fixed offset), [Codec_repr] (scratch,
@@ -26,10 +27,6 @@ let field_name (f : _ field) = f.name
 let field_id (f : _ field) = f.id
 let field_typ (f : _ field) = f.typ
 let field_proj (f : _ field) = f.get
-let zeroterm_nul_pos = zeroterm_nul_pos
-let blit_string_exact = blit_string_exact
-let blit_slice_exact = blit_slice_exact
-let pp = pp
 
 type validator = Codec_struct.t
 
@@ -124,6 +121,14 @@ let v : type f r. string -> ?doc:string -> f -> (f, r) fields -> r t =
   Shape.reject_invalid_codec_shape name struct_fields;
   Shape.reject_unread_sizes name struct_fields;
   let param_handles = collect_param_handles name struct_fields None in
+  let zero () =
+    let rec apply : type g. g -> (g, r) fields -> r =
+     fun make -> function
+       | [] -> make
+       | f :: rest -> apply (make (zero f.typ)) rest
+    in
+    apply constructor flds
+  in
   let compile name =
     let rec add : type g. (g, r) record -> (g, r) fields -> r compiled =
      fun r flds ->
@@ -145,6 +150,7 @@ let v : type f r. string -> ?doc:string -> f -> (f, r) fields -> r t =
     compiled = Atomic.make None;
     compile;
     components = None;
+    zero;
   }
 
 (* A codec whose bytes another module reads: its one field stands for the
@@ -158,12 +164,14 @@ let opaque_compiled ~name ~min_size ~check ~read ~extent ~write ~size_of_value =
     read input_end buf off
   in
   let plain_validate buf off =
-    if off < 0 then Errors.negative_offset off
-    else check (Input_end.of_bytes buf) buf off
+    let input_end = Input_end.of_bytes buf in
+    if off < 0 then frame_error min_size input_end off
+    else check input_end buf off
   in
   let plain_decode buf off =
-    if off < 0 then Errors.negative_offset off
-    else checked no_runtime (Input_end.of_bytes buf) buf off
+    let input_end = Input_end.of_bytes buf in
+    if off < 0 then frame_error min_size input_end off
+    else checked no_runtime input_end buf off
   in
   let write v buf off =
     if off < 0 then
@@ -181,6 +189,7 @@ let opaque_compiled ~name ~min_size ~check ~read ~extent ~write ~size_of_value =
     plain_decode = Some plain_decode;
     walk = None;
     places = [];
+    prefix = [];
     encode = (fun v _ buf off -> write v buf off);
     wire_size =
       Variable
@@ -188,7 +197,7 @@ let opaque_compiled ~name ~min_size ~check ~read ~extent ~write ~size_of_value =
           min_size;
           compute = (fun _ input_end buf off -> extent input_end buf off);
         };
-    validate = (fun ?env_slots:_ buf off -> plain_validate buf off);
+    validate = (fun ?env:_ buf off -> plain_validate buf off);
     plain_validate;
     plain_encode = Some (fun v buf off -> ignore (write v buf off : int));
     fixed_frame = -1;
@@ -206,11 +215,12 @@ let opaque_compiled ~name ~min_size ~check ~read ~extent ~write ~size_of_value =
     has_checks = true;
     decode_scratch = (fun () -> { ints = [||]; int64s = [||] });
     param_base = 0;
+    param_slot = unbound_param;
     paths = [];
   }
 
 let opaque ~name field ~min_size ~check ~read ~extent ~write ~size_of_value
-    ~components =
+    ~components ~zero =
   let compile _ =
     opaque_compiled ~name ~min_size ~check ~read ~extent ~write ~size_of_value
   in
@@ -226,6 +236,7 @@ let opaque ~name field ~min_size ~check ~read ~extent ~write ~size_of_value
     compiled = Atomic.make None;
     compile;
     components = Some components;
+    zero;
   }
 
 (* Two domains may both compile a codec neither has used; the first to publish
@@ -248,9 +259,6 @@ let min_size (t : _ t) =
   | Variable { min_size; _ } -> min_size
 
 let encoded_size_ctx (t : _ t) = (compiled t).size_of_value
-
-let raw_decode (t : _ t) buf off =
-  (compiled t).decode no_runtime (Input_end.of_bytes buf) buf off
 
 (* Reject [encode] on a parametric codec without an env, and reject envs
    that left an input param unbound. Either case would silently resolve
@@ -324,14 +332,8 @@ let encoded_size ?env:e (t : _ t) v =
   (match e with None -> () | Some _ -> require_env ~op:"Codec.size" t e);
   (compiled t).size_of_value (runtime ?env:e ()) v
 
-let raw_encode ?env:e t v buf off =
-  require_env ~op:"Codec.encode" t e;
-  (compiled t).encode v (runtime ?env:e ()) buf off
-
 let embed_encode_ctx (t : 'r t) v runtime buf off =
   (compiled t).encode v runtime buf off
-
-let embed_encode (t : 'r t) v buf off = embed_encode_ctx t v no_runtime buf off
 
 (* A sub-codec read inside the read phase of an enclosing decode builds its
    record and nothing else: the enclosing check pass has run this codec's
@@ -353,9 +355,6 @@ let embed_decode_ctx (t : 'r t) runtime input_end buf off =
         c.validate_ctx runtime input_end buf off;
         v
 
-let embed_decode (t : 'r t) buf off =
-  embed_decode_ctx t no_runtime (Input_end.of_bytes buf) buf off
-
 (* [embed_decode_ctx] with the record construction dropped: the same bounds
    check and the same field pass, and nothing built. *)
 let embed_validate_ctx (t : 'r t) runtime input_end buf off =
@@ -368,9 +367,6 @@ let embed_check_end (t : 'r t) input_end buf off =
   (compiled t).check_end input_end buf off
 
 let embed_walk (t : 'r t) = (compiled t).walk
-
-type _ Types.codec_ref += Codec_ref : 'r t -> 'r Types.codec_ref
-
 let embed_ref t = Codec_ref t
 
 let wire_size_info_ctx (t : _ t) =
@@ -409,41 +405,15 @@ let env (t : _ t) : Param.env =
    handle [i] at [param_base + i], so a sub-codec's check pass sets an output
    param in the slots that are written back, not in the env behind them. *)
 let slots_runtime (t : _ t) (c : _ compiled) arr =
-  if t.n_params = 0 then no_runtime
-  else
-    let find name =
-      List.find_index
-        (fun (Param.Pack p) -> String.equal p.Types.name name)
-        t.param_handles
-    in
-    Types.eval_ctx
-      ~set_param:(fun name value ->
-        match find name with
-        | Some i -> arr.ints.(c.param_base + i) <- value
-        | None -> ())
-      ~param64:(fun name ->
-        match find name with
-        | Some i -> arr.int64s.(c.param_base + i)
-        | None -> 0L)
-      ~set_param64:(fun name value ->
-        match find name with
-        | Some i -> arr.int64s.(c.param_base + i) <- value
-        | None -> ())
-      (fun name ->
-        match find name with Some i -> arr.ints.(c.param_base + i) | None -> 0)
+  if t.n_params = 0 then no_runtime else slots_ctx c.param_slot arr
 
 (* The params a check pass left in its slots, for the read of a [Settled]
    codec: each field that reads one was checked with these values. *)
 let settled_runtime (t : _ t) (c : _ compiled) arr =
-  let slots = Array.sub arr.ints c.param_base t.n_params in
-  Types.eval_ctx (fun name ->
-      match
-        List.find_index
-          (fun (Param.Pack p) -> String.equal p.Types.name name)
-          t.param_handles
-      with
-      | Some i -> slots.(i)
-      | None -> 0)
+  let base = c.param_base and n = t.n_params in
+  slots_ctx
+    (fun name -> c.param_slot name - base)
+    { ints = Array.sub arr.ints base n; int64s = Array.sub arr.int64s base n }
 
 (* The decode of a codec with params, or of one with no plain decode: it checks
    the bounds and then runs the check pass with the params the env binds, as
@@ -618,8 +588,7 @@ let validate_exn ?env:e (t : _ t) buf off =
       | None -> validate_first t buf off)
   | _ ->
       require_env ~op:"Codec.validate" t e;
-      let env_slots = Option.map (fun (env : Param.env) -> env.slots) e in
-      (compiled t).validate ?env_slots buf off
+      (compiled t).validate ?env:e buf off
 
 let validate ?env t buf off =
   match validate_exn ?env t buf off with
@@ -654,7 +623,7 @@ let field_access ~op (codec : _ t) (f : (_, _) field) =
 (* What a read of the field [name] answers: its value, or the error of the
    bytes it read, under the field's name. A negative offset is misuse. *)
 let[@inline never] field_error name (e : parse_error) =
-  Error { e with field = name :: e.field }
+  Error (Errors.within name e)
 
 let[@inline never] field_eof name ~at ~width len =
   Error
@@ -743,7 +712,11 @@ let[@inline] binary_get (type a r) ?env (codec : r t) (f : (a, r) field) :
   let op = "Gen.with_field_reader" in
   require_env ~op codec env;
   let access = field_access ~op codec f in
-  let read = build_staged_reader f.typ access in
+  let read =
+    match build_staged_reader f.typ access with
+    | Some read -> read
+    | None -> no_field_reader f.typ
+  in
   let name = f.name in
   (* The context no longer carries the buffer, so [env] resolves once here
      instead of per staged call. *)
@@ -799,32 +772,14 @@ type ('a, 'r) rfield = {
   wr : Param.env option -> int -> bytes -> int -> 'a -> (unit, Error.t) result;
 }
 
-(* A layer resolved in a codec: where its record starts in the record around
-   it, and the frame its views read in. A field at a constant offset with no
-   gate is [At] it; the walk of the record around it finds any other
-   ([Walked], [-1] when it is absent); without a walk, [Locate] and the
-   field's gate ([present]) evaluate it from the record's bytes. *)
-type place =
-  | At of int
-  | Walked of (Types.cursor -> int)
-  | Locate of (runtime -> Input_end.t -> bytes -> int -> int)
-
-type sub = {
-  place : place;
-  present : (runtime -> Input_end.t -> bytes -> int -> bool) option;
-  sub_frame : int;
-  region : (runtime -> Input_end.t -> bytes -> int -> int) option;
-      (** The size of the region that holds the record, read from the record
-          around it, for a field sized by {!Types.Single_elem}. *)
-}
-
-type sub_layer = One of sub | Chain of sub list
-
 (* The resolution of a definition or a layer in the codec that resolved it.
    Each definition keeps the last one, so a view resolves a field once per
    codec and not once per read; it is an atomic, so domains that resolve the
-   same definition race only to store equal answers. *)
-type ('a, 'r) entry = { ecodec : 'r t; erf : ('a, 'r) rfield }
+   same definition race only to store equal answers. An inline record, so a
+   read finds the codec and the resolution with no option to unwrap. *)
+type ('a, 'r) entry =
+  | Unresolved
+  | Resolved of { ecodec : 'r t; erf : ('a, 'r) rfield }
 
 type ('s, 'r) lentry = {
   lcodec : 'r t;
@@ -836,9 +791,9 @@ type ('s, 'r) lentry = {
 (* A definition as the public API holds it: a field bound to a record, or a
    path to a field of a record a layer holds. *)
 type ('a, 'r) def =
-  | Def : ('a, 'r) field * ('a, 'r) entry option Atomic.t -> ('a, 'r) def
+  | Def : ('a, 'r) field * ('a, 'r) entry Atomic.t -> ('a, 'r) def
   | Path :
-      ('s, 'r) layer * ('a, 's) def * ('a option, 'r) entry option Atomic.t
+      ('s, 'r) layer * ('a, 's) def * ('a option, 'r) entry Atomic.t
       -> ('a option, 'r) def
 
 and ('s, 'r) layer = {
@@ -851,7 +806,7 @@ and ('s, 'r) layer_shape =
   | Opt_layer : ('s option, 'r) field -> ('s, 'r) layer_shape
   | Under : ('s, 'r) layer * ('t, 's) layer -> ('t, 'r) layer_shape
 
-let def f = Def (f, Atomic.make None)
+let def f = Def (f, Atomic.make Unresolved)
 
 let def_field : type a r. (a, r) def -> (a, r) field option = function
   | Def (f, _) -> Some f
@@ -896,7 +851,7 @@ let opt_layer : type s r. (s option, r) def -> (s, r) layer = function
       Fmt.invalid_arg "Codec.opt_layer: field %S is not a Field.optional" f.name
   | Path _ -> invalid_arg "Codec.opt_layer: a path is not a layer; use ( // )"
 
-let path l f = Path (l, f, Atomic.make None)
+let path l f = Path (l, f, Atomic.make Unresolved)
 let under l l' = new_layer (Under (l, l'))
 
 (* The definitions a fold hands its function, in order, as the constructor of
@@ -968,11 +923,8 @@ module View = struct
     if plain env t && c.fixed_frame >= 0 then
       off <= stop - c.fixed_frame && passes c.plain_pass input_end buf off
     else
-      (* A whole buffer is checked by [validate]'s pass, which allocates no
-         cursor; a window by the walk, which stops at its end. *)
       match c.walk with
-      | Some w when plain env t && stop <> Bytes.length buf ->
-          Codec_walk.accepts w buf off input_end
+      | Some w when plain env t -> Codec_walk.accepts w buf off input_end
       | _ -> (
           match
             if stop = Bytes.length buf then validate_exn ?env t buf off
@@ -987,15 +939,30 @@ module View = struct
   let eof (t : _ codec) ~at ~got : Error.t =
     { at; field = []; kind = Unexpected_eof { expected = min_size t; got } }
 
+  (* [validate] of the record at [off] in the whole buffer; a codec of
+     variable size with a walk names its error with the walk, as [decode]
+     does, not with the general pass. *)
+  let validate_whole env (t : _ codec) buf off =
+    let c = compiled t in
+    match c.walk with
+    | Some w when plain env t && c.fixed_frame < 0 -> (
+        match Codec_walk.error w (validate_exn t) buf off with
+        | () -> validate t buf off
+        | exception exn when Types.is_parse_error exn ->
+            Error (Types.parse_error_of exn))
+    | _ -> validate ?env t buf off
+
+  (* A window is checked as the whole buffer of a copy of its bytes, so it
+     names the error the check of that copy names. *)
   let error env (t : _ codec) buf off len : Error.t =
     let length = Bytes.length buf in
     if off < 0 || off > length then eof t ~at:off ~got:0
     else
       let len = min (length - off) (max 0 len) in
       let result =
-        if off + len = length then validate ?env t buf off
+        if off + len = length then validate_whole env t buf off
         else
-          match validate ?env t (Bytes.sub buf off len) 0 with
+          match validate_whole env t (Bytes.sub buf off len) 0 with
           | Error e -> Error { e with at = e.at + off }
           | Ok () -> Ok ()
       in
@@ -1058,45 +1025,35 @@ module View = struct
       "View.get: field %S of codec %S is read with the parameters of a view"
       name codec
 
-  (* The read of a field with the parameters of the view, in the bytes its
-     window has: its staged reader, or, for a shape with none, the projection
-     of the record decoded with no check again. *)
-  let read_env (type a r) (c : r compiled) (f : (a, r) Codec_repr.field) access
-      =
-    let zero = zero_of f.typ in
-    let read =
-      match build_staged_reader f.typ access with
-      | read -> read
-      | exception Invalid_argument _ ->
-          fun rt input_end buf r ->
-            f.get (c.read (Types.checked_eval_ctx rt) input_end buf r)
-    in
+  (* The read of a field in the bytes of its record: its staged reader, or,
+     for a shape with none, the projection of the record read with no check
+     again. *)
+  let staged (type a r) (c : r compiled) (f : (a, r) Codec_repr.field) access =
+    match build_staged_reader f.typ access with
+    | Some read -> read
+    | None ->
+        fun rt input_end buf r ->
+          f.get (c.read (Types.checked_eval_ctx rt) input_end buf r)
+
+  (* [staged], where bytes that no longer hold the field read as its zero. *)
+  let field_read c (f : _ Codec_repr.field) access =
+    let read = staged c f access in
     fun rt input_end buf r ->
       match read rt input_end buf r with
       | v -> v
-      | exception exn when left_the_buffer exn -> (
-          match zero with Some z -> z | None -> no_zero f.name)
+      | exception exn when no_longer_held exn -> zero f.typ
 
-  (* A field that no direct read takes: read with its staged reader, or, for a
-     shape with none, as the projection of the record decoded with no check
-     again. *)
-  let general (type a r) (c : r compiled) (f : (a, r) Codec_repr.field) access :
-      a Codec_view.read =
-    let zero = zero_of f.typ in
-    let read =
-      match build_staged_reader f.typ access with
-      | read -> fun buf r -> read no_runtime (Input_end.of_bytes buf) buf r
-      | exception Invalid_argument _ ->
-          fun buf r ->
-            f.get (c.read checked_runtime (Input_end.of_bytes buf) buf r)
-    in
-    Get (or_zero f.name zero read)
+  (* A field that no direct read takes, read with no parameter in the whole
+     buffer. *)
+  let general c f access : _ Codec_view.read =
+    let read = field_read c f access in
+    Get (fun buf r -> read no_runtime (Input_end.of_bytes buf) buf r)
 
   (* The read of a field of type [typ] at a constant place in a frame of
      [size] bytes, which no window changes. *)
   let leaf_read : type a.
-      size:int -> string -> a typ -> field_access -> a Codec_view.read option =
-   fun ~size name typ access ->
+      size:int -> a typ -> field_access -> a Codec_view.read option =
+   fun ~size typ access ->
     match field_scalar ~min_wire_size:size access typ with
     | Some s -> (
         match
@@ -1117,7 +1074,10 @@ module View = struct
             | Some f -> Some f
             | None ->
                 let read = build_bf_accessor_reader (U32 Big) o shift width in
-                Some (Get (or_zero name (Some 0) read)))
+                Some
+                  (Get
+                     (fun buf r ->
+                       if r + o > Bytes.length buf - 4 then 0 else read buf r)))
         | Byte_slice { size = Int length }, Fixed off
           when off >= 0 && length >= 0 && off <= size - length ->
             Some (Bytes { off; length })
@@ -1130,19 +1090,20 @@ module View = struct
                    else Bytes.sub_string buf (r + off) length))
         | _ -> None)
 
-  (* As [leaf_read], through total maps whose decode answers for the zero a
-     read answers past the buffer; [None] for any other field. *)
+  (* As [leaf_read], through maps with no index bound: a wire value their
+     closed [enum] no longer holds, which a [variants] decode refuses, reads
+     as the zero of the map; [None] for any other field. *)
   let rec typ_read : type a.
-      size:int -> string -> a typ -> field_access -> a Codec_view.read option =
-   fun ~size name typ access ->
+      size:int -> a typ -> field_access -> a Codec_view.read option =
+   fun ~size typ access ->
     let typ = read_as typ in
     match typ with
-    | Map { inner; decode; index_bound = None; _ }
-      when Option.is_some (zero_of typ) ->
+    | Map { inner; decode; index_bound = None; _ } ->
+        let decode = view_decode inner decode (fun () -> zero typ) in
         Option.map
           (fun g -> Codec_view.map g decode)
-          (typ_read ~size name inner access)
-    | _ -> leaf_read ~size name typ access
+          (typ_read ~size inner access)
+    | _ -> leaf_read ~size typ access
 
   (* {2 Writes} *)
 
@@ -1195,14 +1156,6 @@ module View = struct
                 else write buf r x)
         | None -> None)
 
-  (* The current value of a field, read with the parameters of the view. *)
-  let current (type a r) (c : r compiled) (f : (a, r) Codec_repr.field) access =
-    match build_staged_reader f.typ access with
-    | read -> read
-    | exception Invalid_argument _ ->
-        fun rt input_end buf r ->
-          f.get (c.read (Types.checked_eval_ctx rt) input_end buf r)
-
   (* The bytes a value takes: a span sized by the record holds as many bytes as
      its value, any other type as many as the encoder writes. *)
   let rec value_width : type a.
@@ -1228,18 +1181,6 @@ module View = struct
         let put = putter (write_as inner) in
         fun rt buf at -> function Some v -> put rt buf at v | None -> ())
     | None, Optional_or { inner; _ } -> putter (write_as inner)
-    | None, Codec { codec_ref = Codec_ref c; _ } -> (
-        let encode = build_field_encoder_ctx typ in
-        fun rt buf at x ->
-          (* The encoder refuses a record its own checks refuse once it has
-             written it: the check of the record around it answers that
-             error. Any other refusal is a value the type cannot hold. *)
-          match encode rt buf at x with
-          | (_ : int) -> ()
-          | exception (Invalid_argument _ as e) -> (
-              match validate_exn c buf at with
-              | () -> raise e
-              | exception exn when Types.is_parse_error exn -> ()))
     | None, _ ->
         let encode = build_field_encoder_ctx typ in
         fun rt buf at x -> ignore (encode rt buf at x : int)
@@ -1252,7 +1193,7 @@ module View = struct
   let checked (type a r) (codec : r codec) (f : (a, r) Codec_repr.field) access
       =
     let c = compiled codec in
-    let current = current c f access in
+    let current = staged c f access in
     let put : runtime -> bytes -> int -> int -> a -> unit =
       match access with
       | Bitfield _ ->
@@ -1333,7 +1274,9 @@ module View = struct
           if at < 0 || at > Bytes.length buf - w then out_of_buffer f.name;
           let saved = Bytes.sub buf at w in
           let restore () = Bytes.blit saved 0 buf at w in
-          (match put rt buf r at x with
+          (* The record is checked whole below, so the records the write puts
+             down skip their own check. *)
+          (match put (Types.rechecked_eval_ctx rt) buf r at x with
           | () -> ()
           | exception e ->
               restore ();
@@ -1378,15 +1321,10 @@ module View = struct
 
   (* {2 Resolution} *)
 
-  let[@inline never] changed codec name =
-    Fmt.invalid_arg
-      "View.get: field %S of codec %S no longer decodes: its bytes changed \
-       after the check"
-      name codec
-
   (* A field of a codec whose bytes another module reads ([opaque]): that
      module's reader, which a check of the record let decode, and no write,
-     since its lengths move every offset. *)
+     since its lengths move every offset. Bytes that no longer decode read as
+     the field of the codec's zero. *)
   let component (type a r) (codec : r codec) (c : r components)
       (f : (a, r) Codec_repr.field) : (a, r) rfield =
     match c.find f with
@@ -1399,7 +1337,7 @@ module View = struct
               (fun buf r ->
                 match read buf r with
                 | Ok x -> x
-                | Error _ -> changed codec.name f.name);
+                | Error _ -> f.get (codec.zero ()));
           rd_env = None;
           wr = (fun _ _ _ _ _ -> no_write codec.name f.name);
         }
@@ -1414,21 +1352,19 @@ module View = struct
           let c = compiled codec in
           {
             rd = Get (fun _ _ -> needs_env codec.name f.name);
-            rd_env = Some (read_env c f access);
+            rd_env = Some (field_read c f access);
             wr = writer codec f access;
           }
         else
           let rd, rd_env =
-            match
-              typ_read ~size:(frame_of (compiled codec)) f.name f.typ access
-            with
+            match typ_read ~size:(frame_of (compiled codec)) f.typ access with
             | Some rd -> (rd, None)
             | None ->
                 let c = compiled codec in
                 let rd_env =
                   match immediate_extent f.typ access with
                   | Some _ -> None
-                  | None -> Some (read_env c f access)
+                  | None -> Some (field_read c f access)
                 in
                 (general c f access, rd_env)
           in
@@ -1473,7 +1409,13 @@ module View = struct
       sub_frame = frame_of (compiled held);
       region =
         Option.map
-          (compile_expr ~sizeof_this:c.fixed_prefix c.field_readers)
+          (fun e ->
+            match
+              if codec.n_params > 0 then None
+              else region ~frame:(frame_of c) ~prefix:c.prefix e
+            with
+            | Some size -> size
+            | None -> compile_expr ~sizeof_this:c.fixed_prefix c.field_readers e)
           (region_size f.typ);
     }
 
@@ -1516,90 +1458,6 @@ module View = struct
     | Some e when e.lcodec == codec -> e
     | _ -> layer_slow codec l
 
-  (* The check of the enclosing record ran the layer's checks where it is
-     present, so entering it tests only that its frame lies in the buffer: a
-     view reads its fields there with no check of their own. A record whose
-     bytes changed since may move the layer or raise in the reads that place
-     it; it is then refused. *)
-  let[@inline] walked at buf r =
-    at
-      {
-        wbuf = buf;
-        wbase = r;
-        wpos = r;
-        wend = Input_end.of_bytes buf;
-        wgates = 0;
-      }
-
-  let[@inline never] enter_slow s buf r =
-    let len = Bytes.length buf in
-    let input_end = Input_end.of_bytes buf in
-    match
-      match (s.present, s.place) with
-      | Some present, _ when not (present no_runtime input_end buf r) -> -1
-      | _, At off -> r + off
-      | _, Locate fn -> r + fn no_runtime input_end buf r
-      | _, Walked at -> walked at buf r
-    with
-    | o -> if o >= 0 && o <= len - s.sub_frame then o else -1
-    | exception Types.Unwalked -> -1
-    | exception exn when Types.is_parse_error exn -> -1
-
-  (* A layer the walk places, which has no gate of its own: one call with no
-     dispatch. *)
-  let[@inline never] enter_walked at buf r frame =
-    match walked at buf r with
-    | o -> if o >= 0 && o <= Bytes.length buf - frame then o else -1
-    | exception Types.Unwalked -> -1
-    | exception exn when Types.is_parse_error exn -> -1
-
-  let[@inline] enter s buf r =
-    match (s.place, s.present) with
-    | At off, None ->
-        let o = r + off in
-        if o <= Bytes.length buf - s.sub_frame then o else -1
-    | Walked at, None -> enter_walked at buf r s.sub_frame
-    | _ -> enter_slow s buf r
-
-  let rec enter_chain (subs : sub list) buf r =
-    match subs with
-    | [] -> r
-    | s :: rest ->
-        let o = enter s buf r in
-        if o < 0 then -1 else enter_chain rest buf o
-
-  let[@inline] sub_bytes l buf r =
-    match l with One s -> enter s buf r | Chain subs -> enter_chain subs buf r
-
-  (* Where the records of [l] under the record at [r] start, and the end of
-     the bytes the last one has: those its window [input_end] has, and no
-     more than each region around it holds. [-1] where one is absent, or
-     its frame does not lie in those bytes. *)
-  let[@inline never] enter_window l input_end buf r =
-    let rec go (subs : sub list) input_end r =
-      match subs with
-      | [] -> (r, input_end)
-      | s :: rest ->
-          let o = enter s buf r in
-          if o < 0 then (-1, input_end)
-          else
-            let input_end =
-              match s.region with
-              | None -> input_end
-              | Some size ->
-                  Input_end.narrow input_end
-                    (o + size no_runtime input_end buf r)
-            in
-            if o > Input_end.to_int input_end - s.sub_frame then (-1, input_end)
-            else go rest input_end o
-    in
-    match
-      go (match l with One s -> [ s ] | Chain subs -> subs) input_end r
-    with
-    | at -> at
-    | exception Types.Unwalked -> (-1, input_end)
-    | exception exn when Types.is_parse_error exn -> (-1, input_end)
-
   let[@inline] window v =
     Input_end.narrow (Input_end.of_bytes v.buf) (stop_of v)
 
@@ -1610,14 +1468,36 @@ module View = struct
       let ext = Ext { env = None; stop = Input_end.to_int input_end } in
       Some { codec = e.lheld; buf = v.buf; off = o; ext }
 
+  (* The view of the record of one sub [s] under [v], in [v]'s window or the
+     region [s] gives it, as [enter_window] places it. *)
+  let sub_one v held s =
+    let o = enter s v.buf v.off in
+    if o < 0 then None
+    else
+      let input_end = window v in
+      let stop =
+        match s.region with
+        | None -> Input_end.to_int input_end
+        | Some size -> region_stop size input_end v.buf v.off o
+      in
+      if o > stop - s.sub_frame then None
+      else
+        let ext =
+          match v.ext with
+          | Ext { env = None; stop = v_stop } when v_stop = stop -> v.ext
+          | _ -> Ext { env = None; stop }
+        in
+        Some { codec = held; buf = v.buf; off = o; ext }
+
   let sub v l =
     let e = layer_entry v.codec l in
-    match v.ext with
-    | Whole when not e.lregion ->
+    match (v.ext, e.lsub) with
+    | Whole, _ when not e.lregion ->
         let o = sub_bytes e.lsub v.buf v.off in
         if o < 0 then None
         else Some { codec = e.lheld; buf = v.buf; off = o; ext = Whole }
-    | _ -> sub_window v e
+    | _, One s -> sub_one v e.lheld s
+    | _, Chain _ -> sub_window v e
 
   (* {2 Fields} *)
 
@@ -1652,19 +1532,19 @@ module View = struct
               invalid_arg "View.set: a path is read, not written");
         }
 
-  let slot : type a r. (a, r) def -> (a, r) entry option Atomic.t = function
+  let slot : type a r. (a, r) def -> (a, r) entry Atomic.t = function
     | Def (_, s) -> s
     | Path (_, _, s) -> s
 
   let[@inline never] resolved_slow codec d =
     let erf = field codec d in
-    Atomic.set (slot d) (Some { ecodec = codec; erf });
+    Atomic.set (slot d) (Resolved { ecodec = codec; erf });
     erf
 
   (* The resolution of [d] in [codec], made once and kept in [d]. *)
   let[@inline] resolved codec d =
     match Atomic.get (slot d) with
-    | Some e when e.ecodec == codec -> e.erf
+    | Resolved e when e.ecodec == codec -> e.erf
     | _ -> resolved_slow codec d
 
   let[@inline never] get_env rd v =

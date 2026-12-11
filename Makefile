@@ -347,12 +347,12 @@ BENCH_APPS_COUNT_DIR = _build/bench-apps-count
 bench_count_rows = for wn in routing:$(BENCH_APPS_COUNT) \
 	  gateway:$(BENCH_APPS_COUNT) frame_loss:$(BENCH_APPS_COUNT) \
 	  itch:$(BENCH_APPS_COUNT_MESSAGES); do \
-	  w=$${wn%:*}; n=$${wn\#*:}; f=$(BENCH_APPS_COUNT_DIR)/$$w.bin; \
+	  w=$${wn%:*}; k=$${wn\#*:}; f=$(BENCH_APPS_COUNT_DIR)/$$w.bin; \
 	  for m in run write; do \
-	    $(1) $$m $$f $$n 1 --list \
+	    $(1) $$m $$f $$k 1 --list \
 	      > $(BENCH_APPS_COUNT_DIR)/rows || exit 1; \
 	    while IFS= read -r r; do \
-	      sh bench/count.sh $$n "$(2)$$w $$m $$r" $(1) $$m $$f $$n \
+	      sh bench/count.sh $$k "$(2)$$w $$m $$r" $(1) $$m $$f $$k \
 	        RUNS "$$r" >> $(BENCH_APPS_COUNT_DIR)/counts.tsv || exit 1; \
 	    done < $(BENCH_APPS_COUNT_DIR)/rows; \
 	  done; \

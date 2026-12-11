@@ -190,24 +190,16 @@ let write_3d ~outdir schemas =
   check_name_collisions schemas;
   Wire.Everparse.write ~mode:`Ffi ~outdir schemas
 
-let locate_3d_exe () =
-  locate_3d_exe ~win32:Sys.win32 ~getenv:Sys.getenv_opt ~executable
-
-let tool name = locate ~name ~win32:Sys.win32 ~getenv:Sys.getenv_opt ~executable
+let three_d_exe = "everparse-3d.exe"
+let tool () = Proc.tool three_d_exe
 
 let everparse_version exe =
-  let ic = Unix.open_process_args_in exe [| exe; "--version" |] in
-  let output = In_channel.input_all ic in
-  match Unix.close_process_in ic with
-  | Unix.WEXITED 0 -> (
+  match run exe [ "--version" ] with
+  | 0, output -> (
       match String.split_on_char '\n' output with
       | version :: _ when version <> "" -> version
       | _ -> Fmt.failwith "%s --version returned no version" exe)
-  | Unix.WEXITED n -> Fmt.failwith "%s --version exited with code %d" exe n
-  | Unix.WSIGNALED n ->
-      Fmt.failwith "%s --version was killed by signal %d" exe n
-  | Unix.WSTOPPED n ->
-      Fmt.failwith "%s --version was stopped by signal %d" exe n
+  | n, _ -> Fmt.failwith "%s --version exited with code %d" exe n
 
 let provenance_file three_d =
   Filename.remove_extension (Filename.basename three_d) ^ ".provenance"
@@ -254,9 +246,7 @@ let check_provenance ~outdir three_d_files =
     three_d_files
 
 let everparse_dir () =
-  match locate_3d_exe () with
-  | Some exe -> Filename.dirname exe |> Filename.dirname
-  | None -> failwith not_found_3d_exe
+  Filename.dirname (Filename.dirname (get_tool three_d_exe))
 
 (* A freestanding endianness branch for EverParseEndianness.h. The shipped
    header keys byte order off an OS (<endian.h> on Linux, OSSwap on macOS, ...)
@@ -579,18 +569,6 @@ let fields_c_files schemas =
 
 include Check_wrapper
 
-(* Without [fork] nothing can start 3d.exe in [outdir] short of moving this
-   process there, so 3d.exe is told its output directory and its input by
-   absolute path and runs where the process is. *)
-let run_3d_spawned ?output ~outdir exe flags file =
-  let outdir = absolute_path outdir in
-  let output =
-    match output with
-    | Some (File log) -> Some (File (absolute_path log))
-    | (Some (Inherit | Dev_null) | None) as o -> o
-  in
-  spawn ?output exe (flags @ [ "--odir"; outdir; Filename.concat outdir file ])
-
 (* Workaround for an EverParse regression, reproduced on v2026.10.27 and
    v2026.11.13. Since v2026.10, F* extracts the validators through Custard,
    which gives up on a flat record of 16 fields (Error 365, "Custard exceeded
@@ -638,41 +616,39 @@ let fstar_wrapper fstar =
   end;
   path
 
-(* The flags that make [exe] run F* with the larger budget: none on Windows,
-   where the script cannot run, and none for a release without Custard or a
-   3d.exe whose version does not read. *)
-let fstar_flags =
-  let known = Hashtbl.create 1 in
-  fun exe ->
-    match Hashtbl.find_opt known exe with
-    | Some flags -> flags
-    | None ->
-        let flags =
-          if Sys.win32 then []
-          else
-            match everparse_version exe with
-            | version when has_custard version ->
-                let fstar =
-                  Filename.concat (Filename.dirname exe) "fstar.exe"
-                in
-                let fstar = if executable fstar then fstar else "fstar.exe" in
-                [ "--fstar"; fstar_wrapper fstar ]
-            | _ -> []
-            | exception (Failure _ | Unix.Unix_error _) -> []
-        in
-        Hashtbl.replace known exe flags;
-        flags
+(* The F* of the EverParse prefix [exe] is installed in, else the one in
+   PATH: where 3d.exe looks for it, which reads no FSTAR_EXE. *)
+let everparse_fstar exe =
+  let own = Filename.concat (Filename.dirname exe) "fstar.exe" in
+  if executable own then own else "fstar.exe"
 
-(* Run 3d.exe with [flags] on [file], a name in [outdir], writing there. *)
-let run_3d ?output ~outdir exe flags file =
-  let flags = fstar_flags exe @ flags in
-  if Sys.win32 then run_3d_spawned ?output ~outdir exe flags file
-  else run_process ?output ~cwd:outdir exe (flags @ [ file ])
+(* The flags that make an EverParse tool run [fstar] with the larger budget:
+   none on Windows, where the script cannot run. *)
+let custard_flags fstar =
+  if Sys.win32 then [] else [ "--fstar"; fstar_wrapper fstar ]
 
-let copy_file ~src ~dst =
-  let contents = In_channel.with_open_bin src In_channel.input_all in
-  Out_channel.with_open_bin dst (fun oc ->
-      Out_channel.output_string oc contents)
+(* The flags that make 3d.exe [exe] run F* with the larger budget: none for a
+   release without Custard or a 3d.exe whose version does not read. Asked
+   once per run, before any job starts. *)
+let fstar_flags exe =
+  match everparse_version exe with
+  | version when has_custard version -> custard_flags (everparse_fstar exe)
+  | _ -> []
+  | exception (Failure _ | Unix.Unix_error _) -> []
+
+(* Run 3d.exe with [fstar], then [flags], on [file], a name in [outdir],
+   writing there. It runs where this process is, which never moves, since
+   moving it would move every other domain too: it is told its output
+   directory and its input by absolute path. *)
+let run_3d ?output ~fstar ~outdir exe flags file =
+  let outdir = absolute_path outdir in
+  let output =
+    match output with
+    | Some (File log) -> Some (File (absolute_path log))
+    | (Some (Inherit | Dev_null) | None) as o -> o
+  in
+  spawn ?output exe
+    (fstar @ flags @ [ "--odir"; outdir; Filename.concat outdir file ])
 
 (* The headers every 3d.exe run writes, the same for every module. *)
 let everparse_headers = [ "EverParse.h"; "EverParseEndianness.h" ]
@@ -699,53 +675,41 @@ let publish ~dir ~outdir three_d =
    own, since concurrent runs race on the intermediate files EverParse writes
    beside its output; the job then publishes the module's files into
    [outdir]. *)
-let run_everparse_files ?(quiet = true) ~outdir files =
-  let exe =
-    match locate_3d_exe () with
-    | Some e -> e
-    | None -> failwith not_found_3d_exe
-  in
+let run_everparse_files ?quiet ~outdir files =
+  let exe = get_tool three_d_exe in
   let version = everparse_version exe in
-  (* Asked once here, so the jobs inherit the answer. *)
-  ignore (fstar_flags exe : string list);
+  let fstar = fstar_flags exe in
   let job f dir =
     let three_d = Filename.basename f in
     copy_file ~src:(Filename.concat outdir f) ~dst:(Filename.concat dir three_d);
-    let ret = run_3d ~outdir:dir exe [ "--batch" ] three_d in
-    if process_status_code ret <> 0 then
-      Fmt.failwith "EverParse failed on %s with code %d" f
-        (process_status_code ret);
+    run_3d ~fstar ~outdir:dir exe [ "--batch" ] three_d
+    |> check_exit exe ~input:f;
     harden_wrapper ~outdir:dir (Filename.remove_extension three_d);
     write_provenance ~outdir:dir ~version three_d;
     publish ~dir ~outdir three_d
   in
-  match pool (List.map (fun f -> (f, job f)) files) with
-  | Ok logs ->
-      if not quiet then List.iter print_string logs;
-      (* Last, because every 3d.exe run above writes this header. *)
-      patch_everparse_endianness ~outdir
-  | Error failed -> failwith failed
+  run_pool ?quiet (List.map (fun f -> (f, job f)) files);
+  (* Last, because every 3d.exe run above writes this header. *)
+  patch_everparse_endianness ~outdir
 
 let run_everparse ?(quiet = true) ~outdir schemas =
   run_everparse_files ~quiet ~outdir (List.map Wire.Everparse.filename schemas)
 
 let parse_3d ?(batch = false) ~outdir file =
-  let exe =
-    match locate_3d_exe () with
-    | Some e -> e
-    | None -> failwith not_found_3d_exe
-  in
+  let exe = get_tool three_d_exe in
   let log_path = Filename.temp_file "wire_parse_3d" ".log" in
   (* 3d.exe emits diagnostics to stdout, so capture both streams. *)
   let flags = if batch then [ "--batch" ] else [] in
-  let ret =
-    run_3d ~output:(File log_path) ~outdir exe flags file |> process_status_code
+  let ret, captured =
+    Fun.protect
+      ~finally:(fun () -> try Sys.remove log_path with Sys_error _ -> ())
+      (fun () ->
+        let status =
+          run_3d ~output:(File log_path) ~fstar:(fstar_flags exe) ~outdir exe
+            flags file
+        in
+        (process_status_code status, read_file log_path))
   in
-  let captured =
-    try In_channel.with_open_text log_path In_channel.input_all
-    with Sys_error _ -> ""
-  in
-  (try Sys.remove log_path with Sys_error _ -> ());
   if ret = 0 then Ok ()
   else
     let msg =
@@ -928,18 +892,17 @@ let generate_3d_check ~outdir schemas =
    its own. *)
 let batch_check schemas =
   check_name_collisions schemas;
-  match locate_3d_exe () with
-  | None -> Error not_found_3d_exe
-  | Some exe ->
-      ignore (fstar_flags exe : string list);
+  match get_tool three_d_exe with
+  | exception Failure e -> Error e
+  | exe ->
+      let fstar = fstar_flags exe in
       let job schema dir =
+        let file = Wire.Everparse.filename schema in
         generate_3d ~outdir:dir [ schema ];
-        let status =
-          run_3d ~outdir:dir exe
-            [ "--batch"; "--no_copy_everparse_h" ]
-            (Wire.Everparse.filename schema)
-        in
-        if process_status_code status <> 0 then failwith "EverParse rejected"
+        run_3d ~fstar ~outdir:dir exe
+          [ "--batch"; "--no_copy_everparse_h" ]
+          file
+        |> check_exit exe ~input:file
       in
       pool (List.map (fun (s : t) -> (Wire.Everparse.name s, job s)) schemas)
       |> Result.map ignore
@@ -947,13 +910,10 @@ let batch_check schemas =
 let generate_c ?(quiet = true) ~outdir schemas =
   check_name_collisions schemas;
   ensure_dir outdir;
-  if Option.is_some (locate_3d_exe ()) then begin
-    run_everparse ~quiet ~outdir schemas;
-    write_external_typedefs ~outdir schemas;
-    write_fields ~outdir schemas;
-    generate_test ~outdir schemas
-  end
-  else failwith (not_found_3d_exe ^ ". Install EverParse to regenerate C files.")
+  run_everparse ~quiet ~outdir schemas;
+  write_external_typedefs ~outdir schemas;
+  write_fields ~outdir schemas;
+  generate_test ~outdir schemas
 
 let run ?(quiet = true) ~outdir schemas =
   generate_3d ~outdir schemas;
@@ -1375,10 +1335,8 @@ let generate_3d_standalone_check ?name ~outdir ~package codecs =
 
 let generate_c_standalone ?(quiet = true) ?name ~outdir ~package () =
   ensure_dir outdir;
-  if Option.is_some (locate_3d_exe ()) then
-    run_everparse_files ~quiet ~outdir
-      [ standalone_base ?name ~package () ^ ".3d" ]
-  else failwith (not_found_3d_exe ^ ". Install EverParse to regenerate C files.")
+  run_everparse_files ~quiet ~outdir
+    [ standalone_base ?name ~package () ^ ".3d" ]
 
 let generate_standalone ?(quiet = true) ?name ~outdir ~package codecs =
   generate_3d_standalone ?name ~outdir ~package codecs;
@@ -1678,17 +1636,17 @@ module Private = struct
   let archive_link_steps = archive_link_steps
   let generate_corpus = generate_corpus
   let generate_agree = generate_agree
-  let tool = tool
-  let fstar_wrapper = fstar_wrapper
+  let tool = Proc.tool
+  let get_tool = get_tool
+  let everparse_fstar = everparse_fstar
+  let custard_flags = custard_flags
+  let copy_file = copy_file
+  let absolute_path = absolute_path
+  let run_pool = run_pool
+  let verify = verify
   let ensure_dir = ensure_dir
   let strict_cc_flags = strict_cc_flags
   let everparse_type_defines = everparse_type_defines
-
-  let run_3d_spawned ~outdir ~log exe flags file =
-    process_status_code
-      (run_3d_spawned ~output:(File log) ~outdir exe flags file)
-
   let pool_in_process = pool_in_process
-  let locate_3d_exe = Proc.locate_3d_exe
   let has_custard = has_custard
 end

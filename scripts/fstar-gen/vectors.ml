@@ -196,6 +196,52 @@ let loads ppf =
         [ 0; 3; 8; 15 ])
     buffers
 
+(* A float read and written back keeps its bits, which WireGen.OCaml
+   assumes of [Float32.of_bits] and [Int64.float_of_bits]: on the patterns
+   a hardware conversion changes, a NaN's above all. *)
+let floats ppf =
+  List.iter
+    (fun b ->
+      let r = Wire_runtime.Float32.to_bits (Wire_runtime.Float32.of_bits b) in
+      norm ppf
+        (Fmt.str "P.float32_bits (P.float32_of_bits %s) == %s" (pattern32 b)
+           (pattern32 r)))
+    [
+      0l;
+      1l;
+      0x0040_0001l;
+      0x3F80_0000l;
+      0x7F7F_FFFFl;
+      0x7F80_0000l;
+      0x7F80_0001l;
+      0x7FA0_0000l;
+      0x7FC0_0000l;
+      0x7FFF_FFFFl;
+      0x8000_0000l;
+      0xFF80_0001l;
+      0xFFFF_FFFFl;
+      Random.State.bits32 random;
+    ];
+  List.iter
+    (fun w ->
+      let r = Int64.bits_of_float (Int64.float_of_bits w) in
+      norm ppf
+        (Fmt.str "P.float64_bits (P.float64_of_bits %s) == %s" (pattern64 w)
+           (pattern64 r)))
+    [
+      0L;
+      1L;
+      0x3FF0_0000_0000_0000L;
+      0x7FF0_0000_0000_0000L;
+      0x7FF0_0000_0000_0001L;
+      0x7FF4_0000_0000_0000L;
+      0x7FF8_0000_0000_0000L;
+      0x8000_0000_0000_0000L;
+      0xFFF0_0000_0000_0001L;
+      -1L;
+      Random.State.bits64 random;
+    ]
+
 let () =
   let ppf = Format.std_formatter in
   Fmt.pf ppf
@@ -215,6 +261,7 @@ let () =
   arithmetic64 ppf;
   bits64 ppf;
   masks ppf;
+  floats ppf;
   Fmt.pf ppf
     "#pop-options@\n@\n#push-options \"--fuel 9 --ifuel 1 --z3rlimit 20\"@\n";
   loads ppf;

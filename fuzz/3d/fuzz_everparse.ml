@@ -63,8 +63,7 @@ let batch_module_name i tag label =
   Buffer.contents b
 
 let batch_enabled () =
-  Option.is_some (Wire_3d.locate_3d_exe ())
-  && normal_mode () && batch_requested ()
+  Option.is_some (Wire_3d.tool ()) && normal_mode () && batch_requested ()
 
 (* Every registry entry projected under [mode], each schema named apart from its
    sibling in the other mode. *)
@@ -300,7 +299,8 @@ let env_of codec pnames pvals =
   | _ ->
       Some
         (List.fold_left2
-           (fun env name value -> Wire.Param.bind_by_name name value env)
+           (fun env name value ->
+             Wire.Private.Param.bind_by_name name value env)
            (Wire.Codec.env codec) pnames pvals)
 
 let record_spans codec env b =

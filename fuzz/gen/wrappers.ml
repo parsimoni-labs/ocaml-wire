@@ -219,12 +219,13 @@ let bit inner =
     adversarial_value = None;
   }
 
-let array_seq n inner = array_sized (Wire.array_seq Wire.seq_list) n inner
+let array_seq n inner =
+  array_sized (Wire.array_seq Wire.Private.Types.seq_list) n inner
 
 let repeat_seq ?(name = "_rep_seq") ~bytes inner =
   repeat_sized name
     (fun ~size typ ->
-      Wire.Field.repeat_seq "_items" ~seq:Wire.seq_list ~size typ)
+      Wire.Field.repeat_seq "_items" ~seq:Wire.Private.Types.seq_list ~size typ)
     ~bytes inner
 
 (* Two-uint8 record where the second field's [~where] references
@@ -343,8 +344,8 @@ let action =
        [
          Wire.Action.var "local" (Wire.Field.ref f_v);
          Wire.Action.assign out (Wire.Field.ref f_v);
-         Wire.Action.if_ Wire.Expr.true_
-           [ Wire.Action.return_bool Wire.Expr.true_ ]
+         Wire.Action.if_ (Wire.Expr.bool true)
+           [ Wire.Action.return_bool (Wire.Expr.bool true) ]
            None;
        ])
 
@@ -383,7 +384,7 @@ let action_on_act =
     (Wire.Action.on_act
        [
          Wire.Action.assign out (Wire.Field.ref f_v);
-         Wire.Action.return_bool Wire.Expr.true_;
+         Wire.Action.return_bool (Wire.Expr.bool true);
        ])
 
 (* Single-float codec whose field carries [~where:is_nan]. Positives are
@@ -492,7 +493,11 @@ let build_expr_ops_pred a b =
   in
   let bw = E.(a land Wire.int 0xFF lor (a lxor a)) in
   let shifted = E.((a lsl Wire.int 0) lsr Wire.int 0) in
-  let casts = E.(to_uint8 a + to_uint16 b + to_uint32 a + to_uint64 b) in
+  let casts =
+    E.(
+      to_uint8 a + to_uint16 b + to_uint32 a
+      + Wire.Private.Types.Expr.to_uint64 b)
+  in
   E.(
     arith >= Wire.int 0
     && bw >= Wire.int 0
@@ -503,7 +508,7 @@ let build_expr_ops_pred a b =
     && a >= Wire.int 0
     && b <= Wire.int 0xFF
     && not (bool false)
-    || true_)
+    || bool true)
 
 let expr_ops =
   let f_a = Wire.Field.v "a" Wire.uint8 in
@@ -614,11 +619,11 @@ let param_size =
   let data_len = 4 in
   let strategy =
     {
-      positive = (fun env -> Wire.Param.bind_by_name "n" data_len env);
+      positive = (fun env -> Wire.Private.Param.bind_by_name "n" data_len env);
       fuzz =
         Alcobar.map
           Alcobar.[ Alcobar.uint8 ]
-          (fun k env -> Wire.Param.bind_by_name "n" k env);
+          (fun k env -> Wire.Private.Param.bind_by_name "n" k env);
     }
   in
   let positive =
@@ -977,11 +982,11 @@ let union_sized_body f_len f_kind =
   Wire.Field.union "body" ~on:f_kind ~casetype:"_union_sized_body"
     [
       Wire.case ~index:(Wire.UInt8.v 1)
-        (Wire.byte_array ~size:(Wire.Field.int f_len))
+        (Wire.byte_array ~size:(Wire.Field.ref f_len))
         ~inject:(fun v -> Known v)
         ~project:(function Known v -> Some v | _ -> None);
       Wire.default
-        (Wire.byte_array ~size:Wire.Expr.(Wire.Field.int f_len - Wire.int 1))
+        (Wire.byte_array ~size:Wire.Expr.(Wire.Field.ref f_len - Wire.int 1))
         ~inject:(fun tag v -> Unclaimed (tag, v))
         ~project:(function Unclaimed (tag, v) -> Some (tag, v) | _ -> None);
     ]
@@ -1048,7 +1053,7 @@ let casetype_sized_body f_n =
   Wire.casetype "_casetype_sized_body" Wire.uint8
     [
       Wire.case ~index:(Wire.UInt8.v 1)
-        (Wire.byte_array ~size:Wire.Expr.(Wire.Field.int f_n - Wire.int 2))
+        (Wire.byte_array ~size:Wire.Expr.(Wire.Field.ref f_n - Wire.int 2))
         ~inject:(fun v -> Span v)
         ~project:(function Span v -> Some v | _ -> None);
       Wire.case ~index:(Wire.UInt8.v 2) Wire.uint16be
@@ -1184,21 +1189,30 @@ let union_literal =
 
 (* {1 Casetype} *)
 
+(* A case of tag [index], [None] for the default, whose values carry the tag
+   they were decoded with; [positive] makes values of tag [tag]. *)
 type 'a case =
   | Case : {
       index : int option;
-      default_tag : int option;
+      tag : int;
       inner : 'w t;
-      inject : 'w -> 'a;
-      project : 'a -> 'w option;
+      inject : int -> 'w -> 'a;
+      project : 'a -> (int * 'w) option;
     }
       -> 'a case
 
 let case ~index inner ~inject ~project =
-  Case { index = Some index; default_tag = None; inner; inject; project }
+  Case
+    {
+      index = Some index;
+      tag = index;
+      inner;
+      inject = (fun _ w -> inject w);
+      project = (fun a -> Option.map (fun w -> (index, w)) (project a));
+    }
 
 let default_case ~tag inner ~inject ~project =
-  Case { index = None; default_tag = Some tag; inner; inject; project }
+  Case { index = None; tag; inner; inject; project }
 
 (* Combine the env strategies of a composite's parts: bind every part's params
    (by name) on the composite's own env. A record or casetype that contains a
@@ -1222,29 +1236,30 @@ let combine_env_strategies (strategies : env_strategy option list) :
       Some { positive; fuzz }
 
 (* Convert one composer case to a Wire casetype branch. The tag is written as
-   an [int] and lifted into the discriminator's carrier here. The composer's
-   default branch ignores the matched tag and always re-encodes the fixed [t],
-   so adapt to the tag-aware API. *)
-let casetype_case_def_with lift (Case c) =
-  match (c.index, c.default_tag) with
-  | Some i, _ ->
-      Wire.case ~index:(lift i) c.inner.typ ~inject:c.inject ~project:c.project
-  | None, Some t ->
-      let t = lift t in
+   an [int], lifted into the discriminator's carrier by [lift] and read back
+   by [unlift]. The default branch's value holds the tag it caught, which the
+   encoder writes back, so its bytes round-trip as Wire.default documents:
+   the module a generator writes from the codec holds that tag too. *)
+let casetype_case_def_with lift unlift (Case c) =
+  match c.index with
+  | Some i ->
+      Wire.case ~index:(lift i) c.inner.typ ~inject:(c.inject i)
+        ~project:(fun a -> Option.map snd (c.project a))
+  | None ->
       Wire.default c.inner.typ
-        ~inject:(fun _tag w -> c.inject w)
-        ~project:(fun a -> Option.map (fun w -> (t, w)) (c.project a))
-  | None, None -> invalid_arg "casetype_u8: case must supply ~index or ~tag"
+        ~inject:(fun t w -> c.inject (unlift t) w)
+        ~project:(fun a -> Option.map (fun (t, w) -> (lift t, w)) (c.project a))
 
 (* The discriminator is a parameter because a casetype dispatches on any enum,
    and an enum takes any base with an integer view: the tag reaches the
    case-index projection wrapped in a [lookup]'s map, behind a [where], or over
    a 64-bit base. Generating only a bare [uint8] tag left every one of those
    carriers unreached. [lift] carries a case's integer index into whatever the
-   tag's carrier turns out to be. *)
-let casetype_tagged name tag lift cases =
+   tag's carrier turns out to be, and [unlift] carries the tag a default case
+   caught back. *)
+let casetype_tagged name tag lift unlift cases =
   let typ =
-    Wire.casetype name tag (List.map (casetype_case_def_with lift) cases)
+    Wire.casetype name tag (List.map (casetype_case_def_with lift unlift) cases)
   in
   let codec = codec_of_typ typ in
   let n = max 1 (List.length cases) in
@@ -1257,7 +1272,7 @@ let casetype_tagged name tag lift cases =
         Alcobar.map
           Alcobar.[ c.inner.positive ]
           (fun (w, _inner_bytes) ->
-            let v = c.inject w in
+            let v = c.inject c.tag w in
             let env =
               Option.map
                 (fun (s : env_strategy) -> s.positive (Wire.Codec.env codec))
@@ -1275,7 +1290,7 @@ let casetype_tagged name tag lift cases =
     List.exists
       (fun (Case c) ->
         match (c.project a, c.project b) with
-        | Some wa, Some wb -> c.inner.equal wa wb
+        | Some (ta, wa), Some (tb, wb) -> ta = tb && c.inner.equal wa wb
         | _ -> false)
       cases
   in
@@ -1291,7 +1306,8 @@ let casetype_tagged name tag lift cases =
     adversarial_value = None;
   }
 
-let casetype_u8 name cases = casetype_tagged name Wire.uint8 Wire.UInt8.v cases
+let casetype_u8 name cases =
+  casetype_tagged name Wire.uint8 Wire.UInt8.v Wire.UInt8.to_int cases
 
 (* A direct [Wire.casetype] over a wider discriminator, with a default branch
    that preserves the actual unclaimed tag. This mirrors [Wire.default]'s API

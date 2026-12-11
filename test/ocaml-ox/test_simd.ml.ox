@@ -1,7 +1,7 @@
 (* [X4] against one record at a time: on random buffers and offsets, a read of
    four records holds in each lane what the accessors read of that record, or
    fails exactly when 16 bytes do not fit; a write of four records leaves the
-   same bytes, and raises the same error, as four [write]. *)
+   same bytes, and raises the same error, as four [encode]. *)
 
 module G = G_lanes
 module V = Wire_runtime.Vec
@@ -93,9 +93,10 @@ let test_write () =
           for k = 0 to 3 do
             let f i = fields.(i).(k) in
             let c = Wire_runtime.UInt8.v (f 2) in
-            G.write s
+            G.encode
+              { G.a = f 0; b = f 1; c; d = f 3; e = f 4; f = f 5; g = f 6 }
+              s
               ~off:(off + (4 * k))
-              ~a:(f 0) ~b:(f 1) ~c ~d:(f 3) ~e:(f 4) ~f:(f 5) ~g:(f 6)
           done)
     in
     let name = Fmt.str "len %d off %d" len off in
@@ -104,9 +105,9 @@ let test_write () =
   done
 
 (* A part from any lanes is four valid records: [store] of the fields' low
-   bits writes what [write] writes of the masked values, and raises
+   bits writes what [encode] writes of the masked values, and raises
    the same error where the four do not fit. [<field>_of] answers the same
-   part when the lanes fit, and raises what [write] raises otherwise. *)
+   part when the lanes fit, and raises what [encode] raises otherwise. *)
 let test_parts () =
   let parts = G.X4.[| a_bits; b_bits; c_bits; d_bits; e_bits; f_bits; g_bits |]
   and checked = G.X4.[| a_of; b_of; c_of; d_of; e_of; f_of; g_of |] in
@@ -129,9 +130,10 @@ let test_parts () =
           for k = 0 to 3 do
             let f i = lanes.(i).(k) land ((1 lsl widths.(i)) - 1) in
             let c = Wire_runtime.UInt8.v (f 2) in
-            G.write s
+            G.encode
+              { G.a = f 0; b = f 1; c; d = f 3; e = f 4; f = f 5; g = f 6 }
+              s
               ~off:(off + (4 * k))
-              ~a:(f 0) ~b:(f 1) ~c ~d:(f 3) ~e:(f 4) ~f:(f 5) ~g:(f 6)
           done)
     in
     let name = Fmt.str "len %d off %d" len off in
@@ -193,7 +195,7 @@ let suite =
   ( "simd",
     [
       Alcotest.test_case "X4 reads what get reads" `Quick test_read;
-      Alcotest.test_case "X4 writes what write writes" `Quick test_write;
+      Alcotest.test_case "X4 writes what encode writes" `Quick test_write;
       Alcotest.test_case "X4 parts are four valid records" `Quick test_parts;
       Alcotest.test_case "X4 fill checks the span once" `Quick test_fill;
     ] )

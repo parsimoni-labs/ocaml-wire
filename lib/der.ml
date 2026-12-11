@@ -17,13 +17,6 @@ let eof ~at ~expected lim =
 
 let byte buf i = Char.code (Bytes.get buf i)
 
-(* A parse error under a component is named by the component. *)
-let in_component name f =
-  try f ()
-  with exn when Types.is_parse_error exn ->
-    let e = Types.parse_error_of exn in
-    Types.raise_parse_error { e with field = name :: e.field }
-
 (* Identifiers (X.690 8.1.2). The first octet holds the class, the
    constructed bit and a number below 31; 31 announces a base-128 number of
    at most five octets, the first not 0x80, the value at least 31 and below

@@ -4,16 +4,13 @@
 val build_staged_reader :
   'a Types.typ ->
   Codec_repr.field_access ->
-  Types.eval_ctx ->
-  Input_end.t ->
-  bytes ->
-  int ->
-  'a
-(** [build_staged_reader t access runtime input_end buf off] is the field of
-    type [t] that [access] places in the record at [off]. It checks that the
-    bytes it takes lie in the input and raises an end-of-input [Parse_error]
-    where they do not, as it raises the errors of the value's own checks. Raises
-    [Invalid_argument] at staging for a type and a place with no reader. *)
+  (Types.eval_ctx -> Input_end.t -> bytes -> int -> 'a) option
+(** [build_staged_reader t access] is the reader of the field of type [t] that
+    [access] places, [read runtime input_end buf off] reading it in the record
+    at [off], or [None] for a type and a place with no reader of their own,
+    which only the compiled record reads. A read checks that the bytes it takes
+    lie in the input and raises an end-of-input [Parse_error] where they do not,
+    as it raises the errors of the value's own checks. *)
 
 val build_staged_writer :
   'a Types.typ ->
@@ -56,11 +53,13 @@ val immediate_extent :
 
 (** {1 What a view reads and writes a type as} *)
 
-val zero_of : 'a Types.typ -> 'a option
-(** [zero_of typ] is what a read answers where bytes written after the check
-    move its field out of the buffer: [0] for an integer, empty bytes, an absent
-    option. [None] for a type with no such value, such as a map whose decoder
-    refuses its wire zero. *)
+val zero : 'a Types.typ -> 'a
+(** [zero t] is what a view reads a field of type [t] as where the bytes written
+    after the check no longer hold it: [0] for a number, empty bytes, an absent
+    option, an empty sequence, the first case of a casetype or a union, a
+    sub-record each of whose fields holds its zero, and a map's decode of the
+    zero of its wire type, which raises what that decode raises. Raises
+    [Invalid_argument] on a type no binary record reads. *)
 
 val read_as : 'a Types.typ -> 'a Types.typ
 (** [read_as typ] is the type a view reads a field of [typ] as, under the
@@ -83,14 +82,15 @@ val region_size : 'a Types.typ -> int Types.expr option
 (** [region_size typ] is the size of the region a field of [typ] hands the
     record it holds, for a {!Types.Single_elem}. *)
 
-val no_zero : string -> 'a
-(** [no_zero name] raises [Invalid_argument]: the field [name] no longer lies in
-    the buffer, and its type has no zero. *)
+val no_longer_held : exn -> bool
+(** [no_longer_held exn] is [true] for what a read raises on bytes that no
+    longer hold its field: an end of input, a failed check, an unwalked record.
+*)
 
-val left_the_buffer : exn -> bool
-(** [left_the_buffer exn] is [true] for what a staged read raises on bytes
-    outside the buffer. *)
+val view_decode : 'w Types.typ -> ('w -> 'a) -> (unit -> 'a) -> 'w -> 'a
+(** [view_decode t decode zero w] is [decode w], or [zero ()] when the closed
+    [enum] of [t] does not list [w]. *)
 
-val or_zero : string -> 'a option -> (bytes -> int -> 'a) -> bytes -> int -> 'a
-(** [or_zero name zero read buf r] is [read buf r], or [zero] where the field
-    has left the buffer; {!no_zero} for a type with none. *)
+val or_zero : 'a Types.typ -> (bytes -> int -> 'a) -> bytes -> int -> 'a
+(** [or_zero t read buf r] is [read buf r], or [zero t] where the bytes no
+    longer hold the field. *)

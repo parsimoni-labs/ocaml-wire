@@ -1,0 +1,36 @@
+; The same reductions lowered for Rust, after the module Wire_rust writes,
+; run by a binary rustc builds on the cases gen_rs.exe writes, whose
+; answers must be those of View.reduce. Needs rustc, so it runs with
+; BUILD_RUST=1.
+
+(executable
+ (name gen_rs)
+ (libraries schemas space gateway_workload wire wire.rust wire.gen fmt))
+
+(rule
+ (enabled_if
+  (= %{env:BUILD_RUST=} "1"))
+ (targets
+  (dir rs))
+ (action
+  (run ./gen_rs.exe rs)))
+
+(rule
+ (enabled_if
+  (= %{env:BUILD_RUST=} "1"))
+ (targets main.exe)
+ (deps rs)
+ (action
+  (run rustc --edition 2021 -O -o main.exe rs/main.rs)))
+
+(rule
+ (alias runtest)
+ (enabled_if
+  (= %{env:BUILD_RUST=} "1"))
+ (deps rs)
+ (action
+  (progn
+   (with-stdout-to
+    got.txt
+    (run ./main.exe rs))
+   (diff rs/expected.txt got.txt))))

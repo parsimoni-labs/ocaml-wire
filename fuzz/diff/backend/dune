@@ -1,0 +1,16 @@
+; One differential fuzzer for every form of a codec: the interpreted one,
+; which every other is compared with, and the code each generator writes.
+
+(library
+ (name diff_backend)
+ (libraries
+  wire
+  wire.runtime
+  fuzz_gen
+  diff_codecs
+  diff_driver
+  diff_sampled
+  diff_ocaml
+  schemas
+  alcobar
+  fmt))

@@ -677,12 +677,6 @@ let int64_of_head (h : Cbor_det.head) =
   | 1 when Int64.compare h.arg 0L >= 0 -> Some (Int64.lognot h.arg)
   | _ -> None
 
-let in_member name f =
-  try f ()
-  with exn when Types.is_parse_error exn ->
-    let e = Types.parse_error_of exn in
-    Types.raise_parse_error { e with field = name :: e.field }
-
 let attempt f =
   match f () with
   | v -> Some v
@@ -823,7 +817,7 @@ and locate_tuple : type r. r group -> bytes -> int -> int -> slot array * int =
       match e.kind with
       | Elem t ->
           if left = 0 then fail ~at:p;
-          let p' = in_member e.name (fun () -> check t buf p lim) in
+          let p' = Types.within e.name (fun () -> check t buf p lim) in
           slots.(i) <- Span (p, p');
           go (i + 1) p' (left - 1)
       | Elem_opt t -> (
@@ -863,7 +857,7 @@ and locate_record : type r. r group -> bytes -> int -> int -> slot array * int =
     (fun i (Entry en) ->
       match en.kind with
       | Mem _ when match slots.(i) with Absent -> true | _ -> false ->
-          in_member en.name (fun () -> fail ~at:s)
+          Types.within en.name (fun () -> fail ~at:s)
       | Keep_unknown _ -> slots.(i) <- Pairs (List.rev !unknown)
       | _ -> ())
     entries;
@@ -908,7 +902,7 @@ and take_exclusive : type a.
     | Member m :: rest ->
         if is_literal buf ks ke m.key then begin
           (match slots.(i) with Absent -> () | _ -> fail ~at:ks);
-          ignore (in_member name (fun () -> check m.typ buf ke ve) : int);
+          ignore (Types.within name (fun () -> check m.typ buf ke ve) : int);
           slots.(i) <- Chosen (j, ke, ve);
           true
         end
@@ -1308,6 +1302,59 @@ let components (type r) (t : r t) : r Codec.components =
   in
   { Codec.find }
 
+(* The zero of a type, which a view reads a member as where the bytes written
+   after the check no longer decode: [0], [false], empty contents, an absent
+   optional member, the first case, and a record or a tuple each of whose
+   members holds its zero. *)
+let rec zero : type a. a t -> a = function
+  | Uint -> UInt64.zero
+  | Nint -> UInt64.zero
+  | Int -> Uint UInt64.zero
+  | Range { min; max } ->
+      if Int64.compare min 0L > 0 then min
+      else if Int64.compare max 0L < 0 then max
+      else 0L
+  | Bytes -> ""
+  | Text -> ""
+  | Any -> ""
+  | Bool -> false
+  | Null -> ()
+  | Literal _ -> ()
+  | Size { inner; _ } -> zero inner
+  | Tag { inner; _ } -> zero inner
+  | Array _ -> []
+  | Assoc _ -> []
+  | Tuple g -> zero_group g
+  | Record g -> zero_group g
+  | Choice (Case { typ; inject; _ } :: _) -> inject (zero typ)
+  | Choice [] -> invalid_arg "Cbor.choice: no case"
+  | Nullable _ -> None
+  | Encoded t -> zero t
+  | Containing typ -> Codec_access.zero typ
+  | Keep_bytes t -> (zero t, "")
+  | Map { inner; decode; _ } -> decode (zero inner)
+
+and zero_group : type r. r group -> r =
+ fun (Group { make; fields; name; _ }) ->
+  let rec apply : type f. f -> (f, r) Codec.fields -> r =
+   fun make -> function
+     | [] -> make
+     | f :: rest -> (
+         match Codec.field_typ f with
+         | Types.Cbor (Member_of kind) -> apply (make (zero_kind kind)) rest
+         | _ -> Fmt.invalid_arg "Cbor: %S has a field that is not a member" name
+         )
+  in
+  apply make fields
+
+and zero_kind : type a. a kind -> a = function
+  | Elem t -> zero t
+  | Mem (_, t) -> zero t
+  | Elem_opt _ -> None
+  | Mem_opt _ -> None
+  | Exclusive _ -> None
+  | Keep_unknown _ -> []
+
 let codec (type a) (t : a t) : a Codec.t =
   let name = type_name t in
   let field =
@@ -1335,6 +1382,7 @@ let codec (type a) (t : a t) : a Codec.t =
       off + len)
     ~size_of_value:(fun v -> String.length (to_string t v))
     ~components:(components t)
+    ~zero:(fun () -> zero t)
 
 (* The projection to evercddl: the CDDL of each type, which Cbor_cddl names
    and prints. *)

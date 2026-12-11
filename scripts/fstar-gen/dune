@@ -1,5 +1,6 @@
 ; The executables the rules of proofs/fstar-gen run: gen.exe writes each
-; proved codec's .3d and the F* modules Wire_ocaml.fstar writes for it;
+; proved codec's .3d, the F* modules Wire_fstar prints of its module and
+; their order, and the mutants';
 ; vectors.exe prints WireGen.Vectors.fst, the OCaml primitives the F*
 ; rendering calls on boundary and random operands; tables.exe prints
 ; WireGen.Tables.fst, the rules of WireGen.OCaml at the literals the emitter
@@ -15,7 +16,7 @@
 (executable
  (name gen)
  (modules gen)
- (libraries proved wire wire.ocaml headers space))
+ (libraries proved wire wire.gen wire.fstar fmt))
 
 (library
  (name operands)
@@ -65,4 +66,14 @@
 
 (cram
  (applies_to prune)
+ (deps prove.exe))
+
+; run.t bounds a command's memory, which prove.exe reads with ps: a sandbox
+; may deny ps (macOS's seatbelt does), so the test runs on Linux, where CI
+; bounds the proofs.
+
+(cram
+ (applies_to run)
+ (enabled_if
+  (= %{system} linux))
  (deps prove.exe))

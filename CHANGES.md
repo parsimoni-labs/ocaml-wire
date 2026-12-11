@@ -1,5 +1,59 @@
 ## unreleased
 
+This release has many breaking changes. This section says why. The entries
+below list each change and what to write instead.
+
+**New: generated code.** In 1.3.0, the only way to use a codec was to
+interpret it with `Wire.Codec`, which reads the description at run time. In
+2.0.0, a codec can also be turned into code. `Wire_ocaml` writes an OCaml
+module for it, which builds with OCaml, OxCaml, js_of_ocaml and wasm_of_ocaml.
+`Wire_rust` writes a Rust module with no dependencies.
+
+**One API.** In 2.0.0, the interpreted form (`Wire.Codec` and `Wire.View`)
+and the generated modules have the same functions, with the same names. A
+record has one `check`. A field has one accessor and one setter. A buffer of
+records has one `fold`. To get there, 2.0.0 removes the other ways of doing
+the same thing.
+
+- Reading a field. In 1.3.0: `Codec.get`, `Codec.bitfield` or `Wire.Staged`.
+  In 2.0.0: `View.check`, then `View.get`.
+- Decoding a single value. In 1.3.0: `Wire.of_string`, `Wire.of_bytes` and
+  similar functions. In 2.0.0: make a codec with one field and call
+  `Codec.decode`.
+- Constraints. In 1.3.0: `~self_constraint`, `~constraint_`, `where` or
+  `Codec.v ~where`. In 2.0.0: the `~where` of the field it constrains.
+- Sizes. In 1.3.0: `wire_size_opt`, `min_wire_size`, `wire_size_at` and
+  `size_of_value`. In 2.0.0: `fixed_size`, `min_size`, `size_at` and `size`,
+  the names the generated modules use.
+
+**Two rules.** Most of the other changes come from two rules that 2.0.0
+enforces.
+
+- On every input, the OCaml code gives the same result as the C code that
+  EverParse generates and verifies. Differential tests against 3d.exe found
+  inputs where the two disagreed. The fixes are listed under Fixed. In 2.0.0,
+  `Codec.v` also rejects a codec when 3d.exe cannot verify the 3D schema
+  generated from it.
+- Bad input never raises an exception. In 2.0.0, decoding a record, checking
+  it and computing its size return a `result`. On bad input the result is
+  `Error e`, where `e` is a `Wire.Error.t`. The stubs that `Wire_stubs`
+  generates do the same. In 1.3.0, some of these functions raised an
+  exception instead, for example on a truncated buffer or an offset past its
+  end.
+
+**Proofs.** Two tools check the code that `Wire_ocaml` generates. `make prove`
+uses F* to prove that the generated `fold` reads no byte outside the buffer
+and accepts the same bytes as EverParse's parser. The F* is printed by the
+same code that prints the OCaml. This covers the codecs listed in
+`proofs/fstar-gen`. `make verify` uses Z3 on the `fold` of the Ethernet, IPv4
+and TCP or UDP codec. It shows that every bounds check there is needed:
+without any one of them, the code reads out of bounds or gives a different
+result.
+
+**Also new.** `bench/README.md` compares the generated code with EverParse's
+C and with released Rust crates. ASN.1 DER and CBOR codecs are new and
+experimental. everparse-asn1 and evercddl verify them.
+
 ### Breaking
 
 - `Wire.Codec.get`, `set`, `bitfield`, `load_word`, `extract`, `slice_offset`,
@@ -33,11 +87,7 @@
   predicate over parameters alone, which is then checked as that field is read
   and fails as that field's `Constraint_failed`. `Field.optional`,
   `Field.repeat` and `Field.repeat_seq` take no constraint, which `Codec.v`
-  refused (#626, @samoht)
-
-- `Wire.Error.kind` gains `Encoding_rule`, the error of DER and CBOR bytes that
-  break a rule of their encoding, naming the rule, as `"length not minimal"`;
-  they decoded to a field `Constraint_failed` (#615, @samoht)
+  refused (#615, #626, @samoht)
 
 - The sizes of `Wire.Codec` are `fixed_size` (was `wire_size_opt`), `min_size`
   (was `min_wire_size`), `size_at` (was `wire_size_at`) and `size` (was
@@ -67,15 +117,16 @@
   are `parse` and `parse_k` of `Stubs.Name.Make (C)`, applied to the codec
   (#570, @samoht)
 
-- `Wire_3d` is `packed`, `pack`, `run`, `main`, `parse_3d` and `locate_3d_exe`,
+- `Wire_3d` is `packed`, `pack`, `run`, `main`, `parse_3d` and `tool`,
   and `Wire_stubs` is `generate` and `build_codec_archive`; the rest is
   internal, among it the steps `main` runs, `Wire_stubs.validator_name`,
   `Wire_3d.fork_pool` and `batch_check`. Write `Wire_3d.pack c` for
   `Wire_stubs.C c` (#574, #575, #591, @samoht)
 
-- `Wire_3d.has_3d_exe` is removed: `Wire_3d.locate_3d_exe ()` is the path of
-  EverParse's 3D compiler, or `None` where `has_3d_exe ()` was `false` (#570,
-  @samoht)
+- `Wire_3d.has_3d_exe` is removed: `Wire_3d.tool ()` is the path of
+  EverParse's 3D compiler, or `None` where `has_3d_exe ()` was `false`, as
+  `Wire_asn1.tool ()` and `Wire_cbor.tool ()` are the paths of
+  everparse-asn1 and evercddl (#570, @samoht)
 
 - `Wire_3d.run` and `main` verify up to `WIRE_3D_JOBS` modules at once (at most
   4 by default) and fail naming every module EverParse rejected, with its
@@ -113,7 +164,7 @@
 
 - An integer under `map`, `where`, `enum` or an always-present optional keeps
   its own C type, where `uint32_t` lost the high half of a `uint64`: rebuild
-  visitors that name those members (#502, @frejsoya)
+  visitors that name those members (#412, #502, @frejsoya)
 
 - `wire.diff-gen` (`Wire_diff_gen`) is removed, as its runner compared nothing:
   use `Wire_diff.harness` (#472, @samoht)
@@ -133,18 +184,37 @@
   failed in `Everparse.project` or 3d.exe, or gave the C and OCaml different
   answers (#526, #527, #529, @samoht)
 
+- `Wire.Field.int` is removed: use `Field.ref`, the same expression (@samoht)
+
+- `Wire.bool`, `Wire.Expr.true_` and `Wire.Expr.false_` are removed: use
+  `Expr.bool b`, the same constant (@samoht)
+
+- `Wire.field_pos` is removed: `Codec.v` refused it in every position a codec
+  reads an expression, as 3D has no form for it (@samoht)
+
+- `Wire.Expr.to_uint64` is removed: it was the identity on an OCaml integer,
+  and the projection writes the casts 3D needs (@samoht)
+
+- `Wire.seq_list` is removed: use `array` for `array_seq seq_list` and
+  `Field.repeat` for `Field.repeat_seq ~seq:seq_list` (@samoht)
+
+- `Wire.Param.bind_by_name` moves to `Wire.Private`, which is not API: bind an
+  input with `Param.bind p v`, through its typed handle (@samoht)
+
+- `Param.bind` raises `Invalid_argument` on a negative `int64`, as on a
+  `uint64` over `max_int`: 3D reads the parameter as a `UINT64`, which no
+  native int holds, and OCaml compared it as a negative number, so
+  `Param.expr p >= int 0` failed where the C accepted it (@samoht)
+
 ### Added
 
-- A case body of `Wire.casetype` or `Field.union` may be sized by the fields
-  before the casetype, by the codec's parameters and by a `sizeof`, as an ITCH
-  message's bytes are by its length: `Codec.decode`, `View`, the modules `Wire_ocaml`
-  and `Wire_rust` generate, whose accessor answers the case's bytes, and the
-  3D projection, whose casetype takes those values after its tag and declares
-  a body that subtracts (`length - 1`) under the guard `length >= 1`. A body
-  sized below zero is an error, never a raise. Such a casetype or union is a
-  field of the record; one under an optional, in an array or a repeat, or
-  inside another case body is refused when the codec is built (#642,
-  @samoht)
+- The size of a case body in `Wire.casetype` or `Field.union` can depend on
+  fields read before the casetype, on the codec's parameters or on a
+  `sizeof`. For example, the body of an ITCH message is sized by its length
+  field. When the size is below zero, decoding returns an error. Such a
+  casetype or union must be a direct field of the record: `Codec.v` refuses
+  one under an optional, in an array or a repeat, or in another case body
+  (#642, @samoht)
 
 - `Wire.Reduce`, reductions over records in one pass: `sum`, `min`, `max`
   of an integer expression, `count`, `any`, `all` of a condition, and `pair`
@@ -156,20 +226,23 @@
   records per SIMD register, one in each 8-bit lane, where its fields share
   a byte, and four in 32-bit lanes otherwise (#641, @samoht)
 
-- `Wire.Asn1`, experimental, its API might break in later releases: ASN.1
-  DER types made codecs by `Asn1.codec` and verified by everparse-asn1 through
-  `Asn1.project` and `Wire_asn1.run` (#585, @samoht)
+- `Wire.Asn1` (experimental, its API may change in later releases) describes
+  ASN.1 DER types. `Asn1.codec` turns one into a codec, and everparse-asn1
+  verifies it through `Asn1.project` and `Wire_asn1.run`. DER bytes that break
+  a rule of the encoding fail with `Encoding_rule`, which names the rule
+  (#585, #615, @samoht)
 
-- `Wire.Cbor`, experimental, its API might break in later releases:
-  deterministic CBOR as CDDL rules beside binary and DER codecs, verified by
-  evercddl through `Wire_cbor.run` (docs/cbor.md, #586, @samoht)
+- `Wire.Cbor` (experimental, its API may change in later releases) describes
+  deterministic CBOR as CDDL rules, next to binary and DER codecs. evercddl
+  verifies them through `Wire_cbor.run`. CBOR bytes that break a rule of the
+  encoding fail with `Encoding_rule` (docs/cbor.md, #586, #615, @samoht)
 
 - `Wire.View`: `check c buf ~off` checks a record once and answers its error
   or a view, which holds its buffer; `View.get v f` reads the field `f` bound
   with `$` in place, and `View.set v f x` writes it and keeps the record one
   that passes its check, putting the old bytes back and answering the error
-  where `x` breaks a constraint, an enum, a size or a presence (#435, #496,
-  #525, #566, #585, #626, @samoht)
+  where `x` breaks a constraint, an enum, a size or a presence (#435, #466,
+  #496, #525, #566, #585, #626, #629, @samoht)
 
 - `Codec.layer` and `opt_layer` make a field holding a record a layer, which
   `View.sub` enters with no second check, and `ipv4 // tcp / dst_port` names a
@@ -180,7 +253,7 @@
   fields named (#585, @samoht)
 
 - `Wire.Field.union`: a field that holds one of several cases, chosen by an
-  earlier integer field (#414, #450, @samoht)
+  earlier integer field (#414, #450, @samoht, reported by @Firobe)
 
 - `wire.ocaml`: `Wire_ocaml.v` and `main` write a codec's OCaml module and
   interface, on `wire.runtime` alone, for OCaml, js_of_ocaml, wasm_of_ocaml and
@@ -189,9 +262,12 @@
 - A generated module meets `Wire_ocaml.FIXED` or `VARIABLE`: `check buf ~off`
   answers a view of the record or the codec's error, each field is a function
   of the view, a layer answers its view or `None`, `set_<field>` writes a field
-  that no check reads, and the codec's `validate`, `decode`, `encode` and
-  errors come with its record type `record` (#436, #442, #492, #493, #562,
-  #566, #568, #571, #585, #618, @samoht)
+  that no check reads, and the codec's `decode`, `encode` and errors come
+  with its record type `record`; the error of a refused record is the one
+  `check` answers, as `View.check` answers it, so there is no `validate`.
+  A record is written by `encode`, which on OxCaml takes a record whose
+  fields are immediates `@ local` and costs what a labelled `write` would
+  (#436, #442, #492, #493, #562, #566, #568, #571, #585, #618, @samoht)
 
 - `Wire_ocaml.v ~folds:[ fold Codec.[ ipv4 // tcp / dst_port ] ]` gives the
   module a `fold` over the fields `View.fold` takes, which hands `f`
@@ -205,13 +281,28 @@
   the fields labelled and run by the fold's own loops, and the generated Rust
   has `for_each` beside `fold` (#640, @samoht)
 
-- A generated fold checks nested, optional and variable-size records without
-  building a value (#447, #473, #498, #501, #504, #509, #510, #513, #517, #519, #520, @samoht)
+- The generated `check` and `fold` build no value and need no exception
+  handler, including for nested, optional and variable-size records. The fold
+  reads several records per loop iteration. `bench/README.md` compares their
+  speed with EverParse's C and with released Rust crates (#447, #473, #498,
+  #501, #504, #509, #510, #513, #516, #517, #519, #520, #558, #628, #632,
+  #646, @samoht)
 
-- `make prove` checks an F* proof that a generated scanner's fold accepts what
-  EverParse's parser accepts and hands its visitor the same values. An internal
-  function of `wire.ocaml` writes the proof, and is not part of the API (#571,
-  @samoht)
+- `make prove` proves in F* that the fold `Wire_ocaml` generates accepts the
+  same bytes as EverParse's parser and passes the same values to its visitor,
+  for the codecs listed in `proofs/fstar-gen`. It also proves that the
+  generated `check` and `decode` accept what that parser accepts, and that
+  the fold reads back what a setter or `encode` wrote;
+  `test/fstar/lowered.expected` lists the proof of each generated function,
+  or why F* has none (#571, #655, @samoht)
+
+- The F* proofs cover byte strings: a string a view copies, `all_bytes`,
+  `all_zeros`, `zeroterm` and `zeroterm_at_most`, and the walk of a module
+  that leaves out its fold. They cover arrays and repetitions of integers,
+  floats and records read as their bytes, and those of elements with
+  checks, whose loop is proved against 3D's list element by element. An
+  optional field inside another is refused by name: F* ran past an hour on
+  3d.exe's parser of one (#664, @samoht)
 
 - On OxCaml, generated code takes `@ local` buffers and views, is `portable`,
   allocates nothing (`[@zero_alloc]`) where its check is inlined, keeps
@@ -222,38 +313,37 @@
   OCaml module's names. Its `check` answers a `Check`, whose `is_ok` tests it
   and whose `get` answers the view; each field is a method of the view, with
   `set_<field>` beside it where a store keeps the record valid, and `fold`
-  takes a closure (#439, #448, #509, #572, #585, @samoht)
+  takes a closure. `Wire_rust.v` takes the `~folds`, `~reduces` and `~maps`
+  of `Wire_ocaml.v`, and refuses a map, whose functions are OCaml code; the
+  paths of `~fold` and `Wire_ocaml.fold_paths` are gone, `Wire_gen.fold_paths`
+  names a fold's fields by their paths for the tests and fuzzers that build
+  codecs at run time (#439, #448, #509, #572, #585, @samoht)
 
-- `Wire_ocaml` and `Wire_rust` generate every integer expression of a
-  constraint, a size or a condition: a remainder, as `x mod int 2 = int 0`, a
-  division, `to_uint32`, `to_uint64`, `sizeof` and `sizeof_this`; and a field
-  of 64 bits, a float, a `uint` and a `uint_var`, each read in the carrier the
-  codec decodes it to, `UInt64.t`, `int64`, `float` and `Optint.Int63.t` (`u64`,
-  `i64`, `f32` and `f64` in Rust), with the constraints over its 64 bits; and a
-  field that takes the rest of its bytes or ends at a zero byte, `all_bytes`,
-  `all_zeros`, `zeroterm` and `zeroterm_at_most`, whose accessor answers a
-  `string` as `View.get` does (a `&[u8]` of the buffer in Rust); and a field
-  under a map `~maps` does not name, whose accessor answers its value on the
-  wire and whose `lookup` bound or `variants` cases the check tests, but one
-  under `bit`, which answers the `bool` it decodes to (all maps in Rust); and
-  an optional field with a default, `Field.optional_or`, whose accessor answers
-  its value or its default, as `View.get` does; and an `array`, an
-  `array_seq`, a `Field.repeat` and a `Field.repeat_seq` of elements of a
-  constant size, whose check runs each element's checks in one loop and whose
-  accessor answers the list of the elements as `View.get` does, a record's
-  each its view (a `Vec` in Rust); and `byte_array_where`, whose bytes the
-  check tests one by one; and a `casetype` and a `Field.union` with a default,
-  whose accessor answers an option of a variant of its module, one
-  constructor per case carrying its body's view, named after the tag's enum
-  case where the tag is an enum, `Case_<tag>` otherwise, and `Default`, which
-  carries the tag too (an enum of the same names in CamelCase in Rust); and a
-  codec's parameters and actions: each input parameter a labelled argument of
-  `check`, `validate`, `decode`, `encode` and `size` that the view holds, each
-  output parameter an accessor of the view that runs the actions again, as
-  `Param.get` reads it once `decode` set it, and each action run as an
-  expression in the check, which fails where the action does with the codec's
-  error, `Constraint_failed Action` at its field (#585, #629, #630, #633,
-  #635, #636, #637, #638, @samoht)
+- `wire.gen` (`Wire_gen`) declares a codec's generated module once for every
+  language, with `Wire_gen.v` or `Wire_ocaml.gen`, and lowers it to one code
+  tree. `Wire_ocaml` and `Wire_rust` print that tree, and `wire.fstar`
+  (`Wire_fstar`) prints it as the F* that `make prove` checks. Before it is
+  printed, each tree is checked: every load and store lies in bytes that a
+  test established (#655, @samoht)
+
+- `Wire_ocaml` and `Wire_rust` generate code for the whole DSL. This
+  includes integer expressions, 64-bit fields, floats, variable widths,
+  fields that take the rest of the bytes, optional fields with a default,
+  arrays and repeats, `byte_array_where`, casetypes and unions. Each accessor
+  returns the same value as `View.get`. The accessor of a mapped field returns
+  the wire value, unless `~maps` names the map (#585, #629, #630, #633, #635,
+  #636, #637, #638, #648, @samoht)
+
+- The generated accessor of a casetype or a union returns an option of a
+  variant, with one constructor per case. Each constructor carries the view of
+  its case. It is named after the tag's enum case, or `Case_<tag>` when the
+  tag has no enum. The default case is `Default`, which also carries the tag
+  (#637, @samoht)
+
+- The input parameters of a codec are labelled arguments of the generated
+  `check`, `decode`, `encode` and `size` (and the Rust `validate`). Its
+  output parameters are accessors of the view. Its actions run in `check`
+  (#638, @samoht)
 
 - `wire_hardcaml` (`Wire_hardcaml`), experimental: a Hardcaml decoder for a
   bounded frame or an AXI4-Stream. It is built only with `BUILD_HARDCAML=1`
@@ -262,39 +352,18 @@
 - `wire` builds on OxCaml, and `wire.3d` and the fuzz suites run on Windows
   (#436, #443, @samoht)
 
-- A `paranoid` dune profile that bounds-checks every read, for tests (#435,
-  @samoht)
-
-- `examples/net` has `Packet_stack`: Ethernet with IPv4 and TCP or UDP (#460,
-  @samoht)
+- `examples/net` has `Packet_stack`, Ethernet with IPv4 and TCP or UDP in
+  one codec (#460, @samoht)
 
 ### Changed
 
-- `Wire.Codec.decode`, `encode` and `View.check` are several times faster on
+- `Wire.Codec.decode` and `encode` are several times faster on
   fixed-size codecs, `encode` allocates nothing, and a per-byte condition is
   compiled once (#435, #445, #496, #512, #519, #521, @samoht)
 
-- A generated fold over records of constant size back to back tests the
-  buffer's bounds once and walks up to eight records per iteration, so a loop
-  over small records polls once per iteration (#632, @samoht)
-
-- A generated fold over records of variable size back to back walks each record
-  with no exception handler around it and no test of its window, and on OxCaml
-  keeps its cursor untagged and walks two records per iteration: a fold over
-  whole space packets runs 38 instructions per packet on OxCaml where it ran
-  64 (#646, @samoht)
-
-- A generated walk inlines its cut functions up to 32 KB of code and calls the
-  rest, so the compiler's memory stays bounded on large codecs: the fuzz
-  scanners compile in 490 MB at most where one took 845 MB (#648, @samoht)
-
-- A generated fold reads the next frame's place and kind before it walks the
-  current one: its MAWI scan takes 28% fewer cycles on OxCaml, fewer than
-  `pnet_packet`, and 18 to 29% fewer on OCaml (#516, #520, #558, @samoht)
-
 - Arithmetic past OCaml's native int is computed on 64 bits, unsigned, as in the
-  C: `Wire.Codec.v` accepts it, `Wire.Codec`, `Wire_ocaml` and `Wire_rust` give
-  the C's answer, and the Rust `Error::Overflow` is gone (#529, @samoht)
+  C. `Wire.Codec.v` accepts it, and `Wire.Codec` gives the same result as the
+  C (#529, @samoht)
 
 - `Wire.Codec.v` accepts a subtraction a guard proves with `>`, `<` or `=`, and
   `a - a`; arithmetic 3D verifies once widened projects cast, as
@@ -303,13 +372,6 @@
 - `Wire_3d` needs EverParse v2026.10.27 or later, runs only `everparse-3d.exe`,
   and reads the setters from `<Name>_ExternalAPI.h` or, since v2026.11.13,
   `<Name>.h` (#514, #590, @samoht)
-
-- The generated `check` of a fixed-size record with no constraint tests its
-  frame in one comparison and builds the end-of-input error in place, and the
-  OxCaml `write` stores at an untagged offset: the routing loop of bench/apps
-  runs 44 instructions per packet on OxCaml where it ran 50, and 80 where it
-  ran 92 when it also writes each header; 79 and 132 on OCaml 5.4.1, where it
-  ran 85 and 134 (#628, @samoht)
 
 - `Wire.Codec.decode` rejects a malformed packet faster; the error of a packet
   with several faults names the first field to fail in field order, the `where`
@@ -325,28 +387,43 @@
 
 ### Fixed
 
-- The `parse` of the stubs `Wire_stubs` generates answered a float field's bit
-  pattern as its value: 1.0 read as 1065353216.0 (#XXX, @samoht)
+- `Codec.encode` of a record that fails several checks names the error
+  `Codec.decode` gives for its bytes, the first check 3D runs, where it named
+  the first field constraint that failed, past a field action that fails
+  before it (@samoht)
 
-- `sizeof_this` in a field's `~where`, the `~present` of `Field.optional`
-  and `Field.optional_or`, and a casetype's tag is the record's fixed prefix,
-  3D's `sizeof (this)`, where the codec read 0, so `decode` and `View.check`
-  give the EverParse validator's verdict on such a record (@samoht)
+- `Wire.bit` over a `uint64` or `int64` whose value no native int holds
+  decodes as `true`, as `View.check` and 3D accept it, where decode failed with
+  a value out of range at byte 0 (@samoht)
 
-- `View.get` reads no byte after the window `View.check ~len` was given,
-  `View.fold` none after the frame or the slot of a record, and `View.sub`
-  gives the view of a record in a sized region (`nested ~size`) the end of
-  that region: a field that takes the rest of its bytes (`all_bytes`,
-  `all_zeros`, `zeroterm`) read to the end of the buffer, so a view answered
-  bytes `decode` of the same window does not (#629, @samoht)
+- `View.get` never raises on bytes written after the check. A field whose
+  bytes no longer decode reads as the zero of its type, where it raised
+  `Invalid_argument`: the first case of a casetype or a union, a sub-record
+  each of whose fields holds its zero, and the zero of a component of an
+  `Asn1` or `Cbor` codec. A `map` decoder that raises on a value those bytes
+  hold now raises to the caller, where `View.get` hid it and answered the map
+  of the wire zero (@samoht)
+
+- In the stubs `Wire_stubs` generates, reading a byte span crashed: the field
+  was a `string` (a `unit` for `all_bytes` and `all_zeros`) holding the
+  visitor's offset. A byte span and a `uint n` are now an `int`, that offset
+  from the start of the record, where a `uint n` passed its offset as its
+  value. A field absent in every record (`~present:false`) has no field in
+  the record, where the stubs did not compile (@samoht)
+
+- The `parse` function of the stubs that `Wire_stubs` generates returned the
+  bit pattern of a float field instead of its value. For example, it read 1.0
+  as 1065353216.0 (#634, @samoht)
+
+- `sizeof_this` is the size of the record's fixed prefix, as 3D's
+  `sizeof (this)` is. Before, the codec read it as 0. This applies in a
+  field's `~where`, in the `~present` of `Field.optional` and
+  `Field.optional_or`, and in a casetype's tag. `decode` now
+  gives the same result as the EverParse validator on such a record (#623,
+  @samoht)
 
 - `Wire.Ascii.of_codec` draws a `bit` or `variants` bitfield as wide as its
   bits, where it drew the bytes of its base word (#615, @samoht)
-
-- The module `Wire_ocaml` generates with a fold of a record that no check
-  rejects, such as an empty one, compiles under dune's dev profile: its fold
-  over slots named an `invalid` it never calls, an unused variable (#629,
-  @samoht)
 
 - `Codec.size` holds a repeat to the budget its length field declares and
   refuses the record `encode` refuses, where it answered the elements' extent;
@@ -358,17 +435,7 @@
   the reason when an `array` length is not a literal, where it failed with
   `add_field: unsupported variable-size field type` (#615, @samoht)
 
-- `decode`, `View.check` and the generated OCaml and Rust check a `where` clause
-  with the last field it reads, as 3D does, so a later field's failed check no
-  longer hides it, whatever the length of the input (#615, @samoht)
-
-- The generated OCaml and Rust report a failed check of a field that fits in a
-  record cut short, where they reported the end of input: after a span, in a
-  region or in a record holding it, as `decode` and 3D do. An optional record of
-  fixed size, which 3D reads as an array of its size, reports the end of input
-  before any check of its fields (#615, @samoht)
-
-- A byte span, a DER or CBOR region, an array, a repeat or a casetype of an
+- A byte span, an array, a repeat or a casetype of an
   embedded codec has a member in the `Ffi` visitor, where it had none, and its
   setter, as one of the entrypoint's, is passed its position in the input
   (3D's `field_pos_32`), where a span after a field of variable size was
@@ -382,18 +449,22 @@
   keeps its bits, and encodes back to the same four bytes:
   `Int32.float_of_bits` set the quiet bit of a signalling NaN, and on RISC-V
   lost the sign and payload of every NaN. `Wire.Float32` (also
-  `Wire_runtime.Float32`) converts, and the code `Wire_ocaml` and `Wire_rust`
-  generate reads and writes the bits the same way (#625, #632, @samoht)
+  `Wire_runtime.Float32`) converts (#625, #632, @samoht)
 
-- `decode` and `View.check` report a field after a variable-size one at its
+- `decode` reports a field after a variable-size one at its
   own offset, not at the record's (#560, @samoht)
 
 - `encode` and `size` measure a field sized by an earlier field of the record,
   where they raised, so a decoded record can be encoded back (#561, @samoht)
 
-- `decode`, `View.check` and the generated OCaml and Rust report a field that
-  fails its check before the end of input, as 3D does, not `unexpected EOF`
+- `Codec.decode` reports a field that fails its check before the end of input
+  as a failed check, as 3D does. In 1.3.0 it reported `unexpected EOF`
   (#519, @samoht)
+
+- `View.check` of a record whose sub-record does not fit its input names the
+  first check that fails on a field that fits, as 3D does, where it reported
+  `unexpected EOF` at the sub-record; with `~len`, it names the error the
+  check of a copy of the window names (@samoht)
 
 - A nested record is checked against its region: its errors count the region's
   bytes, and a sub-codec ending in `all_bytes`, `all_zeros` or `zeroterm` takes
@@ -407,8 +478,8 @@
 
 - The generated C gives OCaml's answer for a left shift over a field, which
   wrapped, and for a signed field compared with a literal, now in
-  two's-complement form; on wasm_of_ocaml `View.check` accepts a negative value
-  a signed interval allows (#521, #526, #527, @samoht)
+  two's-complement form; on wasm_of_ocaml a negative value that a signed
+  interval allows is accepted (#521, #526, #527, @samoht)
 
 - Projections that 3d.exe or `Wire.Codec.v` refused now verify: action
   arithmetic and narrowing casts, `sizeof_this` in a narrow output, an `if` with
@@ -431,13 +502,8 @@
 - A codec's own field shadows a sub-codec's field of the same name, as in 3D
   (#453, @samoht)
 
-- `decode` reads a record of more than eight fields in field order and reports
-  the first failure `View.check` reports, and `View.check` checks every
-  variable-size field and rejects a negative span size (#434, #435, @samoht)
-
-- `View.set` enforces per-byte refinements on a variable-length
-  `byte_array_where` field and leaves the buffer untouched when it rejects
-  (#466, @samoht)
+- `decode` reads a record of more than eight fields in field order, reports
+  the first failure, and rejects a negative span size (#434, #435, @samoht)
 
 - `Param.bind` rejects a `uint64`, `int64` or `int32` value that does not fit a
   native integer, where it truncated it (#464, @samoht)
@@ -445,8 +511,10 @@
 - `SInt32.of_int` and `SInt32.to_int` keep negative values under js_of_ocaml
   (#467, @samoht)
 
-- A negative offset raises `Invalid_argument`; one near `max_int` is a parse
-  error (#435, @samoht)
+- A negative offset is the end of input to a decoder, as it is to `check`:
+  `Codec.decode` and the generated `decode` answer an error there, where they
+  raised `Invalid_argument`. An encoder still raises on one. An offset near
+  `max_int` is a parse error (#435, #657, @samoht)
 
 - Errors name a renamed codec by its new name, and give the right offset for a
   wide enum and for a bitfield (#435, #439, @samoht)

@@ -108,7 +108,7 @@ val union :
     A case body may be sized by the fields declared before the union and by the
     codec's parameters: an ITCH message's unclaimed types take one byte fewer
     than its length field gives,
-    [byte_array ~size:Expr.(Field.int length - int 1)]. A body sized below zero
+    [byte_array ~size:Expr.(Field.ref length - int 1)]. A body sized below zero
     fails to decode.
 
     Projects to a 3D [casetype] named [casetype], taking the tag as its
@@ -123,9 +123,6 @@ val ref : 'a t -> int Types.expr
 (** [ref f] returns the expression referencing this field's underlying integer
     value. Works on any field whose wire type is or wraps an integer, including
     [bool] fields created with {!Wire.bit}. *)
-
-val int : 'a t -> int Types.expr
-(** [int f] returns this field as a native-integer expression. *)
 
 val int64 : 'a t -> int64 Types.expr
 (** [int64 f] returns the expression referencing this field's full 64-bit value,

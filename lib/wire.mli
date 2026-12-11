@@ -20,9 +20,11 @@
     check. The generated form has the same steps: its check answers a view that
     holds its buffer too, and each field is a function named after it.
 
-    Bad bytes are a value: a check, a decoder or a read answers an {!Error.t}
-    for any input and never raises. [Invalid_argument] is a misuse by the
-    program.
+    Bad bytes are a value: a check or a decoder answers an {!Error.t} for any
+    input and never raises, and a read of a view answers a value of the field's
+    type for any bytes, those written after the check included. Only a function
+    of the program, such as the [decode] of a {!map}, raises on them.
+    [Invalid_argument] is a misuse by the program.
 
     The model is shown on one running example in {{!page-api}the API guide}. *)
 
@@ -142,11 +144,6 @@ module Param : sig
       Raises [Invalid_argument] naming [p] if [v] cannot fit the platform's
       native integer representation used by parameter environments. *)
 
-  val bind_by_name : string -> int -> env -> env
-  (** [bind_by_name name v env] binds the input parameter called [name] to the
-      integer value [v] without its typed handle (for tooling that has the codec
-      but not the {!t} handles). A no-op if [name] is not referenced. *)
-
   val get : env -> ('a, 'k) t -> 'a
   (** [get env p] reads param [p]. For outputs, call after decode. *)
 
@@ -217,13 +214,6 @@ val sizeof_this : int expr
     It is used in dependent sizes and constraints, most often as
     [Param.expr total - sizeof_this] for a trailing payload; see
     {!val-rest_bytes}. *)
-
-val field_pos : int expr
-(** Zero-based index of the current field in the enclosing sequential
-    description.
-
-    EverParse 3D has no form for it, so {!Codec.v} refuses it in a constraint,
-    size or presence condition. *)
 
 module Expr : sig
   (** Arithmetic, bitwise, and comparison operators on expressions.
@@ -317,14 +307,8 @@ module Expr : sig
       that depends on another field, e.g. a size where [0] means a maximum:
       [if_then_else Expr.(field = int 0) (int 65536) field]. *)
 
-  val true_ : bool expr
-  (** Constant [true]. *)
-
-  val false_ : bool expr
-  (** Constant [false]. *)
-
   val bool : bool -> bool expr
-  (** Constant boolean expression. *)
+  (** [bool b] is the constant [b]. *)
 
   val to_uint8 : int expr -> int expr
   (** Truncate to unsigned 8-bit range (mask [0xFF]). *)
@@ -334,11 +318,6 @@ module Expr : sig
 
   val to_uint32 : int expr -> int expr
   (** Truncate to unsigned 32-bit range (mask [0xFFFFFFFF]). *)
-
-  val to_uint64 : int expr -> int expr
-  (** 3D codegen cast. At runtime this is the identity, since OCaml integers
-      cannot represent the full unsigned 64-bit range. Use only for 3D output
-      where EverParse needs an explicit [(UINT64)] cast annotation. *)
 end
 
 (** {1 Reductions}
@@ -623,7 +602,7 @@ module Field : sig
       A case body may be sized by the fields declared before the union and by
       the codec's parameters: an ITCH message's unclaimed types take one byte
       fewer than its length field gives,
-      [byte_array ~size:Expr.(Field.int length - int 1)]. A body sized below
+      [byte_array ~size:Expr.(Field.ref length - int 1)]. A body sized below
       zero fails to decode.
 
       Projects to a 3D [casetype] named [casetype], taking the tag as its
@@ -638,9 +617,6 @@ module Field : sig
   (** [ref f] returns the expression referencing this field's underlying integer
       value. Works on any field whose wire type is or wraps an integer,
       including boolean fields created with {!bit}. *)
-
-  val int : 'a t -> int expr
-  (** [int f] returns this field as a native-integer expression. *)
 
   val int64 : 'a t -> int64 expr
   (** [int64 f] returns the expression referencing this field's full 64-bit
@@ -817,11 +793,11 @@ val map : decode:('w -> 'a) -> encode:('a -> 'w) -> 'w typ -> 'a typ
 
     [decode] must be total over the wire values [t] and its constraints admit.
     {!View.val-check} does not call it, so a [decode] that raises on such a
-    value makes {!Codec.decode} raise on a buffer the check accepts. For a table
+    value makes {!Codec.decode} raise on a buffer the check accepts. {!View.get}
+    calls it on the value the bytes hold when it reads them, bytes written after
+    the check included, and on the zero of [t] where they no longer hold the
+    field: what [decode] raises on those values {!View.get} raises. For a table
     indexed by the wire value use {!lookup}, whose bound they check. *)
-
-val bool : bool -> bool expr
-(** Constant boolean expression. *)
 
 val bit : 'a typ -> bool typ
 (** [bit t] views an integer wire value as a boolean. Zero is [false], non-zero
@@ -892,9 +868,6 @@ type ('elt, 'seq) seq_map = ('elt, 'seq) Types.seq_map =
       iter : ('elt -> unit) -> 'seq -> unit;
     }
       -> ('elt, 'seq) seq_map
-
-val seq_list : ('a, 'a list) seq_map
-(** Default builder: accumulate into a list. *)
 
 val array : len:int expr -> 'a typ -> 'a list typ
 (** [array ~len t] parses exactly [len] elements of type [t], where [len] is an
@@ -1204,9 +1177,9 @@ module Codec : sig
       {!Error.constructor-Trailing_bytes} otherwise. [env] supplies the input
       parameters of [c], and receives its output parameters on success.
 
-      Raises [Invalid_argument] if [off] is negative, if [env] was made for
-      another codec, or if [c] has input parameters and [env] is omitted or
-      leaves one unbound: an unbound parameter would size a field as empty. *)
+      Raises [Invalid_argument] if [env] was made for another codec, or if [c]
+      has input parameters and [env] is omitted or leaves one unbound: an
+      unbound parameter would size a field as empty. *)
 
   val encode : ?env:Param.env -> 'r t -> 'r -> bytes -> off:int -> unit
   (** [encode c r buf ~off] writes the record [r] at [off] in [buf]. A codec
@@ -1293,8 +1266,8 @@ module View : sig
       A view answers for the bytes [check] accepted: {!get}, {!sub} and {!fold}
       read what {!Codec.decode} of the window reads. A caller that writes those
       bytes by any other means than {!set} checks them again before it reads
-      them: until then a read stays in the buffer, and what it answers is not
-      specified beyond that. *)
+      them: until then a read stays in the buffer and answers what {!get} says
+      of such bytes. *)
 
   (** {1:fields Fields} *)
 
@@ -1314,12 +1287,18 @@ module View : sig
       a field that takes the rest of its bytes ({!all_bytes}, {!all_zeros},
       {!zeroterm}) ends where the window does, whatever bytes follow it in the
       buffer. [get] never reads outside the buffer of [v]. Bytes written to the
-      buffer after the check by any other means than {!set} are input: a field
-      they move out of the buffer reads as absent, [0] for an integer, an empty
-      slice or string for bytes. Raises [Invalid_argument] only when such bytes
-      leave a field with no absent value no longer decoding, as a map whose
-      decoder refuses its wire zero, or a component of an {!Asn1} codec its
-      bytes no longer encode. *)
+      buffer after the check by any other means than {!set} are input, and [get]
+      never raises on them: a field they move out of the buffer, or whose value
+      they no longer encode, reads as the zero of its type. The zero is [0] for
+      a number, the first case of {!variants}, [false] for a bit, an empty slice
+      or string for bytes, [None] for an optional field, an empty list for an
+      array, the first case of a casetype or a union with the zero of its body,
+      a record each of whose fields holds its zero for a sub-record, and the
+      zero of its type for a component of an {!Asn1} or a {!Cbor} codec. Those
+      types have a zero whatever the description, so one read answers every
+      field, as a generated accessor reads an absent field as [0]. A field under
+      a {!map} reads as [decode] of what its wire type reads, and raises what
+      [decode] raises on it. *)
 
   val set : 'r t -> ('a, 'r) Codec.field -> 'a -> (unit, Error.t) result
   (** [set v f x] writes [x] in place as the field [f] of the record [v], so
@@ -1812,10 +1791,11 @@ module Asn1 : sig
 
   val codec : 'a t -> 'a Codec.t
   (** [codec t] is the codec of the DER encoding of [t]. A view of it reads each
-      component with {!View.get}, which raises [Invalid_argument] only on bytes
-      written after the check that no longer decode, and sets none in place:
-      {!View.set} raises [Invalid_argument], since a DER length moves every
-      later offset. *)
+      component with {!View.get}, which answers the zero of the component's type
+      on bytes written after the check that no longer decode: [false], [0],
+      empty contents, [None] for an OPTIONAL, the value of a DEFAULT, the first
+      alternative of a CHOICE. It sets none in place: {!View.set} raises
+      [Invalid_argument], since a DER length moves every later offset. *)
 
   val fold :
     ('a list, 'r) Codec.field ->
@@ -2100,6 +2080,13 @@ module Private : sig
   module UInt63 = UInt63
   module Input_end = Input_end
   module Types = Types
+
+  (** Parameters bound by name, for the corpus and the fuzzers. *)
+  module Param : sig
+    val bind_by_name : string -> int -> Param.env -> Param.env
+    (** [bind_by_name name v env] binds the input parameter called [name] to
+        [v], without its typed handle. A no-op if [name] is not referenced. *)
+  end
 
   (** The reductions of {!Wire.Reduce} as data, for the generators. *)
   module Reduce : sig
@@ -2393,11 +2380,14 @@ module Private : sig
       val field_names : struct_ -> string list
       (** Named field names in declaration order. *)
 
-      (** The OCaml representation kind of a field (for FFI stub generation). *)
-      type ocaml_kind = Int | Int64 | Float32 | Float64 | Bool | String | Unit
+      (** What the [Ffi] visitor member of a field holds: an integer, a 64-bit
+          integer, the bits of a float, or the offset of the field from the
+          start of the record (for FFI stub generation). *)
+      type ocaml_kind = Int | Int64 | Float32 | Float64 | Offset
 
       val field_kinds : struct_ -> (string * ocaml_kind) list
-      (** Named field names with their OCaml type kind. *)
+      (** The fields with a visitor member, each with what its member holds. A
+          field absent in every record ([~present:false]) has none. *)
 
       type int_slot = { width : int; endian : endian }
       (** Byte width and order of a whole-byte integer field on the wire. *)

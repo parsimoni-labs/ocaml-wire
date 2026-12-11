@@ -286,13 +286,13 @@ let test_repeat_oversized_length_rejected () =
    unguarded. The trailing [all_zeros] keeps the record greedy, so the top-level
    bounds check resolves the record's span to the whole buffer and lets it
    through; the constrained fields make [validate] run the populate pass at all.
-   Shape and bytes come from the composer's [(rep:fint,i8,uv3le,(bnd,i16,az))]
+   Shape and bytes come from the composer's [(rep:fsum,i8,uv3le,(bnd,i16,az))]
    sample. *)
 let validate_overrun_codec =
   let f_a = Field.v "a" uint8 in
   let f_b =
     Field.v "b" uint8 ~where:(fun b ->
-        Expr.(Field.int f_a + Field.ref b < int 10))
+        Expr.(Field.ref f_a + Field.ref b < int 10))
   in
   let pair =
     Codec.v "Pair" (fun a b -> (a, b)) Codec.[ f_a $ fst; f_b $ snd ]
@@ -546,7 +546,7 @@ let validate_uint_var_codec =
     Codec.
       [
         (f_len $ fun (len, _, _) -> len);
-        (Field.v "v" (uint_var (Field.int f_len)) $ fun (_, v, _) -> v);
+        (Field.v "v" (uint_var (Field.ref f_len)) $ fun (_, v, _) -> v);
         (Field.v "z" all_zeros $ fun (_, _, z) -> z);
       ]
 
@@ -588,8 +588,8 @@ let repeat_seq_budget_codec =
     Codec.
       [
         (f_total $ fun xs -> UInt16.v (2 * List.length xs));
-        ( Field.repeat_seq "items" ~seq:seq_list ~size:(Field.ref f_total)
-            uint16be
+        ( Field.repeat_seq "items" ~seq:Wire.Private.Types.seq_list
+            ~size:(Field.ref f_total) uint16be
         $ fun xs -> xs );
       ]
 

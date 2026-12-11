@@ -1036,16 +1036,46 @@ module Raw = struct
   let struct_project s ~name ~keep =
     Types.struct_project s ~name ~keep:(List.map Field.decl_of_packed keep)
 
-  type ocaml_kind = Types.ocaml_kind =
-    | Int
-    | Int64
-    | Float32
-    | Float64
-    | Bool
-    | String
-    | Unit
+  type ocaml_kind = Int | Int64 | Float32 | Float64 | Offset
 
-  let field_kinds = Types.field_kinds
+  (* What the visitor member of a field holds ([visitor_field]): the value of
+     a scalar its setter takes, or the position in the input of a field
+     [<Name>SetBytes] is passed ([is_byte_field]). A field of any other type
+     has a [uint32_t] member ([Types.c_type_of]), read as an [Offset]. No
+     wildcard, so that a new type has to be placed by hand. *)
+  let rec ocaml_kind : type a. a Types.typ -> ocaml_kind =
+   fun t ->
+    if is_byte_field t then Offset
+    else
+      match t with
+      | Types.Uint8 | Uint16 _ | Uint32 _ | Int8 | Int16 _ | Int32 _ | Bits _ ->
+          Int
+      | Uint64 _ | Int64 _ -> Int64
+      | Float32 _ -> Float32
+      | Float64 _ -> Float64
+      | Map { inner; _ } -> ocaml_kind inner
+      | Enum { base; _ } -> ocaml_kind base
+      | Where { inner; _ } -> ocaml_kind inner
+      | Optional { inner; _ } -> ocaml_kind inner
+      | Optional_or { inner; _ } -> ocaml_kind inner
+      | Uint_var _ | Unit | All_bytes | All_zeros | Zeroterm
+      | Zeroterm_at_most _ | Array _ | Byte_array _ | Byte_array_where _
+      | Byte_slice _ | Single_elem _ | Casetype _ | Struct _ | Type_ref _
+      | Qualified_ref _ | Apply _ | Codec _ | Repeat _ | Union _ | Der _
+      | Cbor _ ->
+          Offset
+
+  (* A field absent in every record projects to a [unit] 3D never parses
+     ([rewrite_absent_optional]), so the visitor has no member for it
+     ([own_slot]) and it has no kind. *)
+  let field_kinds (s : Types.struct_) =
+    List.filter_map
+      (fun (Types.Field f) ->
+        match f.field_name with
+        | Some name when not (absent f.field_typ) ->
+            Some (name, ocaml_kind f.field_typ)
+        | Some _ | None -> None)
+      s.fields
 
   type int_slot = Types.int_slot = { width : int; endian : Types.endian }
 

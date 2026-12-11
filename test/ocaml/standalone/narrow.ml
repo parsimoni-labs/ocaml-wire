@@ -12,13 +12,13 @@ let checked () =
     [ 0x45; 0; 20; 64; 6 ];
   parse_error "checked: version" ~field:[ "Version" ] ~at:0
     (Constraint_failed { which = Field; value = Some 5L })
-    (S_checked.validate (bytes_of [ 0x55; 0; 20; 64; 6 ]) ~off:0);
+    (S_checked.check (bytes_of [ 0x55; 0; 20; 64; 6 ]) ~off:0);
   parse_error "checked: proto" ~field:[ "Proto" ] ~at:4
     (Invalid_enum { value = 7; valid = [ 1; 6; 17 ] })
-    (S_checked.validate (bytes_of [ 0x45; 0; 20; 64; 7 ]) ~off:0);
+    (S_checked.check (bytes_of [ 0x45; 0; 20; 64; 7 ]) ~off:0);
   parse_error "checked: length" ~field:[ "Length" ] ~at:1
     (Constraint_failed { which = Field; value = Some 3L })
-    (S_checked.validate (bytes_of [ 0x45; 0; 3; 64; 6 ]) ~off:0);
+    (S_checked.check (bytes_of [ 0x45; 0; 3; 64; 6 ]) ~off:0);
   check "checked: valid read"
     (match S_checked.check (bytes_of [ 0x45; 0; 20; 64; 17 ]) ~off:0 with
     | Ok v -> (S_checked.proto v :> int) = 17 && S_checked.ihl v = 5
@@ -37,7 +37,7 @@ let signed () =
     [ 0xfe; 0x80; 0 ];
   parse_error "signed: S" ~field:[ "S" ] ~at:0
     (Constraint_failed { which = Field; value = Some (-6L) })
-    (S_signed.validate (bytes_of [ 0xfa; 0; 0 ]) ~off:0)
+    (S_signed.check (bytes_of [ 0xfa; 0; 0 ]) ~off:0)
 
 let refined () =
   round_trip "refined" ~size:S_refined.min_size
@@ -46,7 +46,7 @@ let refined () =
     [ 0x13; 2; 20 ];
   parse_error "refined: Lo at its word" ~field:[ "Lo" ] ~at:0
     (Constraint_failed { which = Field; value = Some 0L })
-    (S_refined.validate (bytes_of [ 0x10; 2; 20 ]) ~off:0)
+    (S_refined.check (bytes_of [ 0x10; 2; 20 ]) ~off:0)
 
 (* Where ints are narrow and an [int64] is a heap value, the fold of
    [stacked] over one frame and over slots gives the same answers. *)

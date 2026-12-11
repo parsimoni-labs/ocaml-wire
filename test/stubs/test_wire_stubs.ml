@@ -427,7 +427,7 @@ let test_codec_names_clash () =
 
 (* -- End-to-end: generate -> EverParse -> compile C+ML -> call -- *)
 
-let has_3d = Option.is_some (Wire_3d.locate_3d_exe ())
+let has_3d = Option.is_some (Wire_3d.tool ())
 
 let run cmd =
   let ic = Unix.open_process_in (cmd ^ " 2>&1") in
@@ -719,6 +719,91 @@ let () =
 |}
     ()
 
+(* A byte span reaches the visitor as its offset from the start of the
+   record, a [uint32_t] member, so the stub answers that offset as an [int]:
+   the bytes at it, in the caller's buffer, are the ones the codec decodes.
+   The record starts past the start of the buffer, so an offset from the
+   buffer would be off by one. *)
+let test_e2e_spans () =
+  e2e ~name:"Spans"
+    ~codecs:[ Wire_3d.pack Stub_codecs.Spans.codec ]
+    ~test_ml:
+      {|module S = Stubs.Spans.Make (Stub_codecs.Spans)
+
+let () =
+  let buf = Bytes.of_string "\xee\x03abcxy\x00\x00tail" in
+  let off = 1 in
+  let r = Result.get_ok (S.parse buf off) in
+  let len, payload, name, rest =
+    Result.get_ok (Wire.Codec.decode Stub_codecs.Spans.codec buf ~off)
+  in
+  let span at s = Bytes.sub_string buf (off + at) (String.length s) in
+  let got =
+    ( r.Stubs.Spans.payload, r.Stubs.Spans.name, r.Stubs.Spans.rest,
+      span r.Stubs.Spans.payload payload, span r.Stubs.Spans.name name,
+      span r.Stubs.Spans.rest rest )
+  in
+  if r.Stubs.Spans.len <> (len :> int) || got <> (1, 4, 8, "abc", "xy", "tail")
+  then begin
+    let p, n, t, sp, sn, st = got in
+    Printf.eprintf "len %d, offsets %d %d %d, spans %S %S %S\n" r.Stubs.Spans.len
+      p n t sp sn st;
+    exit 1
+  end
+|}
+    ()
+
+(* A [uint 3] has no C integer for 3D to read in an action, so the visitor
+   holds its offset, as for a byte span, and the stub answers that offset:
+   the three bytes at it are the value the codec decodes. *)
+let test_e2e_uint_offset () =
+  e2e ~name:"Wide"
+    ~codecs:[ Wire_3d.pack Stub_codecs.Wide.codec ]
+    ~test_ml:
+      {|module S = Stubs.Wide.Make (Stub_codecs.Wide)
+
+let () =
+  let buf = Bytes.of_string "\xee\x07\x12\x34\x56\x00\x2a" in
+  let off = 1 in
+  let r = Result.get_ok (S.parse buf off) in
+  let _, id, _ =
+    Result.get_ok (Wire.Codec.decode Stub_codecs.Wide.codec buf ~off)
+  in
+  let at = off + r.Stubs.Wide.id in
+  let bytes =
+    (Bytes.get_uint8 buf at lsl 16)
+    lor (Bytes.get_uint8 buf (at + 1) lsl 8)
+    lor Bytes.get_uint8 buf (at + 2)
+  in
+  let got = (r.Stubs.Wide.tag, r.Stubs.Wide.id, r.Stubs.Wide.tail, bytes) in
+  if got <> (7, 1, 42, Optint.Int63.to_int id) then begin
+    let tag, o, tail, v = got in
+    Printf.eprintf "tag %d, offset %d, tail %d, bytes at offset %06x, decoded %06x\n"
+      tag o tail v (Optint.Int63.to_int id);
+    exit 1
+  end
+|}
+    ()
+
+(* A field absent in every record ([~present:false]) is never parsed, so the
+   visitor has no member for it and the stub's record has no field for it:
+   the stubs compile, and the fields around it answer their values. *)
+let test_e2e_absent_optional () =
+  e2e ~name:"Absent"
+    ~codecs:[ Wire_3d.pack Stub_codecs.Absent.codec ]
+    ~test_ml:
+      {|module S = Stubs.Absent.Make (Stub_codecs.Absent)
+
+let () =
+  let buf = Bytes.of_string "\x07\x00\x2a" in
+  let { Stubs.Absent.x; y } = Result.get_ok (S.parse buf 0) in
+  if (x, y) <> (7, 42) then begin
+    Printf.eprintf "x %d, y %d\n" x y;
+    exit 1
+  end
+|}
+    ()
+
 (* -- The stub's error is the codec's --
 
    A stub and [View.check] read the same bytes with the same codec, so
@@ -930,6 +1015,31 @@ let check_setter_declarations codec =
           f.Wire.Private.Everparse.name setter)
     (Wire.Private.Everparse.visitor_fields schema)
 
+(* Invariant 5: a field has a kind only where it has a visitor member, and
+   its kind is what that member holds, an offset exactly where the validator
+   passes the field's position to [<Name>SetBytes]. Catches a stub reading a
+   member the visitor lacks, or typing an offset as the field's value. *)
+let check_kinds_follow_visitor codec =
+  let schema = Wire.Everparse.project ~mode:`Ffi codec in
+  let source = Option.get (Wire.Private.Everparse.source schema) in
+  let members = visitor_field_names schema in
+  let by_position =
+    List.filter_map
+      (fun (f : Wire.Private.Everparse.visitor_field) ->
+        if String.ends_with ~suffix:"SetBytes" f.setter then Some f.name
+        else None)
+      (Wire.Private.Everparse.visitor_fields schema)
+  in
+  List.iter
+    (fun (name, kind) ->
+      if not (List.mem name members) then
+        Alcotest.failf "field %s has a kind but no visitor member" name;
+      Alcotest.(check bool)
+        (name ^ " is an offset where SetBytes sets it")
+        (List.mem name by_position)
+        (kind = Wire.Private.Everparse.Raw.Offset))
+    (Wire.Private.Everparse.Raw.field_kinds source)
+
 (* Test fixtures. Each codec exercises a specific combination so invariants
    1-4 cover mixed/pure/byte/constrained/action scenarios. *)
 
@@ -1020,6 +1130,14 @@ let test_setter_declarations_mixed () = check_setter_declarations mixed_codec
 
 let test_setter_declarations_bytes () =
   check_setter_declarations byte_array_codec
+
+let test_kinds_follow_visitor () =
+  check_kinds_follow_visitor scalars_codec;
+  check_kinds_follow_visitor mixed_codec;
+  check_kinds_follow_visitor byte_array_codec;
+  check_kinds_follow_visitor Stub_codecs.Spans.codec;
+  check_kinds_follow_visitor Stub_codecs.Wide.codec;
+  check_kinds_follow_visitor Stub_codecs.Absent.codec
 
 (* -- Full pipeline e2e: 3D -> EverParse -> WireSet* -> compile -> call -- *)
 
@@ -1455,6 +1573,12 @@ let suite =
         test_e2e_gc_stress;
       Alcotest.test_case "e2e: float fields answer their value" `Slow
         test_e2e_floats;
+      Alcotest.test_case "e2e: byte spans answer their offset" `Slow
+        test_e2e_spans;
+      Alcotest.test_case "e2e: a uint n answers its offset" `Slow
+        test_e2e_uint_offset;
+      Alcotest.test_case "e2e: a field absent in every record" `Slow
+        test_e2e_absent_optional;
       Alcotest.test_case "e2e: a stub answers the codec's error" `Slow
         test_e2e_differential;
       (* output pattern invariants *)
@@ -1482,4 +1606,6 @@ let suite =
         test_setter_declarations_mixed;
       Alcotest.test_case "setter declarations: bytes" `Quick
         test_setter_declarations_bytes;
+      Alcotest.test_case "field kinds: what the visitor member holds" `Quick
+        test_kinds_follow_visitor;
     ] )

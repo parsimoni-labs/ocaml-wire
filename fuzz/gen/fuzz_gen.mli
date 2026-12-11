@@ -180,6 +180,20 @@ val equal : 'a t -> 'a -> 'a -> bool
 val codec : 'a t -> 'a Wire.Codec.t
 (** [codec g] is the codec [g] generates for. *)
 
+(** One addressable field of a record gen, its type packed away. *)
+type 'r field =
+  | Field : {
+      name : string;  (** The field's name. *)
+      field : ('a, 'r) Wire.Codec.field;  (** The field. *)
+      proj : 'r -> 'a;  (** Its value in a record. *)
+    }
+      -> 'r field
+
+val fields : 'a t -> 'a Wire.Codec.t * 'a field list
+(** [fields g] is a codec of [g]'s layout and its addressable fields: [g]'s own
+    codec and fields for a record, the one-field record [v] over [g]'s type
+    otherwise. *)
+
 val sample : seed:int -> count:int -> (string * packed) list
 (** [sample ~seed ~count] is a deterministic, well-distributed Boltzmann sample
     of [count] codecs in the fixed-size fragment (records and homogeneous
@@ -458,11 +472,11 @@ val lookup : 'a list -> int t -> 'a t
 
 val array_seq : int -> 'a t -> 'a list t
 (** [array_seq n inner] generates for
-    [Wire.array_seq Wire.seq_list ~len:(Wire.int n) inner.typ]. *)
+    [Wire.array_seq Wire.Private.Types.seq_list ~len:(Wire.int n) inner.typ]. *)
 
 val repeat_seq : ?name:string -> bytes:int -> 'a t -> 'a list t
 (** [repeat_seq ~bytes inner] generates for
-    [Field.repeat_seq ~seq:seq_list ~size:(...)]. *)
+    [Field.repeat_seq ~seq:Wire.Private.Types.seq_list ~size:(...)]. *)
 
 val field_anon : (Wire.UInt8.t * Wire.UInt8.t) t
 (** [field_anon] exercises [Wire.Field.anon]. *)
@@ -471,8 +485,9 @@ val field_constraint : (Wire.UInt8.t * Wire.UInt8.t) t
 (** [field_constraint] exercises [Wire.Field.v ~where] with a constraint
     referencing a previous field. *)
 
-val field_int : (Wire.UInt8.t * Wire.UInt8.t) t
-(** [field_int] exercises {!Wire.Field.int} in a field self constraint. *)
+val field_sum : (Wire.UInt8.t * Wire.UInt8.t) t
+(** [field_sum] exercises [Wire.Field.v ~where] with a constraint over the field
+    and a previous one. *)
 
 val self_int64 : Wire.UInt64.t t
 (** [self_int64] exercises [Wire.Field.v ~where] over a 64-bit field read with
@@ -539,9 +554,15 @@ val case :
     discriminator equals [~index]. *)
 
 val default_case :
-  tag:int -> 'w t -> inject:('w -> 'a) -> project:('a -> 'w option) -> 'a case
+  tag:int ->
+  'w t ->
+  inject:(int -> 'w -> 'a) ->
+  project:('a -> (int * 'w) option) ->
+  'a case
 (** [default_case ~tag inner ~inject ~project] is the fallback case used when no
-    tagged case matches; [~tag] is the byte written on encode. *)
+    tagged case matches: [inject] takes the tag it caught, and the encoder
+    writes the tag [project] answers, as {!Wire.default}'s. Positives carry the
+    tag [tag]. *)
 
 val casetype_u8 : string -> 'a case list -> 'a t
 (** [casetype_u8 name cases] generates for

@@ -24,7 +24,8 @@ let paths c =
   go "" (Wire_ocaml.Views.v c)
 
 let scanner c =
-  Wire_ocaml.(to_ml (v ~target:`OCaml ~folds:[ fold_paths (paths c) ] c))
+  Wire_ocaml.(
+    to_ml (v ~target:`OCaml ~folds:[ Wire_gen.fold_paths (paths c) ] c))
 
 (* An Ethernet, IPv4 and TCP header of [Packet_stack.codec] in 64 bytes,
    which [edit] changes. *)
@@ -145,6 +146,8 @@ let test_scanners () =
         ((List.assoc c.label Ocaml_index.scanners) ()))
     Diff_codecs.scan_cases
 
+module Fuzz = Diff_backend.Make (Diff_backend.Ocaml (Ocaml_index))
+
 (* A 32-bit signalling NaN, which the hardware widens to a quiet one: the
    codec's value, the record module and every fold give the bits on the wire,
    as the EverParse C visitor does. *)
@@ -161,8 +164,7 @@ let test_signalling_nan () =
     (fun (label, set) ->
       let b = Bytes.create 4 in
       set b 0 bits;
-      let p = List.assoc label Diff_ocaml.codecs in
-      Diff_ocaml.check label p ((List.assoc label Ocaml_index.covered) p) b;
+      (List.assoc label (Fuzz.cases ())) b;
       let p = List.assoc label Diff_ocaml.scan_codecs in
       let reference = Diff_ocaml.of_sampled label p in
       let backends = (List.assoc label Ocaml_index.sampled_scanners) p in

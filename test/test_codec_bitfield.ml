@@ -172,7 +172,7 @@ let test_fixed_byte_region_size_of_value () =
   in
   check_string "FixedBytes" (byte_array ~size:(int 3)) cases;
   check_string "FixedBytesWhere"
-    (byte_array_where ~size:(int 3) ~per_byte:(fun _ -> Expr.true_))
+    (byte_array_where ~size:(int 3) ~per_byte:(fun _ -> Expr.bool true))
     cases;
   let codec =
     Codec.v "FixedSlice" Fun.id

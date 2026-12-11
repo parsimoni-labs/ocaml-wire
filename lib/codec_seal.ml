@@ -154,7 +154,9 @@ let guarded_dynamic_reader : type a r.
    end by an overlong variable-size predecessor is read at its computed offset
    with nothing in between to notice. Guard it with the same extent check the
    expression readers use, so validating truncated input ends in a located
-   end-of-input rather than a raw out-of-bounds [Invalid_argument]. *)
+   end-of-input rather than a raw out-of-bounds [Invalid_argument]. A sub-codec
+   frames itself and names the first check that fails on a field that fits,
+   as [field_fault] has it, so it takes no guard. *)
 let guarded_populate : type a r.
     (a, r) compiled_field ->
     a typ ->
@@ -166,9 +168,9 @@ let guarded_populate : type a r.
     unit =
  fun cf typ ->
   let populate = cf.populate in
-  match read_guard cf typ with
-  | None -> populate
-  | Some guard ->
+  match (typ, read_guard cf typ) with
+  | Codec _, _ | _, None -> populate
+  | _, Some guard ->
       fun arr runtime input_end buf base ->
         guard runtime input_end buf base;
         populate arr runtime input_end buf base
@@ -515,7 +517,7 @@ let field_walk : type a f r.
     * walk_check list
     * Codec_walk.gates
     * walk_move
-    * (cursor -> bool) option =
+    * (bytes -> int -> bool) option =
  fun (Record r) fld cf read ~min_wire_size ~gates ~named ->
   if Option.is_some fld.action then raise Exit;
   let name = if named then Some fld.name else None in
@@ -554,14 +556,14 @@ let field_walk : type a f r.
   | _, Dynamic _ when field_conds fld = [] -> (
       match fld.typ with
       | Optional { present; inner } ->
-          let present, plain, gates =
+          let present, check, gates =
             Codec_walk.gate ~size:min_wire_size ~gates r.prefix present
           in
           let w, move =
             Codec_walk.gated_moving ~name ~frame:min_wire_size r.prefix present
-              inner
+              check inner
           in
-          (Walk w, [], gates, move, Some plain)
+          (Walk w, [], gates, move, Some check)
       | typ ->
           let w, move =
             Codec_walk.moving ~name ~frame:min_wire_size r.prefix typ
@@ -590,7 +592,8 @@ let field_check_ctx : type a f r.
   let idx = used_idx r.used_slots (build_idx cc_readers) in
   ( action_vanames,
     mk_ctx ~sizeof_this:r.fixed_prefix ~field_pos:r.n_fields
-      ~param_slots:r.param_slots ~slot_typs:r.slot_typs idx )
+      ~param_slots:r.param_slots ~slot_typs:r.slot_typs
+      ~unbound:unbound_check_ref idx )
 
 (* A field's checks as the walk for a fault runs them: its validator, its
    reads bounded by the input. A sub-codec frames itself, and the walk for its
@@ -888,8 +891,8 @@ let rec apply_fwd : type mid result.
 
 let lookup_reader_idx rev_readers name =
   let rec find i = function
-    | [] -> unbound_where_ref name
-    | (n, _) :: _ when n = Some name -> i
+    | [] -> None
+    | (n, _) :: _ when n = Some name -> Some i
     | _ :: rest -> find (i + 1) rest
   in
   find 0 rev_readers
@@ -900,7 +903,10 @@ let compile_where_clause ?(used = Hashtbl.create 0) ~sizeof_this ~slot_typs
   | None -> None
   | Some cond ->
       let idx = used_idx used (lookup_reader_idx (List.rev field_readers)) in
-      let cc = mk_ctx ~sizeof_this ~param_slots ~slot_typs idx in
+      let cc =
+        mk_ctx ~sizeof_this ~param_slots ~slot_typs ~unbound:unbound_where_ref
+          idx
+      in
       Some (compile_bool_arr cc cond)
 
 (* A field whose size the data decides: its own bounds check refuses a size
@@ -922,32 +928,26 @@ let has_validation_checks compiled_where struct_fields =
 
 let seed_param_slots arr n_total = function
   | None -> ()
-  | Some slots ->
-      let n = Array.length slots in
-      Array.blit slots 0 arr.ints (n_total - n) n
+  | Some (env : Types.param_env) ->
+      let n = Array.length env.slots in
+      Array.blit env.slots 0 arr.ints (n_total - n) n;
+      Array.blit env.wides 0 arr.int64s (n_total - n) n
 
 (* A failed [Check], off the hot path. *)
 let check_failed ~name ~slot ~voff arr base =
-  try raise_field_constraint ~field_idx:slot ~at:(at_of base voff) arr
-  with exn when Types.is_parse_error exn ->
-    let e = Types.parse_error_of exn in
-    Types.raise_parse_error { e with field = name :: e.field }
+  Errors.fail
+    (Errors.within name
+       (field_constraint ~field_idx:slot ~at:(at_of base voff) arr))
 
 (* A failed [Range], with the value it read. *)
 let range_failed ~name ~voff v base =
-  try
-    raise_constraint ~at:(at_of base voff) ~which:Field ~value:(Int64.of_int v)
-      ()
-  with exn when Types.is_parse_error exn ->
-    let e = Types.parse_error_of exn in
-    Types.raise_parse_error { e with field = name :: e.field }
+  Errors.field_constraint ~at:(at_of base voff) ~field:name v
 
 let check_cond ~name ~voff cond arr base =
   try cond arr
   with exn when Types.is_parse_error exn ->
-    let e = Types.parse_error_of exn in
-    Types.raise_parse_error
-      { e with at = at_of base voff; field = name :: e.field }
+    Types.place ~at:(at_of base voff)
+      (Errors.within name (Types.parse_error_of exn))
 
 (* A failed set test: the field's general validator raises the field's own
    error. It always does, as the set is what its checks accept; the constraint
@@ -999,17 +999,21 @@ let scratch_clear ~int64s steps n_total =
   else if int64s then fun arr -> clear_slots arr n_total
   else fun arr -> clear_ints arr n_total
 
+let check_where where arr off =
+  match where with
+  | Some f when not (eval_arr_at ~at:off f arr) ->
+      raise_constraint ~at:off ~which:Where ()
+  | _ -> ()
+
 (* The check pass: the steps, then the [where] clause. 3D checks the clause
    with the last field it reads, so a step that fails after that field does
    not name the error: [faults], which runs the checks in that order, does. *)
 let run_pass ~faults steps where arr runtime input_end buf off =
   match where with
   | None -> run_steps steps arr runtime input_end buf off
-  | Some f -> (
+  | Some _ -> (
       match run_steps steps arr runtime input_end buf off with
-      | () ->
-          if not (eval_arr_at ~at:off f arr) then
-            raise_constraint ~at:off ~which:Where ()
+      | () -> check_where where arr off
       | exception exn when Types.is_parse_error exn ->
           faults runtime input_end buf off;
           raise exn)
@@ -1048,15 +1052,15 @@ let build_validators ?used ~faults validators_rev checkers_rev compiled_where
      [Codec.get] preceded by [validate]) stays cheap. *)
   let has_checks = has_validation_checks compiled_where struct_fields in
   let validate =
-    if not has_checks then fun ?env_slots:_ _buf _off -> ()
+    if not has_checks then fun ?env:_ _buf _off -> ()
     else
       let get_arr = domain_local_slots n_total in
-      fun ?env_slots buf off ->
+      fun ?env buf off ->
         let arr = get_arr () in
         clear arr;
         (* Seed param slots so [where] clauses referencing [Param.input]
            evaluate correctly. *)
-        seed_param_slots arr n_total env_slots;
+        seed_param_slots arr n_total env;
         let runtime = validation_runtime param_slots arr in
         validate_arr arr runtime (Input_end.of_bytes buf) buf off
   in
@@ -1308,21 +1312,12 @@ let build_checked_decode ~faults raw_decode wire_size_info min_size =
    untrusted input, so it must run decode's structural bounds check even for a
    constraint-free codec (whose constraint validator [validate_checks] is a
    no-op), or a [get] on a truncated buffer would read out of bounds. *)
-let validate_with_bounds ~faults wire_size_info min_size param_slots param_base
-    validate_checks =
- fun ?env_slots buf off ->
-  let runtime =
-    match env_slots with
-    | None -> no_runtime
-    | Some slots ->
-        Types.eval_ctx (fun name ->
-            match Hashtbl.find_opt param_slots name with
-            | Some idx -> slots.(idx - param_base)
-            | None -> 0)
-  in
+let validate_with_bounds ~faults wire_size_info min_size validate_checks =
+ fun ?env buf off ->
+  let runtime = runtime ?env () in
   let input_end = Input_end.of_bytes buf in
   check_frame ~faults min_size runtime input_end buf off;
-  validate_checks ?env_slots buf off;
+  validate_checks ?env buf off;
   check_extent wire_size_info min_size runtime input_end buf off
 
 let build_size_of_value size_funcs =
@@ -1354,19 +1349,22 @@ let has_encode_checks struct_fields where =
 (* Replay the decode-side check pass over the record encode just assembled, so a
    cond that reads sibling fields is enforced on both halves. Field actions are
    deliberately excluded: [populate] runs the check-only validators, so encoding
-   never fires an [~action]'s side effects. *)
+   never fires an [~action]'s side effects. A record that fails answers the
+   error decode answers: the first check 3D runs that fails, which [faults]
+   finds as [run_pass] does. *)
 let encode_checker ~scratch ~n_total ~param_base ~param_handles ~populate
-    ~compiled_where =
+    ~faults ~compiled_where =
   let wide = params_wide param_handles in
   fun runtime buf off ->
     let arr = scratch () in
     clear_slots arr n_total;
     seed_params arr runtime ~wide param_base 0 param_handles;
-    populate arr runtime (Input_end.of_bytes buf) buf off;
-    match compiled_where with
-    | Some f when not (eval_arr_at ~at:off f arr) ->
-        raise_constraint ~at:off ~which:Where ()
-    | _ -> ()
+    let input_end = Input_end.of_bytes buf in
+    match populate arr runtime input_end buf off with
+    | () -> check_where compiled_where arr off
+    | exception exn when Types.is_parse_error exn ->
+        faults runtime input_end buf off;
+        raise exn
 
 (* The check pass over one codec's fields at [off], with its parameters bound
    from the caller's context. Taken apart from [validate_runtime] so [seal] can
@@ -1395,15 +1393,15 @@ let build_record_encoder name writers size_of_value ~check =
       write_off := writers.(i) value runtime buf off !write_off
     done;
     (match check with
-    | None -> ()
-    | Some f -> (
+    | Some f when not (Types.is_rechecked runtime) -> (
         try f runtime buf off
         with exn when Types.is_parse_error exn ->
           let e = Types.parse_error_of exn in
           Fmt.invalid_arg
             "Codec.encode %s: the encoded record is rejected by its own \
              constraints (%a)"
-            name Error.pp e));
+            name Error.pp e)
+    | _ -> ());
     !write_off
 
 (* The decoders of a sealed record, and its walk. *)
@@ -1418,7 +1416,7 @@ let build_decoders : type r.
     (runtime -> Input_end.t -> bytes -> int -> r)
     * (runtime -> Input_end.t -> bytes -> int -> r)
     * (bytes -> int -> r) option
-    * (r Types.walk * (string * (cursor -> int)) list) option =
+    * (r Types.walk * (string * (bytes -> int -> int)) list) option =
  fun ~faults ~layout ~n_params (Record r) wire_size_info min_size ~check ->
   let fwd = to_fwd r.readers and checked = to_fwd r.checked_readers in
   let read runtime input_end buf off =
@@ -1683,12 +1681,12 @@ let selected_paths wire_size_info n_params layout ~walk check puts =
 
 (* The check an encoder runs on what it wrote, when the record has any. *)
 let encode_check_of ~scratch ~n_total ~param_base ~param_handles ~populate
-    ~compiled_where struct_fields where =
+    ~faults ~compiled_where struct_fields where =
   if not (has_encode_checks struct_fields where) then None
   else
     Some
       (encode_checker ~scratch ~n_total ~param_base ~param_handles ~populate
-         ~compiled_where)
+         ~faults ~compiled_where)
 
 (* The layout items of a record without parameters, and its size: measured
    by their walk when it has some. *)
@@ -1771,7 +1769,7 @@ let seal : type r.
   let scratch = domain_local_slots n_total in
   let encode_check =
     encode_check_of ~scratch ~n_total ~param_base ~param_handles ~populate
-      ~compiled_where struct_fields r.where
+      ~faults ~compiled_where struct_fields r.where
   in
   let size_of_value =
     build_size_of_value (Array.of_list (List.rev r.size_of_value_rev))
@@ -1802,6 +1800,7 @@ let seal : type r.
     plain_decode;
     walk = Option.map fst walk;
     places = Option.fold ~none:[] ~some:snd walk;
+    prefix = r.prefix;
     encode =
       record_encoder r.name writers wire_size_info size_of_value encode_check;
     wire_size = wire_size_info;
@@ -1814,8 +1813,7 @@ let seal : type r.
     plain_pass = check;
     faults;
     validate =
-      validate_with_bounds ~faults wire_size_info min_size r.param_slots
-        param_base validate_checks;
+      validate_with_bounds ~faults wire_size_info min_size validate_checks;
     validate_ctx;
     check_end;
     validate_sized;
@@ -1826,5 +1824,6 @@ let seal : type r.
     has_checks;
     decode_scratch = scratch;
     param_base;
+    param_slot = param_slot r.param_slots;
     paths = selected_paths wire_size_info n_params layout ~walk check r.puts_rev;
   }

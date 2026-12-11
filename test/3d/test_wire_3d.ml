@@ -922,7 +922,7 @@ let diff_union_sized_codec =
   let open Wire in
   let f_length = Field.v "length" uint8 in
   let f_kind = Field.v "kind" uint8 in
-  let body_size = Expr.(Field.int f_length - int 1) in
+  let body_size = Expr.(Field.ref f_length - int 1) in
   Codec.v "UnionSized"
     (fun length kind body tail -> (length, kind, body, tail))
     Codec.
@@ -932,7 +932,7 @@ let diff_union_sized_codec =
         ( Field.union "body" ~on:f_kind ~casetype:"UnionSizedBody"
             [
               case ~index:(UInt8.v 1)
-                (byte_array ~size:(Field.int f_length))
+                (byte_array ~size:(Field.ref f_length))
                 ~inject:(fun v -> `Known v)
                 ~project:(function `Known v -> Some v | _ -> None);
               default
@@ -957,7 +957,7 @@ let diff_inline_sized_codec =
             (casetype "InlineBody" uint8
                [
                  case ~index:(UInt8.v 1)
-                   (byte_array ~size:Expr.(Field.int f_n - int 2))
+                   (byte_array ~size:Expr.(Field.ref f_n - int 2))
                    ~inject:(fun v -> `A v)
                    ~project:(function `A v -> Some v | _ -> None);
                  case ~index:(UInt8.v 2) uint16be
@@ -1584,21 +1584,21 @@ let test_uses_wire_ctx () =
     "raw module without extern WireCtx" false
     (Wire.Private.Everparse.uses_wire_ctx raw)
 
-(* [locate_3d_exe] is what [Gate.needs_3d_exe] reads, with [BUILD_EVERPARSE=1],
+(* [Wire_3d.tool] is what [Gate.needs_3d_exe] reads, with [BUILD_EVERPARSE=1],
    to find the [3d.exe] an EverParse-dependent case runs, so it is checked
    against the search it documents -- PATH, then the
    [~/.local/everparse/bin] fallback -- resolved here independently of
    [Wire_3d]'s own lookup. *)
-let test_locate_3d_exe () =
+let test_tool () =
   let found name =
     Fmt.kstr Sys.command "command -v %s > /dev/null 2>&1" name = 0
     || Sys.file_exists
          (Filename.concat (Sys.getenv "HOME") (".local/everparse/bin/" ^ name))
   in
   Alcotest.(check bool)
-    "locate_3d_exe agrees with PATH plus the ~/.local/everparse fallback"
+    "tool agrees with PATH plus the ~/.local/everparse fallback"
     (found "everparse-3d.exe")
-    (Option.is_some (Wire_3d.locate_3d_exe ()))
+    (Option.is_some (Wire_3d.tool ()))
 
 let test_main_exists () =
   (* main dispatches on Sys.argv; calling it in tests would exit, so we only
@@ -1974,7 +1974,7 @@ let suite =
       Alcotest.test_case "doc differential wrapped param (needs 3d.exe)" `Quick
         test_doc_differential_wrapped_param;
       Alcotest.test_case "uses_wire_ctx" `Quick test_uses_wire_ctx;
-      Alcotest.test_case "locate_3d_exe" `Quick test_locate_3d_exe;
+      Alcotest.test_case "tool" `Quick test_tool;
       Alcotest.test_case "main exists" `Quick test_main_exists;
       Alcotest.test_case "projection: wire_size matches Codec" `Quick
         test_projection_sizes;

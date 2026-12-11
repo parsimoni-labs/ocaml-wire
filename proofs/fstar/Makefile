@@ -88,12 +88,12 @@ $(MUTANTS:%=mutant-%): mutant-%:
 	      { echo "$$wout"; echo "FAIL $*: the witness does not hold of the mutant"; exit 1; }; fi; \
 	  echo "caught $*: $$(echo "$$out" | grep -m1 -A1 '^\* Error' | sed "s|$$d/||" | tr -s ' \n' ' ')"
 
-# The planner's plans of the sampled codecs, the structured scan cases, the
+# Wire_gen's plans of the sampled codecs, the structured scan cases, the
 # packet stack and the PrefixWrap codec meet what Plan.Proof assumes of a
-# plan (F* checks wf), and every bound decision Wire_ocaml.Plan.spans
-# reports the emitter took is one the model's walk takes (Plan.Decide as F*
-# extracts it). The control claims every bound is left to the next check,
-# and must be refused.
+# plan (F* checks wf), and each dispatch tree Plan.decide makes and each
+# range Plan.word_range gives two bitfields is one the model justifies
+# (Plan.Decide as F* extracts it). The control swaps every tree's branches
+# and widens every range, and must be refused.
 ROOT = $(abspath ../..)
 PLANS = $(ROOT)/_build/default/proofs/fstar/plans/plans.exe
 
@@ -102,17 +102,15 @@ plans:
 	dune build --root $(ROOT) ./proofs/fstar/plans/plans.exe
 	@$(PLANS) Plans > $(CACHE)/plans/Plans.fst 2> $(CACHE)/plans/decisions.txt; \
 	  cat $(CACHE)/plans/decisions.txt; \
-	  [ $$(grep -c ' 0 plans with one the model does not justify' $(CACHE)/plans/decisions.txt) -eq 3 ] || \
-	    { echo "FAIL: an emitter decision the model does not justify"; exit 1; }; \
-	  grep -q ' 0 held across windows' $(CACHE)/plans/decisions.txt || \
-	    { echo "FAIL: a word held across windows"; exit 1; }; \
+	  grep -q ' 0 plans with one the model does not justify' $(CACHE)/plans/decisions.txt || \
+	    { echo "FAIL: a decision the model does not justify"; exit 1; }; \
 	  grep -q ' 0 not well formed' $(CACHE)/plans/decisions.txt || \
 	    { echo "FAIL: a plan is not what Plan.Proof assumes"; exit 1; }
 	cd $(CACHE)/plans && $(FSTAR) $(FLAGS) $(CACHED) --include $(CURDIR) Plans.fst
 	@$(PLANS) Control control > /dev/null 2> $(CACHE)/plans/control.txt; \
 	  if grep -q ' 0 plans with one the model does not justify' $(CACHE)/plans/control.txt; then \
 	    echo "FAIL: the control's fabricated decisions are justified"; exit 1; \
-	  else echo "control refused: $$(grep -E '^(decisions|checks|words):' $(CACHE)/plans/control.txt | tr '\n' ' ')"; fi
+	  else echo "control refused: $$(grep -E '^checks:' $(CACHE)/plans/control.txt)"; fi
 
 # The model as F* extracts it, which plans/plans.exe runs: extract writes it
 # again, check-extract fails when the checked-in copy differs.

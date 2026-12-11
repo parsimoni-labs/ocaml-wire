@@ -3,11 +3,11 @@
     [Wire_ocaml] writes the {e generated} form of a codec: an OCaml module with
     the concepts of the interpreted form, the views of {!Wire.View}, under the
     same names. [check], which answers a view of type [t] or the codec's error,
-    and [decode], [validate] and [encode] are values of the module; each field
-    is a function of a view named after it, its accessor, with [set_<field>]
-    beside it where a store keeps the record valid; and the module has the folds
-    named when it is generated, [fold] by default, each with its iter beside it,
-    [iter] by default. Switching from one form to the other is a rename:
+    and [decode] and [encode] are values of the module; each field is a function
+    of a view named after it, its accessor, with [set_<field>] beside it where a
+    store keeps the record valid; and the module has the folds named when it is
+    generated, [fold] by default, each with its iter beside it, [iter] by
+    default. Switching from one form to the other is a rename:
     [View.check packet buf ~off] is [Space_packet.check buf ~off], and
     [View.get v apid] is [Space_packet.apid v]. {{!modules}The generated module}
     gives the signatures every module meets.
@@ -53,11 +53,11 @@
 
 type target = [ `OCaml | `OxCaml ]
 (** The compiler the generated code is for. [`OxCaml] adds [[@zero_alloc]]
-    checks on [write] and on the check [validate] runs, holds the values its
-    walks read as unboxed [int64_u], and takes some buffers [local]
-    ({!modules}). *)
+    checks on the record write [encode] calls and on the walk [check] runs,
+    holds the values its walks read as unboxed [int64_u], and takes some buffers
+    [local] ({!modules}). *)
 
-type map
+type map = Wire_gen.map
 (** The type for a {!Wire.map} the generated code calls by its OCaml path. *)
 
 val map : string -> typ:string -> 'a Wire.typ -> map
@@ -67,7 +67,7 @@ val map : string -> typ:string -> 'a Wire.typ -> map
 
 (** {1:generating Generating} *)
 
-type 'r fold
+type 'r fold = 'r Wire_gen.fold
 (** The type for the folds of the module of a codec of records ['r]. *)
 
 val fold : ?name:string -> ('f, 'k, 'r) Wire.Codec.fields -> 'r fold
@@ -86,15 +86,18 @@ val fold : ?name:string -> ('f, 'k, 'r) Wire.Codec.fields -> 'r fold
     selected one: a constructor of its variant carrying the view of its body,
     which holds the buffer, or its bytes, a copy or a slice of the buffer. *)
 
-type reduce
+type reduce = Wire_gen.reduce
 (** The type for the reductions of a module. *)
 
 val reduce : ?name:string -> 'a Wire.Reduce.t -> reduce
 (** [reduce ~name r] is the function [name] (defaults to ["reduce"]) of the
     module, {!Wire.View.reduce} of its codec and [r]:
-    [name : ?stride:int -> bytes -> ('a, Error.t * 'a) result]. Its expressions
-    are compiled into the module: the walk of each record hands the fields they
-    read to straight-line code, with no closure of the caller's. *)
+    [name : ?stride:int -> ?offs:int array -> ?lens:int array -> bytes -> ('a,
+     Error.t * 'a) result], the records back to back, in slots of [stride] bytes
+    or in the frames of [lens.(i)] bytes at [offs.(i)], as {!Wire.View.reduce}
+    places them. Its expressions are compiled into the module: the walk of each
+    record hands the fields they read to straight-line code, with no closure of
+    the caller's. *)
 
 type t
 (** The type for the module generated from a codec. *)
@@ -138,11 +141,11 @@ val v :
     for arm64 (NEON) and amd64 (SSE) only.
 
     Each input parameter of [c] ({!Wire.Param.input}) is a labelled argument,
-    after [~off], of [check], [validate], [decode], [encode] and [size], in the
-    carrier of its type; the view holds it. Each output parameter
-    ({!Wire.Param.output}) is an accessor of the view, which runs the actions of
-    the record again: it answers what {!Wire.Param.get} reads once
-    {!Wire.Codec.decode} has set it. [encode] runs no action.
+    after [~off], of [check], [decode], [encode] and [size], in the carrier of
+    its type; the view holds it. Each output parameter ({!Wire.Param.output}) is
+    an accessor of the view, which runs the actions of the record again: it
+    answers what {!Wire.Param.get} reads once {!Wire.Codec.decode} has set it.
+    [encode] runs no action.
 
     Raises [Invalid_argument], naming the field and the reason, for a codec no
     module covers: parameters of a record another holds, a parameter that is not
@@ -175,6 +178,10 @@ val to_mli : t -> string
 (** [to_mli t] is the interface of [to_ml t]: the module's public API, each
     value documented from the codec. On OxCaml it states the modes and the
     [[@zero_alloc]] checks of the implementation. *)
+
+val gen : t -> Wire_gen.t
+(** [gen t] is [t] declared for every language: the same name, codec, folds,
+    reductions, maps and [~simd], which {!Wire_gen.ir} lowers. *)
 
 val main : t list -> unit
 (** [main ts] is a generator's command line, [gen.exe FILE...]. It writes each
@@ -211,8 +218,6 @@ val main : t list -> unit
     - One submodule per codec a field holds, named after that codec ([StackIPv4]
       is [Stack_ipv4]) and written once however many fields hold it. It meets
       {!RECORD} and has the accessors and the writers of its own fields.
-    - [write buf ~off ~f1 ... ~fn] for a codec of constant size, which writes
-      the record of these field values.
 
     An accessor named as a value the module defines ([size], [check], [decode],
     ...) takes a trailing ['_'], as a keyword does.
@@ -223,12 +228,14 @@ val main : t list -> unit
     where its answer is matched, builds neither the view nor its [Ok]; the error
     of a refused record is found out of line. Every accessor and setter takes
     [t @ local], and an accessor of an integer or a presence is [[@zero_alloc]].
-    [validate], [decode], [encode] and [write] of a module that holds a record
-    of constant size take [bytes @ local], so the buffer may be on the caller's
-    stack; [fold], and [validate], [decode] and [encode] of a module that walks
-    its record take their buffer global. A function of a [local] value is no
-    function of a global one, so such a module meets these signatures with those
-    modes, and a test ascribes it to that copy of them. *)
+    [decode] and [encode] of a module that holds a record of constant size take
+    [bytes @ local], so the buffer may be on the caller's stack, and its
+    [encode] takes its record [@ local] where every field is an immediate, so
+    the record a loop builds for it may be on the stack too; [fold], and
+    [decode] and [encode] of a module that walks its record take their buffer
+    global. A function of a [local] value is no function of a global one, so
+    such a module meets these signatures with those modes, and a test ascribes
+    it to that copy of them. *)
 
 (** The records of a codec and their views, which every module and submodule
     has. *)
@@ -255,18 +262,14 @@ module type S = sig
   val min_size : int
   (** [min_size] is the fewest bytes a record takes. *)
 
-  val validate : bytes -> off:int -> (unit, Wire.Error.t) result
-  (** [validate buf ~off] is [Ok ()] if the record at [off] in [buf] passes the
-      codec's checks, and the codec's error otherwise. Raises [Invalid_argument]
-      if [off] is negative. *)
-
   val decode : bytes -> off:int -> (record, Wire.Error.t) result
-  (** [decode buf ~off] is the record at [off] in [buf], or the codec's error.
-      Raises [Invalid_argument] if [off] is negative. *)
+  (** [decode buf ~off] is the record at [off] in [buf], or the error
+      {!Wire.Codec.decode} answers for the same bytes: a negative [off] is an
+      {!Wire.Error.constructor-Unexpected_eof} at [off]. *)
 
   val encode : record -> bytes -> off:int -> unit
   (** [encode r buf ~off] writes [r] at [off] in [buf]. Raises
-      [Invalid_argument] where the codec's encoder does. *)
+      [Invalid_argument] where {!Wire.Codec.encode} does. *)
 end
 
 (** A module of a codec of constant size. *)
@@ -274,9 +277,9 @@ module type FIXED = sig
   include S
 
   val check : bytes -> off:int -> (t, Wire.Error.t) result
-  (** [check buf ~off] is the view of the record at [off] in [buf], as
-      {!Wire.View.check} makes it, or the codec's error. It never raises: a
-      negative [off] or a record [buf] does not hold is an
+  (** [check buf ~off] is the view of the record at [off] in [buf], or the error
+      {!Wire.View.check} answers for the same bytes. It never raises: a negative
+      [off] or a record [buf] does not hold is an
       {!Wire.Error.constructor-Unexpected_eof} at [off]. *)
 end
 
@@ -288,9 +291,9 @@ module type VARIABLE = sig
   val check : ?len:int -> bytes -> off:int -> (t, Wire.Error.t) result
   (** [check ~len buf ~off] is the view of the record at [off] in the [len]
       bytes there (defaults to the bytes from [off] to the end of [buf]), or the
-      codec's error on those bytes. It never raises: a negative [off] or a
-      window [buf] does not hold is an {!Wire.Error.constructor-Unexpected_eof}
-      at [off]. *)
+      error {!Wire.View.check} answers for those bytes. It never raises: a
+      negative [off] or a window [buf] does not hold is an
+      {!Wire.Error.constructor-Unexpected_eof} at [off]. *)
 end
 
 (** The fold [fold] of a module generated with [~folds:[ fold fields ]], and the
@@ -337,23 +340,18 @@ end
 
 (** {1 Private}
 
-    The plan, the outputs and the views a module is written from, and the F*
-    proof of its fold, for [wire.rust] and the Hardcaml backend. Not part of the
-    API: it changes with them. *)
+    The printer, the plan, the outputs and the views a module is written from,
+    and the F* proof of its fold, for the tests and the Hardcaml backend. Not
+    part of the API: it changes with them. *)
 
-(** A reduction as data. *)
-type reduction =
-  | R : 'a Wire.Private.Reduce.t -> reduction  (** The reduction. *)
+(** The printer of a code tree, for the tests that print trees built by hand. *)
+module Print : sig
+  val ml : Wire_gen.Target.t -> Wire_gen.Ir.modl -> string
+  (** [ml target m] is the implementation of [m] for [target]. *)
 
-val reduction : reduce -> string * reduction
-(** [reduction r] is the name of [r] and its reduction. *)
-
-val fold_paths : ?name:string -> string list -> 'r fold
-(** [fold_paths ~name paths] is {!val-fold} of the fields [paths] name, each by
-    the accessor names from the codec down joined with ['.']
-    (["ipv4.tcp.dst_port"]), for the tests and the fuzzers that pick fields of
-    codecs they build. Raises [Invalid_argument] where {!v} does, and for a path
-    that names no field. *)
+  val mli : Wire_gen.Target.t -> Wire_gen.Ir.modl -> string
+  (** [mli target m] is the interface of [ml target m]. *)
+end
 
 val outputs : 'r Wire.Codec.t -> (string * bool) list
 (** [outputs c] is the outputs a fold of [c] hands out, in declaration order:
@@ -420,615 +418,10 @@ module Views : sig
       codec no fold covers. *)
 end
 
-val fstar :
-  ?fields:string list ->
-  codec:string ->
-  'r Wire.Codec.t ->
-  (string * string) list
-(** [fstar ?fields ~codec c] is the F* proof that the fold [fold_step] over the
-    outputs [fields] of [c] answers what the parser EverParse writes for the 3D
-    projection of [c] answers on the same bytes: each F* file of the proof, by
-    name. [<codec>.Step.fst] is [fold_step] and [fold_step_within], from the
-    walk that writes the OCaml, values held as [int64], its operations and loads
-    written as calls into the primitives [WireGen.OCaml], calling the module
-    [<codec>.Visitor], which [<codec>.Visitor.fsti] declares and leaves
-    abstract; [<codec>.Flat.fst] reads the record field by field and proves that
-    reading equal to the parser; [<codec>.StepProof.fst] proves
-    [fold_step_is_3d]: on a window inside the buffer,
-    [fold_step buf off len init] is [S.valid init] applied to the outputs of the
-    value the parser reads from the window's bytes, each as its [int64], or
-    [S.invalid init] where it reads none. [<codec>.OxStep] and
-    [<codec>.OxStepProof] are the same of that module for [~target:`OxCaml],
-    each [int64_u] written as its 64-bit pattern. [<codec>.Frames] and
-    [<codec>.Index] (and [<codec>.OxFrames], [<codec>.OxIndex]) are the walks of
-    a frame of the loops of [fold_step_frames] and [fold_step_index], each a
-    function whose parameters are typed with what the loop ensures of them, and
-    their [Proof] modules prove [frame_is_3d]: such a walk answers what the
-    parser answers on the frame's bytes.
-
-    The proof is checked with the F* and Z3 that ship with EverParse, against
-    the F* module [codec] that 3d.exe writes from the [.3d] of
-    [Wire.Everparse.write ~mode:`Standalone ~name:codec], and the library
-    [proofs/fstar-gen/lib] of this repository. It covers records whose fields
-    are unsigned big-endian integers of up to 32 bits, bitfields of such words,
-    byte arrays of any size, nested codecs, optional codecs of a variable size
-    and codecs in a sized region, with constraints; it raises [Invalid_argument]
-    for any other codec, and for one whose fold holds an output in a mutable
-    local. *)
-
 (** {1 The plan}
 
     The checked plan both generators print, for backends of other languages:
     nodes in the order a codec checks them, over variables unique in the plan.
 *)
-module Plan : sig
-  (** What a failed check raises: a violated constraint, a value no case of a
-      closed enum has, an index past the cases of a lookup, the record's where
-      clause, which only {!where_placed} makes a check of a field. *)
-  type kind = Constraint | Enum of int list | Tag | Where
 
-  type check = { cond : bool Wire.Private.Types.expr; kind : kind }
-  (** A check: what must hold, and what its failure raises. *)
-
-  type output = {
-    id : string;  (** The variable that holds it. *)
-    name : string;  (** As {!outputs} names it. *)
-    is_bool : bool;  (** A presence. *)
-    wire_width : int;  (** Its bits on the wire; 1 for a presence. *)
-    signed : bool;
-    num : Wire.Private.Layout.num option;
-        (** What it is when its field is a 64-bit integer, a float or a [uint]:
-            its value is then the field's bits, of a float too. *)
-  }
-
-  type field = {
-    id : string;  (** The variable that holds its plain value. *)
-    name : string;  (** Its name in the codec; empty when anonymous. *)
-    label : string;
-    offset : int;  (** In its prefix; for a bitfield, its word's. *)
-    store : Wire.Private.Layout.store;
-    checks : check list;  (** In the order the codec runs them. *)
-    enum : (string * int list) option;
-    map : string option;
-    bit : bool;
-        (** Under a {!Wire.bit} [~maps] does not name: its value is [true] where
-            its plain value is not zero. *)
-    default : int64 option;
-        (** The plain value of the default of an optional field with one, the
-            bits of a float: the value it takes where it is absent. *)
-    chosen : (bool Wire.Private.Types.expr * output) option;
-        (** Where the record decides whether such a field is present: the
-            condition, and the presence the walks compute for it. Its bytes are
-            on the wire either way, and the condition chooses between their
-            value and the default. *)
-    output : output option;
-  }
-
-  (** The bytes a field takes of what its window has left: all of them, all of
-      them when each is zero, those up to the first that is zero, that one
-      included, or all of them when each passes a condition over the variable
-      that holds it, a {!Wire.byte_array_where}. *)
-  type tail =
-    | All
-    | Zeros
-    | Nul
-    | Each of string * bool Wire.Private.Types.expr
-
-  type sub = {
-    var : string;  (** The variable that stands for its size. *)
-    path : string list option;
-        (** The field's path, [None] under an anonymous field and for the
-            elements of an array or a repeat. *)
-    codec_id : int;
-    codec_name : string;
-    fixed_size : int option;  (** Its size, when constant. *)
-    codec : Wire.Private.Types.struct_;
-  }
-  (** A record a field holds, in a plan that keeps records apart
-      ({!section-records}). *)
-
-  type node =
-    | Prefix of field list * int
-        (** Fields at constant offsets, and the bytes they span. *)
-    | Span of int Wire.Private.Types.expr  (** Bytes skipped. *)
-    | Gate of bool Wire.Private.Types.expr * output * output list * node list
-        (** An optional field: its condition, its presence, the outputs under it
-            and its nodes. *)
-    | Region of int Wire.Private.Types.expr * bool * node list
-        (** A sized window, [true] when its nodes may use less of it. *)
-    | Test of bool Wire.Private.Types.expr  (** A where clause. *)
-    | Tail of tail * string
-        (** A field that takes the rest of its window, and the variable of its
-            size in bytes: no check of a bound covers it, and none is left to
-            the code after it. *)
-    | Elems of elems  (** The elements of an array or a repeat. *)
-    | Act of act  (** The action of a field, run once the field is checked. *)
-
-  and elems = {
-    size : int Wire.Private.Types.expr;
-        (** Their bytes, checked as a span's; a repeat's budget need not be a
-            whole number of elements, which refuses the record. *)
-    stride : int;  (** The bytes of one element. *)
-    body : node list;
-        (** The nodes of one element, at offsets from its start: fields at
-            constant offsets and where clauses only, over variables of their own
-            that no node outside reads. *)
-    elem : sub option;
-        (** In a plan that keeps records apart, the record each element is. *)
-  }
-
-  and act = {
-    field : field;  (** The field it is on, the last of the prefix before. *)
-    back : int;
-        (** The bytes from the field's start to the end of that prefix. *)
-    sets : string list;
-        (** The output parameters it binds; its locals are read in it only. *)
-    body : stmt list;
-  }
-
-  (** A statement of an action, over the plan's variables. An output parameter
-      and a local of the action are variables a statement binds again, so the
-      code shadows them. *)
-  and stmt =
-    | Bind of string * int Wire.Private.Types.expr
-        (** Binds the variable again. *)
-    | Return of bool Wire.Private.Types.expr
-        (** Ends the action, which fails where the condition does not hold. *)
-    | Abort  (** Fails the action. *)
-    | Cond of bool Wire.Private.Types.expr * stmt list * stmt list
-        (** Runs one of the two lists, then the statements after it. *)
-
-  type arm = {
-    ctor : string;
-    tag : int option;
-    presence : output;
-    span : bool option;
-  }
-  (** A case of a casetype or a union: its constructor, the tag that selects it,
-      [None] for the default, the presence of its gate, and, when its body is a
-      span of bytes, whether that is a slice of the buffer. *)
-
-  type switch = {
-    path : string list option;  (** The field's path. *)
-    on : int Wire.Private.Types.expr;  (** The tag's value. *)
-    tag : field;
-        (** A field of the tag's type: the one a casetype reads just before its
-            body, or, for a union, one in no prefix. *)
-    own : bool;
-        (** [true] for a casetype, [false] for a union, which reads its tag from
-            earlier fields. *)
-    arms : arm list;  (** In the order of their gates. *)
-  }
-  (** A casetype or a union: one {!Gate} per case, mutually exclusive, each
-      holding the body of its case, planned under the field's path followed by
-      the constructor, lower-cased. *)
-
-  type t
-
-  type syntax = {
-    test : bool Wire.Private.Types.expr -> string;
-    value : int Wire.Private.Types.expr -> string;
-    ite : string -> string -> string -> string;
-        (** [ite c a b] is [a] where [c] holds and [b] otherwise. *)
-  }
-  (** How a target writes an action's parts. *)
-
-  val act_ok : syntax -> stmt list -> string
-  (** [act_ok sx stmts] is the condition that holds where the action [stmts]
-      succeeds, ["true"] or ["false"] when the statements alone decide it. The
-      statements after a {!constructor-Cond} are copied into both branches, and
-      a variable they bind is read as the expression it was last bound to on the
-      path. *)
-
-  val act_value : syntax -> string -> stmt list -> string
-  (** [act_value sx v stmts] is the value of the variable [v] where the action
-      [stmts] ends, from the value [v] has where it starts. *)
-
-  val without_acts : t -> t
-  (** [without_acts t] is [t] without its actions, as an encoder checks the
-      record it wrote: [Codec.encode] runs no action. *)
-
-  val inputs : t -> field list
-  (** [inputs t] is the input parameters of [t], in declaration order: each a
-      field whose variable holds its value, named and stored as the parameter
-      is. *)
-
-  val results : t -> field list
-  (** [results t] is the output parameters of [t], as {!inputs}. Each starts at
-      0, as [Codec.env] sets it, and the actions bind it again. *)
-
-  (** What a branch establishes about the plan's variables. *)
-  module Facts : sig
-    type t
-
-    val empty : t
-    (** [empty] establishes nothing. *)
-
-    val assume : t -> bool Wire.Private.Types.expr -> bool -> t
-    (** [assume f e b] adds to [f] that [e] is [b]. *)
-
-    val simplify :
-      t -> bool Wire.Private.Types.expr -> bool Wire.Private.Types.expr
-    (** [simplify f e] is [e] with what [f] decides folded away. *)
-  end
-
-  val v : 'r Wire.Codec.t -> t
-  (** [v c] is the plan of [c]. Raises [Invalid_argument] with the reason for a
-      codec whose shape {!v} refuses; the names a backend spells its outputs
-      with are its own to check. *)
-
-  val nodes : t -> node list
-  (** [nodes t] is the nodes of [t], in the order the codec checks them. *)
-
-  val chooses : node list -> output -> bool
-  (** [chooses nodes p] is [true] when [p] is the condition that chooses the
-      value of a field of [nodes] between its bytes and its default. *)
-
-  val switches : t -> switch list
-  (** [switches t] is the casetypes and unions of [t]. *)
-
-  val case_span : node list -> arm -> int Wire.Private.Types.expr option
-  (** [case_span nodes a] is the size of the bytes of the case [a] of [nodes],
-      when its body is a span. *)
-
-  val switch_of : t -> output -> switch option
-  (** [switch_of t p] is the casetype or union one of whose gates has the
-      presence [p]. *)
-
-  val defaulted : node list -> bool
-  (** [defaulted nodes] is [true] when [nodes] are those of an optional field
-      with a default, whose value is the default where it is absent. *)
-
-  val where_placed : node list -> node list
-  (** [where_placed nodes] is [nodes] in the order 3D checks them, which names
-      the error of a record that fails: each where clause is a {!Where} check of
-      the last field it reads, after that field's own checks, and one that reads
-      no field comes first. *)
-
-  val checked : field -> bool
-  (** [checked f] is [true] when [f] has a check of its own, a {!Where} check
-      aside. *)
-
-  val elems_checked : elems -> bool
-  (** [elems_checked e] is [true] when an element of [e] has a check: one of a
-      field, or a where clause. Elements with none cost their span alone. *)
-
-  val elems_whole : elems -> bool
-  (** [elems_whole e] is [true] when the bytes of [e] are a whole number of
-      elements whatever the input: a constant that is, or elements of one byte.
-      Any other is tested to be one. *)
-
-  (** {2:decisions Decisions}
-
-      What {!v} decides, beyond the plan, that changes which checks the
-      generated code runs or which bytes it reads. The module's walks are
-      written from these decisions, so they are what that code does. *)
-
-  type pos = { var : string option; at : int }
-  (** A position in a window: a variable when the data decides it, plus a
-      constant. *)
-
-  type values = [ `Int | `Int64 | `Int64_u ]
-  (** How a walk holds integer values: on OCaml as [int] in the walk of a
-      generated module's check and as [int64] in its folds, or as [int64_u] on
-      OxCaml. Positions and sizes are [int]. *)
-
-  (** How a span's bound is written. *)
-  type bound =
-    | Next  (** Left to the check of the bytes right after the span. *)
-    | Hoisted
-        (** Checked once before the dispatch whose cases start with it. *)
-    | Checked of {
-        negative : bool;  (** With a test that its size is negative. *)
-        cancelled :
-          (int Wire.Private.Types.expr * int Wire.Private.Types.expr) option;
-            (** As [lhs > rhs], the terms its position and size share cancelled.
-            *)
-      }  (** Checked where it is. *)
-
-  (** Which case of a dispatch runs. *)
-  type choice =
-    | Run of int option  (** The case of that index, or none. *)
-    | If of bool Wire.Private.Types.expr * choice * choice
-        (** A test, and where it leads when it holds and when it does not. *)
-
-  (** Where the code after a dispatch is written. *)
-  type join =
-    | Joined  (** Once, in a local function every case jumps to. *)
-    | Copied  (** Into each case, which keeps what the case established. *)
-
-  (** How a frame loop walks frames shorter than the bytes it leaves unchecked.
-  *)
-  type short_frames =
-    | Apart  (** Through [fold], in a function of their own. *)
-    | Inline  (** Through [fold], in the frame loop's function. *)
-
-  type decision =
-    | Walk of { name : string; values : values; known : int }
-        (** A walk of a record starts in the function [name], with [known] bytes
-            of its window known to be there. *)
-    | Prefix_bound of { at : pos; window : string; bytes : int; tested : bool }
-        (** The run of fields from [at] needs [bytes] bytes of the window
-            [window]; [tested] when a test of its length is written, otherwise
-            the bytes are already known to be there. *)
-    | Span_bound of {
-        size : int Wire.Private.Types.expr;
-        at : pos;
-        window : string;
-        size_var : string;  (** The variable its size is bound to. *)
-        bound : bound;
-      }  (** A span or a region of [size] bytes at [at]. *)
-    | Shared_words of {
-        at : int;
-        constant : bool;  (** The position is a constant of the window. *)
-        lo : int;
-        hi : int;
-        window : string;
-        fields : (int * int) list;
-            (** The offset and the width in bytes of each field a word may hold.
-            *)
-        held : int list;  (** The words loaded before that it reads. *)
-        loads : int list;  (** The words it loads. *)
-      }
-        (** In the [int64] form, the 64-bit words a run of fields at [at] loads
-            once and reads several fields from. Offsets are from the run's
-            address; every word lies in [[lo, hi]]. *)
-    | Word_range of {
-        at : pos;
-        window : string;
-        first : string;
-        second : string;
-        lo : int;
-        hi : int;
-      }
-        (** The checks of the bitfields [first] and [second] of the run at [at]
-            are one test that their word is in [[lo, hi]]. *)
-    | Dispatch of {
-        at : pos;
-        window : string;
-        cases : int;
-        conditions : bool Wire.Private.Types.expr list;
-            (** The condition of each case, in order. *)
-        choice : choice;
-        join : join;
-        hoisted : int Wire.Private.Types.expr option;
-      }
-        (** A run of [cases] optional fields at [at], each tested condition
-            evaluated at most once on a path; with [hoisted], the size of the
-            span every case starts with, whose bound is checked once before. *)
-    | Cut of { name : string; window : string; known : int }
-        (** The rest of a walk is written as the function [name], in the window
-            [window] with [known] bytes known to be there. *)
-    | Frame_loop of {
-        name : string;
-        need : int;
-        frames : int;
-        short : short_frames option;
-        ahead : (string * int * int) list;
-      }
-        (** The loop [name] over frames walks [frames] frames an iteration, each
-            with the [need] bytes of its leading fields known once its stride
-            is; [short] walks the frames shorter than that. An iteration of
-            several frames loads the fields [ahead] of each of them before the
-            first frame's checks: the fields its optional fields are chosen on,
-            so that a mispredicted branch of one frame does not hold back the
-            next frame's choice by a load. Each is the field's variable, its
-            offset from the frame's start and the bytes loaded there. *)
-
-  val pp_decision : Format.formatter -> decision -> unit
-  (** [pp_decision ppf d] prints [d] on one line, its tests as
-      {!Wire.Private.Types.pp_expr} does. *)
-
-  val decisions :
-    ?target:target -> ?folds:'r fold list -> 'r Wire.Codec.t -> decision list
-  (** [decisions ~target ~folds c] is the decisions [to_ml (v ~target ~folds c)]
-      takes, in the order it writes them, each case of an optional field
-      included, with [target] [`OCaml] and no fold by default. A [window] is the
-      variable holding the window's length: the frame's, or a region's size.
-      Raises [Invalid_argument] as {!v} and {!to_ml} do. *)
-
-  val outputs : t -> output list
-  (** [outputs t] is the outputs of [t], in declaration order. *)
-
-  val select : t -> string list option -> output list
-  (** [select t names] is the outputs of [t] that [names] names, as a fold of
-      {!v} does, in declaration order; all of them for [None]. Raises
-      [Invalid_argument] naming a name that no output has. *)
-
-  val slot_depth : int
-  (** [slot_depth] is 4: realistic codecs nest optional fields at most that
-      deep, and up to it immutable bindings are faster on OCaml without flambda.
-  *)
-
-  val slots : t -> output list -> output list
-  (** [slots t outputs] is the outputs among [outputs] under more than
-      {!slot_depth} optional fields nested inside each other, the presence of
-      the innermost included. A walk binds each once, where it starts, to its
-      absent value ([false], zero) in a mutable variable that it assigns where
-      its field is present, so an absent field and the code after one write
-      nothing for them. Any other output is immutable: bound where its field is
-      read, to its absent value where the field is absent, and handed to the
-      code after the field. *)
-
-  val live : t -> output list -> string -> bool
-  (** [live t outputs v] is [true] when a walk handing out [outputs] binds the
-      variable [v]: one of [outputs], or one a check, a size or a condition
-      reads. *)
-
-  val conditions : field -> bool Wire.Private.Types.expr list
-  (** [conditions f] is the conditions of [f]'s checks. *)
-
-  val word_range :
-    field ->
-    field ->
-    ((int * Wire.Private.Types.bitfield_base) * int * int) option
-  (** [word_range f g] is [Some (word, lo, hi)] when [f] is the top bits of the
-      word at [word] (its offset in the prefix and its base), [g] the bits right
-      below, and their checks [f = c] and [g >= d] hold exactly when the word
-      lies in [lo, hi]. A backend that names no failed field can test the word
-      once. *)
-
-  val range : t -> int Wire.Private.Types.expr -> int * int
-  (** [range t e] bounds the values [e] takes, from the ranges of its variables;
-      [(min_int, max_int)] when it cannot tell. *)
-
-  (** What the code at a point of a walk knows: the ranges of the variables,
-      narrowed by the checks passed on the way, and the facts those establish.
-      The arithmetic decisions below are the ones {!v} makes. *)
-  module Scope : sig
-    type plan := t
-    type t
-
-    val v : plan -> t
-    (** [v p] knows the ranges of [p]'s variables and no fact. *)
-
-    val facts : t -> Facts.t
-    (** [facts s] is the facts [s] knows. *)
-
-    val refine : t -> bool Wire.Private.Types.expr list -> t
-    (** [refine s conditions] is [s] after checks of [conditions] passed. *)
-
-    val range : t -> int Wire.Private.Types.expr -> int * int
-    (** [range s e] bounds the values [e] takes, as {!val-range} does with the
-        ranges [s] knows. *)
-
-    val wide : t -> int Wire.Private.Types.expr -> bool
-    (** [wide s e] is [true] when [e] or one of its subexpressions can take a
-        value past the native int, or shifts by its width or more: the code
-        computes it on 64 bits, as unsigned integers, as the codec and 3D do.
-        Any other is plain arithmetic on the native int. *)
-
-    val nonnegative : t -> int Wire.Private.Types.expr -> bool
-    (** [nonnegative s e] is [true] when [e] cannot be negative, by its range or
-        by a passed check comparing the operands of a subtraction. *)
-
-    val forget : plan -> t -> string list -> t
-    (** [forget p s vars] is [s] once an action binds [vars] again: they take
-        back their ranges in [p], and no fact holds any more. *)
-  end
-
-  (** {2 Optional fields}
-
-      A run of optional fields whose conditions exclude each other is one
-      decision tree, which tests each atom of their conditions at most once on a
-      path. *)
-
-  type tree = { tid : int; node : tnode }
-  (** A node of a decision tree; [tid] identifies it. *)
-
-  (** A leaf names the case that runs, or none. *)
-  and tnode =
-    | Leaf of int option
-    | Branch of bool Wire.Private.Types.expr * tree * tree
-
-  val gates :
-    Facts.t ->
-    node list ->
-    (bool Wire.Private.Types.expr * output * output list * node list) list
-    * node list
-  (** [gates f nodes] is the run of optional fields at the head of [nodes] whose
-      conditions, simplified by [f], exclude each other, each with its condition
-      so simplified, and the nodes after the run. *)
-
-  val decide : Facts.t -> (int * bool Wire.Private.Types.expr) list -> tree
-  (** [decide f cases] is the decision tree that picks the first of [cases]
-      whose condition holds, or none. A subtree reached from two paths is one
-      value. *)
-
-  val shared : tree -> (tree -> bool) * (int -> bool)
-  (** [shared t] tells which branches of [t] are reached more than once, and
-      which cases are, so a writer gives each of those one definition. *)
-
-  (** {2:records Records}
-
-      The records the views of a module reach, each planned on its own: in the
-      plan of a record, each record a field of it holds is a {!Span} of a
-      variable standing for its size, so the plan holds the record's own fields
-      only. *)
-
-  (** A named member of a record's view, named as its accessor. *)
-  type member =
-    | Scalar of { name : string; field : field }  (** An integer field. *)
-    | Present of { name : string; presence : output }
-        (** The presence of an optional field that holds no record. *)
-    | Sub of { name : string; sub : sub; presence : output option }
-        (** A record a field holds, with its presence when optional. *)
-    | Bytes of {
-        name : string;
-        label : string;
-        at : bytes_at;
-        slice : bool;
-        uint : Wire.Private.Types.endian option;
-      }
-        (** A named field of bytes, its label, where its bytes are, whether it
-            is a slice rather than a string and, for a [uint_var] whose size the
-            record gives, the byte order of the unsigned integer its bytes hold.
-        *)
-    | Elements of { name : string; label : string; node : node; slice : bool }
-        (** A named array or repeat, its label, its {!Elems} node and whether
-            its elements are slices rather than strings. *)
-    | Choice of {
-        name : string;
-        module_name : string;
-        switch : switch;
-        arms : (arm * body) list;
-      }
-        (** A named casetype or union, the module of the variants of its cases,
-            its {!switch}, and each case with its body. *)
-    | Result of { name : string; field : field }
-        (** An output parameter of the root, as {!results} has it. *)
-
-  (** Where the bytes of a field are: at a constant offset in a prefix, or in a
-      span of the plan. *)
-  and bytes_at = Fixed of field | Sized of node
-
-  (** The body of a case: a scalar, a record, a span of bytes,
-      {!constructor-Fixed} where its size is a literal and {!constructor-Sized}
-      where the fields before the casetype give it, a slice of the buffer when
-      [slice], or nothing. *)
-  and body =
-    | Value of field
-    | Held of sub
-    | Span_bytes of { at : bytes_at; slice : bool }
-    | Nothing
-
-  type record = {
-    id : int;  (** The id of its codec; [-1] for the root. *)
-    codec_name : string;
-    module_name : string option;  (** [None] for the root. *)
-    struct_ : Wire.Private.Types.struct_;
-    plan : t;  (** Its plan, the records it holds kept apart. *)
-    subs : sub list;
-    fixed : int;  (** The bytes at constant offsets a view of it holds. *)
-    fixed_size : int option;
-    members : member list;
-  }
-  (** A record a view reaches. *)
-
-  type records = { root : record; records : record list; size : int option }
-  (** The records of a codec: its root, every record it holds, each once, those
-      a record holds before it, and the codec's size when constant. *)
-
-  val records : ?reserved:string list -> 'r Wire.Codec.t -> records
-  (** [records ?reserved c] is the records the views of [c]'s module reach, with
-      its accessors named as {!Views.v} names them, a name of [reserved] escaped
-      as a keyword is. Raises [Invalid_argument] with the reason for a codec no
-      fold covers. *)
-
-  val settable : record -> (string * field) list
-  (** [settable r] is the fields of [r] a setter writes in place, each with its
-      accessor's name: an integer or a bitfield at a constant offset inside the
-      bytes a view of [r] holds, which no constraint, enum, size, presence or
-      where clause reads. *)
-
-  (** {2:windows Windows}
-
-      A {!Tail} reads up to the end of its window: that of the region around it,
-      or else that of its record, which the view of such a record holds. *)
-
-  val carries_stop : records -> record -> bool
-  (** [carries_stop t r] is [true] when a view of [r] holds the end of its
-      window: [r] has a {!Tail}, or holds a record whose views do. The view of a
-      record it holds ends where the region around that record does, or else
-      where its own does. *)
-end
+module Plan = Wire_gen.Plan

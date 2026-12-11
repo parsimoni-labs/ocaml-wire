@@ -84,6 +84,26 @@ let test_check_action_abort_field () =
     "refused" false
     (accepts codec (Bytes.of_string "\x42") 0)
 
+(* An action knows no offset: its refusal is placed at its field, after a
+   field and in a record that starts at byte 3. *)
+let test_abort_placed_at_field () =
+  let codec =
+    Codec.v "AbortAt"
+      (fun _ v -> v)
+      Codec.
+        [
+          (Field.v "u" uint8 $ fun _ -> UInt8.v 0);
+          Field.v "v" ~action:(Action.on_success [ Action.abort ]) uint8
+          $ Fun.id;
+        ]
+  in
+  match Codec.decode codec (Bytes.of_string "zzz\x01\x42") ~off:3 with
+  | Ok _ -> Alcotest.fail "an aborting action decoded"
+  | Error e ->
+      Alcotest.(check string)
+        "placed at the field" "v@4: field action violated"
+        (Fmt.str "%a" Error.pp e)
+
 let test_get_noaction_ignores_env () =
   (* Passing ~env to get on a field without action is harmless *)
   let cf_v = Codec.(Field.v "v" uint8 $ fun v -> v) in
@@ -146,7 +166,7 @@ let test_check_action_inputparam_noenv () =
   | exception Invalid_argument msg ->
       Alcotest.(check bool)
         "the refusal names the remedy" true (contains ~sub:"?env" msg));
-  let env = Param.bind_by_name "lim2" 4 (Codec.env codec) in
+  let env = Wire.Private.Param.bind_by_name "lim2" 4 (Codec.env codec) in
   let get_v = reader ~env codec cf_v in
   Alcotest.(check int)
     "within the bound the value reads back" 4
@@ -799,6 +819,8 @@ let suite =
         test_check_action_abort_field;
       Alcotest.test_case "action: no action ignores env" `Quick
         test_get_noaction_ignores_env;
+      Alcotest.test_case "action: abort placed at its field" `Quick
+        test_abort_placed_at_field;
       Alcotest.test_case "action: with input param" `Quick
         test_check_action_with_inputparam;
       Alcotest.test_case "action: input param needs an env" `Quick

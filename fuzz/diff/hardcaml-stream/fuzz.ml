@@ -68,7 +68,7 @@ let adapter ~packing ~bytes ~capacity ~max_length label plan oracle =
   let fields =
     List.map
       (fun (o : Wire_ocaml.Plan.output) -> o.name)
-      (Wire_ocaml.Plan.outputs plan)
+      plan.Wire_ocaml.Plan.outputs
   in
   let parts = frame_parts ~packing ~bytes in
   let scan = scan_frame ~bytes ~max_length ~parts label oracle sim in

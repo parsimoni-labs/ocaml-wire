@@ -61,8 +61,9 @@ let print buf =
 
 [buf] comes from an attacker, so no byte makes a decoder raise: bad bytes are
 an [Error], never an exception. [Invalid_argument] means a misuse by the
-program: a negative offset, or a record that [Codec.encode packet p buf ~off]
-would write as bytes {!Wire.Codec.decode} refuses.
+program: a negative offset to an encoder, or a record that
+[Codec.encode packet p buf ~off] would write as bytes {!Wire.Codec.decode}
+refuses. A negative offset to a decoder or a check is an end of input.
 
 {1:views Views: check once, then read and write in place}
 
@@ -164,7 +165,8 @@ one-to-one rename:
   {tr {td [~f:(fun acc apid -> ...)], positional}
       {td [~f:(fun acc ~apid -> ...)], labelled by path}}
   {tr {td [Codec.decode packet buf ~off], the [Error] of [View.check]}
-      {td [Space_packet.decode buf ~off], [Space_packet.validate buf ~off]}}
+      {td [Space_packet.decode buf ~off], the [Error] of
+          [Space_packet.check]}}
 }
 
 A generated module has its own record type and its fields are functions,

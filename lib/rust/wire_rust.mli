@@ -16,7 +16,12 @@
     {v
     let () =
       Wire_rust.(
-        main [ v ~fold:[ "apid" ] Space.packet_codec; v Space.clcw_codec ])
+        main
+          [
+            v ~folds:[ Wire_ocaml.fold Wire.Codec.[ Space.bf_sp_apid ] ]
+              Space.packet_codec;
+            v Space.clcw_codec;
+          ])
     v}
     {v
     (rule
@@ -73,33 +78,37 @@
       buffer and the view's offset. The record still passes its check; a value
       its field cannot hold and a record past the end of [buf] are refused. Any
       other field is written by [encode].
-    - [MIN_SIZE], the fewest bytes a record takes; [validate(buf, off)], which
-      answers the codec's error; [decode(buf, off)], the record as the module's
-      [Record], a field of bytes borrowing [buf]; [encode(r, buf, off)]; and
-      [size(r)], the bytes [encode] writes. Each record a field holds has its
-      [Record] and [size]. A [Record] literal names each field, as the labels of
-      the OCaml [write] do, so [encode] takes the place of [write].
-    - With [~fold], [fold(buf, records, init, invalid, f)], the OCaml [fold]:
-      [records] places the records, [Records::BackToBack],
-      [Records::Slots(stride)] or [Records::Frames(offs, lens)], where the OCaml
-      fold takes [?stride] or [?offs ~lens]; [invalid], an
-      [Option<&mut dyn FnMut(A) -> A>], is its [?invalid]; and
-      [f(acc, x1, ..., xn)] gets the fields [fold] names, positionally in the
-      order of that list, each in its Rust type, an [Option] as in the OCaml
-      fold; Rust has no labelled arguments, so where the OCaml [f] takes
-      [~ipv4_protocol], the Rust closure takes the field at its position and a
-      closure over two fields of one type can swap them. A casetype or a union
-      is the case of the [View] enum of its module its tag selects, the view or
-      the bytes of its body borrowing the record's window. It answers [Ok(acc)],
-      or [Err((e, acc))] at the first record refused with no [invalid]. [f] is a
-      type parameter, so the compiler calls it directly and inlines it. It
-      panics on the misuses the OCaml fold raises [Invalid_argument] on: a
-      stride of 0, offsets and lengths of two lengths, and [invalid] with
-      records back to back.
-    - With [~fold], [for_each(buf, records, invalid, f)], the OCaml [iter]:
-      [fold] with no accumulator, through the same loops. [invalid] is an
-      [Option<&mut dyn FnMut()>] and [f(x1, ..., xn)] gets the fields of [fold];
-      it answers [Ok(())], or [Err(e)] at the first record refused with no
+    - [MIN_SIZE], the fewest bytes a record takes; [validate], which takes the
+      arguments [check] takes and answers the codec's error where [check]
+      refuses the record, the error a [Check] does not hold:
+      [validate(buf, off, len)] that of the [len] bytes at [off], the end of
+      input where [buf] does not hold them; [decode(buf, off)], the record as
+      the module's [Record], a field of bytes borrowing [buf];
+      [encode(r, buf, off)]; and [size(r)], the bytes [encode] writes. Each
+      record a field holds has its [Record] and [size]. A [Record] literal names
+      each field.
+    - For each of [~folds], [fold(buf, records, init, invalid, f)] under the
+      fold's name, the OCaml [fold]: [records] places the records,
+      [Records::BackToBack], [Records::Slots(stride)] or
+      [Records::Frames(offs, lens)], where the OCaml fold takes [?stride] or
+      [?offs ~lens]; [invalid], an [Option<&mut dyn FnMut(A) -> A>], is its
+      [?invalid]; and [f(acc, x1, ..., xn)] gets the fields of the fold,
+      positionally in the order of that list, each in its Rust type, an [Option]
+      as in the OCaml fold; Rust has no labelled arguments, so where the OCaml
+      [f] takes [~ipv4_protocol], the Rust closure takes the field at its
+      position and a closure over two fields of one type can swap them. A
+      casetype or a union is the case of the [View] enum of its module its tag
+      selects, the view or the bytes of its body borrowing the record's window.
+      It answers [Ok(acc)], or [Err((e, acc))] at the first record refused with
+      no [invalid]. [f] is a type parameter, so the compiler calls it directly
+      and inlines it. It panics on the misuses the OCaml fold raises
+      [Invalid_argument] on: a stride of 0, offsets and lengths of two lengths,
+      and [invalid] with records back to back.
+    - Beside each fold, [for_each(buf, records, invalid, f)] (named
+      [<name>_for_each] beside a fold named [<name>]), the OCaml [iter]: the
+      fold with no accumulator, through the same loops. [invalid] is an
+      [Option<&mut dyn FnMut()>] and [f(x1, ..., xn)] gets the fields of the
+      fold; it answers [Ok(())], or [Err(e)] at the first record refused with no
       [invalid]. It is named after [Iterator::for_each], which calls a closure
       on each item; a Rust [iter] answers an iterator.
     - [Error], the codec's error ({!Wire.Error.t}): [at], the absolute offset of
@@ -121,15 +130,15 @@ type t
 
 val v :
   ?name:string ->
-  ?fold:string list ->
+  ?folds:'r Wire_ocaml.fold list ->
   ?reduces:Wire_ocaml.reduce list ->
+  ?maps:Wire_ocaml.map list ->
   'r Wire.Codec.t ->
   t
-(** [v ?name ?fold ?reduces c] is the module of [c], named [name] (default: the
-    name {!Wire_ocaml.v} gives it), with a fold of the fields [fold] names by
-    their paths, the accessor names from the codec down joined with ['.']
-    (["ipv4.tcp.dst_port"]); without [fold] the module has none. Each of
-    [reduces] (defaults to none) is a function of its name,
+(** [v ~name ~folds ~reduces ~maps c] is the module of [c], named [name]
+    (default: the name {!Wire_ocaml.v} gives it), with a function for each of
+    [folds] and of [reduces] (both default to none), declared as for
+    {!Wire_ocaml.v}. Each of [reduces] is a function of its name,
     [name(buf: &[u8], records: Records) -> Result<T, (Error, T)>], with [T] the
     reduction's type, [i64] for an [int], [bool] and tuples, which answers what
     {!Wire.View.reduce} answers. The module never refers to [c].
@@ -137,8 +146,10 @@ val v :
     Raises [Invalid_argument] with the message of {!Wire_ocaml.v} for what it
     refuses, ["Wire_rust"] in place of ["Wire_ocaml"]; and, naming the reason,
     for a codec the walk of {!Wire_ocaml.v} does not cover, an expression Rust
-    cannot spell, a name that is not UTF-8 and two names that would be one Rust
-    name. *)
+    cannot spell, a name that is not UTF-8, two names that would be one Rust
+    name, and any of [maps] (defaults to none): a map's functions are OCaml
+    code, which a Rust module cannot call, and a field under a map [maps] does
+    not name holds its value on the wire, as in {!Wire_ocaml.v}. *)
 
 val name : t -> string
 (** [name t] is the name of [t]'s module: its file is [name t ^ ".rs"]. *)
@@ -150,3 +161,10 @@ val main : t list -> unit
 (** [main ts] is a generator's command line, [gen.exe FILE...]. It writes each
     [FILE], [<name>.rs], the module of [ts] named [<name>]. It exits with status
     2 and a message on a file that names no module of [ts]. *)
+
+(**/**)
+
+val print : Wire_gen.Ir.modl -> string
+(** [print m] is the source of the code tree [m], as {!to_rs} prints the tree
+    {!Wire_gen.ir} lowers, for the tests that print trees built by hand. Raises
+    [Invalid_argument] naming a node Rust cannot spell. *)

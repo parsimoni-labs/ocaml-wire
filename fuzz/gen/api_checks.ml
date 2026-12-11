@@ -40,8 +40,8 @@ let construction_guard_cases label =
             Wire.Field.repeat "Empty" ~size:(Wire.int 1) Wire.empty));
     const_case (label ^ " repeat_seq empty") (fun () ->
         expect_invalid "repeat_seq empty" (fun () ->
-            Wire.Field.repeat_seq "Empty" ~seq:Wire.seq_list ~size:(Wire.int 1)
-              Wire.empty));
+            Wire.Field.repeat_seq "Empty" ~seq:Wire.Private.Types.seq_list
+              ~size:(Wire.int 1) Wire.empty));
   ]
 
 let check_all_zeros_semantic label () =
@@ -340,8 +340,11 @@ let check_param_codec f_meta =
   in
   let env = Wire.Codec.env codec |> Param.bind p_in (UInt8.v 9) in
   check_int "Param.get input" 9 (UInt8.to_int (Param.get env p_in));
-  let env_by_name = Wire.Codec.env codec |> Param.bind_by_name "Limit" 8 in
-  check_int "Param.bind_by_name" 8 (UInt8.to_int (Param.get env_by_name p_in));
+  let env_by_name =
+    Wire.Codec.env codec |> Wire.Private.Param.bind_by_name "Limit" 8
+  in
+  check_int "Wire.Private.Param.bind_by_name" 8
+    (UInt8.to_int (Param.get env_by_name p_in));
   let buf = bytes_of_octets [ 7; 1 ] in
   (match Wire.Codec.decode ~env codec buf ~off:0 with
   | Ok _ -> check_int "Param.get output" 7 (UInt8.to_int (Param.get env p_out))
@@ -393,9 +396,10 @@ let check_metadata_helpers () =
 
 let public_raw_struct () =
   let len_field =
-    Wire.Private.Everparse.Raw.field "Len" ~constraint_:Wire.Expr.true_
+    Wire.Private.Everparse.Raw.field "Len" ~constraint_:(Wire.Expr.bool true)
       ~action:
-        (Wire.Action.on_success [ Wire.Action.return_bool Wire.Expr.true_ ])
+        (Wire.Action.on_success
+           [ Wire.Action.return_bool (Wire.Expr.bool true) ])
       Wire.uint8
   in
   let data_field = Wire.Private.Everparse.Raw.field "Data" Wire.all_bytes in
@@ -598,11 +602,7 @@ let check_write_helpers_once () =
    complementing the round-trip and projection coverage the registry gives. This
    is not a complete mirror of every public symbol: it targets the surfaces with
    non-trivial behaviour worth asserting directly, while the simple scalar
-   round-trips stay in the registry suite. The internal codec helpers
-   ([raw_decode]/[raw_encode], [embed_encode]/[embed_decode], [field_readers],
-   [wire_size_info], the padded blit helpers) are not part of the public facade
-   and are not counted as API coverage; they are only exercised transitively by
-   the round-trip suite. *)
+   round-trips stay in the registry suite. *)
 let api_cases label =
   [
     Alcobar.test_case (label ^ " accessors")

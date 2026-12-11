@@ -198,89 +198,24 @@ let list_elem_pp : type a.
 let is_int_dispatch_typ : type a. a typ -> bool =
  fun typ -> is_int_representable typ
 
-let int32_case_index k =
-  match SInt32.to_int_opt k with
-  | Some index -> index
-  | None ->
-      Fmt.invalid_arg
-        "Wire.casetype: case index %ld does not fit this platform's native int"
-        (SInt32.to_int32 k)
-
-let uint32_case_index k =
-  match UInt32.to_int k with
-  | index -> index
-  | exception (Failure _ | Invalid_argument _) ->
-      let index =
-        UInt32.to_int32 k |> Int64.of_int32 |> Int64.logand 0xFFFF_FFFFL
-      in
-      Fmt.invalid_arg
-        "Wire.casetype: case index %Ld does not fit this platform's native int"
-        index
-
-let uint_var_case_index k =
-  match UInt63.to_int k with
-  | index -> index
-  | exception (Failure _ | Invalid_argument _) ->
-      Fmt.invalid_arg
-        "Wire.casetype: case index %a does not fit this platform's native int"
-        UInt63.pp k
-
-(* Both widths project to 3D's UINT64, so the case label is the unsigned
-   reinterpretation of the eight wire bytes -- which is what [int_of] reads out
-   of them, and what the generated [switch] compares against. *)
-let uint64_case_index k =
-  match UInt64.to_int_opt k with
-  | Some index -> index
-  | None ->
-      Fmt.invalid_arg
-        "Wire.casetype: case index %Lu does not fit this platform's native int"
-        (UInt64.to_int64 k)
-
-let int64_case_index k =
-  match Int64.unsigned_to_int k with
-  | Some index -> index
-  | None ->
-      Fmt.invalid_arg
-        "Wire.casetype: case index %Lu does not fit this platform's native int"
-        k
-
 (* Project a case-branch discriminator value of type ['k] to a 3D constant
    expression. Only called for int-shaped tags; non-int tags don't reach here
    because their casetype field is rewritten away before
-   [casetype_decls_of_struct] walks it.
-
-   [is_int_dispatch_typ] lets an [Enum] through whatever its base, and [enum]
-   takes any base [is_int_representable] accepts, so every integer carrier
-   reachable that way has to be covered here -- the transparent [map] / [where]
-   / [nested] / [apply] wrappers a [variants] or [lookup] base carries
-   included. The match is left exhaustive so a new typ constructor is a
-   compile error rather than a crash on a schema that uses it. *)
-let rec case_index_to_expr : type k. k typ -> k -> packed_expr =
+   [casetype_decls_of_struct] walks it. The label is the integer [int_of]
+   reads, which the decoder dispatches on and the generated [switch] compares
+   against: for a 64-bit tag, the unsigned bit pattern 3D's [UINT64] holds. *)
+let case_index_to_expr : type k. k typ -> k -> packed_expr =
  fun tag_typ k ->
-  match tag_typ with
-  | Uint8 -> Pack_expr (Int (UInt8.to_int k))
-  | Uint16 _ -> Pack_expr (Int (UInt16.to_int k))
-  | Uint32 _ -> Pack_expr (Int (uint32_case_index k))
-  | Uint64 _ -> Pack_expr (Int (uint64_case_index k))
-  | Uint_var _ -> Pack_expr (Int (uint_var_case_index k))
-  | Int8 -> Pack_expr (Int (SInt8.to_int k))
-  | Int16 _ -> Pack_expr (Int (SInt16.to_int k))
-  | Int32 _ -> Pack_expr (Int (int32_case_index k))
-  | Int64 _ -> Pack_expr (Int (int64_case_index k))
-  | Bits _ -> Pack_expr (Int k)
-  | Enum { base; _ } -> case_index_to_expr base k
-  | Map { inner; encode; _ } -> case_index_to_expr inner (encode k)
-  | Where { inner; _ } -> case_index_to_expr inner k
-  | Single_elem { elem; _ } -> case_index_to_expr elem k
-  | Apply { typ; _ } -> case_index_to_expr typ k
-  | Float32 _ | Float64 _ | Unit | All_bytes | All_zeros | Zeroterm
-  | Zeroterm_at_most _ | Array _ | Byte_array _ | Byte_array_where _
-  | Byte_slice _ | Casetype _ | Union _ | Struct _ | Type_ref _
-  | Qualified_ref _ | Codec _ | Optional _ | Optional_or _ | Repeat _ | Der _
-  | Cbor _ ->
-      invalid_arg
-        "Wire.casetype: this tag type carries no integer case index; use a \
-         fixed-width integer, bitfield, or enum tag."
+  if not (is_int_dispatch_typ tag_typ) then
+    invalid_arg
+      "Wire.casetype: this tag type carries no integer case index; use a \
+       fixed-width integer, bitfield, or enum tag."
+  else
+    match int_of tag_typ k with
+    | Some index -> Pack_expr (Int index)
+    | None ->
+        invalid_arg
+          "Wire.casetype: a case index does not fit this platform's native int"
 
 (* Auto-emit a dispatch + wrapper for each [Casetype] used in a struct.
 
