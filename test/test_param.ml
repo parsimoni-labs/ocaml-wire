@@ -44,6 +44,23 @@ let test_input_binding () =
   let env = Codec.env c |> Param.bind p (UInt8.v 42) in
   Alcotest.(check int) "value" 42 (UInt8.to_int (Param.get env p))
 
+let test_foreign_binding () =
+  let p = Param.input "limit" uint8 in
+  let stray = Param.input "stray" uint8 in
+  let f_x =
+    Field.v "x" uint8 ~where:(fun x -> Expr.(Field.ref x <= Param.expr p))
+  in
+  let c = Codec.v "ForeignBinding" (fun x -> x) Codec.[ (f_x $ fun r -> r) ] in
+  let env = Codec.env c in
+  Alcotest.check_raises "bind"
+    (Invalid_argument
+       "Param.bind: parameter \"stray\" does not belong to this environment")
+    (fun () -> ignore (Param.bind stray (UInt8.v 1) env));
+  Alcotest.check_raises "get"
+    (Invalid_argument
+       "Param.get: parameter \"stray\" does not belong to this environment")
+    (fun () -> ignore (Param.get env stray))
+
 let test_wide_input_binding_error () =
   let p = Param.input "wide_limit" uint32 in
   let f_x =
@@ -770,6 +787,8 @@ let suite =
       Alcotest.test_case "output spec" `Quick test_output_spec;
       (* bindings *)
       Alcotest.test_case "input binding" `Quick test_input_binding;
+      Alcotest.test_case "a parameter its codec lacks" `Quick
+        test_foreign_binding;
       Alcotest.test_case "wide input binding error" `Quick
         test_wide_input_binding_error;
       Alcotest.test_case "int64 input binding range" `Quick

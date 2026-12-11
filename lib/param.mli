@@ -35,8 +35,9 @@ type env = Types.param_env
 val bind : ('a, input) t -> 'a -> env -> env
 (** [bind p v env] returns an environment with input [p] set to [v].
 
-    Raises [Invalid_argument] naming [p] if [v] cannot fit the platform's native
-    integer representation used by parameter environments. *)
+    Raises [Invalid_argument] naming [p] if [env]'s codec does not reference
+    [p], or if [v] cannot fit the platform's native integer representation used
+    by parameter environments. *)
 
 val bind_by_name : string -> int -> env -> env
 (** [bind_by_name name v env] binds the input parameter called [name] to the

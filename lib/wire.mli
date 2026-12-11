@@ -141,11 +141,16 @@ module Param : sig
   val bind : ('a, input) t -> 'a -> env -> env
   (** [bind p v env] returns an environment with input [p] set to [v].
 
-      Raises [Invalid_argument] naming [p] if [v] cannot fit the platform's
-      native integer representation used by parameter environments. *)
+      Raises [Invalid_argument] naming [p] if [env]'s codec does not reference
+      [p], or if [v] cannot fit the platform's native integer representation
+      used by parameter environments. *)
 
   val get : env -> ('a, 'k) t -> 'a
-  (** [get env p] reads param [p]. For outputs, call after decode. *)
+  (** [get env p] is the value of [p] in [env]; for an output, read it after
+      decoding.
+
+      Raises [Invalid_argument] naming [p] if [env]'s codec does not reference
+      [p]. *)
 
   val expr : ('a, 'k) t -> int expr
   (** [expr p] returns the expression referencing this param. *)
