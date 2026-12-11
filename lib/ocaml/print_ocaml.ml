@@ -1621,17 +1621,21 @@ and sub_item_ml cx items = function
 
 (* {1 The interface} *)
 
-(* Whether [f] is [portable] on OxCaml: unless it calls the caller's code, a
-   map, [Bytesrw], or a function that does. *)
+(* Whether the function of path [p] is [portable] on OxCaml: unless it
+   calls the caller's code, a map, [Bytesrw], or a function that does. A
+   function is known by its path, [Stack_tcp.of_view] inside [Stack_tcp], and
+   a call from a submodule names one of its own, else one by its path. *)
 let portable items =
-  let rec fns acc (i : Ir.item) =
+  let rec fns scope acc (i : Ir.item) =
     match i with
-    | Fn f -> f :: acc
-    | Rec fs -> List.rev_append fs acc
-    | Sub (_, is) -> List.fold_left fns acc is
+    | Fn f -> (scope, f) :: acc
+    | Rec fs -> List.fold_left (fun acc f -> (scope, f) :: acc) acc fs
+    | Sub (n, is) -> List.fold_left (fns (scope ^ n ^ ".")) acc is
     | Type _ | Record _ | Variant _ -> acc
   in
-  let fns = List.fold_left fns [] items in
+  let fns = List.fold_left (fns "") [] items in
+  let paths = List.map (fun (scope, (f : Ir.fn)) -> scope ^ f.name) fns in
+  let path scope g = if List.mem (scope ^ g) paths then scope ^ g else g in
   let own (f : Ir.fn) =
     List.exists
       (fun (_, (v : Ir.var)) -> match v.ty with Fun _ -> true | _ -> false)
@@ -1645,13 +1649,16 @@ let portable items =
          f.body
   in
   let rec fix bad =
-    let calls bad (f : Ir.fn) =
-      exists (function Ir.Call (g, _) -> List.mem g bad | _ -> false) f.body
+    let calls bad scope (f : Ir.fn) =
+      exists
+        (function Ir.Call (g, _) -> List.mem (path scope g) bad | _ -> false)
+        f.body
     in
     let bad' =
       List.filter_map
-        (fun (f : Ir.fn) ->
-          if List.mem f.name bad || calls bad f then Some f.name else None)
+        (fun (scope, (f : Ir.fn)) ->
+          let p = scope ^ f.name in
+          if List.mem p bad || calls bad scope f then Some p else None)
         fns
     in
     if List.length bad' = List.length bad then bad else fix bad'
@@ -1659,10 +1666,11 @@ let portable items =
   let bad =
     fix
       (List.filter_map
-         (fun (f : Ir.fn) -> if own f then Some f.name else None)
+         (fun (scope, (f : Ir.fn)) ->
+           if own f then Some (scope ^ f.name) else None)
          fns)
   in
-  fun name -> not (List.mem name bad)
+  fun p -> not (List.mem p bad)
 
 let val_text cx ~portable (f : Ir.fn) doc =
   let locals = locals f in
@@ -1683,7 +1691,7 @@ let val_text cx ~portable (f : Ir.fn) doc =
   Fmt.str "val%s %s : %s%s\n(** %s *)\n\n"
     (if cx.ox && List.mem Ir.Zero_alloc f.attrs then "[@zero_alloc]" else "")
     f.name typ
-    (if cx.ox && portable f.name then " @@ portable" else "")
+    (if cx.ox && portable (cx.scope ^ f.name) then " @@ portable" else "")
     doc
 
 (* Whether the printer of a value of type [t] is [portable] on OxCaml: not

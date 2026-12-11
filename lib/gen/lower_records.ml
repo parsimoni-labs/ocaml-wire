@@ -274,13 +274,13 @@ let view_members ~target ~maps all (r : Records.record) =
   let one (m : Records.member) =
     match m with
     | Scalar { name; field } when Records.direct r field ->
-        accessor ~target ~maps ~known:r.fixed ~name field
-    | m -> Lower_views.accessor ~target all r m
+        [ accessor ~target ~maps ~known:r.fixed ~name field ]
+    | m -> Lower_views.accessors ~target all r m
   in
   let setter =
     if target.Target.slices then setter_rs else setter ~known:r.fixed
   in
-  List.map one r.members @ List.map setter (Records.settable r)
+  List.concat_map one r.members @ List.map setter (Records.settable r)
 
 (* What [first_error] raises for the value [x] of [f], after the frame: its
    bitfield's width, its [uint]'s bytes, then its enum's cases. *)

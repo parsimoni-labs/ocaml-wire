@@ -221,6 +221,10 @@ experimental. everparse-asn1 and evercddl verify them.
   native int holds, and OCaml compared it as a negative number, so
   `Param.expr p >= int 0` failed where the C accepted it (@samoht)
 
+- The generated accessor of a field that holds a record answers the record,
+  copied, as `View.get` does, and `sub_<field>` answers its view, as
+  `View.sub` does: write `M.sub_ipv4 v` for `M.ipv4 v` (#673, @samoht)
+
 ### Added
 
 - `Wire.UInt63`, the carrier of `uint` and `uint_var` (#672, @samoht)

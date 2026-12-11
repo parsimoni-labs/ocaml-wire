@@ -275,13 +275,25 @@ module Stack_ipv4 : sig
       {!Bytesrw.Bytes.Slice.eod} where bytes written in its buffer since the
       check move them out of the buffer. *)
 
-  val tcp : t -> Stack_tcp.t option
-  (** [tcp v] is the view of the record [tcp] of the record [v], [None] where it
-      is absent. *)
+  val sub_tcp : t -> Stack_tcp.t option
+  (** [sub_tcp v] is the view of the record the field [tcp] of the record [v]
+      holds, [None] where it is absent. *)
 
-  val udp : t -> Stack_udp.t option
-  (** [udp v] is the view of the record [udp] of the record [v], [None] where it
-      is absent. *)
+  val tcp : t -> Stack_tcp.record option
+  (** [tcp v] is the record the field [tcp] of the record [v] holds, copied from
+      the view {!val-sub_tcp} answers: [None] where it is absent, or where bytes
+      written in its buffer since the check move a part of it out of the buffer.
+  *)
+
+  val sub_udp : t -> Stack_udp.t option
+  (** [sub_udp v] is the view of the record the field [udp] of the record [v]
+      holds, [None] where it is absent. *)
+
+  val udp : t -> Stack_udp.record option
+  (** [udp v] is the record the field [udp] of the record [v] holds, copied from
+      the view {!val-sub_udp} answers: [None] where it is absent, or where bytes
+      written in its buffer since the check move a part of it out of the buffer.
+  *)
 
   val opaque_present : t -> bool
   (** [opaque_present v] is [true] iff the optional field [opaque] is in the
@@ -384,9 +396,15 @@ val src : t -> Bytesrw.Bytes.Slice.t
 val ether_type : t -> Wire_runtime.UInt16.t
 (** [ether_type v] is the field [ether_type] of the record [v]. *)
 
-val ipv4 : t -> Stack_ipv4.t option
-(** [ipv4 v] is the view of the record [ipv4] of the record [v], [None] where it
-    is absent. *)
+val sub_ipv4 : t -> Stack_ipv4.t option
+(** [sub_ipv4 v] is the view of the record the field [ipv4] of the record [v]
+    holds, [None] where it is absent. *)
+
+val ipv4 : t -> Stack_ipv4.record option
+(** [ipv4 v] is the record the field [ipv4] of the record [v] holds, copied from
+    the view {!val-sub_ipv4} answers: [None] where it is absent, or where bytes
+    written in its buffer since the check move a part of it out of the buffer.
+*)
 
 (** {1:values Values} *)
 
