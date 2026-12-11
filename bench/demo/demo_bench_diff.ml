@@ -56,7 +56,7 @@ let verify_of_id id =
       (fun i item ->
         let buf = Bytes.unsafe_to_string item in
         (* Check projected C path vs OCaml *)
-        (match c.packed.test_read buf with
+        (match Wire_diff.read c.packed buf with
         | Wire_diff.Match -> ()
         | Wire_diff.Both_failed ->
             Fmt.failwith "%s: read failed on item %d" c.label i

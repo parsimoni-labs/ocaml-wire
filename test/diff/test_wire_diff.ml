@@ -33,12 +33,12 @@ let test_read_match () =
   let buf = Bytes.create 3 in
   Bytes.set_uint8 buf 0 1;
   Bytes.set_uint16_be buf 1 256;
-  let result = s.Wire_diff.test_read (Bytes.unsafe_to_string buf) in
+  let result = Wire_diff.read s (Bytes.unsafe_to_string buf) in
   Alcotest.(check bool) "match" true (result = Wire_diff.Match)
 
 let test_read_both_failed () =
   let s = mk_schema () in
-  let result = s.Wire_diff.test_read "" in
+  let result = Wire_diff.read s "" in
   Alcotest.(check bool) "both_failed" true (result = Wire_diff.Both_failed)
 
 let test_read_ocaml_override () =
@@ -50,9 +50,7 @@ let test_read_ocaml_override () =
     v ~name:"Override" ~read:c_read ~write:mock_c_write ~project:encode_simple
       ~equal:String.equal ~ocaml_read ()
   in
-  let result =
-    s.Wire_diff.test_read (encode_simple (UInt8.v 7, UInt16.v 1000))
-  in
+  let result = Wire_diff.read s (encode_simple (UInt8.v 7, UInt16.v 1000)) in
   Alcotest.(check bool) "read uses override" true (result = Wire_diff.Match)
 
 let check_result label ~expected ~f s buf =
@@ -61,7 +59,7 @@ let check_result label ~expected ~f s buf =
 let test_write () =
   let s = mk_schema () in
   check_result "write result" ~expected:Wire_diff.Match
-    ~f:(fun s buf -> s.Wire_diff.test_write buf)
+    ~f:(fun s buf -> Wire_diff.write s buf)
     s
     (encode_simple (UInt8.v 7, UInt16.v 1000))
 
@@ -74,13 +72,13 @@ let test_write_ocaml_override () =
       ~equal:String.equal ~ocaml_read ()
   in
   let buf = encode_simple (UInt8.v 7, UInt16.v 1000) in
-  let result = s.Wire_diff.test_write buf in
+  let result = Wire_diff.write s buf in
   Alcotest.(check bool) "write uses override" true (result = Wire_diff.Match)
 
 let test_full_roundtrip () =
   let s = mk_schema () in
   check_result "full_roundtrip result" ~expected:Wire_diff.Match
-    ~f:(fun s buf -> s.Wire_diff.test_roundtrip buf)
+    ~f:(fun s buf -> Wire_diff.roundtrip s buf)
     s
     (encode_simple (UInt8.v 3, UInt16.v 512))
 
@@ -92,14 +90,14 @@ let c_reject_schema name =
 let test_full_roundtrip_c_rejects () =
   check_result "c rejects -> Only_ocaml_ok"
     ~expected:(Wire_diff.Only_ocaml_ok "External write failed")
-    ~f:(fun s buf -> s.Wire_diff.test_roundtrip buf)
+    ~f:(fun s buf -> Wire_diff.roundtrip s buf)
     (c_reject_schema "CReject")
     (encode_simple (UInt8.v 3, UInt16.v 512))
 
 let test_write_c_rejects () =
   check_result "write c rejects -> Only_ocaml_ok"
     ~expected:(Wire_diff.Only_ocaml_ok "External write failed")
-    ~f:(fun s buf -> s.Wire_diff.test_write buf)
+    ~f:(fun s buf -> Wire_diff.write s buf)
     (c_reject_schema "CRejectW")
     (encode_simple (UInt8.v 3, UInt16.v 512))
 
@@ -127,12 +125,12 @@ let mk_projection () =
 let test_projection_read () =
   let s = mk_projection () in
   let buf = "\x09\x12\x34" in
-  let result = s.Wire_diff.test_read buf in
+  let result = Wire_diff.read s buf in
   Alcotest.(check bool) "projection read" true (result = Wire_diff.Match)
 
 let test_projection_roundtrip () =
   check_result "projection roundtrip" ~expected:Wire_diff.Match
-    ~f:(fun s buf -> s.Wire_diff.test_roundtrip buf)
+    ~f:(fun s buf -> Wire_diff.roundtrip s buf)
     (mk_projection ())
     (encode_simple (UInt8.v 7, UInt16.zero))
 
@@ -141,10 +139,10 @@ let test_harness () =
     Wire_diff.harness ~name:"Simple" ~codec:simple_codec ~read:mock_c_read
       ~write:mock_c_write ~project:encode_simple ~equal:String.equal ()
   in
-  Alcotest.(check string) "name" "Simple" s.Wire_diff.name;
-  Alcotest.(check int) "min_size" 3 s.Wire_diff.min_size;
+  Alcotest.(check string) "name" "Simple" (Wire_diff.name s);
+  Alcotest.(check int) "min_size" 3 (Wire_diff.min_size s);
   let buf = "\x01\x01\x00" in
-  let result = s.Wire_diff.test_read buf in
+  let result = Wire_diff.read s buf in
   Alcotest.(check bool) "test_read" true (result = Wire_diff.Match)
 
 let suite =
