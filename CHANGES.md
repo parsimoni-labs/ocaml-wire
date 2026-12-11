@@ -399,7 +399,12 @@ experimental. everparse-asn1 and evercddl verify them.
   3D and C express and which they refused. The visitor's members are `X` and
   `x`, and the later field's index macro is `<NAME>_IDX_X_2`, or the next
   free `_<n>`; the stubs' record labels it `x_2`, as `Wire_ocaml` and
-  `Wire_rust` do (#671, @samoht)
+  `Wire_rust` do. `Wire_fstar` labels such fields as the module does, where
+  its reading refused them. `Everparse.project ~mode:`Ffi` takes a codec
+  with a field one of whose nested paths spells its name, the field `ip_src`
+  beside the codec `ip` and its field `src`, which it refused: the later of
+  the two members is `ip_src_2`, and the stubs read it for that field
+  (#671, @samoht)
 
 - `Codec.encode` of a record that fails several checks names the error
   `Codec.decode` gives for its bytes, the first check 3D runs, where it named

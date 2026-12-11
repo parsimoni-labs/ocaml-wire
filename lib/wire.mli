@@ -2267,8 +2267,12 @@ module Private : sig
         distinct names stay distinct members. *)
 
     val visitor_fields : t -> visitor_field list
-    (** [visitor_fields s] enumerates the named fields of the source struct in
-        declaration order. Returns [[]] for schemas without a source struct. *)
+    (** [visitor_fields s] enumerates the visitor's members in index order: the
+        named fields of the source struct in declaration order and the scalars
+        of the codecs it embeds, named by path. A name or path that spells one
+        of a member before it takes the first of [<path>_2], [<path>_3], ...
+        that no other member takes: [ip_src] then [ip.src] are [ip_src] and
+        [ip_src_2]. Returns [[]] for schemas without a source struct. *)
 
     val visitor_setters : t -> (string * string) list
     (** [visitor_setters s] lists the unique [WireSet*] setters referenced by
@@ -2388,6 +2392,11 @@ module Private : sig
       val field_kinds : struct_ -> (string * ocaml_kind) list
       (** The fields with a visitor member, each with what its member holds. A
           field absent in every record ([~present:false]) has none. *)
+
+      val members : struct_ -> (string * string) list
+      (** [members s] is the visitor member of each field of [s] that has one,
+          by the field's name, as {!visitor_fields} names it: [ip_src_2] for
+          [ip_src] after [ip.src]. It is not escaped ({!visitor_member}). *)
 
       type int_slot = { width : int; endian : endian }
       (** Byte width and order of a whole-byte integer field on the wire. *)

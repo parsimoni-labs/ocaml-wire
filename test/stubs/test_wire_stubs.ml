@@ -350,6 +350,19 @@ let test_ml_labels_apart () =
   labels "done and done_" [ "done"; "done_" ] [ "done_"; "done__" ];
   labels "Done and done" [ "Done"; "done" ] [ "done_"; "done__2" ]
 
+(* A path can spell a field's name: [ip.src] flattens to the member [ip_src],
+   so the field [ip_src] after it is the member [ip_src_2], which the C reads
+   for the label [ip_src]. *)
+let test_spelled_member () =
+  let c =
+    Wire_stubs.Private.to_c_stubs
+      [ Wire.Private.Everparse.Raw.struct_of_codec Stub_codecs.Spelled.codec ]
+  in
+  Alcotest.(check bool)
+    "reads ip_src_2" true
+    (contains ~sub:"args[1] = Val_long(fields.ip_src_2);" c);
+  Alcotest.(check bool) "not ip_src" false (contains ~sub:"fields.ip_src)" c)
+
 (* A label that is a keyword of OCaml, or of OxCaml, is escaped, so the stub
    compiles on either compiler; the C side reads the visitor member, which escapes
    C's keywords on its own. *)
@@ -542,6 +555,22 @@ let () =
   assert (r.Stubs.Folded.x_2 = 2);
   assert (r.Stubs.Folded.done_ = 3);
   assert (r.Stubs.Folded.done__ = 4)
+|}
+    ()
+
+(* A field after a codec one of whose paths spells its name: the stub reads
+   the member [ip_src_2], the field's, not [ip_src], the nested [ip.src]. *)
+let test_e2e_spelled () =
+  e2e ~name:"Spelled"
+    ~codecs:[ Wire_3d.pack Stub_codecs.Spelled.codec ]
+    ~test_ml:
+      {|module S = Stubs.Spelled.Make (Stub_codecs.Spelled)
+
+let () =
+  let buf = Bytes.of_string "\001\002\003" in
+  let r = Result.get_ok (S.parse buf 0) in
+  assert (r.Stubs.Spelled.ip = 0);
+  assert (r.Stubs.Spelled.ip_src = 3)
 |}
     ()
 
@@ -1427,6 +1456,64 @@ int main(void) {
       (capture (Filename.concat dir "span_test"))
   end
 
+(* The members [ip_src], the nested [ip.src], and [ip_src_2], the field
+   [ip_src] declared after it, hold what the codec decodes for each, at the
+   indices their macros name. *)
+let test_e2e_spelled_members () =
+  if not has_3d then ()
+  else begin
+    let codec = Stub_codecs.Spelled.codec in
+    let frame = Bytes.of_string "\001\002\003" in
+    let expected =
+      match Codec.decode codec frame ~off:0 with
+      | Ok ((src, _), ip_src) ->
+          Fmt.str "%d %d" (UInt8.to_int src) (UInt8.to_int ip_src)
+      | Error e -> Alcotest.failf "decode: %a" Error.pp e
+    in
+    let dir = Filename.temp_dir "wire_e2e_spelled" "" in
+    let schema = Everparse.project ~mode:`Ffi codec in
+    Wire_3d.Private.generate_3d ~outdir:dir [ schema ];
+    Wire_3d.Private.run_everparse ~outdir:dir [ schema ];
+    Wire_3d.Private.write_external_typedefs ~outdir:dir [ schema ];
+    Wire_3d.Private.write_fields ~outdir:dir [ schema ];
+    let driver =
+      Fmt.str
+        {c|#include "Spelled.h"
+#include "Spelled_Fields.h"
+#include <string.h>
+#include <stdio.h>
+
+_Static_assert(SPELLED_IDX_IP_SRC == 1, "ip.src");
+_Static_assert(SPELLED_IDX_IP_SRC_2 == 3, "ip_src");
+
+static void eh(EVERPARSE_STRING t, EVERPARSE_STRING f, EVERPARSE_STRING r,
+               uint64_t c, uint8_t *ct, uint8_t *in, uint64_t p) {
+  (void)t; (void)f; (void)r; (void)c; (void)ct; (void)in; (void)p;
+}
+
+int main(void) {
+  uint8_t frame[] = {%a};
+  %s f; memset(&f, 0, sizeof f);
+  if (!EverParseIsSuccess(%s((WIRECTX *) &f, NULL, eh, frame, sizeof frame, 0)))
+    return 1;
+  printf("%%d %%d\n", f.ip_src, f.ip_src_2);
+  return 0;
+}
+|c}
+        Fmt.(list ~sep:comma int)
+        (List.init (Bytes.length frame) (Bytes.get_uint8 frame))
+        (Wire_3d.Private.everparse_name "Spelled" ^ "Fields")
+        (Wire_3d.Private.validator_name "Spelled")
+    in
+    write_file (Filename.concat dir "members.c") driver;
+    Fmt.kstr run
+      "cd %s && cc %s -I . $(ls *.c | grep -v Wrapper) -o spelled_test 2>&1" dir
+      Wire_3d.Private.strict_cc_flags;
+    Alcotest.(check (option string))
+      "ip.src and ip_src, as the codec decodes them" (Some expected)
+      (capture (Filename.concat dir "spelled_test"))
+  end
+
 (* A byte span after a field of variable size, at the top of the record and one
    codec down, reaches the default visitor as the position the validator read
    it at: the C reads the bytes the codec decodes there, in a buffer whose
@@ -1559,6 +1646,8 @@ let suite =
       Alcotest.test_case "name: single word" `Quick test_name_single;
       Alcotest.test_case "field names: labels named apart" `Quick
         test_ml_labels_apart;
+      Alcotest.test_case "field names: a path spells a field's name" `Quick
+        test_spelled_member;
       Alcotest.test_case "field names: keywords" `Quick test_keyword_fields;
       Alcotest.test_case "codec name: keyword" `Quick test_keyword_codec_name;
       Alcotest.test_case "codec names: clash" `Quick test_codec_names_clash;
@@ -1566,6 +1655,8 @@ let suite =
       Alcotest.test_case "e2e: no params" `Slow test_e2e_no_params;
       Alcotest.test_case "e2e: field names that fold alike" `Slow
         test_e2e_folded;
+      Alcotest.test_case "e2e: a path that spells a field's name" `Slow
+        test_e2e_spelled;
       Alcotest.test_case "e2e: offset bounds" `Slow test_e2e_offset_bounds;
       Alcotest.test_case "e2e: constraint" `Slow test_e2e_with_constraint;
       Alcotest.test_case "e2e: a refused record is an error" `Slow
@@ -1578,6 +1669,8 @@ let suite =
         test_e2e_nested_wide;
       Alcotest.test_case "e2e: a nested byte span (visitor vs codec)" `Slow
         test_e2e_nested_bytes;
+      Alcotest.test_case "e2e: members named apart (visitor vs codec)" `Slow
+        test_e2e_spelled_members;
       Alcotest.test_case "e2e: byte spans after a variable-size field" `Slow
         test_e2e_bytes_after_variable;
       Alcotest.test_case "e2e: GC stress under the debug runtime" `Slow

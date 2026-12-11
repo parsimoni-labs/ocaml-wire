@@ -245,6 +245,20 @@ module Folded = struct
         ]
 end
 
+module Spelled = struct
+  type r = (UInt8.t * UInt8.t) * UInt8.t
+
+  let ip =
+    Codec.v "SpelledIp"
+      (fun src dst -> (src, dst))
+      Codec.[ Field.v "src" uint8 $ fst; Field.v "dst" uint8 $ snd ]
+
+  let codec =
+    Codec.v "Spelled"
+      (fun ip src -> (ip, src))
+      Codec.[ Field.v "ip" (codec ip) $ fst; Field.v "ip_src" uint8 $ snd ]
+end
+
 module Absent = struct
   type r = UInt8.t * UInt8.t option * UInt16.t
 
