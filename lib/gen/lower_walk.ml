@@ -14,7 +14,6 @@ module Cuts = Lower_walk_cuts
 
 type target = Lower_walk_terms.target =
   | Field of string
-  | Present of string
   | Case of string
   | Sub of string
   | Node of node
@@ -333,7 +332,7 @@ let rec contains target node =
       List.exists (fun (f : field) -> f.id = id) fields
   | Node n, m when n == m -> true
   | Sub v, Span (T.Ref (T.I, x)) -> x = v
-  | (Present id | Case id), Gate (_, p, _, _) when p.id = id -> true
+  | Case id, Gate (_, p, _, _) when p.id = id -> true
   | Assigned v, Act a -> List.mem v a.sets
   | _, (Gate (_, _, _, body) | Region (_, _, body)) ->
       List.exists (contains target) body
@@ -672,7 +671,6 @@ and place w t node p =
 and place_gate w t (c, (present : output), _, body) p =
   match t with
   | Case id when present.id = id -> w.found w p
-  | Present id when present.id = id -> holds w c (fun w -> w.found w p)
   | _ -> holds w c (fun w -> walk w body p (fun w _ -> w.fail w Bounds))
 
 and step w nodes p k =

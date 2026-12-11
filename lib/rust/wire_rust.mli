@@ -45,34 +45,34 @@
       first. A view borrows the buffer, so its bytes cannot change while it
       lives.
     - Each named field of the record is a method of [View], its accessor, named
-      as the record's field, and the presence of an optional field
-      [<field>_present]. A field's Rust name is its name lower-cased, any
+      as the record's field. A field's Rust name is its name lower-cased, any
       character outside a Rust identifier made [_], prefixed with [f_] where it
       would start with a digit or be the lone [_], and suffixed with [_] where
       it is a Rust keyword of any edition, or one followed by underscores
       ([type] is [type_], [type_] is [type__]). An integer field returns its
       value as the codec's own type, [u16] for a 16-bit integer, [u64] or [i64]
       for one of 64 bits, [u64] for a {!Wire.uint} or a {!Wire.uint_var}, the
-      narrowest unsigned type for a bitfield, and a float [f32] or [f64], 0
-      where the field is absent; a field under a {!Wire.map}, a {!Wire.lookup}
-      or {!Wire.variants} returns its value on the wire, whose index bound or
-      cases the check tests, and one under a {!Wire.bit} the [bool] it decodes
-      to, written as 1 or 0; the presence of an optional field is a [bool]; a
-      field of bytes a [&[u8]] or a [&[u8; N]] of the buffer, one that takes the
-      rest of its bytes those to the end of the view's window or of the region
-      of its record that holds it, and one that ends at a zero byte those before
-      that byte: a view of a record with such a field borrows the bytes of its
-      window, the [len] bytes [check] was given, and the view of a record it
-      holds those of the region around that record; a field that holds a record
-      an [Option] of that record's module's [Record], decoded from its view,
-      [None] where the record is absent, and beside it [sub_<field>] a [Check]
-      of that module, which passes iff the record is present and its fixed bytes
-      lie in the buffer, and answers its [View]; an array or a repeat a [Vec] of
-      its elements, an element that is a record the [View] of that record's
-      module. Each codec a field holds has one module, [captured_ipv4] for the
-      OCaml [Captured_ipv4], with the same members. A field at a constant offset
-      inside the bytes a view holds is one load of an array; any other is placed
-      again from the bytes that place it.
+      narrowest unsigned type for a bitfield, and a float [f32] or [f64]; an
+      optional field returns an [Option] of its value, [None] where it is
+      absent, as {!Wire.View.get} does; a field under a {!Wire.map}, a
+      {!Wire.lookup} or {!Wire.variants} returns its value on the wire, whose
+      index bound or cases the check tests, and one under a {!Wire.bit} the
+      [bool] it decodes to, written as 1 or 0; a field of bytes a [&[u8]] or a
+      [&[u8; N]] of the buffer, one that takes the rest of its bytes those to
+      the end of the view's window or of the region of its record that holds it,
+      and one that ends at a zero byte those before that byte: a view of a
+      record with such a field borrows the bytes of its window, the [len] bytes
+      [check] was given, and the view of a record it holds those of the region
+      around that record; a field that holds a record an [Option] of that
+      record's module's [Record], decoded from its view, [None] where the record
+      is absent, and beside it [sub_<field>] a [Check] of that module, which
+      passes iff the record is present and its fixed bytes lie in the buffer,
+      and answers its [View]; an array or a repeat a [Vec] of its elements, an
+      element that is a record the [View] of that record's module. Each codec a
+      field holds has one module, [captured_ipv4] for the OCaml [Captured_ipv4],
+      with the same members. A field at a constant offset inside the bytes a
+      view holds is one load of an array; any other is placed again from the
+      bytes that place it.
     - [set_<field>(buf, at, x)] writes an integer or a bitfield at a constant
       offset inside the bytes a view holds, which no constraint, enum, size,
       presence or where clause reads, in place, in the record at [at], the

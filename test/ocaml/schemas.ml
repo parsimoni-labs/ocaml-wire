@@ -517,39 +517,54 @@ type sized = UInt32.t * Bytesrw.Bytes.Slice.t option * UInt8.t
 
 (* The high half of [n], whose square needs the 32 bits of [n]'s own type. *)
 let high n = Expr.(Field.ref n lsr int 16)
+let sized_n = Field.v "n" uint32be
+
+let sized_body =
+  Codec.(
+    Field.optional "body"
+      ~present:Expr.(high sized_n * high sized_n <> int 1)
+      (byte_slice ~size:Expr.(high sized_n * high sized_n))
+    $ fun (_, b, _) -> b)
 
 let sized =
-  let n = Field.v "n" uint32be in
   Codec.v "Sized"
     (fun n body tail -> (n, body, tail))
     Codec.
       [
-        (n $ fun (n, _, _) -> n);
-        ( Field.optional "body"
-            ~present:Expr.(high n * high n <> int 1)
-            (byte_slice ~size:Expr.(high n * high n))
-        $ fun (_, b, _) -> b );
+        (sized_n $ fun (n, _, _) -> n);
+        sized_body;
         (Field.v "tail" uint8 $ fun (_, _, t) -> t);
       ]
 
 type skipped = UInt32.t * UInt8.t * UInt8.t option * UInt8.t option
 
+let skipped_n = Field.v "n" uint32be
+let skipped_x = Field.v "x" uint8
+
+let skipped_a =
+  Codec.(
+    Field.optional "a" ~present:Expr.(Field.ref skipped_x = int 4) uint8
+    $ fun (_, _, a, _) -> a)
+
+let skipped_b =
+  Codec.(
+    Field.optional "b"
+      ~present:
+        Expr.(
+          Field.ref skipped_n * Field.ref skipped_n > int max_int
+          && Field.ref skipped_x = int 3)
+      uint8
+    $ fun (_, _, _, b) -> b)
+
 let skipped =
-  let n = Field.v "n" uint32be and x = Field.v "x" uint8 in
   Codec.v "Skipped"
     (fun n x a b -> (n, x, a, b))
     Codec.
       [
-        (n $ fun (n, _, _, _) -> n);
-        (x $ fun (_, x, _, _) -> x);
-        ( Field.optional "a" ~present:Expr.(Field.ref x = int 4) uint8
-        $ fun (_, _, a, _) -> a );
-        ( Field.optional "b"
-            ~present:
-              Expr.(
-                Field.ref n * Field.ref n > int max_int && Field.ref x = int 3)
-            uint8
-        $ fun (_, _, _, b) -> b );
+        (skipped_n $ fun (n, _, _, _) -> n);
+        (skipped_x $ fun (_, x, _, _) -> x);
+        skipped_a;
+        skipped_b;
       ]
 
 type huge = UInt8.t * Bytesrw.Bytes.Slice.t * UInt8.t

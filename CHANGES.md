@@ -242,6 +242,15 @@ experimental. everparse-asn1 and evercddl verify them.
   `x` that holds a record and a field `sub_x` is refused, as `x` and `set_x`
   are (@samoht)
 
+- In a module `Wire_ocaml` or `Wire_rust` generates, the accessor of an
+  optional field answers an option, `None` where the field is absent, as
+  `View.get` does: `M.f v : Wire_runtime.UInt8.t option` in OCaml, `v.f() ->
+  Option<u8>` in Rust. It read 0 (`false` for a bit, empty bytes) where the
+  field was absent, beside `M.f_present v` and `v.f_present()`, which are
+  removed: write `match M.f v with Some x -> ... | None -> ...` for
+  `if M.f_present v then M.f v`. A field with a default (`Field.optional_or`)
+  still answers its value or its default (@samoht)
+
 ### Added
 
 - The size of a case body in `Wire.casetype` or `Field.union` can depend on

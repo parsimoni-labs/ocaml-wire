@@ -21,13 +21,22 @@ module Views = struct
   type t = { module_name : string option; members : member list }
 
   and member =
-    | Int of { name : string; output : string; carrier : string option }
-    | Num of { name : string; output : string; bits : string }
-    | Bool of { name : string; output : string }
+    | Int of {
+        name : string;
+        output : string;
+        carrier : string option;
+        presence : string option;
+      }
+    | Num of {
+        name : string;
+        output : string;
+        bits : string;
+        presence : string option;
+      }
     | Record of { name : string; presence : string option; view : t }
-    | Bytes of { name : string; slice : bool }
-    | Uint of { name : string }
-    | Elements of { name : string }
+    | Bytes of { name : string; slice : bool; presence : string option }
+    | Uint of { name : string; presence : string option }
+    | Elements of { name : string; presence : string option }
     | Cases of { name : string; module_name : string; arms : case list }
 
   and case = {
@@ -69,29 +78,32 @@ module Views = struct
     let global prefix name =
       if prefix = "" then name else prefix ^ "_" ^ name
     in
-    let scalar prefix name (field : field) =
+    let scalar prefix name ?(presence : output option) (field : field) =
       let o = Option.get field.output in
+      let output = global prefix o.name in
+      let presence =
+        Option.map (fun (p : output) -> global prefix p.name) presence
+      in
       match field with
       | { bit = true; _ } ->
-          Int { name; output = global prefix o.name; carrier = Some "Bool" }
+          Int { name; output; carrier = Some "Bool"; presence }
       | { store = Num { kind; bytes; _ }; _ } ->
-          Num
-            { name; output = global prefix o.name; bits = bits_of kind ~bytes }
-      | _ ->
-          Int { name; output = global prefix o.name; carrier = carrier field }
+          Num { name; output; bits = bits_of kind ~bytes; presence }
+      | _ -> Int { name; output; carrier = carrier field; presence }
     in
     let rec view prefix (r : Wire_gen.Records.record) =
+      let output = Option.map (fun (p : output) -> global prefix p.name) in
       {
         module_name = r.module_name;
         members =
           List.filter_map
             (function
-              | Wire_gen.Records.Scalar { name; field } ->
-                  Some (scalar prefix name field)
-              | Wire_gen.Records.Bytes { name; uint = Some _; _ } ->
-                  Some (Uint { name })
-              | Wire_gen.Records.Elements { name; _ } ->
-                  Some (Elements { name })
+              | Wire_gen.Records.Scalar { name; field; presence } ->
+                  Some (scalar prefix name ?presence field)
+              | Wire_gen.Records.Bytes { name; uint = Some _; presence; _ } ->
+                  Some (Uint { name; presence = output presence })
+              | Wire_gen.Records.Elements { name; presence; _ } ->
+                  Some (Elements { name; presence = output presence })
               | Wire_gen.Records.Result _ ->
                   (* An output parameter, which no fold hands out. *)
                   None
@@ -106,7 +118,7 @@ module Views = struct
                         | Wire_gen.Records.Nothing -> None
                         | Value f -> Some (scalar prefix "" f)
                         | Span_bytes { slice; _ } ->
-                            Some (Bytes { name = ""; slice })
+                            Some (Bytes { name = ""; slice; presence = None })
                         | Held sub ->
                             Some
                               (Record
@@ -126,10 +138,8 @@ module Views = struct
                     }
                   in
                   Some (Cases { name; module_name; arms = List.map case arms })
-              | Wire_gen.Records.Bytes { name; slice; _ } ->
-                  Some (Bytes { name; slice })
-              | Present { name; presence } ->
-                  Some (Bool { name; output = global prefix presence.name })
+              | Wire_gen.Records.Bytes { name; slice; presence; _ } ->
+                  Some (Bytes { name; slice; presence = output presence })
               | Sub { name; sub; presence } ->
                   let path = String.concat "_" (Option.get sub.path) in
                   Some

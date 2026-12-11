@@ -2,9 +2,10 @@
 // validate, given the window check takes, answers the error View.check
 // answers on those bytes, "body@2: unexpected EOF: expected 2 bytes, got 1".
 // Over the whole buffer both accept it. Then a field that holds a record:
-// its accessor answers the record decode gives it, and sub_<field> its view.
+// its accessor answers the record decode gives it, and sub_<field> its view;
+// and an optional field answers the option decode gives it.
 
-use schemas::{capture, framed};
+use schemas::{capture, framed, sized};
 
 fn main() {
     let buf = [2u8, 1, 0xAA, 0xBB];
@@ -28,6 +29,22 @@ fn main() {
         Ok(()) => panic!("validate accepts a window past the buffer"),
     }
     held();
+    optional();
+}
+
+// A body of n >> 16 squared bytes, present unless that is 1, then a tail.
+fn optional() {
+    for (n, body) in [(0x0002_0000u32, Some(&[7u8; 4][..])), (0x0001_0000, None)] {
+        let mut b = [7u8; 9];
+        b[..4].copy_from_slice(&n.to_be_bytes());
+        let r = sized::decode(&b, 0).expect("the record");
+        let c = sized::check(&b, 0, b.len());
+        assert!(c.is_ok());
+        let v = c.get();
+        assert_eq!(v.body(), r.body);
+        assert_eq!(v.body(), body);
+        assert_eq!(v.tail(), 7);
+    }
 }
 
 // An Ethernet frame of 54 bytes holding IPv4 and TCP: 10.0.0.1:1234 to
