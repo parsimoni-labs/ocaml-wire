@@ -63,10 +63,24 @@ type endian = Types.endian = Little | Big
 
 type 'a typ = 'a Types.typ
 
-type consumption = Types.consumption
+type consumption = [ `Prefix | `All ]
 (** How a bytes-backed decoder treats input after one value. [`Prefix] accepts a
     leading value and leaves any remaining bytes uninterpreted; [`All] requires
     that value to consume the rest of the supplied input. *)
+
+(** Builder for sequence accumulation (Jsont-style). *)
+type ('elt, 'seq) seq_map = ('elt, 'seq) Types.seq_map =
+  | Seq_map : {
+      empty : 'b;
+      add : 'b -> 'elt -> 'b;
+      finish : 'b -> 'seq;
+      iter : ('elt -> unit) -> 'seq -> unit;
+    }
+      -> ('elt, 'seq) seq_map
+
+type ('a, 'k) case_def = ('a, 'k) Types.case_def
+(** A case of a {!casetype} or a {!Field.union}, made with {!case} or
+    {!default}. *)
 
 type param
 (** Untyped formal parameter declaration. Create via {!val:Param.input} or
@@ -583,7 +597,7 @@ module Field : sig
   val repeat_seq :
     string ->
     ?action:Action.t ->
-    seq:('a, 'seq) Types.seq_map ->
+    seq:('a, 'seq) seq_map ->
     size:int expr ->
     'a typ ->
     'seq t
@@ -596,7 +610,7 @@ module Field : sig
     ?doc:string ->
     on:'k t ->
     casetype:string ->
-    ('a, 'k) Types.case_def list ->
+    ('a, 'k) case_def list ->
     'a t
   (** [union name ~on ~casetype cases] is a field holding one of [cases],
       selected by the value of the earlier field [on]. Unlike {!Wire.casetype},
@@ -878,16 +892,6 @@ val zeroterm_at_most : size:int expr -> string typ
     see [EverParse3d.Prelude.fsti]. Raises [Invalid_argument] on a literal
     [size] that is negative or more than a buffer can hold. *)
 
-(** Builder for sequence accumulation (Jsont-style). *)
-type ('elt, 'seq) seq_map = ('elt, 'seq) Types.seq_map =
-  | Seq_map : {
-      empty : 'b;
-      add : 'b -> 'elt -> 'b;
-      finish : 'b -> 'seq;
-      iter : ('elt -> unit) -> 'seq -> unit;
-    }
-      -> ('elt, 'seq) seq_map
-
 val array : len:int expr -> 'a typ -> 'a list typ
 (** [array ~len t] parses exactly [len] elements of type [t], where [len] is an
     element count, not a byte size. It projects to 3D only when [t] has a fixed
@@ -1007,8 +1011,6 @@ val variants : string -> (string * 'a) list -> 'b typ -> 'a typ
     enumeration. Unlike {!enum}, this converts to proper OCaml values.
 
     [base] may be any integer-valued description, as for {!enum}. *)
-
-type ('a, 'k) case_def = ('a, 'k) Types.case_def
 
 val case :
   ?index:'k ->
