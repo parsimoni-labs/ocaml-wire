@@ -525,7 +525,7 @@ let test_get_case_after_write () =
   let buf = Bytes.of_string "\x09\x02\x00\x00\x00\x07" in
   let v = view tagged buf in
   let body = Codec.(f_body $ snd) in
-  Alcotest.check body_t "checked" (Long (UInt32.of_int 7)) (View.get v body);
+  Alcotest.check body_t "checked" (Long (UInt32.v 7)) (View.get v body);
   Bytes.set_uint8 buf 1 3;
   Alcotest.check body_t "a tag no case has: the first case, its zero"
     (Short UInt16.zero) (View.get v body)

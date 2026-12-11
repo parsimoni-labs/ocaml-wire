@@ -234,7 +234,7 @@ let test_setters () =
         let x = Random.State.int rand (if i = 2 then 32 else 2048) in
         (match i with
         | 0 -> G_mixed.set_a v (UInt16.v (x * 31))
-        | 1 -> G_mixed.set_e v (UInt32.of_int (x * 1_000_003))
+        | 1 -> G_mixed.set_e v (UInt32.v (x * 1_000_003))
         | 2 -> G_mixed.set_g v x
         | _ -> G_mixed.set_h v x);
         let want =

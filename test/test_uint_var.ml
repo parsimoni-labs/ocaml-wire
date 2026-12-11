@@ -1,5 +1,5 @@
 module Uint_var = Wire.Private.Uint_var
-module UInt63 = Wire.Private.UInt63
+module UInt63 = Wire.UInt63
 
 let u63 = Alcotest.testable UInt63.pp ( = )
 

@@ -319,9 +319,7 @@ let test_rest_of_buffer_codec () =
     Codec.v "RestDemo" (fun h d -> (h, d)) Codec.[ f_h $ fst; f_d $ snd ]
   in
   let buf = Bytes.of_string "\x01HELLO" in
-  let env =
-    Codec.env codec |> Param.bind total (SInt32.of_int (Bytes.length buf))
-  in
+  let env = Codec.env codec |> Param.bind total (SInt32.v (Bytes.length buf)) in
   match Codec.decode ~env codec buf ~off:0 with
   | Ok (h, d) ->
       Alcotest.(check int) "header" 1 (UInt8.to_int h);
@@ -833,11 +831,11 @@ let test_encode_uint16_be () =
   Alcotest.(check string) "uint16 be encoding" "\x01\x02" encoded
 
 let test_encode_uint32_le () =
-  let encoded = encode_typ uint32 (UInt32.of_int 0x04030201) in
+  let encoded = encode_typ uint32 (UInt32.v 0x04030201) in
   Alcotest.(check string) "uint32 le encoding" "\x01\x02\x03\x04" encoded
 
 let test_encode_uint32_be () =
-  let encoded = encode_typ uint32be (UInt32.of_int 0x01020304) in
+  let encoded = encode_typ uint32be (UInt32.v 0x01020304) in
   Alcotest.(check string) "uint32 be encoding" "\x01\x02\x03\x04" encoded
 
 let test_encode_array () =
@@ -1089,7 +1087,7 @@ let test_roundtrip_uint16 () =
 let test_roundtrip_uint32 () =
   roundtrip "roundtrip uint32" uint32
     (Alcotest.testable UInt32.pp UInt32.equal)
-    (UInt32.of_int 0x12345678)
+    (UInt32.v 0x12345678)
 
 let test_roundtrip_array () =
   roundtrip "roundtrip array"
@@ -1217,10 +1215,10 @@ let test_enum_over_carrier_base () =
   | Error e -> Alcotest.failf "%a" Error.pp e);
   expect_typ_decode_rejects "unlisted code" closed "\x00\x00\x00\x63";
   expect_typ_encode_rejects "unlisted code" ~names:[ "Code32"; "got 99" ]
-    (fun () -> encode_typ closed (UInt32.of_int 99));
+    (fun () -> encode_typ closed (UInt32.v 99));
   Alcotest.(check string)
     "encode listed code" "\x00\x00\x00\x01"
-    (encode_typ closed (UInt32.of_int 1));
+    (encode_typ closed (UInt32.v 1));
   let open_ = enum_open "Code32" [ ("A", 1); ("B", 2) ] uint32be in
   match decode_typ open_ "\x00\x00\x00\x63" with
   | Ok v ->

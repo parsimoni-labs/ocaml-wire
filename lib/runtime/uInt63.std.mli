@@ -11,17 +11,19 @@ type t = Optint.Int63.t
 val pp : Format.formatter -> t -> unit
 (** Pretty-printer. *)
 
-val check_encode : size:int -> t -> unit
-(** [check_encode ~size v] raises [Invalid_argument] when [v] is negative or
-    needs more than [size] bytes. Truncating it would leave a legal [size]-byte
-    number on the wire that nothing downstream can tell from the one the caller
-    meant. *)
-
 val [@zero_alloc] to_int : t -> int
 (** [to_int t] is the value as a native [int]. Exact on a 64-bit host. *)
 
 val [@zero_alloc] of_int : int -> t
 (** [of_int n] is [n] as a {!type-t}. *)
+
+(**/**)
+
+val check_encode : size:int -> t -> unit
+(** [check_encode ~size v] raises [Invalid_argument] when [v] is negative or
+    needs more than [size] bytes. Truncating it would leave a legal [size]-byte
+    number on the wire that nothing downstream can tell from the one the caller
+    meant. *)
 
 val int_eq : (t, int) Type.eq option
 (** The proof that {!type-t} is [int], on a host whose [int] holds 63 bits. *)

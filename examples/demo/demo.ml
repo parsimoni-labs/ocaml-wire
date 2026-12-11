@@ -66,8 +66,8 @@ let all_ints_default =
     u8 = UInt8.v 0xFF;
     u16 = UInt16.v 0x1234;
     u16be = UInt16.v 0x5678;
-    u32 = UInt32.of_int 0xDEADBEEF;
-    u32be = UInt32.of_int 0xCAFEBABE;
+    u32 = UInt32.v 0xDEADBEEF;
+    u32be = UInt32.v 0xCAFEBABE;
     u64be = UInt64.of_int64 0x0102030405060708L;
   }
 
@@ -251,7 +251,7 @@ let large_mixed_size = Codec.min_size large_mixed_codec
 
 let large_mixed_default =
   {
-    sync = UInt32.of_int 0x1ACFFC1D;
+    sync = UInt32.v 0x1ACFFC1D;
     version = UInt8.v 2;
     type_ = UInt8.v 0;
     spacecraft = UInt16.v 0x01FF;
@@ -259,7 +259,7 @@ let large_mixed_default =
     count = UInt8.v 66;
     offset = UInt16.v 16;
     length = UInt16.v 1024;
-    crc = UInt32.of_int 0xDEADBEEF;
+    crc = UInt32.v 0xDEADBEEF;
     timestamp = UInt64.of_int64 0x0102030405060708L;
   }
 

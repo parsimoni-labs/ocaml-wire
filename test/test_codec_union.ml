@@ -65,7 +65,7 @@ let test_decode () =
          (Bytes.of_string "\x02\xde\xad\xbe\xef\x00\x00\x01\x00\x7e")
          ~off:0)
   in
-  Alcotest.(check bool) "data" true (r.body = `Data (UInt32.of_int 256));
+  Alcotest.(check bool) "data" true (r.body = `Data (UInt32.v 256));
   Alcotest.(check int) "tail" 0x7e (UInt8.to_int r.tail)
 
 let test_roundtrip () =
@@ -81,8 +81,7 @@ let test_roundtrip () =
         (Result.map ignore (View.check packet_codec (Bytes.of_string s) ~off:0)))
     [
       (packet 1 (`Ping (UInt16.v 0x1234)), "\x01\xde\xad\xbe\xef\x12\x34\x7e");
-      ( packet 2 (`Data (UInt32.of_int 7)),
-        "\x02\xde\xad\xbe\xef\x00\x00\x00\x07\x7e" );
+      (packet 2 (`Data (UInt32.v 7)), "\x02\xde\xad\xbe\xef\x00\x00\x00\x07\x7e");
       (packet 9 (`Other (UInt8.v 9, UInt8.v 5)), "\x09\xde\xad\xbe\xef\x05\x7e");
     ]
 

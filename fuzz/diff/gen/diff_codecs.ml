@@ -1273,10 +1273,10 @@ type num_record = {
   u : Wire.UInt64.t;
   i : int64;
   f : float;
-  v : Wire.Private.UInt63.t;
-  w : Wire.Private.UInt63.t;
+  v : Wire.UInt63.t;
+  w : Wire.UInt63.t;
   o : Wire.UInt64.t option;
-  d : Wire.Private.UInt63.t;
+  d : Wire.UInt63.t;
   g : float;
   tail : Wire.UInt8.t;
 }
@@ -1315,8 +1315,8 @@ let num_values r =
     ("u", u64 r.u);
     ("i", Int64.to_int r.i);
     ("f", Int32.to_int (Float32.to_bits r.f) land 0xFFFF_FFFF);
-    ("v", Wire.Private.UInt63.to_int r.v);
-    ("w", Wire.Private.UInt63.to_int r.w);
+    ("v", Wire.UInt63.to_int r.v);
+    ("w", Wire.UInt63.to_int r.w);
     ("o_present", Bool.to_int (Option.is_some r.o));
     ("o", Option.fold ~none:0 ~some:u64 r.o);
     ("g", Int64.to_int (Int64.bits_of_float r.g));

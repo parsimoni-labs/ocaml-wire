@@ -1319,7 +1319,7 @@ let session_codec =
   Codec.v "Session"
     (fun r b -> { recipient = Wire.Private.UInt32.to_int r; rest = b })
     [
-      Codec.( $ ) f_recip (fun s -> Wire.Private.UInt32.of_int s.recipient);
+      Codec.( $ ) f_recip (fun s -> Wire.Private.UInt32.v s.recipient);
       Codec.( $ ) f_rest (fun s -> s.rest);
     ]
 

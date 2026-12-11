@@ -166,9 +166,9 @@ let send t s ~shares ~price =
       message_type = Wire_runtime.UInt8.v (Char.code 'O');
       order_token;
       side = Wire_runtime.UInt8.v (W.opposite (W.side b s));
-      shares = Wire_runtime.UInt32.of_int shares;
+      shares = Wire_runtime.UInt32.v shares;
       stock = W.stock t s;
-      price = Wire_runtime.UInt32.of_int price;
+      price = Wire_runtime.UInt32.v price;
       time_in_force = Wire_runtime.UInt32.zero;
       firm = "WIRE";
       display = Wire_runtime.UInt8.v (Char.code 'Y');

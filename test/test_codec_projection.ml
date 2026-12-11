@@ -239,7 +239,7 @@ let test_casetype_nested_case_body () =
       Alcotest.(check bool)
         "roundtrip" true
         (decode_ok (Codec.decode nest_case_codec buf ~off:0) = v))
-    [ N (SInt32.of_int 12345); U (UInt8.v 7) ]
+    [ N (SInt32.v 12345); U (UInt8.v 7) ]
 
 (* Field.repeat over a fixed byte_array element: a list of n-byte chunks within
    a byte budget. Decodes the list and projects to a single [:byte-size]

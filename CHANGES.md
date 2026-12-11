@@ -128,6 +128,15 @@ experimental. everparse-asn1 and evercddl verify them.
   encoder refuses, or of a codec with input parameters, where it raised
   `Invalid_argument` (@samoht)
 
+- The carriers build a value from an `int` the same way: `UInt32.v`,
+  `SInt32.v` and `UInt64.v` (were `of_int`) raise `Invalid_argument` out of
+  range, as `UInt8.v` and `UInt16.v` do, and `v_opt` answers an option.
+  `UInt32.to_int_opt` joins those of `SInt32` and `UInt64`. `UInt64`'s
+  readers and writers (`le`, `be`, `set_le`, `set_be`) leave the documented
+  API, as the other carriers' have. `Wire.UInt63` is public, the carrier of
+  `uint` and `uint_var`, whose type is now written `UInt63.t` (the same
+  `Optint.Int63.t`) (@samoht)
+
 - The stubs `Wire_stubs` generates answer `(record, Wire.Error.t) result`, with
   the error `View.check` answers, where a refused record, a buffer that cuts
   it or an offset past the buffer raised. `<name>_parse` and `<name>_parse_k`
@@ -525,7 +534,7 @@ experimental. everparse-asn1 and evercddl verify them.
 - `Param.bind` rejects a `uint64`, `int64` or `int32` value that does not fit a
   native integer, where it truncated it (#464, @samoht)
 
-- `SInt32.of_int` and `SInt32.to_int` keep negative values under js_of_ocaml
+- `SInt32.v` and `SInt32.to_int` keep negative values under js_of_ocaml
   (#467, @samoht)
 
 - A negative offset is the end of input to a decoder, as it is to `check`:

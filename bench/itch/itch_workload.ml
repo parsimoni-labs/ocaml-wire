@@ -60,7 +60,7 @@ let stock_directory ~ts locate : Itch.message =
       stock = ticker locate;
       market_category = U8.v (Char.code 'Q');
       financial_status = U8.v (Char.code 'N');
-      round_lot_size = U32.of_int 100;
+      round_lot_size = U32.v 100;
       round_lots_only = U8.v (Char.code 'N');
       issue_classification = U8.v (Char.code 'C');
       issue_subtype = "Z ";
@@ -140,7 +140,7 @@ let fresh_ref g =
 let fresh_match g =
   let x = g.next_match in
   g.next_match <- x + 1;
-  U64.of_int x
+  U64.v x
 
 let rest g ref side price shares locate =
   let i = g.live in
@@ -166,8 +166,8 @@ let add g c =
   let ref = fresh_ref g in
   rest g ref side price n l;
   let stock_locate = U16.v l and timestamp = ts0 g.ts in
-  let order_ref = U64.of_int ref and side = U8.v (Char.code side) in
-  let shares = U32.of_int n and price = U32.of_int price in
+  let order_ref = U64.v ref and side = U8.v (Char.code side) in
+  let shares = U32.v n and price = U32.v price in
   let tracking_number = U16.zero and stock = ticker l in
   if c = 'A' then
     emit g 'A'
@@ -199,8 +199,7 @@ let add g c =
 
 let delete g =
   let i = below g.r g.live in
-  let stock_locate = U16.v g.locates.(i)
-  and order_ref = U64.of_int g.refs.(i) in
+  let stock_locate = U16.v g.locates.(i) and order_ref = U64.v g.refs.(i) in
   remove g i;
   emit g 'D'
     (Order_delete
@@ -213,7 +212,7 @@ let delete g =
 
 let replace g =
   let i = below g.r g.live in
-  let original_order_ref = U64.of_int g.refs.(i) in
+  let original_order_ref = U64.v g.refs.(i) in
   let side = g.sides.(i) and l = g.locates.(i) in
   remove g i;
   let price = pick_price g.r l side and n = pick_shares g.r in
@@ -226,9 +225,9 @@ let replace g =
          tracking_number = U16.zero;
          timestamp = ts0 g.ts;
          original_order_ref;
-         new_order_ref = U64.of_int ref;
-         shares = U32.of_int n;
-         price = U32.of_int price;
+         new_order_ref = U64.v ref;
+         shares = U32.v n;
+         price = U32.v price;
        })
 
 (* An execution ('E', 'C') or a cancel ('X') of part of a resting order: the
@@ -236,8 +235,7 @@ let replace g =
    for a cancel. *)
 let take g c =
   let i = below g.r g.live in
-  let stock_locate = U16.v g.locates.(i)
-  and order_ref = U64.of_int g.refs.(i) in
+  let stock_locate = U16.v g.locates.(i) and order_ref = U64.v g.refs.(i) in
   let tracking_number = U16.zero and timestamp = ts0 g.ts in
   let left = g.shares.(i) and price = g.prices.(i) in
   let n =
@@ -245,7 +243,7 @@ let take g c =
     else max 1 (min (left - 1) (100 * (1 + below g.r 3)))
   in
   if n >= left then remove g i else g.shares.(i) <- left - n;
-  let n = U32.of_int n in
+  let n = U32.v n in
   match c with
   | 'E' ->
       emit g 'E'
@@ -269,7 +267,7 @@ let take g c =
              executed_shares = n;
              match_number = fresh_match g;
              printable = U8.v (Char.code 'Y');
-             execution_price = U32.of_int (price + 100);
+             execution_price = U32.v (price + 100);
            })
   | _ ->
       emit g 'X'
@@ -292,11 +290,11 @@ let trade g =
          stock_locate = U16.v l;
          tracking_number = U16.zero;
          timestamp = ts0 g.ts;
-         order_ref = U64.of_int (fresh_ref g);
+         order_ref = U64.v (fresh_ref g);
          side = U8.v (Char.code side);
-         shares = U32.of_int (pick_shares g.r);
+         shares = U32.v (pick_shares g.r);
          stock = ticker l;
-         price = U32.of_int (pick_price g.r l side);
+         price = U32.v (pick_price g.r l side);
          match_number;
        })
 
@@ -552,9 +550,9 @@ let send t s ~shares ~price =
       message_type = U8.v (Char.code 'O');
       order_token;
       side = U8.v (opposite (side t.book s));
-      shares = U32.of_int shares;
+      shares = U32.v shares;
       stock = stock t s;
-      price = U32.of_int price;
+      price = U32.v price;
       time_in_force = U32.zero;
       firm = "WIRE";
       display = U8.v (Char.code 'Y');

@@ -16,9 +16,9 @@ let test_roundtrip_le () =
 let test_roundtrip_be () =
   check_roundtrip "be roundtrip" ~set:UInt32.set_be ~get:UInt32.be 0xCAFE_BABEl
 
-let test_of_int_refuses_out_of_range () =
-  Alcotest.(check int) "in range" 0xFF (UInt32.to_int (UInt32.of_int 0xFF));
-  Alcotest.(check int) "identity" 42 (UInt32.to_int (UInt32.of_int 42));
+let test_v_refuses_out_of_range () =
+  Alcotest.(check int) "in range" 0xFF (UInt32.to_int (UInt32.v 0xFF));
+  Alcotest.(check int) "identity" 42 (UInt32.to_int (UInt32.v 42));
   (* [-1] used to become the all-ones uint32. Turning a number the field cannot
      hold into a legal one is the coercion this refuses; reinterpreting a bit
      pattern is what [of_int32] is for. *)
@@ -28,10 +28,26 @@ let test_of_int_refuses_out_of_range () =
   if Sys.int_size > 32 then
     List.iter
       (fun n ->
-        match UInt32.of_int n with
-        | v -> Alcotest.failf "of_int %d built %a" n UInt32.pp v
+        match UInt32.v n with
+        | v -> Alcotest.failf "v %d built %a" n UInt32.pp v
         | exception Invalid_argument _ -> ())
       [ -1; UInt32.mask32 + 1; max_int; min_int ];
+  if Sys.int_size > 32 then
+    List.iter
+      (fun n ->
+        Alcotest.(check bool)
+          (Fmt.str "v_opt %d" n) true
+          (Option.is_none (UInt32.v_opt n)))
+      [ -1; UInt32.mask32 + 1; max_int; min_int ];
+  Alcotest.(check (option int))
+    "v_opt 42" (Some 42)
+    (Option.map UInt32.to_int (UInt32.v_opt 42));
+  Alcotest.(check (option int))
+    "to_int_opt 42" (Some 42)
+    (UInt32.to_int_opt (UInt32.v 42));
+  Alcotest.(check bool)
+    "to_int_opt of all-ones" (Sys.int_size > 32)
+    (Option.is_some (UInt32.to_int_opt (UInt32.of_int32 (-1l))));
   Alcotest.(check int64)
     "mask32 low 32 bits" 0xFFFF_FFFFL
     (Int64.logand (Int64.of_int UInt32.mask32) 0xFFFF_FFFFL)
@@ -42,9 +58,9 @@ let test_byte_layout () =
   Alcotest.(check int) "le read" 0x04030201 (UInt32.to_int (UInt32.le buf 0));
   Alcotest.(check int) "be read" 0x01020304 (UInt32.to_int (UInt32.be buf 0));
   let out = Bytes.create 4 in
-  UInt32.set_le out 0 (UInt32.of_int 0x04030201);
+  UInt32.set_le out 0 (UInt32.v 0x04030201);
   Alcotest.(check string) "le write" "\x01\x02\x03\x04" (Bytes.to_string out);
-  UInt32.set_be out 0 (UInt32.of_int 0x01020304);
+  UInt32.set_be out 0 (UInt32.v 0x01020304);
   Alcotest.(check string) "be write" "\x01\x02\x03\x04" (Bytes.to_string out)
 
 (* A value with bit 31 set keeps it: its int32 bit pattern survives even where a
@@ -85,8 +101,8 @@ let suite =
     [
       Alcotest.test_case "roundtrip le" `Quick test_roundtrip_le;
       Alcotest.test_case "roundtrip be" `Quick test_roundtrip_be;
-      Alcotest.test_case "of_int refuses out of range" `Quick
-        test_of_int_refuses_out_of_range;
+      Alcotest.test_case "v refuses out of range" `Quick
+        test_v_refuses_out_of_range;
       Alcotest.test_case "byte layout" `Quick test_byte_layout;
       Alcotest.test_case "high bit preserved" `Quick test_high_bit;
       Alcotest.test_case "boundaries" `Quick test_boundaries;

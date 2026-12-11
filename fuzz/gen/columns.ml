@@ -476,8 +476,7 @@ let len_u16le =
   len_kind "16le" Wire.uint16 ~of_int:Wire.UInt16.v ~to_int:Wire.UInt16.to_int
 
 let len_u32be =
-  len_kind "32" Wire.uint32be ~of_int:Wire.UInt32.of_int
-    ~to_int:Wire.UInt32.to_int
+  len_kind "32" Wire.uint32be ~of_int:Wire.UInt32.v ~to_int:Wire.UInt32.to_int
 
 let len_map8 =
   len_kind "m8"
