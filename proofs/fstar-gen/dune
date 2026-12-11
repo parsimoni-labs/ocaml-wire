@@ -288,6 +288,28 @@
  (action
   (run sh prove.sh codec gen Region)))
 
+(rule
+ (targets used.Folded)
+ (enabled_if
+  (= %{env:BUILD_EVERPARSE=} "1"))
+ (deps
+  (sandbox none)
+  used.lib
+  (glob_files lib/*.fst)
+  ../fstar/Plan.Word.fst
+  ../fstar/Plan.Expr.fst
+  ../fstar/Plan.Values.fst
+  ../../scripts/fstar-gen/prove.exe
+  gen
+  prove.sh
+  (glob_files lib/*.fsti)
+  (env_var EVERPARSE)
+  (env_var WIRE_FSTAR_CACHE)
+  (env_var WIRE_PROVE_TIMEOUT)
+  (env_var WIRE_PROVE_MEMORY))
+ (action
+  (run sh prove.sh codec gen Folded)))
+
 ;; The mutants gen.exe writes, each refused where its NAME.refused says
 ;; (gen.ml says what each changes).
 
@@ -430,6 +452,7 @@
    %{dep:used.Gate}
    %{dep:used.Dispatch}
    %{dep:used.Region}
+   %{dep:used.Folded}
    %{dep:used.IPv4Mutant}
    %{dep:used.ClcwStepMutant}
    %{dep:used.TinyOxMutant}

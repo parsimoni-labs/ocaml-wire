@@ -242,6 +242,7 @@ let bytes_setter schema_name : setter_info =
 
 type slot = {
   member : string;
+  field : string option;
   index : int;
   typ : Types.packed_typ;
   bytes : bool;
@@ -258,10 +259,10 @@ let visitor_member name = Names.escape Names.c_keywords name
 let ctx_struct = Types.struct_ "WireCtx" []
 let ctx_param = Types.mutable_param "ctx" (Types.struct_typ ctx_struct)
 
-let new_slot w name typ ~bytes =
+let new_slot ?field w name typ ~bytes =
   let i = !(w.next) in
   incr w.next;
-  w.slots := { member = name; index = i; typ; bytes } :: !(w.slots);
+  w.slots := { member = name; field; index = i; typ; bytes } :: !(w.slots);
   i
 
 (* How many fields a struct has in 3D: consecutive bitfields packed into one
@@ -427,7 +428,8 @@ let own_slot : type a.
   in
   if stood_for || absent t then []
   else
-    let idx = new_slot w path (Types.Pack_typ t) ~bytes in
+    let field = if top then Some name else None in
+    let idx = new_slot ?field w path (Types.Pack_typ t) ~bytes in
     setter_call w.schema t name idx ~pos
 
 let presence_slot : type a.
@@ -519,20 +521,15 @@ let flatten schema (s : Types.struct_) =
       s.fields
   in
   let slots = List.rev !(w.slots) in
-  (* A path can spell a field's own name ([ip_src] beside [ip.src]): refuse it,
-     as the visitor cannot hold both. Spellings that differ but fold alike are
-     two members, whose macros [Wire_3d] names apart. *)
-  let seen = Hashtbl.create 16 in
-  List.iter
-    (fun sl ->
-      if Hashtbl.mem seen sl.member then
-        Fmt.invalid_arg
-          "Everparse: in %S, two fields flatten to the visitor member %S; \
-           rename one of them"
-          s.name sl.member;
-      Hashtbl.add seen sl.member ())
-    slots;
-  (nested, fields, slots)
+  (* A path can spell a field's own name ([ip_src] beside [ip.src]): the later
+     member takes the first free [ip_src_2], [ip_src_3], ... Spellings that
+     differ but fold alike are two members, whose macros [Wire_3d] names
+     apart. *)
+  let members =
+    List.filter_map Fun.id
+      (Names.apart Fun.id (List.map (fun sl -> Some sl.member) slots))
+  in
+  (nested, fields, List.map2 (fun sl member -> { sl with member }) slots members)
 
 let slot_setter schema sl =
   if sl.bytes then bytes_setter schema
@@ -1075,6 +1072,12 @@ module Raw = struct
             Some (name, ocaml_kind f.field_typ)
         | Some _ | None -> None)
       s.fields
+
+  let members (s : Types.struct_) =
+    let _, _, slots = flatten s.name s in
+    List.filter_map
+      (fun sl -> Option.map (fun f -> (f, sl.member)) sl.field)
+      slots
 
   type int_slot = Types.int_slot = { width : int; endian : Types.endian }
 
