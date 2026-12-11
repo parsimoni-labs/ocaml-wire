@@ -345,8 +345,7 @@ let action =
          Wire.Action.var "local" (Wire.Field.ref f_v);
          Wire.Action.assign out (Wire.Field.ref f_v);
          Wire.Action.if_ (Wire.Expr.bool true)
-           [ Wire.Action.return_bool (Wire.Expr.bool true) ]
-           None;
+           [ Wire.Action.return_bool (Wire.Expr.bool true) ];
        ])
 
 (* Codec whose field [~action] is [Action.abort]: every successful field

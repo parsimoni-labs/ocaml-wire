@@ -225,8 +225,7 @@ let check_if_gate label ~threshold ~input ~expected =
                    Action.assign out (int 0);
                    Action.if_
                      Expr.(Field.ref f_x > int threshold)
-                     [ Action.assign out (int 1) ]
-                     None;
+                     [ Action.assign out (int 1) ];
                  ])
             uint8
         $ fun r -> r.x );
@@ -260,7 +259,7 @@ let test_if_else () =
                    Action.if_
                      Expr.(Field.ref f_x = int 0)
                      [ Action.assign out (int 10) ]
-                     (Some [ Action.assign out (int 20) ]);
+                     ~else_:[ Action.assign out (int 20) ];
                  ])
             uint8
         $ fun r -> r.x );
@@ -288,7 +287,7 @@ let test_if_abort_in_else () =
                  Action.if_
                    Expr.(Field.ref f_x > int 0)
                    [ Action.assign out (Field.ref f_x) ]
-                   (Some [ Action.abort ]);
+                   ~else_:[ Action.abort ];
                ])
           uint8
         $ Fun.id;
@@ -320,9 +319,8 @@ let test_if_nested () =
                        Action.if_
                          Expr.(Field.ref f_x < int 100)
                          [ Action.assign out (int 1) ]
-                         (Some [ Action.assign out (int 2) ]);
-                     ]
-                     None;
+                         ~else_:[ Action.assign out (int 2) ];
+                     ];
                  ])
             uint8
         $ fun r -> r.x );

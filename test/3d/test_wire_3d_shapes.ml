@@ -70,7 +70,7 @@ let test_var_scoping_in_if () =
                  Action.if_
                    Expr.(field_ref f_x > int 100)
                    [ Action.assign out (field_ref f_x) ]
-                   (Some [ Action.assign out (int 0) ]);
+                   ~else_:[ Action.assign out (int 0) ];
                ])
           uint8;
       ]

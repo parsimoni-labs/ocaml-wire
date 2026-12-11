@@ -184,8 +184,9 @@ module Action : sig
   val abort : stmt
   (** Unconditional validation failure. *)
 
-  val if_ : bool expr -> stmt list -> stmt list option -> stmt
-  (** Conditional execution. *)
+  val if_ : ?else_:stmt list -> bool expr -> stmt list -> stmt
+  (** [if_ c t ~else_] runs [t] when [c] holds, else [else_] (default: nothing).
+  *)
 
   val var : string -> int expr -> stmt
   (** Local variable binding inside an action block. *)
