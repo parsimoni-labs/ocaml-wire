@@ -14,31 +14,8 @@ module Names = Wire.Private.Names
 open Rust_ops
 open Rust_tree
 
-(* The name a field was given, from the OCaml label lowering names it by:
-   [type_] is the field [type], escaped for OCaml. *)
-let unlabel s =
-  let n = String.length s in
-  let stem = if n > 0 then String.sub s 0 (n - 1) else s in
-  if
-    n > 0
-    && s.[n - 1] = '_'
-    && Names.escapes (Names.ocaml_keywords @ Names.oxcaml_keywords) stem
-  then stem
-  else s
-
-(* As Wire_rust documents: the field's name, escaped for Rust. *)
-let ident s = Names.rust_ident (unlabel s)
-
-(* The name of an accessor, which Records escapes where it is a value of the
-   OCaml module: Rust's are methods, which no value shadows, and [size] is
-   [size]. *)
-let member s =
-  let module Rc = Wire_gen.Records in
-  let n = String.length s in
-  let reserved = Rc.helper_names @ Rc.root_names @ Rc.sub_names in
-  if n > 1 && s.[n - 1] = '_' && Names.escapes reserved (String.sub s 0 (n - 1))
-  then ident (String.sub s 0 (n - 1))
-  else ident s
+let ident = Wire_gen.Records.rust_name
+let member = Wire_gen.Records.rust_member
 
 (* {1 Literals and types} *)
 

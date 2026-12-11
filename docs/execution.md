@@ -190,8 +190,8 @@ codec is built, so no input can break it.
   decode is the program's: the read hands it the value the bytes hold, or
   the zero of its wire type, and what it raises on them reaches the
   caller.
-  `View.sub`, and the accessor of a field that holds a record, refuse a
-  sub-record those bytes move.
+  `View.sub`, and the generated `sub_<field>` of a field that holds a
+  record, refuse a sub-record those bytes move.
 - **Field order.** Reads and checks run in declaration order, so the error
   names the first bad field. The walk `decode` runs on a record without
   parameters reports the same error as the check pass: it checks the frame,
@@ -431,9 +431,10 @@ OCaml.
 
 Each named integer field is an accessor named after
 it, each optional field that holds no record a presence `<name>_present`,
-and each field that holds a record an accessor that answers the view of
-that record's module, or `None` where the record is absent, one module per
-codec, named after it (`CapturedIPv4` is
+and each field that holds a record an accessor that answers the record,
+copied as `View.get` copies it, and `sub_<name>`, which answers the view of
+that record's module as `View.sub` does, each `None` where the record is
+absent, one module per codec, named after it (`CapturedIPv4` is
 `Captured_ipv4`, written once for the IPv4 and IPv6 fields that hold
 `StackTCP`). Each record is planned on its own (`Wire_gen.Plan.apart`), each
 record a field holds kept as a span of a variable for its size, so an

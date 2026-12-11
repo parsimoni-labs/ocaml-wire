@@ -1,9 +1,10 @@
 // A record of variable size that its window cuts: check refuses it, and
 // validate, given the window check takes, answers the error View.check
 // answers on those bytes, "body@2: unexpected EOF: expected 2 bytes, got 1".
-// Over the whole buffer both accept it.
+// Over the whole buffer both accept it. Then a field that holds a record:
+// its accessor answers the record decode gives it, and sub_<field> its view.
 
-use schemas::framed;
+use schemas::{capture, framed};
 
 fn main() {
     let buf = [2u8, 1, 0xAA, 0xBB];
@@ -26,4 +27,43 @@ fn main() {
         }
         Ok(()) => panic!("validate accepts a window past the buffer"),
     }
+    held();
+}
+
+// An Ethernet frame of 54 bytes holding IPv4 and TCP: 10.0.0.1:1234 to
+// 10.0.0.2:80, unfragmented.
+fn held() {
+    let mut b = [0u8; 54];
+    b[12] = 0x08;
+    b[14] = 0x45;
+    b[17] = 40;
+    b[18] = 0x12;
+    b[19] = 0x34;
+    b[20] = 0x40;
+    b[22] = 64;
+    b[23] = 6;
+    b[26..30].copy_from_slice(&[10, 0, 0, 1]);
+    b[30..34].copy_from_slice(&[10, 0, 0, 2]);
+    b[34..36].copy_from_slice(&1234u16.to_be_bytes());
+    b[36..38].copy_from_slice(&80u16.to_be_bytes());
+    b[46] = 0x50;
+    let r = capture::decode(&b, 0).expect("the frame");
+    let c = capture::check(&b, 0, b.len());
+    assert!(c.is_ok());
+    let v = c.get();
+    assert_eq!(v.ipv4(), r.ipv4);
+    assert_eq!(v.ipv6(), r.ipv6);
+    assert!(v.ipv4().is_some() && v.ipv6().is_none());
+    assert!(!v.sub_ipv6().is_ok());
+    let i = v.sub_ipv4();
+    assert!(i.is_ok());
+    let i = i.get();
+    let ip = r.ipv4.unwrap();
+    assert_eq!((i.src(), i.dst(), i.protocol()), (ip.src, ip.dst, ip.protocol));
+    assert_eq!(i.tcp(), ip.tcp);
+    let t = i.sub_tcp();
+    assert!(t.is_ok());
+    let tcp = ip.tcp.unwrap();
+    assert_eq!((t.get().src_port(), t.get().dst_port()), (tcp.src_port, tcp.dst_port));
+    assert_eq!((tcp.src_port, tcp.dst_port), (1234, 80));
 }

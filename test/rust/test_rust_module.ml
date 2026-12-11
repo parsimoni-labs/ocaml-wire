@@ -52,12 +52,15 @@ let test_shape () =
   Alcotest.(check bool) "no write" false (contains src "pub fn write(")
 
 (* A codec of variable size checks a window, and has a module per record a
-   field holds, which an accessor answers as a check. *)
+   field holds, whose view [sub_<field>] answers as a check and whose record
+   the accessor of the field answers. *)
 let test_variable () =
   let src = rs Packet_stack.capture in
   let has = has "capture" src in
   has "pub fn check(buf: &[u8], off: usize, len: usize) -> Check<'_> {";
-  has "pub fn ipv4(&self) -> captured_ipv4::Check<'a> {";
+  has "pub fn sub_ipv4(&self) -> captured_ipv4::Check<'a> {";
+  has "pub fn ipv4(&self) -> Option<captured_ipv4::Record<'a>> {";
+  has "match (*self).sub_ipv4().0 {";
   has "pub mod captured_ipv4 {";
   has "pub fn decode(buf: &[u8], off: usize) -> Result<Record<'_>, Error>";
   has "    pub ipv4: Option<captured_ipv4::Record<'a>>,"
@@ -84,7 +87,7 @@ let test_tails () =
   has
     "Some(tails_body::View { buf: buf, off: ((*self).off + e), head: head(buf, \
      ((*self).off + e)), stop: (((*self).off + e) + (e_1 - e)) })";
-  has "let body = match v.body().0 {";
+  has "let body = match v.sub_body().0 {";
   has "match tails_body::of_view(s) {";
   has "Kind::MissingTerminator";
   has "Kind::NonZeroPadding"

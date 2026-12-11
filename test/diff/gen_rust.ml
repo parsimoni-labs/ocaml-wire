@@ -46,6 +46,13 @@ let accessor (r : V.record) (m : V.member) =
   | Choice { switch; _ } -> ident (name_of r (List.hd (Option.get switch.path)))
   | Result { field; _ } -> ident field.name
 
+(* The Rust accessor of the view a record field holds, the method the Rust
+   module names the OCaml [sub_<name>]. *)
+let sub_accessor (m : V.member) =
+  match m with
+  | Sub { name; _ } -> V.rust_member (V.sub_name name)
+  | _ -> invalid_arg "sub_accessor: not a record field"
+
 (* The Rust variant of each case of a casetype or a union, as {!Wire_rust}
    names it: the constructor in CamelCase. *)
 let variants (arms : (P.arm * V.body) list) =
@@ -248,7 +255,7 @@ let view_glue (all : V.t) full =
                   pr "res[%d] = %d;" (idx (global prefix o.name)) k)
                 presence
             in
-            pr "let k = %s.%s();" var (accessor r m);
+            pr "let k = %s.%s();" var (sub_accessor m);
             pr "if k.is_ok() {";
             pr "let %s = k.get();" v;
             present 1;

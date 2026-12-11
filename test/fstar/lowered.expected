@@ -130,7 +130,8 @@ Gate OCaml
   refused: printed
   check: printed, CheckProof
   tag: printed
-  o: printed
+  sub_o: printed
+  o: refused, Named Inner.record: the type it names is not printed, refused for its own node
   x: printed
   of_view: refused, Named record: the type it names is not printed, refused for its own node
   encode_at: refused, Named record: the type it names is not printed, refused for its own node
@@ -170,7 +171,8 @@ Gate OxCaml
   refused: printed
   check: printed, OxCheckProof
   tag: printed
-  o: printed
+  sub_o: printed
+  o: refused, Named Inner.record: the type it names is not printed, refused for its own node
   x: printed
   of_view: refused, Named record: the type it names is not printed, refused for its own node
   encode_at: refused, Named record: the type it names is not printed, refused for its own node
@@ -211,7 +213,8 @@ Region OCaml
   check: printed, CheckProof
   tag: printed
   len: printed
-  o: printed
+  sub_o: printed
+  o: refused, Named Inner.record: the type it names is not printed, refused for its own node
   x: printed
   of_view: refused, Named record: the type it names is not printed, refused for its own node
   encode_at: refused, Named record: the type it names is not printed, refused for its own node
@@ -253,7 +256,8 @@ Region OxCaml
   check: printed, OxCheckProof
   tag: printed
   len: printed
-  o: printed
+  sub_o: printed
+  o: refused, Named Inner.record: the type it names is not printed, refused for its own node
   x: printed
   of_view: refused, Named record: the type it names is not printed, refused for its own node
   encode_at: refused, Named record: the type it names is not printed, refused for its own node

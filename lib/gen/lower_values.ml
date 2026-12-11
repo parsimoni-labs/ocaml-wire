@@ -89,8 +89,15 @@ type vals = {
   accessors : Ir.fn list;
 }
 
+(* The accessor [of_view] reads the member [m] through: a record a field
+   holds through its view, [sub_<field>], which the accessor of the record
+   copies. *)
+let accessor_name = function
+  | R.Sub { name; _ } -> R.sub_name name
+  | m -> R.member_name m
+
 let accessor_ty vc m =
-  let n = R.member_name m in
+  let n = accessor_name m in
   match List.find_opt (fun (f : Ir.fn) -> f.name = n) vc.accessors with
   | Some f -> f.ret
   | None -> fail "the accessor %s" n
@@ -107,7 +114,7 @@ let record_of md s =
 (* The type of the field [l] of type [typ] and its value from the view [v]. *)
 let rec value : type a. vals -> Ir.t -> string -> a T.typ -> Ir.ty * Ir.t =
  fun vc v l typ ->
-  let acc m = Ir.Call (R.member_name m, [ (Pos, v) ]) in
+  let acc m = Ir.Call (accessor_name m, [ (Pos, v) ]) in
   match choice_of vc.r l with
   | Some (R.Choice { module_name = md; switch = sw; arms; _ } as m) ->
       let arm (a, body) =
@@ -137,7 +144,7 @@ let rec value : type a. vals -> Ir.t -> string -> a T.typ -> Ir.ty * Ir.t =
 and value_of : type a. vals -> Ir.t -> string -> a T.typ -> Ir.ty * Ir.t =
  fun vc v l typ ->
   let missing () = fail "no accessor for %s" l in
-  let acc m = Ir.Call (R.member_name m, [ (Pos, v) ]) in
+  let acc m = Ir.Call (accessor_name m, [ (Pos, v) ]) in
   let read m = (accessor_ty vc m, acc m) in
   match typ with
   | T.Optional { inner; _ } -> (

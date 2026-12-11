@@ -144,18 +144,18 @@ let flow_view buf (offs : int array) (lens : int array) =
 
 (* wire.ocaml check/view: the views the scanner of [Packet_stack.capture]
    writes. [check] makes every check of the frame once; each sub-record is
-   then entered through the accessor of its field, which tests its presence
-   and places it again, and each field read by its accessor. *)
+   then entered through the [sub_<field>] of its field, which tests its
+   presence and places it again, and each field read by its accessor. *)
 module S = G_capture
 
 let check_ipv4 ip =
   let ports =
-    match S.Captured_ipv4.tcp ip with
+    match S.Captured_ipv4.sub_tcp ip with
     | Some t ->
         ((S.Stack_tcp.src_port t :> int) lsl 16)
         lor (S.Stack_tcp.dst_port t :> int)
     | None -> (
-        match S.Captured_ipv4.udp ip with
+        match S.Captured_ipv4.sub_udp ip with
         | Some u ->
             ((S.Stack_udp_header.src_port u :> int) lsl 16)
             lor (S.Stack_udp_header.dst_port u :> int)
@@ -170,12 +170,12 @@ let check_ipv4 ip =
 
 let check_ipv6 ip =
   let ports =
-    match S.Stack_ipv6.tcp ip with
+    match S.Stack_ipv6.sub_tcp ip with
     | Some t ->
         ((S.Stack_tcp.src_port t :> int) lsl 16)
         lor (S.Stack_tcp.dst_port t :> int)
     | None -> (
-        match S.Stack_ipv6.udp ip with
+        match S.Stack_ipv6.sub_udp ip with
         | Some u ->
             ((S.Stack_udp_header.src_port u :> int) lsl 16)
             lor (S.Stack_udp_header.dst_port u :> int)
@@ -198,9 +198,10 @@ let check_frame buf o caplen =
   match S.check buf ~off:o ~len:caplen with
   | Error _ -> ()
   | Ok v -> (
-      match S.ipv4 v with
+      match S.sub_ipv4 v with
       | Some ip -> check_ipv4 ip
-      | None -> ( match S.ipv6 v with Some ip -> check_ipv6 ip | None -> ()))
+      | None -> (
+          match S.sub_ipv6 v with Some ip -> check_ipv6 ip | None -> ()))
 
 let flow_check buf (offs : int array) (lens : int array) =
   for i = 0 to Array.length offs - 1 do

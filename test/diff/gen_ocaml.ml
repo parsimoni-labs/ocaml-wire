@@ -217,7 +217,8 @@ and view_member ~m ~path = function
             | Int _ | Num _ | Bool _ | Record _ | Cases _ -> true)
           view.members
       in
-      Fmt.str "(match %s.%s v with Some %s -> %s%s | None -> %s%s)" path name
+      Fmt.str "(match %s.sub_%s v with Some %s -> %s%s | None -> %s%s)" path
+        name
         (if read then "v" else "_")
         (presence_is 1)
         (view_outputs ~m ~path:sub view)
@@ -310,7 +311,8 @@ let rec view_tails ~m ~path ~all prefix (r : V.record) =
                 let fill = if Option.is_none presence then "min_int" else "0" in
                 Some
                   ( names,
-                    Fmt.str "(match %s.%s v with Some v -> %s | None -> [%s])"
+                    Fmt.str
+                      "(match %s.sub_%s v with Some v -> %s | None -> [%s])"
                       path name read
                       (String.concat "; "
                          (List.map (fun n -> Fmt.str "(%S, %s)" n fill) names))
@@ -372,6 +374,22 @@ let has_record src =
   in
   go 0
 
+(* The test, from the record [r] the module [m] decodes at [o] in [b], that
+   the accessor of each field of [c] that holds a record copies the record
+   [decode] gives it, as [View.get] copies the one [Codec.decode] gives. *)
+let held_copies ~m c =
+  let held = function
+    | V.Sub { name; sub = { path = Some [ l ]; _ }; presence } ->
+        Fmt.kstr Option.some
+          "(match %s.check b ~off:o with Ok v when compare (%s.%s v) (%s) <> 0 \
+           -> failwith %S | _ -> ()); "
+          m m name
+          (if Option.is_none presence then "Some r." ^ l else "r." ^ l)
+          (Fmt.str "%s.%s: not the record decode gives" m name)
+    | _ -> None
+  in
+  String.concat "" (List.filter_map held (V.v c).root.members)
+
 (* The backend of the values of the module [m], when its codec's record holds
    more than named scalars at constant offsets. *)
 let pp_values_backend ppf ~m ~codec ~ls c =
@@ -380,12 +398,12 @@ let pp_values_backend ppf ~m ~codec ~ls c =
     Fmt.pf ppf
       "%s Diff_ocaml.values_scan ~name:%S ~codec:%s ~fields:[%a] ~full:%a { \
        Diff_ocaml.decode = (fun b o -> match %s.decode b ~off:o with Error e \
-       -> Error e | Ok r -> let out = Bytes.create (%s.size r) in %s.encode r \
-       out ~off:0; Ok (Bytes.to_string out)); validate = (fun b o -> \
+       -> Error e | Ok r -> %slet out = Bytes.create (%s.size r) in %s.encode \
+       r out ~off:0; Ok (Bytes.to_string out)); validate = (fun b o -> \
        Result.map ignore (%s.check b ~off:o)) });@\n"
       wrap (m ^ " values") codec
       Fmt.(list ~sep:(any "; ") (fun ppf n -> pf ppf "%S" n))
-      (Fold_paths.outputs ls) (pp_full ~m) ls m m m m
+      (Fold_paths.outputs ls) (pp_full ~m) ls m (held_copies ~m c) m m m
   end
 
 (* The scanner modules over [c], each a suffix of its value's name, whether

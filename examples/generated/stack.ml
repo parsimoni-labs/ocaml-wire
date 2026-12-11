@@ -695,7 +695,7 @@ module Stack_ipv4 = struct
     else if (n : int) < 0 || (limit - n : int) < 20 then Bytesrw.Bytes.Slice.eod
     else Bytesrw.Bytes.Slice.make_or_eod buf ~first:(v.off + 20) ~length:n
 
-  let[@inline always] tcp (v : t) : Stack_tcp.t option =
+  let[@inline always] sub_tcp (v : t) : Stack_tcp.t option =
     let buf = v.buf in
     let limit = Bytes.length buf - v.off in
     let w = v.off in
@@ -720,7 +720,10 @@ module Stack_ipv4 = struct
           else Some { Stack_tcp.buf; off = v.off + e }
       else None
 
-  let[@inline always] udp (v : t) : Stack_udp.t option =
+  let tcp (v : t) : Stack_tcp.record option =
+    match sub_tcp v with Some s -> Stack_tcp.of_view s | None -> None
+
+  let[@inline always] sub_udp (v : t) : Stack_udp.t option =
     let buf = v.buf in
     let limit = Bytes.length buf - v.off in
     let w = v.off in
@@ -744,6 +747,9 @@ module Stack_ipv4 = struct
           if (e_2 - e : int) < 8 then None
           else Some { Stack_udp.buf; off = v.off + e }
       else None
+
+  let udp (v : t) : Stack_udp.record option =
+    match sub_udp v with Some s -> Stack_udp.of_view s | None -> None
 
   let[@inline always] opaque_present (v : t) : bool =
     let buf = v.buf in
@@ -940,7 +946,7 @@ module Stack_ipv4 = struct
       let dst_2 = dst v in
       let options_2 = options v in
       let tcp_2 =
-        match tcp v with
+        match sub_tcp v with
         | Some s ->
             Some
               (match Stack_tcp.of_view s with
@@ -949,7 +955,7 @@ module Stack_ipv4 = struct
         | None -> None
       in
       let udp_2 =
-        match udp v with
+        match sub_udp v with
         | Some s_2 ->
             Some
               (match Stack_udp.of_view s_2 with
@@ -1618,7 +1624,7 @@ let[@inline always] ether_type (v : t) : Wire_runtime.UInt16.t =
   let w = v.off in
   Wire_runtime.UInt16.unsafe_of_int (Wire_runtime.Unchecked.u16be buf (w + 12))
 
-let[@inline always] ipv4 (v : t) : Stack_ipv4.t option =
+let[@inline always] sub_ipv4 (v : t) : Stack_ipv4.t option =
   let buf = v.buf in
   let limit = Bytes.length buf - v.off in
   let w = v.off in
@@ -1628,6 +1634,9 @@ let[@inline always] ipv4 (v : t) : Stack_ipv4.t option =
     else Some { Stack_ipv4.buf; off = v.off + 14 }
   else None
 
+let ipv4 (v : t) : Stack_ipv4.record option =
+  match sub_ipv4 v with Some s -> Stack_ipv4.of_view s | None -> None
+
 let of_view (v : t) : record option =
   let exception Return of record option in
   match
@@ -1635,7 +1644,7 @@ let of_view (v : t) : record option =
     let src_2 = src v in
     let ether_type_2 = ether_type v in
     let ipv4_2 =
-      match ipv4 v with
+      match sub_ipv4 v with
       | Some s ->
           Some
             (match Stack_ipv4.of_view s with
