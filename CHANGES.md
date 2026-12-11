@@ -139,9 +139,10 @@ experimental. everparse-asn1 and evercddl verify them.
 
 - The stubs `Wire_stubs` generates answer `(record, Wire.Error.t) result`, with
   the error `View.check` answers, where a refused record, a buffer that cuts
-  it or an offset past the buffer raised. `<name>_parse` and `<name>_parse_k`
-  are `parse` and `parse_k` of `Stubs.Name.Make (C)`, applied to the codec
-  (#570, @samoht)
+  it or an offset past the buffer (or a negative one) raised. `<name>_parse`
+  and `<name>_parse_k` are `decode buf ~off` and `decode_k k buf ~off` of
+  `Stubs.Name.Make (C)`, applied to the codec, the names and the labelled
+  offset of `Codec.decode` (#570, @samoht)
 
 - `Wire_3d` is `packed`, `pack`, `run`, `main`, `parse_3d` and `tool`,
   and `Wire_stubs` is `generate` and `build_codec_archive`; the rest is
