@@ -1,9 +1,10 @@
 // A record of variable size that its window cuts: check refuses it, and
 // validate, given the window check takes, answers the error View.check
 // answers on those bytes, "body@2: unexpected EOF: expected 2 bytes, got 1".
-// Over the whole buffer both accept it.
+// Over the whole buffer both accept it. Then the fields X and x of one
+// record, named x and x_2, each read its own byte.
 
-use schemas::framed;
+use schemas::{folded, framed};
 
 fn main() {
     let buf = [2u8, 1, 0xAA, 0xBB];
@@ -26,4 +27,9 @@ fn main() {
         }
         Ok(()) => panic!("validate accepts a window past the buffer"),
     }
+    let buf = [1u8, 2, 3, 4];
+    let v = folded::check(&buf, 0).get();
+    assert_eq!((v.x(), v.x_2(), v.done(), v.done_()), (1, 2, 3, 4));
+    let r = folded::decode(&buf, 0).unwrap();
+    assert_eq!((r.x, r.x_2, r.done, r.done_), (1, 2, 3, 4));
 }

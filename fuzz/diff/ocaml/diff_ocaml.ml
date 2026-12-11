@@ -208,13 +208,10 @@ let flat_count = 4096
    to 3D, so it is out of the EverParse backend's scope too. *)
 let specialisable_packed (Fuzz_gen.Pack g) = specialisable (Fuzz_gen.codec g)
 
-(* The EverParse backend's scope, less its refusal of field names the FFI
-   pipeline spells alike: the generator names fields its own way and refuses
-   its own clashes, so a codec the visitor alone refuses ([restrict] and
-   [restrict_]) is still compared here. *)
+(* The EverParse backend's scope. *)
 let in_scope p =
   match Diff_codecs.scope_exclusion p with
-  | None | Some Name_clash -> true
+  | None -> true
   | Some _ -> false
   | exception Invalid_argument _ -> false
 

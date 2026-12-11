@@ -38,6 +38,20 @@ let constant present =
   in
   under 4
 
+(* Fields whose names lower-case alike, which the module names [x] and [x_2],
+   and an OCaml keyword beside its escape, [done] and [done_] in Rust. *)
+let folded =
+  let open Wire in
+  Codec.v "Folded"
+    (fun a b c d -> (a, b, c, d))
+    Codec.
+      [
+        (Field.v "X" uint8 $ fun (a, _, _, _) -> a);
+        (Field.v "x" uint8 $ fun (_, b, _, _) -> b);
+        (Field.v "done" uint8 $ fun (_, _, c, _) -> c);
+        (Field.v "done_" uint8 $ fun (_, _, _, d) -> d);
+      ]
+
 (* The path of every integer field of [c], as a fold names it. *)
 let paths c =
   let rec go prefix (view : Wire_ocaml.Views.t) =
@@ -101,6 +115,7 @@ let modules =
     v "capture" Packet_stack.capture;
     v "always" (constant true);
     v "never" (constant false);
+    v "folded" folded;
   ]
   @ List.map
       (fun (Diff_codecs.Scan c) ->

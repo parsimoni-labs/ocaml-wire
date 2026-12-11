@@ -394,6 +394,13 @@ experimental. everparse-asn1 and evercddl verify them.
 
 ### Fixed
 
+- `Wire_3d` and `Wire_stubs` generate the visitor and the stubs of a codec
+  with two fields whose names differ only by case, such as `X` and `x`, which
+  3D and C express and which they refused. The visitor's members are `X` and
+  `x`, and the later field's index macro is `<NAME>_IDX_X_2`, or the next
+  free `_<n>`; the stubs' record labels it `x_2`, as `Wire_ocaml` and
+  `Wire_rust` do (#671, @samoht)
+
 - `Codec.encode` of a record that fails several checks names the error
   `Codec.decode` gives for its bytes, the first check 3D runs, where it named
   the first field constraint that failed, past a field action that fails

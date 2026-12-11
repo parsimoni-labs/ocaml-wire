@@ -230,6 +230,21 @@ module Wide = struct
         ]
 end
 
+module Folded = struct
+  type r = UInt8.t * UInt8.t * UInt8.t * UInt8.t
+
+  let codec =
+    Codec.v "Folded"
+      (fun a b c d -> (a, b, c, d))
+      Codec.
+        [
+          (Field.v "X" uint8 $ fun (a, _, _, _) -> a);
+          (Field.v "x" uint8 $ fun (_, b, _, _) -> b);
+          (Field.v "done" uint8 $ fun (_, _, c, _) -> c);
+          (Field.v "done_" uint8 $ fun (_, _, _, d) -> d);
+        ]
+end
+
 module Absent = struct
   type r = UInt8.t * UInt8.t option * UInt16.t
 

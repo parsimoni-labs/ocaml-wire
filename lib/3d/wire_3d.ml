@@ -375,15 +375,21 @@ let visitor_prefix s =
   String.uppercase_ascii (c_ident s) |> fun p ->
   String.map (fun c -> if c = '-' then '_' else c) p
 
-let index_macro s name =
-  visitor_prefix s ^ "_IDX_" ^ String.uppercase_ascii name
+(* The [_IDX_] macro of each of [fields], in order: the name upper-cased, and
+   named apart ({!Wire.Private.Names.apart}) where two names upper-case alike,
+   [X] and [x] defining [_IDX_X] and [_IDX_X_2]. *)
+let index_macros s fields =
+  let names =
+    Wire.Private.Names.apart String.uppercase_ascii
+      (List.map (fun f -> Some f.Wire.Private.Everparse.name) fields)
+  in
+  List.map
+    (fun n -> visitor_prefix s ^ "_IDX_" ^ n)
+    (List.filter_map Fun.id names)
 
-(* The visitor names each field twice in C: the [_IDX_] macro upper-cases the
-   name, so [X] and [x] would define one macro twice. The struct member's
-   escape is injective, so only the macro can clash, but both are checked.
-   Refuse naming both fields before writing either file. *)
+(* A field names a member and a macro of the visitor in C, which spells only
+   identifiers. Refuse naming the field before writing either file. *)
 let check_visitor_names s =
-  let fields = Wire.Private.Everparse.visitor_fields s in
   List.iter
     (fun (f : Wire.Private.Everparse.visitor_field) ->
       if not (Wire.Private.Names.is_identifier f.name) then
@@ -392,23 +398,7 @@ let check_visitor_names s =
            ([A-Za-z_][A-Za-z0-9_]*) and cannot name a visitor member; rename \
            it"
           (Wire.Everparse.name s) f.name)
-    fields;
-  let check what ident =
-    match
-      Wire.Private.Names.clash
-        (List.map
-           (fun f -> (f.Wire.Private.Everparse.name, ident f.name))
-           fields)
-    with
-    | None -> ()
-    | Some (a, b, id) ->
-        Fmt.invalid_arg
-          "Wire_3d: in %S, fields %S and %S both define the visitor's %s %S; \
-           rename one of them"
-          (Wire.Everparse.name s) a b what id
-  in
-  check "macro" (index_macro s);
-  check "struct member" Wire.Private.Everparse.visitor_member
+    (Wire.Private.Everparse.visitor_fields s)
 
 (* Typed-struct visitor: one C struct per schema with one member per named field,
    plus a [WireSet*] implementation that switches on idx to populate it.
@@ -430,10 +420,9 @@ let write_fields_header ~outdir s names =
   pr "#include <stdint.h>@\n@\n";
   pr "/* Field indices, the [idx] the validator passes to each setter:@\n";
   pr "   a custom visitor switches on them to keep a subset. */@\n";
-  List.iter
-    (fun f ->
-      pr "#define %s %d@\n" (index_macro s f.Wire.Private.Everparse.name) f.idx)
-    fields;
+  List.iter2
+    (fun f macro -> pr "#define %s %d@\n" macro f.Wire.Private.Everparse.idx)
+    fields (index_macros s fields);
   if fields <> [] then pr "@\n";
   pr
     "/* Default visitor: one typed member per named field. Pass a pointer to@\n";

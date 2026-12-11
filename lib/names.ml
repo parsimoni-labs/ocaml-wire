@@ -249,8 +249,8 @@ let ocaml_label ?(oxcaml = true) name =
       (if oxcaml then ocaml_keywords @ oxcaml_keywords else ocaml_keywords)
       l
 
-let labels names =
-  let plain = List.map (Option.map (fun n -> ocaml_label n)) names in
+let apart spell names =
+  let plain = List.map (Option.map spell) names in
   let taken = Hashtbl.create 16 and given = Hashtbl.create 16 in
   List.iter (Option.iter (fun l -> Hashtbl.replace taken l ())) plain;
   let free l = not (Hashtbl.mem taken l || Hashtbl.mem given l) in
@@ -264,6 +264,8 @@ let labels names =
          Hashtbl.replace given l ();
          l))
     plain
+
+let labels names = apart ocaml_label names
 
 let clash idents =
   let seen = Hashtbl.create 16 in

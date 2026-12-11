@@ -586,10 +586,11 @@ let visitor_of fields =
       in
       (header, read_file (Filename.concat dir "Kw_Fields.c"), compiles))
 
-(* The visitor names a field three ways: the [_IDX_] macro upper-cases it, so [X]
-   and [x] would define one macro twice, which is refused naming the two
-   fields. The struct member escapes C's keywords injectively, so [restrict]
-   and [restrict_] are the members [restrict_] and [restrict__]. *)
+(* The visitor names a field three ways: the [_IDX_] macro upper-cases it, so
+   [X] and [x] would define one macro, and the later one takes [_IDX_X_2]; C
+   tells their members [X] and [x] apart. The struct member escapes C's
+   keywords injectively, so [restrict] and [restrict_] are the members
+   [restrict_] and [restrict__]. *)
 let test_visitor_names () =
   let rejects what subs fields =
     match visitor_of fields with
@@ -601,9 +602,23 @@ let test_visitor_names () =
               Alcotest.failf "%s: %S does not mention %S" what msg sub)
           subs
   in
-  rejects "X and x"
-    [ "\"X\""; "\"x\""; "KW_IDX_X" ]
-    [ field "X" uint8; field "x" uint8 ];
+  let header, impl, compiles =
+    visitor_of [ field "X" uint8; field "x" uint8; field "X_2" uint8 ]
+  in
+  List.iter
+    (fun (what, sub) ->
+      Alcotest.(check bool) ("X and x: " ^ what) true (contains header sub))
+    [
+      ("macro of X", "#define KW_IDX_X 0");
+      ("macro of x", "#define KW_IDX_X_3 1");
+      ("macro of X_2", "#define KW_IDX_X_2 2");
+      ("member X", " X;");
+      ("member x", " x;");
+    ];
+  Alcotest.(check bool)
+    "X and x: set apart" true
+    (contains impl "f->X " && contains impl "f->x ");
+  Alcotest.(check bool) "X and x: the visitor header compiles" true compiles;
   rejects "a-b" [ "\"a-b\""; "identifier" ] [ field "a-b" uint8 ];
   let header, impl, compiles =
     visitor_of

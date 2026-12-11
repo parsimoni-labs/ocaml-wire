@@ -6,9 +6,9 @@
     underscore, and so does every name that is a keyword followed by
     underscores, so [end], [end_] and [end__] stay three names ([end_], [end__],
     [end___]) in every target. Folding case or replacing characters a target
-    cannot spell can still give two names one identifier, so a generator
-    computes the identifiers it emits for each namespace and refuses with
-    {!clash} what collides. *)
+    cannot spell can still give two names one identifier, so a generator that
+    folds names them apart with {!apart}, and a generator refuses with {!clash}
+    what it cannot rename. *)
 
 val ocaml_keywords : string list
 (** OCaml's keywords, including [effect] and the infix operators spelled as
@@ -48,14 +48,19 @@ val ocaml_label : ?oxcaml:bool -> string -> string
     the keywords. [oxcaml] (default [true]) escapes OxCaml's keywords too, so
     the name is valid on either compiler. *)
 
+val apart : (string -> string) -> string option list -> string option list
+(** [apart spell names] is the identifier of each of [names], in order, in a
+    namespace whose identifiers [spell] gives ([None] for an anonymous name,
+    which has none): [spell] of the name, unless a name before it in [names] has
+    that identifier, in which case the first of [<id>_2], [<id>_3], ... that is
+    the [spell] of no name of [names] and the identifier of no name before it.
+    Identifiers are distinct, and a name no other one shares its [spell] with
+    keeps it: [apart String.uppercase_ascii] maps [X] and [x] to [X], [X_2]. *)
+
 val labels : string option list -> string option list
 (** [labels names] is the label of each field of a record, [names] its fields'
-    names in order ([None] for an anonymous field, which has no label): the
-    {!ocaml_label} of its name, unless a field before it in [names] has that
-    label, in which case the first of [<label>_2], [<label>_3], ... that is the
-    {!ocaml_label} of no name of [names] and the label of no field before it. A
-    field's label is distinct from those of the other fields, and a field no
-    other one shares its {!ocaml_label} with keeps it. *)
+    names in order ([None] for an anonymous field, which has no label):
+    [apart ocaml_label names]. [X] and [x] are [x] and [x_2]. *)
 
 val rust_ident : string -> string
 (** [rust_ident name] is the Rust field or function name for [name]:
