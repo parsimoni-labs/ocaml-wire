@@ -334,7 +334,7 @@ experimental. everparse-asn1 and evercddl verify them.
   casetypes and unions. Each accessor returns the same value as `View.get`.
   The accessor of a mapped field returns the wire value, unless `~maps`
   names the map (#585, #629, #630, #633, #635, #636, #637, #638, #648,
-  @samoht)
+  #671, @samoht)
 
 - The generated accessor of a casetype or a union returns an option of a
   variant, with one constructor per case. Each constructor carries the view of
@@ -345,7 +345,7 @@ experimental. everparse-asn1 and evercddl verify them.
 - `Wire_ocaml` and `Wire_rust` generate a record with two fields whose names
   lower-case alike, such as `X` and `x`, which they refused. The later field
   is named `x_2`, or the next free `x_<n>`, in the record type, the accessors,
-  the setters and the fold labels (@samoht)
+  the setters and the fold labels (#671, @samoht)
 
 - The input parameters of a codec are labelled arguments of the generated
   `check`, `decode`, `encode` and `size` (and the Rust `validate`). Its
