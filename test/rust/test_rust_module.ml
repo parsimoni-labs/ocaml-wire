@@ -123,8 +123,8 @@ let test_defaults () =
 (* An array and a repeat answer the [Vec] of their elements, [alloc]'s, a
    record's each its [View]; the check tests that a repeat of elements of
    two bytes or more is a whole number of them, and runs each element's
-   checks over the chunks of exactly its bytes. A record that holds a list is
-   no [Copy]. *)
+   checks over the chunks of exactly its bytes, those of the arrays it holds
+   among them. A record that holds a list is no [Copy]. *)
 let test_elems () =
   let src = rs Schemas.elems in
   let has = has "elems" src in
@@ -139,11 +139,19 @@ let test_elems () =
   let check = Rust_src.has "check_" (section src "fn check_(") in
   check " % 3i64) != 0i64) { (-1i64) }";
   check " = rd::<1>(r, ";
-  check " = rd::<3>(r, "
+  check " = rd::<3>(r, ";
+  (* An element that holds arrays answers each as the [Vec] of its elements,
+     and the check of each element checks the elements of its arrays. *)
+  let src = rs Schemas.elems_nested in
+  let has = Rust_src.has "elements that hold arrays" src in
+  has "pub fn rows(&self) -> Vec<elems_row::View<'a>> {";
+  has "pub fn levels(&self) -> Vec<super::elems_level::View<'a>> {";
+  has "pub fn hues(&self) -> Vec<u8> {";
+  has "Path::ROOT.push(\"extra\").push(\"hues\"), Kind::InvalidEnum { value: "
 
 (* A byte array whose bytes have a condition is checked byte by byte, in the
    walk, the accessor and the encoder, and its first byte that breaks it is
-   the codec's error. *)
+   the codec's error; in an element, by the check of each element. *)
 let test_bytes_where () =
   let c =
     Codec.v "Printable" Fun.id
@@ -159,7 +167,13 @@ let test_bytes_where () =
   let has = has "printable" src in
   has "pub fn w(&self) -> &'a [u8] {";
   has "if (b1_w >= 32i64) { i = (i + 1i64) } else { ok = false };";
-  has "Predicate::PerByte"
+  has "Predicate::PerByte";
+  let src = rs Schemas.elems_where in
+  let has = Rust_src.has "elements" src in
+  has "pub fn names(&self) -> Vec<elems_name::View<'a>> {";
+  has
+    "Path::ROOT.push(\"names\").push(\"name\"), Kind::ConstraintFailed { \
+     which: Predicate::PerByte"
 
 (* A casetype or a union answers an enum of the views of its cases, in a
    module of its own with the enum of their values, and its tag no case has

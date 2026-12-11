@@ -155,7 +155,17 @@ val apart : T.struct_ -> t * sub list * (string list * node) list
     {!sub.var}, those records, and the span of each named field of bytes. *)
 
 val label : string -> string
-(** [label name] is the OCaml label of the field [name]. *)
+(** [label name] is the OCaml label of the field [name] alone,
+    {!Wire.Private.Names.ocaml_label}. *)
+
+val labels : T.struct_ -> string option list
+(** [labels s] is the label of each field of [s], in order, [None] for an
+    anonymous one: {!Wire.Private.Names.labels} of their names, so two fields
+    whose names lower-case alike have distinct labels. *)
+
+val field_label : T.struct_ -> string -> string
+(** [field_label s name] is the label of the first field of [s] named [name], in
+    {!labels}, and [label name] where [s] has none. *)
 
 val case_labels :
   'k T.typ ->

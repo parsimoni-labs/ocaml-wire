@@ -196,11 +196,9 @@ let rec bytes_uint : type a. a T.typ -> T.endian option = function
 
 let typ_of (s : T.struct_) label read =
   List.find_map
-    (fun (T.Field f) ->
-      match f.field_name with
-      | Some n when Names.ocaml_label n = label -> read.read f.field_typ
-      | _ -> None)
-    s.fields
+    (fun (T.Field f, l) ->
+      if l = Some label then read.read f.field_typ else None)
+    (List.combine s.fields (Plan.labels s))
 
 let slice_of (s : T.struct_) label = typ_of s label { read = bytes_slice }
 let uint_of (s : T.struct_) label = typ_of s label { read = bytes_uint }

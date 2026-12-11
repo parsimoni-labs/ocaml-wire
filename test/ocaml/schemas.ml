@@ -795,6 +795,102 @@ let elems =
         (Field.v "last" uint8 $ fun r -> r.last);
       ]
 
+type elems_name = UInt8.t * string
+
+type elems_where = {
+  named : UInt8.t;
+  names : elems_name list;
+  more : elems_name list;
+  closing : UInt8.t;
+}
+
+let elems_name =
+  Codec.v "ElemsName"
+    (fun name id -> (id, name))
+    Codec.
+      [
+        Field.v "name"
+          (byte_array_where ~size:(int 3) ~per_byte:(fun b ->
+               Expr.(b >= int 32 && b <= int 126)))
+        $ snd;
+        Field.v "id" uint8 $ fst;
+      ]
+
+let elems_where_named = Field.v "named" uint8
+
+let elems_where_names =
+  Codec.(
+    Field.v "names" (array ~len:(int 2) (codec elems_name)) $ fun r -> r.names)
+
+let elems_where_more =
+  Codec.(
+    Field.repeat "more" ~size:(Field.ref elems_where_named) (codec elems_name)
+    $ fun r -> r.more)
+
+let elems_where =
+  Codec.v "ElemsWhere"
+    (fun named names more closing -> { named; names; more; closing })
+    Codec.
+      [
+        (elems_where_named $ fun r -> r.named);
+        elems_where_names;
+        elems_where_more;
+        (Field.v "closing" uint8 $ fun r -> r.closing);
+      ]
+
+type elems_row = {
+  tag : UInt8.t;
+  levels : UInt8.t list;
+  hues : UInt8.t list;
+  spots : elems_point list;
+}
+
+type elems_nested = {
+  rowed : UInt8.t;
+  rows : elems_row list;
+  extra : elems_row list;
+  final : UInt8.t;
+}
+
+let elems_row_levels =
+  Codec.(
+    Field.v "levels" (array ~len:(int 2) (codec elems_level)) $ fun r ->
+    r.levels)
+
+let elems_row =
+  Codec.v "ElemsRow"
+    (fun tag levels hues spots -> { tag; levels; hues; spots })
+    Codec.
+      [
+        (Field.v "tag" uint8 $ fun r -> r.tag);
+        elems_row_levels;
+        (Field.v "hues" (array ~len:(int 2) elems_colour) $ fun r -> r.hues);
+        ( Field.v "spots" (array ~len:(int 1) (codec elems_point)) $ fun r ->
+          r.spots );
+      ]
+
+let elems_nested_rowed = Field.v "rowed" uint8
+
+let elems_nested_rows =
+  Codec.(
+    Field.v "rows" (array ~len:(int 2) (codec elems_row)) $ fun r -> r.rows)
+
+let elems_nested_extra =
+  Codec.(
+    Field.repeat "extra" ~size:(Field.ref elems_nested_rowed) (codec elems_row)
+    $ fun r -> r.extra)
+
+let elems_nested =
+  Codec.v "ElemsNested"
+    (fun rowed rows extra final -> { rowed; rows; extra; final })
+    Codec.
+      [
+        (elems_nested_rowed $ fun r -> r.rowed);
+        elems_nested_rows;
+        elems_nested_extra;
+        (Field.v "final" uint8 $ fun r -> r.final);
+      ]
+
 type cases_body =
   | Short of UInt16.t
   | Point of elems_point

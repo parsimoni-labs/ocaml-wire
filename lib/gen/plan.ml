@@ -26,6 +26,21 @@ let maps_of named =
    the default target compiles on an OxCaml compiler too. *)
 let label name = Names.ocaml_label name
 
+(* The labels of the fields of [s], in order, kept apart as {!Names.labels}
+   keeps them: [None] for an anonymous field. *)
+let labels (s : T.struct_) =
+  Names.labels (List.map (fun (T.Field f) -> f.field_name) s.fields)
+
+(* The label [s] gives its first field named [name]. *)
+let field_label (s : T.struct_) name =
+  let rec go fields labels =
+    match (fields, labels) with
+    | T.Field { field_name = Some n; _ } :: _, Some l :: _ when n = name -> l
+    | _ :: fields, _ :: labels -> go fields labels
+    | _ -> label name
+  in
+  go s.fields (labels s)
+
 (* The generated code is compiled for its target, whose [int] may have 31 bits
    (wasm_of_ocaml) or 32 (js_of_ocaml): a plan with a value wider than 31 bits
    is [wide]. *)
@@ -637,6 +652,33 @@ let rec holds_each nodes =
       | Prefix _ | Span _ | Test _ | Tail _ | Elems _ | Act _ -> false)
     nodes
 
+(* The nodes of an element, planned as [body], and its size: its runs of
+   fields at constant offsets, the regions of constant size of its
+   byte_array_wheres and the elements of its arrays of constant size, in
+   codec order, the fields between two of them one run, then its where
+   clauses. *)
+let element_runs body =
+  let runs, tests, stride =
+    List.fold_left
+      (fun (runs, tests, n) -> function
+        | Prefix (fs, k) -> (
+            match runs with
+            | Prefix (gs, m) :: rest ->
+                let fs =
+                  List.map (fun f -> { f with offset = f.offset + m }) fs
+                in
+                (Prefix (gs @ fs, m + k) :: rest, tests, n + k)
+            | _ -> (Prefix (fs, k) :: runs, tests, n + k))
+        | Test _ as t -> (runs, tests @ [ t ], n)
+        | Region (T.Int k, false, nodes) as r when holds_each nodes ->
+            (r :: runs, tests, n + k)
+        | Elems { size = T.Int k; _ } as r -> (r :: runs, tests, n + k)
+        | _ -> fail_unsupported "an element of variable size")
+      ([], [], 0) body
+  in
+  if stride <= 0 then fail_unsupported "an element of no byte";
+  (List.rev_append runs tests, stride)
+
 (* The disjunction of [conds], [false] when there is none. *)
 let any_of (conds : bool T.expr list) : bool T.expr =
   match conds with
@@ -834,10 +876,9 @@ let rec record st path (s : T.struct_) =
         match s.where with
         | None -> acc
         | Some e -> acc @ [ Test (bind st env e) ])
-    | (T.Field f as fd) :: rest -> (
+    | ((T.Field _ as fd), l) :: rest -> (
         let path =
-          Option.bind path (fun p ->
-              Option.map (fun n -> p @ [ label n ]) f.field_name)
+          Option.bind path (fun p -> Option.map (fun l -> p @ [ l ]) l)
         in
         let step = field_step st path env word off fd in
         match step with
@@ -849,7 +890,7 @@ let rec record st path (s : T.struct_) =
             go env None 0 [] (flush next (fld :: prefix) acc @ [ Act act ]) rest
         | `Nodes nodes -> go env None 0 [] (flush off prefix acc @ nodes) rest)
   in
-  let nodes = go [] None 0 [] [] s.fields in
+  let nodes = go [] None 0 [] [] (List.combine s.fields (labels s)) in
   st.this <- outer;
   nodes
 
@@ -1188,7 +1229,8 @@ and optional_or : type a.
 (* The node of the elements of an array or a repeat of [elem], whose bytes
    [size] gives from the bytes of one element. An element reads no field
    outside it and names no output, and its record, when it is one, is planned
-   inline, as a run of fields at constant offsets; a plan that keeps records
+   inline, as runs of fields at constant offsets between the regions of its
+   byte_array_wheres and the elements of its arrays; a plan that keeps records
    apart also keeps that record, and the node by the field's path. *)
 and items : type a.
     st -> string list option -> (int -> int T.expr) -> a T.typ -> node =
@@ -1204,26 +1246,7 @@ and items : type a.
         st.frames <- frames)
       (fun () -> element st None ~name:None [] elem)
   in
-  (* Its fields, one run at constant offsets from its start, then its where
-     clauses. *)
-  let fields, tests, stride =
-    List.fold_left
-      (fun (fields, tests, n) -> function
-        | Prefix (fs, k) ->
-            ( fields @ List.map (fun f -> { f with offset = f.offset + n }) fs,
-              tests,
-              n + k )
-        | Test _ as t -> (fields, tests @ [ t ], n)
-        | Region (_, _, nodes) when holds_each nodes ->
-            fail_unsupported
-              "an element that holds a byte_array_where, whose bytes are a \
-               loop of their own where an element is fields at constant \
-               offsets"
-        | _ -> fail_unsupported "an element of variable size")
-      ([], [], 0) body
-  in
-  if stride <= 0 then fail_unsupported "an element of no byte";
-  let body = Prefix (fields, stride) :: tests in
+  let body, stride = element_runs body in
   let elem =
     match (subs, elem) with
     | Some held, T.Codec { codec_struct; codec_id; codec_name; _ } ->
@@ -1448,20 +1471,23 @@ let where_placed nodes =
 (* Whether a field has checks of its own, the record's where clause aside. *)
 let checked f = List.exists (fun c -> c.kind <> Where) f.checks
 
-(* Whether an element of [e] has a check: one of a field, or a where
-   clause. *)
-let elems_checked e =
-  List.exists
-    (function
-      | Prefix (fields, _) -> List.exists (fun f -> f.checks <> []) fields
-      | Test _ -> true
-      | _ -> false)
-    e.body
-
 (* Whether the bytes of [e] are a whole number of elements whatever the
    input: a constant that is, or elements of one byte. *)
 let elems_whole e =
   match e.size with T.Int k -> k mod e.stride = 0 | _ -> e.stride = 1
+
+(* Whether an element of [e] has a check: one of a field, a byte that
+   passes a condition, a where clause, or one of an array it holds, whose
+   bytes may not be a whole number of its elements. *)
+let rec elems_checked e =
+  List.exists
+    (function
+      | Prefix (fields, _) -> List.exists (fun f -> f.checks <> []) fields
+      | Test _ -> true
+      | Region (_, _, nodes) -> holds_each nodes
+      | Elems e -> elems_checked e || not (elems_whole e)
+      | _ -> false)
+    e.body
 
 (* The variables the statements [stmts] read. *)
 let rec stmt_refs stmts =

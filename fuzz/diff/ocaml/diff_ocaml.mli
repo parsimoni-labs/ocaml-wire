@@ -52,11 +52,9 @@ val reference : 'r Wire.Codec.t -> string -> bytes -> int -> string
     byte array quoted. The reader's error is raised as {!Refused}. *)
 
 val codecs : (string * Fuzz_gen.packed) list
-(** [codecs] is the codecs the backend compares: the {!Diff_codecs.candidates}
-    {!Diff_codecs.included} takes or excludes only for a
-    {!Diff_codecs.Name_clash} of the FFI pipeline, then the flat records
-    ({!Fuzz_gen.flat_records}) of a longer run of the same sample that are
-    {!specialisable}. *)
+(** [codecs] is the codecs the backend compares: the {!Diff_codecs.included}
+    candidates, then the flat records ({!Fuzz_gen.flat_records}) of a longer run
+    of the same sample that are {!specialisable}. *)
 
 val specialisable : 'r Wire.Codec.t -> bool
 (** [specialisable c] is [true] when [c] is in the scope {!Wire_ocaml}

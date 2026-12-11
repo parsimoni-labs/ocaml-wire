@@ -17,6 +17,13 @@
     [Constraint_failed { which = Where; value = None }] at the offset, with no
     field. A negative offset is misuse and raises [Invalid_argument].
 
+    A field of [t] is labelled as the generated module of {!Wire_ocaml} labels
+    it: its name lower-cased, any character outside an OCaml identifier made
+    [_], and suffixed with [_] where it is a keyword of OCaml or of OxCaml
+    ([done] is [done_], [done_] is [done__]). Where two fields of the codec
+    lower-case alike, the later one takes the first of [<label>_2], [<label>_3],
+    ... that no field of the codec takes: [X] and [x] are [x] and [x_2].
+
     A field of [t] is what its visitor member holds. An integer is an [int], or
     an [int64] for 64 bits, and a float is a [float]. A field the validator does
     not read as a value is an [int], its offset from the start of the record: a
@@ -86,13 +93,6 @@ module Private : sig
   (** Same as {!generate} but takes raw structs directly. With no codec to take
       a digest of, the stubs' [Make] does not check the codec it is applied to.
   *)
-
-  val check_names : Wire.Private.Everparse.Raw.struct_ -> unit
-  (** [check_names s] raises [Invalid_argument] naming both fields when
-      {!of_structs} would refuse [s] because two of its fields spell one
-      identifier: one 3D name in its FFI projection, one macro or member of its
-      visitor ({!Wire_3d.Private.check_visitor_names}), or one record label of
-      its stubs. It writes nothing. *)
 
   val to_c_stubs : Wire.Private.Everparse.Raw.struct_ list -> string
   (** Generate C stubs that call the EverParse validators directly.

@@ -329,16 +329,23 @@ experimental. everparse-asn1 and evercddl verify them.
 - `Wire_ocaml` and `Wire_rust` generate code for the whole DSL. This
   includes integer expressions, 64-bit fields, floats, variable widths,
   fields that take the rest of the bytes, optional fields with a default,
-  arrays and repeats, `byte_array_where`, casetypes and unions. Each accessor
-  returns the same value as `View.get`. The accessor of a mapped field returns
-  the wire value, unless `~maps` names the map (#585, #629, #630, #633, #635,
-  #636, #637, #638, #648, @samoht)
+  arrays and repeats (of elements that hold arrays of a constant size too),
+  `byte_array_where` (in the elements of an array or a repeat too),
+  casetypes and unions. Each accessor returns the same value as `View.get`.
+  The accessor of a mapped field returns the wire value, unless `~maps`
+  names the map (#585, #629, #630, #633, #635, #636, #637, #638, #648,
+  #671, @samoht)
 
 - The generated accessor of a casetype or a union returns an option of a
   variant, with one constructor per case. Each constructor carries the view of
   its case. It is named after the tag's enum case, or `Case_<tag>` when the
   tag has no enum. The default case is `Default`, which also carries the tag
   (#637, @samoht)
+
+- `Wire_ocaml` and `Wire_rust` generate a record with two fields whose names
+  lower-case alike, such as `X` and `x`, which they refused. The later field
+  is named `x_2`, or the next free `x_<n>`, in the record type, the accessors,
+  the setters and the fold labels (#671, @samoht)
 
 - The input parameters of a codec are labelled arguments of the generated
   `check`, `decode`, `encode` and `size` (and the Rust `validate`). Its
@@ -386,6 +393,18 @@ experimental. everparse-asn1 and evercddl verify them.
   a key (`a`, `b`, ...) explained in a legend under the diagram (#615, @samoht)
 
 ### Fixed
+
+- `Wire_3d` and `Wire_stubs` generate the visitor and the stubs of a codec
+  with two fields whose names differ only by case, such as `X` and `x`, which
+  3D and C express and which they refused. The visitor's members are `X` and
+  `x`, and the later field's index macro is `<NAME>_IDX_X_2`, or the next
+  free `_<n>`; the stubs' record labels it `x_2`, as `Wire_ocaml` and
+  `Wire_rust` do. `Wire_fstar` labels such fields as the module does, where
+  its reading refused them. `Everparse.project ~mode:`Ffi` takes a codec
+  with a field one of whose nested paths spells its name, the field `ip_src`
+  beside the codec `ip` and its field `src`, which it refused: the later of
+  the two members is `ip_src_2`, and the stubs read it for that field
+  (#671, @samoht)
 
 - `Codec.encode` of a record that fails several checks names the error
   `Codec.decode` gives for its bytes, the first check 3D runs, where it named

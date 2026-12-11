@@ -214,6 +214,15 @@ interpreted ones and these differ:
 | `View.check ~env c buf ~off`, `env` from `Param.bind limit x` | `M.check buf ~off ~limit:x` | `check(buf, off, limit)` | an input is an argument of each function that checks, decodes or encodes, so no environment is allocated |
 | `Param.get env out` once `Codec.decode ~env` set it | `M.out v` | `v.out()` | the view holds its inputs and runs the actions again: it holds no output |
 
+A field's name in the generated module is its name lower-cased, made an
+identifier and escaped where it is a keyword (`Wire_ocaml.outputs` and
+`Wire_rust` state the rule). Two fields of one record whose names
+lower-case alike, `X` and `x`, are two fields to the codec and to 3D, so the
+generated module keeps them apart too: the first keeps the name and each later
+one takes the first of `<name>_2`, `<name>_3`, ... that no field of the record
+has, `x` and `x_2`, as its record field, its accessor, its setter and its
+fold label, in OCaml and in Rust.
+
 A codec of variable size checks a record in a window in both forms:
 `View.check ~len`, `M.check ~len buf ~off` and `check(buf, off, len)`, whose
 error Rust's `validate(buf, off, len)` answers.

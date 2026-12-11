@@ -55,8 +55,8 @@ let type_of o =
 
 (* A field of the 3D struct, or a word of bitfields 3D packs into one: its
    variable in the reading, its size in bytes, its refinements and the
-   scalars it holds, each as a name and the F* text of its value from the
-   variable. A byte array has no variable. *)
+   scalars it holds, each as a name, the label the module gives it and the
+   F* text of its value from the variable. A byte array has no variable. *)
 type elem = {
   var : string option;
   size : int T.expr;
@@ -64,7 +64,7 @@ type elem = {
   typed : bool;
       (** Its refinements are those of its 3D type, which 3D's value of the
           struct does not pair with the fields after it. *)
-  scalars : (string * (string -> string)) list;
+  scalars : (string * string * (string -> string)) list;
   carrier : string;
   load : string;  (** The reading of its bytes: [be] or [le]. *)
   sign : int option;
@@ -86,24 +86,24 @@ type elem = {
           of their width. *)
 }
 
-(* An item of a 3D struct: a word or a byte array; a nested codec, a struct
-   of its own; an optional codec, a casetype on its condition whose case
-   holds the codec or the region it lies in; a region holding a codec; a
-   presence, which 3D folds into the size of the bytes after it; a field
-   that is never on the wire, a unit in 3D, whose value is a constant; a
-   scan of the bytes from where it starts, which has no value a reading
-   hands out; a list of [size] bytes of elements of [stride] bytes each,
-   the words of [fields] at constant offsets, which each must pass the
-   checks of. *)
+(* An item of a 3D struct, which names its field by the label the module
+   gives it: a word or a byte array; a nested codec, a struct of its own; an
+   optional codec, a casetype on its condition whose case holds the codec or
+   the region it lies in; a region holding a codec; a presence, which 3D
+   folds into the size of the bytes after it; a field that is never on the
+   wire, a unit in 3D, whose value is a constant; a scan of the bytes from
+   where it starts, which has no value a reading hands out; a list of [size]
+   bytes of elements of [stride] bytes each, the words of [fields] at
+   constant offsets, which each must pass the checks of. *)
 type item =
   | Word of elem
   | Scan of scan
-  | Sub of { name : string; fields : T.field list }
-  | Opt of { name : string; present : bool T.expr; body : body }
+  | Sub of { label : string; fields : T.field list }
+  | Opt of { label : string; present : bool T.expr; body : body }
   | Region of region
-  | Flag of { name : string; cond : bool T.expr }
-  | Const of { name : string; value : string }
-  | Cases of { name : string; tag : elem; arms : arm list }
+  | Flag of { label : string; cond : bool T.expr }
+  | Const of { label : string; value : string }
+  | Cases of { label : string; tag : elem; arms : arm list }
   | Elems of {
       name : string;
       size : int T.expr;
@@ -410,23 +410,85 @@ let case_field name l =
     String.sub l 0 (n - 1)
   else fail_unsupported "the F* reading of the case %s of %s" l name
 
+(* The items of the optional field [name], labelled [label], of [inner]
+   where [present] holds. *)
+let optional_items : type a.
+    name:string -> label:string -> bool T.expr -> a T.typ -> item list =
+ fun ~name ~label present inner ->
+  let T.Pack_typ inner, _, _ = unwrap inner in
+  match (inner, codec_fields inner, region inner) with
+  | T.Codec { codec_fixed_size = Some _; _ }, _, _ ->
+      fail_unsupported
+        "the F* reading of an optional codec of a fixed size, which 3D reads \
+         as a list"
+  | _, Some fields, _ -> [ Opt { label; present; body = Codec_body fields } ]
+  | _, _, Some r -> [ Opt { label; present; body = Region_body r } ]
+  | (T.Byte_array { size } | T.Byte_slice { size }), _, _ ->
+      [
+        Flag { label; cond = present };
+        bytes (T.If_then_else (present, size, T.Int 0));
+      ]
+  | _ ->
+      fail_unsupported "the F* reading of the optional field %s, %s" name
+        (shape inner)
+
+(* The word of the scalar field [f] of type [t], [member] its name and its
+   label, under [conds]. *)
+let word ~conds ~typed (T.Field f) member t =
+  match (scalar t, member) with
+  | Some (size, carrier, load, sign), Some (name, label) ->
+      Word
+        {
+          var = Some (ident name);
+          size = T.Int size;
+          conds;
+          typed;
+          scalars = [ (name, label, fun v -> v) ];
+          carrier;
+          load;
+          sign;
+          bools = (if is_bit f.field_typ then [ name ] else []);
+          float = float_name t;
+          chosen = None;
+          elems = None;
+        }
+  | _ ->
+      let (T.Pack_typ t) = t in
+      fail_unsupported "the F* reading of the field %s, %s"
+        (Option.value ~default:"_" f.field_name)
+        (shape t)
+
+(* The label the module gives each of [fields], in order, kept apart as
+   {!Names.labels} keeps them: [None] for an anonymous field. *)
+let labelled fields =
+  List.combine fields
+    (Names.labels (List.map (fun (T.Field f) -> f.field_name) fields))
+
 (* The items of the struct's [fields]: consecutive bitfields of one base
    and bit order that fit its word share one, the first declared at the most
    significant bits for [Msb_first]. *)
-let rec layout group fields =
+let rec layout group fields = items group (labelled fields)
+
+(* The items of [fields], each with its label. *)
+and items group fields =
   match (fields, group) with
   | [], None -> []
   | [], Some _ -> close group []
-  | (T.Field f :: rest as fields), _ -> (
+  | ((T.Field f, l) :: rest as fields), _ -> (
       let typ, wheres, typed = unwrap ?name:f.field_name f.field_typ in
       let field = wheres @ Option.to_list f.constraint_ in
       let conds = field @ typed in
-      let named = Option.map ident f.field_name in
       let name () =
         match f.field_name with
         | Some n -> n
         | None -> fail_unsupported "the F* reading of an anonymous field"
       in
+      let label () =
+        match l with
+        | Some l -> l
+        | None -> fail_unsupported "the F* reading of an anonymous field"
+      in
+      let member = Option.map (fun n -> (n, label ())) f.field_name in
       match typ with
       | T.Pack_typ (T.Bits { width; base; bit_order }) -> (
           let total = 8 * base_bytes base in
@@ -435,101 +497,66 @@ let rec layout group fields =
             when T.equal_bitfield_base b base
                  && T.equal_bit_order o bit_order
                  && used + width <= total ->
-              let member = (f.field_name, used, width, is_bit f.field_typ) in
-              layout
+              let member = (member, used, width, is_bit f.field_typ) in
+              items
                 (Some (b, o, used + width, member :: members, gconds @ conds))
                 rest
           | Some _ -> close group fields
           | None ->
-              layout
+              items
                 (Some
                    ( base,
                      bit_order,
                      width,
-                     [ (f.field_name, 0, width, is_bit f.field_typ) ],
+                     [ (member, 0, width, is_bit f.field_typ) ],
                      conds ))
                 rest)
       | _ when Option.is_some group -> close group fields
       | _ when conds <> [] && Option.is_none (scalar typ) ->
           fail_unsupported "the F* reading of a refined composite field"
       | T.Pack_typ (T.Byte_array { size } | T.Byte_slice { size }) ->
-          bytes size :: layout None rest
-      | T.Pack_typ T.All_bytes -> Scan All :: layout None rest
-      | T.Pack_typ T.All_zeros -> Scan Zeros :: layout None rest
-      | T.Pack_typ T.Zeroterm -> Scan (Nul None) :: layout None rest
+          bytes size :: items None rest
+      | T.Pack_typ T.All_bytes -> Scan All :: items None rest
+      | T.Pack_typ T.All_zeros -> Scan Zeros :: items None rest
+      | T.Pack_typ T.Zeroterm -> Scan (Nul None) :: items None rest
       | T.Pack_typ (T.Zeroterm_at_most { size = T.Int n }) ->
-          Scan (Nul (Some n)) :: layout None rest
+          Scan (Nul (Some n)) :: items None rest
       | T.Pack_typ (T.Codec _ as t) ->
           let fields = Option.get (codec_fields t) in
-          Sub { name = name (); fields } :: layout None rest
+          Sub { label = label (); fields } :: items None rest
       | T.Pack_typ (T.Single_elem _ as t) ->
-          Region (Option.get (region t)) :: layout None rest
+          Region (Option.get (region t)) :: items None rest
       | T.Pack_typ (T.Repeat { size; elem; _ }) ->
           list ~words:(layout None) ~name:(name ()) ~what:"a repetition"
             (fun _ -> size)
             elem
-          :: layout None rest
+          :: items None rest
       | T.Pack_typ (T.Array { len; elem; _ }) ->
           let size k = T.Mul (len, T.Int k) in
           list ~words:(layout None) ~name:(name ()) ~what:"an array" size elem
-          :: layout None rest
+          :: items None rest
       | T.Pack_typ (T.Casetype { tag; cases; _ }) ->
-          casetype ~name:(name ()) tag cases :: layout None rest
-      | T.Pack_typ (T.Optional { present; inner }) -> (
-          let name = name () in
-          let T.Pack_typ inner, _, _ = unwrap inner in
-          match (inner, codec_fields inner, region inner) with
-          | T.Codec { codec_fixed_size = Some _; _ }, _, _ ->
-              fail_unsupported
-                "the F* reading of an optional codec of a fixed size, which 3D \
-                 reads as a list"
-          | _, Some fields, _ ->
-              Opt { name; present; body = Codec_body fields }
-              :: layout None rest
-          | _, _, Some r ->
-              Opt { name; present; body = Region_body r } :: layout None rest
-          | (T.Byte_array { size } | T.Byte_slice { size }), _, _ ->
-              Flag { name; cond = present }
-              :: bytes (T.If_then_else (present, size, T.Int 0))
-              :: layout None rest
-          | _ ->
-              fail_unsupported "the F* reading of the optional field %s, %s"
-                name (shape inner))
+          casetype ~name:(name ()) ~label:(label ()) tag cases
+          :: items None rest
+      | T.Pack_typ (T.Optional { present; inner }) ->
+          let opt =
+            optional_items ~name:(name ()) ~label:(label ()) present inner
+          in
+          opt @ items None rest
       | T.Pack_typ (T.Optional_or { present; inner; default }) ->
           let name = name () in
-          optional_or ~name present
+          optional_or ~name ~label:(label ()) present
             (T.Field { f with field_typ = inner })
             (default_text inner default)
-          :: layout None rest
-      | t -> (
-          match (scalar t, named, f.field_name) with
-          | Some (size, carrier, load, sign), Some var, Some name ->
-              Word
-                {
-                  var = Some var;
-                  size = T.Int size;
-                  conds;
-                  typed = field = [];
-                  scalars = [ (name, fun v -> v) ];
-                  carrier;
-                  load;
-                  sign;
-                  bools = (if is_bit f.field_typ then [ name ] else []);
-                  float = float_name t;
-                  chosen = None;
-                  elems = None;
-                }
-              :: layout None rest
-          | _ ->
-              let (T.Pack_typ t) = t in
-              fail_unsupported "the F* reading of the field %s, %s"
-                (Option.value ~default:"_" f.field_name)
-                (shape t)))
+          :: items None rest
+      | t ->
+          let word = word ~conds ~typed:(field = []) (T.Field f) member t in
+          word :: items None rest)
 
-(* An optional field of a default whose inner field is [field]: its bytes
-   are on the wire whatever [present] says, as 3D reads them, but where
-   [present] is [false], which 3D reads as a unit. *)
-and optional_or ~name present field value =
+(* An optional field of a default whose inner field is [field], labelled
+   [label]: its bytes are on the wire whatever [present] says, as 3D reads
+   them, but where [present] is [false], which 3D reads as a unit. *)
+and optional_or ~name ~label present field value =
   let value =
     match value with
     | Some d -> d
@@ -540,24 +567,25 @@ and optional_or ~name present field value =
           name
   in
   match present with
-  | T.Bool false -> Const { name; value }
+  | T.Bool false -> Const { label; value }
   | _ -> (
       let chosen =
         match present with T.Bool true -> None | _ -> Some (present, value)
       in
-      match layout None [ field ] with
-      | [ Word ({ scalars = [ (n, _) ]; _ } as e) ] when n = name ->
+      match items None [ (field, Some label) ] with
+      | [ Word ({ scalars = [ (n, _, _) ]; _ } as e) ] when n = name ->
           Word { e with chosen }
       | _ ->
           fail_unsupported "the F* reading of the field %s, an optional field"
             name)
 
-(* A casetype: its tag, a word 3D reads first, then the body the tag
-   selects, as 3D's casetype on it tests its cases in order; one with no
-   default refuses every other tag. *)
+(* A casetype labelled [label]: its tag, a word 3D reads first, then the
+   body the tag selects, as 3D's casetype on it tests its cases in order;
+   one with no default refuses every other tag. *)
 and casetype : type a k.
-    name:string -> k T.typ -> (a, k) T.case_branch list -> item =
- fun ~name tag cases ->
+    name:string -> label:string -> k T.typ -> (a, k) T.case_branch list -> item
+    =
+ fun ~name ~label tag cases ->
   let word =
     match
       layout None
@@ -595,26 +623,29 @@ and casetype : type a k.
     { label; k; fields = [ field ]; guard }
   in
   let arms = List.map arm (Wire_gen.Plan.case_labels tag cases) in
-  Cases { name; tag = word; arms }
+  Cases { label; tag = word; arms }
 
 and close group rest =
   match group with
-  | None -> layout None rest
+  | None -> items None rest
   | Some (base, order, _, members, conds) ->
       let total = 8 * base_bytes base in
-      let first = List.find_map (fun (n, _, _, _) -> n) (List.rev members) in
+      let first =
+        List.find_map (fun (m, _, _, _) -> Option.map fst m) (List.rev members)
+      in
       let var = "b" ^ ident (Option.value ~default:"word" first) in
       let scalars =
         List.filter_map
-          (fun (name, used, width, _) ->
+          (fun (member, used, width, _) ->
             let lo =
               match order with
               | T.Msb_first -> total - used - width
               | T.Lsb_first -> used
             in
             Option.map
-              (fun n -> (n, fun v -> Fmt.str "(P.bits %s %d %d)" v lo width))
-              name)
+              (fun (n, l) ->
+                (n, l, fun v -> Fmt.str "(P.bits %s %d %d)" v lo width))
+              member)
           (List.rev members)
       in
       Word
@@ -628,12 +659,14 @@ and close group rest =
           load = base_load base;
           sign = None;
           bools =
-            List.filter_map (fun (n, _, _, b) -> if b then n else None) members;
+            List.filter_map
+              (fun (m, _, _, b) -> if b then Option.map fst m else None)
+              members;
           float = None;
           chosen = None;
           elems = None;
         }
-      :: layout None rest
+      :: items None rest
 
 (* {2 Printing} *)
 
@@ -694,12 +727,12 @@ let choose env e y =
   | None -> y
   | Some (c, d) -> Fmt.str "(if %s then %s else %s)" (fexpr env c) y d
 
-(* The name of an output under [path], as the module names its accessor:
-   one that would name a value of the module takes a suffix. *)
-let output_name path name =
+(* The name of the output of the label [l] under [path], as the module names
+   its accessor: one that would name a value of the module takes a suffix. *)
+let output_name path l =
   Names.escape
     (Wire_gen.Parts.own_names @ Wire_gen.Records.root_names)
-    (String.concat "_" (path @ [ label name ]))
+    (String.concat "_" (path @ [ l ]))
 
 let body_fields = function
   | Codec_body fields -> fields
@@ -710,20 +743,20 @@ let body_fields = function
 let rec absent path items =
   List.concat_map
     (function
-      | Word e -> List.map (fun (n, _) -> (output_name path n, "0")) e.scalars
+      | Word e ->
+          List.map (fun (_, l, _) -> (output_name path l, "0")) e.scalars
       | Scan _ -> []
-      | Flag { name; _ } ->
-          [ (output_name (path @ [ label name ]) "present", "false") ]
-      | Const { name; value } -> [ (output_name path name, value) ]
-      | Sub { name; fields } ->
-          absent (path @ [ label name ]) (layout None fields)
+      | Flag { label; _ } ->
+          [ (output_name (path @ [ label ]) "present", "false") ]
+      | Const { label; value } -> [ (output_name path label, value) ]
+      | Sub { label; fields } -> absent (path @ [ label ]) (layout None fields)
       | Region r -> absent path (layout None r.fields)
-      | Opt { name; body; _ } ->
-          let path = path @ [ label name ] in
+      | Opt { label; body; _ } ->
+          let path = path @ [ label ] in
           (output_name path "present", "false")
           :: absent path (layout None (body_fields body))
-      | Cases { name; arms; _ } ->
-          List.concat_map (absent_arm (path @ [ label name ])) arms
+      | Cases { label; arms; _ } ->
+          List.concat_map (absent_arm (path @ [ label ])) arms
       | Elems _ -> [])
     items
 
@@ -771,20 +804,21 @@ let signed e n x =
     | None, None -> x
     | None, Some w -> Fmt.str "(P.signed %s %d)" x w
 
-(* The outputs of a word read as [v], each with its unsigned value, which
-   a constraint reads, and its output: each one a writer sets is the value
-   it wrote. *)
+(* The outputs of a word read as [v], each with its name, its unsigned
+   value, which a constraint reads, and its output, by its name: each one a
+   writer sets is the value it wrote. *)
 let scalars r ~path e v =
   List.map
-    (fun (n, f) ->
-      match (List.assoc_opt (output_name path n) r.set, e.sign) with
+    (fun (n, l, f) ->
+      let o = output_name path l in
+      match (List.assoc_opt o r.set, e.sign) with
       | Some x, _ when List.mem n e.bools ->
-          (n, Fmt.str "(if %s then 1 else 0)" x, x)
+          (n, Fmt.str "(if %s then 1 else 0)" x, o, x)
       | Some x, _ when Option.is_some e.float ->
-          (n, Fmt.str "(P.%s_bits %s)" (Option.get e.float) x, x)
-      | Some x, None -> (n, x, x)
-      | Some x, Some w -> (n, Fmt.str "(%s %% %d)" x (1 lsl w), x)
-      | None, _ -> (n, f v, signed e n (f v)))
+          (n, Fmt.str "(P.%s_bits %s)" (Option.get e.float) x, o, x)
+      | Some x, None -> (n, x, o, x)
+      | Some x, Some w -> (n, Fmt.str "(%s %% %d)" x (1 lsl w), o, x)
+      | None, _ -> (n, f v, o, signed e n (f v)))
     e.scalars
 
 (* The position after the word [e] at [pos], which the reading tests is in
@@ -849,11 +883,9 @@ let rec read r ~path ~env ~lim items pos outs k =
             let v = r.fresh v in
             Fmt.pf r.ppf "let %s = %s s %s %d in@\n" v e.load (pos_text pos) n;
             let values = scalars r ~path e v in
-            ( List.map (fun (n, x, _) -> (n, x)) values @ env,
+            ( List.map (fun (n, x, _, _) -> (n, x)) values @ env,
               outs
-              @ List.map
-                  (fun (n, _, y) -> (output_name path n, choose lookup e y))
-                  values )
+              @ List.map (fun (_, _, o, y) -> (o, choose lookup e y)) values )
         | _ -> (env, outs)
       in
       let lookup = bound env in
@@ -867,26 +899,23 @@ let rec read r ~path ~env ~lim items pos outs k =
         e.elems;
       read r ~path ~env ~lim rest next outs k
   | Scan c :: rest -> read r ~path ~env ~lim rest (scan r ~lim c pos) outs k
-  | Flag { name; cond } :: rest ->
+  | Flag { label; cond } :: rest ->
       let outs =
-        outs
-        @ [ (output_name (path @ [ label name ]) "present", fexpr lookup cond) ]
+        outs @ [ (output_name (path @ [ label ]) "present", fexpr lookup cond) ]
       in
       read r ~path ~env ~lim rest pos outs k
-  | Const { name; value } :: rest ->
+  | Const { label; value } :: rest ->
       read r ~path ~env ~lim rest pos
-        (outs @ [ (output_name path name, value) ])
+        (outs @ [ (output_name path label, value) ])
         k
-  | Sub { name; fields } :: rest ->
-      read r
-        ~path:(path @ [ label name ])
-        ~env:[] ~lim (layout None fields) pos outs
+  | Sub { label; fields } :: rest ->
+      read r ~path:(path @ [ label ]) ~env:[] ~lim (layout None fields) pos outs
         (fun pos outs -> read r ~path ~env ~lim rest pos outs k)
   | Region g :: rest ->
       read_region r ~path ~env ~lim g pos outs (fun pos outs ->
           read r ~path ~env ~lim rest pos outs k)
-  | Opt { name; present; body } :: rest ->
-      let inner = path @ [ label name ] in
+  | Opt { label; present; body } :: rest ->
+      let inner = path @ [ label ] in
       let after pos outs = read r ~path ~env ~lim rest pos outs k in
       Fmt.pf r.ppf "if %s then (@\n" (fexpr lookup present);
       let outs' = outs @ [ (output_name inner "present", "true") ] in
@@ -895,10 +924,10 @@ let rec read r ~path ~env ~lim items pos outs k =
           read r ~path:inner ~env:[] ~lim (layout None fields) pos outs' after
       | Region_body g -> read_region r ~path:inner ~env ~lim g pos outs' after);
       Fmt.pf r.ppf ") else (@\n";
-      after pos (outs @ absent path [ Opt { name; present; body } ]);
+      after pos (outs @ absent path [ Opt { label; present; body } ]);
       Fmt.pf r.ppf ")@\n"
-  | Cases { name; tag; arms } :: rest ->
-      read_cases r ~path ~env ~lim ~name ~tag arms pos outs (fun pos outs ->
+  | Cases { label; tag; arms } :: rest ->
+      read_cases r ~path ~env ~lim ~label ~tag arms pos outs (fun pos outs ->
           read r ~path ~env ~lim rest pos outs k)
   | Elems { name; size; stride; fields } :: rest ->
       let next = read_elems r ~lookup ~lim ~name ~size ~stride fields pos in
@@ -932,16 +961,16 @@ and read_elems r ~lookup ~lim ~name ~size ~stride fields pos =
 
 (* A casetype at [pos]: its tag, then the body of the case it selects,
    the walk going on with [after] after it. *)
-and read_cases r ~path ~env ~lim ~name ~tag arms pos outs after =
+and read_cases r ~path ~env ~lim ~label ~tag arms pos outs after =
   let lookup = bound env in
-  let inner = path @ [ label name ] in
+  let inner = path @ [ label ] in
   let n = match tag.size with T.Int n -> n | _ -> assert false in
   let var, at = pos in
   let next = (var, at + n) in
   Fmt.pf r.ppf "if %s < %s then invalid () else@\n" lim (pos_text next);
   let v = r.fresh (Option.get tag.var) in
   Fmt.pf r.ppf "let %s = %s s %s %d in@\n" v tag.load (pos_text pos) n;
-  let t = List.map (fun (n, f) -> (n, f v)) tag.scalars in
+  let t = List.map (fun (n, _, f) -> (n, f v)) tag.scalars in
   if tag.conds <> [] then
     Fmt.pf r.ppf "if not (%s) then invalid () else@\n"
       (String.concat " && "
@@ -1034,7 +1063,7 @@ let pattern fresh items =
           match i with
           | Word e ->
               (e.conds <> [] && not e.typed)
-              || List.exists (fun (n, _) -> List.mem n later) e.scalars
+              || List.exists (fun (n, _, _) -> List.mem n later) e.scalars
           | _ -> false
         in
         if read then Fmt.str "(| %s, %s |)" x (go rest)
@@ -1072,36 +1101,35 @@ and read_outputs fresh ~types ~path comps items =
         match i with
         | Word { var = None; _ } | Scan _ -> ([], [])
         | Word e ->
-            let read (n, f) = (n, Fmt.kstr f "(%s %s)" e.carrier (comp i)) in
+            let read (n, l, f) =
+              (n, l, Fmt.kstr f "(%s %s)" e.carrier (comp i))
+            in
             let values = List.map read e.scalars in
-            env := values @ !env;
+            env := List.map (fun (n, _, v) -> (n, v)) values @ !env;
             ( [],
               List.map
-                (fun (n, v) ->
-                  (output_name path n, choose lookup e (signed e n v)))
+                (fun (n, l, v) ->
+                  (output_name path l, choose lookup e (signed e n v)))
                 values )
-        | Flag { name; cond } ->
+        | Flag { label; cond } ->
             ( [],
-              [
-                ( output_name (path @ [ label name ]) "present",
-                  fexpr lookup cond );
-              ] )
-        | Const { name; value } -> ([], [ (output_name path name, value) ])
-        | Sub { name; fields } ->
-            answers fresh ~types
-              ~path:(path @ [ label name ])
-              (comp i) (layout None fields)
+              [ (output_name (path @ [ label ]) "present", fexpr lookup cond) ]
+            )
+        | Const { label; value } -> ([], [ (output_name path label, value) ])
+        | Sub { label; fields } ->
+            answers fresh ~types ~path:(path @ [ label ]) (comp i)
+              (layout None fields)
         | Region g ->
             let v = fresh "v" in
             let binds, outs =
               answers fresh ~types ~path v (layout None g.fields)
             in
             (Fmt.str "let (%s, _) = %s in" v (comp i) :: binds, outs)
-        | Opt { name; body; _ } ->
-            optional fresh ~types ~path ~name ~body ~absent:(absent path [ i ])
+        | Opt { label; body; _ } ->
+            optional fresh ~types ~path ~label ~body ~absent:(absent path [ i ])
               (comp i)
-        | Cases { name; arms; _ } ->
-            ([], switch fresh ~types ~path:(path @ [ label name ]) arms (comp i))
+        | Cases { label; arms; _ } ->
+            ([], switch fresh ~types ~path:(path @ [ label ]) arms (comp i))
         | Elems _ -> ([], []))
       items
   in
@@ -1151,8 +1179,8 @@ and switch fresh ~types ~path arms c =
    in its second case, whose value holds the codec or its region. One
    binding reads them all, a tuple of the presence and each output used, so
    that the case's value is destructured once, not once per output. *)
-and optional fresh ~types ~path ~name ~body ~absent c =
-  let inner = path @ [ label name ] in
+and optional fresh ~types ~path ~label ~body ~absent c =
+  let inner = path @ [ label ] in
   let b = fresh "b" in
   let v, fields, region =
     match body with
@@ -1256,17 +1284,17 @@ let rec wide_outputs path items =
   List.concat_map
     (function
       | Word e when is_wide e && Option.is_none e.float ->
-          List.map (fun (n, _) -> output_name path n) e.scalars
+          List.map (fun (_, l, _) -> output_name path l) e.scalars
       | Word _ | Flag _ | Const _ | Scan _ | Elems _ -> []
-      | Sub { name; fields } ->
-          wide_outputs (path @ [ label name ]) (layout None fields)
+      | Sub { label; fields } ->
+          wide_outputs (path @ [ label ]) (layout None fields)
       | Region r -> wide_outputs path (layout None r.fields)
-      | Opt { name; body; _ } ->
-          wide_outputs (path @ [ label name ]) (layout None (body_fields body))
-      | Cases { name; arms; _ } ->
+      | Opt { label; body; _ } ->
+          wide_outputs (path @ [ label ]) (layout None (body_fields body))
+      | Cases { label; arms; _ } ->
           List.concat_map
             (fun (a : arm) ->
-              wide_outputs (path @ [ label name ]) (layout None a.fields))
+              wide_outputs (path @ [ label ]) (layout None a.fields))
             arms)
     items
 
@@ -1411,7 +1439,8 @@ let scans_first items =
   let read = names_read items in
   let rec go = function
     | Scan _ :: rest -> not (tests rest)
-    | Word e :: _ when List.exists (fun (n, _) -> List.mem n read) e.scalars ->
+    | Word e :: _ when List.exists (fun (n, _, _) -> List.mem n read) e.scalars
+      ->
         true
     | Sub { fields; _ } :: rest -> go (layout None fields) && not (tests rest)
     | items -> not (tests items)

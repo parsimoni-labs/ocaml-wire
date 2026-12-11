@@ -171,8 +171,8 @@ region wrapper around it take `ctx`, and each of its scalar fields calls the
 entrypoint's setter with its own index. Members are named by path, the field
 names from the entrypoint down joined with underscores (`ipv4_src`,
 `ipv4_tcp_src_port`), with a `<path>_present` flag per optional, the labels
-the fold of a `Wire_ocaml` module gives the same paths; a path that spells another member's
-name is refused when the codec is projected. A sub-codec reached at two
+the fold of a `Wire_ocaml` module gives the same paths; a path that spells
+the name of a member before it is named apart, as below. A sub-codec reached at two
 paths is declared once per path (`Leaf_a`, `Leaf_b`), since each copy calls
 the setters with its own indices. An optional integer or float of an
 embedded codec has a member after its flag, also under `map` or `enum`. A
@@ -183,6 +183,21 @@ a DER or CBOR region, an array, a repeat or a casetype holds its position
 the buffer the validator is given, so a caller reads the field at `buf + pos`
 whatever position it starts the validator at. A sub-codec inside an array, a repeat or a
 casetype body is validated but not flattened.
+
+A member is the field's name, or its path, with a trailing underscore where
+it is a keyword of C or a macro of the headers the visitor includes (`int_`,
+`NULL_`, and `int__` for `int_`). The index of a member is the macro
+`<NAME>_IDX_<FIELD>` of `<Name>_Fields.h`, the name or path upper-cased. C
+tells `X` from `x`, so those fields are two members, `X` and `x`, but they
+upper-case alike: the later field's macro takes the first of `<FIELD>_2`,
+`<FIELD>_3`, ... that is no other field's macro, so `X` and `x` give
+`<NAME>_IDX_X` and `<NAME>_IDX_X_2`, as the generated modules and the stubs'
+record name them `x` and `x_2`. A path can spell a member's name exactly:
+the path `ip.src` and the field `ip_src` are both `ip_src`. The later of the
+two, in index order, takes the first of `ip_src_2`, `ip_src_3`, ... that is no
+other member's, so the field `ip_src` declared after the codec `ip` is the
+member `ip_src_2`, with the macro `<NAME>_IDX_IP_SRC_2`, and the stubs read it
+for their label `ip_src`.
 
 The validator writes a member only for what it parses. A presence flag is
 written on every successful validation, 1 or 0; the fields under an absent

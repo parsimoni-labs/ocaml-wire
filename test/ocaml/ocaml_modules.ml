@@ -85,6 +85,12 @@ let all =
       v ~name:"s_elems"
         ~folds:[ Wire_gen.fold_paths [ "count"; "pairs"; "last" ] ]
         Schemas.elems;
+      v ~name:"s_elems_where"
+        ~folds:[ Wire_gen.fold_paths [ "named"; "closing" ] ]
+        Schemas.elems_where;
+      v ~name:"s_elems_nested"
+        ~folds:[ Wire_gen.fold_paths [ "rowed"; "final" ] ]
+        Schemas.elems_nested;
       v ~name:"s_cases"
         ~folds:[ Wire_gen.fold_paths [ "kind"; "body.case_1"; "last" ] ]
         Schemas.cases;

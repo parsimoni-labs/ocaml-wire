@@ -744,7 +744,8 @@ and elems w e p ~implied k =
               (walk inner e.body { var = None; at = 0 } (fun _ _ -> next))
           in
           let bad at =
-            if finds_error w then refused_element w e p at else w.fail w Bounds
+            if finds_error w && w.naming then refused_element w e p at
+            else w.fail w Bounds
           in
           while_all ~rep:w.pr ~first:(pos_term w p) ~n:(pos_term w' stop)
             ~step:e.stride body ~ok:rest ~bad
@@ -779,6 +780,7 @@ and refused_element w e p at =
       inner with
       fail = w.fail;
       base = Some (absolute w at);
+      naming = true;
       live = Sset.union inner.live (Sset.of_list checked);
     }
   in
@@ -1061,6 +1063,7 @@ let start ~short ~eofs ~subs ~ends ~refuse ~origin ~below (t : Target.t)
     tails = plan.tails;
     region = None;
     base = None;
+    naming = true;
     here = { var = None; at = 0 };
     origin;
     fail;

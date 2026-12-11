@@ -109,9 +109,10 @@ val visitor_fields : t -> visitor_field list
     embeds another codec (as a field, under an optional or in a sized region),
     each scalar of every embedded codec and a [<path>_present] flag per
     optional, named by path ([ipv4_tcp_src_port]). An optional integer or float
-    of an embedded codec follows its flag. Returns [[]] for schemas without a
-    {!field-source} struct. Raises [Invalid_argument] when two members share a
-    name. *)
+    of an embedded codec follows its flag. A name or path that spells one of a
+    member before it takes the first of [<path>_2], [<path>_3], ... that no
+    other member takes ([Names.apart]): [ip_src] then [ip.src] are [ip_src] and
+    [ip_src_2]. Returns [[]] for schemas without a {!field-source} struct. *)
 
 val visitor_setters : t -> (string * string) list
 (** [visitor_setters s] lists the unique [WireSet*] setters referenced by [s] as
@@ -266,6 +267,13 @@ module Raw : sig
   val field_kinds : struct_ -> (string * ocaml_kind) list
   (** The fields with a visitor member, each with what its member holds. A field
       absent in every record ([~present:false]) has none. *)
+
+  val members : struct_ -> (string * string) list
+  (** [members s] is the visitor member of each field of [s] that has one, by
+      the field's name: its name, or, where the path of a field of a codec it
+      embeds before it spells that name ([ip.src] before [ip_src]), the name
+      taken apart, as {!visitor_fields} names it ([ip_src_2]). The member is not
+      escaped against C's keywords ({!visitor_member}). *)
 
   type int_slot = Types.int_slot = { width : int; endian : Types.endian }
   (** Byte width and order of a whole-byte integer field on the wire. *)

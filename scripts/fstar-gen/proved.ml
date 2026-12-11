@@ -13,6 +13,19 @@ let tiny =
         $ fun (_, b) -> b );
       ]
 
+(* Two fields whose names lower-case alike, which the module labels [x] and
+   [x_2]. *)
+let folded =
+  Codec.v "Folded"
+    (fun a b -> (a, b))
+    Codec.
+      [
+        (Field.v "X" uint8 $ fun (a, _) -> a);
+        ( Field.v "x" uint16be ~where:(fun self ->
+              Expr.(Field.ref self >= int 4))
+        $ fun (_, b) -> b );
+      ]
+
 (* A variable-size field between two fields: the second is read at a
    position the first gives. *)
 let span =
@@ -95,4 +108,5 @@ let all =
     Codec ("Gate", gate);
     Codec ("Dispatch", dispatch);
     Codec ("Region", region);
+    Codec ("Folded", folded);
   ]

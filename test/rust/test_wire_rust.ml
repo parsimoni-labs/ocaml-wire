@@ -68,15 +68,17 @@ let test_refused () =
        Codec.[ Field.repeat "w" ~size:(int 4) zeroterm $ Fun.id ])
     [ "Wire_rust: cannot specialise"; "field w"; "an element of variable size" ]
 
-(* Field names that spell one name twice are refused naming both: two
-   functions of one name do not compile. *)
+(* Field names that spell one name twice are labelled apart, the later one
+   taking [_2]: two functions of one name do not compile. *)
 let test_clash () =
   let pair n1 t1 n2 t2 =
     Codec.v "C"
       (fun a b -> (a, b))
       Codec.[ Field.v n1 t1 $ fst; Field.v n2 t2 $ snd ]
   in
-  refused "X and x" (pair "X" uint8 "x" uint8) [ "\"x\"" ];
+  let src = rs (pair "X" uint8 "x" uint8) in
+  has "X and x" src "pub x: u8,\n    pub x_2: u8,";
+  has "X and x, accessors" src "pub fn x_2(";
   (* The keyword escape is injective: [type] and [type_] are [type_] and
      [type__]. *)
   has "type and type_"
@@ -115,6 +117,6 @@ let suite =
     [
       Alcotest.test_case "identifiers" `Quick test_ident;
       Alcotest.test_case "unsupported codecs are refused" `Quick test_refused;
-      Alcotest.test_case "clashing names are refused" `Quick test_clash;
+      Alcotest.test_case "clashing names are labelled apart" `Quick test_clash;
       Alcotest.test_case "the fields of the fold" `Quick test_fold_fields;
     ] )
