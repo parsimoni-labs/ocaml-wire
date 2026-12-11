@@ -39,3 +39,16 @@ value wire_fstar_physical_memory(value unit)
 #endif
   return caml_copy_double(mb);
 }
+
+/* The size of a memory page, in bytes: 0 where sysconf cannot say. */
+value wire_fstar_page_size(value unit)
+{
+  long size = 0;
+  (void)unit;
+#if !defined(_WIN32) && defined(_SC_PAGESIZE)
+  size = sysconf(_SC_PAGESIZE);
+  if (size < 0)
+    size = 0;
+#endif
+  return Val_long(size);
+}

@@ -16,9 +16,10 @@
    of the children (F* and the Z3 it runs) on stderr, and exits with CMD's
    code. After SECONDS the group is killed and the run fails with "timeout"
    and code 124; once the group holds more than MB megabytes (0: no bound),
-   read with ps each second, it is killed and the run fails with "memory"
-   and code 125, so one module that grows past its share fails on its own
-   instead of taking the machine down.
+   read each second, it is killed and the run fails with "memory" and code
+   125, so one module that grows past its share fails on its own instead of
+   taking the machine down. A bound whose memory cannot be read fails the
+   same way at once.
 
    [prune] reads the USED files, one path relative to ROOT per line, keeps
    each listed entry and the directories on the way to it, and removes the
@@ -26,6 +27,7 @@
 
 external children_maxrss : unit -> float = "wire_fstar_children_maxrss"
 external physical_memory : unit -> float = "wire_fstar_physical_memory"
+external page_size : unit -> int = "wire_fstar_page_size"
 
 let executable path =
   try
@@ -52,27 +54,79 @@ let share jobs =
   let jobs = max 1 jobs in
   Fmt.pr "%.0f@." (physical_memory () *. 0.75 /. float jobs)
 
-(* The resident memory of the processes of group [pgid], in megabytes, as ps
-   reports it: [None] where ps cannot say, and then nothing is bounded. *)
-let group_rss pgid =
+let words s = String.split_on_char ' ' s |> List.filter (( <> ) "")
+let err fmt = Fmt.kstr (fun s -> Error s) fmt
+
+(* The group and resident pages of process [pid], from /proc/PID/stat:
+   [None] once the process has gone. The fields after the command name,
+   which may hold spaces, start at the state: the group is the 3rd, the
+   resident pages the 22nd. *)
+let proc_stat pid =
+  let file = Fmt.str "/proc/%s/stat" pid in
+  match In_channel.with_open_bin file In_channel.input_all with
+  | exception Sys_error _ -> Ok None
+  | stat -> (
+      let fields =
+        match String.rindex_opt stat ')' with
+        | Some i -> words (String.sub stat (i + 1) (String.length stat - i - 1))
+        | None -> []
+      in
+      match
+        ( Option.bind (List.nth_opt fields 2) int_of_string_opt,
+          Option.bind (List.nth_opt fields 21) int_of_string_opt )
+      with
+      | Some group, Some pages -> Ok (Some (group, pages))
+      | _ -> err "%s: %S" file stat)
+
+let proc_rss pgid =
+  let page = page_size () in
+  if page <= 0 then Error "no page size"
+  else
+    Array.fold_left
+      (fun acc pid ->
+        match acc with
+        | Error _ -> acc
+        | Ok bytes -> (
+            match int_of_string_opt pid with
+            | None -> acc
+            | Some _ -> (
+                match proc_stat pid with
+                | Ok (Some (group, pages)) when group = pgid ->
+                    Ok (bytes + (pages * page))
+                | Ok _ -> acc
+                | Error _ as e -> e)))
+      (Ok 0) (Sys.readdir "/proc")
+    |> Result.map (fun bytes -> float bytes /. 1048576.)
+
+let ps_rss pgid =
   match
     Unix.open_process_args_in "ps" [| "ps"; "-A"; "-o"; "pgid="; "-o"; "rss=" |]
   with
-  | exception Unix.Unix_error _ -> None
+  | exception Unix.Unix_error (e, _, _) -> err "ps: %s" (Unix.error_message e)
   | ic -> (
       let kb =
         List.fold_left
           (fun acc line ->
-            match String.split_on_char ' ' line |> List.filter (( <> ) "") with
-            | [ g; rss ] when int_of_string_opt g = Some pgid ->
-                acc + Option.value ~default:0 (int_of_string_opt rss)
-            | _ -> acc)
-          0
+            match (acc, words line) with
+            | Error _, _ | _, [] -> acc
+            | Ok kb, [ g; rss ] -> (
+                match (int_of_string_opt g, int_of_string_opt rss) with
+                | Some g, Some rss -> Ok (if g = pgid then kb + rss else kb)
+                | _ -> err "ps printed %S" line)
+            | Ok _, _ -> err "ps printed %S" line)
+          (Ok 0)
           (In_channel.input_lines ic)
       in
-      match Unix.close_process_in ic with
-      | WEXITED 0 -> Some (float kb /. 1024.)
-      | _ -> None)
+      match (Unix.close_process_in ic, kb) with
+      | WEXITED 0, Ok kb -> Ok (float kb /. 1024.)
+      | WEXITED 0, (Error _ as e) -> e
+      | _ -> Error "ps failed")
+
+(* The resident memory of the processes of group [pgid], in megabytes: from
+   /proc where the system has it, else as ps prints it in kilobytes. A
+   reading that cannot be had is an error, never a group of no memory. *)
+let group_rss pgid =
+  if Sys.file_exists "/proc/self/stat" then proc_rss pgid else ps_rss pgid
 
 let rec waitpid flags pid =
   try Unix.waitpid flags pid
@@ -81,7 +135,11 @@ let rec waitpid flags pid =
 let rec sleep s =
   try Unix.sleepf s with Unix.Unix_error (EINTR, _, _) -> sleep s
 
-type ended = Exited of Unix.process_status | Timeout | Memory of float
+type ended =
+  | Exited of Unix.process_status
+  | Timeout
+  | Memory of float
+  | Unmeasured of string
 
 (* Wait for [pid], every 50 ms, and read its group's memory every second. *)
 let watch ~deadline ~bound pid =
@@ -100,15 +158,16 @@ let watch ~deadline ~bound pid =
           let over =
             if bound > 0. && now >= next then
               match group_rss pid with
-              | Some mb when mb > bound -> Some mb
-              | _ -> None
+              | Ok mb when mb > bound -> Some (Memory mb)
+              | Ok _ -> None
+              | Error e -> Some (Unmeasured e)
             else None
           in
           match over with
-          | Some mb ->
+          | Some ended ->
               kill ();
               ignore (waitpid [] pid);
-              Memory mb
+              ended
           | None ->
               sleep 0.05;
               loop (if now >= next then now +. 1. else next))
@@ -135,6 +194,7 @@ let run limit bound label cmd =
     match ended with
     | Timeout -> (124, "timeout")
     | Memory mb -> (125, Fmt.str "memory: %.0fMB, over %.0fMB" mb bound)
+    | Unmeasured e -> (125, Fmt.str "memory: unread, %s" e)
     | Exited status ->
         let rc = code status in
         (rc, Fmt.str "rc %d" rc)
