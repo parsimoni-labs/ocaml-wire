@@ -1759,18 +1759,27 @@ let field_readers t =
               Error e ))
     (field_readers_ctx t)
 
-let pp_value (t : _ t) ppf v =
+(* The fields are read back from the record's encoding, so a record the
+   encoder refuses (or a codec whose input parameters size its fields) prints
+   the encoder's reason in their place. *)
+let pp (t : _ t) ppf v =
   let ctx = Types.unbound_eval_ctx in
-  let buf = Bytes.create (encoded_size_ctx t ctx v) in
-  let _ : int = embed_encode_ctx t v ctx buf 0 in
-  Fmt.pf ppf "@[<hv 2>%s {" t.name;
-  List.iter
-    (fun (name, reader) ->
-      match reader buf 0 with
-      | Ok n -> Fmt.pf ppf "@ %s = %d;" name n
-      | Error e -> Fmt.pf ppf "@ %s = <%a>;" name Error.pp e)
-    (field_readers t);
-  Fmt.pf ppf "@ }@]"
+  match
+    let buf = Bytes.create (encoded_size_ctx t ctx v) in
+    let _ : int = embed_encode_ctx t v ctx buf 0 in
+    buf
+  with
+  | exception Invalid_argument reason ->
+      Fmt.pf ppf "@[<hv 2>%s {@ <%s>@ }@]" t.name reason
+  | buf ->
+      Fmt.pf ppf "@[<hv 2>%s {" t.name;
+      List.iter
+        (fun (name, reader) ->
+          match reader buf 0 with
+          | Ok n -> Fmt.pf ppf "@ %s = %d;" name n
+          | Error e -> Fmt.pf ppf "@ %s = <%a>;" name Error.pp e)
+        (field_readers t);
+      Fmt.pf ppf "@ }@]"
 
 (* -- Snapshot: batch bitfield access -- *)
 

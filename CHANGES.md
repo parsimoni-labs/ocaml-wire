@@ -104,7 +104,7 @@ experimental. everparse-asn1 and evercddl verify them.
   `Wire_diff.name t`, `min_size t` for the fields (@samoht)
 
 - `Wire.Codec` gains `layer`, `opt_layer`, `( / )`, `( // )`,
-  `fixed_size`, `size`, `name` and `pp_value` (was `Wire.pp_value`), which
+  `fixed_size`, `size`, `name` and `pp` (was `Wire.pp_value`), which
   shadow local names under `open Wire.Codec` or in `Codec.(...)`: rename or
   qualify them (#435, #496, #525, #570, #585, @samoht)
 
@@ -123,6 +123,10 @@ experimental. everparse-asn1 and evercddl verify them.
 - `Wire.Param.bind` raises `Invalid_argument` on a parameter the codec does
   not reference, as `Param.get` does, where it returned the environment
   unchanged (@samoht)
+
+- `Wire.Codec.pp` prints the reason in place of the fields of a record its
+  encoder refuses, or of a codec with input parameters, where it raised
+  `Invalid_argument` (@samoht)
 
 - The stubs `Wire_stubs` generates answer `(record, Wire.Error.t) result`, with
   the error `View.check` answers, where a refused record, a buffer that cuts

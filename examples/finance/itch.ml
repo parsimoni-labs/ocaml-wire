@@ -504,7 +504,7 @@ let codec =
     (fun length message_type message -> { length; message_type; message })
     Codec.[ f_length; (message_type $ fun r -> r.message_type); f_message ]
 
-let pp = Codec.pp_value codec
+let pp = Codec.pp codec
 
 let size_of_type c =
   match List.find_opt (fun (_, c', _) -> Char.equal c c') types with

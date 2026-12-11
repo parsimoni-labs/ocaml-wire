@@ -299,7 +299,7 @@ module Codec = struct
   let to_string = C.to_string
   let size = C.encoded_size
   let size_at ?env c buf ~off = C.size_at ?env c buf off
-  let pp_value = C.pp_value
+  let pp = C.pp
 end
 
 module View = struct

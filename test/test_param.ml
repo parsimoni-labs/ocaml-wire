@@ -61,6 +61,14 @@ let test_foreign_binding () =
        "Param.get: parameter \"stray\" does not belong to this environment")
     (fun () -> ignore (Param.get env stray))
 
+let test_pp_unbound () =
+  let p = Param.input "len" uint8 in
+  let f = Field.v "data" (byte_array ~size:(Param.expr p)) in
+  let c = Codec.v "Sized" (fun d -> d) Codec.[ (f $ fun d -> d) ] in
+  let printed = Fmt.str "%a" (Codec.pp c) "ab" in
+  if not (contains ~sub:"Sized {" printed && contains ~sub:"<" printed) then
+    Alcotest.failf "Codec.pp printed %S" printed
+
 let test_wide_input_binding_error () =
   let p = Param.input "wide_limit" uint32 in
   let f_x =
@@ -789,6 +797,8 @@ let suite =
       Alcotest.test_case "input binding" `Quick test_input_binding;
       Alcotest.test_case "a parameter its codec lacks" `Quick
         test_foreign_binding;
+      Alcotest.test_case "pp of a record its parameters size" `Quick
+        test_pp_unbound;
       Alcotest.test_case "wide input binding error" `Quick
         test_wide_input_binding_error;
       Alcotest.test_case "int64 input binding range" `Quick
