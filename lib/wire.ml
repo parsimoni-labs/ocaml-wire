@@ -1,5 +1,3 @@
-(* Wire: Dependent Data Descriptions for EverParse 3D *)
-
 module Error = Wire_runtime.Error
 module UInt32 = UInt32
 module UInt63 = UInt63
@@ -27,8 +25,8 @@ let lookup = Types.cases
 (* A string can be viewed as bytes while it is only read, but a mutable slice
    backed by that view must not escape. Codecs hide their result type behind a
    decode closure, so record once, when constructing their typ, whether their
-   structural form can retain a slice. A legacy [Struct] produces [unit], hence
-   its fields do not escape. *)
+   structural form can retain a slice. A [Struct] produces [unit], hence its fields do
+   not escape. *)
 let rec typ_returns_slice : type a. a typ -> bool = function
   | Byte_slice _ -> true
   | Where { inner; _ } -> typ_returns_slice inner
