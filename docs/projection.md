@@ -184,6 +184,16 @@ the buffer the validator is given, so a caller reads the field at `buf + pos`
 whatever position it starts the validator at. A sub-codec inside an array, a repeat or a
 casetype body is validated but not flattened.
 
+A member is the field's name, or its path, with a trailing underscore where
+it is a keyword of C or a macro of the headers the visitor includes (`int_`,
+`NULL_`, and `int__` for `int_`). The index of a member is the macro
+`<NAME>_IDX_<FIELD>` of `<Name>_Fields.h`, the name or path upper-cased. C
+tells `X` from `x`, so those fields are two members, `X` and `x`, but they
+upper-case alike: the later field's macro takes the first of `<FIELD>_2`,
+`<FIELD>_3`, ... that is no other field's macro, so `X` and `x` give
+`<NAME>_IDX_X` and `<NAME>_IDX_X_2`, as the generated modules and the stubs'
+record name them `x` and `x_2`.
+
 The validator writes a member only for what it parses. A presence flag is
 written on every successful validation, 1 or 0; the fields under an absent
 optional are not written and keep the visitor's initial value. The generated

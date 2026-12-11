@@ -4,9 +4,6 @@
 
 (** Why a candidate is out of the differential's scope. *)
 type exclusion =
-  | Name_clash
-      (** two field names spell one identifier the FFI pipeline generates (a 3D
-          name, a visitor macro or member, a stub label), so it refuses them *)
   | Variable_size  (** no fixed wire size, so no standalone validator *)
   | Zero_size  (** unit codec, hits a setter arity mismatch *)
   | Parameterised  (** binds [Param.env], so has no standalone entrypoint *)

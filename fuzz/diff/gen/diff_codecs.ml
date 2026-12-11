@@ -31,45 +31,27 @@ let lines_of (Fuzz_gen.Pack g) =
        (Wire.Private.Everparse.module_
           (Wire.Everparse.project ~mode:`Ffi (Fuzz_gen.codec g))))
 
-type exclusion =
-  | Name_clash
-  | Variable_size
-  | Zero_size
-  | Parameterised
-  | Casetype
+type exclusion = Variable_size | Zero_size | Parameterised | Casetype
 
 let string_of_exclusion = function
-  | Name_clash -> "two names spell one generated identifier"
   | Variable_size -> "variable size, outside the fixed-record FFI interface"
   | Zero_size -> "zero size, setter arity mismatch"
   | Parameterised -> "parameterised, binds Param.env"
   | Casetype -> "casetype, projects an embedded sub-validator"
 
 (* The scope filter: [None] is includable, [Some r] is out of the differential's
-   scope for reason [r]. The FFI pipeline refuses two field names that spell
-   one identifier, checked first since projecting such a codec to 3D raises. A
-   casetype or variable/zero-size codec has no standalone fixed-size validator;
-   a parameterised one needs an env the harness does not set up. *)
-let names_clash (Fuzz_gen.Pack g) =
-  match
-    Wire_stubs.Private.check_names
-      (Wire.Private.Everparse.Raw.struct_of_codec (Fuzz_gen.codec g))
-  with
-  | () -> false
-  | exception Invalid_argument _ -> true
-
+   scope for reason [r]. A casetype or variable/zero-size codec has no
+   standalone fixed-size validator; a parameterised one needs an env the
+   harness does not set up. *)
 let scope_exclusion (Fuzz_gen.Pack g as p) =
-  if names_clash p then Some Name_clash
-  else
-    let s = Wire.Everparse.project ~mode:`Ffi (Fuzz_gen.codec g) in
-    match Wire.Private.Everparse.wire_size s with
-    | None -> Some Variable_size
-    | Some 0 -> Some Zero_size
-    | Some _ when Fuzz_gen.binds_env p -> Some Parameterised
-    | Some _ when List.exists (fun l -> starts_with l "casetype ") (lines_of p)
-      ->
-        Some Casetype
-    | Some _ -> None
+  let s = Wire.Everparse.project ~mode:`Ffi (Fuzz_gen.codec g) in
+  match Wire.Private.Everparse.wire_size s with
+  | None -> Some Variable_size
+  | Some 0 -> Some Zero_size
+  | Some _ when Fuzz_gen.binds_env p -> Some Parameterised
+  | Some _ when List.exists (fun l -> starts_with l "casetype ") (lines_of p) ->
+      Some Casetype
+  | Some _ -> None
 
 let candidates = Fuzz_gen.sample ~seed:sample_seed ~count:sample_count
 let in_scope p = Option.is_none (scope_exclusion p)
@@ -128,7 +110,6 @@ let summary =
       (fun acc (_, _, r) ->
         let k =
           match r with
-          | Name_clash -> "name clash"
           | Variable_size -> "variable-size"
           | Zero_size -> "zero-size"
           | Parameterised -> "parameterised"

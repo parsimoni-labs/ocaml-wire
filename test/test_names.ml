@@ -75,6 +75,18 @@ let test_labels () =
     [ None; Some "x"; None; Some "x_2" ]
     (Names.labels [ None; Some "x"; None; Some "X" ])
 
+let test_apart () =
+  let check what names want =
+    Alcotest.(check (list (option string)))
+      what want
+      (Names.apart String.uppercase_ascii (List.map Option.some names))
+  in
+  check "apart" [ "a"; "b" ] [ Some "A"; Some "B" ];
+  check "one case fold" [ "X"; "x" ] [ Some "X"; Some "X_2" ];
+  check "past a name the record has" [ "X"; "x"; "x_2" ]
+    [ Some "X"; Some "X_3"; Some "X_2" ];
+  check "an escape kept apart" [ "done"; "done_" ] [ Some "DONE"; Some "DONE_" ]
+
 let suite =
   ( "names",
     [
@@ -83,4 +95,5 @@ let suite =
       Alcotest.test_case "is_identifier" `Quick test_is_identifier;
       Alcotest.test_case "ocaml_label" `Quick test_ocaml_label;
       Alcotest.test_case "labels" `Quick test_labels;
+      Alcotest.test_case "apart" `Quick test_apart;
     ] )

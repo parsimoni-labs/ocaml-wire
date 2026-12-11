@@ -320,44 +320,35 @@ let rejects what subs f =
             Alcotest.failf "%s: %S does not mention %S" what msg sub)
         subs
 
-(* The record labels fold case, so two field names can become one label: [X]
-   and [x] are both [x]. The keyword escape is injective: [done] and [done_]
-   are [done_] and [done__]. *)
-let test_ml_labels_clash () =
-  let both a b =
-    let s = struct_ "Clash" [ field a uint8; field b uint8 ] in
-    let subs = [ Fmt.str "%S" a; Fmt.str "%S" b ] in
-    rejects
-      (a ^ " and " ^ b)
-      subs
-      (fun () -> Wire_stubs.Private.to_ml_stubs [ s ]);
-    rejects
-      (a ^ " and " ^ b ^ " (single)")
-      subs
-      (fun () -> Wire_stubs.Private.to_ml_stub s)
+(* The record labels fold case, so two field names can spell one label: [X]
+   and [x] are [x] and [x_2], as the generated module labels them, past a
+   label another field has ([X_2] is [x_2], so [x] is [x_3]). The keyword
+   escape is injective: [done] and [done_] are [done_] and [done__]. *)
+let test_ml_labels_apart () =
+  let labels what names want =
+    let s = struct_ "Apart" (List.map (fun n -> field n uint8) names) in
+    check_struct s;
+    let ml = Wire_stubs.Private.to_ml_stubs [ s ] in
+    Alcotest.(check bool)
+      (what ^ ": the record") true
+      (contains
+         ~sub:
+           (Fmt.str "type t = { %s }"
+              (String.concat "; " (List.map (fun l -> l ^ " : int") want)))
+         ml);
+    let c = Wire_stubs.Private.to_c_stubs [ s ] in
+    List.iter
+      (fun n ->
+        Alcotest.(check bool)
+          (Fmt.str "%s: reads member %s" what n)
+          true
+          (contains ~sub:("fields." ^ n ^ ")") c))
+      names
   in
-  both "X" "x";
-  let s = struct_ "Esc" [ field "done" uint8; field "done_" uint8 ] in
-  let ml = Wire_stubs.Private.to_ml_stubs [ s ] in
-  Alcotest.(check bool)
-    "done and done_ apart" true
-    (contains ~sub:"done_ :" ml && contains ~sub:"done__ :" ml)
-
-(* [check_names] answers up front whether generating would refuse a struct's
-   field names, for each namespace the names reach. *)
-let test_check_names () =
-  let s fields = struct_ "Names" (List.map (fun n -> field n uint8) fields) in
-  let refused what names =
-    rejects what
-      (List.map (Fmt.str "%S") names)
-      (fun () -> Wire_stubs.Private.check_names (s names))
-  in
-  refused "one visitor macro and label" [ "X"; "x" ];
-  refused "not an identifier" [ "a-b" ];
-  Wire_stubs.Private.check_names
-    (s [ "end"; "int"; "typeof"; "done"; "local_"; "X" ]);
-  Wire_stubs.Private.check_names
-    (s [ "end"; "end_"; "restrict"; "restrict_"; "local_"; "local__" ])
+  labels "X and x" [ "X"; "x" ] [ "x"; "x_2" ];
+  labels "past X_2" [ "X"; "x"; "X_2" ] [ "x"; "x_3"; "x_2" ];
+  labels "done and done_" [ "done"; "done_" ] [ "done_"; "done__" ];
+  labels "Done and done" [ "Done"; "done" ] [ "done_"; "done__2" ]
 
 (* A label that is a keyword of OCaml, or of OxCaml, is escaped, so the stub
    compiles on either compiler; the C side reads the visitor member, which escapes
@@ -534,6 +525,25 @@ let () =
              (String.capitalize_ascii label))
         ())
     [ "TestHeader"; "Foo2Bar"; "myField" ]
+
+(* Fields whose names lower-case alike, and a keyword beside its escape: the
+   C reads the members [X], [x], [done] and [done_] the visitor holds, and the
+   stub hands them as [x], [x_2], [done_] and [done__]. *)
+let test_e2e_folded () =
+  e2e ~name:"Folded"
+    ~codecs:[ Wire_3d.pack Stub_codecs.Folded.codec ]
+    ~test_ml:
+      {|module S = Stubs.Folded.Make (Stub_codecs.Folded)
+
+let () =
+  let buf = Bytes.of_string "\001\002\003\004" in
+  let r = Result.get_ok (S.parse buf 0) in
+  assert (r.Stubs.Folded.x = 1);
+  assert (r.Stubs.Folded.x_2 = 2);
+  assert (r.Stubs.Folded.done_ = 3);
+  assert (r.Stubs.Folded.done__ = 4)
+|}
+    ()
 
 let test_e2e_offset_bounds () =
   e2e ~name:"OffsetHeader"
@@ -1547,14 +1557,15 @@ let suite =
       Alcotest.test_case "name: camelCase" `Quick test_name_camel;
       Alcotest.test_case "name: ALLCAPS" `Quick test_name_allcaps;
       Alcotest.test_case "name: single word" `Quick test_name_single;
-      Alcotest.test_case "field names: labels that clash" `Quick
-        test_ml_labels_clash;
+      Alcotest.test_case "field names: labels named apart" `Quick
+        test_ml_labels_apart;
       Alcotest.test_case "field names: keywords" `Quick test_keyword_fields;
-      Alcotest.test_case "field names: check_names" `Quick test_check_names;
       Alcotest.test_case "codec name: keyword" `Quick test_keyword_codec_name;
       Alcotest.test_case "codec names: clash" `Quick test_codec_names_clash;
       (* end-to-end: generate -> EverParse -> compile -> call *)
       Alcotest.test_case "e2e: no params" `Slow test_e2e_no_params;
+      Alcotest.test_case "e2e: field names that fold alike" `Slow
+        test_e2e_folded;
       Alcotest.test_case "e2e: offset bounds" `Slow test_e2e_offset_bounds;
       Alcotest.test_case "e2e: constraint" `Slow test_e2e_with_constraint;
       Alcotest.test_case "e2e: a refused record is an error" `Slow
