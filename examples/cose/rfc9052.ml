@@ -33,10 +33,10 @@ let label =
   Cbor.(
     choice
       [
-        case "int" int
+        alternative "int" int
           ~inject:(fun i -> Int i)
           ~project:(function Int i -> Some i | Text _ -> None);
-        case "tstr" text
+        alternative "tstr" text
           ~inject:(fun s -> Text s)
           ~project:(function Text s -> Some s | Int _ -> None);
       ])
@@ -79,10 +79,10 @@ let protected =
   Cbor.(
     choice
       [
-        case "serialized"
+        alternative "serialized"
           (keep_bytes (encoded header_map))
           ~inject:Option.some ~project:Fun.id;
-        case "empty" (size ~min:0 ~max:0 bytes)
+        alternative "empty" (size ~min:0 ~max:0 bytes)
           ~inject:(fun _ -> None)
           ~project:(function None -> Some "" | Some _ -> None);
       ])

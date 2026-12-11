@@ -49,8 +49,8 @@ type sign1 = {
 }
 let label =
   Cbor.(choice [
-    case "int" int ~inject:(fun i -> Int i) ~project:(function Int i -> Some i | _ -> None);
-    case "tstr" text ~inject:(fun s -> Text s) ~project:(function Text s -> Some s | _ -> None) ])
+    alternative "int" int ~inject:(fun i -> Int i) ~project:(function Int i -> Some i | _ -> None);
+    alternative "tstr" text ~inject:(fun s -> Text s) ~project:(function Text s -> Some s | _ -> None) ])
 let f_alg = Cbor.mem_opt "alg" (`Int 1) label
 let f_crit = Cbor.mem_opt "crit" (`Int 2) (Cbor.array ~non_empty:true label)
 let f_cty = Cbor.mem_opt "content_type" (`Int 3) label
@@ -69,8 +69,8 @@ let header_map =
             (f_iv $ fun h -> h.iv); (f_others $ fun h -> h.others) ]
 let protected =
   Cbor.(choice [
-    case "serialized" (keep_bytes (encoded header_map)) ~inject:Option.some ~project:Fun.id;
-    case "empty" (size ~min:0 ~max:0 bytes) ~inject:(fun _ -> None)
+    alternative "serialized" (keep_bytes (encoded header_map)) ~inject:Option.some ~project:Fun.id;
+    alternative "empty" (size ~min:0 ~max:0 bytes) ~inject:(fun _ -> None)
       ~project:(function None -> Some "" | Some _ -> None) ])
 let f_protected = Cbor.elem "protected" protected
 let f_unprotected = Cbor.elem "unprotected" header_map
@@ -149,7 +149,7 @@ the two record shapes ocaml-cbor names ("Records as text-keyed maps",
 by its field. A CDDL map refuses a key no member matches, where ocaml-cbor
 skips it by default (`ocaml-cbor/lib/codec.mli:158`), so the open case is the member that
 keeps those entries, jsont's `keep_unknown` (`jsont.mli:1188`, 0.4.0).
-`case`, `choice`, `containing` and `keep_bytes` are `Wire.Asn1`'s, `map` is
+`alternative`, `choice`, `containing` and `keep_bytes` are `Wire.Asn1`'s, `map` is
 both libraries'. `encoded` is RFC 8949's name for a byte string holding one
 CBOR item (section 3.4.5.1, tag 24), which RFC 8610 section 3.8.4 writes
 `.cbor`; `Cbor.cbor` would repeat the module name. The rest are CDDL's: `nint`,
@@ -255,8 +255,8 @@ would be
 let cert = Cbor.containing (Wire.codec (Asn1.codec certificate))
 let x5chain =
   Cbor.(choice [
-    case "one" cert ~inject:(fun c -> [ c ]) ~project:(function [ c ] -> Some c | _ -> None);
-    case "chain" (array ~non_empty:true cert) ~inject:Fun.id ~project:Option.some ])
+    alternative "one" cert ~inject:(fun c -> [ c ]) ~project:(function [ c ] -> Some c | _ -> None);
+    alternative "chain" (array ~non_empty:true cert) ~inject:Fun.id ~project:Option.some ])
 ```
 
 so that evercddl checks the CBOR, everparse-asn1 each certificate; in 2.0

@@ -90,7 +90,7 @@ let uint16be = scalar_uint16 Wire.uint16be 2 u16_value_gen u16_boundaries
 let masked_u32 =
   Alcobar.map
     Alcobar.[ Alcobar.int ]
-    (fun n -> Wire.UInt32.of_int (n land Wire.Private.UInt32.mask32))
+    (fun n -> Wire.UInt32.v (n land Wire.Private.UInt32.mask32))
 
 let uint32 = scalar_optint Wire.uint32 4 masked_u32 u32_boundaries
 let uint32be = scalar_optint Wire.uint32be 4 masked_u32 u32_boundaries
@@ -581,7 +581,7 @@ let uint16be_endian_edges =
 let uint32_endian_edges =
   exact_optint Wire.uint32
     [
-      (Wire.UInt32.of_int 0x01234567, bytes_of_octets [ 0x67; 0x45; 0x23; 0x01 ]);
+      (Wire.UInt32.v 0x01234567, bytes_of_octets [ 0x67; 0x45; 0x23; 0x01 ]);
       ( Wire.UInt32.of_int32 0x8000_0000l,
         bytes_of_octets [ 0x00; 0x00; 0x00; 0x80 ] );
       ( Wire.UInt32.of_int32 0xFFFF_FFFFl,
@@ -591,7 +591,7 @@ let uint32_endian_edges =
 let uint32be_endian_edges =
   exact_optint Wire.uint32be
     [
-      (Wire.UInt32.of_int 0x01234567, bytes_of_octets [ 0x01; 0x23; 0x45; 0x67 ]);
+      (Wire.UInt32.v 0x01234567, bytes_of_octets [ 0x01; 0x23; 0x45; 0x67 ]);
       ( Wire.UInt32.of_int32 0x8000_0000l,
         bytes_of_octets [ 0x80; 0x00; 0x00; 0x00 ] );
       ( Wire.UInt32.of_int32 0xFFFF_FFFFl,
@@ -1201,7 +1201,7 @@ let bounded_u32be =
   bounded_int ~inner_typ:Wire.uint32be ~size:4
     ~set:(fun b o n -> Bytes.set_int32_be b o (Int32.of_int n))
     ~max_val:(Int64.to_int (Int64.min 0xFFFF_FFFFL (Int64.of_int max_int)))
-    ~min:1000 ~max:1_000_000 ~of_int:Wire.UInt32.of_int ~equal:Wire.UInt32.equal
+    ~min:1000 ~max:1_000_000 ~of_int:Wire.UInt32.v ~equal:Wire.UInt32.equal
 
 (* Two-uint8 record whose second field carries [~where:(a < b)], the
    constraint over two fields on the last of them. Positives keep a < b;

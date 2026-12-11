@@ -131,7 +131,7 @@ val unlisted_enum_gen : mask:int -> int list -> int Alcobar.gen
 val above_bit_width : int -> int Alcobar.gen
 (** [above_bit_width width] generates values with a bit set above [width]. *)
 
-val above_byte_width : int -> Wire.Private.UInt63.t Alcobar.gen
+val above_byte_width : int -> Wire.UInt63.t Alcobar.gen
 (** [above_byte_width size] generates values needing more than [size] bytes. *)
 
 val byte_lengths_around : int -> string Alcobar.gen

@@ -40,10 +40,10 @@ let label () =
   Cbor.(
     choice
       [
-        case "int" int
+        alternative "int" int
           ~inject:(fun i -> Int i)
           ~project:(function Int i -> Some i | _ -> None);
-        case "tstr" text
+        alternative "tstr" text
           ~inject:(fun s -> Text s)
           ~project:(function Text s -> Some s | _ -> None);
       ])
@@ -88,10 +88,10 @@ let cose_sign1 () =
     Cbor.(
       choice
         [
-          case "serialized"
+          alternative "serialized"
             (keep_bytes (encoded header_map))
             ~inject:Option.some ~project:Fun.id;
-          case "empty" (size ~min:0 ~max:0 bytes)
+          alternative "empty" (size ~min:0 ~max:0 bytes)
             ~inject:(fun _ -> None)
             ~project:(function None -> Some "" | Some _ -> None);
         ])
@@ -121,10 +121,10 @@ let test_x5chain_builds () =
       Cbor.(
         choice
           [
-            case "one" cert
+            alternative "one" cert
               ~inject:(fun c -> [ c ])
               ~project:(function [ c ] -> Some c | _ -> None);
-            case "chain"
+            alternative "chain"
               (array ~non_empty:true cert)
               ~inject:Fun.id ~project:Option.some;
           ]))
@@ -198,9 +198,10 @@ let test_assoc () =
   builds (fun () -> Cbor.assoc Cbor.text Cbor.any);
   builds (fun () -> one "assoc" (Cbor.assoc Cbor.int (Cbor.array Cbor.uint)))
 
-(* A case of any type: whether cases are disjoint depends on their types
+(* An alternative of any type: whether alternatives are disjoint depends on their types
    only. *)
-let c name t = Cbor.case name t ~inject:(fun _ -> ()) ~project:(fun () -> None)
+let c name t =
+  Cbor.alternative name t ~inject:(fun _ -> ()) ~project:(fun () -> None)
 
 let test_choice () =
   builds (fun () -> Cbor.choice [ c "only" Cbor.uint ]);
@@ -404,11 +405,11 @@ let test_exclusive_repeated_key () =
         ])
 
 let test_choice_empty () =
-  rejects ~msg:"Wire.Cbor.choice: a choice has at least one case" (fun () ->
-      Cbor.choice [])
+  rejects ~msg:"Wire.Cbor.choice: a choice has at least one alternative"
+    (fun () -> Cbor.choice [])
 
 let test_choice_repeated_name () =
-  rejects ~msg:"Wire.Cbor.choice: case \"a\" is given twice" (fun () ->
+  rejects ~msg:"Wire.Cbor.choice: alternative \"a\" is given twice" (fun () ->
       Cbor.choice [ c "a" Cbor.uint; c "a" Cbor.nint ])
 
 let test_choice_meet () =
@@ -626,10 +627,10 @@ let test_codec_constructed () =
       Cbor.(
         choice
           [
-            case "n" uint
+            alternative "n" uint
               ~inject:(fun n -> `N n)
               ~project:(function `N n -> Some n | `S _ -> None);
-            case "s" text
+            alternative "s" text
               ~inject:(fun s -> `S s)
               ~project:(function `S s -> Some s | `N _ -> None);
           ])
@@ -1167,7 +1168,7 @@ let suite =
       Alcotest.test_case "reject: exclusive repeated key" `Quick
         test_exclusive_repeated_key;
       Alcotest.test_case "reject: empty choice" `Quick test_choice_empty;
-      Alcotest.test_case "reject: repeated case" `Quick
+      Alcotest.test_case "reject: repeated alternative" `Quick
         test_choice_repeated_name;
       Alcotest.test_case "reject: cases that meet" `Quick test_choice_meet;
       Alcotest.test_case "reject: two map cases" `Quick test_choice_two_maps;

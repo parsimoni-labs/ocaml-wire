@@ -4,7 +4,7 @@
    narrow-int target (wasm_of_ocaml, js_of_ocaml), and these tests run there
    too. *)
 
-open Wire.Private
+open Wire
 
 let of_int64 = Optint.Int63.of_int64
 let sizes = [ 1; 2; 3; 4; 5; 6; 7 ]

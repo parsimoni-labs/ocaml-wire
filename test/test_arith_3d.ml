@@ -371,10 +371,7 @@ let test_arith_assignments () =
     (after x8
        (fun x ->
          [
-           Action.if_
-             Expr.(x < int 255)
-             [ Action.assign out8 Expr.(x + int 1) ]
-             None;
+           Action.if_ Expr.(x < int 255) [ Action.assign out8 Expr.(x + int 1) ];
          ])
        ())
     "*out = (x + 1);";
@@ -460,8 +457,7 @@ let test_arith_bit_actions () =
              [
                Action.if_
                  Expr.(Field.ref a > int 3)
-                 [ Action.assign out (Field.ref a) ]
-                 None;
+                 [ Action.assign out (Field.ref a) ];
              ]))
        None ())
     "if ((a > 3)) { *out = a;"

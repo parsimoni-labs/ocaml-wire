@@ -42,14 +42,15 @@ let projection_strings ~is_proj ~field_kinds =
     match field_kinds with
     | [ (_, Wire.Private.Everparse.Raw.Int64) ] ->
         ( zero_int,
-          "(fun b off -> Result.value ~default:0L (S.parse_k Fun.id b off))" )
+          "(fun b off -> Result.value ~default:0L (S.decode_k Fun.id b ~off))"
+        )
     | [ _ ] ->
-        ( "(fun b off -> Result.value ~default:0 (S.parse_k Fun.id b off))",
+        ( "(fun b off -> Result.value ~default:0 (S.decode_k Fun.id b ~off))",
           zero_int64 )
     | _ -> (zero_int, zero_int64)
 
-(* [ffi_parse] uses [parse_k] directly (the single C entry point) with a
-   no-op continuation. The record-returning [parse] adds an extra C-to-OCaml
+(* [ffi_parse] uses [decode_k] directly (the single C entry point) with a
+   no-op continuation. The record-returning [decode] adds an extra C-to-OCaml
    callback hop just to build a record we'd then discard; the bench measures
    pure validation cost, so skip it. *)
 let noop_continuation ~n_args =
@@ -95,8 +96,9 @@ let generate_stub_registry ppf structs projection_structs =
       pr
         "  | %S ->\n\
         \      let module S = %s.Make (C) in\n\
-        \      { check = %s_check; ffi_parse = (fun b off -> ignore (S.parse_k \
-         %s b off)); loop = %s_loop; projected_int = %s; projected_int64 = %s }\n"
+        \      { check = %s_check; ffi_parse = (fun b off -> ignore \
+         (S.decode_k %s b ~off)); loop = %s_loop; projected_int = %s; \
+         projected_int64 = %s }\n"
         name
         (Wire_stubs.Private.module_name s)
         lower cont lower proj_int proj_int64)

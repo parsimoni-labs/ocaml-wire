@@ -8,14 +8,15 @@
 
     The stubs of a codec [Name] are the module [Stubs.Name]: its record type
     [t], the type [CODEC] of the codec value and a functor [Make] over it, whose
-    [parse] answers [(t, Wire.Error.t) result]. The validator only accepts or
-    refuses, and a refused record is input: its error is the one
+    [decode buf ~off] answers [(t, Wire.Error.t) result]. The validator only
+    accepts or refuses, and a refused record is input: its error is the one
     {!Wire.View.val-check} answers for the codec, the bytes and the offset,
     computed in OCaml out of the validator's path. Where [Wire.View.check]
     accepts a record the validator refused, the two disagree, a defect of one of
-    them, and [parse] answers that the record fails as a whole: a
+    them, and [decode] answers that the record fails as a whole: a
     [Constraint_failed { which = Where; value = None }] at the offset, with no
-    field. A negative offset is misuse and raises [Invalid_argument].
+    field. A negative offset, like one past the buffer, answers the error
+    [Wire.View.check] answers for it.
 
     A field of [t] is what its visitor member holds. An integer is an [int], or
     an [int64] for 64 bits, and a float is a [float]. A field the validator does
@@ -24,7 +25,7 @@
     [all_zeros]), a [uint], an array, a repeat, a casetype or an embedded codec.
     The bytes of such a field [r.f] of the record at [off] in [buf] start at
     [off + r.f]. A field absent in every record ([~present:false]) is never
-    parsed and has no field in [t].
+    decoded and has no field in [t].
 
     [Make] raises [Invalid_argument] when applied to a codec other than the one
     {!generate} wrote the stubs from (the codec's digest differs).
@@ -51,7 +52,7 @@
 
     The program that links the stubs applies their functor to the same codec,
     [module H = Stubs.Header.Make (struct type r = header let codec = codec
-     end)], and calls [H.parse buf off].
+     end)], and calls [H.decode buf ~off].
 
     This writes [wire_ffi.c] + [stubs.ml] into [outdir]. The [WIRECTX] socket
     and the [<Name>_Fields] visitor come from {!Wire_3d}; this module is just

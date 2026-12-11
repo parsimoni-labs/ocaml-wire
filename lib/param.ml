@@ -68,15 +68,17 @@ let bind (p : ('a, input) t) (v : 'a) (env : env) : env =
           "Param.bind %S: value does not fit this platform's native int"
           p.Types.name
   in
+  let i = env_idx env p.Types.name in
+  if i < 0 then
+    Fmt.invalid_arg
+      "Param.bind: parameter %S does not belong to this environment"
+      p.Types.name;
   let slots = Array.copy env.slots in
   let bound = Array.copy env.bound in
   let wides = Array.copy env.wides in
-  let i = env_idx env p.Types.name in
-  if i >= 0 then begin
-    slots.(i) <- iv;
-    wides.(i) <- Int64.of_int iv;
-    bound.(i) <- true
-  end;
+  slots.(i) <- iv;
+  wides.(i) <- Int64.of_int iv;
+  bound.(i) <- true;
   { env with Types.slots; bound; wides }
 
 let bind_by_name name (iv : int) (env : env) : env =

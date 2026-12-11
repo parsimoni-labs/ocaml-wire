@@ -345,8 +345,7 @@ let action =
          Wire.Action.var "local" (Wire.Field.ref f_v);
          Wire.Action.assign out (Wire.Field.ref f_v);
          Wire.Action.if_ (Wire.Expr.bool true)
-           [ Wire.Action.return_bool (Wire.Expr.bool true) ]
-           None;
+           [ Wire.Action.return_bool (Wire.Expr.bool true) ];
        ])
 
 (* Codec whose field [~action] is [Action.abort]: every successful field
@@ -910,7 +909,7 @@ let union_span_positive codec =
       let body =
         match case with
         | 0 -> Short (Wire.UInt16.v v)
-        | 1 -> Long (Wire.UInt32.of_int (v * 0x10001))
+        | 1 -> Long (Wire.UInt32.v (v * 0x10001))
         | _ -> Unknown (Wire.UInt8.v tag, Wire.UInt8.v (v land 0xff))
       in
       let value = (String.make span_len 'x', body, Wire.UInt8.v tail) in

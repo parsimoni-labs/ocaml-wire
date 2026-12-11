@@ -485,7 +485,7 @@ let test_casetype_integer_tags_dispatch () =
       (contains ~sub:"all_bytes" out)
   in
   dispatches "Lk" (lookup [ 0; 1 ] uint8) Fun.id;
-  dispatches "U6" uint64 UInt64.of_int
+  dispatches "U6" uint64 UInt64.v
 
 (* A casetype dispatches on any enum, and an enum takes any base with an integer
    view, so a tag reaches the case-index projection wrapped in a [lookup]'s map,
@@ -526,7 +526,7 @@ let test_3d_casetype_tag_int_carriers () =
   projects "lookup" ~enum:"EMap"
     (dispatch "Map" (enum "EMap" [ ("A", 0) ] (lookup [ 0; 1 ] uint8)) 0);
   projects "uint64" ~enum:"EU64"
-    (dispatch "U64" (enum "EU64" [ ("A", 0) ] uint64) (UInt64.of_int 0))
+    (dispatch "U64" (enum "EU64" [ ("A", 0) ] uint64) (UInt64.v 0))
 
 (* A casetype's tag sits at the start of the field's own bytes and takes one of
    a closed set of case indices, so the field is seedable even though it is not
@@ -1242,9 +1242,7 @@ let test_3d_on_success_conditional_return () =
         (Action.on_success
            [
              Action.assign out (Field.ref f_v);
-             Action.if_ (Expr.bool true)
-               [ Action.return_bool (Expr.bool true) ]
-               None;
+             Action.if_ (Expr.bool true) [ Action.return_bool (Expr.bool true) ];
            ])
   in
   let codec = Codec.v "ActIf" (fun v -> v) Codec.[ (f $ fun v -> v) ] in

@@ -161,9 +161,9 @@ val api_cases : string -> Alcobar.test_case list
 (** [api_cases label] exercises Wire API surfaces that are not naturally covered
     by value round-trips over one typ: views read and written in place, slice
     navigation, batch bitfield extraction, custom sequence maps, direct struct
-    validators, metadata helpers, [Wire.size], [Codec.pp_value], and cheap
-    Everparse / Raw projection helpers. File-writing projection helpers are
-    guarded to run once per process so repeated fuzz loops stay fast. *)
+    validators, metadata helpers, [Wire.size], [Codec.pp], and cheap Everparse /
+    Raw projection helpers. File-writing projection helpers are guarded to run
+    once per process so repeated fuzz loops stay fast. *)
 
 val view_check_cases : string -> 'a t -> Alcobar.test_case list
 (** [view_check_cases label g] exercises {!Wire.View.check}: positives must

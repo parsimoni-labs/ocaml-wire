@@ -41,11 +41,11 @@ let check_struct s =
   compile_ml_stub single;
   compile_ml_stub multi;
   Alcotest.(check bool)
-    "single has parse" true
-    (contains ~sub:"val parse :" single);
+    "single has decode" true
+    (contains ~sub:"val decode :" single);
   Alcotest.(check bool)
-    "multi has parse" true
-    (contains ~sub:"val parse :" multi)
+    "multi has decode" true
+    (contains ~sub:"val decode :" multi)
 
 (* -- No params -- *)
 
@@ -140,7 +140,7 @@ let test_many_params_bytecode () =
        [ field "x" uint8 ])
 
 let test_exactly_five_args () =
-  (* params are ignored in parse stubs -- always bytes -> 'a *)
+  (* params are ignored in decode stubs -- always bytes -> 'a *)
   let s =
     param_struct "FiveArgs"
       [ param "a" uint8; param "b" uint8; param "c" uint8; param "d" uint8 ]
@@ -149,7 +149,7 @@ let test_exactly_five_args () =
   check_struct s
 
 let test_six_args () =
-  (* params are ignored in parse stubs -- always bytes -> 'a *)
+  (* params are ignored in decode stubs -- always bytes -> 'a *)
   let s =
     param_struct "SixArgs"
       [
@@ -192,8 +192,8 @@ let test_c_stubs_no_params () =
   in
   let c = Wire_stubs.Private.to_c_stubs [ s ] in
   Alcotest.(check bool)
-    "has parse" true
-    (contains ~sub:"caml_wire_simpleheader_parse" c);
+    "has decode" true
+    (contains ~sub:"caml_wire_simpleheader_decode" c);
   Alcotest.(check bool)
     "has error handler" true
     (contains ~sub:"simpleheader_err" c);
@@ -210,8 +210,8 @@ let test_c_stubs_with_params () =
   in
   let c = Wire_stubs.Private.to_c_stubs [ s ] in
   Alcotest.(check bool)
-    "has parse" true
-    (contains ~sub:"caml_wire_bounded_parse" c);
+    "has decode" true
+    (contains ~sub:"caml_wire_bounded_decode" c);
   Alcotest.(check bool) "has WIRECTX" true (contains ~sub:"WIRECTX" c);
   Alcotest.(check bool) "has error handler" true (contains ~sub:"bounded_err" c)
 
@@ -240,8 +240,8 @@ let test_c_stubs_many_params () =
   in
   let c = Wire_stubs.Private.to_c_stubs [ s ] in
   Alcotest.(check bool)
-    "has parse" true
-    (contains ~sub:"caml_wire_manyparams_parse" c);
+    "has decode" true
+    (contains ~sub:"caml_wire_manyparams_decode" c);
   Alcotest.(check bool) "has WIRECTX" true (contains ~sub:"WIRECTX" c)
 
 let test_c_stubs_bounds_check () =
@@ -250,8 +250,11 @@ let test_c_stubs_bounds_check () =
   in
   let c = Wire_stubs.Private.to_c_stubs [ s ] in
   Alcotest.(check bool)
-    "rejects a negative offset" true
-    (contains ~sub:"if (off < 0) caml_invalid_argument" c);
+    "refuses a negative offset" true
+    (contains ~sub:"if (off < 0) CAMLreturn(" c);
+  Alcotest.(check bool)
+    "never raises on an offset" false
+    (contains ~sub:"caml_invalid_argument" c);
   Alcotest.(check bool)
     "reads an offset past the end as no bytes" true
     (contains ~sub:"(mlsize_t) off > buf_len ? buf_len : (mlsize_t) off" c);
@@ -524,7 +527,7 @@ let () =
   let buf = Bytes.create 3 in
   Bytes.set_uint8 buf 0 1;
   Bytes.set_uint16_be buf 1 42;
-  let r = Result.get_ok (S.parse buf 0) in
+  let r = Result.get_ok (S.decode buf ~off:0) in
   assert (r.Stubs.%s.version = 1);
   assert (r.Stubs.%s.length = 42)
 |}
@@ -545,18 +548,18 @@ let () =
   let buf = Bytes.create 3 in
   Bytes.set_uint8 buf 0 1;
   Bytes.set_uint16_be buf 1 42;
-  (* in-range parse still works *)
-  let r = Result.get_ok (S.parse buf 0) in
+  (* in-range decode still works *)
+  let r = Result.get_ok (S.decode buf ~off:0) in
   assert (r.Stubs.OffsetHeader.version = 1);
   assert (r.Stubs.OffsetHeader.length = 42);
   (* off past the end is input: the end of input, not an OOB read *)
-  (match S.parse buf 4 with
+  (match S.decode buf ~off:4 with
    | Error { Wire.Error.at = 4; _ } -> ()
    | _ -> assert false);
-  (* a negative off is misuse *)
-  (match S.parse buf (-1) with
-   | _ -> assert false
-   | exception Invalid_argument _ -> ())
+  (* a negative off is input too: the error View.check answers *)
+  (match S.decode buf ~off:(-1) with
+   | Error { Wire.Error.at = -1; kind = Unexpected_eof _; _ } -> ()
+   | _ -> assert false)
 |}
     ()
 
@@ -570,11 +573,11 @@ let () =
   let buf = Bytes.create 1 in
   (* x=50 <= 100: passes *)
   Bytes.set_uint8 buf 0 50;
-  let r = Result.get_ok (S.parse buf 0) in
+  let r = Result.get_ok (S.decode buf ~off:0) in
   assert (r.Stubs.Constrained.x = 50);
   (* x=200 > 100: refused, an error *)
   Bytes.set_uint8 buf 0 200;
-  assert (Result.is_error (S.parse buf 0))
+  assert (Result.is_error (S.decode buf ~off:0))
 |}
     ()
 
@@ -590,21 +593,21 @@ let test_e2e_refused_is_error () =
 
 let () =
   let buf = Bytes.of_string "\x32\x00\x2a" in
-  (match S.parse buf 0 with
+  (match S.decode buf ~off:0 with
    | Ok r -> assert (r.Stubs.Refused.x = 50 && r.Stubs.Refused.y = 42)
    | Error _ -> assert false);
   Bytes.set_uint8 buf 0 200;
-  (match S.parse buf 0 with
+  (match S.decode buf ~off:0 with
    | Error
        { Wire.Error.at = 0; field = [ "x" ];
          kind = Wire.Error.Constraint_failed { which = Field; value = Some 200L } } -> ()
    | _ -> assert false);
-  (match S.parse buf 1 with
+  (match S.decode buf ~off:1 with
    | Error
        { Wire.Error.at = 1; field = [];
          kind = Wire.Error.Unexpected_eof { expected = 3; got = 2 } } -> ()
    | _ -> assert false);
-  (match S.parse buf 4 with
+  (match S.decode buf ~off:4 with
    | Error
        { Wire.Error.at = 4; field = [];
          kind = Wire.Error.Unexpected_eof { expected = 3; got = 0 } } -> ()
@@ -633,7 +636,7 @@ let () =
   let buf = Bytes.create 3 in
   Bytes.set_uint8 buf 0 0x45;
   Bytes.set_uint16_be buf 1 100;
-  let r = Result.get_ok (S.parse buf 0) in
+  let r = Result.get_ok (S.decode buf ~off:0) in
   (* Default Msb_first: version = top nibble (4), flags = bottom nibble (5). *)
   assert (r.Stubs.BfHeader.version = 4);
   assert (r.Stubs.BfHeader.flags = 5);
@@ -666,7 +669,7 @@ let () =
   Bytes.set_int64_be buf 24 0x445566778899aabbL;
   let bad = ref 0 in
   for _ = 1 to 200_000 do
-    let r = Result.get_ok (S.parse buf 0) in
+    let r = Result.get_ok (S.decode buf ~off:0) in
     if r.Stubs.GcQuad.a <> 0x1122334455667788L
        || r.Stubs.GcQuad.b <> 0x2233445566778899L
        || r.Stubs.GcQuad.c <> 0x33445566778899aaL
@@ -696,7 +699,7 @@ let check (a, b, c, d) =
   Bytes.set_int32_be buf 4 b;
   Bytes.set_int64_le buf 8 c;
   Bytes.set_int64_be buf 16 d;
-  let r = Result.get_ok (S.parse buf 0) in
+  let r = Result.get_ok (S.decode buf ~off:0) in
   let got =
     ( Int32.bits_of_float r.Stubs.Floats.a,
       Int32.bits_of_float r.Stubs.Floats.b,
@@ -733,7 +736,7 @@ let test_e2e_spans () =
 let () =
   let buf = Bytes.of_string "\xee\x03abcxy\x00\x00tail" in
   let off = 1 in
-  let r = Result.get_ok (S.parse buf off) in
+  let r = Result.get_ok (S.decode buf ~off:off) in
   let len, payload, name, rest =
     Result.get_ok (Wire.Codec.decode Stub_codecs.Spans.codec buf ~off)
   in
@@ -765,7 +768,7 @@ let test_e2e_uint_offset () =
 let () =
   let buf = Bytes.of_string "\xee\x07\x12\x34\x56\x00\x2a" in
   let off = 1 in
-  let r = Result.get_ok (S.parse buf off) in
+  let r = Result.get_ok (S.decode buf ~off:off) in
   let _, id, _ =
     Result.get_ok (Wire.Codec.decode Stub_codecs.Wide.codec buf ~off)
   in
@@ -796,7 +799,7 @@ let test_e2e_absent_optional () =
 
 let () =
   let buf = Bytes.of_string "\x07\x00\x2a" in
-  let { Stubs.Absent.x; y } = Result.get_ok (S.parse buf 0) in
+  let { Stubs.Absent.x; y } = Result.get_ok (S.decode buf ~off:0) in
   if (x, y) <> (7, 42) then begin
     Printf.eprintf "x %d, y %d\n" x y;
     exit 1
@@ -837,7 +840,7 @@ let diff_codecs =
 let diff_stub ppf (D { module_; codec; _ }) =
   Fmt.pf ppf
     "(let module S = Stubs.%s.Make (Stub_codecs.%s) in@\n\
-    \     fun b off -> Result.map ignore (S.parse b off))"
+    \     fun b off -> Result.map ignore (S.decode b ~off:off))"
     (Wire_stubs.Private.module_name
        (Wire.Private.Everparse.Raw.struct_of_codec codec))
     module_
@@ -1173,7 +1176,7 @@ let () =
   Bytes.set_int32_be buf 0 0x12345678l;
   Bytes.set_uint16_be buf 4 1000;
   Bytes.set_uint8 buf 6 42;
-  let r = Result.get_ok (S.parse buf 0) in
+  let r = Result.get_ok (S.decode buf ~off:0) in
   assert (r.Stubs.TestParse.id = 0x12345678);
   assert (r.Stubs.TestParse.length = 1000);
   assert (r.Stubs.TestParse.tag = 42)

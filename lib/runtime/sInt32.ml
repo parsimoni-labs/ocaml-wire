@@ -77,15 +77,22 @@ let to_int_opt v =
   let i = Int32.to_int w in
   if Int32.equal (Int32.of_int i) w then Some i else None
 
-let of_int n =
+let in_range v = compare v min_int >= 0 && compare v max_int <= 0
+
+let v n =
   if Sys.int_size <= 32 then of_int32 (Int32.of_int n)
   else
     let v = Carrier.of_int n in
-    if compare v min_int < 0 || compare v max_int > 0 then
+    if not (in_range v) then
       invalid_arg
-        ("Wire.SInt32.of_int: " ^ string_of_int n
-       ^ " is not a signed 32-bit value");
+        ("Wire.SInt32.v: " ^ string_of_int n ^ " is not a signed 32-bit value");
     v
+
+let v_opt n =
+  if Sys.int_size <= 32 then Some (of_int32 (Int32.of_int n))
+  else
+    let v = Carrier.of_int n in
+    if in_range v then Some v else None
 
 let unsafe_le buf off : t =
   match Carrier.is_immediate with

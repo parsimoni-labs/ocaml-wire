@@ -197,7 +197,7 @@ let above_byte_width size =
   let max_v = (1 lsl (size * 8)) - 1 in
   Alcobar.map
     Alcobar.[ Alcobar.int ]
-    (fun n -> Wire.Private.UInt63.of_int (n land max_v lor (max_v + 1)))
+    (fun n -> Wire.UInt63.of_int (n land max_v lor (max_v + 1)))
 
 (* A byte string of one of the lengths around [n], for a byte span whose
    declared size is [n]: only the exact length may encode. *)

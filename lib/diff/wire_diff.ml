@@ -16,14 +16,14 @@ type 'r harness =
     }
       -> 'r harness
 
-type result =
+type outcome =
   | Match
   | Both_failed
   | Value_mismatch of string
   | Only_c_ok of string
   | Only_ocaml_ok of string
 
-let min_size (Harness h) = Wire.Codec.min_size h.codec
+let harness_min_size (Harness h) = Wire.Codec.min_size h.codec
 let string_of_record codec v = Wire.Codec.to_string codec v
 
 let record_of_string codec s =
@@ -96,16 +96,20 @@ let roundtrip_test (Harness h) value =
 type t = {
   name : string;
   min_size : int;
-  test_read : string -> result;
-  test_write : string -> result;
-  test_roundtrip : string -> result;
+  read : string -> outcome;
+  write : string -> outcome;
+  roundtrip : string -> outcome;
 }
 
+let name t = t.name
+let read t = t.read
+let write t = t.write
+let roundtrip t = t.roundtrip
 let pp ppf t = Fmt.pf ppf "%s(%d bytes)" t.name t.min_size
 
 let harness ~name ~codec ~read ~write ~project ~equal ?ocaml_read () =
   let h = v ~name ~codec ~read ~write ~project ~equal ?ocaml_read () in
-  let ws = min_size h in
+  let ws = harness_min_size h in
   let codec_inner = match h with Harness h -> h.codec in
   let decode_value buf =
     let padded =
@@ -124,15 +128,17 @@ let harness ~name ~codec ~read ~write ~project ~equal ?ocaml_read () =
   {
     name = (match h with Harness h -> h.name);
     min_size = ws;
-    test_read = (fun buf -> read_test h buf);
-    test_write =
+    read = (fun buf -> read_test h buf);
+    write =
       (fun buf ->
         match decode_value buf with
         | Some v -> write_test h v
         | None -> Both_failed);
-    test_roundtrip =
+    roundtrip =
       (fun buf ->
         match decode_value buf with
         | Some v -> roundtrip_test h v
         | None -> Both_failed);
   }
+
+let min_size t = t.min_size
