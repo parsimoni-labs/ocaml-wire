@@ -7,9 +7,15 @@
     of a view named after it, its accessor, with [set_<field>] beside it where a
     store keeps the record valid; and the module has the folds named when it is
     generated, [fold] by default, each with its iter beside it, [iter] by
-    default. Switching from one form to the other is a rename:
+    default. Most of a switch from one form to the other is a rename:
     [View.check packet buf ~off] is [Space_packet.check buf ~off], and
-    [View.get v apid] is [Space_packet.apid v]. {{!modules}The generated module}
+    [View.get v apid] is [Space_packet.apid v]. Two shapes differ: the accessor
+    of a field that holds a record answers that record's view, as
+    {!Wire.View.sub} does, where [View.get] copies the record; and that of an
+    optional field reads [0] where the field is absent, beside
+    [<field>_present], where [View.get] answers an option.
+    {{:https://github.com/parsimoni-labs/ocaml-wire/blob/main/docs/api.md#the-generated-module}docs/api.md}
+    lists each difference with its reason, and {{!modules}the generated module}
     gives the signatures every module meets.
 
     The module states each offset as a constant, so the compiler sees
