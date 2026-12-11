@@ -120,6 +120,10 @@ experimental. everparse-asn1 and evercddl verify them.
   `Action.if_ c t ~else_:e` for `Action.if_ c t (Some e)` and
   `Action.if_ c t` for `Action.if_ c t None` (@samoht)
 
+- `Wire.Param.bind` raises `Invalid_argument` on a parameter the codec does
+  not reference, as `Param.get` does, where it returned the environment
+  unchanged (@samoht)
+
 - The stubs `Wire_stubs` generates answer `(record, Wire.Error.t) result`, with
   the error `View.check` answers, where a refused record, a buffer that cuts
   it or an offset past the buffer raised. `<name>_parse` and `<name>_parse_k`
