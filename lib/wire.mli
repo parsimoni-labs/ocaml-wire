@@ -1121,12 +1121,12 @@ module Codec : sig
 
       Raises [Invalid_argument], naming the shape and the reason, on a shape no
       verified backend can express (the EverParse limits of
-      [docs/projection.md]); on a repeated field or parameter name; on a
-      constraint or action that reads a field after its own, or a constraint on
-      a field EverParse does not refine; on a size expression that refers to a
-      field it cannot see, a bitfield after a variable-size field, or fixed
-      fields that add up to more than a buffer can hold; and on a path ([( / )])
-      in [fields]. *)
+      {{:https://github.com/parsimoni-labs/ocaml-wire/blob/main/docs/projection.md#what-3d-cannot-express}docs/projection.md});
+      on a repeated field or parameter name; on a constraint or action that
+      reads a field after its own, or a constraint on a field EverParse does not
+      refine; on a size expression that refers to a field it cannot see, a
+      bitfield after a variable-size field, or fixed fields that add up to more
+      than a buffer can hold; and on a path ([( / )]) in [fields]. *)
 
   (** {2:layers Layers}
 
@@ -1533,7 +1533,8 @@ end
     {!Asn1.codec} makes any ASN.1 type a {!Codec.t}, a DER value nests in a
     binary codec through {!val-codec} and a binary codec nests in DER through
     {!Asn1.containing}. A codec projects to EverParse 3D where 3D expresses it
-    and to everparse-asn1 where it does not; see docs/asn1.md.
+    and to everparse-asn1 where it does not; see
+    {{:https://github.com/parsimoni-labs/ocaml-wire/blob/main/docs/asn1.md}docs/asn1.md}.
 
     [Asn1] is experimental: its API might break in later releases. *)
 
@@ -1882,7 +1883,9 @@ end
     {!Cbor.codec} makes any CBOR type a {!Codec.t}, a CBOR value nests in a
     binary or DER codec through {!val-codec} under {!nested}, and a binary codec
     nests in CBOR through {!Cbor.containing}. A CBOR codec projects to evercddl;
-    see docs/cbor.md. *)
+    see
+    {{:https://github.com/parsimoni-labs/ocaml-wire/blob/main/docs/cbor.md}docs/cbor.md}.
+*)
 
 module Cbor : sig
   type 'a t
