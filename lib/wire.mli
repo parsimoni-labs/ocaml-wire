@@ -442,32 +442,20 @@ module SInt32 = SInt32
     error. *)
 
 module SInt8 = SInt8
-(** Signed 8-bit integers, the carrier of {!int8}.
-
-    A [private int], so a value reads as the [int] it is; only building one
-    names the range, and [SInt8.v 200] is refused there rather than at the
-    encoder. *)
+(** Signed 8-bit integers, the carrier of {!int8}: a [private int], so a value
+    reads as the [int] it is and only {!SInt8.v} builds one. *)
 
 module SInt16 = SInt16
-(** Signed 16-bit integers, the carrier of {!int16} and {!int16be}.
-
-    A [private int] for the same reason {!SInt8} is: a value reads as the [int]
-    it is, only building one names the range, and [SInt16.v 40000] is refused
-    there rather than at the encoder. *)
+(** Signed 16-bit integers, the carrier of {!int16} and {!int16be}, a
+    [private int] as {!SInt8} is. *)
 
 module UInt8 = UInt8
-(** Unsigned 8-bit integers, the carrier of {!uint8}.
-
-    A [private int] for the same reason {!SInt8} is, over the byte's unsigned
-    range: a value reads as the [int] it is, only building one names the range,
-    and [UInt8.v 511] is refused there rather than at the encoder. *)
+(** Unsigned 8-bit integers, the carrier of {!uint8}, a [private int] as
+    {!SInt8} is. *)
 
 module UInt16 = UInt16
-(** Unsigned 16-bit integers, the carrier of {!uint16} and {!uint16be}.
-
-    A [private int] for the same reason {!SInt16} is, over the other two bytes:
-    a value reads as the [int] it is, only building one names the range, and
-    [UInt16.v 70000] is refused there rather than at the encoder. *)
+(** Unsigned 16-bit integers, the carrier of {!uint16} and {!uint16be}, a
+    [private int] as {!SInt8} is. *)
 
 module Float32 = Float32
 (** The bits of a binary32 float, the carrier of {!float32} and {!float32be}
@@ -691,76 +679,56 @@ end
     caller meant something else. *)
 
 val uint8 : UInt8.t typ
-(** [uint8] is an unsigned 8-bit integer. Holds [0] to [255]: [511] is not a
-    [uint8], even though its low byte is a legal one, and would come back from
-    the decoder as [255]. The range is the carrier's, so {!UInt8.v} refuses it
-    where the value is built and every encode path takes only values the field
-    holds. *)
+(** [uint8] is an unsigned 8-bit integer, [0] to [255], carried as a {!UInt8.t}.
+*)
 
 val uint16 : UInt16.t typ
-(** [uint16] is an unsigned 16-bit little-endian integer. Holds [0] to [65535]:
-    [70000] is not a [uint16], even though its low two bytes are legal ones, and
-    would come back from the decoder as [4464]. The range is the carrier's, so
-    {!UInt16.v} refuses it where the value is built and every encode path takes
-    only values the field holds. *)
+(** [uint16] is an unsigned 16-bit little-endian integer, [0] to [65535],
+    carried as a {!UInt16.t}. *)
 
 val uint16be : UInt16.t typ
-(** [uint16be] is an unsigned 16-bit big-endian integer. Same range and same
-    carrier as {!uint16}. *)
+(** [uint16be] is {!uint16} big-endian. *)
 
 val uint32 : UInt32.t typ
-(** [uint32] is an unsigned 32-bit little-endian integer. Encodes [0] to
-    [2{^32} - 1], and carries the value as a {!UInt32.t} so a word with bit 31
-    set survives on a target whose native [int] is narrower than the field.
-    Build one with {!UInt32.of_int32} from a bit pattern, or {!UInt32.v}. *)
+(** [uint32] is an unsigned 32-bit little-endian integer, [0] to [2{^32} - 1],
+    carried as a {!UInt32.t}, which holds a word with bit 31 set on a target
+    whose native [int] is narrower than the field. *)
 
 val uint32be : UInt32.t typ
-(** [uint32be] is an unsigned 32-bit big-endian integer. Encodes [0] to
-    [2{^32} - 1]. *)
+(** [uint32be] is {!uint32} big-endian. *)
 
 val uint64 : UInt64.t typ
 (** [uint64] is an unsigned 64-bit little-endian integer, carried as a
-    {!UInt64.t}. The representation is exactly the eight bytes written, so every
-    {!UInt64.t} encodes and none is out of range. *)
+    {!UInt64.t}: the eight bytes exactly, so no value is out of range. *)
 
 val uint64be : UInt64.t typ
-(** [uint64be] is an unsigned 64-bit big-endian integer, carried as a
-    {!UInt64.t}. *)
+(** [uint64be] is {!uint64} big-endian. *)
 
 val int8 : SInt8.t typ
-(** [int8] is a signed 8-bit two's-complement integer. Holds [-128] to [127]:
-    [200] is not an [int8], even though its low byte is a legal one, and would
-    come back from the decoder as [-56]. The range is the carrier's, so
-    {!SInt8.v} refuses it where the value is built and every encode path takes
-    only values the byte holds. *)
+(** [int8] is a signed 8-bit two's-complement integer, [-128] to [127], carried
+    as a {!SInt8.t}. *)
 
 val int16 : SInt16.t typ
-(** [int16] is a signed 16-bit little-endian integer. Holds [-32768] to [32767]:
-    [40000] is not an [int16], even though its low two bytes are legal ones, and
-    would come back from the decoder as [-25536]. The range is the carrier's, so
-    {!SInt16.v} refuses it where the value is built and every encode path takes
-    only values the field holds. *)
+(** [int16] is a signed 16-bit little-endian integer, [-32768] to [32767],
+    carried as a {!SInt16.t}. *)
 
 val int16be : SInt16.t typ
-(** [int16be] is a signed 16-bit big-endian integer. Same range and same carrier
-    as {!int16}. *)
+(** [int16be] is {!int16} big-endian. *)
 
 val int32 : SInt32.t typ
-(** [int32] is a signed 32-bit little-endian integer. Encodes [-2{^31}] to
-    [2{^31} - 1], and carries the value as a {!SInt32.t} so the whole range
-    survives on a target whose native [int] is narrower than the field. *)
+(** [int32] is a signed 32-bit little-endian integer, [-2{^31}] to [2{^31} - 1],
+    carried as a {!SInt32.t}, which holds the whole range on a target whose
+    native [int] is narrower than the field. *)
 
 val int32be : SInt32.t typ
-(** [int32be] is a signed 32-bit big-endian integer, carried as a {!SInt32.t}.
-*)
+(** [int32be] is {!int32} big-endian. *)
 
 val int64 : int64 typ
-(** [int64] is a signed 64-bit little-endian integer. Like {!uint64}, the
-    representation is exactly the eight bytes written, so no value is out of
-    range. *)
+(** [int64] is a signed 64-bit little-endian integer: the eight bytes exactly,
+    so no value is out of range. *)
 
 val int64be : int64 typ
-(** [int64be] is a signed 64-bit big-endian integer. *)
+(** [int64be] is {!int64} big-endian. *)
 
 val float32 : float typ
 (** [float32] is an IEEE 754 binary32 little-endian, widened to OCaml [float] by
