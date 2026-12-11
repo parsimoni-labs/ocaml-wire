@@ -136,18 +136,23 @@ val record : string -> 'f -> ('f, 'r, 'r) Codec.Defs.t -> 'r t
 
 (** {1:choices Choices} *)
 
-type 'a case
+type 'a alternative
 (** The type for the alternatives of a choice of values ['a]. *)
 
-val case :
-  string -> 'w t -> inject:('w -> 'a) -> project:('a -> 'w option) -> 'a case
-(** [case name t ~inject ~project] is the alternative [name] of type [t]. *)
+val alternative :
+  string ->
+  'w t ->
+  inject:('w -> 'a) ->
+  project:('a -> 'w option) ->
+  'a alternative
+(** [alternative name t ~inject ~project] is the alternative [name] of type [t].
+*)
 
-val choice : 'a case list -> 'a t
+val choice : 'a alternative list -> 'a t
 (** [choice cs] is [c1 / c2 / ...] over [cs]; a value matches at most one.
-    Raises [Invalid_argument] on an empty list, a repeated case name, and two
-    cases whose types meet as evercddl decides it: two maps ({!record} or
-    {!assoc}) always meet, and {!any} meets every type. *)
+    Raises [Invalid_argument] on an empty list, a repeated alternative name, and
+    two alternatives whose types meet as evercddl decides it: two maps
+    ({!record} or {!assoc}) always meet, and {!any} meets every type. *)
 
 val nullable : 'a t -> 'a option t
 (** [nullable t] is [t / nil]. Raises [Invalid_argument] if [t] matches [nil].
