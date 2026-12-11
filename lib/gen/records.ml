@@ -374,6 +374,41 @@ let member_name = function
   | Result { name; _ } ->
       name
 
+(* The accessor of the view of the record a field holds: [sub_x] for [x],
+   which copies the record, as a setter is [set_x]. *)
+let sub_name n = "sub_" ^ n
+
+(* The name a field was given, from the OCaml label lowering names it by:
+   [type_] is the field [type], escaped for OCaml. *)
+let unlabel s =
+  let n = String.length s in
+  let stem = if n > 0 then String.sub s 0 (n - 1) else s in
+  if
+    n > 0
+    && s.[n - 1] = '_'
+    && Names.escapes (Names.ocaml_keywords @ Names.oxcaml_keywords) stem
+  then stem
+  else s
+
+let rust_name s = Names.rust_ident (unlabel s)
+
+(* Rust's accessors are methods, which no value shadows: the escape for a
+   value of the OCaml module is undone, [size_] is [size], and [sub_size_]
+   is [sub_size]. *)
+let rec rust_member s =
+  let n = String.length s in
+  let reserved = helper_names @ root_names @ sub_names in
+  let held () = String.sub s 4 (n - 4) in
+  if
+    n > 4
+    && String.starts_with ~prefix:"sub_" s
+    && rust_member (held ()) <> rust_name (held ())
+  then "sub_" ^ rust_member (held ())
+  else if
+    n > 1 && s.[n - 1] = '_' && Names.escapes reserved (String.sub s 0 (n - 1))
+  then rust_name (String.sub s 0 (n - 1))
+  else rust_name s
+
 (* An accessor takes its field's name, suffixed with ['_'] where that is a
    name the module defines, as a keyword is: [size] is [size_] and [size_]
    [size__], so no two fields take one name. *)
@@ -408,7 +443,8 @@ let record_of ~pick ~reserved ~id ~codec_name ~module_name ~fixed_size s =
         | m -> m)
       members
   in
-  (* A setter is named after its accessor: [set_x] for [x]. *)
+  (* A setter is named after its accessor, [set_x] for [x], and so is the
+     view of a record a field holds, [sub_x]. *)
   let names = List.map member_name members in
   (match Names.clash (List.mapi (fun i n -> (i, n)) names) with
   | Some (_, _, n) ->
@@ -419,6 +455,12 @@ let record_of ~pick ~reserved ~id ~codec_name ~module_name ~fixed_size s =
       if List.mem ("set_" ^ n) names then
         fail_unsupported "the fields %s and set_%s both define set_%s" n n n)
     names;
+  List.iter
+    (function
+      | Sub { name = n; _ } when List.mem (sub_name n) names ->
+          fail_unsupported "the fields %s and sub_%s both define sub_%s" n n n
+      | _ -> ())
+    members;
   {
     id;
     codec_name;

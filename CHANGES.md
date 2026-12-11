@@ -233,6 +233,15 @@ experimental. everparse-asn1 and evercddl verify them.
   native int holds, and OCaml compared it as a negative number, so
   `Param.expr p >= int 0` failed where the C accepted it (@samoht)
 
+- In a module `Wire_ocaml` or `Wire_rust` generates, the accessor of a field
+  that holds a record answers that record, copied, as `View.get` does:
+  `M.ipv4 v : M.Ipv4.record option` in OCaml, `v.ipv4() ->
+  Option<ipv4::Record>` in Rust. It answered the record's view, which is now
+  `sub_<field>`, as `View.sub` answers it: write `M.sub_ipv4 v` and
+  `v.sub_ipv4()` to read the fields of a layer in place. A codec with a field
+  `x` that holds a record and a field `sub_x` is refused, as `x` and `set_x`
+  are (@samoht)
+
 ### Added
 
 - The size of a case body in `Wire.casetype` or `Field.union` can depend on

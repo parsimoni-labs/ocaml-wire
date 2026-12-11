@@ -64,11 +64,13 @@
       that byte: a view of a record with such a field borrows the bytes of its
       window, the [len] bytes [check] was given, and the view of a record it
       holds those of the region around that record; a field that holds a record
-      a [Check] of that record's module, which passes iff the record is present
-      and its fixed bytes lie in the buffer; an array or a repeat a [Vec] of its
-      elements, an element that is a record the [View] of that record's module.
-      Each codec a field holds has one module, [captured_ipv4] for the OCaml
-      [Captured_ipv4], with the same members. A field at a constant offset
+      an [Option] of that record's module's [Record], decoded from its view,
+      [None] where the record is absent, and beside it [sub_<field>] a [Check]
+      of that module, which passes iff the record is present and its fixed bytes
+      lie in the buffer, and answers its [View]; an array or a repeat a [Vec] of
+      its elements, an element that is a record the [View] of that record's
+      module. Each codec a field holds has one module, [captured_ipv4] for the
+      OCaml [Captured_ipv4], with the same members. A field at a constant offset
       inside the bytes a view holds is one load of an array; any other is placed
       again from the bytes that place it.
     - [set_<field>(buf, at, x)] writes an integer or a bitfield at a constant

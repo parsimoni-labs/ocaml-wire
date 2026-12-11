@@ -26,7 +26,7 @@ let capture_frame () =
 module C = S_capture
 
 let ports ip =
-  match C.Captured_ipv4.tcp ip with
+  match C.Captured_ipv4.sub_tcp ip with
   | Some t ->
       Some
         ( UInt16.to_int (C.Stack_tcp.src_port t),
@@ -52,8 +52,8 @@ let test_views () =
         (UInt16.to_int (C.ether_type v));
       Alcotest.(check bool)
         "no ipv6" true
-        (match C.ipv6 v with None -> true | Some _ -> false);
-      match C.ipv4 v with
+        (match C.sub_ipv6 v with None -> true | Some _ -> false);
+      match C.sub_ipv4 v with
       | None -> Alcotest.fail "no ipv4"
       | Some i -> (
           Alcotest.(check int)
@@ -72,7 +72,9 @@ let test_views () =
             (ports i);
           Alcotest.(check bool)
             "no udp" true
-            (match C.Captured_ipv4.udp i with None -> true | Some _ -> false);
+            (match C.Captured_ipv4.sub_udp i with
+            | None -> true
+            | Some _ -> false);
           Alcotest.(check bool)
             "short frame" true
             (refused (C.check frame ~off:0 ~len:53));
@@ -88,7 +90,7 @@ let test_views () =
                 (match e.kind with Unexpected_eof _ -> true | _ -> false));
           (* A setter of a nested record writes it in place, as the codec
              reads it back, and the bitfields beside it keep their bits. *)
-          (match C.Captured_ipv4.tcp i with
+          (match C.Captured_ipv4.sub_tcp i with
           | None -> Alcotest.fail "no tcp"
           | Some t ->
               C.Stack_tcp.set_src_port t (UInt16.v 4321);
@@ -109,6 +111,86 @@ let test_views () =
                 (UInt16.to_int tcp.dst_port)
                 (UInt16.to_int tcp'.dst_port)))
 
+(* The fields of a layer the tests compare: an IPv4 header's addresses,
+   length and protocol, and the ports of the TCP header it holds. *)
+let ip_fields ~src ~dst ~len ~proto =
+  (UInt32.to_int src, UInt32.to_int dst, UInt16.to_int len, UInt8.to_int proto)
+
+let tcp_ports ~src ~dst = (UInt16.to_int src, UInt16.to_int dst)
+let ip4 = Alcotest.(option (pair (pair (pair int int) int) int))
+let flat (a, b, c, d) = (((a, b), c), d)
+let tcp4 = Alcotest.(option (pair int int))
+
+(* A field that holds a record has the shape of [View] in both forms: its
+   accessor copies the record, as [View.get] does, and [sub_<field>] answers
+   its view, as [View.sub] does, which reads the fields [View.get] reads
+   through it. *)
+let test_held () =
+  let frame = capture_frame () in
+  let vi =
+    match View.check Packet_stack.capture frame ~off:0 with
+    | Ok vi -> vi
+    | Error e -> Alcotest.failf "the frame: %a" Error.pp e
+  in
+  let v =
+    match C.check frame ~off:0 ~len:54 with
+    | Ok v -> v
+    | Error e -> Alcotest.failf "refused at %d" e.at
+  in
+  let module P = Packet_stack in
+  let ip_of (r : P.captured_ipv4) =
+    flat (ip_fields ~src:r.src ~dst:r.dst ~len:r.total_length ~proto:r.protocol)
+  in
+  let tcp_of (t : P.tcp) = tcp_ports ~src:t.src_port ~dst:t.dst_port in
+  let got = View.get vi P.capture_ipv4 in
+  let copied = C.ipv4 v in
+  Alcotest.check ip4 "ipv4, copied" (Option.map ip_of got)
+    (Option.map
+       (fun (r : C.Captured_ipv4.record) ->
+         flat
+           (ip_fields ~src:r.src ~dst:r.dst ~len:r.total_length
+              ~proto:r.protocol))
+       copied);
+  Alcotest.check tcp4 "tcp, copied"
+    (Option.map tcp_of (Option.bind got (fun r -> r.tcp)))
+    (Option.map
+       (fun (t : C.Stack_tcp.record) ->
+         tcp_ports ~src:t.src_port ~dst:t.dst_port)
+       (Option.bind copied (fun (r : C.Captured_ipv4.record) -> r.tcp)));
+  Alcotest.(check bool)
+    "ipv6, copied" true
+    (View.get vi P.capture_ipv6 = None && C.ipv6 v = None);
+  let si = View.sub vi (Codec.opt_layer P.capture_ipv4) in
+  let s = C.sub_ipv4 v in
+  Alcotest.check ip4 "ipv4, its view"
+    (Option.map
+       (fun si ->
+         flat
+           (ip_fields
+              ~src:(View.get si P.captured_ipv4_src)
+              ~dst:(View.get si P.captured_ipv4_dst)
+              ~len:(View.get si P.captured_ipv4_total_length)
+              ~proto:(View.get si P.captured_ipv4_protocol)))
+       si)
+    (Option.map
+       (fun s ->
+         flat
+           (ip_fields ~src:(C.Captured_ipv4.src s) ~dst:(C.Captured_ipv4.dst s)
+              ~len:(C.Captured_ipv4.total_length s)
+              ~proto:(C.Captured_ipv4.protocol s)))
+       s);
+  Alcotest.check tcp4 "tcp, copied from its view"
+    (Option.map tcp_of
+       (Option.bind si (fun si -> View.get si P.captured_ipv4_tcp)))
+    (Option.map
+       (fun (t : C.Stack_tcp.record) ->
+         tcp_ports ~src:t.src_port ~dst:t.dst_port)
+       (Option.bind s C.Captured_ipv4.tcp));
+  Alcotest.check tcp4 "tcp, its view"
+    (Option.map tcp_of
+       (Option.bind si (fun si -> View.get si P.captured_ipv4_tcp)))
+    (Option.bind s ports)
+
 (* The view of the frame [write] rewrites after its check, handed to
    [expect]. *)
 let after name write expect =
@@ -122,7 +204,7 @@ let after name write expect =
 (* A sub-record whose bytes change after the check is placed again, and
    refused where it no longer lies in the buffer: no read leaves it. *)
 let refused_tcp name v =
-  match C.ipv4 v with
+  match C.sub_ipv4 v with
   | None -> Alcotest.failf "%s: no ipv4" name
   | Some i ->
       Alcotest.(check (option (pair int int))) (name ^ ": tcp") None (ports i)
@@ -135,10 +217,10 @@ let test_views_rewritten () =
     (fun f -> Bytes.set_uint8 f 23 17)
     (fun name v ->
       refused_tcp name v;
-      match C.ipv4 v with
+      match C.sub_ipv4 v with
       | None -> Alcotest.failf "%s: no ipv4" name
       | Some i -> (
-          match C.Captured_ipv4.udp i with
+          match C.Captured_ipv4.sub_udp i with
           | None -> Alcotest.failf "%s: no udp" name
           | Some u ->
               Alcotest.(check int)
@@ -151,14 +233,14 @@ let test_views_rewritten () =
     (fun name v ->
       Alcotest.(check bool)
         (name ^ ": ipv4") true
-        (match C.ipv4 v with None -> true | Some _ -> false);
-      match C.ipv6 v with
+        (match C.sub_ipv4 v with None -> true | Some _ -> false);
+      match C.sub_ipv6 v with
       | None -> Alcotest.failf "%s: no ipv6" name
       | Some k ->
           Alcotest.(check bool)
             (name ^ ": tcp past the buffer")
             true
-            (match C.Stack_ipv6.tcp k with None -> true | Some _ -> false))
+            (match C.Stack_ipv6.sub_tcp k with None -> true | Some _ -> false))
 
 (* A field after a span is placed again from the span's size, and reads as
    absent rather than past the buffer when that size has grown: an accessor
@@ -214,10 +296,10 @@ let test_tails () =
         (T.name v);
       Alcotest.(check str) "pad" "\000\000" (T.pad v);
       Alcotest.(check str) "pad" (interpreted Schemas.tails_pad buf) (T.pad v);
-      (match T.note v with
+      (match T.sub_note v with
       | None -> Alcotest.fail "no note"
       | Some n -> Alcotest.(check str) "note" "hi" (T.Tails_note.text n));
-      match T.body v with
+      match T.sub_body v with
       | None -> Alcotest.fail "no body"
       | Some b ->
           Alcotest.(check int) "kind" 7 (UInt8.to_int (T.Tails_body.kind b));
@@ -320,9 +402,9 @@ let test_tails_window () =
       | Error e, _ | _, Error e -> Alcotest.failf "refused: %a" Error.pp e
       | Ok v, Ok i ->
           let sub l f = Option.map (fun s -> View.get s f) (View.sub i l) in
-          let rest = Option.map T.Tails_body.rest (T.body v) in
+          let rest = Option.map T.Tails_body.rest (T.sub_body v) in
           Alcotest.(check (option str)) "rest, in its region" (Some "xy") rest;
-          let text = Option.map T.Tails_note.text (T.note v) in
+          let text = Option.map T.Tails_note.text (T.sub_note v) in
           Alcotest.(check (option str))
             "rest, as View.sub"
             (sub body Schemas.tails_rest)
@@ -726,6 +808,7 @@ let suite =
         test_elems_rewritten;
       Alcotest.test_case "optional fields with a default" `Quick test_defaults;
       Alcotest.test_case "views of a capture" `Quick test_views;
+      Alcotest.test_case "a held record and its view" `Quick test_held;
       Alcotest.test_case "tails of held records in a window" `Quick
         test_tails_window;
       Alcotest.test_case "views of bytes written after the check" `Quick

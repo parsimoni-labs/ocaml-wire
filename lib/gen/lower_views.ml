@@ -279,29 +279,69 @@ let held vw (s : sub) ~pos ~room ~some =
   if sr.fixed = 0 then some view
   else Ir.If (lt room (int sr.fixed), none, some view)
 
-(* The accessor of a field that holds the record [s]: its view, [None]
-   where it is absent. *)
-let held_record ~target all (r : R.record) ~name (s : sub) =
+(* [sub_<name>], the accessor of the view of the record [s] a field holds,
+   [None] where it is absent. *)
+let held_view ~(target : Target.t) all (r : R.record) ~name (s : sub) =
   let md = module_of all s in
   placing ~target all r
     ~ret:(Option (Named (md ^ ".t")))
     ~attrs:[ Inline_always ]
     ~doc:
       (if target.rustdoc then
-         "The check of the record the field holds, in its module: it passes \
-          iff the record is present and its fixed bytes lie in the buffer."
+         Fmt.str
+           "The check of the record the field `%s` holds, in its module: it \
+            passes iff the record is present and its fixed bytes lie in the \
+            buffer."
+           name
        else
          Fmt.str
-           "[%s v] is the view of the record [%s] of the record [v], [None] \
-            where it is absent."
-           name name)
-    ~absent:none name
+           "[%s v] is the view of the record the field [%s] of the record [v] \
+            holds, [None] where it is absent."
+           (R.sub_name name) name)
+    ~absent:none (R.sub_name name)
     (fun vw ->
       place vw (Sub s.var) ~absent:none ~accept:(fun wk p ->
           held vw s
             ~pos:(pos_int target (W.position wk p))
             ~room:(pos_int target (W.room wk p))
             ~some))
+
+(* [<name>], the accessor of the record [s] a field holds, copied: its
+   module's [of_view] of the view [sub_<name>] answers. *)
+let held_record ~(target : Target.t) all ~name (s : sub) =
+  let md = module_of all s in
+  let v = Ir.var "v" (Named "t") and x = Ir.var "s" (Named (md ^ ".t")) in
+  Ir.Fn
+    {
+      name;
+      params = [ (Pos, v) ];
+      requires = [];
+      ret = Option (Named (md ^ ".record"));
+      attrs = [ Method ];
+      body =
+        Match
+          ( Call (R.sub_name name, [ (Pos, Var v) ]),
+            [
+              ("Some", [ x ], Call (md ^ ".of_view", [ (Pos, Var x) ]));
+              ("None", [], none);
+            ] );
+      doc =
+        Some
+          (if target.rustdoc then
+             Fmt.str
+               "The record the field `%s` holds, decoded from the view \
+                [`Self::%s`] answers: `None` where it is absent, or where \
+                bytes written in its buffer since the check move a part of it \
+                out of the buffer."
+               name (R.sub_name name)
+           else
+             Fmt.str
+               "[%s v] is the record the field [%s] of the record [v] holds, \
+                copied from the view {!val-%s} answers: [None] where it is \
+                absent, or where bytes written in its buffer since the check \
+                move a part of it out of the buffer."
+               name name (R.sub_name name));
+    }
 
 (* {1 Bytes} *)
 
@@ -832,17 +872,19 @@ let end_at ~(target : Target.t) all (r : R.record) =
 
 (* {1 The accessors} *)
 
-(* The accessor of the member [m] of [r], placed again. *)
-let accessor ~target all (r : R.record) (m : R.member) =
+(* The accessors of the member [m] of [r], placed again: one, but for a
+   field that holds a record, whose view and copy are two. *)
+let accessors ~target all (r : R.record) (m : R.member) =
   match m with
-  | Scalar { name; field } -> placed ~target all r ~name field
-  | Present { name; presence } -> present ~target all r ~name presence
-  | Result { name; field } -> result ~target all r ~name field
-  | Sub { name; sub; _ } -> held_record ~target all r ~name sub
+  | Scalar { name; field } -> [ placed ~target all r ~name field ]
+  | Present { name; presence } -> [ present ~target all r ~name presence ]
+  | Result { name; field } -> [ result ~target all r ~name field ]
+  | Sub { name; sub; _ } ->
+      [ held_view ~target all r ~name sub; held_record ~target all ~name sub ]
   | Bytes { name; at; slice; uint; _ } ->
-      bytes ~target all r ~name ~at ~slice ~uint
+      [ bytes ~target all r ~name ~at ~slice ~uint ]
   | Elements { name; node = Elems e as node; slice; _ } ->
-      elements ~target all r ~name ~slice e node
+      [ elements ~target all r ~name ~slice e node ]
   | Elements { name; _ } -> fail "the accessor %s of no elements" name
   | Choice { name; module_name = md; switch = sw; arms } ->
-      choice ~target all r ~name ~md sw arms
+      [ choice ~target all r ~name ~md sw arms ]

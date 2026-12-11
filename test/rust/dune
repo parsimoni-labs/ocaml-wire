@@ -40,8 +40,9 @@
 ; The modules generated from the schemas and the structured cases, with a fold
 ; of every output and one of none, compile as one no_std crate, with every
 ; warning an error; window.rs, linked with it, runs the check and the validate
-; of a record its window cuts. Needs rustc, so it runs with BUILD_RUST=1, as
-; the Rust lane of the differential fuzzer does.
+; of a record its window cuts, and reads a record a field holds as decode does.
+; Needs rustc, so it runs with BUILD_RUST=1, as the Rust lane of the
+; differential fuzzer does.
 
 (rule
  (alias runtest)
