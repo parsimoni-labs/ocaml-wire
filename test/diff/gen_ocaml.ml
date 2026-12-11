@@ -119,11 +119,19 @@ let rec view_zeros ~fill (view : Wire_ocaml.Views.t) =
     (String.concat "; "
        (List.map
           (function
-            | Wire_ocaml.Views.Int { output; _ }
-            | Num { output; _ }
-            | Bool { output; _ } ->
-                Fmt.str "[ (%S, %s) ]" output fill
-            | Bytes _ | Uint _ | Elements _ -> "[]"
+            | Wire_ocaml.Views.Int { output; presence; _ }
+            | Num { output; presence; _ } ->
+                Fmt.str "[ %s ]"
+                  (String.concat "; "
+                     (List.map
+                        (fun o -> Fmt.str "(%S, %s)" o fill)
+                        (Option.to_list presence @ [ output ])))
+            | Bytes { presence; _ }
+            | Uint { presence; _ }
+            | Elements { presence; _ } ->
+                Option.fold ~none:"[]"
+                  ~some:(fun p -> Fmt.str "[ (%S, %s) ]" p fill)
+                  presence
             | Record { presence; view; _ } ->
                 (match presence with
                   | Some p -> Fmt.str "[ (%S, %s) ]" p fill ^ " @ "
@@ -143,6 +151,18 @@ and case_zeros ~fill (a : Wire_ocaml.Views.case) =
         view_zeros ~fill
           { Wire_ocaml.Views.module_name = None; members = [ m ] })
 
+(* The outputs of the scalar accessor [name] in the module [path], [conv]
+   its value: an optional field's option, as [View.get] answers it, gives its
+   presence and its value, 0 where it is absent. *)
+let scalar_outputs ~path ~name ~output ~presence conv =
+  match presence with
+  | None -> Fmt.str "[ (%S, %s (%s.%s v)) ]" output conv path name
+  | Some p ->
+      Fmt.str
+        "(match %s.%s v with Some x -> [ (%S, 1); (%S, %s x) ] | None -> [ \
+         (%S, 0); (%S, 0) ])"
+        path name p output conv p output
+
 (* The outputs the views of [view] hand out, in the module [path] of the
    scanner [m], from the view [v]: a record that is absent hands out 0 for
    each of its outputs, and a mandatory one that is not placed [min_int],
@@ -152,13 +172,20 @@ let rec view_outputs ~m ~path (view : Wire_ocaml.Views.t) =
     (String.concat "; " (List.map (view_member ~m ~path) view.members))
 
 and view_member ~m ~path = function
-  | Wire_ocaml.Views.Int { name; output; carrier } ->
-      Fmt.str "[ (%S, %s (%s.%s v)) ]" output
+  | Wire_ocaml.Views.Int { name; output; carrier; presence } ->
+      scalar_outputs ~path ~name ~output ~presence
         (match carrier with Some m -> m ^ ".to_int" | None -> "Fun.id")
-        path name
-  | Num { name; output; bits } ->
-      Fmt.str "[ (%S, Int64.to_int (%s (%s.%s v))) ]" output bits path name
-  | Bytes _ | Uint _ | Elements _ -> "[]"
+  | Num { name; output; bits; presence } ->
+      Fmt.kstr
+        (scalar_outputs ~path ~name ~output ~presence)
+        "(fun x -> Int64.to_int (%s x))" bits
+  | Bytes { name; presence; _ }
+  | Uint { name; presence }
+  | Elements { name; presence } ->
+      Option.fold ~none:"[]"
+        ~some:(fun p ->
+          Fmt.str "[ (%S, Bool.to_int (Option.is_some (%s.%s v))) ]" p path name)
+        presence
   | Cases { name; module_name = md; arms } ->
       (* The case the tag selects hands out its presence and its body, each
          other case 0 for both. *)
@@ -199,8 +226,6 @@ and view_member ~m ~path = function
       Fmt.str "(match %s.%s v with %s | None -> List.concat [%s])" path name
         (String.concat " " (List.map arm arms))
         (String.concat "; " (List.map (case_zeros ~fill:"0") arms))
-  | Bool { name; output } ->
-      Fmt.str "[ (%S, Bool.to_int (%s.%s v)) ]" output path name
   | Record { name; presence; view } ->
       let sub = m ^ "." ^ Option.get view.module_name in
       let presence_is n =
@@ -213,8 +238,11 @@ and view_member ~m ~path = function
       let read =
         List.exists
           (function
-            | Wire_ocaml.Views.Bytes _ | Uint _ | Elements _ -> false
-            | Int _ | Num _ | Bool _ | Record _ | Cases _ -> true)
+            | Wire_ocaml.Views.Bytes { presence; _ }
+            | Uint { presence; _ }
+            | Elements { presence; _ } ->
+                Option.is_some presence
+            | Int _ | Num _ | Record _ | Cases _ -> true)
           view.members
       in
       Fmt.str "(match %s.sub_%s v with Some %s -> %s%s | None -> %s%s)" path
@@ -249,9 +277,14 @@ let element_int ~m ~all (e : P.elems) =
       let ints =
         List.filter_map
           (function
-            | V.Scalar { name; field } ->
+            | V.Scalar { name; field; presence } ->
                 Option.map
-                  (fun conv -> Fmt.str "%s (%s.%s x)" conv md name)
+                  (fun conv ->
+                    match presence with
+                    | None -> Fmt.str "%s (%s.%s x)" conv md name
+                    | Some _ ->
+                        Fmt.str "Option.fold ~none:0 ~some:%s (%s.%s x)" conv md
+                          name)
                   (int_of field)
             | _ -> None)
           sr.members
@@ -262,6 +295,15 @@ let element_int ~m ~all (e : P.elems) =
           (String.concat "; " ints)
   | None, P.Prefix ([ f ], _) :: _ -> int_of f
   | None, _ -> None
+
+(* The outputs [read] gives of the value [x] of the bytes or the elements
+   [g], none of them where an optional field's [x] is [None]. *)
+let optional_outputs g presence x read =
+  match presence with
+  | None -> Fmt.str "(%s (%s))" read x
+  | Some _ ->
+      Fmt.str "(match %s with Some x -> %s x | None -> [ (%S, 0); (%S, 0) ])" x
+        read (g ^ "_len") (g ^ "_sum")
 
 (* The outputs the views of [r] hand out for its fields that take the rest of
    their bytes or end at a zero byte, its arrays and repeats of integers or
@@ -275,19 +317,24 @@ let rec view_tails ~m ~path ~all prefix (r : V.record) =
   let parts =
     List.filter_map
       (function
-        | V.Bytes { name; label; at = Sized (P.Tail _); _ } ->
+        | V.Bytes { name; label; at = Sized (P.Tail _); presence; _ } ->
             let g = global label in
             Some
               ( [ g ^ "_len"; g ^ "_sum" ],
-                Fmt.str "Diff_ocaml.tail_outputs %S (%s.%s v)" g path name )
-        | V.Elements { name; label; node = P.Elems e; _ } ->
+                optional_outputs g presence
+                  (Fmt.str "%s.%s v" path name)
+                  (Fmt.str "Diff_ocaml.tail_outputs %S" g) )
+        | V.Elements { name; label; node = P.Elems e; presence; _ } ->
             let g = global label in
             Option.map
               (fun conv ->
                 ( [ g ^ "_len"; g ^ "_sum" ],
-                  Fmt.str
-                    "Diff_codecs.elements_outputs %S (List.map %s (%s.%s v))" g
-                    conv path name ))
+                  optional_outputs g presence
+                    (Fmt.str "%s.%s v" path name)
+                    (Fmt.str
+                       "(fun l -> Diff_codecs.elements_outputs %S (List.map %s \
+                        l))"
+                       g conv) ))
               (element_int ~m ~all e)
         | V.Result { name; field } ->
             let g = Diff_codecs.param_output field.name in
@@ -352,7 +399,10 @@ let pp_view_backend ppf ~m ~codec ~ls c =
        tails = []
        && List.for_all
             (function
-              | Wire_ocaml.Views.Bytes _ | Elements _ -> true | _ -> false)
+              | Wire_ocaml.Views.Bytes { presence = None; _ }
+              | Elements { presence = None; _ } ->
+                  true
+              | _ -> false)
             (Wire_ocaml.Views.v c).members
      then "_"
      else "v")

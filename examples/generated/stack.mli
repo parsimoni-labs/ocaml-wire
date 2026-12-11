@@ -295,15 +295,10 @@ module Stack_ipv4 : sig
       written in its buffer since the check move a part of it out of the buffer.
   *)
 
-  val opaque_present : t -> bool
-  (** [opaque_present v] is [true] iff the optional field [opaque] is in the
-      record [v]. *)
-
-  val opaque : t -> Bytesrw.Bytes.Slice.t
-  (** [opaque v] is the bytes of the field [opaque] of the record [v], or
-      {!Bytesrw.Bytes.Slice.eod} where it is absent (see {!val-opaque_present})
-      or where bytes written in its buffer since the check move them out of the
-      buffer. *)
+  val opaque : t -> Bytesrw.Bytes.Slice.t option
+  (** [opaque v] is the bytes of the field [opaque] of the record [v], or [None]
+      where it is absent or where bytes written in its buffer since the check
+      turn it off or move them out of the buffer. *)
 
   val set_dscp : t -> int -> unit
   (** [set_dscp v x] writes [x] in place as the field {!val-dscp} reads in the

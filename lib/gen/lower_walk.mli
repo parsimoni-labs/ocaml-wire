@@ -6,8 +6,6 @@ type target =
   | Field of string
       (** The field of that id: its position, where the condition that chooses
           its value between its bytes and its default holds. *)
-  | Present of string
-      (** The optional field of that presence, where its conditions hold. *)
   | Case of string
       (** The run of cases that holds the gate of that presence, where it
           starts: the caller tests the tag. *)

@@ -25,7 +25,7 @@ let () =
         | Wire_ocaml.Views.Int { name; _ } | Num { name; _ } ->
             [ prefix ^ name ]
         | Record { name; view; _ } -> paths (prefix ^ name ^ ".") view
-        | Bool _ | Bytes _ | Uint _ | Elements _ | Cases _ -> [])
+        | Bytes _ | Uint _ | Elements _ | Cases _ -> [])
       view.members
   in
   let every = paths "" (Wire_ocaml.Views.v Packet_stack.codec) in

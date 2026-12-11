@@ -225,6 +225,10 @@ experimental. everparse-asn1 and evercddl verify them.
   copied, as `View.get` does, and `sub_<field>` answers its view, as
   `View.sub` does: write `M.sub_ipv4 v` for `M.ipv4 v` (#673, @samoht)
 
+- The generated accessor of an optional field answers an option, as
+  `View.get` does, and `<field>_present` is removed: write
+  `match M.f v with Some x -> ...` for `if M.f_present v then M.f v` (#674, @samoht)
+
 ### Added
 
 - `Wire.UInt63`, the carrier of `uint` and `uint_var` (#672, @samoht)

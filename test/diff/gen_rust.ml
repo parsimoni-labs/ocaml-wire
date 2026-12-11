@@ -38,24 +38,19 @@ let name_of r label =
   |> Option.get
 
 (* The Rust name of the field [n] of [r], as {!Wire_rust} documents: [ident n],
-   or [ident] of its label where an earlier field's name lower-cases alike, and
-   [suffix] after it. *)
-let rust_name ?(suffix = "") r n =
+   or [ident] of its label where an earlier field's name lower-cases alike. *)
+let rust_name r n =
   match List.assoc_opt n (labels r) with
-  | Some l when l <> Wire.Private.Names.ocaml_label n -> ident (l ^ suffix)
-  | _ -> ident (n ^ suffix)
+  | Some l when l <> Wire.Private.Names.ocaml_label n -> ident l
+  | _ -> ident n
 
 (* The Rust accessor of [m], named after its field as {!Wire_rust} documents:
-   [rust_name n] for the field [n], [rust_name ~suffix:"_present" n] for its
-   presence. *)
+   [rust_name r n] for the field [n]. *)
 let accessor (r : V.record) (m : V.member) =
   match m with
   | Scalar { field; _ } -> rust_name r field.name
   | Bytes { label; _ } | Elements { label; _ } -> rust_name r (name_of r label)
   | Sub { sub; _ } -> rust_name r (name_of r (List.hd (Option.get sub.path)))
-  | Present { presence; _ } ->
-      let l = Filename.chop_suffix presence.name "_present" in
-      rust_name ~suffix:"_present" r (name_of r l)
   | Choice { switch; _ } ->
       rust_name r (name_of r (List.hd (Option.get switch.path)))
   | Result { field; _ } -> ident field.name
@@ -130,8 +125,11 @@ let element_int (all : V.t) (e : P.elems) x =
       let ints =
         List.filter_map
           (function
-            | V.Scalar { field; _ } when is_int field ->
+            | V.Scalar { field; presence = None; _ } when is_int field ->
                 Fmt.kstr Option.some "%s.%s() as i64" x
+                  (rust_name sr field.name)
+            | V.Scalar { field; presence = Some _; _ } when is_int field ->
+                Fmt.kstr Option.some "%s.%s().map_or(0, |y| y as i64)" x
                   (rust_name sr field.name)
             | _ -> None)
           sr.members
@@ -188,18 +186,23 @@ let view_glue (all : V.t) full =
     incr n;
     Fmt.str "v%d" !n
   in
+  let present prefix =
+    Option.fold ~none:[] ~some:(fun (o : P.output) -> [ global prefix o.name ])
+  in
   let rec outputs prefix (r : V.record) =
     List.concat_map
       (function
-        | V.Scalar { field; _ } ->
-            [ global prefix (Option.get field.output).name ]
-        | V.Present { presence; _ } -> [ global prefix presence.name ]
-        | V.Bytes { label; at = Sized (P.Tail _); _ } ->
-            tail_names (global prefix label)
-        | V.Elements { label; node = P.Elems e; _ }
+        | V.Scalar { field; presence; _ } ->
+            present prefix presence
+            @ [ global prefix (Option.get field.output).name ]
+        | V.Bytes { label; at = Sized (P.Tail _); presence; _ } ->
+            present prefix presence @ tail_names (global prefix label)
+        | V.Elements { label; node = P.Elems e; presence; _ }
           when Option.is_some (element_int all e "x") ->
-            tail_names (global prefix label)
-        | V.Bytes _ | V.Elements _ | V.Result _ -> []
+            present prefix presence @ tail_names (global prefix label)
+        | V.Bytes { presence; _ } | V.Elements { presence; _ } ->
+            present prefix presence
+        | V.Result _ -> []
         | V.Sub { sub; presence; _ } ->
             Option.fold ~none:[]
               ~some:(fun (o : P.output) -> [ global prefix o.name ])
@@ -220,44 +223,75 @@ let view_glue (all : V.t) full =
           (global prefix (String.concat "_" (Option.get sub.path)))
           (record_of sub.codec_id))
   in
+  (* The length and the sum [sum] of [t], the value [x] of the bytes or the
+     elements [g], or 0 for both where an optional field's [x] is [None]. *)
+  let optional ~prefix ~presence ~g x sum =
+    let set () =
+      pr "res[%d] = t.len() as i64;" (idx (g ^ "_len"));
+      pr "res[%d] = %s;" (idx (g ^ "_sum")) sum
+    in
+    match presence with
+    | None ->
+        pr "let t = %s;" x;
+        set ()
+    | Some (p : P.output) ->
+        let p = idx (global prefix p.name) in
+        pr "match %s {" x;
+        pr "Some(t) => {";
+        pr "res[%d] = 1;" p;
+        set ();
+        pr "}";
+        pr "None => { res[%d] = 0; res[%d] = 0; res[%d] = 0; }" p
+          (idx (g ^ "_len"))
+          (idx (g ^ "_sum"));
+        pr "}"
+  in
+  (* The presence of the optional field [m] whose value no output states. *)
+  let is_some ~prefix ~var r m =
+    Option.iter (fun (p : P.output) ->
+        pr "res[%d] = %s.%s().is_some() as i64;"
+          (idx (global prefix p.name))
+          var (accessor r m))
+  in
   let rec view ~var ~path prefix (r : V.record) =
     List.iter
       (function
-        | V.Scalar { field; _ } as m ->
+        | V.Scalar { field; presence = None; _ } as m ->
             pr "res[%d] = Out::out(%s.%s());"
               (idx (global prefix (Option.get field.output).name))
               var (accessor r m)
-        | V.Present { presence; _ } as m ->
-            pr "res[%d] = %s.%s() as i64;"
-              (idx (global prefix presence.name))
-              var (accessor r m)
-        | V.Bytes { label; at = Sized (P.Tail _); _ } as m ->
+        | V.Scalar { field; presence = Some p; _ } as m ->
+            (* The option [View.get] answers: its presence and its value, 0
+               where it is absent. *)
+            let o = idx (global prefix (Option.get field.output).name)
+            and p = idx (global prefix p.name) in
+            pr "match %s.%s() {" var (accessor r m);
+            pr "Some(x) => { res[%d] = 1; res[%d] = Out::out(x); }" p o;
+            pr "None => { res[%d] = 0; res[%d] = 0; }" p o;
+            pr "}"
+        | V.Bytes { label; at = Sized (P.Tail _); presence; _ } as m ->
             (* What [Diff_ocaml.tail_outputs] states for its bytes. *)
             let g = global prefix label in
-            pr "let t = %s.%s();" var (accessor r m);
-            pr "res[%d] = t.len() as i64;" (idx (g ^ "_len"));
-            pr
-              "res[%d] = t.iter().fold(0i64, |a, &b| (a * 31 + b as i64) & \
-               0x3fff_ffff);"
-              (idx (g ^ "_sum"))
-        | V.Elements { label; node = P.Elems e; _ } as m -> (
+            optional ~prefix ~presence ~g
+              (Fmt.str "%s.%s()" var (accessor r m))
+              "t.iter().fold(0i64, |a, &b| (a * 31 + b as i64) & 0x3fff_ffff)"
+        | V.Elements { label; node = P.Elems e; presence; _ } as m -> (
             (* What [Diff_codecs.elements_outputs] states for its elements. *)
             match element_int all e "x" with
-            | None -> ()
+            | None -> is_some ~prefix ~var r m presence
             | Some int ->
                 let g = global prefix label in
-                pr "let t = %s.%s();" var (accessor r m);
-                pr "res[%d] = t.len() as i64;" (idx (g ^ "_len"));
-                pr
-                  "res[%d] = t.iter().fold(0i64, |a, x| (a * 31 + %s) & \
-                   0x3fff_ffff);"
-                  (idx (g ^ "_sum"))
-                  int)
+                optional ~prefix ~presence ~g
+                  (Fmt.str "%s.%s()" var (accessor r m))
+                  (Fmt.str
+                     "t.iter().fold(0i64, |a, x| (a * 31 + %s) & 0x3fff_ffff)"
+                     int))
         | V.Result { field; _ } as m ->
             pr "res[%d] = Out::out(%s.%s());"
               (idx (Diff_codecs.param_output field.name))
               var (accessor r m)
-        | V.Bytes _ | V.Elements _ -> ()
+        | (V.Bytes { presence; _ } | V.Elements { presence; _ }) as m ->
+            is_some ~prefix ~var r m presence
         | V.Sub { sub; presence; _ } as m ->
             let sr = record_of sub.codec_id in
             let prefix' =
@@ -402,7 +436,7 @@ let case ~group ~structured ~id label c =
     names =
       List.filter_map
         (function
-          | V.Scalar { name; field } -> Some (name, field.name) | _ -> None)
+          | V.Scalar { name; field; _ } -> Some (name, field.name) | _ -> None)
         all.root.members;
     view = view_glue all outputs;
   }

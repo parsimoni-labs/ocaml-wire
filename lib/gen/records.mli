@@ -4,9 +4,10 @@
 
 open Plan
 
+(** A member's [presence] is that of the optional field it is, whose accessor
+    answers an option. *)
 type member =
-  | Scalar of { name : string; field : field }
-  | Present of { name : string; presence : output }
+  | Scalar of { name : string; field : field; presence : output option }
   | Sub of { name : string; sub : sub; presence : output option }
   | Bytes of {
       name : string;
@@ -14,8 +15,15 @@ type member =
       at : bytes_at;
       slice : bool;
       uint : T.endian option;
+      presence : output option;
     }
-  | Elements of { name : string; label : string; node : node; slice : bool }
+  | Elements of {
+      name : string;
+      label : string;
+      node : node;
+      slice : bool;
+      presence : output option;
+    }
   | Choice of {
       name : string;
       module_name : string;
