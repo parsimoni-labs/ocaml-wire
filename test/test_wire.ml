@@ -243,6 +243,20 @@ let finite_codec () =
   let f_v = finite_field "v" float64be in
   Codec.v "Tel" (fun v -> v) Codec.[ (f_v $ fun v -> v) ]
 
+let test_finite_refuses_mapped () =
+  let scaled =
+    map ~decode:(fun x -> x *. 2.) ~encode:(fun x -> x /. 2.) float64
+  in
+  let f = Field.v "scaled" scaled in
+  Alcotest.check_raises "is_finite"
+    (Invalid_argument
+       "Wire.is_finite: field \"scaled\" is not a float32 or a float64")
+    (fun () -> ignore (is_finite f));
+  Alcotest.check_raises "is_nan"
+    (Invalid_argument
+       "Wire.is_nan: field \"scaled\" is not a float32 or a float64") (fun () ->
+      ignore (is_nan f))
+
 let test_finite_rejects_nan () =
   let buf = Bytes.create 8 in
   Bytes.set_int64_be buf 0 0x7FF8_0000_0000_0001L;
@@ -1380,6 +1394,8 @@ let suite =
       Alcotest.test_case "is_finite: rejects nan" `Quick test_finite_rejects_nan;
       Alcotest.test_case "is_finite: accepts finite" `Quick test_finite_accepts;
       Alcotest.test_case "is_finite: rejects inf" `Quick test_finite_rejects_inf;
+      Alcotest.test_case "is_finite: refuses a mapped float" `Quick
+        test_finite_refuses_mapped;
       Alcotest.test_case "float: a constraint reads its own bytes" `Quick
         test_float_constraint_offset;
       Alcotest.test_case "codec: rest-of-buffer payload" `Quick
