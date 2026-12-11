@@ -20,15 +20,14 @@ let c_stub_validate ppf ~lower ~ep ~validator =
     validator lower
 
 (* [off] is caller-supplied and may carry attacker-controlled data (a length or
-   offset parsed from the input). A negative one is misuse and raises
-   [Invalid_argument]; one past the end of the buffer is input, and the
-   validator reads it as no bytes, so it refuses the record rather than
-   underflowing [len] into a span past the buffer. *)
-let pp_c_stub_bounds ppf ~lower =
+   offset parsed from the input), so a negative one is refused like one past the
+   end of the buffer, which the validator reads as no bytes: [len] never
+   underflows into a span past the buffer, and the OCaml side answers the error
+   [Wire.View.check] does. *)
+let pp_c_stub_bounds ppf ~refused =
   Fmt.pf ppf "  intnat off = Int_val(v_off);@\n";
   Fmt.pf ppf "  mlsize_t buf_len = caml_string_length(v_buf);@\n";
-  Fmt.pf ppf "  if (off < 0) caml_invalid_argument(\"%s: negative offset\");@\n"
-    lower;
+  Fmt.pf ppf "  if (off < 0) CAMLreturn(%s);@\n" refused;
   Fmt.pf ppf
     "  mlsize_t start = (mlsize_t) off > buf_len ? buf_len : (mlsize_t) off;@\n";
   Fmt.pf ppf "  uint8_t *data = (uint8_t *)Bytes_val(v_buf) + start;@\n";
@@ -59,14 +58,14 @@ let pp_c_stub_output ppf ~lower ~ep ~validator
     (s : Wire.Private.Everparse.Raw.struct_) =
   let kinds = Wire.Private.Everparse.Raw.field_kinds s in
   let n_fields = List.length kinds in
-  (* Single C entry point per schema: [caml_wire_<name>_parse_k] takes a
-     continuation and applies it to the parsed field values via
-     [caml_callbackN]. The OCaml side derives the record-returning [parse]
-     from [parse_k] with a constructor continuation (see [pp_ml_body] below);
+  (* Single C entry point per schema: [caml_wire_<name>_decode_k] takes a
+     continuation and applies it to the decoded field values via
+     [caml_callbackN]. The OCaml side derives the record-returning [decode]
+     from [decode_k] with a constructor continuation (see [pp_ml_body] below);
      both share this one C function. *)
   if n_fields > 0 then begin
     Fmt.pf ppf
-      "CAMLprim value caml_wire_%s_parse_k(value v_k, value v_buf, value \
+      "CAMLprim value caml_wire_%s_decode_k(value v_k, value v_buf, value \
        v_off) {@\n"
       lower;
     Fmt.pf ppf "  CAMLparam3(v_k, v_buf, v_off);@\n";
@@ -81,7 +80,7 @@ let pp_c_stub_output ppf ~lower ~ep ~validator
        [CAMLlocal2] declarations and before the first allocation, and the
        single [CAMLreturn] unwinds all three root blocks. *)
     Fmt.pf ppf "  CAMLlocalN(args, %d);@\n" n_fields;
-    pp_c_stub_bounds ppf ~lower;
+    pp_c_stub_bounds ppf ~refused:"Val_none";
     c_stub_validate ppf ~lower ~ep ~validator;
     (* [Some v] on a record the validator accepted, [None] otherwise. *)
     Fmt.pf ppf "  if (!EverParseIsSuccess(r)) CAMLreturn(Val_none);@\n";
@@ -95,9 +94,9 @@ let pp_c_stub_output ppf ~lower ~ep ~validator
   else begin
     (* Zero-field schema: no callback, the validator's verdict. *)
     Fmt.pf ppf
-      "CAMLprim value caml_wire_%s_parse(value v_buf, value v_off) {@\n" lower;
+      "CAMLprim value caml_wire_%s_decode(value v_buf, value v_off) {@\n" lower;
     Fmt.pf ppf "  CAMLparam2(v_buf, v_off);@\n";
-    pp_c_stub_bounds ppf ~lower;
+    pp_c_stub_bounds ppf ~refused:"Val_false";
     c_stub_validate ppf ~lower ~ep ~validator;
     Fmt.pf ppf "  CAMLreturn(Val_bool(EverParseIsSuccess(r)));@\n";
     Fmt.pf ppf "}@\n@\n"
@@ -255,7 +254,7 @@ let pp_ml_k_type ppf kinds =
   List.iter (fun (_, kind) -> Fmt.pf ppf "%s -> " (ml_kind_string kind)) kinds;
   Fmt.pf ppf "'r)"
 
-(* The continuation [parse] passes to [parse_k]: the record constructor, so
+(* The continuation [decode] passes to [decode_k]: the record constructor, so
    the record is built directly from the field values. *)
 let pp_ml_record_constructor ppf kinds =
   Fmt.pf ppf "(fun ";
@@ -287,25 +286,23 @@ let pp_ml_sig ppf kinds =
   Fmt.pf ppf "module Make (_ : CODEC) : sig@\n";
   if kinds <> [] then begin
     Fmt.pf ppf
-      "  val parse_k : %a -> bytes -> int -> ('r, Wire.Error.t) result@\n"
+      "  val decode_k : %a -> bytes -> off:int -> ('r, Wire.Error.t) result@\n"
       pp_ml_k_type kinds;
     Fmt.pf ppf
-      "  (** [parse_k k buf off] applies [k] to the fields of the record at \
-       [off]@\n\
-      \      in [buf], or answers the error [Wire.View.check] answers for the@\n\
-      \      codec, [buf] and [off]. Raises [Invalid_argument] if [off] is@\n\
-      \      negative. *)@\n\
+      "  (** [decode_k k buf ~off] applies [k] to the fields of the record at@\n\
+      \      [off] in [buf], or answers the error [Wire.View.check] answers for@\n\
+      \      the codec, [buf] and [off]. *)@\n\
        @\n";
-    Fmt.pf ppf "  val parse : bytes -> int -> (t, Wire.Error.t) result@\n";
-    Fmt.pf ppf "  (** [parse] is [parse_k] building the record. *)@\n"
+    Fmt.pf ppf "  val decode : bytes -> off:int -> (t, Wire.Error.t) result@\n";
+    Fmt.pf ppf "  (** [decode] is [decode_k] building the record. *)@\n"
   end
   else begin
-    Fmt.pf ppf "  val parse : bytes -> int -> (unit, Wire.Error.t) result@\n";
     Fmt.pf ppf
-      "  (** [parse buf off] checks the record at [off] in [buf], or answers \
+      "  val decode : bytes -> off:int -> (unit, Wire.Error.t) result@\n";
+    Fmt.pf ppf
+      "  (** [decode buf ~off] checks the record at [off] in [buf], or answers \
        the@\n\
-      \      error [Wire.View.check] answers for the codec, [buf] and [off].@\n\
-      \      Raises [Invalid_argument] if [off] is negative. *)@\n"
+      \      error [Wire.View.check] answers for the codec, [buf] and [off]. *)@\n"
   end;
   Fmt.pf ppf "end@\n"
 
@@ -322,13 +319,13 @@ let pp_ml_body ppf ~digest s kinds =
     gen_ml_record ppf ~type_name:"t" kinds;
     Fmt.pf ppf
       "external validate_k : %a -> bytes -> int -> 'r option@\n\
-      \  = \"caml_wire_%s_parse_k\"@\n\
+      \  = \"caml_wire_%s_decode_k\"@\n\
        @\n"
       pp_ml_k_type kinds symbol
   end
   else
     Fmt.pf ppf
-      "external validate : bytes -> int -> bool = \"caml_wire_%s_parse\"@\n@\n"
+      "external validate : bytes -> int -> bool = \"caml_wire_%s_decode\"@\n@\n"
       symbol;
   pp_ml_codec_type ppf;
   Fmt.pf ppf "module Make (C : CODEC) = struct@\n";
@@ -351,17 +348,17 @@ let pp_ml_body ppf ~digest s kinds =
      @\n";
   if kinds <> [] then begin
     Fmt.pf ppf
-      "  let parse_k k buf off =@\n\
+      "  let decode_k k buf ~off =@\n\
       \    match validate_k k buf off with@\n\
       \    | Some v -> Ok v@\n\
       \    | None -> Error (error buf off)@\n\
        @\n";
-    Fmt.pf ppf "  let parse buf off = parse_k %a buf off@\n"
+    Fmt.pf ppf "  let decode buf ~off = decode_k %a buf ~off@\n"
       pp_ml_record_constructor kinds
   end
   else
     Fmt.pf ppf
-      "  let parse buf off =@\n\
+      "  let decode buf ~off =@\n\
       \    if validate buf off then Ok () else Error (error buf off)@\n";
   Fmt.pf ppf "end@\n"
 

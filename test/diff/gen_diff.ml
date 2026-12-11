@@ -36,7 +36,7 @@ let generate_schemas schema_dir schemas =
   | exception (Failure msg | Invalid_argument msg) -> Some msg
 
 (* The generated OCaml that reads one codec's field values back out of the C
-   visitor. [parse_k] applies its continuation to one argument per named
+   visitor. [decode_k] applies its continuation to one argument per named
    field, in declaration order and in the OCaml type [field_kinds] gives it, so
    the continuation only has to name the arguments and keep the compared ones.
    A field the comparison leaves out ([Diff_codecs.compared_fields]) gets a
@@ -73,7 +73,7 @@ let value_reader label (Fuzz_gen.Pack g as p) ppf =
     Fmt.pf ppf
       "fun b ->@\n\
       \      Result.value ~default:[]@\n\
-      \        (S.parse_k (fun %a -> [ %a ]) b 0)"
+      \        (S.decode_k (fun %a -> [ %a ]) b ~off:0)"
       Fmt.(list ~sep:(any " ") arg)
       kinds
       Fmt.(list ~sep:(any "; ") binding)
@@ -89,7 +89,7 @@ let pp_stubs ppf i (label, (Fuzz_gen.Pack g as p)) =
      @\n\
     \    let codec = codec@\n\
     \  end) in@\n\
-    \  ((fun b -> Result.is_ok (S.parse b 0)), %t)@\n\
+    \  ((fun b -> Result.is_ok (S.decode b ~off:0)), %t)@\n\
      @\n\
      let stubs_%d =@\n\
     \  match List.nth Diff_codecs.included %d with@\n\
