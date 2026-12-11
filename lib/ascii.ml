@@ -192,8 +192,6 @@ let sep n =
   done;
   Buffer.contents buf
 
-let _full_sep () = sep row_bits
-
 (* The words of a name, each with the separator that follows it: a break
    before an upper-case letter that follows a lower-case letter or a digit
    leaves no separator, a '_' or a ' ' is kept to join the words on a line. *)
