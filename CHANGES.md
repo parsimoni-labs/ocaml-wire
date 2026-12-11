@@ -98,6 +98,11 @@ experimental. everparse-asn1 and evercddl verify them.
 - The size field of a `Wire_diff.t` is `min_size` (was `wire_size`), the
   `Wire.Codec.min_size` of its codec (#615, @samoht)
 
+- `Wire_diff.t` is abstract and `Wire_diff.result` is `Wire_diff.outcome`, as
+  it shadowed `Stdlib.result`: write `Wire_diff.read t buf`, `write` and
+  `roundtrip` for `t.test_read buf`, `test_write` and `test_roundtrip`, and
+  `Wire_diff.name t`, `min_size t` for the fields (@samoht)
+
 - `Wire.Codec` gains `layer`, `opt_layer`, `( / )`, `( // )`,
   `fixed_size`, `size`, `name` and `pp_value` (was `Wire.pp_value`), which
   shadow local names under `open Wire.Codec` or in `Codec.(...)`: rename or

@@ -4,21 +4,36 @@
     against C read/write functions, typically backed by EverParse-generated
     code. *)
 
-type result =
-  | Match
-  | Both_failed
-  | Value_mismatch of string
+(** The outcome of one comparison. *)
+type outcome =
+  | Match  (** Both sides answer equal values. *)
+  | Both_failed  (** Both sides refuse the bytes. *)
+  | Value_mismatch of string  (** Both sides answer, with different values. *)
   | Only_c_ok of string
+      (** The external side answers, the OCaml one refuses. *)
   | Only_ocaml_ok of string
+      (** The OCaml side answers, the external one refuses. *)
 
-type t = {
-  name : string;
-  min_size : int;
-  test_read : string -> result;
-  test_write : string -> result;
-  test_roundtrip : string -> result;
-}
+type t
 (** A type-erased diff test. *)
+
+val name : t -> string
+(** [name t] is the name [t] was made with. *)
+
+val min_size : t -> int
+(** [min_size t] is the minimum encoded size of [t]'s codec. *)
+
+val read : t -> string -> outcome
+(** [read t buf] decodes [buf] with the external reader and with OCaml, and
+    compares the two values. *)
+
+val write : t -> string -> outcome
+(** [write t buf] decodes [buf] with OCaml, writes the value with the external
+    writer and reads those bytes back with OCaml. *)
+
+val roundtrip : t -> string -> outcome
+(** [roundtrip t buf] decodes [buf] with OCaml, encodes it with OCaml, reads it
+    on both sides, writes it externally and reads it back with OCaml. *)
 
 val pp : Format.formatter -> t -> unit
 (** Pretty-print a diff test summary. *)
