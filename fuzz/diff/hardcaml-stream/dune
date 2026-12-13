@@ -35,8 +35,8 @@
     --budget
     %{env:WIRE_FUZZ_BUDGET=0}))))
 
-; As in fuzz/diff/rust, the alias gates on the profile alone, so naming it
-; without BUILD_HARDCAML=1 fails rather than skipping the campaign silently.
+; The alias gates on the profile alone, so naming it without BUILD_HARDCAML=1
+; fails.
 
 (rule
  (alias fuzz)

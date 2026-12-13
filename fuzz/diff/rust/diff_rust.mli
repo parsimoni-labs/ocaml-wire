@@ -21,7 +21,7 @@ type case = {
 (** {1 Operations}
 
     The operations of a case through [wire_rs_call], as {!Diff_backend.S}
-    answers them: the glue of the Rust forms of today and of the next one. *)
+    answers them. *)
 
 val validate : case -> bytes -> int -> (unit, Wire.Error.t) result
 (** [validate m buf off] is the validator of [m] at [off] in [buf]. *)

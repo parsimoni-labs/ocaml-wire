@@ -1,20 +1,9 @@
-(** The codecs the differential fuzzer compares against the EverParse-generated
-    C validator: a deterministic, well-distributed Boltzmann {!Fuzz_gen.sample}
-    of the shape space (not a handpicked list, and not {!Fuzz_gen.registry},
-    which the OCaml-only suites drive off), filtered to the ones with a
-    standalone fixed-size validator. The sampled vocabulary spans scalars of
-    every width and endianness, bitfields, enums and lookups, and the fixed-size
-    refined shapes -- byte spans with and without a per-byte predicate, range
-    bounds, cross-field constraints, variable-width integers.
-
-    A codec is includable iff it has a positive fixed wire size (variable-size
-    codecs need the structured oracle interface; zero-size unit codecs hit a
-    setter arity mismatch), binds no [Param.env], and is not a [casetype].
-    Codecs that share a synthesised type (an [enum], a [_RefByte_*] or [Se_*]
-    element struct) are all included: each validator is compiled as its own
-    translation unit and linked, so the shared types stay translation-unit-local
-    and cannot collide. See the [libdiffcodecs] archive rule in
-    [fuzz/diff/dune]. *)
+(** The codecs the differential fuzzer compares against the EverParse C
+    validator: the codecs of a Boltzmann {!Fuzz_gen.sample} with a standalone
+    fixed-size validator. A codec is includable when it has a positive fixed
+    wire size, binds no [Param.env] and is not a [casetype]. Each validator is
+    its own translation unit ([libdiffcodecs] in fuzz/diff/dune), so codecs that
+    share a synthesised type ([enum], [_RefByte_*], [Se_*]) link together. *)
 
 (* Sample size: each includable codec costs one EverParse run at generation
    time, so this is the knob trading differential breadth against CI time. *)
@@ -39,10 +28,7 @@ let string_of_exclusion = function
   | Parameterised -> "parameterised, binds Param.env"
   | Casetype -> "casetype, projects an embedded sub-validator"
 
-(* The scope filter: [None] is includable, [Some r] is out of the differential's
-   scope for reason [r]. A casetype or variable/zero-size codec has no
-   standalone fixed-size validator; a parameterised one needs an env the
-   harness does not set up. *)
+(* [None] is includable, [Some r] is out of scope for the reason [r]. *)
 let scope_exclusion (Fuzz_gen.Pack g as p) =
   let s = Wire.Everparse.project ~mode:`Ffi (Fuzz_gen.codec g) in
   match Wire.Private.Everparse.wire_size s with
@@ -56,10 +42,6 @@ let scope_exclusion (Fuzz_gen.Pack g as p) =
 let candidates = Fuzz_gen.sample ~seed:sample_seed ~count:sample_count
 let in_scope p = Option.is_none (scope_exclusion p)
 
-(* Every candidate with a standalone fixed-size validator is included; the rest
-   carry an explicit out-of-scope reason. A shared synthesised type does not
-   force a drop: each validator is its own translation unit (see the module
-   doc). *)
 let included, excluded =
   let inc, exc =
     List.fold_left
@@ -73,22 +55,11 @@ let included, excluded =
 
 type compared_field = { name : string; width : int }
 
-(* Which fields the differential can compare by value. Two conditions, and both
-   are about what the two sides can actually hand back rather than about what is
-   interesting:
-
-   - The field must occupy whole bytes of its own on the wire
-     ([Private.Everparse.Raw.int_slots]). A bitfield shares its base word with its
-     neighbours, so it has no slot; a float is not an integer; a byte span, an
-     array and a nested record are not scalars. None of those are compared.
-   - The default visitor must report the field's value. A byte span, a nested
-     region and a variable-width integer all route to [<Name>SetBytes], which
-     hands back the field's byte offset instead, so there is no value on the C
-     side to compare. That drops [uint], the one whole-byte integer the
-     visitor does not carry.
-
-   What is left is the fixed-width scalars -- [uint8] .. [uint64], [int8] ..
-   [int64], and the enums, lookups, maps and refinements layered over them. *)
+(* The fields both sides hand back by value: those of whole bytes of their
+   own ([Private.Everparse.Raw.int_slots]), which leaves out bitfields, floats,
+   spans, arrays and records, and whose value the default visitor reports,
+   which leaves out [uint], reported through [<Name>SetBytes] as an offset.
+   What remains is the fixed-width integers and what is layered over them. *)
 let compared_fields (Fuzz_gen.Pack g) =
   let s = Wire.Private.Everparse.Raw.struct_of_codec (Fuzz_gen.codec g) in
   let schema = Wire.Private.Everparse.Raw.project_struct ~mode:`Ffi s in
@@ -334,7 +305,7 @@ let packet_corpus () =
     [ 5; 7; 15 ];
   List.rev !cases
 
-(* Long frames reuse the packet fixture of the scalar lanes, with the IPv4 and
+(* Long frames reuse the packet fixture of the scalar cases, with the IPv4 and
    UDP lengths set to cover the payload. *)
 let packet_payload_corpus () =
   List.concat_map
@@ -397,9 +368,7 @@ let small_scan at_most =
             (List.init 16 Fun.id));
     }
 
-(* A region of a constant size holding a record: EverParse before v2026.10
-   gave its standalone validator a module that krml could not bundle
-   (project-everest/everparse#321). *)
+(* A region of a constant size holding a record. *)
 let const_region_scan at_most =
   let open Wire in
   let leaf =
@@ -571,8 +540,8 @@ let scan_words =
             [ 0; 1; 127; 128; 254; 255 ]);
     }
 
-(* The inner tag deliberately shadows the outer tag. Facts learned from an
-   outer dispatch must not decide a nested dispatch over another wire byte. *)
+(* The inner tag shadows the outer tag: facts learned from an outer dispatch
+   must not decide a nested dispatch over another wire byte. *)
 let branch_codec =
   let open Wire in
   let tag = Field.v "tag" uint8 in

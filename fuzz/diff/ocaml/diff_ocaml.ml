@@ -197,11 +197,9 @@ let name_clash msg = Option.is_some (find " define" msg)
 
 (* {1 The codecs} *)
 
-(* The flat records of a sample this long that are in the generator's scope
-   join the EverParse backend's codecs: a sample of [Diff_codecs.sample_count]
-   holds almost none, and they are the records the generator specialises
-   whole, adversarial field names included.
-   Generating OCaml costs nothing like a run of EverParse. *)
+(* The flat records of a sample this long in the generator's scope join the
+   EverParse backend's codecs, which hold almost none: they are the records
+   the generator specialises whole, adversarial field names included. *)
 let flat_count = 4096
 
 (* A record holding two leaves that embed the same sub-codec does not project

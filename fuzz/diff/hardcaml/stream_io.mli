@@ -1,4 +1,4 @@
-(** Shared cycle/handshake adapter for the differential streaming lane. *)
+(** The cycle and handshake adapter of the streaming Hardcaml differential. *)
 
 type beat = {
   data : bytes;

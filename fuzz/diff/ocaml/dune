@@ -1,19 +1,13 @@
-; Differential fuzzer: the OCaml Wire_ocaml generates from each codec of
-; Diff_backend.codecs, driven through Diff_backend.Make as every form is.
-; Generating and compiling that code needs no EverParse, so it always builds
-; and runs in the default [dune runtest]; the afl profile turns it into an AFL
-; lane instead.
+; The OCaml Wire_ocaml writes from each codec of Diff_backend.codecs. It needs
+; no EverParse, so it runs in the default [dune runtest].
 
 (library
  (name diff_ocaml)
  (modules diff_ocaml)
  (libraries wire wire.runtime fuzz_gen diff_codecs alcobar fmt))
 
-; The generator (test/diff/gen_ocaml.ml) writes the module for each codec, and
-; the scanners. test/ocaml runs the structured cases' corpora through them too.
-; They are split by size over the shards, each compiled on its own, so that no
-; compiler run holds all of them: as one module they took over 700 MB of heap.
-; ocaml_index.ml lists them.
+; The modules test/diff/gen_ocaml.ml writes, split over shards compiled apart
+; so that no compiler run holds them all.
 
 (library
  (name ocaml_index)
@@ -82,8 +76,8 @@
   alcobar
   fmt))
 
-; The timeout, seed, repeat and budget knobs of fuzz/dune, with a budget of
-; one second per codec by default.
+; Timeout, seed, repeat and budget as in fuzz/dune, a second per codec by
+; default.
 
 (rule
  (alias runtest)
@@ -101,8 +95,7 @@
    --budget
    %{env:WIRE_FUZZ_BUDGET=1})))
 
-; afl-fuzz searches PATH for a target with no '/', so pass [./fuzz.exe] (the
-; cwd is this dir in the build tree, where fuzz.exe is built).
+; afl-fuzz looks a target without a '/' up in PATH, hence [./fuzz.exe].
 
 (rule
  (alias fuzz)

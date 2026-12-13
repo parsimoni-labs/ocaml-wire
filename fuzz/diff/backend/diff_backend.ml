@@ -319,13 +319,11 @@ let codecs =
 
 type regression = { codec : string; input : string; property : string }
 
-(* The inputs the generated forms were found to fail on. *)
+(* Inputs replayed on every form, for the code the generators write. *)
 let generated =
   [
-    (* A casetype's default case declares [~tag:0xFF] and its [project]
-       answers that tag (Fuzz_gen.casetype_u8), so the codec writes 0xFF
-       back for an unclaimed tag 5, as Wire.default documents; the
-       generated OCaml and Rust write back the 5 they read. *)
+    (* A default case declaring [~tag:0xFF] (Fuzz_gen.casetype_u8) writes 0xFF
+       back for an unclaimed tag 5, as [Wire.default] documents. *)
     {
       codec = "casetype_u8";
       input = "\005\007";
@@ -336,11 +334,8 @@ let generated =
       input = "\005\001\002";
       property = "decode at offset 0";
     };
-    (* The OCaml and OxCaml encoder of a record without a specialised
-       layout writes field by field into a buffer too short for it, until
-       the standard library's bounds check raises; at a negative offset it
-       raises naming no codec. Codec.encode refuses both before it writes,
-       naming the bytes it needs or the codec. *)
+    (* An encoder refuses a buffer too short for the record, and a negative
+       offset, before it writes, naming the bytes it needs or the codec. *)
     {
       codec = "smp1_arr5:f64be";
       input = String.make 40 '\000';
@@ -351,15 +346,11 @@ let generated =
       input = "";
       property = "encode into 0 bytes at offset -1";
     };
-    (* At an offset past the end of the buffer, the OCaml and OxCaml decoder
-       of a zero-terminated string answers a missing terminator in its
-       field, where its own validator and the codec's decoder answer the end
-       of input at that offset. *)
+    (* At an offset past the end of the buffer, the decoder of a
+       zero-terminated string answers the end of input at that offset. *)
     { codec = "zeroterm"; input = ""; property = "decode at offset 1" };
     (* Where its gate is 0, an [optional_or] reads as its default, 0xCAFE,
-       in View.get as in the codec's decoder; the accessor of the generated
-       view read the bytes of the field, which only the decoder and the
-       fold chose against the gate. *)
+       through a view as through the decoder and the fold. *)
     {
       codec = "optional_or_dynamic";
       input =
@@ -368,39 +359,31 @@ let generated =
     };
   ]
 
-(* The inputs the modules printed from the code tree were found to fail
-   on. *)
+(* Inputs replayed on every form, for the modules printed from the code
+   tree. *)
 let printed =
   [
-    (* The [refused] Wire_gen.ir lowered for a constraint on a field of a
-       nested record named the field alone, [b], where the codec names its
-       path, [f1.b]: a = 4 breaks [b]'s constraint a < 4 in the record of
-       [f1]. *)
+    (* A constraint on a field of a nested record is refused naming the field's
+       path, [f1.b]: a = 4 breaks [b]'s constraint a < 4. *)
     {
       codec = "smp43_(u64be,fconstraint)";
       input = "\000\000\000\000\000\000\000\000\004\000";
       property = "validate at offset 0";
     };
-    (* A setter Wire_rust printed, at a negative offset, answered the
-       end of input with [got] the bytes from that offset to the end of the
-       buffer, more than the buffer holds, where its check and its decoder
-       answer that no byte is left. *)
+    (* A setter at a negative offset answers that no byte is left, as the
+       check and the decoder do. *)
     { codec = "smp2_u16"; input = "\000\000"; property = "set at offset -3" };
-    (* On a record the buffer holds only part of, the decoder
-       Wire_rust printed answered the end of input before the error of
-       a field in the bytes it holds: here [c0], whose constraint 1 breaks,
-       in the first of the 3 bytes of the record. The codec and
-       Wire_ocaml answer the field's error. *)
+    (* On a record the buffer holds part of, the decoder answers the error of
+       a field in the bytes it holds before the end of input: here [c0],
+       whose constraint 1 breaks, in the first of the record's 3 bytes. *)
     {
       codec = "smp4_flat:even,u16";
       input = "\001\000";
       property = "decode at offset 0";
     };
-    (* Wire_rust printed the 64-bit [n * n] of [skipped]'s condition on
-       [b] as an [i64] product, which overflows past [2^63] for [n] =
-       0xffffffff: built with overflow checks, as Rust's debug profile does,
-       the module panics, and the crate's panic aborts the test. The codec
-       and Wire_ocaml compute it as [Int64.mul] does, modulo [2^64]. *)
+    (* The 64-bit [n * n] of [skipped]'s condition on [b] wraps modulo
+       [2^64], as [Int64.mul] does: a product that panics on overflow aborts
+       a Rust module built with overflow checks, for [n] = 0xffffffff. *)
     {
       codec = "scan skipped";
       input = "\255\255\255\255\003";
@@ -408,10 +391,9 @@ let printed =
     };
   ]
 
-(* The inputs the error walk was found to fail on: a buffer that ends inside
-   an optional record. The codec reports the end of input of the record, at
-   its start and expecting its size; the walk Wire_gen.ir lowered reported
-   the first field the buffer cuts, or a check of a field it holds. *)
+(* Buffers that end inside an optional record: the codec reports the end of
+   input of the record, at its start and expecting its size, before any check
+   of a field it holds. *)
 let cut_short =
   let capture =
     (* The frame of test/ocaml's test_value_module: Ethernet, IPv4, TCP. *)

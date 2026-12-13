@@ -1,8 +1,5 @@
-; Differential fuzzer: the module Wire_rust generates from each codec of
-; Diff_backend.codecs, driven through Diff_backend.Make as every form is.
-; Compiling that code needs rustc, so the lane builds only with BUILD_RUST=1
-; (rustc in PATH), as the EverParse lane needs BUILD_EVERPARSE=1. The generator (test/diff/gen_rust.ml) is pure OCaml and
-; always builds.
+; The Rust Wire_rust writes from each codec of Diff_backend.codecs, under
+; BUILD_RUST=1 (rustc in PATH).
 
 (library
  (name diff_rust)
@@ -63,8 +60,8 @@
   (language c)
   (names rust_ffi)))
 
-; The timeout, seed, repeat and budget knobs of fuzz/dune, with a budget of
-; one second per codec by default.
+; Timeout, seed, repeat and budget as in fuzz/dune, a second per codec by
+; default.
 
 (rule
  (alias runtest)
@@ -84,10 +81,9 @@
    --budget
    %{env:WIRE_FUZZ_BUDGET=1})))
 
-; afl-fuzz searches PATH for a target with no '/', so pass [./fuzz.exe] (the
-; cwd is this dir in the build tree, where fuzz.exe is built). As in
-; fuzz/diff/dune, the alias gates on the profile alone, so naming it without
-; BUILD_RUST=1 fails rather than skipping the campaign silently.
+; afl-fuzz looks a target without a '/' up in PATH, hence [./fuzz.exe].
+; The alias gates on the profile alone, so naming it without BUILD_RUST=1
+; fails.
 
 (rule
  (alias fuzz)

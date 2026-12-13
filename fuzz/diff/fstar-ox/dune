@@ -1,5 +1,4 @@
-; Differential fuzzer: the F* form of the OxCaml tree of each codec, with the
-; index of fuzz/diff/fstar, over the OCaml form of fuzz/diff/ocaml.
+; The F* proofs of each codec's OxCaml tree, over the OCaml form.
 
 (executable
  (name fuzz)
@@ -21,11 +20,8 @@
    --budget
    %{env:WIRE_FUZZ_BUDGET=1})))
 
-; An AFL campaign where F* proves, as runtest's. afl-fuzz searches PATH for a
-; target with no '/', so pass [./fuzz.exe] (the cwd is this dir in the build
-; tree, where fuzz.exe is built). As in fuzz/diff/rust, the alias gates on
-; the profile alone: fuzz.exe builds without F*, and then says F* did not
-; run.
+; The alias gates on the profile alone; fuzz.exe built without F* says so.
+; afl-fuzz looks a target without a '/' up in PATH, hence [./fuzz.exe].
 
 (rule
  (alias fuzz)
@@ -51,8 +47,7 @@
     ./fuzz.exe
     @@))))
 
-; The scans the F* printer refuses of the OxCaml tree, as fuzz/diff/fstar
-; checks those of the OCaml tree.
+; The scans the F* printer refuses of the OxCaml tree.
 
 (rule
  (with-stdout-to

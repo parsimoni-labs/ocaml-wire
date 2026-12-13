@@ -1,22 +1,11 @@
-(** Differential AFL fuzzer: OCaml wire codec vs EverParse C validator.
-
-    The codecs come from {!Diff_codecs.included}, the in-scope part of the
-    Boltzmann {!Fuzz_gen.sample} -- not from {!Fuzz_gen.registry}, which the
-    OCaml-only suites drive off. For each codec EverParse could generate a
-    validator for ({!Diff_index.covered}, looked up in {!Diff_codecs.included}
-    by label), feed the AFL input to both the OCaml codec and the generated C
-    validator and flag any divergence.
-
-    There are two of those. Both sides must agree on which inputs are valid, and
-    on an input they both accept they must agree on what they read out of it:
-    every field {!Diff_codecs.compared_fields} says the two can both hand back
-    is compared value against value, the OCaml side through the decoder's reader
-    of each field and the C side through {!Diff_index.values}. An accept/reject
-    check on its own is blind to the more dangerous case, two decoders that
-    accept the same bytes and read a different number out of them.
-
-    {!Diff_driver} runs the suite, and reports the codecs the candidate filter
-    dropped (variable-size, zero-size, parameterised or casetype). *)
+(** Differential fuzzer of the interpreted codec against the EverParse C
+    validator, on the codecs of {!Diff_codecs.included} EverParse generates a
+    validator for ({!Diff_index.covered}). The two must agree on which inputs
+    are valid, and on an accepted input every field
+    {!Diff_codecs.compared_fields} lists must read the same value, the OCaml
+    side through the decoder's reader and the C side through
+    {!Diff_index.values}: two decoders that accept the same bytes can still read
+    a different number out of them. *)
 
 open Fuzz_gen
 
@@ -29,18 +18,11 @@ let pp_verdict ppf = function
   | None -> Fmt.string ppf "accepts"
   | Some e -> Fmt.pf ppf "rejects (%a)" Wire.Error.pp e
 
-(* The EverParse validator accepts iff the bytes parse (enough input, valid
-   structure) and every refinement holds. [Codec.decode] is exactly that: it
-   decodes (length + structure) and validates (refinements), answering the
-   error of a clean rejection. Any exception surfaces as a crash, which is
-   itself a divergence to report.
-
-   [View.check] is the gate a caller actually runs on untrusted input and the
-   closer counterpart of a C validator, since it checks without building a
-   record. Run it alongside, with the same error expected, so a refinement that
-   reaches one of the two OCaml paths but not the other is caught here rather than papered over by whichever
-   one the C side happens to agree with. The same codec with its fast paths off
-   must reach the same verdict too. *)
+(* The EverParse validator accepts when the bytes parse and every refinement
+   holds, which is what [Codec.decode] answers; an exception is a divergence.
+   [View.check], the gate a caller runs on untrusted input, and the codec with
+   its fast paths off must give the same verdict, so a refinement only one
+   OCaml path enforces is caught whichever the C side agrees with. *)
 let general_verdict (Pack g) =
   let general = Wire.Private.Testing.general (codec g) in
   fun b -> rejection (Wire.Codec.decode general b ~off:0)
