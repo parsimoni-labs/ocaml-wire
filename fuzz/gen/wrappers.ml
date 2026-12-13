@@ -265,9 +265,8 @@ let field_anon =
     adversarial_value = None;
   }
 
-(* Codec referencing [Param.input] in its [~where]. Each test run binds
-   a fresh env with the input set, so adversarials can violate the
-   constraint without spilling state. *)
+(* A [Param.input] in a [~where]. Each run binds a fresh env, so an
+   adversarial can break the constraint without leaking state. *)
 let param_input =
   let limit = Wire.Param.input "limit" Wire.uint8 in
   let f_v =
@@ -307,7 +306,6 @@ let param_input =
     adversarial_value = None;
   }
 
-(* A 1-byte positive: a uint8 value written to a single-byte buffer. *)
 let u8_positive =
   Alcobar.map
     Alcobar.[ Alcobar.uint8 ]
@@ -348,9 +346,8 @@ let action =
            [ Wire.Action.return_bool (Wire.Expr.bool true) ];
        ])
 
-(* Codec whose field [~action] is [Action.abort]: every successful field
-   parse triggers an unconditional failure. The driver uses
-   {!reject_cases} since no input bytes can decode successfully. *)
+(* [Action.abort] on the field: every decode fails, so the driver is
+   {!reject_cases}. *)
 let action_abort =
   let f =
     Wire.Field.v "v"
@@ -364,7 +361,7 @@ let action_abort =
   {
     codec;
     typ;
-    (* Positive is unused by [reject_cases]; kept for type-shape parity. *)
+    (* Unused by [reject_cases]. *)
     positive = u8_positive;
     random = bytes_fixed 1;
     adversarial = bytes_fixed 1;
@@ -603,11 +600,10 @@ let rest_bytes =
     adversarial_value = None;
   }
 
-(* A [byte_array] whose [~size] is a bound [Param.input], bound through
-   [bind_by_name] (the by-name binder the differential harness uses) rather than
-   the typed [Param.bind] every other param gen uses. A binder that does not
-   reach the param's runtime cell resolves the size to 0 and truncates the field,
-   so it shows up here as a positive decode mismatch. *)
+(* A [byte_array] sized by a [Param.input] bound through [bind_by_name], the
+   binder the differential harness uses. A binder that misses the param's cell
+   reads the size as 0 and truncates the field, which fails the positive
+   decode. *)
 let param_size =
   let n = Wire.Param.input "n" Wire.uint8 in
   let f = Wire.Field.v "data" (Wire.byte_array ~size:(Wire.Param.expr n)) in
@@ -811,14 +807,10 @@ let opt_dyn_span_positive codec =
       Wire.Codec.encode codec value buf ~off:0;
       (value, buf))
 
-(* Dynamic-gate optional at a *runtime* offset. [optional_dynamic] keeps its
-   gate and payload adjacent at static offsets, where the payload can never
-   land past the end of the buffer. Here a length-prefixed span sits between
-   them, so the payload's offset comes from the [len] byte, and the greedy
-   tail lets the record's span resolve to the whole buffer -- the record-level
-   bounds check passes and the optional's own read is the first thing that can
-   leave the buffer. That is the shape whose read has no [field_wire_size] to
-   bound-check it. *)
+(* An optional gated at a runtime offset: a length-prefixed span sits between
+   gate and payload, so the payload's offset comes from [len], and the greedy
+   tail makes the record span the whole buffer, so the optional's own read is
+   the first that can leave it. *)
 let optional_dyn_after_span =
   let f_gate = Wire.Field.v "gate" Wire.uint8 in
   let f_len = Wire.Field.v "len" Wire.uint8 in
@@ -846,10 +838,8 @@ let optional_dyn_after_span =
           f_tail $ tail_of;
         ]
   in
-  (* Every slot of the shape #262 lived in: a span at a runtime size, an
-     optional at a runtime offset behind it, and a greedy tail. Addressing them
-     one at a time is what turns [View.get] loose on an attacker-supplied
-     [len] and [View.set] loose next to a neighbour whose offset moves. *)
+  (* Every slot addressable one at a time: [View.get] meets an
+     attacker-supplied [len], and [View.set] a neighbour whose offset moves. *)
   let fields =
     [
       slot "gate" f_gate gate_of;
@@ -918,10 +908,9 @@ let union_span_positive codec =
       (value, buf))
 
 (* A union switching on a tag that is not next to it: a length-prefixed span
-   sits between the two, so the union's offset comes from the [len] byte, and a
-   fixed field follows it, so the union's own size places that one. The default
-   branch takes every tag the two cases leave, which makes each buffer long
-   enough a record. *)
+   sits between the two, so the union's offset comes from [len], and a fixed
+   field follows, which the union's size places. The default takes every tag
+   the two cases leave. *)
 let union_after_span =
   let f_kind = Wire.Field.v "kind" Wire.uint8 in
   let f_len = Wire.Field.v "len" Wire.uint8 in
@@ -1213,11 +1202,8 @@ let case ~index inner ~inject ~project =
 let default_case ~tag inner ~inject ~project =
   Case { index = None; tag; inner; inject; project }
 
-(* Combine the env strategies of a composite's parts: bind every part's params
-   (by name) on the composite's own env. A record or casetype that contains a
-   param leaf can then bind it, now that the composite codec surfaces the leaf's
-   param ([Codec.v]'s param forwarding). The binders compose, so several param
-   parts all bind on one env. *)
+(* The env strategies of a composite's parts, combined: every part's params
+   are bound by name on the composite's own env. *)
 let combine_env_strategies (strategies : env_strategy option list) :
     env_strategy option =
   match List.filter_map Fun.id strategies with
@@ -1234,11 +1220,10 @@ let combine_env_strategies (strategies : env_strategy option list) :
       in
       Some { positive; fuzz }
 
-(* Convert one composer case to a Wire casetype branch. The tag is written as
-   an [int], lifted into the discriminator's carrier by [lift] and read back
-   by [unlift]. The default branch's value holds the tag it caught, which the
-   encoder writes back, so its bytes round-trip as Wire.default documents:
-   the module a generator writes from the codec holds that tag too. *)
+(* One composer case as a Wire casetype branch. The tag is an [int], lifted
+   into the discriminator's carrier by [lift] and read back by [unlift]; the
+   default branch's value holds the tag it caught, which the encoder writes
+   back. *)
 let casetype_case_def_with lift unlift (Case c) =
   match c.index with
   | Some i ->
@@ -1249,13 +1234,10 @@ let casetype_case_def_with lift unlift (Case c) =
         ~inject:(fun t w -> c.inject (unlift t) w)
         ~project:(fun a -> Option.map (fun (t, w) -> (lift t, w)) (c.project a))
 
-(* The discriminator is a parameter because a casetype dispatches on any enum,
-   and an enum takes any base with an integer view: the tag reaches the
-   case-index projection wrapped in a [lookup]'s map, behind a [where], or over
-   a 64-bit base. Generating only a bare [uint8] tag left every one of those
-   carriers unreached. [lift] carries a case's integer index into whatever the
-   tag's carrier turns out to be, and [unlift] carries the tag a default case
-   caught back. *)
+(* The discriminator is a parameter, as a casetype dispatches on any enum and
+   an enum takes any base with an integer view: a [lookup]'s map, a [where], a
+   64-bit base. [lift] carries a case's index into the tag's carrier, and
+   [unlift] carries a caught tag back. *)
 let casetype_tagged name tag lift unlift cases =
   let typ =
     Wire.casetype name tag (List.map (casetype_case_def_with lift unlift) cases)
@@ -1308,9 +1290,8 @@ let casetype_tagged name tag lift unlift cases =
 let casetype_u8 name cases =
   casetype_tagged name Wire.uint8 Wire.UInt8.v Wire.UInt8.to_int cases
 
-(* A direct [Wire.casetype] over a wider discriminator, with a default branch
-   that preserves the actual unclaimed tag. This mirrors [Wire.default]'s API
-   more closely than [casetype_u8]'s fixed re-encode tag helper. *)
+(* A [Wire.casetype] over a wider discriminator, with a default branch that
+   keeps the unclaimed tag, as [Wire.default] does. *)
 let casetype_u16be_default =
   let typ =
     Wire.casetype "WideTagged" Wire.uint16be

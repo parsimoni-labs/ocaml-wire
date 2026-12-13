@@ -45,9 +45,8 @@ module Codec = struct
     in
     go 0 fields
 
-  (* Walk the field list applying each field's positive sample to the
-     partial builder and accumulating the bytes. Mirrors [Wire.Codec.v]'s
-     application order. *)
+  (* Each field's positive sample applied to the partial builder, in
+     [Wire.Codec.v]'s order, its bytes accumulated. *)
   let rec positives_of : type f r.
       f -> bytes list -> (f, r) fields -> (r * bytes) Alcobar.gen =
    fun partial bytes_acc fields ->
@@ -73,8 +72,6 @@ module Codec = struct
         Alcobar.dynamic_bind f.gen.positive (fun (v, bytes) ->
             positives_of (partial v) (bytes :: bytes_acc) rest)
 
-  (* Random byte stream for a compound: each field generates random
-     bytes; concatenate. *)
   let rec random_of : type f r. (f, r) fields -> bytes Alcobar.gen = function
     | [] -> Alcobar.const Bytes.empty
     | f :: rest ->
@@ -86,10 +83,9 @@ module Codec = struct
             Bytes.blit b 0 out (Bytes.length a) (Bytes.length b);
             out)
 
-  (* Adversarial: one slot at a time uses its adversarial stream, every
-     other slot uses a positive sample. The "one bad slot" shape is the
-     adversarial input the decoder is most likely to mishandle; many
-     concurrent bad slots devolves to [random]. *)
+  (* One slot at a time takes its adversarial stream and every other slot a
+     positive sample: one bad slot is what a decoder most likely mishandles,
+     and many collapse into [random]. *)
   let rec field_positives : type f r. (f, r) fields -> bytes Alcobar.gen list =
     function
     | [] -> []
@@ -161,16 +157,10 @@ module Codec = struct
     let typ = Wire.codec codec in
     let positives = field_positives fields in
     let n_fields = field_count fields in
-    (* The canonical bytes for a record value are its encoding, not the
-       concatenation of each field's sample bytes: adjacent bitfields coalesce
-       into one base word, so concatenating their per-field bytes would place
-       the second field in the wrong byte. Build the value, then encode it.
-       A record carrying a param field ([param_size] / [rest_bytes]) needs the
-       env threaded into [encode], else it raises and the concat fallback would
-       ship the unpacked bytes; bind the field params first. Fall back to the
-       test runner if no env makes encode succeed: that is either a library bug
-       or a fuzzer-model bug, and hiding it would make later positives
-       misleading. *)
+    (* The canonical bytes of a record are its encoding, not the concatenation
+       of its fields' bytes, as adjacent bitfields share a base word. A record
+       with a param field needs the env bound for [encode]; if none makes
+       encode succeed, the exception reaches the test runner. *)
     let env_strategy = combine_env_strategies (field_envs fields) in
     let positive =
       Alcobar.map

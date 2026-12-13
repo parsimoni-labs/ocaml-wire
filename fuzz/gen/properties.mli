@@ -199,8 +199,7 @@ val check_cold_warm :
   bytes ->
   unit
 (** [check_cold_warm label what ?env c g buf] runs every entry point once on a
-    codec not yet compiled and checks it against the same entry point on the
-    warm one. *)
+    fresh codec and checks it against the same entry point on the warm one. *)
 
 val check_encode_paths :
   string -> string -> ?env:Wire.Param.env -> 'a addressed -> 'a t -> 'a -> unit

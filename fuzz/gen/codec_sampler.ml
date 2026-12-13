@@ -5,22 +5,16 @@ open Curated
 
 (* {1 Boltzmann sampler over the projectable grammar}
 
-   A well-distributed random codec sampler. Rather than enumerate a handpicked
-   set, [sample] draws codecs whose shape follows a Boltzmann law: the arity of
-   a record is geometric (the Boltzmann distribution for a sequence, tuned to a
-   small expected size via [continue]), and each field is drawn either from a
-   fixed leaf vocabulary that deliberately over-samples weird / adversarial
-   shapes or, recursively, from the sampler itself. It stays in the fixed-size
-   fragment (records and homogeneous arrays) so the differential fuzzer can
-   compile every sample to a standalone C validator. Driven by a
-   [Random.State.t], so a [seed] reproduces the exact set: the differential's
-   generator and its runner both call [sample] with the same seed and agree on
-   the shapes. *)
+   [sample] draws codecs whose record arity is geometric (the Boltzmann law for
+   a sequence) and whose fields are leaves or, recursively, samples. It stays
+   in the fixed-size fragment, so every sample has a standalone C validator,
+   and its draws depend on the seed alone, so the differential generator and
+   its runner agree on the shapes. *)
 
-(* Fixed-size leaf vocabulary: every leaf has a standalone validator, so a flat
-   record or array of them compiles to one C entrypoint. The sampler chooses
-   from [sampler_adversarial_leaves] three times more often than from
-   [sampler_regular_leaves]; bugs have clustered around these odd shapes. *)
+(* Fixed-size leaves, each with a standalone validator, so a flat record or
+   array of them is one C entrypoint. The sampler draws from
+   [sampler_adversarial_leaves] three times as often as from
+   [sampler_regular_leaves], since bugs cluster around the odd shapes. *)
 let sampler_regular_leaves : any list =
   [
     Any { g = uint8; size = Some 1; label = "u8" };
@@ -80,12 +74,9 @@ let sampler_weird_leaves : any list =
     wide 6;
   ]
 
-(* Refined and byte-span shapes. Every one is fixed-size and parameter-free, so
-   the differential's scope filter takes them unchanged -- and they are where
-   the refinements live: a per-byte span predicate, a range bound, a cross-field
-   constraint, a variable-width integer. A decoder that drops one of those
-   accepts bytes the generated C rejects, which is exactly what the differential
-   is for. *)
+(* Refined and byte-span shapes, fixed-size and parameter-free: a per-byte span
+   predicate, a range bound, a cross-field constraint, a variable-width
+   integer. A decoder that drops one accepts bytes the generated C rejects. *)
 let sampler_refined_leaves : any list =
   [
     Any { g = byte_array 3; size = Some 3; label = "ba3" };
@@ -103,9 +94,9 @@ let sampler_refined_leaves : any list =
   ]
 
 (* Enum names 3D declares beside the module's types: keywords, a case next to
-   its escape, and a case [enum] (and [enum_open]) also declares. The escape
-   is injective and each 3D constant carries its enum's name, so every lane
-   accepts all three. The OCaml lane reads enums by value. *)
+   its escape, and a case [enum] (and [enum_open]) also declares. The escape is
+   injective and each 3D constant carries its enum's name, so every backend
+   accepts all three; the generated OCaml reads enums by value. *)
 let sampler_enum_name_leaves : any list =
   [
     Any
@@ -142,12 +133,8 @@ let sample_arity rng ~continue ~max_arity =
   in
   go 1
 
-(* The shape of one sampled codec as a tree, paired with the leaf-vocabulary
-   labels it draws (in draw order). An array element and a record field are each
-   a shape in their own right, so an array can sit next to other fields, and a
-   record or an array can sit under either. Exposed alongside each sample so
-   coverage metrics read the structure directly rather than parsing the debug
-   label. *)
+(* The shape of one sampled codec as a tree, with the leaf labels it draws in
+   draw order, for coverage metrics. *)
 type sample_shape =
   | Leaf
   | Array of sample_shape  (** element shape *)
@@ -193,10 +180,8 @@ let rec shape_has_nested_repetition = function
   | Array s -> shape_has_array s || shape_has_nested_repetition s
   | Record fs -> List.exists shape_has_nested_repetition fs
 
-(* How deep a sample may nest. The branching is subcritical on its own (a node
-   composes with probability 1/2 and then has 1.875 children on average), so the
-   budget only caps the tail; 3 is the floor that reaches an array of a record
-   holding an array, which needs a record between the two arrays. *)
+(* How deep a sample may nest. The branching is subcritical, so the budget only
+   caps the tail; 3 is the least depth with a record between two arrays. *)
 let sample_budget = 3
 let sampler_regular_pool = Array.of_list sampler_regular_leaves
 let sampler_adversarial_pool = Array.of_list sampler_adversarial_leaves
@@ -213,51 +198,40 @@ let sample_leaf rng drawn =
   drawn := l.label :: !drawn;
   a
 
-(* One node of a sampled shape. Each draws its own arity: 1 stops at a leaf,
-   otherwise the node is an array of one shape or a record of that many shapes,
-   and the recursion repeats until [budget] runs out. The set of legal shapes is
-   unchanged -- the same leaf vocabulary and the same three combinators, every
-   intermediate node fixed-size.
-
-   A composition Wire refuses to build (an array of arrays, an array of a
-   bitfield) raises [Invalid_argument] or yields [None]; that node drops back to
-   a bare leaf, and the leaves the abandoned subtree recorded are rolled back so
-   the caller's list holds exactly what the returned codec does. [uid] names the
-   sub-codecs apart, since a projection keys its typedefs by name. *)
 (* Field names a code generator can trip on, in groups. Every generator
    escapes the keywords of its target injectively, folds case where its target
    does and names apart two names that still spell one identifier (see
-   [Wire.Private.Names.apart]); a group the OCaml lane refuses is noted against
-   it, and that lane counts the refusal, which names both fields, as
-   expected. *)
+   [Wire.Private.Names.apart]); a group the generated OCaml refuses is noted
+   against it, and the OCaml differential counts that refusal, which names
+   both fields, as expected. *)
 let sampler_name_groups =
   [|
     (* A name and the [_int] getter of a 32-bit field or the [_word] getter of
-       a bitfield: refused by the OCaml lane alone. *)
+       a bitfield: refused by the generated OCaml alone. *)
     [ "x"; "x_int" ];
     [ "x_int"; "x" ];
     [ "x"; "x_word" ];
     [ "x_word"; "x" ];
-    (* Keywords of OCaml and OxCaml, escaped by both lanes, and a name whose
-       getter [Get.cast] would shadow a helper the OCaml lane's getters call,
-       refused by that lane alone. *)
+    (* Keywords of OCaml and OxCaml, escaped by every backend, and a name whose
+       getter [Get.cast] would shadow a helper the generated OCaml's getters
+       call, refused by it alone. *)
     [ "done" ];
     [ "method"; "local_"; "exclave_"; "stack_" ];
     [ "cast" ];
-    (* Keywords of 3D, F* and C, escaped apart: accepted by both lanes. *)
+    (* Keywords of 3D, F* and C, escaped apart: accepted by every backend. *)
     [ "end"; "typeof"; "int"; "string" ];
-    (* Two names one case fold spells alike, named apart by both lanes: the
+    (* Two names one case fold spells alike, named apart by every backend: the
        visitor's macros [_IDX_X] and [_IDX_X_2], and the labels [x] and [x_2]
-       of the stubs and of the OCaml lane. *)
+       of the stubs and of the generated OCaml. *)
     [ "X"; "x" ];
     (* A keyword next to its escape, which the escape keeps apart ([done_]
-       and [done__]): accepted by both lanes. *)
+       and [done__]): accepted by every backend. *)
     [ "done"; "done_" ];
     [ "end"; "end_" ];
     [ "restrict"; "restrict_" ];
     (* The name 3D gives the padding of a bit group reversed into its base's
        native order ([bits3] needs one): the padding takes the next free name,
-       so every lane accepts it. *)
+       so every backend accepts it. *)
     [ "_anon_0"; "_anon_1" ];
   |]
 
@@ -273,6 +247,11 @@ let sample_names names k =
     List.filteri (fun i _ -> i < k) g
   else []
 
+(* One node of a sampled shape: arity 1 is a leaf, otherwise an array of one
+   shape or a record of that many. A composition Wire refuses falls back to a
+   bare leaf, and the leaves its subtree recorded are rolled back, so [drawn]
+   holds the leaves of the returned codec. [uid] names sub-codecs apart, since
+   a projection keys its typedefs by name. *)
 let sample_node rng ~names ~drawn ~uid budget =
   let bare () = (sample_leaf rng drawn, Leaf) in
   let compose f =
@@ -323,20 +302,16 @@ let sample_node rng ~names ~drawn ~uid budget =
   in
   draw budget
 
-(* One Boltzmann-distributed projectable codec, with the structural metadata
-   needed for coverage metrics. The draw sequence is a pure function of [rng],
-   so a seed reproduces the exact same set: the differential's generator and its
-   runner rely on it to agree on the shapes. *)
+(* One sampled codec with its shape; its draws depend on [rng] alone. *)
 let boltzmann_any rng ~names : any * sample_meta =
   let drawn = ref [] in
   let uid = ref 0 in
   let result, shape = sample_node rng ~names ~drawn ~uid sample_budget in
   (result, { shape; leaves = List.rev !drawn })
 
-(* A nested shape's label nests too, so it grows with the tree. The label names
-   the codec, and the codec name becomes a C identifier and a file name in the
-   differential's generated schema directory, so cap the shape part: the
-   [smp<i>_] prefix is what makes the name unique, and the rest is for reading. *)
+(* A nested shape's label grows with the tree, and the label becomes a C
+   identifier and a file name, so its shape part is capped; the [smp<i>_]
+   prefix keeps it unique. *)
 let sample_label i shape =
   let max_shape = 64 in
   let shape =

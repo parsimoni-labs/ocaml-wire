@@ -4,9 +4,8 @@ open Curated
 open File_input
 open Invariants
 
-(* Project a gen's codec to a 3D schema and pretty-print it: covers the whole
-   projection + code-generation path without invoking 3d.exe. A projection that
-   raises is a bug (every codec that builds must project). *)
+(* Every codec that builds must project to a 3D schema and pretty-print,
+   without [3d.exe]. *)
 let everparse_cases label g =
   [
     once_case (label ^ " projects+prints") (fun () ->
@@ -20,8 +19,7 @@ let everparse_cases label g =
             Alcobar.failf "%s: 3D projection raised %s" label msg);
   ]
 
-(* Same, over a freshly generated nested composition per sample: arbitrary
-   nestings must all project and print. *)
+(* The same over a nested composition per sample. *)
 let everparse_nested_cases label depth =
   let draw =
     Alcobar.map
@@ -46,10 +44,9 @@ let everparse_nested_cases label depth =
   ]
 
 let everparse_projectable (_, Pack g) =
-  (* A construction-rejected shape ([Invalid_argument]) raises during the full
-     projection, and that rejection can fire in [to_3d] (rendering a [field_pos]
-     or a non-projectable arithmetic constraint), not just in [schema]. Run both
-     so such a codec is excluded from the sweep rather than crashing it. *)
+  (* A rejected shape can raise [Invalid_argument] in [to_3d] (rendering a
+     [field_pos] or an arithmetic constraint 3D cannot express) as well as in
+     [schema], so both run before a codec enters the sweep. *)
   try
     let s = Wire.Everparse.project ~mode:`Ffi g.codec in
     ignore
@@ -58,10 +55,8 @@ let everparse_projectable (_, Pack g) =
     true
   with Invalid_argument _ -> false
 
-(* A codec whose projection is rejected at construction ([Invalid_argument]) is
-   deliberately not in the EverParse sweep; [afl_everparse_excluded] names them
-   so the drop is visible (a future genuinely-unprojectable shape does not vanish
-   silently), mirroring [Diff_codecs.excluded]. *)
+(* Codecs whose projection is rejected at construction stay out of the sweep;
+   [afl_everparse_excluded] names them, as [Diff_codecs.excluded] does. *)
 let afl_everparse_registry, afl_everparse_excluded_pairs =
   List.partition everparse_projectable registry
 

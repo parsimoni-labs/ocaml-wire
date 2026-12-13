@@ -3,13 +3,10 @@ open Leaves
 
 (* {1 Flat records}
 
-   [Codec] picks its fast paths from a record's own field list: a fixed frame
-   of scalars, interval tests, a byte table for the checks that share a byte, a
-   staged encode per arity, a blit per fixed byte array, a layout pass over
-   data-sized spans. [Codec.v] above wraps every field gen that is itself a
-   record as a sub-codec, so compositions seldom lay those fields side by side.
-   A flat record does: its columns are fields of one [Wire.Codec.v], and its
-   value is one cell per column. *)
+   [Codec] picks its fast paths from a record's own field list, and [Codec.v]
+   above wraps every record field as a sub-codec. A flat record lays its
+   columns side by side as the fields of one [Wire.Codec.v], its value one cell
+   per column. *)
 
 type cell =
   | Int of int  (** An integer column narrower than 32 bits. *)
@@ -540,8 +537,8 @@ let mutated positive =
 
 (* A value whose getters alternate between two records of the codec's own
    type, from a drawn phase: what an encoder that reads a field twice gets
-   wrong. Two successive calls always differ where the records do, which is
-   how [pure_value] tells such a value apart. *)
+   wrong. Two successive calls differ where the records do, which is how
+   [pure_value] tells such a value apart. *)
 let flapping a b phase =
   Array.mapi (fun i x -> Flap { answers = [| x; b.(i) |]; calls = phase }) a
 

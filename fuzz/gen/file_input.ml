@@ -50,8 +50,8 @@ let afl_contract_cases ?(max_len = 256) label cases ~check =
               raise e);
       ]
 
-(* A registry codec for the AFL lane, with what the fast-path oracles compare
-   it against, built on the first input that selects it. *)
+(* A registry codec for AFL, with what the fast-path oracles compare it
+   against, built on the first input that selects it. *)
 type afl_target = Target : 'a t * 'a addressed Lazy.t -> afl_target
 
 let afl_cases_for ?max_len cases label =
@@ -73,9 +73,8 @@ let afl_cases_for ?max_len cases label =
       | 4 -> check_fast_general case "afl" ?env (Lazy.force a) g input.payload
       | _ -> check_cold_warm case "afl" ?env (Lazy.force a) g input.payload)
 
-(* AFL fuzzes the whole registry, not a curated subset: the [selector] byte
-   picks one codec per input, so covering every combinator costs nothing
-   per-exec and only spreads mutation across more shapes over a run. *)
+(* The [selector] byte picks one registry codec per input, so AFL covers the
+   whole registry at no cost per execution. *)
 let afl_cases ?max_len label = afl_cases_for ?max_len registry label
 
 let afl_env_cases ?max_len label =
