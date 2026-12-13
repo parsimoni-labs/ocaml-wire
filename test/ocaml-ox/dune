@@ -1,8 +1,6 @@
-; The generator's tests again, on the code it writes for OxCaml. The modules
-; are a library so the compiler checks each [@zero_alloc] they carry. Only an
-; OxCaml compiler builds it: on any other, each executable selects a stub, as
-; an executable's enabled_if cannot read %{ocaml-config:ox}, and test.exe says
-; the tests were skipped rather than repeat test/ocaml.
+; The tests of ../ocaml on the code generated for OxCaml, in a library so the
+; compiler checks each [@zero_alloc]. An executable's enabled_if cannot read
+; %{ocaml-config:ox}, so on another compiler each executable selects a stub.
 
 (copy_files
  (files ../ocaml/test_wire_ocaml.{ml,mli}))
@@ -452,9 +450,9 @@
   fmt
   alcotest))
 
-; The signatures of Wire_ocaml with the buffers the OxCaml target takes
-; [local] (test_signature.ox.ml, OxCaml syntax), which every module above is
-; ascribed to: a library, so that only an OxCaml compiler builds it.
+; test_signature.ox.ml ascribes every module above to the signatures of
+; Wire_ocaml with [local] buffers. It is OxCaml syntax, built as a library so
+; that only an OxCaml compiler builds it.
 
 (rule
  (enabled_if
@@ -514,9 +512,8 @@
  (action
   (run ./test_modes_main.exe)))
 
-; The SIMD lanes of the code for OxCaml on arm64 and amd64 ([--simd]) against
-; one record at a time. test_simd.ml.ox is OxCaml syntax over NEON or SSE
-; builtins, so only an OxCaml compiler for those builds it; any other runs an
+; The SIMD lanes of the OxCaml code on arm64 and amd64 against one record at
+; a time. test_simd.ml.ox uses NEON or SSE builtins; any other target runs an
 ; empty suite.
 
 (rule

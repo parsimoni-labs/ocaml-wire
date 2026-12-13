@@ -12,8 +12,8 @@ let contains s sub =
   in
   go 0
 
-(* A result's value, its error raised as a getter raises it, so that the
-   two compare the same. *)
+(* [ok r] is the value of [r], or raises its error as a generated getter
+   does, so the two outcomes compare equal. *)
 let ok = function Ok v -> v | Error e -> Wire_runtime.Errors.fail e
 
 let outcome f =
@@ -24,9 +24,7 @@ let outcome f =
       Fmt.str "parse error %a" Error.pp e
   | exception Invalid_argument m -> "invalid " ^ m
 
-(* The module of [c] and its interface, for the OCaml target unless [target]
-   says otherwise; [scanner] declares a fold of the fields [fields] (default:
-   every integer field, {!paths}). *)
+(* [ml ?target c] is the module of [c] for [target] (defaults to [`OCaml]). *)
 let ml ?(target = `OCaml) ?simd ?maps c =
   Wire_ocaml.(to_ml (v ~target ?simd ?maps c))
 
@@ -45,6 +43,8 @@ let paths c =
   in
   go "" (Wire_ocaml.Views.v c)
 
+(* [scanner ?target ?fields c] is the module of [c] with a fold of [fields]
+   (defaults to {!paths}). *)
 let scanner ?(target = `OCaml) ?fields c =
   let fold = match fields with Some f -> f | None -> paths c in
   Wire_ocaml.to_ml (Wire_ocaml.v ~target ~folds:[ Wire_gen.fold_paths fold ] c)
@@ -66,9 +66,8 @@ let input ~size ~fix =
   if Random.State.bool rand && off >= 0 && off + size <= len then fix buf off;
   (buf, off)
 
-(* The bytes [encode] writes for the record [decode] reads: a generated
-   module's record, whose type is its own, compared with the codec's through
-   them. *)
+(* The bytes [encode] writes of the record [decode] reads: a generated record
+   has a type of its own, so it compares with the codec's through its bytes. *)
 let encoded size encode decode buf ~off =
   let r = ok (decode buf ~off) in
   let out = Bytes.make size '\000' in
@@ -628,12 +627,10 @@ let test_fold_rejects_nothing () =
   if not (contains src needle) then
     Alcotest.failf "%S is not in the module" needle
 
-(* A field that takes the rest of its bytes checks no bound: the walk scans
-   what its window has left, for a byte that is not zero or for the first
-   that is, and a field of at most [n] bytes scans a region of [n]. Its
-   accessor answers a string. A view of such a record holds the end of its
-   window, and the view of a record it holds ends where the region around
-   that record does; a view of any other record holds none. *)
+(* A field that takes the rest of its window, or ends at a zero byte, checks
+   no bound and its accessor is a string. The view of a record with such a
+   field holds the end of its window; a view of a record of constant size
+   holds none. *)
 let test_tails () =
   let has what src needle =
     if not (contains src needle) then
@@ -1189,17 +1186,10 @@ let test_scan_deep () =
       | exception Invalid_argument _ -> ())
     [ (32, Sys.max_string_length - 1); (3, Sys.max_string_length / 2) ]
 
-(* Optional fields are written once each: the code after one is joined, or
-   copied into its branches only while it is short, holds no optional field
-   and the copies on a path stay few, and an output under more than
-   [Plan.slot_depth] of them is bound once, so the code grows linearly with
-   the number of optional fields, in a run or nested, whatever it hands out.
-   The test codecs nest a record per field and their output names lengthen:
-   lines and words, not bytes, measure the code, a word being a run of
-   letters, digits and underscores, which a long line cannot hide. The fold
-   writes three walks, of a record, of a frame of [fold_frames] and of a frame
-   of [fold_index], each cut into a function where a record starts, and
-   inside a record at places that move by a few lines as it grows. *)
+(* The code grows linearly with the number of optional fields: the code after
+   one is joined, or copied into its branches only while it is short, and an
+   output under more than [Plan.slot_depth] of them is bound once. Lines and
+   words measure it, since output names lengthen with depth. *)
 let lines s = List.length (String.split_on_char '\n' s)
 
 let words s =
@@ -1215,32 +1205,17 @@ let words s =
     s;
   !n
 
-(* [n] optional fields nested inside each other, a fold of every field.
-   Each target writes the walks of [fold_step], [fold_step_frames] and
-   [fold_step_index], whose loops walk a frame through functions cut out of
-   it, [fold_step_seq], which walks the records back to back, and [fold],
-   which places the records. Past the first four levels, whose outputs are
-   immutable, a level costs a walk about 15 lines: its three slots, the bound
-   checks and reads of its two prefixes, its presence, its join and the jumps
-   to it, or the short code after it copied into its branches; and the four
-   walks about 750 words on OCaml, 930 on OxCaml, whose arithmetic is spelled
-   as calls: each call of [f] gives each field in its carrier, labelled, an
-   option under a layer, and [iter] passes it on. [pp] prints the three
-   outputs of a level on three lines. *)
+(* [nested_budget target n] is the most lines and words of the folds of
+   [Schemas.nested n] on [target]. A level adds to each walk its slots, the
+   bound checks and reads of its prefixes, its presence test and its join;
+   OxCaml spells its arithmetic as calls, so it takes more words. *)
 let nested_budget target n =
   match target with
   | `OCaml -> ((60 * n) + 160, (750 * n) + 740)
   | `OxCaml -> ((132 * n) + 72, (1386 * n) + 290)
 
-(* The fold of [fields] over [c], the text [scanner] adds after the module
-   [Wire_ocaml] writes of [c] without a fold, and that module, its views. A
-   level of [gated] or [nested] costs the views a module of some 133 lines
-   and 860 words, on either target: its type, an accessor per field, each of
-   which tests the presence again and places the field after the optional
-   one, a setter per field at a constant offset, the function that finds where
-   the record ends, and its values: the record type and its printer,
-   [of_view], [encode_at], [size], and the checks and the walk that find the
-   codec's error, some 70 lines and 420 words of these. *)
+(* [scan_and_views ~target ?fields c] is the fold that [scanner] adds after
+   the module of [c], and that module without a fold. *)
 let scan_and_views ~target ?fields c =
   let views = ml ~target c and src = scanner ~target ?fields c in
   if not (String.starts_with ~prefix:views src) then
@@ -1294,12 +1269,10 @@ let test_size () =
         [ 8; 16; 32; 64 ])
     [ (`OCaml, "OCaml"); (`OxCaml, "OxCaml") ]
 
-(* The fold of nested optional fields, each field under a layer an option:
-   on one frame, in slots and in frames of an index, it gives the same sums,
-   a frame with no optional field zeros and one with all twelve levels a one
-   for each of its 24 fields. A refused frame stops the fold where it is not
-   given [invalid], with the error of its window, and offsets and lengths of
-   two lengths are refused. *)
+(* The fold of nested optional fields, each an option, gives the same sums on
+   one frame, in slots and in an index. A refused frame stops a fold given no
+   [invalid] with the error of its window, and [offs] and [lens] of different
+   lengths are refused. *)
 let test_nested_fold () =
   let stride = 32 and frames = 4096 in
   let len = stride * frames in
@@ -1580,13 +1553,11 @@ let test_portable () =
   Alcotest.(check bool) "u8 scanner" false (guarded (scanner (one uint8)));
   Alcotest.(check bool) "u16 scanner" true (guarded (scanner (one uint16be)))
 
-(* The decisions the scanner of [Packet_stack.codec] takes, on each target,
-   read in the code it writes: the IPv4 header's two bitfields tested as one
-   range of their byte, the IPv4 options' bound left to the check of the bytes
-   after them, the payload's bound checked once before the dispatch on the
-   protocol and hoisted in each case, the frame loop's shape, in the step
-   functions the words the Ethernet and IPv4 headers share, and the TCP
-   header's base. Writing it twice writes the same scanner. *)
+(* The scanner of [Packet_stack.codec], read in the code it writes on each
+   target: the two IPv4 bitfields of one byte tested as one range, the bound
+   of the IPv4 options left to the check after them, the payload's bound
+   checked once before the dispatch on the protocol, and the TCP header's
+   base. Generating it twice gives the same text. *)
 let test_decisions () =
   let c = Packet_stack.codec in
   let src = scanner c and ox = scanner ~target:`OxCaml c in

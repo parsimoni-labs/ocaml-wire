@@ -1,12 +1,8 @@
-(* Every module Wire_ocaml writes for the OxCaml target meets the signatures
-   of [Wire_ocaml] with the modes it takes: a function of a [local] value is
-   no function of a global one, so the signatures, which hold for the OCaml
-   target (test/ocaml/test_signature.ml), are copied here with each mode the
-   OxCaml target gives. A check answers its view and its error on the
-   caller's stack; the decoder and encoder of a module that holds a record
-   of constant size take their buffer [local], those of a module that walks
-   its record and the fold take it global. The ascriptions are
-   checked when this file compiles, on an OxCaml compiler only. *)
+(* The signatures of test/ocaml/test_signature.ml with the modes of the
+   OxCaml target: a check answers its view and its error on the caller's
+   stack, the decoder and encoder of a record of constant size take their
+   buffer [local], and those of a module that walks its record, and the fold,
+   take it global. *)
 
 module U8 = Wire.UInt8
 module U16 = Wire.UInt16

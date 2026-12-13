@@ -1,8 +1,7 @@
-; The generated code embedded without wire: each module and its interface
-; compile against wire.runtime alone, the runner checks it decodes, encodes
-; and fails as documented, and that no generated source names [Wire]. node/
-; runs the same modules under js_of_ocaml and wasm_of_ocaml, except those that
-; read a 32-bit field into an int; an OxCaml compiler builds the OxCaml output.
+; The generated modules compiled against wire.runtime alone: the runner checks
+; they decode, encode and fail as documented, and that no generated source
+; names [Wire]. node/ runs those that need no int wider than 31 bits under
+; js_of_ocaml and wasm_of_ocaml.
 
 (executable
  (name gen)

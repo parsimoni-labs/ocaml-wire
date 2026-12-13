@@ -225,9 +225,8 @@
  (action
   (run ./gen.exe %{targets})))
 
-; Whether a 64-bit load of wire.runtime returns a boxed int64 to the code
-; generated for OCaml: in the dev profile, which compiles wire.runtime with
-; -opaque, the call is not inlined.
+; boxed_loads.ml: whether a 64-bit load of wire.runtime returns a boxed int64,
+; as in the dev profile, which compiles wire.runtime with -opaque.
 
 (rule
  (target boxed_loads.ml)
@@ -242,9 +241,6 @@
   (<> %{profile} dev))
  (action
   (write-file %{target} "let v = false\n")))
-
-; The modules under test, in a library of their own, which the signature
-; test ascribes and the differential tests run.
 
 (library
  (name generated)
@@ -294,9 +290,8 @@
  (wrapped false)
  (libraries schemas wire wire.runtime bytesrw))
 
-; On OxCaml the modules take their buffers [local], and a function of a
-; [local] buffer and an offset is no function of a global one: the
-; signatures, which a stock compiler reads, hold for the OCaml target.
+; On OxCaml the modules take their buffers [local], so these signatures hold
+; for the OCaml target only.
 
 (test
  (name test_signature)
@@ -337,9 +332,6 @@
   bytesrw
   fmt
   alcotest))
-
-; The generated modules of the differential fuzzer's codecs against the
-; codecs, through its driver.
 
 (test
  (name test_diff)

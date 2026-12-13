@@ -202,7 +202,7 @@ let after name write expect =
       expect name v
 
 (* A sub-record whose bytes change after the check is placed again, and
-   refused where it no longer lies in the buffer: no read leaves it. *)
+   refused where it falls outside the buffer: no read leaves it. *)
 let refused_tcp name v =
   match C.sub_ipv4 v with
   | None -> Alcotest.failf "%s: no ipv4" name
@@ -394,9 +394,9 @@ let test_tails_values () =
       refused "a note with a zero byte"
         { r with note = Some { T.Tails_note.text = "h\000i" } }
 
-(* Bytes written after the check are read again: a field whose bytes are no
-   longer what it holds reads as empty, as [View.get] answers it, and
-   no read leaves the buffer. *)
+(* Bytes written after the check are read again, as [View.get] reads them:
+   a field whose new bytes do not fit its shape reads as empty, and no read
+   leaves the buffer. *)
 let test_tails_rewritten () =
   let str = Alcotest.string in
   let after what change read want =
@@ -681,7 +681,7 @@ let ew_names l =
     (fun n -> (UInt8.to_int (EW.Elems_name.id n), EW.Elems_name.name n))
     l
 
-(* The elements of a record whose elements hold a byte_array_where read as
+(* The elements of a record whose elements hold a [byte_array_where] read as
    [View.get] reads them, and [decode] and [encode] as the codec does; an
    element with a byte that breaks its condition is refused. *)
 let test_elems_where () =
