@@ -59,7 +59,7 @@ let test_action_validate_does_not_writeback () =
     "action output not written back by validate" 0
     (UInt8.to_int (Param.get env action_out2))
 
-let test_get_noaction_zero_overhead () =
+let test_get_noaction () =
   let cf_v = Codec.(Field.v "v" uint8 $ fun v -> v) in
   let codec = Codec.v "NoAction" (fun v -> v) [ cf_v ] in
   let buf = Bytes.of_string "\x42" in
@@ -775,8 +775,8 @@ let suite =
         test_action_fires_on_check;
       Alcotest.test_case "action: validate does not write back" `Quick
         test_action_validate_does_not_writeback;
-      Alcotest.test_case "action: no action zero overhead" `Quick
-        test_get_noaction_zero_overhead;
+      Alcotest.test_case "action: read a field without an action" `Quick
+        test_get_noaction;
       Alcotest.test_case "action: abort on check" `Quick
         test_check_action_abort_field;
       Alcotest.test_case "action: no action ignores env" `Quick
