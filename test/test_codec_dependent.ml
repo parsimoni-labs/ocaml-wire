@@ -231,11 +231,7 @@ let test_dep_wire_size_metadata () =
 let test_dep_min_wire_size () =
   Alcotest.(check int) "dep_slice min" 2 (Codec.min_size dep_slice_codec);
   (* The minimum size counts the variable payload as empty. *)
-  Alcotest.(check int) "trailer min" 4 (Codec.min_size trailer_codec);
-  Alcotest.(check int)
-    "fixed min"
-    (Codec.min_size simple_record_codec)
-    (Codec.min_size simple_record_codec)
+  Alcotest.(check int) "trailer min" 4 (Codec.min_size trailer_codec)
 
 let test_dep_compute_wire_size () =
   let buf = Bytes.create 6 in
