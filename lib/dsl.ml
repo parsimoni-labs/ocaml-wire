@@ -381,7 +381,6 @@ and action = Success of action_stmt list | Act of action_stmt list
 
 and action_stmt =
   | Assign : ('a, param_output) param_handle * int expr -> action_stmt
-  | Field_assign of string * string * int expr
   | Extern_call of string * string list
   | Return of bool expr
   | Abort

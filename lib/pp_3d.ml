@@ -237,8 +237,6 @@ let pp_stmt env ppf stmt =
   let e a = subst_expr env a in
   match stmt with
   | Assign (p, x) -> Fmt.pf ppf "*%s = %a;" (escape_3d p.name) pp_expr (e x)
-  | Field_assign (ptr, field_name, x) ->
-      Fmt.pf ppf "%s->%s = %a;" ptr field_name pp_expr (e x)
   | Extern_call (fn, args) -> Fmt.pf ppf "%s(%s);" fn (String.concat ", " args)
   | Return x -> Fmt.pf ppf "return %a;" pp_expr (e x)
   | Abort -> Fmt.string ppf "abort;"
@@ -767,7 +765,7 @@ let pad_reversed_group total used base native reversed =
   else reversed
 
 let rec stmt_refs = function
-  | Assign (_, e) | Var (_, e) | Field_assign (_, _, e) -> collect_refs e
+  | Assign (_, e) | Var (_, e) -> collect_refs e
   | Return e -> collect_refs e
   | If (c, t, e) ->
       collect_refs c

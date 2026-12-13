@@ -927,7 +927,7 @@ let rec compile_stmt (cc : compile_ctx) (s : Types.action_stmt) : compiled_stmts
       fun arr ->
         let v = fe arr in
         set_int_slot arr (param_slot cc.param_slots p.Types.name) v
-  | Field_assign (_, _, _) | Extern_call (_, _) | Field_pos_32 _ -> fun _ -> ()
+  | Extern_call (_, _) | Field_pos_32 _ -> fun _ -> ()
   | Return e ->
       let fe = compile_bool_arr cc e in
       fun arr ->

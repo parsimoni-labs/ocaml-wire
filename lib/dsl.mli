@@ -478,8 +478,6 @@ and action = Success of action_stmt list | Act of action_stmt list
 (** Statements available in field actions. *)
 and action_stmt =
   | Assign : ('a, param_output) param_handle * int expr -> action_stmt
-  | Field_assign of string * string * int expr
-      (** [Field_assign (ptr, f, e)] is 3D's [ptr->f = e;]. *)
   | Extern_call of string * string list
       (** [Extern_call (fn, args)] is 3D's [fn(args);]. *)
   | Return of bool expr
