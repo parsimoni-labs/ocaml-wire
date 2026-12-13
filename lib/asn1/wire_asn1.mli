@@ -11,22 +11,17 @@ val tool : unit -> string option
     the one in [.local/everparse/bin] under [HOME], then under [USERPROFILE].
     [None] when it is in none of them. *)
 
-val run_everparse :
-  ?quiet:bool -> outdir:string -> Wire.Asn1.schema list -> unit
-(** [run_everparse ?quiet ~outdir ss] runs everparse-asn1 on the [.asn] file of
-    each schema of [ss] in [outdir], with its [--root] types, each in a job of
-    the pool {!Wire_3d.run} runs EverParse in, and copies into [outdir] the F*
-    modules it writes and the C it extracts from them, [<M>.c] and [<M>.h],
-    uncompiled. F* verifies both modules of each schema, with the F*, Z3 and
-    verified libraries under [EVERPARSE_HOME], which defaults to the prefix the
-    tool is installed in. Each job's output, its last line
+val run : ?quiet:bool -> outdir:string -> Wire.Asn1.schema list -> unit
+(** [run ~quiet ~outdir ss] writes the [.asn] file of each schema of [ss] in
+    [outdir] and runs everparse-asn1 on it, with its [--root] types, each in a
+    job of the pool {!Wire_3d.run} runs EverParse in, and copies into [outdir]
+    the F* modules it writes and the C it extracts from them, [<M>.c] and
+    [<M>.h], uncompiled. F* verifies both modules of each schema, with the F*,
+    Z3 and verified libraries under [EVERPARSE_HOME], which defaults to the
+    prefix the tool is installed in. Each job's output, its last line
     [<name>: verified in <n>s], is shown as {!Wire_3d.run} shows it: only for a
     failed job if [quiet] (the default), else for every job once all have
     succeeded.
 
     Raises [Failure] if the tool is missing, or naming each schema it refuses or
     F* does not verify, with its output. *)
-
-val run : ?quiet:bool -> outdir:string -> Wire.Asn1.schema list -> unit
-(** [run ?quiet ~outdir ss] writes the [.asn] files of [ss] in [outdir], then
-    runs {!run_everparse}. *)

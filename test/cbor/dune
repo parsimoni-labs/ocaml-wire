@@ -21,7 +21,7 @@
 ; With BUILD_EVERPARSE=1, evercddl checks every module of Cbor_modules in full
 ; (make cbor), with no --admit: F* verifies the module it writes for each, each
 ; run says so ("All verification conditions discharged" and "EverCDDL
-; succeeded!", which Wire_cbor.run_everparse requires), and the C it extracts
+; succeeded!", which Wire_cbor.run requires), and the C it extracts
 ; compiles with -Wall -Werror. everparse-cddl.exe is found in PATH or
 ; ~/.local/everparse/bin, and the postlude.cddl it reads under EVERPARSE_HOME,
 ; by default the prefix it is installed in.

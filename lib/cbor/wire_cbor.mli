@@ -11,25 +11,17 @@ val tool : unit -> string option
     the one in [.local/everparse/bin] under [HOME], then under [USERPROFILE].
     [None] when it is in none of them. *)
 
-val postlude : string -> string
-(** [postlude exe] is the [postlude.cddl] that defines the CDDL prelude names
-    for the tool [exe], under [EVERPARSE_HOME], by default the prefix [exe] is
-    installed in. evercddl reads it as one more input. *)
-
-val run_everparse :
-  ?quiet:bool -> outdir:string -> Wire.Cbor.schema list -> unit
-(** [run_everparse ?quiet ~outdir ss] runs evercddl in full on the [.cddl] file
-    of each schema of [ss] in [outdir], with the {!postlude}, each in a job of
-    the pool {!Wire_3d.run} runs EverParse in: F* verifies the module it writes,
-    KaRaMeL extracts its C, and [cc] compiles it with [-Wall -Werror]. The job
-    copies [<M>.c] and [<M>.h] into [outdir]. Each job's output, its last line
+val run : ?quiet:bool -> outdir:string -> Wire.Cbor.schema list -> unit
+(** [run ~quiet ~outdir ss] writes the [.cddl] file of each schema of [ss] in
+    [outdir] and runs evercddl in full on it, with the [postlude.cddl] that
+    defines the CDDL prelude names, under [EVERPARSE_HOME] (defaults to the
+    prefix the tool is installed in), each in a job of the pool {!Wire_3d.run}
+    runs EverParse in: F* verifies the module it writes, KaRaMeL extracts its C,
+    and [cc] compiles it with [-Wall -Werror]. The job copies [<M>.c] and
+    [<M>.h] into [outdir]. Each job's output, its last line
     [<name>: verified in <n>s], is shown as {!Wire_3d.run} shows it: only for a
     failed job if [quiet] (the default), else for every job once all have
     succeeded.
 
     Raises [Failure] if the tool is missing, or naming each schema it refuses or
     F* does not verify, with its output. *)
-
-val run : ?quiet:bool -> outdir:string -> Wire.Cbor.schema list -> unit
-(** [run ?quiet ~outdir ss] writes the [.cddl] files of [ss] in [outdir], then
-    runs {!run_everparse}. *)

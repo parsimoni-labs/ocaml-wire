@@ -16,7 +16,7 @@
 ; With BUILD_EVERPARSE=1, everparse-asn1 checks every module of Asn1_modules
 ; in full (make asn1): F* verifies the two modules it generates for each, each
 ; run says so ("All verification conditions discharged", which
-; Wire_asn1.run_everparse requires), and the C it extracts compiles with the
+; Wire_asn1.run requires), and the C it extracts compiles with the
 ; flags EverParse's own tests use. everparse-asn1.exe is found in PATH or
 ; ~/.local/everparse/bin, and finds F*, Z3 and its libraries under
 ; EVERPARSE_HOME, by default the prefix it is installed in.
