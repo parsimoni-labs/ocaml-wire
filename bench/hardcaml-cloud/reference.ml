@@ -1,4 +1,5 @@
-(* Export the existing scalar differential reference, not a second packet parser. *)
+(* The expected record of each frame of a corpus, from the scalar
+   differential's reference, the codec of the case, written as JSON lines. *)
 
 let discard channel length =
   let buffer = Bytes.create (min 65536 length) in
@@ -58,7 +59,8 @@ let metadata (Diff_codecs.Scan case) names maximum length bytes =
           | Error _, _ | _, Error _ -> None)
   in
   (* A zero-byte final beat is legal; the codec decides whether an empty
-     frame is valid. Nonfinal zero masks are tested by the stream lanes. *)
+     frame is valid. The streaming differential tests a zero mask on a beat
+     that is not final. *)
   let transport_error = if not scope then 4 else 0 in
   let accepted = Option.is_some decoded in
   let consumed = match decoded with Some (_, n) -> n | None -> 0 in
