@@ -3,8 +3,7 @@ module T = Types
 
 (* The record as 3D lays it out, read field by field, and the proof that the
    reading is the parser 3d.exe writes for the projection: [<M>.Flat], which
-   depends on the schema alone. Moved from [Fstar_module], which goes with
-   [Wire_ocaml.fstar]. *)
+   depends on the schema alone. *)
 
 exception Refused of string
 
@@ -938,7 +937,7 @@ let rec read r ~path ~env ~lim items pos outs k =
    its checks, as WireGen.Loop.all tests them. *)
 and read_elems r ~lookup ~lim ~name ~size ~stride fields pos =
   (* Z3 takes 3D's list for this test where its start or its size is a
-     constant, and not where the bytes decide both (scan_elems's points). *)
+     constant, and not where the bytes decide both. *)
   if (not (fixed r pos)) && refs size <> [] then
     fail_unsupported
       "the F* reading of the field %s, a list of elements with checks whose \
@@ -1263,7 +1262,6 @@ let fresh () =
     incr n;
     Fmt.str "%s%d" s !n
 
-(* The name of the reading of a record a writer set [names] of. *)
 let set_name names =
   "flat_set_"
   ^ String.concat "_"
@@ -1807,9 +1805,8 @@ let rec fixed_prefix = function
   | Const _ :: rest -> fixed_prefix rest
   | _ -> 0
 
-(* [flat_is_3d], one query per side of the length of the fixed prefix: Z3
-   then needs not tell each short buffer from a long one in one query,
-   which costs IPv4 460 s of CPU in one query and 134 s in two. *)
+(* [flat_is_3d], one query per side of the length of the fixed prefix, so
+   that Z3 need not tell each short buffer from a long one in one query. *)
 let pp_flat_is_3d ppf ~m items =
   let goal = "answer invalid valid (spec s) == flat invalid valid s" in
   let by = Fmt.str "by (WireGen.Tac.unfold_flat [\"%s\"])" m in

@@ -442,16 +442,15 @@ let reads (tm : Ir.t -> string) v st =
       | _ -> whole ())
 
 type writer = {
-  name : string;  (** The writer, as F* names it. *)
+  name : string;
   bs : string;
   args : string;
   call : string;
-  req : string;  (** What its theorems require. *)
-  unfold : string;  (** The writer, quoted. *)
-  fits : string;  (** The facts {!Print_fstar.fits} states. *)
+  req : string;
+  unfold : string;
+  fits : string;
   shifted : (Ir.t * bool) list -> string list;
-      (** That each value shifted on a path fits shifted. *)
-  buf : string;  (** Its buffer. *)
+  buf : string;
   tm : Ir.t -> string;
   stored : width:Ir.width -> Ir.t -> string;
   put :
@@ -473,8 +472,8 @@ let path w sts = List.map (test w) (List.hd sts).path
 (* What the lemmas of the bytes the writer leaves require: its theorems'
    requirement, the tests on the path to its stores, and that each value
    it shifts fits shifted, which the type of each shift in their
-   statements asks. Derived from the precondition in each statement, those
-   took 30 to 46 s each on OxCaml IPv4; {!path_lemma} derives them once. *)
+   statements asks. {!path_lemma} derives them once from the precondition,
+   rather than in each statement. *)
 let requires w sts subs =
   conj
     ((w.req :: path w sts)

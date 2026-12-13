@@ -38,5 +38,5 @@ module Private : sig
 
   val refusals : (string * string) list
   (** [refusals] is each node, type or shape of a code tree F* has no model for,
-      with the reason: what the proof does not cover yet. *)
+      with the reason. *)
 end

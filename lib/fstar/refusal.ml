@@ -1,8 +1,5 @@
-(* What F* has no model for: each node, type or shape of a code tree the
-   printer refuses, with the reason, in one list. A member that holds one
-   is left out of the proof and named; a fold or a walk of a frame that
-   holds one fails. Later work shrinks this list: a constructor goes when
-   its model is in proofs/fstar-gen and F* checks a tree that holds it. *)
+(* A member that holds one of these is left out of the proof and named; a
+   fold or a walk of a frame that holds one fails. *)
 
 type t =
   | String

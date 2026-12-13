@@ -77,8 +77,6 @@ let ident s = if List.mem s keywords then s ^ "_" else s
 
 (* {2 Scope} *)
 
-(* A window: its position in the buffer and, where known, the bytes it
-   holds, both as F* text, and the rep the code holds its position in. *)
 type win = { pos : string; extent : string option; rep : Ir.rep }
 type visitor = Valid of (Ir.label * Ir.ty) list | Invalid
 
@@ -863,8 +861,8 @@ and term env ~tail (e : Ir.t) : string =
 and block x = if String.contains x '\n' then "(\n" ^ x ^ "\n)" else x
 
 (* [let v = x in], a value of many lines at its type where F* models it:
-   F* infers an unannotated [if] from each branch in turn, 1400 s and a
-   checked module of 6.4 GB for the eleven tests of a TCP header. *)
+   F* infers an unannotated [if] from each branch in turn, which costs time
+   and memory exponential in the nesting of the tests. *)
 and let_in env (v : Ir.var) x =
   let name = bind env v in
   match if String.contains x '\n' then Some (ty env v.ty) else None with
@@ -1056,7 +1054,6 @@ and store_rep env (width : Ir.width) (vrep : Ir.rep) : Ir.rep =
   | W32 -> I32
   | W64 -> if env.ox then U64 else I64
 
-(* The store of [value] at [at] into the window at [pos] of [buf]. *)
 and store_into env ~buf ~pos ~at ~width ~endian value =
   let w = { pos; extent = None; rep = Int } in
   let vrep = Option.value ~default:Ir.Int (rep_of value) in
@@ -1921,7 +1918,6 @@ let body env (f : Ir.fn) =
   if writes env f then state env [ buffer_var ] f.body
   else term env ~tail:true f.body
 
-(* The functions [f] calls, by name. *)
 let callees (f : Ir.fn) =
   let rec go acc (e : Ir.t) =
     let acc =
@@ -1985,7 +1981,7 @@ let print_fn ~ox sc (f : Ir.fn) =
   (* A writer's precondition is that the check it makes of what it wrote
      passes, so the body of that walk is in the context of each query of
      the writer, and an overflow of the value it packs takes Z3 past its
-     default limit (IPv4's write, 8 where 5 is the default). *)
+     default limit. *)
   let text =
     if writes && Option.is_some pre then
       Fmt.str "#push-options \"--z3rlimit 20\"\n%s#pop-options\n" text

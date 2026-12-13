@@ -189,8 +189,7 @@ let module_text ~codec ~m ~what ~visitor ~runtime items =
       if runtime then Fmt.pf ppf "module R = WireGen.Runtime@\n";
       if visitor then Fmt.pf ppf "module S = %s.Visitor@\n" codec;
       (* A query in a Z3 that answered the queries before it searches
-         differently, and may time out where a fresh one does not (IPv4's
-         write, after its reads). *)
+         differently, and may time out where a fresh one does not. *)
       Fmt.pf ppf
         "@\n\
          (* Each query to a fresh Z3, whose answer does not depend on the \
@@ -284,7 +283,7 @@ let refusals_comment refused =
         (String.concat "\n"
            (List.map (fun (n, why) -> Fmt.str "   - %s: %s" n why) rs))
 
-(* The statement of the fold's walks, as [Fstar_module] states it. *)
+(* The statement of the fold's walks. *)
 let step_statement ~within (buf, off, len, init) =
   Fmt.str
     "(if %s < 0 || %s < 0 || %s + %s > P.length %s then S.invalid %s\n\
@@ -1191,8 +1190,8 @@ let stores st (m : Ir.modl) callee =
       w.wfn.body
 
 (* The theorem of a writer at an offset: the fold to the end of the buffer,
-   for any visitor, one query per path and output (a record of fourteen
-   bitfields is past Z3 as one), or its callee's theorem where it calls
+   for any visitor, one query per path and output (a record of many
+   bitfields is past Z3 as one query), or its callee's theorem where it calls
    another writer ({!delegate}). Where it stores words of several values,
    the bytes it leaves are read back first ({!stores}) and the split keeps
    the writer folded. *)
@@ -1572,8 +1571,8 @@ let check_theorem ~codec ~kind sc outs c =
     \      by (T.norm [delta_only [%s]; zeta; iota; primops];\n\
     \          %s)\n"
     safe f.name what f.name (check_binders c) pre lhs rhs lhs rhs unfold
-    (* A decoder's answer, a query per output (a word of fourteen
-       bitfields is past Z3 as one); on OxCaml, with the rules of the masks
+    (* A decoder's answer, a query per output (a word of many bitfields is
+       past Z3 as one query); on OxCaml, with the rules of the masks
        its int64 fields are read with. *)
     (match c.decoded with
     | None -> "T.smt ()"
