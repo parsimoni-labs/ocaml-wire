@@ -39,7 +39,8 @@ type 'a expr = 'a Types.expr
 (** The type for expressions of values ['a]. *)
 
 (** The type for the base words of {!bits}: a byte, a 16-bit or a 32-bit word,
-    little-endian or, with the [be] suffix, big-endian. *)
+    little-endian or, with the [be] suffix, big-endian. The bits of a base word
+    are numbered from 0, the least significant. *)
 type bitfield = U8 | U16 | U16be | U32 | U32be
 
 (** The type for the end of a base word the first declared bitfield occupies.

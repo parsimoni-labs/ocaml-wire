@@ -196,15 +196,23 @@ let errors (t : Target.t) =
      and never raises; {!val-encode} raises [Invalid_argument] where \
      [Wire.Codec.encode] does."
 
-let modl (t : Target.t) ~codec ~record ~maps = function
+let is_bits f = match f.store with Bits _ -> true | _ -> false
+
+let rec has_bits nodes =
+  List.exists
+    (function
+      | Prefix (fs, _) -> List.exists is_bits fs
+      | Gate (_, _, _, ns) | Region (_, _, ns) | Elems { body = ns; _ } ->
+          has_bits ns
+      | Act a -> is_bits a.field
+      | Span _ | Test _ | Tail _ -> false)
+    nodes
+
+let modl (t : Target.t) ~codec ~record ~maps ~walk = function
   | Some ((plan : Plan.t), size) ->
       let fields = fields plan in
       let name = namer fields in
-      let bits =
-        List.exists
-          (fun f -> match f.store with Bits _ -> true | _ -> false)
-          fields
-      in
+      let bits = List.exists is_bits fields in
       let wheres =
         List.filter_map (function Test e -> Some e | _ -> None) plan.nodes
       in
@@ -230,15 +238,21 @@ let modl (t : Target.t) ~codec ~record ~maps = function
         (list t (List.map (describe t ~name ~maps) fields))
         (String.concat "" valid) (errors t)
   | None ->
+      let bits =
+        match walk with
+        | Some (w : Plan.t) when has_bits w.nodes ->
+            " Bits are numbered from 0, the least significant."
+        | _ -> ""
+      in
       Fmt.str
         "%s records.\n\n\
          The records of %s, checked, decoded and encoded as the codec does, \
          with its errors, by code that %s: a check, its view and the accessor \
          of each field, which read a record in place, and the decoder and \
-         encoder of whole records. A check, a decoder or an accessor never %s \
-         on bad input: a check or a decoder answers its error as %s, the one \
-         %s answers for the codec."
-        record (code t codec) (needs t)
+         encoder of whole records.%s A check, a decoder or an accessor never \
+         %s on bad input: a check or a decoder answers its error as %s, the \
+         one %s answers for the codec."
+        record (code t codec) (needs t) bits
         (if t.rustdoc then "panics" else "raises")
         (if t.rustdoc then "an [`Error`]" else "a {!Wire_runtime.Error.t}")
         (code t "Wire.View.check")

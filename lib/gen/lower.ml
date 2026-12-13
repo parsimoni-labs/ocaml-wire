@@ -336,6 +336,21 @@ let rec narrow_item ~cmp : Ir.item -> Ir.item = function
   | Sub (m, l) -> Sub (m, List.map (narrow_item ~cmp) l)
   | i -> i
 
+let doc target (Decl.T d) =
+  let walk = Option.map (fun (w : Parts.walk) -> w.plan) d.parts.walk in
+  let record =
+    match (d.parts.record, walk) with
+    | Some (p, _), _ -> p.record
+    | None, Some w -> w.record
+    | None, None -> d.parts.codec
+  in
+  let maps =
+    List.map
+      (fun (m : Decl.map) -> (m.path, m.typ))
+      (Option.value ~default:[] d.maps)
+  in
+  Doc.modl target ~codec:d.parts.codec ~record ~maps ~walk d.parts.record
+
 (* One concatenation, in this order: the types, these members, the members of
    the records, the steps of the folds, the loops, the reductions: a fold's
    steps sit with the loops that call them, after the views. Each lane adds
@@ -395,21 +410,8 @@ let lowered target (Decl.T d as decl) =
     (match d.parts.record with Some (p, _) -> p.wide | None -> false)
     || match d.parts.walk with Some w -> w.plan.wide | None -> false
   in
-  let doc =
-    let record =
-      match (d.parts.record, d.parts.walk) with
-      | Some (p, _), _ -> p.record
-      | None, Some w -> w.plan.record
-      | None, None -> d.parts.codec
-    in
-    let maps =
-      List.map
-        (fun (m : Decl.map) -> (m.path, m.typ))
-        (Option.value ~default:[] d.maps)
-    in
-    Doc.modl target ~codec:d.parts.codec ~record ~maps d.parts.record
-  in
-  ({ Ir.name = d.parts.codec; doc; wide; items }, List.rev !out)
+  ( { Ir.name = d.parts.codec; doc = doc target decl; wide; items },
+    List.rev !out )
 
 let modl target (Decl.T d as decl) =
   let tree, left = lowered target decl in
