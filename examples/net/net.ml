@@ -1,12 +1,3 @@
-(** TCP/IP protocol header codecs using Wire's zero-copy [byte_slice] API.
-
-    Demonstrates nested protocol parsing: Ethernet (14B) -> IPv4 (20B) -> TCP
-    (20B) or UDP (8B)
-
-    All payload fields use [byte_slice] for zero-copy sub-slicing. Individual
-    header fields are read in place through [View] without allocating
-    intermediate records. *)
-
 open Wire
 module Slice = Bytesrw.Bytes.Slice
 

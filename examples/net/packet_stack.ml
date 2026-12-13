@@ -1,6 +1,4 @@
 open Wire
-(** Ethernet / IPv4 / TCP or UDP, with every layer bounded by its parent.
-    Fragmented IPv4 packets deliberately have no transport header. *)
 
 type tcp = {
   src_port : UInt16.t;
@@ -248,13 +246,7 @@ let pp ppf (v : t) =
         ip.udp)
     v.ipv4
 
-(* {1 Captures}
-
-   A capture keeps the first bytes of each packet: MAWI's keep the headers and
-   drop the payloads, so the IPv4 total length, the IPv6 payload length and the
-   UDP length usually run past the bytes captured. [capture] reads the same
-   headers bounded by the capture instead: each length field is read, and must
-   cover its header where it counts one, but bounds no region. *)
+(* {1 Captures} *)
 
 type udp_header = {
   src_port : UInt16.t;
@@ -369,8 +361,8 @@ let captured_ipv4 =
         captured_ipv4_udp;
       ]
 
-(* The fixed header of nox-ip's [Ip.V6.Header.codec] (RFC 8200), with each
-   address as four 32-bit words. *)
+(* The fixed IPv6 header (RFC 8200), with each address as four 32-bit
+   words. *)
 type ipv6 = {
   version : int;
   traffic_class : int;

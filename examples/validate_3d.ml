@@ -3,17 +3,15 @@
 
 module Raw = Wire.Private.Everparse.Raw
 
-(* Two emission paths matter and both should produce parseable 3D:
-   - [Raw]: a hand-built struct or module written via [to_3d_file].
-   - [Codec]: a Wire codec projected via [Wire.Everparse.project ~mode:`Ffi] and
-     [Wire_3d.Private.generate_3d]. This path adds entrypoint params, output
-     types, and the [<Name>Set*] callbacks that the C validator uses. *)
+(* A [Raw] struct is written by [to_3d_file]; a [Codec] is projected with
+   [~mode:`Ffi], which adds the entrypoint's parameters, its outputs and the
+   setters the visitor takes. *)
 type case =
   | Raw of string * Raw.module_
   | Codec : string * 'a Wire.Codec.t -> case
   | Doc of string * Wire.Everparse.t list
-      (** A whole protocol family projected with {!Wire.Everparse.doc} and
-          merged into one [<Name>.3d] by {!Wire.Everparse.write}. *)
+      (** A protocol family projected with [~mode:`Standalone] and merged into
+          one [<Name>.3d] by {!Wire.Everparse.write}. *)
 
 let case_name = function Raw (n, _) | Codec (n, _) | Doc (n, _) -> n
 
@@ -51,12 +49,8 @@ let doc_cases =
           ] );
   ]
 
-(* [enum], [enum_open], [lookup], [bit] and [variants] read the integer a field
-   decodes to and take nothing else from their base, so they accept one whose
-   OCaml carrier is not [int]. That widening is only shipped if it reaches
-   EverParse, which is what this schema pins: every one of them over a [uint32]
-   or [int32] base, alongside the [uint8] bases the rest of the registry
-   already covers. *)
+(* [enum], [enum_open], [lookup], [bit] and [variants] over a [uint32] or
+   [int32] base, whose carrier is not [int], each of which must project. *)
 let wide_base_struct =
   let open Wire in
   Raw.struct_ "WideBases"

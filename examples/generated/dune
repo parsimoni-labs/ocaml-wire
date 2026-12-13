@@ -1,12 +1,7 @@
-; clcw.ml, the module Wire_ocaml writes for Space.clcw_codec, and stack.ml,
-; the one it writes for Packet_stack.codec with a fold, are committed with
-; their interfaces so they are read and reviewed like any other source. The
-; generator prints each file and ocamlformat formats it under the project's
-; .ocamlformat, so [dune fmt] leaves it alone. The runtest diffs fail when one
-; drifts from its codec and [dune promote] refreshes it. Without ocamlformat
-; the checks are skipped and the committed copies build as they are. The
-; fallback rules state that gen.exe writes them: dune builds the committed
-; copy and runs the rule only where a copy is missing.
+; clcw.ml and stack.ml, the modules Wire_ocaml writes for Space.clcw_codec and
+; Packet_stack.codec, are committed with their interfaces, formatted. The
+; runtest diffs fail when one drifts, and [dune promote] refreshes it; without
+; ocamlformat they are skipped.
 
 (library
  (name example_modules)

@@ -69,7 +69,7 @@ type certificate = {
 }
 
 (* The parameters of a signature algorithm: ANY DEFINED BY without a table,
-   which everparse-asn1 reads as ANY (README:322-323). *)
+   which everparse-asn1 reads as ANY (its README). *)
 let any_alg =
   let algorithm = Asn1.required "algorithm" Asn1.oid in
   let parameters = Asn1.optional "parameters" Asn1.any in

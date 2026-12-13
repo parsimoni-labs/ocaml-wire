@@ -1,8 +1,3 @@
-(* Nasdaq OUCH 4.2: the Enter Order message a client sends to place an order.
-
-   Every integer is big-endian; a price has four implied decimals; an alpha
-   field is ASCII, left-justified and padded with spaces. *)
-
 open Wire
 
 let ascii = Char.code

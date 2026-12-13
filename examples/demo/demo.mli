@@ -340,10 +340,9 @@ val bf_constrained_codec : bf_constrained Wire.Codec.t
 (** Bitfield with a cross-field constraint. Exercises constraint collapsing
     under bit-group reordering. *)
 
-(** {1 3D Feature Coverage}
+(** {1 3D-only structs}
 
-    The following are struct/module definitions exercising Wire DSL features
-    that target EverParse 3D output. They don't have Codec views. *)
+    Structs with no codec, which project to 3D only. *)
 
 val array_struct : Wire.Private.Everparse.Raw.struct_
 (** Array field demo. *)
