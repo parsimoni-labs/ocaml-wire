@@ -1,8 +1,6 @@
 (* The one walk over a plan that writes every function that checks a record,
    as a code tree: [check'], the walk that finds the codec's error, the
-   decoder and the steps of the folds. It is the walk of the OCaml emitter,
-   each node built where the emitter printed text, and each decision the
-   emitter made by reading its own text asked of the tree instead. *)
+   decoder and the steps of the folds. *)
 
 open Wire.Private
 module T = Types
@@ -962,8 +960,7 @@ let covers (plan : Plan.t) mode ~inputs =
         invalid_arg "Lower_walk.run: a target the plan does not hold"
   | Fold _ | Check | Refused | Decode -> ()
 
-(* The walk's parameters, where it starts, as the emitter binds them: each
-   input, which its caller passes as an [int], held as the walk holds
+(* The walk's parameters, where it starts: each input, which its caller passes as an [int], held as the walk holds
    values, or as the [int64] of a field of 8 bytes, held as the walk holds
    its word; and each output 0, as [Codec.env] sets it. *)
 let params w (plan : Plan.t) ~inputs k =
@@ -1104,8 +1101,6 @@ let bind_slots w slots k =
       Ir.Mut (x, (if o.is_bool then Ir.Bool false else int w.vr 0), body))
     slots (k w)
 
-(* The walk of [plan] in the window [win], [limit] its length, the term of
-   [limit] given, below [below]. *)
 let run ?(short = false) ?(eofs = false) ?(subs = []) ?ends ?refuse
     ?(inputs = Smap.empty) ?origin ?(below = max_int) t (plan : Plan.t) mode
     ~win ~limit ~known ~fail ~accept =

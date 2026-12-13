@@ -1,8 +1,7 @@
 (* The values of a record of variable size as code: the record it decodes
    to, the variants of its casetypes and unions, [of_view], which reads them
    through the views' accessors, and the walks that measure and write a
-   record, with [decode] and [encode] over them. The decisions are those of
-   the generator they replace, [Value_module]'s. *)
+   record, with [decode] and [encode] over them. *)
 
 open Wire.Private
 open Layout
@@ -15,15 +14,13 @@ module C = Lower_check
 
 (* {1 The values}
 
-   A record of variable size decodes to the record of its values, the types
-   [Value_module] declared: an optional field is an option, bytes a string
-   or a slice, an array or a repeat a list, a casetype or a union the variant
-   of its module's values, a record a field holds its module's. [of_view]
-   reads them through the view's accessors. [encode_at ~write] walks the
-   record's plan from a position with the plain value of every scalar bound
-   first, writing where [write] holds; [size] is the walk that writes
-   nothing, so measuring and writing cannot disagree on where a field goes,
-   and each record has one walk of its values. A size, a
+   A record of variable size decodes to the record of its values: an
+   optional field is an option, bytes a string or a slice, an array or a
+   repeat a list, a casetype or a union the variant of its module's values, a
+   record a field holds its module's. [encode_at ~write] walks the record's
+   plan from a position with the plain value of every scalar bound first,
+   writing where [write] holds; [size] is the walk that writes nothing, so
+   measuring and writing cannot disagree on where a field goes. A size, a
    presence or a where clause the values break is refused, as the codec's
    encoder refuses bytes its decoder would. *)
 
@@ -1221,9 +1218,6 @@ let encode (t : Target.t) ~codec ~min_size ~size (plan : Plan.t) =
     (if t.slices then Result (Unit, Err) else Unit)
     body
 
-(* The values of the records of [d], of variable size: each record's type
-   and members by its module, the root's under [None]. [accessors r] is the
-   accessors of the views of [r]. *)
 let values (target : Target.t) (Decl.T { parts; _ }) ~accessors =
   match (parts.record, parts.walk) with
   | Some _, _ | None, None -> None

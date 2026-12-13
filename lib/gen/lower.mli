@@ -1,4 +1,4 @@
-(** The plan written as code: every member of a module, every measured decision
+(** The plan written as code: every member of a module, and every decision
     (cuts, joins, shared words, the loops' unrolling and read-ahead), made once
     for every language from what its {!Target.t} offers. Internal to
     {!Wire_gen}. *)
@@ -22,8 +22,7 @@ val walk : Target.t -> Plan.t -> mode -> Ir.t
     function, in [mode]. *)
 
 val size : Ir.t -> int
-(** [size e] is the measure a cut is taken on, in place of the characters of
-    text the OCaml emitter counts today. *)
+(** [size e] is the number of nodes of [e], the measure a cut is taken on. *)
 
 val close : Ir.modl -> Ir.modl * (string * string) list
 (** [close m] is [m] without the functions that call one it does not hold, and

@@ -35,9 +35,8 @@ type t = {
   sinks : sink option;
       (** The [let]s moved down to the branch that reads them, and dropped where
           none does: ocamlopt and flambda2 compute a [let] where it stands,
-          where LLVM places loads itself. OxCaml moves loads only: a mask
-          computed past a test there is built in a register, one instruction
-          more a packet in the routing loop. *)
+          where LLVM places loads itself. OxCaml moves loads only, since a mask
+          computed past a test there costs an instruction to build. *)
 }
 
 val ocaml : t

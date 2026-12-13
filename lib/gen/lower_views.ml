@@ -1,16 +1,12 @@
-(* The accessors of a view that are not one load from it, as code: a field
-   placed again, a record a field holds, bytes, elements, a case
-   and an output parameter, each read by the placing walk of the record's
-   plan ([Lower_walk.Place]), as [View_module]'s locate read them.
-
-   The walk runs from the view's offset to the end of its buffer, or of its
-   window where the view holds it: the fields that place the member are read
-   again, each span and read tested against that end, the conditions of the
-   optional fields around it tested again, and none of the record's checks
-   made, which the check that gave the view made. Where the bytes written
-   since the check move the member out of the buffer, it is absent: 0,
-   [false], an empty string or list, and [None] for an optional field, a
-   record or a case, which bytes that turn it off make absent too. *)
+(* The accessors of a view that are not one load from it: a field placed
+   again, a record a field holds, bytes, elements, a case and an output
+   parameter, each read by the placing walk of the record's plan
+   ([Lower_walk.Place]). The walk runs from the view's offset to the end of
+   its buffer, or of its window where the view holds it, and makes none of
+   the record's checks, which the check that gave the view made. Where the
+   bytes written since the check move the member out of the buffer, it is
+   absent: 0, [false], an empty string or list, and [None] for an optional
+   field, a record or a case. *)
 
 open Wire.Private
 open Layout
@@ -669,8 +665,6 @@ let elements ~target all (r : R.record) ~name ~slice ~presence (e : elems) node
 
 (* {1 Cases} *)
 
-(* The types a case holds, the default's tag first: of its view ([`View])
-   or of its value ([`Value]). *)
 let case_types ~(target : Target.t) all (sw : switch) which
     ((a : arm), (body : R.body)) =
   let tag =
@@ -701,8 +695,6 @@ let case_types ~(target : Target.t) all (sw : switch) which
   in
   (a.ctor, tag @ body)
 
-(* The module of a casetype or a union: the variant of the views of its
-   cases, [t], and with [values] that of their values, [record]. *)
 let choice_types ~target ~values all = function
   | R.Choice { module_name = md; switch = sw; arms; _ } ->
       let record =

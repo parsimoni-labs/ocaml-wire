@@ -20,8 +20,8 @@ let walk target p mode =
 
 let size = Lower_walk.size
 
-(* The records the items so far define: a member that builds one is left
-   out until the lane that writes the types defines it. *)
+(* Whether [items] define the record [name]: a member that builds one is left
+   out until {!Lower_records} defines it. *)
 let defines name items =
   List.exists
     (function Ir.Record { name = n; _ } -> n = name | _ -> false)
@@ -214,8 +214,6 @@ let fns_named items =
       (function Ir.Sub (s, l) -> names (s ^ ".") l | _ -> [])
       items
 
-(* [m] without the functions that call one it does not hold, and each of
-   those with the first callee it lacks. *)
 let close (m : Ir.modl) =
   let fns = function Ir.Fn f -> [ f ] | Rec fs -> fs | _ -> [] in
   let rec go dropped items =
@@ -285,10 +283,8 @@ let rec live items =
    widened or narrowed is the constant, an [int] widened and narrowed back
    is the [int], and a signed comparison of [int]s widened, or of one and a
    constant, compares the [int]s: sign extension keeps their order. The
-   tree says each once, so every printer writes the shorter code. The
-   fold's walks keep their comparisons as they hold them: compared as
-   [int]s, the OxCaml fold of the stack counts 0.3 more instructions a
-   packet. *)
+   fold's walks keep their comparisons as they hold them, which OxCaml
+   compiles to fewer instructions than the comparison of [int]s. *)
 
 (* A constant every rep holds alike, where an [int] has 31 bits too. *)
 let small n =
@@ -351,13 +347,11 @@ let doc target (Decl.T d) =
   in
   Doc.modl target ~codec:d.parts.codec ~record ~maps ~walk d.parts.record
 
-(* One concatenation, in this order: the types, these members, the members of
-   the records, the steps of the folds, the loops, the reductions: a fold's
-   steps sit with the loops that call them, after the views. Each lane adds
-   its own line. The
-   records' types and members are left out together where either is not
-   lowered. A member whose callee no lane writes, and the members that call
-   it, are each left out with the reason, which {!modl} refuses. *)
+(* The module, in this order: the types, these members, the members of the
+   records, the steps of the folds, the loops, the reductions. The records'
+   types and members are left out together where either is not lowered. A
+   member whose callee is not written, and the members that call it, are left
+   out with the reason, which {!modl} refuses. *)
 let lowered target (Decl.T d as decl) =
   let out = ref [] in
   let left name why = out := (name, why) :: !out in

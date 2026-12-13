@@ -4,7 +4,7 @@
 
 open Plan
 
-(** What a placing walk finds, as [View_module]'s accessors place it. *)
+(** What a placing walk finds. *)
 type target =
   | Field of string
   | Case of string
@@ -140,7 +140,7 @@ type w = {
       (** The fields of 16 bits read big-endian where values are [int64_u], each
           with the load of its bytes little-endian: a test of the field against
           a constant tests those bytes against the constant's, one load and no
-          swap, as the emitter's [raw_le] did. *)
+          swap. *)
 }
 (** The state of a walk. *)
 

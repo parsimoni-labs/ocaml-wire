@@ -339,7 +339,6 @@ let rec enum_of : type a. a T.typ -> (string * int list) option = function
   | T.Map { inner; _ } -> enum_of inner
   | _ -> None
 
-(* A type read at a constant offset, in a prefix. *)
 let rec is_leaf : type a. a T.typ -> bool = function
   | T.Bits _ -> true
   | T.Byte_slice { size = T.Int n } -> n >= 0
@@ -721,9 +720,6 @@ let case_cond on claimed : int option -> bool T.expr = function
       | [] -> T.Bool true
       | _ -> T.Not (any_of (List.map (fun k -> T.(Eq (on, Int k))) claimed)))
 
-(* The cases of [cases] the codec tries, in order, each with its
-   constructor, its tag and its body: a case whose tag an earlier one
-   claims, or after the default, is never selected and is left out. *)
 let case_labels : type a k.
     k T.typ ->
     (a, k) T.case_branch list ->
@@ -1489,7 +1485,6 @@ let rec elems_checked e =
       | _ -> false)
     e.body
 
-(* The variables the statements [stmts] read. *)
 let rec stmt_refs stmts =
   List.concat_map
     (function
@@ -1499,7 +1494,6 @@ let rec stmt_refs stmts =
       | Cond (c, t, e) -> T.collect_refs c @ stmt_refs t @ stmt_refs e)
     stmts
 
-(* The variables the checks, sizes, conditions and actions read. *)
 let rec references nodes =
   List.concat_map
     (function

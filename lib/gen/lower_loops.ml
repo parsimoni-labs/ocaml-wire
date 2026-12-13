@@ -1,13 +1,7 @@
-(* The loops of a module's folds and reductions, as code trees: the fold of
-   records in slots ([<step>_frames]), in the frames of an index
-   ([<step>_index]) and back to back ([<step>_back] for a record of constant
-   size, [<step>_seq] for any other), the errors a fold finds off its hot path
-   ([window_error], [slot_error], [frame_error]), and the [fold] and [iter] a
-   module declares; Rust's are {!Lower_loops_rust}'s. Each loop writes the
-   walk of the records it folds through the one walk, {!Lower_walk.run}: an
-   unrolled loop writes it once per frame of an iteration, and a field the
-   loop reads ahead is given to the walk of its frame, which does not read it
-   again. *)
+(* Each loop writes the walk of the records it folds through the one walk,
+   {!Lower_walk.run}: an unrolled loop writes it once per frame of an
+   iteration, and a field the loop reads ahead is given to the walk of its
+   frame, which does not read it again. *)
 
 open Ir
 module W = Lower_walk
@@ -415,8 +409,8 @@ let steps (t : Target.t) c =
    cannot borrow bytes from the next. *)
 
 (* The frames walked per iteration of the loop over slots: OCaml polls for
-   signals at each loop back edge (ocaml/ocaml#10039), so unrolling amortises
-   one poll over [unroll] frames. *)
+   signals at each loop back edge, so unrolling amortises one poll over
+   [unroll] frames. *)
 let unroll = 4
 
 (* The loads of the read-ahead fields of each frame the walks [used]. *)
@@ -449,11 +443,10 @@ let ahead_vars (t : Target.t) ahead bases =
 
 (* The walks of the frames at [bases], in order, each knowing [known]
    bytes, and the loads before them. With [index], each is [<idx>_frame],
-   given its read-ahead fields: those that choose an optional field after
-   the leading prefixes loaded for every frame before the walk of the first,
-   those of the prefixes before its own walk. One frame of the loop over the
-   rest is walked so too, so that its walk is the one an iteration of
-   [unroll] frames calls. *)
+   given its read-ahead fields: those that choose an optional field are loaded
+   for every frame before the walk of the first, those of the leading prefixes
+   before its own walk. The loop over the rest walks its one frame so too, so
+   that it calls the same walk as an iteration of [unroll] frames. *)
 let ahead_frames ?index (t : Target.t) c ~buf ~length ~stride_p ~acc ~f ~invalid
     ~known bases =
   let base j = Ir.Var (List.assoc j bases) in
@@ -742,21 +735,18 @@ let back (t : Target.t) c ~size =
                    ] ) ) ))
 
 (* [<step>_seq buf ~refused], the fold of records of variable size back to
-   back from offset 0 to the end of [buf]: a loop whose cursor lies in [buf]
-   by its own condition, so each record is walked over the bytes from the
-   cursor to the end with no test of its window. The walk says where the
-   record it accepts ends, and the loop goes on from there; a refused record
-   sets [refused] to its offset and ends the loop. A record of no bytes would
-   not move it: unless the walk starts with the bound check of a prefix, the
-   loop stops there.
+   back from offset 0 to the end of [buf]. The loop's condition keeps the
+   cursor in [buf], so each record is walked to the end of [buf] with no test
+   of its window; a refused record sets [refused] to its offset and ends the
+   loop. Unless the walk starts with the bound check of a prefix, a record of
+   no bytes ends the loop too, since it would not move the cursor.
 
-   Where the target has mutable locals (OxCaml), the walk answers the
-   accumulator and where the record ends as one unboxed pair, the end of a
-   refused record at [base] past the buffer, [length + 1 + base], which ends
-   the loop with no test of its own; an iteration walks two records. On
-   OCaml the walk sets [next] where it accepts the record; a refused record
-   leaves it where the record before ended, or sets it to [-1] where an
-   accepted record may hold no bytes. *)
+   On OxCaml the walk answers the accumulator and the record's end as one
+   unboxed pair, the end of a refused record at [base] being
+   [length + 1 + base], past the buffer, which ends the loop. On OCaml the walk
+   sets [next] where it accepts the record; a refused record leaves it where
+   the record before ended, or sets it to [-1] where an accepted record may
+   hold no bytes. *)
 (* The record at [cursor] walked into [acc], [cursor] moved past it. *)
 let seq_boxed_step (t : Target.t) c ~buf ~refused ~f ~next ~length ~acc ~cursor
     =
@@ -915,14 +905,12 @@ let seq (t : Target.t) c =
 (* {1 An index of frames}
 
    [<step>_index buf ~offs ~lens] folds the records in the frames of
-   [lens.(i)] bytes at [offs.(i)]. Each start is a load from the index, and
-   only the frame's length says which of its bytes may be read, so the loop
-   is pipelined one frame deep, two frames an iteration: before it walks a
-   frame it loads the next frame's offset and length, tests that the next
-   frame lies in the buffer and holds the [need] bytes before its first
-   variable offset, and if so loads the fields in those bytes that choose an
-   optional field. A frame so tested is walked knowing those bytes, with
-   those fields given; any other goes through [<step>_within]. *)
+   [lens.(i)] bytes at [offs.(i)]. The loop is pipelined one frame deep, two
+   frames an iteration: before it walks a frame it loads the next frame's
+   offset and length, tests that the next frame lies in the buffer and holds
+   the [need] bytes before its first variable offset, and if so loads the
+   fields in those bytes that choose an optional field. A frame so tested is
+   walked with those fields given; any other goes through [<step>_within]. *)
 
 (* [<idx>_known ~length base stop]: the frame lies in the buffer and holds
    [need] bytes. On OxCaml the bounds are the sign of one [logor] of
@@ -1367,11 +1355,10 @@ let frame_error ~codec =
 
 (* {1 The fold}
 
-   [fold] places the records as its arguments say and calls the walks above:
-   back to back, a record of constant size through [<step>_back], any other
-   through [<step>_seq], from where the one before ends. Without [invalid], a
-   refused record stops the fold, leaving it with the error of its window,
-   slot or frame, which the helpers above find again off the hot path. *)
+   [fold] places the records as its arguments say and calls the walks above.
+   Without [invalid], a refused record stops the fold with the error of its
+   window, slot or frame, which the helpers above find again off the hot
+   path. *)
 
 let ok x = Ir.Make ("Ok", [ x ])
 let error e acc = Ir.Make ("Error", [ Tuple [ e; acc ] ])
@@ -1647,8 +1634,8 @@ let loops (t : Target.t) c ~size =
   let frame, index = index t c in
   own @ frame @ short @ [ frames t c ] @ index @ placed
 
-(* A fold or reduction whose walk this lowering does not cover yet has no
-   loops, and a fold none of its members. *)
+(* A fold or reduction whose walk this lowering does not cover has no loops,
+   and a fold none of its members. *)
 let items ~left (target : Target.t) (Decl.T d as decl) =
   match d.parts.walk with
   | None -> []

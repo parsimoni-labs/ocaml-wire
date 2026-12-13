@@ -508,14 +508,11 @@ let raises (target : Target.t) ~codec ~size ~checks =
     (if checks then [ rejected_fn ~target ~size:(Some size) ~codec () ] else [])
 
 (* [write buf ~off ~f1 ... ~fn], which [encode] calls with the fields of its
-   record: the values its carriers do not hold in range, and an enum's that
-   is none of its cases, are tested first, all at once, and [first_error]
-   raises for them; then the frame, which raises [too_short]; then the
-   stores, and where the record has checks, the check of what was written. A
-   map's functions are the caller's code, so a write through one makes no
-   promise about allocation. It is not public: [encode] is the one record
-   write, and on OxCaml a record of immediates it takes on the stack costs
-   what the labelled write does. *)
+   record: the values out of range, and an enum's that is none of its cases,
+   are tested first, all at once, and [first_error] raises for them; then the
+   frame, which raises [too_short]; then the stores, and where the record has
+   checks, the check of what was written. A map's functions are the caller's
+   code, so a write through one makes no promise about allocation. *)
 let write (target : Target.t) ~codec ~maps ~(plan : Plan.t) ~size =
   let fields = fields_of plan.nodes in
   let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in

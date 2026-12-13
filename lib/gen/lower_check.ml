@@ -1,7 +1,7 @@
 (* The members a module checks records with, from the one walk: [check'],
    [check], [refused], [validate], [decode] and, for each fold, its
    [fold_step] and [fold_step_within]. A member whose plan the walk does not
-   cover yet is left out. *)
+   cover is left out. *)
 
 open Plan
 module W = Lower_walk
@@ -64,8 +64,6 @@ let error_of (t : Target.t) e =
    offset and its length: of variable size, where windows are not slices. *)
 let windowed (t : Target.t) ~size = Option.is_none size && not t.slices
 
-(* The call of the member [refused] for the record at [off] in [buf], in
-   the [len] bytes there where {!windowed} (the rest of [buf] by default). *)
 let call_refused t ~size ~buf ~off ?len ins =
   let len =
     if windowed t ~size then
@@ -150,8 +148,8 @@ let check' (t : Target.t) (plan : Plan.t) ~size =
         fail = int Int (-1);
       }
   in
-  (* The walk answers an [int] and allocates nothing: OxCaml checks it, as
-     the emitter's [is_valid]. *)
+  (* The walk answers an [int] and allocates nothing, which [Zero_alloc] has
+     OxCaml check. *)
   fn "check'"
     ~attrs:[ Inline_always; Zero_alloc; Local buf ]
     ~requires:[ Is (length, Length buf) ]
@@ -281,14 +279,10 @@ let room_window ~buf ~off ~room ~frame win ~fails ok =
       fail = frame;
     }
 
-(* [refused buf off], the codec's error on the record at [off], found out of
-   line: the end of input where [off] is negative; where the buffer cuts the
-   [min_size] bytes every record takes, the first field that fails inside
-   the bytes it holds, else the end of input of the record; else the first
-   that fails, a record of variable [size] naming each end of input as the
-   codec does. Where {!windowed}, [refused buf off ~len] finds it in the
-   [len] bytes at [off], those [buf] holds, as [View.check] does on a
-   window. [subs] are the records the plan keeps apart. *)
+(* [refused buf off]: the end of input where [off] is negative; where the
+   buffer cuts the [min_size] bytes every record takes, the first field that
+   fails inside the bytes it holds, else the end of input of the record; else
+   the first field that fails. [subs] are the records the plan keeps apart. *)
 let refused_of (t : Target.t) ~codec ~subs ?held (plan : Plan.t) ~size ~min_size
     =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
@@ -346,15 +340,9 @@ let refused_of (t : Target.t) ~codec ~subs ?held (plan : Plan.t) ~size ~min_size
 
 (* {2 The records a field holds}
 
-   Where the codec holds records, the error walk keeps each apart, as the
-   views do ({!Records}): the module of each has a member [refused buf off
-   room], the walk of that record alone, which the walk of a record that
-   holds it calls where the record starts. It answers where the record at
-   [off] ends in the [room] bytes after it, or the first error the codec
-   finds in it, the field path from the record: the caller names it
-   through the field that holds the record. Each record's walk is written
-   once, whatever holds it, so the error walk grows with the records, not
-   with how deep they nest. *)
+   The module of each record a field holds has a member [refused buf off
+   room], which the walk of the record that holds it calls where the record
+   starts. *)
 
 let error_ctor (t : Target.t) = if t.slices then "Err" else "Error"
 
@@ -491,12 +479,8 @@ let helds t (views : Records.t) (root : Ir.fn) =
     (fun (m, _) -> Option.map (fun g -> (m, g)) (Hashtbl.find_opt built m))
     by_module
 
-(* [refused buf off], and the members [refused] of the modules of the
-   records it reaches: the walk of the record alone where [views] keeps
-   records apart, the walk of [plan] otherwise, or where the walks of the
-   records kept apart are not written. The walks run only on a refused
-   record and allocate the error they answer: they hold positions as [int]
-   on every target. *)
+(* The walks run only on a refused record and allocate the error they
+   answer, so they hold positions as [int] on every target. *)
 let refused (t : Target.t) ~codec ?views (plan : Plan.t) ~size ~min_size =
   let t = { t with pos = Int } in
   let inline () = (refused_of t ~codec ~subs:[] plan ~size ~min_size, []) in
@@ -625,12 +609,10 @@ let validate_window t plan ~min_size ~buf ~off ins =
     (Result (Unit, Err))
     body
 
-(* [validate buf ~off] answers the error [check] refuses a record with,
-   where [check] answers none: in Rust, whose [Check] holds no error, it is
-   public and takes the arguments [check] takes, the [len] bytes of the
-   window of a record of variable size among them. In OCaml [check] answers
-   the error, so [validate] is the fold's own, which finds the error of a
-   refused window off its hot path, and leaves the interface. *)
+(* In Rust, whose [Check] holds no error, [validate] is public and takes the
+   arguments [check] takes. In OCaml [check] answers the error, so [validate]
+   is the fold's own, which finds the error of a refused window off its hot
+   path. *)
 let validate (t : Target.t) plan ~size ~min_size =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
   let ins = inputs t plan in
@@ -794,9 +776,6 @@ let answer_doc ~size =
        where it passes, and none where it does not or `buf` does not hold the \
        bytes; [`validate`] answers its error."
 
-(* [check buf ~off]: the view of type [t], holding the end of [buf] where
-   [stop], or the codec's error; [check ?len buf ~off] for a record of
-   variable size where windows are not slices, which a window narrows. *)
 let check (t : Target.t) (plan : Plan.t) ~min_size ~size ~stop =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
   let windowed = windowed t ~size in
@@ -922,7 +901,6 @@ let decoded t ~off ~r ~at w (f : field) =
   | None, Bytes n -> bytes_of t r ~at:(at f) n
   | None, _ -> carried t (held w f) f (W.value w f.id)
 
-(* [decode buf ~off]: the record, or the codec's error. *)
 let decode (t : Target.t) (plan : Plan.t) ~size =
   let buf = var "buf" Window and off = var "off" (Rep Int) in
   let r = var "r" Window in
@@ -1050,7 +1028,6 @@ let case_value (t : Target.t) (w : W.w) (c : Parts.cases) =
   in
   go c.arms
 
-(* What [f] takes for [a] where the walk [w] accepts. *)
 let arg (t : Target.t) (w : W.w) (a : Parts.arg) =
   match a with
   | Cases { label; cases; _ } ->
@@ -1085,7 +1062,6 @@ let arg (t : Target.t) (w : W.w) (a : Parts.arg) =
       in
       ((if t.labels then Ir.Lab label else Pos), v)
 
-(* The type of [f]'s argument for [a]. *)
 let arg_ty (t : Target.t) (a : Parts.arg) : Ir.label * Ir.ty =
   match a with
   | Cases { label; cases = c; _ } ->

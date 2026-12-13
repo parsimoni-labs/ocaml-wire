@@ -43,7 +43,6 @@ let store_range = function
   | Num { bytes; _ } when bytes < 8 -> (0, (1 lsl (8 * bytes)) - 1)
   | Num _ | Bytes _ -> full
 
-(* Whether [v] holds a field of 64 bits. *)
 let holds_word ranges v = Smap.find_opt v ranges = Some full
 
 let corners op (lo, hi) (lo', hi') =
@@ -111,8 +110,6 @@ let rec range ranges (e : int T.expr) =
       (min lo lo', max hi hi')
   | _ -> full
 
-(* Whether [op a b] cannot overflow the native int, so is written as plain
-   arithmetic. *)
 let fits ranges op a b =
   Option.is_some (corners op (range ranges a) (range ranges b))
 
@@ -140,7 +137,6 @@ let rec past_native ranges (e : int T.expr) =
   | T.Ref (T.I, v) -> holds_word ranges v
   | _ -> false
 
-(* [e] as an [int] expression when it is one. *)
 let as_int : type a. a T.expr -> int T.expr option = function
   | T.Int _ as e -> Some e
   | T.Ref (T.I, _) as e -> Some e
@@ -159,7 +155,6 @@ let as_int : type a. a T.expr -> int T.expr option = function
   | T.If_then_else _ as e -> Some e
   | _ -> None
 
-(* [e] as an expression over the 64 bits of a field when it is one. *)
 let as_int64 : type a. a T.expr -> int64 T.expr option = function
   | T.Int64 _ as e -> Some e
   | T.Ref (T.I64, _) as e -> Some e
@@ -336,7 +331,6 @@ let refined ranges facts conditions =
   ( List.fold_left go ranges conditions,
     List.fold_left (fun f e -> assume f e true) facts conditions )
 
-(* Whether [e] is known not to be negative. *)
 let nonnegative_in ranges facts (e : int T.expr) =
   let known e =
     match simplify facts e with T.Bool true -> true | _ -> false
@@ -415,7 +409,6 @@ let rec sum_of (e : int T.expr) =
       | _ -> None)
   | e -> Some (sum_atom e)
 
-(* The number of terms of [s], counting a constant that is not zero. *)
 let sum_size s = List.length s.terms + if s.const = 0 then 0 else 1
 
 (* [d >= 0] as [not (lhs > rhs)], with every coefficient positive. The

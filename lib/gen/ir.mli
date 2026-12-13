@@ -138,11 +138,10 @@ type t =
   | Within of { win : var; of_ : t; at : t; known : int; in_ : t }
       (** [in_] with [win] the window at [at] of [of_] that a test outside the
           function proved to hold [known] bytes: a view's check, a frame loop's
-          bound, the caller's guard. At a position the caller gives, one only
-          the function's parameters make, the function {!constructor-Holds} the
-          window: {!wf} refuses it otherwise, unless a test of a [bool]
-          parameter holds it. Elsewhere {!wf} takes it as given; the loops'
-          proofs cover it. *)
+          bound, the caller's guard. At a position only the function's
+          parameters make, {!wf} requires a {!constructor-Holds} of the function
+          or a test of a [bool] parameter to state the window; elsewhere the
+          loops' proofs cover it. *)
   | Let of var * t * t
   | Mut of var * t * t
       (** A mutable local: [let mutable], a [ref], [let mut]. *)
@@ -219,29 +218,31 @@ type attr =
           time. Where a borrow ties a view to its window, as in Rust, the borrow
           is the brand. *)
 
-(** What a caller establishes: [Holds (w, n)] that the window [w] holds [n]
-    bytes, [w] a parameter or the window a {!constructor-Within} of the body
-    opens at a position the caller gives, [Spans (w, n)] that it holds the [n]
-    bytes the variable [n] counts, as a frame its [stop], [Is (x, e)] that [x]
-    is [e], as [length] is [Length buf]: [e] itself, a variable a
-    {!constructor-Let} binds to [e], or a parameter its function requires to be
-    [e]. [Bounded (x, lo, hi)] that the integer [x] lies in [[lo, hi]], as a
-    field's value lies in what its width holds and a position in a buffer in
-    what a buffer's length allows ({!range}). And what the function's loops do,
-    which F* proves: [Decreases (x, m)] that the loop that steps [x], a
-    {!constructor-While} whose body sets it or a {!constructor-Join} that takes
-    it and jumps to itself, lowers [m], at least [0], each iteration; and what
-    it answers, which F* proves of it and each caller takes of the answer:
-    [Ensures (lo, hi)] that the integer of the [Ok] it answers lies in
-    [[lo, hi]], two terms over its parameters, as a held record's end lies in
-    its buffer ({!ensured}). *)
+(** What a caller establishes of a function's parameters, and what F* proves of
+    its loops and its answer. *)
 type req =
   | Holds of var * int
+      (** The window holds that many bytes: a parameter, or the window a
+          {!constructor-Within} of the body opens at a position the caller
+          gives. *)
   | Spans of var * var
+      (** The window holds the bytes the variable counts, as a frame holds its
+          [stop]. *)
   | Is of var * t
+      (** The variable is the term, as [length] is [Length buf]: the term
+          itself, a variable a {!constructor-Let} binds to it, or a parameter
+          its function requires to be it. *)
   | Bounded of var * int * int
+      (** The integer lies in that range, as a field's value lies in what its
+          width holds ({!range}). *)
   | Decreases of var * t
+      (** The loop that steps the variable lowers the measure, at least [0],
+          each iteration: a {!constructor-While} whose body sets it, or a
+          {!constructor-Join} that takes it and jumps to itself. *)
   | Ensures of t * t
+      (** The integer of the [Ok] the function answers lies between the two
+          terms over its parameters, as a held record's end lies in its buffer
+          ({!ensured}). *)
 
 type fn = {
   name : string;
@@ -339,14 +340,13 @@ val tested :
     A bound on one side only leaves the other at [min_int] or [max_int]. *)
 
 val wf : modl -> (unit, string) result
-(** [wf m] checks that each variable is bound once, each load and store lies
-    inside its window, each {!constructor-Within} at a position the caller gives
-    holds the bytes the function's {!field-requires} state, each guard lies in a
-    window whose end a guard, the function's {!constructor-Spans} or its
-    caller's test states, as does each {!constructor-Within} at a position the
-    function makes in a window that holds bytes only its caller's tests
-    establish, each integer parameter that arithmetic reads is bounded, by the
+(** [wf m] checks that each variable is bound once and that each load and store
+    lies inside its window. A {!constructor-Within} at a position the caller
+    gives must hold the bytes the function's {!field-requires} state. A guard,
+    and a {!constructor-Within} at a position the function makes, must lie in a
+    window whose end a guard, a {!constructor-Spans} or the caller's test
+    states. Each integer parameter that arithmetic reads is bounded by the
     function's {!field-requires}, a test of it or the {!constructor-Ensures} of
-    the call it is the answer of, and each call names a function of the module
-    ({!callee}) and meets its {!field-requires}; the error names the first that
-    does not. *)
+    the call it answers, and each call names a function of the module
+    ({!callee}) and meets its {!field-requires}. The error names the first check
+    that fails. *)
