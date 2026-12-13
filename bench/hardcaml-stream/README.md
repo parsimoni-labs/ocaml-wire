@@ -132,9 +132,9 @@ independent of timing closure.
 
 These out-of-context frequencies cover register-to-register paths. The
 output queue mux, rejected-result masks and reported-length clamp also need
-complete interface timing against their consumer. See the
-[optimization audit](../../docs/hardcaml-optimization.md) for tested and
-untested techniques, retained results and discarded candidates.
+complete interface timing against their consumer. The
+[timing design](../../docs/hardcaml-optimization.md) gives the reason for
+each part of the core and what is not measured.
 
 A one-beat-per-cycle interface is an architectural throughput property.
 100 Gb/s needs the complete reference design to close timing on its target,

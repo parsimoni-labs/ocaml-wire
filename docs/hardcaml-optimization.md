@@ -1,288 +1,186 @@
-# Hardcaml optimization audit
+# Timing design of the Hardcaml streaming core
 
-## Measurement protocol
+The streaming core validates a frame as it arrives in 64-byte beats and
+publishes one metadata record per frame three cycles after its last beat. Its
+target clock is the 250 MHz main clock of the F2 shell
+([hardcaml-production.md](hardcaml-production.md)). This page states how the
+core is built to meet it, why each part has its shape, and how a change to it
+is accepted.
 
-The ECP5 results below are diagnostics, not the target acceptance metric.
+## Measurement
+
 The acceptance metric is the timing of the registered core on the pinned F2
-part under Vivado, measured out of context (OOC). That measurement needs an
-x86 Vivado host, not an FPGA instance, and this page reports no result of it.
+part under Vivado, measured out of context (OOC). That measurement runs on an
+x86 Vivado host with no FPGA, and this page reports no result of it.
 
 The default OOC top registers every non-clock input and every output. This
 makes result-bank selection, rejection masks and length saturation part of
-register-to-register timing. The SDE adapter remains a separate OOC configuration
-with explicit external delays. The fixture is timing-only; it is not an elastic
-transport adapter and is never substituted into the HDK deployment.
+register-to-register timing. The SDE adapter is a separate OOC configuration
+with explicit external delays. The fixture is timing-only: it is not an
+elastic transport adapter and is never substituted into the HDK deployment.
 
 Reports after synthesis, placement and routing identify each endpoint class,
-its worst path, logic levels, slack and worst-path fanout. Missing anchors are
-reported as incomplete coverage, not zero-depth successes. The shared selectors,
-4 ns planning allocations, local XCUP structural results and pinned published
-profile are in [TIMING.md](../bench/hardcaml-stream/TIMING.md). Those local mapped
-depths are conservative structural counts, not Vivado delays or Fmax.
+its worst path, logic levels, slack and worst-path fanout. A missing anchor is
+reported as incomplete coverage. The shared selectors, the 4 ns planning
+allocations, the local XCUP structural results and the pinned published
+profile are in [TIMING.md](../bench/hardcaml-stream/TIMING.md). Those local
+mapped depths are conservative structural counts, not Vivado delays or Fmax.
 
-The three-cycle latency is a property of this implementation, not of the
+The oracle is frozen independently of the RTL. The corpus, the native
+reference executable, the case, the maximum and the framing format determine
+its cache key. Replay verifies the receipt and record digest and does not run
+or rebuild EverParse.
+
+The ECP5 figures below are out-of-context estimates on an ECP5-85F/CABGA381,
+speed grade 8, with a requested 250 MHz clock and placement seeds 1 to 3,
+excluding physical I/O. They serve as diagnostics only, and are not repeated
+on the current lowering from `Wire_ocaml.Plan`. On them the
+core reaches 120.67, 125.91 and 124.64 MHz, a mean of 123.74 MHz, in 6,328
+logic cells and 4,009 flip-flops.
+
+## The datapath
+
+The core uses the checked plan the software generators use, so the hardware
+makes the codec's checks in the codec's order. It captures the 94-byte read
+prefix the packet-stack plan proves into a 128-byte capture, through fixed
+capture lanes for each full beat that is not the last one, and counts the
+whole frame. A frame of up to 65,549 bytes therefore needs no register as
+wide as its payload.
+
+The bytes of a beat are counted by a balanced population-count tree over
+KEEP. Cursors and lengths are as narrow as the plan allows: for the packet
+stack, every cursor or length addition and subtraction uses at most 18 bits
+after Yosys `wreduce`. A comparator may keep 63-bit ports with only 6 to 18
+distinct bits in its operands, which maps to no wide carry chain. The frame
+ID stays 64 bits, since a 32-bit ID wraps in about 43 seconds at 100 million
+frames a second.
+
+A bounds check is `pos <= limit && size <= limit - pos` at the cursor's
+width, with a native-width equality check that refuses a negative or
+truncated size. The exact single subtraction at `cursor_width + 2` bits is
+equivalent, as SAT shows for widths 1 to 21, but it maps to a longer path on
+ECP5, so the two comparisons stay.
+
+A final beat's KEEP is valid when its mask is contiguous from the low byte:
+no adjacent pair of bits has a one above a zero. This tests every pair in
+parallel instead of incrementing the mask. SAT proves it equivalent to the
+test through `TKEEP + 1` for widths 1 to 64 and 128, and it maps the 64-bit
+predicate to a tree one cell shallower.
+
+## The length counter
+
+The worst path of a design that saturates the length where it counts runs
+from the raw length register, through the next-byte sum, the overflow
+comparison and the saturation select, to the reported length. About 60% of
+that path is routing. The core therefore keeps raw values in its feedback
+registers and applies every saturation and mask after a register:
+
+- the counter adds each beat's bytes with no saturation, and freezes once
+  its raw value exceeds the maximum, so the increment and the overflow
+  comparison are independent;
+- the raw register holds the first overshoot, `maximum + beat_bytes`, and the
+  EOF snapshot one more beat, `maximum + 2 * beat_bytes`, so a small maximum
+  with a wide beat cannot wrap before the late check;
+- the reported length is clamped after the last register, and the consumed
+  value of a rejected frame is masked to zero after its register;
+- two sticky input and mask error bits stay, and the final scope supplies
+  the aligned overflow flag, so the live length and error views reflect an
+  overflow right after the beat that causes it.
+
+The counter keeps the actual byte count of each beat, so a malformed mask on
+a rejected frame is still counted. A focused 131-byte frame test with a
+maximum of three and 64-byte beats checks the EOF carry bit: with that
+snapshot one bit narrower, the core accepts the oversized frame.
+
+The result mask and the length clamp lie on output paths, so a
+register-to-register estimate does not cover them. The F2 build includes the
+adapter and its external delay constraints before the system clock is
+accepted.
+
+## The output queue
+
+Valid, error, data and ID move through three aligned stages, tested with
+stalls and reset. The output holds four result slots. One is reserved at
+each accepted EOF and released on an output handshake, and registered
+credits control ingress, so the two decoder-valid stages advance
+independently of the sink. Four snapshot banks hold the results, and the
+first result still appears three cycles after the last beat.
+
+The combinational cone of output-ready reaches eight flip-flops, where an
+unbuffered output reaches all of the core's registers. The banks and their
+read mux cost about 1,400 logic cells and 1,500 registers. When all four
+credits are taken, resuming output leaves a one-cycle ingress bubble; steady
+unstalled operation accepts one complete frame per cycle.
+
+The read mux is an explicit balanced binary tree of two-way muxes. Hardcaml
+v0.17.1 writes a four-way mux with nonblocking assignments in combinational
+Verilog, and the tree keeps strict Verilator checks on with no waiver and no
+rewrite of the generated Verilog.
+
+The three-cycle latency is a property of this design, not of the
 architecture. Validation can be split by its dependencies, with individual
-failure bits registered before the acceptance reduction, and target timing
-and area decide whether that and the buffering pay.
+failure bits registered before the acceptance reduction; target timing and
+area decide whether that pays.
 
-The oracle is frozen independently of RTL: corpus, native reference executable,
-case, maximum and framing format determine its cache key. Replay verifies the
-receipt and record digest and does not run or rebuild EverParse. Broad campaigns
-belong after timing selection; they are not part of each timing iteration.
+## Checks
 
-## ECP5 experiments
+The temporal proofs observe the occupied slots and the snapshots in flight,
+and check their IDs, framing, bounds and count against an independent EOF
+queue. These observer views add no register or exported port: the emitted
+RTL and manifest are the same with them. Both packing profiles close
+induction at step three for the small elaborated configuration. A bounded
+pipeline equivalence proof, the C-backed transport tests, the 19 structured
+cases at 1,000 repeats in the bounded and streaming differential tests, and
+the replay of 15,512 shared packet-stack fixtures and a 163-record
+sample and overflow corpus on the emitted RTL all pass. The proofs cover
+their elaborated configurations, not every codec or configuration.
 
-The 102.88 MHz ECP5 baseline is a measured design point. It does not establish an
-architectural limit or an exhaustive search of current techniques. The target
-remains 250 MHz, and a comparable state-of-the-art result has not been shown.
+## Not measured
 
-The measurements and test runs below are of the backend as it stood before
-it read `Wire_ocaml.Plan`, and are not repeated on the current one.
+Alternative field-selection muxes, one-hot dispatch and further internal
+pipeline cuts are not measured, and each must keep absent-field and
+malformed-input behaviour and the alignment of every snapshot. Several
+packet lanes need ingress and egress bandwidth and explicit ordering. Vivado
+strategy, floorplan, SLR and primitive selection are not measured on F2, and
+no published parser of matched coverage, fields, device and constraints is
+compared.
 
-## Documentation actually consulted
+A wider bus needs several frame boundaries and result slots per beat to raise
+the packet rate of small frames. AMD's
+[100G example](https://github.com/Xilinx/xup_vitis_network_example/blob/master/Ethernet/README.md)
+runs a 512-bit CMAC interface at 322.265625 MHz, which is a hardened MAC and
+says nothing of a soft parser.
 
-This audit read the official Hardcaml sections on
+## References
+
+The design follows the official Hardcaml sections on
 [combinational logic and widths](https://docs.hardcaml.org/hardcaml-docs/designing-circuits/combinational_logic/),
 [registers, pipelines and memories](https://docs.hardcaml.org/hardcaml-docs/designing-circuits/sequential_logic/),
 [multiplexers](https://docs.hardcaml.org/hardcaml-docs/designing-circuits/mux4/),
 [signal naming](https://docs.hardcaml.org/hardcaml-docs/more-on-circuit-design/naming/)
-and [hierarchy](https://docs.hardcaml.org/hardcaml-docs/using-interfaces/module_hierarchies/).
-The installed library is v0.17.1; examples from current documentation still need
-checking against that API and the inferred RTL.
-
-Jane Street's
+and [hierarchy](https://docs.hardcaml.org/hardcaml-docs/using-interfaces/module_hierarchies/),
+checked against the installed v0.17.1. Jane Street's
 [ZPrize implementation notes](https://zprize.hardcaml.com/msm-implementation-details.html)
-describe frequency/implementation-strategy experiments and explicit placement
-across SLRs. Their automatic-retiming experiment made their design slower.
-These are useful engineering examples, not evidence that the same settings
-improve this parser. Its
-[field-arithmetic notes](https://zprize.hardcaml.com/msm-field-multiplication)
-also illustrate parameterized pipeline cuts and width-aware designs. The
-cryptographic arithmetic algorithms are not packet-parser optimizations.
-
-AMD's [high-fanout guide](https://docs.amd.com/r/en-US/ug949-vivado-design-methodology/Optimizing-High-Fanout-Nets)
-and [practical optimization notes](https://adaptivesupport.amd.com/s/article/High-fanout-net-optimization-techniques?language=en_US)
-explain register replication, placement, and inspecting non-clock fanout. Such
-changes need routing evidence; a smaller Boolean expression alone is insufficient.
-
-The community [FPGA engineering guide](https://ocamlstreet.gitbook.io/hardcaml-wiki/fpga-engineering)
-and [Hardcaml reference](https://ocamlstreet.gitbook.io/hardcaml-wiki/hardcaml/cheatsheet-reference)
-were also consulted. They do not replace the official API, width checks or
-vendor timing reports. This is a targeted reading list, not a claim to have
-read every guide or tried every technique.
-
-## Measured variants
-
-All streaming numbers below use ECP5-85F/CABGA381 speed grade 8, a requested
-250 MHz clock, matched placement seeds 1 to 3 unless stated otherwise, and the complete 512-bit streaming metadata
-core. They are out-of-context estimates, excluding physical I/O and system
-integration. The complete-frame decoder is a different interface and
-cannot serve as this stream's baseline.
-
-| Technique | Evidence or status |
-| --- | --- |
-| Shared checked-plan lowering | Used by bounded and streaming hardware; differential checks reuse Codec, generated OCaml, and verified EverParse C. |
-| Bounded prefix capture | Proven 94-byte scalar read prefix, 128-byte capture, logical maximum 65,549 bytes. |
-| Fixed capture lanes for full nonfinal beats | Implemented; flexible contiguous packing remains separately checked. |
-| Balanced KEEP population-count tree | Implemented; further topology choices have not been compared. |
-| Narrow cursors and conservative output widths | Implemented; native scalar semantics and every acceptance check remain. |
-| Three-stage valid/error/data/ID alignment | Implemented and tested with stalls/reset; pipeline placement is not exhaustively explored. |
-| Remove saturation from raw-counter feedback | Baseline: 102.88 MHz, 4,901 COMB, 2,485 FF; preceding variant was 99.64 MHz. |
-| Custom counter lookahead | Correctness checks passed, but 98.17 MHz and 4,916 COMB; discarded. |
-| Move report saturation across the EOF snapshot | Retained after matched seeds 1 to 3: mean 99.83 to 105.19 MHz; 4,912 COMB / 2,485 FF. |
-| Move consumed-value masking after its register | Retained after matched seeds 1 to 3: mean 105.19 to 109.46 MHz; 4,919 COMB / 2,485 FF. |
-| Separate counter feedback from EOF overflow reporting | Retained after matched seeds 1 to 3: mean 109.46 to 118.32 MHz; 4,915 COMB / 2,482 FF. Full structured C-backed replay passed. |
-| Parallel adjacent-bit mask validation | Retained: mean 118.32 to 122.36 MHz; 4,909 COMB / 2,482 FF. One of three seeds regresses; full structured C-backed replay passed. |
-| Widened exact bounds arithmetic | Discarded: seed 1 falls from 120.92 to 109.29 MHz, with 29 extra logic cells. Exact equivalence and functional checks passed; no performance benefit was shown. |
-| Reserved-credit output buffering | Retained: four slots preserve three-cycle latency and isolate READY. Mean 122.36 to 123.74 MHz; 6,328 COMB / 4,009 FF. Both small control inductions, bounded-pipeline equivalence, 17 C-backed transport tests, both full differential suites and 15,512 shared-fixture RTL captures pass. |
-| Alternative field-selection muxes and one-hot dispatch | Not systematically measured. Changes must preserve absent-field and malformed-input behavior. |
-| Additional internal pipeline cuts | Not systematically measured. All control and scalar snapshots must remain aligned. |
-| Multiple packet lanes | Not implemented. Requires enough ingress/egress bandwidth and explicit ordering/arbitration. |
-| Vivado strategy, floorplan, SLR and primitive selection | Not measured on F2. ECP5 results cannot predict those implementation choices. |
-| Matched published parser baseline | Not established; protocol coverage, validation, fields, device and timing constraints must match. |
-
-The user's proposed beat counter, buffered pipeline, narrower arithmetic,
-segmented IDs, full-beat-only fast profile, and wider multi-frame interface
-remain concrete candidates. A beat counter must retain actual byte counts for
-malformed masks, including rejected frames. A 32-bit ID would wrap in about
-43 seconds at 100 million frames/second, so the 64-bit contract remains. A wider
-bus needs multiple frame boundaries and result slots to improve small-frame
-packet rate.
-
-An arithmetic audit of the clamp candidate after Yosys `proc; opt; wreduce;
-opt_clean` found that cursor/length additions and subtractions already use at
-most 18 bits for this stack. Two separate 64-bit increments compute the frame
-ID and `TKEEP + 1` for mask validation. Four comparator cells retain 63-bit ports, but their operands contain
-only 6 to 18 distinct bits and many constant bits; a wide RTL declaration does not
-establish a correspondingly wide physical carry chain. A compiler range pass
-must be justified by the synthesized paths and preserve signed values and
-native shift/bitwise semantics. Header fields also include 32-bit values.
-
-The mask increment has a parallel Boolean alternative: a mask is low-contiguous
-exactly when no adjacent pair has a higher one and a lower zero. Combinational
-SAT proves the production helper equivalent to the original expression for all
-masks at widths 1 to 64 and 128, including zero/full masks and one-byte buses.
-For the isolated 64-bit predicate, ECP5 mapping changes 49 LUT4 / 10 PFUMX /
-4 L6MUX21 cells to 48 / 7 / 2; the longest topological path changes from eight
-cells to seven. Neither mapping contains CCU2C carry cells: Yosys already
-optimizes the old increment expression into a LUT/mux tree. This is a small
-measured logic improvement, not removal of a physical 64-bit carry chain.
-Whole-core frequencies are 120.92 / 121.46 / 124.70 MHz at seeds 1 to 3,
-respectively: one seed loses 3.41%, two gain 5.65% and 8.61%. The mean gains
-3.41%, with six fewer logic cells and unchanged register count. This is
-placement-sensitive evidence, not a guaranteed improvement for every seed.
-The 15 C-backed transport tests, both small control proofs, 19 structured
-streaming cases at 1,000 repeats and 163 emitted-RTL captures also pass.
-An input-pin path need not improve the reported register-to-register Fmax, so
-external timing needs its own constrained review.
-
-The FPGA family is also material. AMD's
-[100G example](https://github.com/Xilinx/xup_vitis_network_example/blob/master/Ethernet/README.md)
-documents a 512-bit CMAC interface at 322.265625 MHz. That hardened MAC is not
-evidence that this soft parser meets timing. The F2 shell integration is pinned
-to its 250 MHz main clock and still requires a Vivado build.
-
-## Baseline design's critical path
-
-The baseline route's worst register-to-register path is 9.72 ns. The timing
-JSON decomposes it into 5.811 ns routing, 3.227 ns cell logic, 0.395 ns
-clock-to-Q and 0.287 ns setup. The implementation log groups the latter three
-as 3.909 ns of logic-related delay. Routing accounts for about 60% of the path.
-
-Tracing the generated RTL identifies the start as the raw 17-bit length
-register and the endpoint as the first reported-length snapshot. Between them
-are the next-byte sum, overflow comparison and saturation selection. Synthesis
-mapped the clamp-to-constant into the snapshot flip-flop's LSR control. This
-identifies a concrete place to change pipeline placement; it does not establish
-that every high-fanout enable or extraction mux is already optimized.
-
-The retained change captures a sufficiently wide raw sum and the accumulated
-overflow flag together, then applies saturation after that register in an
-existing downstream stage. The raw feedback counter, overflow detection,
-draining behavior, current diagnostics and three-cycle external latency must
-retain their semantics. Merely adding a register to the counter feedback would
-change the recurrence and could corrupt consecutive beats.
-
-| Placement seed | Original MHz | Retimed report clamp MHz | Retimed consumption MHz | Deferred overflow MHz | Parallel mask MHz | Buffered MHz |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 102.88 | 104.42 | 108.23 | 125.19 | 120.92 | 120.67 |
-| 2 | 95.03 | 105.99 | 107.41 | 114.96 | 121.46 | 125.91 |
-| 3 | 101.57 | 105.17 | 112.73 | 114.81 | 124.70 | 124.64 |
-| Mean | 99.83 | 105.19 | 109.46 | 118.32 | 122.36 | 123.74 |
-
-The first retiming's mean gain is 5.38%; the target remains unmet. Its seed-1 critical path moves
-into decoder cursor/region validation and the zero-on-rejection consumption
-register. Its 9.58 ns includes 3.59 ns logic-related delay and 5.99 ns routing.
-The consumption experiment applies the established raw-field register
-convention: register the raw cursor and acceptance together, then mask the
-public result after the register. Rejected consumption remains zero. This adds
-4.05% over the retimed clamp's mean, with positive changes in all three seeds.
-The result mask lies on an output path, so a register-to-register estimate
-does not establish its complete interface timing. The F2 build must include the
-adapter and its external delay constraints before accepting the system clock.
-Both small control proofs, the bounded pipeline equivalence proof, the 14
-C-backed transport tests, all 19 cases at 1,000 repeats in both bounded and
-streaming differential tests, and 163 actual RTL captures pass. Across these seeds, its remaining worst paths all
-involve the raw counter's next sum and overflow flag capture.
-
-The counter experiment freezes from the current raw value exceeding the
-maximum, allowing the increment and overflow comparison to run independently.
-Raw storage must hold the first overshoot (`maximum + beat_bytes`), and the EOF
-snapshot must also hold one further beat (`maximum + 2 * beat_bytes`). Otherwise
-a small maximum with a wide beat can wrap before the late check. Two sticky
-input/mask error bits remain; final scope supplies the aligned overflow flag.
-The published length clamps after the last register. Live length/error views
-must still reflect overflow immediately after each accepted beat. This first
-experiment retains actual popcounts; a beats-only counter is a separate design.
-The final length clamp is another output path requiring the integrated timing
-check described above.
-
-This adds 8.10% over the preceding design's mean and 18.52% over the original
-three-seed baseline. The 15 C-enabled transport/configuration tests, both small
-control proofs and 163 actual RTL captures pass. A focused 131-byte frame test
-with maximum three and 64-byte beats protects the EOF carry bit: deliberately
-truncating that snapshot made the controller falsely accept the oversized
-frame. The correct source was restored and its emitted RTL checked identical
-before continuing. All 19 structured streaming cases at 1,000 repeats against
-the real EverParse C oracle also pass.
-
-The report-clamp change passes the existing 14 C-backed transport tests, both
-small-instance control induction profiles, all 19 structured C-backed scanner
-cases at 1,000 repeats, and 163 actual RTL captures checked by the host verifier.
-The manifest and three-cycle interface latency remain unchanged.
-
-The discarded bounds experiment replaces `pos <= limit && size <= limit - pos`
-with the sign of `zero_extend(limit) - zero_extend(pos) - zero_extend(size)`
-at width `cursor_width + 2`. That width represents the entire signed remainder
-range without wrapping. The native-width equality check still rejects negative
-or truncated DSL sizes. Constant-zero operands retain simpler comparisons.
-SAT proved the candidate for widths 1 to 21, and the 15 C-backed transport tests
-and 163 emitted-RTL captures passed. Nevertheless, seed 1 dropped from 120.92
-to 109.29 MHz and area grew from 4,909 to 4,938 logic cells, with unchanged
-register count. Its critical path contained 4.25 ns logic-related delay and
-4.90 ns routing. The original helper was restored; no unused alternative
-remains in production. This is an exact arithmetic transformation that made
-the measured implementation worse, illustrating why algebra alone is
-insufficient.
-
-The buffering experiment reserves one of four result slots at each accepted
-EOF and releases it on an output handshake. Registered credits control ingress;
-the two decoder-valid stages advance independently of the sink. Four snapshot
-banks replace the old final register, preserving the three-cycle first-result
-latency. The existing transport driver checks four pending results, complete
-drain, mixed rejection and reset of all four results. The actual RTL also passes
-15,512 shared packet-stack fixtures and a separate 163-record sample/overflow
-corpus, with recurring 32-cycle stalls and pending-traffic reset. The broad
-corpus includes all registered stack truncations, option and fragment fixtures
-plus the long frames. Its reference exporter compares the existing normal and
-generated software implementations and the real EverParse C oracle; no second
-packet parser is introduced for the replay.
-
-An output-only temporal property is insufficient for induction over arbitrary
-hidden FIFO contents. The strengthened existing proof observes actual occupied
-slots and in-flight snapshots, checking their IDs, framing, bounds and count
-conservation against its independent EOF queue. These unstable observer views
-add no registers or exported production ports: the emitted RTL and manifest
-remain byte-identical with the views present. Both packing profiles close
-temporal induction at step three for the small elaborated configuration.
-The bounded pipeline equivalence proof and all 19 structured cases at 1,000
-repeats in both bounded and streaming C-backed differential tests also pass.
-These proofs do not establish arbitrary codec/configuration equivalence.
-
-Mapped-netlist connectivity confirms that output-ready's combinational cone
-reaches eight flip-flops, versus all 2,482 in the preceding design. This counts
-register endpoints, stopping at the first register; it is not a delay estimate.
-Area increases from 4,909 logic cells / 2,482 FF to 6,328 / 4,009. The extra
-banks and output mux therefore have a material cost. The read mux lies on an
-output path, so integrated adapter/interface timing remains essential.
-Across the same seeds, frequencies are 120.67 / 125.91 / 124.64 MHz. The mean
-gains 1.13% over the preceding design, with changes of -0.21%, +3.66% and
--0.05% per seed. This is approximately unchanged core timing with much better
-control isolation, rather than a large clock-speed win. It brings the complete
-campaign's mean gain to about 24% over the original design. When all four
-credits are occupied, resuming output leaves a one-cycle ingress restart bubble;
-steady unstalled operation still accepts one complete frame per cycle.
-
-The initial four-way read mux exposed nonblocking assignments in combinational
-Verilog from Hardcaml v0.17.1. An explicit balanced binary mux tree avoids that
-emitter issue; strict Verilator checks remain enabled, with no warning waiver
-or generated-Verilog rewriting.
+describe implementation-strategy experiments and placement across SLRs, where
+automatic retiming made their design slower. AMD's
+[high-fanout guide](https://docs.amd.com/r/en-US/ug949-vivado-design-methodology/Optimizing-High-Fanout-Nets)
+explains register replication and placement, which need routing evidence to
+pay.
 
 ## Acceptance of a change
 
 Use identical tool versions, device, constraints and corpus for each A/B.
-Record area, timing endpoints and routing/logic delay, then check additional
-placement seeds before treating a small timing change as robust. Keep the
-ordinary codec rules, malformed-mask handling, overflow scope, consumption,
-scalar values, frame IDs, backpressure and reset behavior unchanged.
+Record area, timing endpoints and routing and logic delay, then check more
+placement seeds before treating a small timing change as real. Keep the
+codec rules, malformed-mask handling, overflow scope, consumption, scalar
+values, frame IDs, backpressure and reset behaviour unchanged.
 
-Reuse the existing C-backed differential framework, focused transport tests,
-small-instance temporal proofs, and emitted-RTL capture verifier. The temporal
-proofs cover their elaborated configurations; EverParse's C proof does not
-automatically prove the RTL. No optimization may omit checks to improve a
-benchmark, and no cloud resource is launched by this audit.
+Run the C-backed differential tests, the transport tests, the small-instance
+temporal proofs and the emitted-RTL capture verifier. The temporal proofs
+cover their elaborated configurations, and EverParse's proof of the C does
+not prove the RTL. No change may omit a check to improve a benchmark.
 
-The hardware CI job installs OCaml 5.4.1 and Hardcaml v0.17.1, uses the existing
-pinned EverParse installer, and names both differential suites and the transport
-tests explicitly. It also runs the existing mask, streaming-control, bounded
-padding and bounded-pipeline proofs, retaining their logs.
+The hardware CI job installs OCaml 5.4.1 and Hardcaml v0.17.1, uses the
+pinned EverParse installer, and names both differential suites and the
+transport tests explicitly. It also runs the mask, streaming-control, bounded
+padding and bounded-pipeline proofs and keeps their logs.

@@ -162,8 +162,8 @@ Before renting, confirm the region's current on-demand price and F2 quota, set
 an explicit duration and budget, and arrange termination plus removal of
 temporary EBS volumes and S3 artifacts. A billing alert is not a spending cap;
 stopping an instance does not remove storage charges. AFI registration, loading
-and hardware replay follow successful timing and shell checks. None has been
-performed by this change.
+and hardware replay follow successful timing and shell checks, and the
+scripts here do none of them.
 
 ## Performance acceptance
 
@@ -173,10 +173,10 @@ latency distribution, backpressure, rejected traffic and host overhead using
 minimum, mixed and long frame lengths. Preserve the corpus hash, checksum,
 device, tool versions, clock constraints and resource reports with each result.
 
-The earlier ECP5 complete-frame decoder cannot predict the timing of this
+The ECP5 complete-frame decoder cannot predict the timing of this
 streaming circuit. The streaming core's matched ECP5 placement seeds reach
-120.67 to 125.91 MHz (mean 123.74 MHz), following the changes recorded in the
-[optimization audit](hardcaml-optimization.md). These are register-to-register
+120.67 to 125.91 MHz (mean 123.74 MHz), with the
+[timing design](hardcaml-optimization.md) of the core. These are register-to-register
 estimates, excluding physical I/O. F2 timing is unknown until routed with its
 shell; the 250 MHz integration target remains unverified.
 
