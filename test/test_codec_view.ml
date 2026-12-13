@@ -1,11 +1,9 @@
-(* Tests of View: checks, views, fields, layers and folds. *)
-
 open Wire
 open Test_helpers
 
 let set = setter
 
-(* -- Zero-copy view tests -- *)
+(* Zero-copy view tests *)
 
 let test_view_get_uint () =
   let codec, cf_x, cf_y =
@@ -29,8 +27,7 @@ let test_view_get_uint () =
     (UInt16.to_int ((reader codec cf_y) buf 0))
 
 let test_view_get_bool () =
-  (* Default [bit_order = Msb_first]: first-declared field lives at the MSB,
-     so the flag bit is bit 7 of the byte. *)
+  (* With the default [Msb_first], the flag declared first is bit 7. *)
   let codec, cf_flag =
     let f_flag = Field.v "flag" (bit (bits ~width:1 U8)) in
     let cf_flag = Codec.(f_flag $ fst) in
@@ -95,7 +92,7 @@ let test_view_with_offset () =
     (UInt16.to_int ((reader codec cf_a) buf 2))
 
 let test_view_set_bool () =
-  (* Default [bit_order = Msb_first]: first-declared field lives at bit 7. *)
+  (* With the default [Msb_first], the flag declared first is bit 7. *)
   let codec, cf_flag =
     let f_flag = Field.v "flag" (bit (bits ~width:1 U8)) in
     let cf_flag = Codec.(f_flag $ fst) in
@@ -120,13 +117,10 @@ let test_view_set_bool () =
     ((reader codec cf_flag) buf 0);
   Alcotest.(check int) "byte cleared" 0x00 (Bytes.get_uint8 buf 0)
 
-(* -- Field sharing tests -- same field spec used in two codecs -- *)
+(* One field name in two codecs *)
 
 let test_view_shared_field_spec () =
-  (* Two codecs with different layouts, each with their own field "x".
-     Codec1: [u16be x] [u16be y]   -> x at offset 0
-     Codec2: [u16be pad] [u16be x] -> x at offset 2
-     Each codec gets a fresh field object. *)
+  (* [x] is at offset 0 in [codec1] and at offset 2 in [codec2]. *)
   let f1_x = Field.v "x" uint16be in
   let cf1_x = Codec.(f1_x $ fun (x, _) -> x) in
   let codec1 =
@@ -149,7 +143,6 @@ let test_view_shared_field_spec () =
   let buf2 = Bytes.create 4 in
   Bytes.set_uint16_be buf2 0 0x0000;
   Bytes.set_uint16_be buf2 2 0xCCCC;
-  (* f1_x reads at offset 0, f2_x reads at offset 2 *)
   Alcotest.(check int)
     "codec1 get x" 0xAAAA
     (UInt16.to_int ((reader codec1 cf1_x) buf1 0));
@@ -158,10 +151,7 @@ let test_view_shared_field_spec () =
     (UInt16.to_int ((reader codec2 cf2_x) buf2 0))
 
 let test_view_shared_bitfield_spec () =
-  (* Two codecs with different bitfield layouts using the default
-     [bit_order = Msb_first].
-     Codec1: [3-bit a] [5-bit b]       -> a is top 3 bits
-     Codec2: [5-bit pad] [3-bit a]     -> a is bottom 3 bits *)
+  (* [a] is the top 3 bits of [codec1] and the bottom 3 bits of [codec2]. *)
   let f1_a = Field.v "a" (bits ~width:3 U8) in
   let cf1_a = Codec.(f1_a $ fun (a, _) -> a) in
   let codec1 =
@@ -178,17 +168,14 @@ let test_view_shared_bitfield_spec () =
       (fun _pad a -> (a, 0))
       [ (Field.v "pad" (bits ~width:5 U8) $ fun _ -> 0); cf2_a ]
   in
-  (* 0xE3 = 0b_1110_0011
-     codec1 reads top 3 bits    -> 0b111 = 7
-     codec2 reads bottom 3 bits -> 0b011 = 3 *)
+  (* 0xE3 is 0b1110_0011. *)
   let buf = Bytes.create 1 in
   Bytes.set_uint8 buf 0 0xE3;
   Alcotest.(check int) "codec1 get a (top 3)" 7 ((reader codec1 cf1_a) buf 0);
   Alcotest.(check int) "codec2 get a (bot 3)" 3 ((reader codec2 cf2_a) buf 0)
 
 let test_view_shared_set_independent () =
-  (* set via one codec's field must not affect the other's interpretation.
-     Default [bit_order = Msb_first]: first-declared field at top. *)
+  (* A set through one codec's field leaves the other codec's field alone. *)
   let f1 = Field.v "v" (bits ~width:4 U8) in
   let cf1 = Codec.(f1 $ fun (v, _) -> v) in
   let codec1 =
@@ -205,22 +192,17 @@ let test_view_shared_set_independent () =
       (fun pad v -> (v, pad))
       [ (Field.v "pad" (bits ~width:4 U8) $ fun (_, p) -> p); cf2 ]
   in
-  (* Codec1's v is the top nibble; set to 0xA. *)
   let buf = Bytes.create 1 in
   set codec1 cf1 buf 0 0xA;
   Alcotest.(check int) "byte after set1" 0xA0 (Bytes.get_uint8 buf 0);
-  (* Codec2's v is the bottom nibble -- should still be 0. *)
   Alcotest.(check int) "codec2 get after set1" 0 ((reader codec2 cf2) buf 0);
-  (* Set codec2's v (bottom nibble) to 0x5. *)
   set codec2 cf2 buf 0 0x5;
   Alcotest.(check int) "byte after set2" 0xA5 (Bytes.get_uint8 buf 0);
-  (* Codec1's v should still be 0xA. *)
   Alcotest.(check int) "codec1 get after set2" 0xA ((reader codec1 cf1) buf 0)
 
-(* -- byte_slice tests -- *)
+(* byte_slice tests *)
 
 let test_view_byte_slice_get () =
-  (* A record with a fixed-size byte_slice field returns a sub-slice *)
   let f_payload = Field.v "payload" (byte_slice ~size:(int 4)) in
   let cf_payload = Codec.(f_payload $ fun (_, p) -> p) in
   let codec =
@@ -236,7 +218,6 @@ let test_view_byte_slice_get () =
   Bytes.set_uint8 buf 4 0x30;
   Bytes.set_uint8 buf 5 0x40;
   let payload = (reader codec cf_payload) buf 0 in
-  (* payload should be a slice into buf at offset 2, length 4 *)
   Alcotest.(check int) "payload first" 2 (Bs.first payload);
   Alcotest.(check int) "payload length" 4 (Bs.length payload);
   Alcotest.(check bool) "same buffer" true (Bs.bytes payload == buf);
@@ -248,7 +229,6 @@ let test_view_byte_slice_get () =
     (Bytes.get_uint8 (Bs.bytes payload) (Bs.first payload + 3))
 
 let test_view_byte_slice_decode () =
-  (* decode also produces a correct sub-slice *)
   let codec =
     let open Codec in
     v "SliceDec"
@@ -272,7 +252,6 @@ let test_view_byte_slice_decode () =
     (Bytes.get_uint8 (Bs.bytes payload) (Bs.first payload))
 
 let test_view_byte_slice_nested () =
-  (* Two-layer nested protocol: get payload slice, then get inner field *)
   let f_val = Field.v "val" uint16be in
   let cf_val = Codec.(f_val $ fun v -> v) in
   let inner_codec = Codec.v "Inner" (fun v -> v) [ cf_val ] in
@@ -292,7 +271,7 @@ let test_view_byte_slice_nested () =
   Alcotest.(check int)
     "inner val via zero-copy" 0x1234 (UInt16.to_int inner_val)
 
-(* -- Reads and writes at an offset, through layers of slices -- *)
+(* Reads and writes at an offset, through layers of slices *)
 
 let test_raw_get_uint () =
   let f_a = Field.v "a" uint16be in
@@ -309,8 +288,7 @@ let test_raw_get_uint () =
   Alcotest.(check int) "get b" 0xFF (UInt8.to_int ((reader codec cf_b) buf 0))
 
 let test_raw_get_bitfield () =
-  (* Default [bit_order = Msb_first]: [hi] (first declared) is the top nibble,
-     matching the natural naming. *)
+  (* With the default [Msb_first], [hi], declared first, is the top nibble. *)
   let f_hi = Field.v "hi" (bits ~width:4 U8) in
   let f_lo = Field.v "lo" (bits ~width:4 U8) in
   let cf_hi = Codec.(f_hi $ fun (h, _) -> h) in
@@ -335,7 +313,6 @@ let test_raw_set_uint () =
   Alcotest.(check int) "set b" 0x42 (Bytes.get_uint8 buf 2)
 
 let test_raw_set_bitfield () =
-  (* Default [bit_order = Msb_first]: [hi] goes to the top nibble. *)
   let f_hi = Field.v "hi" (bits ~width:4 U8) in
   let f_lo = Field.v "lo" (bits ~width:4 U8) in
   let cf_hi = Codec.(f_hi $ fun (h, _) -> h) in
@@ -348,7 +325,6 @@ let test_raw_set_bitfield () =
   Alcotest.(check int) "set bf byte" 0xC3 (Bytes.get_uint8 buf 0)
 
 let test_raw_sub_nested () =
-  (* Two-layer nested protocol using sub + get: zero alloc *)
   let f_val = Field.v "val" uint16be in
   let cf_val = Codec.(f_val $ fun v -> v) in
   let inner_codec = Codec.v "Inner" (fun v -> v) [ cf_val ] in
@@ -369,7 +345,6 @@ let test_raw_sub_nested () =
   Alcotest.(check int) "inner val via sub+get" 0x5678 (UInt16.to_int inner_val)
 
 let test_raw_sub_three_layers () =
-  (* Three-layer: outer -> mid -> inner, all zero-alloc via sub+get *)
   let f_x = Field.v "x" uint8 in
   let cf_x = Codec.(f_x $ fun x -> x) in
   let inner = Codec.v "L3" (fun x -> x) [ cf_x ] in
@@ -401,7 +376,6 @@ let test_raw_sub_three_layers () =
   Alcotest.(check int) "3-layer get" 0xCC (UInt8.to_int x)
 
 let test_raw_with_offset () =
-  (* get / set work correctly with non-zero base offset *)
   let f_v = Field.v "v" uint32be in
   let cf_v = Codec.(f_v $ fun v -> v) in
   let codec = Codec.v "RawOff" (fun v -> v) [ cf_v ] in
@@ -412,7 +386,7 @@ let test_raw_with_offset () =
     "get at offset 10" 0xDEADBEEFl
     (UInt32.to_int32 ((reader codec cf_v) buf 10))
 
-(* -- Checks -- *)
+(* Checks *)
 
 type hdr = { kind : int; len : UInt16.t }
 
@@ -467,7 +441,7 @@ let test_check_window () =
   Alcotest.(check bool) "second record" true (check_at ~len:3 hdr buf 3)
 
 (* A record of variable size checked in a window is checked in its bytes
-   alone, as [validate] checks a copy of the window. *)
+   alone, as [View.check] checks a copy of the window. *)
 type tlv = { tag : UInt8.t; size : UInt8.t; body : string }
 
 let f_tlv_size = Field.v "size" uint8
@@ -527,7 +501,7 @@ let test_check_bad_window () =
       (-1, Some 3);
     ]
 
-(* -- Fields -- *)
+(* Fields *)
 
 let hdr_view s = decode_ok (View.check hdr (Bytes.of_string s) ~off:0)
 
@@ -605,7 +579,7 @@ let test_read_map () =
   let v = decode_ok (View.check c (Bytes.of_string "\x01\x05") ~off:0) in
   Alcotest.(check bool) "blue" true (View.get v colour = `Blue)
 
-(* -- Layers -- *)
+(* Layers *)
 
 type gated = { gate : UInt8.t; inner : inner option; after : UInt8.t }
 
@@ -659,7 +633,7 @@ let test_field_path () =
   Alcotest.(check (option int)) "present" (Some 0x1234) (read present);
   Alcotest.(check (option int)) "absent" None (read absent)
 
-(* -- Folds -- *)
+(* Folds *)
 
 let lens buf =
   View.fold hdr
@@ -680,8 +654,8 @@ let test_fold_back_to_back () =
       Alcotest.(check int) "at" 3 e.at;
       Alcotest.(check (list int)) "acc" [ 12 ] acc
 
-(* Bits and a map of a 32-bit word's bitfields, folded over records back to
-   back: each reads as [decode] decodes it, the last record's too, whose
+(* Bits and a map over the bitfields of a 32-bit word, folded over records
+   back to back, read as [decode] decodes them, the last record's too, whose
    8-byte word runs past the buffer. *)
 let flags_b =
   Codec.(Field.v "b" (bit (bits ~width:1 U32be)) $ fun (_, b, _) -> b)
@@ -819,7 +793,7 @@ let test_fold_path () =
       Alcotest.(check (list (option int))) "values" [ None; Some 0x1234 ] l
   | Error (e, _) -> Alcotest.failf "%a" Error.pp e
 
-(* -- Iters -- *)
+(* Iters *)
 
 (* The lengths [View.iter] hands [f], collected in a reference, with its
    result. *)

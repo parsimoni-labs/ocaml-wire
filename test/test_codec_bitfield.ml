@@ -1,9 +1,7 @@
-(* Tests for codec.ml: bitfields, batch access and bit order. *)
-
 open Wire
 open Test_helpers
 
-(* -- Codec bitfield tests -- *)
+(* Codec bitfield tests *)
 
 type bf32_record = { a : int; b : int; c : int; d : int }
 
@@ -64,7 +62,6 @@ let test_codec_bitfield_byte_layout () =
       Alcotest.(check int) "byte 3" 0xAB (Char.code encoded.[3])
 
 let test_codec_bitfield_decode () =
-  (* Decode 0xB41234AB -> a=5, b=20, c=0x1234, d=0xAB *)
   let input = "\xB4\x12\x34\xAB" in
   match decode_record bf32_codec input with
   | Ok v ->
@@ -87,7 +84,6 @@ let test_codec_bitfield_multi_group () =
       (* Second group: 11111111111111_11 = 0xFFFF *)
       Alcotest.(check int) "byte 2" 0xFF (Char.code encoded.[2]);
       Alcotest.(check int) "byte 3" 0xFF (Char.code encoded.[3]);
-      (* Roundtrip decode *)
       match decode_record bf16_codec encoded with
       | Ok decoded ->
           Alcotest.(check int) "ver" v.ver decoded.ver;
@@ -99,7 +95,6 @@ let test_codec_bitfield_multi_group () =
 
 let test_codec_bitfield_overflow_u8 () =
   let v = { a = 0x8; b = 0; c = 0; d = 0 } in
-  (* a is 3 bits, 0x8 = 8 exceeds max 7 *)
   match encode_record bf32_codec v with
   | Ok _ -> Alcotest.fail "expected overflow for 3-bit field with value 0x8"
   | Error _ -> ()
@@ -107,7 +102,6 @@ let test_codec_bitfield_overflow_u8 () =
 
 let test_codec_bitfield_overflow_u16 () =
   let v = { ver = 0; flags = 0; id = 0x800; count = 0; len = 0 } in
-  (* id is 11 bits, 0x800 = 2048 exceeds max 2047 *)
   match encode_record bf16_codec v with
   | Ok _ -> Alcotest.fail "expected overflow for 11-bit field with value 0x800"
   | Error _ -> ()
@@ -115,7 +109,6 @@ let test_codec_bitfield_overflow_u16 () =
 
 let test_codec_bitfield_overflow_u32 () =
   let v = { a = 0; b = 0; c = 0x10000; d = 0 } in
-  (* c is 16 bits, 0x10000 exceeds max 0xFFFF *)
   match encode_record bf32_codec v with
   | Ok _ ->
       Alcotest.fail "expected overflow for 16-bit field with value 0x10000"
@@ -123,7 +116,6 @@ let test_codec_bitfield_overflow_u32 () =
   | exception Invalid_argument _ -> ()
 
 let test_codec_bitfield_max_valid () =
-  (* All fields at their maximum valid values *)
   let v = { a = 7; b = 31; c = 0xFFFF; d = 0xFF } in
   match encode_record bf32_codec v with
   | Error e -> Alcotest.failf "encode max valid: %a" Error.pp e
@@ -137,7 +129,6 @@ let test_codec_bitfield_max_valid () =
       | Error e -> Alcotest.failf "%a" Error.pp e)
 
 let test_codec_bitfield_overflow_1bit () =
-  (* Single-bit field: only 0 and 1 are valid *)
   let f = Field.v "flag" (bits ~width:1 U8) in
   let codec = Codec.v "OneBit" Fun.id Codec.[ f $ Fun.id ] in
   let ws = Codec.min_size codec in
@@ -146,7 +137,6 @@ let test_codec_bitfield_overflow_1bit () =
      Codec.encode codec 2 buf ~off:0;
      Alcotest.fail "expected overflow for 1-bit field with value 2"
    with Invalid_argument _ -> ());
-  (* 0 and 1 should work *)
   Codec.encode codec 0 buf ~off:0;
   Codec.encode codec 1 buf ~off:0
 
@@ -298,12 +288,7 @@ let test_view_set_bitfield () =
   Alcotest.(check int) "b still 20" 20 r.b;
   Alcotest.(check int) "c still 0x1234" 0x1234 r.c
 
-(* -- Adversarial bit-order tests --
-
-   These pin the default [bit_order = Msb_first] against real protocol
-   bytes drawn from published specs. If anything shifts the bit layout,
-   these tests fail with a concrete "0x45 decoded as (5, 4) instead of
-   (4, 5)" error, not silently. *)
+(* Bit order against header bytes from published specs *)
 
 type ipv4_vihl = { v : int; ihl : int }
 
@@ -364,7 +349,7 @@ let mcu_reg_codec =
     ]
 
 let test_bitorder_lsbfirst_opt_in () =
-  (* MSVC-style C struct: first declared field in the low bits. *)
+  (* [Lsb_first] puts the first-declared field in the low bits. *)
   let buf = Bytes.of_string "\xA5" in
   let r = decode_ok (Codec.decode mcu_reg_codec buf ~off:0) in
   Alcotest.(check int) "lo (Lsb_first)" 0x5 r.lo;
@@ -382,9 +367,8 @@ let bit_order_split_codec =
     ]
 
 let test_bitorder_diff_start_newword () =
-  (* Two fields with the same base but different [bit_order] must NOT share
-     a base word -- the codec allocates a fresh byte for each. Catches any
-     regression that would let mismatched bit orders silently collide. *)
+  (* Two fields of one base with different bit orders do not share a base
+     word: each gets its own byte. *)
   Alcotest.(check int) "wire size = 2" 2 (Codec.min_size bit_order_split_codec);
   let buf = Bytes.create 2 in
   Codec.encode bit_order_split_codec { x = 0xA; y = 0x5 } buf ~off:0;

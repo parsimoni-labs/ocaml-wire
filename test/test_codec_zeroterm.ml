@@ -1,9 +1,7 @@
-(* Tests for codec.ml: zero-terminated strings. *)
-
 open Wire
 open Test_helpers
 
-(* -- Zero-terminated strings ([zeroterm] / [zeroterm_at_most]) -- *)
+(* Zero-terminated strings ([zeroterm] / [zeroterm_at_most]) *)
 
 let zt_f_name = Field.v "name" zeroterm
 let zt_f_tag = Field.v "tag" (zeroterm_at_most ~size:(int 8))
@@ -48,8 +46,8 @@ let test_zeroterm_embedded_nul_rejected () =
   | () -> Alcotest.fail "expected Invalid_argument for embedded NUL"
   | exception Invalid_argument _ -> ()
 
-(* A casetype case body is encoded by the element encoder rather than the field
-   encoder, so each zeroterm form has a second compiled path behind a case. *)
+(* A case body goes through the element encoder, not the field encoder, so each
+   zeroterm form has a second encoder behind a case. *)
 type zt_case = Zt of string | Zt_at_most of string
 
 let zt_case_typ : zt_case typ =
@@ -69,9 +67,8 @@ let zt_case_codec =
     (fun v -> v)
     Codec.[ (Field.v "body" zt_case_typ $ fun v -> v) ]
 
-(* One guard behind every encoder, so the message does not depend on whether the
-   value went through [encode_typ] or [Codec.encode], nor on whether the
-   string sat in a field or in a casetype case body. *)
+(* Every encoder, of a field or of a case body, reports an embedded NUL with
+   one message. *)
 let test_zeroterm_nul_message_shared () =
   let expected = "Wire.encode: zeroterm string contains a NUL byte" in
   let check label f =
@@ -98,8 +95,8 @@ let test_zeroterm_nul_message_shared () =
   check "Codec.encode zeroterm_at_most case body" (fun () ->
       Codec.encode zt_case_codec (Zt_at_most nul) case_buf ~off:0)
 
-(* The region guard is shared the same way: a value with no room for its
-   terminator reports one message from every [zeroterm_at_most] encoder. *)
+(* Every [zeroterm_at_most] encoder reports a value with no room for its
+   terminator with one message. *)
 let test_zeroterm_region_message_shared () =
   let expected = "Wire.encode: zeroterm string needs 9 bytes but region is 8" in
   let check label f =
@@ -120,7 +117,7 @@ let test_zeroterm_region_message_shared () =
       Codec.encode zt_case_codec (Zt_at_most full) (Bytes.create 16) ~off:0)
 
 let test_zeroterm_missing_terminator () =
-  (* No NUL anywhere: decode must fail rather than read past the buffer. *)
+  (* With no NUL, decode fails rather than read past the buffer. *)
   let buf = Bytes.make 6 'x' in
   match Codec.decode zt_codec buf ~off:0 with
   | Error _ -> ()

@@ -1,10 +1,8 @@
-(* Tests for codec.ml: descriptions refused for lack of a 3D projection. *)
-
 open Wire
 open Test_helpers
 
-(* A bitfield has no standalone element form, so [array] / [Field.repeat] over
-   one is rejected at construction rather than crashing at decode. *)
+(* A bitfield has no standalone element form, so [array] and [Field.repeat]
+   over one are refused when built. *)
 let test_repeat_array_reject_bitfield () =
   Alcotest.(check bool)
     "array over bits rejected" true
@@ -18,9 +16,8 @@ let test_repeat_array_reject_bitfield () =
     (raises_invalid (fun () ->
          Field.repeat "x" ~size:(int 4) (bit (bits ~width:1 U8))))
 
-(* A zero-width element ([empty] / unit) carries no bytes, so an array of it is
-   degenerate and projects to a zero-size 3D array EverParse rejects. It is
-   refused at construction. *)
+(* An array of a zero-width element such as [empty] projects to a zero-size 3D
+   array, which EverParse rejects, so it is refused when built. *)
 let test_reject_zero_width_element () =
   Alcotest.(check bool)
     "array over empty rejected" true
@@ -29,16 +26,13 @@ let test_reject_zero_width_element () =
     "array_seq over empty rejected" true
     (raises_invalid (fun () ->
          array_seq Wire.Private.Types.seq_list ~len:(int 3) empty));
-  (* A byte-budget list of a 0-width element does not extract either, so
-     [Field.repeat] over [empty] is rejected like [array], not silently built. *)
+  (* A byte-budget list of a zero-width element does not extract either. *)
   Alcotest.(check bool)
     "repeat over empty rejected" true
     (raises_invalid (fun () -> Field.repeat "r" ~size:(int 3) empty))
 
-(* A byte span of literal size zero is 0-width too: EverParse refuses to extract
-   a zero-size element, so an [array] over one has no projection even though the
-   fixed count keeps the decode loop terminating. Refused at construction like
-   [empty], matching the [Field.repeat] guard. *)
+(* A byte span of literal size zero is zero-width too, and EverParse does not
+   extract a zero-size element, so an [array] over one is refused when built. *)
 let array_rejects elem =
   match array ~len:(int 2) elem with
   | _ -> false
@@ -68,15 +62,14 @@ let test_array_rejects_zero_width_span () =
      with
     | _ -> false
     | exception Invalid_argument _ -> true);
-  (* A varint sized by [sizeof] stays symbolic (constant folding leaves [Sizeof]
-     alone), so it never reaches the literal-size case and [array] already
-     refuses it. *)
+  (* Constant folding leaves a [sizeof] symbolic, so a varint sized by one is
+     refused as any varint of no literal width is. *)
   Alcotest.(check bool)
     "uint_var sized by sizeof empty" true
     (array_rejects (uint_var (sizeof empty)))
 
-(* The guard must still admit a legitimate fixed-size byte element: a positive
-   literal span projects to a count of fixed-size elements. *)
+(* A span of positive literal size projects to a count of fixed-size
+   elements. *)
 let test_array_accepts_fixed_byte_span () =
   Alcotest.(check bool)
     "byte_array of size 4 allowed" false
@@ -85,10 +78,8 @@ let test_array_accepts_fixed_byte_span () =
     "byte_slice of size 1 allowed" false
     (array_rejects (byte_slice ~size:(int 1)))
 
-(* Wire.array over a fixed sub-record (Codec element): a fixed-count list of
-   structs. Decoding raised Failure "build_field_reader: unsupported type"
-   because the array element reader had no Codec case. The schema projects the
-   element as the sub-struct under a [:byte-size] budget. *)
+(* An [array] of a fixed-size sub-codec projects as the sub-struct under a
+   [:byte-size] budget. *)
 type pt = { px : UInt8.t; py : UInt16.t }
 
 let pt_codec =
@@ -140,8 +131,7 @@ let test_array_record_projection () =
     "sub-struct element under byte-size on the array field" true
     (contains ~sub:"Pt pts[:byte-size (2 * 3)]" out)
 
-(* [nested] / [nested_at_most] over a bitfield is likewise rejected at
-   construction with a clear error, not at decode. *)
+(* [nested] and [nested_at_most] over a bitfield are refused when built. *)
 let test_nested_reject_bitfield () =
   Alcotest.(check bool)
     "nested over bits rejected" true
@@ -150,10 +140,9 @@ let test_nested_reject_bitfield () =
     "nested_at_most over bits rejected" true
     (raises_invalid (fun () -> nested_at_most ~size:(int 1) (bits ~width:3 U8)))
 
-(* A [nested] / [nested_at_most] region over a composite inner (an array, or
-   another nested region) round-trips: the inner decodes at the region start
-   and the region is zero-padded to its fixed size. 3D projects it through a
-   synthesised wrapper struct (see test_everparse). *)
+(* A [nested] or [nested_at_most] region over an array or over another region
+   round-trips: the inner decodes at the region's start and the region is
+   zero-padded to its size. *)
 let test_nested_over_array () =
   let codec =
     Codec.v "NestArr" Fun.id
@@ -212,8 +201,8 @@ let test_nested_exact_region () =
   Codec.encode at_most "A" buf ~off:0;
   Alcotest.(check bytes) "compiled at-most pads" padded buf
 
-(* A casetype whose case body is a [nested] region (a scalar in a fixed span):
-   the tag-dispatched case decodes and sizes through the region. *)
+(* A case body that is a [nested] region decodes and sizes through the
+   region. *)
 type nest_case = N of SInt32.t | U of UInt8.t
 
 let nest_case_codec =
@@ -241,9 +230,8 @@ let test_casetype_nested_case_body () =
         (decode_ok (Codec.decode nest_case_codec buf ~off:0) = v))
     [ N (SInt32.v 12345); U (UInt8.v 7) ]
 
-(* Field.repeat over a fixed byte_array element: a list of n-byte chunks within
-   a byte budget. Decodes the list and projects to a single [:byte-size]
-   schema. *)
+(* [Field.repeat] of a fixed-size [byte_array]: a list of 4-byte chunks within
+   a byte budget. *)
 type rep_chunks = { rn : UInt16.t; chunks : string list }
 
 let rep_chunks_codec =
@@ -275,9 +263,7 @@ let test_repeat_byte_array_projection () =
     "single byte-size on the chunks field" true
     (contains ~sub:"UINT8 chunks[:byte-size n]" out)
 
-(* An element with no clean per-element 3D projection is refused at
-   construction, rather than failing late with Failure at decode/encode or
-   emitting a schema EverParse cannot verify. *)
+(* An element with no per-element 3D projection is refused when built. *)
 let repeat_rejects elem =
   match Field.repeat "items" ~size:(int 4) elem with
   | _ -> false
@@ -294,9 +280,8 @@ let test_repeat_rejects_unprojectable () =
     (repeat_rejects
        (byte_array_where ~size:(int 2) ~per_byte:(fun _ -> Expr.bool true)))
 
-(* A byte span of literal size zero carries no bytes, so a byte-budget list of
-   it has nothing for EverParse to extract and the decoder's loop would never
-   reach the end of its region. Refused at construction like [empty]. *)
+(* A byte-budget list of a zero-size span has nothing for EverParse to extract,
+   and its decode loop never reaches the end of the region. *)
 let test_repeat_rejects_zero_width_span () =
   Alcotest.(check bool)
     "byte_array of size 0" true
@@ -322,9 +307,8 @@ let test_repeat_rejects_zero_width_span () =
     "byte_array of size 1 allowed" false
     (repeat_rejects (byte_array ~size:(int 1)))
 
-(* A sub-codec whose last field is greedy ([all_bytes] / [all_zeros]) reads the
-   rest of the buffer as its tail, so it cannot be a repeat element (the first
-   element would consume everything). It is fine standalone. *)
+(* A sub-codec whose last field reads the rest of the buffer cannot be a repeat
+   element, since the first element would take everything. *)
 let test_repeat_rejects_greedy_tail_codec () =
   let greedy =
     Codec.v "GreedyTail"
@@ -341,10 +325,9 @@ let test_repeat_rejects_greedy_tail_codec () =
     "repeat over a non-greedy codec allowed" false
     (repeat_rejects (codec plain))
 
-(* [optional] / [optional_or] project either a conditional byte-size region (a
-   sized inner) or a gate-dispatched casetype (a self-delimiting inner). An
-   inner that is neither, such as [all_bytes], has no projection and is refused
-   at construction. *)
+(* [optional] and [optional_or] project to a conditional byte-size region or to
+   a casetype on the gate, so an inner that is neither sized nor
+   self-delimiting, such as [all_bytes], is refused when built. *)
 let test_optional_reject_unprojectable () =
   Alcotest.(check bool)
     "optional over all_bytes rejected" true
@@ -355,11 +338,9 @@ let test_optional_reject_unprojectable () =
     (raises_invalid (fun () ->
          Field.optional_or "x" ~present:(Expr.bool true) ~default:"" all_bytes))
 
-(* An [array] / [array_seq] element must be a fixed-width type the array loop
-   can read one element at a time. A [nested] region, a refined byte span, and
-   a nested array all carry a wire size but have no array projection and no
-   element reader, so they are refused at construction (unlike [repeat], whose
-   byte budget admits self-delimiting variable elements). *)
+(* An [array] element is read one at a time, so a [nested] region, a refined
+   byte span or an array, which have no array projection, are refused when
+   built. *)
 let test_array_reject_nonprojectable_element () =
   Alcotest.(check bool)
     "array over nested rejected" true
@@ -378,12 +359,10 @@ let test_array_reject_nonprojectable_element () =
     "array over array rejected" true
     (raises_invalid (fun () -> array ~len:(int 2) (array ~len:(int 2) uint8)))
 
-(* EverParse projects [array] / [repeat] of a sub-codec as a byte-budget list of
-   the codec's named struct, and its [T_nlist] requires the element parser to
-   consume a positive minimum of bytes. A sub-codec made only of byte-span
-   fields has a possibly-empty parser, so the list does not extract -- such an
-   element is refused at construction. One fixed-size field is enough to anchor
-   it. *)
+(* [array] and [repeat] of a sub-codec project as a byte-budget list, whose
+   element parser EverParse requires to consume at least one byte. A sub-codec
+   of byte spans only may consume none and is refused; one fixed-size field is
+   enough. *)
 let lone_byte_codec =
   Codec.v "LoneBytes" Fun.id
     Codec.[ Field.v "blob" (byte_array ~size:(int 4)) $ Fun.id ]
@@ -416,10 +395,8 @@ let projects c =
 
 let arr_field elem = Codec.v "Arr" Fun.id Codec.[ Field.v "x" elem $ Fun.id ]
 
-(* An [array] over a float or signed integer element builds, round-trips, and
-   projects to a verified 3D schema: [inner_wire_size] sizes every fixed-width
-   scalar element (unsigned and signed ints, floats, and bitfields), so the
-   projector can size it. *)
+(* An [array] of floats or signed integers builds, round-trips and projects to
+   3D. *)
 let test_array_scalar_element_projects () =
   let yes name c =
     Alcotest.(check bool) (name ^ " array projects") true (projects c)
@@ -431,7 +408,6 @@ let test_array_scalar_element_projects () =
   yes "int32be" (arr_field (array ~len:(int 2) int32be));
   yes "int64be" (arr_field (array ~len:(int 2) int64be));
   yes "uint64be" (arr_field (array ~len:(int 2) uint64be));
-  (* and it still round-trips *)
   let c = arr_field (array ~len:(int 2) float64be) in
   let v = [ 1.5; -2.25 ] in
   let buf = Bytes.create (Codec.size c v) in
@@ -440,10 +416,7 @@ let test_array_scalar_element_projects () =
   | Ok d -> Alcotest.(check (list (float 0.0))) "float array" v d
   | Error e -> Alcotest.failf "decode: %a" Error.pp e
 
-(* An [array] over a [map] wrapping a byte span projects to a verified 3D
-   schema: [is_array_element] looks through the transparent wrapper to accept
-   it, and [inner_wire_size_expr] recurses through the wrapper to find the span's
-   size. *)
+(* An [array] of a [map] over a byte span projects as an array of the span. *)
 let test_array_wrapped_byte_span_projects () =
   Alcotest.(check bool)
     "array over map(byte_array) projects" true
@@ -452,8 +425,7 @@ let test_array_wrapped_byte_span_projects () =
           (array ~len:(int 2)
              (map ~decode:Fun.id ~encode:Fun.id (byte_array ~size:(int 4))))))
 
-(* A bitfield has no standalone wire form, so it cannot be an [optional] inner
-   any more than an [array] / [repeat] / [nested] element. *)
+(* A bitfield has no standalone form, so it cannot be an [optional] inner. *)
 let test_optional_reject_bitfield () =
   Alcotest.(check bool)
     "optional over bits rejected" true
@@ -465,9 +437,8 @@ let test_optional_reject_bitfield () =
          Field.optional_or "x" ~present:(Expr.bool true) ~default:0
            (bits ~width:3 U8)))
 
-(* A bare greedy field ([all_bytes] / [all_zeros]) reads the rest of the buffer;
-   it has no determinate type, so it cannot be a casetype case body (a sub-codec
-   that ends in [all_bytes] is the supported form). *)
+(* A bare [all_bytes] or [all_zeros] cannot be a case body; a sub-codec that
+   ends in one can. *)
 let test_casetype_reject_greedy_case_body () =
   let build inner =
     casetype "Greedy" uint8
@@ -482,9 +453,7 @@ let test_casetype_reject_greedy_case_body () =
     "casetype with all_zeros case body rejected" true
     (raises_invalid (fun () -> build all_zeros))
 
-(* A greedy field ([all_bytes] / [all_zeros]) reads the rest of the buffer, so
-   it is only valid as the last field; an earlier one is refused at
-   construction (it would starve every field after it at decode). *)
+(* A field that reads the rest of the buffer is refused anywhere but last. *)
 let test_greedy_not_last_rejected () =
   Alcotest.(check bool)
     "all_zeros before another field rejected" true
@@ -498,7 +467,6 @@ let test_greedy_not_last_rejected () =
          Codec.v "GnlB"
            (fun a b -> (a, b))
            Codec.[ Field.v "b" all_bytes $ fst; Field.v "n" uint8 $ snd ]));
-  (* A greedy last field is fine and round-trips. *)
   let c =
     Codec.v "GnlOk"
       (fun a b -> (a, b))
@@ -512,10 +480,8 @@ let test_greedy_not_last_rejected () =
     (let n, rest = decode_ok (Codec.decode c buf ~off:0) in
      UInt8.equal n (fst v) && String.equal rest (snd v))
 
-(* A casetype whose case body is a sub-codec ending in a greedy field consumes
-   the rest of the buffer when that case is selected; placed before another
-   field it would starve it, so it is refused at construction. As the last field
-   it is fine. *)
+(* A casetype with a case body that reads the rest of the buffer is refused
+   anywhere but last. *)
 let test_casetype_greedy_case_not_last_rejected () =
   let greedy =
     Codec.v "G" (fun z -> z) Codec.[ Field.v "z" all_zeros $ Fun.id ]
@@ -542,10 +508,7 @@ let test_casetype_greedy_case_not_last_rejected () =
     (raises_invalid (fun () ->
          Codec.v "OuterOk" Fun.id Codec.[ Field.v "ct" ct $ Fun.id ]))
 
-(* The greedy case body may itself carry a leading field before the greedy tail
-   (here [n] then [all_zeros]); the casetype still consumes the rest whenever the
-   greedy case is selected, so it can be the last field but is rejected before
-   another field. A richer variant of the case above. *)
+(* The same with a field before the greedy tail of the case body. *)
 let test_casetype_wrapped_greedy_not_last_rejected () =
   let body =
     Codec.v "GreedyCaseBody"
@@ -609,8 +572,7 @@ let test_optional_greedy_not_last_rejected () =
                Field.v "tail" uint8 $ snd;
              ]))
 
-(* [uint] is a 1-to-7-byte unsigned integer; a literal size outside that
-   range is refused at construction. *)
+(* [uint] takes 1 to 7 bytes; another literal size is refused when built. *)
 let test_uint_size_bounds () =
   Alcotest.(check bool)
     "uint 0 rejected" true
@@ -622,9 +584,8 @@ let test_uint_size_bounds () =
     "uint 4 accepted" false
     (raises_invalid (fun () -> uint 4))
 
-(* A bitfield wider than its base word, or narrower than one bit, has no faithful
-   wire meaning (the OCaml shift and the 3D field would read different values), so
-   it is refused at construction. *)
+(* A bitfield wider than its base word or narrower than one bit is refused when
+   built. *)
 let test_bits_width_bounds () =
   Alcotest.(check bool)
     "9-bit field over U8 rejected" true
@@ -639,10 +600,9 @@ let test_bits_width_bounds () =
     "8-bit field over U8 accepted" false
     (raises_invalid (fun () -> bits ~width:8 U8))
 
-(* The value of a bitfield is a native [int], so a field must leave the sign
-   bit free: every width of a U32 word on a 64-bit host, at most 31 bits under
-   js_of_ocaml (32-bit [int]) and 30 under wasm_of_ocaml (31-bit). A wider one
-   is refused when built, naming the limit, not read wrong later. *)
+(* A bitfield's value is a native [int] and leaves its sign bit free: at most
+   31 bits under js_of_ocaml and 30 under wasm_of_ocaml. A wider one is
+   refused when built, with a message naming the limit. *)
 let test_bits_width_platform () =
   List.iter
     (fun width ->
@@ -659,8 +619,7 @@ let test_bits_width_platform () =
             true (contains ~sub msg))
     [ 29; 30; 31; 32 ]
 
-(* A [casetype] [case] carries an explicit discriminator; omitting [~index] is
-   refused at construction (only [default] is index-free). *)
+(* A [case] without [~index] is refused when built. *)
 let test_casetype_case_requires_index () =
   Alcotest.(check bool)
     "case without ~index rejected" true
@@ -668,13 +627,9 @@ let test_casetype_case_requires_index () =
          casetype "NoIndex" uint8
            [ case uint8 ~inject:Fun.id ~project:Option.some ]))
 
-(* A casetype tag must project to a 3D type the [switch] dispatches on. A
-   [uint size] tag renders as a non-3D [UINTBE(n)], and an enum over a
-   big-endian base has no 3D enum type for its case labels, so both are refused
-   at construction; a little-endian / 1-byte enum tag is fine. *)
+(* A casetype tag must have a 3D type a [switch] dispatches on: a [uint] tag
+   and an enum over a big-endian base have none and are refused when built. *)
 let test_casetype_reject_unprojectable_tag () =
-  (* The index is the tag's own carrier, so it comes from the caller rather
-     than being fixed here. *)
   let one_case ~index tag =
     casetype "CtTag" tag
       [ case ~index uint8 ~inject:(fun s -> s) ~project:Option.some ]
@@ -698,11 +653,10 @@ let test_casetype_reject_unprojectable_tag () =
     (raises_invalid (fun () ->
          one_case ~index:(UInt8.v 1) (enum "TagLe" [ ("A", 0); ("B", 1) ] uint8)))
 
-(* 3D computes a constraint at the field's own width and must prove it does
-   not overflow: [v + 1] over a [UINT64BE] fails to verify, while over a
-   [UINT32BE] the projection widens it to 64 bits and it verifies. 3D has no
-   signed type, so an ordering on an [int64] has no projection, while an
-   equality does. Each refusal comes when the codec is built. *)
+(* 3D proves a constraint does not overflow at the field's width: [v + 1] over
+   a [UINT64BE] cannot verify, and over a [UINT32BE] it is widened to 64 bits.
+   3D has no signed type, so an ordering on an [int64] is refused when built
+   and an equality is not. *)
 let test_wide_constraint_rejected () =
   let one typ f () =
     Codec.v "Wide" Fun.id
@@ -735,11 +689,9 @@ let test_wide_constraint_rejected () =
       in
       Codec.v "WideWhere" Fun.id Codec.[ s $ Fun.id ])
 
-(* 3D reads a signed field as its unsigned bit pattern, whichever field's
-   constraint names it: [a < v] with [a = -1] holds in OCaml and fails in the
-   C. A comparison of the signed field with a literal projects in its
-   two's-complement form, as on the field itself; any other comparison of it is
-   refused when the codec is built. *)
+(* 3D reads a signed field as its unsigned bit pattern, so [a < v] with
+   [a = -1] would hold in OCaml and fail in the C. A comparison with a literal
+   projects in two's-complement form; any other is refused when built. *)
 let test_signed_cross_constraint () =
   let cross typ f () =
     let a = Field.v "a" typ in
@@ -788,10 +740,9 @@ let test_signed_cross_constraint () =
     "projects in two's-complement form" true
     (Re.execp (Re.compile (Re.str "((a ^ 128) < 133)")) s)
 
-(* 3D types a byte size as a 32-bit integer and refuses an expression of a
-   64-bit field there, cast or masked ("Array expression n has type UINT64BE
-   instead of UInt32"); a comparison of one picks between literals and
-   projects. Each refusal comes when the codec is built. *)
+(* 3D types a byte size as a 32-bit integer, so a size computed from a 64-bit
+   field, cast or masked, is refused when built; a comparison of one that picks
+   between literals projects. *)
 let test_wide_size_rejected () =
   let sized typ mk () =
     let n = Field.v "n" typ in

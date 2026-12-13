@@ -3,11 +3,8 @@
 open Wire
 open Test_helpers
 
-(* >8-field codecs must not allocate a partial-application closure per decode.
-   [apply_fwd] saturates the record constructor in one call for up to 16
-   fields; a regression to a narrower unroll reintroduces one [caml_curry]
-   closure per decode, visible under flambda-off. The 8-vs-16 field decode
-   must grow only by the 8 extra record slots -- no closure. *)
+(* A decode of a record of up to 32 fields applies its constructor in one
+   saturated call, so it allocates the record and no [caml_curry] closure. *)
 type alloc_r8 = {
   a1 : UInt8.t;
   a2 : UInt8.t;
@@ -143,9 +140,8 @@ let alloc_codec17 =
         (Field.v "c17" uint8 $ fun (r : alloc_r17) -> r.c17);
       ]
 
-(* 32 fields is the saturated-table ceiling: it decodes in one saturated
-   [make] call, no closure. 33 fields is the first arity past the table, so it
-   makes one partial application and exercises the recursive unroll. *)
+(* 32 fields is the widest saturated call; 33 fields takes the recursive arm
+   of [apply_fwd]. *)
 type alloc_r32 = {
   d1 : UInt8.t;
   d2 : UInt8.t;
@@ -386,28 +382,22 @@ let test_decode_no_partial_closure () =
   let w8 = per_decode_words alloc_codec8 8 in
   let w16 = per_decode_words alloc_codec16 16 in
   let w32 = per_decode_words alloc_codec32 32 in
-  (* Each [int] record field is one word and the header is one more, so a
-     closure-free decode grows by exactly the added fields. A partial-app
-     closure would add several more words on top. *)
+  (* Each record field is one word, so a decode without a closure grows by
+     exactly the added fields. *)
   let growth_16_8 = int_of_float (Float.round (w16 -. w8)) in
   Alcotest.(check int)
     "16-vs-8-field decode grows by 8 record slots only (no closure)" 8
     growth_16_8;
-  (* A record wider than 16 fields used to trip [apply_fwd]'s recursive arm and
-     allocate one [caml_curry] closure per decode. With the saturation table
-     raised to 32, the 32-field decode grows by exactly its 16 extra slots. *)
   let growth_32_16 = int_of_float (Float.round (w32 -. w16)) in
   Alcotest.(check int)
     "32-vs-16-field decode grows by 16 record slots only (no closure)" 16
     growth_32_16
 
 let test_decode_high_arity_roundtrip () =
-  (* Exercise the saturated 16-field case. *)
   let buf16 = Bytes.init 16 (fun i -> Char.chr (i + 1)) in
   let v16 = decode_ok (Codec.decode alloc_codec16 buf16 ~off:0) in
   Alcotest.(check int) "b1" 1 (UInt8.to_int v16.b1);
   Alcotest.(check int) "b16" 16 (UInt8.to_int v16.b16);
-  (* 17 fields: still saturated after the table was widened to 32. *)
   let buf17 = Bytes.init 17 (fun i -> Char.chr (i + 1)) in
   let v17 = decode_ok (Codec.decode alloc_codec17 buf17 ~off:0) in
   Alcotest.(check int) "c1" 1 (UInt8.to_int v17.c1);
@@ -416,7 +406,6 @@ let test_decode_high_arity_roundtrip () =
   let out = Bytes.create 17 in
   Codec.encode alloc_codec17 v17 out ~off:0;
   Alcotest.(check bytes) "17-field roundtrip" buf17 out;
-  (* 32 fields: the saturated-table ceiling. *)
   let buf32 = Bytes.init 32 (fun i -> Char.chr (i + 1)) in
   let v32 = decode_ok (Codec.decode alloc_codec32 buf32 ~off:0) in
   Alcotest.(check int) "d1" 1 (UInt8.to_int v32.d1);
@@ -424,7 +413,6 @@ let test_decode_high_arity_roundtrip () =
   let out32 = Bytes.create 32 in
   Codec.encode alloc_codec32 v32 out32 ~off:0;
   Alcotest.(check bytes) "32-field roundtrip" buf32 out32;
-  (* 33 fields: the first arity past the table, exercising the recursive arm. *)
   let buf33 = Bytes.init 33 (fun i -> Char.chr (i + 1)) in
   let v33 = decode_ok (Codec.decode alloc_codec33 buf33 ~off:0) in
   Alcotest.(check int) "e1" 1 (UInt8.to_int v33.e1);
@@ -434,10 +422,7 @@ let test_decode_high_arity_roundtrip () =
   Codec.encode alloc_codec33 v33 out33 ~off:0;
   Alcotest.(check bytes) "33-field roundtrip" buf33 out33
 
-(* Encoding a var-bytes field must not allocate. [var_bytes_writer]'s length
-   check and string blit are top-level functions; were they local to the
-   writer, each would be a heap-allocated closure per var-bytes field on
-   every encode under flambda-off. *)
+(* Encoding a var-bytes field allocates nothing. *)
 type alloc_vb = { a : string; b : string }
 
 let alloc_vb_alen = Field.v "ALen" uint16be
@@ -477,9 +462,8 @@ let test_encode_var_bytes_no_closure () =
   in
   Alcotest.(check int) "var-bytes encode allocates nothing" 0 words
 
-(* Pin the per-call contract separately from functional correctness: a check
-   allocates its view only, and a read or a write of a field nothing, so a hot
-   loop over a buffer puts no pressure on the minor heap. *)
+(* A check allocates its view only, and a read or a write of a field
+   nothing. *)
 type alloc_priority = Low | High
 
 type alloc_accessor = {
@@ -595,8 +579,7 @@ let test_set_no_allocation () =
   let set name f x =
     check_no_per_call_allocation ("set " ^ name) (fun () -> View.set v f x)
   in
-  (* Built once: the point of the check is the setter's own cost, not the
-     carrier's constructor. *)
+  (* Built once, so the count is the setter's alone. *)
   let i32_v = SInt32.v 70_000 in
   let u16_v = UInt16.v 513 in
   set "bits" alloc_bf_hi 3;
@@ -607,16 +590,9 @@ let test_set_no_allocation () =
 
 (* {2 Resource bounds}
 
-   Allocation is the deterministic half of cost: the same work turns over the
-   same number of words on any machine, where wall-clock does not. The two
-   tests below are not performance targets. They assert a shape -- how much
-   memory a read path churns must not be a function of a length the sender
-   picked -- on the entry points [codec.mli] tells a caller to run per packet
-   on untrusted input.
-
-   [Gc.minor_words] cannot measure it: it does not count blocks over
-   [Max_young_wosize] (256 words), so a version written with it silently
-   measures nothing once the payload passes 2 KiB. *)
+   What a read path allocates must not grow with a length the sender picked.
+   [Gc.allocated_bytes] counts the blocks over [Max_young_wosize] that
+   [Gc.minor_words] misses. *)
 let words_per_call ~iters f =
   ignore (Sys.opaque_identity (f ()));
   Gc.full_major ();
@@ -627,14 +603,9 @@ let words_per_call ~iters f =
   let after = Gc.allocated_bytes () in
   int_of_float (Float.round ((after -. before) /. float_of_int iters /. 8.))
 
-(* Length-parameterised span types, each with a payload it accepts. All five
-   hand the caller one string of about [n] bytes, so they are comparable to
-   each other and to the payload; [byte_array] and [all_bytes] are the
-   unrefined twins of the three that check something as they go. *)
-(* The two a presence gate can hold: [optional] and [optional_or] refuse an
-   inner that is neither byte-sized nor self-delimiting, since 3D has no way to
-   bound one inside a gate, which rules out the terminator search and both
-   greedy spans. *)
+(* Span types of [n] bytes, each with a payload it accepts. These two are the
+   ones a presence gate can hold: 3D cannot bound a terminator search or a
+   greedy span inside a gate. *)
 let gateable_span_typs =
   [
     ( "byte_array",
@@ -667,11 +638,9 @@ let span_families =
       (name, (fun n -> span_family ("Span" ^ name) (typ n)), payload))
     span_typs
 
-(* The same spans behind a presence gate. [optional] and [optional_or] lay out
-   their inner themselves instead of going through the plain field path, and
-   each has a branch for a gate the schema fixes and one for a gate the frame
-   carries, so a scan wired into one of the four says nothing about the other
-   three. A leading gate byte puts the span at offset 1. *)
+(* The same spans behind a presence gate, for [optional] and [optional_or]
+   with a constant gate and with a gate the frame carries. A leading gate byte
+   puts the span at offset 1. *)
 let f_span_gate = Field.v "gate" uint8
 let gate_is_set = Expr.(Field.ref f_span_gate = int 1)
 
@@ -731,12 +700,8 @@ let report_span_failures what failures =
   if failures <> [] then
     Alcotest.failf "%s: %s" what (String.concat "; " (List.rev failures))
 
-(* [View.check] answers a view and no field, so everything else it allocates
-   it drops on the floor. What it turns over must therefore not depend on how long the sender
-   made the frame. The two runs compared differ in nothing but a number the
-   sender chose, which is what makes the growth between them attributable. A
-   validator that copies the span it is scanning gives an attacker a heap
-   multiplier on a path a server runs once per packet. *)
+(* [View.check] returns a view and no field, so what it allocates does not
+   grow with the frame length the sender chose. *)
 let test_validate_allocation_is_bounded () =
   skip_unless_gc_counters ();
   let small = 512 and large = 4096 in
@@ -765,20 +730,10 @@ let test_validate_allocation_is_bounded () =
   report_span_failures "validate allocation scales with the frame length"
     failures
 
-(* A [repeat]'s element count comes from its byte budget, which comes from a
-   length field: the sender picks how many times the element loop runs.
-   [View.check] wants those elements checked and does not want the
-   sequence, so building one and dropping it handed an attacker a heap
-   multiplier per packet. The byte spans and the 64-bit and floating-point
-   scalars are here for the same reason one step in: their reader's only product
-   is the value, boxed for the wide scalars and copied for the spans, so on a
-   walk that keeps nothing they have nothing to do. A sub-codec element is here
-   because it carries its own validator: the C loop EverParse generates calls
-   that validator and keeps one position, so validating a repeat of them must
-   keep no more, where building a record per element would hand the sender the
-   multiplier again. What an element's reader has to do to check it (a
-   casetype's tag dispatch, a [map]'s conversion) is a separate question, so
-   those stay out. *)
+(* A [repeat]'s element count comes from a length field the sender sets.
+   [View.check] checks the elements without building the list, a boxed wide
+   scalar, a copied span or a sub-codec record, so what it allocates does not
+   grow with the budget. *)
 let f_repeat_len = Field.v "len" uint16be
 
 let repeat_budget_codec elem =
@@ -863,14 +818,9 @@ let test_repeat_validate_allocation_is_bounded () =
   report_span_failures "validate allocation scales with a repeat's budget"
     failures
 
-(* A sub-codec as a plain field runs the sub-codec's own validator, so the
-   record never reaches the heap. Reaching the same sub-codec through a
-   container -- an [array] of them, a [nested] region holding one, a casetype
-   case body -- has to cost the same: a container has nothing of its own to
-   build, so whatever it turns over is the record [View.check] exists not
-   to build. Measured against the same sub-codec as a plain field rather than
-   against a fixed number, so what is pinned is the shape and not this codec's
-   own cost. *)
+(* [View.check] of a sub-codec reached through an [array], a [nested] region
+   or a casetype case body allocates what it allocates for the same sub-codec
+   as a plain field: the container builds nothing. *)
 let container_elem_codec =
   Codec.v "ContainerElem"
     (fun a b -> (a, b))
@@ -881,9 +831,8 @@ let container_elem_codec =
         (Field.v "b" uint8 $ fun (_, b) -> b);
       ]
 
-(* Tag 1 selects the sub-codec body; the second case is there so the tag is
-   dispatched rather than assumed. Neither [inject] allocates, so what the
-   measurement sees is the container and not the case's own injection. *)
+(* Tag 1 selects the sub-codec body; the second case makes the tag a real
+   dispatch. Neither [inject] allocates. *)
 let container_case_typ =
   casetype "ContainerCase" uint8
     [
@@ -937,12 +886,8 @@ let test_container_subcodec_validate_no_alloc () =
   report_span_failures "a container decodes a sub-codec validate only checks"
     failures
 
-(* A closed [enum] checks membership once per decoded element, and both sides of
-   that cost are the sender's: the element count comes from the byte budget, and
-   a protocol enum names as many codes as it likes. Validating a repeat of them
-   must turn over the same words whatever the budget and whatever the case
-   count, or naming 128 codes multiplies the heap a packet churns by the number
-   of elements it carries. *)
+(* [View.check] of a repeat of closed [enum] elements allocates the same
+   whatever the budget and whatever the number of codes. *)
 let enum_of_case_count n =
   enum "Codes" (List.init n (fun i -> (Fmt.str "C%d" i, i))) uint8
 
@@ -980,12 +925,9 @@ let test_enum_element_validate_allocation_is_bounded () =
   in
   report_span_failures "validate allocation scales with a closed enum" failures
 
-(* A check-free codec skips the validator pass, so it never builds an
-   evaluation context. One with a constraint or a where clause does run the
-   pass, and a parameter-free codec has nothing to put in the context it used to
-   build on the way in. [View.check] is the entry point a server runs per
-   packet, so what it costs must not depend on whether the codec checks
-   anything. *)
+(* A parameter-free codec with a constraint runs the validator pass with no
+   evaluation context to build, so its [View.check] allocates what a
+   check-free codec's does. *)
 let checked_no_param_codecs =
   let f_a = Field.v "a" uint8 in
   let f_bounded =
@@ -1029,11 +971,8 @@ let test_validate_checked_no_param_no_alloc () =
   in
   report_span_failures "a parameter-free validate allocates" failures
 
-(* [Codec.decode] hands the span back, so one copy of it is the price of the
-   answer. A second copy is work the caller never sees and the sender sizes.
-   The bound is against the payload the returned value carries, not against
-   another run of the same decoder: a decoder measured against itself would
-   agree with any amount of copying. *)
+(* [Codec.decode] of a span allocates one copy of it, the value it returns,
+   and no second one. *)
 let test_decode_allocates_one_copy () =
   skip_unless_gc_counters ();
   let n = 4096 in
@@ -1055,12 +994,10 @@ let test_decode_allocates_one_copy () =
   report_span_failures "decode allocates more than the value it returns"
     failures
 
-(* A decode checks the whole record once, sub-codecs included, and then builds
-   it; the build checks nothing again. A sub-codec read that re-ran its own
-   check would check a record at depth [d] once per enclosing level, so the
-   cost of one more level would grow with the depth. The check of a fixed-size
-   optional sub-codec builds the record it checks, so every check shows in the
-   words a decode allocates: one more level must cost the same at any depth. *)
+(* A decode checks the whole record once, sub-codecs included, then builds it
+   without checking again. The check of an optional sub-codec allocates, so a
+   re-check per enclosing level would make one more level cost more at depth:
+   it costs the same at any depth. *)
 type chain = {
   more : UInt8.t;
   room : UInt8.t;

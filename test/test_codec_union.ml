@@ -1,10 +1,8 @@
-(* Tests for codec.ml: unions dispatched on an earlier field. *)
-
 open Wire
 open Test_helpers
 
-(* The shape of the request: a tag, a field that is not the union, then the
-   union, then a field after it to pin the offsets. *)
+(* A tag, a field that is not the union, the union, and a field after it that
+   pins the offsets. *)
 
 type payload =
   [ `Ping of UInt16.t | `Data of UInt32.t | `Other of UInt8.t * UInt8.t ]
@@ -223,10 +221,9 @@ let test_projection () =
         Alcotest.failf "missing %S in:@.%s" sub out)
     [ "casetype _UnionBody"; "UINT8 tag"; "UnionBody(Kind) Body" ]
 
-(* A union whose case bodies are sized by the field before its tag, as an ITCH
-   message is by its length: the explicit case takes [Length] bytes, the
-   default [Length - 1]. The casetype's declaration takes [Length] after the
-   tag, and the default's body is declared on its own, under [Length >= 1]. *)
+(* Case bodies sized by the field before the tag, as an ITCH message is by its
+   length: the explicit case takes [Length] bytes, and the default takes
+   [Length - 1], declared on its own under [Length >= 1]. *)
 type sized = [ `Known of string | `Other of UInt8.t * string ]
 
 let sized_codec ~length =

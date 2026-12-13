@@ -1,20 +1,12 @@
-(* Tests for codec.ml: API misuse and accessor contracts. *)
-
 open Wire
 open Wire.Private.Everparse.Raw
 open Test_helpers
 
-(* -- API misuse / safety tests -- *)
+(* API misuse / safety tests *)
 
-(* A description that cannot be decoded or encoded whatever the input is a
-   programmer error, and [wire.mli] says so: it "raises [Invalid_argument], the
-   same way encoding does". Eighteen sites raised [Failure] instead, thirteen of
-   them reachable from a public entry point, which no documented caller has any
-   reason to catch and which a [Codec.encode] caller cannot tell apart from a
-   bug in the library. The evidence that the code was wrong rather than the doc
-   is next door: an unbound field ref in a size expression already raised
-   [Invalid_argument] while the same ref in a where clause raised [Failure].
-   Every reachable site gets a case, so one that regresses names itself. *)
+(* A description that no input can decode or encode is a programmer error:
+   each entry point that meets one raises [Invalid_argument], never
+   [Failure]. *)
 
 type misuse_v = A of UInt8.t | B of UInt8.t | Other of int
 
@@ -106,12 +98,9 @@ let test_undecodable_description_is_invalid_argument () =
                  ]) );
     ]
 
-(* [Codec.size] answers how many bytes [Codec.encode] will write, and a
-   caller sizes its buffer from that answer. For a casetype value no case
-   projects there are no such bytes: encode refuses it. Answering with the tag
-   width instead sent the caller off to allocate for a write that cannot happen
-   and meet the refusal one line later, so the two must refuse the same value in
-   the same words. *)
+(* A caller sizes its buffer with [Codec.size] before it encodes, so
+   [Codec.size] refuses a casetype value no case projects with the message
+   [Codec.encode] gives. *)
 let invalid_argument_message f =
   match f () with () -> None | exception Invalid_argument m -> Some m
 
@@ -140,8 +129,6 @@ let test_size_of_value_refuses_unmatched_case () =
     "and encode wrote exactly those bytes" "\002\009" (Bytes.sub_string buf 0 n)
 
 let test_get_field_notin_codec () =
-  (* View.get with a field that was never added to this codec raises
-     Invalid_argument *)
   let cf_x = Codec.(Field.v "x" uint8 $ fun v -> v) in
   let cf_y = Codec.(Field.v "y" uint8 $ fun v -> v) in
   let codec = Codec.v "OnlyX" (fun v -> v) [ cf_x ] in
@@ -157,7 +144,6 @@ let test_get_field_notin_codec () =
         (Re.execp (Re.compile (Re.str "OnlyX")) msg)
 
 let test_set_field_notin_codec () =
-  (* View.set with a field not in the codec raises Invalid_argument *)
   let cf_x = Codec.(Field.v "x" uint8 $ fun v -> v) in
   let cf_y = Codec.(Field.v "y" uint8 $ fun v -> v) in
   let codec = Codec.v "OnlyX2" (fun v -> v) [ cf_x ] in
@@ -240,7 +226,6 @@ let test_foreign_env_codec_operations () =
       Codec.decode ~env:env_a codec_c buf ~off:0)
 
 let test_env_from_wrong_codec () =
-  (* Using env from codec1 with check ~env on codec2 *)
   let out1 = Param.output "out_wrong" uint8 in
   let f_ref = Field.v "v" uint8 in
   let cf_v1 =
@@ -259,8 +244,6 @@ let test_env_from_wrong_codec () =
       accepts ~env:env1 codec2 buf 0)
 
 let test_env_wrongcodec_with_action () =
-  (* Using env from a different codec with an action field.
-     The env has too few param slots -- check raises Invalid_argument. *)
   let out = Param.output "out_oob" uint8 in
   let f_ref = Field.v "v" uint8 in
   let cf_v =
@@ -271,7 +254,6 @@ let test_env_wrongcodec_with_action () =
       $ fun v -> v)
   in
   let codec_with_action = Codec.v "WithAct" (fun v -> v) [ cf_v ] in
-  (* codec_empty has zero params, so its env has slots = [||] *)
   let cf_w = Codec.(Field.v "w" uint8 $ fun v -> v) in
   let codec_empty = Codec.v "NoParams" (fun v -> v) [ cf_w ] in
   let wrong_env = Codec.env codec_empty in
@@ -283,7 +265,6 @@ let test_env_wrongcodec_with_action () =
         (Re.execp (Re.compile (Re.str "WithAct")) msg)
 
 let test_decode_short_buffer () =
-  (* Decode with buffer shorter than wire_size *)
   let cf_x = Codec.(Field.v "x" uint16be $ fun v -> v) in
   let codec = Codec.v "Short" (fun v -> v) [ cf_x ] in
   let buf = Bytes.of_string "\x42" in
@@ -293,7 +274,6 @@ let test_decode_short_buffer () =
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
 
 let test_encode_short_buffer () =
-  (* Encode into buffer shorter than wire_size *)
   let cf_x = Codec.(Field.v "x" uint16be $ fun v -> v) in
   let codec = Codec.v "ShortEnc" (fun v -> v) [ cf_x ] in
   let buf = Bytes.of_string "\x42" in
@@ -301,7 +281,7 @@ let test_encode_short_buffer () =
   | () -> Alcotest.fail "expected error for short buffer"
   | exception Invalid_argument _ -> ()
 
-(* -- Accessor and container contracts -- *)
+(* Accessor and container contracts *)
 
 (* [View.set] refuses a value that breaks a constraint and leaves the buffer
    unchanged. A sub-codec field writes the whole sub-record and checks it
@@ -326,9 +306,8 @@ let test_set_refusal_leaves_buffer_untouched () =
   Alcotest.(check string)
     "an accepted set still writes" "\x2a" (Bytes.to_string buf)
 
-(* A view had no reader for a statically gated optional and fell through to a
-   bare [Failure], on fields [Codec.decode] reads without trouble. Check
-   both flavours and both gates against what decode returns. *)
+(* A view reads a statically gated [optional] and [optional_or], gate on and
+   off, as [Codec.decode] does. *)
 let test_view_static_optional_agrees_with_decode () =
   let f_len =
     Field.optional_or "Len" ~present:(Expr.bool true) ~default:UInt8.zero uint8
@@ -368,10 +347,8 @@ let test_view_static_optional_agrees_with_decode () =
     "optional_or, gate off is the default" (UInt8.to_int or_off)
     (UInt8.to_int (read cf_or_off));
   Alcotest.(check string) "span sized by the optional_or" "abc" (read cf_data);
-  (* And the matching setter, so a field a view reads is one it can
-     write. The absent gates own no bytes, so writing them moves nothing; a
-     value of an absent [optional_or] takes a byte the record does not give
-     it. *)
+  (* An absent gate owns no bytes, so writing it moves nothing, and a value
+     for an absent [optional_or] has no byte to go in. *)
   setter c cf_on buf 0 (Some (UInt8.v 5));
   setter c cf_off buf 0 None;
   (match
@@ -410,11 +387,10 @@ let test_view_dynamic_optional_agrees_with_decode () =
         (Option.map UInt16.to_int (read buf 0)))
     [ "\x01\x12\x34"; "\x00" ]
 
-(* A [repeat] element whose decoder runs to the end of the buffer cannot be
-   iterated: the first element takes the whole budget, so anything the encoder
-   writes past it is bytes the decoder (and the EverParse validator built from
-   the same schema) refuses. The greedy tail counts whether it is the element's
-   own last field or sits at the end of a sub-codec the element ends with. *)
+(* A [repeat] element that reads to the end of the buffer takes the whole
+   budget, so no second element can follow it and the repeat is refused,
+   whether the greedy tail is the element's last field or ends its last
+   sub-codec. *)
 let test_repeat_rejects_nested_greedy_element () =
   let pad =
     Codec.v "PadTail"
@@ -434,9 +410,8 @@ let test_repeat_rejects_nested_greedy_element () =
     (raises_invalid (fun () ->
          Field.repeat "items" ~size:(int 12) (codec greedy_elem)))
 
-(* The control for the rejection above: give the same element a bounded tail
-   and it is self-delimiting again, so the repeat builds and more than one
-   element survives the round trip. *)
+(* The control: with a bounded tail the element delimits itself, so the repeat
+   builds and two elements round-trip. *)
 let test_repeat_bounded_element_roundtrips () =
   let bounded =
     Codec.v "PadFixed"
@@ -508,8 +483,8 @@ let test_encode_impure_byte_array_getter () =
     | exception Invalid_argument _ -> ()
   done
 
-(* What [decode], [validate] and [check] make of the same bytes: each one
-   accepts them or each one refuses. *)
+(* [Codec.decode], [View.check] and [accepts] all accept the same bytes or all
+   refuse them. *)
 let check_entry_points_agree (type r) what (c : r Codec.t) bytes =
   let buf = Bytes.of_string bytes in
   let verdict f =
@@ -552,10 +527,10 @@ let test_fixed_after_span_fits () =
     (byte_array ~size:(int 4));
   after_span "array then scalar" (byte_array ~size:(Field.ref len)) uint32be
 
-(* Every decode entry point checks before it reads, as [validate] does: a
-   fresh codec's first decode, a later one, one with [~consume:`All] and one
-   with an env all report [validate]'s first failure, here [a]'s constraint at
-   byte 0 rather than [b]'s enum at byte 1. *)
+(* Every decode entry point checks before it reads: the first and a later
+   decode, one with [~consume:`All] and one with an env all report
+   [View.check]'s first failure, [a]'s constraint at byte 0 and not [b]'s enum
+   at byte 1. *)
 let test_decode_reports_validate_first_failure () =
   let c =
     Codec.v "CheckFirst"
@@ -588,10 +563,8 @@ let test_decode_reports_validate_first_failure () =
     "with an env" validated
     (error "with an env" (Codec.decode ~env:(Codec.env c) c buf ~off:0))
 
-(* A codec with params checks before it reads too: its decode reports
-   [validate]'s first failure, [a]'s constraint at byte 0 rather than [b]'s
-   enum at byte 1, and runs a [map] decoder only on a record that passes, once
-   per field. *)
+(* The same with params, and a [map] decoder runs only on a record that passes,
+   once per field. *)
 let test_decode_params_reports_validate_first_failure () =
   let limit = Param.input "limit" uint8 in
   let f_a =
@@ -664,7 +637,7 @@ let test_negative_literal_region_raises () =
 
 (* A size the header decides can come out negative or run past the buffer, in
    a [byte_array], a [uint_var] or a [nested] region, with or without a field
-   after it: [validate] refuses what [decode] refuses. *)
+   after it: [View.check] refuses what [Codec.decode] refuses. *)
 let test_validate_data_sized_fields () =
   let agree what c bytes =
     let buf = Bytes.of_string bytes in
@@ -708,12 +681,12 @@ let test_validate_data_sized_fields () =
   in
   let check what typ =
     let alone, followed, rest = sized what typ in
-    (* [n] is 1, so [n - 4] is negative *)
+    (* [n] is 1, so [n - 4] is negative. *)
     agree (what ^ " negative") alone "\x01\x00\x00\x00\x00\x00\x00\x00";
     agree
       (what ^ " negative, then a field")
       followed "\x01\x00\x00\x00\x00\x00\x00\x00";
-    (* [n] is 40, so [n - 4] runs past the 8-byte buffer *)
+    (* [n] is 40, so [n - 4] runs past the 8-byte buffer. *)
     agree (what ^ " past the end") alone "\x28\x00\x00\x00\x00\x00\x00\x00";
     agree
       (what ^ " past the end, then a field")
@@ -729,7 +702,7 @@ let test_validate_data_sized_fields () =
   check "ByteArray" (byte_array ~size);
   check "UintVar" (uint_var size);
   check "Nested" (nested ~size uint8);
-  (* an empty region cannot hold a 2-byte value *)
+  (* An empty region cannot hold a 2-byte value. *)
   let alone, followed, rest =
     sized "NestedEmpty" (nested ~size:(int 0) uint16be)
   in

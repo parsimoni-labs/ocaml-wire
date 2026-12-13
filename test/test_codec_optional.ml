@@ -1,14 +1,10 @@
-(* Tests for codec.ml: optional fields. *)
-
 open Wire
 open Test_helpers
 
-(* -- Nested: Optional typ: conditional field presence --
-   [opt_record], [opt_codec], [opt_codec_present], [opt_codec_absent] live
-   in {!Test_helpers}. *)
+(* Fields present on a condition. [opt_record], [opt_codec], [opt_codec_present]
+   and [opt_codec_absent] are in {!Test_helpers}. *)
 
 let test_optional_present_decode () =
-  (* hdr(1) + payload(2) + trail(1) = 4 bytes *)
   let buf = Bytes.create 4 in
   Bytes.set_uint8 buf 0 0xAA;
   Bytes.set_uint16_be buf 1 0x1234;
@@ -21,7 +17,6 @@ let test_optional_present_decode () =
   Alcotest.(check int) "trail" 0xBB (UInt8.to_int r.trail)
 
 let test_optional_absent_decode () =
-  (* hdr(1) + trail(1) = 2 bytes (no payload) *)
   let buf = Bytes.create 2 in
   Bytes.set_uint8 buf 0 0xAA;
   Bytes.set_uint8 buf 1 0xBB;
@@ -99,9 +94,8 @@ let test_optional_absent_roundtrip () =
     (UInt8.to_int original.trail)
     (UInt8.to_int decoded.trail)
 
-(* A byte_array whose ~size reads an optional_or field. The size expression
-   reads the optional_or's present-or-default value, so encode and decode agree
-   on the span length. *)
+(* A [byte_array] sized by an [optional_or] reads its value or its default, so
+   encode and decode agree on the size. *)
 let test_bytearray_sized_by_optional_or () =
   let f_gate = Field.v "gate" uint8 in
   let f_len =
@@ -160,7 +154,6 @@ let opt_inner_codec ~present =
 
 let test_optional_codec_present () =
   let c = opt_inner_codec ~present:true in
-  (* hdr(1) + inner(3) + trail(1) = 5 bytes *)
   let buf = Bytes.create 5 in
   Bytes.set_uint8 buf 0 0xAA;
   Bytes.set_uint8 buf 1 0x42;
@@ -177,7 +170,6 @@ let test_optional_codec_present () =
 
 let test_optional_codec_absent () =
   let c = opt_inner_codec ~present:false in
-  (* hdr(1) + trail(1) = 2 bytes *)
   let buf = Bytes.create 2 in
   Bytes.set_uint8 buf 0 0xAA;
   Bytes.set_uint8 buf 1 0xBB;
@@ -209,7 +201,6 @@ let multi_opt_codec ~ocf ~fecf =
 
 let test_optional_both_present () =
   let c = multi_opt_codec ~ocf:true ~fecf:true in
-  (* data(2) + ocf(4) + fecf(2) = 8 *)
   let buf = Bytes.create 8 in
   Bytes.set_uint16_be buf 0 0x1111;
   Bytes.set_int32_be buf 2 0x22222222l;
@@ -225,7 +216,6 @@ let test_optional_both_present () =
 
 let test_optional_both_absent () =
   let c = multi_opt_codec ~ocf:false ~fecf:false in
-  (* data(2) only *)
   let buf = Bytes.create 2 in
   Bytes.set_uint16_be buf 0 0x1111;
   let r = decode_ok (Codec.decode c buf ~off:0) in
@@ -235,7 +225,6 @@ let test_optional_both_absent () =
 
 let test_optional_mixed () =
   let c = multi_opt_codec ~ocf:true ~fecf:false in
-  (* data(2) + ocf(4) = 6 *)
   let buf = Bytes.create 6 in
   Bytes.set_uint16_be buf 0 0x1111;
   Bytes.set_int32_be buf 2 0x22222222l;
@@ -246,7 +235,7 @@ let test_optional_mixed () =
     (Option.map UInt32.to_int r.ocf);
   Alcotest.(check (option int)) "fecf" None (Option.map UInt16.to_int r.fecf)
 
-(* Dynamic optional: presence determined by a previously-parsed field. *)
+(* Presence decided by an earlier field. *)
 
 type dyn_opt = { flags : UInt8.t; payload : UInt16.t option; trail : UInt8.t }
 
@@ -267,7 +256,7 @@ let dyn_opt_codec =
       ]
 
 let test_dyn_opt_present () =
-  (* flags=1 -> payload present. Layout: [01] [12 34] [FF] *)
+  (* Layout: [01] [12 34] [FF] *)
   let buf = Bytes.create 4 in
   Bytes.set_uint8 buf 0 1;
   Bytes.set_uint16_be buf 1 0x1234;
@@ -280,7 +269,7 @@ let test_dyn_opt_present () =
   Alcotest.(check int) "trail" 0xFF (UInt8.to_int r.trail)
 
 let test_dyn_opt_absent () =
-  (* flags=0 -> payload absent. Layout: [00] [FF] *)
+  (* Layout: [00] [FF] *)
   let buf = Bytes.create 2 in
   Bytes.set_uint8 buf 0 0;
   Bytes.set_uint8 buf 1 0xFF;
@@ -381,9 +370,8 @@ let test_encode_totality () =
   check_exact "absent"
     { flags = UInt8.v 0; payload = None; trail = UInt8.v 0xEE }
 
-(* Dynamic optional via Field.ref on a bool field -- the TM frame pattern.
-   Field.ref now accepts 'a t, so a bool field created with [bit] can be
-   referenced directly in expressions. *)
+(* Presence decided by a [bit] field, as the OCF flag of a TM frame decides its
+   OCF. *)
 
 type tm_opt = {
   ocf_flag : bool;
@@ -434,11 +422,7 @@ let test_dyn_opt_anyref_absent () =
   Alcotest.(check (option int)) "ocf" None (Option.map UInt32.to_int r.ocf);
   Alcotest.(check int) "trail" 0xFF (UInt8.to_int r.trail)
 
-(* -- Predicates with bitwise/shift/mod operators in [optional] --
-   Reproduces the silent miscompile where [compile_bool_expr]'s
-   [try_compile_int_reader] fell back to [fun _ -> true] for any
-   predicate using [Land] / [Lor] / [Lsr] / [Mod] / [Cast] / etc.,
-   so a high-bit-gated optional would always read its payload. *)
+(* Presence decided by bitwise, shift and mod operators *)
 
 type bit_gated = { flags : UInt8.t; body : UInt8.t option }
 
@@ -491,9 +475,8 @@ let test_optional_lor_predicate () =
     ~present_buf:"\x01\x2A" ~present_label:"lor matches" ~absent_buf:"\xFF"
     ~absent_label:"lor no match"
 
-(* [Field.ref] on an [optional] field reads the inner value, not 0: the
-   int_array slot is populated for [Optional] fields, so a constraint or size
-   expression referring to the optional sees the real value. *)
+(* [Field.ref] on an [optional] field reads its value, so a constraint over it
+   sees the value and not 0. *)
 
 type ref_opt = { x : UInt8.t option; check : UInt8.t }
 
@@ -508,9 +491,6 @@ let ref_opt_codec =
     Codec.[ (f_ro_x $ fun r -> r.x); (f_check $ fun r -> r.check) ]
 
 let test_field_ref_through_optional () =
-  (* x=0x80 (present); the constraint reads ref(x) and asserts it's
-     non-zero. With the populate bug, ref(x) read 0 and the constraint
-     failed; with the fix it reads 0x80 and the decode succeeds. *)
   let buf = Bytes.of_string "\x80\x7F" in
   let r = decode_ok (Codec.decode ref_opt_codec buf ~off:0) in
   Alcotest.(check (option int)) "x" (Some 0x80) (Option.map UInt8.to_int r.x);

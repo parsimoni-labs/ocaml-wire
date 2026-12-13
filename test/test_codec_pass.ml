@@ -1,13 +1,8 @@
-(* Tests for codec.ml: the check pass, and the order and cost of reads and writes. *)
-
 open Wire
 open Test_helpers
 
-(* A codec with no checks (plain scalars and byte spans) must check without
-   allocating more than the view it answers: a hot read path checks a header
-   then reads fields zero-copy, so a per-check allocation that grows with the
-   codec turns an O(log N) seek into O(N log N) garbage. The check runs the
-   structural bounds check but no validator pass. *)
+(* [View.check] of a codec without checks (plain scalars and byte spans) runs
+   the bounds check and no validator pass, and allocates only its view. *)
 let test_validate_check_free_no_alloc () =
   skip_unless_gc_counters ();
   let c =
@@ -23,7 +18,6 @@ let test_validate_check_free_no_alloc () =
   let one = Codec.v "One" Fun.id Codec.[ Field.v "x" uint8 $ Fun.id ] in
   let words c buf =
     ignore (decode_ok (View.check c buf ~off:0));
-    (* warm up any one-time setup *)
     let n = 100_000 in
     let before = Gc.minor_words () in
     for _ = 1 to n do
@@ -138,9 +132,8 @@ let test_decode_offset_out_of_range () =
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "decode at max_int - 1: expected an error"
 
-(* A literal size is a byte count. A negative one used to shrink the span
-   [decode] checks before its unchecked reads, so the fields in front of it were
-   read past the end of the buffer. *)
+(* A literal size is a byte count: a negative one, or one past the largest
+   string, is refused when the type is built. *)
 let test_literal_size_is_a_byte_count () =
   let check name f = Alcotest.(check bool) name true (raises_invalid f) in
   let big = Sys.max_string_length + 1 in
@@ -960,7 +953,7 @@ let test_layout_gated_optional () =
   | Error _ -> ()
 
 (* Fields are read in declaration order, so the first field whose decoding
-   fails is the one reported. Nine fields used to be read last to first. *)
+   fails is the one reported. *)
 let test_decode_reads_in_order () =
   let seen = ref [] in
   let f i =
@@ -984,17 +977,10 @@ let test_decode_reads_in_order () =
     [ 1; 2; 3; 4; 5; 6; 7; 8; 9 ]
     (List.rev !seen)
 
-(* A compiled validator keeps a per-domain scratch, and the cost of reaching it
-   on a domain that has not decoded yet must not track how many validators the
-   program ever built. It used to: each validator minted its own
-   [Domain.DLS.new_key], and a domain sizes its DLS array from the global key
-   counter, so the first validate on a fresh domain paid about one word per key
-   ever created. Measured here at 10,000 validators it was 32,792 words, and at
-   50,000 it was 131,096, about 1 MB, charged to domains that never decode.
-
-   [Gc.minor_words] cannot see this. The array is large enough to be allocated
-   straight into the major heap, so read [Gc.allocated_bytes], which counts
-   both. *)
+(* A domain sizes its DLS array from the global count of [Domain.DLS] keys,
+   so the first check on a fresh domain must not allocate in proportion to the
+   number of validators built. [Gc.allocated_bytes] counts that array, which
+   goes straight to the major heap where [Gc.minor_words] misses it. *)
 let test_fresh_domain_validate_flat_in_validator_count () =
   skip_unless_gc_counters ();
   let mk name =

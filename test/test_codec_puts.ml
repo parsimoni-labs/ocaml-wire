@@ -1,5 +1,5 @@
-(* Tests of the writes of a fixed record from its puts: each fast path writes
-   what the general encoder writes, and refuses what it refuses. *)
+(* Each fast path of a fixed-size encode writes what the general encoder
+   writes, and refuses what it refuses. *)
 
 open Wire
 
@@ -24,10 +24,9 @@ let refused codec x ~size =
   | () -> Alcotest.failf "a value too wide for its field was encoded"
   | exception Invalid_argument _ -> Bytes.to_string buf
 
-(* A record of at most 7 bytes of big-endian integers and bitfields, a 32-bit
-   word's among them, is put together in one int: it writes what the general
-   encoder writes, and a bitfield value too wide for its field is refused
-   before any byte is written. *)
+(* A record of at most 7 bytes of big-endian integers and bitfields, one of
+   them in a 32-bit word, is put together in one int; a bitfield value too wide
+   for its field is refused before any byte is written. *)
 let test_word_encode () =
   let open Codec in
   let a = Field.v "a" (bits ~width:3 U32be) $ fun (a, _, _, _, _, _) -> a in
@@ -87,10 +86,9 @@ let test_staged_bits32 () =
     ];
   ignore (refused codec (0, 0, UInt8.v 0, 0x10000, 0) ~size:9 : string)
 
-(* A bit, a map of a 32-bit word's bitfield or of a byte's, has the put of
-   the field it maps: a word of bits and maps encodes as one word, as CLCW's
-   lockout, wait and retransmit do, and writes what the general encoder
-   writes. *)
+(* A [bit] or a [map] over a bitfield has the put of the field it maps, so a
+   word of bits and maps, as CLCW's lockout, wait and retransmit flags, encodes
+   as one word. *)
 let test_word_encode_bits () =
   let open Codec in
   let a = Field.v "a" (bits ~width:4 U32be) $ fun (a, _, _, _, _) -> a in

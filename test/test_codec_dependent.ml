@@ -1,9 +1,7 @@
-(* Tests for codec.ml: dependent sizes and Field.ref expressions. *)
-
 open Wire
 open Test_helpers
 
-(* -- Dependent-size byte_slice tests -- *)
+(* Dependent-size byte_slice tests *)
 
 type dep_slice_record = { length : UInt16.t; payload : Bs.t }
 
@@ -18,7 +16,6 @@ let dep_slice_codec =
     [ cf_ds_length; cf_ds_payload ]
 
 let test_dep_bslice_decode_empty () =
-  (* length=0, no payload bytes *)
   let buf = Bytes.create 2 in
   Bytes.set_uint16_be buf 0 0;
   let r = decode_ok (Codec.decode dep_slice_codec buf ~off:0) in
@@ -26,7 +23,6 @@ let test_dep_bslice_decode_empty () =
   Alcotest.(check int) "payload length" 0 (Bs.length r.payload)
 
 let test_dep_bslice_decode_4 () =
-  (* length=4, 4 payload bytes *)
   let buf = Bytes.create 6 in
   Bytes.set_uint16_be buf 0 4;
   Bytes.set_uint8 buf 2 0xAA;
@@ -45,7 +41,6 @@ let test_dep_bslice_decode_4 () =
     (Bytes.get_uint8 (Bs.bytes r.payload) (Bs.first r.payload + 3))
 
 let test_dep_bslice_decode_100 () =
-  (* length=100, 100 payload bytes *)
   let buf = Bytes.create 102 in
   Bytes.set_uint16_be buf 0 100;
   for i = 0 to 99 do
@@ -59,16 +54,13 @@ let test_dep_bslice_decode_100 () =
     (Bytes.get_uint8 (Bs.bytes r.payload) (Bs.first r.payload + 50))
 
 let test_dep_bslice_roundtrip () =
-  (* encode then decode: 2 bytes length + 4 bytes payload = 6 total *)
   let payload_data = Bytes.of_string "\x01\x02\x03\x04" in
   let original =
     { length = UInt16.v 4; payload = Bs.make payload_data ~first:0 ~length:4 }
   in
   let buf = Bytes.create 6 in
   Codec.encode dep_slice_codec original buf ~off:0;
-  (* Verify encoded length field *)
   Alcotest.(check int) "encoded length field" 4 (Bytes.get_uint16_be buf 0);
-  (* Verify wire_size_at reads the buffer correctly *)
   Alcotest.(check int)
     "wire_size_at" 6
     (decode_ok (Codec.size_at dep_slice_codec buf ~off:0));
@@ -114,7 +106,7 @@ let test_dep_bslice_get_length () =
     "get length" 42
     (UInt16.to_int ((reader dep_slice_codec cf_ds_length) buf 0))
 
-(* -- Dependent-size byte_array tests -- *)
+(* Dependent-size byte_array tests *)
 
 type dep_array_record = { length : UInt16.t; payload : string }
 
@@ -151,7 +143,7 @@ let test_dep_byte_array_get () =
   let payload = (reader dep_array_codec cf_da_payload) buf 0 in
   Alcotest.(check string) "get payload" "xyz" payload
 
-(* -- Fixed field after variable field tests -- *)
+(* Fixed field after variable field tests *)
 
 type trailer_record = { length : UInt16.t; payload : Bs.t; checksum : UInt16.t }
 
@@ -222,7 +214,7 @@ let test_dep_trailer_roundtrip () =
   Alcotest.(check int) "rt payload len" 2 (Bs.length decoded.payload);
   Alcotest.(check int) "rt checksum" 0x1234 (UInt16.to_int decoded.checksum)
 
-(* -- size API for variable codecs -- *)
+(* size API for variable codecs *)
 
 let test_dep_wire_size_metadata () =
   Alcotest.(check (option int))
@@ -237,43 +229,36 @@ let test_dep_wire_size_metadata () =
   Alcotest.(check int) "fixed min size" 7 (Codec.min_size simple_record_codec)
 
 let test_dep_min_wire_size () =
-  (* min_size for dep_slice_codec: just uint16be = 2 *)
   Alcotest.(check int) "dep_slice min" 2 (Codec.min_size dep_slice_codec);
-  (* min_size for trailer_codec: uint16be + uint16be = 4 (variable payload excluded) *)
+  (* The minimum size counts the variable payload as empty. *)
   Alcotest.(check int) "trailer min" 4 (Codec.min_size trailer_codec);
-  (* min_size for fixed codec equals wire_size *)
   Alcotest.(check int)
     "fixed min"
     (Codec.min_size simple_record_codec)
     (Codec.min_size simple_record_codec)
 
 let test_dep_compute_wire_size () =
-  (* dep_slice: length=4 -> total = 2 + 4 = 6 *)
   let buf = Bytes.create 6 in
   Bytes.set_uint16_be buf 0 4;
   Alcotest.(check int)
     "dep_slice compute" 6
     (decode_ok (Codec.size_at dep_slice_codec buf ~off:0));
-  (* dep_slice: length=0 -> total = 2 + 0 = 2 *)
   Bytes.set_uint16_be buf 0 0;
   Alcotest.(check int)
     "dep_slice compute 0" 2
     (decode_ok (Codec.size_at dep_slice_codec buf ~off:0));
-  (* trailer: length=3 -> total = 2 + 3 + 2 = 7 *)
   let buf2 = Bytes.create 7 in
   Bytes.set_uint16_be buf2 0 3;
   Alcotest.(check int)
     "trailer compute" 7
     (decode_ok (Codec.size_at trailer_codec buf2 ~off:0));
-  (* fixed codec: compute returns fixed size without reading buffer *)
   Alcotest.(check int)
     "fixed compute"
     (Codec.min_size simple_record_codec)
     (decode_ok (Codec.size_at simple_record_codec (Bytes.create 7) ~off:0))
 
-(* [size_at] reads a record's sizes from the buffer, so bytes that hold
-   no size are input: it answers the end-of-input error of the bytes it reads
-   a size from, and raises [Invalid_argument] only on a negative offset. *)
+(* [size_at] returns the end-of-input error of a size the buffer cuts, and
+   raises [Invalid_argument] only on a negative offset. *)
 let test_dep_wire_size_at_bad_bytes () =
   let error = Alcotest.testable Error.pp Error.equal in
   let answers name codec buf off ~expected =
@@ -295,10 +280,9 @@ let test_dep_wire_size_at_bad_bytes () =
   | _ -> Alcotest.fail "a negative offset answered a size"
   | exception Invalid_argument _ -> ()
 
-(* -- Field.ref expression tests -- *)
+(* Field.ref expression tests *)
 
 let test_dep_codec_ref () =
-  (* Field.ref produces a valid expression used as byte_slice size *)
   let f_len = Field.v "Len" uint8 in
   let f_data = Field.v "Data" (byte_slice ~size:(Field.ref f_len)) in
   let cf_len = Codec.(f_len $ fun (l, _) -> l) in
@@ -306,7 +290,6 @@ let test_dep_codec_ref () =
   let codec =
     Codec.v "RefTest" (fun len data -> (len, data)) [ cf_len; cf_data ]
   in
-  (* buf: [len=5] [5 bytes payload] *)
   let buf = Bytes.create 6 in
   Bytes.set_uint8 buf 0 5;
   for i = 0 to 4 do
@@ -361,7 +344,6 @@ let test_where_arithmetic_overflow_offset () =
   Alcotest.(check bool) "a + b = 510" true (ok "\255\255")
 
 let test_dep_ref_size_eval () =
-  (* Test that the size expression is evaluated correctly for wire_size_at *)
   let f_sz = Field.v "Size" uint8 in
   let f_body = Field.v "Body" (byte_slice ~size:(Field.ref f_sz)) in
   let cf_sz = Codec.(f_sz $ fun (s, _) -> s) in
@@ -410,9 +392,9 @@ let test_int64_field_constraint_rejects_negative_zero () =
   | Error { Error.kind = Constraint_failed _; _ } -> ()
   | Error e -> Alcotest.failf "expected Constraint_failed, got %a" Error.pp e
 
-(* The bsdiff seek: a sign-magnitude uint64 decoded through a map, whose
-   magnitude must fit a native int. Exercises an int64 mask ([land64]) over a
-   map'd field: the constraint reads the raw pre-map word. *)
+(* A sign-magnitude [uint64] seek, as bsdiff writes it, decoded through a map:
+   the [land64] mask of the constraint reads the word before the map, and the
+   magnitude must fit a native int. *)
 let mask_seek_codec =
   let f_seek =
     Field.v "Seek" (map ~decode:Fun.id ~encode:Fun.id uint64be)
@@ -441,9 +423,8 @@ let test_int64_mask_constraint_over_map () =
   (* magnitude too big: bit 62 set, and all-ones *)
   List.iter reject [ 0x4000_0000_0000_0000L; Int64.max_int ]
 
-(* A plain int-kind [~where] on a uint64 field must still read the
-   field value, not an unpopulated zero slot: an out-of-range value has to be
-   rejected, or the bound is silently vacuous. *)
+(* An int-kind [~where] on a [uint64] field reads the field's value, so a value
+   out of the bound is rejected. *)
 let test_uint64_int_ref_constraint_enforced () =
   let f =
     Field.v "Len" uint64be ~where:(fun self -> Expr.(Field.ref self <= int 10))
@@ -462,10 +443,9 @@ let test_uint64_int_ref_constraint_enforced () =
   | Error { Error.kind = Constraint_failed _; _ } -> ()
   | Error e -> Alcotest.failf "expected Constraint_failed, got %a" Error.pp e
 
-(* -- struct_of_codec for variable-size codecs -- *)
+(* struct_of_codec for variable-size codecs *)
 
 let test_struct_of_dep () =
-  (* struct_of_codec should produce a valid struct for variable-size codecs *)
   let output = render_3d dep_slice_codec in
   Alcotest.(check bool)
     "contains UINT16BE" true
@@ -481,7 +461,7 @@ let test_struct_of_dep_trailer () =
     "contains Checksum" true
     (contains ~sub:"Checksum" output)
 
-(* -- sizeof_this / field_pos in codec -- *)
+(* sizeof_this / field_pos in codec *)
 
 type pos_record = { pa : UInt8.t; pb : UInt8.t; pc : UInt8.t }
 
@@ -507,15 +487,13 @@ let test_codec_sizeof_this () =
   let env = Codec.env codec in
   let buf = Bytes.of_string "\x01\x00\x02\x03" in
   let _v = decode_ok (Codec.decode ~env codec buf ~off:0) in
-  (* sizeof_this at field c = 1 (uint8) + 2 (uint16be) = 3 *)
   Alcotest.(check int) "sizeof_this at c" 4 (UInt32.to_int (Param.get env out))
 
-(* [sizeof_this] read by a [where] clause and by each kind of presence
-   condition, with the answer 3d.exe gives: the C of [SzWhere] tests
-   [2U == a], and the C of [SzOptFixed] and [SzOptVar] tests [1U == a], the
-   byte before the optional field. An [optional_or] projects as a plain field,
-   so 3D has no gate to compare; its [sizeof (this)] is the type's size, 3 for
-   [SzOptOrFixed] and 1, the byte before the sized field, for [SzOptOrVar]. *)
+(* [sizeof_this] in a [where] clause and in each kind of presence condition
+   takes the value in 3d.exe's C: 2, the record's size, in [SzWhere]; 1, the
+   byte before the optional field, in [SzOptFixed] and [SzOptVar]; and, as an
+   [optional_or] projects as a plain field, 3 in [SzOptOrFixed] and 1 in
+   [SzOptOrVar]. *)
 let sz_a = Field.v "a" uint8
 
 let sz_where =
