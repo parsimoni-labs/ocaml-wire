@@ -7,6 +7,7 @@ type t = int64
 let compare = Int64.unsigned_compare
 let equal = Int64.equal
 let zero = 0L
+let min_int = 0L
 let max_int = -1L
 
 (* Unsigned decimal: past [Int64.max_int] the carrier is negative, so the

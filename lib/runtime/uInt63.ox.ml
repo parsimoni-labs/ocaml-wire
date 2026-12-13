@@ -21,6 +21,12 @@ let v n =
 
 let v_opt n = if n < 0 then None else Some (unsafe_of_int n)
 let pp ppf v = Format.pp_print_int ppf (to_int v)
+let zero = unsafe_of_int 0
+let min_int = zero
+let max_int = unsafe_of_int Stdlib.max_int
+let equal a b = Int.equal (to_int a) (to_int b)
+let compare a b = Int.compare (to_int a) (to_int b)
+let to_int_opt v = Some (to_int v)
 
 let check_encode ~size v =
   let v = to_int v in

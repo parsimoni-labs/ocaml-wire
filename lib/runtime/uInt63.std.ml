@@ -10,6 +10,11 @@ module I = Optint.Int63
 type t = I.t
 
 let pp = I.pp
+let zero = I.zero
+let min_int = I.zero
+let max_int = I.max_int
+let equal = I.equal
+let compare = I.compare
 
 let int_eq : (t, int) Type.eq option =
   match I.is_immediate with True -> Some Type.Equal | False -> None
@@ -29,6 +34,11 @@ let check_encode ~size v =
      ^ string_of_int size ^ "-byte field")
 
 let to_int = I.to_int
+
+let to_int_opt v =
+  let n = I.to_int v in
+  if I.equal (I.of_int n) v then Some n else None
+
 let unsafe_of_int = I.of_int
 
 (* Every non-negative [int] is in range: the native [int] is at most 63 bits

@@ -19,6 +19,9 @@ val pp : Format.formatter -> t -> unit
 val zero : t
 (** [zero] is 0. *)
 
+val min_int : t
+(** [min_int] is 0, the smallest value an 8-byte unsigned field holds. *)
+
 val max_int : t
 (** [max_int] is 2{^ 64} - 1, the largest value an 8-byte unsigned field holds.
 *)

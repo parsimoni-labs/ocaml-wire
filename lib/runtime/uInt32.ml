@@ -105,6 +105,9 @@ let of_int32 (n : int32) : t =
   | True -> Int32.to_int n land mask32
   | False -> n
 
+let min_int = zero
+let max_int = of_int32 (-1l)
+
 let unsafe_le buf off : t =
   match Carrier.is_immediate with
   | True -> Int32.to_int (Unchecked.i32le buf off) land mask32

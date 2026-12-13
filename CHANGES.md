@@ -236,6 +236,10 @@ experimental. everparse-asn1 and evercddl verify them.
 
 - `Wire.UInt63`, the carrier of `uint` and `uint_var` (#672, @samoht)
 
+- Every integer carrier has `zero`, `min_int`, `max_int`, `v`, `v_opt`,
+  `to_int`, `equal`, `compare` and `pp`, and `to_int_opt` where `to_int` can
+  lose bits: `UInt32`, `UInt63` and `UInt64` gain the missing ones (#676, @samoht)
+
 - The size of a case body in `Wire.casetype` or `Field.union` can depend on
   fields read before the casetype, on the codec's parameters or on a
   `sizeof`. For example, the body of an ITCH message is sized by its length

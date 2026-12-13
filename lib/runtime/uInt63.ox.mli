@@ -10,8 +10,29 @@ type t = Optint.Int63.t
 val pp : Format.formatter -> t -> unit @@ portable
 (** Pretty-printer. *)
 
+val zero : t @@ portable
+(** [zero] is 0. *)
+
+val min_int : t @@ portable
+(** [min_int] is 0, the smallest value of the carrier. *)
+
+val max_int : t @@ portable
+(** [max_int] is 2{^ 62} - 1, the largest value of the carrier. *)
+
+val equal : t -> t -> bool @@ portable
+(** [equal a b] is [true] when [a] and [b] are the same value. *)
+
+val compare : t -> t -> int @@ portable
+(** [compare] is the order of the values as integers. *)
+
 val [@zero_alloc] to_int : t -> int @@ portable
-(** [to_int t] is the value as a native [int]. Exact on a 64-bit host. *)
+(** [to_int t] is the value as a native [int]. Exact on a 64-bit host; on a
+    narrower one a value past the native [int] does not fit and is truncated,
+    so prefer {!to_int_opt} across such a boundary. *)
+
+val to_int_opt : t -> int option @@ portable
+(** [to_int_opt t] is the value as a native [int], or [None] where the [int]
+    cannot hold it. *)
 
 val v : int -> t @@ portable
 (** [v n] is [n] as an unsigned 63-bit value. Raises [Invalid_argument] when [n]
