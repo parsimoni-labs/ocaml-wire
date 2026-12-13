@@ -481,7 +481,6 @@ let composite_gens =
     ("casetype_lookup_tag", Pack registry_casetype_lookup_tag);
     ("casetype_u64_tag", Pack registry_casetype_u64_tag);
     ("casetype_keyword_tag", Pack registry_casetype_keyword_tag);
-    ("field_anon", Pack field_anon);
   ]
 
 let param_action_gens =

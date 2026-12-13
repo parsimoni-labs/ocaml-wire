@@ -259,9 +259,13 @@ let check_custom_seq a b c d =
 let raw_len_field = Wire.Private.Types.field "Len" Wire.uint8
 let raw_data_field = Wire.Private.Types.field "Data" Wire.all_bytes
 
+(* Its padding byte is a [Field.anon], which only a struct holds: a codec
+   names every field. *)
 let raw_struct =
-  Wire.Private.Types.struct_ "ApiRaw"
-    [ raw_len_field; Wire.Private.Types.anon_field Wire.uint8; raw_data_field ]
+  let pad =
+    Wire.Private.decl_of_field (Wire.Private.Anon (Wire.Field.anon Wire.uint8))
+  in
+  Wire.Private.Types.struct_ "ApiRaw" [ raw_len_field; pad; raw_data_field ]
 
 let fst5 (a, _, _, _, _) = a
 

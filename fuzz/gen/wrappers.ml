@@ -228,39 +228,6 @@ let repeat_seq ?(name = "_rep_seq") ~bytes inner =
       Wire.Field.repeat_seq "_items" ~seq:Wire.Private.Types.seq_list ~size typ)
     ~bytes inner
 
-let field_anon =
-  let f_a = Wire.Field.v "a" Wire.uint8 in
-  let codec =
-    Wire.Codec.v "_anon"
-      (fun a b -> (a, b))
-      Wire.Codec.
-        [
-          (f_a $ fun (a, _) -> a);
-          (Wire.Field.v "b" Wire.uint8 $ fun (_, b) -> b);
-        ]
-  in
-  let typ = Wire.codec codec in
-  let positive =
-    Alcobar.map
-      Alcobar.[ Alcobar.uint8; Alcobar.uint8 ]
-      (fun a b ->
-        let buf = Bytes.create 2 in
-        Bytes.set_uint8 buf 0 a;
-        Bytes.set_uint8 buf 1 b;
-        ((Wire.UInt8.v a, Wire.UInt8.v b), buf))
-  in
-  {
-    codec;
-    typ;
-    positive;
-    random = bytes_fixed 2;
-    adversarial = bytes_fixed 2;
-    equal = ( = );
-    env = None;
-    fields = [];
-    adversarial_value = None;
-  }
-
 (* A [Param.input] in a [~where]. Each run binds a fresh env, so an
    adversarial can break the constraint without leaking state. *)
 let param_input =

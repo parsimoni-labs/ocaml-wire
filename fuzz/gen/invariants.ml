@@ -151,7 +151,6 @@ let expected_registry_labels =
     "nested_counted";
     "casetype_u8";
     "casetype_u16be_default";
-    "field_anon";
     "action";
     "action_on_act";
     "expr_ops";
