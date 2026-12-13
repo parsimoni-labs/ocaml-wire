@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# merlint's dependencies use wire (nox-git does), and setup-ocaml pins wire
-# in the project switch to the tree under test, so built there they compile
-# against that tree and a change to wire's API breaks the linter's install.
-# merlint gets a switch of its own, which never sees the pin. It reads the
-# project with readers the project's compiler builds; its own compiler is
-# the project's version only so that its dependencies build as they did.
+# Some of merlint's dependencies use wire, and setup-ocaml pins wire in the
+# project switch to the tree under test, where a change to wire's API would
+# break the linter's install. merlint gets a switch of its own, which never
+# sees the pin, on the project's compiler version so that its dependencies
+# build as they do there.
 switch=merlint
 
 if ! opam switch list --short | grep -Fx -- "$switch" >/dev/null; then
