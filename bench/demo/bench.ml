@@ -1,10 +1,5 @@
-(** Wire Codec Benchmark: field-level read/write performance.
-
-    Compares three tiers for accessing fields in binary protocol headers, all
-    derived from the same Wire DSL definition: 1. EverParse C -- verified C
-    validator in a tight C loop 2. OCaml->C FFI -- calling EverParse from OCaml
-    3. Pure OCaml -- Wire.View: check, then read or set (zero-copy field access)
-*)
+(** Field-level benchmark: one field of a header read or written, in the three
+    tiers of {!Bench_lib}. *)
 
 open Bench_lib
 open Demo_bench_cases
