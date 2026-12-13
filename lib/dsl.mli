@@ -1,10 +1,5 @@
-(** Core type definitions for the Wire DSL.
-
-    The GADTs of types, expressions, structs and declarations, their
-    constructors, the parse-error type, and the predicates the constructors
-    check. The 3D lowering ({!Lower_3d}) and printer ({!Pp_3d}), the encode
-    guards ({!Encode_guard}), sizes ({!Layout}) and seeds ({!Seed}) are
-    functions over these definitions; {!Types} re-exports all of them. *)
+(** The Wire DSL: the GADTs of types, expressions, structs and declarations,
+    their constructors and the parse errors. *)
 
 (** Byte order. *)
 type endian = Little | Big
@@ -113,11 +108,6 @@ exception Unwalked
     the {!field-wnames} walk then names it, or, when it raises this too, the
     general decode gives the answer and the error. Internal use. *)
 
-(* The parse-error types are declared here, before {!typ}, so that {!typ}'s own
-   [Where] / [Field] constructors win type-directed disambiguation throughout;
-   the {!predicate} constructors are reached only through a [predicate]-typed
-   context. See {!section:parse-errors} for the exception and helpers. *)
-
 (** Which predicate a {!Constraint_failed} came from. *)
 type predicate = Error.predicate = Where | Field | Action | Per_byte
 
@@ -166,11 +156,9 @@ val check_consumption : consumption -> consumed:int -> available:int -> unit
     diagrams. {!constructor-Lsb_first} places it at bit 0, matching MSVC C
     bit-field packing.
 
-    Bit order is independent of byte order. Every combination of base word and
-    bit order is a valid wire description. When projecting to EverParse 3D, the
-    export layer reverses field declaration order within a bit group if the
-    user's bit order differs from EverParse's native choice for the base; this
-    preserves byte layout in memory and is invisible to the user. *)
+    Bit order is independent of byte order. The 3D projection declares a bit
+    group in reverse when its order is not EverParse's for the base, which keeps
+    the same bytes. *)
 type bit_order = Msb_first | Lsb_first
 
 val equal_bit_order : bit_order -> bit_order -> bool
@@ -178,7 +166,8 @@ val equal_bit_order : bit_order -> bit_order -> bool
 
 (** {1 Sequence builders} *)
 
-(** Builder for sequence accumulation. Existentially hides the builder type. *)
+(** The type for the accumulators an {!constructor-Array} or
+    {!constructor-Repeat} builds its container ['seq] with. *)
 type ('elt, 'seq) seq_map =
   | Seq_map : {
       empty : 'b;
@@ -264,7 +253,11 @@ and _ expr =
   | Lsl : int expr * int expr -> int expr
   | Lsr : int expr * int expr -> int expr
   | Land64 : int64 expr * int64 expr -> int64 expr
+      (** AND of two [int64], for masking a 64-bit field that {!Land} would
+          truncate to the native int. *)
   | Lsr64 : int64 expr * int expr -> int64 expr
+      (** Logical shift right of an [int64], for the high bits of a 64-bit field
+          that {!Lsr} loses on a narrow-int target. *)
   | Eq : 'a expr * 'a expr -> bool expr
   | Ne : 'a expr * 'a expr -> bool expr
   | Lt : 'a expr * 'a expr -> bool expr
@@ -366,6 +359,8 @@ and _ typ =
   | Union : {
       name : string;
       tag : 'k typ;
+          (** The type of the field [on] reads, which the case indices and the
+              3D casetype's parameter have. *)
       on : int expr;
       cases : ('a, 'k) case_branch list;
     }
@@ -380,10 +375,12 @@ and _ typ =
       encode : 'a -> 'w;
       kind : 'a map_kind;  (** What a generator reads of the map. *)
       index_bound : int option;
-      map_id : int;
           (** When [Some n] the raw [inner] value is a valid index only when
               [< n] (set by {!cases}). [decode] enforces it on the OCaml side;
               the 3D projection emits it as a field refinement. *)
+      map_id : int;
+          (** Distinct for each map: a generated module names the map it calls
+              and checks that the codec still holds it. *)
     }
       -> 'a typ  (** Mapped type. *)
   | Apply : { typ : 'a typ; args : packed_expr list } -> 'a typ
@@ -410,6 +407,7 @@ and _ typ =
               records under it again. *)
       codec_walk : 'r walk option;  (** The codec's walk, if it has one. *)
       codec_encode : 'r -> eval_ctx -> bytes -> int -> int;
+          (** Writes the value and is the offset after it. *)
       codec_fixed_size : int option;
       codec_min_size : int;
           (** Bytes the codec occupies whatever its variable-size fields hold,
@@ -417,8 +415,9 @@ and _ typ =
               a span. *)
       codec_size_of : eval_ctx -> Input_end.t -> bytes -> int -> int;
       codec_size_of_value : eval_ctx -> 'r -> int;
-          (** Encoded byte length of a value, computed from the value rather
-              than by re-reading the buffer. *)
+          (** Encoded byte length of a value, computed from the value:
+              [codec_size_of] reads the space left in the buffer for a greedy
+              tail. *)
       codec_field_readers :
         (string * (eval_ctx -> Input_end.t -> bytes -> int -> int)) list;
       codec_returns_slice : bool;
@@ -452,9 +451,14 @@ and _ typ =
 and ('a, 'k) case_branch =
   | Case_branch : {
       cb_tag : 'k option;
+          (** [Some t] for the case of tag [t], [None] for the default case,
+              which takes any tag no other case claims. *)
       cb_inner : 'w typ;
       cb_inject : 'k -> 'w -> 'a;
+          (** The value of the matched tag and the decoded body. *)
       cb_project : 'a -> ('k * 'w) option;
+          (** The tag to encode and the body. The default case takes the tag
+              from the value, so an unclaimed tag round-trips. *)
     }
       -> ('a, 'k) case_branch
 
@@ -490,7 +494,9 @@ and action = Success of action_stmt list | Act of action_stmt list
 and action_stmt =
   | Assign : ('a, param_output) param_handle * int expr -> action_stmt
   | Field_assign of string * string * int expr
+      (** [Field_assign (ptr, f, e)] is 3D's [ptr->f = e;]. *)
   | Extern_call of string * string list
+      (** [Extern_call (fn, args)] is 3D's [fn(args);]. *)
   | Return of bool expr
   | Abort
   | If of bool expr * action_stmt list * action_stmt list option
@@ -625,9 +631,8 @@ module Expr : sig
   val previous : first:int expr -> int expr -> int expr
   (** [previous ~first e] is [e] over the record before the current one, and
       [first] for the first record: the lag of a {!Wire.Reduce} expression.
-      [first] reads no field. Only a reduction reads it: {!Codec.v},
-      [Field.v ~where] and the actions refuse it, since no backend projects it.
-  *)
+      [first] reads no field. {!Codec.v}, [Field.v ~where] and the actions
+      refuse it, since no backend projects it. *)
 
   val if_then_else : bool expr -> int expr -> int expr -> int expr
   (** [if_then_else c t e] is [t] when [c] holds, else [e]. Use it for a value
@@ -772,11 +777,8 @@ val map : ('w -> 'a) -> ('a -> 'w) -> 'w typ -> 'a typ
 
 (** {1 Integer views}
 
-    A combinator that refines the integer a field decodes to needs nothing else
-    from its base, so which OCaml type carries that integer is the base's own
-    business. These decide that reading once, for every type that has one, so
-    the codec's checks, {!Eval}, {!Param}'s environments and the 3D projection
-    all agree on it. *)
+    The integer a field reads as, whatever OCaml type carries it, decided here
+    once for the codec, {!Eval}, {!Param} and the 3D projection. *)
 
 val int_of : 'a typ -> 'a -> int option
 (** [int_of typ v] is the integer 3D reads from the bytes of [v]: a signed field
@@ -861,19 +863,15 @@ val all_zeros : string typ
 
 val zeroterm : string typ
 (** [zeroterm] is a NUL-terminated string: bytes up to (but excluding) the first
-    [0x00], which is consumed. Projects to the 3D [field[:zeroterm]] form, which
-    desugars to the EverParse prelude [cstring]/[parse_string] combinator. This
-    3D feature has no [3d-lang.html] section; see [EverParse3d.Prelude.fsti].
-    Encoding a string that itself contains a [0x00] raises [Invalid_argument].
-*)
+    [0x00], which is consumed. Projects to 3D's [field[:zeroterm]], the
+    EverParse prelude's [cstring]. Encoding a string that contains a [0x00]
+    raises [Invalid_argument]. *)
 
 val zeroterm_at_most : size:int expr -> string typ
-(** [zeroterm_at_most ~size] is a NUL-terminated string occupying a fixed
-    [size]-byte region: the terminator must appear within [size] bytes, and the
-    field always consumes exactly [size] bytes (trailing bytes after the
-    terminator are zero padding). Projects to the 3D
-    [field[:zeroterm-byte-size-at-most size]] form ([t_at_most] of [cstring]).
-    Undocumented in the manual; see [EverParse3d.Prelude.fsti]. *)
+(** [zeroterm_at_most ~size] is a NUL-terminated string in a [size]-byte region:
+    the terminator is within [size] bytes, zero bytes pad the rest, and the
+    field consumes [size] bytes. Projects to 3D's
+    [field[:zeroterm-byte-size-at-most size]]. *)
 
 val where : bool expr -> 'a typ -> 'a typ
 (** Guard a type with a boolean constraint. *)
@@ -884,12 +882,9 @@ val byte_array : size:int expr -> string typ
 
 val byte_array_where :
   size:int expr -> per_byte:(int expr -> bool expr) -> string typ
-(** [byte_array_where ~size ~per_byte] is a byte span of [size] bytes where each
-    byte must satisfy [per_byte]. The argument to [per_byte] is an expression
-    bound to the current byte's integer value. Decode raises the parse error on
-    the first byte that violates the constraint; encode raises
-    [Invalid_argument]. Encoding otherwise follows {!byte_array}: the value's
-    length must equal [size]. *)
+(** [byte_array_where ~size ~per_byte] is a {!byte_array} of [size] bytes each
+    satisfying [per_byte], whose argument is the byte's value. Decode stops at
+    the first byte that does not; encode raises [Invalid_argument]. *)
 
 val synth_name_of_elt_var : string -> string
 (** [synth_name_of_elt_var ev] is the 3D-side synthesised refinement-typedef
@@ -948,12 +943,9 @@ val default :
   inject:('k -> 'w -> 'a) ->
   project:('a -> ('k * 'w) option) ->
   ('a, 'k) case_def
-(** [default inner ~inject ~project] is the default branch of a casetype. On
-    decode it matches any tag the explicit cases didn't claim, and [inject]
-    receives that matched tag together with the decoded body, so the value can
-    record which unclaimed tag it caught. On encode, [project] yields the tag to
-    write back along with the body, so an arbitrary unclaimed tag round-trips
-    (there is no fixed encode tag). *)
+(** [default inner ~inject ~project] is the branch of a casetype for any tag no
+    other case claims. [inject] receives the tag with the body, and [project]
+    gives the tag to write back, so an unclaimed tag round-trips. *)
 
 val casetype : string -> 'k typ -> ('a, 'k) case_def list -> 'a typ
 (** [casetype name tag defs] is a tag-dispatched union. Every case must supply
@@ -1167,14 +1159,11 @@ val struct_ends_greedy : struct_ -> bool
 (** [struct_ends_greedy s] is {!ends_greedy} of [s]'s last field. *)
 
 val nz : 'a typ -> bool
-(** Whether the type's parser always consumes a positive minimum number of bytes
-    (EverParse's [nz] parser-kind index). [false] for a byte span, a
-    {!val-nested} region, an optional, or an all-bytes / all-zeros tail: their
-    parser may consume zero bytes regardless of any positive constant size. A
-    struct/codec is [nz] iff one of its fields is; a casetype iff its tag or
-    every case body is. EverParse's byte-budget array ([T_nlist]) rejects a
-    non-[nz] element, so a sub-codec must be [nz] to be an {!val-array} /
-    {!val-repeat} element. *)
+(** [nz t] is [true] iff the parser of [t] always consumes at least one byte
+    (EverParse's [nz] parser-kind index). A byte span, a {!val-nested} region,
+    an optional and a greedy tail may consume none whatever their size. A struct
+    is [nz] iff one of its fields is, a casetype iff its tag or every case body
+    is. *)
 
 val struct_nz : struct_ -> bool
 (** [struct_nz s] is [true] iff some field of [s] is {!nz}, i.e. the struct's
