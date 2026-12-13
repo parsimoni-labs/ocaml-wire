@@ -11,16 +11,11 @@ val symbols : int
 
 val generate : int -> bytes
 (** [generate n] is [n] framed messages, as {!Itch.codec} reads them, of one
-    trading day: a System Event starting the messages, a Stock Directory per
-    stock, System Events starting the system and the market hours, then adds,
-    deletes, replaces, executions, cancels and trades, adds and deletes
-    dominating as in a day of TotalView-ITCH (adds 42%, deletes 32%, replaces
-    8%, executions 13%, cancels 3%, trades 2%: executions above a day's 2 to 3%,
-    so that the handler sends orders often), at most 30,000 orders resting, and
-    the System Events ending the market hours, the system hours and the
-    messages. A few stocks take most messages; prices sit within 50 cents of
-    each stock's, in cents, and sizes are round lots of 100 but for an odd lot
-    in ten. The stream depends on [n] alone.
+    trading day: the System Events and a Stock Directory per stock that open the
+    day, then adds, deletes, replaces, executions, cancels and trades with at
+    most 30,000 orders resting, then the System Events that close it. Executions
+    are more frequent than in a real day, so the handler sends orders often. A
+    few stocks take most messages, and the stream depends on [n] alone.
 
     Raises [Invalid_argument] if [n] is smaller than the {!symbols} + 6 messages
     around the trading. *)

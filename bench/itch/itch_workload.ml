@@ -110,8 +110,8 @@ let pick_shares r =
 
 let pick_side r = if below r 2 = 0 then 'B' else 'S'
 
-(* Adds, deletes and executions first, as in a day of TotalView-ITCH, with more
-   executions than its 2 to 3% so that the handler sends orders often. An add
+(* Adds and deletes dominate, as in a day of TotalView-ITCH, with more
+   executions than a real day so that the handler sends orders often. An add
    with [target_live] orders resting deletes one instead, and an empty book
    takes an add. *)
 let pick_type g =
