@@ -1,8 +1,8 @@
 (** The generated form of a codec, declared once for every language.
 
     A generator declares the folds, reductions and maps of a module with
-    {!fold}, {!reduce} and {!map}, which [Wire_ocaml.v] and [Wire_rust.v] both
-    take:
+    {!val-fold}, {!val-reduce} and {!val-map}, which [Wire_ocaml.v] and
+    [Wire_rust.v] both take:
     {v
     let folds = [ Wire_gen.fold Codec.[ Space.apid ] ]
     let () = Wire_ocaml.(main [ v ~folds Space.packet_codec ])
@@ -32,7 +32,7 @@ val fold : ?name:string -> ('f, 'k, 'r) Wire.Codec.fields -> 'r fold
     which holds the buffer, or its bytes, a copy or a slice of the buffer. *)
 
 val fold_paths : ?name:string -> string list -> 'r fold
-(** [fold_paths ~name paths] is {!fold} of the fields [paths] name by their
+(** [fold_paths ~name paths] is {!val-fold} of the fields [paths] name by their
     accessors joined with ['.'], for fuzzers that build codecs at run time. *)
 
 type reduce = Parts.reduce
@@ -62,7 +62,8 @@ val map_path : map -> string
 (** {1:modules Modules} *)
 
 type t
-(** A module: a codec and the folds, reductions and maps it is declared with. *)
+(** The type for modules: a codec and the folds, reductions and maps it is
+    declared with. *)
 
 val v :
   ?name:string ->
@@ -72,15 +73,17 @@ val v :
   ?maps:map list ->
   'r Wire.Codec.t ->
   t
-(** Raises [Invalid_argument], naming the field and the reason, for a codec no
-    backend covers. A backend that covers less refuses when it prints. *)
+(** [v ~name ~simd ~folds ~reduces ~maps c] is the module of [c] for every
+    language, declared as for [Wire_ocaml.v]. Raises [Invalid_argument], naming
+    the field and the reason, for a codec no backend covers; a backend that
+    covers less refuses when it prints. *)
 
 val name : t -> string
 (** [name t] is the name of [t]'s module. *)
 
 (**/**)
 
-(** {1 For backends} *)
+(** {1:backends For backends} *)
 
 module Plan = Plan
 module Doc = Doc
