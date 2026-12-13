@@ -2,12 +2,12 @@
     it.
 
     Every integer subexpression of a constraint, size or presence condition has
-    a 3D type and a range of values (docs/projection.md, Arithmetic). The
-    functions below compute them, refuse with [Invalid_argument] what 3d.exe
-    cannot verify or what the C would compute differently from OCaml, and return
-    the expression the projection emits: an addition, multiplication or shift
-    whose range needs a wider type has its operands cast to it, and a comparison
-    of a signed field with a literal is in two's-complement form. *)
+    a 3D type and a range of values. The functions below compute them, refuse
+    with [Invalid_argument] what 3d.exe cannot verify or what the C would
+    compute differently from OCaml, and return the expression the projection
+    emits: an addition, multiplication or shift whose range needs a wider type
+    has its operands cast to it, and a comparison of a signed field with a
+    literal is in two's-complement form. *)
 
 open Dsl
 

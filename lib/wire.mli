@@ -1269,8 +1269,7 @@ module View : sig
 
   (* The visitor takes the fields positionally, in the order of the list,
      as the constructor of [Codec.v] takes them: the list is a value, and
-     cannot carry labels. The generated fold labels them
-     (docs/execution.md). *)
+     cannot carry labels. The generated fold labels them. *)
 
   val fold :
     ?env:Param.env ->

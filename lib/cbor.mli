@@ -17,7 +17,7 @@
     express is refused when it is built: the combinator raises
     [Invalid_argument] naming the shape and the reason. Bad bytes, including a
     valid but non-deterministic encoding, are a decode [Error], never an
-    exception. See docs/cbor.md. *)
+    exception. *)
 
 type 'a t
 (** The type for CBOR types with OCaml values ['a]. *)

@@ -1224,7 +1224,7 @@ val check_fields : bool expr option -> field list -> unit
 (** [check_fields where fields] raises [Invalid_argument] where projecting a
     struct of [fields] and [where] would: for a constraint, size, presence
     condition or [where] whose arithmetic 3d.exe cannot verify, or which the C
-    would compute differently from OCaml (docs/projection.md, Arithmetic). *)
+    would compute differently from OCaml. *)
 
 val check_per_byte : string -> bool expr -> unit
 (** [check_per_byte elt_var cond] raises [Invalid_argument] unless 3d.exe
