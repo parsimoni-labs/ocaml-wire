@@ -2216,10 +2216,10 @@ module Private : sig
   module Cbor_det = Cbor_det
 
   (** A named or an anonymous field, whatever its type. *)
-  type packed = Named : 'a Field.t -> packed | Anon : 'a Field.anon -> packed
+  type field = Named : 'a Field.t -> field | Anon : 'a Field.anon -> field
 
-  val decl_of_packed : packed -> Types.field
-  (** The underlying field declaration of a packed field. *)
+  val decl_of_field : field -> Types.field
+  (** [decl_of_field f] is the declaration of [f]. *)
 
   (** The 3D plumbing of [wire.3d] and [wire.stubs]. *)
   module Everparse : sig
@@ -2314,7 +2314,7 @@ module Private : sig
           {!project}. *)
 
       type nonrec struct_ = struct_
-      type field = packed
+      type nonrec field = field
       type nonrec decl = decl
       type nonrec decl_case = decl_case
       type nonrec module_ = module_
@@ -2374,7 +2374,7 @@ module Private : sig
 
       val field :
         string -> ?constraint_:bool expr -> ?action:Action.t -> 'a typ -> field
-      (** Named field. Returns a packed {!Field.t}. *)
+      (** [field name t] is the field [name] of type [t]. *)
 
       val anon_field : 'a typ -> field
       (** Anonymous field in a 3D struct. *)
@@ -2438,7 +2438,7 @@ module Private : sig
           values the description is guaranteed to admit, so a consumer must run
           each through the codec to learn the verdict. *)
 
-      val struct_project : struct_ -> name:string -> keep:packed list -> struct_
+      val struct_project : struct_ -> name:string -> keep:field list -> struct_
       (** [struct_project s ~name ~keep] returns a copy of [s] renamed to [name]
           keeping only the fields in [keep]. All others become anonymous. *)
 

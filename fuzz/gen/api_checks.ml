@@ -384,8 +384,8 @@ let check_metadata_helpers () =
   | Some doc -> check_string "Field.doc" "metadata" doc
   | None -> Alcobar.failf "Field.doc missing");
   check_string "Field.pp" "Meta" (Fmt.str "%a" Field.pp f_meta);
-  let _ = Private.decl_of_packed (Private.Named f_meta) in
-  let _ = Private.decl_of_packed (Private.Anon (Field.anon uint8)) in
+  let _ = Private.decl_of_field (Private.Named f_meta) in
+  let _ = Private.decl_of_field (Private.Anon (Field.anon uint8)) in
   check_param_codec f_meta;
   check_int "Wire.fixed_size fixed" 1 (Option.get (fixed_size uint8));
   match fixed_size all_bytes with

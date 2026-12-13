@@ -990,7 +990,7 @@ let struct_of_codec = Codec.to_struct
 
 module Raw = struct
   type nonrec struct_ = struct_
-  type field = Field.packed
+  type field = Field.any
   type nonrec decl = decl
   type nonrec decl_case = decl_case
   type nonrec module_ = module_
@@ -1024,13 +1024,13 @@ module Raw = struct
     | Field.Named f -> Types.ref (Field.name f)
     | Field.Anon _ -> invalid_arg "Everparse.Raw.field_ref: anonymous field"
 
-  let unpack_fields fields = List.map Field.decl_of_packed fields
+  let unpack_fields fields = List.map Field.decl_of_any fields
   let struct_ name fields = Types.struct_ name (unpack_fields fields)
   let struct_name = Types.struct_name
   let field_names = Types.field_names
 
   let struct_project s ~name ~keep =
-    Types.struct_project s ~name ~keep:(List.map Field.decl_of_packed keep)
+    Types.struct_project s ~name ~keep:(List.map Field.decl_of_any keep)
 
   type ocaml_kind = Int | Int64 | Float32 | Float64 | Offset
 
