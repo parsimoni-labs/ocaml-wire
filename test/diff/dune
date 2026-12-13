@@ -1,15 +1,5 @@
-; Differential testing: OCaml wire vs EverParse C parsers
-;
-; Workflow:
-; 1. BUILD_EVERPARSE=1 dune build @ocaml-wire/test/diff/gen_c
-;    (generates .3d schemas, runs EverParse, produces C stubs)
-; 2. BUILD_EVERPARSE=1 dune build @ocaml-wire/test/diff/runtest
-;    (compiles the stubs against EverParse's C and runs differential tests)
-;
-; EverParse is slow, so code generation only runs when BUILD_EVERPARSE=1.
-; Generated C code can be promoted and committed for C API consumers.
-
-; Schema library for differential testing
+; Differential tests against the EverParse C parsers:
+; BUILD_EVERPARSE=1 dune build @test/diff/gen_c, then @test/diff/runtest.
 
 (library
  (name schema)
@@ -20,8 +10,6 @@
  (name test)
  (modules test test_wire_diff)
  (libraries wire wire.diff alcotest))
-
-; Generate .3d files from OCaml schemas
 
 (executable
  (name gen_schemas)
@@ -35,13 +23,7 @@
  (action
   (run ./gen_schemas.exe)))
 
-; Generate random schemas into schemas/ directory
-; Also generates stubs.c, stubs.ml, diff_test.ml
-;
-; Run with: BUILD_EVERPARSE=1 dune build @ocaml-wire/test/diff/gen_c
-
-; The executable is pure OCaml and always builds; only running it (the
-; [gen_c] rule below) needs EverParse, so the build gate lives on the rule.
+; Only running gen_c needs EverParse, so the rule carries the gate.
 
 (executable
  (name gen_c)
@@ -61,8 +43,7 @@
  (action
   (run ./gen_c.exe schemas 100)))
 
-; Generate the differential fuzzer's EverParse C and FFI stubs
-; Run by the code generation rule in fuzz/diff/
+; Run by fuzz/diff/.
 
 (executable
  (name gen_diff)
@@ -78,23 +59,17 @@
   unix
   fmt))
 
-; Generate the OCaml backend's modules, one per sampled codec, with Wire_ocaml
-; Run by the code generation rule in fuzz/diff/ocaml/ and fuzz/diff/ocaml-ox/
-
-; The fields a generated fold hands out, which both generators name.
-
 (library
  (name fold_paths)
  (modules fold_paths)
  (libraries wire wire.ocaml))
 
-; The glue of a generated module, written as OCaml text, which the
-; generators of the differential lanes share.
-
 (library
  (name diff_glue)
  (modules diff_glue)
  (libraries diff_ocaml fold_paths schemas wire wire.gen wire.ocaml fmt))
+
+; Run by fuzz/diff/ocaml/ and fuzz/diff/ocaml-ox/.
 
 (executable
  (name gen_ocaml)
@@ -110,10 +85,7 @@
   wire.ocaml
   fmt))
 
-; Generate the Rust backend's modules, one per sampled codec, and its
-; scanners, three per structured case and two per sampled shape, with
-; Wire_rust, and the library that exposes them to OCaml. Run by
-; fuzz/diff/rust/.
+; Run by fuzz/diff/rust/.
 
 (executable
  (name gen_rust)
@@ -131,9 +103,7 @@
   wire.rust
   fmt))
 
-; Write what the F* proof of each codec's trees says of each operation, the
-; index of fuzz/diff/fstar and fuzz/diff/fstar-ox, or the F* modules the F*
-; lane of make verifies, and check every tree with Ir.wf.
+; Run by fuzz/diff/fstar/ and fuzz/diff/fstar-ox/.
 
 (executable
  (name gen_fstar)
@@ -155,8 +125,7 @@
   wire.fstar
   fmt))
 
-; Differential test: compile C stubs (includes EverParse generated C)
-; NOTE: Only builds with BUILD_EVERPARSE=1 after running @gen_c first
+; Needs the output of @gen_c.
 
 (library
  (name stubs)
@@ -175,9 +144,6 @@
   (= %{env:BUILD_EVERPARSE=} "1"))
  (libraries stubs))
 
-; The stubs call each validator by the name EverParse gives it, so building
-; them checks that name; runtest builds and runs them.
-
 (rule
  (alias runtest)
  (enabled_if
@@ -185,8 +151,6 @@
  (deps diff_test.exe)
  (action
   (run ./diff_test.exe)))
-
-; Fuzz tests for schemas (OCaml only - no C dependency)
 
 (executable
  (name fuzz_schema)

@@ -1,5 +1,3 @@
-(** Tests for Wire_diff -- differential testing logic. *)
-
 open Wire
 
 let f_diff_version = Field.v "Version" uint8
@@ -14,7 +12,7 @@ let encode_simple v =
   Codec.encode simple_codec v buf ~off:0;
   Bytes.unsafe_to_string buf
 
-(* Mock C functions that behave identically to OCaml *)
+(* Stand-ins for the C parser that agree with the codec. *)
 let mock_c_read buf =
   if String.length buf < 3 then None else Some (String.sub buf 0 3)
 

@@ -1,17 +1,10 @@
-(* Writes the Rust backend of the differential fuzzer into the directory given
-   as the first argument: the modules [Wire_rust.v] generates for each codec
-   it compares, one with a fold of every integer field, one of every other
-   field and, for a structured case, one of none ({!Fold_paths}); and
-   [lib.rs], which compiles them into one [no_std] static library whose C
-   entry point, [wire_rs_call], runs one operation of one codec's modules.
-   Writes [rust_index.ml] in the current directory: each codec's number,
-   outputs and shape, and the codecs refused with the reason.
-
-   The codecs are those of {!Diff_backend.codecs}: the sampled shapes of
-   [Diff_ocaml.scan_codecs], the structured cases of
-   [Diff_codecs.scan_cases], and schemas of test/ocaml whose arithmetic
-   overflows the native int, whose decision tree shares a subtree, or whose
-   [where] clause a record can break. *)
+(* Writes the Rust backend of the differential fuzzer into the directory named
+   first: the modules [Wire_rust.v] generates for each codec of
+   [Diff_backend.codecs], and [lib.rs], which builds them into one [no_std]
+   static library whose C entry point [wire_rs_call] runs one operation of one
+   codec's modules. Writes [rust_index.ml] in the current directory: each
+   codec's number, outputs and shape, and the refused codecs with their
+   reasons. *)
 
 module P = Wire_ocaml.Plan
 module V = Wire_gen.Records
@@ -103,13 +96,9 @@ type case = {
   view : string;  (** The glue that reads the views into [res]. *)
 }
 
-(* The outputs of a record's views, named as [Wire_ocaml.outputs] names them,
-   each read through the accessors into [res] by its index in [full]: an
-   absent record reads 0 for each of its outputs, and a mandatory one whose
-   check fails a value no reference states. *)
+(* The outputs of the bytes or the elements [g]: their length and sum. *)
 let tail_names g = [ g ^ "_len"; g ^ "_sum" ]
 
-(* An integer field's value, in its accessor's Rust type, as an [i64]. *)
 let is_int (f : P.field) =
   match f.store with Int _ | Bits _ -> true | Bytes _ | Num _ -> false
 
@@ -162,6 +151,10 @@ let rec tails (all : V.t) prefix (r : V.record) =
       | _ -> [])
     r.members
 
+(* The outputs of a record's views, named as [Wire_ocaml.outputs] names them,
+   each read through the accessors into [res] by its index in [full]: an
+   absent record reads 0 for each of its outputs, and a mandatory one whose
+   check fails a value no reference states. *)
 let view_glue (all : V.t) full =
   let b = Buffer.create 1024 in
   let pr fmt =

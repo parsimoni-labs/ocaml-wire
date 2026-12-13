@@ -1,5 +1,5 @@
 (** The glue between a generated module and {!Diff_ocaml}, written as OCaml
-    text, for the generators of the differential lanes. *)
+    text, for the generators of the differential fuzzer. *)
 
 val leaf_outputs : Fold_paths.leaf -> string -> string
 (** [leaf_outputs l x] is the source of the outputs the field [l], bound to [x],
