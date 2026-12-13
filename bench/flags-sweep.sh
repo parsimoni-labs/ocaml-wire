@@ -1,17 +1,12 @@
 #!/bin/sh
 # flags-sweep.sh SWITCH CANDIDATE... : the instructions and cycles per item of
 # the rows of bench/apps and bench/rust, built once per CANDIDATE. SWITCH is an
-# opam switch, or - for the compiler on PATH; each CANDIDATE is one argument
-# holding the ocamlopt flags dune's release profile adds to every unit, the
-# libraries a row calls as well as the harness ("" for none). With SWITCH
-# cargo, each CANDIDATE is a RUSTFLAGS value for the two cargo projects
-# instead. Every row each harness lists is counted REPEATS times (default 3) by
-# bench/count.sh: on each workload of bench/apps, reading and writing, and on
-# the fixed64-random and mix128-random corpora of bench/rust. Builds and
-# inputs land in _build/flags. Prints one line per count: switch, flags, row,
-# instructions and cycles per item, result; reports a candidate that does not
-# build and goes on; fails unless every row of a workload or corpus gives the
-# same result.
+# opam switch, or - for the compiler on PATH, and each CANDIDATE the ocamlopt
+# flags the release profile adds to every unit ("" for none); with SWITCH
+# cargo, each CANDIDATE is a RUSTFLAGS value instead. Each row is counted
+# REPEATS times (default 3) by bench/count.sh, one line printed per count; a
+# candidate that does not build is reported and skipped, and the sweep fails
+# unless every row of a workload or corpus gives the same result.
 set -eu
 [ $# -ge 2 ] || {
   echo "usage: flags-sweep.sh SWITCH CANDIDATE..." >&2

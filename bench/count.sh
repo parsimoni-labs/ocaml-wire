@@ -1,16 +1,13 @@
 #!/bin/sh
 # count.sh ITEMS LABEL CMD... : the instructions and cycles one row of a
-# benchmark spends per item. CMD is the harness command line for that one row:
-# it ends with the row's exact name and has the literal word RUNS where its
-# number of timed passes goes. count.sh runs CMD with 1 timed pass and with 21,
-# each after the harness's warm-up pass, and divides the difference by 20
-# passes of ITEMS items, which cancels starting the process, reading the
-# input, building the tables, the warm-up pass and printing the result (a write
-# row hashes its whole output then). It prints LABEL, the instructions and the
-# cycles per item and the row's result, and fails unless both runs exit 0,
-# print one RESULT line each with the same result, and count some instructions
-# and cycles. macOS reads the counts from /usr/bin/time -l, Linux from perf
-# stat.
+# benchmark spends per item. CMD is the harness command line for that one row,
+# ending with the row's name, with the word RUNS where its number of timed
+# passes goes. count.sh runs CMD with 1 and with 21 timed passes and divides
+# the difference by 20 passes of ITEMS items, which cancels everything outside
+# the timed passes. It prints LABEL, the counts per item and the row's result,
+# and fails unless both runs exit 0 and print one RESULT line each with the
+# same result. The counts come from /usr/bin/time -l on macOS, perf stat on
+# Linux.
 set -eu
 items=$1
 label=$2
