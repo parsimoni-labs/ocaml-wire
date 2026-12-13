@@ -3,10 +3,11 @@
 All benchmarks derive from the same Wire DSL definition. The field-level
 demo benchmark (`bench/demo/`) compares three tiers:
 
-1. **Pure OCaml** -- `Wire.View`: a check of the record, then a read or
-   a write of the field in place (zero-copy field access)
-2. **EverParse C** -- EverParse-generated verified C validator with field extraction in a tight C loop
-3. **OCaml->C FFI** -- calling the EverParse C validator from OCaml
+1. **Pure OCaml.** `Wire.View` checks the record, then reads or writes the
+   field in place, with no copy.
+2. **EverParse C.** The verified C validator EverParse generates extracts
+   the fields in a C loop.
+3. **OCaml->C FFI.** OCaml calls the EverParse C validator.
 
 The application benchmarks (`bench/clcw/`, `bench/routing/`, `bench/gateway/`)
 compare two tiers: Pure OCaml vs EverParse C. `bench/rust/` and `bench/apps/`
@@ -78,7 +79,7 @@ only reads, and ITCH writes its orders as it reads
 
 | Workload | Input | Work per item | Result |
 |---|---|---|---|
-| `routing` | a stream of 10M whole space packets of 14 to 262 bytes back to back, then one the end of the capture cuts | read the APID and the data length, count the APID's route, skip the packet; stop at the cut packet | the four route counts |
+| `routing` | a stream of 10M whole space packets of 14 to 262 bytes back to back, then one the end of the capture cuts | read the APID and the data length, count the APID's route, skip the packet; stop at the truncated packet | the four route counts |
 | `routing_write` | the same packets | read APID and data length, then write the packet's header at the same offset of an output buffer with the next sequence count of its route: the forwarding rewrite of a router that re-numbers each route's packets | FNV-1a hash of the output |
 | `gateway` | 1M TM frames of 1115 bytes, 1 in 64 idle (first header pointer 0x7FE, no packet starts in it), the master channel frame count skipping one every 1000 frames | read the frame's VCID and first header pointer, then the APID and sequence count of each 70-byte packet starting in it; fold them into an FNV-1a hash | the hash |
 | `gateway_write` | none, 1M frames out | build each frame from a packet stream: write its primary header (VCID, master and virtual channel counts, first header pointer), then the header of each 70-byte packet starting in it, laid out as the `gateway` input without its idle frames | FNV-1a hash of the output |
@@ -178,13 +179,13 @@ instructions do not.
 | Wire.Codec, OCaml flambda | 103 / 53.4 | 1363 / 222 | not measured | 208 / 33.0 | 2169 / 264 |
 | Wire.Codec, OCaml | 100 / 55.6 | 1239 / 222 | 752 | 206 / 39.0 | 2194 / 295 |
 
-The `routing_write` and `gateway_write` cells of the `wire.ocaml` rows were
-measured with the labelled `write` the generated module no longer exports.
-The loops now write with `encode` of a record, which costs the same on
-OxCaml and allocates the record on OCaml, 37 more instructions per packet on
-`routing_write` and 639 more per frame on `gateway_write` on OCaml 5.4.1
-([docs/execution.md](../docs/execution.md#generated-code)); OCaml flambda is
-not measured.
+The `routing_write` and `gateway_write` cells of the `wire.ocaml` rows count
+loops that call the labelled `write` the generated module keeps private. The
+loops of `bench/apps/loops.ml` write with `encode` of a record, which costs
+the same on OxCaml and allocates the record on OCaml. On OCaml 5.4.1 that is
+37 more instructions per packet on `routing_write` and 639 more per frame on
+`gateway_write` ([docs/execution.md](../docs/execution.md#generated-code)).
+OCaml flambda is not measured.
 
 The `frame_loss` column is instructions only, measured at the commit that
 adds the workload on the same host: each row with 1 and with 201 timed
@@ -305,8 +306,7 @@ tagged packet number, and polls.
 Stock OCaml assembles the 32-bit word on tagged integers, with a `sxtw` on each
 side of the `rev` that does nothing (`sxtw x3, w2`, `rev w4, w3`,
 `sxtw x5, w4`, `str w5`), where OxCaml builds it untagged. `Wire.Codec`
-writes a header with `Codec.encode` of a record, whose code has not been read
-since the writer it replaces. These headers are at most 6 bytes, so no row stores a 64-bit word: the
+writes a header with `Codec.encode` of a record. These headers are at most 6 bytes, so no row stores a 64-bit word: the
 generated writes are `str w` and `strh`, and the only `dmb ishld` OxCaml puts
 in a write loop is the one before the per-route sequence count's `int array`
 store of `routing_write`.
@@ -931,7 +931,7 @@ The OxCaml scanner parsed in 117.7 instructions where the Rust scanner takes
 the buffer (8) and of the array of lengths (3) on every frame and checked
 both array reads (8), where Rust bounds the frame in 7; about 12 in the
 fold, whose state was a global record written behind two barriers; the rest
-in tagging the fields the scanner hands out. The row now walks the frames
+in tagging the fields the scanner hands out. The row walks the frames
 with `fold_index_step`, which reads both lengths once per pass and the two
 arrays with no bound check, and `Flow_parse` keeps its keys and sum in an
 unboxed pair the loop carries in registers. Counted on the tree that adds
@@ -949,7 +949,7 @@ allocator keeps the loop's buffer, arrays and lengths on the stack around the
 inlined walk, and on OCaml the walk called its consumer out of line, as
 below.
 
-On OxCaml `fold_index_step` now walks four frames an iteration, as
+On OxCaml `fold_index_step` walks four frames an iteration, as
 `fold_frames` does, so the poll, the test of the index against the bound
 and the back edge are paid once per four frames. Counted three times at a
 load average between 160 and 285, the parse falls from a median of 92.0 to
@@ -975,7 +975,7 @@ The header benchmark's OxCaml scanner rows fall by 1.2 to 4.2 instructions
 per packet on every corpus (`selected outputs, batch` from 65.6 to 63.7 on
 `fixed64-random`, where `pnet_packet` takes 113.8).
 
-On OxCaml the key is now computed on `int64`, as `Sum` in Rust computes it
+On OxCaml the key is computed on `int64`, as `Sum` in Rust computes it
 on `u64`: `Flow_sum` folds it so, and the scanner's consumer `Flow_parse`
 hands it the `int64` values the scanner gives, which stay unboxed. On OCaml
 and OCaml flambda it stays an `int`, the type a user of those compilers
@@ -1001,7 +1001,7 @@ whose body defines one, so each of the walk's 8 leaves called `valid`: it
 boxed every `int64` output it passed, a block of 3 words on the minor heap,
 and handed 21 of its 29 arguments through the domain state, where `valid`
 loaded them back and unboxed them. That call was about 150 of the 300
-instructions per packet. The consumers now define both beside `valid`, as
+instructions per packet. The consumers define both beside `valid`, as
 they define `ports`, and the walk inlines `valid` and the `add4` and `add6`
 of `Flow_sum` behind it; what the loop keeps on the stack is its index and
 bound. The code of the other compilers is unchanged. Counted five times,
@@ -1029,7 +1029,7 @@ OxCaml scanner 15.9 instead of 28.2 and the OCaml one 31.8 instead of 49.3,
 with the same instructions (one batch, load average 20). After a
 mispredicted branch the next frame's walk starts again from its index: a
 load of its offset, then of its Ethernet type at that offset, before its
-first choice. `fold_index_step` now loads the next frame's offset, length
+first choice. `fold_index_step` loads the next frame's offset, length
 and dispatch fields before it walks the current one, two frames an iteration
 ([How a codec runs](../docs/execution.md#generated-code)). Counted nine
 times, interleaved, medians, at a load average of 52 before and 55 after:
@@ -1230,7 +1230,7 @@ rows that rise by more than 1% against the flags adopted before:
 | | `-O3`, alone or with `-unbox-closures`, `-inline 200` or `-remove-unused-arguments` | -2.8% | routing `Wire.Codec` +2% |
 | | `-Oclassic` | -0.8% | four `Wire.Codec` rows, up to +6% |
 | | `-unbox-closures`, `-remove-unused-arguments` | +0.2% | mean rises |
-| OxCaml 5.4.0 | `-O3` | -12.1% | adopted, then replaced |
+| OxCaml 5.4.0 | `-O3` | -12.1% | `-O4` counts fewer |
 | | `-O4` | -12.3% | adopted |
 | | `-O4 -regalloc irc` | -12.3% | mean unchanged |
 | | `-O4 -cfg-block-layout`, with or without `-regalloc irc` or `-vectorize` | -12.5% | gateway `wire.ocaml` +2% |
