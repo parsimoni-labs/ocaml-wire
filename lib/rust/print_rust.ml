@@ -27,14 +27,14 @@ let bytes_of : Ir.width -> int = function
 
 let suffix : Ir.endian -> string = function Big -> "be" | Little -> "le"
 
-(* As Walk.int_lit: a negative literal in parentheses. *)
+(* A negative literal is in parentheses. *)
 let int_lit (rep : Ir.rep) n =
   match rep with
   | U64 -> Fmt.str "%Luu64" n
   | r when Int64.compare n 0L < 0 -> Fmt.str "(%Ld%s)" n (rep_ty r)
   | r -> Fmt.str "%Ld%s" n (rep_ty r)
 
-(* As Walk.rust_string: Rust's strings are UTF-8. *)
+(* A Rust string literal, which is UTF-8. *)
 let rust_string s =
   if not (String.is_valid_utf_8 s) then refuse "the string %S is not UTF-8" s;
   let b = Buffer.create (String.length s + 2) in
@@ -574,8 +574,8 @@ let is_block : Ir.t -> bool = function
 
 (* {2 Bytes}
 
-   As Walk.load: a load at a constant offset of an array indexes it, and
-   builds the integer from those bytes. *)
+   A load at a constant offset of an array indexes it, and builds the
+   integer from those bytes. *)
 
 let load_bytes w k n endian t =
   if n = 1 then Fmt.str "%s[%d]" w k
@@ -605,7 +605,7 @@ let raw_load cx ~(win : Ir.var) ~at ~width ~endian ~(sign : Ir.sign) =
 let load cx ~win ~at ~width ~endian ~sign ~into =
   Fmt.str "(%s as %s)" (raw_load cx ~win ~at ~width ~endian ~sign) (rep_ty into)
 
-(* As Rust_module's [encode]: [put] where the window is a buffer and an
+(* A store: [put] where the window is a buffer and an
    offset, an array's bytes copied where it is an array. *)
 let store cx ~(win : Ir.var) ~at ~width ~endian v =
   let n = bytes_of width in
@@ -654,7 +654,7 @@ let static_kind : Wire.Error.kind -> string = function
         | Some v -> Fmt.str "Some(%s)" (int_lit Int v))
   | Encoding_rule r -> refuse "the encoding rule %S: Rust's Kind has none" r
 
-(* As Records.path_push: the field's names pushed on the root. *)
+(* The path of [field]: its names pushed on the root. *)
 let path_of field =
   List.fold_left
     (fun p n -> if n = "" then p else Fmt.str "%s.push(%s)" p (rust_string n))
@@ -995,7 +995,7 @@ and converted cx conv e ~k =
   stmts inner b ~k e;
   Fmt.str "{\n%s%s}" (Buffer.contents b) (indent cx.ind)
 
-(* As Fold: slots are [chunks_exact] of the stride, frames the [zip] of
+(* Slots are [chunks_exact] of the stride, frames the [zip] of
    their offsets and lengths, the elements of a list a copy of each;
    [collect] pushes each value on a [Vec]. *)
 and each cx { vars; over; e_body = body; collect } =
@@ -1058,7 +1058,7 @@ and index cx v i =
   let x = Fmt.str "%s[%s as usize]" (var cx v) (atom (expr cx i)) in
   match v.ty with Array (Rep Int) -> Fmt.str "(%s as i64)" x | _ -> x
 
-(* As Walk.expr's division: [checked_*], whose [None] is the last term, [?]
+(* A checked operation: [checked_*], whose [None] is the last term, [?]
    where that leaves with [None]. *)
 and checked cx rep (o : Ir.op) a b d =
   match o with
@@ -1257,7 +1257,7 @@ and construct cx n args =
       | None, [] -> type_name n
       | None, _ -> Fmt.str "%s(%s)" (type_name n) (args_of cx args))
 
-(* As Errors: the module's [fail] at the field's path, why as [Kind]. *)
+(* The module's [fail] at the field's path, why as [Kind]. *)
 and err cx at field (error : Ir.error) =
   let kind =
     match error with
@@ -1288,7 +1288,7 @@ and leave cx a =
   | None_ -> "return None"
   | Closure what -> refuse "Fail inside %s" what
 
-(* As Walk.scan_prefix: a window of constant size is [split_first_chunk] of
+(* A window of constant size is [split_first_chunk] of
    the slice, its loads an array's at constant offsets. A window at an
    offset is the slice's tail there first. *)
 and guard cx b ~k (g : guard) =
@@ -1344,7 +1344,7 @@ and guard cx b ~k (g : guard) =
            (tail ()) s n u s m u)
         (Fmt.str "Some((%s, %s))" w r)
 
-(* As Walk.scan_size: a size computed is compared as [u64] with the
+(* A size computed is compared as [u64] with the
    slice's length, which also rejects a negative one, then [split_at]. *)
 and sized cx b ~k (g : guard) ~of_ ~cut:(w, r, m) =
   let n = fresh cx "n" in
@@ -1393,7 +1393,7 @@ and view_head cx (w : within) =
       | _ -> None)
   | _ -> None
 
-(* As Rust_module's views: bytes a test outside proved are the view's head,
+(* Bytes a test outside proved are the view's head,
    or [rd]'s, which reads zeros past the end, so no path panics; a window
    written is [put]'s buffer and offset. *)
 and within cx b ~k (w : within) =
@@ -1432,14 +1432,10 @@ and within cx b ~k (w : within) =
   stmts cx b ~k w.in_
 
 (* A join whose value is the function's, and whose jumps are all exits of
-   the code after it, binds its parameters to that code: a block in which
-   each jump is the tuple of its arguments and each other exit returns, as
-   Wire_rust bound the outputs of a dispatch. LLVM merges the paths into the
-   one copy of the join's body, where it keeps a closure the cases call
-   apart. Any other join, and one with a join inside that is a closure an
-   exit would return from, is that closure. A Rust closure cannot call
-   itself, so a join whose body jumps to it, a loop, is refused: lowering
-   writes that loop as a [While] for Rust. *)
+   the code after it, is a block in which each jump is the tuple of its
+   arguments: LLVM merges those paths into one copy of the join's body,
+   where it keeps a closure apart. Any other join is a closure, which cannot
+   call itself, so a join that jumps to itself is refused. *)
 and join cx b ~k (j : join) =
   let rec jumps = function
     | Ir.Jump (n, _) when n = j.j -> true
@@ -1585,11 +1581,6 @@ let uniq l =
   List.fold_left (fun acc x -> if List.mem x acc then acc else x :: acc) [] l
   |> List.rev
 
-(* A function: [pub] where the interface shows it, [pub(crate)] where it
-   hides it, so the module's other functions still call it. In an [impl] of
-   a type that borrows, the lifetime is the [impl]'s. A public function
-   takes the values {!shown} says and makes them the tree's first. A closure
-   the caller passes is a type parameter, as Rust's iterators take one. *)
 (* The context of the body of [f], indented once more than [ind]. *)
 let fn_cx m ind (f : Ir.fn) ~self =
   let cx =
@@ -1688,6 +1679,10 @@ let fn_head b ind head params ret = function
         l;
       out b ind "{"
 
+(* A function: [pub] where the interface shows it, [pub(crate)] where it
+   hides it, so the module's other functions still call it. In an [impl] of
+   a type that borrows, the lifetime is the [impl]'s. A closure the caller
+   passes is a type parameter, as Rust's iterators take one. *)
 let fn_ m b ind ~impl_lt (f : Ir.fn) =
   let self = if is_method f then Some (snd (List.hd f.params)).id else None in
   let public = Option.is_some f.doc in
@@ -1753,7 +1748,7 @@ let rec floats m (t : Ir.ty) =
 
 let lifetime m n = if borrowed m n then "<'a>" else ""
 
-(* As Rust_module's records: [Copy] but where a field is a list, [Eq] and
+(* A record: [Copy] but where a field is a list, [Eq] and
    [Hash] but where one is a float. The fields of an [abstract] record are
    private to the crate, where the views of other modules make it. *)
 let record m b ind ~name ~fields ~abstract ~doc:d =
