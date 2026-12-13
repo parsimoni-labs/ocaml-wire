@@ -1,15 +1,6 @@
-(* Tests for Shape, the construction-time gate on a codec's field list.
-
-   Every check here stands for a layout that has no verified validator, so the
-   contract is that it fails when the schema is written, with a message naming
-   the codec and the offending field: a decode that silently dropped the
-   constraint, or an EverParse run that failed on generated code, would both
-   land far from the line at fault.
-
-   The module reads the field list and nothing else, so each case is a literal
-   list of fields with no codec sealed around it. The accepting cases matter as
-   much as the rejections: a check that fires on a valid layout costs a user a
-   shape 3D would have taken. *)
+(* Shape refuses a field list that has no verified validator when the codec is
+   built, with a message naming the codec and the field. It reads the field
+   list alone, so each case is a literal list of fields. *)
 
 open Wire.Private
 
@@ -80,10 +71,8 @@ let test_greedy_last_accepted () =
   accepts "NoGreedy"
     [ Types.field "n" Types.uint8; Types.field "crc" Types.uint16be ]
 
-(* A [where] projects to 3D only as a top-level field refinement. Inside a
-   container the projection emits 3D that 3d.exe rejects, so the codec would
-   ship a [.3d] that does not compile while OCaml decode dropped the
-   constraint. *)
+(* A [where] projects to 3D only as a top-level field refinement: 3d.exe
+   rejects one inside a container. *)
 let test_nested_where_rejected () =
   rejects "array element" ~codec:"Arr" ~mentions:[ "vals" ]
     [
@@ -139,10 +128,8 @@ let test_where_in_case_body_rejected () =
   rejects "casetype case body" ~codec:"Tagged" ~mentions:[ "payload" ]
     [ Types.field "n" Types.uint8; Types.field "payload" tagged ]
 
-(* A [where true] emits no refinement, so it is a no-op wrapper that must stay
-   allowed wherever a plain element is: rejecting it would refuse a shape 3D
-   accepts. A top-level [where] is the form that does project, so it is allowed
-   too. *)
+(* A [where true] emits no refinement, so it is allowed wherever a plain
+   element is, and a top-level [where] is the form that projects. *)
 let test_harmless_where_accepted () =
   accepts "TopLevel"
     [
@@ -161,10 +148,9 @@ let test_harmless_where_accepted () =
       Types.field "vals" (Types.array ~len:(Types.ref "n") Types.uint8);
     ]
 
-(* The projection rewrites a casetype whose tag is not integer-dispatched into
-   the tag plus an [all_bytes] body, so such a field runs to the end of the
-   buffer whatever its cases hold. 3d.exe parses the result and then fails
-   verification on the kind of that body, so the shape is caught here instead. *)
+(* A casetype whose tag is not integer-dispatched projects to the tag plus an
+   [all_bytes] body, which runs to the end of the buffer, so 3d.exe refuses
+   it anywhere but last. *)
 let string_tagged =
   Types.casetype "Body" Types.zeroterm
     [
@@ -198,9 +184,9 @@ let test_tagged_casetype_accepted () =
   accepts "IntTagged"
     [ Types.field "kind" int_tagged; Types.field "crc" Types.uint16be ]
 
-(* EverParse #321: a direct [[:zeroterm]] field extracts by itself, but placing
-   any other field before or after it creates a KaRaMeL bundling cycle. The
-   bounded form is a different prelude construct and keeps extracting. *)
+(* A [[:zeroterm]] field extracts alone, but any other field before or after
+   it makes a KaRaMeL bundling cycle. The bounded form is another prelude
+   construct, which extracts beside other fields. *)
 let test_zeroterm_with_sibling_rejected () =
   accepts "OnlyZeroterm" [ Types.field "z" Types.zeroterm ];
   rejects "field before zeroterm" ~codec:"TrailingZeroterm" ~mentions:[ "z" ]
@@ -213,10 +199,8 @@ let test_zeroterm_with_sibling_rejected () =
       Types.field "z" (Types.zeroterm_at_most ~size:(int 8));
     ]
 
-(* 3D takes a refinement only after a field it reads as a scalar. On a byte
-   span, an array, a sub-codec or a casetype, 3d.exe refuses the generated
-   [.3d] ("Non-scalar field 'X' cannot be refined with constraints", or no
-   reader for the field) while OCaml decode still enforces the predicate. *)
+(* 3D takes a refinement only on a field it reads as a scalar, so 3d.exe
+   refuses one on a byte span, an array, a sub-codec or a casetype. *)
 let constrained typ =
   [
     Types.field "n" Types.uint8;
@@ -300,9 +284,9 @@ let test_refined_scalar_accepted () =
         (Types.map Wire.UInt8.to_int Wire.UInt8.v Types.uint8);
       Types.field "c" ~constraint_:guard (Types.where guard Types.uint8);
     ];
-  (* A statically-present optional renders as its inner; a statically-absent one
-     projects to a 0-byte [unit] field that carries no refinement at all; a
-     dynamic [optional_or] occupies its inner's bytes either way. *)
+  (* A statically-present optional renders as its inner, a statically-absent
+     one as a [unit] field with no refinement, and an [optional_or] takes its
+     inner's bytes either way. *)
   accepts "Optionals"
     [
       Types.field "n" Types.uint8;
@@ -404,8 +388,7 @@ let test_distinct_and_anonymous_names_accepted () =
 
 let test_empty_field_list_accepted () = accepts "Empty" []
 
-(* A layout that uses every checked construct within its limits passes all four
-   checks together, which is what a real schema looks like. *)
+(* A layout using every checked construct within its limits passes. *)
 let test_realistic_layout_accepted () =
   accepts "Frame"
     [

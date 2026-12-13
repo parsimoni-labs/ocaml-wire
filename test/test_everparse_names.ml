@@ -1,14 +1,9 @@
-(* Tests for everparse.ml: declaration names, their clashes and escaping. *)
-
 open Wire
 open Wire.Private.Everparse.Raw
 open Test_helpers
 
-(* Two declarations under one name are two types with one name, and every
-   reference resolves to whichever was reached first: two same-named sub-codecs
-   of different widths gave a validator reading a different number of bytes than
-   the codec, with no error anywhere. [Everparse.write] refuses this across
-   schemas; within one schema nothing did. *)
+(* Every 3D reference to a name resolves to the first declaration under it, so
+   two different declarations under one name in one schema are refused. *)
 let test_duplicate_declaration_names_rejected () =
   let two name a b =
     Codec.v name
@@ -40,15 +35,8 @@ let test_duplicate_declaration_names_rejected () =
            Field.v "y" (enum "Dup" [ ("B", 9) ] uint8) $ snd;
          ])
 
-(* A case body was rendered through the type suffix alone, never through the
-   refinement machinery a field of the same type goes through, so a closed
-   enum's membership and a lookup's index bound vanished from the generated
-   validator while the codec kept enforcing them. *)
-
-(* Two different casetypes under one name are two types with one name: every
-   reference would resolve to the first, so the projection refuses them as it
-   refuses two different sub-codecs. The same casetype reached twice is one
-   declaration. *)
+(* Two different casetypes under one name are refused as two sub-codecs are.
+   The same casetype reached twice is one declaration. *)
 let body second =
   casetype "Body" uint8
     [
@@ -81,8 +69,6 @@ let test_3d_casetype_name_collision () =
   let count sub = List.length (Re.all (Re.compile (Re.str sub)) out) in
   Alcotest.(check int) "one dispatch" 1 (count "casetype _Body_Body");
   Alcotest.(check int) "one wrapper" 1 (count "typedef struct WireBody")
-
-(* -- Reserved word escaping -- *)
 
 let test_reserved_word_escaping () =
   let f_type = field "type" uint8 in
@@ -122,10 +108,8 @@ let test_reserved_word_escaping () =
     "no bare reserved word as field" false
     (contains ~sub:"UINT8 type;" output)
 
-(* Every name below is a keyword of 3D or of the F* EverParse writes from it,
-   checked against 3d.exe: a field so named either fails the 3D parser or,
-   once a constraint reads it or a sub-codec types it, gets into the F* as a
-   bare binder and fails there with a syntax error. *)
+(* Keywords of 3D or of the F* that EverParse writes from it: a field so named
+   fails the 3D parser or, once a constraint reads it, the F* one. *)
 let reserved_3d_or_fstar =
   [
     "end";
@@ -178,10 +162,9 @@ let invalid_arg_mentions what subs f =
             Alcotest.failf "%s: %S does not mention %S" what msg sub)
         subs
 
-(* The escape is injective: a keyword followed by underscores takes one more,
-   so [end] and [end_] are [end_] and [end__] in 3D. A struct's parameters
-   share its fields' scope, so a parameter and a field of one name clash, and
-   so does the [ctx] parameter of the FFI projection with a field [ctx]. *)
+(* A keyword followed by underscores takes one more, so [end] and [end_] are
+   [end_] and [end__]. A struct's parameters share its fields' scope, so a
+   parameter, or the FFI [ctx], clashes with a field of the same name. *)
 let test_3d_escape_is_injective () =
   let module_of s = module_ [ typedef ~entrypoint:true s ] in
   let out =
@@ -203,7 +186,6 @@ let test_3d_escape_is_injective () =
       Private.Everparse.Raw.project_struct ~mode:`Ffi
         (struct_ "Kw" [ field "ctx" uint8 ])
       |> fun s -> to_3d (Wire.Private.Everparse.module_ s));
-  (* Distinct names still project, the escaped one under its escape. *)
   let out =
     to_3d (module_of (struct_ "Kw" [ field "end" uint8; field "end2" uint8 ]))
   in
@@ -211,8 +193,7 @@ let test_3d_escape_is_injective () =
     "end_ and end2" true
     (contains ~sub:"UINT8 end_;" out && contains ~sub:"UINT8 end2;" out)
 
-(* 3D has no spelling for a name that is not an identifier: [a-b] reached
-   3d.exe as a syntax error. *)
+(* A name that is not an identifier has no 3D spelling. *)
 let test_3d_names_are_identifiers () =
   let module_of s = module_ [ typedef ~entrypoint:true s ] in
   List.iter
@@ -234,10 +215,9 @@ let test_3d_names_are_identifiers () =
     "identifiers project" true
     (contains ~sub:"UINT8 _a1;" out && contains ~sub:"UINT8 A_b;" out)
 
-(* EverParse's C names a field's local after its 3D name less any trailing
-   underscore, so [typeof], or [typeof_], escaped the 3D way still reached C as
-   GNU C's [typeof] keyword. They take [3d] instead, which nothing strips, and
-   stay apart: [typeof3d] and [typeof_3d]. *)
+(* EverParse's C names a local after the 3D field name less any trailing
+   underscore, so an underscore escape of [typeof] would reach C as GNU C's
+   keyword. [typeof] and [typeof_] take a [3d] suffix instead. *)
 let test_3d_typeof_reaches_c_escaped () =
   let module_of s = module_ [ typedef ~entrypoint:true s ] in
   let f = field "typeof" uint8 in
@@ -265,8 +245,7 @@ let test_3d_typeof_reaches_c_escaped () =
     && contains ~sub:"UINT8 typeof_3d;" out
     && contains ~sub:"UINT8 typeof3d3d;" out)
 
-(* The 3D a codec projects to, with its enums declared as types, as the
-   EverParse pipeline writes it. *)
+(* [codec_3d c] is the 3D of [c] with its enums declared as types. *)
 let codec_3d c =
   to_3d ~enum_as_type:true
     (Wire.Private.Everparse.module_ (Everparse.project c))
@@ -275,9 +254,8 @@ let one_field_codec name typ =
   let f = Field.v "k" typ in
   Codec.v name Fun.id Codec.[ f $ Fun.id ]
 
-(* An enum's type and constants are 3D declarations like any other: a keyword
-   among them is escaped the way a field's is, wherever it is written, and each
-   constant carries its enum's name. *)
+(* An enum's name and constants are escaped as a field's are, and each
+   constant is prefixed by its enum's name. *)
 let test_3d_enum_keyword_names () =
   let out =
     codec_3d (one_field_codec "Kw" (enum "end" [ ("in", 1); ("of", 2) ] uint8))
@@ -295,11 +273,8 @@ let test_3d_enum_keyword_names () =
     "array names the escape" true
     (contains ~sub:"end_ k[" out)
 
-(* Enum constants live in the module's namespace, beside its types. Each
-   carries its enum's name, so a case next to its escape, two enums naming the
-   same case, and a case named as the struct or as its enum all project. A
-   struct spelt as a qualified constant is one 3D declaration twice, which
-   EverParse rejects. *)
+(* Enum constants share the module's namespace with its types, each prefixed
+   by its enum's name, so a struct named as a prefixed constant is refused. *)
 let test_3d_enum_constants () =
   let out =
     codec_3d (one_field_codec "Cl" (enum "E" [ ("end", 1); ("end_", 2) ] uint8))
@@ -329,10 +304,8 @@ let test_3d_enum_constants () =
     (fun () ->
       codec_3d (one_field_codec "Kind_Two" (enum "Kind" [ ("Two", 1) ] uint8)))
 
-(* An enum used only inside a sub-codec is declared like one the entrypoint
-   names; the 3D otherwise referred to a type it never declared. Its constants
-   share the module's namespace with the entrypoint's, each under its enum's
-   name. *)
+(* An enum used only inside a sub-codec is declared, and its constants share
+   the module's namespace with the entrypoint's. *)
 let test_3d_nested_enum_declared () =
   let inner = one_field_codec "Inner" (enum "Color" [ ("Red", 1) ] uint8) in
   let f = Field.v "i" (codec inner) in
@@ -347,9 +320,8 @@ let test_3d_nested_enum_declared () =
   Alcotest.(check bool)
     "Red in an enum and a sub-codec's enum" true
     (contains ~sub:"Color_Red = 1" out && contains ~sub:"Fruit_Red = 3" out);
-  (* A refined field of an enum type declares its bare base: 3D has no
-     refined enum base, and [UINT8 { e } enum E] is a syntax error. The
-     refinement stays on the field. *)
+  (* 3D has no refined enum base, so a refined enum field declares the bare
+     base and keeps the refinement on the field. *)
   let kind = enum "Kind" [ ("A", 1) ] uint8 in
   let inner =
     Codec.v "InnerW" Fun.id
@@ -362,9 +334,8 @@ let test_3d_nested_enum_declared () =
     (contains ~sub:"UINT8 enum Kind {" out);
   Alcotest.(check bool) "where on the field" true (contains ~sub:"(0 == 0)" out)
 
-(* Two enums that differ, in cases or in base, cannot share a name across a
-   record and its sub-codecs: one declaration would check both fields. The same
-   enum used twice is declared once. *)
+(* Two different enums cannot share a name across a record and its sub-codecs.
+   The same enum used twice is declared once. *)
 let test_3d_nested_enum_mismatch () =
   let sub name e = Field.v name (codec (one_field_codec ("In_" ^ name) e)) in
   let pair name a b =
@@ -386,9 +357,7 @@ let test_3d_nested_enum_mismatch () =
     "declared once" 1
     (List.length (Re.all (Re.compile (Re.str "enum Color {")) out))
 
-(* Reversing a bit group into its base's native order pads the word with an
-   anonymous field, which 3D needs a name for. The name it gets must not be a
-   field's. *)
+(* The anonymous padding of a reversed bit group takes a name no field has. *)
 let test_3d_padding_name_is_fresh () =
   let a = Field.v "_anon_0" uint8 in
   let b = Field.v "b" (bits ~width:3 U8) in

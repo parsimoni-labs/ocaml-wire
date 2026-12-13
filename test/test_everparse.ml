@@ -1,5 +1,3 @@
-(* Tests for c.ml: 3D generation and projection-facing syntax. *)
-
 open Wire
 open Wire.Private.Everparse.Raw
 open Test_helpers
@@ -39,10 +37,9 @@ let test_enumerations () =
   Alcotest.(check bool) "contains enum" true (contains ~sub:"enum" output);
   Alcotest.(check bool) "contains Enum8_1" true (contains ~sub:"Enum8_1" output)
 
-(* An enum over a big-endian base has no valid 3D enum type (EverParse types the
-   constants as the native width and rejects the declaration), so it projects as
-   the base scalar with a membership refinement instead of an enum decl. A native
-   uint8 enum still projects as a named enum type. *)
+(* EverParse types enum constants at the native width, so an enum over a
+   big-endian base projects as its base scalar with a membership refinement,
+   while a uint8 enum keeps its enum declaration. *)
 let test_enum_big_endian_projection () =
   let be =
     enum "WideCode" [ ("Zero", 0); ("One", 1); ("High", 0xBEEF) ] uint16be
@@ -97,9 +94,8 @@ let test_casetype () =
   Alcotest.(check bool) "public name is D" true (contains ~sub:"} D;" output)
 
 let test_casetype_enum_tag_labels () =
-  (* Switching on an enum tag, EverParse requires each case label to be the enum
-     constant name, not the raw integer: [case PageKind_InteriorIndex:], not
-     [case 2:]. *)
+  (* On an enum tag, EverParse requires each case label to be the enum constant
+     name, not the raw integer. *)
   let kind = enum "PageKind" [ ("LeafIndex", 0); ("InteriorIndex", 2) ] uint8 in
   let d =
     casetype_decl "_PageBody"
@@ -107,9 +103,8 @@ let test_casetype_enum_tag_labels () =
       kind
       [ decl_case 0 uint32; decl_case 2 uint16 ]
   in
-  (* Only where the module declares the enum type. The codegen projection
-     renders the tag as its base scalar, so a constant name there would refer to
-     a type it never declares. *)
+  (* Constant names are used only where the module declares the enum: a
+     codec's projection renders the tag as its base scalar. *)
   let m =
     module_
       [
@@ -165,10 +160,9 @@ let test_pretty_print () =
     (contains ~sub:"UINT16BE" output)
 
 let test_3d_signed_float_setters () =
-  (* Signed-int and float fields each route to a width-typed setter, not the
-     generic SetBytes (whose single value type cannot hold two scalar fields of
-     different widths), so a record mixing widths (e.g. float32 then float64)
-     projects to a verified EverParse validator. *)
+  (* Signed-int and float fields each get a setter typed at their width: the
+     single value type of SetBytes cannot hold two fields of different
+     widths. *)
   let c =
     Codec.v "Mix"
       (fun a b c d -> (a, b, c, d))
@@ -197,10 +191,9 @@ let test_3d_signed_float_setters () =
     (contains ~sub:"SetBytes" output)
 
 let test_3d_arith_constraint_widens () =
-  (* A constraint adding two narrow unsigned fields overflows the field width in
-     3D, which EverParse refuses to verify, while the OCaml decoder computes the
-     sum exactly. The projection casts each operand to the narrowest type that
-     holds the sum, so the 3D sum cannot overflow and matches the decoder. *)
+  (* EverParse refuses a sum that can overflow its operands' width, so each
+     operand is cast to the narrowest type that holds the sum, which then
+     matches the decoder's exact sum. *)
   let f_a = Field.v "a" uint8 in
   let f_b =
     Field.v "b" uint8 ~where:(fun b ->
@@ -218,10 +211,7 @@ let test_3d_arith_constraint_widens () =
     (contains ~sub:"(a + b)" output)
 
 let test_3d_array_enum_element_decl () =
-  (* An enum used as an array element still needs its declaration emitted. The
-     decl collection only looked through Map/Where wrappers, so an enum inside an
-     array left the schema referencing an undeclared type, which EverParse
-     rejects. *)
+  (* An enum used only as an array element has its declaration emitted. *)
   let e = enum "Color" [ ("Red", 1); ("Green", 2); ("Blue", 3) ] uint8 in
   let c =
     Codec.v "ArrE"
@@ -239,11 +229,9 @@ let test_3d_array_enum_element_decl () =
     (contains ~sub:"Color v[" output)
 
 let test_3d_array_open_enum_element () =
-  (* An open enum admits any value, so as an array element it must project as its
-     bare base, not the named enum type. Rendering it as the enum type makes the
-     generated C validator reject codes outside the named set, while the OCaml
-     decoder (an open enum checks no membership) accepts them: a soundness
-     divergence the differential fuzzer flagged. *)
+  (* An open enum admits any value, so as an array element it projects as its
+     base scalar: the named enum type would make the C validator reject codes
+     the OCaml decoder accepts. *)
   let e = enum_open "Code" [ ("A", 1); ("B", 2); ("C", 3) ] uint8 in
   let c =
     Codec.v "ArrOpenE"
@@ -262,9 +250,8 @@ let test_3d_array_open_enum_element () =
     (contains ~sub:"Code v[" output)
 
 let test_3d_enum_membership () =
-  (* An enum field must enforce membership in the verified C, on a scalar field
-     and inside a sub-codec, or the validator accepts values that Codec.decode
-     rejects with Invalid_enum. *)
+  (* The C validator checks enum membership as [Codec.decode] does, on a
+     scalar field and inside a sub-codec. *)
   let e = enum "Color" [ ("Red", 1); ("Green", 2); ("Blue", 3) ] uint8 in
   let scalar =
     Codec.v "ES" (fun v -> v) Codec.[ (Field.v "v" e $ fun v -> v) ]
@@ -294,12 +281,9 @@ let test_3d_enum_membership () =
        (to_3d
           (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi arr))))
 
-(* A closed enum used as a list element or optional inner must enforce membership
-   in the verified C too. As a wide / big-endian array element, a repeat element
-   of any width, or an optional inner it used to render as the bare base, so the
-   generated C accepted codes Codec.decode rejects with Invalid_enum. Each now
-   projects through a synthesised refined-element struct [_EnumElt_<Name>] that
-   carries the membership refinement. *)
+(* A closed enum as a wide array element, a repeat element or an optional inner
+   projects through a refined-element struct [_EnumElt_<Name>] that checks
+   membership, as [Codec.decode] does. *)
 let test_3d_enum_membership_list_elements () =
   let e16 = enum "Wide" [ ("Lo", 1); ("Hi", 0xBEEF) ] uint16 in
   let arr =
@@ -316,8 +300,8 @@ let test_3d_enum_membership_list_elements () =
   Alcotest.(check bool)
     "wide-enum array element carries membership" true
     (contains ~sub:"48879" out_arr);
-  (* A repeat element loses the 1-byte enum-type rendering at every width, so even
-     a uint8 enum repeat must carry membership through the refined struct. *)
+  (* A repeat element is never rendered as the enum type, so even a uint8 enum
+     repeat goes through the refined struct. *)
   let e8 = enum "Small" [ ("A", 1); ("B", 2) ] uint8 in
   let rep =
     Codec.v "RepEnum"
@@ -333,7 +317,6 @@ let test_3d_enum_membership_list_elements () =
   Alcotest.(check bool)
     "repeat enum membership refinement present" true
     (contains ~sub:"(v == 1)" out_rep);
-  (* An optional closed-enum inner must enforce the present value's membership. *)
   let f_g = Field.v "g" uint8 in
   let opt =
     Codec.v "OptEnum"
@@ -353,10 +336,8 @@ let test_3d_enum_membership_list_elements () =
     (contains ~sub:"_EnumElt_Wide" out_opt)
 
 let test_enum_open_accepts_and_no_refinement () =
-  (* An open enum names known values but accepts any: decode does not reject an
-     unlisted value, and the projection emits no membership refinement (the
-     field is its base scalar) yet still declares the named codes, so an open
-     value set is documented without being wrongly rejected. *)
+  (* An open enum accepts any value: the projection checks no membership but
+     still declares the named codes. *)
   let e = enum_open "Kind" [ ("A", 0); ("B", 2) ] uint8 in
   let c = Codec.v "OpenK" (fun v -> v) Codec.[ (Field.v "k" e $ fun v -> v) ] in
   let buf = Bytes.make 1 '\x05' in
@@ -376,12 +357,10 @@ let test_enum_open_accepts_and_no_refinement () =
     "names survive as a 3D enum declaration" true
     (contains ~sub:"enum Kind" out)
 
-(* A formal's type is rendered in two positions with different rules. A
-   casetype's switch discriminant may be the enum type; a struct's formal is
-   used in the size arithmetic of the fields it parameterises, where EverParse
-   requires an integer type and reported "Unknown integer type" for an enum even
-   once declared. And a case label may name an enum constant only where the enum
-   is declared, which one over a bitfield base never is. *)
+(* A struct's formal takes part in size arithmetic, where EverParse requires an
+   integer type, so an enum formal renders as its base. A case label names an
+   enum constant only where the enum is declared, which an enum over a bitfield
+   base never is. *)
 let test_formal_and_label_positions () =
   let p = Param.input "pn" (enum "PKind" [ ("PA", 1) ] uint8) in
   let param_codec =
@@ -449,11 +428,8 @@ let test_casetype_case_bodies_keep_refinements () =
   | Ok _ -> Alcotest.fail "expected the enum body to be refused"
   | Error _ -> ()
 
-(* A tag the dispatch gate did not admit was routed to the rewrite meant for
-   string tags, where the union collapses to a tag plus [all_bytes]: EverParse
-   accepted the schema and the generated validator checked no case body at all,
-   while the OCaml codec dispatched normally. The gate has to admit exactly what
-   the case-index projection can render. *)
+(* An integer tag projects to a switch that checks each case body, not to the
+   tag plus [all_bytes] form of a string tag. *)
 let test_casetype_integer_tags_dispatch () =
   let dispatches name tag lift =
     let body = name ^ "Body" in
@@ -487,10 +463,8 @@ let test_casetype_integer_tags_dispatch () =
   dispatches "Lk" (lookup [ 0; 1 ] uint8) Fun.id;
   dispatches "U6" uint64 UInt64.v
 
-(* A casetype dispatches on any enum, and an enum takes any base with an integer
-   view, so a tag reaches the case-index projection wrapped in a [lookup]'s map,
-   behind a [where], or over a 64-bit base. Each still names one integer per
-   case, so each must project to a switch on the enum constant. *)
+(* An enum tag over a [lookup] or a 64-bit base still names one integer per
+   case, so it projects to a switch on the enum constant. *)
 let test_3d_casetype_tag_int_carriers () =
   let dispatch label tag index =
     Codec.v label
@@ -504,9 +478,8 @@ let test_3d_casetype_tag_int_carriers () =
         ]
   in
   let dir = Filename.get_temp_dir_name () in
-  (* Go through [write], not the projected module on its own: the merge is where
-     a synthesised wrapper's own dependencies -- here the tag's enum
-     declaration -- are absorbed, so this is the spec a consumer actually gets. *)
+  (* [write] merges in the declarations a synthesised wrapper depends on, here
+     the tag's enum, so the test reads its output. *)
   let projects what ~enum c =
     let name = "wire_casetype_tag_" ^ String.lowercase_ascii what in
     Everparse.write ~mode:(`Standalone name) ~outdir:dir
@@ -528,10 +501,8 @@ let test_3d_casetype_tag_int_carriers () =
   projects "uint64" ~enum:"EU64"
     (dispatch "U64" (enum "EU64" [ ("A", 0) ] uint64) (UInt64.v 0))
 
-(* A casetype's tag sits at the start of the field's own bytes and takes one of
-   a closed set of case indices, so the field is seedable even though it is not
-   itself an integer. Without the seed a fuzzed corpus never reaches a valid
-   tag. *)
+(* A casetype's tag sits at the start of the field and takes one of the case
+   indices, so the field gets a seed even though it is not an integer. *)
 let test_casetype_tag_field_seed () =
   let body =
     casetype "Body" uint32be
@@ -563,9 +534,8 @@ let test_casetype_tag_field_seed () =
       Alcotest.failf "expected one seed for the casetype tag, got %d"
         (List.length seeds)
 
-(* A refinement is checked at the field carrying it but compares whatever it
-   references, so the values it names belong to the field on the other side.
-   Crediting them to the carrier reported nothing for either field. *)
+(* A refinement carried by one field and comparing another seeds the field it
+   compares. *)
 let test_seeds_follow_the_compared_field () =
   let f_len = Field.v "len" uint8 in
   let carried =
@@ -596,9 +566,8 @@ let test_seeds_follow_the_compared_field () =
     [ ("v", [ 3L; 4L; 5L ]) ]
     (named record_where)
 
-(* A [lookup] admits exactly the indices into its table, and no other part of a
-   field's declaration names them, so without a seed a generated corpus never
-   reaches an accepted record and the codec reads as unfuzzable. *)
+(* A [lookup] admits only the indices into its table, so its field is seeded
+   with them. *)
 let test_lookup_field_seed () =
   let c =
     Codec.v "Picked"
@@ -615,9 +584,8 @@ let test_lookup_field_seed () =
         (List.length seeds)
 
 let test_3d_nested_byte_array_where () =
-  (* A byte_array_where inside a nested region needs its synthesised refined-byte
-     typedef emitted, before the wrapper that references it, or the schema names
-     an undeclared type and EverParse rejects it. *)
+  (* A byte_array_where inside a nested region has its refined-byte typedef
+     emitted before the wrapper that names it. *)
   let inner =
     byte_array_where ~size:(int 4) ~per_byte:(fun b -> Expr.(b < int 10))
   in
@@ -635,9 +603,8 @@ let test_3d_nested_byte_array_where () =
 
 let test_3d_sub_codec_declaration_order () =
   (* 3D resolves a type name against what is already declared, so a sub-codec's
-     typedef has to follow every typedef its own fields name. It takes three
-     levels to tell the two orders apart: with only a sub-codec of leaves the
-     entrypoint is the sole referrer and any order works. *)
+     typedef follows every typedef its fields name. Two levels would pass in
+     either order, so the test nests three. *)
   let leaf =
     Codec.v "OrdLeaf"
       (fun a b -> (a, b))
@@ -677,11 +644,8 @@ let test_3d_sub_codec_declaration_order () =
     (leaf_decl < middle_decl)
 
 let test_3d_sub_codec_refined_byte_typedef () =
-  (* The synthesised refined-byte struct is collected from the entrypoint's own
-     fields, so a refined span reached only through a sub-codec had nothing
-     declaring it: the schema named a type it never defined. Reach one the way
-     an array element does, and check the typedef is defined and defined before
-     the sub-codec whose field names it. *)
+  (* A refined span reached only through a sub-codec in an array has its
+     typedef defined before the sub-codec that names it. *)
   let span =
     byte_array_where ~size:(int 3) ~per_byte:(fun b -> Expr.(b < int 128))
   in
@@ -712,10 +676,9 @@ let test_3d_sub_codec_refined_byte_typedef () =
     (synth_decl < inner_decl)
 
 let test_3d_static_optional_transparent () =
-  (* A statically-present optional projects as its inner: a byte-span or
-     composite inner keeps its offset setter (passing the field value made
-     EverParse reject the schema), and a byte_array_where inner still emits its
-     refined typedef. *)
+  (* A statically-present optional projects as its inner: a byte-span inner
+     keeps its position setter, and a byte_array_where inner emits its refined
+     typedef. *)
   let opt inner =
     Codec.v "Opt"
       (fun v -> v)
@@ -742,9 +705,8 @@ let test_3d_static_optional_transparent () =
     (contains ~sub:"} _RefByte_" out_baw)
 
 let test_3d_absent_optional_projects_to_unit () =
-  (* A statically-absent optional contributes no bytes, so it projects as a
-     [unit] field and the schema carries no zero-length byte-size suffix (which
-     EverParse would refuse to name). *)
+  (* A statically-absent optional projects as a [unit] field, since EverParse
+     refuses a zero-length byte-size suffix. *)
   let c inner =
     Codec.v "AbsentOpt"
       (fun v -> v)
@@ -762,11 +724,9 @@ let test_3d_absent_optional_projects_to_unit () =
     "absent optional has no zero-length byte-size suffix" false
     (contains ~sub:"[:byte-size 0]" out)
 
-(* A self-delimiting [optional] dispatches through a synthesised gate casetype,
-   which is a 3D scope of its own: a parametric sub-codec as the inner is applied
-   to its formals inside that scope, so the casetype has to declare them and the
-   use site has to pass them on. Without that EverParse rejects the schema with
-   "Variable n not found". *)
+(* An [optional] dispatches through a synthesised gate casetype, a 3D scope of
+   its own, so a parametric sub-codec inside it needs the casetype to declare
+   its formals and the use site to pass them on. *)
 let test_3d_optional_over_param_codec () =
   let p_n = Param.input "n" uint8 in
   let sub =
@@ -1220,10 +1180,8 @@ let test_3d_span_guard_once () =
     (contains ~sub:"UINT8 n { (n >= 2) };" (render twice))
 
 let test_3d_on_act_drops_bool_return () =
-  (* An [on_act] body that ends in [return_bool] projects to an [:act] block,
-     which is unit in 3D: the trailing return is dropped (a no-op success in
-     OCaml) and the auto setter runs last, so EverParse does not see a
-     Bool-returning :act. *)
+  (* An [:act] block is unit in 3D, so the trailing [return_bool] of an
+     [on_act] body, a no-op success in OCaml, is dropped. *)
   let out = Param.output "out" uint8 in
   let f_v = Field.v "v" uint8 in
   let f =
@@ -1256,10 +1214,9 @@ let test_3d_on_act_drops_bool_return () =
     (contains ~sub:"return" standalone)
 
 let test_3d_on_success_conditional_return () =
-  (* An [on_success] ending in a conditional [return] (a bare [if]) projects to
-     a terminal [if]/[else] both returning Bool (3D rejects a bare [if] with a
-     Bool return, and forbids statements after it). The setter is moved before
-     the [if] and an [else { return true }] is synthesised. *)
+  (* 3D rejects a bare [if] that returns Bool and any statement after it, so
+     the setter moves before the [if] and an [else { return true }] is
+     added. *)
   let out = Param.output "out" uint8 in
   let f_v = Field.v "v" uint8 in
   let f =
@@ -1392,10 +1349,8 @@ let test_schema_authoritative () =
      with Invalid_argument _ -> true)
 
 let test_signed_constraint_twos_complement () =
-  (* A signed field projects to an unsigned UINT, so an ordering constraint must
-     be rewritten to its two's-complement form ([x < 100] over [int8] becomes
-     [(x ^ 128) < 228]) or the C validator compares the raw byte and diverges
-     from the OCaml decoder (byte 200 = signed -56). *)
+  (* A signed field projects to an unsigned UINT, so an ordering constraint is
+     rewritten to compare the byte with its sign bit flipped. *)
   let f =
     Field.v "x" int8 ~where:(fun self -> Expr.(Field.ref self < int 100))
   in
@@ -1411,10 +1366,9 @@ let test_signed_constraint_twos_complement () =
     (contains ~sub:"(x < 100)" out)
 
 let test_signed_equality_twos_complement () =
-  (* A signed field's equality refinement must compare against the
-     two's-complement byte the unsigned projected field reads, and fold to a
-     constant when the target is outside the signed range, or the C validator
-     compares the raw byte and diverges from the OCaml decoder. *)
+  (* A signed equality compares the two's-complement byte the projected UINT
+     holds, and folds to a constant when the target is outside the signed
+     range. *)
   let proj name k =
     to_3d
       (Wire.Private.Everparse.module_
@@ -1444,9 +1398,8 @@ let test_signed_equality_twos_complement () =
     (contains ~sub:"v { true }" ne_oor)
 
 let test_float_ordering_rejected () =
-  (* IEEE bit patterns do not order as unsigned, so a float field ordering
-     constraint has no faithful 3D projection and is rejected when the codec is
-     built. *)
+  (* IEEE bit patterns do not order as unsigned integers, so an ordering
+     constraint on a float field is refused when the codec is built. *)
   let f =
     Field.v "f" float32 ~where:(fun self -> Expr.(Field.ref self < int 100))
   in
@@ -1456,8 +1409,7 @@ let test_float_ordering_rejected () =
          Codec.v "Flt" (fun v -> v) Codec.[ (f $ fun v -> v) ]))
 
 let test_if_then_else_projects () =
-  (* Expr.if_then_else projects to a 3D conditional, e.g. a size where a 0 field
-     means a maximum: [byte-size (... ? 65536 : N)]. *)
+  (* A size where a 0 field means the maximum. *)
   let f_n = Field.v "N" uint16be in
   let span =
     Expr.if_then_else Expr.(Field.ref f_n = int 0) (int 65536) (Field.ref f_n)
@@ -1492,9 +1444,8 @@ let test_3d_int64_literal_uses_unsigned_decimal () =
     (contains ~sub:"9223372036854775808uL" out3d)
 
 let test_3d_int64_mask_projects () =
-  (* The sign-magnitude seek bound (raw & 0x7fff... <= max_int), over a map'd
-     uint64, needs an int64 bitwise AND; it projects as an [&] refinement, in
-     doc mode too, in the form 3d.exe verifies. *)
+  (* A sign-magnitude bound on a mapped uint64 masks the sign bit with an int64
+     AND, which projects as an [&] refinement. *)
   let f =
     Field.v "Seek" (map ~decode:Fun.id ~encode:Fun.id uint64be)
       ~where:(fun self ->

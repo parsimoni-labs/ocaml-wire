@@ -1,14 +1,6 @@
-(* Tests of the 3D projection: the structs of embedded, optional and repeated
-   codecs, variable sizes, parameters and lookups. *)
-
 open Wire
 open Wire.Private.Everparse.Raw
 open Test_helpers
-
-(* -- Codec definitions for 3D extraction tests --
-   The shared codecs ([inner], [outer], [l0]/[l1]/[l2], [opt_record],
-   [container]/[repeat_codec], [packet]/[packet_codec]) live in
-   {!Test_helpers}. *)
 
 type tm_like = {
   hdr : UInt16.t;
@@ -35,19 +27,14 @@ let tm_like_codec ~ocf ~fecf =
           r.fecf );
       ]
 
-(* -- 3D extraction tests -- *)
-
 let test_3d_codec_embed () =
-  (* Codec embed: field type should reference the sub-codec's struct name *)
   let s_inner = Private.Everparse.Raw.struct_of_codec inner_codec in
   let s_outer = Private.Everparse.Raw.struct_of_codec outer_codec in
   let m = module_ [ typedef s_inner; typedef s_outer ] in
   let output = to_3d m in
-  (* Inner struct must be defined *)
   Alcotest.(check bool)
     "inner struct defined" true
     (contains ~sub:"typedef struct WireInner" output);
-  (* Outer struct references Inner by name *)
   Alcotest.(check bool)
     "outer references Inner" true
     (contains ~sub:"Inner Inner" output);
@@ -59,16 +46,13 @@ let test_3d_codec_embed () =
     (contains ~sub:"Trailer" output)
 
 let test_3d_codec_nested () =
-  (* Two-level nesting: L0 -> L1 -> L2, each should reference by name *)
   let s0 = Private.Everparse.Raw.struct_of_codec l0_codec in
   let m = module_ [ typedef s0 ] in
   let output = to_3d m in
-  (* L0's struct should reference L1 by name *)
   Alcotest.(check bool) "contains L1 ref" true (contains ~sub:"L1" output);
   Alcotest.(check bool) "contains Z field" true (contains ~sub:"Z" output)
 
 let test_3d_optional_present () =
-  (* Optional present: field should appear as normal UINT16BE *)
   let s = Private.Everparse.Raw.struct_of_codec opt_codec_present in
   let m = module_ [ typedef s ] in
   let output = to_3d m in
@@ -76,13 +60,11 @@ let test_3d_optional_present () =
   Alcotest.(check bool) "contains UINT16" true (contains ~sub:"UINT16" output);
   Alcotest.(check bool) "contains Payload" true (contains ~sub:"Payload" output);
   Alcotest.(check bool) "contains Trail" true (contains ~sub:"Trail" output);
-  (* Must not contain invalid 3D syntax *)
   Alcotest.(check bool)
     "no optional() syntax" false
     (contains ~sub:"optional(" output)
 
 let test_3d_optional_absent () =
-  (* Optional absent: zero-length field *)
   let s = Private.Everparse.Raw.struct_of_codec opt_codec_absent in
   let m = module_ [ typedef s ] in
   let output = to_3d m in
@@ -93,27 +75,23 @@ let test_3d_optional_absent () =
     (contains ~sub:"optional(" output)
 
 let test_3d_repeat () =
-  (* Repeat: should render as variable-length array with :byte-size *)
   let s_inner = Private.Everparse.Raw.struct_of_codec inner_codec in
   let s = Private.Everparse.Raw.struct_of_codec repeat_codec in
   let m = module_ [ typedef s_inner; typedef s ] in
   let output = to_3d m in
   Alcotest.(check bool) "contains Length" true (contains ~sub:"Length" output);
   Alcotest.(check bool) "contains Items" true (contains ~sub:"Items" output);
-  (* Repeat should render as :byte-size array, referencing Inner type *)
   Alcotest.(check bool)
     "contains :byte-size" true
     (contains ~sub:":byte-size" output);
   Alcotest.(check bool)
     "references Inner elem type" true
     (contains ~sub:"Inner" output);
-  (* Must not contain invalid 3D syntax *)
   Alcotest.(check bool)
     "no repeat() syntax" false
     (contains ~sub:"repeat(" output)
 
 let test_3d_tm_like () =
-  (* Full TM-like composition: all nested types should project to 3D *)
   let c = tm_like_codec ~ocf:true ~fecf:true in
   let s_pkt = Private.Everparse.Raw.struct_of_codec packet_codec in
   let s = Private.Everparse.Raw.struct_of_codec c in
@@ -124,16 +102,12 @@ let test_3d_tm_like () =
   Alcotest.(check bool) "contains Packets" true (contains ~sub:"Packets" output);
   Alcotest.(check bool) "contains OCF" true (contains ~sub:"OCF" output);
   Alcotest.(check bool) "contains FECF" true (contains ~sub:"FECF" output);
-  (* Sub-codec should be referenced by name *)
   Alcotest.(check bool)
     "contains Packet typedef" true
     (contains ~sub:"typedef struct WirePacket" output);
-  (* Packet should be referenced in the TmLike struct *)
   Alcotest.(check bool)
     "Packet type referenced" true
     (contains ~sub:"Packet" output)
-
-(* -- Variable-size schema projection -- *)
 
 type dep_frame = { frame_length : UInt16.t; data : string }
 
@@ -192,8 +166,6 @@ let param_frame_codec =
       ]
 
 let test_3d_param_in_size () =
-  (* A byte_array whose size is driven by a formal parameter must thread
-     the parameter into the 3D typedef signature. *)
   let schema = Everparse.project ~mode:`Ffi param_frame_codec in
   let s =
     Wire.Private.Everparse.Raw.to_3d (Wire.Private.Everparse.module_ schema)
@@ -203,8 +175,8 @@ let test_3d_param_in_size () =
     (contains ~sub:"UINT16BE len" s);
   Alcotest.(check bool) "size uses len" true (contains ~sub:":byte-size len" s)
 
-(* A codec embedding a parametric sub-codec must surface the sub's param as its
-   own formal and apply it at the use site, else 3D rejects the reference. *)
+(* A codec embedding a parametric sub-codec takes the sub-codec's parameter as
+   its own formal and applies it at the use site. *)
 let test_3d_param_embed () =
   let lim = Param.input "lim" uint8 in
   let sub =
@@ -233,9 +205,8 @@ let test_3d_param_embed () =
     "use site applies the formal" true
     (contains ~sub:"PSub(lim) s" s)
 
-(* A [nested] region over a composite inner (an array) projects through a
-   synthesised wrapper struct so the single-element-array element is a named
-   type, not a malformed inline array. *)
+(* A [nested] region over an array projects through a wrapper struct, since a
+   single-element array needs a named element type. *)
 let test_3d_nested_over_array () =
   let codec =
     Codec.v "NAEmbed"
@@ -257,12 +228,9 @@ let test_3d_nested_over_array () =
     "use site is a single-element-array of the named wrapper" true
     (contains ~sub:"xs[:byte-size-single-element-array 16]" s)
 
-(* A [nested] region lifts its inner into a synthesised wrapper struct, which is
-   a 3D scope of its own: an inner sized from a field of the enclosing struct
-   named something the wrapper never declared, and EverParse rejected the schema
-   with "Variable n not found". The wrapper takes the name as a formal and the
-   use site passes the field on. A codec refuses this shape, which OCaml cannot
-   read, so it is built as a 3D struct. *)
+(* A [nested] wrapper struct is a 3D scope of its own, so an inner sized by a
+   field of the enclosing struct takes that field as a formal. A codec refuses
+   this shape, so the test builds the 3D struct directly. *)
 let test_3d_nested_inner_sized_by_a_field () =
   let n = field "n" uint8 in
   let s =
@@ -283,10 +251,8 @@ let test_3d_nested_inner_sized_by_a_field () =
   check `Ffi;
   check `Standalone
 
-(* Two [nested] inners of different shapes each need a wrapper of their own.
-   Both used to be named after the same catch-all, so the second was dropped as
-   a repeat of the first and its field then validated against the first's
-   length. *)
+(* Two [nested] inners of different shapes each get a wrapper of their
+   own. *)
 let test_3d_nested_wrapper_per_shape () =
   let n = field "n" uint8 in
   let m = field "m" uint8 in
@@ -314,8 +280,8 @@ let test_3d_nested_wrapper_per_shape () =
     (contains ~sub:"(m) b[:byte-size-single-element-array 8]" out)
 
 let test_3d_byte_array_where () =
-  (* Synthesises a refinement struct so 3D can apply the per-byte constraint
-     to each element of the byte-size array. *)
+  (* 3D applies a per-byte constraint through a refinement struct for the
+     element. *)
   let f_len = Field.v "Length" uint16be in
   let f_data =
     Field.v "Data"
@@ -349,10 +315,8 @@ let test_3d_byte_array_where () =
   in
   Alcotest.(check bool) "Data references synth not raw UINT8" true synth_ref
 
-(* A lookup / cases field decodes only in-range indices (OCaml raises
-   [Invalid_tag] otherwise); the 3D projection must emit the matching [< len]
-   refinement so the generated C validator rejects the same out-of-range inputs.
-   Without it the verified C is more permissive than the OCaml decoder. *)
+(* A lookup decodes only in-range indices, so its projection carries the
+   matching [< len] refinement. *)
 let test_lookup_index_bound () =
   let codec =
     Codec.v "Lk"
@@ -367,10 +331,8 @@ let test_lookup_index_bound () =
     (contains ~sub:"(v < 4)" output)
 
 let test_array_lookup_element_bound () =
-  (* A lookup as an array element must bound every element, not just a scalar
-     field, or the verified C validator accepts out-of-range indices the OCaml
-     decoder rejects. The element projects through a synthesised refined-byte
-     struct, as a byte_array_where does. *)
+  (* A lookup array element is bounded through a refined-byte struct, as a
+     byte_array_where is. *)
   let codec =
     Codec.v "ArrLk"
       (fun v -> v)
@@ -381,8 +343,7 @@ let test_array_lookup_element_bound () =
           $ fun v -> v );
         ]
   in
-  (* The synthesised element struct is emitted by the full schema projection,
-     not [struct_of_codec] alone, so render the whole module. *)
+  (* [struct_of_codec] alone does not emit the element struct. *)
   let output =
     to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi codec))
   in
@@ -393,16 +354,8 @@ let test_array_lookup_element_bound () =
     "element refined via synth struct" true
     (contains ~sub:"_RefByte_lk4 a" output)
 
-(* A lookup is exhaustive when its variant count fills the field's bit width
-   exactly ([nvariants = 2 ^ width]): every representable value is then a
-   valid index, so the [< nvariants] refinement [test_lookup_index_bound]
-   checks for above would always hold -- a dead check EverParse would still
-   compile into the generated C. This is the exact shape of ocaml-uslp's
-   [src_or_dest] field (a 2-variant lookup over a 1-bit UINT32BE), which
-   motivated suppressing the bound (see [lookup_is_exhaustive] in
-   lib/types.ml). One variant short of the same field width (3 variants over
-   2 bits, i.e. [3 < 4]) must still emit its bound: exhaustiveness, not
-   merely "small nvariants", drives the suppression. *)
+(* A lookup whose variants fill its bit width ([nvariants = 2 ^ width]) admits
+   every value, so its index bound is omitted. One variant fewer keeps it. *)
 let test_lookup_index_bound_exhaustive () =
   let exhaustive =
     Codec.v "LkExhaustive"

@@ -1,15 +1,7 @@
-(* Tests for Expr_compiler, the walk from the [expr] GADT to a closure.
-
-   The module is parametric in leaf resolution, so the whole operator table is
-   reachable from a [leaves] record built here: no buffer, no int slots and no
-   sealed codec. The four curried context arguments carry an int environment, a
-   64-bit environment, the size of the value being read and a field position,
-   which also pins that a leaf reads the context it was given rather than a
-   captured one.
-
-   What is left to check is the arithmetic itself, the [Eq]/[Ne] refinement
-   that picks a compiler from the operand type, and the 64-bit fallback that
-   exists precisely because some expressions do not fit a native int. *)
+(* [Expr_compiler] resolves leaves through a [leaves] record, so the one built
+   here reaches every operator with no buffer and no codec. The four context
+   arguments are an int environment, a 64-bit environment, the size of the
+   value being read and a field position. *)
 
 open Wire.Private
 
@@ -84,9 +76,8 @@ let test_arithmetic_overflow () =
         | { Wire.Error.kind = Types.Value_out_of_range _; _ } -> ()
         | e -> Alcotest.failf "%s: %a" name Wire.Error.pp e)
   in
-  (* These are not merely just past the native-int boundary: unchecked
-     arithmetic wraps each mathematical result to zero or one, exactly the
-     small sizes that used to pass a byte-span bounds check. *)
+  (* Unchecked arithmetic would wrap each result to zero or one, small sizes
+     a byte-span bounds check accepts. *)
   check "Add" (Types.Add (Types.Add (int max_int, int max_int), int 2));
   check "Sub" (Types.Add (Types.Sub (int max_int, int min_int), int 1));
   check "Mul" (Types.Mul (int max_int, int max_int))
@@ -104,9 +95,8 @@ let test_div_mod () =
     "Mod keeps the dividend's sign" (-1)
     (eval_int (Types.Mod (int (-10), b)))
 
-(* Compilation is staged: a divisor read from the input is only known when the
-   returned closure runs. It is still bad wire data, not a host-language fault
-   that may escape the decoder. *)
+(* A divisor read from the input is known only when the closure runs, and a
+   zero there is a parse error, not [Division_by_zero]. *)
 let test_zero_divisor_is_parse_error () =
   let zero = [ ("a", 10); ("b", 0) ] in
   let check name e =

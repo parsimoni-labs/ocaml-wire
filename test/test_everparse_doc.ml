@@ -1,12 +1,10 @@
-(* Tests for everparse.ml: the documentation projection. *)
-
 open Wire
 open Wire.Private.Everparse.Raw
 open Test_helpers
 
 let test_doc_drops_ffi_scaffolding () =
-  (* The doc projection keeps the structure but not the FFI callbacks the
-     codegen schema carries. *)
+  (* The standalone projection keeps the structure without the FFI
+     callbacks. *)
   let c =
     Codec.v "Pkt" (fun v -> v) Codec.[ (Field.v "v" uint8 $ fun v -> v) ]
   in
@@ -25,8 +23,8 @@ let test_doc_drops_ffi_scaffolding () =
   Alcotest.(check bool) "doc keeps the field" true (contains ~sub:"UINT8 v" doc)
 
 let test_doc_enum_as_type () =
-  (* An enum field renders as its named 3D enum type, so EverParse enforces
-     membership through the type rather than an explicit refinement. *)
+  (* An enum field renders as its named 3D enum type, which checks
+     membership. *)
   let e = enum "Color" [ ("Red", 0); ("Green", 1); ("Blue", 2) ] uint8 in
   let c = Codec.v "Pix" (fun v -> v) Codec.[ (Field.v "Hue" e $ fun v -> v) ] in
   let doc =
@@ -47,8 +45,7 @@ let test_doc_enum_as_type () =
        (to_3d (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi c))))
 
 let test_doc_codec_citation () =
-  (* [Codec.v ~doc] renders as a [/*++ ... --*/] comment on the typedef, so a
-     spec can cite the RFC (or other source) it comes from. *)
+  (* [Codec.v ~doc] renders as a [/*++ ... --*/] comment on the typedef. *)
   let c =
     Codec.v "Pkt" ~doc:"RFC 9999 section 1"
       (fun v -> v)
@@ -65,9 +62,7 @@ let test_doc_codec_citation () =
     (contains ~sub:"/*++ RFC 9999 section 1 --*/" out)
 
 let test_doc_comment_wraps_at_80 () =
-  (* A long [?doc] note must not render as one comment line past 80 columns: the
-     generated .3d doubles as readable protocol documentation. The body is
-     word-wrapped across several comment lines. *)
+  (* A long [?doc] note is wrapped within 80 columns. *)
   let long =
     "RFC 9999 section 4.2.1 the version field carries the protocol revision \
      and must equal the value negotiated during the handshake or the peer \
@@ -93,7 +88,7 @@ let test_doc_comment_wraps_at_80 () =
     (contains ~sub:"/* RFC 9999 section 4.2.1" out)
 
 let test_doc_merge_dedup () =
-  (* write_doc unions a family into one module, emitting a shared type once. *)
+  (* [write] merges codecs into one module and declares a shared type once. *)
   let e = enum "Shared" [ ("A", 0); ("B", 1) ] uint8 in
   let c1 = Codec.v "One" (fun v -> v) Codec.[ (Field.v "x" e $ fun v -> v) ] in
   let c2 = Codec.v "Two" (fun v -> v) Codec.[ (Field.v "y" e $ fun v -> v) ] in
@@ -117,10 +112,8 @@ let test_doc_merge_dedup () =
     (contains ~sub:"Two" content)
 
 let test_doc_merge_name_collision () =
-  (* Two codecs declaring different types under one name cannot both be honoured
-     by a single merged spec. Emitting the first and dropping the second would
-     hand codec [Two] a C validator enforcing codec [One]'s enum, the exact
-     inverse of what [Two] accepts in OCaml, so the merge is rejected. *)
+  (* A merged spec has one declaration per name, so two codecs declaring
+     different types under one name are refused. *)
   let one = enum "Shared" [ ("A", 0); ("B", 1) ] uint8 in
   let two = enum "Shared" [ ("X", 7); ("Y", 9) ] uint8 in
   let codec name e =
@@ -144,8 +137,7 @@ let test_doc_merge_name_collision () =
   Alcotest.(check bool)
     "names the colliding declaration" true
     (contains ~sub:{|"Shared"|} msg);
-  (* Two codecs building their own copy of the same declaration is the normal
-     case for a protocol family and still collapses to one emitted type. *)
+  (* Two equal copies of a declaration are emitted once. *)
   let copy = enum "Shared" [ ("A", 0); ("B", 1) ] uint8 in
   let name = "wire_doc_merge_equal_copies" in
   write name [ codec "One" one; codec "Two" copy ];
@@ -156,12 +148,9 @@ let test_doc_merge_name_collision () =
     "equal copies declared once" 1
     (List.length (Re.all (Re.compile (Re.str "enum Shared")) content))
 
-(* A sub-codec packed as a codec of its own and also reached through another
-   codec's field projects twice: once carrying [entrypoint] and the codec's doc,
-   once carrying neither. Both describe the same type, so the merge must collapse
-   them instead of reading the markers as a conflicting redeclaration -- and the
-   surviving copy must keep the entrypoint whichever schema came first, or the
-   shared type silently loses its validator. *)
+(* A codec that is both an entrypoint and another codec's field projects twice,
+   with and without [entrypoint] and its doc. The merge keeps one declaration,
+   with the entrypoint and the doc, in either order. *)
 let test_doc_merge_shared_sub_codec () =
   let shared =
     Codec.v "Chunk" ~doc:"The shared chunk header."
@@ -205,9 +194,8 @@ let test_doc_merge_shared_sub_codec () =
   check "parent first" (write "wire_doc_merge_shared_b" [ parent; sub ])
 
 let test_doc_field_citation () =
-  (* [Field.v ~doc] renders as a plain [/* ... */] comment above the field --
-     3d.exe rejects [/*++ --*/] at field position, so the per-field note uses
-     the plain comment form. *)
+  (* [Field.v ~doc] renders as a plain [/* ... */] comment above the field,
+     since 3d.exe rejects [/*++ --*/] there. *)
   let f = Field.v "Length" ~doc:"RFC 9999 section 4.2" uint16be in
   Alcotest.(check (option string))
     "field exposes its doc" (Some "RFC 9999 section 4.2") (Field.doc f);
@@ -221,14 +209,10 @@ let test_doc_field_citation () =
     (contains ~sub:"/* RFC 9999 section 4.2 */" out)
 
 let test_doc_bit_order_matches_schema () =
-  (* Doc-mode emits a validator with no FFI, so its bitfield layout is never
-     run through the differential C tests that check the schema (FFI)
-     projection's bit order against [Codec.decode]. Both projections must apply
-     the same bit reordering; assert their bitfield sequence is identical so
-     doc-mode's order stays pinned to the order those tests already cover.
-     A,B,C share one [U8] word whose native order is [Lsb_first], so the
-     default [Msb_first] declaration is reversed in the 3D -- a doc path that
-     skipped the reorder would diverge here. *)
+  (* The differential C tests check the bit order of the FFI projection only,
+     so the standalone projection must order a bit group the same way. A, B and
+     C share a [U8] word, which EverParse reads LSB-first, so their MSB-first
+     declaration is reversed. *)
   let c =
     Codec.v "BitOrd"
       (fun a b c d -> (a, b, c, d))

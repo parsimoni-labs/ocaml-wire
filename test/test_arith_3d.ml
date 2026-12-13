@@ -1,6 +1,3 @@
-(* Tests for arith_3d.ml: the arithmetic of constraints, sizes and presence
-   conditions, as 3D types and verifies it. *)
-
 open Wire
 open Test_helpers
 

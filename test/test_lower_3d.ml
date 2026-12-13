@@ -1,12 +1,9 @@
-(* Tests for the declarations the 3D lowering adds for a sub-codec. *)
-
 open Wire
 
 let contains ~sub s = Re.execp (Re.compile (Re.str sub)) s
 
-(* A 1-byte array of lookup indices projects through a synthesised refined-byte
-   struct, [_RefByte_lk<n>]. In a sub-codec nothing declared it, so the 3D named
-   an undeclared type and EverParse refused the module. *)
+(* A 1-byte array of lookup indices projects through a refined-byte struct,
+   [_RefByte_lk<n>], which is declared when the array is in a sub-codec too. *)
 let test_lookup_array_in_sub_codec () =
   let inner =
     Codec.v "Inner"

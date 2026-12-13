@@ -1,6 +1,3 @@
-(* Tests for cbor.ml: the CBOR combinators, and every shape docs/cbor.md
-   ("Refused when built") says the combinators refuse. *)
-
 open Wire
 
 (* [f ()] raises [Invalid_argument] with a message that mentions [msg]: the
@@ -15,7 +12,7 @@ let rejects ~msg f =
 
 let builds f = ignore (f ())
 
-(* -- The running example of docs/cbor.md: COSE_Sign1 (RFC 9052) -- *)
+(* The running example of docs/cbor.md: COSE_Sign1 (RFC 9052) *)
 
 type label = Int of Cbor.integer | Text of string
 type iv = Iv of string | Partial_iv of string
@@ -129,7 +126,7 @@ let test_x5chain_builds () =
               ~inject:Fun.id ~project:Option.some;
           ]))
 
-(* -- Constructors -- *)
+(* Constructors *)
 
 let one name t = Cbor.tuple name Fun.id Codec.[ Cbor.elem "v" t $ Fun.id ]
 
@@ -198,8 +195,8 @@ let test_assoc () =
   builds (fun () -> Cbor.assoc Cbor.text Cbor.any);
   builds (fun () -> one "assoc" (Cbor.assoc Cbor.int (Cbor.array Cbor.uint)))
 
-(* An alternative of any type: whether alternatives are disjoint depends on their types
-   only. *)
+(* [c name t] is an alternative of type [t]: whether alternatives are disjoint
+   depends on their types only. *)
 let c name t =
   Cbor.alternative name t ~inject:(fun _ -> ()) ~project:(fun () -> None)
 
@@ -251,7 +248,7 @@ let test_bytes () =
       Cbor.map ~decode:Int64.to_int ~encode:Int64.of_int
         (Cbor.range ~min:0L ~max:255L))
 
-(* -- Refusals: docs/cbor.md, Refused when built -- *)
+(* Refusals: docs/cbor.md, Refused when built *)
 
 let test_range_empty () =
   rejects ~msg:"Wire.Cbor.range: 2..1 is empty" (fun () ->
@@ -483,7 +480,7 @@ let test_member_refined () =
   rejects ~msg:"is a CBOR member, which takes no constraint" (fun () ->
       Field.v "a" ~where:(fun _ -> Expr.bool true) (Field.typ a))
 
-(* -- The codec -- *)
+(* The codec *)
 
 let of_hex h =
   String.init
@@ -766,7 +763,7 @@ let test_codec_errors () =
   | Error e -> Alcotest.failf "path: %a" Error.pp e
   | Ok _ -> Alcotest.fail "iv of the wrong type accepted"
 
-(* -- Views -- *)
+(* Views *)
 
 let test_codec_views () =
   let f_kid = Cbor.mem_opt "kid" (`Int 4) Cbor.bytes in
@@ -804,7 +801,7 @@ let test_codec_views () =
     "unsorted refused" false
     (Result.is_ok (View.check c bad ~off:0))
 
-(* -- Nesting -- *)
+(* Nesting *)
 
 let test_cbor_in_binary () =
   let len = Field.v "len" uint8 in
@@ -921,7 +918,7 @@ let test_cbor_in_der () =
           (Bytes.of_string (of_hex "04020101"))
           ~off:0))
 
-(* -- COSE (examples/cose) -- *)
+(* COSE (examples/cose) *)
 
 (* COSE_Sign1_Tagged messages with the verdict of the C evercddl generates
    from EverParse's src/cose/cose-sign.cddl (docs/cbor.md, Feasibility run),

@@ -1,7 +1,3 @@
-(* Tests for asn1.ml: the DER codec, each X.690 rule docs/asn1.md lists with
-   an accepted and a refused vector, views, nesting with binary codecs, and
-   EverParse's vectors. *)
-
 open Wire
 
 (* [f ()] raises [Invalid_argument] with a message that mentions [msg]. *)
@@ -17,7 +13,7 @@ let reloid = Alcotest.testable Asn1.Relative_oid.pp Asn1.Relative_oid.equal
 let pair a b = Codec.[ (a $ fun (a, _) -> a); (b $ fun (_, b) -> b) ]
 let mk a b = (a, b)
 
-(* -- The running example of docs/asn1.md: RFC 5280 SubjectPublicKeyInfo -- *)
+(* The running example of docs/asn1.md: RFC 5280 SubjectPublicKeyInfo *)
 
 type params = Null | Curve of Asn1.Oid.t | Absent
 type alg = { oid : Asn1.Oid.t; params : params }
@@ -56,7 +52,7 @@ let spki () =
     (fun alg key -> { alg; key })
     Codec.[ (f_alg $ fun s -> s.alg); (f_key $ fun s -> s.key) ]
 
-(* -- The DER codec -- *)
+(* The DER codec *)
 
 let tuple3 a b c =
   Codec.
@@ -237,7 +233,7 @@ let test_rule_oid () =
   refuses oid_c (of_hex "06042a808648");
   refuses oid_c (of_hex "0600");
   refuses oid_c (of_hex "06022a86");
-  (* 1.2.4294967295, 2^32 - 1, read as a UInt32 on every target (Q7). *)
+  (* 1.2.4294967295, 2^32 - 1, read as a UInt32 on every target. *)
   let max = of_hex "06062a8fffffff7f" in
   accepts oid_c max;
   (match Codec.decode oid_c (Bytes.of_string max) ~off:0 with
@@ -389,7 +385,7 @@ let test_rule_relative_oid_iri () =
   rejects_write ~msg:"is not a DER RELATIVE-OID-IRI" rel_iri_c "/a";
   List.iter (round_trip Alcotest.string rel_iri_c) [ "a/b"; "0"; "\xc3\x9c/1" ]
 
-(* -- Other constructs -- *)
+(* Other constructs *)
 
 let test_strings () =
   let c t = Asn1.codec t in
@@ -527,7 +523,7 @@ let test_fallback () =
   rejects_write ~msg:"carries another key" c
     (Asn1.Oid.(base 1 2 <| 4), Other (alg_123, None))
 
-(* -- The running example on real certificates -- *)
+(* The running example on real certificates *)
 
 (* ocaml-x509's tests/testcertificates/cacert.pem (RSA) and fido.pem (EC on
    prime256v1), base64-decoded. *)
@@ -650,7 +646,7 @@ let test_truncations () =
     | Ok _ | Error _ -> ()
   done
 
-(* -- fold -- *)
+(* fold *)
 
 let ints_record =
   let a = Asn1.required "a" Asn1.bool in
@@ -708,7 +704,7 @@ let test_fold () =
   rejects ~msg:"is not a SEQUENCE OF or SET OF" (fun () ->
       Asn1.fold m v ~init:() ~f:(fun () _ -> ()))
 
-(* -- Nesting -- *)
+(* Nesting *)
 
 (* DER in binary: the DER validator runs on exactly the region and consumes
    all of it. *)
@@ -842,7 +838,7 @@ let test_binary_in_der () =
   rejects_write ~msg:"rejected by its own constraints" c
     ("x", (UInt8.v 2, UInt16.v 7), None)
 
-(* -- EverParse's vectors -- *)
+(* EverParse's vectors *)
 
 type runner = Run : 'a Codec.t -> runner
 
