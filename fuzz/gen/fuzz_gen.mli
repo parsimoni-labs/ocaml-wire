@@ -360,7 +360,7 @@ val repeat_seq : ?name:string -> bytes:int -> 'a t -> 'a list t
     [Field.repeat_seq ~seq:Wire.Private.Types.seq_list ~size:(...)]. *)
 
 val field_anon : (Wire.UInt8.t * Wire.UInt8.t) t
-(** [field_anon] exercises [Wire.Field.anon]. *)
+(** [field_anon] is a record of two {!Wire.uint8} fields. *)
 
 val field_constraint : (Wire.UInt8.t * Wire.UInt8.t) t
 (** [field_constraint] exercises [Wire.Field.v ~where] with a constraint

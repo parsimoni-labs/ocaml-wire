@@ -228,12 +228,8 @@ let repeat_seq ?(name = "_rep_seq") ~bytes inner =
       Wire.Field.repeat_seq "_items" ~seq:Wire.Private.Types.seq_list ~size typ)
     ~bytes inner
 
-(* Two-uint8 record where the second field's [~where] references
-   the first via [Field.anon]. Exercises the anon constructor. *)
 let field_anon =
   let f_a = Wire.Field.v "a" Wire.uint8 in
-  let anon = Wire.Field.anon Wire.uint8 in
-  let _ = anon in
   let codec =
     Wire.Codec.v "_anon"
       (fun a b -> (a, b))
