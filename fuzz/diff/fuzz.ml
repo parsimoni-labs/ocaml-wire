@@ -140,7 +140,7 @@ let int_reader c name =
     match read buf off with
     | Error e -> Error e
     | Ok v -> (
-        match Wire.Private.Eval.int_of_exn typ v with
+        match Wire.Private.Eval.to_int typ v with
         | n -> Ok n
         | exception exn when Wire.Private.Types.is_parse_error exn ->
             Error (Wire.Private.Types.parse_error_of exn))

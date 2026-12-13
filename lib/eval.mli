@@ -22,10 +22,8 @@ val int_of : 'a Types.typ -> 'a -> int option
 (** {!Types.int_of}, re-exported: the conversion is a fold over the type
     description and is decided there. *)
 
-val int_of_exn : 'a Types.typ -> 'a -> int
-(** {!Types.int_of_exn}, re-exported. Used by the cross-field
-    size/offset/present readers, where an unrepresentable value must fail the
-    parse. *)
+val to_int : 'a Types.typ -> 'a -> int
+(** See {!Types.to_int}. *)
 
 val expr : ctx -> 'a Types.expr -> 'a
 (** [expr ctx e] evaluates a top-level expression. Raises on [Ref] (cross-field

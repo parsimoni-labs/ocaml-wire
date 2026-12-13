@@ -331,7 +331,7 @@ and _ typ =
       cases : (string * int) list;
       base : 'a typ;
           (* Any type with an integer view: the case values name integers, and
-             [int_of_exn] is what reads one out of a decoded [base] value. *)
+             [to_int] is what reads one out of a decoded [base] value. *)
       closed : bool;
           (* [true]: only the listed values are valid (decode rejects others, the
              3D projection emits a membership refinement). [false]: an open set,
@@ -871,7 +871,7 @@ let int_failed = function
   | Some value -> raise_unplaced (Value_out_of_range { value })
   | None -> not_an_integer ()
 
-let int_of_exn typ v = int_view ~fail:int_failed typ v
+let to_int typ v = int_view ~fail:int_failed typ v
 
 (* The other direction: the value a type carries for a given integer. The
    narrow constructors raise [Invalid_argument] on a number their field cannot
@@ -919,7 +919,7 @@ let rec of_int64 : type a. a typ -> int64 -> a =
   | Map { inner; decode; _ } -> decode (of_int64 inner n)
   | _ -> of_int typ (Int64.to_int n)
 
-(* The types [int_of_exn] and [of_int] have a conversion for. Checked at
+(* The types [to_int] and [of_int] have a conversion for. Checked at
    construction by every combinator that needs one, so an unusable base fails
    at the description rather than on the first byte decoded. *)
 let rec is_int_representable : type a. a typ -> bool = function
@@ -1006,7 +1006,7 @@ let rec variants_lookup arr v i =
 
 let cases variants inner =
   reject_non_integer ~combinator:"lookup" inner;
-  let to_int = int_of_exn inner and of_int = of_int inner in
+  let to_int = to_int inner and of_int = of_int inner in
   let arr = Array.of_list variants in
   let len = Array.length arr in
   let decode v =
@@ -1366,7 +1366,7 @@ let enum_open name cases base =
 
 let variants name cases base =
   reject_non_integer ~combinator:"variants" base;
-  let to_int = int_of_exn base and of_int = of_int base in
+  let to_int = to_int base and of_int = of_int base in
   let enum_cases = List.mapi (fun i (s, _) -> (s, i)) cases in
   let arr = Array.of_list (List.map snd cases) in
   let len = Array.length arr in

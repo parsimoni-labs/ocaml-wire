@@ -31,7 +31,7 @@ let rec lookup name = function
    decided next to the type definitions; re-exported here because the
    evaluator's callers reach for it alongside [expr]. *)
 let int_of = Types.int_of
-let int_of_exn = Types.int_of_exn
+let to_int = Types.to_int
 
 let rec expr : type a. ctx -> a expr -> a =
  fun ctx e ->

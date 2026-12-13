@@ -21,7 +21,7 @@ let test_int_of () =
     (Eval.int_of Types.uint64be (Wire.UInt64.of_int64 0xFFFF_FFFF_FFFF_FFFFL));
   Alcotest.(check (option int)) "unit" None (Eval.int_of Types.Unit ())
 
-(* [int_of_exn] returns the same value as [int_of] on the representable cases,
+(* [to_int] returns the same value as [int_of] on the representable cases,
    but where [int_of] returns [None] it fails instead of silently coercing to 0:
    an out-of-range 64-bit value stops at [Value_out_of_range], and
    a non-integer type is a schema error that raises [Invalid_argument]. *)
@@ -45,45 +45,41 @@ let raises_invalid_arg name f =
   | _ -> Alcotest.failf "%s: expected Invalid_argument, got a value" name
   | exception Invalid_argument _ -> ()
 
-let test_int_of_exn_ok () =
-  Alcotest.(check int) "uint8" 7 (Eval.int_of_exn Types.uint8 (Wire.UInt8.v 7));
+let test_to_int_ok () =
+  Alcotest.(check int) "uint8" 7 (Eval.to_int Types.uint8 (Wire.UInt8.v 7));
   Alcotest.(check int)
     "uint16be" 300
-    (Eval.int_of_exn Types.uint16be (Wire.UInt16.v 300));
+    (Eval.to_int Types.uint16be (Wire.UInt16.v 300));
   Alcotest.(check int)
     "uint64 small" 42
-    (Eval.int_of_exn Types.uint64be (Wire.UInt64.of_int64 42L));
-  Alcotest.(check int)
-    "int64 small" 100
-    (Eval.int_of_exn Types.(Int64 Big) 100L);
+    (Eval.to_int Types.uint64be (Wire.UInt64.of_int64 42L));
+  Alcotest.(check int) "int64 small" 100 (Eval.to_int Types.(Int64 Big) 100L);
   (* [max_int] is the largest value [Int64.unsigned_to_int] accepts. *)
   Alcotest.(check int)
     "uint64 = max_int" max_int
-    (Eval.int_of_exn Types.uint64be (Wire.UInt64.v max_int))
+    (Eval.to_int Types.uint64be (Wire.UInt64.v max_int))
 
-let test_int_of_exn_overflow () =
+let test_to_int_overflow () =
   (* Adversarial 64-bit lengths that do not fit a native int must fail the
      parse rather than be read as 0. *)
   raises_out_of_range "uint64 all-ones" (fun () ->
-      Eval.int_of_exn Types.uint64be
-        (Wire.UInt64.of_int64 0xFFFF_FFFF_FFFF_FFFFL));
+      Eval.to_int Types.uint64be (Wire.UInt64.of_int64 0xFFFF_FFFF_FFFF_FFFFL));
   raises_out_of_range "uint64 = 2^63" (fun () ->
-      Eval.int_of_exn Types.uint64be
-        (Wire.UInt64.of_int64 0x8000_0000_0000_0000L));
+      Eval.to_int Types.uint64be (Wire.UInt64.of_int64 0x8000_0000_0000_0000L));
   raises_out_of_range "uint64 = max_int + 1" (fun () ->
-      Eval.int_of_exn Types.uint64be
+      Eval.to_int Types.uint64be
         (Wire.UInt64.of_int64 (Int64.add (Int64.of_int max_int) 1L)));
   (* A signed int64 with the top bit set is a huge unsigned value. *)
   raises_out_of_range "int64 = -1" (fun () ->
-      Eval.int_of_exn Types.(Int64 Big) (-1L));
+      Eval.to_int Types.(Int64 Big) (-1L));
   raises_out_of_range "int64 = min_int" (fun () ->
-      Eval.int_of_exn Types.(Int64 Big) Int64.min_int)
+      Eval.to_int Types.(Int64 Big) Int64.min_int)
 
-let test_int_of_exn_non_integer () =
-  raises_invalid_arg "unit" (fun () -> Eval.int_of_exn Types.Unit ());
-  raises_invalid_arg "float64" (fun () -> Eval.int_of_exn Types.float64be 1.5);
+let test_to_int_non_integer () =
+  raises_invalid_arg "unit" (fun () -> Eval.to_int Types.Unit ());
+  raises_invalid_arg "float64" (fun () -> Eval.to_int Types.float64be 1.5);
   raises_invalid_arg "byte_array" (fun () ->
-      Eval.int_of_exn (Types.byte_array ~size:(Types.Int 4)) "abcd")
+      Eval.to_int (Types.byte_array ~size:(Types.Int 4)) "abcd")
 
 let test_expr_const () =
   let ctx = Eval.empty in
@@ -175,11 +171,10 @@ let suite =
   ( "eval",
     [
       Alcotest.test_case "int_of" `Quick test_int_of;
-      Alcotest.test_case "int_of_exn representable" `Quick test_int_of_exn_ok;
-      Alcotest.test_case "int_of_exn overflow raises" `Quick
-        test_int_of_exn_overflow;
-      Alcotest.test_case "int_of_exn non-integer raises" `Quick
-        test_int_of_exn_non_integer;
+      Alcotest.test_case "to_int representable" `Quick test_to_int_ok;
+      Alcotest.test_case "to_int overflow raises" `Quick test_to_int_overflow;
+      Alcotest.test_case "to_int non-integer raises" `Quick
+        test_to_int_non_integer;
       Alcotest.test_case "expr constants" `Quick test_expr_const;
       Alcotest.test_case "compound int64 ordering" `Quick
         test_compound_int64_ordering;

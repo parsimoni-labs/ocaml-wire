@@ -2065,10 +2065,12 @@ module Private : sig
     (** [int_of t v] is the value [v] of type [t] as an [int], [None] when it
         does not fit. *)
 
-    val int_of_exn : 'a Types.typ -> 'a -> int
-    (** [int_of_exn t v] is like {!val-int_of} but raises the parse error of
-        {!Error.constructor-Value_out_of_range} where [v] does not fit, and
-        [Invalid_argument] where [t] has no integer value. *)
+    val to_int : 'a Types.typ -> 'a -> int
+    (** [to_int t v] is like {!val-int_of} but returns the [int] itself. A value
+        that does not fit stops at the parse error
+        {!Error.constructor-Value_out_of_range}.
+
+        @raise Invalid_argument if [t] has no integer value. *)
   end
 
   module Expr_compiler = Expr_compiler

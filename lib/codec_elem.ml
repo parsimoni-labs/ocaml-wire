@@ -531,10 +531,10 @@ let rec read_elem : type a. a typ -> runtime -> Input_end.t -> bytes -> int -> a
         (* A base whose values all fit the native int cannot raise on the way to
            its integer view, so it skips the relocating handler entirely. *)
         if Types.int_view_is_total base then
-          Types.check_enum_decode ~at:off ~cases (Types.int_of_exn base v)
+          Types.check_enum_decode ~at:off ~cases (Types.to_int base v)
         else
           Types.relocate_at ~at:off (fun () ->
-              Types.check_enum_decode ~at:off ~cases (Types.int_of_exn base v));
+              Types.check_enum_decode ~at:off ~cases (Types.to_int base v));
       v
   | Casetype { tag; cases; _ } ->
       let tag_val = read_elem tag runtime input_end buf off in

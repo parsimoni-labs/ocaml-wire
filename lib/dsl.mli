@@ -351,7 +351,7 @@ and _ typ =
       cases : (string * int) list;
       base : 'a typ;
           (** Any type with an integer view: the case values name integers, and
-              {!int_of_exn} reads one out of a decoded [base] value. *)
+              {!to_int} reads one out of a decoded [base] value. *)
       closed : bool;
           (** [true]: only the listed values are valid. [false]: open set, the
               names document known values but any value is accepted. *)
@@ -816,11 +816,12 @@ val has_int64_slot : 'a typ -> bool
     or float, alone or under a where, map, enum or optional wrapper. Internal
     use. *)
 
-val int_of_exn : 'a typ -> 'a -> int
-(** [int_of_exn typ v] is {!val-int_of} without the [option]: it returns the
-    [int] directly (no boxing on the numeric path) and stops at the parse error
-    ({!constructor-Value_out_of_range}) for a value beyond the native int range,
-    [Invalid_argument] for a type with no integer view. *)
+val to_int : 'a typ -> 'a -> int
+(** [to_int typ v] is like {!val-int_of} but returns the [int] itself. A value
+    beyond the native int range stops at the parse error
+    {!constructor-Value_out_of_range}.
+
+    @raise Invalid_argument if [typ] has no integer view. *)
 
 val of_int : 'a typ -> int -> 'a
 (** [of_int typ n] is the value [typ] carries for the integer [n]. Raises
@@ -832,7 +833,7 @@ val of_int64 : 'a typ -> int64 -> 'a
     low 32 bits for a 32-bit type, all of them for a 64-bit one. *)
 
 val is_int_representable : 'a typ -> bool
-(** [is_int_representable typ] is [true] when {!int_of_exn} and {!of_int} have a
+(** [is_int_representable typ] is [true] when {!to_int} and {!of_int} have a
     conversion for [typ]. *)
 
 val reject_non_integer : combinator:string -> 'a typ -> unit

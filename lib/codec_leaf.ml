@@ -307,7 +307,7 @@ and build_field_encoder_ctx : type a.
   | Where { cond; inner } ->
       where_field_encoder cond (build_field_encoder_ctx inner)
   | Enum { name; base; cases; closed } ->
-      enum_field_encoder ~name ~cases ~closed ~to_int:(Types.int_of_exn base)
+      enum_field_encoder ~name ~cases ~closed ~to_int:(Types.to_int base)
         (build_field_encoder_ctx base)
   | Map { inner; encode; _ } ->
       let enc = build_field_encoder_ctx inner in
@@ -519,7 +519,7 @@ let rec field_reader_ctx : type a.
       Option.map
         (fun read ->
           let check =
-            enum_check ~base ~to_int:(Types.int_of_exn base) cases closed
+            enum_check ~base ~to_int:(Types.to_int base) cases closed
           in
           fun runtime input_end buf base ->
             check ~at:(base + field_off) (read runtime input_end buf base))
@@ -628,7 +628,7 @@ let rec build_immediate_reader : type a.
       | None -> None
       | Some read ->
           let check =
-            enum_check ~base ~to_int:(Types.int_of_exn base) cases closed
+            enum_check ~base ~to_int:(Types.to_int base) cases closed
           in
           Some (fun buf base -> check ~at:(at base) (read buf base)))
   | Map { inner; decode; index_bound; _ } -> (

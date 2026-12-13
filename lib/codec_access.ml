@@ -86,9 +86,7 @@ let rec build_staged_reader : type a.
       span_staged_reader typ access
   | Where { inner; _ }, _ -> build_staged_reader inner access
   | Enum { base; cases; closed; _ }, _ ->
-      let check =
-        enum_check ~base ~to_int:(Types.int_of_exn base) cases closed
-      in
+      let check = enum_check ~base ~to_int:(Types.to_int base) cases closed in
       let at = access_at access in
       Option.map
         (fun read runtime input_end buf base ->
@@ -245,7 +243,7 @@ let rec build_immediate_staged_reader : type a.
       | None -> None
       | Some read ->
           let check =
-            enum_check ~base ~to_int:(Types.int_of_exn base) cases closed
+            enum_check ~base ~to_int:(Types.to_int base) cases closed
           in
           let off = immediate_access_off access in
           Some (fun buf base -> check ~at:(base + off) (read buf base)))
@@ -306,7 +304,7 @@ let rec build_immediate_get : type a.
       | None -> None
       | Some get ->
           let off = immediate_access_off access in
-          let to_int = Types.int_of_exn base in
+          let to_int = Types.to_int base in
           Some
             (fun buf at ->
               match get buf at with
@@ -475,7 +473,7 @@ let rec view_decode : type w a. w typ -> (w -> a) -> (unit -> a) -> w -> a =
               let n = UInt8.to_int w in
               if n >= lo && n <= hi then values.(n - lo) else z
         | _ ->
-            let to_int = Types.int_of_exn base in
+            let to_int = Types.to_int base in
             fun w ->
               let n = to_int w in
               if n >= lo && n <= hi then values.(n - lo) else z)

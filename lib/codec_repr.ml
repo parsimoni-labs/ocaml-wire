@@ -291,9 +291,7 @@ let rec build_populate : type a.
   | Float64 _ -> populate_float64 idx reader
   | Where { inner; _ } -> build_populate inner idx reader
   | Enum { base; cases; closed; _ } ->
-      let check =
-        enum_check ~base ~to_int:(Types.int_of_exn base) cases closed
-      in
+      let check = enum_check ~base ~to_int:(Types.to_int base) cases closed in
       build_populate base idx (fun runtime input_end buf b ->
           check ~at:b (reader runtime input_end buf b))
   | Map { inner; encode; _ } ->
