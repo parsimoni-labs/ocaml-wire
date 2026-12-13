@@ -76,15 +76,15 @@ Both harnesses read the process CPU time (`getrusage`, user and system)
 around every timed pass, next to the wall clock, and the report ranks on
 the best CPU time. On a loaded host the wall clock of a pass includes the
 time the process waited descheduled. CPU time does not remove every effect
-of load: on a host with performance and efficiency cores the same pass
-takes different CPU times on different cores and clocks, and other
-processes still evict caches and train the branch predictors, so read the
-p10 and median columns too.
+of load. On a host with performance and efficiency cores, the same pass
+takes different CPU times on different cores and clocks. Other processes
+still evict caches and train the branch predictors, so read the p10 and
+median columns too.
 
 `make bench-rust-count` counts the instructions and cycles each row spends
 per packet with `bench/count.sh`, as `make bench-apps-count` does for the
-applications: the row alone with 1 and with 21 timed passes, the difference
-divided by 20 passes, so the process's fixed costs drop out. The cycles move
+applications. It runs the row alone with 1 and with 21 timed passes and
+divides the difference by 20, so the process's fixed costs drop out. The cycles move
 with the load and the core a row lands on, the instructions do not.
 
 The numbers below are the median of five such counts with the defaults,
