@@ -7,11 +7,7 @@
    are folded into the checksum bench.ml and cargo/src/main.rs compute; the
    inline-visitor row (stack_inline.c) folds the same members of a custom visitor.
    No field is read from the bytes here: every value is a named visitor member
-   the validator set.
-
-   Each pass is timed in process CPU time (getrusage, user and system) and
-   wall time, after one warm-up pass that gives the checksum, and printed as
-   the RESULT line [bench.exe report] reads, as the other harnesses do. */
+   the validator set. Passes are timed as Bench_lib.measure times them. */
 
 #include <caml/alloc.h>
 #include <caml/memory.h>

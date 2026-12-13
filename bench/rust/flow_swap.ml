@@ -1,20 +1,12 @@
-(* The flow counter of the swap rows, written once against the header modules
-   [H], the generated modules or the interpreted form under their names, and
-   the sink
-   [Flow_table].
-   The line below picks [H]. The dune rules of this directory make the
-   interpreted rows from this file by replacing that line with
-   [module H = Swap.Interpreted], and the rows without the table by making
-   [Flow_sum] the sink: every copy calls its header modules and its sink
-   directly, where a functor would call them through closures on OCaml
-   without flambda.
+(* The flow counter of the swap rows, over the header modules [H] and the sink
+   [Flow_table]. The dune rules copy this file with the line below replaced by
+   [module H = Swap.Interpreted], and with [Flow_sum] as the sink, so every copy
+   calls its modules directly: a functor would call them through closures on
+   OCaml without flambda.
 
-   Per frame: Ethernet with 14 bytes captured; IPv4 with its header and
-   options captured (IHL words) and a total length covering them, the ports
-   of the TCP header (its options captured) or of the UDP header (8 bytes
-   captured) unless the packet is a fragment; then the 5-tuple and the total
-   length to the sink. IPv6, VLAN tags and every other frame are counted in
-   [Flow_mix], as is an IPv4 packet failing a check. *)
+   An IPv4 frame with its headers captured and a total length covering them
+   hands its 5-tuple and total length to the sink, the ports only when it is
+   not a fragment; every other frame is counted in [Flow_mix]. *)
 
 module H = Swap.Generated
 open Wire

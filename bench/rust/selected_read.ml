@@ -1,10 +1,6 @@
 (* The checksum of the frames of a corpus through the fold of g_selected, in
    slots of [stride] bytes, which the rows pass as a literal so that it stays
-   a constant once inlined: [f] adds each packet's contribution, the fields
-   the checksum reads, as the Rust rows add theirs; a frame its checks refuse
-   adds nothing. A field under a layer is [None] where the layer is absent:
-   [ipv4.src] says whether the packet holds IPv4, [ipv4.tcp.src_port] whether
-   it holds TCP. *)
+   a constant once inlined. A frame its checks refuse adds nothing. *)
 
 let u8 = Wire.UInt8.to_int
 let u16 = Wire.UInt16.to_int

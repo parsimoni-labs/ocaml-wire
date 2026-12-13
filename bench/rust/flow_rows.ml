@@ -1,13 +1,7 @@
-(* The rows of the flow classifier that parse with Wire.Codec or with the
-   generated modules, and the row that takes the keys from an array:
-   each hands the key of every packet to [Flow_table]. The dune rules of this
-   directory copy this file as [Flow_rows_parse], with [Flow_table] standing
-   for [Flow_sum], and as [Flow_rows_keys], with [Flow_table] standing for
-   [Flow_keys], so that every compiler calls each sink directly: a functor
-   over the sink would call it through a closure on OCaml without flambda.
-
-   The rows parse with the checks of [Packet_stack.capture]; bench.ml
-   describes them. *)
+(* The rows of the flow classifier, each handing the key of every packet to
+   [Flow_table]. The dune rules copy this file with [Flow_sum] and [Flow_keys]
+   as the sink, so every compiler calls each sink directly: a functor over the
+   sink would call it through a closure on OCaml without flambda. *)
 
 open Wire
 
