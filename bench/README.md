@@ -835,9 +835,9 @@ sh bench/count.sh 1000000 ROW wire-bench-flow _build/bench-flow/mawi.pcap RUNS R
 sh bench/count.sh 1000000 ROW wire-bench-flow-parse _build/bench-flow/mawi.pcap RUNS ROW
 ```
 
-Measured on the branch that rewrites the OCaml table, on the machine above:
-the OCaml rows with a load average of 98 before and 122 after, the Rust rows
-earlier at 62 and 65, no idle CPU either time. Parse is the row on `mawi
+Measured on the machine above. The OCaml rows ran at a load average of 98
+before and 122 after, the Rust rows at 62 and 65, with no idle CPU either
+time. Parse is the row on `mawi
 parse`, which folds its keys instead of counting them; table is the row on
 `mawi` less its parse.
 
@@ -848,27 +848,22 @@ parse`, which folds its keys instead of counting them; table is the row on
 | pnet_packet 0.35 | 108.6 | 66.7 | 41.9 | 92.3 | 26.6 |
 | smoltcp 0.14 | 139.1 | 63.5 | 75.6 | 107.5 | 25.7 |
 | etherparse 0.21, lax | 480.2 | 428.3 | 51.9 | 290.4 | 96.5 |
-| wire.ocaml scanner, OxCaml | 235.4 | 117.7 | 117.7 | 288.2 | 41.7 |
-| wire.ocaml View, OxCaml | 306.0 | 200.0 | 106.0 | 327.3 | 58.3 |
-| Wire.Codec, OxCaml | 8342.9 | 8236.7 | 106.2 | 2280.5 | 1776.7 |
-| wire.ocaml scanner, OCaml flambda | 257.0 | 152.9 | 104.1 | 315.4 | 48.6 |
 | wire.ocaml View, OCaml flambda | 350.3 | 246.7 | 103.6 | 351.4 | 64.6 |
 | Wire.Codec, OCaml flambda | 10149.2 | 10040.1 | 109.1 | 2455.8 | 1921.5 |
-| wire.ocaml scanner, OCaml | 404.6 | 310.7 | 93.9 | 459.7 | 93.2 |
 | wire.ocaml View, OCaml | 311.4 | 222.0 | 89.4 | 287.8 | 65.5 |
 | Wire.Codec, OCaml | 9025.4 | 8927.2 | 98.2 | 2366.1 | 1782.2 |
 
+The parse of the generated fold on every compiler, and of the views on
+OxCaml, is counted in the table of [The generated views](#the-generated-views),
+and the OxCaml table below.
+
 The table alone, `flow table, keys from an array` less the fold of `keys
 from an array, parse only`, costs 44.9 instructions per packet in Rust
-(64.4 less 19.5), 109.0 on OxCaml (178.0 less 69.0), 105.1 on OCaml flambda
-(180.3 less 75.2) and 93.5 on OCaml (161.0 less 67.5). Two more counts gave
-107.5 and 112.2 on OxCaml, 103.4 and 105.5 on flambda, 94.0 and 93.8 on
-OCaml. Counts of one row repeat within 5 instructions on this host, but one
-of four counts of the Rust table row came out 6.4 higher (70.8). The table
-held its slots in one `Bytes` buffer read through checked accessors before,
-for 200.8, 244.9 and 206.0. Against `pnet_packet`, the OxCaml scanner spends
-127 instructions and 196 cycles more per packet; the table is 76 of the
-instructions and 181 of the cycles.
+(64.4 less 19.5), 105.1 on OCaml flambda (180.3 less 75.2) and 93.5 on
+OCaml (161.0 less 67.5). Two more counts gave 103.4 and 105.5 on flambda,
+94.0 and 93.8 on OCaml. Counts of one row repeat within 5 instructions on
+this host, but one of four counts of the Rust table row came out 6.4 higher
+(70.8).
 
 The OCaml table is what a user writes for the Rust one's `Vec<Slot>`: an
 array of slot records with mutable fields, one checked index per probe, the
@@ -983,41 +978,34 @@ frame once, then an accessor per field, `ipv4 b len v` answering a check
 of `Captured_ipv4` and `Captured_ipv4.tcp` one of `Stack_tcp`, each
 testing again the presence of its record and placing it. The loop is
 `flow_rows.ml`'s, as the other rows': no unchecked array read, the IPv4
-and IPv6 keys in a function each. It is compared below with the scanner's
-`fold_step` row, with the linked headers row and with the hand-written
-prototype of the same module the design was measured on (its `check` and
-`enter` written by hand, with the IPv4 header's own word tests, one
-function per frame), not committed.
+and IPv6 keys in a function each. It is compared below with the fold row
+and with the linked headers row.
 
-Counted with `bench/count.sh` on `mawi parse`, on the tree of the commit
-that adds this section with the prototype's module and row added for the
-count, each row five times, the median of its instructions and of its
-cycles per packet, at a load average of 2.9 before and 4.2 after:
+Counted with `bench/count.sh` on `mawi parse`, each row five times, the
+median of its instructions and of its cycles per packet, at a load average
+of 2.9 before and 4.2 after:
 
 | Row, parse only | OCaml | OCaml flambda | OxCaml |
 | --- | ---: | ---: | ---: |
 | check/view, accessors | 237.1 / 51.6 | 244.0 / 53.0 | 174.3 / 43.1 |
-| scanner, `fold_step` | 150.0 / 43.1 | 144.6 / 42.0 | 73.2 / 30.0 |
+| fold, selected fields | 150.0 / 43.1 | 144.6 / 42.0 | 73.2 / 30.0 |
 | `View.check`, linked headers | 222.2 / 48.8 | 250.1 / 52.7 | 197.9 / 48.8 |
-| prototype, check + enter, re-read | 230.0 / 50.7 | 233.7 / 52.8 | 213.0 / 50.2 |
 
 `pnet_packet 0.35` takes 66.7 / 22.5 and the Rust scanner 68.7 / 23.0,
-counted alike. On OxCaml the views spend 39 instructions and 7 cycles
-less than the prototype, and 24 and 6 less than the linked headers: the
-check is the scanner's walk on `int64#`, and each accessor's tests read
-`int64#` too, a bitfield through its word with one masked test, fields
-sharing a 64-bit word from one load of it, a span and the record after it
-with one bound test. They still spend 101 instructions and 13 cycles more
-than `fold_step`: what remains per IPv4 TCP packet, read in the
-disassembly, is the re-read by design (the EtherType again for `ipv4`,
+counted alike. On OxCaml the views spend 24 instructions and 6 cycles less
+than the linked headers. The check is the walk of the fold on `int64#`, and
+each accessor's tests read `int64#` too: a bitfield through its word with
+one masked test, fields sharing a 64-bit word from one load of it, and a
+span and the record after it with one bound test. They spend 101
+instructions and 13 cycles more than the fold. What remains per IPv4 TCP
+packet, read in the disassembly, is the re-read by design (the EtherType again for `ipv4`,
 the IPv4 word and protocol again for `tcp`, about 20 instructions), the
 answer of each check joined from its failures then tested by `ok` and
 `get` (about 4 per record), the IHL tested again not to make the options
 negative (2), positions and returned fields tagged at the accessor's
 boundary, and the call of the IPv4 or IPv6 function with its spills
-around the walk. On OCaml and flambda the views cost 7 and 10 more than
-the prototype: the same IHL test, a bitfield word masked to 16 bits and
-then by its test, and `ok` and `get` testing the answer twice, which only
+around the walk. On OCaml and flambda a bitfield word is also masked to 16
+bits before its test, and `ok` and `get` test the answer twice, which only
 flambda2 merges.
 
 An accessor returns its field's carrier, a `UInt16.t` for a port, which the
