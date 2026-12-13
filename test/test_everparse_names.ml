@@ -73,10 +73,6 @@ let test_3d_casetype_name_collision () =
 let test_reserved_word_escaping () =
   let f_type = field "type" uint8 in
   let f_case = field "case" uint16be in
-  let s =
-    struct_ "Reserved"
-      [ field "type" uint8; field "case" uint16be; field "value" uint32 ]
-  in
   let m =
     module_
       [
@@ -92,7 +88,6 @@ let test_reserved_word_escaping () =
              ]);
       ]
   in
-  ignore s;
   let output = to_3d m in
   Alcotest.(check bool) "type escaped" true (contains ~sub:"UINT8 type_" output);
   Alcotest.(check bool)
