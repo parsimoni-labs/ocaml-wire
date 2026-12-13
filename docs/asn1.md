@@ -3,7 +3,7 @@
 `wire` describes ASN.1 DER (X.690) in the same description as binary
 formats. A wire codec projects each part to the verified parser technology
 that expresses it, and is checked there: EverParse 3D for binary layouts,
-everparse-asn1 for DER (CLAUDE.md, Feature shippability). 3D has no base-128
+everparse-asn1 for DER. 3D has no base-128
 tags or OID arcs, no OPTIONAL decided by peeking at a tag and no SET OF
 ordering; everparse-asn1 is EverParse's verified front end for exactly those.
 
@@ -14,10 +14,10 @@ ocaml-x509 are named from their project's root, as
 ## Concepts
 
 - An ASN.1 type `'a Asn1.t` describes the DER bytes of OCaml values `'a`, once.
-- A SEQUENCE or SET is a record: its components are `Field.t` values bound with `Codec.( $ )`, as in `Codec.v`, and `Asn1.codec` gives its `Codec.t`.
-- Values: `Codec.decode` and `Codec.encode` copy the whole value; bad bytes are an `Error`, never an exception. Bytes that break a DER rule ([DER rules](#der-rules-and-who-enforces-them)) are `Wire.Error.Encoding_rule`, naming the rule, as `"length not minimal"`.
-- Views: `View.check` runs the DER validator once and never raises (the everparse-asn1 C allocates nothing; the interpreted check allocates) and answers the view; a component is read in place with `View.get`, a SEQUENCE OF folded with `Asn1.fold`. DER lengths move every offset, so nothing is set in place.
-- One description, two backends: a DER part nests in a binary codec, and a binary part in DER, as a byte region the other backend validates.
+- A SEQUENCE or SET is a record. Its components are `Field.t` values bound with `Codec.( $ )`, as in `Codec.v`, and `Asn1.codec` gives its `Codec.t`.
+- `Codec.decode` and `Codec.encode` copy the whole value, and bad bytes are an `Error`. Bytes that break a DER rule ([DER rules](#der-rules-and-who-enforces-them)) are `Wire.Error.Encoding_rule`, naming the rule, as `"length not minimal"`.
+- `View.check` runs the DER validator once, never raises, and answers the view. The everparse-asn1 C allocates nothing, and the interpreted check allocates. A component is read in place with `View.get`, and a SEQUENCE OF is folded with `Asn1.fold`. DER lengths move every offset, so nothing is set in place.
+- A DER part nests in a binary codec, and a binary part in DER, as a byte region that the other backend validates.
 - A shape no backend expresses is refused when it is built, with `Invalid_argument`.
 
 ## Running example: RFC 5280 SubjectPublicKeyInfo
@@ -80,12 +80,13 @@ END
 An `Asn1.Oid.t` carries no name, so an OBJECT IDENTIFIER value is named by
 its arcs, and everparse-asn1 names the case of each key after it
 ([`src/ASN1/tool/ocaml/everparse-asn1/Elab.ml:1210-1214`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/ocaml/everparse-asn1/Elab.ml#L1210-L1214)). Every other name is the description's, made an ASN.1
-name (letters and digits with single hyphens) and unique in its scope: a
-type of a reserved word or of a name already taken gets `-2`, `-3`, ... A
-type with no name of its own that the module must name (a root other than a
-SEQUENCE or SET, a `keep_bytes` off a component) takes its path, the name
-everparse-asn1 would give it (`T-c`, `T-c-elt`); a `keep_bytes` component
-keeps its bytes as `--#KEEP-BYTES T.c`. `test/asn1/test.ml` pins the module
+name (letters and digits with single hyphens) and unique in its scope. A
+type named by a reserved word or by a name already taken gets `-2`, `-3`,
+... Some types have no name of its own but must be named in the module: a
+root other than a SEQUENCE or SET, or a `keep_bytes` off a component. Such a
+type takes its path, the name everparse-asn1 would give it (`T-c`,
+`T-c-elt`). A `keep_bytes` component keeps its bytes as
+`--#KEEP-BYTES T.c`. `test/asn1/test.ml` pins the module
 of this example and of a type using every construct of the table below.
 
 ocaml-x509 writes it with `sequence2` and a recursive `fix` over a `choice4`
@@ -93,21 +94,20 @@ of parameters (`ocaml-x509/lib/algorithm.ml:439-456`, `ocaml-x509/lib/public_key
 everparse-asn1 rejects recursion ([`src/ASN1/tool/README.md:494`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/README.md#L494)), so wire keys the parameters
 by the OID, as RFC 5280 does.
 
-## Where the DSL lives
+## `Wire.Asn1` in the core library
 
-In `wire`, as `Wire.Asn1`, not in a separate library. A DER value is a field
+The ASN.1 DSL is `Wire.Asn1`, in `wire` itself. A DER value is a field
 of a binary record (`Field.v "cert" (nested ~size (codec (Asn1.codec cert)))`)
 and a binary record is the content of a DER OCTET STRING
 (`Asn1.containing`), so the combinators must produce the `typ`, `Field.t` and
 `Codec.t` that `Codec.decode`, `View` and `Everparse.project` consume.
 `typ` is abstract, so a separate library could not extend it, and a DSL that
-cannot nest in a wire codec would contradict the rule. `'a Asn1.t` stays a
-type of its own because tagging, OPTIONAL and CHOICE need the tag set of their
-argument, which an arbitrary `typ` (`uint16be`) does not have: the type rules
-that out statically. `wire.asn1` (`Wire_asn1`) is to `everparse-asn1.exe`
-what `wire.3d` is to `everparse-3d.exe`: it runs the tool, so it links
-`unix`, which `wire` does not. The dune rules and C harnesses it will write are
-planned for after 2.0.
+cannot nest in a wire codec would break the one description of a format.
+`'a Asn1.t` is a type of its own because tagging, OPTIONAL and CHOICE need
+the tag set of their argument. An arbitrary `typ` (`uint16be`) has none, and
+the type rules it out statically. `wire.asn1` (`Wire_asn1`) runs
+`everparse-asn1.exe` as `wire.3d` runs `everparse-3d.exe`. Running a tool
+needs `unix`, which `wire` does not link.
 
 Names are asn1-combinators' (`asn1-combinators/src/asn.mli:80-342`: `required`, `optional`,
 `sequence`, `set`, `sequence_of`, `set_of`, `choice`, `implicit`, `explicit`,
@@ -202,14 +202,13 @@ the ASN.1 module of a DER codec, or of the DER types a binary codec holds;
 `OptFramed`'s and that of the binary codec `Wrapped` holds), everparse-asn1's
 F* proofs each ASN.1 module, tag ambiguity included ([`src/ASN1/tool/README.md:8-27`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/README.md#L8-L27)).
 
-Not generated yet: the C that joins the two verdicts into one. For DER in
-binary it is the `:on-success` action of Q2, which passes `field_ptr` and `e`
+`wire` writes no C that joins the two verdicts into one: each backend's
+validator runs on its own part, and the caller composes them. For DER in
+binary, a 3D byte array's `:on-success` action can pass `field_ptr` and `e`
 to an extern (EverParse's
 [doc/3d-lang.rst](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/doc/3d-lang.rst),
-lines 558 and 587-597) that `Wire_asn1` writes as the call to `validate_T`
-above; for binary in DER, the walk over the contents. Until then each
-backend's validator runs on its own part, and the caller composes them. The
-glue will be unverified C, which the differential test covers.
+lines 558 and 587-597), as [the 3D below](#an-extern-on-a-byte-array) shows.
+For binary in DER, the join is a pass over the contents.
 
 ## DER rules and who enforces them
 
@@ -234,42 +233,47 @@ Invariants, "One answer"). Encoders write DER only.
 | IRI labels (8.21, 8.22; X.660 7.5) | [`ASN1.Spec.IRI.fst:34-58`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/lib/everparse/asn1/spec/ASN1.Spec.IRI.fst#L34-L58) | no IRI types |
 | DATE, TIME-OF-DAY, DATE-TIME basic format (8.26.2) | [`ASN1.Spec.Time.fst:191-210`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/lib/everparse/asn1/spec/ASN1.Spec.Time.fst#L191-L210) | no such types |
 
-Wire does not check 11.2.2 either, so it agrees with the C; it offers no
-named-bit type until that is settled (Q6).
+Wire does not check 11.2.2 either, so it agrees with the C, and it has no
+named-bit type (Q4).
 
 ## The C API the stubs bind
 
-`Wire_asn1` runs everparse-asn1 and leaves its C uncompiled. The stubs, the
-dune rules that compile the C, and the corpus and C program of the
-differential oracle below are planned for after 2.0. The design they follow:
+`Wire_asn1` runs everparse-asn1 and leaves its C uncompiled, and no stubs
+bind it. The C has these functions per root `T`
+([`src/ASN1/tool/README.md:83-126`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/README.md#L83-L126)):
 
-Per root `T` ([`src/ASN1/tool/README.md:83-126`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/README.md#L83-L126)): `validate_T(slice, &off)` succeeds exactly
-when the spec parser does; `parse_T` copies nothing; `write_T(x, out, &pos)`
-writes right to left, answering `JIT_OK`, `JIT_INVALID` or `JIT_NO_SPACE`;
-`size_T` ([`src/ASN1/tool/ocaml/everparse-asn1/Gen.ml:580-581`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/ocaml/everparse-asn1/Gen.ml#L580-L581), not in the
-README). Lists: `L_iter_start`, `L_iter_next`, `L_length`, `L_nth`
-([`src/ASN1/tool/README.md:128-166`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/README.md#L128-L166)); components: `T_seq_start`, `T_seq_next`, `T_c_get`
-([`src/ASN1/tool/README.md:174-205`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/README.md#L174-L205)). The stubs bind `View.check` to `validate_T`,
-`View.get` to `T_seq_*`, `Asn1.fold` to `L_iter_*`, `Codec.decode` to
-`parse_T`, `Codec.encode` to `write_T`.
+- `validate_T(slice, &off)` succeeds exactly when the spec parser does;
+- `parse_T` copies nothing;
+- `write_T(x, out, &pos)` writes right to left, answering `JIT_OK`,
+  `JIT_INVALID` or `JIT_NO_SPACE`;
+- `size_T` ([`src/ASN1/tool/ocaml/everparse-asn1/Gen.ml:580-581`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/ocaml/everparse-asn1/Gen.ml#L580-L581), not in the README);
+- `L_iter_start`, `L_iter_next`, `L_length` and `L_nth` for lists
+  ([`src/ASN1/tool/README.md:128-166`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/README.md#L128-L166));
+- `T_seq_start`, `T_seq_next` and `T_c_get` for components
+  ([`src/ASN1/tool/README.md:174-205`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/README.md#L174-L205)).
+
+`View.check` corresponds to `validate_T`, `View.get` to `T_seq_*`,
+`Asn1.fold` to `L_iter_*`, `Codec.decode` to `parse_T` and `Codec.encode`
+to `write_T`.
 
 ## The differential oracle
 
-Three readers of one input: wire's interpreted codec, the everparse-asn1 C
-(through a generated C program) and asn1-combinators' `der` codec over the
-ocaml-x509 grammar. Wire and the C must agree exactly: verdict, consumed
-length, value, and the bytes of re-encoding. Wire and asn1-combinators must
-agree on every input both accept; a reject only asn1-combinators misses is
-allowed in the classes the table above marks (BOOLEAN, BIT STRING padding,
-SET OF order, DEFAULT present), each with a vector proving it. Inputs: the
-certificates of ocaml-x509's tests; the corpus EverParse ran (14620
-certificates and 6154 CRLs, [`doc/asn1.rst:688-689`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/doc/asn1.rst#L688-L689)); and EverParse's vectors in
+The oracle has three readers of one input: wire's interpreted codec, the
+everparse-asn1 C (through a generated C program) and asn1-combinators' `der`
+codec over the ocaml-x509 grammar. Wire and the C must agree exactly on the
+verdict, the consumed length, the value, and the bytes of re-encoding. Wire
+and asn1-combinators must agree on every input both accept. A reject that
+only asn1-combinators misses is allowed in the classes the table above marks
+(BOOLEAN, BIT STRING padding, SET OF order, DEFAULT present), each with a
+vector proving it. The inputs are the certificates of ocaml-x509's tests,
+the corpus EverParse ran (14620
+certificates and 6154 CRLs, [`doc/asn1.rst:688-689`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/doc/asn1.rst#L688-L689)), and EverParse's vectors in
 [`share/everparse/tests/asn1/difftest/vectors/`](https://github.com/project-everest/everparse/tree/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/share/everparse/tests/asn1/difftest/vectors/), whose verdicts cite X.690 and
 never come from a parser ([`src/ASN1/difftest/README.md:16-26`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/difftest/README.md#L16-L26)).
 
-Today wire's codec alone reads them: `test/test_asn1.ml` runs all 325 of
-EverParse's vectors and two of ocaml-x509's certificates. The C and
-asn1-combinators readers are planned for after 2.0.
+Of the three readers, the tests run wire's codec: `test/test_asn1.ml` runs
+it on all 325 of EverParse's vectors and on two of ocaml-x509's
+certificates.
 
 ## Refused when built
 
@@ -300,7 +304,7 @@ The combinators raise `Invalid_argument`, each refusal unit-tested, on:
   ([`ASN1.Syntax.fst:10-12`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/lib/everparse/asn1/spec/ASN1.Syntax.fst#L10-L12), [`ASN1.Base.fst:444-452`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/lib/everparse/asn1/spec/ASN1.Base.fst#L444-L452));
 - a UNIVERSAL tag on an encoding of the other form than DER gives its type
   (constructed only for 8, 11, 16, 17, 29 and above 36), or IMPLICIT on a
-  terminal type other than the one it numbers: F* refuses the
+  terminal type other than the one it numbers. F* refuses the
   implementation module of such a schema, whose writers require well-formed
   identifiers (Error 228 on its `ok_` obligation,
   [`ASN1.Spec.Conformance.fst:351-394`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/lib/everparse/asn1/spec/ASN1.Spec.Conformance.fst#L351-L394), [`ASN1.Base.fst:440-457`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/lib/everparse/asn1/spec/ASN1.Base.fst#L440-L457));
@@ -327,10 +331,10 @@ EverParse's binary package holds `bin/everparse-asn1.exe` with the F*, Z3
 `$EVERPARSE_HOME` ([`src/ASN1/tool/README.md:69-78`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/README.md#L69-L78)), which defaults to the package's own
 prefix. For each module it writes two F* modules, has F* verify both, then
 extracts the C of the second ([`src/ASN1/tool/ocaml/everparse-asn1/Main.ml:145-173`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/ocaml/everparse-asn1/Main.ml#L145-L173)); `--fstar_only` stops before
-F*. `Wire_asn1.run` runs it that way on each schema, in parallel, F* given a
-larger Custard budget as for 3d.exe (the C extraction of `Constructs` stops on
-the default one, Error 365), and fails unless F* reports "All verification
-conditions discharged" for both modules.
+F*. `Wire_asn1.run` runs it that way on each schema, in parallel. It gives F*
+a larger Custard budget, as for 3d.exe, since the C extraction of
+`Constructs` stops on the default one (Error 365). It fails unless F*
+reports "All verification conditions discharged" for both modules.
 
 `make asn1`, that is `BUILD_EVERPARSE=1 dune build @test/asn1/runtest` with
 the tool in `PATH`, does so for every module of `test/asn1`, then compiles
@@ -355,71 +359,79 @@ everparse-asn1 v2026.11.13, three modules at a time:
 The whole run took 1948 s. F* verifies each pair of modules in seconds to
 minutes; the C extraction takes most of the time.
 
+## An extern on a byte array
+
+A 3D byte array's `:on-success` action can call a `UINT8` extern on
+`field_ptr`. The pointer is bound with `var` first, as EverParse's
+[doc/GetFieldPtr.3d](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/doc/GetFieldPtr.3d)
+does, and the length passed is a `UINT32`. A `UINT32BE` field is refused
+("Argument type mismatch, expected UINT32 whereas len has type UINT32BE"),
+and so is its cast, while a `UINT16BE` field cast with `(UINT32)` is
+accepted:
+
+```
+extern UINT8 CheckDer(PUINT8 content, UINT32 length)
+
+entrypoint
+typedef struct _DerHold {
+  UINT32 len;
+  UINT8 der[:byte-size len]
+  {:on-success
+     var p = field_ptr;
+     var ok = CheckDer(p, len);
+     return (ok == 1);
+  };
+} DerHold;
+```
+
+`everparse-3d.exe --batch DerHold.3d` (v2026.10.27) answers "Verified
+module: DerHold", "All verification conditions discharged successfully",
+"EverParse succeeded!", and the extracted validator calls the extern on
+the array's first byte:
+
+```
+uint8_t *hd = SlBase + startPosSz;
+uint8_t hd1 = CheckDer(hd, len);
+BOOLEAN actionSuccessDer = hd1 == 1U;
+```
+
+## Fallbacks of `defined_by`
+
+The README of everparse-asn1 shows only `FALLBACK NONE` for the fallback of
+a `--#DEFINED-BY` table
+([`src/ASN1/tool/README.md:302`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/README.md#L302)). Its
+parser ([`src/ASN1/tool/ocaml/everparse-asn1/Parse.ml:695-701,736-739`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/ocaml/everparse-asn1/Parse.ml#L695-L701))
+takes a fallback as a case body:
+
+```
+--#DEFINED-BY Type.field [BY key] { value : body, ... } [FALLBACK (NONE | body)]
+   where body is ABSENT, CONTAINING T, or T [OPTIONAL]
+```
+
+A typed fallback is then `FALLBACK T`, and an OPTIONAL one `FALLBACK T OPTIONAL`.
+With no `FALLBACK`, another key takes the declared component
+(`FbDeclared`, [`src/ASN1/tool/ocaml/everparse-asn1/Elab.ml:1221-1224`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/ocaml/everparse-asn1/Elab.ml#L1221-L1224)). A body `T` replaces the dependent
+component under its declared tags, OPTIONAL only if the body says so
+([`src/ASN1/tool/ocaml/everparse-asn1/Elab.ml:1197-1203`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/ocaml/everparse-asn1/Elab.ml#L1197-L1203)), so `Asn1.project` declares the component `ANY
+DEFINED BY key` and gives every case its whole type, `FALLBACK NONE`
+without a `fallback`. everparse-asn1 accepts the printed
+`FALLBACK [1] EXPLICIT ANY OPTIONAL`, `FALLBACK ANY OPTIONAL` and
+`FALLBACK OCTET STRING` (`make asn1`, modules Constructs and X509Lite).
+
 ## Open questions
 
 - **Q1** `Asn1.fold` hands each element as a value; the model's fold hands a
   view. Settled by allocations per certificate on the x509 corpus walking
   extensions, against `L_iter_next`'s zero-copy element parse.
-- **Q2** Whether a 3D byte array's `:on-success` can call a `UINT8` extern on
-  `field_ptr`; if not, DER-in-binary uses post-validation glue too. Settled:
-  it can. The pointer is bound with `var` first, as EverParse's
-  [doc/GetFieldPtr.3d](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/doc/GetFieldPtr.3d)
-  does, and the length passed is a `UINT32` (a `UINT32BE` field is refused,
-  "Argument type mismatch, expected UINT32 whereas len has type UINT32BE",
-  and so is its cast; a `UINT16BE` field cast with `(UINT32)` is accepted):
-
-  ```
-  extern UINT8 CheckDer(PUINT8 content, UINT32 length)
-
-  entrypoint
-  typedef struct _DerHold {
-    UINT32 len;
-    UINT8 der[:byte-size len]
-    {:on-success
-       var p = field_ptr;
-       var ok = CheckDer(p, len);
-       return (ok == 1);
-    };
-  } DerHold;
-  ```
-
-  `everparse-3d.exe --batch DerHold.3d` (v2026.10.27) answers "Verified
-  module: DerHold", "All verification conditions discharged successfully",
-  "EverParse succeeded!", and the extracted validator calls the extern on
-  the array's first byte:
-
-  ```
-  uint8_t *hd = SlBase + startPosSz;
-  uint8_t hd1 = CheckDer(hd, len);
-  BOOLEAN actionSuccessDer = hd1 == 1U;
-  ```
-- **Q3** Time carriers: strings here, Ptime in asn1-combinators
+- **Q2** Time carriers: strings here, Ptime in asn1-combinators
   (`asn1-combinators/src/asn.mli:304-307`). Settled by whether `wire` may depend on ptime under
   `make test-wasm`, and by what [`ASN1.Spec.Content.TIME.fst`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/lib/everparse/asn1/spec/ASN1.Spec.Content.TIME.fst) accepts.
-- **Q4** The `--#DEFINED-BY` syntax of a typed or OPTIONAL `FALLBACK`:
-  [`src/ASN1/tool/README.md:302`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/README.md#L302) shows only `FALLBACK NONE`. Settled by the parser,
-  [`src/ASN1/tool/ocaml/everparse-asn1/Parse.ml:695-701,736-739`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/ocaml/everparse-asn1/Parse.ml#L695-L701): a fallback is a case body,
-
-  ```
-  --#DEFINED-BY Type.field [BY key] { value : body, ... } [FALLBACK (NONE | body)]
-     where body is ABSENT, CONTAINING T, or T [OPTIONAL]
-  ```
-
-  so a typed fallback is `FALLBACK T`, an OPTIONAL one `FALLBACK T OPTIONAL`.
-  With no `FALLBACK`, another key takes the declared component
-  (`FbDeclared`, [`src/ASN1/tool/ocaml/everparse-asn1/Elab.ml:1221-1224`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/ocaml/everparse-asn1/Elab.ml#L1221-L1224)). A body `T` replaces the dependent
-  component under its declared tags, OPTIONAL only if the body says so
-  ([`src/ASN1/tool/ocaml/everparse-asn1/Elab.ml:1197-1203`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/ocaml/everparse-asn1/Elab.ml#L1197-L1203)), so `Asn1.project` declares the component `ANY
-  DEFINED BY key` and gives every case its whole type, `FALLBACK NONE`
-  without a `fallback`. everparse-asn1 accepts the printed
-  `FALLBACK [1] EXPLICIT ANY OPTIONAL`, `FALLBACK ANY OPTIONAL` and
-  `FALLBACK OCTET STRING` (`make asn1`, modules Constructs and X509Lite).
-- **Q5** Whether `Wire_ocaml` and `Wire_rust` generate DER modules. Settled by
+- **Q3** Whether `Wire_ocaml` and `Wire_rust` generate DER modules. Settled by
   the bench of the interpreted codec against the C through the stubs.
-- **Q6** Named-bit BIT STRINGs (`asn1-combinators/src/asn.mli:342`, X.509 KeyUsage): neither side
+- **Q4** Named-bit BIT STRINGs (`asn1-combinators/src/asn.mli:342`, X.509 KeyUsage): neither side
   checks 11.2.2, so KeyUsage decodes through `bit_string`. Settled when
   everparse-asn1 checks 11.2.2 ([`doc/asn1.rst:622-625`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/doc/asn1.rst#L622-L625) lists it as not checked).
-- **Q7** OID arcs are `int` in `Oid.base` and `<|`, narrower than 2^32 on
+- **Q5** OID arcs are `int` in `Oid.base` and `<|`, narrower than 2^32 on
   wasm. Settled by `make test-wasm` with a 2^31 arc through `Oid.of_string`.
-- **Q8** Per-key OPTIONAL ([`src/ASN1/tool/README.md:314`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/README.md#L314)) and same-length in-place `set`
+- **Q6** Per-key OPTIONAL ([`src/ASN1/tool/README.md:314`](https://github.com/project-everest/everparse/blob/49875441c3215aa3712529dbfbbe7b6ac1c36c0b/src/ASN1/tool/README.md#L314)) and same-length in-place `set`
   wait for a protocol that needs them.
