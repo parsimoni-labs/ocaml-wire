@@ -631,7 +631,7 @@ let test_encode_exact_uint_width () =
           let codec, _ = uint_width_codec ~endian n in
           let label = Fmt.str "uint(%d,%s) <- 0x%X" n ename over in
           let sub = Fmt.str "does not fit an unsigned %d-byte field" n in
-          let value = Wire.UInt63.of_int over in
+          let value = Wire.UInt63.v over in
           expect_exact_width_error (label ^ " encode_typ") ~sub (fun () ->
               encode_typ typ value);
           expect_exact_width_error (label ^ " Codec.encode") ~sub (fun () ->
@@ -640,7 +640,7 @@ let test_encode_exact_uint_width () =
               Bytes.sub_string buf 0 n);
           (* The widest value the field does hold still encodes, identically
              through both entry points. *)
-          let widest = Wire.UInt63.of_int max_v in
+          let widest = Wire.UInt63.v max_v in
           let buf = Bytes.make 8 '\x00' in
           Codec.encode codec widest buf ~off:0;
           Alcotest.(check string)
@@ -660,12 +660,12 @@ let test_set_exact_uint_width () =
           let label = Fmt.str "set uint(%d,%s) <- 0x%X" n ename over in
           expect_exact_width_error label
             ~sub:(Fmt.str "does not fit an unsigned %d-byte field" n) (fun () ->
-              set buf 0 (Wire.UInt63.of_int over);
+              set buf 0 (Wire.UInt63.v over);
               Bytes.sub_string buf 0 n);
           Alcotest.(check string)
             (label ^ ": rejected set left the buffer alone")
             (String.make 8 '\x00') (Bytes.to_string buf);
-          let widest = Wire.UInt63.of_int max_v in
+          let widest = Wire.UInt63.v max_v in
           set buf 0 widest;
           Alcotest.(check string)
             (label ^ ": widest legal value writes")
@@ -1015,10 +1015,7 @@ let test_constant_size_expression_folds () =
 
 (* -- uint: arbitrary byte-width unsigned integer -- *)
 
-(* [uint] decodes to an [Optint.Int63.t]. Aliasing [Optint.Int63] rather
-   than [Wire.UInt63] keeps these tests within the public API. *)
-module UInt63 = Optint.Int63
-
+(* [uint] decodes to a [Wire.UInt63.t]. *)
 let u63 = Alcotest.testable UInt63.pp ( = )
 
 type uint_rec = { tag : UInt8.t; value : UInt63.t }
@@ -1033,7 +1030,7 @@ let test_uint_3byte_be () =
         (Field.v "Value" (uint 3) $ fun r -> r.value);
       ]
   in
-  let original = { tag = UInt8.v 0x42; value = UInt63.of_int 0x1A2B3C } in
+  let original = { tag = UInt8.v 0x42; value = UInt63.v 0x1A2B3C } in
   let buf = Bytes.create 4 in
   Codec.encode codec original buf ~off:0;
   Alcotest.(check int) "tag byte" 0x42 (Bytes.get_uint8 buf 0);
@@ -1053,10 +1050,10 @@ let test_uint_1byte () =
     v "U1" (fun v -> v) [ (Field.v "V" (uint 1) $ fun v -> v) ]
   in
   let buf = Bytes.create 1 in
-  Codec.encode codec (UInt63.of_int 0xAB) buf ~off:0;
+  Codec.encode codec (UInt63.v 0xAB) buf ~off:0;
   Alcotest.(check int) "byte" 0xAB (Bytes.get_uint8 buf 0);
   let decoded = decode_ok (Codec.decode codec buf ~off:0) in
-  Alcotest.check u63 "roundtrip" (UInt63.of_int 0xAB) decoded
+  Alcotest.check u63 "roundtrip" (UInt63.v 0xAB) decoded
 
 let test_uint_5byte_le () =
   let codec =
@@ -1096,7 +1093,7 @@ let test_uint_var_dynamic () =
   Bytes.set_uint8 buf 2 0x34;
   let n, value = decode_ok (Codec.decode codec buf ~off:0) in
   Alcotest.(check int) "n" 2 (UInt8.to_int n);
-  Alcotest.check u63 "value" (UInt63.of_int 0x1234) value
+  Alcotest.check u63 "value" (UInt63.v 0x1234) value
 
 (* Encoding a fixed-size record of integers and bitfields into a buffer
    allocates nothing, over more than one row of the staged writes. Only native

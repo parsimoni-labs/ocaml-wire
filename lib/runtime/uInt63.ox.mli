@@ -13,10 +13,20 @@ val pp : Format.formatter -> t -> unit @@ portable
 val [@zero_alloc] to_int : t -> int @@ portable
 (** [to_int t] is the value as a native [int]. Exact on a 64-bit host. *)
 
-val [@zero_alloc] of_int : int -> t @@ portable
-(** [of_int n] is [n] as a {!type-t}. *)
+val v : int -> t @@ portable
+(** [v n] is [n] as an unsigned 63-bit value. Raises [Invalid_argument] when [n]
+    is negative, rather than reinterpreting it as a value the caller did not
+    mean. A value too wide for its field is refused when it is encoded. *)
+
+val v_opt : int -> t option @@ portable
+(** [v_opt n] is {!v} as an option, for a caller testing a number rather than
+    asserting it. *)
 
 (**/**)
+
+val [@zero_alloc] unsafe_of_int : int -> t @@ portable
+(** [unsafe_of_int n] is [n] with no check, for code that read [n] from a field
+    or checks it before it is encoded. *)
 
 val check_encode : size:int -> t -> unit @@ portable
 (** [check_encode ~size v] raises [Invalid_argument] when [v] is negative or

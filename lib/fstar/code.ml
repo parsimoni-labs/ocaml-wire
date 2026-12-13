@@ -1797,7 +1797,7 @@ let rec safe env (e : Ir.t) : Ir.t option =
         ( "UInt63.check_encode",
           [
             (_, Int (_, size));
-            (_, ((Var _ | Rt ("UInt63.of_int", [ (_, Var _) ])) as v));
+            (_, ((Var _ | Rt ("UInt63.unsafe_of_int", [ (_, Var _) ])) as v));
           ] )
       when size >= 1L && size <= 7L ->
         (* Raises unless the carrier's value [x] holds in [size] bytes. *)

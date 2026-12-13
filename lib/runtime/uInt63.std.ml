@@ -29,7 +29,17 @@ let check_encode ~size v =
      ^ string_of_int size ^ "-byte field")
 
 let to_int = I.to_int
-let of_int = I.of_int
+let unsafe_of_int = I.of_int
+
+(* Every non-negative [int] is in range: the native [int] is at most 63 bits
+   wide, the width of the carrier. *)
+let v n =
+  if n < 0 then
+    invalid_arg
+      ("Wire.UInt63.v: " ^ string_of_int n ^ " is not an unsigned 63-bit value");
+  I.of_int n
+
+let v_opt n = if n < 0 then None else Some (I.of_int n)
 
 (* A 7-byte value needs 56 bits: a 64-bit host accumulates in the unboxed
    native int, a narrow-int platform through [Int64], and both land in [t],

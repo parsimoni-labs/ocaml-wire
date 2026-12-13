@@ -293,7 +293,7 @@ let field_checks ((f : field), (x : Ir.var)) =
             ("Errors.check_unsigned", [ (Lab "bits", int width); (Pos, Var x) ]);
         ]
     | Num { kind = Uint; bytes; _ } ->
-        let v = Ir.Rt ("UInt63.of_int", [ (Pos, Var x) ]) in
+        let v = Ir.Rt ("UInt63.unsafe_of_int", [ (Pos, Var x) ]) in
         [ Ir.Rt ("UInt63.check_encode", [ (Lab "size", int bytes); (Pos, v) ]) ]
     | Bytes n ->
         [

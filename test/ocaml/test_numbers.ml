@@ -49,13 +49,14 @@ let test_numbers () =
   accessor "float32" float32 "float"
     "(Wire_runtime.Float32.of_bits (Wire_runtime.Unchecked.i32le buf (w + 1)))";
   accessor "uint 3" (uint 3) "Wire_runtime.UInt63.t"
-    "(Wire_runtime.UInt63.of_int (((Wire_runtime.Unchecked.u16be buf (w + 1)) \
-     lsl 8) lor (Wire_runtime.Unchecked.u8 buf (w + 3))))";
+    "(Wire_runtime.UInt63.unsafe_of_int (((Wire_runtime.Unchecked.u16be buf (w \
+     + 1)) lsl 8) lor (Wire_runtime.Unchecked.u8 buf (w + 3))))";
   accessor "uint 7, little-endian" (uint ~endian:Little 7)
     "Wire_runtime.UInt63.t"
-    "(Wire_runtime.UInt63.of_int (((Int32.to_int (Wire_runtime.Unchecked.i32le \
-     buf (w + 1)) land mask32) lor ((Wire_runtime.Unchecked.u16le buf (w + 5)) \
-     lsl 32)) lor ((Wire_runtime.Unchecked.u8 buf (w + 7)) lsl 48)))";
+    "(Wire_runtime.UInt63.unsafe_of_int (((Int32.to_int \
+     (Wire_runtime.Unchecked.i32le buf (w + 1)) land mask32) lor \
+     ((Wire_runtime.Unchecked.u16le buf (w + 5)) lsl 32)) lor \
+     ((Wire_runtime.Unchecked.u8 buf (w + 7)) lsl 48)))";
   let bounded =
     Codec.v "Bounded"
       (fun x -> x)
