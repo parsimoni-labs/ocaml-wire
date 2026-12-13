@@ -1,7 +1,7 @@
 (* mutate.exe FILE TEXT REPLACEMENT prints FILE with its one occurrence of
    TEXT replaced: a defect planted in a generated module. It fails when TEXT
-   does not occur exactly once, so a mutant the generated code no longer
-   holds fails the suite instead of checking the unmutated code. *)
+   does not occur exactly once, so a mutant whose text the generated code
+   does not hold fails instead of checking the unmutated code. *)
 
 let occurrences ~sub s =
   let n = String.length sub in

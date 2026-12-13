@@ -216,17 +216,8 @@ let scripts proofs groups =
               alts))
        groups)
 
-(* [check_all ~z3 ~timeout ~jobs groups] runs Z3 on the alternatives of each
-   group, [jobs] processes at a time. Each script ends with one
-   [(check-sat)] and one [(get-value ...)]; the alternatives of a group
-   answer one query, so the first query to answer sat or unsat, or the
-   first proof whose every part answers unsat, answers for the group, and
-   its other scripts are stopped. The alternatives run side by side: a
-   proof does not wait for a query to run out of time. Each group gets that
-   answer, or the last unknown one, with its script's file (none for a
-   proof), the seconds Z3 took (over all the parts of a proof) and the index
-   of the alternative in its group. When [stop g answer] holds of a decisive
-   answer, the run ends there and the groups left are not run. *)
+(* The alternatives of a group run side by side: a proof does not wait for
+   a query to run out of time. *)
 let check_all ?(stop = fun _ _ -> false) ~z3 ~timeout ~jobs ~keep groups =
   let n = List.length groups in
   let proofs = Hashtbl.create 16 in
