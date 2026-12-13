@@ -1,13 +1,7 @@
-(* Tests for the projection of ASN.1 types to everparse-asn1 modules: the
-   printed module of each type of Asn1_modules, its roots, the 3D schemas of
-   the binary codecs under a containing, and what the projection refuses. The
-   modules are those `make asn1` hands to everparse-asn1. *)
-
 open Wire
 
 let project m t = Asn1.project m (Asn1.codec t)
 
-(* [f ()] raises [Invalid_argument] with a message that mentions [msg]. *)
 let rejects ~msg f =
   match f () with
   | _ -> Alcotest.failf "expected Invalid_argument mentioning %S" msg
@@ -19,7 +13,7 @@ let printed s = Fmt.str "%a" Asn1.pp s
 let contained (Asn1_modules.Packed t) = Asn1.contained (Asn1.codec t)
 let projected name (Asn1_modules.Packed t) = project name t
 
-(* -- The printed modules -- *)
+(* The printed modules *)
 
 let spki_asn =
   {|SPKI DEFINITIONS EXPLICIT TAGS ::= BEGIN
@@ -457,7 +451,7 @@ let test_deterministic () =
         (printed (project name t)))
     Asn1_modules.types
 
-(* -- The binary codecs under a containing -- *)
+(* The binary codecs under a containing *)
 
 let test_contained () =
   let names = List.map Everparse.name (contained Asn1_modules.constructs) in
@@ -481,7 +475,7 @@ let test_contained_once () =
     "one schema" [ "Payload" ]
     (List.map Everparse.name (Asn1.contained (Asn1.codec t)))
 
-(* -- What the projection refuses -- *)
+(* What the projection refuses *)
 
 let test_module_names () =
   List.iter
@@ -497,7 +491,7 @@ let test_codec_without_asn1 () =
     "contained" 0
     (List.length (Asn1.contained Asn1_modules.payload_codec))
 
-(* -- Writing -- *)
+(* Writing *)
 
 let test_write () =
   let dir = Filename.temp_dir "asn1" "" in

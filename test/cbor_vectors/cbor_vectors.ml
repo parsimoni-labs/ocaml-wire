@@ -1,8 +1,6 @@
-(* RFC 8949 Appendix A, every item, as the cbor/test-vectors file
-   appendix_a.json carries it (ocaml-cbor's test-vectors/appendix_a.json): the
-   diagnostic notation, the verdict of a deterministic reader, and the hex. A
-   float is refused at its head, under a tag too, and an indefinite length at
-   its first indefinite head; the offset is that head's. *)
+(* From cbor/test-vectors' appendix_a.json. A float is refused at its head,
+   under a tag too, and an indefinite length at its first indefinite head; the
+   offset is that head's. *)
 let appendix_a =
   [
     ({|0|}, `Accept, "00");
@@ -98,14 +96,11 @@ let appendix_a =
     ({|{"Fun": true, "Amt": -2}|}, `Indefinite 0, "bf6346756ef563416d7421ff");
   ]
 
-(* EverCBOR's conformance vectors: share/everparse/tests/cbor/cbor_tests.c at
-   EverParse v2026.11.13, built with -DEVERCBOR_DET against the prefix's
-   CBORDet.o and run with CBOR_TEST_OUT_DIR set (363 of 363 passed). Each row
-   is a test name, its verdict under the deterministic API and the hex of the
-   input file the run wrote. [`Accept]: the C validates it and serialises the
-   value back to the same bytes; [`Prefix n]: it validates the first [n]
-   bytes; [`Refuse]: it refuses it; [`Refuse_text]: the bytes are a payload
-   the C refuses to make a text string of, as not UTF-8. *)
+(* The input files share/everparse/tests/cbor/cbor_tests.c of EverParse
+   v2026.11.13 writes with CBOR_TEST_OUT_DIR set, built with -DEVERCBOR_DET.
+   [`Accept]: the C validates the bytes and serialises them back unchanged;
+   [`Prefix n]: it validates the first [n] bytes; [`Refuse_text]: it refuses
+   to make a text string of the bytes, as they are not UTF-8. *)
 let evercbor =
   [
     ("uint_zero_canonical", `Accept, "00");

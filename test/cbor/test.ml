@@ -1,9 +1,3 @@
-(* Tests for the projection of CBOR types to evercddl modules: the printed
-   .cddl of COSE_Sign1, COSE_Key and one module per construct of docs/cbor.md
-   ("Constructs and their projections"), the binary codecs under a
-   containing, and what the projection refuses. The modules are the ones
-   evercddl reads (docs/cbor.md, Running everparse-cddl from the prefix). *)
-
 open Wire
 
 let rejects ~msg f =
@@ -16,7 +10,7 @@ let rejects ~msg f =
 let printed s = Fmt.str "%a" Cbor.pp s
 let contained (Cbor_modules.Packed t) = Cbor.contained (Cbor.codec t)
 
-(* -- The printed modules -- *)
+(* The printed modules *)
 
 let cose_sign1_tagged_cddl =
   {|header_map = {
@@ -295,7 +289,7 @@ let test_deterministic () =
         (printed (Cbor_modules.project name t)))
     Cbor_modules.types
 
-(* -- The binary codecs under a containing -- *)
+(* The binary codecs under a containing *)
 
 let test_contained () =
   Alcotest.(check (list string))
@@ -321,7 +315,7 @@ let test_contained_once () =
     "one schema" [ "Payload" ]
     (List.map Everparse.name (Cbor.contained (Cbor.codec t)))
 
-(* -- What the projection refuses -- *)
+(* What the projection refuses *)
 
 let test_module_names () =
   List.iter
@@ -337,7 +331,7 @@ let test_codec_without_cbor () =
     "contained" 0
     (List.length (Cbor.contained Cbor_modules.payload_codec))
 
-(* -- Writing -- *)
+(* Writing *)
 
 let test_write () =
   let dir = Filename.temp_dir "cbor" "" in

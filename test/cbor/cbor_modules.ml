@@ -7,7 +7,7 @@ type packed = Packed : 'a Cbor.t -> packed
 let alternative name t ~inject ~project =
   Cbor.alternative name t ~inject ~project
 
-(* -- The running example of docs/cbor.md: COSE_Sign1 (RFC 9052) -- *)
+(* The running example of docs/cbor.md: COSE_Sign1 (RFC 9052) *)
 
 type label = Int of Cbor.integer | Text of string
 type iv = Iv of string | Partial_iv of string
@@ -102,7 +102,7 @@ let cose_sign1 =
            (f_signature $ fun s -> s.signature);
          ])
 
-(* -- COSE_Key, as cose-sign.cddl's COSE_Key_OKP (RFC 9053 section 7.2) -- *)
+(* COSE_Key, as cose-sign.cddl's COSE_Key_OKP (RFC 9053 section 7.2) *)
 
 type key = {
   crv : label;
@@ -128,8 +128,7 @@ let cose_key =
         (f_rest $ fun k -> k.rest);
       ]
 
-(* -- One module per row of docs/cbor.md, "Constructs and their
-   projections" -- *)
+(* One module per row of docs/cbor.md, "Constructs and their projections". *)
 
 let pair name (n1, t1) (n2, t2) =
   Cbor.tuple name
