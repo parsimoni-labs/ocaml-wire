@@ -5,8 +5,7 @@ module Plan.Frames
      stride <= 0 || off < 0 || len < 0 || off > Bytes.length buf
      || len > Bytes.length buf - off  ->  invalid_arg
 
-   it walked [for _ = 1 to len / stride] with a cursor besides, and since
-   73591041 walks [while !cursor <= last] with [last = off + len - stride].
+   it walks [while !cursor <= last] with [last = off + len - stride].
    Each frame is checked as a window of [stride] bytes at its base, so
    Plan.Proof applies to it with [len = stride]. *)
 
@@ -68,7 +67,7 @@ let last_in_int (buflen:nat) (off len stride:int)
           (ensures in_int (off + len - stride))
   = ()
 
-(* {1 Four frames an iteration (fb3cb405)}
+(* {1 Four frames an iteration}
 
    When [stride <= len / 4] the loop first walks four frames an iteration,
    at [c], [c + stride], [c + stride_2] and [c + stride_3], while

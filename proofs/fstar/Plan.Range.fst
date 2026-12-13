@@ -1,6 +1,6 @@
 module Plan.Range
 
-(* The bounds of a range of bitfields (Planner.word_range, Decision.Word_range):
+(* The bounds of a range of bitfields (Plan.word_range):
    the code tests a word of [bits] bits once, [lo <= word <= hi], in place of
    the checks [f = c] of its top [width] bits and [g >= d] of the [width']
    bits right below. [range_ok] is the check make plans runs on the bounds

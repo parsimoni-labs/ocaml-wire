@@ -4,14 +4,14 @@ module Plan.Index
    [lens.(j)] bytes at [offs.(j)] of a buffer of [length] bytes, read once
    before the loop (Lower_loops.index).
 
-   The plain loop (pp_fold_step_index_plain) walks frame after frame
+   The plain loop (Lower_loops.index_plain) walks frame after frame
    through [_within], the walk of one frame, which tests that the frame
    lies in the buffer and knows none of its bytes; on OxCaml it walks four
    frames an iteration, then the rest one by one.
 
    When the frames need [need > 0] bytes before their first variable offset
    (Lower_loops.fixed_need), the loop is pipelined one frame deep, two
-   frames an iteration (pp_fold_index_ahead, pp_index_frames):
+   frames an iteration (Lower_loops.index_main):
 
      <next 0>; c := 0; i := 1;
      while i < n - 1 do
@@ -19,7 +19,7 @@ module Plan.Index
      done;
      if i < n then (<next i>; <walk c>; <walk i>) else <walk c>
 
-   <next j> (pp_index_next) loads [offs.(j)] and [lens.(j)] as [base] and
+   <next j> (Lower_loops.index_next) loads [offs.(j)] and [lens.(j)] as [base] and
    [stop], tests
 
      known_j = base >= 0 && stop >= need && stop <= length - base
@@ -27,7 +27,7 @@ module Plan.Index
    (on OxCaml, the sign of one [logor] of [int64_u] differences), and only
    if it holds loads the fields [ahead] at their constant offsets from
    [base]: those Lower_loops.read_aheads ~leading finds, the fields of the
-   leading prefixes among them. <walk j> (pp_index_walk) walks frame [j]
+   leading prefixes among them. <walk j> (Lower_loops.index_walk) walks frame [j]
    knowing [need] bytes, reading the fields loaded ahead, if [known_j] held,
    and through [_within] otherwise.
 
@@ -142,7 +142,7 @@ let known_at (ix:index) (length:int) (need:nat) (j:nat) : bool = known length ne
 let loads (j:nat) (b:int) (ah:list (nat & nat)) : list ev =
   map (fun (kw:nat & nat) -> Load j (b + fst kw) (snd kw)) ah
 
-(* pp_index_next. *)
+(* Lower_loops.index_next. *)
 let next (ix:index) (length:int) (need:nat) (ah:list (nat & nat)) (j:nat) : list ev =
   let k = known_at ix length need j in
   Test j k :: (if k then loads j (ix.offs j) ah else [])
@@ -161,7 +161,7 @@ let rec pipeline (ix:index) (length:int) (need:nat) (ah:list (nat & nat)) (c:nat
   else if i < ix.n then next ix length need ah i @ [ Walk c kc; Walk i (known_at ix length need i) ]
   else [ Walk c kc ]
 
-(* pp_fold_index_ahead. *)
+(* Lower_loops.index_main. *)
 let index_loop (ix:index) (length:int) (need:nat) (ah:list (nat & nat)) : list ev =
   if ix.n > 0 then next ix length need ah 0 @ pipeline ix length need ah 0 (known_at ix length need 0)
   else []

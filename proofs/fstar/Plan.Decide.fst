@@ -11,7 +11,7 @@ open Plan.Expr
 open Plan.Sum
 open Plan.Scan
 
-(* Emitter.bound: left to the next check, covered by a hoisted check, or
+(* Lower_walk_terms.bound: left to the next check, covered by a hoisted check, or
    checked here, with the test that the size is negative and with the
    common terms cancelled. *)
 type kind =
@@ -42,11 +42,11 @@ let at_const (p:pos) : option nat = match p.pv with None -> Some p.at | Some _ -
 let decide (s:expr) (k:kind) (fr:list around) (p:pos) : decision =
   { dsize = s; dkind = k; depth = length fr; dat = at_const p }
 
-(* Where a prefix may load its shared words (057ff551): how many regions
+(* Where a prefix may load its shared words: how many regions
    deep, whether its position is a constant of the window, that position's
    constant part, and the bytes [wlo] to [whi] from its address the words
-   must lie in; [wdisp], the bytes from the emitter's base to the window
-   (Plan.Scan.region_start, b633f225), which the emitter adds to the
+   must lie in; [wdisp], the bytes from the generator's base to the window
+   (Plan.Scan.region_start), which the generator adds to the
    offsets it reports. *)
 type wdecision = { wdepth : nat; wconst : bool; wat : int; wlo : int; whi : int;
                    wneed : int; wtested : bool; wdisp : int }
@@ -158,7 +158,7 @@ let decisions (lim:var) (l:list node) : list decision = spans_of (events lim 0 l
    bytes. *)
 let prefixes (lim:var) (known:nat) (l:list node) : list wdecision = words_of (events lim known l)
 
-(* A model decision [m] justifies an emitter decision [k] for the same size
+(* A model decision [m] justifies a generator decision [k] for the same size
    when it decides at least as much: the same bound left out or hoisted, a
    negative test left out only where the model leaves it out, terms
    cancelled only where the model cancels them. A full plain check needs no
@@ -178,15 +178,15 @@ let justified (ms:list decision) (e:decision) : bool =
   existsb (fun (m:decision) ->
     m.dsize = e.dsize && m.depth = e.depth && m.dat = e.dat && covers m.dkind e.dkind) ms
 
-(* The emitter's decisions [es] that [ms] does not justify. *)
+(* The generator's decisions [es] that [ms] does not justify. *)
 let rec unjustified (ms:list decision) (es:list decision) : list decision =
   match es with
   | [] -> []
   | e :: r -> if justified ms e then unjustified ms r else e :: unjustified ms r
 
-(* The shared words an emitter's prefix loads, [ewords], with the fields
+(* The shared words a generator's prefix loads, [ewords], with the fields
    of its prefix, [efields], at offsets from its address, and the first
-   byte [elo] they may start at. The emitter counts these offsets, and the
+   byte [elo] they may start at. The generator counts these offsets, and the
    prefix's [eat], from its base, the displacement [wdisp] before the
    window (Plan.Proof.region_start_ok). *)
 noeq type wrecord = { edepth : nat; econst : bool; eat : int; elo : int;
@@ -195,9 +195,9 @@ noeq type wrecord = { edepth : nat; econst : bool; eat : int; elo : int;
 (* [m] justifies the words of [e]: the same prefix, and each word one
    Plan.Scan.choose may keep for one of its fields, so between [m]'s bounds
    and holding the field, once the window's displacement is taken off the
-   emitter's offsets; the emitter's first byte is the window's start for a
+   generator's offsets; the generator's first byte is the window's start for a
    prefix at a constant offset, the prefix's address otherwise. A prefix at a
-   position the emitter only knows at run time, such as a frame's in the
+   position the generator only knows at run time, such as a frame's in the
    step scanner, loads no word before its address. A prefix that loads no
    word needs no justification. *)
 let words_justified (ms:list wdecision) (e:wrecord) : bool =
@@ -218,13 +218,13 @@ let rec words_unjustified (ms:list wdecision) (es:list wrecord) : list wrecord =
 
 (* {1 The bytes a run of fields needs, dispatches and the frame loop} *)
 
-(* An emitter's check of the bytes a run of fields at [eat] needs: [ebytes]
+(* An generator's check of the bytes a run of fields at [eat] needs: [ebytes]
    bytes, [etested] when it writes a test of the window's length. *)
 type precord = { pdepth : nat; pconst : bool; pat : int; pbytes : int; ptested : bool }
 
 (* [m] justifies [e]: the same prefix needing the same bytes, the length
    left untested only where the model leaves it untested. *)
-(* A size or a position as the emitter adds it with Planner.extent, which
+(* A size or a position as the generator adds it with Ranges.extent, which
    stops past any buffer; the model's walk adds plainly, and its checks go
    through [extent] alike. *)
 let saturate (n:int) : int = if n > max_string_length then max_string_length + 1 else n
@@ -233,7 +233,7 @@ let prefix_justified (ms:list wdecision) (e:precord) : bool =
   existsb (fun (m:wdecision) ->
     m.wdepth = e.pdepth && saturate m.wneed = e.pbytes &&
     ((m.wconst = e.pconst && saturate m.wat = e.pat && (e.ptested || not m.wtested)) ||
-     (* After a join the emitter's position is a variable where the model,
+     (* After a join the generator's position is a variable where the model,
         which copies the code after a dispatch into each case, keeps the
         case's: a tested run of the bytes the model's needs is justified. *)
      (not e.pconst && e.ptested))) ms
@@ -243,7 +243,7 @@ let rec prefixes_unjustified (ms:list wdecision) (es:list precord) : list precor
   | [] -> []
   | e :: r -> if prefix_justified ms e then prefixes_unjustified ms r else e :: prefixes_unjustified ms r
 
-(* A dispatch the emitter hoists a bound before is justified by the model's
+(* A dispatch the generator hoists a bound before is justified by the model's
    dispatch at the same place hoisting the same size; one that hoists none
    needs no justification. *)
 let gate_justified (ms:list gdecision) (e:gdecision) : bool =
@@ -304,7 +304,7 @@ let ahead_justified (need:nat) (l:list node) (ah:list (var & (nat & nat))) : boo
 (* A dispatch's tree is justified when it runs the first case whose
    condition holds, testing each atom at most once on a path
    (Plan.Tree.tree_first, tested_once), and runs a case on every path when
-   the emitter hoists a bound before it (always_runs). *)
+   the generator hoists a bound before it (always_runs). *)
 let dispatch_justified (cs:list Plan.Tree.formula) (t:Plan.Tree.choice) (hoists:bool) : bool =
   Plan.Tree.tree_ok [] cs t && (not hoists || not (Plan.Tree.runs_none t))
 

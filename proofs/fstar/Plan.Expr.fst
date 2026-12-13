@@ -2,7 +2,7 @@ module Plan.Expr
 
 (* Integer expressions of a plan, their value in the native int, and the
    interval analysis the planner decides plain arithmetic with
-   (Planner.range, Planner.corners). *)
+   (Ranges.range, Ranges.corners). *)
 
 
 (* OCaml's native int on a 64-bit host. *)
@@ -24,7 +24,7 @@ let max_string_length : int = pow2 57 - 9
 let max_string_length_small () : Lemma (0 < max_string_length /\ 2 * max_string_length <= max_int) =
   assert_norm (0 < max_string_length /\ 2 * max_string_length <= max_int)
 
-(* Planner.extent: the sum of two generation-time extents, which stops at
+(* Ranges.extent: the sum of two generation-time extents, which stops at
    [Sys.max_string_length + 1], past any bytes. *)
 let extent (a b:nat) : nat =
   if a + b > max_string_length then max_string_length + 1 else a + b
@@ -44,14 +44,14 @@ type expr =
   | Sub : expr -> expr -> expr
   | Mul : expr -> expr -> expr
   | Shl : expr -> nat -> expr
-  (* Emitter.divide: [quot] and [rem] below. *)
+  (* Lower_walk_terms.unsigned_divide: [quot] and [rem] below. *)
   | Div : expr -> expr -> expr
   | Rem : expr -> expr -> expr
   (* [Low a k] is the low [k] bits of [a], a cast to an unsigned type of
      [k] bits ([a land (2^k - 1)]). *)
   | Low : expr -> nat -> expr
 
-(* A quotient as the generated code computes it (Emitter.divide): OCaml's
+(* A quotient as the generated code computes it (Lower_walk_terms.unsigned_divide): OCaml's
    [/], which rounds towards zero, and 0 where the divisor is 0, which the
    code tests unless the ranges prove the divisor positive
    ([divides_plain]). Codec.v refuses a divisor that can be zero where its
@@ -183,7 +183,7 @@ let rec range (r:ranges) (e:expr) : option (int & int) =
     (match range r a with
      | Some (lo, hi) -> both (lo * pow2 k) (hi * pow2 k)
      | None -> None)
-  (* Planner.range: a quotient of a dividend that is not negative, by a
+  (* Ranges.range: a quotient of a dividend that is not negative, by a
      divisor that is positive, or by one that may be zero, where the code
      answers 0. *)
   | Div a b ->
@@ -200,7 +200,7 @@ let rec range (r:ranges) (e:expr) : option (int & int) =
        else if lo >= 0 && lo' >= 0 then both 0 hi
        else None
      | _ -> None)
-  (* Planner.range gives a cast its type's range whatever it casts; the
+  (* Ranges.range gives a cast its type's range whatever it casts; the
      model, whose ranges also say the value stays in the native int, only
      where what it casts does. *)
   | Low a k -> (match range r a with Some _ -> both 0 (pow2 k - 1) | None -> None)
@@ -280,14 +280,14 @@ let rec range_sound (r:ranges) (en:env) (e:expr)
       low_range (eval en a) k
 
 (* [e] can be written as plain arithmetic: the ranges keep it, and every
-   intermediate value, inside the native int (no [ov] in Emitter.expr). *)
+   intermediate value, inside the native int (no [ov] in Lower_walk_terms.expr). *)
 let fits (r:ranges) (e:expr) : bool = Some? (range r e)
 
 let fits_ev (r:ranges) (en:env) (e:expr)
   : Lemma (requires sound_ranges r en /\ fits r e) (ensures ev en e == Some (eval en e))
   = range_sound r en e
 
-(* Emitter.divide writes a division or a remainder with no test of its
+(* Lower_walk_terms.unsigned_divide writes a division or a remainder with no test of its
    divisor where the ranges prove the divisor positive: it is then not
    zero, so the plain operation divides by no zero and is [quot] or [rem]. *)
 let divides_plain (r:ranges) (b:expr) : bool =

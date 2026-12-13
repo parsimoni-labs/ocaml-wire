@@ -1,11 +1,10 @@
 module Plan.Sum
 
-(* Planner.sum and its operations (lib/ocaml/planner.ml, section Sums): an
-   integer expression as terms, each an expression that is not a sum, a
-   difference or a literal, times a coefficient, plus a constant. Every
-   operation that may overflow returns [None], as the planner's handlers do
-   since b1f6f756; defects/Defect.SumConst.Buggy replays bf2c2866, whose
-   [sum_add] let the constant's overflow escape. *)
+(* The sums of Ranges and their operations: an integer expression as terms,
+   each an expression that is not a sum, a difference or a literal, times a
+   coefficient, plus a constant. Every operation that may overflow returns
+   [None], as the handlers of Ranges do; defects/Defect.SumConst.Buggy
+   replays a [sum_add] that let the constant's overflow escape. *)
 
 open FStar.List.Tot
 open Plan.Expr
@@ -61,7 +60,7 @@ let rec add_terms (acc:terms) (bs:terms) : Tot (option terms) (decreases bs) =
   | [] -> Some acc
   | t :: r -> (match add_term acc t with None -> None | Some acc' -> add_terms acc' r)
 
-(* The constant first, then the terms, both inside the handler (b1f6f756). *)
+(* The constant first, then the terms, both inside the handler. *)
 let sum_add (a b:sum) : option sum =
   match chk (a.const + b.const) with
   | None -> None
@@ -281,11 +280,11 @@ let rec closed_terms_extend (sc:scope) (v:var) (ts:terms)
   : Lemma (requires closed_terms sc ts) (ensures closed_terms (extend sc v) ts)
   = match ts with [] -> () | (e, _) :: r -> closed_extend sc v e; closed_terms_extend sc v r
 
-(* {1 Planner.sum_fails: [d < 0] as [lhs > rhs]} *)
+(* {1 Ranges.sum_fails: [d < 0] as [lhs > rhs]} *)
 
 let term_expr (c:int) (e:expr) : expr = if c = 1 then e else Mul (Lit c) e
 
-(* The fold of Planner.sum_fails' [side]: [None] for no term. *)
+(* The fold of Ranges.sum_fails' [side]: [None] for no term. *)
 let rec side_acc (acc:option expr) (ts:list (int & expr)) : Tot (option expr) (decreases ts) =
   match ts with
   | [] -> acc

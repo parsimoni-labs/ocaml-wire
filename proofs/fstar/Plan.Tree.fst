@@ -1,12 +1,12 @@
 module Plan.Tree
 
-(* The decision tree of a dispatch (Dispatch_tree.decide, Decision.choice):
+(* The decision tree of a dispatch (Plan.decide, Plan.tree):
    a run of optional fields whose conditions exclude each other is written as
    one tree of tests of the atoms of their conditions, each leaf running one
    case or none. The codec evaluates each field's condition in turn; the
    tree tests atoms. [tree_ok] is the check make plans runs on each
-   dispatch's tree against the conditions the emitter decided it from
-   (Decision.Dispatch's [conditions]), and [tree_first] proves that a tree
+   dispatch's tree against the conditions it is decided from (those of
+   Plan.gates), and [tree_first] proves that a tree
    it accepts runs, for every value of the atoms, the first case whose
    condition holds, and none exactly where none holds. *)
 
@@ -16,7 +16,7 @@ open FStar.List.Tot
    [f14_ipv4_protocol = 6], numbered by its text. *)
 type atom = nat
 
-(* A condition, over its atoms: Dispatch_tree.decide splits [&&], [||] and
+(* A condition, over its atoms: Plan.decide splits [&&], [||] and
    [not] and tests anything else as an atom. *)
 type formula =
   | FTrue
@@ -26,7 +26,7 @@ type formula =
   | FAnd : formula -> formula -> formula
   | FOr : formula -> formula -> formula
 
-(* Decision.choice: the case of that index, or none; or a test of an atom
+(* Plan.tree: the case of that index, or none; or a test of an atom
    and where it leads when it holds and when it does not. *)
 type choice =
   | Run : option nat -> choice

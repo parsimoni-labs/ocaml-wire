@@ -4,7 +4,7 @@ module Spec.Ipv4
    on the first four bytes of the IPv4 header of examples/net: the byte
    holding version and IHL, the byte holding DSCP and ECN, and
    total_length, with version = 4, ihl >= 5 and total_length >= ihl * 4.
-   The version and IHL checks are one range of their byte (Planner.word_range,
+   The version and IHL checks are one range of their byte (Plan.word_range,
    proved in Plan.Word), so the plan reads the byte whole and IHL is
    [byte - 0x40]. The parser is the LowParse combinator EverParse's 3D
    produces for
@@ -28,7 +28,7 @@ let ok (x:(U8.t & U8.t) & U16.t) : bool =
 
 let p3d = ((parse_u8 `nondep_then` parse_u8) `nondep_then` parse_u16) `parse_filter` ok
 
-(* The plan Planner makes of it, the window's length in variable 0. *)
+(* The plan Wire_gen.Plan makes of it, the window's length in variable 0. *)
 let lim : var = 0
 let vihl : var = 1
 let tos : var = 2
@@ -150,7 +150,8 @@ let spec_iff (s:LowParse.Bytes.bytes) (en:env)
           (ensures accepted (spec (reader_of s) 0 (Seq.length s) [] en 0 plan) <==> Some? (parse p3d s))
   = p3d_is s; spec_is s en
 
-(* The code the emitter writes for this plan, with or without O1, accepts
+(* The code Wire_gen writes for this plan, with or without the bound
+   rewrites, accepts
    exactly the bytes the 3D parser accepts. *)
 let scanner_is_3d (o:opts) (s:LowParse.Bytes.bytes) (en:env)
   : Lemma (requires Seq.length s <= max_string_length /\ en lim == Seq.length s /\ not o.words)

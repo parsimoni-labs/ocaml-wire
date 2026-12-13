@@ -1,18 +1,20 @@
 module Plan.Scan
 
-(* A plan (Planner: prefixes, spans, where clauses, optional fields, fields
-   that take the rest of their window) in one window, what the codec makes
-   of it ([spec]), and what the code the emitter writes for it does ([exec],
-   following Emitter.walk). [exec] is parameterised by the O1 rewrites:
-   [cancel] (Emitter.cancelled) and [drop] (Emitter.span ~implied with
-   Emitter.checks_next). *)
+(* A plan (Wire_gen.Plan: prefixes, spans, where clauses, optional fields,
+   fields that take the rest of their window) in one window, what the codec
+   makes of it ([spec]), and what the code Wire_gen writes for it does
+   ([exec], following Lower_walk.walk). [exec] is parameterised by the two
+   bound rewrites: [cancel], which cancels the terms common to both sides of
+   a bound (Lower_walk_leaves.cancelled), and [drop], which leaves a span's
+   bound to the next check (Lower_walk_leaves.span ~implied with
+   Lower_walk.checks_next). *)
 
 open FStar.List.Tot
 open Plan.Expr
 open Plan.Sum
 
 (* A position: a variable holding an offset in the window, plus a constant
-   (Emitter's [p], [pos_expr]). *)
+   (the walk's [p], [pos_expr]). *)
 type pos = { pv : option var; at : nat }
 
 let posval (en:env) (p:pos) : int = (match p.pv with None -> 0 | Some v -> en v) + p.at
@@ -28,7 +30,7 @@ type cond =
   | Ge : expr -> expr -> cond
   | Eq : expr -> expr -> cond
 
-(* The bytes a field takes of what its window has left (Planner.tail): all
+(* The bytes a field takes of what its window has left (Plan.tail): all
    of them, all of them when each is zero, or those up to the first that is
    zero, that one included. *)
 type tail =
@@ -106,14 +108,14 @@ let rec fields_ok (sc:scope) (fs:list field) (size:nat) : Tot bool (decreases fs
 let rec fields_scope (sc:scope) (fs:list field) : Tot scope (decreases fs) =
   match fs with [] -> sc | f :: r -> fields_scope (extend sc f.id) r
 
-(* Emitter.ahead: the bytes a run of prefixes and tests needs. *)
+(* Lower_walk_leaves.ahead: the bytes a run of prefixes and tests needs. *)
 let rec ahead (l:list node) : nat =
   match l with
   | Prefix _ size :: r -> size + ahead r
   | Test _ :: r -> ahead r
   | _ -> 0
 
-(* Emitter.reads_nothing (f0bd4b6b): contents that load no byte, prefixes
+(* Lower_walk.reads_nothing: contents that load no byte, prefixes
    of no field the walk binds and tests, so a region of them may leave its
    bound to the check after it. The model's also needs no more bytes than a
    buffer holds, so that their positions stay in the native int. *)
@@ -217,8 +219,8 @@ let tail_size_le (t:tail) (rd:reader) (a:int) (room:nat)
 
 (* The codec in a window of [len] bytes at [wb] in the buffer, from offset
    [p]: a prefix needs its bytes, a span a size that does not overflow, is
-   not negative and fits, a check must hold without overflow (Codec.decode
-   since e4be2c6f). A region is a window of its own, [fr] the windows around
+   not negative and fits, a check must hold without overflow, as in
+   Codec.decode. A region is a window of its own, [fr] the windows around
    it, each with where the code after it resumes. *)
 let rec spec (rd:reader) (wb len:int) (fr:list (int & int & int)) (en:env) (p:int) (l:list node)
   : Tot outcome (decreases lsize l) =
@@ -259,18 +261,18 @@ let rec spec (rd:reader) (wb len:int) (fr:list (int & int & int)) (en:env) (p:in
 
 noeq type st = {
   sc : scope;                     (* bound variables *)
-  rg : ranges;                    (* Emitter's [ranges] *)
-  facts : list (expr & expr);     (* passed checks [a >= b] (Planner.facts) *)
-  sums : var -> option sum;       (* Emitter's [sums]: the end of a span as a sum *)
-  bounded : list (expr & pos);    (* Emitter's [bounded]: span bounds a dispatch checked *)
+  rg : ranges;                    (* the walk's [ranges] *)
+  facts : list (expr & expr);     (* passed checks [a >= b] (the walk's facts) *)
+  sums : var -> option sum;       (* the walk's [sums]: the end of a span as a sum *)
+  bounded : list (expr & pos);    (* the walk's [bounded]: span bounds a dispatch checked *)
   known : int;                    (* bytes known to be in the window after [p] *)
   p : pos;
-  held : list (int & nat);        (* Emitter's [held]: the words loaded at constant
+  held : list (int & nat);        (* the walk's [held]: the words loaded at constant
                                      offsets of the window, by offset, and their values *)
 }
 
-(* The rewrites, and the words of the int64 step scanner (057ff551) with
-   [keep], what Emitter.shared_words asks of a word besides its bounds (that
+(* The rewrites, and the words of the int64 step scanner with
+   [keep], what Wide_loads.shared_words asks of a word besides its bounds (that
    no word holds its field yet and it serves two fields). *)
 noeq type opts = {
   cancel : bool;
@@ -279,7 +281,7 @@ noeq type opts = {
   keep : int -> int -> nat -> bool;
 }
 
-(* Planner.nonnegative_in: by range, or by a passed check [a >= b] for [a - b]. *)
+(* Ranges.nonnegative_in: by range, or by a passed check [a >= b] for [a - b]. *)
 let nonnegative (w:st) (e:expr) : bool =
   (match range w.rg e with Some (lo, _) -> lo >= 0 | None -> false) ||
   (match e with Sub a b -> mem (a, b) w.facts | _ -> false)
@@ -290,14 +292,14 @@ let first_span (b:list node) : option expr =
 let rec all_first (s:expr) (cs:list (int & list node)) : bool =
   match cs with [] -> true | (_, b) :: r -> first_span b = Some s && all_first s r
 
-(* Emitter.hoisted: the size of the span every case starts with, when a case
+(* Dispatch_tree.hoisted: the size of the span every case starts with, when a case
    always runs. *)
 let hoisted (cs:list (int & list node)) (d:option (list node)) : option expr =
   match d with
   | None -> None
   | Some b -> (match first_span b with Some s -> if all_first s cs then Some s else None | None -> None)
 
-(* Emitter.checks_next *)
+(* Lower_walk.checks_next *)
 let checks_next (l:list node) : bool =
   match l with
   | Prefix _ _ :: _ -> ahead l > 0
@@ -308,7 +310,7 @@ let checks_next (l:list node) : bool =
 let add_range (a b:int & int) : option (int & int) =
   let (l1, h1) = a in let (l2, h2) = b in both (l1 + l2) (h1 + h2)
 
-(* Emitter.end_range *)
+(* Lower_walk_leaves.end_range *)
 let end_range (w:st) (nr:int & int) (p:pos) : option (int & int) =
   let pr = match p.pv with
     | None -> both p.at p.at
@@ -316,7 +318,7 @@ let end_range (w:st) (nr:int & int) (p:pos) : option (int & int) =
   in
   match pr with None -> None | Some r -> add_range r nr
 
-(* Emitter.pos_sum *)
+(* Lower_walk_leaves.pos_sum *)
 let pos_sum (w:st) (expand:bool) (p:pos) : option sum =
   let var = match p.pv with
     | None -> sum_int 0
@@ -324,7 +326,7 @@ let pos_sum (w:st) (expand:bool) (p:pos) : option sum =
   in
   sum_add var (sum_int p.at)
 
-(* Emitter.cancelled: [Some (lhs, rhs)], the test [lhs > rhs]. *)
+(* Lower_walk_leaves.cancelled: [Some (lhs, rhs)], the test [lhs > rhs]. *)
 let cancelled (w:st) (lim:var) (s:expr) (p:pos) : option (expr & expr) =
   let used (expand:bool) =
     match pos_sum w expand p, sum_of s with
@@ -348,16 +350,16 @@ let cancelled (w:st) (lim:var) (s:expr) (p:pos) : option (expr & expr) =
     else None
   | None -> None
 
-(* [limit - p] as Emitter.outside writes it, plain. *)
+(* [limit - p] as Lower_walk.outside writes it, plain. *)
 let room_expr (lim:var) (p:pos) : expr =
   let r = match p.pv with None -> V lim | Some v -> Sub (V lim) (V v) in
   if p.at = 0 then r else Sub r (Lit p.at)
 
-(* Emitter.pos_expr *)
+(* the walk's position *)
 let pos_expr (p:pos) : expr =
   match p.pv with None -> Lit p.at | Some v -> if p.at = 0 then V v else Add (V v) (Lit p.at)
 
-(* Emitter.outside: [Some true] rejects, [None] is a wrapped operation. *)
+(* Lower_walk.outside: [Some true] rejects, [None] is a wrapped operation. *)
 let outside (o:opts) (w:st) (lim:var) (en:env) (s:expr) (ov nonneg:bool) (n:int) : option bool =
   if not nonneg && n < 0 then Some true
   else
@@ -376,7 +378,7 @@ let size_range (w:st) (s:expr) : int & int =
 
 let pos_plus (en:env) (p:pos) (k:int) : option int = chk (posval en p + k)
 
-(* Emitter.bind_span *)
+(* Lower_walk_leaves.span *)
 let bind_span (w:st) (implied:bool) (n e:var) (s:expr) (ends:option (int & int)) : st =
   let nr = size_range w s in
   let er = match ends with
@@ -391,8 +393,8 @@ let bind_span (w:st) (implied:bool) (n e:var) (s:expr) (ends:option (int & int))
     known = 0;
     p = { pv = Some e; at = 0 } }
 
-(* Emitter.tail: the variable of a tail's size, which no window is too short
-   for (Planner.tail gives it the range [0, Planner.beyond]). *)
+(* Lower_walk_leaves.tail: the variable of a tail's size, which no window is too short
+   for (Plan.tail gives it the range [0, Ranges.beyond]). *)
 let bind_tail (w:st) (k:var) : st =
   { w with sc = extend w.sc k;
            rg = (fun v -> if v = k then Some (0, max_string_length + 1) else w.rg v) }
@@ -400,18 +402,17 @@ let bind_tail (w:st) (k:var) : st =
 (* {2 Regions} *)
 
 (* The range of a region's size once its span binds it to [n]: the bytes
-   its window holds at least and at most (Emitter.step's [lo, hi]). *)
+   its window holds at least and at most (Lower_walk.step's [lo, hi]). *)
 let region_range (w:st) (n:var) : int & int =
   match w.rg n with Some r -> r | None -> (0, max_int)
 
 (* A region's contents end on its size without a test when they end at a
-   constant offset that the range [r] of its size pins (95f307ce). *)
+   constant offset that the range [r] of its size pins. *)
 let ends_exact (r:int & int) (p:pos) : bool = None? p.pv && r = (p.at, p.at)
 
-(* Emitter.region_start: where a region at [p] starts, as an expression and
+(* Lower_walk.region_start: where a region at [p] starts, as an expression and
    a constant. A position one term plus a positive constant from a span's
-   end is the term, and the constant goes into the region's loads
-   (b633f225). *)
+   end is the term, and the constant goes into the region's loads. *)
 let region_start (w:st) (p:pos) : expr & int =
   match p.pv with
   | None -> (pos_expr p, 0)
@@ -431,7 +432,7 @@ let bind_field (w:st) (f:field) : st =
 let rec bind_fields (w:st) (fs:list field) : Tot st (decreases fs) =
   match fs with [] -> w | f :: r -> bind_fields (bind_field w f) r
 
-(* Planner.refined for the checks the model reads: a lower or upper bound on
+(* Ranges.refined for the checks the model reads: a lower or upper bound on
    a variable, and every [a >= b] as a fact. *)
 let refine (w:st) (c:cond) : st =
   match c with
@@ -456,12 +457,12 @@ let rec reads (wb len:int) (rd:reader) (en:env) (p:int) (fs:list field) : Tot (o
     if p + f.off < 0 || p + f.off + f.width > len then None
     else reads wb len rd (upd en f.id (rd (wb + p + f.off) f.width)) p r
 
-(* {2 Shared words (057ff551)} *)
+(* {2 Shared words} *)
 
 let imax (a b:int) : int = if a < b then b else a
 let imin (a b:int) : int = if a < b then a else b
 
-(* Emitter.shared_words: for each field, at [off] from the prefix's address
+(* Wide_loads.shared_words: for each field, at [off] from the prefix's address
    and [wd] bytes wide, the word of 8 bytes from it moved back to end at
    [hi] but not before [lo], kept when it holds the field, ends by [hi] and
    [keep] takes it. *)
@@ -489,7 +490,7 @@ let rec load_words (wb len:int) (rd:reader) (v0:int) (ws:list int)
           | None -> None
           | Some l -> Some ((b, rd (wb + b) 8) :: l))
 
-(* The [m] bytes [d] bytes into a word [v], as Emitter.unsigned takes them:
+(* The [m] bytes [d] bytes into a word [v], as Lower_walk_terms.unsigned takes them:
    Plan.Word.extract at offset 0. *)
 let word_field (v:nat) (d:nat) (m:nat{1 <= m /\ m <= 7 /\ d + m <= 8}) : nat =
   let x = (v / pow2 (8 * (8 - d - m))) % pow2 63 in
@@ -525,10 +526,10 @@ noeq type frame = {
 }
 
 (* The current window: [len] bytes at [wb] in the buffer, the length in
-   [lim] (Emitter's [base] and [limit]), and the windows around it. *)
+   [lim] (the walk's [base] and [limit]), and the windows around it. *)
 noeq type win = { wb : int; len : int; lim : var; frames : list frame }
 
-(* Emitter.prefix and load_words, once a check made [k] bytes from the
+(* Lower_walk_leaves.prefix and load_words, once a check made [k] bytes from the
    prefix's address known to be in the window: the words between [lo] and
    [hi], the bytes the check covered, loaded, then the fields read, from the
    words those loaded before at constant offsets of the window, and its
@@ -550,7 +551,7 @@ let prefix_reads (o:opts) (rd:reader) (x:win) (w:st) (en:env) (fs:list field) (k
     | None -> None
     | Some en' -> Some (ws, en')
 
-(* One run of the code Emitter.walk writes. *)
+(* One run of the code Lower_walk.walk writes. *)
 let rec exec (o:opts) (rd:reader) (x:win) (w:st) (en:env) (l:list node)
   : Tot outcome (decreases lsize l) =
   let len = x.len in
@@ -566,8 +567,8 @@ let rec exec (o:opts) (rd:reader) (x:win) (w:st) (en:env) (l:list node)
         let room = match w.p.pv with None -> V lim | Some v -> Sub (V lim) (V v) in
         match ev en room with
         | None -> None
-        (* [lit (extent p.at need)]: the emitter adds the two at generation
-           time with Planner.extent, which stops past any buffer. *)
+        (* [lit (extent p.at need)]: the generator adds the two at generation
+           time with Ranges.extent, which stops past any buffer. *)
         | Some x -> if x < extent w.p.at need then Some None else Some (Some need) in
     (match guard with
      | None -> Fault
@@ -596,7 +597,7 @@ let rec exec (o:opts) (rd:reader) (x:win) (w:st) (en:env) (l:list node)
          | None -> Fault
          | Some y -> exec o rd x (bind_span w implied n e s ends) (upd (upd en n k) e y) r)
   | Tail t k n e :: r ->
-    (* Emitter.tail: the room the window has left, which the check before a
+    (* Lower_walk_leaves.tail: the room the window has left, which the check before a
        tail never leaves to it (checks_next), so that it is not negative and
        the scan reads inside the window; the tail takes no more, so its size
        binds as a span's whose bound needs no check. *)
@@ -618,7 +619,7 @@ let rec exec (o:opts) (rd:reader) (x:win) (w:st) (en:env) (l:list node)
     (match holds en c with Some true -> exec o rd x (refine w c) en r | _ -> Reject)
   | Gate sel cs d :: r ->
     let hoist : option (option st) =
-      (* Emitter.hoist_bound: [None] a fault, [Some None] rejected. *)
+      (* Lower_walk.hoist: [None] a fault, [Some None] rejected. *)
       match hoisted cs d with
       | Some s ->
         if mem (s, w.p) w.bounded then Some (Some w)
@@ -646,8 +647,8 @@ let rec exec (o:opts) (rd:reader) (x:win) (w:st) (en:env) (l:list node)
        | None -> exec o rd x w1 en (Join :: r))
   | Join :: r -> exec o rd x w en r
   | Region n e s am b :: r ->
-    (* Emitter.step's [Region]: the bound of a span, left to the next check
-       only where the contents load no byte (f0bd4b6b), then the contents in
+    (* Lower_walk.step's [Region]: the bound of a span, left to the next check
+       only where the contents load no byte, then the contents in
        a window of their own. *)
     region_size b am r;
     (match span_size w en s with
