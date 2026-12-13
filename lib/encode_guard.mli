@@ -1,17 +1,14 @@
-(** Encode-side guards for the Wire DSL.
+(** Encode-side guards.
 
-    Decode rejects each value these guards refuse, so emitting one would put
-    bytes on the wire that this library's own decoder, and the EverParse
-    validator generated from the same schema, refuse. Each raises
-    [Invalid_argument]: an unencodable value is a caller error, not malformed
-    input. {!Types} re-exports this module. *)
+    Each guard refuses a value that decode, and the EverParse validator of the
+    same schema, reject, and raises [Invalid_argument]: such a value is a caller
+    error. {!Types} re-exports this module. *)
 
 open Dsl
 
 val raise_no_matching_case : unit -> 'a
-(** Raise [Invalid_argument] for a casetype value no case projects. Such a value
-    has no encoding, so it has no size either: the size path and both encode
-    paths raise through here so all three say the same thing. *)
+(** [raise_no_matching_case ()] raises [Invalid_argument] for a casetype value
+    no case projects, which has neither an encoding nor a size. *)
 
 val enum_values : (string * int) list -> int list
 (** The value set of an enum's named cases. *)
@@ -21,15 +18,13 @@ val enum_case_member : (string * int) list -> int -> bool
     the rule {!check_enum_decode} applies. *)
 
 val check_enum_decode : at:int -> cases:(string * int) list -> int -> unit
-(** Check a decoded value against a closed enum's named cases. An unlisted value
-    raises {!Dsl.constructor-Invalid_enum} carrying the case set. Scans the
-    cases in place, so a value that is a member costs no allocation however many
-    cases there are. *)
+(** [check_enum_decode ~at ~cases v] raises {!Dsl.constructor-Invalid_enum},
+    carrying the case set, if [v] is not the value of one of [cases]. A member
+    allocates nothing. *)
 
 val check_enum_encode : name:string -> valid:int list -> int -> unit
-(** Check a value against a closed enum's case set before encoding it. An
-    unlisted value raises [Invalid_argument]: decode rejects it, so emitting it
-    would produce bytes this library cannot read back. *)
+(** [check_enum_encode ~name ~valid v] raises [Invalid_argument] if [v] is not
+    in [valid]. *)
 
 val check_all_zeros_encode : string -> unit
 (** Check an {!Dsl.val-all_zeros} padding value is all zero bytes before
@@ -38,34 +33,23 @@ val check_all_zeros_encode : string -> unit
 val check_zeroterm_encode : string -> unit
 (** Check a {!Dsl.val-zeroterm} value carries no NUL before encoding it. An
     embedded NUL raises [Invalid_argument]: it terminates the string on the
-    wire, so the bytes would decode back short. Internal helper shared by every
-    encoder path. *)
+    wire, so the bytes would decode back short. *)
 
 val check_zeroterm_region : region:int -> len:int -> unit
 (** Check a {!Dsl.val-zeroterm_at_most} value of [len] bytes leaves room for its
-    NUL terminator inside a [region]-byte span. Internal helper shared by every
-    encoder path. *)
+    NUL terminator inside a [region]-byte span. *)
 
 val check_unsigned_encode : bits:int -> int -> unit
-(** Check an integer fits an unsigned [bits]-wide field before encoding it. The
-    accepted range is [[0, 2^bits - 1]], exactly what the decoder produces, so
-    encode stays inverse to decode; anything else raises [Invalid_argument],
-    because masking it would put a different, equally legal, number on the wire
-    that no later check can tell from the one the caller meant. Used by
-    [bits ~width], the one shape still carried in a bare [int]. Where the native
-    [int] is no wider than the slice the guard narrows to what is still
-    checkable, so it never rejects a value the target can represent. *)
+(** [check_unsigned_encode ~bits v] raises [Invalid_argument] unless [v] is in
+    [[0, 2^bits - 1]], the range decode produces: a masked value would be a
+    different legal number on the wire. Where [int] is no wider than [bits],
+    only what an [int] can exceed is checked. *)
 
 val check_where_encode : bool expr -> bool -> unit
-(** [check_where_encode cond ok] raises [Invalid_argument] when [ok] is [false],
-    naming [cond] in the message. Used by the encoders to refuse a value its own
-    [where] refinement rejects. *)
+(** [check_where_encode cond ok] raises [Invalid_argument] naming [cond] if [ok]
+    is [false]. *)
 
-(** {1 Checked scalar writers}
-
-    The signed 32-bit writers, under the names the encode paths use. Every
-    fixed-width scalar writes through its own carrier, whose range is already
-    the field's. *)
+(** {1 Signed 32-bit writers} *)
 
 val set_int32_le : bytes -> int -> SInt32.t -> unit
 (** [set_int32_le buf off v] writes [v] as four signed little-endian bytes. *)

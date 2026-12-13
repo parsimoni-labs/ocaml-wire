@@ -17,36 +17,31 @@ val output : string -> 'a Types.typ -> ('a, output) t
 (** [output name typ] declares an output parameter (initially 0). *)
 
 val decl : ('a, 'k) t -> Types.param
-(** Project to an untyped formal declaration (for 3D rendering). *)
+(** [decl p] is the untyped declaration of [p], for 3D rendering. *)
 
 val name : ('a, 'k) t -> string
 (** [name p] is the formal parameter name. *)
 
 val expr : ('a, 'k) t -> int Types.expr
-(** [expr p] returns the expression referencing this param. *)
+(** [expr p] is the expression that reads [p]. *)
 
 (** {1 Parameter environment} *)
 
 type env = Types.param_env
-(** Immutable parameter environment backed by a flat [int array]. Create one
-    with {!Codec.env}, bind inputs with {!bind}, read outputs with {!get}. An
-    environment belongs to that codec and cannot be used with another one. *)
+(** The type for immutable parameter environments. {!Codec.env} creates one for
+    a codec, {!bind} binds its inputs and {!get} reads its outputs. *)
 
 val bind : ('a, input) t -> 'a -> env -> env
-(** [bind p v env] returns an environment with input [p] set to [v].
-
-    Raises [Invalid_argument] naming [p] if [env]'s codec does not reference
-    [p], or if [v] cannot fit the platform's native integer representation used
-    by parameter environments. *)
+(** [bind p v env] is [env] with the input [p] set to [v]. It raises
+    [Invalid_argument] if the codec of [env] does not reference [p], or if [v]
+    does not fit an [int]. *)
 
 val bind_by_name : string -> int -> env -> env
-(** [bind_by_name name v env] binds the input parameter called [name] to the
-    integer value [v] without needing its typed handle, for tooling that has the
-    codec but not the {!t} handles (e.g. the differential harness binding params
-    generically). A no-op if the codec does not reference [name]. *)
+(** [bind_by_name name v env] is like {!bind} for the input parameter called
+    [name], and is [env] if the codec does not reference [name]. *)
 
 val get : env -> ('a, 'k) t -> 'a
-(** [get env p] reads the current value of param [p] from [env]. For output
-    params, call after {!Codec.decode}. *)
+(** [get env p] is the value of [p] in [env]; an output parameter has its value
+    after {!Codec.decode}. *)
 
 type packed = Pack : ('a, 'k) t -> packed

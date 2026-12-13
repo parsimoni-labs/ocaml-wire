@@ -12,10 +12,9 @@ val equal : Types.bitfield_base -> Types.bitfield_base -> bool
 
 val check_word : bytes -> int -> int -> unit
 (** [check_word buf off n] raises [Invalid_argument] unless the [n] bytes at
-    [off] are inside [buf]. The word readers and writers below reach their bytes
-    unchecked, so a caller whose offset came from outside the library -- the
-    field accessors, whose offset is the application's -- checks the span with
-    this before it reads a byte it does not own or writes half a word. *)
+    [off] are inside [buf]. The word readers and writers below do not check
+    their offset, so a caller whose offset comes from the application checks the
+    span first. *)
 
 val read_word : Types.bitfield_base -> bytes -> int -> int
 (** Read the base word from bytes at offset. Unchecked: see {!check_word}. *)
@@ -77,16 +76,16 @@ val write_word : Types.bitfield_base -> bytes -> int -> int -> unit
 (** Write the base word to bytes at offset. *)
 
 val native_bit_order : Types.bitfield_base -> Types.bit_order
-(** [native_bit_order base] returns the bit order matching EverParse 3D's native
+(** [native_bit_order base] is the bit order matching EverParse 3D's native
     packing for [base]: [Lsb_first] for the little-endian bases ([UINT8],
     [UINT16], [UINT32]) and [Msb_first] for the big-endian bases ([UINT16BE],
     [UINT32BE]). *)
 
 val shift :
   bit_order:Types.bit_order -> total:int -> bits_used:int -> width:int -> int
-(** [shift ~bit_order ~total ~bits_used ~width] returns the right-shift amount
-    for a [width]-bit field starting at bit position [bits_used] inside a
-    [total]-bit word, honoring the requested [bit_order]. *)
+(** [shift ~bit_order ~total ~bits_used ~width] is the right-shift amount for a
+    [width]-bit field starting at bit position [bits_used] inside a [total]-bit
+    word, honoring the requested [bit_order]. *)
 
 val extract :
   bit_order:Types.bit_order ->

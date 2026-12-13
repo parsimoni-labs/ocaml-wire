@@ -1,21 +1,12 @@
 (** Compiler from the {!Types.expr} GADT to closures.
 
-    An expression appears in a codec in two very different places: as the size
-    of a variable-width field, which has to be resolved against the bytes being
-    parsed, and as a field constraint or [where] clause, which is resolved
-    against the int slots the validator has already populated. Both need the
-    same operator dispatch, the same 64-bit fallback and the same [Eq]/[Ne] type
-    refinement; they differ only in how a leaf ([Ref], [Param_ref], [Sizeof],
-    [Sizeof_this], [Field_pos]) is looked up.
-
-    This module holds the shared half. It is parametric in the leaf resolution
-    strategy ({!leaves}) and in the four context arguments that strategy
-    consumes, so it never mentions buffers, slots or codec state. Compilation
-    happens once, when a codec is sealed; the closure it returns is what runs
-    per decode.
-
-    {!Codec} supplies the two strategies and keeps them, since they are the part
-    that does know about buffers and slots. *)
+    An expression is the size of a variable-width field, resolved against the
+    bytes being parsed, or a constraint, resolved against the int slots the
+    validator has filled. Both share the operator dispatch, the 64-bit fallback
+    and the [Eq]/[Ne] type refinement, and differ only in how a leaf ([Ref],
+    [Param_ref], [Sizeof], [Sizeof_this], [Field_pos]) resolves. This module is
+    parametric in that resolution ({!leaves}), which {!Codec} supplies.
+    Compilation happens once, when a codec is sealed. *)
 
 (** A parameter reference with its input/output kind hidden, so that leaf
     resolution can be a single non-polymorphic function. *)

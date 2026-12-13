@@ -36,8 +36,8 @@ let reject_refined_der name typ ~refined =
   | _ -> ()
 
 (* The constraint is a function of the field it constrains, so the field is
-   made first, without it, and handed to [where]. It never reads the record
-   before, which no backend projects. *)
+   made first, without it. A constraint cannot read {!Types.Previous}, which no
+   backend projects. *)
 let where_ w f =
   let e = w f in
   Reduce.outside e;
@@ -52,12 +52,10 @@ let v name ?where ?action ?doc typ =
   | None -> f
   | Some w -> { f with constraint_ = Some (where_ w f) }
 
-(* Field decorations: produce a field directly from a typ + optional/
-   repeat metadata. Exposing these only at the field level keeps
-   [Wire.optional]/[Wire.repeat] off the typ-level surface so the
-   resulting decoration cannot be nested inside [array] etc. where 3D has no
-   projection for it. EverParse refines no field whose presence the bytes
-   decide and no list, so none of them but [optional_or] takes a [where]. *)
+(* The decorations are fields, not types, so none can be nested inside an
+   [array], where 3D has no projection for it. EverParse refines no field whose
+   presence the bytes decide and no list, so only [optional_or] takes a
+   [where]. *)
 let optional name ?action ~present typ =
   v name ?action (Types.optional present typ)
 
@@ -67,18 +65,14 @@ let optional_or name ?where ?action ~present ~default typ =
   | None -> f
   | Some w -> { f with constraint_ = Some (where_ w f) }
 
-(* A sub-codec ending in a greedy field ([all_bytes] / [all_zeros]) reads "the
-   rest of the buffer" as its tail, so it cannot be iterated as a repeat element
-   (the first element would consume everything). A tail counts at any depth: a
-   sub-codec that ends with a sub-codec that ends greedy is just as unbounded
-   as one holding the greedy field itself. *)
+(* A sub-codec ending in a greedy field, at any depth, cannot be a repeat
+   element: its first element would consume everything. *)
 let codec_ends_greedy = Types.struct_ends_greedy
 
-(* Types decodable as a casetype case body inside a repeat: exactly the set
-   [Codec.read_elem] handles. Unlike a bare repeat element, a lone [bits] field
-   and a bounded [zeroterm_at_most] are allowed here, because the enclosing
-   casetype packs them after the tag with a fixed footprint. A nested [array] /
-   [nested] region or an [optional] has no fixed footprint and is rejected. *)
+(* Types decodable as a casetype case body inside a repeat: the set
+   [Codec_elem.read_elem] handles. A lone [bits] field and a bounded
+   [zeroterm_at_most] are allowed, since the casetype packs them after its tag
+   with a fixed footprint. *)
 let rec is_repeat_case_body : type a. a Types.typ -> bool =
  fun typ ->
   let open Types in
@@ -99,18 +93,11 @@ let rec is_repeat_case_body : type a. a Types.typ -> bool =
   | Enum { base; _ } -> is_repeat_case_body base
   | _ -> false
 
-(* An element [repeat]/[repeat_seq] can both project to 3D and decode one
-   element at a time: a fixed-width scalar / byte span, a NUL-terminated
-   string, or a self-bounded sub-codec / casetype. [Map] / [Where] / [Enum]
-   are transparent wrappers, so look through them. A casetype is repeatable
-   only when every case body is itself decodable as a repeat element
-   ([is_repeat_case_body]). A sub-codec must also be [nz] (have a fixed-size
-   field): EverParse projects [repeat] as a byte-budget list of the codec's
-   named struct, and a list over a possibly-empty element does not extract.
-   Everything else (a sub-byte [bits] field, a refined or at-most byte span
-   whose per-element validation the byte-budget loop does not run, greedy
-   [all_zeros], a nested [array] / [nested]) has no clean per-element 3D
-   projection. *)
+(* An element [repeat] can both project to 3D and decode one at a time: a
+   fixed-width scalar or byte span, a NUL-terminated string, or a self-bounded
+   sub-codec or casetype, seen through [Map], [Where] and [Enum]. A sub-codec
+   must also be [nz]: EverParse projects [repeat] as a byte-budget list of the
+   codec's struct, and a list over a possibly empty element does not extract. *)
 let rec is_repeat_element : type a. a Types.typ -> bool =
  fun typ ->
   let open Types in
@@ -121,10 +108,8 @@ let rec is_repeat_element : type a. a Types.typ -> bool =
   (* The loop sizes an element before it reads it, from its declaration: a
      [uint_var] whose width is not a literal has no size there. *)
   | Uint_var { size = Int n; _ } -> n > 0
-  (* [Unit] is 0-width: a byte-budget list of it carries no bytes and projects to
-     a zero-size element EverParse refuses to extract, like the [array] case. A
-     byte span whose declared size is a literal zero (or less) is 0-width for
-     the same reason, so admit only a positive one. *)
+  (* A 0-width element, [Unit] or a byte span of literal size zero, projects to
+     a zero-size list element that EverParse refuses to extract. *)
   | Byte_array { size = Int n } | Byte_slice { size = Int n } -> n > 0
   | Codec { codec_struct; _ } ->
       (not (codec_ends_greedy codec_struct)) && Types.struct_nz codec_struct

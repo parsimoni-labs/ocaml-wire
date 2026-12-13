@@ -1,14 +1,5 @@
 open Dsl
 
-(* Encoded byte size of [v] under [typ], computed from the value rather
-   than from a buffer. Mirrors [field_wire_size] for fixed cases and
-   reads the value for variable byte fields. Sub-codecs delegate to the
-   value-driven [codec_size_of_value] baked in at codec construction.
-
-   A size that names an input parameter resolves through the context, and one
-   that names a sibling field through [field], which the codec holding the
-   value supplies from the record being encoded. *)
-
 (* The nodes of a size expression that only the context, the record or the
    buffer can answer. A conditional is one node: the value never settles it. *)
 let rec size_leaves (e : int expr) : int expr list =
@@ -30,11 +21,10 @@ let rec size_leaves (e : int expr) : int expr list =
       size_leaves a @ size_leaves b
   | Lnot a | Cast (_, a) -> size_leaves a
 
-(* A field whose byte extent neither the context nor the record resolves cannot
-   be measured from the value alone. Returning 0 would under-report the whole
-   field, and a caller sizing a buffer from that answer writes past it, so
-   refuse instead, naming the first leaf that does not answer. When every leaf
-   answers, the arithmetic left the int range. *)
+(* A size neither the context nor the record resolves raises, naming the first
+   leaf that does not answer: [0] would under-report the field, and a buffer
+   sized from it overflows. When every leaf answers, the arithmetic left the
+   [int] range. *)
 let unresolved_size ~field ctx size what =
   let leaves = size_leaves size in
   let unbound = function
@@ -108,9 +98,7 @@ let rec size_of_typ_value : type a.
       size_of_typ_value ?field ctx inner (Option.get v)
   | Optional { present = Bool false; _ } -> 0
   | Optional { inner; _ } -> (
-      (* Dynamic gate: value drives presence at encode time. The
-         buffer-driven [present_fn] is the decode-side oracle and would
-         disagree with [v] here, so consult [v] directly. *)
+      (* On encode the value decides presence, not the buffer. *)
       match v with
       | Some inner_v -> size_of_typ_value ?field ctx inner inner_v
       | None -> 0)
@@ -118,9 +106,7 @@ let rec size_of_typ_value : type a.
       size_of_typ_value ?field ctx inner v
   | Optional_or { present = Bool false; _ } -> 0
   | Optional_or { inner; _ } ->
-      (* Dynamic gate: encode always has a value (the default fills in
-         for [None]); the encoder writes the inner regardless of what
-         the runtime gate would have said at decode. *)
+      (* Encode always writes the inner, the default standing in for [None]. *)
       size_of_typ_value ?field ctx inner v
   | Codec { codec_size_of_value; _ } -> codec_size_of_value ctx v
   | Single_elem { size = Int n; elem; at_most } ->
@@ -138,10 +124,8 @@ let rec size_of_typ_value : type a.
         v
       |> List.fold_left (fun total (_, size) -> total + size) 0
   | Repeat { size; elem; seq = Seq_map s } -> (
-      (* The budget is what the description declares the region to be; when the
-         context or the record resolves it, encode is held to it here as it is
-         for a literal. A repeat measured apart from its record has only the
-         elements' own extent to answer with. *)
+      (* A declared size that the context or the record resolves binds the
+         elements as a literal does; otherwise their own extent is the size. *)
       match size_in_ctx ?field ctx size with
       | Some expected ->
           exact_repeat_elements (Seq_map s) ~expected
@@ -170,13 +154,8 @@ let rec size_of_typ_value : type a.
           !total)
   | Apply { typ; _ } -> size_of_typ_value ?field ctx typ v
   | Casetype { tag; cases; _ } ->
-      (* Tag bytes plus the matched case's body: find the branch whose
-         [project] accepts [v], then size its inner from the projected body.
-         Without this the value-driven size dropped the whole casetype to 0,
-         so [Codec.size] under-allocated and [encode] ran off the
-         buffer. A value no branch projects has no size for the same reason it
-         has no bytes, and says so rather than answering with the tag width a
-         caller would then allocate for. *)
+      (* The tag bytes plus the body of the case whose [project] accepts [v]. A
+         value no case projects raises, as encoding it does. *)
       let tag_size = Option.value ~default:0 (Pp_3d.inner_wire_size tag) in
       let rec find = function
         | [] -> Encode_guard.raise_no_matching_case ()
@@ -264,9 +243,8 @@ let rec c_type_of : type a. a typ -> string = function
   | Int16 _ -> "uint16_t"
   | Int32 _ -> "uint32_t"
   | Int64 _ -> "uint64_t"
-  (* Floats are also projected as the same-width UINT* in 3D, since the
-     verified parser sees the bit pattern; the float reinterpretation is
-     OCaml-side. *)
+  (* Floats project to the same-width UINT* too: the verified parser reads the
+     bit pattern. *)
   | Float32 _ -> "uint32_t"
   | Float64 _ -> "uint64_t"
   (* A wrapper does not change the wire bytes, so the C type is the inner

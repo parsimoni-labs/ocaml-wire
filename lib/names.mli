@@ -2,13 +2,12 @@
 
     Each code generator spells a field's name into the identifiers of its
     target: 3D and the F* EverParse writes from it, the C of a visitor, the
-    OCaml of a stub. Escaping is injective: a keyword gets a trailing
-    underscore, and so does every name that is a keyword followed by
-    underscores, so [end], [end_] and [end__] stay three names ([end_], [end__],
-    [end___]) in every target. Folding case or replacing characters a target
-    cannot spell can still give two names one identifier, so a generator that
-    folds names them apart with {!apart}, and a generator refuses with {!clash}
-    what it cannot rename. *)
+    OCaml of a stub. Escaping is injective: a keyword, and every keyword
+    followed by underscores, gets a trailing underscore, so [end], [end_] and
+    [end__] become [end_], [end__] and [end___]. Folding case or replacing
+    characters can still give two names one identifier, so a generator that
+    folds names them apart with {!apart} and refuses with {!clash} what it
+    cannot rename. *)
 
 val ocaml_keywords : string list
 (** OCaml's keywords, including [effect] and the infix operators spelled as
