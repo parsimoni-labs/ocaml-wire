@@ -105,19 +105,19 @@ let routes buf =
 A fold checks each record of [buf], as [check] does, and hands the fields it
 names to its visitor [f], positionally and in the order of the list, as
 [Codec.v] hands them to the constructor. It reads the fields during the
-check. By default the
-records lie back to back; [~stride] places them in fixed slots and
-[~offs ~lens] takes an index of frames, as a capture file lists them. Back to
-back, a refused record stops the fold with [Error (e, acc)], since its length
-cannot be trusted to find the next record. In slots or an index, [~invalid]
-is called on a refused record and the fold goes on; without [~invalid] it
-stops there too.
+check. By default the records lie back to back; [~stride] places them in
+fixed slots and [~offs ~lens] takes an index of frames, as a capture file
+lists them. Back to back, a refused record stops the fold with
+[Error (e, acc)], since its length cannot be trusted to find the next record.
+In slots or an index, [~invalid] is called on a refused record and the fold
+goes on; without [~invalid] it stops there too.
 
 {1:forms Two forms, same concepts}
 
 Everything so far is the {e interpreted} form: [wire] alone, nothing
-generated, fields addressed by the definitions the codec was built from. It is for scripts, the toplevel, codecs built at run time and
-the reference oracle. The {e generated} form is a module [Wire_ocaml] (OCaml
+generated, fields addressed by the definitions the codec was built from. It
+is for scripts, the toplevel, codecs built at run time and the reference
+oracle. The {e generated} form is a module [Wire_ocaml] (OCaml
 or OxCaml) or [Wire_rust] writes from the same codec, in which a field is a
 function named after it. It is for hot loops and other languages, and the
 OCaml module links [wire.runtime] only.
@@ -172,11 +172,11 @@ one-to-one rename:
 A generated module has its own record type and its fields are functions,
 where the interpreted form's are values; it meets the signatures of
 [Wire_ocaml] ([FIXED], [FOLD]), which a test ascribes it to. The differential
-tests prove that both forms answer the same on the same bytes. A generated
+tests check that both forms answer the same on the same bytes. A generated
 module has the folds [gen.ml] declares, each over the fields [View.fold]
 takes, [fold] by default and others by name
-([v ~folds:Wire_gen.[ fold f1; fold ~name:"route" f2 ]]). Each one's [f] takes each field
-labelled by its path, the accessor names joined with ['_'] ([~apid],
+([v ~folds:Wire_gen.[ fold f1; fold ~name:"route" f2 ]]). Each one's [f]
+takes each field labelled by its path, the accessor names joined with ['_'] ([~apid],
 [~ipv4_tcp_dst_port]), so two fields of one type cannot be swapped; the
 interpreted fold's fields are a list, a value, and reach [f] positionally.
 
@@ -202,9 +202,6 @@ end
 let apid_of buf ~off =
   match P.check buf ~off with Ok v -> Some (P.apid v) | Error _ -> None
 ]}
-
-[wire] does not generate such a module, since the interpreted form needs no
-generation.
 
 {1:nested A nested codec}
 

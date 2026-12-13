@@ -6,13 +6,13 @@ records, generated {{:https://ocaml.org}OCaml}, {{:https://oxcaml.org}OxCaml}
 and {{:https://www.rust-lang.org}Rust}, and a C validator verified by
 {{:https://project-everest.github.io/everparse/}EverParse}.
 
-{1 Pages}
+{1:pages Pages}
 
 {ul
 {- {!page-api}: the model on one running example, the interpreted form and
    the generated one.}}
 
-{1 Libraries}
+{1:libraries Libraries}
 
 {ul
 {- {!Wire}: codecs, values, views and folds.}
