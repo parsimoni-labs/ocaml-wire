@@ -15,7 +15,7 @@ type outcome =
       (** The OCaml side answers, the external one refuses. *)
 
 type t
-(** A type-erased diff test. *)
+(** The type for diff tests, the type of their codec erased. *)
 
 val name : t -> string
 (** [name t] is the name [t] was made with. *)
@@ -36,7 +36,7 @@ val roundtrip : t -> string -> outcome
     on both sides, writes it externally and reads it back with OCaml. *)
 
 val pp : Format.formatter -> t -> unit
-(** Pretty-print a diff test summary. *)
+(** [pp ppf t] prints a summary of [t] on [ppf]. *)
 
 val harness :
   name:string ->
@@ -48,8 +48,9 @@ val harness :
   ?ocaml_read:(string -> 'a option) ->
   unit ->
   t
-(** [harness ~name ~codec ~read ~write ~project ~equal ?ocaml_read ()] creates a
-    diff test comparing an OCaml codec against external read/write functions.
+(** [harness ~name ~codec ~read ~write ~project ~equal ~ocaml_read ()] is the
+    diff test [name] of [codec] against the external functions [read] and
+    [write].
 
     The test compares both implementations in a single semantic domain ['a]:
     [project] maps OCaml-decoded values into that domain, [read] extracts an
