@@ -710,7 +710,7 @@ passes and not timed; the report fails unless every row agrees. The default pack
 |---|---|---|
 | `Wire.Codec capture decode` | interpreted codec (OCaml 5, OxCaml) | `Codec.decode` of the pcap record around the frame, its `incl_len` bounding `Packet_stack.capture`, then the nested values |
 | `wire.ocaml View.check/view, linked headers` | generated OCaml record modules of `headers.ml`, IPv6 included | `check b len off`/`ok`/`get` per fixed header, an accessor `<field> b v` per field; the harness links the layers and checks each header ends inside the capture |
-| `wire.ocaml scanner, selected outputs, fold_step` | generated OCaml scanner of `Packet_stack.capture` | `classify_index` over the frames, handing the classifier's fields to `Flow_step` (`Flow_parse` without the table) by name |
+| `wire.ocaml fold, selected fields` | generated OCaml fold of `Packet_stack.capture` | `G_flow.fold` over the index, handing the classifier's fields to `classify` of `flow_rows.ml` by name, with `Flow_sum` in place of the table for the parse |
 | `wire.ocaml check/view, accessors` | the views the generated OCaml scanner of `Packet_stack.capture` writes | `check` per frame, then the accessor of each field, each sub-record (`ipv4`, `ipv6`, `tcp`, `udp`) entered through the accessor of its field, which tests its presence and places it again |
 | `wire.rust scanner, selected outputs` | generated Rust module of `Packet_stack.capture` | the fold `classify` per frame, handing the classifier's fields to the visitor `Classify` of `flow.rs` |
 | `wire.rust, linked headers` | generated Rust modules of `headers.ml` | `check(buf, off)`/`get` per header, then the accessor of each field; the harness links the layers |
@@ -904,16 +904,14 @@ stored flat in its record, an address two words in the order of Rust's
 `[u32; 4]`, the probe a `while` loop over a `let mutable` index in each of
 `add4` and `add6`, indexing plain and checked. The constant is then built
 once per mix with no tag correction, nothing in a slot is tagged and an IPv4
-slot writes 9 words. Counted at a load average of 251 before and 271 after,
-the table alone falls from 108.6 to 81.9 instructions per packet (149.1 less
-67.2), and on `mawi` the scanner row from 219.2 to 193.1 and the `View` row
-from 309.1 to 283.1. An array of unboxed records `#{ ... }`, the layout of
+slot writes 9 words. The table alone costs 81.9 instructions per packet
+(149.1 less 67.2). An array of unboxed records `#{ ... }`, the layout of
 Rust's `Vec<Slot>`, read and written through the stdlib's checked array
 primitives declared at any layout, costs 192 instead: reading an element loads its 9 words
 before any is compared, each with its own address, and each bound check
 divides the array's size by 9.
 
-What the OxCaml table spends beyond Rust's 44 is then the compiler's and
+What the OxCaml table spends beyond Rust's 44 is the compiler's and
 the memory model's: `add4` is still called, not inlined, and reloads the
 table on every key; the constant is built four times per key
 ([oxcaml#8183](https://github.com/oxcaml/oxcaml/issues/8183)); the bound
@@ -926,140 +924,44 @@ exit tests its flag again and polls; and every store of a mutable field
 follows a `dmb ishld`, 2 per counted packet and 9 per claimed slot, which no
 compiler pass removes under OCaml 5's memory model.
 
-The OxCaml scanner parsed in 117.7 instructions where the Rust scanner takes
-68.8: about 25 in the loop over the frames, which reloaded the lengths of
-the buffer (8) and of the array of lengths (3) on every frame and checked
-both array reads (8), where Rust bounds the frame in 7; about 12 in the
-fold, whose state was a global record written behind two barriers; the rest
-in tagging the fields the scanner hands out. The row walks the frames
-with `fold_index_step`, which reads both lengths once per pass and the two
-arrays with no bound check, and `Flow_parse` keeps its keys and sum in an
-unboxed pair the loop carries in registers. Counted on the tree that adds
-this, at a load average of 93 before and 79 after, the parse falls from
-116.0 to 91.5 instructions per packet and the row on `mawi` from 233.9 to
-218.4. What the loop still spends beyond Rust's, about 14 of its 21: the
-poll at its back edge (3), the tagged index (2), an address computed for
-each of the two loads where Rust loads the pair at once (3), the test of a
-negative offset (2) and the untagging of the offset and the length (2). On
-OCaml an accumulator of two values would be allocated per key, so
-`Flow_parse` keeps `Flow_sum`'s global state there, and the loop saves less
-(151.9 to 143.2 instructions on OCaml flambda, 308.2 to 298.2 on OCaml;
-256.0 to 245.2 and 405.6 to 392.6 on `mawi`): the flambda register
-allocator keeps the loop's buffer, arrays and lengths on the stack around the
-inlined walk, and on OCaml the walk called its consumer out of line, as
-below.
+The fold row hands `G_flow.fold` the classifier `classify` of
+`flow_rows.ml` as its `~f`. The fold's walks are those of
+[docs/execution.md](../docs/execution.md#generated-code). On OxCaml `f` is
+inlined into the walk. On OCaml and OCaml flambda each record the fold
+accepts is one indirect call of `f`, and each present optional field a
+`Some` allocated for it.
 
-On OxCaml `fold_index_step` walks four frames an iteration, as
-`fold_frames` does, so the poll, the test of the index against the bound
-and the back edge are paid once per four frames. Counted three times at a
-load average between 160 and 285, the parse falls from a median of 92.0 to
-85.2 instructions per packet and the row on `mawi` from 219.1 to 213.1;
-the header benchmark's OxCaml rows, which walk fixed-stride slots with
-`fold_frames`, are unchanged.
+The loop over the index reads the lengths of the buffer and of the arrays
+of offsets and lengths once per pass, and reads the two arrays with no bound
+check. Before it walks a frame, it loads the next frame's offset, length and
+dispatch fields, two frames an iteration. After a mispredicted branch, the
+next frame's walk then waits for no load of its offset or of its Ethernet
+type before its first choice. Mispredicted branches are about half of what
+every row spends on the parse. The same packets sorted by kind (Ethernet
+type, then IPv4 protocol or IPv6 next header) take about half the cycles,
+with the same instructions.
 
-The code `Wire_ocaml` writes for OxCaml then spends fewer instructions on
-each header. An indexed frame's bounds are tested on its untagged offset and
-length, as the sign of one `logor`, where the tagged test took two branches
-and their tag fixups. The IPv4 version and header length are one unsigned
-comparison of their byte, which one shift takes from the word already
-loaded, where a 16-bit load, a shift and two comparisons tested them. A
-field inside a loaded word is taken out with two shifts, where OxCaml built
-the mask of a shift and a mask in a register for each use. The TCP data
-offset is read with the 16-bit load that ends on its byte, where a 32-bit
-load, a swap and a mask took four instructions. The first frame of the
-unrolled loop then walks an IPv4 TCP packet in 82 instructions, 6 fewer.
-Counted three times at a load average between 300 and 450, the parse falls
-from a median of 84.7 to 81.4 instructions per packet, against 69.2 for the
-Rust scanner, 66.9 for `pnet_packet` and 64.2 for `smoltcp`, counted alike.
-The header benchmark's OxCaml scanner rows fall by 1.2 to 4.2 instructions
-per packet on every corpus (`selected outputs, batch` from 65.6 to 63.7 on
-`fixed64-random`, where `pnet_packet` takes 113.8).
+The code `Wire_ocaml` writes for OxCaml tests an indexed frame's bounds on
+its untagged offset and length, as the sign of one `logor`. The IPv4 version
+and header length are one unsigned comparison of their byte, which one shift
+takes from the word already loaded. A field inside a loaded word is taken
+out with two shifts, and the TCP data offset is read with the 16-bit load
+that ends on its byte.
 
-On OxCaml the key is computed on `int64`, as `Sum` in Rust computes it
-on `u64`: `Flow_sum` folds it so, and the scanner's consumer `Flow_parse`
-hands it the `int64` values the scanner gives, which stay unboxed. On OCaml
-and OCaml flambda it stays an `int`, the type a user of those compilers
-folds it in, because an `int64` handed to a call is boxed there (`Flow_int`,
-written by `bench/rust/dune`, names the type for each compiler). An IPv4 TCP
-key then takes 17 instructions on OxCaml instead of 24: no tag on each
-value, no constant 1 built for each tag; the code of the other compilers is
-unchanged. Counted three times at a load average between 300 and 450, before
-and after:
+On OxCaml the flow key is computed on `int64`, as Rust computes it on `u64`.
+`Flow_sum` folds it on `Flow_int`, which `bench/rust/dune` makes `int64`
+there, so the values the fold hands out stay unboxed. On OCaml and OCaml
+flambda `Flow_int` is `int`, the type a user of those compilers folds the
+key in, because an `int64` handed to a call is boxed there.
 
-| Row on `mawi`, parse only | OCaml | OCaml flambda | OxCaml |
-| --- | ---: | ---: | ---: |
-| scanner | 299.9 to 299.4 | 144.8 to 144.5 | 82.0 to 73.3 |
-| `View` | 223.5 to 222.9 | 249.6 to 250.5 | 200.2 to 198.3 |
-
-The rows with the table do not fold the key. `pnet_packet` takes 66.9 on the
-parse and 108.3 with the table, the Rust scanner 69.2 and 113.5.
-
-On OCaml the scanner then spent more on the parse than `View`, because the
-walk did not inline its consumer. `Flow_step` and `Flow_parse` bound `i` and
-`ip6_bytes` inside `valid`, and OCaml without flambda inlines no function
-whose body defines one, so each of the walk's 8 leaves called `valid`: it
-boxed every `int64` output it passed, a block of 3 words on the minor heap,
-and handed 21 of its 29 arguments through the domain state, where `valid`
-loaded them back and unboxed them. That call was about 150 of the 300
-instructions per packet. The consumers define both beside `valid`, as
-they define `ports`, and the walk inlines `valid` and the `add4` and `add6`
-of `Flow_sum` behind it; what the loop keeps on the stack is its index and
-bound. The code of the other compilers is unchanged. Counted five times,
-medians, at a load average of 16 before and 23 after on OCaml, 22 and 16
-on the other two:
-
-| Row on `mawi` | Instructions | Cycles |
-| --- | ---: | ---: |
-| scanner, parse only, OCaml | 299.7 to 149.6 | 75.7 to 43.1 |
-| scanner, OCaml | 393.8 to 232.8 | 456.0 to 305.1 |
-| scanner, parse only, OCaml flambda | 145.1 to 145.5 | 47.0 to 45.0 |
-| scanner, OCaml flambda | 248.3 to 248.3 | 245.4 to 258.0 |
-| scanner, parse only, OxCaml | 73.3 to 73.3 | 32.6 to 31.6 |
-| scanner, OxCaml | 185.2 to 185.2 | 201.8 to 191.5 |
-
-In the same counts the `View` row takes 223.0 instructions and 60.2 cycles
-on the OCaml parse; `pnet_packet` takes 67.2 and 26.9 and the Rust scanner
-68.9 and 27.0, counted alike at a load average of 13 and 14.
-
-Half of what every row spends on the parse is branches it mispredicts. The
-same packets sorted by kind (Ethernet type, then IPv4 protocol or IPv6 next
-header), which leaves the parse-only result unchanged, take `pnet_packet`
-11.2 cycles instead of 22.5, the Rust scanner 12.3 instead of 23.0, the
-OxCaml scanner 15.9 instead of 28.2 and the OCaml one 31.8 instead of 49.3,
-with the same instructions (one batch, load average 20). After a
-mispredicted branch the next frame's walk starts again from its index: a
-load of its offset, then of its Ethernet type at that offset, before its
-first choice. `fold_index_step` loads the next frame's offset, length
-and dispatch fields before it walks the current one, two frames an iteration
-([docs/execution.md](../docs/execution.md#generated-code)). Counted nine
-times, interleaved, medians, at a load average of 52 before and 55 after:
-
-| Row on `mawi`, parse only | Instructions | Cycles |
-| --- | ---: | ---: |
-| scanner, OxCaml | 73.1 to 77.1 | 32.7 to 24.2 |
-| scanner, OCaml flambda | 144.7 to 150.1 | 46.5 to 38.5 |
-| scanner, OCaml | 150.3 to 164.3 | 50.3 to 42.4 |
-
-`pnet_packet` took 66.9 instructions and 23.7 cycles and the Rust scanner
-68.8 and 23.5 in the same rounds. Another such batch, at a load average of 38
-to 51, gave 26.1 cycles on OxCaml against 22.7 for `pnet_packet`, and two
-batches of the OxCaml rows alone, at 28 to 50, 20.4 and 20.9 against 22.4
-and 22.5: the cycles of one row move by several between batches at this
-load, so the OxCaml scanner parses level with `pnet_packet`, where it took 9
-cycles more. Seven rounds at a load average of 7 gave 21.5 cycles on OxCaml
-against 30.0 before, 23.7 for `pnet_packet` and 24.0 for the Rust scanner,
-with flambda at 30.8 and OCaml at 35.7. On the sorted packets it takes 13.0
-cycles instead of 15.6.
-With the table the parse is not what bounds the row: the OxCaml scanner
-took 190 cycles against 200, within the noise, and 204 instructions against
-182, as `Flow_step` calls the table's `add4` and `add6` out of line and the
-frame the loop carries is spilled around each call.
-
-What the OxCaml parse still spends beyond `pnet_packet` is mostly the
-compiler's: the key's constant part is built again for each key, the loop
-over the index computes the address of each tagged index (2 per frame) and
-untags the offset and the length (2), and the IPv6 key folds 8 words one by
-one where LLVM folds them as vectors.
+With the table, the parse does not bound the row. The table's `add4` and
+`add6` are called out of line, and the frame the loop carries is spilled
+around each call. What the OxCaml parse spends beyond `pnet_packet` is
+mostly the compiler's. The key's constant part is built again for each key,
+the loop over the index computes the address of each tagged index and
+untags the offset and the length, and the IPv6 key folds 8 words one by one
+where LLVM folds them as vectors. The parse-only counts of each row are in
+the table of [The generated views](#the-generated-views).
 
 `Wire.Codec` spends 8236.7 instructions and 1776.7 cycles per packet on the
 parse on OxCaml. macOS `sample`, 10 s of the parse row (7514 samples), puts
@@ -1118,36 +1020,11 @@ the prototype: the same IHL test, a bitfield word masked to 16 bits and
 then by its test, and `ok` and `get` testing the answer twice, which only
 flambda2 merges.
 
-Since the one module per codec, an accessor returns its field's carrier,
-a `UInt16.t` for a port, which the row reads as `(x :> int)`, and a
-`UInt32.t` for an address, read with `UInt32.to_int`. The 16-bit and 8-bit
-carriers type the accessor's `int` with their `unsafe_of_int`, the
-`%identity` primitive: through `cast` and `UInt16.to_int`, two inlined
-functions, OCaml without flambda kept a binding that tags each port and
-then untags it to shift it, 1.7 more instructions a packet.
-
-The one module per codec changes no row that reads a generated module:
-`bench/count.sh`, five runs of each row, the trees before and after it
-interleaved within each run, median of five, on the ARM64
-macOS host at a load average of 15.1 before and 16.1 after. Instructions
-/ cycles per item (apps, 100,000 items) or per packet (the MAWI parse);
-every row gave the same result on both trees:
-
-| Row | OCaml before | OCaml after | flambda before | flambda after | OxCaml before | OxCaml after |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| routing | 56.2 / 16.1 | 56.2 / 14.9 | 56.1 / 15.1 | 56.1 / 15.0 | 44.2 / 13.8 | 44.1 / 13.3 |
-| gateway | 762 / 196 | 762 / 193 | 964 / 193 | 964 / 193 | 626 / 194 | 625 / 191 |
-| clcw | 46.9 / 7.3 | 46.9 / 6.8 | 46.9 / 7.4 | 47.0 / 7.5 | 42.0 / 6.8 | 42.0 / 6.7 |
-| routing_write | 97.1 / 19.6 | 97.1 / 19.4 | 96.2 / 19.5 | 96.1 / 18.8 | 68.1 / 18.3 | 68.1 / 17.8 |
-| gateway_write | 782 / 87.4 | 783 / 86.9 | 783 / 79.8 | 783 / 84.5 | 511 / 69.3 | 511 / 61.2 |
-| clcw_write | 66.2 / 8.1 | 66.1 / 8.2 | 66.1 / 7.9 | 66.1 / 7.9 | 51.1 / 6.2 | 51.2 / 6.8 |
-| MAWI scanner, `fold_step` | 149.8 / 43.4 | 149.9 / 44.0 | 144.8 / 41.4 | 144.6 / 41.2 | 72.9 / 28.8 | 73.3 / 29.5 |
-| MAWI check/view, accessors | 237.2 / 52.1 | 237.3 / 51.9 | 244.1 / 53.4 | 244.2 / 53.4 | 174.7 / 45.8 | 174.3 / 43.8 |
-| MAWI `View.check`, linked headers | 222.3 / 49.2 | 222.4 / 48.3 | 249.3 / 51.0 | 249.3 / 51.0 | 198.6 / 54.1 | 197.7 / 49.1 |
-| MAWI swap, generated `Global` | 188.8 / 43.4 | 188.8 / 44.0 | 209.3 / 46.1 | 209.2 / 45.3 | 188.3 / 44.3 | 188.4 / 44.3 |
-
-The NEON lanes rows, on OxCaml, count 10.4 / 1.0 (clcw) and 7.1 / 1.2
-(clcw_write) before and 10.4 / 1.0 and 7.1 / 1.1 after.
+An accessor returns its field's carrier, a `UInt16.t` for a port, which the
+row reads as `(x :> int)`, and a `UInt32.t` for an address, read with
+`UInt32.to_int`. The 16-bit and 8-bit carriers type the accessor's `int` with
+their `unsafe_of_int`, the `%identity` primitive, so OCaml without flambda
+keeps no binding that tags each port and untags it again to shift it.
 
 ### One loop, interpreted or generated (`make bench-flow-swap`)
 
