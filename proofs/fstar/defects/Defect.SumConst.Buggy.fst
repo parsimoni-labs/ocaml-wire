@@ -1,6 +1,6 @@
 module Defect.SumConst.Buggy
 
-(* Planner.sum_add as commit bf2c2866 writes it:
+(* Planner.sum_add with the constant added in the value branch:
 
      match List.fold_left (... T.checked_add c c' ...) a.terms b.terms with
      | terms -> Some { terms; const = T.checked_add a.const b.const }
@@ -13,8 +13,8 @@ module Defect.SumConst.Buggy
    a total caller: F* must prove the constant does not overflow, and cannot.
    A codec of uint8 fields [A] and [B], then byte slices of [A + 2^61] and
    [B + 2^61] bytes, then a uint8, makes Wire_ocaml.scanner raise
-   Wire_runtime.Errors.Parse_error at bf2c2866, where 1e318ce8 generates the
-   scanner: the second span's cancelled bound adds the two constants. *)
+   Wire_runtime.Errors.Parse_error: the second span's cancelled bound adds
+   the two constants. *)
 
 open FStar.List.Tot
 open Plan.Expr

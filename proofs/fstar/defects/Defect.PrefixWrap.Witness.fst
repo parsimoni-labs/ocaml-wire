@@ -1,6 +1,6 @@
 module Defect.PrefixWrap.Witness
 
-(* Found by this model at b1f6f756, fixed by 1883d145. A variable-size
+(* Found by this model, fixed by 3d7bca91. A variable-size
    nested codec adds nothing to its parent's min_size, so 33 nested codecs,
    each ending with a slice of 2^57 - 10 bytes, pass
    Codec_seal.add_min_size; Planner.fuse merged the 33 slices and the uint8
