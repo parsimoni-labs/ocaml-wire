@@ -182,7 +182,7 @@ let field_validators ~field_idx ~access ~populate ~check ~act =
     check_only arr runtime input_end buf base;
     match act with
     | Some f -> (
-        try f arr
+        try f arr runtime input_end buf base
         with exn when Types.is_parse_error exn ->
           let e = Types.parse_error_of exn in
           relocate at runtime input_end buf base e)
@@ -613,7 +613,7 @@ let apply_compiled : type a f r.
   note_typ r.slot_typs field_idx fld.typ;
   let action_vanames, cc = field_check_ctx record fld in
   let check = compile_field_check cc fld in
-  let act = compile_action cc fld.action in
+  let act = compile_action cc ~access:cf.field_access fld.action in
   let check_only, full =
     field_validators ~field_idx ~access:cf.field_access
       ~populate:(guarded_populate cf fld.typ)

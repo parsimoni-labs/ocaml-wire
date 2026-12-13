@@ -101,7 +101,7 @@ let build_field_checks acc ~populate ~access ~name ~action ~constraint_ =
       ~unbound:unbound_check_ref idx
   in
   let check = Option.map (compile_bool_arr cc) constraint_ in
-  let act = compile_action cc action in
+  let act = compile_action cc ~access action in
   let check_only, full =
     field_validators ~field_idx:acc.n_fields ~access ~populate ~check ~act
   in

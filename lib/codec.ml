@@ -666,7 +666,7 @@ let action_reader ?env (codec : _ t) (c : _ compiled) rt access act read name =
     clear_slots arr n;
     blit_input arr;
     populate arr rt input_end buf off;
-    (try act arr
+    (try act arr rt input_end buf off
      with exn when Types.is_parse_error exn ->
        let e = Types.parse_error_of exn in
        relocate at rt input_end buf off e);

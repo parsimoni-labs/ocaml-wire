@@ -316,13 +316,18 @@ val compile_bool_arr : compile_ctx -> bool Types.expr -> slots -> bool
 val eval_arr_at : at:int -> ('a -> 'b) -> 'a -> 'b
 (** [eval_arr_at ~at f arr] is [f arr] with a parse error relocated to [at]. *)
 
-type compiled_action = slots -> unit
-(** A field action compiled onto the scratch. *)
+type compiled_action = slots -> runtime -> Input_end.t -> bytes -> int -> unit
+(** A field action compiled onto the scratch, run on the buffer and the base of
+    its record. *)
 
 val compile_action :
-  compile_ctx -> Types.action option -> compiled_action option
-(** [compile_action cc a] compiles [a]; a failed [return] or an [abort] raises
-    an action constraint error. *)
+  compile_ctx ->
+  access:field_access ->
+  Types.action option ->
+  compiled_action option
+(** [compile_action cc ~access a] compiles [a], the action of the field at
+    [access]; a failed [return] or an [abort] raises an action constraint error.
+*)
 
 (** One step of the check pass: a scalar read into its slot, a condition over
     the slots, a range test of a scalar, or a general validator. *)

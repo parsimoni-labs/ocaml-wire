@@ -26,7 +26,7 @@ val field_validators :
   access:field_access ->
   populate:(slots -> runtime -> Input_end.t -> bytes -> int -> unit) ->
   check:(slots -> bool) option ->
-  act:(slots -> unit) option ->
+  act:compiled_action option ->
   (slots -> runtime -> Input_end.t -> bytes -> int -> unit)
   * (slots -> runtime -> Input_end.t -> bytes -> int -> unit)
 (** [field_validators ~field_idx ~access ~populate ~check ~act] is the pair

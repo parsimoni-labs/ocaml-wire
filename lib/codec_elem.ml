@@ -272,7 +272,7 @@ let build_idx readers =
 
 (* Collect local variable names from action statements *)
 let rec action_vars acc = function
-  | Types.Var (name, _) -> name :: acc
+  | Types.Var (name, _) | Types.Field_pos_32 name -> name :: acc
   | Types.If (_, then_, else_) -> (
       let acc = List.fold_left action_vars acc then_ in
       match else_ with
