@@ -750,7 +750,7 @@ let test_clash () =
   (* A module with no walk, one with a field under a map, has an accessor per
      field, named apart from the module's own values. *)
   let m = map ~decode:UInt8.to_int ~encode:UInt8.v uint8 in
-  let maps = [ Wire_ocaml.map "M" ~typ:"int" m ] in
+  let maps = [ Wire_gen.map "M" ~typ:"int" m ] in
   let mapped = Codec.(Field.v "m" m $ fun () -> 0) in
   let one n =
     Codec.v "C"
@@ -1577,7 +1577,7 @@ let test_scanner_refusals () =
   let a = Field.v "a" uint8 and b = Field.v "b" uint8 in
   let a_f = Codec.(a $ fst) and b_f = Codec.(b $ snd) in
   let ab = Codec.v "Pair" (fun a b -> (a, b)) Codec.[ a_f; b_f ] in
-  let typed c fields () = Wire_ocaml.(v ~folds:[ fold fields ] c) in
+  let typed c fields () = Wire_ocaml.(v ~folds:[ Wire_gen.fold fields ] c) in
   refused_path "a field of another codec"
     (typed (pair "a" "b") Codec.[ a_f ])
     "does not belong";
@@ -1595,21 +1595,23 @@ let test_scanner_refusals () =
   let named folds () = Wire_ocaml.(v ~folds ab) in
   let f = Codec.[ a_f ] in
   refused_path "two folds of one name"
-    Wire_ocaml.(named [ fold f; fold f ])
+    (named Wire_gen.[ fold f; fold f ])
     "\"fold\"";
   refused_path "a fold named as a value of the module"
-    Wire_ocaml.(named [ fold ~name:"check" f ])
+    (named Wire_gen.[ fold ~name:"check" f ])
     "\"check\"";
   refused_path "a fold named as a keyword"
-    Wire_ocaml.(named [ fold ~name:"method" f ])
+    (named Wire_gen.[ fold ~name:"method" f ])
     "\"method\"";
   refused_path "a fold named as no value"
-    Wire_ocaml.(named [ fold ~name:"Fold" f ])
+    (named Wire_gen.[ fold ~name:"Fold" f ])
     "\"Fold\"";
   refused_path "a fold named as the walk of another"
-    Wire_ocaml.(named [ fold ~name:"count" f; fold ~name:"count_step" f ])
+    (named Wire_gen.[ fold ~name:"count" f; fold ~name:"count_step" f ])
     "count_step";
-  let src = Wire_ocaml.(to_ml (v ~folds:[ fold f; fold ~name:"count" f ] ab)) in
+  let src =
+    Wire_ocaml.(to_ml (v ~folds:Wire_gen.[ fold f; fold ~name:"count" f ] ab))
+  in
   List.iter
     (fun (what, needle) ->
       Alcotest.(check bool) what true (contains src needle))

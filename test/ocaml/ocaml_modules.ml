@@ -40,7 +40,7 @@ let all =
       v ~name:"g_checked"
         ~folds:
           [ Wire_gen.fold_paths [ "version"; "ihl"; "length"; "ttl"; "proto" ] ]
-        ~reduces:[ reduce ~name:"stats" Schemas.checked_stats ]
+        ~reduces:[ Wire_gen.reduce ~name:"stats" Schemas.checked_stats ]
         Schemas.checked;
       v ~name:"g_where_bits" Schemas.where_bits;
       v ~name:"g_cut_plain" Schemas.cut_plain;
@@ -62,13 +62,13 @@ let all =
       v ~name:"g_lanes" ~simd
         ~reduces:
           [
-            reduce ~name:"stats" Schemas.lanes_stats;
-            reduce ~name:"byte" Schemas.lanes_byte;
-            reduce ~name:"nibbles" Schemas.lanes_nibbles;
+            Wire_gen.reduce ~name:"stats" Schemas.lanes_stats;
+            Wire_gen.reduce ~name:"byte" Schemas.lanes_byte;
+            Wire_gen.reduce ~name:"nibbles" Schemas.lanes_nibbles;
           ]
         Schemas.lanes;
       v ~name:"g_tm_frame" ~simd
-        ~reduces:[ reduce ~name:"frame_loss" Space.frame_loss ]
+        ~reduces:[ Wire_gen.reduce ~name:"frame_loss" Space.frame_loss ]
         Space.tm_frame_codec;
       v ~name:"s_sized"
         ~folds:[ Wire_gen.fold_paths [ "n"; "tail" ] ]
@@ -116,15 +116,15 @@ let all =
         (Schemas.nested 12);
       v ~name:"s_capture" Packet_stack.capture;
       v ~name:"s_capture_step"
-        ~folds:[ fold capture; fold ~name:"classify" capture ]
+        ~folds:[ Wire_gen.fold capture; Wire_gen.fold ~name:"classify" capture ]
         Packet_stack.capture;
       v ~name:"g_mapped" Schemas.mapped
         ~maps:
           [
-            map "Schemas.u16be_int" ~typ:"int" Schemas.u16be_int;
-            map "Schemas.i32be_int" ~typ:"int32" Schemas.i32be_int;
-            map "Schemas.proto_lookup" ~typ:"[ `Icmp | `Tcp | `Udp ]"
+            Wire_gen.map "Schemas.u16be_int" ~typ:"int" Schemas.u16be_int;
+            Wire_gen.map "Schemas.i32be_int" ~typ:"int32" Schemas.i32be_int;
+            Wire_gen.map "Schemas.proto_lookup" ~typ:"[ `Icmp | `Tcp | `Udp ]"
               Schemas.proto_lookup;
-            map "Schemas.flag_bit" ~typ:"bool" Schemas.flag_bit;
+            Wire_gen.map "Schemas.flag_bit" ~typ:"bool" Schemas.flag_bit;
           ];
     ]

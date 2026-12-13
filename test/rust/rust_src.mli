@@ -7,7 +7,7 @@ val has : string -> string -> string -> unit
 (** [has what src sub] checks that [sub] occurs in [src], [what] naming [src].
 *)
 
-val folds : string list option -> 'r Wire_ocaml.fold list option
+val folds : string list option -> 'r Wire_gen.fold list option
 (** [folds fold] is the fold of the fields [fold] names by their paths, if any.
 *)
 

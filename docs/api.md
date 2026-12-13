@@ -34,7 +34,7 @@ reads at a constant offset, and that shape is what makes the module fast
 | Use: in place | `View.get`, `View.set`, `View.sub` |
 | Use: copies | `Codec.decode`, `Codec.encode`, `Codec.to_bytes`, `Codec.to_string`, `Codec.size`, `Codec.size_at`, `Codec.pp`, `Param.get` |
 | Use: many records | `View.fold`, `View.iter`, `View.reduce`, `Reduce.sum`, `Reduce.min`, `Reduce.max`, `Reduce.count`, `Reduce.any`, `Reduce.all`, `Reduce.pair`, `Expr.previous`, `Asn1.fold` |
-| Generate | `Wire_ocaml.v`, `Wire_ocaml.reduce`, `Wire_ocaml.main`, `Wire_rust.v`, `Wire_rust.main`, `Everparse.project`, `Everparse.write`, `Wire_3d`, `Wire_stubs`, `Wire_runtime.Buf` |
+| Generate | `Wire_gen.fold`, `Wire_gen.reduce`, `Wire_gen.map`, `Wire_ocaml.v`, `Wire_ocaml.main`, `Wire_rust.v`, `Wire_rust.main`, `Everparse.project`, `Everparse.write`, `Wire_3d`, `Wire_stubs`, `Wire_runtime.Buf` |
 
 ```ocaml
 let apid = Codec.(Field.v "APID" (bits ~width:11 U16be) $ fun p -> p.apid)
@@ -171,7 +171,7 @@ reads an output, which 3D holds as a pointer
 ([projection.md](projection.md#arithmetic)).
 
 Because a reduction is data, the generator compiles it. `Wire_ocaml.v
-~reduces:[ Wire_ocaml.reduce ~name:"frame_loss" frame_loss ]` gives the
+~reduces:[ Wire_gen.reduce ~name:"frame_loss" frame_loss ]` gives the
 module `frame_loss : ?stride:int -> ?offs:int array -> ?lens:int array ->
 bytes -> (int, Error.t * int) result`, which runs on the walks of a fold of
 the fields the expressions read and evaluates them as straight-line code,
@@ -201,7 +201,7 @@ interpreted ones and these differ:
 | `View.get v body`, `body` a `casetype` or a `Field.union` | `M.body v : M.Body.t option` | `v.body() -> Option<body::View>` | the case its tag selects, a constructor per case carrying its body's view (`Default` its tag too); `None` where bytes written since the check select none |
 | `View.fold c Codec.[ apid ] buf ~init ~f`, `f acc apid` | `M.fold buf ~init ~f`, `f acc ~apid` | `fold(buf, records, init, invalid, f)`, positional | the list is a value and cannot carry labels; the generated fold labels them at no cost |
 | `View.iter c Codec.[ apid ] buf ~f`, `f apid` | `M.iter buf ~f`, `f ~apid` | `for_each(buf, records, invalid, f)`, positional | as `fold`; a Rust `iter` answers an iterator, and `Iterator::for_each` is the name of a closure called on each item |
-| `View.reduce c r buf` | `M.frame_loss buf`, declared by `Wire_ocaml.reduce ~name:"frame_loss" r` | `frame_loss(buf, records)`, declared by `Wire_rust.v ~reduces` | a generated module has no reduction value to take: it is compiled in, under its name; Rust's `int` is `i64` |
+| `View.reduce c r buf` | `M.frame_loss buf`, declared by `Wire_gen.reduce ~name:"frame_loss" r` | `frame_loss(buf, records)`, declared by `Wire_rust.v ~reduces` | a generated module has no reduction value to take: it is compiled in, under its name; Rust's `int` is `i64` |
 | `Codec.decode c buf ~off` | `M.decode buf ~off` | `decode(buf, off)` | the same |
 | `Codec.encode c r buf ~off : unit` | `M.encode r buf ~off : unit` | `encode(&r, buf, off) -> Result<(), Error>` | OCaml raises `Invalid_argument` on a record the decoder would refuse, as `Codec.encode` does; Rust answers that error as an `Err`, since the Rust module keeps the promise `Wire_rust` makes, "No input makes the module panic: a decoder answers the codec's error as a value", and a record the caller builds is input |
 | `Codec.size c r : int` | `M.size r : int` | `size(&r) -> Result<usize, Error>` | as `encode`: OCaml raises `Invalid_argument` where `encode` does, Rust answers the `Err` |
@@ -280,5 +280,5 @@ for the `X4` lanes of a module generated with `~simd:true`.
 | `Space_packet.set_<field>` on a field a check reads (generated) | removed: `Space_packet.encode` (#618) |
 | `Space_packet.validate buf ~off` (generated OCaml) | `Space_packet.check buf ~off`, its error |
 | `Space_packet.write buf ~off ~version ... ~datalength` (generated OCaml) | `Space_packet.encode { version; ...; datalength } buf ~off`, which on OxCaml takes a record of immediates on the stack and costs what `write` cost ([execution.md](execution.md#generated-code)) |
-| `Wire_rust.v ~fold:[ "ipv4.tcp.dst_port" ]` | `Wire_rust.v ~folds:[ Wire_ocaml.fold Codec.[ ipv4 // tcp / dst_port ] ]`, as `Wire_ocaml.v` takes it |
-| `Wire_ocaml.fold_paths paths` | `Wire_ocaml.fold fields`; `Wire_gen.fold_paths paths` for a codec built at run time |
+| `Wire_rust.v ~fold:[ "ipv4.tcp.dst_port" ]` | `Wire_rust.v ~folds:[ Wire_gen.fold Codec.[ ipv4 // tcp / dst_port ] ]`, as `Wire_ocaml.v` takes it |
+| `Wire_ocaml.fold_paths paths` | `Wire_gen.fold fields`; `Wire_gen.fold_paths paths` for a codec built at run time |

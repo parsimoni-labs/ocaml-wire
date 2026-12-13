@@ -215,7 +215,7 @@ spans whose size an expression gives, optional fields (gates), sized windows
 variables unique in the plan. One walk over the plan writes every function
 that checks a record: `check`, the decoders and `refused`, the function
 that finds the codec's error, and the folds the module declares
-(`Wire_ocaml.fold`), for a codec of any shape in scope. One lowering
+(`Wire_gen.fold`), for a codec of any shape in scope. One lowering
 (`Wire_gen.Lower`) puts them in one module per codec, whatever its shape, as
 the typed tree `Wire_gen.Ir` that `Print_ocaml` prints: the walks,
 the check and the views of every codec the walk covers, and the members of a
@@ -247,10 +247,10 @@ checks as the codec states them. The walks that name the failing field keep
 the codec's order.
 
 A fold takes its consumer as an argument, `~f`, and hands it the fields of
-its `Wire_ocaml.fold`, the list `View.fold` takes, each labelled by its
+its `Wire_gen.fold`, the list `View.fold` takes, each labelled by its
 path and in its accessor's type, an option where the field may be absent. A
 module declares as many folds as it names, `fold` by default and the others
-by `Wire_ocaml.fold ~name`. Its walks, `fold_step` for one record,
+by `Wire_gen.fold ~name`. Its walks, `fold_step` for one record,
 `fold_step_frames` for slots and `fold_step_index` for an index of frames
 (`<name>_step` and so on for a fold named otherwise), are `[@inline always]`
 and `fold` itself `[@inline]`; they hold the fields as `int64` (`int64_u` on

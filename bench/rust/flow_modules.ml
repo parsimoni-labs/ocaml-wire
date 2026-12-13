@@ -10,7 +10,7 @@ let checksum =
   let ipv4 = Wire.Codec.opt_layer eth_ipv4 in
   let tcp = Wire.Codec.(ipv4 // opt_layer ipv4_tcp)
   and udp = Wire.Codec.(ipv4 // opt_layer ipv4_udp) in
-  Wire_ocaml.fold
+  Wire_gen.fold
     Wire.Codec.
       [
         eth_ether_type;
@@ -39,7 +39,7 @@ let flow =
   and udp4 = Wire.Codec.(ipv4 // opt_layer captured_ipv4_udp)
   and tcp6 = Wire.Codec.(ipv6 // opt_layer ipv6_tcp)
   and udp6 = Wire.Codec.(ipv6 // opt_layer ipv6_udp) in
-  Wire_ocaml.fold
+  Wire_gen.fold
     Wire.Codec.
       [
         ipv4 / captured_ipv4_total_length;

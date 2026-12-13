@@ -18,7 +18,7 @@
       Wire_rust.(
         main
           [
-            v ~folds:[ Wire_ocaml.fold Wire.Codec.[ Space.bf_sp_apid ] ]
+            v ~folds:[ Wire_gen.fold Wire.Codec.[ Space.bf_sp_apid ] ]
               Space.packet_codec;
             v Space.clcw_codec;
           ])
@@ -134,9 +134,9 @@ type t
 
 val v :
   ?name:string ->
-  ?folds:'r Wire_ocaml.fold list ->
-  ?reduces:Wire_ocaml.reduce list ->
-  ?maps:Wire_ocaml.map list ->
+  ?folds:'r Wire_gen.fold list ->
+  ?reduces:Wire_gen.reduce list ->
+  ?maps:Wire_gen.map list ->
   'r Wire.Codec.t ->
   t
 (** [v ~name ~folds ~reduces ~maps c] is the module of [c], named [name]

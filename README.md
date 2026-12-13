@@ -124,11 +124,11 @@ each space packet, that costs 100 instructions per packet on OCaml 5.4.1. A
 module generated from the same codec costs 56, and 44 on OxCaml. Each field
 is a function in it and each offset a constant, so reading a field is one
 load. A generator executable declares the module with `Wire_ocaml.v` and the
-folds it needs with `Wire_ocaml.fold`:
+folds it needs with `Wire_gen.fold`:
 
 <!-- $MDX file=test/readme/gen.ml,part=main -->
 ```ocaml
-let () = Wire_ocaml.(main [ v ~folds:[ fold Codec.[ apid ] ] packet ])
+let () = Wire_ocaml.(main [ v ~folds:[ Wire_gen.fold Codec.[ apid ] ] packet ])
 ```
 
 A dune rule runs that executable, and a library holds the module it writes.

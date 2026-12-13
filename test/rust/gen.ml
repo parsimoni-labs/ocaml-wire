@@ -74,7 +74,7 @@ let modules =
     v "ipv4" Schemas.ipv4;
     Wire_rust.v ~name:"checked"
       ~folds:[ Wire_gen.fold_paths (paths Schemas.checked) ]
-      ~reduces:[ Wire_ocaml.reduce ~name:"stats" Schemas.checked_stats ]
+      ~reduces:[ Wire_gen.reduce ~name:"stats" Schemas.checked_stats ]
       Schemas.checked;
     v "mixed" Schemas.mixed;
     v "small" Schemas.small;

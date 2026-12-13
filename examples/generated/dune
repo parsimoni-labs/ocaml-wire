@@ -11,7 +11,7 @@
 (library
  (name example_modules)
  (modules example_modules)
- (libraries space net wire wire.ocaml))
+ (libraries space net wire wire.gen wire.ocaml))
 
 (executable
  (name gen)

@@ -7,9 +7,6 @@ open Wire_gen.Plan
    target, printed by [Print_ocaml]. *)
 
 type target = [ `OCaml | `OxCaml ]
-type map = Wire_gen.map
-
-let map = Wire_gen.map
 
 let outputs c =
   match Wire_gen.Parts.walk_plan c with
@@ -173,14 +170,6 @@ let building : target =
 let lang = function
   | `OCaml -> Wire_gen.Target.ocaml
   | `OxCaml -> Wire_gen.Target.oxcaml
-
-type 'r fold = 'r Wire_gen.fold
-
-let fold = Wire_gen.fold
-
-type reduce = Wire_gen.reduce
-
-let reduce = Wire_gen.reduce
 
 type t = { gen : Wire_gen.t; target : target; tree : Wire_gen.Ir.modl }
 

@@ -57,11 +57,11 @@ let test_refused () =
   let m = map ~decode:UInt8.to_int ~encode:UInt8.v uint8 in
   let mapped = Codec.v "Mapped" Fun.id Codec.[ Field.v "m" m $ Fun.id ] in
   refused "a map"
-    ~maps:[ Wire_ocaml.map "M.m" ~typ:"int" m ]
+    ~maps:[ Wire_gen.map "M.m" ~typ:"int" m ]
     mapped
     [ "Wire_rust: cannot specialise Mapped"; "the map M.m"; "OCaml code" ];
   refused "a map no field goes through"
-    ~maps:[ Wire_ocaml.map "M.m" ~typ:"int" m ]
+    ~maps:[ Wire_gen.map "M.m" ~typ:"int" m ]
     Packet_stack.codec [ "the map M.m" ];
   refused "a repeat of strings that end at a zero byte"
     (Codec.v "Strings" Fun.id

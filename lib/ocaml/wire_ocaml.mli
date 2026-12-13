@@ -5,12 +5,13 @@
     same names. [check], which answers a view of type [t] or the codec's error,
     and [decode] and [encode] are values of the module; each field is a function
     of a view named after it, its accessor, with [set_<field>] beside it where a
-    store keeps the record valid; and the module has the folds named when it is
-    generated, [fold] by default, each with its iter beside it, [iter] by
-    default. Most of a switch from one form to the other is a rename:
-    [View.check packet buf ~off] is [Space_packet.check buf ~off],
-    [View.get v apid] is [Space_packet.apid v], and the view {!Wire.View.sub}
-    answers of the record a field holds is [sub_<field> v].
+    store keeps the record valid; and the module has the folds
+    ({!Wire_gen.fold}) named when it is generated, [fold] by default, each with
+    its iter beside it, [iter] by default. Most of a switch from one form to the
+    other is a rename: [View.check packet buf ~off] is
+    [Space_packet.check buf ~off], [View.get v apid] is [Space_packet.apid v],
+    and the view {!Wire.View.sub} answers of the record a field holds is
+    [sub_<field> v].
     {{:https://github.com/parsimoni-labs/ocaml-wire/blob/main/docs/api.md#the-generated-module}docs/api.md}
     lists each difference with its reason, and {{!modules}the generated module}
     gives the signatures every module meets.
@@ -42,7 +43,8 @@
     {v
     (* gen.ml *)
     let () =
-      Wire_ocaml.(main [ v ~folds:[ fold Codec.[ Space.apid ] ] Space.packet_codec ])
+      let folds = [ Wire_gen.fold Codec.[ Space.apid ] ] in
+      Wire_ocaml.(main [ v ~folds Space.packet_codec ])
     v}
     {v
     (rule
@@ -60,47 +62,7 @@ type target = [ `OCaml | `OxCaml ]
     holds the values its walks read as unboxed [int64_u], and takes some buffers
     [local] ({!modules}). *)
 
-type map = Wire_gen.map
-(** The type for a {!Wire.map} the generated code calls by its OCaml path. *)
-
-val map : string -> typ:string -> 'a Wire.typ -> map
-(** [map path ~typ m] is the map [m], at the OCaml path [path], whose values
-    have the OCaml type [typ], as in
-    [map "Page.u16be_int" ~typ:"int" Page.u16be_int]. *)
-
 (** {1:generating Generating} *)
-
-type 'r fold = 'r Wire_gen.fold
-(** The type for the folds of the module of a codec of records ['r]. *)
-
-val fold : ?name:string -> ('f, 'k, 'r) Wire.Codec.fields -> 'r fold
-(** [fold ~name fields] is the fold [name] (defaults to ["fold"]) of the module,
-    and its iter, named [iter] beside [fold] and [<name>_iter] beside any other,
-    which hand their [f] [fields], as {!Wire.View.fold} and {!Wire.View.iter}
-    do: the same list, a path ({!Wire.Codec.( / )}) naming a field under a
-    layer. [f] takes each field labelled by its path, the accessor names of its
-    fields from the codec down joined with ['_'] ([ipv4 // tcp / dst_port] is
-    [~ipv4_tcp_dst_port]), so two fields of one type cannot be swapped. Each is
-    an integer or a float field, of the type its accessor answers, an option
-    where the field is optional; a field under a layer is one option more, as
-    {!Wire.Codec.( / )} types it, [None] where an optional layer of its path is
-    absent. A casetype or a union of the record itself is the case its tag
-    selects, as its accessor answers it but with no option, the check having
-    selected one: a constructor of its variant carrying the view of its body,
-    which holds the buffer, or its bytes, a copy or a slice of the buffer. *)
-
-type reduce = Wire_gen.reduce
-(** The type for the reductions of a module. *)
-
-val reduce : ?name:string -> 'a Wire.Reduce.t -> reduce
-(** [reduce ~name r] is the function [name] (defaults to ["reduce"]) of the
-    module, {!Wire.View.reduce} of its codec and [r]:
-    [name : ?stride:int -> ?offs:int array -> ?lens:int array -> bytes -> ('a,
-     Error.t * 'a) result], the records back to back, in slots of [stride] bytes
-    or in the frames of [lens.(i)] bytes at [offs.(i)], as {!Wire.View.reduce}
-    places them. Its expressions are compiled into the module: the walk of each
-    record hands the fields they read to straight-line code, with no closure of
-    the caller's. *)
 
 type t
 (** The type for the module generated from a codec. *)
@@ -109,9 +71,9 @@ val v :
   ?name:string ->
   ?target:target ->
   ?simd:bool ->
-  ?folds:'r fold list ->
-  ?reduces:reduce list ->
-  ?maps:map list ->
+  ?folds:'r Wire_gen.fold list ->
+  ?reduces:Wire_gen.reduce list ->
+  ?maps:Wire_gen.map list ->
   'r Wire.Codec.t ->
   t
 (** [v ~name ~target ~simd ~folds ~reduces ~maps c] is the module of [c], named
@@ -303,8 +265,8 @@ module type VARIABLE = sig
       {!Wire.Error.constructor-Unexpected_eof} at [off]. *)
 end
 
-(** The fold [fold] of a module generated with [~folds:[ fold fields ]], and the
-    iter [iter] beside it. *)
+(** The fold [fold] of a module generated with
+    [~folds:[ Wire_gen.fold fields ]], and the iter [iter] beside it. *)
 module type FOLD = sig
   type 'r visitor
   (** The type for the function of the fields of the {!val-fold}, each labelled

@@ -477,7 +477,7 @@ let scanners ~codec c modules =
         | None -> (Wire_ocaml.v ~target:t ~folds c, None)
         | Some tree -> (
             let (Diff_ocaml.R (r, _)) = Diff_ocaml.reduction_of tree in
-            let reduces = [ Wire_ocaml.reduce r ] in
+            let reduces = [ Wire_gen.reduce r ] in
             let lanes () =
               if simd && t = `OxCaml then
                 try Some (Wire_ocaml.v ~target:t ~simd ~folds ~reduces c)

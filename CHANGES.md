@@ -246,7 +246,7 @@ experimental. everparse-asn1 and evercddl verify them.
   of two; `Expr.previous ~first e`, the expression `e` over the record
   before, which only a reduction reads. `View.reduce c r buf` checks the
   records back to back or in slots and reduces those that pass, and
-  `Wire_ocaml.reduce` and `Wire_rust.v ~reduces` compile the same reduction
+  `Wire_gen.reduce` and `Wire_rust.v ~reduces` compile the same reduction
   into the generated module; on OxCaml with `~simd:true` it reads sixteen
   records per SIMD register, one in each 8-bit lane, where its fields share
   a byte, and four in 32-bit lanes otherwise (#641, @samoht)
@@ -294,10 +294,10 @@ experimental. everparse-asn1 and evercddl verify them.
   fields are immediates `@ local` and costs what a labelled `write` would
   (#436, #442, #492, #493, #562, #566, #568, #571, #585, #618, @samoht)
 
-- `Wire_ocaml.v ~folds:[ fold Codec.[ ipv4 // tcp / dst_port ] ]` gives the
+- `Wire_ocaml.v ~folds:[ Wire_gen.fold Codec.[ ipv4 // tcp / dst_port ] ]` gives the
   module a `fold` over the fields `View.fold` takes, which hands `f`
-  those fields labelled (`~ipv4_tcp_dst_port`); `fold ~name` declares more
-  folds in one module (#539, #566, #571, #585, #616, @samoht)
+  those fields labelled (`~ipv4_tcp_dst_port`); `Wire_gen.fold ~name` declares more
+  folds in one module (#539, #566, #571, #585, #616, #676, @samoht)
 
 - `View.iter c fields buf ~f` is `View.fold` with no accumulator: `f` takes
   the fields alone and returns `()`, so a loop whose state lives in the
@@ -345,11 +345,12 @@ experimental. everparse-asn1 and evercddl verify them.
   codecs at run time (#439, #448, #509, #572, #585, @samoht)
 
 - `wire.gen` (`Wire_gen`) declares a codec's generated module once for every
-  language, with `Wire_gen.v` or `Wire_ocaml.gen`, and lowers it to one code
-  tree. `Wire_ocaml` and `Wire_rust` print that tree, and `wire.fstar`
-  (`Wire_fstar`) prints it as the F* that `make prove` checks. Before it is
-  printed, each tree is checked: every load and store lies in bytes that a
-  test established (#655, @samoht)
+  language, with `Wire_gen.v` or `Wire_ocaml.gen`, and the folds, reductions
+  and maps `Wire_ocaml.v` and `Wire_rust.v` take (`Wire_gen.fold`, `reduce`,
+  `map`), and lowers it to one code tree. `Wire_ocaml` and `Wire_rust` print
+  that tree, and `wire.fstar` (`Wire_fstar`) prints it as the F* that `make
+  prove` checks. Before it is printed, each tree is checked: every load and
+  store lies in bytes that a test established (#655, #676, @samoht)
 
 - `Wire_ocaml` and `Wire_rust` generate code for the whole DSL. This
   includes integer expressions, 64-bit fields, floats, variable widths,
