@@ -795,9 +795,7 @@ val zeroterm : string typ
     [0x00] raises [Invalid_argument].
 
     It projects to the 3D [field[:zeroterm]] form, the [cstring] of
-    [EverParse3d.Prelude.fsti]. EverParse cannot extract a struct where that
-    field has a sibling, so {!Codec.v} accepts it only as the codec's sole
-    field; {!zeroterm_at_most} fits a larger record. *)
+    [EverParse3d.Prelude.fsti]. *)
 
 val zeroterm_at_most : size:int expr -> string typ
 (** [zeroterm_at_most ~size] is a NUL-terminated string occupying a fixed

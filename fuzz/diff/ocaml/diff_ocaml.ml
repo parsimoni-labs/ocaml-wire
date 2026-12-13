@@ -257,6 +257,7 @@ let registry_shapes =
     "optional_dyn_after_span";
     "nested(8,zeroterm_at_most8)";
     "subcodec_ztonly(zeroterm)";
+    "zeroterm_siblings";
     "bit(uint8)";
     "bit(uint16)";
     "bit(uint16be)";

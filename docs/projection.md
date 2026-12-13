@@ -44,10 +44,6 @@ with a message that names the field and the reason.
 - A list ends at a terminator only when its element is a byte: `zeroterm`
   stops at the first zero byte. A consumer that stops a TLV list at a
   sentinel trims the slice first.
-- KaRaMeL extracts a `zeroterm` field only when it is the one field of its
-  struct, so a codec where a `zeroterm` has a sibling is refused. A
-  one-field codec holding the `zeroterm`, or `zeroterm_at_most`, fits it
-  into a larger record.
 - A byte-budget array needs a strong-kind element (fixed scalar, fixed
   byte span, fixed-scalar record). `array`/`repeat` over `nested`,
   `byte_array_where` or a nested `array` is rejected.

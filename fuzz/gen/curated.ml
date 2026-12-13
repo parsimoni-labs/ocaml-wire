@@ -89,8 +89,7 @@ let registry_subcodec_var =
     (fun body tail -> (body, tail))
     Codec.[ registry_subcodec_var_body $ fst; uint8 $ snd ]
 
-(* A valid NUL-terminated sub-codec: its variable field is the only field in the
-   inner record, so the containing field can still be projected and extracted. *)
+(* A NUL-terminated string as the one field of a sub-codec. *)
 let registry_subcodec_zt_only_body =
   Codec.v "RegSubZtOnlyBody" (fun a -> a) Codec.[ zeroterm $ Fun.id ]
 
@@ -98,6 +97,18 @@ let registry_subcodec_zt_only =
   Codec.v "RegSubZtOnly"
     (fun tag body -> (tag, body))
     Codec.[ uint8 $ fst; registry_subcodec_zt_only_body $ snd ]
+
+(* A NUL-terminated string between two fields: the one after it starts past the
+   zero. *)
+let registry_zt_siblings =
+  Codec.v "RegZtSiblings"
+    (fun tag name last -> (tag, name, last))
+    Codec.
+      [
+        (uint8 $ fun (t, _, _) -> t);
+        (zeroterm $ fun (_, n, _) -> n);
+        (uint8 $ fun (_, _, l) -> l);
+      ]
 
 let registry_casetype =
   casetype_u8 "RegPayload"
@@ -400,6 +411,7 @@ let composite_gens =
     ("subcodec_deep(record)", Pack registry_subcodec_deep);
     ("subcodec_var(repeat)", Pack registry_subcodec_var);
     ("subcodec_ztonly(zeroterm)", Pack registry_subcodec_zt_only);
+    ("zeroterm_siblings", Pack registry_zt_siblings);
     ("record_bits(3+5,U8)", Pack registry_bits_u8);
     ("record_bits(4+12,U16be)", Pack registry_bits_u16be);
     ("casetype_u8", Pack registry_casetype);

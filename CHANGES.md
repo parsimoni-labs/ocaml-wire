@@ -261,6 +261,9 @@ ASN.1 DER and CBOR codecs are new and experimental.
 
 ### Fixed
 
+- `Codec.v` accepts a `zeroterm` field beside other fields, which EverParse
+  extracts, where it raised `Invalid_argument` (#681, @samoht)
+
 - `View.sub`, and `View.get` of a path through the layer, find a record that an
   input parameter places or gates with the parameters of the view, where they
   raised `Invalid_argument` (#680, @samoht)

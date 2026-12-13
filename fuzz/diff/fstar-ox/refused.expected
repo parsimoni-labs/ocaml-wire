@@ -69,3 +69,4 @@ subcodec_ztonly(zeroterm): the F* reading of a scan past the start of its record
 union_after_span: the F* reading of the field body, a union
 union_literal: the F* reading of the field body, a union
 union_sized: the F* reading of the field body, a union
+zeroterm_siblings: the F* reading of a scan past the start of its record, which the check reads at an offset whose sign it leaves to its caller

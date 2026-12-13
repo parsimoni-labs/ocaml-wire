@@ -1376,13 +1376,11 @@ let e2e_repeat_casetype_codec =
       Codec.( $ ) f_opts (fun xs -> xs);
     ]
 
-(* An unbounded [zeroterm] field extracts only alone in its struct. *)
 let e2e_zeroterm_codec =
   let open Wire in
   let f_name = Field.v "name" zeroterm in
   Codec.v "ZtRec" Fun.id Codec.[ f_name $ Fun.id ]
 
-(* The bounded form extracts beside other fields. *)
 let e2e_zeroterm_at_most_codec =
   let open Wire in
   let f_tag = Field.v "tag" (zeroterm_at_most ~size:(int 8)) in

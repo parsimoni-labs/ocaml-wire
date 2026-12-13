@@ -32,37 +32,6 @@ let reject_greedy_not_last name fields =
   in
   check fields
 
-(* KaRaMeL extracts a [[:zeroterm]] field that is its struct's only field, but
-   reports a bundling cycle once it has a sibling. A dynamic [optional]
-   projects through a separate casetype and loses the suffix; [optional_or]
-   keeps the inner field, and its suffix. *)
-let rec renders_zeroterm : type a. a Types.typ -> bool = function
-  | Types.Zeroterm -> true
-  | Types.Map { inner; _ } -> renders_zeroterm inner
-  | Types.Where { inner; _ } -> renders_zeroterm inner
-  | Types.Enum { base; _ } -> renders_zeroterm base
-  | Types.Optional { present = Types.Bool true; inner } ->
-      renders_zeroterm inner
-  | Types.Optional_or { present = Types.Bool true; inner; _ } ->
-      renders_zeroterm inner
-  | Types.Optional_or { present = Types.Bool false; _ } -> false
-  | Types.Optional_or { inner; _ } -> renders_zeroterm inner
-  | _ -> false
-
-let reject_zeroterm_with_sibling name = function
-  | [] | [ _ ] -> ()
-  | fields ->
-      List.iter
-        (fun (Types.Field f) ->
-          if renders_zeroterm f.field_typ then
-            Fmt.invalid_arg
-              "Codec.v %s: zeroterm field %s has a sibling, but EverParse \
-               cannot extract that struct (project-everest/everparse#321). Use \
-               zeroterm_at_most or put zeroterm in a one-field codec."
-              name
-              (Option.value ~default:"<anon>" f.field_name))
-        fields
-
 (* A [where true] projects to no refinement, so only another condition
    counts. *)
 let rec any_real_where : type a. a Types.typ -> bool = function
@@ -396,7 +365,6 @@ let reject_invalid_codec_shape ?where name fields =
   reject_outside_nested name fields;
   reject_duplicate_field_names name fields;
   reject_greedy_not_last name fields;
-  reject_zeroterm_with_sibling name fields;
   reject_nested_where name fields;
   reject_refined_non_scalar name fields;
   reject_misplaced_case_read name fields;
