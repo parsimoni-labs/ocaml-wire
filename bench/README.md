@@ -1031,7 +1031,7 @@ mispredicted branch the next frame's walk starts again from its index: a
 load of its offset, then of its Ethernet type at that offset, before its
 first choice. `fold_index_step` loads the next frame's offset, length
 and dispatch fields before it walks the current one, two frames an iteration
-([How a codec runs](../docs/execution.md#generated-code)). Counted nine
+([docs/execution.md](../docs/execution.md#generated-code)). Counted nine
 times, interleaved, medians, at a load average of 52 before and 55 after:
 
 | Row on `mawi`, parse only | Instructions | Cycles |
