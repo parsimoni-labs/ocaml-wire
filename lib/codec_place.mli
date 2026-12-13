@@ -39,27 +39,30 @@ val region :
     [prefix] names: a constant, or the walk's closed form of those fields
     ({!Codec_walk.size}). [None] when [e] has neither. *)
 
-val enter : sub -> bytes -> int -> int
-(** [enter s buf r] is where the record [s] holds starts under the record at
-    [r], or [-1] when it is absent or its frame does not lie in [buf]. *)
+val enter : runtime -> sub -> bytes -> int -> int
+(** [enter rt s buf r] is where the record [s] holds starts under the record at
+    [r], its gate and its place read with the parameters of [rt], or [-1] when
+    it is absent or its frame does not lie in [buf]. *)
 
-val sub_bytes : sub_layer -> bytes -> int -> int
-(** [sub_bytes l buf r] is {!enter} through each sub of [l]. *)
+val sub_bytes : runtime -> sub_layer -> bytes -> int -> int
+(** [sub_bytes rt l buf r] is {!enter} through each sub of [l]. *)
 
-val enter_window : sub_layer -> Input_end.t -> bytes -> int -> int * Input_end.t
-(** [enter_window l input_end buf r] is where the records of [l] under the
+val enter_window :
+  runtime -> sub_layer -> Input_end.t -> bytes -> int -> int * Input_end.t
+(** [enter_window rt l input_end buf r] is where the records of [l] under the
     record at [r] start, and the end of the bytes the last one has: those its
     window [input_end] has, and no more than each region around it holds. [-1]
     where one is absent, or its frame does not lie in those bytes. *)
 
 val region_stop :
+  runtime ->
   (runtime -> Input_end.t -> bytes -> int -> int) ->
   Input_end.t ->
   bytes ->
   int ->
   int ->
   int
-(** [region_stop size input_end buf r o] is the end of the window of a record a
-    region of [size] bytes holds at [o] under the record at [r]: that of
+(** [region_stop rt size input_end buf r o] is the end of the window of a record
+    a region of [size] bytes holds at [o] under the record at [r]: that of
     [input_end], or the region's where it is smaller; [-1] where [size] does not
     evaluate. *)
