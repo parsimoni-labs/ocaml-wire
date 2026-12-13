@@ -1,1 +1,1 @@
-/* No NEON builtins outside OxCaml on arm64. */
+/* No SIMD builtins outside OxCaml on arm64 and amd64. */

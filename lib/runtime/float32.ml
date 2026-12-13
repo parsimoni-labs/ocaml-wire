@@ -1,8 +1,7 @@
-(* A NaN has its exponent all ones and a mantissa that is not zero, whose top
-   bit is the quiet bit. Hardware conversions differ on it: x86 and arm64 set
-   the quiet bit and keep the rest, RISC-V answers one NaN for all of them. So
-   a NaN is converted here: the 23 bits of a binary32 mantissa are the top 23
-   of the binary64 one. *)
+(* Hardware converts a NaN differently (x86 and arm64 set the quiet bit and
+   keep the payload, RISC-V gives one NaN for all), so a NaN is converted
+   here: the 23 bits of a binary32 mantissa are the top 23 of the binary64
+   one. *)
 
 type t = float
 

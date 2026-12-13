@@ -2,8 +2,8 @@
 
     [match Buf.v bytes with Buf.Any b -> ...] gives [bytes] a type ['b Buf.t]
     that no other buffer has. A check that a record fits in [b] then returns a
-    proof of type ['b ...], which reads accept only together with [b]: a proof
-    made on one buffer cannot be used to read another. Naming costs nothing at
+    proof of type ['b ...], which reads accept only together with [b], so a
+    proof made on one buffer does not type with another. Naming costs nothing at
     run time: [b] is [bytes] and a proof is an [int]. *)
 
 type 'b t = private bytes

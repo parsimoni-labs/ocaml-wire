@@ -1,7 +1,3 @@
-(* Reads with no bounds check, for a caller that has already checked the span
-   it reads from: [Codec.decode] reads a record's fixed fields this way after
-   checking the record's extent. The [paranoid] profile checks them anyway. *)
-
 open Prims
 
 let checked = Paranoid.enabled

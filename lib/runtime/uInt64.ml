@@ -1,9 +1,7 @@
 type t = int64
 
-(* Signed on the carrier, unsigned on the field: this is the whole reason the
-   type is abstract. [Int64.compare] reads the top bit as a sign and so ranks
-   0xFFFF_FFFF_FFFF_FFFF, the largest value here, below zero. Wrong on every
-   target, since nothing about the platform is involved. *)
+(* [Int64.compare] would rank 0xFFFF_FFFF_FFFF_FFFF, the largest value, below
+   zero. *)
 let compare = Int64.unsigned_compare
 let equal = Int64.equal
 let zero = 0L
@@ -28,10 +26,8 @@ let[@inline] of_int64 v = v
 let to_int = Int64.to_int
 let to_int_opt = Int64.unsigned_to_int
 
-(* Refuses rather than reinterprets. A negative [int] spells a value above
-   2^63 as an unsigned 64-bit number, which is not what a caller writing a
-   negative literal meant; [of_int64] is where a bit pattern is reinterpreted
-   on purpose. *)
+(* Refuses a negative [int] rather than read it as a value above 2^63:
+   [of_int64] reinterprets a bit pattern. *)
 let v n =
   if n < 0 then
     invalid_arg
