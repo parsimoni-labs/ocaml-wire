@@ -3,8 +3,6 @@ module T = Types
 open Plan
 module Iset = Set.Make (Int)
 
-(* Whether a subtree of [tree] is reached more than once, and a case; and
-   how many leaves are written, a shared case once. *)
 let reach tree =
   let rec leaves t =
     match t.node with
@@ -21,8 +19,6 @@ let reach tree =
   let shared, case_shared = shared tree in
   (shared, case_shared, leaves tree + Iset.cardinal (cases Iset.empty tree))
 
-(* The conditions a path through [tree] opens, a shared subtree as one
-   call. *)
 let rec tree_depth shared t =
   match t.node with
   | Leaf _ -> 0
@@ -30,15 +26,12 @@ let rec tree_depth shared t =
       let sub t = if shared t then 0 else tree_depth shared t in
       1 + max (sub a) (sub b)
 
-(* Whether some path through [tree] runs no case. *)
 let rec runs_none t =
   match t.node with
   | Leaf None -> true
   | Leaf (Some _) -> false
   | Branch (_, a, b) -> runs_none a || runs_none b
 
-(* The size of the span every case of [gates] starts with, when a case
-   always runs: its bound is then checked once before the dispatch. *)
 let hoisted gates tree =
   let first (_, _, _, body) =
     match body with
