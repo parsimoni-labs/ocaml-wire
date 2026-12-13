@@ -2,11 +2,12 @@
 
     Every benchmark compares up to three tiers from the same Wire DSL
     definition:
-    - EverParse C: generated verified C validator in a tight C loop
-    - OCaml->C FFI: calling the EverParse C validator from OCaml
-    - Pure OCaml: Wire.View check, then get or set (zero-copy field access)
+    - EverParse C: the generated verified C validator in a C loop
+    - OCaml->C FFI: the EverParse C validator called from OCaml
+    - Pure OCaml: {!Wire.View} check, then get or set of a field in place
 
-    Reporting is standardized: ns/op, alloc (words), ratio vs C, throughput. *)
+    A row reports its time per operation, its allocation in words, its ratio to
+    the C tier and its throughput. *)
 
 (** {1 Timing primitives} *)
 
