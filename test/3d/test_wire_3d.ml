@@ -575,6 +575,33 @@ let test_doc_differential_no_params () =
     ~corpus:(`Fuzz 100)
     [ Wire_3d.pack diff_enum_codec; Wire_3d.pack diff_range_codec ]
 
+(* A NUL-terminated string between two fields: the field after it starts past
+   the zero, and an input with no zero, or no byte after it, is refused. *)
+let test_zeroterm_with_siblings () =
+  Gate.needs_3d_exe ();
+  let open Wire in
+  let c =
+    Codec.v "ZtSiblings"
+      (fun tag name last -> (tag, name, last))
+      Codec.
+        [
+          (Field.v "tag" uint8 $ fun (t, _, _) -> t);
+          (Field.v "name" zeroterm $ fun (_, n, _) -> n);
+          (Field.v "last" uint8 $ fun (_, _, l) -> l);
+        ]
+  in
+  let line = Agree.corpus_line "ZtSiblings" c in
+  Agree.differential_ok ~name:"ztsiblings" ~package:"zt-siblings"
+    ~corpus:
+      (`Lines
+         [
+           line "0100ff" true;
+           line "0141420007" true;
+           line "014142" false;
+           line "01414200" false;
+         ])
+    [ Wire_3d.pack c ]
+
 let test_doc_differential_nested_regions () =
   Gate.needs_3d_exe ();
   Agree.differential_ok ~name:"nestedspec" ~package:"nested-doc"
@@ -1858,6 +1885,8 @@ let suite =
         test_doc_differential_no_params;
       Alcotest.test_case "doc differential nested regions (needs 3d.exe)" `Quick
         test_doc_differential_nested_regions;
+      Alcotest.test_case "zeroterm with siblings (needs 3d.exe)" `Quick
+        test_zeroterm_with_siblings;
       Alcotest.test_case "doc differential arithmetic (needs 3d.exe)" `Quick
         test_arith_differential;
       Alcotest.test_case "doc differential region/cardinality (needs 3d.exe)"
