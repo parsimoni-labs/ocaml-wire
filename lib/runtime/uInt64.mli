@@ -14,7 +14,7 @@
 type t
 
 val pp : Format.formatter -> t -> unit
-(** Pretty-printer, in the unsigned reading. *)
+(** [pp ppf v] prints [v] on [ppf] as an unsigned number. *)
 
 val zero : t
 (** [zero] is 0. *)
@@ -51,12 +51,11 @@ val to_int_opt : t -> int option
 
 val v : int -> t
 (** [v n] is [n] as an unsigned 64-bit value. Raises [Invalid_argument] on a
-    negative [n], rather than reinterpreting it as the large value its two's
-    complement spells. Use {!of_int64} to reinterpret a bit pattern. *)
+    negative [n]. {!v_opt} is its total counterpart. Use {!of_int64} to
+    reinterpret a bit pattern. *)
 
 val v_opt : int -> t option
-(** [v_opt n] is {!v} as an option, for a caller testing a number rather than
-    asserting it. *)
+(** [v_opt n] is [Some (v n)], or [None] where {!v} raises. *)
 
 (**/**)
 

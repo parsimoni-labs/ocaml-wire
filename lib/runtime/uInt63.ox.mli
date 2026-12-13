@@ -1,14 +1,13 @@
-(** Carrier for [uint] and [uint_var], the 1-to-7-byte unsigned integers. Seven
-    bytes need 56 bits, so every value of every width it serves is represented
-    exactly and nothing is masked.
+(** Unsigned integers of 1 to 7 bytes.
 
-    Backed by {!Optint.Int63}, the native [int] on the 64-bit hosts OxCaml
-    targets. uInt63.std.mli is the same for OCaml. *)
+    The carrier of [uint] and [uint_var]. Seven bytes need 56 bits, so every
+    value of every width it serves is held exactly. A value is an
+    [Optint.Int63.t], the native [int] on the 64-bit hosts OxCaml targets. *)
 
 type t = Optint.Int63.t
 
 val pp : Format.formatter -> t -> unit @@ portable
-(** Pretty-printer. *)
+(** [pp ppf v] prints [v] on [ppf]. *)
 
 val zero : t @@ portable
 (** [zero] is 0. *)
@@ -36,12 +35,11 @@ val to_int_opt : t -> int option @@ portable
 
 val v : int -> t @@ portable
 (** [v n] is [n] as an unsigned 63-bit value. Raises [Invalid_argument] when [n]
-    is negative, rather than reinterpreting it as a value the caller did not
-    mean. A value too wide for its field is refused when it is encoded. *)
+    is negative. {!v_opt} is its total counterpart. A value too wide for its
+    field is refused when it is encoded. *)
 
 val v_opt : int -> t option @@ portable
-(** [v_opt n] is {!v} as an option, for a caller testing a number rather than
-    asserting it. *)
+(** [v_opt n] is [Some (v n)], or [None] where {!v} raises. *)
 
 (**/**)
 
@@ -56,7 +54,8 @@ val check_encode : size:int -> t -> unit @@ portable
     meant. *)
 
 val int_eq : (t, int) Type.eq option @@ portable
-(** The proof that {!type-t} is [int], on a host whose [int] holds 63 bits. *)
+(** [int_eq] is the proof that {!type-t} is [int] on a 64-bit host, where it
+    is an immediate [int], and [None] where it is boxed. *)
 
 val be : bytes -> int -> size:int -> t @@ portable
 (** [be buf off ~size] is the big-endian value of the [size] bytes at [off], its

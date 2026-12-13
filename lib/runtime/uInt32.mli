@@ -29,7 +29,7 @@ val max_int : t
 *)
 
 val pp : Format.formatter -> t -> unit
-(** Pretty-printer for unsigned 32-bit values. *)
+(** [pp ppf v] prints [v] on [ppf]. *)
 
 val [@zero_alloc] to_int : t -> int
 (** [to_int t] is the value as a native [int]. Exact on a 64-bit host; on a
@@ -42,12 +42,11 @@ val to_int_opt : t -> int option
 
 val [@zero_alloc] v : int -> t
 (** [v n] is [n] as an unsigned 32-bit value. Raises [Invalid_argument] when [n]
-    is outside the range, rather than masking it to a legal value the caller did
-    not mean. Use {!of_int32} to reinterpret a bit pattern. *)
+    is outside the range. {!v_opt} is its total counterpart. Use {!of_int32} to
+    reinterpret a bit pattern. *)
 
 val v_opt : int -> t option
-(** [v_opt n] is {!v} as an option, for a caller testing a number rather than
-    asserting it. *)
+(** [v_opt n] is [Some (v n)], or [None] where {!v} raises. *)
 
 val to_int32 : t -> int32
 (** [to_int32 t] is the value as an [int32] (its bit pattern, exact on every
@@ -81,9 +80,9 @@ val set_be : bytes -> int -> t -> unit
     Raises [Invalid_argument] on a value {!check_encode} rejects. *)
 
 val mask32 : int
-(** The low-32-bit mask, [0xFFFF_FFFF] where the native [int] is wide and the
-    all-ones no-op mask where it is narrower. Computed at run time so the
-    out-of-range constant never reaches a narrow-int bytecode target. *)
+(** [mask32] is the low-32-bit mask, [0xFFFF_FFFF] where the native [int] is
+    wide and the all-ones no-op mask where it is narrower. Computed at run time
+    so the out-of-range constant never reaches a narrow-int bytecode target. *)
 
 val unsafe_le : bytes -> int -> t
 (** [unsafe_le buf off] is the little-endian value at [off], read with no bounds
@@ -93,4 +92,5 @@ val unsafe_be : bytes -> int -> t
 (** [unsafe_be buf off] is {!unsafe_le} for a big-endian value. *)
 
 val int_eq : (t, int) Type.eq option
-(** The proof that {!type-t} is [int], on a host whose [int] holds 32 bits. *)
+(** [int_eq] is the proof that {!type-t} is [int] on a 64-bit host, where it is
+    an immediate [int], and [None] where it is boxed. *)

@@ -15,7 +15,7 @@
 type t
 
 val pp : Format.formatter -> t -> unit
-(** Pretty-printer for signed 32-bit values. *)
+(** [pp ppf v] prints [v] on [ppf]. *)
 
 val zero : t
 (** [zero] is 0. *)
@@ -51,12 +51,10 @@ val to_int_opt : t -> int option
 
 val [@zero_alloc] v : int -> t
 (** [v n] is [n] as a signed 32-bit value. Raises [Invalid_argument] when [n] is
-    outside the range, rather than masking it to a legal value the caller did
-    not mean. *)
+    outside the range. {!v_opt} is its total counterpart. *)
 
 val v_opt : int -> t option
-(** [v_opt n] is {!v} as an option, for a caller testing a number rather than
-    asserting it. *)
+(** [v_opt n] is [Some (v n)], or [None] where {!v} raises. *)
 
 (**/**)
 
@@ -87,4 +85,5 @@ val unsafe_be : bytes -> int -> t
 (** [unsafe_be buf off] is {!unsafe_le} for a big-endian value. *)
 
 val int_eq : (t, int) Type.eq option
-(** The proof that {!type-t} is [int], on a host whose [int] holds 32 bits. *)
+(** [int_eq] is the proof that {!type-t} is [int] on a 64-bit host, where it is
+    an immediate [int], and [None] where it is boxed. *)
