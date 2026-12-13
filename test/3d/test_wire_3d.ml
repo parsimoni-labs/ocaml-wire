@@ -1,4 +1,4 @@
-(** Tests for the EverParse pipeline -- schema generation and 3D output. *)
+(** Tests of the EverParse pipeline: 3D schema generation and its output. *)
 
 open Wire
 open Wire.Private.Everparse.Raw
@@ -9,31 +9,27 @@ let simple_struct =
 let simple_module = module_ [ typedef ~entrypoint:true simple_struct ]
 
 let test_everparse_name () =
-  (* All-caps names get lowercased with first letter capitalized *)
   Alcotest.(check string)
     "CLCW -> Clcw" "Clcw"
     (Wire_3d.Private.everparse_name "CLCW");
   Alcotest.(check string)
     "TMFrame -> Tmframe" "Tmframe"
     (Wire_3d.Private.everparse_name "TMFrame");
-  (* A consecutive-capital run is collapsed wherever it occurs, not only at the
-     start: the [OSF] run in the middle lowercases to [osf]. *)
+  (* A run of capitals is collapsed wherever it occurs. *)
   Alcotest.(check string)
     "SpaceOSFrame -> SpaceOsframe" "SpaceOsframe"
     (Wire_3d.Private.everparse_name "SpaceOSFrame");
-  (* Each segment is capitalized: wire writes the .3d type with a capitalized
-     name, so [myField] reaches EverParse as [MyField]. *)
+  (* wire writes the .3d type name capitalized, so [myField] reaches EverParse
+     as [MyField]. *)
   Alcotest.(check string)
     "Foo -> Foo" "Foo"
     (Wire_3d.Private.everparse_name "Foo");
   Alcotest.(check string)
     "myField -> MyField" "MyField"
     (Wire_3d.Private.everparse_name "myField");
-  (* Single uppercase letter at start is not >=2 consecutive uppercase *)
   Alcotest.(check string)
     "Hello -> Hello" "Hello"
     (Wire_3d.Private.everparse_name "Hello");
-  (* Underscore-separated: each segment normalized, underscores dropped *)
   Alcotest.(check string)
     "EP_Header -> EpHeader" "EpHeader"
     (Wire_3d.Private.everparse_name "EP_Header");
@@ -51,7 +47,6 @@ let test_everparse_name () =
   Alcotest.(check string)
     "rpmsg_endpoint_info -> RpmsgEndpointInfo" "RpmsgEndpointInfo"
     (Wire_3d.Private.everparse_name "rpmsg_endpoint_info");
-  (* Empty string *)
   Alcotest.(check string) "empty" "" (Wire_3d.Private.everparse_name "");
   (* A capital after a digit is lowercased, as EverParse does. *)
   List.iter
@@ -66,8 +61,7 @@ let test_everparse_name () =
     ]
 
 (* The validator each stub calls, as the generated [<Name>.h] declares it:
-   [Random18] is the schema test/diff's stubs called [Random18ValidateRandom18]
-   when EverParse declares [Random18ValidateWireRandom18]. *)
+   the mangled name, [ValidateWire], then the codec name as written. *)
 let test_validator_name () =
   List.iter
     (fun (name, expected) ->
@@ -84,9 +78,9 @@ let test_validator_name () =
         "ScanBitGuardsU16bemsbValidateWireScanBitGuardsU16bemsb" );
     ]
 
-(* [pascal_case] mirrors EverParse's wrapper-symbol mangling. EverParse builds a
-   wrapper as [pascal_case (module ^ "_check_" ^ codec)]; these expectations were
-   read straight off EverParse's generated [<Module>Wrapper.h]. *)
+(* [pascal_case] mirrors EverParse's wrapper-symbol mangling: the generated
+   [<Module>Wrapper.h] names a wrapper
+   [pascal_case (module ^ "_check_" ^ codec)]. *)
 let test_pascal_case () =
   let check input expected =
     Alcotest.(check string)
@@ -117,7 +111,6 @@ let test_generate_3d_files () =
 
 let test_schema_of_struct () =
   let s = Wire.Private.Everparse.Raw.project_struct ~mode:`Ffi simple_struct in
-  (* generate_3d uses the schema -- check we can produce a .3d file *)
   let tmpdir = Filename.temp_dir "wire_3d_test2" "" in
   Wire_3d.Private.generate_3d ~outdir:tmpdir [ s ];
   let path = Filename.concat tmpdir "TestSimple.3d" in
@@ -165,12 +158,9 @@ let test_generate_c () =
          contents)
   end
 
-(* 3d.exe writes its own [EverParseEndianness.h] on every run, so the
-   freestanding byte-order branch is only useful if it is spliced into that
-   copy afterwards. Without it the shipped header stops at [#error
-   "Unsupported platform"] for any target that is neither Linux/glibc nor
-   Apple, which is the OS-less cross target the standalone C archive exists to
-   serve. *)
+(* 3d.exe writes an [EverParseEndianness.h] that stops at [#error] on a
+   target that is neither Linux/glibc nor Apple, so the pipeline splices a
+   byte-order branch for a freestanding target into it. *)
 let test_endianness_freestanding () =
   Gate.needs_3d_exe ();
   let tmpdir = Filename.temp_dir "wire_3d_endianness" "" in
@@ -183,12 +173,8 @@ let test_endianness_freestanding () =
     "byte order comes from the compiler" true (has "__BYTE_ORDER__");
   Alcotest.(check bool)
     "byte swapping uses compiler builtins" true (has "__builtin_bswap32");
-  (* The [#error] fallthrough stays as the last resort for a compiler that
-       exposes neither an OS nor [__BYTE_ORDER__]; what matters is that a
-       freestanding GCC or Clang target no longer reaches it. Compile one to
-       prove it, undefining the two OS macros the header keys on. Skip the
-       compile where the host's own system headers do not survive those
-       undefines: the text assertions above still stand. *)
+  (* A freestanding target is compiled by undefining the two OS macros the
+     header keys on; a host whose own headers need them skips the compile. *)
   let write path contents =
     Out_channel.with_open_bin path (fun oc ->
         Out_channel.output_string oc contents)
@@ -210,10 +196,9 @@ let test_endianness_freestanding () =
   if freestanding_host then
     Alcotest.(check int) "compiles for a target with no OS endian.h" 0 status
 
-(* Both the [.3d] file name and the C identifier are many-to-one mangles of
-   the codec name, so a collision has one codec's artifacts overwrite
-   another's with no diagnostic: the verified C then enforces the surviving
-   spec while the OCaml side still parses with both. *)
+(* The [.3d] file name and the C identifier are many-to-one mangles of the
+   codec name, so two codecs that collide are refused before one overwrites
+   the files of the other. *)
 let schema_named name =
   Wire.Private.Everparse.Raw.project_struct ~mode:`Ffi
     (struct_ name [ field "x" uint8 ])
@@ -255,7 +240,6 @@ let test_name_collision () =
      case. *)
   rejects "files differing in case" generate_3d [ "FooBar"; "Foobar" ]
     [ "\"FooBar\""; "\"Foobar\""; "Foobar.3d" ];
-  (* Distinct names still generate. *)
   generate_3d [ schema_named "Alpha"; schema_named "Beta" ];
   Alcotest.(check bool)
     "distinct names generate" true
@@ -263,9 +247,9 @@ let test_name_collision () =
     && Sys.file_exists (Filename.concat tmpdir "Beta.3d"));
   Wire_3d.Private.rm_rf tmpdir
 
-(* Schema names become 3D module names, generated C identifiers, dune atoms,
-   and output file basenames. Reject anything outside their common portable
-   identifier subset before opening even an earlier schema's output file. *)
+(* A schema name becomes a 3D module name, C identifiers, dune atoms and file
+   names, so a name outside the portable subset of all four is refused before
+   any file is written. *)
 let test_output_name_validation () =
   let schema name =
     Wire.Private.Everparse.Raw.of_module ~name ~module_:simple_module
@@ -327,9 +311,8 @@ let test_output_name_validation () =
 let raises_failure f =
   match f () with () -> false | exception Failure _ -> true
 
-(* The stamp is what stops a committed validator outliving the spec it was
-   generated from, so cover both verdicts here rather than only the rule text.
-   No 3d.exe needed: the check is deliberately hermetic. *)
+(* The stamp ties a committed validator to the spec it was generated from;
+   checking it needs no 3d.exe. *)
 let test_check_provenance () =
   let tmpdir = Filename.temp_dir "wire_3d_provenance" "" in
   let three_d = "Foo.3d" in
@@ -361,8 +344,6 @@ let doc_codec name =
   Codec.v name (fun v -> v) Codec.[ (Field.v "v" uint8 $ fun v -> v) ]
 
 let test_generate_dune_standalone () =
-  (* The doc pipeline emits a single-file [dune.inc]: the package name becomes a
-     CamelCase module name and there is no FFI visitor or test harness. *)
   let tmpdir = Filename.temp_dir "wire_3d_dune_doc" "" in
   Wire_3d.Private.generate_dune_standalone ~outdir:tmpdir ~package:"my-pkg"
     [ Wire_3d.pack (doc_codec "Pkt") ];
@@ -388,10 +369,9 @@ let test_generate_dune_standalone () =
   Alcotest.(check bool)
     "runtest diffs the committed spec" true
     (has "(diff MyPkg.3d MyPkg.3d.gen)");
-  (* The install stanza depends on the committed spec, so a rule that produces
-     it runs on any build that installs anything, and promotion overwrites the
-     file the diff above is meant to police. Keep it a plain source: the diff
-     then reports drift, and [dune promote] writes the new bytes on request. *)
+  (* The install stanza depends on the committed spec, so a rule producing it
+     would run on every install, and promotion would overwrite the file the
+     diff checks. *)
   Alcotest.(check bool)
     "committed spec is a source, not a rule target" false
     (has "(targets MyPkg.3d)");
@@ -460,12 +440,9 @@ let top_level_stanzas s =
   List.rev !stanzas
 
 let test_generate_dune_standalone_context_policy () =
-  (* The archive is a per-target artefact: a consumer links it into a program
-     for the target it was built for. So its build and install run in every
-     context through that context's own toolchain -- neither is gated on
-     [%{context_name}], and there is no placeholder. Only the host-side steps
-     are gated: regenerating the committed C from [3d.exe] and the [agree]
-     differential test, which runs a built validator on the build machine. *)
+  (* The archive is linked into programs for the target it was built for, so
+     it builds and installs in every context with that context's toolchain.
+     Regenerating the C with 3d.exe and running [agree] are host steps. *)
   let tmpdir = Filename.temp_dir "wire_3d_dune_ctx" "" in
   Wire_3d.Private.generate_dune_standalone ~outdir:tmpdir ~package:"my-pkg"
     [ Wire_3d.pack (doc_codec "Pkt") ];
@@ -474,8 +451,7 @@ let test_generate_dune_standalone_context_policy () =
   let has sub s = Re.execp (Re.compile (Re.str sub)) s in
   let stanzas = top_level_stanzas dune_inc in
   Alcotest.(check bool) "dune.inc has stanzas" true (stanzas <> []);
-  (* The two archive build rules -- one per [%{ocaml-config:system}] branch --
-     run in all contexts, so a cross build produces a target archive. *)
+  (* One archive build rule per [%{ocaml-config:system}] branch. *)
   let archive_rules = List.filter (has "%{ocaml-config:system}") stanzas in
   Alcotest.(check int) "two archive build rules" 2 (List.length archive_rules);
   List.iter
@@ -487,19 +463,14 @@ let test_generate_dune_standalone_context_policy () =
         "archive build uses the context compiler" true
         (has "%{ocaml-config:c_compiler}" rule))
     archive_rules;
-  (* One install stanza, ungated: the archive installs into whichever toolchain
-     the build targeted. *)
   let installs = List.filter (has "(install") stanzas in
   Alcotest.(check int) "one install stanza" 1 (List.length installs);
   Alcotest.(check bool)
     "install runs in all contexts" false
     (has "%{context_name}" (List.hd installs));
-  (* No empty placeholder: the real archive builds in every context now. *)
   Alcotest.(check bool)
     "no placeholder archive" false
     (has "(write-file libmypkg.a" dune_inc);
-  (* The host-only steps -- C regeneration and the differential test -- stay
-     gated on the host context. *)
   let host_gated = List.filter (has "(= %{context_name} default)") stanzas in
   Alcotest.(check bool)
     "host-side steps stay host-gated" true
@@ -521,12 +492,9 @@ let test_generate_standalone () =
     ignore (Fmt.kstr Sys.command "rm -rf %s" tmpdir)
   end
 
-(* Differential self-check for the doc pipeline: the FFI-free validator must
-   accept exactly the inputs the OCaml codec accepts. These codecs each carry a
-   constraint so a fuzzed corpus straddles accept and reject -- an enum
-   membership, a scalar range, and a bitfield range whose byte also exercises
-   the Msb-first reordering [U8] needs. Skipped without 3d.exe and a C
-   compiler. *)
+(* Codecs whose standalone validator must accept exactly what the codec
+   accepts. Each carries a constraint so a fuzzed corpus has inputs on both
+   sides, and the bitfield's byte also needs the MSB-first order of [U8]. *)
 let diff_enum_codec =
   let open Wire in
   let color = enum "Color" [ ("Red", 0); ("Green", 1); ("Blue", 2) ] uint8 in
@@ -574,9 +542,8 @@ let diff_repeat_exact_codec =
   Codec.v "RepeatExact" Fun.id
     Codec.[ Field.repeat "items" ~size:(int 4) uint16be $ Fun.id ]
 
-(* A parameterized codec: the harness must bind the input param in the OCaml
-   oracle and pass the same value to the EverParse validator, or a length-bound
-   frame can never be checked (the blocker for CCSDS TC/AOS/TM/USLP). *)
+(* A parameterized codec: the harness binds the input parameter in the codec
+   and passes the same value to the EverParse validator. *)
 let diff_param_codec =
   let open Wire in
   let max_len = Param.input "max_len" uint8 in
@@ -601,9 +568,8 @@ let test_doc_differential () =
     ]
 
 let test_doc_differential_no_params () =
-  (* Regression: an all-non-parameterized package must still compile. The agree
-     harness must not emit an unused [parse_params] helper (a -Werror under the
-     strict flags) when no codec takes parameters. *)
+  (* With no parameterized codec, the harness emits no [parse_params], which
+     the strict C flags would reject as unused. *)
   Gate.needs_3d_exe ();
   Agree.differential_ok ~name:"plainspec" ~package:"plain-doc"
     ~corpus:(`Fuzz 100)
@@ -625,10 +591,9 @@ let test_doc_differential_nested_regions () =
       Wire_3d.pack diff_nested_at_most_codec;
     ]
 
-(* A constrained Msb_first group in a sub-codec, embedded as a field and as an
-   array element: the C validator must read the same bits the codec does, so
-   the byte the differential fuzzer found ([0xab]: [a = 5], [b = 11] from the
-   top of the byte, [3] and [21] from the bottom) is accepted on both sides. *)
+(* A constrained MSB-first group in a sub-codec, as a field and as an array
+   element. The byte [0xab] holds [a = 5], [b = 11] from the top, which both
+   sides accept, and [3], [21] from the bottom, which [b <= 20] rejects. *)
 let diff_msb_inner base name =
   let open Wire in
   Codec.v name
@@ -777,13 +742,10 @@ let test_doc_differential_span_and_scalar_regions () =
          @ String.split_on_char '\n' (String.trim fuzzed)))
     codecs
 
-(* The installed standalone archive must export only the checked
-   [<Base>CheckWire<Codec>] wrappers, not the raw [<Base>Validate*] entry points
-   whose EverParse-emitted preamble underflows on [StartPosition > InputLength].
-   Build the archive exactly as the generated dune rule does for this platform
-   (via {!Wire_3d.Private.archive_link_steps}) and assert [nm] shows no global
-   [Validate] symbol. This runs the platform's real link step on CI (macOS and
-   Linux). Needs 3d.exe for the C. *)
+(* The standalone archive exports only the checked [<Base>CheckWire<Codec>]
+   wrappers, since the preamble of a raw [<Base>Validate*] underflows when
+   [StartPosition > InputLength]. The archive is linked with the steps the
+   generated dune rule uses on this platform. *)
 let test_archive_hides_raw_validators () =
   Gate.needs_3d_exe ();
   begin
@@ -840,10 +802,9 @@ let test_archive_hides_raw_validators () =
     Alcotest.(check bool) "Check wrapper exported" true (any "Check")
   end
 
-(* A signed field with an ordering constraint: it projects to an unsigned UINT,
-   so the refinement must be the two's-complement form or the C validator and the
-   OCaml decoder disagree on bytes whose top bit is set (200 = signed -56). The
-   corpus straddles the whole byte range. *)
+(* A signed field with an ordering constraint projects to an unsigned UINT,
+   so its refinement is written in two's complement; a byte with the top bit
+   set (200 is -56) tells the two forms apart. *)
 let diff_signed_codec =
   let open Wire in
   let f =
@@ -912,11 +873,10 @@ let test_doc_differential_union () =
     ~corpus:(`Fuzz 400)
     [ Wire_3d.pack diff_union_codec; Wire_3d.pack diff_union_bits_codec ]
 
-(* Case bodies sized by the fields before the casetype, as an ITCH message is
-   by its length: the casetype's declaration takes them after its tag, and a
-   body that subtracts is declared on its own under the guard that keeps its
-   size from going below zero, which a length of 0 fails in the validator as
-   in the codec. *)
+(* Case bodies sized by fields before the casetype, which its declaration
+   takes after the tag. A body whose size subtracts is declared on its own
+   under a guard that the size is not negative, and a length of 0 fails that
+   guard on both sides. *)
 let diff_union_sized_codec =
   let open Wire in
   let f_length = Field.v "length" uint8 in
@@ -1009,9 +969,8 @@ let test_doc_differential_param_case () =
          ])
     [ Wire_3d.pack diff_param_case_codec ]
 
-(* An 8192-byte payload makes each corpus line 16384 hex chars; the agree
-   reader's hex buffer must hold the line, or it truncates and the verdict
-   misparses into a false mismatch. *)
+(* The agree reader holds a whole corpus line, however long the payload: a
+   truncated line would misparse its verdict into a false mismatch. *)
 let diff_large_payload_codec =
   let open Wire in
   Codec.v "SharedMem"
@@ -1039,12 +998,9 @@ let test_doc_differential_caps_name () =
     ~corpus:(`Fuzz 40)
     [ Wire_3d.pack diff_caps_name_codec ]
 
-(* A valid record followed by trailing bytes must be rejected. EverParse's
-   stock [Check] wrapper returns TRUE on any successful validation -- success
-   is the consumed position, so a valid prefix passes -- and the pipeline
-   hardens it to require full consumption. The handwritten corpus pins the
-   exact boundary: the 2-byte RangeMsg accepts exactly-sized input and rejects
-   both one byte over and one byte short. *)
+(* EverParse's stock [Check] wrapper accepts a valid prefix; the pipeline
+   hardens it to require that the whole input is consumed, so the 2-byte
+   RangeMsg rejects one byte more as well as one byte less. *)
 let test_doc_differential_trailing_bytes () =
   Gate.needs_3d_exe ();
   Agree.differential_ok ~name:"trailspec" ~package:"trail-doc"
@@ -1052,10 +1008,9 @@ let test_doc_differential_trailing_bytes () =
       (`Lines [ "RangeMsg - 0102 1"; "RangeMsg - 010203 0"; "RangeMsg - 01 0" ])
     [ Wire_3d.pack diff_range_codec ]
 
-(* agree.c decodes the corpus hex itself. Both cases of a digit decode alike:
-   RangeMsg accepts n < 100, so a mis-decoded [A] or [F] in the first byte flips
-   the verdict. A non-hex character or an odd digit count refuses the corpus
-   with exit 2 instead of feeding a wrong byte to the validator. *)
+(* agree.c decodes the corpus hex itself, both cases of a digit alike:
+   RangeMsg accepts n < 100, so a mis-decoded [A] or [F] in the first byte
+   flips the verdict. A non-hex character or an odd digit count exits 2. *)
 let test_doc_differential_hex () =
   Gate.needs_3d_exe ();
   Agree.with_agree ~name:"hexspec" ~package:"hex-doc"
@@ -1111,10 +1066,8 @@ let test_doc_differential_wrapped_param () =
          ])
     [ Wire_3d.pack diff_wrapped_param_codec ]
 
-(* EverParse renamed the wrapper's status local between releases ([result] up
-   to v2026.02.25, [ep_status] by v2026.08.21). The consumption check has to
-   name whichever one the wrapper actually binds; naming a fixed one emitted C
-   referencing an undeclared identifier, which failed to compile. *)
+(* The wrapper's status local is [result] or [ep_status], depending on the
+   EverParse release; the consumption check names the one the wrapper binds. *)
 let wrapper_src var =
   Fmt.str
     "BOOLEAN WCheckW(uint8_t *base, uint32_t len) {\n\
@@ -1152,25 +1105,16 @@ let test_wrapper_hardening_refuses_unknown_shape () =
   | _ -> Alcotest.fail "expected an unrecognized wrapper shape to be refused"
   | exception Failure _ -> ()
 
-(* End-to-end compile+run, a pool job. Generates C for a schema in [dir],
-   invokes the same cc command [generate_dune] emits, runs the resulting
-   binary. This is
-   the one test that catches every kind of name mismatch between what
-   wire.3d emits and what EverParse actually produces: filenames in
-   [dune.inc], validator function names in [test.c], setter names in
-   [_Fields.c], struct types, [#include]s. If any one of them is off,
-   cc/ld fails and the test fails with the actual compiler error.
-   Parameterised over the schema so tricky names (underscores, all-
-   caps prefixes, mixed case) each exercise the pipeline end-to-end. *)
+(* [compile_generated codec dir] generates C for [codec] in [dir], compiles it
+   with the strict cc flags the generated dune uses and runs it, so a file,
+   validator, setter, struct or include name wire.3d writes that EverParse
+   does not produce fails the compile. *)
 let compile_generated ?(run = true) codec dir =
   let schema = Everparse.project ~mode:`Ffi codec in
   Wire_3d.Private.generate_3d ~outdir:dir [ schema ];
   Wire_3d.Private.generate_c ~outdir:dir [ schema ];
   let base = String.capitalize_ascii (Everparse.name schema) in
   let cmd =
-    (* Compile with the exact strict-C11 flags the generated dune emits, so
-       the e2e checks the validators under the same standard a downstream
-       caller would. *)
     Fmt.str "cd %s && cc %s -o test_bin test.c %s.c %s_Fields.c 2>&1%s"
       (Filename.quote dir) Wire_3d.Private.strict_cc_flags base base
       (if run then " && ./test_bin" else "")
@@ -1194,7 +1138,7 @@ let check_scenarios scenarios =
   | Ok _ -> ()
   | Error failed -> Alcotest.failf "%s" failed
 
-(* Schemas exercising every name-normalization edge case we know about. *)
+(* Codec names covering each case of the name normalization. *)
 let e2e_simple_codec =
   let open Wire in
   let f = Field.v "x" uint8 in
@@ -1257,11 +1201,8 @@ let e2e_underflow_padded_codec =
       (f_data $ fun (_, _, d) -> d);
     ]
 
-(* [Wire.casetype] in a codec field. The Everparse projection auto-emits
-   a [casetype_decl] dispatch + wrapper typedef per unique int-tagged
-   [Casetype], then references the wrapper as the field type. End-to-end
-   check that 3d.exe accepts the synthesised module and the generated C
-   compiles. *)
+(* An int-tagged [casetype] field projects to a dispatch declaration and a
+   wrapper typedef, which the field takes as its type. *)
 type ep_case_v = [ `U16 of Wire.UInt16.t | `Default of Wire.UInt8.t ]
 
 let e2e_casetype_codec =
@@ -1280,10 +1221,8 @@ let e2e_casetype_codec =
   let f = Field.v "msg" body in
   Codec.v "Ctt" (fun m -> m) [ Codec.( $ ) f (fun m -> m) ]
 
-(* String-tagged casetype: the 3D projection rewrites the casetype field
-   into two adjacent byte spans (tag and body) so dispatch happens in
-   caller code, mirroring OpenSSH's two-step pattern. No 3D-side extern,
-   scratch slot or runtime helper -- just two SetBytes setters. *)
+(* A string-tagged casetype projects to two adjacent byte spans, the tag and
+   the body, each read by a [SetBytes] setter; the caller dispatches. *)
 type ssh_auth = [ `Publickey of Wire.UInt8.t | `Other of Wire.UInt8.t ]
 
 let e2e_ssh_casetype_codec =
@@ -1303,11 +1242,9 @@ let e2e_ssh_casetype_codec =
   let f = Field.v "method" body in
   Codec.v "Sshauth" (fun m -> m) [ Codec.( $ ) f (fun m -> m) ]
 
-(* Casetype with a sub-codec body that itself contains a trailing
-   [all_bytes]. The 3D projection emits the sub-codec as its own typedef
-   before the casetype's dispatch decl, and [all_bytes] inside the
-   sub-codec consumes through end-of-buffer -- correct because the
-   casetype is constrained to be the last field of its parent. *)
+(* A case body whose sub-codec ends in [all_bytes]: the sub-codec is its own
+   typedef before the dispatch declaration, and its [all_bytes] reads to the
+   end of the buffer, the casetype being the last field of its parent. *)
 type session = { recipient : int; rest : string }
 type channel_confirm = Session of session | Tcpip of Wire.UInt16.t
 
@@ -1338,9 +1275,8 @@ let e2e_codec_in_casetype =
   let f = Field.v "msg" body in
   Codec.v "ChannelOpen" (fun m -> m) [ Codec.( $ ) f (fun m -> m) ]
 
-(* [Field.repeat] over a sub-codec whose own size is dynamic (here a
-   length-prefixed name). Projects to a byte-budget repeat
-   [Ext exts[:byte-size total]] in 3D. *)
+(* [Field.repeat] over a variable-size sub-codec (a length-prefixed name)
+   projects to the byte-budget repeat [Ext exts[:byte-size total]]. *)
 type ext = { name : string }
 
 let ext_codec =
@@ -1369,11 +1305,9 @@ let e2e_repeat_var_elem =
       Codec.( $ ) f_exts (fun xs -> xs);
     ]
 
-(* [Field.repeat] over a [casetype] with mixed-shape cases: bare [unit] tags
-   (PAD/END) beside a length-prefixed sub-codec body (DHCP-options TLV). The
-   3D projection emits the casetype dispatch decl plus [DhcpOpt opts[:byte-size
-   total]]; this is the one shape that earlier tripped the codec's repeat
-   element path. *)
+(* [Field.repeat] over a [casetype] mixing bare tags (PAD, END) with a
+   length-prefixed sub-codec body, as DHCP options do: it projects to the
+   dispatch declaration and [DhcpOpt opts[:byte-size total]]. *)
 type dhcp_opt = Pad | End | Generic of string
 
 let dhcp_opt_body_codec =
@@ -1415,7 +1349,7 @@ let e2e_repeat_casetype_codec =
       Codec.( $ ) f_opts (fun xs -> xs);
     ]
 
-(* A [zeroterm] field extracts only as a one-field struct (EverParse #321). *)
+(* An unbounded [zeroterm] field extracts only alone in its struct. *)
 let e2e_zeroterm_codec =
   let open Wire in
   let f_name = Field.v "name" zeroterm in
@@ -1430,11 +1364,9 @@ let e2e_zeroterm_at_most_codec =
     (fun tag n -> (tag, n))
     [ Codec.( $ ) f_tag fst; Codec.( $ ) f_n snd ]
 
-(* Embedded variable-size sub-codec via the WireSet* setter path, with a
-   field after it (SSH Disconnect shape: a length-prefixed [SshString] is not
-   "readable", so it must be handed to the setter by offset rather than by
-   value; otherwise EverParse fails with "Parse_with_dep_action: tag not
-   readable"). *)
+(* A variable-size sub-codec with a field after it, as in SSH Disconnect: 3D
+   cannot read a length-prefixed [SshString] as a value, so its [WireSet]
+   setter takes it by offset. *)
 let e2e_embedded_var_codec =
   let open Wire in
   let f_len = Field.v "Length" uint32be in
@@ -1469,10 +1401,10 @@ let e2e_repeat_zeroterm_codec =
   let open Codec in
   v "ZtRep" (fun n names -> (n, names)) [ f_n $ fst; f_names $ snd ]
 
-(* A dynamic [Field.optional] over a variable-size inner: a self-delimiting
-   sub-codec (projects as a gate-dispatched casetype) and a byte array sized by
-   a prior field (projects as a conditional byte region). Both gated on the same
-   flag. *)
+(* Two [Field.optional]s under one presence condition, over a variable-size
+   inner: a self-delimiting sub-codec projects as a casetype dispatched on the
+   condition, and a byte array sized by an earlier field as a conditional byte
+   region. *)
 let e2e_optional_var_codec =
   let open Wire in
   let f_len = Field.v "Length" uint32be in
@@ -1526,10 +1458,9 @@ let e2e_repeat_byte_chunks_codec =
   let open Codec in
   v "RepChunks" (fun n chunks -> (n, chunks)) [ f_n $ fst; f_chunks $ snd ]
 
-(* A codec whose name carries a capital [V] before the [Validate] keyword
-   ([VeritySuperblockValidateWireVeritySuperblock] in the generated [.h]): the
-   test.c [Wire_3d] writes calls the validator by that name, or it does not
-   compile. *)
+(* A capital [V] just before [Validate] in the validator name
+   ([VeritySuperblockValidateWireVeritySuperblock]), which the generated
+   test.c calls by that name. *)
 let e2e_vname_codec =
   let open Wire in
   let f_sig = Field.v "signature" (byte_array ~size:(int 8)) in
@@ -1549,9 +1480,8 @@ let test_e2e_compile_run () =
       compile_and_run "OptVarRec" e2e_optional_var_codec;
       compile_and_run "DhcpOpts" e2e_repeat_casetype_codec;
       compile_and_run "ZtRec" e2e_zeroterm_codec;
-      (* The bounded terminator is a value constraint, so arbitrary random
-         bytes are not all valid. Compiling still exercises the extraction
-         path. *)
+      (* Random bytes rarely hold the bounded terminator, so this one is
+         compiled and not run. *)
       compile_only "ZtAtMostRec" e2e_zeroterm_at_most_codec;
       compile_and_run "CLCW" e2e_allcaps_codec;
       compile_and_run "TMFrame" e2e_tm_codec;
@@ -1583,11 +1513,9 @@ let test_uses_wire_ctx () =
     "raw module without extern WireCtx" false
     (Wire.Private.Everparse.uses_wire_ctx raw)
 
-(* [Wire_3d.tool] is what [Gate.needs_3d_exe] reads, with [BUILD_EVERPARSE=1],
-   to find the [3d.exe] an EverParse-dependent case runs, so it is checked
-   against the search it documents -- PATH, then the
-   [~/.local/everparse/bin] fallback -- resolved here independently of
-   [Wire_3d]'s own lookup. *)
+(* [Wire_3d.tool] finds the [3d.exe] that [Gate.needs_3d_exe] runs; it is
+   checked against its documented search, PATH then [~/.local/everparse/bin],
+   resolved here independently. *)
 let test_tool () =
   let found name =
     Fmt.kstr Sys.command "command -v %s > /dev/null 2>&1" name = 0
@@ -1600,8 +1528,7 @@ let test_tool () =
     (Option.is_some (Wire_3d.tool ()))
 
 let test_main_exists () =
-  (* main dispatches on Sys.argv; calling it in tests would exit, so we only
-     verify that the value exists and has the right type. *)
+  (* [main] reads [Sys.argv] and exits, so only its type is checked. *)
   let _ =
     (Wire_3d.main
       : ?name:string ->
@@ -1612,11 +1539,8 @@ let test_main_exists () =
   in
   ()
 
-(* Adversarial: [schema.wire_size] must agree with [Codec.min_size] AND with
-   the byte count we expect by hand for every bitfield layout. Two layers:
-   if the projection silently drifts from [Codec.min_size] we validate the
-   wrong amount of data; if the expected value is itself wrong, hand-computed
-   constants catch that too. *)
+(* [check_size] checks [Codec.min_size] and the projected schema's
+   [wire_size] against a size computed by hand. *)
 let check_size ~name ~expected codec =
   let schema = Everparse.project ~mode:`Ffi codec in
   let codec_size = Codec.min_size codec in
@@ -1643,9 +1567,8 @@ let pack_four_u8 label ta tb tc td =
       (fd $ fun (_, _, _, d) -> d);
     ]
 
-(* SSID-like layout: mix of [bit (bits 1 U8)] and bare [bits N U8] summing to
-   exactly one U8. Historical bug: the Map-wrapped fields fell out of the bit
-   group and produced spurious anon padding. *)
+(* [bit] fields, wrapped in a map, stay in the bit group of the bare [bits]
+   around them: the four fill one U8. *)
 let ssid_style_codec =
   pack_four_u8 "SsidStyle"
     (bit (bits ~width:1 U8))
@@ -1657,7 +1580,7 @@ let all_bool_codec =
   let b = bit (bits ~width:1 U8) in
   pack_four_u8 "AllBool" b b b b
 
-(* Spilling across a base-word boundary: 5+5 bits on U8 must roll into two U8s. *)
+(* 5 + 5 bits on U8 spill into a second U8. *)
 let spill_u8_codec =
   let f1 = Field.v "a" (bits ~width:5 U8) in
   let f2 = Field.v "b" (bits ~width:5 U8) in
@@ -1707,24 +1630,16 @@ let where_wrapped_codec =
   v "WhereWrapped" (fun a b -> (a, b)) [ f1 $ fst; f2 $ snd ]
 
 let test_projection_sizes () =
-  (* SSID: 1+2+4+1 = 8 bits, one U8. *)
   check_size ~name:"SsidStyle" ~expected:1 ssid_style_codec;
-  (* 4 bool bits, one U8. *)
   check_size ~name:"AllBool" ~expected:1 all_bool_codec;
-  (* 5+5 = 10 bits, must spill to two U8s. *)
   check_size ~name:"SpillU8" ~expected:2 spill_u8_codec;
-  (* Two bit groups of one U8 each + an intervening uint8 = 3 bytes. *)
   check_size ~name:"BrokenByScalar" ~expected:3 broken_by_scalar_codec;
-  (* 8+16+8 = 32 bits, one U32be. *)
   check_size ~name:"U32Pack" ~expected:4 u32_pack_codec;
-  (* 4+4 = 8 bits, one U8, the first field constrained. *)
   check_size ~name:"WhereWrapped" ~expected:1 where_wrapped_codec
 
-(* Filenames must match what EverParse actually produces from the [.3d]
-   (which wire writes as [String.capitalize_ascii name ^ ".3d"]). The
-   C identifier inside is [everparse_name name]: strip underscores,
-   CamelCase segments. Verify both together for a lowercase-underscore
-   schema name like [rpmsg_endpoint_info] that exercises the split. *)
+(* The files EverParse writes are named after the [.3d] file,
+   [String.capitalize_ascii name ^ ".3d"], and the C identifiers after
+   [everparse_name name]; a snake_case name tells the two apart. *)
 let test_projection_filenames () =
   let s =
     Private.Everparse.Raw.struct_ "rpmsg_endpoint_info"
@@ -1782,11 +1697,9 @@ let test_projection_filenames () =
     "stale provenance is not promotable" false
     (contains_exact "Rpmsg_endpoint_info.provenance.gen")
 
-(* Expressions whose C answer differed from OCaml's before the projection
-   typed them as 3D does: [a lsl 2] over a [UINT8] wrapped at 256 in the C, a
-   signed field in a presence condition read as its bit pattern, a size shifted
-   past 8 bits. Each input's verdict is the OCaml codec's own, so the C must
-   give the same one. *)
+(* Expressions that 3D types differently from OCaml: [a lsl 2] over a
+   [UINT8], a signed field in a presence condition, a size shifted past 8
+   bits. Each line's verdict is the codec's, and the C must agree. *)
 let arith_codecs =
   let open Wire in
   let shl =

@@ -178,8 +178,8 @@ let test_tool () =
        [ ("PATH", tools); ("HOME", "/home/me"); ("USERPROFILE", "/home/me") ]
        [])
 
-(* In a real directory on PATH, everparse-3d.exe is found and 3d.exe, the name
-   of EverParse's 3D compiler before v2026.10, is not. *)
+(* In a real directory on PATH, everparse-3d.exe is found and 3d.exe is
+   not. *)
 let test_tool_names () =
   let dir = Filename.temp_dir "wire_3d_names" "" in
   Fun.protect
@@ -375,8 +375,8 @@ let test_3d_leaves_cwd () =
         "the C in the output directory" true
         (Sys.file_exists (Filename.concat outdir "TestSimple.c")))
 
-(* Only a release that extracts through Custard gets the larger budget, so
-   v2026.08.21 runs F* as it always did. *)
+(* Only a release that extracts through Custard, v2026.10 and later, gets the
+   larger F* budget. *)
 let test_has_custard () =
   List.iter
     (fun (version, want) ->

@@ -7,8 +7,6 @@ open Wire.Private.Everparse.Raw
    bytes than [in_channel_length] counts. *)
 let read_file path = In_channel.with_open_bin path In_channel.input_all
 
-(* -- Adversarial projection tests for 3D-shape transformations -- *)
-
 let to_3d_string s =
   let m =
     Wire.Private.Everparse.Raw.module_ [ Wire.Private.Everparse.Raw.typedef s ]
@@ -21,10 +19,9 @@ let contains s sub =
   let rec go i = i <= n && (String.sub s i lsub = sub || go (i + 1)) in
   lsub = 0 || go 0
 
-(* [Action.var name e] must not project to [var name = e;] -- 3D's [var]
-   binds an atomic action, not a pure expression. The DSL combinator [Var]
-   has to be lowered by inlining the bound expression at every use site,
-   widened as the arithmetic of its uses needs. *)
+(* 3D's [var] binds an atomic action, not an expression, so
+   [Action.var name e] projects by inlining [e] at each use, widened as the
+   arithmetic of that use needs. *)
 let test_var_inlines () =
   let f_a = field "Tag" uint8 in
   let f_b = field "Value" uint16be in
@@ -134,9 +131,8 @@ let test_where_combines_field_constraint () =
     "right clause present" true
     (contains out "Length < 1024")
 
-(* Param/field names that collide with 3D or F* keywords must be escaped
-   in the projected 3D output (not rejected at the API). The user keeps
-   writing [Param.input "total" ...], the 3D output reads [total_]. *)
+(* A parameter or field named for a 3D or F* keyword is escaped in the 3D
+   output: [Param.input "total"] reads [total_] there. *)
 let test_keyword_param_escaped () =
   let p = Param.input "total" uint32be in
   let f = field "data" (byte_array ~size:(Param.expr p)) in
@@ -163,9 +159,8 @@ let expect_invalid_arg ~combinator f =
       Alcotest.failf "%s should have rejected the construction" combinator
   | Error _ -> ()
 
-(* [array ~len:N (byte_array ~size:M)] is valid -- it projects to
-   [UINT8 name[:byte-size (N * M)]]. The smart constructor only refuses
-   element types that have no derivable wire size expression at all. *)
+(* [array ~len:N (byte_array ~size:M)] projects to
+   [UINT8 name[:byte-size (N * M)]]. *)
 let test_array_accepts_sized_elem () =
   let s =
     struct_ "ArrSized"
@@ -179,10 +174,8 @@ let test_array_rejects_unsized_elem () =
   expect_invalid_arg ~combinator:"array (all_bytes)" (fun () ->
       array ~len:(int 4) all_bytes)
 
-(* [Field.optional] accepts any element with a derivable size -- plain
-   scalars, fixed bitfields, AND already-sized payloads like
-   [byte_array {size}]. The projection emits a [byte-size if(cond, N, 0)]
-   suffix that uses the inner's size expression. *)
+(* A [Field.optional] over a sized payload projects to a
+   [byte-size if(cond, N, 0)] suffix built from the inner's size. *)
 let test_field_optional_byte_array () =
   let f_present = Field.v "present" uint8 in
   let cond = Expr.(Field.ref f_present <> int 0) in
@@ -243,10 +236,8 @@ let test_optional_length_prefixed_group_projects () =
       (Sys.file_exists (Filename.concat dir "ProjectedTransferSegment.c"))
   end
 
-(* A bare UINT64 field was once reported as failing EverParse extraction.
-   [generate_c] runs the whole pipeline (F* verification, then C extraction)
-   and raises if EverParse rejects the module, so this pins the shape rather
-   than only its rendering. *)
+(* A bare [UINT64] field passes the whole pipeline: [generate_c] runs F*
+   verification and C extraction, and raises if EverParse rejects it. *)
 let test_bare_uint64_projects () =
   Gate.needs_3d_exe ();
   begin
@@ -264,12 +255,10 @@ let test_bare_uint64_projects () =
       (Sys.file_exists (Filename.concat dir "BareUint64.c"))
   end
 
-(* A [nested ~size] / [nested_at_most] field projects through EverParse:
-   byte-span and enum inners go through a synthesised wrapper struct, and scalar
-   and sub-record inners render inline (rather than as an extern setter param
-   typed [UINT8[:byte-size-single-element-array]], which is invalid 3D).
-   [generate_c] runs [3d.exe] and raises if the .3d is rejected, so this is the
-   regression guard. *)
+(* A [nested ~size] or [nested_at_most] field: byte-span and enum inners go
+   through a synthesised wrapper struct, scalar and sub-record inners render
+   inline, since an extern setter parameter typed
+   [UINT8[:byte-size-single-element-array]] is not valid 3D. *)
 let test_nested_field_projects () =
   Gate.needs_3d_exe ();
   begin
@@ -300,10 +289,10 @@ let test_nested_field_projects () =
       (Sys.file_exists (Filename.concat dir "NestedProj.c"))
   end
 
-(* Each half of a codec mixing binary and DER is checked by its own backend:
-   EverParse verifies the 3D of the binary record holding DER, whose DER value
-   is a byte region of its declared size, under an optional too, and of the
-   binary codec a DER value holds under a containing. *)
+(* Each half of a codec mixing binary and DER is checked by its own backend.
+   3d.exe verifies the binary record holding a DER value, which projects as a
+   byte region of its declared size (also under an optional), and the binary
+   codec a DER value holds under [containing]. *)
 let test_der_regions_project () =
   Gate.needs_3d_exe ();
   let framed = Asn1_modules.framed in
@@ -353,13 +342,10 @@ let test_keyword_field_escaped () =
   Alcotest.(check bool) "match_ field" true (contains out "match_");
   Alcotest.(check bool) "type_ field" true (contains out "type_")
 
-(* KaRaMeL pretty-prints an extern declaration to a column budget, so a schema
-   name long enough to push the declaration past it lands [extern void] on one
-   line and the symbol it introduces on the next. Both layouts have to read, and
-   a header holding no declaration at all has to say so by name: pairing the
-   symbols off against the schema's setters is what fails otherwise, from a call
-   site that cannot tell which file came up short. Fabricate the header rather
-   than shell out, so this runs in the lanes with no EverParse. *)
+(* KaRaMeL wraps an extern declaration at a column budget, so a long schema
+   name puts [extern void] and the symbol on two lines. Both layouts parse,
+   and a header with no declaration is refused by its name. The header is
+   written here, so the test needs no EverParse. *)
 let test_extern_names_wrapped () =
   let base = "Smp27bits15u16belsbbits15u16belsbbits15u16belsbbits15u1" in
   let schema =
@@ -411,10 +397,10 @@ let test_extern_names_wrapped () =
         "the failure names the header it could not read" true
         (contains msg (base ^ "_ExternalAPI.h"))
 
-(* Since v2026.10, EverParse does not declare the extern setters in the order
-   the schema references them, and it CamelCases a snake-case schema name in
-   them. Each setter of the visitor takes the declared name equal to its own up to
-   case and underscores, and with it its own value type. *)
+(* EverParse declares the extern setters in its own order and CamelCases a
+   snake_case schema name in them. Each setter of the visitor takes the
+   declaration whose name equals its own up to case and underscores, and with
+   it its value type. *)
 let test_extern_names_by_name () =
   let schema =
     Wire.Private.Everparse.Raw.project_struct ~mode:`Ffi
@@ -454,9 +440,9 @@ let test_extern_names_by_name () =
               c_type)))
     setters
 
-(* Since v2026.11, the [_ExternalAPI.h] EverParse writes only includes the
-   module's header, which F* writes and which declares the extern setters. Each
-   setter takes its name from the header the include names. *)
+(* The [_ExternalAPI.h] EverParse writes may only include the module's
+   header, which F* writes and which declares the extern setters. Each setter
+   then takes its name from the header the include names. *)
 let test_extern_names_through_include () =
   let schema =
     Wire.Private.Everparse.Raw.project_struct ~mode:`Ffi
@@ -494,10 +480,10 @@ let test_extern_names_through_include () =
            (Fmt.str "void %s(WIRECTX *ctx, uint32_t idx, %s v)" name c_type)))
     setters
 
-(* EverParse v2026.10 lowercases the run after a digit in a setter's C name
-   ([RenamedSetU16be]) and v2026.11 keeps the 3D name ([RenamedSetU16BE]).
-   [_Fields.h] maps each 3D name the C does not use to the C name, so a visitor
-   written with the 3D names builds against the C of either release. *)
+(* Some EverParse releases lowercase the run after a digit in a setter's C
+   name ([RenamedSetU16be]) and others keep the 3D name ([RenamedSetU16BE]).
+   [_Fields.h] maps each 3D name the C does not use to the C name, so a
+   visitor written with the 3D names builds against either. *)
 let test_fields_header_aliases () =
   let schema =
     Wire.Private.Everparse.Raw.project_struct ~mode:`Ffi
