@@ -71,8 +71,6 @@ let generate_frames n =
   done;
   (buf, !total_pkts)
 
-(* Each header is checked once, then the fields the walk needs read from its
-   view. *)
 (* The packets of the frame at [base], whose first header pointer is [fhp]. *)
 let walk_packets buf base ~fhp on_packet =
   let data_start = base + hdr in
