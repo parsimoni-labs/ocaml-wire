@@ -45,32 +45,15 @@ module Codec = struct
     in
     go 0 fields
 
-  (* Each field's positive sample applied to the partial builder, in
-     [Wire.Codec.v]'s order, its bytes accumulated. *)
-  let rec positives_of : type f r.
-      f -> bytes list -> (f, r) fields -> (r * bytes) Alcobar.gen =
-   fun partial bytes_acc fields ->
+  (* The record value of each field's positive sample applied to the partial
+     builder, in [Wire.Codec.v]'s order. *)
+  let rec positives_of : type f r. f -> (f, r) fields -> r Alcobar.gen =
+   fun partial fields ->
     match fields with
-    | [] ->
-        let concat =
-          let total =
-            List.fold_left (fun n b -> n + Bytes.length b) 0 bytes_acc
-          in
-          let out = Bytes.create total in
-          let _ =
-            List.fold_left
-              (fun off b ->
-                let n = Bytes.length b in
-                Bytes.blit b 0 out off n;
-                off + n)
-              0 (List.rev bytes_acc)
-          in
-          out
-        in
-        Alcobar.const (partial, concat)
+    | [] -> Alcobar.const partial
     | f :: rest ->
-        Alcobar.dynamic_bind f.gen.positive (fun (v, bytes) ->
-            positives_of (partial v) (bytes :: bytes_acc) rest)
+        Alcobar.dynamic_bind f.gen.positive (fun (v, _) ->
+            positives_of (partial v) rest)
 
   let rec random_of : type f r. (f, r) fields -> bytes Alcobar.gen = function
     | [] -> Alcobar.const Bytes.empty
@@ -164,8 +147,8 @@ module Codec = struct
     let env_strategy = combine_env_strategies (field_envs fields) in
     let positive =
       Alcobar.map
-        Alcobar.[ positives_of builder [] fields ]
-        (fun (v, _concat) ->
+        Alcobar.[ positives_of builder fields ]
+        (fun v ->
           let env =
             Option.map
               (fun (s : env_strategy) -> s.positive (Wire.Codec.env codec))
