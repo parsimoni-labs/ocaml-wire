@@ -27,11 +27,17 @@ let accessor ~target ~maps ~known ~name (f : field) =
           ( Get (map_of f, "dec"),
             [ (Lab "at", plus off f.offset); (Pos, map_raw ~target w f) ] )
   in
+  let at = (match f.store with Bits _ -> "" | _ -> "the ") ^ Doc.where f in
+  let map =
+    match f.map with
+    | Some path -> ", read through " ^ Doc.code target path
+    | None -> ""
+  in
   of_view ~known ~ret:(value_ty target ~maps f)
     ~attrs:(Inline_always :: (if boxed f then [] else [ Ir.Zero_alloc ]))
     ~doc:
-      (if target.rustdoc then Fmt.str "The field `%s` of the record." f.name
-       else Fmt.str "[%s v] is the field [%s] of the record [v]." name name)
+      (if target.rustdoc then String.capitalize_ascii at ^ map ^ "."
+       else Fmt.str "[%s v] is %s of [v]%s." name at map)
     name value
 
 let fits = function 1 -> "1 bit" | n -> Fmt.str "%d bits" n
