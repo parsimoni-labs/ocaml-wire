@@ -310,6 +310,7 @@
  (modules
   test
   test_wire_ocaml
+  test_numbers
   test_oxcaml
   test_view_module
   test_writer
