@@ -1,6 +1,5 @@
-(* Tests for UInt64: unsigned 64-bit get/set over bytes. Values above 2^63 - 1
-   are written as [Int64] literals and compared through [to_int64]: they have no
-   [int] literal on any target, and the carrier reads them as negative. *)
+(* Values over [Int64.max_int] are [Int64] literals compared through
+   [to_int64], as no [int] literal spells them. *)
 
 open Wire
 
@@ -17,7 +16,6 @@ let test_roundtrip_be () =
   check_roundtrip "be roundtrip" ~set:UInt64.set_be ~get:UInt64.be
     0xFEDC_BA98_7654_3210L
 
-(* Pin the wire byte order so the read and write paths cannot drift apart. *)
 let test_byte_layout () =
   let buf = Bytes.of_string "\x01\x02\x03\x04\x05\x06\x07\x08" in
   Alcotest.(check int64)
@@ -41,8 +39,7 @@ let test_boundaries () =
       check_roundtrip "be" ~set:UInt64.set_be ~get:UInt64.be v)
     Int64.[ zero; one; 0xFFFFL; max_int; min_int; minus_one; add min_int one ]
 
-(* Every bit pattern is a legal value here, so [of_int64] is total and there is
-   no range to refuse. The ends are the two the carrier reads as negative. *)
+(* Every bit pattern is a value, so [of_int64] is total. *)
 let test_bounds () =
   Alcotest.(check int64) "zero" 0L (UInt64.to_int64 UInt64.zero);
   Alcotest.(check int64)
@@ -59,9 +56,7 @@ let test_pp_unsigned () =
   Alcotest.(check string) "max_int" "18446744073709551615" (pp (-1L));
   Alcotest.(check string) "ends in zero" "18446744073709551610" (pp (-6L))
 
-(* [v] refuses a negative number instead of reinterpreting it as the large
-   value its two's complement spells; [of_int64] is where a bit pattern is
-   reinterpreted on purpose. *)
+(* [v] refuses a negative number; [of_int64] reinterprets a bit pattern. *)
 let test_v_refuses_negative () =
   List.iter
     (fun n ->
@@ -81,8 +76,6 @@ let test_v_refuses_negative () =
     "v_opt 7" (Some 7)
     (Option.map UInt64.to_int (UInt64.v_opt 7))
 
-(* [to_int_opt] answers whether the native int held the value, so a caller that
-   must not silently drop bits has something total to ask. *)
 let test_to_int_opt () =
   Alcotest.(check (option int))
     "zero fits" (Some 0)
@@ -94,10 +87,8 @@ let test_to_int_opt () =
     "max_int fits" (Some max_int)
     (UInt64.to_int_opt (UInt64.v max_int))
 
-(* [UInt64.compare] is the order of the field, which is unsigned:
-   0xFFFF_FFFF_FFFF_FFFF is its largest value, not its smallest. The carrier
-   disagrees on every target, not just narrow ones: [Int64.compare] reads the
-   top bit as a sign, so it ranks the largest value here below zero. *)
+(* [UInt64.compare] is unsigned, where [Int64.compare] on the carrier reads
+   the top bit as a sign. *)
 let test_compare_is_unsigned () =
   let u = UInt64.of_int64 in
   let gt name a b =

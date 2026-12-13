@@ -1,7 +1,6 @@
-(* Tests for UInt32: unsigned 32-bit get/set over bytes. Values with bit 31
-   set are written as [Int32] literals and compared through [to_int32]: an
-   int literal would itself truncate on a narrow-int target (wasm_of_ocaml,
-   js_of_ocaml), and these tests run there too. *)
+(* Values with bit 31 set are [Int32] literals compared through [to_int32],
+   as an int literal truncates on a narrow-int target (js_of_ocaml,
+   wasm_of_ocaml), where these tests also run. *)
 
 open Wire.Private
 
@@ -19,9 +18,8 @@ let test_roundtrip_be () =
 let test_v_refuses_out_of_range () =
   Alcotest.(check int) "in range" 0xFF (UInt32.to_int (UInt32.v 0xFF));
   Alcotest.(check int) "identity" 42 (UInt32.to_int (UInt32.v 42));
-  (* [-1] used to become the all-ones uint32. Turning a number the field cannot
-     hold into a legal one is the coercion this refuses; reinterpreting a bit
-     pattern is what [of_int32] is for. *)
+  (* [v] refuses a number the field cannot hold; [of_int32] reinterprets a
+     bit pattern. *)
   Alcotest.(check int32)
     "of_int32 (-1) is all-ones" (-1l)
     (UInt32.to_int32 (UInt32.of_int32 (-1l)));
@@ -52,7 +50,6 @@ let test_v_refuses_out_of_range () =
     "mask32 low 32 bits" 0xFFFF_FFFFL
     (Int64.logand (Int64.of_int UInt32.mask32) 0xFFFF_FFFFL)
 
-(* Pin the wire byte order so the read/write paths cannot drift. *)
 let test_byte_layout () =
   let buf = Bytes.of_string "\x01\x02\x03\x04" in
   Alcotest.(check int) "le read" 0x04030201 (UInt32.to_int (UInt32.le buf 0));
@@ -63,8 +60,7 @@ let test_byte_layout () =
   UInt32.set_be out 0 (UInt32.v 0x01020304);
   Alcotest.(check string) "be write" "\x01\x02\x03\x04" (Bytes.to_string out)
 
-(* A value with bit 31 set keeps it: its int32 bit pattern survives even where a
-   native int could not hold it. This is the TCP sequence number that regressed. *)
+(* A value with bit 31 set keeps it, even where a native int cannot hold it. *)
 let test_high_bit () =
   let buf = Bytes.create 4 in
   UInt32.set_be buf 0 (UInt32.of_int32 0xA695_853Bl);
@@ -79,11 +75,8 @@ let test_boundaries () =
       check_roundtrip "be" ~set:UInt32.set_be ~get:UInt32.be v)
     [ 0x0l; 0x1l; 0xFFFFl; 0x1_0000l; 0x7FFF_FFFFl; 0x8000_0000l; 0xFFFF_FFFFl ]
 
-(* [UInt32.compare] is the order of the field, which is unsigned: 0xFFFFFFFF is
-   its largest value. The carrier does not agree on every target. Where the
-   native [int] is narrower than 32 bits [Optint] is [include Int32], so an
-   inherited comparison is signed and puts 0xFFFFFFFF below 1, reversing the
-   order under wasm_of_ocaml while staying right on native. *)
+(* [UInt32.compare] is unsigned on every target, where the native int is
+   narrower than 32 bits too and the [Optint] carrier is a signed [Int32]. *)
 let test_compare_is_unsigned () =
   let u = UInt32.of_int32 in
   let gt name a b =

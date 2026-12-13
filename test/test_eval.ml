@@ -1,9 +1,3 @@
-(* Tests for Eval: expression evaluator and value-to-int conversion.
-
-   The historical [bind]/[get]/[action]/[set_pos] tests are gone -- the
-   String-Map context machinery they exercised was retired when struct
-   decoding moved to the [Wire.Private.validator_of_struct] int-array kernel. *)
-
 open Wire.Private
 
 let test_int_of () =
@@ -21,10 +15,8 @@ let test_int_of () =
     (Eval.int_of Types.uint64be (Wire.UInt64.of_int64 0xFFFF_FFFF_FFFF_FFFFL));
   Alcotest.(check (option int)) "unit" None (Eval.int_of Types.Unit ())
 
-(* [to_int] returns the same value as [int_of] on the representable cases,
-   but where [int_of] returns [None] it fails instead of silently coercing to 0:
-   an out-of-range 64-bit value stops at [Value_out_of_range], and
-   a non-integer type is a schema error that raises [Invalid_argument]. *)
+(* Where [int_of] answers [None], [to_int] fails: [Value_out_of_range] on a
+   64-bit value over [max_int], [Invalid_argument] on a non-integer type. *)
 let raises_out_of_range name f =
   match f () with
   | _ -> Alcotest.failf "%s: expected a parse error, got a value" name
@@ -60,8 +52,6 @@ let test_to_int_ok () =
     (Eval.to_int Types.uint64be (Wire.UInt64.v max_int))
 
 let test_to_int_overflow () =
-  (* Adversarial 64-bit lengths that do not fit a native int must fail the
-     parse rather than be read as 0. *)
   raises_out_of_range "uint64 all-ones" (fun () ->
       Eval.to_int Types.uint64be (Wire.UInt64.of_int64 0xFFFF_FFFF_FFFF_FFFFL));
   raises_out_of_range "uint64 = 2^63" (fun () ->
@@ -134,9 +124,8 @@ let test_cast_u16 () =
   Alcotest.(check int) "cast U16" 0x5678 v
 
 let test_cast_u32 () =
-  (* The operand does not fit a narrow int, so it is built at run time, and
-     the expectation derives from the same mask the cast applies: the low 32
-     bits on a wide int, the documented no-op where the int is narrower. *)
+  (* Built at run time, as the literal does not fit a 32-bit int; where the
+     int is that narrow the cast keeps every bit. *)
   let big = Int64.to_int 0x1_2345_6789L in
   let v = Eval.expr Eval.empty (Types.Cast (`U32, Types.Int big)) in
   Alcotest.(check int) "cast U32" (big land Wire.Private.UInt32.mask32) v

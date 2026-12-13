@@ -1,14 +1,7 @@
-(* Tests for SInt8, the signed 8-bit carrier behind [int8]. The range lives in
-   the type, so what is left to check is the constructor's refusal and the byte
-   layout: every value of the type is one a signed byte holds, and no encoder
-   downstream has to ask again. *)
-
 open Wire
 
-(* [v] refuses a number the field cannot hold rather than masking it to a legal
-   one the caller did not mean: 200 masks to a perfectly good -56 that no
-   decoder, [validate] or generated C validator could tell from the number the
-   caller wrote. *)
+(* [v] refuses a number the field cannot hold rather than mask it to a legal
+   one the caller did not write. *)
 let test_v_refuses_out_of_range () =
   List.iter
     (fun n ->
@@ -47,8 +40,7 @@ let test_roundtrip () =
       (SInt8.to_int (SInt8.get buf 0))
   done
 
-(* Pin the byte so the read and write paths cannot drift apart: a pattern with
-   the top bit set is the negative number it spells, not the unsigned one. *)
+(* A byte with the top bit set reads as a negative number. *)
 let test_byte_layout () =
   Alcotest.(check int)
     "0xFE reads -2" (-2)

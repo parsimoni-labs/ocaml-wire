@@ -56,9 +56,7 @@ let test_no_constraint () =
   | None -> ()
   | Some _ -> Alcotest.fail "expected no constraint"
 
-(* ref on non-int fields: bool, mapped, uint64. The expression is always
-   Ref (I, name) -- the type system no longer restricts the field's OCaml
-   type. *)
+(* [Field.ref] is [Ref (I, name)] whatever the OCaml type of the field. *)
 
 let test_ref_bool_field () =
   let f = Field.v "Flag" (Types.bool Types.uint8) in
@@ -114,9 +112,8 @@ let test_int64_rejects_field_without_int64_slot () =
           : Wire.UInt8.t Field.t))
 
 let test_int64_accepts_map_over_uint64 () =
-  (* A map over uint64 keeps its int64 slot: [build_populate] fills it with the
-     raw pre-map wire value, so an int64 self-constraint over the raw word is
-     well defined and is accepted (unlike a map over uint8). *)
+  (* A map over [uint64] keeps the int64 slot of its wire value, so an int64
+     constraint on itself is accepted, as it is not over [uint8]. *)
   let mapped =
     Types.map
       (fun v -> Int64.neg (Wire.UInt64.to_int64 v))

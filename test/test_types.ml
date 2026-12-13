@@ -1,5 +1,3 @@
-(* Tests for Types: internal representation, exercised through Wire.Private. *)
-
 open Wire.Private
 
 let test_field_wire_size () =
@@ -20,8 +18,8 @@ let test_struct_name () =
   let s = Types.struct_ "Foo" [ Types.field "x" Types.uint8 ] in
   Alcotest.(check string) "name" "Foo" (Types.struct_name s)
 
-(* Generated code raises through wire.runtime, without wire: a codec's caller
-   must catch what it raises as the codec's own error, with the same value. *)
+(* Generated code raises the errors of wire.runtime, which a caller catches as
+   the codec's own, with the same value. *)
 let test_runtime_errors () =
   let e =
     {

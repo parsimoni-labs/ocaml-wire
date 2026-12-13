@@ -1,8 +1,6 @@
-(* Tests for UInt63, the carrier [uint size] decodes into. Widths are built
-   from [Int64] literals and compared through [Optint.Int63.to_int64]: a
-   7-byte maximum written as an int literal would itself truncate on a
-   narrow-int target (wasm_of_ocaml, js_of_ocaml), and these tests run there
-   too. *)
+(* Widths are [Int64] literals compared through [Optint.Int63.to_int64], as a
+   7-byte int literal truncates on a narrow-int target (js_of_ocaml,
+   wasm_of_ocaml), where these tests also run. *)
 
 open Wire
 
@@ -23,10 +21,8 @@ let refuses name ~size v =
 let test_v_identity () =
   Alcotest.(check int) "identity" 42 (UInt63.to_int (UInt63.v 42))
 
-(* The carrier is wider than every width it serves -- seven bytes need 56 bits,
-   the carrier holds 62 -- so the widest value of each width passes the encode
-   guard untouched. The first value past it is refused rather than truncated to
-   a legal smaller number the wire cannot be told apart from. *)
+(* The widest value of each width passes the encode guard, and the next one is
+   refused rather than truncated. *)
 let test_check_encode_widths () =
   List.iter
     (fun size ->
@@ -38,15 +34,12 @@ let test_check_encode_widths () =
         (of_int64 (Int64.add widest 1L)))
     sizes
 
-(* A negative value would reach the wire as its low bytes, a legal positive
-   number of that width. *)
+(* A negative value is refused rather than written as its low bytes. *)
 let test_check_encode_rejects_negative () =
   List.iter
     (fun size -> refuses (Fmt.str "uint(%d) <- -1" size) ~size (of_int64 (-1L)))
     sizes
 
-(* [v] refuses a negative number instead of reinterpreting it; [v_opt] says
-   so with [None]. *)
 let test_v_rejects_negative () =
   (match UInt63.v (-1) with
   | _ -> Alcotest.fail "UInt63.v (-1): expected Invalid_argument"

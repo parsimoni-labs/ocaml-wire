@@ -1,11 +1,8 @@
-(* Tests for Param module: typed parameter handles, runtime environments, and
-   decode-time semantics. *)
-
 open Wire
 open Wire.Private.Everparse.Raw
 open Test_helpers
 
-(* -- Param.input / Param.output / Param.decl -- *)
+(* Param.input / Param.output / Param.decl *)
 
 let contains ~sub s = Re.execp (Re.compile (Re.str sub)) s
 let err_parse fmt = Fmt.kstr (fun message -> Error message) fmt
@@ -14,7 +11,6 @@ let string_error = function
   | Ok value -> Ok value
   | Error error -> err_parse "%a" Error.pp error
 
-(* Render a one-field struct carrying [p] to 3D for substring assertions. *)
 let render_param_3d p =
   to_3d
     (module_
@@ -32,7 +28,7 @@ let test_output_spec () =
   Alcotest.(check bool) "contains mutable" true (contains ~sub:"mutable" output);
   Alcotest.(check bool) "contains out" true (contains ~sub:"out" output)
 
-(* -- Param.bind / Param.get / Param.env -- *)
+(* Param.bind / Param.get / Param.env *)
 
 let test_input_binding () =
   let p = Param.input "limit" uint8 in
@@ -125,8 +121,8 @@ let test_int64_input_binding_range () =
          (-1L, false);
          (Int64.min_int, false);
        ]);
-  (* 3D reads an [int64] parameter as a [UINT64]: a negative one is over
-     [max_int], as a [uint64] with its top bit set is. *)
+  (* 3D reads an [int64] parameter as a [UINT64], so a negative one is over
+     [max_int]. *)
   check int64be
     [
       (0L, true);
@@ -137,9 +133,8 @@ let test_int64_input_binding_range () =
       (Int64.min_int, false);
     ]
 
-(* A negative [int64] has one integer view, the one 3D reads from its eight
-   bytes: the unsigned bit pattern, which no native int holds. A constraint
-   compares those bits, and a parameter cannot be bound to one. *)
+(* A constraint compares a negative [int64] as 3D reads it, its unsigned bit
+   pattern, which no native int holds, so no parameter can be bound to it. *)
 let test_negative_int64 () =
   let x =
     Field.v "x" int64be ~where:(fun x -> Expr.(Field.int64 x = int64 (-1L)))
@@ -207,14 +202,12 @@ let test_output_binding () =
   in
   let c = Codec.v "OutputBinding" (fun x -> x) Codec.[ (cf_x $ fun r -> r) ] in
   let env = Codec.env c in
-  (* output param starts at 0 *)
   Alcotest.(check int) "initial value" 0 (UInt8.to_int (Param.get env out));
-  (* after decode, output param is written by the action *)
   let buf = Bytes.of_string "\x07" in
   ignore (decode_ok (Codec.decode ~env c buf ~off:0));
   Alcotest.(check int) "after decode" 7 (UInt8.to_int (Param.get env out))
 
-(* -- Input param visible to constraints (via Codec) -- *)
+(* Input param visible to constraints (via Codec) *)
 
 type bounded_record = { x : UInt8.t }
 
@@ -225,16 +218,14 @@ let test_input_param_constraint () =
     Field.v "x" ~where:(fun _ -> Expr.(Field.ref f_x <= Param.expr limit)) uint8
   in
   let c = Codec.v "Bounded" (fun x -> { x }) Codec.[ (cf_x $ fun r -> r.x) ] in
-  (* limit=10, x=5: passes *)
   let buf = Bytes.of_string "\x05" in
   let env = Codec.env c |> Param.bind limit (UInt8.v 10) in
   let r = decode_ok (Codec.decode ~env c buf ~off:0) in
   Alcotest.(check int) "x" 5 (UInt8.to_int r.x);
-  (* limit=3, x=5: fails *)
   let env = Codec.env c |> Param.bind limit (UInt8.v 3) in
   expect_constraint_fail (Codec.decode ~env c buf ~off:0)
 
-(* -- Output param written by action (via Codec) -- *)
+(* Output param written by action (via Codec) *)
 
 let test_output_param_action () =
   let out = Param.output "out" uint8 in
@@ -265,7 +256,7 @@ let test_output_param_computed () =
   ignore (decode_ok (Codec.decode ~env c buf ~off:0));
   Alcotest.(check int) "out" 42 (UInt16.to_int (Param.get env out))
 
-(* -- A field constraint over a parameter (via Codec) -- *)
+(* A field constraint over a parameter (via Codec) *)
 
 type bounded_value = { bv_value : UInt16.t }
 
@@ -280,7 +271,6 @@ let test_where_clause_pass () =
       (fun value -> { bv_value = value })
       Codec.[ (cf_value $ fun r -> r.bv_value) ]
   in
-  (* max_val=100, value=50: passes *)
   let buf = Bytes.of_string "\x00\x32" in
   let env = Codec.env c |> Param.bind max_val (UInt16.v 100) in
   let r = decode_ok (Codec.decode ~env c buf ~off:0) in
@@ -297,7 +287,6 @@ let test_where_clause_fail () =
       (fun value -> { bv_value = value })
       Codec.[ (cf_value $ fun r -> r.bv_value) ]
   in
-  (* max_val=10, value=50: the constraint fails *)
   let buf = Bytes.of_string "\x00\x32" in
   let env = Codec.env c |> Param.bind max_val (UInt16.v 10) in
   match Codec.decode ~env c buf ~off:0 with
@@ -306,9 +295,8 @@ let test_where_clause_fail () =
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
 
 let test_bind_by_name () =
-  (* [bind_by_name] binds an input param by name, without the typed handle, and
-     drives the field constraint exactly as the typed [bind] does. Used by the
-     differential harness, which has the codec but not the param handles. *)
+  (* [bind_by_name] drives a constraint as the typed [bind] does, for a caller
+     that has the codec but not the param handles. *)
   let max_val = Param.input "max_val" uint16be in
   let cf_value =
     Field.v "value" uint16be ~where:(fun v ->
@@ -320,18 +308,16 @@ let test_bind_by_name () =
       Codec.[ (cf_value $ fun r -> r.bv_value) ]
   in
   let buf = Bytes.of_string "\x00\x32" in
-  (* max_val=100 (>= 50): accepts *)
   let env = Codec.env c |> Wire.Private.Param.bind_by_name "max_val" 100 in
   Alcotest.(check int)
     "value" 50
     (UInt16.to_int (decode_ok (Codec.decode ~env c buf ~off:0)).bv_value);
-  (* max_val=10 (< 50): the constraint fails *)
   let env = Codec.env c |> Wire.Private.Param.bind_by_name "max_val" 10 in
   (match Codec.decode ~env c buf ~off:0 with
   | Ok _ -> Alcotest.fail "expected where failure"
   | Error { Error.kind = Constraint_failed { which = Field; _ }; _ } -> ()
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e);
-  (* an unreferenced name is a no-op, not an error *)
+  (* A name the codec does not declare is ignored. *)
   let env =
     Codec.env c
     |> Wire.Private.Param.bind_by_name "nope" 7
@@ -341,7 +327,7 @@ let test_bind_by_name () =
     "ignores unknown name" 50
     (UInt16.to_int (decode_ok (Codec.decode ~env c buf ~off:0)).bv_value)
 
-(* -- Mixed input + output params (via Codec) -- *)
+(* Mixed input + output params (via Codec) *)
 
 type mixed_record = { a : UInt8.t; b : UInt8.t }
 
@@ -368,16 +354,14 @@ let test_mixed_params () =
       (fun a b -> { a; b })
       Codec.[ (cf_a $ fun r -> r.a); (cf_b $ fun r -> r.b) ]
   in
-  (* a=10, b=20 => out_sum=30, max_val=50 => 30 <= 50: OK *)
   let buf = Bytes.of_string "\x0A\x14" in
   let env = Codec.env c |> Param.bind max_val (UInt8.v 50) in
   ignore (decode_ok (Codec.decode ~env c buf ~off:0));
   Alcotest.(check int) "out_sum" 30 (UInt16.to_int (Param.get env out_sum));
-  (* a=10, b=20 => out_sum=30, max_val=20 => 30 > 20: FAIL *)
   let env = Codec.env c |> Param.bind max_val (UInt8.v 20) in
   expect_constraint_fail (Codec.decode ~env c buf ~off:0)
 
-(* -- Codec.decode ~env:params with -- *)
+(* Codec.decode ~env *)
 
 type record_with_param = { x : UInt8.t }
 
@@ -419,7 +403,7 @@ let test_codec_param_where_fail () =
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
   | Ok _ -> Alcotest.fail "expected decode failure"
 
-(* -- 3D rendering -- *)
+(* 3D rendering *)
 
 let test_3d_rendering () =
   let limit = Param.input "limit" uint16be in
@@ -444,8 +428,8 @@ let test_3d_rendering () =
   Alcotest.(check bool)
     "contains mutable UINT32BE *out" true
     (Re.execp (Re.compile (Re.str "mutable")) output);
-  (* The struct-level [where] referencing fields is lowered to a field-level
-     [{ ... }] constraint -- 3D's struct [where] only sees parameters. *)
+  (* A struct [where] over fields becomes a field constraint, as 3D's struct
+     [where] reads only parameters. *)
   Alcotest.(check bool)
     "contains lowered where expression" true
     (Re.execp (Re.compile (Re.str "x <= limit")) output);
@@ -456,7 +440,7 @@ let test_3d_rendering () =
     "contains entrypoint" true
     (Re.execp (Re.compile (Re.str "entrypoint")) output)
 
-(* -- No params (default behavior) -- *)
+(* No params (default behavior) *)
 
 let test_no_params () =
   let s = struct_ "Simple" [ field "x" uint8 ] in
@@ -464,7 +448,7 @@ let test_no_params () =
     (Wire.Private.(validate_struct (validator_of_struct s))
        (Bytes.of_string "\x42") 0)
 
-(* -- Param-driven size -- *)
+(* Param-driven size *)
 
 type param_size_record = { data : string; tag : UInt8.t }
 
@@ -492,7 +476,6 @@ let test_param_size_decode () =
   Alcotest.(check int) "tag" 0xFF (UInt8.to_int r.tag)
 
 let test_param_size_different_sizes () =
-  (* Same codec, different param values *)
   let env2 =
     Codec.env param_size_codec |> Param.bind ps_size_param (UInt8.v 2)
   in
@@ -513,9 +496,8 @@ let test_param_size_different_sizes () =
   Alcotest.(check int) "tag 8" 0xBB (UInt8.to_int r8.tag)
 
 let test_param_size_bind_by_name () =
-  (* A param-driven size resolves through the field reader (the cell), not the
-     [where]/constraint path. [bind_by_name] must drive it exactly as the typed
-     [bind] does, otherwise the size reads as 0 and the field is truncated. *)
+  (* [bind_by_name] also drives a size, which the field reader reads, not the
+     constraint path. *)
   let env =
     Codec.env param_size_codec |> Wire.Private.Param.bind_by_name "data_size" 4
   in
@@ -525,7 +507,6 @@ let test_param_size_bind_by_name () =
   let r = decode_ok (Codec.decode ~env param_size_codec buf ~off:0) in
   Alcotest.(check string) "data" "ABCD" r.data;
   Alcotest.(check int) "tag" 0xFF (UInt8.to_int r.tag);
-  (* same codec, a different bound size *)
   let env2 =
     Codec.env param_size_codec |> Wire.Private.Param.bind_by_name "data_size" 2
   in
@@ -537,20 +518,16 @@ let test_param_size_bind_by_name () =
   Alcotest.(check int) "tag 2" 0xAA (UInt8.to_int r2.tag)
 
 let test_decode_rejects_unbound_param () =
-  (* An input param that drives a field size must be bound before decode, the
-     same precondition encode enforces. Decoding without an env, or with an env
-     that left the param unbound, would resolve the size to 0 and silently
-     truncate the field, so decode raises [Invalid_argument] up front. *)
+  (* Decode, as encode, refuses an env that leaves a size param unbound,
+     rather than read the size as 0. *)
   let buf = Bytes.create 5 in
   Bytes.blit_string "ABCD" 0 buf 0 4;
   Bytes.set_uint8 buf 4 0xFF;
-  (* no env at all *)
   Alcotest.check_raises "decode without env"
     (Invalid_argument
        "Codec.decode: codec ParamSize has input params; pass ?env (e.g. \
         [Codec.env c |> Param.bind p N]).") (fun () ->
       match Codec.decode param_size_codec buf ~off:0 with Ok _ | Error _ -> ());
-  (* env present but the param left unbound *)
   let env = Codec.env param_size_codec in
   Alcotest.check_raises "decode with unbound param"
     (Invalid_argument
@@ -619,9 +596,7 @@ let test_param_size_reentrant_codec () =
     (UInt8.to_int tag, data)
 
 let test_param_size_in_casetype () =
-  (* Casetype dispatch must preserve the outer encode context when its selected
-     body is an embedded codec. Otherwise the inner parameter lookup falls back
-     to the unbound sentinel and a param-sized byte field rejects its value. *)
+  (* A casetype passes the env on to the embedded codec its case selects. *)
   let size_p = Param.input "case_size" uint8 in
   let inner =
     Codec.v "ParamCaseBody" Fun.id
@@ -649,8 +624,8 @@ let test_param_size_in_casetype () =
     | Error error -> err_parse "%a" Error.pp error)
 
 let test_param_through_typ_wrappers () =
-  (* Fixed-size_p typ wrappers use the scalar fast path. That path must carry the
-     outer context through to an embedded codec's parameterized constraint. *)
+  (* A [map] and an [optional] around an embedded codec pass the env on to its
+     constraint. *)
   let limit = Param.input "wrapped_limit" uint8 in
   let value =
     Field.v "value" uint8 ~where:(fun v ->
@@ -669,7 +644,7 @@ let test_param_through_typ_wrappers () =
   Codec.encode ~env outer (Some (UInt8.v 45)) buf ~off:0;
   Alcotest.(check bytes) "encoded wrapped codec" (Bytes.of_string "\x2d") buf
 
-(* -- Concurrent decode -- *)
+(* Concurrent decode *)
 
 type barrier = {
   parties : int;
@@ -692,11 +667,9 @@ let await barrier =
     done
 
 let test_multi_domain_decode () =
-  (* The mapped fields rendezvous during validation, after their values have
-     been read but before they are written into the codec's scratch slots. If
-     two domains share that scratch, one domain must either fail [b = a] or
-     copy the other domain's output parameter. Independent scratch and eval
-     contexts let both decodes complete with their own values. *)
+  (* Two domains decode the same codec and meet at a barrier between reading
+     the fields and storing them, so a scratch state shared between the
+     decodes would fail [b = a] or mix their output params. *)
   let validation_barrier = barrier 2 in
   let synchronized_uint8 =
     map uint8 ~decode:Fun.id ~encode:(fun value ->
@@ -781,7 +754,7 @@ let test_slice_navigation_with_parameters () =
       | exception Invalid_argument _ -> ())
     [ Codec.env codec; Codec.env (Codec.v "Other" () []) ]
 
-(* -- Suite -- *)
+(* Suite *)
 
 let suite =
   ( "param",
