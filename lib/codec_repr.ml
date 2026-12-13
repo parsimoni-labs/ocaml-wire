@@ -40,26 +40,13 @@ let rec slots_cells table i =
     in
     if Atomic.compare_and_set table a b then b else slots_cells table i
 
-(* A per-domain [slots] scratch. The validators and decoders below reuse one
-   scratch across calls to stay allocation-free, but a codec value is shared
-   across domains, so a single shared scratch lets two domains decoding at once
-   overwrite each other's fields. A misparsed segment is then dropped, which in
-   a TCP stack pinned one flow per core stalls that flow. Per-domain scratch
-   keeps the reuse and drops the sharing: a decode performs no effects, so
-   cooperative fibers never interleave mid-decode. Preemptive systhreads sharing
-   a domain must still not decode one codec at once.
-
-   The scratch hangs off the validator and is indexed by [Domain.self_index ()],
-   rather than living in [Domain.DLS] under a key minted here. A DLS key is
-   drawn from a global counter and a domain sizes its DLS array from that
-   counter, so one key per compiled validator made the first DLS read on a fresh
-   domain cost a word per validator the program ever built, charged even to
-   domains that never decode. [self_index] is dense over live domains instead,
-   so the array here is bounded by the domains actually running.
-
-   An index is reused once its domain terminates, handing the new occupant the
-   old scratch. That is sound because every caller clears the scratch on entry,
-   and two live domains never share an index. *)
+(* A per-domain [slots] scratch: the decoders reuse one scratch across calls,
+   and a codec is shared across domains. A decode performs no effects, so
+   fibers never interleave mid-decode, but systhreads sharing a domain must not
+   decode one codec at once. The scratch is indexed by [Domain.self_index ()],
+   which is dense over live domains, rather than kept under a [Domain.DLS] key,
+   since every DLS key grows the DLS array of every domain. A reused index
+   hands a new domain the old scratch, which every caller clears on entry. *)
 let domain_local_slots n =
   let table = Atomic.make [||] in
   fun () ->
@@ -76,12 +63,9 @@ let set_int_slot s idx v = s.ints.(idx) <- v
 let set_int64_slot s idx v = s.int64s.(idx) <- v
 
 (* The absolute offset of a field that failed at a fixed offset: the record's
-   [base] plus the field's own offset inside it. [Types.parse_error] promises
-   [at] is "the absolute byte offset of the failing field", so a caller that
-   locates the field from [at] reads or rewrites the wrong bytes for every field
-   but the first if the record's base is reported instead. A field after a
-   variable-size one has no fixed offset ([-1]); its checks locate it with
-   [access_at] and [relocate] instead. *)
+   [base] plus the field's own offset, since [at] locates the field. A field
+   after a variable-size one has no fixed offset ([-1]); its checks locate it
+   with [access_at] and [relocate]. *)
 let at_of base field_off = if field_off >= 0 then base + field_off else base
 
 (* A field-constraint failure, reporting the offending field's value so a
@@ -147,11 +131,9 @@ let params_wide handles =
        handles)
 
 (* Bind the codec's formals from the caller's context, and write the mutable
-   ones back after the pass. Written as loops taking everything as arguments
-   rather than as [List.iteri] over a closure: this runs once per sub-codec per
-   element of an enclosing repeat, where the element count is the sender's to
-   choose, and a closure capturing the slots and the context is two heap blocks
-   a validator has no business turning over. *)
+   ones back after the pass. These are loops over plain arguments, not a
+   closure, since they run once per sub-codec per element of a repeat whose
+   count the sender picks. *)
 let rec seed_params arr runtime ~wide param_base i = function
   | [] -> ()
   | Param.Pack p :: rest ->
@@ -323,13 +305,10 @@ let rec build_populate : type a.
          span-only codec stays allocation-free on a hot read path. *)
       fun _slots _runtime _input_end _buf _base -> ()
   | _ ->
-      (* No int slot to populate, but the reader performs a real decode-side
-         check (an embedded codec, an array or repeat element's constraints), so
-         run it for effect: [Codec.validate_exn] then rejects exactly what [decode]
-         does. The value is discarded. Span types whose reader scans the payload
-         do not reach here: [span_populate] gives them the scan without the
-         copy, since what a validator drops on the floor must not be sized by
-         the sender. *)
+      (* No int slot to populate, but the reader checks something (an embedded
+         codec, the constraints of an array or repeat element), so it runs for
+         effect and [Codec.validate_exn] rejects what [decode] does. A span
+         whose reader scans its payload gets [span_populate] instead. *)
       fun _slots runtime input_end buf base ->
         ignore (reader runtime input_end buf base)
 
@@ -374,8 +353,7 @@ let slots_ctx slot arr =
     (fun name -> arr.ints.(slot name))
 
 (* A codec with no parameters gets the constant context, an immediate rather
-   than four closures and a record. The saving is per [Codec.validate_exn]
-   call, and a validate is what a server runs per packet. *)
+   than four closures and a record. *)
 let validation_runtime param_slots arr =
   if Hashtbl.length param_slots = 0 then no_runtime
   else slots_ctx (param_slot param_slots) arr
@@ -432,9 +410,9 @@ let access_at : field_access -> runtime -> Input_end.t -> bytes -> int -> int =
       fun runtime input_end buf base -> base + off_fn runtime input_end buf base
 
 (* [relocate at runtime input_end buf base e] raises [e], when unplaced, at
-   the offset [at] resolves for the field that failed. A check calls it only once it has
-   failed, so a field an earlier variable-size one moves pays nothing to locate
-   itself when the check passes. *)
+   the offset [at] resolves for the field that failed. A check calls it only
+   once it has failed, so a field an earlier variable-size one moves pays
+   nothing to locate itself when the check passes. *)
 let[@inline never] relocate at runtime input_end buf base e =
   place ~at:(at runtime input_end buf base) e
 
@@ -477,14 +455,10 @@ let struct_field : type a r. (a, r) field -> Types.field =
 
 let struct' = struct_
 
-(* GADT snoc-list of typed field readers, built in forward order by add_field.
-   ('full, 'remaining) readers tracks:
-   - 'full:      the original constructor type
-   - 'remaining: what's left after consuming the readers in this list
-
-   Snoc appends at the end, so readers are in field order.
-   At seal time, pattern-matching reconstructs the full application
-   without partial application closures (for up to 6 fields). *)
+(* Typed field readers as a snoc list in field order: ['full] is the
+   constructor type and ['remaining] what is left after the readers in the
+   list. At seal time a match rebuilds the full application without
+   partial-application closures. *)
 type (_, _) readers =
   | Nil : ('f, 'f) readers
   | Snoc :
@@ -672,12 +646,6 @@ let field_scalar : type a.
       | U32 _ -> None)
   | _ -> None
 
-(* How [encode] puts a field of type [typ] at [access] from [get]: as the
-   scalar the decoder reads it as, or as the bitfield of a big-endian 32-bit
-   word in the first [min_wire_size] bytes that no scalar reads, through
-   [where], [enum] and total [map] wrappers, a map's encode turning the
-   field's value into the value on the wire. [None] for a scalar an [int] does
-   not hold exactly. *)
 let rec typ_put : type a r.
     min_wire_size:int -> field_access -> a typ -> (r -> a) -> r put option =
  fun ~min_wire_size access typ get ->
@@ -742,9 +710,8 @@ type next_off =
 
 type field_reader =
   string option * (runtime -> Input_end.t -> bytes -> int -> int)
-(* Name + context/buffer/base reader for a previously-declared int field. A
-   shadowed field has no name: it keeps its place, which numbers its slot, and
-   no reference can reach it. *)
+(* The name and reader of an earlier int field. A shadowed field has no name:
+   it keeps its place, which numbers its slot, and no reference can reach it. *)
 
 (* Closure access layer: reads leaves out of the buffer, resolving parameters
    through the operation's immutable evaluation context. *)
@@ -859,8 +826,8 @@ let array_leaves (cc : compile_ctx) :
     field_pos = (fun _ () () () -> cc.field_pos);
   }
 
-(* The int-array layer needs only the array, so the remaining context arguments
-   are immediate units -- threaded here so callers keep the [arr -> _] shape. *)
+(* The int-array layer needs only the array, so the other context arguments
+   are immediate units and callers keep the [arr -> _] shape. *)
 let compile_int_arr cc e =
   let f = Expr_compiler.compile_int (array_leaves cc) e in
   fun arr -> f arr () () ()
@@ -937,13 +904,9 @@ let rec compile_bool_arr cc (e : bool expr) : slots -> bool =
 let eval_arr_at ~at f arr =
   try f arr with exn when is_parse_error exn -> place ~at (parse_error_of exn)
 
-(* Compile action statements to operate on an int array instead of Eval.ctx.
-   Assign updates the mutable parameter's array slot.
-   Var binds a local by extending the index -- but since we can't grow the
-   array, local vars in actions use cell-style mutation or are inlined.
-
-   Return true short-circuits remaining statements (the action succeeds).
-   Return false and Abort raise Parse_error to abort the parse. *)
+(* Action statements compiled over the slots. [Assign] writes the parameter's
+   slot and [Var] the local's. [Return true] skips the remaining statements;
+   [Return false] and [Abort] raise [Parse_error]. *)
 type compiled_action = slots -> unit
 
 exception Return_true
@@ -981,12 +944,8 @@ let rec compile_stmt (cc : compile_ctx) (s : Types.action_stmt) :
       in
       fun arr -> if fc arr then ft arr else fe arr
   | Var (name, e) ->
-      (* [Action.var name e] writes [e]'s value to the int_array slot for
-         [name]. The slot is auto-registered by [action_vars] before the
-         index is built, so [slot cc name] always resolves; it is left
-         uncaught on purpose -- a raise here would mean a missing slot
-         registration (a real bug), and we want it to surface rather than
-         silently write to nowhere. *)
+      (* [action_vars] registered the slot of [name] before the index was
+         built, so [slot] raises only on a missing registration. *)
       let i = slot cc name in
       let fe = compile_int_arr cc e in
       fun arr -> set_int_slot arr i (fe arr)
@@ -1154,24 +1113,21 @@ type ('f, 'r) record =
       (* The fixed-offset fields a span's size can read, by name. *)
       (* The fields' descriptor writes, while every field has one. *)
       size_of_value_rev : (Types.eval_ctx -> 'r -> int) list;
-          (* Per-field value-driven size functions (one per writer). At
-             seal we sum them into [encoded_size]; encode uses that
-             instead of the buffer-driven [wire_size.compute] when sizing
-             scratch buffers, because the latter misreads variable tails
-             (all_bytes / rest_bytes / all_zeros) as "remaining buffer". *)
+          (* Each field's size from the record value. [encode] sizes its
+             buffer from their sum, [encoded_size], since
+             [wire_size.compute] reads a variable tail as the rest of the
+             buffer. *)
       value_ints_rev : (string * ('r -> int option)) list;
           (* Each named field's integer view, read from the record value: what
              a size naming an earlier field resolves to when [encoded_size]
              measures the value, as decode reads it from the buffer. *)
       min_wire_size : int;
-          (* sum of all fixed-size fields -- minimum buffer size *)
+          (* The sum of the fixed-size fields: the minimum buffer size. *)
       next_off : next_off; (* where the next field starts *)
       fixed_prefix : int ref;
           (* 3D's [sizeof(this)]: the byte count before the first
-             variable-size field. EverParse resolves it from the type's own
-             size, which stops accumulating once a field's extent is dynamic
-             ([sum_size] returns the accumulator unchanged from there), so
-             fixed fields after a variable one do not add to it. *)
+             variable-size field. EverParse's [sum_size] stops accumulating
+             at that field, so fixed fields after it do not add to it. *)
       used_slots : (int, unit) Hashtbl.t;
           (* The slots a constraint, an action or the [where] clause reads; the
              check pass fills only those. *)
@@ -1309,9 +1265,7 @@ type 'r compiled = {
   validate_ctx : runtime -> Input_end.t -> bytes -> int -> unit;
       (* [validate] for a codec embedded in another: the same bounds check and
          the same field pass, with parameters resolved by name against the
-         caller's context rather than a [Param.env]. This is what a use site of
-         the codec runs, so a sub-codec's checks are enforced wherever it
-         appears. *)
+         caller's context rather than a [Param.env]. *)
   validate_sized : runtime -> Input_end.t -> bytes -> int -> int -> unit;
       (* [validate_ctx] of a record whose end, the last argument, the caller
          has just measured over the same bytes: the frame checks that end
@@ -1329,11 +1283,8 @@ type 'r compiled = {
       (* Whether [validate_arr] checks anything: a constraint, a [where]
          clause, an action, or a field type whose reader validates. *)
   decode_scratch : unit -> slots;
-      (* Validation scratch, one per domain (see [domain_local_slots]) and
-         zeroed per decode (see [decode_exn]), mirroring the [validate]
-         closure, the struct validator, and [Codec.get]'s staged reader.
-         Domain-local so concurrent decode of one codec value on separate
-         domains does not share the scratch. *)
+      (* Validation scratch, one per domain ([domain_local_slots]), zeroed
+         per decode. *)
   param_base : int;
   param_slot : string -> int;
       (* The slot of each parameter in [validate_arr]'s slots, by name:

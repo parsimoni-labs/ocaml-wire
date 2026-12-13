@@ -4,8 +4,7 @@
     widths, byte spans, the rest of the buffer, gated fields and sub-codecs,
     sized by fields at fixed offsets before them. One walk over it measures the
     record and checks the spans and sub-codecs it holds, and either accepts,
-    with the record's end, or leaves the record to the general passes, which
-    answer as they always did. *)
+    with the record's end, or leaves the record to the general passes. *)
 
 type items
 (** A record's layout, compiled for the walks. *)

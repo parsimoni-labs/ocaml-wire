@@ -1,13 +1,5 @@
 open Types
 
-(* A case body may be sized by the fields before its casetype, or by a
-   parameter: an ITCH message's unclaimed types take the bytes its length
-   field gives. The element handlers that read a body ([Codec_elem.read_elem],
-   [elem_size_of], [elem_check], the encoder) take literal sizes, so each size,
-   count or length of such a body is compiled once against the record, and the
-   value it has in the record at hand is put in its place once the case is
-   selected, before the body is read, checked or written. *)
-
 type runtime = Codec_repr.runtime
 type eval = runtime -> Input_end.t -> bytes -> int -> int
 type 'a t = runtime -> Input_end.t -> bytes -> int -> at:int -> 'a typ

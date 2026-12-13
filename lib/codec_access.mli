@@ -43,8 +43,8 @@ val build_immediate_get :
 
 val build_immediate_staged_writer :
   'a Types.typ -> Codec_repr.field_access -> (bytes -> int -> 'a -> unit) option
-(** [build_immediate_staged_writer t access] is the writer twin of
-    {!build_immediate_staged_reader}. *)
+(** [build_immediate_staged_writer t access] is like
+    {!build_immediate_staged_reader}, for writing. *)
 
 val immediate_extent :
   'a Types.typ -> Codec_repr.field_access -> (int * int) option
@@ -55,11 +55,12 @@ val immediate_extent :
 
 val zero : 'a Types.typ -> 'a
 (** [zero t] is what a view reads a field of type [t] as where the bytes written
-    after the check no longer hold it: [0] for a number, empty bytes, an absent
-    option, an empty sequence, the first case of a casetype or a union, a
-    sub-record each of whose fields holds its zero, and a map's decode of the
-    zero of its wire type, which raises what that decode raises. Raises
-    [Invalid_argument] on a type no binary record reads. *)
+    after the check no longer hold it: [0] for a number, the first value a
+    closed enum lists, empty bytes, an absent option, an empty sequence, the
+    first case of a casetype or a union, a sub-record each of whose fields holds
+    its zero, and a map's decode of the zero of its wire type, which raises what
+    that decode raises. Raises [Invalid_argument] on a type no binary record
+    reads. *)
 
 val read_as : 'a Types.typ -> 'a Types.typ
 (** [read_as typ] is the type a view reads a field of [typ] as, under the

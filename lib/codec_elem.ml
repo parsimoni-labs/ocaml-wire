@@ -3,9 +3,6 @@ module Slice = Bytesrw.Bytes.Slice
 open Codec_leaf
 open Codec_repr
 
-(* Bitfield helpers -- shared module for base operations, specialized closures
-   for performance-critical read/write dispatched at codec construction time. *)
-
 let bf_base_byte_size = Bitfield.byte_size
 let bf_base_total_bits = Bitfield.total_bits
 let bf_base_equal = Bitfield.equal
@@ -16,11 +13,8 @@ let equal_bit_order (a : Types.bit_order) (b : Types.bit_order) =
   | Msb_first, Msb_first | Lsb_first, Lsb_first -> true
   | Msb_first, Lsb_first | Lsb_first, Msb_first -> false
 
-(* Build-time dispatch: pattern match on base happens once at codec
-   construction, not on every read/write call. The word reads are unchecked
-   past the [U8]/[U16] primitives' own bounds check, so the caller has to know
-   the word is in the buffer: the decoders have checked their frame's extent,
-   and the field accessors go through {!build_bf_accessor_reader}. *)
+(* The match on [base] runs once, when the codec is built. The word reads are
+   unchecked, so the caller has checked that the word lies in the buffer. *)
 let build_bf_reader base byte_off shift width =
   let mask = (1 lsl width) - 1 in
   match base with
@@ -41,11 +35,6 @@ let build_bf_reader base byte_off shift width =
   | U32 Big ->
       fun buf off -> (Bitfield.u32_be buf (off + byte_off) lsr shift) land mask
 
-(* A field accessor's offset is the application's, so its base word has still
-   to be shown to be in the buffer. A u32 word is assembled from unchecked byte
-   reads, so [Codec.get] on a frame shorter than the word used to answer with
-   whatever followed it: the same bytes read one value where the frame lay and
-   another once it moved along the buffer, and neither was in the frame. *)
 (* The low 32 bits, from an [int64] literal so a 31-bit [int] build does not
    truncate it. *)
 let mask32 = Int64.to_int 0xFFFF_FFFFL
@@ -169,16 +158,11 @@ let build_bf_writer base byte_off shift width =
         Bitfield.set_u32_be buf (off + byte_off)
           (cur lor ((value land mask) lsl shift))
 
-(* The [View.set] writer, one closure per base. It range-checks like
-   {!build_bf_writer}: masking here is the one silent truncation no later check
-   can catch, because the masked result is a legal field value that
-   [Codec.get] and [validate] both accept. [set] promises the buffer is
-   untouched when it raises, so the word's span is checked before any of it is
-   written: a u32 goes down as two halves, and a short buffer used to take the
-   first before the second raised. The span check comes first and the range
-   check second, then the word is rewritten with no further check. A value is
-   in range when it has no bit in [wide]: the bits above the field, or the
-   sign bit of a field as wide as the [int]. *)
+(* The [View.set] writer, one closure per base, range-checks as
+   {!build_bf_writer} does. It leaves the buffer untouched when it raises, so
+   the word's span is checked first, then the range. A value is in range when
+   it has no bit in [wide]: the bits above the field, or the sign bit of a
+   field as wide as the [int]. *)
 (* The checks of {!build_bf_accessor_writer}, in order, once one has failed:
    the word's span, then the value's range. *)
 let[@inline never] bf_set_failed buf p n ~width value =
@@ -246,12 +230,9 @@ let build_bf_accessor_writer base byte_off shift width =
 let build_bf_clear base byte_off =
  fun buf off -> bf_write_base base buf (off + byte_off) 0
 
-(* Add field [name] and the fields its sub-codec brings ([nested]) to a scope
-   listed newest first. A codec's own field shadows a sub-codec's field of the
-   same name, as in the 3D struct EverParse checks, and the first sub-codec to
-   bring a name keeps it. Every entry stays, since its position numbers a slot,
-   but an entry that loses its name has none, so each name is one field however
-   the scope is searched. *)
+(* A codec's own field shadows a sub-codec's field of the same name, as in the
+   3D struct EverParse checks, and the first sub-codec to bring a name keeps
+   it. *)
 let extend_scope name own nested prev =
   let name = Some name in
   let hide (_, r) = (None, r) in
@@ -475,10 +456,6 @@ let param_use fields =
         if read && assigns fld then Unsettled else go read rest
   in
   go false fields
-
-(* Kept at top level: as a local closure the scan would be heap-allocated on
-   every terminator search, and a repeat of NUL-terminated elements searches
-   once per element on a count the sender picks through the byte budget. *)
 
 (* Byte size of a casetype tag. The tag is always a fixed-size scalar int, so
    the common widths answer directly: [field_wire_size] would box a [Some n]
@@ -750,24 +727,13 @@ let rec nested_names : type a. a typ -> string list = function
   | Where { inner; _ } -> nested_names inner
   | _ -> []
 
-(* How the check walk gets at an element's checks without keeping the value.
-
-   [By_reading] is the derived answer: run the element's own reader and drop
-   what it built. It cannot disagree with decode, because it is decode, so it is
-   the default for anything not deliberately classified otherwise.
-
-   [Value_only] says the reader's only product is the value it hands back, so on
-   the check walk there is nothing left for it to do: a fixed-width byte span
-   re-slices or copies bytes the budget prologue has already bounded to the
-   buffer, a NUL-terminated one's terminator search has run in [size_of_elem]
-   before the reader is called, and a 64-bit or floating-point scalar is one
-   unchecked read of a word inside the same bounded budget.
-
-   [By] says the element type carries its own validator, which a sub-codec does.
-
-   The last two are departures from derivation, and each is a claim about a
-   reader that [Codec.validate_exn] agreeing with [Codec.decode] is what keeps
-   honest. *)
+(* How the check walk reaches an element's checks without keeping its value.
+   [By_reading] runs the element's reader and drops the result, so it cannot
+   disagree with decode. [Value_only] marks a reader whose only product is its
+   value: a fixed-width byte span the budget has bounded, a NUL-terminated
+   span whose terminator search ran in [size_of_elem], a 64-bit or
+   floating-point scalar. [By] is the element type's own validator, which a
+   sub-codec has. *)
 type 'a elem_strategy =
   | By_reading
   | Value_only
@@ -804,9 +770,8 @@ let rec dispatch_case_check : type k.
   | (_, check) :: _ -> check runtime input_end buf body_off
 
 (* A casetype's check: read the discriminant, then run the selected body's
-   check where the body starts. The tag's own extent was bounded before the
-   walk was reached -- by the budget for a repeat element, by the field's size
-   expression ([elem_size_of], which guards the tag) for a field. *)
+   check where the body starts. The tag's extent was bounded before, by the
+   budget for a repeat element and by [elem_size_of] for a field. *)
 let casetype_elem_check : type k.
     tag:k typ ->
     (k option * (runtime -> Input_end.t -> bytes -> int -> unit)) list ->
@@ -820,28 +785,12 @@ let casetype_elem_check : type k.
   dispatch_case_check ~at:off ~tag cases tag_val runtime input_end buf
     (off + tag_byte_size tag)
 
-(* Every constructor is listed and there is deliberately no [| _ -> ...]: a typ
-   added later must not pick a strategy by falling through, since picking
-   [Value_only] for a reader that checks something is how [Codec.validate_exn] comes
-   to accept what [Codec.decode] rejects. Adding one stops the build until
-   somebody chooses.
-
-   Exhaustiveness only catches a typ arriving. Moving one that is already here,
-   [Codec] out of [By] into [By_reading] above all, type-checks and keeps every
-   verdict intact, because reading an element and dropping it reaches the same
-   answer by building the record first. What catches that is
-   [test_repeat_validate_allocation_is_bounded] in [test/test_codec.ml], which
-   validates one repeat at two byte budgets and requires the words per call to
-   come out equal, with a sub-codec among the element types it measures.
-
-   A container has nothing of its own to check, so its strategy is its
-   contents': reading one to drop it builds the sequence, the region's value or
-   the case body first, and for a sub-codec body that is exactly the record
-   [codec_validate] exists not to build. Putting one back on [By_reading] also
-   type-checks and keeps every verdict;
-   [test_container_subcodec_validate_no_alloc] is what catches it, by measuring
-   a sub-codec through each container against the same sub-codec as a plain
-   field. *)
+(* No wildcard: a new typ must choose its strategy, since [Value_only] on a
+   reader that checks something makes [Codec.validate_exn] accept what
+   [Codec.decode] rejects. A container's strategy is its contents', so the walk
+   never builds its sequence, region value or case body. A strategy that
+   builds per element keeps every verdict; the allocation tests of
+   [test/test_codec_alloc.ml] catch it. *)
 let rec elem_strategy : type a. a typ -> a elem_strategy = function
   | Codec { codec_validate; _ } -> By codec_validate
   | Byte_array { size = Int _ } | Byte_slice { size = Int _ } | Zeroterm ->
@@ -867,12 +816,9 @@ let rec elem_strategy : type a. a typ -> a elem_strategy = function
   | Repeat _ | Union _ | Der _ | Cbor _ ->
       By_reading
 
-(* The element check the walk runs. Skipping a value-only reader keeps the span
-   out of the heap, and letting a sub-codec check itself keeps the record out of
-   it: the element count comes from the byte budget, which comes from a length
-   field, so anything built per element is a multiplier the sender sizes on the
-   path a server runs once per packet. This is the C's element loop, which calls
-   the element validator and keeps one position. *)
+(* The element check the walk runs, which builds nothing per element: the
+   element count comes from a length field the sender picks. This is the C's
+   element loop, which calls the element validator and keeps one position. *)
 and elem_check : type a. a typ -> runtime -> Input_end.t -> bytes -> int -> unit
     =
  fun typ ->

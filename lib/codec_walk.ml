@@ -1,10 +1,3 @@
-(* The walk of a record without parameters: one pass over its fields that
-   checks and reads each once, in order. A size or a condition is one closure
-   in each of two forms: of the cursor, for the walks that read, where a
-   sub-codec hands back its value and leaves the cursor at its end; and of the
-   buffer and the record's offset, for the walk that only checks, which
-   allocates no cursor. *)
-
 open Types
 open Codec_repr
 module Slice = Bytesrw.Bytes.Slice
@@ -83,12 +76,10 @@ let cursor_leaf : type a. a scalar -> int -> int -> cursor -> int =
 (* {1 Expressions}
 
    An expression compiles to as few closures as its shape allows, each reading
-   the fields it needs itself: a call costs more than a read, so the number of
-   calls is the cost. A field of the frame, scaled and offset ([ihl * 4 - 20]),
-   is read in the closure of the operator that uses it; a conjunction of
-   interval tests of fields is the staged word test of the check pass, one
-   closure; the answers of earlier gates are bits of the cursor's [wgates],
-   handed to a condition as its third argument and tested together. *)
+   the fields it needs itself. A field of the frame, scaled and offset
+   ([ihl * 4 - 20]), is read in the closure of the operator that uses it; a
+   conjunction of interval tests is the staged word test of the check pass;
+   the answers of earlier gates are bits of the cursor's [wgates]. *)
 
 (* How a field of a frame of at least 8 bytes reads on a target whose [int]
    holds 63 bits: the 8-byte word at [q] of the record, shifted right by [s]
@@ -1106,22 +1097,12 @@ let stage : type mid result.
 (* {1 The walk of a record}
 
    The frame, then the checks of the fixed-offset fields, then the [where]
-   clause, which reads only those, then each field read in order: in place, or
-   by moving the cursor over it, which checks it as the layout pass would. So
-   the walk accepts what the layout pass and the check pass it leaves accept,
-   and reads each field where the read pass would, with each size and gate
-   evaluated once. A sub-codec's walk builds its record before the walk of the
-   record around it has finished checking: a constructor can see a record the
-   walk then rejects.
-
-   A [wnames] walk that does not accept raises the error the check pass
-   raises, in the same order: the frame against the input the record is
-   given, then its fields in order, which all fixed-offset ones precede, with
-   its [where] clause after the last field it reads. The frame, a span, a
-   region and the [where] clause raise their own; a check of a fixed-offset
-   field that fails leaves the error to the record's check pass ([fail]),
-   which finds the first check to fail, and a condition that raises leaves the
-   record to the general path. *)
+   clause, which reads only those, then each field in order: read in place, or
+   by moving the cursor over it with the checks the layout pass makes. So the
+   walk accepts what the layout pass and the check pass accept, and evaluates
+   each size and gate once. A sub-codec's walk builds its record before the
+   walk around it has finished checking: a constructor can see a record the
+   walk then rejects. *)
 
 (* The error of the record at [base], which the walk did not accept, from its
    check pass; [Unwalked] if that pass accepts it. *)

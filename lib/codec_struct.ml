@@ -11,7 +11,7 @@ type t = {
   validate_ctx : runtime -> Input_end.t -> bytes -> int -> unit;
 }
 
-(* Internal accumulator -- the validator-relevant subset of [record]. *)
+(* The part of [record] a validator needs. *)
 type validator_acc = {
   validators_rev :
     (int * (slots -> runtime -> Input_end.t -> bytes -> int -> unit)) list;
@@ -66,17 +66,6 @@ let layout_ctx_of_validator_acc acc =
     n_fields = acc.n_fields;
   }
 
-(* Per-field step: open [Types.Field]'s existential ['a], build a fake
-   [('a, unit) field] with an [assert false] projection (never invoked on
-   the validator path), call [compile_field], and accumulate the
-   validator-relevant pieces of the resulting [compiled_field].
-
-   [Struct]-typed fields are handled specially -- [compile_field] does
-   not support them (a struct has no [field_wire_size] without its inner
-   fields being walked). For nested structs we build a sub-validator
-   recursively and inline its [validate] at the right offset. Inner
-   field references stay scoped to the inner struct, matching the old
-   [parse_struct_fields] semantics. *)
 (* Common access patterns over [next_off]: a fresh-buffer offset
    function and a "previous end" helper that hides the static/dynamic
    split. *)
@@ -88,15 +77,9 @@ let acc_prev_end (acc : validator_acc) :
   | Static n -> fun _runtime _input_end _buf base -> base + n
   | Dynamic f -> f
 
-(* Validator step for a [Struct]-typed field. [compile_field] doesn't
-   accept [Struct] (it has no [field_wire_size] without walking inner
-   fields), so build a sub-validator recursively and inline its
-   [validate] at the right offset. *)
-(* Build the [full] / [check_only] per-field validator functions and
-   return the action var count. Takes only the non-existential fields
-   of [compiled_field] ([populate], [field_access]) so the caller can
-   open the [Types.Field] existential, call [compile_field], and pass
-   the relevant pieces here without leaking the field's ['a]. *)
+(* The [full] and [check_only] validators of one field, and its action
+   variable count. It takes the parts of [compiled_field] that do not mention
+   the field's type ['a], so that type does not escape. *)
 let build_field_checks acc ~populate ~access ~name ~action ~constraint_ =
   let action_vanames =
     match action with
@@ -248,10 +231,8 @@ and v (s : Types.struct_) : t =
       (List.map (fun (off, f) -> (off, Full f)) acc.validators_rev)
       acc.checkers_rev compiled_where s.fields acc.param_slots n_total
   in
-  (* Full validation: fire field actions and check the where clause.
-     [build_validators]'s third return [validate] is checkers-only (no
-     actions). [validate_arr] runs full validators against a per-domain
-     scratch, zeroed on entry. *)
+  (* Full validation runs the field actions and the [where] clause on a
+     per-domain scratch, zeroed on entry. *)
   let get_arr = domain_local_slots n_total in
   let validate_ctx runtime input_end buf off =
     let arr = get_arr () in

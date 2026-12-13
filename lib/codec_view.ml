@@ -3,21 +3,10 @@
 open Codec_repr
 module Slice = Bytesrw.Bytes.Slice
 
-(* A read is data: an unsigned field of a word of the frame reads as [Word],
-   the 8-byte word at [q] shifted right by [s] and masked by [m], inline. In a
-   frame of 4 to 7 bytes the word is the 8 bytes from the record's offset,
-   which run past the frame into the buffer, and where they run past the
-   buffer the field is read out of line from the 4-byte word at [q4], shifted
-   right by [s4]; in a frame of at least 8 bytes the word lies in the frame
-   and [q4] is [-1]. Every other read is one direct call, so
-   a read site holds one test and one load: a byte slice of constant size in
-   the frame ([Bytes]) is built only by the reads of that field, and a scalar
-   the frame holds ([Scalar]) is one load. Each tests that its bytes lie in
-   the buffer and answers its zero where they do not: a field of another
-   codec of the same record type reaches past the frame its view was checked
-   in. A field under a total map ([Map]) is the read of the field the map
-   wraps, then the map's decode, never itself a [Map]. A second inline case
-   costs every [Word] read an instruction. *)
+(* [Word] is the one read made inline, since a second inline case would cost
+   every [Word] read an instruction; every other read is one call. Each read
+   tests that its bytes lie in the buffer: a field of another codec of the same
+   record type reaches past the frame its view was checked in. *)
 type 'a read =
   | Word : {
       q : int;

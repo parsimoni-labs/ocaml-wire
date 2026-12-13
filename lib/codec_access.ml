@@ -1,7 +1,3 @@
-(* How a single field is read and written in place, staged from its type and
-   its place in the record: the readers and writers of [Codec.get] and
-   [View.set]. *)
-
 open Types
 module Slice = Bytesrw.Bytes.Slice
 open Codec_leaf
@@ -49,10 +45,6 @@ let span_staged_reader : type a.
           read buf ~first ~len:sz)
   | Fixed _ | Dynamic _ | Bitfield _ -> None
 
-(* The staged reader of a field of type [typ] that [access] places, or [None]
-   for a shape with none, which only the compiled record reads. Each read
-   checks that the bytes it takes lie in the input, so bytes too short for the
-   field are a [Parse_error] like any other bad input. *)
 let rec build_staged_reader : type a.
     a typ ->
     field_access ->
@@ -339,13 +331,6 @@ let rec build_immediate_get : type a.
 
 (* {1 What a view reads and writes a type as} *)
 
-(* The zero of a type: what a view reads a field as where the bytes written
-   after its check no longer hold it. [0] for a number, the first value a
-   closed enum lists, empty bytes, an absent
-   option, an empty sequence, the first case of a casetype or a union, a
-   sub-record each of whose fields holds its zero, and a map's decode of the
-   zero of its wire type, which raises what that decode raises. A type no
-   binary record reads has none. *)
 let rec zero : type a. a typ -> a = function
   | Uint8 -> UInt8.zero
   | Uint16 _ -> UInt16.zero

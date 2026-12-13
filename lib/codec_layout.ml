@@ -1,7 +1,3 @@
-(* The layout pass of a variable-size record without parameters: one walk
-   over its fields that measures it and checks what it can, and accepts or
-   leaves the record to the general passes. *)
-
 open Types
 open Codec_repr
 
@@ -84,12 +80,10 @@ let rec item_end item input_end buf off len cur =
 
 (* The walk of the layout pass: [cur] is where the next field starts, and the
    answer is where the record ends, or [-1] when the walk does not accept. A
-   sub-codec is measured and checked as the check pass does, on the bytes the
-   same checks give it: in a region, measured against the region's end; else
-   measuring itself. Its own walk answers both at once ([check_end]); when that
-   walk does not accept, neither does this one, which leaves the sub-codec to
-   the general passes, to be checked once; a sub-codec with no walk is
-   measured and checked here. Anything they raise rejects. *)
+   sub-codec is measured against its region's end, or measures itself. Its own
+   walk measures and checks it at once ([check_end]), and when that walk does
+   not accept, neither does this one; a sub-codec with no walk is measured and
+   checked here. Anything a check raises rejects. *)
 let rec layout_walk items input_end buf off len cur =
   match items with
   | [] -> if cur <= len then cur else -1
@@ -224,7 +218,7 @@ let layout_items ~min_size prefix layout =
    span against the end of input it is given, the buffer's or a nested
    record's region, and answers where the record ends. It only ever accepts,
    with an end; anything it does not accept ([-1]) goes to the general bounds
-   check, which raises the error it always raised. *)
+   check. *)
 let build_layout ~min_size items =
   Option.map
     (fun items input_end buf off ->
@@ -280,7 +274,7 @@ let extent items input_end buf off =
 
 (* The record's extent through the extent walk, when its length fields are in
    the bytes and it answers; anything else is the general extent's to answer,
-   value or error, so either way the answer is the one it always was. *)
+   value or error. *)
 let layout_extent ~min_size items compute runtime input_end buf off =
   let len = Input_end.to_int input_end in
   if is_extent_fallback runtime || off < 0 || off > len - min_size then

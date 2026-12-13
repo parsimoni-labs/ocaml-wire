@@ -8,24 +8,18 @@ open Codec_sets
 open Codec_fault
 open Codec_puts
 
-(* -- Apply a compiled plan to the record state -- *)
-
-(* A [Wire.where] constraint lives inside the field's [typ] ([Where {cond; _}]),
-   which the field reader passes through transparently. Left there it reaches the
-   3D refinement (via [struct_field]) but never the OCaml validators. Collect the
-   conds so [apply_compiled] can fold them into the field's check, the same path
-   a [~constraint_] takes -- so decode and validate enforce exactly what the 3D
-   projection does. *)
+(* A [Wire.where] constraint lives inside the field's [typ]
+   ([Where {cond; _}]), which the field reader passes through. [apply_compiled]
+   folds its conditions into the field's check, as it does a [~constraint_], so
+   decode and validate enforce what the 3D refinement does. *)
 let rec typ_where_conds : type a. a Types.typ -> bool Types.expr list = function
   | Types.Where { cond; inner } -> cond :: typ_where_conds inner
   | Types.Map { inner; _ } -> typ_where_conds inner
   | Types.Enum { base; _ } -> typ_where_conds base
   | _ -> []
 
-(* A field's runtime check: its [~constraint_] together with every top-level
-   [Wire.where] cond carried in its typ, compiled against [cc]. Folding both
-   keeps a [where] enforced on decode and validate, not only in the 3D
-   projection. *)
+(* A field's check: its [~constraint_] and the top-level [Wire.where]
+   conditions of its typ, compiled against [cc]. *)
 let field_conds fld =
   (match fld.constraint_ with Some c -> [ c ] | None -> [])
   @ typ_where_conds fld.typ
@@ -41,14 +35,11 @@ let compile_field_check cc fld =
 (* The single place that mutates the record accumulator: assemble constraint
    and action checkers, then fold the [compiled_field] into a new record
    state. *)
-(* Whether reading a field of this type performs a decode-side check beyond
-   storing a scalar slot: enum membership, a lookup index bound, an all-zeros /
-   NUL-terminated / refined span, or a nested element's constraints. The
-   provably check-free leaves (scalars, bitfields, plain byte spans, unit, an
-   open enum, a bare bit/bool map) return [false]; everything else is treated as
-   a check ([| _ -> true]), so a new or uncertain type is never wrongly skipped.
-   A field's own [constraint_] / [action] / a [where] clause are accounted for
-   separately, so this is only about the type's intrinsic read-time validation. *)
+(* Whether reading a field of this type checks something beyond storing a
+   scalar slot: enum membership, a lookup index bound, an all-zeros,
+   NUL-terminated or refined span, or a nested element's constraints. Only the
+   leaves known to check nothing are [false], so a new type is never
+   skipped. *)
 let rec field_reader_validates : type a. a Types.typ -> bool = function
   | Types.Uint8 | Types.Uint16 _ | Types.Uint32 _ | Types.Uint64 _ | Types.Int8
   | Types.Int16 _ | Types.Int32 _ | Types.Int64 _ | Types.Float32 _
@@ -84,17 +75,11 @@ let wrap_field_errors ~validates ~check ~act name raw_reader full check_only =
   else (raw_reader, full, check_only)
 
 (* The bounds check a field's read needs before it touches the buffer, or
-   [None] when the read guards itself. Such a read can be asked for a field the
-   buffer does not reach: an earlier variable-size field pushes it past the end,
-   or the enclosing record is short. Checking the field's byte extent first
-   reports truncation as end-of-input at the span that was missing.
-
-   Only accesses with a known extent get a guard. A variable-width field reads
-   through a span check of its own ([var_bytes_reader], or [check_span_bounds]
-   directly for a [uint_var] of computed width). A conditional optional has
-   no extent here -- [field_wire_size] is [None] for it, since an absent one
-   occupies nothing -- so it carries its own presence-gated check instead, in
-   [present_in_bounds]. *)
+   [None] when the read guards itself: an earlier variable-size field, or a
+   short enclosing record, can push the field past the end. A variable-width
+   field checks its own span ([var_bytes_reader], or [check_span_bounds] for a
+   [uint_var] of computed width), and a conditional optional, which has no
+   extent here, checks in [present_in_bounds]. *)
 let read_guard : type a r.
     (a, r) compiled_field ->
     a typ ->
@@ -149,14 +134,10 @@ let guarded_dynamic_reader : type a r.
             reader runtime input_end buf base)
   | Fixed _ | Bitfield _ | Variable _ | Variable_dynamic _ -> reader
 
-(* [Codec.validate_exn] reaches a field's bytes only through its populate: unlike
-   decode, it never walks the record field by field, so a field pushed past the
-   end by an overlong variable-size predecessor is read at its computed offset
-   with nothing in between to notice. Guard it with the same extent check the
-   expression readers use, so validating truncated input ends in a located
-   end-of-input rather than a raw out-of-bounds [Invalid_argument]. A sub-codec
-   frames itself and names the first check that fails on a field that fits,
-   as [field_fault] has it, so it takes no guard. *)
+(* [Codec.validate_exn] reaches a field's bytes only through its populate, so
+   a field an overlong variable-size field pushes past the end gets the extent
+   check the expression readers use. A sub-codec frames itself and names the
+   first check that fails on a field that fits, so it takes no guard. *)
 let guarded_populate : type a r.
     (a, r) compiled_field ->
     a typ ->
@@ -267,10 +248,9 @@ let scalar_width : type a. a scalar -> int = function
   | U32le _ | U32be _ | I32le _ | I32be _ -> 4
 
 (* Size, offset, presence and [where] expressions read earlier fields through
-   these readers. A scalar an int holds is read in place behind the bounds
-   check its general reader has, rather than through that reader and the
-   conversion of its value to an int: the same answer and the same error,
-   with one call instead of four. *)
+   these readers. A scalar an int holds is read in place behind its general
+   reader's bounds check, not through that reader and a conversion to an
+   int. *)
 let expr_reader : type a r. (a, r) compiled_field -> a typ -> _ =
  fun cf typ ->
   let scalar =
@@ -719,15 +699,11 @@ let add_field : type a f r. (a -> f, r) record -> (a, r) field -> (f, r) record
   let cf = compile_field ctx fld in
   apply_compiled record fld cf
 
-(* Forward reader list: cons-list dual of [readers] snoc-list.
-   Built once at seal time by [to_fwd]; applied at decode time by
-   [apply_fwd], which saturates the constructor in a single call for up to
-   32 fields and otherwise unrolls 32 per step (1 partial application per
-   extra 32 fields). A saturated call returns the record with no
-   intermediate closure; a partial application allocates a [caml_curry]
-   closure per decode (visible only under flambda-off), so the threshold is
-   set above the widest real protocol header (IPv4 and USLP reach ~28
-   fields; a wide TCP header with its 8 flag bits split out is 18). *)
+(* The readers as a cons list, built once at seal time by [to_fwd] and applied
+   by [apply_fwd], which saturates the constructor in one call for up to 32
+   fields and adds one partial application per further 32. A partial
+   application allocates a closure per decode, so the threshold sits above the
+   widest protocol header. *)
 (* A field read for [decode], flattened: a scalar is one constructor here, not
    [Data] around a [scalar], so a read is one dispatch. Built once at seal time
    by [to_fwd]. *)
@@ -1045,11 +1021,8 @@ let build_validators ?used ~faults validators_rev checkers_rev compiled_where
       checker_fns.(i) arr runtime input_end buf off
     done
   in
-  (* Run the validator pass only when the struct actually has something to
-     check; the structural bounds check runs unconditionally one layer up in
-     [validate_with_bounds]. A codec of plain scalars and byte spans then
-     validates with no allocation, so validating it on a hot read path (a
-     [Codec.get] preceded by [validate]) stays cheap. *)
+  (* The validator pass runs only when the struct has something to check;
+     the bounds check runs one layer up, in [validate_with_bounds]. *)
   let has_checks = has_validation_checks compiled_where struct_fields in
   let validate =
     if not has_checks then fun ?env:_ _buf _off -> ()
@@ -1233,8 +1206,6 @@ let plain_pass ~size ~has_checks ~needs_arr ~scratch ~clear ~faults steps where
         clear;
       }
 
-(* Frame, check, read: the three phases of docs/execution.md, for a codec
-   without parameters. *)
 (* The frame and check pass of a variable-size record: the layout pass and the
    checks it leaves when it accepts, else the frame, every check, the span
    checks included, and the extent. *)
@@ -1329,12 +1300,10 @@ let build_size_of_value size_funcs =
     done;
     !total
 
-(* Whether encode has to re-read the record it just wrote. A [Wire.where] cond
-   or a field [~constraint_] reads sibling fields, so neither can be judged from
-   one field's value in isolation -- only against the assembled bytes.
-   [struct_field] folds a typ-level [where] into the field's [constraint_], so
-   both arrive here as one predicate. A cond that is constantly true restricts
-   nothing and does not arm the pass. *)
+(* Whether encode has to re-read the record it just wrote: a [Wire.where] or a
+   [~constraint_], which [struct_field] folds into one predicate, reads sibling
+   fields, so it is judged against the assembled bytes. A condition that is
+   constantly true does not arm the pass. *)
 let is_real_cond : bool Types.expr -> bool = function
   | Types.Bool true -> false
   | _ -> true
@@ -1346,12 +1315,10 @@ let has_encode_checks struct_fields where =
          Option.fold ~none:false ~some:is_real_cond f.constraint_)
        struct_fields
 
-(* Replay the decode-side check pass over the record encode just assembled, so a
-   cond that reads sibling fields is enforced on both halves. Field actions are
-   deliberately excluded: [populate] runs the check-only validators, so encoding
-   never fires an [~action]'s side effects. A record that fails answers the
-   error decode answers: the first check 3D runs that fails, which [faults]
-   finds as [run_pass] does. *)
+(* The decode-side check pass over the record encode just wrote. It runs the
+   check-only validators, so encoding never fires an [~action]. A record that
+   fails answers the error decode answers, the first check 3D runs that fails
+   ([faults]). *)
 let encode_checker ~scratch ~n_total ~param_base ~param_handles ~populate
     ~faults ~compiled_where =
   let wide = params_wide param_handles in
@@ -1438,7 +1405,6 @@ let build_decoders : type r.
      else None),
     walk )
 
-(* The check pass [decode] runs between the frame and the reads. *)
 (* [validate] of a codec without parameters: the frame, then [check]. *)
 let plain_validate ~faults ~layout wire_size_info min_size pass =
   match (wire_size_info, pass) with

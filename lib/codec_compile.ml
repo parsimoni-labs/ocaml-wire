@@ -4,23 +4,17 @@ open Codec_leaf
 open Codec_repr
 open Codec_elem
 
-(* -- Compiled field: intermediate plan for one field's contribution -- *)
-
-(* A [compiled_field] is the self-contained plan for appending one field to a
-   record state. The per-type [compile_*] helpers build one; [apply_compiled]
-   consumes it and produces the updated record state. *)
+(* A [compiled_field] is the plan for appending one field to a record: the
+   per-type [compile_*] helpers build it and [apply_compiled] applies it. *)
 type ('a, 'r) compiled_field = {
   raw_reader : runtime -> Input_end.t -> bytes -> int -> 'a;
   raw_writer : 'r -> runtime -> bytes -> int -> int -> int;
-      (* [raw_writer v runtime buf base write_off] writes the field's bytes
-         starting at [write_off] in [buf] and returns the offset just
-         after them. [base] is the record's base offset, used by
-         buffer-driven helpers (size cross-checks, dynamic-gate cross
-         checks) -- the field's own write position comes from
-         [write_off]. *)
+      (* [raw_writer v runtime buf base write_off] writes the field at
+         [write_off] and is the offset after it; [base] is the record's, for
+         the checks that read the record. *)
   extra_writers : ('r -> runtime -> bytes -> int -> int -> int) list;
-      (* Writers that run strictly before [raw_writer] -- e.g. a bf_clear that
-         opens a new packed base word. Returns the input [write_off] unchanged. *)
+      (* Writers run before [raw_writer], such as the clearing of a new
+         bitfield base word; each returns [write_off] unchanged. *)
   field_access : field_access;
   size_delta : int; (* added to [min_size] *)
   next_off : next_off; (* new [next_off] *)
@@ -68,13 +62,11 @@ let layout_ctx_of : type f r. (f, r) record -> layout_ctx =
     n_fields = r.n_fields;
   }
 
-(* -- Layout helpers shared by per-type plans -- *)
-
 let static_off_of (ctx : layout_ctx) : int option =
   match ctx.next_off with Static n -> Some n | Dynamic _ -> None
 
-(* Where the next field starts, counted from the record base. The relative
-   twin of [next_off_pos], which counts from the buffer. *)
+(* Where the next field starts, counted from the record base; [next_off_pos]
+   counts from the buffer. *)
 let next_off_rel : next_off -> runtime -> Input_end.t -> bytes -> int -> int =
   function
   | Static n -> fun _runtime _input_end _buf _base -> n
@@ -112,7 +104,6 @@ let require_static_off (ctx : layout_ctx) ~what : int =
       invalid_arg
         ("add_field: " ^ what ^ " after variable-size field not supported")
 
-(* New [next_off] after appending a fixed-size contribution of [n] bytes. *)
 (* Mirrors EverParse's [sum_size], which is what resolves 3D's [sizeof(this)]:
    while every field so far is fixed the count is the running offset, the first
    field with a dynamic extent freezes it at the offset that field starts from,
@@ -137,12 +128,9 @@ let null_int_reader : runtime -> Input_end.t -> bytes -> int -> int =
 let no_populate : slots -> runtime -> Input_end.t -> bytes -> int -> unit =
  fun _arr _runtime _input_end _buf _base -> ()
 
-(* A sub-codec field's check pass: run the sub-codec's own validator where the
-   field sits. This is the whole of what the generated C emits for a sub-struct
-   field, a call to the nested struct's validator, and it is what makes
-   [Codec.validate_exn] reject at a use site everything the sub-codec's [decode]
-   rejects. No int slot is filled: a record-typed field has no scalar value an
-   enclosing expression could reference. *)
+(* A sub-codec field's check runs the sub-codec's own validator where the
+   field sits, as the generated C calls the nested struct's validator. It fills
+   no int slot: no expression reads a record-typed field. *)
 let sub_codec_populate ~codec_validate ~off_fn :
     slots -> runtime -> Input_end.t -> bytes -> int -> unit =
  fun _arr runtime input_end buf base ->
@@ -214,12 +202,8 @@ let build_nested_readers ctx readers =
                 (base + off_fn runtime input_end buf base) ))
         readers
 
-(* -- Per-type [compile_field] helpers -- *)
-
-(* Dispatch on the field's typ once, then delegate to the relevant per-type
-   helper. Each helper builds the [compiled_field] for its case; neither the
-   helpers nor [compile_field] itself apply constraints or actions -- that
-   happens in [apply_compiled]. *)
+(* Each per-type helper builds the [compiled_field] of its case; constraints
+   and actions are added by [apply_compiled]. *)
 let compile_bits : type r.
     layout_ctx ->
     (int, r) field ->
@@ -394,12 +378,6 @@ let compile_codec : type a r.
       compile_codec_variable ctx ~get ~codec_decode ~codec_validate
         ~codec_encode ~codec_min_size ~codec_size_of ~nested_readers
 
-(* Variable-size sub-codec: dispatch on whether we sit at a static or a
-   dynamic running offset. Mirrors [compile_var_bytes] -- both flavours
-   produce a [Variable]/[Variable_dynamic] [field_access] that downstream
-   [build_staged_reader]/[build_staged_writer] already know how to thread.
-   Without the dynamic case, two consecutive variable-size sub-codec fields
-   trip [require_static_off]. *)
 let dynamic_optional_next_off ctx present_fn fsize =
   let base_off = ctx.next_off in
   Dynamic
@@ -418,13 +396,9 @@ let next_off_pos : next_off -> runtime -> Input_end.t -> bytes -> int -> int =
   | Static n -> fun _runtime _input_end _buf base -> base + n
   | Dynamic f -> f
 
-(* [present_fn] plus the bounds check the field's read needs when the gate is
-   set. [read_guard] cannot install that check: it takes the extent from
-   [field_wire_size], which is [None] for a conditional optional precisely
-   because an absent one occupies nothing. A present one occupies exactly
-   [fsize] bytes, so gate the extent check on the same condition as the read:
-   an optional pushed past the end by an overlong predecessor then reports
-   end-of-input at its own span instead of crashing. *)
+(* [present_fn] plus the bounds check of the field's read when the gate is set.
+   [read_guard] takes the extent from [field_wire_size], which is [None] for a
+   conditional optional since an absent one occupies nothing. *)
 let present_in_bounds ctx present_fn fsize =
   let pos = next_off_pos ctx.next_off in
   fun runtime input_end buf base ->
@@ -455,10 +429,8 @@ let optional_compiled : type a r.
     size_delta;
     next_off;
     bf_after = None;
-    (* [int_reader] is the entry cross-field size/offset expressions read this
-       field through. For an [optional_or] with an int inner it must read the
-       present-or-default value, not the [null_int_reader] const 0 that left a
-       byte_array sized by an optional_or field resolving to length 0. *)
+    (* A later size reads an [optional_or] with an int inner as its
+       present-or-default value. *)
     int_reader;
     nested_readers = [];
     validator_off = validator_off_of ctx;
@@ -526,12 +498,9 @@ let repeat_raw_variable : type elt seq.
   in
   loop seq.empty start budget
 
-(* Accumulates nothing. [Codec.validate_exn] wants a repeat's elements read for
-   their checks and does not want the sequence, so the walk it runs drops each
-   element as it goes: a list built and thrown away is allocation the sender
-   sizes through the byte budget, on the path a server runs once per packet.
-   Feeding the reader's own walk keeps the budget and split checks identical to
-   what decode makes. *)
+(* A sequence that keeps nothing: [Codec.validate_exn] reads a repeat's
+   elements for their checks only, and a list built and dropped would be
+   allocation the sender sizes through the byte budget. *)
 let seq_discard : type elt. (elt, unit) seq_map =
   Seq_map
     {
@@ -650,9 +619,6 @@ let compile_repeat : type elt seq r.
        fun _arr runtime input_end buf base -> check runtime input_end buf base);
   }
 
-(* Absolute index of the first NUL at or after [first], searching up to (but
-   not including) [limit]. Raises [Parse_error] when the region ends before a
-   terminator is found -- a truncated / unterminated zero-terminated string. *)
 (* The span [first, first + sz) a variable-size reader hands back must lie in
    the input. An empty byte_slice at or past the end is an eod slice. A negative
    size or offset, or a length past the end, would make [make_or_eod] raise a
@@ -725,12 +691,9 @@ let var_bytes_reader : type a.
         read_elem elem runtime region_end buf first
     | _ -> assert false
 
-(* The scan a span type's reader performs, without the string it hands back.
-   [Codec.validate_exn] returns unit, so running the reader for its checks alone
-   turns over a copy of the span and drops it: allocation that scales with a
-   length the sender chose, on the path a server runs once per packet.
-   [None] for the spans whose reader only re-slices the buffer and has nothing
-   to scan. *)
+(* The scan a span type's reader performs, without the string it hands back,
+   so that a check allocates nothing that scales with a length the sender
+   chose. [None] for a span whose reader only re-slices the buffer. *)
 let span_check : type a.
     a typ -> (Input_end.t -> bytes -> first:int -> len:int -> unit) option =
   function
@@ -757,11 +720,9 @@ let span_check : type a.
         (fun input_end _buf ~first ~len ->
           check_span_bounds input_end ~first ~sz:len)
   | Byte_array _ | Byte_slice _ | All_bytes ->
-      (* Nothing to scan, since the reader only re-slices the buffer, but the
-         span is still checked: a size taken from a length field can reach past
-         the end, and a span that skipped the walk left the overrun to surface
-         against whichever later field did have a check, blamed at the position
-         the overrun had already produced. *)
+      (* The reader only re-slices the buffer, but the span is still checked: a
+         size taken from a length field can reach past the end, which would
+         otherwise be blamed on a later field. *)
       Some
         (fun input_end _buf ~first ~len ->
           check_span_bounds input_end ~first ~sz:len)
@@ -786,12 +747,10 @@ let span_populate : type a.
             ~len:(size_fn runtime input_end buf base))
 
 (* Populate for a container field: the walk [elem_check] runs over what the
-   container holds, in place of a reader that decodes the whole of it and drops
-   the result. The region checks are the reader's own (see
-   [var_bytes_reader]), so a truncated or misdeclared region still fails where
-   decode fails; what is left out is the sequence, the nested region's value
-   and the case body's record. [None] leaves the field to the generic
-   [build_populate]. *)
+   container holds, instead of a reader that decodes all of it and drops the
+   result. The region checks are the reader's own ([var_bytes_reader]), so a
+   truncated or misdeclared region fails where decode fails. [None] leaves the
+   field to the generic [build_populate]. *)
 let container_populate : type a.
     a typ ->
     off_fn:(runtime -> Input_end.t -> bytes -> int -> int) ->
@@ -809,12 +768,11 @@ let container_populate : type a.
           check runtime (Input_end.narrow input_end (first + sz)) buf first)
   | Single_elem { elem; at_most; _ } ->
       let check = elem_check elem in
-      (* A sub-codec that measures and checks itself in one walk answers first;
-         when it cannot tell, the check and the measure below answer. A
-         sub-codec checks its own bytes against the region's end, so it is
-         checked before it is measured, as the walk finds the error of a
-         region: the contents, then whether they fill it. Any other element
-         reads its bytes unchecked, so it is measured to fit first. *)
+      (* A sub-codec that measures and checks itself in one walk answers
+         first. Otherwise a sub-codec is checked against the region's end
+         before it is measured, so its contents fail before the region's size
+         does; any other element reads its bytes unchecked and is measured
+         first. *)
       let check_end, self_bounded =
         match elem with
         | Codec { codec_check_end; _ } -> (codec_check_end, true)
@@ -857,8 +815,7 @@ let check_populate : type a.
   | Some p -> Some p
   | None -> container_populate typ ~off_fn ~size_fn
 
-(* Kept at top level: as local closures they would be heap-allocated on
-   every call (two allocations per variable-bytes field on each encode). *)
+(* At top level, since a local closure would be allocated on every encode. *)
 let var_bytes_check_len size_fn runtime buf base ~actual =
   let expected = size_fn runtime (Input_end.of_bytes buf) buf base in
   check_byte_field_size ~expected ~actual
@@ -1130,10 +1087,10 @@ let select_bound tag ~tag_size cases runtime input_end buf base first =
   check_span_bounds input_end ~first ~sz:(tag_size + sz);
   (tag_val, Codec_bind.Case { c with body; bind = None }, sz)
 
-(* A casetype field one of whose case bodies has a size that is not a literal,
-   an earlier field's, a parameter's or a [sizeof]: the tag read where the field starts, then the body of the case
-   it selects, bound to the record and measured from the field's start, its
-   tag included, as the codec measures a casetype. *)
+(* A casetype field one of whose case bodies has a size that is not a
+   literal: the tag read where the field starts, then the body of the case it
+   selects, bound to the record and measured from the field's start, tag
+   included. *)
 let compile_bound_casetype : type a k r.
     layout_ctx ->
     (a, r) field ->
@@ -1514,11 +1471,9 @@ let compile_scalar_or_var : type a r.
       }
   | None -> compile_var_bytes ctx fld
 
-(* The scan a fixed-width span inner needs in place of its reader. A gate lays
-   out its inner itself rather than going through the plain field path, so
-   without this a validator put back the copy {!span_populate} took out and grew
-   with a length the sender chose. [None] for an inner with nothing to scan; the
-   caller keeps its reader-driven populate then. *)
+(* The scan a fixed-width span inner needs in place of its reader: a gate lays
+   out its inner itself, not through the field path {!span_populate} serves.
+   [None] for an inner with nothing to scan. *)
 let inner_span_scan ctx inner fsize =
   if fsize < 0 then None
   else
@@ -1841,13 +1796,8 @@ and compile_optional_or : type a r.
         | Some scan -> gated_populate readable scan
         | None -> build_populate fld.typ ctx.n_fields raw_reader
       in
-      (* Encode is value-driven: the user always has a value, so always
-         write [fsize] bytes. The gate is the decode-side oracle that
-         chooses between the decoded inner and [default]. Round-trips
-         exactly when the gate is set consistently with the user's
-         choice; if the user sets the gate to [absent] while the value
-         differs from [default], decoding loses the value and falls
-         back to [default]. *)
+      (* Encode always writes the inner's [fsize] bytes; the gate only chooses,
+         on decode, between the inner and [default]. *)
       let raw_writer v runtime buf _base write_off =
         inner_writer runtime buf write_off (get v)
       in

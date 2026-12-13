@@ -1,9 +1,7 @@
 (* Fixed records read as bits of 8-byte big-endian words. *)
 
-(* A field read as bits of the big-endian 8-byte word at [q] in its record:
-   the word shifted left by [l], then right by [r] keeping its sign, then
-   masked by [m], all ones for a signed field. Every field of the record reads
-   this way or none does, so a decode makes no dispatch and no call. *)
+(* Every field of the record reads this way or none does, so a decode makes no
+   dispatch and no call. *)
 type word = { q : int; l : int; r : int; m : int; same : bool }
 
 type (_, _) words =
