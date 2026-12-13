@@ -175,17 +175,10 @@ let bytes_setter schema_name : setter_info =
     val_typ = Types.Pack_typ (Types.Uint32 Types.Little);
   }
 
-(* The visitor has a slot per named field of the entrypoint and, for a codec
-   embedded as a field, under an optional or in a [nested] region, a slot per
-   field of that codec and a [<path>_present] flag per optional. A slot is
-   named by its path, the field names joined with underscores, as
-   [Wire_ocaml.outputs] names a fold's outputs. A codec inside an array, a
-   repeat or a casetype body is validated in its own scope, not flattened.
-
-   The fields under an absent optional are not written: 3D gives a literal no
-   big-endian type, so no zero can be passed to a big-endian setter. The stubs
-   zero the visitor before each validation, as a fold gives 0 for an absent
-   field. *)
+(* A codec inside an array, a repeat or a casetype body is validated in its
+   own scope, not flattened. The fields under an absent optional are not
+   written, since 3D gives a literal no big-endian type to pass to a
+   big-endian setter: the stubs zero the visitor before each validation. *)
 
 type slot = {
   member : string;

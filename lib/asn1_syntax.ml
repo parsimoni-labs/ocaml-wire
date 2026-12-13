@@ -2,11 +2,7 @@
    the tags of their argument, which a binary [Types.typ] does not carry. A
    SEQUENCE component is still a [Field.t], so that [Codec.( $ )] binds it to a
    record as [Codec.v] does: its [Types.typ] is the one node [Types.Der], which
-   holds the component's [decorated] here and which no binary path reads.
-
-   Every combinator refuses, with [Invalid_argument], a shape everparse-asn1
-   does not express (docs/asn1.md, "Refused when built"). The DER codec and the
-   [.asn] printer of [Asn1] are functions over [t]. *)
+   holds the component's [decorated] here and which no binary path reads. *)
 
 type cls = [ `Universal | `Application | `Private ]
 

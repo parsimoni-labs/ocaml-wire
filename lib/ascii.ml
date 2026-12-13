@@ -1,29 +1,14 @@
-(* RFC-style ASCII bit layout diagrams.
-
-   Renders wire structs as 32-bit-wide diagrams per RFC 791 conventions.
-   Each row is 32 bits. Fields are placed left-to-right, wrapping at row
-   boundaries. Variable-length and conditional fields are shown as full-width
-   rows with dependent-size annotations. *)
-
 let row_bits = 32
 let bit_chars = 2
 
-(* A field segment for layout purposes. *)
 type segment =
   | Fixed of { name : string; bits : int }
   | Variable of { label : string }
 
-(* Render an expression as a short annotation.
-
-   Deliberately not shared with {!Types.pp_expr}, which prints the same GADT as
-   3D source. That printer parenthesises every operator and raises
-   [Invalid_argument] on the constructs 3D cannot express ([Field_pos], negative
-   literals); neither behaviour is wanted here. An annotation is dropped when it
-   outgrows its 32-bit-wide row, so the parentheses would cost the reader the
-   whole annotation, and a diagram is documentation, so no input may raise. The
-   match is exhaustive on purpose, so a new expression constructor is a compile
-   error rather than a silent placeholder in the output, and every branch below
-   is visibly total. *)
+(* Not [Types.pp_expr], which parenthesises every operator, so that an
+   annotation fits its row more often, and raises on what 3D cannot express,
+   where a diagram never raises. No wildcard, so that a new constructor is
+   placed by hand. *)
 let rec pp_expr : type a. a Types.expr Fmt.t =
  fun ppf expr ->
   let infix : type b c. b Types.expr -> string -> c Types.expr -> unit =
@@ -82,12 +67,10 @@ let rec pp_expr : type a. a Types.expr Fmt.t =
   | Previous (first, e) ->
       Fmt.pf ppf "previous ~first:%a %a" pp_expr first pp_expr e
 
-(* Annotate a fixed-field label with constraint and enum info. *)
 let annotate_fixed name typ constraint_ bits =
   let base =
     if bits <= 8 then name
     else
-      (* For wider fields, add enum/variant info if available *)
       let rec enum_info : type a. a Types.typ -> string option = function
         | Enum { cases; _ } ->
             let entries = List.map (fun (s, v) -> Fmt.str "%s=%d" s v) cases in
@@ -109,7 +92,6 @@ let annotate_fixed name typ constraint_ bits =
       if String.length ann <= (bits * bit_chars) - 1 then ann else base
   | None -> base
 
-(* Extract segment info from a Types.field. *)
 let variable_annotation : type a. string -> a Types.typ -> string =
  fun name typ ->
   match typ with
@@ -164,9 +146,6 @@ let centre label width =
   let left = pad / 2 in
   String.make left ' ' ^ label ^ String.make (pad - left) ' '
 
-(* Build the bit-position ruler lines (RFC 791 style).
-   Line 1: byte offsets at every 8th bit
-   Line 2: bit positions 0-9 repeating *)
 let ruler () =
   let bytes_line = Buffer.create 80 in
   let bits_line = Buffer.create 80 in

@@ -500,9 +500,6 @@ module Field : sig
       payloads: they only project to 3D as the top of a struct field, never as a
       nested type. *)
 
-  (* No [?where]: EverParse refines no field whose presence the bytes decide.
-     Constrain a field of [t] instead. *)
-
   val optional :
     string -> ?action:Action.t -> present:bool expr -> 'a typ -> 'a option t
   (** [optional name ~present t] is a field present iff [present] evaluates to
@@ -547,8 +544,6 @@ module Field : sig
     'a t
   (** [optional_or name ~present ~default t] is a field that decodes to the
       inner value when [present], or [default] when absent. *)
-
-  (* No [?where]: EverParse refines no list. *)
 
   val repeat :
     string -> ?action:Action.t -> size:int expr -> 'a typ -> 'a list t

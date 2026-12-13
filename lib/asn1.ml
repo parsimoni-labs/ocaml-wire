@@ -2,16 +2,13 @@
 
 include Asn1_syntax
 
-(* The DER codec.
-
-   [codec] compiles an ASN.1 type once into a [node] of closures, then reads,
-   checks and writes through them. It accepts exactly what everparse-asn1's
-   specification accepts (lib/everparse/asn1/spec/ at EverParse 49875441c,
-   [spec/] below): docs/asn1.md, "DER rules and who enforces them", lists the
-   rules and where the specification states each. A check raises the parse
-   error of the first rule the bytes break; a read trusts bytes a check
-   accepted; a write raises [Invalid_argument] on a value whose bytes a check
-   would refuse. *)
+(* The DER codec. [codec] compiles an ASN.1 type once into a [node] of
+   closures. It accepts what everparse-asn1's specification accepts
+   (lib/everparse/asn1/spec/ at EverParse 49875441c, [spec/] below), rule by
+   rule as docs/asn1.md, "DER rules and who enforces them", lists them. A check
+   raises the parse error of the first rule the bytes break, a read trusts
+   bytes a check accepted, and a write raises [Invalid_argument] on a value a
+   check would refuse. *)
 
 open Der
 
@@ -67,8 +64,6 @@ let oid_content (o : Oid.t) =
     base128 b (arc i)
   done;
   Buffer.contents b
-
-(* Primitives. *)
 
 let check_prim : type a. a prim -> bytes -> int -> int -> unit =
  fun p buf cs ce ->
@@ -1002,7 +997,7 @@ let codec (type a) (t : a t) : a Codec.t =
     ~zero:(fun () -> zero t)
 
 (* [fold]: the elements of a SEQUENCE OF or SET OF component of the record a
-   view holds, each read as a value (docs/asn1.md Q1). *)
+   view holds, each read as a value. *)
 
 (* The element type of a list component, and how many EXPLICIT tags wrap the
    list. *)
@@ -1582,8 +1577,7 @@ let contents ~path s =
 
 (* A binary codec projects as [Everparse.project] projects it; any other
    binary type as a struct of one field, named by its path. A CBOR codec under
-   a [containing] is Cbor.project's, which reads it through [contents]
-   (docs/cbor.md, Backend selection). *)
+   a [containing] is projected by [Cbor.project], through [contents]. *)
 let schemas_of types =
   let found =
     List.concat_map (fun (base, Pack t) -> binaries ~path:base t) types

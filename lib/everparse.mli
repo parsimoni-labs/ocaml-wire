@@ -27,9 +27,9 @@
     {b Bitfields} ([bits ~width:n base]) project to [BASE Name : n] with an
     [:act] action: [{:act <Name>Set*(ctx, idx, Name); }].
 
-    {b Byte-size fields} ([byte_array], [byte_slice], [repeat], and dynamic
-    [optional]) project to [UINT8 Name[:byte-size expr]] with an [:on-success]
-    action:
+    {b Byte-size fields} ([byte_array], [byte_slice], [repeat], and an
+    [optional] whose presence the bytes decide) project to
+    [UINT8 Name[:byte-size expr]] with an [:on-success] action:
     [{:on-success var pos = field_pos_32; <Name>SetBytes(ctx, idx, pos); return
      true; }], where [pos] is the field's position from the start of the buffer.
 

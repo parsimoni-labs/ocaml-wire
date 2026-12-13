@@ -1,4 +1,4 @@
-(* Deterministic CBOR types (docs/cbor.md). The combinators build the syntax
+(* Deterministic CBOR types. The combinators build the syntax
    the codec and the .cddl printer are functions over, and refuse, when they
    are built, every shape evercddl does not elaborate. EverParse paths are from
    lib/everparse/cddl/ at v2026.11.13: [spec/] is its spec/ directory,
@@ -1441,7 +1441,7 @@ and cddl_member (Entry e) : Cbor_cddl.member =
 
 (* The CDDL types of a codec of another backend: a CBOR codec's own, named
    [path], and those under the containings of a DER codec, which Asn1.project
-   prints as OCTET STRING (docs/cbor.md, Backend selection). *)
+   prints as OCTET STRING. *)
 let rec whole path (s : Types.struct_) =
   match
     List.find_map

@@ -8,9 +8,8 @@ val equal_endian : endian -> endian -> bool
 (** [equal_endian a b] is [true] when [a] and [b] are the same byte order. *)
 
 type eval_ctx
-(** Parameter bindings for expression evaluation. Internal to the direct and
-    compiled interpreters. The buffer is not part of the context: it travels as
-    its own argument so that {!unbound_eval_ctx} is a constant, and a
+(** The type for the parameter bindings of expression evaluation. The buffer is
+    an argument of its own, so that {!unbound_eval_ctx} is a constant and a
     parameter-free encode or decode allocates no context. *)
 
 val unbound_eval_ctx : eval_ctx
@@ -116,13 +115,7 @@ type consumption = [ `Prefix | `All ]
     leading value and leaves any remaining bytes uninterpreted; [`All] requires
     that value to consume the rest of the supplied input. *)
 
-(** Parse failure categories. {!constructor-Unexpected_eof} counts bytes, not
-    buffer positions: [expected] is how many the value needed and [got] how many
-    were left where it starts, so both are the same whatever offset the frame is
-    read at. For {!constructor-Constraint_failed}, [value] is the offending
-    field's value for a single-field self-constraint and [None] for a
-    cross-field or where predicate. {!constructor-Encoding_rule} names the DER
-    or CBOR rule the bytes break. *)
+(** See {!Wire_runtime.Error.kind}. *)
 type error_kind = Error.kind =
   | Unexpected_eof of { expected : int; got : int }
   | Trailing_bytes of int
@@ -140,25 +133,17 @@ type parse_error = Error.t = {
   field : string list;
   kind : error_kind;
 }
-(** [at] is the absolute byte offset of the failing field. Alongside it the
-    parse error records the path of field names leading to that field (root to
-    leaf, empty at a top-level or anonymous position) and the failure kind. *)
+(** See {!Wire_runtime.Error.t}. *)
 
 val check_consumption : consumption -> consumed:int -> available:int -> unit
 (** Enforce a bytes-backed decoder's consumption mode. Stops at the parse error
     carrying {!constructor-Trailing_bytes} at [consumed] when [`All] leaves
     bytes before [available]. Internal to decoder entry points. *)
 
-(** Which end of a packed base word the first declared bitfield occupies.
-
-    {!constructor-Msb_first} places the first declared field at the most
-    significant bit, matching how RFC, CCSDS, and IETF specs draw their bit
-    diagrams. {!constructor-Lsb_first} places it at bit 0, matching MSVC C
-    bit-field packing.
-
-    Bit order is independent of byte order. The 3D projection declares a bit
-    group in reverse when its order is not EverParse's for the base, which keeps
-    the same bytes. *)
+(** The type for the end of a base word the first declared bitfield occupies:
+    its most significant bit, or bit 0. The 3D projection declares a bit group
+    in reverse when its order is not EverParse's for the base, which keeps the
+    same bytes. *)
 type bit_order = Msb_first | Lsb_first
 
 val equal_bit_order : bit_order -> bit_order -> bool
@@ -181,8 +166,8 @@ val seq_list : ('a, 'a list) seq_map
 (** Default builder: accumulate into a list. *)
 
 val exact_array_elements : ('a, 'seq) seq_map -> expected:int -> 'seq -> 'a list
-(** Materialise an array value after checking its declared element count.
-    Internal helper shared by direct and compiled encoders. *)
+(** [exact_array_elements m ~expected v] is the elements of [v], after checking
+    that there are [expected] of them. *)
 
 val exact_repeat_elements :
   ('a, 'seq) seq_map ->
@@ -190,8 +175,8 @@ val exact_repeat_elements :
   size_of:('a -> int) ->
   'seq ->
   ('a * int) list
-(** Materialise and size a repeat value after checking its byte budget. Internal
-    helper shared by direct and compiled encoders. *)
+(** [exact_repeat_elements m ~expected ~size_of v] is each element of [v] with
+    its size, after checking that the sizes add up to [expected]. *)
 
 val check_byte_field_size : expected:int -> actual:int -> unit
 (** Check a byte-span value against its declared size. A fixed-size byte field
