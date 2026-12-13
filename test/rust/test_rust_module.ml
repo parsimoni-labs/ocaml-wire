@@ -5,9 +5,9 @@ open Wire
 open Rust_src
 
 (* The module of a plain header has the members of the OCaml module: its
-   size, its check and view, an accessor per field and a setter per
-   field no check reads, its record, its values and the error of the codec, a field's
-   original name in its path. *)
+   size, its check and view, an accessor per field and a setter per field no
+   check reads, its record, its values and the error of the codec, with a
+   field's original name in its path. *)
 let test_shape () =
   let src = folded Schemas.checked in
   let has = has "checked" src in

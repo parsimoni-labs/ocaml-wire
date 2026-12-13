@@ -1,8 +1,5 @@
 (* Code trees built by hand in the shapes of the walks proofs/fstar-gen
-   proves, as lowering is to write them: Tiny (two fields and a
-   constraint), Ethernet (one field of a fixed header), Gate (an optional
-   codec of a variable size) and Region (an optional codec in a region),
-   with the members around them. *)
+   proves, as lowering writes them. *)
 
 module Ir = Wire_gen.Ir
 open Ir
@@ -596,11 +593,7 @@ let region =
 (* {1 Arithmetic} *)
 
 (* The operations, comparisons, conversions and loads the scanner does not
-   use, in one function over the 8 bytes of a window: OCaml's [/], [mod],
-   [lor], [lxor], [asr], an unsigned comparison, a shift by a variable,
-   [Int32] and [Int64] arithmetic, little-endian and signed loads, and on
-   OxCaml a byte and a little-endian 64-bit word at an [int64_u]
-   position. *)
+   use, in one function over the 8 bytes of a window. *)
 let arith ~ox =
   let buf = var "buf" Window and v = var "v" Window in
   let x = var "x" (Rep Int) and y = var "y" (Rep I32) in

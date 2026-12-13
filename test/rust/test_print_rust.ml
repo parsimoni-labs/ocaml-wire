@@ -1,5 +1,5 @@
-(* The Rust the printer writes of code trees built by hand: each node, and the
-   idioms the Rust generator writes today, which the printer keeps. *)
+(* The Rust the printer writes of code trees built by hand: each node, and
+   the Rust idioms it writes them in. *)
 
 open Wire_gen.Ir
 
@@ -83,7 +83,7 @@ let test_op () =
   check "rem" "(x % y)" (op Rem (Var x) (Var y));
   check "xor" "(x ^ y)" (op Xor (Var x) (Var y));
   check "min" "x.min(y)" (op Min (Var x) (Var y));
-  (* OCaml's shifts on the 63-bit int, as Walk.expr writes them. *)
+  (* OCaml's shifts on the 63-bit int. *)
   check "lsl" "lsl(x, y)" (op Shl (Var x) (Var y));
   check "lsr" "lsr(x, 3i64)" (op Shr (Var x) (int 3));
   check "asr" "(x >> 3)" (op Sar (Var x) (int 3));
@@ -94,8 +94,8 @@ let test_op () =
   check "shl past the width" "x.wrapping_shl(64i64 as u32)"
     (w Shl (Var x) (int 64))
 
-(* As Walk.expr: a divisor no range proves positive answers 0 where it is
-   zero; as Fold: an offset and a length that overflow reject. *)
+(* A divisor no range proves positive answers 0 where it is zero; an offset
+   and a length that overflow reject. *)
 let test_checked () =
   let c o d =
     body ~params:[ x; y ] ~ret:(Option int_) (Checked (Int, o, Var x, Var y, d))
@@ -142,7 +142,7 @@ let test_conv () =
     (c Int U64 Unsigned);
   check "narrow" "(x as i32)" (c Int I32 Signed)
 
-(* As Walk.output_value: a float from its bits. *)
+(* A float is read from its bits. *)
 let test_carriers () =
   let w c = body ~params:[ x ] (Wrap (c, Var x)) in
   check "u16" "(x as u16)" (w U16);
@@ -153,9 +153,9 @@ let test_carriers () =
     (body ~params:[ f ] (Unwrap (F64, Var f)));
   check "unwrap int" "(u as i64)" (body ~params:[ u ] (Unwrap (U8, Var u)))
 
-(* As Walk.read_at and Walk.scan_value: a signed field is loaded as its
-   signed type, and [as i64] extends its sign; a field read in its carrier is
-   that load, not widened and narrowed back. *)
+(* A signed field is loaded as its signed type, and [as i64] extends its
+   sign; a field read in its carrier is that load, not widened and narrowed
+   back. *)
 let test_signed () =
   let buf = var "buf" Window in
   let signed c width =
@@ -188,8 +188,8 @@ let test_arrays () =
 
 (* {1 Windows} *)
 
-(* As Walk.scan_prefix: the prefix and the rest of a frame, a load an
-   array's bytes at a constant offset. *)
+(* The prefix and the rest of a frame, and the load of an array's bytes at a
+   constant offset. *)
 let test_guard () =
   let frame = var "frame" Window
   and a = var "a1" Window
@@ -227,7 +227,7 @@ let test_guard () =
                      };
                  ] ))
           ~fail:(Return none) a));
-  (* As Walk.scan_size: a size compared as [u64] with the slice's length. *)
+  (* A size is compared as [u64] with the slice's length. *)
   check "a size"
     "let n: i64 = x;\n\
      if (n as u64) > (frame.len() as u64) { return None }\n\
@@ -291,8 +291,8 @@ let test_store () =
      }"
     src
 
-(* As Rust_module's views: bytes a check proved are [rd]'s; a window
-   written is [put]'s buffer and offset. *)
+(* Bytes a check proved are [rd]'s; a window written is [put]'s buffer and
+   offset. *)
 let test_within () =
   let buf = var "buf" Window and w = var "w" Window in
   check "read"
@@ -323,8 +323,7 @@ let test_within () =
 
 (* {1 Bindings and control} *)
 
-(* As Walk.scan_slots: a mutable local is [let mut], an [i64] where it is
-   an int. *)
+(* A mutable local is [let mut], an [i64] where it is an int. *)
 let test_bindings () =
   check "let mut" "let mut x: i64 = 0i64;\nx = (x + 1i64);\nx"
     (body ~ret:int_
@@ -334,7 +333,7 @@ let test_bindings () =
   check "two of a name" "let x: i64 = 1i64;\nlet x_1: i64 = x;\nx_1"
     (let x' = var "x" int_ in
      body ~ret:int_ (Let (x, int 1, Let (x', Var x, Var x'))));
-  (* As Fold.pp_fold: the walk answers its outputs and the size as a tuple. *)
+  (* The walk answers its outputs and the size as a tuple. *)
   let t = var "t" (Tuple [ int_; int_ ]) and size = var "size" int_ in
   check "tuple" "let (x, size) = t;\n(size, x)"
     (body ~params:[ t ]
@@ -359,8 +358,8 @@ let test_control () =
   check "invalid_arg" "panic!(\"{}\", \"fold: a stride of 0\")"
     (body (Invalid_arg "fold: a stride of 0"))
 
-(* As Fold: [invalid] is matched through [as_mut], and the positions of
-   [Records] are [usize]s made the walk's ints. *)
+(* [invalid] is matched through [as_mut], and the positions of [Records] are
+   [usize]s made the walk's ints. *)
 let test_match () =
   let records = var "records" (Named "records")
   and stride = var "stride" int_ in
@@ -398,8 +397,8 @@ let test_match () =
               ("None", [], Var acc);
             ] )))
 
-(* As Fold.pp_fold_fn: slots are [chunks_exact] of the stride, frames the
-   [zip] of their offsets and lengths. *)
+(* Slots are [chunks_exact] of the stride, frames the [zip] of their offsets
+   and lengths. *)
 let test_each () =
   let buf = var "buf" Window
   and frame = var "frame" Window
@@ -633,8 +632,8 @@ let test_make () =
 
 (* {1 Errors}
 
-   As Errors and Records: the module's [Error], [fail] at the field's path
-   of [Path::push], and why as a [Kind]. *)
+   The module's [Error], [fail] at the field's path of [Path::push], and why
+   as a [Kind]. *)
 
 let err ?(field = [ "ipv4"; "ihl" ]) error : t =
   Err { at = Var x; field; error }

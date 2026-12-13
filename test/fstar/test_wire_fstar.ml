@@ -25,8 +25,8 @@ let file name fs =
       Alcotest.failf "no file %s among %s" name
         (String.concat ", " (List.map fst fs))
 
-(* The OCaml and OxCaml trees of Tiny give the twenty-five files of the
-   proof's layout, the Visitor and the Flat reading shared. *)
+(* The OCaml and OxCaml trees of Tiny give the files of the proof's layout,
+   the Visitor and the Flat reading shared. *)
 let test_layout () =
   let fs =
     get
@@ -771,8 +771,8 @@ let test_optional_or () =
   let fs = codec_files "Absent" c [ "v" ] in
   has ~what:"Absent.Flat.fsti" (file "Absent.Flat.fsti" fs) [ "  valid 42\n" ]
 
-(* An optional field inside another is refused, named: F* ran past an hour
-   on 3d.exe's parser of the Ethernet, IPv4 and TCP or UDP stack. *)
+(* An optional field inside another is refused, named, since F* does not
+   check 3d.exe's parser of such a codec in a usable time. *)
 let test_nested_optional () =
   let tag = Wire.Field.v "tag" Wire.uint8 in
   let a = Wire.Field.v "a" Wire.uint8 in

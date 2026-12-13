@@ -1,9 +1,8 @@
-(* lowered.exe prints what the F* proof covers of the modules Lower writes
-   for the proved codecs Tiny, Ethernet, Gate, Region and Folded, each folding the
-   fields their proofs read, for the OCaml and OxCaml targets, and the files
-   of each proof: runtest
-   compares it with lowered.expected. lowered.exe DIR writes their F* files
-   and 3D in DIR, for F* to check; lowered.exe ir prints the trees. *)
+(* lowered.exe prints, for the OCaml and OxCaml targets, what the F* proof
+   covers of the modules Lower writes for the proved codecs, each folding the
+   fields its proof reads, and the files of each proof; runtest compares it
+   with lowered.expected. [lowered.exe DIR] writes their F* files and 3D in
+   DIR for F* to check, and [lowered.exe ir] prints the trees. *)
 
 let folds =
   [

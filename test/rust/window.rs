@@ -1,10 +1,7 @@
-// A record of variable size that its window cuts: check refuses it, and
-// validate, given the window check takes, answers the error View.check
-// answers on those bytes, "body@2: unexpected EOF: expected 2 bytes, got 1".
-// Over the whole buffer both accept it. Then the fields X and x of one
-// record, named x and x_2, each read its own byte. Then a field that holds a
-// record: its accessor answers the record decode gives it, and sub_<field>
-// its view; and an optional field answers the option decode gives it.
+// The validate of a record its window cuts answers the error View.check
+// answers on those bytes; the fields X and x of one record, named x and x_2,
+// each read their own byte; a held record and an optional field answer what
+// decode gives.
 
 use schemas::{capture, folded, framed, sized};
 

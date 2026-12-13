@@ -38,12 +38,10 @@ let gated t present =
         x $ fst; Field.optional "y" ~present:(present (Field.ref x)) uint8 $ snd;
       ]
 
-(* Arithmetic is plain where the ranges the plan knows, narrowed by the
-   checks passed, keep it in the 63-bit int, and wraps with a comparison on
-   [u64] where they do not, as the codec computes it on 64 bits. A size is
-   compared with what is left of the frame, and tested for a negative value
-   only where its ranges allow one: [sized]'s is a square, and has no test of
-   its own. *)
+(* Arithmetic is plain where the ranges the plan knows keep it in the 63-bit
+   int, and wraps with a comparison on [u64] where they do not, as the codec
+   computes it on 64 bits. A size is tested for a negative value only where
+   its ranges allow one, so [sized]'s square has no test of its own. *)
 let test_arithmetic () =
   let src c = section (folded c) "fn fold_frame" in
   has "u8 squared"
@@ -105,10 +103,8 @@ let test_enum () =
 
 (* The walk after an optional field is written once and an output under
    more than [Plan.slot_depth] of them is bound once, so the module grows
-   linearly with the number of optional fields, in a run or nested, whatever
-   its fold hands out. As test/ocaml measures the OCaml scanner, in lines
-   and in words, a word being a run of letters, digits and underscores,
-   which a long line cannot hide. *)
+   linearly with the number of optional fields, whatever its fold hands out.
+   Its size is counted in lines and in words, which a long line cannot hide. *)
 let lines s = List.length (String.split_on_char '\n' s)
 
 let words s =
@@ -124,11 +120,10 @@ let words s =
     s;
   !n
 
-(* [n] optional fields nested inside each other whose fold hands out every
-   output: a level of the fold's walk costs 18 lines and 74 words, its three
-   slots, the split and reads of its two prefixes, its presence, the block
-   that leaves its tail, and its three arguments of [valid]. The first four
-   levels bind their outputs in tuples instead. *)
+(* The lines and words of [n] nested optional fields whose fold hands out
+   every output: per level, the walk's slots, the reads of its two prefixes,
+   its presence, the block that leaves its tail and its arguments of [valid].
+   The first four levels bind their outputs in tuples instead. *)
 let nested_budget n = ((20 * n) + 80, (80 * n) + 450)
 
 let test_linear () =
