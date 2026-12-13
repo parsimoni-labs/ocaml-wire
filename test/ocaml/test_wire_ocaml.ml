@@ -143,7 +143,7 @@ let fix_checked buf off =
 
 let test_ipv4 () =
   reads Schemas.ipv4
-    ~decode:(encoded G_ipv4.min_size G_ipv4.encode G_ipv4.decode)
+    ~decode:(encoded G_ipv4.fixed_size G_ipv4.encode G_ipv4.decode)
     ~check:G_ipv4.check;
   writes Schemas.ipv4
     ~write:(fun (a, b, c, d, e, f, g, h, i, j) buf off ->
@@ -183,7 +183,7 @@ let test_ipv4_record () =
 
 let test_checked () =
   reads ~fix:fix_checked Schemas.checked
-    ~decode:(encoded G_checked.min_size G_checked.encode G_checked.decode)
+    ~decode:(encoded G_checked.fixed_size G_checked.encode G_checked.decode)
     ~check:G_checked.check;
   let wild () =
     ( Random.State.int rand 20,
@@ -202,7 +202,7 @@ let test_checked () =
 
 let test_mixed () =
   reads Schemas.mixed
-    ~decode:(encoded G_mixed.min_size G_mixed.encode G_mixed.decode)
+    ~decode:(encoded G_mixed.fixed_size G_mixed.encode G_mixed.decode)
     ~check:G_mixed.check;
   let wild () =
     let a, b, c, d, e, f, _, _ =
@@ -217,7 +217,7 @@ let test_mixed () =
 
 let test_small () =
   reads Schemas.small
-    ~decode:(encoded G_small.min_size G_small.encode G_small.decode)
+    ~decode:(encoded G_small.fixed_size G_small.encode G_small.decode)
     ~check:G_small.check;
   writes Schemas.small
     ~write:(fun (a, b) buf off ->
@@ -226,7 +226,7 @@ let test_small () =
 
 let test_eth () =
   reads Schemas.eth
-    ~decode:(encoded G_eth.min_size G_eth.encode G_eth.decode)
+    ~decode:(encoded G_eth.fixed_size G_eth.encode G_eth.decode)
     ~check:G_eth.check;
   let str n = String.init n (fun _ -> byte ()) in
   writes Schemas.eth
@@ -309,7 +309,7 @@ let test_write_values () =
 
 let test_wide () =
   reads Schemas.wide
-    ~decode:(encoded G_wide.min_size G_wide.encode G_wide.decode)
+    ~decode:(encoded G_wide.fixed_size G_wide.encode G_wide.decode)
     ~check:G_wide.check;
   let wild () =
     let w k = Random.State.full_int rand ((1 lsl k) + 4) in
@@ -364,7 +364,7 @@ let test_digest () =
 let test_signed () =
   ignore (Wire.Everparse.project Schemas.signed : Wire.Everparse.t);
   reads Schemas.signed
-    ~decode:(encoded G_signed.min_size G_signed.encode G_signed.decode)
+    ~decode:(encoded G_signed.fixed_size G_signed.encode G_signed.decode)
     ~check:G_signed.check;
   writes Schemas.signed
     ~write:(fun (a, b) buf off ->
@@ -377,7 +377,7 @@ let test_signed () =
 let test_packed () =
   let open Schemas in
   reads packed
-    ~decode:(encoded G_packed.min_size G_packed.encode G_packed.decode)
+    ~decode:(encoded G_packed.fixed_size G_packed.encode G_packed.decode)
     ~check:G_packed.check;
   writes packed
     ~write:(fun r buf off ->
@@ -457,7 +457,7 @@ let fix_refined buf off =
 
 let test_refined () =
   reads ~fix:fix_refined Schemas.refined
-    ~decode:(encoded G_refined.min_size G_refined.encode G_refined.decode)
+    ~decode:(encoded G_refined.fixed_size G_refined.encode G_refined.decode)
     ~check:G_refined.check;
   let wild () =
     ( Random.State.int rand 18,
@@ -480,7 +480,7 @@ let test_overflow () =
     if Random.State.bool rand then Bytes.set_uint16_be buf (off + 5) 0
   in
   reads ~fix Schemas.overflow
-    ~decode:(encoded G_overflow.min_size G_overflow.encode G_overflow.decode)
+    ~decode:(encoded G_overflow.fixed_size G_overflow.encode G_overflow.decode)
     ~check:G_overflow.check;
   let u32 = UInt32.of_int32 in
   writes Schemas.overflow
@@ -500,7 +500,8 @@ let test_remainder () =
     Bytes.set_uint8 buf (off + 1) (2 * Random.State.int rand 128)
   in
   reads ~fix Schemas.remainder
-    ~decode:(encoded G_remainder.min_size G_remainder.encode G_remainder.decode)
+    ~decode:
+      (encoded G_remainder.fixed_size G_remainder.encode G_remainder.decode)
     ~check:G_remainder.check;
   let u16 = UInt16.v and u32 = UInt32.of_int32 in
   writes Schemas.remainder
@@ -864,7 +865,7 @@ let test_narrow_ints () =
    bound check checks, and a bitfield. *)
 let test_mapped () =
   reads Schemas.mapped
-    ~decode:(encoded G_mapped.min_size G_mapped.encode G_mapped.decode)
+    ~decode:(encoded G_mapped.fixed_size G_mapped.encode G_mapped.decode)
     ~check:G_mapped.check;
   writes Schemas.mapped
     ~write:(fun (a, b, c, d, e) buf off ->

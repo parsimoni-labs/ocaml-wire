@@ -7,7 +7,7 @@ let () =
        bits, which needs ints wider than 32 bits"
 
 let mask32 = Int64.to_int 0xFFFF_FFFFL
-let min_size : int = 4
+let fixed_size : int = 4
 
 type record = {
   controlwordtype : int;
@@ -417,4 +417,4 @@ let encode (r : record) (buf : bytes) ~(off : int) : unit =
     ~wait:r.wait ~retransmit:r.retransmit ~farmbcounter:r.farmbcounter
     ~spare2:r.spare2 ~reportvalue:r.reportvalue
 
-let size (_r : record) : int = min_size
+let size (_r : record) : int = fixed_size

@@ -287,12 +287,13 @@ experimental. everparse-asn1 and evercddl verify them.
 - A generated module meets `Wire_ocaml.FIXED` or `VARIABLE`: `check buf ~off`
   answers a view of the record or the codec's error, each field is a function
   of the view, a layer answers its view or `None`, `set_<field>` writes a field
-  that no check reads, and the codec's `decode`, `encode` and errors come
-  with its record type `record`; the error of a refused record is the one
-  `check` answers, as `View.check` answers it, so there is no `validate`.
-  A record is written by `encode`, which on OxCaml takes a record whose
-  fields are immediates `@ local` and costs what a labelled `write` would
-  (#436, #442, #492, #493, #562, #566, #568, #571, #585, #618, @samoht)
+  that no check reads, the codec's `decode`, `encode` and errors come with
+  its record type `record`, and its `fixed_size` (`FIXED`) or `min_size`
+  (`VARIABLE`) is the one `Codec` answers; the error of a refused record is
+  the one `check` answers, as `View.check` answers it, so there is no
+  `validate`. A record is written by `encode`, which on OxCaml takes a record
+  whose fields are immediates `@ local` and costs what a labelled `write` would
+  (#436, #442, #492, #493, #562, #566, #568, #571, #585, #618, #676, @samoht)
 
 - `Wire_ocaml.v ~folds:[ Wire_gen.fold Codec.[ ipv4 // tcp / dst_port ] ]` gives the
   module a `fold` over the fields `View.fold` takes, which hands `f`

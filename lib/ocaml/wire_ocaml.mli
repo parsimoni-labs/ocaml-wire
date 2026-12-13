@@ -228,9 +228,6 @@ end
 module type S = sig
   include RECORD
 
-  val min_size : int
-  (** [min_size] is the fewest bytes a record takes. *)
-
   val decode : bytes -> off:int -> (record, Wire.Error.t) result
   (** [decode buf ~off] is the record at [off] in [buf], or the error
       {!Wire.Codec.decode} answers for the same bytes: a negative [off] is an
@@ -245,6 +242,10 @@ end
 module type FIXED = sig
   include S
 
+  val fixed_size : int
+  (** [fixed_size] is the bytes every record takes, as {!Wire.Codec.fixed_size}
+      answers it. *)
+
   val check : bytes -> off:int -> (t, Wire.Error.t) result
   (** [check buf ~off] is the view of the record at [off] in [buf], or the error
       {!Wire.View.check} answers for the same bytes. It never raises: a negative
@@ -256,6 +257,10 @@ end
 *)
 module type VARIABLE = sig
   include S
+
+  val min_size : int
+  (** [min_size] is the fewest bytes a record takes, as {!Wire.Codec.min_size}
+      answers it. *)
 
   val check : ?len:int -> bytes -> off:int -> (t, Wire.Error.t) result
   (** [check ~len buf ~off] is the view of the record at [off] in the [len]

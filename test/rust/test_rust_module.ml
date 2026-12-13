@@ -5,13 +5,13 @@ open Wire
 open Rust_src
 
 (* The module of a plain header has the members of the OCaml module: its
-   fewest bytes, its check and view, an accessor per field and a setter per
+   size, its check and view, an accessor per field and a setter per
    field no check reads, its record, its values and the error of the codec, a field's
    original name in its path. *)
 let test_shape () =
   let src = folded Schemas.checked in
   let has = has "checked" src in
-  has "pub const MIN_SIZE: usize = 5;";
+  has "pub const FIXED_SIZE: usize = 5;";
   has "pub fn check(buf: &[u8], off: usize) -> Check<'_> {";
   has "pub fn is_ok(&self) -> bool {";
   has "pub fn get(self) -> View<'a> {";

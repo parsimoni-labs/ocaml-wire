@@ -205,7 +205,8 @@ interpreted ones and these differ:
 | `Codec.decode c buf ~off` | `M.decode buf ~off` | `decode(buf, off)` | the same |
 | `Codec.encode c r buf ~off : unit` | `M.encode r buf ~off : unit` | `encode(&r, buf, off) -> Result<(), Error>` | OCaml raises `Invalid_argument` on a record the decoder would refuse, as `Codec.encode` does; Rust answers that error as an `Err`, since the Rust module keeps the promise `Wire_rust` makes, "No input makes the module panic: a decoder answers the codec's error as a value", and a record the caller builds is input |
 | `Codec.size c r : int` | `M.size r : int` | `size(&r) -> Result<usize, Error>` | as `encode`: OCaml raises `Invalid_argument` where `encode` does, Rust answers the `Err` |
-| `Codec.min_size c` | `M.min_size` | `MIN_SIZE` | the same |
+| `Codec.fixed_size c`, `Some n` | `M.fixed_size`, in a module of constant size | `FIXED_SIZE` | a module has one size constant, the one its codec has: the constant size where it has one, which is also its fewest bytes |
+| `Codec.min_size c`, `fixed_size c` being `None` | `M.min_size`, in a module of variable size | `MIN_SIZE` | as `fixed_size` |
 | `'r`, the record type the codec is bound to | `M.record`, each field in its carrier (`M.Body.record` for a casetype, a constructor per case with its value) | `Record` (`body::Record`) | the module never refers to the codec, so it declares the record its `decode` answers and its `encode` takes |
 | `'r View.t` | `M.t` | `View<'a>`, borrowing the buffer, and `Check<'a>`, the answer of `check` | a generated view holds its buffer and its offset, and no codec or environment |
 | `Codec.pp c` | `M.pp` | none: `Record` derives `Debug` | Rust formats a value through the `Debug` trait |

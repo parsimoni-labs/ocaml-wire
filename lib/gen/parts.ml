@@ -38,6 +38,7 @@ let own_names =
     "refused";
     "encode";
     "min_size";
+    "fixed_size";
     "t";
     "Field";
     "Global";

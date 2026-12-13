@@ -209,7 +209,7 @@ fn stamp_gaia(out: &mut [u8], off: usize, apid: u16, seq: u16, dlen: u16) -> Opt
 // stopping at the one the end of the buffer cuts. A crate row reads each
 // header with its crate, then skips the packet's data field.
 fn routing(table: &[u8; 2048], buf: &[u8], header: impl Fn(&[u8], usize) -> Option<(u16, u16)>) -> Counts {
-    let hdr = space_packet::MIN_SIZE;
+    let hdr = space_packet::FIXED_SIZE;
     let mut counts = [0u64; 4];
     let mut off = 0;
     while let Some((apid, dlen)) = header(buf, off) {
@@ -244,7 +244,7 @@ fn restamp(
     header: impl Fn(&[u8], usize) -> Option<(u16, u16)>,
     stamp: impl Fn(&mut [u8], usize, u16, u16, u16) -> Option<()>,
 ) {
-    let hdr = space_packet::MIN_SIZE;
+    let hdr = space_packet::FIXED_SIZE;
     let mut seqs = [0u16; 4];
     let mut off = 0;
     for _ in 0..n {
@@ -268,7 +268,7 @@ fn restamp(
 // channel and first header pointer, then the APID and sequence count of each
 // 70-byte packet starting in its data field, folded into an FNV-1a hash.
 const CADU_SIZE: usize = 1115;
-const PKT_SIZE: usize = space_packet::MIN_SIZE + 64;
+const PKT_SIZE: usize = space_packet::FIXED_SIZE + 64;
 
 // FNV-1a modulo 2^63, as `Gateway_workload.hash_int` computes it in OCaml's
 // 63-bit `int`: the 64-bit basis and prime reduced modulo 2^63, each product
@@ -282,7 +282,7 @@ fn hash_int(state: u64, v: u64) -> u64 {
 }
 
 fn gateway(buf: &[u8], frame: impl Fn(&[u8], usize) -> Option<(u8, u16)>, packet: impl Fn(&[u8], usize) -> Option<(u16, u16)>) -> u64 {
-    let hdr = tm_frame::MIN_SIZE;
+    let hdr = tm_frame::FIXED_SIZE;
     let data_field_size = CADU_SIZE - hdr;
     let mut checksum = FNV_INIT;
     for f in 0..buf.len() / CADU_SIZE {
@@ -342,7 +342,7 @@ fn frame(
     frame_header: impl Fn(&mut [u8], usize, u8, u8, u8, u16) -> Option<()>,
     stamp: impl Fn(&mut [u8], usize, u16, u16, u16) -> Option<()>,
 ) {
-    let hdr = tm_frame::MIN_SIZE;
+    let hdr = tm_frame::FIXED_SIZE;
     let data_field_size = CADU_SIZE - hdr;
     let mut carry = 0usize;
     let mut p = 0usize;
@@ -353,7 +353,7 @@ fn frame(
         }
         let mut off = base + hdr + carry;
         while off + PKT_SIZE <= base + CADU_SIZE {
-            if stamp(out, off, (p % 2048) as u16, (p % 16384) as u16, (PKT_SIZE - space_packet::MIN_SIZE - 1) as u16).is_none() {
+            if stamp(out, off, (p % 2048) as u16, (p % 16384) as u16, (PKT_SIZE - space_packet::FIXED_SIZE - 1) as u16).is_none() {
                 return;
             }
             off += PKT_SIZE;

@@ -1167,9 +1167,12 @@ and call cx f args =
   back
   @@
   match (callee, args) with
-  | Some { body = Int _; params = []; _ }, [] when base f = "min_size" ->
-      Fmt.str "(%sMIN_SIZE as i64)"
-        (String.sub p 0 (String.length p - String.length "min_size"))
+  | Some { body = Int _; params = []; _ }, []
+    when base f = "min_size" || base f = "fixed_size" ->
+      let name = base f in
+      Fmt.str "(%s%s as i64)"
+        (String.sub p 0 (String.length p - String.length name))
+        (String.uppercase_ascii name)
   | Some c, recv :: rest when List.mem Ir.Method c.attrs ->
       Fmt.str "%s.%s(%s)" (atom recv) (member c.name) (String.concat ", " rest)
   | _ -> Fmt.str "%s(%s)" (fn_name f) (String.concat ", " args)
@@ -1841,10 +1844,16 @@ let rec items m b ind = function
       items m b ind rest
 
 and item m b ind = function
-  | Fn { name = "min_size"; params = []; body = Int (_, n); _ } ->
+  | Fn
+      {
+        name = ("min_size" | "fixed_size") as name;
+        params = [];
+        body = Int (_, n);
+        _;
+      } ->
       List.iter
         (fun l -> if l = "" then () else out b ind "%s" l)
-        (Prelude.min_size (Int64.to_int n))
+        (Prelude.size_const name (Int64.to_int n))
   | Fn f -> fn_ m b ind ~impl_lt:false f
   | Rec fs ->
       List.iteri

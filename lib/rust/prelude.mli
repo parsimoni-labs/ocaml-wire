@@ -15,9 +15,10 @@ val header : codec:string -> vec:bool -> slots:bool -> words:bool -> string list
     [words], and [alloc]'s [Vec] with [vec], for the lists of arrays and
     repeats. *)
 
-val min_size : int -> string list
-(** [min_size n] is the lines of [MIN_SIZE], the [n] bytes a record takes at
-    least. *)
+val size_const : string -> int -> string list
+(** [size_const name n] is the lines of the constant [name] upper-cased, [n]:
+    [FIXED_SIZE], the bytes every record takes, for [fixed_size], and
+    [MIN_SIZE], the fewest bytes a record takes, for [min_size]. *)
 
 val shifts : string
 (** [shifts] defines [lsl] and [lsr], OCaml's shifts on the 63-bit int, which a

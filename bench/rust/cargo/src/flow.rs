@@ -309,33 +309,33 @@ fn wire_rust_linked<S: Sink>(t: &mut S, buf: &[u8], frames: Frames) {
         let e = c.get();
         match e.ether_type() {
             IPV4 => {
-                let c = ipv4::check(p, eth::MIN_SIZE);
+                let c = ipv4::check(p, eth::FIXED_SIZE);
                 if !c.is_ok() {
                     continue;
                 }
                 let ip = c.get();
                 let hlen = ip.ihl() as usize * 4;
                 let total = ip.total_length();
-                if (total as usize) < hlen || eth::MIN_SIZE + hlen > p.len() {
+                if (total as usize) < hlen || eth::FIXED_SIZE + hlen > p.len() {
                     continue;
                 }
                 let proto = ip.protocol();
                 let pt = if ip.flags() & 1 != 0 || ip.fragment_offset() != 0 {
                     0
                 } else {
-                    let Some(pt) = linked_ports(p, eth::MIN_SIZE + hlen, proto) else { continue };
+                    let Some(pt) = linked_ports(p, eth::FIXED_SIZE + hlen, proto) else { continue };
                     pt
                 };
                 t.add4(ip.src_addr(), ip.dst_addr(), proto, pt, total as u64);
             }
             IPV6 => {
-                let c = ipv6::check(p, eth::MIN_SIZE);
+                let c = ipv6::check(p, eth::FIXED_SIZE);
                 if !c.is_ok() {
                     continue;
                 }
                 let ip = c.get();
                 let proto = ip.next_header();
-                let Some(pt) = linked_ports(p, eth::MIN_SIZE + ipv6::MIN_SIZE, proto) else { continue };
+                let Some(pt) = linked_ports(p, eth::FIXED_SIZE + ipv6::FIXED_SIZE, proto) else { continue };
                 let s = [ip.src0(), ip.src1(), ip.src2(), ip.src3()];
                 let d = [ip.dst0(), ip.dst1(), ip.dst2(), ip.dst3()];
                 t.add6(s, d, proto, pt, 40 + ip.payload_length() as u64);

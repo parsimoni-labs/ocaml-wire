@@ -45,9 +45,8 @@ type record = {
 }
 (** The type for CLCW records. *)
 
-val min_size : int
-(** [min_size] is [4], the fewest bytes a record takes: every record takes that
-    many. *)
+val fixed_size : int
+(** [fixed_size] is [4], the bytes every record takes. *)
 
 (** {1:checks Checks} *)
 
@@ -201,7 +200,7 @@ val encode : record -> bytes -> off:int -> unit
     there, or if a value does not fit its field, as [Wire.Codec.encode] does. *)
 
 val size : record -> int
-(** [size r] is {!min_size}: every record takes 4 bytes. *)
+(** [size r] is {!fixed_size}: every record takes 4 bytes. *)
 
 val pp : Format.formatter -> record -> unit
 (** [pp ppf r] prints an unspecified representation of [r] on [ppf]. *)

@@ -1,5 +1,5 @@
 Tiny OCaml
-  min_size: printed
+  fixed_size: printed
   check': printed
   refused: printed
   decode: printed, CheckProof, RoundTrip
@@ -29,7 +29,7 @@ Tiny OCaml
   fold: refused, Array: F* has no model of an index of frames
   iter: refused, Array: F* has no model of an index of frames
 Tiny OxCaml
-  min_size: printed
+  fixed_size: printed
   check': printed
   refused: printed
   decode: printed, OxCheckProof, OxRoundTrip
@@ -59,7 +59,7 @@ Tiny OxCaml
   iter: refused, Array: F* has no model of an index of frames
 Tiny files: Tiny.Flat.fsti Tiny.Flat.fst Tiny.Visitor.fsti Tiny.Step.fst Tiny.StepProof.fsti Tiny.StepProof.fst Tiny.FramesProof.fsti Tiny.FramesProof.fst Tiny.WriteProof.fst Tiny.CheckProof.fst Tiny.RoundTrip.fst Tiny.OxStep.fst Tiny.OxStepProof.fsti Tiny.OxStepProof.fst Tiny.OxFramesProof.fsti Tiny.OxFramesProof.fst Tiny.OxWriteProof.fst Tiny.OxCheckProof.fst Tiny.OxRoundTrip.fst
 Ethernet OCaml
-  min_size: printed
+  fixed_size: printed
   check': printed
   decode: printed, CheckProof
   check: printed, CheckProof
@@ -89,7 +89,7 @@ Ethernet OCaml
   fold: refused, Array: F* has no model of an index of frames
   iter: refused, Array: F* has no model of an index of frames
 Ethernet OxCaml
-  min_size: printed
+  fixed_size: printed
   check': printed
   decode: printed, OxCheckProof
   check: printed, OxCheckProof
@@ -287,7 +287,7 @@ Region OxCaml
   iter: refused, Array: F* has no model of an index of frames
 Region files: Region.Flat.fsti Region.Flat.fst Region.Visitor.fsti Region.Step.fst Region.StepProof.fsti Region.StepProof.fst Region.FramesProof.fsti Region.FramesProof.fst Region.CheckProof.fst Region.OxStep.fst Region.OxStepProof.fsti Region.OxStepProof.fst Region.OxFramesProof.fsti Region.OxFramesProof.fst Region.OxCheckProof.fst
 Folded OCaml
-  min_size: printed
+  fixed_size: printed
   check': printed
   refused: printed
   decode: printed, CheckProof, RoundTrip
@@ -317,7 +317,7 @@ Folded OCaml
   fold: refused, Array: F* has no model of an index of frames
   iter: refused, Array: F* has no model of an index of frames
 Folded OxCaml
-  min_size: printed
+  fixed_size: printed
   check': printed
   refused: printed
   decode: printed, OxCheckProof, OxRoundTrip

@@ -82,12 +82,13 @@
       buffer and the view's offset. The record still passes its check; a value
       its field cannot hold and a record past the end of [buf] are refused. Any
       other field is written by [encode].
-    - [MIN_SIZE], the fewest bytes a record takes; [validate], which takes the
-      arguments [check] takes and answers the codec's error where [check]
-      refuses the record, the error a [Check] does not hold:
-      [validate(buf, off, len)] that of the [len] bytes at [off], the end of
-      input where [buf] does not hold them; [decode(buf, off)], the record as
-      the module's [Record], a field of bytes borrowing [buf];
+    - [FIXED_SIZE], the bytes every record takes, for a codec of constant size,
+      and [MIN_SIZE], the fewest bytes a record takes, for any other;
+      [validate], which takes the arguments [check] takes and answers the
+      codec's error where [check] refuses the record, the error a [Check] does
+      not hold: [validate(buf, off, len)] that of the [len] bytes at [off], the
+      end of input where [buf] does not hold them; [decode(buf, off)], the
+      record as the module's [Record], a field of bytes borrowing [buf];
       [encode(r, buf, off)]; and [size(r)], the bytes [encode] writes. Each
       record a field holds has its [Record] and [size]. A [Record] literal names
       each field.
