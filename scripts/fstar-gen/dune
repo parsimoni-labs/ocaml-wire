@@ -1,12 +1,4 @@
-; The executables the rules of proofs/fstar-gen run: gen.exe writes each
-; proved codec's .3d, the F* modules Wire_fstar prints of its module and
-; their order, and the mutants';
-; vectors.exe prints WireGen.Vectors.fst, the OCaml primitives the F*
-; rendering calls on boundary and random operands; tables.exe prints
-; WireGen.Tables.fst, the rules of WireGen.OCaml at the literals the emitter
-; prints. None needs F*. prove.exe finds 3d.exe, runs F* and prunes the F*
-; cache for prove.sh; prune.t checks the pruning. Proved lists the codecs,
-; which test/fstar compares too.
+; The executables the rules of proofs/fstar-gen run, none of which needs F*.
 
 (library
  (name proved)
@@ -28,9 +20,7 @@
  (modules vectors)
  (libraries operands wire.runtime fmt))
 
-; vectors_ox.exe prints WireGen.VectorsOx.fst, the OxCaml primitives the F*
-; rendering of the OxCaml scanner calls, run on OxCaml: only an OxCaml
-; compiler builds it, so on any other it is a stub that prints a notice.
+; vectors_ox.exe runs the OxCaml primitives, so it is a stub elsewhere.
 
 (rule
  (enabled_if
@@ -68,9 +58,8 @@
  (applies_to prune)
  (deps prove.exe))
 
-; run.t bounds a command's memory, which prove.exe reads with ps: a sandbox
-; may deny ps (macOS's seatbelt does), so the test runs on Linux, where CI
-; bounds the proofs.
+; run.t reads a group's memory, which prove.exe reads from /proc on Linux
+; and with ps elsewhere, which a sandbox may deny (macOS's seatbelt does).
 
 (cram
  (applies_to run)

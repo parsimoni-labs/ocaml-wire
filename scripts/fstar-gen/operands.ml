@@ -1,7 +1,3 @@
-(* The operands the vectors run the primitives on, OCaml's and OxCaml's
-   alike: boundary values and random ones from a fixed seed, and the
-   buffers the loads read. *)
-
 let random = Random.State.make [| 0x3d |]
 
 let ints =
@@ -38,8 +34,6 @@ let int32s =
   @ List.init 8 (fun _ -> Random.State.bits32 random)
 
 let lit n = if n < 0 then Fmt.str "(%d)" n else string_of_int n
-
-(* The bit pattern of an [int64] or [int32], as F* holds it. *)
 let pattern64 w = Fmt.str "%Lu" w
 let pattern32 x = Fmt.str "%lu" x
 let norm ppf fact = Fmt.pf ppf "let _ = assert_norm (%s)@\n" fact
@@ -50,7 +44,6 @@ let buffers =
   :: List.init 3 (fun _ ->
       Bytes.init 16 (fun _ -> Char.chr (Random.State.int random 256)))
 
-(* The bytes [b] as a sequence whose every byte Z3 reads in one step. *)
 let seq b =
   let n = Bytes.length b in
   let byte i =
