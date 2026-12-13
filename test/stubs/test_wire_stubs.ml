@@ -1157,7 +1157,6 @@ let test_e2e_output_parse () =
     (* 1. Build a codec *)
     let codec = Stub_codecs.Test_parse.codec in
     let s = Wire.Private.Everparse.Raw.struct_of_codec codec in
-    let name = Wire.Private.Everparse.Raw.struct_name s in
     (* 2. Generate 3D with output pattern and run EverParse *)
     let schema = Wire.Everparse.project ~mode:`Ffi codec in
     Wire.Everparse.write ~mode:`Ffi ~outdir:dir [ schema ];
@@ -1166,7 +1165,6 @@ let test_e2e_output_parse () =
        [wire_ffi.c] allocates on the stack. *)
     Wire_3d.Private.write_external_typedefs ~outdir:dir [ schema ];
     Wire_3d.Private.write_fields ~outdir:dir [ schema ];
-    ignore name;
     (* 4. Generate parse stubs *)
     Wire_stubs.Private.of_structs ~schema_dir:dir ~outdir:dir [ s ];
     (* 5. Generate ML stubs *)
