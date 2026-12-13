@@ -602,6 +602,52 @@ let test_zeroterm_with_siblings () =
          ])
     [ Wire_3d.pack c ]
 
+(* An array counted by a field and a nested element sized by one: the field
+   after each starts where the size the record gives ends, and an input
+   shorter than that size, or a nested element larger than its region, is
+   refused. *)
+let test_sized_by_a_field () =
+  Gate.needs_3d_exe ();
+  let open Wire in
+  let sized name typ =
+    let f_n = Field.v "n" uint8 in
+    Codec.v name
+      (fun n s t -> (n, s, t))
+      Codec.
+        [
+          (f_n $ fun (n, _, _) -> n);
+          (Field.v "s" (typ (Field.ref f_n)) $ fun (_, s, _) -> s);
+          (Field.v "t" uint8 $ fun (_, _, t) -> t);
+        ]
+  in
+  let counted = sized "Counted" (fun n -> array ~len:n uint16be) in
+  let nested =
+    sized "NestedSized" (fun n -> nested ~size:n (byte_array ~size:n))
+  in
+  let at_most =
+    sized "AtMostSized" (fun n ->
+        nested_at_most ~size:(int 4) (byte_array ~size:n))
+  in
+  let counted_line = Agree.corpus_line "Counted" counted in
+  let nested_line = Agree.corpus_line "NestedSized" nested in
+  let at_most_line = Agree.corpus_line "AtMostSized" at_most in
+  Agree.differential_ok ~name:"sizedbyfield" ~package:"sized-by-field"
+    ~corpus:
+      (`Lines
+         [
+           counted_line "0200010002ff" true;
+           counted_line "00ff" true;
+           counted_line "0200010002" false;
+           counted_line "0300010002ff" false;
+           nested_line "026162ff" true;
+           nested_line "00ff" true;
+           nested_line "03616209" false;
+           at_most_line "0261620000ff" true;
+           at_most_line "0461626364ff" true;
+           at_most_line "05616263646566ff" false;
+         ])
+    [ Wire_3d.pack counted; Wire_3d.pack nested; Wire_3d.pack at_most ]
+
 let test_doc_differential_nested_regions () =
   Gate.needs_3d_exe ();
   Agree.differential_ok ~name:"nestedspec" ~package:"nested-doc"
@@ -1885,6 +1931,8 @@ let suite =
         test_doc_differential_nested_regions;
       Alcotest.test_case "zeroterm with siblings (needs 3d.exe)" `Quick
         test_zeroterm_with_siblings;
+      Alcotest.test_case "sized by a field (needs 3d.exe)" `Quick
+        test_sized_by_a_field;
       Alcotest.test_case "doc differential arithmetic (needs 3d.exe)" `Quick
         test_arith_differential;
       Alcotest.test_case "doc differential region/cardinality (needs 3d.exe)"

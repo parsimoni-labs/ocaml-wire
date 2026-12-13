@@ -807,66 +807,103 @@ let test_size_holds_repeat_budget () =
     "a record within its budget" 4
     (Codec.size budget_repeat_codec (UInt8.v 3, items))
 
-(* A nested element is read, written and measured inside its region, with no
-   record around it, so it cannot take a size from a field: the codec refuses
-   it when it is built, naming the field and the element. *)
-let test_nested_element_sized_by_a_field () =
+(* A field after [s] starts where [s] ends, so it shows the size [s] took. *)
+let sized_by_a_field name typ =
   let f_n = Field.v "n" uint8 in
-  let refused combinator typ =
-    let msg =
-      refusal combinator (fun () ->
-          Codec.v "NestedSized"
-            (fun n s -> (n, s))
-            Codec.[ f_n $ fst; Field.v "s" typ $ snd ])
-    in
-    Alcotest.(check bool)
-      (combinator ^ ": names the field")
-      true
-      (contains ~sub:"field s" msg);
-    Alcotest.(check bool)
-      (combinator ^ ": names the element")
-      true
-      (contains ~sub:("nested " ^ combinator) msg)
+  let s = Codec.(Field.v "s" (typ (Field.ref f_n)) $ fun (_, s, _) -> s) in
+  let t = Codec.(Field.v "t" uint8 $ fun (_, _, t) -> t) in
+  let c =
+    Codec.v name
+      (fun n s t -> (n, s, t))
+      Codec.[ (f_n $ fun (n, _, _) -> n); s; t ]
   in
-  let n = Field.ref f_n in
-  refused "byte_array" (nested ~size:n (byte_array ~size:n));
-  refused "zeroterm_at_most" (nested ~size:n (zeroterm_at_most ~size:n));
-  refused "byte_slice" (nested ~size:(int 8) (byte_slice ~size:n));
-  refused "uint_var" (nested ~size:(int 4) (uint_var n))
+  (c, s, t)
 
-(* An array reads a literal count. One counted by a field is refused when the
-   codec is built, naming the field and [Field.repeat], which works. *)
+let decoded c wire =
+  match Codec.decode c (Bytes.of_string wire) ~off:0 with
+  | Ok v -> v
+  | Error e -> Alcotest.failf "decode %S: %a" wire Error.pp e
+
+let view_of c wire =
+  match View.check c (Bytes.of_string wire) ~off:0 with
+  | Ok v -> v
+  | Error e -> Alcotest.failf "check %S: %a" wire Error.pp e
+
+let undecoded what c wire =
+  match Codec.decode c (Bytes.of_string wire) ~off:0 with
+  | Ok _ -> Alcotest.failf "%s: %S decodes" what wire
+  | Error _ -> ()
+
+(* A nested element whose size reads a field of the record takes it from the
+   record, as the size of the region does: 3D sizes both in the record's
+   declaration. *)
+let test_nested_element_sized_by_a_field () =
+  let c, _, _ =
+    sized_by_a_field "NestedBytes" (fun n ->
+        nested ~size:n (byte_array ~size:n))
+  in
+  let v = (UInt8.v 2, "ab", UInt8.v 9) in
+  Alcotest.(check string)
+    "byte_array: encodes" "\x02ab\x09" (Codec.to_string c v);
+  let _, s, t = decoded c "\x02ab\x09" in
+  Alcotest.(check string) "byte_array: the element" "ab" s;
+  Alcotest.(check int) "byte_array: the field after" 9 (UInt8.to_int t);
+  undecoded "byte_array" c "\x03ab\x09";
+  let c, _, _ =
+    sized_by_a_field "NestedZt" (fun n ->
+        nested ~size:n (zeroterm_at_most ~size:n))
+  in
+  let _, s, t = decoded c "\x03a\x00\x00\x09" in
+  Alcotest.(check string) "zeroterm_at_most: the element" "a" s;
+  Alcotest.(check int) "zeroterm_at_most: the field after" 9 (UInt8.to_int t);
+  Alcotest.(check string)
+    "zeroterm_at_most: encodes" "\x03a\x00\x00\x09"
+    (Codec.to_string c (UInt8.v 3, "a", UInt8.v 9));
+  let c, _, _ =
+    sized_by_a_field "NestedVar" (fun n ->
+        nested_at_most ~size:(int 4) (uint_var n))
+  in
+  let _, s, t = decoded c "\x02\x01\x02\x00\x00\x09" in
+  Alcotest.(check int) "uint_var: the element" 0x0102 (UInt63.to_int s);
+  Alcotest.(check int) "uint_var: the field after" 9 (UInt8.to_int t);
+  Alcotest.(check string)
+    "uint_var: encodes" "\x02\x01\x02\x00\x00\x09"
+    (Codec.to_string c (UInt8.v 2, s, UInt8.v 9));
+  let c, _, _ =
+    sized_by_a_field "NestedVarWhole" (fun n ->
+        nested ~size:(int 4) (uint_var n))
+  in
+  undecoded "uint_var: a region the element does not fill" c
+    "\x02\x01\x02\x00\x00\x09"
+
+(* An array counted by a field holds that many elements: 3D reads the
+   [n * 2] bytes its projection gives it. *)
 let test_array_counted_by_a_field () =
-  let f_n = Field.v "n" uint8 in
-  let msg =
-    refusal "array" (fun () ->
-        Codec.v "Counted"
-          (fun n xs -> (n, xs))
-          Codec.
-            [
-              f_n $ fst;
-              Field.v "xs" (array ~len:(Field.ref f_n) uint16be) $ snd;
-            ])
+  let c, f_xs, f_t =
+    sized_by_a_field "Counted" (fun n -> array ~len:n uint16be)
   in
-  Alcotest.(check bool) "names the field" true (contains ~sub:"field xs" msg);
-  Alcotest.(check bool)
-    "names the remedy" true
-    (contains ~sub:"Field.repeat" msg);
-  let budget =
-    Codec.v "Budgeted"
-      (fun n xs -> (n, xs))
-      Codec.
-        [
-          f_n $ fst;
-          Field.repeat "xs" ~size:Expr.(Field.ref f_n * int 2) uint16be $ snd;
-        ]
-  in
-  let v = (UInt8.v 2, [ UInt16.v 1; UInt16.v 2 ]) in
-  Alcotest.(check int) "the remedy measures" 5 (Codec.size budget v);
-  match Codec.decode budget (Codec.to_bytes budget v) ~off:0 with
-  | Ok (_, xs) ->
-      Alcotest.(check int) "the remedy roundtrips" 2 (List.length xs)
-  | Error e -> Alcotest.failf "decode: %a" Error.pp e
+  let v = (UInt8.v 2, [ UInt16.v 1; UInt16.v 2 ], UInt8.v 9) in
+  Alcotest.(check string)
+    "encodes" "\x02\x00\x01\x00\x02\x09" (Codec.to_string c v);
+  Alcotest.(check int) "measures" 6 (Codec.size c v);
+  let _, xs, t = decoded c "\x02\x00\x01\x00\x02\x09" in
+  Alcotest.(check (list int))
+    "the elements" [ 1; 2 ]
+    (List.map UInt16.to_int xs);
+  Alcotest.(check int) "the field after" 9 (UInt8.to_int t);
+  let _, xs, _ = decoded c "\x00\x09" in
+  Alcotest.(check int) "no element" 0 (List.length xs);
+  undecoded "one element short" c "\x03\x00\x01\x00\x02\x09";
+  ignore
+    (refusal "a count the list does not have" (fun () ->
+         Codec.to_string c (UInt8.v 3, [ UInt16.v 1 ], UInt8.v 9)));
+  let v = view_of c "\x02\x00\x01\x00\x02\x09" in
+  Alcotest.(check (list int))
+    "View.get: the elements" [ 1; 2 ]
+    (List.map UInt16.to_int (View.get v f_xs));
+  Alcotest.(check int)
+    "View.get: the field after" 9
+    (UInt8.to_int (View.get v f_t))
 
 let suite =
   ( "codec_variable",
@@ -920,8 +957,8 @@ let suite =
         test_error_order;
       Alcotest.test_case "size: a repeat held to its length field" `Quick
         test_size_holds_repeat_budget;
-      Alcotest.test_case "nested: an element sized by a field is refused" `Quick
+      Alcotest.test_case "nested: an element sized by a field" `Quick
         test_nested_element_sized_by_a_field;
-      Alcotest.test_case "array: a count from a field is refused" `Quick
+      Alcotest.test_case "array: a count from a field" `Quick
         test_array_counted_by_a_field;
     ] )
