@@ -1,8 +1,6 @@
-Field decorations -- [optional], [optional_or], [repeat], [repeat_seq]
--- are not exposed at the typ level. Anything that would project to
-invalid 3D (nested decoration in [array], [casetype], ...)
-is therefore unreachable: the names simply do not exist as functions
-returning a typ.
+[optional], [optional_or], [repeat] and [repeat_seq] decorate a field, not
+a typ, so a decoration nested where 3D cannot express it (in an [array] or a
+[casetype]) cannot be built.
 
   $ cat > dune-project << 'EOF'
   > (lang dune 3.0)
@@ -50,8 +48,7 @@ returning a typ.
   $ dune build probe.exe 2>&1 | grep 'Unbound value' | tr -d '"'
   Error: Unbound value Wire.repeat_seq
 
-The same operations are exposed at the field level and accept
-fixed-size scalars as well as sized payloads (e.g. [byte_array {size}]):
+At the field level they take a fixed-size scalar or a sized payload:
 
   $ cat > probe.ml << 'EOF'
   > open Wire

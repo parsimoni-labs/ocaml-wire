@@ -50,8 +50,8 @@ val opt_codec_absent : opt_record Codec.t
 type container = { length : UInt8.t; items : inner list }
 
 val f_cnt_length : UInt8.t Field.t
-(** [f_cnt_length] is the field reference for the container length, used to size
-    the trailing [repeat] body. *)
+(** [f_cnt_length] is the container length field, which sizes the trailing
+    [repeat] body. *)
 
 val repeat_codec : container Codec.t
 (** [repeat_codec] is a length-prefixed list of {!type:inner} elements. *)
@@ -71,7 +71,7 @@ val multi_record_codec : multi_record Codec.t
 (** {1 Decode assertions} *)
 
 val decode_ok : ('a, Error.t) result -> 'a
-(** [decode_ok r] returns the decoded value, failing the test on [Error]. *)
+(** [decode_ok r] is the value of [r], failing the test on [Error]. *)
 
 val ok : ('a, Error.t) result -> 'a
 (** [ok r] is the value of [r], its error raised as {!Wire_runtime.Errors.fail}

@@ -1,7 +1,5 @@
-; The main test suite, compiled with wasm_of_ocaml (31-bit int) and
-; js_of_ocaml (32-bit int) and run under node. The stanzas only exist when
-; the toolchain is present: the CI wasm job installs wasm_of_ocaml-compiler,
-; binaryen and node, the plain build matrix skips them.
+; The main suite under node, with wasm_of_ocaml (31-bit int) and js_of_ocaml
+; (32-bit int), where those tools are installed.
 
 (copy_files#
  (files ../*.ml))
@@ -9,10 +7,8 @@
 (copy_files#
  (files ../*.mli))
 
-; Verbose keeps alcotest away from its per-test output capture, whose
-; primitives (alcotest_before_test) exist only for native and js_of_ocaml;
-; ALCOTEST_COLUMNS short-circuits the terminal-dimensions one. Remove this
-; override once https://github.com/mirage/alcotest/pull/436 is released.
+; Alcotest's output capture and terminal-size query have primitives only for
+; native and js_of_ocaml: verbose mode and a fixed width skip both.
 
 (env
  (_

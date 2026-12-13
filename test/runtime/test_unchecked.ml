@@ -1,5 +1,5 @@
-(* Tests for the scans of Unchecked: each reads its bytes 8 a load where 8 are
-   left, and answers what a loop over the bytes one at a time answers. *)
+(* The scans of Unchecked load 8 bytes at a time and answer what a loop over
+   one byte at a time answers. *)
 
 open Wire_runtime
 
@@ -38,10 +38,9 @@ let check b =
         (nul_end b first n)
         (Unchecked.nul_end b first n))
 
-(* Buffers of up to three words: all zeros, with no zero, and with one byte
-   apart from the others at each place, a zero among bytes that are not, or a
-   byte that is not zero, each value a word's test could take for another,
-   among zeros. *)
+(* Buffers of up to three words: all zeros, no zero, one zero at each place
+   among other bytes, and one non-zero byte at each place among zeros, with
+   the byte values a word's test could confuse. *)
 let test_one_apart () =
   for len = 0 to 26 do
     check (Bytes.make len '\000');

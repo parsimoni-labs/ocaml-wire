@@ -1,16 +1,11 @@
-(** Tests for Fuzz_gen -- the generators the fuzz executables hold. *)
-
-(* A fuzz executable builds its test cases once, at start-up, and holds them
-   for the whole run, so what a nested-composition case reaches is memory the
-   run never gets back. Each depth adds one layer of combinators over the layer
-   below, so each level should add the same footprint as the one before it. A
-   level that adds more is rebuilt for every combinator that draws from it,
-   which is exponential in the depth. *)
+(* A fuzz executable holds its cases for the whole run, so each nesting depth
+   must add about the live memory the one before it added. A level that adds
+   more is rebuilt for every combinator that draws from it, exponential in the
+   depth. *)
 let live_words () =
   Gc.full_major ();
   (Gc.stat ()).live_words
 
-(* The words that stay live while the cases [cases_of depth] are held. *)
 let held cases_of depth =
   let before = live_words () in
   let cases = cases_of depth in

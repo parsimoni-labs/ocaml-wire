@@ -1,17 +1,9 @@
-(* The coverage matrix of the code generators.
-
-   The shapes are those of {!Fuzz_gen.registry}, one codec per combinator
-   family of the DSL, which the fuzzers keep in step with the Wire API. Each
-   one {!Wire.Codec} accepts and projects to 3D, so each one the generators
-   must write a module for. {!refused} lists the shapes they refuse, none
-   today: a shape a change leaves refused joins it, and leaves it with the
-   change that covers it. *)
-
-(* The registry shapes the generators refuse. *)
+(* Every shape of {!Fuzz_gen.registry}, one codec per combinator family,
+   projects to 3D, so every code generator writes a module for it unless the
+   shape is in [refused]. *)
 let refused : string list = []
 
-(* What each generator answers for a codec: [None] for a module, the refusal
-   otherwise. *)
+(* [None] for a module, the refusal otherwise. *)
 let generators c =
   let refusal f =
     match f () with () -> None | exception Invalid_argument why -> Some why

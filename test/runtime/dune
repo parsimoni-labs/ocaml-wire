@@ -1,5 +1,4 @@
-; wire.runtime on its own: nothing here links wire, so a module that needs it
-; to build fails here first.
+; Links wire.runtime without wire, so a dependency on wire fails here.
 
 (test
  (name test)

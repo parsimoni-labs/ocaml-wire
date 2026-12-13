@@ -1,8 +1,6 @@
-(* Tests for Arith: an overflow test answers whether the exact result leaves
-   the native int, and each checked operation is the native one when it fits
-   and otherwise fails as it documents. The exact result
-   is computed on [int64], which holds every sum and difference of two
-   63-bit ints, and every product whose [Int64.div] check passes. *)
+(* An overflow test answers whether the exact result leaves the native int,
+   computed on [int64], which holds every sum and difference of two 63-bit
+   ints and every product whose [Int64.div] check passes. *)
 
 open Wire_runtime
 
