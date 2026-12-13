@@ -1,5 +1,5 @@
-(* The pipeline docs/cbor.md designs: run evercddl, EverParse's CDDL front
-   end, on the .cddl modules of Wire.Cbor. *)
+(* Run evercddl, EverParse's CDDL front end, on the .cddl modules of
+   Wire.Cbor. *)
 
 module P = Wire_3d.Private
 
@@ -7,7 +7,7 @@ let exe_name = "everparse-cddl.exe"
 let tool () = P.tool exe_name
 
 (* What F* prints after each module it verifies, and evercddl once it has
-   compiled the C (Main.ml:283-425). *)
+   compiled the C. *)
 let discharged = "All verification conditions discharged"
 let succeeded = "EverCDDL succeeded!"
 
@@ -18,9 +18,8 @@ let contains ~sub s =
   in
   go 0
 
-(* evercddl finds F*, KaRaMeL, Z3 and the verified libraries in the prefix it
-   is installed in; the postlude, which defines int, tstr, any and the other
-   prelude names, is one more input it is given (src/cose/Makefile:13-16). *)
+(* The postlude of the EverParse prefix, which defines the prelude names
+   ([int], [tstr], [any]) and is one more input evercddl is given. *)
 let postlude exe =
   let home =
     match Sys.getenv_opt "EVERPARSE_HOME" with

@@ -28,12 +28,9 @@ let environment exe =
       let home = Filename.dirname (Filename.dirname exe) in
       Array.append [| "EVERPARSE_HOME=" ^ home |] (Unix.environment ())
 
-(* everparse-asn1 runs F* as it finds it: $FSTAR_EXE, else the fstar.exe of
-   its prefix, else fstar.exe in PATH (everparse-asn1/Main.ml,
-   [resolve_fstar_exe]). It is handed that F* through Wire_3d's script, which
-   raises Custard's budget as 3d.exe's runs need: the C extraction of a large
-   module stops on it otherwise (Error 365). None on Windows, where the script
-   cannot run. *)
+(* The F* everparse-asn1 runs ([resolve_fstar_exe] in everparse-asn1/Main.ml),
+   handed through Wire_3d's script, which raises Custard's budget for the C
+   extraction of a large module. *)
 let fstar_flags exe =
   P.custard_flags
     (match Sys.getenv_opt "FSTAR_EXE" with
