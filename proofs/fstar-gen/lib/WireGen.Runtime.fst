@@ -2,7 +2,7 @@ module WireGen.Runtime
 
 (* The primitives the members of a generated module call beyond those of
    its scanner (WireGen.OCaml, which this module leaves as it is, so that
-   the scanners' proofs keep the rules they were measured with): the
+   the scanners' proofs keep their rules): the
    carriers' ranges, the OCaml operators the scanner does not use, the
    little-endian, signed and int32 loads, and the stores of
    Wire_runtime.Unchecked.

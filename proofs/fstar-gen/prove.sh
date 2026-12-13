@@ -1,5 +1,5 @@
 #!/bin/sh
-# The F* lane of make prove, run by the rules of ./dune from the build
+# The F* step of make prove, run by the rules of ./dune from the build
 # directory, which holds lib/ and ../fstar/.
 #
 #   prove.sh lib FILE...          check the fixed library, in order
