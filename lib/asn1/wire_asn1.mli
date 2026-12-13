@@ -3,7 +3,7 @@
     [Wire_asn1] is to [everparse-asn1.exe] what [Wire_3d] is to
     [everparse-3d.exe]: it writes the [.asn] modules {!Wire.Asn1.project} gives,
     runs everparse-asn1 on them to produce verified C validators, parsers and
-    DER writers. See docs/asn1.md. *)
+    DER writers. *)
 
 val tool : unit -> string option
 (** [tool ()] is the path of [everparse-asn1.exe], found as {!Wire_3d.tool}
