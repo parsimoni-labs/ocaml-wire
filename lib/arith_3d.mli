@@ -1,13 +1,9 @@
-(** The integer arithmetic of a struct's expressions, as 3D types and verifies
-    it.
+(** The 3D types of a struct's integer expressions.
 
-    Every integer subexpression of a constraint, size or presence condition has
-    a 3D type and a range of values. The functions below compute them, refuse
-    with [Invalid_argument] what 3d.exe cannot verify or what the C would
-    compute differently from OCaml, and return the expression the projection
-    emits: an addition, multiplication or shift whose range needs a wider type
-    has its operands cast to it, and a comparison of a signed field with a
-    literal is in two's-complement form. *)
+    Each integer subexpression of a constraint, size or presence condition has a
+    3D type and a range. These functions refuse with [Invalid_argument] what
+    3d.exe cannot verify or the C would compute differently from OCaml, and
+    return the expression to print, cast where its range needs a wider type. *)
 
 open Dsl
 
@@ -52,11 +48,7 @@ val per_byte : string -> bool expr -> unit
 
 val wide : (string -> packed_typ option) -> int expr -> bool
 (** [wide typ_of e] is [true] when OCaml computes [e] on 64 bits, as unsigned
-    integers, rather than in its native int: [e] reads a field the native int
-    cannot hold, or it or one of its subexpressions can take a value past
-    [max_int] or shifts by [Sys.int_size] or more. 3D computes it at a type that
-    holds each of those values, so the two agree. [typ_of n] is the type of the
-    field [n]. [e] is an expression of a struct {!envs} has checked: what its
-    refinements and conditions prove is not known here, so a value it bounds is
-    bounded by its type instead. [false] when [e] reads a name [typ_of] does not
-    know. *)
+    integers, as 3D does: [e] reads a field the native int cannot hold, or a
+    subexpression can exceed [max_int] or shifts by [Sys.int_size] or more.
+    [typ_of n] is the type of the field [n], which bounds its value. [false]
+    when [e] reads a name [typ_of] does not know. *)

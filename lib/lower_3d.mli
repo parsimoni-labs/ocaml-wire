@@ -1,11 +1,7 @@
-(** Lowering of the Wire DSL for its EverParse 3D projection.
-
-    The declarations a struct needs beyond its own typedef (enum types, casetype
-    dispatch, wrapper structs for nested and repeated elements) and the rewrites
-    a field refinement goes through before 3D can verify it (where extraction,
-    signed and float comparisons, narrow-width arithmetic, struct-level [where]
-    placement). {!Pp_3d} prints the result; {!Types} re-exports the public part.
-*)
+(** The lowering of a struct for its 3D projection: the declarations it needs
+    beyond its typedef (enums, casetype dispatch, element wrappers) and the
+    rewrites of its refinements before 3D can verify them. {!Pp_3d} prints the
+    result. *)
 
 open Dsl
 
@@ -18,15 +14,14 @@ val claim_name :
     names the declarations in the message. *)
 
 val split_string_casetype_fields : struct_ -> struct_
-(** [split_string_casetype_fields s] rewrites each {!Dsl.constructor-Casetype}
-    field of [s] whose tag is not an int-shaped typ into two adjacent byte
-    fields: the tag bytes and a trailing {!Dsl.all_bytes} body. Used by the 3D
-    projection so string-tagged casetype dispatch becomes caller code instead of
-    parser code, matching how real protocol implementations like OpenSSH split
-    the parse and dispatch steps. *)
+(** [split_string_casetype_fields s] is [s] with each
+    {!Dsl.constructor-Casetype} field whose tag has no integer view split into
+    its tag and an {!Dsl.all_bytes} body: the validator checks the framing, and
+    its caller dispatches on the tag. *)
 
 val module_ : ?doc:string -> decl list -> module_
-(** Build a module from declarations. *)
+(** [module_ ?doc decls] is the module of [decls], after the enum, casetype and
+    wrapper declarations their typedefs need and [decls] lacks. *)
 
 (** {1 Synthesised declarations} *)
 

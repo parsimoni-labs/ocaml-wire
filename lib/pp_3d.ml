@@ -4,19 +4,13 @@ open Lower_3d
 let inner_wire_size = inner_wire_size
 let index_bound_elt = index_bound_elt
 
-(* The names a field or parameter cannot take in 3D, in the F* EverParse
-   writes from it, or in the C KaRaMeL writes from that. The 3D parser rejects
-   its own keywords and type names outright; an F* keyword passes 3D but
-   reaches the F* as a binder once a constraint reads the field or a sub-codec
-   types it, and fails there with a syntax error ([end], [in], [of], ...).
-   KaRaMeL renames a C keyword it knows, but not [typeof], which GNU C and C23
-   read as a keyword. Checked against 3d.exe for each name. *)
+(* The names 3D rejects, the F* keywords that fail once EverParse writes a
+   field as an F* binder, and [typeof], which KaRaMeL leaves as is in the C. *)
 module Reserved_3d = Set.Make (String)
 
 let reserved_3d =
   Reserved_3d.of_list
     (String.split_on_char ' '
-       (* 3D / EverParse keywords *)
        "typedef struct casetype switch case default enum extern mutable \
         entrypoint export output where if else return abort var unit bool true \
         false sizeof this int char void float double long short unsigned \
@@ -34,20 +28,8 @@ let reserved_3d =
         field_ptr_after is_range_okay pointer probe refining specialize string \
         UINT8BE typeof")
 
-(* A name 3D or F* reserves takes a trailing underscore, and so does every
-   reserved name followed by underscores, so the escape is injective: [end],
-   [end_] and [end__] are [end_], [end__] and [end___]. The same escape is
-   applied wherever a user-chosen name reaches 3D output: param decls,
-   [Param_ref], [Ref], field names, enum constants. The OCaml-side name is
-   unchanged.
-
-   KaRaMeL, which writes EverParse's C, drops an identifier's trailing
-   underscores, tells apart the locals that then coincide ([end], [end0]) and
-   renames a C keyword it knows ([int] becomes [int0]), but not GNU C's
-   [typeof]: a field spelt [typeof_] in 3D was a C local named [typeof], which
-   the C compiler refused. So [typeof], followed by any underscores and [3d]s,
-   takes [3d] instead, which no stripping removes: [typeof] is [typeof3d] and
-   [typeof3d] is [typeof3d3d]. *)
+(* KaRaMeL drops the trailing underscores of a C identifier, so a [typeof]
+   escaped with one would reach the C as the keyword: it takes [3d] instead. *)
 let c_unsafe = [ "typeof" ]
 
 let escape_3d name =
@@ -91,9 +73,6 @@ let rec pp_expr : type a. a expr Fmt.t =
  fun ppf expr ->
   match expr with
   | Int n when n < 0 ->
-      (* 3D has no negative integer literals in any syntax, so an expression with
-         one (e.g. comparing an unsigned field to [-1]) has no projection and is
-         rejected with a clear error. *)
       Fmt.invalid_arg
         "Wire: negative integer literal %d has no 3D projection (EverParse has \
          no negative literals)"
@@ -106,11 +85,7 @@ let rec pp_expr : type a. a expr Fmt.t =
   | Param_ref p -> Fmt.string ppf (escape_3d p.name)
   | Sizeof t -> Fmt.pf ppf "sizeof (%a)" pp_typ t
   | Sizeof_this -> Fmt.string ppf "sizeof (this)"
-  | Field_pos ->
-      (* EverParse has no [field_pos] keyword: the field position is not
-         available as a 3D expression, so it has no projection and is rejected
-         with a clear error. *)
-      invalid_arg "Wire: field_pos has no 3D projection"
+  | Field_pos -> invalid_arg "Wire: field_pos has no 3D projection"
   | Add (a, b) -> Fmt.pf ppf "(%a + %a)" pp_expr a pp_expr b
   | Sub (a, b) -> Fmt.pf ppf "(%a - %a)" pp_expr a pp_expr b
   | Mul (a, b) -> Fmt.pf ppf "(%a * %a)" pp_expr a pp_expr b
@@ -149,14 +124,13 @@ and pp_typ : type a. a typ Fmt.t =
   | Uint16 e -> Fmt.pf ppf "UINT16%a" pp_endian e
   | Uint32 e -> Fmt.pf ppf "UINT32%a" pp_endian e
   | Uint64 e -> Fmt.pf ppf "UINT64%a" pp_endian e
-  (* 3D has no native signed types: project to the same-width UINT*. The
-     two's-complement reinterpretation lives in the OCaml decoder. *)
+  (* 3D has no signed types: the OCaml decoder reads the bits as two's
+     complement. *)
   | Int8 -> Fmt.string ppf "UINT8"
   | Int16 e -> Fmt.pf ppf "UINT16%a" pp_endian e
   | Int32 e -> Fmt.pf ppf "UINT32%a" pp_endian e
   | Int64 e -> Fmt.pf ppf "UINT64%a" pp_endian e
-  (* IEEE 754 has no native 3D type; project to the underlying unsigned width.
-     Float predicates (is_nan, is_finite) compile to bit-pattern refinements. *)
+  (* 3D has no float types: [is_nan] and [is_finite] refine the bits. *)
   | Float32 e -> Fmt.pf ppf "UINT32%a" pp_endian e
   | Float64 e -> Fmt.pf ppf "UINT64%a" pp_endian e
   | Uint_var { size; endian } ->
@@ -201,10 +175,8 @@ and pp_typ : type a. a typ Fmt.t =
       Fmt.pf ppf "%s(%a)" name
         Fmt.(list ~sep:comma pp_packed_expr)
         (Pack_expr on :: case_args cases)
-  (* A parametric sub-codec is emitted as a typedef with formals (see
-     [extract]), so the use site must apply them: [Sub(p1, p2)]. The outer
-     codec surfaces the same-named params, so each formal resolves to the
-     outer's matching parameter. *)
+  (* A sub-codec with parameters is a typedef with formals, which the enclosing
+     codec passes under the same names. *)
   | Codec { codec_name; codec_struct; _ } -> (
       match codec_struct.params with
       | [] -> Fmt.string ppf codec_name
@@ -212,27 +184,20 @@ and pp_typ : type a. a typ Fmt.t =
           Fmt.pf ppf "%s(%a)" codec_name
             Fmt.(list ~sep:comma string)
             (List.map (fun (p : param) -> p.param_name) params))
-  (* [Optional]/[Optional_or]/[Repeat] are field decorations: their
-     wrapping combinators ([map], [where], [array], [casetype], [apply])
-     reject them at construction, so reaching this branch from a typ
-     emitted by 3D projection means a struct field is being printed
-     standalone -- caller's job, never our pp_typ. The trivial-predicate
-     branches survive because they erase the decoration entirely. *)
+  (* A decoration is the whole type of a field, which [pp_field] prints; here
+     only a constant gate, which erases it, is printed. *)
   | Optional { present = Bool true; inner } -> pp_typ ppf inner
   | Optional { present = Bool false; _ } -> Fmt.string ppf "UINT8"
   | Optional_or { present = Bool true; inner; _ } -> pp_typ ppf inner
   | Optional_or { present = Bool false; _ } -> Fmt.string ppf "UINT8"
-  | Optional _ | Optional_or _ | Repeat _ ->
-      assert false (* unreachable: rejected by the wrapping combinator *)
+  | Optional _ | Optional_or _ | Repeat _ -> assert false
   | Der _ -> invalid_arg "Wire: an ASN.1 component has no 3D projection"
   | Cbor _ -> invalid_arg "Wire: a CBOR member has no 3D projection"
 
 and pp_packed_expr ppf (Pack_expr e) = pp_expr ppf e
 
-(* 3D's [var x = a; p] requires [a] to be an atomic action (extern call,
-   field_ptr, ...), not an arbitrary expression. Wire's [Action.var name e]
-   binds a name to a pure expression, so we lower it by substituting
-   [Ref name -> e] in subsequent stmts and dropping the [var] emission. *)
+(* 3D's [var x = a;] takes an atomic action, not an expression, so a [Var] is
+   printed by substituting its expression in the statements after it. *)
 let rec subst_expr : type a. (string * int expr) list -> a expr -> a expr =
  fun env e ->
   let r e = subst_expr env e in
@@ -279,7 +244,7 @@ let pp_stmt env ppf stmt =
   | Abort -> Fmt.string ppf "abort;"
   | Field_pos_32 v -> Fmt.pf ppf "var %s = field_pos_32;" v
   | If _ | Var _ ->
-      (* Handled by [pp_stmts] which threads the substitution env. *)
+      (* [pp_stmts] prints these. *)
       assert false
 
 let rec pp_stmts env ppf = function
@@ -326,7 +291,7 @@ let pp_action ppf = function
       in
       Fmt.pf ppf "@[<h>{:act %a }@]" (pp_stmts []) (terminal_ifs stmts)
 
-(* Extract field suffix for arrays - the modifier goes after the field name *)
+(* What 3D writes after a field's name. *)
 type field_suffix =
   | No_suffix
   | Bitwidth of int
@@ -336,12 +301,8 @@ type field_suffix =
   | Zeroterm
   | Zeroterm_at_most of int expr
 
-(* Like [inner_wire_size] but as an [int expr], so explicitly-sized
-   types ([byte_array], [byte_slice], [single_elem], etc.) can drive
-   the [byte-size] suffix of an enclosing [optional]/[array]. Returns
-   [None] only for shapes whose total wire size is genuinely not
-   expressible at projection time (variable-size codec without an
-   exposed [wire_size_expr], casetype, struct ref, all_bytes/all_zeros). *)
+(* [inner_wire_size] as an expression, which also sizes a span or region whose
+   size is an expression: the [byte-size] of an enclosing optional or array. *)
 let rec inner_wire_size_expr : type a. a typ -> int expr option = function
   | Byte_array { size } | Byte_slice { size } | Byte_array_where { size; _ } ->
       Some size
@@ -353,34 +314,22 @@ let rec inner_wire_size_expr : type a. a typ -> int expr option = function
       | Some s -> Some (Mul (len, s))
       | None -> None)
   | Apply { typ; _ } -> inner_wire_size_expr typ
-  (* Transparent wrappers carry the inner's wire size, including the byte-span
-     family that [inner_wire_size] does not size. Without this an [array] over a
-     [where] / [map] / [enum] of a byte span builds (the element passes
-     [is_array_element], which looks through wrappers) but has no projectable
-     size. *)
+  (* [is_array_element] looks through these, so they take the inner's size. *)
   | Where { inner; _ } -> inner_wire_size_expr inner
   | Map { inner; _ } -> inner_wire_size_expr inner
   | Enum { base; _ } -> inner_wire_size_expr base
   | t -> ( match inner_wire_size t with Some n -> Some (Int n) | None -> None)
 
-(* Strip transparent wrappers to see whether a byte-budget list element renders
-   as a named composite (sub-codec / casetype). Those are the only list elements
-   whose [nz]-ness matters: a flat scalar / byte / varint element renders as
-   [UINT8] / [UINTnn], itself [nz], so the emitted list is always well-kinded. *)
+(* A scalar or byte element prints as a [UINT], which is [nz]: only a named
+   composite can be a list element that is not. *)
 let rec renders_as_named_composite : type a. a typ -> bool = function
   | Codec _ | Casetype _ -> true
   | Map { inner; _ } -> renders_as_named_composite inner
   | Where { inner; _ } -> renders_as_named_composite inner
   | _ -> false
 
-(* 3d-model boundary for a byte-budget list ([T_nlist]) element's base type
-   printer. [Nlist_elem.t] is abstract, so the only way to obtain one is
-   [Nlist_elem.v], which refuses a named-composite element that is not [nz] --
-   EverParse rejects a list whose element parser may consume zero bytes. Routing
-   both list emit sites ([array] / [repeat]) through here means the projection
-   cannot hand {!pp_field} a base for an ill-kinded list. [is_array_element] /
-   [is_repeat_element] reject such elements at construction, so for user-built
-   codecs the proof always succeeds; this is the backstop one layer in. *)
+(* The printer of a byte-budget list element. EverParse rejects a list whose
+   element may consume no bytes, so [v] refuses one. *)
 module Nlist_elem : sig
   type t
 
@@ -401,12 +350,6 @@ end = struct
   let pp t = t
 end
 
-(* Bit width of a typ's wire representation, seen through the same transparent
-   wrappers as [index_bound_of] -- used only to decide whether a lookup's
-   index bound is exhaustive (see [lookup_is_exhaustive], used by [pp_field]).
-   [Bits] carries an explicit width; the other scalar bases contribute their
-   fixed wire width. [None] for shapes with no fixed bit width (composites,
-   byte arrays, ...), which conservatively keeps any bound they carry. *)
 let rec bit_width_of : type a. a typ -> int option = function
   | Bits { width; _ } -> Some width
   | Uint8 | Int8 -> Some 8
@@ -419,25 +362,14 @@ let rec bit_width_of : type a. a typ -> int option = function
   | Enum { base; _ } -> bit_width_of base
   | _ -> None
 
-(* [nvariants] indices exhaust a field of [width] bits when every representable
-   value is a valid index, i.e. [nvariants = 2 ^ width]: the [< nvariants]
-   refinement [pp_field] would otherwise emit always holds, a dead check
-   EverParse would still compile into the generated C. [width] is capped well
-   below the native [int] width ([Sys.int_size] is 63 on a 64-bit host) before
-   shifting: [1 lsl 62] already overflows into the sign bit, and no realistic
-   variant list is exhaustive over a field that wide anyway, so fields at or
-   above that width are simply treated as never exhaustive. *)
+(* When [nvariants = 2 ^ width] the bound [< nvariants] always holds and is
+   not printed. [1 lsl width] overflows from [width = 62]. *)
 let lookup_is_exhaustive ~nvariants ~width =
   width >= 1 && width < 62 && nvariants = 1 lsl width
 
-(* The case values an [enum] field admits, seen through the transparent
-   [Map] / [Where] / [Apply] wrappers. The projection emits membership as a
-   field refinement so the generated C validator rejects values outside the
-   named cases, exactly as the OCaml decoder does (a bare base value otherwise
-   slips through C while [Codec.decode] raises [Invalid_enum]). *)
+(* The values a closed enum admits, which the projection states as a
+   refinement so that the C rejects what the OCaml decoder rejects. *)
 let rec enum_cases_of : type a. a typ -> int list option = function
-  (* Only a closed enum bounds its value set; an open enum accepts any value, so
-     it emits no membership refinement. *)
   | Enum { cases; closed = true; _ } -> Some (List.map snd cases)
   | Enum { closed = false; _ } -> None
   | Map { inner; _ } -> enum_cases_of inner
@@ -445,13 +377,8 @@ let rec enum_cases_of : type a. a typ -> int list option = function
   | Apply { typ; _ } -> enum_cases_of typ
   | _ -> None
 
-(* The bare base an open enum renders as when it is a fixed-size array element.
-   A closed enum admits only its named codes, so it projects to a 3D enum type
-   that EverParse enforces per element, mirroring the OCaml decoder. An open enum
-   admits any value and carries no membership, so it must render as its base
-   scalar, not the enum type, or the generated C validator would reject codes the
-   OCaml decoder accepts. Returns [None] for a closed enum or a non-enum, which
-   keep their existing rendering. *)
+(* An open enum array element prints as its base: its 3D enum type would make
+   the C reject a value the OCaml decoder accepts. *)
 let rec open_enum_elem_base : type a. a typ -> (Format.formatter -> unit) option
     = function
   | Enum { closed = false; base; _ } -> Some (fun ppf -> pp_typ ppf base)
@@ -465,12 +392,9 @@ let rec optional_suffix : type a.
  fun present inner ->
   match if optional_region inner then None else inner_wire_size_expr inner with
   | Some s ->
-      (* Project the optional as a conditional byte region: [present ? s : 0]
-         bytes. The base printer comes from [field_suffix] so the inner's
-         element type (e.g. [UINT8] for a byte array) is emitted once, without
-         its own [byte-size] suffix duplicating the conditional one. A closed
-         enum inner routes through its refined-element struct so the present
-         value's membership is enforced, as the OCaml decoder does. *)
+      (* A region of [present ? s : 0] bytes, whose element prints without its
+         own [byte-size]. A closed enum goes through its refined-element struct,
+         which checks its membership. *)
       let pp_base =
         match closed_enum_elem inner with
         | Some (name, _, _ :: _) ->
@@ -479,9 +403,8 @@ let rec optional_suffix : type a.
       in
       (Byte_array (If_then_else (present, s, Int 0)), pp_base)
   | None ->
-      (* Self-delimiting inner with no wire-size expression (a variable-size
-         sub-codec, casetype, ...). Dispatch on the gate via the synthesised
-         casetype: [present ? 1 : 0] selects its absent (0-byte) or inner case. *)
+      (* A self-delimiting inner: a casetype on [present ? 1 : 0] selects the
+         absent case or the inner. *)
       let opt_name = optional_casetype_name inner in
       let arg = If_then_else (present, Int 1, Int 0) in
       ( No_suffix,
@@ -536,10 +459,8 @@ and field_suffix : type a. a typ -> field_suffix * (Format.formatter -> unit) =
   | Optional_or { present = Bool false; _ } ->
       (Byte_array (Int 0), fun ppf -> Fmt.string ppf "UINT8")
   | Optional_or { inner; _ } ->
-      (* A dynamic [optional_or] is value-driven: the inner always occupies its
-         bytes in the wire (the gate only selects decoded vs default on read),
-         so it projects unconditionally, never as a [present ? size : 0]
-         region. *)
+      (* The inner is always on the wire: the gate only picks the decoded value
+         or the default. *)
       field_suffix inner
   | Repeat { size; elem; _ } -> repeat_suffix size elem
   | Zeroterm -> (Zeroterm, fun ppf -> Fmt.string ppf "UINT8")
@@ -547,10 +468,8 @@ and field_suffix : type a. a typ -> field_suffix * (Format.formatter -> unit) =
       (Zeroterm_at_most size, fun ppf -> Fmt.string ppf "UINT8")
   | _ -> (No_suffix, fun ppf -> pp_typ ppf typ)
 
-(* 3D's [name[len]] suffix only accepts byte-sized elements; for wider elements
-   the size in bytes must be made explicit via [:byte-size]. [inner_wire_size_expr]
-   handles fixed scalars, [byte_array]-style sized payloads, codec-with-fixed-size,
-   and nested arrays. *)
+(* 3D's [name[len]] takes byte elements only: wider elements go under a
+   [byte-size] of [len] times their size. *)
 and array_suffix : type a.
     int expr -> a typ -> field_suffix * (Format.formatter -> unit) =
  fun len elem ->
@@ -558,10 +477,8 @@ and array_suffix : type a.
   | Some 1, _ -> (
       match index_bound_elt elem with
       | Some (elt_var, _) ->
-          (* A bounded byte element (a lookup index) projects like a
-             [byte_array_where]: a byte-budget array of the synthesised
-             refined-byte struct, so every element carries the [< n] bound the
-             OCaml decoder enforces. *)
+          (* A lookup index prints as the refined byte of a
+             [byte_array_where], which carries its [< n] bound. *)
           ( Byte_array len,
             fun ppf -> Fmt.string ppf (synth_name_of_elt_var elt_var) )
       | None ->
@@ -572,12 +489,8 @@ and array_suffix : type a.
           in
           (Array len, pp_elem))
   | _, Some s ->
-      (* A wider element is emitted as its bare base under a byte budget of
-         [len * width]; its own [:byte-size] suffix (e.g. for a [byte_array]
-         chunk) is dropped so it is not duplicated. A named-composite base must
-         be [nz] (see {!nlist_base}). A wider or big-endian closed enum cannot
-         carry a 1-byte enum type, so [list_elem_pp] routes it through its
-         refined-element struct. *)
+      (* The element prints as its base without its own [byte-size]. A closed
+         enum wider than a byte goes through its refined-element struct. *)
       let pp_elem =
         list_elem_pp elem
           ~fallback:
@@ -585,16 +498,12 @@ and array_suffix : type a.
       in
       (Byte_array (Mul (len, s)), pp_elem)
   | _ ->
-      (* Unreachable: [array] rejects variable-size elem at construction. *)
+      (* [array] refuses a variable-size element. *)
       assert false
 
-(* Variable-length list within a byte budget. A self-delimiting element with no
-   named type goes through its wrapper struct; otherwise the element is emitted
-   as its bare base (its own [:byte-size] suffix dropped) so the only suffix is
-   the budget: a list of fixed n-byte chunks is just bytes on the wire, like a
-   repeat of [UINT8]. A closed enum loses its 1-byte enum-type rendering at every
-   width in a byte budget, so [list_elem_pp] routes it through the refined-element
-   struct to keep per-element membership. *)
+(* A self-delimiting element with no 3D name goes through its wrapper struct;
+   any other prints as its base, without its own [byte-size], under the budget.
+   A closed enum goes through its refined-element struct. *)
 and repeat_suffix : type a.
     int expr -> a typ -> field_suffix * (Format.formatter -> unit) =
  fun size elem ->
@@ -614,24 +523,16 @@ and repeat_suffix : type a.
 
 let anon_counter = Stdlib.ref 0
 
-(* The documentation projection renders an enum field as its named 3D enum type
-   (e.g. [Status StatusCode;]), which makes EverParse enforce membership through
-   the type. The codegen projection keeps the base type plus an explicit
-   membership refinement, because its FFI visitor reads the field as the base type.
-   Toggled around rendering by [to_3d]/[to_3d_file], mirroring [anon_counter]. *)
+(* The documentation projection types an enum field as its 3D enum, which
+   EverParse checks. The codegen projection keeps the base and a membership
+   refinement, since its FFI reads the field as the base. Set by [to_3d]. *)
 let render_enum_as_type = Stdlib.ref false
 
-(* The named 3D enum type a field should render as under [render_enum_as_type],
-   seen through the transparent [Map] / [Where] / [Apply] wrappers. Only an enum
-   over a scalar base qualifies: an enum over a bitfield base maps to a plain
-   bitfield with no enum declaration to reference. *)
+(* An enum over a bitfield, an open enum and an enum over a big-endian base
+   have no 3D enum type: they print as their base. *)
 let rec enum_type_name : type a. a typ -> string option = function
   | Enum { base = Bits _; _ } -> None
-  (* An open enum has no 3D enum type to name (it projects as its base), so the
-     doc projection types the field as the base scalar, not the enum. *)
   | Enum { closed = false; _ } -> None
-  (* A big-endian base has no valid 3D enum type either; project as base plus a
-     membership refinement. *)
   | Enum { base; _ } when enum_base_is_be base -> None
   | Enum { name; _ } -> Some name
   | Map { inner; _ } -> enum_type_name inner
@@ -639,10 +540,6 @@ let rec enum_type_name : type a. a typ -> string option = function
   | Apply { typ; _ } -> enum_type_name typ
   | _ -> None
 
-(* Render the [:byte-size ...] / bitwidth / array suffix that follows a field
-   name. Shared by [pp_field] and [pp_casetype_cases] so a casetype case body
-   gets the suffix after its name (a valid field declaration) rather than
-   inline on the type. *)
 let pp_field_suffix ppf = function
   | No_suffix -> ()
   | Bitwidth w -> Fmt.pf ppf " : %d" w
@@ -656,11 +553,8 @@ let pp_field_suffix ppf = function
       Fmt.pf ppf "[:zeroterm-byte-size-at-most %a]" pp_expr size
   | Array len -> Fmt.pf ppf "[%a]" pp_expr len
 
-(* The generated .3d doubles as protocol documentation, so a [?doc] note (often
-   an RFC citation) should not run past ~80 columns as one long comment. Wrap the
-   body greedily on word boundaries, opening with [open_] and closing with
-   [close] ([/* .. */] for a field, [/*++ .. --*/] for a codec or module).
-   Continuation lines align under the opener so the comment reads as a block. *)
+(* A [?doc] note, wrapped on words and aligned under [open_]: the .3d is read
+   as protocol documentation. *)
 let pp_wrapped_comment ppf ~open_ ~close text =
   let width = 72 in
   let words =
@@ -696,11 +590,6 @@ let pp_field_doc ppf d =
   Fmt.pf ppf "@,%t" (fun ppf ->
       pp_wrapped_comment ppf ~open_:"/*" ~close:"*/" d)
 
-(* A lookup / cases field is valid only for in-range indices; the caller emits
-   that bound as a refinement (the OCaml decoder enforces it via the [Map]
-   decode) -- unless the lookup is exhaustive over the field's bit width, in
-   which case every representable value is already a valid index and the
-   bound is a dead check (see [lookup_is_exhaustive]). *)
 let lookup_bound_cond raw_name field_typ =
   match index_bound_of field_typ with
   | Some len
@@ -710,12 +599,9 @@ let lookup_bound_cond raw_name field_typ =
   | Some len -> Some (Lt (Ref (I, raw_name), Int len))
   | None -> None
 
-(* How a declaration position renders a type: the base to print, its suffix, and
-   the refinement that has to follow the name. Shared by [pp_field] and
-   [pp_casetype_cases] so a case body carries the same membership, index bound
-   and [where] a field of that type would. Rendering a case body through
-   [field_suffix] alone dropped every one of them, and the generated validator
-   then accepted bodies the codec rejects. *)
+(* The base, suffix and refinement of a type where 3D declares it: a field or
+   a casetype case body, which carry the same membership, index bound and
+   [where]. *)
 let render_typ_at : type a.
     name:string ->
     env:Arith_3d.env ->
@@ -723,14 +609,8 @@ let render_typ_at : type a.
     a typ ->
     (Format.formatter -> unit) * field_suffix * bool expr option =
  fun ~name ~env ~own field_typ ->
-  (* Extract Where constraints from the type so they appear as field
-     constraints in the 3D output, not inline in the type. *)
   let where_cond, typ = extract_where_constraint field_typ in
   let bound_cond = lookup_bound_cond name field_typ in
-  (* The documentation projection types the field as its named enum, so
-     EverParse enforces membership through the type. The codegen projection
-     instead emits membership as a refinement on the base type, which the OCaml
-     decoder mirrors on decode. *)
   let doc_enum =
     if !render_enum_as_type then enum_type_name field_typ else None
   in
@@ -788,9 +668,8 @@ let pp_field env ppf (Field f) =
   Option.iter (Fmt.pf ppf " %a" pp_action) f.action;
   Fmt.string ppf ";"
 
-(* The scalar an enum-shaped type projects to, seen through the transparent
-   wrappers. Used where a type has to render without an enum declaration to
-   refer to. *)
+(* The scalar an enum projects to, for a position with no enum declaration to
+   name. *)
 let rec pp_scalar_of : type a. Format.formatter -> a typ -> unit =
  fun ppf t ->
   match t with
@@ -800,22 +679,16 @@ let rec pp_scalar_of : type a. Format.formatter -> a typ -> unit =
   | Apply { typ; _ } -> pp_scalar_of ppf typ
   | t -> pp_typ ppf t
 
-(* A parameter's type renders under the same rule as a field's: the named enum
-   only where the module declares enum types, and the base it projects to
-   otherwise. Naming an enum unconditionally left the codegen projection
-   referring to a type it never declares, and a [where]-wrapped base rendering
-   as a refinement, which is not a parameter type at all. *)
+(* A parameter's type follows a field's: its enum where the module declares
+   enum types, else the scalar it projects to, with no refinement. *)
 let pp_param_typ : type a. Format.formatter -> a typ -> unit =
  fun ppf t ->
   match if !render_enum_as_type then enum_type_name t else None with
   | Some n -> Fmt.string ppf (escape_3d n)
   | None -> pp_scalar_of ppf t
 
-(* [~as_enum] is what separates the two formal positions. A casetype's switch
-   discriminant may be the enum type, and reads better as it. A struct's formal
-   is used in the size and offset arithmetic of the fields it parameterises, and
-   EverParse requires an integer type there: naming the enum got "Unknown
-   integer type" even with the enum declared. *)
+(* A casetype's discriminant may be its enum. A struct's formal is used in
+   size and offset arithmetic, where EverParse requires an integer type. *)
 let pp_param ~as_enum ppf p =
   let (Pack_typ t) = p.param_typ in
   let name = escape_3d p.param_name in
@@ -827,7 +700,6 @@ let pp_params ?(as_enum = false) ppf params =
   if not (List.is_empty params) then
     Fmt.pf ppf "(%a)" Fmt.(list ~sep:comma (pp_param ~as_enum)) params
 
-(* Conjoin a list of constraint expressions, skipping [None]s. *)
 let conjoin_constraints constraints =
   List.fold_left
     (fun acc c ->
@@ -837,17 +709,9 @@ let conjoin_constraints constraints =
       | Some a, Some b -> Some (And (a, b)))
     None constraints
 
-(* Collapse all constraints in a reversed bit group onto the last field,
-   where every referenced field has already been parsed. Backward
-   references to other fields in the group would otherwise break under
-   reversal, because the reversed field is parsed before its referents.
-
-   The combined constraint is semantically equivalent for validation
-   (accept/reject) -- EverParse's per-field constraints are pure boolean
-   predicates, so moving them later in the parse still produces the same
-   overall verdict. Bitfield actions use 3D's [:act] form, which fires
-   regardless of validation outcome, so moving constraints does not
-   affect callback behaviour. *)
+(* A reversed group parses a field before the ones it reads, so its
+   constraints move onto the last field. They are predicates without effects,
+   so the struct accepts the same bytes. *)
 let collapse_constraints_into_last group =
   let constraints = List.map (fun (Field f) -> f.constraint_) group in
   let combined = conjoin_constraints constraints in
@@ -858,23 +722,6 @@ let collapse_constraints_into_last group =
   in
   walk group
 
-(* Reorder consecutive bitfield groups so every pairing of [bitfield_base] and
-   [bit_order] projects to a valid EverParse 3D struct while keeping the same
-   byte layout. EverParse couples bit order to the base's byte order
-   (LE -> LSB-first, BE -> MSB-first). When the user's [bit_order] differs
-   from that native choice, we reverse the group's declaration order and
-   prepend [total_bits - used_bits] of anonymous padding; in EverParse's
-   native packing this produces the identical bit layout. Fields outside
-   bit groups are left untouched. [pp_struct] applies it to every struct it
-   prints, so a sub-codec, a wrapper or a casetype body gets the same layout
-   as an entrypoint. Extern-call indices embedded in actions are stamped
-   before printing, so WireSet callbacks still write into the original
-   (wire-declaration) slots -- the stub generator never sees the reordered
-   struct. *)
-(* Extract bitfield info through any number of [Map]/[Enum]/[Where] wrappers.
-   [bit (bits ~width:1 U8)] is [Map { inner = Bits _ }] at the outer level;
-   without unwrapping, grouping logic would treat it as a non-bitfield and
-   break apart consecutive bit groups, producing wrong .3d layouts. *)
 let rec unwrap_bits : type a. a typ -> (bitfield_base * bit_order * int) option
     = function
   | Bits { base; bit_order; width } -> Some (base, bit_order, width)
@@ -986,15 +833,15 @@ let reorder_bit_group base bit_order f0 rest =
   let emitted =
     if equal_bit_order bit_order native then group
     else
-      (* Backward references in reversed order would break: fields now
-         come before the values their constraints read. Collapse all
-         constraints onto the last reversed field. *)
       let () = check_reversed_actions (List.rev group) in
       let reversed = collapse_constraints_into_last (List.rev group) in
       pad_reversed_group total used base native reversed
   in
   (emitted, rest')
 
+(* EverParse packs a bit group LSB-first on a little-endian base and MSB-first
+   on a big-endian one. A group in the other order is declared reversed, after
+   [total - used] bits of padding, which gives the same bytes. *)
 let reorder_bit_groups_for_3d fields =
   let rec go acc = function
     | [] -> List.rev acc
@@ -1007,11 +854,8 @@ let reorder_bit_groups_for_3d fields =
   in
   go [] fields
 
-(* A struct's parameters and fields share one 3D scope. The escape keeps
-   distinct names apart, but a field [ctx] would shadow the FFI projection's
-   [ctx] parameter, which 3D rejects. Refuse naming both rather than hand
-   3d.exe a declaration it fails on, or one it reads as another. A name that is not an
-   identifier, [a-b], has no 3D spelling at all. *)
+(* A struct's parameters and fields share one 3D scope, where a field [ctx]
+   would shadow the [ctx] parameter of the FFI projection. *)
 let check_3d_names (s : struct_) =
   let params =
     List.map
@@ -1052,13 +896,9 @@ let add_guard g (Field f as field) =
   | None -> Field { f with constraint_ = Some g }
   | Some c -> Field { f with constraint_ = Some (And (c, g)) }
 
-(* A byte span, [uint] or nested region sized [a - b] rejects negative lengths
-   in Codec; 3D must prove the subtraction does not underflow. One sized
-   [f - k], with [f] an
-   unsigned field of at most 32 bits and [k] a nonnegative constant, puts
-   [f >= k] on [f] itself, a scalar EverParse can refine. A span sized
-   [a - sizeof(this)] puts [a >= sizeof(this)] on the field just before it.
-   Other arithmetic keeps the usual projection checks. *)
+(* 3D must prove that a size [a - b] does not underflow. A size [f - k], [f]
+   an unsigned field of at most 32 bits and [k >= 0], puts [f >= k] on [f]; a
+   size [a - sizeof (this)] puts [a >= sizeof (this)] on the field before it. *)
 let guard_subtraction_sizes fields =
   let unsigned name =
     List.exists
@@ -1118,8 +958,6 @@ let projected_fields ?params where fields =
   ( Option.map (Arith_3d.condition outer) where,
     List.map (fun (env, f) -> (env, Arith_3d.field env f)) fields )
 
-(* Each optional region of [fields] under the bounds its use site proves, where
-   its size verifies only under them ({!Arith_3d.bounded}). *)
 let bound_regions ?params where fields =
   let _, _, envs = field_envs ?params where fields in
   let env_of name =
@@ -1190,13 +1028,8 @@ let rec named_cases : type k. k typ -> (string * (string * int) list) option =
   | Apply { typ; _ } -> named_cases typ
   | _ -> None
 
-(* When the switch tag is an enum, EverParse requires each case label to be the
-   enum constant name, not the raw integer it stands for. Only where the module
-   declares enum types: the codegen projection renders the tag as its base
-   scalar, so a constant name there would refer to a type the module never
-   declares. [enum_type_name] is the same test that decides whether the tag
-   renders as the enum: an enum over a bitfield base has no 3D enum type and so
-   no declaration, and naming its constant referred to nothing. *)
+(* EverParse labels the cases of a switch on an enum with its constants. A tag
+   that prints as its base ([enum_type_name] is [None]) takes integers. *)
 let enum_label : type k. k typ -> int -> string option =
  fun tag k ->
   if (not !render_enum_as_type) || Option.is_none (enum_type_name tag) then None
@@ -1267,11 +1100,9 @@ let pp_decl ppf = function
       pp_enum_cases ppf ~enum:name cases;
       Fmt.pf ppf "@]@,}@,@,"
   | Casetype_decl { name; params; tag = Pack_typ tag; cases } ->
-      (* First param is the switch discriminant *)
       let disc_name =
         match params with p :: _ -> p.param_name | [] -> "tag"
       in
-      (* Internal name has underscore prefix, public name doesn't *)
       let internal_name, public_name =
         if String.length name > 0 && name.[0] = '_' then
           (name, String.sub name 1 (String.length name - 1))
@@ -1290,13 +1121,9 @@ let pp_module ppf m =
     m.doc;
   List.iter (pp_decl ppf) m.decls
 
-(* Two declarations under one name are two different types with one name, and
-   3D resolves every reference to whichever came first. [Everparse.write]
-   already refuses this across schemas; within one schema nothing did, so a
-   second sub-codec of a different width silently gave a validator reading a
-   different number of bytes than the codec. Compared by what each renders to,
-   because a [decl] holds closures and structural equality raises on them.
-   Identical redeclarations are left alone: 3D says so itself, loudly. *)
+(* 3D resolves a name to its first declaration, so two different
+   declarations under one name are refused. They are compared by their text,
+   since a [decl] holds closures. *)
 let check_unique_decl_names decls =
   let seen = Hashtbl.create 16 in
   List.iter
@@ -1316,12 +1143,8 @@ let check_unique_decl_names decls =
                   n))
     decls
 
-(* Every top-level declaration of a module names a 3D identifier, and so does
-   every enum constant: 3D declares them all in one namespace, beside the
-   types. The escape is injective and each constant carries its enum's name,
-   but a struct and an enum constant can still be spelt alike ([E_A] beside
-   case [A] of [E]), which EverParse rejects as a clash. A declaration
-   repeated verbatim is one source and no clash. *)
+(* 3D declares a module's types and enum constants in one namespace, where a
+   struct [E_A] clashes with case [A] of the enum [E]. *)
 let module_idents decls =
   List.concat_map
     (function

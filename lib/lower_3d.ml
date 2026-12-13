@@ -1,26 +1,6 @@
 open Dsl
 
-(* Extract enum declarations needed by struct fields. Scans field types for
-   Enum constructors (including under Map/Where wrappers) and returns the
-   corresponding enum_decl entries, deduplicated by name. Enums over bitfield
-   bases are skipped: they map to plain bitfields in 3D (the enum/variant
-   mapping is OCaml-only). An enum over a big-endian base is skipped too (no 3D
-   enum type for it; the field carries a membership refinement instead). *)
-(* Both open and closed enums declare a 3D enum type so the named codes survive
-   in the generated .3d. A closed enum additionally constrains its field with a
-   membership refinement; an open enum leaves the field as its base scalar (any
-   value accepted) while still documenting the known codes through the
-   declaration.
-
-   A second enum under the same name is a repeat of the first (see
-   [claim_name]). *)
-
-(* One name, one declaration. A declaration collected under [name] is emitted
-   the first time ([true]) and skipped when the same [shape] claims it again
-   ([false]): two references to one type project once. A different [shape]
-   under the same name is refused, since every 3D reference to the name would
-   resolve to whichever was emitted first. [shape] is a pure structural key,
-   as a [decl] holds closures and cannot be compared itself. *)
+(* [shape] is a string, since a [decl] holds closures and cannot be compared. *)
 let claim_name seen ~kind name shape =
   match Hashtbl.find_opt seen name with
   | None ->
@@ -69,6 +49,8 @@ let record_enum seen decls name cases base =
   if claim_name seen ~kind:"enums" name (enum_shape base cases) then
     decls := Enum_decl { name; cases; base = Pack_typ base } :: !decls
 
+(* An open enum is declared too, so that its named codes are in the .3d. An
+   enum over a bitfield or a big-endian base has no 3D enum type. *)
 let enum_decls (s : struct_) : decl list =
   let seen : (string, string) Hashtbl.t = Hashtbl.create 4 in
   let decls = Stdlib.ref [] in
@@ -84,9 +66,6 @@ let enum_decls (s : struct_) : decl list =
             record_enum seen decls name cases base
         | Map { inner; _ } -> extract inner
         | Where { inner; _ } -> extract inner
-        (* An enum can sit inside a container (an array or repeat element, an
-           optional, a sized region); its declaration is still needed, or the
-           schema references an undeclared type. *)
         | Array { elem; _ } -> extract elem
         | Repeat { elem; _ } -> extract elem
         | Optional { inner; _ } -> extract inner
@@ -98,15 +77,6 @@ let enum_decls (s : struct_) : decl list =
     s.fields;
   List.rev !decls
 
-(* A closed enum carries a bounded value set the OCaml decoder enforces on every
-   decoded value. As a byte-budget list element (an [array] / [repeat] element)
-   or an [optional] inner it would otherwise render as the bare base, dropping
-   the membership the generated C validator must also enforce -- so [Codec.decode]
-   would reject an out-of-set code that the generated C accepts. Such an element
-   is projected through a synthesised single-field struct whose field carries the
-   membership refinement. [closed_enum_elem] returns the enum name, its base, and
-   its case values, seen through the transparent [Map] / [Where] / [Apply]
-   wrappers; [None] for an open enum or a non-enum, which keep their rendering. *)
 let rec closed_enum_elem : type a.
     a typ -> (string * packed_typ * int list) option = function
   | Enum { name; base; cases; closed = true } ->
@@ -116,10 +86,8 @@ let rec closed_enum_elem : type a.
   | Apply { typ; _ } -> closed_enum_elem typ
   | _ -> None
 
-(* A closed-enum array element renders as a named 1-byte enum type only when its
-   base is a single byte; a wider or big-endian base loses that rendering under a
-   byte budget and goes through the refined-element struct instead. (A [repeat]
-   element loses it at every width, so the [repeat] path does not gate on this.) *)
+(* An array element prints as its enum type only over a one-byte base; a
+   repeat element never does. *)
 let closed_enum_elem_wide : type a. a typ -> bool =
  fun elem ->
   match closed_enum_elem elem with
@@ -129,9 +97,6 @@ let closed_enum_elem_wide : type a. a typ -> bool =
 
 let enum_elem_struct_name name = "_EnumElt_" ^ name
 
-(* The membership refinement [v == c0 || v == c1 || ...] over an element
-   variable. [None] for an empty case set (a degenerate enum admitting no
-   value), which carries no refinement. *)
 let enum_membership_cond var = function
   | [] -> None
   | v0 :: rest ->
@@ -141,11 +106,8 @@ let enum_membership_cond var = function
            (Eq (Ref (I, var), Int v0))
            rest)
 
-(* The synthesised refined-element struct typedef for a closed enum used as a
-   list element / optional inner, or [None] when there is no membership to
-   enforce. The field is typed as the enum's base scalar (not the named enum
-   type) and carries the membership refinement, so it projects without the 3D
-   enum declaration and works for wide and big-endian bases alike. *)
+(* The field is the base, refined by membership, so it needs no 3D enum and
+   holds for a wide or big-endian base. *)
 let enum_elem_struct_decl name (Pack_typ base) cases =
   match enum_membership_cond "v" cases with
   | None -> None
@@ -156,9 +118,6 @@ let enum_elem_struct_decl name (Pack_typ base) cases =
               (enum_elem_struct_name name)
               [ field "v" ~constraint_:cond base ]))
 
-(* Emit the synthesised refined-element struct for a closed-enum list element /
-   optional inner, deduped by name, mirroring where [field_suffix] /
-   [optional_suffix] reference it. *)
 let emit_enum_elem_struct seen acc elem =
   match closed_enum_elem elem with
   | Some (name, base, (_ :: _ as cases)) ->
@@ -174,10 +133,6 @@ let emit_enum_elem_struct seen acc elem =
           (enum_elem_struct_decl name base cases)
   | _ -> ()
 
-(* The base printer for a byte-budget list element ([array] / [repeat]): a closed
-   enum routes through its synthesised refined-element struct, so membership is
-   enforced per element as the OCaml decoder does; anything else uses [fallback]
-   (its bare base / wrapper rendering). *)
 let list_elem_pp : type a.
     a typ -> fallback:(Format.formatter -> unit) -> Format.formatter -> unit =
  fun elem ~fallback ->
@@ -186,24 +141,13 @@ let list_elem_pp : type a.
       fun ppf -> Fmt.string ppf (enum_elem_struct_name name)
   | _ -> fallback
 
-(* True for tag types that the 3D side can dispatch on natively: integer-
-   shaped scalars plus enums. String/byte tags use the two-step shape
-   (split into adjacent fields, dispatch in caller code) instead. *)
-(* Whether a casetype dispatches on an integer tag. This has to admit exactly
-   what [case_index_to_expr] can project, which is every carrier with an integer
-   view: disagreeing sends the casetype down the string-tag rewrite, where the
-   whole union collapses to a tag plus [all_bytes] and the generated validator
-   checks no case body at all. A [variants] or [lookup] tag is a [Map] over an
-   integer and dispatches like one. *)
+(* Exactly the tags [case_index_to_expr] projects: any other goes to
+   [split_string_casetype_fields], whose validator checks no case body. *)
 let is_int_dispatch_typ : type a. a typ -> bool =
  fun typ -> is_int_representable typ
 
-(* Project a case-branch discriminator value of type ['k] to a 3D constant
-   expression. Only called for int-shaped tags; non-int tags don't reach here
-   because their casetype field is rewritten away before
-   [casetype_decls_of_struct] walks it. The label is the integer [int_of]
-   reads, which the decoder dispatches on and the generated [switch] compares
-   against: for a 64-bit tag, the unsigned bit pattern 3D's [UINT64] holds. *)
+(* The label is the integer [int_of] reads, which the decoder dispatches on:
+   for a 64-bit tag, the unsigned bit pattern 3D's [UINT64] holds. *)
 let case_index_to_expr : type k. k typ -> k -> packed_expr =
  fun tag_typ k ->
   if not (is_int_dispatch_typ tag_typ) then
@@ -217,20 +161,6 @@ let case_index_to_expr : type k. k typ -> k -> packed_expr =
         invalid_arg
           "Wire.casetype: a case index does not fit this platform's native int"
 
-(* Auto-emit a dispatch + wrapper for each [Casetype] used in a struct.
-
-   [Wire.casetype "Foo" tag cases] parses the tag inline in OCaml; the 3D
-   side has no equivalent (its [casetype_decl] takes the tag as a
-   parameter, leaving the caller to supply it). To project cleanly we
-   synthesise two declarations per unique casetype name:
-
-   - [Casetype_decl "Foo_Body"] -- the dispatch table, parameterised on
-     the tag value.
-   - [Typedef "Foo"] -- a small wrapper struct holding [tag; body] where
-     [body] is [Foo_Body(tag)].
-
-   The user's [Casetype] typ then prints as the wrapper's name (already
-   the existing [pp_typ] behaviour) and references the wrapper. *)
 let decl_case_of_branch : type a k. k typ -> (a, k) case_branch -> decl_case =
  fun tag (Case_branch { cb_tag; cb_inner; _ }) ->
   let tag_expr =
@@ -262,6 +192,8 @@ let casetype_dispatch : type a k.
       cases = List.map (decl_case_of_branch tag) cases;
     }
 
+(* A 3D casetype takes its tag as a parameter, so a [casetype "Foo"] is the
+   dispatch [Foo_Body] and the struct [Foo] of its tag and [Foo_Body(tag)]. *)
 let casetype_pair : type a k.
     ?tag_name:string ->
     ?formals:param list ->
@@ -284,11 +216,6 @@ let casetype_pair : type a k.
   let wrapper = typedef (param_struct name formals [ tag_field; body_field ]) in
   (dispatch, wrapper)
 
-(* A variable-size, self-delimiting [repeat] element with no named 3D type
-   (e.g. a NUL-terminated string) is wrapped in a one-field element struct so
-   the byte-budget list references a bare name. Fixed-size byte elements use the
-   flat-base form instead; named elements (sub-codecs, casetypes) already render
-   as a name. Returns the wrapper struct name, or [None]. *)
 let repeat_elem_struct : type a. a typ -> string option = function
   | Zeroterm -> Some "ZtElem"
   | _ -> None
@@ -315,37 +242,15 @@ let literal_tag s =
     "m" ^ String.sub s 1 (String.length s - 1)
   else s
 
-(* An [elt_var] is bound by the refined-byte struct its span renders through, so
-   it is not free here; and the counter that makes it unique would make two
-   identically shaped spans look different, so it does not name itself either. *)
+(* An [elt_var] is bound in its refined-byte struct, and its counter would tell
+   two spans of one shape apart. *)
 let is_elt_var name = String.starts_with ~prefix:elt_var_prefix name
 
-(* A [nested ~size] projects to [<elem>[:byte-size-single-element-array n]],
-   whose element must be a single type token. A bare scalar or an already-named
-   struct ([codec] / [casetype]) works inline, but an element that renders with
-   its own array / refinement qualifier ([byte_array], [byte_slice],
-   [byte_array_where], [zeroterm_at_most], [uint_var]) or that needs its own
-   declaration ([enum]) cannot. Those go through a synthesised wrapper struct,
-   named deterministically from the element so the field renderer and the
-   typedef emitter agree without shared state. *)
-
-(* A deterministic, collision-free identifier fragment for an inner type, used
-   to name its synthesised wrapper struct, paired with the formals that wrapper
-   has to declare. Two structurally equal inners get the same fragment (so their
-   wrapper is shared); different shapes differ, which is why the match is total:
-   a catch-all names unrelated shapes alike, and the second is then dropped as a
-   repeat of the first and its field validated as the first's element.
-
-   A wrapper struct is a 3D scope of its own, so a size expression naming a
-   field of the enclosing struct has nothing to resolve against inside it. Those
-   names come back as [UINT32] formals, the type 3D gives every byte-size
-   expression (it widens a narrower argument to it, and refuses a wider one
-   rather than truncating); a bound parameter comes back as its own declared
-   type. The use site passes each one on by name. A sub-codec or a casetype
-   keeps a scope of its own; a sub-codec is applied to its formals by name
-   ([Sub(p1, ...)]), so those come back too, as declared.
-
-   Pure, so it can be compared where the declaration itself cannot. *)
+(* An identifier fragment naming the shape of [typ], equal for equal shapes
+   only, so the match is total. With it come the formals a wrapper over [typ]
+   declares, since a wrapper is a 3D scope of its own: a field the size reads
+   becomes a [UINT32], the type 3D gives a byte-size, and a parameter keeps its
+   type. *)
 let rec wrap_shape : type a. a typ -> string * param list =
  fun typ ->
   let plain tag = (tag, []) in
@@ -381,9 +286,7 @@ let rec wrap_shape : type a. a typ -> string * param list =
   | Byte_array { size } -> sized "ba" size
   | Byte_slice { size } -> sized "bs" size
   | Byte_array_where { size; cond; _ } ->
-      (* The per-byte constraint tells two spans of one size apart, but it
-         renders in their own [_RefByte_*] struct and resolves there, so it
-         lifts nothing here. *)
+      (* [cond] resolves in the [_RefByte_*] struct, so it lifts nothing. *)
       let stag, sformals = expr_shape size in
       let ctag, _ = expr_shape cond in
       (Fmt.str "rb%s_%s" stag ctag, sformals)
@@ -422,7 +325,6 @@ let rec wrap_shape : type a. a typ -> string * param list =
   | Der _ -> invalid_arg "Wire: an ASN.1 component has no 3D projection"
   | Cbor _ -> invalid_arg "Wire: a CBOR member has no 3D projection"
 
-(* What the bodies of [cases] read from the enclosing scope. *)
 and cases_shape : type a k. (a, k) case_branch list -> param list =
  fun cases ->
   List.concat_map
@@ -503,13 +405,7 @@ let dedup_formals formals =
         true))
     formals
 
-(* The formals a synthesised wrapper over [t] declares. *)
 let wrap_formals t = dedup_formals (snd (wrap_shape t))
-
-(* The values the bodies of [cases] read from the enclosing struct: the fields
-   before the casetype that size them, and the codec's parameters. The
-   dispatch is a 3D scope of its own, so it declares each after the tag and
-   the field that applies it passes them on, as a synthesised wrapper does. *)
 let case_formals cases = dedup_formals (cases_shape cases)
 let case_args cases = formal_args (case_formals cases)
 
@@ -532,11 +428,8 @@ let rec case_size : type a. a typ -> int expr option = function
   | Enum { base; _ } -> case_size base
   | _ -> None
 
-(* The [where] of a case body's own declaration: [a >= b] for a size [a - b],
-   which 3D verifies only under it, the guard [guard_subtraction_sizes] puts
-   on a field of the record. A casetype has no [where], so a body that needs
-   one is declared as a struct of its own, and a value below the guard is
-   rejected there. *)
+(* A casetype has no [where], so a body needing a guard is a struct of its
+   own. *)
 let case_guard t =
   match case_size t with Some (Sub (a, b)) -> Some (Ge (a, b)) | _ -> None
 
@@ -558,17 +451,12 @@ let guarded_branch : type a k. (a, k) case_branch -> (a, k) case_branch =
           cb_project;
         }
 
-(* A reference to a synthesised declaration, applied to the formals it lifted so
-   the enclosing scope's values flow into the new one. *)
 let synth_ref name = function
   | [] -> Type_ref name
   | formals -> Apply { typ = Type_ref name; args = formal_args formals }
 
-(* The synthesised wrapper-struct name for a [nested] inner that has no valid
-   bare single-element-array token. A scalar, sub-codec, or casetype renders
-   inline ([None]); everything else (byte spans, arrays, optionals, nested
-   regions, ...) is lifted into a named [struct { v : inner }], named [Se_]
-   and the inner's structural tag. *)
+(* 3D's [byte-size-single-element-array] takes a single type token: any other
+   element is wrapped in a struct [{ v : inner }]. *)
 let rec single_elem_struct : type a. a typ -> string option = function
   | Uint8 | Uint16 _ | Uint32 _ | Uint64 _ | Int8 | Int16 _ | Int32 _ | Int64 _
   | Float32 _ | Float64 _ | Codec _ | Casetype _ ->
@@ -578,9 +466,8 @@ let rec single_elem_struct : type a. a typ -> string option = function
   | Enum { name; _ } -> Some ("Se_" ^ name)
   | other -> Some ("Se_" ^ wrap_tag other)
 
-(* A single-element region cannot become a byte-budget list when wrapped
-   in an optional: the list would parse the element repeatedly and lose the
-   exact/at-most contract. Keep it behind a gate and a named wrapper. *)
+(* As a byte-budget list, a region under an optional would parse its element
+   more than once. *)
 let rec optional_region : type a. a typ -> bool = function
   | Single_elem _ -> true
   | Map { inner; _ } -> optional_region inner
@@ -595,9 +482,8 @@ let region_bound : type a. a typ -> bool expr option * a typ = function
       (Some cond, Map { m with inner = region })
   | t -> (None, t)
 
-(* Primitive scalars have a fixed extent. Lower their sized regions to a
-   guarded scalar plus padding instead of retaining a generic exact-parser
-   combinator, whose erased parser-kind metadata can leak into C extraction. *)
+(* A region over a scalar is the scalar and padding, not an exact-parser
+   combinator, whose erased parser kind can leak into the extracted C. *)
 let primitive_width : type a. a typ -> int option = function
   | Uint8 | Int8 -> Some 1
   | Uint16 _ | Int16 _ -> Some 2
@@ -614,8 +500,6 @@ let rec field_wire_size : type a. a typ -> int option = function
   | Byte_array { size = Int n }
   | Byte_array_where { size = Int n; _ }
   | Byte_slice { size = Int n }
-  (* A bounded zero-terminated string spans its whole region whatever the
-     terminator's position, as [elem_size_of] already reports it. *)
   | Zeroterm_at_most { size = Int n } ->
       Some n
   | Where { inner; _ } -> field_wire_size inner
@@ -644,11 +528,6 @@ let rec inner_wire_size : type a. a typ -> int option = function
   | Codec { codec_fixed_size = Some n; _ } -> Some n
   | t -> primitive_width t
 
-(* The index bound a [cases] / lookup typ carries, seen through the transparent
-   [Map] / [Where] / [Apply] wrappers. [Some n] means the decoded raw value is a
-   valid index only when [< n], which the projection emits as a refinement so
-   the generated C validator rejects the same out-of-range inputs the OCaml
-   decoder does. *)
 let rec index_bound_of : type a. a typ -> int option = function
   | Map { index_bound = Some _ as b; _ } -> b
   | Map { inner; index_bound = None; _ } -> index_bound_of inner
@@ -656,11 +535,7 @@ let rec index_bound_of : type a. a typ -> int option = function
   | Apply { typ; _ } -> index_bound_of typ
   | _ -> None
 
-(* A 1-byte array / repeat element that carries an index bound (a lookup index
-   into an [n]-entry table) projects like a [byte_array_where]: every byte is
-   refined to [< n] through a synthesised element struct. Returns the element
-   variable and its constraint, keyed on the bound so equal bounds share a
-   single synthesised typedef. *)
+(* Named after the bound, so equal bounds share one refined byte. *)
 let index_bound_elt : type a. a typ -> (string * bool expr) option =
  fun elem ->
   match (inner_wire_size elem, index_bound_of elem) with
@@ -719,9 +594,6 @@ let primitive_region_decl typ (_, Pack_typ elem, width, at_most) =
        [ param "_region_size" (Uint32 Little) ]
        ~where fields)
 
-(* The synthesised gate-dispatch casetype name for an [optional] whose inner is
-   self-delimiting (no wire-size expression). Derived from the inner so two
-   optionals over the same inner share one declaration. *)
 let optional_casetype_name : type a. a typ -> string =
  fun inner ->
   let rec base : type a. a typ -> string = function
@@ -734,13 +606,9 @@ let optional_casetype_name : type a. a typ -> string =
   in
   if optional_region inner then "Opt_" ^ wrap_tag inner else "Opt_" ^ base inner
 
-(* The formals the gate casetype has to declare on top of the gate itself. The
-   casetype is a 3D scope of its own, and its default case applies the inner: a
-   parametric sub-codec renders there as [Sub(p1, ...)], naming formals that only
-   the enclosing struct surfaces. Redeclaring them here, and passing them on from
-   the use site, puts them back in scope. Walks the transparent wrappers the way
-   [optional_casetype_name] does, so a name and its formals describe the same
-   inner; an [apply] carries its own arguments and lifts nothing. *)
+(* The gate casetype is a 3D scope of its own, so it declares the formals of
+   the sub-codec it applies. It walks the wrappers [optional_casetype_name]
+   walks; an [apply] carries its own arguments. *)
 let rec optional_casetype_formals : type a. a typ -> param list = function
   | inner when optional_region inner -> wrap_formals inner
   | Codec { codec_struct; _ } -> codec_struct.params
@@ -748,15 +616,11 @@ let rec optional_casetype_formals : type a. a typ -> param list = function
   | Where { inner; _ } -> optional_casetype_formals inner
   | _ -> []
 
-(* What a use site passes to the gate casetype after the gate: one argument per
-   lifted formal, resolved against the enclosing struct that surfaces it. *)
 let optional_casetype_args : type a. a typ -> packed_expr list =
  fun inner -> formal_args (optional_casetype_formals inner)
 
-(* Project a self-delimiting [optional] inner as a casetype dispatched on the
-   gate: [case 0] parses a 0-byte field (the gate arg is [present ? 1 : 0], so 0
-   means absent), the default case parses the inner. An empty case body is a 3D
-   syntax error, hence the 0-byte field. *)
+(* [case 0], the absent case, is a 0-byte field: an empty case body is a 3D
+   syntax error. *)
 let optional_casetype_decl : type a. string -> a typ -> decl =
  fun name inner ->
   Casetype_decl
@@ -775,10 +639,7 @@ let optional_casetype_decl : type a. string -> a typ -> decl =
         ];
     }
 
-(* The refined-byte element a wrapper struct holds, if any, seen through the
-   transparent [map] / [where] wrappers. Its synthesised [_RefByte_*] typedef
-   must be emitted before the wrapper that references it, or the wrapper names an
-   undeclared type (a [byte_array_where] inside a [nested] region). *)
+(* The refined byte a wrapper holds, which is declared before the wrapper. *)
 let rec wrapper_refined_byte : type a. a typ -> (string * bool expr) option =
   function
   | Byte_array_where { elt_var; cond; _ } -> Some (elt_var, cond)
@@ -786,27 +647,19 @@ let rec wrapper_refined_byte : type a. a typ -> (string * bool expr) option =
   | Where { inner; _ } -> wrapper_refined_byte inner
   | _ -> None
 
-(* The synthesised 1-byte struct a refined span renders as, emitted once per
-   name. [refined_byte_typedefs] only walks the entrypoint's own fields, so a
-   span reached through a sub-codec, an array element or a case body has no
-   other source of a declaration. *)
+(* [refined_byte_typedefs] walks only the entrypoint's own fields: a refined
+   byte under a sub-codec, an array element or a case body is declared here. *)
 let emit_refined_byte seen acc elt_var cond =
   let synth = synth_name_of_elt_var elt_var in
   if claim_name seen ~kind:"refined bytes" synth (fst (expr_shape cond)) then
     acc :=
       typedef (struct_ synth [ field elt_var ~constraint_:cond uint8 ]) :: !acc
 
-(* A 1-byte array or repeat element carrying a lookup's index bound renders
-   as a refined byte, [_RefByte_lk<n>]. [refined_byte_typedefs] declares it
-   for the entrypoint's own fields only, so a sub-codec's is declared here. *)
 let emit_index_bound seen acc elem =
   Option.iter
     (fun (elt_var, cond) -> emit_refined_byte seen acc elt_var cond)
     (index_bound_elt elem)
 
-(* A structural key for a sub-codec's struct: its name, its fields' names, and
-   each field's shape as [wrap_tag] renders it. Pure, so it can be compared
-   where the declaration itself cannot. *)
 let codec_shape name (st : struct_) =
   name ^ "|"
   ^ String.concat ","
@@ -815,11 +668,6 @@ let codec_shape name (st : struct_) =
            Option.value ~default:"_" f.field_name ^ ":" ^ wrap_tag f.field_typ)
          st.fields)
 
-(* A fixed-size element used inside [repeat] / [nested] needs a named wrapper
-   struct when it has no usable bare token; emit it once, deduped by name. A
-   refined-byte element inside the wrapper needs its own typedef emitted first.
-   A name already standing for another shape is refused: sharing it would drop
-   one of the two elements and validate its field as the other. *)
 let emit_wrapper seen acc name elem =
   if claim_name seen ~kind:"element wrappers" name (wrap_tag elem) then begin
     (match wrapper_refined_byte elem with
@@ -843,8 +691,6 @@ let emit_wrapper seen acc name elem =
       :: !acc
   end
 
-(* A structural key for an int-tagged casetype: its tag and, per case, the
-   case tag and the body's shape. *)
 let casetype_shape tag cases =
   wrap_tag tag ^ "|"
   ^ String.concat ","
@@ -857,8 +703,6 @@ let casetype_shape tag cases =
            ^ ":" ^ wrap_tag body)
          cases)
 
-(* A sized field holding one element: a scalar region, or the wrapper struct
-   of an element that needs one. *)
 let emit_single_elem seen acc typ elem =
   match primitive_region typ with
   | Some info ->
@@ -870,14 +714,10 @@ let emit_single_elem seen acc typ elem =
         (fun n -> emit_wrapper seen acc n elem)
         (single_elem_struct elem)
 
-(* The synthesised structs a repeat element renders through: a lookup's
-   refined byte and a closed enum's refined element. *)
 let emit_repeat_elem seen acc elem =
   emit_index_bound seen acc elem;
   emit_enum_elem_struct seen acc elem
 
-(* The declaration of each case body that needs a guard ([case_guard]): a
-   struct over the values it reads, under that guard. *)
 let emit_case_bodies : type a k.
     (string, string) Hashtbl.t ->
     decl list Stdlib.ref ->
@@ -898,12 +738,8 @@ let emit_case_bodies : type a k.
               :: !acc)
     cases
 
-(* The declarations of a casetype ([own], its tag in its wrapper) or a union,
-   once its bodies' dependencies are declared: the declaration of each body
-   that needs a guard, then the dispatch over the values the bodies read, and a
-   casetype's wrapper. A union's tag is a field of the enclosing struct, so
-   there is no wrapper to hold it: the dispatch is declared alone and the field
-   applies it to the tag. *)
+(* A union's tag is a field of the enclosing struct, so a union ([own] false)
+   has no wrapper: the field applies the dispatch to the tag. *)
 let emit_cases : type a k.
     (string, string) Hashtbl.t ->
     decl list Stdlib.ref ->
@@ -931,8 +767,7 @@ let rec collect_casetype_decls : type a.
   match typ with
   | Casetype { name; tag; cases } when is_int_dispatch_typ tag ->
       if claim_name seen ~kind:"casetypes" name (casetype_shape tag cases) then begin
-        (* Visit case inners first so any sub-codecs / nested casetypes they
-           reference are declared before the dispatch that names them. *)
+        (* The bodies' declarations come before the dispatch naming them. *)
         List.iter (fun (Case_branch { cb_inner; _ }) -> extract cb_inner) cases;
         emit_cases seen acc ~own:true name tag cases
       end
@@ -945,17 +780,10 @@ let rec collect_casetype_decls : type a.
         emit_cases seen acc ~own:false name tag cases
       end
   | Casetype { cases; _ } ->
-      (* String-tagged casetype: handled by [split_string_casetype_fields].
-         Still walk inner case typs for nested int-tagged casetypes. *)
+      (* [split_string_casetype_fields] projects the casetype itself. *)
       List.iter (fun (Case_branch { cb_inner; _ }) -> extract cb_inner) cases
   | Codec { codec_name; codec_struct; _ } ->
       if
-        (* Embedded sub-codec: emit its struct alongside the parent so 3D
-         references to [codec_name] resolve, and only after visiting its own
-         fields, so whatever they name is declared ahead of it. Two different
-         sub-codecs under one name are refused ([claim_name]): every reference
-         would resolve to the first, and a validator read a different number of
-         bytes than the codec. *)
         claim_name seen ~kind:"sub-codecs" codec_name
           (codec_shape codec_name codec_struct)
       then begin
@@ -966,8 +794,6 @@ let rec collect_casetype_decls : type a.
   | Where { inner; _ } -> extract inner
   | Optional { inner; _ }
     when optional_region inner || not (has_wire_size_expr inner) ->
-      (* Self-delimiting inner: declare its dependencies, then the
-         gate-dispatch casetype that references them. *)
       extract inner;
       if optional_region inner then
         emit_wrapper seen acc (optional_region_name inner) inner;
@@ -988,9 +814,6 @@ let rec collect_casetype_decls : type a.
   | Array { elem; _ } ->
       extract elem;
       emit_index_bound seen acc elem;
-      (* A 1-byte little-endian closed-enum array element renders as the named
-         enum type (declared by [enum_decls]); a wider or big-endian one renders
-         through the synthesised refined-element struct, declared here. *)
       if closed_enum_elem_wide elem then emit_enum_elem_struct seen acc elem
   (* Bytes to 3D: everparse-asn1 or evercddl checks what they hold. *)
   | Single_elem { elem; at_most = false; _ } when byte_region elem -> ()
@@ -1009,18 +832,6 @@ let casetype_decls_of_struct (s : struct_) : decl list =
     s.fields;
   List.rev !acc
 
-(* Two-step projection for string-tagged casetype: split the field into
-   two adjacent fields, the tag bytes and the body bytes.
-
-   The 3D side validates wire framing only; case dispatch is the caller's
-   job (OCaml [parse_casetype] already does this on its side, and C
-   consumers receive both spans through the visitor and dispatch with their
-   own [strcmp] table -- exactly what real protocol implementations like
-   OpenSSH do). No 3D-side extern, no scratch slot, no runtime helper.
-
-   The body field uses [All_bytes] ("rest of buffer"), so the casetype
-   must be the trailing field of its parent struct -- matching the
-   existing codec.ml constraint for variable-size casetype fields. *)
 let split_string_casetype_fields (s : struct_) : struct_ =
   let split (Field f) =
     match (f.field_name, f.field_typ) with
@@ -1038,9 +849,8 @@ let decl_name = function
   | Typedef { struct_ = { name; _ }; _ } -> Some name
   | _ -> None
 
-(* [enums] holds the shape of every enum the module declares, so two enums
-   that differ are refused under one name wherever they sit: in the record, in
-   a sub-codec, or among the declarations the caller gave. *)
+(* [enums] holds the shape of every enum the module declares, so two different
+   enums under one name are refused wherever they sit. *)
 let absorb_candidate enums (acc_rev, seen) e =
   (match e with
   | Enum_decl { name; cases; base = Pack_typ base } ->
@@ -1051,9 +861,8 @@ let absorb_candidate enums (acc_rev, seen) e =
   | Some n when List.mem n seen -> (acc_rev, seen)
   | Some n -> (e :: acc_rev, n :: seen)
 
-(* A typedef needs the enums its fields name, and so does every sub-codec
-   struct it brings in: an enum used only inside a nested record was otherwise
-   never declared, and EverParse refused the reference. *)
+(* A typedef needs the enums its fields name, and those of every sub-codec it
+   brings in. *)
 let absorb_typedef_dependencies enums acc d =
   match d with
   | Typedef { struct_; _ } ->
@@ -1068,16 +877,12 @@ let absorb_typedef_dependencies enums acc d =
   | _ -> acc
 
 let module_ ?doc decls =
-  (* Auto-prepend enum and casetype declarations needed by typedefs in
-     [decls] but not already declared in the module. Output order matches
-     the order [casetype_decls_of_struct] returns: dispatch before
-     wrapper, since the wrapper applies the dispatch. *)
+  (* The declarations [decls] needs and lacks go first, in the order
+     [casetype_decls_of_struct] gives them: a dispatch before its wrapper. *)
   let already_declared =
     List.filter_map decl_name decls |> List.fold_left (fun acc n -> n :: acc) []
   in
-  (* First pass: split string-tagged casetype fields in every typedef.
-     This must happen before [casetype_decls_of_struct] runs so the
-     wrapper-and-dispatch projection only sees int-tagged casetypes. *)
+  (* Before [casetype_decls_of_struct], which takes integer tags only. *)
   let split_decls =
     List.map
       (function
@@ -1100,11 +905,8 @@ let module_ ?doc decls =
   in
   { doc; decls = List.rev extra_rev @ split_decls }
 
-(* A [where] anywhere in a field's type becomes a field constraint, including
-   one under an [enum] or a [map]: 3D takes at most one refinement after a field
-   name, so leaving an inner one to render inline on the type produced two
-   stacked braces and a syntax error. Rebuilding the wrapper around the
-   extracted inner keeps the type it renders as unchanged. *)
+(* 3D takes one refinement after a field's name, so a [where] under an [enum]
+   or a [map] joins it too. *)
 let rec extract_where_constraint : type a. a typ -> bool expr option * a typ =
  fun typ ->
   match typ with
@@ -1127,8 +929,6 @@ let combine_constraints a b =
   | None, x | x, None -> x
   | Some a, Some b -> Some (And (a, b))
 
-(* A field whose value is an unsigned scalar at most 32 bits wide, seen through
-   the transparent [Map] / [Enum] / [Where] wrappers. *)
 let rec widenable_unsigned : type a. a typ -> bool = function
   | Uint8 | Uint16 _ | Uint32 _ -> true
   | Map { inner; _ } -> widenable_unsigned inner
@@ -1136,8 +936,6 @@ let rec widenable_unsigned : type a. a typ -> bool = function
   | Where { inner; _ } -> widenable_unsigned inner
   | _ -> false
 
-(* The field-reference names an expression mentions. [collect_refs_packed] is the
-   same walk through a comparison's existentially-typed operands. *)
 let rec collect_refs : type a. a expr -> string list = function
   | Int _ | Int64 _ | Bool _ | Param_ref _ | Sizeof _ | Sizeof_this | Field_pos
     ->
@@ -1172,12 +970,6 @@ let rec collect_refs : type a. a expr -> string list = function
 and collect_refs_packed : type a. a expr -> string list =
  fun e -> collect_refs e
 
-(* Collect every [Ref name] occurring in an expression. Used to detect
-   field references in struct-level [where] clauses, which 3D's grammar
-   does not allow (the [where] there sees only parameters). *)
-(* If a struct-level [where] references fields (rather than only params),
-   attach it as the [constraint_] of the last referenced field instead --
-   3D's [where] clause only sees parameters. *)
 let attach_where_to_target w target fields =
   List.map
     (fun (Field f as field) ->
@@ -1187,7 +979,6 @@ let attach_where_to_target w target fields =
       else field)
     fields
 
-(* Last [field_name] that occurs in [names], by struct position. *)
 let last_referenced_field names fields =
   List.fold_left
     (fun acc (Field f) ->
@@ -1207,8 +998,7 @@ let lower_where_to_field_constraint where fields =
       let referenced = List.filter (fun r -> List.mem r field_names) refs in
       if referenced = [] then (Some w, fields)
       else
-        (* Attach to the last referenced field by struct position so every
-           name in the constraint is decoded by the time it runs. *)
+        (* Every field the constraint reads is parsed by the last one. *)
         let target =
           match last_referenced_field referenced fields with
           | Some n -> n
