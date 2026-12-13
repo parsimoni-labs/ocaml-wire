@@ -78,6 +78,8 @@ val v :
 val name : t -> string
 (** [name t] is the name of [t]'s module. *)
 
+(**/**)
+
 (** {1 For backends} *)
 
 module Plan = Plan
@@ -90,9 +92,6 @@ module Sections = Sections
 module Dispatch_tree = Dispatch_tree
 module Wide_loads = Wide_loads
 module Bit_tests = Bit_tests
-
-val plan : t -> Plan.t
-(** [plan t] is the plan of [t]'s codec, which the Hardcaml backend reads. *)
 
 val struct_ : t -> Wire.Private.Types.struct_
 (** [struct_ t] is [t]'s codec as a struct, whose 3D layout the F* proof reads.
