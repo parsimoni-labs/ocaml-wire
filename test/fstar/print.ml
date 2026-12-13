@@ -57,7 +57,7 @@ let () =
       List.iter
         (fun ((name, _) as m) ->
           let _, schema = struct_of name in
-          Everparse.write ~mode:`Standalone ~outdir:dir ~name [ schema ];
+          Everparse.write ~mode:(`Standalone name) ~outdir:dir [ schema ];
           List.iter
             (fun (file, text) ->
               Out_channel.with_open_text (Filename.concat dir file) (fun oc ->

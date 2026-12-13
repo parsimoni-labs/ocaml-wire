@@ -1305,8 +1305,9 @@ let generate_agree ?name ~outdir ~package codecs =
 
 let generate_3d_standalone ?name ~outdir ~package codecs =
   ensure_dir outdir;
-  Wire.Everparse.write ~mode:`Standalone ~outdir
-    ~name:(standalone_base ?name ~package ())
+  Wire.Everparse.write
+    ~mode:(`Standalone (standalone_base ?name ~package ()))
+    ~outdir
     (List.map
        (fun (Pack c) -> Wire.Everparse.project ~mode:`Standalone c)
        codecs)

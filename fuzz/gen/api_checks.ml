@@ -556,7 +556,7 @@ let merged_write_once ~outdir =
      decides nothing about what the type is. *)
   List.iter
     (fun schemas ->
-      Wire.Everparse.write ~mode:`Standalone ~outdir ~name schemas;
+      Wire.Everparse.write ~mode:(`Standalone name) ~outdir schemas;
       let path =
         Filename.concat outdir (String.capitalize_ascii name ^ ".3d")
       in
@@ -588,7 +588,7 @@ let check_write_helpers_once () =
   in
   (try Sys.mkdir outdir 0o700 with Sys_error _ -> ());
   Wire.Everparse.write ~mode:`Ffi ~outdir [ schema ];
-  Wire.Everparse.write ~mode:`Standalone ~outdir ~name:"ApiDoc" [ doc_schema ];
+  Wire.Everparse.write ~mode:(`Standalone "ApiDoc") ~outdir [ doc_schema ];
   merged_write_once ~outdir;
   Wire.Private.Everparse.Raw.to_3d_file ~enum_as_type:true
     (Filename.concat outdir "ApiRawDirect.3d")

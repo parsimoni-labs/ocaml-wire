@@ -131,6 +131,9 @@ experimental. everparse-asn1 and evercddl verify them.
 - `UInt63.v` (was `of_int`) raises `Invalid_argument` on a negative number and
   `v_opt` answers an option, as for the other carriers (#676, @samoht)
 
+- `Wire.Everparse.write` takes ``~mode:(`Standalone name)`` or ``~mode:`Ffi``,
+  where `?mode` and `?name` raised on a `` `Standalone `` with no name (#676, @samoht)
+
 - The stubs `Wire_stubs` generates answer a `Wire.Error.t` result where a
   refused record, a cut buffer or an offset out of it raised; `<name>_parse`
   is `decode buf ~off` and `<name>_parse_k` `decode_k` (#570, #672, @samoht)

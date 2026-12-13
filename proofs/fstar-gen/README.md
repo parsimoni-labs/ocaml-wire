@@ -119,9 +119,9 @@ here.
 
 `scripts/fstar-gen/gen.exe` declares each codec with `Wire_gen.v`, a fold
 of every scalar its views reach, and writes the files `Wire_fstar.files`
-prints of it with `M.3d` (`Wire.Everparse.write ~mode:`Standalone
-~name:M`) and `M.modules`, the files in the order `Wire_fstar` lists them,
-each after those it reads, which `prove.sh` checks in that order:
+prints of it with `M.3d` (``Wire.Everparse.write ~mode:(`Standalone "M")``)
+and `M.modules`, the files in the order `Wire_fstar` lists them, each after
+those it reads, which `prove.sh` checks in that order:
 
 | module | what it holds |
 |--------|---------------|

@@ -32,7 +32,7 @@ let write dir (file, text) =
 
 let emit dir name c files =
   let s = Everparse.project ~mode:`Standalone c in
-  Everparse.write ~mode:`Standalone ~outdir:dir ~name [ s ];
+  Everparse.write ~mode:(`Standalone name) ~outdir:dir [ s ];
   List.iter (write dir) files;
   write dir (name ^ ".modules", String.concat "\n" (List.map fst files) ^ "\n")
 

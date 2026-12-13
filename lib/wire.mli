@@ -1483,15 +1483,15 @@ module Everparse : sig
       letters, digits and underscores, starting with a letter or an underscore,
       and no device name such as [NUL] or [COM1]. *)
 
-  val write : ?mode:mode -> outdir:string -> ?name:string -> t list -> unit
-  (** [write ~mode ~outdir ~name ss] writes the schemas [ss] to [outdir]. With
-      [`Ffi], each schema is a [.3d] of its own and [name] is ignored. With
-      [`Standalone] (the default), the schemas are merged into one [<name>.3d],
-      a type shared by several codecs written once, so a protocol family reads
-      as one specification; [name] is then required. A codec packed on its own
-      and also reached through another codec's field is one such shared type:
-      its one declaration keeps the entrypoint marker and the doc comment either
-      copy carried.
+  val write :
+    mode:[ `Ffi | `Standalone of string ] -> outdir:string -> t list -> unit
+  (** [write ~mode ~outdir ss] writes the schemas [ss] to [outdir]. With [`Ffi],
+      each schema is a [.3d] of its own. With [`Standalone name], the schemas
+      are merged into one [<name>.3d], a type shared by several codecs written
+      once, so a protocol family reads as one specification. A codec packed on
+      its own and also reached through another codec's field is one such shared
+      type: its one declaration keeps the entrypoint marker and the doc comment
+      either copy carried.
 
       Raises [Invalid_argument], before writing any file, if an output name is
       not a portable identifier ({!filename}) or if two schemas declare
