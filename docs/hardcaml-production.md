@@ -147,7 +147,7 @@ install the [portable host tools](../bench/hardcaml-cloud/README.md) in the
 active Python environment,
 then run the generated `build-wire.sh`. It refuses the upstream packager's
 timing-violated checkpoint path, even if the packager produced an archive.
-Neither generated flow has been executed under Vivado yet.
+Neither generated flow has run under Vivado.
 
 The SDE input USER signal is opaque metadata, not a MAC checksum-error flag.
 The adapter ties the core's input-error signal low. Core error injection tests
@@ -175,7 +175,7 @@ device, tool versions, clock constraints and resource reports with each result.
 
 The earlier ECP5 complete-frame decoder cannot predict the timing of this
 streaming circuit. The streaming core's matched ECP5 placement seeds reach
-120.67–125.91 MHz (mean 123.74 MHz), following the changes recorded in the
+120.67 to 125.91 MHz (mean 123.74 MHz), following the changes recorded in the
 [optimization audit](hardcaml-optimization.md). These are register-to-register
 estimates, excluding physical I/O. F2 timing is unknown until routed with its
 shell; the 250 MHz integration target remains unverified.
