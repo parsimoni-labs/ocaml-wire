@@ -2,16 +2,9 @@
  (name fuzz)
  (libraries wire rfc5280 cbor_modules rfc9052 alcobar fmt fuzz_gen))
 
-; Alcobar bounds each test iteration with SIGALRM, which Windows does not have
-; ([Sys.signal] raises there), so every runner under fuzz/ passes the timeout
-; read from [alcobar-timeout]: none on Windows, where [--budget] still bounds
-; each test, and ALCOBAR_TIMEOUT or 30 s elsewhere.
-;
-; The alarm is there to fail a livelock, which overruns any bound. It counts
-; wall-clock time, so it also counts the time a loaded CI worker leaves the
-; process descheduled: no iteration of the suite takes 2 ms of CPU, yet on the
-; s390x ocaml-ci worker, about 3 times slower, iterations of 0.5 ms hit a 2 s
-; alarm. 30 s still fails a livelock and leaves room for such a stall.
+; Alcobar's per-test timeout is a SIGALRM, which Windows lacks. Elsewhere it
+; fails a livelock; it counts wall-clock time, so it is long enough to outlast
+; a loaded CI worker leaving the process descheduled.
 
 (rule
  (target alcobar-timeout)
@@ -31,20 +24,10 @@
    %{target}
    (echo %{env:ALCOBAR_TIMEOUT=30}))))
 
-; Alcobar seeds its PRNG from a constant and never self-inits, so a run with no
-; [-s] replays one fixed input set, and the seed each test gets is drawn in test
-; order, so re-running a single failing test does not replay what the suite ran.
-; Passing [-s] explicitly fixes both: every test uses that seed, and
-; [fuzz.exe test wire <n> -s <seed>] is an exact replay. Alcobar prints the
-; counterexample on failure but never the seed, so the seed has to be one the
-; caller chose and recorded; CI passes the run id.
-;
-; The defaults keep the per-commit loop short and deterministic; CI overrides
-; only the seed. To widen the search, locally or there:
-;   WIRE_FUZZ_SEED=$RANDOM WIRE_FUZZ_REPEAT=20000 dune runtest
-; [WIRE_FUZZ_BUDGET] is alcobar's per-test wall-clock cap, which binds well
-; before the default repeat is exhausted, so a raised repeat only buys its full
-; increase with the budget raised or set to 0 alongside it.
+; With [-s], every test uses that seed, so [fuzz.exe test wire <n> -s <seed>]
+; replays a failure; Alcobar never prints the seed, so CI passes the run id.
+; [WIRE_FUZZ_BUDGET] caps each test's wall-clock time before the repeat count
+; does: raise both to widen the search.
 
 (rule
  (alias runtest)
@@ -63,10 +46,7 @@
    --budget
    %{env:WIRE_FUZZ_BUDGET=2})))
 
-; afl-fuzz searches PATH for a target with no '/', so pass [./fuzz.exe] (the
-; cwd is this dir in the build tree, where fuzz.exe is built).
-; [WIRE_AFL_SECONDS] is afl-fuzz's wall-clock budget: a minute per pull request,
-; longer in the nightly workflow (.github/workflows/nightly.yml).
+; afl-fuzz looks a target without a '/' up in PATH, hence [./fuzz.exe].
 
 (rule
  (alias fuzz)

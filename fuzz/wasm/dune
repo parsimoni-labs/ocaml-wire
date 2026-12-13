@@ -1,14 +1,10 @@
-; The wire fuzz properties again, compiled with js_of_ocaml (32-bit int) and
-; wasm_of_ocaml (31-bit int) and run under node: a short smoke of the same
-; registry and nested compositions, where the codec's narrow-int paths run.
-; The modes only build when their compiler is installed (the CI wasm job,
-; through make test-wasm).
+; The fuzz suite under js_of_ocaml (32-bit int) and wasm_of_ocaml (31-bit
+; int), a short run of the codec's narrow-int paths.
 
 (copy_files#
  (files ../fuzz*.{ml,mli}))
 
-; As in test/wasm: verbose keeps alcotest off its output-capture primitives,
-; which only native and js_of_ocaml provide.
+; Verbose keeps alcotest off its output-capture primitives, which wasm lacks.
 
 (env
  (_
@@ -25,9 +21,8 @@
  (wasm_of_ocaml
   (enabled_if %{bin-available:wasm_of_ocaml})))
 
-; [--timeout 0]: alcobar's per-test timeout is a Unix alarm, which neither
-; runtime implements. A short repeat and budget keep this a smoke run; the
-; native suite (fuzz/dune) is the search.
+; [--timeout 0]: alcobar's timeout is a Unix alarm, which neither runtime
+; implements.
 
 (rule
  (alias runtest)

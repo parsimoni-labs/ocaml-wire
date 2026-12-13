@@ -348,17 +348,13 @@ let test_extended i j at extra =
           failf "%s %s: Det.skip does not end the item" t.name
             (hex_of_string s'))
 
-(* Rewriting the data item of a seed with one change, each rule of
-   deterministic encoding broken in a way the input states: [Lengthen k]
-   writes the head of the [k]-th item one size longer, [Swap (k, j)] swaps
-   entries [j] and [j + 1] of the [k]-th map, [Repeat (k, j)] writes entry [j]
-   of the [k]-th map twice, and [Replace (k, v)] writes [v] for the [k]-th
-   item. Items are counted in the order of the bytes. *)
+(* One change to the data item of a seed, breaking a rule of deterministic
+   encoding. Items and maps are counted in the order of the bytes. *)
 type edit =
-  | Lengthen of int
-  | Swap of int * int
-  | Repeat of int * int
-  | Replace of int * Det.t
+  | Lengthen of int (* the head of the [k]-th item, one size longer *)
+  | Swap of int * int (* entries [j] and [j + 1] of the [k]-th map, swapped *)
+  | Repeat of int * int (* entry [j] of the [k]-th map, written twice *)
+  | Replace of int * Det.t (* [v] written for the [k]-th item *)
 
 (* The size of the argument after the first byte of a head: 0, 1, 2, 4 or
    8. *)
