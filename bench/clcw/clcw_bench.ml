@@ -1,9 +1,6 @@
-(** CLCW polling loop benchmark.
-
-    Simulates a COP-1 receiver polling CLCW words, each word checked by Wire's
-    [View.check] and its fields read with [View.get] -- all field access is
-    generated from the Wire DSL. The C tier uses EverParse-generated validators
-    for field extraction. *)
+(** CLCW polling loop: a COP-1 receiver checks each word with {!Wire.View.check}
+    and reads its fields with {!Wire.View.get}; the C tier reads them through
+    the EverParse validator's default visitor. *)
 
 open Bench_lib
 open Clcw_workload
