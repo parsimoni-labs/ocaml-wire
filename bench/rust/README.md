@@ -88,14 +88,12 @@ divided by 20 passes, so the process's fixed costs drop out. The cycles move
 with the load and the core a row lands on, the instructions do not.
 
 The numbers below are the median of five such counts with the defaults,
-200,000 packets per corpus, taken one after another at commit `31a10548` (the
-parent of the commit that adds them, which changes only this README) on an
-Apple M5 Max (18 cores, macOS 27.3) shared with other work: a load average
+200,000 packets per corpus, taken one after another on an Apple M5 Max (18 cores, macOS 27.3) shared with other work: a load average
 of 45 to 55 for the Rust rows and 25 to 31 for the OCaml ones. rustc 1.94.1
 with etherparse 0.21.0, smoltcp 0.14.0 and pnet_packet 0.35.0, as
 `cargo/Cargo.lock` pins them; OCaml 5.4.1 without flambda, with `-inline 50`
 on every unit (`bench/README.md`, Compiler flags). The rows on OCaml with
-flambda, on OxCaml and in EverParse C were not counted at this commit. The
+flambda, on OxCaml and in EverParse C were not counted in this run. The
 corpora are deterministic: `bench.exe corpus DIR 200000` writes them with
 these SHA-256 digests.
 

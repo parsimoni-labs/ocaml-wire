@@ -152,8 +152,7 @@ make bench-apps-rust      # needs cargo; fetches the crates the first time
 
 Instructions / cycles per item, as `make bench-apps-count` reports them with
 its defaults (inputs of 100,000 items), the median of five runs, measured
-at commit `86864e63` (the parent of the commit that adds these numbers,
-which changes only READMEs) on an ARM64 macOS host under a load average
+on an ARM64 macOS host under a load average
 of 20 to 43: OCaml 5.4.1 with `-inline 50`, OCaml 5.4.1 with flambda (switch
 `5.4.1-flambda`, `-O2`), OxCaml 5.4.0+ox (switch `5.4.0-ox9`, `-O4`), each
 on every unit as [the sweep](#compiler-flags) picks them, and rustc 1.94.1
@@ -403,9 +402,7 @@ ticks every 41.67 ns, so a median or a p99 is a multiple of a tick and only
 the mean resolves below one; `bench/count.sh` runs a row with 1 and 21 timed
 passes, so the stamped pass cancels and its instructions are the handler's.
 
-Measured at commit `180738bf` (the parent of the commit that adds these
-numbers, which changes only documentation) on the ARM64 macOS host of the
-tables above, under a load average of 60 to 115, so the wall times are
+Measured on the ARM64 macOS host of the tables above, under a load average of 60 to 115, so the wall times are
 noisy and the instructions are the number to compare. Latency on 10M
 messages, 21 timed passes, each row in a process of its own
 (`make bench-apps-rust`); instructions and cycles per message by
@@ -1130,8 +1127,8 @@ functions, OCaml without flambda kept a binding that tags each port and
 then untags it to shift it, 1.7 more instructions a packet.
 
 The one module per codec changes no row that reads a generated module:
-`bench/count.sh`, five runs of each row, the tree before it (`fc6e0ec4`)
-and after it interleaved within each run, median of five, on the ARM64
+`bench/count.sh`, five runs of each row, the trees before and after it
+interleaved within each run, median of five, on the ARM64
 macOS host at a load average of 15.1 before and 16.1 after. Instructions
 / cycles per item (apps, 100,000 items) or per packet (the MAWI parse);
 every row gave the same result on both trees:
@@ -1178,7 +1175,7 @@ packets every row counts 314,998 flows, checksum `1215103043457353650`, and
 IPv6 178,454, VLAN 0, other 1,286, IPv4 rejected 1 (parse only: 820,259
 keys, `4332859610784037926`).
 
-Measured at commit `4497904b` on the machine above, best CPU ns/packet of
+Measured on the machine above, best CPU ns/packet of
 21 passes and `bench/count.sh` per packet: the OxCaml and Rust rows at a
 load average of 481 before and 415 after, the OCaml 5.4.1 rows at 331 and
 403, when the row `wire.ocaml View.check/view, linked headers, parse only`
