@@ -261,6 +261,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
 
 ### Fixed
 
+- `Codec.v`, `Wire_ocaml` and `Wire_rust` accept an `array` counted by a field
+  and a `nested` element sized by one, which 3D verifies, where they raised
+  `Invalid_argument` (#681, @samoht)
+
 - `Codec.v` accepts a `zeroterm` field beside other fields, which EverParse
   extracts, where it raised `Invalid_argument` (#681, @samoht)
 

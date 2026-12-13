@@ -1015,7 +1015,9 @@ and composite : type a.
       optional_or st path ~name env present inner default
   | T.Array { len = T.Int n; elem; _ } ->
       [ items st path (fun stride -> T.Int (n * stride)) elem ]
-  | T.Array _ -> fail_unsupported "an array whose length is not a literal"
+  | T.Array { len; elem; _ } ->
+      let len = bind st env len in
+      [ items st path (fun stride -> T.Mul (len, T.Int stride)) elem ]
   | T.Repeat { size; elem; _ } ->
       let size = bind st env size in
       [ items st path (fun _ -> size) elem ]

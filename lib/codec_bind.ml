@@ -4,21 +4,20 @@ type runtime = Codec_repr.runtime
 type eval = runtime -> Input_end.t -> bytes -> int -> int
 type 'a t = runtime -> Input_end.t -> bytes -> int -> at:int -> 'a typ
 
-let negative_size input_end ~at n =
-  if at < 0 then
-    Fmt.invalid_arg "Codec.encode: a case body is sized %d by the record" n
+let unholdable_size input_end ~at n =
+  if at < 0 then Fmt.invalid_arg "Codec.encode: the record gives a size of %d" n
   else raise_eof ~at ~expected:0 ~got:(Codec_leaf.bytes_from input_end at)
 
 (* [e] as a literal in the record at hand: never below zero, as the 3D
-   declaration of the body guards it. *)
-let literal_of compile (e : int expr) =
+   declaration guards it, nor above [most]. *)
+let literal_of ?(most = max_int) compile (e : int expr) =
   match e with
   | Int _ -> fun _runtime _input_end _buf _base ~at:_ -> e
   | e ->
       let f : eval = compile e in
       fun runtime input_end buf base ~at ->
         let n = f runtime input_end buf base in
-        if n < 0 then negative_size input_end ~at n else Int n
+        if n < 0 || n > most then unholdable_size input_end ~at n else Int n
 
 let rec v : type a. (int expr -> eval) -> a typ -> a t option =
  fun compile t ->
@@ -40,12 +39,16 @@ let rec v : type a. (int expr -> eval) -> a typ -> a t option =
   in
   (* A size and an element, either of which may read the record. *)
   let region : type w.
-      int expr -> w typ -> (int expr -> w typ -> a typ) -> a t option =
-   fun e elem k ->
+      ?most:int ->
+      int expr ->
+      w typ ->
+      (int expr -> w typ -> a typ) ->
+      a t option =
+   fun ?most e elem k ->
     match (e, v compile elem) with
     | Int _, None -> None
     | _, b ->
-        let e = literal_of compile e in
+        let e = literal_of ?most compile e in
         let elem =
           match b with Some b -> b | None -> fun _ _ _ _ ~at:_ -> elem
         in
@@ -67,7 +70,13 @@ let rec v : type a. (int expr -> eval) -> a typ -> a t option =
   | Single_elem { size; elem; at_most } ->
       region size elem (fun size elem -> Single_elem { size; elem; at_most })
   | Array { len; elem; seq } ->
-      region len elem (fun len elem -> Array { len; elem; seq })
+      (* No more elements than a buffer can hold, as for a literal count. *)
+      let most =
+        Option.fold ~none:max_int
+          ~some:(fun w -> Sys.max_string_length / max w 1)
+          (field_wire_size elem)
+      in
+      region ~most len elem (fun len elem -> Array { len; elem; seq })
   | Map { inner = i; decode; encode; kind; index_bound; map_id } ->
       inner (v compile i) (fun inner ->
           Map { inner; decode; encode; kind; index_bound; map_id })
@@ -97,10 +106,12 @@ let case compile (Case_branch { cb_tag; cb_inner; cb_inject; cb_project }) =
       project = cb_project;
     }
 
+let unread : int expr -> eval = fun _ _ _ _ _ -> 0
+let sized_by_record t = Option.is_some (v unread t)
+
 let binds cases =
-  let compile _ : eval = fun _ _ _ _ -> 0 in
   List.exists
-    (fun (Case_branch { cb_inner; _ }) -> Option.is_some (v compile cb_inner))
+    (fun (Case_branch { cb_inner; _ }) -> sized_by_record cb_inner)
     cases
 
 let rec select ~at tag_typ tag = function

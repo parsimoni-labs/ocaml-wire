@@ -119,7 +119,6 @@ let v : type f r. string -> ?doc:string -> f -> (f, r) fields -> r t =
   check_field_refs name flds;
   let struct_fields = struct_fields flds in
   Shape.reject_invalid_codec_shape name struct_fields;
-  Shape.reject_unread_sizes name struct_fields;
   let param_handles = collect_param_handles name struct_fields None in
   let zero () =
     let rec apply : type g. g -> (g, r) fields -> r =

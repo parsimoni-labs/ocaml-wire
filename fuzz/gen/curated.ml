@@ -110,6 +110,64 @@ let registry_zt_siblings =
         (uint8 $ fun (_, _, l) -> l);
       ]
 
+(* A field sized by the length field before it, then a byte that starts where
+   that size ends. *)
+let sized_by_len name region ~count data =
+  let len = Wire.Field.v "Len" Wire.uint8 in
+  let body = Wire.Field.v "Body" (region (Wire.Field.ref len)) in
+  let tail = Wire.Field.v "Tail" Wire.uint8 in
+  let codec =
+    Wire.Codec.v name
+      (fun l b t -> (l, b, t))
+      Wire.Codec.
+        [
+          (len $ fun (l, _, _) -> l);
+          (body $ fun (_, b, _) -> b);
+          (tail $ fun (_, _, t) -> t);
+        ]
+  in
+  let positive =
+    Alcobar.map
+      Alcobar.[ range (count + 1); uint8 ]
+      (fun n t ->
+        let v, bytes = data n in
+        let k = Bytes.length bytes in
+        let wire = Bytes.create (k + 2) in
+        Bytes.set_uint8 wire 0 n;
+        Bytes.blit bytes 0 wire 1 k;
+        Bytes.set_uint8 wire (k + 1) t;
+        ((Wire.UInt8.v n, v, Wire.UInt8.v t), wire))
+  in
+  {
+    codec;
+    typ = Wire.codec codec;
+    positive;
+    random = bytes_any;
+    adversarial = bytes_any;
+    equal = ( = );
+    env = None;
+    fields = triple_fields ("Len", len) ("Body", body) ("Tail", tail);
+    adversarial_value = None;
+  }
+
+let registry_array_counted =
+  sized_by_len "RegArrayCounted"
+    (fun n -> Wire.array ~len:n Wire.uint16be)
+    ~count:4
+    (fun n ->
+      let b = Bytes.create (2 * n) in
+      let xs = List.init n (fun i -> (i * 257) + 1) in
+      List.iteri (fun i x -> Bytes.set_uint16_be b (2 * i) x) xs;
+      (List.map Wire.UInt16.v xs, b))
+
+let registry_nested_counted =
+  sized_by_len "RegNestedCounted"
+    (fun n -> Wire.nested ~size:n (Wire.byte_array ~size:n))
+    ~count:4
+    (fun n ->
+      let s = String.make n 'a' in
+      (s, Bytes.of_string s))
+
 let registry_casetype =
   casetype_u8 "RegPayload"
     [
@@ -412,6 +470,8 @@ let composite_gens =
     ("subcodec_var(repeat)", Pack registry_subcodec_var);
     ("subcodec_ztonly(zeroterm)", Pack registry_subcodec_zt_only);
     ("zeroterm_siblings", Pack registry_zt_siblings);
+    ("array_counted", Pack registry_array_counted);
+    ("nested_counted", Pack registry_nested_counted);
     ("record_bits(3+5,U8)", Pack registry_bits_u8);
     ("record_bits(4+12,U16be)", Pack registry_bits_u16be);
     ("casetype_u8", Pack registry_casetype);

@@ -258,6 +258,8 @@ let registry_shapes =
     "nested(8,zeroterm_at_most8)";
     "subcodec_ztonly(zeroterm)";
     "zeroterm_siblings";
+    "array_counted";
+    "nested_counted";
     "bit(uint8)";
     "bit(uint16)";
     "bit(uint16be)";

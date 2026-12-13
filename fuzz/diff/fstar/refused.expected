@@ -6,6 +6,7 @@ finite_float64: the F* reading of 2047uL
 nan_float64: the F* reading of 0uL
 nested(4,byte_array_where4): the F* reading of a region of other than a codec
 nested(8,zeroterm_at_most8): the F* reading of a region of other than a codec
+nested_counted: the F* reading of a region of other than a codec
 optional_dyn_after_span: the F* reading of the optional field payload, an integer
 scan_arith: the F* reading of sizeof (UINT16BE)
 scan_at_most: the F* reading of a region of other than a codec
