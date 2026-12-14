@@ -142,7 +142,7 @@ let generate_c oc =
       pr "CAMLprim value caml_wire_%s_check(value v_buf) {\n" lower;
       pr "  CAMLparam1(v_buf);\n";
       pr "  uint8_t *data = (uint8_t *)Bytes_val(v_buf);\n";
-      pr "  uint32_t len = caml_string_length(v_buf);\n";
+      pr "  uint64_t len = caml_string_length(v_buf);\n";
       pr "  %sFields ctx = {0};\n" ep;
       pr "  uint64_t r = %s((WIRECTX *) &ctx, NULL, bench_err, data, len, 0);\n"
         validator;
