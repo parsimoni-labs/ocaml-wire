@@ -18,9 +18,8 @@ cd "$HW_OUT"
 yosys -V > toolchain.txt
 nextpnr-ecp5 --version >> toolchain.txt 2>&1
 printf 'target_mhz=%s\nseed=%s\n' "$hw_frequency" "$hw_seed" >> toolchain.txt
-# Core-only timing uses registered boundaries and virtual IO. Experimental
-# out-of-context routing excludes board IO and global clock integration.
-# Retain a measured slower result when the requested target is not met.
+# --out-of-context leaves out board IO and global clocks, so the timing is the
+# core's alone; --timing-allow-fail keeps the result when the target is missed.
 yosys -p "read_verilog core.v; synth_ecp5 -top $hw_module -json core.json" > yosys.log 2>&1
 nextpnr-ecp5 --85k --package CABGA381 --speed 8 --out-of-context \
   --freq "$hw_frequency" --seed "$hw_seed" --threads 2 --timing-allow-fail --json core.json \

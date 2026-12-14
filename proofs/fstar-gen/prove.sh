@@ -30,17 +30,13 @@
 # all written, so the cache holds only what the current sources need.
 #
 # F*, Z3 and 3d.exe come with EverParse (EVERPARSE, default
-# ~/.local/everparse). scripts/fstar-gen/prove.exe finds 3d.exe there as
-# Wire_3d does, under the name everparse-3d.exe, and runs each tool.
+# ~/.local/everparse), and scripts/fstar-gen/prove.exe runs each tool.
 # Checked modules go to WIRE_FSTAR_CACHE, one directory per F* version, and
-# 3d.exe's output to a directory named by the digest of the .3d; prune
-# removes every other version and digest. The default is fstar-cache in the
-# build directory, beside default/: each tree has its own, so a prune never
-# touches another tree's, and dune neither digests nor removes it (dune
-# clean does). Each module gets WIRE_PROVE_TIMEOUT seconds (default 900) and
-# WIRE_PROVE_MEMORY megabytes (default its share of the machine, prove.exe
-# share WIRE_PROVE_JOBS); a module that runs out of either fails, so a mutant
-# refused by a timeout counts as refused.
+# 3d.exe's output to one per digest of the .3d. The default cache is
+# fstar-cache beside the build context, which dune neither digests nor
+# removes. A module that runs out of WIRE_PROVE_TIMEOUT seconds or
+# WIRE_PROVE_MEMORY megabytes fails, so a mutant refused by a timeout counts
+# as refused.
 set -eu
 
 EP=${EVERPARSE:-$HOME/.local/everparse}
