@@ -444,6 +444,31 @@ let write_file path contents =
   output_string oc contents;
   close_out oc
 
+(* [build_codec_archive] writes each object in the current directory, so a
+   unit that does not compile must not leave the objects built before it
+   there. *)
+let test_archive_failed_unit () =
+  let dir = Filename.temp_dir "wire_archive" "" in
+  let built = "wire_archive_a.codec.o" in
+  Fun.protect
+    ~finally:(fun () ->
+      Wire_3d.Private.rm_rf dir;
+      if Sys.file_exists built then Sys.remove built)
+    (fun () ->
+      write_file
+        (Filename.concat dir "wire_archive_a.c")
+        "int wire_archive_a(void) { return 0; }\n";
+      write_file
+        (Filename.concat dir "wire_archive_b.c")
+        "int wire_archive_b(void) { return }\n";
+      let archive = Filename.concat dir "libwire_archive.a" in
+      (match Wire_stubs.build_codec_archive ~schema_dir:dir ~archive () with
+      | () -> Alcotest.fail "archived a unit that does not compile"
+      | exception Failure _ -> ());
+      Alcotest.(check bool)
+        "no object of the unit that compiled is left" false
+        (Sys.file_exists built))
+
 let capture cmd =
   let ic = Unix.open_process_in (cmd ^ " 2>/dev/null") in
   let output = In_channel.input_all ic in
@@ -1645,6 +1670,8 @@ let suite =
         test_c_stubs_bounds_check;
       Alcotest.test_case "c stubs: callback args are GC roots" `Quick
         test_c_stubs_callback_args_rooted;
+      Alcotest.test_case "archive: a unit that fails leaves no object" `Quick
+        test_archive_failed_unit;
       (* stub name *)
       Alcotest.test_case "name: camelCase" `Quick test_name_camel;
       Alcotest.test_case "name: ALLCAPS" `Quick test_name_allcaps;
