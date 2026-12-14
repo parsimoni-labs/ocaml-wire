@@ -20,7 +20,8 @@ let c_stub_validate ppf ~lower ~ep ~validator =
     validator lower
 
 (* [off] and [len] may come from the input, so a window the buffer does not
-   hold is refused, and the validator reads none of the bytes after it. *)
+   hold is refused, and the validator reads none of the bytes after it. The
+   validator takes a 64-bit length, so a window over 4 GiB reaches it whole. *)
 let pp_c_stub_bounds ppf ~refused =
   Fmt.pf ppf "  intnat off = Long_val(v_off);@\n";
   Fmt.pf ppf "  intnat win = Long_val(v_len);@\n";
@@ -31,7 +32,7 @@ let pp_c_stub_bounds ppf ~refused =
     \    CAMLreturn(%s);@\n"
     refused;
   Fmt.pf ppf "  uint8_t *data = (uint8_t *)Bytes_val(v_buf) + off;@\n";
-  Fmt.pf ppf "  uint32_t len = (uint32_t) win;@\n"
+  Fmt.pf ppf "  uint64_t len = (uint64_t) win;@\n"
 
 (* Store field [i], read from its member of the default visitor, in
    [args[i]]. A float member holds the bit pattern 3D sees, so its bits are
