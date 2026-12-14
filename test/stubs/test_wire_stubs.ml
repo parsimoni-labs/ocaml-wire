@@ -800,6 +800,21 @@ let () =
    | Ok r -> assert (r.Stubs.DiffSized.len = 2 && r.Stubs.DiffSized.tail = 9)
    | Error _ -> assert false);
   assert (Result.is_ok (S.decode buf ~off:1))
+
+(* A window of 2^32 + 2 bytes holds the record whole, as it does for
+   View.check. Neither reads past the record, so the rest of the buffer is
+   never touched and costs no memory. *)
+let () =
+  if Sys.word_size = 64 then begin
+    let len = (1 lsl 32) + 2 in
+    let big = Bytes.create (len + 1) in
+    Bytes.blit_string "\xee\x02ab\x09" 0 big 0 5;
+    let codec = Stub_codecs.Sized.codec in
+    assert (Result.is_ok (Wire.View.check ~len codec big ~off:1));
+    match S.decode ~len big ~off:1 with
+    | Ok r -> assert (r.Stubs.DiffSized.len = 2 && r.Stubs.DiffSized.tail = 9)
+    | Error _ -> assert false
+  end
 |}
     ()
 
