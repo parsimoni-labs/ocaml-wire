@@ -24,7 +24,8 @@ val field_seeds : struct_ -> field_seed list
     an ordering boundary, and the members of a closed enumeration. A refinement
     counts for the field it compares, and a struct-level [where] is read where
     the projection puts it. The tag of a casetype field seeds with the case
-    indices.
+    indices, and a [byte_array_where] seeds a one-byte slot with the values its
+    per-byte condition compares the byte with.
 
     The values are candidates: a consumer runs each through the codec to learn
     whether it is accepted. *)

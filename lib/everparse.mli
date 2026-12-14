@@ -267,8 +267,10 @@ module Raw : sig
   (** [field_seeds s] is, for each field of [int_slots s] that a refinement of
       [s] compares with a value, its slot and those values: the constant of an
       equality, the values either side of an ordering, and the cases of a closed
-      enum. A casetype's tag seeds with the case indices. A value is a
-      candidate, which the codec may still refuse. *)
+      enum. A casetype's tag seeds with the case indices, and a
+      [byte_array_where] a one-byte slot with the values its per-byte condition
+      compares the byte with. A value is a candidate, which the codec may still
+      refuse. *)
 
   val struct_params : struct_ -> Types.param list
   (** Formal parameters of a struct. *)

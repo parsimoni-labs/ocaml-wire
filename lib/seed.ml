@@ -143,6 +143,22 @@ let rec casetype_tag_seed : type a. a typ -> (int_slot * int64 list) option =
   | Optional_or { inner; _ } -> casetype_tag_seed inner
   | _ -> None
 
+(* A refused [byte_array_where] names the byte that failed, so its seed is one
+   byte wide, drawn from the values its per-byte condition compares with. *)
+let rec refined_byte_seed : type a. a typ -> (int_slot * int64 list) option =
+  function
+  | Byte_array_where { elt_var; cond; _ } ->
+      let values =
+        List.concat_map
+          (fun (n, vs) -> if String.equal n elt_var then vs else [])
+          (constraint_bindings cond)
+      in
+      Some ({ width = 1; endian = Big }, values)
+  | Single_elem { elem; _ } -> refined_byte_seed elem
+  | Where { inner; _ } -> refined_byte_seed inner
+  | Map { inner; _ } -> refined_byte_seed inner
+  | _ -> None
+
 let field_seeds s =
   (* The projection lowers a struct-level [where] onto the last field it
      references, and so does the seeder. *)
@@ -173,7 +189,10 @@ let field_seeds s =
     | Some name, None -> (
         match casetype_tag_seed f.field_typ with
         | Some (slot, values) -> seed name slot values
-        | None -> None)
+        | None -> (
+            match refined_byte_seed f.field_typ with
+            | Some (slot, values) -> seed name slot values
+            | None -> None))
     | None, _ -> None
   in
   List.filter_map of_field fields
