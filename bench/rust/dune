@@ -18,8 +18,6 @@
  (modules gen)
  (libraries flow_modules headers net wire wire.gen wire.ocaml wire.rust))
 
-; The generated modules, one rule each, for the compiler that builds them.
-
 (rule
  (targets g_selected.ml g_selected.mli)
  (action
