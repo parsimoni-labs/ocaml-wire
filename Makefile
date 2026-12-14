@@ -94,10 +94,10 @@ prove:
 # executed symbolically, their reads proved in bounds and the records'
 # answers equal to 3d.exe's specification by Z3, the planted mutants
 # refused and every check of the scanners classified (needs EverParse and
-# z3; verify/dune says what each rule proves). One rule at a time, as each
+# z3; test/verify/dune says what each rule proves). One rule at a time, as each
 # runs four Z3 processes.
 verify:
-	BUILD_EVERPARSE=1 dune build --root $(CURDIR) -j 1 @verify/runtest @verify/classify
+	BUILD_EVERPARSE=1 dune build --root $(CURDIR) -j 1 @test/verify/runtest @test/verify/classify
 
 3d:
 	dune exec --root $(CURDIR) examples/validate_3d.exe

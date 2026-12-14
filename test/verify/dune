@@ -136,7 +136,7 @@
    stack_step_ox.gen:step-ox/34:Stack.WireEthernetStack:128)))
 
 ; The fold's answers against the specification, on every window of up to
-; 128 bytes: BUILD_EVERPARSE=1 dune build @verify/equivalence.
+; 128 bytes: BUILD_EVERPARSE=1 dune build @test/verify/equivalence.
 
 (rule
  (alias equivalence)
@@ -374,7 +374,7 @@
    stack_step.gen:step/34:Stack.WireEthernetStack:128)))
 
 ; The same on OxCaml for the one-frame fold and the walk:
-; BUILD_EVERPARSE=1 dune build @verify/classify. The argument checks of the
+; BUILD_EVERPARSE=1 dune build @test/verify/classify. The argument checks of the
 ; OxCaml frame loop are the OCaml one's, written by the same code.
 
 (rule
