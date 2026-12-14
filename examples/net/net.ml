@@ -199,7 +199,8 @@ let bf_tcp_syn = Codec.(f_tcp_syn $ fun t -> t.syn)
 let bf_tcp_ack = Codec.(f_tcp_ack $ fun t -> t.ack)
 
 let tcp_codec =
-  Codec.v "TCP" ~doc:"TCP header, RFC 9293 section 3.1"
+  Codec.v "TCP"
+    ~doc:"TCP header, RFC 9293 section 3.1, with the NS bit of RFC 3540"
     (fun src_port dst_port seq ack_num data_offset reserved ns cwr ece urg ack
          psh rst syn fin window checksum urgent_ptr ->
       {

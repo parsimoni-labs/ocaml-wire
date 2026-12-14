@@ -41,7 +41,7 @@ typedef struct WireIPv4
    UINT8 Payload[:byte-size 20];
 } IPv4;
 
-/*++ TCP header, RFC 9293 section 3.1 --*/
+/*++ TCP header, RFC 9293 section 3.1, with the NS bit of RFC 3540 --*/
 entrypoint
 typedef struct WireTCP
 {
