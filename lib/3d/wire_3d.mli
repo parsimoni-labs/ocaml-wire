@@ -225,6 +225,12 @@ module Private : sig
   (** [rm_rf dir] removes [dir] and everything under it, not following symbolic
       links, ignoring errors. *)
 
+  val run_command : string -> string list -> int * string
+  (** [run_command exe args] runs [exe], found in [PATH] when it names no
+      directory, with [args] and without a shell, and is its exit code, or 128
+      plus the signal that stopped it, and what it wrote on its standard output
+      and error. *)
+
   val batch_check : Wire.Everparse.t list -> (unit, string) result
   (** [batch_check schemas] verifies every schema through EverParse (one [.3d]
       module each, accepted iff F* verifies it), the way EverParse's own corpus

@@ -180,25 +180,29 @@ let build_codec_archive ?(cflags = []) ~schema_dir ~archive () =
     Sys.readdir schema_dir |> Array.to_list |> List.filter is_codec_unit
     |> List.sort compare
   in
-  let object_of c =
-    let obj = Filename.remove_extension c ^ ".codec.o" in
-    let cmd =
-      Fmt.str "cc -c -D_DEFAULT_SOURCE%s -I %s %s -o %s"
-        (String.concat "" (List.map (fun f -> " " ^ Filename.quote f) cflags))
-        (Filename.quote schema_dir)
-        (Filename.quote (Filename.concat schema_dir c))
-        (Filename.quote obj)
-    in
-    if Sys.command cmd <> 0 then Fmt.failwith "wire_stubs: cc failed on %s" c;
-    obj
+  let run what exe args =
+    match Wire_3d.Private.run_command exe args with
+    | 0, _ -> ()
+    | n, output ->
+        Fmt.failwith "wire_stubs: %s exited with code %d:@\n%s" what n output
   in
-  let objects = List.map object_of units in
-  let cmd =
-    Fmt.str "ar rcs %s %s" (Filename.quote archive)
-      (String.concat " " (List.map Filename.quote objects))
+  let objects =
+    List.map (fun c -> (c, Filename.remove_extension c ^ ".codec.o")) units
   in
-  if Sys.command cmd <> 0 then failwith "wire_stubs: ar failed";
-  List.iter (fun o -> try Sys.remove o with Sys_error _ -> ()) objects
+  Fun.protect
+    ~finally:(fun () ->
+      List.iter
+        (fun (_, o) -> try Sys.remove o with Sys_error _ -> ())
+        objects)
+    (fun () ->
+      List.iter
+        (fun (c, obj) ->
+          run ("cc on " ^ c) "cc"
+            ([ "-c"; "-D_DEFAULT_SOURCE" ]
+            @ cflags
+            @ [ "-I"; schema_dir; Filename.concat schema_dir c; "-o"; obj ]))
+        objects;
+      run "ar" "ar" ("rcs" :: archive :: List.map snd objects))
 
 (* The record label of each of [kinds]: the label the generated module gives
    the field, so escaped against the keywords of OCaml and OxCaml and named

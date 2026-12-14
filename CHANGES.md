@@ -265,6 +265,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
   4 GiB as `View.check` does, where they cut the window's length to 32 bits
   and refused it (#686, @samoht)
 
+- `Wire_stubs.build_codec_archive` left its objects in the current directory
+  when `cc` failed on a unit: it removes them on every path, and runs `cc` and
+  `ar` without a shell (#686, @samoht)
+
 - `Codec.decode`, a generated `decode` and the stubs' `decode` take the `len`
   that `check` takes, so a record decoded in a region of a larger buffer is
   never read past the region (#683, @samoht)
