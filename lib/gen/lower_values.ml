@@ -1056,23 +1056,50 @@ let record_members vc ~codec =
   in
   (ty, [ of_view; encode_at; size ])
 
-(* [decode buf ~off]: the view [check] gives, read whole. Where windows are
-   slices, [check] answers no error, so [refused] does, and a record of
-   variable [size] is checked over the rest of [buf]. *)
-let decode (t : Target.t) (plan : Plan.t) ~size =
+(* The [len] the caller gave, or the bytes from [off] to the end of [buf]. *)
+let or_rest len_o ~buf ~off =
+  let l = Ir.var "l" (Rep Int) in
+  Ir.Match
+    ( Var len_o,
+      [ ("Some", [ l ], Ir.Var l); ("None", [], sub (Length buf) (Var off)) ] )
+
+let decode_doc (t : Target.t) ~size =
+  match (t.rustdoc, size) with
+  | true, Some _ ->
+      "Decodes the record at `off` in the bytes from `off` to the end of \
+       `buf`, or answers the [`Error`] [`validate`] answers for them."
+  | true, None ->
+      "Decodes the record at `off` in the `len` bytes there, or answers the \
+       [`Error`] [`validate`] answers for them: it reads no byte after them."
+  | false, Some _ ->
+      "[decode buf ~off] is the record at [off] in the bytes from [off] to the \
+       end of [buf], or the error {!val-check} answers for them."
+  | false, None ->
+      "[decode ~len buf ~off] is the record at [off] in the [len] bytes there \
+       (defaults to the bytes from [off] to the end of [buf]), or the error \
+       {!val-check} answers for them: it reads no byte after them."
+
+(* [decode buf ~off]: the view [check] gives, read whole. A record of
+   variable [size] is read in the [len] bytes at [off], as [check] checks it:
+   [check ?len buf ~off] where windows are not slices; where they are,
+   [check] answers no error, so [refused] does, on the window [in_slice]
+   cuts. *)
+let decode (t : Target.t) (plan : Plan.t) ~min_size ~size =
   let buf = Ir.var "buf" Window and off = Ir.var "off" (Rep Int) in
+  let len_o = Ir.var "len" (Option (Rep Int))
+  and len = Ir.var "len" (Rep Int) in
   let ins = C.inputs t plan in
   let v = Ir.var "v" (Named "t") and x = Ir.var "r" (Named "record") in
   let err = Ir.var "e" Err in
   let error_of e = if t.slices then Ir.Fail e else Make ("Error", [ e ]) in
-  let refused = C.call_refused t ~size ~buf ~off:(Var off) ins in
-  let len =
-    match size with
-    | Some _ -> []
-    | None when t.slices -> [ (Ir.Pos, sub (Length buf) (Var off)) ]
-    | None -> []
-  in
-  let read =
+  let read ~buf ~len =
+    let refused = C.call_refused t ~size ~buf ~off:(Var off) ?len ins in
+    let len =
+      match (size, len) with
+      | None, Some l when t.slices -> [ (Ir.Pos, l) ]
+      | None, Some l -> [ (Ir.Lab "len", l) ]
+      | _ -> []
+    in
     Ir.Match
       ( Call
           ( "check",
@@ -1091,18 +1118,23 @@ let decode (t : Target.t) (plan : Plan.t) ~size =
            else ("Error", [ err ], error_of (Var err)));
         ] )
   in
-  fn
-    ~doc:
-      (if t.rustdoc then
-         "Decodes the record at `off` in the bytes from `off` to the end of \
-          `buf`, or answers the [`Error`] [`validate`] answers for them."
-       else
-         "[decode buf ~off] is the record at [off] in the bytes from [off] to \
-          the end of [buf], or the error {!val-check} answers for them.")
-    "decode"
-    ([ (Ir.Pos, buf); (Lab "off", off) ] @ C.formals ins)
+  let params, body =
+    match size with
+    | Some _ -> ([ (Ir.Pos, buf); (Lab "off", off) ], read ~buf ~len:None)
+    | None when t.slices ->
+        ( [ (Ir.Pos, buf); (Pos, off); (Pos, len) ],
+          C.in_slice t ~min_size ~buf ~off ~len (fun w ->
+              read ~buf:w ~len:(Some (sub (Length w) (Var off)))) )
+    | None ->
+        ( [ (Ir.Opt "len", len_o); (Pos, buf); (Lab "off", off) ],
+          Ir.Let
+            (len, or_rest len_o ~buf ~off, read ~buf ~len:(Some (Ir.Var len)))
+        )
+  in
+  fn ~doc:(decode_doc t ~size) "decode"
+    (params @ C.formals ins)
     (Result (Named "record", Err))
-    read
+    body
 
 (* [encode r buf ~off]: the record measured first, so that nothing is
    written where it does not fit; then written, then checked. *)

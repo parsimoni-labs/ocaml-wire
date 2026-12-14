@@ -993,19 +993,22 @@ let test_cut_subs () =
       cases
   in
   let bad = "\x00\x00\x01\x00\x07" and good = "\x00\x00\x01\x00\x08" in
-  run "plain" Schemas.cut_plain G_cut_plain.decode
+  run "plain" Schemas.cut_plain
+    (fun b ~off -> G_cut_plain.decode b ~off)
     (fun b ~off -> G_cut_plain.check b ~off)
     [
       (bad, "X.B@3: field constraint violated (value 7)");
       (good, "@0: unexpected EOF: expected 7 bytes, got 5");
     ];
-  run "gated" Schemas.cut_gated G_cut_gated.decode
+  run "gated" Schemas.cut_gated
+    (fun b ~off -> G_cut_gated.decode b ~off)
     (fun b ~off -> G_cut_gated.check b ~off)
     [
       (bad, "X@1: unexpected EOF: expected 6 bytes, got 4");
       (good, "X@1: unexpected EOF: expected 6 bytes, got 4");
     ];
-  run "region" Schemas.cut_region G_cut_region.decode
+  run "region" Schemas.cut_region
+    (fun b ~off -> G_cut_region.decode b ~off)
     (fun b ~off -> G_cut_region.check b ~off)
     [
       (bad, "X.B@3: field constraint violated (value 7)");

@@ -8,14 +8,16 @@
 
     The stubs of a codec [Name] are the module [Stubs.Name]: its record type
     [t], the type [CODEC] of the codec value and a functor [Make] over it, whose
-    [decode buf ~off] answers [(t, Wire.Error.t) result]. The validator only
+    [decode ~len buf ~off] answers [(t, Wire.Error.t) result] for the record at
+    [off] in the [len] bytes there (defaults to the bytes from [off] to the end
+    of [buf]), and the validator reads none after them. The validator only
     accepts or refuses, and a refused record is input: its error is the one
-    {!Wire.View.val-check} answers for the codec, the bytes and the offset,
+    {!Wire.View.val-check} answers for the codec, the bytes and the window,
     computed in OCaml out of the validator's path. Where [Wire.View.check]
     accepts a record the validator refused, the two disagree, a defect of one of
     them, and [decode] answers that the record fails as a whole: a
     [Constraint_failed { which = Where; value = None }] at the offset, with no
-    field. A negative offset, like one past the buffer, answers the error
+    field. A negative offset, like a window past the buffer, answers the error
     [Wire.View.check] answers for it.
 
     A field of [t] is labelled as the generated module of {!Wire_ocaml} labels

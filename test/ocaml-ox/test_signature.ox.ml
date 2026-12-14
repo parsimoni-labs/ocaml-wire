@@ -33,6 +33,7 @@ module type FIXED_WALK = sig
 
   val fixed_size : int
   val check : bytes -> off:int -> (t, Wire.Error.t) result
+  val decode : bytes -> off:int -> (record, Wire.Error.t) result
 end
 
 (* A module of a codec of variable size. *)
@@ -42,6 +43,8 @@ module type VARIABLE = sig
   val min_size : int
   val check :
     ?len:int -> bytes -> off:int -> (t, Wire.Error.t) result
+  val decode :
+    ?len:int -> bytes -> off:int -> (record, Wire.Error.t) result
 end
 
 (* Records of constant size. *)

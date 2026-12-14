@@ -409,14 +409,14 @@ let settled_runtime (t : _ t) (c : _ compiled) arr =
     (fun name -> c.param_slot name - base)
     { ints = Array.sub arr.ints base n; int64s = Array.sub arr.int64s base n }
 
-(* The decode of a codec with params, or of one with no plain decode: it checks
-   the bounds and then runs the check pass with the params the env binds, as
-   [validate] does, so it reports the same first failure; only then does it
-   read, so a [map] decoder sees only a record that passed. Last, it writes the
-   output params back. *)
-let decode_params consume e t (c : _ compiled) buf off =
+(* The decode of a codec with params, of one with no plain decode, or of a
+   record in a window, whose input ends at [input_end]: it checks the bounds
+   and then runs the check pass with the params the env binds, as [validate]
+   does, so it reports the same first failure; only then does it read, so a
+   [map] decoder sees only a record that passed. Last, it writes the output
+   params back. *)
+let decode_params consume e t (c : _ compiled) input_end buf off =
   let runtime = runtime ?env:e () in
-  let input_end = Input_end.of_bytes buf in
   (* A codec with nothing to check and no parameters has only its bounds to
      check, and the read checks them. *)
   let arr =
@@ -485,7 +485,7 @@ let decode_slow consume e t (c : _ compiled) buf off =
       in
       Types.check_consumption consume ~consumed ~available:(Bytes.length buf);
       v
-  | None -> decode_params consume e t c buf off
+  | None -> decode_params consume e t c (Input_end.of_bytes buf) buf off
 
 (* The first decode of a codec compiles it. Kept out of [decode_exn] so nothing
    there is live across a call, and its arguments stay in registers. *)
@@ -510,11 +510,44 @@ let decode_exn ?consume ?env:e t buf off =
   | None, None, Some { plain_decode = Some decode; _ } -> decode buf off
   | _ -> decode_general (Option.value consume ~default:`Prefix) e t buf off
 
-let decode ?consume ?env t buf off =
+let[@inline] decode_whole ?consume ?env t buf off =
   match decode_exn ?consume ?env t buf off with
   | v -> Ok v
   | exception exn when Types.is_parse_error exn ->
       Error (Types.parse_error_of exn)
+
+(* The record in the [len] bytes at [off], read in place with its input
+   ending at [off + len]. A window [buf] does not hold is the end of input at
+   [off]; a refused record answers the error of the decode of a copy of the
+   window, at its offset in [buf], as [View.check ~len] names it. *)
+let decode_window consume e t buf off len =
+  require_env ~op:"Codec.decode" t e;
+  let length = Bytes.length buf in
+  let eof got : Types.parse_error =
+    {
+      at = off;
+      field = [];
+      kind = Unexpected_eof { expected = min_size t; got };
+    }
+  in
+  if off < 0 || off > length then Error (eof 0)
+  else if len < 0 || len > length - off then Error (eof (length - off))
+  else if len = length - off then decode_whole ~consume ?env:e t buf off
+  else
+    let input_end = Input_end.narrow (Input_end.of_bytes buf) (off + len) in
+    match decode_params consume e t (compiled t) input_end buf off with
+    | v -> Ok v
+    | exception exn when Types.is_parse_error exn -> (
+        let err = Types.parse_error_of exn in
+        match decode_whole ~consume ?env:e t (Bytes.sub buf off len) 0 with
+        | Error copy -> Error { copy with at = copy.at + off }
+        | Ok _ -> Error err)
+
+let decode ?consume ?env ?len t buf off =
+  match len with
+  | None -> decode_whole ?consume ?env t buf off
+  | Some len ->
+      decode_window (Option.value consume ~default:`Prefix) env t buf off len
 
 let encode_slow e t v buf off =
   if off < 0 then

@@ -249,11 +249,6 @@ end
 module type S = sig
   include RECORD
 
-  val decode : bytes -> off:int -> (record, Wire.Error.t) result
-  (** [decode buf ~off] is the record at [off] in [buf], or the error
-      {!Wire.Codec.decode} answers for the same bytes: a negative [off] is an
-      {!Wire.Error.type-kind.constructor-Unexpected_eof} at [off]. *)
-
   val encode : record -> bytes -> off:int -> unit
   (** [encode r buf ~off] writes [r] at [off] in [buf]. Raises
       [Invalid_argument] where {!Wire.Codec.encode} does. *)
@@ -272,6 +267,11 @@ module type FIXED = sig
       {!Wire.View.check} answers for the same bytes. It never raises: a negative
       [off] or a record [buf] does not hold is an
       {!Wire.Error.type-kind.constructor-Unexpected_eof} at [off]. *)
+
+  val decode : bytes -> off:int -> (record, Wire.Error.t) result
+  (** [decode buf ~off] is the record at [off] in [buf], or the error
+      {!Wire.Codec.decode} answers for the same bytes: a negative [off] is an
+      {!Wire.Error.type-kind.constructor-Unexpected_eof} at [off]. *)
 end
 
 (** A module of a codec of variable size, which checks a record in its window.
@@ -288,6 +288,13 @@ module type VARIABLE = sig
       bytes there (defaults to the bytes from [off] to the end of [buf]), or the
       error {!Wire.View.check} answers for those bytes. It never raises: a
       negative [off] or a window [buf] does not hold is an
+      {!Wire.Error.type-kind.constructor-Unexpected_eof} at [off]. *)
+
+  val decode : ?len:int -> bytes -> off:int -> (record, Wire.Error.t) result
+  (** [decode ~len buf ~off] is the record at [off] in the [len] bytes there
+      (defaults to the bytes from [off] to the end of [buf]), or the error
+      {!Wire.Codec.decode} answers for those bytes: it reads no byte after them,
+      and a negative [off] or a window [buf] does not hold is an
       {!Wire.Error.type-kind.constructor-Unexpected_eof} at [off]. *)
 end
 

@@ -104,7 +104,11 @@ the field's type cannot hold whatever the bytes, such as a bitfield value
 wider than its field, raises `Invalid_argument`, as `Codec.encode` does.
 
 `Codec.decode` and `Codec.encode` are the copy path, with the record as an
-OCaml value. `decode` is a check followed by a copy of every field.
+OCaml value. `decode` is a check followed by a copy of every field. Both
+`View.check ~len` and `Codec.decode ~len` read the record in the `len` bytes
+at `~off` and none after them, so a record in a region of a larger buffer
+needs no copy of the region. The stubs `Wire_stubs` generates take the same
+`~len`.
 
 ## Many records
 
@@ -185,7 +189,7 @@ name, its generated OCaml and Rust forms, and the reason where they differ:
 | `View.fold c Codec.[ apid ] buf ~init ~f`, `f acc apid` | `M.fold buf ~init ~f`, `f acc ~apid` | `fold(buf, records, init, invalid, f)`, positional | the list is a value and cannot carry labels; the generated fold labels them at no cost |
 | `View.iter c Codec.[ apid ] buf ~f`, `f apid` | `M.iter buf ~f`, `f ~apid` | `for_each(buf, records, invalid, f)`, positional | as `fold`; a Rust `iter` answers an iterator, and `Iterator::for_each` is the name of a closure called on each item |
 | `View.reduce c r buf` | `M.frame_loss buf`, declared by `Wire_gen.reduce ~name:"frame_loss" r` | `frame_loss(buf, records)`, declared by `Wire_rust.v ~reduces` | a generated module has no reduction value to take: it is compiled in, under its name; Rust's `int` is `i64` |
-| `Codec.decode c buf ~off` | `M.decode buf ~off` | `decode(buf, off)` | the same |
+| `Codec.decode ~len c buf ~off` | `M.decode ~len buf ~off` for a codec of variable size, `M.decode buf ~off` otherwise | `decode(buf, off, len)` for a codec of variable size, `decode(buf, off)` otherwise | `decode` takes the window `check` takes |
 | `Codec.encode c r buf ~off : unit` | `M.encode r buf ~off : unit` | `encode(&r, buf, off) -> Result<(), Error>` | OCaml raises `Invalid_argument` on a record the decoder would refuse, as `Codec.encode` does. Rust answers that error as an `Err`: no input makes the Rust module panic, and a record the caller builds is input |
 | `Codec.size c r : int` | `M.size r : int` | `size(&r) -> Result<usize, Error>` | as `encode`: OCaml raises `Invalid_argument` where `encode` does, Rust answers the `Err` |
 | `Codec.fixed_size c`, `Some n` | `M.fixed_size`, in a module of constant size | `FIXED_SIZE` | a module has one size constant, the one its codec has: the constant size where it has one, which is also its fewest bytes |
@@ -208,9 +212,11 @@ later one takes the first of `<name>_2`, `<name>_3`, ... that no field of the
 record has. `x` and `x_2` are then the names of the record field, the
 accessor, the setter and the fold label, in OCaml and in Rust.
 
-A codec of variable size checks a record in a window in both forms, with
-`View.check ~len`, `M.check ~len buf ~off` and `check(buf, off, len)`. Rust's
-`validate(buf, off, len)` answers the error of the last.
+A codec of variable size checks and decodes a record in a window in both
+forms, with `View.check ~len`, `M.check ~len buf ~off` and
+`check(buf, off, len)`, and `Codec.decode ~len`, `M.decode ~len buf ~off` and
+`decode(buf, off, len)`. Rust's `validate(buf, off, len)` answers the error of
+the Rust `check`. None of them reads a byte after the window.
 
 A codec's input parameters are labelled arguments of the generated
 `check`, `decode`, `encode` and `size` (and Rust's `validate`), after `~off`,

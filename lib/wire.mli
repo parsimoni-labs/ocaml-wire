@@ -1084,14 +1084,18 @@ module Codec : sig
   val decode :
     ?consume:consumption ->
     ?env:Param.env ->
+    ?len:int ->
     'r t ->
     bytes ->
     off:int ->
     ('r, Error.t) result
-  (** [decode c buf ~off] is the record of [c] at [off] in [buf], every field
-      copied, or the error {!View.val-check} answers for the same bytes.
-      [consume] defaults to [`Prefix], accepting one record followed by more
-      bytes; [`All] requires the record to end at [Bytes.length buf] and answers
+  (** [decode c buf ~off] is the record of [c] at [off] in [buf], in the [len]
+      bytes there (defaults to the bytes from [off] to the end of [buf]), every
+      field copied, or the error {!View.val-check} answers for the same bytes:
+      no byte after the window is read, and a window [buf] does not hold is an
+      {!Error.constructor-Unexpected_eof} at [off]. [consume] defaults to
+      [`Prefix], accepting one record followed by more bytes; [`All] requires
+      the record to end at [off + len] and answers
       {!Error.constructor-Trailing_bytes} otherwise. [env] supplies the input
       parameters of [c], and receives its output parameters on success.
 

@@ -40,6 +40,20 @@ val call_refused :
     the record at [off] in [buf] of the input parameters [ins], in the [len]
     bytes there where {!windowed} (defaults to the rest of [buf]). *)
 
+val in_slice :
+  Target.t ->
+  min_size:int ->
+  buf:Ir.var ->
+  off:Ir.var ->
+  len:Ir.var ->
+  (Ir.var -> Ir.t) ->
+  Ir.t
+(** [in_slice t ~min_size ~buf ~off ~len k] is [k w], [w] the bytes of [buf] up
+    to the end of the [len] bytes at [off], where windows are slices: the error
+    of a record of variable size in them is that of [w], at its offset in [buf].
+    Where [buf] does not hold them, it is the end of input at [off], with
+    [min_size] bytes expected. *)
+
 val check' : Target.t -> Plan.t -> size:int option -> Ir.fn
 (** [check' t plan ~size] is [check' buf length ~off], with [~len] where [size]
     is [None]: [off] for a record the walk accepts, [-1] otherwise. Each member
