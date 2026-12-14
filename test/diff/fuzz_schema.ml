@@ -57,6 +57,24 @@ let test_constrained_packet_roundtrip pkt_type pkt_length =
             Alcobar.fail "pkt_length mismatch"
       | Error _ -> Alcobar.fail "decode failed")
 
+(* A packet type past 3 or a length past 1024 breaks the constraint of its
+   field, which decode reports. *)
+let test_constrained_packet_refused pkt_type pkt_length =
+  let type_ = 4 + (abs pkt_type mod 252) in
+  let length = 1025 + (abs pkt_length mod (65536 - 1025)) in
+  let packet t l =
+    let b = Bytes.create 3 in
+    Bytes.set_uint8 b 0 t;
+    Bytes.set_uint16_le b 1 l;
+    Bytes.to_string b
+  in
+  List.iter
+    (fun (what, s) ->
+      match decode_record Schema.constrained_packet_codec s with
+      | Ok _ -> Alcobar.failf "%s past its bound decoded" what
+      | Error _ -> ())
+    [ ("pkt_type", packet type_ 0); ("pkt_length", packet 0 length) ]
+
 let test_constrained_packet_crash buf =
   let buf = truncate buf in
   match decode_record Schema.constrained_packet_codec buf with
@@ -75,6 +93,9 @@ let () =
           Alcobar.test_case "constrained_packet roundtrip"
             [ Alcobar.int; Alcobar.int ]
             test_constrained_packet_roundtrip;
+          Alcobar.test_case "constrained_packet refused"
+            [ Alcobar.int; Alcobar.int ]
+            test_constrained_packet_refused;
           Alcobar.test_case "constrained_packet crash" [ Alcobar.bytes ]
             test_constrained_packet_crash;
         ] );

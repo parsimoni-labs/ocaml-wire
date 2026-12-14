@@ -27,8 +27,12 @@ let constrained_packet_codec =
     (fun type_ length -> ({ type_; length } : constrained_packet))
     Codec.
       [
-        (Field.v "pkt_type" uint8 $ fun (p : constrained_packet) -> p.type_);
-        (Field.v "pkt_length" uint16 $ fun (p : constrained_packet) -> p.length);
+        ( Field.v "pkt_type" ~where:(fun f -> Expr.(Field.ref f <= int 3)) uint8
+        $ fun (p : constrained_packet) -> p.type_ );
+        ( Field.v "pkt_length"
+            ~where:(fun f -> Expr.(Field.ref f <= int 1024))
+            uint16
+        $ fun (p : constrained_packet) -> p.length );
       ]
 
 let constrained_packet_module =
