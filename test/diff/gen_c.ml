@@ -169,7 +169,7 @@ let generate_c_stubs ~schema_dir outdir schemas =
       let output_params = List.filter (fun p -> param_is_mutable p) params in
       (* Not EverParse's [<Name>CheckWire<Name>], whose name this would clash
          with and which takes an extra out-pointer per output parameter. *)
-      pr "BOOLEAN %s_diff_check(uint8_t *base, uint32_t len) {\n" name;
+      pr "BOOLEAN %s_diff_check(uint8_t *base, uint64_t len) {\n" name;
       List.iter
         (fun p -> pr "  %s %s_val = 0;\n" (param_c_type p) (param_name p))
         output_params;
@@ -193,7 +193,7 @@ let generate_c_stubs ~schema_dir outdir schemas =
         (String.lowercase_ascii name);
       pr "  CAMLparam1(v_bytes);\n";
       pr "  uint8_t *data = (uint8_t *)Bytes_val(v_bytes);\n";
-      pr "  uint32_t len = caml_string_length(v_bytes);\n";
+      pr "  uint64_t len = caml_string_length(v_bytes);\n";
       pr "  BOOLEAN result = %s_diff_check(data, len);\n" name;
       pr "  CAMLreturn(Val_bool(result));\n";
       pr "}\n\n")
