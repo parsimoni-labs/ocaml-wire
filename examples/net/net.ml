@@ -193,37 +193,35 @@ let f_tcp_src_port = Field.v "SrcPort" uint16be
 let f_tcp_dst_port = Field.v "DstPort" uint16be
 let f_tcp_syn = Field.v "SYN" (bit (bits ~width:1 U16be))
 let f_tcp_ack = Field.v "ACK" (bit (bits ~width:1 U16be))
-
-let tcp_of_fields src_port dst_port seq ack_num data_offset reserved ns cwr ece
-    urg ack psh rst syn fin window checksum urgent_ptr =
-  {
-    src_port;
-    dst_port;
-    seq;
-    ack_num;
-    data_offset;
-    reserved;
-    ns;
-    cwr;
-    ece;
-    urg;
-    ack;
-    psh;
-    rst;
-    syn;
-    fin;
-    window;
-    checksum;
-    urgent_ptr;
-  }
-
 let bf_tcp_src_port = Codec.(f_tcp_src_port $ fun t -> t.src_port)
 let bf_tcp_dst_port = Codec.(f_tcp_dst_port $ fun t -> t.dst_port)
 let bf_tcp_syn = Codec.(f_tcp_syn $ fun t -> t.syn)
 let bf_tcp_ack = Codec.(f_tcp_ack $ fun t -> t.ack)
 
 let tcp_codec =
-  Codec.v "TCP" ~doc:"TCP header, RFC 9293 section 3.1" tcp_of_fields
+  Codec.v "TCP" ~doc:"TCP header, RFC 9293 section 3.1"
+    (fun src_port dst_port seq ack_num data_offset reserved ns cwr ece urg ack
+         psh rst syn fin window checksum urgent_ptr ->
+      {
+        src_port;
+        dst_port;
+        seq;
+        ack_num;
+        data_offset;
+        reserved;
+        ns;
+        cwr;
+        ece;
+        urg;
+        ack;
+        psh;
+        rst;
+        syn;
+        fin;
+        window;
+        checksum;
+        urgent_ptr;
+      })
     Codec.
       [
         bf_tcp_src_port;
