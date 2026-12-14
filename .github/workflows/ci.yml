@@ -28,28 +28,18 @@ jobs:
       - run: opam install . --deps-only --with-test
       - run: opam exec -- dune build @install
 
-      # Seed the property tests from the run id so each run explores a
-      # different input set instead of replaying alcobar's constant seed.
-      # Alcobar prints the counterexample on failure but not the seed, so a red
-      # run is replayed with the one recorded here:
-      #   WIRE_FUZZ_SEED=<run id> dune runtest
-      # 20000 iterations rather than alcobar's 5000, because 5000 was not
-      # enough to find the defects that are there. The per-test wall-clock
-      # budget (2 s in fuzz/, 1 s in fuzz/diff/ocaml) binds long before 20000,
-      # so it is lifted for the repeat to be what runs; the 30 s alarm per
-      # iteration still fails a livelock. On an arm64 Mac, 20000
-      # iterations took 334 s of CPU for fuzz/ and 136 s for
-      # fuzz/diff/ocaml, which run in parallel.
+      # Each run explores new inputs; replay a red one with
+      # WIRE_FUZZ_SEED=<run id> dune runtest. The wall-clock budget is lifted
+      # so the repeat count decides; the per-iteration alarm still fails a
+      # livelock.
       - run: opam exec -- dune runtest
         env:
           WIRE_FUZZ_SEED: ${{ github.run_id }}
           WIRE_FUZZ_REPEAT: 20000
           WIRE_FUZZ_BUDGET: 0
 
-  # The code wire.ocaml writes for OxCaml, its [@zero_alloc] checks
-  # enforced, in the release profile and again in the paranoid one, where
-  # every unchecked load it makes, the unboxed scanners' included, is checked
-  # on its full index (make test-oxcaml).
+  # The OxCaml code wire.ocaml writes, with its [@zero_alloc] checks, in the
+  # dev, release and paranoid profiles (make test-oxcaml).
   oxcaml:
     runs-on: ubuntu-latest
     steps:
@@ -68,9 +58,8 @@ jobs:
         env:
           WIRE_FUZZ_SEED: ${{ github.run_id }}
 
-  # The paranoid profile swaps the unchecked reads the fast paths make for
-  # checked ones (lib/dune), so a read past the frame raises in the tests and
-  # the fuzz properties instead of returning whatever the buffer holds next.
+  # The paranoid profile checks every unchecked read (lib/runtime/dune), so a
+  # read past the frame raises.
   paranoid:
     runs-on: ubuntu-latest
     steps:
@@ -86,9 +75,7 @@ jobs:
         env:
           WIRE_FUZZ_SEED: ${{ github.run_id }}
 
-  # The Rust Wire_rust generates, compiled without std and compared with the
-  # codecs it comes from on the differential fuzzer's sample. Needs rustc only:
-  # the generated code depends on nothing but core.
+  # The generated Rust depends on core only, so the job needs rustc alone.
   rust:
     runs-on: ubuntu-latest
     steps:
@@ -204,11 +191,8 @@ jobs:
           name: hardcaml-proofs
           path: _build/hardcaml-proofs
 
-  # OCaml's TSan runtime does not currently build on the macOS/arm64 runner
-  # (runtime/weak.c), so keep this race-detection lane on Linux. The core test
-  # suite includes a synchronized multi-domain decode of one shared codec.
-  # Ubuntu 26.04 ships GCC 15, which cannot build the OCaml 5.4 runtime with
-  # TSan, so this job stays on 24.04 until OCaml is fixed.
+  # OCaml 5.4's TSan runtime builds neither on macOS/arm64 nor with the GCC 15
+  # of Ubuntu 26.04.
   tsan:
     runs-on: ubuntu-24.04
     steps:
@@ -223,10 +207,9 @@ jobs:
 
       - run: opam install . --deps-only --with-test
 
-      # The release profile, because OCaml 5.4.1 does not instrument
-      # caml_applyN: an exception raised through one unbalances TSan's shadow
-      # stack, and enough of them crash the process at exit. The dev profile's
-      # -opaque sends every over-applied call across modules that way.
+      # OCaml 5.4.1 does not instrument caml_applyN, through which the dev
+      # profile's -opaque sends every over-applied call across modules: an
+      # exception raised through one unbalances TSan's shadow stack.
       - name: Run core tests under ThreadSanitizer
         run: opam exec -- dune exec --profile release test/test.exe
         env:
@@ -265,14 +248,7 @@ jobs:
       # project switch's dune and compiler.
       - run: opam exec -- "$(opam var --switch=merlint bin)/merlint" --build
 
-  # Static analysis over the hand-written C. EverParse proves the parsers it
-  # generates, but nothing covered the benchmark C written by hand around them,
-  # in a project whose shipped deliverable is a C archive. The lane needs no
-  # opam switch, so it costs a checkout and an apt install, and it is wired as
-  # a normal blocking lane on that basis. cppcheck comes from the runner image,
-  # so an image bump can bring a version with new checks; that shows up here as
-  # a red lane on an unrelated pull request, and is fixed in the C or in the
-  # suppression list, never by dropping the lane.
+  # Static analysis of the hand-written C; EverParse proves the C it generates.
   cppcheck:
     runs-on: ubuntu-latest
     steps:
@@ -280,22 +256,14 @@ jobs:
 
       - run: sudo apt-get update && sudo apt-get install -y cppcheck
 
-      # make cppcheck skips when the tool is absent, which would leave this
-      # lane green having checked nothing. Fail here instead if apt did not
-      # deliver it, and record the version the findings came from.
+      # make cppcheck skips when cppcheck is absent.
       - run: cppcheck --version
 
       - run: make cppcheck
 
-  # One AFL job per fuzzer: fuzz/ fuzzes the [wire] library (round-trip and
-  # validation) and fuzz/3d/ fuzzes [wire_3d] (the EverParse / 3D projection),
-  # mirroring the lib/ layout. The [afl] profile (dune-workspace) instruments
-  # native code with AFL coverage, and a dir's [fuzz] alias seeds its corpus and
-  # runs afl-fuzz for a fixed wall-clock budget. The job names those two aliases
-  # non-recursively, as fuzz/diff/ belongs to fuzz-afl-diff below. The job then
-  # fails if afl-fuzz found any crashing input in either fuzzer, replaying each
-  # one so the log names the codec and both answers. The afl profile also
-  # checks every unchecked read (lib/dune).
+  # AFL on fuzz/ and fuzz/3d/, named non-recursively since fuzz/diff/ has its
+  # own job. The afl profile also checks every unchecked read
+  # (lib/runtime/dune).
   fuzz-afl:
     runs-on: ubuntu-latest
     steps:
@@ -346,11 +314,8 @@ jobs:
           name: afl-findings
           path: afl-findings.tar.gz
 
-  # Differential fuzzer (fuzz/diff/, the wire_diff library): AFL feeds bytes to
-  # both the OCaml codec and the EverParse-generated C parser and crashes on any
-  # divergence. This is a separate job because it needs the EverParse toolchain
-  # (to generate and compile the C parsers), which the wire / wire_3d fuzzers do
-  # not, so installing it here keeps that job fast and its signal independent.
+  # AFL feeds each input to the OCaml codec and the EverParse C parser and
+  # crashes on a divergence; only this AFL job needs EverParse.
   fuzz-afl-diff:
     runs-on: ubuntu-latest
     steps:
@@ -407,12 +372,9 @@ jobs:
           name: afl-diff-findings
           path: afl-diff-findings.tar.gz
 
-  # Build the pure-OCaml core with wasm_of_ocaml and run test/wasm and the
-  # fuzz smoke (fuzz/wasm) under node (31-bit ints, boxed-int32 optint
-  # path). make test-wasm also fails
-  # if wasm_of_ocaml truncates an out-of-range integer literal from wire's
-  # code, which is how a 64-bit-only constant first surfaces downstream.
-  # Meaningful only on a cold build, which CI always is.
+  # test/wasm and fuzz/wasm under node, with 31-bit ints. make test-wasm also
+  # fails if wasm_of_ocaml truncates an integer literal, which only a cold
+  # build reports.
   wasm:
     runs-on: ubuntu-latest
     steps:
@@ -444,12 +406,8 @@ jobs:
       - name: Run the wasm tests under node
         run: opam exec -- make test-wasm
 
-  # Run the test suite with the EverParse toolchain installed so the 3d.exe
-  # projection checks actually execute: fuzz/3d runs every covered schema
-  # through 3d.exe. Without them a shape that builds but does not project to
-  # a validator EverParse verifies (a composite-over-composite gap) would
-  # slip past the plain build job, which only string-checks the projection.
-  # It took about an hour on 2026-12-03.
+  # With 3d.exe installed, fuzz/3d checks that every covered schema projects
+  # to a validator EverParse verifies; the build job only compares text.
   everparse-3d:
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -480,12 +438,8 @@ jobs:
           WIRE_FUZZ_REPEAT: 20000
           WIRE_FUZZ_BUDGET: 0
 
-  # The suites gated on BUILD_EVERPARSE=1, which nothing else reaches:
-  # fuzz-afl-diff sets the variable but builds only the fuzz/diff campaigns
-  # under --profile afl, and those rules require a non-afl profile. test/3d
-  # compiles and runs the generated C end to end. A job of its own, beside
-  # everparse-3d: run one after the other, the two took 2h38 to 2h55 on
-  # 2026-12-03, this one about two hours.
+  # The suites gated on BUILD_EVERPARSE=1, apart from everparse-3d so that
+  # each job finishes within its timeout.
   everparse-c:
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -507,10 +461,8 @@ jobs:
             "$HOME/.local"
           echo "$HOME/.local/everparse/bin" >> "$GITHUB_PATH"
 
-      # Name the aliases explicitly so this lane documents every suite which
-      # needs generated C and cannot run in the ordinary build matrix (the
-      # CDDL and ASN.1 suites and the F* form of the differential machine,
-      # hours of F* each, have their own jobs, cddl, asn1 and fstar-diff).
+      # Every suite that needs the generated C, except those of the cddl,
+      # asn1 and fstar-diff jobs.
       - name: Run the suites that need EverParse-generated C
         run: |
           opam exec -- dune build \
@@ -523,17 +475,10 @@ jobs:
         env:
           BUILD_EVERPARSE: 1
 
-  # fuzz/diff/fstar and fuzz/diff/fstar-ox: F* checks every module
-  # test/diff/gen_fstar.exe writes for the codecs the differential machine
-  # drives (proofs/fstar-gen/fstar.results), after the library make prove
-  # checks. One codec at a time, 43 of the 134 took 148 minutes on an
-  # 18-core arm64 Mac under a load of 40, so all of them nearly eight hours:
-  # inside everparse-c they ran it past its 180 minutes. Four jobs check a
-  # quarter of the codecs each (WIRE_PROVE_SHARD), two at a time. Each module
-  # gets its share of the runner's memory, 3 GB of a private repository's
-  # 8 at two at a time (prove.exe share); the largest took 1.3 GB on carmel,
-  # and a module past its share fails by name with "memory" where C254's,
-  # 9 to 138 GB each, lost the runner with no word of any.
+  # F* checks every module test/diff/gen_fstar.exe writes for the codecs the
+  # differential machine drives. Four shards, so that each job finishes within
+  # its timeout; two modules at a time, so that each gets a share of the
+  # runner's memory, past which it fails by name (proofs/fstar-gen/README.md).
   fstar-diff:
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -570,9 +515,6 @@ jobs:
 
   # evercddl verifies in full, with no --admit, every CDDL module test/cbor
   # prints, and the C it extracts compiles with -Werror (test/cbor/dune).
-  # Four modules verify at a time (WIRE_3D_JOBS): the 26 took 15 minutes of
-  # wall time in one run, and 82 minutes, 406 to 1346 s each, in another on
-  # an 18-core arm64 Mac under a load of 100 to 240.
   cddl:
     runs-on: ubuntu-latest
     timeout-minutes: 150
@@ -601,12 +543,8 @@ jobs:
 
   # everparse-asn1 verifies in full every ASN.1 module test/asn1 prints, and
   # the C it extracts compiles with the flags EverParse's own tests use
-  # (test/asn1/dune). The EverParse every other job installs has no
-  # everparse-asn1.exe, so this job installs EVERPARSE_ASN1 from
-  # ci-dependencies.env instead; wire supports both releases. The 11
-  # modules took 64 minutes at four at a time on an 18-core arm64 Mac under
-  # a load of 70 to 130, Constructs alone 3812 s and the others 49 to
-  # 2486 s.
+  # (test/asn1/dune). The EverParse the other jobs install has no
+  # everparse-asn1.exe, hence EVERPARSE_ASN1.
   asn1:
     runs-on: ubuntu-latest
     timeout-minutes: 150
@@ -633,23 +571,9 @@ jobs:
         env:
           BUILD_EVERPARSE: 1
 
-  # make prove: F* proves the scanners of the codecs proofs/fstar-gen/dune
-  # lists equal to the parser 3d.exe writes for each, and refuses the mutant
-  # there, with the F* and Z3 EverParse ships. The checked modules are cached
-  # on the EverParse release, the F* library and the generator; F* checks
-  # again any module whose source or dependencies changed, and make prove
-  # removes every entry the run did not use, so the cache saved is only
-  # what this tree needs. WIRE_FSTAR_CACHE names the directory the cache
-  # step saves, instead of the default in _build.
-  #
-  # The job then checks the model of the planner in proofs/fstar with the
-  # same F*: its theorems (verify), the checker plans.exe runs against the
-  # extraction of the model (check-extract), every decision the emitter
-  # reports for the sampled codecs against the model (plans) and every past
-  # defect and mutant refused (defects). plans.exe links the fuzzers'
-  # codecs, hence --with-test. From a cold F* cache, on one loaded host:
-  # verify 100 s of CPU, check-extract 1 s, plans 6 s once plans.exe is
-  # built (23 s), defects 9 to 14 min of CPU, 6 to 7 min with -j4.
+  # make prove, then the planner model in proofs/fstar with the same F*.
+  # make prove removes the cache entries the run did not use. plans.exe links
+  # the fuzzers' codecs, hence --with-test.
   prove:
     runs-on: ubuntu-latest
     steps:
@@ -689,18 +613,8 @@ jobs:
       - name: Check the emitter's decisions against the model
         run: opam exec -- make -C proofs/fstar plans
 
-  # test/verify/ executes the generated scanners and record modules
-  # symbolically and has Z3, the one EverParse ships, prove their reads in
-  # bounds and their answers equal to those of 3d.exe's specification,
-  # refuse the defects planted in mutants (stride_threshold_ox among them,
-  # the positive control of the OxCaml frame loop) and classify every check
-  # of the scanners as needed for safety or for semantics, the OxCaml frame
-  # loop's bounds included. These rules took 6.3 minutes of CPU and 2.1
-  # minutes one at a time (@test/verify/runtest 334 s of CPU in 108 s,
-  # @test/verify/classify 45 s in 18 s) on an 18-core machine under a load
-  # of 19 to 35; the job runs beside everparse-c, which takes about two hours, so
-  # it should not lengthen the run. One rule at a time: each runs four
-  # Z3 processes, one per core of the runner.
+  # make verify, with the Z3 EverParse ships. One rule at a time: each runs
+  # four Z3 processes, one per core of the runner.
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 150
