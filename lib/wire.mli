@@ -402,56 +402,6 @@ end
     Fields carry no buffer position: that comes from the {!Codec} they are bound
     into. The same field can appear in multiple codecs. *)
 
-module UInt64 = UInt64
-(** Unsigned 64-bit integers, the carrier of {!uint64} and {!uint64be}.
-
-    Ordered as an unsigned number, which [int64] is not: [Int64.compare] ranks
-    0xFFFF_FFFF_FFFF_FFFF, the largest value here, below 1, on every target. The
-    carrier holds the eight bytes exactly, so there is no range to enforce. *)
-
-module UInt63 = UInt63
-(** Unsigned integers of 1 to 7 bytes, the carrier of {!uint} and {!uint_var}.
-
-    Seven bytes need 56 bits, so every value of every width it serves is held
-    exactly. A value is an [Optint.Int63.t]: an unboxed native [int] on a 64-bit
-    host, a boxed [int64] where the native [int] is narrower. *)
-
-module UInt32 = UInt32
-(** Unsigned 32-bit integers, the carrier of {!uint32} and {!uint32be}.
-
-    Ordered as an unsigned number on every target: the representation is shared
-    with {!SInt32}, and where the native [int] is narrower than the field it is
-    [Int32], whose comparison ranks 0xFFFFFFFF, the largest value here, below 1.
-*)
-
-module SInt32 = SInt32
-(** Signed 32-bit integers, the carrier of {!int32} and {!int32be}.
-
-    Distinct from {!UInt32} on purpose: the two share a representation, and a
-    value read with the wrong signedness is a silent misparse rather than a type
-    error. *)
-
-module SInt8 = SInt8
-(** Signed 8-bit integers, the carrier of {!int8}: a [private int], so a value
-    reads as the [int] it is and only {!SInt8.v} builds one. *)
-
-module SInt16 = SInt16
-(** Signed 16-bit integers, the carrier of {!int16} and {!int16be}, a
-    [private int] as {!SInt8} is. *)
-
-module UInt8 = UInt8
-(** Unsigned 8-bit integers, the carrier of {!uint8}, a [private int] as
-    {!SInt8} is. *)
-
-module UInt16 = UInt16
-(** Unsigned 16-bit integers, the carrier of {!uint16} and {!uint16be}, a
-    [private int] as {!SInt8} is. *)
-
-module Float32 = Float32
-(** Binary32 floats as their four bytes. {!float32} and {!float32be} carry an
-    OCaml [float]; the conversions here keep the bytes of a signalling NaN,
-    whose quiet bit [Int32.bits_of_float] sets. *)
-
 module Field : sig
   type 'a t
   (** The type for named fields of values ['a]. *)
@@ -630,6 +580,62 @@ module Field : sig
   val doc : 'a t -> string option
   (** [doc f] is the note {!v}'s [?doc] attached to [f], if any. *)
 end
+
+(** {1:carriers Carriers}
+
+    A carrier is the OCaml type of the values of a fixed-width integer wire
+    type, and holds every value its fields take. {!Float32} converts the
+    binary32 floats {!float32} carries as an OCaml [float]. *)
+
+module UInt64 = UInt64
+(** Unsigned 64-bit integers, the carrier of {!uint64} and {!uint64be}.
+
+    Ordered as an unsigned number, which [int64] is not: [Int64.compare] ranks
+    0xFFFF_FFFF_FFFF_FFFF, the largest value here, below 1, on every target. The
+    carrier holds the eight bytes exactly, so there is no range to enforce. *)
+
+module UInt63 = UInt63
+(** Unsigned integers of 1 to 7 bytes, the carrier of {!uint} and {!uint_var}.
+
+    Seven bytes need 56 bits, so every value of every width it serves is held
+    exactly. A value is an [Optint.Int63.t]: an unboxed native [int] on a 64-bit
+    host, a boxed [int64] where the native [int] is narrower. *)
+
+module UInt32 = UInt32
+(** Unsigned 32-bit integers, the carrier of {!uint32} and {!uint32be}.
+
+    Ordered as an unsigned number on every target: the representation is shared
+    with {!SInt32}, and where the native [int] is narrower than the field it is
+    [Int32], whose comparison ranks 0xFFFFFFFF, the largest value here, below 1.
+*)
+
+module SInt32 = SInt32
+(** Signed 32-bit integers, the carrier of {!int32} and {!int32be}.
+
+    Distinct from {!UInt32} on purpose: the two share a representation, and a
+    value read with the wrong signedness is a silent misparse rather than a type
+    error. *)
+
+module SInt8 = SInt8
+(** Signed 8-bit integers, the carrier of {!int8}: a [private int], so a value
+    reads as the [int] it is and only {!SInt8.v} builds one. *)
+
+module SInt16 = SInt16
+(** Signed 16-bit integers, the carrier of {!int16} and {!int16be}, a
+    [private int] as {!SInt8} is. *)
+
+module UInt8 = UInt8
+(** Unsigned 8-bit integers, the carrier of {!uint8}, a [private int] as
+    {!SInt8} is. *)
+
+module UInt16 = UInt16
+(** Unsigned 16-bit integers, the carrier of {!uint16} and {!uint16be}, a
+    [private int] as {!SInt8} is. *)
+
+module Float32 = Float32
+(** Binary32 floats as their four bytes. {!float32} and {!float32be} carry an
+    OCaml [float]; the conversions here keep the bytes of a signalling NaN,
+    whose quiet bit [Int32.bits_of_float] sets. *)
 
 (** {1:types Wire types}
 
