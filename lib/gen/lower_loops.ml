@@ -913,14 +913,15 @@ let seq (t : Target.t) c =
 (* {1 An index of frames}
 
    [<step>_index buf ~offs ~lens] folds the records in the frames of
-   [lens.(i)] bytes at [offs.(i)]. The loop is pipelined one frame deep, one
-   frame an iteration: before it walks a frame it loads the next frame's
-   offset and length (the last frame's again after the last), tests that the
-   next frame lies in the buffer and holds the [need] bytes before its first
-   variable offset, and if so loads the fields in those bytes that choose an
-   optional field. A frame so tested is walked with those fields given; any
-   other goes through [<step>_within]. The loop writes the walk once, so the
-   function it is inlined into holds one copy of the walk and its cuts. *)
+   [lens.(i)] bytes at [offs.(i)]. The loop is pipelined one frame deep:
+   before it walks a frame it loads the next frame's offset and length (the
+   last frame's again after the last), tests that the next frame lies in the
+   buffer and holds the [need] bytes before its first variable offset, and if
+   so loads the fields in those bytes that choose an optional field. A frame
+   so tested is walked with those fields given; any other goes through
+   [<step>_within]. On OCaml the loop walks one frame an iteration, so the
+   function it is inlined into holds one copy of the walk and its cuts; on
+   OxCaml two frames an iteration first, which hold two more. *)
 
 (* [<idx>_known ~length base stop]: the frame lies in the buffer and holds
    [need] bytes. On OxCaml the bounds are the sign of one [logor] of
@@ -1139,6 +1140,22 @@ let index_slot (t : Target.t) l x =
 
 let slot_vars s = s.base :: s.stop :: s.known :: s.fields
 
+(* The frames the loop over an index walks an iteration before the loop of
+   one frame an iteration finishes it. *)
+let index_unroll (t : Target.t) = if t.local then 2 else 1
+
+(* The loop of [k] frames an iteration, while they lie before the last:
+   [next] loads each frame's slot, [walk] walks the one loaded before it,
+   [carry] keeps the last for the next iteration. *)
+let index_unrolled k ~i ~n ~slot ~next ~walk ~carry ~carried =
+  let ps = List.init k (fun j -> Fmt.kstr slot "_%d" (j + 1)) in
+  let at j = if j = 0 then Ir.Var i else iop Add (Var i) (int Int j) in
+  let rec go j prev = function
+    | [] -> Ir.Seq (carry prev @ [ Set (i, iop Add (Var i) (int Int k)) ])
+    | p :: rest -> next p (at j) (Seq [ walk prev; go (j + 1) p rest ])
+  in
+  Ir.While (icmp Lt (Var i) (iop Sub (Var n) (int Int (k - 1))), go 0 carried ps)
+
 let index_main (t : Target.t) c l =
   let buf = var "buf" Window in
   let offs = var "offs" (Array (Rep Int))
@@ -1153,6 +1170,9 @@ let index_main (t : Target.t) c l =
   let vars = slot_vars in
   let s0 = slot "_0" and carried = slot "_c" and s1 = slot "_1" in
   let one = int Int 1 and j = var "j" (Rep Int) in
+  let carry s =
+    List.map2 (fun c x -> Ir.Set (c, Var x)) (vars carried) (vars s)
+  in
   let loop =
     Ir.While
       ( icmp Le (Var i) (Var n),
@@ -1161,18 +1181,22 @@ let index_main (t : Target.t) c l =
             If (icmp Lt (Var i) (Var n), Var i, iop Sub (Var n) one),
             next s1 (Var j)
               (Seq
-                 (walk carried
-                  :: List.map2
-                       (fun c x -> Ir.Set (c, Var x))
-                       (vars carried) (vars s1)
-                 @ [ Set (i, iop Add (Var i) one) ])) ) )
+                 ((walk carried :: carry s1) @ [ Set (i, iop Add (Var i) one) ]))
+          ) )
+  in
+  let loops =
+    match index_unroll t with
+    | 1 -> loop
+    | k ->
+        Ir.Seq
+          [ index_unrolled k ~i ~n ~slot ~next ~walk ~carry ~carried; loop ]
   in
   let frames =
     next s0 (int Int 0)
       (List.fold_right
          (fun (c, x) k -> Ir.Mut (c, Ir.Var x, k))
          (List.combine (vars carried) (vars s0))
-         (Mut (i, one, loop)))
+         (Mut (i, one, loops)))
   in
   index_fn l.idx ~buf ~offs ~lens ~n cs ~length ~acc
     (Let

@@ -325,9 +325,17 @@ register from the main loop.
 The fold over an index of frames (`fold_step_index`) cannot compute where a
 frame starts: each start is a load
 from the index, and only the frame's length says which of its bytes may be
-read. Its loop is pipelined one frame deep instead, one frame an iteration,
-so that it writes the walk of a frame once and the function it is inlined
-into holds one copy of the walk.
+read. Its loop is pipelined one frame deep instead. On OCaml it walks one
+frame an iteration, so that it writes the walk of a frame once and the
+function it is inlined into holds one copy of the walk. On OxCaml it walks
+two frames an iteration, then the frames left one an iteration, three copies
+of the walk: the fold of `g_flow` spends 97.0 instructions per packet on the
+first 1,000,000 packets of the MAWI trace, from 106.3 one frame an
+iteration, and 25.5 cycles, from 25.7 (`bench/count.sh`, nine runs each,
+interleaved). Four frames an iteration spend 94.2, but the largest fuzz
+shard of the OxCaml lane (`fuzz/diff/ocaml-ox`, dev profile) then takes
+2,927 MB to compile, at the 3 GB each of two jobs at a time gets on an 8 GB
+CI runner, against 2,300 MB at two frames and 1,568 MB at one.
 Before it walks a frame, it loads the next frame's offset and length, tests
 that the next frame lies in the buffer and holds the bytes the frame loop
 above knows. If so, it loads the fields in those bytes that choose an

@@ -985,14 +985,16 @@ median of its instructions and of its cycles per packet, in the counts of
 | Row, parse only | OCaml | OCaml flambda | OxCaml |
 | --- | ---: | ---: | ---: |
 | check/view, accessors | 355.2 / 67.5 | 345.7 / 66.2 | 253.0 / 57.3 |
-| fold, selected fields | 392.3 / 77.8 | 155.8 / 32.5 | 106.4 / 25.5 |
+| fold, selected fields | 392.3 / 77.8 | 155.8 / 32.5 | 97.0 / 25.5 |
 | `View.check`, linked headers | 300.7 / 67.1 | 318.5 / 67.2 | 226.3 / 54.0 |
 
 `pnet_packet 0.35` takes 66.8 / 23.1, `smoltcp 0.14` 62.8 / 23.7 and the
-Rust scanner 70.3 / 23.6, counted alike. On OxCaml the fold spends 106.4
-instructions, 1.6 times `pnet_packet`'s, and 25.5 cycles. Its five cycle
-counts spread from 17.3 to 39.0 and overlap those of the crates, so the
-counts do not order them on cycles. In the run of the
+Rust scanner 70.3 / 23.6, counted alike. On OxCaml the fold spends 97.0
+instructions, 1.5 times `pnet_packet`'s, and 25.5 cycles, counted nine times
+interleaved with the fold that walks one frame of the index an iteration,
+106.3 / 25.7, at a load average of 35 to 50. Its nine cycle counts spread
+from 21.7 to 29.5 and overlap those of the crates, so the counts do not
+order them on cycles. In the run of the
 [Results](#results), the fold's best CPU time on `mawi parse` was 5.66 ns
 a packet, `pnet_packet`'s 5.82 and `smoltcp`'s 6.09.
 
@@ -1000,9 +1002,9 @@ On OxCaml the views spend 27 instructions more than the linked headers,
 and about the same cycles. The check is the walk of the fold on `int64#`,
 and each accessor's tests read `int64#` too: a bitfield through its word
 with one masked test, fields sharing a 64-bit word from one load of it, and
-a span and the record after it with one bound test. They spend 147
+a span and the record after it with one bound test. They spend 156
 instructions and 32 cycles more than the fold. The fold's loop over the
-index walks one frame an iteration and inlines every cut of its walk
+index walks two frames an iteration and inlines every cut of its walk
 ([docs/execution.md](../docs/execution.md#generated-code)). What the views pay per IPv4 TCP packet, read in
 the disassembly, includes the re-read by design (the EtherType again for `ipv4`,
 the IPv4 word and protocol again for `tcp`, about 20 instructions), the

@@ -276,6 +276,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
   record's first fields: 34.7 instructions per packet on the routing fold,
   from 36.5 (#693, @samoht)
 
+- On OxCaml, the generated fold over an index of frames walks two frames an
+  iteration: 97.0 instructions per packet on the flow fold, from 106.3
+  (#694, @samoht)
+
 ### Fixed
 
 - `View.check` and `Codec.decode` select the case of a `casetype` by its tag's
