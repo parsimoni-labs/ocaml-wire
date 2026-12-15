@@ -265,6 +265,9 @@ ASN.1 DER and CBOR codecs are new and experimental.
 
 ### Fixed
 
+- `View.check` calls no map's decoder, where it raised from a map's decoder on
+  a record it refuses (#689, @samoht)
+
 - The stubs `Wire_stubs` generates accept a record in a window of more than
   4 GiB as `View.check` does, where they cut the window's length to 32 bits
   and refused it (#686, @samoht)
