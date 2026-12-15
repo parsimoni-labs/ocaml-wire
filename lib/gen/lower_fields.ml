@@ -239,6 +239,13 @@ let map_enc ~(target : Target.t) (f : field) x : Ir.t =
       Apply (Extern "Int32_u.of_int32", [ (Pos, v) ])
   | _ -> v
 
+let map_plain ~target (f : field) x : Ir.t =
+  let v = map_enc ~target f x in
+  match f.store with
+  | Int { width = 32; signed; _ } ->
+      Conv { from = I32; into = Int; sign = sign signed; e = v }
+  | _ -> v
+
 (* {1 Views} *)
 
 let view_doc (t : Target.t) =

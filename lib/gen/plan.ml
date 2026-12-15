@@ -1389,8 +1389,7 @@ let v ?maps c =
       whole ?maps (Gen.to_struct c))
 
 let of_struct ?maps s = refusing (fun () -> whole ?maps s)
-let kept_apart s = with_subs ~subs:(Some []) s
-let apart s = refusing (fun () -> kept_apart s)
+let apart ?maps s = refusing (fun () -> with_subs ?maps ~subs:(Some []) s)
 
 let rec fields_of nodes =
   List.concat_map

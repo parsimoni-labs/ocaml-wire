@@ -281,7 +281,7 @@ let view_members ~target ~maps all (r : Records.record) =
     match m with
     | Scalar { name; field; _ } when Records.direct r field ->
         [ accessor ~target ~maps ~known:r.fixed ~name field ]
-    | m -> Lower_views.accessors ~target all r m
+    | m -> Lower_views.accessors ~target ~maps all r m
   in
   let setter =
     if target.Target.slices then setter_rs else setter ~known:r.fixed
@@ -612,16 +612,10 @@ let size (target : Target.t) size =
 
 (* {1 The module} *)
 
-let maps_of (d : Decl.t) =
-  let (T { maps; _ }) = d in
-  List.map
-    (fun (m : Decl.map) -> (m.path, m.typ))
-    (Option.value maps ~default:[])
-
 (* The values of [d], or [None] where they are not written: why, [left]
    takes for [decode]. *)
 let lowered_values ?(left = fun _ _ -> ()) target d =
-  let maps = maps_of d in
+  let maps = Decl.map_types d in
   let accessors all r =
     List.filter_map
       (function Ir.Fn f -> Some f | _ -> None)
@@ -651,9 +645,24 @@ let accessor_names (plan : Plan.t) =
 let choices ~target ~values all (r : Records.record) =
   List.concat_map (Lower_views.choice_types ~target ~values all) r.members
 
+(* The maps the [fields] of one scope call, each bound once by its field's
+   id, which names one field in every plan of a codec. *)
+let map_bindings target ~maps fields =
+  let seen = Hashtbl.create 8 in
+  List.filter_map
+    (fun (f : field) ->
+      match (f.map, Hashtbl.find_opt seen f.id) with
+      | None, _ -> None
+      | Some p, Some q when p = q -> None
+      | Some p, Some q -> fail "the field %s, under both %s and %s" f.id p q
+      | Some p, None ->
+          Hashtbl.replace seen f.id p;
+          map_binding target ~maps f)
+    fields
+
 (* The types of the views of [d]: each record a field holds in a module of
-   its own, with its members and its values', then the root's, with the type
-   of its values. *)
+   its own, with the maps its fields call, its members and its values',
+   then the root's, with the type of its values. *)
 let view_types (target : Target.t) ~maps ~vals (Decl.T { parts; _ }) =
   let values = Option.is_some vals in
   let of_module m =
@@ -672,10 +681,10 @@ let view_types (target : Target.t) ~maps ~vals (Decl.T { parts; _ }) =
           ( Option.get r.module_name,
             view_type ~target ~head:(head r) ~stop:(Records.carries_stop t r)
               ~inputs:[]
-            ::
-            (match r.fixed_size with
-            | Some _ -> []
-            | None -> [ Lower_views.end_at ~target t r ])
+            :: map_bindings target ~maps (fields_of r.plan.nodes)
+            @ (match r.fixed_size with
+              | Some _ -> []
+              | None -> [ Lower_views.end_at ~target t r ])
             @ choices ~target ~values t r
             @ view_members ~target ~maps t r
             @ ty @ members )
@@ -690,34 +699,45 @@ let view_types (target : Target.t) ~maps ~vals (Decl.T { parts; _ }) =
       @ fst (of_module None)
 
 let types ?left (target : Target.t) (Decl.T { parts; codec; _ } as d) =
-  let maps = maps_of d in
+  let maps = Decl.map_types d in
   let vals =
     Option.map
       (List.map (fun (m, (ty, members)) -> (m, ([ ty ], members))))
       (lowered_values ?left target d)
+  in
+  (* The fixed record's fields, the walk's, those its folds hand out, and
+     those of the root's views. *)
+  let bindings =
+    map_bindings target ~maps
+      ((match parts.record with
+         | Some (plan, _) -> fields_of plan.nodes
+         | None -> [])
+      @
+      match parts.walk with
+      | Some w -> fields_of w.plan.nodes @ fields_of w.views.root.plan.nodes
+      | None -> [])
   in
   let record =
     match parts.record with
     | None -> []
     | Some (plan, _) ->
         let fields = fields_of plan.nodes in
-        List.filter_map (map_binding target ~maps) fields
-        @ [
-            Ir.Record
-              {
-                name = "record";
-                fields =
-                  List.map
-                    (fun (f : field) -> (f.label, value_ty target ~maps f))
-                    fields;
-                pp = true;
-                abstract = false;
-                doc =
-                  (if target.rustdoc then
-                     Fmt.str "The records of `%s`, decoded." plan.record
-                   else Fmt.str "The type for %s records." plan.record);
-              };
-          ]
+        [
+          Ir.Record
+            {
+              name = "record";
+              fields =
+                List.map
+                  (fun (f : field) -> (f.label, value_ty target ~maps f))
+                  fields;
+              pp = true;
+              abstract = false;
+              doc =
+                (if target.rustdoc then
+                   Fmt.str "The records of `%s`, decoded." plan.record
+                 else Fmt.str "The type for %s records." plan.record);
+            };
+        ]
   in
   let size =
     let name, n, doc =
@@ -736,10 +756,10 @@ let types ?left (target : Target.t) (Decl.T { parts; codec; _ } as d) =
         doc = Fmt.kstr Option.some "[%s] is [%d], %s." name n doc;
       }
   in
-  (size :: record) @ view_types target ~maps ~vals d
+  (size :: bindings) @ record @ view_types target ~maps ~vals d
 
 let members (target : Target.t) (Decl.T { parts; _ } as d) =
-  let maps = maps_of d in
+  let maps = Decl.map_types d in
   let codec = parts.codec in
   let views =
     match (parts.walk, parts.record) with

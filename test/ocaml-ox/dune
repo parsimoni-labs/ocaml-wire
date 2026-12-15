@@ -203,6 +203,20 @@
 (rule
  (enabled_if
   (= %{ocaml-config:ox} true))
+ (targets g_mapped_held.ml g_mapped_held.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
+ (targets g_kind_sized.ml g_kind_sized.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
  (targets g_unmapped.ml g_unmapped.mli)
  (action
   (run %{dep:../ocaml/gen.exe} %{targets})))
@@ -412,6 +426,8 @@
   g_overflow
   g_remainder
   g_mapped
+  g_kind_sized
+  g_mapped_held
   g_flags
   g_unmapped
   g_defaults

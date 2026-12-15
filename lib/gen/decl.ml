@@ -45,5 +45,8 @@ let v ?name ?(simd = false) ?(folds = []) ?(reduces = []) ?maps codec =
   in
   T { name; simd; folds; reduces; maps; codec; parts }
 
+let map_types (T t) =
+  List.map (fun m -> (m.path, m.typ)) (Option.value t.maps ~default:[])
+
 let name (T t) = t.name
 let pp ppf t = Format.pp_print_string ppf (name t)

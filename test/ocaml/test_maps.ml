@@ -2,7 +2,9 @@
    on the wire and calls none of its functions, so it links no [wire]. A [bit]
    is the [bool] it decodes to, as the codec decodes it, and is written as [1]
    for [true]; the bound of a [lookup] and the cases of [variants] are checks
-   of the wire value. *)
+   of the wire value. A map [~maps] names, in a record of variable size: the
+   module checks its value on the wire, and its accessors, [decode], [encode]
+   and fold go through the map. *)
 
 open Wire
 
@@ -22,6 +24,7 @@ let outcome f =
   | exception exn when Wire.Private.Types.is_parse_error exn ->
       Fmt.str "parse error %a" Error.pp (Wire.Private.Types.parse_error_of exn)
   | exception Invalid_argument m -> "invalid " ^ m
+  | exception Failure m -> "failure " ^ m
 
 let ml c = Wire_ocaml.(to_ml (v ~target:`OCaml c))
 let mli ?(target = `OCaml) c = Wire_ocaml.(to_mli (v ~target c))
@@ -119,6 +122,223 @@ let test_unmapped () =
     ~expect:(fun (len, _, p, _, _) ->
       Fmt.str "%d %d" len (match p with `Icmp -> 0 | `Tcp -> 1 | `Udp -> 2))
 
+let proto = function `Icmp -> "icmp" | `Tcp -> "tcp" | `Udp -> "udp"
+
+let show_kind_sized (r : Schemas.kind_sized) =
+  Fmt.str "%d %S %s %ld %d" r.kind r.body (proto r.proto) r.addr r.port
+
+(* Random bytes, the length often one the window holds, [fix] setting some
+   of them: [check] against [View.check], then [decode] and [encode] against
+   the codec's and each accessor, [show], against the codec's record,
+   [expect]. A map's decoder that raises does so in [Codec.decode] and in the
+   module's [decode] and accessor alike where the check accepts the record;
+   where it does not, the module's [decode] answers the check's error before
+   it reads a field. *)
+let variable codec ~fix ~decode ~encode ~check ~show ~expect =
+  let size = Codec.min_size codec in
+  for _ = 1 to 3000 do
+    let len = size + Random.State.int rand 8 in
+    let buf = Bytes.init len (fun _ -> Char.chr (Random.State.int rand 256)) in
+    let off = Random.State.int rand (len - size + 2) in
+    fix buf ~off ~room:(len - off);
+    let checked () = ignore (ok (View.check codec buf ~off)) in
+    let written decode encode =
+      outcome (fun () ->
+          let out = Bytes.make 64 '\000' in
+          encode (ok (decode buf ~off)) out ~off:0;
+          Bytes.to_string out)
+    in
+    Alcotest.(check string)
+      "decode"
+      (written
+         (fun buf ~off ->
+           checked ();
+           Codec.decode codec buf ~off)
+         (Codec.encode codec))
+      (written decode encode);
+    Alcotest.(check string)
+      "check"
+      (outcome (fun () ->
+           checked ();
+           ""))
+      (outcome (fun () ->
+           ignore (ok (check buf ~off));
+           ""));
+    Alcotest.(check string)
+      "check then each accessor"
+      (outcome (fun () ->
+           checked ();
+           expect (ok (Codec.decode codec buf ~off))))
+      (outcome (fun () -> show (ok (check buf ~off))))
+  done
+
+(* A kind of [0xff], the length often one that fits. *)
+let test_variable () =
+  let fix buf ~off ~room =
+    if room > 1 && Random.State.bool rand then
+      Bytes.set_uint8 buf (off + 1)
+        (Random.State.int rand
+           (max 1 (room - Codec.min_size Schemas.kind_sized + 1)));
+    if room > 0 && Random.State.int rand 8 = 0 then Bytes.set_uint8 buf off 0xff
+  in
+  variable Schemas.kind_sized ~fix
+    ~decode:(fun buf ~off -> G_kind_sized.decode buf ~off)
+    ~encode:G_kind_sized.encode
+    ~check:(fun buf ~off -> G_kind_sized.check buf ~off)
+    ~show:(fun v ->
+      Fmt.str "%d %S %s %ld %d" (G_kind_sized.kind v) (G_kind_sized.body v)
+        (proto (G_kind_sized.proto v))
+        (G_kind_sized.addr v) (G_kind_sized.port v))
+    ~expect:show_kind_sized
+
+(* An optional field under a map, present where the first byte is [1], and a
+   held record of fields under maps. *)
+let test_held () =
+  let fix buf ~off ~room =
+    if room > 0 && Random.State.bool rand then
+      Bytes.set_uint8 buf off (Random.State.int rand 2);
+    if room > 2 && Random.State.bool rand then
+      Bytes.set_uint8 buf (off + 2) (Random.State.int rand 3);
+    if room > 1 && Random.State.int rand 8 = 0 then
+      Bytes.set_uint8 buf (off + 1) 0xff
+  in
+  let show_opt = function None -> "-" | Some n -> string_of_int n in
+  variable Schemas.mapped_held ~fix
+    ~decode:(fun buf ~off -> G_mapped_held.decode buf ~off)
+    ~encode:G_mapped_held.encode
+    ~check:(fun buf ~off -> G_mapped_held.check buf ~off)
+    ~show:(fun v ->
+      match G_mapped_held.sub_inner v with
+      | None -> "no inner"
+      | Some i ->
+          Fmt.str "%d %s %s %d"
+            (UInt8.to_int (G_mapped_held.on v))
+            (show_opt (G_mapped_held.opt v))
+            (proto (G_mapped_held.Mapped_inner.code i))
+            (G_mapped_held.Mapped_inner.port i))
+    ~expect:(fun (r : Schemas.mapped_held) ->
+      Fmt.str "%d %s %s %d" (UInt8.to_int r.on) (show_opt r.opt)
+        (proto r.inner.code) r.inner.port)
+
+(* A kind the map's decoder raises on: [check] accepts the record, as
+   [View.check] does, and neither calls the map; [decode], the accessor and a
+   fold that hands the field out raise what the decoder raises, as
+   [Codec.decode] and [View.fold] do. *)
+let test_raising () =
+  let r =
+    {
+      Schemas.kind = 0xff;
+      body = "ab";
+      proto = `Udp;
+      addr = -2l;
+      port = 0xfffe;
+    }
+  in
+  let size = Codec.size Schemas.kind_sized r in
+  let buf = Bytes.make size '\000' in
+  Codec.encode Schemas.kind_sized { r with kind = 0 } buf ~off:0;
+  Bytes.set_uint8 buf 0 0xff;
+  Alcotest.(check bool)
+    "View.check" true
+    (Result.is_ok (View.check Schemas.kind_sized buf ~off:0));
+  let v =
+    match G_kind_sized.check buf ~off:0 with
+    | Ok v -> v
+    | Error e -> Alcotest.failf "check: %a" Error.pp e
+  in
+  let raised f =
+    outcome (fun () ->
+        ignore (f ());
+        "")
+  in
+  let expected = "failure Schemas.raising_kind: 0xff" in
+  Alcotest.(check string)
+    "Codec.decode" expected
+    (raised (fun () -> Codec.decode Schemas.kind_sized buf ~off:0));
+  Alcotest.(check string)
+    "decode" expected
+    (raised (fun () -> G_kind_sized.decode buf ~off:0));
+  Alcotest.(check string)
+    "accessor" expected
+    (raised (fun () -> G_kind_sized.kind v));
+  Alcotest.(check int) "port" 0xfffe (G_kind_sized.port v);
+  Alcotest.(check string)
+    "fold" expected
+    (raised (fun () ->
+         G_kind_sized.fold buf ~init:() ~f:(fun () ~kind:_ ~len:_ ~port:_ -> ())))
+
+(* The fold hands each field in its accessor's type: a field under a map is
+   the value the map decodes, read in the walk that checks the record. *)
+let test_fold () =
+  let records =
+    List.init 20 (fun i ->
+        {
+          Schemas.kind = i * 7 mod 0xff;
+          body = String.make (i mod 5) 'x';
+          proto = (match i mod 3 with 0 -> `Icmp | 1 -> `Tcp | _ -> `Udp);
+          addr = Int32.of_int (-i);
+          port = i * 1031;
+        })
+  in
+  let buf =
+    String.concat ""
+      (List.map
+         (fun r ->
+           let b = Bytes.make (Codec.size Schemas.kind_sized r) '\000' in
+           Codec.encode Schemas.kind_sized r b ~off:0;
+           Bytes.to_string b)
+         records)
+  in
+  let got =
+    G_kind_sized.fold (Bytes.of_string buf) ~init:[]
+      ~f:(fun acc ~kind ~len ~port -> (kind, UInt8.to_int len, port) :: acc)
+  in
+  Alcotest.(check (result (list (triple int int int)) reject))
+    "fold"
+    (Ok
+       (List.rev_map
+          (fun (r : Schemas.kind_sized) ->
+            (r.kind, String.length r.body, r.port))
+          records))
+    (Result.map_error ignore got)
+
+(* A field under a map [~maps] names that the module cannot hand out through
+   the map is refused, naming it: the body or the tag of a case, an element
+   of an array, a 64-bit integer. *)
+let test_refused () =
+  let m8 = map ~decode:UInt8.to_int ~encode:UInt8.v uint8 in
+  let m64 = map ~decode:Fun.id ~encode:Fun.id uint64be in
+  let n = Field.v "n" uint8 in
+  let refused what c maps needle =
+    match Wire_ocaml.(to_ml (v ~target:`OCaml ~maps c)) with
+    | _ -> Alcotest.failf "%s: generated" what
+    | exception Invalid_argument m ->
+        if not (contains m needle) then Alcotest.failf "%s: %s" what m
+  in
+  let body =
+    Codec.(
+      Field.v "body"
+        (casetype "Body" uint8
+           [ case ~index:(UInt8.v 1) m8 ~inject:Fun.id ~project:Option.some ])
+      $ snd)
+  in
+  refused "a case"
+    (Codec.v "CaseMapped" (fun a b -> (a, b)) Codec.[ n $ fst; body ])
+    [ Wire_gen.map "M.m8" ~typ:"int" m8 ]
+    "the field body, under a map ~maps names, in the case Case_1";
+  refused "elements"
+    (Codec.v "ElemMapped"
+       (fun a b -> (a, b))
+       Codec.[ n $ fst; Field.v "xs" (array ~len:(Field.ref n) m8) $ snd ])
+    [ Wire_gen.map "M.m8" ~typ:"int" m8 ]
+    "an element under a map";
+  refused "64 bits"
+    (Codec.v "WideMapped"
+       (fun a b -> (a, b))
+       Codec.[ Field.v "w" m64 $ fst; Field.v "rest" all_bytes $ snd ])
+    [ Wire_gen.map "M.m64" ~typ:"int64" m64 ]
+    "field w: a map of a 64-bit integer"
+
 let test_source () =
   let has what src needle =
     if not (contains src needle) then
@@ -150,5 +370,12 @@ let suite =
     [
       Alcotest.test_case "bit, variants and lookup" `Quick test_flags;
       Alcotest.test_case "maps read on the wire" `Quick test_unmapped;
+      Alcotest.test_case "maps in a record of variable size" `Quick
+        test_variable;
+      Alcotest.test_case "maps under an option and in a held record" `Quick
+        test_held;
+      Alcotest.test_case "a map whose decoder raises" `Quick test_raising;
+      Alcotest.test_case "a fold through maps" `Quick test_fold;
+      Alcotest.test_case "maps the module cannot call" `Quick test_refused;
       Alcotest.test_case "the module's source" `Quick test_source;
     ] )

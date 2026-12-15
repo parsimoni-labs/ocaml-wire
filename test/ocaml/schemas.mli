@@ -237,6 +237,34 @@ val mapped : mapped Codec.t
 (** [mapped] has every field under a map: over 16- and 32-bit integers, a lookup
     with an index bound, and a bitfield. *)
 
+val raising_kind : int typ
+(** [raising_kind] is a byte viewed as an [int], whose decoder raises [Failure]
+    on [0xff], a value the codec's check accepts. *)
+
+type kind_sized = {
+  kind : int;
+  body : string;
+  proto : [ `Icmp | `Tcp | `Udp ];
+  addr : int32;
+  port : int;
+}
+
+val kind_sized : kind_sized Codec.t
+(** [kind_sized] is a byte under {!raising_kind}, a length and the bytes it
+    counts, then a lookup, a 32-bit and a 16-bit integer under maps, at places
+    the length moves. *)
+
+type mapped_inner = { code : [ `Icmp | `Tcp | `Udp ]; port : int }
+
+val mapped_inner : mapped_inner Codec.t
+(** [mapped_inner] is a lookup and a 16-bit integer under a map. *)
+
+type mapped_held = { on : UInt8.t; opt : int option; inner : mapped_inner }
+
+val mapped_held : mapped_held Codec.t
+(** [mapped_held] is a byte, an optional byte under {!raising_kind} present
+    where the first is [1], then a {!mapped_inner}. *)
+
 type flags = {
   ack : bool;
   syn : bool;

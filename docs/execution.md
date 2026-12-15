@@ -223,18 +223,20 @@ its shape, as the typed tree `Wire_gen.Ir` that `Print_ocaml` prints. The
 module holds the walks, and the check and the views of every codec the walk
 covers. Where the codec is a fixed record of named scalars, it also holds
 that record, its decoder and `encode`. The views read the fields, with no
-second check nor second read beside them. A fixed record the walk does not
-cover, one with a field under a map `~maps` names, has views all the same.
-Its `check` is the record's validation answering a view, and each accessor
-reads its field with a bounds-checked load at its constant offset, through
-the map's decoder. A field under a map `~maps` does not name is read by the
-walk as its value on the wire, in OCaml and in Rust. The module calls none
-of the map's functions, which are the caller's code, and checks the bound of
-a `lookup` and the cases of `variants` on the wire value, as it checks an
-enum. One
-under `bit` is the `bool` the codec decodes, its value tested against zero
-where it is returned, and is written as 1 for `true`, as the codec writes
-it.
+second check nor second read beside them. The walk reads a field under a
+map `~maps` names as its value on the wire, in a record of any size: `check`,
+`refused` and the reductions call none of the map's functions, which are the
+caller's code. Its accessor and the decoders pass that value to the map's
+decoder, a fold calls the decoder only where it calls its function, and
+`encode` writes what the map's encoder gives. A field under a map in a case
+of a casetype or a union, or in the elements of an array, has no accessor
+through the map, and `Wire_ocaml.v` refuses such a codec. A field under a
+map `~maps` does not name is read by the walk as its value on the wire, in
+OCaml and in Rust. The module calls none of the map's functions, and checks
+the bound of a `lookup` and the cases of `variants` on the wire value, as it
+checks an enum. One under `bit` is the `bool` the codec decodes, its value
+tested against zero where it is returned, and is written as 1 for `true`, as
+the codec writes it.
 `Wire_ocaml.v` declares the module, `Wire_ocaml.main` writes it, one dune
 rule per module.
 

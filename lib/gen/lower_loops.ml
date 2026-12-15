@@ -61,13 +61,13 @@ type consumer = {
 
 let fty c : Ir.ty = Fun ((Pos, Poly "a") :: c.params, Poly "a")
 
-let of_fold (t : Target.t) plan (f : Parts.resolved) =
+let of_fold (t : Target.t) ~maps plan (f : Parts.resolved) =
   {
     name = f.name;
     step = Parts.step_of f.name;
     plan;
     selected = f.selected;
-    params = List.map (C.arg_ty t) f.args;
+    params = List.map (C.arg_ty t ~maps) f.args;
     args = (fun w -> List.map (C.arg t w) f.args);
     fold = true;
   }
@@ -1652,7 +1652,8 @@ let items ~left (target : Target.t) (Decl.T d as decl) =
       let folds =
         List.filter_map
           (fun (f : Parts.resolved) ->
-            lowered f.name (fun () -> of_fold target plan f))
+            lowered f.name (fun () ->
+                of_fold target ~maps:(Decl.map_types decl) plan f))
           w.folds
       in
       let reduces =

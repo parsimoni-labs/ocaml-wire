@@ -127,4 +127,23 @@ let all =
               Schemas.proto_lookup;
             Wire_gen.map "Schemas.flag_bit" ~typ:"bool" Schemas.flag_bit;
           ];
+      v ~name:"g_mapped_held" Schemas.mapped_held
+        ~folds:[ Wire_gen.fold_paths [ "on"; "opt"; "inner.port" ] ]
+        ~maps:
+          [
+            Wire_gen.map "Schemas.raising_kind" ~typ:"int" Schemas.raising_kind;
+            Wire_gen.map "Schemas.u16be_int" ~typ:"int" Schemas.u16be_int;
+            Wire_gen.map "Schemas.proto_lookup" ~typ:"[ `Icmp | `Tcp | `Udp ]"
+              Schemas.proto_lookup;
+          ];
+      v ~name:"g_kind_sized" Schemas.kind_sized
+        ~folds:[ Wire_gen.fold_paths [ "kind"; "len"; "port" ] ]
+        ~maps:
+          [
+            Wire_gen.map "Schemas.raising_kind" ~typ:"int" Schemas.raising_kind;
+            Wire_gen.map "Schemas.u16be_int" ~typ:"int" Schemas.u16be_int;
+            Wire_gen.map "Schemas.i32be_int" ~typ:"int32" Schemas.i32be_int;
+            Wire_gen.map "Schemas.proto_lookup" ~typ:"[ `Icmp | `Tcp | `Udp ]"
+              Schemas.proto_lookup;
+          ];
     ]

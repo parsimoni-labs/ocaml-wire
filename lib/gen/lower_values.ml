@@ -877,8 +877,8 @@ and case_walk e ~p ~l (a : arm) body y =
         }
   | _ -> walk e
 
-(* The plain value of [f] from its value [x] of type [typ]: an absent
-   optional field's is 0. *)
+(* The plain value of [f] from its value [x] of type [typ], through its map
+   where [~maps] names it: an absent optional field's is 0. *)
 let rec plain_of : type a. Target.t -> field -> Ir.t -> a T.typ -> Ir.t =
  fun t f x typ ->
   match typ with
@@ -896,6 +896,7 @@ let rec plain_of : type a. Target.t -> field -> Ir.t -> a T.typ -> Ir.t =
   | T.Single_elem { elem; _ } -> plain_of t f x elem
   | T.Where { inner; _ } -> plain_of t f x inner
   | T.Enum { base; _ } -> plain_of t f x base
+  | T.Map _ when Option.is_some f.map -> map_plain ~target:t f x
   | T.Map { inner; kind = T.Functions; _ } -> plain_of t f x inner
   | T.Optional_or { inner; _ } -> plain_of t f x inner
   | _ -> plain t f x

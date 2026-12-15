@@ -32,7 +32,7 @@ let calls name (f : Ir.fn) = Lower_walk.calls name f.body
 (* The steps of each fold of [parts], on a target whose walk calls [f]: on
    any other the step of a record is [<name>_frame], which answers its
    outputs, of {!Lower_loops_rust}. *)
-let fold_steps (target : Target.t) (parts : Parts.t) ~opt =
+let fold_steps (target : Target.t) (parts : Parts.t) ~maps ~opt =
   match parts.walk with
   | Some _ when not target.fused -> []
   | None -> []
@@ -41,7 +41,7 @@ let fold_steps (target : Target.t) (parts : Parts.t) ~opt =
         (fun f ->
           Option.value ~default:[]
             (opt (Parts.step_of f.Parts.name) (fun () ->
-                 C.fold_steps target w.plan f)))
+                 C.fold_steps target ~maps w.plan f)))
         w.folds
 
 (* The members [built], with each of [callees] where one of them, of the
@@ -180,7 +180,8 @@ let items (target : Target.t) (Decl.T d) ~types ~readers ~left ~why =
               C.decode target (Option.get record_plan) ~size:(Option.get size)))
   in
   let own, steps =
-    placed target ~validate ~decode ~check (fold_steps target parts ~opt)
+    placed target ~validate ~decode ~check
+      (fold_steps target parts ~maps:(Decl.map_types (Decl.T d)) ~opt)
   in
   let members, steps =
     members ~readers ~callees:[ check'; check_written'; refused ] own steps

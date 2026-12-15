@@ -5,16 +5,18 @@
 
 val accessors :
   target:Target.t ->
+  maps:(string * string) list ->
   Records.t ->
   Records.record ->
   Records.member ->
   Ir.item list
-(** [accessors ~target all r m] is the accessors of the member [m] of [r]'s
-    views: a field placed again, bytes, elements, a case or an output parameter,
-    an option for an optional field; for a field that holds a record, the view
-    of that record, [sub_<field>], then the record copied, [<field>]. Absent
-    where bytes written since the check move it or turn it off. Raises
-    {!Plan.Unsupported} for one it does not write. *)
+(** [accessors ~target ~maps all r m] is the accessors of the member [m] of
+    [r]'s views: a field placed again, through its map where [maps] names it,
+    bytes, elements, a case or an output parameter, an option for an optional
+    field; for a field that holds a record, the view of that record,
+    [sub_<field>], then the record copied, [<field>]. Absent where bytes written
+    since the check move it or turn it off. Raises {!Plan.Unsupported} for one
+    it does not write. *)
 
 val choice_types :
   target:Target.t -> values:bool -> Records.t -> Records.member -> Ir.item list

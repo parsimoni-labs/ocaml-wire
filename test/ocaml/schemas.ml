@@ -333,6 +333,61 @@ let mapped =
         mapped_rest;
       ]
 
+let raising_kind =
+  map
+    ~decode:(fun x ->
+      match UInt8.to_int x with
+      | 0xff -> failwith "Schemas.raising_kind: 0xff"
+      | n -> n)
+    ~encode:UInt8.v uint8
+
+type kind_sized = {
+  kind : int;
+  body : string;
+  proto : [ `Icmp | `Tcp | `Udp ];
+  addr : int32;
+  port : int;
+}
+
+let kind_sized =
+  let len = Field.v "Len" uint8 in
+  Codec.v "KindSized"
+    (fun kind _ body proto addr port -> { kind; body; proto; addr; port })
+    Codec.
+      [
+        (Field.v "Kind" raising_kind $ fun r -> r.kind);
+        (len $ fun r -> UInt8.v (String.length r.body));
+        (Field.v "Body" (byte_array ~size:(Field.ref len)) $ fun r -> r.body);
+        (Field.v "Proto" proto_lookup $ fun r -> r.proto);
+        (Field.v "Addr" i32be_int $ fun r -> r.addr);
+        (Field.v "Port" u16be_int $ fun r -> r.port);
+      ]
+
+type mapped_inner = { code : [ `Icmp | `Tcp | `Udp ]; port : int }
+
+let mapped_inner =
+  Codec.v "MappedInner"
+    (fun code port -> { code; port })
+    Codec.
+      [
+        (Field.v "Code" proto_lookup $ fun r -> r.code);
+        (Field.v "Port" u16be_int $ fun r -> r.port);
+      ]
+
+type mapped_held = { on : UInt8.t; opt : int option; inner : mapped_inner }
+
+let mapped_held =
+  let on = Field.v "On" uint8 in
+  Codec.v "MappedHeld"
+    (fun on opt inner -> { on; opt; inner })
+    Codec.
+      [
+        (on $ fun r -> r.on);
+        ( Field.optional "Opt" ~present:Expr.(Field.ref on = int 1) raising_kind
+        $ fun r -> r.opt );
+        (Field.v "Inner" (codec mapped_inner) $ fun r -> r.inner);
+      ]
+
 type flags = {
   ack : bool;
   syn : bool;

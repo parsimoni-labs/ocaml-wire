@@ -126,6 +126,16 @@
   (run ./gen.exe %{targets})))
 
 (rule
+ (targets g_mapped_held.ml g_mapped_held.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets g_kind_sized.ml g_kind_sized.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
  (targets g_unmapped.ml g_unmapped.mli)
  (action
   (run ./gen.exe %{targets})))
@@ -260,6 +270,8 @@
   g_eth
   g_wide
   g_mapped
+  g_kind_sized
+  g_mapped_held
   g_flags
   g_unmapped
   g_defaults

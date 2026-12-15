@@ -168,7 +168,13 @@ let answer (presence : output option) ty ~absent =
    absent, as [View.get] answers; 0, or [false], where bytes written since
    the check move it out of the buffer. *)
 let placed_doc (target : Target.t) ~name ~optional (f : field) =
-  let zero = if f.bit then "false" else "0" in
+  let zero, through =
+    match f.map with
+    | Some path ->
+        let path = Doc.code target path in
+        (Fmt.str "what %s decodes [0] to" path, ", read through " ^ path)
+    | None -> ((if f.bit then "[false]" else "[0]"), "")
+  in
   match (optional, target.rustdoc) with
   | true, true ->
       Fmt.str
@@ -177,21 +183,38 @@ let placed_doc (target : Target.t) ~name ~optional (f : field) =
   | false, true -> Fmt.str "The field `%s` of the record." f.name
   | true, false ->
       Fmt.str
-        "[%s v] is the optional field [%s] of the record [v], [None] where it \
-         is absent or where bytes written in its buffer since the check turn \
-         it off or move it out of the buffer."
-        name name
+        "[%s v] is the optional field [%s] of the record [v]%s, [None] where \
+         it is absent or where bytes written in its buffer since the check \
+         turn it off or move it out of the buffer."
+        name name through
   | false, false ->
       Fmt.str
-        "[%s v] is the field [%s] of the record [v], or [%s] where bytes \
+        "[%s v] is the field [%s] of the record [v]%s, or %s where bytes \
          written in its buffer since the check move it out of the buffer."
-        name name zero
+        name name through zero
 
-(* The accessor of [f], placed again. *)
-let placed ~target all (r : R.record) ~name ~presence (f : field) =
-  if Option.is_some f.map then fail "the accessor %s of a map, placed" name;
+(* The accessor of [f], placed again. A field under a map reads through it
+   the value at its place, or the zero of its wire type where it is absent,
+   as [View.get] does. *)
+let placed ~target ~maps all (r : R.record) ~name ~presence (f : field) =
   let n = width_bytes f.store in
-  let a = answer presence (carrier target f) ~absent:(absent target f) in
+  let a =
+    match f.map with
+    | None -> answer presence (carrier target f) ~absent:(absent target f)
+    | Some _ ->
+        let zero = map_dec ~target f ~at:(int 0) (Int (Int, 0L)) in
+        answer presence (value_ty target ~maps f) ~absent:zero
+  in
+  let read vw wk p g d =
+    let f' = { f with offset = d } in
+    match f.map with
+    | None -> typed target f (raw g f')
+    | Some _ ->
+        let at = add vw.off (pos_int target (W.position wk p)) in
+        Ir.Apply
+          ( Get (map_of f, "dec"),
+            [ (Lab "at", at); (Pos, map_raw ~target g f') ] )
+  in
   let attrs =
     if Option.is_some presence then [ Ir.Inline_always ] else scalar_attrs f
   in
@@ -200,8 +223,7 @@ let placed ~target all (r : R.record) ~name ~presence (f : field) =
     ~absent:a.absent name
     (fun vw ->
       place vw (Field f.id) ~absent:a.absent ~accept:(fun wk p ->
-          W.guard wk p n (fun _ g d ->
-              a.value (typed target f (raw g { f with offset = d })))))
+          W.guard wk p n (fun _ g d -> a.value (read vw wk p g d))))
 
 (* The output parameter [f], from the actions run again over the fields
    they read and the inputs the view holds: the view holds no output. Where
@@ -667,6 +689,12 @@ let elements ~target all (r : R.record) ~name ~slice ~presence (e : elems) node
 
 let case_types ~(target : Target.t) all (sw : switch) which
     ((a : arm), (body : R.body)) =
+  let unmapped (f : field) =
+    if Option.is_some f.map then
+      fail "the field %s, under a map ~maps names, in the case %s" f.name a.ctor
+  in
+  if Option.is_none a.tag then unmapped sw.tag;
+  (match body with Value f -> unmapped f | _ -> ());
   let tag =
     match a.tag with None -> [ carrier target sw.tag ] | Some _ -> []
   in
@@ -841,10 +869,10 @@ let end_at ~(target : Target.t) all (r : R.record) =
 
 (* The accessors of the member [m] of [r], placed again: one, but for a
    field that holds a record, whose view and copy are two. *)
-let accessors ~target all (r : R.record) (m : R.member) =
+let accessors ~target ~maps all (r : R.record) (m : R.member) =
   match m with
   | Scalar { name; field; presence } ->
-      [ placed ~target all r ~name ~presence field ]
+      [ placed ~target ~maps all r ~name ~presence field ]
   | Result { name; field } -> [ result ~target all r ~name field ]
   | Sub { name; sub; _ } ->
       [ held_view ~target all r ~name sub; held_record ~target all ~name sub ]

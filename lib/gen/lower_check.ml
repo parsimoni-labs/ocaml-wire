@@ -1031,21 +1031,35 @@ let case_value (t : Target.t) (w : W.w) (c : Parts.cases) =
   in
   go c.arms
 
+(* The value of [f] the walk [w] holds as [x], in its accessor's type: the
+   check has tested the bound of a lookup, so its map places no error, and
+   [at] is the record's offset. *)
+let handed t (w : W.w) rep (f : field) x =
+  match f.map with
+  | None -> carried t rep f x
+  | Some _ ->
+      let at =
+        match W.origin w with
+        | Some (_, off) -> off
+        | None -> W.unsupported "a field under a map, in a walk of no origin"
+      in
+      Lower_fields.map_dec ~target:t f ~at (W.conv ~from:rep ~into:Int x)
+
 let arg (t : Target.t) (w : W.w) (a : Parts.arg) =
   match a with
   | Cases { label; cases; _ } ->
       ((if t.labels then Ir.Lab label else Pos), case_value t w cases)
   | Value { label; field; value; own; default; layered; layer } ->
       let rep = held w field in
-      let v = carried t rep field (W.output_value w value) in
+      let v = handed t w rep field (W.output_value w value) in
       let v =
         match (own, default) with
         | Some p, true -> (
             let d =
               match field.default with
               | Some d when field.bit -> Ir.Bool (not (Int64.equal d 0L))
-              | Some d -> carried t rep field (Ir.Int (rep, d))
-              | None -> carried t rep field (int rep 0)
+              | Some d -> handed t w rep field (Ir.Int (rep, d))
+              | None -> handed t w rep field (int rep 0)
             in
             match W.output_value w p with
             | Ir.Bool true -> v
@@ -1065,12 +1079,12 @@ let arg (t : Target.t) (w : W.w) (a : Parts.arg) =
       in
       ((if t.labels then Ir.Lab label else Pos), v)
 
-let arg_ty (t : Target.t) (a : Parts.arg) : Ir.label * Ir.ty =
+let arg_ty (t : Target.t) ~maps (a : Parts.arg) : Ir.label * Ir.ty =
   match a with
   | Cases { label; cases = c; _ } ->
       ((if t.labels then Lab label else Pos), Named (c.variant ^ ".t"))
   | Value { label; field; own; default; layered; _ } ->
-      let ty = Lower_fields.carrier t field in
+      let ty = Lower_fields.value_ty t ~maps field in
       let ty = if Option.is_some own && not default then Ir.Option ty else ty in
       let ty = if layered then Ir.Option ty else ty in
       ((if t.labels then Lab label else Pos), ty)
@@ -1102,13 +1116,15 @@ let step_fn ~step ~within fty =
          ]
          @ List.map pass consumer ))
 
-let fold_steps (t : Target.t) (plan : Plan.t) (f : Parts.resolved) =
+let fold_steps (t : Target.t) ~maps (plan : Plan.t) (f : Parts.resolved) =
   let step = Parts.step_of f.name in
   let within = step ^ "_within" in
   let buf = var "buf" Window and length = var "length" (Rep Int) in
   let off = var "off" (Rep Int) and len = var "len" (Rep Int) in
   let r = var "r" Window in
-  let fty = Ir.Fun ((Pos, Poly "a") :: List.map (arg_ty t) f.args, Poly "a") in
+  let fty =
+    Ir.Fun ((Pos, Poly "a") :: List.map (arg_ty t ~maps) f.args, Poly "a")
+  in
   let init, fv, invalid, consumer = consumer fty in
   let reject = Ir.Apply (Var invalid, [ (Pos, Var init) ]) in
   let walk =
