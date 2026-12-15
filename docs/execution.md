@@ -340,6 +340,14 @@ a trace whose kind of packet changes from frame to frame, a mispredicted
 branch of one frame then leaves the next frame's choices waiting for no load
 of the index or of the frame.
 
+The fold over records back to back (`fold_step_seq`) walks a record where
+the last one ended, two records an iteration. On OxCaml, where the walk of a
+record starts with the bound test of its first bytes, the loop runs while
+that many bytes are left, and the walk takes the test as made: a whole
+packet stream is tested once per record for its header, not once for the
+loop and once for the header. Bytes left that are fewer are the record the
+walk refuses at the cursor.
+
 The module also has the views of its codec. `check buf ~off` answers `Ok`
 of a view, the record's buffer and offset, for a record it accepts, and the
 codec's error otherwise, as `View.check` does. Its walk, `check'`, is

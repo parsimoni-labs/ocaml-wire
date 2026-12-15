@@ -154,7 +154,7 @@ make bench-apps-rust      # needs cargo; fetches the crates the first time
 Instructions / cycles per item, the median of five runs of `make
 bench-apps-count BENCH_SWITCHES=oxcaml:5.4.0-ox9 BENCH_APPS_COUNT=1000000`,
 on inputs of 1,000,000 items. The host is an ARM64 Mac (Apple M5 Max, 18
-cores), and its load average stayed between 7 and 23. The OCaml rows build
+cores), and its load average stayed between 5 and 23. The OCaml rows build
 with OCaml 5.4.1 and `-inline 50` and with OxCaml 5.4.0+ox (switch
 `5.4.0-ox9`) and `-O4`, each on every unit as [the sweep](#compiler-flags)
 picks them. The Rust rows build with rustc 1.94.1 and the crates
@@ -174,7 +174,7 @@ instructions do not.
 | ccsds_primary_header 0.15 | 22.0 / 11.2 | - | - | 40.3 / 16.4 | - |
 | gaia-ccsds-c2a 1.2 | 19.0 / 10.3 | - | - | 43.3 / 17.1 | - |
 | chronus-gateway 1.0.0-rc.1 + spacepackets 0.19 | - | 357 / 131 | 6.2 / 15.5 | - | 355 / 61.7 |
-| wire.ocaml, OxCaml target | 37.8 / 12.4 | 629 / 191 | 3.5 / 13.3 | 80.0 / 18.8 | 580 / 73.9 |
+| wire.ocaml, OxCaml target | 34.6 / 12.3 | 629 / 191 | 3.5 / 13.3 | 80.0 / 18.8 | 580 / 73.9 |
 | wire.ocaml, OCaml | 89.1 / 21.4 | 1093 / 204 | 46.5 / 39.6 | 170 / 31.3 | 1600 / 214 |
 | Wire.Codec, OxCaml | 255 / 32.3 | 2791 / 430 | 505 / 250 | 484 / 67.3 | 5080 / 744 |
 | Wire.Codec, OCaml | 312 / 42.8 | 3043 / 512 | 765 / 433 | 555 / 82.9 | 6034 / 954 |
@@ -225,7 +225,7 @@ instructions on the path a well-formed item takes:
 
 | Workload | Crate row | Instructions per item, crate / OxCaml | Loop, crate / OxCaml |
 | --- | --- | ---: | ---: |
-| `routing` | `gaia-ccsds-c2a` 1.2 | 19.0 / 37.8 | 19 / 36 and 39 by turns |
+| `routing` | `gaia-ccsds-c2a` 1.2 | 19.0 / 34.6 | 19 / 33 and 36 by turns |
 | `routing_write` | `ccsds_primary_header` 0.15 | 40.3 / 80.0 | 40 / 80 |
 | `gateway` | `chronus-gateway` + `spacepackets` | 357 / 629 per frame | 22 / 39 per packet |
 | `gateway_write` | `chronus-gateway` + `spacepackets` | 355 / 580 per frame | 21 / 34 per packet |
@@ -244,7 +244,7 @@ the open OxCaml issue of each compiler item where one exists:
 
 | Workload | Instructions per item beyond the crate's loop, and the issue |
 | --- | --- |
-| `routing` | the APID read with a 32-bit `ldrsw`, then `rev`, `sxtw`, `lsr` and a mask, where the crate loads its two bytes and masks one, 2: no issue yet; the APID tagged for its index into the table (`orr`, `add`), 2: tagging; the 11-bit APID's index into the 2048-entry table checked against the length read from the table's header (`ldur`, `lsl`, `lsr`, `cmp`, `b.hs`), 5: oxcaml/oxcaml#2436; the data length read with `ldursw`, `rev` and a mask where the crate uses `ldrh` and `rev16`, 1; the bytes left tested once for the header and once for the data field, then the offset against the end, with an extra `b` on the back edge, where the crate tests the end of the data field and the next header, 5: oxcaml/oxcaml#8177 for the `b`; the count's address computed apart, 1, and the `dmb ishld` before its store, 1: the runtime; the poll (`ldr`, `cmp`, `b.ls`), 3 every second packet: the runtime |
+| `routing` | the APID read with a 32-bit `ldrsw`, then `rev`, `asr` and a mask, where the crate loads its two bytes and masks one, 1; the APID tagged for its index into the table (`orr`, `add`), 2: tagging; the 11-bit APID's index into the 2048-entry table checked against the length read from the table's header (`ldur`, `lsl`, `lsr`, `cmp`, `b.hs`), 5: oxcaml/oxcaml#2436; the data length read with `ldursw`, `rev` and a mask where the crate uses `ldrh` and `rev16`, 1; the bytes left after the header computed for the data field's test (`sub`, `sub`), then the next offset tested against the last one a header fits at, which is the header's bound test, with an extra `b` on the back edge, where the crate tests the end of the data field and the next header, 3: oxcaml/oxcaml#8177 for the `b`; the count's address computed apart, 1, and the `dmb ishld` before its store, 1: the runtime; the poll (`ldr`, `cmp`, `b.ls`), 3 every second packet: the runtime |
 | `routing_write` | the route table address reloaded (`adrp`, `add`, `ldr`), 3: oxcaml/oxcaml#8175; the 11-bit APID's index into the 2048-entry table checked, 3: oxcaml/oxcaml#2436; the offset untagged, then added to the buffer for the loads, 2: oxcaml/oxcaml#8171; the frame test of `check` on a signed offset, with `length - size` computed again, 5: oxcaml/oxcaml#8175 for the subtraction; the APID tagged, 1; an extra `b` on the back edge, 1: oxcaml/oxcaml#8177; the poll, 3, and the `dmb ishld` before the count's store, 1: the runtime; the output's length read again for each write's frame test (`ldur`, `lsl`, `lsr`, `lsl`, `sub`, `add`, `ldrb`, `sub`), 8, and that test, with `off < 0` tested again after the read's check of the same offset, 4: oxcaml/oxcaml#8175 and oxcaml/oxcaml#8182; the range test of the APID and the sequence count, which LLVM proves, 5: oxcaml/oxcaml#2436; the 32-bit store's swap as `rev x` then `asr #32`, 1, and `uxth` after `rev16`, 1: oxcaml/oxcaml#8184; the data length tagged then untagged for its store, 3: oxcaml/oxcaml#8173; the APID and the count untagged for the header word, 2: tagging |
 | `gateway` | per packet, the FNV prime and basis rebuilt by `mov`/`movk`, 8: oxcaml/oxcaml#8183 and oxcaml/oxcaml#8175; the `ok` flag of the `while` taken through `cset` and `cbnz` twice, 4, and the `or #1` of `hash_int` on a tagged `int`, 2: no issue yet; the poll, 3: the runtime |
 | `gateway_write` | per packet, the range test of the APID and the count the loop masks, 5: oxcaml/oxcaml#2436; the 32-bit store's swap, 1: oxcaml/oxcaml#8184; APID and count masked and untagged from the tagged packet number, 4: tagging; `off + 70` and the frame end recomputed, 1: oxcaml/oxcaml#8175; the poll, 3: the runtime. Per frame, the range test of the four computed header fields `encode` makes, 8: oxcaml/oxcaml#2436 |
