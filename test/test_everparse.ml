@@ -93,6 +93,35 @@ let test_casetype () =
     (contains ~sub:"switch (key)" output);
   Alcotest.(check bool) "public name is D" true (contains ~sub:"} D;" output)
 
+(* The wrapper of a single-element array over [D] names [D], so it comes after
+   the declaration of [D] in the module, not at its top: 3D resolves a name
+   only after its declaration. *)
+let test_helper_after_what_it_names () =
+  let d_casetype =
+    casetype_decl "_D"
+      [ param "key" uint32 ]
+      uint32
+      [ decl_case 1 uint16; decl_case 2 uint32 ]
+  in
+  let f_length = field "length" uint32 and f_key = field "key" uint32 in
+  let s =
+    struct_ "S"
+      [
+        f_length;
+        f_key;
+        field "pl"
+          (nested ~size:(field_ref f_length)
+             (apply (type_ref "D") [ field_ref f_key ]));
+      ]
+  in
+  let output = to_3d (module_ [ d_casetype; typedef ~entrypoint:true s ]) in
+  let at sub =
+    fst (Re.Group.offset (Re.exec (Re.compile (Re.str sub)) output) 0)
+  in
+  Alcotest.(check bool)
+    "the wrapper follows D" true
+    (at "} D;" < at "typedef struct WireSe_apD_key")
+
 let test_casetype_enum_tag_labels () =
   (* On an enum tag, EverParse requires each case label to be the enum constant
      name, not the raw integer. *)
@@ -1485,6 +1514,8 @@ let suite =
       Alcotest.test_case "generation: field dependence" `Quick
         test_field_dependence;
       Alcotest.test_case "generation: casetype" `Quick test_casetype;
+      Alcotest.test_case "generation: a helper follows what it names" `Quick
+        test_helper_after_what_it_names;
       Alcotest.test_case "generation: casetype enum-tag labels" `Quick
         test_casetype_enum_tag_labels;
       Alcotest.test_case "generation: wide casetype index error" `Quick
