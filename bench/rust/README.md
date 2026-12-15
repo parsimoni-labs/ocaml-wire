@@ -88,12 +88,13 @@ divides the difference by 20, so the process's fixed costs drop out. The cycles 
 with the load and the core a row lands on, the instructions do not.
 
 The numbers below are the median of five such counts with the defaults,
-200,000 packets per corpus, taken one after another on an Apple M5 Max (18 cores, macOS 27.3) shared with other work: a load average
-of 45 to 55 for the Rust rows and 25 to 31 for the OCaml ones. rustc 1.94.1
-with etherparse 0.21.0, smoltcp 0.14.0 and pnet_packet 0.35.0, as
-`cargo/Cargo.lock` pins them; OCaml 5.4.1 without flambda, with `-inline 50`
-on every unit (`bench/README.md`, Compiler flags). The rows on OCaml with
-flambda, on OxCaml and in EverParse C were not counted in this run. The
+200,000 packets per corpus, taken one after another on an Apple M5 Max (18
+cores, macOS 27.3) shared with other work, under a load average of 9 to 16.
+rustc 1.94.1 with etherparse 0.21.0, smoltcp 0.14.0 and pnet_packet 0.35.0,
+as `cargo/Cargo.lock` pins them; OCaml 5.4.1 without flambda, with `-inline
+50`, and OxCaml 5.4.0+ox with `-O4`, on every unit (`bench/README.md`,
+Compiler flags). A row counted on OxCaml says so after its name. The rows on
+OCaml with flambda and in EverParse C were not counted in this run. The
 corpora are deterministic: `bench.exe corpus DIR 200000` writes them with
 these SHA-256 digests.
 
@@ -109,21 +110,34 @@ Instructions / cycles per packet, ordered by the instructions on
 
 | Row | fixed64 random | fixed64 sorted | mix128 random | mix128 sorted |
 | --- | ---: | ---: | ---: | ---: |
-| wire.rust selected outputs | 66.1 / 23.6 | 66.4 / 17.3 | 65.1 / 24.4 | 65.0 / 15.7 |
-| wire.rust, linked headers | 69.0 / 23.9 | 68.9 / 17.8 | 67.3 / 24.4 | 67.5 / 14.8 |
-| smoltcp 0.14 | 82.1 / 30.4 | 82.3 / 22.7 | 80.8 / 30.5 | 80.4 / 16.9 |
-| pnet_packet 0.35 | 114 / 32.7 | 114 / 25.9 | 110 / 32.6 | 110 / 21.7 |
-| etherparse 0.21 | 129 / 32.4 | 129 / 26.5 | 126 / 32.8 | 126 / 21.1 |
-| wire.ocaml View.check/view, linked headers | 196 / 52.0 | 197 / 45.5 | 194 / 55.0 | 194 / 39.7 |
-| wire.ocaml fold, selected fields | 341 / 84.1 | 342 / 77.3 | 330 / 84.7 | 330 / 65.4 |
-| Wire.Codec check/read, linked headers | 727 / 136 | 727 / 130 | 714 / 137 | 714 / 115 |
-| Wire.Codec stack check/sub/read | 1692 / 337 | 1692 / 336 | 1645 / 336 | 1644 / 312 |
-| Wire.Codec stack decode | 1894 / 425 | 1893 / 398 | 1952 / 454 | 1950 / 414 |
+| wire.rust selected outputs | 63.4 / 19.8 | 63.3 / 15.3 | 62.2 / 20.9 | 62.1 / 11.9 |
+| wire.rust, linked headers | 68.0 / 22.6 | 68.0 / 16.5 | 66.2 / 19.1 | 66.6 / 13.1 |
+| wire.ocaml fold, selected fields, OxCaml | 72.2 / 22.0 | 72.3 / 17.3 | 70.9 / 23.9 | 70.9 / 12.1 |
+| smoltcp 0.14 | 82.4 / 26.1 | 82.2 / 20.9 | 80.5 / 28.6 | 80.1 / 13.9 |
+| pnet_packet 0.35 | 113 / 30.2 | 114 / 24.7 | 110 / 30.7 | 110 / 17.1 |
+| etherparse 0.21 | 129 / 29.5 | 129 / 25.0 | 126 / 31.2 | 126 / 18.1 |
+| wire.ocaml View.check/view, linked headers, OxCaml | 193 / 46.5 | 193 / 42.6 | 182 / 47.0 | 182 / 24.3 |
+| wire.ocaml View.check/view, linked headers | 293 / 61.5 | 292 / 52.3 | 284 / 67.7 | 283 / 45.3 |
+| wire.ocaml fold, selected fields | 341 / 79.5 | 340 / 75.3 | 329 / 79.4 | 329 / 65.9 |
+| Wire.Codec check/read, linked headers, OxCaml | 936 / 157 | 936 / 145 | 884 / 147 | 884 / 126 |
+| Wire.Codec check/read, linked headers | 1034 / 194 | 1034 / 180 | 970 / 183 | 970 / 170 |
+| Wire.Codec stack decode, OxCaml | 1785 / 406 | 1784 / 396 | 1835 / 428 | 1833 / 377 |
+| Wire.Codec stack decode | 1893 / 372 | 1893 / 366 | 1956 / 414 | 1956 / 337 |
+| Wire.Codec stack check/sub/read, OxCaml | 2587 / 447 | 2586 / 428 | 2540 / 446 | 2540 / 406 |
+| Wire.Codec stack check/sub/read | 2925 / 507 | 2925 / 453 | 2882 / 511 | 2882 / 499 |
 
 Every row gave checksum `886803207481188` on both `fixed64` corpora and
 `836859001324973` on both `mix128` corpora. A row spends the same
 instructions on the random and the sorted order of a family; the sorted
 order saves cycles where the branches on the kind of packet predict. The
-five counts of a row spread over at most 2.4% of its instructions on this
-host, so a difference of a few instructions between two rows is within
-that spread.
+five counts of a row spread over at most 2% of its instructions and up to
+60% of its cycles on this host, so a difference of a few instructions
+between two rows is within that spread.
+
+On OxCaml, the fold of the module `Wire_ocaml` generates spends fewer
+instructions and cycles per packet than each of the three crates on every
+corpus. On `mix128-sorted` the five cycle counts of the fold and of
+smoltcp overlap (9.2 to 15.8, 13.0 to 14.9). In a run of the same counts
+under a load average of 15 to 25, the fold's median there was the higher,
+13.7 against 13.1. The two generated Rust rows spend fewer instructions and
+cycles than each crate on every corpus.
