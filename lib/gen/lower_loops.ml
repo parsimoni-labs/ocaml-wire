@@ -53,23 +53,30 @@ type consumer = {
   plan : Plan.t;
   selected : Plan.output list;  (** The outputs its walk binds. *)
   params : (Ir.label * Ir.ty) list;  (** What [f] takes after [acc]. *)
-  args : W.w -> (Ir.label * Ir.t) list;  (** Those values, where it accepts. *)
+  args : C.shared list -> W.w -> (Ir.label * Ir.t) list;
+      (** Those values, where it accepts, of the views bound there. *)
   fold : bool;
       (** A fold, whose steps {!Lower_check.fold_steps} writes, rather than a
           reduction. *)
+  views : C.shared list;  (** The views it hands out again. *)
 }
 
 let fty c : Ir.ty = Fun ((Pos, Poly "a") :: c.params, Poly "a")
 
+(* The [f] a walk takes: the caller's, with the views it hands out again. *)
+let walk_fty c = C.walk_fty (fty c) c.views
+
 let of_fold (t : Target.t) ~maps plan (f : Parts.resolved) =
+  let views = C.shared t f in
   {
     name = f.name;
     step = Parts.step_of f.name;
     plan;
     selected = f.selected;
     params = List.map (C.arg_ty t ~maps) f.args;
-    args = (fun w -> List.map (C.arg t w) f.args);
+    args = (fun views w -> List.map (C.arg t ~views w) f.args);
     fold = true;
+    views;
   }
 
 (* A reduction's walks hand [f] the fields its expressions read, as [int]s
@@ -85,19 +92,21 @@ let of_reduce plan ((r : Parts.reduce), fields) =
         (fun (_, ((f : Plan.field), _)) -> (Ir.Lab f.label, Ir.Rep Int))
         fields;
     args =
-      (fun w ->
+      (fun _ w ->
         List.map
           (fun (_, ((f : Plan.field), o)) ->
             ( Ir.Lab f.label,
               W.conv ~from:(W.values_rep w) ~into:Int (W.output_value w o) ))
           fields);
     fold = false;
+    views = [];
   }
 
 (* The consumer of a walk: [init], [f], [invalid] and the arguments that
    pass them on. *)
 let consumer c =
-  let init = var "init" (Poly "a") and f = var "f" (fty c) in
+  let init = var "init" (Poly "a") in
+  let f = var "f" (walk_fty c) in
   let invalid = var "invalid" (Fun ([ (Pos, Poly "a") ], Poly "a")) in
   (init, f, invalid)
 
@@ -120,7 +129,8 @@ let record ?(ahead = []) ?origin (t : Target.t) c ~win ~limit ~known ~fail
   in
   given ahead body
 
-let apply c ~f ~init w : Ir.t = Apply (Var f, (Pos, init) :: c.args w)
+let apply c ~f ~init w =
+  C.apply_f ~f c.views (fun views -> (Pos, init) :: c.args views w)
 
 (* [acc] set to the walk of the record of [limit] bytes at [at] in [buf],
    [known] of them in the buffer. [at] is bound first: the local functions
@@ -796,7 +806,7 @@ let seq_boxed_step (t : Target.t) c ~buf ~refused ~f ~next ~length ~acc ~cursor
 
 let seq_boxed (t : Target.t) c =
   let buf = var "buf" Window and refused = var "refused" (Ref (Rep Int)) in
-  let init = var "init" (Poly "a") and f = var "f" (fty c) in
+  let init = var "init" (Poly "a") and f = var "f" (walk_fty c) in
   let next = var "next" (Rep Int) and length = var "length" (Rep Int) in
   let acc = var "acc" (Poly "a") and cursor = var "cursor" (Rep Int) in
   let step = seq_boxed_step t c ~buf ~refused ~f ~next ~length ~acc ~cursor in
@@ -865,7 +875,7 @@ let seq_unboxed_step (t : Target.t) c ~buf ~f ~length ~acc ~cursor ~known =
    cursor. *)
 let seq_unboxed (t : Target.t) c =
   let buf = var "buf" Window and refused = var "refused" (Ref (Rep Int)) in
-  let init = var "init" (Poly "a") and f = var "f" (fty c) in
+  let init = var "init" (Poly "a") and f = var "f" (walk_fty c) in
   let length = var "length" (Rep t.pos) and last = var "last" (Rep t.pos) in
   let acc = var "acc" (Poly "a") and cursor = var "cursor" (Rep t.pos) in
   let known =
@@ -1423,7 +1433,7 @@ let fold_back ~walk ~buf n =
 
 (* The fold of records of variable size back to back, up to the first it
    refuses. *)
-let fold_seq c ~buf ~init ~f =
+let fold_seq c ~buf ~init ~(f : Ir.t) =
   let refused = var "refused" (Ref (Rep Int)) in
   let acc = var "acc" (Poly "a") in
   let at = Ir.Get (Var refused, "contents") in
@@ -1438,7 +1448,7 @@ let fold_seq c ~buf ~init ~f =
                 (Pos, Var buf);
                 (Lab "refused", Var refused);
                 (Lab "init", Var init);
-                (Lab "f", Var f);
+                (Lab "f", f);
               ] ),
           If
             ( icmp Lt at (int Int 0),
@@ -1555,12 +1565,14 @@ let fold_fn c ~modname ~size =
   let offs_o = var "offs" (Option (Array (Rep Int))) in
   let lens_o = var "lens" (Option (Array (Rep Int))) in
   let invalid_o = var "invalid" (Option fun_a) in
+  let walk_f = C.walk_f f c.views in
   let walk name args invalid =
     Ir.Call
       ( c.step ^ "_" ^ name,
         ((Ir.Pos, Ir.Var buf) :: args)
-        @ [ (Lab "init", Var init); (Lab "f", Var f); (Lab "invalid", invalid) ]
-      )
+        @ [
+            (Lab "init", Var init); (Lab "f", walk_f); (Lab "invalid", invalid);
+          ] )
   in
   let with_invalid ~refusal k =
     let v = var "invalid" fun_a in
@@ -1570,10 +1582,11 @@ let fold_fn c ~modname ~size =
           ("Some", [ v ], ok (k (Ir.Var v))); ("None", [], ok (k (stop refusal)));
         ] )
   in
-  let back = fold_placed c ~fold ~size ~buf ~init ~f ~walk ~invalid_o in
+  let back = fold_placed c ~fold ~size ~buf ~init ~f:walk_f ~walk ~invalid_o in
   let slots = fold_slots ~fold ~buf ~walk ~with_invalid in
   let frames = fold_frames ~buf ~walk ~with_invalid in
   let body = placement ~fold ~stride_o ~offs_o ~lens_o ~slots ~frames ~back in
+  let body = List.fold_right (C.with_views ~buf) c.views body in
   fn c.name ~attrs:[ Inline ] ~doc:(fold_doc c.name)
     [
       (Opt "stride", stride_o);

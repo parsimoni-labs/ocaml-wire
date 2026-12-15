@@ -19,7 +19,8 @@ let rec size (e : Ir.t) =
   | While (a, b)
   | Let (_, a, b)
   | Mut (_, a, b)
-  | Let_tuple (_, a, b) ->
+  | Let_tuple (_, a, b)
+  | Set_field (a, _, b) ->
       sum [ a; b ]
   | Checked (_, _, a, b, c) | If (a, b, c) -> sum [ a; b; c ]
   | Load _ -> 1
@@ -63,6 +64,7 @@ let children (e : Ir.t) : Ir.t list =
   | Let (_, a, b)
   | Mut (_, a, b)
   | Let_tuple (_, a, b)
+  | Set_field (a, _, b)
   | Join { body = a; in_ = b; _ }
   | Catch { body = a; handler = b; _ } ->
       [ a; b ]
@@ -150,6 +152,7 @@ let map f (e : Ir.t) : Ir.t =
   | Tuple es -> Tuple (l es)
   | Let_tuple (xs, a, b) -> Let_tuple (xs, f a, f b)
   | Get (a, n) -> Get (f a, n)
+  | Set_field (a, n, b) -> Set_field (f a, n, f b)
   | Err { at; field; error } ->
       let error : Ir.error =
         match error with

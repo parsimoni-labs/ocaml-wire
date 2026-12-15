@@ -410,7 +410,7 @@ table (`make bench-apps-count`). OCaml with flambda is not measured.
 | wire.rust | 41 | 84 | 167 | 20.8 | 122 / 51.9 |
 | itchy 0.3.4 + wire.rust OUCH | 42 | 125 | 208 | 36.0 | 362 / 99.2 |
 | wire.ocaml, OCaml 5.4.1 | 41 | 125 | 167 | 26.4 | 255 / 143 |
-| wire.ocaml, OxCaml target | 42 | 416 | 709 | 49.0 | 210 / 158 |
+| wire.ocaml, OxCaml target | 42 | 416 | 709 | 49.0 | 201 / 191 |
 | Wire.Codec, OCaml 5.4.1 | 83 | 250 | 375 | 225 | 4962 / 1204 |
 | Wire.Codec, OxCaml | 125 | 459 | 875 | 194 | 4598 / 1099 |
 
@@ -418,7 +418,13 @@ Every row gave `messages=10000000 events=6 live=29998
 book=1054d269ccb98f54 orders=151232 out=0dcfd2997b34bf1b trades=200292
 volume=73139011` on the 10M messages, and `messages=1000000 events=6
 live=27122 book=37dc572f5cb3a809 orders=15270 out=3a9780dc208a9849
-trades=20065 volume=7314430` on the 1M messages counted. The clock's floor
+trades=20065 volume=7314430` on the 1M messages counted. The OxCaml row's
+instructions and cycles are those of its fold handing each case a view made
+once a call ([docs/execution.md](../docs/execution.md#generated-code)),
+counted five times interleaved with the fold that allocated the view of each
+message, 209.6 / 189.2, at a load average of 15 to 24; its other columns are
+those of the allocating fold. At a load average of 28 to 46, twelve latency
+runs of each, interleaved, did not separate the two folds' p99 nor p99.9. The clock's floor
 read 0 on every row but `itchy`'s, 41 ns there. A median of 41 or 42 ns is
 one tick. The generated Rust, `itchy` and the generated OCaml on both
 compilers turn the median message around within one tick, under the 100 ns
@@ -430,12 +436,12 @@ The generated Rust spends 3.0 times fewer instructions per message than
 `itchy`, which copies each 8 KiB of the stream into its own buffer, parses
 with nom, builds a `Message` of 72 bytes and validates each alpha field as
 UTF-8. The generated OCaml spends 2.1 times the generated Rust's
-instructions on OCaml 5.4.1 and 1.7 times on OxCaml. `Wire.Codec` spends 38
+instructions on OCaml 5.4.1 and 1.6 times on OxCaml. `Wire.Codec` spends 38
 to 41 times as many: `View.get`
 of a union decodes the case into an OCaml record, its stock a fresh string
 and its order reference a boxed `int64`, where the generated module's
 accessors read the view in place. On OxCaml the generated module spends
-0.58 times the instructions of `itchy` and 1.6 times its cycles.
+0.56 times the instructions of `itchy`.
 
 ## Cross-language headers (`bench/rust/`)
 

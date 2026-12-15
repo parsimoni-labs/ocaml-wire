@@ -251,7 +251,11 @@ the tag is the constant the case fixes, and each check folds to what it
 tests for that tag. ITCH's length check compares the length against a chain
 of ten `if`s on the message type, and is `length = 36` in the case of an Add
 Order. The enum check disappears there, and the branch on the message type
-is the first test after the loads. Only the default case, which no constant fixes, keeps both
+is the first test after the loads. A `match` on the message type in place of
+the chain, which OxCaml compiles to a jump table, counted 9.4 instructions
+more per message on the ITCH feed of `bench/apps` (208.2 against 198.8),
+where the chain's first two tests, Add Order and Order Delete, select 72% of
+the messages. Only the default case, which no constant fixes, keeps both
 checks as the codec states them. The walks that name the failing field keep
 the codec's order.
 
@@ -302,6 +306,23 @@ ROW`, two runs each, `f` taking its fields positionally counts 397.0 and
 5.4.0-ox9, and labelled 397.1 and 396.6, and 94.0 and 93.6. The interpreted
 fold's fields are a list, a value, which cannot carry labels; the Rust
 closure takes them positionally, as Rust has no labels.
+
+`f` takes a casetype's case as the constructor of its variant, with the view
+of the case's record inside, as `~body:(Body.Add_order v)` in the module of
+an ITCH message. On OCaml the walk allocates the constructor and the view for
+each record it accepts, five words. On OxCaml `f` takes the case `local`
+(`f:('a -> body:Body.t @ local -> 'a)`), so that it keeps neither: `fold`
+makes one view and the constructor of each case around it once a call, and
+the walk sets the view's offset and hands `f` the constructor of the case
+the record selects, allocating nothing per record. The views of those cases
+are of one type with a mutable offset, each case module's `t` the first
+one's in the implementation and abstract in the interface. On the ITCH feed
+of `bench/apps` the OxCaml row spends 201.3 instructions per message, from
+209.6 with the views allocated (`bench/count.sh`, 1,000,000 messages, five
+runs each, interleaved). A view on the stack instead, `stack_` allocated for
+each message, counted 217.4: OxCaml keeps the stack's pointer in the domain
+state, so each allocation loads and stores it, and the loop saves it before
+the handler's call, reloads it after, and restores it at its back edge.
 
 The interpreted form has the same concepts under the same names, so code
 written against a generated module's views runs on `View` once a

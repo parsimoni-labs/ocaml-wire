@@ -245,7 +245,7 @@ let rec borrows m (t : Ir.ty) =
   | Slice | Window | Array _ -> true
   | Fixed (_, t) -> borrows m t
   | Named n -> borrowed m n
-  | Option t | List t | Ref t -> borrows m t
+  | Option t | List t | Ref t | Local t -> borrows m t
   | Tuple l -> List.exists (borrows m) l
   | Result (a, b) -> borrows m a || borrows m b
   | Rep _ | Bool | Unit | Carrier _ | String | Poly _ | Fun _ | Lanes _ | Err ->
@@ -399,6 +399,7 @@ let rec ty m ~lt ~top (t : Ir.ty) =
   | Array (Rep Int) -> Fmt.str "&%s [usize]" lt
   | Array t -> Fmt.str "&%s [%s]" lt (ty' t)
   | Ref t -> Fmt.str "&mut %s" (ty' t)
+  | Local t -> ty' t
   | Option t -> Fmt.str "Option<%s>" (ty' t)
   | List t -> Fmt.str "Vec<%s>" (ty' t)
   | Tuple [] -> "()"
@@ -419,7 +420,7 @@ let rec ty m ~lt ~top (t : Ir.ty) =
 let rec polys (t : Ir.ty) =
   match t with
   | Poly s -> [ String.uppercase_ascii s ]
-  | Array t | Ref t | Option t | List t -> polys t
+  | Array t | Ref t | Option t | List t | Local t -> polys t
   | Tuple l -> List.concat_map polys l
   | Result (a, b) -> polys a @ polys b
   | Fun (args, r) -> List.concat_map (fun (_, t) -> polys t) args @ polys r
@@ -1860,7 +1861,7 @@ and item m b ind = function
       doc b ind ~prefix:"///" d;
       out b ind "pub type %s%s = %s;" (type_name name) (lifetime m name)
         (ty m ~lt:"'a" ~top:false def)
-  | Record { name; fields; pp = _; abstract; doc = d } ->
+  | Record { name; fields; abstract; doc = d; _ } ->
       record m b ind ~name ~fields ~abstract ~doc:d;
       if is_view m name then check m b ind ~name ~fields
   | Variant { name; cases; doc = d } -> variant m b ind ~name ~cases ~doc:d

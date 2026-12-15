@@ -676,6 +676,34 @@ let map_bindings target ~maps plans =
          scalars p.nodes @ List.map (fun (sw : switch) -> sw.tag) p.switches)
        plans)
 
+(* The view of the record [r] of [w]: on OxCaml, the views [w]'s folds hand
+   out again are of the first one's type, their offset mutable. *)
+let record_view (target : Target.t) (w : Parts.walk) ~head (r : Records.record)
+    =
+  let t = w.views in
+  let handed = Lower_check.handed_modules target w.folds in
+  let first =
+    List.find_map
+      (fun (r : Records.record) ->
+        match r.module_name with
+        | Some m when List.mem m handed -> Some m
+        | _ -> None)
+      t.records
+  in
+  match
+    ( view_type ~target ~head ~stop:(Records.carries_stop t r) ~inputs:[],
+      r.module_name,
+      first )
+  with
+  | Ir.Record v, Some m, Some first when List.mem m handed ->
+      Ir.Record
+        {
+          v with
+          mutable_ = [ "off" ];
+          same = (if m = first then None else Some (first ^ ".t"));
+        }
+  | v, _, _ -> v
+
 (* The types of the views of [d]: each record a field holds in a module of
    its own, with the maps its fields call, its members and its values',
    then the root's, with the type of its values. *)
@@ -695,8 +723,7 @@ let view_types (target : Target.t) ~maps ~vals (Decl.T { parts; _ }) =
         let ty, members = of_module r.module_name in
         Ir.Sub
           ( Option.get r.module_name,
-            view_type ~target ~head:(head r) ~stop:(Records.carries_stop t r)
-              ~inputs:[]
+            record_view target w ~head:(head r) r
             :: map_bindings target ~maps [ r.plan ]
             @ (match r.fixed_size with
               | Some _ -> []
@@ -746,6 +773,8 @@ let types ?left (target : Target.t) (Decl.T { parts; codec; _ } as d) =
                   fields;
               pp = true;
               abstract = false;
+              mutable_ = [];
+              same = None;
               doc =
                 (if target.rustdoc then
                    Fmt.str "The records of `%s`, decoded." plan.record

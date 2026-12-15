@@ -280,6 +280,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
   iteration: 97.0 instructions per packet on the flow fold, from 106.3
   (#694, @samoht)
 
+- On OxCaml, the generated fold hands `f` a casetype's case `local`, the view
+  of its record made once a call, and allocates nothing per record: 201.3
+  instructions per message on the ITCH handler, from 209.6 (#694, @samoht)
+
 ### Fixed
 
 - `View.check` and `Codec.decode` select the case of a `casetype` by its tag's
