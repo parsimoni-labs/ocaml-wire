@@ -267,6 +267,47 @@ let test_raising () =
     (raised (fun () ->
          G_kind_sized.fold buf ~init:() ~f:(fun () ~kind:_ ~len:_ ~port:_ -> ())))
 
+(* The size of the body of the union [mapped_cases] holds, by its tag. *)
+let msg_size = function 1 -> 2 | 2 -> 4 | _ -> 1
+
+(* A tag often one a case claims, a lookup often in its bound, and a length
+   often one that fits, where the body ends; a default's byte [0xff], which
+   its map's decoder raises on, only where [raising]. *)
+let cases_fix ~raising buf ~off ~room =
+  if room > 0 && Random.State.int rand 4 > 0 then
+    Bytes.set_uint8 buf off (Random.State.int rand 5);
+  let tag = if room > 0 then Bytes.get_uint8 buf off else 0 in
+  if room > 1 && tag = 3 && Random.State.int rand 4 > 0 then
+    Bytes.set_uint8 buf (off + 1) (Random.State.int rand 3);
+  if room > 1 && tag > 3 && Bytes.get_uint8 buf (off + 1) = 0xff && not raising
+  then Bytes.set_uint8 buf (off + 1) 0;
+  let at = off + 1 + msg_size tag in
+  if at < off + room && Random.State.bool rand then
+    Bytes.set_uint8 buf at (Random.State.int rand (max 1 (off + room - at)))
+
+(* The union's bodies under maps [~maps] does not name: each is its value on
+   the wire, and an error names it by the union's field, as the codec
+   does. *)
+let test_unmapped_cases () =
+  let wire = function
+    | `Port n -> n
+    | `Addr a -> Int32.to_int a
+    | `Proto p -> ( match p with `Icmp -> 0 | `Tcp -> 1 | `Udp -> 2)
+    | `Other (_, k) -> k
+  in
+  variable Schemas.mapped_cases ~fix:(cases_fix ~raising:false)
+    ~decode:(fun buf ~off -> G_unmapped_cases.decode buf ~off)
+    ~encode:G_unmapped_cases.encode
+    ~check:(fun buf ~off -> G_unmapped_cases.check buf ~off)
+    ~show:(fun v ->
+      match G_unmapped_cases.msg v with
+      | Some (Case_1 n) -> string_of_int (UInt16.to_int n)
+      | Some (Case_2 a) -> string_of_int (SInt32.to_int a)
+      | Some (Case_3 p) | Some (Default (_, p)) ->
+          string_of_int (UInt8.to_int p)
+      | None -> "none")
+    ~expect:(fun (r : Schemas.mapped_cases) -> string_of_int (wire r.msg))
+
 (* The fold hands each field in its accessor's type: a field under a map is
    the value the map decodes, read in the walk that checks the record. *)
 let test_fold () =
@@ -375,6 +416,8 @@ let suite =
       Alcotest.test_case "maps under an option and in a held record" `Quick
         test_held;
       Alcotest.test_case "a map whose decoder raises" `Quick test_raising;
+      Alcotest.test_case "maps read on the wire in cases" `Quick
+        test_unmapped_cases;
       Alcotest.test_case "a fold through maps" `Quick test_fold;
       Alcotest.test_case "maps the module cannot call" `Quick test_refused;
       Alcotest.test_case "the module's source" `Quick test_source;

@@ -141,6 +141,11 @@
   (run ./gen.exe %{targets})))
 
 (rule
+ (targets g_unmapped_cases.ml g_unmapped_cases.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
  (targets g_defaults.ml g_defaults.mli)
  (action
   (run ./gen.exe %{targets})))
@@ -274,6 +279,7 @@
   g_mapped_held
   g_flags
   g_unmapped
+  g_unmapped_cases
   g_defaults
   g_signed
   g_packed

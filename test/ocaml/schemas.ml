@@ -388,6 +388,42 @@ let mapped_held =
         (Field.v "Inner" (codec mapped_inner) $ fun r -> r.inner);
       ]
 
+type msg =
+  [ `Port of int
+  | `Addr of int32
+  | `Proto of [ `Icmp | `Tcp | `Udp ]
+  | `Other of UInt8.t * int ]
+
+type mapped_cases = { tag : UInt8.t; msg : msg; rest : string }
+
+let msg_cases =
+  [
+    case ~index:(UInt8.v 1) u16be_int
+      ~inject:(fun n -> `Port n)
+      ~project:(function `Port n -> Some n | _ -> None);
+    case ~index:(UInt8.v 2) i32be_int
+      ~inject:(fun a -> `Addr a)
+      ~project:(function `Addr a -> Some a | _ -> None);
+    case ~index:(UInt8.v 3) proto_lookup
+      ~inject:(fun p -> `Proto p)
+      ~project:(function `Proto p -> Some p | _ -> None);
+    default raising_kind
+      ~inject:(fun t k -> `Other (t, k))
+      ~project:(function `Other (t, k) -> Some (t, k) | _ -> None);
+  ]
+
+let mapped_cases =
+  let tag = Field.v "Tag" uint8 and len = Field.v "Len" uint8 in
+  Codec.v "MappedCases"
+    (fun tag msg _ rest -> { tag; msg; rest })
+    Codec.
+      [
+        (tag $ fun r -> r.tag);
+        (Field.union "Msg" ~on:tag ~casetype:"Msg" msg_cases $ fun r -> r.msg);
+        (len $ fun r -> UInt8.v (String.length r.rest));
+        (Field.v "Rest" (byte_array ~size:(Field.ref len)) $ fun r -> r.rest);
+      ]
+
 type flags = {
   ack : bool;
   syn : bool;

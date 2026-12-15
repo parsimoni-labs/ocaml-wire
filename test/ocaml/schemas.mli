@@ -265,6 +265,19 @@ val mapped_held : mapped_held Codec.t
 (** [mapped_held] is a byte, an optional byte under {!raising_kind} present
     where the first is [1], then a {!mapped_inner}. *)
 
+type msg =
+  [ `Port of int
+  | `Addr of int32
+  | `Proto of [ `Icmp | `Tcp | `Udp ]
+  | `Other of UInt8.t * int ]
+
+type mapped_cases = { tag : UInt8.t; msg : msg; rest : string }
+
+val mapped_cases : mapped_cases Codec.t
+(** [mapped_cases] is a byte, a union on it whose bodies are under maps: a
+    16-bit and a 32-bit integer for 1 and 2, a lookup for 3, and a byte under
+    {!raising_kind} for any other tag; then a length and the bytes it counts. *)
+
 type flags = {
   ack : bool;
   syn : bool;
