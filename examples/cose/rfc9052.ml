@@ -41,10 +41,13 @@ let label =
           ~project:(function Text s -> Some s | Int _ -> None);
       ])
 
-let f_alg = Cbor.mem_opt "alg" (`Int 1) label
-let f_crit = Cbor.mem_opt "crit" (`Int 2) (Cbor.array ~non_empty:true label)
-let f_cty = Cbor.mem_opt "content_type" (`Int 3) label
-let f_kid = Cbor.mem_opt "kid" (`Int 4) Cbor.bytes
+let f_alg = Cbor.optional_mem "alg" (`Int 1) label
+
+let f_crit =
+  Cbor.optional_mem "crit" (`Int 2) (Cbor.array ~non_empty:true label)
+
+let f_cty = Cbor.optional_mem "content_type" (`Int 3) label
+let f_kid = Cbor.optional_mem "kid" (`Int 4) Cbor.bytes
 
 let f_iv =
   Cbor.(
@@ -109,8 +112,8 @@ let sign1_codec = Cbor.codec (Cbor.tag 18 sign1)
 (* COSE_Key_OKP: kty 1, crv -1, x -2, d -4 (RFC 9053 section 7.2). *)
 let f_kty = Cbor.mem "kty" (`Int 1) (Cbor.literal (`Int 1))
 let f_crv = Cbor.mem "crv" (`Int (-1)) label
-let f_x = Cbor.mem_opt "x" (`Int (-2)) Cbor.bytes
-let f_d = Cbor.mem_opt "d" (`Int (-4)) Cbor.bytes
+let f_x = Cbor.optional_mem "x" (`Int (-2)) Cbor.bytes
+let f_d = Cbor.optional_mem "d" (`Int (-4)) Cbor.bytes
 let f_key_others = Cbor.keep_unknown "others" label Cbor.any
 
 let key =

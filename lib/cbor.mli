@@ -86,14 +86,14 @@ val array : ?non_empty:bool -> 'a t -> 'a list t
 val elem : string -> 'a t -> 'a Field.t
 (** [elem name t] is the array entry [name: t]. *)
 
-val elem_opt : string -> 'a t -> 'a option Field.t
-(** [elem_opt name t] is the array entry [? name: t]. *)
+val optional_elem : string -> 'a t -> 'a option Field.t
+(** [optional_elem name t] is the array entry [? name: t]. *)
 
 val tuple : string -> 'f -> ('f, 'r, 'r) Codec.Defs.t -> 'r t
 (** [tuple name make fields] is the rule [name = [ fields ]] of the {!elem} and
-    {!elem_opt} entries [fields], in order. Raises [Invalid_argument] on no
-    entry, a field not made by {!elem} or {!elem_opt}, a repeated name, and an
-    optional entry that can also start the entries after it, which evercddl
+    {!optional_elem} entries [fields], in order. Raises [Invalid_argument] on no
+    entry, a field not made by {!elem} or {!optional_elem}, a repeated name, and
+    an optional entry that can also start the entries after it, which evercddl
     cannot split one way. *)
 
 (** {1:maps Maps} *)
@@ -105,8 +105,8 @@ val mem : string -> literal -> 'a t -> 'a Field.t
 (** [mem name k t] is the member [name] under the key [k], of type [t]. Raises
     [Invalid_argument] on a text key as {!val-literal} does. *)
 
-val mem_opt : string -> literal -> 'a t -> 'a option Field.t
-(** [mem_opt name k t] is the member [name] under the key [k], of type [t],
+val optional_mem : string -> literal -> 'a t -> 'a option Field.t
+(** [optional_mem name k t] is the member [name] under the key [k], of type [t],
     marked [?]. Raises [Invalid_argument] on a text key as {!val-literal} does.
 *)
 
@@ -130,8 +130,8 @@ val record : string -> 'f -> ('f, 'r, 'r) Codec.Defs.t -> 'r t
 (** [record name make fields] is the rule [name = { fields }] of the members
     [fields]. A key no member matches is refused unless a {!keep_unknown} member
     takes it. Raises [Invalid_argument] on a field not made by {!mem},
-    {!mem_opt}, {!exclusive} or {!keep_unknown}, a repeated name, two members
-    with one key, and more than one {!keep_unknown}. *)
+    {!optional_mem}, {!exclusive} or {!keep_unknown}, a repeated name, two
+    members with one key, and more than one {!keep_unknown}. *)
 
 (** {1:choices Choices} *)
 

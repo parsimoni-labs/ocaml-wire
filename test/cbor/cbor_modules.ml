@@ -41,12 +41,12 @@ let label =
       ])
 
 let header_map =
-  let f_alg = Cbor.mem_opt "alg" (`Int 1) label in
+  let f_alg = Cbor.optional_mem "alg" (`Int 1) label in
   let f_crit =
-    Cbor.mem_opt "crit" (`Int 2) (Cbor.array ~non_empty:true label)
+    Cbor.optional_mem "crit" (`Int 2) (Cbor.array ~non_empty:true label)
   in
-  let f_cty = Cbor.mem_opt "content_type" (`Int 3) label in
-  let f_kid = Cbor.mem_opt "kid" (`Int 4) Cbor.bytes in
+  let f_cty = Cbor.optional_mem "content_type" (`Int 3) label in
+  let f_kid = Cbor.optional_mem "kid" (`Int 4) Cbor.bytes in
   let f_iv =
     Cbor.(
       exclusive "iv"
@@ -114,8 +114,8 @@ type key = {
 let cose_key =
   let f_kty = Cbor.mem "kty" (`Int 1) (Cbor.literal (`Int 1)) in
   let f_crv = Cbor.mem "crv" (`Int (-1)) label in
-  let f_x = Cbor.mem_opt "x" (`Int (-2)) Cbor.bytes in
-  let f_d = Cbor.mem_opt "d" (`Int (-4)) Cbor.bytes in
+  let f_x = Cbor.optional_mem "x" (`Int (-2)) Cbor.bytes in
+  let f_d = Cbor.optional_mem "d" (`Int (-4)) Cbor.bytes in
   let f_rest = Cbor.keep_unknown "rest" label Cbor.any in
   Cbor.record "COSE_Key_OKP"
     (fun () crv x d rest -> { crv; x; d; rest })
@@ -179,7 +179,7 @@ let entries =
     Codec.
       [
         (Cbor.elem "a" Cbor.uint $ fun (a, _, _) -> a);
-        (Cbor.elem_opt "b" Cbor.text $ fun (_, b, _) -> b);
+        (Cbor.optional_elem "b" Cbor.text $ fun (_, b, _) -> b);
         (Cbor.elem "c" Cbor.bytes $ fun (_, _, c) -> c);
       ]
 
@@ -187,7 +187,7 @@ type members = { a : UInt64.t; b : string option; c : string }
 
 let members =
   let a = Cbor.mem "a" (`Int 1) Cbor.uint in
-  let b = Cbor.mem_opt "b" (`Int (-1)) Cbor.text in
+  let b = Cbor.optional_mem "b" (`Int (-1)) Cbor.text in
   let c = Cbor.mem "c" (`Text "c") Cbor.bytes in
   Cbor.record "members"
     (fun a b c -> { a; b; c })
@@ -215,7 +215,7 @@ let exclusive =
   Cbor.record "exclusive" (fun a iv -> (a, iv)) Codec.[ a $ fst; iv $ snd ]
 
 let keep_unknown =
-  let a = Cbor.mem_opt "a" (`Int 1) Cbor.uint in
+  let a = Cbor.optional_mem "a" (`Int 1) Cbor.uint in
   let rest = Cbor.keep_unknown "rest" Cbor.int Cbor.any in
   Cbor.record "open_map" (fun a rest -> (a, rest)) Codec.[ a $ fst; rest $ snd ]
 

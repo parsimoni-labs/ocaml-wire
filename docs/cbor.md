@@ -50,10 +50,10 @@ let label =
   Cbor.(choice [
     alternative "int" int ~inject:(fun i -> Int i) ~project:(function Int i -> Some i | _ -> None);
     alternative "tstr" text ~inject:(fun s -> Text s) ~project:(function Text s -> Some s | _ -> None) ])
-let f_alg = Cbor.mem_opt "alg" (`Int 1) label
-let f_crit = Cbor.mem_opt "crit" (`Int 2) (Cbor.array ~non_empty:true label)
-let f_cty = Cbor.mem_opt "content_type" (`Int 3) label
-let f_kid = Cbor.mem_opt "kid" (`Int 4) Cbor.bytes
+let f_alg = Cbor.optional_mem "alg" (`Int 1) label
+let f_crit = Cbor.optional_mem "crit" (`Int 2) (Cbor.array ~non_empty:true label)
+let f_cty = Cbor.optional_mem "content_type" (`Int 3) label
+let f_kid = Cbor.optional_mem "kid" (`Int 4) Cbor.bytes
 let f_iv =
   Cbor.(exclusive "iv" [
     member (`Int 5) bytes ~inject:(fun s -> Iv s) ~project:(function Iv s -> Some s | _ -> None);
@@ -142,8 +142,11 @@ to decide disjointness. A map key needs a CBOR type too, and an arbitrary
 `unix` to do so.
 
 Names are ocaml-cbor's where it has one (`ocaml-cbor/lib/codec.mli`: `uint` 39, `int` 54,
-`bytes` 66, `text` 84, `array` 89, `assoc` 115, `mem` and `mem_opt` 135-139,
-`tag` 219, `null` 236, `bool` 239, `nullable` 259). `record` and `tuple` are
+`bytes` 66, `text` 84, `array` 89, `assoc` 115, `mem` 135,
+`tag` 219, `null` 236, `bool` 239, `nullable` 259). An entry marked with
+CDDL's `?` occurrence indicator ([RFC 8610 section 3.2](https://www.rfc-editor.org/rfc/rfc8610#section-3.2))
+is `optional_elem` or `optional_mem`, after `Field.optional` and
+`Asn1.optional`, where ocaml-cbor writes `mem_opt`. `record` and `tuple` are
 the two record shapes ocaml-cbor names ("Records as text-keyed maps",
 `ocaml-cbor/lib/codec.mli:124`; `tuple2` to `tuple5`, `ocaml-cbor/lib/codec.mli:95-105`), taking fields as
 `Codec.v` does rather than a curried pipeline, so a view addresses each member
@@ -176,10 +179,10 @@ carries ([`src/cose/c/COSE_Format.h:340-349`](https://github.com/project-everest
 | `size ~min ~max t` | `t .size (min..max)` | length in bytes |
 | `tag n t` | `#6.n(t)` | `t`'s value under tag `n` |
 | `array ?non_empty t` | `[* t]`, `[+ t]` | list |
-| `elem n t`, `elem_opt n t` | `n : t`, `? n : t` in an array | value, option |
+| `elem n t`, `optional_elem n t` | `n : t`, `? n : t` in an array | value, option |
 | `tuple n make fields` | `n = [ ... ]` | record |
 | `assoc k v` | `{ * k => v }` | pairs in deterministic key order |
-| `mem n k t`, `mem_opt n k t` | `k => t`, `? k => t` | value, option |
+| `mem n k t`, `optional_mem n k t` | `k => t`, `? k => t` | value, option |
 | `exclusive n members` | `(k1 => t1, ? k2 : everparse-no-match) // ... // (? k1 : everparse-no-match, ...)` | at most one member |
 | `keep_unknown n k v` | `* k => v` | the entries no other member matches |
 | `record n make fields` | `n = { ... }` | record |
@@ -398,8 +401,8 @@ The combinators raise `Invalid_argument`, each refusal unit-tested, on:
 - a `tuple` whose entries evercddl cannot prove to split one way: the array
   elaborator requires a unique concatenation
   ([`CDDL.Spec.AST.Elab.fst:1372,1413`](https://github.com/project-everest/everparse/blob/v2026.11.13/lib/everparse/cddl/spec/CDDL.Spec.AST.Elab.fst#L1372)). [`src/cose/cose-sign.cddl:54-80`](https://github.com/project-everest/everparse/blob/v2026.11.13/src/cose/cose-sign.cddl#L54-L80) shows the
-  greedy `?` that makes an `elem_opt` followed by an entry of the same type
-  wrong, and its rewrite. Wire refuses an `elem_opt` that can also start the
+  greedy `?` that makes an `optional_elem` followed by an entry of the same type
+  wrong, and its rewrite. Wire refuses an `optional_elem` that can also start the
   entries after it, by evercddl's own test (Q9); and a `tuple` with no entry,
   an empty group evercddl does not elaborate ([`:1402`](https://github.com/project-everest/everparse/blob/v2026.11.13/src/cose/cose-sign.cddl#L1402));
 - `range` with `min > max` ([`CDDL.Spec.AST.Elab.fst:1257-1264`](https://github.com/project-everest/everparse/blob/v2026.11.13/lib/everparse/cddl/spec/CDDL.Spec.AST.Elab.fst#L1257-L1264)); a range
@@ -590,7 +593,7 @@ caches the result by content.
 - **Q9** The predicate `tuple` uses to refuse an ambiguous array: evercddl's
   `array_group_concat_unique_weak` and `_strong`
   ([`CDDL.Spec.AST.Elab.Base.fst`](https://github.com/project-everest/everparse/blob/v2026.11.13/lib/everparse/cddl/spec/CDDL.Spec.AST.Elab.Base.fst)) over `array_group_disjoint`. `lib/cbor.ml` ports
-  them to the groups `tuple` and `array` build: an `elem_opt` must be
+  them to the groups `tuple` and `array` build: an `optional_elem` must be
   disjoint from the closed rest of its tuple
   ([`CDDL.Spec.AST.Elab.Base.fst:1153-1155`](https://github.com/project-everest/everparse/blob/v2026.11.13/lib/everparse/cddl/spec/CDDL.Spec.AST.Elab.Base.fst#L1153-L1155)). Half settled: evercddl
   verifies every module `make cbor` runs, so it accepts what `tuple`

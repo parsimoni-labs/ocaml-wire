@@ -47,12 +47,12 @@ let label () =
 
 let header_map () =
   let label = label () in
-  let f_alg = Cbor.mem_opt "alg" (`Int 1) label in
+  let f_alg = Cbor.optional_mem "alg" (`Int 1) label in
   let f_crit =
-    Cbor.mem_opt "crit" (`Int 2) (Cbor.array ~non_empty:true label)
+    Cbor.optional_mem "crit" (`Int 2) (Cbor.array ~non_empty:true label)
   in
-  let f_cty = Cbor.mem_opt "content_type" (`Int 3) label in
-  let f_kid = Cbor.mem_opt "kid" (`Int 4) Cbor.bytes in
+  let f_cty = Cbor.optional_mem "content_type" (`Int 3) label in
+  let f_kid = Cbor.optional_mem "kid" (`Int 4) Cbor.bytes in
   let f_iv =
     Cbor.(
       exclusive "iv"
@@ -166,17 +166,19 @@ let test_tuple () =
      one way. *)
   builds (fun () ->
       Cbor.tuple "T" mk
-        (pair (Cbor.elem "a" Cbor.uint) (Cbor.elem_opt "b" Cbor.uint)));
+        (pair (Cbor.elem "a" Cbor.uint) (Cbor.optional_elem "b" Cbor.uint)));
   builds (fun () ->
       Cbor.tuple "T" mk
-        (pair (Cbor.elem_opt "a" Cbor.uint) (Cbor.elem "b" Cbor.text)));
-  builds (fun () ->
-      Cbor.tuple "T" mk
-        (pair (Cbor.elem_opt "a" Cbor.nint) (Cbor.elem_opt "b" Cbor.uint)));
+        (pair (Cbor.optional_elem "a" Cbor.uint) (Cbor.elem "b" Cbor.text)));
   builds (fun () ->
       Cbor.tuple "T" mk
         (pair
-           (Cbor.elem_opt "a" (Cbor.range ~min:0L ~max:9L))
+           (Cbor.optional_elem "a" Cbor.nint)
+           (Cbor.optional_elem "b" Cbor.uint)));
+  builds (fun () ->
+      Cbor.tuple "T" mk
+        (pair
+           (Cbor.optional_elem "a" (Cbor.range ~min:0L ~max:9L))
            (Cbor.elem "b" (Cbor.range ~min:10L ~max:20L))))
 
 let test_record () =
@@ -184,7 +186,7 @@ let test_record () =
       Cbor.record "R" mk
         (pair
            (Cbor.mem "a" (`Int 1) Cbor.uint)
-           (Cbor.mem_opt "b" (`Text "1") Cbor.uint)));
+           (Cbor.optional_mem "b" (`Text "1") Cbor.uint)));
   builds (fun () ->
       Cbor.record "R" mk
         (pair
@@ -282,8 +284,9 @@ let test_key_not_ascii () =
       Cbor.member (`Text "\xff") Cbor.uint ~inject:Fun.id ~project:Option.some)
 
 let test_key_too_long () =
-  rejects ~msg:"Wire.Cbor.mem_opt: a text literal of 65536 bytes" (fun () ->
-      Cbor.mem_opt "k" (`Text (String.make 0x10000 'k')) Cbor.uint)
+  rejects ~msg:"Wire.Cbor.optional_mem: a text literal of 65536 bytes"
+    (fun () ->
+      Cbor.optional_mem "k" (`Text (String.make 0x10000 'k')) Cbor.uint)
 
 (* evercddl's lexer reads a text literal as printable ASCII with no escape. *)
 let test_literal_unprintable () =
@@ -322,20 +325,22 @@ let test_tuple_ambiguous () =
   rejects ~msg:"optional entry \"a\" can also start the entries after it"
     (fun () ->
       Cbor.tuple "T" mk
-        (pair (Cbor.elem_opt "a" Cbor.uint) (Cbor.elem "b" Cbor.uint)));
-  rejects ~msg:"optional entry \"a\" can also start the entries after it"
-    (fun () ->
-      Cbor.tuple "T" mk
-        (pair (Cbor.elem_opt "a" Cbor.int) (Cbor.elem_opt "b" Cbor.uint)));
-  rejects ~msg:"optional entry \"a\" can also start the entries after it"
-    (fun () ->
-      Cbor.tuple "T" mk
-        (pair (Cbor.elem_opt "a" Cbor.any) (Cbor.elem "b" Cbor.text)));
+        (pair (Cbor.optional_elem "a" Cbor.uint) (Cbor.elem "b" Cbor.uint)));
   rejects ~msg:"optional entry \"a\" can also start the entries after it"
     (fun () ->
       Cbor.tuple "T" mk
         (pair
-           (Cbor.elem_opt "a" (Cbor.assoc Cbor.text Cbor.text))
+           (Cbor.optional_elem "a" Cbor.int)
+           (Cbor.optional_elem "b" Cbor.uint)));
+  rejects ~msg:"optional entry \"a\" can also start the entries after it"
+    (fun () ->
+      Cbor.tuple "T" mk
+        (pair (Cbor.optional_elem "a" Cbor.any) (Cbor.elem "b" Cbor.text)));
+  rejects ~msg:"optional entry \"a\" can also start the entries after it"
+    (fun () ->
+      Cbor.tuple "T" mk
+        (pair
+           (Cbor.optional_elem "a" (Cbor.assoc Cbor.text Cbor.text))
            (Cbor.elem "b" (Cbor.assoc Cbor.uint Cbor.uint))))
 
 type inner = { x : UInt8.t }
@@ -368,7 +373,7 @@ let test_record_shared_key () =
       Cbor.record "R" mk
         (pair
            (Cbor.mem "a" (`Int 1) Cbor.uint)
-           (Cbor.mem_opt "b" (`Int 1) Cbor.text)));
+           (Cbor.optional_mem "b" (`Int 1) Cbor.text)));
   let ex =
     Cbor.exclusive "x"
       [
@@ -611,7 +616,10 @@ let test_codec_constructed () =
       (Cbor.tuple "Pair"
          (fun a b -> (a, b))
          Codec.
-           [ Cbor.elem "a" Cbor.uint $ fst; Cbor.elem_opt "b" Cbor.text $ snd ])
+           [
+             Cbor.elem "a" Cbor.uint $ fst;
+             Cbor.optional_elem "b" Cbor.text $ snd;
+           ])
   in
   accepts pair "82016161";
   accepts pair "8101";
@@ -766,7 +774,7 @@ let test_codec_errors () =
 (* Views *)
 
 let test_codec_views () =
-  let f_kid = Cbor.mem_opt "kid" (`Int 4) Cbor.bytes in
+  let f_kid = Cbor.optional_mem "kid" (`Int 4) Cbor.bytes in
   let f_n = Cbor.mem "n" (`Text "n") Cbor.uint in
   let c =
     Cbor.codec
