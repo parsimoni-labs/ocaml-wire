@@ -806,6 +806,12 @@ let rec elem_strategy : type a. a typ -> a elem_strategy = function
           ))
   | Casetype { tag; cases; _ } ->
       By (casetype_elem_check ~tag (case_checks cases))
+  (* A map's [decode] is the caller's code, which no check calls: its wire
+     value is checked. A lookup's checks its index, and runs. *)
+  | Map { inner; index_bound = None; _ } -> (
+      match elem_strategy inner with
+      | Value_only -> Value_only
+      | By_reading | By _ -> By (elem_check inner))
   | Uint8 | Uint16 _ | Uint32 _ | Int8 | Int16 _ | Int32 _ | Uint_var _ | Bits _
   | Unit | All_bytes | All_zeros | Zeroterm_at_most _ | Where _ | Array _
   | Byte_array _ | Byte_array_where _ | Byte_slice _ | Enum _ | Struct _
