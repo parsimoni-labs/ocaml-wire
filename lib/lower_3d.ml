@@ -877,7 +877,8 @@ let absorb_typedef_dependencies enums acc d =
   | _ -> acc
 
 let module_ ?doc decls =
-  (* The declarations [decls] needs and lacks go first, in the order
+  (* The declarations a declaration of [decls] needs and [decls] lacks go just
+     before it, after the declarations of [decls] they may name, in the order
      [casetype_decls_of_struct] gives them: a dispatch before its wrapper. *)
   let already_declared =
     List.filter_map decl_name decls |> List.fold_left (fun acc n -> n :: acc) []
@@ -898,12 +899,14 @@ let module_ ?doc decls =
           ignore (claim_name enums ~kind:"enums" name (enum_shape base cases))
       | _ -> ())
     decls;
-  let extra_rev, _ =
+  let decls_rev, _ =
     List.fold_left
-      (absorb_typedef_dependencies enums)
+      (fun (acc, seen) d ->
+        let extra_rev, seen = absorb_typedef_dependencies enums ([], seen) d in
+        (d :: (extra_rev @ acc), seen))
       ([], already_declared) split_decls
   in
-  { doc; decls = List.rev extra_rev @ split_decls }
+  { doc; decls = List.rev decls_rev }
 
 (* 3D takes one refinement after a field's name, so a [where] under an [enum]
    or a [map] joins it too. *)
