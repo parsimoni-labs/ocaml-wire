@@ -285,6 +285,37 @@ let test_wide_uint64_casetype_projects () =
       (Sys.file_exists (Filename.concat dir "WideTag.c"))
   end
 
+(* A casetype on a signed tag labels its cases with the unsigned bit patterns
+   3D reads the tag as, at each width, which EverParse accepts. *)
+let test_signed_casetype_projects () =
+  Gate.needs_3d_exe ();
+  let projects name tag a b =
+    let body =
+      casetype (name ^ "Body") tag
+        [
+          case ~index:a uint8
+            ~inject:(fun v -> `A v)
+            ~project:(function `A v -> Some v | _ -> None);
+          case ~index:b uint16
+            ~inject:(fun v -> `B v)
+            ~project:(function `B v -> Some v | _ -> None);
+        ]
+    in
+    let codec = Codec.v name Fun.id Codec.[ Field.v "body" body $ Fun.id ] in
+    let dir = Filename.temp_dir ("wire_3d_" ^ name) "" in
+    let schema = Everparse.project ~mode:`Ffi codec in
+    Wire_3d.Private.generate_3d ~outdir:dir [ schema ];
+    Wire_3d.Private.generate_c ~outdir:dir [ schema ];
+    Alcotest.(check bool)
+      ("C generated for " ^ name)
+      true
+      (Sys.file_exists (Filename.concat dir (name ^ ".c")))
+  in
+  projects "SignedTag8" int8 (SInt8.v (-1)) (SInt8.v 7);
+  projects "SignedTag16" int16be (SInt16.v (-32768)) (SInt16.v 1);
+  projects "SignedTag32" int32 (SInt32.of_int32 (-2l)) (SInt32.of_int32 5l);
+  projects "SignedTag64" int64be Int64.min_int (-1L)
+
 (* A [nested ~size] or [nested_at_most] field: byte-span and enum inners go
    through a synthesised wrapper struct, scalar and sub-record inners render
    inline, since an extern setter parameter typed
@@ -772,6 +803,8 @@ let suite =
       Alcotest.test_case "bare uint64 projects" `Slow test_bare_uint64_projects;
       Alcotest.test_case "wide uint64 case label projects" `Slow
         test_wide_uint64_casetype_projects;
+      Alcotest.test_case "signed case labels project" `Slow
+        test_signed_casetype_projects;
       Alcotest.test_case "nested field projects through EverParse" `Slow
         test_nested_field_projects;
       Alcotest.test_case "DER regions project through EverParse" `Slow

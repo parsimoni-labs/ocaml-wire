@@ -511,6 +511,51 @@ let test_casetype_integer_tags_dispatch () =
   dispatches "Lk" (lookup [ 0; 1 ] uint8) Fun.id;
   dispatches "U6" uint64 UInt64.v
 
+(* 3D has no signed type: a signed tag is read as its unsigned bit pattern,
+   so each case is labelled with the bit pattern of its index in the tag's
+   width, and the tag passes to the dispatch as that pattern. *)
+let test_casetype_signed_tags () =
+  let projected label tag a b =
+    let c =
+      Codec.v label
+        (fun v -> v)
+        Codec.
+          [
+            ( Field.v "b"
+                (casetype (label ^ "Body") tag
+                   [
+                     case ~index:a uint8
+                       ~inject:(fun v -> `A v)
+                       ~project:(function `A v -> Some v | _ -> None);
+                     case ~index:b uint16
+                       ~inject:(fun v -> `B v)
+                       ~project:(function `B v -> Some v | _ -> None);
+                   ])
+            $ fun v -> v );
+          ]
+    in
+    to_3d ~enum_as_type:true
+      (Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi c))
+  in
+  let labels name out want =
+    List.iter
+      (fun l ->
+        Alcotest.(check bool)
+          (Fmt.str "%s: %s" name l) true
+          (contains ~sub:(Fmt.str "case %s:" l) out))
+      want
+  in
+  labels "int8" (projected "I8" int8 (SInt8.v (-1)) (SInt8.v 7)) [ "255"; "7" ];
+  labels "int16"
+    (projected "I16" int16be (SInt16.v (-32768)) (SInt16.v 1))
+    [ "32768"; "1" ];
+  labels "int32"
+    (projected "I32" int32 (SInt32.of_int32 (-2l)) (SInt32.of_int32 5l))
+    [ "4294967294"; "5" ];
+  labels "int64"
+    (projected "I64" int64be Int64.min_int (-1L))
+    [ "9223372036854775808"; "18446744073709551615" ]
+
 (* An enum tag over a [lookup] or a 64-bit base still names one integer per
    case, so it projects to a switch on the enum constant. *)
 let test_3d_casetype_tag_int_carriers () =
@@ -1570,6 +1615,8 @@ let suite =
         test_casetype_case_bodies_keep_refinements;
       Alcotest.test_case "3d: integer casetype tags dispatch" `Quick
         test_casetype_integer_tags_dispatch;
+      Alcotest.test_case "3d: signed casetype tags as bit patterns" `Quick
+        test_casetype_signed_tags;
       Alcotest.test_case "3d: casetype tag over map/where/uint64 bases" `Quick
         test_3d_casetype_tag_int_carriers;
       Alcotest.test_case "seeds: follow the compared field" `Quick
