@@ -1,4 +1,5 @@
-(* Generate .3d files for EverParse integration tests *)
+(* Generate .3d files for EverParse integration tests, and check them with
+   [gen_3d.exe check FILE...]. *)
 
 open Wire
 open Wire.Private.Everparse.Raw
@@ -107,7 +108,7 @@ let gen_struct name s =
   let m = module_ [ typedef ~entrypoint:true s ] in
   to_3d_file (name ^ ".3d") m
 
-let () =
+let generate () =
   to_3d_file "Bitfields.3d" (bitfields ());
   to_3d_file "Enumerations.3d" (enumerations ());
   to_3d_file "FieldDependence.3d" (field_dependence ());
@@ -155,3 +156,23 @@ let () =
             project ~mode:`Standalone Demo.cases_demo_codec;
           ] );
       ]
+
+(* EverParse's full [--batch] verification of each [.3d] file, by the
+   [everparse-3d.exe] that {!Wire_3d.tool} finds. *)
+let check files =
+  List.iter
+    (fun file ->
+      match
+        Wire_3d.parse_3d ~batch:true ~outdir:(Filename.dirname file)
+          (Filename.basename file)
+      with
+      | Ok () -> ()
+      | Error e ->
+          Fmt.epr "%s: %s@." file e;
+          exit 1)
+    files
+
+let () =
+  match Array.to_list Sys.argv with
+  | _ :: "check" :: files -> check files
+  | _ -> generate ()
