@@ -28,6 +28,7 @@ val v : (int Types.expr -> eval) -> 'a Types.typ -> 'a t option
 type ('a, 'k) case =
   | Case : {
       tag : 'k option;
+      label : Types.case_label;
       body : 'w Types.typ;
       bind : 'w t option;
       inject : 'k -> 'w -> 'a;
@@ -47,7 +48,15 @@ val binds : ('a, 'k) Types.case_branch list -> bool
     literal, which the element handlers read once it is bound: one that reads
     the record, or a [sizeof]. *)
 
-val select : at:int -> 'k Types.typ -> 'k -> ('a, 'k) case list -> ('a, 'k) case
-(** [select ~at tag_typ tag cases] is the first of [cases] that claims [tag],
-    else the default. Raises the codec's [Invalid_tag] at [at] when none does.
-*)
+val select : at:int -> int -> ('a, 'k) case list -> ('a, 'k) case
+(** [select ~at w cases] is the first of [cases] labelled [w], else the default
+    before it. Raises the codec's [Invalid_tag] [w] at [at] when none is. *)
+
+val select_wide : at:int -> int64 -> ('a, 'k) case list -> ('a, 'k) case
+(** [select_wide ~at w cases] is the first of [cases] labelled [Wide w], else
+    the default before it. Raises the codec's [Invalid_tag] [0] at [at] when
+    none is. *)
+
+val default : at:int -> ('a, 'k) case list -> ('a, 'k) case
+(** [default ~at cases] is the default of [cases]. Raises the codec's
+    [Invalid_tag] at [at] when there is none. *)

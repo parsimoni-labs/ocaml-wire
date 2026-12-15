@@ -438,14 +438,27 @@ and ('a, 'k) case_branch =
       cb_tag : 'k option;
           (** [Some t] for the case of tag [t], [None] for the default case,
               which takes any tag no other case claims. *)
+      cb_label : case_label;
+          (** What the dispatch compares, which labels the case in 3D's switch.
+          *)
       cb_inner : 'w typ;
       cb_inject : 'k -> 'w -> 'a;
-          (** The value of the matched tag and the decoded body. *)
+          (** The case's tag, or for the default case the tag as decoded, and
+              the decoded body. *)
       cb_project : 'a -> ('k * 'w) option;
           (** The tag to encode and the body. The default case takes the tag
               from the value, so an unclaimed tag round-trips. *)
     }
       -> ('a, 'k) case_branch
+
+and case_label =
+  | Default  (** The default case, which takes any tag no other case claims. *)
+  | Label of int
+      (** For a tag with an integer view, [int_of tag t], the value of the
+          case's tag [t] on the wire; for any other tag, the case's position. *)
+  | Wide of int64
+      (** The value on the wire of a case's tag that the native int does not
+          hold, as {!val-int_view} hands it to [fail]. *)
 
 (** Existentially packed expression. *)
 and packed_expr = Pack_expr : 'a expr -> packed_expr
@@ -769,6 +782,19 @@ val int_of : 'a typ -> 'a -> int option
     not fit the native int (a {!val-uint64} over [max_int], a negative [int64])
     and for a type with no integer view. *)
 
+val int_view : fail:(int64 option -> int) -> 'a typ -> 'a -> int
+(** [int_view ~fail typ v] is the integer {!val-int_of} gives, or [fail] of the
+    value as an [int64] where it does not fit the native int, [fail None] for a
+    type with no integer view. *)
+
+exception Wide_value of int64
+(** Raised by {!val-wide_value}. *)
+
+val wide_value : int64 option -> int
+(** [wide_value w] is the [fail] of {!val-int_view} that raises
+    {!exception-Wide_value} with the value the native int does not hold. Raises
+    [Invalid_argument] for a type with no integer view. *)
+
 val unplaced : int
 (** [unplaced] is the offset of an error raised where its offset is not known: a
     conversion handed a value alone, a {!constructor-Map}'s [decode], an
@@ -933,14 +959,17 @@ val default :
 val casetype : string -> 'k typ -> ('a, 'k) case_def list -> 'a typ
 (** [casetype name tag defs] is a tag-dispatched union. Every case must supply
     an explicit [~index]; the discriminator type ['k] can be an integer, a
-    string, or any other typ with decidable equality. *)
+    string, or any other typ with decidable equality. A tag with an integer view
+    selects the case whose index has the tag's value on the wire, as 3D's switch
+    does, with no call to a map's decoder. *)
 
 val union :
   string -> tag:'k typ -> on:int expr -> ('a, 'k) case_def list -> 'a typ
 (** [union name ~tag ~on defs] is a casetype whose tag is the integer [on]
     evaluates to, an earlier field of type [tag], rather than its own first
     bytes. It is a field decoration, made through {!Field.union}. Raises
-    [Invalid_argument] when [tag] has no integer view. *)
+    [Invalid_argument] when [tag] has no integer view, or a case index does not
+    fit the native int [on] evaluates to. *)
 
 (** {1 Struct Constructors} *)
 

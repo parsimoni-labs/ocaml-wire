@@ -351,12 +351,14 @@ and _ typ =
 and ('a, 'k) case_branch =
   | Case_branch : {
       cb_tag : 'k option;
+      cb_label : case_label;
       cb_inner : 'w typ;
       cb_inject : 'k -> 'w -> 'a;
       cb_project : 'a -> ('k * 'w) option;
     }
       -> ('a, 'k) case_branch
 
+and case_label = Default | Label of int | Wide of int64
 and packed_expr = Pack_expr : 'a expr -> packed_expr
 
 and struct_ = {
@@ -1192,9 +1194,26 @@ let rec reject_unprojectable_casetype_tag : type k. k typ -> unit = function
   | Where { inner; _ } -> reject_unprojectable_casetype_tag inner
   | _ -> ()
 
+exception Wide_value of int64
+
+let wide_value = function
+  | Some w -> raise_notrace (Wide_value w)
+  | None -> not_an_integer ()
+
+(* The label 3D's switch gives the case of tag [k] when [tag] has an integer
+   view: [k] on the wire. A tag with none dispatches on its value, and labels
+   the case with its [position]. *)
+let case_label : type k. k typ -> position:int -> k -> case_label =
+ fun tag ~position k ->
+  if not (is_int_representable tag) then Label position
+  else
+    match int_view ~fail:wide_value tag k with
+    | n -> Label n
+    | exception Wide_value w -> Wide w
+
 let resolve_case : type a k.
-    combinator:string -> (a, k) case_def -> (a, k) case_branch =
- fun ~combinator -> function
+    combinator:string -> k typ -> int -> (a, k) case_def -> (a, k) case_branch =
+ fun ~combinator tag position -> function
   | Case_def { cd_index; cd_inner; cd_inject; cd_project } ->
       reject_decoration ~combinator cd_inner;
       reject_greedy_case_body cd_inner;
@@ -1208,6 +1227,7 @@ let resolve_case : type a k.
       Case_branch
         {
           cb_tag = Some tag_val;
+          cb_label = case_label tag ~position tag_val;
           cb_inner = cd_inner;
           cb_inject = (fun _matched body -> cd_inject body);
           cb_project =
@@ -1219,6 +1239,7 @@ let resolve_case : type a k.
       Case_branch
         {
           cb_tag = None;
+          cb_label = Default;
           cb_inner = dd_inner;
           cb_inject = dd_inject;
           cb_project = dd_project;
@@ -1227,14 +1248,28 @@ let resolve_case : type a k.
 let casetype name tag defs =
   reject_unprojectable_casetype_tag tag;
   Casetype
-    { name; tag; cases = List.map (resolve_case ~combinator:"casetype") defs }
+    {
+      name;
+      tag;
+      cases = List.mapi (resolve_case ~combinator:"casetype" tag) defs;
+    }
 
 let union name ~tag ~on defs =
   if not (is_int_representable tag) then
     invalid_arg "Wire.Field.union: the tag field must be integer-valued";
   reject_unprojectable_casetype_tag tag;
-  Union
-    { name; tag; on; cases = List.map (resolve_case ~combinator:"union") defs }
+  let cases = List.mapi (resolve_case ~combinator:"union" tag) defs in
+  (* [on] is a native int, which a case of a wider index never equals. *)
+  if
+    List.exists
+      (fun (Case_branch { cb_label; _ }) ->
+        match cb_label with Wide _ -> true | Default | Label _ -> false)
+      cases
+  then
+    invalid_arg
+      "Wire.Field.union: a case index does not fit this platform's native int, \
+       which [on] evaluates to";
+  Union { name; tag; on; cases }
 
 let field name ?constraint_ ?action ?doc typ =
   Field

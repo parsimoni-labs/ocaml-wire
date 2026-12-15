@@ -89,6 +89,7 @@ let rec v : type a. (int expr -> eval) -> a typ -> a t option =
 type ('a, 'k) case =
   | Case : {
       tag : 'k option;
+      label : case_label;
       body : 'w typ;
       bind : 'w t option;
       inject : 'k -> 'w -> 'a;
@@ -96,10 +97,12 @@ type ('a, 'k) case =
     }
       -> ('a, 'k) case
 
-let case compile (Case_branch { cb_tag; cb_inner; cb_inject; cb_project }) =
+let case compile
+    (Case_branch { cb_tag; cb_label; cb_inner; cb_inject; cb_project }) =
   Case
     {
       tag = cb_tag;
+      label = cb_label;
       body = cb_inner;
       bind = v compile cb_inner;
       inject = cb_inject;
@@ -114,9 +117,22 @@ let binds cases =
     (fun (Case_branch { cb_inner; _ }) -> sized_by_record cb_inner)
     cases
 
-let rec select ~at tag_typ tag = function
-  | [] ->
-      raise_invalid_tag ~at (Option.value ~default:0 (Eval.int_of tag_typ tag))
-  | (Case { tag = Some t; _ } as c) :: _ when t = tag -> c
-  | (Case { tag = None; _ } as c) :: _ -> c
-  | _ :: rest -> select ~at tag_typ tag rest
+(* The case of label [w], as [Codec_elem.case_of_label] selects it. *)
+let rec select ~at w = function
+  | [] -> raise_invalid_tag ~at w
+  | (Case { label = Label l; _ } as c) :: rest ->
+      if l = w then c else select ~at w rest
+  | (Case { label = Default; _ } as c) :: _ -> c
+  | Case { label = Wide _; _ } :: rest -> select ~at w rest
+
+let rec select_wide ~at w = function
+  | [] -> raise_invalid_tag ~at 0
+  | (Case { label = Wide l; _ } as c) :: rest ->
+      if Int64.equal l w then c else select_wide ~at w rest
+  | (Case { label = Default; _ } as c) :: _ -> c
+  | Case { label = Label _; _ } :: rest -> select_wide ~at w rest
+
+let rec default ~at = function
+  | [] -> raise_invalid_tag ~at 0
+  | (Case { label = Default; _ } as c) :: _ -> c
+  | _ :: rest -> default ~at rest

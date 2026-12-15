@@ -146,25 +146,39 @@ let list_elem_pp : type a.
 let is_int_dispatch_typ : type a. a typ -> bool =
  fun typ -> is_int_representable typ
 
-(* The label is the integer [int_of] reads, which the decoder dispatches on:
-   for a 64-bit tag, the unsigned bit pattern 3D's [UINT64] holds. *)
-let case_index_to_expr : type k. k typ -> k -> packed_expr =
- fun tag_typ k ->
+(* A tag whose value is 64 bits on the wire, which 3D's [UINT64] holds. *)
+let rec is_64_bit : type a. a typ -> bool = function
+  | Uint64 _ | Int64 _ -> true
+  | Enum { base; _ } -> is_64_bit base
+  | Map { inner; _ } -> is_64_bit inner
+  | Where { inner; _ } -> is_64_bit inner
+  | Single_elem { elem; _ } -> is_64_bit elem
+  | Apply { typ; _ } -> is_64_bit typ
+  | _ -> false
+
+(* The label is the integer the decoder dispatches on: for a 64-bit tag, the
+   unsigned bit pattern 3D's [UINT64] holds, an unsigned literal where the
+   native int does not hold it. *)
+let case_index_to_expr : type k. k typ -> case_label -> packed_expr =
+ fun tag_typ label ->
   if not (is_int_dispatch_typ tag_typ) then
     invalid_arg
       "Wire.casetype: this tag type carries no integer case index; use a \
        fixed-width integer, bitfield, or enum tag."
   else
-    match int_of tag_typ k with
-    | Some index -> Pack_expr (Int index)
-    | None ->
+    match label with
+    | Label index -> Pack_expr (Int index)
+    | Wide w when is_64_bit tag_typ -> Pack_expr (Int64 w)
+    | Wide _ | Default ->
         invalid_arg
           "Wire.casetype: a case index does not fit this platform's native int"
 
 let decl_case_of_branch : type a k. k typ -> (a, k) case_branch -> decl_case =
- fun tag (Case_branch { cb_tag; cb_inner; _ }) ->
+ fun tag (Case_branch { cb_tag; cb_label; cb_inner; _ }) ->
   let tag_expr =
-    match cb_tag with None -> None | Some k -> Some (case_index_to_expr tag k)
+    match cb_tag with
+    | None -> None
+    | Some _ -> Some (case_index_to_expr tag cb_label)
   in
   (tag_expr, Pack_typ cb_inner)
 
@@ -438,7 +452,7 @@ let case_body_name t = "CaseBody_" ^ wrap_tag t
 (* The branch as its dispatch reads it: through the declaration of its body
    when the body needs a guard. *)
 let guarded_branch : type a k. (a, k) case_branch -> (a, k) case_branch =
- fun (Case_branch { cb_tag; cb_inner; cb_inject; cb_project } as b) ->
+ fun (Case_branch { cb_tag; cb_label; cb_inner; cb_inject; cb_project } as b) ->
   match case_guard cb_inner with
   | None -> b
   | Some _ ->
@@ -446,6 +460,7 @@ let guarded_branch : type a k. (a, k) case_branch -> (a, k) case_branch =
       Case_branch
         {
           cb_tag;
+          cb_label;
           cb_inner = Apply { typ = Type_ref (case_body_name cb_inner); args };
           cb_inject;
           cb_project;
