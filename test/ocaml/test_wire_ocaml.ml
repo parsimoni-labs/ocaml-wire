@@ -1383,6 +1383,29 @@ let test_fold_no_alloc () =
       if a <= 0 then Alcotest.fail "no record passed"
   | _ -> Alcotest.fail "a refused record"
 
+(* A fold of records back to back over bytes that end in a record cut short
+   folds the records before it and answers the error of the cut one. *)
+let test_fold_short_tail () =
+  let size = Codec.min_size Schemas.checked in
+  List.iter
+    (fun tail ->
+      let buf = Bytes.make ((2 * size) + tail) '\000' in
+      fix_checked buf 0;
+      fix_checked buf size;
+      Bytes.set_uint16_be buf 1 20;
+      Bytes.set_uint16_be buf (size + 1) 20;
+      let f acc ~version:_ ~ihl:_ ~length:_ ~ttl:_ ~proto:_ = acc + 1 in
+      match G_checked.fold buf ~init:0 ~f with
+      | Ok _ when tail = 0 -> ()
+      | Error (e, 2) when tail > 0 ->
+          Alcotest.(check bool)
+            "the error of the cut record" true
+            (Error.equal e
+               (Result.get_error (G_checked.check buf ~off:(2 * size))))
+      | Ok n -> Alcotest.failf "%d bytes left: %d records, no error" tail n
+      | Error (_, n) -> Alcotest.failf "%d bytes left: %d records" tail n)
+    (List.init size Fun.id)
+
 let refused what generate =
   match generate () with
   | _ -> Alcotest.failf "%s: generated" what
@@ -1795,6 +1818,8 @@ let suite =
         test_nested_fold;
       Alcotest.test_case "a fold of plain fields allocates nothing" `Quick
         test_fold_no_alloc;
+      Alcotest.test_case "a fold ends at a record cut short" `Quick
+        test_fold_short_tail;
       Alcotest.test_case "scanner refusals" `Quick test_scanner_refusals;
       Alcotest.test_case "plan signed output" `Quick test_plan_signed_output;
       Alcotest.test_case "scanner outputs are label paths" `Quick
