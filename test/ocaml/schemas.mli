@@ -278,6 +278,35 @@ val mapped_cases : mapped_cases Codec.t
     16-bit and a 32-bit integer for 1 and 2, a lookup for 3, and a byte under
     {!raising_kind} for any other tag; then a length and the bytes it counts. *)
 
+val shifted : int typ
+(** [shifted] is a byte viewed as an [int] 100 above it. *)
+
+type tagged = [ `A of UInt8.t | `D of int * int ]
+type mapped_tags = { kind : int; alt : tagged; own : tagged }
+
+val mapped_tags : mapped_tags Codec.t
+(** [mapped_tags] is a byte under {!shifted}, a union on it, a byte for 101 and
+    a byte under {!raising_kind} for any other, then a casetype of a tag under
+    {!shifted}, a byte for 101 and a 16-bit integer under a map for any other
+    tag. *)
+
+type mapped_elems_inner = { ports : int list }
+
+val mapped_elems_inner : mapped_elems_inner Codec.t
+(** [mapped_elems_inner] is a count and as many 16-bit integers under a map. *)
+
+type mapped_elems = {
+  addrs : int32 list;
+  protos : [ `Icmp | `Tcp | `Udp ] list;
+  kinds : int list;
+  inner : mapped_elems_inner;
+}
+
+val mapped_elems : mapped_elems Codec.t
+(** [mapped_elems] is a count, as many 32-bit integers under a map and lookups,
+    as many bytes under {!raising_kind} in a repeat, then a
+    {!mapped_elems_inner}. *)
+
 type flags = {
   ack : bool;
   syn : bool;

@@ -424,6 +424,80 @@ let mapped_cases =
         (Field.v "Rest" (byte_array ~size:(Field.ref len)) $ fun r -> r.rest);
       ]
 
+let shifted =
+  map
+    ~decode:(fun x -> UInt8.to_int x + 100)
+    ~encode:(fun n -> UInt8.v (n - 100))
+    uint8
+
+type tagged = [ `A of UInt8.t | `D of int * int ]
+type mapped_tags = { kind : int; alt : tagged; own : tagged }
+
+let tagged_cases default =
+  [
+    case ~index:101 uint8
+      ~inject:(fun x -> `A x)
+      ~project:(function `A x -> Some x | _ -> None);
+    default;
+  ]
+
+let mapped_tags =
+  let kind = Field.v "Kind" shifted in
+  Codec.v "MappedTags"
+    (fun kind alt own -> { kind; alt; own })
+    Codec.
+      [
+        (kind $ fun r -> r.kind);
+        ( Field.union "Alt" ~on:kind ~casetype:"Alt"
+            (tagged_cases
+               (default raising_kind
+                  ~inject:(fun t n -> `D (t, n))
+                  ~project:(function `D (t, n) -> Some (t, n) | _ -> None)))
+        $ fun r -> r.alt );
+        ( Field.v "Own"
+            (casetype "Own" shifted
+               (tagged_cases
+                  (default u16be_int
+                     ~inject:(fun t n -> `D (t, n))
+                     ~project:(function `D (t, n) -> Some (t, n) | _ -> None))))
+        $ fun r -> r.own );
+      ]
+
+type mapped_elems_inner = { ports : int list }
+
+let mapped_elems_inner =
+  let count = Field.v "Count" uint8 in
+  Codec.v "MappedElemsInner"
+    (fun _ ports -> { ports })
+    Codec.
+      [
+        (count $ fun r -> UInt8.v (List.length r.ports));
+        ( Field.v "Ports" (array ~len:(Field.ref count) u16be_int) $ fun r ->
+          r.ports );
+      ]
+
+type mapped_elems = {
+  addrs : int32 list;
+  protos : [ `Icmp | `Tcp | `Udp ] list;
+  kinds : int list;
+  inner : mapped_elems_inner;
+}
+
+let mapped_elems =
+  let n = Field.v "N" uint8 in
+  Codec.v "MappedElems"
+    (fun _ addrs protos kinds inner -> { addrs; protos; kinds; inner })
+    Codec.
+      [
+        (n $ fun r -> UInt8.v (List.length r.addrs));
+        (Field.v "Addrs" (array ~len:(Field.ref n) i32be_int) $ fun r -> r.addrs);
+        ( Field.v "Protos" (array ~len:(Field.ref n) proto_lookup) $ fun r ->
+          r.protos );
+        ( Field.repeat "Kinds" ~size:(Field.ref n) raising_kind $ fun r ->
+          r.kinds );
+        (Field.v "Inner" (codec mapped_elems_inner) $ fun r -> r.inner);
+      ]
+
 type flags = {
   ack : bool;
   syn : bool;

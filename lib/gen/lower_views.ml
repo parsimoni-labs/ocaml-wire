@@ -568,8 +568,10 @@ let bytes ~target all (r : R.record) ~name ~at ~slice ~uint ~presence =
 
 (* The type of an element of [e], and its value at [at] of [vw]'s window:
    in OCaml from the window [ew] of its bytes there; where windows are
-   slices, from the slice [chunk] of them, which a view or bytes borrow. *)
-let element (t : Target.t) all (e : elems) ~slice =
+   slices, from the slice [chunk] of them, which a view or bytes borrow. An
+   element under a map is what the map decodes, placed at its offset in the
+   buffer as the codec places it. *)
+let element (t : Target.t) ~maps all (e : elems) ~slice =
   let kind = if slice then Slice else Copy in
   match (e.elem, e.body) with
   | Some s, _ ->
@@ -589,8 +591,13 @@ let element (t : Target.t) all (e : elems) ~slice =
         fun vw ~at ~chunk ew ->
           if t.slices then Ir.Var chunk
           else bytes_value vw kind ~pos:at ew (int n) )
+  | None, Prefix ([ f ], _) :: _ when Option.is_some f.map ->
+      ( value_ty t ~maps f,
+        fun vw ~at ~chunk:_ ew ->
+          Ir.Apply
+            ( Get (map_of f, "dec"),
+              [ (Lab "at", add vw.off at); (Pos, map_raw ~target:t ew f) ] ) )
   | None, Prefix ([ f ], _) :: _ ->
-      if Option.is_some f.map then fail "an element under a map";
       (carrier t f, fun _ ~at:_ ~chunk:_ ew -> typed t f (raw ew f))
   | None, _ -> fail "an element of more than one field"
 
@@ -616,22 +623,28 @@ let backwards ~ty ~n ~stride elem : Ir.t =
               Var acc;
             ] ) )
 
-(* The doc of the accessor [name] of an array or a repeat. *)
-let elements_doc (target : Target.t) ~name ~optional =
+(* The doc of the accessor [name] of an array or a repeat of [e]. *)
+let elements_doc (target : Target.t) ~name ~optional (e : elems) =
+  let through =
+    match e.body with
+    | Prefix ([ { map = Some path; _ } ], _) :: _ ->
+        ", each read through " ^ Doc.code target path
+    | _ -> ""
+  in
   match (target.rustdoc, optional) with
   | true, false -> "The elements of the field, in wire order."
   | true, true ->
       "The elements of the field, in wire order, `None` where it is absent."
   | false, false ->
       Fmt.str
-        "[%s v] is the elements of the field [%s] of the record [v], as many \
+        "[%s v] is the elements of the field [%s] of the record [v]%s, as many \
          as lie in its buffer."
-        name name
+        name name through
   | false, true ->
       Fmt.str
-        "[%s v] is the elements of the field [%s] of the record [v], as many \
+        "[%s v] is the elements of the field [%s] of the record [v]%s, as many \
          as lie in its buffer, [None] where it is absent."
-        name name
+        name name through
 
 (* The accessor of an array or a repeat: the list of its elements, as
    [View.get] answers it. Its bytes are found again, a size not negative
@@ -639,9 +652,9 @@ let elements_doc (target : Target.t) ~name ~optional =
    some elements of the buffer, never past it. In OCaml the list is built
    from the last element down; in Rust it is the [Vec] of the elements of
    the slice of their bytes. *)
-let elements ~target all (r : R.record) ~name ~slice ~presence (e : elems) node
-    =
-  let ty, value = element target all e ~slice in
+let elements ~target ~maps all (r : R.record) ~name ~slice ~presence (e : elems)
+    node =
+  let ty, value = element target ~maps all e ~slice in
   let a = answer presence (List ty) ~absent:(Ir.Make ("[]", [])) in
   let absent = a.absent in
   let stride = int e.stride in
@@ -675,7 +688,7 @@ let elements ~target all (r : R.record) ~name ~slice ~presence (e : elems) node
              within ~of_:vw.w ~at ~chunk:ew))
   in
   placing ~target all r ~ret:a.ret ~attrs:[ Inline ]
-    ~doc:(elements_doc target ~name ~optional:(Option.is_some presence))
+    ~doc:(elements_doc target ~name ~optional:(Option.is_some presence) e)
     ~absent name
     (fun vw ->
       place vw (Node node) ~absent ~accept:(fun wk p ->
@@ -687,16 +700,10 @@ let elements ~target all (r : R.record) ~name ~slice ~presence (e : elems) node
 
 (* {1 Cases} *)
 
-let case_types ~(target : Target.t) all (sw : switch) which
+let case_types ~(target : Target.t) ~maps all (sw : switch) which
     ((a : arm), (body : R.body)) =
-  let unmapped (f : field) =
-    if Option.is_some f.map then
-      fail "the field %s, under a map ~maps names, in the case %s" f.name a.ctor
-  in
-  if Option.is_none a.tag then unmapped sw.tag;
-  (match body with Value f -> unmapped f | _ -> ());
   let tag =
-    match a.tag with None -> [ carrier target sw.tag ] | Some _ -> []
+    match a.tag with None -> [ value_ty target ~maps sw.tag ] | Some _ -> []
   in
   let bytes slice =
     if target.slices then Ir.Slice else if slice then Ir.Slice else String
@@ -704,7 +711,7 @@ let case_types ~(target : Target.t) all (sw : switch) which
   let body =
     match body with
     | Nothing -> []
-    | Value f -> [ carrier target f ]
+    | Value f -> [ value_ty target ~maps f ]
     | Held s -> (
         let md = module_of all s in
         match which with
@@ -723,13 +730,13 @@ let case_types ~(target : Target.t) all (sw : switch) which
   in
   (a.ctor, tag @ body)
 
-let choice_types ~target ~values all = function
+let choice_types ~target ~maps ~values all = function
   | R.Choice { module_name = md; switch = sw; arms; _ } ->
       let record =
         Ir.Variant
           {
             name = "record";
-            cases = List.map (case_types ~target all sw `Value) arms;
+            cases = List.map (case_types ~target ~maps all sw `Value) arms;
             doc = "The case of the field, with the value of its body.";
           }
       in
@@ -737,7 +744,7 @@ let choice_types ~target ~values all = function
         Ir.Variant
           {
             name = "t";
-            cases = List.map (case_types ~target all sw `View) arms;
+            cases = List.map (case_types ~target ~maps all sw `View) arms;
             doc =
               "The case of the field its tag selects, with the view of its \
                body.";
@@ -746,7 +753,8 @@ let choice_types ~target ~values all = function
       [ Ir.Sub (md, (if values then [ record ] else []) @ [ t ]) ]
   | _ -> []
 
-(* The view of the case [a] at [p] of the walk [wk], its tag [tag]. *)
+(* The view of the case [a] at [p] of the walk [wk], its tag [tag]. A body
+   under a map is what the map decodes, placed at its offset in the buffer. *)
 let case_view vw wk p ~md ~tag ((a : arm), (body : R.body)) =
   let t = vw.target in
   let ctor = md ^ ".t." ^ a.ctor in
@@ -758,7 +766,19 @@ let case_view vw wk p ~md ~tag ((a : arm), (body : R.body)) =
       W.guard wk p
         (f.offset + width_bytes f.store)
         (fun _ g d ->
-          make [ typed t f (raw g { f with offset = d + f.offset }) ])
+          let f' = { f with offset = d + f.offset } in
+          match f.map with
+          | None -> make [ typed t f (raw g f') ]
+          | Some _ ->
+              let at =
+                add vw.off (add (pos_int t (W.position wk p)) (int f.offset))
+              in
+              make
+                [
+                  Ir.Apply
+                    ( Get (map_of f, "dec"),
+                      [ (Lab "at", at); (Pos, map_raw ~target:t g f') ] );
+                ])
   | Held s ->
       held vw s
         ~pos:(pos_int t (W.position wk p))
@@ -777,6 +797,24 @@ let case_view vw wk p ~md ~tag ((a : arm), (body : R.body)) =
           let n = W.conv ~from:(W.values_rep wk) ~into:Int (W.term wk size) in
           fixed n pos
       | Sized _ -> invalid_arg "Lower_views.case_view: not a span")
+
+(* The tag [on] of [sw] a default case carries, its cases at [p] of the walk
+   [wk]. Under a map it is what the map decodes, placed at the tag's offset
+   for a casetype, which reads its tag just before its cases, and at the
+   record's for a union, whose tag is an expression. *)
+let case_tag vw wk p (sw : switch) on =
+  let t = vw.target in
+  let vr = W.values_rep wk in
+  match sw.tag.map with
+  | None -> typed t sw.tag (W.conv ~from:vr ~into:(rep sw.tag) on)
+  | Some _ ->
+      let at =
+        if sw.own then
+          add vw.off
+            (sub (pos_int t (W.position wk p)) (int (width_bytes sw.tag.store)))
+        else vw.off
+      in
+      map_dec ~target:t sw.tag ~at (W.conv ~from:vr ~into:Int on)
 
 (* The accessor of a casetype or a union: the walk to its first case's gate,
    where each case's body starts, then the tag tested against each case in
@@ -802,9 +840,7 @@ let choice ~target all (r : R.record) ~name ~md (sw : switch) arms =
       place vw (Case first.presence.id) ~absent:none ~accept:(fun wk p ->
           let vr = W.values_rep wk in
           let on = W.term wk sw.on in
-          let tag =
-            typed target sw.tag (W.conv ~from:vr ~into:(rep sw.tag) on)
-          in
+          let tag = case_tag vw wk p sw on in
           let case = case_view vw wk p ~md ~tag in
           let rec go = function
             | [] -> none
@@ -879,7 +915,7 @@ let accessors ~target ~maps all (r : R.record) (m : R.member) =
   | Bytes { name; at; slice; uint; presence; _ } ->
       [ bytes ~target all r ~name ~at ~slice ~uint ~presence ]
   | Elements { name; node = Elems e as node; slice; presence; _ } ->
-      [ elements ~target all r ~name ~slice ~presence e node ]
+      [ elements ~target ~maps all r ~name ~slice ~presence e node ]
   | Elements { name; _ } -> fail "the accessor %s of no elements" name
   | Choice { name; module_name = md; switch = sw; arms } ->
       [ choice ~target all r ~name ~md sw arms ]

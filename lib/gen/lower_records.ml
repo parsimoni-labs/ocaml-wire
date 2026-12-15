@@ -642,12 +642,25 @@ let accessor_names (plan : Plan.t) =
 
 (* The modules of the casetypes and unions of [r], with the variants of
    their values where [values]. *)
-let choices ~target ~values all (r : Records.record) =
-  List.concat_map (Lower_views.choice_types ~target ~values all) r.members
+let choices ~target ~maps ~values all (r : Records.record) =
+  List.concat_map (Lower_views.choice_types ~target ~maps ~values all) r.members
 
-(* The maps the [fields] of one scope call, each bound once by its field's
-   id, which names one field in every plan of a codec. *)
-let map_bindings target ~maps fields =
+(* The fields of [nodes], an element of an array of scalars included. *)
+let rec scalars nodes =
+  List.concat_map
+    (function
+      | Prefix (fs, _) -> fs
+      | Gate (_, _, _, b)
+      | Region (_, _, b)
+      | Elems { elem = None; body = b; _ } ->
+          scalars b
+      | Span _ | Test _ | Tail _ | Elems _ | Act _ -> [])
+    nodes
+
+(* The maps the fields of the [plans] of one scope call, the tags of their
+   unions included, each bound once by its field's id, which names one field
+   in every plan of a codec. *)
+let map_bindings target ~maps plans =
   let seen = Hashtbl.create 8 in
   List.filter_map
     (fun (f : field) ->
@@ -658,7 +671,10 @@ let map_bindings target ~maps fields =
       | Some p, None ->
           Hashtbl.replace seen f.id p;
           map_binding target ~maps f)
-    fields
+    (List.concat_map
+       (fun (p : Plan.t) ->
+         scalars p.nodes @ List.map (fun (sw : switch) -> sw.tag) p.switches)
+       plans)
 
 (* The types of the views of [d]: each record a field holds in a module of
    its own, with the maps its fields call, its members and its values',
@@ -681,11 +697,11 @@ let view_types (target : Target.t) ~maps ~vals (Decl.T { parts; _ }) =
           ( Option.get r.module_name,
             view_type ~target ~head:(head r) ~stop:(Records.carries_stop t r)
               ~inputs:[]
-            :: map_bindings target ~maps (fields_of r.plan.nodes)
+            :: map_bindings target ~maps [ r.plan ]
             @ (match r.fixed_size with
               | Some _ -> []
               | None -> [ Lower_views.end_at ~target t r ])
-            @ choices ~target ~values t r
+            @ choices ~target ~maps ~values t r
             @ view_members ~target ~maps t r
             @ ty @ members )
       in
@@ -695,7 +711,7 @@ let view_types (target : Target.t) ~maps ~vals (Decl.T { parts; _ }) =
             ~stop:(Records.carries_stop t t.root)
             ~inputs:t.root.plan.inputs;
         ]
-      @ choices ~target ~values t t.root
+      @ choices ~target ~maps ~values t t.root
       @ fst (of_module None)
 
 let types ?left (target : Target.t) (Decl.T { parts; codec; _ } as d) =
@@ -709,12 +725,10 @@ let types ?left (target : Target.t) (Decl.T { parts; codec; _ } as d) =
      those of the root's views. *)
   let bindings =
     map_bindings target ~maps
-      ((match parts.record with
-         | Some (plan, _) -> fields_of plan.nodes
-         | None -> [])
+      ((match parts.record with Some (plan, _) -> [ plan ] | None -> [])
       @
       match parts.walk with
-      | Some w -> fields_of w.plan.nodes @ fields_of w.views.root.plan.nodes
+      | Some w -> [ w.plan; w.views.root.plan ]
       | None -> [])
   in
   let record =

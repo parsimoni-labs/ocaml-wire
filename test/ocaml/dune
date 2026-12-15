@@ -136,6 +136,21 @@
   (run ./gen.exe %{targets})))
 
 (rule
+ (targets g_mapped_cases.ml g_mapped_cases.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets g_mapped_tags.ml g_mapped_tags.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
+ (targets g_mapped_elems.ml g_mapped_elems.mli)
+ (action
+  (run ./gen.exe %{targets})))
+
+(rule
  (targets g_unmapped.ml g_unmapped.mli)
  (action
   (run ./gen.exe %{targets})))
@@ -277,6 +292,9 @@
   g_mapped
   g_kind_sized
   g_mapped_held
+  g_mapped_cases
+  g_mapped_tags
+  g_mapped_elems
   g_flags
   g_unmapped
   g_unmapped_cases

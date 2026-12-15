@@ -961,6 +961,20 @@ let opt present v =
   | Ir.Bool false -> Ir.Make ("None", [])
   | p -> Ir.If (p, Make ("Some", [ v ]), Make ("None", []))
 
+(* The value of [f] the walk [w] holds as [x], in its accessor's type: the
+   check has tested the bound of a lookup, so its map places no error, and
+   [at] is the record's offset. *)
+let handed t (w : W.w) rep (f : field) x =
+  match f.map with
+  | None -> carried t rep f x
+  | Some _ ->
+      let at =
+        match W.origin w with
+        | Some (_, off) -> off
+        | None -> W.unsupported "a field under a map, in a walk of no origin"
+      in
+      Lower_fields.map_dec ~target:t f ~at (W.conv ~from:rep ~into:Int x)
+
 (* The [n] bytes at [at] of [buf], which the record's check covered: the
    slice of the buffer where windows are slices, else a slice or a copy. *)
 let case_bytes (t : Target.t) ~buf ~at ~n ~slice =
@@ -993,7 +1007,7 @@ let case_body (t : Target.t) (w : W.w) (body : Parts.body) =
   in
   match body with
   | No_body -> []
-  | Scalar s -> [ carried t (held w s.field) s.field (W.output_value w s.out) ]
+  | Scalar s -> [ handed t w (held w s.field) s.field (W.output_value w s.out) ]
   | View { module_name; at; _ } ->
       let buf, at = from at in
       [ Ir.Make (module_name ^ ".t", [ Var buf; at ]) ]
@@ -1009,7 +1023,7 @@ let case_body (t : Target.t) (w : W.w) (body : Parts.body) =
    case carries its tag first. *)
 let case_value (t : Target.t) (w : W.w) (c : Parts.cases) =
   let scalar (s : Parts.scalar) =
-    carried t (held w s.field) s.field (W.output_value w s.out)
+    handed t w (held w s.field) s.field (W.output_value w s.out)
   in
   let ctor (k : Parts.case) =
     let body = case_body t w k.body in
@@ -1030,20 +1044,6 @@ let case_value (t : Target.t) (w : W.w) (c : Parts.cases) =
         | p -> Ir.If (p, ctor k, go rest))
   in
   go c.arms
-
-(* The value of [f] the walk [w] holds as [x], in its accessor's type: the
-   check has tested the bound of a lookup, so its map places no error, and
-   [at] is the record's offset. *)
-let handed t (w : W.w) rep (f : field) x =
-  match f.map with
-  | None -> carried t rep f x
-  | Some _ ->
-      let at =
-        match W.origin w with
-        | Some (_, off) -> off
-        | None -> W.unsupported "a field under a map, in a walk of no origin"
-      in
-      Lower_fields.map_dec ~target:t f ~at (W.conv ~from:rep ~into:Int x)
 
 let arg (t : Target.t) (w : W.w) (a : Parts.arg) =
   match a with

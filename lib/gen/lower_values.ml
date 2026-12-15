@@ -72,9 +72,11 @@ let md_of_sub all (s : sub) =
   | Some m -> m
   | None -> fail "the root, held by a field"
 
-(* What the values of [r] read: its views' accessors, by name. *)
+(* What the values of [r] read: its views' accessors, by name, and the type
+   of the values of each map [~maps] names, by its path. *)
 type vals = {
   target : Target.t;
+  maps : (string * string) list;
   all : R.t;
   r : R.record;
   accessors : Ir.fn list;
@@ -110,7 +112,8 @@ let rec value : type a. vals -> Ir.t -> string -> a T.typ -> Ir.ty * Ir.t =
   | Some (R.Choice { module_name = md; switch = sw; arms; _ } as m) ->
       let arm (a, body) =
         let _, tys =
-          Lower_views.case_types ~target:vc.target vc.all sw `View (a, body)
+          Lower_views.case_types ~target:vc.target ~maps:vc.maps vc.all sw `View
+            (a, body)
         in
         let xs = List.map (Ir.var "c") tys in
         let vs = List.map (fun x -> Ir.Var x) xs in
@@ -499,6 +502,11 @@ let bytes_value e here =
 
 let var_of = function Ir.Var v -> Some v | _ -> None
 
+(* The plain value of [f] from its value [x]: what its map encodes [x] to,
+   where [~maps] names it. *)
+let plain_through t (f : field) x =
+  match f.map with None -> plain t f x | Some _ -> map_plain ~target:t f x
+
 (* A prefix of [n] bytes at [p]: each value tested, then stored, integers and
    bitfields merged into words; anonymous bytes are zeros. *)
 let prefix e ~p fields n k =
@@ -573,7 +581,7 @@ let element e ~at (el : elems) x : Ir.t =
       sub_walk e (md_of_sub e.vc.all s) (Var x) ~p:at (fun _ -> Seq [])
   | None, Prefix ([ f ], _) :: _ ->
       let b = match f.store with Bytes _ -> Some x | _ -> None in
-      let plain = plain e.vc.target f (Var x) in
+      let plain = plain_through e.vc.target f (Var x) in
       value_checks e ~at f plain b
         (window e ~at ~len:(int el.stride) (fun w ->
              match f.store with
@@ -597,7 +605,7 @@ let union_checks e ~p (sw : switch) (a : arm) tag k =
         | None, Some t ->
             let claimed = List.filter_map (fun (a : arm) -> a.tag) sw.arms in
             refuse_if e ~at:p
-              (ne on (plain e.vc.target sw.tag (Var t)))
+              (ne on (plain_through e.vc.target sw.tag (Var t)))
               "the union's default holds a tag other than its tag field's"
               (refuse_if e ~at:p
                  (List.fold_left
@@ -843,8 +851,8 @@ and choice e ~p presence k =
         in
         let case ((a : arm), body) =
           let _, tys =
-            Lower_views.case_types ~target:e.vc.target e.vc.all sw `Value
-              (a, body)
+            Lower_views.case_types ~target:e.vc.target ~maps:e.vc.maps e.vc.all
+              sw `Value (a, body)
           in
           let xs = List.map (Ir.var "c") tys in
           let tag =
@@ -868,7 +876,7 @@ and case_walk e ~p ~l (a : arm) body y =
   let plan = e.vc.r.plan in
   let walk e = nodes e ~p (gate_nodes plan.nodes a.presence) (fun _ q -> q) in
   match (body, y) with
-  | R.Value f, Some y -> bind e f (plain e.vc.target f (Var y)) walk
+  | R.Value f, Some y -> bind e f (plain_through e.vc.target f (Var y)) walk
   | (R.Held _ | R.Span_bytes _), Some y ->
       walk
         {
@@ -937,13 +945,14 @@ let tag_of e (sw, md, arms, l) =
   let x = List.assoc l e.vals in
   let case ((a : arm), body) =
     let _, tys =
-      Lower_views.case_types ~target:vc.target vc.all sw `Value (a, body)
+      Lower_views.case_types ~target:vc.target ~maps:vc.maps vc.all sw `Value
+        (a, body)
     in
     let xs = List.map (Ir.var "c") tys in
     let v =
       match (a.tag, xs) with
       | Some k, _ -> Ir.Int (rep sw.tag, Int64.of_int k)
-      | None, t :: _ -> plain vc.target sw.tag (Var t)
+      | None, t :: _ -> plain_through vc.target sw.tag (Var t)
       | None, [] -> fail "a default with no tag"
     in
     (md ^ ".record." ^ a.ctor, xs, v)
@@ -1251,14 +1260,15 @@ let encode (t : Target.t) ~codec ~min_size ~size (plan : Plan.t) =
     (if t.slices then Result (Unit, Err) else Unit)
     body
 
-let values (target : Target.t) (Decl.T { parts; _ }) ~accessors =
+let values (target : Target.t) (Decl.T { parts; _ } as d) ~accessors =
   match (parts.record, parts.walk) with
   | Some _, _ | None, None -> None
   | None, Some w ->
       let all = w.views in
+      let maps = Decl.map_types d in
       let one (r : R.record) =
         record_members
-          { target; all; r; accessors = accessors all r }
+          { target; maps; all; r; accessors = accessors all r }
           ~codec:parts.codec
       in
       Some

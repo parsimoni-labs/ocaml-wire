@@ -2,9 +2,9 @@
    on the wire and calls none of its functions, so it links no [wire]. A [bit]
    is the [bool] it decodes to, as the codec decodes it, and is written as [1]
    for [true]; the bound of a [lookup] and the cases of [variants] are checks
-   of the wire value. A map [~maps] names, in a record of variable size: the
-   module checks its value on the wire, and its accessors, [decode], [encode]
-   and fold go through the map. *)
+   of the wire value. A map [~maps] names, in a record of variable size, in a
+   case or in the elements of an array: the module checks its value on the
+   wire, and its accessors, [decode], [encode] and fold go through the map. *)
 
 open Wire
 
@@ -267,6 +267,18 @@ let test_raising () =
     (raised (fun () ->
          G_kind_sized.fold buf ~init:() ~f:(fun () ~kind:_ ~len:_ ~port:_ -> ())))
 
+let show_msg = function
+  | `Port n -> Fmt.str "port %d" n
+  | `Addr a -> Fmt.str "addr %ld" a
+  | `Proto p -> "proto " ^ proto p
+  | `Other (t, k) -> Fmt.str "other %d %d" (UInt8.to_int t) k
+
+let msg_of_view : G_mapped_cases.Msg.t -> Schemas.msg = function
+  | Case_1 n -> `Port n
+  | Case_2 a -> `Addr a
+  | Case_3 p -> `Proto p
+  | Default (t, k) -> `Other (t, k)
+
 (* The size of the body of the union [mapped_cases] holds, by its tag. *)
 let msg_size = function 1 -> 2 | 2 -> 4 | _ -> 1
 
@@ -308,6 +320,92 @@ let test_unmapped_cases () =
       | None -> "none")
     ~expect:(fun (r : Schemas.mapped_cases) -> string_of_int (wire r.msg))
 
+let test_cases () =
+  variable Schemas.mapped_cases ~fix:(cases_fix ~raising:true)
+    ~decode:(fun buf ~off -> G_mapped_cases.decode buf ~off)
+    ~encode:G_mapped_cases.encode
+    ~check:(fun buf ~off -> G_mapped_cases.check buf ~off)
+    ~show:(fun v ->
+      Fmt.str "%d %s %d %S"
+        (UInt8.to_int (G_mapped_cases.tag v))
+        (match G_mapped_cases.msg v with
+        | Some m -> show_msg (msg_of_view m)
+        | None -> "none")
+        (UInt8.to_int (G_mapped_cases.len v))
+        (G_mapped_cases.rest v))
+    ~expect:(fun (r : Schemas.mapped_cases) ->
+      Fmt.str "%d %s %d %S" (UInt8.to_int r.tag) (show_msg r.msg)
+        (String.length r.rest) r.rest)
+
+let show_tagged = function
+  | `A x -> Fmt.str "a %d" (UInt8.to_int x)
+  | `D (t, n) -> Fmt.str "d %d %d" t n
+
+let alt_of_view : G_mapped_tags.Alt.t -> Schemas.tagged = function
+  | Case_1 x -> `A x
+  | Default (t, n) -> `D (t, n)
+
+let own_of_view : G_mapped_tags.Own.t -> Schemas.tagged = function
+  | Case_1 x -> `A x
+  | Default (t, n) -> `D (t, n)
+
+(* Tags under a map: the kind, which a union selects on, and the casetype's
+   own, often [1], which the map decodes to the case's [101]; a default case
+   carries the tag the map decodes, and the union's body raises on [0xff]. *)
+let test_tags () =
+  let fix buf ~off ~room =
+    if room > 0 && Random.State.bool rand then Bytes.set_uint8 buf off 1;
+    if room > 1 && Random.State.int rand 8 = 0 then
+      Bytes.set_uint8 buf (off + 1) 0xff;
+    if room > 2 && Random.State.bool rand then Bytes.set_uint8 buf (off + 2) 1
+  in
+  let show_opt f = function Some x -> show_tagged (f x) | None -> "none" in
+  variable Schemas.mapped_tags ~fix
+    ~decode:(fun buf ~off -> G_mapped_tags.decode buf ~off)
+    ~encode:G_mapped_tags.encode
+    ~check:(fun buf ~off -> G_mapped_tags.check buf ~off)
+    ~show:(fun v ->
+      Fmt.str "%d %s %s" (G_mapped_tags.kind v)
+        (show_opt alt_of_view (G_mapped_tags.alt v))
+        (show_opt own_of_view (G_mapped_tags.own v)))
+    ~expect:(fun (r : Schemas.mapped_tags) ->
+      Fmt.str "%d %s %s" r.kind (show_tagged r.alt) (show_tagged r.own))
+
+(* A count of a few elements, their lookups often in their bound, and the
+   inner record's count often one that fits. *)
+let test_elems () =
+  let fix buf ~off ~room =
+    let set at v = if at < off + room then Bytes.set_uint8 buf at v in
+    let n = Random.State.int rand 4 in
+    set off n;
+    for i = 0 to n - 1 do
+      if Random.State.int rand 8 > 0 then
+        set (off + 1 + (4 * n) + i) (Random.State.int rand 3)
+    done;
+    if Random.State.bool rand then
+      set (off + 1 + (6 * n)) (Random.State.int rand 3)
+  in
+  let ints l = String.concat "," (List.map string_of_int l) in
+  let show ~addrs ~protos ~kinds ~ports =
+    Fmt.str "%s %s %s %s"
+      (String.concat "," (List.map Int32.to_string addrs))
+      (String.concat "," (List.map proto protos))
+      (ints kinds) (ints ports)
+  in
+  variable Schemas.mapped_elems ~fix
+    ~decode:(fun buf ~off -> G_mapped_elems.decode buf ~off)
+    ~encode:G_mapped_elems.encode
+    ~check:(fun buf ~off -> G_mapped_elems.check buf ~off)
+    ~show:(fun v ->
+      show ~addrs:(G_mapped_elems.addrs v) ~protos:(G_mapped_elems.protos v)
+        ~kinds:(G_mapped_elems.kinds v)
+        ~ports:
+          (match G_mapped_elems.sub_inner v with
+          | Some i -> G_mapped_elems.Mapped_elems_inner.ports i
+          | None -> []))
+    ~expect:(fun (r : Schemas.mapped_elems) ->
+      show ~addrs:r.addrs ~protos:r.protos ~kinds:r.kinds ~ports:r.inner.ports)
+
 (* The fold hands each field in its accessor's type: a field under a map is
    the value the map decodes, read in the walk that checks the record. *)
 let test_fold () =
@@ -343,36 +441,79 @@ let test_fold () =
           records))
     (Result.map_error ignore got)
 
+(* The folds hand a union whose bodies, or whose tag, are under maps, each
+   case's body and a default's tag as the map decodes them. *)
+let test_fold_cases () =
+  let encoded codec records =
+    Bytes.of_string
+      (String.concat ""
+         (List.map
+            (fun r ->
+              let b = Bytes.make (Codec.size codec r) '\000' in
+              Codec.encode codec r b ~off:0;
+              Bytes.to_string b)
+            records))
+  in
+  let msgs : Schemas.msg list =
+    [ `Port 0xbeef; `Addr (-7l); `Proto `Udp; `Other (UInt8.v 9, 42) ]
+  in
+  let tag = function
+    | `Port _ -> 1
+    | `Addr _ -> 2
+    | `Proto _ -> 3
+    | `Other (t, _) -> UInt8.to_int t
+  in
+  let cases =
+    List.mapi
+      (fun i msg ->
+        {
+          Schemas.tag = UInt8.v (tag msg);
+          msg;
+          rest = String.make (i mod 3) 'r';
+        })
+      msgs
+  in
+  let got =
+    G_mapped_cases.fold (encoded Schemas.mapped_cases cases) ~init:[]
+      ~f:(fun acc ~tag:_ ~msg ~len ->
+        (show_msg (msg_of_view msg), UInt8.to_int len) :: acc)
+  in
+  Alcotest.(check (result (list (pair string int)) reject))
+    "the union's bodies"
+    (Ok
+       (List.rev_map
+          (fun (r : Schemas.mapped_cases) ->
+            (show_msg r.msg, String.length r.rest))
+          cases))
+    (Result.map_error ignore got);
+  let tags : Schemas.mapped_tags list =
+    [
+      { kind = 101; alt = `A (UInt8.v 3); own = `D (150, 7) };
+      { kind = 120; alt = `D (120, 5); own = `A (UInt8.v 1) };
+    ]
+  in
+  let got =
+    G_mapped_tags.fold (encoded Schemas.mapped_tags tags) ~init:[]
+      ~f:(fun acc ~kind ~alt -> (kind, show_tagged (alt_of_view alt)) :: acc)
+  in
+  Alcotest.(check (result (list (pair int string)) reject))
+    "the union's default tag"
+    (Ok
+       (List.rev_map
+          (fun (r : Schemas.mapped_tags) -> (r.kind, show_tagged r.alt))
+          tags))
+    (Result.map_error ignore got)
+
 (* A field under a map [~maps] names that the module cannot hand out through
-   the map is refused, naming it: the body or the tag of a case, an element
-   of an array, a 64-bit integer. *)
+   the map is refused, naming it: a 64-bit integer. *)
 let test_refused () =
-  let m8 = map ~decode:UInt8.to_int ~encode:UInt8.v uint8 in
   let m64 = map ~decode:Fun.id ~encode:Fun.id uint64be in
-  let n = Field.v "n" uint8 in
   let refused what c maps needle =
     match Wire_ocaml.(to_ml (v ~target:`OCaml ~maps c)) with
     | _ -> Alcotest.failf "%s: generated" what
     | exception Invalid_argument m ->
         if not (contains m needle) then Alcotest.failf "%s: %s" what m
   in
-  let body =
-    Codec.(
-      Field.v "body"
-        (casetype "Body" uint8
-           [ case ~index:(UInt8.v 1) m8 ~inject:Fun.id ~project:Option.some ])
-      $ snd)
-  in
-  refused "a case"
-    (Codec.v "CaseMapped" (fun a b -> (a, b)) Codec.[ n $ fst; body ])
-    [ Wire_gen.map "M.m8" ~typ:"int" m8 ]
-    "the field body, under a map ~maps names, in the case Case_1";
-  refused "elements"
-    (Codec.v "ElemMapped"
-       (fun a b -> (a, b))
-       Codec.[ n $ fst; Field.v "xs" (array ~len:(Field.ref n) m8) $ snd ])
-    [ Wire_gen.map "M.m8" ~typ:"int" m8 ]
-    "an element under a map";
   refused "64 bits"
     (Codec.v "WideMapped"
        (fun a b -> (a, b))
@@ -418,7 +559,11 @@ let suite =
       Alcotest.test_case "a map whose decoder raises" `Quick test_raising;
       Alcotest.test_case "maps read on the wire in cases" `Quick
         test_unmapped_cases;
+      Alcotest.test_case "maps in the cases of a union" `Quick test_cases;
+      Alcotest.test_case "tags under maps" `Quick test_tags;
+      Alcotest.test_case "elements under maps" `Quick test_elems;
       Alcotest.test_case "a fold through maps" `Quick test_fold;
+      Alcotest.test_case "a fold of cases through maps" `Quick test_fold_cases;
       Alcotest.test_case "maps the module cannot call" `Quick test_refused;
       Alcotest.test_case "the module's source" `Quick test_source;
     ] )

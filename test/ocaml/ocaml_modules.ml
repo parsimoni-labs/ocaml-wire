@@ -147,4 +147,31 @@ let all =
             Wire_gen.map "Schemas.proto_lookup" ~typ:"[ `Icmp | `Tcp | `Udp ]"
               Schemas.proto_lookup;
           ];
+      v ~name:"g_mapped_cases" Schemas.mapped_cases
+        ~folds:[ Wire_gen.fold_paths [ "tag"; "msg"; "len" ] ]
+        ~maps:
+          [
+            Wire_gen.map "Schemas.raising_kind" ~typ:"int" Schemas.raising_kind;
+            Wire_gen.map "Schemas.u16be_int" ~typ:"int" Schemas.u16be_int;
+            Wire_gen.map "Schemas.i32be_int" ~typ:"int32" Schemas.i32be_int;
+            Wire_gen.map "Schemas.proto_lookup" ~typ:"[ `Icmp | `Tcp | `Udp ]"
+              Schemas.proto_lookup;
+          ];
+      v ~name:"g_mapped_tags" Schemas.mapped_tags
+        ~folds:[ Wire_gen.fold_paths [ "kind"; "alt" ] ]
+        ~maps:
+          [
+            Wire_gen.map "Schemas.shifted" ~typ:"int" Schemas.shifted;
+            Wire_gen.map "Schemas.raising_kind" ~typ:"int" Schemas.raising_kind;
+            Wire_gen.map "Schemas.u16be_int" ~typ:"int" Schemas.u16be_int;
+          ];
+      v ~name:"g_mapped_elems" Schemas.mapped_elems
+        ~maps:
+          [
+            Wire_gen.map "Schemas.raising_kind" ~typ:"int" Schemas.raising_kind;
+            Wire_gen.map "Schemas.u16be_int" ~typ:"int" Schemas.u16be_int;
+            Wire_gen.map "Schemas.i32be_int" ~typ:"int32" Schemas.i32be_int;
+            Wire_gen.map "Schemas.proto_lookup" ~typ:"[ `Icmp | `Tcp | `Udp ]"
+              Schemas.proto_lookup;
+          ];
     ]
