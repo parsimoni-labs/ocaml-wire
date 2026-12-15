@@ -165,6 +165,12 @@ let all =
             Wire_gen.map "Schemas.raising_kind" ~typ:"int" Schemas.raising_kind;
             Wire_gen.map "Schemas.u16be_int" ~typ:"int" Schemas.u16be_int;
           ];
+      v ~name:"g_folded_tags" Schemas.folded_tags
+        ~maps:
+          [
+            Wire_gen.map "Schemas.folded" ~typ:"int" Schemas.folded;
+            Wire_gen.map "Schemas.u16be_int" ~typ:"int" Schemas.u16be_int;
+          ];
       v ~name:"g_mapped_elems" Schemas.mapped_elems
         ~maps:
           [

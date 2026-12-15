@@ -463,6 +463,63 @@ let mapped_tags =
         $ fun r -> r.own );
       ]
 
+let folded =
+  map
+    ~decode:(fun x ->
+      match UInt8.to_int x with
+      | 0xff -> failwith "Schemas.folded: 0xff"
+      | 2 -> 1
+      | n -> n)
+    ~encode:UInt8.v uint8
+
+type by_length = [ `S of string | `T of int * string ]
+type folded_tags = { opened : tagged; closed : tagged; sized : by_length }
+
+let folded_tags =
+  let n = Field.v "N" uint8 in
+  Codec.v "FoldedTags"
+    (fun opened closed _ sized -> { opened; closed; sized })
+    Codec.
+      [
+        ( Field.v "Opened"
+            (casetype "Opened" folded
+               [
+                 case ~index:1 uint8
+                   ~inject:(fun x -> `A x)
+                   ~project:(function `A x -> Some x | _ -> None);
+                 default u16be_int
+                   ~inject:(fun t n -> `D (t, n))
+                   ~project:(function `D (t, n) -> Some (t, n) | _ -> None);
+               ])
+        $ fun r -> r.opened );
+        ( Field.v "Closed"
+            (casetype "Closed" folded
+               [
+                 case ~index:1 uint8
+                   ~inject:(fun x -> `A x)
+                   ~project:(function `A x -> Some x | _ -> None);
+                 case ~index:3 u16be_int
+                   ~inject:(fun n -> `D (3, n))
+                   ~project:(function `D (3, n) -> Some n | _ -> None);
+               ])
+        $ fun r -> r.closed );
+        ( n $ fun r ->
+          match r.sized with `S s | `T (_, s) -> UInt8.v (String.length s) );
+        ( Field.v "Sized"
+            (casetype "Sized" folded
+               [
+                 case ~index:1
+                   (byte_array ~size:(Field.ref n))
+                   ~inject:(fun s -> `S s)
+                   ~project:(function `S s -> Some s | _ -> None);
+                 default
+                   (byte_array ~size:(Field.ref n))
+                   ~inject:(fun t s -> `T (t, s))
+                   ~project:(function `T (t, s) -> Some (t, s) | _ -> None);
+               ])
+        $ fun r -> r.sized );
+      ]
+
 type mapped_elems_inner = { ports : int list }
 
 let mapped_elems_inner =

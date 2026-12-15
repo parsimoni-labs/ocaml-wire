@@ -386,6 +386,146 @@ let test_casetype_sizeof_body () =
       Alcotest.(check string) "encode" frame (Bytes.to_string out))
     [ "\001ab\007"; "\009abc\007" ]
 
+(* A tag whose value on the wire the native int does not hold, a [uint64] of
+   2^62 and over or a negative [int64], selects its case by that value as any
+   other tag does, the default taking a tag no case claims; with no default
+   the tag is an [Invalid_tag]. In a field and in the elements of a repeat,
+   [View.check], [Codec.decode] and [Codec.encode] agree. *)
+type wide = A of UInt8.t | B of UInt16.t | C of UInt8.t | Other of int64
+
+let wide_cases tag ~a ~b ~c ~of_wire ~to_wire =
+  [
+    case ~index:a uint8
+      ~inject:(fun v -> A v)
+      ~project:(function A v -> Some v | _ -> None);
+    case ~index:b uint16be
+      ~inject:(fun v -> B v)
+      ~project:(function B v -> Some v | _ -> None);
+    case ~index:c uint8
+      ~inject:(fun v -> C v)
+      ~project:(function C v -> Some v | _ -> None);
+  ]
+  |> fun cases ->
+  ( casetype "Closed" tag cases,
+    casetype "Open" tag
+      (cases
+      @ [
+          default empty
+            ~inject:(fun t () -> Other (to_wire t))
+            ~project:(function Other w -> Some (of_wire w, ()) | _ -> None);
+        ]) )
+
+let wide_check name ~closed ~opened ~values ~unclaimed =
+  let field typ =
+    Codec.v "WideField" Fun.id Codec.[ Field.v "d" typ $ Fun.id ]
+  in
+  let total = Field.v "total" uint8 in
+  let elem_size = function A _ | C _ -> 9 | B _ -> 10 | Other _ -> 8 in
+  let repeat typ =
+    Codec.v "WideRepeat"
+      (fun _ xs -> xs)
+      Codec.
+        [
+          ( total $ fun xs ->
+            UInt8.v (List.fold_left (fun n x -> n + elem_size x) 0 xs) );
+          Field.repeat "xs" ~size:(Field.ref total) typ $ Fun.id;
+        ]
+  in
+  let roundtrip what c v =
+    let buf = Bytes.create (Codec.size c v) in
+    Codec.encode c v buf ~off:0;
+    (match View.check c buf ~off:0 with
+    | Ok _ -> ()
+    | Error e -> Alcotest.failf "%s %s: check: %a" name what Error.pp e);
+    Alcotest.(check bool)
+      (Fmt.str "%s %s: decode" name what)
+      true
+      (decode_ok (Codec.decode c buf ~off:0) = v)
+  in
+  let opened_values = values @ List.map (fun w -> Other w) unclaimed in
+  List.iteri
+    (fun i v -> roundtrip (Fmt.str "field %d" i) (field opened) v)
+    opened_values;
+  List.iteri
+    (fun i v -> roundtrip (Fmt.str "field %d" i) (field closed) v)
+    values;
+  roundtrip "repeat" (repeat opened) opened_values;
+  roundtrip "repeat" (repeat closed) values;
+  (* An unclaimed tag, in the field and in a repeat, refused by both. *)
+  List.iter
+    (fun w ->
+      let buf = Bytes.create 9 in
+      Bytes.set_int64_be buf 0 w;
+      Bytes.set_uint8 buf 8 0;
+      let refused what = function
+        | Error { Error.kind = Invalid_tag _; _ } -> ()
+        | Ok _ -> Alcotest.failf "%s %s: %Lx accepted" name what w
+        | Error e -> Alcotest.failf "%s %s: %a" name what Error.pp e
+      in
+      refused "check" (View.check (field closed) buf ~off:0);
+      refused "decode" (Codec.decode (field closed) buf ~off:0);
+      let rbuf = Bytes.create 10 in
+      Bytes.set_uint8 rbuf 0 9;
+      Bytes.blit buf 0 rbuf 1 9;
+      refused "repeat check" (View.check (repeat closed) rbuf ~off:0);
+      refused "repeat decode" (Codec.decode (repeat closed) rbuf ~off:0))
+    unclaimed
+
+let test_casetype_wide_uint64 () =
+  let closed, opened =
+    wide_cases uint64be
+      ~a:(UInt64.of_int64 0x8000_0000_0000_0001L)
+      ~b:(UInt64.of_int64 0x4000_0000_0000_0000L)
+      ~c:(UInt64.v 7) ~of_wire:UInt64.of_int64 ~to_wire:UInt64.to_int64
+  in
+  wide_check "uint64" ~closed ~opened
+    ~values:[ A (UInt8.v 5); B (UInt16.v 0x1234); C (UInt8.v 9) ]
+    ~unclaimed:[ 0x8000_0000_0000_0002L; 0x4000_0000_0000_0001L; 8L; -1L ]
+
+let test_casetype_wide_int64 () =
+  let closed, opened =
+    wide_cases int64be ~a:(-1L) ~b:Int64.min_int ~c:7L ~of_wire:Fun.id
+      ~to_wire:Fun.id
+  in
+  wide_check "int64" ~closed ~opened
+    ~values:[ A (UInt8.v 5); B (UInt16.v 0x1234); C (UInt8.v 9) ]
+    ~unclaimed:[ -2L; Int64.max_int; 8L ]
+
+(* A [uint32] tag under a map, whose wire labels a 31- or 32-bit int does not
+   hold, selects by its value on the wire on every target. *)
+let test_casetype_wide_uint32_map () =
+  let tag = map ~decode:UInt32.to_int32 ~encode:UInt32.of_int32 uint32be in
+  let typ =
+    casetype "Wide32" tag
+      [
+        case ~index:0x4c45_4146l uint8
+          ~inject:(fun v -> `Leaf v)
+          ~project:(function `Leaf v -> Some v | _ -> None);
+        case ~index:0x8000_0001l uint16be
+          ~inject:(fun v -> `Node v)
+          ~project:(function `Node v -> Some v | _ -> None);
+      ]
+  in
+  let c = Codec.v "Wide32" Fun.id Codec.[ Field.v "d" typ $ Fun.id ] in
+  let frame what s v =
+    let buf = Bytes.of_string s in
+    (match View.check c buf ~off:0 with
+    | Ok _ -> ()
+    | Error e -> Alcotest.failf "%s: check: %a" what Error.pp e);
+    Alcotest.(check bool)
+      (what ^ ": decode") true
+      (decode_ok (Codec.decode c buf ~off:0) = v);
+    let out = Bytes.create (Codec.size c v) in
+    Codec.encode c v out ~off:0;
+    Alcotest.(check string) (what ^ ": encode") s (Bytes.to_string out)
+  in
+  frame "leaf" "LEAF\x05" (`Leaf (UInt8.v 5));
+  frame "node" "\x80\x00\x00\x01\x12\x34" (`Node (UInt16.v 0x1234));
+  match Codec.decode c (Bytes.of_string "\x80\x00\x00\x02\x00\x00") ~off:0 with
+  | Error { Error.kind = Invalid_tag _; _ } -> ()
+  | Ok _ -> Alcotest.fail "an unclaimed tag accepted"
+  | Error e -> Alcotest.failf "unclaimed tag: %a" Error.pp e
+
 let suite =
   ( "codec_casetype",
     [
@@ -421,4 +561,10 @@ let suite =
         test_repeat_casetype_bits_case;
       Alcotest.test_case "repeat: casetype with unprojectable case rejected"
         `Quick test_repeat_casetype_unprojectable_case_rejected;
+      Alcotest.test_case "casetype: uint64 tag the native int does not hold"
+        `Quick test_casetype_wide_uint64;
+      Alcotest.test_case "casetype: int64 tag the native int does not hold"
+        `Quick test_casetype_wide_int64;
+      Alcotest.test_case "casetype: uint32 tag under a map" `Quick
+        test_casetype_wide_uint32_map;
     ] )

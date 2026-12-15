@@ -176,6 +176,25 @@ let test_casetype_wide_index_error () =
           "names the case index" true
           (contains ~sub:"case index" msg)
 
+(* A [uint64] case index the native int does not hold labels its case with
+   the unsigned literal 3D's [UINT64] switch compares. *)
+let test_casetype_uint64_index_label () =
+  let body =
+    casetype "WideLabel" uint64
+      [
+        case
+          ~index:(UInt64.of_int64 0x8000_0000_0000_0001L)
+          empty ~inject:Fun.id ~project:Option.some;
+      ]
+  in
+  let output =
+    to_3d
+      (module_ [ typedef (struct_ "WideLabelRecord" [ field "body" body ]) ])
+  in
+  Alcotest.(check bool)
+    "unsigned literal" true
+    (contains ~sub:"case 9223372036854775809uL:" output)
+
 let test_pretty_print () =
   let simple =
     struct_ "Simple" [ field "a" uint8; field "b" uint16be; field "c" uint32 ]
@@ -1520,6 +1539,8 @@ let suite =
         test_casetype_enum_tag_labels;
       Alcotest.test_case "generation: wide casetype index error" `Quick
         test_casetype_wide_index_error;
+      Alcotest.test_case "generation: uint64 casetype index label" `Quick
+        test_casetype_uint64_index_label;
       Alcotest.test_case "generation: if_then_else projects" `Quick
         test_if_then_else_projects;
       Alcotest.test_case "generation: pretty print" `Quick test_pretty_print;

@@ -290,6 +290,19 @@ val mapped_tags : mapped_tags Codec.t
     {!shifted}, a byte for 101 and a 16-bit integer under a map for any other
     tag. *)
 
+val folded : int typ
+(** [folded] is a byte viewed as an [int] that reads both [1] and [2] as [1],
+    and whose decoder raises [Failure] on [0xff]. *)
+
+type by_length = [ `S of string | `T of int * string ]
+type folded_tags = { opened : tagged; closed : tagged; sized : by_length }
+
+val folded_tags : folded_tags Codec.t
+(** [folded_tags] is three casetypes of a tag under {!folded}: a byte for [1]
+    and a 16-bit integer under a map for any other tag; a byte for [1] and a
+    16-bit integer under a map for [3], and no default; then a length and, after
+    the third's tag, as many bytes for [1] and for any other tag. *)
+
 type mapped_elems_inner = { ports : int list }
 
 val mapped_elems_inner : mapped_elems_inner Codec.t

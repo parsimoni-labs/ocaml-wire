@@ -255,6 +255,36 @@ let test_bare_uint64_projects () =
       (Sys.file_exists (Filename.concat dir "BareUint64.c"))
   end
 
+(* A [UINT64] casetype labels a case whose index the native int does not hold
+   with its unsigned literal, which EverParse accepts. *)
+let test_wide_uint64_casetype_projects () =
+  Gate.needs_3d_exe ();
+  begin
+    let body =
+      casetype "WideTagBody" uint64
+        [
+          case
+            ~index:(UInt64.of_int64 0x8000_0000_0000_0001L)
+            uint8
+            ~inject:(fun v -> `A v)
+            ~project:(function `A v -> Some v | _ -> None);
+          case ~index:(UInt64.v 7) uint16
+            ~inject:(fun v -> `B v)
+            ~project:(function `B v -> Some v | _ -> None);
+        ]
+    in
+    let codec =
+      Codec.v "WideTag" Fun.id Codec.[ Field.v "body" body $ Fun.id ]
+    in
+    let dir = Filename.temp_dir "wire_3d_wide_tag" "" in
+    let schema = Everparse.project ~mode:`Ffi codec in
+    Wire_3d.Private.generate_3d ~outdir:dir [ schema ];
+    Wire_3d.Private.generate_c ~outdir:dir [ schema ];
+    Alcotest.(check bool)
+      "C generated for a wide uint64 case label" true
+      (Sys.file_exists (Filename.concat dir "WideTag.c"))
+  end
+
 (* A [nested ~size] or [nested_at_most] field: byte-span and enum inners go
    through a synthesised wrapper struct, scalar and sub-record inners render
    inline, since an extern setter parameter typed
@@ -740,6 +770,8 @@ let suite =
       Alcotest.test_case "optional length-prefixed group projects" `Slow
         test_optional_length_prefixed_group_projects;
       Alcotest.test_case "bare uint64 projects" `Slow test_bare_uint64_projects;
+      Alcotest.test_case "wide uint64 case label projects" `Slow
+        test_wide_uint64_casetype_projects;
       Alcotest.test_case "nested field projects through EverParse" `Slow
         test_nested_field_projects;
       Alcotest.test_case "DER regions project through EverParse" `Slow

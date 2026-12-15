@@ -231,6 +231,13 @@
 (rule
  (enabled_if
   (= %{ocaml-config:ox} true))
+ (targets g_folded_tags.ml g_folded_tags.mli)
+ (action
+  (run %{dep:../ocaml/gen.exe} %{targets})))
+
+(rule
+ (enabled_if
+  (= %{ocaml-config:ox} true))
  (targets g_mapped_elems.ml g_mapped_elems.mli)
  (action
   (run %{dep:../ocaml/gen.exe} %{targets})))
@@ -458,6 +465,7 @@
   g_mapped_held
   g_mapped_cases
   g_mapped_tags
+  g_folded_tags
   g_mapped_elems
   g_flags
   g_unmapped

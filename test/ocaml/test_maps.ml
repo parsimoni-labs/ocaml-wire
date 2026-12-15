@@ -371,6 +371,106 @@ let test_tags () =
     ~expect:(fun (r : Schemas.mapped_tags) ->
       Fmt.str "%d %s %s" r.kind (show_tagged r.alt) (show_tagged r.own))
 
+let show_by_length = function
+  | `S s -> Fmt.str "s %S" s
+  | `T (t, s) -> Fmt.str "t %d %S" t s
+
+let opened_of_view : G_folded_tags.Opened.t -> Schemas.tagged = function
+  | Case_1 x -> `A x
+  | Default (t, n) -> `D (t, n)
+
+let closed_of_view : G_folded_tags.Closed.t -> Schemas.tagged = function
+  | Case_1 x -> `A x
+  | Case_3 n -> `D (3, n)
+
+let sized_of_view : G_folded_tags.Sized.t -> Schemas.by_length = function
+  | Case_1 s -> `S s
+  | Default (t, s) -> `T (t, s)
+
+(* The tag of a casetype under a map selects its case by its value on the
+   wire, as the label of each case in 3D's switch is: [2], which the map
+   reads as [1], is the default's or no case's, and [0xff], which the map's
+   decoder raises on, is checked without it. Each tag is often one of these,
+   the length often one that fits. *)
+let test_folded () =
+  let tags = [| 0; 1; 2; 3; 0xff |] in
+  let fix buf ~off ~room =
+    let set at v = if at < off + room then Bytes.set_uint8 buf at v in
+    let tag at =
+      if Random.State.int rand 4 > 0 then set at tags.(Random.State.int rand 5)
+    in
+    let label at = if at < off + room then Bytes.get_uint8 buf at else 0 in
+    tag off;
+    let at = off + 1 + if label off = 1 then 1 else 2 in
+    tag at;
+    let at = at + 1 + if label at = 1 then 1 else 2 in
+    set at (Random.State.int rand 4);
+    tag (at + 1)
+  in
+  let show_opt f show = function Some x -> show (f x) | None -> "none" in
+  variable Schemas.folded_tags ~fix
+    ~decode:(fun buf ~off -> G_folded_tags.decode buf ~off)
+    ~encode:G_folded_tags.encode
+    ~check:(fun buf ~off -> G_folded_tags.check buf ~off)
+    ~show:(fun v ->
+      Fmt.str "%s %s %s"
+        (show_opt opened_of_view show_tagged (G_folded_tags.opened v))
+        (show_opt closed_of_view show_tagged (G_folded_tags.closed v))
+        (show_opt sized_of_view show_by_length (G_folded_tags.sized v)))
+    ~expect:(fun (r : Schemas.folded_tags) ->
+      Fmt.str "%s %s %s" (show_tagged r.opened) (show_tagged r.closed)
+        (show_by_length r.sized))
+
+(* 3D labels the cases of a tag under a map with the values their tags have
+   on the wire, [1] and [3]. [View.check] selects a case as those labels do,
+   and calls no decoder; [decode] hands a default the tag the map decodes. *)
+let test_folded_labels () =
+  let src =
+    Wire.Private.Everparse.Raw.to_3d
+      (Wire.Private.Everparse.module_
+         (Wire.Everparse.project Schemas.folded_tags))
+  in
+  List.iter
+    (fun (what, needle, expected) ->
+      Alcotest.(check bool) what expected (contains src needle))
+    [
+      ("the label of [1]", "case 1:", true);
+      ("the label of [3]", "case 3:", true);
+      ("no label of [2]", "case 2:", false);
+    ];
+  let checked bytes =
+    match View.check Schemas.folded_tags (Bytes.of_string bytes) ~off:0 with
+    | Ok _ -> "ok"
+    | Error e -> Fmt.str "%a at %d" Error.pp_kind e.kind e.at
+    | exception Failure m -> "failure " ^ m
+  in
+  let decoded bytes =
+    outcome (fun () ->
+        let r =
+          ok (Codec.decode Schemas.folded_tags (Bytes.of_string bytes) ~off:0)
+        in
+        Fmt.str "%s %s %s" (show_tagged r.opened) (show_tagged r.closed)
+          (show_by_length r.sized))
+  in
+  let invalid_tag tag ~at =
+    Fmt.str "%a at %d" Error.pp_kind (Invalid_tag tag) at
+  in
+  Alcotest.(check string)
+    "[2] is the default's" "ok d 1 7 a 9 s \"x\""
+    (decoded "\x02\x00\x07\x01\x09\x01\x01x");
+  Alcotest.(check string)
+    "[2] is no case's" (invalid_tag 2 ~at:2)
+    (checked "\x01\x05\x02\x09\x01\x01x");
+  Alcotest.(check string)
+    "[0xff] is checked without the decoder" "ok"
+    (checked "\xff\x00\x07\x01\x09\x01\xffx");
+  Alcotest.(check string)
+    "[0xff] is no case's" (invalid_tag 0xff ~at:2)
+    (checked "\x01\x05\xff\x09\x01\x01x");
+  Alcotest.(check string)
+    "[0xff] is decoded by the decoder" "failure Schemas.folded: 0xff"
+    (decoded "\xff\x00\x07\x01\x09\x01\x01x")
+
 (* A count of a few elements, their lookups often in their bound, and the
    inner record's count often one that fits. *)
 let test_elems () =
@@ -561,6 +661,10 @@ let suite =
         test_unmapped_cases;
       Alcotest.test_case "maps in the cases of a union" `Quick test_cases;
       Alcotest.test_case "tags under maps" `Quick test_tags;
+      Alcotest.test_case "tags under a map, by their value on the wire" `Quick
+        test_folded;
+      Alcotest.test_case "tags under a map, as 3D labels the cases" `Quick
+        test_folded_labels;
       Alcotest.test_case "elements under maps" `Quick test_elems;
       Alcotest.test_case "a fold through maps" `Quick test_fold;
       Alcotest.test_case "a fold of cases through maps" `Quick test_fold_cases;
