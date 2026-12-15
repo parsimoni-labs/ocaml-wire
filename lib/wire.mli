@@ -35,7 +35,7 @@
     it reads, never when it is built. An array length, the size of a byte span
     and a field's constraint are expressions over the fields decoded before. *)
 
-type 'a expr = 'a Types.expr
+type 'a expr
 (** The type for expressions of values ['a]. *)
 
 (** The type for the base words of {!bits}: a byte, a 16-bit or a 32-bit word,
@@ -58,7 +58,7 @@ type bit_order = Types.bit_order =
 (** The type for the byte order of multi-byte integers. *)
 type endian = Types.endian = Little | Big
 
-type 'a typ = 'a Types.typ
+type 'a typ
 (** The type for wire types of values ['a]. *)
 
 type consumption = [ `Prefix | `All ]
@@ -77,7 +77,7 @@ type ('elt, 'seq) seq_map = ('elt, 'seq) Types.seq_map =
     }
       -> ('elt, 'seq) seq_map
 
-type ('a, 'k) case_def = ('a, 'k) Types.case_def
+type ('a, 'k) case_def
 (** A case of a {!casetype} or a {!Field.union}, made with {!case} or
     {!default}. *)
 
@@ -1995,6 +1995,18 @@ module Private : sig
   module Input_end = Input_end
   module Types = Types
 
+  val typ : 'a typ -> 'a Types.typ
+  (** [typ t] is [t] as data. *)
+
+  val of_typ : 'a Types.typ -> 'a typ
+  (** [of_typ t] is the wire type of the data [t]. *)
+
+  val expr : 'a expr -> 'a Types.expr
+  (** [expr e] is [e] as data. *)
+
+  val of_expr : 'a Types.expr -> 'a expr
+  (** [of_expr e] is the expression of the data [e]. *)
+
   (** Parameters bound by name, for the corpus and the fuzzers. *)
   module Param : sig
     val bind_by_name : string -> int -> Param.env -> Param.env
@@ -2475,19 +2487,19 @@ module Private : sig
         value the record's check accepted; [get] answers the error of any other,
         at [at] and under the name it is given. *)
 
-    val map_int : 'a Types.typ -> (int, 'a) map
+    val map_int : 'a typ -> (int, 'a) map
     (** [map_int t] is the map [t] over an integer up to 16 bits wide or a
         bitfield, read as an [int]. Raises [Invalid_argument] for any other [t].
     *)
 
-    val map_int32 : 'a Types.typ -> (int32, 'a) map
+    val map_int32 : 'a typ -> (int32, 'a) map
     (** [map_int32 t] is the map [t] over a 32-bit integer. *)
 
-    val map_id : 'a Types.typ -> int option
+    val map_id : 'a typ -> int option
     (** [map_id t] identifies the map [t] among every map built, [None] when [t]
         is not a map. *)
 
-    val check_map : 'r Codec.t -> string -> 'a Types.typ -> unit
+    val check_map : 'r Codec.t -> string -> 'a typ -> unit
     (** [check_map c name t] raises [Invalid_argument] unless the field [name]
         of [c] is the very value [t]. *)
 

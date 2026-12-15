@@ -16,7 +16,7 @@ let maps_of named =
       (fun typ ->
         List.find_map
           (fun (path, Typ t) ->
-            let id = Gen.map_id typ in
+            let id = Gen.map_id (of_typ typ) in
             if Option.is_some id && Gen.map_id t = id then Some path else None)
           named);
   }

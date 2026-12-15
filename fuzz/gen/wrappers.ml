@@ -455,7 +455,7 @@ let build_expr_ops_pred a b =
   let casts =
     E.(
       to_uint8 a + to_uint16 b + to_uint32 a
-      + Wire.Private.Types.Expr.to_uint64 b)
+      + Wire.Private.(of_expr (Types.Expr.to_uint64 (expr b))))
   in
   E.(
     arith >= Wire.int 0

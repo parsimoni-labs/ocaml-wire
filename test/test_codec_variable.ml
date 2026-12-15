@@ -415,13 +415,14 @@ let test_decode_dynamic_field_past_end () =
    [Len] of 200 in a 5-byte buffer puts [V] at offset 201, and the greedy [Z]
    makes the struct's span the whole buffer. *)
 let validate_struct_overrun () =
-  let module T = Wire.Private.Types in
-  T.struct_ "Overrun"
+  let module R = Wire.Private.Everparse.Raw in
+  let len = R.field "Len" uint8 in
+  R.struct_ "Overrun"
     [
-      T.field "Len" uint8;
-      T.field "Data" (byte_array ~size:(T.ref "Len"));
-      T.field "V" uint16be;
-      T.field "Z" all_zeros;
+      len;
+      R.field "Data" (byte_array ~size:(R.field_ref len));
+      R.field "V" uint16be;
+      R.field "Z" all_zeros;
     ]
 
 let validate_struct_overrun_input = "\xc8\x00\x00\x00\x00"
@@ -440,12 +441,10 @@ let test_validate_struct_field_past_end () =
    offset 1 in a 1-byte buffer. The constraint makes the validator populate
    [B]. *)
 let validate_struct_short () =
-  let module T = Wire.Private.Types in
-  T.struct_ "Short"
-    [
-      T.field "A" uint8;
-      T.field "B" uint16be ~constraint_:Expr.(T.ref "B" < int 1000);
-    ]
+  let module R = Wire.Private.Everparse.Raw in
+  let b = Wire.Private.(of_expr (Types.ref "B")) in
+  R.struct_ "Short"
+    [ R.field "A" uint8; R.field "B" uint16be ~constraint_:Expr.(b < int 1000) ]
 
 let test_validate_struct_fixed_field_past_end () =
   let v = Wire.Private.validator_of_struct (validate_struct_short ()) in

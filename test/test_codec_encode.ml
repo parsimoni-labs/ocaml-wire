@@ -905,7 +905,7 @@ let test_encode_int64_carrier_has_no_range () =
    is built, unless the arithmetic overflows. *)
 let byte_array_size label t =
   let module T = Wire.Private.Types in
-  match t with
+  match Wire.Private.typ t with
   | T.Byte_array { size } -> size
   | _ -> Alcotest.failf "%s: expected a byte_array" label
 

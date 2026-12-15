@@ -1135,7 +1135,8 @@ let arith_codec =
   let tail =
     Field.v "tail" uint8 ~where:(fun t ->
         Expr.(
-          Wire.Private.Types.Expr.to_uint64 (Field.ref t) land int 1
+          Wire.Private.(of_expr (Types.Expr.to_uint64 (expr (Field.ref t))))
+          land int 1
           = to_uint8 (Field.ref a) land int 1))
   in
   Codec.v "ScanArith"

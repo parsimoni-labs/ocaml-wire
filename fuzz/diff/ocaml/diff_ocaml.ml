@@ -345,7 +345,7 @@ let param_outputs c =
     List.filter_map
       (fun (p : T.param) ->
         let (T.Pack_typ typ) = p.param_typ in
-        let param = Wire.Param.output p.param_name typ in
+        let param = Wire.Param.output p.param_name (of_typ typ) in
         if p.mutable_ then
           Some
             ( Diff_codecs.param_output p.param_name,
@@ -460,17 +460,17 @@ let rec reduction_of = function
   | Leaf (I (k, e)) ->
       let r =
         match k with
-        | `Sum -> Wire.Reduce.sum e
-        | `Min -> Wire.Reduce.min e
-        | `Max -> Wire.Reduce.max e
+        | `Sum -> Wire.Reduce.sum (of_expr e)
+        | `Min -> Wire.Reduce.min (of_expr e)
+        | `Max -> Wire.Reduce.max (of_expr e)
       in
       R (r, string_of_int)
   | Leaf (B (k, e)) ->
       let r =
         match k with
-        | `Count -> R (Wire.Reduce.count e, string_of_int)
-        | `Any -> R (Wire.Reduce.any e, string_of_bool)
-        | `All -> R (Wire.Reduce.all e, string_of_bool)
+        | `Count -> R (Wire.Reduce.count (of_expr e), string_of_int)
+        | `Any -> R (Wire.Reduce.any (of_expr e), string_of_bool)
+        | `All -> R (Wire.Reduce.all (of_expr e), string_of_bool)
       in
       r
   | Pair (a, b) ->

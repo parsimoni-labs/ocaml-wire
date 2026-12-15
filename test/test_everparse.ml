@@ -1469,7 +1469,7 @@ let test_3d_field_pos_rejected () =
   let codec () =
     let f =
       Field.v "a" uint8 ~where:(fun _ ->
-          Expr.(Wire.Private.Types.field_pos = int 0))
+          Expr.(Wire.Private.(of_expr Types.field_pos) = int 0))
     in
     Codec.v "FieldPos" (fun a -> a) Codec.[ (f $ fun a -> a) ]
   in

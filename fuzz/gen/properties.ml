@@ -285,7 +285,7 @@ type 'r addressed = {
    gen through the one-field record [codec_of_typ] wraps its typ in, the same
    wire format. A rejection may name either spelling's fields. *)
 let addressed g =
-  let anames = leaf_slot_name :: typ_field_names g.typ in
+  let anames = leaf_slot_name :: typ_field_names (Wire.Private.typ g.typ) in
   let ggeneral = Wire.Private.Testing.general g.codec in
   match g.fields with
   | [] ->

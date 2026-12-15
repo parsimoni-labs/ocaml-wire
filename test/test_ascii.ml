@@ -291,7 +291,7 @@ let expr_cases =
     ("sizeof of a variable type", sizeof (byte_array ~size:len_ref), "sizeof");
     ("sizeof_this", Expr.(len_ref - sizeof_this), "len - sizeof(this)");
     ( "field_pos",
-      Expr.(len_ref + Wire.Private.Types.field_pos),
+      Expr.(len_ref + Wire.Private.(of_expr Types.field_pos)),
       "len + field_pos" );
     ("negative literal", Expr.(len_ref + int (-1)), "-1");
   ]
