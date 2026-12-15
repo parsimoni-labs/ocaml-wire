@@ -451,14 +451,19 @@ let wide_check name ~closed ~opened ~values ~unclaimed =
     values;
   roundtrip "repeat" (repeat opened) opened_values;
   roundtrip "repeat" (repeat closed) values;
-  (* An unclaimed tag, in the field and in a repeat, refused by both. *)
+  (* An unclaimed tag, in the field and in a repeat, refused by both with the
+     tag as read. *)
   List.iter
     (fun w ->
       let buf = Bytes.create 9 in
       Bytes.set_int64_be buf 0 w;
       Bytes.set_uint8 buf 8 0;
       let refused what = function
-        | Error { Error.kind = Invalid_tag _; _ } -> ()
+        | Error ({ Error.kind = Invalid_tag _; _ } as e) ->
+            Alcotest.(check string)
+              (Fmt.str "%s %s: the tag" name what)
+              ("invalid tag: " ^ Int64.to_string w)
+              (Fmt.str "%a" Error.pp_kind e.kind)
         | Ok _ -> Alcotest.failf "%s %s: %Lx accepted" name what w
         | Error e -> Alcotest.failf "%s %s: %a" name what Error.pp e
       in
