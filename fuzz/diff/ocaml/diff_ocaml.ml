@@ -487,6 +487,21 @@ let rec show_reduction = function
       Fmt.str "(fun (x, y) -> \"(\" ^ %s x ^ \", \" ^ %s y ^ \")\")"
         (show_reduction a) (show_reduction b)
 
+(* The value of [t] whose leaves are [cells] in order, a [bool] as [0] or
+   [1], shown as {!reduction_of} shows it, and the cells left over. *)
+let rec show_leaves t cells =
+  match (t, cells) with
+  | (Leaf (I _) | Leaf (B (`Count, _))), c :: rest -> (string_of_int c, rest)
+  | Leaf (B _), c :: rest -> (string_of_bool (c <> 0), rest)
+  | Leaf _, [] -> invalid_arg "Diff_ocaml.show_cells: too few cells"
+  | Pair (a, b), cells ->
+      let a, cells = show_leaves a cells in
+      let b, cells = show_leaves b cells in
+      ("(" ^ a ^ ", " ^ b ^ ")", cells)
+
+let show_cells t cells = fst (show_leaves t cells)
+let rec leaves = function Leaf _ -> 1 | Pair (a, b) -> leaves a + leaves b
+
 (* An integer field, as a sampled codec's reference reads it. *)
 let rec is_int : type a. a T.typ -> bool = function
   | T.Uint8 | T.Int8 | T.Uint16 _ | T.Int16 _ | T.Uint32 _ | T.Int32 _
