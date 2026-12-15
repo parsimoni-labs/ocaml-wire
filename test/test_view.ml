@@ -670,6 +670,51 @@ let test_get_map_raises_its_own () =
   Alcotest.check_raises "the decoder's own exception" (Invalid_argument "seven")
     (fun () -> ignore (View.get v m : int))
 
+(* [View.check] calls no map's [decode]. In a record its bytes do not hold,
+   it names the first check that fails on a field that fits, the index of the
+   lookup past its cases, though the decoder raises on a field before: one of
+   the record, or one an optional field holds. *)
+let f_l = Field.v "l" (lookup [ () ] uint8)
+
+let mapped_first =
+  Codec.v "Mapped_first"
+    (fun m l _ -> (m, l))
+    Codec.
+      [
+        (f_m $ fun (m, _) -> m);
+        (f_l $ fun (_, l) -> l);
+        (Field.v "x" uint16be $ fun _ -> UInt16.v 0);
+      ]
+
+let mapped_optional =
+  Codec.v "Mapped_optional"
+    (fun n m l _ -> (n, m, l))
+    Codec.
+      [
+        (f_n $ fun (n, _, _) -> n);
+        ( Field.optional "o"
+            ~present:Expr.(Field.ref f_n = int 1)
+            (Field.typ f_m)
+        $ fun (_, m, _) -> m );
+        (f_l $ fun (_, _, l) -> l);
+        (Field.v "x" uint16be $ fun _ -> UInt16.v 0);
+      ]
+
+let test_check_calls_no_map () =
+  let refused name c s =
+    match View.check c (Bytes.of_string s) ~off:0 with
+    | Ok _ -> Alcotest.failf "%s: accepted" name
+    | Error e ->
+        Alcotest.(check bool)
+          (name ^ ": the lookup's index")
+          true
+          (match e.kind with Invalid_tag 5 -> true | _ -> false)
+    | exception Invalid_argument m ->
+        Alcotest.failf "%s: the map raised %S" name m
+  in
+  refused "a field" mapped_first "\x07\x05\x00";
+  refused "an optional field" mapped_optional "\x01\x07\x05\x00"
+
 type colour = Red | Green
 
 let f_colour =
@@ -828,6 +873,7 @@ let suite =
       [
         ("check never raises", test_check_never_raises);
         ("check answers the error of decode", test_check_error_is_decode_error);
+        ("check calls no map", test_check_calls_no_map);
         ("get", test_get);
         ("set: one store", test_set_store);
         ("set: after a variable-size field", test_set_after_variable);
