@@ -39,13 +39,17 @@ val region :
     [prefix] names: a constant, or the walk's closed form of those fields
     ({!Codec_walk.size}). [None] when [e] has neither. *)
 
-val enter : runtime -> sub -> bytes -> int -> int
-(** [enter rt s buf r] is where the record [s] holds starts under the record at
-    [r], its gate and its place read with the parameters of [rt], or [-1] when
-    it is absent or its frame does not lie in [buf]. *)
+val enter : sub -> bytes -> int -> int
+(** [enter s buf r] is where the record [s] holds starts under the record at
+    [r], or [-1] when it is absent or its frame does not lie in [buf]. Its gate
+    and its place read no parameter. *)
 
-val sub_bytes : runtime -> sub_layer -> bytes -> int -> int
-(** [sub_bytes rt l buf r] is {!enter} through each sub of [l]. *)
+val enter_with : runtime -> sub -> bytes -> int -> int
+(** [enter_with rt s buf r] is {!enter} with the gate and the place of [s] read
+    with the parameters of [rt]. *)
+
+val sub_bytes : sub_layer -> bytes -> int -> int
+(** [sub_bytes l buf r] is {!enter} through each sub of [l]. *)
 
 val enter_window :
   runtime -> sub_layer -> Input_end.t -> bytes -> int -> int * Input_end.t
