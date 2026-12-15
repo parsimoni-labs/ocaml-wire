@@ -905,12 +905,14 @@ let seq (t : Target.t) c =
 (* {1 An index of frames}
 
    [<step>_index buf ~offs ~lens] folds the records in the frames of
-   [lens.(i)] bytes at [offs.(i)]. The loop is pipelined one frame deep, two
-   frames an iteration: before it walks a frame it loads the next frame's
-   offset and length, tests that the next frame lies in the buffer and holds
-   the [need] bytes before its first variable offset, and if so loads the
-   fields in those bytes that choose an optional field. A frame so tested is
-   walked with those fields given; any other goes through [<step>_within]. *)
+   [lens.(i)] bytes at [offs.(i)]. The loop is pipelined one frame deep, one
+   frame an iteration: before it walks a frame it loads the next frame's
+   offset and length (the last frame's again after the last), tests that the
+   next frame lies in the buffer and holds the [need] bytes before its first
+   variable offset, and if so loads the fields in those bytes that choose an
+   optional field. A frame so tested is walked with those fields given; any
+   other goes through [<step>_within]. The loop writes the walk once, so the
+   function it is inlined into holds one copy of the walk and its cuts. *)
 
 (* [<idx>_known ~length base stop]: the frame lies in the buffer and holds
    [need] bytes. On OxCaml the bounds are the sign of one [logor] of
@@ -1141,37 +1143,28 @@ let index_main (t : Target.t) c l =
   let next = index_next t l ~buf ~offs ~lens ~length_p in
   let walk = index_walk l ~buf ~length ~acc ~f ~invalid in
   let vars = slot_vars in
-  let s0 = slot "_0" and carried = slot "_c" in
-  let s1 = slot "_1" and s2 = slot "_2" and s1' = slot "_1" in
-  let one = int Int 1 in
+  let s0 = slot "_0" and carried = slot "_c" and s1 = slot "_1" in
+  let one = int Int 1 and j = var "j" (Rep Int) in
   let loop =
     Ir.While
-      ( icmp Lt (Var i) (iop Sub (Var n) one),
-        next s1 (Var i)
-          (Seq
-             [
-               walk carried;
-               next s2 (iop Add (Var i) one)
-                 (Seq
-                    (walk s1
-                     :: List.map2
-                          (fun c x -> Ir.Set (c, Var x))
-                          (vars carried) (vars s2)
-                    @ [ Set (i, iop Add (Var i) (int Int 2)) ]));
-             ]) )
-  in
-  let tail =
-    Ir.If
-      ( icmp Lt (Var i) (Var n),
-        next s1' (Var i) (Seq [ walk carried; walk s1' ]),
-        walk carried )
+      ( icmp Le (Var i) (Var n),
+        Let
+          ( j,
+            If (icmp Lt (Var i) (Var n), Var i, iop Sub (Var n) one),
+            next s1 (Var j)
+              (Seq
+                 (walk carried
+                  :: List.map2
+                       (fun c x -> Ir.Set (c, Var x))
+                       (vars carried) (vars s1)
+                 @ [ Set (i, iop Add (Var i) one) ])) ) )
   in
   let frames =
     next s0 (int Int 0)
       (List.fold_right
          (fun (c, x) k -> Ir.Mut (c, Ir.Var x, k))
          (List.combine (vars carried) (vars s0))
-         (Mut (i, one, Seq [ loop; tail ])))
+         (Mut (i, one, loop)))
   in
   index_fn l.idx ~buf ~offs ~lens ~n cs ~length ~acc
     (Let

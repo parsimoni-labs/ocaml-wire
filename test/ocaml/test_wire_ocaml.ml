@@ -1626,8 +1626,8 @@ let test_decisions () =
      int)";
   has src
     "the index loop, pipelined, the next frame's dispatch bytes read ahead"
-    "let f14_ipv4_protocol_1_2 = (fold_step_index_ahead buf ~known:known_1_2 \
-     base_1_2) in";
+    "let f14_ipv4_protocol_1 = (fold_step_index_ahead buf ~known:known_1 \
+     base_1) in";
   has src "the index loop reads the protocol alone ahead"
     "if known then (Int64.of_int (Wire_runtime.Unchecked.u8 buf (base + 23))) \
      else";
