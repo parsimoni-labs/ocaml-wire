@@ -520,6 +520,53 @@ let folded_tags =
         $ fun r -> r.sized );
       ]
 
+type wide_tag =
+  | Hi of UInt8.t
+  | Lo of UInt16.t
+  | Unclaimed of UInt64.t * UInt8.t
+
+type signed_tag = Least of UInt8.t | Minus_one of UInt16.t | Seven
+type wide_tags = { wide : wide_tag; signed : signed_tag; last : UInt8.t }
+
+let wide_tags =
+  Codec.v "WideTags"
+    (fun wide signed last -> { wide; signed; last })
+    Codec.
+      [
+        ( Field.v "Wide"
+            (casetype "Wide" uint64be
+               [
+                 case
+                   ~index:(UInt64.of_int64 0x8000_0000_0000_0001L)
+                   uint8
+                   ~inject:(fun x -> Hi x)
+                   ~project:(function Hi x -> Some x | _ -> None);
+                 case ~index:(UInt64.v 1) uint16be
+                   ~inject:(fun x -> Lo x)
+                   ~project:(function Lo x -> Some x | _ -> None);
+                 default uint8
+                   ~inject:(fun t x -> Unclaimed (t, x))
+                   ~project:(function
+                     | Unclaimed (t, x) -> Some (t, x) | _ -> None);
+               ])
+        $ fun r -> r.wide );
+        ( Field.v "Signed"
+            (casetype "Signed" int64
+               [
+                 case ~index:Int64.min_int uint8
+                   ~inject:(fun x -> Least x)
+                   ~project:(function Least x -> Some x | _ -> None);
+                 case ~index:(-1L) uint16be
+                   ~inject:(fun x -> Minus_one x)
+                   ~project:(function Minus_one x -> Some x | _ -> None);
+                 case ~index:7L empty
+                   ~inject:(fun () -> Seven)
+                   ~project:(function Seven -> Some () | _ -> None);
+               ])
+        $ fun r -> r.signed );
+        (Field.v "Last" uint8 $ fun r -> r.last);
+      ]
+
 type mapped_elems_inner = { ports : int list }
 
 let mapped_elems_inner =

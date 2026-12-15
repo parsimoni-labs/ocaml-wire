@@ -226,6 +226,28 @@ let registry_casetype_u64_tag =
     (Wire.enum "RegU64TagKind" [ ("A", 1); ("B", 2) ] Wire.uint64)
     Wire.UInt64.v Wire.UInt64.to_int tagged_cases
 
+(* Casetypes whose case tags the native int does not hold, a [uint64] with
+   its top bit set and an [int64] near its least value, and one whose tags are
+   negative [int8]s, which 3D reads as their unsigned bit patterns. *)
+let registry_casetype_wide_tag =
+  casetype_tagged "RegWideTag" Wire.uint64
+    (fun i -> Wire.UInt64.of_int64 (Int64.logor Int64.min_int (Int64.of_int i)))
+    (fun t ->
+      Int64.to_int (Int64.logand (Wire.UInt64.to_int64 t) Int64.max_int))
+    tagged_cases
+
+let registry_casetype_int64_tag =
+  casetype_tagged "RegInt64Tag" Wire.int64
+    (fun i -> Int64.add Int64.min_int (Int64.of_int i))
+    (fun t -> Int64.to_int (Int64.sub t Int64.min_int))
+    tagged_cases
+
+let registry_casetype_int8_tag =
+  casetype_tagged "RegInt8Tag" Wire.int8
+    (fun i -> Wire.SInt8.v (-i))
+    (fun t -> -Wire.SInt8.to_int t)
+    tagged_cases
+
 (* A casetype dispatching on an enum whose type and case names are 3D and F*
    keywords: each case label is the escaped enum constant. *)
 let registry_casetype_keyword_tag =
@@ -481,6 +503,9 @@ let composite_gens =
     ("casetype_lookup_tag", Pack registry_casetype_lookup_tag);
     ("casetype_u64_tag", Pack registry_casetype_u64_tag);
     ("casetype_keyword_tag", Pack registry_casetype_keyword_tag);
+    ("casetype_wide_tag", Pack registry_casetype_wide_tag);
+    ("casetype_int64_tag", Pack registry_casetype_int64_tag);
+    ("casetype_int8_tag", Pack registry_casetype_int8_tag);
   ]
 
 let param_action_gens =

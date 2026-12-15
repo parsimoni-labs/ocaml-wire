@@ -93,6 +93,7 @@ let modules =
     v "elems_where" Schemas.elems_where;
     v "elems_nested" Schemas.elems_nested;
     v "cases" Schemas.cases;
+    v "wide_tags" Schemas.wide_tags;
     Wire_rust.v ~name:"framed"
       ~folds:[ Wire_gen.fold_paths [ "kind"; "body" ] ]
       Schemas.framed;

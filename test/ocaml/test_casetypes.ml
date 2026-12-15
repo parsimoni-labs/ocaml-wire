@@ -355,6 +355,135 @@ let test_sized_by () =
     List.iter (fun t -> List.iter (fun b -> each n (frame t b)) bodies) tags
   done
 
+module T = G_wide_tags
+
+(* A {!Schemas.wide_tags} record: the [uint64] tag, big-endian, its body, the
+   [int64] tag, little-endian, its body, and [last]. *)
+let wide_frame wide body signed sbody =
+  let b = Bytes.create 8 and s = Bytes.create 8 in
+  Bytes.set_int64_be b 0 wide;
+  Bytes.set_int64_le s 0 signed;
+  Bytes.of_string
+    (String.concat ""
+       [ Bytes.to_string b; body; Bytes.to_string s; sbody; "\x55" ])
+
+let u64 x = Int64.to_string (UInt64.to_int64 x)
+
+let show_wide = function
+  | Schemas.Hi v -> Fmt.str "hi %d" (u8 v)
+  | Lo v -> Fmt.str "lo %d" (u16 v)
+  | Unclaimed (t, v) -> Fmt.str "unclaimed %s %d" (u64 t) (u8 v)
+
+let show_signed = function
+  | Schemas.Least v -> Fmt.str "least %d" (u8 v)
+  | Minus_one v -> Fmt.str "minus one %d" (u16 v)
+  | Seven -> "seven"
+
+let wide_view : T.Wide.t -> string = function
+  | Case_9223372036854775809 v -> Fmt.str "hi %d" (u8 v)
+  | Case_1 v -> Fmt.str "lo %d" (u16 v)
+  | Default (t, v) -> Fmt.str "unclaimed %s %d" (u64 t) (u8 v)
+
+let signed_view : T.Signed.t -> string = function
+  | Case_m9223372036854775808 v -> Fmt.str "least %d" (u8 v)
+  | Case_m1 v -> Fmt.str "minus one %d" (u16 v)
+  | Case_7 -> "seven"
+
+let wide_record : T.Wide.record -> string = function
+  | Case_9223372036854775809 v -> Fmt.str "hi %d" (u8 v)
+  | Case_1 v -> Fmt.str "lo %d" (u16 v)
+  | Default (t, v) -> Fmt.str "unclaimed %s %d" (u64 t) (u8 v)
+
+let signed_record : T.Signed.record -> string = function
+  | Case_m9223372036854775808 v -> Fmt.str "least %d" (u8 v)
+  | Case_m1 v -> Fmt.str "minus one %d" (u16 v)
+  | Case_7 -> "seven"
+
+let wide_tags_rand = Random.State.make [| 7 |]
+
+(* The tags of {!Schemas.wide_tags} each case has, and some no case has: [1]
+   and [2^63 + 1] share their low 63 bits, as [0] and [2^63] do. *)
+let wide_tags = [| 0x8000_0000_0000_0001L; 1L; 0x8000_0000_0000_0000L; 0L |]
+let signed_tags = [| Int64.min_int; -1L; 7L; Int64.max_int; -2L |]
+
+(* Random bodies after tags of {!wide_tags} and {!signed_tags}, often cut
+   short: the codec and the module answer the same check, value and error, and
+   [encode] writes back the bytes it read. *)
+let test_wide_tags () =
+  let pick a = a.(Random.State.int wide_tags_rand (Array.length a)) in
+  let body () =
+    String.init (Random.State.int wide_tags_rand 3) (fun _ ->
+        Char.chr (Random.State.int wide_tags_rand 256))
+  in
+  for i = 1 to 2000 do
+    let buf =
+      wide_frame (pick wide_tags) (body ()) (pick signed_tags) (body ())
+    in
+    let buf =
+      if i mod 4 = 0 then
+        Bytes.sub buf 0 (Random.State.int wide_tags_rand (Bytes.length buf))
+      else buf
+    in
+    let what = Fmt.str "%S" (Bytes.to_string buf) in
+    let str w = Alcotest.(check string) (what ^ ": " ^ w) in
+    str "check"
+      (show (View.check Schemas.wide_tags buf ~off:0))
+      (show (T.check buf ~off:0));
+    str "decode"
+      (show (Codec.decode Schemas.wide_tags buf ~off:0))
+      (show (T.decode buf ~off:0));
+    match (Codec.decode Schemas.wide_tags buf ~off:0, T.check buf ~off:0) with
+    | Ok want, Ok v ->
+        str "wide" (show_wide want.wide)
+          (Option.fold ~none:"none" ~some:wide_view (T.wide v));
+        str "signed" (show_signed want.signed)
+          (Option.fold ~none:"none" ~some:signed_view (T.signed v));
+        let r = Result.get_ok (T.decode buf ~off:0) in
+        str "wide value" (show_wide want.wide) (wide_record r.wide);
+        str "signed value" (show_signed want.signed) (signed_record r.signed);
+        let out = Bytes.make (T.size r) '\xaa' in
+        T.encode r out ~off:0;
+        str "encode"
+          (Bytes.sub_string buf 0 (Bytes.length out))
+          (Bytes.to_string out)
+    | _ -> ()
+  done
+
+(* The fold of records back to back hands each its cases, as the codec
+   decodes them, and stops at the first a tag no case has refuses. *)
+let test_wide_tags_fold () =
+  let records =
+    [
+      wide_frame 0x8000_0000_0000_0001L "\x05" Int64.min_int "\x06";
+      wide_frame 1L "\x12\x34" (-1L) "\x56\x78";
+      wide_frame 0x8000_0000_0000_0002L "\x09" 7L "";
+    ]
+  in
+  let buf = Bytes.concat Bytes.empty records in
+  let folded buf =
+    match
+      T.fold buf ~init:[] ~f:(fun acc ~wide ~signed ~last ->
+          Fmt.str "%s, %s, %d" (wide_view wide) (signed_view signed) (u8 last)
+          :: acc)
+    with
+    | Ok l -> List.rev l
+    | Error (e, _) -> [ Fmt.str "%a" Error.pp e ]
+  in
+  let want =
+    List.map
+      (fun b ->
+        let r = Result.get_ok (Codec.decode Schemas.wide_tags b ~off:0) in
+        Fmt.str "%s, %s, %d" (show_wide r.wide) (show_signed r.signed)
+          (u8 r.last))
+      records
+  in
+  Alcotest.(check (list string)) "the records" want (folded buf);
+  let refused = wide_frame 1L "\x12\x34" (-2L) "" in
+  Alcotest.(check (list string))
+    "a tag no case has"
+    [ show (View.check Schemas.wide_tags refused ~off:0) ]
+    (folded refused)
+
 let suite =
   ( "casetypes",
     [
@@ -368,4 +497,8 @@ let suite =
       Alcotest.test_case "cases of a literal size cut short" `Quick
         test_literals_short;
       Alcotest.test_case "cases sized by a parameter" `Quick test_sized_by;
+      Alcotest.test_case "tags the native int does not hold" `Quick
+        test_wide_tags;
+      Alcotest.test_case "a fold of tags the native int does not hold" `Quick
+        test_wide_tags_fold;
     ] )

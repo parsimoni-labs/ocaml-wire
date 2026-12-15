@@ -303,6 +303,21 @@ val folded_tags : folded_tags Codec.t
     16-bit integer under a map for [3], and no default; then a length and, after
     the third's tag, as many bytes for [1] and for any other tag. *)
 
+type wide_tag =
+  | Hi of UInt8.t
+  | Lo of UInt16.t
+  | Unclaimed of UInt64.t * UInt8.t
+
+type signed_tag = Least of UInt8.t | Minus_one of UInt16.t | Seven
+type wide_tags = { wide : wide_tag; signed : signed_tag; last : UInt8.t }
+
+val wide_tags : wide_tags Codec.t
+(** [wide_tags] is two casetypes whose case tags the native int does not hold:
+    on a big-endian [uint64] tag, a byte for [2^63 + 1], a 16-bit integer for
+    [1], whose low 63 bits [2^63 + 1] shares, and a byte for any other tag; on a
+    little-endian [int64] tag, a byte for its least value, a 16-bit integer for
+    [-1], nothing for [7], and no default; then a byte. *)
+
 type mapped_elems_inner = { ports : int list }
 
 val mapped_elems_inner : mapped_elems_inner Codec.t
