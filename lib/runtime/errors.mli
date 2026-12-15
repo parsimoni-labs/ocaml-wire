@@ -57,7 +57,7 @@ val invalid_enum :
 (** [invalid_enum ~at ~field ~value ~valid] raises
     {!Error.constructor-Invalid_enum}. *)
 
-val invalid_tag : at:int -> field:string -> int -> 'a
+val invalid_tag : at:int -> field:string -> int64 -> 'a
 (** [invalid_tag ~at ~field tag] raises {!Error.constructor-Invalid_tag}: a
     lookup has no case [tag]. *)
 

@@ -942,7 +942,7 @@ v.off
                 ]));
       ]
       {|let f (off : int) (x : int) : (Wire_runtime.Error.t * Wire_runtime.Error.t * Wire_runtime.Error.t * Wire_runtime.Error.t * Wire_runtime.Error.t * Wire_runtime.Error.t) =
-({ Wire_runtime.Error.at = off; field = []; kind = Wire_runtime.Error.Unexpected_eof { expected = 4; got = x } }, { Wire_runtime.Error.at = off; field = []; kind = Wire_runtime.Error.Invalid_enum { value = x; valid = [ 1; 6; 17 ] } }, { Wire_runtime.Error.at = off; field = []; kind = (Wire_runtime.Error.Invalid_tag x) }, { Wire_runtime.Error.at = off; field = []; kind = Wire_runtime.Error.Value_out_of_range { value = (Int64.of_int x) } }, { Wire_runtime.Error.at = off; field = []; kind = Wire_runtime.Error.Constraint_failed { which = Wire_runtime.Error.Field; value = (Some (Int64.of_int x)) } }, { Wire_runtime.Error.at = off; field = []; kind = Wire_runtime.Error.Constraint_failed { which = Wire_runtime.Error.Where; value = None } })
+({ Wire_runtime.Error.at = off; field = []; kind = Wire_runtime.Error.Unexpected_eof { expected = 4; got = x } }, { Wire_runtime.Error.at = off; field = []; kind = Wire_runtime.Error.Invalid_enum { value = x; valid = [ 1; 6; 17 ] } }, { Wire_runtime.Error.at = off; field = []; kind = (Wire_runtime.Error.Invalid_tag (Int64.of_int x)) }, { Wire_runtime.Error.at = off; field = []; kind = Wire_runtime.Error.Value_out_of_range { value = (Int64.of_int x) } }, { Wire_runtime.Error.at = off; field = []; kind = Wire_runtime.Error.Constraint_failed { which = Wire_runtime.Error.Field; value = (Some (Int64.of_int x)) } }, { Wire_runtime.Error.at = off; field = []; kind = Wire_runtime.Error.Constraint_failed { which = Wire_runtime.Error.Where; value = None } })
 
 |};
     case "err, each static kind"
@@ -957,7 +957,7 @@ v.off
                   Unexpected_eof { expected = 2; got = 1 };
                   Trailing_bytes 3;
                   Invalid_enum { value = 5; valid = [ 1; 2 ] };
-                  Invalid_tag 9;
+                  Invalid_tag 9L;
                   Missing_terminator;
                   Non_zero_padding;
                   Value_out_of_range { value = -1L };
@@ -967,7 +967,7 @@ v.off
                 ]));
       ]
       {|let f : (Wire_runtime.Error.t * Wire_runtime.Error.t * Wire_runtime.Error.t * Wire_runtime.Error.t * Wire_runtime.Error.t * Wire_runtime.Error.t * Wire_runtime.Error.t * Wire_runtime.Error.t * Wire_runtime.Error.t * Wire_runtime.Error.t) =
-({ Wire_runtime.Error.at = 0; field = [ "x" ]; kind = Wire_runtime.Error.Unexpected_eof { expected = 2; got = 1 } }, { Wire_runtime.Error.at = 0; field = [ "x" ]; kind = (Wire_runtime.Error.Trailing_bytes 3) }, { Wire_runtime.Error.at = 0; field = [ "x" ]; kind = Wire_runtime.Error.Invalid_enum { value = 5; valid = [ 1; 2 ] } }, { Wire_runtime.Error.at = 0; field = [ "x" ]; kind = (Wire_runtime.Error.Invalid_tag 9) }, { Wire_runtime.Error.at = 0; field = [ "x" ]; kind = Wire_runtime.Error.Missing_terminator }, { Wire_runtime.Error.at = 0; field = [ "x" ]; kind = Wire_runtime.Error.Non_zero_padding }, { Wire_runtime.Error.at = 0; field = [ "x" ]; kind = Wire_runtime.Error.Value_out_of_range { value = (-1L) } }, { Wire_runtime.Error.at = 0; field = [ "x" ]; kind = Wire_runtime.Error.Zero_divisor }, { Wire_runtime.Error.at = 0; field = [ "x" ]; kind = Wire_runtime.Error.Constraint_failed { which = Wire_runtime.Error.Action; value = (Some 4L) } }, { Wire_runtime.Error.at = 0; field = [ "x" ]; kind = (Wire_runtime.Error.Encoding_rule "length not minimal") })
+({ Wire_runtime.Error.at = 0; field = [ "x" ]; kind = Wire_runtime.Error.Unexpected_eof { expected = 2; got = 1 } }, { Wire_runtime.Error.at = 0; field = [ "x" ]; kind = (Wire_runtime.Error.Trailing_bytes 3) }, { Wire_runtime.Error.at = 0; field = [ "x" ]; kind = Wire_runtime.Error.Invalid_enum { value = 5; valid = [ 1; 2 ] } }, { Wire_runtime.Error.at = 0; field = [ "x" ]; kind = (Wire_runtime.Error.Invalid_tag 9L) }, { Wire_runtime.Error.at = 0; field = [ "x" ]; kind = Wire_runtime.Error.Missing_terminator }, { Wire_runtime.Error.at = 0; field = [ "x" ]; kind = Wire_runtime.Error.Non_zero_padding }, { Wire_runtime.Error.at = 0; field = [ "x" ]; kind = Wire_runtime.Error.Value_out_of_range { value = (-1L) } }, { Wire_runtime.Error.at = 0; field = [ "x" ]; kind = Wire_runtime.Error.Zero_divisor }, { Wire_runtime.Error.at = 0; field = [ "x" ]; kind = Wire_runtime.Error.Constraint_failed { which = Wire_runtime.Error.Action; value = (Some 4L) } }, { Wire_runtime.Error.at = 0; field = [ "x" ]; kind = (Wire_runtime.Error.Encoding_rule "length not minimal") })
 
 |};
     case "fail"
@@ -978,7 +978,7 @@ v.off
              (Err { at = Var off; field = [ "a"; "b" ]; error = Tag (int 7) }));
       ]
       {|let f (off : int) : int =
-(Wire_runtime.Errors.fail { Wire_runtime.Error.at = off; field = [ "a"; "b" ]; kind = (Wire_runtime.Error.Invalid_tag 7) })
+(Wire_runtime.Errors.fail { Wire_runtime.Error.at = off; field = [ "a"; "b" ]; kind = (Wire_runtime.Error.Invalid_tag (Int64.of_int 7)) })
 
 |};
     case "catch"

@@ -143,6 +143,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
   `View.get` does, and `<field>_present` is removed: match on `M.f v` for
   `if M.f_present v then M.f v` (#674, @samoht)
 
+- `Wire.Error.Invalid_tag` carries the tag as read, an `int64`, where a tag
+  the native int does not hold was reported as `Invalid_tag 0`: match on
+  `Invalid_tag 99L` for `Invalid_tag 99` (#695, @samoht)
+
 ### Added
 
 - `Wire.UInt63`, the carrier of `uint` and `uint_var`; every integer carrier

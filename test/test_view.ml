@@ -708,7 +708,7 @@ let test_check_calls_no_map () =
         Alcotest.(check bool)
           (name ^ ": the lookup's index")
           true
-          (match e.kind with Invalid_tag 5 -> true | _ -> false)
+          (match e.kind with Invalid_tag 5L -> true | _ -> false)
     | exception Invalid_argument m ->
         Alcotest.failf "%s: the map raised %S" name m
   in
@@ -739,7 +739,7 @@ let test_check_calls_no_map_inside () =
           Alcotest.(check bool)
             (name ^ ": the lookup's index")
             true
-            (match e.kind with Invalid_tag 5 -> true | _ -> false)
+            (match e.kind with Invalid_tag 5L -> true | _ -> false)
     | exception Invalid_argument m ->
         Alcotest.failf "%s: the map raised %S" name m
   in

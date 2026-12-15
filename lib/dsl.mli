@@ -120,7 +120,7 @@ type error_kind = Error.kind =
   | Unexpected_eof of { expected : int; got : int }
   | Trailing_bytes of int
   | Invalid_enum of { value : int; valid : int list }
-  | Invalid_tag of int
+  | Invalid_tag of int64
   | Missing_terminator
   | Non_zero_padding
   | Value_out_of_range of { value : int64 }
@@ -1131,7 +1131,7 @@ val raise_error : at:int -> error_kind -> 'a
 val raise_eof : at:int -> expected:int -> got:int -> 'a
 (** Stop at the parse error for unexpected end-of-input. *)
 
-val raise_invalid_tag : at:int -> int -> 'a
+val raise_invalid_tag : at:int -> int64 -> 'a
 (** Stop at the parse error for a tag or lookup index with no matching case. *)
 
 val map_decode : index_bound:int option -> ('w -> 'a) -> at:int -> 'w -> 'a

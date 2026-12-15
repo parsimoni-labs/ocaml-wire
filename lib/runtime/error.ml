@@ -4,7 +4,7 @@ type kind =
   | Unexpected_eof of { expected : int; got : int }
   | Trailing_bytes of int
   | Invalid_enum of { value : int; valid : int list }
-  | Invalid_tag of int
+  | Invalid_tag of int64
   | Missing_terminator
   | Non_zero_padding
   | Value_out_of_range of { value : int64 }
@@ -47,7 +47,7 @@ let pp_kind ppf = function
       str ppf "]"
   | Invalid_tag tag ->
       str ppf "invalid tag: ";
-      Format.pp_print_int ppf tag
+      str ppf (Int64.to_string tag)
   | Missing_terminator -> str ppf "missing NUL terminator"
   | Non_zero_padding -> str ppf "non-zero padding byte"
   | Value_out_of_range { value } ->
@@ -102,7 +102,7 @@ let compare_kind a b =
   | Invalid_enum a, Invalid_enum b ->
       let c = Int.compare a.value b.value in
       if c <> 0 then c else List.compare Int.compare a.valid b.valid
-  | Invalid_tag a, Invalid_tag b -> Int.compare a b
+  | Invalid_tag a, Invalid_tag b -> Int64.compare a b
   | Value_out_of_range a, Value_out_of_range b -> Int64.compare a.value b.value
   | Constraint_failed a, Constraint_failed b ->
       let c = compare_predicate a.which b.which in

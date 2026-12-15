@@ -122,7 +122,7 @@ type error_kind = Error.kind =
   | Unexpected_eof of { expected : int; got : int }
   | Trailing_bytes of int
   | Invalid_enum of { value : int; valid : int list }
-  | Invalid_tag of int
+  | Invalid_tag of int64
   | Missing_terminator
   | Non_zero_padding
   | Value_out_of_range of { value : int64 }
@@ -828,7 +828,8 @@ let cases variants inner =
   let len = Array.length arr in
   let decode v =
     let n = to_int v in
-    if n >= 0 && n < len then arr.(n) else raise_unplaced (Invalid_tag n)
+    if n >= 0 && n < len then arr.(n)
+    else raise_unplaced (Invalid_tag (Int64.of_int n))
   in
   let encode v =
     let i = variants_lookup arr v 0 in

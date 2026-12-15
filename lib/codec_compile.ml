@@ -1472,7 +1472,9 @@ let compile_union : type a k r.
   let case_at n runtime input_end buf base =
     let i = select_case select n in
     if i < 0 then
-      Types.raise_invalid_tag ~at:(tag_at runtime input_end buf base) n
+      Types.raise_invalid_tag
+        ~at:(tag_at runtime input_end buf base)
+        (Int64.of_int n)
     else Array.unsafe_get cases i
   in
   let size_fn runtime input_end buf base =

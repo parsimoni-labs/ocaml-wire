@@ -74,7 +74,7 @@ let test_casetype_no_match_invalid_tag () =
   let c = Codec.v "ClosedCt" Fun.id Codec.[ Field.v "d" typ $ Fun.id ] in
   match Codec.decode c (Bytes.of_string "\x63\x00") ~off:0 with
   | Error { Error.kind = Invalid_tag n; _ } ->
-      Alcotest.(check int) "unmatched tag" 99 n
+      Alcotest.(check int64) "unmatched tag" 99L n
   | Ok _ -> Alcotest.fail "decode accepted an unmatched casetype tag"
   | Error _ -> Alcotest.fail "wrong error for an unmatched casetype tag"
 
@@ -96,7 +96,7 @@ let test_casetype_no_match_names_field () =
   let c = Codec.v "Tagged" Fun.id Codec.[ Field.v "body" typ $ Fun.id ] in
   match Codec.decode c (Bytes.of_string "\x63\x00\x00") ~off:0 with
   | Error { Error.kind = Invalid_tag n; field; at } ->
-      Alcotest.(check int) "unmatched tag" 99 n;
+      Alcotest.(check int64) "unmatched tag" 99L n;
       Alcotest.(check int) "at the casetype field" 0 at;
       Alcotest.(check (list string)) "names the field" [ "body" ] field
   | Ok _ -> Alcotest.fail "decode accepted an unmatched casetype tag"

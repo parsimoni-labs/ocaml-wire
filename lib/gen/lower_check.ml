@@ -183,7 +183,7 @@ let error ~off ?frame (w : W.w) (f : W.failure) =
           }
       in
       (* A field of 8 bytes is held as its word: an enum names it where an
-         [int] holds it, out of range otherwise, and a tag names it, or 0. *)
+         [int] holds it, out of range otherwise, and a tag names it. *)
       let v = value fd in
       let word = Layout.is_word fd.store in
       let rep =
@@ -198,7 +198,6 @@ let error ~off ?frame (w : W.w) (f : W.failure) =
       | Enum valid when word ->
           Ir.If (fits, err (Enum (int, valid)), err (Range v))
       | Enum valid -> err (Enum (v, valid))
-      | Tag when word -> err (Tag (Ir.If (fits, int, W.int Int 0)))
       | Tag -> err (Tag v)
       | Where -> err (Constraint (Where, None)))
   | Where, _ -> W.unsupported "a where clause in the walk that finds the error"

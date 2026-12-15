@@ -477,19 +477,19 @@ let rec case_of_label : type a k.
     at:int -> (a, k) case_branch list -> int -> (a, k) case_branch =
  fun ~at cases w ->
   match cases with
-  | [] -> raise_invalid_tag ~at w
+  | [] -> raise_invalid_tag ~at (Int64.of_int w)
   | (Case_branch { cb_label = Label l; _ } as c) :: rest ->
       if l = w then c else case_of_label ~at rest w
   | (Case_branch { cb_label = Default; _ } as c) :: _ -> c
   | Case_branch { cb_label = Wide _; _ } :: rest -> case_of_label ~at rest w
 
-(* The case a tag whose wire value [w] the native int does not hold selects.
-   [Invalid_tag] has no integer for it, and reports [0]. *)
+(* The case a tag whose wire value [w] the native int does not hold
+   selects. *)
 let rec case_of_wide : type a k.
     at:int -> (a, k) case_branch list -> int64 -> (a, k) case_branch =
  fun ~at cases w ->
   match cases with
-  | [] -> raise_invalid_tag ~at 0
+  | [] -> raise_invalid_tag ~at w
   | (Case_branch { cb_label = Wide l; _ } as c) :: rest ->
       if Int64.equal l w then c else case_of_wide ~at rest w
   | (Case_branch { cb_label = Default; _ } as c) :: _ -> c
@@ -500,7 +500,7 @@ let rec case_of_wide : type a k.
 let rec default_case : type a k.
     at:int -> (a, k) case_branch list -> (a, k) case_branch =
  fun ~at -> function
-  | [] -> raise_invalid_tag ~at 0
+  | [] -> raise_invalid_tag ~at 0L
   | (Case_branch { cb_label = Default; _ } as c) :: _ -> c
   | _ :: rest -> default_case ~at rest
 
@@ -627,7 +627,7 @@ and wire_label : type k. k typ -> runtime -> Input_end.t -> bytes -> int -> int
   | Map { inner; index_bound = Some bound; _ } -> (
       match wire_label inner runtime input_end buf off with
       | w when w >= 0 && w < bound -> w
-      | w -> raise_invalid_tag ~at:off w
+      | w -> raise_invalid_tag ~at:off (Int64.of_int w)
       | exception Types.Wide_value _ ->
           (* Beyond the bound: refused as the lookup's decoder refuses it. *)
           Types.relocate_at ~at:off (fun () ->
@@ -798,7 +798,7 @@ let array_elem_check ~n ~esz check runtime input_end buf off =
    labels the native int holds and the defaults, each with its body's check. *)
 let rec check_of_label ~at checks w =
   match checks with
-  | [] -> raise_invalid_tag ~at w
+  | [] -> raise_invalid_tag ~at (Int64.of_int w)
   | (None, check) :: _ -> check
   | (Some l, check) :: rest ->
       if l = w then check else check_of_label ~at rest w
@@ -806,13 +806,13 @@ let rec check_of_label ~at checks w =
 (* The same on the labels the native int does not hold. *)
 let rec check_of_wide ~at checks w =
   match checks with
-  | [] -> raise_invalid_tag ~at 0
+  | [] -> raise_invalid_tag ~at w
   | (None, check) :: _ -> check
   | (Some l, check) :: rest ->
       if Int64.equal l w then check else check_of_wide ~at rest w
 
 let rec default_check ~at = function
-  | [] -> raise_invalid_tag ~at 0
+  | [] -> raise_invalid_tag ~at 0L
   | (None, check) :: _ -> check
   | _ :: rest -> default_check ~at rest
 

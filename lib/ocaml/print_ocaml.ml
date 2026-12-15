@@ -666,7 +666,7 @@ let error_kind (k : Wire.Error.kind) =
   | Invalid_enum { value; valid } ->
       Fmt.str "%sInvalid_enum { value = %d; valid = [ %s ] }" e value
         (String.concat "; " (List.map string_of_int valid))
-  | Invalid_tag n -> Fmt.str "(%sInvalid_tag %d)" e n
+  | Invalid_tag n -> Fmt.str "(%sInvalid_tag %s)" e (lit_i64 n)
   | Missing_terminator -> e ^ "Missing_terminator"
   | Non_zero_padding -> e ^ "Non_zero_padding"
   | Value_out_of_range { value } ->
@@ -1122,7 +1122,7 @@ and kind env (e : Ir.error) =
   | Enum (v, valid) ->
       Fmt.str "%sInvalid_enum { value = %s; valid = [ %s ] }" k (int v)
         (String.concat "; " (List.map string_of_int valid))
-  | Tag v -> Fmt.str "(%sInvalid_tag %s)" k (int v)
+  | Tag v -> Fmt.str "(%sInvalid_tag %s)" k (i64 v)
   | Range v -> Fmt.str "%sValue_out_of_range { value = %s }" k (i64 v)
   | Constraint (p, v) ->
       Fmt.str "%sConstraint_failed { which = %s; value = %s }" k (predicate p)
