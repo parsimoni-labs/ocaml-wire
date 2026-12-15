@@ -627,9 +627,10 @@ let test_casetype_case_requires_index () =
          casetype "NoIndex" uint8
            [ case uint8 ~inject:Fun.id ~project:Option.some ]))
 
-(* A casetype tag must have a 3D type a [switch] dispatches on: a [uint] tag
-   and an enum over a big-endian base have none and are refused when built. An
-   index the native int does not hold is a 3D label all the same. *)
+(* A casetype tag must have a 3D type a [switch] dispatches on: a [uint] tag,
+   an enum over a big-endian base and a tag with no integer view, bytes or a
+   string, have none and are refused when built. An index the native int does
+   not hold is a 3D label all the same. *)
 let test_casetype_reject_unprojectable_tag () =
   let one_case ~index tag =
     casetype "CtTag" tag
@@ -652,6 +653,12 @@ let test_casetype_reject_unprojectable_tag () =
   Alcotest.(check bool)
     "an index the native int does not hold accepted" false
     (raises_invalid (fun () -> one_case ~index:(-1L) int64));
+  Alcotest.(check bool)
+    "bytes tag rejected" true
+    (raises_invalid (fun () -> one_case ~index:"ab" (byte_array ~size:(int 2))));
+  Alcotest.(check bool)
+    "string tag rejected" true
+    (raises_invalid (fun () -> one_case ~index:"ab" zeroterm));
   Alcotest.(check bool)
     "little-endian enum tag accepted" false
     (raises_invalid (fun () ->
