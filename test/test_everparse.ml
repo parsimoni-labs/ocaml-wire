@@ -548,12 +548,15 @@ let test_casetype_signed_tags () =
   labels "int16"
     (projected "I16" int16be (SInt16.v (-32768)) (SInt16.v 1))
     [ "32768"; "1" ];
-  labels "int32"
-    (projected "I32" int32 (SInt32.of_int32 (-2l)) (SInt32.of_int32 5l))
-    [ "4294967294"; "5" ];
+  (* A 32-bit pattern the native int of a narrow target does not hold is
+     refused there, as an index of a [uint32] tag is. *)
+  if Sys.int_size > 32 then
+    labels "int32"
+      (projected "I32" int32 (SInt32.of_int32 (-2l)) (SInt32.of_int32 5l))
+      [ "4294967294"; "5" ];
   labels "int64"
     (projected "I64" int64be Int64.min_int (-1L))
-    [ "9223372036854775808"; "18446744073709551615" ]
+    [ "9223372036854775808uL"; "18446744073709551615uL" ]
 
 (* An enum tag over a [lookup] or a 64-bit base still names one integer per
    case, so it projects to a switch on the enum constant. *)

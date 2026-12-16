@@ -123,7 +123,9 @@ where the C and OCaml would disagree:
 - `lnot`, which 3D complements within its type and OCaml over a native int,
   except in `x land lnot m` with `x` inside the type of `m`;
 - any use of a signed field but a comparison with a literal, which projects
-  in two's-complement form (`a < 5` over an `int8` is `(a ^ 128) < 133`);
+  in two's-complement form (`a < 5` over an `int8` is `(a ^ 128) < 133`),
+  or the tag of a `casetype`, whose case labels are the bit patterns of
+  their indices (`-1` over an `int8` is `case 255`);
 - an ordering of a float field or of a 64-bit signed one.
 
 The C computes an expression at the `UINT64` it has when its range passes

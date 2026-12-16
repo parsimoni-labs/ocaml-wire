@@ -295,6 +295,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
 
 ### Fixed
 
+- A `casetype` on a signed tag (`int8` to `int64`) projects to 3D, each case
+  labelled with the bit pattern of its index that 3D reads, where `Codec.v`
+  built one that `Everparse.project` then refused (#695, @samoht)
+
 - `View.check` and `Codec.decode` select the case of a `casetype` by its tag's
   value on the wire, as 3D and the generated modules do, where a tag under a
   map selected by the value the map decodes: two wire values the map reads as
