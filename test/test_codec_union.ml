@@ -227,6 +227,89 @@ let test_wide_index_rejected () =
                uint8 ~inject:Fun.id ~project:Option.some;
            ]))
 
+(* A tag the native int does not hold: no case claims it, as an index it does
+   not hold is refused, so it takes the default, which carries it whole, as
+   3D's switch takes the default of the tag's 64 bits. With no default it is
+   an [Invalid_tag] at the tag. *)
+let wide_tag_codec tag ~index ~default =
+  let f_tag = Field.v "Tag" tag in
+  let explicit =
+    case ~index uint8
+      ~inject:(fun v -> `Small v)
+      ~project:(function `Small v -> Some v | _ -> None)
+  in
+  let cases =
+    if default then
+      [
+        explicit;
+        Wire.default uint8
+          ~inject:(fun t v -> `Other (t, v))
+          ~project:(function `Other (t, v) -> Some (t, v) | _ -> None);
+      ]
+    else [ explicit ]
+  in
+  Codec.v "UnionWideTag"
+    (fun tag body -> (tag, body))
+    Codec.
+      [
+        f_tag $ fst;
+        Field.union "Body" ~on:f_tag ~casetype:"UnionWideTagBody" cases $ snd;
+      ]
+
+(* The eight bytes of [w], big-endian, then the body byte 7. *)
+let wide_input w =
+  let b = Bytes.create 9 in
+  Bytes.set_int64_be b 0 w;
+  Bytes.set_uint8 b 8 7;
+  b
+
+let wide_tag_default name tag ~index ~to_int64 =
+  let c = wide_tag_codec tag ~index ~default:true in
+  List.iter
+    (fun w ->
+      let buf = wide_input w in
+      (match Codec.decode c buf ~off:0 with
+      | Ok (_, `Other (t, v)) ->
+          Alcotest.(check int64) (name ^ ": the tag read") w (to_int64 t);
+          Alcotest.(check int) (name ^ ": the body") 7 (UInt8.to_int v);
+          Alcotest.(check string)
+            (name ^ ": encoded back") (Bytes.to_string buf)
+            (encoded c (t, `Other (t, v)))
+      | Ok (_, `Small _) -> Alcotest.failf "%s: %Lx took the case 5" name w
+      | Error e -> Alcotest.failf "%s: %Lx: %a" name w Error.pp e);
+      match View.check c buf ~off:0 with
+      | Ok _ -> ()
+      | Error e -> Alcotest.failf "%s: View.check %Lx: %a" name w Error.pp e)
+    [ Int64.(add min_int 5L); -1L; Int64.(shift_left 1L 62) ];
+  let buf = wide_input 5L in
+  match Codec.decode c buf ~off:0 with
+  | Ok (_, `Small v) ->
+      Alcotest.(check int) (name ^ ": case 5") 7 (UInt8.to_int v)
+  | Ok _ -> Alcotest.failf "%s: 5 took the default" name
+  | Error e -> Alcotest.failf "%s: 5: %a" name Error.pp e
+
+let test_wide_tag_value () =
+  wide_tag_default "uint64be" uint64be ~index:(UInt64.of_int64 5L)
+    ~to_int64:UInt64.to_int64;
+  wide_tag_default "int64be" int64be ~index:5L ~to_int64:Fun.id;
+  let c = wide_tag_codec uint64be ~index:(UInt64.of_int64 5L) ~default:false in
+  let w = Int64.(add min_int 5L) in
+  let buf = wide_input w in
+  (match Codec.decode c buf ~off:0 with
+  | Error { Error.kind = Invalid_tag n; at; _ } ->
+      Alcotest.(check int64) "no default: the tag" w n;
+      Alcotest.(check int) "no default: at the tag" 0 at
+  | Error e ->
+      Alcotest.failf "no default: expected Invalid_tag, got %a" Error.pp e
+  | Ok _ -> Alcotest.fail "no default: decoded an unclaimed tag");
+  match View.check c buf ~off:0 with
+  | Error { Error.kind = Invalid_tag n; _ } ->
+      Alcotest.(check int64) "no default: View.check" w n
+  | Error e ->
+      Alcotest.failf "no default: View.check: expected Invalid_tag, got %a"
+        Error.pp e
+  | Ok _ -> Alcotest.fail "no default: View.check accepts an unclaimed tag"
+
 let test_projection () =
   let out = render_3d packet_codec in
   List.iter
@@ -439,6 +522,8 @@ let suite =
         test_non_integer_tag_rejected;
       Alcotest.test_case "index the native int does not hold rejected" `Quick
         test_wide_index_rejected;
+      Alcotest.test_case "a tag the native int does not hold" `Quick
+        test_wide_tag_value;
       Alcotest.test_case "3d projection" `Quick test_projection;
       Alcotest.test_case "body sized by an earlier field: roundtrip" `Quick
         test_sized_roundtrip;
