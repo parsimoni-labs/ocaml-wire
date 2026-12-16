@@ -274,6 +274,51 @@ accepts is one indirect call of `f`, and each present optional field a
 `Some` allocated for it. OxCaml inlines `f` where it inlines `fold`. The
 runtime's loads are inlined across units by the release profile.
 
+Closure, the middle end of OCaml without flambda, inlines a function by
+substituting its arguments in its body, and an application of a parameter
+stays the application of an unknown function: a walk inlined in `fold` and
+given `f` calls `f` through `caml_applyN`, which on arm64 passes the
+arguments past the eighth through the domain state (`caml_apply23` for the
+22 fields of `g_flow`, about 70 instructions a call). A reduction's step is
+the module's own code, so where the compiler does not inline a closure
+passed to a walk (`Target.inlines_closures`, false on OCaml) the walks run
+the step in place, its state in `ref`s they bind, where they applied a
+closure over those `ref`s at each record. Counted by `sh bench/count.sh` on
+the frame-loss reduction of `bench/apps`, 100,000 frames, seven runs each,
+interleaved, the load average between 4.5 and 7.5: 24.1 instructions and
+9.3 cycles per frame on OCaml 5.4.1, from 45.9 and 15.5; 18.5 instructions
+with flambda, from 18.3. OxCaml, which inlines the closure, keeps it, and
+its module is unchanged.
+
+An iter runs its fold from `()` with a closure that passes the fields on to
+the caller's `f`, so on stock OCaml each record it accepts is two indirect
+calls, the closure's then `f`'s. Walks of the iter's own, the fold's written
+again to call `f`, made it one: on the routing iter of `bench/apps`,
+100,000 packets, nine runs each, interleaved, the load average between 3.2
+and 5.5, 67.2 instructions and 18.7 cycles per packet against 89.1 and
+19.8, and on the ITCH handler 232.4 instructions per message against 254.4,
+its cycles unchanged at 101 to 106. They wrote every walk twice: the folds
+of 8 to 64 nested optional fields took 1077 to 7237 lines against 552 to
+3632, `ocamlopt` compiled `g_flow.ml` in 1.9 s against 1.0 s, its text 325
+KB against 194 KB, and F* proves no walk of such an iter, whose visitor
+takes no accumulator. 1.1 cycles per packet on one workload does not pay
+for that, so the iter keeps the adapter and the fold's walks.
+
+What generated OCaml allocates and calls indirectly per record on stock
+OCaml, read from `otool -tV` of the loops of `bench/apps` and `bench/rust`
+and of the modules they call, each a cost the API, or the trade above,
+asks for:
+
+| Loop | Per record | Why |
+|---|---|---|
+| routing, `iter` | two calls: the adapter through `caml_apply2`, then `f` | `f` is the caller's closure; the iter runs the fold's walks |
+| routing_write, `check` then `encode` | 5 words, the view and its `Ok`; 8 words, the record | the view holds its buffer; `encode` takes a record |
+| gateway, `check` per frame and per packet | 5 words each | the view and its `Ok` |
+| gateway_write, `encode` | 12 words per frame, 8 per packet | the record |
+| frame_loss, the reduction | nothing | |
+| ITCH, `iter` | two calls, the adapter then `f`; 5 words, the case's view and constructor | as routing; `f` takes `Body.t`, and OCaml has no `local` (below) |
+| flow, `fold` of 22 fields | one call of `f`, through `caml_apply23`; 2 words, the `Some`, per present optional field | `f` is the caller's closure and takes `option`s |
+
 Taking `f` makes one fold API for both forms and both compilers, at a cost on
 stock OCaml only. Counted by `bench/count.sh` on the first 1,000,000 packets
 of the MAWI trace, on branches that each wrote one form, instructions per
@@ -407,7 +452,15 @@ view and its `Ok` per record (62.8 instructions per packet). On OxCaml each
 accessor takes its view `local`, and that of an integer is
 `[@zero_alloc]`; a check flambda2 does not inline, as across modules in
 dune's dev profile, allocates its view. On stock OCaml the view and its `Ok`
-are two blocks allocated per check. Counted by `sh bench/count.sh` on the
+are two blocks allocated per check, five words. Closure removes a block
+only where a field read takes it in place, never through the join of
+`check`'s two answers, and writes the same machine code for a `check`
+marked `[@inline always]` as for `[@inline]`. One view and its `Ok`
+allocated once and updated by each check would hand out a view the next
+check moves, and store the buffer through `caml_modify`: the routing loop
+that writes counted 258.1 instructions and 35.2 cycles per packet with it,
+against 169.3 and 27.8 (`bench/count.sh`, 100,000 packets, five runs each,
+interleaved, the load average between 2 and 4.4). Counted by `sh bench/count.sh` on the
 routing workload, 100,000 packets (`bench/apps/bench.exe run FILE 100000
 RUNS ROW`), and on the 200,000 packets of the `mix128-random` corpus of
 `bench/rust` (`bench.exe run FILE 128 RUNS ROW`), `--profile=bench`,
