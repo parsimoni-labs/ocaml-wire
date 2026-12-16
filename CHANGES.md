@@ -308,6 +308,12 @@ ASN.1 DER and CBOR codecs are new and experimental.
   labelled with the bit pattern of its index that 3D reads, where `Codec.v`
   built one that `Everparse.project` then refused (#695, @samoht)
 
+- The fold `Wire_ocaml` and `Wire_rust` generate takes a casetype with a
+  default case, which it hands the tag it read, and a casetype or a union
+  after a field of variable size, whose body it hands where the record holds
+  it: `View.fold` takes both, and the generated module refused them when it
+  was declared (#696, @samoht)
+
 - An `enum` over a signed base projects to 3D, each constant declared as
   the bit pattern 3D reads, where a negative one was a negative literal
   3d.exe refused, and so does a `casetype` on such an enum, which

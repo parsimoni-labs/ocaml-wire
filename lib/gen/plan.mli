@@ -188,6 +188,11 @@ val is_leaf : 'a T.typ -> bool
 
 (** {1 Queries} *)
 
+val value_of : field -> output
+(** [value_of f] is the output of the value of [f], which a walk binds where it
+    reads [f] whether or not it hands it out: the tag a casetype reads, which no
+    accessor names. *)
+
 val switch_of : t -> output -> switch option
 (** [switch_of t p] is the casetype or union one of whose gates has the presence
     [p]. *)

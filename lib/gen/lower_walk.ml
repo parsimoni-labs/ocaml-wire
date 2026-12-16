@@ -159,6 +159,17 @@ let outside w w'' =
 
 (* {2 Dispatch} *)
 
+(* The name [w.env] binds, at a dispatch, to where the body of the case of
+   presence [p] starts; no variable's name has a space. *)
+let case_start_key (p : output) = "start " ^ p.id
+
+(* [w] where the body of each of [gates] starts at [p]. *)
+let case_starts w gates p =
+  List.fold_left
+    (fun w (_, (present : output), _, _) ->
+      bind w (case_start_key present) (pos_term w p))
+    w gates
+
 (* The span a dispatch reads before its cases, checked once before them. *)
 let hoist w gates tree p k' =
   match Dispatch_tree.hoisted gates tree with
@@ -869,6 +880,7 @@ and dispatch_case w (cond, presence, _, body) p ~copies k =
 
 and dispatch w gates tree p ~copy k =
   hoist w gates tree p @@ fun w ->
+  let w = case_starts w gates p in
   let _, (first : output), _, _ = List.hd gates in
   Cuts.mark (case_label first ^ "_cases")
   @@
@@ -1150,6 +1162,12 @@ let field_at = field_at
 let value w id = Smap.find id w.env
 let values_rep w = w.vr
 let position w p = pos_term w p
+
+let case_start w (p : output) =
+  Option.map
+    (conv ~from:w.pr ~into:Int)
+    (Smap.find_opt (case_start_key p) w.env)
+
 let room w p = snd (room w p)
 let guard w p need k = bound w p need k
 let placed w = w.placed

@@ -371,10 +371,7 @@ let fresh st prefix name =
   st.count <- st.count + 1;
   Fmt.str "%s%d_%s" prefix st.count name
 
-(* An output's name is its path, its labels joined by ['_']. A field under an
-   anonymous one has no path: it is checked, but not handed out. *)
-let output st path ~id ~is_bool store =
-  let name = String.concat "_" (Option.value ~default:[] path) in
+let output_of ~id ~name ~is_bool store =
   let wire_width, signed =
     match store with
     | None -> (1, false)
@@ -386,9 +383,18 @@ let output st path ~id ~is_bool store =
   let num =
     match store with Some (Num { kind; _ }) -> Some kind | _ -> None
   in
-  let o = { id; name; is_bool; wire_width; signed; num } in
+  { id; name; is_bool; wire_width; signed; num }
+
+(* An output's name is its path, its labels joined by ['_']. A field under an
+   anonymous one has no path: it is checked, but not handed out. *)
+let output st path ~id ~is_bool store =
+  let name = String.concat "_" (Option.value ~default:[] path) in
+  let o = output_of ~id ~name ~is_bool store in
   if Option.is_some path then st.outs <- o :: st.outs;
   o
+
+let value_of (f : field) =
+  output_of ~id:f.id ~name:f.name ~is_bool:false (Some f.store)
 
 (* The constant 3D gives [sizeof (this)] in the struct [s], as the codec
    computes it: the bytes of its fields before the first one of variable

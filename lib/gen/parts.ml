@@ -219,8 +219,8 @@ type scalar = { field : field; out : output }
 type body =
   | No_body
   | Scalar of scalar
-  | View of { sub : sub; module_name : string; at : int }
-  | Bytes_at of { slice : bool; at : int; size : int T.expr }
+  | View of { sub : sub; module_name : string; at : int option }
+  | Bytes_at of { slice : bool; at : int option; size : int T.expr }
 
 type case = {
   ctor : string;
@@ -347,7 +347,8 @@ let path_steps = function
   | Fields names -> (String.concat "." names, names, true)
 
 (* The bytes from the start of a record to the gate of its case [first],
-   where only fields at constant offsets come before it. *)
+   where only fields at constant offsets come before it; [None] where the
+   walk finds it. *)
 let case_offset (plan : Plan.t) (first : output) =
   let rec go at = function
     | Gate (_, p, _, _) :: _ when p.id = first.id -> Some at
@@ -357,28 +358,19 @@ let case_offset (plan : Plan.t) (first : output) =
   in
   go 0 plan.nodes
 
-(* The tag the default case of [sw] carries, an output of [plan]; none
+(* The tag the default case of [sw] carries, the value of its tag field as
+   the walk reads it: a casetype's own, or the field a union reads [on]; none
    where [sw] has no default case. *)
-let case_tag (plan : Plan.t) (sw : switch) path =
+let case_tag (sw : switch) =
   if List.for_all (fun (a : arm) -> Option.is_some a.tag) sw.arms then None
   else
+    let out = Plan.value_of sw.tag in
     match sw.on with
-    | T.Ref (_, v) -> (
-        match List.find_opt (fun (o : output) -> o.id = v) plan.outputs with
-        | Some o -> Some { field = sw.tag; out = o }
-        | None ->
-            fail
-              "the fold path %S names a casetype with a default case, whose \
-               tag is a field of its own"
-              path)
-    | _ ->
-        fail
-          "the fold path %S names a union with a default case whose tag is an \
-           expression"
-          path
+    | T.Ref (_, v) -> Some { field = sw.tag; out = { out with id = v } }
+    | _ -> invalid_arg "Parts.case_tag: a tag that is not a field"
 
 (* The case of [a], its body as the views [view_arms] hold it, at [at] bytes
-   from the record's start. *)
+   from the record's start, or where the walk finds it. *)
 let case_of (plan : Plan.t) (views : Records.t) view_arms ~at path (a : arm) =
   let output_named n =
     match List.find_opt (fun (o : output) -> o.name = n) plan.outputs with
@@ -426,16 +418,8 @@ let choice_arg (plan : Plan.t) (views : Records.t) path m =
     | _ -> assert false
   in
   let sw = List.find (fun (sw : switch) -> sw.path = path_of) plan.switches in
-  let at =
-    match case_offset plan (List.hd sw.arms).presence with
-    | Some at -> at
-    | None ->
-        fail
-          "the fold path %S names a casetype or a union after a field of \
-           variable size"
-          path
-  in
-  let tag = case_tag plan sw path in
+  let at = case_offset plan (List.hd sw.arms).presence in
+  let tag = case_tag sw in
   let arms = List.map (case_of plan views view_arms ~at path) sw.arms in
   ( Cases
       {
@@ -527,6 +511,14 @@ let fold_of (plan : Plan.t) views (spec : spec) =
       (fun (o : output) -> List.exists (fun (u : output) -> u.id = o.id) used)
       plan.outputs
   in
+  (* A casetype's tag is an output of no accessor. *)
+  let unnamed =
+    List.filter
+      (fun (u : output) ->
+        not (List.exists (fun (o : output) -> o.id = u.id) selected))
+      used
+  in
+  let selected = selected @ List.sort_uniq compare unnamed in
   { name = spec.name; paths; args; selected }
 
 (* {1 The reductions} *)

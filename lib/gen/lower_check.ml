@@ -1100,17 +1100,39 @@ let apply_f ~f views args : Ir.t =
           Var f,
           Apply (Var f', args hs) )
 
-(* The body of a case the walk [w] hands out, a record's view or bytes at
-   their offset from the start of the record, where [w]'s window starts in
-   its buffer. *)
-let case_body (t : Target.t) (w : W.w) (body : Parts.body) =
-  let from at =
+(* Where the body of a case of [c] starts in the buffer [w]'s window lies in:
+   [at] bytes from the start of the record, or, for [None], where the walk
+   reached the dispatch of its cases, which all start there. *)
+let case_start (w : W.w) (c : Parts.cases) at =
+  let buf, off =
     match W.origin w with
-    | Some (buf, off) -> (buf, Ir.Op (Int, Add, off, int Int at))
+    | Some origin -> origin
     | None ->
         W.unsupported
           "a case whose body is a record or bytes, in a walk of no origin"
   in
+  let at =
+    match at with
+    | Some at -> int Int at
+    | None -> (
+        match
+          List.find_map
+            (fun (k : Parts.case) -> W.case_start w k.present)
+            c.arms
+        with
+        | Some at -> at
+        | None ->
+            W.unsupported
+              "a case whose body is a record or bytes, which no dispatch \
+               reaches")
+  in
+  (buf, Ir.Op (Int, Add, off, at))
+
+(* The body of a case of [c] the walk [w] hands out, a record's view or bytes
+   at their offset from the start of the record, where [w]'s window starts in
+   its buffer. *)
+let case_body (t : Target.t) (w : W.w) c (body : Parts.body) =
+  let from = case_start w c in
   match body with
   | No_body -> []
   | Scalar s -> [ handed t w (held w s.field) s.field (W.output_value w s.out) ]
@@ -1140,20 +1162,14 @@ let case_value (t : Target.t) ?shared (w : W.w) (c : Parts.cases) =
           | _ :: rest -> index (i + 1) rest
           | [] -> invalid_arg "Lower_check.case_value: no view"
         in
-        let at =
-          match W.origin w with
-          | Some (_, off) -> Ir.Op (Int, Add, off, int Int at)
-          | None ->
-              W.unsupported
-                "a case whose body is a record, in a walk of no origin"
-        in
+        let _, at = case_start w c at in
         Ir.Seq
           [
             Set_field (Var h.view, "off", at);
             Index (h.bodies, int Int (index 0 views));
           ]
     | _ ->
-        let body = case_body t w k.body in
+        let body = case_body t w c k.body in
         let tag =
           match (k.default_case, c.tag) with
           | true, Some s -> [ scalar s ]

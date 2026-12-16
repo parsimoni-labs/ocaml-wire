@@ -85,6 +85,11 @@ val position : w -> pos -> Ir.t
 (** [position w p] is the term of [p], from the start of the window the walk
     started in: a placing walk's answer. *)
 
+val case_start : w -> Plan.output -> Ir.t option
+(** [case_start w p] is where the body of the case of presence [p] starts, from
+    the start of the window its dispatch reads, as an [int]: the position of
+    that dispatch, where the walk reached one. *)
+
 val room : w -> pos -> Ir.t
 (** [room w p] is the bytes of [w]'s window after [p]: those of the region
     around [p], in a placing walk. *)
