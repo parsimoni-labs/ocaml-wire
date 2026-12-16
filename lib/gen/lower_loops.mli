@@ -3,6 +3,14 @@
 
 (** {1 What a walk hands [f]} *)
 
+(** What a walk does with a record it accepts. *)
+type call =
+  | Visit  (** [f acc ~fields]: the caller's [f], or a reduction's step. *)
+  | Run of { state : Ir.ty; run : Ir.var -> (Ir.label * Ir.t) list -> Ir.t }
+      (** A reduction's step in place, where no closure holds it
+          ({!Target.inlines_closures}): [f] is the state, of type [state], and
+          [run f fields] updates it. *)
+
 type consumer = {
   name : string;  (** The fold's or the reduction's name. *)
   step : string;  (** The name of its walks, {!Parts.step_of}. *)
@@ -15,6 +23,7 @@ type consumer = {
       (** A fold, whose steps {!Lower_check.fold_steps} writes, rather than a
           reduction. *)
   views : Lower_check.shared list;  (** The views it hands out again. *)
+  call : call;
 }
 (** The consumer of a walk: a fold, or a reduction. *)
 
@@ -28,14 +37,18 @@ val of_fold :
     values of its fields as {!Lower_check.arg} hands them. *)
 
 val of_reduce :
+  Target.t ->
   Plan.t ->
   Parts.reduce * (string * (Plan.field * Plan.output)) list ->
   consumer
-(** [of_reduce plan (r, fields)] is the consumer of the reduction [r]: [f] takes
-    the [int] of each field it reads, labelled by the field's label. *)
+(** [of_reduce t plan (r, fields)] is the consumer of the reduction [r]: [f]
+    takes the [int] of each field it reads, labelled by the field's label, or,
+    where [t] does not inline a closure passed to a walk, is the state the walk
+    updates in place. *)
 
 val fty : consumer -> Ir.ty
-(** [fty c] is the type of the [f] of [c], from and to its accumulator. *)
+(** [fty c] is the type of the [f] of [c]: from and to its accumulator, or its
+    state. *)
 
 val record :
   ?ahead:(string * Ir.t) list ->

@@ -11,6 +11,7 @@ type t = {
   fused : bool;
   copies : bool;
   cuts : bool;
+  inlines_closures : bool;
   rustdoc : bool;
   sinks : sink option;
 }
@@ -27,6 +28,7 @@ let ocaml =
     fused = true;
     copies = true;
     cuts = true;
+    inlines_closures = false;
     rustdoc = false;
     sinks = Some Values;
   }
@@ -39,6 +41,7 @@ let oxcaml =
     mutable_locals = true;
     local = true;
     simd = true;
+    inlines_closures = true;
     sinks = Some Loads;
   }
 
@@ -51,9 +54,10 @@ let pp ppf t =
   in
   Fmt.pf ppf
     "@[<hov 1>{slices=%b;@ fused=%b;@ copies=%b;@ mutable_locals=%b;@ \
-     local=%b;@ labels=%b;@ simd=%b;@ cuts=%b;@ sinks=%s}@]"
+     local=%b;@ labels=%b;@ simd=%b;@ cuts=%b;@ inlines_closures=%b;@ \
+     sinks=%s}@]"
     t.slices t.fused t.copies t.mutable_locals t.local t.labels t.simd t.cuts
-    sinks
+    t.inlines_closures sinks
 
 let rust =
   {
@@ -67,6 +71,7 @@ let rust =
     fused = false;
     copies = false;
     cuts = false;
+    inlines_closures = true;
     rustdoc = true;
     sinks = None;
   }

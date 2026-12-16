@@ -297,6 +297,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
   of its record made once a call, and allocates nothing per record: 201.3
   instructions per message on the ITCH handler, from 209.6 (#694, @samoht)
 
+- On OCaml, a generated reduction runs its step in place at each record,
+  where its walks called it as a closure through `caml_applyN`: 24.1
+  instructions per frame on the frame-loss reduction, from 45.9 (#697, @samoht)
+
 ### Fixed
 
 - `Wire_ocaml` and `Wire_rust` write the module of a `casetype` whose case

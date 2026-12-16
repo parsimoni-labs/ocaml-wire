@@ -1,6 +1,15 @@
 (** The reductions a module declares and the SIMD lanes of its records, as code
     trees. Internal to {!Wire_gen}. *)
 
+val step :
+  Parts.reduce ->
+  (string * (Plan.field * Plan.output)) list ->
+  Ir.ty * (Ir.var -> (Ir.label * Ir.t) list -> Ir.t)
+(** [step red fields] is, for a target that does not inline a closure passed to
+    a walk ({!Target.inlines_closures}), the type of the state the walks of
+    [red] take as [f], and [run f args], what one record they accept does to
+    that state given the fields [fields] read, labelled as in [args]. *)
+
 val items : Target.t -> Decl.t -> Ir.item list
 (** [items target d] is a function for each reduction [d] declares, the
     {!Wire.View.reduce} of its codec: on a target with a fused walk, over the
