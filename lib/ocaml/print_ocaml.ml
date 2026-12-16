@@ -367,8 +367,9 @@ let lit cx (rep : Ir.rep) n =
   | I64 -> neg (digits n ^ "L")
   | U64 ->
       need_ox cx "int64_u";
-      if Int64.compare n 0L < 0 then Fmt.str "(-#%sL)" (digits (Int64.neg n))
-      else "#" ^ digits n ^ "L"
+      if Int64.compare n 0L >= 0 then "#" ^ digits n ^ "L"
+      else if Int64.equal n Int64.min_int then "(-#9223372036854775808L)"
+      else Fmt.str "(-#%sL)" (digits (Int64.neg n))
 
 let modl cx : Ir.rep -> string = function
   | Int -> "Int"

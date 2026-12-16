@@ -115,11 +115,17 @@ x
     case "int on OxCaml" ~target:ox
       [
         fn
-          ~ret:(Tuple [ Rep U64; Rep U64; Rep I32 ])
-          (Tuple [ Int (U64, 4L); Int (U64, -1L); Int (I32, 0xffffL) ]);
+          ~ret:(Tuple [ Rep U64; Rep U64; Rep U64; Rep I32 ])
+          (Tuple
+             [
+               Int (U64, 4L);
+               Int (U64, -1L);
+               Int (U64, Int64.min_int);
+               Int (I32, 0xffffL);
+             ]);
       ]
-      {|let f : #(int64_u * int64_u * int32_u) =
-#(#4L, (-#1L), #0xffffl)
+      {|let f : #(int64_u * int64_u * int64_u * int32_u) =
+#(#4L, (-#1L), (-#9223372036854775808L), #0xffffl)
 
 |};
     case "int, mask32" ~wide:true
