@@ -943,22 +943,17 @@ val default :
     [project = (function Other (c, d) -> Some (c, d) | _ -> None)]. *)
 
 val casetype : string -> 'k typ -> ('a, 'k) case_def list -> 'a typ
-(** [casetype name tag defs] is a tag-dispatched union. The discriminator typ
-    ['k] can be an integer, a string, or any other typ with decidable equality;
-    every case must supply an explicit [~index]. An integer tag selects the case
-    whose index has the tag's value on the wire, a {!val-uint64} index the
-    native int does not hold included. Projecting to 3D raises
-    [Invalid_argument] naming the case index when a 32-bit index does not fit
-    the native int of a 31- or 32-bit platform.
+(** [casetype name tag defs] is a tag-dispatched union on an integer tag; every
+    case must supply an explicit [~index]. The tag selects the case whose index
+    has the tag's value on the wire, a {!val-uint64} index the native int does
+    not hold included. Projecting to 3D raises [Invalid_argument] naming the
+    case index when a 32-bit index does not fit the native int of a 31- or
+    32-bit platform.
 
-    An integer tag projects to a 3D [casetype], whose validator switches on the
-    tag and validates the selected case body. 3D dispatches on integers only, so
-    a tag of any other type projects to framing instead: the tag bytes, then a
-    rest-of-buffer field holding the body. The generated C therefore accepts any
-    tag with any body and leaves dispatch to its caller. The OCaml decoder does
-    dispatch, and rejects a tag no case claims unless a {!default} branch
-    catches it, so on an unknown tag the two sides disagree. The body takes the
-    bytes that remain, so such a casetype is the last field of its record.
+    It projects to a 3D [casetype], whose validator switches on the tag and
+    validates the selected case body. 3D's switch dispatches on an integer, so
+    [casetype] raises [Invalid_argument] for a tag with no integer view, such as
+    bytes or a string.
 
     A case body may be sized by the fields declared before the casetype and by
     the codec's parameters, which its 3D casetype takes after the tag. Such a

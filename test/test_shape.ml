@@ -148,39 +148,8 @@ let test_harmless_where_accepted () =
       Types.field "vals" (Types.array ~len:(Types.ref "n") Types.uint8);
     ]
 
-(* A casetype whose tag is not integer-dispatched projects to the tag plus an
-   [all_bytes] body, which runs to the end of the buffer, so 3d.exe refuses
-   it anywhere but last. *)
-let string_tagged =
-  Types.casetype "Body" Types.zeroterm
-    [
-      Types.case ~index:"a"
-        (Types.byte_array ~size:(int 2))
-        ~inject:Fun.id
-        ~project:(fun v -> Some v);
-      Types.case ~index:"b"
-        (Types.byte_array ~size:(int 2))
-        ~inject:Fun.id
-        ~project:(fun v -> Some v);
-    ]
-
-let test_string_tagged_casetype_not_last () =
-  rejects "string-tagged casetype before another field" ~codec:"Union"
-    ~mentions:[ "kind" ]
-    [ Types.field "kind" string_tagged; Types.field "crc" Types.uint16be ];
-  rejects "string-tagged casetype in the middle" ~codec:"Framed"
-    ~mentions:[ "kind" ]
-    [
-      Types.field "n" Types.uint8;
-      Types.field "kind" string_tagged;
-      Types.field "crc" Types.uint16be;
-    ]
-
-(* As the last field the same casetype is the shape EverParse verifies, and an
-   integer tag bounds the body wherever the field sits. *)
+(* An integer tag bounds the body wherever the field sits. *)
 let test_tagged_casetype_accepted () =
-  accepts "Trailing"
-    [ Types.field "n" Types.uint8; Types.field "kind" string_tagged ];
   accepts "IntTagged"
     [ Types.field "kind" int_tagged; Types.field "crc" Types.uint16be ]
 
@@ -413,8 +382,6 @@ let suite =
         test_nested_where_rejected;
       Alcotest.test_case "where in case body rejected" `Quick
         test_where_in_case_body_rejected;
-      Alcotest.test_case "string-tagged casetype not last rejected" `Quick
-        test_string_tagged_casetype_not_last;
       Alcotest.test_case "tagged casetype accepted" `Quick
         test_tagged_casetype_accepted;
       Alcotest.test_case "zeroterm with sibling accepted" `Quick

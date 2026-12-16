@@ -29,6 +29,9 @@ with a message that names the field and the reason.
   under a byte budget project; a count followed by that many
   variable-size elements does not, and needs a caller-side cursor.
 - No recursion, direct or mutual.
+- 3D's `switch` dispatches on an integer, so a `casetype` whose tag has
+  no integer view, bytes or a string, is refused: no 3D validator checks
+  the body such a tag selects.
 - `casetype` reads its tag inline, immediately before the body, or from
   a caller-passed parameter. Its case bodies see nothing else. A body can
   be sized by a field before the casetype or by a parameter of the codec

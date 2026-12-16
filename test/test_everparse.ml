@@ -476,8 +476,7 @@ let test_casetype_case_bodies_keep_refinements () =
   | Ok _ -> Alcotest.fail "expected the enum body to be refused"
   | Error _ -> ()
 
-(* An integer tag projects to a switch that checks each case body, not to the
-   tag plus [all_bytes] form of a string tag. *)
+(* An integer tag projects to a switch that checks each case body. *)
 let test_casetype_integer_tags_dispatch () =
   let dispatches name tag lift =
     let body = name ^ "Body" in

@@ -141,11 +141,6 @@ let list_elem_pp : type a.
       fun ppf -> Fmt.string ppf (enum_elem_struct_name name)
   | _ -> fallback
 
-(* Exactly the tags [case_index_to_expr] projects: any other goes to
-   [split_string_casetype_fields], whose validator checks no case body. *)
-let is_int_dispatch_typ : type a. a typ -> bool =
- fun typ -> is_int_representable typ
-
 (* A tag whose value is 64 bits on the wire, which 3D's [UINT64] holds. *)
 let rec is_64_bit : type a. a typ -> bool = function
   | Uint64 _ | Int64 _ -> true
@@ -161,17 +156,12 @@ let rec is_64_bit : type a. a typ -> bool = function
    native int does not hold it. *)
 let case_index_to_expr : type k. k typ -> case_label -> packed_expr =
  fun tag_typ label ->
-  if not (is_int_dispatch_typ tag_typ) then
-    invalid_arg
-      "Wire.casetype: this tag type carries no integer case index; use a \
-       fixed-width integer, bitfield, or enum tag."
-  else
-    match label with
-    | Label index -> Pack_expr (Int index)
-    | Wide w when is_64_bit tag_typ -> Pack_expr (Int64 w)
-    | Wide _ | Default ->
-        invalid_arg
-          "Wire.casetype: a case index does not fit this platform's native int"
+  match label with
+  | Label index -> Pack_expr (Int index)
+  | Wide w when is_64_bit tag_typ -> Pack_expr (Int64 w)
+  | Wide _ | Default ->
+      invalid_arg
+        "Wire.casetype: a case index does not fit this platform's native int"
 
 let decl_case_of_branch : type a k. k typ -> (a, k) case_branch -> decl_case =
  fun tag (Case_branch { cb_tag; cb_label; cb_inner; _ }) ->
@@ -780,7 +770,7 @@ let rec collect_casetype_decls : type a.
    fun t -> collect_casetype_decls seen acc t
   in
   match typ with
-  | Casetype { name; tag; cases } when is_int_dispatch_typ tag ->
+  | Casetype { name; tag; cases } ->
       if claim_name seen ~kind:"casetypes" name (casetype_shape tag cases) then begin
         (* The bodies' declarations come before the dispatch naming them. *)
         List.iter (fun (Case_branch { cb_inner; _ }) -> extract cb_inner) cases;
@@ -794,9 +784,6 @@ let rec collect_casetype_decls : type a.
         List.iter (fun (Case_branch { cb_inner; _ }) -> extract cb_inner) cases;
         emit_cases seen acc ~own:false name tag cases
       end
-  | Casetype { cases; _ } ->
-      (* [split_string_casetype_fields] projects the casetype itself. *)
-      List.iter (fun (Case_branch { cb_inner; _ }) -> extract cb_inner) cases
   | Codec { codec_name; codec_struct; _ } ->
       if
         claim_name seen ~kind:"sub-codecs" codec_name
@@ -847,17 +834,6 @@ let casetype_decls_of_struct (s : struct_) : decl list =
     s.fields;
   List.rev !acc
 
-let split_string_casetype_fields (s : struct_) : struct_ =
-  let split (Field f) =
-    match (f.field_name, f.field_typ) with
-    | Some fname, Casetype { tag; _ } when not (is_int_dispatch_typ tag) ->
-        let tag_field = Field { f with field_typ = tag } in
-        let body_field = field (fname ^ "_body") All_bytes in
-        [ tag_field; body_field ]
-    | _ -> [ Field f ]
-  in
-  { s with fields = List.concat_map split s.fields }
-
 let decl_name = function
   | Enum_decl { name; _ } -> Some name
   | Casetype_decl { name; _ } -> Some name
@@ -898,15 +874,6 @@ let module_ ?doc decls =
   let already_declared =
     List.filter_map decl_name decls |> List.fold_left (fun acc n -> n :: acc) []
   in
-  (* Before [casetype_decls_of_struct], which takes integer tags only. *)
-  let split_decls =
-    List.map
-      (function
-        | Typedef ({ struct_; _ } as t) ->
-            Typedef { t with struct_ = split_string_casetype_fields struct_ }
-        | d -> d)
-      decls
-  in
   let enums = Hashtbl.create 4 in
   List.iter
     (function
@@ -919,7 +886,7 @@ let module_ ?doc decls =
       (fun (acc, seen) d ->
         let extra_rev, seen = absorb_typedef_dependencies enums ([], seen) d in
         (d :: (extra_rev @ acc), seen))
-      ([], already_declared) split_decls
+      ([], already_declared) decls
   in
   { doc; decls = List.rev decls_rev }
 

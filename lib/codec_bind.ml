@@ -131,8 +131,3 @@ let rec select_wide ~at w = function
       if Int64.equal l w then c else select_wide ~at w rest
   | (Case { label = Default; _ } as c) :: _ -> c
   | Case { label = Label _; _ } :: rest -> select_wide ~at w rest
-
-let rec default ~at = function
-  | [] -> raise_invalid_tag ~at 0L
-  | (Case { label = Default; _ } as c) :: _ -> c
-  | _ :: rest -> default ~at rest

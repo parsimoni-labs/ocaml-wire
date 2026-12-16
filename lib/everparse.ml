@@ -572,9 +572,6 @@ let coalesced_wire_size fields =
   with Bail -> None
 
 let ffi_of_struct (s : Types.struct_) : t =
-  (* [source] and [ffi_decls] see the same fields, the split body included,
-     since the visitor and the stubs walk [source]. *)
-  let s = Types.split_string_casetype_fields s in
   let name = Types.struct_name s in
   let wire_size = coalesced_wire_size s.fields in
   let nested, decls = ffi_decls s in
@@ -597,7 +594,6 @@ let ffi_of_struct (s : Types.struct_) : t =
   { name; module_ = m; wire_size; source = Some s }
 
 let standalone_of_struct ?doc (s : Types.struct_) : t =
-  let s = Types.split_string_casetype_fields s in
   let name = Types.struct_name s in
   let wire_size = coalesced_wire_size s.fields in
   let m = Types.module_ (standalone_decls ?doc s) in

@@ -147,6 +147,11 @@ ASN.1 DER and CBOR codecs are new and experimental.
   the native int does not hold was reported as `Invalid_tag 0`: match on
   `Invalid_tag 99L` for `Invalid_tag 99` (#695, @samoht)
 
+- `Wire.casetype` refuses a tag with no integer view, bytes or a string, which
+  projected to 3D as the tag and the rest of the input, so that its validator
+  checked no case body and accepted bytes the codec refuses: write the tag as
+  an integer, or dispatch in the caller on a field of bytes (#695, @samoht)
+
 ### Added
 
 - `Wire.UInt63`, the carrier of `uint` and `uint_var`; every integer carrier

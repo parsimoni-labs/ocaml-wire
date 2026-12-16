@@ -10,9 +10,6 @@ val claim_name :
   (string, string) Hashtbl.t -> kind:string -> string -> string -> bool
 (** See {!Lower_3d.claim_name}. *)
 
-val split_string_casetype_fields : struct_ -> struct_
-(** See {!Lower_3d.split_string_casetype_fields}. *)
-
 val module_ : ?doc:string -> decl list -> module_
 (** See {!Lower_3d.module_}. *)
 

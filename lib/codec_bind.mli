@@ -56,7 +56,3 @@ val select_wide : at:int -> int64 -> ('a, 'k) case list -> ('a, 'k) case
 (** [select_wide ~at w cases] is the first of [cases] labelled [Wide w], else
     the default before it. Raises the codec's [Invalid_tag] [w] at [at] when
     none is. *)
-
-val default : at:int -> ('a, 'k) case list -> ('a, 'k) case
-(** [default ~at cases] is the default of [cases]. Raises the codec's
-    [Invalid_tag] at [at] when there is none. *)
