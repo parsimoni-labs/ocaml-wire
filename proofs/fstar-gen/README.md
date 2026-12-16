@@ -336,9 +336,10 @@ Each run lists the entries it read or wrote, and once all have run the
 `@prove` alias removes the rest: other F* versions, the output of a `.3d`
 that changed, modules no codec has any more. The cache so holds what the
 current sources need and nothing else.
-Each module gets `WIRE_PROVE_TIMEOUT` seconds (default 900); a module that
-runs out fails, so the mutant refused by a timeout counts as refused and
-the job stays bounded. It also gets `WIRE_PROVE_MEMORY` megabytes for F*
+Each module gets `WIRE_PROVE_TIMEOUT` seconds of CPU (default 900) for F*
+and the Z3 it runs together, which a loaded runner does not stretch as it
+does the wall time; a module that runs out fails, so the mutant refused by
+a timeout counts as refused and the job stays bounded. It also gets `WIRE_PROVE_MEMORY` megabytes for F*
 and the Z3 it runs together, by default three quarters of the machine's
 memory split between the `WIRE_PROVE_JOBS` modules checked at a time
 (`prove.exe share`): a module that grows past them is killed and fails

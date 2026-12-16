@@ -34,7 +34,7 @@
 # Checked modules go to WIRE_FSTAR_CACHE, one directory per F* version, and
 # 3d.exe's output to one per digest of the .3d. The default cache is
 # fstar-cache beside the build context, which dune neither digests nor
-# removes. A module that runs out of WIRE_PROVE_TIMEOUT seconds or
+# removes. A module that runs out of WIRE_PROVE_TIMEOUT seconds of CPU or
 # WIRE_PROVE_MEMORY megabytes fails, so a mutant refused by a timeout counts
 # as refused.
 set -eu
