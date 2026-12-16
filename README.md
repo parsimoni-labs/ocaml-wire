@@ -122,7 +122,7 @@ copies of `buf`:
 The examples above run the codec as `wire` interprets it. The `routing`
 workload of [bench/README.md](bench/README.md) reads two fields of each space
 packet. Run this way, it costs 312 instructions per packet on OCaml 5.4.1. A
-module generated from the same codec costs 89, and 38 on OxCaml. Each field
+module generated from the same codec costs 89, and 35 on OxCaml. Each field
 is a function in it and each offset a constant, so reading a field is one
 load, and a shift and a mask for a bitfield. A generator executable declares
 the module with `Wire_ocaml.v` and the folds it needs with `Wire_gen.fold`:
