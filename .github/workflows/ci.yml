@@ -245,8 +245,14 @@ jobs:
       # run it here first to get the compiler error on its own line.
       - run: opam exec -- dune build @check
       # merlint runs from the switch install-merlint builds it in, with the
-      # project switch's dune and compiler.
-      - run: opam exec -- "$(opam var --switch=merlint bin)/merlint" --build
+      # project switch's dune and compiler. Its text summary counts a rule it
+      # could not check without naming it; only --json carries the rule and
+      # its question.
+      - run: |
+          rc=0
+          opam exec -- "$(opam var --switch=merlint bin)/merlint" --build --json > merlint.json || rc=$?
+          jq '{issues, failed_checks, unchecked_files, unbuilt_files, build_failure}' merlint.json
+          exit "$rc"
 
   # Static analysis of the hand-written C; EverParse proves the C it generates.
   cppcheck:
