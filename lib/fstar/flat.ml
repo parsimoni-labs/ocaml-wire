@@ -189,6 +189,20 @@ let rec bit_width : type a. a T.typ -> int option = function
   | T.Enum { base; _ } -> bit_width base
   | _ -> None
 
+(* The label of a case as the tag reads, unsigned as 3D reads it: a negative
+   one is its bit pattern in the tag's width. *)
+let bit_pattern : type k. k T.typ -> int64 -> int =
+ fun tag k ->
+  let k =
+    match bit_width tag with
+    | Some n when n < 64 && Int64.compare k 0L < 0 ->
+        Int64.logand k (Int64.pred (Int64.shift_left 1L n))
+    | _ -> k
+  in
+  if Int64.compare k 0L >= 0 && Int64.(equal (of_int (to_int k)) k) then
+    Int64.to_int k
+  else fail_unsupported "a case tag no int holds"
+
 (* Whether a field is a [bool] map, which the fold hands out as a [bool]. *)
 let rec is_bit : type a. a T.typ -> bool = function
   | T.Map { kind = T.Bit; _ } -> true
@@ -619,13 +633,7 @@ and casetype : type a k.
       | Some (T.Sub (a, b)) -> Some (T.Ge (a, b))
       | _ -> None
     in
-    let k =
-      Option.map
-        (fun k ->
-          if Int64.(equal (of_int (to_int k)) k) then Int64.to_int k
-          else fail_unsupported "a case tag no int holds")
-        k
-    in
+    let k = Option.map (bit_pattern tag) k in
     { label; k; fields = [ field ]; guard }
   in
   let arms = List.map arm (Wire_gen.Plan.case_labels tag cases) in
