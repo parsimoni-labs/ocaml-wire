@@ -93,8 +93,15 @@ let all =
         ~folds:[ Wire_gen.fold_paths [ "rowed"; "final" ] ]
         Schemas.elems_nested;
       v ~name:"s_cases"
-        ~folds:[ Wire_gen.fold_paths [ "kind"; "body.case_1"; "last" ] ]
+        ~folds:
+          [
+            Wire_gen.fold_paths [ "kind"; "body.case_1"; "last" ];
+            Wire_gen.fold_paths ~name:"cases" [ "body"; "mode"; "extra" ];
+          ]
         Schemas.cases;
+      v ~name:"s_late"
+        ~folds:[ Wire_gen.fold_paths [ "body"; "extra"; "last" ] ]
+        Schemas.late;
       v ~name:"s_slices"
         ~folds:[ Wire_gen.fold_paths [ "body"; "last" ] ]
         Schemas.slices;

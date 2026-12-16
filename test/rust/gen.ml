@@ -110,6 +110,12 @@ let modules =
     Wire_rust.v ~name:"literals"
       ~folds:[ Wire_gen.fold_paths [ "body" ] ]
       Schemas.literals;
+    Wire_rust.v ~name:"cases_all"
+      ~folds:[ Wire_gen.fold_paths [ "body"; "mode"; "extra" ] ]
+      Schemas.cases;
+    Wire_rust.v ~name:"late"
+      ~folds:[ Wire_gen.fold_paths [ "body"; "extra"; "last" ] ]
+      Schemas.late;
     (* A fold takes no input parameter. *)
     Wire_rust.v ~name:"sized_by" Schemas.sized_by;
     Wire_rust.v ~name:"params" Schemas.params;
