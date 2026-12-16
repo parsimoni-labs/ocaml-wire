@@ -806,6 +806,9 @@ let case_tag vw wk p (sw : switch) on =
   let t = vw.target in
   let vr = W.values_rep wk in
   match sw.tag.map with
+  | None when is_word sw.tag.store ->
+      typed t sw.tag
+        (W.conv ~from:(W.word_rep wk) ~into:(rep sw.tag) (W.word wk sw.on))
   | None -> typed t sw.tag (W.conv ~from:vr ~into:(rep sw.tag) on)
   | Some _ ->
       let at =
@@ -842,14 +845,17 @@ let choice ~target all (r : R.record) ~name ~md (sw : switch) arms =
           let on = W.term wk sw.on in
           let tag = case_tag vw wk p sw on in
           let case = case_view vw wk p ~md ~tag in
+          (* A tag of 8 bytes is compared on its 64 bits, which [on] does
+             not hold. *)
+          let is_tag k =
+            if is_word sw.tag.store then W.test wk (is_tag sw.on k)
+            else Ir.Cmp (vr, Signed, Eq, on, Ir.Int (vr, k))
+          in
           let rec go = function
             | [] -> none
             | [ ((({ tag = None; _ } : arm), _) as arm) ] -> case arm
             | (((a : arm), _) as arm) :: rest ->
-                Ir.If
-                  ( Cmp (vr, Signed, Eq, on, W.int vr (Option.get a.tag)),
-                    case arm,
-                    go rest )
+                Ir.If (is_tag (Option.get a.tag), case arm, go rest)
           in
           go arms))
 

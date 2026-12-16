@@ -619,6 +619,13 @@ and casetype : type a k.
       | Some (T.Sub (a, b)) -> Some (T.Ge (a, b))
       | _ -> None
     in
+    let k =
+      Option.map
+        (fun k ->
+          if Int64.(equal (of_int (to_int k)) k) then Int64.to_int k
+          else fail_unsupported "a case tag no int holds")
+        k
+    in
     { label; k; fields = [ field ]; guard }
   in
   let arms = List.map arm (Wire_gen.Plan.case_labels tag cases) in

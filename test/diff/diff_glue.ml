@@ -181,11 +181,11 @@ module Record = struct
       | Some _, Some k, None ->
           Some
             ("Some " ^ ctor ^ " -> "
-            ^ shown (Fmt.str "%S" (string_of_int k)) "()")
+            ^ shown (Fmt.str "%S" (string_of_int (Int64.to_int k))) "()")
       | Some _, Some k, Some _ ->
           Some
             ("Some (" ^ ctor ^ " x) -> "
-            ^ shown (Fmt.str "%S" (string_of_int k)) "x")
+            ^ shown (Fmt.str "%S" (string_of_int (Int64.to_int k))) "x")
       | Some _, None, None ->
           Some ("Some (" ^ ctor ^ " t) -> " ^ shown (tag ^ " t") "()")
       | Some _, None, Some _ ->

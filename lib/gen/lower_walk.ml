@@ -1155,3 +1155,6 @@ let guard w p need k = bound w p need k
 let placed w = w.placed
 let origin w = w.origin
 let term w e = expr w e
+let test w c = expr w c
+let word w e = wide w e
+let word_rep = word_rep

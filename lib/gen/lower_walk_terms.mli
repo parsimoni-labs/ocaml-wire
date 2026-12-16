@@ -173,6 +173,10 @@ val lookup : w -> string -> [ `Settled of bool | `Term of Ir.t ]
     copied case settled it. Where values are [int64_u], a variable a test on the
     way fixed is that constant. *)
 
+val wide : w -> int T.expr -> Ir.t
+(** [wide w e] is [e] on the 64 bits of a word, held as {!word_rep}: where [e]
+    reads a field of 8 bytes, every bit of its value, unsigned. *)
+
 val expr : w -> 'a T.expr -> Ir.t
 (** [expr w e] is [e] over the variables [w] binds, held as {!type-w.field-vr}.
 *)

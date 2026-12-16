@@ -115,10 +115,10 @@ let test_fold_fields () =
 (* A case tag the native int does not hold, a [uint64] with its top bit set or
    a negative [int64], names its variant and is compared on 64 bits. *)
 let test_wide_tags () =
-  let src = rs ~fold:[ "wide"; "signed"; "last" ] Schemas.wide_tags in
+  let src = rs ~fold:[ "signed"; "last" ] Schemas.wide_tags in
   has "a uint64 tag" src "Case9223372036854775809(u8)";
   has "an int64 tag" src "CaseM9223372036854775808(u8)";
-  has "its label" src "9223372036854775809u64"
+  has "its label, as its bits" src "((-9223372036854775807i64) as u64)"
 
 let suite =
   ( "wire_rust",

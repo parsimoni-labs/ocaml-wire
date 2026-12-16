@@ -38,7 +38,7 @@ module Views = struct
 
   and case = {
     ctor : string;
-    tag : int option;
+    tag : int64 option;
     present : string;
     body : member option;
   }

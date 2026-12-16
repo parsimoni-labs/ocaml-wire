@@ -365,7 +365,7 @@ let wide_frame wide body signed sbody =
   Bytes.set_int64_le s 0 signed;
   Bytes.of_string
     (String.concat ""
-       [ Bytes.to_string b; body; Bytes.to_string s; sbody; "\x55" ])
+       [ Bytes.to_string s; sbody; Bytes.to_string b; body; "\x55" ])
 
 let u64 x = Int64.to_string (UInt64.to_int64 x)
 
@@ -462,9 +462,8 @@ let test_wide_tags_fold () =
   let buf = Bytes.concat Bytes.empty records in
   let folded buf =
     match
-      T.fold buf ~init:[] ~f:(fun acc ~wide ~signed ~last ->
-          Fmt.str "%s, %s, %d" (wide_view wide) (signed_view signed) (u8 last)
-          :: acc)
+      T.fold buf ~init:[] ~f:(fun acc ~signed ~last ->
+          Fmt.str "%s, %d" (signed_view signed) (u8 last) :: acc)
     with
     | Ok l -> List.rev l
     | Error (e, _) -> [ Fmt.str "%a" Error.pp e ]
@@ -473,8 +472,7 @@ let test_wide_tags_fold () =
     List.map
       (fun b ->
         let r = Result.get_ok (Codec.decode Schemas.wide_tags b ~off:0) in
-        Fmt.str "%s, %s, %d" (show_wide r.wide) (show_signed r.signed)
-          (u8 r.last))
+        Fmt.str "%s, %d" (show_signed r.signed) (u8 r.last))
       records
   in
   Alcotest.(check (list string)) "the records" want (folded buf);

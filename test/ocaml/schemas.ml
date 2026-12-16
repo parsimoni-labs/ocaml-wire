@@ -530,9 +530,23 @@ type wide_tags = { wide : wide_tag; signed : signed_tag; last : UInt8.t }
 
 let wide_tags =
   Codec.v "WideTags"
-    (fun wide signed last -> { wide; signed; last })
+    (fun signed wide last -> { wide; signed; last })
     Codec.
       [
+        ( Field.v "Signed"
+            (casetype "Signed" int64
+               [
+                 case ~index:Int64.min_int uint8
+                   ~inject:(fun x -> Least x)
+                   ~project:(function Least x -> Some x | _ -> None);
+                 case ~index:(-1L) uint16be
+                   ~inject:(fun x -> Minus_one x)
+                   ~project:(function Minus_one x -> Some x | _ -> None);
+                 case ~index:7L empty
+                   ~inject:(fun () -> Seven)
+                   ~project:(function Seven -> Some () | _ -> None);
+               ])
+        $ fun r -> r.signed );
         ( Field.v "Wide"
             (casetype "Wide" uint64be
                [
@@ -550,20 +564,6 @@ let wide_tags =
                      | Unclaimed (t, x) -> Some (t, x) | _ -> None);
                ])
         $ fun r -> r.wide );
-        ( Field.v "Signed"
-            (casetype "Signed" int64
-               [
-                 case ~index:Int64.min_int uint8
-                   ~inject:(fun x -> Least x)
-                   ~project:(function Least x -> Some x | _ -> None);
-                 case ~index:(-1L) uint16be
-                   ~inject:(fun x -> Minus_one x)
-                   ~project:(function Minus_one x -> Some x | _ -> None);
-                 case ~index:7L empty
-                   ~inject:(fun () -> Seven)
-                   ~project:(function Seven -> Some () | _ -> None);
-               ])
-        $ fun r -> r.signed );
         (Field.v "Last" uint8 $ fun r -> r.last);
       ]
 

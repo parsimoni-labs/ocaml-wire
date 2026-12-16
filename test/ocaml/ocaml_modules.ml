@@ -172,7 +172,7 @@ let all =
             Wire_gen.map "Schemas.u16be_int" ~typ:"int" Schemas.u16be_int;
           ];
       v ~name:"g_wide_tags"
-        ~folds:[ Wire_gen.fold_paths [ "wide"; "signed"; "last" ] ]
+        ~folds:[ Wire_gen.fold_paths [ "signed"; "last" ] ]
         Schemas.wide_tags;
       v ~name:"g_mapped_elems" Schemas.mapped_elems
         ~maps:

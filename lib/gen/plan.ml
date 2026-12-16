@@ -164,7 +164,7 @@ and stmt =
    [on] from earlier fields. *)
 type arm = {
   ctor : string;
-  tag : int option;
+  tag : int64 option;
   presence : output;
   span : bool option;
 }
@@ -691,49 +691,69 @@ let rec enum_names : type k. k T.typ -> (int * string) list = function
   | T.Map { inner; _ } -> enum_names inner
   | _ -> []
 
-(* The tag [k] of a case as the plain value of its tag field of type [tag]. *)
-let case_tag : type k. k T.typ -> k -> int =
- fun tag k ->
-  match plain_of tag k with
-  | Some v when Int64.(equal (of_int (to_int v)) v) -> Int64.to_int v
-  | _ -> fail_unsupported "a case tag no int holds"
+(* The tag of a case as its tag field's value on the wire, the label the
+   codec compares, {!T.case_label}: a [uint64] as its bits. *)
+let case_tag = function
+  | T.Label n -> Some (Int64.of_int n)
+  | T.Wide w -> Some w
+  | T.Default -> None
 
-(* The constructor of the case of tag [k], [None] for the default: the
-   enum's name for it in [names], or [Case_<k>]. *)
-let case_ctor names = function
+let rec is_uint64 : type k. k T.typ -> bool = function
+  | T.Uint64 _ -> true
+  | T.Enum { base; _ } -> is_uint64 base
+  | T.Map { inner; _ } -> is_uint64 inner
+  | T.Where { inner; _ } -> is_uint64 inner
+  | _ -> false
+
+(* The constructor of the case of tag [k] of [tag], [None] for the default:
+   the enum's name for it in [names], or [Case_<k>], [Case_m<-k>] for a
+   negative tag, a [uint64]'s read unsigned. *)
+let case_ctor tag names = function
   | None -> "Default"
   | Some k -> (
       match List.assoc_opt k names with
       | Some n -> String.capitalize_ascii (Names.ocaml_label n)
-      | None -> if k < 0 then Fmt.str "Case_m%d" (-k) else Fmt.str "Case_%d" k)
+      | None ->
+          if Int64.compare k 0L < 0 && not (is_uint64 tag) then
+            Fmt.str "Case_m%Lu" (Int64.neg k)
+          else Fmt.str "Case_%Lu" k)
 
 (* [c] made distinct from the constructors [taken], as {!Names.escape}
    escapes a keyword. *)
 let rec unique taken c = if List.mem c taken then unique taken (c ^ "_") else c
 
+(* [on] is the tag [k]: an [int] where one holds [k], else the 64 bits of
+   the tag field [on] reads. *)
+let is_tag (on : int T.expr) k : bool T.expr =
+  if Int64.(equal (of_int (to_int k)) k) then T.(Eq (on, Int (Int64.to_int k)))
+  else
+    match on with
+    | T.Ref (T.I, v) -> T.(Eq (Ref (I64, v), Int64 k))
+    | _ -> fail_unsupported "a case tag no int holds of a tag that is no field"
+
 (* The condition of the case of tag [k] of the tag [on], after the cases of
    the tags [claimed]: the default's is that none of them holds. *)
-let case_cond on claimed : int option -> bool T.expr = function
-  | Some k -> T.(Eq (on, Int k))
+let case_cond on claimed : int64 option -> bool T.expr = function
+  | Some k -> is_tag on k
   | None -> (
       match claimed with
       | [] -> T.Bool true
-      | _ -> T.Not (any_of (List.map (fun k -> T.(Eq (on, Int k))) claimed)))
+      | _ -> T.Not (any_of (List.map (is_tag on) claimed)))
 
 let case_labels : type a k.
     k T.typ ->
     (a, k) T.case_branch list ->
-    (string * int option * T.packed_typ) list =
+    (string * int64 option * T.packed_typ) list =
  fun tag cases ->
-  let names = enum_names tag in
+  let names = List.map (fun (v, n) -> (Int64.of_int v, n)) (enum_names tag) in
   let rec go claimed taken acc = function
     | [] -> List.rev acc
-    | T.Case_branch { cb_tag; cb_inner; _ } :: rest -> (
-        let k = Option.map (case_tag tag) cb_tag in
+    | T.Case_branch { cb_label; cb_inner; _ } :: rest -> (
+        let k = case_tag cb_label in
         match k with
         | Some k when List.mem k claimed -> go claimed taken acc rest
         | _ -> (
-            let ctor = unique taken (case_ctor names k) in
+            let ctor = unique taken (case_ctor tag names k) in
             let acc = (ctor, k, T.Pack_typ cb_inner) :: acc in
             match k with
             | None -> List.rev acc
@@ -1068,9 +1088,7 @@ and casetype : type a k.
     if List.exists (fun (a : arm) -> Option.is_none a.tag) arms then f
     else
       let known =
-        List.filter_map
-          (fun (a : arm) -> Option.map (fun k -> T.(Eq (on, Int k))) a.tag)
-          arms
+        List.filter_map (fun (a : arm) -> Option.map (is_tag on) a.tag) arms
       in
       { f with checks = f.checks @ [ { cond = any_of known; kind = Tag } ] }
   in
@@ -1143,7 +1161,7 @@ and case_gate : type w.
     name:string option ->
     (string * string) list ->
     ctor:string ->
-    k:int option ->
+    k:int64 option ->
     bool T.expr ->
     w T.typ ->
     arm * node =

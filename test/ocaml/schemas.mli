@@ -313,10 +313,10 @@ type wide_tags = { wide : wide_tag; signed : signed_tag; last : UInt8.t }
 
 val wide_tags : wide_tags Codec.t
 (** [wide_tags] is two casetypes whose case tags the native int does not hold:
-    on a big-endian [uint64] tag, a byte for [2^63 + 1], a 16-bit integer for
-    [1], whose low 63 bits [2^63 + 1] shares, and a byte for any other tag; on a
-    little-endian [int64] tag, a byte for its least value, a 16-bit integer for
-    [-1], nothing for [7], and no default; then a byte. *)
+    on a little-endian [int64] tag, a byte for its least value, a 16-bit integer
+    for [-1], nothing for [7], and no default; on a big-endian [uint64] tag, a
+    byte for [2^63 + 1], a 16-bit integer for [1], whose low 63 bits [2^63 + 1]
+    shares, and a byte for any other tag; then a byte. *)
 
 type mapped_elems_inner = { ports : int list }
 
