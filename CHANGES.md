@@ -308,6 +308,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
   labelled with the bit pattern of its index that 3D reads, where `Codec.v`
   built one that `Everparse.project` then refused (#695, @samoht)
 
+- A `Field.union` on a 64-bit field selects its default case for a tag the
+  native int does not hold, as 3D and the generated modules do: `Codec` and
+  `View` failed with `Value_out_of_range` (#696, @samoht)
+
 - The fold `Wire_ocaml` and `Wire_rust` generate takes a casetype with a
   default case, which it hands the tag it read, and a casetype or a union
   after a field of variable size, whose body it hands where the record holds

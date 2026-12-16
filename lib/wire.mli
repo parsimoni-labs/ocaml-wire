@@ -539,7 +539,9 @@ module Field : sig
       {!Error.constructor-Invalid_tag} unless a {!Wire.default} branch catches
       it. Encoding raises [Invalid_argument] when the value's case is not the
       one the tag field holds. Raises [Invalid_argument] when an [~index] does
-      not fit the native int [on] is read as.
+      not fit the native int [on] is read as, so no case claims a tag of a
+      64-bit field that the native int does not hold: it selects the default
+      branch, which gets the tag whole, as 3D's switch compares all its bits.
 
       A case body may be sized by the fields declared before the union and by
       the codec's parameters: an ITCH message's unclaimed types take one byte

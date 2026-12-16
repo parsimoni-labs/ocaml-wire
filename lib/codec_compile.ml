@@ -1211,238 +1211,20 @@ let compile_bound : type a r.
     ~size_fn:(prepend_field fld.name size_fn)
     ~raw_reader ~raw_writer ~populate
 
-(* {2 Unions}
+(* {2 Unions} ({!Codec_union}) *)
 
-   A union is a casetype whose tag is an earlier field: the tag comes from that
-   field's reader as an integer and the union's bytes are the selected body
-   alone. Everything a case needs is staged when the codec is built, so
-   decoding one is an integer lookup and a call. *)
-
-type 'a union_case = {
-  read : int -> runtime -> Input_end.t -> bytes -> int -> int -> 'a;
-      (* Takes the tag too: a default branch hands it to its [inject]. The
-         record's base comes before the body's offset, for a body sized by a
-         field of the record. *)
-  size : runtime -> Input_end.t -> bytes -> int -> int -> int;
-  check : runtime -> Input_end.t -> bytes -> int -> int -> unit;
-  write : int -> runtime -> bytes -> int -> int -> 'a -> int;
-      (* [-1] when the value is not this case's; otherwise the offset after the
-         body, having checked the value's tag against the one on the wire. *)
-}
-
-(* How a tag selects its case. Small non-negative tags, the common shape of a
-   type or version field, index a table; anything else is compared in turn. *)
-type union_select =
-  | Table of { index : int array; default : int }
-  | Scan of { tags : int array; default : int }
-
-let union_table_limit = 256
-
-let union_select tags ~default =
-  let fits t = t >= 0 && t < union_table_limit in
-  if Array.for_all fits tags then begin
-    let size = Array.fold_left (fun m t -> max m (t + 1)) 0 tags in
-    let index = Array.make size default in
-    (* Last to first, so the first case to claim a tag keeps it. *)
-    for i = Array.length tags - 1 downto 0 do
-      index.(tags.(i)) <- i
-    done;
-    Table { index; default }
-  end
-  else Scan { tags; default }
-
-let rec scan_tags tags n i =
-  if i = Array.length tags then -1
-  else if tags.(i) = n then i
-  else scan_tags tags n (i + 1)
-
-(* The index of the case a tag selects, or [-1]. *)
-let select_case select n =
-  match select with
-  | Table { index; default } ->
-      if n >= 0 && n < Array.length index then Array.unsafe_get index n
-      else default
-  | Scan { tags; default } ->
-      let i = scan_tags tags n 0 in
-      if i < 0 then default else i
-
-let union_tag_mismatch ~value ~field =
-  Fmt.invalid_arg
-    "Codec.encode: union value belongs to case %d but its tag field holds %d"
-    value field
-
-(* The default branch writes whatever tag its value carries. One an explicit
-   case claims would decode as that case, with the default's body read as the
-   other's, so the value is refused. *)
-let union_default_claimed tag =
-  Fmt.invalid_arg
-    "Codec.encode: union value takes the default branch with tag %d, which a \
-     case claims"
-    tag
-
-(* The write of a case: [-1] when the value is not its own, else its body
-   written by [encode] once its tag is checked against the field's. *)
-let union_write : type a k w.
-    k typ ->
-    claimed:int array ->
-    is_default:bool ->
-    (a -> (k * w) option) ->
-    (w -> int) ->
-    int ->
-    a ->
-    int =
- fun tag ~claimed ~is_default project encode expected v ->
-  match project v with
-  | None -> -1
-  | Some (t, body) ->
-      let value = Types.to_int tag t in
-      if value <> expected then union_tag_mismatch ~value ~field:expected;
-      if is_default && Array.mem value claimed then union_default_claimed value;
-      encode body
-
-(* A case whose body reads nothing of the record, staged once. *)
-let union_case_plain : type a k w.
-    k typ ->
-    claimed:int array ->
-    k option ->
-    w typ ->
-    (k -> w -> a) ->
-    (a -> (k * w) option) ->
-    a union_case =
- fun tag ~claimed cb_tag cb_inner cb_inject cb_project ->
-  let encode = build_field_encoder_ctx cb_inner in
-  let check = elem_check cb_inner in
-  let is_default = Option.is_none cb_tag in
-  (* [read_elem] reads where it is told, so the body is bounded first, as a
-     bound case's is: bytes written after a check can select a case, or place
-     the union, past their end. *)
-  let body =
-    match field_wire_size cb_inner with
-    | Some sz ->
-        fun runtime input_end buf off ->
-          check_span_bounds input_end ~first:off ~sz;
-          read_elem cb_inner runtime input_end buf off
-    | None ->
-        fun runtime input_end buf off ->
-          check_span_bounds input_end ~first:off
-            ~sz:(elem_size_of cb_inner runtime input_end buf off);
-          read_elem cb_inner runtime input_end buf off
-  in
-  {
-    read =
-      (match cb_tag with
-      | Some t ->
-          fun _n runtime input_end buf _base off ->
-            cb_inject t (body runtime input_end buf off)
-      | None ->
-          fun n runtime input_end buf _base off ->
-            cb_inject (Types.of_int tag n) (body runtime input_end buf off));
-    size =
-      (fun runtime input_end buf _base off ->
-        elem_size_of cb_inner runtime input_end buf off);
-    check =
-      (fun runtime input_end buf _base off -> check runtime input_end buf off);
-    write =
-      (fun expected runtime buf _base off v ->
-        union_write tag ~claimed ~is_default cb_project
-          (fun body -> encode runtime buf off body)
-          expected v);
-  }
-
-(* A case whose body the record sizes, bound to it each time. *)
-let union_case_bound : type a k w.
-    k typ ->
-    claimed:int array ->
-    k option ->
-    w Codec_bind.t ->
-    (k -> w -> a) ->
-    (a -> (k * w) option) ->
-    a union_case =
- fun tag ~claimed cb_tag bind cb_inject cb_project ->
-  let is_default = Option.is_none cb_tag in
-  let inject n =
-    match cb_tag with Some t -> cb_inject t | None -> cb_inject (of_int tag n)
-  in
-  {
-    read =
-      (fun n runtime input_end buf base off ->
-        let t = bind runtime input_end buf base ~at:off in
-        let sz = elem_size_of t runtime input_end buf off in
-        check_span_bounds input_end ~first:off ~sz;
-        inject n (read_elem t runtime input_end buf off));
-    size =
-      (fun runtime input_end buf base off ->
-        elem_size_of
-          (bind runtime input_end buf base ~at:off)
-          runtime input_end buf off);
-    check =
-      (fun runtime input_end buf base off ->
-        elem_check
-          (bind runtime input_end buf base ~at:off)
-          runtime input_end buf off);
-    write =
-      (fun expected runtime buf base off v ->
-        union_write tag ~claimed ~is_default cb_project
-          (fun body ->
-            let t = bind runtime (Input_end.of_bytes buf) buf base ~at:(-1) in
-            build_field_encoder_ctx t runtime buf off body)
-          expected v);
-  }
-
-let union_case : type a k.
-    layout_ctx ->
-    k typ ->
-    claimed:int array ->
-    (a, k) case_branch ->
-    a union_case =
- fun ctx tag ~claimed
-     (Case_branch { cb_tag; cb_inner; cb_inject; cb_project; _ }) ->
-  match Codec_bind.v (compile_ctx_expr ctx) cb_inner with
-  | None -> union_case_plain tag ~claimed cb_tag cb_inner cb_inject cb_project
-  | Some bind -> union_case_bound tag ~claimed cb_tag bind cb_inject cb_project
-
-let rec write_union_case cases i expected runtime buf base off v =
-  if i = Array.length cases then Types.raise_no_matching_case ()
-  else
-    let off' =
-      (Array.unsafe_get cases i).write expected runtime buf base off v
-    in
-    if off' < 0 then
-      write_union_case cases (i + 1) expected runtime buf base off v
-    else off'
-
-(* A union's cases as an array and the selector into it: the explicit cases
-   first, then the default if there is one, so a case's position is its tag's
-   position among the tags. *)
-let union_dispatch : type a k.
-    layout_ctx ->
-    k typ ->
-    (a, k) case_branch list ->
-    a union_case array * union_select =
- fun ctx tag branches ->
-  let explicit, defaults =
-    List.partition
-      (fun (Case_branch { cb_tag; _ }) -> Option.is_some cb_tag)
-      branches
-  in
-  let tags =
-    Array.of_list
-      (List.filter_map
-         (fun (Case_branch { cb_label; _ }) ->
-           match cb_label with
-           | Label l -> Some l
-           (* [union] refuses an index the native int does not hold. *)
-           | Default | Wide _ -> None)
-         explicit)
-  in
-  let default, last =
-    match defaults with d :: _ -> (Array.length tags, [ d ]) | [] -> (-1, [])
-  in
-  let cases =
-    Array.of_list
-      (List.map (union_case ctx tag ~claimed:tags) (explicit @ last))
-  in
-  (cases, union_select tags ~default)
+(* The reader of the 64 bits of the field [on] names, where a native int does
+   not hold all its values, and whether its integer view is signed: a 64-bit
+   integer reads as unsigned, as 3D reads it. *)
+let union_wide_tag (ctx : layout_ctx) on =
+  match on with
+  | Ref (_, name) -> (
+      match
+        List.find_opt (fun (n, _, _) -> String.equal n name) ctx.typed_readers
+      with
+      | Some (_, Pack_typ t, Some (_, read)) -> Some (int_view_signed t, read)
+      | Some (_, _, None) | None -> None)
+  | _ -> None
 
 let compile_union : type a k r.
     layout_ctx ->
@@ -1453,8 +1235,6 @@ let compile_union : type a k r.
     (a, r) compiled_field =
  fun ctx fld tag on branches ->
   let off_fn = off_fn_of ctx in
-  let tag_fn = compile_ctx_expr ctx on in
-  let cases, select = union_dispatch ctx tag branches in
   let off_abs runtime input_end buf base =
     base + off_fn runtime input_end buf base
   in
@@ -1466,38 +1246,31 @@ let compile_union : type a k r.
         match ctx.field_at name with Some at -> at | None -> off_abs)
     | _ -> off_abs
   in
-  let case_at n runtime input_end buf base =
-    let i = select_case select n in
-    if i < 0 then
-      Types.raise_invalid_tag
-        ~at:(tag_at runtime input_end buf base)
-        (Int64.of_int n)
-    else Array.unsafe_get cases i
+  let { Codec_union.case_of; read; write } =
+    Codec_union.v ~compile:(compile_ctx_expr ctx)
+      ~tag_fn:(compile_ctx_expr ctx on) ~wide:(union_wide_tag ctx on) ~tag_at
+      tag branches
   in
   let size_fn runtime input_end buf base =
     let first = base + off_fn runtime input_end buf base in
-    let n = tag_fn runtime input_end buf base in
-    (case_at n runtime input_end buf base).size runtime input_end buf base first
+    Codec_union.size
+      (case_of runtime input_end buf base)
+      runtime input_end buf base first
   in
   let size_fn = prepend_field fld.name size_fn in
   let raw_reader runtime input_end buf base =
-    let first = base + off_fn runtime input_end buf base in
-    let n = tag_fn runtime input_end buf base in
-    (case_at n runtime input_end buf base).read n runtime input_end buf base
-      first
+    read runtime input_end buf base (base + off_fn runtime input_end buf base)
   in
   let get = fld.get in
   let raw_writer v runtime buf base write_off =
-    let expected = tag_fn runtime (Input_end.of_bytes buf) buf base in
-    write_union_case cases 0 expected runtime buf base write_off (get v)
+    write (get v) runtime buf base write_off
   in
   let populate _slots runtime input_end buf base =
     let first = base + off_fn runtime input_end buf base in
-    let n = tag_fn runtime input_end buf base in
-    let case = case_at n runtime input_end buf base in
+    let case = case_of runtime input_end buf base in
     check_span_bounds input_end ~first
-      ~sz:(case.size runtime input_end buf base first);
-    case.check runtime input_end buf base first
+      ~sz:(Codec_union.size case runtime input_end buf base first);
+    Codec_union.check case runtime input_end buf base first
   in
   variable_field ctx ~off_fn ~size_fn ~raw_reader ~raw_writer ~populate
 
