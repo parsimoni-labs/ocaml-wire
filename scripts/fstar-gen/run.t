@@ -8,9 +8,19 @@ times and sizes vary from run to run: keep the status only.
   1
   rc 1
 
-A command still running after its seconds is killed, with all it started.
+The seconds are those of CPU its group spends, which a loaded machine does
+not stretch as it does the wall time: a command that waits past them runs to
+its end.
 
-  $ ./prove.exe run 1 0 nap sh -c 'sleep 30; echo woke' 2>out; echo $?; status <out
+  $ ./prove.exe run 1 0 nap sh -c 'sleep 2; echo woke' 2>out; echo $?; status <out
+  woke
+  0
+  rc 0
+
+A command whose group spends more CPU than its seconds is killed, with all it
+started: here the CPU is spent by a child of the command.
+
+  $ ./prove.exe run 1 0 spin sh -c 'while :; do :; done & wait' 2>out; echo $?; status <out
   124
   timeout
 
