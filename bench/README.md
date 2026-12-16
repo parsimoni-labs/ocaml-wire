@@ -444,6 +444,24 @@ spends 0.55 times the instructions and 1.4 times the cycles on OxCaml, and
 OxCaml row runs fewer instructions than the OCaml one and more cycles, 119
 against 101.
 
+The extra cycles are the stores'. OCaml 5's memory model orders a store to a
+mutable field or an array element after the loads before it. On arm64,
+OxCaml 5.4.0+ox emits that as a `dmb ishld` before the `str`, where OCaml
+5.4.1 on macOS emits a store-release `stlr`
+([ocaml/ocaml#14074](https://github.com/ocaml/ocaml/pull/14074); for OxCaml,
+the draft [oxcaml/oxcaml#7790](https://github.com/oxcaml/oxcaml/pull/7790)).
+A `dmb ishld` holds every later load until the earlier ones complete, so a
+store into the book, after probes that miss the cache, keeps the next
+message's loads from overlapping them. Counted as above on copies of the
+binaries, five runs each, interleaved, at a load average of 2.3 to 3.3, the
+OxCaml row spends 120.6 cycles per message; with each `dmb ishld; str`
+rewritten to `add x16; stlr`, the same number of instructions, 98.9; with the
+barriers removed, 67.5. The OCaml 5.4.1 row spends 104.5, and 76.4 with its
+`stlr` made plain stores. One of the stores is the generated fold's, the
+view's offset, once a message
+([docs/execution.md](../docs/execution.md#generated-code)); the others are
+the harness's, into the book's arrays and the handler's counters.
+
 ## Cross-language headers (`bench/rust/`)
 
 The code generators against released Rust parsers: Ethernet, IPv4 and TCP or

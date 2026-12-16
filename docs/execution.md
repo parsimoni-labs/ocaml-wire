@@ -368,6 +368,15 @@ runs each, interleaved). A view on the stack instead, `stack_` allocated for
 each message, counted 217.4: OxCaml keeps the stack's pointer in the domain
 state, so each allocation loads and stores it, and the loop saves it before
 the handler's call, reloads it after, and restores it at its back edge.
+Setting the offset is a store to a mutable field, which OxCaml on arm64
+precedes with a `dmb ishld`
+([bench/README.md](../bench/README.md#itch-a-market-data-handler-per-message-benchitch)):
+a copy of the binary without that barrier counts 112.5 cycles per message
+against 118.0. The view on the stack, whose stores initialise it and take
+no barrier, now counts 216.4 instructions and 116.8 cycles against 200.5 and
+118.8, within the spread of the counts; with every barriered store made a
+store-release `stlr`, as OCaml 5.4.1 emits it, the shared view counts 96.0
+cycles and the view on the stack 99.5.
 
 The interpreted form has the same concepts under the same names, so code
 written against a generated module's views runs on `View` once a
