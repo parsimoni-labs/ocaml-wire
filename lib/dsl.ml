@@ -1114,12 +1114,35 @@ let nested_at_most ~size elem =
       at_most = true;
     }
 
+(* Whether the integer view of [t] can be negative: {!int_view} reads an
+   unsigned integer and a 64-bit one as unsigned, as 3D does. *)
+let rec int_view_signed : type a. a typ -> bool = function
+  | Int8 | Int16 _ | Int32 _ -> true
+  | Enum { base; _ } -> int_view_signed base
+  | Where { inner; _ } -> int_view_signed inner
+  | Single_elem { elem; _ } -> int_view_signed elem
+  | Apply { typ; _ } -> int_view_signed typ
+  | Map { inner; _ } -> int_view_signed inner
+  | _ -> false
+
+let reject_negative_case ~combinator name cases base =
+  if not (int_view_signed base) then
+    match List.find_opt (fun (_, v) -> v < 0) cases with
+    | None -> ()
+    | Some (c, v) ->
+        Fmt.invalid_arg
+          "Wire.%s %s: the case %S is %d, which its base never reads: an \
+           unsigned or 64-bit integer reads as unsigned"
+          combinator name c v
+
 let enum name cases base =
   reject_non_integer ~combinator:"enum" base;
+  reject_negative_case ~combinator:"enum" name cases base;
   Enum { name; cases; base; closed = true }
 
 let enum_open name cases base =
   reject_non_integer ~combinator:"enum_open" base;
+  reject_negative_case ~combinator:"enum_open" name cases base;
   Enum { name; cases; base; closed = false }
 
 let variants name cases base =

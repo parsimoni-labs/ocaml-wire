@@ -1009,11 +1009,13 @@ let rec pp_enum_base : type a. Format.formatter -> a typ -> unit =
   | Where { inner; _ } -> pp_enum_base ppf inner
   | t -> pp_typ ppf t
 
-let pp_enum_cases ppf ~enum cases =
+(* A constant is the bit pattern of its value, as 3D reads a signed base. *)
+let pp_enum_cases ppf ~enum ~base cases =
   List.iteri
     (fun i (cname, value) ->
       if not (Int.equal i 0) then Fmt.string ppf ",";
-      Fmt.pf ppf "@,%s = %d" (enum_constant enum cname) value)
+      Fmt.pf ppf "@,%s = %Lu" (enum_constant enum cname)
+        (Lower_3d.bit_pattern base (Int64.of_int value)))
     cases
 
 (* The enum a casetype's tag names, seen through the transparent wrappers,
@@ -1036,7 +1038,9 @@ let enum_label : type k. k typ -> int -> string option =
     | Some (enum, ecases) ->
         List.find_map
           (fun (n, v) ->
-            if Int.equal v k then Some (enum_constant enum n) else None)
+            let v = Lower_3d.bit_pattern tag (Int64.of_int v) in
+            if Int64.equal v (Int64.of_int k) then Some (enum_constant enum n)
+            else None)
           ecases
     | None -> None
 
@@ -1095,7 +1099,7 @@ let pp_decl ppf = function
       else Fmt.pf ppf "extern probe %s@,@," name
   | Enum_decl { name; cases; base = Pack_typ base } ->
       Fmt.pf ppf "%a enum %s {@[<v 2>" pp_enum_base base (escape_3d name);
-      pp_enum_cases ppf ~enum:name cases;
+      pp_enum_cases ppf ~enum:name ~base cases;
       Fmt.pf ppf "@]@,}@,@,"
   | Casetype_decl { name; params; tag = Pack_typ tag; cases } ->
       let disc_name =

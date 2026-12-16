@@ -904,7 +904,9 @@ val enum : string -> (string * int) list -> 'a typ -> 'a typ
 
     [base] may be any integer-valued description, whatever OCaml type carries
     the integer the case values name. A description with no integer reading
-    raises [Invalid_argument] where it is written down. *)
+    raises [Invalid_argument] where it is written down, as does a negative value
+    over a base read as unsigned, an unsigned or a 64-bit integer. Over a signed
+    base, 3D declares each value as its bit pattern in the base's width. *)
 
 val enum_open : string -> (string * int) list -> 'a typ -> 'a typ
 (** [enum_open name cases base] is like {!enum} but accepts every value: the
