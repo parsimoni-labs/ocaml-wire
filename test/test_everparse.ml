@@ -558,6 +558,50 @@ let test_casetype_signed_tags () =
     (projected "I64" int64be Int64.min_int (-1L))
     [ "9223372036854775808uL"; "18446744073709551615uL" ]
 
+(* 3D reads an enum over a signed base as its unsigned bit pattern, as it reads
+   a signed casetype tag: each constant is the bit pattern of its value in the
+   base's width, as a field and as a casetype tag. *)
+let test_signed_enums () =
+  let module_of c =
+    Wire.Private.Everparse.module_ (Everparse.project ~mode:`Ffi c)
+  in
+  let field name base cases =
+    let e = enum (name ^ "E") cases base in
+    to_3d (module_of (Codec.v name Fun.id Codec.[ Field.v "e" e $ Fun.id ]))
+  in
+  let tagged ~enum_as_type name base a b =
+    let tag = enum (name ^ "E") [ ("A", -1); ("B", 1) ] base in
+    let body =
+      casetype (name ^ "Body") tag
+        [
+          case ~index:a uint8
+            ~inject:(fun v -> `A v)
+            ~project:(function `A v -> Some v | _ -> None);
+          case ~index:b uint16
+            ~inject:(fun v -> `B v)
+            ~project:(function `B v -> Some v | _ -> None);
+        ]
+    in
+    to_3d ~enum_as_type
+      (module_of (Codec.v name Fun.id Codec.[ Field.v "b" body $ Fun.id ]))
+  in
+  let has what sub out =
+    Alcotest.(check bool) (Fmt.str "%s: %s" what sub) true (contains ~sub out)
+  in
+  has "int8 field" "S8E_A = 255" (field "S8" int8 [ ("A", -1); ("B", 1) ]);
+  has "int16 field" "S16E_A = 32768"
+    (field "S16" int16 [ ("A", -32768); ("B", 1) ]);
+  if Sys.int_size > 32 then
+    has "int32 field" "S32E_A = 4294967294"
+      (field "S32" int32 [ ("A", -2); ("B", 1) ]);
+  let i8 = tagged ~enum_as_type:false "T8" int8 (SInt8.v (-1)) (SInt8.v 1) in
+  has "int8 tag" "case 255:" i8;
+  has "int8 tag" "T8E_A = 255" i8;
+  has "int8 tag as enum" "case T8E_A:"
+    (tagged ~enum_as_type:true "T8" int8 (SInt8.v (-1)) (SInt8.v 1));
+  has "int16 tag" "case 65535:"
+    (tagged ~enum_as_type:false "T16" int16 (SInt16.v (-1)) (SInt16.v 1))
+
 (* An enum tag over a [lookup] or a 64-bit base still names one integer per
    case, so it projects to a switch on the enum constant. *)
 let test_3d_casetype_tag_int_carriers () =
@@ -1619,6 +1663,8 @@ let suite =
         test_casetype_integer_tags_dispatch;
       Alcotest.test_case "3d: signed casetype tags as bit patterns" `Quick
         test_casetype_signed_tags;
+      Alcotest.test_case "3d: signed enums as bit patterns" `Quick
+        test_signed_enums;
       Alcotest.test_case "3d: casetype tag over map/where/uint64 bases" `Quick
         test_3d_casetype_tag_int_carriers;
       Alcotest.test_case "seeds: follow the compared field" `Quick
