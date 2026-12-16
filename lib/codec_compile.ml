@@ -1246,11 +1246,14 @@ let compile_union : type a k r.
         match ctx.field_at name with Some at -> at | None -> off_abs)
     | _ -> off_abs
   in
-  let { Codec_union.case_of; read; write } =
+  let union =
     Codec_union.v ~compile:(compile_ctx_expr ctx)
       ~tag_fn:(compile_ctx_expr ctx on) ~wide:(union_wide_tag ctx on) ~tag_at
       tag branches
   in
+  let case_of = Codec_union.case_of union
+  and read = Codec_union.read union
+  and write = Codec_union.write union in
   let size_fn runtime input_end buf base =
     let first = base + off_fn runtime input_end buf base in
     Codec_union.size

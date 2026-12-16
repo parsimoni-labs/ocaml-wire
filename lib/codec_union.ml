@@ -310,6 +310,10 @@ type 'a t = {
   write : 'a -> runtime -> bytes -> int -> int -> int;
 }
 
+let case_of u = u.case_of
+let read u = u.read
+let write u = u.write
+
 (* [case_of] of a tag the native int holds, its case, [Invalid_tag] at
    [tag_at] if none claims it. *)
 let case_at cases select ~tag_at n runtime input_end buf base =

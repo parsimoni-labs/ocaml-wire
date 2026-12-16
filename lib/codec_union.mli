@@ -26,16 +26,23 @@ val check :
   unit
 (** [check c runtime input_end buf base first] checks [c]'s body at [first]. *)
 
-type 'a t = {
-  case_of : Codec_repr.runtime -> Input_end.t -> bytes -> int -> 'a union_case;
-      (** The case the tag of the record at [base] selects. *)
-  read : Codec_repr.runtime -> Input_end.t -> bytes -> int -> int -> 'a;
-      (** The value of the record at [base], its body at [first]. *)
-  write : 'a -> Codec_repr.runtime -> bytes -> int -> int -> int;
-      (** [write v runtime buf base off] writes the body of [v] at [off] and is
-          the offset after it, after checking [v]'s tag is the one the record at
-          [base] holds. *)
-}
+type 'a t
+(** The cases of a union, chosen by the tag of the record they are in. *)
+
+val case_of :
+  'a t -> Codec_repr.runtime -> Input_end.t -> bytes -> int -> 'a union_case
+(** [case_of u runtime input_end buf base] is the case the tag of the record at
+    [base] selects. *)
+
+val read :
+  'a t -> Codec_repr.runtime -> Input_end.t -> bytes -> int -> int -> 'a
+(** [read u runtime input_end buf base first] is the value of the record at
+    [base], its body at [first]. *)
+
+val write : 'a t -> 'a -> Codec_repr.runtime -> bytes -> int -> int -> int
+(** [write u v runtime buf base off] writes the body of [v] at [off] and is the
+    offset after it, after checking [v]'s tag is the one the record at [base]
+    holds. *)
 
 val v :
   compile:(int expr -> Codec_bind.eval) ->
