@@ -851,8 +851,8 @@ let action st env (a : T.action) =
         let t = go t in
         let e = go (Option.value ~default:[] e) in
         Cond (c, t, e) :: go rest
-    | (T.Field_assign _ | T.Extern_call _) :: rest ->
-        (* The codec runs neither: they are 3D's own. *)
+    | T.Extern_call _ :: rest ->
+        (* The codec runs none: it is 3D's own. *)
         go rest
     | T.Field_pos_32 _ :: _ -> fail_unsupported "the position of a field"
   in

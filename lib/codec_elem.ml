@@ -272,7 +272,7 @@ let build_idx readers =
 
 (* Collect local variable names from action statements *)
 let rec action_vars acc = function
-  | Types.Var (name, _) -> name :: acc
+  | Types.Var (name, _) | Types.Field_pos_32 name -> name :: acc
   | Types.If (_, then_, else_) -> (
       let acc = List.fold_left action_vars acc then_ in
       match else_ with
@@ -344,7 +344,6 @@ let rec iter_param_refs_stmt ~assign f = function
   | Types.Assign (p, e) ->
       assign (Param.Pack p);
       iter_param_refs f e
-  | Types.Field_assign (_, _, e) -> iter_param_refs f e
   | Types.Extern_call (_, _) | Types.Field_pos_32 _ -> ()
   | Types.Return e -> iter_param_refs f e
   | Types.Abort -> ()
@@ -713,9 +712,7 @@ let rec iter_stmt_field_refs f = function
       iter_refs ~param:ignore ~field:f c;
       List.iter (iter_stmt_field_refs f) then_;
       Option.iter (List.iter (iter_stmt_field_refs f)) else_
-  | Types.Field_assign _ | Types.Extern_call _ | Types.Field_pos_32 _
-  | Types.Abort ->
-      ()
+  | Types.Extern_call _ | Types.Field_pos_32 _ | Types.Abort -> ()
 
 (* The names a field adds to the scope of later fields and of the [where]
    clause, as [apply_compiled] adds them: an embedded sub-codec brings its own

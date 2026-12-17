@@ -246,6 +246,46 @@ let test_get_param_placed () =
   | Ok v -> Alcotest.(check int) "x" 42 (UInt8.to_int (View.get v x))
   | Error e -> Alcotest.failf "check: %a" Error.pp e
 
+(* A record a parameter places, or whose presence a parameter decides, is
+   found with the parameters of the view, where [decode] finds it. *)
+let test_sub_param_placed () =
+  let f_y = Field.v "y" uint8 in
+  let y = Codec.(f_y $ Fun.id) in
+  let inner = Codec.v "Inner" Fun.id Codec.[ y ] in
+  let n = Param.input "n" uint8 in
+  let f_pad = Field.v "pad" (byte_array ~size:(Param.expr n)) in
+  let f_in = Field.v "in" (codec inner) in
+  let in_ = Codec.(f_in $ fun (_, i, _) -> i) in
+  let f_opt =
+    Field.optional "opt" ~present:Expr.(Param.expr n = int 2) (codec inner)
+  in
+  let opt = Codec.(f_opt $ fun (_, _, o) -> o) in
+  let c =
+    Codec.v "Placed"
+      (fun p i o -> (p, i, o))
+      Codec.[ (f_pad $ fun (p, _, _) -> p); in_; opt ]
+  in
+  let env = Codec.env c |> Param.bind n (UInt8.v 2) in
+  let buf = Bytes.of_string "\x00\x00\x2A\x07" in
+  let decoded =
+    match Codec.decode ~env c buf ~off:0 with
+    | Ok (_, i, o) -> (Some (UInt8.to_int i), Option.map UInt8.to_int o)
+    | Error e -> Alcotest.failf "decode: %a" Error.pp e
+  in
+  match View.check ~env c buf ~off:0 with
+  | Error e -> Alcotest.failf "check: %a" Error.pp e
+  | Ok v ->
+      let int = Option.map UInt8.to_int in
+      let sub l =
+        Option.map (fun s -> UInt8.to_int (View.get s y)) (View.sub v l)
+      in
+      let opt_int = Alcotest.(pair (option int) (option int)) in
+      Alcotest.check opt_int "sub" decoded
+        (sub (Codec.layer in_), sub (Codec.opt_layer opt));
+      Alcotest.check opt_int "path" decoded
+        ( int (View.get v Codec.(layer in_ / y)),
+          int (View.get v Codec.(opt_layer opt / y)) )
+
 (* A record whose fields end where their bytes do: a name a zero byte ends
    in at most 4 bytes, a region of [len] bytes holding a kind and the rest of
    the region, a note a zero byte ends, and zeros to the end. *)
@@ -750,6 +790,7 @@ let suite =
         ("get and set: foreign field raise", test_get_foreign_field);
         ("paths and sub", test_set_path);
         ("get: field a parameter places", test_get_param_placed);
+        ("sub: record a parameter places", test_sub_param_placed);
         ("get: a window and a region end a field", test_get_window);
         ("check: a window names the error of its copy", test_check_window_error);
         ("fold: a frame ends a field", test_fold_window);

@@ -758,6 +758,38 @@ let test_field_pos_fail () =
   | Error { Error.kind = Constraint_failed _; _ } -> ()
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
 
+(* 3D's [var p = field_pos_32;] binds [p] to where the field starts in the
+   buffer the validator is given, not in the struct. *)
+let test_field_pos_32 () =
+  let module T = Wire.Private.Types in
+  let at_3 =
+    T.on_success
+      [ T.Field_pos_32 "p"; T.return_bool Expr.(T.Ref (T.I, "p") = int 3) ]
+  in
+  let s =
+    T.struct_ "FieldPos32"
+      [ T.field "a" uint16be; T.field "b" ~action:at_3 uint8 ]
+  in
+  let v = Wire.Private.validator_of_struct s in
+  let buf = Bytes.of_string "\x00\x00\x00\x00" in
+  (match Wire.Private.validate_struct v buf 1 with
+  | Ok () -> ()
+  | Error e -> Alcotest.failf "b at 3: %a" Error.pp e);
+  match Wire.Private.validate_struct v buf 0 with
+  | Ok () -> Alcotest.fail "b at 2 passed a check of position 3"
+  | Error { Error.kind = Constraint_failed _; _ } -> ()
+  | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
+
+(* A call into the C visitor changes nothing the interpreted form answers: the
+   visitor's members are the fields [decode] reads. *)
+let test_extern_call () =
+  let module T = Wire.Private.Types in
+  let call = T.on_success [ T.Extern_call ("Set", [ "ctx"; "a" ]) ] in
+  let s = T.struct_ "ExternCall" [ T.field "a" ~action:call uint8 ] in
+  match validate_struct s "\x07" with
+  | Ok () -> ()
+  | Error e -> Alcotest.failf "extern call: %a" Error.pp e
+
 type sizeof_action_record = { a : UInt8.t; b : UInt16.t; c : UInt8.t }
 
 let test_sizeof_this_with_action () =
@@ -1399,6 +1431,8 @@ let suite =
       Alcotest.test_case "sizeof_this fail" `Quick test_sizeof_this_fail;
       Alcotest.test_case "field_pos" `Quick test_field_pos;
       Alcotest.test_case "field_pos fail" `Quick test_field_pos_fail;
+      Alcotest.test_case "field_pos_32" `Quick test_field_pos_32;
+      Alcotest.test_case "extern call" `Quick test_extern_call;
       Alcotest.test_case "sizeof_this with action" `Quick
         test_sizeof_this_with_action;
       (* encoding *)

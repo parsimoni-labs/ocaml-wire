@@ -261,6 +261,14 @@ ASN.1 DER and CBOR codecs are new and experimental.
 
 ### Fixed
 
+- `View.sub`, and `View.get` of a path through the layer, find a record that an
+  input parameter places or gates with the parameters of the view, where they
+  raised `Invalid_argument` (#680, @samoht)
+
+- A struct validator binds the variable of 3D's `var p = field_pos_32;` to
+  where the field starts in the buffer, as 3D does, where it refused an action
+  that read it (#680, @samoht)
+
 - `Wire_ocaml`, `Wire_rust`, `Wire_3d`, `Wire_stubs` and `Everparse.project`
   suffix `_2` the later of two fields whose names collide in their output, `x`
   beside `X` or `ip_src` beside the field `src` of `ip` (#671, @samoht)

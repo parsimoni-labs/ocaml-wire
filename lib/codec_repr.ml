@@ -905,14 +905,16 @@ let eval_arr_at ~at f arr =
   try f arr with exn when is_parse_error exn -> place ~at (parse_error_of exn)
 
 (* Action statements compiled over the slots. [Assign] writes the parameter's
-   slot and [Var] the local's. [Return true] skips the remaining statements;
-   [Return false] and [Abort] raise [Parse_error]. *)
-type compiled_action = slots -> unit
+   slot, [Var] the local's and [Field_pos_32] nothing, as [compile_action]
+   wrote the position to its slot. [Return true] skips the remaining
+   statements; [Return false] and [Abort] raise [Parse_error]. *)
+type compiled_stmts = slots -> unit
+type compiled_action = slots -> runtime -> Input_end.t -> bytes -> int -> unit
 
 exception Return_true
 
-let rec compile_stmt (cc : compile_ctx) (s : Types.action_stmt) :
-    compiled_action =
+let rec compile_stmt (cc : compile_ctx) (s : Types.action_stmt) : compiled_stmts
+    =
   match s with
   | Assign (p, e) when Option.is_some (wide_of p.Types.typ) ->
       (* An output a native int cannot hold keeps all 64 bits the C stores. *)
@@ -925,7 +927,7 @@ let rec compile_stmt (cc : compile_ctx) (s : Types.action_stmt) :
       fun arr ->
         let v = fe arr in
         set_int_slot arr (param_slot cc.param_slots p.Types.name) v
-  | Field_assign (_, _, _) | Extern_call (_, _) | Field_pos_32 _ -> fun _ -> ()
+  | Extern_call (_, _) | Field_pos_32 _ -> fun _ -> ()
   | Return e ->
       let fe = compile_bool_arr cc e in
       fun arr ->
@@ -951,7 +953,7 @@ let rec compile_stmt (cc : compile_ctx) (s : Types.action_stmt) :
       fun arr -> set_int_slot arr i (fe arr)
 
 and compile_stmts (cc : compile_ctx) (stmts : Types.action_stmt list) :
-    compiled_action =
+    compiled_stmts =
   match stmts with
   | [] -> fun _ -> ()
   | [ s ] -> compile_stmt cc s
@@ -959,13 +961,33 @@ and compile_stmts (cc : compile_ctx) (stmts : Types.action_stmt list) :
       let compiled = List.map (compile_stmt cc) stmts in
       fun arr -> List.iter (fun f -> f arr) compiled
 
-let compile_action (cc : compile_ctx) (act : action option) :
+let rec position_vars acc = function
+  | Types.Field_pos_32 v -> v :: acc
+  | Types.If (_, then_, else_) ->
+      let acc = List.fold_left position_vars acc then_ in
+      List.fold_left position_vars acc (Option.value ~default:[] else_)
+  | _ -> acc
+
+(* 3D forbids redefining an action variable, so the field's position can be
+   written to the slot of each [Field_pos_32] variable before the statements
+   run. Only those actions locate the field. *)
+let compile_action (cc : compile_ctx) ~access (act : action option) :
     compiled_action option =
   match act with
   | None -> None
-  | Some (Success stmts | Act stmts) ->
+  | Some (Success stmts | Act stmts) -> (
       let f = compile_stmts cc stmts in
-      Some (fun arr -> try f arr with Return_true -> ())
+      let run arr = try f arr with Return_true -> () in
+      match List.fold_left position_vars [] stmts with
+      | [] -> Some (fun arr _ _ _ _ -> run arr)
+      | vars ->
+          let at = access_at access in
+          let slots = List.map (slot cc) vars in
+          Some
+            (fun arr runtime input_end buf base ->
+              let pos = at runtime input_end buf base in
+              List.iter (fun i -> set_int_slot arr i pos) slots;
+              run arr))
 
 (* One step of the check pass. A scalar inside the frame is read into its slot
    with no bounds check and its constraint tested in place; any other field

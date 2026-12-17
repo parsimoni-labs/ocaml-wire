@@ -875,9 +875,6 @@ let assigned env p (x : int expr) =
 let rec stmts env = function
   | [] -> []
   | Assign (p, x) :: rest -> Assign (p, assigned env p x) :: stmts env rest
-  | Field_assign (ptr, name, x) :: rest ->
-      Field_assign (ptr, name, checked env x (fun x -> fst (value env x)))
-      :: stmts env rest
   | Return c :: rest -> Return (checked env c (bool_ env)) :: stmts env rest
   | If (c, t, e) :: rest ->
       If

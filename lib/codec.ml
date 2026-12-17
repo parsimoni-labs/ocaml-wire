@@ -666,7 +666,7 @@ let action_reader ?env (codec : _ t) (c : _ compiled) rt access act read name =
     clear_slots arr n;
     blit_input arr;
     populate arr rt input_end buf off;
-    (try act arr
+    (try act arr rt input_end buf off
      with exn when Types.is_parse_error exn ->
        let e = Types.parse_error_of exn in
        relocate at rt input_end buf off e);
@@ -1363,11 +1363,6 @@ module View = struct
 
   (* {2 Layers} *)
 
-  let[@inline never] parametric_layer codec name =
-    Fmt.invalid_arg
-      "View.sub: field %S of codec %S lies where an input parameter places it"
-      name codec
-
   (* The sub of the field [f] of [codec], which holds the records of [held],
      present where [gate] holds. *)
   let make_sub (type s r) (codec : r codec) (held : s codec)
@@ -1388,9 +1383,6 @@ module View = struct
       | Bitfield _, _, _ ->
           Fmt.invalid_arg "%s: field %S does not hold a record" op f.name
     in
-    (match (place, present) with
-    | At _, None -> ()
-    | _ -> if has_input_params codec then parametric_layer codec.name f.name);
     {
       place;
       present =
@@ -1452,8 +1444,12 @@ module View = struct
   let[@inline] window v =
     Input_end.narrow (Input_end.of_bytes v.buf) (stop_of v)
 
+  (* The parameters [v] was checked with, which place and gate its layers. *)
+  let rt_of v =
+    match env_of v with Some env -> runtime ~env () | None -> no_runtime
+
   let[@inline never] sub_window v e =
-    let o, input_end = enter_window e.lsub (window v) v.buf v.off in
+    let o, input_end = enter_window (rt_of v) e.lsub (window v) v.buf v.off in
     if o < 0 then None
     else
       let ext = Ext { env = None; stop = Input_end.to_int input_end } in
@@ -1462,14 +1458,15 @@ module View = struct
   (* The view of the record of one sub [s] under [v], in [v]'s window or the
      region [s] gives it, as [enter_window] places it. *)
   let sub_one v held s =
-    let o = enter s v.buf v.off in
+    let rt = rt_of v in
+    let o = enter rt s v.buf v.off in
     if o < 0 then None
     else
       let input_end = window v in
       let stop =
         match s.region with
         | None -> Input_end.to_int input_end
-        | Some size -> region_stop size input_end v.buf v.off o
+        | Some size -> region_stop rt size input_end v.buf v.off o
       in
       if o > stop - s.sub_frame then None
       else
@@ -1484,7 +1481,7 @@ module View = struct
     let e = layer_entry v.codec l in
     match (v.ext, e.lsub) with
     | Whole, _ when not e.lregion ->
-        let o = sub_bytes e.lsub v.buf v.off in
+        let o = sub_bytes no_runtime e.lsub v.buf v.off in
         if o < 0 then None
         else Some { codec = e.lheld; buf = v.buf; off = o; ext = Whole }
     | _, One s -> sub_one v e.lheld s
@@ -1501,8 +1498,8 @@ module View = struct
         let e = layer_entry codec l in
         let inner = field e.lheld d in
         let l = e.lsub in
-        let in_window _ input_end buf r =
-          let o, input_end = enter_window l input_end buf r in
+        let in_window rt input_end buf r =
+          let o, input_end = enter_window rt l input_end buf r in
           if o < 0 then None
           else
             match inner.rd_env with
@@ -1513,10 +1510,11 @@ module View = struct
           rd =
             Get
               (fun buf r ->
-                let o = sub_bytes l buf r in
+                let o = sub_bytes no_runtime l buf r in
                 if o < 0 then None else Some (Codec_view.read inner.rd buf o));
           rd_env =
-            (if e.lregion || Option.is_some inner.rd_env then Some in_window
+            (if e.lregion || Option.is_some inner.rd_env || codec.n_params > 0
+             then Some in_window
              else None);
           wr =
             (fun _ _ _ _ _ ->
@@ -1538,10 +1536,7 @@ module View = struct
     | Resolved e when e.ecodec == codec -> e.erf
     | _ -> resolved_slow codec d
 
-  let[@inline never] get_env rd v =
-    match env_of v with
-    | Some env -> rd (runtime ~env ()) (window v) v.buf v.off
-    | None -> rd no_runtime (window v) v.buf v.off
+  let[@inline never] get_env rd v = rd (rt_of v) (window v) v.buf v.off
 
   let[@inline] get v d =
     let rf = resolved v.codec d in
