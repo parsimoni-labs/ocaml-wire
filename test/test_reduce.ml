@@ -161,6 +161,21 @@ let test_refused_expressions () =
   raises "a 64-bit field" (fun () ->
       View.reduce c (Reduce.sum (Field.ref wide)) Bytes.empty)
 
+(* A refusal names the expression it refuses, [previous] among them. *)
+let test_refusal_text () =
+  let seq = Field.ref f_seq in
+  Alcotest.check_raises "a previous under another"
+    (Invalid_argument
+       "Wire.Reduce: (previous ~first:1 seq) is a previous under another")
+    (fun () ->
+      match
+        View.reduce codec
+          (Reduce.sum
+             (Expr.previous ~first:(int 0) (Expr.previous ~first:(int 1) seq)))
+          Bytes.empty
+      with
+      | Ok _ | Error _ -> ())
+
 (* Expr.previous is read only in a reduction. *)
 let test_previous_elsewhere () =
   let lag = Expr.previous ~first:(int 0) (Field.ref f_seq) in
@@ -186,5 +201,6 @@ let suite =
         ("slots", test_slots);
         ("frames", test_frames);
         ("refused expressions", test_refused_expressions);
+        ("the text of a refusal", test_refusal_text);
         ("previous outside a reduction", test_previous_elsewhere);
       ] )
