@@ -121,8 +121,8 @@ copies of `buf`:
 
 The examples above run the codec as `wire` interprets it. The `routing`
 workload of [bench/README.md](bench/README.md) reads two fields of each space
-packet. Run this way, it costs 100 instructions per packet on OCaml 5.4.1. A
-module generated from the same codec costs 56, and 44 on OxCaml. Each field
+packet. Run this way, it costs 312 instructions per packet on OCaml 5.4.1. A
+module generated from the same codec costs 89, and 38 on OxCaml. Each field
 is a function in it and each offset a constant, so reading a field is one
 load, and a shift and a mask for a bitfield. A generator executable declares
 the module with `Wire_ocaml.v` and the folds it needs with `Wire_gen.fold`:
@@ -169,7 +169,7 @@ The fold reads the `apid` that `reroute` wrote above, in two copies of `buf`:
 `Wire_rust.v` writes the same module as one Rust file, `space_packet.rs`. It
 uses nothing outside `core`, so it builds under `#![no_std]`. It has no
 unsafe code, and no input makes it panic. On the routing workload it runs 26
-instructions per packet, where three released Rust crates run 24 to 27.
+instructions per packet, where three released Rust crates run 19 to 22.
 
 ```rust
 mod space_packet;
