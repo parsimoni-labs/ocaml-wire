@@ -128,7 +128,7 @@ let emit ~outdir = function
       Wire_3d.Private.generate_3d ~outdir [ s ];
       Wire.Everparse.filename s
   | Doc (name, ts) ->
-      Wire.Everparse.write ~mode:`Standalone ~outdir ~name ts;
+      Wire.Everparse.write ~mode:(`Standalone name) ~outdir ts;
       String.capitalize_ascii name ^ ".3d"
 
 (* A {!Wire_3d.Private.pool} job: 3d.exe parses the case's [.3d], written in

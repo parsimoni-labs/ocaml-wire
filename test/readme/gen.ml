@@ -5,5 +5,5 @@ open Wire
 open Readme
 
 (* $MDX part-begin=main *)
-let () = Wire_ocaml.(main [ v ~folds:[ fold Codec.[ apid ] ] packet ])
+let () = Wire_ocaml.(main [ v ~folds:[ Wire_gen.fold Codec.[ apid ] ] packet ])
 (* $MDX part-end *)

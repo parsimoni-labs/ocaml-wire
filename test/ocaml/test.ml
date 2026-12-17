@@ -2,6 +2,7 @@ let () =
   Alcotest.run "wire_ocaml"
     [
       Test_wire_ocaml.suite;
+      Test_numbers.suite;
       Test_oxcaml.suite;
       Test_view_module.suite;
       Test_writer.suite;

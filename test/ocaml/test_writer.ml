@@ -197,7 +197,9 @@ let test_escaped () =
   let c =
     Codec.v "Pair" (fun a b -> (a, b)) Codec.[ size_f; Field.v "b" uint8 $ snd ]
   in
-  let intf = Wire_ocaml.(to_mli (v ~folds:[ fold Codec.[ size_f ] ] c)) in
+  let intf =
+    Wire_ocaml.(to_mli (v ~folds:[ Wire_gen.fold Codec.[ size_f ] ] c))
+  in
   Alcotest.(check bool)
     "the field size is ~size_" true
     (contains intf "f:('a -> size_:Wire_runtime.UInt8.t -> 'a)")
@@ -313,12 +315,14 @@ let test_iters () =
         Alcotest.(check bool) (what ^ ": " ^ m) true (contains m needle)
   in
   refused "a fold named as the iter of another"
-    Wire_ocaml.[ fold ~name:"count" f; fold ~name:"count_iter" f ]
+    Wire_gen.[ fold ~name:"count" f; fold ~name:"count_iter" f ]
     "count_iter";
   refused "a fold named as the iter of the fold"
-    Wire_ocaml.[ fold f; fold ~name:"iter" f ]
+    Wire_gen.[ fold f; fold ~name:"iter" f ]
     "\"iter\"";
-  let src = Wire_ocaml.(to_ml (v ~folds:[ fold f; fold ~name:"count" f ] ab)) in
+  let src =
+    Wire_ocaml.(to_ml (v ~folds:Wire_gen.[ fold f; fold ~name:"count" f ] ab))
+  in
   List.iter
     (fun (what, needle) ->
       Alcotest.(check bool) what true (contains src needle))

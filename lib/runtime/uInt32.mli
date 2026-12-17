@@ -21,6 +21,13 @@ val equal : t -> t -> bool
 val zero : t
 (** [zero] is 0. *)
 
+val min_int : t
+(** [min_int] is 0, the smallest value a 32-bit unsigned field holds. *)
+
+val max_int : t
+(** [max_int] is 2{^ 32} - 1, the largest value a 32-bit unsigned field holds.
+*)
+
 val pp : Format.formatter -> t -> unit
 (** Pretty-printer for unsigned 32-bit values. *)
 

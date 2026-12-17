@@ -143,7 +143,7 @@ let fix_checked buf off =
 
 let test_ipv4 () =
   reads Schemas.ipv4
-    ~decode:(encoded G_ipv4.min_size G_ipv4.encode G_ipv4.decode)
+    ~decode:(encoded G_ipv4.fixed_size G_ipv4.encode G_ipv4.decode)
     ~check:G_ipv4.check;
   writes Schemas.ipv4
     ~write:(fun (a, b, c, d, e, f, g, h, i, j) buf off ->
@@ -183,7 +183,7 @@ let test_ipv4_record () =
 
 let test_checked () =
   reads ~fix:fix_checked Schemas.checked
-    ~decode:(encoded G_checked.min_size G_checked.encode G_checked.decode)
+    ~decode:(encoded G_checked.fixed_size G_checked.encode G_checked.decode)
     ~check:G_checked.check;
   let wild () =
     ( Random.State.int rand 20,
@@ -202,7 +202,7 @@ let test_checked () =
 
 let test_mixed () =
   reads Schemas.mixed
-    ~decode:(encoded G_mixed.min_size G_mixed.encode G_mixed.decode)
+    ~decode:(encoded G_mixed.fixed_size G_mixed.encode G_mixed.decode)
     ~check:G_mixed.check;
   let wild () =
     let a, b, c, d, e, f, _, _ =
@@ -217,7 +217,7 @@ let test_mixed () =
 
 let test_small () =
   reads Schemas.small
-    ~decode:(encoded G_small.min_size G_small.encode G_small.decode)
+    ~decode:(encoded G_small.fixed_size G_small.encode G_small.decode)
     ~check:G_small.check;
   writes Schemas.small
     ~write:(fun (a, b) buf off ->
@@ -226,7 +226,7 @@ let test_small () =
 
 let test_eth () =
   reads Schemas.eth
-    ~decode:(encoded G_eth.min_size G_eth.encode G_eth.decode)
+    ~decode:(encoded G_eth.fixed_size G_eth.encode G_eth.decode)
     ~check:G_eth.check;
   let str n = String.init n (fun _ -> byte ()) in
   writes Schemas.eth
@@ -309,7 +309,7 @@ let test_write_values () =
 
 let test_wide () =
   reads Schemas.wide
-    ~decode:(encoded G_wide.min_size G_wide.encode G_wide.decode)
+    ~decode:(encoded G_wide.fixed_size G_wide.encode G_wide.decode)
     ~check:G_wide.check;
   let wild () =
     let w k = Random.State.full_int rand ((1 lsl k) + 4) in
@@ -364,7 +364,7 @@ let test_digest () =
 let test_signed () =
   ignore (Wire.Everparse.project Schemas.signed : Wire.Everparse.t);
   reads Schemas.signed
-    ~decode:(encoded G_signed.min_size G_signed.encode G_signed.decode)
+    ~decode:(encoded G_signed.fixed_size G_signed.encode G_signed.decode)
     ~check:G_signed.check;
   writes Schemas.signed
     ~write:(fun (a, b) buf off ->
@@ -377,7 +377,7 @@ let test_signed () =
 let test_packed () =
   let open Schemas in
   reads packed
-    ~decode:(encoded G_packed.min_size G_packed.encode G_packed.decode)
+    ~decode:(encoded G_packed.fixed_size G_packed.encode G_packed.decode)
     ~check:G_packed.check;
   writes packed
     ~write:(fun r buf off ->
@@ -457,7 +457,7 @@ let fix_refined buf off =
 
 let test_refined () =
   reads ~fix:fix_refined Schemas.refined
-    ~decode:(encoded G_refined.min_size G_refined.encode G_refined.decode)
+    ~decode:(encoded G_refined.fixed_size G_refined.encode G_refined.decode)
     ~check:G_refined.check;
   let wild () =
     ( Random.State.int rand 18,
@@ -480,7 +480,7 @@ let test_overflow () =
     if Random.State.bool rand then Bytes.set_uint16_be buf (off + 5) 0
   in
   reads ~fix Schemas.overflow
-    ~decode:(encoded G_overflow.min_size G_overflow.encode G_overflow.decode)
+    ~decode:(encoded G_overflow.fixed_size G_overflow.encode G_overflow.decode)
     ~check:G_overflow.check;
   let u32 = UInt32.of_int32 in
   writes Schemas.overflow
@@ -500,7 +500,8 @@ let test_remainder () =
     Bytes.set_uint8 buf (off + 1) (2 * Random.State.int rand 128)
   in
   reads ~fix Schemas.remainder
-    ~decode:(encoded G_remainder.min_size G_remainder.encode G_remainder.decode)
+    ~decode:
+      (encoded G_remainder.fixed_size G_remainder.encode G_remainder.decode)
     ~check:G_remainder.check;
   let u16 = UInt16.v and u32 = UInt32.of_int32 in
   writes Schemas.remainder
@@ -550,71 +551,6 @@ let test_refused () =
   in
   decorated "a repeat of records that hold a repeat of their own size"
     (Field.repeat "xs" ~size:(Field.ref n) (codec row))
-
-(* A 64-bit integer, a float and an integer of [n] bytes are read in the
-   carrier the codec decodes them to, which [wire.runtime] holds: one load for
-   a field of 8 bytes, the loads of 4, 2 and 1 bytes that make an integer of
-   [n] bytes. A constraint over a field of 64 bits is tested on its 64 bits,
-   unsigned. *)
-let test_numbers () =
-  let one : type a. string -> a typ -> string * string =
-   fun name typ ->
-    let c =
-      Codec.v name
-        (fun n x -> (n, x))
-        Codec.[ Field.v "n" uint8 $ fst; Field.v "x" typ $ snd ]
-    in
-    (ml c, mli c)
-  in
-  let has what src needle =
-    if not (contains src needle) then
-      Alcotest.failf "%s: %S is not in the module" what needle
-  in
-  let accessor what typ carrier load =
-    let src, intf = one what typ in
-    has (what ^ ": the record") src (Fmt.str "x : %s;" carrier);
-    has (what ^ ": the accessor") intf (Fmt.str "val x : t -> %s" carrier);
-    has (what ^ ": the setter") intf
-      (Fmt.str "val set_x : t -> %s -> unit" carrier);
-    has (what ^ ": the load") src load
-  in
-  accessor "uint64be" uint64be "Wire_runtime.UInt64.t"
-    "(Wire_runtime.UInt64.of_int64 (Wire_runtime.Unchecked.i64be buf (w + 1)))";
-  accessor "int64" int64 "int64" "(Wire_runtime.Unchecked.i64le buf (w + 1))";
-  accessor "float64be" float64be "float"
-    "(Int64.float_of_bits (Wire_runtime.Unchecked.i64be buf (w + 1)))";
-  accessor "float32" float32 "float"
-    "(Wire_runtime.Float32.of_bits (Wire_runtime.Unchecked.i32le buf (w + 1)))";
-  accessor "uint 3" (uint 3) "Wire_runtime.UInt63.t"
-    "(Wire_runtime.UInt63.of_int (((Wire_runtime.Unchecked.u16be buf (w + 1)) \
-     lsl 8) lor (Wire_runtime.Unchecked.u8 buf (w + 3))))";
-  accessor "uint 7, little-endian" (uint ~endian:Little 7)
-    "Wire_runtime.UInt63.t"
-    "(Wire_runtime.UInt63.of_int (((Int32.to_int (Wire_runtime.Unchecked.i32le \
-     buf (w + 1)) land mask32) lor ((Wire_runtime.Unchecked.u16le buf (w + 5)) \
-     lsl 32)) lor ((Wire_runtime.Unchecked.u8 buf (w + 7)) lsl 48)))";
-  let bounded =
-    Codec.v "Bounded"
-      (fun x -> x)
-      Codec.
-        [
-          ( Field.v "x" uint64be ~where:(fun x -> Expr.(Field.ref x <= int 1000))
-          $ fun x -> x );
-        ]
-  in
-  has "a constraint over 64 bits" (ml bounded)
-    "(Int64.unsigned_compare f1_x 1000L <= 0)";
-  let sized =
-    Codec.v "Sized"
-      (fun n x -> (n, x))
-      Codec.
-        [
-          Field.v "n" uint8 $ fst;
-          Field.v "x" (uint_var (Field.ref (Field.v "n" uint8))) $ snd;
-        ]
-  in
-  has "a uint_var sized by a field" (mli sized)
-    "val x : t -> Wire_runtime.UInt63.t"
 
 (* A byte array whose bytes have a condition is a loop over its bytes in
    the check, and its accessor answers a copy of them, [""] where one breaks
@@ -750,7 +686,7 @@ let test_clash () =
   (* A module with no walk, one with a field under a map, has an accessor per
      field, named apart from the module's own values. *)
   let m = map ~decode:UInt8.to_int ~encode:UInt8.v uint8 in
-  let maps = [ Wire_ocaml.map "M" ~typ:"int" m ] in
+  let maps = [ Wire_gen.map "M" ~typ:"int" m ] in
   let mapped = Codec.(Field.v "m" m $ fun () -> 0) in
   let one n =
     Codec.v "C"
@@ -791,80 +727,11 @@ let test_clash () =
     "OxCaml label" true
     (contains (ml ~target:`OxCaml c) "  local__ :")
 
-(* The integer literals of OCaml source, outside strings and comments: a
-   token that starts with a digit and is not an [int32], [int64] or
-   [nativeint] literal. *)
-let int_literals src =
-  let n = String.length src in
-  let is_tok c =
-    match c with
-    | '0' .. '9' | 'a' .. 'z' | 'A' .. 'Z' | '_' -> true
-    | _ -> false
-  in
-  let rec go i depth acc =
-    if i >= n then List.rev acc
-    else
-      match src.[i] with
-      | '(' when i + 1 < n && src.[i + 1] = '*' -> go (i + 2) (depth + 1) acc
-      | '*' when depth > 0 && i + 1 < n && src.[i + 1] = ')' ->
-          go (i + 2) (depth - 1) acc
-      | _ when depth > 0 -> go (i + 1) depth acc
-      | '"' ->
-          let rec close j =
-            if j >= n then j
-            else if src.[j] = '\\' then close (j + 2)
-            else if src.[j] = '"' then j + 1
-            else close (j + 1)
-          in
-          go (close (i + 1)) depth acc
-      | '0' .. '9' when i = 0 || not (is_tok src.[i - 1]) ->
-          let j = ref i in
-          while !j < n && is_tok src.[!j] do
-            incr j
-          done;
-          let tok = String.sub src i (!j - i) in
-          let acc =
-            match tok.[String.length tok - 1] with
-            | 'l' | 'L' | 'n' -> acc
-            | _ -> tok :: acc
-          in
-          go !j depth acc
-      | _ -> go (i + 1) depth acc
-  in
-  go 0 0 []
-
-(* js_of_ocaml has 32-bit ints and wasm_of_ocaml 31-bit ones, and the code is
-   compiled for its target, not on the host that generates it: no literal
-   may need more than 31 bits, and code that reads a 32-bit field into an
-   [int] refuses to load on such a target. *)
-let test_narrow_ints () =
-  let max31 = (1 lsl 30) - 1 in
-  List.iter
-    (fun (name, src) ->
-      List.iter
-        (fun tok ->
-          match int_of_string_opt tok with
-          | Some v when abs v <= max31 -> ()
-          | _ ->
-              Alcotest.failf "%s: the literal %s needs more than 31 bits" name
-                tok)
-        (int_literals src);
-      Alcotest.(check bool)
-        (name ^ ": checks the int size")
-        true
-        (contains src "Sys.int_size"))
-    [
-      ("ipv4", ml Schemas.ipv4);
-      ("mixed", ml Schemas.mixed);
-      ("wide", ml Schemas.wide);
-      ("wide OxCaml", ml ~target:`OxCaml Schemas.wide);
-    ]
-
 (* Every field under a map: over 16- and 32-bit integers, a lookup whose index
    bound check checks, and a bitfield. *)
 let test_mapped () =
   reads Schemas.mapped
-    ~decode:(encoded G_mapped.min_size G_mapped.encode G_mapped.decode)
+    ~decode:(encoded G_mapped.fixed_size G_mapped.encode G_mapped.decode)
     ~check:G_mapped.check;
   writes Schemas.mapped
     ~write:(fun (a, b, c, d, e) buf off ->
@@ -1577,7 +1444,7 @@ let test_scanner_refusals () =
   let a = Field.v "a" uint8 and b = Field.v "b" uint8 in
   let a_f = Codec.(a $ fst) and b_f = Codec.(b $ snd) in
   let ab = Codec.v "Pair" (fun a b -> (a, b)) Codec.[ a_f; b_f ] in
-  let typed c fields () = Wire_ocaml.(v ~folds:[ fold fields ] c) in
+  let typed c fields () = Wire_ocaml.(v ~folds:[ Wire_gen.fold fields ] c) in
   refused_path "a field of another codec"
     (typed (pair "a" "b") Codec.[ a_f ])
     "does not belong";
@@ -1595,21 +1462,23 @@ let test_scanner_refusals () =
   let named folds () = Wire_ocaml.(v ~folds ab) in
   let f = Codec.[ a_f ] in
   refused_path "two folds of one name"
-    Wire_ocaml.(named [ fold f; fold f ])
+    (named Wire_gen.[ fold f; fold f ])
     "\"fold\"";
   refused_path "a fold named as a value of the module"
-    Wire_ocaml.(named [ fold ~name:"check" f ])
+    (named Wire_gen.[ fold ~name:"check" f ])
     "\"check\"";
   refused_path "a fold named as a keyword"
-    Wire_ocaml.(named [ fold ~name:"method" f ])
+    (named Wire_gen.[ fold ~name:"method" f ])
     "\"method\"";
   refused_path "a fold named as no value"
-    Wire_ocaml.(named [ fold ~name:"Fold" f ])
+    (named Wire_gen.[ fold ~name:"Fold" f ])
     "\"Fold\"";
   refused_path "a fold named as the walk of another"
-    Wire_ocaml.(named [ fold ~name:"count" f; fold ~name:"count_step" f ])
+    (named Wire_gen.[ fold ~name:"count" f; fold ~name:"count_step" f ])
     "count_step";
-  let src = Wire_ocaml.(to_ml (v ~folds:[ fold f; fold ~name:"count" f ] ab)) in
+  let src =
+    Wire_ocaml.(to_ml (v ~folds:Wire_gen.[ fold f; fold ~name:"count" f ] ab))
+  in
   List.iter
     (fun (what, needle) ->
       Alcotest.(check bool) what true (contains src needle))
@@ -1980,7 +1849,6 @@ let suite =
       Alcotest.test_case "remainders" `Quick test_remainder;
       Alcotest.test_case "bytes that each pass a condition" `Quick
         test_bytes_where;
-      Alcotest.test_case "numbers" `Quick test_numbers;
       Alcotest.test_case "quotients and sizeof" `Quick test_quotients;
       Alcotest.test_case "a fold that rejects no record" `Quick
         test_fold_rejects_nothing;
@@ -1988,8 +1856,6 @@ let suite =
         test_tails;
       Alcotest.test_case "unsupported codecs are refused" `Quick test_refused;
       Alcotest.test_case "clashing names are labelled apart" `Quick test_clash;
-      Alcotest.test_case "no literal needs more than 31 bits" `Quick
-        test_narrow_ints;
       Alcotest.test_case "view at an offset" `Quick test_view;
       Alcotest.test_case "failed views share nothing" `Quick test_failed_views;
       Alcotest.test_case "negative offsets are the end of input" `Quick

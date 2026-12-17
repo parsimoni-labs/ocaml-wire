@@ -20,8 +20,8 @@ let refuses name ~size v =
            ~suffix:(Fmt.str "does not fit an unsigned %d-byte field" size)
            msg)
 
-let test_of_int_identity () =
-  Alcotest.(check int) "identity" 42 (UInt63.to_int (UInt63.of_int 42))
+let test_v_identity () =
+  Alcotest.(check int) "identity" 42 (UInt63.to_int (UInt63.v 42))
 
 (* The carrier is wider than every width it serves -- seven bytes need 56 bits,
    the carrier holds 62 -- so the widest value of each width passes the encode
@@ -42,14 +42,36 @@ let test_check_encode_widths () =
    number of that width. *)
 let test_check_encode_rejects_negative () =
   List.iter
-    (fun size ->
-      refuses (Fmt.str "uint(%d) <- -1" size) ~size (UInt63.of_int (-1)))
+    (fun size -> refuses (Fmt.str "uint(%d) <- -1" size) ~size (of_int64 (-1L)))
     sizes
+
+(* [v] refuses a negative number instead of reinterpreting it; [v_opt] says
+   so with [None]. *)
+let test_v_rejects_negative () =
+  (match UInt63.v (-1) with
+  | _ -> Alcotest.fail "UInt63.v (-1): expected Invalid_argument"
+  | exception Invalid_argument _ -> ());
+  Alcotest.(check bool) "v_opt (-1)" true (Option.is_none (UInt63.v_opt (-1)));
+  Alcotest.(check (option int))
+    "v_opt 42" (Some 42)
+    (Option.map UInt63.to_int (UInt63.v_opt 42))
+
+(* The carrier spans 0 to 2^62 - 1, in the order of the integers. *)
+let test_bounds () =
+  Alcotest.(check bool) "min_int is zero" true UInt63.(equal min_int zero);
+  Alcotest.(check bool)
+    "zero below max_int" true
+    UInt63.(compare zero max_int < 0);
+  Alcotest.(check int64)
+    "max_int" 0x3FFF_FFFF_FFFF_FFFFL
+    (Optint.Int63.to_int64 UInt63.max_int)
 
 let suite =
   ( "uint63",
     [
-      Alcotest.test_case "of_int identity" `Quick test_of_int_identity;
+      Alcotest.test_case "v identity" `Quick test_v_identity;
+      Alcotest.test_case "v rejects negative" `Quick test_v_rejects_negative;
+      Alcotest.test_case "bounds" `Quick test_bounds;
       Alcotest.test_case "check_encode widths" `Quick test_check_encode_widths;
       Alcotest.test_case "check_encode rejects negative" `Quick
         test_check_encode_rejects_negative;

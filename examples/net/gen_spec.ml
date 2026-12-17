@@ -3,7 +3,7 @@
    so the checked-in spec never drifts from the codecs in [net.ml]. *)
 let () =
   let dir = Filename.temp_dir "net_spec" "" in
-  Wire.Everparse.write ~mode:`Standalone ~outdir:dir ~name:"net"
+  Wire.Everparse.write ~mode:(`Standalone "net") ~outdir:dir
     Wire.Everparse.
       [
         project ~mode:`Standalone Net.ethernet_codec;

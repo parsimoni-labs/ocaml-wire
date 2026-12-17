@@ -99,7 +99,7 @@ let test_doc_merge_dedup () =
   let c2 = Codec.v "Two" (fun v -> v) Codec.[ (Field.v "y" e $ fun v -> v) ] in
   let dir = Filename.get_temp_dir_name () in
   let name = "wire_doc_merge_test" in
-  Everparse.write ~mode:`Standalone ~outdir:dir ~name
+  Everparse.write ~mode:(`Standalone name) ~outdir:dir
     [
       Everparse.project ~mode:`Standalone c1;
       Everparse.project ~mode:`Standalone c2;
@@ -128,7 +128,7 @@ let test_doc_merge_name_collision () =
   in
   let dir = Filename.get_temp_dir_name () in
   let write name cs =
-    Everparse.write ~mode:`Standalone ~outdir:dir ~name
+    Everparse.write ~mode:(`Standalone name) ~outdir:dir
       (List.map (Everparse.project ~mode:`Standalone) cs)
   in
   let msg =
@@ -179,7 +179,7 @@ let test_doc_merge_shared_sub_codec () =
   in
   let dir = Filename.get_temp_dir_name () in
   let write name schemas =
-    Everparse.write ~mode:`Standalone ~outdir:dir ~name schemas;
+    Everparse.write ~mode:(`Standalone name) ~outdir:dir schemas;
     let path = Filename.concat dir (String.capitalize_ascii name ^ ".3d") in
     let content = In_channel.with_open_text path In_channel.input_all in
     Sys.remove path;

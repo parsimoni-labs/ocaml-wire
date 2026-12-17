@@ -125,7 +125,7 @@ OCaml module links [wire.runtime] only.
 {v
 (* gen.ml *)
 let () =
-  Wire_ocaml.(main [ v ~folds:[ fold Codec.[ Space.apid ] ] Space.packet_codec ])
+  Wire_ocaml.(main [ v ~folds:[ Wire_gen.fold Codec.[ Space.apid ] ] Space.packet_codec ])
 
 (* dune *)
 (rule
@@ -175,7 +175,7 @@ where the interpreted form's are values; it meets the signatures of
 tests prove that both forms answer the same on the same bytes. A generated
 module has the folds [gen.ml] declares, each over the fields [View.fold]
 takes, [fold] by default and others by name
-([v ~folds:[ fold f1; fold ~name:"route" f2 ]]). Each one's [f] takes each field
+([v ~folds:Wire_gen.[ fold f1; fold ~name:"route" f2 ]]). Each one's [f] takes each field
 labelled by its path, the accessor names joined with ['_'] ([~apid],
 [~ipv4_tcp_dst_port]), so two fields of one type cannot be swapped; the
 interpreted fold's fields are a list, a value, and reach [f] positionally.
@@ -280,7 +280,7 @@ let count buf ~offs ~lens =
 ]}
 
 The generated module takes the same list:
-[Wire_ocaml.(v ~name:"eth" ~folds:[ fold Codec.[ ipv4_l / protocol; ipv4_l // tcp_l / dst_port ] ] eth)]
+[Wire_ocaml.(v ~name:"eth" ~folds:[ Wire_gen.fold Codec.[ ipv4_l / protocol; ipv4_l // tcp_l / dst_port ] ] eth)]
 writes [Eth.fold buf ~offs ~lens ~init ~f], its [f] taking
 [~ipv4_protocol] and [~ipv4_tcp_dst_port].
 

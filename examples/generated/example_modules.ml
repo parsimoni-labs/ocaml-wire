@@ -12,7 +12,7 @@ let all =
         ~folds:
           [
             (let ipv4 = Wire.Codec.opt_layer Packet_stack.eth_ipv4 in
-             fold
+             Wire_gen.fold
                Wire.Codec.
                  [
                    ipv4 / Packet_stack.ipv4_protocol;

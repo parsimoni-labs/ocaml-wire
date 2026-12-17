@@ -77,14 +77,14 @@ fn wire_rust(corpus: &[u8], slot: usize) -> u64 {
             acc = acc.wrapping_add(ty as u64);
             continue;
         }
-        let c = ipv4::check(p, eth::MIN_SIZE);
+        let c = ipv4::check(p, eth::FIXED_SIZE);
         if !c.is_ok() {
             continue;
         }
         let ip = c.get();
         let hlen = ip.ihl() as usize * 4;
         let len = ip.total_length() as usize;
-        if len < hlen || len > p.len() - eth::MIN_SIZE {
+        if len < hlen || len > p.len() - eth::FIXED_SIZE {
             continue;
         }
         let a = ip_fields(acc.wrapping_add(ty as u64), ip.src_addr(), ip.dst_addr(), ip.ttl(), ip.protocol(), ip.total_length());
@@ -92,7 +92,7 @@ fn wire_rust(corpus: &[u8], slot: usize) -> u64 {
             acc = a;
             continue;
         }
-        let off = eth::MIN_SIZE + hlen;
+        let off = eth::FIXED_SIZE + hlen;
         let payload = len - hlen;
         match ip.protocol() {
             6 => {

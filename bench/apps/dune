@@ -10,12 +10,12 @@
 (library
  (name apps_modules)
  (modules apps_modules)
- (libraries space finance wire wire.ocaml))
+ (libraries space finance wire wire.gen wire.ocaml))
 
 (executable
  (name gen)
  (modules gen)
- (libraries apps_modules space finance wire wire.ocaml wire.rust))
+ (libraries apps_modules space finance wire wire.gen wire.ocaml wire.rust))
 
 (rule
  (targets g_space_packet.ml g_space_packet.mli)

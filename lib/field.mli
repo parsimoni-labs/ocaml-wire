@@ -150,7 +150,7 @@ val doc : 'a t -> string option
 (** Field note attached via {!v}'s [?doc], if any. *)
 
 (** Existentially packed field for heterogeneous lists. *)
-type packed = Named : 'a t -> packed | Anon : 'a anon -> packed
+type any = Named : 'a t -> any | Anon : 'a anon -> any
 
-val decl_of_packed : packed -> Types.field
-(** [decl_of_packed p] is the {!Types.field} declaration of [p]. *)
+val decl_of_any : any -> Types.field
+(** [decl_of_any p] is the {!Types.field} declaration of [p]. *)

@@ -471,7 +471,7 @@ let value_checks e ~at (f : field) (x : Ir.t) (bytes : Ir.var option) k =
             ( "UInt63.check_encode",
               [
                 (Lab "size", int bytes);
-                (Pos, Rt ("UInt63.of_int", [ (Pos, x) ]));
+                (Pos, Rt ("UInt63.unsafe_of_int", [ (Pos, x) ]));
               ] );
           k;
         ]

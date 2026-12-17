@@ -330,7 +330,7 @@ let uint32_eq : (Wire_runtime.UInt32.t, int) Type.eq =
   | None -> invalid_arg "T: no 32-bit int"
 
 let f (x : int) (a : int64) : (Wire_runtime.UInt8.t * Wire_runtime.SInt16.t * Wire_runtime.UInt32.t * Wire_runtime.UInt63.t * Wire_runtime.UInt64.t * float * int * int64) =
-((Wire_runtime.UInt8.unsafe_of_int x), (Wire_runtime.SInt16.unsafe_of_int x), (cast uint32_eq x), (Wire_runtime.UInt63.of_int x), (Wire_runtime.UInt64.of_int64 a), (Int64.float_of_bits a), ((Wire_runtime.UInt16.unsafe_of_int x) : Wire_runtime.UInt16.t :> int), (Int64.bits_of_float (Int64.float_of_bits a)))
+((Wire_runtime.UInt8.unsafe_of_int x), (Wire_runtime.SInt16.unsafe_of_int x), (cast uint32_eq x), (Wire_runtime.UInt63.unsafe_of_int x), (Wire_runtime.UInt64.of_int64 a), (Int64.float_of_bits a), ((Wire_runtime.UInt16.unsafe_of_int x) : Wire_runtime.UInt16.t :> int), (Int64.bits_of_float (Int64.float_of_bits a)))
 
 |};
     case "length and index"

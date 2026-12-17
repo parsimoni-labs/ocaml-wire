@@ -33,7 +33,7 @@ let of_view (f : Ir.fn) =
 
 let of_fn (f : Ir.fn) =
   match f.name with
-  | "min_size" -> Some Records
+  | "min_size" | "fixed_size" -> Some Records
   | "check" | "validate" -> Some Checks
   | "decode" | "encode" | "size" -> Some Values
   | _ when frames f -> Some Folds
@@ -54,7 +54,7 @@ let section : Ir.item -> section option = function
 (* The rank of [i] in its section: a record's type before its size, and the
    copies in the order a reader uses them. *)
 let rank : Ir.item -> int = function
-  | Fn { name = "min_size"; _ } -> 1
+  | Fn { name = "min_size" | "fixed_size"; _ } -> 1
   | Fn { name = "decode"; _ } -> 0
   | Fn { name = "encode"; _ } -> 1
   | Fn { name = "size"; _ } -> 2

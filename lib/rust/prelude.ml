@@ -201,12 +201,15 @@ let header ~codec ~vec ~slots ~words =
      else [])
   @ if vec then [ ""; "extern crate alloc;"; "use alloc::vec::Vec;" ] else []
 
-(* [MIN_SIZE], the fewest bytes a record takes. *)
-let min_size n =
+let size_const name n =
+  let doc =
+    if name = "fixed_size" then "The bytes every record takes."
+    else "The fewest bytes a record takes."
+  in
   [
     "";
-    "/// The fewest bytes a record takes.";
-    Fmt.str "pub const MIN_SIZE: usize = %d;" n;
+    "/// " ^ doc;
+    Fmt.str "pub const %s: usize = %d;" (String.uppercase_ascii name) n;
     "";
   ]
 

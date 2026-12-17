@@ -82,12 +82,13 @@ let sweep_schemas ~mode ~tag =
    as the named 3D enum type. Running a [`Standalone] projection through the FFI
    writer would verify a file nothing ever emits. [Wire_3d.Private.batch_check]
    is the FFI writer already, so [`Ffi] uses it and [`Standalone] gets the same
-   one-module-per-schema treatment over [Everparse.write ~mode:`Standalone],
+   one-module-per-schema treatment over [Everparse.write ~mode:(`Standalone name)],
    which is what [Wire_3d.Private.generate_standalone] calls. *)
 let standalone_check schemas =
   let job (s : Wire.Everparse.t) dir =
-    Wire.Everparse.write ~mode:`Standalone ~outdir:dir
-      ~name:(Wire.Everparse.name s) [ s ];
+    Wire.Everparse.write
+      ~mode:(`Standalone (Wire.Everparse.name s))
+      ~outdir:dir [ s ];
     match
       Wire_3d.parse_3d ~batch:true ~outdir:dir (Wire.Everparse.filename s)
     with

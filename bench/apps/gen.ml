@@ -27,11 +27,11 @@ let () =
       in
       rs "space_packet" Space.packet_codec;
       rs "whole_packet"
-        ~folds:[ Wire_ocaml.fold Wire.Codec.[ Space.bf_wp_apid ] ]
+        ~folds:[ Wire_gen.fold Wire.Codec.[ Space.bf_wp_apid ] ]
         Space.whole_packet_codec;
       rs "tm_frame" ~reduces:[ Apps_modules.frame_loss ] Space.tm_frame_codec;
       rs "itch"
-        ~folds:[ Wire_ocaml.fold Wire.Codec.[ Itch.f_message ] ]
+        ~folds:[ Wire_gen.fold Wire.Codec.[ Itch.f_message ] ]
         Itch.codec;
       rs "ouch" Ouch.enter_order
   | _ -> Wire_ocaml.main Apps_modules.all

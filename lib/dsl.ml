@@ -882,7 +882,7 @@ let rec of_int : type a. a typ -> int -> a =
   match typ with
   | Uint8 -> UInt8.v n
   | Uint16 _ -> UInt16.v n
-  | Uint_var _ -> UInt63.of_int n
+  | Uint_var _ -> UInt63.v n
   | Uint32 _ -> UInt32.v n
   | Uint64 _ -> UInt64.v n
   | Int8 -> SInt8.v n

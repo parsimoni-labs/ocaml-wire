@@ -26,20 +26,20 @@ let test_7_byte_le () =
 
 let test_byte_order () =
   let buf = Bytes.create 3 in
-  Uint_var.write Big buf 0 3 (UInt63.of_int 0x1A2B3C);
+  Uint_var.write Big buf 0 3 (UInt63.v 0x1A2B3C);
   Alcotest.(check int) "BE byte 0" 0x1A (Bytes.get_uint8 buf 0);
   Alcotest.(check int) "BE byte 1" 0x2B (Bytes.get_uint8 buf 1);
   Alcotest.(check int) "BE byte 2" 0x3C (Bytes.get_uint8 buf 2);
   let buf = Bytes.create 3 in
-  Uint_var.write Little buf 0 3 (UInt63.of_int 0x1A2B3C);
+  Uint_var.write Little buf 0 3 (UInt63.v 0x1A2B3C);
   Alcotest.(check int) "LE byte 0" 0x3C (Bytes.get_uint8 buf 0);
   Alcotest.(check int) "LE byte 1" 0x2B (Bytes.get_uint8 buf 1);
   Alcotest.(check int) "LE byte 2" 0x1A (Bytes.get_uint8 buf 2)
 
 let test_zero () =
   let buf = Bytes.create 4 in
-  Uint_var.write Big buf 0 4 (UInt63.of_int 0);
-  Alcotest.check u63 "zero" (UInt63.of_int 0) (Uint_var.read Big buf 0 4)
+  Uint_var.write Big buf 0 4 (UInt63.v 0);
+  Alcotest.check u63 "zero" (UInt63.v 0) (Uint_var.read Big buf 0 4)
 
 let suite =
   ( "uint_var",

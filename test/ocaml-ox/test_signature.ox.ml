@@ -19,7 +19,6 @@ module type FOLD = Wire_ocaml.FOLD
 module type S_LOCAL = sig
   include RECORD
 
-  val min_size : int
   val decode : bytes @ local -> off:int -> (record, Wire.Error.t) result
   val encode : record -> bytes @ local -> off:int -> unit
 end
@@ -28,6 +27,7 @@ end
 module type FIXED = sig
   include S_LOCAL
 
+  val fixed_size : int
   val check : bytes -> off:int -> (t, Wire.Error.t) result
 end
 
@@ -35,6 +35,7 @@ end
 module type FIXED_WALK = sig
   include Wire_ocaml.S
 
+  val fixed_size : int
   val check : bytes -> off:int -> (t, Wire.Error.t) result
 end
 
@@ -42,6 +43,7 @@ end
 module type VARIABLE = sig
   include Wire_ocaml.S
 
+  val min_size : int
   val check :
     ?len:int -> bytes -> off:int -> (t, Wire.Error.t) result
 end

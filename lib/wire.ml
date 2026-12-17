@@ -229,11 +229,11 @@ module Private = struct
   module Layout = Record_layout
   module Cbor_det = Cbor_det
 
-  type packed = Field.packed =
-    | Named : 'a Field.t -> packed
-    | Anon : 'a Field.anon -> packed
+  type field = Field.any =
+    | Named : 'a Field.t -> field
+    | Anon : 'a Field.anon -> field
 
-  let decl_of_packed = Field.decl_of_packed
+  let decl_of_field = Field.decl_of_any
 
   module Everparse = struct
     include Everparse

@@ -135,7 +135,7 @@ let () =
      the validator-only projection is verified end to end. *)
   List.iter
     (fun (name, ts) ->
-      Wire.Everparse.write ~mode:`Standalone ~outdir:"." ~name ts)
+      Wire.Everparse.write ~mode:(`Standalone name) ~outdir:"." ts)
     Wire.Everparse.
       [
         ( "net",

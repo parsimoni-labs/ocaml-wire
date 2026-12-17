@@ -6,7 +6,7 @@ open Expect
    [Expect], shared with OCaml, cannot state: each is passed eta-expanded. *)
 
 let checked () =
-  round_trip "checked" ~size:S_checked.min_size
+  round_trip "checked" ~size:S_checked.fixed_size
     ~decode:(fun b o -> S_checked.decode b ~off:o)
     ~encode:(fun t b o -> S_checked.encode t b ~off:o)
     [ 0x45; 0; 20; 64; 6 ];
@@ -25,13 +25,13 @@ let checked () =
     | Error _ -> false)
 
 let eth () =
-  round_trip "eth" ~size:S_eth.min_size
+  round_trip "eth" ~size:S_eth.fixed_size
     ~decode:(fun b o -> S_eth.decode b ~off:o)
     ~encode:(fun t b o -> S_eth.encode t b ~off:o)
     (List.init 14 (fun i -> i * 17))
 
 let signed () =
-  round_trip "signed" ~size:S_signed.min_size
+  round_trip "signed" ~size:S_signed.fixed_size
     ~decode:(fun b o -> S_signed.decode b ~off:o)
     ~encode:(fun t b o -> S_signed.encode t b ~off:o)
     [ 0xfe; 0x80; 0 ];
@@ -40,7 +40,7 @@ let signed () =
     (S_signed.check (bytes_of [ 0xfa; 0; 0 ]) ~off:0)
 
 let refined () =
-  round_trip "refined" ~size:S_refined.min_size
+  round_trip "refined" ~size:S_refined.fixed_size
     ~decode:(fun b o -> S_refined.decode b ~off:o)
     ~encode:(fun t b o -> S_refined.encode t b ~off:o)
     [ 0x13; 2; 20 ];

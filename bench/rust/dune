@@ -13,12 +13,12 @@
 (library
  (name flow_modules)
  (modules flow_modules)
- (libraries headers net wire wire.ocaml))
+ (libraries headers net wire wire.gen wire.ocaml))
 
 (executable
  (name gen)
  (modules gen)
- (libraries flow_modules headers net wire wire.ocaml wire.rust))
+ (libraries flow_modules headers net wire wire.gen wire.ocaml wire.rust))
 
 ; The generated modules, one rule each, for the compiler that builds them.
 

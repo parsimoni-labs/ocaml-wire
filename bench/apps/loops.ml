@@ -7,7 +7,7 @@
    and a record that fails its check ends the loop, as the Rust rows' [break]
    does. A record is written by [encode] of a record built where it is
    written, which tests the range of each bitfield. A record's size is the generated
-   module's [min_size] and a gateway packet [P.min_size + 64] bytes
+   module's [fixed_size] and a gateway packet [P.fixed_size + 64] bytes
    ([Gateway_workload.pkt_size]), as the Rust rows' [PKT_SIZE] is, so the
    compiler folds both. *)
 
@@ -31,7 +31,7 @@ let routing table buf =
 
 let gateway buf =
   let open Gateway_workload in
-  let hdr = F.min_size and pkt_size = P.min_size + 64 in
+  let hdr = F.fixed_size and pkt_size = P.fixed_size + 64 in
   let data_field_size = cadu_size - hdr in
   let frames = Bytes.length buf / cadu_size in
   let checksum = ref checksum_init in
@@ -58,7 +58,7 @@ let gateway buf =
   !checksum
 
 let restamp buf n out =
-  let hdr = P.min_size in
+  let hdr = P.fixed_size in
   let total = Bytes.length buf in
   (* Each route's next sequence count, wrapped as the Rust rows' [& 0x3FFF]
      wraps it. *)
@@ -92,10 +92,10 @@ let restamp buf n out =
 
 let frame n out =
   let open Gateway_workload in
-  let pkt_size = P.min_size + 64 in
-  let hdr = F.min_size in
+  let pkt_size = P.fixed_size + 64 in
+  let hdr = F.fixed_size in
   let data_field_size = cadu_size - hdr in
-  let dlen = Wire_runtime.UInt16.v (pkt_size - P.min_size - 1) in
+  let dlen = Wire_runtime.UInt16.v (pkt_size - P.fixed_size - 1) in
   let carry = ref 0 and p = ref 0 in
   for f = 0 to n - 1 do
     let base = f * cadu_size in

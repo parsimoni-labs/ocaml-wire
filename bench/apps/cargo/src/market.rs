@@ -140,7 +140,7 @@ impl Handler {
             book: Book::new(),
             stocks: vec![[b' '; 8]; 65536],
             watched: vec![false; 65536],
-            out: vec![0; RING * ouch::MIN_SIZE],
+            out: vec![0; RING * ouch::FIXED_SIZE],
             orders: 0,
             messages: 0,
             events: 0,
@@ -200,7 +200,7 @@ impl Handler {
             cross_type: b'N',
             customer_type: b'N',
         };
-        let off = self.orders % RING * ouch::MIN_SIZE;
+        let off = self.orders % RING * ouch::FIXED_SIZE;
         self.orders += 1;
         ouch::encode(&r, &mut self.out, off).is_ok()
     }

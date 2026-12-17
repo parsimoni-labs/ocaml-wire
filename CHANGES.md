@@ -128,6 +128,12 @@ experimental. everparse-asn1 and evercddl verify them.
   `Invalid_argument` out of range and `v_opt` answers an option, as for
   `UInt8`; `UInt64.le`, `be`, `set_le` and `set_be` are removed (#672, @samoht)
 
+- `UInt63.v` (was `of_int`) raises `Invalid_argument` on a negative number and
+  `v_opt` answers an option, as for the other carriers (#676, @samoht)
+
+- `Wire.Everparse.write` takes ``~mode:(`Standalone name)`` or ``~mode:`Ffi``,
+  where `?mode` and `?name` raised on a `` `Standalone `` with no name (#676, @samoht)
+
 - The stubs `Wire_stubs` generates answer a `Wire.Error.t` result where a
   refused record, a cut buffer or an offset out of it raised; `<name>_parse`
   is `decode buf ~off` and `<name>_parse_k` `decode_k` (#570, #672, @samoht)
@@ -233,6 +239,10 @@ experimental. everparse-asn1 and evercddl verify them.
 
 - `Wire.UInt63`, the carrier of `uint` and `uint_var` (#672, @samoht)
 
+- Every integer carrier has `zero`, `min_int`, `max_int`, `v`, `v_opt`,
+  `to_int`, `equal`, `compare` and `pp`, and `to_int_opt` where `to_int` can
+  lose bits: `UInt32`, `UInt63` and `UInt64` gain the missing ones (#676, @samoht)
+
 - The size of a case body in `Wire.casetype` or `Field.union` can depend on
   fields read before the casetype, on the codec's parameters or on a
   `sizeof`. For example, the body of an ITCH message is sized by its length
@@ -246,7 +256,7 @@ experimental. everparse-asn1 and evercddl verify them.
   of two; `Expr.previous ~first e`, the expression `e` over the record
   before, which only a reduction reads. `View.reduce c r buf` checks the
   records back to back or in slots and reduces those that pass, and
-  `Wire_ocaml.reduce` and `Wire_rust.v ~reduces` compile the same reduction
+  `Wire_gen.reduce` and `Wire_rust.v ~reduces` compile the same reduction
   into the generated module; on OxCaml with `~simd:true` it reads sixteen
   records per SIMD register, one in each 8-bit lane, where its fields share
   a byte, and four in 32-bit lanes otherwise (#641, @samoht)
@@ -287,17 +297,18 @@ experimental. everparse-asn1 and evercddl verify them.
 - A generated module meets `Wire_ocaml.FIXED` or `VARIABLE`: `check buf ~off`
   answers a view of the record or the codec's error, each field is a function
   of the view, a layer answers its view or `None`, `set_<field>` writes a field
-  that no check reads, and the codec's `decode`, `encode` and errors come
-  with its record type `record`; the error of a refused record is the one
-  `check` answers, as `View.check` answers it, so there is no `validate`.
-  A record is written by `encode`, which on OxCaml takes a record whose
-  fields are immediates `@ local` and costs what a labelled `write` would
-  (#436, #442, #492, #493, #562, #566, #568, #571, #585, #618, @samoht)
+  that no check reads, the codec's `decode`, `encode` and errors come with
+  its record type `record`, and its `fixed_size` (`FIXED`) or `min_size`
+  (`VARIABLE`) is the one `Codec` answers; the error of a refused record is
+  the one `check` answers, as `View.check` answers it, so there is no
+  `validate`. A record is written by `encode`, which on OxCaml takes a record
+  whose fields are immediates `@ local` and costs what a labelled `write` would
+  (#436, #442, #492, #493, #562, #566, #568, #571, #585, #618, #676, @samoht)
 
-- `Wire_ocaml.v ~folds:[ fold Codec.[ ipv4 // tcp / dst_port ] ]` gives the
+- `Wire_ocaml.v ~folds:[ Wire_gen.fold Codec.[ ipv4 // tcp / dst_port ] ]` gives the
   module a `fold` over the fields `View.fold` takes, which hands `f`
-  those fields labelled (`~ipv4_tcp_dst_port`); `fold ~name` declares more
-  folds in one module (#539, #566, #571, #585, #616, @samoht)
+  those fields labelled (`~ipv4_tcp_dst_port`); `Wire_gen.fold ~name` declares more
+  folds in one module (#539, #566, #571, #585, #616, #676, @samoht)
 
 - `View.iter c fields buf ~f` is `View.fold` with no accumulator: `f` takes
   the fields alone and returns `()`, so a loop whose state lives in the
@@ -345,11 +356,12 @@ experimental. everparse-asn1 and evercddl verify them.
   codecs at run time (#439, #448, #509, #572, #585, @samoht)
 
 - `wire.gen` (`Wire_gen`) declares a codec's generated module once for every
-  language, with `Wire_gen.v` or `Wire_ocaml.gen`, and lowers it to one code
-  tree. `Wire_ocaml` and `Wire_rust` print that tree, and `wire.fstar`
-  (`Wire_fstar`) prints it as the F* that `make prove` checks. Before it is
-  printed, each tree is checked: every load and store lies in bytes that a
-  test established (#655, @samoht)
+  language, with `Wire_gen.v` or `Wire_ocaml.gen`, and the folds, reductions
+  and maps `Wire_ocaml.v` and `Wire_rust.v` take (`Wire_gen.fold`, `reduce`,
+  `map`), and lowers it to one code tree. `Wire_ocaml` and `Wire_rust` print
+  that tree, and `wire.fstar` (`Wire_fstar`) prints it as the F* that `make
+  prove` checks. Before it is printed, each tree is checked: every load and
+  store lies in bytes that a test established (#655, #676, @samoht)
 
 - `Wire_ocaml` and `Wire_rust` generate code for the whole DSL. This
   includes integer expressions, 64-bit fields, floats, variable widths,

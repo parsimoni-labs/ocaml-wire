@@ -1,5 +1,5 @@
 (** The F* proof that a generated module is the codec's 3D parser, in bounds and
-    total: replaces [Wire_ocaml.fstar]. *)
+    total. *)
 
 val files : ?codec:string -> Wire_gen.t -> (string * string) list
 (** [files ~codec m] is each F* file of the proof of [m]'s first fold for the
@@ -10,6 +10,8 @@ val files : ?codec:string -> Wire_gen.t -> (string * string) list
 val main : Wire_gen.t list -> unit
 (** [main ms] is a generator's command line, [gen.exe DIR]: it writes the files
     of each of [ms] in [DIR]. *)
+
+(**/**)
 
 (** {1 Private} *)
 

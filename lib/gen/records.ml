@@ -84,6 +84,7 @@ let root_names =
     "end_at";
     "size";
     "min_size";
+    "fixed_size";
     "pp";
   ]
 

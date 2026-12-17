@@ -1063,7 +1063,8 @@ and checked env rep o a b d =
 
 (* A value of the walk as its carrier: an integer narrower than 32 bits by
    the carrier's [unsafe_of_int], a primitive that OCaml without flambda
-   compiles to nothing; a 32-bit one by the proof the module binds. *)
+   compiles to nothing; a 32-bit one by the proof the module binds; a [uint]
+   by [UInt63.unsafe_of_int], since the bytes it read are in range. *)
 and wrap env (c : Ir.carrier) x =
   let cx = env.cx in
   let m = Fmt.str "%s.%s" rt (carrier_module c) in
@@ -1073,7 +1074,7 @@ and wrap env (c : Ir.carrier) x =
   | U8 | U16 | S8 | S16 -> Fmt.str "(%s.unsafe_of_int %s)" m x
   | U32 -> Fmt.str "(cast uint32_eq %s)" x
   | S32 -> Fmt.str "(cast sint32_eq %s)" x
-  | U63 -> Fmt.str "(%s.of_int %s)" m x
+  | U63 -> Fmt.str "(%s.unsafe_of_int %s)" m x
   | U64 ->
       Fmt.str "(%s.of_int64 %s)" m (conv cx ~from ~into:I64 ~sign:Unsigned x)
   | F32 ->

@@ -509,7 +509,7 @@ let test_3d_casetype_tag_int_carriers () =
      declaration -- are absorbed, so this is the spec a consumer actually gets. *)
   let projects what ~enum c =
     let name = "wire_casetype_tag_" ^ String.lowercase_ascii what in
-    Everparse.write ~mode:`Standalone ~outdir:dir ~name
+    Everparse.write ~mode:(`Standalone name) ~outdir:dir
       [ Everparse.project ~mode:`Standalone c ];
     let path = Filename.concat dir (String.capitalize_ascii name ^ ".3d") in
     let out = In_channel.with_open_text path In_channel.input_all in

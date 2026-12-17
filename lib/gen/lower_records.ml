@@ -293,7 +293,7 @@ let field_checks ((f : field), (x : Ir.var)) =
             ("Errors.check_unsigned", [ (Lab "bits", int width); (Pos, Var x) ]);
         ]
     | Num { kind = Uint; bytes; _ } ->
-        let v = Ir.Rt ("UInt63.of_int", [ (Pos, Var x) ]) in
+        let v = Ir.Rt ("UInt63.unsafe_of_int", [ (Pos, Var x) ]) in
         [ Ir.Rt ("UInt63.check_encode", [ (Lab "size", int bytes); (Pos, v) ]) ]
     | Bytes n ->
         [
@@ -595,12 +595,13 @@ let encode (target : Target.t) (plan : Plan.t) =
          :: List.map field (fields_of plan.nodes) ))
 
 let size (target : Target.t) size =
-  let n : Ir.t = Call ("min_size", []) in
+  let n : Ir.t = Call ("fixed_size", []) in
   fn
     ~doc:
       (if target.rustdoc then
-         Fmt.str "Answers [`MIN_SIZE`]: every record takes %d bytes." size
-       else Fmt.str "[size r] is {!min_size}: every record takes %d bytes." size)
+         Fmt.str "Answers [`FIXED_SIZE`]: every record takes %d bytes." size
+       else
+         Fmt.str "[size r] is {!fixed_size}: every record takes %d bytes." size)
     "size"
     [ (Pos, Ir.var "r" (Named "record")) ]
     (if target.slices then Result (Rep Int, Err) else Rep Int)
@@ -685,7 +686,7 @@ let view_types (target : Target.t) ~maps ~vals (Decl.T { parts; _ }) =
       @ choices ~target ~values t t.root
       @ fst (of_module None)
 
-let types ?left (target : Target.t) (Decl.T { parts; _ } as d) =
+let types ?left (target : Target.t) (Decl.T { parts; codec; _ } as d) =
   let maps = maps_of d in
   let vals =
     Option.map
@@ -715,29 +716,24 @@ let types ?left (target : Target.t) (Decl.T { parts; _ } as d) =
               };
           ]
   in
-  let min_size =
+  let size =
+    let name, n, doc =
+      match Wire.Codec.fixed_size codec with
+      | Some n -> ("fixed_size", n, "the bytes every record takes")
+      | None -> ("min_size", min_size d, "the fewest bytes a record takes")
+    in
     Ir.Fn
       {
-        name = "min_size";
+        name;
         params = [];
         requires = [];
         ret = Rep Int;
         attrs = [];
-        body = int (min_size d);
-        doc =
-          Some
-            (match parts.record with
-            | Some (_, size) ->
-                Fmt.str
-                  "[min_size] is [%d], the fewest bytes a record takes: every \
-                   record takes that many."
-                  size
-            | None ->
-                Fmt.str "[min_size] is [%d], the fewest bytes a record takes."
-                  (min_size d));
+        body = int n;
+        doc = Fmt.kstr Option.some "[%s] is [%d], %s." name n doc;
       }
   in
-  (min_size :: record) @ view_types target ~maps ~vals d
+  (size :: record) @ view_types target ~maps ~vals d
 
 let members (target : Target.t) (Decl.T { parts; _ } as d) =
   let maps = maps_of d in

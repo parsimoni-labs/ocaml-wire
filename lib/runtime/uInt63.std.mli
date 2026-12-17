@@ -11,13 +11,44 @@ type t = Optint.Int63.t
 val pp : Format.formatter -> t -> unit
 (** Pretty-printer. *)
 
-val [@zero_alloc] to_int : t -> int
-(** [to_int t] is the value as a native [int]. Exact on a 64-bit host. *)
+val zero : t
+(** [zero] is 0. *)
 
-val [@zero_alloc] of_int : int -> t
-(** [of_int n] is [n] as a {!type-t}. *)
+val min_int : t
+(** [min_int] is 0, the smallest value of the carrier. *)
+
+val max_int : t
+(** [max_int] is 2{^ 62} - 1, the largest value of the carrier. *)
+
+val equal : t -> t -> bool
+(** [equal a b] is [true] when [a] and [b] are the same value. *)
+
+val compare : t -> t -> int
+(** [compare] is the order of the values as integers. *)
+
+val [@zero_alloc] to_int : t -> int
+(** [to_int t] is the value as a native [int]. Exact on a 64-bit host; on a
+    narrower one a value past the native [int] does not fit and is truncated, so
+    prefer {!to_int_opt} across such a boundary. *)
+
+val to_int_opt : t -> int option
+(** [to_int_opt t] is the value as a native [int], or [None] where the [int]
+    cannot hold it. *)
+
+val v : int -> t
+(** [v n] is [n] as an unsigned 63-bit value. Raises [Invalid_argument] when [n]
+    is negative, rather than reinterpreting it as a value the caller did not
+    mean. A value too wide for its field is refused when it is encoded. *)
+
+val v_opt : int -> t option
+(** [v_opt n] is {!v} as an option, for a caller testing a number rather than
+    asserting it. *)
 
 (**/**)
+
+val [@zero_alloc] unsafe_of_int : int -> t
+(** [unsafe_of_int n] is [n] with no check, for code that read [n] from a field
+    or checks it before it is encoded. *)
 
 val check_encode : size:int -> t -> unit
 (** [check_encode ~size v] raises [Invalid_argument] when [v] is negative or

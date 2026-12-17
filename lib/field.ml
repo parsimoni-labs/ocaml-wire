@@ -174,9 +174,9 @@ let where f = f.constraint_
 let action f = f.action
 let doc f = f.doc
 
-type packed = Named : 'a t -> packed | Anon : 'a anon -> packed
+type any = Named : 'a t -> any | Anon : 'a anon -> any
 
-let decl_of_packed = function
+let decl_of_any = function
   | Named f ->
       Types.field f.name ?constraint_:f.constraint_ ?action:f.action ?doc:f.doc
         f.typ

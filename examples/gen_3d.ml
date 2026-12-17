@@ -55,7 +55,7 @@ let () =
      projected without the FFI scaffolding (see [Wire.Everparse.project]). *)
   List.iter
     (fun (name, ts) ->
-      Wire.Everparse.write ~mode:`Standalone ~outdir:"." ~name ts)
+      Wire.Everparse.write ~mode:(`Standalone name) ~outdir:"." ts)
     Wire.Everparse.
       [
         ( "net",
