@@ -101,7 +101,9 @@ val union :
     union, and every {!Types.case} gives its [~index] in the type of [on].
     Decoding a tag no case claims fails with [Invalid_tag] unless a
     {!Types.default} branch catches it. Encoding raises [Invalid_argument] if
-    the case of the value is not the one the tag field holds.
+    the case of the value is not the one the tag field holds. Raises
+    [Invalid_argument] when an [~index] does not fit the native int [on] is read
+    as.
 
     A case body may be sized by the fields before the union and by the codec's
     parameters, as in [byte_array ~size:Expr.(Field.ref length - int 1)]. A body

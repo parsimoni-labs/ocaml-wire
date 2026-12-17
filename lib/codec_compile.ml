@@ -1079,12 +1079,17 @@ let rec write_bound encode_tag cases v runtime buf base write_off =
           let off = encode_tag runtime buf write_off t in
           build_field_encoder_ctx body runtime buf off w)
 
-(* The case of [cases] the tag at [first] selects, its body bound to the
-   record, the tag and the body's size, the field checked to hold them. *)
-let select_bound tag ~tag_size cases runtime input_end buf base first =
+(* The case of [cases], bound from [branches], the tag at [first] selects, its
+   body bound to the record, and the body's size, the field checked to hold
+   them. *)
+let select_bound tag ~tag_size branches cases runtime input_end buf base first =
   check_read_bounds input_end ~at:first ~width:tag_size;
-  let tag_val = read_elem tag runtime input_end buf first in
-  let (Codec_bind.Case c) = Codec_bind.select ~at:first tag tag_val cases in
+  let (Codec_bind.Case c) =
+    match tag_label ~tag branches runtime input_end buf first with
+    | w -> Codec_bind.select ~at:first w cases
+    | exception Types.Wide_value w -> Codec_bind.select_wide ~at:first w cases
+    | exception No_label -> Codec_bind.default ~at:first cases
+  in
   let body =
     match c.bind with
     | None -> c.body
@@ -1092,7 +1097,7 @@ let select_bound tag ~tag_size cases runtime input_end buf base first =
   in
   let sz = elem_size_of body runtime input_end buf (first + tag_size) in
   check_span_bounds input_end ~first ~sz:(tag_size + sz);
-  (tag_val, Codec_bind.Case { c with body; bind = None }, sz)
+  (Codec_bind.Case { c with body; bind = None }, sz)
 
 (* A casetype field one of whose case bodies has a size that is not a
    literal: the tag read where the field starts, then the body of the case it
@@ -1107,22 +1112,26 @@ let compile_bound_casetype : type a k r.
  fun ctx fld tag cases ->
   let off_fn = off_fn_of ctx in
   let tag_size = tag_byte_size tag in
-  let cases = List.map (Codec_bind.case (compile_ctx_expr ctx)) cases in
-  let selected = select_bound tag ~tag_size cases in
+  let branches = cases in
+  let cases = List.map (Codec_bind.case (compile_ctx_expr ctx)) branches in
+  let selected = select_bound tag ~tag_size branches cases in
   let first runtime input_end buf base =
     base + off_fn runtime input_end buf base
   in
   let size_fn runtime input_end buf base =
     let first = first runtime input_end buf base in
-    let _, _, sz = selected runtime input_end buf base first in
+    let _, sz = selected runtime input_end buf base first in
     tag_size + sz
   in
   let raw_reader runtime input_end buf base =
     let first = first runtime input_end buf base in
-    let tag_val, Codec_bind.Case c, _ =
-      selected runtime input_end buf base first
+    let Codec_bind.Case c, _ = selected runtime input_end buf base first in
+    let k =
+      match c.tag with
+      | Some k -> k
+      | None -> read_elem tag runtime input_end buf first
     in
-    c.inject tag_val (read_elem c.body runtime input_end buf (first + tag_size))
+    c.inject k (read_elem c.body runtime input_end buf (first + tag_size))
   in
   let encode_tag = build_field_encoder_ctx tag in
   let get = fld.get in
@@ -1131,7 +1140,7 @@ let compile_bound_casetype : type a k r.
   in
   let populate _slots runtime input_end buf base =
     let first = first runtime input_end buf base in
-    let _, Codec_bind.Case c, _ = selected runtime input_end buf base first in
+    let Codec_bind.Case c, _ = selected runtime input_end buf base first in
     elem_check c.body runtime input_end buf (first + tag_size)
   in
   (* The record names the field on its reader and its check; its size, which
@@ -1390,7 +1399,7 @@ let union_case : type a k.
     (a, k) case_branch ->
     a union_case =
  fun ctx tag ~claimed
-     (Case_branch { cb_tag; cb_inner; cb_inject; cb_project }) ->
+     (Case_branch { cb_tag; cb_inner; cb_inject; cb_project; _ }) ->
   match Codec_bind.v (compile_ctx_expr ctx) cb_inner with
   | None -> union_case_plain tag ~claimed cb_tag cb_inner cb_inject cb_project
   | Some bind -> union_case_bound tag ~claimed cb_tag bind cb_inject cb_project
@@ -1422,8 +1431,11 @@ let union_dispatch : type a k.
   let tags =
     Array.of_list
       (List.filter_map
-         (fun (Case_branch { cb_tag; _ }) ->
-           Option.map (Types.to_int tag) cb_tag)
+         (fun (Case_branch { cb_label; _ }) ->
+           match cb_label with
+           | Label l -> Some l
+           (* [union] refuses an index the native int does not hold. *)
+           | Default | Wide _ -> None)
          explicit)
   in
   let default, last =

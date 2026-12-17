@@ -28,6 +28,11 @@ a prefix of them.
    region and a sub-codec, each against `input_end`, a sub-codec against its
    own frame first), its constraints, closed enum membership and `map`
    refusals; then the `where` clause. The first failure is the one reported.
+   A casetype selects its case by its tag's value on the wire, which it
+   compares with the label 3D's switch gives each case, the case's index on
+   the wire, computed when the codec is built. A map over the tag is not
+   called to select the case: `decode` calls its decoder only to hand a
+   default case its tag.
    A variable-size record last checks that its end, from its length fields,
    lies inside the input, which only fails for a field the checks do not
    read. A scalar inside the frame is read into its slot only when a

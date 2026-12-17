@@ -468,6 +468,50 @@ let tag_byte_size : type a. a typ -> int =
   | Uint64 _ | Int64 _ -> 8
   | _ -> ( match field_wire_size typ with Some n -> n | None -> assert false)
 
+exception No_label
+
+(* The case a tag of label [w] selects: the first labelled [w], or a default
+   before it. Top-level recursions, as a [let rec find] inside a reader would
+   allocate a closure per casetype it reads. *)
+let rec case_of_label : type a k.
+    at:int -> (a, k) case_branch list -> int -> (a, k) case_branch =
+ fun ~at cases w ->
+  match cases with
+  | [] -> raise_invalid_tag ~at w
+  | (Case_branch { cb_label = Label l; _ } as c) :: rest ->
+      if l = w then c else case_of_label ~at rest w
+  | (Case_branch { cb_label = Default; _ } as c) :: _ -> c
+  | Case_branch { cb_label = Wide _; _ } :: rest -> case_of_label ~at rest w
+
+(* The case a tag whose wire value [w] the native int does not hold selects.
+   [Invalid_tag] has no integer for it, and reports [0]. *)
+let rec case_of_wide : type a k.
+    at:int -> (a, k) case_branch list -> int64 -> (a, k) case_branch =
+ fun ~at cases w ->
+  match cases with
+  | [] -> raise_invalid_tag ~at 0
+  | (Case_branch { cb_label = Wide l; _ } as c) :: rest ->
+      if Int64.equal l w then c else case_of_wide ~at rest w
+  | (Case_branch { cb_label = Default; _ } as c) :: _ -> c
+  | Case_branch { cb_label = Label _; _ } :: rest -> case_of_wide ~at rest w
+
+(* The case of a tag no case is labelled with: the default. A tag of no
+   integer reports [0]. *)
+let rec default_case : type a k.
+    at:int -> (a, k) case_branch list -> (a, k) case_branch =
+ fun ~at -> function
+  | [] -> raise_invalid_tag ~at 0
+  | (Case_branch { cb_label = Default; _ } as c) :: _ -> c
+  | _ :: rest -> default_case ~at rest
+
+(* The label of the first case of tag [v], for a tag with no integer view. *)
+let rec value_label : type a k. (a, k) case_branch list -> k -> int =
+ fun cases v ->
+  match cases with
+  | [] -> raise_notrace No_label
+  | Case_branch { cb_tag = Some t; cb_label = Label l; _ } :: _ when t = v -> l
+  | _ :: rest -> value_label rest v
+
 (* Read one element of a typ at a given buffer position. Used by Repeat. *)
 let rec read_elem : type a. a typ -> runtime -> Input_end.t -> bytes -> int -> a
     =
@@ -512,10 +556,17 @@ let rec read_elem : type a. a typ -> runtime -> Input_end.t -> bytes -> int -> a
           Types.relocate_at ~at:off (fun () ->
               Types.check_enum_decode ~at:off ~cases (Types.to_int base v));
       v
-  | Casetype { tag; cases; _ } ->
-      let tag_val = read_elem tag runtime input_end buf off in
-      read_case_body ~at:off ~tag cases tag_val runtime input_end buf
-        (off + tag_byte_size tag)
+  | Casetype { tag; cases; _ } -> (
+      match select_case ~tag cases runtime input_end buf off with
+      | Case_branch { cb_tag; cb_inner; cb_inject; _ } ->
+          let k =
+            match cb_tag with
+            | Some k -> k
+            | None -> read_elem tag runtime input_end buf off
+          in
+          cb_inject k
+            (read_elem cb_inner runtime input_end buf (off + tag_byte_size tag))
+      )
   | Unit -> ()
   (* NUL-terminated string element: the bytes up to (not including) the NUL. *)
   | Zeroterm ->
@@ -563,33 +614,56 @@ let rec read_elem : type a. a typ -> runtime -> Input_end.t -> bytes -> int -> a
   | _ ->
       Fmt.invalid_arg "Wire.repeat: no element reader for %s" (field_shape typ)
 
-(* Dispatch a casetype's matched case body. A top-level recursion rather than a
-   [let rec find] inside [read_elem]: the inner form would allocate a fresh
-   closure on every casetype element decoded. *)
-and read_case_body : type a k.
-    at:int ->
+(* The integer a tag with an integer view holds on the wire, which 3D's switch
+   compares with each case's label. The tag's checks run, an enum's membership
+   and a lookup's bound; a map's decoder does not. Raises
+   [Types.Wide_value] on a value the native int does not hold. *)
+and wire_label : type k. k typ -> runtime -> Input_end.t -> bytes -> int -> int
+    =
+ fun typ runtime input_end buf off ->
+  match typ with
+  | Map { inner; index_bound = None; _ } ->
+      wire_label inner runtime input_end buf off
+  | Map { inner; index_bound = Some bound; _ } -> (
+      match wire_label inner runtime input_end buf off with
+      | w when w >= 0 && w < bound -> w
+      | w -> raise_invalid_tag ~at:off w
+      | exception Types.Wide_value _ ->
+          (* Beyond the bound: refused as the lookup's decoder refuses it. *)
+          Types.relocate_at ~at:off (fun () ->
+              Types.to_int inner (read_elem inner runtime input_end buf off)))
+  | Where { inner; _ } -> wire_label inner runtime input_end buf off
+  | _ ->
+      Types.int_view ~fail:Types.wide_value typ
+        (read_elem typ runtime input_end buf off)
+
+and tag_label : type a k.
     tag:k typ ->
     (a, k) case_branch list ->
-    k ->
     runtime ->
     Input_end.t ->
     bytes ->
     int ->
-    a =
- fun ~at ~tag cases tag_val runtime input_end buf body_off ->
-  match cases with
-  | [] ->
-      (* No branch matched the discriminant. [tag] is integer-typed in the
-         common case (a version/type field); a non-integer (string) tag has no
-         [int] form and reports index 0. *)
-      raise_invalid_tag ~at (Option.value ~default:0 (Eval.int_of tag tag_val))
-  | Case_branch { cb_tag = Some t; cb_inner; cb_inject; _ } :: _
-    when t = tag_val ->
-      cb_inject tag_val (read_elem cb_inner runtime input_end buf body_off)
-  | Case_branch { cb_tag = None; cb_inner; cb_inject; _ } :: _ ->
-      cb_inject tag_val (read_elem cb_inner runtime input_end buf body_off)
-  | _ :: rest ->
-      read_case_body ~at ~tag rest tag_val runtime input_end buf body_off
+    int =
+ fun ~tag cases runtime input_end buf off ->
+  if Types.is_int_representable tag then
+    wire_label tag runtime input_end buf off
+  else value_label cases (read_elem tag runtime input_end buf off)
+
+(* The case the tag at [off] selects. *)
+and select_case : type a k.
+    tag:k typ ->
+    (a, k) case_branch list ->
+    runtime ->
+    Input_end.t ->
+    bytes ->
+    int ->
+    (a, k) case_branch =
+ fun ~tag cases runtime input_end buf off ->
+  match tag_label ~tag cases runtime input_end buf off with
+  | w -> case_of_label ~at:off cases w
+  | exception Types.Wide_value w -> case_of_wide ~at:off cases w
+  | exception No_label -> default_case ~at:off cases
 
 (* Write one element of a typ at a given buffer position. Used by Repeat. *)
 let rec write_elem : type a. a typ -> runtime -> bytes -> int -> a -> unit =
@@ -655,10 +729,10 @@ let rec elem_size_of : type a.
       (* The position comes from a preceding length field, so a truncated
          buffer can put the tag past the end. *)
       check_read_bounds input_end ~at:off ~width:tag_size;
-      let tag_val = read_elem tag runtime input_end buf off in
-      tag_size
-      + size_case_body ~at:off ~tag cases tag_val runtime input_end buf
-          (off + tag_size)
+      let (Case_branch { cb_inner; _ }) =
+        select_case ~tag cases runtime input_end buf off
+      in
+      tag_size + elem_size_of cb_inner runtime input_end buf (off + tag_size)
   | Map { inner; _ } -> elem_size_of inner runtime input_end buf off
   | Where { inner; _ } -> elem_size_of inner runtime input_end buf off
   (* Bytes up to the NUL plus the one-byte terminator. *)
@@ -679,30 +753,6 @@ let rec elem_size_of : type a.
       | None ->
           Fmt.invalid_arg "Wire.repeat: element %s has no determinable size"
             (field_shape typ))
-
-(* Wire size of a casetype's matched case body. Top-level for the same reason
-   as [read_case_body]: a per-call [let rec find] would allocate a closure on
-   every element. *)
-and size_case_body : type a k.
-    at:int ->
-    tag:k typ ->
-    (a, k) case_branch list ->
-    k ->
-    runtime ->
-    Input_end.t ->
-    bytes ->
-    int ->
-    int =
- fun ~at ~tag cases tag_val runtime input_end buf body_off ->
-  match cases with
-  | [] ->
-      raise_invalid_tag ~at (Option.value ~default:0 (Eval.int_of tag tag_val))
-  | Case_branch { cb_tag = Some t; cb_inner; _ } :: _ when t = tag_val ->
-      elem_size_of cb_inner runtime input_end buf body_off
-  | Case_branch { cb_tag = None; cb_inner; _ } :: _ ->
-      elem_size_of cb_inner runtime input_end buf body_off
-  | _ :: rest ->
-      size_case_body ~at ~tag rest tag_val runtime input_end buf body_off
 
 (* The field refs of an action that [compile_stmt] resolves. *)
 let rec iter_stmt_field_refs f = function
@@ -744,43 +794,51 @@ let array_elem_check ~n ~esz check runtime input_end buf off =
     check runtime input_end buf (off + (i * esz))
   done
 
-(* Run the matched case's check. Mirrors [read_case_body], on cases whose
-   bodies already carry their check, and is a top-level recursion for the same
-   reason: an inner [let rec find] would allocate a closure per casetype
-   checked. *)
-let rec dispatch_case_check : type k.
-    at:int ->
-    tag:k typ ->
-    (k option * (runtime -> Input_end.t -> bytes -> int -> unit)) list ->
-    k ->
-    runtime ->
-    Input_end.t ->
-    bytes ->
-    int ->
-    unit =
- fun ~at ~tag cases tag_val runtime input_end buf body_off ->
-  match cases with
-  | [] ->
-      raise_invalid_tag ~at (Option.value ~default:0 (Eval.int_of tag tag_val))
-  | (Some t, _) :: rest when t <> tag_val ->
-      dispatch_case_check ~at ~tag rest tag_val runtime input_end buf body_off
-  | (_, check) :: _ -> check runtime input_end buf body_off
+(* The check of the case of label [w], as [case_of_label] selects it, on the
+   labels the native int holds and the defaults, each with its body's check. *)
+let rec check_of_label ~at checks w =
+  match checks with
+  | [] -> raise_invalid_tag ~at w
+  | (None, check) :: _ -> check
+  | (Some l, check) :: rest ->
+      if l = w then check else check_of_label ~at rest w
 
-(* A casetype's check: read the discriminant, then run the selected body's
+(* The same on the labels the native int does not hold. *)
+let rec check_of_wide ~at checks w =
+  match checks with
+  | [] -> raise_invalid_tag ~at 0
+  | (None, check) :: _ -> check
+  | (Some l, check) :: rest ->
+      if Int64.equal l w then check else check_of_wide ~at rest w
+
+let rec default_check ~at = function
+  | [] -> raise_invalid_tag ~at 0
+  | (None, check) :: _ -> check
+  | _ :: rest -> default_check ~at rest
+
+type check = runtime -> Input_end.t -> bytes -> int -> unit
+
+(* A casetype's check: read the tag's label, then run the selected body's
    check where the body starts. The tag's extent was bounded before, by the
-   budget for a repeat element and by [elem_size_of] for a field. *)
-let casetype_elem_check : type k.
-    tag:k typ ->
-    (k option * (runtime -> Input_end.t -> bytes -> int -> unit)) list ->
-    runtime ->
-    Input_end.t ->
-    bytes ->
-    int ->
-    unit =
- fun ~tag cases runtime input_end buf off ->
-  let tag_val = read_elem tag runtime input_end buf off in
-  dispatch_case_check ~at:off ~tag cases tag_val runtime input_end buf
-    (off + tag_byte_size tag)
+   budget for a repeat element and by [elem_size_of] for a field. A tag with an
+   integer view compares its value on the wire. *)
+let int_casetype_check ~tag ~wide checks runtime input_end buf off =
+  let check =
+    match wire_label tag runtime input_end buf off with
+    | w -> check_of_label ~at:off checks w
+    | exception Types.Wide_value w -> check_of_wide ~at:off wide w
+  in
+  check runtime input_end buf (off + tag_byte_size tag)
+
+(* A tag with no integer view compares the label of the first case of its
+   value. *)
+let value_casetype_check ~tag cases checks runtime input_end buf off =
+  let check =
+    match value_label cases (read_elem tag runtime input_end buf off) with
+    | w -> check_of_label ~at:off checks w
+    | exception No_label -> default_check ~at:off checks
+  in
+  check runtime input_end buf (off + tag_byte_size tag)
 
 (* No wildcard: a new typ must choose its strategy, since [Value_only] on a
    reader that checks something makes [Codec.validate_exn] accept what
@@ -805,7 +863,10 @@ let rec elem_strategy : type a. a typ -> a elem_strategy = function
           | By_reading | By _ -> By (array_elem_check ~n ~esz (elem_check elem))
           ))
   | Casetype { tag; cases; _ } ->
-      By (casetype_elem_check ~tag (case_checks cases))
+      let checks, wide = case_checks cases in
+      if Types.is_int_representable tag then
+        By (int_casetype_check ~tag ~wide checks)
+      else By (value_casetype_check ~tag cases checks)
   (* A map's [decode] is the caller's code, which no check calls: its wire
      value is checked. A lookup's checks its index, and runs. *)
   | Map { inner; index_bound = None; _ } -> (
@@ -833,11 +894,27 @@ and elem_check : type a. a typ -> runtime -> Input_end.t -> bytes -> int -> unit
         ignore (read_elem typ runtime input_end buf off : a)
 
 (* A casetype's cases with each body's check already chosen, so dispatching one
-   is a tag comparison and a call. *)
+   is an integer comparison and a call: the cases the native int labels and
+   the defaults, then the cases it does not label and the defaults. *)
 and case_checks : type a k.
     (a, k) case_branch list ->
-    (k option * (runtime -> Input_end.t -> bytes -> int -> unit)) list =
+    (int option * check) list * (int64 option * check) list =
  fun cases ->
-  List.map
-    (fun (Case_branch { cb_tag; cb_inner; _ }) -> (cb_tag, elem_check cb_inner))
-    cases
+  let checks =
+    List.map
+      (fun (Case_branch { cb_label; cb_inner; _ }) ->
+        (cb_label, elem_check cb_inner))
+      cases
+  in
+  ( List.filter_map
+      (function
+        | Label l, check -> Some (Some l, check)
+        | Default, check -> Some (None, check)
+        | Wide _, _ -> None)
+      checks,
+    List.filter_map
+      (function
+        | Wide w, check -> Some (Some w, check)
+        | Default, check -> Some (None, check)
+        | Label _, _ -> None)
+      checks )

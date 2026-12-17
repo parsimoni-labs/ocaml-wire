@@ -538,7 +538,8 @@ module Field : sig
       its [~index] in [on]'s type. Decoding a tag no case claims fails with
       {!Error.constructor-Invalid_tag} unless a {!Wire.default} branch catches
       it. Encoding raises [Invalid_argument] when the value's case is not the
-      one the tag field holds.
+      one the tag field holds. Raises [Invalid_argument] when an [~index] does
+      not fit the native int [on] is read as.
 
       A case body may be sized by the fields declared before the union and by
       the codec's parameters: an ITCH message's unclaimed types take one byte
@@ -944,9 +945,11 @@ val default :
 val casetype : string -> 'k typ -> ('a, 'k) case_def list -> 'a typ
 (** [casetype name tag defs] is a tag-dispatched union. The discriminator typ
     ['k] can be an integer, a string, or any other typ with decidable equality;
-    every case must supply an explicit [~index]. Projecting an integer-tagged
-    casetype raises [Invalid_argument] naming the case index when it cannot fit
-    the platform's native integer representation.
+    every case must supply an explicit [~index]. An integer tag selects the case
+    whose index has the tag's value on the wire, a {!val-uint64} index the
+    native int does not hold included. Projecting to 3D raises
+    [Invalid_argument] naming the case index when a 32-bit index does not fit
+    the native int of a 31- or 32-bit platform.
 
     An integer tag projects to a 3D [casetype], whose validator switches on the
     tag and validates the selected case body. 3D dispatches on integers only, so

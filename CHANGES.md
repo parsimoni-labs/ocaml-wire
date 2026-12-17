@@ -269,6 +269,14 @@ ASN.1 DER and CBOR codecs are new and experimental.
 
 ### Fixed
 
+- `View.check` and `Codec.decode` select the case of a `casetype` by its tag's
+  value on the wire, as 3D and the generated modules do, where a tag under a
+  map selected by the value the map decodes: two wire values the map reads as
+  one selected one case, and a decoder that raised made the check raise. A
+  tag whose value the native int does not hold, a `uint64` of 2^62 and over or
+  a `uint32` over 2^30 on wasm_of_ocaml, selects its case by the same value,
+  and a `uint64` index projects to 3D as an unsigned literal (#692, @samoht)
+
 - `View.check` calls no map's decoder, where it raised from a map's decoder on
   a record it refuses, and on any record in a case or an element of an array
   (#689, @samoht)

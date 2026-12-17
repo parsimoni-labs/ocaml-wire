@@ -213,6 +213,20 @@ let test_non_integer_tag_rejected () =
          Field.union "V" ~on:f_name ~casetype:"UnionStr"
            [ case ~index:"ab" uint8 ~inject:Fun.id ~project:Option.some ]))
 
+(* A union selects by the native int [on] evaluates to, which an index the
+   native int does not hold never equals: refused when built. *)
+let test_wide_index_rejected () =
+  let f_tag = Field.v "Tag" uint64 in
+  Alcotest.(check bool)
+    "refused" true
+    (raises_invalid (fun () ->
+         Field.union "V" ~on:f_tag ~casetype:"UnionWideIndex"
+           [
+             case
+               ~index:(UInt64.of_int64 0x8000_0000_0000_0001L)
+               uint8 ~inject:Fun.id ~project:Option.some;
+           ]))
+
 let test_projection () =
   let out = render_3d packet_codec in
   List.iter
@@ -423,6 +437,8 @@ let suite =
       Alcotest.test_case "bitfield tag" `Quick test_bitfield_tag;
       Alcotest.test_case "non-integer tag rejected" `Quick
         test_non_integer_tag_rejected;
+      Alcotest.test_case "index the native int does not hold rejected" `Quick
+        test_wide_index_rejected;
       Alcotest.test_case "3d projection" `Quick test_projection;
       Alcotest.test_case "body sized by an earlier field: roundtrip" `Quick
         test_sized_roundtrip;
