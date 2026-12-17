@@ -351,6 +351,9 @@ val sized : sized Codec.t
 (** [sized] has an optional slice whose condition and size overflow the native
     int for a large [n]. *)
 
+val sized_body : (Bytesrw.Bytes.Slice.t option, sized) Codec.field
+(** [sized_body] is the optional slice of {!sized}. *)
+
 type skipped = UInt32.t * UInt8.t * UInt8.t option * UInt8.t option
 
 val skipped : skipped Codec.t
@@ -358,6 +361,12 @@ val skipped : skipped Codec.t
     [x = 4] and [n * n > 0 && x = 3]: when the first holds, the second is false,
     but the codec still evaluates [n * n], which overflows the native int for a
     large [n]. *)
+
+val skipped_a : (UInt8.t option, skipped) Codec.field
+(** [skipped_a] is the optional field [a] of {!skipped}. *)
+
+val skipped_b : (UInt8.t option, skipped) Codec.field
+(** [skipped_b] is the optional field [b] of {!skipped}. *)
 
 type huge = UInt8.t * Bytesrw.Bytes.Slice.t * UInt8.t
 

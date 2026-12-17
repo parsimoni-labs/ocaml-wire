@@ -751,7 +751,7 @@ module Stack_ipv4 = struct
   let udp (v : t) : Stack_udp.record option =
     match sub_udp v with Some s -> Stack_udp.of_view s | None -> None
 
-  let[@inline always] opaque_present (v : t) : bool =
+  let[@inline] opaque (v : t) : Bytesrw.Bytes.Slice.t option =
     let buf = v.buf in
     let limit = Bytes.length buf - v.off in
     let w = v.off in
@@ -759,27 +759,7 @@ module Stack_ipv4 = struct
     let bw = Int64.to_int (Int64.shift_right_logical w0 56) in
     let f2_ihl = bw land 0xf in
     let n = (f2_ihl lsl 2) - 20 in
-    if (n : int) < 0 || (f2_ihl lsl 2 : int) > limit then false
-    else
-      let f10_protocol = Wire_runtime.Unchecked.u8 buf (w + 9) in
-      let bw_2 = Int64.to_int (Int64.logand w0 0xffffL) in
-      if
-        not
-          (((bw_2 land 0x3fff : int) = 0 && (f10_protocol : int) = 6)
-          || ((bw_2 land 0x3fff : int) = 0 && (f10_protocol : int) = 17))
-      then true
-      else false
-
-  let[@inline] opaque (v : t) : Bytesrw.Bytes.Slice.t =
-    let buf = v.buf in
-    let limit = Bytes.length buf - v.off in
-    let w = v.off in
-    let w0 = Wire_runtime.Unchecked.i64be buf w in
-    let bw = Int64.to_int (Int64.shift_right_logical w0 56) in
-    let f2_ihl = bw land 0xf in
-    let n = (f2_ihl lsl 2) - 20 in
-    if (n : int) < 0 || (f2_ihl lsl 2 : int) > limit then
-      Bytesrw.Bytes.Slice.eod
+    if (n : int) < 0 || (f2_ihl lsl 2 : int) > limit then None
     else
       let f10_protocol = Wire_runtime.Unchecked.u8 buf (w + 9) in
       let bw_2 = Int64.to_int (Int64.logand w0 0xffffL) in
@@ -792,15 +772,15 @@ module Stack_ipv4 = struct
           Int64.to_int (Int64.logand (Int64.shift_right_logical w0 32) 0xffffL)
         in
         let n_2 = f5_total_length - (f2_ihl lsl 2) in
-        if (n_2 : int) < 0 || (f5_total_length : int) > limit then
-          Bytesrw.Bytes.Slice.eod
+        if (n_2 : int) < 0 || (f5_total_length : int) > limit then None
         else
           let e = 20 + n in
-          if (n_2 : int) < 0 || (limit - n_2 : int) < e then
-            Bytesrw.Bytes.Slice.eod
+          if (n_2 : int) < 0 || (limit - n_2 : int) < e then None
           else
-            Bytesrw.Bytes.Slice.make_or_eod buf ~first:(v.off + e) ~length:n_2
-      else Bytesrw.Bytes.Slice.eod
+            Some
+              (Bytesrw.Bytes.Slice.make_or_eod buf ~first:(v.off + e)
+                 ~length:n_2)
+      else None
 
   let[@inline] set_dscp (v : t) (x : int) : unit =
     let buf = v.buf in
@@ -963,7 +943,7 @@ module Stack_ipv4 = struct
               | None -> raise_notrace (Return None))
         | None -> None
       in
-      let opaque_2 = if opaque_present v then Some (opaque v) else None in
+      let opaque_2 = opaque v in
       Some
         {
           version = version_2;

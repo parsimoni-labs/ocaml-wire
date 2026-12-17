@@ -174,10 +174,11 @@ codec is built, so no input can break it.
   (a view's accessor, `View.get`) reads its bytes again with no check
   of their own, and never raises on them.
   A field those bytes move out of the buffer, placed again after a span,
-  reads as absent, as an optional field they turn off does: 0 for an
-  integer, `false` for a presence, an empty slice or string for bytes. The
-  accessor keeps its type, in the generated views and through `View`
-  alike, so a generated view still reads it with no allocation.
+  reads as absent: 0 for an integer, `false` for a bit, an empty slice or
+  string for bytes, and `None` for an optional field, which bytes that
+  turn it off make absent too. The accessor keeps its type, in the
+  generated views and through `View` alike, so a generated view still
+  reads a field that is not optional with no allocation.
   `View.get` answers a field whose bytes no longer decode the same way, with
   the zero of its type, which every type has: the first case of a casetype
   or a union, a sub-record each of whose fields holds its zero, the zero of
@@ -355,7 +356,7 @@ on the path that accepts the record: on OxCaml the routing loop allocates
 nothing. Where `check` answered the whole `Error` from its out-of-line
 function, flambda2 could not see into the joined answer and allocated the
 view and its `Ok` per record (62.8 instructions per packet). On OxCaml each
-accessor takes its view `local`, and that of an integer or a presence is
+accessor takes its view `local`, and that of an integer is
 `[@zero_alloc]`; a check flambda2 does not inline, as across modules in
 dune's dev profile, allocates its view. On stock OCaml the view and its `Ok`
 are two blocks allocated per check. Counted by `sh bench/count.sh` on the
@@ -429,9 +430,19 @@ messages, counts 208.7 [208.5, 208.9] against 207.2 [207.1, 207.6] per
 message on OxCaml, and 257.3 [256.7, 257.8] against 254.5 [254.2, 255.2] on
 OCaml.
 
+An optional field's accessor answers an option, as `View.get` does, and is
+`[@inline always]` with no `[@zero_alloc]`: a call that is not inlined
+allocates its `Some`, and flambda2, inlining it where the caller matches the
+option at once, builds no block. A CLCW loop reading an optional field
+through such an accessor, counted by `bench/count.sh` on OxCaml 5.4.0-ox9
+with `--profile=bench`, spends 62.0 instructions and 8.5 cycles per word,
+against 62.6 to 63.1 and 8.2 to 8.7 where the accessor read 0 beside a
+presence `bool`; stock OCaml spends about 14 instructions more per read, for
+the `Some`.
+
 Each named integer field is an accessor named after
-it, each optional field that holds no record a presence `<name>_present`,
-and each field that holds a record an accessor that answers the record,
+it, an optional one answering an option, `None` where it is absent, as
+`View.get` does, and each field that holds a record an accessor that answers the record,
 copied as `View.get` copies it, and `sub_<name>`, which answers the view of
 that record's module as `View.sub` does, each `None` where the record is
 absent, one module per codec, named after it (`CapturedIPv4` is
@@ -446,10 +457,10 @@ optional fields around it, and checks each span not to be negative and each
 read to lie in the buffer, but makes none of the record's own checks, which
 the check that gave the view made. Bytes written after the check are input
 the accessors read again, and no accessor raises on them: a sub-record they
-move is refused, an optional field they turn off is absent (0), and a field
-they move out of the buffer reads as absent too (0, `false`, an empty slice
-or string). No read leaves the buffer, and `View.get` answers the
-same.
+move is refused, an optional field they turn off is absent (`None`), and a
+field they move out of the buffer reads as absent too (`None` for an
+optional field, else 0, `false`, an empty slice or string). No read leaves
+the buffer, and `View.get` answers the same.
 The conditions read their bitfields through the bitfield's word, so that
 tests of bits of one word are one masked test, as in the check; fields that
 share a 64-bit word at a constant offset are read from one load of it, and

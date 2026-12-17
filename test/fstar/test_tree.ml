@@ -56,7 +56,7 @@ let paths c =
         | Wire_ocaml.Views.Int { name; _ } | Num { name; _ } ->
             [ prefix ^ name ]
         | Record { name; view; _ } -> go (prefix ^ name ^ ".") view
-        | Bool _ | Bytes _ | Uint _ | Elements _ | Cases _ -> [])
+        | Bytes _ | Uint _ | Elements _ | Cases _ -> [])
       view.members
   in
   go "" (Wire_ocaml.Views.v c)

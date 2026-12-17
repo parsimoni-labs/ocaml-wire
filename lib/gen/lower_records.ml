@@ -273,7 +273,7 @@ let setter_rs (name, (f : field)) =
 let view_members ~target ~maps all (r : Records.record) =
   let one (m : Records.member) =
     match m with
-    | Scalar { name; field } when Records.direct r field ->
+    | Scalar { name; field; _ } when Records.direct r field ->
         [ accessor ~target ~maps ~known:r.fixed ~name field ]
     | m -> Lower_views.accessors ~target all r m
   in

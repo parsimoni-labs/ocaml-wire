@@ -18,7 +18,7 @@ let paths c =
         | Wire_gen.Records.Scalar { name; _ } -> [ prefix ^ name ]
         | Sub { name; sub; _ } ->
             go (prefix ^ name ^ ".") (Wire_gen.Records.record_of_sub views sub)
-        | Present _ | Bytes _ | Elements _ | Choice _ | Result _ -> [])
+        | Bytes _ | Elements _ | Choice _ | Result _ -> [])
       r.members
   in
   go "" views.root

@@ -7,7 +7,6 @@ open Plan
 (** What a placing walk finds, as [View_module]'s accessors place it. *)
 type target =
   | Field of string
-  | Present of string
   | Case of string
   | Sub of string
   | Node of node
