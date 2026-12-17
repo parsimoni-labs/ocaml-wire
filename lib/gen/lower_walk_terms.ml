@@ -413,13 +413,15 @@ let held_bytes w (g : Ir.var) =
 (* A 16-bit value at [k] of [g] read through the 32-bit load that ends or
    starts on it inside the bytes [g] holds, where values are [int64_u]: one
    load and one byte swap,
-   with none of the sign and zero extensions a 16-bit swap costs. *)
+   with none of the sign and zero extensions a 16-bit swap costs. The high
+   half is shifted down arithmetically, which the mask clears of the load's
+   sign, so the shift takes the loaded word with no extension before it. *)
 let u16_word (vr : Ir.rep) ~held ~k ~endian =
   let load g at : Ir.t =
     Load { win = g; at; width = W32; endian; sign = Signed; into = vr }
   in
   let low x = Ir.Op (vr, And, x, int vr 0xffff) in
-  let high x = low (Ir.Op (vr, Shr, x, int Int 16)) in
+  let high x = low (Ir.Op (vr, Sar, x, int Int 16)) in
   match (vr, held, endian) with
   | Ir.U64, Some _, Ir.Big when k >= 2 -> Some (fun g -> low (load g (k - 2)))
   | Ir.U64, Some n, Ir.Big when k + 4 <= n -> Some (fun g -> high (load g k))

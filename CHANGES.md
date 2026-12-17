@@ -267,6 +267,15 @@ ASN.1 DER and CBOR codecs are new and experimental.
   lines, as RFC 9293 does, or as a key explained in a legend under the
   diagram (#615, @samoht)
 
+- On OxCaml, a 16-bit field the generated code reads from the top half of a
+  32-bit load is shifted down with no sign extension before the shift, one
+  instruction less per read (#693, @samoht)
+
+- On OxCaml, the generated fold of records back to back tests the bytes left
+  once per record where it tested them for the loop and again for the
+  record's first fields: 34.7 instructions per packet on the routing fold,
+  from 36.5 (#693, @samoht)
+
 ### Fixed
 
 - `View.check` and `Codec.decode` select the case of a `casetype` by its tag's

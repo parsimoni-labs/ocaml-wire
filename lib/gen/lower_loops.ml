@@ -823,14 +823,14 @@ let seq_boxed (t : Target.t) c =
 
 (* The record at [cursor] walked into [acc], [cursor] moved past it, past
    [length] where it is refused. *)
-let seq_unboxed_step (t : Target.t) c ~buf ~f ~length ~acc ~cursor =
+let seq_unboxed_step (t : Target.t) c ~buf ~f ~length ~acc ~cursor ~known =
   let base = var "base" (Rep t.pos) and stop = var "stop" (Rep t.pos) in
   let cur = var "init" (Poly "a") and r = var "r" Window in
   let a = var "a" (Poly "a") and next = var "next" (Rep t.pos) in
   let walk, _ =
     record
       ~origin:(buf, to_int t (Var base))
-      t c ~win:r ~limit:(Var stop) ~known:0
+      t c ~win:r ~limit:(Var stop) ~known
       ~fail:
         (Tuple
            [ Var cur; pop t Add (Var length) (pop t Add (Var base) (pint t 1)) ])
@@ -856,48 +856,56 @@ let seq_unboxed_step (t : Target.t) c ~buf ~f ~length ~acc ~cursor =
               Let_tuple
                 ( [ a; next ],
                   Within
-                    {
-                      win = r;
-                      of_ = Var buf;
-                      at = Var base;
-                      known = 0;
-                      in_ = walk;
-                    },
+                    { win = r; of_ = Var buf; at = Var base; known; in_ = walk },
                   Seq [ Set (acc, Var a); Set (cursor, advance) ] ) ) ) )
 
+(* Where the walk starts with the bound check of a prefix of [n] bytes, the
+   loop runs while [n] bytes are left, which is that check: a record walks
+   knowing them, and bytes left that are fewer are a record refused at the
+   cursor. *)
 let seq_unboxed (t : Target.t) c =
   let buf = var "buf" Window and refused = var "refused" (Ref (Rep Int)) in
   let init = var "init" (Poly "a") and f = var "f" (fty c) in
-  let length = var "length" (Rep t.pos) in
+  let length = var "length" (Rep t.pos) and last = var "last" (Rep t.pos) in
   let acc = var "acc" (Poly "a") and cursor = var "cursor" (Rep t.pos) in
-  let step () = seq_unboxed_step t c ~buf ~f ~length ~acc ~cursor in
-  let inside = pcmp t Lt (Var cursor) (Var length) in
+  let known =
+    match c.plan.nodes with Plan.Prefix (_, n) :: _ when n > 0 -> n | _ -> 0
+  in
+  let step () = seq_unboxed_step t c ~buf ~f ~length ~acc ~cursor ~known in
+  let inside =
+    if known = 0 then pcmp t Lt (Var cursor) (Var length)
+    else pcmp t Le (Var cursor) (Var last)
+  in
+  let refuse at = Ir.Set (refused, to_int t at) in
+  let past =
+    refuse (pop t Sub (pop t Sub (Var cursor) (Var length)) (pint t 1))
+  in
+  let short =
+    if known = 0 then unit
+    else If (pcmp t Lt (Var cursor) (Var length), refuse (Var cursor), unit)
+  in
   fn (c.step ^ "_seq") ~attrs:[ Inline_always ]
     [ (Pos, buf); (Lab "refused", refused); (Lab "init", init); (Lab "f", f) ]
     (Poly "a")
     (Let
        ( length,
          of_int t (Length buf),
-         Mut
-           ( acc,
-             Var init,
-             Mut
-               ( cursor,
-                 pint t 0,
-                 Seq
-                   [
-                     While (inside, Seq [ step (); If (inside, step (), unit) ]);
-                     If
-                       ( pcmp t Gt (Var cursor) (Var length),
-                         Set
-                           ( refused,
-                             to_int t
-                               (pop t Sub
-                                  (pop t Sub (Var cursor) (Var length))
-                                  (pint t 1)) ),
-                         unit );
-                     Var acc;
-                   ] ) ) ))
+         lets
+           (if known = 0 then []
+            else [ (last, pop t Sub (Var length) (pint t known)) ])
+           (Mut
+              ( acc,
+                Var init,
+                Mut
+                  ( cursor,
+                    pint t 0,
+                    Seq
+                      [
+                        While
+                          (inside, Seq [ step (); If (inside, step (), unit) ]);
+                        If (pcmp t Gt (Var cursor) (Var length), past, short);
+                        Var acc;
+                      ] ) )) ))
 
 let seq (t : Target.t) c =
   if t.mutable_locals then seq_unboxed t c else seq_boxed t c

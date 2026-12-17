@@ -278,6 +278,28 @@ let int64_wrap (x:Prims.int) : P.int64 = P.pow2_64 (); x % 18446744073709551616
 let int64_logxor (a b:P.int64) : P.int64 = U.logxor #64 a b
 [@@"opaque_to_smt"]
 let int64_shift_right (a:P.int64) (k:nat{k < 64}) : P.int64 = int64_wrap (P.signed64 a / pow2 k)
+
+(* The high half of a sign-extended 32-bit word, shifted down
+   arithmetically and masked to 16 bits, is the high half of the word: the
+   mask clears what the shift brings down from the sign. The OxCaml walk
+   reads a 16-bit field so from a signed 32-bit load. *)
+let int64_shift_right_int32_high (x:P.int32)
+  : Lemma (P.int64_logand (int64_shift_right (P.int64_of_int32 x) 16) 65535 == x / 65536)
+          [SMTPat (P.int64_logand (int64_shift_right (P.int64_of_int32 x) 16) 65535)]
+  = let w = P.int64_of_int32 x in
+    reveal_opaque (`%int64_shift_right) (int64_shift_right w 16);
+    P.pow2_64 ();
+    assert_norm (pow2 16 == 65536 /\ pow2 32 == 4294967296);
+    P.int64_mask (int64_shift_right w 16) 16;
+    M.small_mod (x / 65536) 65536;
+    if x >= 2147483648 then begin
+      M.lemma_div_plus x (-65536) 65536;
+      M.lemma_mod_plus (x / 65536 - 65536) 1 18446744073709551616;
+      M.small_mod (x / 65536 - 65536 + 18446744073709551616) 18446744073709551616;
+      M.lemma_mod_plus (x / 65536) 281474976710655 65536
+    end
+    else M.small_mod (x / 65536) 18446744073709551616
+
 let int64_div (a b:P.int64) : Pure P.int64 (requires b <> 0) (ensures fun _ -> True) =
   P.pow2_64 (); int64_wrap (tdiv (P.signed64 a) (P.signed64 b))
 let int64_rem (a b:P.int64) : Pure P.int64 (requires b <> 0) (ensures fun _ -> True) =

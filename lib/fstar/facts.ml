@@ -48,7 +48,8 @@ let pow2_minus_1 n =
 (* [x] with a signed load that [bits] low bits of its value come from
    read as an unsigned one: a mask of no more bits than the load reads,
    alone or after a shift, keeps none of its sign, as the OxCaml walk
-   reads a narrow field from a wider load. *)
+   reads a narrow field from a wider load. Under such a mask an arithmetic
+   shift of that load is a logical one. *)
 let rec unsign ~bits (x : Ir.t) : Ir.t =
   match x with
   | Load ({ sign = Signed; width; _ } as l) when bits <= 8 * bytes_of width ->
@@ -56,6 +57,10 @@ let rec unsign ~bits (x : Ir.t) : Ir.t =
   | Conv ({ e; _ } as c) -> Conv { c with e = unsign ~bits e }
   | Op (r, Shr, y, (Int (_, s) as k)) ->
       Op (r, Shr, unsign ~bits:(bits + Int64.to_int s) y, k)
+  | Op (r, Sar, y, (Int (_, s) as k)) -> (
+      match unsign ~bits:(bits + Int64.to_int s) y with
+      | y' when y' == y -> x
+      | y' -> Op (r, Shr, y', k))
   | x -> x
 
 (* [x], each variable read as the value it was bound to. *)
