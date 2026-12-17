@@ -154,47 +154,44 @@ make bench-apps-rust      # needs cargo; fetches the crates the first time
 Instructions / cycles per item, the median of five runs of `make
 bench-apps-count BENCH_SWITCHES=oxcaml:5.4.0-ox9 BENCH_APPS_COUNT=1000000`,
 on inputs of 1,000,000 items. The host is an ARM64 Mac (Apple M5 Max, 18
-cores), and its load average stayed between 5 and 23. The OCaml rows build
-with OCaml 5.4.1 and `-inline 50` and with OxCaml 5.4.0+ox (switch
+cores), and its load average stayed between 1.7 and 7.4 before and after
+each run, with no other build, prover or benchmark running. The OCaml rows
+build with OCaml 5.4.1 and `-inline 50` and with OxCaml 5.4.0+ox (switch
 `5.4.0-ox9`) and `-O4`, each on every unit as [the sweep](#compiler-flags)
 picks them. The Rust rows build with rustc 1.94.1 and the crates
-`cargo/Cargo.lock` pins. OCaml with flambda is not
-counted. `bench/count.sh` runs the row alone
-with 1 and with 21 timed passes, each after the warm-up pass, and divides the
-difference by 20 passes, which cancels starting the process, the input read,
-the output allocation and the warm-up pass; it fails unless both runs print
-the row's `RESULT` line with the same result and the counters read some
-instructions. The cycles move with the load and the core a row lands on, the
-instructions do not.
+`cargo/Cargo.lock` pins. OCaml with flambda is not counted. `bench/count.sh`
+runs the row alone with 1 and with 21 timed passes, each after the warm-up
+pass, and divides the difference by 20 passes, which cancels starting the
+process, the input read, the output allocation and the warm-up pass; it
+fails unless both runs print the row's `RESULT` line with the same result
+and the counters read some instructions. The cycles move with the load and
+the core a row lands on, the instructions do not.
 
 | Row | routing | gateway | frame_loss | routing_write | gateway_write |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| wire.rust | 26.1 / 11.2 | 459 / 133 | 6.2 / 14.1 | 41.4 / 17.6 | 321 / 61.2 |
-| spacepackets 0.19 | 22.1 / 11.4 | - | - | 42.7 / 16.4 | - |
-| ccsds_primary_header 0.15 | 22.0 / 11.2 | - | - | 40.3 / 16.4 | - |
-| gaia-ccsds-c2a 1.2 | 19.0 / 10.3 | - | - | 43.3 / 17.1 | - |
-| chronus-gateway 1.0.0-rc.1 + spacepackets 0.19 | - | 357 / 131 | 6.2 / 15.5 | - | 355 / 61.7 |
-| wire.ocaml, OxCaml target | 34.6 / 12.3 | 629 / 191 | 3.5 / 13.3 | 80.0 / 18.8 | 580 / 73.9 |
-| wire.ocaml, OCaml | 89.1 / 21.4 | 1093 / 204 | 24.2 / 10.9 | 170 / 31.3 | 1600 / 214 |
-| Wire.Codec, OxCaml | 255 / 32.3 | 2791 / 430 | 505 / 250 | 484 / 67.3 | 5080 / 744 |
-| Wire.Codec, OCaml | 312 / 42.8 | 3043 / 512 | 765 / 433 | 555 / 82.9 | 6034 / 954 |
+| wire.rust | 26.0 / 11.3 | 457 / 128 | 5.7 / 15.2 | 41.1 / 16.3 | 321 / 61.1 |
+| spacepackets 0.19 | 22.0 / 11.3 | - | - | 43.3 / 17.8 | - |
+| ccsds_primary_header 0.15 | 22.0 / 11.3 | - | - | 40.0 / 15.8 | - |
+| gaia-ccsds-c2a 1.2 | 19.0 / 10.3 | - | - | 43.0 / 17.0 | - |
+| chronus-gateway 1.0.0-rc.1 + spacepackets 0.19 | - | 355 / 128 | 5.5 / 14.6 | - | 352 / 60.3 |
+| wire.ocaml, OxCaml target | 34.5 / 11.6 | 628 / 190 | 3.6 / 15.1 | 80.1 / 18.3 | 579 / 62.9 |
+| wire.ocaml, OCaml | 89.0 / 19.9 | 1091 / 193 | 24.1 / 26.0 | 169 / 28.0 | 1604 / 178 |
+| Wire.Codec, OxCaml | 255 / 30.9 | 2792 / 397 | 503 / 264 | 483 / 60.9 | 5076 / 677 |
+| Wire.Codec, OCaml | 312 / 37.9 | 3039 / 483 | 763 / 534 | 554 / 77.3 | 6029 / 902 |
 
-The `frame_loss` cell of the `wire.ocaml, OCaml` row is the median of three
-counts on 100,000 frames, under a load average of 1.4 to 4.2, once the
-reduction of the OCaml module ran its step in place rather than through a
-closure ([docs/execution.md](../docs/execution.md#generated-code)).
-
-Outside `frame_loss`, the five counts of a row spread over at most 8% of
-its median instructions and 50% of its median cycles. A `frame_loss` row
-spends a few instructions per frame, so its count moves most. The five runs
-of the OxCaml row spread from 3.1 to 5.9, those of `wire.rust` from 5.5 to
-7.9, and those of `chronus-gateway` from 4.1 to 7.9. Each frame's byte lies
-1115 bytes after the last, on a cache line of its own, and the Rust rows and
-the OxCaml row spend 13 to 16 cycles a frame. The OxCaml row reads sixteen
-frames per NEON register (below). Its loop, read from `objdump -d`, is 110
-instructions per 32 frames, 3.44 a frame. Four frames in 32-bit lanes run
-62 per 8 frames, 7.75 a frame, and the scalar loop the generator writes
-without `~simd` 47 per 4 frames, 11.75 a frame.
+Outside `frame_loss`, the five counts of a row spread over at most 4% of its
+median instructions and 44% of its median cycles, but for one count of 123
+cycles on the `gateway_write` row of the OxCaml target, whose other four lie
+between 62.5 and 63.2. A `frame_loss` row spends a few instructions per
+frame, so its count moves most. The five runs of the OxCaml row spread from
+3.4 to 7.0, those of `wire.rust` from 5.6 to 7.9, and those of
+`chronus-gateway` from 4.9 to 5.6. Each frame's byte lies 1115 bytes after
+the last, on a cache line of its own, and the Rust rows and the OxCaml row
+spend 13 to 18 cycles a frame. The OxCaml row reads sixteen frames per NEON
+register (below). Its loop, read from `objdump -d`, is 110 instructions per
+32 frames, 3.44 a frame. Four frames in 32-bit lanes run 62 per 8 frames,
+7.75 a frame, and the scalar loop the generator writes without `~simd` 47
+per 4 frames, 11.75 a frame.
 
 The `routing_write` and `gateway_write` cells of the `wire.ocaml` rows count
 the loops of `bench/apps/loops.ml`, which write each header with `encode` of
@@ -214,15 +211,16 @@ is idle, and the master channel frame count skips one every 1000 frames.
 The released crates are the reference these rows aim to beat. Against the
 crate row with the fewest instructions on each workload, the OxCaml
 `wire.ocaml` row spends 1.6 to 2.0 times the instructions on routing and
-gateway, and 0.6 times on `frame_loss`, where its loop is the reduction's
-SIMD lanes, and on ITCH ([below](#itch-a-market-data-handler-per-message-benchitch)).
-On cycles, the crate rows spend fewer than the OxCaml row on every workload
-but `frame_loss`, where the OxCaml median is the lower and the five counts
-of the rows overlap. The counts below are those of the table above, so a
+gateway, and 0.65 times on `frame_loss`, where its loop is the reduction's
+SIMD lanes, and 0.55 times on ITCH
+([below](#itch-a-market-data-handler-per-message-benchitch)). On cycles, a
+crate row spends fewer than the OxCaml row on every workload. On
+`frame_loss` the medians are 14.6 for `chronus-gateway` and 15.1 for the
+OxCaml row, and the five counts of the two rows overlap; on `gateway_write`
+they are 60.3 and 62.9. The counts below are those of the table above, so a
 change of a few instructions per item is read from the loop, not from the
-count. The loop
-lengths are read from `objdump -d` of the binaries that run counts,
-`_build/oxcaml/default/bench/apps/bench.exe` (`-O4`) and
+count. The loop lengths are read from `objdump -d` of the binaries that run
+counts, `_build/oxcaml/default/bench/apps/bench.exe` (`-O4`) and
 `bench/apps/cargo/target/release/wire-bench-apps`, with the Rust rebuilt
 once with line tables (`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`, the
 same code) to find each row's inlined loop. A loop length counts the
@@ -230,11 +228,11 @@ instructions on the path a well-formed item takes:
 
 | Workload | Crate row | Instructions per item, crate / OxCaml | Loop, crate / OxCaml |
 | --- | --- | ---: | ---: |
-| `routing` | `gaia-ccsds-c2a` 1.2 | 19.0 / 34.6 | 19 / 33 and 36 by turns |
-| `routing_write` | `ccsds_primary_header` 0.15 | 40.3 / 80.0 | 40 / 80 |
-| `gateway` | `chronus-gateway` + `spacepackets` | 357 / 629 per frame | 22 / 39 per packet |
-| `gateway_write` | `chronus-gateway` + `spacepackets` | 355 / 580 per frame | 21 / 34 per packet |
-| `frame_loss` | `chronus-gateway` | 6.2 / 3.5 | about 6 / 3.44 |
+| `routing` | `gaia-ccsds-c2a` 1.2 | 19.0 / 34.5 | 19 / 33 and 36 by turns |
+| `routing_write` | `ccsds_primary_header` 0.15 | 40.0 / 80.1 | 40 / 80 |
+| `gateway` | `chronus-gateway` + `spacepackets` | 355 / 628 per frame | 22 / 39 per packet |
+| `gateway_write` | `chronus-gateway` + `spacepackets` | 352 / 579 per frame | 21 / 34 per packet |
+| `frame_loss` | `chronus-gateway` | 5.5 / 3.6 | 5.5 / 3.44 |
 
 Each instruction the OxCaml loop runs beyond the crate's falls in one of
 four kinds: what `Wire_ocaml` generates, what the harness writes, what the
@@ -264,11 +262,12 @@ register with `Vec.gather8`, compares each with the lane before
 subtracts the comparison's mask from a lane accumulator, summed once per
 block of 255 registers. That loop runs 3.44 instructions a frame against
 7.75 for four frames in 32-bit lanes and 11.75 for the scalar loop over the
-fold's walk, below the generated Rust's loop and the crate's, which spend
-one byte load per frame and the compare, the increment and the advance
-around it. Two thirds of the lane loop is the strided loads and their lane
-inserts, which a load into a lane that advances its address (`ld1 {v.b}[k],
-[x], x`) would fuse, and OxCaml has no builtin for it.
+fold's walk, below the generated Rust's loop and the crate's, which LLVM
+compiles alike: 11 instructions per 2 frames, 5.5 a frame, one byte load per
+frame and the compare, the increment and the advance around it. Two thirds
+of the lane loop is the strided loads and their lane inserts, which a load
+into a lane that advances its address (`ld1 {v.b}[k], [x], x`) would fuse,
+and OxCaml has no builtin for it.
 
 On routing, LLVM reads `gaia-ccsds-c2a`'s `PrimaryHeader` with two `ldrb`
 for the APID and one `ldrh` and `rev16` for the data length. The APID has
@@ -280,7 +279,7 @@ count's `int array` store. It polls for a safepoint every second packet. The
 chain from one packet's offset to the next is five dependent instructions
 in `gaia-ccsds-c2a` (`add`, `ldrh`, `rev16`, `add`, `add`). In OxCaml it is
 six (`add`, `ldursw`, `rev`, `and #0xffff`, `add`, `add`), on an untagged
-offset. The cycles are close, 12.4 per packet against 10.3. `spacepackets`
+offset. The cycles are close, 11.6 per packet against 10.3. `spacepackets`
 and `ccsds_primary_header` compile to the same loop of 22 instructions. It
 reads the data length with `ldrh`, `rev` and `lsr`, six instructions on the
 same chain, and merges a 32-bit load with that 16-bit one by `orr` for the
@@ -406,47 +405,62 @@ passes, so the stamped pass cancels and its instructions are the handler's.
 Measured on the ARM64 macOS host of the tables above. The latency is that
 of 10M messages and 21 timed passes, each row in a process of its own, in
 one run of `make bench-apps-rust BENCH_SWITCHES=oxcaml:5.4.0-ox9` under a
-load average of 11 to 16. The instructions and cycles per message are those
+load average of 1.4 to 3.1. The instructions and cycles per message are those
 `bench/count.sh` gives on 1M messages, in the five counts of the application
 table (`make bench-apps-count`). OCaml with flambda is not measured.
 
 | Row | median ns | p99 ns | p99.9 ns | best CPU ns/message (throughput) | instructions / cycles per message |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| wire.rust | 41 | 84 | 167 | 20.8 | 122 / 51.9 |
-| itchy 0.3.4 + wire.rust OUCH | 42 | 125 | 208 | 36.0 | 362 / 99.2 |
-| wire.ocaml, OCaml 5.4.1 | 41 | 125 | 167 | 26.4 | 255 / 143 |
-| wire.ocaml, OxCaml target | 42 | 416 | 709 | 49.0 | 201 / 191 |
-| Wire.Codec, OCaml 5.4.1 | 83 | 250 | 375 | 225 | 4962 / 1204 |
-| Wire.Codec, OxCaml | 125 | 459 | 875 | 194 | 4598 / 1099 |
+| wire.rust | 0 | 42 | 42 | 12.6 | 122 / 47.2 |
+| itchy 0.3.4 + wire.rust OUCH | 0 | 42 | 42 | 21.0 | 361 / 83.5 |
+| wire.ocaml, OCaml 5.4.1 | 41 | 84 | 125 | 24.7 | 254 / 101 |
+| wire.ocaml, OxCaml target | 42 | 125 | 209 | 27.4 | 201 / 119 |
+| Wire.Codec, OCaml 5.4.1 | 42 | 208 | 250 | 202 | 5205 / 889 |
+| Wire.Codec, OxCaml | 42 | 167 | 250 | 195 | 4702 / 935 |
 
 Every row gave `messages=10000000 events=6 live=29998
 book=1054d269ccb98f54 orders=151232 out=0dcfd2997b34bf1b trades=200292
 volume=73139011` on the 10M messages, and `messages=1000000 events=6
 live=27122 book=37dc572f5cb3a809 orders=15270 out=3a9780dc208a9849
-trades=20065 volume=7314430` on the 1M messages counted. The OxCaml row's
-instructions and cycles are those of its fold handing each case a view made
-once a call ([docs/execution.md](../docs/execution.md#generated-code)),
-counted five times interleaved with the fold that allocated the view of each
-message, 209.6 / 189.2, at a load average of 15 to 24; its other columns are
-those of the allocating fold. At a load average of 28 to 46, twelve latency
-runs of each, interleaved, did not separate the two folds' p99 nor p99.9. The clock's floor
-read 0 on every row but `itchy`'s, 41 ns there. A median of 41 or 42 ns is
-one tick. The generated Rust, `itchy` and the generated OCaml on both
-compilers turn the median message around within one tick, under the 100 ns
-of the reference. `Wire.Codec` takes two ticks on OCaml 5.4.1 and three on
-OxCaml. The maxima (19 µs to 1.7 ms per row) and the means they pull up (28
-to 127 ns) are not reported here.
+trades=20065 volume=7314430` on the 1M messages counted. The clock's floor
+read 0 on every row. A median of 41 or 42 ns is one tick. A median of 0
+means that the two stamps around most messages read the same tick: the
+generated Rust and `itchy` handle the median message between two ticks of
+the clock, and the generated OCaml on both compilers and `Wire.Codec` across
+one, under the 100 ns of the reference. The maxima (21 to 145 µs per row)
+and the means they pull up (15 to 42 ns) are not reported here.
 
 The generated Rust spends 3.0 times fewer instructions per message than
 `itchy`, which copies each 8 KiB of the stream into its own buffer, parses
 with nom, builds a `Message` of 72 bytes and validates each alpha field as
 UTF-8. The generated OCaml spends 2.1 times the generated Rust's
-instructions on OCaml 5.4.1 and 1.6 times on OxCaml. `Wire.Codec` spends 38
-to 41 times as many: `View.get`
+instructions on OCaml 5.4.1 and 1.65 times on OxCaml. `Wire.Codec` spends 39
+to 43 times as many: `View.get`
 of a union decodes the case into an OCaml record, its stock a fresh string
 and its order reference a boxed `int64`, where the generated module's
-accessors read the view in place. On OxCaml the generated module spends
-0.56 times the instructions of `itchy`.
+accessors read the view in place. Against `itchy`, the generated module
+spends 0.55 times the instructions and 1.4 times the cycles on OxCaml, and
+0.70 times the instructions and 1.2 times the cycles on OCaml 5.4.1: the
+OxCaml row runs fewer instructions than the OCaml one and more cycles, 119
+against 101.
+
+The extra cycles are the stores'. OCaml 5's memory model orders a store to a
+mutable field or an array element after the loads before it. On arm64,
+OxCaml 5.4.0+ox emits that as a `dmb ishld` before the `str`, where OCaml
+5.4.1 on macOS emits a store-release `stlr`
+([ocaml/ocaml#14074](https://github.com/ocaml/ocaml/pull/14074); for OxCaml,
+the draft [oxcaml/oxcaml#7790](https://github.com/oxcaml/oxcaml/pull/7790)).
+A `dmb ishld` holds every later load until the earlier ones complete, so a
+store into the book, after probes that miss the cache, keeps the next
+message's loads from overlapping them. Counted as above on copies of the
+binaries, five runs each, interleaved, at a load average of 2.3 to 3.3, the
+OxCaml row spends 120.6 cycles per message; with each `dmb ishld; str`
+rewritten to `add x16; stlr`, the same number of instructions, 98.9; with the
+barriers removed, 67.5. The OCaml 5.4.1 row spends 104.5, and 76.4 with its
+`stlr` made plain stores. One of the stores is the generated fold's, the
+view's offset, once a message
+([docs/execution.md](../docs/execution.md#generated-code)); the others are
+the harness's, into the book's arrays and the handler's counters.
 
 ## Cross-language headers (`bench/rust/`)
 
@@ -797,8 +811,8 @@ row of `make bench-rust` spent 94.4 instructions per packet on
 
 Measured with the default 1,000,000 packets and 21 timed passes, each row
 in a process of its own. The host is an Apple M5 Max (18 cores, 128 GiB,
-macOS 27.3) shared with other work, at a load average of 8 to 11 before and
-after the run. The CPU time
+macOS 27.3) shared with other work, at a load average of 2.7 to 6.8 before
+and after the run. The CPU time
 leaves out the time a row waited descheduled, not the caches and predictors
 other processes share; compare rows of one run. OCaml 5.4.1 (`-inline 50`),
 OCaml 5.4.1 with flambda (`-O2`) and OxCaml 5.4.0+ox (`-O4`) with dune's
@@ -809,24 +823,24 @@ CPU time.
 
 | Row | CPU ns/packet, best | median | Mpackets/s, best |
 | --- | ---: | ---: | ---: |
-| wire.rust, linked headers | 16.70 | 17.67 | 59.9 |
-| wire.rust scanner, selected outputs | 17.53 | 18.81 | 57.0 |
-| smoltcp 0.14 | 17.99 | 19.25 | 55.6 |
-| pnet_packet 0.35 | 20.40 | 21.93 | 49.0 |
-| wire.ocaml fold, selected fields, OxCaml | 39.76 | 44.56 | 25.2 |
-| wire.ocaml fold, selected fields, OCaml flambda | 42.38 | 43.75 | 23.6 |
-| wire.ocaml View.check/view, linked headers, OxCaml | 49.52 | 57.25 | 20.2 |
-| wire.ocaml check/view, accessors, OxCaml | 52.83 | 57.05 | 18.9 |
-| wire.ocaml View.check/view, linked headers, OCaml | 56.05 | 57.11 | 17.8 |
-| wire.ocaml check/view, accessors, OCaml | 61.36 | 66.37 | 16.3 |
-| etherparse 0.21, lax | 63.37 | 66.70 | 15.8 |
-| wire.ocaml View.check/view, linked headers, OCaml flambda | 69.71 | 74.61 | 14.3 |
-| EverParse C, default visitor | 71.15 | 90.37 | 14.1 |
-| wire.ocaml check/view, accessors, OCaml flambda | 73.97 | 83.04 | 13.5 |
-| wire.ocaml fold, selected fields, OCaml | 76.87 | 81.25 | 13.0 |
-| Wire.Codec capture decode, OCaml | 413.23 | 428.43 | 2.4 |
-| Wire.Codec capture decode, OxCaml | 441.59 | 479.64 | 2.3 |
-| Wire.Codec capture decode, OCaml flambda | 459.38 | 480.91 | 2.2 |
+| pnet_packet 0.35 | 13.64 | 13.80 | 73.3 |
+| wire.rust, linked headers | 13.76 | 13.88 | 72.7 |
+| wire.rust scanner, selected outputs | 13.97 | 14.17 | 71.6 |
+| smoltcp 0.14 | 14.05 | 14.21 | 71.2 |
+| wire.ocaml fold, selected fields, OxCaml | 29.26 | 29.55 | 34.2 |
+| wire.ocaml View.check/view, linked headers, OxCaml | 35.84 | 36.56 | 27.9 |
+| wire.ocaml fold, selected fields, OCaml flambda | 36.59 | 37.11 | 27.3 |
+| wire.ocaml check/view, accessors, OxCaml | 39.48 | 39.80 | 25.3 |
+| EverParse C, default visitor | 41.23 | 43.64 | 24.3 |
+| etherparse 0.21, lax | 41.34 | 47.51 | 24.2 |
+| wire.ocaml View.check/view, linked headers, OCaml | 50.04 | 51.00 | 20.0 |
+| wire.ocaml View.check/view, linked headers, OCaml flambda | 52.22 | 53.14 | 19.1 |
+| wire.ocaml check/view, accessors, OCaml | 55.00 | 65.66 | 18.2 |
+| wire.ocaml check/view, accessors, OCaml flambda | 55.03 | 55.75 | 18.2 |
+| wire.ocaml fold, selected fields, OCaml | 66.67 | 67.76 | 15.0 |
+| Wire.Codec capture decode, OxCaml | 361.77 | 364.80 | 2.8 |
+| Wire.Codec capture decode, OCaml | 386.14 | 390.91 | 2.6 |
+| Wire.Codec capture decode, OCaml flambda | 413.26 | 418.03 | 2.4 |
 
 Every row counted 342,506 flows and gave checksum `3901415651386128532`.
 
@@ -844,23 +858,24 @@ sh bench/count.sh 1000000 ROW wire-bench-flow-parse _build/bench-flow/mawi.pcap 
 ```
 
 Counted on the machine above, five times each row, the median, at a load
-average of 7 to 14 before and after each of the five runs. Parse is the row
+average of 1.4 to 3.8 before and after each of the five runs, with no other
+build, prover or benchmark running. Parse is the row
 on `mawi parse`, which folds its keys instead of counting them; table is the
 row on `mawi` less its parse.
 
 | Row | Total | Parse | Table | Cycles, total | Cycles, parse |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| wire.rust scanner, selected outputs | 113.1 | 70.3 | 42.8 | 83.8 | 23.6 |
-| wire.rust, linked headers | 109.1 | 65.7 | 43.4 | 78.7 | 23.5 |
-| pnet_packet 0.35 | 108.8 | 66.8 | 42.0 | 78.5 | 23.1 |
-| smoltcp 0.14 | 110.1 | 62.8 | 47.3 | 81.4 | 23.7 |
-| etherparse 0.21, lax | 473.4 | 433.9 | 39.5 | 263.6 | 88.8 |
-| wire.ocaml View, OxCaml | 306.8 | 226.3 | 80.5 | 231.3 | 54.0 |
-| Wire.Codec, OxCaml | 8286.9 | 8218.8 | 68.1 | 1787.2 | 1472.9 |
-| wire.ocaml View, OCaml flambda | 418.4 | 318.5 | 99.9 | 311.5 | 67.2 |
-| Wire.Codec, OCaml flambda | 10268.9 | 10164.8 | 104.1 | 1974.6 | 1475.8 |
-| wire.ocaml View, OCaml | 387.8 | 300.7 | 87.1 | 290.0 | 67.1 |
-| Wire.Codec, OCaml | 8901.7 | 8816.0 | 85.7 | 1908.8 | 1534.5 |
+| wire.rust scanner, selected outputs | 112.6 | 70.2 | 42.4 | 62.2 | 22.5 |
+| wire.rust, linked headers | 109.0 | 65.6 | 43.4 | 61.1 | 22.7 |
+| pnet_packet 0.35 | 108.4 | 66.7 | 41.7 | 63.4 | 22.5 |
+| smoltcp 0.14 | 109.7 | 62.7 | 47.0 | 64.9 | 22.3 |
+| etherparse 0.21, lax | 473.0 | 427.6 | 45.4 | 188.3 | 84.3 |
+| wire.ocaml View, OxCaml | 305.7 | 225.4 | 80.3 | 166.0 | 51.5 |
+| Wire.Codec, OxCaml | 8287.0 | 8215.9 | 71.1 | 1699.4 | 1330.0 |
+| wire.ocaml View, OCaml flambda | 417.8 | 318.1 | 99.7 | 237.3 | 63.1 |
+| Wire.Codec, OCaml flambda | 10267.2 | 10168.0 | 99.2 | 1852.5 | 1474.8 |
+| wire.ocaml View, OCaml | 386.9 | 300.3 | 86.6 | 229.7 | 61.1 |
+| Wire.Codec, OCaml | 8903.3 | 8814.4 | 88.9 | 1708.1 | 1374.6 |
 
 The parse of the generated fold and of the generated views on every
 compiler is counted in the table of
@@ -868,9 +883,9 @@ compiler is counted in the table of
 
 The table alone is `flow table, keys from an array` less the fold of `keys
 from an array, parse only`. It costs 44.1 instructions per packet in Rust
-(64.0 less 19.9), 101.0 on OCaml flambda (179.6 less 78.6) and 92.7 on
-OCaml (162.3 less 69.6). The five counts of each of these rows spread over
-at most 4.5 instructions.
+(63.9 less 19.8), 99.7 on OCaml flambda (178.4 less 78.7) and 92.6 on
+OCaml (161.3 less 68.7). The five counts of each of these rows spread over
+at most 1.4 instructions.
 
 The OCaml table is what a user writes for the Rust one's `Vec<Slot>`: an
 array of slot records with mutable fields, one checked index per probe, the
@@ -906,8 +921,8 @@ stored flat in its record, an address two words in the order of Rust's
 `[u32; 4]`, the probe a `while` loop over a `let mutable` index in each of
 `add4` and `add6`, indexing plain and checked. The constant is then built
 once per mix with no tag correction, nothing in a slot is tagged and an IPv4
-slot writes 9 words. The table alone costs 76.2 instructions per packet
-(150.4 less 74.2). An array of unboxed records `#{ ... }`, the layout of
+slot writes 9 words. The table alone costs 75.6 instructions per packet
+(149.6 less 74.0). An array of unboxed records `#{ ... }`, the layout of
 Rust's `Vec<Slot>`, read and written through the stdlib's checked array
 primitives declared at any layout, costs 192 instead: reading an element loads its 9 words
 before any is compared, each with its own address, and each bound check
@@ -965,15 +980,15 @@ untags the offset and the length, and the IPv6 key folds 8 words one by one
 where LLVM folds them as vectors. The parse-only counts of each row are in
 the table of [The generated views](#the-generated-views).
 
-`Wire.Codec` spends 8218.8 instructions and 1472.9 cycles per packet on the
-parse on OxCaml. macOS `sample` took 10 s of the parse row, 7901 samples at
-the top of a stack. It puts 26.8% of the time in `Codec_seal` (`apply_fwd`, the
-record constructors, 11.5%), 19.2% in closure application (`caml_apply4`
-15.6%), 16.9% in `Codec_compile` (the optional nested sections and the
-variable-length fields), 11.9% in `Codec_repr` (`read_slot`, the field
-values read again for the constraints, 9.8%), 11.0% in the compiled
-constraint expressions, 7.0% in `Codec_layout` (offsets computed per
-decode) and 7.2% elsewhere. Allocation costs little: 48.3 minor words (386
+`Wire.Codec` spends 8215.9 instructions and 1330.0 cycles per packet on the
+parse on OxCaml. macOS `sample` took 10 s of the parse row, 7519 samples at
+the top of a stack. It puts 26.3% of the time in `Codec_seal` (`apply_fwd`, the
+record constructors, 11.2%), 18.5% in closure application (`caml_apply4`
+15.2%), 18.5% in `Codec_compile` (the optional nested sections and the
+variable-length fields), 12.0% in `Codec_repr` (`read_slot`, the field
+values read again for the constraints, 10.3%), 11.7% in the compiled
+constraint expressions, 6.5% in `Codec_layout` (offsets computed per
+decode) and 6.5% elsewhere. Allocation costs little: 48.3 minor words (386
 bytes) per packet on OCaml 5.4.1, none promoted, and no GC function of the
 runtime reaches 5 samples.
 
@@ -995,26 +1010,24 @@ median of its instructions and of its cycles per packet, in the counts of
 
 | Row, parse only | OCaml | OCaml flambda | OxCaml |
 | --- | ---: | ---: | ---: |
-| check/view, accessors | 355.2 / 67.5 | 345.7 / 66.2 | 253.0 / 57.3 |
-| fold, selected fields | 392.3 / 77.8 | 155.8 / 32.5 | 97.0 / 25.5 |
-| `View.check`, linked headers | 300.7 / 67.1 | 318.5 / 67.2 | 226.3 / 54.0 |
+| check/view, accessors | 355.1 / 66.6 | 345.8 / 65.1 | 253.0 / 50.0 |
+| fold, selected fields | 392.1 / 75.0 | 155.7 / 31.6 | 96.8 / 23.7 |
+| `View.check`, linked headers | 300.3 / 61.1 | 318.1 / 63.1 | 225.4 / 51.5 |
 
-`pnet_packet 0.35` takes 66.8 / 23.1, `smoltcp 0.14` 62.8 / 23.7 and the
-Rust scanner 70.3 / 23.6, counted alike. On OxCaml the fold spends 97.0
-instructions, 1.5 times `pnet_packet`'s, and 25.5 cycles, counted nine times
-interleaved with the fold that walks one frame of the index an iteration,
-106.3 / 25.7, at a load average of 35 to 50. Its nine cycle counts spread
-from 21.7 to 29.5 and overlap those of the crates, so the counts do not
-order them on cycles. In the run of the
-[Results](#results), the fold's best CPU time on `mawi parse` was 5.66 ns
-a packet, `pnet_packet`'s 5.82 and `smoltcp`'s 6.09.
+`pnet_packet 0.35` takes 66.7 / 22.5, `smoltcp 0.14` 62.7 / 22.3 and the
+Rust scanner 70.2 / 22.5, counted alike. On OxCaml the fold spends 96.8
+instructions, 1.45 times `pnet_packet`'s, and 23.7 cycles. Its five cycle
+counts spread from 20.4 to 26.6 and overlap those of the crates, so the
+counts do not order them on cycles. In the run of the
+[Results](#results), the fold's best CPU time on `mawi parse` was 5.40 ns
+a packet, `pnet_packet`'s 5.12 and `smoltcp`'s 5.11.
 
-On OxCaml the views spend 27 instructions more than the linked headers,
+On OxCaml the views spend 28 instructions more than the linked headers,
 and about the same cycles. The check is the walk of the fold on `int64#`,
 and each accessor's tests read `int64#` too: a bitfield through its word
 with one masked test, fields sharing a 64-bit word from one load of it, and
 a span and the record after it with one bound test. They spend 156
-instructions and 32 cycles more than the fold. The fold's loop over the
+instructions and 26 cycles more than the fold. The fold's loop over the
 index walks two frames an iteration and inlines every cut of its walk
 ([docs/execution.md](../docs/execution.md#generated-code)). What the views pay per IPv4 TCP packet, read in
 the disassembly, includes the re-read by design (the EtherType again for `ipv4`,
@@ -1061,18 +1074,18 @@ keys, `4332859610784037926`).
 
 Measured on the machine above. The ns columns are the best CPU time per
 packet of 21 passes, in one run of `make bench-flow-swap` at a load average
-of 8 to 10. The other columns are `bench/count.sh` per packet, the median of
+of 2.2 to 2.7. The other columns are `bench/count.sh` per packet, the median of
 the five counts of [Instructions per packet](#instructions-per-packet):
 
 | Row | ns | ns, parse | Instructions | Instructions, parse | Cycles | Cycles, parse |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| swap=interpreted, OCaml 5.4.1 | 105.4 | 29.0 | 810.7 | 744.7 | 450.5 | 129.4 |
-| swap=generated, OCaml 5.4.1 | 78.0 | 14.1 | 326.6 | 258.9 | 261.7 | 53.9 |
-| swap=interpreted, OCaml 5.4.1 flambda | 99.1 | 31.9 | 924.2 | 847.6 | 474.8 | 132.7 |
-| swap=generated, OCaml 5.4.1 flambda | 58.4 | 13.8 | 347.4 | 272.5 | 244.9 | 57.2 |
-| swap=interpreted, OxCaml | 113.4 | 28.1 | 839.9 | 788.8 | 407.8 | 125.3 |
-| swap=generated, OxCaml | 41.1 | 11.0 | 258.7 | 202.6 | 198.9 | 50.8 |
-| smoltcp 0.14, IPv4 flows | 17.7 | 5.2 | 81.8 | 56.0 | 65.5 | 21.2 |
+| swap=interpreted, OCaml 5.4.1 | 75.9 | 26.7 | 809.5 | 743.9 | 353.5 | 115.1 |
+| swap=generated, OCaml 5.4.1 | 42.7 | 12.5 | 324.5 | 258.8 | 196.6 | 54.7 |
+| swap=interpreted, OCaml 5.4.1 flambda | 80.6 | 29.9 | 922.7 | 847.1 | 370.8 | 130.4 |
+| swap=generated, OCaml 5.4.1 flambda | 44.2 | 12.7 | 346.9 | 271.6 | 202.1 | 56.6 |
+| swap=interpreted, OxCaml | 65.3 | 26.9 | 837.6 | 787.8 | 299.0 | 117.0 |
+| swap=generated, OxCaml | 31.5 | 10.2 | 257.8 | 202.4 | 143.7 | 45.5 |
+| smoltcp 0.14, IPv4 flows | 11.2 | 4.6 | 81.5 | 55.9 | 53.0 | 20.7 |
 
 ## Compiler flags
 
