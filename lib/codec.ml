@@ -1476,22 +1476,17 @@ module View = struct
   let[@inline] window v =
     Input_end.narrow (Input_end.of_bytes v.buf) (stop_of v)
 
-  (* The parameters [v] was checked with, which place and gate its layers. *)
-  let rt_of v =
-    match env_of v with Some env -> runtime ~env () | None -> no_runtime
-
-  let[@inline never] sub_window v e =
-    let o, input_end = enter_window (rt_of v) e.lsub (window v) v.buf v.off in
+  let[@inline never] sub_window rt v e =
+    let o, input_end = enter_window rt e.lsub (window v) v.buf v.off in
     if o < 0 then None
     else
       let ext = Ext { env = None; stop = Input_end.to_int input_end } in
       Some { codec = e.lheld; buf = v.buf; off = o; ext }
 
-  (* The view of the record of one sub [s] under [v], in [v]'s window or the
-     region [s] gives it, as [enter_window] places it. *)
-  let sub_one v held s =
-    let rt = rt_of v in
-    let o = enter rt s v.buf v.off in
+  (* The view of the record of one sub [s] at [o] under [v], in [v]'s window
+     or the region [s] gives it, its size read with [rt], as [enter_window]
+     places it. *)
+  let[@inline] sub_at rt v held s o =
     if o < 0 then None
     else
       let input_end = window v in
@@ -1509,15 +1504,26 @@ module View = struct
         in
         Some { codec = held; buf = v.buf; off = o; ext }
 
+  let sub_one v held s = sub_at no_runtime v held s (enter s v.buf v.off)
+
+  (* The layer [e] under a view checked with the parameters [env], which place,
+     gate and size it. *)
+  let[@inline never] sub_env env v e =
+    let rt = runtime ~env () in
+    match e.lsub with
+    | One s -> sub_at rt v e.lheld s (enter_with rt s v.buf v.off)
+    | Chain _ -> sub_window rt v e
+
   let sub v l =
     let e = layer_entry v.codec l in
     match (v.ext, e.lsub) with
     | Whole, _ when not e.lregion ->
-        let o = sub_bytes no_runtime e.lsub v.buf v.off in
+        let o = sub_bytes e.lsub v.buf v.off in
         if o < 0 then None
         else Some { codec = e.lheld; buf = v.buf; off = o; ext = Whole }
+    | Ext { env = Some env; _ }, _ -> sub_env env v e
     | _, One s -> sub_one v e.lheld s
-    | _, Chain _ -> sub_window v e
+    | _, Chain _ -> sub_window no_runtime v e
 
   (* {2 Fields} *)
 
@@ -1542,7 +1548,7 @@ module View = struct
           rd =
             Get
               (fun buf r ->
-                let o = sub_bytes no_runtime l buf r in
+                let o = sub_bytes l buf r in
                 if o < 0 then None else Some (Codec_view.read inner.rd buf o));
           rd_env =
             (if e.lregion || Option.is_some inner.rd_env || codec.n_params > 0
@@ -1568,7 +1574,10 @@ module View = struct
     | Resolved e when e.ecodec == codec -> e.erf
     | _ -> resolved_slow codec d
 
-  let[@inline never] get_env rd v = rd (rt_of v) (window v) v.buf v.off
+  let[@inline never] get_env rd v =
+    match env_of v with
+    | Some env -> rd (runtime ~env ()) (window v) v.buf v.off
+    | None -> rd no_runtime (window v) v.buf v.off
 
   let[@inline] get v d =
     let rf = resolved v.codec d in
