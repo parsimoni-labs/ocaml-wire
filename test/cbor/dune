@@ -5,8 +5,8 @@
 
 (test
  (name test)
- (modules test)
- (libraries wire cbor_modules alcotest fmt re))
+ (modules test test_wire_cbor)
+ (libraries wire wire.cbor cbor_modules alcotest fmt re unix))
 
 (executable
  (name print)

@@ -12,6 +12,6 @@ let () =
       Test_frame_loss.suite;
       Test_maps.suite;
       Test_access.suite;
-      Test_cases.suite;
+      Test_casetypes.suite;
       Test_framed.suite;
     ]

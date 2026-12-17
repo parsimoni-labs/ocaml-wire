@@ -315,7 +315,7 @@
   test_frame_loss
   test_maps
   test_access
-  test_cases
+  test_casetypes
   test_framed
   boxed_loads)
  (libraries

@@ -356,7 +356,7 @@ let test_sized_by () =
   done
 
 let suite =
-  ( "cases",
+  ( "casetypes",
     [
       Alcotest.test_case "views of the cases" `Quick test_views;
       Alcotest.test_case "values of the cases" `Quick test_values;

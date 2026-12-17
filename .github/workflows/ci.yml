@@ -689,16 +689,16 @@ jobs:
       - name: Check the emitter's decisions against the model
         run: opam exec -- make -C proofs/fstar plans
 
-  # verify/ executes the generated scanners and record modules symbolically
-  # and has Z3, the one EverParse ships, prove their reads in bounds and
-  # their answers equal to those of 3d.exe's specification, refuse the
-  # defects planted in mutants (stride_threshold_ox among them, the
-  # positive control of the OxCaml frame loop) and classify every check of
-  # the scanners as needed for safety or for semantics, the OxCaml frame
+  # test/verify/ executes the generated scanners and record modules
+  # symbolically and has Z3, the one EverParse ships, prove their reads in
+  # bounds and their answers equal to those of 3d.exe's specification,
+  # refuse the defects planted in mutants (stride_threshold_ox among them,
+  # the positive control of the OxCaml frame loop) and classify every check
+  # of the scanners as needed for safety or for semantics, the OxCaml frame
   # loop's bounds included. These rules took 6.3 minutes of CPU and 2.1
-  # minutes one at a time (@verify/runtest 334 s of CPU in 108 s,
-  # @verify/classify 45 s in 18 s) on an 18-core machine under a load of 19
-  # to 35; the job runs beside everparse-c, which takes about two hours, so
+  # minutes one at a time (@test/verify/runtest 334 s of CPU in 108 s,
+  # @test/verify/classify 45 s in 18 s) on an 18-core machine under a load
+  # of 19 to 35; the job runs beside everparse-c, which takes about two hours, so
   # it should not lengthen the run. One rule at a time: each runs four
   # Z3 processes, one per core of the runner.
   verify:
@@ -731,6 +731,6 @@ jobs:
       - run: z3 --version
 
       - name: Verify the generated code against 3d.exe
-        run: opam exec -- dune build -j 1 @verify/runtest @verify/classify
+        run: opam exec -- dune build -j 1 @test/verify/runtest @test/verify/classify
         env:
           BUILD_EVERPARSE: 1

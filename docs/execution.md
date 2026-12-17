@@ -769,9 +769,9 @@ too, on acceptance, the bytes consumed and their top-level integer members.
 On OxCaml the scanners hold integers as `int64_u`; the
 paranoid profile checks each of their loads too, on the full 64-bit index.
 
-With `BUILD_EVERPARSE=1` and z3, `verify/` executes the packet-stack
+With `BUILD_EVERPARSE=1` and z3, `test/verify/` executes the packet-stack
 scanner symbolically and has Z3 prove every unchecked read in bounds and,
-in `@verify/equivalence`, every answer equal to the EverParse
+in `@test/verify/equivalence`, every answer equal to the EverParse
 specification's. It also shows that the scanner makes no check it could do
 without. Each check is taken out in turn, and the code without it must read
 out of bounds or raise on some input (the check is needed for safety), or
@@ -781,7 +781,7 @@ the loop has bounded, answer accept or reject;
 `fold_step_frames`, given any arguments, answers whether it raises
 `Invalid_argument`, as its argument checks decide. Runtest
 classifies every check of these three on OCaml, and fails if one is
-redundant or undecided, or if it finds none. `@verify/classify` does the
+redundant or undecided, or if it finds none. `@test/verify/classify` does the
 same on OxCaml for `fold_step` and `fold_step_index_frame`; the argument checks
 of the OxCaml frame loop, written by the same code as on OCaml, are not
 classified there. The classifier does not show that a loop ends, so

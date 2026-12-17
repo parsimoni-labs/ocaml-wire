@@ -12,10 +12,10 @@ EverParse and is outside the dune build.
 make -C proofs/fstar verify        # the model and its theorems
 make -C proofs/fstar -j4 defects   # past defects and mutants are refused
 make -C proofs/fstar plans         # the planner decides as the model does
-make -C proofs/fstar check-extract # plans/extracted is the model
+make -C proofs/fstar check-extract # scripts/fstar-plans/extracted is the model
 ```
 
-`make plans` builds `plans/plans.exe`, which takes the plans
+`make plans` builds `scripts/fstar-plans/plans.exe`, which takes the plans
 `Wire_gen.Plan` makes of the sampled codecs of the differential fuzzer,
 its structured scan cases, the `Defect.PrefixWrap` codec, the packet stack
 of `examples/net` and the `huge`, `deep` and `nested` schemas of
@@ -27,8 +27,8 @@ of `examples/net` and the `huge`, `deep` and `nested` schemas of
   them bind (`Wire_gen.Plan.live`), each on two readings of each run of
   optional fields: one that may run no case, one where a case always
   runs. F* evaluates it on the plans up to the packet stack; plans.exe
-  evaluates it, as F* extracts it (`plans/extracted`, over exact integers
-  instead of zarith), on all.
+  evaluates it, as F* extracts it (`scripts/fstar-plans/extracted`, over
+  exact integers instead of zarith), on all.
 - Every tree `Wire_gen.Plan.decide` makes of a run of optional fields
   `Wire_gen.Plan.gates` finds, read over the atoms of their conditions,
   runs the first case whose condition the tests on its path decide holds,

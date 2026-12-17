@@ -33,7 +33,7 @@
  (files ../ocaml/test_value_module.{ml,mli}))
 
 (copy_files
- (files ../ocaml/test_cases.{ml,mli}))
+ (files ../ocaml/test_casetypes.{ml,mli}))
 
 (copy_files
  (files ../ocaml/test_framed.{ml,mli}))
@@ -391,7 +391,7 @@
   test_frame_loss
   test_maps
   test_access
-  test_cases
+  test_casetypes
   test_framed
   g_ipv4
   g_ipv4_record

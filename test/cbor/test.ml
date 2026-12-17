@@ -370,4 +370,4 @@ let suite =
         Alcotest.test_case "write clash" `Quick test_write_clash;
       ] )
 
-let () = Alcotest.run "wire-cbor" [ suite ]
+let () = Alcotest.run "wire-cbor" [ suite; Test_wire_cbor.suite ]

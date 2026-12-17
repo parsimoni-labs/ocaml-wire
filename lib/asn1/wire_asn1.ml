@@ -26,7 +26,12 @@ let environment exe =
   | Some h when h <> "" -> Unix.environment ()
   | _ ->
       let home = Filename.dirname (Filename.dirname exe) in
-      Array.append [| "EVERPARSE_HOME=" ^ home |] (Unix.environment ())
+      let others =
+        List.filter
+          (fun v -> not (String.starts_with ~prefix:"EVERPARSE_HOME=" v))
+          (Array.to_list (Unix.environment ()))
+      in
+      Array.of_list (("EVERPARSE_HOME=" ^ home) :: others)
 
 (* The F* everparse-asn1 runs ([resolve_fstar_exe] in everparse-asn1/Main.ml),
    handed through Wire_3d's script, which raises Custard's budget for the C
