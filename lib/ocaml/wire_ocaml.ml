@@ -255,7 +255,6 @@ end
 module type S = sig
   include RECORD
 
-  val decode : bytes -> off:int -> (record, Wire.Error.t) result
   val encode : record -> bytes -> off:int -> unit
 end
 
@@ -264,6 +263,7 @@ module type FIXED = sig
 
   val fixed_size : int
   val check : bytes -> off:int -> (t, Wire.Error.t) result
+  val decode : bytes -> off:int -> (record, Wire.Error.t) result
 end
 
 module type VARIABLE = sig
@@ -271,6 +271,7 @@ module type VARIABLE = sig
 
   val min_size : int
   val check : ?len:int -> bytes -> off:int -> (t, Wire.Error.t) result
+  val decode : ?len:int -> bytes -> off:int -> (record, Wire.Error.t) result
 end
 
 module type FOLD = sig

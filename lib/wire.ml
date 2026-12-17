@@ -290,7 +290,10 @@ module Codec = struct
   let env = C.env
   let min_size = C.min_size
   let fixed_size = C.size
-  let decode ?consume ?env c buf ~off = C.decode ?consume ?env c buf off
+
+  let decode ?consume ?env ?len c buf ~off =
+    C.decode ?consume ?env ?len c buf off
+
   let encode ?env c r buf ~off = C.encode ?env c r buf off
   let to_bytes = C.to_bytes
   let to_string = C.to_string

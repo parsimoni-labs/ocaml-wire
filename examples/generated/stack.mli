@@ -422,9 +422,11 @@ val ipv4 : t -> Stack_ipv4.record option
 
 (** {1:values Values} *)
 
-val decode : bytes -> off:int -> (record, Wire_runtime.Error.t) result
-(** [decode buf ~off] is the record at [off] in the bytes from [off] to the end
-    of [buf], or the error {!val-check} answers for them. *)
+val decode :
+  ?len:int -> bytes -> off:int -> (record, Wire_runtime.Error.t) result
+(** [decode ~len buf ~off] is the record at [off] in the [len] bytes there
+    (defaults to the bytes from [off] to the end of [buf]), or the error
+    {!val-check} answers for them: it reads no byte after them. *)
 
 val encode : record -> bytes -> off:int -> unit
 (** [encode r buf ~off] writes [r] at [off] in [buf]. Raises [Invalid_argument]

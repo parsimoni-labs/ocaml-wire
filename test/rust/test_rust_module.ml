@@ -62,7 +62,9 @@ let test_variable () =
   has "pub fn ipv4(&self) -> Option<captured_ipv4::Record<'a>> {";
   has "match (*self).sub_ipv4().0 {";
   has "pub mod captured_ipv4 {";
-  has "pub fn decode(buf: &[u8], off: usize) -> Result<Record<'_>, Error>";
+  has
+    "pub fn decode(buf: &[u8], off: usize, len: usize) -> Result<Record<'_>, \
+     Error>";
   has "    pub ipv4: Option<captured_ipv4::Record<'a>>,"
 
 (* A field that takes the rest of its bytes is what the walk's slice has
@@ -236,7 +238,7 @@ let test_params () =
     "pub fn check(buf: &[u8], off: usize, len: usize, n: u8, total: u16) -> \
      Check<'_> {";
   has "pub fn validate(buf: &[u8], off: usize, len: usize, n: u8, total: u16)";
-  has "pub fn decode(buf: &[u8], off: usize, n: u8, total: u16)";
+  has "pub fn decode(buf: &[u8], off: usize, len: usize, n: u8, total: u16)";
   has "buf: &mut [u8], off: usize, n: u8, total: u16) -> Result<(), Error> {";
   has ", n: u8, total: u16) -> Result<usize, Error> {";
   has "    pub(crate) i2_n: i64,\n    pub(crate) i3_total: i64,\n}";

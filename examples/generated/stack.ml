@@ -1685,12 +1685,14 @@ let[@inline never] rejected (buf : bytes) (off : int) : unit =
   Wire_runtime.Errors.encode_rejected ~name:"EthernetStack"
     (refused buf off ~len:(Bytes.length buf - off))
 
-let decode (buf : bytes) ~(off : int) : (record, Wire_runtime.Error.t) result =
-  match check buf ~off with
+let decode ?len (buf : bytes) ~(off : int) :
+    (record, Wire_runtime.Error.t) result =
+  let len_2 = match len with Some l -> l | None -> Bytes.length buf - off in
+  match check buf ~off ~len:len_2 with
   | Ok v -> (
       match of_view v with
       | Some r -> Ok r
-      | None -> Error (refused buf off ~len:(Bytes.length buf - off)))
+      | None -> Error (refused buf off ~len:len_2))
   | Error e -> Error e
 
 let encode (r : record) (buf : bytes) ~(off : int) : unit =

@@ -768,7 +768,7 @@ let members (target : Target.t) (Decl.T { parts; _ } as d) =
                  ~target ~size ~codec ();
              ])
         @ [
-            Lower_values.decode target plan ~size;
+            Lower_values.decode target plan ~min_size:(min_size d) ~size;
             Lower_values.encode target ~codec ~min_size:(min_size d)
               ~size:(Option.bind parts.walk (fun w -> w.views.size))
               plan;

@@ -1,7 +1,8 @@
 // The validate of a record its window cuts answers the error View.check
-// answers on those bytes; the fields X and x of one record, named x and x_2,
-// each read their own byte; a held record and an optional field answer what
-// decode gives.
+// answers on those bytes, and its decode the same error, reading no byte after
+// the window; the fields X and x of one record, named x and x_2, each read
+// their own byte; a held record and an optional field answer what decode
+// gives.
 
 use schemas::{capture, folded, framed, sized};
 
@@ -16,8 +17,11 @@ fn main() {
         }
         Ok(()) => panic!("validate accepts the window check refuses"),
     }
+    assert_eq!(framed::decode(&buf, 0, 3).err(), framed::validate(&buf, 0, 3).err());
     assert!(framed::check(&buf, 0, 4).is_ok());
     assert!(framed::validate(&buf, 0, 4).is_ok());
+    let r = framed::decode(&buf, 0, 4).expect("the record in its window");
+    assert_eq!((r.size, r.kind), (2, 1));
     // A window the buffer does not hold is the end of input at its offset.
     match framed::validate(&buf, 1, 4) {
         Err(e) => {
@@ -26,6 +30,7 @@ fn main() {
         }
         Ok(()) => panic!("validate accepts a window past the buffer"),
     }
+    assert_eq!(framed::decode(&buf, 1, 4).err(), framed::validate(&buf, 1, 4).err());
     let buf = [1u8, 2, 3, 4];
     let v = folded::check(&buf, 0).get();
     assert_eq!((v.x(), v.x_2(), v.done(), v.done_()), (1, 2, 3, 4));
@@ -40,7 +45,7 @@ fn optional() {
     for (n, body) in [(0x0002_0000u32, Some(&[7u8; 4][..])), (0x0001_0000, None)] {
         let mut b = [7u8; 9];
         b[..4].copy_from_slice(&n.to_be_bytes());
-        let r = sized::decode(&b, 0).expect("the record");
+        let r = sized::decode(&b, 0, b.len()).expect("the record");
         let c = sized::check(&b, 0, b.len());
         assert!(c.is_ok());
         let v = c.get();
@@ -67,7 +72,7 @@ fn held() {
     b[34..36].copy_from_slice(&1234u16.to_be_bytes());
     b[36..38].copy_from_slice(&80u16.to_be_bytes());
     b[46] = 0x50;
-    let r = capture::decode(&b, 0).expect("the frame");
+    let r = capture::decode(&b, 0, b.len()).expect("the frame");
     let c = capture::check(&b, 0, b.len());
     assert!(c.is_ok());
     let v = c.get();

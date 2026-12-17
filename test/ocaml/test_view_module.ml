@@ -394,6 +394,52 @@ let test_tails_values () =
       refused "a note with a zero byte"
         { r with note = Some { T.Tails_note.text = "h\000i" } }
 
+(* A decode in a window reads no byte after it, as [Codec.decode ~len] does:
+   a field to the end ends at the window whatever bytes follow it, and a
+   record whose size runs past the window is the end of input [check ~len]
+   answers. Without [len] the window is the rest of the buffer. *)
+let test_decode_window () =
+  let error = Alcotest.testable Error.pp Error.equal in
+  let shown pp = function
+    | Ok r -> Fmt.str "%a" pp r
+    | Error e -> Fmt.str "%a" Error.pp e
+  in
+  let frame = Bytes.to_string (tails_frame ()) in
+  let len = String.length frame in
+  let want = shown T.pp (T.decode (Bytes.of_string frame) ~off:0) in
+  List.iter
+    (fun after ->
+      let buf = Bytes.of_string (frame ^ after) in
+      Alcotest.(check string)
+        (Fmt.str "fields to the end of the window, then %S" after)
+        want
+        (shown T.pp (T.decode ~len buf ~off:0)))
+    [ ""; "zz"; "\000\000zz"; "\000\000\000" ];
+  (* At 1, a body of 4 bytes, then the tail: 9 bytes, then 2 more. *)
+  let buf = Bytes.make 12 '\007' in
+  Bytes.set_int32_be buf 1 0x0002_0000l;
+  List.iter
+    (fun len ->
+      let what = Fmt.str "a window of %d bytes" len in
+      match
+        ( S_sized.decode ~len buf ~off:1,
+          S_sized.check ~len buf ~off:1,
+          Codec.decode ~len Schemas.sized buf ~off:1 )
+      with
+      | Error ({ kind = Unexpected_eof _; _ } as e), Error c, Error i ->
+          Alcotest.check error (what ^ ": check") c e;
+          Alcotest.check error (what ^ ": Codec.decode") i e
+      | Ok _, _, _ -> Alcotest.failf "%s: read past the window" what
+      | Error e, _, _ -> Alcotest.failf "%s: %a" what Error.pp e)
+    [ 0; 4; 8; 12 ];
+  Alcotest.(check bool)
+    "a window the record fills" true
+    (Result.is_ok (S_sized.decode ~len:9 buf ~off:1));
+  Alcotest.(check string)
+    "a window the record fills, and the rest of the buffer"
+    (shown S_sized.pp (S_sized.decode buf ~off:1))
+    (shown S_sized.pp (S_sized.decode ~len:9 buf ~off:1))
+
 (* Bytes written after the check are read again, as [View.get] reads them:
    a field whose new bytes do not fit its shape reads as empty, and no read
    leaves the buffer. *)
@@ -1070,6 +1116,7 @@ let suite =
       Alcotest.test_case "fields to the end and to a zero byte" `Quick
         test_tails;
       Alcotest.test_case "values of fields to the end" `Quick test_tails_values;
+      Alcotest.test_case "decode in a window" `Quick test_decode_window;
       Alcotest.test_case "fields to the end, written after the check" `Quick
         test_tails_rewritten;
     ] )

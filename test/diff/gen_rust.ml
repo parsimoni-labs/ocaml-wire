@@ -501,7 +501,7 @@ let pp_case ppf c =
     \        match op {@\n\
     \            0 => match m::validate(buf, off%s) { Ok(()) => 0, Err(e) => \
      err(e, res, txt) },@\n\
-    \            1 => match m::decode(buf, off) {@\n\
+    \            1 => match m::decode(buf, off%s) {@\n\
     \                Ok(r) => match m::size(&r) {@\n\
     \                    Ok(n) if n <= out.len() => match m::encode(&r, &mut \
      out[..n], 0) {@\n\
@@ -513,17 +513,20 @@ let pp_case ppf c =
     \                },@\n\
     \                Err(e) => err(e, res, txt),@\n\
     \            },@\n\
-    \            2 => match m::decode(buf, 0) {@\n\
+    \            2 => match m::decode(buf, 0%s) {@\n\
     \                Ok(r) => match m::encode(&r, out, off) { Ok(()) => 0, \
      Err(e) => err(e, res, txt) },@\n\
     \                Err(e) => 200 + err(e, res, txt),@\n\
     \            },@\n\
-    \            3 => match m::decode(buf, 0) {@\n\
+    \            3 => match m::decode(buf, 0%s) {@\n\
     \                Ok(_) => {@\n\
     \                    let k = m::check(buf, 0%s);@\n\
     \                    if k.is_ok() {@\n\
     \                        let v = k.get();@\n"
     (if c.fixed then "" else ", buf.len().saturating_sub(off)")
+    (if c.fixed then "" else ", buf.len().saturating_sub(off)")
+    (if c.fixed then "" else ", buf.len()")
+    (if c.fixed then "" else ", buf.len()")
     (if c.fixed then "" else ", buf.len()");
   List.iter
     (fun (acc, set) ->

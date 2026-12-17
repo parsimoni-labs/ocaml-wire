@@ -380,6 +380,58 @@ let test_get_window () =
         (View.get v Codec.(note / w_text)))
     [ ""; "zz"; "\000\000zz"; "\000\000\000" ]
 
+(* A decode in a window reads no byte after it, as a check in it does: a
+   length that runs past the window is the end of input [View.check ~len]
+   answers, a field that ends where its input does ends at the window, and
+   [`All] ends the record there. Without [len] the window is the rest of the
+   buffer. *)
+let test_decode_window () =
+  let frame = "\004\001\002\007ab\009" in
+  let buf = Bytes.of_string ("\238" ^ frame ^ "zz") in
+  let whole = Codec.decode header (Bytes.of_string frame) ~off:0 in
+  let decode ?consume len = Codec.decode ?consume ~len header buf ~off:1 in
+  let eof what len =
+    match (decode len, View.check ~len header buf ~off:1) with
+    | Error ({ kind = Unexpected_eof _; _ } as e), Error e' ->
+        Alcotest.check error what e' e
+    | Error e, _ -> Alcotest.failf "%s: %a" what Error.pp e
+    | Ok _, _ -> Alcotest.failf "%s: read past the window" what
+  in
+  eof "data past the window" 5;
+  eof "the last field past the window" 6;
+  eof "a window past the buffer" 10;
+  eof "a negative window" (-1);
+  let same what r = Alcotest.(check bool) what true (r = whole) in
+  same "a window the record fills" (decode 7);
+  same "the rest of the buffer" (Codec.decode header buf ~off:1);
+  same "`All in a window the record fills" (decode ~consume:`All 7);
+  (match decode ~consume:`All 8 with
+  | Error { kind = Trailing_bytes 1; at = 8; _ } -> ()
+  | Error e -> Alcotest.failf "`All before the end of the window: %a" Error.pp e
+  | Ok _ -> Alcotest.fail "`All accepts a byte left in the window");
+  let pair =
+    Codec.v "Pair"
+      (fun a b -> (a, b))
+      Codec.[ Field.v "a" uint16be $ fst; Field.v "b" uint8 $ snd ]
+  in
+  (match
+     Codec.decode ~len:2 pair (Bytes.of_string "\001\002\003\004") ~off:0
+   with
+  | Error { kind = Unexpected_eof { expected = 3; got = 2 }; at = 0; _ } -> ()
+  | Error e -> Alcotest.failf "a record of constant size: %a" Error.pp e
+  | Ok _ -> Alcotest.fail "a record of constant size read past its window");
+  let frame = "\001\003ab\000\000\007xyhi\000\000\000" in
+  let len = String.length frame in
+  let want = Codec.decode window (Bytes.of_string frame) ~off:0 in
+  List.iter
+    (fun after ->
+      let buf = Bytes.of_string (frame ^ after) in
+      Alcotest.(check bool)
+        (Fmt.str "fields to the end of the window, then %S" after)
+        true
+        (Codec.decode ~len window buf ~off:0 = want))
+    [ ""; "zz"; "\000\000zz"; "\000\000\000" ]
+
 (* A record of variable size whose sub-record does not fit its window: the
    check of the window names the first check that fails on a field that fits,
    as the check and the decode of a copy of the window name it. *)
@@ -793,6 +845,7 @@ let suite =
         ("sub: record a parameter places", test_sub_param_placed);
         ("get: a window and a region end a field", test_get_window);
         ("check: a window names the error of its copy", test_check_window_error);
+        ("decode: a window bounds the record", test_decode_window);
         ("fold: a frame ends a field", test_fold_window);
         ("sub: a record lies in its region", test_sub_frame_in_region);
         ("get: a case written after the check", test_get_case_after_write);

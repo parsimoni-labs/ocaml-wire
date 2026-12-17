@@ -19,16 +19,19 @@ let c_stub_validate ppf ~lower ~ep ~validator =
     "  uint64_t r = %s((WIRECTX *) &fields, NULL, %s_err, data, len, 0);@\n"
     validator lower
 
-(* [off] may come from the input, so a negative one is refused and one past
-   the end of the buffer reads as no bytes: [len] never underflows. *)
+(* [off] and [len] may come from the input, so a window the buffer does not
+   hold is refused, and the validator reads none of the bytes after it. *)
 let pp_c_stub_bounds ppf ~refused =
-  Fmt.pf ppf "  intnat off = Int_val(v_off);@\n";
+  Fmt.pf ppf "  intnat off = Long_val(v_off);@\n";
+  Fmt.pf ppf "  intnat win = Long_val(v_len);@\n";
   Fmt.pf ppf "  mlsize_t buf_len = caml_string_length(v_buf);@\n";
-  Fmt.pf ppf "  if (off < 0) CAMLreturn(%s);@\n" refused;
   Fmt.pf ppf
-    "  mlsize_t start = (mlsize_t) off > buf_len ? buf_len : (mlsize_t) off;@\n";
-  Fmt.pf ppf "  uint8_t *data = (uint8_t *)Bytes_val(v_buf) + start;@\n";
-  Fmt.pf ppf "  uint32_t len = (uint32_t)(buf_len - start);@\n"
+    "  if (off < 0 || win < 0 || (mlsize_t) off > buf_len@\n\
+    \      || (mlsize_t) win > buf_len - (mlsize_t) off)@\n\
+    \    CAMLreturn(%s);@\n"
+    refused;
+  Fmt.pf ppf "  uint8_t *data = (uint8_t *)Bytes_val(v_buf) + off;@\n";
+  Fmt.pf ppf "  uint32_t len = (uint32_t) win;@\n"
 
 (* Store field [i], read from its member of the default visitor, in
    [args[i]]. A float member holds the bit pattern 3D sees, so its bits are
@@ -61,9 +64,9 @@ let pp_c_stub_output ppf ~lower ~ep ~validator
   if n_fields > 0 then begin
     Fmt.pf ppf
       "CAMLprim value caml_wire_%s_decode_k(value v_k, value v_buf, value \
-       v_off) {@\n"
+       v_off, value v_len) {@\n"
       lower;
-    Fmt.pf ppf "  CAMLparam3(v_k, v_buf, v_off);@\n";
+    Fmt.pf ppf "  CAMLparam4(v_k, v_buf, v_off, v_len);@\n";
     Fmt.pf ppf "  CAMLlocal2(v_result, v_ok);@\n";
     (* Boxing a field can run a minor collection, which moves the boxes
        already in [args], so [CAMLlocalN] registers the array as a root. *)
@@ -83,8 +86,10 @@ let pp_c_stub_output ppf ~lower ~ep ~validator
   else begin
     (* Zero-field schema: no callback, the validator's verdict. *)
     Fmt.pf ppf
-      "CAMLprim value caml_wire_%s_decode(value v_buf, value v_off) {@\n" lower;
-    Fmt.pf ppf "  CAMLparam2(v_buf, v_off);@\n";
+      "CAMLprim value caml_wire_%s_decode(value v_buf, value v_off, value \
+       v_len) {@\n"
+      lower;
+    Fmt.pf ppf "  CAMLparam3(v_buf, v_off, v_len);@\n";
     pp_c_stub_bounds ppf ~refused:"Val_false";
     c_stub_validate ppf ~lower ~ep ~validator;
     Fmt.pf ppf "  CAMLreturn(Val_bool(EverParseIsSuccess(r)));@\n";
@@ -259,25 +264,57 @@ let pp_ml_sig ppf kinds =
   Fmt.pf ppf "module Make (_ : CODEC) : sig@\n";
   if kinds <> [] then begin
     Fmt.pf ppf
-      "  val decode_k : %a -> bytes -> off:int -> ('r, Wire.Error.t) result@\n"
+      "  val decode_k :@\n\
+      \    ?len:int -> %a -> bytes -> off:int -> ('r, Wire.Error.t) result@\n"
       pp_ml_k_type kinds;
     Fmt.pf ppf
-      "  (** [decode_k k buf ~off] applies [k] to the fields of the record at@\n\
-      \      [off] in [buf], or answers the error [Wire.View.check] answers for@\n\
-      \      the codec, [buf] and [off]. *)@\n\
+      "  (** [decode_k ~len k buf ~off] applies [k] to the fields of the record@\n\
+      \      at [off] in the [len] bytes there (defaults to the bytes from \
+       [off]@\n\
+      \      to the end of [buf]), or answers the error [Wire.View.check]@\n\
+      \      answers for the codec and those bytes. *)@\n\
        @\n";
-    Fmt.pf ppf "  val decode : bytes -> off:int -> (t, Wire.Error.t) result@\n";
+    Fmt.pf ppf
+      "  val decode : ?len:int -> bytes -> off:int -> (t, Wire.Error.t) result@\n";
     Fmt.pf ppf "  (** [decode] is [decode_k] building the record. *)@\n"
   end
   else begin
     Fmt.pf ppf
-      "  val decode : bytes -> off:int -> (unit, Wire.Error.t) result@\n";
+      "  val decode :@\n\
+      \    ?len:int -> bytes -> off:int -> (unit, Wire.Error.t) result@\n";
     Fmt.pf ppf
-      "  (** [decode buf ~off] checks the record at [off] in [buf], or answers \
-       the@\n\
-      \      error [Wire.View.check] answers for the codec, [buf] and [off]. *)@\n"
+      "  (** [decode ~len buf ~off] checks the record at [off] in the [len]@\n\
+      \      bytes there (defaults to the bytes from [off] to the end of \
+       [buf]),@\n\
+      \      or answers the error [Wire.View.check] answers for the codec and@\n\
+      \      those bytes. *)@\n"
   end;
   Fmt.pf ppf "end@\n"
+
+(* The decoders of [Make], each in the [len] bytes at [off], the rest of the
+   buffer by default, and the error of the window where the validator refuses
+   it. *)
+let pp_ml_decode ppf kinds =
+  Fmt.pf ppf
+    "  let window ?len buf off =@\n\
+    \    match len with Some len -> len | None -> Bytes.length buf - off@\n\
+     @\n";
+  if kinds <> [] then begin
+    Fmt.pf ppf
+      "  let decode_k ?len k buf ~off =@\n\
+      \    let len = window ?len buf off in@\n\
+      \    match validate_k k buf off len with@\n\
+      \    | Some v -> Ok v@\n\
+      \    | None -> Error (error buf off len)@\n\
+       @\n";
+    Fmt.pf ppf "  let decode ?len buf ~off = decode_k ?len %a buf ~off@\n"
+      pp_ml_record_constructor kinds
+  end
+  else
+    Fmt.pf ppf
+      "  let decode ?len buf ~off =@\n\
+      \    let len = window ?len buf off in@\n\
+      \    if validate buf off len then Ok () else Error (error buf off len)@\n"
 
 (* The stubs of a codec. The error of a refused record is the one
    [Wire.View.check] gives for the functor's codec. [digest] checks, when the
@@ -289,14 +326,16 @@ let pp_ml_body ppf ~digest s kinds =
   if kinds <> [] then begin
     gen_ml_record ppf ~type_name:"t" kinds;
     Fmt.pf ppf
-      "external validate_k : %a -> bytes -> int -> 'r option@\n\
+      "external validate_k : %a -> bytes -> int -> int -> 'r option@\n\
       \  = \"caml_wire_%s_decode_k\"@\n\
        @\n"
       pp_ml_k_type kinds symbol
   end
   else
     Fmt.pf ppf
-      "external validate : bytes -> int -> bool = \"caml_wire_%s_decode\"@\n@\n"
+      "external validate : bytes -> int -> int -> bool = \
+       \"caml_wire_%s_decode\"@\n\
+       @\n"
       symbol;
   pp_ml_codec_type ppf;
   Fmt.pf ppf "module Make (C : CODEC) = struct@\n";
@@ -306,8 +345,8 @@ let pp_ml_body ppf ~digest s kinds =
   (* Where the codec accepts a record the validator refused, one of them is
      wrong, and the record is refused as a failed [~where]. *)
   Fmt.pf ppf
-    "  let[@@inline never] error buf off =@\n\
-    \    match Wire.View.check C.codec buf ~off with@\n\
+    "  let[@@inline never] error buf off len =@\n\
+    \    match Wire.View.check ~len C.codec buf ~off with@\n\
     \    | Error e -> e@\n\
     \    | Ok _ ->@\n\
     \        {@\n\
@@ -316,20 +355,7 @@ let pp_ml_body ppf ~digest s kinds =
     \          kind = Constraint_failed { which = Where; value = None };@\n\
     \        }@\n\
      @\n";
-  if kinds <> [] then begin
-    Fmt.pf ppf
-      "  let decode_k k buf ~off =@\n\
-      \    match validate_k k buf off with@\n\
-      \    | Some v -> Ok v@\n\
-      \    | None -> Error (error buf off)@\n\
-       @\n";
-    Fmt.pf ppf "  let decode buf ~off = decode_k %a buf ~off@\n"
-      pp_ml_record_constructor kinds
-  end
-  else
-    Fmt.pf ppf
-      "  let decode buf ~off =@\n\
-      \    if validate buf off then Ok () else Error (error buf off)@\n";
+  pp_ml_decode ppf kinds;
   Fmt.pf ppf "end@\n"
 
 (* [text] without its final newline, each line indented. *)

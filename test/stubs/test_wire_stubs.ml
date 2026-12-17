@@ -248,14 +248,14 @@ let test_c_stubs_bounds_check () =
   in
   let c = Wire_stubs.Private.to_c_stubs [ s ] in
   Alcotest.(check bool)
-    "refuses a negative offset" true
-    (contains ~sub:"if (off < 0) CAMLreturn(" c);
+    "refuses a negative offset or window" true
+    (contains ~sub:"if (off < 0 || win < 0" c);
   Alcotest.(check bool)
     "never raises on an offset" false
     (contains ~sub:"caml_invalid_argument" c);
   Alcotest.(check bool)
-    "reads an offset past the end as no bytes" true
-    (contains ~sub:"(mlsize_t) off > buf_len ? buf_len : (mlsize_t) off" c);
+    "refuses a window past the buffer" true
+    (contains ~sub:"(mlsize_t) win > buf_len - (mlsize_t) off" c);
   Alcotest.(check bool)
     "answers a refused record, never raises Failure" false
     (contains ~sub:"caml_failwith" c);
@@ -771,6 +771,35 @@ let () =
       p n t sp sn st;
     exit 1
   end
+|}
+    ()
+
+(* A stub decodes the record in the [len] bytes at [off] and reads none after
+   them: a payload that runs past the window is the end of input
+   [View.check ~len] answers, whatever bytes follow it. *)
+let test_e2e_window () =
+  e2e ~name:"Window"
+    ~codecs:[ Wire_3d.pack Stub_codecs.Sized.codec ]
+    ~test_ml:
+      {|module S = Stubs.DiffSized.Make (Stub_codecs.Sized)
+
+(* At 1, a payload of 2 bytes and the tail: 4 bytes, then 2 more. *)
+let () =
+  let buf = Bytes.of_string "\xee\x02ab\x09zz" in
+  let cut len =
+    match
+      ( S.decode ~len buf ~off:1,
+        Wire.View.check ~len Stub_codecs.Sized.codec buf ~off:1 )
+    with
+    | Error ({ Wire.Error.kind = Unexpected_eof _; _ } as e), Error e' ->
+        e = e'
+    | _ -> false
+  in
+  assert (List.for_all cut [ 0; 1; 2; 3; 7 ]);
+  (match S.decode ~len:4 buf ~off:1 with
+   | Ok r -> assert (r.Stubs.DiffSized.len = 2 && r.Stubs.DiffSized.tail = 9)
+   | Error _ -> assert false);
+  assert (Result.is_ok (S.decode buf ~off:1))
 |}
     ()
 
@@ -1640,6 +1669,7 @@ let suite =
         test_e2e_floats;
       Alcotest.test_case "e2e: byte spans answer their offset" `Slow
         test_e2e_spans;
+      Alcotest.test_case "e2e: a window bounds the record" `Slow test_e2e_window;
       Alcotest.test_case "e2e: a uint n answers its offset" `Slow
         test_e2e_uint_offset;
       Alcotest.test_case "e2e: a field absent in every record" `Slow

@@ -16,10 +16,12 @@ val values :
     {!Plan.Unsupported} for values it does not write: a codec with parameters or
     actions, a value the walk cannot bind. *)
 
-val decode : Target.t -> Plan.t -> size:int option -> Ir.item
-(** [decode target plan ~size] is [decode buf ~off], with the parameters of
-    [plan], of records of [size]: the view {!Lower_check.check} gives, read
-    whole by [of_view]. *)
+val decode : Target.t -> Plan.t -> min_size:int -> size:int option -> Ir.item
+(** [decode target plan ~min_size ~size] is [decode buf ~off], with the
+    parameters of [plan], of records of [size]: the view {!Lower_check.check}
+    gives, read whole by [of_view]. A record of variable size is read in the
+    [len] bytes at [off] as {!Lower_check.check} checks it, [min_size] bytes
+    expected where [buf] does not hold them. *)
 
 val encode :
   Target.t ->

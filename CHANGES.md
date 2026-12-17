@@ -261,6 +261,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
 
 ### Fixed
 
+- `Codec.decode`, a generated `decode` and the stubs' `decode` take the `len`
+  that `check` takes, so a record decoded in a region of a larger buffer is
+  never read past the region (#683, @samoht)
+
 - `Codec.v`, `Wire_ocaml` and `Wire_rust` accept an `array` counted by a field
   and a `nested` element sized by one, which 3D verifies, where they raised
   `Invalid_argument` (#681, @samoht)

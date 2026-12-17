@@ -95,14 +95,18 @@ val env : 'r t -> Param.env
 val decode :
   ?consume:Types.consumption ->
   ?env:Param.env ->
+  ?len:int ->
   'r t ->
   bytes ->
   int ->
   ('r, Types.parse_error) result
-(** [decode ?env c buf off] decodes a record from [buf] at offset [off].
+(** [decode ?env c buf off] decodes a record from the [len] bytes at offset
+    [off] in [buf] (defaults to the bytes from [off] to the end of [buf]), and
+    reads none after them. A window [buf] does not hold is an
+    {!Types.Unexpected_eof} at [off].
 
     [consume] defaults to [`Prefix], accepting one record followed by more
-    bytes. [`All] requires the record to end at [Bytes.length buf] and returns a
+    bytes. [`All] requires the record to end at [off + len] and returns a
     {!Types.Trailing_bytes} error otherwise.
 
     If [?env] is supplied, input params are read from it and output params are

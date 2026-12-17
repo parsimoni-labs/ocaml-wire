@@ -571,33 +571,36 @@ let validated (t : Target.t) plan ~size ~buf ~off ins =
   in
   Ir.If (accepted, Ir.Make ("Ok", [ Seq [] ]), error_of t error)
 
-(* Where windows are slices, the record of variable size in the [len] bytes
-   at [off], as [check buf off len] checks it: the end of input where [buf]
-   does not hold them, else the error of the bytes of [buf] up to their end,
-   at its offset in [buf]. *)
-let validate_window t plan ~min_size ~buf ~off ins =
-  let len = var "len" (Rep Int) and w = var "w" Window in
+let in_slice t ~min_size ~buf ~off ~len k =
+  let w = var "w" Window in
   let eof = error_of t (window_eof ~buf ~off ~min_size) in
+  Ir.If
+    ( any
+        [
+          cmp Int Lt (Var off) (int Int 0);
+          cmp Int Lt (Var len) (int Int 0);
+          cmp Int Gt (Var len) (sub (Length buf) (Var off));
+        ],
+      eof,
+      Ir.Guard
+        {
+          win = w;
+          of_ = Var buf;
+          at = int Int 0;
+          len = Ir.Op (Int, Add, Var off, Var len);
+          fails = Bool false;
+          rest = None;
+          ok = k w;
+          fail = eof;
+        } )
+
+(* Where windows are slices, the record of variable size in the [len] bytes
+   at [off], as [check buf off len] checks it. *)
+let validate_window t plan ~min_size ~buf ~off ins =
+  let len = var "len" (Rep Int) in
   let body =
-    Ir.If
-      ( any
-          [
-            cmp Int Lt (Var off) (int Int 0);
-            cmp Int Lt (Var len) (int Int 0);
-            cmp Int Gt (Var len) (sub (Length buf) (Var off));
-          ],
-        eof,
-        Ir.Guard
-          {
-            win = w;
-            of_ = Var buf;
-            at = int Int 0;
-            len = Ir.Op (Int, Add, Var off, Var len);
-            fails = Bool false;
-            rest = None;
-            ok = validated t plan ~size:None ~buf:w ~off ins;
-            fail = eof;
-          } )
+    in_slice t ~min_size ~buf ~off ~len (fun w ->
+        validated t plan ~size:None ~buf:w ~off ins)
   in
   fn "validate"
     ~doc:
