@@ -410,7 +410,7 @@ table (`make bench-apps-count`). OCaml with flambda is not measured.
 | wire.rust | 41 | 84 | 167 | 20.8 | 122 / 51.9 |
 | itchy 0.3.4 + wire.rust OUCH | 42 | 125 | 208 | 36.0 | 362 / 99.2 |
 | wire.ocaml, OCaml 5.4.1 | 41 | 125 | 167 | 26.4 | 255 / 143 |
-| wire.ocaml, OxCaml target | 42 | 416 | 709 | 49.0 | 210 / 158 |
+| wire.ocaml, OxCaml target | 42 | 416 | 709 | 49.0 | 201 / 191 |
 | Wire.Codec, OCaml 5.4.1 | 83 | 250 | 375 | 225 | 4962 / 1204 |
 | Wire.Codec, OxCaml | 125 | 459 | 875 | 194 | 4598 / 1099 |
 
@@ -418,7 +418,13 @@ Every row gave `messages=10000000 events=6 live=29998
 book=1054d269ccb98f54 orders=151232 out=0dcfd2997b34bf1b trades=200292
 volume=73139011` on the 10M messages, and `messages=1000000 events=6
 live=27122 book=37dc572f5cb3a809 orders=15270 out=3a9780dc208a9849
-trades=20065 volume=7314430` on the 1M messages counted. The clock's floor
+trades=20065 volume=7314430` on the 1M messages counted. The OxCaml row's
+instructions and cycles are those of its fold handing each case a view made
+once a call ([docs/execution.md](../docs/execution.md#generated-code)),
+counted five times interleaved with the fold that allocated the view of each
+message, 209.6 / 189.2, at a load average of 15 to 24; its other columns are
+those of the allocating fold. At a load average of 28 to 46, twelve latency
+runs of each, interleaved, did not separate the two folds' p99 nor p99.9. The clock's floor
 read 0 on every row but `itchy`'s, 41 ns there. A median of 41 or 42 ns is
 one tick. The generated Rust, `itchy` and the generated OCaml on both
 compilers turn the median message around within one tick, under the 100 ns
@@ -430,12 +436,12 @@ The generated Rust spends 3.0 times fewer instructions per message than
 `itchy`, which copies each 8 KiB of the stream into its own buffer, parses
 with nom, builds a `Message` of 72 bytes and validates each alpha field as
 UTF-8. The generated OCaml spends 2.1 times the generated Rust's
-instructions on OCaml 5.4.1 and 1.7 times on OxCaml. `Wire.Codec` spends 38
+instructions on OCaml 5.4.1 and 1.6 times on OxCaml. `Wire.Codec` spends 38
 to 41 times as many: `View.get`
 of a union decodes the case into an OCaml record, its stock a fresh string
 and its order reference a boxed `int64`, where the generated module's
 accessors read the view in place. On OxCaml the generated module spends
-0.58 times the instructions of `itchy` and 1.6 times its cycles.
+0.56 times the instructions of `itchy`.
 
 ## Cross-language headers (`bench/rust/`)
 
@@ -985,14 +991,16 @@ median of its instructions and of its cycles per packet, in the counts of
 | Row, parse only | OCaml | OCaml flambda | OxCaml |
 | --- | ---: | ---: | ---: |
 | check/view, accessors | 355.2 / 67.5 | 345.7 / 66.2 | 253.0 / 57.3 |
-| fold, selected fields | 392.3 / 77.8 | 155.8 / 32.5 | 106.4 / 25.5 |
+| fold, selected fields | 392.3 / 77.8 | 155.8 / 32.5 | 97.0 / 25.5 |
 | `View.check`, linked headers | 300.7 / 67.1 | 318.5 / 67.2 | 226.3 / 54.0 |
 
 `pnet_packet 0.35` takes 66.8 / 23.1, `smoltcp 0.14` 62.8 / 23.7 and the
-Rust scanner 70.3 / 23.6, counted alike. On OxCaml the fold spends 106.4
-instructions, 1.6 times `pnet_packet`'s, and 25.5 cycles. Its five cycle
-counts spread from 17.3 to 39.0 and overlap those of the crates, so the
-counts do not order them on cycles. In the run of the
+Rust scanner 70.3 / 23.6, counted alike. On OxCaml the fold spends 97.0
+instructions, 1.5 times `pnet_packet`'s, and 25.5 cycles, counted nine times
+interleaved with the fold that walks one frame of the index an iteration,
+106.3 / 25.7, at a load average of 35 to 50. Its nine cycle counts spread
+from 21.7 to 29.5 and overlap those of the crates, so the counts do not
+order them on cycles. In the run of the
 [Results](#results), the fold's best CPU time on `mawi parse` was 5.66 ns
 a packet, `pnet_packet`'s 5.82 and `smoltcp`'s 6.09.
 
@@ -1000,9 +1008,9 @@ On OxCaml the views spend 27 instructions more than the linked headers,
 and about the same cycles. The check is the walk of the fold on `int64#`,
 and each accessor's tests read `int64#` too: a bitfield through its word
 with one masked test, fields sharing a 64-bit word from one load of it, and
-a span and the record after it with one bound test. They spend 147
+a span and the record after it with one bound test. They spend 156
 instructions and 32 cycles more than the fold. The fold's loop over the
-index walks one frame an iteration and inlines every cut of its walk
+index walks two frames an iteration and inlines every cut of its walk
 ([docs/execution.md](../docs/execution.md#generated-code)). What the views pay per IPv4 TCP packet, read in
 the disassembly, includes the re-read by design (the EtherType again for `ipv4`,
 the IPv4 word and protocol again for `tcp`, about 20 instructions), the

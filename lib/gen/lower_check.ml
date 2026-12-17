@@ -994,6 +994,113 @@ let case_bytes (t : Target.t) ~buf ~at ~n ~slice =
       ~ok:(Rt ("Unchecked.sub_string", [ (Pos, Var g); (Pos, n) ]))
       ~fail:(Str "")
 
+(* {2 The views a fold hands out again}
+
+   On OxCaml a fold makes, once, one view for the cases of a casetype whose
+   body is a record, the constructor of each such case around it, and hands
+   [f] the constructor of the case each record selects, the view's offset
+   set to its body: [f] takes it [local], so it keeps none, and the walk
+   allocates nothing per record. The views of those cases are of one type,
+   their modules' [t] equal to the first's. *)
+
+type shared = {
+  cases : Parts.cases;
+  view : Ir.var;
+  bodies : Ir.var;  (** The constructors, those of record bodies in order. *)
+}
+
+(* The modules of the record bodies of [c]. *)
+let case_views (c : Parts.cases) =
+  List.filter_map
+    (fun (k : Parts.case) ->
+      match k.body with
+      | View { module_name; _ } -> Some (k.ctor, module_name)
+      | _ -> None)
+    c.arms
+
+let shares (t : Target.t) c = t.local && case_views c <> []
+
+(* The views each fold of [folds] hands out again: their modules, in the
+   order of the folds. *)
+let handed_modules (t : Target.t) (folds : Parts.resolved list) =
+  List.concat_map
+    (fun (f : Parts.resolved) ->
+      List.concat_map
+        (function
+          | Parts.Cases { cases; _ } when shares t cases ->
+              List.map snd (case_views cases)
+          | _ -> [])
+        f.args)
+    folds
+
+let shared (t : Target.t) (f : Parts.resolved) =
+  List.filter_map
+    (function
+      | Parts.Cases { cases; _ } when shares t cases ->
+          let m = snd (List.hd (case_views cases)) in
+          Some
+            {
+              cases;
+              view = var "view" (Named (m ^ ".t"));
+              bodies = var "bodies" (Array (Named (cases.variant ^ ".t")));
+            }
+      | _ -> None)
+    f.args
+
+(* [k] with the view and the constructors of [h], made once on [buf]. *)
+let with_views ~buf h k =
+  let views = case_views h.cases in
+  let m = snd (List.hd views) in
+  Ir.Let
+    ( h.view,
+      Make (m ^ ".t", [ Var buf; int Int 0 ]),
+      Let
+        ( h.bodies,
+          Make
+            ( "[||]",
+              List.map
+                (fun (ctor, _) ->
+                  Ir.Make (h.cases.variant ^ ".t." ^ ctor, [ Var h.view ]))
+                views ),
+          k ) )
+
+(* The type of the [f] a walk takes: the caller's, with the views it hands
+   out again. *)
+let walk_fty fty views : Ir.ty =
+  match views with
+  | [] -> fty
+  | hs -> Tuple (fty :: List.concat_map (fun h -> [ h.view.ty; h.bodies.ty ]) hs)
+
+(* [f] as a walk passes it on, from the caller's. *)
+let walk_f f views : Ir.t =
+  match views with
+  | [] -> Var f
+  | hs ->
+      Tuple
+        (Var f :: List.concat_map (fun h -> [ Ir.Var h.view; Var h.bodies ]) hs)
+
+(* The call of the caller's [f] in the walk's [f], on the arguments [args]
+   makes of the views, bound apart at each call. *)
+let apply_f ~f views args : Ir.t =
+  match views with
+  | [] -> Apply (Var f, args [])
+  | hs ->
+      let f' = var "f" (match f.ty with Tuple (t :: _) -> t | t -> t) in
+      let hs =
+        List.map
+          (fun h ->
+            {
+              h with
+              view = var "view" h.view.ty;
+              bodies = var "bodies" h.bodies.ty;
+            })
+          hs
+      in
+      Let_tuple
+        ( f' :: List.concat_map (fun h -> [ h.view; h.bodies ]) hs,
+          Var f,
+          Apply (Var f', args hs) )
+
 (* The body of a case the walk [w] hands out, a record's view or bytes at
    their offset from the start of the record, where [w]'s window starts in
    its buffer. *)
@@ -1021,18 +1128,39 @@ let case_body (t : Target.t) (w : W.w) (body : Parts.body) =
    presences the walk settled tested no more; one case holds where the
    record passed its check, so the last one left needs no test. The default
    case carries its tag first. *)
-let case_value (t : Target.t) (w : W.w) (c : Parts.cases) =
+let case_value (t : Target.t) ?shared (w : W.w) (c : Parts.cases) =
   let scalar (s : Parts.scalar) =
     handed t w (held w s.field) s.field (W.output_value w s.out)
   in
+  let views = case_views c in
   let ctor (k : Parts.case) =
-    let body = case_body t w k.body in
-    let tag =
-      match (k.default_case, c.tag) with
-      | true, Some s -> [ scalar s ]
-      | _ -> []
-    in
-    Ir.Make (c.variant ^ ".t." ^ k.ctor, tag @ body)
+    match (shared, k.body) with
+    | Some h, View { at; _ } ->
+        let rec index i = function
+          | (c, _) :: _ when c = k.ctor -> i
+          | _ :: rest -> index (i + 1) rest
+          | [] -> invalid_arg "Lower_check.case_value: no view"
+        in
+        let at =
+          match W.origin w with
+          | Some (_, off) -> Ir.Op (Int, Add, off, int Int at)
+          | None ->
+              W.unsupported
+                "a case whose body is a record, in a walk of no origin"
+        in
+        Ir.Seq
+          [
+            Set_field (Var h.view, "off", at);
+            Index (h.bodies, int Int (index 0 views));
+          ]
+    | _ ->
+        let body = case_body t w k.body in
+        let tag =
+          match (k.default_case, c.tag) with
+          | true, Some s -> [ scalar s ]
+          | _ -> []
+        in
+        Ir.Make (c.variant ^ ".t." ^ k.ctor, tag @ body)
   in
   let rec go : Parts.case list -> Ir.t = function
     | [] -> invalid_arg "Lower_check.case_value: no case"
@@ -1045,10 +1173,11 @@ let case_value (t : Target.t) (w : W.w) (c : Parts.cases) =
   in
   go c.arms
 
-let arg (t : Target.t) (w : W.w) (a : Parts.arg) =
+let arg (t : Target.t) ?(views = []) (w : W.w) (a : Parts.arg) =
   match a with
   | Cases { label; cases; _ } ->
-      ((if t.labels then Ir.Lab label else Pos), case_value t w cases)
+      let shared = List.find_opt (fun h -> h.cases == cases) views in
+      ((if t.labels then Ir.Lab label else Pos), case_value t ?shared w cases)
   | Value { label; field; value; own; default; layered; layer } ->
       let rep = held w field in
       let v = handed t w rep field (W.output_value w value) in
@@ -1082,7 +1211,9 @@ let arg (t : Target.t) (w : W.w) (a : Parts.arg) =
 let arg_ty (t : Target.t) ~maps (a : Parts.arg) : Ir.label * Ir.ty =
   match a with
   | Cases { label; cases = c; _ } ->
-      ((if t.labels then Lab label else Pos), Named (c.variant ^ ".t"))
+      let ty : Ir.ty = Named (c.variant ^ ".t") in
+      ( (if t.labels then Lab label else Pos),
+        if shares t c then Local ty else ty )
   | Value { label; field; own; default; layered; _ } ->
       let ty = Lower_fields.value_ty t ~maps field in
       let ty = if Option.is_some own && not default then Ir.Option ty else ty in
@@ -1122,8 +1253,11 @@ let fold_steps (t : Target.t) ~maps (plan : Plan.t) (f : Parts.resolved) =
   let buf = var "buf" Window and length = var "length" (Rep Int) in
   let off = var "off" (Rep Int) and len = var "len" (Rep Int) in
   let r = var "r" Window in
+  let views = shared t f in
   let fty =
-    Ir.Fun ((Pos, Poly "a") :: List.map (arg_ty t ~maps) f.args, Poly "a")
+    walk_fty
+      (Ir.Fun ((Pos, Poly "a") :: List.map (arg_ty t ~maps) f.args, Poly "a"))
+      views
   in
   let init, fv, invalid, consumer = consumer fty in
   let reject = Ir.Apply (Var invalid, [ (Pos, Var init) ]) in
@@ -1133,7 +1267,8 @@ let fold_steps (t : Target.t) ~maps (plan : Plan.t) (f : Parts.resolved) =
       ~known:0
       ~fail:(fun _ _ -> reject)
       ~accept:(fun w _ ->
-        Ir.Apply (Var fv, (Ir.Pos, Ir.Var init) :: List.map (arg t w) f.args))
+        apply_f ~f:fv views (fun views ->
+            (Ir.Pos, Ir.Var init) :: List.map (arg t ~views w) f.args))
   in
   let checks_len =
     match plan.nodes with Prefix (_, n) :: _ -> n > 0 | _ -> false

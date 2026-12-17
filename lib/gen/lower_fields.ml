@@ -267,6 +267,8 @@ let view_type ~target ~head ~stop ~(inputs : field list) =
         @ List.map (fun (f : field) -> (f.id, Ir.Rep Int)) inputs;
       pp = false;
       abstract = true;
+      mutable_ = [];
+      same = None;
       doc = view_doc target;
     }
 

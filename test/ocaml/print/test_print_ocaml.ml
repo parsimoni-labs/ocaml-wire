@@ -815,6 +815,8 @@ let _g = (fun (x : int) ->
             fields = [ ("x", Rep Int); ("y", Rep Int) ];
             pp = false;
             abstract = false;
+            mutable_ = [];
+            same = None;
             doc = "";
           };
         fn
@@ -841,6 +843,58 @@ let h : bool option =
 None
 
 |};
+    (let view same =
+       Ir.Record
+         {
+           name = "t";
+           fields = [ ("buf", Window); ("off", Rep Int) ];
+           pp = false;
+           abstract = true;
+           mutable_ = [ "off" ];
+           same;
+           doc = "";
+         }
+     in
+     let v = var "v" (Named "A.t") in
+     case "a view a fold hands out again, on OxCaml" ~target:ox
+       [
+         Ir.Sub ("A", [ view None ]);
+         Ir.Sub ("B", [ view (Some "A.t") ]);
+         Type
+           {
+             name = "visitor";
+             def = Fun ([ (Lab "body", Local (Named "A.t")) ], Unit);
+             abstract = false;
+             doc = "";
+           };
+         fn
+           ~params:[ (Pos, v); (Pos, x) ]
+           ~ret:(Array (Named "A.t"))
+           (Seq [ Set_field (Var v, "off", Var x); Make ("[||]", [ Var v ]) ]);
+       ]
+       {|module A = struct
+type t = {
+  buf : bytes @@ global;
+  mutable off : int;
+}
+
+end
+
+module B = struct
+type t = A.t = {
+  buf : bytes @@ global;
+  mutable off : int;
+}
+
+end
+
+type visitor = (body:A.t @ local -> unit)
+
+let f (v : A.t) (x : int) : A.t array =
+((v.A.off <- x);
+[| v |])
+
+|});
     case "tuple and let_tuple"
       [
         fn
@@ -1214,6 +1268,8 @@ let sub =
             fields = [ ("buf", Window); ("off", Rep Int) ];
             pp = false;
             abstract = true;
+            mutable_ = [];
+            same = None;
             doc = "The views.";
           };
         fn ~name:"off" ~doc:"[off v] is the offset of [v]."
@@ -1286,6 +1342,8 @@ let items =
           ];
         pp = true;
         abstract = false;
+        mutable_ = [];
+        same = None;
         doc = "The records.";
       };
     sub;

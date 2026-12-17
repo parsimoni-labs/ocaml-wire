@@ -50,7 +50,7 @@ let frame_fn (t : Target.t) (c : L.consumer) ~size =
         let ends =
           if size then [ W.conv ~from:t.pos ~into:Int (W.pos_term w p) ] else []
         in
-        Make ("Some", [ Tuple (List.map snd (c.args w) @ ends) ]))
+        Make ("Some", [ Tuple (List.map snd (c.args [] w) @ ends) ]))
   in
   fn (c.name ^ "_frame") ~attrs:[ Inline_always ]
     [ (Pos, frame) ]

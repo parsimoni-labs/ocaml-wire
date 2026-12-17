@@ -172,6 +172,8 @@ let small =
             fields = [ ("a", Carrier U16); ("b", Carrier U16) ];
             pp = true;
             abstract = false;
+            mutable_ = [];
+            same = None;
             doc = "The record's values.";
           };
         Record
@@ -180,6 +182,8 @@ let small =
             fields = [ ("buf", Window); ("off", Rep Int) ];
             pp = false;
             abstract = true;
+            mutable_ = [];
+            same = None;
             doc = "A record that passed its check.";
           };
         Fn check;
@@ -526,6 +530,8 @@ let nodes =
               [ ("xs", List (Carrier F32)); ("raw", Slice); ("type", Bool) ];
             pp = true;
             abstract = false;
+            mutable_ = [];
+            same = None;
             doc = "Values.";
           };
         Fn (arith ());

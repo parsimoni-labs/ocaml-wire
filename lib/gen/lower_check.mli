@@ -106,9 +106,45 @@ val decode : Target.t -> Plan.t -> size:int -> Ir.fn
 (** [decode t plan ~size] is [decode buf ~off], the value of type [record] or
     the error. *)
 
-val arg : Target.t -> Lower_walk.w -> Parts.arg -> Ir.label * Ir.t
-(** [arg t w a] is what a fold's [f] takes for [a] where the walk [w] accepts.
-    Raises {!Plan.Unsupported} for the case of a union. *)
+(** {2 The views a fold hands out again}
+
+    On OxCaml a fold makes, once, one view for the cases of a casetype whose
+    body is a record, and the constructor of each such case around it: [f] takes
+    the case [local] and the walk allocates nothing per record. *)
+
+type shared
+(** The view and the constructors a fold makes for the cases of one argument of
+    [f]. *)
+
+val shared : Target.t -> Parts.resolved -> shared list
+(** [shared t f] is what [f] makes for each argument of [f] it hands out again:
+    none but on OxCaml. *)
+
+val handed_modules : Target.t -> Parts.resolved list -> string list
+(** [handed_modules t folds] are the modules of the views [folds] hand out
+    again, whose [t] is the one type with a mutable offset. *)
+
+val with_views : buf:Ir.var -> shared -> Ir.t -> Ir.t
+(** [with_views ~buf s k] is [k] where the view and the constructors of [s] are
+    made on [buf]. *)
+
+val walk_fty : Ir.ty -> shared list -> Ir.ty
+(** [walk_fty fty views] is the type of the [f] a walk takes, from the caller's
+    of type [fty]: it carries [views]. *)
+
+val walk_f : Ir.var -> shared list -> Ir.t
+(** [walk_f f views] is the [f] of a walk, from the caller's [f]. *)
+
+val apply_f :
+  f:Ir.var -> shared list -> (shared list -> (Ir.label * Ir.t) list) -> Ir.t
+(** [apply_f ~f views args] calls the caller's [f] in the walk's [f] on the
+    arguments [args] makes of [views], bound apart at each call. *)
+
+val arg :
+  Target.t -> ?views:shared list -> Lower_walk.w -> Parts.arg -> Ir.label * Ir.t
+(** [arg t ?views w a] is what a fold's [f] takes for [a] where the walk [w]
+    accepts, a case of [views] the constructor made once. Raises
+    {!Plan.Unsupported} for the case of a union. *)
 
 val arg_ty :
   Target.t -> maps:(string * string) list -> Parts.arg -> Ir.label * Ir.ty

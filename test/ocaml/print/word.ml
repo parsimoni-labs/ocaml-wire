@@ -49,6 +49,8 @@ let view =
       fields = [ ("buf", Window); ("off", Rep Int) ];
       pp = false;
       abstract = true;
+      mutable_ = [];
+      same = None;
       doc = "The views of the records that passed their check.";
     }
 
@@ -59,6 +61,8 @@ let record =
       fields = [ ("tag", Carrier U16); ("len", Rep Int) ];
       pp = true;
       abstract = false;
+      mutable_ = [];
+      same = None;
       doc = "The records, decoded.";
     }
 

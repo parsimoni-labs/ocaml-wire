@@ -53,23 +53,30 @@ type consumer = {
   plan : Plan.t;
   selected : Plan.output list;  (** The outputs its walk binds. *)
   params : (Ir.label * Ir.ty) list;  (** What [f] takes after [acc]. *)
-  args : W.w -> (Ir.label * Ir.t) list;  (** Those values, where it accepts. *)
+  args : C.shared list -> W.w -> (Ir.label * Ir.t) list;
+      (** Those values, where it accepts, of the views bound there. *)
   fold : bool;
       (** A fold, whose steps {!Lower_check.fold_steps} writes, rather than a
           reduction. *)
+  views : C.shared list;  (** The views it hands out again. *)
 }
 
 let fty c : Ir.ty = Fun ((Pos, Poly "a") :: c.params, Poly "a")
 
+(* The [f] a walk takes: the caller's, with the views it hands out again. *)
+let walk_fty c = C.walk_fty (fty c) c.views
+
 let of_fold (t : Target.t) ~maps plan (f : Parts.resolved) =
+  let views = C.shared t f in
   {
     name = f.name;
     step = Parts.step_of f.name;
     plan;
     selected = f.selected;
     params = List.map (C.arg_ty t ~maps) f.args;
-    args = (fun w -> List.map (C.arg t w) f.args);
+    args = (fun views w -> List.map (C.arg t ~views w) f.args);
     fold = true;
+    views;
   }
 
 (* A reduction's walks hand [f] the fields its expressions read, as [int]s
@@ -85,19 +92,21 @@ let of_reduce plan ((r : Parts.reduce), fields) =
         (fun (_, ((f : Plan.field), _)) -> (Ir.Lab f.label, Ir.Rep Int))
         fields;
     args =
-      (fun w ->
+      (fun _ w ->
         List.map
           (fun (_, ((f : Plan.field), o)) ->
             ( Ir.Lab f.label,
               W.conv ~from:(W.values_rep w) ~into:Int (W.output_value w o) ))
           fields);
     fold = false;
+    views = [];
   }
 
 (* The consumer of a walk: [init], [f], [invalid] and the arguments that
    pass them on. *)
 let consumer c =
-  let init = var "init" (Poly "a") and f = var "f" (fty c) in
+  let init = var "init" (Poly "a") in
+  let f = var "f" (walk_fty c) in
   let invalid = var "invalid" (Fun ([ (Pos, Poly "a") ], Poly "a")) in
   (init, f, invalid)
 
@@ -120,7 +129,8 @@ let record ?(ahead = []) ?origin (t : Target.t) c ~win ~limit ~known ~fail
   in
   given ahead body
 
-let apply c ~f ~init w : Ir.t = Apply (Var f, (Pos, init) :: c.args w)
+let apply c ~f ~init w =
+  C.apply_f ~f c.views (fun views -> (Pos, init) :: c.args views w)
 
 (* [acc] set to the walk of the record of [limit] bytes at [at] in [buf],
    [known] of them in the buffer. [at] is bound first: the local functions
@@ -796,7 +806,7 @@ let seq_boxed_step (t : Target.t) c ~buf ~refused ~f ~next ~length ~acc ~cursor
 
 let seq_boxed (t : Target.t) c =
   let buf = var "buf" Window and refused = var "refused" (Ref (Rep Int)) in
-  let init = var "init" (Poly "a") and f = var "f" (fty c) in
+  let init = var "init" (Poly "a") and f = var "f" (walk_fty c) in
   let next = var "next" (Rep Int) and length = var "length" (Rep Int) in
   let acc = var "acc" (Poly "a") and cursor = var "cursor" (Rep Int) in
   let step = seq_boxed_step t c ~buf ~refused ~f ~next ~length ~acc ~cursor in
@@ -865,7 +875,7 @@ let seq_unboxed_step (t : Target.t) c ~buf ~f ~length ~acc ~cursor ~known =
    cursor. *)
 let seq_unboxed (t : Target.t) c =
   let buf = var "buf" Window and refused = var "refused" (Ref (Rep Int)) in
-  let init = var "init" (Poly "a") and f = var "f" (fty c) in
+  let init = var "init" (Poly "a") and f = var "f" (walk_fty c) in
   let length = var "length" (Rep t.pos) and last = var "last" (Rep t.pos) in
   let acc = var "acc" (Poly "a") and cursor = var "cursor" (Rep t.pos) in
   let known =
@@ -913,14 +923,15 @@ let seq (t : Target.t) c =
 (* {1 An index of frames}
 
    [<step>_index buf ~offs ~lens] folds the records in the frames of
-   [lens.(i)] bytes at [offs.(i)]. The loop is pipelined one frame deep, one
-   frame an iteration: before it walks a frame it loads the next frame's
-   offset and length (the last frame's again after the last), tests that the
-   next frame lies in the buffer and holds the [need] bytes before its first
-   variable offset, and if so loads the fields in those bytes that choose an
-   optional field. A frame so tested is walked with those fields given; any
-   other goes through [<step>_within]. The loop writes the walk once, so the
-   function it is inlined into holds one copy of the walk and its cuts. *)
+   [lens.(i)] bytes at [offs.(i)]. The loop is pipelined one frame deep:
+   before it walks a frame it loads the next frame's offset and length (the
+   last frame's again after the last), tests that the next frame lies in the
+   buffer and holds the [need] bytes before its first variable offset, and if
+   so loads the fields in those bytes that choose an optional field. A frame
+   so tested is walked with those fields given; any other goes through
+   [<step>_within]. On OCaml the loop walks one frame an iteration, so the
+   function it is inlined into holds one copy of the walk and its cuts; on
+   OxCaml two frames an iteration first, which hold two more. *)
 
 (* [<idx>_known ~length base stop]: the frame lies in the buffer and holds
    [need] bytes. On OxCaml the bounds are the sign of one [logor] of
@@ -1139,6 +1150,22 @@ let index_slot (t : Target.t) l x =
 
 let slot_vars s = s.base :: s.stop :: s.known :: s.fields
 
+(* The frames the loop over an index walks an iteration before the loop of
+   one frame an iteration finishes it. *)
+let index_unroll (t : Target.t) = if t.local then 2 else 1
+
+(* The loop of [k] frames an iteration, while they lie before the last:
+   [next] loads each frame's slot, [walk] walks the one loaded before it,
+   [carry] keeps the last for the next iteration. *)
+let index_unrolled k ~i ~n ~slot ~next ~walk ~carry ~carried =
+  let ps = List.init k (fun j -> Fmt.kstr slot "_%d" (j + 1)) in
+  let at j = if j = 0 then Ir.Var i else iop Add (Var i) (int Int j) in
+  let rec go j prev = function
+    | [] -> Ir.Seq (carry prev @ [ Set (i, iop Add (Var i) (int Int k)) ])
+    | p :: rest -> next p (at j) (Seq [ walk prev; go (j + 1) p rest ])
+  in
+  Ir.While (icmp Lt (Var i) (iop Sub (Var n) (int Int (k - 1))), go 0 carried ps)
+
 let index_main (t : Target.t) c l =
   let buf = var "buf" Window in
   let offs = var "offs" (Array (Rep Int))
@@ -1153,6 +1180,9 @@ let index_main (t : Target.t) c l =
   let vars = slot_vars in
   let s0 = slot "_0" and carried = slot "_c" and s1 = slot "_1" in
   let one = int Int 1 and j = var "j" (Rep Int) in
+  let carry s =
+    List.map2 (fun c x -> Ir.Set (c, Var x)) (vars carried) (vars s)
+  in
   let loop =
     Ir.While
       ( icmp Le (Var i) (Var n),
@@ -1161,18 +1191,22 @@ let index_main (t : Target.t) c l =
             If (icmp Lt (Var i) (Var n), Var i, iop Sub (Var n) one),
             next s1 (Var j)
               (Seq
-                 (walk carried
-                  :: List.map2
-                       (fun c x -> Ir.Set (c, Var x))
-                       (vars carried) (vars s1)
-                 @ [ Set (i, iop Add (Var i) one) ])) ) )
+                 ((walk carried :: carry s1) @ [ Set (i, iop Add (Var i) one) ]))
+          ) )
+  in
+  let loops =
+    match index_unroll t with
+    | 1 -> loop
+    | k ->
+        Ir.Seq
+          [ index_unrolled k ~i ~n ~slot ~next ~walk ~carry ~carried; loop ]
   in
   let frames =
     next s0 (int Int 0)
       (List.fold_right
          (fun (c, x) k -> Ir.Mut (c, Ir.Var x, k))
          (List.combine (vars carried) (vars s0))
-         (Mut (i, one, loop)))
+         (Mut (i, one, loops)))
   in
   index_fn l.idx ~buf ~offs ~lens ~n cs ~length ~acc
     (Let
@@ -1399,7 +1433,7 @@ let fold_back ~walk ~buf n =
 
 (* The fold of records of variable size back to back, up to the first it
    refuses. *)
-let fold_seq c ~buf ~init ~f =
+let fold_seq c ~buf ~init ~(f : Ir.t) =
   let refused = var "refused" (Ref (Rep Int)) in
   let acc = var "acc" (Poly "a") in
   let at = Ir.Get (Var refused, "contents") in
@@ -1414,7 +1448,7 @@ let fold_seq c ~buf ~init ~f =
                 (Pos, Var buf);
                 (Lab "refused", Var refused);
                 (Lab "init", Var init);
-                (Lab "f", Var f);
+                (Lab "f", f);
               ] ),
           If
             ( icmp Lt at (int Int 0),
@@ -1531,12 +1565,14 @@ let fold_fn c ~modname ~size =
   let offs_o = var "offs" (Option (Array (Rep Int))) in
   let lens_o = var "lens" (Option (Array (Rep Int))) in
   let invalid_o = var "invalid" (Option fun_a) in
+  let walk_f = C.walk_f f c.views in
   let walk name args invalid =
     Ir.Call
       ( c.step ^ "_" ^ name,
         ((Ir.Pos, Ir.Var buf) :: args)
-        @ [ (Lab "init", Var init); (Lab "f", Var f); (Lab "invalid", invalid) ]
-      )
+        @ [
+            (Lab "init", Var init); (Lab "f", walk_f); (Lab "invalid", invalid);
+          ] )
   in
   let with_invalid ~refusal k =
     let v = var "invalid" fun_a in
@@ -1546,10 +1582,11 @@ let fold_fn c ~modname ~size =
           ("Some", [ v ], ok (k (Ir.Var v))); ("None", [], ok (k (stop refusal)));
         ] )
   in
-  let back = fold_placed c ~fold ~size ~buf ~init ~f ~walk ~invalid_o in
+  let back = fold_placed c ~fold ~size ~buf ~init ~f:walk_f ~walk ~invalid_o in
   let slots = fold_slots ~fold ~buf ~walk ~with_invalid in
   let frames = fold_frames ~buf ~walk ~with_invalid in
   let body = placement ~fold ~stride_o ~offs_o ~lens_o ~slots ~frames ~back in
+  let body = List.fold_right (C.with_views ~buf) c.views body in
   fn c.name ~attrs:[ Inline ] ~doc:(fold_doc c.name)
     [
       (Opt "stride", stride_o);

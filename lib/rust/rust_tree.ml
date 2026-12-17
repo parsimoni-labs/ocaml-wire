@@ -16,6 +16,7 @@ let children : Ir.t -> Ir.t list = function
   | Op (_, _, a, b) | Cmp (_, _, _, a, b) | And (a, b) | Or (a, b) -> [ a; b ]
   | Let (_, a, b) | Mut (_, a, b) | Let_tuple (_, a, b) | While (a, b) ->
       [ a; b ]
+  | Set_field (a, _, b) -> [ a; b ]
   | Checked (_, _, a, b, c) | If (a, b, c) -> [ a; b; c ]
   | Not a | Wrap (_, a) | Unwrap (_, a) | Index (_, a) | Fail a | Return a ->
       [ a ]

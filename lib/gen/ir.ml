@@ -23,6 +23,7 @@ type ty =
   | Named of string
   | Poly of string
   | Fun of (label * ty) list * ty
+  | Local of ty
   | Lanes of int * width
   | Err
 
@@ -116,6 +117,7 @@ type t =
   | Tuple of t list
   | Let_tuple of var list * t * t
   | Get of t * string
+  | Set_field of t * string * t
   | Err of { at : t; field : string list; error : error }
   | Fail of t
   | Catch of { body : t; err : var; eof : bool; handler : t }
@@ -171,6 +173,8 @@ type item =
       fields : (string * ty) list;
       pp : bool;
       abstract : bool;
+      mutable_ : string list;
+      same : string option;
       doc : string;
     }
   | Variant of { name : string; cases : (string * ty list) list; doc : string }
@@ -299,6 +303,7 @@ let map f (e : t) : t =
   | Tuple es -> Tuple (l es)
   | Let_tuple (xs, a, b) -> Let_tuple (xs, f a, f b)
   | Get (a, n) -> Get (f a, n)
+  | Set_field (a, n, b) -> Set_field (f a, n, f b)
   | Err { at; field; error } ->
       let error : error =
         match error with
@@ -419,6 +424,7 @@ let rec pp ppf e =
   | Tuple es -> form ppf "tuple" (ts es)
   | Let_tuple (xs, e, b) -> form ppf "let_tuple" [ sexp_vars xs; t e; t b ]
   | Get (e, f) -> form ppf "get" [ t e; sexp_str f ]
+  | Set_field (e, f, v) -> form ppf "set_field" [ t e; sexp_str f; t v ]
   | Err { at; field; error } ->
       form ppf "err"
         [
@@ -1338,7 +1344,11 @@ let rec check cx known e =
       forget cx (assigned e);
       go a;
       under cx (facts_of cx ~holds:true a) (fun () -> go b)
-  | Op (_, _, a, b) | Cmp (_, _, _, a, b) | And (a, b) | Or (a, b) ->
+  | Op (_, _, a, b)
+  | Cmp (_, _, _, a, b)
+  | And (a, b)
+  | Or (a, b)
+  | Set_field (a, _, b) ->
       go a;
       go b
   | If ((Var k as a), ((Within _ | Guard { fails = Bool false; _ }) as b), c)
