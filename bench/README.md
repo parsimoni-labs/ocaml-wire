@@ -175,9 +175,14 @@ instructions do not.
 | gaia-ccsds-c2a 1.2 | 19.0 / 10.3 | - | - | 43.3 / 17.1 | - |
 | chronus-gateway 1.0.0-rc.1 + spacepackets 0.19 | - | 357 / 131 | 6.2 / 15.5 | - | 355 / 61.7 |
 | wire.ocaml, OxCaml target | 34.6 / 12.3 | 629 / 191 | 3.5 / 13.3 | 80.0 / 18.8 | 580 / 73.9 |
-| wire.ocaml, OCaml | 89.1 / 21.4 | 1093 / 204 | 46.5 / 39.6 | 170 / 31.3 | 1600 / 214 |
+| wire.ocaml, OCaml | 89.1 / 21.4 | 1093 / 204 | 24.2 / 10.9 | 170 / 31.3 | 1600 / 214 |
 | Wire.Codec, OxCaml | 255 / 32.3 | 2791 / 430 | 505 / 250 | 484 / 67.3 | 5080 / 744 |
 | Wire.Codec, OCaml | 312 / 42.8 | 3043 / 512 | 765 / 433 | 555 / 82.9 | 6034 / 954 |
+
+The `frame_loss` cell of the `wire.ocaml, OCaml` row is the median of three
+counts on 100,000 frames, under a load average of 1.4 to 4.2, once the
+reduction of the OCaml module ran its step in place rather than through a
+closure ([docs/execution.md](../docs/execution.md#generated-code)).
 
 Outside `frame_loss`, the five counts of a row spread over at most 8% of
 its median instructions and 50% of its median cycles. A `frame_loss` row

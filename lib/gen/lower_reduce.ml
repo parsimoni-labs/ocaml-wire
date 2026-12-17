@@ -222,6 +222,58 @@ let with_state s body =
     (fun a l body -> Ir.Mut (a, identity l, body))
     s.accs s.leaves body
 
+(* {1 The step in place}
+
+   A compiler that does not inline a closure passed to a walk
+   ({!Target.inlines_closures}) calls it through [caml_applyN] at each
+   record, so no closure holds the step there. [f] is the state instead, a
+   tuple of [ref]s, one an accumulator or a carry, that the walks bind and
+   update in place at each record they accept. *)
+
+(* The [ref]s that hold the state [s]: its accumulators, then its carries. *)
+let refs s =
+  List.map (fun (v : Ir.var) -> Ir.var v.name (Ref v.ty)) (s.accs @ s.carries)
+
+let state_ty s : Ir.ty = Tuple (List.map (fun (r : Ir.var) -> r.ty) (refs s))
+
+(* [e] with the state [s] held in [refs]: each of its variables bound, read
+   and assigned through its [ref]. *)
+let in_refs s refs e =
+  let held = List.combine (s.accs @ s.carries) refs in
+  let find (v : Ir.var) =
+    List.find_map
+      (fun ((a : Ir.var), r) -> if a.id = v.id then Some r else None)
+      held
+  in
+  let rec go (e : Ir.t) : Ir.t =
+    match e with
+    | Var v -> (
+        match find v with Some r -> Get (Var r, "contents") | None -> e)
+    | Set (v, x) -> Set (Option.value ~default:v (find v), go x)
+    | Mut (v, x, b) -> Mut (Option.value ~default:v (find v), go x, go b)
+    | e -> Lower_walk_tree.map go e
+  in
+  go e
+
+let step (red : Parts.reduce) fields =
+  let (R r) = red.reduction in
+  let run f args =
+    let s = state r in
+    let refs = refs s in
+    let xs =
+      List.map
+        (fun (n, ((f : Plan.field), _)) ->
+          (n, (f.label, Ir.var f.label (Rep Int))))
+        fields
+    in
+    let var n = Ir.Var (snd (List.assoc n xs)) in
+    let binds =
+      List.map (fun (_, (l, x)) -> (x, List.assoc (Ir.Lab l) args)) xs
+    in
+    Ir.Let_tuple (refs, Var f, lets binds (in_refs s refs (Seq (record s ~var))))
+  in
+  (state_ty (state r), run)
+
 (* {1 Lanes}
 
    On OxCaml with [~simd], a reduction over records that every record of
@@ -967,7 +1019,8 @@ let frames o offs lens =
          [ (Pos, Var o.buf); (Lab "offs", Var offs); (Lab "lens", Var lens) ])
     ~after:o.ok
 
-let ocaml_fn ~modname ~size ~lanes:lp (red : Parts.reduce) fields : Ir.fn =
+let ocaml_fn (t : Target.t) ~modname ~size ~lanes:lp (red : Parts.reduce) fields
+    : Ir.fn =
   let (R r) = red.reduction in
   let xs =
     List.map
@@ -983,7 +1036,9 @@ let ocaml_fn ~modname ~size ~lanes:lp (red : Parts.reduce) fields : Ir.fn =
   in
   let f =
     Ir.var "f"
-      (Fun (List.map (fun (l, (x : Ir.var)) -> (l, x.ty)) params, Unit))
+      (if t.inlines_closures then
+         Fun (List.map (fun (l, (x : Ir.var)) -> (l, x.ty)) params, Unit)
+       else state_ty s)
   in
   let value = result r s.accs in
   let buf = Ir.var "buf" Window in
@@ -1006,7 +1061,14 @@ let ocaml_fn ~modname ~size ~lanes:lp (red : Parts.reduce) fields : Ir.fn =
     requires = [];
     ret = Result (rty, Tuple [ Err; rty ]);
     attrs = [ Inline ];
-    body = with_state s (Let (f, Lambda (params, Seq (record s ~var)), body));
+    body =
+      (if t.inlines_closures then
+         with_state s (Let (f, Lambda (params, Seq (record s ~var)), body))
+       else
+         let refs = refs s in
+         in_refs s refs
+           (with_state s
+              (Let (f, Tuple (List.map (fun r -> Ir.Var r) refs), body))));
     doc = Some (doc red.name);
   }
 
@@ -1619,7 +1681,7 @@ let items (target : Target.t) (Decl.T d) =
                     lanes r fields ~range
                 | _ -> None
               in
-              Ir.Fn (ocaml_fn ~modname ~size ~lanes red fields)
+              Ir.Fn (ocaml_fn target ~modname ~size ~lanes red fields)
             else Ir.Fn (rust_fn ~size red fields))
           w.reduces
   in

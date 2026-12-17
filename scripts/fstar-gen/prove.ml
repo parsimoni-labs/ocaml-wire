@@ -14,12 +14,13 @@
 
    [run] prints LABEL, CMD's wall and user time and the peak resident memory
    of the children (F* and the Z3 it runs) on stderr, and exits with CMD's
-   code. After SECONDS the group is killed and the run fails with "timeout"
-   and code 124; once the group holds more than MB megabytes (0: no bound),
-   read each second, it is killed and the run fails with "memory" and code
-   125, so one module that grows past its share fails on its own instead of
-   taking the machine down. A bound whose memory cannot be read fails the
-   same way at once.
+   code. The group's memory and CPU are read each second. Once it has spent
+   more than SECONDS of CPU, which a loaded machine does not stretch as it
+   does the wall time, it is killed and the run fails with "timeout" and code
+   124; once it holds more than MB megabytes (0: no bound), it is killed and
+   the run fails with "memory" and code 125, so one module that grows past
+   its share fails on its own instead of taking the machine down. A group
+   whose memory and CPU cannot be read fails the same way at once.
 
    [prune] reads the USED files, one path relative to ROOT per line, keeps
    each listed entry and the directories on the way to it, and removes the
@@ -28,6 +29,7 @@
 external children_maxrss : unit -> float = "wire_fstar_children_maxrss"
 external physical_memory : unit -> float = "wire_fstar_physical_memory"
 external page_size : unit -> int = "wire_fstar_page_size"
+external clock_ticks : unit -> int = "wire_fstar_clock_ticks"
 
 let executable path =
   try
@@ -56,11 +58,21 @@ let share jobs =
 
 let words s = String.split_on_char ' ' s |> List.filter (( <> ) "")
 let err fmt = Fmt.kstr (fun s -> Error s) fmt
+let map2 f a b = match (a, b) with Some a, Some b -> Some (f a b) | _ -> None
 
-(* The group and resident pages of process [pid], from /proc/PID/stat:
-   [None] once the process has gone. The fields after the command name,
-   which may hold spaces, start at the state: the group is the 3rd, the
-   resident pages the 22nd. *)
+(* What the processes of a group hold: resident megabytes, and seconds of
+   CPU. *)
+type usage = { mb : float; cpu : float }
+
+let none = { mb = 0.; cpu = 0. }
+let add a b = { mb = a.mb +. b.mb; cpu = a.cpu +. b.cpu }
+
+(* The group, resident pages and CPU ticks of process [pid], from
+   /proc/PID/stat: [None] once the process has gone. The fields after the
+   command name, which may hold spaces, start at the state: the group is the
+   3rd, the user and system ticks of the process the 12th and 13th, those of
+   the children it has waited for the 14th and 15th, the resident pages the
+   22nd. *)
 let proc_stat pid =
   let file = Fmt.str "/proc/%s/stat" pid in
   match In_channel.with_open_bin file In_channel.input_all with
@@ -71,62 +83,94 @@ let proc_stat pid =
         | Some i -> words (String.sub stat (i + 1) (String.length stat - i - 1))
         | None -> []
       in
+      let field n = Option.bind (List.nth_opt fields n) int_of_string_opt in
       match
-        ( Option.bind (List.nth_opt fields 2) int_of_string_opt,
-          Option.bind (List.nth_opt fields 21) int_of_string_opt )
+        ( field 2,
+          field 21,
+          List.map field [ 11; 12; 13; 14 ]
+          |> List.fold_left (map2 ( + )) (Some 0) )
       with
-      | Some group, Some pages -> Ok (Some (group, pages))
+      | Some group, Some pages, Some ticks -> Ok (Some (group, pages, ticks))
       | _ -> err "%s: %S" file stat)
 
-let proc_rss pgid =
-  let page = page_size () in
+let proc_usage pgid =
+  let page = page_size () and tick = clock_ticks () in
   if page <= 0 then Error "no page size"
+  else if tick <= 0 then Error "no clock ticks"
   else
     Array.fold_left
       (fun acc pid ->
         match acc with
         | Error _ -> acc
-        | Ok bytes -> (
+        | Ok usage -> (
             match int_of_string_opt pid with
             | None -> acc
             | Some _ -> (
                 match proc_stat pid with
-                | Ok (Some (group, pages)) when group = pgid ->
-                    Ok (bytes + (pages * page))
+                | Ok (Some (group, pages, ticks)) when group = pgid ->
+                    Ok
+                      (add usage
+                         {
+                           mb = float (pages * page) /. 1048576.;
+                           cpu = float ticks /. float tick;
+                         })
                 | Ok _ -> acc
                 | Error _ as e -> e)))
-      (Ok 0) (Sys.readdir "/proc")
-    |> Result.map (fun bytes -> float bytes /. 1048576.)
+      (Ok none) (Sys.readdir "/proc")
 
-let ps_rss pgid =
+(* ps's CPU time, [[DD-]HH:]MM:SS[.FF], in seconds. *)
+let cpu_seconds s =
+  let days, clock =
+    match String.index_opt s '-' with
+    | Some i ->
+        ( int_of_string_opt (String.sub s 0 i),
+          String.sub s (i + 1) (String.length s - i - 1) )
+    | None -> (Some 0, s)
+  in
+  let clock =
+    List.fold_left
+      (fun acc part ->
+        map2 (fun acc x -> (acc *. 60.) +. x) acc (float_of_string_opt part))
+      (Some 0.)
+      (String.split_on_char ':' clock)
+  in
+  map2 (fun days clock -> (float days *. 86400.) +. clock) days clock
+
+let ps_usage pgid =
   match
-    Unix.open_process_args_in "ps" [| "ps"; "-A"; "-o"; "pgid="; "-o"; "rss=" |]
+    Unix.open_process_args_in "ps"
+      [| "ps"; "-A"; "-o"; "pgid="; "-o"; "rss="; "-o"; "time=" |]
   with
   | exception Unix.Unix_error (e, _, _) -> err "ps: %s" (Unix.error_message e)
   | ic -> (
-      let kb =
+      let usage =
         List.fold_left
           (fun acc line ->
             match (acc, words line) with
             | Error _, _ | _, [] -> acc
-            | Ok kb, [ g; rss ] -> (
-                match (int_of_string_opt g, int_of_string_opt rss) with
-                | Some g, Some rss -> Ok (if g = pgid then kb + rss else kb)
+            | Ok usage, [ g; rss; time ] -> (
+                match
+                  (int_of_string_opt g, int_of_string_opt rss, cpu_seconds time)
+                with
+                | Some g, Some rss, Some cpu ->
+                    Ok
+                      (if g = pgid then
+                         add usage { mb = float rss /. 1024.; cpu }
+                       else usage)
                 | _ -> err "ps printed %S" line)
             | Ok _, _ -> err "ps printed %S" line)
-          (Ok 0)
+          (Ok none)
           (In_channel.input_lines ic)
       in
-      match (Unix.close_process_in ic, kb) with
-      | WEXITED 0, Ok kb -> Ok (float kb /. 1024.)
-      | WEXITED 0, (Error _ as e) -> e
+      match (Unix.close_process_in ic, usage) with
+      | WEXITED 0, usage -> usage
       | _ -> Error "ps failed")
 
-(* The resident memory of the processes of group [pgid], in megabytes: from
-   /proc where the system has it, else as ps prints it in kilobytes. A
-   reading that cannot be had is an error, never a group of no memory. *)
-let group_rss pgid =
-  if Sys.file_exists "/proc/self/stat" then proc_rss pgid else ps_rss pgid
+(* What the processes of group [pgid] hold: from /proc where the system has
+   it, else as ps prints it. A reading that cannot be had is an error, never
+   a group of no memory or no CPU. *)
+let group_usage pgid =
+  if Sys.file_exists "/proc/self/stat" then proc_usage pgid else ps_usage pgid
 
 let rec waitpid flags pid =
   try Unix.waitpid flags pid
@@ -141,8 +185,9 @@ type ended =
   | Memory of float
   | Unmeasured of string
 
-(* Wait for [pid], every 50 ms, and read its group's memory every second. *)
-let watch ~deadline ~bound pid =
+(* Wait for [pid], every 50 ms, and read its group's memory and CPU every
+   second. *)
+let watch ~limit ~bound pid =
   let kill () =
     try Unix.kill (-pid) Sys.sigkill with Unix.Unix_error _ -> ()
   in
@@ -150,27 +195,23 @@ let watch ~deadline ~bound pid =
     match waitpid [ WNOHANG ] pid with
     | 0, _ -> (
         let now = Unix.gettimeofday () in
-        if now > deadline then (
-          kill ();
-          ignore (waitpid [] pid);
-          Timeout)
-        else
-          let over =
-            if bound > 0. && now >= next then
-              match group_rss pid with
-              | Ok mb when mb > bound -> Some (Memory mb)
-              | Ok _ -> None
-              | Error e -> Some (Unmeasured e)
-            else None
-          in
-          match over with
-          | Some ended ->
-              kill ();
-              ignore (waitpid [] pid);
-              ended
-          | None ->
-              sleep 0.05;
-              loop (if now >= next then now +. 1. else next))
+        let over =
+          if now >= next then
+            match group_usage pid with
+            | Ok { cpu; _ } when cpu > limit -> Some Timeout
+            | Ok { mb; _ } when bound > 0. && mb > bound -> Some (Memory mb)
+            | Ok _ -> None
+            | Error e -> Some (Unmeasured e)
+          else None
+        in
+        match over with
+        | Some ended ->
+            kill ();
+            ignore (waitpid [] pid);
+            ended
+        | None ->
+            sleep 0.05;
+            loop (if now >= next then now +. 1. else next))
     | _, status -> Exited status
   in
   loop (Unix.gettimeofday ())
@@ -188,7 +229,7 @@ let run limit bound label cmd =
           Unix._exit 127)
     | pid -> pid
   in
-  let ended = watch ~deadline:(start +. limit) ~bound pid in
+  let ended = watch ~limit ~bound pid in
   let wall = Unix.gettimeofday () -. start in
   let rc, status =
     match ended with

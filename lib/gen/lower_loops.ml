@@ -47,6 +47,14 @@ let given ahead e =
 
 (* {1 What a walk hands [f]} *)
 
+(* What a walk does with a record it accepts. *)
+type call =
+  | Visit  (** [f acc ~fields]: the caller's [f], or a reduction's step. *)
+  | Run of { state : Ir.ty; run : Ir.var -> (Ir.label * Ir.t) list -> Ir.t }
+      (** A reduction's step in place, where no closure holds it
+          ({!Target.inlines_closures}): [f] is the state, of type [state], and
+          [run f fields] updates it. *)
+
 type consumer = {
   name : string;  (** The fold's or the reduction's name. *)
   step : string;  (** The name of its walks, {!Parts.step_of}. *)
@@ -59,9 +67,13 @@ type consumer = {
       (** A fold, whose steps {!Lower_check.fold_steps} writes, rather than a
           reduction. *)
   views : C.shared list;  (** The views it hands out again. *)
+  call : call;
 }
 
-let fty c : Ir.ty = Fun ((Pos, Poly "a") :: c.params, Poly "a")
+let fty c : Ir.ty =
+  match c.call with
+  | Visit -> Fun ((Pos, Poly "a") :: c.params, Poly "a")
+  | Run r -> r.state
 
 (* The [f] a walk takes: the caller's, with the views it hands out again. *)
 let walk_fty c = C.walk_fty (fty c) c.views
@@ -77,11 +89,12 @@ let of_fold (t : Target.t) ~maps plan (f : Parts.resolved) =
     args = (fun views w -> List.map (C.arg t ~views w) f.args);
     fold = true;
     views;
+    call = Visit;
   }
 
 (* A reduction's walks hand [f] the fields its expressions read, as [int]s
    labelled by the fields' labels, as {!Lower_reduce} calls them. *)
-let of_reduce plan ((r : Parts.reduce), fields) =
+let of_reduce (t : Target.t) plan ((r : Parts.reduce), fields) =
   {
     name = r.name;
     step = Parts.step_of r.name;
@@ -100,6 +113,11 @@ let of_reduce plan ((r : Parts.reduce), fields) =
           fields);
     fold = false;
     views = [];
+    call =
+      (if t.inlines_closures then Visit
+       else
+         let state, run = Lower_reduce.step r fields in
+         Run { state; run });
   }
 
 (* The consumer of a walk: [init], [f], [invalid] and the arguments that
@@ -130,7 +148,9 @@ let record ?(ahead = []) ?origin (t : Target.t) c ~win ~limit ~known ~fail
   given ahead body
 
 let apply c ~f ~init w =
-  C.apply_f ~f c.views (fun views -> (Pos, init) :: c.args views w)
+  match c.call with
+  | Visit -> C.apply_f ~f c.views (fun views -> (Pos, init) :: c.args views w)
+  | Run r -> Ir.Seq [ r.run f (c.args c.views w); init ]
 
 (* [acc] set to the walk of the record of [limit] bytes at [at] in [buf],
    [known] of them in the buffer. [at] is bound first: the local functions
@@ -1697,7 +1717,7 @@ let items ~left (target : Target.t) (Decl.T d as decl) =
       let reduces =
         List.filter_map
           (fun (((r : Parts.reduce), _) as red) ->
-            lowered r.name (fun () -> of_reduce plan red))
+            lowered r.name (fun () -> of_reduce target plan red))
           w.reduces
       in
       match folds @ reduces with

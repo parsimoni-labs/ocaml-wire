@@ -408,7 +408,7 @@ let items ~left (target : Target.t) (Decl.T d as decl) =
         List.filter_map
           (fun (((r : Parts.reduce), _) as red) ->
             lowered r.name (fun () ->
-                let c = L.of_reduce plan red in
+                let c = L.of_reduce target plan red in
                 (c, frame_fn target c ~size:false)))
           w.reduces
       in

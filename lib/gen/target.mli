@@ -28,6 +28,11 @@ type t = {
           budget and calls past it: ocamlopt's register allocator takes memory
           faster than a function grows. A Rust walk stays one function, as
           [Wire_rust] writes it. *)
+  inlines_closures : bool;
+      (** The compiler inlines a closure passed to a function it inlines, as
+          flambda2 does; ocamlopt without it calls the closure through
+          [caml_applyN] at each record. Otherwise a reduction's walks run its
+          step in place, so that they call no closure. *)
   rustdoc : bool;
       (** Doc comments are rustdoc's Markdown, about Rust's names and types;
           otherwise odoc's markup, about OCaml's. Each sentence is made for its
