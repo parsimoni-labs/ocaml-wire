@@ -1,5 +1,3 @@
-; -- Shared benchmark framework --
-
 (library
  (name bench_lib)
  (modules bench_lib ox)
@@ -57,16 +55,10 @@
    ox.ml
    (echo "let v = false\nlet flambda = %{ocaml-config:flambda}\n"))))
 
-; -- EverParse benchmark infrastructure --
-
-; Generator -- pure OCaml, always builds
-
 (executable
  (name gen_stubs)
  (modules gen_stubs)
  (libraries demo_bench_cases demo space net wire wire.3d wire.stubs fmt unix))
-
-; Generate c_stubs.ml (OCaml external declarations) -- always
 
 (rule
  (target c_stubs.ml)
@@ -75,8 +67,6 @@
   (with-stdout-to
    %{target}
    (run ./gen_stubs.exe --ml-only))))
-
-; Generate .3d files, run EverParse, produce C code -- gated
 
 ; Each codec's validator is its own translation unit of [libbenchcodecs.a], so
 ; the types several codecs share stay local to it.
@@ -92,14 +82,12 @@
  (action
   (run ./gen_stubs.exe schemas)))
 
-; OCaml stubs library -- always builds (externals resolved at link time)
+; The externals resolve at link time, to c_stubs_c.
 
 (library
  (name c_stubs)
  (modules c_stubs)
  (libraries wire))
-
-; C foreign stubs -- gated (provides the C implementations for c_stubs externals)
 
 (library
  (name c_stubs_c)

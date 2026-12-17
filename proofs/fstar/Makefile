@@ -88,12 +88,9 @@ $(MUTANTS:%=mutant-%): mutant-%:
 	      { echo "$$wout"; echo "FAIL $*: the witness does not hold of the mutant"; exit 1; }; fi; \
 	  echo "caught $*: $$(echo "$$out" | grep -m1 -A1 '^\* Error' | sed "s|$$d/||" | tr -s ' \n' ' ')"
 
-# Wire_gen's plans of the sampled codecs, the structured scan cases, the
-# packet stack and the PrefixWrap codec meet what Plan.Proof assumes of a
-# plan (F* checks wf), and each dispatch tree Plan.decide makes and each
-# range Plan.word_range gives two bitfields is one the model justifies
-# (Plan.Decide as F* extracts it). The control swaps every tree's branches
-# and widens every range, and must be refused.
+# Wire_gen's plans meet what Plan.Proof assumes of a plan, and each decision
+# they take is one the extracted model justifies. The control swaps every
+# tree's branches and widens every range, and must be refused.
 ROOT = $(abspath ../..)
 PLANS = $(ROOT)/_build/default/scripts/fstar-plans/plans.exe
 
@@ -112,11 +109,9 @@ plans:
 	    echo "FAIL: the control's fabricated decisions are justified"; exit 1; \
 	  else echo "control refused: $$(grep -E '^checks:' $(CACHE)/plans/control.txt)"; fi
 
-# The model as F* extracts it, which scripts/fstar-plans/plans.exe runs:
-# extract writes it again, check-extract fails when the checked-in copy
-# differs.
-# What plans.exe runs: Plan.Decide, Plan.Scan.wf and what they reach, one
-# OCaml file per module.
+# The extraction plans.exe runs: Plan.Decide, Plan.Scan.wf and what they
+# reach, one OCaml file per module. check-extract fails when the checked-in
+# copy differs.
 EXTRACT = --codegen OCaml --custard_entry_module Plan.Decide --custard_entry Plan.Scan.wf \
   --custard_split
 

@@ -1,9 +1,6 @@
 name: Nightly fuzz
 
-# The per-pull-request lanes give each AFL fuzzer a minute and each property
-# two seconds. This runs the same fuzzers for hours, on a fresh seed, so a
-# divergence a short run is unlikely to reach still turns up. Each job replays
-# what it found, so the log names the codec and both answers.
+# The fuzzers of ci.yml, run for hours on a fresh seed.
 
 on:
   schedule:
@@ -27,10 +24,8 @@ jobs:
 
       - run: opam install . --deps-only --with-test
 
-      # The wire suite only (fuzz/, not fuzz/3d/): twenty seconds per property
-      # over its two hundred or so is the job's budget. A failure is replayed
-      # with the seed recorded here:
-      #   WIRE_FUZZ_SEED=<run id> dune build @@fuzz/runtest --profile <profile>
+      # Replay a failure with
+      # WIRE_FUZZ_SEED=<run id> dune build @@fuzz/runtest --profile <profile>
       - run: opam exec -- dune build @@fuzz/runtest --profile ${{ matrix.profile }}
         env:
           WIRE_FUZZ_SEED: ${{ github.run_id }}
