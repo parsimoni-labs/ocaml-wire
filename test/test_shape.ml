@@ -184,14 +184,13 @@ let test_tagged_casetype_accepted () =
   accepts "IntTagged"
     [ Types.field "kind" int_tagged; Types.field "crc" Types.uint16be ]
 
-(* A [[:zeroterm]] field extracts alone, but any other field before or after
-   it makes a KaRaMeL bundling cycle. The bounded form is another prelude
-   construct, which extracts beside other fields. *)
-let test_zeroterm_with_sibling_rejected () =
+(* 3d.exe verifies and KaRaMeL extracts a [[:zeroterm]] field beside other
+   fields, as it does the bounded form. *)
+let test_zeroterm_with_sibling_accepted () =
   accepts "OnlyZeroterm" [ Types.field "z" Types.zeroterm ];
-  rejects "field before zeroterm" ~codec:"TrailingZeroterm" ~mentions:[ "z" ]
+  accepts "TrailingZeroterm"
     [ Types.field "n" Types.uint8; Types.field "z" Types.zeroterm ];
-  rejects "field after zeroterm" ~codec:"LeadingZeroterm" ~mentions:[ "z" ]
+  accepts "LeadingZeroterm"
     [ Types.field "z" Types.zeroterm; Types.field "n" Types.uint8 ];
   accepts "BoundedZeroterm"
     [
@@ -418,8 +417,8 @@ let suite =
         test_string_tagged_casetype_not_last;
       Alcotest.test_case "tagged casetype accepted" `Quick
         test_tagged_casetype_accepted;
-      Alcotest.test_case "zeroterm with sibling rejected" `Quick
-        test_zeroterm_with_sibling_rejected;
+      Alcotest.test_case "zeroterm with sibling accepted" `Quick
+        test_zeroterm_with_sibling_accepted;
       Alcotest.test_case "refined non-scalar rejected" `Quick
         test_refined_non_scalar_rejected;
       Alcotest.test_case "lifted where on non-scalar rejected" `Quick

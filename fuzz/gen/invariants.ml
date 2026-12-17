@@ -146,6 +146,9 @@ let expected_registry_labels =
     "subcodec_deep(record)";
     "subcodec_var(repeat)";
     "subcodec_ztonly(zeroterm)";
+    "zeroterm_siblings";
+    "array_counted";
+    "nested_counted";
     "casetype_u8";
     "casetype_u16be_default";
     "field_anon";

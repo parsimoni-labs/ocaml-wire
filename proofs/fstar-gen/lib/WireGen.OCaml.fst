@@ -142,8 +142,14 @@ let int64_add (a b:int64) : int64 =
 let int64_sub (a b:int64) : int64 =
   pow2_64 (); if a - b < 0 then a - b + 18446744073709551616 else a - b
 
+(* [Int64.mul] is modulo 2^64 too. A product below 2^64 is the product
+   itself: the type says so, as [land]'s does, so that a walk's bounds need
+   no lemma. *)
 [@@"opaque_to_smt"]
-let int64_mul (a b:int64) : int64 = (a * b) % pow2 64
+let int64_mul (a b:int64) : r:int64{a * b < 18446744073709551616 ==> r == a * b} =
+  pow2_64 ();
+  if a * b < 18446744073709551616 then M.small_mod (a * b) (pow2 64);
+  (a * b) % pow2 64
 
 (* [Int64.shift_left] multiplies the pattern modulo 2^64. *)
 [@@"opaque_to_smt"]

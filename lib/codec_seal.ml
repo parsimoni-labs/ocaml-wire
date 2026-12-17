@@ -52,7 +52,9 @@ let rec field_reader_validates : type a. a Types.typ -> bool = function
   | Types.Optional { inner; _ } -> field_reader_validates inner
   | Types.Optional_or { inner; _ } -> field_reader_validates inner
   | Types.Single_elem { elem; _ } -> field_reader_validates elem
-  | Types.Array { elem; _ } -> field_reader_validates elem
+  | Types.Array { len = Types.Int _; elem; _ } -> field_reader_validates elem
+  (* An array counted by the record checks its own bounds. *)
+  | Types.Array _ -> true
   (* A [repeat] checks its own byte budget whatever the element does: the
      budget must fit the buffer and split into whole elements. The record's
      bounds check covers the span but not the split, so this cannot recurse

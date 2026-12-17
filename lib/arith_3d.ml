@@ -717,6 +717,17 @@ let size env e =
        it below 2^32 and read it from fields of at most 32 bits"
   else e'
 
+(* The count of an array of [elem], which 3D multiplies by the width of an
+   element into the array's byte size: typed so that the product holds. *)
+let count : type a. env -> int expr -> a typ -> int expr =
+ fun env len elem ->
+  match (len, Lower_3d.inner_wire_size elem) with
+  | Int _, _ | _, (None | Some 1) -> size env len
+  | _, Some w -> (
+      match size env (Mul (len, Int w)) with
+      | Mul (len, Int _) -> len
+      | _ -> size env len)
+
 let packed env (Pack_expr e) = Pack_expr (checked env e (operand env))
 
 (* A per-byte condition, over the byte [elt_var] alone, as its synthesised
@@ -744,7 +755,7 @@ let rec typ : type a. env -> a typ -> a typ =
   | Zeroterm_at_most { size = s } -> Zeroterm_at_most { size = size env s }
   | Uint_var r -> Uint_var { r with size = size env r.size }
   | Repeat r -> Repeat { r with size = size env r.size }
-  | Array r -> Array { r with len = size env r.len }
+  | Array r -> Array { r with len = count env r.len r.elem }
   | Map r -> Map { r with inner = typ env r.inner }
   | Where r -> Where { r with inner = typ env r.inner }
   | Enum r -> Enum { r with base = typ env r.base }

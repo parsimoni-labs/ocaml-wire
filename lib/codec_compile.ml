@@ -644,6 +644,24 @@ let refined_reader : type a. a typ -> bytes -> first:int -> len:int -> string =
       refined_span_reader ~elt_var ~cond ~test
   | _ -> fun buf ~first ~len -> Bytes.sub_string buf first len
 
+(* Raises unless [elem] at [first] fills the [sz] bytes of its region, or
+   fits in them when [at_most]. *)
+let fills_region elem ~at_most runtime region_end buf ~first ~sz =
+  let consumed = elem_size_of elem runtime region_end buf first in
+  if consumed > sz || ((not at_most) && consumed <> sz) then
+    raise_eof ~at:(first + min consumed sz) ~expected:sz ~got:consumed
+
+(* The value a nested [elem] holds in the [sz] bytes at [first]. The region
+   hands its value [sz] bytes and no more, so the walk that sizes it stops
+   there: a length field the data puts past the region is missing, not read
+   from whatever follows. Bytes a check pass accepted had that walk there
+   ([container_populate]), so their read skips it. *)
+let read_region elem ~at_most runtime input_end buf ~first ~sz =
+  let region_end = Input_end.narrow input_end (first + sz) in
+  if not (Types.is_checked runtime) then
+    fills_region elem ~at_most runtime region_end buf ~first ~sz;
+  read_elem elem runtime region_end buf first
+
 let var_bytes_reader : type a.
     a typ ->
     (runtime -> Input_end.t -> bytes -> int -> int) ->
@@ -677,18 +695,7 @@ let var_bytes_reader : type a.
           (Input_end.narrow input_end (first + sz))
           buf first
     | Single_elem { elem; at_most; _ } ->
-        let first = base + fo in
-        (* The region hands its value [sz] bytes and no more, so the walk that
-           sizes it stops there: a length field the data puts past the region
-           is missing, not read from whatever follows. Bytes a check pass
-           accepted had that walk there ([container_populate]), so their read
-           skips it. *)
-        let region_end = Input_end.narrow input_end (first + sz) in
-        (if not (Types.is_checked runtime) then
-           let consumed = elem_size_of elem runtime region_end buf first in
-           if consumed > sz || ((not at_most) && consumed <> sz) then
-             raise_eof ~at:(first + min consumed sz) ~expected:sz ~got:consumed);
-        read_elem elem runtime region_end buf first
+        read_region elem ~at_most runtime input_end buf ~first ~sz
     | _ -> assert false
 
 (* The scan a span type's reader performs, without the string it hands back,
@@ -1129,6 +1136,71 @@ let compile_bound_casetype : type a k r.
   in
   (* The record names the field on its reader and its check; its size, which
      the fields after it read, names it here, as a union's does. *)
+  variable_field ctx ~off_fn
+    ~size_fn:(prepend_field fld.name size_fn)
+    ~raw_reader ~raw_writer ~populate
+
+(* {2 Arrays and nested elements sized by the record} *)
+
+(* Checks what [t], bound to the record, holds in the [sz] bytes at [first],
+   as its reader would. *)
+let check_bound : type a.
+    a typ -> runtime -> Input_end.t -> bytes -> first:int -> sz:int -> unit =
+ fun t runtime input_end buf ~first ~sz ->
+  let region_end = Input_end.narrow input_end (first + sz) in
+  match t with
+  | Single_elem { elem; at_most; _ } ->
+      fills_region elem ~at_most runtime region_end buf ~first ~sz;
+      elem_check elem runtime region_end buf first
+  | t -> elem_check t runtime region_end buf first
+
+let read_bound : type a.
+    a typ -> runtime -> Input_end.t -> bytes -> first:int -> sz:int -> a =
+ fun t runtime input_end buf ~first ~sz ->
+  match t with
+  | Single_elem { elem; at_most; _ } ->
+      read_region elem ~at_most runtime input_end buf ~first ~sz
+  | t -> read_elem t runtime (Input_end.narrow input_end (first + sz)) buf first
+
+(* The binding of an array or a nested element sized by the record. A nested
+   element whose own sizes are literals keeps the path of a span. *)
+let bound_by_record : type a. layout_ctx -> a typ -> a Codec_bind.t option =
+ fun ctx t ->
+  match t with
+  | Single_elem { elem; _ } when not (Codec_bind.sized_by_record elem) -> None
+  | t -> Codec_bind.v (compile_ctx_expr ctx) t
+
+(* An array counted by the record, or a nested element whose element is sized
+   by it: [bind] gives the type with the record's sizes in place, which is
+   then read, checked and written as a type of literal sizes is. *)
+let compile_bound : type a r.
+    layout_ctx -> (a, r) field -> a Codec_bind.t -> (a, r) compiled_field =
+ fun ctx fld bind ->
+  let off_fn = off_fn_of ctx in
+  let bound runtime input_end buf base =
+    let first = base + off_fn runtime input_end buf base in
+    let t = bind runtime input_end buf base ~at:first in
+    let sz = elem_size_of t runtime input_end buf first in
+    check_span_bounds input_end ~first ~sz;
+    (t, first, sz)
+  in
+  let size_fn runtime input_end buf base =
+    let _, _, sz = bound runtime input_end buf base in
+    sz
+  in
+  let raw_reader runtime input_end buf base =
+    let t, first, sz = bound runtime input_end buf base in
+    read_bound t runtime input_end buf ~first ~sz
+  in
+  let get = fld.get in
+  let raw_writer v runtime buf base write_off =
+    let t = bind runtime (Input_end.of_bytes buf) buf base ~at:(-1) in
+    build_field_encoder_ctx t runtime buf write_off (get v)
+  in
+  let populate _slots runtime input_end buf base =
+    let t, first, sz = bound runtime input_end buf base in
+    check_bound t runtime input_end buf ~first ~sz
+  in
   variable_field ctx ~off_fn
     ~size_fn:(prepend_field fld.name size_fn)
     ~raw_reader ~raw_writer ~populate
@@ -1598,6 +1670,10 @@ let rec compile_field : type a r.
   | Union { tag; on; cases; _ } -> compile_union ctx fld tag on cases
   | Casetype { tag; cases; _ } when Codec_bind.binds cases ->
       compile_bound_casetype ctx fld tag cases
+  | Array _ | Single_elem _ -> (
+      match bound_by_record ctx fld.typ with
+      | Some bind -> compile_bound ctx fld bind
+      | None -> compile_scalar_or_var ctx fld)
   | _ -> compile_scalar_or_var ctx fld
 
 and compile_map : type a w r.

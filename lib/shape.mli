@@ -12,8 +12,3 @@ val reject_invalid_codec_shape :
     fields of the codec called [name] and its [where] clause, among them the
     constraints 3D refuses ({!Types.check_fields}). Raises [Invalid_argument] on
     the first one that fails. *)
-
-val reject_unread_sizes : string -> Types.field list -> unit
-(** [reject_unread_sizes name fields] raises [Invalid_argument] on a field of
-    the codec called [name] whose [array] length or [nested] element size is an
-    expression rather than a literal. *)
