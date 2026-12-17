@@ -216,6 +216,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
   what `View.get` does, a mapped field its wire value unless `~maps` names the
   map (#585, #629, #630, #633, #635, #636, #637, #638, #648, #671, @samoht)
 
+- `Wire_ocaml` writes a module for a codec of variable size with a field under
+  a map `~maps` names, whose `check` calls none of the map's functions
+  (#689, @samoht)
+
 - The generated accessor of a casetype or a union answers an option of a
   variant with a constructor per case, named after the tag's enum case or
   `Case_<tag>`, carrying the case's view (#637, @samoht)
@@ -264,6 +268,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
   diagram (#615, @samoht)
 
 ### Fixed
+
+- `View.check` calls no map's decoder, where it raised from a map's decoder on
+  a record it refuses, and on any record in a case or an element of an array
+  (#689, @samoht)
 
 - The stubs `Wire_stubs` generates accept a record in a window of more than
   4 GiB as `View.check` does, where they cut the window's length to 32 bits

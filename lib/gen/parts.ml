@@ -129,8 +129,8 @@ let record_plan ~maps c =
   | [ Prefix (_, n) ] | [ Prefix (_, n); Test _ ] -> (plan, n)
   | _ -> fail_unsupported "its size is not fixed"
 
-let walk_plan c =
-  let plan = planned (fun () -> Plan.v c) in
+let walk_plan ?(maps = []) c =
+  let plan = planned (fun () -> Plan.v ~maps:(maps_of maps) c) in
   (match
      Names.clash (List.map (fun (o : output) -> (o.id, o.name)) plan.outputs)
    with
@@ -147,14 +147,13 @@ let record_part ~maps c =
       Error "its size is not fixed"
   | plan, size -> Ok (plan, size)
 
-(* The walk covers a codec of any shape in its scope, with no map: the fold
-   hands out each field's value on the wire. *)
+(* The walk covers a codec of any shape in its scope. It reads a field under
+   a map as its value on the wire: only what hands the field out calls the
+   map. *)
 let walk_part ~maps c =
-  if maps <> [] then Error "a map, which the walks do not take"
-  else
-    match walk_plan c with
-    | exception Unsupported reason -> Error reason
-    | plan -> Ok plan
+  match walk_plan ~maps c with
+  | exception Unsupported reason -> Error reason
+  | plan -> Ok plan
 
 (* {1 Names} *)
 
@@ -591,7 +590,7 @@ let pp ppf t =
 
 (* The walk's folds, reductions and views. Accessors are named apart from the
    module's values and from the walks of its folds. *)
-let checked_walk ~record ~folds ~reduces c = function
+let checked_walk ~record ~maps ~folds ~reduces c = function
   | Error _ -> None
   | Ok plan ->
       let reserved =
@@ -601,7 +600,9 @@ let checked_walk ~record ~folds ~reduces c = function
       let s = Gen.to_struct c in
       let reduces = List.map (fun r -> (r, reads s plan r)) reduces in
       let views =
-        match planned (fun () -> Records.v ~reserved c) with
+        match
+          planned (fun () -> Records.v ~maps:(maps_of maps) ~reserved c)
+        with
         | views -> views
         | exception Unsupported reason -> raise (Refused reason)
       in
@@ -628,7 +629,7 @@ let v ~by ?require ?(simd = false) ?maps ?(folds = []) ?(reduces = [])
     match require with
     | _ when folds <> [] || reduces <> [] -> `Walk
     | Some r -> r
-    | None when simd || Option.is_some maps -> `Record
+    | None when simd -> `Record
     | None -> `Any
   in
   let maps = Option.value maps ~default:[] in
@@ -656,7 +657,7 @@ let v ~by ?require ?(simd = false) ?maps ?(folds = []) ?(reduces = [])
     | Ok plan when reduces <> [] && plan.inputs <> [] ->
         fail "a reduction of a record with input parameters"
     | _ -> ());
-    let walk = checked_walk ~record ~folds ~reduces c walk in
+    let walk = checked_walk ~record ~maps ~folds ~reduces c walk in
     { codec; record; walk; absent }
   with Refused reason -> refuse reason
 

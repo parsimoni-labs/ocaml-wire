@@ -133,9 +133,10 @@ val pp : Format.formatter -> t -> unit
 (** [pp ppf t] prints the codec of [t], the parts it has and the reason for each
     it has not. *)
 
-val walk_plan : 'a Wire.Codec.t -> Plan.t
-(** [walk_plan c] is the plan the walk of [c] follows. Raises
-    {!Plan.Unsupported} when [c] has none. *)
+val walk_plan : ?maps:(string * typ) list -> 'a Wire.Codec.t -> Plan.t
+(** [walk_plan ~maps c] is the plan the walk of [c] follows, its fields under
+    [maps] (defaults to none) read through them. Raises {!Plan.Unsupported} when
+    [c] has none. *)
 
 val v :
   by:string ->
@@ -148,15 +149,14 @@ val v :
   'r Wire.Codec.t ->
   t
 (** [v ~by c] is the parts of the module of [c], with [folds] and [reduces].
-    [require] defaults to [`Record] with [simd] or [maps] and to [`Any]
-    otherwise; a fold and a reduction need the walk. [before_walk ()] is called
-    once the parts and the names are checked, before the walk's folds and
-    reductions are: the refusals of a generator's target come there. Raises
-    [Invalid_argument], as {!refuse} [~by] does, when [c] has no part [require]
-    names, for two fields of one label, for a path no fold reads, for a fold
-    name a value of the module or another fold defines, for a fold or a
-    reduction of a record with input parameters, and for a reduction that reads
-    what no walk hands out. *)
+    [require] defaults to [`Record] with [simd] and to [`Any] otherwise; a fold
+    and a reduction need the walk. [before_walk ()] is called once the parts and
+    the names are checked, before the walk's folds and reductions are: the
+    refusals of a generator's target come there. Raises [Invalid_argument], as
+    {!refuse} [~by] does, when [c] has no part [require] names, for two fields
+    of one label, for a path no fold reads, for a fold name a value of the
+    module or another fold defines, for a fold or a reduction of a record with
+    input parameters, and for a reduction that reads what no walk hands out. *)
 
 val plan : t -> Plan.t
 (** [plan t] is the plan of the fixed record of [t], else that of its walk. *)

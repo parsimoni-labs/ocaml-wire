@@ -150,9 +150,10 @@ val of_struct : ?maps:maps -> T.struct_ -> t
 (** [of_struct s] is the plan of the struct [s], a record a codec holds. Raises
     [Invalid_argument] as {!v} does. *)
 
-val apart : T.struct_ -> t * sub list * (string list * node) list
-(** [apart s] is the plan of [s] with each record a field holds a {!Span} of its
-    {!sub.var}, those records, and the span of each named field of bytes. *)
+val apart : ?maps:maps -> T.struct_ -> t * sub list * (string list * node) list
+(** [apart ~maps s] is the plan of [s] through [maps] with each record a field
+    holds a {!Span} of its {!sub.var}, those records, and the span of each named
+    field of bytes. *)
 
 val label : string -> string
 (** [label name] is the OCaml label of the field [name] alone,

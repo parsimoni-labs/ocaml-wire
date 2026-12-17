@@ -1156,8 +1156,15 @@ and case_gate : type w.
       ~is_bool:true None
   in
   let before = st.outs in
+  (* The scalar a case holds is the field, as the tag of a casetype is: an
+     error names it by the field's path. *)
   let body =
-    element st (Option.map (fun p -> p @ [ lbl ]) path) ~name env inner
+    match
+      element st (Option.map (fun p -> p @ [ lbl ]) path) ~name env inner
+    with
+    | [ Prefix ([ f ], n) ] when is_leaf inner ->
+        [ Prefix ([ { f with path = st.trail } ], n) ]
+    | body -> body
   in
   let rec added acc = function
     | l when l == before -> acc
@@ -1389,8 +1396,7 @@ let v ?maps c =
       whole ?maps (Gen.to_struct c))
 
 let of_struct ?maps s = refusing (fun () -> whole ?maps s)
-let kept_apart s = with_subs ~subs:(Some []) s
-let apart s = refusing (fun () -> kept_apart s)
+let apart ?maps s = refusing (fun () -> with_subs ?maps ~subs:(Some []) s)
 
 let rec fields_of nodes =
   List.concat_map

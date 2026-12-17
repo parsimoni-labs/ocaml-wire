@@ -71,6 +71,13 @@ let test_accepted () =
               map "Schemas.flag_bit" ~typ:"bool" Schemas.flag_bit;
             ]
           Schemas.mapped));
+  accepted "mapped" (fun () ->
+      Wire_gen.(
+        v
+          ~maps:[ map "Schemas.u16be_int" ~typ:"int" Schemas.u16be_int ]
+          ~folds:[ fold_paths [ "len" ] ]
+          Schemas.mapped));
+  accepted "variable" (fun () -> Wire_gen.(v ~maps:[] Schemas.variable));
   (* Two names one case fold spells alike: the later field is [x_2]. *)
   accepted "pair" (fun () -> Wire_gen.v (pair "X" "x"));
   accepted "pair" (fun () ->
@@ -148,18 +155,7 @@ let test_refused () =
     (fun () ->
       Wire_gen.(v ~reduces:[ reduce Schemas.checked_stats ] Schemas.ipv4))
     ~codec:"IPv4"
-    {|the reduction reduce: Wire.Reduce: "IHL" is not an integer field of at most 32 bits at the top of the codec|};
-  refused "maps on a codec the record's members do not cover"
-    (fun () -> Wire_gen.(v ~maps:[] Schemas.variable))
-    ~codec:"Variable" "field Rest: its type, UINT8[:byte-size N]";
-  refused "a map and a fold"
-    (fun () ->
-      Wire_gen.(
-        v
-          ~maps:[ map "Schemas.u16be_int" ~typ:"int" Schemas.u16be_int ]
-          ~folds:[ fold_paths [ "len" ] ]
-          Schemas.mapped))
-    ~codec:"Mapped" "a map, which the walks do not take"
+    {|the reduction reduce: Wire.Reduce: "IHL" is not an integer field of at most 32 bits at the top of the codec|}
 
 let suite =
   ( "decl",

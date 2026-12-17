@@ -670,6 +670,99 @@ let test_get_map_raises_its_own () =
   Alcotest.check_raises "the decoder's own exception" (Invalid_argument "seven")
     (fun () -> ignore (View.get v m : int))
 
+(* [View.check] calls no map's [decode]. In a record its bytes do not hold,
+   it names the first check that fails on a field that fits, the index of the
+   lookup past its cases, though the decoder raises on a field before: one of
+   the record, or one an optional field holds. *)
+let f_l = Field.v "l" (lookup [ () ] uint8)
+
+let mapped_first =
+  Codec.v "Mapped_first"
+    (fun m l _ -> (m, l))
+    Codec.
+      [
+        (f_m $ fun (m, _) -> m);
+        (f_l $ fun (_, l) -> l);
+        (Field.v "x" uint16be $ fun _ -> UInt16.v 0);
+      ]
+
+let mapped_optional =
+  Codec.v "Mapped_optional"
+    (fun n m l _ -> (n, m, l))
+    Codec.
+      [
+        (f_n $ fun (n, _, _) -> n);
+        ( Field.optional "o"
+            ~present:Expr.(Field.ref f_n = int 1)
+            (Field.typ f_m)
+        $ fun (_, m, _) -> m );
+        (f_l $ fun (_, _, l) -> l);
+        (Field.v "x" uint16be $ fun _ -> UInt16.v 0);
+      ]
+
+let test_check_calls_no_map () =
+  let refused name c s =
+    match View.check c (Bytes.of_string s) ~off:0 with
+    | Ok _ -> Alcotest.failf "%s: accepted" name
+    | Error e ->
+        Alcotest.(check bool)
+          (name ^ ": the lookup's index")
+          true
+          (match e.kind with Invalid_tag 5 -> true | _ -> false)
+    | exception Invalid_argument m ->
+        Alcotest.failf "%s: the map raised %S" name m
+  in
+  refused "a field" mapped_first "\x07\x05\x00";
+  refused "an optional field" mapped_optional "\x01\x07\x05\x00"
+
+(* Nor in the body of a case or the elements of an array or a repeat, of a
+   record it accepts or of one it refuses at the lookup after them. *)
+let after_mapped name x =
+  Codec.v name
+    (fun n x l _ -> (n, x, l))
+    Codec.
+      [
+        (f_n $ fun (n, _, _) -> n);
+        (x $ fun (_, x, _) -> x);
+        (f_l $ fun (_, _, l) -> l);
+        (Field.v "y" uint16be $ fun _ -> UInt16.v 0);
+      ]
+
+let test_check_calls_no_map_inside () =
+  let m = Field.typ f_m in
+  let checked name c s ~accepts =
+    match View.check c (Bytes.of_string s) ~off:0 with
+    | Ok _ -> if not accepts then Alcotest.failf "%s: accepted" name
+    | Error e ->
+        if accepts then Alcotest.failf "%s: %a" name Error.pp e
+        else
+          Alcotest.(check bool)
+            (name ^ ": the lookup's index")
+            true
+            (match e.kind with Invalid_tag 5 -> true | _ -> false)
+    | exception Invalid_argument m ->
+        Alcotest.failf "%s: the map raised %S" name m
+  in
+  let both name x s =
+    checked name (after_mapped name x) (s ^ "\x00\x00\x00") ~accepts:true;
+    checked name (after_mapped name x) (s ^ "\x05\x00\x00") ~accepts:false
+  in
+  let cases =
+    [
+      case ~index:(UInt8.v 1) m ~inject:Fun.id ~project:Option.some;
+      default m ~inject:(fun _ x -> x) ~project:(fun x -> Some (UInt8.v 2, x));
+    ]
+  in
+  let union = Field.union "x" ~on:f_n ~casetype:"Union" cases in
+  both "a case" (Field.v "x" (casetype "Cases" uint8 cases)) "\x00\x01\x07";
+  both "a default case"
+    (Field.v "x" (casetype "Cases" uint8 cases))
+    "\x00\x02\x07";
+  both "a union's case" union "\x01\x07";
+  both "a union's default" union "\x02\x07";
+  both "elements" (Field.v "x" (array ~len:(Field.ref f_n) m)) "\x02\x05\x07";
+  both "a repeat" (Field.repeat "x" ~size:(Field.ref f_n) m) "\x02\x05\x07"
+
 type colour = Red | Green
 
 let f_colour =
@@ -828,6 +921,8 @@ let suite =
       [
         ("check never raises", test_check_never_raises);
         ("check answers the error of decode", test_check_error_is_decode_error);
+        ("check calls no map", test_check_calls_no_map);
+        ("check calls no map inside", test_check_calls_no_map_inside);
         ("get", test_get);
         ("set: one store", test_set_store);
         ("set: after a variable-size field", test_set_after_variable);

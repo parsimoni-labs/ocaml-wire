@@ -81,9 +81,11 @@ val v :
     - [target] is the compiler it is for (defaults to the one the generator runs
       on);
     - [folds] and [reduces] give it a function each (default to none);
-    - [maps] (defaults to none) names the {!Wire.map}s it calls: a field under
-      one of them holds the map's OCaml type, and the module calls the map's
-      functions by their path;
+    - [maps] (defaults to none) names the {!Wire.map}s it calls: a field, an
+      element, or the body or the tag of a case under one of them holds the
+      map's OCaml type, its accessor, the decoders and the folds call the map's
+      decoder by its path, and [encode] its encoder. [check] and the reductions
+      call neither;
     - [simd] (defaults to [false]) gives it SIMD code, below.
 
     A field under a map [maps] does not name, a {!Wire.lookup} or
@@ -128,8 +130,8 @@ val v :
     - a map [maps] names of a 64-bit integer, a float or a {!Wire.uint}, or a
       lookup of one;
     - two fields that would define the same OCaml name, naming both;
-    - [~maps] or [~simd:true] on a codec the module does not cover, and
-      [~simd:true] with the [`OCaml] target;
+    - [~simd:true] on a codec the module does not cover, or with the [`OCaml]
+      target;
     - a fold of a codec with input parameters;
     - a field of a fold that is not one of [c]'s, or that is a field of bytes, a
       {!Wire.uint_var} whose size the record gives, an array, a repeat or a

@@ -60,6 +60,10 @@ val v :
     [~simd] on a target other than OxCaml, which depends on the target and which
     [Wire_ocaml] refuses. *)
 
+val map_types : t -> (string * string) list
+(** [map_types t] is the OCaml type of the values of each map of [t], by its
+    path. *)
+
 val pp : Format.formatter -> t -> unit
 (** [pp ppf t] prints the name of [t]'s module. *)
 

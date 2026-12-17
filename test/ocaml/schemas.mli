@@ -237,6 +237,76 @@ val mapped : mapped Codec.t
 (** [mapped] has every field under a map: over 16- and 32-bit integers, a lookup
     with an index bound, and a bitfield. *)
 
+val raising_kind : int typ
+(** [raising_kind] is a byte viewed as an [int], whose decoder raises [Failure]
+    on [0xff], a value the codec's check accepts. *)
+
+type kind_sized = {
+  kind : int;
+  body : string;
+  proto : [ `Icmp | `Tcp | `Udp ];
+  addr : int32;
+  port : int;
+}
+
+val kind_sized : kind_sized Codec.t
+(** [kind_sized] is a byte under {!raising_kind}, a length and the bytes it
+    counts, then a lookup, a 32-bit and a 16-bit integer under maps, at places
+    the length moves. *)
+
+type mapped_inner = { code : [ `Icmp | `Tcp | `Udp ]; port : int }
+
+val mapped_inner : mapped_inner Codec.t
+(** [mapped_inner] is a lookup and a 16-bit integer under a map. *)
+
+type mapped_held = { on : UInt8.t; opt : int option; inner : mapped_inner }
+
+val mapped_held : mapped_held Codec.t
+(** [mapped_held] is a byte, an optional byte under {!raising_kind} present
+    where the first is [1], then a {!mapped_inner}. *)
+
+type msg =
+  [ `Port of int
+  | `Addr of int32
+  | `Proto of [ `Icmp | `Tcp | `Udp ]
+  | `Other of UInt8.t * int ]
+
+type mapped_cases = { tag : UInt8.t; msg : msg; rest : string }
+
+val mapped_cases : mapped_cases Codec.t
+(** [mapped_cases] is a byte, a union on it whose bodies are under maps: a
+    16-bit and a 32-bit integer for 1 and 2, a lookup for 3, and a byte under
+    {!raising_kind} for any other tag; then a length and the bytes it counts. *)
+
+val shifted : int typ
+(** [shifted] is a byte viewed as an [int] 100 above it. *)
+
+type tagged = [ `A of UInt8.t | `D of int * int ]
+type mapped_tags = { kind : int; alt : tagged; own : tagged }
+
+val mapped_tags : mapped_tags Codec.t
+(** [mapped_tags] is a byte under {!shifted}, a union on it, a byte for 101 and
+    a byte under {!raising_kind} for any other, then a casetype of a tag under
+    {!shifted}, a byte for 101 and a 16-bit integer under a map for any other
+    tag. *)
+
+type mapped_elems_inner = { ports : int list }
+
+val mapped_elems_inner : mapped_elems_inner Codec.t
+(** [mapped_elems_inner] is a count and as many 16-bit integers under a map. *)
+
+type mapped_elems = {
+  addrs : int32 list;
+  protos : [ `Icmp | `Tcp | `Udp ] list;
+  kinds : int list;
+  inner : mapped_elems_inner;
+}
+
+val mapped_elems : mapped_elems Codec.t
+(** [mapped_elems] is a count, as many 32-bit integers under a map and lookups,
+    as many bytes under {!raising_kind} in a repeat, then a
+    {!mapped_elems_inner}. *)
+
 type flags = {
   ack : bool;
   syn : bool;

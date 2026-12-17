@@ -1554,6 +1554,26 @@ let inner_span_scan ctx inner fsize =
 
 (* An absent field is not there to be checked, so its populate runs only when
    the gate says the bytes are. *)
+(* The populate of a field of type [typ] read by [reader] at the place [ctx]
+   gives: a map's from its value on the wire, whose decoder no check calls;
+   a lookup's from its decoder, which checks its index. *)
+let rec wire_populate : type a.
+    layout_ctx ->
+    a typ ->
+    int ->
+    (runtime -> Input_end.t -> bytes -> int -> a) ->
+    slots ->
+    runtime ->
+    Input_end.t ->
+    bytes ->
+    int ->
+    unit =
+ fun ctx typ idx reader ->
+  match typ with
+  | Map { inner; index_bound = None; _ } ->
+      wire_populate ctx inner idx (fst (inner_codec_accessors inner ctx))
+  | _ -> build_populate typ idx reader
+
 let gated_populate gate populate arr runtime input_end buf base =
   if gate runtime input_end buf base then
     populate arr runtime input_end buf base
@@ -1706,17 +1726,19 @@ and compile_map : type a w r.
     | Some _ ->
         checked_read cf (Types.map_decode ~index_bound decode) cf.raw_reader
   in
-  {
-    cf with
-    raw_reader = checked_reader;
-    (* [decode] is where a lookup checks its index is in range; run it in
-       populate too so [Codec.validate_exn] enforces the bound decode does. The inner
-       populate still fills the int slot from the raw value. *)
-    populate =
-      (fun arr runtime input_end buf base ->
-        cf.populate arr runtime input_end buf base;
-        ignore (checked_reader runtime input_end buf base));
-  }
+  (* A lookup's [decode] is where it checks its index is in range: populate
+     runs it too, so [Codec.validate_exn] enforces the bound decode does. Any
+     other map's [decode] is the caller's code, which no check calls. The
+     inner populate still fills the int slot from the raw value. *)
+  let populate =
+    match index_bound with
+    | None -> cf.populate
+    | Some _ ->
+        fun arr runtime input_end buf base ->
+          cf.populate arr runtime input_end buf base;
+          ignore (checked_reader runtime input_end buf base)
+  in
+  { cf with raw_reader = checked_reader; populate }
 
 and compile_optional : type a r.
     layout_ctx ->
@@ -1733,7 +1755,7 @@ and compile_optional : type a r.
       let inner_populate =
         match inner_span_scan ctx inner fsize with
         | Some scan -> scan
-        | None -> build_populate inner nfields inner_reader
+        | None -> wire_populate ctx inner nfields inner_reader
       in
       let get = fld.get in
       optional_compiled ctx
@@ -1758,7 +1780,7 @@ and compile_optional : type a r.
       let inner_populate =
         match inner_span_scan ctx inner fsize with
         | Some scan -> scan
-        | None -> build_populate inner nfields inner_reader
+        | None -> wire_populate ctx inner nfields inner_reader
       in
       let get = fld.get in
       optional_compiled ctx
@@ -1844,7 +1866,7 @@ and compile_optional_or : type a r.
       let populate =
         match inner_span_scan ctx inner fsize with
         | Some scan -> scan
-        | None -> build_populate fld.typ ctx.n_fields inner_reader
+        | None -> wire_populate ctx inner ctx.n_fields inner_reader
       in
       optional_compiled ctx ~raw_reader:inner_reader
         ~int_reader:(fun runtime input_end buf base ->
@@ -1870,7 +1892,15 @@ and compile_optional_or : type a r.
         (* The reader the generic populate would run answers [default] for an
            absent gate, so a scan standing in for it takes the same gate. *)
         | Some scan -> gated_populate readable scan
-        | None -> build_populate fld.typ ctx.n_fields raw_reader
+        | None ->
+            let wire = wire_populate ctx inner ctx.n_fields inner_reader
+            and absent =
+              build_populate inner ctx.n_fields (fun _ _ _ _ -> default)
+            in
+            fun arr runtime input_end buf base ->
+              if readable runtime input_end buf base then
+                wire arr runtime input_end buf base
+              else absent arr runtime input_end buf base
       in
       (* Encode always writes the inner's [fsize] bytes; the gate only chooses,
          on decode, between the inner and [default]. *)

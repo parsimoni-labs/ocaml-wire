@@ -984,7 +984,26 @@ let values (t : Target.t) = function
   | Fold _ when t.pos = Ir.Int && not t.slices -> t.wide
   | _ -> t.pos
 
-(* The fields an end of input in [plan] names, {!w.named}. *)
+(* The scalars the cases of [plan]'s switches hold. *)
+let case_scalars (plan : Plan.t) =
+  let cases =
+    List.concat_map
+      (fun (sw : switch) -> List.map (fun (a : arm) -> a.presence.id) sw.arms)
+      plan.switches
+  in
+  let rec go nodes =
+    List.concat_map
+      (function
+        | Gate (_, p, _, [ Prefix ([ f ], _) ]) when List.mem p.id cases ->
+            [ f.id ]
+        | Gate (_, _, _, b) | Region (_, _, b) -> go b
+        | _ -> [])
+      nodes
+  in
+  go plan.nodes
+
+(* The fields an end of input in [plan] names, {!w.named}: a scalar a case
+   holds by the path of the field that holds the case. *)
 let named (plan : Plan.t) =
   Sset.of_list
     (List.map
@@ -992,7 +1011,8 @@ let named (plan : Plan.t) =
        (List.filter checked (fields_of plan.nodes))
     @ List.filter_map
         (fun (sw : switch) -> if sw.own then Some sw.tag.id else None)
-        plan.switches)
+        plan.switches
+    @ case_scalars plan)
 
 (* The presences of the cases of [plan]'s switches. *)
 let switched (plan : Plan.t) =

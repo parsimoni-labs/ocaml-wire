@@ -17,9 +17,14 @@ type consumer = {
 }
 (** The consumer of a walk: a fold, or a reduction. *)
 
-val of_fold : Target.t -> Plan.t -> Parts.resolved -> consumer
-(** [of_fold t plan f] is the consumer of the fold [f]: [f] takes the values of
-    its fields as {!Lower_check.arg} hands them. *)
+val of_fold :
+  Target.t ->
+  maps:(string * string) list ->
+  Plan.t ->
+  Parts.resolved ->
+  consumer
+(** [of_fold t ~maps plan f] is the consumer of the fold [f]: [f] takes the
+    values of its fields as {!Lower_check.arg} hands them. *)
 
 val of_reduce :
   Plan.t ->

@@ -400,7 +400,7 @@ let items ~left (target : Target.t) (Decl.T d as decl) =
         List.filter_map
           (fun (f : Parts.resolved) ->
             lowered f.name (fun () ->
-                let c = L.of_fold target plan f in
+                let c = L.of_fold target ~maps:(Decl.map_types decl) plan f in
                 (c, frame_fn target c ~size:true)))
           w.folds
       in

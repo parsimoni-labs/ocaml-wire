@@ -110,10 +110,17 @@ val arg : Target.t -> Lower_walk.w -> Parts.arg -> Ir.label * Ir.t
 (** [arg t w a] is what a fold's [f] takes for [a] where the walk [w] accepts.
     Raises {!Plan.Unsupported} for the case of a union. *)
 
-val arg_ty : Target.t -> Parts.arg -> Ir.label * Ir.ty
-(** [arg_ty t a] is the type of [f]'s argument for [a]. *)
+val arg_ty :
+  Target.t -> maps:(string * string) list -> Parts.arg -> Ir.label * Ir.ty
+(** [arg_ty t ~maps a] is the type of [f]'s argument for [a], that of its map
+    where [maps] names it. *)
 
-val fold_steps : Target.t -> Plan.t -> Parts.resolved -> Ir.fn list
-(** [fold_steps t plan f] is the step of the fold [f] and the same step within a
-    buffer of a given length, on a target whose walk calls [f] at each leaf
-    ({!Target.fused}). *)
+val fold_steps :
+  Target.t ->
+  maps:(string * string) list ->
+  Plan.t ->
+  Parts.resolved ->
+  Ir.fn list
+(** [fold_steps t ~maps plan f] is the step of the fold [f] and the same step
+    within a buffer of a given length, on a target whose walk calls [f] at each
+    leaf ({!Target.fused}). *)

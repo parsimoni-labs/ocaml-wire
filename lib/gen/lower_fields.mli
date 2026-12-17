@@ -81,6 +81,10 @@ val map_dec : target:Target.t -> field -> at:Ir.t -> Ir.t -> Ir.t
 val map_enc : target:Target.t -> field -> Ir.t -> Ir.t
 (** [map_enc ~target f x] is the plain value the map of [f] encodes [x] to. *)
 
+val map_plain : target:Target.t -> field -> Ir.t -> Ir.t
+(** [map_plain ~target f x] is {!map_enc} as an [int], as the walks hold a
+    field's value: a 32-bit field's [int32] extended by its sign. *)
+
 val view_type :
   target:Target.t -> head:int -> stop:bool -> inputs:field list -> Ir.item
 (** [view_type ~target ~head ~stop ~inputs] is the type of the views of a

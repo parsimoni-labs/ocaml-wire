@@ -432,8 +432,8 @@ let escape reserved = function
   | Choice c -> Choice { c with name = Names.escape reserved c.name }
   | Result r -> Result { r with name = Names.escape reserved r.name }
 
-let record_of ~pick ~reserved ~id ~codec_name ~module_name ~fixed_size s =
-  let plan, subs, spans = apart s in
+let record_of ?maps ~pick ~reserved ~id ~codec_name ~module_name ~fixed_size s =
+  let plan, subs, spans = apart ?maps s in
   let reserved =
     helper_names
     @ if module_name = None then reserved @ root_names else sub_names
@@ -486,7 +486,7 @@ let record_of ~pick ~reserved ~id ~codec_name ~module_name ~fixed_size s =
 
 (* The records under the root, each once, those a record holds before it,
    with a module name of its own. *)
-let of_struct ~reserved (s : T.struct_) =
+let of_struct ?maps ~reserved (s : T.struct_) =
   let seen = Hashtbl.create 8 and names = Hashtbl.create 8 in
   List.iter (fun n -> Hashtbl.replace names n ()) reserved_modules;
   let pick base =
@@ -499,8 +499,8 @@ let of_struct ~reserved (s : T.struct_) =
     n
   in
   let root =
-    record_of ~pick ~reserved ~id:(-1) ~codec_name:s.name ~module_name:None
-      ~fixed_size:None s
+    record_of ?maps ~pick ~reserved ~id:(-1) ~codec_name:s.name
+      ~module_name:None ~fixed_size:None s
   in
   let order = ref [] in
   let rec visit (r : record) =
@@ -510,7 +510,7 @@ let of_struct ~reserved (s : T.struct_) =
           Hashtbl.replace seen sub.codec_id ();
           let name = pick (module_of_codec sub.codec_name) in
           let r =
-            record_of ~pick ~reserved ~id:sub.codec_id
+            record_of ?maps ~pick ~reserved ~id:sub.codec_id
               ~codec_name:sub.codec_name ~module_name:(Some name)
               ~fixed_size:sub.fixed_size sub.codec
           in
@@ -589,10 +589,10 @@ let settable (r : record) =
       | _ -> None)
     r.members
 
-let v ?(reserved = []) c =
+let v ?maps ?(reserved = []) c =
   try
     {
-      (of_struct ~reserved (Gen.to_struct c)) with
+      (of_struct ?maps ~reserved (Gen.to_struct c)) with
       size = Wire.Codec.fixed_size c;
     }
   with Unsupported why -> invalid_arg why
