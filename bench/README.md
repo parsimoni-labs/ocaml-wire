@@ -364,12 +364,12 @@ decode (H, L, I and others).
 
 The book is the same open-addressing table of 2^17 slots in every row. It
 probes linearly from a multiplicative hash of the order reference and
-deletes by backward shift, with one column per field. The Rust rows hold
-each column at its field's width (a `u64` key, a `u8` used flag and side, a
-`u32` price and shares, a `u16` locate), 20 bytes a slot. The OCaml rows
-hold six `int` and `bool` arrays, a word an element, 48 bytes a slot. The OCaml rows share
-`Itch_workload`, the Rust rows `cargo/src/market.rs`, and a row differs only
-in how it reads a message and writes an order:
+deletes by backward shift, with one column per field, as wide as the field
+in every row (an 8-byte key, a 1-byte used flag and side, a 4-byte price and
+shares, a 2-byte locate), 20 bytes a slot: Bigarrays in the OCaml rows, `Vec`s
+in the Rust ones. The OCaml rows share `Itch_workload`, the Rust rows
+`cargo/src/market.rs`, and a row differs only in how it reads a message and
+writes an order:
 
 | Row | API |
 |---|---|
