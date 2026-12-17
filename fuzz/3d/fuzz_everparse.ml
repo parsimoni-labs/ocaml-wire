@@ -268,13 +268,7 @@ let record_spans codec env b =
 (* Shapes whose corpus would give every line the same verdict, which
    [generate_corpus] refuses; a shape that joins or leaves the set fails its
    case. *)
-let no_corpus_seed =
-  [
-    (* Accepts every buffer. *)
-    "all_bytes";
-    (* [Private.Everparse.Raw.field_seeds] seeds no per-byte refinement. *)
-    "nested(4,byte_array_where4)";
-  ]
+let no_corpus_seed = [ (* Accepts every buffer. *) "all_bytes" ]
 
 let corpus_oracle_case (label, Fuzz_gen.Pack g) =
   let codec = Fuzz_gen.codec g in

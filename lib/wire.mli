@@ -2335,8 +2335,10 @@ module Private : sig
           constant of an equality or an inequality, the values either side of an
           ordering boundary and the members of a closed enum. A refinement
           counts for the field it compares, wherever the projection puts it. A
-          casetype's slot is its tag's and its values the case indices. The
-          values are candidates: the codec decides which it accepts. *)
+          casetype's slot is its tag's and its values the case indices. A
+          {!val-byte_array_where}'s slot is one byte and its values those its
+          per-byte condition compares the byte with. The values are candidates:
+          the codec decides which it accepts. *)
 
       val struct_project : struct_ -> name:string -> keep:field list -> struct_
       (** [struct_project s ~name ~keep] is [s] named [name], with every field
