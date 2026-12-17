@@ -1,6 +1,8 @@
 action: the F* reading of a parameterised struct
 action_on_act: the F* reading of a parameterised struct
 byte_array_where(4): the F* reading of the field v, a byte string
+casetype_int64_tag: a case tag no int holds
+casetype_wide_tag: a case tag no int holds
 expr_ops: the F* reading of ((UINT64) b)
 finite_float64: the F* reading of 2047uL
 nan_float64: the F* reading of 0uL

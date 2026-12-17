@@ -122,7 +122,7 @@ type error_kind = Error.kind =
   | Unexpected_eof of { expected : int; got : int }
   | Trailing_bytes of int
   | Invalid_enum of { value : int; valid : int list }
-  | Invalid_tag of int
+  | Invalid_tag of int64
   | Missing_terminator
   | Non_zero_padding
   | Value_out_of_range of { value : int64 }
@@ -828,7 +828,8 @@ let cases variants inner =
   let len = Array.length arr in
   let decode v =
     let n = to_int v in
-    if n >= 0 && n < len then arr.(n) else raise_unplaced (Invalid_tag n)
+    if n >= 0 && n < len then arr.(n)
+    else raise_unplaced (Invalid_tag (Int64.of_int n))
   in
   let encode v =
     let i = variants_lookup arr v 0 in
@@ -1200,20 +1201,16 @@ let wide_value = function
   | Some w -> raise_notrace (Wide_value w)
   | None -> not_an_integer ()
 
-(* The label 3D's switch gives the case of tag [k] when [tag] has an integer
-   view: [k] on the wire. A tag with none dispatches on its value, and labels
-   the case with its [position]. *)
-let case_label : type k. k typ -> position:int -> k -> case_label =
- fun tag ~position k ->
-  if not (is_int_representable tag) then Label position
-  else
-    match int_view ~fail:wide_value tag k with
-    | n -> Label n
-    | exception Wide_value w -> Wide w
+(* The label 3D's switch gives the case of tag [k]: [k] on the wire. *)
+let case_label : type k. k typ -> k -> case_label =
+ fun tag k ->
+  match int_view ~fail:wide_value tag k with
+  | n -> Label n
+  | exception Wide_value w -> Wide w
 
 let resolve_case : type a k.
-    combinator:string -> k typ -> int -> (a, k) case_def -> (a, k) case_branch =
- fun ~combinator tag position -> function
+    combinator:string -> k typ -> (a, k) case_def -> (a, k) case_branch =
+ fun ~combinator tag -> function
   | Case_def { cd_index; cd_inner; cd_inject; cd_project } ->
       reject_decoration ~combinator cd_inner;
       reject_greedy_case_body cd_inner;
@@ -1227,7 +1224,7 @@ let resolve_case : type a k.
       Case_branch
         {
           cb_tag = Some tag_val;
-          cb_label = case_label tag ~position tag_val;
+          cb_label = case_label tag tag_val;
           cb_inner = cd_inner;
           cb_inject = (fun _matched body -> cd_inject body);
           cb_project =
@@ -1246,19 +1243,23 @@ let resolve_case : type a k.
         }
 
 let casetype name tag defs =
+  if not (is_int_representable tag) then
+    invalid_arg
+      "Wire.casetype: the tag must be integer-valued, as 3D's switch \
+       dispatches on an integer";
   reject_unprojectable_casetype_tag tag;
   Casetype
     {
       name;
       tag;
-      cases = List.mapi (resolve_case ~combinator:"casetype" tag) defs;
+      cases = List.map (resolve_case ~combinator:"casetype" tag) defs;
     }
 
 let union name ~tag ~on defs =
   if not (is_int_representable tag) then
     invalid_arg "Wire.Field.union: the tag field must be integer-valued";
   reject_unprojectable_casetype_tag tag;
-  let cases = List.mapi (resolve_case ~combinator:"union" tag) defs in
+  let cases = List.map (resolve_case ~combinator:"union" tag) defs in
   (* [on] is a native int, which a case of a wider index never equals. *)
   if
     List.exists

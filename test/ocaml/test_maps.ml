@@ -459,13 +459,13 @@ let test_folded_labels () =
     "[2] is the default's" "ok d 1 7 a 9 s \"x\""
     (decoded "\x02\x00\x07\x01\x09\x01\x01x");
   Alcotest.(check string)
-    "[2] is no case's" (invalid_tag 2 ~at:2)
+    "[2] is no case's" (invalid_tag 2L ~at:2)
     (checked "\x01\x05\x02\x09\x01\x01x");
   Alcotest.(check string)
     "[0xff] is checked without the decoder" "ok"
     (checked "\xff\x00\x07\x01\x09\x01\xffx");
   Alcotest.(check string)
-    "[0xff] is no case's" (invalid_tag 0xff ~at:2)
+    "[0xff] is no case's" (invalid_tag 0xffL ~at:2)
     (checked "\x01\x05\xff\x09\x01\x01x");
   Alcotest.(check string)
     "[0xff] is decoded by the decoder" "failure Schemas.folded: 0xff"

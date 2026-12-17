@@ -602,7 +602,7 @@ let union_checks e ~p (sw : switch) (a : arm) tag k =
         match (a.tag, tag) with
         | Some t, _ ->
             refuse_if e ~at:p
-              (ne on (int t))
+              (ne on (int (Int64.to_int t)))
               "the union's case is not the one its tag field selects" k
         | None, Some t ->
             let claimed = List.filter_map (fun (a : arm) -> a.tag) sw.arms in
@@ -611,7 +611,8 @@ let union_checks e ~p (sw : switch) (a : arm) tag k =
               "the union's default holds a tag other than its tag field's"
               (refuse_if e ~at:p
                  (List.fold_left
-                    (fun a t -> Ir.Or (a, Cmp (Int, Signed, Eq, on, int t)))
+                    (fun a t ->
+                      Ir.Or (a, Cmp (Int, Signed, Eq, on, int (Int64.to_int t))))
                     (Bool false) claimed)
                  "the union's default holds a tag a case claims" k)
         | None, None -> k)
@@ -953,7 +954,7 @@ let tag_of e (sw, md, arms, l) =
     let xs = List.map (Ir.var "c") tys in
     let v =
       match (a.tag, xs) with
-      | Some k, _ -> Ir.Int (rep sw.tag, Int64.of_int k)
+      | Some k, _ -> Ir.Int (rep sw.tag, k)
       | None, t :: _ -> plain_through vc.target sw.tag (Var t)
       | None, [] -> fail "a default with no tag"
     in

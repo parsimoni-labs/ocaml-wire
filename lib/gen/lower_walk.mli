@@ -105,6 +105,17 @@ val placed : w -> Ir.t option
 val term : w -> int Wire.Private.Types.expr -> Ir.t
 (** [term w e] is [e] over the variables [w] binds, held as {!values_rep}. *)
 
+val test : w -> bool Wire.Private.Types.expr -> Ir.t
+(** [test w c] is the condition [c] over the variables [w] binds. *)
+
+val word : w -> int Wire.Private.Types.expr -> Ir.t
+(** [word w e] is [e] over the variables [w] binds, on the 64 bits of a word,
+    held as {!word_rep}: where [e] reads a field of 8 bytes, every bit of its
+    value. *)
+
+val word_rep : w -> Ir.rep
+(** [word_rep w] is the rep {!word} holds its words as. *)
+
 val each_byte :
   w ->
   Ir.var ->

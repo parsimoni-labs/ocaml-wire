@@ -60,7 +60,7 @@ let error res : Wire.Error.t =
             value = r res 2;
             valid = List.init (r res 3) (fun i -> r res (8 + i));
           }
-    | 4 -> Invalid_tag (r res 2)
+    | 4 -> Invalid_tag (r64 res 2)
     | 5 -> Missing_terminator
     | 6 -> Non_zero_padding
     | 7 -> Value_out_of_range { value = r64 res 2 }

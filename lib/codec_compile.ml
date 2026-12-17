@@ -1079,16 +1079,14 @@ let rec write_bound encode_tag cases v runtime buf base write_off =
           let off = encode_tag runtime buf write_off t in
           build_field_encoder_ctx body runtime buf off w)
 
-(* The case of [cases], bound from [branches], the tag at [first] selects, its
-   body bound to the record, and the body's size, the field checked to hold
-   them. *)
-let select_bound tag ~tag_size branches cases runtime input_end buf base first =
+(* The case of [cases] the tag at [first] selects, its body bound to the
+   record, and the body's size, the field checked to hold them. *)
+let select_bound tag ~tag_size cases runtime input_end buf base first =
   check_read_bounds input_end ~at:first ~width:tag_size;
   let (Codec_bind.Case c) =
-    match tag_label ~tag branches runtime input_end buf first with
+    match wire_label tag runtime input_end buf first with
     | w -> Codec_bind.select ~at:first w cases
     | exception Types.Wide_value w -> Codec_bind.select_wide ~at:first w cases
-    | exception No_label -> Codec_bind.default ~at:first cases
   in
   let body =
     match c.bind with
@@ -1112,9 +1110,8 @@ let compile_bound_casetype : type a k r.
  fun ctx fld tag cases ->
   let off_fn = off_fn_of ctx in
   let tag_size = tag_byte_size tag in
-  let branches = cases in
-  let cases = List.map (Codec_bind.case (compile_ctx_expr ctx)) branches in
-  let selected = select_bound tag ~tag_size branches cases in
+  let cases = List.map (Codec_bind.case (compile_ctx_expr ctx)) cases in
+  let selected = select_bound tag ~tag_size cases in
   let first runtime input_end buf base =
     base + off_fn runtime input_end buf base
   in
@@ -1472,7 +1469,9 @@ let compile_union : type a k r.
   let case_at n runtime input_end buf base =
     let i = select_case select n in
     if i < 0 then
-      Types.raise_invalid_tag ~at:(tag_at runtime input_end buf base) n
+      Types.raise_invalid_tag
+        ~at:(tag_at runtime input_end buf base)
+        (Int64.of_int n)
     else Array.unsafe_get cases i
   in
   let size_fn runtime input_end buf base =

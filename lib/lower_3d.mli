@@ -13,12 +13,6 @@ val claim_name :
     does, since every 3D reference to [name] would resolve to the first. [kind]
     names the declarations in the message. *)
 
-val split_string_casetype_fields : struct_ -> struct_
-(** [split_string_casetype_fields s] is [s] with each
-    {!Dsl.constructor-Casetype} field whose tag has no integer view split into
-    its tag and an {!Dsl.all_bytes} body: the validator checks the framing, and
-    its caller dispatches on the tag. *)
-
 val module_ : ?doc:string -> decl list -> module_
 (** [module_ ?doc decls] is the module of [decls], after the enum, casetype and
     wrapper declarations their typedefs need and [decls] lacks. *)

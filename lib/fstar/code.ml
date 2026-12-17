@@ -1257,7 +1257,7 @@ and error_kind env (e : Ir.error) =
   | Enum (v, valid) ->
       Fmt.str "(%s %s [%s])" (k "Invalid_enum") (t v)
         (String.concat "; " (List.map string_of_int valid))
-  | Tag v -> Fmt.str "(%s %s)" (k "Invalid_tag") (t v)
+  | Tag v -> Fmt.str "(%s %s)" (k "Invalid_tag") (i64 v)
   | Range v -> Fmt.str "(%s %s)" (k "Value_out_of_range") (i64 v)
   | Constraint (p, v) ->
       Fmt.str "(%s %s %s)" (k "Constraint_failed") (predicate env p)
@@ -1282,7 +1282,7 @@ and static_kind env (k : Wire.Error.kind) =
   | Invalid_enum { value; valid } ->
       Fmt.str "(%s %d [%s])" (c "Invalid_enum") value
         (String.concat "; " (List.map string_of_int valid))
-  | Invalid_tag n -> Fmt.str "(%s %d)" (c "Invalid_tag") n
+  | Invalid_tag n -> Fmt.str "(%s %s)" (c "Invalid_tag") (i64 n)
   | Missing_terminator -> c "Missing_terminator"
   | Non_zero_padding -> c "Non_zero_padding"
   | Value_out_of_range { value } ->

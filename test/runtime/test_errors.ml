@@ -45,7 +45,7 @@ let test_fields () =
     (parse_error (fun () ->
          invalid_enum ~at:4 ~field:[ "Proto" ] ~value:7 ~valid:[]));
   check "tag" "Proto@6: invalid tag: 3"
-    (parse_error (fun () -> invalid_tag ~at:6 ~field:"Proto" 3));
+    (parse_error (fun () -> invalid_tag ~at:6 ~field:"Proto" 3L));
   check "where" "@2: where clause violated"
     (parse_error (fun () -> where_clause ~at:2))
 

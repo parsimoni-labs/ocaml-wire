@@ -640,8 +640,7 @@ let static_kind : Wire.Error.kind -> string = function
       Fmt.str "Kind::InvalidEnum { value: %s, valid: &[%s] }"
         (int_lit Int (Int64.of_int value))
         (i64s valid)
-  | Invalid_tag n ->
-      Fmt.str "Kind::InvalidTag(%s)" (int_lit Int (Int64.of_int n))
+  | Invalid_tag n -> Fmt.str "Kind::InvalidTag(%s)" (int_lit Int n)
   | Missing_terminator -> "Kind::MissingTerminator"
   | Non_zero_padding -> "Kind::NonZeroPadding"
   | Value_out_of_range { value } ->

@@ -372,8 +372,7 @@ let any_end buf pos lim =
     let limit = match !ends with e :: _ -> e | [] -> lim in
     let at = !p in
     let h = header buf at limit in
-    if not (any_id_ok h.hid) then
-      Types.raise_invalid_tag ~at (Int64.to_int h.hid.number);
+    if not (any_id_ok h.hid) then Types.raise_invalid_tag ~at h.hid.number;
     if constructed_of h.hid.id0 then begin
       ends := h.cend :: !ends;
       p := h.cstart

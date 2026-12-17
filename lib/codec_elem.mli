@@ -88,25 +88,13 @@ val param_use : Types.field list -> Codec_repr.param_use
 val tag_byte_size : 'a Types.typ -> int
 (** [tag_byte_size t] is the width of the casetype tag [t]. *)
 
-exception No_label
-(** Raised by {!val-tag_label} on a tag with no integer view that no case has.
-*)
-
-val tag_label :
-  tag:'k Types.typ ->
-  ('a, 'k) Types.case_branch list ->
-  Codec_repr.runtime ->
-  Input_end.t ->
-  bytes ->
-  int ->
-  int
-(** [tag_label ~tag cases runtime input_end buf off] is the label the tag at
-    [off] compares with the {!Types.Label} of [cases]: the tag's value on the
-    wire, with the tag's checks run and no map's decoder called, or for a tag
-    with no integer view the label of the first case of the tag's value. Raises
+val wire_label :
+  'k Types.typ -> Codec_repr.runtime -> Input_end.t -> bytes -> int -> int
+(** [wire_label tag runtime input_end buf off] is the label the tag at [off]
+    compares with the {!Types.Label} of its cases: the tag's value on the wire,
+    with the tag's checks run and no map's decoder called. Raises
     {!Types.Wide_value} with the tag's value on the wire where the native int
-    does not hold it, the {!Types.Wide} label it compares with, and {!No_label}
-    on a tag with no integer view that no case has. *)
+    does not hold it, the {!Types.Wide} label it compares with. *)
 
 val read_elem :
   'a Types.typ -> Codec_repr.runtime -> Input_end.t -> bytes -> int -> 'a

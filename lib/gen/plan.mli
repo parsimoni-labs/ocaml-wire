@@ -90,7 +90,7 @@ and stmt =
 
 type arm = {
   ctor : string;
-  tag : int option;
+  tag : int64 option;
   presence : output;
   span : bool option;
 }
@@ -171,11 +171,16 @@ val field_label : T.struct_ -> string -> string
 val case_labels :
   'k T.typ ->
   ('a, 'k) T.case_branch list ->
-  (string * int option * T.packed_typ) list
+  (string * int64 option * T.packed_typ) list
 (** [case_labels tag cases] is each case of [cases] the codec tries, in order:
-    its constructor, its tag as the value of its tag field, [None] for the
-    default, and its body. A case whose tag an earlier one claims, or after the
-    default, is never selected and is left out. *)
+    its constructor, its tag as the value of its tag field on the wire, a
+    [uint64] as its bits, [None] for the default, and its body. A case whose tag
+    an earlier one claims, or after the default, is never selected and is left
+    out. *)
+
+val is_tag : int T.expr -> int64 -> bool T.expr
+(** [is_tag on k] is the test that the tag [on] is the case tag [k] of
+    {!case_labels}: on 64 bits where no [int] holds [k], [on] a field. *)
 
 val is_leaf : 'a T.typ -> bool
 (** [is_leaf typ] is [true] when [typ] is read at a constant offset, in a

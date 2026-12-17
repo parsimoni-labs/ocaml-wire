@@ -567,10 +567,14 @@ let be_set_be_part (s:bytes) (o:nat) (n:nat{o + n <= Seq.length s}) (v:nat{v < p
     let a = be s' o h in
     let b = be s' k m in
     let c = be s' (k + m) r in
-    M.lemma_div_plus c (a * pow2 (8 * m) + b) (pow2 (8 * r));
+    let q = a * pow2 (8 * m) + b in
+    assert (v == q * pow2 (8 * r) + c);
+    M.lemma_div_plus c q (pow2 (8 * r));
     M.small_div c (pow2 (8 * r));
+    assert (v / pow2 (8 * r) == q);
     M.lemma_mod_plus b a (pow2 (8 * m));
-    M.small_mod b (pow2 (8 * m))
+    M.small_mod b (pow2 (8 * m));
+    assert (q % pow2 (8 * m) == b)
 
 (* A read of [k] bytes whose last [n] a store wrote, as a writer of an
    integer of a computed width stores it in parts: the bytes before, then
@@ -723,7 +727,7 @@ type kind =
   | Unexpected_eof : expected:P.int -> got:P.int -> kind
   | Trailing_bytes : P.int -> kind
   | Invalid_enum : value:P.int -> valid:list P.int -> kind
-  | Invalid_tag : P.int -> kind
+  | Invalid_tag : P.int64 -> kind
   | Missing_terminator : kind
   | Non_zero_padding : kind
   | Value_out_of_range : P.int64 -> kind
@@ -1123,11 +1127,14 @@ let field_lsl (c:P.int) (k:nat{k < 63}) (lo w:nat)
           (ensures (lo + w <= k ==> field (P.lsl c k) lo w == 0) /\
                    (lo == k /\ c < pow2 w ==> field (P.lsl c k) lo w == c))
           [SMTPat (field (P.lsl c k) lo w)]
-  = field_shift c k lo w;
+  = assert (P.lsl c k == c * pow2 k);
+    field_shift c k lo w;
     if lo = k && c < pow2 w then begin
       field_def c 0 w;
       assert_norm (pow2 0 == 1);
-      M.small_mod c (pow2 w)
+      M.small_mod c (pow2 w);
+      M.cancel_mul_div c 1;
+      assert (field c (lo - k) w == c)
     end
 
 let field_small (c:Prims.int) (w:nat)

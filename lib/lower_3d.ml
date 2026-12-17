@@ -141,11 +141,6 @@ let list_elem_pp : type a.
       fun ppf -> Fmt.string ppf (enum_elem_struct_name name)
   | _ -> fallback
 
-(* Exactly the tags [case_index_to_expr] projects: any other goes to
-   [split_string_casetype_fields], whose validator checks no case body. *)
-let is_int_dispatch_typ : type a. a typ -> bool =
- fun typ -> is_int_representable typ
-
 (* A tag whose value is 64 bits on the wire, which 3D's [UINT64] holds. *)
 let rec is_64_bit : type a. a typ -> bool = function
   | Uint64 _ | Int64 _ -> true
@@ -156,22 +151,57 @@ let rec is_64_bit : type a. a typ -> bool = function
   | Apply { typ; _ } -> is_64_bit typ
   | _ -> false
 
-(* The label is the integer the decoder dispatches on: for a 64-bit tag, the
-   unsigned bit pattern 3D's [UINT64] holds, an unsigned literal where the
-   native int does not hold it. *)
+(* The width of a signed tag narrower than 64 bits, whose labels 3D reads as
+   their bit patterns. *)
+let rec signed_width : type a. a typ -> int option = function
+  | Int8 -> Some 8
+  | Int16 _ -> Some 16
+  | Int32 _ -> Some 32
+  | Enum { base; _ } -> signed_width base
+  | Map { inner; _ } -> signed_width inner
+  | Where { inner; _ } -> signed_width inner
+  | Single_elem { elem; _ } -> signed_width elem
+  | Apply { typ; _ } -> signed_width typ
+  | _ -> None
+
+(* The label of a case in 3D's switch: its tag's value on the wire,
+   {!Dsl.case_label}, as 3D reads it, unsigned: a negative one as its bit
+   pattern in the tag's width, an unsigned 64-bit literal where the native int
+   does not hold it. *)
 let case_index_to_expr : type k. k typ -> case_label -> packed_expr =
- fun tag_typ label ->
-  if not (is_int_dispatch_typ tag_typ) then
-    invalid_arg
-      "Wire.casetype: this tag type carries no integer case index; use a \
-       fixed-width integer, bitfield, or enum tag."
-  else
-    match label with
-    | Label index -> Pack_expr (Int index)
-    | Wide w when is_64_bit tag_typ -> Pack_expr (Int64 w)
-    | Wide _ | Default ->
-        invalid_arg
-          "Wire.casetype: a case index does not fit this platform's native int"
+ fun tag label ->
+  let bits w =
+    let w =
+      match signed_width tag with
+      | Some n -> Int64.logand w (Int64.pred (Int64.shift_left 1L n))
+      | None -> w
+    in
+    if Int64.compare w 0L >= 0 && Int64.equal (Int64.of_int (Int64.to_int w)) w
+    then Pack_expr (Int (Int64.to_int w))
+    else if is_64_bit tag then Pack_expr (Int64 w)
+    else
+      invalid_arg
+        "Wire.casetype: a case index does not fit this platform's native int"
+  in
+  match label with
+  | Label n when n >= 0 -> Pack_expr (Int n)
+  | Label n -> bits (Int64.of_int n)
+  | Wide w -> bits w
+  | Default -> invalid_arg "Lower_3d.case_index_to_expr: the default case"
+
+(* The tag a dispatch takes, the unsigned type of its width for a signed tag:
+   3D reads one as its bit pattern, which the labels of [case_index_to_expr]
+   are, so the tag passes whole to the dispatch. *)
+let rec unsigned_tag : type k. k typ -> packed_typ option = function
+  | Int8 -> Some (Pack_typ Uint8)
+  | Int16 e -> Some (Pack_typ (Uint16 e))
+  | Int32 e -> Some (Pack_typ (Uint32 e))
+  | Int64 e -> Some (Pack_typ (Uint64 e))
+  | Map { inner; _ } -> unsigned_tag inner
+  | _ -> None
+
+let dispatch_tag : type k. k typ -> packed_typ =
+ fun tag -> Option.value (unsigned_tag tag) ~default:(Pack_typ tag)
 
 let decl_case_of_branch : type a k. k typ -> (a, k) case_branch -> decl_case =
  fun tag (Case_branch { cb_tag; cb_label; cb_inner; _ }) ->
@@ -198,10 +228,11 @@ let casetype_dispatch : type a k.
     (a, k) case_branch list ->
     decl =
  fun ?(tag_name = "tag") ?(formals = []) name tag cases ->
+  let (Pack_typ t) = dispatch_tag tag in
   Casetype_decl
     {
       name;
-      params = param tag_name tag :: formals;
+      params = param tag_name t :: formals;
       tag = Pack_typ tag;
       cases = List.map (decl_case_of_branch tag) cases;
     }
@@ -218,7 +249,10 @@ let casetype_pair : type a k.
  fun ?(tag_name = "tag") ?(formals = []) name tag cases ->
   let body_name = name ^ "_Body" in
   let dispatch = casetype_dispatch ~tag_name ~formals body_name tag cases in
-  let tag_field = field tag_name tag in
+  let tag_field =
+    let (Pack_typ t) = dispatch_tag tag in
+    field tag_name t
+  in
   let body_field =
     field "body"
       (Apply
@@ -780,7 +814,7 @@ let rec collect_casetype_decls : type a.
    fun t -> collect_casetype_decls seen acc t
   in
   match typ with
-  | Casetype { name; tag; cases } when is_int_dispatch_typ tag ->
+  | Casetype { name; tag; cases } ->
       if claim_name seen ~kind:"casetypes" name (casetype_shape tag cases) then begin
         (* The bodies' declarations come before the dispatch naming them. *)
         List.iter (fun (Case_branch { cb_inner; _ }) -> extract cb_inner) cases;
@@ -794,9 +828,6 @@ let rec collect_casetype_decls : type a.
         List.iter (fun (Case_branch { cb_inner; _ }) -> extract cb_inner) cases;
         emit_cases seen acc ~own:false name tag cases
       end
-  | Casetype { cases; _ } ->
-      (* [split_string_casetype_fields] projects the casetype itself. *)
-      List.iter (fun (Case_branch { cb_inner; _ }) -> extract cb_inner) cases
   | Codec { codec_name; codec_struct; _ } ->
       if
         claim_name seen ~kind:"sub-codecs" codec_name
@@ -847,17 +878,6 @@ let casetype_decls_of_struct (s : struct_) : decl list =
     s.fields;
   List.rev !acc
 
-let split_string_casetype_fields (s : struct_) : struct_ =
-  let split (Field f) =
-    match (f.field_name, f.field_typ) with
-    | Some fname, Casetype { tag; _ } when not (is_int_dispatch_typ tag) ->
-        let tag_field = Field { f with field_typ = tag } in
-        let body_field = field (fname ^ "_body") All_bytes in
-        [ tag_field; body_field ]
-    | _ -> [ Field f ]
-  in
-  { s with fields = List.concat_map split s.fields }
-
 let decl_name = function
   | Enum_decl { name; _ } -> Some name
   | Casetype_decl { name; _ } -> Some name
@@ -898,15 +918,6 @@ let module_ ?doc decls =
   let already_declared =
     List.filter_map decl_name decls |> List.fold_left (fun acc n -> n :: acc) []
   in
-  (* Before [casetype_decls_of_struct], which takes integer tags only. *)
-  let split_decls =
-    List.map
-      (function
-        | Typedef ({ struct_; _ } as t) ->
-            Typedef { t with struct_ = split_string_casetype_fields struct_ }
-        | d -> d)
-      decls
-  in
   let enums = Hashtbl.create 4 in
   List.iter
     (function
@@ -919,7 +930,7 @@ let module_ ?doc decls =
       (fun (acc, seen) d ->
         let extra_rev, seen = absorb_typedef_dependencies enums ([], seen) d in
         (d :: (extra_rev @ acc), seen))
-      ([], already_declared) split_decls
+      ([], already_declared) decls
   in
   { doc; decls = List.rev decls_rev }
 

@@ -143,6 +143,19 @@ ASN.1 DER and CBOR codecs are new and experimental.
   `View.get` does, and `<field>_present` is removed: match on `M.f v` for
   `if M.f_present v then M.f v` (#674, @samoht)
 
+- `Wire.Error.Invalid_tag` carries the tag as read, an `int64`, where a tag
+  the native int does not hold was reported as `Invalid_tag 0`: match on
+  `Invalid_tag 99L` for `Invalid_tag 99` (#695, @samoht)
+
+- `Wire_ocaml.Views.case.tag` is the case's tag on the wire as an `int64`, a
+  `uint64` as its bits, so that it holds every tag a `casetype` takes
+  (#695, @samoht)
+
+- `Wire.casetype` refuses a tag with no integer view, bytes or a string, which
+  projected to 3D as the tag and the rest of the input, so that its validator
+  checked no case body and accepted bytes the codec refuses: write the tag as
+  an integer, or dispatch in the caller on a field of bytes (#695, @samoht)
+
 ### Added
 
 - `Wire.UInt63`, the carrier of `uint` and `uint_var`; every integer carrier
@@ -285,6 +298,15 @@ ASN.1 DER and CBOR codecs are new and experimental.
   instructions per message on the ITCH handler, from 209.6 (#694, @samoht)
 
 ### Fixed
+
+- `Wire_ocaml` and `Wire_rust` write the module of a `casetype` whose case
+  tag the native int does not hold, a `uint64` with its top bit set or an
+  `int64` below `-2^62`, which they refused, and compare a 64-bit tag on its
+  64 bits in a case's accessor, where they compared its low 63 (#695, @samoht)
+
+- A `casetype` on a signed tag (`int8` to `int64`) projects to 3D, each case
+  labelled with the bit pattern of its index that 3D reads, where `Codec.v`
+  built one that `Everparse.project` then refused (#695, @samoht)
 
 - `View.check` and `Codec.decode` select the case of a `casetype` by its tag's
   value on the wire, as 3D and the generated modules do, where a tag under a

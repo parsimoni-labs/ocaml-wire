@@ -126,7 +126,7 @@ val v :
     - an action on a field at no constant offset, or on a bitfield whose word
       holds the next field;
     - a field of a type the module does not read: a repetition of elements of
-      variable size, a union with no default case, a tag no [int] holds;
+      variable size, a union with no default case;
     - a map [maps] names of a 64-bit integer, a float or a {!Wire.uint}, or a
       lookup of one;
     - two fields that would define the same OCaml name, naming both;
@@ -424,13 +424,14 @@ module Views : sig
 
   and case = {
     ctor : string;
-    tag : int option;
+    tag : int64 option;
     present : string;
     body : member option;
   }
-  (** A case: its constructor, its tag, [None] for the default, which carries
-      the tag before its body, the output of its presence, and its body, a
-      member named [""], [None] where it has none. *)
+  (** A case: its constructor, its tag on the wire, a [uint64] as its bits,
+      [None] for the default, which carries the tag before its body, the output
+      of its presence, and its body, a member named [""], [None] where it has
+      none. *)
 
   val v : 'r Wire.Codec.t -> t
   (** [v c] is the views the module of [c] has. Raises [Invalid_argument] for a

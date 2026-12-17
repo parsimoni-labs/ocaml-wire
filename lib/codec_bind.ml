@@ -119,20 +119,15 @@ let binds cases =
 
 (* The case of label [w], as [Codec_elem.case_of_label] selects it. *)
 let rec select ~at w = function
-  | [] -> raise_invalid_tag ~at w
+  | [] -> raise_invalid_tag ~at (Int64.of_int w)
   | (Case { label = Label l; _ } as c) :: rest ->
       if l = w then c else select ~at w rest
   | (Case { label = Default; _ } as c) :: _ -> c
   | Case { label = Wide _; _ } :: rest -> select ~at w rest
 
 let rec select_wide ~at w = function
-  | [] -> raise_invalid_tag ~at 0
+  | [] -> raise_invalid_tag ~at w
   | (Case { label = Wide l; _ } as c) :: rest ->
       if Int64.equal l w then c else select_wide ~at w rest
   | (Case { label = Default; _ } as c) :: _ -> c
   | Case { label = Label _; _ } :: rest -> select_wide ~at w rest
-
-let rec default ~at = function
-  | [] -> raise_invalid_tag ~at 0
-  | (Case { label = Default; _ } as c) :: _ -> c
-  | _ :: rest -> default ~at rest

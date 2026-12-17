@@ -300,6 +300,9 @@ let registry_shapes =
     "casetype_lookup_tag";
     "casetype_u64_tag";
     "casetype_keyword_tag";
+    "casetype_wide_tag";
+    "casetype_int64_tag";
+    "casetype_int8_tag";
     "action";
     "action_on_act";
   ]

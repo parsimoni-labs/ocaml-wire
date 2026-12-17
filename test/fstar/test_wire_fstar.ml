@@ -1027,6 +1027,27 @@ let test_casetype () =
   has ~what:"Pay.Flat.fst" (file "Pay.Flat.fst" fs)
     [ "(WireGen.Lib3d.ite_split b3 (fun _ y4 -> true) (fun _ y4 -> false))" ]
 
+(* A casetype on a signed tag reads the tag unsigned, as 3D does, and
+   selects each case by the bit pattern of its label, as 3D's switch does. *)
+let test_signed_casetype () =
+  let typ =
+    Wire.casetype "Sig" Wire.int8
+      [
+        Wire.case ~index:(Wire.SInt8.v (-1)) Wire.uint16be
+          ~inject:(fun v -> `A v)
+          ~project:(function `A v -> Some v | _ -> None);
+        Wire.case ~index:(Wire.SInt8.v (-2)) Wire.uint32be
+          ~inject:(fun v -> `B v)
+          ~project:(function `B v -> Some v | _ -> None);
+      ]
+  in
+  let c =
+    Wire.Codec.v "Sig" Fun.id Wire.Codec.[ Wire.Field.v "v" typ $ Fun.id ]
+  in
+  let fs = codec_files "Sig" c [ "v.case_m1"; "v.case_m2" ] in
+  has ~what:"Sig.Flat.fsti" (file "Sig.Flat.fsti" fs)
+    [ "let f_v1 = be s 0 1 in"; "if f_v1 = 255 then ("; "if f_v1 = 254 then (" ]
+
 (* A list of elements of a fixed width that any bytes fill is read as its
    bytes, its size a multiple of the width, as 3D's list of them is. *)
 let test_lists () =
@@ -1196,6 +1217,7 @@ let suite =
       Alcotest.test_case "NUL-terminated" `Quick test_nul_terminated;
       Alcotest.test_case "all zeros" `Quick test_all_zeros;
       Alcotest.test_case "casetype" `Quick test_casetype;
+      Alcotest.test_case "casetype on a signed tag" `Quick test_signed_casetype;
       Alcotest.test_case "lists" `Quick test_lists;
       Alcotest.test_case "lists of records" `Quick test_record_lists;
       Alcotest.test_case "lists of checked elements" `Quick test_checked_lists;

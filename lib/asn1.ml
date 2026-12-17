@@ -31,8 +31,7 @@ let tags_match ts id =
 
 let expect (t : tag) buf pos lim =
   let h = header buf pos lim in
-  if not (id_matches t h.hid) then
-    Types.raise_invalid_tag ~at:pos (Int64.to_int h.hid.number);
+  if not (id_matches t h.hid) then Types.raise_invalid_tag ~at:pos h.hid.number;
   h
 
 let class_bits = function
@@ -167,7 +166,7 @@ let read_prim : type a. a prim -> bytes -> int -> int -> a =
       let v = Option.value ~default:0L (int64_of_content buf cs ce) in
       match List.find_opt (fun (_, k) -> Int64.equal (Int64.of_int k) v) ns with
       | Some (_, k) -> k
-      | None -> Types.raise_invalid_tag ~at:cs (Int64.to_int v))
+      | None -> Types.raise_invalid_tag ~at:cs v)
   | Null -> ()
   | Oid -> read_oid buf cs ce
   | Relative_oid -> read_relative_oid buf cs ce
@@ -240,7 +239,7 @@ type 'a node = {
   content : 'a -> string;
 }
 
-let no_contents ~at = Types.raise_invalid_tag ~at 0
+let no_contents ~at = Types.raise_invalid_tag ~at 0L
 let no_content _ = cannot_write "a CHOICE or ANY has no contents of its own"
 
 let tagged tag ~check_content ~read_content ~content =
@@ -468,8 +467,7 @@ let locate_set ~check parts buf cs ce =
     if pos < ce then begin
       let id = identifier buf pos ce in
       let rec find i =
-        if i = Array.length parts then
-          Types.raise_invalid_tag ~at:pos (Int64.to_int id.number)
+        if i = Array.length parts then Types.raise_invalid_tag ~at:pos id.number
         else
           match parts.(i) with
           | Plain { iname; body; default; _ } when tags_match body.bstarts id ->
@@ -526,7 +524,7 @@ let read_comp : type a. a comp -> bytes -> located -> int -> a =
         | Some (Otherwise { node; inject; _ }) ->
             let k = key_node.read buf loc.first.(key) loc.last.(key) in
             inject k (if s < 0 then None else Some (node.read buf s e))
-        | None -> Types.raise_invalid_tag ~at:s 0)
+        | None -> Types.raise_invalid_tag ~at:s 0L)
 
 let rec read_fields : type f r.
     f -> (f, r) cfields -> bytes -> located -> int -> r =
@@ -800,7 +798,7 @@ and choice_node : type a. a alternative list -> a node =
     let id = identifier buf pos lim in
     match List.find_opt (fun (ts, _) -> tags_match ts id) compiled with
     | Some (_, alt) -> alt
-    | None -> Types.raise_invalid_tag ~at:pos (Int64.to_int id.number)
+    | None -> Types.raise_invalid_tag ~at:pos id.number
   in
   {
     own = None;

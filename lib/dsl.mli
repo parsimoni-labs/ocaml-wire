@@ -120,7 +120,7 @@ type error_kind = Error.kind =
   | Unexpected_eof of { expected : int; got : int }
   | Trailing_bytes of int
   | Invalid_enum of { value : int; valid : int list }
-  | Invalid_tag of int
+  | Invalid_tag of int64
   | Missing_terminator
   | Non_zero_padding
   | Value_out_of_range of { value : int64 }
@@ -454,8 +454,7 @@ and ('a, 'k) case_branch =
 and case_label =
   | Default  (** The default case, which takes any tag no other case claims. *)
   | Label of int
-      (** For a tag with an integer view, [int_of tag t], the value of the
-          case's tag [t] on the wire; for any other tag, the case's position. *)
+      (** [int_of tag t], the value of the case's tag [t] on the wire. *)
   | Wide of int64
       (** The value on the wire of a case's tag that the native int does not
           hold, as {!val-int_view} hands it to [fail]. *)
@@ -958,10 +957,10 @@ val default :
 
 val casetype : string -> 'k typ -> ('a, 'k) case_def list -> 'a typ
 (** [casetype name tag defs] is a tag-dispatched union. Every case must supply
-    an explicit [~index]; the discriminator type ['k] can be an integer, a
-    string, or any other typ with decidable equality. A tag with an integer view
-    selects the case whose index has the tag's value on the wire, as 3D's switch
-    does, with no call to a map's decoder. *)
+    an explicit [~index]. The tag selects the case whose index has the tag's
+    value on the wire, as 3D's switch does, with no call to a map's decoder.
+    Raises [Invalid_argument] when [tag] has no integer view, on which 3D's
+    switch cannot dispatch. *)
 
 val union :
   string -> tag:'k typ -> on:int expr -> ('a, 'k) case_def list -> 'a typ
@@ -1131,7 +1130,7 @@ val raise_error : at:int -> error_kind -> 'a
 val raise_eof : at:int -> expected:int -> got:int -> 'a
 (** Stop at the parse error for unexpected end-of-input. *)
 
-val raise_invalid_tag : at:int -> int -> 'a
+val raise_invalid_tag : at:int -> int64 -> 'a
 (** Stop at the parse error for a tag or lookup index with no matching case. *)
 
 val map_decode : index_bound:int option -> ('w -> 'a) -> at:int -> 'w -> 'a

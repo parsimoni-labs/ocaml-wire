@@ -120,13 +120,13 @@ let test_unknown_tag () =
   let buf = Bytes.of_string "\x63\x00\x00" in
   (match Codec.decode closed_codec buf ~off:0 with
   | Error { Error.kind = Invalid_tag n; field; at } ->
-      Alcotest.(check int) "tag" 99 n;
+      Alcotest.(check int64) "tag" 99L n;
       Alcotest.(check int) "at the tag field" 0 at;
       Alcotest.(check (list string)) "field" [ "V" ] field
   | Error e -> Alcotest.failf "expected Invalid_tag, got %a" Error.pp e
   | Ok _ -> Alcotest.fail "decoded an unclaimed tag");
   match View.check closed_codec buf ~off:0 with
-  | Error { Error.kind = Invalid_tag 99; _ } -> ()
+  | Error { Error.kind = Invalid_tag 99L; _ } -> ()
   | Error e -> Alcotest.failf "expected Invalid_tag, got %a" Error.pp e
   | Ok _ -> Alcotest.fail "validated an unclaimed tag"
 

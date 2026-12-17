@@ -1,33 +1,18 @@
 open Types
 
-(* Why a field consumes the rest of the buffer, for the message, or [None]. A
-   named casetype on a non-integer tag counts: the projection splits it into its
-   tag and an [all_bytes] body ({!Types.split_string_casetype_fields}) after
-   this check runs, so the shape is read off the tag here, with the split's own
-   test. *)
-let greedy_cause (Types.Field f) =
-  match (f.field_name, f.field_typ) with
-  | Some _, Types.Casetype { tag; _ } when not (Types.is_int_representable tag)
-    ->
-      Some "a casetype dispatching on a non-integer tag"
-  | _ when Types.ends_greedy f.field_typ ->
-      Some "all_bytes / all_zeros, or a sub-codec ending in one"
-  | _ -> None
-
 (* A greedy field, or a sub-codec ending in one, starves every field after it,
    and 3D's [:consume-all] must be last. *)
 let reject_greedy_not_last name fields =
   let rec check = function
     | [] | [ _ ] -> ()
-    | (Types.Field f as field) :: rest ->
-        (match greedy_cause field with
-        | None -> ()
-        | Some cause ->
-            Fmt.invalid_arg
-              "Codec.v %s: a field that consumes the rest of the buffer (%s) \
-               must be the last field, but %s is followed by more fields"
-              name cause
-              (Option.value ~default:"<anon>" f.field_name));
+    | Types.Field f :: rest ->
+        if Types.ends_greedy f.field_typ then
+          Fmt.invalid_arg
+            "Codec.v %s: a field that consumes the rest of the buffer \
+             (all_bytes / all_zeros, or a sub-codec ending in one) must be the \
+             last field, but %s is followed by more fields"
+            name
+            (Option.value ~default:"<anon>" f.field_name);
         check rest
   in
   check fields

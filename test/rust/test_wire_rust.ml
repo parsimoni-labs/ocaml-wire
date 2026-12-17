@@ -112,6 +112,14 @@ let test_fold_fields () =
     "F: FnMut(A, Option<u8>, u8) -> A,";
   has "no field" (rs ~fold:[] Schemas.checked) "F: FnMut(A) -> A,"
 
+(* A case tag the native int does not hold, a [uint64] with its top bit set or
+   a negative [int64], names its variant and is compared on 64 bits. *)
+let test_wide_tags () =
+  let src = rs ~fold:[ "signed"; "last" ] Schemas.wide_tags in
+  has "a uint64 tag" src "Case9223372036854775809(u8)";
+  has "an int64 tag" src "CaseM9223372036854775808(u8)";
+  has "its label, as its bits" src "((-9223372036854775807i64) as u64)"
+
 let suite =
   ( "wire_rust",
     [
@@ -119,4 +127,6 @@ let suite =
       Alcotest.test_case "unsupported codecs are refused" `Quick test_refused;
       Alcotest.test_case "clashing names are labelled apart" `Quick test_clash;
       Alcotest.test_case "the fields of the fold" `Quick test_fold_fields;
+      Alcotest.test_case "case tags the native int does not hold" `Quick
+        test_wide_tags;
     ] )

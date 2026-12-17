@@ -1294,27 +1294,6 @@ let e2e_casetype_codec =
   let f = Field.v "msg" body in
   Codec.v "Ctt" (fun m -> m) [ Codec.( $ ) f (fun m -> m) ]
 
-(* A string-tagged casetype projects to two adjacent byte spans, the tag and
-   the body, each read by a [SetBytes] setter; the caller dispatches. *)
-type ssh_auth = [ `Publickey of Wire.UInt8.t | `Other of Wire.UInt8.t ]
-
-let e2e_ssh_casetype_codec =
-  let open Wire in
-  let body : ssh_auth typ =
-    casetype "AuthMethod"
-      (byte_array ~size:(int 9))
-      [
-        case ~index:"publickey" uint8
-          ~inject:(fun v -> `Publickey v)
-          ~project:(function `Publickey v -> Some v | _ -> None);
-        default uint8
-          ~inject:(fun _tag v -> `Other v)
-          ~project:(function `Other v -> Some ("xxxxxxxxx", v) | _ -> None);
-      ]
-  in
-  let f = Field.v "method" body in
-  Codec.v "Sshauth" (fun m -> m) [ Codec.( $ ) f (fun m -> m) ]
-
 (* A case body whose sub-codec ends in [all_bytes]: the sub-codec is its own
    typedef before the dispatch declaration, and its [all_bytes] reads to the
    end of the buffer, the casetype being the last field of its parent. *)
@@ -1557,7 +1536,6 @@ let test_e2e_compile_run () =
       compile_and_run "CLCW" e2e_allcaps_codec;
       compile_and_run "TMFrame" e2e_tm_codec;
       compile_and_run "Ctt" e2e_casetype_codec;
-      compile_and_run "Sshauth" e2e_ssh_casetype_codec;
       compile_and_run "ChannelOpen" e2e_codec_in_casetype;
       compile_and_run "Exts" e2e_repeat_var_elem;
       compile_and_run "rpmsg_endpoint_info" e2e_snake_codec;
