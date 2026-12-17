@@ -30,9 +30,6 @@ let schema name codec size default make_data =
     encode = (fun v buf off -> Wire.Codec.encode codec v buf ~off);
   }
 
-(* -- Nested codec schemas for allocation tracking -- *)
-
-(* Codec embed: outer record containing an inner sub-codec *)
 type inner_rec = { tag : Wire.UInt8.t; value : Wire.UInt16.t }
 type outer_rec = { hdr : Wire.UInt8.t; inner : inner_rec; trail : Wire.UInt8.t }
 
@@ -73,7 +70,6 @@ let outer_data n =
       Bytes.set_uint8 b 4 ((i + 2) land 0xFF);
       b)
 
-(* Optional: record with optional trailing field *)
 type opt_rec = {
   hdr : Wire.UInt16.t;
   data : Wire.UInt16.t;
@@ -108,7 +104,6 @@ let opt_present_data n =
       Bytes.set_uint16_be b 4 ((i + 2) land 0xFFFF);
       b)
 
-(* Repeat: container with repeated sub-codec elements *)
 type repeat_rec = { len : Wire.UInt8.t; items : inner_rec list }
 
 let f_r_len = Wire.Field.v "Len" Wire.uint8
@@ -124,7 +119,7 @@ let repeat_codec =
         $ fun r -> r.items );
       ]
 
-let repeat_size = 10 (* 1 + 3*3 = 10 bytes for 3 inner items *)
+let repeat_size = 10
 
 let repeat_default =
   {
@@ -141,8 +136,6 @@ let repeat_data n =
   Array.init n (fun i ->
       let b = Bytes.create repeat_size in
       Bytes.set_uint8 b 0 9;
-      (* 3 items * 3 bytes each *)
-      (* 3 inner items *)
       for j = 0 to 2 do
         let off = 1 + (j * 3) in
         Bytes.set_uint8 b off ((i + j) land 0xFF);
@@ -150,14 +143,9 @@ let repeat_data n =
       done;
       b)
 
-(* SSH_MSG_KEXINIT (RFC 4253 7.1): a 16-byte cookie followed by ten
-   length-prefixed name-lists, then a flag and a reserved word. Every
-   name-list is a [byte_slice] whose size is [ref length], so each one
-   compiles through [compile_expr] (codec.ml:550) and reads its length
-   field via [int_of_typ_value] (eval.ml). Because the offsets are
-   dynamic, decoding field k re-chains every prior [size_fn], making the
-   per-decode tuple/option allocation quadratic in the ten name-lists --
-   the exact shape that surfaces both hotspots in a trace. *)
+(* SSH_MSG_KEXINIT (RFC 4253 7.1): a 16-byte cookie, ten length-prefixed
+   name-lists, a flag and a reserved word. Each name-list starts where the
+   lengths before it end, so reading one depends on every earlier length. *)
 module Slice = Bytesrw.Bytes.Slice
 
 type kexinit = {

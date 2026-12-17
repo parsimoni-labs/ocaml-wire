@@ -24,9 +24,6 @@
   fmt
   alcotest))
 
-; A module built by hand as a code tree, which the printer's tests and the
-; compile check below print.
-
 (library
  (name small_ir)
  (modules small_ir)
@@ -37,12 +34,8 @@
  (modules print_small)
  (libraries small_ir wire.rust))
 
-; The modules generated from the schemas and the structured cases, with a fold
-; of every output and one of none, compile as one no_std crate, with every
-; warning an error; window.rs, linked with it, runs the check and the validate
-; of a record its window cuts, and reads a record a field holds as decode does.
-; Needs rustc, so it runs with BUILD_RUST=1, as the Rust lane of the
-; differential fuzzer does.
+; The generated modules compile as one no_std crate, every warning an error,
+; and window.rs runs against it. Needs rustc, so only with BUILD_RUST=1.
 
 (rule
  (alias runtest)
@@ -77,9 +70,8 @@
     window.rs)
    (system "./rs/window.exe"))))
 
-; The Rust the printer of the code tree writes of the hand-built modules
-; compiles as a no_std crate, with every warning an error. Needs rustc, as
-; above.
+; The printed hand-built modules compile as a no_std crate, every warning an
+; error.
 
 (rule
  (alias runtest)

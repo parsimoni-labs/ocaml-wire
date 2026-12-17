@@ -1,9 +1,8 @@
 (* Every module Wire_ocaml writes for these tests and for examples/generated
-   meets the signatures of [Wire_ocaml]: a module of a codec of constant size
-   [FIXED], any other [VARIABLE], each submodule [RECORD], and a module with
-   a fold [FOLD], its visitor the function of the fields it declares, each
-   labelled by its path. The ascriptions are checked when this file
-   compiles. *)
+   meets a signature of [Wire_ocaml]: [FIXED] for a codec of constant size,
+   [VARIABLE] otherwise, [RECORD] for each submodule, and [FOLD] for a module
+   with a fold, its fields labelled by their paths. The ascriptions are
+   checked when this file compiles. *)
 
 module U8 = Wire.UInt8
 module U16 = Wire.UInt16

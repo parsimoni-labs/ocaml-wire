@@ -6,10 +6,8 @@ let pp ppf (p : (_, _) t) = Fmt.string ppf p.Types.name
 let id_counter = Atomic.make 0
 let of_int = Types.of_int
 
-(* A [uint] or [uint_var] renders as [UINTBE(n)], which is an array suffix rather
-   than a type, so it cannot name a 3D formal. Rejected here for the same reason
-   [Wire.casetype] rejects it as a tag: the position takes less than a field
-   does. *)
+(* A [uint] renders as [UINTBE(n)], an array suffix rather than a type, so it
+   cannot name a 3D formal. *)
 let rec is_uint_var : type a. a Types.typ -> bool = function
   | Types.Uint_var _ -> true
   | Types.Enum { base; _ } -> is_uint_var base
@@ -43,12 +41,10 @@ let decl (t : ('a, 'k) t) : Types.param =
 let name (t : (_, _) t) = t.Types.name
 let expr t : int Types.expr = Types.Param_ref t
 
-(* -- Param.env -- *)
-
 type env = Types.param_env
 
-(* Slot of a handle within an env, by name. [-1] when the env's codec does not
-   reference the param (e.g. binding a param the codec does not use). *)
+(* The slot of the param [name] in [env], or [-1] if the codec of [env] does
+   not reference it. *)
 let env_idx (env : env) name =
   let rec find i =
     if i >= Array.length env.Types.names then -1

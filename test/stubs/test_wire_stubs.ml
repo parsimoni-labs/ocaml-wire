@@ -1,14 +1,12 @@
-(** Tests for Wire_stubs -- OCaml FFI stub generation.
-
-    Every test that generates ML stubs compiles them with ocamlfind to catch
-    arity mismatches, syntax errors, and type errors in the generated code. *)
+(** Tests of Wire_stubs, the OCaml FFI stub generator. Each generated ML stub is
+    compiled with ocamlfind. *)
 
 open Wire
 open Wire.Private.Everparse.Raw
 
 let contains ~sub s = Re.execp (Re.compile (Re.str sub)) s
 
-(** Compile a generated ML stub to verify it is syntactically and type-valid. *)
+(** [compile_ml_stub ml] compiles [ml] and fails the case if it does not. *)
 let compile_ml_stub ml =
   let dir = Filename.temp_dir "wire_stub_test" "" in
   let ml_path = Filename.concat dir "stub.ml" in
@@ -34,7 +32,7 @@ let compile_ml_stub ml =
   | Unix.WEXITED 0 -> ()
   | _ -> Alcotest.failf "stub compilation failed:\n%s\nGenerated:\n%s" output ml
 
-(** Generate both to_ml_stub and to_ml_stubs, compile both, check agreement. *)
+(** [check_struct s] compiles both [to_ml_stub s] and [to_ml_stubs [ s ]]. *)
 let check_struct s =
   let single = Wire_stubs.Private.to_ml_stub s in
   let multi = Wire_stubs.Private.to_ml_stubs [ s ] in
@@ -47,7 +45,7 @@ let check_struct s =
     "multi has decode" true
     (contains ~sub:"val decode :" multi)
 
-(* -- No params -- *)
+(* No params *)
 
 let test_no_params () =
   check_struct
@@ -79,7 +77,7 @@ let test_many_fields () =
          field "h" uint16be;
        ])
 
-(* -- Input params only -- *)
+(* Input params only *)
 
 let test_one_input () =
   check_struct
@@ -91,7 +89,7 @@ let test_two_inputs () =
        [ param "lo" uint8; param "hi" uint16be ]
        [ field "x" uint8 ])
 
-(* -- Output params only -- *)
+(* Output params only *)
 
 let test_one_output () =
   check_struct
@@ -105,7 +103,7 @@ let test_two_outputs () =
        [ mutable_param "out_a" uint8; mutable_param "out_b" uint16be ]
        [ field "x" uint8 ])
 
-(* -- Mixed input + output -- *)
+(* Mixed input + output *)
 
 let test_mixed () =
   check_struct
@@ -124,7 +122,7 @@ let test_mixed_many () =
        ]
        [ field "x" uint8 ])
 
-(* -- >5 args (bytecode path) -- *)
+(* More than five arguments, the bytecode path *)
 
 let test_many_params_bytecode () =
   check_struct
@@ -140,7 +138,7 @@ let test_many_params_bytecode () =
        [ field "x" uint8 ])
 
 let test_exactly_five_args () =
-  (* params are ignored in decode stubs -- always bytes -> 'a *)
+  (* A decode stub takes bytes alone, whatever the parameters. *)
   let s =
     param_struct "FiveArgs"
       [ param "a" uint8; param "b" uint8; param "c" uint8; param "d" uint8 ]
@@ -149,7 +147,7 @@ let test_exactly_five_args () =
   check_struct s
 
 let test_six_args () =
-  (* params are ignored in decode stubs -- always bytes -> 'a *)
+  (* A decode stub takes bytes alone, whatever the parameters. *)
   let s =
     param_struct "SixArgs"
       [
@@ -163,7 +161,7 @@ let test_six_args () =
   in
   check_struct s
 
-(* -- Bitfield params -- *)
+(* Bitfield params *)
 
 let test_bitfield_param () =
   check_struct
@@ -171,7 +169,7 @@ let test_bitfield_param () =
        [ param "mask" (bits ~width:4 U8) ]
        [ field "v" uint8 ])
 
-(* -- Multiple structs in one to_ml_stubs call -- *)
+(* Multiple structs in one to_ml_stubs call *)
 
 let test_multiple_structs () =
   let s1 = struct_ "Foo" [ field "x" uint8 ] in
@@ -183,7 +181,7 @@ let test_multiple_structs () =
   Alcotest.(check bool) "has bar" true (contains ~sub:"module Bar :" ml);
   Alcotest.(check bool) "has baz" true (contains ~sub:"module Baz :" ml)
 
-(* -- C stubs (string checks, cannot compile without EverParse headers) -- *)
+(* C stubs, checked as text: they need the EverParse headers to compile *)
 
 let test_c_stubs_no_params () =
   let s =
@@ -265,12 +263,9 @@ let test_c_stubs_bounds_check () =
     "no unchecked length subtraction remains" false
     (contains ~sub:"caml_string_length(v_buf) - Int_val(v_off)" c)
 
-(* The values handed to [caml_callbackN] are freshly boxed
-   ([caml_copy_int64] / [caml_copy_double]) and every box can trigger a minor
-   collection, so the array holding them has to be a registered root block. A
-   bare [value args[N]] leaves the boxes already stored unrooted: the
-   continuation then sees moved-away or reclaimed values, silently, with no
-   crash. See the GC stress e2e below for the dynamic witness. *)
+(* The values passed to [caml_callbackN] are boxed one by one
+   ([caml_copy_int64], [caml_copy_double]) and each box can trigger a minor
+   collection, so the array holding them is a registered root block. *)
 let test_c_stubs_callback_args_rooted () =
   let s =
     struct_ "Quad"
@@ -293,7 +288,7 @@ let test_c_stubs_callback_args_rooted () =
     "roots registered before the first allocation" true
     (index "CAMLlocalN(args, 4)" < index "caml_copy_int64")
 
-(* -- to_ml_stub_name -- *)
+(* to_ml_stub_name *)
 
 let test_name_camel () =
   Alcotest.(check string)
@@ -311,7 +306,7 @@ let test_name_single () =
     "single" "foo"
     (Wire_stubs.Private.to_ml_stub_name (struct_ "Foo" [ field "x" uint8 ]))
 
-(* -- Field names -- *)
+(* Field names *)
 
 let rejects what subs f =
   match f () with
@@ -432,7 +427,7 @@ let test_codec_names_clash () =
     (contains ~sub:"module Type :" ml && contains ~sub:"module Type_ :" ml);
   ignore (Wire_stubs.Private.to_c_stubs structs)
 
-(* -- End-to-end: generate -> EverParse -> compile C+ML -> call -- *)
+(* End to end: generate, run EverParse, compile the C and the ML, call *)
 
 let has_3d = Option.is_some (Wire_3d.tool ())
 
@@ -456,24 +451,18 @@ let capture cmd =
   | Unix.WEXITED 0 -> Some (String.trim output)
   | _ -> None
 
-(* The GC stress e2e links the debug runtime: it poisons the minor arena it
-   has just collected, which is what turns an unrooted argument into an
-   observably wrong value instead of a stale-but-usually-intact one. The
-   debug runtime ships with a standard OCaml install; on a switch built
-   without it the test has nothing to say, so it steps aside rather than
-   failing. *)
+(* The GC stress test links the debug runtime, which poisons the minor heap
+   it has just collected, so an unrooted argument reads back wrong. A switch
+   built without the debug runtime skips the test. *)
 let has_debug_runtime =
   match capture "ocamlopt -config-var standard_library" with
   | Some dir -> Sys.file_exists (Filename.concat dir "libasmrund.a")
   | None -> false
 
-(** End-to-end: .3d -> EverParse -> C stubs -> ML stubs -> compile -> call.
-    [test_ml] is the OCaml source that calls the stubs {!Wire_stubs.generate}
-    writes for [codecs] and exits 0 on success, non-zero on failure; it links
-    [stub_codecs.ml], so it applies the stubs' functors to its codecs.
-    [ocamlopt_flags] are appended to the link command and [run_env] prefixes the
-    run of the resulting binary, so a test can select a runtime variant and its
-    parameters. *)
+(** [e2e ~name ~codecs ~test_ml ()] generates the stubs of [codecs], links them
+    with [stub_codecs.ml] and [test_ml], a program that exits 0 when its checks
+    pass, and runs it. [ocamlopt_flags] extend the link command and [run_env]
+    prefixes the run. *)
 let e2e ?(ocamlopt_flags = "") ?(run_env = "") ~name ~codecs ~test_ml () =
   if not has_3d then ()
   else begin
@@ -494,12 +483,9 @@ let e2e ?(ocamlopt_flags = "") ?(run_env = "") ~name ~codecs ~test_ml () =
       (Filename.concat dir "stub_codecs.ml")
       (In_channel.with_open_bin "stub_codecs.ml" In_channel.input_all);
     write_file (Filename.concat dir "main.ml") test_ml;
-    (* 3. Compile. [wire_ffi.c] includes only the headers; the EverParse
-       validators ([<Name>.c]) and [_Fields] visitors are compiled as their own
-       translation units and linked, so shared types stay
-       translation-unit-local. The [<Name>Wrapper.c] convenience entry is left
-       out: it calls a user-supplied [<Name>EverParseError] the FFI path never
-       provides (the stubs call the validator directly). *)
+    (* 3. Compile. [wire_ffi.c] includes only the headers, and each validator
+       and [_Fields] visitor is its own translation unit. [<Name>Wrapper.c] is
+       left out: it calls a [<Name>EverParseError] the stubs never provide. *)
     let cmd =
       Fmt.str
         "cd %s && ocamlfind ocamlopt -package wire,wire.stubs -linkpkg %s \
@@ -661,11 +647,8 @@ let () =
     ()
 
 let test_e2e_bitfields () =
-  (* Adversarial: drive the EverParse-generated C parser on a real IPv4-style
-     byte [0x45] and check that Wire's default [bit_order = Msb_first] makes
-     [version] land at the top nibble (=4) and [flags] at the bottom (=5).
-     This is the end-to-end interop witness: if Wire and EverParse disagree
-     on bit placement, this test breaks. *)
+  (* The byte [0x45] through the EverParse-generated C: with the default
+     MSB-first order, [version] is the top nibble and [flags] the bottom. *)
   e2e ~name:"BfHeader"
     ~codecs:[ Wire_3d.pack Stub_codecs.Bf_header.codec ]
     ~test_ml:
@@ -683,14 +666,10 @@ let () =
 |}
     ()
 
-(* GC stress: four [uint64be] fields, so the whole argument array is boxed
-   ([caml_copy_int64]) and full of young pointers by the time the last box is
-   allocated. A tiny minor heap under the debug runtime puts a minor
-   collection between two of those boxes on a large fraction of iterations,
-   and the debug runtime poisons what it collected, so an unrooted slot reads
-   back as garbage. With the argument array unrooted this reported over a
-   thousand corrupted parses out of the 200000; every field value must
-   survive. *)
+(* Four [uint64be] fields fill the argument array with young boxes. A tiny
+   minor heap under the debug runtime puts a collection between two boxes on
+   many iterations and poisons what it collected, so every field value
+   surviving shows the array is rooted. *)
 let test_e2e_gc_stress () =
   if not has_debug_runtime then ()
   else
@@ -846,15 +825,10 @@ let () =
 |}
     ()
 
-(* -- The stub's error is the codec's --
-
-   A stub and [View.check] read the same bytes with the same codec, so
-   they accept the same records and refuse the others with one error: its
-   kind, its field path and its offset. The codecs of [Stub_codecs] cover the
-   refusals the validator makes; the bytes are random, drawn from values near
-   the codecs' bounds, at offsets inside and past the buffer. The program that
-   compares them links the stubs and [stub_codecs.ml]; it prints a count per
-   codec and the first witness of each disagreement, and fails on any. *)
+(* A stub and [View.check] read the same bytes with the same codec, so they
+   accept the same records and refuse the others with one error (kind, field
+   path, offset). The bytes are random, near the bounds of the codecs of
+   [Stub_codecs], at offsets inside and past the buffer. *)
 
 type diff_codec =
   | D : {
@@ -949,12 +923,8 @@ let test_e2e_differential () =
     ~codecs:(List.map (fun (D { codec; _ }) -> Wire_3d.pack codec) diff_codecs)
     ~test_ml ()
 
-(* -- Output pattern invariants --
-
-   Structural tests over the post-[ffi_decls] module. Every assertion
-   inspects typed AST data returned by the public [Wire.Everparse] API so
-   cosmetic output format changes don't break the tests and real regressions
-   are caught precisely. *)
+(* Output pattern invariants, checked on the typed module [Wire.Everparse]
+   returns, not on its text. *)
 
 let pp_action_form = function
   | Wire.Private.Everparse.No_action -> "none"
@@ -996,8 +966,7 @@ let visitor_field_names s =
 
 (* Invariant 2: [visitor_fields] enumerates exactly the named fields of the
    source struct in declaration order, with consecutive indices starting at
-   0. Catches indexing drift between the schema pipeline and the visitor
-   generator. *)
+   0. *)
 let check_visitor_completeness codec =
   let schema = Wire.Everparse.project ~mode:`Ffi codec in
   let source = Option.get (Wire.Private.Everparse.source schema) in
@@ -1034,8 +1003,7 @@ let check_setter_scoping codec_a codec_b =
     na
 
 (* Invariant 4: every setter appears in visitor_setters, and every setter in
-   visitor_setters is actually declared in the module as an extern_fn. Catches
-   drift between what visitor_fields claims and what the 3D module declares. *)
+   visitor_setters is declared in the module as an extern_fn. *)
 let check_setter_declarations codec =
   let schema = Wire.Everparse.project ~mode:`Ffi codec in
   let declared_externs = Wire.Private.Everparse.extern_fn_names schema in
@@ -1059,8 +1027,7 @@ let check_setter_declarations codec =
 
 (* Invariant 5: a field has a kind only where it has a visitor member, and
    its kind is what that member holds, an offset exactly where the validator
-   passes the field's position to [<Name>SetBytes]. Catches a stub reading a
-   member the visitor lacks, or typing an offset as the field's value. *)
+   passes the field's position to [<Name>SetBytes]. *)
 let check_kinds_follow_visitor codec =
   let schema = Wire.Everparse.project ~mode:`Ffi codec in
   let source = Option.get (Wire.Private.Everparse.source schema) in
@@ -1082,8 +1049,8 @@ let check_kinds_follow_visitor codec =
         (kind = Wire.Private.Everparse.Raw.Offset))
     (Wire.Private.Everparse.Raw.field_kinds source)
 
-(* Test fixtures. Each codec exercises a specific combination so invariants
-   1-4 cover mixed/pure/byte/constrained/action scenarios. *)
+(* Fixtures for the invariants: scalar, bitfield, mixed, byte, constrained
+   and action codecs. *)
 
 let scalars_codec =
   let f_a = Field.v "a" uint8 in
@@ -1181,7 +1148,7 @@ let test_kinds_follow_visitor () =
   check_kinds_follow_visitor Stub_codecs.Wide.codec;
   check_kinds_follow_visitor Stub_codecs.Absent.codec
 
-(* -- Full pipeline e2e: 3D -> EverParse -> WireSet* -> compile -> call -- *)
+(* The whole pipeline: 3D, EverParse, the [WireSet] setters, compile, call *)
 
 let test_e2e_output_parse () =
   if not has_3d then ()
@@ -1190,16 +1157,14 @@ let test_e2e_output_parse () =
     (* 1. Build a codec *)
     let codec = Stub_codecs.Test_parse.codec in
     let s = Wire.Private.Everparse.Raw.struct_of_codec codec in
-    let name = Wire.Private.Everparse.Raw.struct_name s in
     (* 2. Generate 3D with output pattern and run EverParse *)
     let schema = Wire.Everparse.project ~mode:`Ffi codec in
     Wire.Everparse.write ~mode:`Ffi ~outdir:dir [ schema ];
     Wire_3d.Private.run_everparse ~outdir:dir [ schema ];
-    (* 3. Emit default ExternalTypedefs + _Fields visitor (Fields visitor is what
-       wire.stubs now stack-allocates against in wire_ffi.c). *)
+    (* 3. Emit the default ExternalTypedefs and the [_Fields] visitor, which
+       [wire_ffi.c] allocates on the stack. *)
     Wire_3d.Private.write_external_typedefs ~outdir:dir [ schema ];
     Wire_3d.Private.write_fields ~outdir:dir [ schema ];
-    ignore name;
     (* 4. Generate parse stubs *)
     Wire_stubs.Private.of_structs ~schema_dir:dir ~outdir:dir [ s ];
     (* 5. Generate ML stubs *)
@@ -1223,10 +1188,7 @@ let () =
     write_file
       (Filename.concat dir "stub_codecs.ml")
       (In_channel.with_open_bin "stub_codecs.ml" In_channel.input_all);
-    (* 7. Compile everything. [wire_ffi.c] is headers-only; the validator and
-       [_Fields] visitor compile as separate translation units and link (the
-       [<Name>Wrapper.c] convenience entry, which needs a user-supplied
-       [<Name>EverParseError], is left out). *)
+    (* 7. Compile, without [<Name>Wrapper.c] as in [e2e]. *)
     let cmd =
       Fmt.str
         "cd %s && ocamlfind ocamlopt -package wire,wire.stubs -linkpkg -ccopt \
@@ -1239,12 +1201,10 @@ let () =
     run (Filename.concat dir "test_output")
   end
 
-(* Full-stack composition: generate the Ethernet, IPv4 and TCP per-codec
-   parsers, then link all three (each its own translation unit) into ONE C
-   binary that parses a frame through the stack. Demonstrates that
-   independently released per-codec parsers compose at link time under strict
-   C11: distinct codec-named validators, and shared sub-types kept
-   translation-unit-local. *)
+(* The Ethernet, IPv4 and TCP parsers, each its own translation unit, link
+   into one C program under strict C11 and parse a frame through the stack:
+   validator names are per codec, and shared sub-types stay local to their
+   translation unit. *)
 let test_e2e_full_stack () =
   if not has_3d then ()
   else begin
@@ -1307,10 +1267,8 @@ int main(void) {
         tcp_off
     in
     write_file (Filename.concat dir "stack.c") driver;
-    (* Each codec [.c] and [_Fields.c] is its own translation unit (no
-       [#include] concatenation); [Wrapper.c] is left out (it needs a
-       user-supplied [<Name>EverParseError]). Strict flags prove the combined
-       link is clean. *)
+    (* Each codec [.c] and [_Fields.c] is its own translation unit, and
+       [Wrapper.c] is left out as in [e2e]. *)
     let cmd =
       Fmt.str
         "cd %s && cc %s -I . $(ls *.c | grep -v Wrapper) -o stack_test 2>&1" dir
@@ -1605,32 +1563,32 @@ int main(void) {
       (capture (Filename.concat dir "var_test"))
   end
 
-(* -- Suite -- *)
+(* Suite *)
 
 let suite =
   ( "wire_stubs",
     [
-      (* ML stubs -- no params *)
+      (* ML stubs, no params *)
       Alcotest.test_case "no params" `Quick test_no_params;
       Alcotest.test_case "single field" `Quick test_single_field;
       Alcotest.test_case "bitfield struct" `Quick test_bitfield_struct;
       Alcotest.test_case "many fields" `Quick test_many_fields;
-      (* ML stubs -- input params *)
+      (* ML stubs, input params *)
       Alcotest.test_case "one input" `Quick test_one_input;
       Alcotest.test_case "two inputs" `Quick test_two_inputs;
-      (* ML stubs -- output params *)
+      (* ML stubs, output params *)
       Alcotest.test_case "one output" `Quick test_one_output;
       Alcotest.test_case "two outputs" `Quick test_two_outputs;
-      (* ML stubs -- mixed *)
+      (* ML stubs, mixed *)
       Alcotest.test_case "mixed input+output" `Quick test_mixed;
       Alcotest.test_case "mixed many" `Quick test_mixed_many;
-      (* ML stubs -- bytecode threshold *)
+      (* ML stubs, bytecode threshold *)
       Alcotest.test_case "many params (bytecode)" `Quick
         test_many_params_bytecode;
       Alcotest.test_case "exactly 5 args (no bytecode)" `Quick
         test_exactly_five_args;
       Alcotest.test_case "6 args" `Quick test_six_args;
-      (* ML stubs -- other *)
+      (* ML stubs, other *)
       Alcotest.test_case "bitfield param" `Quick test_bitfield_param;
       Alcotest.test_case "multiple structs" `Quick test_multiple_structs;
       (* C stubs *)

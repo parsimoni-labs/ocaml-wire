@@ -11,19 +11,16 @@ let pp_c_stub_error_handler ppf lower =
     "  (void)t; (void)f; (void)r; (void)c; (void)ctx; (void)i; (void)p;@\n";
   Fmt.pf ppf "}@\n"
 
-(* The validator decides whether it accepts the record, and only that: the
-   OCaml side computes the error of a record it refused ([pp_ml_make]). *)
+(* The validator only accepts or refuses the record: the OCaml side computes
+   the error of a refused one ([pp_ml_body]). *)
 let c_stub_validate ppf ~lower ~ep ~validator =
   Fmt.pf ppf "  %sFields fields = {0};@\n" ep;
   Fmt.pf ppf
     "  uint64_t r = %s((WIRECTX *) &fields, NULL, %s_err, data, len, 0);@\n"
     validator lower
 
-(* [off] is caller-supplied and may carry attacker-controlled data (a length or
-   offset parsed from the input), so a negative one is refused like one past the
-   end of the buffer, which the validator reads as no bytes: [len] never
-   underflows into a span past the buffer, and the OCaml side answers the error
-   [Wire.View.check] does. *)
+(* [off] may come from the input, so a negative one is refused and one past
+   the end of the buffer reads as no bytes: [len] never underflows. *)
 let pp_c_stub_bounds ppf ~refused =
   Fmt.pf ppf "  intnat off = Int_val(v_off);@\n";
   Fmt.pf ppf "  mlsize_t buf_len = caml_string_length(v_buf);@\n";
@@ -33,13 +30,9 @@ let pp_c_stub_bounds ppf ~refused =
   Fmt.pf ppf "  uint8_t *data = (uint8_t *)Bytes_val(v_buf) + start;@\n";
   Fmt.pf ppf "  uint32_t len = (uint32_t)(buf_len - start);@\n"
 
-(* The C side reads each field from its member of the default visitor
-   ([Wire.Private.Everparse.Raw.members]), escaped against C's keywords
-   ([Wire.Private.Everparse.visitor_member]), and stores it in [args[i]]. A
-   float member holds the bit pattern 3D sees, a [uint32_t] or a [uint64_t],
-   so its bits are copied into a [float] or a [double]: a cast would convert
-   the integer. A byte span holds its offset from the start of the record, a
-   [uint32_t], and so is an [int] too. *)
+(* Store field [i], read from its member of the default visitor, in
+   [args[i]]. A float member holds the bit pattern 3D sees, so its bits are
+   copied, since a cast would convert the integer. *)
 let pp_field_arg ~members ppf i
     (fname, (kind : Wire.Private.Everparse.Raw.ocaml_kind)) =
   let fname =
@@ -62,11 +55,9 @@ let pp_c_stub_output ppf ~lower ~ep ~validator
     (s : Wire.Private.Everparse.Raw.struct_) =
   let kinds = Wire.Private.Everparse.Raw.field_kinds s in
   let n_fields = List.length kinds in
-  (* Single C entry point per schema: [caml_wire_<name>_decode_k] takes a
-     continuation and applies it to the decoded field values via
-     [caml_callbackN]. The OCaml side derives the record-returning [decode]
-     from [decode_k] with a constructor continuation (see [pp_ml_body] below);
-     both share this one C function. *)
+  (* One C entry point per schema, [caml_wire_<name>_decode_k], which applies
+     a continuation to the field values; [decode] passes it the record
+     constructor. *)
   if n_fields > 0 then begin
     Fmt.pf ppf
       "CAMLprim value caml_wire_%s_decode_k(value v_k, value v_buf, value \
@@ -74,15 +65,8 @@ let pp_c_stub_output ppf ~lower ~ep ~validator
       lower;
     Fmt.pf ppf "  CAMLparam3(v_k, v_buf, v_off);@\n";
     Fmt.pf ppf "  CAMLlocal2(v_result, v_ok);@\n";
-    (* [args] collects boxed values ([caml_copy_int64], [caml_copy_double]).
-       Each of those allocations can trigger a minor collection that moves or
-       reclaims the boxes already stored, and a bare [value args[N]] is
-       invisible to the GC, so the earlier slots go stale and the continuation
-       receives garbage field values. [CAMLlocalN] registers the array as a
-       root block and pre-fills it with [Val_unit], so every slot is a valid
-       root from the declaration on. It comes after the [CAMLparam3] /
-       [CAMLlocal2] declarations and before the first allocation, and the
-       single [CAMLreturn] unwinds all three root blocks. *)
+    (* Boxing a field can run a minor collection, which moves the boxes
+       already in [args], so [CAMLlocalN] registers the array as a root. *)
     Fmt.pf ppf "  CAMLlocalN(args, %d);@\n" n_fields;
     pp_c_stub_bounds ppf ~refused:"Val_none";
     c_stub_validate ppf ~lower ~ep ~validator;
@@ -107,8 +91,8 @@ let pp_c_stub_output ppf ~lower ~ep ~validator
     Fmt.pf ppf "}@\n@\n"
   end
 
-(* A codec's name, capitalised, is the OCaml module of its stubs, and,
-   lower-cased, their C symbol: [foo] and [FOO] would define both twice. *)
+(* A codec's name, capitalised, is the OCaml module of its stubs and,
+   lower-cased, their C symbol, so [foo] and [FOO] would define both twice. *)
 let module_name s =
   let name = Wire.Private.Everparse.Raw.struct_name s in
   let letter = function 'A' .. 'Z' | 'a' .. 'z' -> true | _ -> false in
@@ -158,12 +142,8 @@ let to_c_stubs (structs : Wire.Private.Everparse.Raw.struct_ list) =
   Fmt.pf ppf "#include <stdint.h>@\n";
   Fmt.pf ppf "#include <string.h>@\n";
   Fmt.pf ppf "@\n";
-  (* Headers only. Each codec's validator ([<Name>.c]) and [<Name>_Fields.c]
-     visitor is compiled as its own translation unit and linked in (see
-     [build_codec_archive]), so the per-codec shared types (an [enum], a
-     synthesised [_RefByte_*] or [Se_*] element struct) stay confined to that
-     unit and any set of codecs links without colliding on a duplicate
-     definition. *)
+  (* Headers only: each codec's C is its own translation unit
+     ([build_codec_archive]). *)
   Fmt.pf ppf "/* EverParse headers + default <Name>_Fields visitor */@\n";
   List.iteri
     (fun i (s : Wire.Private.Everparse.Raw.struct_) ->
@@ -179,17 +159,11 @@ let to_c_stubs (structs : Wire.Private.Everparse.Raw.struct_ list) =
   Format.pp_print_flush ppf ();
   Buffer.contents buf
 
-(* Compile each generated validator and [_Fields] visitor in [schema_dir] as its
-   own translation unit and archive them into [archive] (a [lib<name>.a], so a
-   dune [(foreign_archives <name>)] links it). [wire_ffi.c] (see [to_c_stubs])
-   includes only the headers and calls the validators across this link, so the
-   per-codec shared types stay translation-unit-local and any set of codecs
-   links. This runs at generation time, alongside the EverParse invocation that
-   produced the [.c]; the [cc]/[ar] calls mirror how
-   [Wire_3d.Private.run_everparse] shells out to [3d.exe], keeping the build
-   rule free of inline shell. [test.c] (it has a [main]) and [<Name>Wrapper.c]
-   (it needs a user-supplied [<Name>EverParseError] the FFI path never provides)
-   are skipped. *)
+(* Compile each validator and [_Fields] visitor in [schema_dir] as its own
+   translation unit, so the types two codecs both define (an [enum], a
+   [_RefByte_*] struct) never meet, and archive them into [archive]. [test.c]
+   has a [main], and [<Name>Wrapper.c] needs an [<Name>EverParseError] the
+   stubs do not define. *)
 let build_codec_archive ?(cflags = []) ~schema_dir ~archive () =
   let is_codec_unit f =
     Filename.check_suffix f ".c"
@@ -220,11 +194,9 @@ let build_codec_archive ?(cflags = []) ~schema_dir ~archive () =
   if Sys.command cmd <> 0 then failwith "wire_stubs: ar failed";
   List.iter (fun o -> try Sys.remove o with Sys_error _ -> ()) objects
 
-(* The record label of each of [kinds], the fields of [s] its stubs read:
-   the label the generated module gives the field, escaped against the keywords
-   of OCaml and of OxCaml so the stubs compile on either compiler, and named
-   apart where two names lower-case alike ({!Wire.Private.Names.labels} of the
-   fields of [s]): [X] and [x] are [x] and [x_2]. *)
+(* The record label of each of [kinds]: the label the generated module gives
+   the field, so escaped against the keywords of OCaml and OxCaml and named
+   apart where two names lower-case alike. *)
 let labelled (s : Wire.Private.Everparse.Raw.struct_) kinds =
   let names =
     List.map (fun (Wire.Private.Types.Field f) -> f.field_name) s.fields
@@ -255,8 +227,8 @@ let pp_ml_k_type ppf kinds =
   List.iter (fun (_, kind) -> Fmt.pf ppf "%s -> " (ml_kind_string kind)) kinds;
   Fmt.pf ppf "'r)"
 
-(* The continuation [decode] passes to [decode_k]: the record constructor, so
-   the record is built directly from the field values. *)
+(* The continuation [decode] passes to [decode_k]: the record
+   constructor. *)
 let pp_ml_record_constructor ppf kinds =
   Fmt.pf ppf "(fun ";
   List.iteri (fun i _ -> Fmt.pf ppf "v%d " i) kinds;
@@ -268,8 +240,8 @@ let pp_ml_record_constructor ppf kinds =
     kinds;
   Fmt.pf ppf " })"
 
-(* The type of the functor's parameter, the codec. The signature and the
-   structure both name it, so that the [codec] it declares is used. *)
+(* The type of the functor's parameter, the codec, named in both the
+   signature and the structure. *)
 let pp_ml_codec_type ppf =
   Fmt.pf ppf
     "module type CODEC = sig@\n\
@@ -307,11 +279,9 @@ let pp_ml_sig ppf kinds =
   end;
   Fmt.pf ppf "end@\n"
 
-(* The stubs of a codec. The C entry point only accepts or refuses, which is
-   the verified fast path; the error of a refused record is the one
-   [Wire.View.check] answers for the codec the functor takes, computed out
-   of line. [digest], when the codec is known, checks once, when the functor is
-   applied, that the codec is the one the stubs come from. *)
+(* The stubs of a codec. The error of a refused record is the one
+   [Wire.View.check] gives for the functor's codec. [digest] checks, when the
+   functor is applied, that this codec is the one the stubs come from. *)
 let pp_ml_body ppf ~digest s kinds =
   let symbol =
     String.lowercase_ascii (Wire.Private.Everparse.Raw.struct_name s)
@@ -333,9 +303,8 @@ let pp_ml_body ppf ~digest s kinds =
   Option.iter
     (fun d -> Fmt.pf ppf "  let () = Wire.Private.Gen.check C.codec %S@\n@\n" d)
     digest;
-  (* The validator refused the record. Where the codec accepts it, the two
-     disagree, a defect of one of them; the record is then refused as a whole,
-     as a [~where] that fails. *)
+  (* Where the codec accepts a record the validator refused, one of them is
+     wrong, and the record is refused as a failed [~where]. *)
   Fmt.pf ppf
     "  let[@@inline never] error buf off =@\n\
     \    match Wire.View.check C.codec buf ~off with@\n\

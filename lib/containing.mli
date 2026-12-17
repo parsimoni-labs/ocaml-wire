@@ -1,5 +1,4 @@
-(** The handover between backends under a [containing] (docs/asn1.md, Binary in
-    DER; docs/cbor.md, Backend selection).
+(** The handover between backends under a [containing].
 
     [Asn1.containing] and [Cbor.containing] hold the value of another codec in a
     byte string. Both read and write that value through {!contents}, and both

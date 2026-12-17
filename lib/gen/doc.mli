@@ -38,9 +38,10 @@ val modl :
   codec:string ->
   record:string ->
   maps:(string * string) list ->
+  walk:Plan.t option ->
   (Plan.t * int) option ->
   string
-(** [modl t ~codec ~record ~maps fixed] is the documentation, for [t], of the
-    module of the records [record] of [codec]: each field of a record of
+(** [modl t ~codec ~record ~maps ~walk fixed] is the documentation, for [t], of
+    the module of the records [record] of [codec]: each field of a record of
     constant size [fixed], with its checks, or what the module of any other
-    holds. *)
+    holds, with the bit numbering where the plan [walk] has a bitfield. *)

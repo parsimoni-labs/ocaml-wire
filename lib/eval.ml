@@ -1,13 +1,3 @@
-(* Top-level expression evaluator.
-
-   The full struct-internal expression machinery (with [Ref]/[Sizeof_this]/
-   [Field_pos] resolution against bound fields) lives in [Codec] as the
-   [compile_int_arr] family, which compiles expressions to [int array]
-   accessors at codec construction. This module is the residual evaluator
-   for the [Wire.of_string]/[Wire.encode] paths, which only ever
-   evaluate expressions in [empty]: no field references, no cross-field
-   dependencies. *)
-
 open Types
 
 type ctx = (string * int) list
@@ -17,21 +7,14 @@ let bind name value ctx = (name, value) :: ctx
 
 let rec lookup name = function
   | [] ->
-      (* A description referencing another field, evaluated where there is no
-         record to read it from, cannot be decoded whatever the input: the
-         entry points document that as [Invalid_argument], and the [Param_ref]
-         arm below already raises it. *)
       Fmt.invalid_arg
         "Eval.expr: unbound field %s (cross-field references are only valid \
          inside a struct)"
         name
   | (n, v) :: tl -> if String.equal n name then v else lookup name tl
 
-(* Value-to-int conversion is a fold over the type description, so it is
-   decided next to the type definitions; re-exported here because the
-   evaluator's callers reach for it alongside [expr]. *)
 let int_of = Types.int_of
-let int_of_exn = Types.int_of_exn
+let to_int = Types.to_int
 
 let rec expr : type a. ctx -> a expr -> a =
  fun ctx e ->
@@ -132,10 +115,8 @@ let compile_byte_test ~elt_var cond =
   let test = Expr_compiler.compile_bool leaves cond in
   fun b -> test b () () ()
 
-(* [byte_array_where] refines every byte of the span, and every path that reads
-   or writes one decides it here: the compiled codec, the direct parser, both
-   encoders and the EverParse validator built from the same schema all admit
-   exactly the same bytes. *)
+(* Every path that reads or writes a [byte_array_where] decides its per-byte
+   refinement here. *)
 let byte_test ~elt_var ~cond test =
   match Atomic.get test with
   | Some f -> f

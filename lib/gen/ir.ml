@@ -567,7 +567,6 @@ let rec range env (e : t) =
   | Within { in_; _ } -> go in_
   | _ -> None
 
-(* A window of [n] bytes at the sum of [terms] and [c] lies in a buffer. *)
 let placed terms c n =
   let rec var (e : t) =
     match e with Var x -> Some x | Conv { e; _ } -> var e | _ -> None
@@ -579,7 +578,6 @@ let placed terms c n =
       | None -> [])
   | _ -> []
 
-(* The variables [e] assigns. *)
 let assigned e =
   let found = ref [] in
   let rec go (e : t) =
@@ -706,50 +704,28 @@ let rec tested env ~holds (c : t) =
 
    [known] maps each window in scope to the bytes it is proved to hold: a
    guard's constant length, a [Within]'s [known], a [Holds] its function
-   requires. A guard of a length known only at run time proves none of them;
-   when that length is a variable, [spans] maps the window to it, as a
-   [Spans] its function requires does. A window is bound once, so [spans] is
-   one table for the module, as is [places], where each window lies.
+   requires. Where a guard's length is a variable, [spans] maps the window to
+   that variable, as a [Spans] its function requires does. A window is bound
+   once, so [spans] and [places], where each window lies, are one table for
+   the module.
 
-   A [Within] that claims bytes at a position its caller gives, one its
-   parameters make, holds them only where the function's [requires] say so,
-   [Holds] of its window, and each call checks it as it checks any
-   requirement: the caller holds a window of those bytes at that place. One
-   under a test of a [bool] parameter, the test its caller made, and one at
-   a position the function makes, at a loop's index or frame or past a field
-   it read, whose tests the loops' proofs cover, are taken as given.
+   A [Within] or a guard that tests nothing, at a position the caller gives,
+   holds its bytes only through a [Holds] or [Spans] of its function, which
+   each call checks, or under a test of a [bool] parameter. At a position the
+   function makes (a loop's index or frame, past a field it read) the loops'
+   proofs cover it.
 
-   Where such a window ends is stated only by a [Spans] its function
-   requires, or by the test of a [bool] parameter: otherwise its extent is
-   [open], and so is that of every window opened in it. A window parameter
-   of [Holds] and no [Spans] is [open] too; one of neither is a buffer,
-   whose extent is its length. A guard tests bytes against the extent of
-   the window it lies in, so a guard in an [open] window is refused, as is
-   a [Within] in one that claims bytes at a position the function makes
-   outside those its function requires it to hold.
+   The extent of a window is where it ends: a buffer's length, or what a
+   [Spans] or a [bool] test states, and otherwise [open], as is every window
+   opened in an [open] one. A guard tests bytes against the extent of its
+   window, so a guard in an [open] window is refused, and so is a [Within]
+   there that claims bytes its function does not require.
 
-   A guard whose test is [false] tests nothing: at a position and of a
-   count its caller gives, it holds its bytes only where its function
-   requires their extent, a [Spans] of its window, or under the test of a
-   [bool] parameter.
-
-   A call passes a window its callee opens at a position it is given, and
-   the count of its bytes, that a window of the caller's holds: the window
-   at that place, or the bytes past the first [d] of it, ending where it
-   ends, at a position that is not negative. A sum is compared once the
-   terms it adds and takes away cancel, through the variables bound to
-   them and the values a join's jumps pass, so the bytes past a field a
-   walk read, [off + e] and [room - e], are those of its window.
-
-   An integer parameter that arithmetic reads, directly or through the
-   variables bound to it, is bounded: by what the function requires of it,
-   a [Bounded], [Is] or the extent of a [Spans], by a test of it in the
-   body, as an entry tests the offset it is given, or as the position of a
-   window that holds bytes. A call meets a [Bounded] where the range of its
-   argument ({!range}) lies inside: over [facts], the ranges the function
-   requires and the windows around the call establish, a window's position
-   in the bytes of the window it lies in, and over the ranges of the terms
-   the variables are bound to. *)
+   Sums are compared once the terms they add and take away cancel, so the
+   bytes past a field a walk read, [off + e] and [room - e], are those of its
+   window. An integer parameter that arithmetic reads is bounded by its
+   function's requires, by a test in the body, or as the position of a
+   window that holds bytes. *)
 
 module Imap = Map.Make (Int)
 
@@ -789,7 +765,8 @@ type cx = {
       (** The variables whose range is being computed. *)
   assigned : (int, int) Hashtbl.t;
       (** The variables assigned so far, each with the count of {!field-writes}
-          at its last assignment: its facts stated before it no longer hold. *)
+          at its last assignment: the facts stated of it before then do not
+          hold. *)
   mutable writes : int;  (** The assignments so far. *)
   mutable facts : (int * (int * int)) list;
       (** The range of each variable the function checked requires, or the
@@ -1023,8 +1000,8 @@ and bound_of cx (v : var) =
   let part =
     Option.bind (Hashtbl.find_opt cx.parts v.id) (fun (i, a) -> part cx i a)
   in
-  (* A value assigned before holds of a variable read then, which a fact
-     about it now need not: the values are ranged with no facts. *)
+  (* A fact about a variable holds where it is read, not where each of its
+     values was assigned, so the values are ranged with no facts. *)
   let values =
     Option.bind (Hashtbl.find_opt cx.values v.id) (fun vs ->
         let facts = cx.facts in
@@ -1062,7 +1039,7 @@ let under cx facts f =
         | None -> true)
       saved
 
-(* What the facts state of each of [xs] no longer holds: it is assigned. *)
+(* [xs] are assigned, so what the facts state of each is dropped. *)
 let forget cx (xs : var list) =
   cx.writes <- cx.writes + 1;
   List.iter (fun (x : var) -> Hashtbl.replace cx.assigned x.id cx.writes) xs;
@@ -1164,12 +1141,9 @@ let rec without ts terms =
       Option.bind (drop terms) (without ts')
 
 (* Whether the caller, in [known], holds a window at [at] of the window [w]
-   whose bytes [n] counts: the bytes past the first [d] of a window whose
-   extent [n + d] is, a variable a guard or a [Spans] binds to it or a
-   constant it holds, so that both end at the same byte. The window starts
-   in the buffer: [d] is not negative, or the position of the window plus
-   [d] is not, as where [d] is the distance to the end of a record a callee
-   ensures lies in the buffer. *)
+   whose bytes [n] counts: the bytes past the first [d] of a window of extent
+   [n + d], so that both end at the same byte, where [d], or the window's
+   position plus [d], is not negative. *)
 let spans_past cx known (w : var) at (n : t) =
   let root, terms, c = place cx (Var w) in
   let terms', c' = offset at in

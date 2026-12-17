@@ -9,12 +9,10 @@ let scalar_int ?hostile typ size value_gen boundaries =
   in
   { g with adversarial_value = hostile }
 
-(* [uint64] and [int64] are carried in an [int64], which is exactly the eight
-   bytes written: every value of it is in range, so there is no hostile value to
-   draw and no guard for one to exercise. *)
-(* [uint64] is carried in a [Wire.UInt64.t]. Like [scalar_int64] every bit
-   pattern is a legal value, so there is no hostile value to draw; it needs its
-   own equality because the carrier is abstract. *)
+(* The carrier of each fixed-width scalar holds only values its field can
+   hold: an [int64] is exactly the eight bytes written, and the abstract
+   carriers' constructors refuse the rest. These leaves have no hostile
+   value. *)
 let scalar_uint64 typ size value_gen boundaries =
   leaf ~equal:Wire.UInt64.equal ~typ ~value_gen ~random:(bytes_fixed size)
     ~adversarial:(Alcobar.choose (List.map Alcobar.const boundaries))
@@ -23,19 +21,10 @@ let scalar_int64 typ size value_gen boundaries =
   leaf ~equal:Int64.equal ~typ ~value_gen ~random:(bytes_fixed size)
     ~adversarial:(Alcobar.choose (List.map Alcobar.const boundaries))
 
-(* [int32] is carried in a [Wire.SInt32.t], whose only constructors are the
-   4-byte pattern and a checked [of_int]: every value of it is a legal signed
-   32-bit field, so there is no hostile value to draw and no guard for one to
-   exercise. Same reasoning as [scalar_int64]. *)
 let scalar_sint32 typ size value_gen boundaries =
   leaf ~equal:Wire.SInt32.equal ~typ ~value_gen ~random:(bytes_fixed size)
     ~adversarial:(Alcobar.choose (List.map Alcobar.const boundaries))
 
-(* [int8], [int16], [uint8] and [uint16] are carried in a [Wire.SInt8.t], a
-   [Wire.SInt16.t], a [Wire.UInt8.t] and a [Wire.UInt16.t], whose only
-   constructor refuses a number the field cannot hold: every value of them is a
-   legal field value, so there is no hostile value to draw and no guard for one
-   to exercise. Same reasoning as [scalar_sint32]. *)
 let scalar_sint8 typ size value_gen boundaries =
   leaf ~equal:Wire.SInt8.equal ~typ ~value_gen ~random:(bytes_fixed size)
     ~adversarial:(Alcobar.choose (List.map Alcobar.const boundaries))
@@ -52,10 +41,6 @@ let scalar_uint16 typ size value_gen boundaries =
   leaf ~equal:Wire.UInt16.equal ~typ ~value_gen ~random:(bytes_fixed size)
     ~adversarial:(Alcobar.choose (List.map Alcobar.const boundaries))
 
-(* [uint32] is carried in a [Wire.UInt32.t], whose only constructors are the
-   4-byte pattern and a checked [of_int]: every value of it is a legal unsigned
-   32-bit field, so there is no hostile value to draw and no guard for one to
-   exercise. Same reasoning as [scalar_int64] and [scalar_sint32]. *)
 let scalar_optint typ size value_gen boundaries =
   leaf ~equal:Wire.UInt32.equal ~typ ~value_gen ~random:(bytes_fixed size)
     ~adversarial:(Alcobar.choose (List.map Alcobar.const boundaries))
@@ -132,9 +117,8 @@ let nan_payload_kept =
   | Sys.Other "js_of_ocaml" -> false
   | Sys.Native | Sys.Bytecode | Sys.Other _ -> true
 
-(* Equality on floats compares bit patterns so NaN round-trips check
-   bit-identity, not [Float.equal]; where NaN payloads are not kept, any NaN
-   equals any NaN. *)
+(* Floats compare by bit pattern, so a NaN round trip keeps its payload; where
+   payloads are not kept, any NaN equals any NaN. *)
 let float_equal bits a b =
   if Float.is_nan a && not nan_payload_kept then Float.is_nan b else bits a b
 
@@ -142,9 +126,8 @@ let float64_bits_equal =
   float_equal (fun a b ->
       Int64.equal (Int64.bits_of_float a) (Int64.bits_of_float b))
 
-(* Float32 encodes through its 32 bits, which truncates a 64-bit float's
-   mantissa. Round-trip equality has to compare the value as it would
-   look after that truncation. *)
+(* Float32 truncates a 64-bit float's mantissa, so equality compares the value
+   as that truncation leaves it. *)
 let float32_bits_equal =
   float_equal (fun a b ->
       Int32.equal (Wire.Float32.to_bits a) (Wire.Float32.to_bits b))
@@ -187,7 +170,6 @@ let empty =
 let byte_array n =
   let typ = Wire.byte_array ~size:(Wire.int n) in
   let random = bytes_any in
-  (* Adversarial: length boundaries -- 0, n-1, n, n+1, 2n. *)
   let adversarial =
     Alcobar.choose
       [
@@ -305,8 +287,8 @@ let all_zeros =
         Wire.Codec.encode codec s buf ~off:0;
         (s, buf))
   in
-  (* Adversarial: bytes with at least one non-zero -- decoder must
-     surface [Non_zero_padding], not raise. *)
+  (* At least one non-zero byte, which decode must refuse with
+     [Non_zero_padding]. *)
   let adversarial =
     Alcobar.map
       Alcobar.[ Alcobar.range ~min:1 16; Alcobar.range ~min:1 256 ]
@@ -347,8 +329,7 @@ let zeroterm =
         Wire.Codec.encode codec s buf ~off:0;
         (s, buf))
   in
-  (* Adversarial: a run with no terminator -- decode must surface a clean
-     error, not raise. *)
+  (* A run with no terminator, which decode must refuse without raising. *)
   let adversarial =
     Alcobar.map Alcobar.[ Alcobar.range ~min:0 32 ] (fun n -> Bytes.make n 'x')
   in
@@ -422,7 +403,6 @@ let byte_array_where n ~per_byte =
         Bytes.blit_string s 0 buf 0 n;
         (s, buf))
   in
-  (* Adversarial: bytes that violate the predicate (control bytes). *)
   let adversarial = bytes_fixed n in
   {
     codec;
@@ -438,14 +418,12 @@ let byte_array_where n ~per_byte =
     adversarial_value = Some (byte_lengths_around n);
   }
 
-(* [nested] and [nested_at_most] differ only in the typ constructor; the
-   payload-into-fixed-buffer generation is identical. *)
+(* [nested] and [nested_at_most] differ only in the typ constructor. *)
 let nested_sized make_typ n inner =
   let typ = make_typ ~size:(Wire.int n) inner.typ in
   let codec = codec_of_typ typ in
-  (* Zero-fill the region: the codec pads a [nested] region with zeros, so the
-     bytes past the inner value must be zero, not the uninitialised contents of
-     [Bytes.create]. *)
+  (* The codec pads a [nested] region with zeros, so the bytes past the inner
+     value are zero rather than what [Bytes.create] left. *)
   let positive =
     Alcobar.map
       Alcobar.[ inner.positive ]
@@ -490,8 +468,8 @@ let map ~decode ~encode inner =
     adversarial = inner.adversarial;
     equal = (fun a b -> inner.equal (encode a) (encode b));
     env = None;
-    (* [map] adds no encode path of its own, it hands the mapped value to the
-       inner typ, so a value the inner typ refuses must still be refused here. *)
+    (* [map] hands the mapped value to the inner typ, so a value the inner typ
+       refuses is refused here too. *)
     fields = [];
     adversarial_value =
       Option.map
@@ -772,23 +750,17 @@ let optional_or ?(name = "_opt_or") ?(present = true) ~default inner =
 
 let list_equal eq a b = List.length a = List.length b && List.for_all2 eq a b
 
-(* [repeat] and [repeat_seq] differ only in the codec name and the items
-   field constructor (list vs seq); the length-prefixed payload generation is
-   identical. *)
 (* A short stable tag for a shape, so two structurally different sub-codecs
-   never take the same name. Sharing one would make the projection refuse the
-   schema, and deduping them would leave both validated against whichever was
-   reached first. Same shape yields the same tag, which is the sharing we do
-   want. *)
+   never share a name, which the projection would refuse, and one shape always
+   gets the same name. *)
 let shape_tag label = Fmt.str "%06x" (Hashtbl.hash label land 0xffffff)
 
 let repeat_sized name make_items ~bytes:total_bytes inner =
   let f_total = Wire.Field.v "_total" Wire.uint16be in
   let f_items = make_items ~size:(Wire.Field.ref f_total) inner.typ in
   let codec =
-    (* The length prefix is the actual encoded items length, not the budget:
-       a budget that is not a multiple of the element size encodes fewer bytes
-       than the budget, and the prefix must match what is written. *)
+    (* The length prefix is the encoded items' length: a budget that is not a
+       multiple of the element size encodes fewer bytes than the budget. *)
     let items_bytes =
       match Wire.Codec.fixed_size inner.codec with
       | Some size -> fun xs -> Wire.UInt16.v (size * List.length xs)
@@ -805,12 +777,9 @@ let repeat_sized name make_items ~bytes:total_bytes inner =
   in
   let typ = Wire.codec codec in
   let positive =
-    (* Independently assemble the canonical bytes (a uint16be length prefix
-       then [count] copies of the element bytes), NOT via [Codec.encode] -- the
-       point of the positive case is to check the decoder/encoder against bytes
-       built outside the codec, so an encoder or size bug shows up rather than
-       round-tripping through itself. A zero-count list is still a 2-byte
-       prefix of 0, not empty. *)
+    (* The canonical bytes, a uint16be length prefix and [count] copies of the
+       element bytes, are assembled here rather than by [Codec.encode], so an
+       encoder or size bug cannot round-trip through itself. *)
     Alcobar.map
       Alcobar.[ inner.positive ]
       (fun (v, bs) ->
@@ -961,10 +930,8 @@ let enum name cases =
            Wire.UInt8.v);
   }
 
-(* [Wire.enum_open]: names known codes for documentation but accepts any value,
-   with no membership refinement (unlike [enum], which rejects unlisted codes).
-   Every byte is a valid positive, including unlisted codes, so a regression
-   that started rejecting them would fail the positive round-trip here. *)
+(* [Wire.enum_open] names known codes but accepts any value, so every byte,
+   unlisted codes included, is a positive. *)
 let enum_open =
   let typ = Wire.enum_open "Code" [ ("A", 1); ("B", 2); ("C", 3) ] Wire.uint8 in
   let codec = codec_of_typ typ in
@@ -1082,9 +1049,8 @@ let variants_u16be =
     adversarial_value = None;
   }
 
-(* Single-field record holding a [Wire.uint8] constrained via the field.s
-   [~where]. Positives are in-range values; adversarials are
-   boundary samples on both sides of the range. *)
+(* A single-field record whose [Wire.uint8] field carries a range [~where];
+   adversarials are boundary samples on both sides of the range. *)
 let bounded_u8 ~min ~max =
   let f =
     Wire.Field.v "v" Wire.uint8 ~where:(fun r ->
@@ -1142,10 +1108,9 @@ let bounded_u8 ~min ~max =
                  [ min - 1; max + 1; 0; 0xFF ])));
   }
 
-(* [bounded_u8] generalised to any unsigned integer [inner_typ] of [size] bytes
-   with a range [~where]. [set] writes a boundary value as raw bytes and
-   [max_val] is the type's maximum (so out-of-type boundary samples are dropped).
-   Covers the constraint path on wider and big-endian scalars, not just uint8. *)
+(* [bounded_u8] over any unsigned integer [inner_typ] of [size] bytes. [set]
+   writes a boundary value as raw bytes, and boundaries above [max_val], the
+   type's maximum, are dropped. *)
 let bounded_int ~inner_typ ~size ~set ~max_val ~min ~max ~of_int ~equal =
   let f =
     Wire.Field.v "v" inner_typ ~where:(fun r ->
@@ -1203,10 +1168,8 @@ let bounded_u32be =
     ~max_val:(Int64.to_int (Int64.min 0xFFFF_FFFFL (Int64.of_int max_int)))
     ~min:1000 ~max:1_000_000 ~of_int:Wire.UInt32.v ~equal:Wire.UInt32.equal
 
-(* Two-uint8 record whose second field carries [~where:(a < b)], the
-   constraint over two fields on the last of them. Positives keep a < b;
-   adversarials sit at the boundary (a = b, a = b+1) so the constraint fires
-   exactly when crossing the comparison. *)
+(* A two-uint8 record whose second field carries [~where:(a < b)]. Adversarials
+   sit at the boundary ([a = b], [a = b + 1]). *)
 let codec_where =
   let f_a = Wire.Field.v "a" Wire.uint8 in
   let f_b =

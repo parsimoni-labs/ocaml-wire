@@ -54,7 +54,7 @@ let generate_stream n =
   done;
   (buf, !total, !payload_total)
 
-let n_apids = 2048 (* 11-bit APID field: 0..2047 *)
+let n_apids = 2048
 let n_routes = 4
 
 let table () =

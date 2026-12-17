@@ -1,6 +1,6 @@
 module Plan.Proof
 
-(* The code the emitter writes runs as the codec does, with or without the O1
+(* The code Wire_gen writes runs as the codec does, with or without the bound
    rewrites, and never reads outside its window nor wraps an operation. *)
 
 open FStar.List.Tot
@@ -235,7 +235,7 @@ let room_ok (en:env) (lim:var) (u:sum)
   = sum_sub_ok en (sum_atom (V lim)) u
 #pop-options
 
-(* Emitter.cancelled tests what the plain bound tests. *)
+(* Lower_walk_leaves.cancelled tests what the plain bound tests. *)
 let cancelled_ok (w:st) (en:env) (lim:var) (s:expr)
   : Lemma (requires sums_ok w en /\ pos_closed w.sc w.p /\ sound_ranges w.rg en)
           (ensures (match cancelled w lim s w.p with
@@ -438,7 +438,7 @@ let pos_expr_ev (len:nat) (lim:var) (w:st) (en:env)
 #pop-options
 
 (* The window a region opens: the contents start at its offset 0, with the
-   bytes its size's range proves known (95f307ce) and no bound checked in
+   bytes its size's range proves known and no bound checked in
    it. *)
 let region_inv (len:nat) (lim:var) (w1:st) (en1:env) (k:nat) (n:var)
   : Lemma (requires inv len lim w1 en1 false /\ w1.sc n /\ en1 n == k /\ k <= len /\
@@ -448,7 +448,7 @@ let region_inv (len:nat) (lim:var) (w1:st) (en1:env) (k:nat) (n:var)
                     inv k n ({ w1 with p = { pv = None; at = 0 }; known = fst r; bounded = []; held = [] }) en1 false))
   = assert (match w1.rg n with Some (lo, hi) -> lo <= en1 n /\ en1 n <= hi | None -> True)
 
-(* b633f225: the base the emitter gives a region, the base of the window
+(* The base the generator gives a region, the base of the window
    around plus the start's expression, and its displacement, that of the
    window around plus the start's constant, add up to the region's window,
    so a load at the displacement plus [k] from that base reads the byte at
@@ -484,7 +484,7 @@ let close_inv (len:nat) (lim:var) (w:st) (en:env) (f:frame) (fs:list frame) (wb:
                    frames_ok w.sc en f.fwb f.flen fs)
   = max_string_length_small ()
 
-(* {1 Shared words (057ff551)} *)
+(* {1 Shared words} *)
 
 (* What the int64 step scanner assumes of the buffer: a field taken out of a
    word of 8 bytes that holds it is the field read on its own. A big-endian
@@ -520,7 +520,7 @@ let held_ok (o:opts) (rd:reader) (x:win) (w:st) : prop =
 let rec all_in (lo hi:int) (ws:list int) : Tot prop (decreases ws) =
   match ws with [] -> True | a :: r -> lo <= a /\ a + 8 <= hi /\ all_in lo hi r
 
-(* Every word Emitter.shared_words chooses lies between [lo] and [hi]. *)
+(* Every word Wide_loads.shared_words chooses lies between [lo] and [hi]. *)
 let rec choose_in (keep:int -> int -> nat -> bool) (lo hi:int) (fs:list (int & nat))
   : Lemma (ensures all_in lo hi (choose keep lo hi fs)) (decreases fs)
   = match fs with [] -> () | _ :: r -> choose_in keep lo hi r
@@ -589,7 +589,7 @@ let prefix_words (o:opts) (rd:reader) (x:win) (w:st) (en:env) (fs:list field) (s
     words_ok_append x.wb x.len rd held fw;
     reads_w_ok x.wb x.len rd (held @ fw) en (posval en w.p) fs w.sc size
 
-(* {1 A region whose contents load no byte (f0bd4b6b)} *)
+(* {1 A region whose contents load no byte} *)
 
 (* The walk of such contents keeps the variables, sums and held words it
    started from, and its ranges and facts hold. *)
@@ -677,7 +677,7 @@ let rec exec_spec (o:opts) (rd:reader) (x:win) (w:st) (en:env) (pending:bool) (l
     | Prefix fs size :: r ->
       let need = ahead l in
       (match w.p.pv with Some v -> assert (0 <= en v /\ en v <= max_int) | None -> ());
-      (* The constant the emitter adds stops past any window: where the
+      (* The constant the generator adds stops past any window: where the
          run's bytes take it there, the check rejects, as the codec does. *)
       max_string_length_small ();
       pos_bound len lim w en pending;
@@ -940,7 +940,7 @@ let rec spec_no_fault (rd:reader) (wb len:int) (fr:list (int & int & int)) (en:e
        | (wb', len', p') :: fr' -> if not am && p <> len then () else spec_no_fault rd wb' len' fr' en p' r)
 #pop-options
 
-(* The walk at the start of a window whose length [lim] holds (Emitter.start). *)
+(* The walk at the start of a window whose length [lim] holds (Lower_walk.start). *)
 let start (lim:var) : st = {
   sc = (fun v -> v = lim);
   rg = (fun v -> if v = lim then Some (0, max_int) else None);
@@ -956,7 +956,7 @@ let start (lim:var) : st = {
 let top (len:nat) (lim:var) : win = { wb = 0; len = len; lim = lim; frames = [] }
 
 (* M1, M2 and M3: the generated code accepts exactly what the codec accepts,
-   binding the same values, with or without the O1 rewrites and the shared
+   binding the same values, with or without the bound rewrites and the shared
    words of the int64 step scanner, given a reader that answers a field
    taken out of a word as the field read on its own. It never reads outside
    the innermost window it is in, whose bytes lie in the windows around it
@@ -970,7 +970,7 @@ let scanner_correct (o:opts) (len:nat) (lim:var) (rd:reader) (en:env) (l:list no
     exec_spec o rd (top len lim) (start lim) en false l;
     spec_no_fault rd 0 len [] en 0 l
 
-(* bd97743d: a walk that starts with the check of a prefix of some bytes
+(* A walk that starts with the check of a prefix of some bytes
    rejects a negative length before it reads a byte, so the entry of a scan
    need not test it. *)
 let negative_rejects (o:opts) (rd:reader) (len:int) (lim:var) (en:env) (fs:list field) (size:nat) (r:list node)
@@ -980,7 +980,7 @@ let negative_rejects (o:opts) (rd:reader) (len:int) (lim:var) (en:env) (fs:list 
 
 let plain : opts = { cancel = false; drop = false; words = false; keep = (fun _ _ _ -> true) }
 
-(* The O1 rewrites and the shared words change no answer. *)
+(* The bound rewrites and the shared words change no answer. *)
 let o1_preserves (o:opts) (len:nat) (lim:var) (rd:reader) (en:env) (l:list node)
   : Lemma (requires len <= max_string_length /\ en lim == len /\ wf (start lim).sc l /\
                     (o.words ==> consistent rd))

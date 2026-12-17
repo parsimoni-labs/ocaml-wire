@@ -1,13 +1,8 @@
-(* The state of the one walk over a plan and the terms it builds from it:
-   the codec's expressions, the loads of fields and the guards of their
-   bytes. *)
-
 open Wire.Private
 module T = Types
 module Layout = Wire.Private.Layout
 open Plan
 
-(* What a placing walk finds, as [View_module]'s accessors place it. *)
 type target =
   | Field of string
   | Case of string
@@ -17,13 +12,8 @@ type target =
   | End
 
 type mode = Check | Refused | Decode | Fold of output list | Place of target
-
-(* A position in the current window: the plan variable a span's end binds,
-   plus a constant. *)
 type pos = { var : string option; at : int }
 
-(* How a failed walk answers: the value of [check'], the caller's [invalid],
-   or, in the walk that finds the error, the error at that place. *)
 type failure =
   | Bounds
   | Error of { at : Ir.t; field : string list; error : Ir.error }
@@ -42,101 +32,57 @@ type refuse =
 
 type w = {
   t : Target.t;
-  vr : Ir.rep;  (** How values are held. *)
-  pr : Ir.rep;  (** How positions and sizes are held. *)
-  env : Ir.t Smap.t;  (** The term of each variable of the plan. *)
+  vr : Ir.rep;
+  pr : Ir.rep;
+  env : Ir.t Smap.t;
   ranges : (int * int) Smap.t;
-  planned : (int * int) Smap.t;  (** The ranges of the plan. *)
+  planned : (int * int) Smap.t;
   facts : facts;
   sums : (string * sum) list;
-  views : (string * int T.expr) list;  (** A bitfield over its word. *)
-  words : (string * int) list;  (** A bitfield word and its mask. *)
-  win : Ir.var;  (** The current window. *)
-  disp : int;  (** Where its position 0 lies in [win]. *)
-  limit : string;  (** The variable of its length. *)
+  views : (string * int T.expr) list;
+  words : (string * int) list;
+  win : Ir.var;
+  disp : int;
+  limit : string;
   guard : (Ir.var * pos * int) option;
-      (** The last guard: its window, the position it starts at and the bytes it
-          holds. *)
-  bounded : string list;  (** The spans a dispatch checked before it. *)
+  bounded : string list;
   tail : bool;
   copies : int;
   settled : (string * bool) list;
   live : Sset.t;
   exported : Sset.t;
   ranged : bool;
-  held : (int * Ir.var) list;  (** Shared words of the window, by offset. *)
+  held : (int * Ir.var) list;
   short : bool;
-      (** Each field read in a guard of its own: the walk of a record its window
-          cuts, which names the first field that fails in it. *)
   eofs : bool;
-      (** Each end of input met named as the codec names it ({!Error}): where it
-          is, the bytes it needs and the field, every field of a prefix tested
-          whether it is read or not. *)
   named : Sset.t;
-      (** The fields an end of input names: those with a check of their own, and
-          the tags of casetypes; any other names its record. *)
-  switched : Sset.t;  (** The presences of the cases of casetypes and unions. *)
-  switches : switch list;  (** The casetypes and unions of the plan. *)
-  tails : string list Smap.t;  (** The path of each tail, {!Plan.t.tails}. *)
+  switched : Sset.t;
+  switches : switch list;
+  tails : string list Smap.t;
   region : string list option;
-      (** Inside a region of one scalar, in a walk that finds the error, the
-          field an end of input names: the region's. *)
   base : Ir.t option;
-      (** Where the window starts in the walk's first window, an [int]: inside a
-          region or an element of a walk that finds the error. *)
   naming : bool;
-      (** Whether an element that fails is walked again to name its error: not
-          in the check of the elements of an element, which fails as that
-          element does. *)
-  here : pos;  (** The start of the prefix being read. *)
+  here : pos;
   origin : (Ir.var * Ir.t) option;
-      (** The buffer the walk's first window lies in and where that window
-          starts in it, an [int]: what a fold's view of a case starts from. *)
   fail : w -> failure -> Ir.t;
   place : target option;
-      (** What a placing walk finds: it makes no check of the record, reads only
-          what places its target and answers there. *)
-  found : w -> pos -> Ir.t;  (** What a placing walk answers at its target. *)
-  subs : sub list;  (** The records the plan keeps apart, by their spans. *)
+  found : w -> pos -> Ir.t;
+  subs : sub list;
   ends : (sub -> at:Ir.t -> limit:Ir.t -> Ir.t) option;
-      (** Where a record of variable size kept apart ends, or a negative [int].
-      *)
   refuse : refuse option;
-      (** In the walk that finds the error, the call of the walk of a record
-          kept apart. *)
-  placed : Ir.t option;  (** The size of the span a placing walk found. *)
+  placed : Ir.t option;
   section : string;
-      (** The case being walked, which names the functions cut in it. *)
-  frames : frame list;  (** The records fields hold, {!Plan.t.frames}. *)
+  frames : frame list;
   records : bool;
-      (** A fold's walk, marked where each record of {!field-frames} starts: cut
-          there, it is one function per record. *)
   framed :
     (string list
     * (w -> failure -> Ir.t)
     * (Ir.var * Ir.var * (w -> failure -> Ir.t)))
     list;
-      (** The records entered whose end of input is their frame's where they do
-          not fit, innermost first: each with the failure outside it, whether it
-          or a record around it does not fit, the error of the outermost that
-          does not, and the failure outside them all. *)
   record : string list;
-      (** The record of the field last read, or of the frame last entered: the
-          record an end of input in a span names. *)
   joins : int ref;
-      (** The join points the walk has named, which number the next: the same
-          plan always gives the same names. *)
   slots : Ir.var Smap.t;
-      (** The outputs a fold hands out under more than {!Plan.slot_depth}
-          optional fields, by id: each a mutable local bound to its absent value
-          where the walk starts, which the case of a dispatch that reads it
-          assigns before it jumps to the join point, so that no join point takes
-          it. *)
   raws : (string * Ir.t) list;
-      (** The fields of 16 bits read big-endian where values are [int64_u], each
-          with the load of its bytes little-endian: a test of the field against
-          a constant tests those bytes against the constant's, one load and no
-          swap, as the emitter's [raw_le] did. *)
 }
 
 let unsupported fmt = fail_unsupported fmt
@@ -180,12 +126,10 @@ let as_rep rep e =
   | Some r when r <> rep -> conv ~from:r ~into:rep e
   | _ -> e
 
-(* The rep a word of 8 bytes is held as: [int64], [int64_u] on OxCaml. *)
 let word_rep w = if w.vr = Ir.Int then Ir.I64 else w.vr
 
 (* The term of the variable [v]: where values are [int64_u], the constant a
-   test on the way fixed it to, as the emitter wrote a case's tag, so that
-   the walk holds no register for it and loads it nowhere. *)
+   test on the way fixed it to, so that the walk holds no register for it and loads it nowhere. *)
 let lookup w v =
   match List.assoc_opt v w.settled with
   | Some b -> `Settled b
@@ -384,7 +328,6 @@ and expr : type a. w -> a T.expr -> Ir.t =
       | T.If_then_else (c, a, b) -> Ir.If (expr w c, expr w a, expr w b)
       | _ -> unsupported "the expression %a" T.pp_expr e)
 
-(* A value held as [w.vr], as a position. *)
 let to_pos w e = conv ~from:w.vr ~into:w.pr e
 
 (* {1 State} *)
@@ -393,8 +336,8 @@ let bind w name e = { w with env = Smap.add name e w.env }
 
 (* {1 Labels}
 
-   What a function cut out of a walk is named after, as the OCaml emitter
-   names it: the field it starts at, in the case it is in, or the case. *)
+   What a function cut out of a walk is named after: the field it starts at,
+   in the case it is in, or the case. *)
 
 let field_label w (f : field) =
   let own = if f.name = "" then f.label else label f.name in
@@ -468,8 +411,8 @@ let held_bytes w (g : Ir.var) =
   match w.guard with Some (g', _, n) when g'.id = g.id -> Some n | _ -> None
 
 (* A 16-bit value at [k] of [g] read through the 32-bit load that ends or
-   starts on it inside the bytes [g] holds, as the emitter reads one where
-   values are [int64_u] ([Access.u16_in_word]): one load and one byte swap,
+   starts on it inside the bytes [g] holds, where values are [int64_u]: one
+   load and one byte swap,
    with none of the sign and zero extensions a 16-bit swap costs. *)
 let u16_word (vr : Ir.rep) ~held ~k ~endian =
   let load g at : Ir.t =
@@ -490,8 +433,7 @@ let u16_in_word w g ~k ~endian =
     (fun read -> read g)
     (u16_word w.vr ~held:(held_bytes w g) ~k ~endian)
 
-(* A byte at [k] of [g] where values are [int64_u], as the emitter reads one
-   ([Access.unsigned_u]): the top byte of a word that starts on it, one shift;
+(* A byte at [k] of [g] where values are [int64_u]: the top byte of a word that starts on it, one shift;
    else the 16-bit little-endian load that ends on it, or the one that starts
    on it, inside the bytes [g] holds, which needs no swap and, at an [int64_u]
    position, no tagging of the address, as a load of one byte does. A load
@@ -513,7 +455,6 @@ let u8_unboxed w g ~words ~k =
       else None
   | _ -> None
 
-(* An unsigned value of [bytes] bytes at [k] of the guard window [g]. *)
 let unsigned w g ~words ~k ~bytes ~endian:e =
   match (word_holding ~words ~k ~bytes, e) with
   | Some word, Ir.Big when bytes > 1 || w.vr <> w.pr || w.vr = Int ->
@@ -541,7 +482,6 @@ let unsigned w g ~words ~k ~bytes ~endian:e =
 
 (* {1 Bounds} *)
 
-(* The bytes of the window past [p], held as its limit is. *)
 let room w p =
   let limit = Smap.find w.limit w.env in
   let lr = Option.value ~default:w.pr (term_rep limit) in
@@ -559,8 +499,6 @@ let covered w p need =
       Some (g, p.at - gp.at)
   | _ -> None
 
-(* [k] with the guard of [need] bytes at [p]: the window [p] starts in a guard
-   already, or a new one. *)
 let bound ?(failure = Bounds) w p need k =
   match (covered w p need, p.var, Smap.find_opt w.limit w.ranges) with
   | Some (g, d), _, _ -> k w g d
@@ -589,20 +527,12 @@ let bound ?(failure = Bounds) w p need k =
           fail = w.fail w failure;
         }
 
-(* [at], a position in [w]'s window, from the start of the walk's first
-   window, as an [int]. *)
 let absolute w at =
   let at = conv ~from:w.pr ~into:Int at in
   match w.base with None -> at | Some b -> Ir.Op (Int, Add, b, at)
 
-(* The offset [k] of the prefix being read, from the start of the walk's
-   first window. *)
 let field_at w k = absolute w (pos_term w { w.here with at = w.here.at + k })
 
-(* What a walk that names the end of input ([eofs]) answers where the
-   [expected] bytes at [at] leave its window, of which it holds [got],
-   naming [field]: the codec's end of input there. Any other walk fails on
-   its bounds. *)
 let eof w ~at ~expected ~got ~field =
   if not w.eofs then Bounds
   else Error { at = absolute w at; field; error = Eof { expected; got } }
@@ -653,7 +583,6 @@ let rec under prefix path =
   | a :: p, b :: q -> a = b && under p q
   | _ -> false
 
-(* [w] past the records entered that do not hold a field of [path]. *)
 let rec leave w path =
   match w.framed with
   | (fp, outer, _) :: rest when not (under fp path) ->
@@ -700,9 +629,6 @@ let framed w (fr : frame) p ~room k =
   Ir.Let
     (r, room, Ir.Let (s, short, Ir.Let (e, error, k { w with fail; framed })))
 
-(* [k] in the records [frames] that start at [p], in a walk that reads each
-   field in a guard of its own; the outermost first, whose end of input is
-   the one the codec names where two do not fit. *)
 let enter w frames p k =
   let depth (fr : frame) = List.length fr.path in
   let rec go w = function
@@ -725,12 +651,9 @@ let enter w frames p k =
   if frames = [] then k w
   else go w (List.sort (fun a b -> compare (depth a) (depth b)) frames)
 
-(* The record that holds [f], by its path. *)
 let record_of (f : field) =
   match List.rev f.path with _ :: r -> List.rev r | [] -> []
 
-(* The field an end of input in [f] names: [f] itself where it has a check
-   of its own or is a casetype's tag, its record otherwise. *)
 let named_by w (f : field) =
   if Option.is_some w.region then Option.get w.region
   else if Sset.mem f.id w.named then

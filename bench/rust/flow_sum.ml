@@ -1,6 +1,6 @@
-(* A key is [(Flow_int.of_int lxor ports) + (proto lsl 32) + (bytes lsl 40) + (version lsl
-   57)], [w] the xor of its address words, computed on [Flow_int]: below
-   2^62, so the sum of the low 62 bits is the one of cargo/src/flow.rs. *)
+(* A key is [(w lxor ports) + (proto lsl 32) + (bytes lsl 40) + (version lsl
+   57)], [w] the xor of its address words, computed on [Flow_int]. It is below
+   2^62, so the sum of the low 62 bits is that of cargo/src/flow.rs. *)
 
 type t = { mutable keys : int; mutable sum : int }
 

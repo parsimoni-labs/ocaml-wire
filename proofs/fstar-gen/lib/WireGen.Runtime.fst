@@ -1,21 +1,21 @@
 module WireGen.Runtime
 
 (* The primitives the members of a generated module call beyond those of
-   its scanner (WireGen.OCaml, which this module leaves as it is, so that
-   the scanners' proofs keep the rules they were measured with): the
-   carriers' ranges, the OCaml operators the scanner does not use, the
-   little-endian, signed and int32 loads, and the stores of
+   its scanner, which are in WireGen.OCaml so that the scanners' proofs keep
+   their rules: the carriers' ranges, the OCaml operators the scanner does
+   not use, the little-endian, signed and int32 loads, and the stores of
    Wire_runtime.Unchecked.
 
    Each has OCaml's meaning on a 64-bit host, as WireGen.OCaml's do. An
    operation that raises or wraps in OCaml requires it does not, so that a
    member is typable only if it never does: [/] and [mod] by zero, [/] of
-   [min_int] by [-1]. But [-], which wraps as OCaml's does, its value exact
-   where it fits: the one test of a frame,
+   [min_int] by [-1]. [-] is the exception: it wraps as OCaml's does, its
+   value exact where it fits, since the one test of a frame,
    [off lor (length - n) lor (length - n - off) < 0], lets it wrap where
-   [off] is negative, the test then failing by [off]'s sign. A store answers the buffer it leaves, of the same
-   length: the model of a function that writes its buffer is the function
-   from the bytes before to the bytes after. *)
+   [off] is negative and then fails by [off]'s sign. A store answers the
+   buffer it leaves, of the same length: the model of a function that
+   writes its buffer is the function from the bytes before to the bytes
+   after. *)
 
 open WireGen.Lib
 module P = WireGen.OCaml

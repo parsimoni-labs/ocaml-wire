@@ -90,8 +90,6 @@ let root_names =
 
 let sub_names = [ "end_at"; "size"; "pp" ]
 
-(* The helpers the module binds at its top level, which an accessor of that
-   name would shadow for the code after it. *)
 let helper_names =
   [
     "cast";
@@ -239,7 +237,6 @@ let case_nodes nodes (a : arm) =
       | Gate (_, q, _, body) when q.id = a.presence.id -> Some body | _ -> None)
     nodes
 
-(* The size of the bytes of the case [a] of [nodes], when its body is a span. *)
 let case_span nodes (a : arm) =
   match (a.span, case_nodes nodes a) with
   | Some _, Some [ Span e ] -> Some e
@@ -528,9 +525,6 @@ let of_struct ~reserved (s : T.struct_) =
 let record_of_sub t (sub : sub) =
   List.find (fun r -> r.id = sub.codec_id) t.records
 
-(* A field read with one load and no check: at a constant offset inside the
-   bytes a view of [r] holds, and not chosen against its default by a
-   condition, which its accessor reads too. *)
 let direct (r : record) (f : field) =
   match r.plan.nodes with
   | Prefix (fields, _) :: _ ->

@@ -1,18 +1,15 @@
 (* The cuts of a walk. The walk marks each point where the code from there on
-   may become a function of its own, where the OCaml emitter would ask
-   whether to cut: before a node, before a field of a prefix, before a
-   dispatch and in each case a dispatch copies the code after it into. The
-   members of a module, once built, are read top down, as the emitter writes
-   them: at a mark, where the function written so far holds [budget] nodes,
-   the code from there is cut into a function that takes the variables it
-   reads, defined before the function that calls it. A fold's walk also
-   marks where each record it enters starts, and is cut there whatever the
-   size of the function before it: one function per record, as the codec has
-   one frame per record, so that the code is linear in the records. Each is
-   [[@inline always]], so the compiled walk is the function it would be
-   without the cuts, until the cuts of one walk hold [inlined] nodes; the
-   cuts past it are [[@inline never]], since the register allocator's memory
-   grows faster than the function. *)
+   may become a function of its own: before a node, before a field of a
+   prefix, before a dispatch and in each case a dispatch copies the code after
+   it into. The members of a module are read top down: at a mark, where the
+   function written so far holds [budget] nodes, the code from there is cut
+   into a function that takes the variables it reads, defined before the
+   function that calls it. A fold's walk is also cut where each record it
+   enters starts, so that its code is linear in the records. Each cut is
+   [[@inline always]], so the walk compiles to the function it would be
+   without the cuts, until the cuts of one walk hold [inlined] nodes; the cuts
+   past it are [[@inline never]], since the register allocator's memory grows
+   faster than the function. *)
 
 module Tree = Lower_walk_tree
 
@@ -54,15 +51,9 @@ let rec strip e =
 (* {1 Budgets}
 
    [budget] is the size, in {!Lower.size} nodes, past which a function is cut
-   at its next mark. Over the 286 codecs of test/ocaml and fuzz/diff, 35
-   agrees best with where the emitter cuts by size (the record walks it always
-   cuts left out): 254 of its 872 sites matched, 618 missing and 604 extra;
-   100 matches 137, and 15 matches 364 but adds 1,285.
-
-   [inlined] is the size of the cuts of one function past which they are
-   [[@inline never]]. The largest test/next shard compiles in 1,046 MB
-   without cuts, 618 MB at 1,500 and 340 MB at 600 (macOS arm64, OCaml
-   5.4.1). *)
+   at its next mark. [inlined] is the size of the cuts of one function past
+   which they are [[@inline never]], which bounds the memory the compiler
+   takes on the largest walks. *)
 
 let budget = 35
 let inlined = 600
@@ -85,8 +76,7 @@ let cut_prefix name =
   drop ~prefix:"fold_" name |> chop ~suffix:"_within" |> chop ~suffix:"_frame"
   |> String.split_on_char '\'' |> String.concat ""
 
-(* The name [prefix_label] none of [taken] has, as the emitter's
-   [Lines.function_name] makes it: a label whose underscores would make the
+(* The name [prefix_label] none of [taken] has: a label whose underscores would make the
    name hold more than four loses them, and a name taken gains a number. *)
 let function_name ~prefix ~taken label =
   let underscores s =
@@ -601,7 +591,8 @@ type cx = {
       (** The range of each variable under [facts], once computed. *)
   assigned : (int, int) Hashtbl.t;
       (** The variables assigned so far, each with the count of {!field-writes}
-          at its last assignment: its facts stated before it no longer hold. *)
+          at its last assignment: the facts stated of it before then do not
+          hold. *)
   mutable writes : int;  (** The assignments so far. *)
 }
 
@@ -670,7 +661,7 @@ let placing cx placed k =
   Hashtbl.reset cx.ranges;
   r
 
-(* What the facts state of each of [xs] no longer holds: it is assigned. *)
+(* [xs] are assigned, so what the facts state of each is dropped. *)
 let forget cx (xs : Ir.var list) =
   cx.writes <- cx.writes + 1;
   List.iter (fun (x : Ir.var) -> Hashtbl.replace cx.assigned x.id cx.writes) xs;

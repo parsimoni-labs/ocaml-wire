@@ -7,11 +7,8 @@ open Layout
 module T = Types
 open Plan
 
-(* The 64-bit words of a prefix of [size] bytes worth loading once: those
-   holding two or more of [fields] a shift takes out. An [int64_u] position
-   reads a byte by a 16-bit load that needs no swap, which a test or an
-   offset of the byte has sooner than a shift of a swapped word, so a byte is
-   not taken from a word when the position is [unboxed]. *)
+(* An [unboxed] position reads a byte by a 16-bit load that needs no swap,
+   which is cheaper than a shift of a swapped word. *)
 let in_word ~unboxed f =
   match f.store with
   | Int { width = 8; _ } | Bits { base = T.U8; _ } -> not unboxed
@@ -21,13 +18,10 @@ let in_word ~unboxed f =
 
 let covers a f = a <= f.offset && f.offset + width_bytes f.store <= a + 8
 
-(* One 64-bit load serves every field it holds, as the load combining of Go's
-   [memcombine] pass turns adjacent narrow loads into a wide one. A word
-   starts at a multiple of 8, or ends with the prefix. Candidates are computed
-   from the fields, so the cost does not grow with [size]. A field is read
+(* A word starts at a multiple of 8, or ends with the prefix. A field is read
    from the first word that holds it, so where bytes are read from words too
-   ([unboxed] is false), a word whose fields an earlier word all holds is
-   never read, and is not loaded. *)
+   ([unboxed] is false), a word whose fields an earlier word all holds is not
+   loaded. *)
 let words ~unboxed ~size fields =
   if size < 8 then []
   else
@@ -57,12 +51,8 @@ let words ~unboxed ~size fields =
          []
     |> List.rev
 
-(* The words a prefix loads with [Boxed], where a word costs one load and a
-   field a shift and a mask. A word is loaded when it holds two or more
-   fields that no word of [held] holds, counting the fields of the later
-   prefixes, [later]. It starts at the first such field, moved back to stay
-   between [lo] and [hi], the bytes known to be in the window. The fields are
-   sorted by offset and scanned once, so the cost is linear in their number. *)
+(* A word starts at the first field it holds, moved back to stay between [lo]
+   and [hi], the bytes known to be in the window. *)
 let shared_words ~held ~lo ~hi ~later live =
   let worded = List.filter (in_word ~unboxed:false) in
   let by_offset = List.sort (fun a b -> Int.compare a.offset b.offset) in
@@ -107,9 +97,7 @@ let shared_words ~held ~lo ~hi ~later live =
     [] live
   |> List.rev
 
-(* The live fields that start before [until] in the prefixes of [nodes], at
-   constant offsets from [at]. The prefix that starts each optional field of
-   a following run counts too. *)
+(* The prefix that starts each optional field of a following run counts. *)
 let rec following live ~until at nodes =
   if at >= until then []
   else

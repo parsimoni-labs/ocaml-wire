@@ -1,7 +1,3 @@
-(* Tests for asn1_syntax.ml: the ASN.1 combinators, object identifiers, and
-   every shape docs/asn1.md ("Refused when built") says the combinators
-   refuse. *)
-
 open Wire
 
 (* [f ()] raises [Invalid_argument] with a message that mentions [msg]: the
@@ -16,7 +12,7 @@ let rejects ~msg f =
 
 let builds f = ignore (f ())
 
-(* -- The running example of docs/asn1.md: RFC 5280 SubjectPublicKeyInfo -- *)
+(* The running example of docs/asn1.md: RFC 5280 SubjectPublicKeyInfo *)
 
 type params = Null | Curve of Asn1.Oid.t | Absent
 type alg = { oid : Asn1.Oid.t; params : params }
@@ -57,7 +53,7 @@ let spki () =
 
 let test_spki_builds () = builds spki
 
-(* -- Object identifiers -- *)
+(* Object identifiers *)
 
 let oid = Alcotest.testable Asn1.Oid.pp Asn1.Oid.equal
 
@@ -94,7 +90,7 @@ let test_oid_edge_arcs () =
       "2.0";
       "1.2.0";
       "1.2.2147483647" (* 2^31 - 1 *);
-      "1.2.2147483648" (* 2^31, docs/asn1.md Q7 *);
+      "1.2.2147483648" (* 2^31 *);
       "1.2.4294967295" (* 2^32 - 1 *);
       "2.4294967215" (* 2^32 - 81: the first subidentifier is 2^32 - 1 *);
     ]
@@ -157,7 +153,7 @@ let test_oid_arc_rejects () =
   if Sys.int_size > 32 then
     rejects ~msg:"between 0 and 2^32 - 1" (fun () -> Asn1.Oid.(rsa <| 1 lsl 32))
 
-(* -- Relative object identifiers -- *)
+(* Relative object identifiers *)
 
 let reloid = Alcotest.testable Asn1.Relative_oid.pp Asn1.Relative_oid.equal
 
@@ -193,7 +189,7 @@ let test_relative_oid_v_rejects () =
     rejects ~msg:"an arc is between 0 and 2^32 - 1" (fun () ->
         Asn1.Relative_oid.v [ 1 lsl 32 ])
 
-(* -- Positive shapes the rejections must not catch -- *)
+(* Positive shapes the rejections must not catch *)
 
 (* A SEQUENCE tells an OPTIONAL [0] IMPLICIT INTEGER from a following [0]
    EXPLICIT one by the constructed bit, as everparse-asn1 does. *)
@@ -226,7 +222,7 @@ let test_default_shapes () =
   builds (fun () ->
       Asn1.default "s" "ab" (Asn1.size ~min:1 ~max:2 Asn1.utf8_string));
   (* DEFAULT on DATE, TIME-OF-DAY, DATE-TIME and the IRIs, also under one
-     EXPLICIT tag (README:431-434,464-467). *)
+     EXPLICIT tag (src/ASN1/tool/README.md:431-434,464-467). *)
   builds (fun () -> Asn1.default "d" "20250101" Asn1.date);
   builds (fun () ->
       Asn1.default "t" "120000" (Asn1.explicit 0 Asn1.time_of_day));
@@ -234,7 +230,7 @@ let test_default_shapes () =
   builds (fun () -> Asn1.default "i" "/ISO/a" Asn1.oid_iri);
   builds (fun () -> Asn1.default "r" "a/1" Asn1.relative_oid_iri)
 
-(* -- Refused when built: one test per shape of docs/asn1.md -- *)
+(* Refused when built: one test per shape of docs/asn1.md *)
 
 let test_implicit_on_choice () =
   let c =
@@ -393,7 +389,7 @@ let test_default_on_relative_oid () =
       Asn1.default "d" (Asn1.Relative_oid.v [ 1 ]) Asn1.relative_oid)
 
 (* everparse-asn1 checks that a time or IRI DEFAULT is a DER value of its type
-   (README:431-434). *)
+   (src/ASN1/tool/README.md:431-434). *)
 let test_default_not_a_value () =
   rejects ~msg:"the default \"2025-01-01\" is not a DER DATE" (fun () ->
       Asn1.default "d" "2025-01-01" Asn1.date);
@@ -438,8 +434,8 @@ let test_size_on_size () =
       Asn1.size ~min:1 ~max:2 (Asn1.size ~min:0 ~max:4 Asn1.octet_string))
 
 (* SIZE applies to OCTET STRING and the character strings only
-   (README:452-458); RELATIVE-OID has no [string] carrier, so [size] does not
-   take it. *)
+   (src/ASN1/tool/README.md:452-458). RELATIVE-OID has no [string] carrier, so
+   [size] does not take it. *)
 let test_size_on_times_and_iris () =
   List.iter
     (fun t ->
@@ -478,7 +474,7 @@ let test_key_relative_oid () =
   let k = Asn1.required "k" Asn1.relative_oid in
   rejects ~msg:"the key \"k\" is a RELATIVE-OID" (fun () ->
       Asn1.defined_by "d" ~on:k [ case_int (Asn1.Relative_oid.v [ 1 ]) ]);
-  (* An IRI or a DATE is a key (README:308-311). *)
+  (* An IRI or a DATE is a key (src/ASN1/tool/README.md:308-311). *)
   let k = Asn1.required "k" Asn1.oid_iri in
   builds (fun () -> Asn1.defined_by "d" ~on:k [ case_int "/ISO" ]);
   let k = Asn1.required "k" Asn1.date in
@@ -615,7 +611,7 @@ let test_der_under_binary_wrapper () =
   rejects ~msg:"field a holds an ASN.1 component" (fun () ->
       Codec.v "Bin" Fun.id Codec.[ mapped $ Fun.id ])
 
-(* -- Other refusals of asn1.mli -- *)
+(* Other refusals of asn1.mli *)
 
 let test_bounded_integer_empty () =
   rejects ~msg:"INTEGER (2..1) is empty" (fun () ->
@@ -683,7 +679,8 @@ let test_key_without_literal () =
       Asn1.defined_by "d" ~on:k [ case_int "a\tb" ])
 
 (* A time or IRI key is written as everparse-asn1 reads its literal
-   (README:431-434), which a value that is not DER does not have. *)
+   (src/ASN1/tool/README.md:431-434), which a value that is not DER does not
+   have. *)
 let test_key_time_not_der () =
   let k = Asn1.required "k" Asn1.date in
   builds (fun () -> Asn1.defined_by "d" ~on:k [ case_int "20240229" ]);

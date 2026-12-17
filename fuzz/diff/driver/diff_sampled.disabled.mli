@@ -1,7 +1,7 @@
 (** The EverParse C validators of the sampled shapes the OCaml scanner takes,
     when built with [BUILD_EVERPARSE=1]. A library apart from {!Diff_driver}, so
-    a lane that compares only the structured cases, as the Hardcaml ones do,
-    never waits for EverParse to verify these. *)
+    the Hardcaml differentials, which compare only the structured cases, never
+    wait for EverParse to verify these. *)
 
 val enabled : bool
 (** [enabled] is [true] when the validators are linked. *)

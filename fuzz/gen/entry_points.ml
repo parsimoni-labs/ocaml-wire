@@ -3,7 +3,7 @@ open Properties
 open Curated
 
 (* A registry gen with what its per-field properties address, made on first
-   use: [addressed] compiles a wrapper codec, too expensive to make per draw. *)
+   use: [addressed] builds a wrapper codec, too costly to make per draw. *)
 type picked = Picked : 'a t * 'a addressed Lazy.t -> picked
 
 let picked =
@@ -11,14 +11,12 @@ let picked =
     (fun (name, Pack g) -> (name, Picked (g, lazy (addressed g))))
     registry
 
-(* Per sample, pick a random registry gen and round-trip it through the
-   alternate entry points, so they cover the whole registry over many samples
-   rather than a pinned subset. *)
+(* A random registry gen per sample, so the alternate entry points cover the
+   whole registry over many samples. *)
 let registry_pick =
   Alcobar.choose (List.map (fun (_, p) -> Alcobar.const p) registry)
 
-(* Same pick, keeping the entry name so a failure says which registry codec
-   diverged. *)
+(* The same pick with the entry name, for failure messages. *)
 let registry_pick_named =
   Alcobar.choose (List.map (fun (name, p) -> Alcobar.const (name, p)) picked)
 

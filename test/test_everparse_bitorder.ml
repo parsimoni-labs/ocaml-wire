@@ -1,20 +1,14 @@
-(* Tests for everparse.ml: the projection of bit groups and their order. *)
-
 open Wire
 open Wire.Private.Everparse.Raw
 open Test_helpers
 
-(* -- Bit-order projection tests --
-
-   Non-native (base, bit_order) combinations should still emit a valid 3D
-   struct by reversing declaration order within the bit group and, if the
-   widths don't fill the word, prepending anonymous padding. These tests
-   lock in that the reorder actually happens in the emitted 3D text. *)
+(* EverParse reads a bit group in its base's native order, so a group declared
+   in the other order is reversed and, when its widths leave bits unused,
+   padded with an anonymous field. *)
 
 let test_3d_bitorder_u8msb_reorder () =
-  (* Non-native: (U8, Msb_first). EverParse native for UINT8 is LSB-first,
-     so the projection reverses [a; b] to [b; a] in the emitted 3D text.
-     Widths sum to 8 -> no padding. *)
+  (* UINT8 is LSB-first in EverParse, so an MSB-first [a; b] that fills the
+     byte is emitted as [b; a]. *)
   let codec =
     let open Codec in
     v "ReorderU8"
@@ -35,10 +29,8 @@ let test_3d_bitorder_u8msb_reorder () =
   Alcotest.(check bool) "reordered: b before a" true (ib < ia)
 
 let test_3d_bitorder_u8msb_padding () =
-  (* Non-native and incomplete: two 3-bit fields in (U8, Msb_first).
-     Reversal alone would place the 6 bits at LSB-first positions 0..5;
-     the projection prepends 2 bits of anonymous padding so the user's
-     fields land at bits 2..7 (matching their Msb_first intent). *)
+  (* Two MSB-first 3-bit fields occupy bits 2..7, so 2 bits of padding come
+     first in LSB-first order. *)
   let codec =
     let open Codec in
     v "ReorderU8Pad"
@@ -58,12 +50,9 @@ let test_3d_bitorder_u8msb_padding () =
   Alcotest.(check bool) "padding width = 2" true (contains ~sub:": 2" s)
 
 let test_3d_bitorder_constraint_collapse () =
-  (* Non-native: (U8, Msb_first) with a backward-reference constraint.
-     Original order [a {a<=5}; b {a+b<=10}]. After reversal to [b; a],
-     a constraint [a+b<=10] attached to b would fire before [a] was
-     parsed. The projection therefore collapses all group constraints
-     onto the last reversed field (here [a]), where every referent is
-     available. *)
+  (* Reversed to [b; a], the constraint [a + b <= 10] of [b] would be checked
+     before [a] is read, so every constraint of the group moves to the last
+     field emitted. *)
   let f_a_placeholder = Field.v "a" (bits ~width:4 U8) in
   let f_b_placeholder = Field.v "b" (bits ~width:4 U8) in
   let f_a =
@@ -85,12 +74,9 @@ let test_3d_bitorder_constraint_collapse () =
   let s =
     Wire.Private.Everparse.Raw.to_3d (Wire.Private.Everparse.module_ schema)
   in
-  (* b appears first in 3D (reversed), without a constraint block. *)
   let ia = index_of ~sub:"UINT8 a : 4" s in
   let ib = index_of ~sub:"UINT8 b : 4" s in
   Alcotest.(check bool) "b before a" true (ib < ia);
-  (* The combined constraint lands on [a] (last in reversed order),
-     including both the original [a <= 5] and [a + b <= 10]. *)
   Alcotest.(check bool)
     "a still referenced in combined constraint" true (contains ~sub:"a <= 5" s);
   Alcotest.(check bool)
@@ -98,7 +84,7 @@ let test_3d_bitorder_constraint_collapse () =
     (contains ~sub:"(a + b) <= 10" s)
 
 let test_3d_bitorder_native_noreorder () =
-  (* Native: (U32be, Msb_first). Fields stay in declared order, no padding. *)
+  (* UINT32BE is MSB-first in EverParse. *)
   let codec =
     let open Codec in
     v "NativeU32Be"
@@ -119,11 +105,9 @@ let test_3d_bitorder_native_noreorder () =
   Alcotest.(check bool) "x before y (no reorder)" true (ix < iy);
   Alcotest.(check bool) "no padding" false (contains ~sub:"_anon_" s)
 
-(* A constrained group of [Msb_first] bitfields in a base whose native order
-   is [Lsb_first] must be reversed (and padded) wherever its struct is
-   emitted: at top level, and as a sub-codec in a field, an array element or a
-   casetype case. Emitted in declaration order, the C reads the other end of
-   the word from the OCaml codec. *)
+(* A constrained MSB-first group in an LSB-first base, emitted at top level and
+   as a sub-codec in a field, an array element and a casetype case: each
+   emission is reversed. *)
 let msb_group (name, base, bits_word) =
   ( name,
     bits_word,

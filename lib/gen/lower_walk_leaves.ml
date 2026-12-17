@@ -1,6 +1,3 @@
-(* The nodes of a plan that hold no other: prefixes, spans, tails,
-   actions and the walk of an element, each built as the emitter wrote it. *)
-
 open Wire.Private
 module T = Types
 module Layout = Wire.Private.Layout
@@ -9,7 +6,6 @@ open Lower_walk_terms
 
 (* {1 Prefixes} *)
 
-(* The bytes a run of prefixes and tests from here needs, checked at once. *)
 let rec ahead = function
   | Prefix (_, n) :: rest -> extent n (ahead rest)
   | Test _ :: rest -> ahead rest
@@ -221,8 +217,6 @@ let load_words w g ~k ~size ~constant ~lo ~hi ~later live body =
 
 (* {1 The walk} *)
 
-(* The checks of [f], none in a placing walk: the check that gave the view
-   made them, and the bytes may have been written since. *)
 let checks w f k =
   let rec go w = function
     | _ when Option.is_some w.place -> k w
@@ -545,24 +539,17 @@ let span ?(implied = false) ?(field = []) w size p k =
   in
   Ir.Let (n, expr w size, body)
 
-(* Whether [w] is a walk that answers the error where a check fails: its
-   failures say only where the window ends and which field fails. *)
 let finds_error w = (not w.ranged) && Option.is_none w.place
 
 (* {2 Tails}
 
    A field that takes the rest of its window: its size, bound to [v], and
    where it ends. No bound is left to a tail ({!checks_next}), so [p] lies
-   in the window, and the tail takes no more than the window has left, so
-   its end needs no check. [All] reads nothing, [Zeros] rejects a byte that
-   is not zero, [Nul] a window with no zero byte left, and [Each] a byte
-   that breaks its condition, which a loop over them tests. A placing walk
-   tests none of them, but finds the end of a [Nul] again. *)
+   in the window and the tail's end needs no check. [Zeros] rejects a byte
+   that is not zero, [Nul] a window with no zero byte left, and [Each] a byte
+   that breaks its condition. A placing walk tests none of them, but finds
+   the end of a [Nul] again. *)
 
-(* A loop over [n] from [first] by [step] while [body i] holds, then [ok]
-   where every one held, [bad i] at the first that did not otherwise. The
-   body answers [Set (ok, false)] where it does not hold, and [next]
-   otherwise. *)
 let while_all ~rep ~first ~n ~step body ~ok:k ~bad =
   let i = var "i" (Rep rep) and ok = var "ok" Bool in
   let next = Ir.Set (i, Ir.Op (rep, Add, Var i, int rep step)) in
@@ -690,9 +677,8 @@ let tail w kind v p k =
 
 (* {2 Actions}
 
-   An action is two kinds of expressions over the plan's variables, as the
-   emitter writes them ([Legacy_planner.act_text]): one that holds where it
-   succeeds, tested as a check is, and one for the value each output it
+   An action is two kinds of expressions over the plan's variables: one that
+   holds where it succeeds, tested as a check is, and one for the value each output it
    sets has where it ends, bound to a variable that shadows the output's
    last binding. A statement after a [Cond] is copied into both branches,
    and a variable the action binds is read as the expression it was last
@@ -764,9 +750,6 @@ let act w (a : act) p k =
       in
       Ir.If (Ir.Not ok, w.fail w failure, body)
 
-(* The walk of an element of [e] in the window [ew] of its bytes, which
-   knows nothing of the walk around it, hands out no output and answers
-   [bad] at a failed check. *)
 let element w ew (e : elems) ~bad =
   {
     w with

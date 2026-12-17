@@ -1,13 +1,13 @@
 module Plan.Join
 
-(* The join of a dispatch (Decision.Joined, Emitter.define_join): where the
+(* The join of a dispatch (Lower_walk.dispatch): where the
    code after a run of optional fields is written once, every case that ran,
    or none, jumps to a local function that walks it, with the position the
    case ended at as a fresh variable [e]. That walk starts from what the
-   walk knew before the cases (Emitter's [inner]: its ranges, facts, sums,
+   walk knew before the cases (the walk's [inner]: its ranges, facts, sums,
    checked bounds and held words), knowing no byte of the window after [e].
    The model's [exec] copies the code after the dispatch into each case
-   instead (Decision.Copied). [join_correct] proves the joined walk accepts
+   instead. [join_correct] proves the joined walk accepts
    what the codec accepts from where the case ended. *)
 
 open FStar.List.Tot

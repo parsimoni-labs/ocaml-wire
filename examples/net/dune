@@ -9,9 +9,8 @@
  (modules example)
  (libraries net wire bytesrw fmt))
 
-; The committed Net.3d is the RFC-documented projection of the net codecs.
-; gen_spec renders it; the runtest diff fails if it drifts from net.ml, and
-; [dune promote] refreshes it. No 3d.exe needed (the .3d is pure projection).
+; Net.3d, the projection of the net codecs gen_spec prints: the runtest diff
+; fails when it drifts, and [dune promote] refreshes it.
 
 (executable
  (name gen_spec)

@@ -1,6 +1,5 @@
 let files ?codec m =
   let codec = Option.value ~default:(Wire_gen.name m) codec in
-  (* The trees first: until Lower is written, this is where it raises. *)
   let modules =
     List.map (fun t -> (t, Wire_gen.ir t m)) Wire_gen.Target.[ ocaml; oxcaml ]
   in

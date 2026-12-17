@@ -1,9 +1,7 @@
-(* Tests for codec.ml: the packet stack through every decode entry point. *)
-
 open Wire
 module Slice = Bytesrw.Bytes.Slice
 
-(* -- The packet stack through every entry point -- *)
+(* The packet stack through every entry point *)
 
 (* An Ethernet / IPv4 / TCP-or-UDP stack, every layer bounded by its parent:
    three levels of nested sub-codecs, gated and sized by the fields of the
@@ -408,10 +406,9 @@ let stack_answers =
       stack_answer unit (validate Packet_stack.ipv4 input 14);
     ]
 
-(* The answers on the corpus, as one digest, the same on every int width: a
-   tripwire, not a contract. A value, an acceptance or a first error (offset,
-   field path and kind) that moves changes it, and the commit that updates it
-   says which answers moved and why. *)
+(* The answers on the corpus, as one digest that is the same on every int
+   width: a value, an acceptance or a first error (offset, field path and kind)
+   that moves changes it. *)
 let test_stack_answers_pinned () =
   let lines = List.concat_map stack_answers stack_inputs in
   let oks =
@@ -661,10 +658,9 @@ let test_walk_shared_gates () =
         [ 0; 1; 2 ])
     [ 0; 1; 2 ]
 
-(* A frame is checked against its own region, whatever the buffer holds after
-   it: each input, as a frame of its own length, answers the same at the end of
-   its buffer, where the region and the buffer end together, as in front of
-   more packets. *)
+(* A frame is checked against its own region: each input, as a frame of its
+   own length, answers the same at the end of its buffer as in front of more
+   packets. *)
 let test_region_bounds_nested () =
   let trailer = Bytes.concat Bytes.empty stack_seeds in
   let answer frame buf =

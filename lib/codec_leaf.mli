@@ -118,7 +118,7 @@ val enum_encode_check :
   to_int:('a -> int) ->
   'a ->
   unit
-(** [enum_encode_check] is the encode-side twin of {!enum_check}; it raises
+(** [enum_encode_check] is like {!enum_check} for encoding, and raises
     [Invalid_argument] on a value a closed enum does not list. *)
 
 val field_reader_ctx :
@@ -165,7 +165,7 @@ val build_immediate_get : name:string -> 'a Types.typ -> int -> 'a get option
     other type. *)
 
 val build_immediate_encoder : 'a Types.typ -> (bytes -> int -> 'a -> int) option
-(** [build_immediate_encoder t] is the writer twin of {!build_immediate_reader}.
+(** [build_immediate_encoder t] is like {!build_immediate_reader}, for writing.
 *)
 
 val build_immediate_setter :

@@ -1,11 +1,9 @@
-(* Tests for codec.ml: several variable-size fields in one codec. *)
-
 open Wire
 open Test_helpers
 
-(* -- Nested: Composition: optional + repeat + codec --
-   TM-frame-like structure: header + data zone (repeat of packets) + optional
-   OCF + optional FECF. [packet] / [packet_codec] live in {!Test_helpers}. *)
+(* A repeat and two optionals in one codec. A TM frame: a header, a data zone of
+   packets, then an optional OCF and an optional FECF. [packet] and
+   [packet_codec] are in {!Test_helpers}. *)
 
 type tm_like = {
   hdr : UInt16.t;
@@ -34,11 +32,9 @@ let tm_like_codec ~ocf ~fecf =
 
 let test_tm_like_full () =
   let c = tm_like_codec ~ocf:true ~fecf:true in
-  (* hdr(2) + data_len(1) + 2 packets(6) + ocf(4) + fecf(2) = 15 *)
   let buf = Bytes.create 15 in
   Bytes.set_uint16_be buf 0 0xAAAA;
   Bytes.set_uint8 buf 2 6;
-  (* data zone = 6 bytes = 2 packets *)
   (* packet 0 *)
   Bytes.set_uint8 buf 3 0x01;
   Bytes.set_uint16_be buf 4 0x1111;
@@ -64,7 +60,6 @@ let test_tm_like_full () =
 
 let test_tm_like_no_trailing () =
   let c = tm_like_codec ~ocf:false ~fecf:false in
-  (* hdr(2) + data_len(1) + 1 packet(3) = 6 *)
   let buf = Bytes.create 6 in
   Bytes.set_uint16_be buf 0 0xAAAA;
   Bytes.set_uint8 buf 2 3;
@@ -114,11 +109,8 @@ let test_tm_like_roundtrip () =
     (Option.map UInt16.to_int original.fecf)
     (Option.map UInt16.to_int decoded.fecf)
 
-(* -- Multiple consecutive variable-size fields (CFDP-style) --
-
-   CCSDS CFDP (727.0-B-5) has three consecutive variable-size byte_array
-   fields in its PDU header, each sized by expressions over earlier fixed
-   fields. This layout projects, resolving each field's offset at runtime. *)
+(* Consecutive variable-size fields. The CCSDS CFDP PDU header (727.0-B-5) has
+   three, each sized by an expression over earlier fixed fields. *)
 
 type cfdp_hdr = {
   eid_len : UInt8.t;
@@ -155,8 +147,7 @@ let cfdp_codec =
     ]
 
 let test_multi_var_decode () =
-  (* EIDLen=1 -> 2-byte entities, TxSeqLen=2 -> 3-byte txseq.
-     Layout: [1] [2] [AA BB] [CC DD EE] [FF 00] *)
+  (* Layout: [1] [2] [AA BB] [CC DD EE] [FF 00] *)
   let buf = Bytes.create 9 in
   Bytes.set_uint8 buf 0 1;
   Bytes.set_uint8 buf 1 2;
@@ -188,7 +179,6 @@ let test_multi_var_roundtrip () =
   Alcotest.(check string) "dst roundtrip" original.dst decoded.dst
 
 let test_multi_var_get () =
-  (* A reader must work on the second and third variable-size fields. *)
   let buf = Bytes.create 9 in
   Bytes.set_uint8 buf 0 1;
   Bytes.set_uint8 buf 1 2;
@@ -203,7 +193,6 @@ let test_multi_var_get () =
   Alcotest.(check string) "get dst" "\xFF\x00" (get_dst buf 0)
 
 let test_multi_var_fixed_after () =
-  (* A fixed-size field after multiple variable-size fields must also work. *)
   let f_elen = Field.v "ELen" uint8 in
   let f_tlen = Field.v "TLen" uint8 in
   let codec =
@@ -220,8 +209,7 @@ let test_multi_var_fixed_after () =
         (Field.v "Trail" uint16be $ fun (_, _, _, _, tr) -> tr);
       ]
   in
-  (* elen=0 -> 1-byte src, tlen=1 -> 2-byte tx, trail=0xBEEF
-     Layout: [0] [1] [AA] [BB CC] [BE EF] *)
+  (* Layout: [0] [1] [AA] [BB CC] [BE EF] *)
   let buf = Bytes.create 7 in
   Bytes.set_uint8 buf 0 0;
   Bytes.set_uint8 buf 1 1;
@@ -233,10 +221,7 @@ let test_multi_var_fixed_after () =
   Alcotest.(check string) "tx" "\xBB\xCC" tx;
   Alcotest.(check int) "trail" 0xBEEF (UInt16.to_int trail)
 
-(* -- Multiple variable-size sub-codecs back-to-back (SSH disconnect /
-      debug shape). [compile_codec] resolves a dynamic offset for a
-      [Wire.codec]-embedded variable-size sub-codec that sits after another
-      variable-size field. -- *)
+(* Variable-size sub-codecs back to back (SSH strings) *)
 
 module Slice = Bytesrw.Bytes.Slice
 
@@ -287,8 +272,6 @@ let test_ssh_two_var_slices () =
   Alcotest.(check string) "lang" "en-US" (Slice.to_string l)
 
 let test_two_var_codecs_embedded () =
-  (* Two consecutive [Wire.codec ssh_string_codec] embedded fields, each
-     resolved via a dynamic offset. *)
   let f_a = Field.v "a" (codec ssh_string_codec) in
   let f_b = Field.v "b" (codec ssh_string_codec) in
   let pair_codec =
@@ -414,8 +397,6 @@ let test_codec_then_array () =
   Alcotest.(check string) "array" "tail" array
 
 let test_repeat_after_var_slice () =
-  (* [Repeat] after a variable-size field resolves a dynamic offset in
-     [compile_repeat], like [compile_codec]. *)
   let f_prefix_len = Field.v "prefix_len" uint8 in
   let f_prefix = Field.v "prefix" (byte_slice ~size:(Field.ref f_prefix_len)) in
   let f_count = Field.v "count" uint8 in

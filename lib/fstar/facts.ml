@@ -1,9 +1,3 @@
-(* What each value a walk binds holds in bytes of the buffer, read off its
-   tree: a load is the bytes it reads ([be]), a shift or a mask of a load the
-   bytes or the bits ([P.bits64]) it keeps. Each is a lemma Z3 proves on its
-   own, for every position of the windows it reads, and applies where the
-   value occurs. *)
-
 module Ir = Wire_gen.Ir
 open Code
 
@@ -400,7 +394,6 @@ let pp_facts ppf facts =
     facts;
   Fmt.pf ppf "#pop-options@\n@\n"
 
-(* The facts of [f]'s body, its parameters bound as F* binds them. *)
 let fn_facts ~ox sc (f : Ir.fn) =
   let env = env ~ox sc in
   ignore (binders env f);

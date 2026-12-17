@@ -1,8 +1,6 @@
-(* Tests for Bench_lib: the shared benchmark framework. *)
-
 open Bench_lib
 
-(* -- cycling -- *)
+(* cycling *)
 
 let test_cycling_sequence () =
   let buf = Bytes.of_string "AABBCC" in
@@ -24,7 +22,6 @@ let test_cycling_wraps () =
   for _ = 1 to 5 do
     fn ()
   done;
-  (* 0, 2, 0, 2, 0 *)
   Alcotest.(check (list int)) "wraps" [ 0; 2; 0; 2; 0 ] !log
 
 let test_cycling_reset () =
@@ -37,7 +34,6 @@ let test_cycling_reset () =
   fn ();
   reset ();
   fn ();
-  (* After reset, starts from 0 again *)
   Alcotest.(check (list int)) "reset" [ 0; 2; 0 ] !log
 
 let test_cycling_reads_correct_data () =
@@ -61,10 +57,9 @@ let test_cycling_single_item () =
   fn ();
   fn ();
   fn ();
-  (* Always offset 0 *)
   Alcotest.(check (list int)) "single" [ 0; 0; 0 ] !log
 
-(* -- v / with_c / with_ffi -- *)
+(* v / with_c / with_ffi *)
 
 let noop () = ()
 
@@ -147,20 +142,18 @@ let test_c_ffi_order () =
   in
   let ffi_check _buf = ffi_called := true in
   let buf = Bytes.create 4 in
-  (* with_c then with_ffi *)
   let t1 = v "t1" ~size:4 noop |> with_c c_loop buf |> with_ffi ffi_check buf in
   check t1;
   Alcotest.(check bool) "c called (c then ffi)" true !c_called;
   Alcotest.(check bool) "ffi called (c then ffi)" true !ffi_called;
   c_called := false;
   ffi_called := false;
-  (* with_ffi then with_c *)
   let t2 = v "t2" ~size:4 noop |> with_ffi ffi_check buf |> with_c c_loop buf in
   check t2;
   Alcotest.(check bool) "c called (ffi then c)" true !c_called;
   Alcotest.(check bool) "ffi called (ffi then c)" true !ffi_called
 
-(* -- reset semantics -- *)
+(* reset semantics *)
 
 let test_reset_called_before_check () =
   let trace = ref [] in
@@ -168,7 +161,6 @@ let test_reset_called_before_check () =
   let ocaml () = trace := "ocaml" :: !trace in
   let t = v "test" ~size:4 ~reset ocaml in
   check t;
-  (* reset must come before ocaml *)
   let rev = List.rev !trace in
   Alcotest.(check (list string)) "order" [ "reset"; "ocaml" ] rev
 
@@ -186,8 +178,7 @@ let test_reset_before_ffi () =
     rev
 
 let test_run_one_reset () =
-  (* run_one calls reset: once in check, once before timing, once before alloc
-     = 3 total *)
+  (* One reset in the check, one before timing, one before the allocation. *)
   let reset_count = ref 0 in
   let reset () = incr reset_count in
   let t = v "test" ~size:4 ~reset noop in
@@ -198,7 +189,6 @@ let test_run_one_reset () =
   Alcotest.(check int) "reset count" 3 !reset_count
 
 let test_reset_reinitializes_cycling () =
-  (* Verify that each phase starts at offset 0 after reset *)
   let buf = Bytes.of_string "AABB" in
   let phase_starts = ref [] in
   let call_in_phase = ref 0 in
@@ -213,21 +203,19 @@ let test_reset_reinitializes_cycling () =
   in
   let t = v "test" ~size:2 ~reset fn in
   run_table ~title:"cycling reset" ~n:10 [ t ];
-  (* Each phase (check, timing, alloc) should start at offset 0 *)
   List.iter
     (fun off -> Alcotest.(check int) "phase starts at 0" 0 off)
     !phase_starts
 
 let test_reset_with_mutable_counter () =
-  (* Simulates the routing benchmark pattern: counter accumulates per phase *)
   let counter = ref 0 in
   let reset () = counter := 0 in
   let t = v "counter" ~size:4 ~reset (fun () -> incr counter) in
   run_table ~title:"counter" ~n:10 [ t ];
-  (* After run_table, counter reflects only the alloc phase (last phase) *)
+  (* The allocation phase runs last, so the counter holds its count. *)
   Alcotest.(check int) "counter = n" 10 !counter
 
-(* -- pack -- *)
+(* pack *)
 
 let test_pack () =
   let a = Bytes.of_string "AB" in
@@ -255,7 +243,6 @@ let test_pack_preserves_byte_layout () =
   in
   let buf, n = pack items ~size:3 in
   Alcotest.(check int) "count" 4 n;
-  (* Verify each item is accessible at the expected offset *)
   for i = 0 to 3 do
     let off = i * 3 in
     Alcotest.(check int)
@@ -267,7 +254,7 @@ let test_pack_preserves_byte_layout () =
       (Bytes.get_uint8 buf (off + 1))
   done
 
-(* -- time_ns / alloc_words -- *)
+(* time_ns / alloc_words *)
 
 let test_time_ns_non_negative () =
   let ns = time_ns 1 noop in
@@ -299,7 +286,6 @@ let test_alloc_words_nonzero () =
   Alcotest.(check bool) "nonzero alloc" true (w >= 1.0)
 
 let test_alloc_words_scales () =
-  (* Larger allocation = more words *)
   let w_small =
     alloc_words 100 (fun () -> ignore (Sys.opaque_identity (Bytes.create 8)))
   in
@@ -308,7 +294,7 @@ let test_alloc_words_scales () =
   in
   Alcotest.(check bool) "large > small" true (w_large > w_small)
 
-(* -- run_table -- *)
+(* run_table *)
 
 let test_run_table_smoke () =
   let fn, reset =
@@ -330,7 +316,6 @@ let test_run_table_multiple_specs () =
     [ v "first" ~size:4 ~reset:r1 fn1; v "second" ~size:8 ~reset:r2 fn2 ]
 
 let test_run_table_size_zero () =
-  (* Write benchmarks use size:0 *)
   run_table ~title:"writes" ~n:100 [ v "write" ~size:0 noop ]
 
 let test_run_table_prechecked () =
@@ -355,10 +340,9 @@ let test_run_table_ffi_reset () =
   Alcotest.(check (list string))
     "ffi sequence" [ "0"; "0"; "1" ] (List.rev !seen)
 
-(* -- integration: cycling + reset + run_table -- *)
+(* integration: cycling + reset + run_table *)
 
 let test_cycling_through_run_table () =
-  (* End-to-end: cycling visits all items, and each phase is balanced *)
   let buf = Bytes.init 12 (fun i -> Char.chr (i + 65)) in
   let phase_seen = Hashtbl.create 4 in
   let total_calls = ref 0 in
@@ -376,7 +360,7 @@ let test_cycling_through_run_table () =
   in
   let t = v "test" ~size:4 ~reset fn in
   run_table ~title:"e2e" ~n:9 [ t ];
-  (* After run_table, only the alloc phase's counts remain (last phase) *)
+  (* The allocation phase runs last; each phase visits every item equally. *)
   Alcotest.(check int) "total calls" 9 !total_calls;
   Alcotest.(check int) "ABCD visits" 3 (Hashtbl.find phase_seen "ABCD");
   Alcotest.(check int) "EFGH visits" 3 (Hashtbl.find phase_seen "EFGH");

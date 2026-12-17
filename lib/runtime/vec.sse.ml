@@ -117,8 +117,7 @@ let[@inline] get a i =
   Int32.to_int x land 0xFFFF_FFFF
 
 (* [a] high and [prev] low, shifted right 12 bytes: [prev]'s last lane, then
-   [a]'s first three. The test of [before] in test/ocaml-ox checks the operand
-   order on amd64. *)
+   [a]'s first three. *)
 let[@inline] before prev a =
   of_int8x16 (align_right 12 (to_int8x16 a) (to_int8x16 prev))
 

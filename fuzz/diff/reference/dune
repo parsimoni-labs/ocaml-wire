@@ -5,8 +5,8 @@
  (name fuzz)
  (libraries diff_backend))
 
-; The timeout, seed, repeat and budget knobs of fuzz/dune, with a budget of
-; one second per codec by default.
+; Timeout, seed, repeat and budget as in fuzz/dune, a second per codec by
+; default.
 
 (rule
  (alias runtest)
@@ -24,8 +24,7 @@
    --budget
    %{env:WIRE_FUZZ_BUDGET=1})))
 
-; afl-fuzz searches PATH for a target with no '/', so pass [./fuzz.exe] (the
-; cwd is this dir in the build tree, where fuzz.exe is built).
+; afl-fuzz looks a target without a '/' up in PATH, hence [./fuzz.exe].
 
 (rule
  (alias fuzz)

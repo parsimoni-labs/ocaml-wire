@@ -1,3 +1,2 @@
-(** Empty: SIMD lanes exist only on OxCaml for arm64, where this module holds
-    the NEON operations the code {!Wire_ocaml} generates with [~simd:true] uses.
-*)
+(** Empty: the SIMD lanes of the code {!Wire_ocaml} generates with [~simd:true]
+    exist only on OxCaml for arm64 and amd64. *)

@@ -3,7 +3,7 @@
 open Wire
 open Test_helpers
 
-(* -- Record codec tests -- *)
+(* Record codec tests *)
 
 let test_record_encode () =
   let v =
@@ -195,10 +195,8 @@ let test_validate_then_get () =
   let get_x = reader validate_codec validate_cf_x in
   Alcotest.(check int) "validate then get" 8 (UInt8.to_int (get_x buf 0))
 
-(* [View.check] is the safety gate before a zero-copy [get] on untrusted
-   input, so it must run decode's structural bounds check even for a codec with
-   no constraints (whose constraint validator is a no-op). A short buffer must be
-   rejected, not silently accepted. *)
+(* [View.check] runs decode's bounds check even on a codec without
+   constraints, so it refuses a short buffer. *)
 let test_validate_bounds_constraint_free () =
   let c =
     Codec.v "NoConstr"
@@ -213,8 +211,7 @@ let test_validate_bounds_constraint_free () =
   (* A full buffer still validates. *)
   decode_ok (Result.map ignore (View.check c (Bytes.make 8 '\000') ~off:0))
 
-(* [all_zeros] padding must read as all-zero. Decode enforces it; [View.check]
-   must too, or validate-then-get silently accepts tampered padding bytes. *)
+(* [View.check] refuses non-zero [all_zeros] padding, as decode does. *)
 let test_validate_all_zeros () =
   let c =
     Codec.v "Pad"
@@ -234,9 +231,8 @@ let test_validate_all_zeros () =
   | Ok _ -> Alcotest.fail "validate accepted non-zero all_zeros padding"
   | Error _ -> Alcotest.fail "validate failed with the wrong error"
 
-(* A field [~where] violation reports which predicate failed and the
-   offending field value, so a demux can route on it (e.g. a version field that
-   failed [self = 2] hands back [value = Some 1L]). *)
+(* A [~where] violation reports the predicate that failed and the field's
+   value. *)
 let test_self_constraint_reports_value () =
   let c =
     Codec.v "Ver"
@@ -256,9 +252,8 @@ let test_self_constraint_reports_value () =
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
   | Ok _ -> Alcotest.fail "decode accepted a version violating its constraint"
 
-(* Regression: the non-zero [all_zeros] byte's offset is carried on the struct
-   field path, not only the direct [decode_typ] path. The struct path used to
-   discard it into a stringly [Constraint_failed]. *)
+(* A non-zero [all_zeros] field of a record reports [Non_zero_padding] at the
+   offset of the non-zero byte. *)
 let test_all_zeros_offset_on_struct_path () =
   let c =
     Codec.v "Pad"
@@ -296,19 +291,17 @@ let test_field_path_nested () =
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
   | Ok _ -> Alcotest.fail "decode accepted a violating nested field"
 
-(* A codec's own field shadows an embedded sub-codec's field of the same name,
-   as it does in the 3D struct EverParse checks: a [where] clause, a size and
-   a view all name the codec's own [x], whether the sub-codec comes before it
-   or after it. *)
+(* A codec's own field shadows a sub-codec's field of the same name, as in a
+   3D struct: a [where] clause, a size and a view name the codec's own [x],
+   whether the sub-codec comes before it or after it. *)
 let shadow_inner =
   Codec.v "ShadowInner"
     (fun x y -> (x, y))
     Codec.[ Field.v "x" uint8 $ fst; Field.v "y" uint8 $ snd ]
 
-(* [View.check], and the validator built from [s], the same layout as a
-   struct, read the codec's own [x]: they accept [own], where it holds the
-   value the codec needs, and refuse [sub], where only the sub-codec's [x]
-   does. *)
+(* [View.check] and the validator of [s] accept [own], where the codec's own
+   [x] holds the value it needs, and refuse [sub], where only the sub-codec's
+   [x] does. *)
 let check_validates_own_x c s ~own ~sub =
   let v = Wire.Private.validator_of_struct s in
   let accepts f bytes = Result.is_ok (f (Bytes.of_string bytes) 0) in
@@ -480,10 +473,9 @@ let test_overlong_span () =
   | Ok _ -> Alcotest.fail "validate accepted an overlong span"
   | Error _ -> ()
 
-(* A field's own decode-side check (enum membership, lookup bound, a bounded
-   embedded element) lives in its reader, not in a user constraint, so
-   [View.check] must run the validator pass for every codec or it would
-   accept inputs [decode] rejects. Each case feeds bytes both reject. *)
+(* A field's own check (enum membership, lookup bound, a bounded element) is
+   in its reader, not in a constraint; [View.check] runs it on every codec.
+   Each case feeds bytes both [decode] and [View.check] refuse. *)
 let test_validate_matches_decode_rejections () =
   let rejects what c bytes =
     let buf = Bytes.of_string bytes in
@@ -518,13 +510,10 @@ let test_validate_matches_decode_rejections () =
   in
   rejects "array element constraint" arr_c "\x01\x63"
 
-(* [View.check] is the gate [codec.mli] tells a caller to run on untrusted
-   input before reading fields zero-copy, so a sub-codec used as a field has to
-   be checked where it sits. EverParse compiles that field to a call to the
-   nested struct's validator, which enforces everything the struct declares, so
-   a use site that skipped those checks would accept bytes the verified C
-   rejects. Each case puts the sub-codec behind a header byte, so a use site
-   that validated at the wrong offset fails too. *)
+(* [View.check] checks a sub-codec field where it sits, against everything
+   its struct declares, as the nested struct's 3D validator does. Each case
+   puts the sub-codec behind a header byte, so a check at the wrong offset
+   fails. *)
 type sub_codec_case =
   | Sub_codec_case : string * 'a Codec.t * string -> sub_codec_case
 
@@ -628,10 +617,8 @@ let test_validate_runs_sub_codec_checks () =
               what Error.pp e Error.pp decoded)
     sub_codec_check_cases
 
-(* A field's [~where] over an earlier field ([len < 2] on [d]) must be enforced
-   by both decode and [View.check], not only projected to 3D. The predicate
-   reaches the EverParse refinement, so leaving it unchecked on the OCaml side
-   would accept inputs the verified C validator rejects. *)
+(* decode and [View.check] both enforce a [~where] over an earlier field
+   ([len < 2] on [d]), as its 3D refinement does. *)
 let typ_where_codec =
   let open Codec in
   let f_len = Field.v "len" uint8 in
@@ -658,8 +645,8 @@ let test_validate_enforces_typ_where () =
     (Result.map ignore
        (View.check typ_where_codec (Bytes.of_string "\001\000") ~off:0))
 
-(* decode runs field actions; validate must run the same ones, or the two paths
-   disagree on a codec whose action can fail (here [return_bool (x < 128)]). *)
+(* [View.check] runs the field actions decode runs, so both refuse what a
+   failing action ([return_bool (x < 128)]) refuses. *)
 let action_validate_codec =
   let open Codec in
   let f_x = Field.v "x" uint8 in
@@ -704,8 +691,7 @@ let test_struct_of_codec_metadata () =
     "contains mutable outx param" true
     (contains ~sub:"mutable" output)
 
-(* Record with multiple uint16be fields --
-   [multi_record] / [multi_record_codec] live in {!Test_helpers}. *)
+(* Record with several uint16be fields, from {!Test_helpers}. *)
 
 let test_record_with_multi () =
   let original = { x = UInt16.v 0x1234; y = UInt16.v 0x5678 } in
@@ -837,12 +823,9 @@ let test_codec_array_cardinality () =
     [| UInt8.v 1; UInt8.v 2; UInt8.v 3; UInt8.v 4 |]
     3 4
 
-(* A bounded zero-terminated string occupies its whole region whatever the
-   terminator's position, so a buffer sized from the codec's own minimum has to
-   hold it. It reported zero, because the field had no reader on the fixed-size
-   compile path and so compiled as variable-size; the terminator check has to
-   survive the move. And a [zeroterm] field's terminator is found by the size
-   walk, which named no field until now. *)
+(* A bounded zero-terminated string occupies its whole region wherever the
+   terminator is, so the region is the codec's minimum size and a region
+   without a NUL is refused. A missing terminator names its field. *)
 let test_zeroterm_extent_and_attribution () =
   let bounded =
     Codec.v "Ztam" Fun.id
@@ -864,10 +847,8 @@ let test_zeroterm_extent_and_attribution () =
       Alcotest.(check (list string)) "names the field" [ "s" ] field
   | Error _ -> Alcotest.fail "wrong error for an unterminated string"
 
-(* [expected] is documented as a count of bytes, and every consumer does
-   arithmetic on it: the corpus seeder's growth target reads it that way. The overrunning field is the one blamed,
-   so the count is the whole span it asked for and [got] is what the buffer
-   holds from where that span starts. *)
+(* [expected] is a count of bytes: the whole span the overrunning field asked
+   for, and [got] is what the buffer holds from where that span starts. *)
 let test_eof_expected_is_a_byte_count () =
   let f_len = Field.v "len" uint8 in
   let c =
@@ -899,11 +880,8 @@ let test_eof_expected_is_a_byte_count () =
         (at + expected > Bytes.length buf)
   | Error _ -> Alcotest.fail "expected an end-of-input refusal"
 
-(* A value too wide for the native int is refused by the conversion, which is
-   handed the value and nothing else and so reports byte 0. The reader knows
-   where it found it, and a caller that seeks to the reported offset has to land
-   on the field rather than on the start of the buffer, whatever base the frame
-   sits at. *)
+(* A value too wide for the native int is reported at the field's offset,
+   whatever base the frame sits at. *)
 let test_out_of_range_offset_follows_the_frame () =
   let c =
     Codec.v "Wide" Fun.id
@@ -925,18 +903,15 @@ let test_out_of_range_offset_follows_the_frame () =
   Alcotest.(check int) "at base 8" 8 (at_of 8 shifted);
   Alcotest.(check int) "validate at base 8" 8 (validated_at 8 shifted)
 
-(* A field whose byte extent is an input parameter cannot be measured from the
-   value alone. Reporting 0 for it is worse than refusing: a caller sizes a
-   buffer from the answer, and encode then writes past the allocation, which
-   surfaced as a raw out-of-bounds rather than as a wire error. *)
+(* A field whose extent is an input parameter cannot be measured from the
+   value alone, so [Codec.size] without [?env] refuses it rather than return a
+   size a caller would allocate too short. *)
 let test_size_of_value_resolves_param_sizes () =
   let p = Param.input "n" uint8 in
   let c =
     Codec.v "Nest" Fun.id
       Codec.[ Field.v "body" (nested ~size:(Param.expr p) uint16be) $ Fun.id ]
   in
-  (* Reporting 0 here is what let a caller allocate a buffer encode then ran
-     off the end of, so the answer has to be refused, not guessed. *)
   (match Codec.size c (UInt16.v 7) with
   | n -> Alcotest.failf "expected a refusal without ?env, got %d" n
   | exception Invalid_argument msg ->
@@ -967,11 +942,9 @@ let test_view_reads_a_param_placed_field () =
     "the view reads it" 0x1234
     (UInt16.to_int (View.get view f_v))
 
-(* A literal byte budget is the region size the description declares, and since
-   1.2.0 encode holds the values to it too. A caller who does not know that size
-   where the codec is built has nothing truthful to put there, and 3D has no
-   rest-of-region list to offer as a sizeless alternative, so the refusal has to
-   name the one thing that does work. *)
+(* A literal byte budget is the region size, and encode holds the values to
+   it. A caller who cannot know that size when the codec is built needs a
+   [Param.input], which the refusal names. *)
 let test_repeat_budget_mismatch_names_the_remedy () =
   let c =
     Codec.v "Region" Fun.id
@@ -988,7 +961,7 @@ let test_repeat_budget_mismatch_names_the_remedy () =
         "points at the parameter, not a literal" true
         (contains ~sub:"Param.input" msg)
 
-(* -- Codec.rename -- *)
+(* Codec.rename *)
 
 type rename_rec = { ra : UInt8.t; rb : UInt16.t }
 
@@ -1138,14 +1111,9 @@ let region_len_codec =
         Field.v "body" (byte_array ~size:(Field.ref f_len)) $ Fun.id;
       ]
 
-(* A [nested] region declares how many bytes of the buffer the value may
-   occupy; the bytes past it belong to whatever follows, or to nothing at all.
-   Sizing the sub-codec from those bytes makes the [expected] count of the
-   resulting end-of-input a number no byte of the declared region carried, and
-   a caller that sizes its next read from [expected] is then reading on the
-   word of memory outside the region. Pin both halves of that: the reported
-   shortfall is the length field's own extent, and it does not move when the
-   bytes past the region do. *)
+(* A [nested] region bounds what its value may read: the shortfall reported
+   is the length field's own extent, and the bytes past the region do not
+   change it. *)
 let test_nested_region_eof_stays_in_region () =
   let region = 1 in
   let error_for filler =
@@ -1169,13 +1137,9 @@ let test_nested_region_eof_stays_in_region () =
     "the shortfall ignores the bytes past the region" (Fmt.str "%a" Error.pp e)
     (Fmt.str "%a" Error.pp (error_for '\x01'))
 
-(* Demanding the codec's mandatory extent from the region closes off a length
-   field the codec always carries, but [two_span_codec]'s second one sits
-   behind a span the first one sizes, so where it falls is data. A region as
-   long as the mandatory extent still stops short of it, and the size walk
-   reads it anyway. Cutting the buffer at the region has to give the answer a
-   buffer that really ends there gives: any other answer was resolved from
-   bytes the parse was never handed. *)
+(* The second length field of [two_span_codec] sits behind a span the first
+   one sizes, so a region of the mandatory extent stops short of it. Decoding
+   in the region gives the error a buffer ending at the region gives. *)
 let test_dynamic_length_field_stays_in_region () =
   let region = 2 in
   let error_in buf =
@@ -1281,7 +1245,7 @@ let test_set_dependent_byte_refinement () =
   (* After a span the field is written where the record places it. *)
   check dynamic_codec dynamic_data "\x02abAB" "\x02abXY"
 
-(* -- Records read as words -- *)
+(* Records read as words *)
 
 (* A record whose every field a decode reads as bits of one big-endian word:
    signed and unsigned fields of 8, 16 and 32 bits, bitfields in a byte and in

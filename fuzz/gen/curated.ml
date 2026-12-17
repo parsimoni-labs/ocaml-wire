@@ -7,15 +7,13 @@ open Compose
 
 (* {1 Canonical registry and EverParse drivers}
 
-   Every fuzz suite drives off [registry] rather than its own hand-written
-   list, so a generated codec is exercised on the OCaml round-trip path
-   ([test_cases]) and the 3D projection path ([everparse_cases] /
-   [everparse_3d_cases]) from one source. *)
+   Every fuzz suite drives off [registry], so each codec runs on the OCaml
+   round-trip path and on the 3D projection path. *)
 
 type packed = Pack : 'a t -> packed
 
-(* The value equality the generator was built with, so a caller can compare two
-   decodes of the same record without knowing its type. *)
+(* The value equality the generator was built with, to compare two decodes of
+   one record without naming its type. *)
 let equal g = g.equal
 let codec g = g.codec
 let binds_env (Pack g) = Option.is_some g.env
@@ -26,12 +24,9 @@ let registry_record =
 (* One closed byte-wide enum, used both on its own and as a list element. *)
 let registry_enum_color = enum "Color" [ ("Red", 1); ("Green", 2); ("Blue", 3) ]
 
-(* Two bitfields packed into one base word, as a record whose field list the
-   fuzzer keeps: the shape where a [View.set] that rewrites the whole word
-   instead of its own bits destroys the neighbour, and the only shape in the
-   registry where two fields share a byte. The hand-built [bitpack_*] gens
-   pack the same way but seal their codec, so their slots are not addressable
-   one at a time. *)
+(* Two bitfields in one base word, with addressable fields: a [View.set] that
+   rewrites the whole word instead of its own bits destroys the neighbour. The
+   [bitpack_*] gens seal their codec, so their fields are not addressable. *)
 let registry_bits_u8 =
   Codec.v "RegBitsU8"
     (fun hi lo -> (hi, lo))
@@ -44,12 +39,10 @@ let registry_bits_u16be =
 
 (* {2 A sub-codec reached through a field}
 
-   [array(2,record)] already puts a [Wire.codec] in an element position, but no
-   entry put one in a field position, which is the position that makes the
-   projection declare the inner struct before the outer names it and makes the
-   outer's later fields start at the inner's own width rather than a scalar's.
-   The gens below fill it: a sub-codec last, first, twice, two levels deep, and
-   one whose width the inner's own contents decide. *)
+   In a field position the projection declares the inner struct before the
+   outer names it, and the outer's later fields start at the inner's width.
+   The gens put a sub-codec last, first, twice, two levels deep, and one whose
+   width its own contents decide. *)
 
 let registry_subcodec_last =
   Codec.v "RegSubLast"
@@ -135,9 +128,8 @@ let registry_casetype_literal =
         ~project:(function `Slice (t, v) -> Some (t, v) | _ -> None);
     ]
 
-(* One casetype per integer carrier an enum base can take. Each dispatches the
-   same two branches; what differs is what the tag's case index has to be
-   projected through, which is where the projection used to assert. *)
+(* One casetype per integer carrier an enum base can take, the same two
+   branches each: the tag's case index is projected through that carrier. *)
 let tagged_cases =
   [
     case ~index:1 uint16be
@@ -366,11 +358,10 @@ let wrapper_gens =
     ("nested(0,empty)", Pack (nested 0 empty));
     ("nested(2,uint16be)", Pack (nested 2 uint16be));
     ("nested(4,byte_array4)", Pack (nested 4 (byte_array 4)));
-    (* A [nested] region whose inner carries its own array / refinement
-       qualifier is lifted into a synthesised [Se_*] wrapper struct. The byte
-       array above reaches it with one span; these three reach the other
-       spans, and the refined-span one also orders the [_RefByte_*] typedef
-       the wrapper names against the wrapper itself. *)
+    (* A [nested] region whose inner carries its own array or refinement
+       qualifier is lifted into a synthesised [Se_*] wrapper struct, one per
+       kind of span; the refined span also orders the [_RefByte_*] typedef
+       the wrapper names before the wrapper. *)
     ("nested(3,byte_slice3)", Pack (nested 3 (byte_slice 3)));
     ( "nested(4,byte_array_where4)",
       Pack
@@ -391,11 +382,10 @@ let composite_gens =
     ("array_seq(0,uint8)", Pack (array_seq 0 uint8));
     ("array(2,record)", Pack (array 2 registry_record));
     ("array(3,bounded_u8)", Pack (array 3 (bounded_u8 ~min:10 ~max:100)));
-    (* A closed enum under a byte budget cannot be spelled as a 1-byte enum
-       type, so it goes through the synthesised [_EnumElt_] struct that carries
-       the membership refinement per element. An [array] takes that route only
-       when the base is wider than a byte or big-endian; a [repeat] takes it at
-       every width. Neither position had an entry. *)
+    (* A closed enum under a byte budget goes through the synthesised
+       [_EnumElt_] struct that carries the membership refinement per element:
+       an [array] when its base is wider than a byte or big-endian, a
+       [repeat] at every width. *)
     ("array(2,enum_u16be)", Pack (array 2 enum_u16be));
     ("repeat(6,enum)", Pack (repeat ~bytes:6 registry_enum_color));
     ("repeat(0,uint8)", Pack (repeat ~bytes:0 uint8));
@@ -484,12 +474,11 @@ let flat_gens =
               ])) );
   ]
 
-(* A registry label rendered as a unique EverParse struct name: the
-   alphanumeric characters with the first capitalized and the rest lowercased,
-   e.g. ["uint_var(3,big)"] becomes ["Uintvar3big"]. EverParse lowercases all
-   but the first character of a module name when it generates C, so keeping no
-   internal capitals makes the generated validator symbol match what the FFI
-   stubs reference. *)
+(* A registry label as a unique EverParse struct name: its alphanumeric
+   characters, the first capitalised and the rest lower-cased, so
+   ["uint_var(3,big)"] becomes ["Uintvar3big"]. EverParse lower-cases all but
+   the first character of a module name in the C it writes, so the validator
+   symbol matches what the FFI stubs reference. *)
 let camel_of_label label =
   let buf = Buffer.create (String.length label) in
   let first = ref true in
@@ -509,11 +498,9 @@ let camel_of_label label =
   let s = Buffer.contents buf in
   if s = "" then "Case" else s
 
-(* Give each registry case a unique 3D struct name derived from its label, so
-   every case projects to a distinct schema and the per-codec validators link
-   without entrypoint-name collisions. The name is metadata only
-   ({!Wire.Codec.rename}): it changes neither the wire encoding nor the
-   generators, so the positive / random / adversarial streams are untouched. *)
+(* Each registry case gets a unique 3D struct name, so every case projects to
+   its own schema and the validators link without entrypoint collisions. The
+   name changes neither the encoding nor the streams. *)
 let rename_case label (Pack g) =
   Pack { g with codec = Wire.Codec.rename (camel_of_label label) g.codec }
 

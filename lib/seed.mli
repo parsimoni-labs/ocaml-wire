@@ -1,9 +1,8 @@
-(** Seed values: what a field's own declaration says its wire bytes may be.
+(** Seed values: the wire values a field's own declaration singles out.
 
-    A differential test over uniformly drawn bytes is only as good as the odds
-    of drawing something the parser accepts. These read the candidate values out
-    of the description itself, so a corpus generator need not interpret
-    refinements on its own. {!Types} re-exports this module. *)
+    Bytes drawn at random rarely hold a value a refinement accepts. These
+    values, read from the description, let a corpus generator reach the
+    accepting side of each refinement. {!Types} re-exports this module. *)
 
 open Dsl
 
@@ -16,25 +15,16 @@ type field_seed = { field : string; slot : int_slot; values : int64 list }
 val int_slots : struct_ -> (string * int_slot) list
 (** [int_slots s] is the byte slot of every named whole-byte integer field of
     [s], in declaration order. Bitfields (their base word is shared), floats,
-    byte spans and composites have no slot of their own and are left out.
-    {!field_seeds} is this same set narrowed to the fields whose declaration
-    singles out particular values. *)
+    byte spans and composites have no slot of their own and are left out. *)
 
 val field_seeds : struct_ -> field_seed list
-(** [field_seeds s] is, for each named whole-byte integer field of [s] whose any
-    refinement in the record compares against a value, the byte slot it occupies
-    and those values: the constant an equality or inequality names, the values
-    either side of an ordering boundary, and the members of a closed
-    enumeration. A refinement is credited to the field it compares rather than
-    to the field carrying it, and a struct-level [where] is read where the
-    projection puts it, so a field's values are the ones the generated validator
-    tests it against. A casetype field seeds too: its tag is parsed at the start
-    of the field's own bytes, so the slot is the tag's and the values are the
-    case indices. Fields with no such value, and fields that are not whole-byte
-    integers (bitfields in particular, whose base word is shared), are omitted.
+(** [field_seeds s] is, for each named whole-byte integer field of [s] that a
+    refinement of the record compares against a value, its byte slot and those
+    values: the constant of an equality or inequality, the values either side of
+    an ordering boundary, and the members of a closed enumeration. A refinement
+    counts for the field it compares, and a struct-level [where] is read where
+    the projection puts it. The tag of a casetype field seeds with the case
+    indices.
 
-    The list over-approximates: it names candidates worth trying, not values the
-    description is guaranteed to admit, so a consumer must run each through the
-    codec to learn the verdict. It exists so a generated corpus can reach the
-    accepting side of a constraint that drawing bytes never would -- a magic
-    number leaves one accepting value in [2^32]. *)
+    The values are candidates: a consumer runs each through the codec to learn
+    whether it is accepted. *)

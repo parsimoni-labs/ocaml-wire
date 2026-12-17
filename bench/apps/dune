@@ -1,11 +1,7 @@
-; The application benchmarks (bench/routing, bench/gateway, frame loss over
-; the frames of bench/gateway, bench/itch) across languages: their OCaml
-; workloads and the same application logic over the OCaml Wire_ocaml
-; generates (this directory: for the OCaml target on OCaml, for the OxCaml
-; target on an OxCaml compiler), against the same logic over the Rust
-; Wire_rust generates and over released crates (cargo/, a cargo project
-; outside the dune build so that dune never needs the network). `make
-; bench-apps-rust` runs both and prints the tables.
+; The application benchmarks across languages: the OCaml workloads and the
+; same logic over the generated OCaml here, the generated Rust and released
+; crates in cargo/, outside the dune build so that dune never needs the
+; network. `make bench-apps-rust` runs both.
 
 (library
  (name apps_modules)
@@ -38,7 +34,7 @@
   (run ./gen.exe %{targets})))
 
 ; On OxCaml for arm64 and amd64 the TM frame module is generated with
-; ~simd:true, so its reduction may take SIMD lanes.
+; ~simd:true.
 
 (rule
  (enabled_if
@@ -65,9 +61,7 @@
    1
    (run ./gen.exe %{targets}))))
 
-; [Loops] is the application logic over the generated code, the same source on
-; OCaml and on OxCaml. Nothing runs the bench as bytecode, so it is built native
-; only.
+; Nothing runs the bench as bytecode.
 
 (executable
  (name bench)

@@ -1,15 +1,7 @@
-(* Tests for UInt16, the unsigned 16-bit carrier behind [uint16] and
-   [uint16be]. The range lives in the type, so what is left to check is the
-   constructor's refusal and the two byte layouts: every value of the type is
-   one an unsigned 16-bit field holds, and no encoder downstream has to ask
-   again. *)
-
 open Wire
 
-(* [v] refuses a number the field cannot hold rather than masking it to a legal
-   one the caller did not mean: 70000 masks to a perfectly good 4464 that no
-   decoder, [validate] or generated C validator could tell from the number the
-   caller wrote. *)
+(* [v] refuses a number the field cannot hold rather than mask it to a legal
+   one the caller did not write. *)
 let test_v_refuses_out_of_range () =
   List.iter
     (fun n ->
@@ -53,9 +45,8 @@ let test_roundtrip () =
       (UInt16.to_int (UInt16.be buf 0))
   done
 
-(* Pin both byte orders so the read and write paths cannot drift apart, and so
-   one endianness cannot quietly stand in for the other: a pattern with the top
-   bit set is the large positive number it spells, not a negative one. *)
+(* A pattern with the top bit set reads as the large positive number, in both
+   byte orders. *)
 let test_byte_layout () =
   Alcotest.(check int)
     "0xFE 0xFF reads 65534 little-endian" 0xFFFE

@@ -6,14 +6,11 @@ open Columns
 
 (* {1 Recursive nested composition}
 
-   [gen_any] generates an arbitrary nested codec by picking a combinator and
-   recursively filling its inners, so the fuzzer exercises compositions no
-   curated list enumerates (optional of a record of a repeat of a casetype,
-   ...). Each node carries its byte [size] ([Some n] when fixed, [None] when
-   variable) so the generator only builds compositions Wire actually accepts:
-   [array] and [nested] take a fixed inner, everything else takes any inner.
-   A trailing-consume leaf (all_bytes / all_zeros) is deliberately excluded
-   since it only composes as the last field of a record. *)
+   [gen_any] builds a codec by picking a combinator and filling its inners
+   recursively. Each node carries its byte [size] ([Some n] when fixed), so
+   only compositions Wire accepts are built: [array] and [nested] take a fixed
+   inner. A trailing leaf ([all_bytes], [all_zeros]) only ends a record, so it
+   is left out. *)
 
 type any = Any : { g : 'a t; size : int option; label : string } -> any
 
@@ -153,13 +150,10 @@ let gen_flat : any Alcobar.gen =
       try flat_any ~impure ("Flat" ^ shape_tag label) mks
       with Invalid_argument _ -> wide 2)
 
-(* Fixed-width leaves: usable as [array] / [nested] elements. *)
 let printable_byte b = Wire.Expr.(b >= Wire.int 0x20 && b <= Wire.int 0x7e)
 
-(* Fixed-size leaves usable as any nested element or field. The set is broad on
-   purpose: scalars of every width/endianness, packed bits, byte spans, an enum
-   / variants / lookup / bounded / refined-byte / float-predicate leaf, so a
-   composition can carry a constraint or mapping at the bottom. *)
+(* Fixed-size leaves, usable as any element or field. They include
+   constraints and mappings, so a composition can carry one at the bottom. *)
 let fixed_scalar_leaves : any list =
   [
     Any { g = uint8; size = Some 1; label = "u8" };
@@ -247,12 +241,8 @@ let fixed_constraint_leaves : any list =
     Any { g = self_int64; size = Some 8; label = "self64" };
     Any { g = finite_float64; size = Some 8; label = "finf" };
     Any { g = nan_float64; size = Some 8; label = "nanf" };
-    (* A sub-codec leaf with a [~where] over a projectable expression, so
-       composing it exercises an embedded constrained sub-codec. ([expr_ops] and
-       [sizeof] are deliberately not nested here: they use a negative literal /
-       [field_pos], which have no 3D projection, so a composition embedding them
-       would not project. They are still exercised standalone via the registry,
-       where they are asserted to be rejected at projection.) *)
+    (* A sub-codec with a projectable [~where]. [expr_ops] and [sizeof] stay
+       out: a negative literal and [field_pos] have no 3D projection. *)
     Any { g = codec_where; size = Some 2; label = "cwhere" };
   ]
 
@@ -373,15 +363,14 @@ let pair_of ?(names = []) name (Any a) (Any b) =
   Any
     {
       g;
-      (* Ask the compiled codec: adjacent bitfields can coalesce, so summing
-         their standalone widths overstates the record's actual wire size. *)
+      (* Adjacent bitfields can coalesce, so the size is the codec's, not the
+         sum of its fields. *)
       size = fixed_size g;
       label = "(" ^ a.label ^ "," ^ b.label ^ ")";
     }
 
-(* Records of arity 3 and 4: like [pair_of] but for more fields, so the
-   Boltzmann sampler can emit records wider than a pair. Each unpacks its [Any]
-   elements and seals one [Codec.v]. *)
+(* Records of arity 3 and 4, as [pair_of], so the sampler can draw records
+   wider than a pair. *)
 let rec3_of ?(names = []) name (Any a) (Any b) (Any c) =
   let g =
     Codec.v name
@@ -450,12 +439,9 @@ let with_env e (Any r) =
   | None, Some _ -> Any { r with g = { r.g with env = e } }
   | _ -> Any r
 
-(* Wrapping a composition that wire refuses to build (a bitfield as an array /
-   nested / repeat element, an unprojectable repeat element, ...) raises
-   [Invalid_argument] at construction. That is wire's projection ceiling, not a
-   bug, so the composer falls back to the bare inner rather than crashing the
-   generator. Everything that does build is still round-tripped and
-   crash-tested. *)
+(* Wire refuses some compositions at construction with [Invalid_argument] (a
+   bitfield as an array element, an element that does not project), so the
+   composer falls back to the bare inner. *)
 let bind1 inner_gen f =
   Alcobar.dynamic_bind inner_gen (fun a ->
       match with_env (env_of a) (f a) with
@@ -511,10 +497,8 @@ let bind4 g1 g2 g3 g4 f =
                   | x -> Alcobar.const x
                   | exception Invalid_argument _ -> Alcobar.const a))))
 
-(* [fixed_level] yields fixed-size nodes (for [array] / [nested] inners, which
-   need a known element width); [any_level] yields any node. Both compose the
-   full combinator set so the fuzzer reaches every nesting -- the point is to
-   surface compositions Wire mishandles, not to pre-filter them. *)
+(* [fixed_level] yields fixed-size nodes, for the inners of [array] and
+   [nested]; [any_level] yields any node. *)
 (* The recursive samplers can build structurally different records at the same
    depth, so a record takes its name from its own shape rather than from its
    arity alone. *)
@@ -572,12 +556,9 @@ let any_level ~any ~fixed =
         bind2 any any casetype_of;
       ])
 
-(* The fixed-size and the any generator at [depth], each level built once over
-   the two below it and shared by every combinator that draws an inner from
-   them. A generator is a description and a draw reads fresh choices at every
-   position it occupies, so sharing changes nothing that is sampled, and the
-   description stays linear in [depth]; a fuzz executable holds it for its
-   whole run. *)
+(* The fixed-size and the any generator at [depth], each level built once and
+   shared by every combinator that draws from it, so the description stays
+   linear in [depth]; each draw still reads fresh choices. *)
 let rec levels depth =
   if depth <= 0 then
     (Alcobar.choose fixed_leaf_gens, Alcobar.choose any_leaf_gens)

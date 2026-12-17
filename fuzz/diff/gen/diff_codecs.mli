@@ -44,9 +44,8 @@ type compared_field = { name : string; width : int }
 val compared_fields : Fuzz_gen.packed -> compared_field list
 (** [compared_fields p] is the fields of [p] whose decoded value both sides can
     hand back, in declaration order: the named whole-byte integer fields, minus
-    the ones the default visitor reports as a byte offset rather than a value. A
-    bitfield, a float and a byte span are all left out; see the implementation
-    for why each is. *)
+    the ones the default visitor reports as a byte offset rather than a value.
+*)
 
 val summary : string
 (** One-line tally: total candidates, included count, and excluded count broken

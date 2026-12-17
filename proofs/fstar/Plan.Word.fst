@@ -1,9 +1,9 @@
 module Plan.Word
 
-(* Fields read from a word another load already holds: Emitter.unsigned (a
-   field inside a shared 64-bit big-endian load), Emitter.u16_in_word (a
+(* Fields read from a word another load already holds: Lower_walk_terms.unsigned (a
+   field inside a shared 64-bit big-endian load), Lower_walk_terms.u16_in_word (a
    16-bit field through the 32-bit load that starts or ends on it), and
-   Planner.word_range (two stacked bitfields tested as one range of their
+   Plan.word_range (two stacked bitfields tested as one range of their
    word). *)
 
 open FStar.Math.Lemmas
@@ -103,7 +103,7 @@ let word_field (b:bytes) (a k:nat) (m:nat{1 <= m /\ m <= 7})
       pow2_modulo_modulo_lemma_1 top (8 * m) 63
 
 (* The shared load stays inside the prefix whose bound was checked: the
-   word starts at [a = min (8 * i) (size - 8)] (Emitter.words), so
+   word starts at [a = min (8 * i) (size - 8)] (Wide_loads.words), so
    [0 <= a] and [a + 8 <= size] for a prefix of at least 8 bytes. *)
 let word_in_prefix (size i:nat) : Lemma (requires size >= 8)
   (ensures (let a = if 8 * i < size - 8 then 8 * i else size - 8 in 0 <= a /\ a + 8 <= size)) = ()
@@ -130,7 +130,7 @@ let u16_le_high (b:bytes) (k:nat) : Lemma (requires k >= 2) (ensures high16 (le 
 
 (* {1 Two stacked bitfields as one range of their word}
 
-   Planner.word_range: [f] is the top [width] bits of a word of [bits] bits
+   Plan.word_range: [f] is the top [width] bits of a word of [bits] bits
    ([shift + width = bits]), [g] the [width'] bits right below it
    ([shift' + width' = shift]). The bitfield views are
    [(word lsr shift) land (2^width - 1)]. When the checks are [f = c] and
@@ -211,7 +211,7 @@ let ocaml_lor (a b:UI.uint_t 63) : UI.uint_t 63 = UI.logor #63 a b
 let ocaml_land (a b:UI.uint_t 63) : UI.uint_t 63 = UI.logand #63 a b
 let ocaml_srl64 (x:UI.uint_t 64) (s:nat) : UI.uint_t 64 = UI.shift_right #64 x s
 
-(* Planner.word_range's [lo]: the [lor] of the two shifted constants is
+(* Plan.word_range's [lo]: the [lor] of the two shifted constants is
    their sum, the bit identity [lor_disjoint] leaves out. *)
 let word_range_lo (c d:UI.uint_t 63) (shift shift':nat)
   : Lemma (requires shift' <= shift /\ 0 < shift /\ shift < 62 /\ d < pow2 (shift - shift') /\
@@ -228,7 +228,7 @@ let word_range_lo (c d:UI.uint_t 63) (shift shift':nat)
     FStar.Math.Lemmas.cancel_mul_mod c (pow2 shift);
     UI.logor_disjoint #63 (c * pow2 shift) (d * pow2 shift') shift
 
-(* Emitter.unsigned as OCaml computes it: [Int64.to_int
+(* Lower_walk_terms.unsigned as OCaml computes it: [Int64.to_int
    (Int64.shift_right_logical w s)], then [land (2^(8m) - 1)] unless the field
    starts the word. *)
 let extract_ocaml (w:UI.uint_t 64) (a k:nat) (m:nat{1 <= m /\ m <= 7 /\ k + m <= a + 8}) : UI.uint_t 63 =

@@ -22,7 +22,7 @@ val v :
     beyond the captured prefix; every scalar read must be proven within
     [capacity] or elaboration fails. Logical prefix and region checks remain,
     and additional physical read checks prevent uncaptured data from escaping.
-    [capacity] is 1–256 bytes; [max_length] is at most 1,048,576 bytes. *)
+    [capacity] is 1 to 256 bytes; [max_length] is at most 1,048,576 bytes. *)
 
 val read_prefix : t -> int
 (** Proven captured prefix bound for a decoder whose maximum exceeds its bus.
@@ -83,7 +83,7 @@ module Stream : sig
     output_ready:Hardcaml.Signal.t ->
     Wire_ocaml.Plan.t ->
     t
-  (** AXI4-Stream framing with byte zero in the low data bits and 1–64 byte
+  (** AXI4-Stream framing with byte zero in the low data bits and 1 to 64 byte
       beats. TKEEP must be a contiguous low mask. {!constructor-Full_beats}
       requires full nonfinal beats and uses fixed capture lanes.
       {!constructor-Contiguous} additionally accepts partial intermediate beats,

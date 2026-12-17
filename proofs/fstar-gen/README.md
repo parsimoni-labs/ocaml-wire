@@ -144,7 +144,7 @@ masks of its unsigned words), `WireGen.Ints` (3D's little-endian and
 64-bit integers and its byte arrays read as an integer, which a reading
 opens only where it reads one, so that the rules of the others stay out
 of Z3's context), `WireGen.Tables` (the
-rules of `WireGen.OCaml` at the literals the emitter prints, which
+rules of `WireGen.OCaml` at the literals the generator prints, which
 `scripts/fstar-gen/tables.exe` writes) and `WireGen.Tac` (the tactics
 that unfold a 3D denotation and a walk, and split the walk's proof at
 each of its tests and of the reading's, so that Z3 checks one path at a
@@ -252,7 +252,7 @@ body once the OCaml is read through this table, in
 A labelled argument becomes positional only where the labels are those
 the callee declares, in order: a cut's parameters, or the outputs
 (`Wire_ocaml.outputs`) after the accumulator for `S.valid`. A
-function the emitter cuts out
+function the generator cuts out
 of the walk, so that merlint accepts the OCaml, is `[@inline always]`
 and applied to its parameters, which the call names alike: the F* writes
 its body in place, and the test reads it there, after checking that it
@@ -344,8 +344,9 @@ memory split between the `WIRE_PROVE_JOBS` modules checked at a time
 (`prove.exe share`): a module that grows past them is killed and fails
 with `memory`, its name on its line, instead of exhausting the machine,
 which on a hosted runner loses the whole job with no word of the module.
-`prove.exe` reads the memory with `ps` each second; where `ps` is denied,
-as in a macOS sandbox, nothing is bounded. CI runs `make prove` in the `prove` job of
+`prove.exe` reads the group's memory each second, from `/proc` where the
+system has it and from `ps` otherwise; a module whose memory cannot be
+read fails. CI runs `make prove` in the `prove` job of
 `.github/workflows/ci.yml`, with the cache kept by `actions/cache`.
 
 Measured on a loaded Mac with EverParse v2026.10.27 and two F* at once:
@@ -371,8 +372,8 @@ The OxCaml scanner adds, with the load between 60 and 150: an
 under 1 s, and `WireGen.VectorsOx` 103 to 141 s; `WireGen.Tables` stays
 near 100 s with the rules of a field shifted out of a word, and an F*
 process peaks at 920 MB. IPv4's `Flat` takes 360 to 410 s of CPU against
-this library where it took 160 s against the library of the step walk
-alone: its one large query is that sensitive to the rules in scope, here
+this library and 160 s against a library of the step walk alone: its one
+large query is that sensitive to the rules in scope, here
 those of the OxCaml loads, which `WireGen.OCaml` carries because the
 OxCaml scanner needs them where it is checked (a size read through a byte
 of a 16-bit load is bounded by them). `WireGen.Tac.unfold_step` splits a
@@ -415,7 +416,6 @@ one that the bytes it leaves are its stores in order (`<w>_bytes`), and
 one reading each field back from them (`<w>_stored`), each read its own
 query. The theorem then splits the reading with the writer folded, so
 that no query holds the word's terms. Measured with the load between 7
-and 30, IPv4's `WriteProof` takes 221 s of CPU and `OxWriteProof` 402 s,
-where both ran past 900 s before: `write_stored`'s reads had taken 26 to
-175 s each with fuel 1, a read's offset typed by unrolling `be`, and
-take 10 to 13 s in all with none.
+and 30, IPv4's `WriteProof` takes 221 s of CPU and `OxWriteProof` 402 s.
+`write_stored`'s reads take 10 to 13 s in all with no fuel, and 26 to 175 s
+each with fuel 1, where a read's offset is typed by unrolling `be`.

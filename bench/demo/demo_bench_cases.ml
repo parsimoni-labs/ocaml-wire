@@ -3,10 +3,8 @@ module Slice = Bytesrw.Bytes.Slice
 
 let n_data = 1024
 
-(* Project a codec to a 3D struct that extracts only the given fields.
-   All other fields become anonymous (validation-only, no WireSet callback).
-   This derives the projection from the codec's own field list, avoiding
-   hand-copied field layouts that can drift from the codec definition. *)
+(* The 3D struct of [codec] that extracts only the fields [keep]; every other
+   field is anonymous, validated with no WireSet callback. *)
 let project (type r) (codec : r Codec.t) ~name ~keep =
   Private.Everparse.Raw.struct_project
     (Private.Everparse.Raw.struct_of_codec codec)

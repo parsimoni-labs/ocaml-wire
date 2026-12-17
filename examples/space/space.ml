@@ -1,8 +1,3 @@
-(** CCSDS space protocol codecs.
-
-    Real-world protocol headers (CCSDS Space Packet, CLCW, TM Frame) and a
-    nested protocol demo (InnerCmd/OuterHdr) for zero-copy access. *)
-
 open Wire
 
 (* -- 1. CCSDS Space Packet primary header: 6 bytes -- *)
@@ -21,7 +16,7 @@ let f_sp_apid = Field.v "APID" (bits ~width:11 U16be)
 let f_sp_seq_count = Field.v "SeqCount" (bits ~width:14 U16be)
 let f_sp_data_len = Field.v "DataLength" uint16be
 
-(* Bound fields -- created before the codec so they ARE the codec's fields *)
+(* Bound before the codec, so they are its fields. *)
 let bf_sp_apid = Codec.(f_sp_apid $ fun (p : packet) -> p.apid)
 let bf_sp_seq_count = Codec.(f_sp_seq_count $ fun (p : packet) -> p.seq_count)
 let bf_sp_data_len = Codec.(f_sp_data_len $ fun (p : packet) -> p.data_len)
@@ -106,10 +101,8 @@ let whole_packet_codec =
         $ fun (p : whole_packet) -> p.data );
       ]
 
-(* -- 1b. Proximity-1-style frame: header + dependent-size payload --
-   The FrameLength field gives the total frame size in bytes; the data
-   payload occupies FrameLength - header_size bytes. This exercises
-   byte_array ~size:(Field.ref f - int n) with arithmetic. *)
+(* -- 1b. Proximity-1-style frame: FrameLength is the whole frame's size,
+   so the payload is FrameLength less the header -- *)
 
 type full_packet = {
   version : int;
@@ -166,7 +159,7 @@ let cw_wait = Field.v "Wait" (bits ~width:1 U32be)
 let cw_retransmit = Field.v "Retransmit" (bits ~width:1 U32be)
 let cw_report = Field.v "ReportValue" (bits ~width:8 U32be)
 
-(* Bound fields -- created before the codec so they ARE the codec's fields *)
+(* Bound before the codec, so they are its fields. *)
 let bf_cw_lockout = Codec.(cw_lockout $ fun (c : clcw) -> c.lockout)
 let bf_cw_wait = Codec.(cw_wait $ fun (c : clcw) -> c.wait)
 let bf_cw_retransmit = Codec.(cw_retransmit $ fun (c : clcw) -> c.retransmit)
@@ -271,7 +264,7 @@ type tm_frame = {
 let f_tf_vcid = Field.v "VCID" (bits ~width:3 U16be)
 let f_tf_first_hdr = Field.v "FirstHdrPtr" (bits ~width:11 U16be)
 
-(* Bound fields -- created before the codec so they ARE the codec's fields *)
+(* Bound before the codec, so they are its fields. *)
 let bf_tf_vcid = Codec.(f_tf_vcid $ fun (f : tm_frame) -> f.vcid)
 let bf_tf_first_hdr = Codec.(f_tf_first_hdr $ fun (f : tm_frame) -> f.first_hdr)
 let f_tf_mc_count = Field.v "MCCount" (bits ~width:8 U16be)
@@ -353,9 +346,8 @@ let tm_frame_data n =
       Bytes.set_uint16_be b 4 ((1 lsl 14) lor (3 lsl 11) lor (i mod 2048));
       b)
 
-(* -- 3b. TM Frame with optional OCF --
-   CCSDS: the 4-byte Operational Control Field is present when OCFFlag == 1.
-   This exercises optional (Field.ref f <> int 0) typ. *)
+(* -- 3b. TM Frame with its Operational Control Field, present when
+   OCFFlag is 1 -- *)
 
 type tm_with_ocf = {
   version : int;
@@ -410,7 +402,7 @@ type inner_cmd = { id : UInt8.t; seq : UInt16.t; flags : UInt8.t }
 let f_cmd_id = Field.v "CmdId" uint8
 let f_cmd_seq = Field.v "Seq" uint16be
 
-(* Bound fields -- created before the codec so they ARE the codec's fields *)
+(* Bound before the codec, so they are its fields. *)
 let bf_cmd_id = Codec.(f_cmd_id $ fun (c : inner_cmd) -> c.id)
 let bf_cmd_seq = Codec.(f_cmd_seq $ fun (c : inner_cmd) -> c.seq)
 
@@ -436,7 +428,7 @@ type outer_hdr = {
 let f_oh_length = Field.v "Length" uint16be
 let f_oh_payload = Field.v "Payload" (byte_slice ~size:(Field.ref f_oh_length))
 
-(* Bound fields -- created before the codec so they ARE the codec's fields *)
+(* Bound before the codec, so they are its fields. *)
 let bf_oh_length = Codec.(f_oh_length $ fun (h : outer_hdr) -> h.length)
 let bf_oh_payload = Codec.(f_oh_payload $ fun (h : outer_hdr) -> h.payload)
 

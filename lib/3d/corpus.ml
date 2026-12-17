@@ -11,10 +11,10 @@ let hex_of_bytes b =
     b;
   Bytes.unsafe_to_string out
 
-(* The accept/reject decision the validator must reproduce, and -- on rejection
-   -- what the codec objected to, which makes an input repairable. The record
-   must span the whole buffer because the hardened [Check] wrapper rejects
-   trailing bytes. [`Resize n] means that the parsed record occupies [n] bytes. *)
+(* The verdict the validator must reproduce and, on a rejection, the codec's
+   error, from which the input is repaired. The record must span the whole
+   buffer, since the checked wrapper rejects trailing bytes: [`Resize n] means
+   it occupies [n] bytes. *)
 let codec_verdict ?env c buf =
   match Wire.Codec.decode ?env c buf ~off:0 with
   | Error e -> `Reject e
@@ -29,9 +29,8 @@ let codec_verdict ?env c buf =
 let codec_accepts ?env c buf =
   match codec_verdict ?env c buf with `Accept -> true | _ -> false
 
-(* A small param value, biased around the codec's footprint so a parameter that
-   bounds a field size (e.g. a max length) straddles the accept/reject boundary
-   rather than always accepting or always rejecting. *)
+(* A small parameter value around [center], so a parameter that bounds a
+   field's size falls on both sides of the accept/reject boundary. *)
 let fuzz_param_value rng center =
   match Random.State.int rng 6 with
   | 0 -> 0
@@ -40,10 +39,8 @@ let fuzz_param_value rng center =
   | 3 -> Random.State.int rng (max 1 ((2 * center) + 4))
   | _ -> Random.State.int rng (max 1 (center + 1))
 
-(* Structurally-biased lengths: cluster around the codec's minimum size so the
-   corpus straddles the accept/reject boundary. The exact size and a little
-   over exercise the constraint path; under-size exercises truncation; a few
-   far-out lengths add breadth. *)
+(* A length around the codec's minimum size, so the corpus falls on both
+   sides of the accept/reject boundary, and now and then a far one. *)
 let fuzz_length rng center =
   match Random.State.int rng 10 with
   | 0 -> 0
@@ -55,9 +52,8 @@ let fuzz_length rng center =
 (* [agree.c] reads a line into a fixed 64 KiB buffer. *)
 let max_corpus_input = 65536
 
-(* A seed grows no further than this: a line is written as hex and replayed
-   through the validator, and 256 lines at the 64 KiB a 16-bit length can ask
-   for are megabytes of both. *)
+(* A seed grows no further than this, since each corpus line is written as
+   hex and replayed through the validator. *)
 let max_seed_input = 4096
 
 let random_bytes rng n =
@@ -69,9 +65,8 @@ let resize rng buf n =
   Bytes.blit buf 0 out 0 (min n (Bytes.length buf));
   out
 
-(* Write the low [width] bytes of [v] without native-int shifts: field seeds may
-   describe an eight-byte slot even on wasm_of_ocaml or js_of_ocaml. Negative
-   signed values naturally produce their two's-complement wire bytes. *)
+(* Write the low [width] bytes of [v] without native-int shifts, since a slot
+   may be eight bytes wide under js_of_ocaml or wasm_of_ocaml. *)
 let write_slot buf off (slot : Raw.int_slot) v =
   let width = slot.width in
   if off >= 0 && off + width <= Bytes.length buf then
@@ -92,10 +87,9 @@ let seed_for seeds (e : Wire.Error.t) =
         seeds
   | [] -> None
 
-(* An EOF can be repaired by growing the input, and a missing terminator by
-   writing one where the scan gave up: both are structural, so neither needs a
-   value the declaration singles out. Anything else is repairable only when the
-   failing field's declaration names candidate values. *)
+(* An EOF is repaired by growing the input and a missing terminator by
+   writing one where the scan stopped; any other failure only when the failing
+   field's declaration names candidate values. *)
 let repair_for ~seeds ~len (e : Wire.Error.t) =
   match e.kind with
   | Wire.Error.Unexpected_eof { expected; got } when expected > got ->
@@ -107,9 +101,9 @@ let repair_for ~seeds ~len (e : Wire.Error.t) =
       | Some seed -> `Place (e.at, seed)
       | None -> `Stuck)
 
-(* Construct one accepting input by repeatedly asking the codec how to repair
-   the earliest failure. The field offsets come from parse errors rather than a
-   static layout, so the same loop works after variable-width prefixes. *)
+(* One accepting input, built by repairing the earliest failure until the
+   codec accepts. The offsets come from the parse errors, so this works after
+   a variable-width prefix. *)
 let seed_input ?env rng ~seeds ~center ~fill c =
   let fuel = ref ((2 * List.length seeds) + 6) in
   let buf = ref (fill rng (max 1 center)) in
@@ -122,13 +116,10 @@ let seed_input ?env rng ~seeds ~center ~fill c =
     if not (List.mem_assoc off !placed) then
       placed := (off, (seed, value)) :: !placed
   in
-  (* A record asking for more bytes than a seed may carry was sized by a
-     length field the byte draw filled with a large value. No parse error names
-     that field -- the demand surfaces on the record's whole extent -- so damp
-     every length at once: each byte loses its high half, which shrinks any
-     length and reaches zero, the smallest, on the second pass. The values
-     already settled are written back, so the loop resumes from the progress it
-     had made rather than starting over. *)
+  (* A record larger than a seed may be was sized by a length field drawn
+     large, which no parse error names. Every byte loses its high half, which
+     brings any length to zero by the second pass, and the values already
+     placed are written back. *)
   let damp () =
     Bytes.iteri
       (fun i c -> Bytes.set !buf i (Char.chr (Char.code c lsr 4)))
@@ -162,9 +153,8 @@ let neighbours v =
   let after = if Int64.equal v Int64.max_int then [] else [ Int64.succ v ] in
   before @ (v :: after)
 
-(* Put each named value, and its immediate neighbours, directly into every
-   constrained field settled while constructing the seed. These cases expose a
-   stale validator whose boundary differs by one without relying on chance. *)
+(* The seed with each named value of a placed field and its two neighbours,
+   which catch a validator whose boundary is off by one. *)
 let boundary_inputs seed placed =
   List.concat_map
     (fun (off, ((field_seed : Raw.field_seed), _)) ->
@@ -176,8 +166,8 @@ let boundary_inputs seed placed =
           b))
     placed
 
-(* Mutants cross field constraints and the checked wrapper's whole-buffer
-   boundary while retaining most of a known-accepted record. *)
+(* A mutant of an accepted record: one byte shorter, one longer, or one byte
+   changed. *)
 let mutate rng seed =
   let len = Bytes.length seed in
   if len = 0 then seed
@@ -200,23 +190,16 @@ let mutate rng seed =
         Bytes.set b offset (Char.chr (value' land 0xff));
         b
 
-(* Try a bounded number of fresh byte/parameter combinations for each desired
-   accepting seed. An unsolved constraint is reported by the vacuity check
-   rather than spinning. *)
-(* Where a record's accepting side sits at an extreme, a uniform draw never
-   lands on it: a predicate satisfied at the minimum, a terminator in the first
-   byte, a float pattern the bytes have to spell out. Start from the extremes as
-   well as from noise and let the same repair loop settle the rest, which costs
-   a way to solve for the value nothing at all. *)
+(* All zeros and all ones, for a record accepted only at an extreme that a
+   uniform draw never reaches. *)
 let extremal_fills =
   [| (fun _rng n -> Bytes.make n '\000'); (fun _rng n -> Bytes.make n '\255') |]
 
 let accepting_seeds ?env_of rng ~seeds ~center ~draw_params ~want c =
   let env_of = match env_of with Some f -> f | None -> fun _ -> None in
   let n_extremal = Array.length extremal_fills in
-  (* The extremes are tried first and are deterministic, so they are extra
-     attempts rather than a share of the random ones: a shape whose accepting
-     side is only ever found by chance keeps every draw it had. *)
+  (* A bounded number of attempts; the extremes come first and on top of the
+     random ones. *)
   let found = ref []
   and tried = ref 0
   and attempts = ref ((4 * want) + n_extremal) in
@@ -247,8 +230,7 @@ let vacuous_corpus name ~accepts ~rejects =
         fields; any other constraint needs a hand-written corpus."
      else "Every input was accepted; the corpus needs a rejected one.")
 
-(* Seeds, boundary cases, seed mutants, then uniform bytes for breadth. Keep the
-   boundary cases ahead of random mutants and preserve exactly [count] lines. *)
+(* Seeds, boundary cases, seed mutants, then uniform bytes: [count] lines. *)
 let emit_streams ~count ~emit ~rng ~center ~draw_params seeded =
   let emitted = ref 0 in
   Array.iter

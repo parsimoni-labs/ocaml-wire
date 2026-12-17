@@ -1,12 +1,11 @@
 # F* model of the scanner's bound checks
 
 An F* model of the part of a `Wire_ocaml` plan that bounds care about,
-with proofs that the code the emitter writes reads only inside its window
-and accepts exactly what the codec accepts, with and without the O1
-rewrites (bf2c2866: cancel common terms in a bound, leave a span's bound
-to the next check), the words the int64 step scanner shares between
-prefixes (057ff551) and the region rules of the scan chains (b633f225,
-bd97743d, 95f307ce). It uses the F*, Z3 and LowParse that ship with
+with proofs that the code Wire_gen writes reads only inside its window
+and accepts exactly what the codec accepts, with and without the bound
+rewrites (which cancel the terms common to both sides of a bound, and leave
+a span's bound to the next check), the words the int64 step scanner shares
+between prefixes and the region rules of the scan chains. It uses the F*, Z3 and LowParse that ship with
 EverParse and is outside the dune build.
 
 ```
@@ -60,7 +59,7 @@ one, which the model must refuse for some plan.
 
 `EVERPARSE` defaults to `~/.local/everparse`, an EverParse from v2026.10.27
 (F* 2026.10.25~dev, Z3 5.3.0); the sources use its F*'s syntax and
-built-in integer `*`, so an older one no longer checks them.
+built-in integer `*`, so an older one does not check them.
 
 ## What is proved
 
@@ -73,14 +72,14 @@ built-in integer `*`, so an older one no longer checks them.
 - Regions: a region's size is checked against the window around it, its
   contents read in a window of exactly that size, and an exact region checks
   its contents used all of it. The window is known to hold the low end of
-  its size's range from its start (`region_range`, 95f307ce), so a region
+  its size's range from its start (`region_range`), so a region
   of constant size checks no bound for the prefixes it holds; an exact
   region whose contents end at a constant offset that the range pins at
   both ends (`ends_exact`) skips the test of its end, which `frames_ok`
   justifies by keeping the window's length in that range. A region whose
   contents load no byte (`Plan.Scan.unread`: prefixes of no field the walk
   binds, and tests) leaves its size's bound to the check after it, as a span
-  does (f0bd4b6b): where the region fits, the walk is that of a checked
+  does: where the region fits, the walk is that of a checked
   region; where it runs past the window, its contents read nothing, so they
   reject or end at a constant position, and the check after the region
   rejects (`unread_reject`, `close_pending`).
@@ -94,18 +93,19 @@ built-in integer `*`, so an older one no longer checks them.
   that of a span whose bound holds. A tail reports no decision, so
   `make plans` has none of its own to justify; the decisions after one are
   justified from the state `bind_tail` leaves.
-- `Plan.Proof.region_start_ok` (b633f225): a region's start split into the
+- `Plan.Proof.region_start_ok`: a region's start split into the
   term of its position's sum and a constant (`Plan.Scan.region_start`)
   gives a base and a displacement that add up to the region's window, so
   each load at the displacement plus `k` from that base reads byte `k` of
   the window, the byte `exec` reads.
-- `Plan.Proof.negative_rejects` (bd97743d): a walk that starts with the
+- `Plan.Proof.negative_rejects`: a walk that starts with the
   check of a prefix of some bytes rejects a negative window length before
-  it reads, so the entry of a scan need not test `len < 0`. `frames_ok` in the invariant keeps every
+  it reads, so the entry of a scan need not test `len < 0`. `frames_ok` in
+  the invariant keeps every
   window inside the one around it and ending where the code after it
   resumes, so contents cannot borrow bytes from beyond their region, as a
   frame of `fold_frames` cannot from the next frame.
-- `Plan.Proof.o1_preserves`: with and without O1 and the shared words,
+- `Plan.Proof.o1_preserves`: with and without the bound rewrites and the shared words,
   the same answer.
 - Shared words (M5, `Plan.Proof.prefix_words`): each word
   `Wire_gen.Wide_loads.shared_words` keeps for a prefix lies in `[lo, hi]`, `lo` the
@@ -129,9 +129,9 @@ built-in integer `*`, so an older one no longer checks them.
   big-endian load, as `Lower_walk_terms.unsigned` writes it, equals the narrow
   big-endian load; `u16_be_low`, `u16_be_high`, `u16_le_low`, `u16_le_high`
   do the same for `Lower_walk_terms.u16_in_word`; `word_range` proves the range test
-  of c35f9b0e (`version = 4 && ihl >= 5` is the byte in `[0x45, 0x4f]`).
-- `Plan.Frames.cursor_loop`: the cursor loop of 73591041 visits the same
-  frames as the counted loop it replaced; `frames_in_buffer`: behind the
+  of the IPv4 header (`version = 4 && ihl >= 5` is the byte in `[0x45, 0x4f]`).
+- `Plan.Frames.cursor_loop`: the cursor loop visits the same frames as
+  a loop that counts them; `frames_in_buffer`: behind the
   frame guard each frame lies in the buffer and the cursor arithmetic stays
   in the native int; each frame is its own window, so a short frame cannot
   borrow bytes from the next.
@@ -140,13 +140,13 @@ built-in integer `*`, so an older one no longer checks them.
   buffer; its walk, from the bytes the loop gives it as known (none for a
   frame shorter than the leading fields, `frame_known`), accepts what the
   codec accepts in the frame and never faults; and every field the OxCaml
-  loop loads ahead of the walk (922e2bce) lies in that frame: none is
+  loop loads ahead of the walk lies in that frame: none is
   loaded in the loop over short frames, and each one loaded lies in the
   bytes the loop knows (`ahead_in`). `frame_walks_frames`: both branches
   walk the frames the counted loop did.
 - `Plan.Index.index_loop_correct`: the `_index` loop of a visitor's fold over an
-  index of frames, pipelined one frame deep and two frames an iteration
-  (#558), in a buffer no longer than `Sys.max_string_length`: each test
+  index of frames, pipelined one frame deep and two frames an iteration,
+  in a buffer no longer than `Sys.max_string_length`: each test
   reads an index below `n`; each frame's walk, knowing the leading bytes
   where the frame's test `base >= 0 && stop >= need && stop <= length - base`
   passed and through `_within` otherwise, answers what `_within`,
@@ -170,8 +170,8 @@ built-in integer `*`, so an older one no longer checks them.
   codec accepts from that position, binding the same values and `e`, never
   faulting. Its premises are that the case bound only variables the walk
   before it had not, which `wf` gives, and that the walk's ranges name only
-  variables it bound, which `inv` does not state (below). The model's `exec` still copies the code after a dispatch into
-  each case (`Copied`); `make plans` counts the joined dispatches, whose
+  variables it bound, which `inv` does not state (below). The model's
+  `exec` copies the code after a dispatch into each case; `make plans` counts the joined dispatches, whose
   checks after the join are tested from a variable position (above).
 - `Plan.Values`: a value of the 63-bit int held as an `int64` or
   `int64_u` is itself (`signed_of_int`); plain `add`, `sub` and `mul` of
@@ -187,7 +187,7 @@ built-in integer `*`, so an older one no longer checks them.
 - `Plan.Expr.range_sound`: a range the model gives an expression holds of
   its value, which stays in the native int. A quotient or a remainder
   (`quot`, `rem`) is OCaml's, rounded towards zero, and 0 where the divisor
-  is 0, as `Lower_walk_terms.unsigned_divide` writes it. Its range is `Wire_gen.Plan.range`'s: for
+  is 0, as `Lower_walk_terms.unsigned_divide` writes it. Its range is `Wire_gen.Ranges.range`'s: for
   a dividend that is not negative, `[lo / hi', hi / lo']` and
   `[0, min hi (hi' - 1)]` by a positive divisor, and `[0, hi]` by one that
   may be 0. A span whose size divides is then left to the next check, or
@@ -232,9 +232,9 @@ named below without their `Wire_gen.` prefix.
 | `checks_next`, `hoisted`, the `Gate` case | `Lower_walk.checks_next`, `Dispatch_tree.hoisted`, `Lower_walk.hoist` |
 | `end_range`, `size_range`, `bind_span` | `Lower_walk_leaves.end_range`, `Lower_walk_leaves.span` |
 | `region_range`, `ends_exact`, `region_start` | the `lo, hi` of `Lower_walk.region`, its test of where the contents end (`close`), `Lower_walk.region_start` |
-| `nonnegative`, `refine`, `range` | `Wire_gen.Plan.nonnegative_in`, `Wire_gen.Plan.refined`, `Wire_gen.Plan.range` / `corners` |
-| `quot`, `rem`, `divides_plain`, `Low` | `Lower_walk_terms.unsigned_divide`, its test of `Wire_gen.Plan.range`, `Lower_walk_terms.expr`'s casts |
-| `Plan.Sum` | `Wire_gen.Plan.sum_*` |
+| `nonnegative`, `refine`, `range` | `Wire_gen.Ranges.nonnegative_in`, `Wire_gen.Ranges.refined`, `Wire_gen.Ranges.range` / `corners` |
+| `quot`, `rem`, `divides_plain`, `Low` | `Lower_walk_terms.unsigned_divide`, its test of `Wire_gen.Ranges.range`, `Lower_walk_terms.expr`'s casts |
+| `Plan.Sum` | `Wire_gen.Ranges.sum_*` |
 | `ev` | the overflow tests `Print_ocaml` writes for an `Ir.Checked` operation; plain code where `fits` |
 | `Plan.Index`: `index_loop`, `next`, `known`, `known_u`, `within`, `unrolled` | `Lower_loops.index_main`, `index_next`, `index_known`, `_within`, `index_plain` |
 
@@ -250,8 +250,8 @@ named below without their `Wire_gen.` prefix.
   as `FStar.UInt` operations (`ocaml_*`) and proves the word extraction and
   `Wire_gen.Plan.word_range`'s `lor` on them.
 - A window is no longer than `Sys.max_string_length` (it lies in a
-  `Bytes`). The constant the emitter adds at generation time, `p.at +
-  need`, goes through `Wire_gen.Plan.extent` (1883d145), which stops at
+  `Bytes`). The constant the generator adds at generation time, `p.at +
+  need`, goes through `Wire_gen.Ranges.extent`, which stops at
   `Sys.max_string_length + 1`: where a run of prefixes needs more, the
   check rejects every frame, as the codec does, so a run needs no bound.
 - The top window lies in the buffer, so adding a window's base cannot
@@ -274,8 +274,8 @@ named below without their `Wire_gen.` prefix.
 
 - On entering a region the model clears the bounds a dispatch checked
   (`bounded`), and restores those of the window around on leaving it. The
-  emitter at b1f6f756 keeps them, which is the defect `region-bounded-leak`
-  replays; the model is the fix it proves.
+  code keeps them, each keyed by the limit of the window it checked
+  (`Lower_walk_leaves.span_key`), so none applies inside another window.
 
 ## What is not covered
 
@@ -289,7 +289,7 @@ named below without their `Wire_gen.` prefix.
 - That the walk's ranges name only variables it bound, the premise
   `join_correct` takes: `inv` does not carry it, so it is not proved of
   the state `exec` reaches before a dispatch.
-- `Wire_gen.Plan.nonnegative_in` beyond a range or a passed `a >= b`; products in
+- `Wire_gen.Ranges.nonnegative_in` beyond a range or a passed `a >= b`; products in
   ranges (the planner bounds them by their corners, the model does not).
 - That a walk reads a field loaded ahead of it from the variable the loop
   bound instead of loading it: `make plans` checks the loop loads the field
@@ -304,7 +304,7 @@ named below without their `Wire_gen.` prefix.
   the walk does not bind are dropped from it: `spec` reads such a field
   only to bind it, and `make plans` checks the walk's plan is well formed,
   so no node reads one, but the model does not state it.
-- `off > Bytes.length buf`, which bd97743d leaves to the first check: the
+- `off > Bytes.length buf`, which a scan leaves to its first check: the
   model assumes the top window lies in the buffer (above), which holds once
   that check passes with a length that is not negative.
 - Cuts into functions, the `bounded` key's textual form, OxCaml's unboxed
@@ -316,17 +316,17 @@ named below without their `Wire_gen.` prefix.
   keep the model's unsigned range; whether a
   run of optional fields always runs a case is not decided, both readings
   are walked.
-- Which divisions the emitter writes with no test of the divisor:
+- Which divisions the generator writes with no test of the divisor:
   `make plans` does not check that choice.
-  `divides_plain_ok` is the rule over the model's ranges; the emitter
-  decides on `Wire_gen.Plan.range`, which bounds more expressions. A quotient or
+  `divides_plain_ok` is the rule over the model's ranges; the generator
+  decides on `Wire_gen.Ranges.range`, which bounds more expressions. A quotient or
   a remainder with an operand that may be negative has no range in the
   model, and the 64-bit unsigned division of a value past the native int
   (`Lower_walk_terms.wide`) is not modelled.
 - That a `sizeof` is the constant 3D gives it (`Wire_gen.Plan.sizeof_this`): the
   plan holds the literal, and the differential tests compare it.
 - The int64 form of the step scanner (`Boxed`) runs `exec` over
-  mathematical integers: `Plan.Values` proves each operation the emitter
+  mathematical integers: `Plan.Values` proves each operation the generator
   writes holds the value `exec` computes, operation by operation, but
   `exec` is not run over patterns. The `int` form's sign extension on
   63 bits (`Sys.int_size - w`) and the overflow tests of a checked
@@ -344,9 +344,9 @@ named below without their `Wire_gen.` prefix.
 | 4da4e8ad | validate read fields after an overlong span unguarded | `fields-after-span.sed` on `Plan.Scan` | yes |
 | 57535e21 | a region's size walk read past the region's end | `Defect.RegionWalk` | yes |
 | 787089f1 | validate accepted a repeat's partial element | `Defect.RepeatBudget` | yes, outside the plan model |
-| bf2c2866 (O1 lane) | `Planner.sum_add` raises out of its handler | `Defect.SumConst` | yes |
+| bf2c2866 | `Planner.sum_add` raises out of its handler | `Defect.SumConst` | yes |
 | b1f6f756, fixed by 1883d145 | 33 nested variable-size codecs fuse into a prefix whose size wraps: no bound, a load far outside the buffer | `prefix-wrap.sed` with `Defect.PrefixWrap.Witness` | yes |
-| b1f6f756, fixed by 8902234a (#504) | a dispatch's hoisted bound, keyed by size and position, skips the check of a region of the same size at the same offset inside a case's region: a load past the buffer | `region-bounded-leak.sed` with `Defect.RegionBound.Witness`; `make plans` on the codec | yes |
+| b1f6f756, fixed by 8902234a | a dispatch's hoisted bound, keyed by size and position, skips the check of a region of the same size at the same offset inside a case's region: a load past the buffer | `region-bounded-leak.sed` with `Defect.RegionBound.Witness`; `make plans` on the codec | yes |
 
 The last three were found while writing the model. For `Defect.PrefixWrap`
 the scanner Wire_ocaml wrote for the codec accepted two bytes the codec
@@ -356,18 +356,18 @@ the window on the same plan, where the model's, with `extent`, rejects. For
 the region defect the scanner accepts six bytes the codec rejects and reads
 a 32-bit word whose last two bytes lie past the buffer; the witness checks
 the mutant's walk accepts the same plan where the codec's rejects, and
-`plans.exe Leak leak` reports the emitter's hoisted decision the model does
-not take, until #504 lands.
+`plans.exe Leak leak` reports the mutant's hoisted decision, which the
+model does not take.
 
 The plan model expresses the bound and arithmetic defects directly
-(4da4e8ad as a mutant of the emitter model itself). 6a0fce0b, 57535e21,
+(4da4e8ad as a mutant of the generator model itself). 6a0fce0b, 57535e21,
 e4be2c6f and e976e0cd are in the codec or in parts the model leaves out
 (field accessors, region windows, constraint arithmetic), so each replay
 states the property on the piece of model it needs. 787089f1 is a missing
 check rather than a bound or an overflow; the replay only compares accept
 sets of a repeat, which the plan model does not have. The fold_frames rule
-that a short frame cannot borrow bytes from the next came with the design
-(7b4a2aa7), not a fix, so it has no buggy version; `Plan.Frames` proves the
+that a short frame cannot borrow bytes from the next came with the design,
+not a fix, so it has no buggy version; `Plan.Frames` proves the
 current loop keeps it.
 
 The mutant `fields-after-span` keeps the bytes the frame check gave after a
@@ -392,10 +392,11 @@ and the fields loaded ahead in the loop over short frames too. Each makes
 `frame_walks_in` fail, and its witness runs the mutant: a frame of one byte
 walked knowing the two its prefix needs faults reading its field at 1; a
 field at 1 is loaded ahead of a frame of one byte at 0. Run against an
-emitter mutated to load each field eleven bytes past its offset, `make
+generator mutated to load each field eleven bytes past its offset, `make
 plans` reports the read-ahead of the packet stack and of two scan cases.
 
-The mutant `region-unread-loads` applies f0bd4b6b's rule to a region whose
+The mutant `region-unread-loads` applies the rule that leaves an unread region's bound to the check after
+it to a region whose
 contents load a byte, which then reads its fields past the window when the
 region runs past it: it makes `exec_spec` fail.
 
@@ -445,14 +446,12 @@ than the first zero byte ends makes `tail_size_le` fail. They are not past
 defects.
 
 The mutants `o1-drop-negative`, `o1-drop-wrap` and `o1-drop-unchecked`
-remove one premise each of the O1 rule that leaves a span's bound to the
+remove one premise each of the span rewrite that leaves a span's bound to the
 next check: the size is not negative (a size `a - 5` with `a = 0` moves the
 position back, and the next prefix reads before it), the end fits the
 native int (`p + n` wraps), and the next node checks bytes (a span before a
 where clause or the end of the plan is never bounded). Each makes
 `exec_spec` fail, so each premise is needed. They are not past defects.
 
-`make verify` takes a minute and a half of CPU on one core; `make
-defects` about fourteen, most of it the mutants, whose failing proofs run
-until Z3 gives up (`-j` runs them side by side); `make plans` a few
-seconds once `plans.exe` is built.
+`make defects` spends most of its time in the mutants, whose failing
+proofs run until Z3 gives up; `-j` runs them side by side.

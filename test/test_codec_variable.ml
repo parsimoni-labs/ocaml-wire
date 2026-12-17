@@ -4,8 +4,7 @@ open Wire
 open Test_helpers
 
 (* Field.repeat over a zeroterm element: a list of NUL-terminated strings
-   within a byte budget. Used to raise Failure at decode; now decodes and
-   projects through a synthesised element struct. *)
+   within a byte budget, projected through a synthesised element struct. *)
 type zt_rep = { zn : UInt16.t; names : string list }
 
 let zt_rep_codec =
@@ -31,9 +30,8 @@ let test_repeat_zeroterm_projection () =
     "zeroterm element wrapped in a struct" true
     (contains ~sub:"ZtElem names[:byte-size n]" out)
 
-(* Dynamic [Field.optional] over a variable-size inner. Group A: a byte array
-   sized by a prior field. The gate drives present/absent, and both round-trip
-   (absent consumes no bytes, present consumes the inner). *)
+(* A gated [Field.optional] over a variable-size inner. Group A: a byte array
+   sized by an earlier field. Absent and present both round-trip. *)
 type opt_var = { gate : UInt8.t; len : UInt8.t; body : string option }
 
 let opt_var_codec =
@@ -104,10 +102,9 @@ let test_optional_self_delimiting_codec () =
   Alcotest.(check int) "absent size" 1 n;
   Alcotest.(check (option string)) "absent desc" None d.desc
 
-(* A conditional group can carry its own length prefix and dependent list.
-   Keeping those fields in a sub-codec lets their expressions stay local to
-   the group, while a following payload remains in the parent codec. This is
-   the shape of an optional secondary header that declares its own length. *)
+(* An optional sub-codec carrying its own length prefix and dependent list,
+   as an optional secondary header does, with a payload after it in the
+   parent codec. *)
 type transfer_extensions = { items_len : UInt8.t; items : UInt8.t list }
 
 let transfer_extensions_codec =
@@ -183,9 +180,8 @@ let test_optional_length_prefixed_group () =
     "later fields stay in the parent" true
     (contains ~sub:"UINT8 data[:byte-size data_len]" out)
 
-(* Wire.array over a fixed byte_array element: a fixed-count list of n-byte
-   chunks (e.g. an array of IPv4 addresses). Used to project a double
-   [:byte-size]; the element is now emitted as bare bytes under the budget. *)
+(* Wire.array over a fixed byte_array element, as an array of IPv4
+   addresses: it projects to one [:byte-size] over bare bytes. *)
 type arr_chunks = { atag : UInt8.t; addrs : string list }
 
 let arr_chunks_codec =
@@ -213,11 +209,9 @@ let test_array_byte_array_projection () =
     "single byte-size on the array field" true
     (contains ~sub:"UINT8 addrs[:byte-size (3 * 4)]" out)
 
-(* A [rest_bytes] tail projects to [byte-size (total - sizeof(this))]. EverParse
-   cannot prove that subtraction non-underflowing on its own, so the projection
-   emits the guard [total >= sizeof(this)] as a refinement on the preceding
-   scalar field, which discharges it. Without the guard the schema fails
-   EverParse verification ("cannot verify u32 subtraction"). *)
+(* A [rest_bytes] tail projects to [byte-size (total - sizeof(this))], with
+   the guard [total >= sizeof(this)] on the preceding field so that EverParse
+   can prove the subtraction does not underflow. *)
 let rest_bytes_codec =
   let total = Param.input "msglen" uint16be in
   Codec.v "RestProj"
@@ -237,16 +231,12 @@ let test_rest_bytes_projection_guard () =
     "preceding field guards the subtraction" true
     (contains ~sub:"msglen >= sizeof (this)" out)
 
-(* A [Field.repeat] byte-budget comes from a length field, i.e. untrusted input.
-   A length larger than the buffer (or an offset overrun past it from a
-   preceding variable field) must fail with a clean error, not crash the
-   decoder with an out-of-range [Bytes.sub]. *)
+(* A [Field.repeat] budget longer than the buffer, or pushed past it by an
+   earlier variable field, is a decode error and never an exception. *)
 let f_rep_len = Field.v "len" uint16be
 
-(* An embedded sub-codec whose length field overruns the buffer leaves the
-   following field at an offset past the end; the trailing [all_zeros] then read
-   a negative-length span. This is the [(rep, all_zeros)] shape the composer
-   found. *)
+(* A sub-codec whose length field overruns the buffer puts the trailing
+   [all_zeros] at an offset past the end. *)
 let rep_subcodec =
   Codec.v "Rep"
     (fun n xs -> (n, xs))
@@ -279,15 +269,11 @@ let test_repeat_oversized_length_rejected () =
   Alcotest.(check bool)
     "length past buffer fails cleanly" true (decodes "\x00\x10abc")
 
-(* [View.check] never walks a record field by field the way decode does: it
-   reaches each field's bytes through that field's populate, at the offset the
-   layout computes. An overlong [Field.repeat] budget pushes every following
-   field past the end of the buffer, and the populate used to read there
-   unguarded. The trailing [all_zeros] keeps the record greedy, so the top-level
-   bounds check resolves the record's span to the whole buffer and lets it
-   through; the constrained fields make [validate] run the populate pass at all.
-   Shape and bytes come from the composer's [(rep:fsum,i8,uv3le,(bnd,i16,az))]
-   sample. *)
+(* [View.check] reaches each field through its populate, at the offset the
+   layout computes. An overlong [Field.repeat] budget pushes the following
+   fields past the end of the buffer; the trailing [all_zeros] makes the
+   record's span the whole buffer, so the field reads have to check their
+   bounds. The constrained fields make [View.check] run the populate pass. *)
 let validate_overrun_codec =
   let f_a = Field.v "a" uint8 in
   let f_b =
@@ -338,7 +324,7 @@ let validate_overrun_codec =
         (Field.v "tail" (codec tail) $ fun (_, _, _, z) -> z);
       ]
 
-(* The composer's sample: a 0xAA0F byte budget on a 64-byte buffer. *)
+(* A 0xAA0F byte budget on a 64-byte buffer. *)
 let validate_overrun_input =
   "\xaa\x0f\x9bFZ\x12\xef\x99\x05\xc5<\xac\xcfx\xd4Q\xfai\xf1RE\xb7S\xe6\xb0\xb8\xdfLjO\xbc\xc9\xfb\xf1\xf1\xc6\xa2\xcaS\xba\x0f\xda\x8e=/\xceC?\x8d\x0cG\x92%\xa1\xbc\xaf\xf6\x18\x9d\x90\x82:\xbd\xac"
 
@@ -357,11 +343,8 @@ let test_validate_overrun_field_offset () =
   | exception Invalid_argument m ->
       Alcotest.failf "decode crashed instead of failing cleanly: %s" m
 
-(* Assert a *located* end-of-input: the failure kind, the extent the field was
-   missing, and the offset it was missing it at. Checking only the exception
-   class would also pass for a blanket [Invalid_argument -> Parse_error]
-   wrapper around validate, which reports a garbage location; the offset is
-   what shows a real per-field guard ran, at the field that overran. *)
+(* An end-of-input at the field that overran: its offset, the bytes it needed
+   and the bytes the buffer had there. *)
 let check_located_eof name ~at ~expected ~got = function
   | Ok () -> Alcotest.failf "%s: accepted a buffer its own decoder rejects" name
   | Error (e : Error.t) -> (
@@ -372,9 +355,8 @@ let check_located_eof name ~at ~expected ~got = function
           Alcotest.(check int) (name ^ ": bytes the buffer had there") got g
       | k -> Alcotest.failf "%s: expected an eof, got %a" name Error.pp_kind k)
 
-(* Run a validate-style call and shape its outcome for [check_located_eof]. A
-   raw [Invalid_argument] is the crash under test, so it fails here rather than
-   being folded into a parse error. *)
+(* The outcome of a validate-style call for [check_located_eof]; a raised
+   [Invalid_argument] fails the test. *)
 let validating name f =
   match f () with
   | r -> Result.map ignore r
@@ -382,10 +364,8 @@ let validating name f =
       Alcotest.failf "%s: crashed instead of failing cleanly: %s" name m
 
 (* A variable-size sub-codec can move the fixed field after it past the end of
-   the buffer. A trailing greedy field then resolves the whole record's end
-   back to the buffer length, so the structural bounds check alone cannot see
-   the intermediate overrun. This is the composer's
-   [(u64le,optdyn,i32,az)] failure reduced to its essential layout. *)
+   the buffer, while a trailing greedy field makes the record's span the whole
+   buffer, so the record's bounds check does not see the overrun. *)
 let dynamic_subcodec_before_fixed =
   let f_gate = Field.v "gate" uint8 in
   let inner =
@@ -431,11 +411,9 @@ let test_decode_dynamic_field_past_end () =
   check_located_eof "decode" ~at:3 ~expected:4 ~got:2 (decoding buf);
   check_located_eof "validate" ~at:3 ~expected:4 ~got:2 (validate buf)
 
-(* [Wire.Private.validate_struct] runs the same populate-driven field pass as
-   [View.check] and needs the same per-field bounds check. [Data] is sized
-   by [Len], so a [Len] of 200 in a 5-byte buffer puts [V] at offset 201: the
-   first byte read off the end. The trailing greedy [Z] keeps the struct's span
-   resolvable, so nothing rejects the record before [V]'s read. *)
+(* [Wire.Private.validate_struct] runs the populate pass of [View.check]. A
+   [Len] of 200 in a 5-byte buffer puts [V] at offset 201, and the greedy [Z]
+   makes the struct's span the whole buffer. *)
 let validate_struct_overrun () =
   let module T = Wire.Private.Types in
   T.struct_ "Overrun"
@@ -452,17 +430,15 @@ let test_validate_struct_field_past_end () =
   let s = validate_struct_overrun () in
   let v = Wire.Private.validator_of_struct s in
   let buf = Bytes.of_string validate_struct_overrun_input in
-  (* [Data] is the field that overruns: it is declared 200 bytes at offset 1
-     and the buffer holds 4 from there. The fields after it sit at offsets the
-     overrun invented, so the failure belongs here rather than to [V] at 201. *)
+  (* [Data], 200 bytes at offset 1 with 4 left, is the field that overruns. *)
   check_located_eof "validate_struct" ~at:1 ~expected:200 ~got:4
     (validating "validate_struct" (fun () ->
          Wire.Private.validate_struct v buf 0))
 
-(* Unlike [View.check], [Wire.Private.validate_struct] has no whole-record bounds
-   check in front of the field pass, so even a statically placed field can be
-   read off the end: [B] sits at offset 1 in a 1-byte buffer. The constraint is
-   what makes the validator populate [B] at all. *)
+(* [Wire.Private.validate_struct] has no record bounds check before the field
+   pass, so a field at a constant offset can run off the end: [B] sits at
+   offset 1 in a 1-byte buffer. The constraint makes the validator populate
+   [B]. *)
 let validate_struct_short () =
   let module T = Wire.Private.Types in
   T.struct_ "Short"
@@ -478,12 +454,10 @@ let test_validate_struct_fixed_field_past_end () =
     (validating "validate_struct" (fun () ->
          Wire.Private.validate_struct v (Bytes.of_string "\x01") 0))
 
-(* An optional whose presence is a runtime expression has no wire size of its
-   own: an absent one occupies nothing. A present one occupies exactly the
-   inner's width, so its read needs the bounds check every other field's gets.
-   [data] is sized by [len], so a [len] of 200 in a 5-byte buffer puts [opt] at
-   offset 202, and [flag = 1] says it is there. The greedy [z] keeps the
-   record's span resolvable so the read is reached. *)
+(* A present optional gated at run time occupies its inner's width, and its
+   read is bounds-checked like any field's. A [len] of 200 in a 5-byte buffer
+   puts [opt] at offset 202, [flag = 1] makes it present, and the greedy [z]
+   makes the record's span the whole buffer. *)
 let validate_optional_codec =
   let f_flag = Field.v "flag" uint8 in
   let f_len = Field.v "len" uint8 in
@@ -502,15 +476,14 @@ let validate_optional_codec =
 
 let test_validate_present_optional_past_end () =
   let buf = Bytes.of_string "\x01\xc8\x00\x00\x00" in
-  (* The span before it is what overruns: 200 bytes declared at offset 2 with 3
-     in the buffer from there. [opt] would sit at 202, an offset the overrun
-     invented, so the failure belongs to the span. *)
+  (* The span before [opt], 200 bytes at offset 2 with 3 left, is the field
+     that overruns. *)
   check_located_eof "validate" ~at:2 ~expected:200 ~got:3
     (validating "validate" (fun () ->
          View.check validate_optional_codec buf ~off:0))
 
-(* [optional_or] gates its read on the same kind of runtime expression and has
-   the same hole. Same shape and same bytes as [validate_optional_codec]. *)
+(* The same shape and bytes as [validate_optional_codec], for
+   [optional_or]. *)
 let validate_optional_or_codec =
   let f_flag = Field.v "flag" uint8 in
   let f_len = Field.v "len" uint8 in
@@ -535,9 +508,8 @@ let test_validate_present_optional_or_past_end () =
     (validating "validate" (fun () ->
          View.check validate_optional_or_codec buf ~off:0))
 
-(* A [uint_var] of runtime width reads its bytes directly instead of through
-   the span reader every other variable-width field uses, so it needs that
-   reader's span check of its own. [len] is 7, so [v] claims bytes 1..8 of a
+(* A [uint_var] of run-time width reads its bytes without the span reader,
+   so it checks its span itself. [len] is 7, so [v] claims bytes 1..8 of a
    3-byte buffer. *)
 let validate_uint_var_codec =
   let f_len = Field.v "len" uint8 in
@@ -552,19 +524,14 @@ let validate_uint_var_codec =
 
 let test_validate_uint_var_past_end () =
   let buf = Bytes.of_string "\x07\x00\x00" in
-  (* The span check reports the 7 bytes the field asked for against the 2 the
-     buffer still had at offset 1, the way a truncated byte span does. *)
+  (* The 7 bytes the field asked for against the 2 left at offset 1. *)
   check_located_eof "validate" ~at:1 ~expected:7 ~got:2
     (validating "validate" (fun () ->
          View.check validate_uint_var_codec buf ~off:0))
 
-(* A [Field.repeat] consumes its byte budget exactly, so an 11-byte budget over
-   a 2-byte element is illegal however long the buffer is (here 64 bytes): the
-   budget does not split into whole elements. EverParse rejects the same frame
-   from the same schema, with a dedicated "list size not multiple" error, and so
-   does [Codec.decode]. [View.check] used to accept it: it reaches a field
-   only through that field's populate, and the repeat had none. Bytes are the
-   fuzz sample verbatim ([fuzz.exe -s 32582623701 -r 7500]). *)
+(* A [Field.repeat] consumes its byte budget exactly, so an 11-byte budget
+   over a 2-byte element is refused however long the buffer is, as EverParse
+   refuses it ("list size not multiple"). *)
 let repeat_odd_budget =
   "\x00\x0b\x1a\x15\x11\x9d\x47\x90\x0d\xcf\xbd\xa9\x80\xf5\x21\x27\x44\xad\x4d\xa6\xc1\xde\xd7\xf6\x1a\x42\x1a\x51\x9d\x9d\x57\x5c\x2c\x8c\x75\xa1\xba\xfb\xaf\xe3\xd7\xaa\x2b\x1d\x90\xfb\xce\x47\xf9\xa4\x4e\x46\xbe\x2a\xa1\xbb\x18\xfc\x72\xe2\x8e\x47\xf9\x41"
 
@@ -578,9 +545,8 @@ let repeat_budget_codec =
         (Field.repeat "items" ~size:(Field.ref f_total) uint16be $ fun xs -> xs);
       ]
 
-(* [repeat_seq] builds the same [Repeat] node with a different sequence builder,
-   so it shares the populate and the budget check; pinned here so a future split
-   of the two paths cannot fix one and leave the other. *)
+(* [repeat_seq] builds the same [Repeat] node with another sequence builder,
+   and checks its budget the same way. *)
 let repeat_seq_budget_codec =
   let f_total = Field.v "total" uint16be in
   Codec.v "RepSeqBudget"
@@ -597,8 +563,7 @@ let test_validate_repeat_partial_element () =
   let buf = Bytes.of_string repeat_odd_budget in
   let rejects name codec =
     (* The budget runs from offset 2 to 13 and leaves one byte at 12, where a
-       2-byte element needs two. Both sides must report that same spot: a fix
-       that made them agree on accepting would pass a bare "they agree" check. *)
+       2-byte element needs two. *)
     check_located_eof (name ^ " validate") ~at:12 ~expected:2 ~got:1
       (validating (name ^ " validate") (fun () -> View.check codec buf ~off:0));
     check_located_eof (name ^ " decode") ~at:12 ~expected:2 ~got:1
@@ -606,8 +571,7 @@ let test_validate_repeat_partial_element () =
   in
   rejects "repeat" repeat_budget_codec;
   rejects "repeat_seq" repeat_seq_budget_codec;
-  (* A budget that does split stays accepted on both sides: what is rejected is
-     the partial element, not every repeat. *)
+  (* A budget that splits into whole elements is accepted. *)
   let whole =
     Bytes.of_string ("\x00\x0a" ^ String.sub repeat_odd_budget 2 10)
   in
@@ -627,10 +591,8 @@ let test_validate_repeat_partial_element () =
   accepts "repeat" repeat_budget_codec;
   accepts "repeat_seq" repeat_seq_budget_codec
 
-(* The same truncation read at a nonzero base. [expected] and [got] are byte
-   counts, so they say the same thing wherever the frame sits; only [at] moves.
-   Reporting buffer positions instead made both of them grow with the base, and
-   made [got] equal [expected] on a failure that says the input ran out. *)
+(* The same truncation at a nonzero base: [expected] and [got] are byte
+   counts, the same wherever the frame sits, and only [at] moves. *)
 let test_eof_counts_are_base_invariant () =
   let pad = 8 in
   let buf = Bytes.of_string (String.make pad '\xee' ^ "\x07\x00\x00") in
@@ -638,11 +600,9 @@ let test_eof_counts_are_base_invariant () =
     (validating "validate at base 8" (fun () ->
          View.check validate_uint_var_codec buf ~off:pad))
 
-(* A byte_slice whose resolved size goes negative (here a [Sub] on an untrusted
-   length field) must fail cleanly: [make_or_eod] would otherwise raise a raw
-   [Invalid_argument] that escapes the decode result. A large variable field
-   ahead of it keeps the framing past the top-level bounds check, so the negative
-   size reaches the slice read. *)
+(* A byte_slice whose size, a [Sub] on a length field, comes out negative is a
+   decode error. A large variable field ahead of it gets the record past its
+   bounds check, so the negative size reaches the slice read. *)
 let test_byte_slice_negative_size () =
   let f_l = Field.v "l" uint8 in
   let f_n = Field.v "n" uint8 in
@@ -825,9 +785,8 @@ let refusal what f =
   | _ -> Alcotest.failf "%s accepted the record" what
   | exception Invalid_argument msg -> msg
 
-(* [Codec.size] holds a repeat to the byte budget its length field declares, as
-   [Codec.encode] does. Summing the elements instead answers a size for a record
-   that encode refuses, and a caller allocates for bytes never written. *)
+(* [Codec.size] holds a repeat to the byte budget its length field declares,
+   as [Codec.encode] does. *)
 let budget_repeat_codec =
   let f_len = Field.v "len" uint8 in
   let f_items = Field.repeat "items" ~size:(Field.ref f_len) uint8 in
@@ -849,9 +808,8 @@ let test_size_holds_repeat_budget () =
     (Codec.size budget_repeat_codec (UInt8.v 3, items))
 
 (* A nested element is read, written and measured inside its region, with no
-   record around it, so a size it reads from a field has nothing to answer it:
-   decode, encode and [Codec.size] each failed on these in their own way. The
-   codec refuses them when it is built, naming the field and the element. *)
+   record around it, so it cannot take a size from a field: the codec refuses
+   it when it is built, naming the field and the element. *)
 let test_nested_element_sized_by_a_field () =
   let f_n = Field.v "n" uint8 in
   let refused combinator typ =
@@ -876,9 +834,8 @@ let test_nested_element_sized_by_a_field () =
   refused "byte_slice" (nested ~size:(int 8) (byte_slice ~size:n));
   refused "uint_var" (nested ~size:(int 4) (uint_var n))
 
-(* An array reads a literal count. One counted by a field was refused deep in
-   the compiler with a message naming none of the codec, the field or the
-   reason; the codec now refuses it by name, and the remedy it names holds. *)
+(* An array reads a literal count. One counted by a field is refused when the
+   codec is built, naming the field and [Field.repeat], which works. *)
 let test_array_counted_by_a_field () =
   let f_n = Field.v "n" uint8 in
   let msg =

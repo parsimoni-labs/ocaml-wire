@@ -294,11 +294,10 @@ type encoding = {
       (* byte [index] of the window is the 8-bit [byte] *)
 }
 
-(* EverParse 2026's encoding of a field whose type is a struct of one field
+(* EverParse's encoding of a field whose type is a struct of one field
    applies [after-state] to that struct's parser, which already returns a
-   state, so Z3 refuses the script. The commands are read with that
-   [after-state] dropped, which is what the encoding of any other struct
-   reference does. *)
+   state, so Z3 refuses the script. That [after-state] is dropped, as the
+   encoding of any other struct reference has none. *)
 let repair commands =
   let states =
     List.filter_map
@@ -340,9 +339,6 @@ let bitvectors text =
           (w - 8) byte);
   }
 
-(* The encoding as EverParse states it, on integers, but for its two
-   quantified axioms and the recursion of [pow-2], whose every call has a
-   constant amount below 65: a table, and an uninterpreted value above. *)
 (* [2 * d], for a decimal [d]: [2^64] does not fit an [int64]. *)
 let double d =
   let carry, digits =
@@ -364,6 +360,9 @@ let pow2_table () =
   "(declare-fun pow-2-big (Int) Int)\n(define-fun pow-2 ((amount Int)) Int "
   ^ table 0 "1" ^ ")"
 
+(* The encoding as EverParse states it, on integers, but for its two
+   quantified axioms and the recursion of [pow-2], whose every call has a
+   constant amount below 65: a table, and an uninterpreted value above. *)
 let integers text =
   let commands =
     parse_sexps text |> repair

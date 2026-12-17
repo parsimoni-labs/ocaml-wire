@@ -41,8 +41,7 @@ let test_oxcaml () =
     (fun s -> Alcotest.(check bool) ("no " ^ s) false (contains src s))
     [ "check'"; "refused" ];
   (* The walk of a record with checks answers an [int] and is checked to
-     allocate nothing, as the emitter's [is_valid] was; a write checks what
-     it wrote with it. *)
+     allocate nothing; a write checks what it wrote with it. *)
   let checked = ml ~target:`OxCaml Schemas.checked in
   List.iter
     (fun s -> Alcotest.(check bool) s true (contains checked s))
@@ -117,11 +116,10 @@ let test_simd () =
   | exception Invalid_argument m ->
       Alcotest.(check bool) m true (contains m "OxCaml")
 
-(* The interface states the public API and hides the rest. The one for the
-   default target is OCaml that js_of_ocaml and wasm_of_ocaml read; the one
-   for OxCaml states the modes and the allocation checks. Compiling the
-   generated modules checks each against its implementation; this checks what
-   the text promises. *)
+(* The interface states the public API and hides the rest: for the default
+   target in OCaml that js_of_ocaml and wasm_of_ocaml read, for OxCaml with
+   the modes and the allocation checks. The build checks it against the
+   implementation; this test checks what its text promises. *)
 let test_interfaces () =
   let stock = mli Schemas.checked
   and ox = mli ~target:`OxCaml Schemas.checked in

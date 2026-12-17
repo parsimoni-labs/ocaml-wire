@@ -1,24 +1,17 @@
-(* Shared bitfield utilities for wire.ml and codec.ml *)
-
 open Types
 
 let byte_size = function U8 -> 1 | U16 _ -> 2 | U32 _ -> 4
 let total_bits = function U8 -> 8 | U16 _ -> 16 | U32 _ -> 32
 let equal = Types.equal_bitfield_base
 
-(* The word helpers below reach their bytes with [Unchecked.u8] and write a
-   u32 as two halves, so a caller whose offset is not already known to be in
-   the buffer checks the whole span with this first: the decoders have checked
-   the frame's extent before they read a word, but [View.set] may be
-   given a field of another codec of the same record type, which lies past the
-   frame its view was checked in. Raises what [Bytes.get_uint8] raises, so a bitfield
-   accessor refuses a short buffer the same way whatever its base. *)
+(* A field accessor checks the span first: [View.set] may be given a field of
+   another codec of the same record type, past the frame its view was checked
+   in. *)
 let[@inline always] check_word buf off n =
   if off < 0 || off > Bytes.length buf - n then
     invalid_arg "index out of bounds"
 
-(* Fast word reads -- avoid Bytes.get_int32_be which goes through Int32
-   boxing/unboxing and byte-by-byte assembly on ARM64. *)
+(* Word reads without the [int32] boxing of [Bytes.get_int32_be]. *)
 let[@inline always] u16_le buf off =
   Unchecked.u8 buf off lor (Unchecked.u8 buf (off + 1) lsl 8)
 
@@ -37,12 +30,10 @@ let[@inline always] u32_be buf off =
   lor (Unchecked.u8 buf (off + 2) lsl 8)
   lor Unchecked.u8 buf (off + 3)
 
-(* A bitfield word is a bag of bits manipulated in the native [int], never a
-   uint32 field value, so these stay [int]-based rather than going through
-   [UInt32]/[Optint]. On a host whose native [int] is narrower than 32 bits a
-   U32 word does not fit the int: the halves-based field accessors below keep
-   every intermediate under 31 bits, and the [bits] constructor caps a field's
-   width at [Sys.int_size - 1] there, so no extracted value overflows. *)
+(* A bitfield word is a native [int]. Where [int] is narrower than 32 bits, the
+   halves-based accessors below keep every intermediate under 31 bits and
+   [bits] caps a field's width at [Sys.int_size - 1], so no extracted value
+   overflows. *)
 let int_holds_u32 = Sys.int_size > 32
 
 let[@inline always] set_u32_le buf off v =

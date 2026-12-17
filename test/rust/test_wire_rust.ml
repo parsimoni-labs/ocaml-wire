@@ -1,6 +1,6 @@
-(* What Wire_rust accepts, refuses and names. The code it writes is compiled
-   and compared with the codec by the Rust lane of the differential fuzzer
-   (fuzz/diff/rust), and compiled here without std when BUILD_RUST=1. *)
+(* What Wire_rust accepts, refuses and names. The code it writes is compared
+   with the codec by the differential fuzzer in fuzz/diff/rust, and compiled
+   here without std when BUILD_RUST=1. *)
 
 open Wire
 open Rust_src

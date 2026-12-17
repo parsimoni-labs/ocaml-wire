@@ -1,10 +1,7 @@
 (* The F* Wire_fstar proves and the OCaml Wire_ocaml runs are printed from
-   one code tree: the one {!Wire_gen.ir} lowers from the [Wire_gen.t] that
-   [Wire_ocaml.v] holds, which [Wire_fstar.files] lowers too. Each codec of
-   the corpus is lowered again from that [Wire_gen.t], for each target, and
-   [Wire_ocaml.to_ml] must print that very tree: a module printed from
-   anything else, or a lowering that answers another tree the second time,
-   shows here. *)
+   one code tree, the one [Wire_gen.ir] lowers from the [Wire_gen.t] that
+   [Wire_ocaml.v] holds. Each codec of the corpus is lowered again for each
+   target, and [Wire_ocaml.to_ml] must print that same tree. *)
 
 type codec = Codec : string * 'a Wire.Codec.t -> codec
 

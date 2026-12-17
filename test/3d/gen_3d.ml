@@ -126,13 +126,12 @@ let () =
   gen_struct "SpacePacket" Space.packet_struct;
   gen_struct "TMFrame" Space.tm_frame_struct;
 
-  (* Net schemas -- also exercises all_schemas and all_structs *)
+  (* Net schemas *)
   List.iter (fun s -> gen_struct (struct_name s) s) Net.all_structs;
   assert (List.length Net.all_schemas = List.length Net.all_structs);
 
-  (* Documentation specs: a protocol family in one FFI-free [.3d] (see
-     [Wire.Everparse.project]). The [3d] alias batch-compiles these to pure C, so
-     the validator-only projection is verified end to end. *)
+  (* Standalone specs: one FFI-free [.3d] per protocol family, which the [3d]
+     alias compiles to C. *)
   List.iter
     (fun (name, ts) ->
       Wire.Everparse.write ~mode:(`Standalone name) ~outdir:"." ts)

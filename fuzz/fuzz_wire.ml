@@ -1,19 +1,8 @@
-(** Fuzz tests for the Wire library, driven entirely by {!Fuzz_gen}.
-
-    Every codec in the canonical {!Fuzz_gen.registry} is exercised on the OCaml
-    codec round-trip, validation, and crash-safety paths
-    ({!Fuzz_gen.test_cases}); direct entry points are sampled from that same
-    registry ({!Fuzz_gen.entry_point_cases}); [Action.abort] is reject-only;
-    {!Fuzz_gen.sized_cases} covers cross-field sizes, {!Fuzz_gen.nested_cases}
-    covers arbitrary compositions no curated list enumerates, and
-    {!Fuzz_gen.invariant_cases} keeps the shared generator vocabulary aligned
-    with the Wire API. There are no hand-written per-type cases outside that
-    infrastructure: the registry is the single source. *)
+(** Fuzz tests for the Wire library: the cases {!Fuzz_gen} builds over
+    {!Fuzz_gen.registry} and over nested compositions of its codecs. *)
 
 open Fuzz_gen
 
-(* Positive round-trip plus random / adversarial crash-safety for every
-   combinator in the registry. *)
 let registry_tests () =
   List.concat_map (fun (name, Pack g) -> test_cases name g) registry
 
@@ -22,10 +11,9 @@ let nested_tests () =
   @ nested_cases "nested(d3)" 3
   @ nested_cases "nested(d4)" 4
 
-(* [View.check] and [Codec.decode] must agree on which bytes are valid. A
-   check that reaches one and not the other leaves a caller reading fields it
-   never checked, and the differential lane cannot see it: its OCaml side is
-   [Codec.decode], so it never runs the gate. *)
+(* [View.check] and [Codec.decode] must accept the same bytes, or a caller
+   reads fields that were never checked; the differential tests run only
+   [Codec.decode]. *)
 let check_agrees_tests () =
   check_agrees_cases "check_agrees(d2)" 2
   @ check_agrees_cases "check_agrees(d3)" 3

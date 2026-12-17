@@ -480,12 +480,8 @@ let same_answers ?stop ~answer ~z3 ~timeout ~jobs ctx (entry : entry) id =
   in
   solve_all ?stop ~z3 ~timeout ~jobs ~keep:false jobs_
 
-(* [classify ~walk entry id] disables the check [id] and asks whether every
-   read stays in the buffer and in the window and no input raises, then
-   whether every answer stays the answer of the code with the check. The
-   code with every check answers as the specification (the equivalence
-   lane proves it), so an unchanged answer is the specification's. The
-   first refutation decides. *)
+(* The code with every check answers as the specification (the equivalence
+   query proves it), so an unchanged answer is the specification's. *)
 let classify ~z3 ~timeout ~jobs ~walk (entry : entry) (check : Symex.check) =
   let id = check.id in
   let stop _ _ = true in

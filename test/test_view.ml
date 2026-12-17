@@ -361,8 +361,8 @@ let w_outer =
         Field.v "i" (codec w_inner) $ snd;
       ]
 
-(* The composition the fuzzer refused it on: a bitpack in a region, then a
-   record of eight scalars whose seventh holds 243 where it allows 200. *)
+(* A bitpack in a region, then a record of eight scalars whose seventh holds
+   243 where its constraint allows 200. *)
 let w_pack =
   let a = Field.v "a" (bits ~bit_order:Msb_first ~width:5 U8) in
   let b = Field.v "b" (bits ~bit_order:Msb_first ~width:5 U8) in
@@ -547,8 +547,8 @@ let test_get_sub_record_after_write () =
     "a record its check refuses: each field its zero" 0
     (UInt8.to_int (View.get v held))
 
-(* A map's decode is the program's: what it raises on a value bytes written
-   after the check hold is its own, not a read that left the buffer. *)
+(* What a map's [decode] raises on bytes written after the check comes from
+   the map, not from a read past the buffer. *)
 let f_n = Field.v "n" uint8
 let f_span = Field.v "span" (byte_array ~size:(Field.ref f_n))
 

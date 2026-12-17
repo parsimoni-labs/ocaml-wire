@@ -4,7 +4,7 @@ open Wire
 
 let alt name t = Asn1.alternative name t ~inject:Fun.id ~project:Option.some
 
-(* -- The running example of docs/asn1.md: RFC 5280 SubjectPublicKeyInfo -- *)
+(* The running example of docs/asn1.md: RFC 5280 SubjectPublicKeyInfo *)
 
 type params = Null | Curve of Asn1.Oid.t | Absent
 type alg = { oid : Asn1.Oid.t; params : params }
@@ -42,7 +42,7 @@ let spki =
     (fun alg key -> { alg; key })
     Codec.[ (f_alg $ fun s -> s.alg); (f_key $ fun s -> s.key) ]
 
-(* -- Every construct of docs/asn1.md, "Constructs and their projections" -- *)
+(* Every construct of docs/asn1.md, "Constructs and their projections" *)
 
 type prims = {
   flag : bool;
@@ -341,7 +341,7 @@ let constructs =
         (kept $ fun (_, _, _, _, _, _, _, _, i) -> i);
       ]
 
-(* -- Roots and names -- *)
+(* Roots and names *)
 
 (* A root that is not a SEQUENCE or SET is assigned to the module's name. *)
 let names = Asn1.sequence_of ~non_empty:true Asn1.utf8_string
@@ -381,7 +381,7 @@ let clash =
         (end_ $ fun (_, _, _, _, _, _, g) -> g);
       ]
 
-(* -- EverParse's X509Lite (share/everparse/tests/asn1/tool/X509Lite.asn) -- *)
+(* EverParse's X509Lite (share/everparse/tests/asn1/tool/X509Lite.asn) *)
 
 let sha256_with_rsa = Asn1.Oid.(base 1 2 <|| [ 840; 113549; 1; 1; 11 ])
 let ecdsa_with_sha256 = Asn1.Oid.(base 1 2 <|| [ 840; 10045; 4; 3; 2 ])
@@ -467,12 +467,9 @@ let x509lite =
         (sig_ $ fun (_, _, c) -> c);
       ]
 
-(* -- The six universal types everparse-asn1 adds to X.680's usual ones --
-
-   Each time and IRI is a DEFAULT, so that its literal is printed:
-   everparse-asn1 reads DATE, TIME-OF-DAY and DATE-TIME literals in the
-   extended format and checks them in F* (README:431-434). A RELATIVE-OID has
-   no literal and is required. *)
+(* The six universal types everparse-asn1 adds to X.680's usual ones. Each time
+   and IRI is a DEFAULT so that its literal is printed, and everparse-asn1
+   checks the literal in F*. A RELATIVE-OID has no literal. *)
 
 type times = {
   day : string;
@@ -505,7 +502,7 @@ let times =
         (rel $ fun r -> r.rel);
       ]
 
-(* -- DER and binary codecs nested in each other -- *)
+(* DER and binary codecs nested in each other *)
 
 (* A binary record holding a DER SubjectPublicKeyInfo, under its length. *)
 type framed = UInt16.t * spki

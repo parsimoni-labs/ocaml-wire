@@ -59,13 +59,10 @@ let struct_returns_slice s =
     (fun (Field { field_typ; _ }) -> typ_returns_slice field_typ)
     s.fields
 
-(* IEEE 754 predicates compile to bit-mask checks over the float's bit
-   pattern, which [build_populate] stores for float fields: a float32's in
-   the int slot (its 31 low bits carry the whole exponent and mantissa on any
-   platform), a float64's in the int64 slot, where the exponent bits 52-62
-   stay exact even on a narrow-int platform. Both produce the same
-   [(v >> N) & M] / [== M] checks on wire's OCaml decoder and EverParse's
-   verified C decoder. *)
+(* An IEEE 754 predicate is a bit-mask check over the float's bit pattern,
+   which [build_populate] stores in the int slot for a float32 (its 31 low bits
+   hold the exponent and mantissa) and in the int64 slot for a float64. The
+   OCaml decoder and the EverParse C validator run the same check. *)
 
 let is_float64 fn f =
   match Field.typ f with

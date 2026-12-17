@@ -39,7 +39,8 @@ type 'a expr = 'a Types.expr
 (** The type for expressions of values ['a]. *)
 
 (** The type for the base words of {!bits}: a byte, a 16-bit or a 32-bit word,
-    little-endian or, with the [be] suffix, big-endian. *)
+    little-endian or, with the [be] suffix, big-endian. The bits of a base word
+    are numbered from 0, the least significant. *)
 type bitfield = U8 | U16 | U16be | U32 | U32be
 
 (** The type for the end of a base word the first declared bitfield occupies.
@@ -499,9 +500,6 @@ module Field : sig
       payloads: they only project to 3D as the top of a struct field, never as a
       nested type. *)
 
-  (* No [?where]: EverParse refines no field whose presence the bytes decide.
-     Constrain a field of [t] instead. *)
-
   val optional :
     string -> ?action:Action.t -> present:bool expr -> 'a typ -> 'a option t
   (** [optional name ~present t] is a field present iff [present] evaluates to
@@ -546,8 +544,6 @@ module Field : sig
     'a t
   (** [optional_or name ~present ~default t] is a field that decodes to the
       inner value when [present], or [default] when absent. *)
-
-  (* No [?where]: EverParse refines no list. *)
 
   val repeat :
     string -> ?action:Action.t -> size:int expr -> 'a typ -> 'a list t
@@ -1269,8 +1265,7 @@ module View : sig
 
   (* The visitor takes the fields positionally, in the order of the list,
      as the constructor of [Codec.v] takes them: the list is a value, and
-     cannot carry labels. The generated fold labels them
-     (docs/execution.md). *)
+     cannot carry labels. The generated fold labels them. *)
 
   val fold :
     ?env:Param.env ->
@@ -2065,10 +2060,12 @@ module Private : sig
     (** [int_of t v] is the value [v] of type [t] as an [int], [None] when it
         does not fit. *)
 
-    val int_of_exn : 'a Types.typ -> 'a -> int
-    (** [int_of_exn t v] is like {!val-int_of} but raises the parse error of
-        {!Error.constructor-Value_out_of_range} where [v] does not fit, and
-        [Invalid_argument] where [t] has no integer value. *)
+    val to_int : 'a Types.typ -> 'a -> int
+    (** [to_int t v] is like {!val-int_of} but returns the [int] itself. A value
+        that does not fit stops at the parse error
+        {!Error.constructor-Value_out_of_range}.
+
+        @raise Invalid_argument if [t] has no integer value. *)
   end
 
   module Expr_compiler = Expr_compiler

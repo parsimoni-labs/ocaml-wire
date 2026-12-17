@@ -2,10 +2,8 @@
 
    bench.exe inputs DIR PACKETS FRAMES MESSAGES
                               writes the inputs of bench/routing,
-                              bench/gateway and bench/itch, with their
-                              generators, to DIR/routing.bin (PACKETS space
-                              packets), DIR/gateway.bin (FRAMES TM frames) and
-                              DIR/itch.bin (MESSAGES ITCH messages), and links
+                              bench/gateway and bench/itch to DIR/routing.bin,
+                              DIR/gateway.bin and DIR/itch.bin, and links
                               DIR/frame_loss.bin to DIR/gateway.bin
    bench.exe run FILE ITEMS RUNS [ROW | --list]
                               runs the workload FILE names on its ITEMS items,
@@ -18,16 +16,10 @@
                               it reads, has none
    bench.exe report FILE...   prints the RESULT lines of each FILE as tables
 
-   The [Wire.Codec] rows run the workload its benchmark times:
-   [Routing_workload.route], [Gateway_workload.checksum] and
-   [Gateway_workload.frame_loss], [Itch_workload.drain], and on the writing
-   side [Routing_workload.restamp] and [Gateway_workload.frame]; frame loss
-   writes nothing. The [wire.ocaml] rows run the same application
-   logic over the OCaml Wire_ocaml generates from the same codecs, and
-   cargo/src/main.rs over the Rust Wire_rust generates and over released
-   crates; every row must give the same result. A writing row's result is the
-   FNV-1a hash of the buffer it writes. The itch rows also print the latency of
-   each message ([Bench_lib.measure_latency]). *)
+   The [Wire.Codec] rows run the workload its own benchmark times, the
+   [wire.ocaml] rows the same logic over the generated OCaml, and
+   cargo/src/main.rs the Rust rows; every row must give the same result. A
+   writing row's result is the FNV-1a hash of the buffer it writes. *)
 
 let write file b =
   Out_channel.with_open_bin file (fun oc -> Out_channel.output_bytes oc b)
@@ -43,11 +35,7 @@ let inputs dir ~packets ~frames ~messages =
   Unix.symlink "gateway.bin" loss;
   write (Filename.concat dir "itch.bin") (Itch_workload.generate messages)
 
-(* {1 The application logic over the generated OCaml}
-
-   The loops of the workloads, as cargo/src/main.rs writes them in Rust, over
-   the modules Wire_ocaml generates, as a user of those modules writes them,
-   the same source on OCaml and on OxCaml. *)
+(* {1 The application logic over the generated OCaml} *)
 
 (* dune generates for the OxCaml target on an OxCaml compiler. *)
 let generated =

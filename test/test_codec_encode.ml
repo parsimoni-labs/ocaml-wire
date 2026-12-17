@@ -4,8 +4,8 @@ open Wire
 open Wire.Private.Everparse.Raw
 open Test_helpers
 
-(* A fixed-size byte field is exact: a value whose length differs from the
-   declared size is a caller error, not something to truncate or zero-pad. *)
+(* Encode refuses a value of a fixed-size byte field whose length differs from
+   the declared size, rather than truncate or pad it. *)
 let expect_exact_byte_error label ~expected ~actual f =
   match f () with
   | () -> Alcotest.failf "%s: expected an exact-size error" label
@@ -85,9 +85,7 @@ let test_exact_byte_field_expression_size () =
   Codec.encode exact_vb_codec (UInt8.v 4, "abcd") buf ~off:0;
   Alcotest.(check string) "exact string" "\x04abcd" (Bytes.sub_string buf 0 5)
 
-(* Full-record encoding is deliberately non-transactional: a late refusal does
-   not roll back fields already written. Callers that catch the exception must
-   discard the destination instead of retrying from its contents. *)
+(* A late refusal leaves the fields already written in the buffer. *)
 let test_encode_failure_leaves_partial_record () =
   let buf = Bytes.make 6 '\xcc' in
   expect_exact_byte_error "late byte_array" ~expected:4 ~actual:2 (fun () ->
@@ -96,11 +94,9 @@ let test_encode_failure_leaves_partial_record () =
     "earlier field remains written" "\x04\xcc\xcc\xcc\xcc\xcc"
     (Bytes.to_string buf)
 
-(* Encode must not emit a value its own decoder rejects: a refinement the
-   decoder enforces (enum membership, all-zero padding, a per-byte span
-   predicate, a where cond) has to gate encode too, or the record ships bytes
-   that fail to read back. Each case pins the bytes on the accepted value and
-   the [Invalid_argument] on the rejected one, and confirms decode agrees. *)
+(* Encode refuses with [Invalid_argument] a value decode would refuse (enum
+   membership, all-zero padding, a per-byte predicate, a [~where]), and writes
+   the bytes of one it accepts. *)
 let expect_encode_rejects label ~names f =
   match f () with
   | () -> Alcotest.failf "%s: encode accepted a value decode rejects" label
@@ -133,16 +129,13 @@ let test_encode_rejects_unlisted_enum () =
   expect_decode_rejects "closed enum" closed_enum_codec "\099";
   Codec.encode closed_enum_codec (UInt8.v 2) buf ~off:0;
   Alcotest.(check string) "listed value" "\002" (Bytes.to_string buf);
-  (* An open enum documents its codes without restricting them, so encode
-     stays permissive exactly where decode does. *)
+  (* An open enum does not restrict its codes, on encode as on decode. *)
   Codec.encode open_enum_codec (UInt8.v 99) buf ~off:0;
   Alcotest.(check string) "open enum" "\099" (Bytes.to_string buf)
 
-(* The compiled codec reaches an enum / lookup / variants / bit field through
-   its own readers, writers and staged accessors, none of which the typ-level
-   [decode_typ] path shares. A base whose OCaml carrier is not [int] --
-   [uint32], [int32] -- must travel all of them: the integer the refinement is
-   compiled against is the only thing these combinators take from their base. *)
+(* An enum, a lookup, variants and a bit field over a base whose carrier is
+   not [int] ([uint32], [int32]) decode and encode through a codec's readers,
+   writers and accessors, which [decode_typ] does not use. *)
 let carrier_enum_field =
   Codec.(Field.v "E" (enum "Code32" [ ("A", 1); ("B", 2) ] uint32be) $ Fun.id)
 
@@ -218,10 +211,9 @@ let test_lookup_and_bit_over_carrier_base () =
   Codec.encode carrier_bit_codec false buf ~off:0;
   Alcotest.(check string) "bit encode" "\x00\x00\x00\x00" (Bytes.to_string buf)
 
-(* An enum over a little-endian [uint32] keeps its named 3D type, exactly as one
-   over [uint8] does; over the big-endian base it falls back to the membership
-   refinement EverParse can type. Both must project, or the widened base would
-   ship an OCaml-only feature. *)
+(* An enum over a little-endian [uint32] projects to a named 3D type, as one
+   over [uint8] does; over the big-endian base it projects to a membership
+   refinement. *)
 let test_enum_over_carrier_base_projects () =
   let le = enum "Code32le" [ ("A", 1); ("B", 2) ] uint32 in
   let out =
@@ -296,11 +288,8 @@ let expect_per_byte label ~at = function
       Alcotest.failf "%s: expected a per-byte refusal, got %a" label Error.pp e
   | Ok () -> Alcotest.failf "%s: accepted a byte violating the refinement" label
 
-(* The refinement belongs to the span itself, so the compiled reader has to
-   apply it: a [Codec.decode] more permissive than [decode_typ] is also more
-   permissive than the EverParse validator built from the same schema, and
-   [View.check] is the gate a caller runs before reading untrusted bytes
-   zero-copy. *)
+(* A per-byte refinement belongs to the span, so [Codec.decode],
+   [View.check] and [decode_typ] all refuse a byte that breaks it. *)
 let test_decode_rejects_refined_byte () =
   expect_per_byte "decode" ~at:1
     (Result.map ignore
@@ -311,11 +300,9 @@ let test_decode_rejects_refined_byte () =
        (Codec.decode per_byte_var_codec (Bytes.of_string "\002a\xff") ~off:0));
   expect_per_byte "validate var" ~at:2
     (validate_result per_byte_var_codec "\002a\xff");
-  (* A view is made only of a record its check accepts. *)
   Alcotest.(check bool)
     "check" false
     (accepts per_byte_codec (Bytes.of_string "a\xffb") 0);
-  (* The direct parser has always rejected this; it must keep doing so. *)
   match decode_typ per_byte_typ "a\xffb" with
   | Error { Error.kind = Constraint_failed { which = Per_byte; _ }; at; _ } ->
       Alcotest.(check int) "decode_typ offset" 1 at
@@ -335,9 +322,7 @@ let test_decode_accepts_conforming_refined_byte () =
     "get" "abc"
     ((reader per_byte_codec per_byte_cf) (Bytes.of_string "abc") 0)
 
-(* The fuzz harness holds [decode] and [validate] to the same verdict; pin that
-   here against the verdict the refinement calls for, so a later change can
-   neither drop the check nor move one path without the other. *)
+(* [decode] and [validate] give the verdict the refinement calls for. *)
 let test_refined_byte_decode_validate_agree () =
   List.iter
     (fun (s, accept) ->
@@ -456,13 +441,9 @@ let test_set_nested_record_rejected () =
   | Ok () -> Alcotest.fail "set a record its own constraint refuses");
   Alcotest.(check string) "buffer unchanged" "\003\007" (Bytes.to_string buf)
 
-(* [View.set] writes in place, so a byte field whose size is only known at
-   run time still owns exactly that many bytes: an oversized value that fits in
-   the buffer would otherwise land on the fields that follow, with nothing to
-   signal it. Such a value is an [Unexpected_eof] at the field; one a field of
-   constant size cannot hold raises. Each case checks the buffer as well as the
-   answer, since a check that ran after the blit would answer on an already
-   corrupted buffer. *)
+(* [View.set] of a byte field sized at run time writes exactly that many
+   bytes: an oversized value is an [Unexpected_eof] at the field and leaves
+   the following fields intact. A field of constant size raises instead. *)
 
 let view_set codec cf buf off x =
   View.set (decode_ok (View.check codec buf ~off)) cf x
@@ -584,11 +565,9 @@ let test_set_exact_fixed_byte_array () =
     ~before:"ab\xff\xee\xee" ~after:"XY\xff\xee\xee" ~oversized:"ABCD"
     ~exact:"XY" (view_set codec cf)
 
-(* A width-refined leaf -- [bits ~width], [uint size] -- is exact for a
-   harsher reason than a fixed-size byte field. A masked value is still a legal
-   value at that width, so decode, [validate] and the EverParse validator all
-   accept it: the number the caller meant is gone with nothing left to detect
-   it. Every entry point that can write one has to refuse instead. *)
+(* Every entry point that writes a [bits ~width] or [uint size] field refuses
+   a value wider than the field: a masked value would be a legal value at that
+   width, which no later check can tell from the one the caller meant. *)
 let expect_exact_width_error label ~sub f =
   match f () with
   | wrote ->
@@ -620,8 +599,6 @@ let uint_width_cases =
 
 let uint_endians = [ (Big, "be"); (Little, "le") ]
 
-(* 0x1FF through a 1-byte [uint] used to come out as 0xFF on both encode
-   entry points, and decode back as 255. *)
 let test_encode_exact_uint_width () =
   List.iter
     (fun (n, max_v, over) ->
@@ -638,8 +615,8 @@ let test_encode_exact_uint_width () =
               let buf = Bytes.make 8 '\x00' in
               Codec.encode codec value buf ~off:0;
               Bytes.sub_string buf 0 n);
-          (* The widest value the field does hold still encodes, identically
-             through both entry points. *)
+          (* The widest value the field holds encodes the same through both
+             entry points. *)
           let widest = Wire.UInt63.v max_v in
           let buf = Bytes.make 8 '\x00' in
           Codec.encode codec widest buf ~off:0;
@@ -673,12 +650,9 @@ let test_set_exact_uint_width () =
         uint_endians)
     uint_width_cases
 
-(* The decode half of the same rule, at every width [uint size] accepts.
-   A full-width frame must come back as the number those bytes spell and go out
-   again byte for byte: a carrier too narrow for the field would mask the top
-   bits and hand back a legal smaller number instead. Widths are compared
-   through [Int64] because a 7-byte maximum overflows the native [int] where it
-   is 31 bits wide. *)
+(* At every width [uint size] accepts, an all-ones frame decodes to the number
+   its bytes spell and encodes back byte for byte. The values are compared as
+   [Int64], as a 7-byte maximum overflows a 31-bit native [int]. *)
 let test_uint_width_decodes_exactly () =
   List.iter
     (fun size ->
@@ -730,10 +704,8 @@ let iter_bits_widths f =
         [ 1; 3; total ])
     bits_width_bases
 
-(* An encode of [(bits ~width:3 U8) 0x8] alone used to write 00 where
-   [Codec.encode] of the same value in a record raised: the two disagreed on a value
-   neither can represent. Swept over every base, bit order and boundary width so
-   they cannot drift apart again. *)
+(* [encode_typ] and [Codec.encode] both refuse a value one bit too wide, and
+   agree on the widest one, over every base, bit order and boundary width. *)
 let test_encode_exact_bits_width () =
   iter_bits_widths (fun ~base ~bname ~width ~bit_order ~oname ->
       let typ = bits ~bit_order ~width base in
@@ -754,9 +726,7 @@ let test_encode_exact_bits_width () =
         (label ^ ": widest legal value agrees across entry points")
         (encode_typ typ widest) (Bytes.to_string buf))
 
-(* The worst of the family: a set wrote 0xFF into a 3-bit field as 7,
-   which a view reads back and [validate] accepts, so no later check can
-   recover that the caller meant 255. *)
+(* A set of a value one bit too wide raises and leaves the buffer alone. *)
 let test_set_exact_bits_width () =
   iter_bits_widths (fun ~base ~bname ~width ~bit_order ~oname ->
       let codec, cf = bits_width_codec ~bit_order ~width base in
@@ -779,8 +749,7 @@ let test_set_exact_bits_width () =
         (label ^ ": widest legal value reads back")
         widest (get buf 0))
 
-(* The concrete case from the bug report, pinned on its own: 0xFF into a 3-bit
-   field left a buffer of 0xE0 that read back as 7 and passed [validate]. *)
+(* 0xFF into a 3-bit field raises rather than write 7. *)
 let test_set_bits_no_silent_truncation () =
   let cf = Codec.(Field.v "v" (bits ~width:3 U8) $ Fun.id) in
   let codec = Codec.v "SetBits3" Fun.id Codec.[ cf ] in
@@ -812,19 +781,10 @@ let test_map_inherits_exact_width () =
       set buf 0 0xFF;
       Bytes.to_string buf)
 
-(* Every fixed-width scalar puts that range in its carrier instead, so there is
-   no out-of-range value left to hand an encoder: [test_uint32_of_int_range],
-   [test_sint32_of_int_range] and the [sint8], [sint16], [uint8] and [uint16]
-   suites pin those refusals, one step earlier than an encoder can reach. *)
-
-(* The signed 32-bit range is enforced where the value is built rather than
-   where it is written, so a number the field cannot hold never becomes an
-   [int32] in the first place. [of_int32] needs no such guard: every [int32] is
-   in range by construction. *)
+(* [SInt32.v] refuses a number outside the signed 32-bit range, so no encoder
+   is handed one. *)
 let test_sint32_of_int_range () =
-  (* Only a native [int] wider than the field can hold a number outside it, so
-     the refusal is reachable only there; where the [int] is narrower every one
-     of its values is a legal signed 32-bit field. *)
+  (* Only a native [int] wider than 32 bits holds a number outside it. *)
   if width_is_testable 32 then begin
     let limit = 1 lsl 31 in
     List.iter
@@ -841,8 +801,8 @@ let test_sint32_of_int_range () =
         "SInt32.v %d round-trips" n
         (SInt32.to_int32 (SInt32.v n)))
     [ -1; 0; 1 ];
-  (* [of_int32] is total: every [int32] is in range by construction, including
-     the two ends no native [int] is guaranteed to hold. *)
+  (* [of_int32] is total, including at the two ends a native [int] may not
+     hold. *)
   List.iter
     (fun n ->
       Fmt.kstr
@@ -851,11 +811,9 @@ let test_sint32_of_int_range () =
         (SInt32.to_int32 (SInt32.of_int32 n)))
     Int32.[ min_int; minus_one; zero; one; max_int ]
 
-(* The unsigned 32-bit range is enforced where the value is built rather than
-   where it is written, so a number the field cannot hold never becomes a
-   [uint32] in the first place. Only a native [int] wider than the field can
-   supply one, so the refusal is reachable only there. [of_int32] needs no
-   guard: every [int32] pattern is a legal uint32. *)
+(* [UInt32.v] refuses a number outside the unsigned 32-bit range, which only a
+   native [int] wider than 32 bits holds. Every [int32] pattern is a legal
+   [uint32], so [of_int32] is total. *)
 let test_uint32_of_int_range () =
   let mask = Wire.Private.UInt32.mask32 in
   if width_is_testable 32 then
@@ -880,11 +838,8 @@ let test_uint32_of_int_range () =
         (UInt32.to_int32 (UInt32.of_int32 n)))
     Int32.[ min_int; minus_one; zero; one; max_int ]
 
-(* An 8-byte field spans 2^64 wire patterns and the generated C validator hands
-   every one of them on unchanged, so the OCaml side must too. A carrier that
-   held fewer would mask the top bits and hand back a legal smaller number, one
-   nothing downstream can tell from the value the sender meant. Refusing the
-   frame would be sound; altering it is not. *)
+(* An 8-byte unsigned frame decodes to a value that encodes back to the same
+   bytes, as the generated C validator keeps all 2^64 patterns. *)
 let check_eight_byte_unsigned name typ =
   let wire = String.make 8 '\xff' in
   let cf = Codec.(Field.v "v" typ $ Fun.id) in
@@ -902,13 +857,9 @@ let test_eight_byte_unsigned_preserves_wire () =
   check_eight_byte_unsigned "uint64" uint64;
   check_eight_byte_unsigned "uint64be" uint64be
 
-(* The same rule one width down, on the signed side. Four bytes spell 2^32
-   patterns and the generated C validator hands every one of them on unchanged,
-   so the OCaml side has to as well. A frame that leaves as different bytes with
-   no error on either path is the failure this pins: refusing one the target
-   cannot hold would be sound, altering it silently is not. The carrier is what
-   makes it hold, {!SInt32.t} widening to a boxed [int32] wherever the native
-   [int] is narrower than the field, so no target drops the top bits. *)
+(* A 4-byte signed frame encodes back to the same bytes, on every target:
+   {!SInt32.t} is a boxed [int32] where the native [int] is narrower than the
+   field. *)
 let check_four_byte_signed name typ wire =
   let cf = Codec.(Field.v "v" typ $ Fun.id) in
   let codec = Codec.v "FourByteSigned" Fun.id Codec.[ cf ] in
@@ -931,9 +882,8 @@ let test_four_byte_signed_preserves_wire () =
         [ String.make 4 '\xff'; "\x80\x00\x00\x00"; "\x7f\xff\xff\xff" ])
     [ ("int32", int32); ("int32be", int32be) ]
 
-(* The other end of the rule: an [int64] is exactly the eight bytes written, so
-   no value of it is out of range and none may be refused. A guard here would be
-   dead code that only ever rejected a legal frame. *)
+(* An [int64] is exactly the eight bytes written, so encode accepts every
+   value. *)
 let test_encode_int64_carrier_has_no_range () =
   let check name typ to_i64 of_i64 =
     List.iter
@@ -946,17 +896,13 @@ let test_encode_int64_carrier_has_no_range () =
           (to_i64 (decode_ok (decode_typ typ s))))
       Int64.[ min_int; -1L; zero; max_int ]
   in
-  (* The two signednesses carry their values in different types now, so the
-     round-trip goes through each one's own conversion. *)
   check "uint64" uint64 UInt64.to_int64 UInt64.of_int64;
   check "uint64be" uint64be UInt64.to_int64 UInt64.of_int64;
   check "int64" int64 Fun.id Fun.id;
   check "int64be" int64be Fun.id Fun.id
 
-(* A reference-free constant size expression normalises to the literal form at
-   construction, so every [Int n] fast path and range guard in the library sees
-   it. Sizes that must stay symbolic, and arithmetic the fold cannot do
-   faithfully, are left as expressions. *)
+(* A constant size expression without references folds to a literal when it
+   is built, unless the arithmetic overflows. *)
 let byte_array_size label t =
   let module T = Wire.Private.Types in
   match t with
@@ -1013,7 +959,7 @@ let test_constant_size_expression_folds () =
   uint_var_rejects "constant 0" Expr.(int 1 - int 1);
   uint_var_rejects "constant 8" Expr.(int 4 + int 4)
 
-(* -- uint: arbitrary byte-width unsigned integer -- *)
+(* uint: arbitrary byte-width unsigned integer *)
 
 (* [uint] decodes to a [Wire.UInt63.t]. *)
 let u63 = Alcotest.testable UInt63.pp ( = )
@@ -1095,11 +1041,9 @@ let test_uint_var_dynamic () =
   Alcotest.(check int) "n" 2 (UInt8.to_int n);
   Alcotest.check u63 "value" (UInt63.v 0x1234) value
 
-(* Encoding a fixed-size record of integers and bitfields into a buffer
-   allocates nothing, over more than one row of the staged writes. Only native
-   code is measured: bytecode and JavaScript box what native code does not. The
-   fields are 8 and 16 bits wide: a 32-bit store takes a boxed [int32] where the
-   build does not inline across libraries, as dune's dev profile does not. *)
+(* Encoding a fixed-size record of integers and bitfields allocates nothing in
+   native code. The fields are at most 16 bits wide: a 32-bit store boxes an
+   [int32] when the build does not inline across libraries. *)
 let test_fixed_encode_allocates_nothing () =
   match Sys.backend_type with
   | Sys.Bytecode | Sys.Other _ -> ()

@@ -1,7 +1,5 @@
-(* The modules Wire_ocaml writes for the application benchmarks, for the
-   compiler that builds the generator. With [WIRE_SIMD=1] in the environment,
-   which the rule sets on OxCaml for arm64 or amd64, g_tm_frame is generated
-   with [~simd:true]. *)
+(* The modules Wire_ocaml writes for the application benchmarks;
+   [WIRE_SIMD=1] generates g_tm_frame with [~simd:true]. *)
 
 let frame_loss = Wire_gen.reduce ~name:"frame_loss" Space.frame_loss
 

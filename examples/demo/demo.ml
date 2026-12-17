@@ -1,17 +1,7 @@
-(** Synthetic benchmark schemas exercising all Wire API constructs.
-
-    These schemas are designed for benchmarking and testing coverage, not based
-    on real protocols. They cover:
-
-    - Integer types: uint8, uint16, uint16be, uint32, uint32be, uint64be
-    - Bitfields: U8 (8 bits), U16be (16 bits), U32be (32 bits)
-    - Type combinators: map, bool
-    - Various struct sizes: 1B to 26B *)
-
 open Wire
 open Wire.Private.Everparse.Raw
 
-(* -- 1. Minimal: single uint8 = 1 byte -- *)
+(* -- Minimal: one uint8 -- *)
 
 type minimal = { m_value : UInt8.t }
 
@@ -31,7 +21,7 @@ let minimal_data n =
       Bytes.set_uint8 b 0 (i mod 256);
       b)
 
-(* -- 2. AllInts: all integer widths = 1+2+2+4+4+8 = 21 bytes -- *)
+(* -- AllInts: every integer width -- *)
 
 type all_ints = {
   u8 : UInt8.t;
@@ -82,7 +72,7 @@ let all_ints_data n =
       Bytes.set_int64_be b 13 (Int64.of_int (i * 31));
       b)
 
-(* -- 3. Bitfield8: 3+5 bits in U8 = 1 byte -- *)
+(* -- Bitfield8: bitfields in a U8 -- *)
 
 type bf8 = { tag : int; value : int }
 
@@ -105,7 +95,7 @@ let bf8_data n =
       Bytes.set_uint8 b 0 w;
       b)
 
-(* -- 4. Bitfield16: 1+4+11 bits in U16be = 2 bytes -- *)
+(* -- Bitfield16: bitfields in a U16be -- *)
 
 type bf16 = { flag : int; type_ : int; id : int }
 
@@ -133,7 +123,7 @@ let bf16_data n =
       Bytes.set_uint16_be b 0 w;
       b)
 
-(* -- 5. Bitfield32: 4+6+14+8 bits in U32be = 4 bytes -- *)
+(* -- Bitfield32: bitfields in a U32be -- *)
 
 type bf32 = { flags : int; chan : int; seq : int; pri : int }
 
@@ -167,7 +157,7 @@ let bf32_data n =
       Bytes.set_int32_be b 0 (Int32.of_int w);
       b)
 
-(* -- 6. BoolFields: bool(1bit)+bool(1bit)+6bits+uint8 = 2 bytes -- *)
+(* -- BoolFields: one-bit booleans -- *)
 
 type bool_fields = { active : bool; valid : bool; mode : int; code : UInt8.t }
 
@@ -199,7 +189,7 @@ let bool_fields_data n =
       Bytes.set_uint8 b 1 (i mod 256);
       b)
 
-(* -- 7. Large mixed: u32be+u8+u8+u16be+u8+u8+u16be+u16be+u32be+u64be = 26 bytes -- *)
+(* -- Large: mixed widths -- *)
 
 type large_mixed = {
   sync : UInt32.t;
@@ -278,10 +268,8 @@ let large_mixed_data n =
       Bytes.set_int64_be b 18 (Int64.of_int (i * 1_000_000));
       b)
 
-(* -- 8. Mapped: user-defined decode/encode via map combinator = 2 bytes --
-   The map decode function runs on every view read, adding a function call
-   to the hot path. On the C side, map is invisible (3D sees the inner
-   type), so this measures the OCaml mapping overhead vs bare C validation. *)
+(* -- Mapped: a map, which 3D does not see, so a view read calls its
+   decode and the C validator nothing -- *)
 
 type priority = Low | Medium | High | Critical
 
@@ -327,10 +315,7 @@ let mapped_data n =
   done;
   buf
 
-(* -- 9. CasesDemo: variant dispatch via cases combinator = 1 byte --
-   The cases combinator uses an array lookup on decode (a view read) and a
-   linear scan on encode (a view write). On the C side, it's just a 1-bit
-   bitfield -- the variant mapping is OCaml-only. *)
+(* -- CasesDemo: variants over a one-bit field, a plain bitfield in 3D -- *)
 
 type ptype = Telemetry | Telecommand
 type cases_demo = { type_ : ptype; id : int }
@@ -365,10 +350,7 @@ let cases_demo_data n =
   done;
   buf
 
-(* -- 10. EnumDemo: enum + map for OCaml variant types = 2 bytes --
-   Combines enum (3D validation: rejects values outside {0,1,2,3}) with map
-   (OCaml variant decode/encode). EverParse C validates enum membership;
-   a view read calls the map decode on every read. *)
+(* -- EnumDemo: an enum, which the C validator checks, under a map -- *)
 
 type status = [ `Ok | `Warn | `Err | `Crit ]
 type enum_demo = { status : status; code : UInt8.t }
@@ -401,10 +383,7 @@ let enum_demo_data n =
   done;
   buf
 
-(* -- 11. Constrained: a field refinement, validation on C side only = 2 bytes --
-   The refinement generates a check in the EverParse C validator
-   (Version must be 0); the OCaml view's check runs it once and its read
-   none. *)
+(* -- Constrained: a field refinement, checked once by the view's check -- *)
 
 type constrained = { version : UInt8.t; data : UInt8.t }
 
@@ -432,7 +411,7 @@ let constrained_data n =
   done;
   buf
 
-(* -- 12. Lowercase name: exercises filename capitalization -- *)
+(* -- A lowercase name, which the file name capitalizes -- *)
 
 type lowercase_record = { x : UInt8.t; y : UInt16.t }
 
@@ -444,7 +423,7 @@ let lowercase_codec =
         (Field.v "x" uint8 $ fun r -> r.x); (Field.v "y" uint16be $ fun r -> r.y);
       ]
 
-(* -- 13. Reserved-word field names -- *)
+(* -- Reserved-word field names -- *)
 
 type reserved_fields = { type_ : UInt8.t; case : UInt8.t; value : UInt16.t }
 
@@ -462,7 +441,7 @@ let reserved_fields_codec =
         (Field.v "value" uint16be $ fun r -> r.value);
       ]
 
-(* -- 14. Bitfield reorder: MSB-first on U8 (non-native) -- *)
+(* -- Bitfields MSB-first on a U8 -- *)
 
 type bf_reorder = { a : int; b : int }
 
@@ -475,7 +454,7 @@ let bf_reorder_codec =
         (Field.v "b" (bits ~width:5 U8) $ fun r -> r.b);
       ]
 
-(* -- 15. Constrained bitfield -- *)
+(* -- Constrained bitfield -- *)
 
 type bf_constrained = { version : int; flags : int }
 
@@ -492,14 +471,10 @@ let bf_constrained_codec =
         $ fun r -> r.flags );
       ]
 
-(* ==========================================================================
-   3D Feature Coverage
-   ==========================================================================
-   The following demonstrate Wire DSL features targeting EverParse 3D output.
-   They don't have Codec views (variable-size or 3D-only) but exercise the
-   full API surface and produce valid 3D modules via Wire.to_3d. *)
+(* The structs below have no codec (variable-size or 3D-only) and project to
+   3D only. *)
 
-(* -- 12. Array: repeated fixed-count elements -- *)
+(* -- Array: a counted array -- *)
 
 let f_count = field "Count" uint8
 
@@ -510,7 +485,7 @@ let array_struct =
       field "Items" (array ~len:(field_ref f_count) uint16be);
     ]
 
-(* -- 13. ByteArray: byte blob with copy (vs byte_slice zero-copy) -- *)
+(* -- ByteArray: a sized byte array -- *)
 
 let f_ba_length = field "Length" uint16be
 
@@ -521,12 +496,9 @@ let byte_array_struct =
       field "Data" (byte_array ~size:(field_ref f_ba_length));
     ]
 
-(* -- 14. Trailing / padding types -- *)
-
-(* "Rest of buffer" payloads in a struct take an explicit length param and
-   use [Wire.rest_bytes total]; this projects to 3D as
-   [UINT8[:byte-size (total_ - sizeof(this))]] -- [total] is an F*
-   keyword and gets escaped automatically. *)
+(* -- Trailing bytes: [Wire.rest_bytes total] projects to
+   [UINT8[:byte-size (total_ - sizeof(this))]], [total] being an F*
+   keyword -- *)
 let all_bytes_struct =
   let total = Wire.Param.input "total" Wire.uint32be in
   param_struct "TrailingData"
@@ -539,7 +511,7 @@ let all_zeros_struct =
     [ Wire.Param.decl total ]
     [ field "Value" uint16be; field "Padding" (Wire.rest_bytes total) ]
 
-(* -- 15. SingleElemArray: single element with byte-size constraint -- *)
+(* -- SingleElemArray: one element of a byte size -- *)
 
 let f_se_size = field "Size" uint16be
 
@@ -559,13 +531,13 @@ let single_elem_at_most_struct =
       field "Elem" (nested_at_most ~size:(field_ref f_se_maxsize) uint16be);
     ]
 
-(* -- 16. Anonymous fields (padding) -- *)
+(* -- Anonymous fields (padding) -- *)
 
 let anon_field_struct =
   struct_ "WithPadding"
     [ field "X" uint8; anon_field uint8; field "Y" uint16be ]
 
-(* -- 17. Actions: side-effects during EverParse validation -- *)
+(* -- Actions run during validation -- *)
 
 let f_magic = field "Magic" uint32be
 
@@ -580,7 +552,7 @@ let action_struct =
         uint16be;
     ]
 
-(* -- 18. Actions: full -- Action.var, Action.if_, Action.assign, Action.abort -- *)
+(* -- Every action: var, if_, assign, abort -- *)
 
 let action_full_struct =
   let out_value = Param.output "out_value" uint32be in
@@ -604,7 +576,7 @@ let action_full_struct =
         uint16be;
     ]
 
-(* -- 19. Parameterized struct: reusable with constraints -- *)
+(* -- Parameterized struct -- *)
 
 let param_demo_struct =
   let out_len = Param.output "out_len" uint16be in
@@ -621,7 +593,7 @@ let param_demo_struct =
       field "Data" (byte_array ~size:(field_ref f_pd_length));
     ]
 
-(* -- 19b. Parameterized byte_array: payload sized by input parameter -- *)
+(* -- A byte array sized by a parameter -- *)
 
 let param_payload_struct =
   let p_size = Wire.Param.input "payload_size" uint8 in
@@ -632,9 +604,7 @@ let param_payload_struct =
       field "Data" (byte_array ~size:(Wire.Param.expr p_size));
     ]
 
-(* -- 20. Casetype: tagged union (different wire layout per tag) --
-   Unlike enum (same wire size, different named values), casetype selects
-   a different struct/type based on a discriminant field. *)
+(* -- Casetype: a different layout per tag -- *)
 
 let casetype_module =
   let f_dp_length = field "Length" uint16be in
@@ -667,7 +637,7 @@ let casetype_module =
            ]);
     ]
 
-(* -- 21. Module-level declarations: define, extern_fn, extern_probe -- *)
+(* -- Module declarations: define, extern_fn, extern_probe -- *)
 
 let extern_module =
   let f_ext_length = field "Length" uint16be in
@@ -687,7 +657,7 @@ let extern_module =
            ]);
     ]
 
-(* -- 22. Type references: type_ref, qualified_ref -- *)
+(* -- Type references: type_ref, qualified_ref -- *)
 
 let type_ref_module =
   module_

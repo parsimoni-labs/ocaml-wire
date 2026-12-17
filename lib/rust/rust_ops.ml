@@ -63,8 +63,8 @@ let shift (rep : Ir.rep) sym meth x y n =
   | _ -> Fmt.str "%s.%s(%s as u32)" (atom x) meth y
 
 (* An operation: one on [Int] cannot leave its rep, and the shifts of [Int]
-   are OCaml's, on the 63-bit int, as Walk.expr writes them where no range
-   shows Rust's agree; a sum, difference or product of a word wraps, as
+   are OCaml's, on the 63-bit int, where no range shows Rust's agree; a
+   sum, difference or product of a word wraps, as
    OCaml's [Int32] and [Int64] do, where Rust's operator panics with overflow
    checks. *)
 let op (rep : Ir.rep) (o : Ir.op) x y ~count =

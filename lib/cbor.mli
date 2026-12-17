@@ -1,7 +1,6 @@
 (** Deterministic CBOR descriptions.
 
-    {b Experimental.} This module is an experimental part of 2.0.0: its API
-    might break in later releases.
+    {b Experimental.} Its API might break in later releases.
 
     A CBOR type describes the deterministic encoding (RFC 8949 section 4.2.1) of
     OCaml values, as a CDDL rule (RFC 8610) does. Its combinators follow
@@ -17,7 +16,7 @@
     express is refused when it is built: the combinator raises
     [Invalid_argument] naming the shape and the reason. Bad bytes, including a
     valid but non-deterministic encoding, are a decode [Error], never an
-    exception. See docs/cbor.md. *)
+    exception. *)
 
 type 'a t
 (** The type for CBOR types with OCaml values ['a]. *)

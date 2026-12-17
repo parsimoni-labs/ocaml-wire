@@ -1,13 +1,12 @@
 (** Deterministic CBOR (RFC 8949 section 4.2.1) below the CBOR types.
 
     Heads, strings, map key order and whole data items, as EverCBOR's
-    deterministic API accepts them (docs/cbor.md, Deterministic encoding and who
-    enforces it): definite lengths, every head argument in the shortest form,
-    map keys in strictly increasing bytewise lexicographic order of their
-    encodings, text in UTF-8, simple values other than [24] to [31], any tag,
-    and no floating-point number. A reader takes the bytes [off] to [limit] of a
-    buffer, never reads outside them, and answers bad bytes with an [Error],
-    never an exception. A writer emits the one deterministic encoding.
+    deterministic API accepts them: definite lengths, every head argument in the
+    shortest form, map keys in strictly increasing bytewise lexicographic order
+    of their encodings, text in UTF-8, simple values other than [24] to [31],
+    any tag, and no floating-point number. A reader takes the bytes [off] to
+    [limit] of a buffer, never reads outside them, and answers bad bytes with an
+    [Error], never an exception. A writer emits the one deterministic encoding.
 
     An argument is the 64 bits of the head as an [int64], read unsigned: [-1L]
     is [2{^64}-1]. *)

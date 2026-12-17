@@ -92,12 +92,12 @@ let field (f : P.field) =
         (fun s -> Some s)
         "{ id = %d; off = %d; width = %d }" (var f.id) f.offset w
 
-(* A tail as Plan.Scan names it. *)
 (* The model has no tail whose bytes each pass a condition: a plan with one
    is refused. *)
 let no_each () =
   invalid_arg "the plan model has no bytes that each pass a condition"
 
+(* A tail as Plan.Scan names it. *)
 let tail = function
   | P.All -> "TAll"
   | P.Zeros -> "TZeros"

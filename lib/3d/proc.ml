@@ -79,9 +79,8 @@ let open_output = function
       Some
         (Unix.openfile path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600)
 
-(* Run [exe] without a shell, in the parent's directory: the child of
-   [Unix.create_process] starts where its parent is, and the parent stays
-   where it is, since moving it would move every other domain too. *)
+(* Run [exe] without a shell, in this process's directory, which never
+   changes since it is shared by every domain. *)
 let spawn ?env ?(output = Inherit) exe args =
   let output_fd = open_output output in
   let out = Option.value output_fd ~default:Unix.stdout in
@@ -141,7 +140,7 @@ let max_jobs () =
       | _ -> Fmt.failwith "WIRE_3D_JOBS=%S: expected a positive integer" s)
 
 (* [true] when [job] returns, [false] with the message on stderr when it
-   raises, whatever it raises. *)
+   raises. *)
 let job_ok job =
   match match job () with () -> Ok () | exception exn -> Error exn with
   | Ok () -> true
@@ -180,9 +179,9 @@ let with_output_to log f =
       Unix.close err)
     f
 
-(* A fresh directory for one job, made in this process: a forked child
-   inherits the state of [Filename]'s generator, so children drawing their own
-   names would all draw the same ones. *)
+(* A fresh directory for one job, made before the fork: a child inherits the
+   state of [Filename]'s generator, so children would all draw the same
+   name. *)
 let job_dir () = Filename.temp_dir "wire_3d_job" ""
 
 (* One pool job: [job dir], its output and any exception it raises written to
@@ -212,8 +211,7 @@ let forked ~max_jobs jobs =
         ok.(i) <- (match status with Unix.WEXITED 0 -> true | _ -> false)
     | None -> ()
   in
-  (* Drain any buffered output before forking, so a child does not inherit and
-     re-flush the parent's pending bytes. *)
+  (* A child would otherwise flush the parent's pending output again. *)
   flush_output ();
   while !next < n || !running > 0 do
     if !next < n && !running < max_jobs then begin
@@ -222,8 +220,7 @@ let forked ~max_jobs jobs =
       let dir = job_dir () in
       match Unix.fork () with
       | 0 ->
-          (* The child must never return into the parent's loop: it exits 0
-             when the job succeeds and 1 otherwise, whatever escapes. *)
+          (* The child never returns into the parent's loop. *)
           Fun.protect
             ~finally:(fun () -> Unix._exit 1)
             (fun () -> if jobs.(i) dir then Unix._exit 0)
@@ -259,8 +256,8 @@ let pool_with run jobs =
             (String.concat "\n"
                (List.map (fun (name, _, log) -> name ^ ":\n" ^ log) failed)))
 
-(* Without [fork] (Windows) the jobs run one after the other in this process:
-   the same verdicts and logs, without the overlap. *)
+(* Without [fork] (Windows), the jobs run one after the other in this
+   process. *)
 let pool jobs =
   if Sys.win32 then pool_with in_process jobs
   else pool_with (forked ~max_jobs:(max_jobs ())) jobs

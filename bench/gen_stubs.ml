@@ -1,16 +1,12 @@
-(** Generate EverParse schemas and benchmark infrastructure.
+(** The EverParse side of the benchmarks: the .3d files with their extern
+    callbacks, EverParse's C validators, the default [<Name>_Fields] visitor and
+    the FFI stubs that call them.
 
-    Usage: gen_stubs.exe <schema_dir>
-
-    1. Generates .3d files with output pattern (extern callbacks). 2. Runs
-    EverParse to produce C validators. 3. Writes the default [<Name>_Fields]
-    visitor (typed struct + switch dispatchers) and the FFI parse / timed-loop C
-    stubs that consume it. *)
+    Usage: gen_stubs.exe <schema_dir> *)
 
 let ml_only = Array.length Sys.argv > 1 && Sys.argv.(1) = "--ml-only"
 let schema_dir = if Array.length Sys.argv > 1 then Sys.argv.(1) else "schemas"
 
-(* Keep full schemas for the optional scenario-benchmark tier. *)
 let structs =
   Demo_bench_cases.projection_structs
   @ [ Space.clcw_struct; Space.packet_struct; Space.tm_frame_struct ]
@@ -49,10 +45,9 @@ let projection_strings ~is_proj ~field_kinds =
           zero_int64 )
     | _ -> (zero_int, zero_int64)
 
-(* [ffi_parse] uses [decode_k] directly (the single C entry point) with a
-   no-op continuation. The record-returning [decode] adds an extra C-to-OCaml
-   callback hop just to build a record we'd then discard; the bench measures
-   pure validation cost, so skip it. *)
+(* [ffi_parse] calls [decode_k], the single C entry point, with a no-op
+   continuation: the record [decode] would build is discarded, and the bench
+   times validation alone. *)
 let noop_continuation ~n_args =
   "(fun " ^ String.concat " " (List.init n_args (fun _ -> "_")) ^ " -> ())"
 
@@ -188,22 +183,19 @@ let () =
         (structs @ c_only_structs)
     in
 
-    (* 1. Generate .3d *)
     Wire_3d.Private.generate_3d ~outdir:schema_dir schemas;
 
-    (* 2. Run EverParse, then write default ExternalTypedefs + _Fields visitor *)
     let quiet = Sys.getenv_opt "EVERPARSE_VERBOSE" = None in
     Wire_3d.Private.run_everparse ~quiet ~outdir:schema_dir schemas;
     Wire_3d.Private.write_external_typedefs ~outdir:schema_dir schemas;
     Wire_3d.Private.write_fields ~outdir:schema_dir schemas;
 
-    (* 3. Generate c_stubs.c *)
     let oc = open_out "c_stubs.c" in
     generate_c oc;
     close_out oc;
 
-    (* 4. Archive the per-codec validators so c_stubs.c (headers only) and the
-       per-bench app C link against them as separate translation units. *)
+    (* Each codec's validator is its own translation unit of the archive, which
+       c_stubs.c and the C of each benchmark link against. *)
     (* With the optimisation the C stubs get, not [cc]'s default [-O0]: these
        are the validators the benchmarks time. *)
     Wire_stubs.build_codec_archive ~cflags:[ "-O2" ] ~schema_dir

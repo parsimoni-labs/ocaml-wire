@@ -1,11 +1,5 @@
-(* The loops of a module's folds and reductions on Rust, as code trees: the
-   walk answers a record's outputs, [<name>_frame frame] the values [f]
-   takes and the bytes the record takes, a reduction's fields alone, and
-   [fold] and [for_each] loop over [Records] as Wire_rust's do: the slots
-   through [chunks_exact], the frames of an index through [zip] of its
-   offsets and lengths, the records back to back each where the one before
-   ends. A reduction's loops are {!Lower_reduce}'s; its [<name>_frame] and
-   [end_at] are here. *)
+(* A reduction's loops are {!Lower_reduce}'s; its [<name>_frame] and [end_at]
+   are here. *)
 
 open Ir
 module W = Lower_walk

@@ -1,24 +1,15 @@
 (* The application logic over the generated OCaml, as a user of the
-   generated modules writes it, on OCaml and on OxCaml alike: frame loss
-   through the TM frame module's reduction [frame_loss]; routing through the
-   whole-packet module's [iter]; the headers restamp and gateway walk, each
-   checked once ([check], at its offset, as [View.check] takes one)
-   and then read through the accessors of its view, plain checked indexing,
-   and a record that fails its check ends the loop, as the Rust rows' [break]
-   does. A record is written by [encode] of a record built where it is
-   written, which tests the range of each bitfield. A record's size is the generated
-   module's [fixed_size] and a gateway packet [P.fixed_size + 64] bytes
-   ([Gateway_workload.pkt_size]), as the Rust rows' [PKT_SIZE] is, so the
-   compiler folds both. *)
+   generated modules writes it, the same source on OCaml and OxCaml. Each
+   header is checked once at its offset and read through the accessors of its
+   view; a record that fails its check ends the loop, as the Rust rows'
+   [break] does. Sizes are the modules' [fixed_size], as the Rust rows' are
+   constants, so the compiler folds them. *)
 
 module P = G_space_packet
 module Wp = G_whole_packet
 module F = G_tm_frame
 
-(* Routing iterates over the whole packets of the stream with the
-   whole-packet module's [iter], which hands [f] the APID of each and stops
-   at the packet the end of the buffer cuts; the route table is an argument,
-   as the Rust rows take theirs. *)
+(* The route table is an argument, as the Rust rows take theirs. *)
 let routing table buf =
   let counts = Array.make 4 0 in
   (match
@@ -135,18 +126,13 @@ let frame n out =
   done;
   out
 
-(* Frame loss is the module's reduction over the frames, in slots of a
-   frame each; a frame the reduction refuses ends it, as the Rust rows'
-   reduction does. *)
+(* A frame the reduction refuses ends it, as in the Rust rows. *)
 let frame_loss buf =
   match F.frame_loss ~stride:Gateway_workload.cadu_size buf with
   | Ok lost | Error (_, lost) -> lost
 
-(* The ITCH handler over the generated modules: [iter] of the framed
-   messages, which hands [f] the case of each, its fields through the
-   accessors of the case's view, and [encode] of an OUCH Enter Order on an
-   execution of a watched stock; the book and the rest are those of the
-   [Wire.Codec] row. *)
+(* The ITCH handler over the generated modules; the book and the rest are
+   those of the [Wire.Codec] row. *)
 
 module I = G_itch
 module O = G_ouch

@@ -1,7 +1,6 @@
 (* Writes the generated modules the tests here compile without wire, each with
    its interface: each codec's own record, so no module names the codec or its
-   schema. [--oxcaml] generates for the OxCaml
-   target. *)
+   schema. [--oxcaml] generates for the OxCaml target. *)
 
 let write file s =
   let oc = open_out file in

@@ -1,18 +1,10 @@
-(* Writes the index {!Fstar_case.INDEX} of the F* forms (fuzz/diff/fstar and
-   fuzz/diff/fstar-ox): for every codec of
-   [Diff_backend.codecs], what the F* proof {!Wire_fstar} prints of the tree
-   of each target says of each operation. With [--fstar DIR], in [DIR]
-   instead: the F* modules of every codec and the 3D 3d.exe reads them with,
-   which the F* lane of make (proofs/fstar-gen) verifies. With [--refused
-   TARGET] ([ocaml] or [oxcaml]), the scans the printer refuses in the trees
-   of TARGET, which fuzz/diff/fstar and fuzz/diff/fstar-ox check against
-   their refused.expected.
-
-   Every tree, OCaml, OxCaml and Rust, of every codec and of every module the
-   generators of test/ocaml, bench/apps, bench/rust and examples/generated
-   declare, is checked by [Ir.wf]: the generator fails, naming the module, on
-   one that is not well formed, or on a raise of [Wire_gen.ir] other than its
-   refusal. *)
+(* Writes the index [Fstar_case.INDEX] of fuzz/diff/fstar and
+   fuzz/diff/fstar-ox: for every codec of [Diff_backend.codecs], what the F*
+   proof of each target's tree says of each operation. [--fstar DIR] writes
+   instead the F* modules of every codec and their 3D input, which
+   proofs/fstar-gen verifies; [--refused TARGET] ([ocaml] or [oxcaml]) writes
+   the scans the printer refuses in the trees of [TARGET]. It fails, naming
+   the module, on any tree of a codec or of [lists] that [Ir.wf] rejects. *)
 
 module Ir = Wire_gen.Ir
 open Diff_glue
@@ -84,12 +76,11 @@ let declared c =
 
 (* {1 Proofs}
 
-   What the F* proof says of each operation of a codec's tree for one target:
-   refused, for the node F* has no model of or a member the tree lacks, or
-   stated by the proof modules of the members its glue calls, by the step
-   module F* types them in, which keeps every read in bounds, and by the
-   reading they are stated against: F* checks a module whose dependency
-   failed against that dependency's text, so each must verify. *)
+   An operation is refused where F* has no model of a node or the tree lacks a
+   member its glue calls. Otherwise its proof lists the proof modules of those
+   members, the step module F* types them in and the modules they are stated
+   against: F* checks a module against the text of a dependency even when
+   that dependency fails, so each must verify on its own. *)
 
 type case = {
   prefix : string;
@@ -274,9 +265,8 @@ let index file =
       pp_entries ~qualify:(Fmt.str "%S") ~typ:"string" ppf ("refused", refused);
       Format.pp_print_flush ppf ())
 
-(* In [dir], the F* modules of every codec with a 3D projection, the 3D
-   3d.exe reads them with, and <prefix>.modules, the order F* checks them in,
-   for make's F* lane. *)
+(* In [dir], the F* modules of every codec with a 3D projection, their 3D
+   input, and <prefix>.modules, the order F* checks them in. *)
 let fstar dir =
   if not (Sys.file_exists dir) then Sys.mkdir dir 0o755;
   let cases, _ = cases () in

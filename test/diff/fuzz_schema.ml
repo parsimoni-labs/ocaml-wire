@@ -1,7 +1,5 @@
-(** Fuzz tests for schema roundtrips.
-
-    These tests verify that our OCaml encoder/decoder round-trips correctly.
-    When EverParse C integration is available, we can add differential tests. *)
+(* Fuzz tests of the schemas: an encode then a decode gives the value back,
+   and a decode of any input returns without raising. *)
 
 open Wire
 
@@ -9,10 +7,8 @@ let truncate buf =
   let max_len = 256 in
   if String.length buf > max_len then String.sub buf 0 max_len else buf
 
-(* Helper: encode record to string using Codec API *)
 let encode_record codec v = Ok (Codec.to_string codec v)
 
-(* Helper: decode record from string using Codec API *)
 let decode_record codec s =
   let ws = Codec.min_size codec in
   if String.length s < ws then
@@ -24,7 +20,6 @@ let decode_record codec s =
       }
   else Codec.decode codec (Bytes.of_string s) ~off:0
 
-(** Test SimpleHeader roundtrip *)
 let test_simple_header_roundtrip version length flags =
   let version = Wire.UInt8.v (abs version mod 256) in
   let length = Wire.UInt16.v (abs length mod 65536) in
@@ -43,12 +38,10 @@ let test_simple_header_roundtrip version length flags =
             Alcobar.fail "flags mismatch"
       | Error _ -> Alcobar.fail "decode failed")
 
-(** Test SimpleHeader decode crash safety *)
 let test_simple_header_crash buf =
   let buf = truncate buf in
   match decode_record Schema.simple_header_codec buf with Ok _ | Error _ -> ()
 
-(** Test ConstrainedPacket roundtrip with valid values *)
 let test_constrained_packet_roundtrip pkt_type pkt_length =
   let type_ = Wire.UInt8.v (abs pkt_type mod 4) in
   let length = Wire.UInt16.v (abs pkt_length mod 1025) in
@@ -64,7 +57,6 @@ let test_constrained_packet_roundtrip pkt_type pkt_length =
             Alcobar.fail "pkt_length mismatch"
       | Error _ -> Alcobar.fail "decode failed")
 
-(** Test ConstrainedPacket decode crash safety *)
 let test_constrained_packet_crash buf =
   let buf = truncate buf in
   match decode_record Schema.constrained_packet_codec buf with

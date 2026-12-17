@@ -98,8 +98,8 @@ let test_shared_words () =
         (Bytes.concat Bytes.empty [ cut ip; cut other; cut ip ]))
     [ 13; 14; 19; 20; 21; 33; 34; 35 ]
 
-(* A frame the differential fuzzer found: an IPv4 header of 28 bytes whose
-   total length leaves its UDP header 6 bytes, with a length field of 0. *)
+(* An IPv4 header of 28 bytes whose total length leaves its UDP header 6
+   bytes, with a length field of 0. *)
 let fuzzed_udp =
   "\000\000bv\000\002\000i\000\000\000\000\b\000G=\000\"\000\000\000\000\218\017\000\000r\173\190\239\135ZCZ0\194\222\000\145=\000\000\000\000\131\208\000\000J\000:\000\000\000\000\000\000\000_\000\000\163\000\167\000\246\"\026\001\187\000\166\000\000\238\000\000\133\000\003'\000\000r\000\000\000\000\142\000\127\000\000\000\150\193\000\000^\000\000\007$\000GC\000\000\000\000%\000\000\000\159\000\000\000\173\000\000\000\000\000\000\000\000\143"
 

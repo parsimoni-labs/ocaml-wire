@@ -1,6 +1,6 @@
-(* Tests for Unchecked: each read gives what the checked [Bytes] read gives at
-   every offset of a buffer whose bytes have the top bit set, and each write
-   leaves the bytes the checked [Bytes] write leaves. *)
+(* Each read gives what the checked [Bytes] read gives at every offset of a
+   buffer whose bytes have the top bit set, and each write leaves the bytes the
+   checked [Bytes] write leaves. *)
 
 open Wire.Private
 
@@ -45,10 +45,9 @@ let test_set () =
   check_set "set_i32be" ~unchecked:Unchecked.set_i32be
     ~checked:Bytes.set_int32_be 4 (-559038737l)
 
-(* Under the [paranoid] profile every read here is checked, the bitfield word
-   helpers included: one that ends past the buffer raises. Any other profile
-   has nothing to run, since such a read is not defined there. Each read
-   starts inside the buffer and stops in the padding of its last word. *)
+(* Under the [paranoid] profile a read that starts inside the buffer and ends
+   past it raises, the bitfield word reads included; elsewhere such a read is
+   undefined, so the test is skipped. *)
 let test_paranoid_traps () =
   if not Unchecked.checked then Alcotest.skip ();
   let n = Bytes.length buf in

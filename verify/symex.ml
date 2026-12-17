@@ -1,12 +1,3 @@
-(* Symbolic execution of the first-order OCaml that Wire_ocaml writes, to
-   SMT-LIB bit-vectors. An OCaml [int] is a 63-bit vector, so its overflow is
-   the native one; [int64], OxCaml's [int64_u] and [int32] are 64- and 32-bit
-   vectors. The input buffer is one array of bytes, of length [buflen].
-
-   Every construct the walk meets is in the subset or a hard error that names
-   it: nothing is skipped. Paths fork at every [if], [match], [&&] and [||];
-   functions are inlined where they are applied. *)
-
 open Parsetree
 module SMap = Map.Make (String)
 module IMap = Map.Make (Int)
@@ -1102,12 +1093,10 @@ and bind_all ctx env path vbs locals k =
           let locals = bind_pattern vb.pvb_pat v locals in
           bind_all ctx env path rest locals k)
 
-(* [e] evaluated, its paths joined into one when no value they end with
-   can steer the code after them: unit, the answer of a consumer or a value
-   the walk does not track, in the result and in every reference. The
-   joined path holds when one of them does. A run of frames, each of whose
-   answers only goes on to the next consumer, then walks in paths that add
-   up instead of multiplying. *)
+(* [e] evaluated, its paths joined into one where no value they end with
+   steers the code after them (unit, a consumer's answer or an untracked
+   value), so a run of frames walks paths that add up instead of
+   multiplying. *)
 and eval_merged ctx env path e k =
   let ends = ref [] in
   let outcomes = List.length ctx.outcomes in
@@ -1404,16 +1393,12 @@ and load_module ctx scope me =
         (Longident.flatten txt)
   | _ -> ()
 
-(* OxCaml's unboxed literals ([#20L]), mode annotations ([@ local]) and
-   mutable variables ([let mutable]) have no Parsetree in OCaml's
-   compiler-libs. Outside strings and comments, the first two are dropped:
-   an [int64_u] is a 64-bit vector as an [int64] is, and a mode does not
-   change a value. [let mutable x = e] is read as [let[@mutable] x = e],
-   which OCaml parses, and its assignment [x <- e] parses as that of an
-   instance variable; the walk gives both their OxCaml meaning, a variable
-   whose value is in the store. OxCaml lets no closure capture such a
-   variable, so the walk reading it through the store from a closure does
-   not arise in code that compiles. *)
+(* OCaml's compiler-libs has no Parsetree for OxCaml's unboxed literals
+   ([#20L]), modes ([@ local]) and [let mutable]. Outside strings and
+   comments the first two are dropped, since an [int64_u] is a 64-bit vector
+   as an [int64] is and a mode does not change a value. [let mutable x = e]
+   is read as [let[@mutable] x = e], whose assignment parses as an instance
+   variable's. *)
 let is_digit c = c >= '0' && c <= '9'
 
 (* Whether [src] holds the keywords [let mutable] at [i]. *)

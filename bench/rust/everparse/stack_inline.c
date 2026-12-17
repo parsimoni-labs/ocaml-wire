@@ -4,10 +4,9 @@
    translation unit after a visitor copied from the shipped EthernetStack_Fields.c
    and trimmed to the members the checksum reads. The setters are static and
    write into a local struct, so the compiler inlines them into the validator
-   and folds each switch on its constant index: what is left is the
-   validator's own work. Plain static, not static inline, so that
-   -Werror=unused-function catches a setter the validator does not call. The
-   checksum is the one stack_c.c computes from the default visitor. */
+   and folds each switch on its constant index. Plain static, not static
+   inline, so that -Werror=unused-function catches a setter the validator does
+   not call. */
 
 #include <stdint.h>
 #include <string.h>

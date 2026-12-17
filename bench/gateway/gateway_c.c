@@ -1,9 +1,6 @@
-/* TM frame reassembly -- application logic with EverParse field extraction.
-
-   Uses EverParse-generated TmframeValidateWireTmframe and
-   SpacePacketValidateWireSpacePacket to extract fields into typed struct visitors.
-   Application logic (checksum computation) reads named struct members.
-   No hand-written bitfield manipulation. */
+/* TM frame reassembly: TmframeValidateWireTmframe and
+   SpacePacketValidateWireSpacePacket fill their default visitors, whose named
+   members the checksum reads. */
 
 #include <caml/mlvalues.h>
 #include <caml/alloc.h>
@@ -18,7 +15,6 @@
 
 #include "bench_common.h"
 
-/* Must match gateway_bench.ml -- derived from Space.tm_frame_codec / Space.packet_codec */
 static const int CADU_SIZE = 1115;
 static const int TM_HDR = 6;       /* Wire.Codec.min_size Space.tm_frame_codec */
 static const int PKT_SIZE = 70;    /* sp_hdr (6) + pkt_payload (64) */

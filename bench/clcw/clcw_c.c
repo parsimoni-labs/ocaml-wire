@@ -1,9 +1,5 @@
-/* CLCW polling loop -- application logic with EverParse field extraction.
-
-   Uses EverParse-generated ClcwValidateWireClcw to extract bitfields into a typed
-   ClcwFields struct via the default visitor. Application logic (anomaly
-   detection) reads named members of the struct. No hand-written bitfield
-   manipulation, no index arithmetic. */
+/* CLCW polling loop: ClcwValidateWireClcw fills the default visitor's
+   ClcwFields, whose named members the anomaly check reads. */
 
 #include <caml/mlvalues.h>
 #include <caml/memory.h>
@@ -15,7 +11,6 @@
 
 #include "bench_common.h"
 
-/* Must match clcw_bench.ml -- derived from Space.clcw_codec */
 static const int WORD_SIZE = 4;  /* Wire.Codec.min_size Space.clcw_codec */
 
 static int count_anomalies(uint8_t *buf, int n_words, int n_iters) {

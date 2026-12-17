@@ -260,11 +260,9 @@ let min_size (t : _ t) =
 
 let encoded_size_ctx (t : _ t) = (compiled t).size_of_value
 
-(* Reject [encode] on a parametric codec without an env, and reject envs
-   that left an input param unbound. Either case would silently resolve
-   parametric sizes to 0 (the cell init value), producing zero-byte
-   regions for byte_array / byte_slice / uint_var fields and writing the
-   rest of the record at the wrong offsets. *)
+(* [encode] of a parametric codec needs an env that binds every input param:
+   an unbound one resolves a parametric size to 0 and writes the rest of the
+   record at the wrong offsets. *)
 let unbound_params (t : 'r t) (env : Param.env) : string list =
   List.mapi
     (fun i (Param.Pack p) ->
@@ -302,13 +300,10 @@ let require_env ~op t = function
             op t.name
             (String.concat ", " missing))
 
-(* The record's extent as the buffer describes it. A parametric span resolves
-   through [env]: without one every [Param.expr] reads 0, so a param-sized field
-   measures as empty and the answer comes back quietly short. That is not a
-   smaller record, it is a different verdict about the same bytes, so a codec
-   with input params refuses here exactly as it does on [decode] rather than
-   answering. Bytes that hold no size are input, answered with their error; a
-   negative offset is misuse. *)
+(* The record's extent as the buffer describes it. A codec with input params
+   refuses without [env], as [decode] does, since every [Param.expr] would read
+   0 and a param-sized field would measure as empty. Bytes that hold no size
+   answer their error; a negative offset is misuse. *)
 let size_at ?env:e (t : _ t) buf off =
   require_env ~op:"Codec.size_at" t e;
   if off < 0 then Errors.negative_offset off
@@ -532,9 +527,8 @@ let encode_slow e t v buf off =
     match c.wire_size with Fixed n -> n | Variable _ -> c.size_of_value rt v
   in
   let actual = c.encode v rt buf off - off in
-  (* Underrun = silent data corruption: the trailing bytes the caller
-     allocated stay uninitialised and the decoder reads them as part
-     of the value. Overrun is loud already. *)
+  (* An underrun leaves the trailing bytes the caller allocated
+     uninitialised, and the decoder would read them as part of the value. *)
   if actual < expected then
     Fmt.invalid_arg
       "Codec.encode %s: Codec.size reported %d bytes but the encoded form \
@@ -638,11 +632,8 @@ let[@inline never] field_eof name ~at ~width len =
 (* The reader of a field with an action: the action runs on the record's
    slots, its error placed at the field as [decode] places it. *)
 let action_reader ?env (codec : _ t) (c : _ compiled) rt access act read name =
-  (* Reuse the codec's own domain-local scratch rather than minting another
-         [Domain.DLS] key here: [get c f] returns a reader, but a caller that
-         makes it again instead of reusing it would leak a key per call. [decode_scratch]
-         is sized [n_array_slots] and only ever touched by one operation at a
-         time on a given domain, so sharing it with decode is safe. *)
+  (* The codec's own per-domain scratch, which one operation at a time
+         uses on a given domain, so sharing it with decode is safe. *)
   let get_arr = c.decode_scratch in
   let n = c.n_array_slots in
   let populate = c.populate in
@@ -1780,8 +1771,6 @@ let pp (t : _ t) ppf v =
           | Error e -> Fmt.pf ppf "@ %s = <%a>;" name Error.pp e)
         (field_readers t);
       Fmt.pf ppf "@ }@]"
-
-(* -- Snapshot: batch bitfield access -- *)
 
 (* The support generated code calls into: casts from an [int] it has read, and
    the cold paths, which hand the failing input to the codec itself so the error

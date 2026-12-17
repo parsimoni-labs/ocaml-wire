@@ -1,11 +1,7 @@
-(* Tests for wire.ml: decoding and encoding one value of each type. *)
-
 open Wire
 open Wire.Private.Everparse.Raw
 open Test_helpers
 
-(* The struct [s] validated as it would be decoded, from the start of
-   [input]. *)
 let validate_struct s input =
   Wire.Private.(validate_struct (validator_of_struct s))
     (Bytes.of_string input) 0
@@ -31,7 +27,7 @@ let test_expr_equality_operators () =
   check_eq Expr.(x = y);
   check_ne Expr.(x <> y)
 
-(* -- Parsing tests -- *)
+(* Parsing tests *)
 
 let test_parse_uint8 () =
   let input = "\x42" in
@@ -110,9 +106,8 @@ let test_parse_byte_array () =
   | Ok v -> Alcotest.(check string) "byte_array value" "hello" v
   | Error e -> Alcotest.failf "%a" Error.pp e
 
-(* A zero-length byte_slice decodes to an empty slice. The slice constructor
-   rejects a zero length, so the decoder used to raise [Invalid_argument]
-   ("invalid slice") instead of yielding the empty slice. *)
+(* A zero-length byte_slice decodes to an empty slice, through [decode_typ]
+   and through a codec. *)
 let test_byte_slice_zero () =
   let t = byte_slice ~size:(int 0) in
   (match decode_typ t "" with
@@ -310,8 +305,6 @@ let test_float_constraint_offset () =
   check "float64be" float64be 8
 
 let test_rest_of_buffer_codec () =
-  (* "Header then rest-of-buffer payload" idiom -- both formulations
-     should work in a Codec field and round-trip OCaml decode/encode. *)
   let total = Param.input "total" int32be in
   let f_h = Field.v "Header" uint8 in
   let f_d = Field.v "Data" (rest_bytes total) in
@@ -327,8 +320,7 @@ let test_rest_of_buffer_codec () =
   | Error e -> Alcotest.failf "%a" Error.pp e
 
 let test_all_bytes_in_codec () =
-  (* [field "Rest" all_bytes] inside a Codec must just work -- the
-     buffer length implicitly bounds the field. No length param needed. *)
+  (* The buffer length bounds an [all_bytes] field, with no length param. *)
   let f_h = Field.v "Header" uint8 in
   let f_d = Field.v "Data" all_bytes in
   let codec =
@@ -341,11 +333,8 @@ let test_all_bytes_in_codec () =
       Alcotest.(check string) "data" "Hello" d
   | Error e -> Alcotest.failf "%a" Error.pp e
 
-(* Encoding a codec-as-typ-field whose inner codec ends in [all_bytes] sizes the
-   output from the value, not from a scratch buffer: a buffer-driven size_of
-   returns "remaining buffer" for an all_bytes tail (e.g. 4096), which would ship
-   uninitialised scratch. Cover payloads spanning < 4096, = 4096 and > 4096 to
-   catch the scratch ceiling as well. *)
+(* An embedded codec ending in [all_bytes] encodes to the size of its value,
+   whether the tail is shorter or longer than the encoder's scratch buffer. *)
 let test_codec_all_bytes_tail () =
   let f_h = Field.v "Header" uint8 in
   let f_d = Field.v "Data" all_bytes in
@@ -391,10 +380,8 @@ let test_all_zeros_in_codec () =
   | Ok (Ok _) -> Alcotest.fail "all_zeros must reject non-zero pad byte"
   | _ -> ()
 
-(* An embedded sub-codec ending in a greedy field has no boundary once another
-   field follows it, so its tail would swallow the next field's bytes. The lib
-   rejects this at construction the same way it rejects a bare greedy field that
-   is not last. *)
+(* An embedded codec ending in a greedy field would swallow the bytes of the
+   field after it, so it must be last, as a bare greedy field must. *)
 let test_reject_greedy_embedded_not_last () =
   let inner =
     Codec.v "Inner"
@@ -495,7 +482,6 @@ let test_parse_struct () =
   | Error e -> Alcotest.failf "%a" Error.pp e
 
 let test_parse_struct_constraint () =
-  (* Test struct with constraint that should pass *)
   let input = "\x0A" in
   let f_x = field "x" uint8 in
   let f_x = field "x" ~constraint_:Expr.(field_ref f_x <= int 100) uint8 in
@@ -505,7 +491,6 @@ let test_parse_struct_constraint () =
   | Error e -> Alcotest.failf "%a" Error.pp e
 
 let test_parse_struct_constraint_fail () =
-  (* Test struct with constraint that should fail *)
   let input = "\xFF" in
   let f_x = field "x" uint8 in
   let f_x = field "x" ~constraint_:Expr.(field_ref f_x <= int 100) uint8 in
@@ -612,9 +597,8 @@ let test_parse_param_with_params () =
       Alcotest.(check int) "out_len" 3 (UInt16.to_int (Param.get env out_len))
   | Error e -> Alcotest.failf "%a" Error.pp e
 
-(* Encoding a parametric [byte_array ~size:(Param.expr p)] field must use
-   the env-bound size, not the (zero) default. Same env shape that
-   [decode ~env] accepts on the other side. *)
+(* Encoding a [byte_array ~size:(Param.expr p)] field uses the size bound in
+   the env, as decoding does. *)
 type param_payload = { payload : string }
 
 let param_codec () =
@@ -663,16 +647,12 @@ let test_param_encode_no_env () =
 
 let test_param_encode_unbound () =
   let c, _ = param_codec () in
-  let env =
-    Codec.env c
-    (* p_len never bound *)
-  in
+  let env = Codec.env c in
   let buf = Bytes.create 16 in
   match Codec.encode ~env c { payload = "" } buf ~off:0 with
   | () -> Alcotest.fail "expected Invalid_argument for unbound param"
   | exception Invalid_argument msg ->
       if not (String.length msg > 0) then Alcotest.fail "empty error message";
-      (* Error must name the offending param so the user can fix it. *)
       let needle = "len" in
       let found = ref false in
       let limit = String.length msg - String.length needle in
@@ -709,29 +689,25 @@ let test_parse_param_where_fail () =
   | Error { Error.kind = Constraint_failed { which = Field; _ }; _ } -> ()
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
 
-(* -- sizeof / sizeof_this / field_pos -- *)
+(* sizeof / sizeof_this / field_pos *)
 
 let test_sizeof () =
-  (* sizeof(uint32) = 4, use it in a constraint *)
   let f_x = field "x" uint8 in
   let s =
     struct_ "SizeofTest"
       [ field "x" ~constraint_:Expr.(field_ref f_x = sizeof uint32be) uint8 ]
   in
-  (* x=4 => sizeof(uint32be) = 4, constraint passes *)
   (match validate_struct s "\x04" with
   | Ok () -> ()
   | Error e -> Alcotest.failf "sizeof pass: %a" Error.pp e);
-  (* x=3 => sizeof(uint32be) = 4, constraint fails *)
   match validate_struct s "\x03" with
   | Ok _ -> Alcotest.fail "expected sizeof constraint failure"
   | Error { Error.kind = Constraint_failed _; _ } -> ()
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
 
 let test_sizeof_this () =
-  (* sizeof_this is the description's fixed prefix, one constant wherever it is
-     read, not the bytes consumed up to the reading field: a (1) + b (2) + c (1)
-     is 4 at every position. 3d.exe folds sizeof(this) to 4ul for this shape. *)
+  (* [sizeof_this] is the size of the whole fixed prefix wherever it is read,
+     not the offset of the reading field, as 3D's [sizeof(this)]. *)
   let s =
     struct_ "SizeofThis"
       [
@@ -740,27 +716,23 @@ let test_sizeof_this () =
         field "c" ~constraint_:Expr.(sizeof_this = int 4) uint8;
       ]
   in
-  (* a=1, b=2, c=0, sizeof_this=4: constraint passes *)
   match validate_struct s "\x01\x00\x02\x00" with
   | Ok () -> ()
   | Error e -> Alcotest.failf "sizeof_this: %a" Error.pp e
 
 let test_sizeof_this_fail () =
-  (* sizeof_this is the whole fixed prefix, 2 here, not the offset of b *)
   let s =
     struct_ "SizeofThisFail"
       [
         field "a" uint8; field "b" ~constraint_:Expr.(sizeof_this = int 1) uint8;
       ]
   in
-  (* sizeof_this=2, constraint says =1: fails *)
   match validate_struct s "\x01\x02" with
   | Ok _ -> Alcotest.fail "expected sizeof_this constraint failure"
   | Error { Error.kind = Constraint_failed _; _ } -> ()
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
 
 let test_field_pos () =
-  (* field_pos is 0 for the first field, 1 for the second, etc. *)
   let s =
     struct_ "FieldPos"
       [
@@ -778,10 +750,7 @@ let test_field_pos_fail () =
     struct_ "FieldPosFail"
       [
         field "a" uint8;
-        field "b"
-          ~constraint_:Expr.(Wire.Private.Types.field_pos = int 0)
-            (* wrong: should be 1 *)
-          uint8;
+        field "b" ~constraint_:Expr.(Wire.Private.Types.field_pos = int 0) uint8;
       ]
   in
   match validate_struct s "\x01\x02" with
@@ -792,7 +761,7 @@ let test_field_pos_fail () =
 type sizeof_action_record = { a : UInt8.t; b : UInt16.t; c : UInt8.t }
 
 let test_sizeof_this_with_action () =
-  (* sizeof_this visible to actions, as the description's fixed prefix (4) *)
+  (* An action reads [sizeof_this] as the size of the fixed prefix. *)
   let out = Param.output "out" uint32be in
   let c =
     Codec.v "SizeofThisAction"
@@ -816,7 +785,7 @@ let test_sizeof_this_with_action () =
         (UInt32.to_int (Param.get env out))
   | Error e -> Alcotest.failf "sizeof_this action: %a" Error.pp e
 
-(* -- Encoding tests -- *)
+(* Encoding tests *)
 
 let test_encode_uint8 () =
   let encoded = encode_typ uint8 (UInt8.v 0x42) in
@@ -1027,35 +996,25 @@ let test_encode_variants () =
   Alcotest.(check string) "variants encoding" "\x01" encoded
 
 let test_encode_bitfield () =
-  (* Default [bit_order] is [Msb_first]: a 6-bit field lives in the top
-     6 bits of the base word. On a LE U32 base, writing 63 = 0x3F gives
-     word = 0x3F lsl 26 = 0xFC000000, which serialises to [\x00\x00\x00\xFC]. *)
+  (* The default [Msb_first] puts a 6-bit field in the top bits of the word. *)
   let t = bits ~width:6 U32 in
   let encoded = encode_typ t 63 in
   Alcotest.(check string)
     "bitfield encoding (MSB-first)" "\x00\x00\x00\xFC" encoded
 
 let test_encode_bitfield_lsb_first () =
-  (* Explicit [~bit_order:Lsb_first] recovers the C bit-field packing: the
-     value goes into the low 6 bits of the word. *)
+  (* [Lsb_first] is the C bit-field packing: the low bits of the word. *)
   let t = bits ~bit_order:Lsb_first ~width:6 U32 in
   let encoded = encode_typ t 63 in
   Alcotest.(check string)
     "bitfield encoding (LSB-first)" "\x3F\x00\x00\x00" encoded
 
-(* Adversarial bit-order tests: hardcoded byte positions anchor the new
-   default [bit_order = Msb_first] so a regression in the shift logic
-   surfaces as a noisy test failure, not a silent interop bug. *)
-
 let test_bits_single_field_positions () =
-  (* A 3-bit field holding value 0b101 = 5. *)
   let t_msb = bits ~width:3 U8 in
   let t_lsb = bits ~bit_order:Lsb_first ~width:3 U8 in
   let s_msb = encode_typ t_msb 5 in
   let s_lsb = encode_typ t_lsb 5 in
-  (* Msb_first: value at bits 5..7 -> 0b1010_0000 = 0xA0. *)
   Alcotest.(check string) "msb-first single field" "\xA0" s_msb;
-  (* Lsb_first: value at bits 0..2 -> 0b0000_0101 = 0x05. *)
   Alcotest.(check string) "lsb-first single field" "\x05" s_lsb
 
 let test_bits_roundtrip_all_combos () =
@@ -1076,7 +1035,7 @@ let test_bits_roundtrip_all_combos () =
       List.iter (fun order -> List.iter (check base width order) values) orders)
     bases
 
-(* -- Roundtrip tests -- *)
+(* Roundtrip tests *)
 
 let test_roundtrip_uint8 () =
   roundtrip "roundtrip uint8" uint8 uint8_testable (UInt8.v 0x42)
@@ -1100,9 +1059,8 @@ let test_roundtrip_byte_array () =
     (byte_array ~size:(int 5))
     Alcotest.string "hello"
 
-(* The encoders must refuse a value [decode_typ] rejects: emitting bytes this library cannot read
-   back is the divergence the EverParse-generated validator would also flag.
-   Each case pins the accepted bytes as well as the rejection. *)
+(* An encoder refuses a value [decode_typ] rejects, so it never writes bytes
+   the validator would refuse. *)
 let expect_typ_encode_rejects label ~names f =
   match f () with
   | (_ : string) ->
@@ -1127,7 +1085,6 @@ let test_encode_rejects_unlisted_enum () =
       encode_typ closed (UInt8.v 99));
   expect_typ_decode_rejects "closed enum" closed "\099";
   Alcotest.(check string) "listed value" "\002" (encode_typ closed (UInt8.v 2));
-  (* An open enum names known codes without restricting them. *)
   Alcotest.(check string) "open enum" "\099" (encode_typ open_ (UInt8.v 99))
 
 let test_encode_rejects_non_zero_padding () =
@@ -1153,16 +1110,12 @@ let test_encode_rejects_where_violation () =
     "satisfied cond" "\003"
     (Codec.to_string (c Expr.(int 7 = int 7)) (UInt8.v 3))
 
-(* An open enum accepts any value, named or not. The typ-level [decode_typ] path
-   must agree with [Codec.decode] on an unlisted code; it used to keep the closed
-   enum's membership check and reject what the codec accepted. *)
+(* [decode_typ] and [Codec.decode] both accept a code an open enum does not
+   name. *)
 let test_enum_open_of_string_accepts_unlisted () =
   let typ = enum_open "Code" [ ("A", 1); ("B", 2); ("C", 3) ] uint8 in
   let c = Codec.v "EO" (fun v -> v) Codec.[ (Field.v "v" typ $ fun v -> v) ] in
-  let unlisted =
-    "\x32"
-    (* 50, not a named code *)
-  in
+  let unlisted = "\x32" in
   (match Codec.decode c (Bytes.of_string unlisted) ~off:0 with
   | Ok v ->
       Alcotest.(check int) "codec decode accepts unlisted" 50 (UInt8.to_int v)
@@ -1172,12 +1125,9 @@ let test_enum_open_of_string_accepts_unlisted () =
       Alcotest.(check int) "decode_typ accepts unlisted" 50 (UInt8.to_int v)
   | Error e -> Alcotest.failf "decode_typ rejected unlisted: %a" Error.pp e
 
-(* [bit], [lookup], [enum], [enum_open] and [variants] all refine the integer a
-   field decodes to. That integer is the whole of what they need from their
-   base, so which OCaml type carries it is theirs to convert, not a restriction
-   to put on the caller. [uint32] and [int32] carry theirs in a type of their
-   own and are the proof: each combinator decodes, rejects and encodes over
-   them exactly as it does over [uint8]. *)
+(* [bit], [lookup], [enum], [enum_open] and [variants] refine the integer
+   their base decodes to, so they decode, reject and encode over a base with
+   its own carrier ([uint32], [int32]) as they do over [uint8]. *)
 let test_bit_over_carrier_base () =
   let t = bit uint32be in
   (match decode_typ t "\x00\x00\x00\x01" with
@@ -1189,9 +1139,8 @@ let test_bit_over_carrier_base () =
   Alcotest.(check string) "encode true" "\x00\x00\x00\x01" (encode_typ t true);
   Alcotest.(check string) "encode false" "\x00\x00\x00\x00" (encode_typ t false)
 
-(* A [bit] over a 64-bit base whose value no native int holds is set: decode
-   answers [true], as [View.check] accepts it and 3D, which reads a plain
-   [UINT64], does. *)
+(* A [bit] over a 64-bit base whose value no native int holds decodes to
+   [true], as 3D reads it as a plain [UINT64]. *)
 let test_bit_over_wide_base () =
   let t = bit uint64be in
   match decode_typ t "\x80\x00\x00\x00\x00\x00\x00\x00" with
@@ -1235,10 +1184,8 @@ let test_variants_over_carrier_base () =
   Alcotest.(check string) "encode" "\x00\x00\x00\x02" (encode_typ t `Pos);
   expect_typ_decode_rejects "index past the variant list" t "\x00\x00\x00\x07"
 
-(* A variable-size codec computes its span by reading length fields; on a
-   truncated buffer that read runs off the end. [decode_typ] must return a clean
-   [Error] (eof), not raise [Invalid_argument], the same way [Codec.decode]
-   already rejects truncated input. *)
+(* [decode_typ] of a truncated variable-size codec returns [Error], even when
+   the length field it sizes the span from is missing. *)
 let test_of_string_truncated_variable_codec () =
   let len = Field.v "len" uint8 in
   let data = Field.v "data" (byte_array ~size:(Field.ref len)) in
@@ -1254,10 +1201,8 @@ let test_of_string_truncated_variable_codec () =
             (String.length s))
     [ ""; "\x05"; "\xff\x00" ]
 
-(* [View.check] on a buffer too short to hold the fields a check reads must
-   fail cleanly, not crash. A check (here a [~where]) reads a field at an
-   offset that depends on a length; [decode] bounds-checks before validating,
-   but [View.check] runs the check kernel directly. *)
+(* [View.check] returns [Error] on a buffer too short for the fields a
+   [~where] reads. *)
 let test_validate_short_buffer_no_crash () =
   let len = Field.v "Len" ~where:(fun _ -> Expr.bool true) uint8 in
   let data = Field.v "Data" (byte_array ~size:(Field.ref len)) in
@@ -1328,7 +1273,7 @@ let test_validate_rejects_unknown_variant () =
   let c = Codec.v "VariantCode" Fun.id Codec.[ flag $ Fun.id ] in
   check_decode_and_validate_reject "unknown variant" c (Bytes.of_string "\xee")
 
-(* -- Suite -- *)
+(* Suite *)
 
 let suite =
   ( "wire",

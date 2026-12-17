@@ -30,11 +30,8 @@ let[@inline] bytes_from input_end off =
 let frame_error min_size input_end off =
   raise_eof ~at:off ~expected:min_size ~got:(bytes_from input_end off)
 
-(* The structural bounds check decode runs before reading any field: the buffer
-   must hold at least [min_size] bytes, and the codec's resolved wire size must
-   fit. Shared with [validate] so a constraint-free codec is still bounds-checked
-   before a zero-copy [get] reads its fields. [decode] then reads the fixed
-   fields with no check of their own, so the test cannot overflow, and its one
+(* The bounds check [decode] and [validate] run before reading any field.
+   [decode] then reads the fixed fields with no check of their own; the one
    call is on the error path, where nothing is live after it. *)
 let check_min_bounds min_size input_end off =
   if off < 0 || off > Input_end.to_int input_end - min_size then
@@ -48,21 +45,16 @@ let check_end_bounds min_size input_end off end_off =
   if end_off > Input_end.to_int input_end then
     raise_eof ~at:off ~expected:(end_off - off) ~got:(bytes_from input_end off)
 
-(* [expected] is a byte count, so a span whose offset overran the buffer cannot
-   report its size: that size comes out negative, and every consumer does
-   arithmetic on the count (the streaming reader's retry target, the corpus
-   seeder's growth target), which a negative turns into a position behind what
-   is already buffered. Report the bytes missing before the read could start
-   instead, and keep the size for the ordinary case of a span that simply
-   reaches too far. *)
+(* A span whose offset overran the buffer would report a negative size, and the
+   consumers of [expected] do arithmetic on it, so such a span reports the bytes
+   missing before the read could start. A span that only reaches too far keeps
+   its size. *)
 let missing_before ~first ~sz ~len =
   if sz < 0 || first < 0 then max 0 (first - len) else sz
 
-(* The span [first, first + sz) must end before [input_end]. Both ends derive
-   from length fields, i.e. untrusted input: a span sized past the input, or a
-   negative size from an overrun offset, would crash the read with a raw
-   [Invalid_argument] that escapes the decode result. Report the missing bytes
-   as end-of-input instead. *)
+(* Both ends of the span come from length fields, so a span sized past the
+   input, or a negative size from an overrun offset, is an end-of-input error
+   rather than a raw [Invalid_argument]. *)
 let[@inline] check_span_bounds input_end ~first ~sz =
   let len = Input_end.to_int input_end in
   if sz < 0 || first < 0 || first > len - sz then
@@ -70,22 +62,17 @@ let[@inline] check_span_bounds input_end ~first ~sz =
       ~expected:(missing_before ~first ~sz ~len)
       ~got:(bytes_from input_end first)
 
-(* A read of [width] bytes at [at] that must stay inside the bytes the parse
-   was handed. Reads whose position was itself computed from the buffer can
-   land past the end on truncated input; reporting the span here keeps the
-   failure a precise end-of-input instead of a raw out-of-bounds
-   [Invalid_argument], which a caller cannot tell apart from a misuse or from a
-   user [map] callback. *)
+(* A read whose position comes from the buffer can land past the end of
+   truncated input. It is an end-of-input error, not an [Invalid_argument] a
+   caller cannot tell from a misuse or a [map] callback. *)
 let[@inline] check_read_bounds input_end ~at ~width =
   if at < 0 || at + width > Input_end.to_int input_end then
     raise_eof ~at ~expected:width ~got:(bytes_from input_end at)
 
-(* Reader for a byte span of constant width. A negative width comes from a size
-   expression that underflows or names a negative literal, so it is data rather
-   than a span the codec can read: report it at the field instead of crashing
-   [Bytes.sub] with an [Invalid_argument] that escapes the decode result. The
-   width is resolved once, while the reader is staged, so the read itself keeps
-   no test. *)
+(* Reader for a byte span of constant width. A negative width, from a size
+   expression that underflows or names a negative literal, is reported at the
+   field. The width is resolved when the reader is staged, so the read keeps no
+   test. *)
 let const_span_reader ~field_off n read =
   if n >= 0 then read
   else fun _runtime _input_end _buf base ->
@@ -119,8 +106,7 @@ let refined_span_reader ~elt_var ~cond ~test =
   refined_span_read (Eval.byte_test ~elt_var ~cond test)
 
 (* Index of the first byte of [buf.[first .. first + len - 1]] that is not NUL,
-   or [-1] when the span is all zeros. Scans the buffer where it lies, so the
-   check costs nothing beyond the walk it has to do anyway. *)
+   or [-1] when the span is all zeros. *)
 let all_zeros_bad_byte buf ~first ~len =
   let limit = first + len in
   let rec go i =
@@ -307,7 +293,7 @@ and build_field_encoder_ctx : type a.
   | Where { cond; inner } ->
       where_field_encoder cond (build_field_encoder_ctx inner)
   | Enum { name; base; cases; closed } ->
-      enum_field_encoder ~name ~cases ~closed ~to_int:(Types.int_of_exn base)
+      enum_field_encoder ~name ~cases ~closed ~to_int:(Types.to_int base)
         (build_field_encoder_ctx base)
   | Map { inner; encode; _ } ->
       let enc = build_field_encoder_ctx inner in
@@ -370,12 +356,9 @@ let build_field_encoder typ =
   let encode = build_field_encoder_ctx typ in
   fun buf off v -> encode Types.unbound_eval_ctx buf off v
 
-(* An [enum] decodes through its base integer type; validate that the value is
-   one of the named cases, raising [Invalid_enum] otherwise, so the decoder
-   rejects exactly the inputs the EverParse-generated validator (and the
-   [parse_direct] path) does, instead of accepting any base value. The scan
-   reads the cases where they lie, so an accepted value costs nothing however
-   many cases the enum names. *)
+(* An [enum] decodes through its base integer type and raises [Invalid_enum]
+   on a value no case names, as the EverParse validator does. The scan reads
+   the cases where they lie, so an accepted value allocates nothing. *)
 let enum_checker ~to_int cases ~at v =
   Types.check_enum_decode ~at ~cases (to_int v);
   v
@@ -396,9 +379,8 @@ let enum_check ~base ~to_int cases closed =
   else if Types.int_view_is_total base then enum_checker ~to_int cases
   else enum_checker_wide ~to_int cases
 
-(* Encode-side twin of [enum_check], gated on [closed] by the same rule so the
-   two halves admit exactly the same values. Encoding an unlisted value raises
-   [Invalid_argument]: it is a caller error, not malformed input. *)
+(* The encode-side check of [enum_check], gated on [closed] by the same rule.
+   An unlisted value raises [Invalid_argument]: it is a caller error. *)
 let enum_encode_check ~name ~cases ~closed ~to_int =
   if not closed then fun _ -> ()
   else
@@ -519,7 +501,7 @@ let rec field_reader_ctx : type a.
       Option.map
         (fun read ->
           let check =
-            enum_check ~base ~to_int:(Types.int_of_exn base) cases closed
+            enum_check ~base ~to_int:(Types.to_int base) cases closed
           in
           fun runtime input_end buf base ->
             check ~at:(base + field_off) (read runtime input_end buf base))
@@ -628,7 +610,7 @@ let rec build_immediate_reader : type a.
       | None -> None
       | Some read ->
           let check =
-            enum_check ~base ~to_int:(Types.int_of_exn base) cases closed
+            enum_check ~base ~to_int:(Types.to_int base) cases closed
           in
           Some (fun buf base -> check ~at:(at base) (read buf base)))
   | Map { inner; decode; index_bound; _ } -> (

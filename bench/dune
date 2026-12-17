@@ -8,12 +8,9 @@
   (names clock_stubs))
  (libraries unix fmt))
 
-; The flags the [bench] profile of dune-workspace adds to every unit, for the
-; compiler that builds: what bench/flags-sweep.sh picks for OCaml, OCaml with
-; flambda and OxCaml (bench/README.md, Compiler flags). On OxCaml the profile
-; also checks [@zero_alloc opt], which the readers of bench/rust carry: they
-; allocate nothing where the folds they call are inlined, which the dev
-; profile, compiling each unit opaque, does not do.
+; The flags the [bench] profile adds to every unit, for the compiler that
+; builds, as bench/flags-sweep.sh picks them. On OxCaml the profile also checks
+; [@zero_alloc opt], which holds where the folds a reader calls are inlined.
 
 (rule
  (enabled_if
@@ -81,11 +78,8 @@
 
 ; Generate .3d files, run EverParse, produce C code -- gated
 
-; [gen_stubs.exe] also archives the per-codec validators into [libbenchcodecs.a]
-; (via [Wire_stubs.build_codec_archive]) so [c_stubs.c] and the per-bench app C,
-; which include only the headers, link against them as separate translation
-; units. Compiling each codec separately, rather than [#include]-ing the [.c]
-; into one unit, keeps the per-codec shared types translation-unit-local.
+; Each codec's validator is its own translation unit of [libbenchcodecs.a], so
+; the types several codecs share stay local to it.
 
 (rule
  (enabled_if

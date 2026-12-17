@@ -1,8 +1,5 @@
-(** Focused fuzz tests for parameterised-description validation.
-
-    Broad validation is folded into {!Fuzz_gen.test_cases}; this suite keeps the
-    historical parameter-focused entry point meaningful by validating only
-    registry codecs that need an env. *)
+(** Fuzz tests for parameterised descriptions: [View.check] on the registry
+    codecs that bind an env. *)
 
 open Fuzz_gen
 

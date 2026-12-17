@@ -1,23 +1,12 @@
-(* EverParse's [<Base>CheckWire<Codec>] wrapper returns TRUE on any successful
-   validator result, but a success result is the consumed position: a valid
-   record followed by trailing bytes still returns TRUE, making the wrapper a
-   prefix recognizer rather than a validator. Wire's contract is whole-buffer
-   validation, so rewrite each success tail to also require full consumption.
-   Textual on EverParse's wrapper shape (the tail is identical for
-   parameterized and plain entrypoints, [print_c_entry] in the upstream
-   [src/3d/Target.fst]): if a future EverParse emits neither the known tail
-   nor its own consumption check, fail loudly rather than silently shipping a
-   prefix recognizer. Tracked upstream as
-   https://github.com/project-everest/everparse/issues/312. The behavioural
-   backstop is the differential runtest, whose corpus includes over-length
-   inputs the oracle rejects. *)
+(* The success tail of EverParse's wrapper ([print_c_entry] in
+   [src/3d/Target.fst]), which returns TRUE on any success, trailing bytes
+   included (https://github.com/project-everest/everparse/issues/312). It is
+   rewritten to also require that the whole buffer was consumed. *)
 let wrapper_success_tail = "\t\treturn FALSE;\n\t}\n\treturn TRUE;\n}"
 
-(* The wrapper binds the validator's result to a local whose name EverParse
-   has changed across releases ([result] up to v2026.02.25, [ep_status] by
-   v2026.08.21), so read the name back out of the wrapper instead of assuming
-   one: hard-coding it produced a check against an undeclared identifier, and
-   the generated C stopped compiling. *)
+(* The local holding the validator's result, whose name differs between
+   EverParse releases ([result], [ep_status]), so it is read from the
+   wrapper. *)
 let wrapper_status_binding =
   Re.compile
     (Re.seq
@@ -63,8 +52,8 @@ let harden_wrapper_source src =
         failwith
           "unrecognized EverParse wrapper shape: no validator status binding"
   in
-  (* Tested before the success tail, which the hardened form still ends with:
-     matching that first would splice in a second, redundant check. *)
+  (* Tested first, since the hardened form still ends with the success
+     tail. *)
   if Re.execp (Re.compile (Re.str (wrapper_consumption_check var))) src then src
   else
     let tail = Re.compile (Re.str wrapper_success_tail) in

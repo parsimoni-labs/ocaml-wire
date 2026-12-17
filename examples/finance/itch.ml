@@ -1,10 +1,3 @@
-(* Nasdaq TotalView-ITCH 5.0: the messages an order-book handler reads, in the
-   length-prefixed framing of Nasdaq's binary files.
-
-   Every integer is big-endian; a price has four implied decimals; a timestamp
-   counts the nanoseconds since midnight in 6 bytes; an alpha field is ASCII,
-   left-justified and padded with spaces. *)
-
 open Wire
 
 let ascii = Char.code

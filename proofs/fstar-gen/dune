@@ -1,13 +1,10 @@
 ;; make prove: the code Wire_gen lowers for the codecs below, proved by F*
-;; equal to the parser 3d.exe writes for each codec's 3D projection
-;; (README.md). Writing the modules needs no F*; checking them needs
-;; EverParse, so the @prove alias runs only with BUILD_EVERPARSE=1, as the
-;; other EverParse lanes do.
+;; equal to the parser 3d.exe writes for each codec's 3D projection. Checking
+;; needs EverParse, so the @prove alias runs only with BUILD_EVERPARSE=1.
 
-;; gen/ holds what gen.exe writes: for each codec of Proved.all and each
-;; mutant, its .3d, the F* modules Wire_fstar prints and NAME.modules, the
-;; order F* checks them in; for a mutant, NAME.refused, the module that must
-;; not verify.
+;; gen/: for each codec and mutant, its .3d, its F* modules and NAME.modules,
+;; the order F* checks them in; for a mutant, NAME.refused, the module that
+;; must not verify.
 
 (rule
  (targets
@@ -25,10 +22,8 @@
    WireGen.Vectors.fst
    (run %{exe:../../scripts/fstar-gen/vectors.exe}))))
 
-;; The OxCaml primitives the F* rendering of the OxCaml scanner reads as
-;; those of WireGen.OCaml, run on OxCaml: WireGen.VectorsOx.fst is committed,
-;; make prove checks it with F*, and on an OxCaml compiler runtest checks it
-;; is what OxCaml computes (dune promote writes it again).
+;; The OxCaml primitives on the same operands, run on OxCaml:
+;; WireGen.VectorsOx.fst is committed, and runtest on OxCaml checks it.
 
 (rule
  (enabled_if
@@ -45,11 +40,9 @@
  (action
   (diff WireGen.VectorsOx.fst VectorsOx.out)))
 
-;; The rules that use the F* cache run in the build directory, where
-;; prove.sh finds the default cache, never in a sandbox. A codec's rule
-;; depends on the library's sources as well as on used.lib, which lists the
-;; library's cache entries by name: a change to the library alone checks
-;; each codec again.
+;; The rules that use the F* cache run unsandboxed, where prove.sh finds the
+;; default cache. A codec's rule depends on the library's sources, so a
+;; change to the library alone checks each codec again.
 
 (rule
  (targets used.lib)

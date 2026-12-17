@@ -149,7 +149,7 @@ let scan_input p label codec oracle buf off len =
   if not (Hardware_test_io.bounded buf off len) then None
   else (
     if len > capacity then
-      invalid_arg "hardware capacity is outside this lane's scope";
+      invalid_arg "frame longer than the decoder's capacity";
     let result = evaluate p label (fun _ -> 0) buf off len in
     List.iter
       (fun padding ->
@@ -225,7 +225,7 @@ let cases =
 
 let () =
   Fmt.epr
-    "Hardcaml lane capacity: %d bytes; larger frames are out of scope, not \
+    "Hardcaml decoder capacity: %d bytes; larger frames are out of scope, not \
      codec rejections.@."
     capacity;
   at_exit (fun () ->

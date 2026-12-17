@@ -1,10 +1,6 @@
-; Differential fuzzer: the F* form of each codec of Diff_backend.codecs, the
-; proof Wire_fstar prints of the tree Wire_gen.ir lowers for the OCaml
-; target, gating the OCaml form of fuzz/diff/ocaml; fuzz/diff/fstar-ox drives
-; that of the OxCaml tree. test/diff/gen_fstar.exe writes the index and checks
-; every tree with Ir.wf, so it runs in the default [dune runtest]; F* proves
-; only under BUILD_EVERPARSE=1, as the Rust form links only under
-; BUILD_RUST=1.
+; The F* proofs of each codec's OCaml tree, gating the OCaml form. The default
+; runtest checks every tree with Ir.wf; F* proves only under
+; BUILD_EVERPARSE=1.
 
 ; The index's types, apart from what reads the proofs' results: the
 ; generator links them, and F* computes the results from its output.
@@ -46,10 +42,8 @@
  (modules fuzz)
  (libraries diff_fstar diff_backend ocaml_index fstar_index fmt))
 
-; The scans the F* printer refuses, which the machine accepts as
-; documented: a refusal that appears or goes fails runtest until
-; refused.expected is updated (dune promote), so the list never grows
-; unseen. fuzz/diff/fstar-ox checks that of the OxCaml tree.
+; The scans the F* printer refuses: a change fails runtest until
+; refused.expected is promoted.
 
 (rule
  (with-stdout-to
@@ -77,11 +71,8 @@
    --budget
    %{env:WIRE_FUZZ_BUDGET=1})))
 
-; An AFL campaign where F* proves, as runtest's. afl-fuzz searches PATH for a
-; target with no '/', so pass [./fuzz.exe] (the cwd is this dir in the build
-; tree, where fuzz.exe is built). As in fuzz/diff/rust, the alias gates on
-; the profile alone: fuzz.exe builds without F*, and then says F* did not
-; run.
+; The alias gates on the profile alone; fuzz.exe built without F* says so.
+; afl-fuzz looks a target without a '/' up in PATH, hence [./fuzz.exe].
 
 (rule
  (alias fuzz)
@@ -107,10 +98,8 @@
     ./fuzz.exe
     @@))))
 
-; The F* modules of every codec, which the F* lane of make
-; (proofs/fstar-gen) verifies, each on its own, with EverParse, so only under
-; BUILD_EVERPARSE=1. Its answers, ok or F*'s first error per module, become
-; Fstar_results.lines.
+; The F* modules of every codec, each verified on its own under
+; BUILD_EVERPARSE=1 (make prove); F*'s answers become Fstar_results.lines.
 
 (rule
  (enabled_if

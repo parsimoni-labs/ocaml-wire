@@ -1,6 +1,5 @@
-No decoder raises on bad input, so the exception the interpreter and the
-generated code stop at internally is no name a program can catch: bad
-input is an [Error] value. The runtime hands out its raisers,
+Bad input is an [Error] value, so the exception the interpreted and the
+generated code raise internally has no public name. The runtime exports
 [Errors.is_error] and [Errors.error_of] for the code [Wire_ocaml] writes,
 not the exception.
 

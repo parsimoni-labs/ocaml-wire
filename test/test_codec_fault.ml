@@ -1,9 +1,7 @@
-(* Which fault a refused record reports. EverParse checks a record field by
-   field: each field must fit, then meet its refinement, before the next one
-   is read, so the first field in declaration order that does not fit or does
-   not pass names the error. A failed check is reported as such even when a
-   later field runs past the end of the input. The expectations below are what
-   the validators 3d.exe generates from these codecs return on these bytes. *)
+(* EverParse checks a record field by field: each field must fit, then meet
+   its refinement, before the next one is read. The first field that fails
+   names the error, even when a later field runs past the end of the input,
+   as the validators 3d.exe generates from these codecs answer. *)
 
 open Wire
 

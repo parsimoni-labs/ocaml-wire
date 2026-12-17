@@ -1,8 +1,3 @@
-(* The fields of a record as code: how a field is loaded, typed as the codec
-   decodes it and stored, the maps a field goes through, and the function of
-   a view that reads it. Shared by the accessors ([Lower_views]), the values
-   ([Lower_values]) and the writers ([Lower_records]). *)
-
 open Wire.Private
 open Layout
 module T = Types
@@ -48,17 +43,12 @@ let shl rep x k = if k = 0 then x else Ir.Op (rep, Shl, x, int k)
    A field is read as the walk holds it, its plain value, then typed as the
    codec decodes it; a write takes the typed value and stores its plain one. *)
 
-(* The rep of a field's plain value: an [int], the [int64] of a word of 8
-   bytes, the [int32] of the bits of a 32-bit float. *)
 let rep (f : field) : Ir.rep =
   match f.store with
   | Num { bytes = 8; _ } -> I64
   | Num { kind = Float; _ } -> I32
   | Int _ | Bits _ | Bytes _ | Num _ -> Int
 
-(* The type of a field's value as the codec decodes it: its carrier, a copy
-   of its bytes, [bool] for a {!Wire.bit}, and for a bitfield an [int] in OCaml, the narrowest
-   unsigned integer that holds its bits in Rust. *)
 let carrier (t : Target.t) (f : field) : Ir.ty =
   if f.bit then Bool
   else
@@ -175,12 +165,10 @@ let raw_in ~wide ~words ~known win (f : field) : Ir.t =
       | None -> raw win f)
   | _ -> raw win f
 
-(* [x], the plain value of [f], typed. *)
 let typed t (f : field) (x : Ir.t) : Ir.t =
   if f.bit then Cmp (rep f, Unsigned, Ne, x, Int (rep f, 0L))
   else match carrier t f with Carrier c -> Wrap (c, x) | _ -> x
 
-(* The plain value of [x], the typed value of [f]: a bit as [1] or [0]. *)
 let plain t (f : field) (x : Ir.t) : Ir.t =
   if f.bit then If (x, Int (rep f, 1L), Int (rep f, 0L))
   else match carrier t f with Carrier c -> Unwrap (c, x) | _ -> x
@@ -233,8 +221,6 @@ let map_raw ~(target : Target.t) win (f : field) : Ir.t =
       else x
   | _ -> raw win f
 
-(* The value the map of [f] decodes from [x], its plain value held as an
-   [int], of the field at [at]. *)
 let map_dec ~(target : Target.t) (f : field) ~at x : Ir.t =
   let raw =
     match f.store with
@@ -246,7 +232,6 @@ let map_dec ~(target : Target.t) (f : field) ~at x : Ir.t =
   in
   Apply (Get (map_of f, "dec"), [ (Lab "at", at); (Pos, raw) ])
 
-(* The plain value a map encodes [x] to, as a store takes it. *)
 let map_enc ~(target : Target.t) (f : field) x : Ir.t =
   let v = Ir.Apply (Get (map_of f, "enc"), [ (Pos, x) ]) in
   match f.store with
@@ -264,9 +249,6 @@ let view_doc (t : Target.t) =
     "The type for the views of the records that passed their check: a buffer \
      and the offset of a record in it."
 
-(* The type of the views of a record: its buffer and its offset, the [head]
-   bytes from it its check proved where it holds them apart, the end of its
-   window where it reads to it ([stop]), and its inputs. *)
 let view_type ~target ~head ~stop ~(inputs : field list) =
   Ir.Record
     {
@@ -281,8 +263,6 @@ let view_type ~target ~head ~stop ~(inputs : field list) =
       doc = view_doc target;
     }
 
-(* The function [name] of a view [v] whose body reads the window [w], the
-   [known] bytes its check proved. *)
 let of_view ~known ?(params = []) ~attrs ~ret ~doc name body =
   let v = Ir.var "v" (Named "t") and w = Ir.var "w" Window in
   let off = Ir.Get (Var v, "off") in
@@ -314,7 +294,6 @@ let boxed (f : field) =
   | Num { kind; _ } -> kind <> Uint && not f.bit
   | _ -> false
 
-(* The value of a field that is absent: its default, or its zero. *)
 let absent t (f : field) =
   match f.default with
   | Some d when f.bit -> Ir.Bool (not (Int64.equal d 0L))
@@ -323,8 +302,6 @@ let absent t (f : field) =
 
 (* {1 Stores} *)
 
-(* The stores of the plain value [x] of [f] at [at] in [w], the bits of a
-   bitfield into its word, which keeps its other bits. *)
 let store_field ?(target = Target.ocaml) w ~at (f : field) (x : Ir.t) : Ir.t =
   match f.store with
   | Int { width; endian; _ } when width < 32 ->
@@ -367,8 +344,6 @@ let store_field ?(target = Target.ocaml) w ~at (f : field) (x : Ir.t) : Ir.t =
           in_ = Rt ("Unchecked.blit_string", [ (Pos, x); (Pos, Var b) ]);
         }
 
-(* The test that [x] does not fit the bits of a bitfield [f] or the bytes of
-   its [uint], and the bits it has. *)
 let too_wide (f : field) (x : Ir.t) =
   let past bits =
     Some (bits, Ir.Cmp (Int, Signed, Ne, Op (Int, Shr, x, int bits), int 0))
@@ -379,8 +354,6 @@ let too_wide (f : field) (x : Ir.t) =
   | Num { kind = Uint; bytes; _ } -> past (8 * bytes)
   | Int _ | Num _ | Bytes _ -> None
 
-(* The codec's error at [at] of the field [f] for the value [x] it does not
-   hold, which Rust's writers answer. *)
 let out_of_range_error ~at (f : field) x : Ir.t =
   Err { at; field = [ f.name ]; error = Range x }
 

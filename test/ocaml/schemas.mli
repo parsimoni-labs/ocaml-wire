@@ -134,10 +134,9 @@ val tail_make :
 (** [tail_make] builds a {!tail} record. *)
 
 val tail : tail Codec.t
-(** [tail] is ten bytes, two enums at bytes 2 and 3: the word that ends the
-    record, at byte 2, holds both enums, which the word at byte 0 holds too, so
-    a check of the enums alone reads the first word only, as the end of an OUCH
-    Enter Order does. *)
+(** [tail] is ten bytes with two enums at bytes 2 and 3. Both the 64-bit word at
+    byte 0 and the last one, at byte 2, hold them, so their check reads the
+    first word only, as at the end of an OUCH Enter Order. *)
 
 type lanes = int * int * UInt8.t * int * int * int * int
 (** A {!lanes} record. *)
@@ -372,7 +371,7 @@ type huge = UInt8.t * Bytesrw.Bytes.Slice.t * UInt8.t
 
 val huge : huge Codec.t
 (** [huge] is a byte [Flag], a byte slice of [0xFFFF_FFFF - 8] bytes, then a
-    byte [Tail]. The three fields are one prefix. *)
+    byte [Tail], three fields of constant size. *)
 
 type deep = { inner : deep option; big : Bytesrw.Bytes.Slice.t }
 type deep_top = { body : deep; tail : UInt8.t }
@@ -380,10 +379,8 @@ type deep_top = { body : deep; tail : UInt8.t }
 val deep : int -> int -> deep_top Codec.t
 (** [deep depth big] is [depth + 1] variable-size codecs nested in each other,
     each ending with a slice of [big] bytes, then a byte {!field-tail}. The
-    innermost starts with a byte [len] and a slice of [len] bytes. The constant
-    offset of {!field-tail} after that slice is about [depth * big], which
-    overflows the native int for [depth = 32] and [big] close to
-    [Sys.max_string_length]. *)
+    innermost starts with a byte [len] and a slice of [len] bytes, so the
+    constant offset of {!field-tail} after it is about [depth * big]. *)
 
 val gated : int -> unit Codec.t
 (** [gated n] has [n] optional fields, each present when the tag before it is 1.
@@ -514,7 +511,7 @@ val elems_where_more : (elems_name list, elems_where) Codec.field
 (** [elems_where_more] is the field {!field-more} of {!val-elems_where}. *)
 
 val elems_where : elems_where Codec.t
-(** [elems_where] has elements that hold a byte_array_where: two
+(** [elems_where] has elements that hold a [byte_array_where]: two
     {!val-elems_name} records, then {!val-elems_name} records over the bytes
     {!field-named} gives, which need not be a whole number of them. *)
 
@@ -559,7 +556,7 @@ type cases_body =
   | Stop
   | Other of UInt8.t * UInt8.t
 
-(** A {!val-cases_mode}. *)
+(** A {!val-cases_mode} value. *)
 type cases_mode = Off of UInt8.t | On of UInt16.t
 
 (** A {!val-cases_extra} value. *)

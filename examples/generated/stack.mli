@@ -5,9 +5,10 @@
     The records of [EthernetStack], checked, decoded and encoded as the codec
     does, with its errors, by code that links [wire.runtime] only: a check, its
     view and the accessor of each field, which read a record in place, and the
-    decoder and encoder of whole records. A check, a decoder or an accessor
-    never raises on bad input: a check or a decoder answers its error as a
-    {!Wire_runtime.Error.t}, the one [Wire.View.check] answers for the codec. *)
+    decoder and encoder of whole records. Bits are numbered from 0, the least
+    significant. A check, a decoder or an accessor never raises on bad input: a
+    check or a decoder answers its error as a {!Wire_runtime.Error.t}, the one
+    [Wire.View.check] answers for the codec. *)
 
 (** {1:modules Modules} *)
 

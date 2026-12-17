@@ -1,8 +1,8 @@
 module Plan.Values
 
-(* How the step and OxCaml walks hold integer values (Decision.values):
+(* How the step and OxCaml walks hold integer values (Lower_walk.values):
    [`Int64] in the OCaml step functions, [`Int64_u] on OxCaml, where the
-   other walks hold an [int]. The emitter writes the same plan with
+   other walks hold an [int]. The generator writes the same plan with
    Int64 (or Int64_u, whose operations are the same on the 64-bit pattern)
    operations: a value of the codec's 63-bit int is held sign-extended,
    [of_int], plain arithmetic where the planner's ranges keep it inside the
@@ -91,7 +91,7 @@ let signed_bits (w:pos) (u:nat{u < pow2 w}) : int = if u >= pow2 (w - 1) then u 
 let shift_left64 (x:pattern) (k:nat) : pattern = (x * pow2 k) % pow2 64
 let shift_right64 (x:pattern) (k:nat) : int = signed x / pow2 k
 
-(* Emitter.value's [sign] on an [int64] or [int64_u]. *)
+(* Lower_walk.value's [sign] on an [int64] or [int64_u]. *)
 let sign64 (x:pattern) (w:pos{w <= 64}) : int = shift_right64 (shift_left64 x (64 - w)) (64 - w)
 
 (* The sign extension of a pattern whose low [w] bits are the field's,

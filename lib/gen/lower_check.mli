@@ -61,10 +61,9 @@ val refused :
     the record alone and calls, where each record it holds starts, the member
     [refused buf off room] of that record's module, returned with the name of
     the module: where that record at [off] ends in the [room] bytes after it, or
-    its first error, which the caller names through its field. Each of those is
-    written once, so the walk grows with the records, not with their nesting. It
-    walks [plan], each record inline, where [views] holds no record apart or
-    where those walks are not written. *)
+    its first error, which the caller names through its field. Otherwise, or
+    where those walks are not written, it walks [plan] with each record inline.
+*)
 
 val validate : Target.t -> Plan.t -> size:int option -> min_size:int -> Ir.fn
 (** [validate t plan ~size ~min_size] is [validate buf ~off], which calls the

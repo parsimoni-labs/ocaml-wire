@@ -6,21 +6,15 @@ let same_kind (a : Wire.Error.t) (b : Wire.Error.t) =
 
 (* {1 Test driver} *)
 
-(* Wrap each of a gen's three streams in an Alcobar test_case. Positive
-   asserts round-trip; the other two assert crash-safety. *)
 let positive_env g =
   match g.env with
   | Some s -> Some (s.positive (Wire.Codec.env g.codec))
   | None -> None
 
-(* Round-trip one positive sample: decode the canonical bytes back to the
-   value, then re-encode into a buffer sized from [Codec.size] and require
-   the two to agree. Sizing from [Codec.size] (rather than from the
-   canonical bytes) drives the value-driven size for every combinator,
-   including ones whose [positive] bytes are hand-assembled (casetype,
-   nested_at_most) and so never otherwise exercise [encode] / [Codec.size].
-   A wrong [Codec.size] then shows up here as a mismatch -- or, if it
-   under-counts, as an [encode] overrun -- rather than silently. *)
+(* Decode the canonical bytes back to the value, then re-encode into a buffer
+   sized by [Codec.size]. Hand-assembled positives (casetype, nested_at_most)
+   reach [Codec.size] and [encode] only here, and an undercount shows as an
+   overrun. *)
 let check_positive_decode label g value bs env =
   match Wire.Codec.decode ?env g.codec bs ~off:0 with
   | Ok decoded ->
@@ -52,10 +46,8 @@ let check_positive_size label g value bs env =
           with_env sz;
       sz
 
-(* [size_at] measures the buffer, so a parametric field's width comes from
-   the env: with one bound it must span exactly the canonical encoding, the same
-   contract the env-free codecs are held to. The env branch used to be skipped
-   whole, which is how a param-sized field measured as empty stayed invisible. *)
+(* [size_at] measures the buffer, so a parametric field's width comes from the
+   env: with one bound, it spans exactly the canonical encoding. *)
 let check_positive_size_metadata label g bs env =
   let len = Bytes.length bs in
   let min_sz = Wire.Codec.min_size g.codec in
@@ -76,10 +68,9 @@ let check_positive_size_metadata label g bs env =
       Alcobar.failf "%s size = %d but canonical encoding is %d" label fixed len
   | Some _ | None -> ()
 
-(* The other half of the parametric-size contract: with no env, a codec that
-   reads an input param must refuse outright. Resolving an unbound param to 0
-   would measure a param-sized field as empty and answer a short size instead of
-   failing, which reads as a valid short record rather than as an error. *)
+(* With no env, a codec that reads an input param must refuse: an unbound
+   param read as 0 would measure a param-sized field as empty and accept a
+   short record. *)
 let check_env_required label g bs =
   match input_param_names g with
   | [] -> ()
@@ -173,13 +164,10 @@ let hostile_encoding label ?env g value =
           | exception Invalid_argument _ -> None
           | () -> Some buf))
 
-(* The encode-side twin of [check_decode_safety]. Decode is handed hostile bytes
-   and must not crash; encode is handed a hostile value and must not put a frame
-   on the wire that its own decoder throws out. Exactly two outcomes are
-   allowed: encode refuses the value with [Invalid_argument], or the bytes it
-   writes decode back to an equal value. Anything else means the OCaml encoder
-   and the EverParse validator built from the same schema disagree on a frame
-   this library produced itself. *)
+(* The encode side of [check_decode_safety]: encode refuses a hostile value
+   with [Invalid_argument], or writes bytes that decode back to an equal value.
+   A frame its own decoder rejects is one the EverParse validator of the same
+   schema rejects too. *)
 let check_encode_safety label ?env g value =
   match hostile_encoding label ?env g value with
   | None -> ()
@@ -216,12 +204,10 @@ let view_check_at ?env g bs off =
   | Error e -> Rejected e
   | exception Invalid_argument _ -> Crashed
 
-(* [View.check] is the gate a caller runs on untrusted input before reading
-   fields in place, and [Codec.decode] is that check followed by a copy of every
-   field, so the two answer [Error] on exactly the same bytes, with the same
-   error. Two entry points of one library that disagree about which bytes are
-   valid are a parser differential inside it: what the caller checked is not
-   what it goes on to read. *)
+(* [View.check] is the gate a caller runs before reading fields in place, and
+   [Codec.decode] is that check plus a copy, so the two answer [Error] on the
+   same bytes with the same error, or what the caller checked is not what it
+   reads. *)
 let check_decode_view_agree label kind ?env g bs =
   match (decode_at ?env g bs 0, view_check_at ?env g bs 0) with
   | Crashed, _ -> Alcobar.failf "%s %s crashed decoder" label kind
@@ -250,22 +236,11 @@ let hostile_value_stream g =
 
 (* {1 Per-field view properties}
 
-   A view reads and writes one field in place through [View.get] and
-   [View.set], which is a separate construction from the record populator
-   [decode] runs and the record encoder [encode] runs. Addressing one field at
-   a time is therefore a second, independent reading (and writing) of the same
-   bytes rather than another call into the same code, and the two can drift: a
-   width the encoder refuses and the view's writer truncates, or a write that
-   spills into the next field, is invisible to any check phrased over the whole
-   record. *)
+   [View.get] and [View.set] read and write one field in place, apart from the
+   record decoder and encoder, so the two can drift: a width the encoder
+   refuses and the view's writer truncates, or a write that spills into the
+   next field, is invisible to a check over the whole record. *)
 
-(* The codec a per-field property addresses, paired with the fields it may
-   name. A record built by [Codec.v] is addressed directly: it kept its own
-   field list, so every checker names a slot that codec really declares. Any
-   other gen is addressed through the one-field record [codec_of_typ] wraps its
-   typ in -- the same wire format, since [typ] and [codec] are two spellings of
-   one schema, and the only spelling whose single slot is guaranteed to carry
-   the typ the checker was built from. *)
 module Schema_types = Wire.Private.Types
 
 let rec typ_field_names : type a. a Schema_types.typ -> string list = function
@@ -306,11 +281,9 @@ type 'r addressed = {
       (* Whether [acodec] is the gen's own codec, which its env was made for. *)
 }
 
-(* [g.typ] is the whole schema for a [Codec.v] gen ([Wire.codec] of its own
-   codec, so the walk reaches its field list); a leaf gen's codec is the
-   one-slot record [codec_of_typ] wraps the typ in, whose slot [leaf_slot_name]
-   names. Both spellings are admitted, so a leaf rejection may be attributed to
-   either. *)
+(* A [Codec.v] gen is addressed through its own codec and field list; any other
+   gen through the one-field record [codec_of_typ] wraps its typ in, the same
+   wire format. A rejection may name either spelling's fields. *)
 let addressed g =
   let anames = leaf_slot_name :: typ_field_names g.typ in
   let ggeneral = Wire.Private.Testing.general g.codec in
@@ -342,14 +315,11 @@ let addressed g =
         aown = true;
       }
 
-(* Top level against embedded. A record gen's codec and the one-field record
-   that holds it ([Wire.codec]) read the same bytes through two constructions,
-   the top-level decoder and the sub-codec one, so they can drift apart: a
-   refinement enforced by one and dropped by the other accepts input the other
-   -- and the EverParse C built from the same schema -- rejects. The two may
-   report different errors, so only the verdict is compared, plus the value
-   where both accept. Codecs that bind a [Param.env] are skipped: the wrapper
-   has no parameters to bind. *)
+(* Top level against embedded: a record gen's codec and the one-field record
+   that holds it read the same bytes through two decoders, so a refinement one
+   drops shows here. Only the verdict and an accepted value are compared, as
+   the errors may differ; codecs that bind a [Param.env] are skipped, as the
+   wrapper has no parameters to bind. *)
 
 let verdict_of f =
   match f () with
@@ -379,8 +349,8 @@ let check_embedded_agree label kind a g bs =
             label kind)
   | _ -> ()
 
-(* The encode-side twin: the two encoders must refuse the same values and,
-   when they accept, write the same bytes. *)
+(* The encode side: the two encoders refuse the same values and write the same
+   bytes. *)
 let encodes codec value =
   match Wire.Codec.size codec value with
   | exception Invalid_argument _ -> `Refused
@@ -506,12 +476,10 @@ let check_field_get label ?env a value bs =
                       label f.name)))
     a.achecks
 
-(* [View.set] then [View.get]: a write either lands, and reads back as the
-   value written, or is refused with the buffer untouched ([view_set_read]
-   holds every write to that). What is not accepted is writing bytes that read
-   back as a different value, which puts a number on the wire the caller never
-   asked for. A positive value may be refused too: a span whose length another
-   field holds takes only values of that length. *)
+(* [View.set] then [View.get]: a write lands and reads back as the value
+   written, or is refused with the buffer untouched, never read back as another
+   value. A positive value may be refused, as a span whose length another field
+   holds takes only values of that length. *)
 let check_field_set label a target bs =
   List.iter
     (fun (Field_check f) ->
@@ -527,16 +495,11 @@ let check_field_set label a target bs =
                 label f.name)
     a.achecks
 
-(* A value [View.set] raises on is one the field's type cannot hold whatever
-   the bytes, so the record encoder must refuse it too. The two width and
-   length checks are written separately -- the view's writer, and the per-field
-   encoder inside [Codec.encode] -- so one can gain a refusal the other does
-   not have, and then the same frame is legal through one entry point and
-   refused through the other. A value [set] answers [Error] for breaks a
-   constraint of the record it was written into, which says nothing of the
-   record [encode] is given. Fixed-size codecs only: with a runtime-sized field
-   the value's own length changes the frame's size instead of overflowing a
-   declared one, so the two are answering different questions. *)
+(* A value [View.set] raises on is one the field's type cannot hold, so
+   [encode] must refuse it too: the view's writer and the per-field encoder
+   check widths and lengths separately. An [Error] from [set] breaks a
+   constraint of the record written into, which says nothing about [encode].
+   Fixed-size codecs only, as a runtime-sized field changes the frame's size. *)
 let check_field_set_refusal label a record bs =
   if Option.is_some (Wire.Codec.fixed_size a.acodec) then
     List.iter
@@ -588,14 +551,10 @@ let view_snapshots v others =
       (o.name, fun () -> o.equal before (View.get v o.field)))
     others
 
-(* Write locality, and its mirror, read independence: setting one field must
-   not change what any other field reads, and reading a field must not depend
-   on a sibling's value. Both directions are the same experiment, run through
-   one view. Restricted to fixed-size codecs, where every field has a static
-   offset and size, because a variable layout makes the dependency real:
-   setting a length field genuinely moves the span that follows it. A refused
-   write leaves the buffer as it was, so the other fields read the same after
-   it too. *)
+(* Write locality and read independence, through one view: setting one field
+   must not change what another reads. Fixed-size codecs only, where setting a
+   length field cannot move the span after it; a refused write leaves the
+   buffer as it was. *)
 let reads_unchanged label v f x name snaps =
   (match View.set v f x with
   | exception Invalid_argument _ -> ()
@@ -638,13 +597,10 @@ let first_difference a b =
   in
   go 0
 
-(* Writing back exactly what the view just read must not move a byte, and must
-   not be refused: the record it leaves is the one that passed the check. The
-   positive stream's bytes are [encode]'s own output, so they are already the
-   canonical spelling of every field and there is nothing for a re-write to
-   normalise. This is the only check in the file that observes which bytes a
-   write touched rather than what a later read makes of them, which is the
-   channel a write that spills past its field shows up in. *)
+(* Writing back what the view just read must not be refused nor move a byte,
+   as the positive bytes are [encode]'s and already canonical. This is the one
+   check that sees which bytes a write touched, where a write spilling past
+   its field shows. *)
 let check_field_write_back label a bs =
   List.iter
     (fun (Field_check f) ->
@@ -667,13 +623,10 @@ let check_field_write_back label a bs =
                   label f.name (first_difference buf bs)))
     a.achecks
 
-(* Setting every field of [other]'s bytes in turn to [value]'s is an encode of
-   [value] spelled with the views' writers, so it must land on the same bytes
-   [encode] writes. Fixed-size codecs only: with a variable layout the fields
-   have to be written in an order the offsets agree with, and a skipped field
-   leaves a hole the comparison would blame on the wrong writer. Inconclusive,
-   and so skipped, as soon as one field takes no write or refuses its value,
-   as a constraint over two fields refuses the first of them written alone. *)
+(* Setting every field of [other]'s bytes to [value]'s is an encode of [value]
+   through the views' writers, so it must give [encode]'s bytes. Fixed-size
+   codecs only; skipped once a field takes no write or refuses its value, as a
+   constraint over two fields refuses the first written alone. *)
 let wrote_field label a v value bs (Field_check f) =
   writable label f.name a f.field bs
   &&
@@ -701,12 +654,9 @@ let check_field_set_sweep label a value bs other =
     | exception Invalid_argument _ -> ()
     | buf -> sweep label a value bs buf
 
-(* All of the above on one positive sample. [other] is a second, independent
-   positive: it supplies a value of each field's own type that differs from the
-   one already in the buffer, which is what makes the write checks a write and
-   not a no-op. [hostile] adds the values a field's own refinement rejects --
-   an integer wider than its declared width, a value a closed enum does not
-   list -- which is where [set] and [encode] are most likely to disagree. *)
+(* All of the above on one positive. [other] is a second positive, so a write
+   changes the buffer, and [hostile] adds values a field's refinement rejects,
+   where [set] and [encode] most likely disagree. *)
 let check_fields label a g (value, bs) other hostile =
   (* A read threads the env the positive was encoded with; the write checks
      stay off a codec that binds one. *)
@@ -725,12 +675,10 @@ let check_fields label a g (value, bs) other hostile =
       hostile
   end
 
-(* The views against the record populator. [View.check] is the gate the views
-   stand for, so every read of a record it accepts is safe. [decode] builds the
-   same record through another construction again; where it accepts, every
-   field it filled in must equal what the view reads of the same bytes. On this
-   stream the values come from the fuzzer's byte generators rather than from
-   any encoder, so neither side is reading back something it wrote. *)
+(* The views against [decode]: every read of a record [View.check] accepts is
+   safe, and where [decode] accepts, each field equals what the view reads.
+   The bytes come from the byte generators, so neither side reads back what it
+   wrote. *)
 let check_field_reads label kind ?env a g bs =
   let checked =
     match view_check_at ?env g bs 0 with Accepted () -> true | _ -> false
@@ -873,16 +821,11 @@ let check_fold label a bs ~copies =
 
 (* {1 Metamorphic properties}
 
-   A transformation of the input the answer must not depend on. Reading a frame
-   at offset [k] of a longer buffer is what every caller of this library
-   actually does -- a frame inside a reassembly window, a payload behind a
-   header the layer below already consumed -- and it is a different execution
-   from reading at offset 0, where every [base + off] folds to [off]. The two
-   runs share their source but not the arithmetic under test: a reader that
-   resolves a position from the buffer's start rather than the frame's start
-   agrees at base 0 and nowhere else. Prepending only; appending is a separate
-   property ([check_frame_extent]) because a greedy tail is defined to run to
-   the end of the buffer. *)
+   Transformations of the input the answer must not depend on. A frame read at
+   offset [k] of a longer buffer runs other arithmetic than at offset 0, where
+   [base + off] is [off], so a reader resolving a position from the buffer's
+   start agrees only at 0. Appending is [check_frame_extent]'s, as a greedy
+   tail runs to the end of the buffer. *)
 
 (* Bytes to prepend, and to append. Short, because every metamorphic check pays
    for them on every sample, and drawn rather than fixed so a read resolving a
@@ -1016,20 +959,11 @@ let check_offset_encode label ?env g value bs pad =
 
 (* {1 Framing}
 
-   An accepted frame declares its own extent through [size_at], and a
-   reassembler advances by exactly that to find the next one. Two things have
-   to hold for that loop to stay in step, and neither is checked anywhere but
-   on a positive, where the extent is true by construction: the frame must not
-   depend on bytes past what it declared, and bytes appended after it must not
-   change it.
-
-   The second has a real exception. [all_bytes], [all_zeros] and [rest_bytes]
-   consume to the end of the buffer by design, so appending genuinely changes
-   what they read. That is written here as a stronger clause rather than as a
-   skip: a codec may let appended bytes change its answer only if its declared
-   extent grew to cover them, which for a greedy tail means it consumed the
-   whole buffer both before and after. A codec whose declared extent stays put
-   while its value moves is reading bytes it does not claim. *)
+   A reassembler advances by the extent [size_at] declares, so an accepted
+   frame must not depend on bytes past it, and bytes appended after it must not
+   change it. [all_bytes], [all_zeros] and [rest_bytes] read to the end of the
+   buffer, so appended bytes may change an answer only where the declared
+   extent grew to cover them. *)
 (* Cutting the buffer to the size the frame declares must not change what it
    decodes to: the frame must not be reading bytes it did not claim. *)
 let check_frame_fits_declared label ?env g v sz bs =
@@ -1161,15 +1095,10 @@ let check_repeated label what ~same first second =
       Alcobar.failf "%s: %s changed verdict once another frame had been read"
         label what
 
-(* Reading one frame must not change the answer to a question about another.
-   [decode], [View.check] and the staged readers of a field carrying an action
-   all share one domain-local scratch array, each clearing on entry as much of
-   it as it believes it needs; a slot one of them leaves set and another reads
-   before setting is one frame's field value answering for a different frame,
-   which in this library is disclosure rather than a nit. The two things
-   compared are a query answered with nothing else in flight, and the same
-   query answered after a second frame has been through every read path the
-   codec offers. *)
+(* Reading one frame must not change an answer about another. [decode],
+   [View.check] and the staged readers of a field with an action share one
+   domain-local scratch array, each clearing what it needs on entry; a slot one
+   leaves set and another reads would disclose one frame's field to another. *)
 let check_frame_isolation label kind ?env a g bs interloper =
   let snaps = List.filter_map (field_snapshot ?env a bs) a.achecks in
   let alone_decode = decode_at ?env g bs 0 in
@@ -1204,17 +1133,12 @@ let check_frame_isolation label kind ?env a g bs interloper =
 
 (* {1 Fast paths against the general path}
 
-   [Codec] compiles a codec on first use and picks fast paths from its shape:
-   a plain decode and check over a fixed frame, interval tests and byte
-   tables, a layout pass over byte spans, a staged encode, [View.check] and
-   [View.get]. Each must answer exactly what the general path answers: the
+   [Codec] picks fast paths from a codec's shape on first use, and each must
+   answer what the general path ({!Wire.Private.Testing.general}) answers: the
    same value, the same error at the same offset for the same field, the same
-   bytes, the same [Invalid_argument]. {!Wire.Private.Testing.general} is the
-   same codec with every fast path off, the oracle for a performance rewrite.
-
-   The first call on a codec compiles it and runs a different entry point
-   from the later calls, so a codec not yet compiled
-   ({!Wire.Private.Testing.fresh}) must answer like a warm one too. *)
+   bytes, the same [Invalid_argument]. The first call runs another entry point
+   than later ones, so a fresh codec ({!Wire.Private.Testing.fresh}) must
+   answer like a warm one. *)
 
 module Testing = Wire.Private.Testing
 
@@ -1264,8 +1188,8 @@ let check_answer label what ?(pp = pp_some) ~equal (na, a) (nb, b) =
     Alcobar.failf "%s: %s: %s gives %a but %s gives %a" label what na
       (pp_answer pp) a nb (pp_answer pp) b
 
-(* A codec compiled before the call under test, so the call takes the path a
-   warm codec takes. *)
+(* A codec prepared before the call under test, so the call takes a warm
+   codec's path. *)
 let warm c = ignore (Wire.Codec.min_size c)
 
 let decode_answer ?env c bs =
@@ -1364,8 +1288,8 @@ let check_mutated_fast_general label ?env a g noise bs =
     end
   done
 
-(* Every entry point once on a codec not yet compiled, against the same entry
-   point on the warm one. *)
+(* Every entry point once on a fresh codec, against the same entry point on
+   the warm one. *)
 let check_cold_warm label kind ?env a g bs =
   let label = Fmt.str "%s %s" label kind in
   warm g.codec;

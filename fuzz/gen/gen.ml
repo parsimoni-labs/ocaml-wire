@@ -1,17 +1,3 @@
-(** Fuzz generators that mirror Wire's surface.
-
-    Each ['a t] is the codec it tests paired with three Alcobar generators:
-    [positive] produces a value together with bytes that decode to it, [random]
-    produces arbitrary bytes the decoder must handle without raising, and
-    [adversarial] produces bytes crafted at the boundary of every constraint the
-    codec checks (lengths, gate flips, bit-pattern extremes). [run] turns one
-    ['a t] into a set of Alcobar test cases that exercise round-trip on
-    positives and crash-safety on the other two streams.
-
-    [Codec.v] composes leaves into record gens the same way [Wire.Codec.v]
-    composes typs into record codecs -- a record gen is itself an ['a t], so
-    composition is recursive. *)
-
 type 'a t = {
   codec : 'a Wire.Codec.t;
   positive : ('a * bytes) Alcobar.gen;
@@ -19,35 +5,15 @@ type 'a t = {
   adversarial : bytes Alcobar.gen;
   equal : 'a -> 'a -> bool;
   typ : 'a Wire.typ;
-      (* Wire typ form, used when this gen slots into a parent record's
-         field list. For leaves it is the bare typ; for records it is
-         [Wire.codec built_codec], i.e. a sub-codec wrap. *)
   env : env_strategy option;
-      (* When the codec references [Param.input], the test driver pulls
-         a fresh env from [positive] for the round-trip case and from
-         the [fuzz] gen for random and adversarial streams. *)
   adversarial_value : 'a Alcobar.gen option;
-      (* Hostile VALUES, the counterpart of the hostile BYTES in [random] /
-         [adversarial]. Each is a well-typed value of the codec's own OCaml
-         type that violates something decode enforces: enum membership,
-         all-zero padding, a per-byte span predicate, a declared byte length,
-         a where cond or a field constraint. [None] where the shape has no
-         refinement left to violate (a plain scalar, an open enum). *)
   fields : 'a field_check list;
-      (* The record's own field list, kept so a property can address one field
-         at a time. [Codec.v] holds each field's Wire field and projection while
-         it builds the codec and would otherwise drop both once the codec is
-         sealed, which is why the registry has per-field view coverage only
-         through hand-built codecs. [] where a shape has no
-         addressable fields; [addressed] then falls back to the one-field
-         wrapper [codec_of_typ] builds over the gen's typ. *)
+      (* [Codec.v] keeps each field's Wire field and projection here, which the
+         sealed codec drops. *)
 }
 
-(* One addressable field of a record gen. The field type ['a] differs from
-   entry to entry, so a list of them only exists once ['a] is packed away
-   behind the three things a per-field property needs: the Wire field that
-   names the slot to [View.get] and [View.set], the projection out of the
-   record, and the equality to compare two reads with. *)
+(* One addressable field of a record gen, its field type packed away behind
+   what a per-field property needs. *)
 and 'r field_check =
   | Field_check : {
       name : string;
@@ -59,13 +25,9 @@ and 'r field_check =
 
 and env_strategy = {
   positive : Wire.Param.env -> Wire.Param.env;
-      (* Binder for the positive stream: binds every [Param.input] (by name) on
-         a fresh env built for the codec under test. Taking the env as an
-         argument (rather than building it from a fixed codec) lets a leaf's
-         param survive composition: when the leaf is nested in a bigger codec,
-         the param is rebound on that codec's own env. *)
+      (* Binds every [Param.input] by name on the env it is given, so a nested
+         leaf's param is rebound on the outer codec's env. *)
   fuzz : (Wire.Param.env -> Wire.Param.env) Alcobar.gen;
-      (* Binder gen for the random and adversarial streams. *)
 }
 
 let bytes_of_string s = Bytes.unsafe_of_string s
@@ -87,8 +49,8 @@ let file_input_mode () =
 let afl_mode () = corpus_generation_mode () || file_input_mode ()
 
 (* Alcobar's AFL runner turns a failed property into a bare exception and
-   prints nothing, so replaying a crashing input in CI would not say what
-   diverged. On a file input, print the failure before raising it. *)
+   prints nothing, so on a file input the failure is printed before it is
+   raised. *)
 let file_input = lazy (file_input_mode ())
 let reported = ref false
 
@@ -132,9 +94,8 @@ let bytes_fixed n =
 
 let bytes_any = Alcobar.map Alcobar.[ Alcobar.bytes ] bytes_of_string
 
-(* Every leaf gen wraps its typ in this one-field record, so the name and the
-   single field are defined once: [addressed] rebuilds the same pair to reach
-   the slot through [View.get]. *)
+(* Every leaf gen wraps its typ in this one-field record; [addressed] rebuilds
+   the same pair to reach the slot through [View.get]. *)
 let leaf_codec_name = "_leaf"
 let leaf_slot_name = "v"
 let leaf_field typ = Wire.Codec.(Wire.Field.v leaf_slot_name typ $ fun v -> v)
@@ -142,14 +103,9 @@ let leaf_field typ = Wire.Codec.(Wire.Field.v leaf_slot_name typ $ fun v -> v)
 let codec_of_typ typ =
   Wire.Codec.v leaf_codec_name (fun v -> v) Wire.Codec.[ leaf_field typ ]
 
-(* Checkers for a hand-built record that projects with [fst] / [snd] (or the
-   three-way equivalent). These gens seal their own codec instead of going
-   through [Codec.v], so without a field list written down here their slots are
-   invisible to the per-field properties and the record is only ever addressed
-   as a whole -- which loses exactly the shapes worth addressing one field at a
-   time: bitfields sharing a base word, and a span whose size a preceding field
-   supplies. The names are for failure messages; the accessors resolve the slot
-   from the Wire field. *)
+(* Checkers for a hand-built record, which seals its own codec: without them
+   its fields (bitfields sharing a word, a span an earlier field sizes) are not
+   addressable one at a time. The names are for failure messages. *)
 let slot ?(equal = ( = )) name f proj =
   Field_check { name; field = Wire.Codec.( $ ) f proj; proj; equal }
 
@@ -162,21 +118,18 @@ let triple_fields (name_a, f_a) (name_b, f_b) (name_c, f_c) =
   let proj_c (_, _, c) = c in
   [ slot name_a f_a proj_a; slot name_b f_b proj_b; slot name_c f_c proj_c ]
 
-(* The canonical bytes for [v]: a buffer sized by [Codec.size] then
-   filled by [encode]. *)
 let encode_via_codec codec v =
   let sz = Wire.Codec.size codec v in
   let buf = Bytes.create sz in
   Wire.Codec.encode codec v buf ~off:0;
   buf
 
-(* Hostile-value streams. [check_encode_safety] requires encode to refuse each
-   of these outright or to write bytes that decode back unchanged, so each
-   stream must yield values that violate a refinement decode enforces. *)
+(* Hostile-value streams: each yields values that break a refinement decode
+   enforces, which [check_encode_safety] requires encode to refuse or to write
+   so they decode back unchanged. *)
 
-(* A value a closed enum does not list. Steps up from the drawn number until it
-   lands outside the case set, so the stream is hostile by construction rather
-   than by luck. *)
+(* A value a closed enum does not list: steps up from the drawn number until it
+   lands outside the case set. *)
 let unlisted_enum_gen ~mask valid =
   let rec step n tries =
     if tries > mask || not (List.mem n valid) then n
@@ -207,7 +160,6 @@ let byte_lengths_around n =
        (fun k -> Alcobar.bytes_fixed k)
        (List.sort_uniq Int.compare [ 0; max 0 (n - 1); n; n + 1; n * 2 ]))
 
-(* Build a leaf [t] from a typ and three Alcobar generators. *)
 let leaf ~equal ~typ ~value_gen ~random ~adversarial =
   let codec = codec_of_typ typ in
   let positive =
@@ -228,10 +180,8 @@ let leaf ~equal ~typ ~value_gen ~random ~adversarial =
     adversarial_value = None;
   }
 
-(* A leaf whose positives draw a value from [value_gen] and encode it through
-   the codec, with caller-chosen raw [random] / [adversarial] byte streams (so
-   the adversarial stream can carry invalid tags the encoder would never
-   produce). *)
+(* A leaf with raw [random] and [adversarial] byte streams, which can carry
+   tags the encoder never writes. *)
 let enum_like ~typ ~value_gen ~random ~adversarial =
   let codec = codec_of_typ typ in
   let positive =
@@ -249,5 +199,4 @@ let enum_like ~typ ~value_gen ~random ~adversarial =
     adversarial_value = None;
   }
 
-(* A gen prints as the bit diagram of the codec it generates for. *)
 let pp ppf g = Wire.Ascii.pp_codec ppf g.codec

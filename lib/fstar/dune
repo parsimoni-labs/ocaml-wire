@@ -1,5 +1,3 @@
-; The F* proof of a generated module, printed from its code tree.
-
 (library
  (name wire_fstar)
  (public_name wire.fstar)

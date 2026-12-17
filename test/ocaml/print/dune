@@ -1,6 +1,5 @@
-; The printer of the code tree: its text for hand-built trees, and a module
-; of 4 bytes printed for the compiler that builds it, compiled and run
-; against wire.runtime.
+; The printer of the code tree on hand-built trees, and the module [Word]
+; printed, compiled and run against wire.runtime.
 
 (library
  (name word)

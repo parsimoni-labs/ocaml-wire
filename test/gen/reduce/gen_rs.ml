@@ -1,9 +1,7 @@
-(* The reductions Wire_gen lowers for Rust, in the module Wire_rust writes:
-   [gen_rs.exe DIR] writes in [DIR] the module of each reduction's codec
-   with its reductions, a [main.rs] that runs each reduction on the cases of
-   [cases.txt], the inputs of those cases, and [expected.txt], what
-   {!Wire.View.reduce} answers on each, in the format [main.rs] prints. It
-   fails unless Ir.wf holds of each code tree. *)
+(* [gen_rs.exe DIR] writes in [DIR] the Rust module of each reduction's codec,
+   a [main.rs] that runs each reduction on its cases, and [expected.txt], what
+   {!Wire.View.reduce} answers on each. It fails unless [Ir.wf] holds of each
+   code tree. *)
 
 open Wire
 module R = Wire.Private.Reduce

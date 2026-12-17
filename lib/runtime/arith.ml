@@ -6,9 +6,8 @@ let[@inline] sub_overflows a b difference =
 let[@inline] mul_overflows a b product =
   a <> 0 && ((a = -1 && b = min_int) || product / a <> b)
 
-(* [Value_out_of_range] carries an [int64], but a product may overflow that as
-   well as the native int. The first value on the overflowing side is enough
-   to report the failed range check without wrapping its diagnostic too. *)
+(* [Value_out_of_range] carries an [int64], which a product may overflow too,
+   so the error reports the first value past the range. *)
 let[@inline never] [@zero_alloc assume error] overflow ~positive =
   let value =
     if positive then Int64.succ (Int64.of_int max_int)

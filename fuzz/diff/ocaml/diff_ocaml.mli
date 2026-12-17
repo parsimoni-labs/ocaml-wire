@@ -211,7 +211,7 @@ val scannable : 'r Wire.Codec.t -> bool
 val scan_codecs : (string * Fuzz_gen.packed) list
 (** [scan_codecs] is every sampled codec without parameters, fixed or not, the
     flat records of {!codecs}, and shapes of {!Fuzz_gen.registry}, which may
-    have output parameters and no input ones: no lane binds an env. *)
+    have output parameters and no input ones, as no backend binds an env. *)
 
 val scan_report :
   ?documented:(string -> bool) ->

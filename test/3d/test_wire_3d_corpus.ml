@@ -2,8 +2,7 @@
 
 (* A uniform byte draw cannot reach this accepting side: one 32-bit value out
    of 2^32 satisfies the magic constraint. The generated corpus must construct
-   accepted records and retain rejected neighbours. This test is pure OCaml and
-   therefore runs without 3d.exe. *)
+   accepted records and retain rejected neighbours. *)
 let corpus_magic_codec =
   let open Wire in
   let magic =
@@ -110,10 +109,9 @@ let test_corpus_seeds_a_union_tag () =
     (Fmt.str "corpus keeps unmatched tags (%d rejected)" rejected)
     true (rejected > 0)
 
-(* An unconstrained length field filled from uniform bytes asks for gigabytes,
-   and the demand surfaces on the record's whole extent, naming no field to
-   repair. Growing to it is impossible, so the seeder must damp the length
-   instead of giving up on the codec. *)
+(* An unconstrained length drawn from uniform bytes asks for more bytes than
+   a line can hold, and the record's extent names no field to repair, so the
+   seeder damps the length instead of giving up on the codec. *)
 let corpus_length_codec =
   let open Wire in
   let len = Field.v "len" uint32be in
@@ -137,10 +135,8 @@ let test_corpus_damps_a_runaway_length () =
     (Fmt.str "corpus keeps mis-sized records (%d rejected)" rejected)
     true (rejected > 0)
 
-(* A 16-bit length drawn from uniform bytes asks for tens of kilobytes, which a
-   line could carry: 256 such lines are megabytes of hex to write and to
-   replay. The seeder shrinks the lengths instead, and still reaches records
-   with a payload. *)
+(* A 16-bit length drawn from uniform bytes makes every line long, so the
+   seeder shrinks the lengths and still reaches records with a payload. *)
 let corpus_short_length_codec =
   let open Wire in
   let len = Field.v "len" uint16be in
@@ -207,11 +203,9 @@ let bytes_of_hex h =
       (String.length h / 2)
       (fun i -> Char.chr (int_of_string ("0x" ^ String.sub h (2 * i) 2)))
 
-(* The corpus verdict is the differential's oracle, so a wrong one does not
-   refuse, it disagrees -- and the disagreement is reported against the C
-   validator rather than against the harness. Nothing else checks the oracle,
-   so replay every line through the codec it claims to speak for. Deliberately
-   an independent reimplementation of the verdict, not a call into it. *)
+(* The corpus verdict is the oracle of the differential, so a wrong one shows
+   as a disagreement blamed on the C validator. Each line is replayed through
+   its codec by a separate implementation of the verdict. *)
 let test_corpus_verdict_resolves_params () =
   let open Wire in
   let c = corpus_param_span_codec in
@@ -221,9 +215,8 @@ let test_corpus_verdict_resolves_params () =
     (fun (p, hex, verdict) ->
       let env = Wire.Private.Param.bind_by_name "size" p (Codec.env c) in
       let b = bytes_of_hex hex in
-      (* Sized from the decoded value, not from [size_at]: an oracle that
-         went back through the extent reader would be re-using the thing it is
-         meant to check. *)
+      (* Sized from the decoded value, so the oracle does not reuse the
+         extent reader it checks. *)
       let accepts =
         match Codec.decode ~env c b ~off:0 with
         | Error _ -> false

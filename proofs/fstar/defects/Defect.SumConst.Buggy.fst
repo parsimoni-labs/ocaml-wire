@@ -1,6 +1,6 @@
 module Defect.SumConst.Buggy
 
-(* Planner.sum_add as the O1 lane writes it (bf2c2866):
+(* Planner.sum_add as commit bf2c2866 writes it:
 
      match List.fold_left (... T.checked_add c c' ...) a.terms b.terms with
      | terms -> Some { terms; const = T.checked_add a.const b.const }

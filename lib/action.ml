@@ -4,7 +4,7 @@ type stmt = Types.action_stmt
 let on_success = Types.on_success
 let on_act = Types.on_act
 
-(* No action reads the record before: no backend projects it. *)
+(* An action cannot read {!Types.Previous}: no backend projects it. *)
 let assign p e =
   Reduce.outside e;
   Types.assign p e

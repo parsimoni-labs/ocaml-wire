@@ -126,7 +126,7 @@ let slot env (v : Ir.var) =
   | None -> fail "the variable %s (%d) is not bound" v.name v.id
 
 (* [uses text name] is [true] iff the identifier [name] occurs in [text],
-   unqualified by a module, as [Record_module.uses]; with [~dot], as the
+   unqualified by a module; with [~dot], as the
    module of a path. *)
 let uses ?(dot = false) text name =
   let n = String.length name and len = String.length text in
@@ -343,13 +343,12 @@ let rec polys acc (t : Ir.ty) =
 let max31 = Int64.of_int ((1 lsl 30) - 1)
 let min31 = Int64.(sub (neg max31) 1L)
 
-(* A mask of low bits is written in hexadecimal, as the generator wrote
-   masks. *)
+(* A mask of low bits is written in hexadecimal. *)
 let is_mask n = Int64.compare n 9L > 0 && Int64.(logand n (add n 1L)) = 0L
 let digits n = if is_mask n then Fmt.str "0x%Lx" n else Int64.to_string n
 
 (* The literal [n] held as [rep]: an [int] past 31 bits goes through [int64],
-   as [Planner.int_lit] wrote it, so the module compiles where ints have 32
+   so the module compiles where ints have 32
    bits and refuses to load there. *)
 let lit cx (rep : Ir.rep) n =
   let neg s = if Int64.compare n 0L < 0 then "(" ^ s ^ ")" else s in
@@ -538,7 +537,7 @@ let load cx w ~at ~(width : Ir.width) ~endian ~(sign : Ir.sign) ~into =
   conv cx ~from ~into ~sign raw
 
 (* A store of [value], held as [vrep]. OxCaml stores a 32-bit word from an
-   [int64_u] ([set_u32be]), as its writes did. *)
+   [int64_u] ([set_u32be]). *)
 let store cx w ~at ~(width : Ir.width) ~endian ~value ~(vrep : Ir.rep) =
   let e = suffix endian in
   let name, (want : Ir.rep) =
@@ -720,9 +719,6 @@ let unwrap cx (c : Ir.carrier) x =
       else Fmt.str "(%s.to_bits %s)" m x
   | F64 -> Fmt.str "(Int64.bits_of_float %s)" x
 
-(* The parameters of a function or a closure, each named apart, an unused
-   one with a leading [_], [local] where the function takes it so on
-   OxCaml. *)
 (* Whether [v] is one of the windows [brands] that carry a brand, and the
    type of one. *)
 let branded brands (v : Ir.var) =
@@ -730,6 +726,9 @@ let branded brands (v : Ir.var) =
 
 let brand_ty = "'b " ^ rt ^ ".Buf.t"
 
+(* The parameters of a function or a closure, each named apart, an unused
+   one with a leading [_], [local] where the function takes it so on
+   OxCaml. *)
 let params_text ?(brands = []) ?(inferred = fun _ -> false) env params ~body
     ~locals =
   let cx = env.cx in
@@ -808,7 +807,7 @@ let rec term env ~tail (e : Ir.t) =
       let vrep = Option.value ~default:Ir.Int (rep_of cx value) in
       store cx (window env win) ~at ~width ~endian ~value:(expr env value) ~vrep
   | Guard { win; of_; at; fails = Bool false; ok; _ } ->
-      (* The bytes a test before measured to fit: no test, as a [Within]. *)
+      (* A guard that cannot fail opens the window with no test. *)
       let env', pre = open_window env win of_ at ~in_:ok in
       pre ^ term env' ~tail ok
   | Guard { win; of_; at; fails; ok; fail; _ } ->
@@ -1113,11 +1112,9 @@ and kind env (e : Ir.error) =
         (match v with None -> "None" | Some v -> Fmt.str "(Some %s)" (i64 v))
   | Static kind -> error_kind kind
 
-(* The window [win] at [at] in [of_]: the environment that holds it, and the
-   bindings it needs, of a buffer that is no variable and of an offset that
-   is no variable nor a constant. *)
-(* The window [win] at [at] of [of_] for [in_]; bound to nothing where
-   [in_] reads none of it. *)
+(* The window [win] at [at] in [of_] for [in_]: the environment that holds
+   it, and the bindings of a buffer or an offset that is not a variable;
+   nothing where [in_] reads none of it. *)
 and open_window env win of_ at ~in_ =
   if not (occurs win in_) then (env, "")
   else
@@ -1473,8 +1470,8 @@ let fn cx ~kw ?(rec_ = false) (f : Ir.fn) =
     (if ps = "" then "" else " " ^ ps)
     (ty cx f.ret) body
 
-(* The printer of a record's field, as [Record_module.pp_printer] chose it:
-   a carrier's own, or one of those [record_pp] binds. *)
+(* The printer of a record's field: a carrier's own, or one of those
+   [record_pp] binds. *)
 let rec printer variants (t : Ir.ty) =
   let printer = printer variants in
   (* [ctor (v)], [v] printed by [pp]. *)
@@ -1822,7 +1819,7 @@ let cx target (m : Ir.modl) =
 
 (* What the body reads of the runtime under short names, the proofs that a
    32-bit carrier is an [int], and the refusal to load where ints have 32
-   bits, each written where the body needs it, as [Writer] wrote them. *)
+   bits, each written where the body needs it. *)
 let preamble cx (m : Ir.modl) body =
   let b = Buffer.create 1024 in
   let add s = Buffer.add_string b s in

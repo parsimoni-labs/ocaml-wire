@@ -1,6 +1,6 @@
-(* [UInt63] for OxCaml, which targets only 64-bit hosts: [Optint.Int63.t] is
-   the native [int] there, and the operations are written on it, because
-   [optint]'s interface cannot say its functions are [portable]. *)
+(* [UInt63] for OxCaml, which targets only 64-bit hosts: the operations are
+   written on the native [int], as [optint]'s interface cannot say its
+   functions are [portable]. *)
 
 type t = Optint.Int63.t
 

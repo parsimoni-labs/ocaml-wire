@@ -1,19 +1,8 @@
 open Types
 
-(* Single GADT walker for [a expr] used by both call surfaces (closure
-   over bytes for variable-size sizing; int_array lookup for constraint
-   evaluation). The two surfaces share every operator dispatch and only
-   differ in how leaves ([Ref], [Param_ref], [Sizeof], [Sizeof_this],
-   [Field_pos]) resolve. *)
-
 type packed_param = Pack_param : ('a, 'k) param_handle -> packed_param
 type wide = Unsigned | Signed
 
-(* Leaves resolution strategy for a given access layer. The context is
-   threaded as four curried arguments rather than a single packed value: the
-   closure access layer passes [runtime input_end buf base] with no per-call
-   tuple, and the int-array layer passes [arr () () ()] with immediate
-   units. *)
 type ('c1, 'c2, 'c3, 'c4) leaves = {
   ref_ : string -> 'c1 -> 'c2 -> 'c3 -> 'c4 -> int;
   i64 : string -> 'c1 -> 'c2 -> 'c3 -> 'c4 -> int64;
@@ -56,12 +45,11 @@ let try_int64 : type a c1 c2 c3 c4.
   | Lsr64 _ as e -> go e
   | _ -> None
 
-(* A field a native int cannot always hold is read at its full width, as
-   EverParse reads it: an int expression over one is evaluated on 64 bits,
-   unsigned when any such field is unsigned, and an overflow, an underflow or a
-   negative operand of an unsigned expression is [Value_out_of_range]. So is
-   one whose value can leave the native int ([wide_expr]), unsigned, as 3D
-   computes it at the type that holds it. *)
+(* An int expression over a field a native int cannot always hold is evaluated
+   on 64 bits, as EverParse reads it, unsigned when any such field is unsigned.
+   An overflow, an underflow or a negative operand of an unsigned expression is
+   [Value_out_of_range], and so is a [wide_expr] value that leaves the native
+   int. *)
 let join a b =
   match (a, b) with
   | Some Unsigned, _ | _, Some Unsigned -> Some Unsigned
@@ -206,8 +194,8 @@ and compile_narrow : type c1 c2 c3 c4.
   | Previous _ -> previous_outside ()
   | Field_pos -> l.field_pos
   (* An operation with a literal operand, the common shape of a size
-     ([ihl * 4 - 20], [len - 8]), applies the literal directly rather than
-     calling a closure that returns it: one call per node instead of three. *)
+     ([ihl * 4 - 20]), applies the literal instead of calling a closure for
+     it. *)
   | Add (a, Int k) ->
       let fa = rec_ a in
       fun c1 c2 c3 c4 -> checked_add (fa c1 c2 c3 c4) k

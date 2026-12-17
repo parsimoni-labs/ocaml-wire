@@ -1,16 +1,8 @@
-(* Writes the code Wire generates from the codecs the application benchmarks
-   read and write, Space.packet_codec, Space.whole_packet_codec,
-   Space.tm_frame_codec, Itch.codec and Ouch.enter_order.
-
-   With [--rust DIR], in [DIR]: the modules Wire_rust writes, space_packet.rs,
-   whole_packet.rs, tm_frame.rs, itch.rs and ouch.rs. Otherwise the modules Wire_ocaml writes,
-   g_space_packet, g_whole_packet, g_tm_frame, g_itch and g_ouch, as {!Wire_ocaml.main} reads
-   its command line, for the compiler that builds this generator. The TM
-   frame modules have the reduction [frame_loss] of {!Space.frame_loss},
-   which frame_loss runs, and the ITCH modules the fold of the message's
-   case, which itch runs. With
-   [WIRE_SIMD=1] in the environment, which the rule sets on OxCaml for arm64
-   or amd64, g_tm_frame is generated with [~simd:true]. *)
+(* The code generated from the codecs the application benchmarks read and
+   write: with [--rust DIR] the Rust modules in [DIR], otherwise the OCaml
+   modules {!Wire_ocaml.main} writes for the compiler that builds this
+   generator. The TM frame modules carry the reduction [frame_loss] and the
+   ITCH modules the fold of the message's case. *)
 
 let write file s =
   let oc = open_out_bin file in

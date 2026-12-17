@@ -1,8 +1,5 @@
-(* DER (X.690) below the ASN.1 types: identifiers, lengths, the contents
-   rules of the universal types, ANY, and the octets a writer emits. It accepts
-   exactly what everparse-asn1's specification accepts (lib/everparse/asn1/spec/
-   at EverParse 49875441c, [spec/] below). A check raises the parse error of
-   the first rule the bytes break. *)
+(* [spec/] below is everparse-asn1's specification, lib/everparse/asn1/spec/
+   at EverParse 49875441c. *)
 
 let rule_broken ~at rule = Types.raise_error ~at (Encoding_rule rule)
 

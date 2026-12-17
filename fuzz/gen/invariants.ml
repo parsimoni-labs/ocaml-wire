@@ -306,13 +306,10 @@ let check_sampler_invariants () =
         Alcobar.failf "sample label %S does not start with %S" label prefix)
     labels
 
-(* The differential's code generator and its runner each call [sample] at the
-   same seed and pair the results up by label; they are two processes, so
-   nothing but reproducibility keeps them comparing the same codec. A draw
-   sequence that depended on anything outside [rng] -- evaluation order, a
-   counter shared between samples, a hash -- would have them silently compare
-   mismatched shapes rather than fail. Redraw the differential's own seed and
-   count, and pin both the labels and the shapes. *)
+(* The differential's generator and its runner are two processes that each
+   call [sample] at one seed and pair the results by label, so only
+   reproducibility keeps them comparing the same codec: the labels and the
+   shapes of two draws must agree. *)
 let check_sampler_reproducible () =
   let shapes () =
     List.map (fun (label, _, m) -> (label, m.shape)) (sampled ~seed:1 ~count:64)
@@ -355,13 +352,9 @@ let rec shape_exists p s =
   | Array e -> shape_exists p e
   | Record fs -> List.exists (shape_exists p) fs
 
-(* Beyond the gross 3:1 adversarial-bias ratio ([check_sampler_adversarial_bias]),
-   enforce that one deterministic sample actually spreads across the grammar:
-   every shape (leaf, array, record of each arity), both endians and both bit
-   orders, signed ints, floats, and a spread of bitpack sizes all appear. Reads
-   the structured [sample_meta] each codec carries, not its debug label. The
-   margins on a 256-codec sample are large, so this guards real distribution
-   regressions, not RNG noise. *)
+(* One deterministic sample spreads across the grammar: every shape (leaf,
+   array, record of each arity), both endians and both bit orders, signed ints,
+   floats and a spread of bitpack sizes appear. *)
 let check_sampler_distribution () =
   let metas = List.map (fun (_, _, m) -> m) (sampled ~seed:7 ~count:256) in
   let all_leaves = List.concat_map (fun m -> m.leaves) metas in
@@ -406,12 +399,9 @@ let check_sampler_distribution () =
       if not ok then Alcobar.failf "sampler distribution: %s" what)
     checks
 
-(* The three shapes a flat sampler cannot reach, and the three the differential
-   most wants: an array next to another field, an array inside an array's
-   element, and a third level of structure over either. A mis-sized inner value
-   shifts every field that follows it, and only a nested draw ever puts a field
-   after one. Kept apart from [check_sampler_distribution] so a regression here
-   names the nesting rather than the vocabulary. *)
+(* The shapes only a nested draw reaches: an array next to another field, an
+   array inside an array's element, and a third level over either. A mis-sized
+   inner value shifts every field after it. *)
 let check_sampler_nesting () =
   let metas = List.map (fun (_, _, m) -> m) (sampled ~seed:7 ~count:256) in
   let has p = List.exists (fun m -> p m.shape) metas in
@@ -426,12 +416,9 @@ let check_sampler_nesting () =
     (fun (what, ok) -> if not ok then Alcobar.failf "sampler nesting: %s" what)
     checks
 
-(* How many registry entries the per-field properties actually reach. Resolving
-   a field in a view is allowed to refuse -- a field an input parameter places
-   is a documented gap, not a failure -- so a change to [addressed], to the
-   registry or to the views could turn every per-field property into a silent
-   no-op without one test going red. Pin the floor. Whether a write lands is
-   decided per sample, on the bytes it writes over. *)
+(* How many registry entries the per-field properties reach. Resolving a field
+   in a view may refuse, so a change to [addressed], the registry or the views
+   could make every per-field property a no-op; the floor is pinned. *)
 let field_reach () =
   let reach (readable, multi) (_, Pack g) =
     let a = addressed g in
@@ -456,9 +443,8 @@ let check_field_reach () =
       readable multi (List.length registry)
 
 (* Every fast path [Codec] can select must be selected by some codec the
-   fuzzer draws -- a registry entry, a composition leaf or a fixed-seed sample
-   -- or the oracles comparing fast and general paths never run it. Computed
-   once: the sample builds its codecs afresh. *)
+   fuzzer draws, or the oracles comparing fast and general paths never run it.
+   Computed once, as the sample builds its codecs afresh. *)
 let missing_paths =
   lazy
     (let paths g = Wire.Private.Testing.paths g.codec in
@@ -492,11 +478,9 @@ let check_staged_coverage () =
   if Sys.int_size >= 63 && not (List.exists staged registry) then
     Alcobar.failf "no registry codec stages its interval tests as words"
 
-(* A check with no random input. Alcobar runs a case's body on every
-   iteration, each under its per-iteration timeout, so such a check only
-   repeated itself, and a slow one could cross the timeout on a slow runner:
-   the sampler checks build hundreds of codecs. Run it once, when the suite is
-   built, and let the case report that outcome. AFL runs keep the plain body. *)
+(* A check with no random input, run once when the suite is built: Alcobar
+   runs a case's body on every iteration under its timeout, and the sampler
+   checks build hundreds of codecs. AFL runs keep the plain body. *)
 let const_case name check =
   let outcome =
     if afl_mode () then None

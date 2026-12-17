@@ -1,4 +1,4 @@
-(** Bounded frame checks and bus packing shared by hardware lanes. *)
+(** Bounded frame checks and bus packing of the Hardcaml differentials. *)
 
 val bounded : bytes -> int -> int -> bool
 (** Whether a logical frame lies within its physical byte buffer. *)

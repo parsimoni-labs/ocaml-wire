@@ -1,19 +1,8 @@
-(** Generate EverParse C validators + FFI stubs for the differential fuzzer.
-
-    Every codec in {!Diff_codecs.included} is run through EverParse to produce
-    its validator. A codec the registry deemed includable but EverParse rejects
-    is a hard error rather than a silent skip: dropping it would shrink
-    differential coverage without anyone noticing (it lands in neither the
-    fuzzed set nor {!Diff_codecs.excluded}), so projection and the [includable]
-    predicate must stay in agreement. Emits the EverParse C into [<argv1>/]
-    (default [schemas/]) and [wire_ffi.c] + [stubs.ml] + [diff_index.ml] (a
-    [covered] array pairing each codec's label with a [bytes -> bool] accept
-    check) into the current directory. Run by the code generation rule in
-    [fuzz/diff/].
-
-    EverParse spends ~9s verifying each module; {!Wire_3d.run} overlaps the
-    modules in {!Wire_3d.Private.pool}, whose concurrency [WIRE_3D_JOBS] caps.
-*)
+(* The EverParse C validators and FFI stubs of the differential fuzzer, run
+   by the code generation rule in fuzz/diff/. A codec of
+   [Diff_codecs.included] that EverParse rejects is fatal, since skipping it
+   would drop it from the fuzzed set without listing it in
+   [Diff_codecs.excluded]. *)
 
 let module_name g =
   Wire_stubs.Private.module_name
@@ -35,13 +24,11 @@ let generate_schemas schema_dir schemas =
   | () -> None
   | exception (Failure msg | Invalid_argument msg) -> Some msg
 
-(* The generated OCaml that reads one codec's field values back out of the C
-   visitor. [decode_k] applies its continuation to one argument per named
-   field, in declaration order and in the OCaml type [field_kinds] gives it, so
-   the continuation only has to name the arguments and keep the compared ones.
-   A field the comparison leaves out ([Diff_codecs.compared_fields]) gets a
-   [_]-prefixed argument, and a codec with nothing to compare never calls into
-   C at all. *)
+(* The OCaml that reads a codec's field values back from the C visitor.
+   [decode_k] passes one argument per named field, in declaration order and of
+   the type [field_kinds] gives it. A field [Diff_codecs.compared_fields]
+   leaves out gets a [_]-prefixed argument, and a codec with nothing to
+   compare never calls into C. *)
 let value_reader label (Fuzz_gen.Pack g as p) ppf =
   let kinds =
     Wire.Private.Everparse.Raw.field_kinds
@@ -199,12 +186,10 @@ let pp_param_values ppf ~from params =
       Fmt.pf ppf "  Field(out, %d) = Val_long((intnat) p%d);@\n" (from + k) k)
     params
 
-(* Each case through its FFI projection, as the [i]th stub of the oracle
-   [set]: the stub runs the verified validator with a zeroed default visitor,
-   as the generated stubs do, and copies each of [members], a visitor field's
-   name and what the oracle calls it, then each of [params] into [out]. It
-   returns the consumed prefix, or [-1] for a rejected or out-of-bounds
-   frame. *)
+(* The [i]th stub of the oracle [set] runs a case's FFI validator with a
+   zeroed default visitor and copies each of [members], then each of [params],
+   into [out]. It returns the consumed prefix, or [-1] for a rejected or
+   out-of-bounds frame. *)
 let pp_scan_stub ppf ~set i (schema : Wire.Everparse.t) members params =
   Fmt.pf ppf
     "CAMLprim value wire_diff_%s_%d(value buffer, value offset, value length, \
@@ -259,8 +244,7 @@ let standalone codec =
   in
   Wire.Everparse.project ~mode:`Standalone (Wire.Codec.rename name codec)
 
-(* Every sampled shape the OCaml scanner takes, as the scanner lanes run
-   them. *)
+(* Every sampled shape the OCaml scanner takes. *)
 let sampled_shapes () =
   List.filter
     (fun (_, Fuzz_gen.Pack g) ->
@@ -312,13 +296,10 @@ static int scan_ok(uint64_t end, uint64_t len) {
 }
 |}
 
-(* The oracle [set]: the validators of [units], each the FFI and standalone
-   projections of a codec with the visitor members its stub reads and its
-   output parameters, in [schema_dir] and [lib<set>validators.a], their stubs
-   in [<set>_ffi.c], and [<set>_oracle_index.ml], whose [covered] gives each of
-   [entries], a label with the index of its unit, the members it reads, as the
-   oracle names them and with their width in bits, its output parameters
-   likewise, and the two stubs of its unit. *)
+(* The oracle [set]: the FFI and standalone validators of [units] in
+   [schema_dir] and [lib<set>validators.a], their stubs in [<set>_ffi.c], and
+   [<set>_oracle_index.ml], whose [covered] gives each of [entries] its
+   members and output parameters with their widths, and its two stubs. *)
 let oracle ~set schema_dir units entries =
   Option.iter
     (fun msg -> fatal [ ("EverParse", msg) ])
@@ -404,12 +385,10 @@ let scanners schema_dir =
        (fun i (Diff_codecs.Scan c) -> (c.label, i))
        Diff_codecs.scan_cases)
 
-(* The sampled shapes, each validator under a name of its own so it links
-   next to the fixed pipeline's of the same codec. Shapes with the same
-   projections and members under one name, as a [uint64be] and a [float64be]
-   have, share one: EverParse would verify the same module twice. A shape the
-   scanner takes must project: one that does not is a defect, as an EverParse
-   rejection is. *)
+(* Each validator is renamed so it links next to the fixed set's validator of
+   the same codec. Shapes with the same projections and members, such as a
+   [uint64be] and a [float64be], share one validator. A shape the scanner
+   takes that does not project, or that EverParse rejects, is fatal. *)
 let sampled schema_dir =
   let unit_of name codec =
     let codec = Wire.Codec.rename name codec in

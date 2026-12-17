@@ -12,7 +12,7 @@ let frame_parts ~packing ~bytes frame =
 let scan_frame ~bytes ~max_length ~parts label oracle sim buf off len =
   if not (Hardware_test_io.bounded buf off len) then None
   else if len > max_length then
-    invalid_arg "stream frame outside lane's logical capacity"
+    invalid_arg "stream frame longer than the decoder's maximum length"
   else
     let frame = Bytes.sub buf off len in
     let seed = if len = 0 then 0 else Bytes.get_uint8 frame 0 in

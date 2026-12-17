@@ -197,11 +197,9 @@ let name_clash msg = Option.is_some (find " define" msg)
 
 (* {1 The codecs} *)
 
-(* The flat records of a sample this long that are in the generator's scope
-   join the EverParse backend's codecs: a sample of [Diff_codecs.sample_count]
-   holds almost none, and they are the records the generator specialises
-   whole, adversarial field names included.
-   Generating OCaml costs nothing like a run of EverParse. *)
+(* The flat records of a sample this long in the generator's scope join the
+   EverParse backend's codecs, which hold almost none: they are the records
+   the generator specialises whole, adversarial field names included. *)
 let flat_count = 4096
 
 (* A record holding two leaves that embed the same sub-codec does not project
@@ -348,7 +346,7 @@ let param_outputs c =
         if p.mutable_ then
           Some
             ( Diff_codecs.param_output p.param_name,
-              fun env -> Eval.int_of_exn typ (Wire.Param.get env param) )
+              fun env -> Eval.to_int typ (Wire.Param.get env param) )
         else None)
       (Gen.to_struct c).params
   in
@@ -724,7 +722,7 @@ let of_sampled label (Fuzz_gen.Pack g) =
                        if is_int typ then
                          Some
                            ( Names.ocaml_label name,
-                             fun b -> Eval.int_of_exn typ (ok (read b 0)) )
+                             fun b -> Eval.to_int typ (ok (read b 0)) )
                        else
                          Option.map
                            (fun bits ->
@@ -1189,8 +1187,7 @@ let reference_reduce c t ?stride buf =
         ( n,
           Option.get
             (Gen.with_field_reader c n
-               { k = (fun typ read b -> Eval.int_of_exn typ (ok (read b 0))) })
-        ))
+               { k = (fun typ read b -> Eval.to_int typ (ok (read b 0))) }) ))
       (reducible c)
   in
   let records, error =

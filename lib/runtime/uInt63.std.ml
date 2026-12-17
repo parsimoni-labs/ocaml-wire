@@ -1,9 +1,5 @@
-(* Carrier for [uint] and [uint_var], the 1-to-7-byte unsigned integers: 56 bits at
-   the widest, well inside the range Optint.Int63 represents exactly.
-
-   Backed by Optint.Int63: an unboxed native int on a 64-bit host, a boxed
-   int64 where the native int is narrower. On such a target a plain-int
-   composition would shift past the word and lose the high half. *)
+(* The carrier of [uint] and [uint_var], at most 56 bits: [Optint.Int63], the
+   native [int] on a 64-bit host and a boxed [int64] where it is narrower. *)
 
 module I = Optint.Int63
 
@@ -19,11 +15,8 @@ let compare = I.compare
 let int_eq : (t, int) Type.eq option =
   match I.is_immediate with True -> Some Type.Equal | False -> None
 
-(* A [size]-byte unsigned field owns exactly that many bytes, and the carrier is
-   signed and wider than any width it serves. A negative value, or one wider
-   than the field, loses its high bits on the way out and reaches the wire as a
-   legal smaller number that no decoder, [validate] or generated C validator can
-   tell from the one the caller meant, so writing refuses instead. *)
+(* A negative value, or one wider than the [size]-byte field, would lose its
+   high bits and write another legal number, so encoding refuses it. *)
 let check_encode ~size v =
   let too_wide =
     size < 8 && I.compare v (I.shift_left I.one (8 * max size 0)) >= 0
@@ -51,9 +44,8 @@ let v n =
 
 let v_opt n = if n < 0 then None else Some (I.of_int n)
 
-(* A 7-byte value needs 56 bits: a 64-bit host accumulates in the unboxed
-   native int, a narrow-int platform through [Int64], and both land in [t],
-   which holds the value everywhere. *)
+(* A 7-byte value needs 56 bits: a narrower native [int] reads through
+   [Int64]. *)
 let int_holds_7_bytes = Sys.int_size > 56
 
 let int_be buf off size =
@@ -99,8 +91,8 @@ let le buf off ~size =
 let byte_at v i =
   Int64.to_int (Int64.logand (Int64.shift_right_logical v (8 * i)) 0xFFL)
 
-(* Every encoder path, [Codec.encode] and [Codec.View.set] alike, writes a
-   [uint] or [uint_var] through here, so the width check belongs here too. *)
+(* Every encoder writes a [uint] or [uint_var] through here, so the width
+   check is here. *)
 let set_be buf off ~size v =
   check_encode ~size v;
   let v = I.to_int64 v in

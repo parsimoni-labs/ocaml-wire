@@ -1,5 +1,4 @@
-(** The CDDL modules evercddl reads (docs/cbor.md, Constructs and their
-    projections).
+(** The CDDL modules evercddl reads.
 
     {!typ} is CDDL as [Cbor] projects to it: [Cbor] translates each of its types
     to one, and this module names the rules and prints them. *)

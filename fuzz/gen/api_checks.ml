@@ -300,8 +300,9 @@ let check_field_action_pp f_plain f_acting action =
   if Fmt.str "%a" Wire.Action.pp action = "" then
     Alcobar.failf "Action.pp produced empty output"
 
-(* Build the input/output params and check their name / pp / [Private]
-   projections; returns the pair for the codec [check_metadata_helpers] seals. *)
+(* The input and output params, their names, printers and [Private]
+   projections checked; the pair is for the codec [check_metadata_helpers]
+   seals. *)
 let check_param_metadata () =
   let open Wire in
   let p_in = Param.input "Limit" uint8 in
@@ -529,13 +530,10 @@ let check_everparse_helpers () =
   check_raw_param_metadata param_struct raw_struct;
   check_raw_module_helpers raw_struct p param_struct
 
-(* [write ~mode:`Standalone] is only a merge when it is handed more than one
-   schema, and a one-element list never sees a name twice, so the dedup went
-   unexercised. A sub-codec packed as a codec of its own and also reached
-   through another codec's field is the shape that drives it: the same struct
-   projects twice, once carrying the entrypoint marker and the codec's doc and
-   once carrying neither, and the merged spec has to collapse them into one
-   declaration that keeps both. *)
+(* A sub-codec packed as a codec of its own and also reached through another
+   codec's field projects twice, once with the entrypoint marker and the doc
+   and once with neither: the merged spec must hold one declaration that keeps
+   both. *)
 let merged_write_once ~outdir =
   let shared =
     Wire.Codec.v "FuzzShared" ~doc:"The shared sub-codec." Fun.id
@@ -594,13 +592,8 @@ let check_write_helpers_once () =
     (Filename.concat outdir "ApiRawDirect.3d")
     (Wire.Private.Everparse.module_ schema)
 
-(* Direct checks for a representative slice of the public [Wire] API -- field /
-   bitfield / slice accessors and setters, custom sequences, struct validation,
-   metadata accessors, the EverParse projection helpers, and the write helpers --
-   complementing the round-trip and projection coverage the registry gives. This
-   is not a complete mirror of every public symbol: it targets the surfaces with
-   non-trivial behaviour worth asserting directly, while the simple scalar
-   round-trips stay in the registry suite. *)
+(* Direct checks of the API surfaces with behaviour of their own, which the
+   registry's round trips and projections do not reach. *)
 let api_cases label =
   [
     Alcobar.test_case (label ^ " accessors")

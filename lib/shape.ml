@@ -1,14 +1,10 @@
 open Types
 
-(* Why a field consumes the rest of the buffer, for the message, or [None] when
-   it does not. Beside the greedy leaves, a named casetype field dispatching on
-   a non-integer tag counts: the projection rewrites it into its tag plus an
-   [all_bytes] body ({!Types.split_string_casetype_fields}), which is as
-   unbounded as writing that body by hand. That rewrite runs when the codec is
-   projected, after this guard, so the shape has to be read off the tag here;
-   left to EverParse it parses and then fails F* verification with a kind error
-   on generated code. The tag test is the rewrite's own: a tag with an integer
-   view dispatches as an integer, anything else is split. *)
+(* Why a field consumes the rest of the buffer, for the message, or [None]. A
+   named casetype on a non-integer tag counts: the projection splits it into its
+   tag and an [all_bytes] body ({!Types.split_string_casetype_fields}) after
+   this check runs, so the shape is read off the tag here, with the split's own
+   test. *)
 let greedy_cause (Types.Field f) =
   match (f.field_name, f.field_typ) with
   | Some _, Types.Casetype { tag; _ } when not (Types.is_int_representable tag)
@@ -18,12 +14,8 @@ let greedy_cause (Types.Field f) =
       Some "all_bytes / all_zeros, or a sub-codec ending in one"
   | _ -> None
 
-(* A greedy field consumes the rest of the buffer, so it is only meaningful as
-   the last field: an earlier one starves every field after it (and 3D's
-   [:consume-all] must be last too). This also covers an embedded sub-codec
-   ending in a greedy field, whose tail would otherwise swallow the following
-   field's bytes. Reject it at construction rather than silently truncating
-   later fields at decode. *)
+(* A greedy field, or a sub-codec ending in one, starves every field after it,
+   and 3D's [:consume-all] must be last. *)
 let reject_greedy_not_last name fields =
   let rec check = function
     | [] | [ _ ] -> ()
@@ -40,11 +32,10 @@ let reject_greedy_not_last name fields =
   in
   check fields
 
-(* EverParse issue #321: a direct [[:zeroterm]] field extracts when it is the
-   struct's only field, but adding any sibling creates a KaRaMeL bundling cycle.
-   Follow the wrappers whose projection keeps that suffix; a dynamic [optional]
-   instead projects through a separate casetype, while [optional_or] keeps the
-   inner field on the wire and therefore keeps its suffix. *)
+(* KaRaMeL extracts a [[:zeroterm]] field that is its struct's only field, but
+   reports a bundling cycle once it has a sibling. A dynamic [optional]
+   projects through a separate casetype and loses the suffix; [optional_or]
+   keeps the inner field, and its suffix. *)
 let rec renders_zeroterm : type a. a Types.typ -> bool = function
   | Types.Zeroterm -> true
   | Types.Map { inner; _ } -> renders_zeroterm inner
@@ -72,9 +63,8 @@ let reject_zeroterm_with_sibling name = function
               (Option.value ~default:"<anon>" f.field_name))
         fields
 
-(* A [where true] is elided by the projection (no refinement is emitted), so it
-   is a harmless no-op wrapper even inside a container. Only a non-trivial cond
-   emits a refined element, which is what EverParse rejects. *)
+(* A [where true] projects to no refinement, so only another condition
+   counts. *)
 let rec any_real_where : type a. a Types.typ -> bool = function
   | Types.Where { cond = Types.Bool true; inner } -> any_real_where inner
   | Types.Where _ -> true
@@ -87,13 +77,10 @@ let rec any_real_where : type a. a Types.typ -> bool = function
   | Types.Single_elem { elem; _ } -> any_real_where elem
   | _ -> false
 
-(* A [Wire.where] is expressible in 3D only as a top-level field refinement
-   ([UINT8 g { cond }], which projects and is enforced). Inside a container the
-   projection emits invalid 3D that 3d.exe rejects ([UINT8 { cond } vals[N]] for
-   an array element, [UINT8 { cond } opt[:byte-size ...]] for an optional inner):
-   an element refinement cannot reference the outer field it needs. Such a where
-   would ship a codec whose [.3d] does not compile while OCaml decode silently
-   drops the constraint, so reject it at construction. *)
+(* 3D takes a [Wire.where] only as a top-level field refinement
+   ([UINT8 g { cond }]). Inside a container it would be an element refinement
+   ([UINT8 { cond } vals[N]]), which cannot reference the outer field it needs
+   and which 3d.exe rejects. *)
 let reject_nested_where name fields =
   let fail fname =
     Fmt.invalid_arg
@@ -121,9 +108,7 @@ let reject_nested_where name fields =
     | Types.Single_elem { elem; _ } -> if any_real_where elem then fail fname
     | Types.Optional { inner; _ } -> if any_real_where inner then fail fname
     | Types.Optional_or { inner; _ } -> if any_real_where inner then fail fname
-    (* A [where] as a case body projects to [case k: T { cond } v;], which is
-       not valid 3D (a refinement is not allowed on a case body), unlike a
-       top-level field refinement. Reject a non-trivial one. *)
+    (* 3D allows no refinement on a case body ([case k: T { cond } v;]). *)
     | Types.Casetype { cases; _ } -> check_cases fname cases
     | Types.Union { cases; _ } -> check_cases fname cases
     | _ -> ()
@@ -133,14 +118,11 @@ let reject_nested_where name fields =
       check_typ (Option.value ~default:"<anon>" f.field_name) f.field_typ)
     fields
 
-(* Whether 3D refuses a refinement after a field of this type. EverParse takes
-   [{ cond }] only on a field it reads as a scalar: a [[:byte-size]] / array /
-   zeroterm span is refused as "Non-scalar field 'X' cannot be refined with
-   constraints", and a sub-codec, casetype or dynamic optional (which projects
-   to one of those) is refused for want of a reader. A statically-absent
-   optional projects to a 0-byte [unit] field carrying no refinement at all, so
-   it takes one harmlessly. Everything not listed keeps its diagnostic with
-   EverParse, so this cannot refuse a field 3D would have refined. *)
+(* Whether 3D refuses a refinement after a field of this type. EverParse refines
+   only a field it reads as a scalar: it refuses a [[:byte-size]], array or
+   zeroterm span as non-scalar, and a sub-codec, casetype or dynamic optional
+   for want of a reader. A statically absent optional projects to a 0-byte
+   [unit] field, which takes one. Any other type is left to EverParse. *)
 let rec refinement_rejected : type a. a Types.typ -> bool = function
   | Types.All_bytes | Types.All_zeros | Types.Zeroterm
   | Types.Zeroterm_at_most _ | Types.Byte_array _ | Types.Byte_array_where _
@@ -161,21 +143,17 @@ let rec refinement_rejected : type a. a Types.typ -> bool = function
   | Types.Where { inner; _ } -> refinement_rejected inner
   | _ -> false
 
-(* Whether the projection lifts a [where] out of the type and into the field's
-   refinement, which it does from the top and from under the [enum] / [map]
-   wrappers it sees through. Such a [where] lands exactly where a
-   [~constraint_] does, so it meets the same rule. *)
+(* Whether the projection lifts a [where] into the field's refinement, as it
+   does at the top and under [enum] and [map]; such a [where] meets the rule of
+   a [~constraint_]. *)
 let rec lifts_where : type a. a Types.typ -> bool = function
   | Types.Where _ -> true
   | Types.Enum { base; _ } -> lifts_where base
   | Types.Map { inner; _ } -> lifts_where inner
   | _ -> false
 
-(* A [~constraint_] or [~self_constraint] renders as a refinement on the field
-   it is written on, which 3D allows only on a scalar. On a byte span, an array,
-   a sub-codec or a casetype the generated [.3d] does not compile, while OCaml
-   decode still enforces the predicate, so the two halves would disagree on
-   exactly the inputs the constraint exists to reject. *)
+(* A [~constraint_] or [~self_constraint] is a refinement on its field, which
+   3D allows only on a scalar. *)
 let reject_refined_non_scalar name fields =
   List.iter
     (fun (Types.Field f) ->
@@ -280,10 +258,9 @@ and cases_outside_nested : type a k.
       outside_nested ~nested:false cb_inner)
     cases
 
-(* A DER or CBOR value has a length of its own, which 3D cannot read: a binary
-   record hands it the region [nested ~size] bounds, and the DER or CBOR
-   validator must consume all of it (docs/asn1.md and docs/cbor.md, Backend
-   selection). *)
+(* A DER or CBOR value has a length of its own, which 3D cannot read, so a
+   binary record hands it the region a [nested ~size] bounds and its validator
+   consumes all of it. *)
 let reject_outside_nested name fields =
   List.iter
     (fun (Types.Field f) ->
@@ -307,11 +284,10 @@ let reject_outside_nested name fields =
     fields
 
 (* A case body may read the fields before its casetype and the codec's
-   parameters, which the casetype's declaration takes after its tag. The codec
-   binds them where the casetype or union is a field of the record (seen
-   through [map], [where] and [enum]); under an optional, in an array, a repeat
-   or a sized region, or inside another case body, a body is read with no
-   record around it. *)
+   parameters. The record binds them where the casetype or union is one of its
+   fields (seen through [map], [where] and [enum]); under an optional, an
+   array, a repeat, a sized region or another case body, the body has no record
+   around it. *)
 let rec case_reads : type a. a Types.typ -> bool = function
   | Casetype { cases; _ } -> Types.case_args cases <> [] || bodies_read cases
   | Union { cases; _ } -> Types.case_args cases <> [] || bodies_read cases
@@ -354,11 +330,9 @@ let reject_misplaced_case_read name fields =
           (Option.value ~default:"<anon>" f.field_name))
     fields
 
-(* The combinator of a span whose size is not a literal, or [None]. A field
-   compiles its own size against the record, but a [nested] element is read,
-   written and measured inside its region with no record around it, so only a
-   literal size answers there. 3D projects the shape; OCaml has no reader or
-   writer for it. *)
+(* The combinator of a span whose size is not a literal, or [None]. A [nested]
+   element is read, written and measured inside its region with no record
+   around it, so only a literal size resolves there. *)
 let rec unsized_element : type a. a Types.typ -> string option = function
   | Types.Byte_array { size = Types.Int _ }
   | Types.Byte_slice { size = Types.Int _ }

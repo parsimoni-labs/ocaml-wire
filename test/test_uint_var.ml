@@ -17,8 +17,8 @@ let test_2_byte_le () = roundtrip ~endian:Little ~size:2 0x1234L ()
 let test_3_byte_be () = roundtrip ~endian:Big ~size:3 0x1A2B3CL ()
 let test_3_byte_le () = roundtrip ~endian:Little ~size:3 0x1A2B3CL ()
 
-(* A 7-byte value needs 56 bits: it holds on every platform because the value
-   lives in a [UInt63.t], not a native int. *)
+(* A 7-byte value round-trips on every target, as [UInt63.t] holds 56 bits
+   where a native int may not. *)
 let test_7_byte_be () = roundtrip ~endian:Big ~size:7 0x01_02_03_04_05_06_07L ()
 
 let test_7_byte_le () =

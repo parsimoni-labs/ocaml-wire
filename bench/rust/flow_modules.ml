@@ -1,9 +1,6 @@
-(* The modules Wire_ocaml writes for the benchmark: g_selected, the module
-   of [Packet_stack.codec] whose fold hands out the fields the checksum reads;
-   g_flow, that of [Packet_stack.capture] whose fold hands out the flow
-   classifier's; g_capture, that of [Packet_stack.capture] with no fold,
-   whose views the check/view row reads; and g_eth, g_ipv4, g_ipv6, g_tcp and
-   g_udp, those of [Headers]. *)
+(* The modules Wire_ocaml writes for the benchmark: the folds of
+   [Packet_stack.codec] and [Packet_stack.capture] the rows read, the scanner
+   of [Packet_stack.capture] with no fold, and the modules of [Headers]. *)
 
 let checksum =
   let open Packet_stack in

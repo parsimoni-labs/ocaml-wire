@@ -1,11 +1,8 @@
-; The OCaml backend again, on the code Wire_ocaml writes for OxCaml, whose
-; [@zero_alloc] checks the compiler enforces. Only an OxCaml compiler builds
-; the index, split as in fuzz/diff/ocaml. On any other, fuzz.exe is a stub that
-; says the lane was skipped, and the AFL campaign does not repeat
-; fuzz/diff/ocaml.
+; The OCaml backend on the code Wire_ocaml writes for OxCaml, whose
+; [@zero_alloc] checks the compiler enforces; on another compiler fuzz.exe is
+; a stub.
 
-; On arm64 and amd64 the scanners' reductions take SIMD lanes where the
-; generator gives them (--simd), so the lanes face the reference too.
+; The scanners' reductions use SIMD on arm64 and amd64 (--simd).
 
 (rule
  (enabled_if

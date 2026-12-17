@@ -142,9 +142,8 @@ let flatten_intervals tests =
 
    A record of at least 8 bytes whose every test is one interval of a
    big-endian field or bitfield tests each field as bits of an 8-byte word of
-   the record: one load per word, shared by the tests that read it, then a
-   shift, a subtraction and one comparison per test, in one closure per number
-   of tests: no dispatch and no call per test. *)
+   the record: one load per word, then a shift, a subtraction and one
+   comparison per test, with no dispatch and no call. *)
 
 let word : type a. size:int -> a scalar -> Codec_words.word option =
  fun ~size s ->

@@ -7,9 +7,7 @@ let equal : t -> t -> bool = Int.equal
 let compare : t -> t -> int = Int.compare
 let pp = Format.pp_print_int
 
-(* The one place the range is enforced. Every other path takes a [t] and so
-   takes a value the field holds, which is what lets the encoders drop their
-   own width checks instead of carrying one that cannot fire. *)
+(* The one place the range is checked: every other path takes a [t]. *)
 let[@inline never] out_of_range n =
   invalid_arg
     ("Wire.SInt16.v: " ^ string_of_int n ^ " is not a signed 16-bit value")

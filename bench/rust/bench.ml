@@ -173,9 +173,7 @@ let ipv4_packet b ip rand variant ~slot =
     udp_header b l4 rand variant ~payload
   end
 
-(* The draws are in the order the single-corpus harness made them, so
-   [fixed64-random] is the corpus earlier results were measured on. The kind
-   of a packet is its variant's rank. *)
+(* The kind of a packet is its variant's rank. *)
 let fixed64 rand b o =
   let slot = 64 in
   fill rand b o slot;
@@ -436,10 +434,9 @@ let oxcaml =
   match Sys.ocaml_release.extra with Some (_, "ox") -> true | _ -> false
 
 (* The rows take the slot's stride at run time, as a reader of fixed-size
-   frames that learns their size from its input does. *)
+   frames that learns their size from its input does; dispatch, header lengths
+   and bounds all come from Packet_stack. *)
 
-(* The frame size comes from the corpus's framing, while all protocol
-   dispatch, header lengths and parent-region bounds come from Packet_stack. *)
 let frame_field stride =
   Codec.(
     Field.v "packet"
@@ -549,13 +546,7 @@ let rows stride =
     ("wire.ocaml fold, selected fields" ^ target, Selected_read.batch ~stride);
   ]
 
-(* {1 Timing}
-
-   [Bench_lib.measure] times each row: one warm-up pass, which also gives the
-   checksum, then [runs] timed passes, each reading the wall clock and the
-   process CPU time around the call, as cargo/src/main.rs does. [filter]
-   can select one row by its name, so a process can be measured whole for one
-   row. *)
+(* {1 Timing} *)
 
 let mask62 = (1 lsl 62) - 1
 
@@ -765,11 +756,9 @@ let flow_rows =
 let pp_flows ppf (flows, sum) = Fmt.pf ppf "%d flows, %d" flows sum
 let pp_keys ppf (keys, sum) = Fmt.pf ppf "%d keys, %d" keys sum
 
-(* The swap rows, on corpora of their own: one flow counter, flow_swap.ml,
-   over the modules wire.ocaml generates from the header codecs and over
-   the interpreted form under their names, with the table and without it. Only IPv4
-   makes a flow; the other packets are counted by kind, and every row prints
-   both. *)
+(* The swap rows, on corpora of their own: flow_swap.ml over the generated
+   header modules and over the interpreted form, with the table and without
+   it. Only IPv4 makes a flow; the other packets are counted by kind. *)
 let swap_rows =
   [
     ( "swap=interpreted",

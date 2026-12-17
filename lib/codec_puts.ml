@@ -22,9 +22,6 @@ let bitfield_words puts =
   in
   List.sort_uniq compare words
 
-(* Frame, then one write per field. The frame covers every write, so none is
-   checked; a codec with constraints and no actions runs [validate]'s pass over
-   what it wrote. *)
 (* A field the encoder writes from an int: its getter, the proof its value is
    an int, and where and how to store it. [kind] picks the store: a byte, a
    16-bit or 32-bit word in either order, or a bitfield or-ed into a byte, a

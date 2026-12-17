@@ -1,11 +1,8 @@
 type t = Carrier.t
 
-(* [Carrier.t] is the native [int] only where that holds more than 32 bits, and
-   there every uint32 is a non-negative [int] whose natural order is already the
-   unsigned one. Where it falls back to [Int32] the values with bit 31 set are
-   negative, so the unsigned comparison has to be asked for by name: an
-   inherited signed one ranks 0xFFFFFFFF, the largest uint32, below 1. Chosen
-   once at module initialisation, not per call. *)
+(* On a native [int] wider than 32 bits every uint32 is non-negative and the
+   order is the natural one; on an [int32] carrier a value with bit 31 set is
+   negative, so the comparison is unsigned. *)
 let compare =
   if Sys.int_size > 32 then Carrier.compare
   else fun a b ->
@@ -14,13 +11,6 @@ let compare =
 let equal a b = Carrier.equal a b
 let zero = Carrier.zero
 let pp = Carrier.pp
-
-(* Writes compose two 16-bit stores through [Optint]. On a 64-bit host
-   [Carrier.t] is an unboxed native [int], so the shifts stay in registers;
-   where the native [int] is narrower than 32 bits [Carrier.t] falls back to a
-   boxed [int32], which is what keeps a value with bit 31 set (a TCP sequence
-   number) from being truncated. *)
-
 let mask16 = Carrier.of_int 0xFFFF
 
 (* Computed at run time: an 0xFFFF_FFFF int literal lands in the bytecode as
@@ -28,20 +18,14 @@ let mask16 = Carrier.of_int 0xFFFF
 let mask32 = Int64.to_int 0xFFFF_FFFFL
 let field_mask = Carrier.of_int mask32
 
-(* A uint32 field owns exactly 32 bits. Where the native int is wide, [Carrier.t]
-   is that int and holds numbers the field cannot; masking one leaves a legal
-   32-bit value on the wire that no decoder, [validate] or generated C validator
-   can tell from the number the caller meant. Where [Carrier.t] falls back to a
-   boxed [int32] the carrier is exactly the field, [field_mask] is all-ones, and
-   the guard never fires: every representable value is a legal uint32 there. *)
+(* A wide native [int] holds numbers a uint32 field cannot, and masking one
+   would write another legal value, so encoding refuses it. *)
 let check_encode v =
   if not (Carrier.equal (Carrier.logand v field_mask) v) then
     invalid_arg
       ("Wire.encode: value " ^ Carrier.to_string v
      ^ " does not fit an unsigned 32-bit field")
 
-(* As in [SInt32]: on a 64-bit host the read is one load into a native
-   [int], masked to the unsigned value. *)
 let le buf off : t =
   match Carrier.is_immediate with
   | True -> Int32.to_int (Bytes.get_int32_le buf off) land mask32
@@ -54,8 +38,8 @@ let be buf off : t =
 
 let low16 v = Carrier.to_int (Carrier.logand v mask16)
 
-(* Every encoder path, [Codec.encode] and [View.set] alike, writes a
-   uint32 through here, so the width check belongs here too. *)
+(* Every encoder writes a uint32 through here, so the width check is
+   here. *)
 let set_le buf off v =
   check_encode v;
   Bytes.set_uint16_le buf off (low16 v);
@@ -78,10 +62,8 @@ let to_int_opt v =
     if Int32.compare w 0l >= 0 && Int32.equal (Int32.of_int i) w then Some i
     else None
 
-(* Refuses rather than masks. Masking turns a number the field cannot hold into
-   a legal 32-bit value on the wire that nothing downstream can tell from the
-   one the caller meant, which is the failure this library exists to avoid.
-   Only a native [int] wider than the field can supply such a number. *)
+(* Refuses a number the field cannot hold, which masking would turn into
+   another legal value. *)
 let v n =
   let v = Carrier.of_int (n land mask32) in
   if not (Carrier.equal (Carrier.of_int n) v) then
@@ -96,10 +78,8 @@ let v_opt n =
 let to_int32 (v : t) : int32 =
   match Carrier.is_immediate with True -> Int32.of_int v | False -> v
 
-(* [Carrier.of_int32] keeps the signed view, so where [Carrier.t] is a wide native
-   int a word with bit 31 set arrives as a negative number: not what [le] and
-   [be] decode those same bytes to, and not a value a uint32 field may hold.
-   Masking back to the field brings it to the one canonical representation. *)
+(* [Int32.to_int] keeps the sign, so a word with bit 31 set is masked to the
+   value [le] decodes from the same bytes. *)
 let of_int32 (n : int32) : t =
   match Carrier.is_immediate with
   | True -> Int32.to_int n land mask32

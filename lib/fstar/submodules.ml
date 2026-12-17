@@ -92,7 +92,6 @@ let qualified subs g =
           else None)
         subs
 
-(* [m] with the functions of its submodules F* can print among its own. *)
 let flatten (m : Ir.modl) =
   let subs =
     List.filter_map

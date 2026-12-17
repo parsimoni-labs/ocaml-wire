@@ -1,12 +1,9 @@
-(* Tests for codec.ml: actions, parameters and fields shared by codecs. *)
-
 open Wire
 open Test_helpers
 
-(* -- action semantics -- *)
+(* action semantics *)
 
 let test_action_fires_decode_env () =
-  (* decode_env fires actions and syncs output params *)
   let env =
     Codec.env projection_codec |> Param.bind projection_limit (UInt8.v 10)
   in
@@ -42,9 +39,8 @@ let test_action_fires_on_check () =
     (accepts codec (Bytes.of_string "\x43") 0)
 
 let test_action_validate_does_not_writeback () =
-  (* validate runs actions in scratch storage but does not expose their output
-     assignments through the caller's env. [test_validate_runs_field_action]
-     separately proves that the action itself runs. *)
+  (* [View.check] runs the actions on scratch storage, so their outputs never
+     reach the caller's [env]. *)
   let action_out2 = Param.output "act_out2" uint8 in
   let f_ref2 = Field.v "v" uint8 in
   let cf_v2 =
@@ -63,9 +59,7 @@ let test_action_validate_does_not_writeback () =
     "action output not written back by validate" 0
     (UInt8.to_int (Param.get env action_out2))
 
-let test_get_noaction_zero_overhead () =
-  (* get on a field without an action should not allocate.
-     We just verify it works -- allocation is checked by benchmarks. *)
+let test_get_noaction () =
   let cf_v = Codec.(Field.v "v" uint8 $ fun v -> v) in
   let codec = Codec.v "NoAction" (fun v -> v) [ cf_v ] in
   let buf = Bytes.of_string "\x42" in
@@ -73,7 +67,6 @@ let test_get_noaction_zero_overhead () =
   Alcotest.(check int) "get returns value" 0x42 (UInt8.to_int (get_v buf 0))
 
 let test_check_action_abort_field () =
-  (* A check of a field with an abort action always refuses *)
   let cf_v =
     Codec.(
       Field.v "v" ~action:(Action.on_success [ Action.abort ]) uint8 $ fun v ->
@@ -105,7 +98,6 @@ let test_abort_placed_at_field () =
         (Fmt.str "%a" Error.pp e)
 
 let test_get_noaction_ignores_env () =
-  (* Passing ~env to get on a field without action is harmless *)
   let cf_v = Codec.(Field.v "v" uint8 $ fun v -> v) in
   let codec = Codec.v "NoActEnv" (fun v -> v) [ cf_v ] in
   let env = Codec.env codec in
@@ -115,8 +107,7 @@ let test_get_noaction_ignores_env () =
     (UInt8.to_int (get_v (Bytes.of_string "\x42") 0))
 
 let test_check_action_with_inputparam () =
-  (* Action references an input param -- check ~env must blit it into the
-     scratch array so the action sees the bound value. *)
+  (* The action compares against the input param bound in [env]. *)
   let limit = Param.input "limit" uint8 in
   let out = Param.output "result" uint8 in
   let f_ref = Field.v "v" uint8 in
@@ -137,18 +128,14 @@ let test_check_action_with_inputparam () =
   let buf_ok = Bytes.of_string "\x30" in
   let buf_bad = Bytes.of_string "\x40" in
   let get_v = reader ~env codec cf_v in
-  (* 0x30 = 48 <= 50: passes *)
   Alcotest.(check int)
     "get with input param" 0x30
     (UInt8.to_int (get_v buf_ok 0));
-  (* 0x40 = 64 > 50: action rejects *)
   Alcotest.(check bool) "over the bound" false (accepts ~env codec buf_bad 0)
 
 let test_check_action_inputparam_noenv () =
-  (* An action comparing against an input param is a verdict on the bytes, so
-     resolving the unbound param to 0 does not weaken the check, it answers a
-     different question: every value above 0 was rejected against a bound the
-     caller never set. The check refuses instead, and answers once bound. *)
+  (* An unbound input param has no value to compare against, so the check
+     raises rather than reading it as 0. *)
   let limit = Param.input "lim2" uint8 in
   let f_ref = Field.v "v" uint8 in
   let cf_v =
@@ -175,11 +162,10 @@ let test_check_action_inputparam_noenv () =
     "over the bound" false
     (accepts ~env codec (Bytes.of_string "\x05") 0)
 
-(* -- Param forwarding into embedded sub-codecs -- *)
+(* Param forwarding into embedded sub-codecs *)
 
-(* A sub-codec whose field is sized by an input param, embedded as a field of an
-   outer codec. The outer surfaces the sub's param; binding it on the outer env
-   drives the embedded field width on both encode and decode. *)
+(* The input param that sizes an embedded codec's field is bound on the outer
+   codec's env, for encode and decode. *)
 let test_embed_param_sized () =
   let elen = Param.input "elen" uint8 in
   let sub =
@@ -199,9 +185,8 @@ let test_embed_param_sized () =
     "roundtrip" "abc"
     (decode_ok (Codec.decode ~env outer buf ~off:0))
 
-(* A fixed-width embedded codec can still depend on an input parameter through
-   its validation. A reader must preserve the outer environment when it enters
-   that codec, even though neither the field offset nor its size varies. *)
+(* A fixed-size embedded codec whose constraint reads an input param sees the
+   outer codec's env. *)
 let test_check_embed_param_fixed () =
   let limit = Param.input "get_embed_limit" uint8 in
   let f_v =
@@ -274,8 +259,8 @@ let test_embed_output_param () =
        (decode_ok (Codec.decode ~env outer (Bytes.of_string "\x2A") ~off:0)));
   Alcotest.(check int) "forwarded output" 42 (UInt8.to_int (Param.get env out))
 
-(* An output keeps every bit of the value assigned to it, past the native int:
-   [x] is a [uint64] (and a [uint32] on 32-bit targets) the C stores whole. *)
+(* An output keeps every bit of a [uint64] assigned to it, past the native
+   int. *)
 let wide_codec name out typ =
   let x = Field.v "x" typ in
   Codec.v name Fun.id
@@ -333,8 +318,8 @@ let test_output_wide () =
     "uint32 output" 0xffff_fffel
     (UInt32.to_int32 (Param.get env wide_out32))
 
-(* A list of param-constrained sub-records within a byte budget, the param
-   forwarded through the repeat (the shape that first exposed the gap). *)
+(* The input param of a repeated sub-codec's constraint is forwarded through
+   the repeat. *)
 let test_embed_param_repeat () =
   let rlim = Param.input "rlim" uint8 in
   let f_v =
@@ -358,7 +343,7 @@ let test_embed_param_repeat () =
     (UInt8.equal dn vn && List.equal UInt8.equal dxs vxs)
 
 let test_decode_action_output_only () =
-  (* Action with only assign (no return_bool/abort) -- should never fail *)
+  (* An action that only assigns accepts every value. *)
   let out = Param.output "out_only" uint8 in
   let f_ref = Field.v "v" uint8 in
   let cf_v =
@@ -371,7 +356,6 @@ let test_decode_action_output_only () =
   let codec = Codec.v "OutOnly" (fun v -> v) [ cf_v ] in
   let env = Codec.env codec in
   let get_v buf off = decode_ok (Codec.decode ~env codec buf ~off) in
-  (* Any value should work -- no validation in this action *)
   Alcotest.(check int)
     "get 0xFF" 0xFF
     (UInt8.to_int (get_v (Bytes.of_string "\xFF") 0));
@@ -382,7 +366,6 @@ let test_decode_action_output_only () =
   Alcotest.(check int) "output 0x00" 0x00 (UInt8.to_int (Param.get env out))
 
 let test_decode_action_varthen_assign () =
-  (* Action with local var computation then assign to output *)
   let out = Param.output "doubled" uint16be in
   let f_ref = Field.v "v" uint8 in
   let cf_v =
@@ -406,7 +389,7 @@ let test_decode_action_varthen_assign () =
   Alcotest.(check int) "doubled output" 42 (UInt16.to_int (Param.get env out))
 
 let test_decode_action_crossfield_ref () =
-  (* Action on field y references field x's value *)
+  (* The action of [y] reads the earlier field [x]. *)
   let f_x = Field.v "x" uint8 in
   let out = Param.output "sum" uint16be in
   let cf_x = Codec.(f_x $ fun (x, _) -> x) in
@@ -424,7 +407,6 @@ let test_decode_action_crossfield_ref () =
   let buf = Bytes.of_string "\x0A\x14" in
   let _, y = decode_ok (Codec.decode ~env codec buf ~off:0) in
   Alcotest.(check int) "y value" 0x14 (UInt8.to_int y);
-  (* Action computed x + 100 = 10 + 100 = 110 *)
   Alcotest.(check int)
     "cross-field output" 110
     (UInt16.to_int (Param.get env out))
@@ -442,7 +424,6 @@ let test_validate_constraint_only () =
   expect_constraint_fail (View.check codec bad ~off:0)
 
 let test_validate_where_only () =
-  (* A constraint on the only field, held by the field's binding *)
   let f_x = Field.v "x" uint8 ~where:(fun v -> Expr.(Field.ref v = int 42)) in
   let cf_x = Codec.(f_x $ fun v -> v) in
   let codec = Codec.v "WhereOnly" (fun v -> v) [ cf_x ] in
@@ -451,7 +432,7 @@ let test_validate_where_only () =
   decode_ok (Result.map ignore (View.check codec good ~off:0));
   expect_constraint_fail (View.check codec bad ~off:0)
 
-(* -- a field that sizes a later one and sets an output -- *)
+(* a field that sizes a later one and sets an output *)
 
 let sized_out = Param.output "sized_out" uint8
 let sized_slot = Param.input "sized_slot" uint8
@@ -497,7 +478,7 @@ let sized_then_own =
 let sized_show (n, p, s) =
   Fmt.str "%d %S %d" (UInt8.to_int n) p (UInt8.to_int s)
 
-(* Each decode entry point of [c] with the validate that checks the same
+(* Each decode entry point of [c], paired with the [View.check] of the same
    bytes: at offset 0 with and without an env, at offset 2, as a field of
    another codec, and in a fixed and a param-sized region. *)
 let sized_entries name c =
@@ -549,7 +530,7 @@ let sized_inputs =
   [ Bytes.of_string (String.init 4 (fun i -> Char.chr [| a; b; c; d |].(i))) ]
 
 (* No entry point returns a record that breaks a check, and with [exact] each
-   accepts exactly what its validate accepts. *)
+   accepts exactly what its [View.check] accepts. *)
 let check_sized ~exact name c =
   let entries = sized_entries name c in
   List.iter
@@ -596,7 +577,6 @@ let test_output_sizes_later_field () =
            ]))
 
 let test_decode_two_envs_same_field () =
-  (* Two decodes of the same codec with different envs *)
   let out = Param.output "out_two" uint8 in
   let f_ref = Field.v "v" uint8 in
   let cf_v =
@@ -610,16 +590,15 @@ let test_decode_two_envs_same_field () =
   let env1 = Codec.env codec in
   let env2 = Codec.env codec in
   let get env buf = ignore (decode_ok (Codec.decode ~env codec buf ~off:0)) in
-  (* Each decode writes its outputs to its own env *)
+  (* Each decode writes its outputs to its own env. *)
   get env1 (Bytes.of_string "\xAA");
   get env2 (Bytes.of_string "\xBB");
   Alcotest.(check int) "env1" 0xAA (UInt8.to_int (Param.get env1 out));
   Alcotest.(check int) "env2" 0xBB (UInt8.to_int (Param.get env2 out))
 
 let test_encode_shared_bitfield () =
-  (* Encode via a codec that shares a bitfield with another codec.
-     Default [bit_order] is [Msb_first], so the first-declared field [a]
-     lives in the top nibble of the byte. *)
+  (* With the default [Msb_first], the first-declared field [a] is the top
+     nibble. *)
   let f_a = Field.v "a" (bits ~width:4 U8) in
   let cf_a = Codec.(f_a $ fun a -> a) in
   let codec1 =
@@ -638,14 +617,11 @@ let test_encode_shared_bitfield () =
   Codec.encode codec1 0xA buf ~off:0;
   Alcotest.(check int) "top nibble (MSB-first)" 0xA0 (Bytes.get_uint8 buf 0)
 
-(* -- same bound field in two codecs -- *)
+(* same bound field in two codecs *)
 
 let test_same_field_two_codecs () =
-  (* A single bound field used in two codecs with different layouts.
-     Codec1: [u16be x] [u16be y]   -> x at offset 0
-     Codec2: [u16be pad] [u16be x] -> x at offset 2
-     If f_reader is mutable and set at seal time, the second seal clobbers
-     the first. Both get/set must use the correct offset for their codec. *)
+  (* One field, at offset 0 in [codec1] and at offset 2 in [codec2], is read
+     at its own offset by each. *)
   let f_x = Field.v "x" uint16be in
   let cf_x = Codec.(f_x $ fun x -> x) in
   let codec1 =
@@ -663,17 +639,14 @@ let test_same_field_two_codecs () =
   let buf = Bytes.create 4 in
   Bytes.set_uint16_be buf 0 0xAAAA;
   Bytes.set_uint16_be buf 2 0xBBBB;
-  (* codec1 should read x at offset 0 -> 0xAAAA *)
   Alcotest.(check int)
     "codec1 get x" 0xAAAA
     (UInt16.to_int ((reader codec1 cf_x) buf 0));
-  (* codec2 should read x at offset 2 -> 0xBBBB *)
   Alcotest.(check int)
     "codec2 get x" 0xBBBB
     (UInt16.to_int ((reader codec2 cf_x) buf 0))
 
 let test_samefield_twocodecs_set () =
-  (* Same field in two codecs: set via each must write to the correct offset. *)
   let f_v = Field.v "v" uint8 in
   let cf_v = Codec.(f_v $ fun v -> v) in
   let codec1 =
@@ -690,21 +663,19 @@ let test_samefield_twocodecs_set () =
   in
   let buf = Bytes.make 2 '\x00' in
   let set c buf x = setter c cf_v buf 0 x in
-  (* set via codec1 should write to offset 0 *)
   set codec1 buf (UInt8.v 0xAA);
   Alcotest.(check int) "codec1 set -> byte 0" 0xAA (Bytes.get_uint8 buf 0);
   Alcotest.(check int)
     "codec1 set -> byte 1 untouched" 0 (Bytes.get_uint8 buf 1);
   Bytes.fill buf 0 2 '\x00';
-  (* set via codec2 should write to offset 1 *)
   set codec2 buf (UInt8.v 0xBB);
   Alcotest.(check int)
     "codec2 set -> byte 0 untouched" 0 (Bytes.get_uint8 buf 0);
   Alcotest.(check int) "codec2 set -> byte 1" 0xBB (Bytes.get_uint8 buf 1)
 
 let test_samefield_twocodecs_decode () =
-  (* Decode via the first codec after sealing both.
-     The second seal clobbers f_reader, so decode uses the wrong offset. *)
+  (* Building a second codec on the same field leaves the first codec's decode
+     at its own offset. *)
   let f_x = Field.v "x" uint16be in
   let cf_x = Codec.(f_x $ fun x -> x) in
   let codec1 =
@@ -722,14 +693,13 @@ let test_samefield_twocodecs_decode () =
   let buf = Bytes.create 4 in
   Bytes.set_uint16_be buf 0 0x1234;
   Bytes.set_uint16_be buf 2 0x5678;
-  (* codec1 decode should construct record with x from offset 0 *)
   match Codec.decode codec1 buf ~off:0 with
   | Ok v -> Alcotest.(check int) "decoded x" 0x1234 (UInt16.to_int v)
   | Error e -> Alcotest.failf "%a" Error.pp e
 
 let test_samefield_twocodecs_encode () =
-  (* Encode via the first codec after sealing both.
-     The second seal clobbers f_writer, so encode writes to the wrong offset. *)
+  (* Building a second codec on the same field leaves the first codec's encode
+     at its own offset. *)
   let f_v = Field.v "v" uint8 in
   let cf_v = Codec.(f_v $ fun v -> v) in
   let codec1 =
@@ -746,13 +716,12 @@ let test_samefield_twocodecs_encode () =
   in
   let buf = Bytes.make 2 '\x00' in
   Codec.encode codec1 (UInt8.v 0xAA) buf ~off:0;
-  (* codec1 should write v at offset 0 *)
   Alcotest.(check int) "byte 0" 0xAA (Bytes.get_uint8 buf 0);
   Alcotest.(check int) "byte 1" 0x00 (Bytes.get_uint8 buf 1)
 
 let test_same_bitfield_two_codecs () =
-  (* Same bitfield bound field in two codecs with different bit positions.
-     Default [bit_order = Msb_first]: first-declared field at top of byte. *)
+  (* With the default [Msb_first], [a] is the top nibble of [codec1] and the
+     bottom nibble of [codec2]. *)
   let f_a = Field.v "a" (bits ~width:4 U8) in
   let cf_a = Codec.(f_a $ fun a -> a) in
   let codec1 =
@@ -767,18 +736,14 @@ let test_same_bitfield_two_codecs () =
       (fun _b a -> a)
       [ (Field.v "b" (bits ~width:4 U8) $ fun _ -> 0); cf_a ]
   in
-  (* 0xA3: top nibble = 0xA, bottom nibble = 3. *)
   let buf = Bytes.create 1 in
   Bytes.set_uint8 buf 0 0xA3;
-  (* codec1: a is first-declared, so top 4 bits -> 0xA. *)
   Alcotest.(check int) "codec1 get a (top)" 0xA ((reader codec1 cf_a) buf 0);
-  (* codec2: a is second-declared, so bottom 4 bits -> 3. *)
   Alcotest.(check int) "codec2 get a (bottom)" 3 ((reader codec2 cf_a) buf 0)
 
 let test_samefield_reader_before_secondseal () =
-  (* Build a reader from codec1 BEFORE sealing codec2. The reader captures
-     f_reader when it is built. If f_reader is a mutable slot, the reader
-     sees the clobbered value after codec2 seals. *)
+  (* A reader built before a second codec takes the same field keeps reading
+     at its own codec's offset. *)
   let f_x = Field.v "x" uint8 in
   let cf_x = Codec.(f_x $ fun x -> x) in
   let codec1 =
@@ -787,9 +752,7 @@ let test_samefield_reader_before_secondseal () =
       (fun x _y -> x)
       [ cf_x; (Field.v "y" uint8 $ fun _ -> UInt8.v 0) ]
   in
-  (* The reader of codec1 *)
   let get_x_1 = reader codec1 cf_x in
-  (* Now seal codec2 -- this clobbers f_reader *)
   let _codec2 =
     let open Codec in
     v "ReadTwo2"
@@ -799,7 +762,6 @@ let test_samefield_reader_before_secondseal () =
   let buf = Bytes.create 2 in
   Bytes.set_uint8 buf 0 0xAA;
   Bytes.set_uint8 buf 1 0xBB;
-  (* get_x_1 was built before codec2 -- should still read offset 0 *)
   Alcotest.(check int)
     "reader before second seal" 0xAA
     (UInt8.to_int (get_x_1 buf 0))
@@ -813,8 +775,8 @@ let suite =
         test_action_fires_on_check;
       Alcotest.test_case "action: validate does not write back" `Quick
         test_action_validate_does_not_writeback;
-      Alcotest.test_case "action: no action zero overhead" `Quick
-        test_get_noaction_zero_overhead;
+      Alcotest.test_case "action: read a field without an action" `Quick
+        test_get_noaction;
       Alcotest.test_case "action: abort on check" `Quick
         test_check_action_abort_field;
       Alcotest.test_case "action: no action ignores env" `Quick

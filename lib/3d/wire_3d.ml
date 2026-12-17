@@ -3,15 +3,11 @@
 open Wire.Private.Everparse
 open Proc
 
-(* EverParse's own identifier mangling, transcribed from [pascal_case] in
-   [src/3d/Target.fst]. It drops underscores and CamelCases, lowercasing every
-   character that follows an uppercase letter *or a digit* until the next
-   lower-case letter (a digit counts as uppercase, since
-   [uppercase '2' = '2']). So [TPM2B -> Tpm2b] and
-   [Foo2Bar -> Foo2bar], not [Tpm2B] / [Foo2Bar]. EverParse builds the wrapper
-   symbol as [pascal_case (module ^ "_check_" ^ codec)], so this must match it
-   exactly or the differential [agree.c] links against a symbol that does not
-   exist. *)
+(* EverParse's identifier mangling, [pascal_case] in [src/3d/Target.fst]. A
+   digit counts as uppercase ([uppercase '2' = '2']), so the characters after
+   one are lowercased too: [TPM2B] becomes [Tpm2b]. EverParse names the wrapper
+   [pascal_case (module ^ "_check_" ^ codec)], so [agree.c] links only if this
+   matches it exactly. *)
 let pascal_case name =
   if not (String.contains name '_') then String.capitalize_ascii name
   else begin
@@ -39,8 +35,7 @@ let pascal_case name =
 let everparse_name name = pascal_case (String.capitalize_ascii name ^ "_")
 
 (* EverParse names the validator of the struct [name] of the 3D module
-   [module_name] after the module and the struct's tag, which the 3D printer
-   gives: [pascal_case (module_name ^ "_validate_" ^ tag)]. *)
+   [module_name] [pascal_case (module_name ^ "_validate_" ^ tag)]. *)
 let validator_of ~module_name name =
   pascal_case
     (module_name ^ "_validate_" ^ Wire.Private.Types.struct_tag_name name)
@@ -48,38 +43,22 @@ let validator_of ~module_name name =
 let validator_name name =
   validator_of ~module_name:(String.capitalize_ascii name) name
 
-(* EverParse derives the C output filename from the [.3d] filename, which
-   [Wire.Everparse.filename] already writes with [String.capitalize_ascii].
-   All filenames wire.3d emits or references must go through the same
-   capitalization so dune targets match the files EverParse actually
-   produces. Identifiers inside C code -- the [<Name>Set*] setters and the
-   typed struct name -- use [everparse_name], which also strips underscores
-   and CamelCases segments ([rpmsg_endpoint_info] -> [RpmsgEndpointInfo]).
-   Keep the two concerns separate: [file_base] for filenames, [c_ident] for
-   C identifiers. *)
+(* EverParse names its C files after the [.3d] file, which
+   [Wire.Everparse.filename] capitalizes, so every file name goes through
+   [file_base] for the dune targets to match. Identifiers in the C go through
+   [c_ident], which also drops underscores: [rpmsg_endpoint_info] is
+   [RpmsgEndpointInfo]. *)
 let file_base (s : t) =
   Wire.Private.Everparse.validate_output_name (Wire.Everparse.name s);
   String.capitalize_ascii (Wire.Everparse.name s)
 
 let c_ident (s : t) = everparse_name (Wire.Everparse.name s)
 
-(* Both mangles are many-to-one, so two codecs with different names can land
-   on one generated artifact and overwrite each other in silence. [file_base]
-   collides whenever the names differ only in case, since macOS and Windows
-   fold it in file names ([header] and [Header] both write [Header.3d],
-   [FooBar] and [Foobar] one file there, and the second write wins: the
-   verified C, the visitor and the provenance stamp then describe one codec while
-   the OCaml side still parses with both, so the shadowed codec's FFI stubs
-   validate against the other codec's spec). [c_ident] collides more widely,
-   since [everparse_name] also strips underscores and collapses uppercase runs
-   ([TMFrame] and [Tmframe] write two [_Fields.h] files that share the
-   [TMFRAME_FIELDS_H] include guard and the [TmframeFields] struct tag, so a
-   translation unit including both takes one schema's visitor layout for the
-   other's). The standalone pipeline already rejects a name collision in
-   [Wire.Everparse.merge]; do the same for the per-schema pipeline, up front
-   and naming both codecs. [c_ident] is [pascal_case], the mangling behind the
-   wrapper symbols too, so two codecs that would share one ([TPM2B] and
-   [Tpm2b]) are refused here as well. *)
+(* Both mangles are many-to-one, and two codecs that share a generated file
+   overwrite each other in silence. File names collide up to case, which macOS
+   and Windows fold ([header] and [Header] both write [Header.3d]); C
+   identifiers collide up to underscores and uppercase runs ([TMFrame] and
+   [Tmframe] share the [TmframeFields] struct and its include guard). *)
 let check_name_collisions schemas =
   let check what ?(fold = Fun.id) key =
     let seen = Hashtbl.create 16 in
@@ -101,12 +80,10 @@ let check_name_collisions schemas =
 let extern_api_file s = file_base s ^ "_ExternalAPI.h"
 let extern_api_path ~outdir s = Filename.concat outdir (extern_api_file s)
 
-(* EverParse writes [_ExternalAPI.h] for the extern functions of a module, so
-   for none where no field has a setter: all anonymous, or absent in every
-   record. *)
+(* EverParse writes [_ExternalAPI.h] only for a module with an extern
+   function, so for none where no field has a setter. *)
 let has_extern_api s = Wire.Private.Everparse.visitor_setters s <> []
 
-(* The names of the [#include "..."] lines of [text]. *)
 let quoted_includes text =
   List.filter_map
     (fun line ->
@@ -302,8 +279,8 @@ let endianness_unsupported_anchor =
          Re.str "#error \"Unsupported platform\"";
        ])
 
-(* Says the freestanding branch is already spliced in, so a second pass over
-   the same file does not add it twice. *)
+(* Present once the freestanding branch is spliced in, so a second pass over
+   the file does not add it twice. *)
 let endianness_freestanding_marker =
   Re.compile (Re.str "defined(__BYTE_ORDER__)")
 
@@ -319,14 +296,9 @@ let with_freestanding_endianness content =
       ~f:(fun g -> endianness_freestanding_branch ^ Re.Group.get g 0)
       content
 
-(* Patch the [EverParseEndianness.h] in [outdir] so it also compiles for a
-   target with no OS <endian.h>. 3d.exe writes its own copy of this header on
-   every run, overwriting whatever is there, so the branch has to be spliced
-   into that copy after 3d.exe has run: patching a file that is not there yet,
-   or skipping the patch because the file already exists, both leave the
-   shipped header [#error]ing on the cross target the standalone C archive is
-   meant to serve. Falls back to the copy the EverParse release installs when
-   there is nothing in [outdir] to patch. *)
+(* Patch the [EverParseEndianness.h] in [outdir], else the EverParse
+   release's copy, so it compiles for a target with no <endian.h>. 3d.exe
+   overwrites this header on every run, so the patch runs after it. *)
 let patch_everparse_endianness ~outdir =
   let dst = Filename.concat outdir "EverParseEndianness.h" in
   let src =
@@ -345,12 +317,10 @@ let patch_everparse_endianness ~outdir =
   let patched = with_freestanding_endianness content in
   Out_channel.with_open_bin dst (fun oc -> Out_channel.output_string oc patched)
 
-(* The [_ExternalTypedefs.h] header seen by the EverParse-generated validator
-   and wrapper. The default shipped by wire.3d is a forward declaration that
-   ties WIRECTX to the matching [<Name>_Fields] visitor struct. Users who want
-   their own visitor (e.g. {!Wire_stubs} for OCaml FFI) overwrite this file with
-   a different WIRECTX definition; they must then also omit the default
-   [<Name>_Fields.c] from their link. *)
+(* The [_ExternalTypedefs.h] the validator and the wrapper include: [WIRECTX]
+   is the [<Name>Fields] struct of the default visitor. A custom visitor, such
+   as {!Wire_stubs}', replaces this file and leaves [<Name>_Fields.c] out of
+   its link. *)
 let write_external_typedefs ~outdir schemas =
   check_name_collisions schemas;
   List.iter
@@ -375,9 +345,8 @@ let visitor_prefix s =
   String.uppercase_ascii (c_ident s) |> fun p ->
   String.map (fun c -> if c = '-' then '_' else c) p
 
-(* The [_IDX_] macro of each of [fields], in order: the name upper-cased, and
-   named apart ({!Wire.Private.Names.apart}) where two names upper-case alike,
-   [X] and [x] defining [_IDX_X] and [_IDX_X_2]. *)
+(* The [_IDX_] macro of each of [fields]: the name upper-cased, and named
+   apart where two names upper-case alike ([_IDX_X] and [_IDX_X_2]). *)
 let index_macros s fields =
   let names =
     Wire.Private.Names.apart String.uppercase_ascii
@@ -387,8 +356,8 @@ let index_macros s fields =
     (fun n -> visitor_prefix s ^ "_IDX_" ^ n)
     (List.filter_map Fun.id names)
 
-(* A field names a member and a macro of the visitor in C, which spells only
-   identifiers. Refuse naming the field before writing either file. *)
+(* A field names a member and a macro of the visitor, so it must be a C
+   identifier. *)
 let check_visitor_names s =
   List.iter
     (fun (f : Wire.Private.Everparse.visitor_field) ->
@@ -400,9 +369,9 @@ let check_visitor_names s =
           (Wire.Everparse.name s) f.name)
     (Wire.Private.Everparse.visitor_fields s)
 
-(* Typed-struct visitor: one C struct per schema with one member per named field,
-   plus a [WireSet*] implementation that switches on idx to populate it.
-   [names] pairs each setter's 3D name with its C name. *)
+(* The [_Fields.h] of the default visitor: the [_IDX_] macros and a struct
+   with a member per named field. [names] pairs each setter's 3D name with its
+   C name. *)
 let write_fields_header ~outdir s names =
   let fields = Wire.Private.Everparse.visitor_fields s in
   let base = file_base s in
@@ -447,21 +416,16 @@ let write_fields_header ~outdir s names =
   Format.pp_print_flush ppf ();
   close_out oc
 
-(* Emit one [case N:] body inside a [WireSet*] setter. A member has the
-   integer type of the value its setter is passed, a float field the bit
-   pattern 3D sees, so the setter stores the value cast to it. *)
+(* One [case N:] of a setter. A member has the integer type its setter is
+   passed (a float field holds its bit pattern), so the value is cast to it. *)
 let emit_setter_case ppf logical f =
   if String.equal f.Wire.Private.Everparse.setter logical then
     let member = Wire.Private.Everparse.visitor_member f.name in
     Fmt.pf ppf "    case %d: f->%s = (%s) v; break;@\n" f.idx member f.c_type
 
-(* The setter symbols are read from the just-generated headers rather than
-   re-derived, as EverParse declares them in an order of its own. Each setter
+(* The setter names are read from the generated [_ExternalAPI.h]: each setter
    takes the declared name equal to its own up to case and underscores, the
-   only changes EverParse makes to a symbol; the suffixes that tell one
-   schema's setters apart have neither. A header this cannot read yields a
-   setter with no name, and leaving it out would emit a [_Fields.c] missing
-   setters the validator calls; say which file came up short instead. *)
+   only changes EverParse makes to a symbol. *)
 let setter_key name =
   String.lowercase_ascii (String.concat "" (String.split_on_char '_' name))
 
@@ -495,11 +459,9 @@ let write_fields_impl ~outdir s physical_names =
   pr "#include \"%s_ExternalTypedefs.h\"@\n" base;
   if has_extern_api s then pr "#include \"%s\"@\n" (extern_api_file s);
   pr "@\n";
-  (* Cast [WIRECTX *] to the schema's concrete struct type. In a translation
-     unit that includes multiple schemas' [_Fields.c] files, only the first
-     [_ExternalTypedefs.h] defines [WIRECTX]; subsequent headers are skipped
-     by the include guard. The explicit cast to [<Name>Fields *] makes each
-     setter work regardless of which schema's typedef won. *)
+  (* In a translation unit including several [_Fields.c], only the first
+     [_ExternalTypedefs.h] defines [WIRECTX], so each setter casts it to its
+     own struct. *)
   List.iter2
     (fun (logical, val_c_type) physical ->
       pr "void %s(WIRECTX *ctx, uint32_t idx, %s v) {@\n" physical val_c_type;
@@ -527,11 +489,8 @@ let write_fields ~outdir schemas =
       end)
     schemas
 
-(* Files shipped with a schema whose validator depends on the WireCtx contract:
-   the forward-decl header, the EverParse-emitted API / wrapper, and the
-   default visitor pair. Every file in this list is installed and accounted for
-   in the dune rules; wrapper artefacts are only needed at install time,
-   while [_Fields.{c,h}] also link into the runtest. *)
+(* The files of a schema whose validator takes a [WIRECTX]: its typedefs,
+   EverParse's extern API and wrapper, and the default visitor. *)
 let wire_ctx_files schemas =
   List.concat_map
     (fun s ->
@@ -558,12 +517,10 @@ let fields_c_files schemas =
 
 include Check_wrapper
 
-(* Workaround for an EverParse regression, reproduced on v2026.10.27 and
-   v2026.11.13. Since v2026.10, F* extracts the validators through Custard,
-   which gives up on a flat record of 16 fields (Error 365, "Custard exceeded
-   --custard_norm_budget") that earlier releases compiled. 3d.exe passes no
-   flag of ours to F*, so it runs F* through a script that adds a larger
-   budget. *)
+(* EverParse releases from v2026.10 extract the validators through Custard,
+   whose default [--custard_norm_budget] fails on a flat record of 16 fields
+   (Error 365). 3d.exe passes F* no flag of ours, so it runs F* through a
+   script that adds this budget. *)
 let custard_norm_budget = 50_000_000
 
 (* Whether [version], as [3d.exe --version] prints it ("EverParse/3d
@@ -582,9 +539,9 @@ let has_custard version =
   | Some r -> r >= (2026, 10)
   | None -> false
 
-(* The script that runs [fstar] with the larger budget. It lives in the
-   temporary directory under a name derived from its contents, so every run
-   and every forked job shares one copy, written once by rename. *)
+(* The script that runs [fstar] with the larger budget, in the temporary
+   directory under a name derived from its contents, so every job shares one
+   copy, written once by rename. *)
 let fstar_wrapper fstar =
   let script =
     Fmt.str "#!/bin/sh\nexec %s \"$@\" --custard_norm_budget %d\n"
@@ -605,8 +562,7 @@ let fstar_wrapper fstar =
   end;
   path
 
-(* The F* of the EverParse prefix [exe] is installed in, else the one in
-   PATH: where 3d.exe looks for it, which reads no FSTAR_EXE. *)
+(* The F* 3d.exe runs: the one beside [exe], else the one in PATH. *)
 let everparse_fstar exe =
   let own = Filename.concat (Filename.dirname exe) "fstar.exe" in
   if executable own then own else "fstar.exe"
@@ -617,18 +573,16 @@ let custard_flags fstar =
   if Sys.win32 then [] else [ "--fstar"; fstar_wrapper fstar ]
 
 (* The flags that make 3d.exe [exe] run F* with the larger budget: none for a
-   release without Custard or a 3d.exe whose version does not read. Asked
-   once per run, before any job starts. *)
+   release without Custard or a version that does not parse. *)
 let fstar_flags exe =
   match everparse_version exe with
   | version when has_custard version -> custard_flags (everparse_fstar exe)
   | _ -> []
   | exception (Failure _ | Unix.Unix_error _) -> []
 
-(* Run 3d.exe with [fstar], then [flags], on [file], a name in [outdir],
-   writing there. It runs where this process is, which never moves, since
-   moving it would move every other domain too: it is told its output
-   directory and its input by absolute path. *)
+(* Run 3d.exe with [fstar], then [flags], on [file] in [outdir], writing
+   there. Paths are absolute since the working directory is shared by every
+   domain and never changes. *)
 let run_3d ?output ~fstar ~outdir exe flags file =
   let outdir = absolute_path outdir in
   let output =
@@ -639,12 +593,10 @@ let run_3d ?output ~fstar ~outdir exe flags file =
   spawn ?output exe
     (fstar @ flags @ [ "--odir"; outdir; Filename.concat outdir file ])
 
-(* The headers every 3d.exe run writes, the same for every module. *)
 let everparse_headers = [ "EverParse.h"; "EverParseEndianness.h" ]
 
-(* Copy into [outdir] what a 3d.exe run on [three_d] wrote in [dir], the only
-   module there: its files, all named after it, and EverParse's headers. Each
-   file lands under a temporary name and is renamed into place, so a header
+(* Copy into [outdir] the files a 3d.exe run on [three_d] wrote in [dir].
+   Each lands under a temporary name and is renamed into place, so a header
    two concurrent runs publish is never seen half written. *)
 let publish ~dir ~outdir three_d =
   let base = Filename.remove_extension three_d in
@@ -660,10 +612,8 @@ let publish ~dir ~outdir three_d =
       end)
     (Sys.readdir dir)
 
-(* Each file runs through 3d.exe in a {!Proc.pool} job, in a directory of its
-   own, since concurrent runs race on the intermediate files EverParse writes
-   beside its output; the job then publishes the module's files into
-   [outdir]. *)
+(* Each file runs through 3d.exe in a directory of its own, since concurrent
+   runs race on the intermediate files EverParse writes beside its output. *)
 let run_everparse_files ?quiet ~outdir files =
   let exe = get_tool three_d_exe in
   let version = everparse_version exe in
@@ -713,11 +663,8 @@ let parse_3d ?(batch = false) ~outdir file =
 
 let emit_sanity_check ppf ~name ~validator ~ctx_arg wire_size =
   let pr fmt = Fmt.pf ppf fmt in
-  (* Sanity: the OCaml codec's fixed size must match what the EverParse
-     validator consumes. A mismatch means the .3d projection of the codec
-     packs to a different size than the codec declares -- almost always a
-     bug in the codec's bitfield declarations. Later checks are meaningless
-     if this fails, so abort the whole test binary with a clear message. *)
+  (* Every later check assumes the validator consumes the codec's fixed size,
+     so a mismatch aborts the test binary. *)
   pr "    r = %s(%sNULL, counting_error_handler, buf, %d, 0);\n" validator
     ctx_arg wire_size;
   pr "    if (!EverParseIsSuccess(r) || r != %d) {\n" wire_size;
@@ -795,8 +742,8 @@ let emit_schema_test ppf s wire_size =
   pr "    failures += fail;\n";
   pr "  }\n"
 
-(* The schemas [test.c] runs, each with its size: those of fixed size, but a
-   record of no bytes, which has no input to truncate or draw. *)
+(* The schemas [test.c] runs, each with its size: those of a fixed, non-zero
+   size. *)
 let tested schemas =
   List.filter_map
     (fun s ->
@@ -822,10 +769,8 @@ let generate_test ~outdir schemas =
       if Wire.Private.Everparse.uses_wire_ctx s then
         pr "#include \"%s_Fields.h\"\n" base)
     fixed_schemas;
-  (* counting_error_handler is only referenced from the per-schema test
-     blocks emit_schema_test emits, which run only for fixed-size schemas.
-     Skip it entirely when there are none, otherwise -Wunused-function
-     under strict flags rejects the file. *)
+  (* Only the per-schema tests call the handler, and an unused static
+     function fails the strict flags. *)
   if fixed_schemas <> [] then begin
     pr "\nstatic int error_count;\n\n";
     pr "static void counting_error_handler(\n";
@@ -858,9 +803,8 @@ let generate_3d ~outdir schemas =
   ensure_dir outdir;
   write_3d ~outdir schemas
 
-(* Regenerate into a scratch directory through the same writer the committed
-   [.3d] came from, so the drift check compares against the real generator
-   rather than against a second copy of it that could itself drift. *)
+(* Write each [.3d] to [<file>.gen] in [outdir], for the drift check to diff
+   against the committed one. *)
 let generate_3d_check ~outdir schemas =
   ensure_dir outdir;
   let tmpdir = Filename.temp_dir "wire_3d_check" "" in
@@ -876,9 +820,8 @@ let generate_3d_check ~outdir schemas =
             ~dst:(Filename.concat outdir (file ^ ".gen")))
         schemas)
 
-(* Verify every schema through EverParse, the way its own corpus is tested: one
-   schema per .3d module, each accepted iff F* verifies it, in a {!pool} job of
-   its own. *)
+(* Verify every schema through EverParse, one [.3d] module and one job
+   each. *)
 let batch_check schemas =
   check_name_collisions schemas;
   match get_tool three_d_exe with
@@ -908,22 +851,15 @@ let run ?(quiet = true) ~outdir schemas =
   generate_3d ~outdir schemas;
   generate_c ~quiet ~outdir schemas
 
-(* Strict C11 with warnings-as-errors. [_DEFAULT_SOURCE] declares the BSD endian
-   helpers (be16toh, ...) the generated C uses from <endian.h> on Linux glibc.
-   [-Wextra] is deliberately omitted: its [-Wtype-limits] flags the always-true
-   [0U <= unsigned] bound check EverParse emits for an optional's absent 0-byte
-   case (an empty case is a 3D syntax error, so the zero-byte field is forced),
-   which is not a strict-C11 violation. The generated validators compile clean
-   under this set. *)
+(* [_DEFAULT_SOURCE] declares glibc's <endian.h> helpers. [-Wextra] stays
+   off: its [-Wtype-limits] rejects the [0U <= n] bound EverParse emits for
+   the zero-byte case of an optional. *)
 let strict_cc_flags =
   "-std=c11 -D_DEFAULT_SOURCE -Wall -Werror -Wpedantic -Wstrict-prototypes \
    -Wmissing-prototypes -Wshadow -Wcast-qual"
 
-(* EverParse's generated wrapper types a parameterized validator's parameters
-   with the 3D type name (e.g. [UINT16BE max_len]) but defines none of those
-   names (the validator itself uses [uint16_t]). Map each 3D integer type to its
-   host-order C type so the wrapper compiles. Harmless for non-parameterized
-   wrappers, which never reference them. *)
+(* EverParse's wrapper types a validator's parameters with the 3D type name
+   ([UINT16BE max_len]) and defines none of those names. *)
 let everparse_type_defines =
   "-DUINT8=uint8_t -DUINT16=uint16_t -DUINT16BE=uint16_t -DUINT32=uint32_t \
    -DUINT32BE=uint32_t -DUINT64=uint64_t -DUINT64BE=uint64_t"
@@ -950,9 +886,8 @@ let emit_gen_rules ppf three_d_files c_files ctx_files provenance_files =
     (String.concat " " provenance_files)
     (String.concat " " three_d_files)
 
-(* One [runtest] rule per file rather than one [progn] over all of them: a
-   [progn] stops at the first mismatch, so a single pass would report and offer
-   to promote only the first drifted spec. *)
+(* One [runtest] rule per file, since a [progn] stops at the first
+   mismatch. *)
 let emit_drift_check_rules ppf three_d_files =
   let generated = List.map (fun f -> f ^ ".gen") three_d_files in
   let pr fmt = Fmt.pf ppf fmt in
@@ -1039,20 +974,13 @@ let generate_dune_file ~filename ~outdir ~package schemas =
 let generate_dune ~outdir ~package schemas =
   generate_dune_file ~filename:"dune.inc" ~outdir ~package schemas
 
-(* A codec awaiting projection. [main] and the standalone helpers take these
-   rather than an already-projected [Wire.Everparse.t] so the caller never has
-   to choose the projection mode: it is picked here from [main]'s [~mode], not at
-   the call site, which removes any [~mode] + projection-mode mismatch. *)
 type packed = Pack : 'a Wire.Codec.t -> packed
 
 let pack c = Pack c
 
-(* -- Documentation / single-file pipeline. [main ~mode:`Standalone] drives these:
-   project each codec with [Wire.Everparse.project] (FFI-free), merge the family
-   into one [<Package>.3d] with [write], and compile that single spec to a
-   validator-only [<Package>.c] -- no per-codec files, no [_Fields] visitor, no FFI
-   stubs. The package name becomes the 3D module name, so turn it into a valid
-   EverParse identifier (CamelCase, no hyphens): "my-pkg" -> "MyPkg". -- *)
+(* The standalone pipeline merges the codecs into one [<Base>.3d] and
+   compiles it to one [<Base>.c]. [package] names the 3D module, so it becomes
+   an identifier: "my-pkg" is "MyPkg". *)
 let doc_module_name package =
   let alnum c =
     (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
@@ -1064,9 +992,7 @@ let doc_module_name package =
   |> List.map String.capitalize_ascii
   |> String.concat ""
 
-(* The 3D module / file base for the doc pipeline: [?name] when given, else the
-   opam [~package]. Lets the emitted [<Base>.3d] / [.c] be named independently of
-   the install package (whose name [~package] keeps for the install stanza). *)
+(* The 3D module of the standalone pipeline: [name], else [package]. *)
 let standalone_base ?name ~package () =
   let base =
     doc_module_name (match name with Some n -> n | None -> package)
@@ -1093,14 +1019,12 @@ let emit_agree_preamble ppf base ~has_params =
   pr "#include \"%s.h\"" base;
   pr "#include \"%sWrapper.h\"" base;
   pr "";
-  (* The wrapper declares this error sink only in its .c, so declare it here too
-     to satisfy -Wmissing-prototypes before defining it as a no-op. *)
+  (* The wrapper declares this error sink only in its .c, so it is declared
+     here for -Wmissing-prototypes. *)
   pr "void %sEverParseError(const char *s, const char *f, const char *r);" base;
   pr "void %sEverParseError(const char *s, const char *f, const char *r)" base;
   pr "{ (void) s; (void) f; (void) r; }";
-  (* Only emit the parameter parser when a codec actually has parameters: a
-     package of plain (non-parameterized) codecs never calls it, and an unused
-     static function is a -Werror under the strict flags. *)
+  (* An unused static function fails the strict flags. *)
   if has_params then begin
     pr "";
     pr "/* Parse the corpus's comma-separated parameter values. */";
@@ -1176,9 +1100,8 @@ let hex_nibble = function
   | 'A' .. 'F' as c -> Char.code c - Char.code 'A' + 10
   | _ -> -1
 
-(* The corpus carries each byte as two hex digits. [hex_nibble] maps every
-   character to its digit value, -1 for a non-hex one, so the decode is two
-   table reads a byte. *)
+(* The C table [hex_nibble]: the digit value of each character, -1 for a
+   non-hex one. *)
 let emit_agree_nibbles ppf =
   let pr fmt = Fmt.pf ppf (fmt ^^ "@\n") in
   pr "";
@@ -1190,8 +1113,7 @@ let emit_agree_nibbles ppf =
   done;
   pr "};"
 
-(* The body of the loop up to the validator call: [hex] decoded into [buf],
-   two table lookups a byte. *)
+(* The loop body up to the validator call: [hex] decoded into [buf]. *)
 let emit_agree_decode ppf =
   let pr fmt = Fmt.pf ppf (fmt ^^ "@\n") in
   pr "    uint32_t len = 0;";
@@ -1226,8 +1148,7 @@ let emit_agree_main ppf =
   pr "  if (!fp) { perror(\"fopen\"); return 2; }";
   pr "  char name[256];";
   pr "  char params[4096];";
-  (* [hex] needs two chars per [buf] byte plus the NUL; one char short truncates
-     the corpus line and misparses the verdict as a false mismatch. *)
+  (* Two hex digits per [buf] byte, and the NUL. *)
   pr "  uint8_t buf[65536];";
   pr "  char hex[2 * sizeof(buf) + 1];";
   pr "  long verdict, total = 0, mismatch = 0;";
@@ -1252,9 +1173,7 @@ let emit_agree_main ppf =
   pr "  return mismatch == 0 ? 0 : 1;";
   pr "}"
 
-(* The 3D struct tag [pp_struct] emits, which is what EverParse mangles into the
-   entrypoint name. A raw-module schema has no source struct to read it from, so
-   say so rather than guess a symbol that would only fail at link time. *)
+(* The 3D struct tag EverParse mangles into the entrypoint name. *)
 let schema_entrypoint_name s =
   match Wire.Private.Everparse.source s with
   | Some source -> Wire.Private.Types.struct_tag_name (Raw.struct_name source)
@@ -1262,13 +1181,9 @@ let schema_entrypoint_name s =
       Fmt.failwith "%s: raw-module schema has no entrypoint struct tag"
         (Wire.Everparse.name s)
 
-(* EverParse names each entrypoint wrapper [<Base>CheckWire<Codec>] and gives
-   it the input parameters before the trailing [base, len], so both the helper
-   name and its parameter C types follow from the codec alone. Deriving them
-   here keeps
-   [agree.c] pure OCaml (no reading of the generated [<Base>Wrapper.h]); a wrong
-   name would surface as a link error when the differential test compiles
-   [agree.c] against the real wrapper. *)
+(* EverParse names each wrapper [<Base>CheckWire<Codec>] and passes its
+   parameters before [base, len], so [agree.c] follows from the codecs
+   alone. *)
 let generate_agree ?name ~outdir ~package codecs =
   let base = standalone_base ?name ~package () in
   let triples =
@@ -1280,10 +1195,6 @@ let generate_agree ?name ~outdir ~package codecs =
           | Some st -> Raw.param_c_types st
           | None -> []
         in
-        (* EverParse builds the wrapper symbol as
-           [pascal_case (module ^ "_check_" ^ codec)], so compute it the same way
-           rather than gluing pre-normalized parts: only the whole-string
-           [pascal_case] gets the casing right for names like [TPM2B -> Tpm2b]. *)
         ( Wire.Everparse.name s,
           pascal_case (base ^ "_check_" ^ schema_entrypoint_name s),
           ptypes ))
@@ -1333,43 +1244,20 @@ let generate_standalone ?(quiet = true) ?name ~outdir ~package codecs =
   generate_c_standalone ~quiet ?name ~outdir ~package ();
   generate_agree ?name ~outdir ~package codecs
 
-(* The standalone [c/] archive is a per-target artefact: a consumer links it
-   into a program for the target it was built for, so a cross build must produce
-   a target archive and install it into the cross toolchain, exactly as it does
-   the host archive for the host toolchain. [emit_standalone_build_rules] gets
-   this by building through the context's own toolchain -- [%{cc}], the
-   [ocaml-config] partial linker, and the binutils that compiler resolves -- so
-   the tools follow the build context rather than a fixed host.
-
-   Two things stay host-only, gated on [%{context_name}] (a cross context is
-   named [<host-context>.<target>], so the host is the one still called
-   [default]): regenerating the committed [.3d]/C from [3d.exe] (a host
-   developer action; the committed C is what a cross build compiles), and the
-   [agree] differential test (it runs the built validator, which a cross build
-   produces for the target, not the host). *)
+(* The host context, the one called [default]: a cross context is named
+   [default.<target>]. Regenerating the C with 3d.exe and running [agree]
+   happen only there, since a cross build compiles for a target it cannot
+   run. *)
 let host_context = "(= %{context_name} default)"
 
 (* [(and)] of the host-context gate and [cond], laid out as [dune fmt] prints
-   it (the one-line form runs past the margin). *)
+   it. *)
 let host_context_and cond = Fmt.str "(and\n   %s\n   %s)" host_context cond
 
-(* The committed [.3d] is a plain source that no rule names as a target. The
-   install stanza depends on it, so a rule producing it would run on any build
-   that installs anything and promote over the file before the drift check in
-   [emit_drift_check_rules] compares it. Drift is reported there instead, by
-   diffing the committed schema against a scratch [<Base>.3d.gen], and [dune
-   promote] writes the new bytes after an intended codec change, reviewed as a
-   source diff like anything else.
-
-   [agree.c] is pure OCaml and a scratch target, never promoted, so it
-   regenerates on demand. The C needs [3d.exe], so its rule exists only under
-   [BUILD_EVERPARSE=1] ([mode promote] writes it back into the tree); a plain
-   [dune build] uses the committed C and never invokes [3d.exe], and fails
-   loudly if the C was never committed rather than silently shelling out. A
-   codec change refreshes the [.3d] and [agree.c] while the committed C goes
-   stale -- the runtest differential below catches that, since it regenerates
-   the corpus and [agree.c] from the current codec and runs them against the
-   committed validator. *)
+(* No rule targets the committed [.3d]: the install stanza depends on it, so
+   such a rule would promote over it before the drift check diffs it. The C
+   needs 3d.exe, so its rule runs only under [BUILD_EVERPARSE=1]; a stale
+   committed C fails the [agree] test. *)
 let emit_standalone_gen_rules ppf ~three_d ~c_files ~provenance =
   Fmt.pf ppf
     "(rule\n\
@@ -1392,10 +1280,7 @@ let emit_standalone_gen_rules ppf ~three_d ~c_files ~provenance =
     (String.concat " " c_files)
     provenance three_d
 
-(* The C symbols a standalone archive exports: the [<Base>CheckWire<Codec>]
-   wrapper for each codec, named exactly as EverParse names it (and as
-   [agree.c] links it, see [generate_agree]), so the export allowlist matches
-   the real symbol. *)
+(* The C symbols a standalone archive exports: the wrapper of each codec. *)
 let wrapper_symbols base codecs =
   List.map
     (fun (Pack c) ->
@@ -1403,13 +1288,10 @@ let wrapper_symbols base codecs =
       pascal_case (base ^ "_check_" ^ schema_entrypoint_name s))
     codecs
 
-(* Post-compile steps that fold the compiled objects into one archive member
-   exporting only [wrappers], localizing the raw [<Base>Validate*] entry points
-   so their unguarded [StartPosition] (see [emit_standalone_install]) is not
-   reachable through the installed archive. macOS localizes during the partial
-   link ([ld -r -exported_symbol]); GNU [ld] cannot, so [objcopy] does it after.
-   Shared by the emitted dune rule and the symbol-hiding test so they cannot
-   drift. *)
+(* The commands that link the objects into one archive member exporting only
+   [wrappers], so the raw [<Base>Validate*] entry points are not reachable.
+   macOS hides the rest during the partial link; GNU [ld] cannot, so [objcopy]
+   does it after. *)
 let archive_link_steps ~macos ~pack_linker ~objcopy ~ar ~archive ~base ~wrappers
     =
   let libo = base ^ "_lib.o" in
@@ -1431,13 +1313,8 @@ let archive_link_steps ~macos ~pack_linker ~objcopy ~ar ~archive ~base ~wrappers
       Fmt.str "%s rcs %s %s" ar archive libo;
     ]
 
-(* Differential self-check: the OCaml codec's accept/reject verdict over a
-   fuzzed corpus must match the committed C validator's, or the doc projection
-   is unsound (or the committed C is stale). The corpus and the [agree] driver
-   are built as targets and run directly, so no shell is involved: the generator
-   is referenced through [%{exe:gen.exe}], which records the dependency and
-   resolves the sandbox path (a bare [./gen.exe] is not reliably present in the
-   action's cwd). Uses only gen.exe and cc, no 3d.exe. *)
+(* The [agree] test: the committed C validator must give the OCaml codec's
+   verdict on every input of a generated corpus. *)
 let emit_standalone_check_rules ppf ~base ~archive =
   Fmt.pf ppf
     "(rule\n\
@@ -1463,22 +1340,10 @@ let emit_standalone_check_rules ppf ~base ~archive =
     host_context host_context archive base base strict_cc_flags
     everparse_type_defines archive host_context
 
-(* Build the validator into an archive, installed with the package, so consumers
-   get a ready-to-link library and a downstream build fails loudly if the spec
-   stops projecting to compilable C. The archive exports only the checked
-   [<Base>CheckWire<Codec>] wrappers and localizes the raw validators.
-
-   The build runs in every context through that context's own toolchain, so a
-   cross build produces a target archive: [CC] is the context C compiler
-   ([ocaml-config:c_compiler]), the partial link is the [ocaml-config] pack
-   linker, and the symbol-hiding [objcopy]/[ar] are the ones that compiler
-   resolves ([-print-prog-name]) -- a cross [cc] finds the target's binutils. A
-   shell runs the whole thing so that command substitution can resolve the
-   binutils; there is no dune variable for [objcopy] or [ar]. The localizing step
-   is still platform-specific ([macos] localizes during the partial link,
-   elsewhere [objcopy] does it after), keyed on [ocaml-config:system]: for the
-   host context it names the host, for a cross context the target, which is what
-   selects the right localize path either way. *)
+(* Build the validator into the installed archive with the context's own
+   toolchain, so a cross build makes a target archive. The rule runs in a
+   shell because dune has no variable for [objcopy] or [ar]: the C compiler
+   finds them with [-print-prog-name]. *)
 let emit_standalone_build_rules ppf ~base ~archive ~c_files ~wrappers =
   let compile cc =
     Fmt.str "%s %s %s -c %s.c %sWrapper.c" cc strict_cc_flags
@@ -1495,9 +1360,7 @@ let emit_standalone_build_rules ppf ~base ~archive ~c_files ~wrappers =
     let script =
       "set -e; CC=%{ocaml-config:c_compiler}; " ^ String.concat "; " steps
     in
-    (* The script is one dune-quoted string argument to [sh -c]; its own double
-       quotes (around [$CC] and the [$(...)] tool lookups) are escaped so they
-       do not close the dune string. *)
+    (* The script is one dune string, so its own double quotes are escaped. *)
     let quoted = String.concat "\\\"" (String.split_on_char '"' script) in
     Fmt.pf ppf
       "(rule\n\
@@ -1515,22 +1378,14 @@ let emit_standalone_build_rules ppf ~base ~archive ~c_files ~wrappers =
   emit_rule ~cond:"(<> %{ocaml-config:system} macosx)" ~macos:false;
   emit_standalone_check_rules ppf ~base ~archive
 
-(* Install only the checked wrapper header, not the raw validator header. The
-   [<Base>Validate*] entrypoints in [<Base>.h] take a [StartPosition] and their
-   EverParse-emitted preamble bounds a read as [N <= InputLength - StartPosition]
-   with no prior [StartPosition <= InputLength] check, so a direct C caller
-   passing [StartPosition > InputLength] underflows the span (unsigned) and reads
-   out of bounds. The generated wrapper [<Base>CheckWire<Codec>(base, len)]
-   always validates from position 0 and is the safe public C API; the raw
-   validators stay build-internal, linked into the archive but not shipped as a
-   header. [<Base>Wrapper.h] does not include [<Base>.h], so this compiles
-   standalone. *)
+(* Install the wrapper header only. The raw [<Base>Validate*] entry points
+   bound a read by [InputLength - StartPosition] without checking
+   [StartPosition <= InputLength], so a caller passing a larger position reads
+   out of bounds; the wrapper always starts at 0. *)
 let emit_standalone_install ppf ~package ~three_d ~archive ~public_header
     ~provenance =
-  (* Dune currently adds files from a disabled install stanza to the directory's
-     [all] alias. Keep the stanza unconditional until
-     https://github.com/ocaml/dune/issues/15825 is fixed; the archive itself is
-     intentionally built for every context above. *)
+  (* Unconditional, as dune adds the files of a disabled install stanza to the
+     [all] alias (https://github.com/ocaml/dune/issues/15825). *)
   let pr fmt = Fmt.pf ppf fmt in
   pr "(install\n (package %s)\n (section lib)\n (files\n" package;
   List.iter

@@ -1,9 +1,7 @@
-; Cross-language benchmark: Ethernet/IPv4/TCP-or-UDP header parsing through
-; Wire.Codec and the OCaml Wire_ocaml generates (this directory: for the OCaml
-; target on OCaml, for the OxCaml target on an OxCaml compiler), and through
-; the Rust Wire_rust generates against etherparse, smoltcp and pnet_packet
-; (cargo/, a cargo project outside the dune build so that dune never needs the
-; network). `make bench-rust` runs both and prints the tables.
+; Cross-language benchmark: Ethernet, IPv4 and TCP or UDP headers read by
+; Wire.Codec and the generated OCaml here, by the generated Rust and released
+; crates in cargo/, outside the dune build so that dune never needs the
+; network. `make bench-rust` runs both.
 
 (library
  (name headers)
@@ -107,8 +105,8 @@
 (rule
  (copy flow_rows.mli flow_rows_keys.mli))
 
-;; flow_swap.ml over the interpreted form of the header modules, by replacing
-;; the one line that picks them, and both over the sink Flow_sum, as for flow_rows.ml.
+;; flow_swap.ml over the interpreted header modules, and both over the sink
+;; Flow_sum, as for flow_rows.ml.
 
 (rule
  (with-stdout-to

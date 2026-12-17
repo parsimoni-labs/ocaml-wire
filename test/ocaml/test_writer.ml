@@ -29,8 +29,8 @@ let input () =
 
 (* The check, the fold and the accessors of the module of a fixed record
    accept what its record members accept and read what they read. *)
-(* A result's value, its error raised as a getter raises it, so that the
-   two compare the same. *)
+(* [ok r] is the value of [r], or raises its error as a generated getter
+   does, so the two outcomes compare equal. *)
 let ok = function Ok v -> v | Error e -> Wire_runtime.Errors.fail e
 
 let test_fixed () =

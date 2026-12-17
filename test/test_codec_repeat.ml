@@ -1,13 +1,10 @@
-(* Tests for codec.ml: repeat over a byte budget. *)
-
 open Wire
 open Test_helpers
 
-(* -- Nested: Repeat typ: parse elements until byte budget exhausted --
-   [container], [f_cnt_length], [repeat_codec] live in {!Test_helpers}. *)
+(* [repeat] reads elements until its byte budget is spent. [container],
+   [f_cnt_length] and [repeat_codec] are in {!Test_helpers}. *)
 
 let test_repeat_decode_empty () =
-  (* length=0 -> no items *)
   let buf = Bytes.create 1 in
   Bytes.set_uint8 buf 0 0;
   let r = decode_ok (Codec.decode repeat_codec buf ~off:0) in
@@ -15,7 +12,6 @@ let test_repeat_decode_empty () =
   Alcotest.(check int) "item count" 0 (List.length r.items)
 
 let test_repeat_decode_one () =
-  (* length=3 -> one inner (tag=1byte, value=2bytes) *)
   let buf = Bytes.create 4 in
   Bytes.set_uint8 buf 0 3;
   Bytes.set_uint8 buf 1 0x42;
@@ -28,7 +24,6 @@ let test_repeat_decode_one () =
   Alcotest.(check int) "item.value" 0x1234 (UInt16.to_int item.value)
 
 let test_repeat_decode_multiple () =
-  (* length=9 -> three inner items (3 bytes each) *)
   let buf = Bytes.create 10 in
   Bytes.set_uint8 buf 0 9;
   (* item 0 *)
@@ -152,7 +147,6 @@ let repeat_int_codec =
       ]
 
 let test_repeat_primitive () =
-  (* count=6 -> 3 uint16be values *)
   let buf = Bytes.create 7 in
   Bytes.set_uint8 buf 0 6;
   Bytes.set_uint16_be buf 1 0x1111;
@@ -165,14 +159,12 @@ let test_repeat_primitive () =
     "values" [ 0x1111; 0x2222; 0x3333 ]
     (List.map UInt16.to_int r.values)
 
-(* [Codec.size] counts a [Field.repeat]'s elements, including under a
-   dynamic byte budget, so a buffer sized from [Codec.size] holds the whole
-   encoding. *)
+(* [Codec.size] counts a [Field.repeat]'s elements under a byte budget read
+   from the record, so a buffer of that size holds the whole encoding. *)
 let test_repeat_size_of_value () =
   let v =
     { count = UInt8.v 6; values = List.map UInt16.v [ 0x1111; 0x2222; 0x3333 ] }
   in
-  (* Count (1) + 3 * uint16be (6) = 7 *)
   let n = Codec.size repeat_int_codec v in
   Alcotest.(check int) "size_of_value" 7 n;
   let buf = Bytes.create n in
@@ -204,7 +196,6 @@ let repeat_trailer_codec =
       ]
 
 let test_repeat_with_trailer () =
-  (* len=6 -> two inner items (3 bytes each), then 1 byte trailer *)
   let buf = Bytes.create 8 in
   Bytes.set_uint8 buf 0 6;
   Bytes.set_uint8 buf 1 0x01;
@@ -217,7 +208,7 @@ let test_repeat_with_trailer () =
   Alcotest.(check int) "item count" 2 (List.length r.items);
   Alcotest.(check int) "check" 0xFF (UInt8.to_int r.check)
 
-(* Variable-size repeat: codec with dependent-size field *)
+(* Repeat of a codec with a dependent-size field *)
 
 type var_inner = { len : UInt8.t; data : string }
 
@@ -249,13 +240,12 @@ let var_repeat_codec =
       ]
 
 let test_repeat_variable_size_elements () =
-  (* Two variable-length items: [len=2, "ab"] [len=3, "cde"] = 2+2+3+3 = 7 bytes *)
   let buf = Bytes.create 9 in
   Bytes.set_uint16_be buf 0 7;
-  (* item 0: len=2, data="ab" *)
+  (* item 0 *)
   Bytes.set_uint8 buf 2 2;
   Bytes.blit_string "ab" 0 buf 3 2;
-  (* item 1: len=3, data="cde" *)
+  (* item 1 *)
   Bytes.set_uint8 buf 5 3;
   Bytes.blit_string "cde" 0 buf 6 3;
   let r = decode_ok (Codec.decode var_repeat_codec buf ~off:0) in
@@ -269,8 +259,8 @@ let test_repeat_variable_size_elements () =
   Alcotest.(check string) "item1.data" "cde" i1.data
 
 (* The byte-budget loop sizes each element from its declaration, so a
-   [uint_var] whose width is an expression is refused where the field is
-   built, as is one of no width. *)
+   [uint_var] with no width or a width read from a parameter is refused where
+   the field is built. *)
 let test_repeat_uint_var_width () =
   let refused name size =
     Alcotest.(check bool)

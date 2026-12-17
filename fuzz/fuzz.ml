@@ -1,5 +1,4 @@
-(** AFL fuzzer for the wire library: round-trip, validation, and crash-safety,
-    driven by the canonical {!Fuzz_gen} registry. *)
+(** The fuzz runner of the wire library, under Alcobar or AFL. *)
 
 let () =
   Alcobar.run "wire"

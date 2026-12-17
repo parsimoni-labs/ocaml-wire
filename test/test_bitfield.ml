@@ -31,25 +31,20 @@ let test_equal () =
 
 let test_read_write_roundtrip () =
   let buf = Bytes.create 4 in
-  (* U8 roundtrip *)
   Bitfield.write_word bf_u8 buf 0 0xAB;
   Alcotest.(check int) "u8 roundtrip" 0xAB (Bitfield.read_word bf_u8 buf 0);
-  (* U16 LE roundtrip *)
   Bitfield.write_word bf_u16_le buf 0 0x1234;
   Alcotest.(check int)
     "u16le roundtrip" 0x1234
     (Bitfield.read_word bf_u16_le buf 0);
-  (* U16 BE roundtrip *)
   Bitfield.write_word bf_u16_be buf 0 0x5678;
   Alcotest.(check int)
     "u16be roundtrip" 0x5678
     (Bitfield.read_word bf_u16_be buf 0);
-  (* U32 LE roundtrip *)
   Bitfield.write_word bf_u32_le buf 0 0x12345678;
   Alcotest.(check int)
     "u32le roundtrip" 0x12345678
     (Bitfield.read_word bf_u32_le buf 0);
-  (* U32 BE roundtrip *)
   Bitfield.write_word bf_u32_be buf 0 0x12345678;
   Alcotest.(check int)
     "u32be roundtrip" 0x12345678
@@ -77,33 +72,27 @@ let check_extract label ~expected ~bit_order ~total ~bits_used ~width word =
     label expected
     (Bitfield.extract ~bit_order ~total ~bits_used ~width word)
 
-(* LSBFirst: first declared field at bit 0. *)
+(* [Lsb_first] puts the first declared field at bit 0. *)
 let test_extract_lsb_first () =
   let word = 0xD6 in
-  (* 0b11010110 = 0xD6; low 4 bits = 0b0110 = 6 *)
   check_extract "lsb bits 0..3" ~expected:6 ~bit_order:Types.Lsb_first ~total:8
     ~bits_used:0 ~width:4 word;
-  (* high 4 bits = 0b1101 = 13 *)
   check_extract "lsb bits 4..7" ~expected:13 ~bit_order:Types.Lsb_first ~total:8
     ~bits_used:4 ~width:4 word
 
-(* MSBFirst: first declared field at the MSB. *)
+(* [Msb_first] puts the first declared field at the top bit. *)
 let test_extract_msb_first () =
   let word = 0xD600 in
-  (* 0xD600 = 0b1101011000000000; top 4 bits = 0b1101 = 13 *)
   check_extract "msb bits 0..3" ~expected:13 ~bit_order:Types.Msb_first
     ~total:16 ~bits_used:0 ~width:4 word;
-  (* next 4 bits = 0b0110 = 6 *)
   check_extract "msb bits 4..7" ~expected:6 ~bit_order:Types.Msb_first ~total:16
     ~bits_used:4 ~width:4 word
 
-(* Independence: bit_order is orthogonal to the base's byte order. *)
+(* The bit order does not depend on the byte order of the base. *)
 let test_extract_bit_order_independent () =
   let word = 0xD6 in
-  (* LSB-first on a BE base still reads the low bits: low 4 of 0xD6 = 6 *)
   check_extract "lsb-first on u16be base" ~expected:6 ~bit_order:Types.Lsb_first
     ~total:16 ~bits_used:0 ~width:4 word;
-  (* MSB-first on a U8 base reads the top bits: high 4 of 0xD6 = 13 *)
   check_extract "msb-first on u8 base" ~expected:13 ~bit_order:Types.Msb_first
     ~total:8 ~bits_used:0 ~width:4 word
 

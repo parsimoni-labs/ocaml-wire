@@ -1,25 +1,14 @@
-(** Fuzz tests for 3D / EverParse projection, driven entirely by {!Fuzz_gen}.
-
-    Every generated codec is projected to a 3D schema and pretty-printed
-    ({!Fuzz_gen.everparse_cases}), so the projection and code-generation path is
-    exercised on the same compositions the OCaml round-trip suite uses, plus
-    arbitrary nested ones. When [3d.exe] is available {e and} [WIRE_3D_BATCH=1]
-    is set, the {e whole} registry is additionally run through EverParse, once
-    per projection mode: every codec that builds must project to a schema
-    EverParse verifies as the standalone spec {e and} as the FFI schema. That
-    extraction pass is the only check that catches errors surfacing during F*
-    verification rather than pretty-printing (a kind error on a possibly-empty
-    list, an invalid action or expression). It is opt-in because it takes
-    several minutes (too heavy for a plain [dune test]); the everparse-3d CI job
-    sets [WIRE_3D_BATCH=1]. It is skipped where [3d.exe] is absent (the plain CI
-    build, AFL) or the variable is unset. *)
+(** Fuzz tests for the 3D projection: every registry codec and nested
+    composition projects and pretty-prints. With [3d.exe] available and
+    [WIRE_3D_BATCH=1], EverParse also verifies the whole registry in both
+    projection modes, the C of a few shapes is compiled, and the corpus of each
+    codec is replayed against it. *)
 
 open Alcobar
 
 let err_c_compile fmt = Fmt.kstr (fun s -> Error s) fmt
 
-(* Projection + pretty-print coverage: cheap, no subprocess, always runs. Every
-   shape that builds must project and pretty-print. *)
+(* Every shape that builds projects and pretty-prints. *)
 let pp_cases () =
   List.concat_map
     (fun (name, Fuzz_gen.Pack g) -> Fuzz_gen.everparse_cases name g)
@@ -32,23 +21,15 @@ let nested_pp_cases () =
 
 let normal_mode () = not (Fuzz_gen.afl_mode ())
 
-(* Adversarially test the generated 3d files: every shape in the registry that
-   wire builds must verify in both projection modes, or it is a
-   build-but-fail-3d hole. Doing that lazily inside the test cases trips
-   alcobar's per-test timeout, so the whole set is verified once at module load,
-   one [.3d] module per schema, run concurrently (EverParse's own corpus-test
-   strategy; the cost is F* verification, not startup).
-
-   Two modes over a few hundred schemas takes several minutes, which is too
-   heavy for a plain [dune test], so it is off by default and opt-in via
-   [WIRE_3D_BATCH=1] (set in the everparse-3d CI job). It is also skipped
-   without [3d.exe] and in corpus / AFL modes. *)
+(* Every registry shape that builds must verify in both projection modes. The
+   set is verified once at module load, one [.3d] module per schema run
+   concurrently, since verifying inside a test outlasts alcobar's per-test
+   timeout; the run takes minutes, so it waits for [WIRE_3D_BATCH=1]. *)
 let batch_requested () = Sys.getenv_opt "WIRE_3D_BATCH" = Some "1"
 
-(* A distinct, valid 3d module name per schema (one [.3d] file each), keeping the
-   registry label and the projection mode in it, so a batch failure points back
-   to the codec and says which of its two projections broke. The mode tag is
-   what keeps the two sweeps below from writing one file twice. *)
+(* A valid 3D module name per schema, carrying the registry label and the mode
+   tag, so a failure names the codec and its projection and the two sweeps
+   never write the same file. *)
 let batch_module_name i tag label =
   let b = Buffer.create (String.length label + 8) in
   Buffer.add_string b ("S" ^ string_of_int i ^ tag ^ "_");
@@ -75,15 +56,10 @@ let sweep_schemas ~mode ~tag =
         let name = batch_module_name i tag label in
         Wire.Everparse.project ~mode (Wire.Codec.rename name (Fuzz_gen.codec g)))
 
-(* Each mode is swept through the writer that actually ships it, since the two
-   writers do not render the same schema the same way: the [`Ffi] one emits a
-   file per schema and spells an enum field as its base type plus a membership
-   refinement, the [`Standalone] one merges a family into one spec and spells it
-   as the named 3D enum type. Running a [`Standalone] projection through the FFI
-   writer would verify a file nothing ever emits. [Wire_3d.Private.batch_check]
-   is the FFI writer already, so [`Ffi] uses it and [`Standalone] gets the same
-   one-module-per-schema treatment over [Everparse.write ~mode:(`Standalone name)],
-   which is what [Wire_3d.Private.generate_standalone] calls. *)
+(* Each mode is verified through the writer that emits it, as the two spell an
+   enum field differently: the FFI writer ([Wire_3d.Private.batch_check]) as
+   its base type with a membership refinement, the standalone writer as the
+   named 3D enum. *)
 let standalone_check schemas =
   let job (s : Wire.Everparse.t) dir =
     Wire.Everparse.write
@@ -130,20 +106,12 @@ let extract_cases = List.filter_map verdict_case sweeps
 
 (* {1 The generated C compiles}
 
-   [3d.exe --batch] verifying a schema says nothing about the C wire ships.
-   After EverParse writes the parser, [Wire_3d.Private.generate_c] rewrites the
-   [<Base>CheckWire<Codec>] wrapper's success tail to demand full consumption,
-   and that rewrite is textual: it splices in a comparison naming a variable
-   EverParse chose. When a future EverParse names it something else, the splice
-   still matches the surrounding tail, the C stops compiling, and nothing in the
-   sweep notices, because the sweep stops at verification. So take a handful of
-   registry shapes the whole way: generate the standalone spec, run EverParse
-   over it, and compile the parser and its hardened wrapper with the same strict
-   flags the shipped dune rule uses.
-
-   A handful, not the registry: each one is a full EverParse C generation, and
-   the wrapper shape follows the entrypoint's kind (plain, parameterized,
-   variable-size, tag-dispatched), not the leaf types under it. *)
+   [Wire_3d.Private.generate_c] splices a full-consumption test naming a
+   variable EverParse chose into the [<Base>CheckWire<Codec>] wrapper, so a
+   verified schema can still give C that does not compile. A few shapes, which
+   cover the wrapper kinds (plain, parameterised, variable-size,
+   tag-dispatched), go through EverParse and the strict flags of the dune
+   rule. *)
 
 let c_compile_labels =
   [
@@ -156,8 +124,7 @@ let c_compile_labels =
     "param_size";
   ]
 
-(* The [.3d] the standalone writer just produced, found by listing rather than by
-   recomputing the base, so the module name stays [Wire_3d]'s business. *)
+(* Listing the [.3d] leaves its module name to [Wire_3d]. *)
 let sole_3d_base outdir =
   Sys.readdir outdir |> Array.to_list
   |> List.filter (fun f -> Filename.check_suffix f ".3d")
@@ -188,9 +155,7 @@ let c_compiles (Fuzz_gen.Pack g) =
           err_c_compile "expected one .3d in %s, found [%s]" outdir
             (String.concat "; " files))
 
-(* Run at module load, like the sweeps and for the same reason: a full EverParse
-   C generation inside a test body outlasts alcobar's per-test timeout. The case
-   only reports what the run already found. *)
+(* Run at module load, as the sweeps are. *)
 let c_compile_results =
   if not (batch_enabled ()) then []
   else
@@ -213,17 +178,10 @@ let c_compile_cases =
 
 (* {1 Corpus oracle}
 
-   [Wire_3d.Private.generate_corpus] is the differential's oracle: the verdict
-   column it writes is what the generated C validator is checked against.
-   Nothing checked the oracle itself, so a wrong verdict did not refuse, it
-   disagreed, and the disagreement was reported against the validator rather
-   than against the harness. Sweep the registry through it and replay every line
-   against the codec it claims to speak for.
-
-   The replay is written out here rather than reusing [Wire_3d]'s own verdict,
-   so the check does not lean on the code it is checking. It answers the same
-   question: does the record decode, pass its check, and span exactly the bytes on the
-   line, under that line's parameters. *)
+   The differential tests check the generated C against the verdicts
+   [Wire_3d.Private.generate_corpus] writes. Each line is replayed here without
+   [Wire_3d]'s verdict code: the record decodes, passes its check and spans
+   exactly the line's bytes under the line's parameters. *)
 
 let corpus_count = 24
 
@@ -265,11 +223,9 @@ let input_params codec =
   | Some source -> Wire.Private.Everparse.Raw.input_param_names source
   | None -> []
 
-(* A registry codec's corpus and input parameters, computed once, when its
-   corpus cases are built, and shared by them. [Wire_3d.Private.generate_corpus]
-   draws from a fixed seed, so the corpus is the same on every iteration;
-   generating it inside one spent Alcobar's per-iteration timeout, which a slow
-   runner crossed. *)
+(* Each codec's corpus and input parameters, built once for all its cases:
+   [generate_corpus] draws from a fixed seed, and building it in an iteration
+   can outlast Alcobar's per-iteration timeout. *)
 let corpora = Hashtbl.create 64
 
 let corpus label codec =
@@ -284,11 +240,8 @@ let corpus label codec =
       Hashtbl.add corpora label c;
       c
 
-(* The corpus cases check one line per iteration, the next one each time, so an
-   iteration costs one input instead of the whole corpus. A line can hold a 64
-   KiB repeat, and replaying all [corpus_count] lines of such a codec in one
-   iteration came close to Alcobar's per-iteration timeout on a slow runner. The
-   time budget still runs the cursor over every line many times. *)
+(* One corpus line per iteration, the next one each time, since a line can
+   hold a large repeat. *)
 let next_line cursor lines =
   let line = lines.(!cursor mod Array.length lines) in
   incr cursor;
@@ -312,26 +265,14 @@ let record_spans codec env b =
       | Error _ -> false
       | Ok _ -> Wire.Codec.size_at ?env codec b ~off:0 = Ok (Bytes.length b))
 
-(* Shapes whose accepting side the seeder cannot construct, so
-   [generate_corpus] refuses rather than emit a corpus that says the same thing
-   about every input. Pinned so the set stays visible: a shape that newly stops
-   being seedable is a regression, and one that becomes seedable has to be
-   dropped from here. Vacuity is the seeder reporting that it cannot build a
-   record, which is exactly how the casetype-tag and length-field gaps hid, as
-   an absence rather than a failure. *)
+(* Shapes whose corpus would give every line the same verdict, which
+   [generate_corpus] refuses; a shape that joins or leaves the set fails its
+   case. *)
 let no_corpus_seed =
   [
-    (* Accepts every buffer it is given, so there is no rejecting side to
-       reach. One-sided by nature rather than by omission, and the only entry
-       here that a better seeder could not remove. *)
+    (* Accepts every buffer. *)
     "all_bytes";
-    (* A per-byte refinement is not one of the constraint forms
-       [Private.Everparse.Raw.field_seeds] names a value for, so nothing seeds the
-       accepting side and all 24 lines come out rejected. The flat
-       [byte_array_where(4)] is in the same position and stays out of this list
-       only by luck: it draws no seed either, and lands exactly one accepted
-       line out of 24 because the fixed corpus RNG happens to roll four
-       printable bytes. Seeding a refined span would remove both. *)
+    (* [Private.Everparse.Raw.field_seeds] seeds no per-byte refinement. *)
     "nested(4,byte_array_where4)";
   ]
 
@@ -365,16 +306,11 @@ let corpus_oracle_case (label, Fuzz_gen.Pack g) =
 
 (* {1 What a corpus line carries beyond its verdict}
 
-   Each line pairs an env with a buffer the codec accepts or rejects, so both
-   sides answer more than the verdict. An accepted buffer has to agree with
-   what the codec says it would encode, and a rejected one has to say which
-   field went wrong. Both were places a wrong answer arrived silently: sizing
-   with an unbound param read 0, so a param-sized field measured as empty, and
-   an unmatched tag arrived with no field path at all. *)
+   An accepted buffer must agree with the size and value the codec gives it,
+   and a rejected one must name the field that failed. *)
 
-(* Re-encoding an accepted record preserves it. Compared through the
-   generator's own equality rather than byte-wise, since a padded region
-   re-encodes to different bytes for the same value. *)
+(* Re-encoding an accepted record preserves its value, compared with the
+   generator's equality since a padded region re-encodes to other bytes. *)
 let reencodes g codec env v sz =
   let buf = Bytes.create sz in
   match Wire.Codec.encode ?env codec v buf ~off:0 with
@@ -393,10 +329,8 @@ let reencodes g codec env v sz =
           if Fuzz_gen.equal g v v' then None
           else Some "re-encoding does not preserve the value")
 
-(* An accepted record: the size agrees with the buffer it was read from, and
-   the value survives a round trip. Sizing with an unbound param used to read
-   0, so a param-sized field measured as empty and a caller sizing a buffer
-   from the answer got one too short. *)
+(* An accepted record: [Codec.size] is the buffer's length, and the value
+   survives a round trip. *)
 let accepted_agrees g codec env b =
   match Wire.Codec.decode ?env codec b ~off:0 with
   | Error _ -> None
@@ -413,13 +347,9 @@ let accepted_agrees g codec env b =
             "Codec.size answers %d for a %d byte record" sz len
       | sz -> reencodes g codec env v sz)
 
-(* A rejected record: the offset is a real position, and a failure about one
-   field's value names that field. A path may legitimately be empty at a
-   top-level or anonymous position, so only the kinds that always come from a
-   named field are required to carry one. The offset has to be a position in
-   the buffer: a span sized past the end used to leave the failure to whichever
-   later field had a check, reported where the overrun had already carried
-   to. *)
+(* A rejected record: the offset lies in the buffer, and a failure about a
+   field's value names that field; other kinds may come from an anonymous
+   position with an empty path. *)
 let rejection_is_attributed codec env b =
   let len = Bytes.length b in
   match Wire.Codec.decode ?env codec b ~off:0 with

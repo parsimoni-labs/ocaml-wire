@@ -1,9 +1,5 @@
-/* APID routing -- application logic with EverParse field extraction.
-
-   Uses EverParse-generated SpacePacketValidateWireSpacePacket to extract fields
-   into a typed SpacePacketFields struct via the default visitor. Application
-   logic (routing dispatch) reads named members. No hand-written bitfield
-   manipulation. */
+/* APID routing: SpacePacketValidateWireSpacePacket fills the default
+   visitor's SpacePacketFields, whose named members the router reads. */
 
 #include <caml/alloc.h>
 #include <caml/memory.h>

@@ -1,8 +1,6 @@
-(* Differential fuzzer: the F* form of the OCaml tree of each codec, over
-   the OCaml form of {!Ocaml_index}, driven as every form is
-   ({!Diff_backend.Make}). F* proves only under BUILD_EVERPARSE=1: without it
-   the form drives nothing, as fuzz/diff/ocaml-ox does nothing on a compiler
-   that is not OxCaml. *)
+(* The F* proofs of each codec's OCaml tree, gating the OCaml form of
+   {!Ocaml_index}, driven as every form is ({!Diff_backend.Make}). Without
+   BUILD_EVERPARSE=1 no proof runs and the form drives nothing. *)
 
 module Fuzz =
   Diff_backend.Make

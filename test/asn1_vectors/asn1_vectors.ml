@@ -1,7 +1,6 @@
 (* EverParse's ASN.1 DER test vectors, from
    share/everparse/tests/asn1/difftest/vectors/*.json at EverParse 49875441c.
-   Each verdict cites the X.690 or X.680 clause it comes from, never a
-   parser's output (src/ASN1/difftest/README.md:16-26). *)
+   Each verdict cites its X.690 or X.680 clause. *)
 
 type t = {
   file : string;

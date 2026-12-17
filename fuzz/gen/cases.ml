@@ -78,11 +78,9 @@ let check_hostile_stream label a g ?env = function
       check_encode_safety label ?env g value;
       check_encode_paths label "hostile" ?env a g value
 
-(* The stream layout for a codec that binds no [Param.env]: one case, five
-   generator slots, three streams plus the noise every metamorphic check
-   transforms the sample with. Each safety stream stands in as the other's
-   interloper for the non-interference check, so no extra slot is needed for
-   the second frame. *)
+(* The case of a codec that binds no [Param.env]: three streams and the noise
+   the metamorphic checks transform the sample with. Each safety stream is the
+   other's interloper for the non-interference check. *)
 let env_free_case ~check_view label a g =
   let positive_stream = check_positive_stream ~check_view label a g in
   let safety_stream = check_safety_stream ~check_view label a g in
@@ -137,21 +135,17 @@ let env_bound_case ~check_view label a g (s : env_strategy) =
       hostile_stream ?env:(positive_env g) hostile)
 
 let test_cases ?(check_view = true) label g =
-  (* Built once per case, not once per sample: for a gen with no field list of
-     its own [addressed] compiles a wrapper codec, which is far too expensive
-     to repeat per draw. *)
+  (* Built once per case: for a gen with no field list of its own, [addressed]
+     builds a wrapper codec, too costly to repeat per draw. *)
   let a = addressed g in
   match g.env with
   | None -> [ env_free_case ~check_view label a g ]
   | Some s -> [ env_bound_case ~check_view label a g s ]
 
-(* Cross-field sizes: a [byte_array] whose [~size] reads a preceding int field.
-   The size-source field is drawn from several int-valued field types -- in
-   particular [optional_or], whose present-or-default value the size expression
-   reads. Each source builds a two-field [(len, data)] codec round-tripped
-   through [test_cases], which checks decode, [Codec.size], and re-encode
-   against canonical bytes assembled here (the length-field bytes followed by
-   [len] data bytes). *)
+(* Cross-field sizes: a [byte_array] whose [~size] reads an earlier int field,
+   drawn from several int-valued field types, [optional_or]'s present-or-default
+   value among them. The canonical bytes are the length field's bytes followed
+   by [len] data bytes. *)
 let u8_size_bytes n =
   let b = Bytes.create 1 in
   Bytes.set_uint8 b 0 n;
@@ -276,10 +270,9 @@ let sized_cases group =
              (s, padded len (Bytes.of_string s))));
     ]
 
-(* Drive a freshly generated nested composition per sample: the positive case
-   asserts round-trip (and so [Codec.size] / [encode] consistency across the
-   whole nesting), the other two assert the decoder never raises. Generated
-   codecs never reference [Param.input], so no env is threaded. *)
+(* A nested composition per sample: the positive case checks the round trip
+   across the whole nesting, the other two that the decoder never raises.
+   Generated codecs never reference [Param.input], so no env is threaded. *)
 type nested_sample = NS : 'a t * string * ('a * bytes) * 'a -> nested_sample
 (* The trailing value is a second, independent positive of the same
          generated codec, which the per-field write checks need in order to
@@ -362,12 +355,9 @@ let nested_cases label depth =
         check_nested_bytes label "adversarial" noise adversarial);
   ]
 
-(* The agreement property on generated compositions rather than curated ones.
-   A check a combinator carries is enforced at every use site or at none, and a
-   use site only exists once the combinator is nested inside something else, so
-   the shapes that can drift are exactly the ones no curated list enumerates:
-   the registry gens are each their own top-level codec, where decode and
-   [View.check] share the same compiled field list and cannot disagree. *)
+(* A registry gen is a top-level codec, where decode and [View.check] share one
+   field list; a check a combinator carries can only be lost where it is
+   nested, so agreement is checked on generated compositions. *)
 let check_agrees_cases label depth =
   let check kind (NB (g, comp, bs, mk)) =
     let env = Option.map (fun f -> f (Wire.Codec.env g.codec)) mk in
@@ -390,10 +380,9 @@ let check_agrees_cases label depth =
         check "adversarial" adversarial);
   ]
 
-(* Exercises {!Wire.View.check}, the check without the copy of [decode]: it
-   accepts positives and rejects (without crashing) random/adversarial. When
-   the codec references [Param.input], positives pull the env from
-   [g.env.positive] and the safety streams fuzz the env. *)
+(* Positives pass [View.check]; random and adversarial inputs may fail but must
+   not raise. A codec that references [Param.input] takes its env from
+   [g.env]. *)
 let view_check_cases label g =
   let pos_case =
     Alcobar.test_case
@@ -418,9 +407,8 @@ let view_check_cases label g =
   in
   [ pos_case; safety "random" g.random; safety "adversarial" g.adversarial ]
 
-(* Driver for codecs that always reject (e.g. [Action.abort]). Generates
-   random bytes plus, optionally, a random env, and asserts that decode
-   returns [Error _] (not [Ok], not [Invalid_argument]). *)
+(* For codecs that always reject: decode answers [Error _] on random bytes and
+   a random env, never [Ok] nor [Invalid_argument]. *)
 let reject_cases label g =
   let env_stream =
     match g.env with Some s -> s.fuzz | None -> Alcobar.const Fun.id
@@ -440,13 +428,10 @@ let reject_cases label g =
         check_reject adversarial adversarial_env);
   ]
 
-(* A field after a variable-size one sits where the input puts it, and a check
-   that refuses it names that offset. The offset properties compare one base
-   with another, which a failure reported at the record's base passes too, and
-   decode and [View.check] answer one error, which a wrong [at] in both passes:
-   neither sees a wrong [at], so it is checked here against where the bytes put
-   the field. Each
-   trailing field refuses a byte of 128 or more through a different check. *)
+(* A check refusing a field after a variable-size one must name the field's own
+   offset. The offset properties compare one base with another and decode with
+   [View.check], so a wrong [at] both share passes them. Each trailing field
+   refuses a byte of 128 or more through a different check. *)
 type span_fault = Span_fault : string * 'a Wire.Field.t -> span_fault
 
 let span_faults =

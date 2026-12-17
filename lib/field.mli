@@ -3,8 +3,8 @@
     Named fields ({!t}) carry a name, type, constraint, and action. They can be
     referenced in expressions ({!ref}) and bound into codecs with {!Codec.($)}.
 
-    Anonymous fields ({!anon}) are padding -- they have a type but no name and
-    cannot be referenced. The type system prevents misuse. *)
+    Anonymous fields ({!anon}) are padding: they have a type but no name, so no
+    expression can reference them. *)
 
 type 'a t
 (** A named field carrying values of type ['a]. *)
@@ -40,9 +40,8 @@ val v :
 
     projects to [UINT16BE Length {{ Length <= 1500 }}].
 
-    For optional / repeating payloads use {!optional} / {!optional_or} /
-    {!repeat} -- those decorations only have a 3D projection at the top of a
-    struct field, never as a nested type. *)
+    Optional and repeated payloads are the fields {!optional}, {!optional_or}
+    and {!repeat}. *)
 
 val optional :
   string ->
@@ -63,7 +62,7 @@ val optional_or :
   'a Types.typ ->
   'a t
 (** [optional_or name ~present ~default t] is a field that decodes to the inner
-    value when [present], or [default] when absent. No option wrapper. *)
+    value when [present], or [default] when absent. *)
 
 val repeat :
   string ->
@@ -93,43 +92,36 @@ val union :
   ('a, 'k) Types.case_def list ->
   'a t
 (** [union name ~on ~casetype cases] is a field holding one of [cases], selected
-    by the value of the earlier field [on]. Unlike {!Types.casetype}, whose tag
-    is the first bytes of the value itself, the tag here is a field of its own,
-    so other fields may sit between it and the union, and several unions may
-    switch on the same tag. The union occupies the bytes of the selected case
-    only.
+    by the value of the earlier field [on]. The tag of a {!Types.casetype} is
+    the first bytes of its value; the tag of a union is a field of its own, so
+    other fields may sit between the two and several unions may switch on the
+    same tag. The union occupies the bytes of the selected case only.
 
-    [on] must be integer-valued (an integer, a bitfield, an enum or a
-    [variants]) and declared before the union; every {!Types.case} gives its
-    [~index] in [on]'s type. Decoding a tag no case claims fails with
-    [Invalid_tag] unless a {!Types.default} branch catches it. Encoding raises
-    [Invalid_argument] when the value's case is not the one the tag field holds.
+    [on] is an integer, a bitfield, an enum or a [variants] declared before the
+    union, and every {!Types.case} gives its [~index] in the type of [on].
+    Decoding a tag no case claims fails with [Invalid_tag] unless a
+    {!Types.default} branch catches it. Encoding raises [Invalid_argument] if
+    the case of the value is not the one the tag field holds.
 
-    A case body may be sized by the fields declared before the union and by the
-    codec's parameters: an ITCH message's unclaimed types take one byte fewer
-    than its length field gives,
-    [byte_array ~size:Expr.(Field.ref length - int 1)]. A body sized below zero
-    fails to decode.
+    A case body may be sized by the fields before the union and by the codec's
+    parameters, as in [byte_array ~size:Expr.(Field.ref length - int 1)]. A body
+    sized below zero fails to decode.
 
-    Projects to a 3D [casetype] named [casetype], taking the tag as its
-    parameter, then each value its case bodies read, and to a field
-    [casetype(on, ...) name]. A body whose size subtracts is declared on its
-    own, under the guard that keeps the size from going below zero. *)
+    The union projects to a 3D [casetype] named [casetype], taking the tag and
+    the values its case bodies read as parameters, and to a field
+    [casetype(on, ...) name]. *)
 
 val anon : 'a Types.typ -> 'a anon
 (** [anon typ] creates an anonymous (padding) field. *)
 
 val ref : 'a t -> int Types.expr
-(** [ref f] returns the expression referencing this field's underlying integer
-    value. Works on any field whose wire type is or wraps an integer, including
-    [bool] fields created with {!Wire.bit}. *)
+(** [ref f] is the expression that reads the integer value of [f], a [bool]
+    field made with {!Wire.bit} included. *)
 
 val int64 : 'a t -> int64 Types.expr
-(** [int64 f] returns the expression referencing this field's full 64-bit value,
-    without truncating to OCaml's native integer range. Raises
-    [Invalid_argument] on a field with no 64-bit slot; the accepted set is the
-    one {!Types.has_int64_slot} names, which is wider than any single carrier
-    type ([uint64], [int64] and [float64] all have one). *)
+(** [int64 f] is the expression that reads the full 64-bit value of [f]. It
+    raises [Invalid_argument] on a field with no 64-bit slot
+    ({!Types.has_int64_slot}). *)
 
 val name : 'a t -> string
 (** Field name. *)

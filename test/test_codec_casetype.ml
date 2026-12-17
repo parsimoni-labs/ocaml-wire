@@ -1,9 +1,7 @@
-(* Tests for codec.ml: casetype fields and repeated casetypes. *)
-
 open Wire
 open Test_helpers
 
-(* -- Casetype as a trailing variable-size codec field -- *)
+(* Casetype as a trailing variable-size codec field *)
 
 type ev_payload =
   [ `Login of UInt16.t | `Logout of UInt32.t | `Other of UInt8.t ]
@@ -60,8 +58,7 @@ let test_casetype_field_default () =
   let r = decode_ok (Codec.decode casetype_field_codec buf ~off:0) in
   Alcotest.(check bool) "Other 7" true (r.data = `Other (UInt8.v 7))
 
-(* A casetype whose discriminant matches no case fails with a typed
-   [Invalid_tag] carrying the tag value, not a stringly constraint failure. *)
+(* A tag that matches no case fails with [Invalid_tag] carrying the tag. *)
 let test_casetype_no_match_invalid_tag () =
   let typ =
     Wire.casetype "Closed" Wire.uint8
@@ -81,10 +78,9 @@ let test_casetype_no_match_invalid_tag () =
   | Ok _ -> Alcotest.fail "decode accepted an unmatched casetype tag"
   | Error _ -> Alcotest.fail "wrong error for an unmatched casetype tag"
 
-(* A casetype's extent depends on which case the tag selects, so the record's
-   bounds walk dispatches on the tag before any field reader runs, and that is
-   where an unknown tag surfaces. The failure must still name the field: a
-   caller repairing malformed input has only the path to go on. *)
+(* A casetype's size depends on its case, so the bounds pass reads the tag
+   before any field reader runs; the [Invalid_tag] it returns still names the
+   field. *)
 let test_casetype_no_match_names_field () =
   let typ =
     Wire.casetype "Sized" Wire.uint8
@@ -150,7 +146,6 @@ let test_casetype_field_roundtrip () =
    body, so a buffer sized from it holds the whole encoding. *)
 let test_casetype_size_of_value () =
   let original = { ts = 123L; data = `Login (UInt16.v 0xabcd) } in
-  (* ts (8) + tag (1) + Login body uint16be (2) = 11 *)
   let n = Codec.size casetype_field_codec original in
   Alcotest.(check int) "size_of_value" 11 n;
   let buf = Bytes.create n in
@@ -179,7 +174,7 @@ let lp_event_codec =
       ]
 
 let test_length_prefixed_casetype () =
-  (* tag=0xAA, len=3 (1 byte casetype tag + 2 bytes uint16be), inner tag=1, body=0x4242 *)
+  (* [len] counts the casetype's tag and its [uint16be] body. *)
   let buf = Bytes.create 6 in
   Bytes.set_uint8 buf 0 0xAA;
   Bytes.set_uint16_be buf 1 3;
@@ -190,13 +185,8 @@ let test_length_prefixed_casetype () =
   Alcotest.(check int) "len" 3 (UInt16.to_int r.len);
   Alcotest.(check bool) "data" true (r.data = `Login (UInt16.v 0x4242))
 
-(* -- [repeat] of a [casetype] with mixed-shape cases (DHCP-options TLV) --
-
-   Each option dispatches on a [u8] code. PAD (0) and END (255) are a bare tag
-   with no body ([unit]); every other code is a length-prefixed body
-   ([len:u8] + [data:byte_array(len)]). This exercises a casetype as a repeat
-   element with structurally different per-case lengths -- zero-length cases
-   beside variable-length ones. *)
+(* A [repeat] of a [casetype] whose cases differ in size. DHCP options: PAD (0)
+   and END (255) are a bare tag, every other code has a length-prefixed body. *)
 type dhcp_opt = Pad | End | Generic of string
 type opt_body = { data : string }
 
@@ -266,11 +256,7 @@ let test_repeat_casetype_empty () =
   let opts = decode_ok (Codec.decode dhcp_codec buf ~off:0) in
   Alcotest.(check int) "empty" 0 (List.length opts)
 
-(* A casetype case body that is a NUL-terminated string bounded to a fixed
-   region ([zeroterm_at_most]), used as a repeat element. read_elem,
-   build_field_encoder, and elem_size_of all lacked the zeroterm_at_most case,
-   so encode raised "unsupported type" and sizing raised "cannot determine
-   element size". *)
+(* A [zeroterm_at_most] case body in a repeated casetype. *)
 type zt_opt = Str of string | Num of UInt8.t
 
 let zt_opt_typ : zt_opt typ =
@@ -307,12 +293,8 @@ let test_repeat_casetype_zeroterm_at_most () =
     "roundtrip" true
     (decode_ok (Codec.decode zt_codec buf ~off:0) = v)
 
-(* A casetype case body that is a lone bitfield, as a repeat element.
-   read_elem / build_field_encoder / elem_size_of lacked the Bits case, so the
-   casetype could not encode/decode as a repeat element. A bitfield case body
-   projects to 3D inside a repeated casetype (the casetype packs it into its
-   base word); a list of bare bitfields, by contrast, has no projection and is
-   rejected. *)
+(* A lone bitfield as the case body of a repeated casetype. It projects to 3D
+   there, where a list of bare bitfields has no projection and is rejected. *)
 type bf_opt = Bf of int | Raw of UInt8.t
 
 let bf_opt_typ : bf_opt typ =
@@ -329,7 +311,7 @@ let bf_opt_typ : bf_opt typ =
 let bf_f_total = Field.v "total" uint16be
 let bf_f_opts = Field.repeat "opts" ~size:(Field.ref bf_f_total) bf_opt_typ
 
-(* each case is a 1-byte body after the 1-byte tag *)
+(* Each case is a 1-byte body after the 1-byte tag. *)
 let bf_codec =
   Codec.v "BfOpts"
     (fun _t xs -> xs)
@@ -347,11 +329,8 @@ let test_repeat_casetype_bits_case () =
     "roundtrip" true
     (decode_ok (Codec.decode bf_codec buf ~off:0) = v)
 
-(* A casetype is repeatable only when every case body decodes one element at a
-   time. A nested region case body has no per-element 3D projection inside a
-   repeat (EverParse cannot extract a single-element-array nested in a repeated
-   casetype), so the casetype is rejected at construction rather than failing
-   at decode. *)
+(* A nested region as a case body has no 3D projection inside a repeat, so the
+   repeat is refused when it is built. *)
 let test_repeat_casetype_unprojectable_case_rejected () =
   let nested_case =
     casetype "NestCaseOpt" uint8
@@ -366,8 +345,8 @@ let test_repeat_casetype_unprojectable_case_rejected () =
     "repeat over casetype with nested case body rejected" true
     (raises_invalid (fun () -> Field.repeat "opts" ~size:(int 4) nested_case))
 
-(* A case body sized by a [sizeof], a constant that is no literal, is read,
-   measured and written as one of the literal size is. *)
+(* A case body sized by a [sizeof] decodes, sizes and encodes as one sized by
+   the same literal. *)
 let test_casetype_sizeof_body () =
   let codec size =
     let body =

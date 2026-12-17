@@ -1,7 +1,6 @@
-(* Tests for SInt32: signed 32-bit get/set over bytes. Values are written as
-   [Int32] literals and compared through [to_int32]: an int literal spanning the
-   full range would itself truncate on a narrow-int target (wasm_of_ocaml,
-   js_of_ocaml), and these tests run there too. *)
+(* Values are [Int32] literals compared through [to_int32], as an int literal
+   truncates on a narrow-int target (js_of_ocaml, wasm_of_ocaml), where these
+   tests also run. *)
 
 open Wire
 
@@ -16,7 +15,6 @@ let test_roundtrip_le () =
 let test_roundtrip_be () =
   check_roundtrip "be roundtrip" ~set:SInt32.set_be ~get:SInt32.be 0xCAFE_BABEl
 
-(* Pin the wire byte order so the read and write paths cannot drift apart. *)
 let test_byte_layout () =
   let buf = Bytes.of_string "\x01\x02\x03\x04" in
   Alcotest.(check int32)
@@ -31,9 +29,8 @@ let test_byte_layout () =
   SInt32.set_be out 0 (SInt32.of_int32 0x01020304l);
   Alcotest.(check string) "be write" "\x01\x02\x03\x04" (Bytes.to_string out)
 
-(* The defect this type exists to close: a pattern with bit 31 set is a negative
-   number, and it has to survive the read where the native int is narrower than
-   the field rather than coming back as a legal smaller one. *)
+(* A pattern with bit 31 set reads as a negative number, where the native int
+   is narrower than the field too. *)
 let test_sign_bit () =
   let buf = Bytes.of_string "\x80\x00\x00\x00" in
   Alcotest.(check int32)
@@ -62,9 +59,7 @@ let test_boundaries () =
         max_int;
       ]
 
-(* [compare] must order as a signed 32-bit integer on both carriers: a native
-   int compares as itself, and the boxed fallback is [Int32], whose comparison
-   is already signed. The unsigned sibling is the one that cannot inherit it. *)
+(* [compare] is signed on both carriers, the native int and [Int32]. *)
 let test_compare_is_signed () =
   let s = SInt32.of_int32 in
   Alcotest.(check bool)
@@ -91,9 +86,8 @@ let test_bounds () =
     (SInt32.to_int32 SInt32.max_int);
   Alcotest.(check int32) "zero" 0l (SInt32.to_int32 SInt32.zero)
 
-(* [v] refuses a number the field cannot hold instead of masking it to a
-   legal one the caller did not mean. Only a native int wider than the field can
-   supply such a number, so the refusal is reachable only there. *)
+(* [v] refuses a number the field cannot hold, which only a native int wider
+   than 32 bits can supply. *)
 let test_v_refuses_out_of_range () =
   if Sys.int_size > 32 then begin
     let limit = 1 lsl 31 in
@@ -121,8 +115,6 @@ let test_v_refuses_out_of_range () =
         (SInt32.to_int32 (SInt32.v n)))
     [ -1; 0; 1; 0xFFFF ]
 
-(* [to_int_opt] answers whether the native int held the value, so a caller that
-   must not silently drop the top bits has something total to ask. *)
 let test_to_int_opt () =
   let ends = SInt32.[ min_int; max_int ] in
   List.iter

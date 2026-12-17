@@ -1,9 +1,6 @@
-(** TM frame reassembly benchmark.
-
-    Simulates a downlink TM frame processor, each header checked by Wire's
-    [View.check] and its fields read with [View.get] -- all field access is
-    generated from the Wire DSL. The C baseline uses EverParse-generated
-    validators for field extraction. *)
+(** TM frame reassembly: a downlink processor checks each frame and packet
+    header with {!Wire.View.check} and reads its fields with {!Wire.View.get};
+    the C tier reads them through the EverParse validators' default visitors. *)
 
 open Bench_lib
 open Gateway_workload

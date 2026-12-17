@@ -1,13 +1,3 @@
-(** Shared benchmark framework.
-
-    Every benchmark compares up to three tiers from the same Wire DSL
-    definition:
-    - EverParse C: generated verified C validator in a tight C loop
-    - OCaml->C FFI: calling the EverParse C validator from OCaml
-    - Pure OCaml: Wire.View check, then get or set (zero-copy field access)
-
-    Reporting is standardized: ns/op, alloc (words), ratio vs C, throughput. *)
-
 (* -- Timing primitives -- *)
 
 let time_ns ?(now = Unix.gettimeofday) n f =
@@ -77,7 +67,6 @@ let cycling ~data ~n_items ~size read_fn =
   in
   (fn, reset)
 
-(** Pack a bytes array into a contiguous buffer. *)
 let pack arr ~size =
   let n = Array.length arr in
   let buf = Bytes.create (n * size) in
@@ -94,16 +83,13 @@ type result = {
 }
 
 let check t =
-  (* Verify OCaml tier doesn't crash *)
   t.reset ();
   t.ocaml ();
-  (* Verify FFI tier doesn't crash *)
   (match t.ffi with
   | Some (ffi_fn, ffi_buf) ->
       t.reset ();
       ffi_fn ffi_buf
   | None -> ());
-  (* Verify C tier accepts the data *)
   (match t.c with
   | Some (c_loop, c_buf) ->
       t.reset ();
@@ -259,11 +245,9 @@ let quantiles times =
   let pct p = times.((Array.length times - 1) * p / 100) in
   (times.(0), pct 10, pct 50, pct 90)
 
-(* One warm-up pass, then [runs] timed passes. Each pass reads the wall clock
-   and the process CPU time (user and system, from [getrusage]) around the
-   call; CPU time leaves out the time the process spends descheduled, which on
-   a loaded machine dominates the wall clock of the slower rows.
-   rust/cargo/src/timing.rs does exactly the same. *)
+(* One warm-up pass, then [runs] timed passes, each timed by the wall clock and
+   by the process CPU time ([getrusage]), which leaves out the time the
+   process spends descheduled. rust/cargo/src/timing.rs does the same. *)
 let passes ~corpus ~name ~items ~runs ~pp ~result f =
   let items = float items in
   let cpu = Array.make runs 0. and wall = Array.make runs 0. in

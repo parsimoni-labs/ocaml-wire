@@ -1,9 +1,6 @@
-(* Generate .3d files from random wire schemas for EverParse.
-
-   All schemas are randomly generated with deterministic seeds. Fields of any
-   type may get constraints (~25% probability per field). *)
-
-(* ---- Field type metadata ---- *)
+(* Write random structs as 3D schemas, each seeded by its index, with the C
+   and OCaml stubs that compare their EverParse validators with the OCaml
+   check. *)
 
 type ft = {
   make_field :
@@ -82,8 +79,6 @@ let field_types =
     };
   |]
 
-(* ---- Random schema generation ---- *)
-
 type random_field = {
   name : string;
   ft : ft;
@@ -135,8 +130,6 @@ let random_struct seed =
     total_wire_size;
   }
 
-(* ---- Code generation for differential testing ---- *)
-
 let generate_c_stubs ~schema_dir outdir schemas =
   let oc = open_out (Filename.concat outdir "stubs.c") in
   let ppf = Format.formatter_of_out_channel oc in
@@ -148,22 +141,18 @@ let generate_c_stubs ~schema_dir outdir schemas =
   pr "#include <caml/memory.h>\n";
   pr "#include <caml/alloc.h>\n";
   pr "#include <stdint.h>\n\n";
-  (* Include all wrapper headers - they declare the check functions *)
   List.iter
     (fun rs ->
       let name = Wire.Private.Everparse.Raw.struct_name rs.struct_ in
       pr "#include \"%s/%sWrapper.h\"\n" schema_dir name)
     schemas;
   pr "\n";
-  (* Include wrapper implementations with unique error handlers *)
   List.iteri
     (fun i rs ->
       let name = Wire.Private.Everparse.Raw.struct_name rs.struct_ in
-      (* Include EverParse.h and parser *)
       if i = 0 then pr "#include \"%s/EverParse.h\"\n" schema_dir;
       pr "#include \"%s/%s.h\"\n" schema_dir name;
       pr "#include \"%s/%s.c\"\n" schema_dir name;
-      (* Inline wrapper with renamed error handler *)
       pr
         "void %sEverParseError(const char *s, const char *f, const char *r) { \
          (void)s; (void)f; (void)r; }\n"
@@ -178,15 +167,12 @@ let generate_c_stubs ~schema_dir outdir schemas =
         List.filter (fun p -> not (param_is_mutable p)) params
       in
       let output_params = List.filter (fun p -> param_is_mutable p) params in
-      (* Distinct from EverParse's generated [<Name>CheckWire<Name>], which for an
-         output-parameter codec takes an extra out-pointer and would otherwise
-         collide with this hand-rolled accept/reject wrapper. *)
+      (* Not EverParse's [<Name>CheckWire<Name>], whose name this would clash
+         with and which takes an extra out-pointer per output parameter. *)
       pr "BOOLEAN %s_diff_check(uint8_t *base, uint32_t len) {\n" name;
-      (* Declare locals for mutable params *)
       List.iter
         (fun p -> pr "  %s %s_val = 0;\n" (param_c_type p) (param_name p))
         output_params;
-      (* Call validator with params *)
       let param_args =
         List.map (fun p -> param_name p ^ "_val") input_params
         @ List.map (fun p -> "&" ^ param_name p ^ "_val") output_params
@@ -200,7 +186,6 @@ let generate_c_stubs ~schema_dir outdir schemas =
       pr "  return EverParseIsSuccess(result);\n";
       pr "}\n\n")
     schemas;
-  (* Generate OCaml stubs *)
   List.iter
     (fun rs ->
       let name = Wire.Private.Everparse.Raw.struct_name rs.struct_ in
@@ -289,7 +274,6 @@ let generate_test_runner outdir schemas =
   pr "  c_check : bytes -> bool;\n";
   pr "}\n\n";
   List.iter (emit_wire_checker ppf) schemas;
-  (* Generate schema list *)
   pr "let schemas = [\n";
   List.iter
     (fun rs ->
@@ -301,7 +285,6 @@ let generate_test_runner outdir schemas =
         name rs.total_wire_size lower lower)
     schemas;
   pr "]\n\n";
-  (* Test runner *)
   pr "let () =\n";
   pr "  let seed = 42 in\n";
   pr "  let rng = Random.State.make [| seed |] in\n";
@@ -330,8 +313,6 @@ let generate_test_runner outdir schemas =
   pr "  if !mismatches > 0 then exit 1\n";
   Format.pp_print_flush ppf ();
   close_out oc
-
-(* ---- Parameterized schema for action testing ---- *)
 
 let action_schema () =
   let outx = Wire.Param.output "outx" Wire.uint8 in
@@ -371,8 +352,6 @@ let action_schema () =
     total_wire_size = 2;
   }
 
-(* ---- Main ---- *)
-
 let () =
   let schema_dir =
     if Array.length Sys.argv > 1 then Sys.argv.(1) else "schemas"
@@ -398,7 +377,6 @@ let () =
   in
   Wire_3d.Private.generate_3d ~outdir:schema_dir wire_3d_schemas;
   Wire_3d.Private.run_everparse ~outdir:schema_dir wire_3d_schemas;
-  (* Generate FFI stubs and test runner in current dir *)
   generate_c_stubs ~schema_dir "." schemas;
   generate_ml_stubs "." schemas;
   generate_test_runner "." schemas

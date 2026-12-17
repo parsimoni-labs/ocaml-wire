@@ -1,5 +1,3 @@
-(* What a code tree holds: its size, its loads and its calls. *)
-
 let rec size (e : Ir.t) =
   let sum l = List.fold_left (fun n e -> n + size e) 1 l in
   match e with
@@ -39,7 +37,6 @@ let rec size (e : Ir.t) =
   | Err { at; _ } -> sum [ at ]
   | Catch { body; handler; _ } -> sum [ body; handler ]
 
-(* The terms [e] holds. *)
 let children (e : Ir.t) : Ir.t list =
   match e with
   | Var _ | Int _ | Bool _ | Length _ | Extern _ | Invalid_arg _ | Str _
@@ -88,14 +85,9 @@ let children (e : Ir.t) : Ir.t list =
       | Static _ -> [])
 
 let rec exists p e = p e || List.exists (exists p) (children e)
-
-(* Whether [e] loads from a window. *)
 let loads = exists (function Ir.Load _ -> true | _ -> false)
-
-(* Whether [e] calls the function [name] of the module. *)
 let calls name = exists (function Ir.Call (n, _) -> n = name | _ -> false)
 
-(* The functions of the module [e] calls. *)
 let callees e =
   let rec go acc (e : Ir.t) =
     let acc = match e with Call (n, _) -> n :: acc | _ -> acc in
@@ -103,7 +95,6 @@ let callees e =
   in
   go [] e
 
-(* The children of [e], each through [f]. *)
 let map f (e : Ir.t) : Ir.t =
   let l = List.map f in
   let args = List.map (fun (lab, a) -> (lab, f a)) in
@@ -185,7 +176,6 @@ let named (e : Ir.t) : Ir.var list =
   | Each { over = Pairs (a, b); _ } -> [ a; b ]
   | _ -> []
 
-(* The variables [e] binds itself, for its children. *)
 let binds (e : Ir.t) : Ir.var list =
   match e with
   | Let (x, _, _) | Mut (x, _, _) -> [ x ]
@@ -373,13 +363,12 @@ let rec push x v vs (b : Ir.t) : Ir.t =
       | None -> here)
   | _ -> here
 
-(* [e] with each [let] of a value that only loads and computes, and loads
-   where [s] is [Loads], moved down to the one branch that uses it, past the bindings, tests, windows and
-   joins on its way, and dropped where nothing uses it: ocamlopt and
-   flambda2 compute a [let] where it stands, so a value bound above a test
-   is computed, and held in a register, on the paths that never use it. A
-   value is not moved past a call, a store or an assignment of a variable it
-   reads, nor into a loop, a closure or a join that jumps to itself. *)
+(* [e] with each [let] of a pure value (and of a load where [s] is [Loads])
+   moved down to the one branch that uses it, and dropped where nothing uses
+   it: ocamlopt and flambda2 compute a [let] where it stands, so a value bound
+   above a test is computed on the paths that never use it. A value is not
+   moved past a {!barrier}, nor into a loop, a closure or a join that jumps
+   to itself. *)
 let rec sink s e =
   let movable v = pure v && (s = Target.Values || loads v) in
   match map (sink s) e with

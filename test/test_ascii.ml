@@ -1,7 +1,3 @@
-(* Tests for Ascii module: RFC-style bit layout diagrams.
-
-   Each test compares the exact rendered output against an expected string. *)
-
 open Wire
 open Wire.Private.Everparse.Raw
 open Test_helpers
@@ -14,7 +10,7 @@ let ruler =
   "  0               1               2               3              \n\
   \  0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1\n"
 
-(* -- Fixed-width fields -- *)
+(* Fixed-width fields *)
 
 let test_simple () =
   check "32-bit row"
@@ -92,10 +88,9 @@ let test_non_aligned () =
 
 let test_empty () = check "empty" (struct_ "E" []) ""
 
-(* -- Labels over several lines --
-
-   RFC 9293 section 3.1 draws a name that does not fit its box over several
-   lines: "Data" over "Offset", and one letter per line for the 1-bit flags. *)
+(* Labels over several lines. RFC 9293 section 3.1 draws a name that does not
+   fit its box over several lines: "Data" over "Offset", and one letter per line
+   for the 1-bit flags. *)
 
 let test_label_fits () =
   check "fitting names stay on one line"
@@ -244,7 +239,7 @@ let test_tcp () =
   in
   Alcotest.(check string) "TCP header" expected output
 
-(* -- Variable-length fields -- *)
+(* Variable-length fields *)
 
 let test_variable () =
   let f_len = field "len" uint16be in
@@ -255,7 +250,6 @@ let test_variable () =
       ]
   in
   let output = Private.Ascii.of_struct s in
-  (* Variable-length output has a full-width row for the data field *)
   Alcotest.(check bool)
     "contains len" true
     (Re.execp (Re.compile (Re.str "len")) output);
@@ -263,11 +257,7 @@ let test_variable () =
     "contains data" true
     (Re.execp (Re.compile (Re.str "data")) output)
 
-(* -- Expression rendering --
-
-   Every expression constructor must reach the diagram. A "?" in the output
-   means the printer dropped one, which is what the old catch-all did to masks,
-   shifts, [sizeof] and parameter references. *)
+(* Every expression constructor reaches the diagram, and none as "?". *)
 
 let renders name s expect =
   let output = Private.Ascii.of_struct s in
@@ -337,8 +327,7 @@ let test_int64_operators () =
     (wide (fun self -> Expr.(lsr64 self (int 56) = int64 0L)))
     "mask >> 56"
 
-(* -- Codec rendering --
-   [multi_record_codec] lives in {!Test_helpers}. *)
+(* Codec rendering *)
 
 let test_of_codec () =
   let output = Ascii.of_codec multi_record_codec in
@@ -350,7 +339,7 @@ let test_of_codec () =
   in
   Alcotest.(check string) "of_codec" expected output
 
-(* -- pp formatters -- *)
+(* pp formatters *)
 
 let test_pp_codec () =
   let buf = Buffer.create 128 in
@@ -376,7 +365,7 @@ let test_pp_struct () =
     (Private.Ascii.of_struct s)
     output
 
-(* -- Suite -- *)
+(* Suite *)
 
 let suite =
   ( "ascii",

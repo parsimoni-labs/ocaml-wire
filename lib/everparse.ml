@@ -25,9 +25,6 @@ let rec is_byte_field : type a. a Types.typ -> bool = function
       true
   | Types.All_bytes | Types.All_zeros -> true
   | Types.Zeroterm | Types.Zeroterm_at_most _ -> true
-  (* A statically-present optional is transparent: it projects as its inner
-     (see [field_suffix]), so a byte-span / composite inner keeps its offset
-     callback. A statically-absent one is a zero-byte region. *)
   | Types.Optional { present = Types.Bool true; inner } -> is_byte_field inner
   | Types.Optional { present = Types.Bool false; _ } -> false
   | Types.Optional _ -> true
@@ -36,33 +33,17 @@ let rec is_byte_field : type a. a Types.typ -> bool = function
   | Types.Optional_or { present = Types.Bool false; _ } -> false
   | Types.Optional_or _ -> true
   | Types.Map { inner; _ } -> is_byte_field inner
-  (* Casetype projects to a struct value, which is not "readable" in 3D
-     actions. Treat it like a byte span: the SetBytes setter receives an
-     offset into the buffer, and the C side decodes if it wants to. *)
+  (* 3D cannot read a struct, a list or a region in an action ("tag not
+     readable"), so the setter is passed its offset. *)
   | Types.Casetype _ | Types.Union _ -> true
-  (* A repeat-into-list field has no single value 3D can read; expose its
-     bytes via the [SetBytes] offset just like other variable-size fields. *)
   | Types.Repeat _ -> true
-  (* An array projects to a byte region (its elements laid out contiguously);
-     like a repeat, expose it through the [SetBytes] offset rather than passing
-     a C array by value. *)
   | Types.Array _ -> true
-  (* An embedded sub-codec projects to a struct value, which (like a casetype)
-     is not "readable" in a 3D action: passing it by value to a [WireSet*]
-     setter makes EverParse fail with "Parse_with_dep_action: tag not
-     readable". Expose its bytes via the [SetBytes] offset instead. *)
   | Types.Codec _ -> true
-  (* A [nested ~size] is a fixed-size byte region holding one inner value. 3D
-     parses it with a [:byte-size-single-element-array] suffix, which is not a
-     readable value in an action; expose the region through the [SetBytes]
-     offset like other byte spans, so the extern setter takes an offset rather
-     than the (unrepresentable) array-typed value. *)
   | Types.Single_elem _ -> true
   | _ -> false
 
 type setter_info = { name : string; val_typ : Types.packed_typ }
 
-(* 3D type suffix for unique extern function names *)
 let rec type_suffix : type a. a Types.typ -> string = function
   | Types.Uint8 -> "U8"
   | Types.Uint16 Types.Little -> "U16"
@@ -71,10 +52,7 @@ let rec type_suffix : type a. a Types.typ -> string = function
   | Types.Uint32 Types.Big -> "U32BE"
   | Types.Uint64 Types.Little -> "U64"
   | Types.Uint64 Types.Big -> "U64BE"
-  (* Signed integers and floats project to the same-width [UINT*] (the
-     reinterpretation lives in the OCaml decoder), so they route to the matching
-     width setter rather than the generic [SetBytes], whose single value type
-     cannot hold two scalar fields of different widths. *)
+  (* A signed or float field is its unsigned bit pattern in 3D. *)
   | Types.Int8 -> "U8"
   | Types.Int16 Types.Little -> "U16"
   | Types.Int16 Types.Big -> "U16BE"
@@ -96,10 +74,8 @@ let rec type_suffix : type a. a Types.typ -> string = function
   | Types.Where { inner; _ } -> type_suffix inner
   | _ -> "Bytes"
 
-(* Each schema gets its own namespace of [WireSet*] setters, prefixed with
-   the schema name, so multiple schemas can be linked into a single binary
-   without symbol collisions. E.g. [SsidSetU8] and [MbrPartitionSetU8]
-   coexist, each calling into its own [Fields] struct. *)
+(* The setters are prefixed with the schema name, so that several schemas
+   link into one binary. *)
 let rec setter_of : type a. string -> a Types.typ -> setter_info =
  fun schema_name t ->
   match t with
@@ -118,11 +94,8 @@ let rec setter_of : type a. string -> a Types.typ -> setter_info =
       let suffix = type_suffix t in
       { name = schema_name ^ "Set" ^ suffix; val_typ = Types.Pack_typ t }
 
-(* The setter call of field [name] at index [field_idx]. A field 3D cannot
-   read in an action passes [<Name>SetBytes] its position in the input instead,
-   bound to the variable [pos] (3D's [field_pos_32]): a constant offset would be
-   wrong after a field of variable size, and relative to the record where the
-   caller starts the validator past the start of its buffer. *)
+(* A field 3D cannot read passes [<Name>SetBytes] its position in the input,
+   [field_pos_32]: a constant offset is wrong after a variable-size field. *)
 let setter_call : type a.
     string ->
     a Types.typ ->
@@ -154,10 +127,7 @@ let pos_var (s : Types.struct_) =
   let rec fresh v = if List.mem v taken then fresh (v ^ "_") else v in
   fresh "pos"
 
-(* Build the statements of an [:act] block from a user action plus the auto
-   setter calls. An [:act] block is unit, so a trailing [return] is dropped: in
-   OCaml [on_act] and [on_success] evaluate identically and a trailing
-   [return true] is a no-op success, while the setters (also unit) run last. *)
+(* An [:act] block returns unit, so a trailing [return] is dropped. *)
 let act_stmts stmts calls =
   let stmts =
     match List.rev stmts with
@@ -169,15 +139,9 @@ let act_stmts stmts calls =
 let ends_in_return stmts =
   match List.rev stmts with Types.Return _ :: _ -> true | _ -> false
 
-(* Build the statements of an [:on-success] block (which returns a Bool) from a
-   user action plus the auto setter call. 3D is stricter than wire's action
-   model: a [return] may only appear as the terminal statement or in the
-   branches of a terminal [if/else] whose branches both return Bool. So the
-   setter (which must always fire on success) is moved to the front, and:
-   - a user action ending in a conditional [return] keeps that [if] terminal,
-     with an [else { return true }] synthesised when the user gave none;
-   - one ending in a plain [return] keeps it terminal;
-   - otherwise the setter and a [return true] are appended as before. *)
+(* 3D takes a [return] only as the last statement of an [:on-success] block,
+   or in both branches of a last [if], so the setters go first when the action
+   ends in one. *)
 let on_success_stmts stmts calls =
   match List.rev stmts with
   | Types.If (cond, then_, else_opt) :: before when ends_in_return then_ ->
@@ -188,17 +152,15 @@ let on_success_stmts stmts calls =
   | Types.Return _ :: _ -> calls @ stmts
   | _ -> stmts @ calls @ [ Types.Return Types.true_ ]
 
-(* Attach the setter [calls] to a field's action, keeping any user action. *)
 let with_setter_calls (Types.Field f) calls =
   let action =
     if is_bitfield f.field_typ then
-      (* Bitfields: :act fires per sub-field during coalesced parsing *)
+      (* [:act] runs for each bitfield of the word. *)
       match f.action with
       | None -> Types.Act calls
       | Some (Types.Act stmts) | Some (Types.Success stmts) ->
           Types.Act (act_stmts stmts calls)
     else
-      (* Scalars and byte-size fields: :on-success *)
       match f.action with
       | None -> Types.Success (calls @ [ Types.Return Types.true_ ])
       | Some (Types.Success stmts) ->
@@ -213,32 +175,10 @@ let bytes_setter schema_name : setter_info =
     val_typ = Types.Pack_typ (Types.Uint32 Types.Little);
   }
 
-(* {2 The visitor}
-
-   One slot per named field of the entrypoint. A codec that embeds another
-   codec (as a field, under an [optional], or in a [nested] region, seen
-   through [map] / [where]) also gets one slot per scalar of every embedded
-   codec and one [<path>_present] flag per optional, at any depth, each named by
-   its path: the field names from the entrypoint down, joined with underscores,
-   the names [Wire_ocaml.outputs] gives a fold's outputs. The embedded structs and
-   the optional casetypes over them take the [ctx] parameter, and their fields
-   call the entrypoint's setters with the slot's index, exactly as the
-   entrypoint's own fields do. A codec reached inside an array, a repeat or a
-   casetype body is not flattened: it keeps its own scope and is validated, its
-   fields are not extracted. An optional integer or float of an embedded codec,
-   under [map] or [enum] or bare, has a slot after its flag. A sub-codec the
-   visitor flattens has no slot of its own; every other field of an embedded
-   codec has one, as a field of the entrypoint does, and a byte span, a DER or
-   CBOR region, an array, a repeat or a casetype holds its position in the
-   input ([setter_call]).
-
-   The validator writes a slot only for what it parses: a presence flag is
-   written on every validation, 1 or 0, but the fields under an absent optional
-   are not written at all and keep the value the caller gave the visitor. 3D gives
-   a literal no big-endian type ([(UINT16BE) 0] is a [UINT16]), so the
-   validator cannot pass a zero to a big-endian setter. Initialising the visitor
-   to zero before each validation, as the generated stubs do, makes them read 0,
-   the value a fold of [Wire_ocaml] gives an absent field. *)
+(* A codec inside an array, a repeat or a casetype body is validated in its
+   own scope, not flattened. The fields under an absent optional are not
+   written, since 3D gives a literal no big-endian type to pass to a
+   big-endian setter: the stubs zero the visitor before each validation. *)
 
 type slot = {
   member : string;
@@ -265,8 +205,7 @@ let new_slot ?field w name typ ~bytes =
   w.slots := { member = name; field; index = i; typ; bytes } :: !(w.slots);
   i
 
-(* How many fields a struct has in 3D: consecutive bitfields packed into one
-   word are one, as in [coalesced_wire_size]. *)
+(* Consecutive bitfields packed into one word count once. *)
 let projected_field_count fields =
   let count, _ =
     List.fold_left
@@ -285,19 +224,13 @@ let projected_field_count fields =
   in
   count
 
-(* EverParse reads a struct of one field as that field, and then refuses a
-   field of that struct's type that carries an action when the struct's field
-   carries one too ("this field cannot be read because it has multiple
-   actions"). Such a codec is flattened only where its field carries no
-   action of its own: under an optional or in a sized region, or as a nested
-   field with no user action. *)
+(* EverParse reads a struct of one field as that field, and refuses two
+   actions on it, so such a codec is flattened only where its field carries no
+   action ([direct_ok]). *)
 let flattens ~direct_ok (c : Types.struct_) =
   direct_ok || projected_field_count c.fields > 1
 
-(* Whether a field's type embeds a codec on a path the visitor flattens.
-   [direct_ok] says whether a codec directly at this position may be
-   flattened (see [flattens]). A DER or CBOR codec is a byte region to 3D,
-   with no field of its own to flatten. *)
+(* A DER or CBOR codec is a byte region to 3D, with no field to flatten. *)
 let rec embeds : type a. direct_ok:bool -> a Types.typ -> bool =
  fun ~direct_ok -> function
   | Types.Codec { codec_struct; _ } ->
@@ -310,9 +243,8 @@ let rec embeds : type a. direct_ok:bool -> a Types.typ -> bool =
   | Types.Where { inner; _ } -> embeds ~direct_ok inner
   | _ -> false
 
-(* Every codec a type reaches, flattened or not, counted by name. A codec
-   reached more than once is renamed per path when it is flattened, since each
-   copy calls the setters with its own indices. *)
+(* A codec reached more than once is renamed per path when it is flattened,
+   since each copy calls the setters with its own indices. *)
 let rec count_codecs : type a. (string, int) Hashtbl.t -> a Types.typ -> unit =
  fun uses -> function
   | Types.Codec { codec_name; codec_struct; _ } ->
@@ -342,8 +274,6 @@ let presence_call w idx present =
     ( w.schema ^ "SetU8",
       [ "ctx"; Fmt.str "(UINT32) %d" idx; Fmt.str "%a" Types.pp_expr value ] )
 
-(* A scalar a setter takes by value, seen through [map] and [enum]: a
-   whole-byte integer or a float. *)
 let rec boxable : type a. a Types.typ -> bool = function
   | Types.Uint8 | Types.Uint16 _ | Types.Uint32 _ | Types.Uint64 _ -> true
   | Types.Int8 | Types.Int16 _ | Types.Int32 _ | Types.Int64 _ -> true
@@ -352,10 +282,8 @@ let rec boxable : type a. a Types.typ -> bool = function
   | Types.Enum { base; _ } -> boxable base
   | _ -> false
 
-(* The scalar [t] of the optional field at [path] as a codec of that one
-   field, whose setter fills the slot [path]. 3D reads an optional scalar as a
-   byte region, which no action can read; a region of this codec parses its
-   field, and so sets it, where the optional is present. *)
+(* 3D reads an optional scalar as a byte region, which no action can read, so
+   the scalar is boxed in a one-field codec whose field sets the slot. *)
 let boxed : type a. walk -> path:string -> a Types.typ -> a Types.typ =
  fun w ~path t ->
   let idx = new_slot w path (Types.Pack_typ t) ~bytes:false in
@@ -408,10 +336,9 @@ let absent : type a. a Types.typ -> bool = function
       true
   | _ -> false
 
-(* A field of an embedded codec has no slot of its own where other slots stand
-   for it: those of the codec it flattens, or of the scalar its optional
-   holds. Nor has a field absent in every record ([~present:false]), whose
-   value 3D never reads. *)
+(* An embedded field has no slot of its own where the slots of the codec it
+   flattens or of its boxed scalar stand for it, nor when it is always
+   absent. *)
 let own_slot : type a.
     walk ->
     top:bool ->
@@ -444,10 +371,6 @@ let presence_slot : type a.
       [ presence_call w idx present ]
   | _ -> []
 
-(* One field of the entrypoint ([top]) or of an embedded codec at [prefix],
-   whose actions bind the position variable [pos]: its own slot, its presence flag, then
-   the slot of the scalar an embedded optional holds, or the slots of the codecs
-   it embeds, threaded through its type. *)
 let rec flatten_field w ~top ~nested ~prefix ~pos (Types.Field f as field) =
   match f.field_name with
   | None -> field
@@ -502,9 +425,6 @@ and thread : type a.
       Types.Where { x with inner = thread w ~direct_ok ~path x.inner }
   | t -> t
 
-(* The entrypoint's fields with their setter calls, and the visitor's slots in
-   index order. Every named field of the entrypoint has a setter, so a codec
-   directly in one flattens only if [flattens] allows it. *)
 let flatten schema (s : Types.struct_) =
   let nested =
     List.exists
@@ -521,10 +441,7 @@ let flatten schema (s : Types.struct_) =
       s.fields
   in
   let slots = List.rev !(w.slots) in
-  (* A path can spell a field's own name ([ip_src] beside [ip.src]): the later
-     member takes the first free [ip_src_2], [ip_src_3], ... Spellings that
-     differ but fold alike are two members, whose macros [Wire_3d] names
-     apart. *)
+  (* A path can spell a field's own name ([ip_src] beside [ip.src]). *)
   let members =
     List.filter_map Fun.id
       (Names.apart Fun.id (List.map (fun sl -> Some sl.member) slots))
@@ -554,19 +471,10 @@ let collect_extern_setters schema_name slots =
       end)
     slots
 
-(* For each [Byte_array_where] field in [s], synthesise a 1-byte struct that
-   names the element [elt_var] and applies [cond] as a field constraint.
-   3D's syntax does not allow per-element refinement on the byte-size array
-   itself, so we lift the refinement into a wrapper struct and reference it
-   from the parent field. The naming convention shared with
-   [Types.synth_name_of_elt_var] keeps the field rendering and the typedef
-   name in sync without threading state. *)
+(* 3D has no refinement on the elements of a byte array, so each refined span
+   reads a one-byte struct refined by [cond], named by
+   [Types.synth_name_of_elt_var]. *)
 let refined_byte_typedefs (s : Types.struct_) : Types.decl list =
-  (* The refined-byte element a field needs synthesised, if any: an explicit
-     [byte_array_where], or an [array] / [repeat] whose 1-byte element carries a
-     lookup index bound (which projects the same way). Look through the
-     transparent wrappers a field can put it under (a statically-present
-     [optional], [map] / [where]) so the typedef is still emitted. *)
   let rec synth_of_typ : type a.
       a Types.typ -> (string * bool Types.expr) option = function
     | Types.Byte_array_where { elt_var; cond; _ } -> Some (elt_var, cond)
@@ -580,8 +488,6 @@ let refined_byte_typedefs (s : Types.struct_) : Types.decl list =
     | _ -> None
   in
   let synth_of (Types.Field f) = synth_of_typ f.field_typ in
-  (* Equal index bounds share one synthesised typedef, so emit each name once;
-     two different conditions under one name are refused. *)
   let seen = Hashtbl.create 8 in
   List.filter_map
     (fun field ->
@@ -598,10 +504,6 @@ let refined_byte_typedefs (s : Types.struct_) : Types.decl list =
       | None -> None)
     s.fields
 
-(* A statically-absent optional ([~present:false]) contributes no bytes: its
-   inner is never parsed. Project it as a [unit] field, the 0-byte form
-   [Wire.empty] uses and EverParse verifies. (A statically-present optional is
-   handled transparently elsewhere; only the absent case needs this rewrite.) *)
 let rewrite_absent_optional (Types.Field f) =
   match f.field_typ with
   | Types.Optional { present = Types.Bool false; _ }
@@ -609,18 +511,13 @@ let rewrite_absent_optional (Types.Field f) =
       Types.Field { f with field_typ = Types.Unit; constraint_ = None }
   | _ -> Types.Field f
 
-(* The FFI declarations, and whether embedded codecs were flattened into the
-   visitor: their structs then name [WireCtx] and the setters, which must be
-   declared ahead of them. *)
+(* The flag says whether a flattened struct names [WireCtx] and the setters,
+   which are then declared first. *)
 let ffi_decls (s : Types.struct_) : bool * Types.decl list =
-  (* Extern declarations for the callback mechanism *)
   let ctx_decl = Types.typedef ~extern_:true ctx_struct in
-  (* Indices follow the ORIGINAL declaration order. The idx baked into each
-     Extern_call is preserved through the bit-group reorder the 3D printer
-     applies ([Types.pp_struct]), so WireSet callbacks still populate the
-     original field slot. The fields are flattened before an absent optional
-     becomes [unit], as [visitor_fields] flattens them, so that the setters
-     declared here are the ones the visitor defines. *)
+  (* The slot indices are those of the declaration order, which the printer's
+     bitfield reorder keeps. Flattening before [rewrite_absent_optional], as
+     [visitor_fields] does, declares the setters the visitor defines. *)
   let nested, parse_fields, slots = flatten s.name s in
   let parse_fields = List.map rewrite_absent_optional parse_fields in
   let parse_struct =
@@ -632,13 +529,7 @@ let ffi_decls (s : Types.struct_) : bool * Types.decl list =
   let refined_decls = refined_byte_typedefs s in
   (nested, [ ctx_decl ] @ extern_decls @ refined_decls @ [ parse_decl ])
 
-(* Documentation / pure-validator projection: the same structural 3D as
-   [ffi_decls] but without the FFI scaffolding. No [WireCtx] extern, no
-   [WireSet*] setters, no extraction action injected on each field. Keeps the
-   struct, bitfields, [where] clause, refined-byte typedefs, enums, and
-   casetypes -- everything that describes the wire format. Reads as a protocol
-   spec, and 3d.exe still compiles it to a real (validator-only) C parser with
-   no FFI. *)
+(* [ffi_decls] without [WireCtx], the setters and their actions. *)
 let standalone_decls ?doc (s : Types.struct_) : Types.decl list =
   let s = { s with fields = List.map rewrite_absent_optional s.fields } in
   let parse_struct =
@@ -646,11 +537,8 @@ let standalone_decls ?doc (s : Types.struct_) : Types.decl list =
   in
   refined_byte_typedefs s @ [ Types.typedef ?doc ~entrypoint:true parse_struct ]
 
-(* Byte size of a struct after bitfield coalescing, mirroring Codec.compile_bits'
-   logic: consecutive same-base, same-bit_order bitfields pack into one base
-   word if their widths sum within the word; they roll over to a new base word
-   otherwise. Matches what EverParse's validator actually consumes. Returns
-   [None] for schemas with variable-size fields. *)
+(* Consecutive bitfields of one base and bit order share a word while their
+   widths fit in it. *)
 let coalesced_wire_size fields =
   let exception Bail in
   let close_bit_group total = function
@@ -684,17 +572,14 @@ let coalesced_wire_size fields =
   with Bail -> None
 
 let ffi_of_struct (s : Types.struct_) : t =
-  (* Split string-tagged casetype fields up-front so [source] and
-     [ffi_decls] see the same field list. Downstream codegen
-     (visitor fields, stubs) walks [source] to expose every named field --
-     it must include the synthesised body field of each casetype. *)
+  (* [source] and [ffi_decls] see the same fields, the split body included,
+     since the visitor and the stubs walk [source]. *)
   let s = Types.split_string_casetype_fields s in
   let name = Types.struct_name s in
   let wire_size = coalesced_wire_size s.fields in
   let nested, decls = ffi_decls s in
   let m = Types.module_ decls in
-  (* [Types.module_] declares the sub-codecs and casetypes ahead of every
-     declaration; flattened ones take [ctx] and call the setters, so those go
+  (* Flattened sub-codecs take [ctx] and call the setters, so those go
      first. *)
   let m =
     if not nested then m
@@ -706,12 +591,8 @@ let ffi_of_struct (s : Types.struct_) : t =
       let ffi, rest = List.partition is_ffi m.decls in
       { m with decls = ffi @ rest }
   in
-  (* [schema] is the authoritative projectability gate: a constraint with no 3D
-     projection (a [field_pos], a subtraction or multiplication over a field) is
-     rejected here, when the codec is projected, rather than slipping through to
-     an unguarded [to_3d] later. The rejection lives in the renderer, so validate
-     by rendering once; [pp_struct] resets its counters, so this does not affect
-     a subsequent render. *)
+  (* The printer refuses what has no 3D projection, so rendering once refuses
+     it when the codec is projected. *)
   ignore (Types.to_3d m : string);
   { name; module_ = m; wire_size; source = Some s }
 
@@ -720,18 +601,11 @@ let standalone_of_struct ?doc (s : Types.struct_) : t =
   let name = Types.struct_name s in
   let wire_size = coalesced_wire_size s.fields in
   let m = Types.module_ (standalone_decls ?doc s) in
-  (* Authoritative projectability gate, as in [ffi_of_struct]; the doc
-     projection renders enums as named types. *)
   ignore (Types.to_3d ~enum_as_type:true m : string);
   { name; module_ = m; wire_size; source = Some s }
 
 type mode = [ `Ffi | `Standalone ]
 
-(* [`Ffi] emits the [WireCtx] extern plus a per-field setter callback, so the
-   generated C validator is callable from OCaml and extracts fields through the
-   visitor (the bridge used by benchmarks and differential testing). [`Standalone]
-   emits a clean [.3d] with no FFI scaffolding, which EverParse compiles to a
-   standalone verified C parser; it also reads as a protocol specification. *)
 let project : type r. ?mode:mode -> r Codec.t -> t =
  fun ?(mode = `Standalone) codec ->
   match mode with
@@ -742,10 +616,7 @@ let project : type r. ?mode:mode -> r Codec.t -> t =
 let ascii_letter c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 let ascii_digit c = c >= '0' && c <= '9'
 
-(* Even with an extension, these basenames name devices rather than ordinary
-   files on Windows. Reject them case-insensitively so generated sources remain
-   portable and a checkout cannot behave differently from the machine that
-   produced it. *)
+(* Windows reads these names as devices, whatever their case or extension. *)
 let reserved_device_name name =
   let name = String.uppercase_ascii name in
   match name with
@@ -794,9 +665,6 @@ type visitor_field = {
   val_c_type : string;
 }
 
-(* A member holds what its setter is passed: a value as wide as the integer
-   under any [map], [where], [enum] or optional, or the 32-bit offset
-   [<Name>SetBytes] hands out. *)
 let visitor_field (s : t) sl =
   let setter = slot_setter s.name sl in
   let (Types.Pack_typ val_typ) = setter.val_typ in
@@ -865,25 +733,15 @@ let write_ffi ~outdir schemas =
     (fun (s, file) -> Types.to_3d_file (Filename.concat outdir file) s.module_)
     outputs
 
-(* The entrypoint marker and the doc comment say how a typedef is used, not what
-   it is: the same struct projects with [entrypoint] set when it is packed as a
-   codec of its own and clear when it is reached through another codec's field,
-   and only the codec-derived projection carries the doc. Strip both before
-   comparing, so a sub-codec shared between a packed codec and its parent is one
-   declaration rather than a conflict. [output] and [extern_] stay in: they
-   change what the declaration is, not what it is for. *)
+(* [entrypoint] and [doc] say how a typedef is used, not what it is: a
+   sub-codec packed on its own and reached through a field is one
+   declaration. *)
 let decl_shape = function
   | Types.Typedef t -> Types.Typedef { t with entrypoint = false; doc = None }
   | d -> d
 
-(* Identity of a declaration for merge purposes: the 3D its shape renders to on
-   its own. [Types.decl] holds closures (codec and map encode/decode pairs), so
-   polymorphic equality raises on it, and the rendered text is exactly what the
-   merged file would say about the type. Rendering is deterministic: its only
-   render-time global, the anonymous-field counter, is reset per struct.
-   A declaration with no 3D projection raises the same message every time, so
-   two identical ones still compare equal and the projection error surfaces at
-   emit time as before, not as a spurious collision. *)
+(* A [decl] holds closures, so two are compared by the 3D they print. One
+   that does not print compares by its error, which [write] raises. *)
 let decl_identity d =
   match Types.to_3d ~enum_as_type:true (Types.module_ [ decl_shape d ]) with
   | text -> Ok text
@@ -895,11 +753,8 @@ let decl_name = function
   | Types.Define { name; _ } | Types.Extern_fn { name; _ } -> Some name
   | _ -> None
 
-(* The entrypoint marker and the doc comment a merged typedef should end up
-   with: the union over every copy of it. A sub-codec that one schema packs as
-   its own codec and another reaches through a field is declared once, and this
-   is what keeps that one declaration's validator and prose whichever schema
-   happened to contribute it first. *)
+(* A merged typedef is an entrypoint if any copy is, with the first doc any
+   copy has. *)
 let typedef_roles (ts : t list) =
   let roles = Hashtbl.create 16 in
   let note d =
@@ -924,13 +779,8 @@ let with_role roles d =
       Types.Typedef { t with entrypoint; doc }
   | _ -> d
 
-(* Merge several clean (doc) schemas into one module: union their decls, keeping
-   the first definition of each named typedef / enum / casetype so a type shared
-   across codecs (a common enum, a refined-byte element) is emitted once.
-   Dependency order survives because each input module already lists a type
-   before the typedef that uses it, and the shared type keeps its first slot.
-   Two schemas declaring different types under one name cannot both be honoured
-   by a single merged spec, so that is rejected rather than resolved silently. *)
+(* A shared declaration keeps its first place, which is before every use since
+   each module declares a type before its uses. *)
 let merge ~name (ts : t list) : t =
   let seen = Hashtbl.create 16 in
   let roles = typedef_roles ts in
@@ -969,15 +819,10 @@ let write_standalone ~outdir ~name (ts : t list) =
     (Filename.concat outdir (String.capitalize_ascii name ^ ".3d"))
     (merge ~name ts).module_
 
-(* [`Ffi] writes one [.3d] per schema (file name from each schema).
-   [`Standalone name] merges the schemas into one [<name>.3d] so a protocol
-   family reads as a single spec. *)
 let write ~mode ~outdir (ts : t list) =
   match mode with
   | `Ffi -> write_ffi ~outdir ts
   | `Standalone name -> write_standalone ~outdir ~name ts
-
-(* Public C-facing types *)
 
 type struct_ = Types.struct_
 type decl = Types.decl
@@ -1032,11 +877,7 @@ module Raw = struct
 
   type ocaml_kind = Int | Int64 | Float32 | Float64 | Offset
 
-  (* What the visitor member of a field holds ([visitor_field]): the value of
-     a scalar its setter takes, or the position in the input of a field
-     [<Name>SetBytes] is passed ([is_byte_field]). A field of any other type
-     has a [uint32_t] member ([Types.c_type_of]), read as an [Offset]. No
-     wildcard, so that a new type has to be placed by hand. *)
+  (* No wildcard, so that a new type is placed by hand. *)
   let rec ocaml_kind : type a. a Types.typ -> ocaml_kind =
    fun t ->
     if is_byte_field t then Offset
@@ -1059,9 +900,7 @@ module Raw = struct
       | Cbor _ ->
           Offset
 
-  (* A field absent in every record projects to a [unit] 3D never parses
-     ([rewrite_absent_optional]), so the visitor has no member for it
-     ([own_slot]) and it has no kind. *)
+  (* An always-absent field has no visitor member. *)
   let field_kinds (s : Types.struct_) =
     List.filter_map
       (fun (Types.Field f) ->

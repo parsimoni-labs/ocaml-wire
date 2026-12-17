@@ -119,5 +119,4 @@ type ipv6 = {
 (** An address is four 32-bit words, the most significant first. *)
 
 val ipv6 : ipv6 Codec.t
-(** [ipv6] is the fixed IPv6 header (RFC 8200), the layout of nox-ip's
-    [Ip.V6.Header.codec]. *)
+(** [ipv6] is the fixed IPv6 header (RFC 8200). *)

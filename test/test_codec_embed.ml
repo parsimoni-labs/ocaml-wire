@@ -1,13 +1,10 @@
-(* Tests for codec.ml: embedded sub-codecs. *)
-
 open Wire
 open Test_helpers
 
-(* -- Nested: Codec typ: embed a sub-codec as a field --
-   [inner] / [outer] / [inner_codec] / [outer_codec] live in {!Test_helpers}. *)
+(* A sub-codec embedded as a field. [inner], [outer] and their codecs are in
+   {!Test_helpers}. *)
 
 let test_codec_embed_decode () =
-  (* header(1) + tag(1) + value(2) + trailer(1) = 5 bytes *)
   let buf = Bytes.create 5 in
   Bytes.set_uint8 buf 0 0xAA;
   Bytes.set_uint8 buf 1 0x42;
@@ -93,8 +90,8 @@ let bf_outer_codec =
 let test_codec_embed_bitfield () =
   let buf = Bytes.create 4 in
   Bytes.set_uint16_be buf 0 0x1234;
-  (* Default [bit_order = Msb_first]: version (first declared) at top nibble,
-     flags at bottom nibble. version=0xA, flags=0x5 -> byte = 0xA5. *)
+  (* With the default [Msb_first], version 0xA is the top nibble and flags 0x5
+     the bottom one. *)
   Bytes.set_uint8 buf 2 0xA5;
   Bytes.set_uint8 buf 3 0xFF;
   let r = decode_ok (Codec.decode bf_outer_codec buf ~off:0) in
@@ -103,11 +100,10 @@ let test_codec_embed_bitfield () =
   Alcotest.(check int) "flags" 0x5 r.bf.flags;
   Alcotest.(check int) "checksum" 0xFF (UInt8.to_int r.checksum)
 
-(* Two levels of nesting --
-   [l0] / [l1] / [l2] and their codecs live in {!Test_helpers}. *)
+(* Two levels of nesting: [l0], [l1], [l2] and their codecs are in
+   {!Test_helpers}. *)
 
 let test_codec_embed_nested () =
-  (* l2(1) + l1_y(2) + z(1) = 4 bytes *)
   let buf = Bytes.create 4 in
   Bytes.set_uint8 buf 0 0x42;
   Bytes.set_uint16_be buf 1 0xABCD;
@@ -137,9 +133,8 @@ let test_codec_embed_nested_roundtrip () =
     (UInt16.to_int decoded.inner.y);
   Alcotest.(check int) "l0.z" (UInt8.to_int original.z) (UInt8.to_int decoded.z)
 
-(* Sub-codec field name shadowing: parent has its own field with same name as
-   a sub-codec field. The parent's name should win for parent-scope expressions
-   defined after the parent field. *)
+(* A field of the parent named as a field of its sub-codec is the one the
+   parent's later expressions read. *)
 
 type shadow_inner = { si_x : UInt8.t }
 
@@ -166,12 +161,9 @@ let shadow_outer_codec =
       ]
 
 let test_codec_field_shadow () =
-  (* inner.shared=5, parent.shared=3 -> data should be 3 bytes (parent wins) *)
   let buf = Bytes.create 5 in
   Bytes.set_uint8 buf 0 5;
-  (* inner.shared *)
   Bytes.set_uint8 buf 1 3;
-  (* parent.shared *)
   Bytes.blit_string "ABC" 0 buf 2 3;
   let r = decode_ok (Codec.decode shadow_outer_codec buf ~off:0) in
   Alcotest.(check int) "inner.shared" 5 (UInt8.to_int r.inner.si_x);
@@ -249,11 +241,10 @@ let test_codec_embed_tail () =
       "ok ";
     ]
 
-(* 3D does not see a sub-codec's fields from the struct that embeds it: an
-   expression of the enclosing codec naming one, in a constraint, an action,
-   a size, a presence condition or the [where] clause, has no projection
-   (3d.exe: "Variable x8 not found"), so the codec is refused when it is
-   built. A field of the codec's own that shadows the name still builds. *)
+(* 3D does not see a sub-codec's fields from the struct that embeds it, so an
+   expression of the enclosing codec that names one is refused when the codec
+   is built, wherever it appears. A field of the codec's own with that name
+   still builds. *)
 let test_sub_codec_field_out_of_scope () =
   let x8 = Field.v "x8" uint8 in
   let sub = Codec.v "SubX8" Fun.id Codec.[ x8 $ Fun.id ] in
