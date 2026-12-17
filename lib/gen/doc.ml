@@ -174,9 +174,12 @@ let describe (t : Target.t) ~name ~maps f =
 let fields (plan : Plan.t) =
   List.concat_map (function Prefix (fs, _) -> fs | _ -> []) plan.nodes
 
-(* What the code of [t] needs to build. *)
-let needs (t : Target.t) =
-  if t.rustdoc then "needs nothing but `core`" else "links [wire.runtime] only"
+(* What the code of [t] needs to build, with [lists] where an accessor
+   answers a list. *)
+let needs ?(lists = false) (t : Target.t) =
+  if not t.rustdoc then "links [wire.runtime] only"
+  else if lists then "needs `core`, and `alloc` for its lists"
+  else "needs nothing but `core`"
 
 (* The list of [items] in [t]'s markup. *)
 let list (t : Target.t) items =
@@ -206,6 +209,14 @@ let rec has_bits nodes =
           has_bits ns
       | Act a -> is_bits a.field
       | Span _ | Test _ | Tail _ -> false)
+    nodes
+
+let rec has_elems nodes =
+  List.exists
+    (function
+      | Elems _ -> true
+      | Gate (_, _, _, ns) | Region (_, _, ns) -> has_elems ns
+      | Prefix _ | Act _ | Span _ | Test _ | Tail _ -> false)
     nodes
 
 let modl (t : Target.t) ~codec ~record ~maps ~walk = function
@@ -244,6 +255,9 @@ let modl (t : Target.t) ~codec ~record ~maps ~walk = function
             " Bits are numbered from 0, the least significant."
         | _ -> ""
       in
+      let lists =
+        match walk with Some (w : Plan.t) -> has_elems w.nodes | None -> false
+      in
       Fmt.str
         "%s records.\n\n\
          The records of %s, checked, decoded and encoded as the codec does, \
@@ -252,7 +266,7 @@ let modl (t : Target.t) ~codec ~record ~maps ~walk = function
          encoder of whole records.%s A check, a decoder or an accessor never \
          %s on bad input: a check or a decoder answers its error as %s, the \
          one %s answers for the codec."
-        record (code t codec) (needs t) bits
+        record (code t codec) (needs ~lists t) bits
         (if t.rustdoc then "panics" else "raises")
         (if t.rustdoc then "an [`Error`]" else "a {!Wire_runtime.Error.t}")
         (code t "Wire.View.check")

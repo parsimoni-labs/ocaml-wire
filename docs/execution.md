@@ -1,4 +1,4 @@
-# How a codec runs
+# Codec execution
 
 A codec is compiled on its first use into a plan for one record in a
 buffer. Domains that use a new codec at the same time may each compile it:
@@ -34,12 +34,12 @@ a prefix of them.
    constraint, an action or the `where` clause uses it, and a comparison of a
    field with a literal or another field is tested directly. On a target
    whose `int` holds 63 bits, the tests of fields that one 8-byte word of the
-   frame holds are one test of that word: exact values anywhere in it, and a
-   range below them, whose subtraction cannot borrow from them unless it
-   fails, so the IPv4 version and header length are one range test, and the
-   TCP gate of IPv4 one masked comparison. Any other field runs its general
+   frame holds are one test of that word. Exact values may lie anywhere in
+   it and a range below them, since the range's subtraction cannot borrow
+   from them unless it fails. The IPv4 version and header length are
+   therefore one range test, and the TCP gate of IPv4 one masked comparison. Any other field runs its general
    validator, so the choice is made field by field.
-3. **Read.** Build the value. A field at a fixed offset inside `min_size` is
+3. **Read.** The read builds the value. A field at a fixed offset inside `min_size` is
    read with no bounds check; any other field is read with one. A size that
    reads an output parameter gets the value the check pass left, which is the
    one the check used when every field that assigns an output parameter comes
@@ -47,8 +47,8 @@ a prefix of them.
    caller's values and each sub-codec checks itself where it is read.
 
 `View.check` runs the frame and the checks and answers the error `decode`
-answers for the same bytes, or the view of the record: its buffer, codec,
-offset and parameters. `encode` writes the fields and, when the codec has
+answers for the same bytes, or the view of the record, which holds its
+buffer, codec, offset and parameters. `encode` writes the fields and, when the codec has
 constraints, runs the checks on what it wrote. On a target whose `int` holds
 63 bits, a record of at most 7 bytes whose fields are all big-endian
 integers and bitfields is put together in one `int`, a getter call and a few
@@ -74,13 +74,12 @@ definition it binds, so the field reads its place in this codec, and a field
 the codec does not hold raises `Invalid_argument`. A type-level brand per
 codec, `('c, 'r) Codec.t`, would refuse the misuse when the program is
 compiled, and makes every codec be named before its views are used. The case
-arises in tests only: read from the 279 `.cmt` files of
-`dune build` at `ed6be0fc`, 488 of the 821 applications of `Codec.v` fall in
-65 groups of two or more codecs of one record type, all in test/ and fuzz/
-or sharing a tuple type with a test (scripts/fstar-gen/proved.ml,
-bench/rust/headers.ml); no file of examples/, bench/, lib/ or scripts/ holds
-two codecs of one record type, and the 34 codecs of examples/ have 34 record
-types. A codec `Codec.rename` makes keeps the id and the layout of its
+arises in tests only. In the 279 `.cmt` files of `dune build` at `ed6be0fc`,
+488 of the 821 applications of `Codec.v` fall in 65 groups of two or more
+codecs of one record type. All of them are in test/ and fuzz/ or share a
+tuple type with a test (scripts/fstar-gen/proved.ml, bench/rust/headers.ml).
+No file of examples/, bench/, lib/ or scripts/ holds two codecs of one record
+type, and the 34 codecs of examples/ have 34 record types. A codec `Codec.rename` makes keeps the id and the layout of its
 source, so its fields and views agree.
 
 `View.fold` hands `f` a field under an absent optional layer as `None`, so
@@ -109,30 +108,31 @@ The `Some` costs about one instruction per packet over a zero on OCaml 5.4.1
 and none on OxCaml.
 
 A codec of variable size, or one whose checks are more than word tests, is
-checked by its walk in check mode: the same plan as the walk that decodes
-it, the same frame, tests, spans, gates and regions in field order, with no
-value built and no field read but those a check, a size or a gate reads.
-`View.sub` then reaches a sub-record of a view without checking it again:
-the walk of the record around it finds where it starts, or that its gate
-leaves it absent, and `sub` tests only that the sub-record's frame lies in
-the buffer, so its fields read in place as those of any view. The walk goes
+checked by its walk in check mode. That walk runs the plan of the walk that
+decodes it, with the same frame, tests, spans, gates and regions in field
+order, but builds no value and reads only the fields a check, a size or a
+gate reads. `View.sub` then reaches a sub-record of a view without checking
+it again. The walk of the record around it finds where the sub-record
+starts, or that its gate leaves it absent, and `sub` tests only that the
+sub-record's frame lies in the buffer, so its fields read in place as those
+of any view. The walk goes
 past a span or a region by its size, with no test of its bounds, which the
 check made, and walks only a sub-codec that measures itself. A record whose
 bytes changed after its check can move a sub-record, never out of the
 buffer: a negative size refuses it, and a sum past `max_int` is `max_int`.
 
-A view answers for the bytes its check accepted, which is the contract of
-an EverParse validator too: `View.get`, `View.sub` and `View.fold`, and the
-accessors of a generated view, read what `decode` of the window reads. A
+A view answers for the bytes its check accepted, as an EverParse validator
+does. `View.get`, `View.sub` and `View.fold`, and the accessors of a
+generated view, read what `decode` of the window reads. A
 caller that writes those bytes other than through a setter checks them again
 before reading; until then a read stays in the buffer, and nothing more is
 promised of what it answers.
 
 The window is the `len` bytes the check was given at its offset, or the rest
 of the buffer; the frame of an index or the slot of a fold for `View.fold`.
-`View.sub` gives the view of a record a sized region holds the end of that
-region, never the end of the view around it, and answers no record whose
-frame does not lie there. A field that takes the rest of its bytes ends
+`View.sub` gives the view of a record that a sized region holds the end of
+that region as its window, and answers no record whose frame does not lie
+there. A field that takes the rest of its bytes ends
 where its window does, whatever bytes follow it in the buffer. A field at a
 constant offset in the frame is read with no test, since the check found
 the frame in the window.
@@ -145,8 +145,8 @@ codec is built, so no input can break it.
 - **Unchecked reads stay in the frame.** A read without a bounds check is
   created only for a field whose offset and width are constants of the
   schema, with `0 <= offset` and `offset + width <= min_size` at the point
-  the field is added (`Codec_repr.field_read`), and a view is made only of
-  a record whose frame lies in the buffer (`View.check`, `View.sub`).
+  the field is added (`Codec_repr.field_read`). A view is made only of a
+  record whose frame lies in the buffer (`View.check`, `View.sub`).
 - **The frame only grows.** `min_size` never decreases as fields are added,
   and never exceeds `Sys.max_string_length`, so the frame check cannot
   overflow (`Codec_seal.add_min_size`). A codec whose fields, sub-codecs
@@ -180,16 +180,17 @@ codec is built, so no input can break it.
   generated views and through `View` alike, so a generated view still
   reads a field that is not optional with no allocation.
   `View.get` answers a field whose bytes no longer decode the same way, with
-  the zero of its type, which every type has: the first case of a casetype
-  or a union, a sub-record each of whose fields holds its zero, the zero of
-  an ASN.1 or CBOR component, a lookup's first entry. It is the default
+  the zero of its type, and every type has a zero. The zero of a casetype or a
+  union is its first case, that of a sub-record holds the zero of each
+  field, and that of a lookup is its first entry, as an ASN.1 or CBOR
+  component has its own zero. It is the default
   instance Protocol Buffers and Cap'n Proto readers answer for a message
   they cannot read, and it keeps one read, `View.get : 'r t -> ('a, 'r)
   Codec.field -> 'a`, where an error would need a second, result-returning
   read of every field. The read decides it on the error a bounded read or a
   check raises, never on an exception of the standard library. A map's
-  decode is the program's: the read hands it the value the bytes hold, or
-  the zero of its wire type, and what it raises on them reaches the
+  decode is the caller's code. The read hands it the value the bytes hold,
+  or the zero of its wire type, and what it raises on them reaches the
   caller.
   `View.sub`, and the generated `sub_<field>` of a field that holds a
   record, refuse a sub-record those bytes move.
@@ -209,26 +210,28 @@ exception instead of reading past the buffer.
 ## Generated code
 
 `Wire_ocaml` writes a codec out as OCaml with the same three phases. It reads
-the codec once into a plan: runs of fields at constant offsets (prefixes),
-spans whose size an expression gives, optional fields (gates), sized windows
-(regions) and where clauses, in the order the codec checks them, over
-variables unique in the plan. One walk over the plan writes every function
-that checks a record: `check`, the decoders and `refused`, the function
-that finds the codec's error, and the folds the module declares
-(`Wire_gen.fold`), for a codec of any shape in scope. One lowering
-(`Wire_gen.Lower`) puts them in one module per codec, whatever its shape, as
-the typed tree `Wire_gen.Ir` that `Print_ocaml` prints: the walks,
-the check and the views of every codec the walk covers, and the members of a
-fixed record of named scalars (its record, decoder and `encode`)
-where the codec is one. The views read the fields, with no second check nor
-second read beside them. A fixed record the walk does not cover, one with a
-field under a map `~maps` names, has views all the same: its `check` is the
-record's validation answering a view, and each accessor reads its field with
-a bounds-checked load at its constant offset, through the map's decoder. A
-field under a map `~maps` does not name is read by the walk as its value on
-the wire, in OCaml and in Rust: the module calls none of the map's
-functions, which are the caller's code, and checks the bound of a `lookup`
-and the cases of `variants` on the wire value, as it checks an enum. One
+the codec once into a plan, over variables unique in the plan. The plan
+holds, in the order the codec checks them, runs of fields at constant
+offsets (prefixes), spans whose size an expression gives, optional fields
+(gates), sized windows (regions) and where clauses. One walk over the plan
+writes every function that checks a record, for a codec of any shape in
+scope. These are `check`, the decoders, `refused` (the function that finds
+the codec's error) and the folds the module declares (`Wire_gen.fold`).
+
+One lowering (`Wire_gen.Lower`) puts them in one module per codec, whatever
+its shape, as the typed tree `Wire_gen.Ir` that `Print_ocaml` prints. The
+module holds the walks, and the check and the views of every codec the walk
+covers. Where the codec is a fixed record of named scalars, it also holds
+that record, its decoder and `encode`. The views read the fields, with no
+second check nor second read beside them. A fixed record the walk does not
+cover, one with a field under a map `~maps` names, has views all the same.
+Its `check` is the record's validation answering a view, and each accessor
+reads its field with a bounds-checked load at its constant offset, through
+the map's decoder. A field under a map `~maps` does not name is read by the
+walk as its value on the wire, in OCaml and in Rust. The module calls none
+of the map's functions, which are the caller's code, and checks the bound of
+a `lookup` and the cases of `variants` on the wire value, as it checks an
+enum. One
 under `bit` is the `bool` the codec decodes, its value tested against zero
 where it is returned, and is written as 1 for `true`, as the codec writes
 it.
@@ -239,10 +242,10 @@ Every failure of `check` answers `-1`, so the order of its tests is not
 seen, and its walk moves the checks of a field that a union dispatches on,
 its enum and a where clause on it, after the dispatch, into each case. There
 the tag is the constant the case fixes, and each check folds to what it
-tests for that tag: ITCH's length check, the length against a chain of ten
-`if`s on the message type, is `length = 36` in the case of an Add Order, the
-enum check is gone, and the branch on the message type is the first test
-after the loads. Only the default case, which no constant fixes, keeps both
+tests for that tag. ITCH's length check compares the length against a chain
+of ten `if`s on the message type, and is `length = 36` in the case of an Add
+Order. The enum check disappears there, and the branch on the message type
+is the first test after the loads. Only the default case, which no constant fixes, keeps both
 checks as the codec states them. The walks that name the failing field keep
 the codec's order.
 
@@ -274,8 +277,8 @@ packet:
 | check/view loop | 326 | 238 | 259 | 174 |
 
 On OxCaml the closure is inlined, and the fold costs what the fused fold with
-a named visitor costs. On stock OCaml 5.4.1 `f` is never inlined: each record
-is an indirect call (`caml_apply29`, 22 arguments through the domain state),
+a named visitor costs. On stock OCaml 5.4.1 `f` is never inlined, so each
+record is an indirect call (`caml_apply29`, 22 arguments through the domain state),
 and the fold takes about twice the instructions. A visitor given a view loses
 fusion on both compilers, so `f` gets the fields.
 
@@ -305,7 +308,7 @@ frames one by one. OCaml polls for signals and other domains once per loop
 iteration, so the unrolled loop polls once per four frames. An iteration
 computes where its four frames start and loads, for each, the fields in its
 leading bytes that choose a nested optional field (the IPv4 protocol of a
-packet stack), before the first frame's checks: on input whose kind varies
+packet stack), before the first frame's checks. On input whose kind varies
 from frame to frame, the branch on that field mispredicts often, and the
 next frame's choice then waits for no load. The loop over frames that hold
 the leading prefixes comes last in the function, where the compiler closes
@@ -319,10 +322,10 @@ from the index, and only the frame's length says which of its bytes may be
 read. Its loop is pipelined one frame deep instead, two frames an iteration.
 Before it walks a frame, it loads the next frame's offset and length, tests
 that the next frame lies in the buffer and holds the bytes the frame loop
-above knows, and if so loads the fields in those bytes that choose an
-optional field: those the frame loop reads ahead, and the fields of the
-leading prefixes too, the Ethernet type and the IPv4 protocol of a packet
-stack, of which OCaml reads only the fields of one byte ahead. A frame
+above knows. If so, it loads the fields in those bytes that choose an
+optional field. These are the fields the frame loop reads ahead, and those
+of the leading prefixes too, such as the Ethernet type and the IPv4
+protocol of a packet stack. OCaml reads ahead only the fields of one byte. A frame
 so tested is walked as the frame loop walks one, knowing those bytes, with
 those fields as variables; any other goes through the walk of one frame. On
 a trace whose kind of packet changes from frame to frame, a mispredicted
@@ -425,7 +428,7 @@ against 81.0 [79.9, 81.0] per packet on `routing_write` and 593.3 [589.2,
 5.4.1, which allocates the record, 168.5 [167.9, 169.2] against 131.4
 [129.7, 134.6], and 1603.8 [1598.2, 1606.7] against 965.0 [961.6, 967.8].
 An OUCH order holds strings and 32-bit fields, so its record is on the heap
-on both compilers: the ITCH loop, which encodes one for 15,270 of 1,000,000
+on both compilers. The ITCH loop, which encodes one for 15,270 of 1,000,000
 messages, counts 208.7 [208.5, 208.9] against 207.2 [207.1, 207.6] per
 message on OxCaml, and 257.3 [256.7, 257.8] against 254.5 [254.2, 255.2] on
 OCaml.
@@ -451,15 +454,15 @@ absent, one module per codec, named after it (`CapturedIPv4` is
 record a field holds kept as a span of a variable for its size, so an
 accessor walks its record's own nodes only. A field at a constant offset
 inside the bytes a view of its record is known to hold, the leading prefix of
-its plan, is one load from the view. Anything else is placed again: the
+its plan, is one load from the view. Anything else is placed again. The
 accessor reads the fields that place it, tests the conditions of the
 optional fields around it, and checks each span not to be negative and each
-read to lie in the buffer, but makes none of the record's own checks, which
+read to lie in the buffer. It makes none of the record's own checks, which
 the check that gave the view made. Bytes written after the check are input
-the accessors read again, and no accessor raises on them: a sub-record they
-move is refused, an optional field they turn off is absent (`None`), and a
-field they move out of the buffer reads as absent too (`None` for an
-optional field, else 0, `false`, an empty slice or string). No read leaves
+the accessors read again, and no accessor raises on them. A sub-record they
+move is refused, and an optional field they turn off is absent (`None`). A
+field they move out of the buffer reads as absent too, `None` for an
+optional field and otherwise 0, `false`, an empty slice or string. No read leaves
 the buffer, and `View.get` answers the same.
 The conditions read their bitfields through the bitfield's word, so that
 tests of bits of one word are one masked test, as in the check; fields that
@@ -474,30 +477,30 @@ its end. The views of a run of optional fields, or of optional fields nested
 inside each other, cost about 130 lines and 750 to 880 words of code per
 field, on either target: a module per level, each accessor walking only
 its record.
-The walk that finds the error is cut the same way: the module of each
-record a field holds has a member `refused buf off room`, which answers
-where the record at `off` ends in the `room` bytes after it, or the first
+The walk that finds the error is cut the same way. The module of each
+record a field holds has a member `refused buf off room`. It answers where
+the record at `off` ends in the `room` bytes after it, or else the first
 error in it with its path from that record. The walk of the record that
 holds it calls it where the record starts and names the error through its
 field, so the error walk grows with the records, not with how deep they
 nest.
-An accessor returns the field's value as the codec decodes it: a 16-bit
+An accessor returns the field's value as the codec decodes it. A 16-bit
 integer is a `UInt16.t`, typed at the accessor's end from the `int` it reads
-by `cast` and the carrier's `int_eq`, which the compilers inline to nothing,
-a 32-bit one a `UInt32.t` through a proof the module binds once where ints
-have more than 32 bits, a bitfield an `int`; a named field of bytes is a
-slice of the buffer or a copy. An integer or a bitfield in the leading prefix
-that no constraint, enum, size, presence or where clause reads also has
-`set_<field>`, one store, or a load and a store of a bitfield's word: no
-check reads the field, so the record still passes its check, which is the
-one-store case of `View.set`. Any other field is written by `encode`.
+by `cast` and the carrier's `int_eq`, which the compilers inline to nothing.
+A 32-bit integer is a `UInt32.t`, through a proof the module binds once
+where ints have more than 32 bits. A bitfield is an `int`. A named field
+of bytes is a slice of the buffer or a copy. An integer or a bitfield in the
+leading prefix that no constraint, enum, size, presence or where clause
+reads also has `set_<field>`. It is one store, or a load and a store of a
+bitfield's word. Since no check reads the field, the record still passes its
+check, as in the one-store case of `View.set`. Any other field is written by `encode`.
 
 A field of 64 bits, an integer or a float, is held as the word its load
-gives, an `int64` (`int64_u` on OxCaml), in every walk: the check's too, which
-holds its other values as `int`, since no `int` holds its values. A
-constraint, a condition or a where clause that reads one is computed on 64
-bits, as unsigned integers, as the codec computes it
-(`Expr_compiler.wide_of`): 3D proves it within 64 bits and types a size as a
+gives, an `int64` (`int64_u` on OxCaml), in every walk, since no `int` holds
+its values. This includes the check's walk, which holds its other values as
+`int`. A constraint, a condition or a where clause that reads one is
+computed on 64 bits, as unsigned integers, as the codec computes it
+(`Expr_compiler.wide_of`). 3D proves it within 64 bits and types a size as a
 32-bit integer, so a size reads one only under a cast 3D proves, and the
 integer is then narrowed with no test. Its accessor answers the codec's
 carrier, `Wire_runtime.UInt64.t`, `int64` or `float`, which is boxed where it
@@ -515,32 +518,33 @@ walks as the `i64` of their bits.
 
 A field that takes the rest of its window (`all_bytes`, `all_zeros`) or ends
 at a zero byte (`zeroterm`, `zeroterm_at_most`) is a node of its own in the
-plan, a tail: the bytes its window has left, all of them, all of them when
-each is zero, or those up to the first that is zero. A `zeroterm_at_most` is
+plan, a tail. A tail takes the bytes its window has left, or those up to
+the first that is zero, and `all_zeros` requires each of them to be zero. A `zeroterm_at_most` is
 such a tail in a region of its size, which it may leave some of, as 3D reads
-it. The walk checks no bound of a tail: the check before one is never left to
-the code after it, so its position lies in the window, and it takes no more
-than the window has left. Its bytes are scanned by `Wire_runtime.Unchecked`'s
-`zeros` and `nul_end`, 8 bytes a load where 8 are left: a word is zero, or
-holds a zero byte exactly when `(w - 0x01..01) land lnot w land 0x80..80` is
-not zero. Its accessor answers a `string`, as `View.get` does, a copy
+it. The walk checks no bound of a tail. The check before a tail is never
+left to the code after it, so its position lies in the window, and it takes
+no more than the window has left. `Wire_runtime.Unchecked`'s `zeros` and
+`nul_end` scan its bytes, one 8-byte load at a time while 8 remain. A word holds a
+zero byte exactly when `(w - 0x01..01) land lnot w land 0x80..80` is not
+zero. Its accessor answers a `string`, as `View.get` does, a copy
 of the bytes up to the end of the view's window or of the region of its
 record around it, and `""` where a byte that must be zero is not, or none is.
 A view of a record that has such a field, or holds a record that has one,
-holds the end of its window beside its buffer and its offset: the `len`
-bytes `check` was given, and, for the view an accessor answers of a record a
-field holds, the end of the region around that record, or else the end its
-own view holds. No accessor reads a byte past that end, so a view reads what
+holds the end of its window beside its buffer and its offset. That end is
+the end of the `len` bytes `check` was given. For the view an accessor
+answers of a record a field holds, it is the end of the region around that
+record, or else the end its own view holds. No accessor reads a byte past that end, so a view reads what
 `decode` of its window gives, whatever bytes follow. A view of any other
 record holds its buffer and its offset alone. In Rust the view borrows the
 bytes of its window, the accessor answers a `&[u8]` of them, and the walk
 scans its slice with `position` and `all`.
 
-An array or a repeat is a node of its own too, its elements: their bytes, a
-span checked as any is (an array's count times the bytes of an element, a
-repeat's budget), and the nodes of one element, its fields at constant
-offsets from the element's start, the arrays of a constant size it holds and
-its where clauses, over variables no node outside reads. The generators read
+An array or a repeat is a node of its own too, which holds its elements.
+Their bytes are a span, checked as any is: an array's count times the bytes
+of an element, or a repeat's budget. The node also holds the nodes of one
+element over variables no node outside reads. These are the element's
+fields at constant offsets from its start, the arrays of a constant size it
+holds and its where clauses. The generators read
 elements of a constant size, which `Wire.array` requires, and refuse a
 repeat of elements of variable size (`zeroterm`, a record of variable size,
 a record holding a repeat its own field sizes, a `casetype`): each element
@@ -552,9 +556,8 @@ two positions that closes over nothing, so neither compiler allocates it and
 OxCaml's check stays `[@zero_alloc]`; it answers at the first element that
 fails. Elements with no check cost the span alone. The accessor answers the
 list `View.get` answers, built from the last element down by a loop of the
-same kind: an element's value in its carrier, a slice or a string of its
-bytes, or for a record the view of its module, which each element is a
-record of. It finds the elements' bytes again, a size not negative and an
+same kind. Each element is its value in its carrier, a slice or a string of
+its bytes, or, for an element that is a record, the view of its module. It finds the elements' bytes again, a size not negative and an
 end inside the buffer, so bytes written after the check give some elements
 of the buffer and no read past it. The values read a record's list through
 its accessor, `encode` refuses a list whose elements do not fill their bytes,
@@ -565,23 +568,23 @@ walk checks the chunks of exactly an element's bytes and the accessor answers
 a `Vec`.
 
 A codec the walk covers whose record is not one of named scalars at
-constant offsets has its values written beside the views (`Lower_values`):
-each record its module holds has a record type and a printer, `of_view`,
-which reads each field through its accessor, and `encode_at ~write`, which
-walks the plan from the values, writing them with `write`, and refuses a
-record whose values break a size, a presence or a check; `size` is the same
-walk with no write. The codec's own adds `decode` and `encode` (and Rust's
+constant offsets has its values written beside the views (`Lower_values`).
+Each record its module holds has a record type and a printer, and `of_view`
+reads each field through its accessor. `encode_at ~write` walks the plan
+from the values, writing them with `write`, and refuses a record whose
+values break a size, a presence or a check. `size` is the same walk with no
+write. The codec's own adds `decode` and `encode` (and Rust's
 `validate`).
 Each optional field of a record is a function of its own in `encode_at` and
 in the walk that finds the error, named with a prime that no accessor's
 name has, so each function stays small. `decode` is the check, then `of_view`; where the check fails,
 `error_at` walks the plan as the codec walks the record and answers the
-codec's error, field path and offset included: the checks of the fields at
-constant offsets of the record decoded (through optional fields and records
-held there) come before its fixed bytes, a record entered at a variable
-offset checks its bitfields before its fixed bytes, a short field is named
-only when it is checked, a short span names the record that holds it, and a
-region is measured first. Each record's check pass calls those of the
+codec's error, field path and offset included. The checks of the fields at
+constant offsets of the record decoded, through optional fields and records
+held there, come before its fixed bytes. A record entered at a variable
+offset checks its bitfields before its fixed bytes. A short field is named
+only when it is checked, and a short span names the record that holds it.
+A region is measured first. Each record's check pass calls those of the
 records it holds, so the code stays linear in them; the views and values of
 a level of nested optional fields cost about 133 lines.
 
@@ -692,15 +695,15 @@ On OCaml, the fold's walks hold each field value as an
 `int`, and on OxCaml every function holds both as `int64_u` but `refused`
 and the members `refused` of the records a field holds. That walk runs
 once, on a record already refused, and allocates the error it answers, so
-it holds both as `int` on every target: written with `int64_u`, the
-error walk of 32 nested optional fields took 6,502 words, 1,795 more than
-on OCaml. A function takes its positions as `int`, and a load
+it holds both as `int` on every target. Written with `int64_u`, the error
+walk of 32 nested optional fields takes 6,502 words, 1,795 more than on
+OCaml. A function takes its positions as `int`, and a load
 answers one, so a walk that holds `int64_u` widens them. The tree drops
-a conversion that changes nothing: a constant converted is the constant,
-an `int` widened and narrowed back is the `int`, and a signed comparison
+a conversion that changes nothing. A constant converted is the constant,
+and an `int` widened and narrowed back is the `int`. A signed comparison
 of `int`s widened, or of one and a constant, compares the `int`s, as sign
 extension keeps their order. The fold's walks keep their comparisons as
-they hold them: compared as `int`s, the OxCaml fold of the stack counts
+they hold them, since compared as `int`s the OxCaml fold of the stack counts
 0.3 more instructions a packet (`bench-rust-count`, `fold, selected
 fields`, 75.5 against 75.2 on `fixed64-random`).
 
@@ -737,10 +740,10 @@ reads a byte through a wider one never starts before the region's first byte.
 
 The check and the fold of the module `Wire_rust` writes walk the same
 plan in Rust, from `Wire_ocaml.Plan`, which hands them the same decisions.
-A window is a slice of exactly its bytes: a prefix is checked by
-`split_first_chunk`, whose array its loads index at constant offsets, and a
-size is compared as `u64` with the slice's length,
-which also rejects a negative one. The slice's length is the room left, so
+A window is a slice of exactly its bytes. A prefix is checked by
+`split_first_chunk`, whose array its loads index at constant offsets. A
+size is compared as `u64` with the slice's length, which also rejects a
+negative one. The slice's length is the room left, so
 a bound needs no cancelling and every span keeps its check. Two bitfields of
 one word are one range test where `Plan.word_range` finds one. An operation
 the plan checks returns
@@ -751,16 +754,17 @@ optional fields binds the tail it leaves and its immutable outputs in one
 where the walk starts and assigned where its field is present, so the code is
 linear in the number of optional fields, as the OCaml is.
 
-The differential lanes compare every generated module with the codec on
-random bytes: the fixed records' members on the sampled fixed records, the
-walks and views on every sampled shape and on hand-written structured cases,
-the values of the modules with no fixed record on the same frames (decode
-written back by encode, check and its error exactly), and, with
-`BUILD_EVERPARSE=1`, those cases with the EverParse C validators of their
-standalone and FFI projections for acceptance and the bytes consumed, and
-with every scalar member of the FFI projection's default visitor, nested fields
+The differential tests compare every generated module with the codec on
+random bytes. They compare the fixed records' members on the sampled fixed
+records, and the walks and views on every sampled shape and on hand-written
+structured cases. The values of the modules with no fixed record are
+compared on the same frames, decode written back by encode, and check and
+its error exactly. With `BUILD_EVERPARSE=1`, those cases are also run
+through the EverParse C validators of their standalone and FFI projections,
+compared on acceptance and the bytes consumed. They are compared with every
+scalar member of the FFI projection's default visitor too, nested fields
 and presence flags included ([the FFI visitor](projection.md#the-ffi-visitor)), an
-absent field as zero. The sampled shapes are compared with those validators
+absent field read as zero. The sampled shapes are compared with those validators
 too, on acceptance, the bytes consumed and their top-level integer members.
 On OxCaml the scanners hold integers as `int64_u`; the
 paranoid profile checks each of their loads too, on the full 64-bit index.
@@ -769,13 +773,13 @@ With `BUILD_EVERPARSE=1` and z3, `verify/` executes the packet-stack
 scanner symbolically and has Z3 prove every unchecked read in bounds and,
 in `@verify/equivalence`, every answer equal to the EverParse
 specification's. It also shows that the scanner makes no check it could do
-without: each check is taken out in turn, and the code without it must read
+without. Each check is taken out in turn, and the code without it must read
 out of bounds or raise on some input (the check is needed for safety), or
 answer differently from the code with it (needed for semantics).
 `fold_step` and `fold_step_index_frame`, the walk of a frame whose header
 the loop has bounded, answer accept or reject;
 `fold_step_frames`, given any arguments, answers whether it raises
-`Invalid_argument`, which is what its argument checks decide. Runtest
+`Invalid_argument`, as its argument checks decide. Runtest
 classifies every check of these three on OCaml, and fails if one is
 redundant or undecided, or if it finds none. `@verify/classify` does the
 same on OxCaml for `fold_step` and `fold_step_index_frame`; the argument checks

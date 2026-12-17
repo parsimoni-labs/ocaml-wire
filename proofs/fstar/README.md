@@ -344,9 +344,9 @@ named below without their `Wire_gen.` prefix.
 | 4da4e8ad | validate read fields after an overlong span unguarded | `fields-after-span.sed` on `Plan.Scan` | yes |
 | 57535e21 | a region's size walk read past the region's end | `Defect.RegionWalk` | yes |
 | 787089f1 | validate accepted a repeat's partial element | `Defect.RepeatBudget` | yes, outside the plan model |
-| bf2c2866 | `Planner.sum_add` raises out of its handler | `Defect.SumConst` | yes |
-| b1f6f756, fixed by 1883d145 | 33 nested variable-size codecs fuse into a prefix whose size wraps: no bound, a load far outside the buffer | `prefix-wrap.sed` with `Defect.PrefixWrap.Witness` | yes |
-| b1f6f756, fixed by 8902234a | a dispatch's hoisted bound, keyed by size and position, skips the check of a region of the same size at the same offset inside a case's region: a load past the buffer | `region-bounded-leak.sed` with `Defect.RegionBound.Witness`; `make plans` on the codec | yes |
+|  | `Planner.sum_add` raises out of its handler | `Defect.SumConst` | yes |
+| fixed by 3d7bca91 | 33 nested variable-size codecs fuse into a prefix whose size wraps: no bound, a load far outside the buffer | `prefix-wrap.sed` with `Defect.PrefixWrap.Witness` | yes |
+| fixed by f5254b37 | a dispatch's hoisted bound, keyed by size and position, skips the check of a region of the same size at the same offset inside a case's region: a load past the buffer | `region-bounded-leak.sed` with `Defect.RegionBound.Witness`; `make plans` on the codec | yes |
 
 The last three were found while writing the model. For `Defect.PrefixWrap`
 the scanner Wire_ocaml wrote for the codec accepted two bytes the codec

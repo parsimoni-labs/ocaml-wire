@@ -76,26 +76,24 @@ Both harnesses read the process CPU time (`getrusage`, user and system)
 around every timed pass, next to the wall clock, and the report ranks on
 the best CPU time. On a loaded host the wall clock of a pass includes the
 time the process waited descheduled. CPU time does not remove every effect
-of load: on a host with performance and efficiency cores the same pass
-takes different CPU times on different cores and clocks, and other
-processes still evict caches and train the branch predictors, so read the
-p10 and median columns too.
+of load. On a host with performance and efficiency cores, the same pass
+takes different CPU times on different cores and clocks. Other processes
+still evict caches and train the branch predictors, so read the p10 and
+median columns too.
 
 `make bench-rust-count` counts the instructions and cycles each row spends
 per packet with `bench/count.sh`, as `make bench-apps-count` does for the
-applications: the row alone with 1 and with 21 timed passes, the difference
-divided by 20 passes, so the process's fixed costs drop out. The cycles move
+applications. It runs the row alone with 1 and with 21 timed passes and
+divides the difference by 20, so the process's fixed costs drop out. The cycles move
 with the load and the core a row lands on, the instructions do not.
 
 The numbers below are the median of five such counts with the defaults,
-200,000 packets per corpus, taken one after another at commit `31a10548` (the
-parent of the commit that adds them, which changes only this README) on an
-Apple M5 Max (18 cores, macOS 27.3) shared with other work: a load average
+200,000 packets per corpus, taken one after another on an Apple M5 Max (18 cores, macOS 27.3) shared with other work: a load average
 of 45 to 55 for the Rust rows and 25 to 31 for the OCaml ones. rustc 1.94.1
 with etherparse 0.21.0, smoltcp 0.14.0 and pnet_packet 0.35.0, as
 `cargo/Cargo.lock` pins them; OCaml 5.4.1 without flambda, with `-inline 50`
 on every unit (`bench/README.md`, Compiler flags). The rows on OCaml with
-flambda, on OxCaml and in EverParse C were not counted at this commit. The
+flambda, on OxCaml and in EverParse C were not counted in this run. The
 corpora are deterministic: `bench.exe corpus DIR 200000` writes them with
 these SHA-256 digests.
 

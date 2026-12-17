@@ -25,8 +25,9 @@ offset, or a codec whose layout 3D cannot express.
 opam install wire
 ```
 
-Nothing needs EverParse to build. Only the `wire.3d` library runs it, and it
-looks for `everparse-3d.exe` in the `PATH` and then in
+Nothing needs EverParse to build. Only the `wire.3d`, `wire.asn1` and
+`wire.cbor` libraries run its tools (`everparse-3d.exe`, `everparse-asn1.exe`
+and `everparse-cddl.exe`), which they look for in the `PATH` and then in
 `~/.local/everparse/bin`.
 
 ## Usage
@@ -118,13 +119,13 @@ copies of `buf`:
 
 ### Generating a module
 
-The examples above run the codec as `wire` interprets it. On the `routing`
-workload of [bench/README.md](bench/README.md), which reads two fields of
-each space packet, that costs 100 instructions per packet on OCaml 5.4.1. A
+The examples above run the codec as `wire` interprets it. The `routing`
+workload of [bench/README.md](bench/README.md) reads two fields of each space
+packet. Run this way, it costs 100 instructions per packet on OCaml 5.4.1. A
 module generated from the same codec costs 56, and 44 on OxCaml. Each field
 is a function in it and each offset a constant, so reading a field is one
-load. A generator executable declares the module with `Wire_ocaml.v` and the
-folds it needs with `Wire_gen.fold`:
+load, and a shift and a mask for a bitfield. A generator executable declares
+the module with `Wire_ocaml.v` and the folds it needs with `Wire_gen.fold`:
 
 <!-- $MDX file=test/readme/gen.ml,part=main -->
 ```ocaml

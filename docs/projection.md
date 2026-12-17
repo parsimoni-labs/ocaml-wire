@@ -30,20 +30,24 @@ with a message that names the field and the reason.
   variable-size elements does not, and needs a caller-side cursor.
 - No recursion, direct or mutual.
 - `casetype` reads its tag inline, immediately before the body, or from
-  a caller-passed parameter. Its case bodies see nothing else, so a body
-  sized by a field before the casetype or by a parameter of the codec (an
-  ITCH message's bytes, from its length) takes each value it reads as a
-  parameter after the tag, and the field that applies the casetype passes
-  them on. A body whose size subtracts (`length - 1`) is declared as a
-  struct of its own under `where (length >= 1)`, since a casetype has no
-  `where`: a value below the guard is rejected there, as `Codec.decode`
-  rejects a body sized below zero. Such a casetype or union is a field of
-  the record; under an optional, in an array or a repeat, or inside
-  another case body, a body is read with no record around it, and the
-  codec refuses it when it is built.
-- No terminator-delimited list of a non-byte element: the frontend only
-  exposes `zeroterm` (UINT8, zero terminator). Stopping a TLV list at a
-  sentinel is done by the consumer trimming the slice first.
+  a caller-passed parameter. Its case bodies see nothing else. A body can
+  be sized by a field before the casetype or by a parameter of the codec
+  (an ITCH message's bytes, from its length). Such a body takes each value
+  it reads as a parameter after the tag, and the field that applies the
+  casetype passes them on. A casetype has no `where`, so a body whose size subtracts
+  (`length - 1`) is declared as a struct of its own under
+  `where (length >= 1)`. A value below the guard is rejected there, as
+  `Codec.decode` rejects a body sized below zero. Such a casetype or union
+  is a field of the record. Under an optional, in an array or a repeat, or
+  inside another case body, a body is read with no record around it, and
+  the codec refuses it when it is built.
+- A list ends at a terminator only when its element is a byte: `zeroterm`
+  stops at the first zero byte. A consumer that stops a TLV list at a
+  sentinel trims the slice first.
+- KaRaMeL extracts a `zeroterm` field only when it is the one field of its
+  struct, so a codec where a `zeroterm` has a sibling is refused. A
+  one-field codec holding the `zeroterm`, or `zeroterm_at_most`, fits it
+  into a larger record.
 - A byte-budget array needs a strong-kind element (fixed scalar, fixed
   byte span, fixed-scalar record). `array`/`repeat` over `nested`,
   `byte_array_where` or a nested `array` is rejected.
@@ -52,14 +56,14 @@ with a message that names the field and the reason.
   works.
 - A variable-size `optional` projects as a parameter-dispatched casetype
   whose absent case is a zero-byte field.
-- The pointer/probe/specialisation subsystem is out of scope: it
-  describes out-of-band data, not a single-buffer codec.
-- A struct with one field (after bitfield packing) is read as that field,
-  and a field of its type cannot carry an action when the struct's own
-  field carries one ("this field cannot be read because it has multiple
+- 3D's pointers, probes and specialisation describe data outside the
+  buffer the validator reads, and no codec projects to them.
+- A struct with one field (after bitfield packing) is read as that field.
+  A field of its type cannot carry an action when the struct's own field
+  carries one ("this field cannot be read because it has multiple
   actions"). The FFI visitor therefore does not flatten such a sub-codec
-  where the field holding it has a setter: as a field of the entrypoint,
-  or under a user action.
+  where the field holding it has a setter, as a field of the entrypoint or
+  under a user action.
 - A literal has no big-endian type (`(UINT16BE) 0` is a `UINT16`), so an
   action cannot pass a constant to a big-endian setter: the validator
   cannot clear the visitor members of an absent optional.
@@ -82,17 +86,19 @@ expression as follows:
   cast `(UINTn) e` has type `UINTn`. A comparison accepts operands of any
   two types.
 - F* must prove that `+`, `-` and `*` stay inside the type ("Cannot verify
-  u8 addition"), that a divisor is not zero, that a shift amount is less than
-  the width of the type, and that a narrowing cast loses no bits. `<<` and
+  u8 addition") and that a divisor is not zero. It must also prove that a
+  shift amount is less than the width of the type and that a narrowing cast
+  loses no bits. `<<` and
   `~` are not checked: the C masks the result to the type, so `a << 2` over a
   `UINT8` wraps at 256.
 - The proof knows each field's type and bounds a shift or a division by a
   constant, `?:`, `+`, `-` and `*`, but nothing of `&`, `|` or `^` beyond
   their type: `(v & 255) + 1` over a `UINT64` does not verify.
 - It also knows the refinements of the fields before an expression, the
-  `where` clause, and the conditions the expression is guarded by: the left
-  side of `&&`, the negated left side of `||` and the condition of `?:` in
-  each branch (`a >= 1 && l >= a - 1` verifies; `l >= a - 1` alone does not).
+  `where` clause, and the conditions that guard the expression. Those are
+  the left side of `&&`, the negated left side of `||` and the condition of
+  `?:` in each branch (`a >= 1 && l >= a - 1` verifies; `l >= a - 1` alone
+  does not).
   A strict comparison gives one more (`l > a && l - a - 1 <= 5` and
   `l > a && l - (a + 1) <= 5` verify), as do an equality (`l == a && l - a
   == 0`) and `a - a`.
@@ -100,113 +106,123 @@ expression as follows:
   constant one too (`[:byte-size 4294967296]` is an error: "has type UINT64
   instead of UInt32").
 
-`Wire.Codec.v` computes the type and the range of every subexpression of a
-constraint, `where` clause, size, presence condition, `byte_array_where`
-per-byte condition and action by these rules, and
-the projection emits what it computed, so the two cannot differ. An addition,
+`Wire.Codec.v` computes the type and the range of every subexpression by
+these rules, in a constraint, a `where` clause, a size, a presence
+condition, a `byte_array_where` per-byte condition and an action. The
+projection emits what it computed, so the two cannot differ. An addition,
 multiplication or left shift whose range does not fit the type 3D would give
-it has its operands cast to the narrowest type that holds it (`IHL * 4` over
-a 4-bit field stays as written, `a << 2` over a `UINT8` becomes
-`((UINT16) a) << 2`), and the C then computes the value OCaml does. The codec
-is refused when 3d.exe would reject it: a range past 64 bits, a subtraction
-that can go below zero, a divisor that can be zero, a shift amount that can
-reach the width of its type, a narrowing cast that can lose bits, a negative
-literal. It is also refused where the C and OCaml would
-disagree: `lnot`, which 3D complements within its type and OCaml over a
-native int, except in `x land lnot m` with `x` inside the type of `m`; any
-use of a signed field but a comparison with a literal, which projects in
-two's-complement form (`a < 5` over an `int8` is `(a ^ 128) < 133`); and an
-ordering of a float field or of a 64-bit signed one.
+it has its operands cast to the narrowest type that holds it. `IHL * 4` over
+a 4-bit field stays as written, and `a << 2` over a `UINT8` becomes
+`((UINT16) a) << 2`. The C then computes the value OCaml does.
 
-An expression whose range passes OCaml's native `int`, or that shifts by
-`Sys.int_size` or more, is computed on 64 bits as unsigned integers, as the
-C computes it at the `UINT64` it has (`a + 4611686018427387898` over a
-`UINT32BE`, `((UINT64) a) * a`): `Wire.Codec`, the OCaml `Wire_ocaml`
-generates and the Rust `Wire_rust` generates compare such an expression on 64
-bits, and keep every other one in the native int, so a narrow expression
-costs what it did. A `byte_array_where` per-byte condition is computed the
-same way, over its byte. It projects to a one-byte element struct of its own,
-so it reads no parameter and no other field (`byte_array_where` refuses one
-that does), and its `sizeof (this)` is 1.
+The codec is refused when 3d.exe would reject it. A range past 64 bits and
+a subtraction that can go below zero are refused, as is a divisor that can
+be zero. So are a shift amount that can reach the width of its type, a
+narrowing cast that can lose bits and a negative literal. The codec is refused too
+where the C and OCaml would disagree:
 
-The expressions of a declaration the projection synthesises (an optional
-region, a sized wrapper) read the enclosing struct's fields through `UINT32`
-parameters, and project as written. The body of an optional region or
-casetype is checked there too, as 3D computes it: at the type of its operands,
-each field a `UINT32` it knows nothing more of than the `where` its
-declaration states: `a >= b` for a size `a - b`, and the bounds the record
-proves of the fields it reads, where the body verifies only under them.
-`nested ~size:(a * 4)` over a `uint8` projects as `((UINT16) a) * 4` in the
-record; under an `optional`, `a * 4` over a `UINT32` verifies only with the
-`where (a <= 255)` its declaration then states, and the declaration is named
+- `lnot`, which 3D complements within its type and OCaml over a native int,
+  except in `x land lnot m` with `x` inside the type of `m`;
+- any use of a signed field but a comparison with a literal, which projects
+  in two's-complement form (`a < 5` over an `int8` is `(a ^ 128) < 133`);
+- an ordering of a float field or of a 64-bit signed one.
+
+The C computes an expression at the `UINT64` it has when its range passes
+OCaml's native `int`, or when it shifts by `Sys.int_size` or more
+(`a + 4611686018427387898` over a `UINT32BE`, `((UINT64) a) * a`).
+`Wire.Codec`, the OCaml `Wire_ocaml` generates and the Rust `Wire_rust`
+generates compute and compare such an expression on 64 bits as unsigned
+integers. They keep every other expression in the native int, so a narrow
+expression pays nothing for the wide case. A `byte_array_where` per-byte
+condition is computed the same way, over its byte. It projects to a
+one-byte element struct of its own, so it reads no parameter and no other
+field (`byte_array_where` refuses one that does), and its `sizeof (this)` is
+1.
+
+The projection synthesises some declarations (an optional region, a sized
+wrapper). Their expressions read the enclosing struct's fields through
+`UINT32` parameters, and project as written. The body of an optional region
+or casetype is checked there too, at the type of its operands, as 3D
+computes it. Each field there is a `UINT32`, and the only bounds known of it
+are those of the `where` its declaration states. That `where` holds
+`a >= b` for a size `a - b`. It also holds the bounds the record proves of
+the fields the body reads, when the body verifies only under them. `nested ~size:(a * 4)` over a `uint8` projects as `((UINT16) a) * 4` in
+the record. Under an `optional`, `a * 4` over a `UINT32` verifies only with
+the `where (a <= 255)` its declaration then states. The declaration is named
 by that bound as well as its shape, so each use site applies the one it
 proves. A region under a `map` takes the bound the same way.
 
 An action assigns its value as 3D computes it, widened like a constraint's
 (`*out = (((UINT16) a) * 4)`). 3D stores only a value whose type is at most
-its output's ("Expected type UINT8"), and an action knows the refinements of
-the fields before its own and the condition of each `if` it sits under, not
-its own field's refinement: a wider value those bound within the output is
-narrowed (`*out = ((UINT8) x)` after `x <= 200`), and any other is refused:
-`x + 1` over a `UINT8` into a `UINT8`. `sizeof (this)` is a `UINT32` whose
-constant F* knows: it is narrowed the same way when the bytes of the fields
-before the first of variable size fit the output (a bitfield counts its whole
-word, so this bounds it from above), and refused past them. No
-expression reads an output, which 3D holds as a pointer. 3D declares the bitfields of a word from
-its least significant bit, so where the codec's bit order is the reverse an
-action reads only the bitfields the codec declares after its own, and one that
-reads an earlier one is refused. A 3D `if` ends its action, so the
-statements after it are written into both of its branches. An output whose
-type a native int cannot hold (a `uint64`, or a `uint32` on a 32-bit target)
-receives the 64 bits the C stores.
+its output's ("Expected type UINT8"). An action knows the refinements of the
+fields before its own and the condition of each `if` it sits under, but not
+its own field's refinement. A wider value that those bound within the output
+is narrowed (`*out = ((UINT8) x)` after `x <= 200`), and any other, such as
+`x + 1` over a `UINT8` into a `UINT8`, is refused. `sizeof (this)` is a
+`UINT32` whose constant F* knows. It is narrowed the same way when the bytes
+of the fields before the first of variable size fit the output, and refused
+past them. A bitfield counts its whole word there, which bounds the size
+from above.
+
+No expression reads an output, which 3D holds as a pointer. 3D declares the
+bitfields of a word from its least significant bit. Where the codec's bit
+order is the reverse, an action reads only the bitfields the codec declares
+after its own, and one that reads an earlier one is refused. A 3D `if` ends
+its action, so the statements after it are written into both of its
+branches. An output whose type a native int cannot hold (a `uint64`, or a
+`uint32` on a 32-bit target) receives the 64 bits the C stores.
 
 ## The FFI visitor
 
 `Everparse.project ~mode:`Ffi` gives the entrypoint a `ctx` parameter and
-each named field a setter call, and `Wire_3d` writes the default
-`<Name>_Fields` visitor, one member per setter index. A codec that embeds
-another codec (as a field, under an `optional`, or in a `nested` region)
-also flattens it: the sub-codec's struct and the optional casetype or
-region wrapper around it take `ctx`, and each of its scalar fields calls the
-entrypoint's setter with its own index. Members are named by path, the field
-names from the entrypoint down joined with underscores (`ipv4_src`,
-`ipv4_tcp_src_port`), with a `<path>_present` flag per optional, the labels
-the fold of a `Wire_ocaml` module gives the same paths; a path that spells
-the name of a member before it is named apart, as below. A sub-codec reached at two
-paths is declared once per path (`Leaf_a`, `Leaf_b`), since each copy calls
-the setters with its own indices. An optional integer or float of an
-embedded codec has a member after its flag, also under `map` or `enum`. A
-sub-codec the visitor flattens has no member of its own; every other field of
-an embedded codec has one, as a field of the entrypoint does, and a byte span,
+each named field a setter call. `Wire_3d` writes the default `<Name>_Fields`
+visitor, with one member per setter index. A codec that embeds another codec
+(as a field, under an `optional`, or in a `nested` region) also flattens it.
+The sub-codec's struct, and the optional casetype or region wrapper around
+it, take `ctx`, and each of its scalar fields calls the entrypoint's setter
+with its own index.
+
+Members are named by path: the field names from the entrypoint down, joined
+with underscores (`ipv4_src`, `ipv4_tcp_src_port`). Each optional has a
+`<path>_present` flag. These are the labels the fold of a `Wire_ocaml`
+module gives the same paths. A path that spells the name of a member before
+it is named apart, as below. A sub-codec reached at two paths is declared
+once per path (`Leaf_a`, `Leaf_b`), since each copy calls the setters with
+its own indices. An optional integer or float of an embedded codec has a
+member after its flag, also under `map` or `enum`.
+
+A sub-codec the visitor flattens has no member of its own. Every other field
+of an embedded codec has one, as a field of the entrypoint does. A byte span,
 a DER or CBOR region, an array, a repeat or a casetype holds its position
 (`inner_key`). A position is 3D's `field_pos_32`, where the field starts in
-the buffer the validator is given, so a caller reads the field at `buf + pos`
-whatever position it starts the validator at. A sub-codec inside an array, a repeat or a
-casetype body is validated but not flattened.
+the buffer the validator is given, so a caller reads the field at
+`buf + pos` whatever position it starts the validator at. A sub-codec inside
+an array, a repeat or a casetype body is validated but not flattened.
 
-A member is the field's name, or its path, with a trailing underscore where
-it is a keyword of C or a macro of the headers the visitor includes (`int_`,
-`NULL_`, and `int__` for `int_`). The index of a member is the macro
-`<NAME>_IDX_<FIELD>` of `<Name>_Fields.h`, the name or path upper-cased. C
-tells `X` from `x`, so those fields are two members, `X` and `x`, but they
-upper-case alike: the later field's macro takes the first of `<FIELD>_2`,
-`<FIELD>_3`, ... that is no other field's macro, so `X` and `x` give
-`<NAME>_IDX_X` and `<NAME>_IDX_X_2`, as the generated modules and the stubs'
-record name them `x` and `x_2`. A path can spell a member's name exactly:
-the path `ip.src` and the field `ip_src` are both `ip_src`. The later of the
-two, in index order, takes the first of `ip_src_2`, `ip_src_3`, ... that is no
-other member's, so the field `ip_src` declared after the codec `ip` is the
-member `ip_src_2`, with the macro `<NAME>_IDX_IP_SRC_2`, and the stubs read it
-for their label `ip_src`.
+A member is the field's name, or its path. It takes a trailing underscore
+where it is a keyword of C or a macro of the headers the visitor includes
+(`int_`, `NULL_`, and `int__` for `int_`). The index of a member is the
+macro `<NAME>_IDX_<FIELD>` of `<Name>_Fields.h`, the name or path
+upper-cased. C tells `X` from `x`, so those fields are two members, `X` and
+`x`, but they upper-case alike. The later field's macro takes the first of
+`<FIELD>_2`, `<FIELD>_3`, ... that is no other field's macro. `X` and `x`
+therefore give `<NAME>_IDX_X` and `<NAME>_IDX_X_2`, and the generated modules
+and the stubs' record name them `x` and `x_2`.
+
+A path can spell a member's name exactly: the path `ip.src` and the field
+`ip_src` are both `ip_src`. The later of the two, in index order, takes the
+first of `ip_src_2`, `ip_src_3`, ... that is no other member's. The field
+`ip_src` declared after the codec `ip` is then the member `ip_src_2`, with
+the macro `<NAME>_IDX_IP_SRC_2`, and the stubs read it for their label
+`ip_src`.
 
 The validator writes a member only for what it parses. A presence flag is
-written on every successful validation, 1 or 0; the fields under an absent
-optional are not written and keep the visitor's initial value. The generated
-stubs, the differential oracle and the benchmark loops zero the visitor before
-each validation, so those fields read 0, where the fold of a `Wire_ocaml`
-module hands them as `None`. A
-caller that reuses a visitor without zeroing it reads them only when their
-flag is 1.
+written on every successful validation, 1 or 0. The fields under an absent
+optional are not written and keep the visitor's initial value. The
+generated stubs, the differential oracle and the benchmark loops zero the
+visitor before each validation, so those fields read 0, where the fold of a
+`Wire_ocaml` module hands them as `None`. A caller that reuses a visitor
+without zeroing it reads them only when their flag is 1.
 
 For the space packet header of the README, ``Wire_3d.main ~mode:`Ffi` ``
 writes two C files. `SpacePacket.c` is the validator that EverParse writes,
@@ -254,13 +270,12 @@ values.
 
 The default visitor stores every field. When profiling shows those stores, a
 visitor of your own keeps only the fields the application reads. The
-validator calls one setter per type family its fields use
-(`SpacePacketSetU16BE` for the space packet header of the README, whose
-fields all sit in big-endian 16-bit words; a byte field adds
-`SpacePacketSetU8`), with the index of the field, the
-`SPACEPACKET_IDX_<FIELD>` macros of `SpacePacket_Fields.h`. A custom visitor
-defines every setter the validator calls, so trimming one deletes `case`s,
-not functions.
+validator calls one setter per type family its fields use, with the index of
+the field, one of the `SPACEPACKET_IDX_<FIELD>` macros of
+`SpacePacket_Fields.h`. The space packet header of the README has its fields
+in big-endian 16-bit words, so it calls `SpacePacketSetU16BE`; a byte field
+would add `SpacePacketSetU8`. A custom visitor defines every setter the
+validator calls, so trimming one deletes `case`s and keeps every function.
 
 Name each setter by its 3D name. EverParse releases spell some setters
 differently in C: v2026.10.27 writes `SpacePacketSetU16be`, v2026.11.13
@@ -288,7 +303,7 @@ void SpacePacketSetU16BE(WIRECTX *ctx, uint32_t idx, uint16_t v) {
 ```
 
 The caller is unchanged: it passes a `SpacePacketFields`, whose other members
-now keep their initial value. A setter missing from the copy leaves the
+keep their initial value. A setter missing from the copy leaves the
 validator's call to it undefined, and the link fails.
 
 Compiled in the validator's own translation unit, the setters are inlined
@@ -315,54 +330,59 @@ static void SpacePacketSetU16BE(WIRECTX *ctx, uint32_t idx, uint16_t v) {
 and a caller declares the same `WIRECTX` before it includes `SpacePacket.h`.
 A setter that the validator does not call, misnamed or of the wrong family,
 is then an unused `static` function, and the validator calls an external
-setter instead: the link fails, or, where the default visitor is linked as
+setter instead. The link then fails. Where the default visitor is linked as
 well, that visitor writes a whole `SpacePacketFields` into the smaller
 `WIRECTX`. Compile such a file with `-Werror=unused-function`, as
-`bench/rust/everparse/dune` does for `stack_inline.c`, and declare the
-setters `static` rather than `static inline`: GCC does not report an unused
-inline function.
+`bench/rust/everparse/dune` does for `stack_inline.c`. Declare the setters
+`static` and not `static inline`, since GCC does not report an unused inline
+function.
 
 ## Generated C
 
 The standalone archive (`lib<name>.a`, from the `dune.inc` of
-``Wire_3d.main ~mode:`Standalone``) is a shipped deliverable linked into
-the target (Solo5, bare-metal flight software), so it builds in every
-dune context through that context's toolchain:
-`%{ocaml-config:c_compiler}`, the `ocaml-config` pack linker, and
-`objcopy`/`ar` resolved with `cc -print-prog-name`. Only host-side steps
-(regenerating C with `everparse-3d.exe`, the `agree` differential) are gated on
-`(= %{context_name} default)`.
+``Wire_3d.main ~mode:`Standalone``) is linked into the target program, such
+as a Solo5 unikernel or bare-metal code. It therefore builds in every dune
+context with that context's toolchain. The C compiler is
+`%{ocaml-config:c_compiler}`, the pack linker comes from `ocaml-config`, and
+`objcopy` and `ar` are resolved with `cc -print-prog-name`. Only the steps
+that run on the host (regenerating C with `everparse-3d.exe`, the `agree`
+differential) are gated on `(= %{context_name} default)`.
 
 EverParse emits embedded sub-validators `static inline` and the
 entrypoint validator external, named after the codec. Many codecs link
-into one library as one translation unit each; two codecs projecting to
-the same entrypoint name collide and are separated with `Codec.rename`.
-`WIRECTX` collapsing to the first codec's `<Name>Fields` when several
-headers share a translation unit is benign: it is only an opaque pointer
-cast back in each validator's own translation unit.
+into one library as one translation unit each. Two codecs projecting to
+the same entrypoint name collide, and `Codec.rename` separates them. When
+several headers share a translation unit, `WIRECTX` is the first codec's
+`<Name>Fields`. This does no harm, since `WIRECTX` is an opaque pointer that
+each validator casts back in its own translation unit.
 
-Every EverParse run goes through one pool of jobs: one `.3d` module per job,
-each in a directory of its own (concurrent runs race on the intermediate
-files EverParse writes beside its output), with its output captured in a
-log of its own, which a failure reports under the module's name.
-The job then copies the module's files into the output directory.
+Every EverParse run goes through one pool of jobs, with one `.3d` module per
+job. Each job runs in a directory of its own, since concurrent runs race on
+the intermediate files EverParse writes beside its output. Its output is
+captured in a log of its own, which a failure reports under the module's
+name. The job then copies the module's files into the output directory.
 `WIRE_3D_JOBS` sets how many jobs run at once, by default the smaller of 4
 and the number of cores, since F* can approach 1 GB per process.
 
 ## Narrow-int targets
 
 js_of_ocaml (32-bit ints) and wasm_of_ocaml (31-bit) are supported
-targets: `test/wasm` runs the unit suite (`test/*.ml`) under both; the
-other test directories (`3d`, `stubs`, `diff`, `cram`) run natively
-only. Unit tests stay portable: no integer literal above 2^30, `u32`
-through `Int32` literals, `u63` and `uint` through `Int64` and
-`Optint.Int63.of_int64`, no `Optint.to_int` on values with bit 31 set,
-and `Gc.minor_words` checks skipped on `Sys.Other` backends.
-`make test-wasm` fails on integer-overflow warnings except optint's
-known `0x7fffffff`/`0x40000000`.
+targets. `test/wasm` runs the unit suite (`test/*.ml`) under both, and the
+other test directories (`3d`, `stubs`, `diff`, `cram`) run natively only.
+The unit tests stay portable with these rules:
 
-On js_of_ocaml a decoded `float64` or `float32` NaN may lose its payload:
-the float is a JS number, and V8 resets a NaN it stores in an array of
-numbers to the default NaN, which is what it then re-encodes as. Read a field as `uint64` or `uint32` to keep a NaN
-payload bit-exact. wasm_of_ocaml keeps the payload. The fuzz suite compares
-NaNs by NaN-ness on js_of_ocaml and by bit pattern elsewhere.
+- no integer literal above 2^30;
+- `u32` through `Int32` literals, and `u63` and `uint` through `Int64` and
+  `Optint.Int63.of_int64`;
+- no `Optint.to_int` on values with bit 31 set;
+- `Gc.minor_words` checks skipped on `Sys.Other` backends.
+
+`make test-wasm` fails on integer-overflow warnings except optint's
+`0x7fffffff` and `0x40000000`.
+
+On js_of_ocaml a decoded `float64` or `float32` NaN may lose its payload.
+The float is a JS number, and V8 resets a NaN it stores in an array of
+numbers to the default NaN, which it then encodes. Read a field as `uint64`
+or `uint32` to keep a NaN payload bit-exact. wasm_of_ocaml keeps the
+payload. The fuzz suite compares NaNs by NaN-ness on js_of_ocaml and by bit
+pattern elsewhere.

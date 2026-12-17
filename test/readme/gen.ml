@@ -1,5 +1,5 @@
 (* Writes space_packet.ml and space_packet.mli, the module that the README's
-   "Generated code" section calls, from the codec of readme.ml. *)
+   "Generating a module" section calls, from the codec of readme.ml. *)
 
 open Wire
 open Readme
