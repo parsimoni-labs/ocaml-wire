@@ -539,7 +539,17 @@ let test_refused () =
           true (contains m "xs")
   in
   decorated "a repeat of elements of variable size"
-    (Field.repeat "xs" ~size:(Field.ref n) zeroterm)
+    (Field.repeat "xs" ~size:(Field.ref n) zeroterm);
+  (* An element that holds a repeat its own field sizes has no constant
+     size, which the slots of its elements need. *)
+  let k = Field.v "k" uint8 in
+  let row =
+    Codec.v "Row"
+      (fun k ys -> (k, ys))
+      Codec.[ k $ fst; Field.repeat "ys" ~size:(Field.ref k) uint8 $ snd ]
+  in
+  decorated "a repeat of records that hold a repeat of their own size"
+    (Field.repeat "xs" ~size:(Field.ref n) (codec row))
 
 (* A 64-bit integer, a float and an integer of [n] bytes are read in the
    carrier the codec decodes them to, which [wire.runtime] holds: one load for
@@ -608,7 +618,8 @@ let test_numbers () =
 
 (* A byte array whose bytes have a condition is a loop over its bytes in
    the check, and its accessor answers a copy of them, [""] where one breaks
-   the condition. *)
+   the condition. An element that holds it tests that loop for each element.
+*)
 let test_bytes_where () =
   let c =
     Codec.v "Printable"
@@ -630,9 +641,9 @@ let test_bytes_where () =
   has "the loop" (ml c) "(while (!ok && ((!i : int) <";
   has "the codec's error" (ml c) "Per_byte";
   let xs = Field.v "xs" (array ~len:(int 2) (codec c)) in
-  match ml (Codec.v "Xs" Fun.id Codec.[ xs $ Fun.id ]) with
-  | _ -> Alcotest.fail "an element that holds it was generated"
-  | exception Invalid_argument m -> has "its refusal" m "byte_array_where"
+  let xs = Codec.v "Xs" Fun.id Codec.[ xs $ Fun.id ] in
+  has "the elements' accessor" (mli xs) "val xs : t -> Printable.t list";
+  has "the element's loop" (ml xs) "Per_byte"
 
 (* A division and a remainder divide as written by a divisor the ranges prove
    positive. By any other, which the codec accepts under a guard, the code
@@ -711,25 +722,30 @@ let test_tails () =
   has "OxCaml: a string a zero byte ends" ox "(L.nul_end buf (B.offset ";
   has "OxCaml: zeros to the end" ox "(L.zeros buf (B.offset "
 
-(* Field names that spell one OCaml name twice, once lower-cased, escaped or
-   suffixed, are refused naming both fields, as is a name the generated module
-   uses for itself: a later definition would silently shadow the first. *)
+(* Field names that spell one OCaml name once lower-cased or made an
+   identifier are labelled apart, the later one taking [_2]; an accessor
+   takes a trailing ['_'] where it would be a name the generated module uses
+   for itself: a later definition would silently shadow the first. *)
 let test_clash () =
   let pair n1 t1 n2 t2 =
     Codec.v "C"
       (fun a b -> (a, b))
       Codec.[ Field.v n1 t1 $ fst; Field.v n2 t2 $ snd ]
   in
-  let refused ?(target = `OCaml) ?maps what c names =
-    match ml ~target ?maps c with
-    | _ -> Alcotest.failf "%s: generated" what
-    | exception Invalid_argument m ->
-        List.iter
-          (fun n ->
-            Alcotest.(check bool)
-              (Fmt.str "%s: names %s" what n)
-              true (contains m n))
-          names
+  let apart what c l1 l2 =
+    let src = ml c and intf = mli c in
+    List.iter
+      (fun needle ->
+        Alcotest.(check bool)
+          (Fmt.str "%s: %s" what needle)
+          true
+          (contains src needle || contains intf needle))
+      [
+        Fmt.str "  %s :" l1;
+        Fmt.str "  %s :" l2;
+        Fmt.str "val %s :" l2;
+        Fmt.str "val set_%s :" l2;
+      ]
   in
   (* A module with no walk, one with a field under a map, has an accessor per
      field, named apart from the module's own values. *)
@@ -741,9 +757,9 @@ let test_clash () =
       (fun _ _ -> ())
       Codec.[ (Field.v n (bits ~width:8 U8) $ fun () -> 0); mapped ]
   in
-  refused "X and x" (pair "X" uint8 "x" uint8) [ "\"X\""; "\"x\"" ];
-  refused "a-b and a_b" (pair "a-b" uint8 "a_b" uint8) [ "\"a-b\""; "\"a_b\"" ];
-  refused "1 and f_1" (pair "1" uint8 "f_1" uint8) [ "\"1\""; "\"f_1\"" ];
+  apart "X and x" (pair "X" uint8 "x" uint8) "x" "x_2";
+  apart "a-b and a_b" (pair "a-b" uint8 "a_b" uint8) "a_b" "a_b_2";
+  apart "1 and f_1" (pair "1" uint8 "f_1" uint8) "f_1" "f_1_2";
   (* The keyword escape is injective: a keyword next to its escape is two
      labels. *)
   let src = ml (pair "end" uint8 "end_" uint8) in
@@ -1210,6 +1226,58 @@ let test_scan_skipped () =
         [ 3; 4; 5 ])
     [ 0l; 1l; 46341l; 0x5a827999l; 0x7fffffffl; -1l ]
 
+(* A fold over a record whose elements hold a byte_array_where accepts what
+   the codec accepts: each byte of each element passes its condition, and
+   the elements fill their bytes. *)
+let test_scan_elems_where () =
+  let fold =
+    one (fun buf ~offs ~lens ~invalid ->
+        S_elems_where.fold buf ~offs ~lens ~invalid ~init:[]
+          ~f:(fun acc ~named ~closing -> Some [ u8 named; u8 closing ] :: acc))
+  in
+  List.iter
+    (fun s ->
+      check_fold Schemas.elems_where
+        ~project:(fun (r : Schemas.elems_where) -> [ u8 r.named; u8 r.closing ])
+        ~fold (Bytes.of_string s))
+    [
+      "\008abc\001xyz\002ABC\003 ~!\004\x55";
+      "\008abc\001x\x7fz\002ABC\003 ~!\004\x55";
+      "\008abc\001xyz\002A\x1fC\003 ~!\004\x55";
+      "\004abc\001xyz\002ABC\003\x55";
+      "\006abc\001xyz\002ABC\003 ~\x55";
+      "\000\000bc\001xyz\002\x55";
+    ]
+
+(* A fold over a record whose elements hold arrays accepts what the codec
+   accepts: each element of each array an element holds passes its checks,
+   and the elements fill their bytes. *)
+let test_scan_elems_nested () =
+  let fold =
+    one (fun buf ~offs ~lens ~invalid ->
+        S_elems_nested.fold buf ~offs ~lens ~invalid ~init:[]
+          ~f:(fun acc ~rowed ~final -> Some [ u8 rowed; u8 final ] :: acc))
+  in
+  let row1 = "\001\x0a\x64\001\002\005\x00\x07"
+  and row2 = "\002\x20\x30\003\001\006\x03\xe7"
+  and row3 = "\003\x11\x12\002\002\009\x00\x01" in
+  List.iter
+    (fun s ->
+      check_fold Schemas.elems_nested
+        ~project:(fun (r : Schemas.elems_nested) -> [ u8 r.rowed; u8 r.final ])
+        ~fold (Bytes.of_string s))
+    [
+      "\008" ^ row1 ^ row2 ^ row3 ^ "\x55";
+      "\000" ^ row1 ^ row2 ^ "\x55";
+      "\016" ^ row1 ^ row2 ^ row3 ^ row1 ^ "\x55";
+      "\008" ^ row1 ^ "\002\x09" ^ String.sub row2 2 6 ^ row3 ^ "\x55";
+      "\008" ^ row1 ^ row2 ^ "\003\x11\x12\002\004" ^ String.sub row3 5 3
+      ^ "\x55";
+      "\008" ^ row1 ^ row2 ^ "\003\x11\x12\002\002\009\x04\x00\x55";
+      "\004" ^ row1 ^ row2 ^ "\x55\x55\x55\x55\x55";
+      "\008" ^ row1 ^ row2 ^ "\003";
+    ]
+
 (* Generating code for a prefix takes time in its number of fields, whatever
    its size in bytes. *)
 let test_huge_prefix () =
@@ -1476,7 +1544,6 @@ let test_scanner_refusals () =
       (fun a b -> (a, b))
       Codec.[ Field.v n1 uint8 $ fst; Field.v n2 uint8 $ snd ]
   in
-  refused "two outputs of one name" (fun () -> scanner (pair "a_b" "a_B"));
   (* A fold names each field by its path: one that names no field, a field
      no fold reads or goes through a field that holds no record is refused,
      naming the path, and so are two paths [f] would take under one label. *)
@@ -1867,6 +1934,10 @@ let suite =
         test_scan_overflow;
       Alcotest.test_case "wide arithmetic in a condition the facts decide"
         `Quick test_scan_skipped;
+      Alcotest.test_case "a fold over elements that hold a byte_array_where"
+        `Quick test_scan_elems_where;
+      Alcotest.test_case "a fold over elements that hold arrays" `Quick
+        test_scan_elems_nested;
       Alcotest.test_case "offsets past the largest buffer" `Quick test_scan_deep;
       Alcotest.test_case "prefix of a huge fixed slice" `Quick test_huge_prefix;
       Alcotest.test_case "code size of optional fields" `Quick test_size;
@@ -1909,7 +1980,7 @@ let suite =
       Alcotest.test_case "fields to the end and to a zero byte" `Quick
         test_tails;
       Alcotest.test_case "unsupported codecs are refused" `Quick test_refused;
-      Alcotest.test_case "clashing names are refused" `Quick test_clash;
+      Alcotest.test_case "clashing names are labelled apart" `Quick test_clash;
       Alcotest.test_case "no literal needs more than 31 bits" `Quick
         test_narrow_ints;
       Alcotest.test_case "view at an offset" `Quick test_view;

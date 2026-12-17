@@ -89,6 +89,10 @@ type w = {
   base : Ir.t option;
       (** Where the window starts in the walk's first window, an [int]: inside a
           region or an element of a walk that finds the error. *)
+  naming : bool;
+      (** Whether an element that fails is walked again to name its error: not
+          in the check of the elements of an element, which fails as that
+          element does. *)
   here : pos;  (** The start of the prefix being read. *)
   origin : (Ir.var * Ir.t) option;
       (** The buffer the walk's first window lies in and where that window

@@ -788,6 +788,7 @@ let element w ew (e : elems) ~bad =
     exported = Sset.empty;
     held = [];
     region = None;
+    naming = false;
     framed = [];
     fail = (fun _ _ -> bad);
     place = None;

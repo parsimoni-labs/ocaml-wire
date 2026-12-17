@@ -332,7 +332,7 @@ experimental. everparse-asn1 and evercddl verify them.
   arrays and repeats, `byte_array_where`, casetypes and unions. Each accessor
   returns the same value as `View.get`. The accessor of a mapped field returns
   the wire value, unless `~maps` names the map (#585, #629, #630, #633, #635,
-  #636, #637, #638, #648, @samoht)
+  #636, #637, #638, #648, #671, @samoht)
 
 - The generated accessor of a casetype or a union returns an option of a
   variant, with one constructor per case. Each constructor carries the view of
@@ -386,6 +386,11 @@ experimental. everparse-asn1 and evercddl verify them.
   a key (`a`, `b`, ...) explained in a legend under the diagram (#615, @samoht)
 
 ### Fixed
+
+- `Wire_ocaml`, `Wire_rust`, `Wire_3d`, `Wire_stubs` and `Everparse.project`
+  accept two fields whose names collide in their output, `X` beside `x` or
+  `ip_src` beside the field `src` of `ip`: the later one is suffixed `_2`
+  (#671, @samoht)
 
 - `Codec.encode` of a record that fails several checks names the error
   `Codec.decode` gives for its bytes, the first check 3D runs, where it named

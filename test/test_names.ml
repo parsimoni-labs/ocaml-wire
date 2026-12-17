@@ -56,6 +56,37 @@ let test_ocaml_label () =
     "stock compiler only" "local_"
     (Names.ocaml_label ~oxcaml:false "local_")
 
+let test_labels () =
+  let check what names want =
+    Alcotest.(check (list (option string)))
+      what want
+      (Names.labels (List.map Option.some names))
+  in
+  check "apart" [ "a"; "b" ] [ Some "a"; Some "b" ];
+  check "one case fold" [ "X"; "x" ] [ Some "x"; Some "x_2" ];
+  check "the later one renamed" [ "x"; "X" ] [ Some "x"; Some "x_2" ];
+  check "past a name the record has" [ "X"; "x"; "x_2" ]
+    [ Some "x"; Some "x_3"; Some "x_2" ];
+  check "three alike" [ "a_b"; "a_B"; "A_b" ]
+    [ Some "a_b"; Some "a_b_2"; Some "a_b_3" ];
+  check "keywords" [ "Done"; "done" ] [ Some "done_"; Some "done__2" ];
+  Alcotest.(check (list (option string)))
+    "anonymous"
+    [ None; Some "x"; None; Some "x_2" ]
+    (Names.labels [ None; Some "x"; None; Some "X" ])
+
+let test_apart () =
+  let check what names want =
+    Alcotest.(check (list (option string)))
+      what want
+      (Names.apart String.uppercase_ascii (List.map Option.some names))
+  in
+  check "apart" [ "a"; "b" ] [ Some "A"; Some "B" ];
+  check "one case fold" [ "X"; "x" ] [ Some "X"; Some "X_2" ];
+  check "past a name the record has" [ "X"; "x"; "x_2" ]
+    [ Some "X"; Some "X_3"; Some "X_2" ];
+  check "an escape kept apart" [ "done"; "done_" ] [ Some "DONE"; Some "DONE_" ]
+
 let suite =
   ( "names",
     [
@@ -63,4 +94,6 @@ let suite =
       Alcotest.test_case "escape" `Quick test_escape;
       Alcotest.test_case "is_identifier" `Quick test_is_identifier;
       Alcotest.test_case "ocaml_label" `Quick test_ocaml_label;
+      Alcotest.test_case "labels" `Quick test_labels;
+      Alcotest.test_case "apart" `Quick test_apart;
     ] )

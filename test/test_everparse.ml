@@ -1047,23 +1047,49 @@ let test_ffi_byte_span_position () =
     "no byte span is handed a constant offset" false
     (contains ~sub:"SetBytes(ctx, (UINT32) 2, (UINT32)" out)
 
-let test_ffi_nested_name_clash () =
+(* A path can spell a field's own name: [ip.src] flattens to [ip_src], as the
+   field [ip_src] is named. The later member takes [ip_src_2], whichever of
+   the two comes first, and each setter call writes its own member. *)
+let test_ffi_nested_name_apart () =
   let inner =
-    Codec.v "ClashIn"
+    Codec.v "ApartIn"
       (fun a b -> (a, b))
       Codec.[ Field.v "src" uint8 $ fst; Field.v "dst" uint8 $ snd ]
   in
-  let c =
-    Codec.v "ClashTop"
-      (fun a b -> (a, b))
-      Codec.[ Field.v "ip_src" uint8 $ fst; Field.v "ip" (codec inner) $ snd ]
+  let check what c members fields setters =
+    let s = Everparse.project ~mode:`Ffi c in
+    Alcotest.(check (list string))
+      (what ^ ": members") members (visitor_names s);
+    Alcotest.(check (list (pair string string)))
+      (what ^ ": the member of each field")
+      fields
+      Private.Everparse.Raw.(members (struct_of_codec c));
+    let out = flatten (to_3d (Wire.Private.Everparse.module_ s)) in
+    List.iter
+      (fun sub ->
+        Alcotest.(check bool) (what ^ ": " ^ sub) true (contains ~sub out))
+      setters
   in
-  match Everparse.project ~mode:`Ffi c with
-  | _ -> Alcotest.failf "ip_src and ip.src both became the member ip_src"
-  | exception Invalid_argument msg ->
-      Alcotest.(check bool)
-        "names the member" true
-        (contains ~sub:"\"ip_src\"" msg)
+  check "ip_src first"
+    (Codec.v "ApartTop"
+       (fun a b -> (a, b))
+       Codec.[ Field.v "ip_src" uint8 $ fst; Field.v "ip" (codec inner) $ snd ])
+    [ "ip_src"; "ip"; "ip_src_2"; "ip_dst" ]
+    [ ("ip_src", "ip_src"); ("ip", "ip") ]
+    [
+      "ApartTopSetU8(ctx, (UINT32) 0, ip_src)";
+      "ApartTopSetU8(ctx, (UINT32) 2, src)";
+    ];
+  check "ip first"
+    (Codec.v "ApartIp"
+       (fun a b -> (a, b))
+       Codec.[ Field.v "ip" (codec inner) $ fst; Field.v "ip_src" uint8 $ snd ])
+    [ "ip"; "ip_src"; "ip_dst"; "ip_src_2" ]
+    [ ("ip", "ip"); ("ip_src", "ip_src_2") ]
+    [
+      "ApartIpSetU8(ctx, (UINT32) 1, src)";
+      "ApartIpSetU8(ctx, (UINT32) 3, ip_src)";
+    ]
 
 let test_ffi_nested_shared_codec () =
   (* One sub-codec at two paths calls the setters with two sets of indices, so
@@ -1573,8 +1599,8 @@ let suite =
         test_ffi_nested_byte_span;
       Alcotest.test_case "ffi: a byte span after a variable-size field" `Quick
         test_ffi_byte_span_position;
-      Alcotest.test_case "ffi: nested name clash" `Quick
-        test_ffi_nested_name_clash;
+      Alcotest.test_case "ffi: a path that spells a field's name" `Quick
+        test_ffi_nested_name_apart;
       Alcotest.test_case "ffi: nested shared codec" `Quick
         test_ffi_nested_shared_codec;
       Alcotest.test_case "ffi: single-field codec" `Quick

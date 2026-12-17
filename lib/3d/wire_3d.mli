@@ -251,18 +251,20 @@ module Private : sig
       [<Name>Fields] visitor struct. *)
 
   val check_visitor_names : Wire.Everparse.t -> unit
-  (** [check_visitor_names s] raises [Invalid_argument] naming both fields when
-      two of [s]'s fields would define one [_IDX_] macro or one struct member of
-      its default visitor: the macro upper-cases the field name ([X] and [x]);
-      the member's escape ({!Wire.Private.Everparse.visitor_member}) keeps names
-      apart. It also refuses a field whose name is not an identifier.
-      {!write_fields} runs it first. *)
+  (** [check_visitor_names s] raises [Invalid_argument] naming a field of [s]
+      whose name is not an identifier, which names no member or [_IDX_] macro of
+      its default visitor. {!write_fields} runs it first. *)
 
   val write_fields : outdir:string -> Wire.Everparse.t list -> unit
   (** [write_fields ~outdir schemas] writes the default [<Name>_Fields.{c,h}]
       visitor for each schema that uses the WireCtx contract: a typed struct
-      (one member per named field) and the [<Name>Set*] switch dispatchers that
-      populate it. *)
+      (one member per named field, {!Wire.Private.Everparse.visitor_member}),
+      the [<NAME>_IDX_<FIELD>] macro of each field's index, the field's name
+      upper-cased, and the [<Name>Set*] switch dispatchers that populate it.
+      Where two names upper-case alike, the later one's macro takes the first of
+      [<FIELD>_2], [<FIELD>_3], ... free in the visitor
+      ({!Wire.Private.Names.apart}): [X] and [x] are the members [X] and [x] and
+      the macros [<NAME>_IDX_X] and [<NAME>_IDX_X_2]. *)
 
   val generate_c : ?quiet:bool -> outdir:string -> Wire.Everparse.t list -> unit
   (** [generate_c ?quiet ~outdir schemas] invokes EverParse on existing [.3d]
