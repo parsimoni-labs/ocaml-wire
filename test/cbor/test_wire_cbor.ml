@@ -40,8 +40,10 @@ let with_env vars f =
   Fun.protect f ~finally:(fun () ->
       List.iter (fun (k, v) -> Unix.putenv k (Option.value v ~default:"")) saved)
 
-(* A prefix [<tmp>/bin/everparse-cddl.exe] and an empty output directory. *)
+(* A prefix [<tmp>/bin/everparse-cddl.exe] and an empty output directory. The
+   stand-in is a shell script, which only a POSIX system runs. *)
 let with_fake ?(home = "") mode f =
+  if Sys.win32 then Alcotest.skip ();
   let prefix = Filename.temp_dir "wire-cbor" "" in
   let bin = Filename.concat prefix "bin" in
   Sys.mkdir bin 0o755;
