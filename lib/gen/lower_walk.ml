@@ -1163,6 +1163,15 @@ let value w id = Smap.find id w.env
 let values_rep w = w.vr
 let position w p = pos_term w p
 
+let offset w p =
+  match Option.bind p.var (fun v -> List.assoc_opt v w.sums) with
+  | Some s when w.disp = 0 -> (
+      match sum_offset s with
+      | Some (e, c) when c + p.at > 0 && not (past_native w.ranges e) ->
+          Some (to_pos w (expr w e), c + p.at)
+      | _ -> None)
+  | _ -> None
+
 let case_start w (p : output) =
   Option.map
     (conv ~from:w.pr ~into:Int)
