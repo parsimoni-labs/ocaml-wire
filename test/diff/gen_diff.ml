@@ -285,7 +285,7 @@ static int scan_frame(value buffer, value offset, value length,
   intnat off = Long_val(offset), n = Long_val(length);
   mlsize_t available = caml_string_length(buffer);
   if (off < 0 || n < 0 || (uintnat)off > available ||
-      (uintnat)n > available - (uintnat)off || (uintnat)n > UINT32_MAX)
+      (uintnat)n > available - (uintnat)off)
     return 0;
   *data = (uint8_t *)Bytes_val(buffer) + off;
   *len = (uint64_t)n;

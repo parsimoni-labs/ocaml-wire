@@ -1469,6 +1469,7 @@ module Private = struct
   let max_jobs = max_jobs
   let pool = pool
   let rm_rf = rm_rf
+  let run_command exe args = Proc.run exe args
   let batch_check = batch_check
   let write_external_typedefs = write_external_typedefs
   let check_visitor_names = check_visitor_names
