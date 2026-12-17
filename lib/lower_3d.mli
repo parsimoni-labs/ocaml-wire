@@ -22,6 +22,11 @@ val module_ : ?doc:string -> decl list -> module_
 val decl_name : decl -> string option
 (** [decl_name d] is the name [d] declares, if it declares a named type. *)
 
+val bit_pattern : 'a typ -> int64 -> int64
+(** [bit_pattern t v] is the value [v] of the integer type [t] as 3D reads it,
+    unsigned: a negative value of a signed type narrower than 64 bits is its bit
+    pattern in that width. *)
+
 val closed_enum_elem : 'a typ -> (string * packed_typ * int list) option
 (** [closed_enum_elem t] is the name, base and case values of the closed enum
     [t] is, seen through the transparent wrappers; [None] for an open enum or a

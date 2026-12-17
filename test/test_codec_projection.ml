@@ -664,6 +664,19 @@ let test_casetype_reject_unprojectable_tag () =
     (raises_invalid (fun () ->
          one_case ~index:(UInt8.v 1) (enum "TagLe" [ ("A", 0); ("B", 1) ] uint8)))
 
+(* Wire reads an unsigned or a 64-bit integer as unsigned, as 3D does, so an
+   enum over one names no negative value: one that does is refused when built.
+   A signed base narrower than 64 bits reads its negative values. *)
+let test_enum_negative_case () =
+  let check what want f = Alcotest.(check bool) what want (raises_invalid f) in
+  check "int64 base refused" true (fun () -> enum "N64" [ ("A", -1) ] int64);
+  check "uint8 base refused" true (fun () -> enum "NU8" [ ("A", -1) ] uint8);
+  check "open enum over uint16 refused" true (fun () ->
+      enum_open "NO16" [ ("A", -1) ] uint16);
+  check "variants over int64 accepted" false (fun () ->
+      variants "V64" [ ("A", `A) ] int64);
+  check "int32 base accepted" false (fun () -> enum "N32" [ ("A", -1) ] int32)
+
 (* 3D proves a constraint does not overflow at the field's width: [v + 1] over
    a [UINT64BE] cannot verify, and over a [UINT32BE] it is widened to 64 bits.
    3D has no signed type, so an ordering on an [int64] is refused when built
@@ -868,6 +881,8 @@ let suite =
         test_casetype_case_requires_index;
       Alcotest.test_case "casetype rejects unprojectable tag" `Quick
         test_casetype_reject_unprojectable_tag;
+      Alcotest.test_case "enum: a negative case its base never reads" `Quick
+        test_enum_negative_case;
       Alcotest.test_case "constraint: wide arithmetic and signed ordering"
         `Quick test_wide_constraint_rejected;
       Alcotest.test_case "constraint: a signed field read from another" `Quick

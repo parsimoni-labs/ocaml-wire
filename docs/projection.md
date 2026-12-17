@@ -29,6 +29,9 @@ with a message that names the field and the reason.
   under a byte budget project; a count followed by that many
   variable-size elements does not, and needs a caller-side cursor.
 - No recursion, direct or mutual.
+- 3D reads an unsigned integer and a 64-bit one as unsigned, as `wire`
+  does, so an `enum` over one that names a negative value is refused when
+  it is built: no value read from that base is ever the one it names.
 - 3D's `switch` dispatches on an integer, so a `casetype` whose tag has
   no integer view, bytes or a string, is refused: no 3D validator checks
   the body such a tag selects.
@@ -125,7 +128,8 @@ where the C and OCaml would disagree:
 - any use of a signed field but a comparison with a literal, which projects
   in two's-complement form (`a < 5` over an `int8` is `(a ^ 128) < 133`),
   or the tag of a `casetype`, whose case labels are the bit patterns of
-  their indices (`-1` over an `int8` is `case 255`);
+  their indices (`-1` over an `int8` is `case 255`), as are the constants
+  of an `enum` over a signed base (`A = 255`);
 - an ordering of a float field or of a 64-bit signed one.
 
 The C computes an expression at the `UINT64` it has when its range passes

@@ -539,7 +539,9 @@ module Field : sig
       {!Error.constructor-Invalid_tag} unless a {!Wire.default} branch catches
       it. Encoding raises [Invalid_argument] when the value's case is not the
       one the tag field holds. Raises [Invalid_argument] when an [~index] does
-      not fit the native int [on] is read as.
+      not fit the native int [on] is read as, so no case claims a tag of a
+      64-bit field that the native int does not hold: it selects the default
+      branch, which gets the tag whole, as 3D's switch compares all its bits.
 
       A case body may be sized by the fields declared before the union and by
       the codec's parameters: an ITCH message's unclaimed types take one byte
@@ -904,7 +906,9 @@ val enum : string -> (string * int) list -> 'a typ -> 'a typ
 
     [base] may be any integer-valued description, whatever OCaml type carries
     the integer the case values name. A description with no integer reading
-    raises [Invalid_argument] where it is written down. *)
+    raises [Invalid_argument] where it is written down, as does a negative value
+    over a base read as unsigned, an unsigned or a 64-bit integer. Over a signed
+    base, 3D declares each value as its bit pattern in the base's width. *)
 
 val enum_open : string -> (string * int) list -> 'a typ -> 'a typ
 (** [enum_open name cases base] is like {!enum} but accepts every value: the

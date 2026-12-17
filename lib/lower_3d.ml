@@ -13,6 +13,89 @@ let claim_name seen ~kind name shape =
          to one of them, so rename one"
         kind name
 
+(* A tag whose value is 64 bits on the wire, which 3D's [UINT64] holds. *)
+let rec is_64_bit : type a. a typ -> bool = function
+  | Uint64 _ | Int64 _ -> true
+  | Enum { base; _ } -> is_64_bit base
+  | Map { inner; _ } -> is_64_bit inner
+  | Where { inner; _ } -> is_64_bit inner
+  | Single_elem { elem; _ } -> is_64_bit elem
+  | Apply { typ; _ } -> is_64_bit typ
+  | _ -> false
+
+(* The width of a signed tag narrower than 64 bits, whose labels 3D reads as
+   their bit patterns. *)
+let rec signed_width : type a. a typ -> int option = function
+  | Int8 -> Some 8
+  | Int16 _ -> Some 16
+  | Int32 _ -> Some 32
+  | Enum { base; _ } -> signed_width base
+  | Map { inner; _ } -> signed_width inner
+  | Where { inner; _ } -> signed_width inner
+  | Single_elem { elem; _ } -> signed_width elem
+  | Apply { typ; _ } -> signed_width typ
+  | _ -> None
+
+(* [v], a value of the integer type [t], as 3D reads it, unsigned: a negative
+   value of a signed type narrower than 64 bits as its bit pattern in that
+   width. A 64-bit value is its own bit pattern. *)
+let bit_pattern : type a. a typ -> int64 -> int64 =
+ fun t v ->
+  match signed_width t with
+  | Some n -> Int64.logand v (Int64.pred (Int64.shift_left 1L n))
+  | None -> v
+
+let fits_native w =
+  Int64.compare w 0L >= 0 && Int64.equal (Int64.of_int (Int64.to_int w)) w
+
+(* The label of a case in 3D's switch: its tag's value on the wire,
+   {!Dsl.case_label}, as 3D reads it, its {!bit_pattern}: an unsigned 64-bit
+   literal where the native int does not hold it. *)
+let case_index_to_expr : type k. k typ -> case_label -> packed_expr =
+ fun tag label ->
+  let bits w =
+    let w = bit_pattern tag w in
+    if fits_native w then Pack_expr (Int (Int64.to_int w))
+    else if is_64_bit tag then Pack_expr (Int64 w)
+    else
+      invalid_arg
+        "Wire.casetype: a case index does not fit this platform's native int"
+  in
+  match label with
+  | Label n when n >= 0 -> Pack_expr (Int n)
+  | Label n -> bits (Int64.of_int n)
+  | Wide w -> bits w
+  | Default -> invalid_arg "Lower_3d.case_index_to_expr: the default case"
+
+(* The tag a dispatch takes, the unsigned type of its width for a signed tag:
+   3D reads one as its bit pattern, which the labels of [case_index_to_expr]
+   are, so the tag passes whole to the dispatch. An enum over a signed base is
+   the enum of the same constants over that unsigned type. *)
+let rec unsigned_tag : type k. k typ -> packed_typ option = function
+  | Int8 -> Some (Pack_typ Uint8)
+  | Int16 e -> Some (Pack_typ (Uint16 e))
+  | Int32 e -> Some (Pack_typ (Uint32 e))
+  | Int64 e -> Some (Pack_typ (Uint64 e))
+  | Map { inner; _ } -> unsigned_tag inner
+  | Enum { name; base; cases; closed } ->
+      let pattern (c, v) =
+        let w = bit_pattern base (Int64.of_int v) in
+        if fits_native w then (c, Int64.to_int w)
+        else
+          Fmt.invalid_arg
+            "Wire.enum %s: the constant %S does not fit this platform's native \
+             int"
+            name c
+      in
+      Option.map
+        (fun (Pack_typ base) ->
+          Pack_typ (Enum { name; base; cases = List.map pattern cases; closed }))
+        (unsigned_tag base)
+  | _ -> None
+
+let dispatch_tag : type k. k typ -> packed_typ =
+ fun tag -> Option.value (unsigned_tag tag) ~default:(Pack_typ tag)
+
 (* The integer an enum is carried by, as part of its shape: two enums with
    the same cases over different bases declare different 3D types. *)
 let rec int_base_tag : type a. a typ -> string = function
@@ -41,9 +124,16 @@ let rec int_base_tag : type a. a typ -> string = function
   | Enum { base; _ } -> int_base_tag base
   | _ -> invalid_arg "Wire: an enum over a non-integer base"
 
+(* The shape of an enum is its 3D declaration: its unsigned base and the bit
+   patterns of its constants, the same for an enum over a signed base and its
+   [unsigned_tag]. *)
 let enum_shape base cases =
-  int_base_tag base ^ "|"
-  ^ String.concat "," (List.map (fun (n, v) -> n ^ "=" ^ string_of_int v) cases)
+  let (Pack_typ u) = dispatch_tag base in
+  int_base_tag u ^ "|"
+  ^ String.concat ","
+      (List.map
+         (fun (n, v) -> Fmt.str "%s=%Lu" n (bit_pattern base (Int64.of_int v)))
+         cases)
 
 let record_enum seen decls name cases base =
   if claim_name seen ~kind:"enums" name (enum_shape base cases) then
@@ -140,68 +230,6 @@ let list_elem_pp : type a.
   | Some (name, _, _ :: _) ->
       fun ppf -> Fmt.string ppf (enum_elem_struct_name name)
   | _ -> fallback
-
-(* A tag whose value is 64 bits on the wire, which 3D's [UINT64] holds. *)
-let rec is_64_bit : type a. a typ -> bool = function
-  | Uint64 _ | Int64 _ -> true
-  | Enum { base; _ } -> is_64_bit base
-  | Map { inner; _ } -> is_64_bit inner
-  | Where { inner; _ } -> is_64_bit inner
-  | Single_elem { elem; _ } -> is_64_bit elem
-  | Apply { typ; _ } -> is_64_bit typ
-  | _ -> false
-
-(* The width of a signed tag narrower than 64 bits, whose labels 3D reads as
-   their bit patterns. *)
-let rec signed_width : type a. a typ -> int option = function
-  | Int8 -> Some 8
-  | Int16 _ -> Some 16
-  | Int32 _ -> Some 32
-  | Enum { base; _ } -> signed_width base
-  | Map { inner; _ } -> signed_width inner
-  | Where { inner; _ } -> signed_width inner
-  | Single_elem { elem; _ } -> signed_width elem
-  | Apply { typ; _ } -> signed_width typ
-  | _ -> None
-
-(* The label of a case in 3D's switch: its tag's value on the wire,
-   {!Dsl.case_label}, as 3D reads it, unsigned: a negative one as its bit
-   pattern in the tag's width, an unsigned 64-bit literal where the native int
-   does not hold it. *)
-let case_index_to_expr : type k. k typ -> case_label -> packed_expr =
- fun tag label ->
-  let bits w =
-    let w =
-      match signed_width tag with
-      | Some n -> Int64.logand w (Int64.pred (Int64.shift_left 1L n))
-      | None -> w
-    in
-    if Int64.compare w 0L >= 0 && Int64.equal (Int64.of_int (Int64.to_int w)) w
-    then Pack_expr (Int (Int64.to_int w))
-    else if is_64_bit tag then Pack_expr (Int64 w)
-    else
-      invalid_arg
-        "Wire.casetype: a case index does not fit this platform's native int"
-  in
-  match label with
-  | Label n when n >= 0 -> Pack_expr (Int n)
-  | Label n -> bits (Int64.of_int n)
-  | Wide w -> bits w
-  | Default -> invalid_arg "Lower_3d.case_index_to_expr: the default case"
-
-(* The tag a dispatch takes, the unsigned type of its width for a signed tag:
-   3D reads one as its bit pattern, which the labels of [case_index_to_expr]
-   are, so the tag passes whole to the dispatch. *)
-let rec unsigned_tag : type k. k typ -> packed_typ option = function
-  | Int8 -> Some (Pack_typ Uint8)
-  | Int16 e -> Some (Pack_typ (Uint16 e))
-  | Int32 e -> Some (Pack_typ (Uint32 e))
-  | Int64 e -> Some (Pack_typ (Uint64 e))
-  | Map { inner; _ } -> unsigned_tag inner
-  | _ -> None
-
-let dispatch_tag : type k. k typ -> packed_typ =
- fun tag -> Option.value (unsigned_tag tag) ~default:(Pack_typ tag)
 
 let decl_case_of_branch : type a k. k typ -> (a, k) case_branch -> decl_case =
  fun tag (Case_branch { cb_tag; cb_label; cb_inner; _ }) ->

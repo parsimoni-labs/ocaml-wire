@@ -12,6 +12,7 @@
   codec_repr
   codec_elem
   codec_bind
+  codec_union
   codec_compile
   codec_access
   codec_intervals

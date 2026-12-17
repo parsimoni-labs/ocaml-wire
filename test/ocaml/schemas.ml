@@ -1263,6 +1263,73 @@ let cases =
         (Field.v "last" uint8 $ fun r -> r.last);
       ]
 
+type late_body =
+  | Word of UInt16.t
+  | Spot of elems_point
+  | Duo of string
+  | Spare of UInt8.t * UInt8.t
+
+type late_extra = Byte of UInt8.t | Remains of UInt8.t * UInt16.t
+
+type late = {
+  length : UInt8.t;
+  data : string;
+  body : late_body;
+  extra : late_extra;
+  last : UInt8.t;
+}
+
+let late_len = Field.v "len" uint8
+
+let late_body =
+  Codec.(
+    Field.v "body"
+      (casetype "LateBody" uint8
+         [
+           case ~index:(UInt8.v 1) uint16be
+             ~inject:(fun v -> Word v)
+             ~project:(function Word v -> Some v | _ -> None);
+           case ~index:(UInt8.v 2) (codec elems_point)
+             ~inject:(fun p -> Spot p)
+             ~project:(function Spot p -> Some p | _ -> None);
+           case ~index:(UInt8.v 3)
+             (byte_array ~size:(int 2))
+             ~inject:(fun s -> Duo s)
+             ~project:(function Duo s -> Some s | _ -> None);
+           default uint8
+             ~inject:(fun t v -> Spare (t, v))
+             ~project:(function Spare (t, v) -> Some (t, v) | _ -> None);
+         ])
+    $ fun r -> r.body)
+
+let late_extra =
+  Codec.(
+    Field.union "extra" ~on:late_len ~casetype:"LateExtra"
+      [
+        case ~index:(UInt8.v 1) uint8
+          ~inject:(fun v -> Byte v)
+          ~project:(function Byte v -> Some v | _ -> None);
+        default uint16be
+          ~inject:(fun t v -> Remains (t, v))
+          ~project:(function Remains (t, v) -> Some (t, v) | _ -> None);
+      ]
+    $ fun r -> r.extra)
+
+let late_last = Codec.(Field.v "last" uint8 $ fun (r : late) -> r.last)
+
+let late =
+  Codec.v "Late"
+    (fun length data body extra last -> { length; data; body; extra; last })
+    Codec.
+      [
+        (late_len $ fun r -> r.length);
+        ( Field.v "data" (byte_array ~size:(Field.ref late_len)) $ fun r ->
+          r.data );
+        late_body;
+        late_extra;
+        late_last;
+      ]
+
 type params = { kind : UInt8.t; data : string; tail : string }
 
 let params_n = Param.input "n" uint8

@@ -316,6 +316,69 @@ let test_signed_casetype_projects () =
   projects "SignedTag32" int32 (SInt32.of_int32 (-2l)) (SInt32.of_int32 5l);
   projects "SignedTag64" int64be Int64.min_int (-1L)
 
+(* An enum over a signed base declares its constants as the bit patterns 3D
+   reads, as a field, an open enum, a casetype tag, with a default case too, and
+   the tag of a union, which EverParse accepts. *)
+let test_signed_enums_project () =
+  Gate.needs_3d_exe ();
+  let projects name codec =
+    let dir = Filename.temp_dir ("wire_3d_" ^ name) "" in
+    let schema = Everparse.project ~mode:`Ffi codec in
+    Wire_3d.Private.generate_3d ~outdir:dir [ schema ];
+    Wire_3d.Private.generate_c ~outdir:dir [ schema ];
+    Alcotest.(check bool)
+      ("C generated for " ^ name)
+      true
+      (Sys.file_exists (Filename.concat dir (name ^ ".c")))
+  in
+  let cases = [ ("A", -1); ("B", 1) ] in
+  let field name e =
+    projects name (Codec.v name Fun.id Codec.[ Field.v "e" e $ Fun.id ])
+  in
+  field "SignedEnum8" (enum "SignedEnum8E" cases int8);
+  field "SignedEnum16" (enum "SignedEnum16E" [ ("A", -32768); ("B", 1) ] int16);
+  field "SignedEnum32" (enum "SignedEnum32E" cases int32);
+  field "SignedOpen8" (enum_open "SignedOpen8E" cases int8);
+  let a v = `A v and b v = `B v in
+  let pa = function `A v -> Some v | _ -> None in
+  let pb = function `B v -> Some v | _ -> None in
+  let tagged name base ia ib =
+    let tag = enum (name ^ "E") cases base in
+    let body =
+      casetype (name ^ "Body") tag
+        [
+          case ~index:ia uint8 ~inject:a ~project:pa;
+          case ~index:ib uint16 ~inject:b ~project:pb;
+        ]
+    in
+    projects name (Codec.v name Fun.id Codec.[ Field.v "body" body $ Fun.id ])
+  in
+  tagged "SignedEnumTag8" int8 (SInt8.v (-1)) (SInt8.v 1);
+  tagged "SignedEnumTag16" int16 (SInt16.v (-1)) (SInt16.v 1);
+  tagged "SignedEnumTag32" int32 (SInt32.of_int32 (-1l)) (SInt32.of_int32 1l);
+  let tag = enum "SignedEnumDefaultE" cases int8 in
+  let body =
+    casetype "SignedEnumDefaultBody" tag
+      [
+        case ~index:(SInt8.v (-1)) uint8 ~inject:a ~project:pa;
+        default uint16
+          ~inject:(fun k v -> `D (k, v))
+          ~project:(function `D (k, v) -> Some (k, v) | _ -> None);
+      ]
+  in
+  projects "SignedEnumDefault"
+    (Codec.v "SignedEnumDefault" Fun.id Codec.[ Field.v "body" body $ Fun.id ]);
+  let k = Field.v "k" (enum "SignedEnumOnE" cases int8) in
+  let u =
+    Field.union "u" ~on:k ~casetype:"SignedEnumOnU"
+      [
+        case ~index:(SInt8.v (-1)) uint8 ~inject:a ~project:pa;
+        case ~index:(SInt8.v 1) uint16 ~inject:b ~project:pb;
+      ]
+  in
+  projects "SignedEnumOn"
+    (Codec.v "SignedEnumOn" (fun k u -> (k, u)) Codec.[ k $ fst; u $ snd ])
+
 (* A [nested ~size] or [nested_at_most] field: byte-span and enum inners go
    through a synthesised wrapper struct, scalar and sub-record inners render
    inline, since an extern setter parameter typed
@@ -805,6 +868,7 @@ let suite =
         test_wide_uint64_casetype_projects;
       Alcotest.test_case "signed case labels project" `Slow
         test_signed_casetype_projects;
+      Alcotest.test_case "signed enums project" `Slow test_signed_enums_project;
       Alcotest.test_case "nested field projects through EverParse" `Slow
         test_nested_field_projects;
       Alcotest.test_case "DER regions project through EverParse" `Slow

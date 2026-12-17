@@ -103,8 +103,8 @@ type order_executed_price = {
 
 val order_executed_price : order_executed_price Codec.t
 (** Order Executed with Price (C), 35 bytes: shares of a resting order executed
-    at another price. {!field-order_executed_price.printable} is ['Y'] or ['N'].
-*)
+    at another price. {!type-order_executed_price.field-printable} is ['Y'] or
+    ['N']. *)
 
 type order_cancel = {
   stock_locate : UInt16.t;

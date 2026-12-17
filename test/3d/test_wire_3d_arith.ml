@@ -374,6 +374,50 @@ let test_sizeof_this_gates () =
       Wire_3d.pack opt_or_var;
     ]
 
+(* A union whose tag is a 64-bit field: 3D's switch compares all 64 bits, so a
+   tag the native int does not hold takes the default, or fails with none. *)
+let union_tag64 name tag ~index ~default =
+  let f_tag = Field.v "Tag" tag and casetype = name ^ "Body" in
+  let explicit =
+    case ~index uint8 ~inject:Either.left ~project:Either.find_left
+  in
+  let cases =
+    if default then
+      [
+        explicit;
+        Wire.default uint8
+          ~inject:(fun t v -> Either.right (t, v))
+          ~project:Either.find_right;
+      ]
+    else [ explicit ]
+  in
+  Codec.v name
+    (fun tag body -> (tag, body))
+    Codec.[ f_tag $ fst; Field.union "Body" ~on:f_tag ~casetype cases $ snd ]
+
+let test_union_tag64 () =
+  Gate.needs_3d_exe ();
+  let u64 =
+    union_tag64 "UnionTagU64" uint64be ~index:(UInt64.of_int64 5L) ~default:true
+  and i64 = union_tag64 "UnionTagI64" int64be ~index:5L ~default:true
+  and closed =
+    union_tag64 "UnionTagClosed" uint64be ~index:(UInt64.of_int64 5L)
+      ~default:false
+  in
+  let tags = [ "0000000000000005"; "8000000000000005"; "ffffffffffffffff" ] in
+  let lines name c ~wide =
+    List.map
+      (fun t -> Agree.corpus_line name c (t ^ "07") (wide || t = List.hd tags))
+      tags
+  in
+  Agree.differential_ok ~name:"uniontagspec" ~package:"union-tag-doc"
+    ~corpus:
+      (`Lines
+         (lines "UnionTagU64" u64 ~wide:true
+         @ lines "UnionTagI64" i64 ~wide:true
+         @ lines "UnionTagClosed" closed ~wide:false))
+    [ Wire_3d.pack u64; Wire_3d.pack i64; Wire_3d.pack closed ]
+
 let suite =
   ( "wire_3d_arith",
     [
@@ -392,4 +436,6 @@ let suite =
         test_per_byte;
       Alcotest.test_case "optional region sized by a product (needs 3d.exe)"
         `Quick test_optional_region;
+      Alcotest.test_case "a union's tag past the native int (needs 3d.exe)"
+        `Quick test_union_tag64;
     ] )

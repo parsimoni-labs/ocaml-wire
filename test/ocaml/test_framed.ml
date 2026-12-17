@@ -173,26 +173,156 @@ let test_fold_literals () =
     [ "Case_1 abc"; "Case_2 de"; "Default 7 f" ]
     (List.rev !seen)
 
-(* A casetype after a field of variable size, and one with a default whose
-   tag is its own, are refused when the fold is declared, naming the path. *)
-let test_fold_union_refused () =
-  let refused path why =
-    match
-      Wire_ocaml.v ~folds:[ Wire_gen.fold_paths [ path ] ] Schemas.cases
-    with
-    | _ -> Alcotest.failf "a fold of %s: generated" path
-    | exception Invalid_argument m ->
-        let has s =
-          let n = String.length s in
-          let rec go i =
-            i + n <= String.length m && (String.sub m i n = s || go (i + 1))
-          in
-          go 0
-        in
-        Alcotest.(check bool) (path ^ ": " ^ why) true (has path && has why)
+(* A casetype with a default case hands it the tag it read, and a casetype or
+   a union after a field of variable size is handed where the record holds
+   it, as [View.iter] hands them: {!Schemas.cases}'s [mode] follows a body of
+   variable size, and every case of {!Schemas.late} follows [len] bytes. *)
+let test_fold_defaults () =
+  let cases =
+    Bytes.of_string
+      (String.concat ""
+         [
+           "\001\001\x12\x34\000\007\009\x55";
+           "\002\002\007\x03\xe7\001\001\002\xbe\xef\x55";
+           "\009\003\000\000\xde\xad\xbe\xef\x55";
+           "\001\x80\005\001\000\003\001\x55";
+         ])
   in
-  refused "mode" "variable size";
-  refused "body" "a field of its own"
+  let show_body = function
+    | Schemas.Short v -> Fmt.str "Case_1 %d" (u16 v)
+    | Point (x, y) -> Fmt.str "Case_2 (%d, %d)" (u8 x) (u16 y)
+    | Stop -> "Case_3"
+    | Other (t, v) -> Fmt.str "Default (%d, %d)" (u8 t) (u8 v)
+  in
+  let show_mode = function
+    | Schemas.Off v -> Fmt.str "Off %d" (u8 v)
+    | On v -> Fmt.str "On %d" (u16 v)
+  in
+  let show_extra = function
+    | Schemas.Small v -> Fmt.str "Case_1 %d" (u8 v)
+    | Wide v -> Fmt.str "Case_2 %d" (u16 v)
+    | Unknown (t, v) -> Fmt.str "Default (%d, %d)" (u8 t) (UInt32.to_int v)
+  in
+  let want = ref [] in
+  (match
+     View.iter Schemas.cases
+       Codec.[ Schemas.cases_body; Schemas.cases_mode; Schemas.cases_extra ]
+       cases
+       ~f:(fun b m e ->
+         want :=
+           String.concat ", " [ show_body b; show_mode m; show_extra e ]
+           :: !want)
+   with
+  | Ok () -> ()
+  | Error e -> Alcotest.failf "View.iter refused: %a" Error.pp e);
+  let seen = ref [] in
+  let f ~body ~mode ~extra =
+    let body =
+      match body with
+      | S_cases.Body.Case_1 v -> Fmt.str "Case_1 %d" (u16 v)
+      | Case_2 p ->
+          Fmt.str "Case_2 (%d, %d)"
+            (u8 (S_cases.Elems_point.x p))
+            (u16 (S_cases.Elems_point.y p))
+      | Case_3 -> "Case_3"
+      | Default (t, v) -> Fmt.str "Default (%d, %d)" (u8 t) (u8 v)
+    in
+    let mode =
+      match mode with
+      | S_cases.Mode.Off v -> Fmt.str "Off %d" (u8 v)
+      | On v -> Fmt.str "On %d" (u16 v)
+    in
+    let extra =
+      match extra with
+      | S_cases.Extra.Case_1 v -> Fmt.str "Case_1 %d" (u8 v)
+      | Case_2 v -> Fmt.str "Case_2 %d" (u16 v)
+      | Default (t, v) -> Fmt.str "Default (%d, %d)" (u8 t) (UInt32.to_int v)
+    in
+    seen := String.concat ", " [ body; mode; extra ] :: !seen
+  in
+  (match S_cases.cases_iter cases ~f with
+  | Ok () -> ()
+  | Error e -> Alcotest.failf "refused: %a" Error.pp e);
+  Alcotest.(check (list string)) "cases: as View.iter" !want !seen;
+  Alcotest.(check (list string))
+    "cases: in order"
+    [
+      "Case_1 4660, Off 7, Case_1 9";
+      "Case_2 (7, 999), On 258, Case_2 48879";
+      "Case_3, Off 0, Default (9, 3735928559)";
+      "Default (128, 5), On 3, Case_1 1";
+    ]
+    (List.rev !seen);
+  let late =
+    String.concat ""
+      [
+        "\001a\001\x12\x34\x05\x0b";
+        "\003xyz\002\x07\x03\xe7\x01\x02\x0c";
+        "\000\003pq\x00\x09\x0d";
+        "\002mn\x80\x05\xbe\xef\x0e";
+        "\001b\x09\x06\x07\x0f";
+      ]
+  in
+  let show_late_body = function
+    | Schemas.Word v -> Fmt.str "Case_1 %d" (u16 v)
+    | Spot (x, y) -> Fmt.str "Case_2 (%d, %d)" (u8 x) (u16 y)
+    | Duo s -> "Case_3 " ^ s
+    | Spare (t, v) -> Fmt.str "Default (%d, %d)" (u8 t) (u8 v)
+  in
+  let show_late_extra = function
+    | Schemas.Byte v -> Fmt.str "Case_1 %d" (u8 v)
+    | Remains (t, v) -> Fmt.str "Default (%d, %d)" (u8 t) (u16 v)
+  in
+  let interpreted buf =
+    View.fold Schemas.late
+      Codec.[ Schemas.late_body; Schemas.late_extra; Schemas.late_last ]
+      buf ~init:[]
+      ~f:(fun acc b e l ->
+        Fmt.str "%s, %s, %d" (show_late_body b) (show_late_extra e) (u8 l)
+        :: acc)
+  in
+  let generated buf =
+    S_late.fold buf ~init:[] ~f:(fun acc ~body ~extra ~last ->
+        let body =
+          match body with
+          | S_late.Body.Case_1 v -> Fmt.str "Case_1 %d" (u16 v)
+          | Case_2 p ->
+              Fmt.str "Case_2 (%d, %d)"
+                (u8 (S_late.Elems_point.x p))
+                (u16 (S_late.Elems_point.y p))
+          | Case_3 s -> Fmt.str "Case_3 %c%c" s.[0] s.[1]
+          | Default (t, v) -> Fmt.str "Default (%d, %d)" (u8 t) (u8 v)
+        in
+        let extra =
+          match extra with
+          | S_late.Extra.Case_1 v -> Fmt.str "Case_1 %d" (u8 v)
+          | Default (t, v) -> Fmt.str "Default (%d, %d)" (u8 t) (u16 v)
+        in
+        Fmt.str "%s, %s, %d" body extra (u8 last) :: acc)
+  in
+  let show = function
+    | Ok l -> List.rev l
+    | Error (e, l) -> List.rev (Fmt.str "%a" Error.pp e :: l)
+  in
+  let check what buf =
+    let buf = Bytes.of_string buf in
+    Alcotest.(check (list string))
+      ("late: " ^ what)
+      (show (interpreted buf))
+      (show (generated buf))
+  in
+  check "as View.fold" late;
+  check "cut short" (String.sub late 0 (String.length late - 3));
+  Alcotest.(check (list string))
+    "late: in order"
+    [
+      "Case_1 4660, Case_1 5, 11";
+      "Case_2 (7, 999), Default (3, 258), 12";
+      "Case_3 pq, Default (0, 9), 13";
+      "Default (128, 5), Default (2, 48879), 14";
+      "Default (9, 6), Case_1 7, 15";
+    ]
+    (show (generated (Bytes.of_string late)))
 
 let suite =
   ( "framed",
@@ -202,6 +332,6 @@ let suite =
       Alcotest.test_case "folds of a case of a slice" `Quick test_fold_slice;
       Alcotest.test_case "folds of cases of a literal size" `Quick
         test_fold_literals;
-      Alcotest.test_case "folds of a union refused" `Quick
-        test_fold_union_refused;
+      Alcotest.test_case "folds of cases with defaults, placed late" `Quick
+        test_fold_defaults;
     ] )

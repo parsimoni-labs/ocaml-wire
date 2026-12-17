@@ -308,6 +308,23 @@ ASN.1 DER and CBOR codecs are new and experimental.
   labelled with the bit pattern of its index that 3D reads, where `Codec.v`
   built one that `Everparse.project` then refused (#695, @samoht)
 
+- A `Field.union` on a 64-bit field selects its default case for a tag the
+  native int does not hold, as 3D and the generated modules do: `Codec` and
+  `View` failed with `Value_out_of_range` (#696, @samoht)
+
+- The fold `Wire_ocaml` and `Wire_rust` generate takes a casetype with a
+  default case, which it hands the tag it read, and a casetype or a union
+  after a field of variable size, whose body it hands where the record holds
+  it: `View.fold` takes both, and the generated module refused them when it
+  was declared (#696, @samoht)
+
+- An `enum` over a signed base projects to 3D, each constant declared as
+  the bit pattern 3D reads, where a negative one was a negative literal
+  3d.exe refused, and so does a `casetype` on such an enum, which
+  `Everparse.project` refused. An `enum` or `enum_open` that names a
+  negative value over an unsigned or a 64-bit base, which no value read
+  from that base is, raises `Invalid_argument` when built (#696, @samoht)
+
 - `View.check` and `Codec.decode` select the case of a `casetype` by its tag's
   value on the wire, as 3D and the generated modules do, where a tag under a
   map selected by the value the map decodes: two wire values the map reads as

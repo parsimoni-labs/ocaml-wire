@@ -4,7 +4,7 @@
 // their own byte; a held record and an optional field answer what decode
 // gives.
 
-use schemas::{capture, folded, framed, sized};
+use schemas::{capture, cases_all, folded, framed, late, sized};
 
 fn main() {
     let buf = [2u8, 1, 0xAA, 0xBB];
@@ -38,6 +38,83 @@ fn main() {
     assert_eq!((r.x, r.x_2, r.done, r.done_), (1, 2, 3, 4));
     held();
     optional();
+    defaults();
+}
+
+// The folds of cases with a default, which carries the tag it read, after a
+// field of variable size: the answers test/ocaml/test_framed.ml has
+// View.iter and View.fold give.
+fn defaults() {
+    let buf: &[u8] = &[
+        1, 1, 0x12, 0x34, 0, 7, 9, 0x55, 2, 2, 7, 0x03, 0xe7, 1, 1, 2, 0xbe, 0xef, 0x55, 9, 3,
+        0, 0, 0xde, 0xad, 0xbe, 0xef, 0x55, 1, 0x80, 5, 1, 0, 3, 1, 0x55,
+    ];
+    let seen = cases_all::fold(buf, cases_all::Records::BackToBack, Vec::new(), None, |mut acc, body, mode, extra| {
+        let body = match body {
+            cases_all::body::View::Case1(v) => format!("Case_1 {}", v),
+            cases_all::body::View::Case2(p) => format!("Case_2 ({}, {})", p.x(), p.y()),
+            cases_all::body::View::Case3 => "Case_3".to_string(),
+            cases_all::body::View::Default(t, v) => format!("Default ({}, {})", t, v),
+        };
+        let mode = match mode {
+            cases_all::mode::View::Off(v) => format!("Off {}", v),
+            cases_all::mode::View::On(v) => format!("On {}", v),
+        };
+        let extra = match extra {
+            cases_all::extra::View::Case1(v) => format!("Case_1 {}", v),
+            cases_all::extra::View::Case2(v) => format!("Case_2 {}", v),
+            cases_all::extra::View::Default(t, v) => format!("Default ({}, {})", t, v),
+        };
+        acc.push(format!("{}, {}, {}", body, mode, extra));
+        acc
+    });
+    assert_eq!(
+        seen.expect("the cases records"),
+        [
+            "Case_1 4660, Off 7, Case_1 9",
+            "Case_2 (7, 999), On 258, Case_2 48879",
+            "Case_3, Off 0, Default (9, 3735928559)",
+            "Default (128, 5), On 3, Case_1 1",
+        ]
+    );
+    let buf: &[u8] = &[
+        1, b'a', 1, 0x12, 0x34, 5, 11, 3, b'x', b'y', b'z', 2, 7, 0x03, 0xe7, 1, 2, 12, 0, 3,
+        b'p', b'q', 0, 9, 13, 2, b'm', b'n', 0x80, 5, 0xbe, 0xef, 14, 1, b'b', 9, 6, 7, 15,
+    ];
+    let late = |buf: &[u8]| {
+        late::fold(buf, late::Records::BackToBack, Vec::new(), None, |mut acc, body, extra, last| {
+            let body = match body {
+                late::body::View::Case1(v) => format!("Case_1 {}", v),
+                late::body::View::Case2(p) => format!("Case_2 ({}, {})", p.x(), p.y()),
+                late::body::View::Case3(s) => format!("Case_3 {}", core::str::from_utf8(s).unwrap()),
+                late::body::View::Default(t, v) => format!("Default ({}, {})", t, v),
+            };
+            let extra = match extra {
+                late::extra::View::Case1(v) => format!("Case_1 {}", v),
+                late::extra::View::Default(t, v) => format!("Default ({}, {})", t, v),
+            };
+            acc.push(format!("{}, {}, {}", body, extra, last));
+            acc
+        })
+    };
+    assert_eq!(
+        late(buf).expect("the late records"),
+        [
+            "Case_1 4660, Case_1 5, 11",
+            "Case_2 (7, 999), Default (3, 258), 12",
+            "Case_3 pq, Default (0, 9), 13",
+            "Default (128, 5), Default (2, 48879), 14",
+            "Default (9, 6), Case_1 7, 15",
+        ]
+    );
+    // The last record cut short: the four before it, and the end of input.
+    match late(&buf[..buf.len() - 3]) {
+        Err((e, acc)) => {
+            assert_eq!(acc.len(), 4);
+            assert!(matches!(e.kind, late::Kind::UnexpectedEof { .. }));
+        }
+        Ok(_) => panic!("the fold accepts a record cut short"),
+    }
 }
 
 // A body of n >> 16 squared bytes, present unless that is 1, then a tail.

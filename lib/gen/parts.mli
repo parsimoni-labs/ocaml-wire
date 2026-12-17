@@ -63,10 +63,15 @@ type scalar = { field : field; out : output }
 type body =
   | No_body
   | Scalar of scalar
-  | View of { sub : sub; module_name : string; at : int }
+  | View of { sub : sub; module_name : string; at : int option }
       (** The record [sub], of the module [module_name], at [at] bytes from the
-          start of the record. *)
-  | Bytes_at of { slice : bool; at : int; size : int Wire.Private.Types.expr }
+          start of the record, or, for [None], where the walk reaches its case.
+      *)
+  | Bytes_at of {
+      slice : bool;
+      at : int option;
+      size : int Wire.Private.Types.expr;
+    }
 
 type case = {
   ctor : string;

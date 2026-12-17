@@ -136,9 +136,8 @@ val v :
     - a field of a fold that is not one of [c]'s, or that is a field of bytes, a
       {!Wire.uint_var} whose size the record gives, an array, a repeat or a
       field that holds a record;
-    - a casetype or a union of a fold after a field of variable size, with a
-      case holding a record that reads to the end of its window, or with a
-      default case whose tag is not a field of [c];
+    - a casetype or a union of a fold with a case holding a record that reads to
+      the end of its window;
     - two fields of a fold that give one label, two folds of one name, two folds
       whose names or iters' names clash, a fold whose name is not a value name
       or whose name or iter's name is one the module defines, and a reduction as

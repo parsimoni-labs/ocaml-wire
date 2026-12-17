@@ -690,6 +690,42 @@ val cases : cases Codec.t
 (** [cases] is a byte {!field-kind}, {!val-cases_body}, {!val-cases_mode},
     {!val-cases_extra} and a byte. *)
 
+(** A {!val-late_body} value. *)
+type late_body =
+  | Word of UInt16.t
+  | Spot of elems_point
+  | Duo of string
+  | Spare of UInt8.t * UInt8.t
+
+(** A {!val-late_extra} value. *)
+type late_extra = Byte of UInt8.t | Remains of UInt8.t * UInt16.t
+
+type late = {
+  length : UInt8.t;
+  data : string;
+  body : late_body;
+  extra : late_extra;
+  last : UInt8.t;
+}
+(** A {!val-late} record. *)
+
+val late_body : (late_body, late) Codec.field
+(** [late_body] is a casetype of a byte tag: a big-endian 16-bit integer for 1,
+    an {!val-elems_point} for 2, two bytes for 3, and a byte for any other tag.
+*)
+
+val late_extra : (late_extra, late) Codec.field
+(** [late_extra] is a union on {!field-length}: a byte for 1, and a big-endian
+    16-bit integer for any other. *)
+
+val late_last : (UInt8.t, late) Codec.field
+(** [late_last] is the byte that ends a {!val-late} record. *)
+
+val late : late Codec.t
+(** [late] is a byte {!field-length}, as many bytes, {!val-late_body},
+    {!val-late_extra} and {!val-late_last}: the cases sit after a field of
+    variable size, each of them with a default case. *)
+
 type params = { kind : UInt8.t; data : string; tail : string }
 (** A {!val-params} record. *)
 

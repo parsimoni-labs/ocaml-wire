@@ -786,6 +786,11 @@ val int_view : fail:(int64 option -> int) -> 'a typ -> 'a -> int
     value as an [int64] where it does not fit the native int, [fail None] for a
     type with no integer view. *)
 
+val int_view_signed : 'a typ -> bool
+(** [int_view_signed typ] is [true] where the integer {!val-int_view} gives can
+    be negative: a signed integer of 8, 16 or 32 bits. An unsigned integer and a
+    64-bit one read as unsigned, as 3D reads them. *)
+
 exception Wide_value of int64
 (** Raised by {!val-wide_value}. *)
 
