@@ -3,7 +3,7 @@
     [Wire_cbor] is to [everparse-cddl.exe] what [Wire_asn1] is to
     [everparse-asn1.exe]: it writes the [.cddl] modules {!Wire.Cbor.project}
     gives and runs evercddl on them, which verifies the F* module it writes for
-    each and extracts and compiles its C. See docs/cbor.md. *)
+    each and extracts and compiles its C. *)
 
 val tool : unit -> string option
 (** [tool ()] is the path of [everparse-cddl.exe], found as {!Wire_3d.tool}

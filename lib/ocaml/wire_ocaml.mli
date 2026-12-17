@@ -1,42 +1,40 @@
 (** OCaml code generated from a codec.
 
     [Wire_ocaml] writes the {e generated} form of a codec: an OCaml module with
-    the concepts of the interpreted form, the views of {!Wire.View}, under the
-    same names. [check], which answers a view of type [t] or the codec's error,
-    and [decode] and [encode] are values of the module; each field is a function
-    of a view named after it, its accessor, with [set_<field>] beside it where a
-    store keeps the record valid; and the module has the folds
-    ({!Wire_gen.fold}) named when it is generated, [fold] by default, each with
-    its iter beside it, [iter] by default. Most of a switch from one form to the
-    other is a rename: [View.check packet buf ~off] is
-    [Space_packet.check buf ~off], [View.get v apid] is [Space_packet.apid v],
-    and the view {!Wire.View.sub} answers of the record a field holds is
-    [sub_<field> v].
-    {{:https://github.com/parsimoni-labs/ocaml-wire/blob/main/docs/api.md#the-generated-module}docs/api.md}
-    lists each difference with its reason, and {{!modules}the generated module}
-    gives the signatures every module meets.
+    the concepts of the interpreted form, {!Wire.View}, under the same names.
+    {{!page-api.forms}The API guide} lists each function of one form beside the
+    other, and {{!modules}the generated module} gives the signatures every
+    module meets:
+    - [check buf ~off] is a view of type [t], or the codec's error, as
+      [View.check packet buf ~off] is;
+    - each field is a function of a view named after it, its accessor:
+      [Space_packet.apid v] is [View.get v apid];
+    - [set_<field> v x] writes a field that no check reads, in place;
+    - [sub_<field> v] is the view {!Wire.View.sub} answers of the record a field
+      holds;
+    - [decode] and [encode] copy a whole record;
+    - each fold {!Wire_gen.val-fold} declares, [fold] by default, has its iter
+      beside it, [iter] by default.
 
-    The module states each offset as a constant, so the compiler sees
-    straight-line loads and stores, and a field at a constant place is one load.
-    Its code holds no integer literal wider than 31 bits, so js_of_ocaml and
-    wasm_of_ocaml compile it as written; a module that reads a 32-bit field, the
+    Each offset is a constant, so a field at a constant place is one load. The
+    code holds no integer literal wider than 31 bits, so js_of_ocaml and
+    wasm_of_ocaml compile it as written. A module that reads a 32-bit field, the
     bits of a 32-bit float or a {!Wire.uint} of 4 bytes or more into an [int]
-    raises [Invalid_argument] when it loads on a target whose ints have 32 bits
-    or fewer. An expression in a constraint or a [where] clause that can leave
-    the native int, or that reads a field of 64 bits, is computed on 64 bits, as
-    unsigned integers, as the codec and 3D compute it.
+    raises [Invalid_argument] when it loads on a target whose [int] has 32 bits
+    or fewer. An expression that can leave the native [int], or that reads a
+    64-bit field, is computed on 64 bits, unsigned, as the codec and 3D compute
+    it.
 
-    {b Runtime.} The module links [wire.runtime] only, not [wire], and needs no
-    codec at run time. Its integer types are [Wire_runtime.UInt8.t] and the
-    like, which are {!Wire.UInt8.t} and the like where [wire] is linked: a
-    {!Wire.uint64} is a [Wire_runtime.UInt64.t], a {!Wire.int64} an [int64], a
-    float a [float], and a {!Wire.uint} or a {!Wire.uint_var} a
-    [Wire_runtime.UInt63.t], which is [Optint.Int63.t]. It answers
+    {b Runtime.} The module links [wire.runtime], not [wire], and needs no codec
+    at run time. Its integer carriers are those of [Wire_runtime], which [wire]
+    re-exports: a {!Wire.uint64} is a [Wire_runtime.UInt64.t], a {!Wire.uint} or
+    a {!Wire.uint_var} a [Wire_runtime.UInt63.t]. Its error is
     [Wire_runtime.Error.t], which is {!Wire.Error.t}, with the value the codec
-    answers. The exceptions are a module generated with [~maps], whose maps are
-    [Wire] values, so it links [wire]; and a module whose codec holds a byte
-    slice, which it hands out as a [Bytesrw.Bytes.Slice.t] and so links
-    [bytesrw].
+    answers. Two modules link more:
+    - a module generated with [~maps] links [wire], since its maps are [Wire]
+      values;
+    - a module whose codec holds a byte slice links [bytesrw], for the
+      [Bytesrw.Bytes.Slice.t] it hands out.
 
     A generator executable declares its modules with {!v} and hands them to
     {!main}, which writes the files a dune rule's command line names:
@@ -54,13 +52,13 @@
     The text is not laid out as ocamlformat would: a project that commits the
     module pipes it through [ocamlformat --impl --name=FILE -] (and [--intf] for
     the interface) in that rule, and keeps it current with a runtest [diff] and
-    [dune promote]. [examples/generated] in the sources does this. *)
+    [dune promote]. *)
 
 type target = [ `OCaml | `OxCaml ]
-(** The compiler the generated code is for. [`OxCaml] adds [[@zero_alloc]]
-    checks on the record write [encode] calls and on the walk [check] runs,
-    holds the values its walks read as unboxed [int64_u], and takes some buffers
-    [local] ({!modules}). *)
+(** The type for the compilers a module is generated for. [`OxCaml] adds
+    [[@zero_alloc]] checks on the record write [encode] calls and on the walk
+    [check] runs, holds the values its walks read as unboxed [int64_u], and
+    takes some buffers [local] ({!modules}). *)
 
 (** {1:generating Generating} *)
 
@@ -76,62 +74,75 @@ val v :
   ?maps:Wire_gen.map list ->
   'r Wire.Codec.t ->
   t
-(** [v ~name ~target ~simd ~folds ~reduces ~maps c] is the module of [c], named
-    [name] (defaults to the codec's name, split at its words and lower-cased:
-    [CapturedIPv4] is [captured_ipv4]), for [target] (defaults to the compiler
-    the generator runs on), with a function for each of [folds] and of [reduces]
-    (both default to none). The module never refers to [c].
+(** [v ~name ~target ~simd ~folds ~reduces ~maps c] is the module of [c], which
+    never refers to [c]:
+    - [name] is its name (defaults to the codec's name split at its words and
+      lower-cased: [CapturedIPv4] is [captured_ipv4]);
+    - [target] is the compiler it is for (defaults to the one the generator runs
+      on);
+    - [folds] and [reduces] give it a function each (default to none);
+    - [maps] (defaults to none) names the {!Wire.map}s it calls: a field under
+      one of them holds the map's OCaml type, and the module calls the map's
+      functions by their path;
+    - [simd] (defaults to [false]) gives it SIMD code, below.
 
-    A field under a {!Wire.map} is specialised when [maps] names the map: the
-    record holds the map's OCaml type, and the module calls the map's functions
-    by its path. A field under a map [maps] does not name, a {!Wire.lookup} or
+    A field under a map [maps] does not name, a {!Wire.lookup} or
     {!Wire.variants} among them, holds its value on the wire, whose index bound
-    or cases the check tests, as its accessor answers it; one under a
-    {!Wire.bit} holds the [bool] it decodes to, written as [1] for [true]. The
-    module then calls none of the map's functions.
+    or cases the check tests, and one under a {!Wire.bit} holds the [bool] it
+    decodes to, written as [1] for [true]. The module then calls none of the
+    map's functions.
 
-    With [~simd:true] (defaults to [false]), for the OxCaml target on arm64 or
-    amd64, a 4-byte record whose fields each sit in one byte, unsigned and with
-    no check, enum or map, also gets [X4], four records in the lanes of a SIMD
-    register; and a reduction over records that every [min_size] bytes of which
-    pass the check, whose fields each sit in a byte of the first four, reads
-    records back to back or in slots several at a time, with additions,
-    subtractions, bitwise operations, constant shifts, comparisons and
-    [previous]: sixteen at a time, each in an 8-bit lane, where its fields share
-    one byte, it has no sum and every value it compares, shifts right, takes the
-    minimum or maximum of or carries to the next record lies in [[0, 255]]; four
-    at a time otherwise, each in a 32-bit lane, where those values lie in
-    [\[0, 2{^32})] and those it sums or takes the minimum or maximum of below
-    [2{^31}]. The module then needs the runtime's [Vec], which exists on OxCaml
-    for arm64 (NEON) and amd64 (SSE) only.
+    Each input parameter of [c] ({!Wire.Param.val-input}) is a labelled
+    argument, after [~off], of [check], [decode], [encode] and [size], in the
+    carrier of its type; the view holds it. Each output parameter
+    ({!Wire.Param.val-output}) is an accessor of the view, which runs the
+    actions of the record again: it answers what {!Wire.Param.get} reads once
+    {!Wire.Codec.decode} has set it. [encode] runs no action.
 
-    Each input parameter of [c] ({!Wire.Param.input}) is a labelled argument,
-    after [~off], of [check], [decode], [encode] and [size], in the carrier of
-    its type; the view holds it. Each output parameter ({!Wire.Param.output}) is
-    an accessor of the view, which runs the actions of the record again: it
-    answers what {!Wire.Param.get} reads once {!Wire.Codec.decode} has set it.
-    [encode] runs no action.
+    With [~simd:true], for the OxCaml target on arm64 or amd64:
+    - a 4-byte record whose fields each sit in one byte, unsigned and with no
+      check, enum or map, also gets [X4], four records in the lanes of a SIMD
+      register;
+    - a reduction over records of which every [min_size] bytes pass the check,
+      whose fields each sit in a byte of the first four, reads several records
+      at a time, back to back or in slots, with additions, subtractions, bitwise
+      operations, constant shifts, comparisons and [previous]. It reads sixteen
+      at a time, each in an 8-bit lane, where its fields share one byte, it has
+      no sum, and every value it compares, shifts right, takes the minimum or
+      maximum of or carries to the next record lies in [[0, 255]]. It reads four
+      at a time otherwise, each in a 32-bit lane, where those values lie in
+      [\[0, 2{^32})] and those it sums or takes the minimum or maximum of lie
+      below [2{^31}].
+
+    The module then needs the runtime's [Vec], which exists on OxCaml for arm64
+    (NEON) and amd64 (SSE) only.
 
     Raises [Invalid_argument], naming the field and the reason, for a codec no
-    module covers: parameters of a record another holds, a parameter that is not
-    an integer of at most 32 bits or whose name is [buf], [off], [len] or [r],
-    an action on a field at no constant offset or on a bitfield whose word holds
-    the next field, a fold of a codec with input parameters, a field of a type
-    it does not read (a repetition of elements of variable size, a union with no
-    default case, a tag no [int] holds), a map [maps] names of a 64-bit integer,
-    a float or a {!Wire.uint}, or a lookup of one; for a field of a fold that is
-    not one of [c]'s, a field of bytes, a {!Wire.uint_var} whose size the record
-    gives, an array, a repeat or a field that holds a record, a casetype or a
-    union after a field of variable size, with a case holding a record that
-    reads to the end of its window, or with a default case whose tag is not a
-    field of [c] (a casetype's own), and for two fields of a fold that give one
-    label; for two folds of one name, two folds whose names or iters' names
-    clash, and a fold whose name is not a value name or whose name or iter's
-    name is one the module defines, a reduction as a fold; for a reduction whose
-    expressions {!Wire.View.reduce} refuses or of a codec with input parameters;
-    for [~maps] or [~simd:true] on a codec the module does not cover; for
-    [~simd:true] with the [`OCaml] target; and naming both fields when two of
-    them would define the same OCaml name. *)
+    module covers:
+    - parameters of a record another holds, or a parameter that is not an
+      integer of at most 32 bits or whose name is [buf], [off], [len] or [r];
+    - an action on a field at no constant offset, or on a bitfield whose word
+      holds the next field;
+    - a field of a type the module does not read: a repetition of elements of
+      variable size, a union with no default case, a tag no [int] holds;
+    - a map [maps] names of a 64-bit integer, a float or a {!Wire.uint}, or a
+      lookup of one;
+    - two fields that would define the same OCaml name, naming both;
+    - [~maps] or [~simd:true] on a codec the module does not cover, and
+      [~simd:true] with the [`OCaml] target;
+    - a fold of a codec with input parameters;
+    - a field of a fold that is not one of [c]'s, or that is a field of bytes, a
+      {!Wire.uint_var} whose size the record gives, an array, a repeat or a
+      field that holds a record;
+    - a casetype or a union of a fold after a field of variable size, with a
+      case holding a record that reads to the end of its window, or with a
+      default case whose tag is not a field of [c];
+    - two fields of a fold that give one label, two folds of one name, two folds
+      whose names or iters' names clash, a fold whose name is not a value name
+      or whose name or iter's name is one the module defines, and a reduction as
+      a fold;
+    - a reduction whose expressions {!Wire.View.reduce} refuses, or of a codec
+      with input parameters. *)
 
 val name : t -> string
 (** [name t] is the name of [t]'s module: its file is [name t ^ ".ml"]. *)
@@ -158,53 +169,63 @@ val main : t list -> unit
 (** {1:modules The generated module}
 
     The signatures every module {!v} writes meets, so a test ascribes it to
-    them: [module _ : Wire_ocaml.FIXED = Space_packet]. What no signature can
-    name comes from the codec's fields:
-    - [<field> v], the accessor of each named field, returning its value as the
-      codec decodes it: one load for a field at a constant place inside the
-      bytes the check guarantees. An optional field answers an option, [None]
-      where it is absent, as {!Wire.View.get} does. A field that holds a record
-      answers that record, copied as {!Wire.View.get} copies it, of its
-      submodule's [record] type, and [sub_<field> v] its view, as
-      {!Wire.View.sub} does, without a copy: both are [None] where the layer is
-      absent. A field that takes the rest of its bytes ({!Wire.all_bytes},
-      {!Wire.all_zeros}) or ends at a zero byte ({!Wire.zeroterm},
-      {!Wire.zeroterm_at_most}) answers a [string], as {!Wire.View.get} does:
-      the bytes to the end of the view's window, or of the region of its record
-      that holds it, or those before the first zero byte, and [""] where they
-      are not what the field holds. A view of a record with such a field, or
-      that holds a record with one, holds the end of its window, the [len] bytes
-      [check] was given, and the view of a record it holds the end of the region
-      around that record; a view of any other record holds its buffer and its
-      offset alone. An array or a repeat ({!Wire.array}, {!Wire.Field.repeat})
-      answers the list of its elements, as {!Wire.View.get} does, an element
-      that is a record the view of its submodule; [check] runs the checks of
-      every element.
-    - [set_<field> v x] for each field at a constant place that no constraint,
-      enum, size, presence or where clause reads, which writes [x] in place, so
-      the record still passes its check, and raises [Invalid_argument] on a
-      value the field cannot hold. Any other field is written by [encode].
-    - One submodule per codec a field holds, named after that codec ([StackIPv4]
-      is [Stack_ipv4]) and written once however many fields hold it. It meets
-      {!RECORD} and has the accessors and the writers of its own fields.
+    them: [module _ : Wire_ocaml.FIXED = Space_packet]. The codec's fields give
+    the rest:
+    {ul
+     {- [<field> v], the accessor of each named field, is its value as the codec
+        decodes it: one load for a field at a constant place inside the bytes
+        the check guarantees. An accessor named as a value the module defines
+        ([size], [check], [decode], ...) takes a trailing ['_'], as a keyword
+        does. As {!Wire.View.get} does:
+        - an optional field answers an option, [None] where it is absent;
+        - a field that holds a record answers that record, of its submodule's
+          [record] type, and [sub_<field> v] its view, with no copy, both [None]
+          where the layer is absent;
+        - a field that takes the rest of its bytes ({!Wire.all_bytes},
+          {!Wire.all_zeros}) or ends at a zero byte ({!Wire.zeroterm},
+          {!Wire.zeroterm_at_most}) answers a [string]: the bytes to the end of
+          the view's window, or of the region of its record that holds it, or
+          those before the first zero byte, and [""] where they are not what the
+          field holds;
+        - an array or a repeat ({!Wire.array}, {!Wire.Field.repeat}) answers the
+          list of its elements, an element that is a record the view of its
+          submodule, and [check] runs the checks of every element.
+     }
+     {- [set_<field> v x], for each field at a constant place that no
+        constraint, enum, size, presence or where clause reads, writes [x] in
+        place, so the record still passes its check, and raises
+        [Invalid_argument] on a value the field cannot hold. [encode] writes any
+        other field.
+     }
+     {- One submodule per codec a field holds, named after that codec
+        ([StackIPv4] is [Stack_ipv4]) and written once however many fields hold
+        it. It meets {!RECORD} and has the accessors and the setters of its own
+        fields.
+     }
+    }
 
-    An accessor named as a value the module defines ([size], [check], [decode],
-    ...) takes a trailing ['_'], as a keyword does.
+    A view of a record with a field that ends where its window does, or that
+    holds a record with one, holds the end of its window, the [len] bytes
+    [check] was given, and the view of a record it holds the end of the region
+    around that record. A view of any other record holds its buffer and its
+    offset alone.
 
     The signatures are those of the [`OCaml] target. A module for [`OxCaml]
-    answers the same values: [check] answers a global [result], whose error a
-    program prints, returns or keeps as on OCaml, and flambda2, inlining [check]
-    where its answer is matched, builds neither the view nor its [Ok]; the error
-    of a refused record is found out of line. Every accessor and setter takes
-    [t @ local], and an accessor of an integer or a presence is [[@zero_alloc]].
-    [decode] and [encode] of a module that holds a record of constant size take
-    [bytes @ local], so the buffer may be on the caller's stack, and its
-    [encode] takes its record [@ local] where every field is an immediate, so
-    the record a loop builds for it may be on the stack too; [fold], and
-    [decode] and [encode] of a module that walks its record take their buffer
-    global. A function of a [local] value is no function of a global one, so
-    such a module meets these signatures with those modes, and a test ascribes
-    it to that copy of them. *)
+    answers the same values, with these modes:
+    - [check] answers a global [result]; flambda2, inlining [check] where its
+      answer is matched, builds neither the view nor its [Ok], and finds the
+      error of a refused record out of line;
+    - every accessor and setter takes [t @ local], and an accessor of an integer
+      or a presence is [[@zero_alloc]];
+    - [decode] and [encode] of a module that holds a record of constant size
+      take [bytes @ local], and its [encode] takes its record [@ local] where
+      every field is an immediate;
+    - [fold], and [decode] and [encode] of a module that walks its record, take
+      their buffer global.
+
+    A function of a [local] value is not a function of a global one, so such a
+    module meets a copy of these signatures with those modes, and a test
+    ascribes it to that copy. *)
 
 (** The records of a codec and their views, which every module and submodule
     has. *)
@@ -312,11 +333,10 @@ end
 
 (**/**)
 
-(** {1 Private}
+(** {1:private Private}
 
     The printer, the plan, the outputs and the views a module is written from,
-    and the F* proof of its fold, for the tests and the Hardcaml backend. Not
-    part of the API: it changes with them. *)
+    for the tests, the F* proof of a fold and the Hardcaml backend. *)
 
 (** The printer of a code tree, for the tests that print trees built by hand. *)
 module Print : sig
@@ -408,7 +428,7 @@ module Views : sig
       codec no fold covers. *)
 end
 
-(** {1 The plan}
+(** {1:plan The plan}
 
     The checked plan both generators print, for backends of other languages:
     nodes in the order a codec checks them, over variables unique in the plan.

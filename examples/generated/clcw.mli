@@ -63,46 +63,55 @@ val check : bytes -> off:int -> (t, Wire_runtime.Error.t) result
 (** {1:fields Fields} *)
 
 val controlwordtype : t -> int
-(** [controlwordtype v] is the field [controlwordtype] of the record [v]. *)
+(** [controlwordtype v] is bit 31 of the big-endian 32-bit word at offset 0 of
+    [v]. *)
 
 val clcwversion : t -> int
-(** [clcwversion v] is the field [clcwversion] of the record [v]. *)
+(** [clcwversion v] is bits 29 to 30 of the big-endian 32-bit word at offset 0
+    of [v]. *)
 
 val statusfield : t -> int
-(** [statusfield v] is the field [statusfield] of the record [v]. *)
+(** [statusfield v] is bits 26 to 28 of the big-endian 32-bit word at offset 0
+    of [v]. *)
 
 val copineffect : t -> int
-(** [copineffect v] is the field [copineffect] of the record [v]. *)
+(** [copineffect v] is bits 24 to 25 of the big-endian 32-bit word at offset 0
+    of [v]. *)
 
 val vcid : t -> int
-(** [vcid v] is the field [vcid] of the record [v]. *)
+(** [vcid v] is bits 18 to 23 of the big-endian 32-bit word at offset 0 of [v].
+*)
 
 val spare : t -> int
-(** [spare v] is the field [spare] of the record [v]. *)
+(** [spare v] is bits 16 to 17 of the big-endian 32-bit word at offset 0 of [v].
+*)
 
 val norf : t -> int
-(** [norf v] is the field [norf] of the record [v]. *)
+(** [norf v] is bit 15 of the big-endian 32-bit word at offset 0 of [v]. *)
 
 val nobitlock : t -> int
-(** [nobitlock v] is the field [nobitlock] of the record [v]. *)
+(** [nobitlock v] is bit 14 of the big-endian 32-bit word at offset 0 of [v]. *)
 
 val lockout : t -> int
-(** [lockout v] is the field [lockout] of the record [v]. *)
+(** [lockout v] is bit 13 of the big-endian 32-bit word at offset 0 of [v]. *)
 
 val wait : t -> int
-(** [wait v] is the field [wait] of the record [v]. *)
+(** [wait v] is bit 12 of the big-endian 32-bit word at offset 0 of [v]. *)
 
 val retransmit : t -> int
-(** [retransmit v] is the field [retransmit] of the record [v]. *)
+(** [retransmit v] is bit 11 of the big-endian 32-bit word at offset 0 of [v].
+*)
 
 val farmbcounter : t -> int
-(** [farmbcounter v] is the field [farmbcounter] of the record [v]. *)
+(** [farmbcounter v] is bits 9 to 10 of the big-endian 32-bit word at offset 0
+    of [v]. *)
 
 val spare2 : t -> int
-(** [spare2 v] is the field [spare2] of the record [v]. *)
+(** [spare2 v] is bit 8 of the big-endian 32-bit word at offset 0 of [v]. *)
 
 val reportvalue : t -> int
-(** [reportvalue v] is the field [reportvalue] of the record [v]. *)
+(** [reportvalue v] is bits 0 to 7 of the big-endian 32-bit word at offset 0 of
+    [v]. *)
 
 val set_controlwordtype : t -> int -> unit
 (** [set_controlwordtype v x] writes [x] in place as the field

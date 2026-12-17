@@ -1309,7 +1309,8 @@ let x4_read ((f : Plan.field), (shift, width)) =
   in
   fn f.label
     ~doc:
-      (Fmt.str "[%s v] is the field [%s] of each lane of [v]." f.label f.label)
+      (Fmt.str "[%s v] is %s of each record of [v], one per lane." f.label
+         ((match f.store with Bits _ -> "" | _ -> "the ") ^ Doc.where f))
     [ (Pos, w) ]
     v4 body
 

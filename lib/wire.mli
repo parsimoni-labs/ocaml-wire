@@ -28,47 +28,45 @@
 
     The model is shown on one running example in {{!page-api}the API guide}. *)
 
-(** {1 Expressions}
+(** {1:exprs Expressions}
 
-    Expressions describe sizes, constraints, and dependencies between fields.
-    They are part of the wire description itself: no evaluation happens at
-    interface construction time.
-
-    They are used whenever the layout depends on previously decoded data: array
-    lengths, byte-slice sizes, field constraints, and similar dependent
-    structure. *)
+    Expressions describe sizes, constraints and dependencies between fields.
+    They are part of the wire description: a codec evaluates them on the bytes
+    it reads, never when it is built. An array length, the size of a byte span
+    and a field's constraint are expressions over the fields decoded before. *)
 
 type 'a expr = 'a Types.expr
+(** The type for expressions of values ['a]. *)
+
+(** The type for the base words of {!bits}: a byte, a 16-bit or a 32-bit word,
+    little-endian or, with the [be] suffix, big-endian. *)
 type bitfield = U8 | U16 | U16be | U32 | U32be
 
-(** Which end of a packed base word the first declared bitfield occupies.
+(** The type for the end of a base word the first declared bitfield occupies.
+    Bit order is independent of byte order: the EverParse 3D projection reverses
+    the declaration order within a base word where needed, so every pairing of
+    base word and bit order projects to the same byte layout. *)
+type bit_order = Types.bit_order =
+  | Msb_first
+      (** The first declared field takes the most significant bits of the base
+          word, as RFC, CCSDS and IETF bit diagrams draw it. *)
+  | Lsb_first
+      (** The first declared field takes bit 0 of the base word, as MSVC packs C
+          bit-fields. *)
 
-    - {!constructor-Msb_first} (default): the first declared field lands at the
-      most significant bit of the base word, matching how RFC, CCSDS, and IETF
-      specs draw their bit diagrams. Copy-pasting a spec into field declarations
-      just works.
-
-    - {!constructor-Lsb_first}: the first declared field lands at bit 0 of the
-      base word, matching MSVC's C bit-field packing. Useful when mirroring a C
-      struct.
-
-    Bit order is independent of byte order: any combination of base word and bit
-    order is a valid wire description, and the EverParse 3D projection reverses
-    declaration order within a bit group when necessary so that every pairing
-    emits a valid 3D schema with identical byte layout. *)
-type bit_order = Types.bit_order = Msb_first | Lsb_first
-
-(** Byte order for multi-byte integers. *)
+(** The type for the byte order of multi-byte integers. *)
 type endian = Types.endian = Little | Big
 
 type 'a typ = 'a Types.typ
+(** The type for wire types of values ['a]. *)
 
 type consumption = [ `Prefix | `All ]
-(** How a bytes-backed decoder treats input after one value. [`Prefix] accepts a
-    leading value and leaves any remaining bytes uninterpreted; [`All] requires
-    that value to consume the rest of the supplied input. *)
+(** The type for what a decoder does with the bytes after one value: [`Prefix]
+    leaves them, [`All] refuses them. *)
 
-(** Builder for sequence accumulation (Jsont-style). *)
+(** The type for building a sequence ['seq] of elements ['elt]: a decoder adds
+    each element to the empty accumulator and finishes it, and an encoder
+    iterates over the sequence. *)
 type ('elt, 'seq) seq_map = ('elt, 'seq) Types.seq_map =
   | Seq_map : {
       empty : 'b;
@@ -83,8 +81,7 @@ type ('a, 'k) case_def = ('a, 'k) Types.case_def
     {!default}. *)
 
 type param
-(** Untyped formal parameter declaration. Create via {!val:Param.input} or
-    {!val:Param.output}. *)
+(** The type for formal parameters of any type, made by {!Param.decl}. *)
 
 module Param : sig
   (** Formal parameters for codecs.
@@ -127,13 +124,13 @@ module Param : sig
       Do not share an {!env} across concurrent decodes. *)
 
   type input = Param.input
-  (** Phantom kind for input parameters. *)
+  (** The type for the kind of input parameters. *)
 
   type output = Param.output
-  (** Phantom kind for output parameters. *)
+  (** The type for the kind of output parameters. *)
 
   type ('a, 'k) t = ('a, 'k) Param.t
-  (** Typed handle for one formal parameter. *)
+  (** The type for parameters of values ['a] and kind ['k]. *)
 
   val input : string -> 'a typ -> ('a, input) t
   (** [input name typ] declares an input parameter. *)
@@ -142,18 +139,17 @@ module Param : sig
   (** [output name typ] declares an output parameter. *)
 
   val decl : ('a, 'k) t -> param
-  (** [decl p] is the untyped formal declaration of [p], for 3D rendering. *)
+  (** [decl p] is [p] with its type erased. *)
 
   val name : ('a, 'k) t -> string
   (** [name p] is the name of [p]. *)
 
   type env = Param.env
-  (** Parameter environment. Create with {!Codec.env}, bind inputs with {!bind},
-      read outputs with {!get}. An environment belongs to that codec and cannot
-      be used with another one. *)
+  (** The type for the parameter values of one codec, made by {!Codec.env}:
+      {!bind} sets an input and {!get} reads an output. *)
 
   val bind : ('a, input) t -> 'a -> env -> env
-  (** [bind p v env] returns an environment with input [p] set to [v].
+  (** [bind p v env] is [env] with the input [p] bound to [v].
 
       Raises [Invalid_argument] naming [p] if [env]'s codec does not reference
       [p], or if [v] cannot fit the platform's native integer representation
@@ -167,7 +163,7 @@ module Param : sig
       [p]. *)
 
   val expr : ('a, 'k) t -> int expr
-  (** [expr p] returns the expression referencing this param. *)
+  (** [expr p] is the value of [p] as an expression. *)
 
   val pp : Format.formatter -> ('a, 'k) t -> unit
   (** [pp ppf p] prints the name of [p] on [ppf]. *)
@@ -181,10 +177,10 @@ module Action : sig
       conditionally abort validation, or introduce local variables. *)
 
   type t
-  (** An action block. *)
+  (** The type for action blocks. *)
 
   type stmt
-  (** A statement inside an action block. *)
+  (** The type for the statements of an action block. *)
 
   val on_success : stmt list -> t
   (** [on_success stmts] runs [stmts] after the annotated field validates. *)
@@ -193,9 +189,7 @@ module Action : sig
   (** [on_act stmts] is the block of the 3D [:act] form. *)
 
   val assign : ('a, Param.output) Param.t -> int expr -> stmt
-  (** [assign out e] assigns expression [e] to the mutable output parameter
-      [out]. Only output parameters (created with {!val:Param.output}) can be
-      assigned to: the type system prevents assigning to input parameters. *)
+  (** [assign out e] sets the output parameter [out] to [e]. *)
 
   val return_bool : bool expr -> stmt
   (** [return_bool e] continues validation when [e] holds and fails it
@@ -205,7 +199,7 @@ module Action : sig
   (** [abort] fails validation. *)
 
   val if_ : ?else_:stmt list -> bool expr -> stmt list -> stmt
-  (** [if_ c t ~else_] runs [t] when [c] holds, else [else_] (default: nothing).
+  (** [if_ ~else_ c t] runs [t] when [c] holds, else [else_] (defaults to [[]]).
   *)
 
   val var : string -> int expr -> stmt
@@ -226,93 +220,89 @@ val sizeof_this : int expr
     prefix: the bytes before its first field whose extent is not statically
     known, or its whole size when every field is fixed.
 
-    One constant for the description, the same wherever it is read, and not the
-    number of bytes consumed up to the reading field. A field after a
-    variable-size one adds nothing to it. This is 3D's [sizeof(this)], which
-    EverParse resolves from the type's own size and requires to fold to a
-    compile-time constant.
-
-    It is used in dependent sizes and constraints, most often as
-    [Param.expr total - sizeof_this] for a trailing payload; see
-    {!val-rest_bytes}. *)
+    It is one constant for the description, wherever it is read, and not the
+    number of bytes before the field that reads it: a field after a
+    variable-size one adds nothing to it. It projects to 3D's [sizeof(this)],
+    which EverParse requires to fold to a constant. A trailing payload is sized
+    [Param.expr total - sizeof_this], as {!val-rest_bytes} does. *)
 
 module Expr : sig
   (** Arithmetic, bitwise, and comparison operators on expressions.
 
       Open this module locally to build constraint and size expressions:
-      [Expr.(Field.ref f + int 1)]. *)
+      [Expr.(Field.ref f + int 1)]. The comparisons take native-integer or
+      64-bit expressions. *)
 
   val int64 : int64 -> int64 expr
   (** [int64 n] is the 64-bit constant [n]. *)
 
   val ( + ) : int expr -> int expr -> int expr
-  (** Addition. *)
+  (** [a + b] is the sum of [a] and [b]. *)
 
   val ( - ) : int expr -> int expr -> int expr
-  (** Subtraction. *)
+  (** [a - b] is [b] subtracted from [a]. *)
 
   val ( * ) : int expr -> int expr -> int expr
-  (** Multiplication. *)
+  (** [a * b] is the product of [a] and [b]. *)
 
   val ( / ) : int expr -> int expr -> int expr
-  (** Division. *)
+  (** [a / b] is the quotient of [a] by [b]. *)
 
   val ( mod ) : int expr -> int expr -> int expr
-  (** Modulo. *)
+  (** [a mod b] is the remainder of [a] by [b]. *)
 
   val ( land ) : int expr -> int expr -> int expr
-  (** Bitwise AND. *)
+  (** [a land b] is the bitwise AND of [a] and [b]. *)
 
   val land64 : int64 expr -> int64 expr -> int64 expr
-  (** [land64 a b] is the bitwise AND of the full-width 64-bit [a] and [b], for
-      masking a 64-bit field such as a sign-magnitude offset before a
-      comparison. The plain machine-word AND truncates the field, so it cannot
-      be used here. Projects to 3D as [&]. *)
+  (** [land64 a b] is the bitwise AND of [a] and [b] on 64 bits, to mask a
+      64-bit field that {!( land )} would truncate to the native [int]. It
+      projects to 3D as [&]. *)
 
   val lsr64 : int64 expr -> int expr -> int64 expr
-  (** [lsr64 a n] shifts the full-width 64-bit [a] right by [n] bits, logically,
-      for isolating high bits (a float64 exponent) that the plain machine-word
-      shift would lose on a narrow-int platform. The shift amount must be a
-      constant. Projects to 3D as [>>]. *)
+  (** [lsr64 a n] is [a] shifted right by the constant [n] bits on 64 bits, to
+      isolate the high bits of a 64-bit field, such as a binary64 exponent, that
+      {!( lsr )} loses where the native [int] is narrower. It projects to 3D as
+      [>>]. *)
 
   val ( lor ) : int expr -> int expr -> int expr
-  (** Bitwise OR. *)
+  (** [a lor b] is the bitwise OR of [a] and [b]. *)
 
   val ( lxor ) : int expr -> int expr -> int expr
-  (** Bitwise XOR. *)
+  (** [a lxor b] is the bitwise XOR of [a] and [b]. *)
 
   val lnot : int expr -> int expr
   (** [lnot e] is the bitwise NOT of [e]. *)
 
   val ( lsl ) : int expr -> int expr -> int expr
-  (** Logical shift left. *)
+  (** [a lsl n] is [a] shifted left by [n] bits. *)
 
   val ( lsr ) : int expr -> int expr -> int expr
-  (** Logical shift right. *)
+  (** [a lsr n] is [a] shifted right by [n] bits, logically. *)
 
   val ( = ) : 'a expr -> 'a expr -> bool expr
-  (** Equality. *)
+  (** [a = b] holds iff [a] and [b] are equal. *)
 
   val ( <> ) : 'a expr -> 'a expr -> bool expr
-  (** Inequality. *)
+  (** [a <> b] holds iff [a] and [b] differ. *)
 
   val ( < ) : 'a expr -> 'a expr -> bool expr
-  (** Less than, on native-integer or 64-bit expressions. *)
+  (** [a < b] holds iff [a] is less than [b]. *)
 
   val ( <= ) : 'a expr -> 'a expr -> bool expr
-  (** Less than or equal, on native-integer or 64-bit expressions. *)
+  (** [a <= b] holds iff [a] is at most [b]. *)
 
   val ( > ) : 'a expr -> 'a expr -> bool expr
-  (** Greater than, on native-integer or 64-bit expressions. *)
+  (** [a > b] holds iff [a] is greater than [b]. *)
 
   val ( >= ) : 'a expr -> 'a expr -> bool expr
-  (** Greater than or equal, on native-integer or 64-bit expressions. *)
+  (** [a >= b] holds iff [a] is at least [b]. *)
 
   val ( && ) : bool expr -> bool expr -> bool expr
-  (** Boolean conjunction. *)
+  (** [a && b] holds iff [a] and [b] both hold. *)
 
   val ( || ) : bool expr -> bool expr -> bool expr
-  (** Boolean disjunction. *)
+  (** [a || b] holds iff [a] or [b] holds. *)
 
   val not : bool expr -> bool expr
   (** [not e] is the negation of [e]. *)
@@ -342,7 +332,7 @@ module Expr : sig
   (** [to_uint32 e] is [e] masked to 32 bits ([0xFFFFFFFF]). *)
 end
 
-(** {1 Reductions}
+(** {1:reductions Reductions}
 
     A reduction computes a value from each record's fields, as an expression,
     and combines those values across the records in one pass. It is the
@@ -392,10 +382,9 @@ module Reduce : sig
       any other expression. *)
 end
 
-(** {1 Fields}
+(** {1:fields Fields}
 
-    A field is a named, typed piece of a wire layout, the building block for
-    everything else.
+    A field is a named, typed piece of a wire layout.
 
     Define each field once with {!Field.v}, then reuse it everywhere: bind it
     into a {!Codec} with [Codec.( $ )], reference it from dependent expressions
@@ -458,18 +447,16 @@ module UInt16 = UInt16
     [private int] as {!SInt8} is. *)
 
 module Float32 = Float32
-(** The bits of a binary32 float, the carrier of {!float32} and {!float32be}
-    being an OCaml [float].
-
-    [Int32.bits_of_float] sets the quiet bit of a signalling NaN; the
-    conversions here keep the four bytes a decoded field was read from. *)
+(** Binary32 floats as their four bytes. {!float32} and {!float32be} carry an
+    OCaml [float]; the conversions here keep the bytes of a signalling NaN,
+    whose quiet bit [Int32.bits_of_float] sets. *)
 
 module Field : sig
   type 'a t
-  (** A named field carrying values of type ['a]. *)
+  (** The type for named fields of values ['a]. *)
 
   type 'a anon
-  (** An anonymous (padding) field. Cannot be referenced. *)
+  (** The type for anonymous (padding) fields, which no expression reads. *)
 
   val v :
     string ->
@@ -564,25 +551,16 @@ module Field : sig
 
   val repeat :
     string -> ?action:Action.t -> size:int expr -> 'a typ -> 'a list t
-  (** [repeat name ~size t] parses elements of type [t] until [size] bytes are
-      consumed exactly. The bound is a byte budget, not an element count, which
-      is what lets the elements be variable-size (a tagged union, a
-      length-prefixed sub-codec). An element cannot cross the region boundary;
-      encoding raises [Invalid_argument] when the supplied values span fewer or
-      more bytes than [size]. It projects to 3D as [t name[:byte-size size]].
-      Raises [Invalid_argument] on a literal [size] that is negative or more
-      than a buffer can hold. There is no count-driven form: "a count field,
-      then that many variable-size elements" is expressible neither here nor in
-      3D, whose only list construct is the byte budget ([elem[n]] is rejected
-      for any element wider than a byte), so that shape needs caller-side
-      iteration over the element parser.
+  (** [repeat name ~size t] is the elements of type [t] in exactly [size] bytes.
+      The bound is a byte budget, as 3D's only list is, so the elements may vary
+      in size (a tagged union, a length-prefixed sub-codec); an element cannot
+      cross the end of the region. It projects to 3D as
+      [t name[:byte-size size]]. A region whose size the codec does not know
+      takes it from a {!module-Param.val-input} bound per call.
 
-      There is no sizeless form either, for the same reason: 3D has no
-      rest-of-region list, so a repeat that consumed whatever remained would
-      have no projection. When the region size is not known where the codec is
-      built, take it as a {!module-Param.val-input} and bind it per call. Baking
-      in a literal makes the budget a constant the encoder will also hold the
-      values to, which is a promise the values cannot keep. *)
+      Encoding raises [Invalid_argument] when the values span fewer or more
+      bytes than [size]. Raises [Invalid_argument] on a literal [size] that is
+      negative or more than a buffer can hold. *)
 
   val repeat_seq :
     string ->
@@ -591,8 +569,8 @@ module Field : sig
     size:int expr ->
     'a typ ->
     'seq t
-  (** [repeat_seq name ~seq ~size t] is {!repeat} accumulating into a custom
-      sequence via [seq], with the same exact byte-budget requirement. *)
+  (** [repeat_seq name ~seq ~size t] is {!repeat} building its elements into a
+      sequence with [seq]. *)
 
   val union :
     string ->
@@ -628,16 +606,15 @@ module Field : sig
       own, under the guard that keeps the size from going below zero. *)
 
   val anon : 'a typ -> 'a anon
-  (** [anon typ] creates an anonymous (padding) field. *)
+  (** [anon typ] is an anonymous (padding) field of type [typ]. *)
 
   val ref : 'a t -> int expr
-  (** [ref f] returns the expression referencing this field's underlying integer
-      value. Works on any field whose wire type is or wraps an integer,
-      including boolean fields created with {!bit}. *)
+  (** [ref f] is the integer value of [f] as an expression. The wire type of [f]
+      is or wraps an integer, a {!bit} included. *)
 
   val int64 : 'a t -> int64 expr
-  (** [int64 f] returns the expression referencing this field's full 64-bit
-      value, without truncating to OCaml's native integer range. *)
+  (** [int64 f] is the value of [f] as a 64-bit expression, with no truncation
+      to the native [int]. *)
 
   val name : 'a t -> string
   (** [name f] is the name of [f]. *)
@@ -658,84 +635,74 @@ module Field : sig
   (** [doc f] is the note {!v}'s [?doc] attached to [f], if any. *)
 end
 
-(** {1 Type Descriptions}
+(** {1:types Wire types}
 
-    The primitive constructors describe immediate wire values. The combinators
-    build larger descriptions out of them.
+    A wire type describes how a value lies in the bytes. The primitives are
+    integers, floats and byte spans; {!bits}, {!array}, {!enum}, {!casetype} and
+    the other combinators build larger types from them. A constraint is not part
+    of a type: it is the [where] of the {!Field.v} that holds it.
 
-    In ordinary use, one starts from primitive integer or byte descriptions and
-    combines them with {!bits}, {!array}, {!byte_slice}, {!enum}, and related
-    combinators. Constraints are not part of a type: they are the [where] of the
-    {!Field.v} that holds it.
-
-    Every fixed-width integer accepts exactly the range its decoder produces:
-    [0] to [2^n - 1] for an unsigned width, [-2^(n-1)] to [2^(n-1) - 1] for a
-    signed one, and carries that range in its own type, so a number the field
-    cannot hold is refused where the value is built. A {!bits} slice is the one
-    shape left in a plain [int], which holds far more than the slice does, so a
-    four-bit slice given [0x1F] raises [Invalid_argument] on every entry point
-    ({!Codec.encode} and {!View.set} alike) rather than putting an [0xF] on the
-    wire that reads back as a perfectly legal [15], with nothing left to say the
-    caller meant something else. *)
+    A fixed-width integer accepts exactly the range its decoder produces, [0] to
+    [2{^n} - 1] unsigned and [-2{^n-1}] to [2{^n-1} - 1] signed, and its carrier
+    type holds that range, so a number the field cannot hold is refused where
+    the value is built. A {!bits} slice is carried by an [int], which holds more
+    than the slice: a four-bit slice given [0x1F] raises [Invalid_argument] on
+    every entry point, {!Codec.encode} and {!View.set} alike, instead of writing
+    [0xF]. *)
 
 val uint8 : UInt8.t typ
-(** [uint8] is an unsigned 8-bit integer, [0] to [255], carried as a {!UInt8.t}.
-*)
+(** [uint8] is an unsigned 8-bit integer, carried as a {!UInt8.t}. *)
 
 val uint16 : UInt16.t typ
-(** [uint16] is an unsigned 16-bit little-endian integer, [0] to [65535],
-    carried as a {!UInt16.t}. *)
+(** [uint16] is an unsigned 16-bit little-endian integer, carried as a
+    {!UInt16.t}. *)
 
 val uint16be : UInt16.t typ
 (** [uint16be] is {!uint16} big-endian. *)
 
 val uint32 : UInt32.t typ
-(** [uint32] is an unsigned 32-bit little-endian integer, [0] to [2{^32} - 1],
-    carried as a {!UInt32.t}, which holds a word with bit 31 set on a target
-    whose native [int] is narrower than the field. *)
+(** [uint32] is an unsigned 32-bit little-endian integer, carried as a
+    {!UInt32.t}. *)
 
 val uint32be : UInt32.t typ
 (** [uint32be] is {!uint32} big-endian. *)
 
 val uint64 : UInt64.t typ
 (** [uint64] is an unsigned 64-bit little-endian integer, carried as a
-    {!UInt64.t}: the eight bytes exactly, so no value is out of range. *)
+    {!UInt64.t}. *)
 
 val uint64be : UInt64.t typ
 (** [uint64be] is {!uint64} big-endian. *)
 
 val int8 : SInt8.t typ
-(** [int8] is a signed 8-bit two's-complement integer, [-128] to [127], carried
-    as a {!SInt8.t}. *)
+(** [int8] is a signed 8-bit two's-complement integer, carried as a {!SInt8.t}.
+*)
 
 val int16 : SInt16.t typ
-(** [int16] is a signed 16-bit little-endian integer, [-32768] to [32767],
-    carried as a {!SInt16.t}. *)
+(** [int16] is a signed 16-bit little-endian integer, carried as a {!SInt16.t}.
+*)
 
 val int16be : SInt16.t typ
 (** [int16be] is {!int16} big-endian. *)
 
 val int32 : SInt32.t typ
-(** [int32] is a signed 32-bit little-endian integer, [-2{^31}] to [2{^31} - 1],
-    carried as a {!SInt32.t}, which holds the whole range on a target whose
-    native [int] is narrower than the field. *)
+(** [int32] is a signed 32-bit little-endian integer, carried as a {!SInt32.t}.
+*)
 
 val int32be : SInt32.t typ
 (** [int32be] is {!int32} big-endian. *)
 
 val int64 : int64 typ
-(** [int64] is a signed 64-bit little-endian integer: the eight bytes exactly,
-    so no value is out of range. *)
+(** [int64] is a signed 64-bit little-endian integer. *)
 
 val int64be : int64 typ
 (** [int64be] is {!int64} big-endian. *)
 
 val float32 : float typ
-(** [float32] is an IEEE 754 binary32 little-endian, widened to OCaml [float] by
-    {!Float32.of_bits}, so a signalling NaN stays signalling and encodes back to
-    its four bytes; {!Float32.to_bits} gives them. The 3D projection emits
-    [UINT32] (no native float in 3D); float predicates compile to bit-pattern
-    refinements over the unsigned width. *)
+(** [float32] is an IEEE 754 binary32 little-endian, widened to an OCaml [float]
+    by {!Float32.of_bits}, so a signalling NaN encodes back to its four bytes.
+    It projects to 3D as [UINT32], and a predicate on the float as a refinement
+    of its bits. *)
 
 val float32be : float typ
 (** [float32be] is an IEEE 754 binary32 big-endian. *)
@@ -748,46 +715,37 @@ val float64be : float typ
 
 val is_finite : float Field.t -> bool expr
 (** [is_finite f] is a constraint that holds iff [f]'s decoded IEEE 754 value is
-    neither [NaN] nor [+/- infinity]. Compiles to a bit-mask check on the
-    field's exponent (against [0x7F80_0000] for binary32 and
-    [0x7FF0_0000_0000_0000] for binary64); the same expression is emitted into
-    the 3D output, so wire's OCaml decoder and EverParse's verified C decoder
-    reject the same set of inputs.
+    neither [NaN] nor [+/- infinity]: a mask of the field's exponent bits,
+    [0x7F80_0000] for binary32 and [0x7FF0_0000_0000_0000] for binary64, which
+    projects to 3D as written, so the OCaml check and the EverParse validator
+    refuse the same bytes.
 
     Raises [Invalid_argument] naming [f] if [f] is not a {!float32} or a
-    {!float64} field (a mapped float, say). *)
+    {!float64} field. *)
 
 val is_nan : float Field.t -> bool expr
-(** [is_nan f] holds iff [f] decodes to a NaN bit pattern (exponent all-ones AND
-    mantissa non-zero).
+(** [is_nan f] holds iff [f] decodes to a NaN bit pattern: an exponent of all
+    ones and a non-zero mantissa.
 
     Raises [Invalid_argument] naming [f] if [f] is not a {!float32} or a
     {!float64} field. *)
 
 val uint : ?endian:endian -> int -> UInt63.t typ
-(** [uint size] is an unsigned integer occupying [size] bytes (1-7) with the
-    given byte order (default {!Big}). Decodes to an [Optint.Int63.t]: a 7-byte
-    value needs 56 bits, which does not fit an int on a narrow-int target
-    (js/wasm).
+(** [uint ~endian size] is an unsigned integer of [size] bytes, [1] to [7], in
+    the byte order [endian] (defaults to {!Big}), carried as a {!UInt63.t}.
 
-    Encoding a value that needs more than [size] bytes raises [Invalid_argument]
-    rather than dropping its high bytes: the truncated result is itself a legal
-    [size]-byte number, so nothing downstream could tell the two apart. *)
+    Encoding a value that needs more than [size] bytes raises
+    [Invalid_argument]. *)
 
 val uint_var : ?endian:endian -> int expr -> UInt63.t typ
-(** [uint_var size] is like {!uint}, with a dynamic size expression for
-    parameter-driven widths. *)
+(** [uint_var ~endian size] is like {!uint} but [size] is an expression, such as
+    a parameter. *)
 
 val bits : ?bit_order:bit_order -> width:int -> bitfield -> int typ
-(** [bits ~width base] declares a bitfield of [width] bits inside [base].
+(** [bits ~bit_order ~width base] is a bitfield of [width] bits in the base word
+    [base], packed from the end [bit_order] names (defaults to {!Msb_first}).
 
-    [~bit_order] selects which end of the base word the first declared bitfield
-    occupies. It defaults to {!Msb_first}, which makes the DSL match how
-    protocol specifications draw their bit diagrams. Pass [~bit_order:Lsb_first]
-    when mirroring MSVC-style C bit-fields.
-
-    Encoding a value with bits above [width] raises [Invalid_argument] rather
-    than masking it, for the same reason as {!uint}.
+    Encoding a value with bits above [width] raises [Invalid_argument].
 
     Raises [Invalid_argument] when [width] does not fit [base], and when the
     value does not fit the native [int] with its sign bit free: on js_of_ocaml
@@ -827,33 +785,23 @@ val empty : unit typ
 (** [empty] is a description carrying no bytes and producing [()]. *)
 
 val all_bytes : string typ
-(** [all_bytes] is all remaining bytes of the enclosing sequential description
-    as a string.
-
-    This is mainly useful as the final field of a struct or record-shaped
-    layout. *)
+(** [all_bytes] is the remaining bytes of the enclosing record, as a string, for
+    its last field. *)
 
 val all_zeros : string typ
-(** [all_zeros] is all remaining bytes of the enclosing sequential description,
-    requiring each of them to be zero.
-
-    This is mainly useful as the final field of a struct or record-shaped
-    layout. Encoding a value with a non-zero byte raises [Invalid_argument]:
-    decode reports it as {!Error.constructor-Non_zero_padding}, so writing it
-    would produce bytes that fail to read back. *)
+(** [all_zeros] is the remaining bytes of the enclosing record, each zero, for
+    its last field. A non-zero byte is {!Error.constructor-Non_zero_padding},
+    and encoding one raises [Invalid_argument]. *)
 
 val zeroterm : string typ
 (** [zeroterm] is a NUL-terminated string: the bytes up to (but excluding) the
     first [0x00], which is consumed. Encoding a string that itself contains a
     [0x00] raises [Invalid_argument].
 
-    Projects to the 3D [field[:zeroterm]] form, which desugars to the EverParse
-    prelude [cstring]/[parse_string] combinator. EverParse cannot extract a
-    struct where that field has a sibling (project-everest/everparse#321), so
-    {!Codec.v} accepts it only as the codec's sole field; use
-    {!zeroterm_at_most} in a larger record. The manual's Arrays section does not
-    cover either form; the grammar is in 3D's lexer and the semantics in
-    [EverParse3d.Prelude.fsti]. *)
+    It projects to the 3D [field[:zeroterm]] form, the [cstring] of
+    [EverParse3d.Prelude.fsti]. EverParse cannot extract a struct where that
+    field has a sibling, so {!Codec.v} accepts it only as the codec's sole
+    field; {!zeroterm_at_most} fits a larger record. *)
 
 val zeroterm_at_most : size:int expr -> string typ
 (** [zeroterm_at_most ~size] is a NUL-terminated string occupying a fixed
@@ -861,10 +809,9 @@ val zeroterm_at_most : size:int expr -> string typ
     field always consumes exactly [size] bytes (bytes after the terminator are
     zero padding).
 
-    Projects to the 3D [field[:zeroterm-byte-size-at-most size]] form
-    ([t_at_most] of [cstring]). Like {!zeroterm}, it is absent from the manual;
-    see [EverParse3d.Prelude.fsti]. Raises [Invalid_argument] on a literal
-    [size] that is negative or more than a buffer can hold. *)
+    It projects to the 3D [field[:zeroterm-byte-size-at-most size]] form. Raises
+    [Invalid_argument] on a literal [size] that is negative or more than a
+    buffer can hold. *)
 
 val array : len:int expr -> 'a typ -> 'a list typ
 (** [array ~len t] parses exactly [len] elements of type [t], where [len] is an
@@ -877,18 +824,14 @@ val array : len:int expr -> 'a typ -> 'a list typ
     take more bytes than a buffer can hold. *)
 
 val array_seq : ('a, 'seq) seq_map -> len:int expr -> 'a typ -> 'seq typ
-(** [array_seq seq ~len t] is {!array} accumulating into a custom sequence via a
-    {!type-seq_map}. Encoding enforces the same exact cardinality, and a literal
-    [len] raises as for {!array}. *)
+(** [array_seq seq ~len t] is {!array} building its elements into a sequence
+    with [seq]. *)
 
 val byte_array : size:int expr -> string typ
 (** [byte_array ~size] is a byte sequence of [size] bytes, copied as a string.
 
     Encoding raises [Invalid_argument] unless the string is exactly [size]
-    bytes: the field is an exact byte span, so a shorter or longer value is a
-    caller error rather than something to pad or clip. For a short value in a
-    fixed-size region use {!zeroterm_at_most}, which is NUL-terminated and
-    round-trips.
+    bytes. {!zeroterm_at_most} holds a shorter value in a fixed-size region.
 
     When [size] contains the simple product of a field and a literal, and that
     field has a simple [field <= bound] constraint, {!Codec.v} rejects the codec
@@ -910,15 +853,14 @@ val byte_array_where :
     each byte must satisfy [per_byte]. The argument to [per_byte] is an
     expression bound to the current byte's integer value.
 
-    Decode answers {!Error.constructor-Constraint_failed} for the first byte
-    that violates the constraint; encode raises [Invalid_argument]. Encoding
-    otherwise follows {!byte_array}: the string must be exactly [size] bytes.
-    The motivating shape is SSH name-list payloads (RFC 4251 sec 5), where every
-    byte must be printable US-ASCII. Raises [Invalid_argument] on a literal
-    [size] that is negative or more than a buffer can hold, and on a [per_byte]
-    that reads a parameter or another field, or whose arithmetic 3d.exe cannot
-    verify: it projects to a one-byte element struct of its own, whose
-    {!val-sizeof_this} is [1]. *)
+    SSH name-lists (RFC 4251 section 5), whose every byte is printable US-ASCII,
+    are such a field. A decoder answers {!Error.constructor-Constraint_failed}
+    at the first byte [per_byte] refuses, and encoding raises [Invalid_argument]
+    on it or on a string that is not [size] bytes. Raises [Invalid_argument] on
+    a literal [size] that is negative or more than a buffer can hold, and on a
+    [per_byte] that reads a parameter or another field, or whose arithmetic
+    3d.exe cannot verify: it projects to a one-byte element struct of its own,
+    whose {!val-sizeof_this} is [1]. *)
 
 val byte_slice : size:int expr -> Bytesrw.Bytes.Slice.t typ
 (** [byte_slice ~size] is a byte sequence of [size] bytes exposed as a zero-copy
@@ -928,21 +870,16 @@ val byte_slice : size:int expr -> Bytesrw.Bytes.Slice.t typ
     buffer can hold. *)
 
 val rest_bytes : (_, _) Param.t -> string typ
-(** [rest_bytes total] is the trailing payload of a record whose total decoded
-    length is bound to [total]. Equivalent to
-    [byte_array ~size:Expr.(Param.expr total - sizeof_this)]. Use this as the
-    final field of a struct when the caller passes the buffer length as a
-    parameter. Projects to 3D as [UINT8[:byte-size (total - sizeof(this))]]. *)
+(** [rest_bytes total] is
+    [byte_array ~size:Expr.(Param.expr total - sizeof_this)]: the trailing
+    payload of a record whose length the caller binds to [total]. It projects to
+    3D as [UINT8[:byte-size (total - sizeof(this))]]. *)
 
 val nested : size:int expr -> 'a typ -> 'a typ
-(** [nested ~size t] parses one value of type [t] inside a length-prefixed
-    region of [size] bytes.
-
-    This is for layouts where a length expression denotes the size of a region,
-    but that region is known to contain exactly one value, such as a single
-    nested message. Decoding rejects an inner value that consumes fewer bytes;
-    encoding raises [Invalid_argument] unless the value's encoded size is
-    exactly [size]. It projects to 3D as
+(** [nested ~size t] is one value of type [t] in a region of [size] bytes, such
+    as a length-prefixed message. Decoding rejects an inner value that consumes
+    fewer bytes; encoding raises [Invalid_argument] unless the value's encoded
+    size is exactly [size]. It projects to 3D as
     [t f[:byte-size-single-element-array size]], a different construct from the
     byte-budgeted list {!array} and {!Field.repeat} project to. Over a single
     scalar it projects to a struct of that scalar which requires [size] to be
@@ -950,40 +887,34 @@ val nested : size:int expr -> 'a typ -> 'a typ
     on a literal [size] that is negative or more than a buffer can hold. *)
 
 val nested_at_most : size:int expr -> 'a typ -> 'a typ
-(** [nested_at_most ~size t] is like {!nested}, but treats [size] as an upper
-    bound rather than an exact size.
-
-    This is for length-prefixed regions where the one logical element may
-    consume fewer bytes than the available space. Encoding zero-pads the unused
-    region; a value larger than [size] raises [Invalid_argument]. It projects to
-    3D as [t f[:byte-size-single-element-array-at-most size]]; over a single
-    scalar, to a struct of that scalar and the rest of the region, which
-    requires [size] to be at least the scalar's width. Raises [Invalid_argument]
-    on a literal [size] that is negative or more than a buffer can hold. *)
+(** [nested_at_most ~size t] is like {!nested} but the value takes at most
+    [size] bytes of the region. Encoding zero-pads the unused region; a value
+    larger than [size] raises [Invalid_argument]. It projects to 3D as
+    [t f[:byte-size-single-element-array-at-most size]]; over a single scalar,
+    to a struct of that scalar and the rest of the region, which requires [size]
+    to be at least the scalar's width. Raises [Invalid_argument] on a literal
+    [size] that is negative or more than a buffer can hold. *)
 
 val enum : string -> (string * int) list -> 'a typ -> 'a typ
 (** [enum name cases base] validates that the decoded integer is one of the
     named values, on encode as well as on decode: encoding an unlisted value
-    raises [Invalid_argument]. The result still decodes to whatever [base]
-    decodes to; use {!variants} instead if you want proper OCaml values. [enum]
-    is mainly useful for 3D projection where the name and cases appear in the
-    generated [.3d] file.
+    raises [Invalid_argument]. It decodes to what [base] decodes to, where
+    {!variants} decodes to OCaml values, and projects to a 3D enum named [name].
 
     [base] may be any integer-valued description, whatever OCaml type carries
     the integer the case values name. A description with no integer reading
     raises [Invalid_argument] where it is written down. *)
 
 val enum_open : string -> (string * int) list -> 'a typ -> 'a typ
-(** [enum_open name cases base] is like {!enum} but for an open value set: the
-    named cases document the known values, but any value is accepted. Decode
-    does not reject unlisted values, and the field projects as its base scalar
-    with no membership refinement, so a protocol field that may carry unknown or
-    future codes is not wrongly rejected. The known codes are still emitted as a
-    3D enum declaration, so they remain documented in the generated [.3d]. *)
+(** [enum_open name cases base] is like {!enum} but accepts every value: the
+    cases name the known ones, for a field that may carry codes defined later.
+    It projects to [base] with no refinement, and the cases to a 3D enum
+    declaration. *)
 
 val variants : string -> (string * 'a) list -> 'b typ -> 'a typ
-(** [variants name cases base] maps integer values to OCaml values via a named
-    enumeration. Unlike {!enum}, this converts to proper OCaml values.
+(** [variants name cases base] is [base] read as the OCaml values of [cases],
+    numbered by their position: the integer [i] is the [i]-th case, and any
+    other is refused as by an {!enum} [name].
 
     [base] may be any integer-valued description, as for {!enum}. *)
 
@@ -1023,9 +954,8 @@ val casetype : string -> 'k typ -> ('a, 'k) case_def list -> 'a typ
     rest-of-buffer field holding the body. The generated C therefore accepts any
     tag with any body and leaves dispatch to its caller. The OCaml decoder does
     dispatch, and rejects a tag no case claims unless a {!default} branch
-    catches it, so on an unknown tag the two sides disagree by design. Because
-    the body takes whatever bytes remain, such a casetype has to be the trailing
-    field of its struct.
+    catches it, so on an unknown tag the two sides disagree. The body takes the
+    bytes that remain, so such a casetype is the last field of its record.
 
     A case body may be sized by the fields declared before the casetype and by
     the codec's parameters, which its 3D casetype takes after the tag. Such a
@@ -1037,14 +967,6 @@ val fixed_size : 'a typ -> int option
 (** [fixed_size t] is [Some n] if every value of [t] takes [n] bytes, and [None]
     if its size varies. *)
 
-(** {1 Parsing Errors} *)
-
-module Error = Wire_runtime.Error
-(** Why a decoder refuses its input. Every decoder of this library answers an
-    {!Error.t} as a value: the cases distinguish structural failure on input,
-    such as unexpected end of input or a constraint violation, from semantic
-    failure such as an invalid enum or tag. *)
-
 (** {1:codecs Codecs}
 
     A codec is the layout of one record: {!Codec.v} binds {!module-Field}
@@ -1052,7 +974,13 @@ module Error = Wire_runtime.Error
     fields of an OCaml record. Everything that reads and writes the bytes
     derives from it: the checks and views of {!View}, the copies {!Codec.decode}
     and {!Codec.encode}, the modules [Wire_ocaml] and [Wire_rust] generate and
-    the validator {!Everparse} projects. *)
+    the validator {!Everparse} projects. Each of them refuses bad bytes with an
+    {!Error.t}. *)
+
+module Error = Wire_runtime.Error
+(** Why a decoder refuses its input: a structural failure, such as an unexpected
+    end of input or a constraint that does not hold, or a semantic one, such as
+    an invalid enum or tag. *)
 
 module Codec : sig
   (** {1:codecs Codecs} *)
@@ -1088,13 +1016,12 @@ module Codec : sig
       [where]); a codec states none of its own.
 
       Raises [Invalid_argument], naming the shape and the reason, on a shape no
-      verified backend can express (the EverParse limits of
-      {{:https://github.com/parsimoni-labs/ocaml-wire/blob/main/docs/projection.md#what-3d-cannot-express}docs/projection.md});
-      on a repeated field or parameter name; on a constraint or action that
-      reads a field after its own, or a constraint on a field EverParse does not
-      refine; on a size expression that refers to a field it cannot see, a
-      bitfield after a variable-size field, or fixed fields that add up to more
-      than a buffer can hold; and on a path ([( / )]) in [fields]. *)
+      verified backend can express; on a repeated field or parameter name; on a
+      constraint or action that reads a field after its own, or a constraint on
+      a field EverParse does not refine; on a size expression that refers to a
+      field it cannot see, a bitfield after a variable-size field, or fixed
+      fields that add up to more than a buffer can hold; and on a path ([( / )])
+      in [fields]. *)
 
   (** {2:layers Layers}
 
@@ -1219,6 +1146,10 @@ module Codec : sig
       prints the reason in place of its fields. *)
 end
 
+val codec : 'r Codec.t -> 'r typ
+(** [codec c] is the records of [c] as a wire type, for a field that holds one.
+*)
+
 (** {1:views Views}
 
     A {e check} runs every check of a codec on the bytes of one record, once,
@@ -1234,10 +1165,8 @@ end
     view that holds its buffer, or the codec's error, and each field is a
     function of the view named after it: [Space_packet.apid v] is
     [View.get v apid], and [sub_<field> v] is the view {!View.sub} answers of
-    the record a field holds, and the accessor of an optional field answers an
-    option, as {!View.get} does:
-    {{:https://github.com/parsimoni-labs/ocaml-wire/blob/main/docs/api.md#the-generated-module}docs/api.md}
-    gives each difference and its reason. *)
+    the record a field holds. {{!page-api.forms}The API guide} lists each
+    function of one form beside the other. *)
 
 module View : sig
   (** {1:checks Checks} *)
@@ -1271,7 +1200,7 @@ module View : sig
       them: until then a read stays in the buffer and answers what {!get} says
       of such bytes. *)
 
-  (** {1:fields Fields} *)
+  (** {1:fields Fields and layers} *)
 
   val get : 'r t -> ('a, 'r) Codec.field -> 'a
   (** [get v f] is the value of the field [f] in the record [v], read in place
@@ -1291,16 +1220,19 @@ module View : sig
       buffer. [get] never reads outside the buffer of [v]. Bytes written to the
       buffer after the check by any other means than {!set} are input, and [get]
       never raises on them: a field they move out of the buffer, or whose value
-      they no longer encode, reads as the zero of its type. The zero is [0] for
-      a number, the first case of {!variants}, [false] for a bit, an empty slice
-      or string for bytes, [None] for an optional field, an empty list for an
-      array, the first case of a casetype or a union with the zero of its body,
-      a record each of whose fields holds its zero for a sub-record, and the
-      zero of its type for a component of an {!Asn1} or a {!Cbor} codec. Those
-      types have a zero whatever the description, so one read answers every
-      field, as a generated accessor reads an absent field as [0]. A field under
-      a {!map} reads as [decode] of what its wire type reads, and raises what
-      [decode] raises on it. *)
+      they no longer encode, reads as the zero of its type:
+      - [0] for a number;
+      - the first case for {!variants};
+      - [false] for a bit;
+      - an empty slice or string for bytes;
+      - [None] for an optional field;
+      - an empty list for an array;
+      - the first case, with the zero of its body, for a casetype or a union;
+      - the record of the zeros of its fields for a sub-record;
+      - the zero of its type for a component of an {!Asn1} or a {!Cbor} codec.
+
+      A field under a {!map} reads as [decode] of what its wire type reads, and
+      raises what [decode] raises on it. *)
 
   val set : 'r t -> ('a, 'r) Codec.field -> 'a -> (unit, Error.t) result
   (** [set v f x] writes [x] in place as the field [f] of the record [v], so
@@ -1323,8 +1255,6 @@ module View : sig
       [x] is a value [f]'s type cannot hold whatever the bytes, as for
       {!Codec.encode}: a bitfield value wider than its field, a string of
       another length than a {!byte_array} of constant size. *)
-
-  (** {1:layers Layers} *)
 
   val sub : 'r t -> ('s, 'r) Codec.layer -> 's t option
   (** [sub v l] is the view of the record the layer [l] holds in [v], or [None]
@@ -1433,22 +1363,6 @@ module View : sig
       and on [env] as {!val-check} does. *)
 end
 
-(** {1 Nested Codec Combinators}
-
-    These combinators extend the type language with structured sub-codecs,
-    optional fields, and repeated elements, for protocols like CCSDS TM frames
-    where the layout depends on mission configuration. *)
-
-val codec : 'r Codec.t -> 'r typ
-(** [codec c] embeds a sub-codec as a field type. The sub-codec's decode and
-    encode functions are called at the appropriate offset. *)
-
-(** Optional and repeated payloads are field decorations only; see
-    {!Field.optional} / {!Field.optional_or} / {!Field.repeat}. They are not
-    exposed at the typ level because there is no 3D projection for them outside
-    the top of a struct field (e.g. nested in [array] or [casetype] case
-    bodies). *)
-
 (** {1:backends Verified backends}
 
     {!Everparse} projects a codec to an EverParse 3D schema, from which
@@ -1498,15 +1412,14 @@ module Everparse : sig
       different types under one name. *)
 end
 
-(** {1 ASN.1 DER}
+(** {1:asn1 ASN.1 DER}
 
     ASN.1 types describe DER encodings (X.690) in the same description as binary
     codecs: a SEQUENCE binds {!Field.t} components as {!Codec.v} does,
     {!Asn1.codec} makes any ASN.1 type a {!Codec.t}, a DER value nests in a
     binary codec through {!val-codec} and a binary codec nests in DER through
     {!Asn1.containing}. A codec projects to EverParse 3D where 3D expresses it
-    and to everparse-asn1 where it does not; see
-    {{:https://github.com/parsimoni-labs/ocaml-wire/blob/main/docs/asn1.md}docs/asn1.md}.
+    and to everparse-asn1 where it does not.
 
     [Asn1] is experimental: its API might break in later releases. *)
 
@@ -1540,7 +1453,7 @@ module Asn1 : sig
     (** [equal o o'] is [true] iff [o] and [o'] have the same arcs. *)
 
     val compare : t -> t -> int
-    (** [compare] orders object identifiers arc by arc. *)
+    (** [compare o o'] orders [o] and [o'] arc by arc. *)
 
     val of_string : string -> t option
     (** [of_string s] is the object identifier of the dotted string [s]. *)
@@ -1549,7 +1462,7 @@ module Asn1 : sig
     (** [to_string o] is the dotted string of [o]. *)
 
     val pp : Format.formatter -> t -> unit
-    (** [pp] prints an object identifier as {!to_string} does. *)
+    (** [pp ppf o] prints [to_string o] on [ppf]. *)
   end
 
   (** Relative object identifiers, with arcs below [2{^32}]. *)
@@ -1566,7 +1479,7 @@ module Asn1 : sig
     (** [equal r r'] is [true] iff [r] and [r'] have the same arcs. *)
 
     val compare : t -> t -> int
-    (** [compare] orders relative object identifiers arc by arc. *)
+    (** [compare r r'] orders [r] and [r'] arc by arc. *)
 
     val of_string : string -> t option
     (** [of_string s] is the relative object identifier of the dotted string
@@ -1576,7 +1489,7 @@ module Asn1 : sig
     (** [to_string r] is the dotted string of [r]. *)
 
     val pp : Format.formatter -> t -> unit
-    (** [pp] prints a relative object identifier as {!to_string} does. *)
+    (** [pp ppf r] prints [to_string r] on [ppf]. *)
   end
 
   (** {1:prim Primitives} *)
@@ -1676,22 +1589,20 @@ module Asn1 : sig
   val any : string t
   (** [any] is ANY: one whole DER element, tag and length included. *)
 
-  (** {1:constraints Constraints} *)
+  (** {1:refine Constraints and tags} *)
 
   val size : min:int -> max:int -> string t -> string t
   (** [size ~min ~max t] is [t (SIZE (min..max))], counted in characters. Raises
       [Invalid_argument] unless [t] is an OCTET STRING or a character string,
       and [0 <= min <= max < 65536]. *)
 
-  (** {1:tags Tags} *)
-
   val implicit : ?cls:cls -> int -> 'a t -> 'a t
-  (** [implicit ?cls n t] is [[cls n] IMPLICIT t]. [cls] defaults to
+  (** [implicit ~cls n t] is [[cls n] IMPLICIT t], [cls] defaulting to
       context-specific. Raises [Invalid_argument] if [t] is a CHOICE or ANY,
       which have no tag of their own to replace. *)
 
   val explicit : ?cls:cls -> int -> 'a t -> 'a t
-  (** [explicit ?cls n t] is [[cls n] EXPLICIT t]. [cls] defaults to
+  (** [explicit ~cls n t] is [[cls n] EXPLICIT t], [cls] defaulting to
       context-specific. *)
 
   (** {1:constructed Constructed types} *)
@@ -1720,11 +1631,12 @@ module Asn1 : sig
       and on more than 64 components. *)
 
   val sequence_of : ?non_empty:bool -> 'a t -> 'a list t
-  (** [sequence_of ?non_empty t] is [SEQUENCE OF t],
+  (** [sequence_of ~non_empty t] is [SEQUENCE OF t], or
       [SEQUENCE SIZE (1..MAX) OF t] if [non_empty] (defaults to [false]). *)
 
   val set_of : ?non_empty:bool -> 'a t -> 'a list t
-  (** [set_of ?non_empty t] is [SET OF t], its elements in DER order. *)
+  (** [set_of ~non_empty t] is [SET OF t], its elements in DER order, or
+      [SET SIZE (1..MAX) OF t] if [non_empty] (defaults to [false]). *)
 
   type 'a alternative
   (** The type for alternatives of a CHOICE of values ['a]. *)
@@ -1767,7 +1679,7 @@ module Asn1 : sig
     inject:('k -> 'w option -> 'a) ->
     project:('a -> ('k * 'w option) option) ->
     ('a, 'k) case
-  (** [fallback ?optional t ~inject ~project] is the component of type [t] under
+  (** [fallback ~optional t ~inject ~project] is the component of type [t] under
       every other key, OPTIONAL if [optional] (defaults to [false]). *)
 
   val defined_by : string -> on:'k Field.t -> ('a, 'k) case list -> 'a Field.t
@@ -1837,27 +1749,23 @@ module Asn1 : sig
   (** [roots s] is the types of [s] given to everparse-asn1's [--root]. *)
 
   val pp : Format.formatter -> schema -> unit
-  (** [pp] prints a schema as its [.asn] text. *)
+  (** [pp ppf s] prints the [.asn] text of [s] on [ppf]. *)
 
   val write : outdir:string -> schema list -> unit
   (** [write ~outdir ss] writes the [.asn] file of each schema in [outdir].
       Raises [Invalid_argument] if two different schemas have one name. *)
 end
 
-(** {1 Deterministic CBOR}
-
-    {b Experimental.} [Cbor] is an experimental part of 2.0.0: its API might
-    break in later releases.
+(** {1:cbor Deterministic CBOR}
 
     CBOR types describe deterministic CBOR encodings (RFC 8949 section 4.2.1) as
     CDDL rules (RFC 8610) do, in the same description as binary and DER codecs:
     a map or array record binds {!Field.t} members as {!Codec.v} does,
     {!Cbor.codec} makes any CBOR type a {!Codec.t}, a CBOR value nests in a
     binary or DER codec through {!val-codec} under {!nested}, and a binary codec
-    nests in CBOR through {!Cbor.containing}. A CBOR codec projects to evercddl;
-    see
-    {{:https://github.com/parsimoni-labs/ocaml-wire/blob/main/docs/cbor.md}docs/cbor.md}.
-*)
+    nests in CBOR through {!Cbor.containing}. A CBOR codec projects to evercddl.
+
+    [Cbor] is experimental: its API might break in later releases. *)
 
 module Cbor : sig
   type 'a t
@@ -2079,10 +1987,10 @@ end
 
 (**/**)
 
-(** {1 Private}
+(** {1:private Private}
 
     The internals [wire.ocaml], [wire.rust], [wire.3d], [wire.stubs] and
-    [wire.diff] are built on. Not part of the API: it changes with them. *)
+    [wire.diff] are built on, which change with them. *)
 
 module Private : sig
   module UInt32 = UInt32
@@ -2094,7 +2002,7 @@ module Private : sig
   module Param : sig
     val bind_by_name : string -> int -> Param.env -> Param.env
     (** [bind_by_name name v env] binds the input parameter called [name] to
-        [v], without its typed handle. A no-op if [name] is not referenced. *)
+        [v], without its typed handle. It is [env] if no field reads [name]. *)
   end
 
   (** The reductions of {!Wire.Reduce} as data, for the generators. *)
@@ -2145,20 +2053,22 @@ module Private : sig
   (** Top-level expression evaluation, in a context with no field bindings. *)
   module Eval : sig
     type ctx
-    (** Evaluation context. *)
+    (** The type for evaluation contexts. *)
 
     val empty : ctx
-    (** Context with no bindings. *)
+    (** [empty] is the context with no bindings. *)
 
     val expr : ctx -> 'a Types.expr -> 'a
-    (** Evaluate a top-level expression. *)
+    (** [expr ctx e] is the value of [e] in [ctx]. *)
 
     val int_of : 'a Types.typ -> 'a -> int option
-    (** Convert a typed value to [int], [None] when it does not fit. *)
+    (** [int_of t v] is the value [v] of type [t] as an [int], [None] when it
+        does not fit. *)
 
     val int_of_exn : 'a Types.typ -> 'a -> int
-    (** {!val-int_of} without the option; stops at the parse error
-        {!Types.is_parse_error} finds. *)
+    (** [int_of_exn t v] is like {!val-int_of} but raises the parse error of
+        {!Error.constructor-Value_out_of_range} where [v] does not fit, and
+        [Invalid_argument] where [t] has no integer value. *)
   end
 
   module Expr_compiler = Expr_compiler
@@ -2166,29 +2076,33 @@ module Private : sig
   (** Packed bitfield base words. *)
   module Bitfield : sig
     val byte_size : Types.bitfield_base -> int
-    (** Bytes in one packed base word. *)
+    (** [byte_size b] is the number of bytes of the base word [b]. *)
 
     val total_bits : Types.bitfield_base -> int
-    (** Bits in one packed base word. *)
+    (** [total_bits b] is the number of bits of the base word [b]. *)
 
     val equal : Types.bitfield_base -> Types.bitfield_base -> bool
-    (** Same base type and endianness. *)
+    (** [equal b b'] is [true] iff [b] and [b'] have the same width and byte
+        order. *)
 
     val read_word : Types.bitfield_base -> bytes -> int -> int
-    (** Read a base word at a byte offset. *)
+    (** [read_word b buf off] is the base word [b] at [off] in [buf]. *)
 
     val u32_field_le : bytes -> int -> int -> int -> int
     (** [u32_field_le buf off shift mask] is a field of the little-endian 32-bit
         word at [off]. *)
 
     val u32_field_be : bytes -> int -> int -> int -> int
-    (** Big-endian {!u32_field_le}. *)
+    (** [u32_field_be buf off shift mask] is like {!u32_field_le} on a
+        big-endian word. *)
 
     val write_word : Types.bitfield_base -> bytes -> int -> int -> unit
-    (** Write a base word at a byte offset. *)
+    (** [write_word b buf off w] writes [w] as the base word [b] at [off] in
+        [buf]. *)
 
     val native_bit_order : Types.bitfield_base -> Types.bit_order
-    (** The bit order matching EverParse 3D's native packing for a base. *)
+    (** [native_bit_order b] is the bit order EverParse 3D packs the base word
+        [b] in. *)
 
     val shift :
       bit_order:Types.bit_order ->
@@ -2196,8 +2110,9 @@ module Private : sig
       bits_used:int ->
       width:int ->
       int
-    (** Where a field of [width] bits sits in a base word of [total] bits, after
-        [bits_used] bits of earlier fields. *)
+    (** [shift ~bit_order ~total ~bits_used ~width] is the shift of a field of
+        [width] bits in a base word of [total] bits, after [bits_used] bits of
+        earlier fields. *)
 
     val extract :
       bit_order:Types.bit_order ->
@@ -2206,7 +2121,8 @@ module Private : sig
       width:int ->
       int ->
       int
-    (** Extract a field's bits from a base word. *)
+    (** [extract ~bit_order ~total ~bits_used ~width w] is the field at {!shift}
+        in the base word [w]. *)
   end
 
   module Uint_var = Uint_var
@@ -2228,13 +2144,13 @@ module Private : sig
     type struct_ = Types.struct_
 
     type decl
-    (** 3D top-level declaration. *)
+    (** The type for 3D top-level declarations. *)
 
     type decl_case
-    (** Case of a top-level 3D casetype declaration. *)
+    (** The type for the cases of a 3D casetype declaration. *)
 
     type module_
-    (** A 3D module. *)
+    (** The type for 3D modules. *)
 
     val module_ : t -> module_
     (** [module_ s] is the 3D module of [s]. *)
@@ -2247,16 +2163,13 @@ module Private : sig
         wrapping a raw module. *)
 
     val validate_output_name : string -> unit
-    (** [validate_output_name name] accepts portable ASCII identifiers beginning
-        with a letter or underscore and containing only letters, digits, and
-        underscores, except filesystem device names such as [NUL] and [COM1].
-        Raises [Invalid_argument] for any other name. *)
+    (** [validate_output_name name] raises [Invalid_argument] unless [name] is a
+        portable ASCII identifier, as {!Wire.Everparse.filename} requires. *)
 
     val uses_wire_ctx : t -> bool
-    (** [uses_wire_ctx s] is [true] when the schema declares the [WireCtx]
-        extern typedef. The generated C header then [#include]s
-        [<Name>_ExternalTypedefs.h], so that file must be present at compile
-        time. Schemas built via {!project} always satisfy this. *)
+    (** [uses_wire_ctx s] is [true] iff [s] declares the [WireCtx] extern
+        typedef, as every schema {!Wire.Everparse.project} gives does. Its C
+        header then includes [<Name>_ExternalTypedefs.h]. *)
 
     type visitor_field = {
       name : string;
@@ -2265,9 +2178,8 @@ module Private : sig
       setter : string;
       val_c_type : string;
     }
-    (** Visitor info: the data needed to materialise a typed struct and
-        [<Name>Set*] dispatchers for a schema. See {!Everparse.visitor_field}.
-    *)
+    (** The type for the members of a schema's visitor, from which its typed
+        struct and its [<Name>Set*] dispatchers are written. *)
 
     val visitor_member : string -> string
     (** [visitor_member name] is the visitor struct member a field named [name]
@@ -2281,37 +2193,37 @@ module Private : sig
         of the codecs it embeds, named by path. A name or path that spells one
         of a member before it takes the first of [<path>_2], [<path>_3], ...
         that no other member takes: [ip_src] then [ip.src] are [ip_src] and
-        [ip_src_2]. Returns [[]] for schemas without a source struct. *)
+        [ip_src_2]. It is [[]] for a schema with no source struct. *)
 
     val visitor_setters : t -> (string * string) list
-    (** [visitor_setters s] lists the unique [WireSet*] setters referenced by
-        [s] as [(setter, val_c_type)] pairs. *)
+    (** [visitor_setters s] is each [WireSet*] setter [s] calls, once, as a
+        [(setter, val_c_type)] pair. *)
 
     val entrypoint_struct : t -> struct_ option
-    (** Entrypoint typedef struct in the schema's module, if any. *)
+    (** [entrypoint_struct s] is the entrypoint typedef struct of [s], if any.
+    *)
 
     val extern_fn_names : t -> string list
-    (** Names of every extern function declared in the schema's module. *)
+    (** [extern_fn_names s] is the name of each extern function [s] declares. *)
 
+    (** The type for the action form of a 3D field. *)
     type field_action_form = No_action | On_act | On_success
 
     val equal_field_action_form : field_action_form -> field_action_form -> bool
-    (** Structural equality on field action forms. *)
+    (** [equal_field_action_form a b] is [true] iff [a] and [b] are the same
+        form. *)
 
     val field_action_forms :
       struct_ -> (string option * bool * field_action_form) list
-    (** [field_action_forms st] enumerates fields as [(name, is_bitfield, form)]
-        tuples. Used by tests to assert the codegen invariant that bitfields
-        carry {!constructor:On_act}, scalars {!constructor:On_success},
-        anonymous fields {!constructor:No_action}. *)
+    (** [field_action_forms st] is each field of [st] as
+        [(name, is_bitfield, form)]: a bitfield carries {!constructor-On_act}, a
+        scalar {!constructor-On_success} and an anonymous field
+        {!constructor-No_action}. *)
 
+    (** 3D written by hand. *)
     module Raw : sig
-      (** Escape hatch for manual 3D authoring.
-
-          These constructors exist for EverParse features that currently have no
-          codec-level equivalent, plus the struct-level projection knobs. Most
-          users should stay on the {!module-Field}/{!module-Codec} path and use
-          {!project}. *)
+      (** The 3D declarations and structs a codec does not build, and the
+          struct-level forms of {!Wire.Everparse.project}. *)
 
       type nonrec struct_ = struct_
       type nonrec field = field
@@ -2328,45 +2240,47 @@ module Private : sig
         ?doc:string ->
         struct_ ->
         decl
-      (** Top-level typedef declaration. *)
+      (** [typedef s] is the typedef declaration of [s]. *)
 
       val define : string -> int -> decl
-      (** Top-level integer definition. *)
+      (** [define name n] is the integer definition [#define name n]. *)
 
       val extern_fn : string -> param list -> 'a typ -> decl
-      (** External function declaration used by 3D actions. *)
+      (** [extern_fn name params t] is the declaration of the extern function
+          [name] a 3D action calls. *)
 
       val extern_probe : ?init:bool -> string -> decl
-      (** External probe declaration. *)
+      (** [extern_probe name] is the declaration of the extern probe [name]. *)
 
       val enum_decl : string -> (string * int) list -> 'a typ -> decl
-      (** Top-level enum declaration. *)
+      (** [enum_decl name cases t] is the enum declaration [name] of [cases]
+          over [t]. *)
 
       val decl_case : int -> 'a typ -> decl_case
-      (** One tagged case in a top-level casetype declaration. *)
+      (** [decl_case tag t] is the case of a casetype declaration for [tag]. *)
 
       val decl_default : 'a typ -> decl_case
-      (** Default case in a top-level casetype declaration. *)
+      (** [decl_default t] is the default case of a casetype declaration. *)
 
       val casetype_decl :
         string -> param list -> 'a typ -> decl_case list -> decl
-      (** Top-level casetype declaration. *)
+      (** [casetype_decl name params tag cases] is the casetype declaration
+          [name]. *)
 
       val module_ : ?doc:string -> decl list -> module_
-      (** Builds a 3D module from declarations. *)
+      (** [module_ decls] is the 3D module of [decls]. *)
 
       val to_3d : ?enum_as_type:bool -> module_ -> string
-      (** Renders a 3D module to text. With [~enum_as_type:true] an enum field
-          renders as its named 3D enum type rather than the base type plus a
-          membership refinement. *)
+      (** [to_3d ~enum_as_type m] is the 3D text of [m]. With [enum_as_type]
+          (defaults to [false]) an enum field is written as its 3D enum type
+          instead of its base type refined to the enum's values. *)
 
       val to_3d_file : ?enum_as_type:bool -> string -> module_ -> unit
-      (** Writes a rendered 3D module to a file. See {!to_3d} for
-          [enum_as_type]. *)
+      (** [to_3d_file ~enum_as_type file m] writes [to_3d ~enum_as_type m] to
+          [file]. *)
 
       val struct_of_codec : 'r Codec.t -> struct_
-      (** Lower a codec to its 3D struct, the intermediate the stubs and
-          benchmark codegen operate on. *)
+      (** [struct_of_codec c] is the 3D struct of [c]. *)
 
       val project_struct : ?mode:mode -> struct_ -> t
       (** [project_struct ?mode s] is {!project} on an already-lowered struct.
@@ -2377,21 +2291,20 @@ module Private : sig
       (** [field name t] is the field [name] of type [t]. *)
 
       val anon_field : 'a typ -> field
-      (** Anonymous field in a 3D struct. *)
+      (** [anon_field t] is an anonymous field of type [t]. *)
 
       val field_ref : field -> int expr
-      (** [field_ref f] returns the expression referencing field [f] by name.
-          The field must have been created with {!val:field} (not
-          {!anon_field}). *)
+      (** [field_ref f] is the value of the named field [f] as an expression. *)
 
       val struct_ : string -> field list -> struct_
-      (** Non-parameterised 3D struct. *)
+      (** [struct_ name fields] is the struct [name] of [fields], with no
+          parameter. *)
 
       val struct_name : struct_ -> string
-      (** Name of a struct declaration. *)
+      (** [struct_name s] is the name of [s]. *)
 
       val field_names : struct_ -> string list
-      (** Named field names in declaration order. *)
+      (** [field_names s] is the name of each named field of [s], in order. *)
 
       (** What the [Ffi] visitor member of a field holds: an integer, a 64-bit
           integer, the bits of a float, or the offset of the field from the
@@ -2399,8 +2312,9 @@ module Private : sig
       type ocaml_kind = Int | Int64 | Float32 | Float64 | Offset
 
       val field_kinds : struct_ -> (string * ocaml_kind) list
-      (** The fields with a visitor member, each with what its member holds. A
-          field absent in every record ([~present:false]) has none. *)
+      (** [field_kinds s] is each field of [s] with a visitor member and what
+          its member holds. A field absent in every record ([~present:false])
+          has none. *)
 
       val members : struct_ -> (string * string) list
       (** [members s] is the visitor member of each field of [s] that has one,
@@ -2408,54 +2322,42 @@ module Private : sig
           [ip_src] after [ip.src]. It is not escaped ({!visitor_member}). *)
 
       type int_slot = { width : int; endian : endian }
-      (** Byte width and order of a whole-byte integer field on the wire. *)
+      (** The type for the byte width and order of a whole-byte integer field.
+      *)
 
       type field_seed = { field : string; slot : int_slot; values : int64 list }
-      (** A field whose own declaration singles out particular wire values. *)
+      (** The type for a field and the wire values its declaration names. *)
 
       val int_slots : struct_ -> (string * int_slot) list
       (** [int_slots s] is the byte slot of every named whole-byte integer field
           of [s], in declaration order. Bitfields (their base word is shared),
           floats, byte spans and composites have no slot of their own and are
-          left out. {!field_seeds} is this same set narrowed to the fields whose
-          declaration singles out particular values. *)
+          left out. *)
 
       val field_seeds : struct_ -> field_seed list
-      (** [field_seeds s] is, for each named whole-byte integer field of [s]
-          whose any refinement in the record compares against a value, the byte
-          slot it occupies and those values: the constant an equality or
-          inequality names, the values either side of an ordering boundary, and
-          the members of a closed enumeration. A refinement is credited to the
-          field it compares rather than to the field carrying it, and a
-          struct-level {!val-where} is read where the projection puts it, so a
-          field's values are the ones the generated validator tests it against.
-          A casetype field seeds too: its tag is parsed at the start of the
-          field's own bytes, so the slot is the tag's and the values are the
-          case indices. Bitfields are omitted because their base word is shared,
-          so a byte offset alone cannot seed one.
-
-          The list over-approximates: it names candidates worth trying, not
-          values the description is guaranteed to admit, so a consumer must run
-          each through the codec to learn the verdict. *)
+      (** [field_seeds s] is, for each field of {!int_slots} that a refinement
+          of [s] compares against a value, its slot and those values: the
+          constant of an equality or an inequality, the values either side of an
+          ordering boundary and the members of a closed enum. A refinement
+          counts for the field it compares, wherever the projection puts it. A
+          casetype's slot is its tag's and its values the case indices. The
+          values are candidates: the codec decides which it accepts. *)
 
       val struct_project : struct_ -> name:string -> keep:field list -> struct_
-      (** [struct_project s ~name ~keep] returns a copy of [s] renamed to [name]
-          keeping only the fields in [keep]. All others become anonymous. *)
+      (** [struct_project s ~name ~keep] is [s] named [name], with every field
+          not in [keep] anonymous. *)
 
       val struct_params : struct_ -> param list
-      (** Formal parameters of a struct (empty for non-parameterised structs).
-      *)
+      (** [struct_params s] is the formal parameters of [s]. *)
 
       val input_param_names : struct_ -> string list
-      (** Names of the input (non-mutable) parameters, in declaration order,
-          which is the order the generated validator and its wrapper take them.
-      *)
+      (** [input_param_names s] is the name of each input parameter of [s], in
+          the order the generated validator and its wrapper take them. *)
 
       val input_param_c_types : struct_ -> string list
-      (** C type of each input (non-mutable) parameter, in declaration order,
-          e.g. [["uint8_t"; "uint16_t"]]. Matches the widths the generated
-          validator wrapper takes, so a caller can build the wrapper call
-          without reading the generated header. *)
+      (** [input_param_c_types s] is the C type of each input parameter of [s],
+          as the generated validator wrapper takes it:
+          [["uint8_t"; "uint16_t"]]. *)
 
       val param_c_types :
         struct_ -> [ `Input of string | `Output of string ] list
@@ -2465,45 +2367,45 @@ module Private : sig
           wrapper takes a pointer to. *)
 
       val struct_typ : struct_ -> unit typ
-      (** View a 3D struct as a wire description. *)
+      (** [struct_typ s] is [s] as a wire type. *)
 
       val param : string -> 'a typ -> param
-      (** Immutable parameter declaration. *)
+      (** [param name t] is the input parameter [name] of type [t]. *)
 
       val mutable_param : string -> 'a typ -> param
-      (** Mutable parameter declaration. *)
+      (** [mutable_param name t] is the output parameter [name] of type [t]. *)
 
       val param_struct :
         string -> param list -> ?where:bool expr -> field list -> struct_
-      (** Parameterised 3D struct. *)
+      (** [param_struct name params ~where fields] is the struct [name] of
+          [fields] over [params]. *)
 
       val apply : 'a typ -> int expr list -> 'a typ
-      (** Apply a parameterised description to integer arguments. *)
+      (** [apply t args] is the parameterised type [t] applied to [args]. *)
 
       val type_ref : string -> 'a typ
-      (** Unqualified type reference. *)
+      (** [type_ref name] is the type named [name]. *)
 
       val qualified_ref : string -> string -> 'a typ
-      (** Qualified type reference. *)
+      (** [qualified_ref m name] is the type [m.name]. *)
 
       val pp_typ : Format.formatter -> 'a typ -> unit
-      (** Pretty-printer for 3D-facing type syntax. *)
+      (** [pp_typ ppf t] prints the 3D syntax of [t] on [ppf]. *)
 
       val pp_module : Format.formatter -> module_ -> unit
-      (** Pretty-printer for 3D modules. *)
+      (** [pp_module ppf m] prints the 3D text of [m] on [ppf]. *)
 
       val struct_size : struct_ -> int option
-      (** Fixed wire size of a struct, if known statically. *)
+      (** [struct_size s] is [Some n] if every record of [s] takes [n] bytes. *)
 
       val of_module : name:string -> module_:module_ -> wire_size:int -> t
-      (** Wraps an existing 3D module as a schema. *)
+      (** [of_module ~name ~module_ ~wire_size] is the schema [name] of the 3D
+          module [module_]. *)
     end
   end
 
-  (** Struct validators: a [Types.struct_] validated without a constructor. *)
-
   type validator
-  (** A struct validator without a constructor. *)
+  (** The type for validators of a [Types.struct_], which build no record. *)
 
   val validator_of_struct : Types.struct_ -> validator
   (** [validator_of_struct s] compiles [s] into a validator. *)
@@ -2513,22 +2415,24 @@ module Private : sig
       answering its error as a value. *)
 
   val struct_size_of : validator -> bytes -> int -> int
-  (** Byte size of the struct starting at [off]. *)
+  (** [struct_size_of v buf off] is the size of the struct at [off] in [buf]. *)
 
   val struct_min_size : validator -> int
-  (** Minimum byte size accepted. *)
+  (** [struct_min_size v] is the fewest bytes a struct of [v] takes. *)
 
   val wire_size_info_of_validator :
     validator -> [ `Fixed of int | `Variable of bytes -> int -> int ]
-  (** Wire-size info for the validator. *)
+  (** [wire_size_info_of_validator v] is [`Fixed n] if every struct of [v] takes
+      [n] bytes, else [`Variable size], [size buf off] the size of the struct at
+      [off]. *)
 
   (** Bit diagrams of a struct. *)
   module Ascii : sig
     val of_struct : Types.struct_ -> string
-    (** Render a struct as an RFC-style bit diagram. *)
+    (** [of_struct s] is the bit diagram of [s]. *)
 
     val pp_struct : Format.formatter -> Types.struct_ -> unit
-    (** Pretty-print a struct as an RFC-style bit diagram. *)
+    (** [pp_struct ppf s] prints the bit diagram of [s] on [ppf]. *)
   end
 
   (** Support for code generated from a codec by [Wire_ocaml]. *)
@@ -2559,7 +2463,7 @@ module Private : sig
         decoder reads the field [name] of [t] with and [ty] its type, or [None]
         when [t] has no field [name]. *)
 
-    (** {2 Maps} *)
+    (** {2:maps Maps} *)
 
     type ('w, 'a) map = {
       dec : at:int -> 'w -> 'a;
@@ -2617,9 +2521,7 @@ module Private : sig
         length. *)
   end
 
-  (** How a codec is compiled, for the fuzzer: the same codec with every fast
-      path off, a codec not yet compiled, and the fast paths compiling selected.
-  *)
+  (** The fast paths of a codec's check, for the fuzzer. *)
   module Testing : sig
     val general : 'r Codec.t -> 'r Codec.t
     (** [general t] is [t] with every fast path off. *)
@@ -2638,21 +2540,21 @@ module Private : sig
         frame at [off]. *)
 
     val all_paths : string list
-    (** Every name {!paths} can return. *)
+    (** [all_paths] is every name {!paths} answers. *)
   end
 
   val param_name : param -> string
-  (** Name of a formal parameter. *)
+  (** [param_name p] is the name of [p]. *)
 
   val param_is_mutable : param -> bool
-  (** Returns true for output (mutable) parameters. *)
+  (** [param_is_mutable p] is [true] iff [p] is an output parameter. *)
 
   val param_c_type : param -> string
-  (** C type name of a parameter (e.g., ["uint16_t"]). *)
+  (** [param_c_type p] is the C type of [p], such as ["uint16_t"]. *)
 
   val ml_type_of : 'a typ -> string
-  (** OCaml type name for FFI stub generation. *)
+  (** [ml_type_of t] is the OCaml type of [t] in the FFI stubs. *)
 
   val c_type_of : 'a typ -> string
-  (** C type name for FFI stub generation. *)
+  (** [c_type_of t] is the C type of [t] in the FFI stubs. *)
 end

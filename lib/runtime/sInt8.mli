@@ -14,13 +14,10 @@ type t = private int
 
 val [@zero_alloc] v : int -> t
 (** [v n] is [n] as a signed 8-bit value. Raises [Invalid_argument] when [n] is
-    outside [[-128, 127]], rather than masking it to a legal value the caller
-    did not mean: 200 masks to a perfectly good -56 that no decoder can tell
-    from the number that was written. *)
+    outside [[-128, 127]]. {!v_opt} is its total counterpart. *)
 
 val v_opt : int -> t option
-(** [v_opt n] is {!v} as an option, for a caller testing a number rather than
-    asserting it. *)
+(** [v_opt n] is [Some (v n)], or [None] where {!v} raises. *)
 
 val to_int : t -> int
 (** [to_int t] is the value as a native [int]. Total and exact on every target:
@@ -39,7 +36,7 @@ val equal : t -> t -> bool
 (** [equal a b] is [true] when [a] and [b] are the same value. *)
 
 val pp : Format.formatter -> t -> unit
-(** Pretty-printer for signed 8-bit values. *)
+(** [pp ppf v] prints [v] on [ppf]. *)
 
 val compare : t -> t -> int
 (** [compare] is the order of the values as integers. *)
@@ -64,5 +61,5 @@ val unsafe_get : bytes -> int -> t
     caller has checked that the byte is in [buf]. *)
 
 val int_eq : (t, int) Type.eq
-(** The proof that {!type-t} is [int], for a reader that computes a value as an
-    int. *)
+(** [int_eq] is the proof that {!type-t} is [int], for a reader that computes a
+    value as an [int]. *)

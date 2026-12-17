@@ -40,34 +40,42 @@ module Stack_tcp : sig
   (** {1:fields Fields} *)
 
   val src_port : t -> Wire_runtime.UInt16.t
-  (** [src_port v] is the field [src_port] of the record [v]. *)
+  (** [src_port v] is the big-endian unsigned 16-bit integer at offset 0 of [v].
+  *)
 
   val dst_port : t -> Wire_runtime.UInt16.t
-  (** [dst_port v] is the field [dst_port] of the record [v]. *)
+  (** [dst_port v] is the big-endian unsigned 16-bit integer at offset 2 of [v].
+  *)
 
   val seq : t -> Wire_runtime.UInt32.t
-  (** [seq v] is the field [seq] of the record [v]. *)
+  (** [seq v] is the big-endian unsigned 32-bit integer at offset 4 of [v]. *)
 
   val ack : t -> Wire_runtime.UInt32.t
-  (** [ack v] is the field [ack] of the record [v]. *)
+  (** [ack v] is the big-endian unsigned 32-bit integer at offset 8 of [v]. *)
 
   val data_offset : t -> int
-  (** [data_offset v] is the field [data_offset] of the record [v]. *)
+  (** [data_offset v] is bits 12 to 15 of the big-endian 16-bit word at offset
+      12 of [v]. *)
 
   val reserved : t -> int
-  (** [reserved v] is the field [reserved] of the record [v]. *)
+  (** [reserved v] is bits 9 to 11 of the big-endian 16-bit word at offset 12 of
+      [v]. *)
 
   val flags : t -> int
-  (** [flags v] is the field [flags] of the record [v]. *)
+  (** [flags v] is bits 0 to 8 of the big-endian 16-bit word at offset 12 of
+      [v]. *)
 
   val window : t -> Wire_runtime.UInt16.t
-  (** [window v] is the field [window] of the record [v]. *)
+  (** [window v] is the big-endian unsigned 16-bit integer at offset 14 of [v].
+  *)
 
   val checksum : t -> Wire_runtime.UInt16.t
-  (** [checksum v] is the field [checksum] of the record [v]. *)
+  (** [checksum v] is the big-endian unsigned 16-bit integer at offset 16 of
+      [v]. *)
 
   val urgent : t -> Wire_runtime.UInt16.t
-  (** [urgent v] is the field [urgent] of the record [v]. *)
+  (** [urgent v] is the big-endian unsigned 16-bit integer at offset 18 of [v].
+  *)
 
   val options : t -> Bytesrw.Bytes.Slice.t
   (** [options v] is the bytes of the field [options] of the record [v], or
@@ -155,16 +163,20 @@ module Stack_udp : sig
   (** {1:fields Fields} *)
 
   val src_port : t -> Wire_runtime.UInt16.t
-  (** [src_port v] is the field [src_port] of the record [v]. *)
+  (** [src_port v] is the big-endian unsigned 16-bit integer at offset 0 of [v].
+  *)
 
   val dst_port : t -> Wire_runtime.UInt16.t
-  (** [dst_port v] is the field [dst_port] of the record [v]. *)
+  (** [dst_port v] is the big-endian unsigned 16-bit integer at offset 2 of [v].
+  *)
 
   val length : t -> Wire_runtime.UInt16.t
-  (** [length v] is the field [length] of the record [v]. *)
+  (** [length v] is the big-endian unsigned 16-bit integer at offset 4 of [v].
+  *)
 
   val checksum : t -> Wire_runtime.UInt16.t
-  (** [checksum v] is the field [checksum] of the record [v]. *)
+  (** [checksum v] is the big-endian unsigned 16-bit integer at offset 6 of [v].
+  *)
 
   val payload : t -> Bytesrw.Bytes.Slice.t
   (** [payload v] is the bytes of the field [payload] of the record [v], or
@@ -232,43 +244,48 @@ module Stack_ipv4 : sig
   (** {1:fields Fields} *)
 
   val version : t -> int
-  (** [version v] is the field [version] of the record [v]. *)
+  (** [version v] is bits 4 to 7 of the byte at offset 0 of [v]. *)
 
   val ihl : t -> int
-  (** [ihl v] is the field [ihl] of the record [v]. *)
+  (** [ihl v] is bits 0 to 3 of the byte at offset 0 of [v]. *)
 
   val dscp : t -> int
-  (** [dscp v] is the field [dscp] of the record [v]. *)
+  (** [dscp v] is bits 2 to 7 of the byte at offset 1 of [v]. *)
 
   val ecn : t -> int
-  (** [ecn v] is the field [ecn] of the record [v]. *)
+  (** [ecn v] is bits 0 to 1 of the byte at offset 1 of [v]. *)
 
   val total_length : t -> Wire_runtime.UInt16.t
-  (** [total_length v] is the field [total_length] of the record [v]. *)
+  (** [total_length v] is the big-endian unsigned 16-bit integer at offset 2 of
+      [v]. *)
 
   val identification : t -> Wire_runtime.UInt16.t
-  (** [identification v] is the field [identification] of the record [v]. *)
+  (** [identification v] is the big-endian unsigned 16-bit integer at offset 4
+      of [v]. *)
 
   val flags : t -> int
-  (** [flags v] is the field [flags] of the record [v]. *)
+  (** [flags v] is bits 13 to 15 of the big-endian 16-bit word at offset 6 of
+      [v]. *)
 
   val fragment_offset : t -> int
-  (** [fragment_offset v] is the field [fragment_offset] of the record [v]. *)
+  (** [fragment_offset v] is bits 0 to 12 of the big-endian 16-bit word at
+      offset 6 of [v]. *)
 
   val ttl : t -> Wire_runtime.UInt8.t
-  (** [ttl v] is the field [ttl] of the record [v]. *)
+  (** [ttl v] is the unsigned 8-bit integer at offset 8 of [v]. *)
 
   val protocol : t -> Wire_runtime.UInt8.t
-  (** [protocol v] is the field [protocol] of the record [v]. *)
+  (** [protocol v] is the unsigned 8-bit integer at offset 9 of [v]. *)
 
   val checksum : t -> Wire_runtime.UInt16.t
-  (** [checksum v] is the field [checksum] of the record [v]. *)
+  (** [checksum v] is the big-endian unsigned 16-bit integer at offset 10 of
+      [v]. *)
 
   val src : t -> Wire_runtime.UInt32.t
-  (** [src v] is the field [src] of the record [v]. *)
+  (** [src v] is the big-endian unsigned 32-bit integer at offset 12 of [v]. *)
 
   val dst : t -> Wire_runtime.UInt32.t
-  (** [dst v] is the field [dst] of the record [v]. *)
+  (** [dst v] is the big-endian unsigned 32-bit integer at offset 16 of [v]. *)
 
   val options : t -> Bytesrw.Bytes.Slice.t
   (** [options v] is the bytes of the field [options] of the record [v], or
@@ -389,7 +406,8 @@ val src : t -> Bytesrw.Bytes.Slice.t
     move them out of the buffer. *)
 
 val ether_type : t -> Wire_runtime.UInt16.t
-(** [ether_type v] is the field [ether_type] of the record [v]. *)
+(** [ether_type v] is the big-endian unsigned 16-bit integer at offset 12 of
+    [v]. *)
 
 val sub_ipv4 : t -> Stack_ipv4.t option
 (** [sub_ipv4 v] is the view of the record the field [ipv4] of the record [v]

@@ -61,9 +61,8 @@
     [module H = Stubs.Header.Make (struct type r = header let codec = codec
      end)], and calls [H.decode buf ~off].
 
-    This writes [wire_ffi.c] + [stubs.ml] into [outdir]. The [WIRECTX] socket
-    and the [<Name>_Fields] visitor come from {!Wire_3d}; this module is just
-    one particular consumer of that visitor. *)
+    {!generate} writes [wire_ffi.c] and [stubs.ml]; the [WIRECTX] type and the
+    [<Name>_Fields] visitor they use come from {!Wire_3d}. *)
 
 val generate : schema_dir:string -> outdir:string -> Wire_3d.packed list -> unit
 (** [generate ~schema_dir ~outdir codecs] writes the FFI artifacts of [codecs]:
@@ -91,27 +90,28 @@ module Private : sig
     outdir:string ->
     Wire.Private.Everparse.Raw.struct_ list ->
     unit
-  (** Same as {!generate} but takes raw structs directly. With no codec to take
-      a digest of, the stubs' [Make] does not check the codec it is applied to.
-  *)
+  (** [of_structs ~schema_dir ~outdir structs] is like {!generate} on raw
+      structs. With no codec to take a digest of, the stubs' [Make] checks no
+      codec. *)
 
   val to_c_stubs : Wire.Private.Everparse.Raw.struct_ list -> string
-  (** Generate C stubs that call the EverParse validators directly.
+  (** [to_c_stubs structs] is the C stubs that call the EverParse validators of
+      [structs].
 
       Raises [Invalid_argument] naming both codecs when two names fold to one
       stub name, as [foo] and [FOO] do. *)
 
   val to_ml_stubs : Wire.Private.Everparse.Raw.struct_ list -> string
-  (** Generate the OCaml stubs of all structs, each the module {!module_name}
-      names, holding its record type [t] and its functor [Make], which checks no
-      digest.
+  (** [to_ml_stubs structs] is the OCaml stubs of [structs], each the module
+      {!module_name} names, holding its record type [t] and its functor [Make],
+      which checks no digest.
 
       Raises [Invalid_argument] naming both codecs when two names give one stub,
       as [foo] and [FOO] do, or naming a codec whose name gives no module. *)
 
   val to_ml_stub : Wire.Private.Everparse.Raw.struct_ -> string
-  (** Generate the contents of a standalone OCaml module, its record type [t]
-      and its functor [Make], for one struct. *)
+  (** [to_ml_stub s] is the standalone OCaml module of the stubs of [s]: its
+      record type [t] and its functor [Make]. *)
 
   val module_name : Wire.Private.Everparse.Raw.struct_ -> string
   (** [module_name s] is the module of [s]'s stubs in {!to_ml_stubs}: its name,
@@ -119,5 +119,6 @@ module Private : sig
       letter or is not an identifier. *)
 
   val to_ml_stub_name : Wire.Private.Everparse.Raw.struct_ -> string
-  (** Derive the OCaml snake_case module name from a struct's CamelCase name. *)
+  (** [to_ml_stub_name s] is the snake_case OCaml module name of the CamelCase
+      name of [s]. *)
 end

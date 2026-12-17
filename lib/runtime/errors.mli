@@ -19,7 +19,7 @@ val error_of : exn -> Error.t
 (** [error_of exn] is the error [exn] stopped at, where {!is_error} holds of it.
     Raises [exn] again otherwise. *)
 
-(** {1 Raising}
+(** {1:raising Raising}
 
     What a fixed-size record raises, for code generated from it. Each stops as
     {!fail} does, or raises [Invalid_argument] where noted. *)
@@ -64,7 +64,7 @@ val invalid_tag : at:int -> field:string -> int -> 'a
 val where_clause : at:int -> 'a
 (** [where_clause ~at] raises a violated where clause of the record at [at]. *)
 
-(** {1 Records a field holds}
+(** {1:records Records a field holds}
 
     What the walk that finds the error of a record calls on the error found in a
     record one of its fields holds. *)
@@ -87,7 +87,7 @@ val framed :
     the record's: {!Error.constructor-Unexpected_eof} at [at], [expected] bytes
     expected, [max 0 got] got. *)
 
-(** {1 Folds} *)
+(** {1:folds Folds} *)
 
 val window :
   name:string ->
@@ -105,7 +105,7 @@ val window :
     window passes it. Raises [Invalid_argument], naming the codec [name], where
     [validate] accepts them. *)
 
-(** {1 Encoding}
+(** {1:encoding Encoding}
 
     Each raises [Invalid_argument]. *)
 

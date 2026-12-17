@@ -27,7 +27,7 @@ val i64le : bytes -> int -> int64
 val i64be : bytes -> int -> int64
 (** [i64be buf off] is the big-endian 64-bit value at [off]. *)
 
-(** {1 Writes}
+(** {1:writes Writes}
 
     With no bounds check either. A 16-bit write keeps the low 16 bits of the
     value. *)
@@ -53,7 +53,7 @@ val set_i64le : bytes -> int -> int64 -> unit
 val set_i64be : bytes -> int -> int64 -> unit
 (** [set_i64be buf off v] writes [v] as a big-endian 64-bit value. *)
 
-(** {1 Scans}
+(** {1:scans Scans}
 
     Of bytes the caller has checked to lie in the buffer, 8 at a time where 8
     are left. *)
@@ -66,7 +66,7 @@ val nul_end : bytes -> int -> int -> int
 (** [nul_end buf first n] is how many of the [n] bytes at [first] the first zero
     byte ends, that byte included, or [-1] when none of them is zero. *)
 
-(** {1 Copies} *)
+(** {1:copies Copies} *)
 
 val blit_string : string -> bytes -> int -> unit
 (** [blit_string s buf off] copies [s] into [buf] at [off]. *)

@@ -1,8 +1,8 @@
 (** Tooling over {!Wire.Everparse.t}.
 
-    [Wire_3d] does not define another schema language. It takes exported schemas
-    from {!Wire.Everparse}, writes their [.3d] files, invokes EverParse, and
-    generates C parser artifacts around the result.
+    [Wire_3d] writes the [.3d] files of the schemas {!Wire.Everparse} projects,
+    runs EverParse on them and writes the C around the validators EverParse
+    generates.
 
     In [`Ffi] mode the output directory holds, for each codec [<Name>], a C
     library that links no other:
@@ -54,23 +54,22 @@
       (include dune.inc)
     v}
 
-    If you want OCaml to call the generated C validators, pass the same
-    {!packed} codecs to {!Wire_stubs.generate}. *)
+    {!Wire_stubs.generate} takes the same {!packed} codecs to bind the C
+    validators to OCaml. *)
 
 type packed
-(** A codec with its type erased, so codecs of different record types share one
-    list. Build with {!pack}. {!main} and {!Wire_stubs.generate} take these
-    rather than an already-projected {!Wire.Everparse.t}, so the [`Ffi]-vs-
-    [`Standalone] projection mode is chosen by {!main}, not at the call site. *)
+(** The type for codecs with their record type erased, made by {!pack}, so
+    codecs of different record types share one list. {!main} projects them in
+    the mode it is given. *)
 
 val pack : 'a Wire.Codec.t -> packed
 (** [pack codec] erases [codec]'s type for a {!packed} list. *)
 
 val run : ?quiet:bool -> outdir:string -> Wire.Everparse.t list -> unit
-(** [run ?quiet ~outdir schemas] runs the full pipeline: writes [.3d] files,
-    invokes EverParse, and produces C validators. Each EverParse run's output is
-    shown only for a failed run if [quiet] (the default), else for every run
-    once all have succeeded.
+(** [run ~quiet ~outdir schemas] writes the [.3d] file of each of [schemas] in
+    [outdir] and runs EverParse on it, which writes its C validator. The output
+    of each run is shown only for a failed run if [quiet] (defaults to [true]),
+    else for every run once all have succeeded.
 
     Raises [Failure] if [everparse-3d.exe] is missing ({!tool}), or naming each
     schema EverParse refuses, with its output. *)
@@ -102,20 +101,13 @@ val main :
     file names come from the individual codecs. *)
 
 val parse_3d : ?batch:bool -> outdir:string -> string -> (unit, string) result
-(** [parse_3d ~outdir file] runs [everparse-3d.exe] on a single [.3d] file in
-    [outdir]. Returns [Ok ()] when 3D accepts the file, or [Error stderr] with
-    the captured error message otherwise.
-
-    With [~batch:false] (the default) it stops after the 3D type-checker, before
-    F* and KaRaMeL: fast, but it does not catch kind errors that only fail F*
-    verification (e.g. a list over a possibly-empty element). With [~batch:true]
-    it runs the full [--batch] verification (F* and C extraction), catching
-    those, and discarding the generated C. Unlike {!run} it does no
-    endianness-header copy, so it works on a bare output directory. Intended for
-    projection coverage tests. The output directory and filename are passed
-    without shell interpretation.
-
-    Requires [everparse-3d.exe] in PATH. *)
+(** [parse_3d ~batch ~outdir file] is [Ok ()] if [everparse-3d.exe] accepts the
+    [.3d] file [file] of [outdir], and [Error stderr] with its error message
+    otherwise. With [batch] (defaults to [false]) it runs the full [--batch]
+    verification, F* and C extraction, and discards the C; without, it stops
+    after the 3D type checker, which misses the kind errors only F* finds, such
+    as a list over a possibly-empty element. Unlike {!run} it copies no
+    endianness header, so it works on a bare output directory. *)
 
 val tool : unit -> string option
 (** [tool ()] is the path of EverParse's 3D compiler, [everparse-3d.exe], that
@@ -212,14 +204,13 @@ module Private : sig
   val max_jobs : unit -> int
   (** [max_jobs ()] is how many jobs {!pool} runs at once: the value of the
       environment variable [WIRE_3D_JOBS], else the smaller of 4 and the number
-      of cores. The default bounds memory, since F* can approach 1 GB per
-      process. Raises [Failure] when [WIRE_3D_JOBS] is not a positive integer.
-  *)
+      of cores, which bounds the memory the F* processes take. Raises [Failure]
+      when [WIRE_3D_JOBS] is not a positive integer. *)
 
   val pool : (string * (string -> unit)) list -> (string list, string) result
   (** [pool jobs] runs each [(name, job)] of [jobs] as [job dir], in a process
-      of its own, at most {!max_jobs}[ ()] at once. [dir] is a fresh directory
-      of the job's own, removed when it ends: concurrent [everparse-3d.exe] runs
+      of its own, at most [max_jobs ()] at once. [dir] is a fresh directory of
+      the job's own, removed when it ends: concurrent [everparse-3d.exe] runs
       race on the intermediate files EverParse writes beside its output, so a
       job runs it there and copies out the files it keeps. The standard output
       and error of a job, and of what it starts, go to a log of its own, which
@@ -285,8 +276,8 @@ module Private : sig
   (** [harden_wrapper_source src] is the EverParse wrapper [src] with its
       success tail rewritten to also require that the validator consumed the
       whole buffer, which is the rewrite {!generate_c} applies to each emitted
-      wrapper. The validator's status variable is read back out of [src], since
-      EverParse has renamed it across releases.
+      wrapper. The validator's status variable is read out of [src], as its name
+      varies between EverParse releases.
 
       Raises [Failure] if [src] is neither a wrapper shape this recognizes nor
       one already carrying its own consumption check, rather than returning a
@@ -364,12 +355,11 @@ module Private : sig
   (** [generate_corpus ?count ppf codecs] prints, for each codec, [count] inputs
       as [<codec> <params> <hex> <verdict>] lines, where [verdict] is [1] when
       the OCaml codec accepts the bytes (decodes, validates, and the record
-      spans the whole input -- matching the hardened [Check] wrapper's
-      whole-buffer contract) and [0] otherwise, [<params>] is the
-      comma-separated input parameter values ([-] when the codec takes none),
-      and [<hex>] is [-] for the empty input. [count] must be at least two. This
-      is the oracle half of the doc pipeline's differential self-check;
-      {!main}'s [corpus] subcommand calls it on stdout.
+      spans the whole input, as the [Check] wrapper requires) and [0] otherwise,
+      [<params>] is the comma-separated input parameter values ([-] when the
+      codec takes none), and [<hex>] is [-] for the empty input. [count] must be
+      at least two. This is the oracle half of the doc pipeline's differential
+      self-check; {!main}'s [corpus] subcommand calls it on stdout.
 
       The inputs come from four streams: accepting seeds, built by writing the
       values each constrained field's own declaration names (see
@@ -424,11 +414,10 @@ module Private : sig
 
   val custard_flags : string -> string list
   (** [custard_flags fstar] are the flags that make an EverParse tool run the F*
-      executable [fstar] through a script that adds a larger
-      [--custard_norm_budget]: since v2026.10, EverParse extracts C through
-      Custard, whose default budget stops on records that earlier releases
-      compiled. The script lives in the temporary directory, under a name
-      derived from its contents. None on Windows, where the script cannot run.
+      executable [fstar] through a script that raises [--custard_norm_budget],
+      whose default stops Custard, the C extraction of EverParse, on large
+      records. The script is in the temporary directory, under a name derived
+      from its contents. They are [[]] on Windows, where the script cannot run.
   *)
 
   val copy_file : src:string -> dst:string -> unit
@@ -466,15 +455,14 @@ module Private : sig
   (** [ensure_dir path] creates the directory [path] if it does not exist. *)
 
   val strict_cc_flags : string
-  (** The strict-C11 [cc] flags the generated dune rule compiles the EverParse C
-      with (and the e2e test mirrors), so the generated validators are checked
-      under the same standard a downstream caller would use. *)
+  (** [strict_cc_flags] are the strict C11 [cc] flags the generated dune rule
+      and the end-to-end test compile the EverParse C with. *)
 
   val everparse_type_defines : string
   (** [everparse_type_defines] are the preprocessor [-D] flags mapping each 3D
       integer type ([UINT16BE], ...) to its host-order C type, needed to compile
-      the wrapper of a parameterized validator (whose parameters EverParse types
-      with the 3D names). Harmless for non-parameterized wrappers. *)
+      the wrapper of a parameterized validator, whose parameters EverParse types
+      with the 3D names. *)
 
   val pool_in_process :
     (string * (string -> unit)) list -> (string list, string) result
@@ -482,8 +470,7 @@ module Private : sig
       is what {!pool} would be where [Unix.fork] is missing (Windows). *)
 
   val has_custard : string -> bool
-  (** [has_custard version] is [true] when [version], as [3d.exe --version]
-      prints it, names EverParse v2026.10 or later. Wire then runs F* from
-      3d.exe with a larger [--custard_norm_budget], working around a regression
-      that stops a flat record of 16 fields. *)
+  (** [has_custard version] is [true] iff [version], as [3d.exe --version]
+      prints it, names an EverParse that extracts C through Custard, v2026.10 or
+      later, which {!custard_flags} runs. *)
 end
