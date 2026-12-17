@@ -35,7 +35,7 @@
     it reads, never when it is built. An array length, the size of a byte span
     and a field's constraint are expressions over the fields decoded before. *)
 
-type 'a expr = 'a Types.expr
+type 'a expr
 (** The type for expressions of values ['a]. *)
 
 (** The type for the base words of {!bits}: a byte, a 16-bit or a 32-bit word,
@@ -58,7 +58,7 @@ type bit_order = Types.bit_order =
 (** The type for the byte order of multi-byte integers. *)
 type endian = Types.endian = Little | Big
 
-type 'a typ = 'a Types.typ
+type 'a typ
 (** The type for wire types of values ['a]. *)
 
 type consumption = [ `Prefix | `All ]
@@ -77,7 +77,7 @@ type ('elt, 'seq) seq_map = ('elt, 'seq) Types.seq_map =
     }
       -> ('elt, 'seq) seq_map
 
-type ('a, 'k) case_def = ('a, 'k) Types.case_def
+type ('a, 'k) case_def
 (** A case of a {!casetype} or a {!Field.union}, made with {!case} or
     {!default}. *)
 
@@ -402,56 +402,6 @@ end
     Fields carry no buffer position: that comes from the {!Codec} they are bound
     into. The same field can appear in multiple codecs. *)
 
-module UInt64 = UInt64
-(** Unsigned 64-bit integers, the carrier of {!uint64} and {!uint64be}.
-
-    Ordered as an unsigned number, which [int64] is not: [Int64.compare] ranks
-    0xFFFF_FFFF_FFFF_FFFF, the largest value here, below 1, on every target. The
-    carrier holds the eight bytes exactly, so there is no range to enforce. *)
-
-module UInt63 = UInt63
-(** Unsigned integers of 1 to 7 bytes, the carrier of {!uint} and {!uint_var}.
-
-    Seven bytes need 56 bits, so every value of every width it serves is held
-    exactly. A value is an [Optint.Int63.t]: an unboxed native [int] on a 64-bit
-    host, a boxed [int64] where the native [int] is narrower. *)
-
-module UInt32 = UInt32
-(** Unsigned 32-bit integers, the carrier of {!uint32} and {!uint32be}.
-
-    Ordered as an unsigned number on every target: the representation is shared
-    with {!SInt32}, and where the native [int] is narrower than the field it is
-    [Int32], whose comparison ranks 0xFFFFFFFF, the largest value here, below 1.
-*)
-
-module SInt32 = SInt32
-(** Signed 32-bit integers, the carrier of {!int32} and {!int32be}.
-
-    Distinct from {!UInt32} on purpose: the two share a representation, and a
-    value read with the wrong signedness is a silent misparse rather than a type
-    error. *)
-
-module SInt8 = SInt8
-(** Signed 8-bit integers, the carrier of {!int8}: a [private int], so a value
-    reads as the [int] it is and only {!SInt8.v} builds one. *)
-
-module SInt16 = SInt16
-(** Signed 16-bit integers, the carrier of {!int16} and {!int16be}, a
-    [private int] as {!SInt8} is. *)
-
-module UInt8 = UInt8
-(** Unsigned 8-bit integers, the carrier of {!uint8}, a [private int] as
-    {!SInt8} is. *)
-
-module UInt16 = UInt16
-(** Unsigned 16-bit integers, the carrier of {!uint16} and {!uint16be}, a
-    [private int] as {!SInt8} is. *)
-
-module Float32 = Float32
-(** Binary32 floats as their four bytes. {!float32} and {!float32be} carry an
-    OCaml [float]; the conversions here keep the bytes of a signalling NaN,
-    whose quiet bit [Int32.bits_of_float] sets. *)
-
 module Field : sig
   type 'a t
   (** The type for named fields of values ['a]. *)
@@ -630,6 +580,62 @@ module Field : sig
   val doc : 'a t -> string option
   (** [doc f] is the note {!v}'s [?doc] attached to [f], if any. *)
 end
+
+(** {1:carriers Carriers}
+
+    A carrier is the OCaml type of the values of a fixed-width integer wire
+    type, and holds every value its fields take. {!Float32} converts the
+    binary32 floats {!float32} carries as an OCaml [float]. *)
+
+module UInt64 = UInt64
+(** Unsigned 64-bit integers, the carrier of {!uint64} and {!uint64be}.
+
+    Ordered as an unsigned number, which [int64] is not: [Int64.compare] ranks
+    0xFFFF_FFFF_FFFF_FFFF, the largest value here, below 1, on every target. The
+    carrier holds the eight bytes exactly, so there is no range to enforce. *)
+
+module UInt63 = UInt63
+(** Unsigned integers of 1 to 7 bytes, the carrier of {!uint} and {!uint_var}.
+
+    Seven bytes need 56 bits, so every value of every width it serves is held
+    exactly. A value is an [Optint.Int63.t]: an unboxed native [int] on a 64-bit
+    host, a boxed [int64] where the native [int] is narrower. *)
+
+module UInt32 = UInt32
+(** Unsigned 32-bit integers, the carrier of {!uint32} and {!uint32be}.
+
+    Ordered as an unsigned number on every target: the representation is shared
+    with {!SInt32}, and where the native [int] is narrower than the field it is
+    [Int32], whose comparison ranks 0xFFFFFFFF, the largest value here, below 1.
+*)
+
+module SInt32 = SInt32
+(** Signed 32-bit integers, the carrier of {!int32} and {!int32be}.
+
+    Distinct from {!UInt32} on purpose: the two share a representation, and a
+    value read with the wrong signedness is a silent misparse rather than a type
+    error. *)
+
+module SInt8 = SInt8
+(** Signed 8-bit integers, the carrier of {!int8}: a [private int], so a value
+    reads as the [int] it is and only {!SInt8.v} builds one. *)
+
+module SInt16 = SInt16
+(** Signed 16-bit integers, the carrier of {!int16} and {!int16be}, a
+    [private int] as {!SInt8} is. *)
+
+module UInt8 = UInt8
+(** Unsigned 8-bit integers, the carrier of {!uint8}, a [private int] as
+    {!SInt8} is. *)
+
+module UInt16 = UInt16
+(** Unsigned 16-bit integers, the carrier of {!uint16} and {!uint16be}, a
+    [private int] as {!SInt8} is. *)
+
+module Float32 = Float32
+(** Binary32 floats as their four bytes. {!float32} and {!float32be} carry an
+    OCaml [float]; the conversions here keep the bytes of a signalling NaN,
+    whose quiet bit [Int32.bits_of_float] sets. *)
 
 (** {1:types Wire types}
 
@@ -1833,15 +1839,15 @@ module Cbor : sig
   val elem : string -> 'a t -> 'a Field.t
   (** [elem name t] is the array entry [name: t]. *)
 
-  val elem_opt : string -> 'a t -> 'a option Field.t
-  (** [elem_opt name t] is the array entry [? name: t]. *)
+  val optional_elem : string -> 'a t -> 'a option Field.t
+  (** [optional_elem name t] is the array entry [? name: t]. *)
 
   val tuple : string -> 'f -> ('f, 'r, 'r) Codec.fields -> 'r t
   (** [tuple name make fields] is the rule [name = [ fields ]] of the {!elem}
-      and {!elem_opt} entries [fields], in order. Raises [Invalid_argument] on
-      no entry, a field not made by {!elem} or {!elem_opt}, a repeated name, and
-      an optional entry that can also start the entries after it, which evercddl
-      cannot split one way. *)
+      and {!optional_elem} entries [fields], in order. Raises [Invalid_argument]
+      on no entry, a field not made by {!elem} or {!optional_elem}, a repeated
+      name, and an optional entry that can also start the entries after it,
+      which evercddl cannot split one way. *)
 
   (** {1:maps Maps} *)
 
@@ -1852,9 +1858,9 @@ module Cbor : sig
   (** [mem name k t] is the member [name] under the key [k], of type [t]. Raises
       [Invalid_argument] on a text key as {!val-literal} does. *)
 
-  val mem_opt : string -> literal -> 'a t -> 'a option Field.t
-  (** [mem_opt name k t] is the member [name] under the key [k], of type [t],
-      marked [?]. Raises [Invalid_argument] on a text key as {!val-literal}
+  val optional_mem : string -> literal -> 'a t -> 'a option Field.t
+  (** [optional_mem name k t] is the member [name] under the key [k], of type
+      [t], marked [?]. Raises [Invalid_argument] on a text key as {!val-literal}
       does. *)
 
   type 'a member
@@ -1881,8 +1887,8 @@ module Cbor : sig
   (** [record name make fields] is the rule [name = { fields }] of the members
       [fields]. A key no member matches is refused unless a {!keep_unknown}
       member takes it. Raises [Invalid_argument] on a field not made by {!mem},
-      {!mem_opt}, {!exclusive} or {!keep_unknown}, a repeated name, two members
-      with one key, and more than one {!keep_unknown}. *)
+      {!optional_mem}, {!exclusive} or {!keep_unknown}, a repeated name, two
+      members with one key, and more than one {!keep_unknown}. *)
 
   (** {1:choices Choices} *)
 
@@ -1994,6 +2000,18 @@ module Private : sig
   module Unchecked = Unchecked
   module Input_end = Input_end
   module Types = Types
+
+  val typ : 'a typ -> 'a Types.typ
+  (** [typ t] is [t] as data. *)
+
+  val of_typ : 'a Types.typ -> 'a typ
+  (** [of_typ t] is the wire type of the data [t]. *)
+
+  val expr : 'a expr -> 'a Types.expr
+  (** [expr e] is [e] as data. *)
+
+  val of_expr : 'a Types.expr -> 'a expr
+  (** [of_expr e] is the expression of the data [e]. *)
 
   (** Parameters bound by name, for the corpus and the fuzzers. *)
   module Param : sig
@@ -2475,19 +2493,19 @@ module Private : sig
         value the record's check accepted; [get] answers the error of any other,
         at [at] and under the name it is given. *)
 
-    val map_int : 'a Types.typ -> (int, 'a) map
+    val map_int : 'a typ -> (int, 'a) map
     (** [map_int t] is the map [t] over an integer up to 16 bits wide or a
         bitfield, read as an [int]. Raises [Invalid_argument] for any other [t].
     *)
 
-    val map_int32 : 'a Types.typ -> (int32, 'a) map
+    val map_int32 : 'a typ -> (int32, 'a) map
     (** [map_int32 t] is the map [t] over a 32-bit integer. *)
 
-    val map_id : 'a Types.typ -> int option
+    val map_id : 'a typ -> int option
     (** [map_id t] identifies the map [t] among every map built, [None] when [t]
         is not a map. *)
 
-    val check_map : 'r Codec.t -> string -> 'a Types.typ -> unit
+    val check_map : 'r Codec.t -> string -> 'a typ -> unit
     (** [check_map c name t] raises [Invalid_argument] unless the field [name]
         of [c] is the very value [t]. *)
 

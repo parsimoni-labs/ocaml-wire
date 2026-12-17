@@ -94,6 +94,9 @@ type case = {
       (** Each scalar field of the root: its output and its name in the codec.
       *)
   view : string;  (** The glue that reads the views into [res]. *)
+  reduce : bool;
+      (** Its module of every field has the function [reduce] of
+          [Diff_ocaml.reduction]. *)
 }
 
 (* The outputs of the bytes or the elements [g]: their length and sum. *)
@@ -372,11 +375,21 @@ let view_glue (all : V.t) full =
   Buffer.contents b
 
 (* The module [name] of [c] with a fold of [ls], each kept where the
+   generator takes it, and with the function [reduce] of [reduction] where the
    generator takes it. *)
-let module_of ~name c ls =
-  let make paths = Wire_rust.v ~name ~folds:[ Wire_gen.fold_paths paths ] c in
-  let ls = Fold_paths.accepted make ls in
-  (ls, make (List.map (fun (l : Fold_paths.leaf) -> l.path) ls))
+let module_of ?reduction ~name c ls =
+  let make reduces paths =
+    Wire_rust.v ~name ~folds:[ Wire_gen.fold_paths paths ] ~reduces c
+  in
+  let ls = Fold_paths.accepted (make []) ls in
+  let paths = List.map (fun (l : Fold_paths.leaf) -> l.path) ls in
+  match reduction with
+  | None -> (ls, make [] paths, false)
+  | Some tree -> (
+      let (Diff_ocaml.R (r, _)) = Diff_ocaml.reduction_of tree in
+      match make [ Wire_gen.reduce r ] paths with
+      | m -> (ls, m, true)
+      | exception Invalid_argument _ -> (ls, make [] paths, false))
 
 (* Each codec [Wire_rust.v] takes, as case [id], or its refusal. *)
 let case ~group ~structured ~id label c =
@@ -394,13 +407,16 @@ let case ~group ~structured ~id label c =
   let modules =
     List.map
       (fun (fold, name, ls) ->
-        let ls, m = module_of ~name c ls in
-        (fold, name, ls, m))
+        let reduction =
+          if fold = "full" then Diff_ocaml.reduction c else None
+        in
+        let ls, m, reduce = module_of ?reduction ~name c ls in
+        (fold, name, ls, m, reduce))
       modules
   in
   let fold_outputs fold =
     List.find_map
-      (fun (f, _, ls, _) ->
+      (fun (f, _, ls, _, _) ->
         if f = fold then Some (Fold_paths.outputs ls) else None)
       modules
     |> Option.get
@@ -417,11 +433,12 @@ let case ~group ~structured ~id label c =
     group;
     label;
     id;
-    srcs = List.map (fun (_, name, _, m) -> (name, Wire_rust.to_rs m)) modules;
+    srcs =
+      List.map (fun (_, name, _, m, _) -> (name, Wire_rust.to_rs m)) modules;
     outputs;
     full = fold_outputs "full";
     selected = fold_outputs "selected";
-    folds = List.map (fun (_, name, ls, _) -> (name, ls)) modules;
+    folds = List.map (fun (_, name, ls, _, _) -> (name, ls)) modules;
     checks = structured;
     fixed;
     settable;
@@ -432,6 +449,7 @@ let case ~group ~structured ~id label c =
           | V.Scalar { name; field; _ } -> Some (name, field.name) | _ -> None)
         all.root.members;
     view = view_glue all outputs;
+    reduce = List.exists (fun (_, _, _, _, reduce) -> reduce) modules;
   }
 
 let contains s sub =
@@ -474,15 +492,36 @@ let raw c =
       \            }\n"
       (String.concat ", " fields)
 
+(* Op 9, of a case whose module of every field has a reduction: the
+   reduction of the records of [buf], back to back or in the slots of [a[5]]
+   bytes, its leaves in the first cells and the error that stops it from the
+   cell [a[6]]. *)
+let reduce c =
+  if not c.reduce then ""
+  else
+    "            9 => {\n\
+    \                let records = if a[5] == 0 { m::Records::BackToBack } \
+     else { m::Records::Slots(a[5] as usize) };\n\
+    \                let tail = a[6] as usize;\n\
+    \                match m::reduce(buf, records) {\n\
+    \                    Ok(v) => { v.flat(res, 0); 0 }\n\
+    \                    Err((e, v)) => { v.flat(res, 0); err(e, &mut \
+     res[tail..], txt) }\n\
+    \                }\n\
+    \            }\n"
+
 let pp_case ppf c =
-  let raw = raw c in
+  let raw = raw c ^ reduce c in
   let m = Fmt.str "c%d" c.id in
   List.iter
     (fun (name, _) ->
       Fmt.pf ppf "#[path = \"%s.rs\"]@\nmod %s;@\n@\n" name name)
     c.srcs;
   Fmt.pf ppf
-    "mod g%d {@\n    use super::%s as m;@\n    use super::{Out, ABSENT};@\n@\n"
+    "mod g%d {@\n\
+    \    use super::%s as m;@\n\
+    \    use super::{Flat, Out, ABSENT};@\n\
+     @\n"
     c.id m;
   Fmt.pf ppf "    errors!(m);@\n@\n";
   let check =
@@ -573,14 +612,15 @@ let pp_index ppf ~cases ~refused ~scan_refused =
           if c.group = group then
             Fmt.pf ppf
               "    (%S, { Diff_rust.id = %d; outputs = %a; full = %a; selected \
-               = %a; checks = %b; fixed = %b; setters = %a; names = %a });@\n"
+               = %a; checks = %b; fixed = %b; setters = %a; names = %a; reduce \
+               = %b });@\n"
               c.label c.id strings c.outputs strings c.full strings c.selected
               c.checks c.fixed strings c.setters
               Fmt.(
                 brackets
                   (list ~sep:(any "; ") (fun ppf (a, b) ->
                        pf ppf "(%S, %S)" a b)))
-              c.names)
+              c.names c.reduce)
         cases;
       Fmt.pf ppf "  ]@\n@\n")
     [ "structured"; "schemas"; "sampled" ];

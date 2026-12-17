@@ -15,6 +15,9 @@ type case = {
   names : (string * string) list;
       (** Each scalar field of its root: the output its views name it by, and
           its name in the codec. *)
+  reduce : bool;
+      (** Its module of every field has the function [reduce] of
+          {!Diff_ocaml.reduction}. *)
 }
 (** The generated modules of a codec. *)
 
@@ -44,11 +47,17 @@ val set : case -> string -> bytes -> int -> (unit, string) result
     each field of {!field-setters} of the record the view of [s] reads. *)
 
 val fold_ops :
-  ?for_each:bool -> case -> int -> string * string list -> Diff_ocaml.scan_ops
-(** [fold_ops ~for_each m sel (name, outs)] is the fold [sel] of [m], named
-    [name], handing out [outs], as {!Diff_ocaml.scan_ops}: on one frame, the
-    slots of a stride, an index and back to back, through [fold], or through
-    [for_each] with [for_each]. *)
+  ?for_each:bool ->
+  ?reduce:(int option -> bytes -> (string, Wire.Error.t * string) result) ->
+  case ->
+  int ->
+  string * string list ->
+  Diff_ocaml.scan_ops
+(** [fold_ops ~for_each ~reduce m sel (name, outs)] is the fold [sel] of [m],
+    named [name], handing out [outs], as {!Diff_ocaml.scan_ops}: on one frame,
+    the slots of a stride, an index and back to back, through [fold], or through
+    [for_each] with [for_each]. Its {!Diff_ocaml.field-scan_reduce} is [reduce]
+    (defaults to none). *)
 
 (** The index test/diff/gen_rust.ml writes: the modules of each structured case,
     schema and sampled shape, and the shapes the generator refused. *)

@@ -119,6 +119,14 @@ val show_reduction : tree -> string
 (** [show_reduction t] is the source of the function that shows the value of [t]
     as {!reduction_of} shows it. *)
 
+val leaves : tree -> int
+(** [leaves t] is the number of [int] and [bool] values a value of [t] holds. *)
+
+val show_cells : tree -> int list -> string
+(** [show_cells t cells] is the value of [t] whose {!leaves} are [cells] in
+    order, a [bool] as [0] or [1], shown as {!reduction_of} shows it. Raises
+    [Invalid_argument] on fewer cells than [leaves t]. *)
+
 val tail_outputs : string -> string -> (string * int) list
 (** [tail_outputs] is {!Diff_codecs.tail_outputs}, for the glue of a view. *)
 

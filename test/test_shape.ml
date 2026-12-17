@@ -225,7 +225,7 @@ let test_refined_non_scalar_rejected () =
   rejects_constrained "nested_at_most"
     (Types.nested_at_most ~size:(int 8) Types.uint32be);
   rejects_constrained "dynamic optional" (Types.optional guard Types.uint16be);
-  rejects_constrained "sub-codec" (Wire.codec sub);
+  rejects_constrained "sub-codec" (typ (Wire.codec sub));
   rejects_constrained "casetype" int_tagged;
   (* A span under a [map] renders as the span does. *)
   rejects_constrained "span under a map"

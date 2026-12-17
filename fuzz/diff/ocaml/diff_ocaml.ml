@@ -345,7 +345,7 @@ let param_outputs c =
     List.filter_map
       (fun (p : T.param) ->
         let (T.Pack_typ typ) = p.param_typ in
-        let param = Wire.Param.output p.param_name typ in
+        let param = Wire.Param.output p.param_name (of_typ typ) in
         if p.mutable_ then
           Some
             ( Diff_codecs.param_output p.param_name,
@@ -460,17 +460,17 @@ let rec reduction_of = function
   | Leaf (I (k, e)) ->
       let r =
         match k with
-        | `Sum -> Wire.Reduce.sum e
-        | `Min -> Wire.Reduce.min e
-        | `Max -> Wire.Reduce.max e
+        | `Sum -> Wire.Reduce.sum (of_expr e)
+        | `Min -> Wire.Reduce.min (of_expr e)
+        | `Max -> Wire.Reduce.max (of_expr e)
       in
       R (r, string_of_int)
   | Leaf (B (k, e)) ->
       let r =
         match k with
-        | `Count -> R (Wire.Reduce.count e, string_of_int)
-        | `Any -> R (Wire.Reduce.any e, string_of_bool)
-        | `All -> R (Wire.Reduce.all e, string_of_bool)
+        | `Count -> R (Wire.Reduce.count (of_expr e), string_of_int)
+        | `Any -> R (Wire.Reduce.any (of_expr e), string_of_bool)
+        | `All -> R (Wire.Reduce.all (of_expr e), string_of_bool)
       in
       r
   | Pair (a, b) ->
@@ -486,6 +486,21 @@ let rec show_reduction = function
   | Pair (a, b) ->
       Fmt.str "(fun (x, y) -> \"(\" ^ %s x ^ \", \" ^ %s y ^ \")\")"
         (show_reduction a) (show_reduction b)
+
+(* The value of [t] whose leaves are [cells] in order, a [bool] as [0] or
+   [1], shown as {!reduction_of} shows it, and the cells left over. *)
+let rec show_leaves t cells =
+  match (t, cells) with
+  | (Leaf (I _) | Leaf (B (`Count, _))), c :: rest -> (string_of_int c, rest)
+  | Leaf (B _), c :: rest -> (string_of_bool (c <> 0), rest)
+  | Leaf _, [] -> invalid_arg "Diff_ocaml.show_cells: too few cells"
+  | Pair (a, b), cells ->
+      let a, cells = show_leaves a cells in
+      let b, cells = show_leaves b cells in
+      ("(" ^ a ^ ", " ^ b ^ ")", cells)
+
+let show_cells t cells = fst (show_leaves t cells)
+let rec leaves = function Leaf _ -> 1 | Pair (a, b) -> leaves a + leaves b
 
 (* An integer field, as a sampled codec's reference reads it. *)
 let rec is_int : type a. a T.typ -> bool = function

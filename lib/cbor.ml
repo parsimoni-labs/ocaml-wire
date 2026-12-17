@@ -66,9 +66,9 @@ and 'a member =
 (* What a [Field.t] of a tuple or a record holds. *)
 and _ kind =
   | Elem : 'a t -> 'a kind
-  | Elem_opt : 'a t -> 'a option kind
+  | Optional_elem : 'a t -> 'a option kind
   | Mem : literal * 'a t -> 'a kind
-  | Mem_opt : literal * 'a t -> 'a option kind
+  | Optional_mem : literal * 'a t -> 'a option kind
   | Exclusive : 'a member list -> 'a option kind
   | Keep_unknown : 'k t * 'v t -> ('k * 'v) list kind
 
@@ -294,8 +294,8 @@ and choice_shape : type a. a alternative list -> Shape.t = function
 and item (Entry e) : Shape.item =
   match e.kind with
   | Elem t -> Shape.Elem (Some e.name, shape t)
-  | Elem_opt t -> Shape.Opt [ Shape.Elem (Some e.name, shape t) ]
-  | Mem _ | Mem_opt _ | Exclusive _ | Keep_unknown _ ->
+  | Optional_elem t -> Shape.Opt [ Shape.Elem (Some e.name, shape t) ]
+  | Mem _ | Optional_mem _ | Exclusive _ | Keep_unknown _ ->
       invalid_arg "Wire.Cbor: a map member in an array"
 
 (* Primitives. *)
@@ -380,7 +380,7 @@ let tag n inner =
 let array ?(non_empty = false) elem = Array { non_empty; elem }
 let member_field name kind = Field.v name (Types.Cbor (Member_of kind))
 let elem name t = member_field name (Elem t)
-let elem_opt name t = member_field name (Elem_opt t)
+let optional_elem name t = member_field name (Optional_elem t)
 
 (* The kinds a tuple or a record takes. *)
 type accepts = { accepts : 'a. 'a kind -> bool }
@@ -421,8 +421,8 @@ let entries ~combinator ~made_by { accepts } name defs =
   (fields, es)
 
 let is_array_entry : type a. a kind -> bool = function
-  | Elem _ | Elem_opt _ -> true
-  | Mem _ | Mem_opt _ | Exclusive _ | Keep_unknown _ -> false
+  | Elem _ | Optional_elem _ -> true
+  | Mem _ | Optional_mem _ | Exclusive _ | Keep_unknown _ -> false
 
 (* An array group has one way to split: an entry [? n : t] and the entries
    after it never start alike, else a parser that takes [t] greedily
@@ -439,7 +439,7 @@ let reject_ambiguous name entries =
     | [] -> ()
     | (Entry e as entry) :: rest -> (
         match e.kind with
-        | Elem_opt _ -> (
+        | Optional_elem _ -> (
             let opt = match item entry with Shape.Opt g -> g | g -> [ g ] in
             match
               Shape.settle (fun fuel ->
@@ -459,7 +459,7 @@ let reject_ambiguous name entries =
 
 let tuple name make defs =
   let fields, es =
-    entries ~combinator:"tuple" ~made_by:"Cbor.elem or Cbor.elem_opt"
+    entries ~combinator:"tuple" ~made_by:"Cbor.elem or Cbor.optional_elem"
       { accepts = is_array_entry }
       name defs
   in
@@ -474,9 +474,9 @@ let mem name k t =
   check_literal ~combinator:"mem" k;
   member_field name (Mem (k, t))
 
-let mem_opt name k t =
-  check_literal ~combinator:"mem_opt" k;
-  member_field name (Mem_opt (k, t))
+let optional_mem name k t =
+  check_literal ~combinator:"optional_mem" k;
+  member_field name (Optional_mem (k, t))
 
 let member key typ ~inject ~project =
   check_literal ~combinator:"member" key;
@@ -497,7 +497,7 @@ let exclusive name members =
   if List.compare_length_with members 2 < 0 then
     Fmt.invalid_arg
       "Wire.Cbor.exclusive %S: %d member; exclusive takes at least two, and \
-       one optional member is mem_opt"
+       one optional member is optional_mem"
       name (List.length members);
   (match first_repeated (List.map (fun (Member m) -> m.key) members) with
   | None -> ()
@@ -509,14 +509,14 @@ let exclusive name members =
 let keep_unknown name k v = member_field name (Keep_unknown (k, v))
 
 let is_map_member : type a. a kind -> bool = function
-  | Mem _ | Mem_opt _ | Exclusive _ | Keep_unknown _ -> true
-  | Elem _ | Elem_opt _ -> false
+  | Mem _ | Optional_mem _ | Exclusive _ | Keep_unknown _ -> true
+  | Elem _ | Optional_elem _ -> false
 
 let keys_of (Entry e) =
   match e.kind with
-  | Mem (k, _) | Mem_opt (k, _) -> [ (e.name, k) ]
+  | Mem (k, _) | Optional_mem (k, _) -> [ (e.name, k) ]
   | Exclusive ms -> List.map (fun (Member m) -> (e.name, m.key)) ms
-  | Keep_unknown _ | Elem _ | Elem_opt _ -> []
+  | Keep_unknown _ | Elem _ | Optional_elem _ -> []
 
 (* The members of a map group have disjoint footprints (Elab.fst:1480-1485):
    two literal keys meet when they are equal, and two [* k => v] tables are
@@ -524,7 +524,8 @@ let keys_of (Entry e) =
 let record name make defs =
   let fields, es =
     entries ~combinator:"record"
-      ~made_by:"Cbor.mem, Cbor.mem_opt, Cbor.exclusive or Cbor.keep_unknown"
+      ~made_by:
+        "Cbor.mem, Cbor.optional_mem, Cbor.exclusive or Cbor.keep_unknown"
       { accepts = is_map_member }
       name defs
   in
@@ -804,7 +805,7 @@ let rec check : type a. a t -> bytes -> int -> int -> int =
   | Keep_bytes t -> check t buf s lim
   | Map { inner; _ } -> check inner buf s lim
 
-(* The entries of a tuple in order: an [elem_opt] takes the next item when it
+(* The entries of a tuple in order: an [optional_elem] takes the next item when it
    matches, as evercddl's array parser does; no item is left over. *)
 and locate_tuple : type r. r group -> bytes -> int -> int -> slot array * int =
  fun (Group g) buf s lim ->
@@ -824,7 +825,7 @@ and locate_tuple : type r. r group -> bytes -> int -> int -> slot array * int =
           let p' = Types.within e.name (fun () -> check t buf p lim) in
           slots.(i) <- Span (p, p');
           go (i + 1) p' (left - 1)
-      | Elem_opt t -> (
+      | Optional_elem t -> (
           match
             if left = 0 then None else attempt (fun () -> check t buf p lim)
           with
@@ -832,7 +833,7 @@ and locate_tuple : type r. r group -> bytes -> int -> int -> slot array * int =
               slots.(i) <- Span (p, p');
               go (i + 1) p' (left - 1)
           | None -> go (i + 1) p left)
-      | Mem _ | Mem_opt _ | Exclusive _ | Keep_unknown _ -> fail ~at:p
+      | Mem _ | Optional_mem _ | Exclusive _ | Keep_unknown _ -> fail ~at:p
   in
   let e = go 0 h.next (count h lim) in
   (slots, e)
@@ -876,9 +877,9 @@ and take_member entries slots buf ((ks, ke, ve) as kv) i =
   let taken =
     match e.kind with
     | Mem (k, t) -> take_mem slots buf kv i k t
-    | Mem_opt (k, t) -> take_mem slots buf kv i k t
+    | Optional_mem (k, t) -> take_mem slots buf kv i k t
     | Exclusive ms -> take_exclusive slots buf (ks, ke, ve) i e.name ms
-    | Keep_unknown _ | Elem _ | Elem_opt _ -> false
+    | Keep_unknown _ | Elem _ | Optional_elem _ -> false
   in
   taken || take_member entries slots buf kv (i + 1)
 
@@ -1030,10 +1031,10 @@ and read_slot : type a. a kind -> slot -> bytes -> a =
   match (kind, slot) with
   | Elem t, Span (s, e) -> fst (read t buf s e)
   | Mem (_, t), Span (s, e) -> fst (read t buf s e)
-  | Elem_opt t, Span (s, e) -> Some (fst (read t buf s e))
-  | Mem_opt (_, t), Span (s, e) -> Some (fst (read t buf s e))
-  | Elem_opt _, Absent -> None
-  | Mem_opt _, Absent -> None
+  | Optional_elem t, Span (s, e) -> Some (fst (read t buf s e))
+  | Optional_mem (_, t), Span (s, e) -> Some (fst (read t buf s e))
+  | Optional_elem _, Absent -> None
+  | Optional_mem _, Absent -> None
   | Exclusive _, Absent -> None
   | Exclusive ms, Chosen (j, s, e) ->
       let (Member m) = List.nth ms j in
@@ -1042,8 +1043,9 @@ and read_slot : type a. a kind -> slot -> bytes -> a =
       List.map
         (fun (ks, ke, ve) -> (fst (read k buf ks ke), fst (read v buf ke ve)))
         ps
-  | (Elem _ | Mem _ | Elem_opt _ | Mem_opt _ | Exclusive _ | Keep_unknown _), _
-    ->
+  | ( ( Elem _ | Mem _ | Optional_elem _ | Optional_mem _ | Exclusive _
+      | Keep_unknown _ ),
+      _ ) ->
       fail ~at:0
 
 (* The record of a tuple or a record whose members lie at [slots]. *)
@@ -1181,7 +1183,7 @@ and write_tuple : type r. Buffer.t -> r group -> r -> unit =
          | Types.Cbor (Member_of (Elem t)), x ->
              write_item items t x;
              go (n + 1) rest
-         | Types.Cbor (Member_of (Elem_opt t)), Some x ->
+         | Types.Cbor (Member_of (Optional_elem t)), Some x ->
              write_item items t x;
              go (n + 1) rest
          | _ -> go n rest)
@@ -1199,12 +1201,12 @@ and write_record : type r. Buffer.t -> r group -> r -> unit =
       (fun (Entry e) ->
         match e.kind with
         | Mem (k, t) -> String.equal kb (literal_bytes k) && holds t vb
-        | Mem_opt (k, t) -> String.equal kb (literal_bytes k) && holds t vb
+        | Optional_mem (k, t) -> String.equal kb (literal_bytes k) && holds t vb
         | Exclusive ms ->
             List.exists
               (fun (Member m) -> String.equal kb (literal_bytes m.key))
               ms
-        | Keep_unknown _ | Elem _ | Elem_opt _ -> false)
+        | Keep_unknown _ | Elem _ | Optional_elem _ -> false)
       g.entries
   in
   let rec go : type f.
@@ -1216,7 +1218,7 @@ and write_record : type r. Buffer.t -> r group -> r -> unit =
          match (Codec.field_typ f, Codec.field_proj f r) with
          | Types.Cbor (Member_of (Mem (k, t))), x ->
              go ((literal_bytes k, to_string t x) :: acc) rest
-         | Types.Cbor (Member_of (Mem_opt (k, t))), Some x ->
+         | Types.Cbor (Member_of (Optional_mem (k, t))), Some x ->
              go ((literal_bytes k, to_string t x) :: acc) rest
          | Types.Cbor (Member_of (Exclusive ms)), Some x -> (
              match
@@ -1354,8 +1356,8 @@ and zero_group : type r. r group -> r =
 and zero_kind : type a. a kind -> a = function
   | Elem t -> zero t
   | Mem (_, t) -> zero t
-  | Elem_opt _ -> None
-  | Mem_opt _ -> None
+  | Optional_elem _ -> None
+  | Optional_mem _ -> None
   | Exclusive _ -> None
   | Keep_unknown _ -> []
 
@@ -1420,14 +1422,14 @@ let rec cddl : type a. a t -> Cbor_cddl.typ = function
 and cddl_entry (Entry e) : Cbor_cddl.entry =
   match e.kind with
   | Elem t -> { name = e.name; optional = false; typ = cddl t }
-  | Elem_opt t -> { name = e.name; optional = true; typ = cddl t }
-  | Mem _ | Mem_opt _ | Exclusive _ | Keep_unknown _ ->
+  | Optional_elem t -> { name = e.name; optional = true; typ = cddl t }
+  | Mem _ | Optional_mem _ | Exclusive _ | Keep_unknown _ ->
       invalid_arg "Wire.Cbor: a map member in an array"
 
 and cddl_member (Entry e) : Cbor_cddl.member =
   match e.kind with
   | Mem (key, t) -> Mem { name = e.name; key; optional = false; typ = cddl t }
-  | Mem_opt (key, t) ->
+  | Optional_mem (key, t) ->
       Mem { name = e.name; key; optional = true; typ = cddl t }
   | Exclusive ms ->
       Exclusive
@@ -1437,7 +1439,7 @@ and cddl_member (Entry e) : Cbor_cddl.member =
         }
   | Keep_unknown (k, v) ->
       Keep_unknown { name = e.name; key = cddl k; value = cddl v }
-  | Elem _ | Elem_opt _ -> invalid_arg "Wire.Cbor: an array entry in a map"
+  | Elem _ | Optional_elem _ -> invalid_arg "Wire.Cbor: an array entry in a map"
 
 (* The CDDL types of a codec of another backend: a CBOR codec's own, named
    [path], and those under the containings of a DER codec, which Asn1.project

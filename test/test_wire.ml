@@ -24,8 +24,8 @@ let test_expr_equality_operators () =
     | T.Bool b -> Alcotest.failf "Expr.(<>) fell back to OCaml inequality: %b" b
     | _ -> Alcotest.fail "Expr.(<>) did not build Ne"
   in
-  check_eq Expr.(x = y);
-  check_ne Expr.(x <> y)
+  check_eq (Wire.Private.expr Expr.(x = y));
+  check_ne (Wire.Private.expr Expr.(x <> y))
 
 (* Parsing tests *)
 
@@ -732,13 +732,15 @@ let test_sizeof_this_fail () =
   | Error { Error.kind = Constraint_failed _; _ } -> ()
   | Error e -> Alcotest.failf "wrong error: %a" Error.pp e
 
+let field_pos = Wire.Private.(of_expr Types.field_pos)
+
 let test_field_pos () =
   let s =
     struct_ "FieldPos"
       [
-        field "a" ~constraint_:Expr.(Wire.Private.Types.field_pos = int 0) uint8;
-        field "b" ~constraint_:Expr.(Wire.Private.Types.field_pos = int 1) uint8;
-        field "c" ~constraint_:Expr.(Wire.Private.Types.field_pos = int 2) uint8;
+        field "a" ~constraint_:Expr.(field_pos = int 0) uint8;
+        field "b" ~constraint_:Expr.(field_pos = int 1) uint8;
+        field "c" ~constraint_:Expr.(field_pos = int 2) uint8;
       ]
   in
   match validate_struct s "\x01\x02\x03" with
@@ -748,10 +750,7 @@ let test_field_pos () =
 let test_field_pos_fail () =
   let s =
     struct_ "FieldPosFail"
-      [
-        field "a" uint8;
-        field "b" ~constraint_:Expr.(Wire.Private.Types.field_pos = int 0) uint8;
-      ]
+      [ field "a" uint8; field "b" ~constraint_:Expr.(field_pos = int 0) uint8 ]
   in
   match validate_struct s "\x01\x02" with
   | Ok _ -> Alcotest.fail "expected field_pos constraint failure"
@@ -764,11 +763,14 @@ let test_field_pos_32 () =
   let module T = Wire.Private.Types in
   let at_3 =
     T.on_success
-      [ T.Field_pos_32 "p"; T.return_bool Expr.(T.Ref (T.I, "p") = int 3) ]
+      [ T.Field_pos_32 "p"; T.return_bool T.Expr.(T.Ref (T.I, "p") = T.int 3) ]
   in
   let s =
     T.struct_ "FieldPos32"
-      [ T.field "a" uint16be; T.field "b" ~action:at_3 uint8 ]
+      [
+        T.field "a" (Wire.Private.typ uint16be);
+        T.field "b" ~action:at_3 (Wire.Private.typ uint8);
+      ]
   in
   let v = Wire.Private.validator_of_struct s in
   let buf = Bytes.of_string "\x00\x00\x00\x00" in
@@ -785,7 +787,9 @@ let test_field_pos_32 () =
 let test_extern_call () =
   let module T = Wire.Private.Types in
   let call = T.on_success [ T.Extern_call ("Set", [ "ctx"; "a" ]) ] in
-  let s = T.struct_ "ExternCall" [ T.field "a" ~action:call uint8 ] in
+  let s =
+    T.struct_ "ExternCall" [ T.field "a" ~action:call (Wire.Private.typ uint8) ]
+  in
   match validate_struct s "\x07" with
   | Ok () -> ()
   | Error e -> Alcotest.failf "extern call: %a" Error.pp e
@@ -957,7 +961,7 @@ let check_invariant_encoding ~equal label typ codec value =
         true
         (match
            Wire.Private.Types.size_of_typ_value
-             Wire.Private.Types.unbound_eval_ctx typ value
+             Wire.Private.Types.unbound_eval_ctx (Wire.Private.typ typ) value
          with
         | _ -> false
         | exception Invalid_argument _ -> true)
@@ -966,7 +970,7 @@ let check_invariant_encoding ~equal label typ codec value =
         (label ^ ": direct sizing")
         (String.length bytes)
         (Wire.Private.Types.size_of_typ_value
-           Wire.Private.Types.unbound_eval_ctx typ value);
+           Wire.Private.Types.unbound_eval_ctx (Wire.Private.typ typ) value);
       Alcotest.(check int)
         (label ^ ": compiled sizing")
         (String.length bytes) (Codec.size codec value);

@@ -205,6 +205,11 @@ module Private = struct
   module Input_end = Input_end
   module Types = Types
 
+  let typ = Fun.id
+  let of_typ = Fun.id
+  let expr = Fun.id
+  let of_expr = Fun.id
+
   module Param = struct
     let bind_by_name = Param.bind_by_name
   end

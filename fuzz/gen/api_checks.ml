@@ -256,8 +256,8 @@ let check_custom_seq a b c d =
   | Error e ->
       Alcobar.failf "repeat_seq custom seq decode failed: %a" Wire.Error.pp e
 
-let raw_len_field = Wire.Private.Types.field "Len" Wire.uint8
-let raw_data_field = Wire.Private.Types.field "Data" Wire.all_bytes
+let raw_len_field = Wire.Private.(Types.field "Len" (typ Wire.uint8))
+let raw_data_field = Wire.Private.(Types.field "Data" (typ Wire.all_bytes))
 
 (* Its padding byte is a [Field.anon], which only a struct holds: a codec
    names every field. *)

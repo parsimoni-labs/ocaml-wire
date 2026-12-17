@@ -63,6 +63,10 @@ ASN.1 DER and CBOR codecs are new and experimental.
   `Field.packed`, `Ascii.of_struct` and `Param.bind_by_name` move to
   `Wire.Private`, which is not API (#570, #585, #667, @samoht)
 
+- `Wire.typ`, `Wire.expr` and `Wire.case_def` are abstract: build them with
+  the combinators of `Wire`, not the constructors of `Wire.Private.Types`
+  (#688, @samoht)
+
 - `Wire.Field.action` answers the `Wire.Action.t option` that `?action` takes,
   and the type alias `Wire.codec` is removed: write `Wire.Codec.t` (#570,
   @samoht)

@@ -152,7 +152,7 @@ let test_negative_int64 () =
     (contains ~sub:"(x == 18446744073709551615uL)" projected);
   Alcotest.(check (option int))
     "no native int view" None
-    (Wire.Private.Eval.int_of int64be (-1L));
+    (Wire.Private.(Eval.int_of (typ int64be)) (-1L));
   let p = Param.input "neg" int64be in
   let field =
     Field.v "value" uint8 ~where:(fun _ -> Expr.(Param.expr p >= int 0))

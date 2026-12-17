@@ -7,6 +7,7 @@ type case = {
   fixed : bool;
   setters : string list;
   names : (string * string) list;
+  reduce : bool;
 }
 
 (* The operations of [wire_rs_call], numbered as test/diff/gen_rust.ml
@@ -20,6 +21,7 @@ let op_fold = 5
 let op_frames = 6
 let op_index = 7
 let op_raw = 8
+let op_reduce = 9
 let op_back = 10
 
 (* The folds' operations through [for_each] are theirs plus [each]. *)
@@ -123,7 +125,7 @@ let frames names res n =
         Some (named names res ~base:((i * (k + 1)) + 1))
       else None)
 
-let fold_ops ?(for_each = false) m sel (name, outputs) =
+let fold_ops ?(for_each = false) ?reduce m sel (name, outputs) =
   let k = List.length outputs in
   let op_fold, op_frames, op_index, op_back =
     if for_each then
@@ -178,11 +180,28 @@ let fold_ops ?(for_each = false) m sel (name, outputs) =
     scan_batch = Some batch;
     scan_index = Some index;
     scan_back = Some back;
-    scan_reduce = None;
+    scan_reduce = reduce;
   }
 
-let folds m =
-  List.mapi (fold_ops m) (fold_names m)
+(* The reduction [t] of [m] over the records of [buf], back to back or in the
+   slots of [stride] bytes: its leaves in the first cells, then the error that
+   stops it, if any. *)
+let reduce m t stride buf =
+  let n = Diff_ocaml.leaves t in
+  let res = Bytes.create (8 * (n + 1024)) in
+  let shown res = Diff_ocaml.show_cells t (List.init n (r res)) in
+  match
+    run m ~op:op_reduce ~extra:[ Option.value ~default:0 stride; n ] ~res buf
+  with
+  | 0, res -> Ok (shown res)
+  | 1, res -> Error (error (Bytes.sub res (8 * n) (8 * 1024)), shown res)
+  | k, _ -> Alcobar.failf "rust reduce: outcome %d" k
+
+(* The folds of [m], the first of which also runs [reduce]. *)
+let folds ?reduce m =
+  List.mapi
+    (fun sel f -> fold_ops ?reduce:(if sel = 0 then reduce else None) m sel f)
+    (fold_names m)
   @ List.mapi (fold_ops ~for_each:true m) (fold_names m)
 
 let full m = (fold_ops m 0 ("full", m.full)).scan
@@ -309,7 +328,12 @@ module Backend (I : INDEX) = struct
 
   let scans t =
     match (t.m, t.codec) with
-    | Some m, Some (Any c) -> Ok (folds m @ [ views c m; values c m ])
+    | Some m, Some (Any c) ->
+        let reducer =
+          if m.reduce then Option.map (reduce m) (Diff_ocaml.reduction c)
+          else None
+        in
+        Ok (folds ?reduce:reducer m @ [ views c m; values c m ])
     | Some m, None -> Ok (folds m)
     | None, _ ->
         Error

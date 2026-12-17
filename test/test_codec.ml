@@ -328,10 +328,11 @@ let test_own_field_shadows_where () =
   in
   (* the sub-codec's x is 1, the codec's own x is 7 *)
   let s =
-    let module T = Private.Types in
-    T.param_struct "ShadowWhere" []
-      ~where:Expr.(T.ref "x" = int 7)
-      [ T.field "s" (codec shadow_inner); T.field "x" uint8 ]
+    let module R = Private.Everparse.Raw in
+    let x = R.field "x" uint8 in
+    R.param_struct "ShadowWhere" []
+      ~where:Expr.(R.field_ref x = int 7)
+      [ R.field "s" (codec shadow_inner); x ]
   in
   check_validates_own_x outer s ~own:"\x01\x02\x07" ~sub:"\x07\x02\x01";
   match Codec.decode outer (Bytes.of_string "\x01\x02\x07") ~off:0 with
@@ -352,12 +353,13 @@ let test_own_field_shadows_size () =
   in
   (* the codec's own x is 2, the sub-codec's x is 5 *)
   let s =
-    let module T = Private.Types in
-    T.struct_ "ShadowSize"
+    let module R = Private.Everparse.Raw in
+    let x = R.field "x" uint8 in
+    R.struct_ "ShadowSize"
       [
-        T.field "x" uint8;
-        T.field "s" (codec shadow_inner);
-        T.field "data" (byte_array ~size:(T.ref "x"));
+        x;
+        R.field "s" (codec shadow_inner);
+        R.field "data" (byte_array ~size:(R.field_ref x));
       ]
   in
   check_validates_own_x outer s ~own:"\x02\x05\x00ab" ~sub:"\x05\x02\x00ab";
@@ -1052,7 +1054,8 @@ let test_size_misuse_reports_itself () =
           (f_diag_len $ fun x -> UInt8.v (String.length x));
           Field.v "body"
             (byte_array
-               ~size:Expr.(Field.ref f_diag_len + Wire.Private.Types.field_pos))
+               ~size:
+                 Expr.(Field.ref f_diag_len + Private.(of_expr Types.field_pos)))
           $ Fun.id;
         ]
   with

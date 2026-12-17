@@ -15,7 +15,8 @@ type 'b length = private int
 type any = Any : 'b t -> any [@@unboxed]  (** A buffer under a fresh name. *)
 
 val v : bytes -> any @@ portable
-(** [v buf] is [buf] under a name of its own. *)
+(** [v buf] is the global buffer [buf] under a name of its own. A [local]
+    buffer has no name: the {!any} that holds it is global. *)
 
 val[@zero_alloc] length : 'b t @ local -> 'b length @@ portable
 (** [length b] is the length of [b]. *)

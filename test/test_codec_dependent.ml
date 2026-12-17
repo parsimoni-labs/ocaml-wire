@@ -617,7 +617,9 @@ let test_codec_field_pos () =
              ( Field.v "c"
                  ~action:
                    (Action.on_success
-                      [ Action.assign out Wire.Private.Types.field_pos ])
+                      [
+                        Action.assign out Wire.Private.(of_expr Types.field_pos);
+                      ])
                  uint8
              $ fun r -> r.pc );
            ]))

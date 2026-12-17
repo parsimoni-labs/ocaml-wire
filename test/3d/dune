@@ -1,7 +1,7 @@
 (executable
  (name gen_3d)
  (modules gen_3d)
- (libraries wire demo space net))
+ (libraries wire wire.3d demo space net fmt))
 
 (test
  (name test)
@@ -52,9 +52,22 @@
   Bitfields.3d
   Enumerations.3d
   FieldDependence.3d
+  Minimal.3d
+  AllInts.3d
+  Bitfield8.3d
+  Bitfield16.3d
+  Bitfield32.3d
+  BoolFields.3d
+  LargeMixed.3d
+  CLCW.3d
+  SpacePacket.3d
+  TMFrame.3d
+  Ethernet.3d
+  IPv4.3d
+  TCP.3d
+  UDP.3d
   Net.3d
   Space.3d
   Demo.3d)
  (action
-  (bash
-   "e=~/.local/everparse/bin/everparse-3d.exe; [ -x \"$e\" ] || e=~/.local/everparse/bin/3d.exe; \"$e\" --version && for f in *.3d; do \"$e\" --batch \"$f\" > /dev/null 2>&1 || exit 1; done")))
+  (run %{exe:gen_3d.exe} check %{deps})))

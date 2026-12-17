@@ -120,8 +120,9 @@ val rust_prelude : string
 (** [rust_prelude] is the head of the [lib.rs] of a Rust form: a [no_std] crate
     on the C library's allocator, whose panic writes the label, the operation
     and the input of the call it stops on stderr before it aborts, [Out], which
-    writes a field as an [i64], and [errors!], which writes a module's error in
-    the cells of [Diff_rust]. *)
+    writes a field as an [i64], [Flat], which writes a reduction's value in
+    cells, and [errors!], which writes a module's error in the cells of
+    [Diff_rust]. *)
 
 val pp_rust_fold :
   Format.formatter -> int -> string * Fold_paths.leaf list -> unit
