@@ -2014,7 +2014,7 @@ let[@inline always] fold_step_index (type a) (buf : bytes) ~(offs : int array)
   let length_2 = Bytes.length buf in
   let acc = ref init in
   (let length_3 = length_2 in
-   if (n : int) > 0 then (
+   if (n : int) > 0 then
      let base_0 = Array.unsafe_get offs 0 in
      let stop_0 = Array.unsafe_get lens 0 in
      let known_0 = fold_step_index_known ~length:length_3 base_0 stop_0 in
@@ -2026,38 +2026,10 @@ let[@inline always] fold_step_index (type a) (buf : bytes) ~(offs : int array)
      let known_c = ref known_0 in
      let f14_ipv4_protocol_c = ref f14_ipv4_protocol_0 in
      let i = ref 1 in
-     while (!i : int) < n - 1 do
-       let base_1_2 = Array.unsafe_get offs !i in
-       let stop_1_2 = Array.unsafe_get lens !i in
-       let known_1_2 =
-         fold_step_index_known ~length:length_3 base_1_2 stop_1_2
-       in
-       let f14_ipv4_protocol_1_2 =
-         fold_step_index_ahead buf ~known:known_1_2 base_1_2
-       in
-       acc :=
-         fold_step_index_frame buf ~length:length_2 ~known:!known_c
-           ~base:!base_c ~stop:!stop_c ~current:!acc
-           ~f14_ipv4_protocol:!f14_ipv4_protocol_c ~f ~invalid;
-       let base_2 = Array.unsafe_get offs (!i + 1) in
-       let stop_2 = Array.unsafe_get lens (!i + 1) in
-       let known_2 = fold_step_index_known ~length:length_3 base_2 stop_2 in
-       let f14_ipv4_protocol_2 =
-         fold_step_index_ahead buf ~known:known_2 base_2
-       in
-       acc :=
-         fold_step_index_frame buf ~length:length_2 ~known:known_1_2
-           ~base:base_1_2 ~stop:stop_1_2 ~current:!acc
-           ~f14_ipv4_protocol:f14_ipv4_protocol_1_2 ~f ~invalid;
-       base_c := base_2;
-       stop_c := stop_2;
-       known_c := known_2;
-       f14_ipv4_protocol_c := f14_ipv4_protocol_2;
-       i := !i + 2
-     done;
-     if (!i : int) < n then (
-       let base_1 = Array.unsafe_get offs !i in
-       let stop_1 = Array.unsafe_get lens !i in
+     while (!i : int) <= n do
+       let j = if (!i : int) < n then !i else n - 1 in
+       let base_1 = Array.unsafe_get offs j in
+       let stop_1 = Array.unsafe_get lens j in
        let known_1 = fold_step_index_known ~length:length_3 base_1 stop_1 in
        let f14_ipv4_protocol_1 =
          fold_step_index_ahead buf ~known:known_1 base_1
@@ -2066,15 +2038,12 @@ let[@inline always] fold_step_index (type a) (buf : bytes) ~(offs : int array)
          fold_step_index_frame buf ~length:length_2 ~known:!known_c
            ~base:!base_c ~stop:!stop_c ~current:!acc
            ~f14_ipv4_protocol:!f14_ipv4_protocol_c ~f ~invalid;
-       acc :=
-         fold_step_index_frame buf ~length:length_2 ~known:known_1 ~base:base_1
-           ~stop:stop_1 ~current:!acc ~f14_ipv4_protocol:f14_ipv4_protocol_1 ~f
-           ~invalid)
-     else
-       acc :=
-         fold_step_index_frame buf ~length:length_2 ~known:!known_c
-           ~base:!base_c ~stop:!stop_c ~current:!acc
-           ~f14_ipv4_protocol:!f14_ipv4_protocol_c ~f ~invalid)
+       base_c := base_1;
+       stop_c := stop_1;
+       known_c := known_1;
+       f14_ipv4_protocol_c := f14_ipv4_protocol_1;
+       i := !i + 1
+     done
    else ());
   !acc
 

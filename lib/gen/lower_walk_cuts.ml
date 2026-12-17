@@ -56,7 +56,7 @@ let rec strip e =
    takes on the largest walks. *)
 
 let budget = 35
-let inlined = 600
+let inlined = 1000
 
 (* {1 Names} *)
 

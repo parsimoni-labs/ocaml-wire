@@ -320,7 +320,9 @@ register from the main loop.
 The fold over an index of frames (`fold_step_index`) cannot compute where a
 frame starts: each start is a load
 from the index, and only the frame's length says which of its bytes may be
-read. Its loop is pipelined one frame deep instead, two frames an iteration.
+read. Its loop is pipelined one frame deep instead, one frame an iteration,
+so that it writes the walk of a frame once and the function it is inlined
+into holds one copy of the walk.
 Before it walks a frame, it loads the next frame's offset and length, tests
 that the next frame lies in the buffer and holds the bytes the frame loop
 above knows. If so, it loads the fields in those bytes that choose an
