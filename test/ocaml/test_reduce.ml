@@ -164,7 +164,8 @@ let test_lanes () =
           (View.reduce ?stride Schemas.lanes Schemas.lanes_stats buf)
           (G_lanes.stats ?stride buf);
         same "byte" Schemas.lanes_byte G_lanes.byte ?stride buf what;
-        same "nibbles" Schemas.lanes_nibbles G_lanes.nibbles ?stride buf what
+        same "nibbles" Schemas.lanes_nibbles G_lanes.nibbles ?stride buf what;
+        same "wraps" Schemas.lanes_wraps G_lanes.wraps ?stride buf what
       in
       check "back to back";
       List.iter

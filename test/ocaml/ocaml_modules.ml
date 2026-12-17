@@ -66,6 +66,7 @@ let all =
             Wire_gen.reduce ~name:"stats" Schemas.lanes_stats;
             Wire_gen.reduce ~name:"byte" Schemas.lanes_byte;
             Wire_gen.reduce ~name:"nibbles" Schemas.lanes_nibbles;
+            Wire_gen.reduce ~name:"wraps" Schemas.lanes_wraps;
           ]
         Schemas.lanes;
       v ~name:"g_tm_frame" ~simd

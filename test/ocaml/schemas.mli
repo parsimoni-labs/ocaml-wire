@@ -60,6 +60,10 @@ val lanes_nibbles : (int * (int * (int * bool))) Reduce.t
     {!val-lanes}, through a sum past a byte and a [previous] of their sum, in
     8-bit SIMD lanes. *)
 
+val lanes_wraps : int Reduce.t
+(** [lanes_wraps] is a sum over the byte [C] of {!val-lanes} that passes the
+    63-bit [int] after four records. *)
+
 val checked_stats : (int * ((int * int) * (int * (bool * bool)))) Reduce.t
 (** [checked_stats] reduces {!val-checked}: the records whose TTL is not one
     past the record's before, the sum of the lengths past the header, the least

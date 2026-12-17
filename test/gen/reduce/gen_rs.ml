@@ -155,7 +155,8 @@ let cases () =
         let places = [ Back; Slots 3; Slots 4; Slots 5; Slots 64 ] in
         List.map (lanes "stats" Schemas.lanes_stats input) places
         @ List.map (lanes "byte" Schemas.lanes_byte input) places
-        @ List.map (lanes "nibbles" Schemas.lanes_nibbles input) places)
+        @ List.map (lanes "nibbles" Schemas.lanes_nibbles input) places
+        @ List.map (lanes "wraps" Schemas.lanes_wraps input) places)
       lanes_sizes
   @ List.concat_map
       (fun input ->
@@ -181,6 +182,7 @@ let modules =
               reduce ~name:"stats" Schemas.lanes_stats;
               reduce ~name:"byte" Schemas.lanes_byte;
               reduce ~name:"nibbles" Schemas.lanes_nibbles;
+              reduce ~name:"wraps" Schemas.lanes_wraps;
             ]
           Schemas.lanes );
       ( "tm_frame",

@@ -258,6 +258,9 @@ let lanes_nibbles =
             (max Expr.((a lsl int 2) + b))
             (any Expr.(previous ~first:(int 0) (a + b) > int 20)))))
 
+(* A sum past the 63-bit int after four records of a high [lanes_c]. *)
+let lanes_wraps = Reduce.sum Expr.(Field.ref lanes_c lsl int 52)
+
 type eth = string * string * UInt16.t
 
 let eth_make dst src ty = (dst, src, ty)
