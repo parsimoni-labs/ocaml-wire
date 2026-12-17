@@ -116,7 +116,7 @@ let of_reduce (t : Target.t) plan ((r : Parts.reduce), fields) =
     call =
       (if t.inlines_closures then Visit
        else
-         let state, run = Lower_reduce.step r fields in
+         let state, run = Lower_reduce.step t r fields in
          Run { state; run });
   }
 

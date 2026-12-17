@@ -52,12 +52,23 @@ let rec ty : type a. a R.t -> Ir.ty = function
   | R.Any _ | R.All _ -> Bool
   | R.Pair (a, b) -> Tuple [ ty a; ty b ]
 
-let leaf_ty l : Ir.ty =
-  match l.kind with Sum | Min | Max | Count -> Rep Int | Any | All -> Bool
+(* How the accumulator of [l] is held. A sum wraps modulo [2^63] as OCaml's
+   [int] does: Rust adds it in a wrapping word, whose low 63 bits are the
+   answer. *)
+let acc_rep (t : Target.t) l : Ir.rep =
+  match l.kind with Sum when not t.fused -> t.wide | _ -> Int
 
-let identity l : Ir.t =
+let leaf_ty t l : Ir.ty =
   match l.kind with
-  | Sum | Count -> int 0
+  | Sum | Min | Max | Count -> Rep (acc_rep t l)
+  | Any | All -> Bool
+
+let conv ~from ~into (e : Ir.t) : Ir.t =
+  if from = into then e else Conv { from; into; sign = Signed; e }
+
+let identity t l : Ir.t =
+  match l.kind with
+  | Sum | Count -> Int (acc_rep t l, 0L)
   | Min -> max_int
   | Max -> min_int
   | Any -> Bool false
@@ -72,6 +83,8 @@ let result r accs =
         let a, accs = go a accs in
         let b, accs = go b accs in
         (Tuple [ a; b ], accs)
+    | _, ({ ty = Rep from; _ } as x) :: rest ->
+        (conv ~from ~into:Int (Var x), rest)
     | _, x :: rest -> (Var x, rest)
     | _, [] -> invalid_arg "Lower_reduce.result: fewer accumulators than leaves"
   in
@@ -156,6 +169,7 @@ and bool_ ~var ~prev k (e : bool T.expr) : Ir.t =
    them: each leaf combined, then each carry moved on. *)
 
 type state = {
+  target : Target.t;
   leaves : leaf list;
   accs : Ir.var list;  (** One a leaf. *)
   carries : Ir.var list;  (** One a [previous] node. *)
@@ -163,16 +177,16 @@ type state = {
       (** Each carry's value before the first record and after a record. *)
 }
 
-let state r =
+let state target r =
   let leaves = leaves r in
   let accs =
-    List.mapi (fun i l -> Ir.var (Fmt.str "r%d" i) (leaf_ty l)) leaves
+    List.mapi (fun i l -> Ir.var (Fmt.str "r%d" i) (leaf_ty target l)) leaves
   in
   let lags = R.previous r in
   let carries =
     List.mapi (fun i _ -> Ir.var (Fmt.str "p%d" i) (Rep Int)) lags
   in
-  { leaves; accs; carries; lags }
+  { target; leaves; accs; carries; lags }
 
 let prev s i = Ir.Var (List.nth s.carries i)
 
@@ -183,7 +197,10 @@ let record s ~var : Ir.t list =
   let stmt (l, (a : Ir.var)) : Ir.t =
     let acc = Ir.Var a in
     match (l.kind, l.value, l.cond) with
-    | Sum, Some e, _ -> Set (a, op Add acc (int_ ~var ~prev k e))
+    | Sum, Some e, _ ->
+        let rep = acc_rep s.target l in
+        Set
+          (a, Op (rep, Add, acc, conv ~from:Int ~into:rep (int_ ~var ~prev k e)))
     | ((Min | Max) as m), Some e, _ ->
         let v = Ir.var "v" (Rep Int) in
         let c : Ir.cmp = if m = Min then Lt else Gt in
@@ -219,7 +236,7 @@ let with_state s body =
       s.carries s.lags body
   in
   List.fold_right2
-    (fun a l body -> Ir.Mut (a, identity l, body))
+    (fun a l body -> Ir.Mut (a, identity s.target l, body))
     s.accs s.leaves body
 
 (* {1 The step in place}
@@ -255,10 +272,10 @@ let in_refs s refs e =
   in
   go e
 
-let step (red : Parts.reduce) fields =
+let step target (red : Parts.reduce) fields =
   let (R r) = red.reduction in
   let run f args =
-    let s = state r in
+    let s = state target r in
     let refs = refs s in
     let xs =
       List.map
@@ -272,7 +289,7 @@ let step (red : Parts.reduce) fields =
     in
     Ir.Let_tuple (refs, Var f, lets binds (in_refs s refs (Seq (record s ~var))))
   in
-  (state_ty (state r), run)
+  (state_ty (state target r), run)
 
 (* {1 Lanes}
 
@@ -1028,7 +1045,7 @@ let ocaml_fn (t : Target.t) ~modname ~size ~lanes:lp (red : Parts.reduce) fields
         (n, (f.label, Ir.var f.label (Rep Int))))
       fields
   in
-  let s = state r in
+  let s = state t r in
   let var n = Ir.Var (snd (List.assoc n xs)) in
   let params =
     (Ir.Pos, Ir.var "acc" Unit)
@@ -1239,9 +1256,9 @@ let rust_frames o offs lens : Ir.t =
       o.rok;
     ]
 
-let rust_fn ~size (red : Parts.reduce) fields : Ir.fn =
+let rust_fn target ~size (red : Parts.reduce) fields : Ir.fn =
   let (R r) = red.reduction in
-  let s = state r in
+  let s = state target r in
   let value = result r s.accs in
   let rty = ty r in
   let buf = Ir.var "buf" Window
@@ -1682,7 +1699,7 @@ let items (target : Target.t) (Decl.T d) =
                 | _ -> None
               in
               Ir.Fn (ocaml_fn target ~modname ~size ~lanes red fields)
-            else Ir.Fn (rust_fn ~size red fields))
+            else Ir.Fn (rust_fn target ~size red fields))
           w.reduces
   in
   reduces @ x4
