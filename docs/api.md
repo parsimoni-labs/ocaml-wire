@@ -32,7 +32,7 @@ reads at a constant offset, and that shape is what makes the module fast
 | Describe: the record | `Codec.( $ )`, `Codec.v`, `Codec.layer`, `Codec.opt_layer`, `Codec.( / )`, `Codec.( // )`, `Codec.name`, `Codec.rename`, `Codec.doc`, `Codec.min_size`, `Codec.fixed_size`, `Ascii.of_codec` |
 | Check | `View.check`, `Codec.env`, `Param.bind`, `Error.t` |
 | Use: in place | `View.get`, `View.set`, `View.sub` |
-| Use: copies | `Codec.decode`, `Codec.encode`, `Codec.to_bytes`, `Codec.to_string`, `Codec.size`, `Codec.size_at`, `Codec.pp_value`, `Param.get` |
+| Use: copies | `Codec.decode`, `Codec.encode`, `Codec.to_bytes`, `Codec.to_string`, `Codec.size`, `Codec.size_at`, `Codec.pp`, `Param.get` |
 | Use: many records | `View.fold`, `View.iter`, `View.reduce`, `Reduce.sum`, `Reduce.min`, `Reduce.max`, `Reduce.count`, `Reduce.any`, `Reduce.all`, `Reduce.pair`, `Expr.previous`, `Asn1.fold` |
 | Generate | `Wire_ocaml.v`, `Wire_ocaml.reduce`, `Wire_ocaml.main`, `Wire_rust.v`, `Wire_rust.main`, `Everparse.project`, `Everparse.write`, `Wire_3d`, `Wire_stubs`, `Wire_runtime.Buf` |
 
@@ -207,7 +207,7 @@ interpreted ones and these differ:
 | `Codec.min_size c` | `M.min_size` | `MIN_SIZE` | the same |
 | `'r`, the record type the codec is bound to | `M.record`, each field in its carrier (`M.Body.record` for a casetype, a constructor per case with its value) | `Record` (`body::Record`) | the module never refers to the codec, so it declares the record its `decode` answers and its `encode` takes |
 | `'r View.t` | `M.t` | `View<'a>`, borrowing the buffer, and `Check<'a>`, the answer of `check` | a generated view holds its buffer and its offset, and no codec or environment |
-| `Codec.pp_value c` | `M.pp` | none: `Record` derives `Debug` | Rust formats a value through the `Debug` trait |
+| `Codec.pp c` | `M.pp` | none: `Record` derives `Debug` | Rust formats a value through the `Debug` trait |
 | `Error.t`, its `kind` and its path | `Wire_runtime.Error.t` | `Error`, `Kind`, `Path`, `Predicate` | the Rust module needs nothing but `core`, so it declares the codec's error, with the same fields and a variant per kind |
 | none: a view holds its offset | none | `offset(&v)` | a Rust setter takes the buffer and the view's offset, since the view borrows the buffer it reads |
 | `View.fold c fs ?stride ?offs ?lens buf` | `M.fold ?stride ?offs ?lens buf` | `Records::BackToBack`, `Records::Slots(stride)`, `Records::Frames(offs, lens)` | Rust has no optional arguments, so the placement of the records is a value |

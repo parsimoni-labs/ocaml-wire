@@ -163,7 +163,7 @@ let registry_casetype_lookup_tag =
 let registry_casetype_u64_tag =
   casetype_tagged "RegU64Tag"
     (Wire.enum "RegU64TagKind" [ ("A", 1); ("B", 2) ] Wire.uint64)
-    Wire.UInt64.of_int Wire.UInt64.to_int tagged_cases
+    Wire.UInt64.v Wire.UInt64.to_int tagged_cases
 
 (* A casetype dispatching on an enum whose type and case names are 3D and F*
    keywords: each case label is the escaped enum constant. *)

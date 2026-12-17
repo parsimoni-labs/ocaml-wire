@@ -68,17 +68,30 @@ let set_be buf off v =
 
 let to_int v = Carrier.to_int v
 
+(* Where the native [int] is 32 bits or fewer, a value with bit 31 set (or bit
+   30, on a 31-bit [int]) is past [max_int]. *)
+let to_int_opt v =
+  if Sys.int_size > 32 then Some (Carrier.to_int v)
+  else
+    let w = Carrier.to_int32 v in
+    let i = Int32.to_int w in
+    if Int32.compare w 0l >= 0 && Int32.equal (Int32.of_int i) w then Some i
+    else None
+
 (* Refuses rather than masks. Masking turns a number the field cannot hold into
    a legal 32-bit value on the wire that nothing downstream can tell from the
    one the caller meant, which is the failure this library exists to avoid.
    Only a native [int] wider than the field can supply such a number. *)
-let of_int n =
+let v n =
   let v = Carrier.of_int (n land mask32) in
   if not (Carrier.equal (Carrier.of_int n) v) then
     invalid_arg
-      ("Wire.UInt32.of_int: " ^ string_of_int n
-     ^ " is not an unsigned 32-bit value");
+      ("Wire.UInt32.v: " ^ string_of_int n ^ " is not an unsigned 32-bit value");
   v
+
+let v_opt n =
+  let v = Carrier.of_int (n land mask32) in
+  if Carrier.equal (Carrier.of_int n) v then Some v else None
 
 let to_int32 (v : t) : int32 =
   match Carrier.is_immediate with True -> Int32.of_int v | False -> v

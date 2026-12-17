@@ -356,7 +356,7 @@ let check_param_codec f_meta =
     (Wire.Everparse.name (Wire.Everparse.project ~mode:`Ffi renamed));
   if Wire.Codec.doc codec <> None then
     Alcobar.failf "Codec.doc unexpectedly set";
-  (* [pp_value] encodes the value to read its fields back, and encode refuses a
+  (* [Codec.pp] encodes the value to read its fields back, and encode refuses a
      record that fails its own constraint. It threads no [Param.env], so the
      param-gated [Src] of [codec] above cannot satisfy its constraint here;
      print through a [Src] with no constraint. *)
@@ -365,11 +365,9 @@ let check_param_codec f_meta =
       (fun src copy -> (src, copy))
       Wire.Codec.[ f_src $ fst; f_copy $ snd ]
   in
-  let pp_value =
-    Fmt.str "%a" (Codec.pp_value pp_codec) (UInt8.v 7, UInt8.v 1)
-  in
-  if not (String.contains pp_value 'S') then
-    Alcobar.failf "pp_value did not include field output: %S" pp_value
+  let printed = Fmt.str "%a" (Codec.pp pp_codec) (UInt8.v 7, UInt8.v 1) in
+  if not (String.contains printed 'S') then
+    Alcobar.failf "Codec.pp did not include field output: %S" printed
 
 let check_metadata_helpers () =
   let open Wire in

@@ -4,7 +4,8 @@ open Wire
 
 type packed = Packed : 'a Cbor.t -> packed
 
-let case name t ~inject ~project = Cbor.case name t ~inject ~project
+let alternative name t ~inject ~project =
+  Cbor.alternative name t ~inject ~project
 
 (* -- The running example of docs/cbor.md: COSE_Sign1 (RFC 9052) -- *)
 
@@ -31,10 +32,10 @@ let label =
   Cbor.(
     choice
       [
-        case "int" int
+        alternative "int" int
           ~inject:(fun i -> Int i)
           ~project:(function Int i -> Some i | _ -> None);
-        case "tstr" text
+        alternative "tstr" text
           ~inject:(fun s -> Text s)
           ~project:(function Text s -> Some s | _ -> None);
       ])
@@ -77,10 +78,10 @@ let cose_sign1 =
     Cbor.(
       choice
         [
-          case "serialized"
+          alternative "serialized"
             (keep_bytes (encoded header_map))
             ~inject:Option.some ~project:Fun.id;
-          case "empty" (size ~min:0 ~max:0 bytes)
+          alternative "empty" (size ~min:0 ~max:0 bytes)
             ~inject:(fun _ -> None)
             ~project:(function None -> Some "" | Some _ -> None);
         ])
@@ -222,13 +223,13 @@ let keep_unknown =
 let choice =
   Cbor.choice
     [
-      case "n" Cbor.uint
+      alternative "n" Cbor.uint
         ~inject:(fun n -> `N n)
         ~project:(function `N n -> Some n | _ -> None);
-      case "t" Cbor.text
+      alternative "t" Cbor.text
         ~inject:(fun s -> `T s)
         ~project:(function `T s -> Some s | _ -> None);
-      case "a" (Cbor.array Cbor.uint)
+      alternative "a" (Cbor.array Cbor.uint)
         ~inject:(fun l -> `A l)
         ~project:(function `A l -> Some l | _ -> None);
     ]
@@ -237,10 +238,10 @@ let encoded =
   let small =
     Cbor.choice
       [
-        case "n" Cbor.uint
+        alternative "n" Cbor.uint
           ~inject:(fun n -> `N n)
           ~project:(function `N n -> Some n | _ -> None);
-        case "t" Cbor.text
+        alternative "t" Cbor.text
           ~inject:(fun s -> `T s)
           ~project:(function `T s -> Some s | _ -> None);
       ]

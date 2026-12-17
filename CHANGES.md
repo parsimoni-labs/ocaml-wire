@@ -98,8 +98,12 @@ experimental. everparse-asn1 and evercddl verify them.
 - The size field of a `Wire_diff.t` is `min_size` (was `wire_size`), the
   `Wire.Codec.min_size` of its codec (#615, @samoht)
 
+- `Wire_diff.t` is abstract and its `result` type, which shadowed
+  `Stdlib.result`, is `outcome`: write `Wire_diff.read t buf` for
+  `t.test_read buf`, and so on for each field (#672, @samoht)
+
 - `Wire.Codec` gains `layer`, `opt_layer`, `( / )`, `( // )`,
-  `fixed_size`, `size`, `name` and `pp_value` (was `Wire.pp_value`), which
+  `fixed_size`, `size`, `name` and `pp` (was `Wire.pp_value`), which
   shadow local names under `open Wire.Codec` or in `Codec.(...)`: rename or
   qualify them (#435, #496, #525, #570, #585, @samoht)
 
@@ -111,11 +115,22 @@ experimental. everparse-asn1 and evercddl verify them.
   and the type alias `Wire.codec` is removed: write `Wire.Codec.t`; `Wire.codec`
   is the value that embeds a codec as a field type (#570, @samoht)
 
-- The stubs `Wire_stubs` generates answer `(record, Wire.Error.t) result`, with
-  the error `View.check` answers, where a refused record, a buffer that cuts
-  it or an offset past the buffer raised. `<name>_parse` and `<name>_parse_k`
-  are `parse` and `parse_k` of `Stubs.Name.Make (C)`, applied to the codec
-  (#570, @samoht)
+- `Wire.Action.if_` takes its else branch as `?else_`: write
+  `Action.if_ c t ~else_:e` for `Action.if_ c t (Some e)` (#672, @samoht)
+
+- `Wire.Param.bind` raises `Invalid_argument` on a parameter the codec does
+  not reference, as `Param.get` does, where it ignored it (#672, @samoht)
+
+- `Wire.Codec.pp` never raises: it prints the encoder's reason for a record
+  the encoder refuses, or for a codec with input parameters (#672, @samoht)
+
+- `UInt32.v`, `SInt32.v` and `UInt64.v` (were `of_int`) raise
+  `Invalid_argument` out of range and `v_opt` answers an option, as for
+  `UInt8`; `UInt64.le`, `be`, `set_le` and `set_be` are removed (#672, @samoht)
+
+- The stubs `Wire_stubs` generates answer a `Wire.Error.t` result where a
+  refused record, a cut buffer or an offset out of it raised; `<name>_parse`
+  is `decode buf ~off` and `<name>_parse_k` `decode_k` (#570, #672, @samoht)
 
 - `Wire_3d` is `packed`, `pack`, `run`, `main`, `parse_3d` and `tool`,
   and `Wire_stubs` is `generate` and `build_codec_archive`; the rest is
@@ -207,6 +222,8 @@ experimental. everparse-asn1 and evercddl verify them.
   `Param.expr p >= int 0` failed where the C accepted it (@samoht)
 
 ### Added
+
+- `Wire.UInt63`, the carrier of `uint` and `uint_var` (#672, @samoht)
 
 - The size of a case body in `Wire.casetype` or `Field.union` can depend on
   fields read before the casetype, on the codec's parameters or on a
@@ -513,7 +530,7 @@ experimental. everparse-asn1 and evercddl verify them.
 - `Param.bind` rejects a `uint64`, `int64` or `int32` value that does not fit a
   native integer, where it truncated it (#464, @samoht)
 
-- `SInt32.of_int` and `SInt32.to_int` keep negative values under js_of_ocaml
+- `SInt32.v` and `SInt32.to_int` keep negative values under js_of_ocaml
   (#467, @samoht)
 
 - A negative offset is the end of input to a decoder, as it is to `check`:

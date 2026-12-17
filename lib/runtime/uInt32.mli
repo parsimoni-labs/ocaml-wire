@@ -27,12 +27,20 @@ val pp : Format.formatter -> t -> unit
 val [@zero_alloc] to_int : t -> int
 (** [to_int t] is the value as a native [int]. Exact on a 64-bit host; on a
     narrower one a value with bit 31 set does not fit and is truncated, so
-    prefer {!to_int32} across such a boundary. *)
+    prefer {!to_int_opt} or {!to_int32} across such a boundary. *)
 
-val [@zero_alloc] of_int : int -> t
-(** [of_int n] is [n] as an unsigned 32-bit value. Raises [Invalid_argument]
-    when [n] is outside the range, rather than masking it to a legal value the
-    caller did not mean. Use {!of_int32} to reinterpret a bit pattern. *)
+val to_int_opt : t -> int option
+(** [to_int_opt t] is the value as a native [int], or [None] where the [int]
+    cannot hold it. *)
+
+val [@zero_alloc] v : int -> t
+(** [v n] is [n] as an unsigned 32-bit value. Raises [Invalid_argument] when [n]
+    is outside the range, rather than masking it to a legal value the caller did
+    not mean. Use {!of_int32} to reinterpret a bit pattern. *)
+
+val v_opt : int -> t option
+(** [v_opt n] is {!v} as an option, for a caller testing a number rather than
+    asserting it. *)
 
 val to_int32 : t -> int32
 (** [to_int32 t] is the value as an [int32] (its bit pattern, exact on every

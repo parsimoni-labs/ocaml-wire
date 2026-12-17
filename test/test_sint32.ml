@@ -91,25 +91,34 @@ let test_bounds () =
     (SInt32.to_int32 SInt32.max_int);
   Alcotest.(check int32) "zero" 0l (SInt32.to_int32 SInt32.zero)
 
-(* [of_int] refuses a number the field cannot hold instead of masking it to a
+(* [v] refuses a number the field cannot hold instead of masking it to a
    legal one the caller did not mean. Only a native int wider than the field can
    supply such a number, so the refusal is reachable only there. *)
-let test_of_int_refuses_out_of_range () =
+let test_v_refuses_out_of_range () =
   if Sys.int_size > 32 then begin
     let limit = 1 lsl 31 in
     List.iter
       (fun n ->
-        match SInt32.of_int n with
-        | v -> Alcotest.failf "of_int %d built %a" n SInt32.pp v
+        match SInt32.v n with
+        | v -> Alcotest.failf "v %d built %a" n SInt32.pp v
         | exception Invalid_argument _ -> ())
+      [ limit; -limit - 1; max_int; min_int ];
+    List.iter
+      (fun n ->
+        Alcotest.(check bool)
+          (Fmt.str "v_opt %d" n) true
+          (Option.is_none (SInt32.v_opt n)))
       [ limit; -limit - 1; max_int; min_int ]
   end;
+  Alcotest.(check (option int32))
+    "v_opt (-1)" (Some (-1l))
+    (Option.map SInt32.to_int32 (SInt32.v_opt (-1)));
   List.iter
     (fun n ->
       Fmt.kstr
         (fun msg -> Alcotest.(check int32) msg (Int32.of_int n))
-        "of_int %d round-trips" n
-        (SInt32.to_int32 (SInt32.of_int n)))
+        "v %d round-trips" n
+        (SInt32.to_int32 (SInt32.v n)))
     [ -1; 0; 1; 0xFFFF ]
 
 (* [to_int_opt] answers whether the native int held the value, so a caller that
@@ -138,11 +147,11 @@ let native_int_boundaries f =
   in
   List.iter f ends
 
-let test_of_int_boundary () =
+let test_v_boundary () =
   native_int_boundaries (fun bits ->
       Alcotest.(check int32)
         "of_int preserves the signed boundary" bits
-        (SInt32.to_int32 (SInt32.of_int (Int32.to_int bits))))
+        (SInt32.to_int32 (SInt32.v (Int32.to_int bits))))
 
 let test_to_int_boundary () =
   native_int_boundaries (fun bits ->
@@ -153,7 +162,7 @@ let test_to_int_boundary () =
 let suite =
   ( "sint32",
     [
-      Alcotest.test_case "of_int boundaries" `Quick test_of_int_boundary;
+      Alcotest.test_case "of_int boundaries" `Quick test_v_boundary;
       Alcotest.test_case "to_int boundaries" `Quick test_to_int_boundary;
       Alcotest.test_case "roundtrip le" `Quick test_roundtrip_le;
       Alcotest.test_case "roundtrip be" `Quick test_roundtrip_be;
@@ -162,7 +171,7 @@ let suite =
       Alcotest.test_case "boundaries" `Quick test_boundaries;
       Alcotest.test_case "compare is signed" `Quick test_compare_is_signed;
       Alcotest.test_case "bounds" `Quick test_bounds;
-      Alcotest.test_case "of_int refuses out of range" `Quick
-        test_of_int_refuses_out_of_range;
+      Alcotest.test_case "v refuses out of range" `Quick
+        test_v_refuses_out_of_range;
       Alcotest.test_case "to_int_opt" `Quick test_to_int_opt;
     ] )

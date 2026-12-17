@@ -57,7 +57,7 @@ let test_codec_decode_consumption_modes () =
 
 let test_record_roundtrip () =
   let original =
-    { a = UInt8.v 0xAB; b = UInt16.v 0xCDEF; c = UInt32.of_int 0x12345678 }
+    { a = UInt8.v 0xAB; b = UInt16.v 0xCDEF; c = UInt32.v 0x12345678 }
   in
   match encode_record simple_record_codec original with
   | Error e -> Alcotest.failf "encode: %a" Error.pp e
@@ -737,7 +737,7 @@ let ba_record_codec =
 let test_record_byte_array_roundtrip () =
   let original =
     {
-      id = UInt32.of_int 0x12345678;
+      id = UInt32.v 0x12345678;
       uuid = "0123456789abcdef";
       tag = UInt16.v 0xABCD;
     }
@@ -763,7 +763,7 @@ let test_record_byte_array_trailing_zeros () =
   (* A caller wanting "short" in a 16-byte span supplies the zeros itself. *)
   let original =
     {
-      id = UInt32.of_int 1;
+      id = UInt32.v 1;
       uuid = "short" ^ String.make 11 '\x00';
       tag = UInt16.v 2;
     }

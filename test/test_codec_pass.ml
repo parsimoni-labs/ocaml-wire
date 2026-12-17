@@ -169,7 +169,7 @@ let test_record_too_big_for_a_buffer () =
                [
                  ( Field.v "a" (byte_array ~size:(int Sys.max_string_length))
                  $ fun _ -> "" );
-                 (Field.v "b" uint32 $ fun _ -> UInt32.of_int 0);
+                 (Field.v "b" uint32 $ fun _ -> UInt32.v 0);
                ]
          in
          Codec.decode c (Bytes.create 8) ~off:0))
@@ -588,7 +588,7 @@ let test_word_merged_tests () =
         (f "hi" (bits ~width:4 U8) (fun x -> Expr.(x >= int 2)) $ fun _ -> 2);
         (f "lo" (bits ~width:4 U8) (fun x -> Expr.(x = int 3)) $ fun _ -> 3);
         ( f "word" uint32be (fun x -> Expr.(x = int 0x3eadbeef)) $ fun _ ->
-          UInt32.of_int 0x3eadbeef );
+          UInt32.v 0x3eadbeef );
       ]
   in
   let c = Codec.v "MergedWords" (fun _ _ _ _ _ _ _ _ _ _ _ -> ()) fields in

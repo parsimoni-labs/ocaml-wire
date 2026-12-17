@@ -158,12 +158,12 @@ let test_enum_over_carrier_base () =
   Alcotest.(check int) "get listed code" 2 (UInt32.to_int (get buf 0));
   expect_decode_rejects "unlisted code" carrier_enum_codec "\x00\x00\x00\x63";
   expect_encode_rejects "unlisted code" ~names:[ "Code32"; "got 99" ] (fun () ->
-      Codec.encode carrier_enum_codec (UInt32.of_int 99) buf ~off:0);
-  Codec.encode carrier_enum_codec (UInt32.of_int 1) buf ~off:0;
+      Codec.encode carrier_enum_codec (UInt32.v 99) buf ~off:0);
+  Codec.encode carrier_enum_codec (UInt32.v 1) buf ~off:0;
   Alcotest.(check string)
     "encode listed code" "\x00\x00\x00\x01" (Bytes.to_string buf);
   let set = setter carrier_enum_codec carrier_enum_field in
-  set buf 0 (UInt32.of_int 2);
+  set buf 0 (UInt32.v 2);
   Alcotest.(check string) "set" "\x00\x00\x00\x02" (Bytes.to_string buf)
 
 let carrier_variants_field =
@@ -631,7 +631,7 @@ let test_encode_exact_uint_width () =
           let codec, _ = uint_width_codec ~endian n in
           let label = Fmt.str "uint(%d,%s) <- 0x%X" n ename over in
           let sub = Fmt.str "does not fit an unsigned %d-byte field" n in
-          let value = Wire.Private.UInt63.of_int over in
+          let value = Wire.UInt63.of_int over in
           expect_exact_width_error (label ^ " encode_typ") ~sub (fun () ->
               encode_typ typ value);
           expect_exact_width_error (label ^ " Codec.encode") ~sub (fun () ->
@@ -640,7 +640,7 @@ let test_encode_exact_uint_width () =
               Bytes.sub_string buf 0 n);
           (* The widest value the field does hold still encodes, identically
              through both entry points. *)
-          let widest = Wire.Private.UInt63.of_int max_v in
+          let widest = Wire.UInt63.of_int max_v in
           let buf = Bytes.make 8 '\x00' in
           Codec.encode codec widest buf ~off:0;
           Alcotest.(check string)
@@ -660,12 +660,12 @@ let test_set_exact_uint_width () =
           let label = Fmt.str "set uint(%d,%s) <- 0x%X" n ename over in
           expect_exact_width_error label
             ~sub:(Fmt.str "does not fit an unsigned %d-byte field" n) (fun () ->
-              set buf 0 (Wire.Private.UInt63.of_int over);
+              set buf 0 (Wire.UInt63.of_int over);
               Bytes.sub_string buf 0 n);
           Alcotest.(check string)
             (label ^ ": rejected set left the buffer alone")
             (String.make 8 '\x00') (Bytes.to_string buf);
-          let widest = Wire.Private.UInt63.of_int max_v in
+          let widest = Wire.UInt63.of_int max_v in
           set buf 0 widest;
           Alcotest.(check string)
             (label ^ ": widest legal value writes")
@@ -829,8 +829,8 @@ let test_sint32_of_int_range () =
     let limit = 1 lsl 31 in
     List.iter
       (fun n ->
-        match SInt32.of_int n with
-        | v -> Alcotest.failf "SInt32.of_int %d built %a" n SInt32.pp v
+        match SInt32.v n with
+        | v -> Alcotest.failf "SInt32.v %d built %a" n SInt32.pp v
         | exception Invalid_argument _ -> ())
       [ limit; -limit - 1 ]
   end;
@@ -838,8 +838,8 @@ let test_sint32_of_int_range () =
     (fun n ->
       Fmt.kstr
         (fun msg -> Alcotest.(check int32) msg (Int32.of_int n))
-        "SInt32.of_int %d round-trips" n
-        (SInt32.to_int32 (SInt32.of_int n)))
+        "SInt32.v %d round-trips" n
+        (SInt32.to_int32 (SInt32.v n)))
     [ -1; 0; 1 ];
   (* [of_int32] is total: every [int32] is in range by construction, including
      the two ends no native [int] is guaranteed to hold. *)
@@ -861,16 +861,16 @@ let test_uint32_of_int_range () =
   if width_is_testable 32 then
     List.iter
       (fun n ->
-        match UInt32.of_int n with
-        | v -> Alcotest.failf "UInt32.of_int %d built %a" n UInt32.pp v
+        match UInt32.v n with
+        | v -> Alcotest.failf "UInt32.v %d built %a" n UInt32.pp v
         | exception Invalid_argument _ -> ())
       [ mask + 1; -1; min_int ];
   List.iter
     (fun n ->
       Fmt.kstr
         (fun msg -> Alcotest.(check int) msg n)
-        "UInt32.of_int %d round-trips" n
-        (UInt32.to_int (UInt32.of_int n)))
+        "UInt32.v %d round-trips" n
+        (UInt32.to_int (UInt32.v n)))
     [ 0; 1; 0xFFFF ];
   List.iter
     (fun n ->
@@ -1016,7 +1016,7 @@ let test_constant_size_expression_folds () =
 (* -- uint: arbitrary byte-width unsigned integer -- *)
 
 (* [uint] decodes to an [Optint.Int63.t]. Aliasing [Optint.Int63] rather
-   than [Wire.Private.UInt63] keeps these tests within the public API. *)
+   than [Wire.UInt63] keeps these tests within the public API. *)
 module UInt63 = Optint.Int63
 
 let u63 = Alcotest.testable UInt63.pp ( = )
@@ -1221,7 +1221,7 @@ let suite =
         test_set_bits_no_silent_truncation;
       Alcotest.test_case "exact width: map reaches the inner typ" `Quick
         test_map_inherits_exact_width;
-      Alcotest.test_case "exact width: UInt32.of_int range" `Quick
+      Alcotest.test_case "exact width: UInt32.v range" `Quick
         test_uint32_of_int_range;
       Alcotest.test_case "exact width: int64 carrier has no range" `Quick
         test_encode_int64_carrier_has_no_range;
@@ -1231,7 +1231,7 @@ let suite =
         test_fixed_encode_allocates_nothing;
       Alcotest.test_case "4-byte signed fields preserve the wire" `Quick
         test_four_byte_signed_preserves_wire;
-      Alcotest.test_case "exact width: SInt32.of_int range" `Quick
+      Alcotest.test_case "exact width: SInt32.v range" `Quick
         test_sint32_of_int_range;
       Alcotest.test_case "exact byte field: literal size" `Quick
         test_exact_byte_field_literal_size;

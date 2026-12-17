@@ -27,7 +27,7 @@ type _ t =
   | Tuple : 'r group -> 'r t
   | Assoc : { key : 'k t; value : 'v t } -> ('k * 'v) list t
   | Record : 'r group -> 'r t
-  | Choice : 'a case list -> 'a t
+  | Choice : 'a alternative list -> 'a t
   | Nullable : 'a t -> 'a option t
   | Encoded : 'a t -> 'a t
   | Containing : 'a Types.typ -> 'a t
@@ -45,14 +45,14 @@ and 'r group =
     }
       -> 'r group
 
-and 'a case =
-  | Case : {
+and 'a alternative =
+  | Alternative : {
       name : string;
       typ : 'w t;
       inject : 'w -> 'a;
       project : 'a -> 'w option;
     }
-      -> 'a case
+      -> 'a alternative
 
 and 'a member =
   | Member : {
@@ -286,10 +286,10 @@ let rec shape : type a. a t -> Shape.t = function
   | Keep_bytes t -> shape t
   | Map { inner; _ } -> shape inner
 
-and choice_shape : type a. a case list -> Shape.t = function
-  | [] -> invalid_arg "Wire.Cbor.choice: no case"
-  | [ Case c ] -> shape c.typ
-  | Case c :: rest -> Shape.Choice (shape c.typ, choice_shape rest)
+and choice_shape : type a. a alternative list -> Shape.t = function
+  | [] -> invalid_arg "Wire.Cbor.choice: no alternative"
+  | [ Alternative c ] -> shape c.typ
+  | Alternative c :: rest -> Shape.Choice (shape c.typ, choice_shape rest)
 
 and item (Entry e) : Shape.item =
   match e.kind with
@@ -561,16 +561,20 @@ let record name make defs =
    elaborates [t1 / t2 / ...] with its choices guarded (Elab.fst:1232-1233,
    Elab.fst:1683). *)
 
-let case name typ ~inject ~project = Case { name; typ; inject; project }
+let alternative name typ ~inject ~project =
+  Alternative { name; typ; inject; project }
 
 let choice cases =
   if List.is_empty cases then
-    invalid_arg "Wire.Cbor.choice: a choice has at least one case";
+    invalid_arg "Wire.Cbor.choice: a choice has at least one alternative";
   let rec go = function
     | [] | [ _ ] -> ()
-    | Case c :: rest -> (
-        if List.exists (fun (Case c') -> String.equal c.name c'.name) rest then
-          Fmt.invalid_arg "Wire.Cbor.choice: case %S is given twice" c.name;
+    | Alternative c :: rest -> (
+        if
+          List.exists (fun (Alternative c') -> String.equal c.name c'.name) rest
+        then
+          Fmt.invalid_arg "Wire.Cbor.choice: alternative %S is given twice"
+            c.name;
         let sc = shape c.typ in
         match
           Shape.settle (fun fuel -> Shape.disjoint fuel sc (choice_shape rest))
@@ -579,7 +583,7 @@ let choice cases =
         | v ->
             let other =
               List.find_map
-                (fun (Case c') ->
+                (fun (Alternative c') ->
                   match
                     Shape.settle (fun fuel ->
                         Shape.disjoint fuel sc (shape c'.typ))
@@ -776,7 +780,7 @@ let rec check : type a. a t -> bytes -> int -> int -> int =
   | Choice cases -> (
       match
         List.find_map
-          (fun (Case c) -> attempt (fun () -> check c.typ buf s lim))
+          (fun (Alternative c) -> attempt (fun () -> check c.typ buf s lim))
           cases
       with
       | Some e -> e
@@ -984,7 +988,7 @@ let rec read : type a. a t -> bytes -> int -> int -> a * int =
   | Choice cases -> (
       match
         List.find_map
-          (fun (Case c) ->
+          (fun (Alternative c) ->
             match attempt (fun () -> check c.typ buf s lim) with
             | Some _ ->
                 let v, e = read c.typ buf s lim in
@@ -1137,12 +1141,12 @@ let rec write_item : type a. Buffer.t -> a t -> a -> unit =
   | Choice cases -> (
       match
         List.find_map
-          (fun (Case c) ->
+          (fun (Alternative c) ->
             Option.map (fun w () -> write_item b c.typ w) (c.project v))
           cases
       with
       | Some w -> w ()
-      | None -> cannot_write "no case of the choice takes the value")
+      | None -> cannot_write "no alternative of the choice takes the value")
   | Nullable t -> (
       match v with
       | None -> Cbor_det.write_head b 7 22L
@@ -1326,8 +1330,8 @@ let rec zero : type a. a t -> a = function
   | Assoc _ -> []
   | Tuple g -> zero_group g
   | Record g -> zero_group g
-  | Choice (Case { typ; inject; _ } :: _) -> inject (zero typ)
-  | Choice [] -> invalid_arg "Cbor.choice: no case"
+  | Choice (Alternative { typ; inject; _ } :: _) -> inject (zero typ)
+  | Choice [] -> invalid_arg "Cbor.choice: no alternative"
   | Nullable _ -> None
   | Encoded t -> zero t
   | Containing typ -> Codec_access.zero typ
@@ -1406,7 +1410,7 @@ let rec cddl : type a. a t -> Cbor_cddl.typ = function
   | Record (Group { name; entries; _ }) ->
       Record { name; members = List.map cddl_member entries }
   | Choice cases ->
-      Choice (List.map (fun (Case c) -> (c.name, cddl c.typ)) cases)
+      Choice (List.map (fun (Alternative c) -> (c.name, cddl c.typ)) cases)
   | Nullable t -> Nullable (cddl t)
   | Encoded t -> Det_cbor (cddl t)
   | Containing t -> Containing (Binary t)

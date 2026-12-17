@@ -253,7 +253,7 @@ let ssh_string_codec =
 let mk_ssh_string s =
   let b = Bytes.of_string s in
   {
-    len = UInt32.of_int (String.length s);
+    len = UInt32.v (String.length s);
     data = Slice.make b ~first:0 ~length:(Bytes.length b);
   }
 
@@ -270,14 +270,14 @@ let test_ssh_two_var_slices () =
       (fun reason _ desc _ lang -> (reason, desc, lang))
       [
         (f_reason $ fun (r, _, _) -> r);
-        (f_desc_len $ fun (_, d, _) -> UInt32.of_int (Slice.length d));
+        (f_desc_len $ fun (_, d, _) -> UInt32.v (Slice.length d));
         (f_desc $ fun (_, d, _) -> d);
-        (f_lang_len $ fun (_, _, l) -> UInt32.of_int (Slice.length l));
+        (f_lang_len $ fun (_, _, l) -> UInt32.v (Slice.length l));
         (f_lang $ fun (_, _, l) -> l);
       ]
   in
   let v =
-    (UInt32.of_int 11, (mk_ssh_string "bye").data, (mk_ssh_string "en-US").data)
+    (UInt32.v 11, (mk_ssh_string "bye").data, (mk_ssh_string "en-US").data)
   in
   let buf = Bytes.create 200 in
   Codec.encode codec v buf ~off:0;

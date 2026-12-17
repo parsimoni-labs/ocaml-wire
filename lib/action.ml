@@ -15,9 +15,9 @@ let return_bool e =
 
 let abort = Types.abort
 
-let if_ c t e =
+let if_ ?else_ c t =
   Reduce.outside c;
-  Types.action_if c t e
+  Types.action_if c t else_
 
 let var n e =
   Reduce.outside e;

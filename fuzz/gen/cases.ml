@@ -472,7 +472,7 @@ let span_faults =
         Wire.Field.v "X"
           ~action:
             (Wire.Action.on_success
-               [ Wire.Action.if_ refused [ Wire.Action.abort ] None ])
+               [ Wire.Action.if_ refused [ Wire.Action.abort ] ])
           Wire.uint8 );
   ]
 

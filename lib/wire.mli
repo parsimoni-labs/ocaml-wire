@@ -63,10 +63,24 @@ type endian = Types.endian = Little | Big
 
 type 'a typ = 'a Types.typ
 
-type consumption = Types.consumption
+type consumption = [ `Prefix | `All ]
 (** How a bytes-backed decoder treats input after one value. [`Prefix] accepts a
     leading value and leaves any remaining bytes uninterpreted; [`All] requires
     that value to consume the rest of the supplied input. *)
+
+(** Builder for sequence accumulation (Jsont-style). *)
+type ('elt, 'seq) seq_map = ('elt, 'seq) Types.seq_map =
+  | Seq_map : {
+      empty : 'b;
+      add : 'b -> 'elt -> 'b;
+      finish : 'b -> 'seq;
+      iter : ('elt -> unit) -> 'seq -> unit;
+    }
+      -> ('elt, 'seq) seq_map
+
+type ('a, 'k) case_def = ('a, 'k) Types.case_def
+(** A case of a {!casetype} or a {!Field.union}, made with {!case} or
+    {!default}. *)
 
 type param
 (** Untyped formal parameter declaration. Create via {!val:Param.input} or
@@ -128,10 +142,10 @@ module Param : sig
   (** [output name typ] declares an output parameter. *)
 
   val decl : ('a, 'k) t -> param
-  (** Project to an untyped formal declaration (for 3D rendering). *)
+  (** [decl p] is the untyped formal declaration of [p], for 3D rendering. *)
 
   val name : ('a, 'k) t -> string
-  (** Parameter name. *)
+  (** [name p] is the name of [p]. *)
 
   type env = Param.env
   (** Parameter environment. Create with {!Codec.env}, bind inputs with {!bind},
@@ -141,17 +155,22 @@ module Param : sig
   val bind : ('a, input) t -> 'a -> env -> env
   (** [bind p v env] returns an environment with input [p] set to [v].
 
-      Raises [Invalid_argument] naming [p] if [v] cannot fit the platform's
-      native integer representation used by parameter environments. *)
+      Raises [Invalid_argument] naming [p] if [env]'s codec does not reference
+      [p], or if [v] cannot fit the platform's native integer representation
+      used by parameter environments. *)
 
   val get : env -> ('a, 'k) t -> 'a
-  (** [get env p] reads param [p]. For outputs, call after decode. *)
+  (** [get env p] is the value of [p] in [env]; for an output, read it after
+      decoding.
+
+      Raises [Invalid_argument] naming [p] if [env]'s codec does not reference
+      [p]. *)
 
   val expr : ('a, 'k) t -> int expr
   (** [expr p] returns the expression referencing this param. *)
 
   val pp : Format.formatter -> ('a, 'k) t -> unit
-  (** Pretty-print the parameter's name. *)
+  (** [pp ppf p] prints the name of [p] on [ppf]. *)
 end
 
 module Action : sig
@@ -168,10 +187,10 @@ module Action : sig
   (** A statement inside an action block. *)
 
   val on_success : stmt list -> t
-  (** Action run after successful validation of the annotated field. *)
+  (** [on_success stmts] runs [stmts] after the annotated field validates. *)
 
   val on_act : stmt list -> t
-  (** Action block for the 3D [:act] form. *)
+  (** [on_act stmts] is the block of the 3D [:act] form. *)
 
   val assign : ('a, Param.output) Param.t -> int expr -> stmt
   (** [assign out e] assigns expression [e] to the mutable output parameter
@@ -179,31 +198,33 @@ module Action : sig
       assigned to: the type system prevents assigning to input parameters. *)
 
   val return_bool : bool expr -> stmt
-  (** Boolean return: [true] continues, [false] fails validation. *)
+  (** [return_bool e] continues validation when [e] holds and fails it
+      otherwise. *)
 
   val abort : stmt
-  (** Unconditional validation failure. *)
+  (** [abort] fails validation. *)
 
-  val if_ : bool expr -> stmt list -> stmt list option -> stmt
-  (** Conditional execution. *)
+  val if_ : ?else_:stmt list -> bool expr -> stmt list -> stmt
+  (** [if_ c t ~else_] runs [t] when [c] holds, else [else_] (default: nothing).
+  *)
 
   val var : string -> int expr -> stmt
-  (** Local variable binding inside an action block. *)
+  (** [var name e] binds the local variable [name] to [e] in an action block. *)
 
   val pp : Format.formatter -> t -> unit
-  (** Pretty-print an action block. *)
+  (** [pp ppf a] prints the action block [a] on [ppf]. *)
 end
 
 val int : int -> int expr
-(** Constant integer expression. *)
+(** [int n] is the constant [n]. *)
 
 val sizeof : 'a typ -> int expr
-(** Size of a fixed-size wire description. *)
+(** [sizeof t] is the size in bytes of the fixed-size description [t]. *)
 
 val sizeof_this : int expr
-(** Size in bytes of the enclosing description's fixed prefix: the bytes before
-    its first field whose extent is not statically known, or its whole size when
-    every field is fixed.
+(** [sizeof_this] is the size in bytes of the enclosing description's fixed
+    prefix: the bytes before its first field whose extent is not statically
+    known, or its whole size when every field is fixed.
 
     One constant for the description, the same wherever it is read, and not the
     number of bytes consumed up to the reading field. A field after a
@@ -222,7 +243,7 @@ module Expr : sig
       [Expr.(Field.ref f + int 1)]. *)
 
   val int64 : int64 -> int64 expr
-  (** Constant 64-bit integer expression. *)
+  (** [int64 n] is the 64-bit constant [n]. *)
 
   val ( + ) : int expr -> int expr -> int expr
   (** Addition. *)
@@ -243,15 +264,16 @@ module Expr : sig
   (** Bitwise AND. *)
 
   val land64 : int64 expr -> int64 expr -> int64 expr
-  (** Bitwise AND on full-width 64-bit operands, for masking a 64-bit field such
-      as a sign-magnitude offset before a comparison. The plain machine-word AND
-      truncates the field, so it cannot be used here. Projects to 3D as [&]. *)
+  (** [land64 a b] is the bitwise AND of the full-width 64-bit [a] and [b], for
+      masking a 64-bit field such as a sign-magnitude offset before a
+      comparison. The plain machine-word AND truncates the field, so it cannot
+      be used here. Projects to 3D as [&]. *)
 
   val lsr64 : int64 expr -> int expr -> int64 expr
-  (** Logical shift right on a full-width 64-bit operand, for isolating high
-      bits (a float64 exponent) that the plain machine-word shift would lose on
-      a narrow-int platform. The shift amount must be a constant. Projects to 3D
-      as [>>]. *)
+  (** [lsr64 a n] shifts the full-width 64-bit [a] right by [n] bits, logically,
+      for isolating high bits (a float64 exponent) that the plain machine-word
+      shift would lose on a narrow-int platform. The shift amount must be a
+      constant. Projects to 3D as [>>]. *)
 
   val ( lor ) : int expr -> int expr -> int expr
   (** Bitwise OR. *)
@@ -260,7 +282,7 @@ module Expr : sig
   (** Bitwise XOR. *)
 
   val lnot : int expr -> int expr
-  (** Bitwise NOT. *)
+  (** [lnot e] is the bitwise NOT of [e]. *)
 
   val ( lsl ) : int expr -> int expr -> int expr
   (** Logical shift left. *)
@@ -293,7 +315,7 @@ module Expr : sig
   (** Boolean disjunction. *)
 
   val not : bool expr -> bool expr
-  (** Boolean negation. *)
+  (** [not e] is the negation of [e]. *)
 
   val previous : first:int expr -> int expr -> int expr
   (** [previous ~first e] is [e] over the record before the current one, and
@@ -311,13 +333,13 @@ module Expr : sig
   (** [bool b] is the constant [b]. *)
 
   val to_uint8 : int expr -> int expr
-  (** Truncate to unsigned 8-bit range (mask [0xFF]). *)
+  (** [to_uint8 e] is [e] masked to 8 bits ([0xFF]). *)
 
   val to_uint16 : int expr -> int expr
-  (** Truncate to unsigned 16-bit range (mask [0xFFFF]). *)
+  (** [to_uint16 e] is [e] masked to 16 bits ([0xFFFF]). *)
 
   val to_uint32 : int expr -> int expr
-  (** Truncate to unsigned 32-bit range (mask [0xFFFFFFFF]). *)
+  (** [to_uint32 e] is [e] masked to 32 bits ([0xFFFFFFFF]). *)
 end
 
 (** {1 Reductions}
@@ -397,6 +419,13 @@ module UInt64 = UInt64
     0xFFFF_FFFF_FFFF_FFFF, the largest value here, below 1, on every target. The
     carrier holds the eight bytes exactly, so there is no range to enforce. *)
 
+module UInt63 = UInt63
+(** Unsigned integers of 1 to 7 bytes, the carrier of {!uint} and {!uint_var}.
+
+    Seven bytes need 56 bits, so every value of every width it serves is held
+    exactly. A value is an [Optint.Int63.t]: an unboxed native [int] on a 64-bit
+    host, a boxed [int64] where the native [int] is narrower. *)
+
 module UInt32 = UInt32
 (** Unsigned 32-bit integers, the carrier of {!uint32} and {!uint32be}.
 
@@ -413,32 +442,20 @@ module SInt32 = SInt32
     error. *)
 
 module SInt8 = SInt8
-(** Signed 8-bit integers, the carrier of {!int8}.
-
-    A [private int], so a value reads as the [int] it is; only building one
-    names the range, and [SInt8.v 200] is refused there rather than at the
-    encoder. *)
+(** Signed 8-bit integers, the carrier of {!int8}: a [private int], so a value
+    reads as the [int] it is and only {!SInt8.v} builds one. *)
 
 module SInt16 = SInt16
-(** Signed 16-bit integers, the carrier of {!int16} and {!int16be}.
-
-    A [private int] for the same reason {!SInt8} is: a value reads as the [int]
-    it is, only building one names the range, and [SInt16.v 40000] is refused
-    there rather than at the encoder. *)
+(** Signed 16-bit integers, the carrier of {!int16} and {!int16be}, a
+    [private int] as {!SInt8} is. *)
 
 module UInt8 = UInt8
-(** Unsigned 8-bit integers, the carrier of {!uint8}.
-
-    A [private int] for the same reason {!SInt8} is, over the byte's unsigned
-    range: a value reads as the [int] it is, only building one names the range,
-    and [UInt8.v 511] is refused there rather than at the encoder. *)
+(** Unsigned 8-bit integers, the carrier of {!uint8}, a [private int] as
+    {!SInt8} is. *)
 
 module UInt16 = UInt16
-(** Unsigned 16-bit integers, the carrier of {!uint16} and {!uint16be}.
-
-    A [private int] for the same reason {!SInt16} is, over the other two bytes:
-    a value reads as the [int] it is, only building one names the range, and
-    [UInt16.v 70000] is refused there rather than at the encoder. *)
+(** Unsigned 16-bit integers, the carrier of {!uint16} and {!uint16be}, a
+    [private int] as {!SInt8} is. *)
 
 module Float32 = Float32
 (** The bits of a binary32 float, the carrier of {!float32} and {!float32be}
@@ -570,12 +587,12 @@ module Field : sig
   val repeat_seq :
     string ->
     ?action:Action.t ->
-    seq:('a, 'seq) Types.seq_map ->
+    seq:('a, 'seq) seq_map ->
     size:int expr ->
     'a typ ->
     'seq t
-  (** Like {!repeat} but accumulates into a custom sequence via [seq], with the
-      same exact byte-budget requirement. *)
+  (** [repeat_seq name ~seq ~size t] is {!repeat} accumulating into a custom
+      sequence via [seq], with the same exact byte-budget requirement. *)
 
   val union :
     string ->
@@ -583,7 +600,7 @@ module Field : sig
     ?doc:string ->
     on:'k t ->
     casetype:string ->
-    ('a, 'k) Types.case_def list ->
+    ('a, 'k) case_def list ->
     'a t
   (** [union name ~on ~casetype cases] is a field holding one of [cases],
       selected by the value of the earlier field [on]. Unlike {!Wire.casetype},
@@ -623,22 +640,22 @@ module Field : sig
       value, without truncating to OCaml's native integer range. *)
 
   val name : 'a t -> string
-  (** Field name. *)
+  (** [name f] is the name of [f]. *)
 
   val typ : 'a t -> 'a typ
-  (** Wire type. *)
+  (** [typ f] is the wire type of [f]. *)
 
   val pp : Format.formatter -> 'a t -> unit
-  (** Pretty-print the field's name. *)
+  (** [pp ppf f] prints the name of [f] on [ppf]. *)
 
   val where : 'a t -> bool expr option
   (** [where f] is the constraint {!v}'s [where] gives [f], if any. *)
 
   val action : 'a t -> Action.t option
-  (** Field action attached via {!v}'s [?action], if any. *)
+  (** [action f] is the action {!v}'s [?action] attached to [f], if any. *)
 
   val doc : 'a t -> string option
-  (** Field note attached via {!v}'s [?doc], if any. *)
+  (** [doc f] is the note {!v}'s [?doc] attached to [f], if any. *)
 end
 
 (** {1 Type Descriptions}
@@ -662,73 +679,56 @@ end
     caller meant something else. *)
 
 val uint8 : UInt8.t typ
-(** Unsigned 8-bit integer. Holds [0] to [255]: [511] is not a [uint8], even
-    though its low byte is a legal one, and would come back from the decoder as
-    [255]. The range is the carrier's, so {!UInt8.v} refuses it where the value
-    is built and every encode path takes only values the field holds. *)
-
-val uint16 : UInt16.t typ
-(** Unsigned 16-bit little-endian integer. Holds [0] to [65535]: [70000] is not
-    a [uint16], even though its low two bytes are legal ones, and would come
-    back from the decoder as [4464]. The range is the carrier's, so {!UInt16.v}
-    refuses it where the value is built and every encode path takes only values
-    the field holds. *)
-
-val uint16be : UInt16.t typ
-(** Unsigned 16-bit big-endian integer. Same range and same carrier as
-    {!uint16}. *)
-
-val uint32 : UInt32.t typ
-(** Unsigned 32-bit little-endian integer. Encodes [0] to [2{^32} - 1], and
-    carries the value as a {!UInt32.t} so a word with bit 31 set survives on a
-    target whose native [int] is narrower than the field. Build one with
-    {!UInt32.of_int32} from a bit pattern, or {!UInt32.of_int}. *)
-
-val uint32be : UInt32.t typ
-(** Unsigned 32-bit big-endian integer. Encodes [0] to [2{^32} - 1]. *)
-
-val uint64 : UInt64.t typ
-(** [uint64] is an unsigned 64-bit little-endian integer represented as an OCaml
-    64-bit integer. The representation is exactly the eight bytes written, so
-    every [int64] encodes and none is out of range. *)
-
-val uint64be : UInt64.t typ
-(** [uint64be] is an unsigned 64-bit big-endian integer represented as an OCaml
-    64-bit integer. *)
-
-val int8 : SInt8.t typ
-(** Signed 8-bit two's-complement integer. Holds [-128] to [127]: [200] is not
-    an [int8], even though its low byte is a legal one, and would come back from
-    the decoder as [-56]. The range is the carrier's, so {!SInt8.v} refuses it
-    where the value is built and every encode path takes only values the byte
-    holds. *)
-
-val int16 : SInt16.t typ
-(** Signed 16-bit little-endian integer. Holds [-32768] to [32767]: [40000] is
-    not an [int16], even though its low two bytes are legal ones, and would come
-    back from the decoder as [-25536]. The range is the carrier's, so
-    {!SInt16.v} refuses it where the value is built and every encode path takes
-    only values the field holds. *)
-
-val int16be : SInt16.t typ
-(** Signed 16-bit big-endian integer. Same range and same carrier as {!int16}.
+(** [uint8] is an unsigned 8-bit integer, [0] to [255], carried as a {!UInt8.t}.
 *)
 
-val int32 : SInt32.t typ
-(** Signed 32-bit little-endian integer. Encodes [-2{^31}] to [2{^31} - 1], and
-    carries the value as a {!SInt32.t} so the whole range survives on a target
+val uint16 : UInt16.t typ
+(** [uint16] is an unsigned 16-bit little-endian integer, [0] to [65535],
+    carried as a {!UInt16.t}. *)
+
+val uint16be : UInt16.t typ
+(** [uint16be] is {!uint16} big-endian. *)
+
+val uint32 : UInt32.t typ
+(** [uint32] is an unsigned 32-bit little-endian integer, [0] to [2{^32} - 1],
+    carried as a {!UInt32.t}, which holds a word with bit 31 set on a target
     whose native [int] is narrower than the field. *)
 
+val uint32be : UInt32.t typ
+(** [uint32be] is {!uint32} big-endian. *)
+
+val uint64 : UInt64.t typ
+(** [uint64] is an unsigned 64-bit little-endian integer, carried as a
+    {!UInt64.t}: the eight bytes exactly, so no value is out of range. *)
+
+val uint64be : UInt64.t typ
+(** [uint64be] is {!uint64} big-endian. *)
+
+val int8 : SInt8.t typ
+(** [int8] is a signed 8-bit two's-complement integer, [-128] to [127], carried
+    as a {!SInt8.t}. *)
+
+val int16 : SInt16.t typ
+(** [int16] is a signed 16-bit little-endian integer, [-32768] to [32767],
+    carried as a {!SInt16.t}. *)
+
+val int16be : SInt16.t typ
+(** [int16be] is {!int16} big-endian. *)
+
+val int32 : SInt32.t typ
+(** [int32] is a signed 32-bit little-endian integer, [-2{^31}] to [2{^31} - 1],
+    carried as a {!SInt32.t}, which holds the whole range on a target whose
+    native [int] is narrower than the field. *)
+
 val int32be : SInt32.t typ
-(** [int32be] is a signed 32-bit big-endian integer, returned as an OCaml
-    integer. *)
+(** [int32be] is {!int32} big-endian. *)
 
 val int64 : int64 typ
-(** Signed 64-bit little-endian integer. Like {!uint64}, the representation is
-    exactly the eight bytes written, so no value is out of range. *)
+(** [int64] is a signed 64-bit little-endian integer: the eight bytes exactly,
+    so no value is out of range. *)
 
 val int64be : int64 typ
-(** Signed 64-bit big-endian integer. *)
+(** [int64be] is {!int64} big-endian. *)
 
 val float32 : float typ
 (** [float32] is an IEEE 754 binary32 little-endian, widened to OCaml [float] by
@@ -752,13 +752,19 @@ val is_finite : float Field.t -> bool expr
     field's exponent (against [0x7F80_0000] for binary32 and
     [0x7FF0_0000_0000_0000] for binary64); the same expression is emitted into
     the 3D output, so wire's OCaml decoder and EverParse's verified C decoder
-    reject the same set of inputs. *)
+    reject the same set of inputs.
+
+    Raises [Invalid_argument] naming [f] if [f] is not a {!float32} or a
+    {!float64} field (a mapped float, say). *)
 
 val is_nan : float Field.t -> bool expr
 (** [is_nan f] holds iff [f] decodes to a NaN bit pattern (exponent all-ones AND
-    mantissa non-zero). *)
+    mantissa non-zero).
 
-val uint : ?endian:endian -> int -> Optint.Int63.t typ
+    Raises [Invalid_argument] naming [f] if [f] is not a {!float32} or a
+    {!float64} field. *)
+
+val uint : ?endian:endian -> int -> UInt63.t typ
 (** [uint size] is an unsigned integer occupying [size] bytes (1-7) with the
     given byte order (default {!Big}). Decodes to an [Optint.Int63.t]: a 7-byte
     value needs 56 bits, which does not fit an int on a narrow-int target
@@ -768,7 +774,7 @@ val uint : ?endian:endian -> int -> Optint.Int63.t typ
     rather than dropping its high bytes: the truncated result is itself a legal
     [size]-byte number, so nothing downstream could tell the two apart. *)
 
-val uint_var : ?endian:endian -> int expr -> Optint.Int63.t typ
+val uint_var : ?endian:endian -> int expr -> UInt63.t typ
 (** [uint_var size] is like {!uint}, with a dynamic size expression for
     parameter-driven widths. *)
 
@@ -821,14 +827,15 @@ val empty : unit typ
 (** [empty] is a description carrying no bytes and producing [()]. *)
 
 val all_bytes : string typ
-(** All remaining bytes of the enclosing sequential description as a string.
+(** [all_bytes] is all remaining bytes of the enclosing sequential description
+    as a string.
 
     This is mainly useful as the final field of a struct or record-shaped
     layout. *)
 
 val all_zeros : string typ
-(** All remaining bytes of the enclosing sequential description, requiring each
-    of them to be zero.
+(** [all_zeros] is all remaining bytes of the enclosing sequential description,
+    requiring each of them to be zero.
 
     This is mainly useful as the final field of a struct or record-shaped
     layout. Encoding a value with a non-zero byte raises [Invalid_argument]:
@@ -859,16 +866,6 @@ val zeroterm_at_most : size:int expr -> string typ
     see [EverParse3d.Prelude.fsti]. Raises [Invalid_argument] on a literal
     [size] that is negative or more than a buffer can hold. *)
 
-(** Builder for sequence accumulation (Jsont-style). *)
-type ('elt, 'seq) seq_map = ('elt, 'seq) Types.seq_map =
-  | Seq_map : {
-      empty : 'b;
-      add : 'b -> 'elt -> 'b;
-      finish : 'b -> 'seq;
-      iter : ('elt -> unit) -> 'seq -> unit;
-    }
-      -> ('elt, 'seq) seq_map
-
 val array : len:int expr -> 'a typ -> 'a list typ
 (** [array ~len t] parses exactly [len] elements of type [t], where [len] is an
     element count, not a byte size. It projects to 3D only when [t] has a fixed
@@ -880,12 +877,12 @@ val array : len:int expr -> 'a typ -> 'a list typ
     take more bytes than a buffer can hold. *)
 
 val array_seq : ('a, 'seq) seq_map -> len:int expr -> 'a typ -> 'seq typ
-(** Like {!array} but accumulates into a custom sequence via a {!type-seq_map}.
-    Encoding enforces the same exact cardinality, and a literal [len] raises as
-    for {!array}. *)
+(** [array_seq seq ~len t] is {!array} accumulating into a custom sequence via a
+    {!type-seq_map}. Encoding enforces the same exact cardinality, and a literal
+    [len] raises as for {!array}. *)
 
 val byte_array : size:int expr -> string typ
-(** Fixed-size byte sequence copied as a string.
+(** [byte_array ~size] is a byte sequence of [size] bytes, copied as a string.
 
     Encoding raises [Invalid_argument] unless the string is exactly [size]
     bytes: the field is an exact byte span, so a shorter or longer value is a
@@ -924,10 +921,11 @@ val byte_array_where :
     {!val-sizeof_this} is [1]. *)
 
 val byte_slice : size:int expr -> Bytesrw.Bytes.Slice.t typ
-(** Fixed-size byte sequence exposed as a zero-copy slice of the decoded bytes.
-    Encoding raises [Invalid_argument] unless the slice is exactly [size] bytes,
-    as for {!byte_array}. Raises [Invalid_argument] on a literal [size] that is
-    negative or more than a buffer can hold. *)
+(** [byte_slice ~size] is a byte sequence of [size] bytes exposed as a zero-copy
+    slice of the decoded bytes. Encoding raises [Invalid_argument] unless the
+    slice is exactly [size] bytes, as for {!byte_array}. Raises
+    [Invalid_argument] on a literal [size] that is negative or more than a
+    buffer can hold. *)
 
 val rest_bytes : (_, _) Param.t -> string typ
 (** [rest_bytes total] is the trailing payload of a record whose total decoded
@@ -989,15 +987,14 @@ val variants : string -> (string * 'a) list -> 'b typ -> 'a typ
 
     [base] may be any integer-valued description, as for {!enum}. *)
 
-type ('a, 'k) case_def = ('a, 'k) Types.case_def
-
 val case :
   ?index:'k ->
   'w typ ->
   inject:('w -> 'a) ->
   project:('a -> 'w option) ->
   ('a, 'k) case_def
-(** Tagged branch of a casetype. *)
+(** [case ?index t ~inject ~project] is the branch of a {!casetype} or a
+    {!Field.union} for the tag [index], of type [t]. *)
 
 val default :
   'w typ ->
@@ -1092,12 +1089,12 @@ module Codec : sig
 
       Raises [Invalid_argument], naming the shape and the reason, on a shape no
       verified backend can express (the EverParse limits of
-      [docs/projection.md]); on a repeated field or parameter name; on a
-      constraint or action that reads a field after its own, or a constraint on
-      a field EverParse does not refine; on a size expression that refers to a
-      field it cannot see, a bitfield after a variable-size field, or fixed
-      fields that add up to more than a buffer can hold; and on a path ([( / )])
-      in [fields]. *)
+      {{:https://github.com/parsimoni-labs/ocaml-wire/blob/main/docs/projection.md#what-3d-cannot-express}docs/projection.md});
+      on a repeated field or parameter name; on a constraint or action that
+      reads a field after its own, or a constraint on a field EverParse does not
+      refine; on a size expression that refers to a field it cannot see, a
+      bitfield after a variable-size field, or fixed fields that add up to more
+      than a buffer can hold; and on a path ([( / )]) in [fields]. *)
 
   (** {2:layers Layers}
 
@@ -1215,10 +1212,11 @@ module Codec : sig
       such as a length field [buf] cuts. It does not check that the record fits
       in [buf]. Raises [Invalid_argument] as {!decode} does. *)
 
-  val pp_value : 'r t -> 'r Fmt.t
-  (** [pp_value c] formats a record of [c] field by field: an integer-valued
-      field as [name = value], the others not at all. Raises [Invalid_argument]
-      on a codec with input parameters, which it has no environment to bind. *)
+  val pp : 'r t -> 'r Fmt.t
+  (** [pp c] formats a record of [c] field by field: an integer-valued field as
+      [name = value], the others not at all. A record {!encode} refuses, or one
+      of a codec with input parameters, which [pp] has no environment to bind,
+      prints the reason in place of its fields. *)
 end
 
 (** {1:views Views}
@@ -1235,7 +1233,11 @@ end
     [Wire_ocaml] generates from a codec has the same steps: its check answers a
     view that holds its buffer, or the codec's error, and each field is a
     function of the view named after it: [Space_packet.apid v] is
-    [View.get v apid]. *)
+    [View.get v apid]. The accessor of a field that holds a record answers its
+    view, as {!View.sub} does, and that of an optional field reads [0] where the
+    field is absent, beside [<field>_present]:
+    {{:https://github.com/parsimoni-labs/ocaml-wire/blob/main/docs/api.md#the-generated-module}docs/api.md}
+    gives each difference and its reason. *)
 
 module View : sig
   (** {1:checks Checks} *)
@@ -1503,7 +1505,8 @@ end
     {!Asn1.codec} makes any ASN.1 type a {!Codec.t}, a DER value nests in a
     binary codec through {!val-codec} and a binary codec nests in DER through
     {!Asn1.containing}. A codec projects to EverParse 3D where 3D expresses it
-    and to everparse-asn1 where it does not; see docs/asn1.md.
+    and to everparse-asn1 where it does not; see
+    {{:https://github.com/parsimoni-labs/ocaml-wire/blob/main/docs/asn1.md}docs/asn1.md}.
 
     [Asn1] is experimental: its API might break in later releases. *)
 
@@ -1852,7 +1855,9 @@ end
     {!Cbor.codec} makes any CBOR type a {!Codec.t}, a CBOR value nests in a
     binary or DER codec through {!val-codec} under {!nested}, and a binary codec
     nests in CBOR through {!Cbor.containing}. A CBOR codec projects to evercddl;
-    see docs/cbor.md. *)
+    see
+    {{:https://github.com/parsimoni-labs/ocaml-wire/blob/main/docs/cbor.md}docs/cbor.md}.
+*)
 
 module Cbor : sig
   type 'a t
@@ -1976,18 +1981,23 @@ module Cbor : sig
 
   (** {1:choices Choices} *)
 
-  type 'a case
+  type 'a alternative
   (** The type for the alternatives of a choice of values ['a]. *)
 
-  val case :
-    string -> 'w t -> inject:('w -> 'a) -> project:('a -> 'w option) -> 'a case
-  (** [case name t ~inject ~project] is the alternative [name] of type [t]. *)
+  val alternative :
+    string ->
+    'w t ->
+    inject:('w -> 'a) ->
+    project:('a -> 'w option) ->
+    'a alternative
+  (** [alternative name t ~inject ~project] is the alternative [name] of type
+      [t]. *)
 
-  val choice : 'a case list -> 'a t
+  val choice : 'a alternative list -> 'a t
   (** [choice cs] is [c1 / c2 / ...] over [cs]; a value matches at most one.
-      Raises [Invalid_argument] on an empty list, a repeated case name, and two
-      cases whose types meet as evercddl decides it: two maps ({!record} or
-      {!assoc}) always meet, and {!any} meets every type. *)
+      Raises [Invalid_argument] on an empty list, a repeated alternative name,
+      and two alternatives whose types meet as evercddl decides it: two maps
+      ({!record} or {!assoc}) always meet, and {!any} meets every type. *)
 
   val nullable : 'a t -> 'a option t
   (** [nullable t] is [t / nil]. Raises [Invalid_argument] if [t] matches [nil].
@@ -2077,7 +2087,6 @@ end
 module Private : sig
   module UInt32 = UInt32
   module Unchecked = Unchecked
-  module UInt63 = UInt63
   module Input_end = Input_end
   module Types = Types
 

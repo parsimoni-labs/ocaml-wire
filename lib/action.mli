@@ -28,8 +28,9 @@ val return_bool : bool Types.expr -> stmt
 val abort : stmt
 (** Abort statement. *)
 
-val if_ : bool Types.expr -> stmt list -> stmt list option -> stmt
-(** Conditional statement. *)
+val if_ : ?else_:stmt list -> bool Types.expr -> stmt list -> stmt
+(** [if_ c t ~else_] runs [t] when [c] holds, else [else_] (default: nothing).
+*)
 
 val var : string -> int Types.expr -> stmt
 (** Local variable binding. *)
