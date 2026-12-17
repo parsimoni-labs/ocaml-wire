@@ -1233,9 +1233,9 @@ end
     [Wire_ocaml] generates from a codec has the same steps: its check answers a
     view that holds its buffer, or the codec's error, and each field is a
     function of the view named after it: [Space_packet.apid v] is
-    [View.get v apid]. The accessor of a field that holds a record answers its
-    view, as {!View.sub} does, and that of an optional field reads [0] where the
-    field is absent, beside [<field>_present]:
+    [View.get v apid], and [sub_<field> v] is the view {!View.sub} answers of
+    the record a field holds. The accessor of an optional field reads [0] where
+    the field is absent, beside [<field>_present]:
     {{:https://github.com/parsimoni-labs/ocaml-wire/blob/main/docs/api.md#the-generated-module}docs/api.md}
     gives each difference and its reason. *)
 

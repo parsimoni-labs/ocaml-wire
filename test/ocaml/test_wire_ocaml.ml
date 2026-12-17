@@ -760,6 +760,13 @@ let test_clash () =
   apart "X and x" (pair "X" uint8 "x" uint8) "x" "x_2";
   apart "a-b and a_b" (pair "a-b" uint8 "a_b" uint8) "a_b" "a_b_2";
   apart "1 and f_1" (pair "1" uint8 "f_1" uint8) "f_1" "f_1_2";
+  (* The view of a record a field [x] holds is [sub_x], which a field of that
+     name would define twice. *)
+  let inner = Codec.v "Inner" Fun.id Codec.[ Field.v "a" uint8 $ Fun.id ] in
+  (match ml (pair "x" (codec inner) "sub_x" uint8) with
+  | _ -> Alcotest.fail "x and sub_x: generated"
+  | exception Invalid_argument m ->
+      Alcotest.(check bool) "x and sub_x: names sub_x" true (contains m "sub_x"));
   (* The keyword escape is injective: a keyword next to its escape is two
      labels. *)
   let src = ml (pair "end" uint8 "end_" uint8) in

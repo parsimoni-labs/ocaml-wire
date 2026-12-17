@@ -73,6 +73,21 @@ val module_of_codec : string -> string
 val member_name : member -> string
 (** [member_name m] is the name of the accessor of [m]. *)
 
+val sub_name : string -> string
+(** [sub_name n] is the accessor of the view of the record the field whose
+    accessor is [n] holds: [sub_ipv4] for [ipv4], whose accessor copies the
+    record. *)
+
+val rust_name : string -> string
+(** [rust_name n] is the Rust spelling of the name [n] lowering gives a field,
+    the field's own name escaped for Rust: the OCaml [method_], the field
+    [method], is [method]. *)
+
+val rust_member : string -> string
+(** [rust_member n] is the Rust method of the accessor named [n]: as
+    {!rust_name}, with the escape for a value of the OCaml module undone, as no
+    value shadows a method. *)
+
 val record_of_sub : t -> sub -> record
 (** [record_of_sub t sub] is the record of [t] the field [sub] holds. *)
 
