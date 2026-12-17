@@ -1,5 +1,8 @@
 open Types
 
+(* As OCaml writes it: 3D has no {!Types.Previous} to print. *)
+let pp_expr = Arith_3d.pp
+
 type _ t =
   | Sum : int expr -> int t
   | Min : int expr -> int t
