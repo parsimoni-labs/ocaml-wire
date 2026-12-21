@@ -241,8 +241,6 @@ let record_values vc =
         fields = List.map (fun (l, (ty, _)) -> (l, ty)) fields;
         pp = true;
         abstract = false;
-        mutable_ = [];
-        same = None;
         doc =
           (if vc.target.rustdoc then
              Fmt.str

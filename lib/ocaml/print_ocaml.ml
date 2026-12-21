@@ -189,6 +189,7 @@ let rec children (e : Ir.t) : Ir.t list =
   | Fail a
   | Return a
   | Get (a, _)
+  | Stack a
   | Lambda (_, a) ->
       [ a ]
   | Guard { win; of_; at; fails = Bool false; ok = in_; _ }
@@ -197,11 +198,7 @@ let rec children (e : Ir.t) : Ir.t list =
       if read win in_ then [ of_; at; in_ ] else [ in_ ]
   | Guard { win; of_; at; len; fails; ok; fail; _ } ->
       opened win of_ ok @ [ at; len; fails; ok; fail ]
-  | Let (_, a, b)
-  | Mut (_, a, b)
-  | Let_tuple (_, a, b)
-  | While (a, b)
-  | Set_field (a, _, b) ->
+  | Let (_, a, b) | Mut (_, a, b) | Let_tuple (_, a, b) | While (a, b) ->
       [ a; b ]
   | Seq l | Tuple l | Make (_, l) | Jump (_, l) | Lane (_, l) -> l
   | Switch (a, cases, d) -> (a :: List.map snd cases) @ [ d ]
@@ -233,6 +230,10 @@ and read (v : Ir.var) (e : Ir.t) =
   | e -> List.exists (read v) (children e)
 
 let rec exists f e = f e || List.exists (exists f) (children e)
+
+(* Whether [e] may answer a value on the stack. *)
+let rec on_stack (e : Ir.t) =
+  match e with Stack _ -> true | e -> List.exists on_stack (children e)
 
 (* The loads and stores of more than a byte in [e] of the windows [ids] or
    of a window at a constant offset in one. *)
@@ -880,7 +881,13 @@ let rec term env ~tail (e : Ir.t) =
   | Call (f, l) -> call env f l
   | Rt (f, l) -> rt_call env f l
   | Extern p -> p
-  | Apply (f, l) -> call env (expr env f) l
+  | Apply (f, l) ->
+      let e = call env (expr env f) l in
+      (* A tail call frees the stack of its caller, so a call that takes a
+         value there is not one. *)
+      if cx.ox && List.exists (fun (_, a) -> on_stack a) l then
+        Fmt.str "(%s [@nontail])" e
+      else e
   | Make (c, l) -> construct env c l
   | Tuple l -> tuple env ~boxed:false l
   | Let_tuple (vs, x, body) ->
@@ -893,18 +900,7 @@ let rec term env ~tail (e : Ir.t) =
       let x = expr env x in
       let x = if x <> "" && x.[0] = '!' then "(" ^ x ^ ")" else x in
       x ^ "." ^ f
-  | Set_field (x, f, v) ->
-      (* The field by its module's path, for a record whose type OCaml
-         infers from the assignment. *)
-      let path =
-        match x with
-        | Var { ty = Named n; _ } -> (
-            match String.rindex_opt n '.' with
-            | Some i -> String.sub n 0 (i + 1)
-            | None -> "")
-        | _ -> ""
-      in
-      Fmt.str "(%s.%s%s <- %s)" (expr env x) path f (expr env v)
+  | Stack e -> if cx.ox then Fmt.str "(stack_ %s)" (expr env e) else expr env e
   | Err { at; field; error } ->
       Fmt.str "{ %s.Error.at = %s; field = [%s]; kind = %s }" rt (expr env at)
         (match field with
@@ -1217,8 +1213,6 @@ and construct env c l =
       | [ x; xs ] -> Fmt.str "(%s :: %s)" (expr env x) (expr env xs)
       | _ -> fail "a cons of %d values" (List.length l))
   | _ when c = "[]" -> "[]"
-  | _ when c = "[||]" ->
-      Fmt.str "[| %s |]" (String.concat "; " (List.map (expr env) l))
   | _ when Option.is_some (constructor c) -> (
       let c, t = Option.get (constructor c) in
       match l with
@@ -1426,13 +1420,12 @@ let unbranded env brands =
 
 (* Whether the parameter [(l, v)] of [f] is printed without its type: the
    visitor of a function the interface does not declare, a function other
-   than [invalid], or one with the views it hands out again, that no mode
-   annotates, whose type OCaml infers from its calls; written out, it spells
-   every output of the fold again. *)
+   than [invalid] that no mode annotates, whose type OCaml infers from its
+   calls; written out, it spells every output of the fold again. *)
 let inferred (f : Ir.fn) ((l : Ir.label), (v : Ir.var)) =
   let local = List.exists (function Ir.Local w -> w.id = v.id | _ -> false) in
   f.doc = None
-  && (match v.ty with Fun _ | Tuple (Fun _ :: _) -> true | _ -> false)
+  && (match v.ty with Fun _ -> true | _ -> false)
   && (match l with Lab "invalid" | Opt "invalid" -> false | _ -> true)
   && v.name <> "invalid"
   && not (local f.attrs)
@@ -1574,20 +1567,16 @@ let type_params ts =
   | [ a ] -> "'" ^ a ^ " "
   | l -> Fmt.str "(%s) " (String.concat ", " (List.map (( ^ ) "'") l))
 
-(* A record's type, equal to the record [same] where the implementation
-   says so; on OxCaml a buffer it holds is [global], so that a view on the
-   stack holds a buffer on the heap. *)
-let record_type cx ~mli ?(mutable_ = []) ?same name fields =
+(* A record's type; on OxCaml a buffer it holds is [global], so that a view
+   on the stack holds a buffer on the heap. *)
+let record_type cx ~mli name fields =
   let field (f, (t : Ir.ty)) =
-    Fmt.str "  %s%s : %s%s;\n"
-      (if List.mem f mutable_ then "mutable " else "")
-      f (ty ~quote:true cx t)
+    Fmt.str "  %s : %s%s;\n" f (ty ~quote:true cx t)
       (if cx.ox && t = Window && not mli then " @@ global" else "")
   in
-  Fmt.str "type %s%s =%s {\n%s}\n"
+  Fmt.str "type %s%s = {\n%s}\n"
     (type_params (List.map snd fields))
     name
-    (match same with Some s when not mli -> " " ^ s ^ " =" | _ -> "")
     (String.concat "" (List.map field fields))
 
 (* A sum type: each constructor with the types it holds. *)
@@ -1625,8 +1614,8 @@ let rec item_ml cx (i : Ir.item) =
   | Type { name; def; _ } ->
       Fmt.str "type %s%s = %s\n\n" (type_params [ def ]) name
         (ty ~quote:true cx def)
-  | Record { name; fields; pp; mutable_; same; _ } ->
-      record_type cx ~mli:false ~mutable_ ?same name fields
+  | Record { name; fields; pp; _ } ->
+      record_type cx ~mli:false name fields
       ^ "\n"
       ^ if pp then record_pp cx.variants name fields else ""
   | Variant { name; cases; _ } -> variant_type cx name cases ^ "\n"
@@ -1740,10 +1729,10 @@ let item_mli cx ~portable ~items (i : Ir.item) =
       Fmt.str "type %s%s%s\n(** %s *)\n\n" (type_params [ def ]) name
         (if abstract then "" else " = " ^ ty ~quote:true cx def)
         doc
-  | Record { name; fields; abstract; mutable_; doc; _ } ->
+  | Record { name; fields; abstract; doc; _ } ->
       (if abstract then
          Fmt.str "type %s%s\n" (type_params (List.map snd fields)) name
-       else record_type cx ~mli:true ~mutable_ name fields)
+       else record_type cx ~mli:true name fields)
       ^ Fmt.str "(** %s *)\n\n" doc
   | Variant { name; cases; doc } ->
       let same = Option.bind items (fun l -> same_variant l name cases) in

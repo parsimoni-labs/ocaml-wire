@@ -17,12 +17,11 @@ type consumer = {
   plan : Plan.t;
   selected : Plan.output list;  (** The outputs its walk binds. *)
   params : (Ir.label * Ir.ty) list;  (** What [f] takes after [acc]. *)
-  args : Lower_check.shared list -> Lower_walk.w -> (Ir.label * Ir.t) list;
-      (** Those values, where the walk accepts, of the views bound there. *)
+  args : Lower_walk.w -> (Ir.label * Ir.t) list;
+      (** Those values, where the walk accepts. *)
   fold : bool;
       (** A fold, whose steps {!Lower_check.fold_steps} writes, rather than a
           reduction. *)
-  views : Lower_check.shared list;  (** The views it hands out again. *)
   call : call;
 }
 (** The consumer of a walk: a fold, or a reduction. *)

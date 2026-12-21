@@ -507,10 +507,14 @@ let children : Ir.t -> Ir.t list = function
   | Load _ ->
       []
   | Op (_, _, a, b) | Cmp (_, _, _, a, b) | And (a, b) | Or (a, b) -> [ a; b ]
-  | Let (_, a, b) | Mut (_, a, b) | Let_tuple (_, a, b) | Set_field (a, _, b) ->
-      [ a; b ]
+  | Let (_, a, b) | Mut (_, a, b) | Let_tuple (_, a, b) -> [ a; b ]
   | Checked (_, _, a, b, c) | If (a, b, c) -> [ a; b; c ]
-  | Not a | Wrap (_, a) | Unwrap (_, a) | Conv { e = a; _ } | Index (_, a) ->
+  | Not a
+  | Wrap (_, a)
+  | Unwrap (_, a)
+  | Conv { e = a; _ }
+  | Index (_, a)
+  | Stack a ->
       [ a ]
   | Get (a, _) | Fail a | Return a | Set (_, a) | Lambda (_, a) -> [ a ]
   | Store { value; _ } -> [ value ]
@@ -846,7 +850,7 @@ and term env ~tail (e : Ir.t) : string =
       Fmt.str "let (%s) = %s in\n%s" (String.concat ", " vs) (block x)
         (term env ~tail b)
   | Get (x, f) -> Fmt.str "(%s).%s" (t x) (ident f)
-  | Set_field _ -> Refusal.refuse ~detail:"Set_field" Ref
+  | Stack e -> t e
   | Err { at; field; error } ->
       Fmt.str "(%s (%s) [%s] %s)" (rt env "Mkerror") (t at)
         (String.concat "; " (List.map (Fmt.str "%S") field))

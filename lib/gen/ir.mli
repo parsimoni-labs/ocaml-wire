@@ -54,7 +54,7 @@ type ty =
   | Fun of (label * ty) list * ty  (** The caller's [f] and [invalid]. *)
   | Local of ty
       (** A parameter of [f] that [f] cannot keep, as OxCaml's [local]: the view
-          of a case a fold hands out again. *)
+          of a case a fold makes on the stack. *)
   | Lanes of int * width  (** A SIMD register of that many lanes. *)
   | Err  (** The codec's error: [Wire_runtime.Error.t]. *)
 
@@ -174,14 +174,14 @@ type t =
   | Extern of string  (** The caller's value at that path: a map. *)
   | Apply of t * (label * t) list  (** The caller's [f], by field path. *)
   | Make of string * t list
-      (** [Ok], [Some], a list's [::] and [[]], an array's [[||]], a record or
-          view of the module. *)
+      (** [Ok], [Some], a list's [::] and [[]], a record or view of the module.
+      *)
   | Tuple of t list  (** Unboxed on OxCaml: [#(acc, next)]. *)
   | Let_tuple of var list * t * t
   | Get of t * string
-  | Set_field of t * string * t
-      (** The mutable field of a view the module hands out again: on OxCaml, the
-          offset of the view of a case a fold passes [f]. *)
+  | Stack of t
+      (** The {!Make} it holds on the stack of its caller: on OxCaml, the view
+          of a case a fold passes [f] and the constructor around it. *)
   | Err of { at : t; field : string list; error : error }
       (** The codec's error, a value. *)
   | Fail of t  (** Leave the walk that names the error with it. *)
@@ -272,11 +272,6 @@ type item =
       abstract : bool;
           (** Its fields hidden by the interface: a view, which only a check
               makes. *)
-      mutable_ : string list;  (** The fields the module assigns. *)
-      same : string option;
-          (** The record of another module it is equal to, in the implementation
-              alone: the views of the cases of a fold on OxCaml, which share the
-              one view it hands out again. *)
       doc : string;
     }
   | Variant of { name : string; cases : (string * ty list) list; doc : string }

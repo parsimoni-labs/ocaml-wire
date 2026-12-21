@@ -568,8 +568,6 @@ let test_call () =
                fields = [ ("off", int_) ];
                pp = false;
                abstract = false;
-               mutable_ = [];
-               same = None;
                doc = "";
              };
            Fn step;
@@ -619,8 +617,6 @@ let test_make () =
                fields = [ ("a", int_); ("type", Bool) ];
                pp = true;
                abstract = false;
-               mutable_ = [];
-               same = None;
                doc = "";
              };
            Fn
@@ -747,8 +743,6 @@ let test_items () =
                fields = [ ("xs", List (Carrier F32)); ("raw", Slice) ];
                pp = true;
                abstract = false;
-               mutable_ = [];
-               same = None;
                doc = "Values.";
              };
            Record
@@ -757,8 +751,6 @@ let test_items () =
                fields = [ ("off", int_) ];
                pp = false;
                abstract = true;
-               mutable_ = [];
-               same = None;
                doc = "A view.";
              };
            Fn (fn ~name:"why" ~params:(pos [ e ]) ~ret:Err (Var e));

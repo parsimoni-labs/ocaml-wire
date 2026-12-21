@@ -214,8 +214,6 @@ let members () =
         fields = [ ("a", Rep Int); ("b", Rep Int) ];
         pp = true;
         abstract = false;
-        mutable_ = [];
-        same = None;
         doc = "";
       };
     fn "min_size" [] (Rep Int) (int 3) ~doc:"";
@@ -348,8 +346,6 @@ let tiny_view =
       fields = [ ("buf", Window); ("off", Rep Int) ];
       pp = false;
       abstract = true;
-      mutable_ = [];
-      same = None;
       doc = "";
     }
 
