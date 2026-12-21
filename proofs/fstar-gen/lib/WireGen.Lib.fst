@@ -173,6 +173,39 @@ let bitfield16_eq (x:U16.t) (lo:U32.t{U32.v lo < 16}) (hi:U32.t{U32.v lo < U32.v
           [SMTPat (EverParse3d.Prelude.StaticHeader.get_bitfield16 x lo hi)]
   = LowParse.BitFields.get_bitfield_eq #16 (U16.v x) (U32.v lo) (U32.v hi)
 
+(* A list in [n] bytes of elements of [n] bytes each, as 3d.exe denotes an
+   optional scalar present (parse_nlist n of its type): the one element
+   its bytes hold. *)
+let fldata_list_one #k #t (p:LP.parser k t) (n:nat) (s:bytes)
+  : Lemma (requires k.LP.parser_kind_subkind == Some LP.ParserStrong /\
+                    k.LP.parser_kind_low == n /\
+                    k.LP.parser_kind_high == Some n /\ n > 0)
+          (ensures LowParse.Spec.FLData.parse_fldata (LowParse.Spec.List.parse_list p) n s ==
+                   (if Seq.length s < n then None
+                    else match (p <: LP.bare_parser t) s with
+                         | None -> None
+                         | Some (v, _) -> Some ([v], n)))
+  = if Seq.length s >= n then begin
+      let b = Seq.slice s 0 n in
+      LP.parser_kind_prop_equiv k p;
+      LowParse.Spec.List.parse_list_eq p b;
+      (match LP.parse p s with
+       | Some _ -> LP.parse_strong_prefix p s b
+       | None -> ());
+      (match LP.parse p b with
+       | Some (_, m) ->
+           LP.parse_strong_prefix p b s;
+           LowParse.Spec.List.parse_list_eq p (Seq.slice b m (Seq.length b))
+       | None -> ())
+    end
+
+(* The list in no byte, as 3d.exe denotes an optional scalar absent: no
+   element. *)
+let fldata_list_none #k #t (p:LP.parser k t) (s:bytes)
+  : Lemma (LowParse.Spec.FLData.parse_fldata (LowParse.Spec.List.parse_list p) 0 s ==
+           Some ([], 0))
+  = LowParse.Spec.List.parse_list_eq p (Seq.slice s 0 0)
+
 (* A byte array of [n] bytes, as 3d.exe denotes it (parse_nlist n of
    UINT8, a list parsed in exactly [n] bytes): it holds exactly when there
    are [n] bytes, and takes them. *)

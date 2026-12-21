@@ -833,6 +833,50 @@ let test_wide_literals () =
       "if not ((((f_g2 / pow2 52) % 2048) <> 2047)) then invalid () else";
     ]
 
+(* A shift right of a word by a constant is the quotient by its power of
+   two, as 3D's [>>] is. *)
+let test_shift_right () =
+  let n = Wire.Field.v "n" Wire.uint32be in
+  let hi = Wire.Expr.(Wire.Field.ref n lsr Wire.int 16) in
+  let c =
+    Wire.Codec.(
+      v "Shift"
+        (fun n body -> (n, body))
+        [ n $ fst; Wire.Field.v "body" (Wire.byte_slice ~size:hi) $ snd ])
+  in
+  let fs = codec_files "Shift" c [ "n" ] in
+  has ~what:"Shift.Flat.fsti"
+    (file "Shift.Flat.fsti" fs)
+    [ "let p2 = 4 + (f_n1 / pow2 16) in" ]
+
+(* An optional integer is the list of none or one of it 3D reads: its
+   bytes are read where its condition holds, which hands out its value,
+   and [None] where it does not. *)
+let test_optional_scalar () =
+  let tag = Wire.Field.v "tag" Wire.uint8 in
+  let c =
+    Wire.Codec.(
+      v "Maybe"
+        (fun tag value -> (tag, value))
+        [
+          tag $ fst;
+          Wire.Field.optional "value"
+            ~present:Wire.Expr.(Wire.Field.ref tag = Wire.int 1)
+            Wire.uint16
+          $ snd;
+        ])
+  in
+  let fs = codec_files "Maybe" c [ "tag"; "value" ] in
+  has ~what:"Maybe.Flat.fsti"
+    (file "Maybe.Flat.fsti" fs)
+    [
+      "let p2 = 1 + (if (f_tag1 = 1) then 2 else 0) in";
+      "let f_value3 = (if (f_tag1 = 1) then le s 1 2 else 0) in";
+      "valid f_tag1 (if (f_tag1 = 1) then Some (f_value3) else None)";
+    ];
+  has ~what:"Maybe.Flat.fst" (file "Maybe.Flat.fst" fs)
+    [ "let nlist_one_uint16 "; "| [x3] -> P.of_u16 x3 | _ -> 0" ]
+
 let suite =
   ( "wire_fstar",
     [
@@ -861,4 +905,6 @@ let suite =
       Alcotest.test_case "walk alone" `Quick test_walk_alone;
       Alcotest.test_case "all bytes" `Quick test_all_bytes;
       Alcotest.test_case "64-bit literals and shifts" `Quick test_wide_literals;
+      Alcotest.test_case "shift right" `Quick test_shift_right;
+      Alcotest.test_case "optional scalar" `Quick test_optional_scalar;
     ] )
