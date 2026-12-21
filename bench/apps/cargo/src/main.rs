@@ -412,7 +412,7 @@ fn chronus_template() -> chronus_gateway::frames::TmFrameHeader {
 // module over the frames, a slot of `CADU_SIZE` bytes each, a refused frame
 // ending it.
 fn frame_loss(buf: &[u8]) -> i64 {
-    match tm_frame::frame_loss(buf, tm_frame::Records::Slots(CADU_SIZE)) {
+    match tm_frame::frame_loss(buf, tm_frame::Records::Slots(CADU_SIZE), None) {
         Ok(lost) | Err((_, lost)) => lost,
     }
 }

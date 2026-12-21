@@ -116,6 +116,7 @@ let rec pp_expr : type a. a expr Fmt.t =
   | If_then_else (c, t, e) ->
       Fmt.pf ppf "((%a) ? %a : %a)" pp_expr c pp_expr t pp_expr e
   | Previous _ -> previous_outside ()
+  | Accumulator _ -> accumulator_outside ()
 
 and pp_typ : type a. a typ Fmt.t =
  fun ppf typ ->
@@ -232,6 +233,7 @@ let rec subst_expr : type a. (string * int expr) list -> a expr -> a expr =
   | Cast (w, x) -> Cast (w, r x)
   | If_then_else (c, a, b) -> If_then_else (r c, r a, r b)
   | Previous (first, a) -> Previous (r first, r a)
+  | Accumulator _ -> e
 
 let pp_stmt env ppf stmt =
   let e a = subst_expr env a in

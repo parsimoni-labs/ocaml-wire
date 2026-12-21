@@ -347,7 +347,8 @@ end
 module Reduce : sig
   type 'a t
   (** The type for reductions over records to a value of type ['a]. Every
-      combiner is associative with an identity, the value of no record. *)
+      combiner but {!fold} is associative with an identity, the value of no
+      record. *)
 
   val sum : int expr -> int t
   (** [sum e] is the sum of [e] over the records, [0] for none. *)
@@ -367,6 +368,22 @@ module Reduce : sig
   val all : bool expr -> bool t
   (** [all e] is [true] if [e] holds for every record, [true] for none. *)
 
+  val fold : init:int -> (int expr -> int expr) -> int t
+  (** [fold ~init f] is [f (... (f (f init) ...)], each [f] over the record it
+      reaches, in the order of the records, and [init] for none: the fold for a
+      value that depends on that order, such as a hash:
+      [fold ~init:basis Expr.(fun acc -> (acc lxor byte) * prime)] is the FNV-1a
+      hash of the field [byte] of each record.
+
+      The running value [acc] wraps modulo [2{^63}], as OCaml's [int] does. The
+      step [f acc] reads it only where that fixes the result modulo [2{^63}]: as
+      an operand of [+], [-], [*], [land], [lor] or [lxor], as the value a [lsl]
+      by a constant from 0 to 61 shifts, or in a branch of an [if_then_else].
+      Raises [Invalid_argument] if [f acc] reads [acc] anywhere else, such as in
+      a comparison or a division. The running value is never read outside [f].
+      {!View.reduce}, and the generated OCaml when it is loaded, raise
+      [Invalid_argument] where [int] is narrower than 63 bits. *)
+
   val pair : 'a t -> 'b t -> ('a * 'b) t
   (** [pair a b] runs [a] and [b] in the same pass. *)
 
@@ -380,7 +397,8 @@ module Reduce : sig
       bitwise operation, a division, a cast or a shift takes non-negative
       values, a left shift a constant distance, and a division or a remainder by
       zero is [0]. {!View.reduce} and the generators raise [Invalid_argument] on
-      any other expression. *)
+      any other expression. The operations {!fold} allows on its running value
+      have no such range. *)
 end
 
 (** {1:fields Fields}
@@ -1347,25 +1365,35 @@ module View : sig
     ?lens:int array ->
     'r Codec.t ->
     'a Reduce.t ->
+    ?off:int ->
+    ?len:int ->
+    ?init:'a ->
     bytes ->
     ('a, Error.t * 'a) result
   (** [reduce c r buf] checks each record of [c] in [buf], as {!val-check} does,
-      and reduces those that pass with [r]. The records lie back to back from
-      offset [0] (default), in the [Bytes.length buf / stride] whole slots of
-      [stride] bytes, or in the frames of [lens.(i)] bytes at [offs.(i)], as for
-      {!fold}; a record in a slot or a frame is checked in its window alone.
-      {!Expr.previous} reads the record before, or its first value for the first
-      record.
+      and reduces those that pass with [r]. The records lie in the [len] bytes
+      at [off] (defaults to all of [buf]), back to back (default) or in the
+      [len / stride] whole slots of [stride] bytes, or they lie in the frames of
+      [lens.(i)] bytes at [offs.(i)], as for {!fold}; a record in a slot or a
+      frame is checked in its window alone. {!Expr.previous} reads the record
+      before, or its first value for the first record.
+
+      [init] is the value the first record is combined with (defaults to the
+      value of [r] over no record). Given the value of an earlier reduction, it
+      goes on from there, as a hash over the packets of many frames does, but
+      for {!Expr.previous}, which starts again from its first value.
 
       A refused record stops the reduction with [Error (e, acc)], where [e] is
       the error {!val-check} answers and [acc] the reduction of the records
-      before it, as {!fold} without [invalid] does.
+      before it, as {!fold} without [invalid] does. Where [buf] does not hold
+      the [len] bytes at [off], [e] is an {!Error.constructor-Unexpected_eof} at
+      [off] and [acc] is [init].
 
       [reduce c r] checks [r] against [c] once, when applied to them. Raises
       [Invalid_argument] for an expression {!Reduce} does not take, a field that
       is not one of [c]'s, if [stride] is not positive, if [offs] and [lens] are
-      not given together or differ in length, if [stride] is given with [offs],
-      and on [env] as {!val-check} does. *)
+      not given together or differ in length, if [stride], [off] or [len] is
+      given with [offs], and on [env] as {!val-check} does. *)
 end
 
 (** {1:backends Verified backends}
@@ -2031,6 +2059,7 @@ module Private : sig
       | Count : bool Types.expr -> int t
       | Any : bool Types.expr -> bool t
       | All : bool Types.expr -> bool t
+      | Fold : { init : int; id : int; step : int Types.expr } -> int t
       | Pair : 'a t * 'b t -> ('a * 'b) t
 
     val v : 'a Reduce.t -> 'a t
@@ -2055,6 +2084,10 @@ module Private : sig
     val int_range :
       field:(string -> (int * int) option) -> int Types.expr -> int * int
     (** [int_range ~field e] is the range of the values of [e]. *)
+
+    val accumulates : 'a Types.expr -> bool
+    (** [accumulates e] is [true] iff [e] reads the running value of a
+        {!constructor-Fold}. *)
 
     val reads : 'a t -> string list
     (** [reads r] is the fields [r] reads, each once, in order. *)

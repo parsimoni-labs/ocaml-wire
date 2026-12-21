@@ -30,7 +30,7 @@ let lets binds body =
 
 (* {1 The leaves of a reduction} *)
 
-type kind = Sum | Min | Max | Count | Any | All
+type kind = Sum | Min | Max | Count | Any | All | Fold of int  (** [init]. *)
 
 type leaf = {
   kind : kind;
@@ -45,30 +45,44 @@ let rec leaves : type a. a R.t -> leaf list = function
   | R.Count e -> [ { kind = Count; value = None; cond = Some e } ]
   | R.Any e -> [ { kind = Any; value = None; cond = Some e } ]
   | R.All e -> [ { kind = All; value = None; cond = Some e } ]
+  | R.Fold { init; step; _ } ->
+      [ { kind = Fold init; value = Some step; cond = None } ]
   | R.Pair (a, b) -> leaves a @ leaves b
 
+let folds (red : Parts.reduce) =
+  let (R r) = red.reduction in
+  List.exists
+    (fun l -> match l.kind with Fold _ -> true | _ -> false)
+    (leaves r)
+
 let rec ty : type a. a R.t -> Ir.ty = function
-  | R.Sum _ | R.Min _ | R.Max _ | R.Count _ -> Rep Int
+  | R.Sum _ | R.Min _ | R.Max _ | R.Count _ | R.Fold _ -> Rep Int
   | R.Any _ | R.All _ -> Bool
   | R.Pair (a, b) -> Tuple [ ty a; ty b ]
 
-(* How the accumulator of [l] is held. A sum wraps modulo [2^63] as OCaml's
-   [int] does: Rust adds it in a wrapping word, whose low 63 bits are the
-   answer. *)
+(* How the accumulator of [l] is held. A sum, a count and a fold wrap modulo
+   [2^63] as OCaml's [int] does: Rust computes them in a wrapping word, whose
+   low 63 bits are the answer. OxCaml holds a fold in an untagged word, so that
+   no operation tags the value. *)
 let acc_rep (t : Target.t) l : Ir.rep =
-  match l.kind with Sum when not t.fused -> t.wide | _ -> Int
+  match l.kind with
+  | (Sum | Count) when not t.fused -> t.wide
+  | Fold _ when t.inlines_closures -> t.wide
+  | _ -> Int
 
 let leaf_ty t l : Ir.ty =
   match l.kind with
-  | Sum | Min | Max | Count -> Rep (acc_rep t l)
+  | Sum | Min | Max | Count | Fold _ -> Rep (acc_rep t l)
   | Any | All -> Bool
 
 let conv ~from ~into (e : Ir.t) : Ir.t =
   if from = into then e else Conv { from; into; sign = Signed; e }
 
-let identity t l : Ir.t =
+(* The value of [l] over no record, an [int] or a [bool]. *)
+let identity l : Ir.t =
   match l.kind with
-  | Sum | Count -> Int (acc_rep t l, 0L)
+  | Sum | Count -> int 0
+  | Fold init -> int init
   | Min -> max_int
   | Max -> min_int
   | Any -> Bool false
@@ -163,6 +177,33 @@ and bool_ ~var ~prev k (e : bool T.expr) : Ir.t =
   | T.Not x -> Not (b x)
   | T.Ref _ -> .
 
+(* The step [e] of a fold whose running value is [acc], held in [rep]: the
+   operations on the running value in [rep], the parts that read none of it in
+   [int]s. *)
+let rec wrapping ~rep ~acc ~var ~prev k (e : int T.expr) : Ir.t =
+  let r = wrapping ~rep ~acc ~var ~prev k in
+  let bin o a b : Ir.t =
+    let a = r a in
+    Op (rep, o, a, r b)
+  in
+  match e with
+  | T.Accumulator _ -> acc
+  | T.Int n -> Int (rep, Int64.of_int n)
+  | e when not (R.accumulates e) ->
+      conv ~from:Int ~into:rep (int_ ~var ~prev k e)
+  | T.Add (a, b) -> bin Add a b
+  | T.Sub (a, b) -> bin Sub a b
+  | T.Mul (a, b) -> bin Mul a b
+  | T.Land (a, b) -> bin And a b
+  | T.Lor (a, b) -> bin Or a b
+  | T.Lxor (a, b) -> bin Xor a b
+  | T.Lsl (a, T.Int n) -> Op (rep, Shl, r a, int n)
+  | T.If_then_else (c, a, b) ->
+      let c = bool_ ~var ~prev k c in
+      let a = r a in
+      If (c, a, r b)
+  | _ -> invalid_arg "Lower_reduce: the fold reads its running value elsewhere"
+
 (* {1 One record}
 
    The accumulators and carries of a reduction, and what one record does to
@@ -207,7 +248,14 @@ let record s ~var : Ir.t list =
         Let
           (v, int_ ~var ~prev k e, If (cmp c (Var v) acc, Set (a, Var v), unit))
     | Count, _, Some c ->
-        If (bool_ ~var ~prev k c, Set (a, op Add acc (int 1)), unit)
+        let rep = acc_rep s.target l in
+        If
+          ( bool_ ~var ~prev k c,
+            Set (a, Op (rep, Add, acc, Int (rep, 1L))),
+            unit )
+    | Fold _, Some e, _ ->
+        let rep = acc_rep s.target l in
+        Set (a, wrapping ~rep ~acc ~var ~prev k e)
     | Any, _, Some c -> If (bool_ ~var ~prev k c, Set (a, Bool true), unit)
     | All, _, Some c ->
         If (Not (bool_ ~var ~prev k c), Set (a, Bool false), unit)
@@ -226,8 +274,54 @@ let record s ~var : Ir.t list =
         (Seq (List.map2 (fun p (n, _) -> Ir.Set (p, Var n)) s.carries nexts));
     ]
 
-(* [body] with the accumulators and carries bound to their first values. *)
-let with_state s body =
+(* The leaves of the value [x] of [r], each bound to a variable named as its
+   accumulator, then [k] of them. *)
+let destruct r x ~k =
+  let rec go : type a. a R.t -> Ir.var -> k:(Ir.var list -> Ir.t) -> Ir.t =
+   fun r x ~k ->
+    match r with
+    | R.Pair (a, b) ->
+        let xa = Ir.var "a" (ty a) and xb = Ir.var "b" (ty b) in
+        Match
+          ( Var x,
+            [
+              ( "",
+                [ xa; xb ],
+                go a xa ~k:(fun xs -> go b xb ~k:(fun ys -> k (xs @ ys))) );
+            ] )
+    | _ -> k [ x ]
+  in
+  go r x ~k
+
+(* [k] of the first values of the accumulators of [r], from [init], the
+   caller's value of [r] where it gives one. *)
+let starts r s ~(init : Ir.var) ~k : Ir.t =
+  let tuple = function [ x ] -> x | xs -> Ir.Tuple xs in
+  let x = Ir.var "init" (ty r) in
+  let first : Ir.t =
+    Match
+      ( Var init,
+        [
+          ( "Some",
+            [ x ],
+            destruct r x ~k:(fun xs -> tuple (List.map (fun v -> Ir.Var v) xs))
+          );
+          ("None", [], tuple (List.map identity s.leaves));
+        ] )
+  in
+  match
+    List.map
+      (fun (a : Ir.var) ->
+        Ir.var ("init_" ^ a.name)
+          (match a.ty with Rep _ -> Rep Int | ty -> ty))
+      s.accs
+  with
+  | [ v ] -> Let (v, first, k [ v ])
+  | vs -> Let_tuple (vs, first, k vs)
+
+(* [body] with the accumulators bound to [inits] and the carries to their
+   first values. *)
+let with_state s ~inits body =
   let none _ = invalid_arg "Lower_reduce: a first value reads a field" in
   let body =
     List.fold_right2
@@ -236,8 +330,12 @@ let with_state s body =
       s.carries s.lags body
   in
   List.fold_right2
-    (fun a l body -> Ir.Mut (a, identity s.target l, body))
-    s.accs s.leaves body
+    (fun (a : Ir.var) (i : Ir.var) body ->
+      let first : Ir.t =
+        match a.ty with Rep into -> conv ~from:Int ~into (Var i) | _ -> Var i
+      in
+      Ir.Mut (a, first, body))
+    s.accs inits body
 
 (* {1 The step in place}
 
@@ -537,6 +635,8 @@ let lane_leaves g leaves =
       | Sum, Some e, _ ->
           need (l.bits = 32);
           (Sum, value e, false)
+      (* Its value depends on the order of the records. *)
+      | Fold _, _, _ -> raise No_lanes
       | ((Min | Max) as k), Some e, _ -> (k, value e, false)
       | k, _, Some c ->
           let m, neg = lane_cond g c in
@@ -581,9 +681,10 @@ let lane_state ~bits fields ~range =
 let lane_init l = function
   | Min -> if l.bits = 8 then 0xFF else 0x7FFF_FFFF
   | Sum | Max | Count | Any | All -> 0
+  | Fold _ -> raise No_lanes
 
 (* The loop over the first whole groups of [n] slots of [stride] bytes from
-   offset 0 of [buf], which reduces them into the accumulators and carries
+   offset [from] of [buf], which reduces them into the accumulators and carries
    of [s], then [k first] with [first] the records they hold. *)
 type loop = {
   l : lanes;
@@ -614,6 +715,7 @@ let group_body lp ~buf ~stride ~off ~step ~accs ~lvars ~pvs ~last ~k : Ir.t =
     (* [any e]: some lane of [e]; [all e]: no lane of [not e]. *)
     | Any, false | All, true -> up Or v
     | Any, true | All, false -> up Or (lnot g v)
+    | Fold _, _ -> raise No_lanes
   in
   let accs = List.map2 acc accs values in
   let updates =
@@ -670,6 +772,7 @@ let combine lp ~start ~stop ~(s : state) ~accs : Ir.t =
     | Max, _ -> Set (r, op Max (Var r) (lanes Max a))
     | Any, _ -> If (some, Set (r, Bool true), unit)
     | All, _ -> If (some, Set (r, Bool false), unit)
+    | Fold _, _ -> raise No_lanes
   in
   let stmts =
     List.map2 (fun (r, a) p -> one r a p) (List.combine s.accs accs) lp.probe
@@ -746,9 +849,9 @@ let lane_consts l =
       Int.compare a.id b.id)
   |> List.map (fun (v, n) -> (v, Ir.Lane (Splat, [ int n ])))
 
-(* The loop of [lp] over the [n] slots of [stride] bytes of [buf], then
-   [k first]. *)
-let lanes_loop lp ~buf ~stride ~n ~(s : state) ~k : Ir.t =
+(* The loop of [lp] over the [n] slots of [stride] bytes of [buf] from offset
+   [from], then [k first]. *)
+let lanes_loop lp ~buf ~from ~stride ~n ~(s : state) ~k : Ir.t =
   (* Each loop binds constants of its own. *)
   let lp = { lp with l = { lp.l with consts = Hashtbl.create 8 } } in
   let l = lp.l in
@@ -793,7 +896,7 @@ let lanes_loop lp ~buf ~stride ~n ~(s : state) ~k : Ir.t =
             Mut
               ( v.gv,
                 int 0,
-                Mut (v.off, int 0, Let (v.step, op Mul (int g) stride, loop)) )
+                Mut (v.off, from, Let (v.step, op Mul (int g) stride, loop)) )
           )))
 
 (* The lanes of [bits] bits of [r] over [fields], or [No_lanes]. A group is
@@ -830,9 +933,10 @@ let lanes r fields ~range =
 let doc name =
   Fmt.str
     "[%s buf] is [Wire.View.reduce] of the module's codec and of the reduction \
-     [%s] was generated from: the records lie back to back from offset [0], in \
-     the whole slots of [stride] bytes, or in the frames of [lens.(i)] bytes \
-     at [offs.(i)]; a refused record stops it with [Error (e, acc)]. Raises \
+     [%s] was generated from, starting at [init]: the records lie in the [len] \
+     bytes at [off] (defaults to all of [buf]), back to back or in the whole \
+     slots of [stride] bytes, or in the frames of [lens.(i)] bytes at \
+     [offs.(i)]; a refused record stops it with [Error (e, acc)]. Raises \
      [Invalid_argument] as [Wire.View.reduce] does."
     name name
 
@@ -840,6 +944,9 @@ type ocaml = {
   fold : string;  (** The reduction's name in messages. *)
   step : string;  (** Its walks' name. *)
   buf : Ir.var;
+  off : Ir.var;  (** The region that holds the records back to back, *)
+  len : Ir.var;  (** or in slots. *)
+  min_size : int;  (** The fewest bytes a record takes. *)
   f : Ir.var;
   ok : Ir.t;
   error : Ir.t -> Ir.t;
@@ -866,31 +973,30 @@ let walk o walk args ~refused ~after : Ir.t =
     ]
 
 let slot_error o stride =
-  call "slot_error" [ (Pos, Var o.buf); (Lab "stride", stride) ]
+  call "slot_error"
+    [ (Pos, Var o.buf); (Lab "off", Var o.off); (Lab "stride", stride) ]
 
 let window_error o at len =
   call "window_error" [ (Pos, Var o.buf); (Pos, at); (Pos, len) ]
 
-(* [Ok] where the records of [size] bytes fill the buffer, the error of the
+(* [Ok] where the records of [size] bytes fill the region, the error of the
    bytes left after them otherwise. *)
 let whole o ~size before : Ir.t =
-  let length = Ir.var "length" (Rep Int) and whole = Ir.var "whole" (Rep Int) in
+  let whole = Ir.var "whole" (Rep Int) in
   Let
-    ( length,
-      Length o.buf,
-      Let
-        ( whole,
-          op Mul (op Div (Var length) (int size)) (int size),
-          Seq
-            [
-              before (Ir.Var whole);
-              If
-                ( cmp Eq (Var whole) (Var length),
-                  o.ok,
-                  o.error
-                    (window_error o (Var whole)
-                       (op Sub (Var length) (Var whole))) );
-            ] ) )
+    ( whole,
+      op Mul (op Div (Var o.len) (int size)) (int size),
+      Seq
+        [
+          before (Ir.Var whole);
+          If
+            ( cmp Eq (Var whole) (Var o.len),
+              o.ok,
+              o.error
+                (window_error o
+                   (op Add (Var o.off) (Var whole))
+                   (op Sub (Var o.len) (Var whole))) );
+        ] )
 
 (* The records back to back, of [size] bytes or of any. *)
 let back o ~size : Ir.t =
@@ -901,6 +1007,7 @@ let back o ~size : Ir.t =
           call (o.step ^ "_back")
             [
               (Pos, Var o.buf);
+              (Lab "off", Var o.off);
               (Lab "whole", whole);
               (Lab "init", unit);
               (Lab "f", Var o.f);
@@ -909,6 +1016,7 @@ let back o ~size : Ir.t =
   | None ->
       let refused = Ir.var "refused" (Ref (Rep Int)) in
       let at = Ir.Get (Var refused, "contents") in
+      let stop = op Add (Var o.off) (Var o.len) in
       Mut
         ( refused,
           int (-1),
@@ -917,6 +1025,8 @@ let back o ~size : Ir.t =
               call (o.step ^ "_seq")
                 [
                   (Pos, Var o.buf);
+                  (Lab "off", Var o.off);
+                  (Lab "stop", stop);
                   (Lab "refused", Var refused);
                   (Lab "init", unit);
                   (Lab "f", Var o.f);
@@ -924,7 +1034,7 @@ let back o ~size : Ir.t =
               If
                 ( cmp Lt at (int 0),
                   o.ok,
-                  o.error (window_error o at (op Sub (Length o.buf) at)) );
+                  o.error (window_error o at (op Sub stop at)) );
             ] )
 
 (* Every whole slot of [stride] bytes. *)
@@ -932,9 +1042,9 @@ let all_slots o ~stride =
   let len = Ir.var "len" (Rep Int) in
   Ir.Let
     ( len,
-      op Mul (op Div (Length o.buf) stride) stride,
+      op Mul (op Div (Var o.len) stride) stride,
       walk o "frames"
-        [ (Pos, int 0); (Pos, Var len); (Lab "stride", stride) ]
+        [ (Pos, Var o.off); (Pos, Var len); (Lab "stride", stride) ]
         ~refused:(slot_error o stride) ~after:o.ok )
 
 (* The slots of [stride] bytes through the lanes [lp], then the walk of the
@@ -944,64 +1054,125 @@ let through_lanes o lp ~s ~stride ~after =
   let n = Ir.var "n" (Rep Int) in
   Ir.Let
     ( n,
-      op Div (Length o.buf) stride,
-      lanes_loop lp ~buf:o.buf ~stride ~n:(Var n) ~s ~k:(fun first ->
+      op Div (Var o.len) stride,
+      lanes_loop lp ~buf:o.buf ~from:(Var o.off) ~stride ~n:(Var n) ~s
+        ~k:(fun first ->
           walk o "frames"
             [
-              (Pos, op Mul (Var first) stride);
+              (Pos, op Add (Var o.off) (op Mul (Var first) stride));
               (Pos, op Mul (op Sub (Var n) (Var first)) stride);
               (Lab "stride", stride);
             ]
             ~refused:(slot_error o stride) ~after) )
 
-(* The cases of [?stride], [?offs] and [?lens]. *)
+(* [body] with the region bound from [?off] and [?len], or the error of a
+   region [buf] does not hold. *)
+let region o ~off_o ~len_o body : Ir.t =
+  let given (v : Ir.var) ~default : Ir.t =
+    let x = Ir.var v.name (Rep Int) in
+    Match (Var v, [ ("Some", [ x ], Var x); ("None", [], default) ])
+  in
+  let off = Ir.Var o.off and len = Ir.Var o.len in
+  let length = Ir.Length o.buf in
+  let held : Ir.t =
+    And
+      ( And (cmp Ge off (int 0), cmp Ge len (int 0)),
+        cmp Le len (op Sub length off) )
+  in
+  let got : Ir.t =
+    If (Or (cmp Lt off (int 0), cmp Gt off length), int 0, op Sub length off)
+  in
+  let eof : Ir.t =
+    Err { at = off; field = []; error = Eof { expected = int o.min_size; got } }
+  in
+  Let
+    ( o.off,
+      given off_o ~default:(int 0),
+      Let
+        ( o.len,
+          given len_o ~default:(op Sub (Length o.buf) off),
+          If (held, body, o.error eof) ) )
+
+(* The cases of [?stride], [?offs], [?lens], [?off] and [?len]. *)
+(* The arms of a match on an option, and the match. *)
+let some x = ("Some", [ x ])
+let none = ("None", [])
+
+let any (v : Ir.var) =
+  match v.ty with
+  | Option t -> some (Ir.var "x" t)
+  | _ -> invalid_arg "Lower_reduce.any: not an option"
+
+let on v arms = Ir.Match (Var v, List.map (fun ((c, vs), e) -> (c, vs, e)) arms)
+
+(* Nothing where [?stride], [stride_o], is absent or positive. *)
+let positive o stride_o =
+  let s = Ir.var "x" (Rep Int) in
+  on stride_o
+    [
+      ( some s,
+        If
+          ( cmp Le (Var s) (int 0),
+            Invalid_arg (o.fold ^ ": ~stride is not positive"),
+            unit ) );
+      (none, unit);
+    ]
+
+(* [frames], or [Invalid_argument] where [?off] or [?len] is given. *)
+let unplaced o ~off_o ~len_o frames =
+  let placed = Ir.Invalid_arg (o.fold ^ ": ~off or ~len with ~offs") in
+  on off_o
+    [
+      (any off_o, placed);
+      (none, on len_o [ (any len_o, placed); (none, frames) ]);
+    ]
+
 let dispatch o ~back ~slots ~frames =
   let stride_o = Ir.var "stride" (Option (Rep Int))
   and offs_o = Ir.var "offs" (Option (Array (Rep Int)))
-  and lens_o = Ir.var "lens" (Option (Array (Rep Int))) in
+  and lens_o = Ir.var "lens" (Option (Array (Rep Int)))
+  and off_o = Ir.var "off" (Option (Rep Int))
+  and len_o = Ir.var "len" (Option (Rep Int)) in
   let stride = Ir.var "stride" (Rep Int) in
   let offs = Ir.var "offs" (Array (Rep Int))
   and lens = Ir.var "lens" (Array (Rep Int)) in
   let both = Ir.Invalid_arg (o.fold ^ ": ~stride with ~offs and ~lens") in
   let alone = Ir.Invalid_arg (o.fold ^ ": ~offs without ~lens") in
-  let some x = ("Some", [ x ]) and none = ("None", []) in
-  let any (v : Ir.var) =
-    match v.ty with
-    | Option t -> some (Ir.var "x" t)
-    | _ -> invalid_arg "Lower_reduce.dispatch: not an option"
-  in
-  let on v arms =
-    Ir.Match (Var v, List.map (fun ((c, vs), e) -> (c, vs, e)) arms)
-  in
-  let slots =
+  let frames offs lens = unplaced o ~off_o ~len_o (frames offs lens) in
+  (* [?off] and [?len] are bound once, around the two placements that read
+     them. *)
+  let placed_in_region =
     Ir.Seq
       [
-        If
-          ( cmp Le (Var stride) (int 0),
-            Invalid_arg (o.fold ^ ": ~stride is not positive"),
-            unit );
-        slots (Ir.Var stride);
+        positive o stride_o;
+        region o ~off_o ~len_o
+          (on stride_o [ (some stride, slots (Ir.Var stride)); (none, back) ]);
       ]
   in
   let body =
-    on stride_o
+    on offs_o
       [
-        ( some stride,
-          on offs_o
+        ( some offs,
+          on stride_o
             [
-              (any offs_o, both);
-              (none, on lens_o [ (any lens_o, both); (none, slots) ]);
+              (any stride_o, both);
+              (none, on lens_o [ (some lens, frames offs lens); (none, alone) ]);
             ] );
         ( none,
-          on offs_o
+          on lens_o
             [
-              ( some offs,
-                on lens_o [ (some lens, frames offs lens); (none, alone) ] );
-              (none, on lens_o [ (any lens_o, alone); (none, back) ]);
+              (any lens_o, on stride_o [ (any stride_o, both); (none, alone) ]);
+              (none, placed_in_region);
             ] );
       ]
   in
-  ( [ (Ir.Opt "stride", stride_o); (Opt "offs", offs_o); (Opt "lens", lens_o) ],
+  ( [
+      (Ir.Opt "stride", stride_o);
+      (Opt "offs", offs_o);
+      (Opt "lens", lens_o);
+      (Opt "off", off_o);
+      (Opt "len", len_o);
+    ],
     body )
 
 (* The records back to back and in slots, through the lanes [lp] where
@@ -1013,7 +1184,7 @@ let places o lp ~size ~s =
       let stride = int size in
       let back =
         Ir.If
-          ( cmp Lt (Length o.buf) (int (count lp.l * size)),
+          ( cmp Lt (Var o.len) (int (count lp.l * size)),
             back o ~size:(Some size),
             whole o ~size (fun _ -> through_lanes o lp ~s ~stride ~after:unit)
           )
@@ -1036,17 +1207,10 @@ let frames o offs lens =
          [ (Pos, Var o.buf); (Lab "offs", Var offs); (Lab "lens", Var lens) ])
     ~after:o.ok
 
-let ocaml_fn (t : Target.t) ~modname ~size ~lanes:lp (red : Parts.reduce) fields
-    : Ir.fn =
-  let (R r) = red.reduction in
-  let xs =
-    List.map
-      (fun (n, ((f : Plan.field), _)) ->
-        (n, (f.label, Ir.var f.label (Rep Int))))
-      fields
-  in
-  let s = state t r in
-  let var n = Ir.Var (snd (List.assoc n xs)) in
+(* The parameters of the step over a record, its fields [xs], and the
+   variable of the step: a closure where the target inlines closures, the
+   tuple of the accumulators' references elsewhere. *)
+let closure (t : Target.t) s xs =
   let params =
     (Ir.Pos, Ir.var "acc" Unit)
     :: List.map (fun (_, (l, x)) -> (Ir.Lab l, x)) xs
@@ -1057,6 +1221,22 @@ let ocaml_fn (t : Target.t) ~modname ~size ~lanes:lp (red : Parts.reduce) fields
          Fun (List.map (fun (l, (x : Ir.var)) -> (l, x.ty)) params, Unit)
        else state_ty s)
   in
+  (params, f)
+
+let ocaml_fn (t : Target.t) ~modname ~min_size ~size ~lanes:lp
+    (red : Parts.reduce) fields : Ir.fn =
+  let (R r) = red.reduction in
+  let xs =
+    List.map
+      (fun (n, ((f : Plan.field), _)) ->
+        (n, (f.label, Ir.var f.label (Rep Int))))
+      fields
+  in
+  let s = state t r in
+  let rty = ty r in
+  let init = Ir.var "init" (Option rty) in
+  let var n = Ir.Var (snd (List.assoc n xs)) in
+  let params, f = closure t s xs in
   let value = result r s.accs in
   let buf = Ir.var "buf" Window in
   let o =
@@ -1064,6 +1244,9 @@ let ocaml_fn (t : Target.t) ~modname ~size ~lanes:lp (red : Parts.reduce) fields
       fold = modname ^ "." ^ red.name;
       step = Parts.step_of red.name;
       buf;
+      off = Ir.var "off" (Rep Int);
+      len = Ir.var "len" (Rep Int);
+      min_size;
       f;
       ok = Make ("Ok", [ value ]);
       error = (fun e -> Make ("Error", [ Tuple [ e; value ] ]));
@@ -1071,21 +1254,22 @@ let ocaml_fn (t : Target.t) ~modname ~size ~lanes:lp (red : Parts.reduce) fields
   in
   let back, slots = places o lp ~size ~s in
   let options, body = dispatch o ~back ~slots ~frames:(frames o) in
-  let rty = ty r in
   {
     name = red.name;
-    params = options @ [ (Pos, buf) ];
+    params = options @ [ (Opt "init", init); (Pos, buf) ];
     requires = [];
     ret = Result (rty, Tuple [ Err; rty ]);
     attrs = [ Inline ];
     body =
-      (if t.inlines_closures then
-         with_state s (Let (f, Lambda (params, Seq (record s ~var)), body))
-       else
-         let refs = refs s in
-         in_refs s refs
-           (with_state s
-              (Let (f, Tuple (List.map (fun r -> Ir.Var r) refs), body))));
+      starts r s ~init ~k:(fun inits ->
+          if t.inlines_closures then
+            with_state s ~inits
+              (Let (f, Lambda (params, Seq (record s ~var)), body))
+          else
+            let refs = refs s in
+            in_refs s refs
+              (with_state s ~inits
+                 (Let (f, Tuple (List.map (fun r -> Ir.Var r) refs), body))));
     doc = Some (doc red.name);
   }
 
@@ -1094,12 +1278,12 @@ let ocaml_fn (t : Target.t) ~modname ~size ~lanes:lp (red : Parts.reduce) fields
 let rust_doc name =
   Fmt.str
     "The reduction `%s` of the records of `buf`, each checked as [`check`] \
-     does, where `records` places them; a record in a slot or a frame is \
-     checked in its window alone. A refused record stops it with `Err((e, \
-     acc))`, `e` the error [`validate`] answers on its window and `acc` the \
-     reduction of the records before it. Panics if the stride of \
-     [`Records::Slots`] is 0, and if the slices of [`Records::Frames`] differ \
-     in length."
+     does, where `records` places them, from the value `init`, or from that of \
+     no record; a record in a slot or a frame is checked in its window alone. \
+     A refused record stops it with `Err((e, acc))`, `e` the error \
+     [`validate`] answers on its window and `acc` the reduction of the records \
+     before it. Panics if the stride of [`Records::Slots`] is 0, and if the \
+     slices of [`Records::Frames`] differ in length."
     name
 
 (* A record [frame] answers, through [<name>_frame], the [fields] it reads
@@ -1262,7 +1446,8 @@ let rust_fn target ~size (red : Parts.reduce) fields : Ir.fn =
   let value = result r s.accs in
   let rty = ty r in
   let buf = Ir.var "buf" Window
-  and records = Ir.var "records" (Named "Records") in
+  and records = Ir.var "records" (Named "Records")
+  and init = Ir.var "init" (Option rty) in
   let o =
     {
       name = red.name;
@@ -1282,18 +1467,19 @@ let rust_fn target ~size (red : Parts.reduce) fields : Ir.fn =
   let offs = Ir.var "offs" (Array (Rep Int))
   and lens = Ir.var "lens" (Array (Rep Int)) in
   let body =
-    with_state s
-      (Match
-         ( Var records,
-           [
-             ("BackToBack", [], back);
-             ("Slots", [ stride ], rust_slots o stride);
-             ("Frames", [ offs; lens ], rust_frames o offs lens);
-           ] ))
+    starts r s ~init ~k:(fun inits ->
+        with_state s ~inits
+          (Match
+             ( Var records,
+               [
+                 ("BackToBack", [], back);
+                 ("Slots", [ stride ], rust_slots o stride);
+                 ("Frames", [ offs; lens ], rust_frames o offs lens);
+               ] )))
   in
   {
     name = red.name;
-    params = [ (Pos, buf); (Pos, records) ];
+    params = [ (Pos, buf); (Pos, records); (Pos, init) ];
     requires = [];
     ret = Result (rty, Tuple [ Err; rty ]);
     attrs = [ Inline ];
@@ -1655,7 +1841,8 @@ let x4 fields : Ir.item =
 
 (* {1 The items} *)
 
-let items (target : Target.t) (Decl.T d) =
+let items (target : Target.t) (Decl.T d as decl) =
+  let min_size = Lower_records.min_size decl in
   let parts = d.parts in
   let modname = (Parts.plan parts).record in
   let simd = target.simd && d.simd in
@@ -1698,7 +1885,7 @@ let items (target : Target.t) (Decl.T d) =
                     lanes r fields ~range
                 | _ -> None
               in
-              Ir.Fn (ocaml_fn target ~modname ~size ~lanes red fields)
+              Ir.Fn (ocaml_fn target ~modname ~min_size ~size ~lanes red fields)
             else Ir.Fn (rust_fn target ~size red fields))
           w.reduces
   in

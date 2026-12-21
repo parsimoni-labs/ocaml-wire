@@ -962,6 +962,11 @@ module View = struct
   let eof (t : _ codec) ~at ~got : Error.t =
     { at; field = []; kind = Unexpected_eof { expected = min_size t; got } }
 
+  (* The error of a window at [off] that [buf] does not hold. *)
+  let outside t buf off =
+    let length = Bytes.length buf in
+    eof t ~at:off ~got:(if off < 0 || off > length then 0 else length - off)
+
   (* [validate] of the record at [off] in the whole buffer; a codec of
      variable size with a walk names its error with the walk, as [decode]
      does, not with the general pass. *)
@@ -1006,8 +1011,7 @@ module View = struct
       | None -> length
       | Some len -> if len < 0 || len > length - off then -1 else off + len
     in
-    if off < 0 || off > length then Error (eof t ~at:off ~got:0)
-    else if stop < 0 then Error (eof t ~at:off ~got:(length - off))
+    if off < 0 || off > length || stop < 0 then Error (outside t buf off)
     else if accepts env t buf off stop then
       let ext =
         match (env, len) with None, None -> Whole | _ -> Ext { env; stop }
@@ -1754,6 +1758,7 @@ module View = struct
     Reduce.over ?stride ?offs ?lens r ~op:"View.reduce" ~struct_:(to_struct t)
       ~accept:(fun buf off stop -> check_end env t buf off stop)
       ~refuse:(fun buf off len -> error env t buf off len)
+      ~outside:(fun buf off -> outside t buf off)
       ~read:(fun n ->
         let rd = List.assoc (Some n) readers in
         fun buf off stop ->

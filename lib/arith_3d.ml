@@ -156,6 +156,7 @@ let rec pp : type a. a expr Fmt.t =
   | If_then_else (c, a, b) ->
       Fmt.pf ppf "(if %a then %a else %a)" pp c pp a pp b
   | Previous (first, a) -> Fmt.pf ppf "(previous ~first:%a %a)" pp first pp a
+  | Accumulator _ -> Fmt.string ppf "acc"
 
 (* What a [trusted] environment cannot bound. *)
 exception Unknown
@@ -438,6 +439,10 @@ let rec int_ env (e : int expr) : int expr * range =
       fail e
         "reads the record before, which only a Reduce expression reads: no \
          backend projects it"
+  | Accumulator _ ->
+      fail e
+        "is the running value of a Reduce.fold, which only its step reads: no \
+         backend projects it"
   | Add (a, b) -> grow env e (fun a b -> Add (a, b)) add_u a b
   | Mul (a, b) -> grow env e (fun a b -> Mul (a, b)) mul_u a b
   | Sub (a, b) -> subtract env e a b
@@ -604,6 +609,7 @@ and operand : type x. env -> x expr -> x expr =
   | Sizeof_this -> fst (int_ env e)
   | Field_pos -> fst (int_ env e)
   | Previous _ -> fst (int_ env e)
+  | Accumulator _ -> fst (int_ env e)
   | Add _ -> fst (int_ env e)
   | Sub _ -> fst (int_ env e)
   | Mul _ -> fst (int_ env e)

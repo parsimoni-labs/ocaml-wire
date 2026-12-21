@@ -466,6 +466,7 @@ and expr_shape : type a. a expr -> string * param list =
       let ftag, fformals = expr_shape f in
       (Fmt.str "ite_%s_%s_%s" ctag ttag ftag, cformals @ tformals @ fformals)
   | Previous _ -> previous_outside ()
+  | Accumulator _ -> accumulator_outside ()
 
 let wrap_tag t = fst (wrap_shape t)
 
@@ -995,7 +996,7 @@ let rec widenable_unsigned : type a. a typ -> bool = function
 
 let rec collect_refs : type a. a expr -> string list = function
   | Int _ | Int64 _ | Bool _ | Param_ref _ | Sizeof _ | Sizeof_this | Field_pos
-    ->
+  | Accumulator _ ->
       []
   | Ref (_, name) -> [ name ]
   | Add (a, b)

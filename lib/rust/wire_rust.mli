@@ -45,9 +45,10 @@ val v :
     (defaults to the name {!Wire_ocaml.v} gives it), with a function for each of
     [folds] and of [reduces] (both default to none), declared as for
     {!Wire_ocaml.v}. Each of [reduces] is a function of its name,
-    [name(buf: &[u8], records: Records) -> Result<T, (Error, T)>], with [T] the
-    reduction's type, [i64] for an [int], [bool] and tuples, which answers what
-    {!Wire.View.reduce} answers. The module never refers to [c].
+    [name(buf: &[u8], records: Records, init: Option<T>) -> Result<T, (Error,
+     T)>], with [T] the reduction's type, [i64] for an [int], [bool] and tuples,
+    which answers what {!Wire.View.reduce} answers on [buf] from [init]. The
+    module never refers to [c].
 
     Raises [Invalid_argument] where {!Wire_ocaml.v} does, with ["Wire_rust"] in
     place of ["Wire_ocaml"] in its message, and, naming the reason:

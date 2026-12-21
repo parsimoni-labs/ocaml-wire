@@ -333,7 +333,9 @@ let rec iter_refs : type a.
       iter_refs ~param ~field c;
       iter_refs ~param ~field t;
       iter_refs ~param ~field e
-  | Int _ | Int64 _ | Bool _ | Sizeof _ | Sizeof_this | Field_pos -> ()
+  | Int _ | Int64 _ | Bool _ | Sizeof _ | Sizeof_this | Field_pos
+  | Accumulator _ ->
+      ()
   | Previous (first, a) ->
       iter_refs ~param ~field first;
       iter_refs ~param ~field a

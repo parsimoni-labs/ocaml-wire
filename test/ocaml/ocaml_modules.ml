@@ -40,7 +40,11 @@ let all =
       v ~name:"g_checked"
         ~folds:
           [ Wire_gen.fold_paths [ "version"; "ihl"; "length"; "ttl"; "proto" ] ]
-        ~reduces:[ Wire_gen.reduce ~name:"stats" Schemas.checked_stats ]
+        ~reduces:
+          [
+            Wire_gen.reduce ~name:"stats" Schemas.checked_stats;
+            Wire_gen.reduce ~name:"hash" Schemas.checked_hash;
+          ]
         Schemas.checked;
       v ~name:"g_where_bits" Schemas.where_bits;
       v ~name:"g_cut_plain" Schemas.cut_plain;
@@ -67,6 +71,7 @@ let all =
             Wire_gen.reduce ~name:"byte" Schemas.lanes_byte;
             Wire_gen.reduce ~name:"nibbles" Schemas.lanes_nibbles;
             Wire_gen.reduce ~name:"wraps" Schemas.lanes_wraps;
+            Wire_gen.reduce ~name:"hash" Schemas.lanes_hash;
           ]
         Schemas.lanes;
       v ~name:"g_tm_frame" ~simd

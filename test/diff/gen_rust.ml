@@ -495,15 +495,25 @@ let raw c =
 (* Op 9, of a case whose module of every field has a reduction: the
    reduction of the records of [buf], back to back or in the slots of [a[5]]
    bytes, its leaves in the first cells and the error that stops it from the
-   cell [a[6]]. *)
+   cell [a[6]]. Where [a[4]] is 1, it goes on at byte [a[3]] from the value of
+   the bytes before. *)
 let reduce c =
   if not c.reduce then ""
   else
     "            9 => {\n\
-    \                let records = if a[5] == 0 { m::Records::BackToBack } \
+    \                let records = || if a[5] == 0 { m::Records::BackToBack } \
      else { m::Records::Slots(a[5] as usize) };\n\
+    \                let r = if a[4] == 0 { m::reduce(buf, records(), None) } \
+     else {\n\
+    \                    let n = a[3] as usize;\n\
+    \                    match m::reduce(&buf[..n], records(), None) {\n\
+    \                        Ok(v) => m::reduce(&buf[n..], records(), Some(v))\n\
+    \                            .map_err(|(mut e, v)| { e.at += n; (e, v) }),\n\
+    \                        refused => refused,\n\
+    \                    }\n\
+    \                };\n\
     \                let tail = a[6] as usize;\n\
-    \                match m::reduce(buf, records) {\n\
+    \                match r {\n\
     \                    Ok(v) => { v.flat(res, 0); 0 }\n\
     \                    Err((e, v)) => { v.flat(res, 0); err(e, &mut \
      res[tail..], txt) }\n\

@@ -6,7 +6,7 @@ let rec size_leaves (e : int expr) : int expr list =
   match e with
   | Int _ -> []
   | Ref _ | Param_ref _ | Sizeof _ | Sizeof_this | Field_pos | If_then_else _
-  | Previous _ ->
+  | Previous _ | Accumulator _ ->
       [ e ]
   | Add (a, b)
   | Sub (a, b)

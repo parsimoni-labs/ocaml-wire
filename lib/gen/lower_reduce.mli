@@ -11,6 +11,10 @@ val step :
     walks of [red] take as [f], and [run f args], what one record they accept
     does to that state given the fields [fields] read, labelled as in [args]. *)
 
+val folds : Parts.reduce -> bool
+(** [folds red] is [true] iff [red] holds a {!Wire.Reduce.fold}, whose value
+    needs a 63-bit [int]. *)
+
 val items : Target.t -> Decl.t -> Ir.item list
 (** [items target d] is a function for each reduction [d] declares, the
     {!Wire.View.reduce} of its codec: on a target with a fused walk, over the

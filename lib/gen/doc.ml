@@ -113,6 +113,7 @@ let rec pp_expr : type a. ?rust:bool -> (string -> string) -> a T.expr Fmt.t =
       else Fmt.pf ppf "if %a then %a else %a" pp c operand a operand b
   | T.Previous (first, a) ->
       Fmt.pf ppf "previous ~first:%a %a" operand first operand a
+  | T.Accumulator _ -> Fmt.string ppf "acc"
 
 (* The OCaml label of each plan variable. *)
 let namer fields =

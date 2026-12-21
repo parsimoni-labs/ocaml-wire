@@ -184,14 +184,18 @@ let fold_ops ?(for_each = false) ?reduce m sel (name, outputs) =
   }
 
 (* The reduction [t] of [m] over the records of [buf], back to back or in the
-   slots of [stride] bytes: its leaves in the first cells, then the error that
-   stops it, if any. *)
-let reduce m t stride buf =
+   slots of [stride] bytes, in one part or in two from byte [split]: its leaves
+   in the first cells, then the error that stops it, if any. *)
+let reduce m t stride split buf =
   let n = Diff_ocaml.leaves t in
   let res = Bytes.create (8 * (n + 1024)) in
   let shown res = Diff_ocaml.show_cells t (List.init n (r res)) in
   match
-    run m ~op:op_reduce ~extra:[ Option.value ~default:0 stride; n ] ~res buf
+    run m ~op:op_reduce
+      ~off:(Option.value ~default:0 split)
+      ~len:(if split = None then 0 else 1)
+      ~extra:[ Option.value ~default:0 stride; n ]
+      ~res buf
   with
   | 0, res -> Ok (shown res)
   | 1, res -> Error (error (Bytes.sub res (8 * n) (8 * 1024)), shown res)

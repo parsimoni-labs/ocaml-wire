@@ -66,6 +66,7 @@ let rec pp_expr : type a. a Types.expr Fmt.t =
       Fmt.pf ppf "if %a then %a else %a" pp_expr c pp_expr t pp_expr e
   | Previous (first, e) ->
       Fmt.pf ppf "previous ~first:%a %a" pp_expr first pp_expr e
+  | Accumulator _ -> Fmt.string ppf "acc"
 
 let annotate_fixed name typ constraint_ bits =
   let base =

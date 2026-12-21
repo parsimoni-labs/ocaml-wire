@@ -2,6 +2,53 @@ open Types
 
 (* As OCaml writes it: 3D has no {!Types.Previous} to print. *)
 let pp_expr = Arith_3d.pp
+let refuse fmt = Fmt.kstr (fun s -> invalid_arg ("Wire.Reduce: " ^ s)) fmt
+
+(* {1 Expressions} *)
+
+type 'c visit = { node : 'a. 'a expr -> 'c -> 'c option }
+
+(* [visit f e acc] folds [f.node] over the nodes of [e], left to right, and not
+   below a node it answers [Some] for. *)
+let rec visit : type a c. c visit -> a expr -> c -> c =
+ fun f e acc ->
+  let two a b = visit f b (visit f a acc) in
+  match f.node e acc with
+  | Some acc -> acc
+  | None -> (
+      match e with
+      | Add (a, b)
+      | Sub (a, b)
+      | Mul (a, b)
+      | Div (a, b)
+      | Mod (a, b)
+      | Land (a, b)
+      | Lor (a, b)
+      | Lxor (a, b)
+      | Lsl (a, b)
+      | Lsr (a, b)
+      | Previous (a, b) ->
+          two a b
+      | Eq (a, b) -> visit f b (visit f a acc)
+      | Ne (a, b) -> visit f b (visit f a acc)
+      | Lt (a, b) -> visit f b (visit f a acc)
+      | Le (a, b) -> visit f b (visit f a acc)
+      | Gt (a, b) -> visit f b (visit f a acc)
+      | Ge (a, b) -> visit f b (visit f a acc)
+      | And (a, b) | Or (a, b) -> visit f b (visit f a acc)
+      | Not a -> visit f a acc
+      | Lnot a | Cast (_, a) -> visit f a acc
+      | If_then_else (c, a, b) -> visit f b (visit f a (visit f c acc))
+      | _ -> acc)
+
+(* Whether [e] reads the running value of a fold. *)
+let accumulates e =
+  let node : type a. a expr -> bool -> bool option =
+   fun e _ -> match e with Accumulator _ -> Some true | _ -> None
+  in
+  visit { node } e false
+
+(* {1 Reductions} *)
 
 type _ t =
   | Sum : int expr -> int t
@@ -10,6 +57,7 @@ type _ t =
   | Count : bool expr -> int t
   | Any : bool expr -> bool t
   | All : bool expr -> bool t
+  | Fold : { init : int; id : int; step : int expr } -> int t
   | Pair : 'a t * 'b t -> ('a * 'b) t
 
 let sum e = Sum e
@@ -20,6 +68,53 @@ let any e = Any e
 let all e = All e
 let pair a b = Pair (a, b)
 
+(* The step [e] of the fold numbered [id]. The running value is known modulo
+   [2^63], so it is read only where the low 63 bits of the result depend on
+   its low 63 bits alone. [field], [cond] and [apart] are called on the parts
+   that read no running value: an operand, the condition of an
+   [if_then_else]. *)
+let rec wrapping ~id ~field ~cond (e : int expr) =
+  let w = wrapping ~id ~field ~cond in
+  let both a b =
+    w a;
+    w b
+  in
+  let outside what =
+    refuse
+      "%a reads the running value of the fold in %s, which needs the value \
+       itself: it is known modulo 2^63"
+      pp_expr e what
+  in
+  match e with
+  | Accumulator i ->
+      if i <> id then refuse "the step of a fold reads another's running value"
+  | e when not (accumulates e) -> field e
+  | Add (a, b) | Sub (a, b) | Mul (a, b) | Land (a, b) | Lor (a, b) | Lxor (a, b)
+    ->
+      both a b
+  | Lsl (a, Int k) when k >= 0 && k < 62 -> w a
+  | Lsl (_, Int _) -> refuse "%a shifts by other than 0 to 61" pp_expr e
+  | If_then_else (c, _, _) when accumulates c -> outside "a condition"
+  | If_then_else (c, a, b) ->
+      cond c;
+      both a b
+  | Div _ -> outside "a division"
+  | Mod _ -> outside "a remainder"
+  | Lsl _ -> outside "a shift by other than a constant"
+  | Lsr _ -> outside "a right shift"
+  | Lnot _ -> outside "a lnot"
+  | Cast _ -> outside "a cast"
+  | Previous _ -> outside "a previous"
+  | _ -> assert false
+
+let ids = Atomic.make 0
+
+let fold ~init f =
+  let id = Atomic.fetch_and_add ids 1 in
+  let step = f (Accumulator id) in
+  wrapping ~id ~field:ignore ~cond:ignore step;
+  Fold { init; id; step }
+
 let rec pp : type a. Format.formatter -> a t -> unit =
  fun ppf -> function
   | Sum e -> Fmt.pf ppf "@[sum %a@]" pp_expr e
@@ -28,13 +123,16 @@ let rec pp : type a. Format.formatter -> a t -> unit =
   | Count e -> Fmt.pf ppf "@[count %a@]" pp_expr e
   | Any e -> Fmt.pf ppf "@[any %a@]" pp_expr e
   | All e -> Fmt.pf ppf "@[all %a@]" pp_expr e
+  | Fold { init; step; _ } ->
+      Fmt.pf ppf "@[fold ~init:%d (fun acc -> %a)@]" init pp_expr step
   | Pair (a, b) -> Fmt.pf ppf "@[pair (%a)@ (%a)@]" pp a pp b
 
 (* {1 Ranges}
 
-   Every value a reduction computes stays strictly inside [-2^61, 2^61], so
-   OCaml's 63-bit [int] and Rust's [i64] compute it exactly, with the same
-   answer. *)
+   Every value an expression computes from the fields stays strictly inside
+   [-2^61, 2^61], so OCaml's 63-bit [int] and Rust's [i64] compute it exactly,
+   with the same answer. The running value of a fold has no range: it wraps
+   modulo [2^63] ({!wrapping}). *)
 
 let limit = 1 lsl 61
 
@@ -59,6 +157,7 @@ let as_int : type a. a expr -> int expr option = function
   | Cast _ as e -> Some e
   | If_then_else _ as e -> Some e
   | Previous _ as e -> Some e
+  | Accumulator _ as e -> Some e
   | _ -> None
 
 let as_bool : type a. a expr -> bool expr option = function
@@ -73,8 +172,6 @@ let as_bool : type a. a expr -> bool expr option = function
   | Or _ as e -> Some e
   | Not _ as e -> Some e
   | _ -> None
-
-let refuse fmt = Fmt.kstr (fun s -> invalid_arg ("Wire.Reduce: " ^ s)) fmt
 
 let rec field_range : type a. a typ -> (int * int) option = function
   | Uint8 -> Some (0, 0xFF)
@@ -192,6 +289,8 @@ let rec range ~closed ~lagged ~field (e : int expr) : int * int =
       let l2, h2 = range ~closed ~lagged:true ~field a in
       (Stdlib.min l1 l2, Stdlib.max h1 h2)
   | Lnot _ -> refuse "%a: lnot, whose value is negative" pp_expr e
+  | Accumulator _ ->
+      refuse "the running value of a fold is read outside its step"
   | Param_ref _ | Sizeof _ | Sizeof_this | Field_pos ->
       refuse "%a reads what a reduction does not: only fields" pp_expr e
 
@@ -239,77 +338,45 @@ let rec check : type a. field:(string -> (int * int) option) -> a t -> unit =
  fun ~field -> function
   | Sum e | Min e | Max e -> check_int ~field e
   | Count e | Any e | All e -> check_cond ~field e
+  | Fold { id; step; _ } ->
+      if Sys.int_size < 63 then
+        refuse "a fold wraps modulo 2^63, which an int of %d bits does not hold"
+          Sys.int_size;
+      wrapping ~id ~field:(check_int ~field) ~cond:(check_cond ~field) step
   | Pair (a, b) ->
       check ~field a;
       check ~field b
 
 (* {1 What a reduction reads} *)
 
-let rec refs : type a. a expr -> string list -> string list =
- fun e acc ->
-  match e with
-  | Ref (_, n) -> if List.mem n acc then acc else acc @ [ n ]
-  | Add (a, b)
-  | Sub (a, b)
-  | Mul (a, b)
-  | Div (a, b)
-  | Mod (a, b)
-  | Land (a, b)
-  | Lor (a, b)
-  | Lxor (a, b)
-  | Lsl (a, b)
-  | Lsr (a, b)
-  | Previous (a, b) ->
-      refs b (refs a acc)
-  | Eq (a, b) -> refs b (refs a acc)
-  | Ne (a, b) -> refs b (refs a acc)
-  | Lt (a, b) -> refs b (refs a acc)
-  | Le (a, b) -> refs b (refs a acc)
-  | Gt (a, b) -> refs b (refs a acc)
-  | Ge (a, b) -> refs b (refs a acc)
-  | And (a, b) | Or (a, b) -> refs b (refs a acc)
-  | Not a -> refs a acc
-  | Lnot a | Cast (_, a) -> refs a acc
-  | If_then_else (c, a, b) -> refs b (refs a (refs c acc))
-  | _ -> acc
+let refs e acc =
+  let node : type a. a expr -> string list -> string list option =
+   fun e acc ->
+    match e with
+    | Ref (_, n) -> Some (if List.mem n acc then acc else acc @ [ n ])
+    | _ -> None
+  in
+  visit { node } e acc
 
 let rec fields_read : type a. a t -> string list -> string list =
  fun r acc ->
   match r with
   | Sum e | Min e | Max e -> refs e acc
   | Count e | Any e | All e -> refs e acc
+  | Fold { step; _ } -> refs step acc
   | Pair (a, b) -> fields_read b (fields_read a acc)
 
 let reads r = fields_read r []
 
 (* The [Previous] nodes of [e], in the order {!eval} numbers them. *)
-let rec lags : type a.
-    a expr -> (int expr * int expr) list -> (int expr * int expr) list =
- fun e acc ->
-  match e with
-  | Previous (first, a) -> acc @ [ (first, a) ]
-  | Add (a, b)
-  | Sub (a, b)
-  | Mul (a, b)
-  | Div (a, b)
-  | Mod (a, b)
-  | Land (a, b)
-  | Lor (a, b)
-  | Lxor (a, b)
-  | Lsl (a, b)
-  | Lsr (a, b) ->
-      lags b (lags a acc)
-  | Eq (a, b) -> lags b (lags a acc)
-  | Ne (a, b) -> lags b (lags a acc)
-  | Lt (a, b) -> lags b (lags a acc)
-  | Le (a, b) -> lags b (lags a acc)
-  | Gt (a, b) -> lags b (lags a acc)
-  | Ge (a, b) -> lags b (lags a acc)
-  | And (a, b) | Or (a, b) -> lags b (lags a acc)
-  | Not a -> lags a acc
-  | Lnot a | Cast (_, a) -> lags a acc
-  | If_then_else (c, a, b) -> lags b (lags a (lags c acc))
-  | _ -> acc
+let lags e acc =
+  let node : type a. a expr -> (int expr * int expr) list -> _ option =
+   fun e acc ->
+    match e with
+    | Previous (first, a) -> Some (acc @ [ (first, a) ])
+    | _ -> None
+  in
+  visit { node } e acc
 
 let rec previous : type a.
     a t -> (int expr * int expr) list -> (int expr * int expr) list =
@@ -317,22 +384,46 @@ let rec previous : type a.
   match r with
   | Sum e | Min e | Max e -> lags e acc
   | Count e | Any e | All e -> lags e acc
+  | Fold { step; _ } -> lags step acc
   | Pair (a, b) -> previous b (previous a acc)
 
 let previous r = previous r []
+
+(* The numbers of the folds of [r], in order. *)
+let rec folds : type a. a t -> int list = function
+  | Sum _ | Min _ | Max _ | Count _ | Any _ | All _ -> []
+  | Fold { id; _ } -> [ id ]
+  | Pair (a, b) -> folds a @ folds b
+
 let lagged e = lags e [] <> []
-let outside e = if lagged e then previous_outside ()
+
+let outside e =
+  if lagged e then previous_outside ();
+  if accumulates e then accumulator_outside ()
 
 (* {1 Evaluation}
 
    A reduction is compiled once into closures over the values of the fields
-   it reads, [v], and of its [Previous] nodes, [p], each an [int array]. A
-   division or a remainder by zero is [0]. *)
+   it reads, [v], and of its [Previous] nodes then the running values of its
+   folds, [p], each an [int array]. A division or a remainder by zero is
+   [0]. *)
 
 let div a b = if b = 0 then 0 else a / b
 let rem a b = if b = 0 then 0 else a mod b
 
-type env = { index : string -> int; lag : int ref }
+type env = {
+  index : string -> int;
+  lag : int ref;
+  accs : int list;  (** The numbers of the folds, in order. *)
+  lagged : int;  (** The [Previous] nodes: [p] holds the running values next. *)
+}
+
+let acc_slot env id =
+  let rec go i = function
+    | [] -> invalid_arg "Wire.Reduce: no fold has this running value"
+    | x :: rest -> if x = id then i else go (i + 1) rest
+  in
+  go env.lagged env.accs
 
 (* [e] as a closure; the [k]-th [Previous] node, numbered in the order of
    {!lags}, reads [p.(k)]. *)
@@ -376,6 +467,9 @@ let rec int_c env (e : int expr) : int array -> int array -> int =
   | Previous _ ->
       let k = !(env.lag) in
       incr env.lag;
+      fun _ p -> p.(k)
+  | Accumulator id ->
+      let k = acc_slot env id in
       fun _ p -> p.(k)
   | _ -> assert false
 
@@ -436,6 +530,11 @@ let rec combine : type a. env -> a t -> int array -> int array -> a -> a =
   | All e ->
       let e = bool_c env e in
       fun v p acc -> acc && e v p
+  | Fold { id; step; _ } ->
+      let k = acc_slot env id and step = int_c env step in
+      fun v p acc ->
+        p.(k) <- acc;
+        step v p
   | Pair (a, b) ->
       let a = combine env a in
       let b = combine env b in
@@ -448,6 +547,7 @@ let rec init : type a. a t -> a = function
   | Max _ -> min_int
   | Any _ -> false
   | All _ -> true
+  | Fold { init; _ } -> init
   | Pair (a, b) -> (init a, init b)
 
 let window_end buf off len =
@@ -465,18 +565,17 @@ let check_places ~op stride offs lens =
       Fmt.invalid_arg "%s: offs and lens are given together" op
   | _ -> ()
 
-(* The records of [buf] where [stride], [offs] and [lens] place them, each
-   accepted by [accept] and folded by [step] from [init], or the first
-   refused. *)
-let walk ~accept ~refuse ~step ~init buf stride offs lens =
-  let length = Bytes.length buf in
+(* The records of the bytes of [buf] from [start] to [stop] where [stride]
+   places them, or those of [buf] where [offs] and [lens] do, each accepted by
+   [accept] and folded by [step] from [init], or the first refused. *)
+let walk ~accept ~refuse ~step ~init buf ~start ~stop stride offs lens =
   match (stride, offs, lens) with
   | Some stride, _, _ ->
-      let n = length / stride in
+      let n = (stop - start) / stride in
       let rec go acc i =
         if i = n then Ok acc
         else
-          let off = i * stride in
+          let off = start + (i * stride) in
           if accept buf off (off + stride) >= 0 then
             go (step acc off (off + stride)) (i + 1)
           else Error (refuse buf off stride, acc)
@@ -495,15 +594,16 @@ let walk ~accept ~refuse ~step ~init buf stride offs lens =
       go init 0
   | _ ->
       let rec go acc off =
-        if off >= length then Ok acc
+        if off >= stop then Ok acc
         else
-          let e = accept buf off length in
-          if e <= off then Error (refuse buf off (length - off), acc)
-          else go (step acc off length) e
+          let e = accept buf off stop in
+          if e <= off then Error (refuse buf off (stop - off), acc)
+          else go (step acc off stop) e
       in
-      go init 0
+      go init start
 
-let over ?stride ?offs ?lens r ~op ~struct_ ~accept ~refuse ~read =
+let over ?stride ?offs ?lens r ~op ~struct_ ~accept ~refuse ~outside:error ~read
+    =
   let fields = fields struct_ in
   check ~field:(fun n -> List.assoc_opt n fields) r;
   check_places ~op stride offs lens;
@@ -513,23 +613,31 @@ let over ?stride ?offs ?lens r ~op ~struct_ ~accept ~refuse ~read =
     go 0
   in
   let readers = Array.map read names in
-  let combine = combine { index; lag = Stdlib.ref 0 } r in
-  let lagged = Array.of_list (previous r) in
+  let lagged = Array.of_list (previous r) and accs = folds r in
+  let env () =
+    { index; lag = Stdlib.ref 0; accs; lagged = Array.length lagged }
+  in
+  let combine = combine (env ()) r in
   let firsts =
-    Array.map
-      (fun (first, _) -> int_c { index; lag = Stdlib.ref 0 } first [||] [||])
-      lagged
+    Array.map (fun (first, _) -> int_c (env ()) first [||] [||]) lagged
   in
-  let lags =
-    Array.map (fun (_, e) -> int_c { index; lag = Stdlib.ref 0 } e) lagged
-  in
-  fun buf ->
+  let lags = Array.map (fun (_, e) -> int_c (env ()) e) lagged in
+  let running = Array.make (List.length accs) 0 in
+  fun ?off ?len ?init:(start = init r) buf ->
+    if Option.is_some offs && (Option.is_some off || Option.is_some len) then
+      Fmt.invalid_arg "%s: off and len are given with offs" op;
     let v = Array.make (Array.length names) 0 in
-    let p = Array.copy firsts in
+    let p = Array.append firsts running in
     let step acc off stop =
       Array.iteri (fun i rd -> v.(i) <- rd buf off stop) readers;
       let acc = combine v p acc in
       Array.iteri (fun k e -> p.(k) <- e v p) lags;
       acc
     in
-    walk ~accept ~refuse ~step ~init:(init r) buf stride offs lens
+    let off = Option.value off ~default:0 in
+    let len = Option.value len ~default:(Bytes.length buf - off) in
+    let stop = window_end buf off len in
+    if stop < 0 then Error (error buf off, start)
+    else
+      walk ~accept ~refuse ~step ~init:start buf ~start:off ~stop stride offs
+        lens

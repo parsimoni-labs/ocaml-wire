@@ -65,6 +65,7 @@ let rec expr : type a. ctx -> a expr -> a =
       | `U64 -> v)
   | If_then_else (c, t, e) -> if expr ctx c then expr ctx t else expr ctx e
   | Previous _ -> previous_outside ()
+  | Accumulator _ -> accumulator_outside ()
 
 and compare_expr : type a. ctx -> a expr -> a expr -> int =
  fun ctx a b ->
