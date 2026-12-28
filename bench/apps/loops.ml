@@ -35,15 +35,16 @@ let gateway buf =
         let fhp = F.firsthdrptr f in
         checksum := hash_int (hash_int !checksum (F.vcid f)) fhp;
         let data_end = base + hdr + data_field_size in
-        let off = ref (base + hdr + fhp) in
-        while !ok && !off + pkt_size <= data_end do
-          (match P.check buf ~off:!off with
-          | Ok p ->
-              checksum :=
-                hash_int (hash_int !checksum (P.apid p)) (P.seqcount p)
-          | Error _ -> ok := false);
-          off := !off + pkt_size
-        done;
+        let off = base + hdr + fhp in
+        (if off + pkt_size <= data_end then
+           match
+             P.packets_hash ~stride:pkt_size ~off ~len:(data_end - off)
+               ~init:!checksum buf
+           with
+           | Ok h -> checksum := h
+           | Error (_, h) ->
+               checksum := h;
+               ok := false);
         incr frame
   done;
   !checksum

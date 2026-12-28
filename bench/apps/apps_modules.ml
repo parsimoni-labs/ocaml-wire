@@ -3,11 +3,14 @@
 
 let frame_loss = Wire_gen.reduce ~name:"frame_loss" Space.frame_loss
 
+let packets_hash =
+  Wire_gen.reduce ~name:"packets_hash" Gateway_workload.packets_hash
+
 let all =
   let simd = Sys.getenv_opt "WIRE_SIMD" = Some "1" in
   Wire_ocaml.
     [
-      v ~name:"g_space_packet" Space.packet_codec;
+      v ~name:"g_space_packet" ~reduces:[ packets_hash ] Space.packet_codec;
       v ~name:"g_whole_packet"
         ~folds:[ Wire_gen.fold Wire.Codec.[ Space.bf_wp_apid ] ]
         Space.whole_packet_codec;

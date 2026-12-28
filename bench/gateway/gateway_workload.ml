@@ -25,6 +25,15 @@ let checksum_prime = 0x100000001B3
 let hash_int state v = state lxor v * checksum_prime
 let idle_fhp = 0x7FE
 
+(* The packets of a frame folded into the hash, their APID then their
+   sequence count, as [hash_int] folds them. *)
+let packets_hash =
+  let apid = Wire.Field.ref Space.f_sp_apid
+  and seq = Wire.Field.ref Space.f_sp_seq_count
+  and prime = Wire.int checksum_prime in
+  Wire.Reduce.fold ~init:checksum_init
+    Wire.Expr.(fun acc -> acc lxor apid * prime lxor seq * prime)
+
 let generate_frames n =
   let buf = Bytes.create (n * cadu_size) in
   let total_pkts = ref 0 in
@@ -113,7 +122,8 @@ let reset state = state.reset_cycle ()
 let step state () = state.scan_once ()
 
 (* The packets of the data field of a frame, from [off] up to [data_end],
-   hashed into [checksum]. *)
+   hashed into [checksum]. The interpreter would evaluate {!packets_hash}'s
+   step per packet, which costs more than this loop. *)
 let frame_packets buf checksum ~off ~data_end =
   let off = ref off in
   while !off + pkt_size <= data_end do

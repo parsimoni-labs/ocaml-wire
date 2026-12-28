@@ -211,11 +211,13 @@ validator for field extraction, then runs application logic. The OCaml loop
 does the same work as a user would: a loop over many records is the codec's
 fold (`View.fold` of the fields it reads, the CLCW words back to back), and
 where the records are not laid out as a fold takes them (routing's wrap to
-offset 0, the packets inside each gateway frame), `View.check` once per
-header, then `View.get` of each field; `Codec.encode` of the record per
+offset 0) or a reduction's step would cost the interpreter more than the
+loop (the hash of the packets inside each gateway frame), `View.check` once
+per header, then `View.get` of each field; `Codec.encode` of the record per
 header written. The generated rows run the same loop over the generated
-module (its `fold`, or `check` matched on `Ok` and `Error` and an accessor
-per field, and `encode` per header written, `bench/apps/loops.ml`).
+module (its `fold`, its reduction where the generator compiles one, as the
+gateway packets' hash, or `check` matched on `Ok` and `Error` and an
+accessor per field, and `encode` per header written, `bench/apps/loops.ml`).
 
 **Cross-language benchmark** (`bench/rust/`, `make bench-rust`) is the one
 exception to the three tiers: it measures the code generators against
