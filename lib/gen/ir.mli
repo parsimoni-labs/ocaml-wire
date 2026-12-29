@@ -234,6 +234,11 @@ type req =
   | Spans of var * var
       (** The window holds the bytes the variable counts, as a frame holds its
           [stop]. *)
+  | Reaches of var * var list * int
+      (** The window, whose extent a {!constructor-Spans} states, holds the
+          bytes the variables count together and the constant more: the end of
+          what its caller read, past which the function takes the rest of the
+          window. *)
   | Is of var * t
       (** The variable is the term, as [length] is [Length buf]: the term
           itself, a variable a {!constructor-Let} binds to it, or a parameter

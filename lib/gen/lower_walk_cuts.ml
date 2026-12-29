@@ -111,9 +111,13 @@ type kind =
           same offset of the same bytes. *)
   | Fixed  (** A window a cut cannot take: of a loop, a closure or a slice. *)
 
-(* What a cut requires of its windows: bytes, or the extent the parameter
-   at that index counts. *)
-type required = Bytes of int | Extent of int option
+(* What a cut requires of its windows: bytes, the extent the parameter at
+   that index counts, or that it holds the bytes the parameters at those
+   indices count together and a constant more. *)
+type required =
+  | Bytes of int
+  | Extent of int option
+  | Reach of int option list * int
 
 (* [span] is the variable that counts the bytes a window holds, where a
    guard or a [Spans] states it; [range] the values an integer is required
@@ -822,6 +826,112 @@ let reopen renamed s vars entry pos body =
         entry )
   | _ -> (inner, None)
 
+(* [e] as a sum of variables, each with its sign, and a constant, through
+   the sums [is] binds variables to. *)
+let rec linear is (e : Ir.t) =
+  match e with
+  | Var x -> (
+      match Hashtbl.find_opt is x.id with
+      | Some a -> linear is a
+      | None -> Some ([ (true, x) ], 0))
+  | Int ((Int | I64 | U64), c) -> Some ([], Int64.to_int c)
+  | Conv { from = Int | I64 | U64; into = Int | I64 | U64; e; _ } -> linear is e
+  | Op ((Int | I64 | U64), ((Add | Sub) as op), a, b) -> (
+      match (linear is a, linear is b) with
+      | Some (ta, ca), Some (tb, cb) ->
+          if op = Add then Some (ta @ tb, ca + cb)
+          else Some (ta @ List.map (fun (s, x) -> (not s, x)) tb, ca - cb)
+      | _ -> None)
+  | _ -> None
+
+let same_var (x : Ir.var) (y : Ir.var) = x.id = y.id
+
+(* The window of [spanned], the parameters among [ints] and the [k] of
+   [len - x - .. - k], a sum [e] states. *)
+let rest ~spanned ints is e =
+  match linear is e with
+  | Some (terms, c) -> (
+      match List.partition fst terms with
+      | [ (_, n) ], taken
+        when taken <> []
+             && List.for_all (fun (_, x) -> List.exists (same_var x) ints) taken
+        ->
+          let xs = List.map snd taken in
+          List.filter_map
+            (fun (w, m) -> if same_var m n then Some (w, xs, -c) else None)
+            spanned
+      | _ -> [])
+  | None -> []
+
+(* The [len - x - .. - k] of [rest] that [c] holding, or failing, makes not
+   negative. *)
+let rec tested rest ~holds (c : Ir.t) =
+  let minus a b k =
+    rest (Ir.Op (Int, Sub, Op (Int, Sub, a, b), Int (Int, k)))
+  in
+  match c with
+  | Not c -> tested rest ~holds:(not holds) c
+  | And (a, b) when holds -> tested rest ~holds a @ tested rest ~holds b
+  | Or (a, b) when not holds -> tested rest ~holds a @ tested rest ~holds b
+  | Cmp (_, Signed, op, a, b) -> (
+      match (op, holds) with
+      | Lt, true | Ge, false -> minus b a 1L
+      | Le, true | Gt, false -> minus b a 0L
+      | Gt, true | Le, false -> minus a b 1L
+      | Ge, true | Lt, false -> minus a b 0L
+      | _ -> [])
+  | _ -> []
+
+(* What [body] requires of the windows of [spanned] it takes the rest of
+   past a sum of parameters among [ints] and a constant: the bytes it counts
+   there, [len - x - .. - k], the size a guard or the runtime takes where no
+   test of its own bounds it, are not negative, as the caller's tests made
+   them, so the window holds [x + .. + k] bytes. *)
+let reached ~spanned ints body =
+  let is = Hashtbl.create 16 in
+  let rest = rest ~spanned ints is in
+  let ids xs = List.sort compare (List.map (fun (x : Ir.var) -> x.id) xs) in
+  let same (w, xs, _) (w', xs', _) = same_var w w' && ids xs = ids xs' in
+  let found = ref [] in
+  let note ((w, xs, k) as r) =
+    if k >= 0 then
+      match List.partition (same r) !found with
+      | [ (_, _, k') ], others -> found := (w, xs, max k k') :: others
+      | _ -> found := r :: !found
+  in
+  let rec go held (e : Ir.t) =
+    let covered ((_, _, k) as r) =
+      List.exists (fun ((_, _, k') as h) -> same r h && k' >= k) held
+    in
+    let size e = List.iter (fun r -> if not (covered r) then note r) (rest e) in
+    match e with
+    | Cmp _ -> ()
+    | Guard g ->
+        size g.len;
+        List.iter (go held) [ g.of_; g.at; g.len; g.fail ];
+        go (tested rest ~holds:false g.fails @ held) g.ok
+    | If (c, a, b) ->
+        go held c;
+        go (tested rest ~holds:true c @ held) a;
+        go (tested rest ~holds:false c @ held) b
+    | Let (x, a, b) ->
+        go held a;
+        if Option.is_some (linear is a) then Hashtbl.replace is x.id a;
+        go held b
+    | e ->
+        (match e with
+        | Rt (_, args) -> List.iter (fun (_, a) -> size a) args
+        | _ -> ());
+        ignore
+          (Ir.map
+             (fun c ->
+               go held c;
+               c)
+             e)
+  in
+  go [] body;
+  List.rev_map (fun (w, xs, k) -> Ir.Reaches (w, xs, k)) !found
+
 (* The parameters of a cut of [vars] and the arguments of its call, what it
    requires and its parameters taken [local]. A function of no variable
    takes [()]: without parameters it would be a value, computed once. *)
@@ -840,6 +950,12 @@ let signature cx renamed vars entry pos ~spanned body =
         | Value | Mutable | Fixed -> None)
       vars
   in
+  let ints =
+    List.filter_map
+      (fun (_, (v' : Ir.var), _) ->
+        match v'.ty with Rep (Int | I32 | I64 | U64) -> Some v' | _ -> None)
+      params
+  in
   let requires =
     List.filter_map
       (fun (_, (v' : Ir.var), (i : info)) ->
@@ -850,15 +966,13 @@ let signature cx renamed vars entry pos ~spanned body =
       | Some e -> [ Ir.Holds (renamed e.win, e.known) ]
       | None -> [])
     @ List.map (fun (w, n) -> Ir.Spans (renamed w, renamed n)) spanned
+    @ reached
+        ~spanned:(List.map (fun (w, n) -> (renamed w, renamed n)) spanned)
+        ints body
     @ List.filter_map
-        (fun (_, (v' : Ir.var), _) ->
-          match v'.ty with
-          | Rep (Int | I32 | I64 | U64) ->
-              Option.map
-                (fun (lo, hi) -> Ir.Bounded (v', lo, hi))
-                (range_of cx v')
-          | _ -> None)
-        params
+        (fun v' ->
+          Option.map (fun (lo, hi) -> Ir.Bounded (v', lo, hi)) (range_of cx v'))
+        ints
   in
   let fresh =
     match (entry, pos) with
@@ -897,6 +1011,11 @@ let key ~formals ~ret ~requires body =
         | Spans (_, n) ->
             let param (_, (v : Ir.var)) = v.id = n.id in
             Some (Extent (List.find_index param formals))
+        | Reaches (_, xs, k) ->
+            let index (x : Ir.var) =
+              List.find_index (fun (_, (v : Ir.var)) -> v.id = x.id) formals
+            in
+            Some (Reach (List.map index xs, k))
         | Is _ | Bounded _ | Decreases _ | Ensures _ -> None)
       requires )
 

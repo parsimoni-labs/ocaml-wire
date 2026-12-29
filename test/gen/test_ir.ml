@@ -496,6 +496,76 @@ let test_extent () =
     ~why:"loop: the call of step passes g/"
     [ step; loop ~measured:false ]
 
+(* [tail] takes the rest of its window [r], of [len] bytes, past [e]: it
+   requires that [r] holds [e]. Its caller passes [e = 2 + n], where its test
+   of [n] against [len - 2] fails, or with no test where not [tested]. *)
+let reaching ~tested =
+  let buf = Ir.var "buf" Window and len = Ir.var "len" (Rep Int) in
+  let e = Ir.var "e" (Rep Int) and r = Ir.var "r" Window in
+  let t = Ir.var "t" Window and n = Ir.var "n" (Rep Int) in
+  let tail =
+    fn "tail"
+      [ (Pos, buf); (Pos, len); (Pos, e) ]
+      ~requires:[ Spans (r, len); Reaches (r, [ e ], 0); Bounded (e, 0, 257) ]
+      (Within
+         {
+           win = r;
+           of_ = Var buf;
+           at = Int (Int, 0L);
+           known = 0;
+           in_ =
+             Within
+               {
+                 win = t;
+                 of_ = Var r;
+                 at = Var e;
+                 known = 0;
+                 in_ = Op (Int, Sub, Var len, Var e);
+               };
+         })
+  in
+  let buf = Ir.var "buf" Window and len = Ir.var "len" (Rep Int) in
+  let r = Ir.var "r" Window and e = Ir.var "e" (Rep Int) in
+  let call : Ir.t =
+    Let
+      ( e,
+        Op (Int, Add, Int (Int, 2L), Var n),
+        Call ("tail", [ (Pos, Var buf); (Pos, Var len); (Pos, Var e) ]) )
+  in
+  let caller =
+    fn "caller"
+      [ (Pos, buf); (Pos, len); (Pos, n) ]
+      ~requires:[ Spans (r, len); Bounded (n, 0, 255) ]
+      (Within
+         {
+           win = r;
+           of_ = Var buf;
+           at = Int (Int, 0L);
+           known = 0;
+           in_ =
+             (if tested then
+                If
+                  ( Cmp
+                      ( Int,
+                        Signed,
+                        Gt,
+                        Var n,
+                        Op (Int, Sub, Var len, Int (Int, 2L)) ),
+                    Int (Int, -1L),
+                    call )
+              else call);
+         })
+  in
+  [ tail; caller ]
+
+(* A position past which a function takes the rest of its window is one
+   its caller's test shows the window holds. *)
+let test_reaches () =
+  wf "a position the caller's test shows the window holds"
+    (reaching ~tested:true);
+  wf "a position no test bounds" ~why:"caller: the call of tail passes e/"
+    (reaching ~tested:false)
+
 (* [adds x y] is [x + 1], under a test of [x] where [tested]; its requires
    bound [y] to 0 and [x] to [bound]. *)
 let adds ?bound ?(tested = false) () : Ir.item =
@@ -910,6 +980,7 @@ let suite =
       Alcotest.test_case "wf" `Quick test_wf;
       Alcotest.test_case "wf: a window the caller gives" `Quick test_within;
       Alcotest.test_case "wf: the extent of a window" `Quick test_extent;
+      Alcotest.test_case "wf: a position a window holds" `Quick test_reaches;
       Alcotest.test_case "wf: bounded integer parameters" `Quick test_bounds;
       Alcotest.test_case "wf: a frame its caller's test holds" `Quick
         test_guarded;

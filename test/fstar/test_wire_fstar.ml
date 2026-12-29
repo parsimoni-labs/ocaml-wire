@@ -1042,6 +1042,36 @@ let test_all_zeros () =
     [ "let rec zeros_parse"; "--ifuel 2" ];
   has ~what:"Zeros.Step.fst" (file "Zeros.Step.fst" fs) [ "(R.zeros buf " ]
 
+(* A tail past a span and an optional field is cut into a function of its
+   own, which counts the bytes left past the span: its binder states that
+   the window holds the span's end, as the caller's test showed, so the
+   count is not negative. *)
+let test_tail_reaches () =
+  let gate = Wire.Field.v "gate" Wire.uint8 in
+  let len = Wire.Field.v "len" Wire.uint8 in
+  let span = Wire.Field.v "span" (Wire.byte_array ~size:(Wire.Field.ref len)) in
+  let payload =
+    Wire.Field.optional "payload"
+      ~present:Wire.Expr.(Wire.Field.ref gate <> Wire.int 0)
+      Wire.uint16be
+  in
+  let tail = Wire.Field.v "tail" Wire.all_zeros in
+  let c =
+    Wire.Codec.v "Reach"
+      (fun g _ s p t -> (g, s, p, t))
+      Wire.Codec.
+        [
+          (gate $ fun (g, _, _, _) -> g);
+          (len $ fun (_, s, _, _) -> Wire.UInt8.v (String.length s));
+          (span $ fun (_, s, _, _) -> s);
+          (payload $ fun (_, _, p, _) -> p);
+          (tail $ fun (_, _, _, t) -> t);
+        ]
+  in
+  let fs = codec_files "Reach" c [] in
+  has ~what:"Reach.Step.fst" (file "Reach.Step.fst" fs) [ "/\\ e <= len})" ];
+  has ~what:"Reach.OxStep.fst" (file "Reach.OxStep.fst" fs) [ "/\\ e <= len})" ]
+
 (* A casetype is read as its tag, then the body of the case the tag
    selects, tested in order; the value 3D's parser builds of it holds each
    case as the casetype on its test, with a value in both cases. *)
@@ -1327,6 +1357,7 @@ let suite =
       Alcotest.test_case "all bytes" `Quick test_all_bytes;
       Alcotest.test_case "NUL-terminated" `Quick test_nul_terminated;
       Alcotest.test_case "all zeros" `Quick test_all_zeros;
+      Alcotest.test_case "tail reaches" `Quick test_tail_reaches;
       Alcotest.test_case "casetype" `Quick test_casetype;
       Alcotest.test_case "casetype on a signed tag" `Quick test_signed_casetype;
       Alcotest.test_case "lists" `Quick test_lists;

@@ -149,6 +149,7 @@ type attr =
 type req =
   | Holds of var * int
   | Spans of var * var
+  | Reaches of var * var list * int
   | Is of var * t
   | Bounded of var * int * int
   | Decreases of var * t
@@ -731,7 +732,12 @@ let rec tested env ~holds (c : t) =
    bytes past a field a walk read, [off + e] and [room - e], are those of its
    window. An integer parameter that arithmetic reads is bounded by its
    function's requires, by a test in the body, or as the position of a
-   window that holds bytes. *)
+   window that holds bytes.
+
+   A [Reaches] states that a window holds a position its function takes
+   the rest of the window past; each call checks it from the sums the
+   tests around it make not negative, as [n > len - 2] failing makes
+   [len - 2 - n]. *)
 
 module Imap = Map.Make (Int)
 
@@ -777,6 +783,10 @@ type cx = {
   mutable facts : (int * (int * int)) list;
       (** The range of each variable the function checked requires, or the
           windows around the node checked establish. *)
+  mutable sums : t list;
+      (** The sums the function checked knows are not negative: what the tests
+          around the node checked compare, and a {!constructor-Reaches} it
+          requires. *)
 }
 
 let fail_wf cx fmt = Fmt.kstr (fun s -> raise (Ill (cx.fn ^ ": " ^ s))) fmt
@@ -962,7 +972,7 @@ let ensured env (f : fn) args =
           match (range env (subst arg lo), range env (subst arg hi)) with
           | Some (l, _), Some (_, h) -> meet r (Some (l, h))
           | _ -> r)
-      | Holds _ | Spans _ | Is _ | Bounded _ | Decreases _ -> r)
+      | Holds _ | Spans _ | Reaches _ | Is _ | Bounded _ | Decreases _ -> r)
     None f.requires
 
 let hull a b =
@@ -1030,45 +1040,69 @@ and value cx (e : t) =
           range (fun _ -> None) f.body)
   | e -> range (bound cx) e
 
-(* [f ()] where [facts] hold. Past [f], the facts before it hold but those
-   of the variables [f] assigns: a fact of a variable assigned before [f]
-   was stated after that assignment, where {!forget} dropped the older ones. *)
-let under cx facts f =
-  let saved = cx.facts and writes = cx.writes in
-  cx.facts <- facts @ saved;
-  f ();
-  cx.facts <-
-    List.filter
-      (fun (x, _) ->
-        match Hashtbl.find_opt cx.assigned x with
-        | Some w -> w <= writes
-        | None -> true)
-      saved
+(* Whether [e] reads one of the variables [xs]. *)
+let rec mentions (xs : int list) (e : t) =
+  match e with
+  | Var x -> List.mem x.id xs
+  | e ->
+      let found = ref false in
+      ignore
+        (map
+           (fun c ->
+             if mentions xs c then found := true;
+             c)
+           e);
+      !found
 
-(* [xs] are assigned, so what the facts state of each is dropped. *)
+(* [f ()] where [facts] hold and [sums] are not negative. Past [f], the
+   facts and sums before it hold but those of the variables [f] assigns: a
+   fact of a variable assigned before [f] was stated after that assignment,
+   where {!forget} dropped the older ones. *)
+let under ?(sums = []) cx facts f =
+  let saved = cx.facts and saved_sums = cx.sums and writes = cx.writes in
+  cx.facts <- facts @ saved;
+  cx.sums <- sums @ saved_sums;
+  f ();
+  let since =
+    Hashtbl.fold
+      (fun x w acc -> if w > writes then x :: acc else acc)
+      cx.assigned []
+  in
+  cx.facts <- List.filter (fun (x, _) -> not (List.mem x since)) saved;
+  cx.sums <- List.filter (fun e -> not (mentions since e)) saved_sums
+
+(* [xs] are assigned, so what the facts and sums state of each is dropped. *)
 let forget cx (xs : var list) =
   cx.writes <- cx.writes + 1;
   List.iter (fun (x : var) -> Hashtbl.replace cx.assigned x.id cx.writes) xs;
   cx.facts <-
     List.filter
       (fun (x, _) -> not (List.exists (fun (v : var) -> v.id = x) xs))
-      cx.facts
+      cx.facts;
+  cx.sums <-
+    List.filter
+      (fun e -> not (mentions (List.map (fun (v : var) -> v.id) xs) e))
+      cx.sums
 
 (* [e] as a sum of terms, each with its sign, and a constant: through the
    sums and differences of [int]s the variables are bound to, so that a
    term added and taken away cancels. *)
 let rec linear cx (e : t) =
   match e with
-  | Int (Int, c) -> ([], Int64.to_int c)
-  | Op (Int, Add, a, b) ->
+  | Int ((Int | I64 | U64), c) -> ([], Int64.to_int c)
+  | Op ((Int | I64 | U64), Add, a, b) ->
       let ta, ca = linear cx a and tb, cb = linear cx b in
       (ta @ tb, ca + cb)
-  | Op (Int, Sub, a, b) ->
+  | Op ((Int | I64 | U64), Sub, a, b) ->
       let ta, ca = linear cx a and tb, cb = linear cx b in
       (ta @ List.map (fun (s, t) -> (not s, t)) tb, ca - cb)
+  | Conv { from = Int | I64 | U64; into = Int | I64 | U64; e; _ } -> linear cx e
   | Var x -> (
       match Hashtbl.find_opt cx.is x.id with
-      | Some (Op (Int, (Add | Sub), _, _) as a) -> linear cx a
+      | Some
+          (( Op ((Int | I64 | U64), (Add | Sub), _, _)
+           | Int ((Int | I64 | U64), _) ) as a) ->
+          linear cx a
       | _ -> ([ (true, e) ], 0))
   | e -> ([ (true, e) ], 0)
 
@@ -1090,7 +1124,8 @@ let rec cancel = function
 
 (* Whether the sum [e] is not negative: once the terms added and taken
    away cancel, none is taken away and each added is not negative; a
-   variable a join binds is so where each value its jumps pass is. *)
+   variable a join binds is so where each value its jumps pass is; or so
+   once a sum known not to be negative is taken away. *)
 let natural cx e =
   let nonneg t =
     match range (bound cx) t with Some (lo, _) -> lo >= 0 | None -> false
@@ -1122,6 +1157,7 @@ let natural cx e =
     | _ -> false
   in
   go 4 (linear cx e)
+  || List.exists (fun r -> go 4 (linear cx (Op (Int, Sub, e, r)))) cx.sums
 
 (* Whether the sums [a] and [b] are equal once their terms cancel. *)
 let same cx a b =
@@ -1204,6 +1240,33 @@ let meets_spans cx known name callee arg p q =
       fail_wf cx "the call of %s passes %a no window of %a bytes" name pp_var p
         pp_var q
 
+(* The variable that counts the bytes of the window [w] [f] requires an
+   extent of. *)
+let extent_of (f : fn) (w : var) =
+  List.find_map
+    (function Spans (p, n) when p.id = w.id -> Some n | _ -> None)
+    f.requires
+
+(* That the call of [name], [callee], whose arguments are [arg], passes a
+   position, the sum of [xs] and [k], its window [p] holds: one the extent
+   it passes is not below. *)
+let meets_reaches cx name callee arg p xs k =
+  let args = List.map arg xs in
+  match Option.bind (extent_of callee p) arg with
+  | Some n
+    when List.for_all Option.is_some args
+         && natural cx
+              (List.fold_left
+                 (fun e a -> Op (Int, Sub, e, Option.get a))
+                 (Op (Int, Sub, n, Int (Int, Int64.of_int k)))
+                 args) ->
+      ()
+  | _ ->
+      fail_wf cx "the call of %s passes %a, which the window %a may not hold"
+        name
+        Fmt.(list ~sep:(any " + ") pp_var)
+        xs pp_var p
+
 (* That a call of [name] with [args] meets its callee's requires, a
    function of the module's or of a submodule's alike. *)
 let meets cx known name args =
@@ -1226,6 +1289,7 @@ let meets cx known name args =
                   | _ -> bad ())
               | _ -> bad ())
           | Spans (p, q) -> meets_spans cx known name callee arg p q
+          | Reaches (p, xs, k) -> meets_reaches cx name callee arg p xs k
           | Is (p, e) -> (
               let e = subst arg e in
               match arg p with
@@ -1329,6 +1393,25 @@ let terms cx e =
 let facts_of cx ~holds c =
   List.map (fun ((x : var), r) -> (x.id, r)) (tested (bound cx) ~holds c)
 
+(* What [c] holding, or failing where [holds] is false, states of the two
+   positions or sizes it compares: the sums it makes not negative, as
+   [n > len - 2] failing makes [len - 2 - n]. *)
+let rec sums_of ~holds (c : t) =
+  let minus a b k = Op (Int, Sub, Op (Int, Sub, a, b), Int (Int, k)) in
+  match c with
+  | Not c -> sums_of ~holds:(not holds) c
+  | And (a, b) when holds -> sums_of ~holds a @ sums_of ~holds b
+  | Or (a, b) when not holds -> sums_of ~holds a @ sums_of ~holds b
+  | Cmp ((Int | I64 | U64), Signed, op, a, b) -> (
+      match (op, holds) with
+      | Lt, true | Ge, false -> [ minus b a 1L ]
+      | Le, true | Gt, false -> [ minus b a 0L ]
+      | Gt, true | Le, false -> [ minus a b 1L ]
+      | Ge, true | Lt, false -> [ minus a b 0L ]
+      | Eq, true | Ne, false -> [ minus a b 0L; minus b a 0L ]
+      | Eq, false | Ne, true -> [])
+  | _ -> []
+
 let rec check cx known e =
   let go = check cx known in
   let args = List.iter (fun (_, a) -> go a) in
@@ -1360,8 +1443,8 @@ let rec check cx known e =
   | If (a, b, c) ->
       go a;
       let t = facts_of cx ~holds:true a and f = facts_of cx ~holds:false a in
-      under cx t (fun () -> go b);
-      under cx f (fun () -> go c)
+      under ~sums:(sums_of ~holds:true a) cx t (fun () -> go b);
+      under ~sums:(sums_of ~holds:false a) cx f (fun () -> go c)
   | Load { win; at; width; _ } -> access cx known "load" win at width
   | Store { win; at; width; value; _ } ->
       access cx known "store" win at width;
@@ -1503,7 +1586,8 @@ and guard cx known = function
           (fun ((x : var), r) -> (x.id, r))
           (placed terms c n @ placed terms' c' n @ placed [ len ] 0 0)
       in
-      under cx facts (fun () -> check cx (Imap.add win.id n known) ok);
+      let sums = sums_of ~holds:false fails in
+      under ~sums cx facts (fun () -> check cx (Imap.add win.id n known) ok);
       check cx known fail
   | e -> check cx known e
 
@@ -1581,7 +1665,7 @@ let bounded_params cx (f : fn) =
     List.filter_map
       (function
         | Bounded (x, _, _) | Is (x, _) | Spans (_, x) -> Some x.id
-        | Holds _ | Decreases _ | Ensures _ -> None)
+        | Holds _ | Reaches _ | Decreases _ | Ensures _ -> None)
       f.requires
   in
   let tested, summed = uses cx f ints in
@@ -1606,7 +1690,23 @@ let required_facts cx (f : fn) =
           if lo > hi then fail_wf cx "%a bounded by an empty range" pp_var x;
           [ (x.id, (lo, hi)) ]
       | Spans (_, n) -> [ (n.id, (0, max_length)) ]
-      | Holds _ | Is _ | Decreases _ | Ensures _ -> [])
+      | Holds _ | Reaches _ | Is _ | Decreases _ | Ensures _ -> [])
+    f.requires
+
+(* The sums [f] knows are not negative: the extent of a window less each
+   position it requires the window to hold. *)
+let required_sums (f : fn) =
+  List.filter_map
+    (function
+      | Reaches (w, xs, k) ->
+          Option.map
+            (fun n ->
+              List.fold_left
+                (fun e x -> Op (Int, Sub, e, Var x))
+                (Op (Int, Sub, Var n, Int (Int, Int64.of_int k)))
+                xs)
+            (extent_of f w)
+      | _ -> None)
     f.requires
 
 (* That an [Ensures (lo, hi)] of [f] states the range of the integer of an
@@ -1639,7 +1739,12 @@ let stated cx (f : fn) = function
   | Bounded (x, _, _) when not (Hashtbl.mem cx.params x.id) ->
       fail_wf cx "bounds %a, which is not a parameter" pp_var x
   | Ensures (lo, hi) -> ensures cx f lo hi
-  | Holds _ | Spans _ | Is _ | Bounded _ | Decreases _ -> ()
+  | Reaches (w, _, _) when Option.is_none (extent_of f w) ->
+      fail_wf cx "requires %a holds a position, but no extent of it" pp_var w
+  | Reaches (_, xs, _)
+    when not (List.for_all (fun (x : var) -> Hashtbl.mem cx.params x.id) xs) ->
+      fail_wf cx "requires a window holds a position of no parameter"
+  | Holds _ | Spans _ | Reaches _ | Is _ | Bounded _ | Decreases _ -> ()
 
 let check_fn cx (path, (f : fn)) =
   cx.fn <- path ^ f.name;
@@ -1676,11 +1781,12 @@ let check_fn cx (path, (f : fn)) =
         | Is (x, e) ->
             Hashtbl.replace cx.is x.id e;
             k
-        | Bounded _ | Decreases _ | Ensures _ -> k)
+        | Reaches _ | Bounded _ | Decreases _ | Ensures _ -> k)
       Imap.empty f.requires
   in
   Hashtbl.reset cx.assigned;
   cx.facts <- required_facts cx f;
+  cx.sums <- required_sums f;
   terms cx f.body;
   check cx known f.body;
   if f.requires <> [] then bounded_params cx f;
@@ -1709,6 +1815,7 @@ let wf (m : modl) =
       assigned = Hashtbl.create 16;
       writes = 0;
       facts = [];
+      sums = [];
     }
   in
   match List.iter (check_fn cx) fns with

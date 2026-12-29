@@ -1,0 +1,29 @@
+(** Where the body of a function opens windows of its buffer, from which its F*
+    binders state facts of its parameters. Internal to {!Wire_fstar}. *)
+
+val index : Wire_gen.Ir.fn -> Wire_gen.Ir.var -> int
+(** [index f u] is the index of [u] among the parameters of [f], or [-1]. *)
+
+val holds : Wire_gen.Ir.req list -> Wire_gen.Ir.var -> int option
+(** [holds reqs w] is the bytes a {!Wire_gen.Ir.Holds} of [reqs] states the
+    window [w] holds. *)
+
+val opened : Wire_gen.Ir.fn -> (int * Wire_gen.Ir.var) list
+(** [opened f] is each window the body of [f] opens, past the bindings before
+    it, at a parameter of [f] or at the start of one opened there, with that
+    parameter. *)
+
+val opens_at_param : Wire_gen.Ir.fn -> Wire_gen.Ir.var -> bool
+(** [opens_at_param f w] is [true] iff [w] is among {!opened}[ f]. *)
+
+val opened_under :
+  Wire_gen.Ir.fn -> (int * (Wire_gen.Ir.var * Wire_gen.Ir.var)) list
+(** [opened_under f] is {!opened}[ f] where the body opens the windows only
+    under its first test of a [bool] parameter: each with its parameter and that
+    test. *)
+
+val guarded :
+  Wire_gen.Ir.fn -> (Wire_gen.Ir.var * int * Wire_gen.Ir.var option) option
+(** [guarded f] is the parameter at which the body of [f] opens a window of its
+    buffer that holds bytes, those bytes, and the [bool] parameter the body
+    tests first where it opens it only under that test. *)
