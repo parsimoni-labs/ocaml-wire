@@ -41,6 +41,13 @@ for the OxCaml target on OxCaml, whose rows say `OxCaml target`.
 - `etherparse 0.21`, `smoltcp 0.14` and `pnet_packet 0.35`: each crate
   through the API its documentation shows (`bench/README.md` lists them),
   with the checks the crate leaves out made by the harness.
+- `deku 0.21` and `binrw 0.15`: a description of each header written as
+  the crate's documentation shows (`cargo/src/deku_headers.rs`,
+  `cargo/src/binrw_headers.rs`, binrw's bit fields through
+  modular-bitfield), read per layer by `from_bytes` or `BinRead::read`. The
+  checks a header makes on its own fields are `assert` attributes of the
+  description; the bounds against the packet around a header are the
+  harness's, as for `pnet_packet`.
 
 `gen.exe` writes the generated modules: dune rules for the OCaml ones,
 `gen.exe --rust DIR` for the Rust ones. The flow classifier of `make
@@ -140,3 +147,25 @@ fewer cycles on every corpus but `mix128-sorted`, where smoltcp's median is
 the lower, 9.2 against 9.7, and the five cycle counts of the two rows
 overlap (8.9 to 10.0, 9.5 to 10.1). The two generated Rust rows spend fewer
 instructions and cycles than each crate on every corpus.
+
+The `deku 0.21` and `binrw 0.15` rows (deku 0.21.0, binrw 0.15.2 and
+modular-bitfield 0.13.1, as `cargo/Cargo.lock` pins them) were counted
+later, with the other Rust rows: five rounds, each running every row on
+every corpus in turn, so that the rows of a round share its conditions,
+and the median of the five. The load average was 16.9 to 24.1 before and
+after each round, so every row's cycles are higher than in the table above;
+the instructions of the rows in both tables differ by at most 2%.
+
+| Row | fixed64 random | fixed64 sorted | mix128 random | mix128 sorted |
+| --- | ---: | ---: | ---: | ---: |
+| wire.rust selected outputs | 62.6 / 21.5 | 62.9 / 15.7 | 60.7 / 23.3 | 60.6 / 12.4 |
+| wire.rust, linked headers | 68.0 / 21.7 | 68.2 / 17.4 | 67.2 / 23.2 | 67.0 / 13.6 |
+| smoltcp 0.14 | 82.6 / 28.4 | 81.8 / 23.7 | 81.6 / 29.4 | 80.7 / 15.7 |
+| pnet_packet 0.35 | 114 / 33.2 | 114 / 26.1 | 110 / 31.5 | 110 / 18.4 |
+| deku 0.21 | 127 / 39.0 | 127 / 34.3 | 114 / 38.7 | 113 / 20.3 |
+| etherparse 0.21 | 130 / 31.3 | 130 / 25.4 | 126 / 30.3 | 126 / 18.5 |
+| binrw 0.15 | 171 / 40.2 | 171 / 36.0 | 148 / 35.4 | 147 / 23.0 |
+
+Both rows gave the checksums of every other row. Each spends more
+instructions and more cycles per packet than smoltcp on every corpus, and
+more cycles than each of the three other crates.

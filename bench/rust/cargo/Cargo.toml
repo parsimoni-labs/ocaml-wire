@@ -3,7 +3,7 @@ name = "wire-bench-rust"
 version = "0.0.0"
 edition = "2021"
 publish = false
-description = "Ethernet/IPv4/IPv6/TCP/UDP header parsing: Wire_rust against etherparse, smoltcp and pnet_packet"
+description = "Ethernet/IPv4/IPv6/TCP/UDP header parsing: Wire_rust against etherparse, smoltcp, pnet_packet, deku and binrw"
 
 [[bin]]
 name = "wire-bench-rust"
@@ -18,11 +18,17 @@ name = "wire-bench-flow-parse"
 path = "src/flow_parse.rs"
 
 [dependencies]
+# binrw and deku read and write a format from a description written as
+# derive attributes; binrw reads bit fields through modular-bitfield, as its
+# documentation shows.
+binrw = "0.15.2"
+deku = "0.21.0"
 etherparse = { version = "0.21", default-features = false }
 # getrusage, for the process CPU time of each pass.
 libc = "0.2"
-# medium-ethernet turns on smoltcp's sockets, which need at least one kind.
+modular-bitfield = "0.13.1"
 pnet_packet = { version = "0.35", default-features = false, features = ["std"] }
+# medium-ethernet turns on smoltcp's sockets, which need at least one kind.
 smoltcp = { version = "0.14", default-features = false, features = ["proto-ipv4", "proto-ipv6", "medium-ethernet", "socket-raw"] }
 
 # The strongest settings that stay portable: no target-cpu=native, as the

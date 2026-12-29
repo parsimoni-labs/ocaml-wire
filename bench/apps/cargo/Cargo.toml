@@ -8,18 +8,26 @@ description = "The application benchmarks of ocaml-wire over the Rust Wire_rust 
 [dependencies]
 # The u11 and u14 that spacepackets' header constructors take.
 arbitrary-int = "2"
+# binrw and deku read and write the space packet header, for routing and the
+# packets of gateway, from a description written as derive attributes;
+# binrw reads its bit fields through modular-bitfield, as its documentation
+# shows.
+binrw = "0.15.2"
 # The space packet primary header, for routing.
 ccsds_primary_header = "0.15.0"
 # The TM transfer frame primary header, for gateway. Its default feature set
 # is already empty; the crate is a gateway application, so its library still
 # pulls in its server's dependencies (tokio, axum, ...).
 chronus-gateway = "1.0.0-rc.1"
+# The space packet header from a description, as for binrw.
+deku = "0.21.0"
 # The space packet primary header, for routing, and the CLCW.
 gaia-ccsds-c2a = "1.2.0"
 # The ITCH 5.0 parser, for the market-data handler.
 itchy = "0.3.4"
 # getrusage, for the process CPU time of each pass.
 libc = "0.2"
+modular-bitfield = "0.13.1"
 # The space packet primary header, for routing and the packets of gateway; the
 # header needs none of its default std feature (chrono's clock).
 spacepackets = { version = "0.19.0", default-features = false }

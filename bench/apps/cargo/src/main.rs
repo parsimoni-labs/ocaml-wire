@@ -27,6 +27,8 @@
 //! Released crates, each the way its docs show:
 //! - space packet headers: `spacepackets`, `ccsds_primary_header` and
 //!   `gaia-ccsds-c2a`'s `PrimaryHeader`, for routing and for the packets of
+//!   gateway, and the descriptions of the header for `deku` and for `binrw`
+//!   (`deku_space.rs`, `binrw_space.rs`), for routing and for the packets of
 //!   gateway;
 //! - TM transfer frame primary headers: `chronus-gateway`'s
 //!   `TmFrameHeader`, with `spacepackets` for the packets, and alone for
@@ -57,6 +59,8 @@ use std::rc::Rc;
 #[path = "../../../rust/cargo/src/timing.rs"]
 mod timing;
 
+mod binrw_space;
+mod deku_space;
 #[path = "gen/itch.rs"]
 mod itch;
 mod market;
@@ -160,6 +164,18 @@ fn sp_gaia(buf: &[u8], off: usize) -> Option<(u16, u16)> {
     Some((h.apid(), h.packet_data_length_raw()))
 }
 
+fn sp_deku(buf: &[u8], off: usize) -> Option<(u16, u16)> {
+    use deku::DekuContainerRead;
+    let (_, h) = deku_space::SpacePacket::from_bytes((&buf[off..], 0)).ok()?;
+    Some((h.apid, h.length))
+}
+
+fn sp_binrw(buf: &[u8], off: usize) -> Option<(u16, u16)> {
+    use binrw::BinRead;
+    let h = binrw_space::SpacePacket::read(&mut binrw::io::Cursor::new(&buf[off..])).ok()?;
+    Some((h.id.apid(), h.length))
+}
+
 fn stamp_wire_rust(out: &mut [u8], off: usize, apid: u16, seq: u16, dlen: u16) -> Option<()> {
     let r = space_packet::Record { version: 0, type_: 0, sechdrflag: 1, apid, seqflags: 3, seqcount: seq, datalength: dlen };
     space_packet::encode(&r, out, off).ok()
@@ -201,6 +217,24 @@ fn stamp_gaia(out: &mut [u8], off: usize, apid: u16, seq: u16, dlen: u16) -> Opt
         .with_packet_data_length_raw(dlen);
     out.get_mut(off..off + 6)?.copy_from_slice(&h.into_bytes());
     Some(())
+}
+
+fn stamp_deku(out: &mut [u8], off: usize, apid: u16, seq: u16, dlen: u16) -> Option<()> {
+    use deku::DekuContainerWrite;
+    let h = deku_space::SpacePacket { version: 0, pkt_type: 0, sec_hdr: 1, apid, seq_flags: 3, seq_count: seq, length: dlen };
+    h.to_slice(&mut out[off..]).ok()?;
+    Some(())
+}
+
+fn stamp_binrw(out: &mut [u8], off: usize, apid: u16, seq: u16, dlen: u16) -> Option<()> {
+    use binrw::BinWrite;
+    use binrw_space::{PacketId, SequenceControl, SpacePacket};
+    let h = SpacePacket {
+        id: PacketId::new().with_version(0).with_pkt_type(0).with_sec_hdr(1).with_apid(apid),
+        sequence: SequenceControl::new().with_seq_flags(3).with_seq_count(seq),
+        length: dlen,
+    };
+    h.write(&mut binrw::io::Cursor::new(&mut out[off..])).ok()
 }
 
 // {1 Routing}
@@ -356,6 +390,18 @@ fn packet_spacepackets(buf: &[u8], off: usize) -> Option<(u16, u16)> {
     Some((h.apid().value(), h.seq_count().value()))
 }
 
+fn packet_deku(buf: &[u8], off: usize) -> Option<(u16, u16)> {
+    use deku::DekuContainerRead;
+    let (_, h) = deku_space::SpacePacket::from_bytes((&buf[off..], 0)).ok()?;
+    Some((h.apid, h.seq_count))
+}
+
+fn packet_binrw(buf: &[u8], off: usize) -> Option<(u16, u16)> {
+    use binrw::BinRead;
+    let h = binrw_space::SpacePacket::read(&mut binrw::io::Cursor::new(&buf[off..])).ok()?;
+    Some((h.id.apid(), h.sequence.seq_count()))
+}
+
 // Writes: as `Gateway_workload.frame`, `frames` frames from a stream of
 // 70-byte packets: each frame's primary header (spacecraft 0x1FF, virtual
 // channel the frame number modulo 8, OCF flag set, master and virtual
@@ -467,13 +513,21 @@ fn read(w: &str, buf: &[u8], items: usize, runs: usize, filter: &timing::Filter,
             timing::measure(w, "ccsds_primary_header 0.15", filter, items, runs, || {
                 routing(&table, black_box(buf), sp_ccsds_primary_header)
             });
-            timing::measure(w, "gaia-ccsds-c2a 1.2", filter, items, runs, || routing(&table, black_box(buf), sp_gaia))
+            timing::measure(w, "gaia-ccsds-c2a 1.2", filter, items, runs, || routing(&table, black_box(buf), sp_gaia));
+            timing::measure(w, "deku 0.21", filter, items, runs, || routing(&table, black_box(buf), sp_deku));
+            timing::measure(w, "binrw 0.15", filter, items, runs, || routing(&table, black_box(buf), sp_binrw))
         }
         "gateway" => {
             assert_eq!(buf.len() / CADU_SIZE, items, "{file} does not hold {items} frames");
             timing::measure(w, "wire.rust", filter, items, runs, || gateway_wire_rust(black_box(buf)));
             timing::measure(w, "chronus-gateway 1.0.0-rc.1 + spacepackets 0.19", filter, items, runs, || {
                 gateway(black_box(buf), frame_chronus, packet_spacepackets)
+            });
+            timing::measure(w, "chronus-gateway 1.0.0-rc.1 + deku 0.21", filter, items, runs, || {
+                gateway(black_box(buf), frame_chronus, packet_deku)
+            });
+            timing::measure(w, "chronus-gateway 1.0.0-rc.1 + binrw 0.15", filter, items, runs, || {
+                gateway(black_box(buf), frame_chronus, packet_binrw)
             })
         }
         "frame_loss" => {
@@ -528,7 +582,9 @@ fn write(w: &str, buf: &[u8], items: usize, runs: usize, filter: &timing::Filter
             row!("wire.rust", sp_wire_rust, stamp_wire_rust);
             row!("spacepackets 0.19", sp_spacepackets, stamp_spacepackets);
             row!("ccsds_primary_header 0.15", sp_ccsds_primary_header, stamp_ccsds_primary_header);
-            row!("gaia-ccsds-c2a 1.2", sp_gaia, stamp_gaia)
+            row!("gaia-ccsds-c2a 1.2", sp_gaia, stamp_gaia);
+            row!("deku 0.21", sp_deku, stamp_deku);
+            row!("binrw 0.15", sp_binrw, stamp_binrw)
         }
         "gateway" => {
             assert_eq!(buf.len() / CADU_SIZE, items, "{file} does not hold {items} frames");
@@ -540,6 +596,14 @@ fn write(w: &str, buf: &[u8], items: usize, runs: usize, filter: &timing::Filter
             let template = chronus_template();
             timing::measure(c, "chronus-gateway 1.0.0-rc.1 + spacepackets 0.19", filter, items, runs, || {
                 written(&out, |o| frame(o, items, frame_header_chronus(template), stamp_spacepackets))
+            });
+            let out = output(items * CADU_SIZE);
+            timing::measure(c, "chronus-gateway 1.0.0-rc.1 + deku 0.21", filter, items, runs, || {
+                written(&out, |o| frame(o, items, frame_header_chronus(template), stamp_deku))
+            });
+            let out = output(items * CADU_SIZE);
+            timing::measure(c, "chronus-gateway 1.0.0-rc.1 + binrw 0.15", filter, items, runs, || {
+                written(&out, |o| frame(o, items, frame_header_chronus(template), stamp_binrw))
             })
         }
         // ITCH writes its orders as it reads: no writing side.

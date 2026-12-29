@@ -2,8 +2,9 @@
 //! packets: through the Rust that `Wire_rust` generates, from the fixed
 //! header codecs of `bench/rust/headers.ml` with the layers linked here, and
 //! from `Packet_stack.codec` as one module whose fold hands the fields the
-//! checksum reads to a closure; through `etherparse`, through `smoltcp::wire`
-//! and through `pnet_packet`. Each does the work `etherparse::SlicedPacket` does, as
+//! checksum reads to a closure; through `etherparse`, through `smoltcp::wire`,
+//! through `pnet_packet`, and through descriptions of the headers for `deku`
+//! and for `binrw`. Each does the work `etherparse::SlicedPacket` does, as
 //! `bench/rust/bench.ml` describes: the IPv4 payload bounded by the total
 //! length, no transport header read from a fragment, the TCP header length or
 //! UDP length bounded by the payload. A packet counts only when every header
@@ -33,6 +34,8 @@ use std::hint::black_box;
 #[allow(dead_code)]
 mod timing;
 
+mod binrw_headers;
+mod deku_headers;
 #[path = "gen/eth.rs"]
 mod eth;
 #[path = "gen/ipv4.rs"]
@@ -298,6 +301,110 @@ fn pnet(corpus: &[u8], slot: usize) -> u64 {
     acc
 }
 
+// deku: each header read by `from_bytes` of its description
+// (`deku_headers.rs`), which asserts the version, the header lengths, the
+// total length against the header length and the UDP length against 8. The
+// harness makes the bounds against the packet around a header, as for
+// pnet_packet: the total length inside the packet, the TCP or UDP header read
+// from the IPv4 payload, so it fails when its fixed part does not fit, the TCP
+// data offset and the UDP length inside the payload.
+fn deku(corpus: &[u8], slot: usize) -> u64 {
+    use deku::DekuContainerRead;
+    use deku_headers::{Ethernet, Ipv4, Tcp, Udp};
+    let mut acc = 0u64;
+    for p in corpus.chunks_exact(slot) {
+        let Ok(((body, _), e)) = Ethernet::from_bytes((p, 0)) else { continue };
+        let ty = e.ether_type;
+        if ty != IPV4 {
+            acc = acc.wrapping_add(ty as u64);
+            continue;
+        }
+        let Ok((_, ip)) = Ipv4::from_bytes((body, 0)) else { continue };
+        let hlen = ip.ihl as usize * 4;
+        let len = ip.total_length as usize;
+        if len > body.len() {
+            continue;
+        }
+        let a = ip_fields(acc.wrapping_add(ty as u64), ip.src, ip.dst, ip.ttl, ip.protocol, ip.total_length);
+        if ip.flags & 1 != 0 || ip.frag_offset != 0 {
+            acc = a;
+            continue;
+        }
+        let l4 = &body[hlen..len];
+        match ip.protocol {
+            6 => {
+                let Ok((_, t)) = Tcp::from_bytes((l4, 0)) else { continue };
+                if t.data_offset as usize * 4 > l4.len() {
+                    continue;
+                }
+                acc = tcp_fields(a, t.src_port, t.dst_port, t.seq, t.ack, t.window, t.flags, t.data_offset);
+            }
+            17 => {
+                let Ok((_, u)) = Udp::from_bytes((l4, 0)) else { continue };
+                if u.length as usize > l4.len() {
+                    continue;
+                }
+                acc = udp_fields(a, u.src_port, u.dst_port, u.length);
+            }
+            _ => acc = a,
+        }
+    }
+    acc
+}
+
+// binrw: each header read by `BinRead::read` of its description
+// (`binrw_headers.rs`) from a `Cursor` over the bytes it starts, with the
+// same checks in its `assert` directives and the same bounds made by the
+// harness as the deku row.
+fn binrw(corpus: &[u8], slot: usize) -> u64 {
+    use binrw::io::Cursor;
+    use binrw::BinRead;
+    use binrw_headers::{Ethernet, Ipv4, Tcp, Udp};
+    let mut acc = 0u64;
+    for p in corpus.chunks_exact(slot) {
+        let mut c = Cursor::new(p);
+        let Ok(e) = Ethernet::read(&mut c) else { continue };
+        let ty = e.ether_type;
+        if ty != IPV4 {
+            acc = acc.wrapping_add(ty as u64);
+            continue;
+        }
+        let body = &p[c.position() as usize..];
+        let Ok(ip) = Ipv4::read(&mut Cursor::new(body)) else { continue };
+        let hlen = ip.version_ihl.ihl() as usize * 4;
+        let len = ip.total_length as usize;
+        if len > body.len() {
+            continue;
+        }
+        let a = ip_fields(acc.wrapping_add(ty as u64), ip.src, ip.dst, ip.ttl, ip.protocol, ip.total_length);
+        let f = ip.flags_fragment;
+        if f.flags() & 1 != 0 || f.frag_offset() != 0 {
+            acc = a;
+            continue;
+        }
+        let l4 = &body[hlen..len];
+        match ip.protocol {
+            6 => {
+                let Ok(t) = Tcp::read(&mut Cursor::new(l4)) else { continue };
+                let o = t.offset_flags;
+                if o.data_offset() as usize * 4 > l4.len() {
+                    continue;
+                }
+                acc = tcp_fields(a, t.src_port, t.dst_port, t.seq, t.ack, t.window, o.flags(), o.data_offset());
+            }
+            17 => {
+                let Ok(u) = Udp::read(&mut Cursor::new(l4)) else { continue };
+                if u.length as usize > l4.len() {
+                    continue;
+                }
+                acc = udp_fields(a, u.src_port, u.dst_port, u.length);
+            }
+            _ => acc = a,
+        }
+    }
+    acc
+}
+
 // Times `f` on the corpus of `slot`-byte packets with `timing::measure`,
 // which the OCaml harness's `Bench_lib.measure` mirrors. `f` is the row's
 // function itself, so each pass calls it directly.
@@ -321,5 +428,7 @@ fn main() {
     measure(c, "etherparse 0.21", f, &corpus, slot, runs, etherparse);
     measure(c, "smoltcp 0.14", f, &corpus, slot, runs, smoltcp);
     measure(c, "pnet_packet 0.35", f, &corpus, slot, runs, pnet);
+    measure(c, "deku 0.21", f, &corpus, slot, runs, deku);
+    measure(c, "binrw 0.15", f, &corpus, slot, runs, binrw);
     filter.finish();
 }
