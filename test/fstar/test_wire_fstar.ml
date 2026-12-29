@@ -1045,7 +1045,7 @@ let test_all_zeros () =
 (* A tail past a span and an optional field is cut into a function of its
    own, which counts the bytes left past the span: its binder states that
    the window holds the span's end, as the caller's test showed, so the
-   count is not negative. *)
+   count is not negative, in the check and in the walk of a frame. *)
 let test_tail_reaches () =
   let gate = Wire.Field.v "gate" Wire.uint8 in
   let len = Wire.Field.v "len" Wire.uint8 in
@@ -1068,9 +1068,11 @@ let test_tail_reaches () =
           (tail $ fun (_, _, _, t) -> t);
         ]
   in
-  let fs = codec_files "Reach" c [] in
+  let fs = codec_files "Reach" c [ "gate"; "len"; "payload" ] in
   has ~what:"Reach.Step.fst" (file "Reach.Step.fst" fs) [ "/\\ e <= len})" ];
-  has ~what:"Reach.OxStep.fst" (file "Reach.OxStep.fst" fs) [ "/\\ e <= len})" ]
+  has ~what:"Reach.OxStep.fst" (file "Reach.OxStep.fst" fs) [ "/\\ e <= len})" ];
+  has ~what:"Reach.Step.fst (frame)" (file "Reach.Step.fst" fs)
+    [ "/\\ base + stop <= P.length buf}) (current:S.t)"; "/\\ e <= stop})" ]
 
 (* A casetype is read as its tag, then the body of the case the tag
    selects, tested in order; the value 3D's parser builds of it holds each

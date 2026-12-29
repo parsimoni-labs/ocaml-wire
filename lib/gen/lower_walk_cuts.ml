@@ -425,15 +425,14 @@ let entry sc vars =
           Some (Some { win; root; at; known; inside }))
 
 (* The windows whose extent [e] reads: those it guards bytes in, and those
-   it opens a window in whose extent it reads, or of bytes at a position it
-   computes. *)
+   it opens a window in whose extent it reads, or at a position it
+   computes, of bytes or of the rest of the window. *)
 let rec extents (e : Ir.t) =
   let inner = List.concat_map extents (Tree.children e) in
   match e with
   | Guard { of_ = Var w; _ } -> w.id :: inner
-  | Within { win; of_ = Var w; at; known; _ }
-    when List.mem win.id inner
-         || (known > 0 && match at with Int _ -> false | _ -> true) ->
+  | Within { win; of_ = Var w; at; _ }
+    when List.mem win.id inner || match at with Int _ -> false | _ -> true ->
       w.id :: inner
   | _ -> inner
 
