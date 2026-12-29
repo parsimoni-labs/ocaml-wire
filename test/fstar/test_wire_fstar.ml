@@ -1250,6 +1250,22 @@ let test_wide_literals () =
       "if not ((((f_g2 / pow2 52) % 2048) <> 2047)) then invalid () else";
     ]
 
+(* A shift right of a word by a constant is the quotient by its power of
+   two, as 3D's [>>] is. *)
+let test_shift_right () =
+  let n = Wire.Field.v "n" Wire.uint32be in
+  let hi = Wire.Expr.(Wire.Field.ref n lsr Wire.int 16) in
+  let c =
+    Wire.Codec.(
+      v "Shift"
+        (fun n body -> (n, body))
+        [ n $ fst; Wire.Field.v "body" (Wire.byte_slice ~size:hi) $ snd ])
+  in
+  let fs = codec_files "Shift" c [ "n" ] in
+  has ~what:"Shift.Flat.fsti"
+    (file "Shift.Flat.fsti" fs)
+    [ "let p2 = 4 + (f_n1 / pow2 16) in" ]
+
 let suite =
   ( "wire_fstar",
     [
@@ -1289,4 +1305,5 @@ let suite =
       Alcotest.test_case "lists of records" `Quick test_record_lists;
       Alcotest.test_case "lists of checked elements" `Quick test_checked_lists;
       Alcotest.test_case "64-bit literals and shifts" `Quick test_wide_literals;
+      Alcotest.test_case "shift right" `Quick test_shift_right;
     ] )

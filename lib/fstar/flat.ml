@@ -744,6 +744,7 @@ let rec fexpr : type a. (string -> string) -> a T.expr -> string =
       Fmt.str "(%s * %d)" (p a) (1 lsl k)
   | T.Land (a, T.Int m) when Option.is_some (mask m) ->
       Fmt.str "(%s %% %d)" (p a) (Option.get (mask m))
+  | T.Lsr (a, T.Int k) when k >= 0 && k < 64 -> Fmt.str "(%s / pow2 %d)" (p a) k
   | T.Land64 (a, T.Int64 m) when Option.is_some (mask64 m) ->
       Fmt.str "(%s %% %s)" (p a) (Option.get (mask64 m))
   | T.Lsr64 (a, T.Int k) when k >= 0 && k < 64 ->
